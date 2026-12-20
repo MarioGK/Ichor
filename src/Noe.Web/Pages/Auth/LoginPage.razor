@@ -1,9 +1,11 @@
 @namespace Noe.Web.Pages.Auth
 @using Microsoft.AspNetCore.Components
 @using Microsoft.AspNetCore.Antiforgery
+@using Noe.Web.Components.Models
+@using Noe.Web.Components.Primitives
 
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" class="dark">
 <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
@@ -13,45 +15,13 @@
     <link rel="icon" type="image/svg+xml" href="/icons/icon.svg" />
     <link rel="icon" type="image/png" href="/icons/icon-192.png" />
     <link rel="stylesheet" href="/css/tokens.css" />
+    <link rel="stylesheet" href="/css/login.css" />
     <script nonce="@ScriptNonce" src="/js/noe-auth.js" defer></script>
-    <style>
-        * { box-sizing: border-box }
-        body { margin: 0; background: var(--noe-bg,#000000); color: var(--noe-text,#ededed);
-            font: 16px/1.45 "Instrument Sans",system-ui,sans-serif; color-scheme: dark;
-            min-height: 100svh; display: grid; place-items: center; padding: 24px 16px;
-            background-image: radial-gradient(ellipse at 50% 0%, var(--noe-accent-soft), transparent 62%) }
-        main { width: min(100%,26rem); min-width: 0; background: var(--noe-surface-1,#080808);
-            border: 1px solid var(--noe-border,#1f1f1f); border-radius: 16px; padding: clamp(20px,6vw,36px); box-shadow: 0 16px 48px #0007 }
-        header { display: flex; align-items: center; gap: 8px; font-size: 20px; font-weight: 650 }
-        .auth-logo { display: grid; place-items: center; width: 38px; height: 38px; border-radius: 10px;
-            background: var(--noe-accent-soft); color: var(--noe-accent) }
-        h1 { font-size: 27px; letter-spacing: -.035em; line-height: 1.2; margin: 28px 0 8px }
-        p, small { color: #aaa; margin: 0; font-size: 14px }
-        form, label, .auth-password-field { display: grid; gap: 7px; min-width: 0 }
-        form { margin-top: 24px; gap: 17px }
-        label { font-size: 14px; font-weight: 500 }
-        input, button { width: 100%; min-width: 0; min-height: 46px; border: 1px solid #383838;
-            border-radius: 8px; font: 400 16px "Instrument Sans",system-ui,sans-serif; padding: 10px 12px }
-        input { background: #101010; color: inherit }
-        input[name=handle], input[name=token] { font-family: "JetBrains Mono",monospace }
-        button { cursor: pointer; background: #3d9cff; border: none; color: #000; font-weight: 650; margin-top: 5px }
-        button:hover { background: #65b1ff }
-        .auth-password { display: flex; align-items: stretch; gap: 6px }
-        .auth-password input { flex: 1 }
-        .auth-password button { width: auto; margin: 0; background: var(--noe-surface-2); color: inherit;
-            border: 1px solid #383838; font-size: 14px; font-weight: 500 }
-        .auth-password button:hover { background: var(--noe-surface-3) }
-        button[name=workspaceId] { overflow-wrap: anywhere }
-        input:focus { border-color: var(--noe-accent) }
-        :focus-visible { outline: 2px solid #3d9cff; outline-offset: 3px }
-        [role=alert] { color: #ff9f94; overflow-wrap: anywhere }
-        a { color: #acd4ff; font-size: 14px; text-underline-offset: 3px; display: inline-block; margin-top: 20px }
-    </style>
 </head>
-<body>
-<main>
-    <header>
-        <span class="auth-logo">
+<body class="noe-auth">
+<main class="noe-auth__card">
+    <header class="noe-auth__brand">
+        <span class="noe-auth__logo">
         <svg aria-hidden="true" width="24" height="24" viewBox="0 0 512 512" fill="none">
             <defs>
                 <linearGradient id="login-noe-w" x1="47.62" y1="51.76" x2="268.42" y2="460.24" gradientUnits="userSpaceOnUse">
@@ -71,56 +41,73 @@
         </span>
         Noe
     </header>
-    <h1>@Title</h1>
-    @if (Action == "setup")
-    {
-        <p>This account will administer Noe and own your first workspace.</p>
-    }
-    else if (Action == "step-up")
-    {
-        <p>Enter your password again to continue.</p>
-    }
+    <div class="noe-auth__heading">
+        <h1 class="noe-auth__title">@Title</h1>
+        @if (Action == "setup")
+        {
+            <p>This account will administer Noe and own your first workspace.</p>
+        }
+        else if (Action == "step-up")
+        {
+            <p>Enter your password again to continue.</p>
+        }
+    </div>
     @if (Action == "workspaces")
     {
-        <form method="post" action="/auth/workspace">
+        <form class="noe-auth__form" method="post" action="/auth/workspace">
             <input type="hidden" name="@Csrf.FormFieldName" value="@Csrf.RequestToken" />
             <input type="hidden" name="next" value="@Next" />
             @foreach (var choice in Workspaces)
             {
-                <button type="submit" name="workspaceId" value="@choice.WorkspaceId.Value">@choice.Name</button>
+                <button class="noe-auth__button noe-auth__button--outline noe-auth__button--choice" type="submit" name="workspaceId" value="@choice.WorkspaceId.Value">
+                    <span class="noe-auth__choiceicon"><NoeIcon Name="building-2" Size="NoeSize.Sm" /></span>
+                    <span class="noe-auth__choicename">@choice.Name</span>
+                    <NoeIcon Name="chevron-right" Size="NoeSize.Sm" Class="noe-auth__chevron" />
+                </button>
             }
             @if (Workspaces.Length == 0)
             {
-                <p>You have no active workspace memberships.</p>
+                <p class="noe-auth__notice"><NoeIcon Name="info" Size="NoeSize.Sm" />You have no active workspace memberships.</p>
             }
         </form>
     }
     else
     {
-        <form method="post" action="@($"/auth/{Action}")">
+        <form class="noe-auth__form" method="post" action="@($"/auth/{Action}")">
             <input type="hidden" name="@Csrf.FormFieldName" value="@Csrf.RequestToken" />
             <input type="hidden" name="next" value="@Next" />
             @if (Action == "invite")
             {
-                <label>Invitation token
-                    <input type="password" name="token" value="@InviteToken" required autocomplete="off" />
+                <label class="noe-auth__field">Invitation token
+                    <span class="noe-auth__control">
+                        <NoeIcon Name="ticket" Size="NoeSize.Sm" Class="noe-auth__fieldicon" />
+                        <input class="noe-auth__input noe-auth__input--mono" type="password" name="token" value="@InviteToken" required autocomplete="off" />
+                    </span>
                 </label>
             }
             @if (Action != "step-up")
             {
-                <label>Handle
-                    <input name="handle" value="@Handle" required autocomplete="username" autocapitalize="none"
-                           maxlength="32" minlength="2" spellcheck="false" />
+                <label class="noe-auth__field">Handle
+                    <span class="noe-auth__control">
+                        <NoeIcon Name="at-sign" Size="NoeSize.Sm" Class="noe-auth__fieldicon" />
+                        <input class="noe-auth__input noe-auth__input--mono" name="handle" value="@Handle" required autocomplete="username" autocapitalize="none"
+                               maxlength="32" minlength="2" spellcheck="false" />
+                    </span>
                 </label>
             }
-            <div class="auth-password-field">
+            <div class="noe-auth__field">
                 <label for="auth-passphrase">Password</label>
-                <div class="auth-password">
-                    <input id="auth-passphrase" type="password" name="passphrase"
+                <div class="noe-auth__control noe-auth__password">
+                    <NoeIcon Name="lock-keyhole" Size="NoeSize.Sm" Class="noe-auth__fieldicon" />
+                    <input id="auth-passphrase" class="noe-auth__input" type="password" name="passphrase"
                            autocomplete="@(NewAccount ? "new-password" : "current-password")"
                            aria-describedby="@(NewAccount ? "auth-password-hint" : null)"
                            required minlength="@(NewAccount ? 9 : 1)" maxlength="1024" />
-                    <button type="button" data-password-toggle aria-controls="auth-passphrase" hidden>Show password</button>
+                    <button class="noe-auth__reveal" type="button" data-password-toggle aria-controls="auth-passphrase"
+                            aria-label="Show password" aria-pressed="false" title="Show password" hidden>
+                        <NoeIcon Name="eye" Size="NoeSize.Sm" Class="noe-auth__reveal-show" />
+                        <NoeIcon Name="eye-off" Size="NoeSize.Sm" Class="noe-auth__reveal-hide" />
+                    </button>
                 </div>
                 @if (NewAccount)
                 {
@@ -129,18 +116,18 @@
             </div>
             @if (Error is not null)
             {
-                <p role="alert">@Error</p>
+                <p class="noe-auth__error" role="alert"><NoeIcon Name="circle-alert" Size="NoeSize.Sm" /><span>@Error</span></p>
             }
-            <button type="submit">@Submit</button>
+            <button class="noe-auth__button noe-auth__button--primary" type="submit"><NoeIcon Name="@SubmitIcon" Size="NoeSize.Sm" />@Submit</button>
         </form>
     }
     @if (Action == "login")
     {
-        <a href="/auth/invite">Use an invitation</a>
+        <a class="noe-auth__link" href="/auth/invite"><NoeIcon Name="ticket" Size="NoeSize.Sm" />Use an invitation</a>
     }
     else if (Action == "invite")
     {
-        <a href="/auth/login">Back to sign in</a>
+        <a class="noe-auth__link" href="/auth/login"><NoeIcon Name="arrow-left" Size="NoeSize.Sm" />Back to sign in</a>
     }
 </main>
 </body>
@@ -173,5 +160,12 @@
         "invite" => "Accept invitation",
         "step-up" => "Confirm password",
         _ => "Sign in",
+    };
+    private string SubmitIcon => Action switch
+    {
+        "setup" => "rocket",
+        "invite" => "user-plus",
+        "step-up" => "shield-check",
+        _ => "log-in",
     };
 }

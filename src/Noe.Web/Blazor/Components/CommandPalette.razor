@@ -1,34 +1,46 @@
 @* Command palette (T3 Code parity): Ctrl+K (noe-ui.js) plus global shortcuts from /js/noe-shortcuts.js.
-   Prefixes scope the search: > commands, @ Project Bots, # threads, : settings, ? keyboard shortcuts. *@
+   Prefixes scope the search: > commands, @ Project Bots, # threads, : settings, ? keyboard shortcuts.
+   The overlay stays Noe markup (not BbDialog/BbCommand): the combobox owns ranking, remote search, scopes and the
+   aria-activedescendant keyboard model; Bb parts (BbKbd, BbSpinner) and app-shell.css give it the Bb look. *@
 
 @if (State.IsPaletteOpen)
 {
-    <div class="noe-blz-overlay" @onclick="Close"></div>
-    <div class="noe-palette" role="dialog" aria-modal="true" aria-labelledby="noe-palette-title" data-scope="@_scope.ToString().ToLowerInvariant()">
+    <div class="noe-blz-overlay noe-palette-overlay" @onclick="Close"></div>
+    <div class="noe-palette" role="dialog" aria-modal="true" aria-labelledby="noe-palette-title" data-scope="@_scope.ToString().ToLowerInvariant()"
+         @onkeydown="OnPaletteKeyDown">
         <h2 id="noe-palette-title" class="noe-sr-only">Command palette</h2>
         <div class="noe-palette__search">
-            <NoeIcon Name="search" Size="NoeSize.Sm" />
+            <NoeIcon Name="search" Size="NoeSize.Sm" Class="noe-palette__icon" />
             @if (_scope != PaletteScope.All)
             {
-                <span class="noe-palette__scope" aria-hidden="true">@ScopeLabel(_scope)</span>
+                <span class="noe-palette__scope" aria-hidden="true"><NoeIcon Name="@CommandPaletteCatalog.ScopeIcon(_scope)" Size="NoeSize.Xs" />@ScopeLabel(_scope)</span>
             }
             <input class="noe-palette__input" type="search" placeholder="@Placeholder" autocomplete="off" spellcheck="false"
                    aria-label="Search commands, Project Bots, threads and settings"
                    aria-controls="noe-palette-results" aria-activedescendant="@ActiveId" role="combobox" aria-expanded="true"
                    @ref="_input" @bind="Query" @bind:event="oninput" @bind:after="OnQueryChangedAsync" @onkeydown="OnKeyDown" />
-            <kbd class="noe-kbd">Esc</kbd>
+            @if (_remotePending)
+            {
+                <BbSpinner Size="SpinnerSize.Small" Class="noe-palette__spinner" AriaLabel="Searching" />
+            }
+            <BbButton Variant="ButtonVariant.Ghost" Size="ButtonSize.Small" Class="noe-palette__esc" AriaLabel="Close command palette" OnClick="Close">
+                <BbKbd>Esc</BbKbd>
+            </BbButton>
         </div>
         <ul id="noe-palette-results" class="noe-palette__list" role="listbox" aria-label="Results">
             @if (_items.Count == 0)
             {
                 <li class="noe-palette__empty" role="presentation">
+                    <span class="noe-palette__empty-icon" aria-hidden="true"><NoeIcon Name="@(_term.Length == 0 ? "inbox" : "search-x")" /></span>
                     @if (_term.Length == 0)
                     {
-                        <text>Nothing here yet.</text>
+                        <strong class="noe-palette__empty-title">Nothing here yet.</strong>
+                        <span class="noe-palette__empty-body">Projects, threads and settings show up here as you use Noe.</span>
                     }
                     else
                     {
-                        <text>No matches for “@_term”.</text>
+                        <strong class="noe-palette__empty-title">No matches for “@_term”.</strong>
+                        <span class="noe-palette__empty-body">Try fewer letters, or narrow the search with <BbKbd>&gt;</BbKbd> commands, <BbKbd>@("@")</BbKbd> projects or <BbKbd>#</BbKbd> threads.</span>
                     }
                 </li>
             }
@@ -42,31 +54,39 @@
                 if (_term.Length == 0 && item.Group is { } group && group != lastGroup)
                 {
                     lastGroup = group;
-                    <li class="noe-palette__group-label" role="presentation">@group</li>
+                    <li class="noe-palette__group-label" role="presentation"><NoeIcon Name="@CommandPaletteCatalog.GroupIcon(group)" Size="NoeSize.Xs" />@group</li>
                 }
                 <li id="@($"noe-pal-{index}")" role="option" aria-selected="@(index == _selected ? "true" : "false")"
                     class="noe-palette__item @(index == _selected ? "is-selected" : null)" data-kind="@item.Scope.ToString().ToLowerInvariant()"
                     data-href="@(item.Href.StartsWith('/') ? item.Href : null)"
                     @onclick="() => ActivateAsync(item)" @onmouseenter="() => _selected = index">
-                    <span class="noe-palette__cat">@item.Category</span>
+                    <span class="noe-palette__tile" aria-hidden="true"><NoeIcon Name="@CommandPaletteCatalog.IconFor(item)" Size="NoeSize.Sm" /></span>
                     <span class="noe-palette__label">@item.Label</span>
+                    @if (_term.Length > 0)
+                    {
+                        <span class="noe-palette__cat">@item.Category</span>
+                    }
                     @if (item.Detail is { Length: > 0 } detail)
                     {
                         <span class="noe-palette__detail">@detail</span>
                     }
                     @if (item.Shortcut is { Length: > 0 } shortcut)
                     {
-                        <kbd class="noe-kbd">@shortcut</kbd>
+                        <BbKbd Class="noe-palette__kbd">@shortcut</BbKbd>
+                    }
+                    else if (item.Href != "#noop")
+                    {
+                        <NoeIcon Name="corner-down-left" Size="NoeSize.Xs" Class="noe-palette__enter" />
                     }
                 </li>
             }
         </ul>
         <div class="noe-palette__hints" aria-hidden="true">
-            <span><kbd class="noe-kbd">↑</kbd><kbd class="noe-kbd">↓</kbd> navigate</span>
-            <span><kbd class="noe-kbd">↵</kbd> open</span>
+            <span><BbKbd>↑</BbKbd><BbKbd>↓</BbKbd> navigate</span>
+            <span><BbKbd>↵</BbKbd> open</span>
             @foreach (var (prefix, _, label) in CommandPaletteCatalog.Prefixes)
             {
-                <span><kbd class="noe-kbd">@prefix</kbd> @label</span>
+                <span><BbKbd>@prefix</BbKbd> @label</span>
             }
         </div>
     </div>
@@ -97,6 +117,7 @@
     private bool _wasOpen;
     private bool _jsReady;
     private bool _isMac;
+    private bool _remotePending;
     private string? _pendingQuery;
     private CancellationTokenSource? _searchCts;
     private DotNetObjectReference<CommandPalette>? _self;
@@ -493,6 +514,14 @@
 
     private Task OnQueryChangedAsync() => SearchAsync(resetSelection: true);
 
+    /// <summary>Types <paramref name="query"/> into the open palette, as the input's oninput binding would.</summary>
+    internal async Task SetQueryAsync(string query)
+    {
+        Query = query;
+        await SearchAsync(resetSelection: true);
+        StateHasChanged();
+    }
+
     private async Task SearchAsync(bool resetSelection)
     {
         if (_jsReady)
@@ -546,6 +575,7 @@
 
         try
         {
+            _remotePending = true;
             if (term.Length > 0)
             {
                 // Show local hits immediately; only query the server once typing pauses.
@@ -556,6 +586,7 @@
             var remote = await reader.SearchCommandPaletteAsync(viewer.WorkspaceId, term, 20, ct);
             if (ct.IsCancellationRequested)
                 return;
+            _remotePending = false;
 
             var merged = _items.ToList();
             foreach (var item in remote)
@@ -577,6 +608,11 @@
         }
         catch (Exception ex) when (ex is InvalidOperationException or HttpRequestException)
         {
+        }
+        finally
+        {
+            if (!ct.IsCancellationRequested)
+                _remotePending = false;
         }
     }
 
@@ -622,10 +658,14 @@
             case "Enter" when _items.Count > 0:
                 await ActivateAsync(_items[Math.Clamp(_selected, 0, _items.Count - 1)], newTab: e.CtrlKey || e.MetaKey);
                 break;
-            case "Escape":
-                Close();
-                break;
         }
+    }
+
+    /// <summary>Escape anywhere inside the palette (input, Esc button) closes it; noe-ui.js leaves dialogs to themselves.</summary>
+    private void OnPaletteKeyDown(KeyboardEventArgs e)
+    {
+        if (e.Key == "Escape")
+            Close();
     }
 
     private void Move(int delta, bool wrap)

@@ -1,7 +1,9 @@
 @* Monaco DiffEditor (monaco.editor.createDiffEditor) with side-by-side / inline toggle and full syntax highlighting. *@
 <div class="noe-monaco noe-monaco--diff @Class" data-noe-monaco="diff" data-language="@_language" data-layout="@(_sideBySide ? "side-by-side" : "inline")">
     <div class="noe-monaco__toolbar">
-        <span class="noe-monaco__path noe-blz-mono" title="@Path">@(Path ?? "diff")</span>
+        <span class="noe-monaco__path noe-blz-mono" title="@Path">
+            <NoeIcon Name="@(Path is null ? "file-diff" : DevtoolsIcons.ForPath(Path))" Size="NoeSize.Xs" Class="noe-dt-filetype" data-ext="@DevtoolsIcons.Extension(Path)" /><span class="noe-monaco__pathtext">@(Path ?? "diff")</span>
+        </span>
         @if (Additions is not null || Deletions is not null)
         {
             <span class="noe-blz-diffstat noe-blz-mono">
@@ -10,20 +12,20 @@
             </span>
         }
         <span class="noe-monaco__spacer"></span>
+        <div class="noe-monaco__diffactions">
         <NoeCopyButton Label="Copy original file" Target="@OriginalCopyId" IconOnly="true" Class="noe-monaco__tool" />
         <NoeCopyButton Label="Copy modified file" Target="@ModifiedCopyId" IconOnly="true" Class="noe-monaco__tool" />
-        <label>
-            <span class="noe-sr-only">Language</span>
-            <select class="noe-select noe-monaco__lang" value="@_language" @onchange="ChangeLanguageAsync" aria-label="Diff language">
-                @foreach (var (id, label) in NoeLanguages.All)
-                {
-                    <option value="@id">@label</option>
-                }
-            </select>
-        </label>
-        <div class="noe-blz-segmented" role="group" aria-label="Diff layout">
-            <button type="button" class="noe-blz-segmented__btn" aria-pressed="@(_sideBySide ? "true" : "false")" @onclick="() => SetLayoutAsync(true)">Side by side</button>
-            <button type="button" class="noe-blz-segmented__btn" aria-pressed="@(!_sideBySide ? "true" : "false")" @onclick="() => SetLayoutAsync(false)">Inline</button>
+        <BbNativeSelect TValue="string" Value="@_language" ValueChanged="ChangeLanguageAsync" Size="NativeSelectSize.Small"
+                        AriaLabel="Diff language" Class="noe-dt-select noe-monaco__lang">
+            @foreach (var (id, label) in NoeLanguages.All)
+            {
+                <option value="@id">@label</option>
+            }
+        </BbNativeSelect>
+        <BbButtonGroup AriaLabel="Diff layout" Class="noe-dt-seg">
+            <BbButton Variant="ButtonVariant.Outline" Size="ButtonSize.Small" Class="noe-dt-seg__btn" aria-pressed="@(_sideBySide ? "true" : "false")" OnClick="() => SetLayoutAsync(true)"><NoeIcon Name="columns-2" Size="NoeSize.Xs" />Side by side</BbButton>
+            <BbButton Variant="ButtonVariant.Outline" Size="ButtonSize.Small" Class="noe-dt-seg__btn" aria-pressed="@(!_sideBySide ? "true" : "false")" OnClick="() => SetLayoutAsync(false)"><NoeIcon Name="rows-2" Size="NoeSize.Xs" />Inline</BbButton>
+        </BbButtonGroup>
         </div>
     </div>
     <div class="noe-monaco__surface" style="@($"height:{Height}")">
@@ -121,9 +123,9 @@
             await InvokeModuleVoidAsync("/js/noe-monaco.js", "setDiffLayout", _diffId, sideBySide);
     }
 
-    private async Task ChangeLanguageAsync(ChangeEventArgs e)
+    private async Task ChangeLanguageAsync(string? language)
     {
-        _language = e.Value?.ToString() ?? "plaintext";
+        _language = string.IsNullOrWhiteSpace(language) ? "plaintext" : language;
         if (_diffId is not null)
             await InvokeModuleVoidAsync("/js/noe-monaco.js", "updateDiff", _diffId, Original ?? string.Empty, Modified ?? string.Empty, _language);
     }

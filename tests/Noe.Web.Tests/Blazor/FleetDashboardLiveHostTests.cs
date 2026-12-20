@@ -79,7 +79,7 @@ public sealed class FleetDashboardLiveHostTests : IAsyncDisposable
         Assert.Contains("Sign in again to see fleet telemetry", html);
         Assert.DoesNotContain("Preview baseline", html);
         Assert.DoesNotContain("data-server=\"alpha\"", html);
-        Assert.Contains("type=\"submit\" class=\"noe-btn noe-btn--accent noe-blz-touch\" disabled", html);
+        Assert.Matches(@"<button type=""submit"" class=""[^""]*noe-fleet__submit""[^>]*\sdisabled[\s=>]", html);
     }
 
     [Fact]
@@ -200,6 +200,7 @@ public sealed class FleetDashboardLiveHostTests : IAsyncDisposable
             .AddSingleton(_fleet)
             .AddSingleton<INoeRealtimeBroker>(_broker)
             .AddScoped<NoeCircuitContext>()
+            .AddBlueprintTestServices()
             .BuildServiceProvider();
     }
 

@@ -1,4 +1,5 @@
-@* Chat Markdown with Monaco-colorized fenced code blocks (C#, Markdown, …), 1-click Copy and Open in Monaco. *@
+@* Chat Markdown with Monaco-colorized fenced code blocks (C#, Markdown, …), 1-click Copy and Open in Monaco.
+   Prose spacing under Bb's preflight comes from blueprint-theme.css (.noe-mdcode__text) and blazor-app.css. *@
 <div class="noe-mdcode md @Class" @ref="_root" data-streaming="@(Streaming ? "true" : null)">
     @for (var i = 0; i < _segments.Count; i++)
     {
@@ -11,13 +12,13 @@
         {
             <figure class="noe-codeblock" data-lang="@segment.Language" @key="i">
                 <figcaption class="noe-codeblock__bar">
-                    <span class="noe-codeblock__lang">@NoeLanguages.Label(segment.Language)</span>
+                    <span class="noe-codeblock__lang"><NoeIcon Name="file-code" Size="NoeSize.Xs" />@NoeLanguages.Label(segment.Language)</span>
                     <span class="noe-codeblock__actions">
-                        <NoeCopyButton Label="@($"Copy {NoeLanguages.Label(segment.Language)} code")" Target="@($"{_id}-{i}")" />
-                        <button type="button" class="noe-btn noe-btn--ghost noe-btn--sm noe-blz-touch" @onclick="() => OpenAsync(segment)"
-                                aria-label="Open in Monaco editor">
-                            <NoeIcon Name="file-code" Size="NoeSize.Xs" />Open in editor
-                        </button>
+                        <NoeCopyButton Label="@($"Copy {NoeLanguages.Label(segment.Language)} code")" Target="@($"{_id}-{i}")" IconOnly="true" />
+                        <BbButton Variant="ButtonVariant.Ghost" Size="ButtonSize.Small" Class="noe-codeblock__open"
+                                  OnClick="() => OpenAsync(segment)" aria-label="Open in Monaco editor" title="Open in editor">
+                            <NoeIcon Name="panel-right-open" Size="NoeSize.Xs" /><span class="noe-codeblock__openlabel">Open in editor</span>
+                        </BbButton>
                     </span>
                 </figcaption>
                 <div class="noe-codeblock__colorized" data-noe-colorize="@segment.Language" aria-hidden="true"></div>

@@ -104,7 +104,7 @@ public sealed partial class ThreadActionsTests : IDisposable
     {
         var services = new ServiceCollection();
         services.AddLogging();
-        services.AddNoeBlazorUi(o => o.DatabasePath = Path.Combine(_dir.FullName, "ui-state.db"));
+        services.AddNoeBlazorUi(o => o.DatabasePath = Path.Combine(_dir.FullName, "ui-state.db")).AddBlueprintTestServices();
         using var provider = services.BuildServiceProvider();
         var store = Assert.IsType<SqliteNoeThreadPreferenceStore>(provider.GetRequiredService<INoeThreadPreferenceStore>());
         Assert.Equal(Path.Combine(_dir.FullName, "thread-prefs.db"), store.DatabasePath);
@@ -115,7 +115,7 @@ public sealed partial class ThreadActionsTests : IDisposable
     {
         var services = new ServiceCollection();
         services.AddLogging();
-        services.AddNoeBlazorUi();
+        services.AddNoeBlazorUi().AddBlueprintTestServices();
         using var provider = services.BuildServiceProvider();
         Assert.IsType<InMemoryNoeThreadPreferenceStore>(provider.GetRequiredService<INoeThreadPreferenceStore>());
     }
@@ -245,7 +245,7 @@ public sealed partial class ThreadActionsTests : IDisposable
         var treeService = Substitute.For<INoeProjectThreadTreeService>();
         treeService.GetTreeAsync(Arg.Any<ViewerContext>(), Arg.Any<ProjectId>(), Arg.Any<CancellationToken>()).Returns(tree);
         services.AddSingleton(treeService);
-        services.AddNoeBlazorUi();
+        services.AddNoeBlazorUi().AddBlueprintTestServices();
         await using var provider = services.BuildServiceProvider();
         await using var state = new NoeAppState(provider);
         state.UseViewer(viewer ?? Viewer);
@@ -350,6 +350,7 @@ public sealed partial class ThreadActionsTests : IDisposable
     {
         var services = new ServiceCollection();
         services.AddLogging();
+        services.AddBlueprintTestServices();
         services.AddSingleton<NavigationManager>(new TestNavigationManager("/"));
         var treeService = Substitute.For<INoeProjectThreadTreeService>();
         services.AddSingleton(treeService);

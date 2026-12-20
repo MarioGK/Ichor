@@ -1,8 +1,15 @@
 @page "/not-found"
 @inherits ComponentBase
 <PageTitle>Not found · Noe</PageTitle>
-<section class="noe-blz-page noe-blz-empty" aria-labelledby="noe-nf-title">
-    <h1 id="noe-nf-title">Page not found</h1>
-    <p class="noe-muted">That address doesn't match a Project Bot or page.</p>
-    <a class="noe-btn noe-btn--accent" href="/">Back to inbox</a>
+@* Also rendered statically by MissingRoute.razor (no circuit), so it holds links only: no handlers. *@
+<section class="noe-page noe-notfound" aria-labelledby="noe-nf-title">
+    <BbEmpty Class="noe-notfound__empty">
+        <span class="noe-notfound__tile" aria-hidden="true"><NoeIcon Name="map-pin-off" Size="NoeSize.Lg" /></span>
+        <p class="noe-notfound__code">Error 404</p>
+        <h1 id="noe-nf-title" class="noe-page__title">Page not found</h1>
+        <p class="noe-page__description noe-notfound__body">That address doesn't match a Project Bot or page. It may have moved, or the link is incomplete.</p>
+        <div class="noe-notfound__actions">
+            <BbButton Href="/" Class="noe-blz-touch"><NoeIcon Name="house" Size="NoeSize.Sm" />Back to inbox</BbButton>
+        </div>
+    </BbEmpty>
 </section>

@@ -113,7 +113,7 @@ public sealed partial class DemoAndOnboardingFlowTests(DemoAndOnboardingFlowTest
         services.AddSingleton<INoeRichProjectionReader>(static sp =>
             sp.GetRequiredService<SeededNoeProjectionReader>());
         services.AddSingleton<NavigationManager>(new TestNavigationManager(route));
-        services.AddNoeBlazorUi();
+        services.AddNoeBlazorUi().AddBlueprintTestServices();
         return services.BuildServiceProvider();
     }
 
@@ -141,6 +141,15 @@ public sealed partial class DemoAndOnboardingFlowTests(DemoAndOnboardingFlowTest
 
     [GeneratedRegex(@"kanban|board__column|noe-column|data-column", RegexOptions.IgnoreCase)]
     private static partial Regex KanbanPattern();
+
+    private static string RepoRoot()
+    {
+        var dir = new DirectoryInfo(AppContext.BaseDirectory);
+        while (dir is not null && !File.Exists(Path.Combine(dir.FullName, "Noe.slnx")))
+            dir = dir.Parent;
+        Assert.NotNull(dir);
+        return dir.FullName;
+    }
 
     private static void AssertZeroDatastar(string html)
     {
@@ -190,6 +199,7 @@ public sealed partial class DemoAndOnboardingFlowTests(DemoAndOnboardingFlowTest
     [InlineData("/analytics", "Analytics</h1>", "data-section=\"analytics\"", "Estimated cost", "noe-cost")]
     [InlineData("/audit", "Audit</h1>", "data-section=\"audit\"", "pow.verify", "secret.rotate")]
     [InlineData("/onboarding", "Onboarding</h1>", "data-section=\"onboarding\"", "NetBird mesh", "Golden sandbox image")]
+    [InlineData("/p/demo/showcase", "Demo</h1>", "aria-label=\"Demo views\"", "aria-label=\"Sending is unavailable in Demo\"", "Read-only preview with sample data.")]
     [InlineData("/settings", "Settings</h1>", "Providers", "Enabled models", "Models")]
     [InlineData("/settings/team", "Settings</h1>", "Providers", "Create team", "aria-current=\"page\"")]
     [InlineData("/settings/voice", "Voice input order", "Model audio", "Browser speech recognition", "HomeLab speech proxy")]
@@ -307,6 +317,104 @@ public sealed partial class DemoAndOnboardingFlowTests(DemoAndOnboardingFlowTest
         Assert.Equal(6, Regex.Matches(html, "data-available=\"true\"").Count);
         Assert.Equal(6, Regex.Matches(html, "data-state=\"done\"").Count);
         Assert.DoesNotContain("Needs setup", text, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task OnboardingRoute_RendersIconStepperWithPerStepActions()
+    {
+        await using var services = CreateComponentServices(route: "/onboarding", allowAnonymousLocalViewer: true);
+
+        var html = await RenderAsync<OperationalPages>(services);
+
+        // Page icon tile (rocket) beside the h1, then a check/circle stepper with one action link per step.
+        Assert.Matches(@"class=""noe-ops__pageicon"" data-icon=""rocket""", html);
+        Assert.Equal(6, Regex.Matches(html, @"class=""noe-ops__stepmark"" data-state=""done""[^>]*>\s*<svg[^>]*data-icon=""circle-check""").Count);
+        Assert.Equal(6, Regex.Matches(html, @"<a [^>]*class=""[^""]*noe-ops__stepaction").Count);
+        Assert.Contains("href=\"/settings/vault\"", html, StringComparison.Ordinal);
+        Assert.Contains("href=\"/settings/repositories\"", html, StringComparison.Ordinal);
+        Assert.Matches(@"noe-ops__readybadge""[^>]*data-icon=""shield-check""", html);
+    }
+
+    [Theory]
+    [InlineData("/sandboxes", "package")]
+    [InlineData("/events", "zap")]
+    [InlineData("/analytics", "chart-line")]
+    [InlineData("/audit", "scroll-text")]
+    [InlineData("/recoverability", "life-buoy")]
+    public async Task OperationalRoutes_LeadWithTheirPageIconAndBadgeStatusesWithIcons(string route, string icon)
+    {
+        await using var services = CreateComponentServices(route: route, allowAnonymousLocalViewer: true);
+
+        var html = await RenderAsync<OperationalPages>(services);
+
+        Assert.Contains($"class=\"noe-ops__pageicon\" data-icon=\"{icon}\"", html, StringComparison.Ordinal);
+        Assert.Matches(@"<button[^>]*noe-ops__refresh", html);
+        switch (route)
+        {
+            case "/sandboxes":
+                // Running sandboxes carry the activity icon, rows lead with a package tile and a copy button, and
+                // the inventory exports as CSV.
+                Assert.Matches(@"noe-ops__state""[^>]*data-icon=""activity""", html);
+                Assert.Contains("aria-label=\"Copy sandbox name sbx-us-01\"", html, StringComparison.Ordinal);
+                Assert.Matches(@"<a href=""data:text/csv;charset=utf-8,Sandbox%2CPool[^""]*""[^>]*noe-ops__export", html);
+                Assert.Matches(@"<a [^>]*download=""noe-sandboxes.csv""", html);
+                break;
+            case "/events":
+                Assert.Matches(@"noe-ops__handler-state[^>]*data-active=""true""[^>]*>\s*<svg[^>]*data-icon=""circle-check""", html);
+                Assert.Matches(@"noe-ops__handler-state[^>]*data-active=""false""[^>]*>\s*<svg[^>]*data-icon=""hand""", html);
+                Assert.Matches(@"aria-label=""Copy event ID [^""]+""", html);
+                break;
+            case "/recoverability":
+                Assert.Matches(@"noe-ops__health""[^>]*data-icon=""shield-check""", html);
+                Assert.Matches(@"noe-ops__health""[^>]*data-icon=""triangle-alert""", html);
+                Assert.Contains("1 of 9 recovery check needs attention", WebUtility.HtmlDecode(html), StringComparison.Ordinal);
+                break;
+            case "/analytics":
+                Assert.Matches(@"noe-ops__trend""[^>]*data-direction=""(up|down|flat)""", html);
+                break;
+        }
+    }
+
+    [Fact]
+    public void Csv_QuotesCellsAndNeutralizesFormulas()
+    {
+        var href = OperationalPages.Csv(["Name", "Note"], [["=cmd()", "a,b"], ["plain", "say \"hi\""]]);
+        var csv = Uri.UnescapeDataString(href["data:text/csv;charset=utf-8,".Length..]);
+
+        Assert.StartsWith("data:text/csv;charset=utf-8,", href, StringComparison.Ordinal);
+        Assert.Equal("Name,Note\r\n'=cmd(),\"a,b\"\r\nplain,\"say \"\"hi\"\"\"\r\n", csv);
+    }
+
+    [Fact]
+    public async Task DemoShowcase_UsesRoleIconsComposerToolbarAndStatusIcons()
+    {
+        await using var services = CreateComponentServices(route: "/p/demo/showcase", allowAnonymousLocalViewer: true);
+
+        var html = await RenderAsync<DemoProject>(services);
+
+        Assert.Contains("Demo</h1>", html, StringComparison.Ordinal);
+        Assert.Matches(@"noe-showcase-chat__avatar--user""[^>]*>\s*<svg[^>]*data-icon=""user""", html);
+        Assert.Matches(@"noe-showcase-chat__avatar""[^>]*>\s*<svg[^>]*>\s*<use href=""[^""]*#icon-bot""", html);
+        Assert.Contains("aria-label=\"Attach a file (disabled in Demo)\"", html, StringComparison.Ordinal);
+        Assert.Contains("aria-label=\"Voice input (disabled in Demo)\"", html, StringComparison.Ordinal);
+        Assert.Contains("aria-label=\"Sending is unavailable in Demo\"", html, StringComparison.Ordinal);
+        Assert.Equal(2, Regex.Matches(html, @"aria-label=""Copy message""").Count);
+        Assert.Matches(@"noe-showcase-chat__proof""[^>]*>\s*<svg[^>]*data-icon=""shield-check""", html);
+    }
+
+    [Fact]
+    public async Task AnalyticsRoute_OffersUsagePeriodsAsToggleGroupAndKeepsLoadedState()
+    {
+        await using var services = CreateComponentServices(route: "/analytics", allowAnonymousLocalViewer: true);
+
+        var html = await RenderAsync<OperationalPages>(services);
+
+        Assert.Contains("data-section=\"analytics\"", html, StringComparison.Ordinal);
+        Assert.Contains("aria-busy=\"false\"", html, StringComparison.Ordinal);
+        Assert.Contains("aria-label=\"Usage period\"", html, StringComparison.Ordinal);
+        foreach (var period in new[] { "Last 24 hours", "Last 7 days", "Last 30 days", "Last 90 days" })
+            Assert.Contains($"aria-label=\"{period}\"", html, StringComparison.Ordinal);
+        Assert.DoesNotContain("role=\"alert\"", html, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -509,16 +617,26 @@ public sealed partial class DemoAndOnboardingFlowTests(DemoAndOnboardingFlowTest
         await state.EnsureInitializedAsync();
         state.SetNewProjectOpen(true);
 
-        var html = await RenderAsync<NewProjectModal>(services);
+        // NewProjectModal is a BbDialog: its overlay only renders in an interactive circuit (role="dialog",
+        // aria-modal="true" and focus on the Name field are checked in the browser). The static renderer
+        // covers the dialog body, and the modal source must keep wiring that body into the BbDialog.
+        var html = await RenderAsync<NewProjectForm>(services);
         var text = Decode(html);
 
         AssertZeroDatastar(html);
-        Assert.Contains("role=\"dialog\"", html, StringComparison.Ordinal);
-        Assert.Contains("aria-modal=\"true\"", html, StringComparison.Ordinal);
-        Assert.Contains("New multi-repo project", text, StringComparison.Ordinal);
+        Assert.Contains("id=\"noe-newproj-name\"", html, StringComparison.Ordinal);
+        Assert.Contains("id=\"noe-newproj-slug\"", html, StringComparison.Ordinal);
+        Assert.Contains("id=\"noe-newproj-path-0\"", html, StringComparison.Ordinal);
         Assert.Contains("Repositories", text, StringComparison.Ordinal);
         Assert.Contains("Local path", text, StringComparison.Ordinal);
         Assert.Contains("Add repository", text, StringComparison.Ordinal);
+        Assert.Contains("Create project", text, StringComparison.Ordinal);
+        Assert.Contains("aria-label=\"Remove repository 1\"", html, StringComparison.Ordinal);
+
+        var modal = File.ReadAllText(Path.Combine(RepoRoot(), "src", "Noe.Web", "Blazor", "Components", "NewProjectModal.razor"));
+        Assert.Contains("<BbDialog Open=\"State.IsNewProjectOpen\"", modal, StringComparison.Ordinal);
+        Assert.Contains("New multi-repo project", modal, StringComparison.Ordinal);
+        Assert.Contains("<NewProjectForm />", modal, StringComparison.Ordinal);
         Assert.Contains("Create project", text, StringComparison.Ordinal);
     }
 }

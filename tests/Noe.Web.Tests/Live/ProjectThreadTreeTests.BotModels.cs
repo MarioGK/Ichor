@@ -1,3 +1,4 @@
+using Noe.Web.Tests.Blazor;
 using Microsoft.Extensions.DependencyInjection;
 using Noe.Abstractions.Ui;
 using Noe.Contracts.Ui;
@@ -33,7 +34,7 @@ public sealed partial class ProjectThreadTreeTests
         services.AddSingleton(teams);
         services.AddSingleton(dispatcher);
         services.AddSingleton<INoeBlazorViewerAccessor>(new FixedViewer(_ownerA));
-        services.AddNoeBlazorUi();
+        services.AddNoeBlazorUi().AddBlueprintTestServices();
         await using var provider = services.BuildServiceProvider();
         await using (var scope = provider.CreateAsyncScope())
         {

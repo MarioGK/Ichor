@@ -32,7 +32,7 @@ public sealed class T3MobileLayoutTests
         await using var services = new ServiceCollection()
             .AddLogging()
             .AddNoeSeededProjections()
-            .AddNoeBlazorUi()
+            .AddNoeBlazorUi().AddBlueprintTestServices()
             .AddSingleton<INoeBlazorViewerAccessor>(new Viewer())
             .AddSingleton<NavigationManager>(new Navigation())
             .BuildServiceProvider();
@@ -63,6 +63,10 @@ public sealed class T3MobileLayoutTests
         Assert.Contains("aria-controls=\"noe-app-nav\" aria-expanded=\"true\"", html);
         Assert.Contains("data-nav-open=\"true\"", html);
         Assert.Contains("id=\"noe-app-nav\"", html);
+        // One nav element serves both the desktop rail and the phone drawer: ids and controls never repeat.
+        Assert.Single(System.Text.RegularExpressions.Regex.Matches(html, "id=\"noe-app-nav\""));
+        Assert.Single(System.Text.RegularExpressions.Regex.Matches(html, "<nav\\b"));
+        Assert.Contains("aria-label=\"Close navigation\"", html);
         Assert.Contains("noe-app__scrim", html);
         Assert.Contains("noe-app__unread", html);
         Assert.Contains("href=\"/settings\"", html);

@@ -1,0 +1,1408 @@
+/* Fleet & Spend (/fleet, Settings → Fleet) and the operational pages (/sandboxes, /events, /analytics, /audit,
+   /onboarding, /recoverability). Page frame, headers and gutters come from layout.css (.noe-page, .noe-section,
+   .noe-grid-auto); Bb cards, badges, buttons, alerts and progress bars carry the surfaces. This sheet only adds the
+   dashboard pieces: stat tiles, tables, meters and the Noe-drawn charts. */
+
+/* ---------------------------------------------------------------- Shared ops primitives */
+
+.noe-ops,
+.noe-fleet {
+  min-width: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.noe-ops__label {
+  font-size: var(--noe-text-xs);
+  font-weight: 500;
+  color: var(--noe-text-muted);
+  line-height: var(--noe-leading-tight);
+}
+
+.noe-ops__hint {
+  margin: 0;
+  font-size: var(--noe-text-xs);
+  line-height: var(--noe-leading);
+  color: var(--noe-text-muted);
+  overflow-wrap: anywhere;
+}
+
+.noe-ops__value {
+  font-size: var(--noe-text-xl);
+  font-weight: 600;
+  line-height: var(--noe-leading-tight);
+  letter-spacing: var(--noe-tracking-tight);
+  color: var(--noe-text);
+  overflow-wrap: anywhere;
+}
+
+.noe-ops__subtitle {
+  display: flex;
+  align-items: center;
+  gap: var(--noe-space-2);
+  font-size: var(--noe-text-body);
+}
+
+.noe-ops__subtitle > svg {
+  color: var(--noe-text-muted);
+}
+
+.noe-ops__demo {
+  margin-inline-end: var(--noe-space-1-5);
+  vertical-align: 1px;
+}
+
+/* Page and section header: an icon tile beside the title, like the Settings provider cards. */
+.noe-ops__headline {
+  display: flex;
+  flex: 1 1 20rem;
+  align-items: flex-start;
+  gap: var(--noe-space-3);
+  min-width: 0;
+}
+
+.noe-ops__headline > :is(.noe-page__heading, .noe-section__heading) {
+  flex: 1 1 auto;
+}
+
+.noe-ops__pageicon {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  border: 1px solid var(--noe-action-border);
+  border-radius: var(--noe-radius-md);
+  background: var(--noe-action-soft);
+  color: var(--noe-action);
+}
+
+.noe-section__header .noe-ops__pageicon {
+  width: 32px;
+  height: 32px;
+  border-radius: var(--noe-radius-sm);
+}
+
+/* Icon chips (KPI tiles, recovery tiles, readiness) and inline status badges share one tone scale. */
+.noe-ops__chip {
+  --noe-ops-tone: var(--noe-text-muted);
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: var(--noe-radius-sm);
+  background: color-mix(in oklab, var(--noe-ops-tone) 14%, transparent);
+  color: var(--noe-ops-tone);
+}
+
+.noe-ops__chip--lg {
+  width: 44px;
+  height: 44px;
+  border-radius: var(--noe-radius-md);
+}
+
+:is(.noe-ops, .noe-fleet) [data-tone="action"] { --noe-ops-tone: var(--noe-action); }
+:is(.noe-ops, .noe-fleet) [data-tone="good"] { --noe-ops-tone: var(--noe-verified); }
+:is(.noe-ops, .noe-fleet) [data-tone="warning"] { --noe-ops-tone: var(--noe-status-waiting); }
+:is(.noe-ops, .noe-fleet) [data-tone="danger"] { --noe-ops-tone: var(--noe-status-failed); }
+
+.noe-ops__badge {
+  gap: var(--noe-space-1);
+  white-space: nowrap;
+}
+
+.noe-ops__badge > svg {
+  flex: none;
+}
+
+.noe-ops__count {
+  min-width: 1.5rem;
+  justify-content: center;
+  font-variant-numeric: tabular-nums;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .noe-ops__spin {
+    animation: noe-blz-spin 1.2s linear infinite;
+  }
+}
+
+/* KPI tiles: as many 11rem columns as fit (they grow to fill wide screens); two per row on phones. */
+.noe-ops__stats {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 11rem), 1fr));
+}
+
+.noe-ops__stat {
+  transition: border-color var(--noe-dur-fast) var(--noe-ease);
+}
+
+.noe-ops__stat:hover {
+  border-color: var(--noe-border-strong);
+}
+
+.noe-ops__stathead {
+  display: flex;
+  align-items: center;
+  gap: var(--noe-space-2);
+  min-width: 0;
+}
+
+.noe-ops__stathead + .noe-ops__value {
+  margin-top: var(--noe-space-1);
+}
+
+.noe-ops__trend {
+  --noe-ops-tone: var(--noe-text-muted);
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--noe-space-1);
+  font-size: var(--noe-text-xs);
+  color: var(--noe-text-muted);
+}
+
+.noe-ops__trend > svg,
+.noe-ops__trend > .noe-num {
+  color: var(--noe-ops-tone);
+}
+
+.noe-ops__trend > .noe-num {
+  font-weight: 600;
+}
+
+.noe-ops__stat > .noe-ops__statbody,
+.noe-ops__tile > .noe-ops__tilebody {
+  display: flex;
+  flex-direction: column;
+  gap: var(--noe-space-1-5);
+  height: 100%;
+}
+
+.noe-ops__statbar {
+  height: 4px;
+  margin-top: var(--noe-space-1);
+}
+
+/* Refresh and filters: one row next to the title; full width with 44px targets on phones. */
+.noe-ops__actions {
+  gap: var(--noe-space-2);
+}
+
+.noe-ops__refresh svg {
+  flex: none;
+}
+
+.noe-ops__period {
+  gap: 2px;
+  padding: 2px;
+  border: 1px solid var(--noe-border);
+  border-radius: var(--noe-radius-md);
+  background: var(--noe-surface-1);
+}
+
+.noe-ops__period > button {
+  min-width: 44px;
+  height: 32px;
+  padding-inline: var(--noe-space-2);
+  border-radius: var(--noe-radius-sm);
+  font-size: var(--noe-text-xs);
+  font-variant-numeric: tabular-nums;
+}
+
+.noe-ops__alert .noe-ops__retry {
+  margin-top: var(--noe-space-3);
+}
+
+.noe-ops__alert [class*="bb:text-sm"] {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+}
+
+.noe-ops__empty {
+  padding: var(--noe-space-8) var(--noe-space-4);
+  border: 1px dashed var(--noe-border);
+  border-radius: var(--noe-radius-lg);
+}
+
+.noe-ops__empty svg {
+  color: var(--noe-text-muted);
+}
+
+/* Loading: placeholder tiles and a table block in the same footprint as the data, so nothing jumps. */
+.noe-ops__loading {
+  display: flex;
+  flex-direction: column;
+  gap: var(--noe-space-4);
+}
+
+.noe-ops__skeleton-tile {
+  height: 5.5rem;
+  border-radius: var(--noe-radius-lg);
+}
+
+.noe-ops__skeleton-block {
+  height: 12rem;
+  border-radius: var(--noe-radius-lg);
+}
+
+/* Cards that hold a table or a list sit flush: rows draw their own padding. */
+.noe-ops__card > :is(.noe-table-wrap, .noe-usage-models__scroll, .noe-ops__recent) {
+  padding: 0;
+}
+
+.noe-ops__card .noe-table-wrap {
+  border: 0;
+  border-radius: inherit;
+  background: transparent;
+}
+
+/* ---------------------------------------------------------------- Tables (Bb table styling) */
+
+.noe-ops-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--noe-text-sm);
+  text-align: start;
+}
+
+.noe-ops-table th {
+  height: 40px;
+  padding: 0 var(--noe-space-4);
+  border-bottom: 1px solid var(--noe-border);
+  background: transparent;
+  color: var(--noe-text-muted);
+  font-size: var(--noe-text-xs);
+  font-weight: 500;
+  text-align: start;
+  white-space: nowrap;
+}
+
+.noe-ops-table td,
+.noe-ops-table tbody th {
+  height: auto;
+  padding: var(--noe-space-3) var(--noe-space-4);
+  border-bottom: 1px solid var(--noe-border);
+  color: var(--noe-text);
+  font-size: var(--noe-text-sm);
+  font-weight: 400;
+  vertical-align: middle;
+}
+
+.noe-ops-table tbody tr:last-child > * {
+  border-bottom: 0;
+}
+
+.noe-ops-table tbody tr {
+  transition: background-color var(--noe-dur-fast) var(--noe-ease);
+}
+
+.noe-ops-table tbody tr:hover {
+  background: color-mix(in oklab, var(--noe-surface-2) 60%, transparent);
+}
+
+.noe-ops-table :is(th, td).is-num {
+  text-align: end;
+  font-variant-numeric: tabular-nums;
+}
+
+.noe-ops-table .is-mono {
+  font-family: var(--noe-font-mono);
+  font-size: var(--noe-text-xs);
+  overflow-wrap: anywhere;
+}
+
+.noe-ops-table--wide {
+  min-width: 40rem;
+}
+
+/* Row identity: an icon tile, the id (truncated, full value in the tooltip) and an icon-only copy button. */
+.noe-ops__namecell {
+  display: flex;
+  align-items: center;
+  gap: var(--noe-space-2);
+  min-width: 0;
+}
+
+.noe-ops__rowicon {
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border: 1px solid var(--noe-border);
+  border-radius: var(--noe-radius-sm);
+  background: var(--noe-surface-2);
+  color: var(--noe-text-muted);
+}
+
+.noe-ops__id {
+  min-width: 0;
+  overflow: hidden;
+  font-family: var(--noe-font-mono);
+  font-size: var(--noe-text-xs);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.noe-ops__copy {
+  flex: none;
+  color: var(--noe-text-muted);
+  opacity: 0.7;
+  transition: opacity var(--noe-dur-fast) var(--noe-ease);
+}
+
+:is(tr, li):is(:hover, :focus-within) .noe-ops__copy,
+.noe-ops__copy:focus-visible {
+  opacity: 1;
+}
+
+.noe-ops__readinesscell,
+.noe-ops__failures {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--noe-space-1-5);
+}
+
+.noe-ops__readinesscell > svg {
+  color: var(--noe-text-muted);
+}
+
+.noe-ops__readinesscell[data-ready="true"] > svg {
+  color: var(--noe-verified);
+}
+
+.noe-ops__failures[data-failing="true"] {
+  color: var(--noe-status-failed);
+  font-weight: 600;
+}
+
+.noe-ops__modelname {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--noe-space-2);
+}
+
+.noe-ops__modelname .noe-ops__rowicon {
+  width: 24px;
+  height: 24px;
+  color: var(--noe-action);
+}
+
+/* Phones and narrow Settings panes: inventory rows become stacked cards with labeled fields. */
+@media (max-width: 960px) {
+  .noe-ops__inventory .noe-ops-table thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+
+  .noe-ops__inventory .noe-ops-table tbody {
+    display: block;
+  }
+
+  .noe-ops__inventory .noe-ops-table tr {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: var(--noe-space-2) var(--noe-space-3);
+    padding: var(--noe-space-3) var(--noe-space-4);
+    border-bottom: 1px solid var(--noe-border);
+  }
+
+  .noe-ops__inventory .noe-ops-table tbody tr:last-child {
+    border-bottom: 0;
+  }
+
+  .noe-ops__inventory .noe-ops-table td {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 2px;
+    min-height: 0;
+    padding: 0;
+    border: 0;
+    text-align: start;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
+  .noe-ops__inventory .noe-ops-table td:first-child {
+    grid-column: 1 / -1;
+    flex-direction: row;
+    align-items: center;
+    font-size: var(--noe-text-sm);
+    font-weight: 600;
+  }
+
+  .noe-ops__inventory .noe-ops-table .noe-ops__namecell .noe-ops__id {
+    font-size: var(--noe-text-sm);
+  }
+
+  .noe-ops__inventory .noe-ops-table td[data-label]::before {
+    content: attr(data-label);
+    color: var(--noe-text-muted);
+    font-family: var(--noe-font-sans);
+    font-size: var(--noe-text-xs);
+    font-weight: 400;
+  }
+}
+
+/* ---------------------------------------------------------------- Recoverability */
+
+.noe-ops__tiles {
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 15rem), 1fr));
+}
+
+.noe-ops__tilehead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--noe-space-2);
+  margin-bottom: var(--noe-space-1);
+}
+
+.noe-ops__tiletitle {
+  font-size: var(--noe-text-sm);
+  overflow-wrap: anywhere;
+}
+
+.noe-ops__tile {
+  transition: border-color var(--noe-dur-fast) var(--noe-ease);
+}
+
+.noe-ops__tile:hover {
+  border-color: var(--noe-border-strong);
+}
+
+.noe-ops__health {
+  flex: none;
+}
+
+.noe-ops__tile[data-health="warning"] { border-color: color-mix(in oklab, var(--noe-status-waiting) 40%, var(--noe-border)); }
+.noe-ops__tile[data-health="critical"] { border-color: color-mix(in oklab, var(--noe-status-failed) 45%, var(--noe-border)); }
+
+/* ---------------------------------------------------------------- Events */
+
+/* Wide screens: handlers and recent events side by side. */
+.noe-ops__columns {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--noe-page-gap);
+  align-items: start;
+}
+
+@media (min-width: 1600px) {
+  .noe-ops__columns {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  }
+}
+
+.noe-ops__recent {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.noe-ops__row {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--noe-space-1) var(--noe-space-3);
+  padding: var(--noe-space-3) var(--noe-space-4);
+  transition: background-color var(--noe-dur-fast) var(--noe-ease);
+}
+
+.noe-ops__row:hover {
+  background: color-mix(in oklab, var(--noe-surface-2) 60%, transparent);
+}
+
+.noe-ops__row .noe-ops__rowicon[data-routing="react"] {
+  color: var(--noe-action);
+}
+
+.noe-ops__rowmeta {
+  display: flex;
+  align-items: center;
+  gap: var(--noe-space-1);
+}
+
+.noe-ops__row + .noe-ops__row {
+  border-top: 1px solid var(--noe-border);
+}
+
+.noe-ops__rowmain {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.noe-ops__rowmain strong {
+  font-size: var(--noe-text-sm);
+  font-weight: 500;
+}
+
+.noe-ops__time {
+  flex: none;
+  font-size: var(--noe-text-xs);
+  color: var(--noe-text-muted);
+  white-space: nowrap;
+}
+
+/* ---------------------------------------------------------------- Analytics */
+
+.noe-cost {
+  display: flex;
+  flex-direction: column;
+  gap: var(--noe-space-3);
+  margin: 0;
+}
+
+.noe-cost figcaption,
+.noe-cost-axis,
+.noe-cost-dates {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--noe-space-2);
+}
+
+.noe-cost figcaption {
+  flex-wrap: wrap;
+  align-items: center;
+  font-size: var(--noe-text-body);
+  font-weight: 600;
+}
+
+.noe-cost .noe-cost__title {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--noe-space-2);
+  color: var(--noe-text);
+  font-size: var(--noe-text-body);
+  font-weight: 600;
+}
+
+.noe-cost__title > svg {
+  color: var(--noe-text-muted);
+}
+
+.noe-cost figcaption span,
+.noe-cost-axis,
+.noe-cost-dates {
+  color: var(--noe-text-muted);
+  font-size: var(--noe-text-xs);
+  font-weight: 400;
+}
+
+.noe-cost-plot {
+  display: grid;
+  grid-template-columns: 3.5rem minmax(0, 1fr);
+  height: 8rem;
+}
+
+.noe-cost-axis {
+  flex-direction: column;
+  font-variant-numeric: tabular-nums;
+}
+
+.noe-cost-series {
+  display: flex;
+  align-items: flex-end;
+  gap: 3px;
+  border-block: 1px solid var(--noe-border);
+  background: repeating-linear-gradient(to top, var(--noe-border-subtle) 0 1px, transparent 1px 25%);
+}
+
+.noe-cost-series span {
+  flex: 1;
+  min-height: 2px;
+  border-radius: 3px 3px 0 0;
+  background: var(--noe-action);
+  transition: background-color var(--noe-dur-fast) var(--noe-ease);
+}
+
+.noe-cost-series span:hover {
+  background: var(--noe-text);
+}
+
+.noe-cost-dates {
+  padding-inline-start: 3.5rem;
+}
+
+.noe-cost__values summary {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--noe-space-1-5);
+  min-height: 44px;
+  list-style: none;
+  color: var(--noe-action);
+  font-size: var(--noe-text-sm);
+  cursor: pointer;
+}
+
+.noe-cost__values summary::-webkit-details-marker {
+  display: none;
+}
+
+.noe-cost__caret {
+  transition: transform var(--noe-dur) var(--noe-ease);
+}
+
+.noe-cost__values[open] .noe-cost__caret {
+  transform: rotate(90deg);
+}
+
+.noe-cost__values summary:focus-visible {
+  outline: var(--noe-focus-width) solid var(--noe-focus-ring);
+  outline-offset: 2px;
+  border-radius: var(--noe-radius-xs);
+}
+
+.noe-cost__values .noe-scroll-x {
+  border: 1px solid var(--noe-border);
+  border-radius: var(--noe-radius-md);
+}
+
+.noe-usage-models__filter {
+  flex: 0 1 20rem;
+}
+
+.noe-ops__search {
+  width: 100%;
+}
+
+.noe-ops__search svg {
+  color: var(--noe-text-muted);
+}
+
+.noe-usage-models__scroll:focus-visible {
+  outline: var(--noe-focus-width) solid var(--noe-focus-ring);
+  outline-offset: 2px;
+}
+
+/* ---------------------------------------------------------------- Onboarding */
+
+/* A vertical stepper (check / dot / circle markers joined by a rail) beside a readiness summary; the summary sits
+   first on phones and tablets so progress is visible before the list. */
+.noe-ops__onboarding {
+  align-items: start;
+}
+
+@media (max-width: 1199px) {
+  .noe-ops__readinesscard {
+    order: -1;
+  }
+}
+
+@media (min-width: 1200px) {
+  .noe-ops__onboarding.noe-split {
+    grid-template-columns: minmax(0, 1fr) 22rem;
+  }
+
+  .noe-ops__readinesscard {
+    position: sticky;
+    top: var(--noe-space-4);
+  }
+}
+
+.noe-ops__readiness {
+  display: flex;
+  flex-direction: column;
+  gap: var(--noe-space-3);
+}
+
+.noe-ops__readinesshead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--noe-space-2);
+  font-size: var(--noe-text-body);
+}
+
+.noe-ops__progress {
+  height: 6px;
+}
+
+.noe-ops__checklist {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.noe-ops__step {
+  position: relative;
+  display: grid;
+  grid-template-columns: auto auto minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: var(--noe-space-3);
+  min-height: 64px;
+  padding-block: var(--noe-space-3);
+}
+
+.noe-ops__step + .noe-ops__step {
+  border-top: 1px solid var(--noe-border-subtle);
+}
+
+/* The rail joins each marker to the next one. */
+.noe-ops__step:not(:last-child)::after {
+  content: "";
+  position: absolute;
+  top: calc(50% + 14px);
+  bottom: calc(-50% + 14px);
+  left: 11px;
+  width: 2px;
+  border-radius: 1px;
+  background: var(--noe-border-strong);
+}
+
+.noe-ops__step[data-step="done"]:not(:last-child)::after {
+  background: color-mix(in oklab, var(--noe-verified) 55%, var(--noe-border-strong));
+}
+
+.noe-ops__stepmark {
+  position: relative;
+  z-index: 1;
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background: var(--noe-surface-1);
+  color: var(--noe-text-faint);
+}
+
+.noe-ops__stepmark[data-state="done"] {
+  color: var(--noe-verified);
+}
+
+.noe-ops__step[data-step="current"] .noe-ops__stepmark {
+  color: var(--noe-action);
+}
+
+.noe-ops__steptile {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border: 1px solid var(--noe-border);
+  border-radius: var(--noe-radius-sm);
+  background: var(--noe-surface-2);
+  color: var(--noe-text-muted);
+}
+
+.noe-ops__step[data-step="current"] .noe-ops__steptile {
+  border-color: var(--noe-action-border);
+  background: var(--noe-action-soft);
+  color: var(--noe-action);
+}
+
+.noe-ops__stepaction {
+  gap: var(--noe-space-1);
+}
+
+.noe-ops__steps > div {
+  padding-block: var(--noe-space-2);
+}
+
+/* ---------------------------------------------------------------- Fleet & Spend */
+
+.noe-fleet__status-row {
+  margin-top: var(--noe-space-1);
+}
+
+.noe-fleet__live {
+  gap: var(--noe-space-1-5);
+  font-weight: 500;
+  color: var(--noe-text-muted);
+}
+
+.noe-fleet__livedot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--noe-status-idle);
+}
+
+.noe-fleet__live[data-live="on"] .noe-fleet__livedot {
+  background: var(--noe-verified);
+}
+
+.noe-fleet__updated {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--noe-space-1);
+  font-size: var(--noe-text-xs);
+  color: var(--noe-text-muted);
+}
+
+.noe-fleet__sectiontitle,
+.noe-fleet__trendtitle,
+.noe-fleet__spendtitle,
+.noe-fleet__meterlabel,
+.noe-fleet__spendempty {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--noe-space-2);
+}
+
+.noe-fleet__meterlabel {
+  gap: var(--noe-space-1-5);
+}
+
+.noe-fleet__spendempty {
+  align-items: flex-start;
+  gap: var(--noe-space-1-5);
+}
+
+:is(.noe-fleet__sectiontitle, .noe-fleet__trendtitle, .noe-fleet__spendtitle, .noe-fleet__meterlabel, .noe-fleet__spendempty) > svg {
+  flex: none;
+  color: var(--noe-text-muted);
+}
+
+.noe-fleet__spendempty > svg {
+  margin-top: 3px;
+}
+
+.noe-fleet__kpival {
+  font-family: var(--noe-font-mono);
+  font-size: var(--noe-text-2xl);
+  font-weight: 600;
+  line-height: var(--noe-leading-tight);
+  letter-spacing: var(--noe-tracking-tight);
+  color: var(--noe-text);
+}
+
+.noe-fleet__kpival--accent {
+  color: var(--noe-action);
+}
+
+.noe-fleet__kpisub {
+  font-size: var(--noe-text-xs);
+  color: var(--noe-text-muted);
+}
+
+/* Servers */
+/* auto-fit: a small fleet stretches across wide screens instead of leaving empty tracks. */
+.noe-fleet__servers {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr));
+  gap: var(--noe-space-3);
+}
+
+.noe-fleet__server {
+  transition: border-color var(--noe-dur-fast) var(--noe-ease);
+}
+
+.noe-fleet__server:hover {
+  border-color: var(--noe-border-strong);
+}
+
+.noe-fleet__server[data-status="degraded"] {
+  border-color: color-mix(in oklab, var(--noe-status-waiting) 42%, var(--noe-border));
+}
+
+.noe-fleet__server[data-status="offline"] {
+  opacity: 0.72;
+  border-color: color-mix(in oklab, var(--noe-status-failed) 36%, var(--noe-border));
+}
+
+.noe-fleet__server > .noe-fleet__serverbody {
+  display: flex;
+  flex-direction: column;
+  gap: var(--noe-space-3);
+  height: 100%;
+}
+
+.noe-fleet__serverhead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--noe-space-2);
+  min-width: 0;
+}
+
+.noe-fleet__serverid {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: var(--noe-space-2);
+  min-width: 0;
+}
+
+.noe-fleet__dot {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--noe-status-idle);
+}
+
+.noe-fleet__dot[data-status="online"] { background: var(--noe-verified); }
+.noe-fleet__dot[data-status="degraded"] { background: var(--noe-status-waiting); }
+.noe-fleet__dot[data-status="offline"] { background: var(--noe-status-failed); }
+
+.noe-fleet__host {
+  flex: 0 1 auto;
+  min-width: 0;
+  margin: 0;
+  overflow: hidden;
+  font-family: var(--noe-font-mono);
+  font-size: var(--noe-text-sm);
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.noe-fleet__role {
+  flex: none;
+  font-weight: 500;
+  color: var(--noe-text-muted);
+  text-transform: lowercase;
+}
+
+.noe-fleet__uptime {
+  flex: none;
+  font-size: var(--noe-text-xs);
+  color: var(--noe-text-muted);
+  white-space: nowrap;
+}
+
+.noe-fleet__threads {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--noe-space-3);
+  padding: var(--noe-space-3);
+  border: 1px solid var(--noe-border-subtle);
+  border-radius: var(--noe-radius-md);
+  background: var(--noe-bg);
+}
+
+.noe-fleet__threadmain,
+.noe-fleet__threadpills {
+  display: flex;
+  flex-direction: column;
+  gap: var(--noe-space-1);
+}
+
+.noe-fleet__threadpills {
+  align-items: flex-end;
+  font-size: var(--noe-text-xs);
+  color: var(--noe-text-muted);
+  text-align: end;
+}
+
+.noe-fleet__threadhero {
+  font-family: var(--noe-font-mono);
+  font-size: 2rem;
+  font-weight: 600;
+  line-height: 1;
+  color: var(--noe-action);
+}
+
+.noe-fleet__threadlabel {
+  font-size: var(--noe-text-xs);
+  color: var(--noe-text-muted);
+}
+
+.noe-fleet__meters {
+  display: flex;
+  flex-direction: column;
+  gap: var(--noe-space-3);
+}
+
+.noe-fleet__meter {
+  display: flex;
+  flex-direction: column;
+  gap: var(--noe-space-1-5);
+}
+
+.noe-fleet__meterhead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--noe-space-1) var(--noe-space-2);
+  font-size: var(--noe-text-xs);
+}
+
+.noe-fleet__metertrack {
+  height: 6px;
+  background: var(--noe-surface-3);
+}
+
+.noe-fleet__meterfill { background: var(--noe-action); }
+.noe-fleet__meterfill--warn { background: var(--noe-status-waiting); }
+.noe-fleet__meterfill--hot { background: var(--noe-status-failed); }
+
+.noe-fleet__serverfoot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--noe-space-2);
+  margin-top: auto;
+  padding-top: var(--noe-space-3);
+  border-top: 1px solid var(--noe-border-subtle);
+  font-size: var(--noe-text-xs);
+  color: var(--noe-text-muted);
+}
+
+.noe-fleet__serverfoot strong {
+  color: var(--noe-text);
+}
+
+/* Spend */
+.noe-fleet__trend {
+  display: flex;
+  flex-direction: column;
+  gap: var(--noe-space-3);
+  margin: 0;
+}
+
+.noe-fleet__trendhead,
+.noe-fleet__axis {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: var(--noe-space-2);
+}
+
+.noe-fleet__trendtitle {
+  font-size: var(--noe-text-body);
+  font-weight: 600;
+}
+
+.noe-fleet__trendhead .noe-blz-mono,
+.noe-fleet__axis {
+  color: var(--noe-text-muted);
+  font-size: var(--noe-text-xs);
+}
+
+.noe-fleet__trend svg {
+  display: block;
+  color: var(--noe-action);
+  background: repeating-linear-gradient(to top, var(--noe-border-subtle) 0 1px, transparent 1px 25%);
+}
+
+.noe-fleet__trend rect {
+  transition: color var(--noe-dur-fast) var(--noe-ease);
+}
+
+.noe-fleet__trend rect:hover {
+  color: var(--noe-verified);
+}
+
+.noe-fleet__spendgrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 24rem), 1fr));
+  gap: var(--noe-space-3);
+  align-items: start;
+}
+
+.noe-fleet__ledger,
+.noe-fleet__ledger tbody {
+  display: block;
+  width: 100%;
+  font-size: var(--noe-text-sm);
+}
+
+.noe-fleet__entry {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: baseline;
+  gap: var(--noe-space-1-5) var(--noe-space-2);
+  padding-block: var(--noe-space-3);
+}
+
+.noe-fleet__entry + .noe-fleet__entry {
+  border-top: 1px solid var(--noe-border-subtle);
+}
+
+.noe-fleet__entry:first-child {
+  padding-top: 0;
+}
+
+.noe-fleet__entry:last-child {
+  padding-bottom: 0;
+}
+
+.noe-fleet__entry .is-num {
+  grid-area: 1 / 2;
+  text-align: end;
+}
+
+.noe-fleet__share {
+  margin-inline-start: var(--noe-space-1);
+  color: var(--noe-text-muted);
+  font-size: var(--noe-text-xs);
+}
+
+.noe-fleet__source {
+  display: flex;
+  align-items: center;
+  gap: var(--noe-space-2);
+  font-weight: 600;
+  min-width: 0;
+}
+
+.noe-fleet__provider {
+  font-weight: 600;
+  text-transform: capitalize;
+}
+
+.noe-fleet__entry :is(.noe-fleet__model, .noe-fleet__hbartrack, .noe-fleet__detail) {
+  grid-column: 1 / -1;
+}
+
+.noe-fleet__detail,
+.noe-fleet__model {
+  color: var(--noe-text-muted);
+  font-size: var(--noe-text-xs);
+}
+
+.noe-fleet__detail {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--noe-space-1) var(--noe-space-3);
+}
+
+.noe-fleet__detail b {
+  font-family: var(--noe-font-mono);
+  font-weight: 500;
+  color: var(--noe-text);
+}
+
+.noe-fleet__hbardot {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 2px;
+  background: var(--noe-action);
+}
+
+.noe-fleet__hbartrack {
+  display: block;
+  height: 6px;
+  overflow: hidden;
+  border-radius: var(--noe-radius-pill);
+  background: var(--noe-surface-3);
+}
+
+.noe-fleet__hbarfill {
+  display: block;
+  height: 100%;
+  border-radius: var(--noe-radius-pill);
+  background: var(--noe-action);
+}
+
+.noe-fleet__hbardot[data-tool="t3-code"], .noe-fleet__hbarfill[data-tool="t3-code"] { background: var(--noe-accent-cyan); }
+.noe-fleet__hbardot[data-tool="noe"], .noe-fleet__hbarfill[data-tool="noe"] { background: var(--noe-verified); }
+.noe-fleet__hbardot[data-tool="opencode"], .noe-fleet__hbarfill[data-tool="opencode"] { background: var(--noe-accent-orange); }
+.noe-fleet__hbardot[data-tool="claude"], .noe-fleet__hbarfill[data-tool="claude"] { background: var(--noe-accent-coral); }
+.noe-fleet__hbardot[data-tool="codex"], .noe-fleet__hbarfill[data-tool="codex"] { background: var(--noe-accent-cobalt); }
+.noe-fleet__hbardot[data-tool="antigravity"], .noe-fleet__hbarfill[data-tool="antigravity"] { background: var(--noe-accent-yellow); }
+.noe-fleet__hbardot[data-tool="gemini"], .noe-fleet__hbarfill[data-tool="gemini"] { background: var(--noe-accent-pink); }
+
+/* Log external spend: a collapsible card with the API example and the inline form. */
+.noe-fleet__logcard > .noe-fleet__logform {
+  padding: 0;
+}
+
+.noe-fleet__logtrigger {
+  justify-content: space-between;
+  width: 100%;
+  height: auto;
+  min-height: 52px;
+  padding: var(--noe-space-3) var(--noe-card-px);
+  border-radius: inherit;
+  font-size: var(--noe-text-body);
+  font-weight: 600;
+}
+
+.noe-fleet__logtitle {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--noe-space-2);
+}
+
+.noe-fleet__chevron {
+  flex: none;
+  color: var(--noe-text-muted);
+  transition: transform var(--noe-dur) var(--noe-ease);
+}
+
+[aria-expanded="true"] > .noe-fleet__chevron {
+  transform: rotate(180deg);
+}
+
+.noe-fleet__logbody {
+  padding: 0 var(--noe-card-px) var(--noe-card-py);
+}
+
+.noe-fleet__logbody code {
+  font-family: var(--noe-font-mono);
+  font-size: var(--noe-text-xs);
+  color: var(--noe-text);
+}
+
+.noe-fleet__code {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--noe-space-2);
+}
+
+.noe-fleet__code pre {
+  width: 100%;
+  margin: 0;
+  padding: var(--noe-space-3);
+  border: 1px solid var(--noe-border-subtle);
+  border-radius: var(--noe-radius-md);
+  background: var(--noe-bg);
+  font-size: var(--noe-text-xs);
+  line-height: var(--noe-leading);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: all;
+}
+
+.noe-fleet__formgrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 11rem), 1fr));
+  gap: var(--noe-space-3);
+}
+
+.noe-fleet__field {
+  display: flex;
+  flex-direction: column;
+  gap: var(--noe-space-1-5);
+  min-width: 0;
+}
+
+.noe-fleet__control {
+  width: 100%;
+}
+
+.noe-fleet__formfoot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--noe-space-3);
+  margin-top: var(--noe-space-4);
+}
+
+.noe-fleet__status {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--noe-space-1-5);
+  flex: 1 1 16rem;
+  font-size: var(--noe-text-xs);
+  color: var(--noe-text-muted);
+}
+
+.noe-fleet__status[data-kind="success"] { color: var(--noe-verified); }
+.noe-fleet__status[data-kind="error"] { color: var(--noe-status-failed); }
+
+/* ---------------------------------------------------------------- Phones */
+
+@media (max-width: 767px) {
+  .noe-ops__stats {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: var(--noe-space-2);
+  }
+
+  .noe-ops__stats > :last-child:nth-child(odd) {
+    grid-column: 1 / -1;
+  }
+
+  .noe-ops__stat > .noe-ops__statbody {
+    padding: var(--noe-space-3);
+  }
+
+  .noe-ops__value,
+  .noe-fleet__kpival {
+    font-size: var(--noe-text-xl);
+  }
+
+  .noe-ops__actions > :is(button, a),
+  .noe-ops__period > button,
+  .noe-fleet__submit,
+  .noe-fleet__control {
+    min-height: 44px;
+  }
+
+  .noe-ops__actions > .noe-ops__period {
+    flex: 1 1 100%;
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+
+  .noe-usage-models__filter {
+    flex: 1 1 100%;
+  }
+
+  .noe-ops__row {
+    grid-template-columns: auto minmax(0, 1fr);
+    align-items: start;
+  }
+
+  .noe-ops__rowmeta {
+    grid-column: 2;
+  }
+
+  .noe-ops__headline {
+    flex-basis: 100%;
+  }
+
+  .noe-ops__pageicon {
+    width: 36px;
+    height: 36px;
+  }
+
+  .noe-ops__step {
+    grid-template-columns: auto auto minmax(0, 1fr);
+    row-gap: var(--noe-space-2);
+  }
+
+  .noe-ops__stepbadge {
+    display: none;
+  }
+
+  .noe-ops__stepaction {
+    grid-column: 3;
+    justify-self: start;
+    min-height: 44px;
+  }
+
+  /* Ghost "Review" buttons line their label up with the step text. */
+  .noe-ops__step[data-step="done"] .noe-ops__stepaction {
+    margin-inline-start: calc(-1 * var(--noe-space-3));
+  }
+
+  .noe-ops__step:not(:last-child)::after {
+    top: calc(var(--noe-space-3) + 32px);
+    bottom: calc(-1 * var(--noe-space-3));
+  }
+
+  .noe-ops__step {
+    align-items: start;
+  }
+
+  .noe-ops__stepmark {
+    margin-top: 4px;
+  }
+
+  .noe-fleet__servers,
+  .noe-fleet__spendgrid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .noe-fleet__submit {
+    flex: 1 1 100%;
+  }
+}

@@ -1,29 +1,64 @@
 @* Project preview: published sandbox previews or a viewer-typed https URL, framed by the viewer's browser only after an
-   explicit click. Noe never fetches the page server-side; NoePreviewUrlPolicy gates every URL. terminal-tabs.css *@
+   explicit click. Noe never fetches the page server-side; NoePreviewUrlPolicy gates every URL. The toolbar is icon buttons with
+   tooltips: back / forward through the URLs opened here, reload, open in a new tab, device widths (monitor / tablet /
+   smartphone) and close. terminal-tabs.css, side-pane.css *@
 @using Noe.Web.Projections
 
-<section class="noe-preview" aria-label="Project preview" data-state="@(_activeUrl is null ? "idle" : "framed")">
+<section class="noe-preview" aria-label="Project preview" data-state="@(_activeUrl is null ? "idle" : "framed")" data-device="@_device">
     @if (_activeUrl is { } url)
     {
-        <div class="noe-preview__bar">
-            <span class="noe-preview__url noe-blz-mono" title="@url">@url</span>
-            <span class="noe-monaco__spacer"></span>
-            <button type="button" class="noe-btn noe-btn--ghost noe-btn--sm noe-blz-touch" @onclick="Reload" aria-label="Reload preview">
-                <NoeIcon Name="refresh-cw" Size="NoeSize.Xs" />Reload
-            </button>
-            <a class="noe-btn noe-btn--ghost noe-btn--sm noe-blz-touch" href="@url" target="_blank" rel="noopener noreferrer"
-               referrerpolicy="no-referrer"><NoeIcon Name="external-link" Size="NoeSize.Xs" />Open in new tab</a>
-            <button type="button" class="noe-btn noe-btn--ghost noe-btn--sm noe-blz-touch" @onclick="ClosePreview" aria-label="Close preview">
-                <NoeIcon Name="x" Size="NoeSize.Xs" />Close
-            </button>
+        <div class="noe-preview__bar" role="toolbar" aria-label="Preview">
+            <div class="noe-preview__nav">
+                @ToolButton("arrow-left", "Back", "Back", GoBack, !CanGoBack)
+                @ToolButton("arrow-right", "Forward", "Forward", GoForward, !CanGoForward)
+                @ToolButton("refresh-cw", "Reload preview", "Reload", Reload, false)
+            </div>
+            <span class="noe-preview__url noe-blz-mono" title="@url">
+                <NoeIcon Name="lock" Size="NoeSize.Xs" Class="noe-preview__lock" />
+                <span class="noe-preview__urltext">@url</span>
+            </span>
+            <div class="noe-preview__devices" role="group" aria-label="Preview width">
+                @foreach (var (key, icon, label) in Devices)
+                {
+                    var pressed = _device == key;
+                    <BbTooltip DelayDuration="400" Placement="PopoverPlacement.Bottom">
+                        <BbTooltipTrigger AsChild>
+                            <BbButton Variant="ButtonVariant.Ghost" Size="ButtonSize.IconSmall" Class="@($"noe-preview__device noe-blz-touch{(pressed ? " is-active" : null)}")"
+                                      AriaLabel="@($"{label} width")" aria-pressed="@(pressed ? "true" : "false")" OnClick="() => _device = key">
+                                <NoeIcon Name="@icon" Size="NoeSize.Xs" />
+                            </BbButton>
+                        </BbTooltipTrigger>
+                        <BbTooltipContent Class="noe-sidepane__tip">@label</BbTooltipContent>
+                    </BbTooltip>
+                }
+            </div>
+            <div class="noe-preview__actions">
+                <BbTooltip DelayDuration="400" Placement="PopoverPlacement.Bottom">
+                    <BbTooltipTrigger AsChild>
+                        <BbButton Href="@url" Target="_blank" Variant="ButtonVariant.Ghost" Size="ButtonSize.IconSmall" Class="noe-blz-touch"
+                                  referrerpolicy="no-referrer" AriaLabel="Open preview in new tab">
+                            <NoeIcon Name="external-link" Size="NoeSize.Xs" />
+                        </BbButton>
+                    </BbTooltipTrigger>
+                    <BbTooltipContent Class="noe-sidepane__tip">Open in new tab</BbTooltipContent>
+                </BbTooltip>
+                @ToolButton("x", "Close preview", "Close", ClosePreview, false)
+            </div>
         </div>
-        <iframe @key="_frameKey" class="noe-preview__frame" src="@url" title="@($"Preview of {_activeLabel}")"
-                sandbox="@NoePreviewUrlPolicy.IframeSandbox" referrerpolicy="no-referrer" allow="" loading="lazy"></iframe>
-        <p class="noe-preview__note">Loaded by your browser, not by Noe. Sites that refuse framing stay blank: use Open in new tab.</p>
+        <div class="noe-preview__stage">
+            <iframe @key="_frameKey" class="noe-preview__frame" src="@url" title="@($"Preview of {_activeLabel}")"
+                    sandbox="@NoePreviewUrlPolicy.IframeSandbox" referrerpolicy="no-referrer" allow="" loading="lazy"></iframe>
+        </div>
+        <p class="noe-preview__note"><NoeIcon Name="info" Size="NoeSize.Xs" />Loaded by your browser, not by Noe. Sites that refuse framing stay blank: use Open in new tab.</p>
     }
     else
     {
-        <h3 class="noe-preview__heading">Sandbox previews</h3>
+        <h3 class="noe-preview__heading noe-sp-sectiontitle"><NoeIcon Name="monitor" Size="NoeSize.Xs" />Sandbox previews
+            @if (Previews is { Count: > 0 })
+            {
+                <BbBadge Variant="BadgeVariant.Secondary" Class="noe-sp-count noe-num">@Previews.Count</BbBadge>
+            }
+        </h3>
         @if (Previews is { Count: > 0 })
         {
             <ul class="noe-preview__list">
@@ -31,16 +66,17 @@
                 {
                     var check = NoePreviewUrlPolicy.Check(preview.Url, AppBaseUri);
                     <li class="noe-preview__item" data-preview-id="@preview.PreviewId">
+                        <span class="noe-preview__tile" aria-hidden="true"><NoeIcon Name="monitor" Size="NoeSize.Sm" /></span>
                         <span class="noe-preview__label">@preview.Label</span>
-                        <span class="noe-preview__meta noe-blz-mono">@preview.Status · @preview.CommitShortSha</span>
+                        <span class="noe-preview__meta noe-blz-mono"><NoeIcon Name="git-commit-horizontal" Size="NoeSize.Xs" />@preview.Status · @preview.CommitShortSha</span>
                         @if (check.Allowed)
                         {
-                            <button type="button" class="noe-btn noe-btn--secondary noe-btn--sm noe-blz-touch"
-                                    @onclick="() => Open(check.Url!, preview.Label)">Load preview</button>
+                            <BbButton Variant="ButtonVariant.Outline" Size="ButtonSize.Small" Class="noe-blz-touch"
+                                      OnClick="() => Open(check.Url!, preview.Label)"><NoeIcon Name="play" Size="NoeSize.Xs" />Load preview</BbButton>
                         }
                         else
                         {
-                            <span class="noe-preview__blocked">Unavailable: @check.Reason</span>
+                            <BbBadge Variant="BadgeVariant.SoftDestructive" Class="noe-preview__blocked"><NoeIcon Name="circle-x" Size="NoeSize.Xs" />Unavailable: @check.Reason</BbBadge>
                         }
                     </li>
                 }
@@ -48,39 +84,57 @@
         }
         else
         {
-            <p class="noe-soulpanel__empty">No sandbox previews are published for this project yet.</p>
+            <BbEmpty Size="EmptySize.Small" Class="noe-soulpanel__empty noe-sp-empty" Title="No previews yet"
+                     Description="No sandbox previews are published for this project yet.">
+                <Icon><NoeIcon Name="monitor" /></Icon>
+            </BbEmpty>
         }
 
         <form class="noe-preview__custom" @onsubmit="OpenCustom" @onsubmit:preventDefault>
-            <label class="noe-preview__heading" for="@_inputId">Open an https URL</label>
+            <BbLabel For="@_inputId" Class="noe-preview__heading noe-sp-sectiontitle"><NoeIcon Name="globe" Size="NoeSize.Xs" />Open an https URL</BbLabel>
             <div class="noe-preview__row">
-                <input id="@_inputId" class="noe-input noe-blz-mono" type="url" inputmode="url" autocomplete="off" spellcheck="false"
-                       placeholder="https://preview.example.com" maxlength="@NoePreviewUrlPolicy.MaxLength"
-                       @bind="_customUrl" @bind:event="oninput" />
-                <button type="submit" class="noe-btn noe-btn--secondary noe-btn--sm noe-blz-touch">Open</button>
+                <BbInput Id="@_inputId" Type="InputType.Url" Class="noe-blz-mono" inputmode="url" autocomplete="off" spellcheck="false"
+                         Placeholder="https://preview.example.com" maxlength="@NoePreviewUrlPolicy.MaxLength"
+                         UpdateTiming="UpdateTiming.Immediate" @bind-Value="_customUrl" />
+                <BbButton Type="ButtonType.Submit" Variant="ButtonVariant.Outline" Class="noe-blz-touch"><NoeIcon Name="arrow-right" Size="NoeSize.Xs" />Open</BbButton>
             </div>
             @if (_error is not null)
             {
-                <p class="noe-preview__error" role="alert">@_error</p>
+                <BbAlert Variant="AlertVariant.Danger" Class="noe-preview__error" role="alert"><NoeIcon Name="circle-alert" Size="NoeSize.Sm" /><BbAlertDescription>@_error</BbAlertDescription></BbAlert>
             }
-            <p class="noe-preview__note">Only https sites outside Noe and your local network. Nothing loads until you click.</p>
+            <p class="noe-preview__note"><NoeIcon Name="shield-check" Size="NoeSize.Xs" />Only https sites outside Noe and your local network. Nothing loads until you click.</p>
         </form>
     }
 </section>
 
 @code {
     private static readonly IReadOnlySet<NoeStateArea> NoAreas = new HashSet<NoeStateArea>();
+
+    /// <summary>Preview widths: the whole pane, a tablet and a phone (the iframe is centred and capped at that width).</summary>
+    private static readonly (string Key, string Icon, string Label)[] Devices =
+    [
+        ("desktop", "monitor", "Desktop"),
+        ("tablet", "tablet", "Tablet"),
+        ("phone", "smartphone", "Phone")
+    ];
+
     private readonly string _inputId = $"noe-preview-url-{Guid.NewGuid():N}";
+    private readonly List<(string Url, string Label)> _history = [];
+    private int _historyIndex = -1;
     private string? _activeUrl;
     private string _activeLabel = string.Empty;
     private string _customUrl = string.Empty;
     private string? _error;
     private int _frameKey;
+    private string _device = "desktop";
 
     /// <summary>Previews the server already published for this project's sandboxes.</summary>
     [Parameter] public IReadOnlyList<SeededPreviewEnvironment>? Previews { get; set; }
 
     protected override IReadOnlySet<NoeStateArea>? ObservedAreas => NoAreas;
+
+    private bool CanGoBack => _historyIndex > 0;
+    private bool CanGoForward => _historyIndex >= 0 && _historyIndex < _history.Count - 1;
 
     private string? AppBaseUri
     {
@@ -90,6 +144,19 @@
             catch (InvalidOperationException) { return null; }
         }
     }
+
+    private RenderFragment ToolButton(string icon, string ariaLabel, string tip, Action onClick, bool disabled) => __builder =>
+    {
+        <BbTooltip DelayDuration="400" Placement="PopoverPlacement.Bottom">
+            <BbTooltipTrigger AsChild>
+                <BbButton Variant="ButtonVariant.Ghost" Size="ButtonSize.IconSmall" Class="noe-blz-touch" AriaLabel="@ariaLabel"
+                          Disabled="disabled" OnClick="onClick">
+                    <NoeIcon Name="@icon" Size="NoeSize.Xs" />
+                </BbButton>
+            </BbTooltipTrigger>
+            <BbTooltipContent Class="noe-sidepane__tip">@tip</BbTooltipContent>
+        </BbTooltip>
+    };
 
     private void Open(string url, string label)
     {
@@ -101,10 +168,35 @@
             return;
         }
 
+        if (_historyIndex < _history.Count - 1)
+            _history.RemoveRange(_historyIndex + 1, _history.Count - _historyIndex - 1);
+        _history.Add((check.Url!, label));
+        _historyIndex = _history.Count - 1;
+        Show(check.Url!, label);
+    }
+
+    private void Show(string url, string label)
+    {
         _error = null;
-        _activeUrl = check.Url;
+        _activeUrl = url;
         _activeLabel = label;
         _frameKey++;
+    }
+
+    private void GoBack()
+    {
+        if (!CanGoBack)
+            return;
+        _historyIndex--;
+        Show(_history[_historyIndex].Url, _history[_historyIndex].Label);
+    }
+
+    private void GoForward()
+    {
+        if (!CanGoForward)
+            return;
+        _historyIndex++;
+        Show(_history[_historyIndex].Url, _history[_historyIndex].Label);
     }
 
     private void OpenCustom()

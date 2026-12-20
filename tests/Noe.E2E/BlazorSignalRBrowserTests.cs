@@ -501,8 +501,9 @@ public sealed class BlazorSignalRBrowserTests
         var panels = page.GetByRole(AriaRole.Button, new() { Name = "Open project panel" });
         await panels.ClickAsync();
         var menu = page.Locator("#noe-panel-menu");
-        await Assertions.Expect(menu.GetByRole(AriaRole.Button)).ToHaveCountAsync(6);
-        await menu.GetByRole(AriaRole.Button, new() { Name = "Diffs" }).ClickAsync();
+        // The panel list is a BbDropdownMenu now, so its entries are menu items rather than buttons.
+        await Assertions.Expect(menu.GetByRole(AriaRole.Menuitem)).ToHaveCountAsync(6);
+        await menu.GetByRole(AriaRole.Menuitem, new() { Name = "Diffs" }).ClickAsync();
         await Assertions.Expect(page.Locator("#noe-sp-tab-Diffs")).ToHaveAttributeAsync("aria-selected", "true");
         await page.GetByRole(AriaRole.Button, new() { Name = "Close side pane", Exact = true }).ClickAsync();
         await Assertions.Expect(panels).ToBeVisibleAsync();
@@ -745,15 +746,19 @@ public sealed class BlazorSignalRBrowserTests
                     await page.GetByRole(AriaRole.Button, new() { NameRegex = new System.Text.RegularExpressions.Regex("Show all [0-9]+ settings sections") }).ClickAsync();
                     if (section == "events")
                     {
-                        await Assertions.Expect(page.Locator("#noe-settings-sections[data-expanded=true]")).ToHaveCSSAsync("opacity", "1");
+                        await Assertions.Expect(page.Locator(".noe-settings-sheet")).ToHaveCSSAsync("opacity", "1");
                         await CaptureScreenshotIfEnabledAsync(page, "all-settings-390x844.png");
                     }
                 }
-                var tab = page.GetByRole(AriaRole.Navigation, new() { Name = "Settings sections" }).Locator($"a[href='/settings/{section}']");
-                await tab.ClickAsync();
-                await Assertions.Expect(tab).ToHaveAttributeAsync("aria-current", "page");
+                // Phones pick sections from the bottom sheet; wider screens use the rail.
+                var picker = page.GetByRole(AriaRole.Navigation, new() { Name = width == 390 ? "All settings sections" : "Settings sections", Exact = true });
+                var tab = picker.Locator($"a[href='/settings/{section}']");
                 if (width == 390)
                     await Assertions.Expect(tab).ToBeInViewportAsync(new() { Ratio = 0.95f });
+                await tab.ClickAsync();
+                await Assertions.Expect(page.Locator($"#noe-settings-sections a[href='/settings/{section}']")).ToHaveAttributeAsync("aria-current", "page");
+                if (width == 390)
+                    await Assertions.Expect(page.Locator(".noe-settings-sheet")).ToHaveCountAsync(0);
                 await page.WaitForURLAsync($"**/settings/{section}");
                 if (section == "analytics")
                 {

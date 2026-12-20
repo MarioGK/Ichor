@@ -12,11 +12,11 @@
             <NoeBadge Variant="NoeBadgeVariant.NeedsYou" Text="@KindLabel" />
             @if (Model.IsUrgent)
             {
-                <NoeBadge Variant="NoeBadgeVariant.Failed" Icon="alert-triangle" Text="Urgent" />
+                <NoeBadge Variant="NoeBadgeVariant.Failed" Icon="flame" Text="Urgent" />
             }
             @if (!string.IsNullOrWhiteSpace(Model.ProjectLabel))
             {
-                <NoeBadge Outline="true" Text="@Model.ProjectLabel" />
+                <NoeBadge Outline="true" Icon="folder" Text="@Model.ProjectLabel" />
             }
         </div>
         @if (!string.IsNullOrWhiteSpace(Model.CreatedLabel))

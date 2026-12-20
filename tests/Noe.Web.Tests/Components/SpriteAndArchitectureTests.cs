@@ -113,6 +113,8 @@ public sealed partial class SpriteAndArchitectureTests
         }
     }
 
+    // NoeIcon draws sprite symbols by reference and every other Lucide name inline (NoeIconTests), so an icon
+    // literal is valid when it is a sprite symbol or a Lucide icon; direct sprite.svg#icon-x hrefs must be in the sprite.
     [Fact]
     public void AllIconsReferencedInComponentsExistInSpriteSvg()
     {
@@ -148,7 +150,7 @@ public sealed partial class SpriteAndArchitectureTests
             foreach (Match m in IconAttrRegex().Matches(content))
             {
                 var symbol = "icon-" + m.Groups[1].Value;
-                if (!availableSymbols.Contains(symbol))
+                if (!availableSymbols.Contains(symbol) && !IsLucide(symbol))
                 {
                     missing.Add($"{Path.GetFileName(file)}: {symbol}");
                 }
@@ -159,7 +161,7 @@ public sealed partial class SpriteAndArchitectureTests
                 foreach (Match literal in SwitchArrowLiteralRegex().Matches(block.Groups[1].Value))
                 {
                     var symbol = "icon-" + literal.Groups[1].Value;
-                    if (!availableSymbols.Contains(symbol))
+                    if (!availableSymbols.Contains(symbol) && !IsLucide(symbol))
                     {
                         missing.Add($"{Path.GetFileName(file)}: {symbol}");
                     }
@@ -169,6 +171,9 @@ public sealed partial class SpriteAndArchitectureTests
 
         Assert.True(missing.Count == 0, $"Missing sprite.svg symbols: {string.Join(", ", missing)}");
     }
+
+    private static bool IsLucide(string symbol) =>
+        BlazorBlueprint.Icons.Lucide.Data.LucideIconData.GetIcon(symbol["icon-".Length..]) is not null;
 
     private static string FindRepoRoot()
     {

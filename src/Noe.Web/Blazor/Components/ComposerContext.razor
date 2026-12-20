@@ -6,29 +6,36 @@
 <div class="noe-ctx" data-noe-ctx @ref="_root">
     @if (MenuOpen)
     {
+        var fileMenu = _trigger.Kind == NoeComposerTriggerKind.File;
         <div id="@_menuId"
              class="noe-vcomposer__popover noe-ctx__menu"
              data-noe-ctx-menu="open"
-             data-kind="@(_trigger.Kind == NoeComposerTriggerKind.File ? "file" : "slash")"
+             data-kind="@(fileMenu ? "file" : "slash")"
              role="listbox"
              aria-label="@MenuLabel">
             <div class="noe-vcomposer__pickhead">
-                <span class="noe-vcomposer__menutitle">@MenuLabel</span>
-                <button type="button" class="noe-btn noe-btn--ghost noe-btn--sm noe-blz-touch" aria-label="Close menu"
-                        @onclick="CloseMenu">
+                <span class="noe-vcomposer__menutitle noe-ctx__title">
+                    <NoeIcon Name="@(fileMenu ? "files" : "square-slash")" Size="NoeSize.Xs" />@MenuLabel
+                    @if (fileMenu ? _fileResults.Count > 0 : _slashResults.Count > 0)
+                    {
+                        <BbBadge Variant="BadgeVariant.Secondary" Class="noe-ctx__count noe-num">@(fileMenu ? _fileResults.Count : _slashResults.Count)</BbBadge>
+                    }
+                </span>
+                <BbButton Variant="ButtonVariant.Ghost" Size="ButtonSize.IconSmall" Class="noe-vcomposer__close noe-blz-touch" AriaLabel="Close menu"
+                          OnClick="CloseMenu">
                     <NoeIcon Name="x" Size="NoeSize.Xs" />
-                </button>
+                </BbButton>
             </div>
 
-            @if (_trigger.Kind == NoeComposerTriggerKind.File)
+            @if (fileMenu)
             {
                 @if (_loadingFiles && _files is null)
                 {
-                    <span class="noe-faint noe-ctx__empty" aria-live="polite">Loading project files…</span>
+                    <span class="noe-faint noe-ctx__empty" aria-live="polite"><BbSpinner Size="SpinnerSize.Small" AriaLabel="Loading" /> Loading project files…</span>
                 }
                 else if (_fileResults.Count == 0)
                 {
-                    <span class="noe-faint noe-ctx__empty" aria-live="polite">@FileEmptyMessage</span>
+                    <span class="noe-faint noe-ctx__empty" aria-live="polite"><NoeIcon Name="search-x" Size="NoeSize.Sm" />@FileEmptyMessage</span>
                 }
                 else
                 {
@@ -43,16 +50,20 @@
                                 id="@($"{_menuId}-{index}")" data-path="@path" @key="path">
                                 <button type="button" class="noe-ctx__pick noe-blz-touch" title="@($"Mention {path}")"
                                         @onclick="() => PickFileAsync(path)">
-                                    <NoeIcon Name="file-code" Size="NoeSize.Xs" />
+                                    <span class="noe-ctx__icon" aria-hidden="true"><NoeIcon Name="@NoeComposerContext.ContextIcon(path)" Size="NoeSize.Xs" /></span>
                                     <span class="noe-ctx__name noe-blz-mono">@(split >= 0 ? path[(split + 1)..] : path)</span>
                                     <span class="noe-ctx__dir noe-faint noe-blz-mono">@(split > 0 ? path[..split] : null)</span>
+                                    @if (selected)
+                                    {
+                                        <BbKbd Size="KbdSize.Small" Class="noe-ctx__enter" aria-hidden="true">↵</BbKbd>
+                                    }
                                 </button>
-                                <button type="button" class="noe-btn noe-btn--ghost noe-btn--sm noe-blz-touch noe-ctx__attach"
-                                        aria-label="@($"Attach contents of {path}")" title="Attach contents (Tab)"
-                                        disabled="@(OnAttach.HasDelegate ? null : "disabled")"
-                                        @onclick="() => AttachFileAsync(path)">
-                                    <NoeIcon Name="plus" Size="NoeSize.Xs" />
-                                </button>
+                                <BbButton Variant="ButtonVariant.Ghost" Size="ButtonSize.IconSmall" Class="noe-blz-touch noe-ctx__attach"
+                                          AriaLabel="@($"Attach contents of {path}")" title="Attach contents (Tab)"
+                                          Disabled="@(!OnAttach.HasDelegate)"
+                                          OnClick="() => AttachFileAsync(path)">
+                                    <NoeIcon Name="paperclip" Size="NoeSize.Xs" />
+                                </BbButton>
                             </li>
                         }
                     </ul>
@@ -62,7 +73,7 @@
             {
                 @if (_slashResults.Count == 0)
                 {
-                    <span class="noe-faint noe-ctx__empty" aria-live="polite">No matching commands or skills.</span>
+                    <span class="noe-faint noe-ctx__empty" aria-live="polite"><NoeIcon Name="search-x" Size="NoeSize.Sm" />No matching commands or skills.</span>
                 }
                 else
                 {
@@ -76,12 +87,16 @@
                                 id="@($"{_menuId}-{index}")" data-slash="@item.Insert" data-skill="@(item.IsSkill ? "true" : "false")" @key="item.Insert">
                                 <button type="button" class="noe-ctx__pick noe-blz-touch" title="@item.Description"
                                         @onclick="() => PickSlashAsync(item)">
-                                    <NoeIcon Name="@item.Icon" Size="NoeSize.Xs" />
+                                    <span class="noe-ctx__icon" data-skill="@(item.IsSkill ? "true" : "false")" aria-hidden="true"><NoeIcon Name="@item.Icon" Size="NoeSize.Xs" /></span>
                                     <span class="noe-ctx__name noe-blz-mono">@item.Label</span>
                                     <span class="noe-ctx__dir noe-faint">@item.Description</span>
                                     @if (item.IsSkill)
                                     {
-                                        <span class="noe-chip noe-ctx__tag">skill</span>
+                                        <BbBadge Variant="BadgeVariant.Secondary" Class="noe-ctx__tag">skill</BbBadge>
+                                    }
+                                    @if (selected)
+                                    {
+                                        <BbKbd Size="KbdSize.Small" Class="noe-ctx__enter" aria-hidden="true">↵</BbKbd>
                                     }
                                 </button>
                             </li>
@@ -91,13 +106,13 @@
             }
 
             <p class="noe-ctx__keys noe-faint" aria-hidden="true">
-                <span><kbd class="noe-kbd">↑</kbd><kbd class="noe-kbd">↓</kbd> move</span>
-                <span><kbd class="noe-kbd">Enter</kbd> insert</span>
-                @if (_trigger.Kind == NoeComposerTriggerKind.File && OnAttach.HasDelegate)
+                <span><BbKbd Size="KbdSize.Small">↑</BbKbd><BbKbd Size="KbdSize.Small">↓</BbKbd> move</span>
+                <span><BbKbd Size="KbdSize.Small">Enter</BbKbd> insert</span>
+                @if (fileMenu && OnAttach.HasDelegate)
                 {
-                    <span><kbd class="noe-kbd">Tab</kbd> attach</span>
+                    <span><BbKbd Size="KbdSize.Small">Tab</BbKbd> attach</span>
                 }
-                <span><kbd class="noe-kbd">Esc</kbd> close</span>
+                <span><BbKbd Size="KbdSize.Small">Esc</BbKbd> close</span>
             </p>
         </div>
     }
@@ -110,15 +125,21 @@
              role="listbox"
              aria-label="Stashed prompts">
             <div class="noe-vcomposer__pickhead">
-                <span class="noe-vcomposer__menutitle">Stashed prompts</span>
-                <button type="button" class="noe-btn noe-btn--ghost noe-btn--sm noe-blz-touch" aria-label="Close stash"
-                        @onclick="CloseStash">
+                <span class="noe-vcomposer__menutitle noe-ctx__title">
+                    <NoeIcon Name="archive" Size="NoeSize.Xs" />Stashed prompts
+                    @if (_stash.Count > 0)
+                    {
+                        <BbBadge Variant="BadgeVariant.Secondary" Class="noe-ctx__count noe-num">@_stash.Count</BbBadge>
+                    }
+                </span>
+                <BbButton Variant="ButtonVariant.Ghost" Size="ButtonSize.IconSmall" Class="noe-vcomposer__close noe-blz-touch" AriaLabel="Close stash"
+                          OnClick="CloseStash">
                     <NoeIcon Name="x" Size="NoeSize.Xs" />
-                </button>
+                </BbButton>
             </div>
             @if (_stash.Count == 0)
             {
-                <span class="noe-faint noe-ctx__empty">Nothing stashed. Press <kbd class="noe-kbd">Ctrl</kbd>+<kbd class="noe-kbd">S</kbd> in the composer to set a prompt aside.</span>
+                <span class="noe-faint noe-ctx__empty"><NoeIcon Name="archive" Size="NoeSize.Sm" /><span>Nothing stashed. Press <BbKbd Size="KbdSize.Small">Ctrl</BbKbd>+<BbKbd Size="KbdSize.Small">S</BbKbd> in the composer to set a prompt aside.</span></span>
             }
             else
             {
@@ -132,15 +153,19 @@
                             id="@($"{_stashId}-{index}")" data-stash-id="@entry.Id" @key="entry.Id">
                             <button type="button" class="noe-ctx__pick noe-blz-touch" title="Restore into the composer"
                                     @onclick="() => RestoreAsync(entry.Id)">
-                                <NoeIcon Name="clock" Size="NoeSize.Xs" />
+                                <span class="noe-ctx__icon" aria-hidden="true"><NoeIcon Name="clock" Size="NoeSize.Xs" /></span>
                                 <span class="noe-ctx__snippet">@NoeComposerContext.Snippet(entry.Prompt)</span>
-                                <span class="noe-ctx__dir noe-faint noe-num">@entry.CreatedAt.ToLocalTime().ToString("HH:mm")</span>
+                                <span class="noe-ctx__time noe-faint noe-num">@entry.CreatedAt.ToLocalTime().ToString("HH:mm")</span>
+                                @if (selected)
+                                {
+                                    <BbKbd Size="KbdSize.Small" Class="noe-ctx__enter" aria-hidden="true">↵</BbKbd>
+                                }
                             </button>
-                            <button type="button" class="noe-btn noe-btn--ghost noe-btn--sm noe-blz-touch noe-ctx__attach"
-                                    aria-label="Delete stashed prompt" title="Delete"
-                                    @onclick="() => DeleteStashAsync(entry.Id)">
+                            <BbButton Variant="ButtonVariant.Ghost" Size="ButtonSize.IconSmall" Class="noe-blz-touch noe-ctx__attach noe-ctx__delete"
+                                      AriaLabel="Delete stashed prompt" title="Delete"
+                                      OnClick="() => DeleteStashAsync(entry.Id)">
                                 <NoeIcon Name="trash-2" Size="NoeSize.Xs" />
-                            </button>
+                            </BbButton>
                         </li>
                     }
                 </ul>
@@ -151,23 +176,31 @@
     @if (_stash.Count > 0 || !string.IsNullOrWhiteSpace(Text))
     {
         <div class="noe-ctx__strip" role="group" aria-label="Prompt stash">
-            <button type="button" class="noe-btn noe-btn--ghost noe-btn--sm noe-blz-touch noe-ctx__stashbtn"
-                    data-action="stash"
-                    disabled="@(Disabled || string.IsNullOrWhiteSpace(Text) ? "disabled" : null)"
-                    title="Stash this prompt (Ctrl/⌘+S)"
-                    @onclick="StashAsync">
-                <NoeIcon Name="layers" Size="NoeSize.Xs" />
-                <span>Stash</span>
-            </button>
+            <BbTooltip>
+                <BbTooltipTrigger AsChild>
+                    <BbButton Variant="ButtonVariant.Ghost" Size="ButtonSize.Small" Class="noe-blz-touch noe-ctx__stashbtn"
+                              data-action="stash"
+                              Disabled="@(Disabled || string.IsNullOrWhiteSpace(Text))"
+                              AriaLabel="Stash this prompt"
+                              OnClick="StashAsync">
+                        <NoeIcon Name="archive" Size="NoeSize.Xs" />
+                        <span>Stash</span>
+                    </BbButton>
+                </BbTooltipTrigger>
+                <BbTooltipContent>Set this prompt aside <BbKbd Size="KbdSize.Small">Ctrl</BbKbd>+<BbKbd Size="KbdSize.Small">S</BbKbd></BbTooltipContent>
+            </BbTooltip>
             @if (_stash.Count > 0)
             {
-                <button type="button" class="noe-btn noe-btn--ghost noe-btn--sm noe-blz-touch noe-ctx__badge @(_stashOpen ? "is-active" : null)"
-                        data-prompt-stash-badge="true"
-                        aria-expanded="@(_stashOpen ? "true" : "false")"
-                        aria-controls="@_stashId"
-                        @onclick="ToggleStash">
-                    <span class="noe-num">@_stash.Count</span><span>stashed</span>
-                </button>
+                <BbButton Variant="ButtonVariant.Ghost" Size="ButtonSize.Small"
+                          Class="@(_stashOpen ? "noe-blz-touch noe-ctx__badge is-active" : "noe-blz-touch noe-ctx__badge")"
+                          data-prompt-stash-badge="true"
+                          aria-expanded="@(_stashOpen ? "true" : "false")"
+                          aria-controls="@_stashId"
+                          AriaLabel="@($"{_stash.Count} stashed {(_stash.Count == 1 ? "prompt" : "prompts")}")"
+                          OnClick="ToggleStash">
+                    <NoeIcon Name="clock" Size="NoeSize.Xs" />
+                    <BbBadge Variant="BadgeVariant.Secondary" Class="noe-ctx__count noe-num">@_stash.Count</BbBadge><span class="noe-ctx__badgelabel">stashed</span>
+                </BbButton>
             }
         </div>
     }
@@ -257,7 +290,7 @@
         if (trigger.Kind != _trigger.Kind || trigger.Query != _trigger.Query)
             _active = 0;
         _trigger = trigger;
-        if (_trigger.Kind != NoeComposerTriggerKind.None)
+        if (_trigger.Kind != NoeComposerTriggerKind.None || Disabled)
             _stashOpen = false;
         if (_dismissedText is not null && !string.Equals(_dismissedText, Text, StringComparison.Ordinal)
             && _trigger.StartIndex != NoeComposerContext.Detect(_dismissedText).StartIndex)

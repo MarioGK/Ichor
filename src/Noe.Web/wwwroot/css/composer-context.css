@@ -1,44 +1,1425 @@
 /* ============================================================================
- * Composer context (ComposerContext.razor): @file mention menu, slash menu with
- * skills, and the prompt stash strip / drawer. Builds on .noe-vcomposer__popover
- * from t3-motion.css; only tokens from tokens.css.
+ * Message composer (VoiceComposer.razor) and its context menus (ComposerContext.razor).
+ * BlazorBlueprint parts (BbTextarea, BbButton, BbBadge, BbSwitch, BbKbd, BbInput) carry the
+ * look; these unlayered rules size and place them on Noe tokens. Hook classes used by
+ * noe-ui.js, composer-context.js and noe-shortcuts.js keep their names.
+ *
+ *   .noe-vcomposer            form: chat column width, popovers stack above the card
+ *   .noe-vcomposer__box       the card: auto-growing textarea + one toolbar row
+ *   .noe-vcomposer__popover   in-flow panels (controls menu, quick bar, @file / slash / stash)
+ *   --model                   native popover model picker; a bottom sheet on phones
+ *   .noe-vcomposer__compactmenu  the controls menu; a bottom sheet over a scrim on phones
+ *   .noe-vcomposer__voicezone    display: contents; carries --noe-level for the recording bar and mic ring
+ *
+ * Icons: attach paperclip, commands square-slash, Build hammer / Plan notebook-pen, more ellipsis, mic / mic-off,
+ * send arrow-up (navigation while steering), stop square, stash archive, stashed / queued clock, skills
+ * wand-sparkles, repos folder-git-2, effort brain + gauge bars, audio capability audio-lines.
  * ========================================================================== */
 
-.noe-ctx {
+@keyframes noe-vcomposer-pop-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes noe-vcomposer-rec-pulse {
+  0% {
+    box-shadow: 0 0 0 0 color-mix(in oklab, var(--noe-status-failed) 55%, transparent);
+  }
+  100% {
+    box-shadow: 0 0 0 7px color-mix(in oklab, var(--noe-status-failed) 0%, transparent);
+  }
+}
+
+@keyframes noe-vcomposer-sheet-in {
+  from {
+    transform: translateY(24px);
+    opacity: 0;
+  }
+  to {
+    transform: translateY(0);
+    opacity: 1;
+  }
+}
+
+.noe-vcomposer {
+  position: relative;
   display: flex;
   flex-direction: column;
   gap: var(--noe-space-2);
+  width: 100%;
+  /* Same text column as the stream: --noe-chat-max minus the stream's own side padding. */
+  max-width: calc(var(--noe-chat-max) - 2 * var(--noe-space-4));
+  margin: 0 auto;
   min-width: 0;
 }
 
-.noe-ctx:empty {
+/* The tier strip stays in the markup for assistive tech and tests; the controls menu shows it. */
+.noe-vcomposer__voicebar {
   display: none;
 }
 
+.noe-voice__tiers {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--noe-space-1);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.noe-vcomposer__autosend {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--noe-space-2);
+  color: var(--noe-text-muted);
+  font-size: var(--noe-text-xs);
+  cursor: pointer;
+}
+
+/* ---------------------------------------------------------------- attachments */
+
+.noe-vcomposer__attachments {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--noe-space-1-5);
+}
+
+.noe-vcomposer__chip {
+  gap: var(--noe-space-1-5);
+  max-width: 100%;
+  min-height: 32px;
+  padding: 2px 2px 2px var(--noe-space-2);
+  border-color: var(--noe-border-strong);
+  border-radius: var(--noe-radius-md);
+  background: var(--noe-surface-2);
+  color: var(--noe-text);
+  font-weight: 500;
+}
+
+.noe-vcomposer__chipicon {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 22px;
+  height: 22px;
+  border-radius: var(--noe-radius-sm);
+  background: var(--noe-surface-3);
+  color: var(--noe-text-muted);
+}
+
+.noe-vcomposer__chip[data-kind="audio"] .noe-vcomposer__chipicon {
+  background: var(--noe-action-soft);
+  color: var(--noe-action);
+}
+
+.noe-vcomposer__chipsize {
+  flex: none;
+  font-size: var(--noe-text-2xs);
+  font-variant-numeric: tabular-nums;
+}
+
+.noe-vcomposer__chipname {
+  max-width: 24ch;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.noe-vcomposer__chip audio {
+  width: min(220px, 52vw);
+  height: 30px;
+}
+
+.noe-vcomposer__remove {
+  width: 28px;
+  height: 28px;
+  color: var(--noe-text-muted);
+}
+
+.noe-voice__transcribed {
+  gap: var(--noe-space-1);
+  height: 24px;
+}
+
+.noe-vcomposer__capture {
+  grid-area: capture;
+  display: flex;
+  align-items: center;
+  gap: var(--noe-space-2);
+  margin: var(--noe-space-2) var(--noe-space-4) 0;
+  color: var(--noe-text-muted);
+  font-size: var(--noe-text-xs);
+}
+
+/* ---------------------------------------------------------------- the card */
+
+/* Grid areas: the soul-capture note and @file / slash / stash menus span the top, the stash strip sits
+   beside the textarea instead of taking its own row. .noe-composer-meta and .noe-ctx are display: contents. */
+.noe-vcomposer__box {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-areas:
+    "capture capture"
+    "menu menu"
+    "input strip"
+    "rec rec"
+    "toolbar toolbar";
+  min-width: 0;
+  border: 1px solid var(--noe-border-strong);
+  border-radius: 16px;
+  background: var(--noe-surface-2);
+  box-shadow:
+    0 12px 32px rgb(0 0 0 / 0.56),
+    inset 0 1px 0 rgb(255 255 255 / 0.05);
+  transition:
+    border-color 150ms var(--noe-t3-ease),
+    box-shadow 180ms var(--noe-t3-ease);
+}
+
+.noe-vcomposer__box:focus-within {
+  border-color: var(--noe-action);
+  box-shadow:
+    0 0 0 3px color-mix(in oklab, var(--noe-action) 20%, transparent),
+    0 14px 36px rgb(0 0 0 / 0.62),
+    inset 0 1px 0 rgb(255 255 255 / 0.06);
+}
+
+.noe-vcomposer[data-recording="true"] .noe-vcomposer__box {
+  border-color: var(--noe-status-failed);
+  box-shadow:
+    0 0 0 3px color-mix(in oklab, var(--noe-status-failed) 22%, transparent),
+    0 12px 32px rgb(0 0 0 / 0.56);
+}
+
+.noe-composer-meta,
+.noe-ctx {
+  display: contents;
+}
+
+.noe-vcomposer__voicezone {
+  display: contents;
+}
+
+.noe-vcomposer__input {
+  grid-area: input;
+}
+
+.noe-voice__rec {
+  grid-area: rec;
+}
+
+.noe-vcomposer__toolbar {
+  grid-area: toolbar;
+}
+
+/* BbTextarea grows with its content (field-sizing; noe-ui.js autosize as the fallback) up to a cap. */
+.noe-vcomposer__input {
+  display: block;
+  width: 100%;
+  min-height: 48px;
+  max-height: min(40dvh, 320px);
+  padding: var(--noe-space-3) var(--noe-space-4) var(--noe-space-1);
+  overflow-y: auto;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  color: var(--noe-text);
+  font-size: var(--noe-text-body);
+  line-height: var(--noe-leading);
+  field-sizing: content;
+  resize: none;
+  outline: none;
+}
+
+/* Where field-sizing works it tracks layout changes too (e.g. the stash strip appearing beside the text);
+   noe-ui.js's inline autosize height stays the fallback for other browsers. */
+@supports (field-sizing: content) {
+  .noe-vcomposer__input {
+    height: auto !important;
+  }
+}
+
+.noe-vcomposer__input:focus-visible {
+  box-shadow: none;
+  outline: none;
+}
+
+.noe-vcomposer__input:disabled {
+  opacity: 0.6;
+}
+
+.noe-vcomposer__input::placeholder {
+  color: var(--noe-text-faint);
+}
+
+/* ---------------------------------------------------------------- recording strip */
+
+.noe-voice__rec {
+  display: flex;
+  align-items: center;
+  gap: var(--noe-space-2);
+  margin: var(--noe-space-1) var(--noe-space-2) 0;
+  padding: var(--noe-space-1) var(--noe-space-1) var(--noe-space-1) var(--noe-space-3);
+  border: 1px solid color-mix(in oklab, var(--noe-status-failed) 35%, transparent);
+  border-radius: var(--noe-radius-md);
+  background: color-mix(in oklab, var(--noe-status-failed) 8%, transparent);
+}
+
+.noe-voice__rec[hidden] {
+  display: none;
+}
+
+.noe-voice__recdot {
+  flex: none;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--noe-status-failed);
+  animation: noe-vcomposer-rec-pulse 1.4s var(--noe-ease-out) infinite;
+}
+
+.noe-voice__reclabel {
+  flex: none;
+  color: var(--noe-status-failed);
+  font-size: var(--noe-text-2xs);
+  font-weight: 600;
+}
+
+.noe-voice__meter {
+  position: relative;
+  flex: 1;
+  height: 6px;
+  border-radius: var(--noe-radius-pill);
+  background: var(--noe-surface-3);
+  overflow: hidden;
+}
+
+.noe-voice__level {
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: var(--noe-level, 0%);
+  border-radius: inherit;
+  background: linear-gradient(90deg, var(--noe-verified), var(--noe-status-waiting) 75%, var(--noe-status-failed));
+  transition: width var(--noe-t3-dur-fast) var(--noe-t3-ease-spring);
+  will-change: width;
+}
+
+.noe-voice__timer {
+  flex: none;
+  min-width: 3.5ch;
+  color: var(--noe-text);
+  font-size: var(--noe-text-xs);
+  font-variant-numeric: tabular-nums;
+}
+
+.noe-voice__rectier {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: var(--noe-space-1);
+  color: var(--noe-text-muted);
+  font-size: var(--noe-text-2xs);
+  white-space: nowrap;
+}
+
+/* ---------------------------------------------------------------- toolbar */
+
+.noe-vcomposer__toolbar {
+  display: flex;
+  align-items: center;
+  gap: var(--noe-space-1);
+  min-width: 0;
+  padding: var(--noe-space-1) var(--noe-space-2) var(--noe-space-2);
+}
+
+.noe-vcomposer__left {
+  display: flex;
+  flex: 1 1 auto;
+  align-items: center;
+  gap: var(--noe-space-1);
+  min-width: 0;
+}
+
+.noe-vcomposer__tip {
+  display: inline-flex;
+  flex: none;
+}
+
+/* Ghost icon buttons (BbButton) and the attach <label>, which hosts the InputFile. */
+.noe-vcomposer__iconbtn {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  border-radius: var(--noe-radius-md);
+  color: var(--noe-text-muted);
+  cursor: pointer;
+  transition:
+    background-color var(--noe-t3-dur-fast) var(--noe-t3-ease),
+    color var(--noe-t3-dur-fast) var(--noe-t3-ease);
+}
+
+.noe-vcomposer__iconbtn:hover,
+.noe-vcomposer__iconbtn.is-active,
+.noe-vcomposer__iconbtn.is-open {
+  background: var(--noe-surface-3);
+  color: var(--noe-text);
+}
+
+.noe-vcomposer__attach {
+  position: relative;
+}
+
+.noe-vcomposer__attach[data-disabled="true"] {
+  opacity: 0.45;
+  pointer-events: none;
+}
+
+.noe-vcomposer__attach:has(:focus-visible) {
+  outline: var(--noe-focus-width) solid var(--noe-focus-ring);
+  outline-offset: 1px;
+}
+
+.noe-vcomposer__moretier {
+  display: none;
+}
+
+/* Model button: provider mark, name (truncates first), effort, caret. */
+.noe-vcomposer__modelbtn {
+  justify-content: flex-start;
+  gap: var(--noe-space-1-5);
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 100%;
+  height: 36px;
+  padding: 0 var(--noe-space-2);
+  border-radius: var(--noe-radius-md);
+  color: var(--noe-text);
+  font-size: var(--noe-text-sm);
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.noe-vcomposer__modelbtn:hover,
+.noe-vcomposer:has(.noe-vcomposer__popover--model:popover-open) .noe-vcomposer__modelbtn {
+  background: var(--noe-surface-3);
+  color: var(--noe-text);
+}
+
+.noe-vcomposer__modelname {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.noe-vcomposer__modelicon {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  color: var(--noe-text-muted);
+}
+
+.noe-vcomposer__effort {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: var(--noe-space-1);
+  color: var(--noe-text-faint);
+  font-size: var(--noe-text-2xs);
+  font-weight: 400;
+}
+
+.noe-vcomposer__effort[hidden],
+.noe-vcomposer__effortsep,
+.noe-vcomposer__effortshort {
+  display: none;
+}
+
+.noe-vcomposer__audiobadge {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  color: var(--noe-action);
+}
+
+/* Effort gauge: four rising bars, filled up to the level (Low 1 … XHigh 4). */
+.noe-effort-gauge {
+  display: inline-flex;
+  flex: none;
+  align-items: flex-end;
+  gap: 2px;
+  height: 12px;
+}
+
+.noe-effort-gauge > span {
+  width: 3px;
+  border-radius: 1px;
+  background: var(--noe-border-strong);
+  transition: background-color var(--noe-dur) var(--noe-ease);
+}
+
+.noe-effort-gauge > :nth-child(1) { height: 40%; }
+.noe-effort-gauge > :nth-child(2) { height: 60%; }
+.noe-effort-gauge > :nth-child(3) { height: 80%; }
+.noe-effort-gauge > :nth-child(4) { height: 100%; }
+
+.noe-effort-gauge[data-level="1"] > :nth-child(-n + 1),
+.noe-effort-gauge[data-level="2"] > :nth-child(-n + 2),
+.noe-effort-gauge[data-level="3"] > :nth-child(-n + 3),
+.noe-effort-gauge[data-level="4"] > :nth-child(-n + 4) {
+  background: currentColor;
+}
+
+.noe-vcomposer__effort .noe-effort-gauge {
+  color: var(--noe-action);
+}
+
+.noe-model-pinned {
+  flex: none;
+  color: var(--noe-action);
+  font-size: var(--noe-text-2xs);
+}
+
+.noe-vcomposer__caret {
+  flex: none;
+  color: var(--noe-text-muted);
+  transition: transform 150ms var(--noe-t3-ease);
+}
+
+.noe-vcomposer:has(.noe-vcomposer__popover--model:popover-open) .noe-vcomposer__caret {
+  transform: rotate(180deg);
+}
+
+.noe-vcomposer__modebtn {
+  flex: none;
+  gap: var(--noe-space-1-5);
+  height: 36px;
+  padding: 0 var(--noe-space-2);
+  border-radius: var(--noe-radius-md);
+  color: var(--noe-text-muted);
+  font-size: var(--noe-text-sm);
+}
+
+.noe-vcomposer__modebtn.is-active {
+  background: var(--noe-action-soft);
+  color: var(--noe-action);
+}
+
+.noe-vcomposer__controls {
+  display: flex;
+  flex: none;
+  gap: 2px;
+}
+
+.noe-vcomposer__controls > button {
+  height: 32px;
+  padding: 0 var(--noe-space-2);
+  gap: var(--noe-space-1);
+}
+
+.noe-vcomposer[data-streaming="false"] .noe-vcomposer__controls {
+  display: none;
+}
+
+.noe-vcomposer__actions {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--noe-space-1-5);
+  margin-inline-start: auto;
+}
+
+/* Mic ring: grows with the live input level (--noe-level from the voice zone) while recording. */
+.noe-voice__micwrap {
+  position: relative;
+  display: inline-flex;
+  flex: none;
+}
+
+.noe-voice__micwrap::before {
+  content: "";
+  position: absolute;
+  inset: calc(var(--noe-level, 0%) * -0.35 - 3px);
+  border-radius: 50%;
+  background: color-mix(in oklab, var(--noe-status-failed) 26%, transparent);
+  opacity: 0;
+  pointer-events: none;
+  transition:
+    inset 90ms linear,
+    opacity var(--noe-dur) var(--noe-ease);
+}
+
+.noe-voice__micwrap[data-recording="true"]::before {
+  opacity: 1;
+}
+
+/* Round mic and send / stop (BbButton Icon). */
+.noe-voice__mic,
+.noe-vcomposer__send {
+  width: 36px;
+  height: 36px;
+  min-width: 36px;
+  padding: 0;
+  border-radius: 50%;
+  flex: none;
+  transition:
+    background-color 140ms var(--noe-t3-ease),
+    border-color 140ms var(--noe-t3-ease),
+    color 140ms var(--noe-t3-ease),
+    transform 140ms var(--noe-t3-ease-spring),
+    box-shadow 150ms var(--noe-t3-ease);
+}
+
+.noe-voice__mic {
+  position: relative;
+  border-color: var(--noe-border-strong);
+  background: var(--noe-surface-3);
+  color: var(--noe-text);
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.noe-voice__mic:hover:not(:disabled) {
+  border-color: var(--noe-text-muted);
+  background: var(--noe-surface-hover);
+}
+
+.noe-voice__mic[data-recording="true"],
+.noe-voice__mic[data-recording="true"]:hover:not(:disabled) {
+  border-color: transparent;
+  background: var(--noe-status-failed);
+  color: var(--noe-text-on-accent-dark);
+  transform: scale(1.06);
+}
+
+.noe-voice__mic[data-recording="true"] {
+  animation: noe-vcomposer-rec-pulse 1.4s var(--noe-ease-out) infinite;
+}
+
+/* No voice tier: a dashed, muted mic-off reads as unavailable rather than broken. */
+.noe-voice__mic:disabled {
+  border-style: dashed;
+  background: transparent;
+  color: var(--noe-text-faint);
+  opacity: 1;
+}
+
+.noe-vcomposer__send {
+  box-shadow: 0 3px 12px color-mix(in oklab, var(--noe-action) 34%, transparent);
+}
+
+.noe-vcomposer__send:disabled {
+  background: var(--noe-surface-3);
+  color: var(--noe-text-faint);
+  opacity: 1;
+  box-shadow: none;
+}
+
+/* Loading: the spinner replaces the arrow; Bb gives it an end margin meant for text buttons. */
+.noe-vcomposer__send svg {
+  margin: 0;
+}
+
+.noe-vcomposer[data-sending="true"] .noe-vcomposer__send:disabled {
+  background: var(--noe-action);
+  color: var(--noe-action-contrast);
+}
+
+.noe-vcomposer__send--stop {
+  border: 1px solid var(--noe-border-strong);
+  box-shadow: none;
+}
+
+.noe-vcomposer__send--stop:hover {
+  border-color: var(--noe-status-failed);
+  color: var(--noe-status-failed);
+}
+
+.noe-voice__mic:active:not(:disabled),
+.noe-vcomposer__send:active:not(:disabled) {
+  transform: scale(0.94);
+}
+
+.noe-vcomposer__hint {
+  margin: 0;
+  overflow: hidden;
+  color: var(--noe-text-faint);
+  font-size: var(--noe-text-2xs);
+  line-height: var(--noe-leading-relaxed);
+  text-align: center;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.noe-vcomposer__hint kbd {
+  height: 18px;
+  padding: 0 var(--noe-space-1);
+  font-size: 11px;
+  vertical-align: baseline;
+}
+
+/* Reserve the line (no jump) but show it only while the empty composer has focus. */
+.noe-vcomposer:not(:focus-within) .noe-vcomposer__hint,
+.noe-vcomposer:has(textarea:not(:placeholder-shown)) .noe-vcomposer__hint {
+  visibility: hidden;
+}
+
+/* ---------------------------------------------------------------- shared panel look */
+
+.noe-vcomposer__popover {
+  display: flex;
+  flex-direction: column;
+  gap: var(--noe-space-2);
+  padding: var(--noe-space-3);
+  border: 1px solid var(--noe-border-strong);
+  border-radius: 14px;
+  background: var(--noe-surface-2);
+  box-shadow: var(--noe-shadow-overlay);
+  color: var(--noe-text);
+  animation: noe-vcomposer-pop-in 150ms var(--noe-t3-ease) both;
+  transform-origin: bottom left;
+}
+
+.noe-vcomposer__pickhead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--noe-space-2);
+}
+
+.noe-vcomposer__close {
+  flex: none;
+  color: var(--noe-text-muted);
+}
+
+.noe-vcomposer__picklabel {
+  flex: 1;
+  min-width: 0;
+  color: var(--noe-text);
+  font-size: var(--noe-text-xs);
+  font-weight: 600;
+}
+
+.noe-vcomposer__sheettitle,
+.noe-vcomposer__menutitle {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--noe-space-1-5);
+}
+
+.noe-vcomposer__sheettitle .noe-icon,
+.noe-vcomposer__menutitle .noe-icon {
+  flex: none;
+  color: var(--noe-text-faint);
+}
+
+.noe-vcomposer__menutitle {
+  color: var(--noe-text-muted);
+  font-size: var(--noe-text-2xs);
+  font-weight: 600;
+}
+
+/* Phones only: the controls menu becomes a bottom sheet over this scrim. */
+.noe-vcomposer__scrim {
+  display: none;
+}
+
+/* Controls menu (More) */
+.noe-vcomposer__compactmenu {
+  max-height: min(64dvh, 560px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.noe-vcomposer__menukbd {
+  display: inline-flex;
+  gap: 2px;
+  margin-inline-start: auto;
+}
+
+.noe-vcomposer__menuitem {
+  justify-content: flex-start;
+  gap: var(--noe-space-2);
+  width: 100%;
+  height: auto;
+  min-height: 40px;
+  padding: var(--noe-space-2);
+  white-space: normal;
+  text-align: start;
+}
+
+.noe-vcomposer .noe-compact-commands {
+  display: none;
+}
+
+.noe-vcomposer__menusection {
+  display: flex;
+  flex-direction: column;
+  gap: var(--noe-space-2);
+  padding-top: var(--noe-space-3);
+  border-top: 1px solid var(--noe-border);
+}
+
+.noe-vcomposer__menuheadrow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--noe-space-2);
+}
+
+.noe-vcomposer__menurow {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--noe-space-1-5);
+}
+
+.noe-vcomposer__menuact {
+  gap: var(--noe-space-1-5);
+  min-width: 0;
+  padding: 0 var(--noe-space-2);
+}
+
+.noe-vcomposer__trigkbd {
+  margin-inline-start: var(--noe-space-1);
+}
+
+.noe-vcomposer__tiericon {
+  flex: none;
+  color: var(--noe-text-muted);
+}
+
+.noe-vcomposer__tierlist {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.noe-vcomposer__pickitem {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--noe-space-2);
+  width: 100%;
+  min-height: 36px;
+  padding: var(--noe-space-1-5) var(--noe-space-2);
+  border: 1px solid transparent;
+  border-radius: var(--noe-radius-md);
+  background: transparent;
+  color: var(--noe-text);
+  font: inherit;
+  font-size: var(--noe-text-sm);
+  text-align: start;
+  cursor: pointer;
+  transition:
+    background-color 140ms var(--noe-t3-ease),
+    border-color 140ms var(--noe-t3-ease);
+}
+
+.noe-vcomposer__pickitem:hover:not(:disabled) {
+  background: var(--noe-surface-hover);
+}
+
+.noe-vcomposer__pickitem:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.noe-vcomposer__pickitem.is-active {
+  border-color: var(--noe-action-border);
+  background: var(--noe-action-soft);
+}
+
+.noe-vcomposer__pickmeta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--noe-space-1-5);
+  min-width: 0;
+}
+
+.noe-vcomposer__pickname {
+  font-size: var(--noe-text-xs);
+  font-weight: 600;
+}
+
+.noe-vcomposer__pickprovider {
+  font-size: var(--noe-text-2xs);
+}
+
+.noe-vcomposer__pickcheck {
+  display: inline-flex;
+  flex: none;
+  color: var(--noe-action);
+}
+
+.noe-vcomposer__tierlist .noe-voice__tiernum {
+  display: grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: var(--noe-surface-3);
+  font-size: 10px;
+  font-weight: 700;
+}
+
+.noe-vcomposer__pickitem.is-active .noe-voice__tiernum {
+  background: var(--noe-action);
+  color: var(--noe-action-contrast);
+}
+
+/* Quick bar ($skills) */
+.noe-vcomposer__quickgroup {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--noe-space-1);
+}
+
+.noe-vcomposer__qchip {
+  gap: var(--noe-space-1-5);
+  max-width: 100%;
+  min-width: 0;
+  padding: 0 var(--noe-space-2);
+  overflow: hidden;
+}
+
+.noe-vcomposer__qchip > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.noe-vcomposer__qbranch {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--noe-space-1);
+}
+
+.noe-vcomposer__emptymsg {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--noe-space-1-5);
+  font-size: var(--noe-text-2xs);
+}
+
+/* ---------------------------------------------------------------- model & effort picker (native popover) */
+
+.noe-vcomposer .noe-vcomposer__popover--model {
+  position: fixed;
+  inset: auto auto 90px 10px;
+  width: min(380px, 100vw - 20px);
+  max-height: calc(100dvh - 110px);
+  margin: 0;
+  padding: 0;
+  gap: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  border: 1px solid var(--noe-border-strong);
+  border-radius: 14px;
+  background: var(--noe-surface-1);
+  box-shadow: var(--noe-shadow-overlay);
+  font-size: var(--noe-text-sm);
+}
+
+.noe-vcomposer__popover--model:not(:popover-open),
+.noe-vcomposer__popover--model [hidden] {
+  display: none;
+}
+
+.noe-vcomposer__popover--model > .noe-vcomposer__pickhead {
+  position: absolute;
+  inset: var(--noe-space-1) var(--noe-space-1) auto auto;
+  z-index: 1;
+}
+
+.noe-model-layout {
+  display: grid;
+  grid-template-columns: 44px minmax(0, 1fr);
+  min-height: 110px;
+  max-height: min(346px, 56dvh);
+  overflow: hidden;
+}
+
+.noe-model-layout[data-searching="true"] {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.noe-model-providers {
+  display: flex;
+  flex-direction: column;
+  gap: var(--noe-space-1);
+  max-height: 100%;
+  padding: var(--noe-space-1) 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  border-inline-end: 1px solid var(--noe-border);
+  background: var(--noe-surface-2);
+}
+
+.noe-model-providers :is(button, a) {
+  position: relative;
+  display: grid;
+  place-items: center;
+  flex: 0 0 auto;
+  min-height: 34px;
+  margin-inline: 3px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--noe-radius-sm);
+  background: transparent;
+  color: var(--noe-text-muted);
+  font-size: var(--noe-text-sm);
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.noe-model-providers button[data-model-filter="favorites"] {
+  font-size: 17px;
+  box-shadow: 0 1px var(--noe-border);
+}
+
+.noe-model-providers a {
+  font-size: var(--noe-text-lg);
+}
+
+.noe-model-providers :is(button, a):is(:hover, [aria-pressed="true"]) {
+  background: var(--noe-surface-3);
+  color: var(--noe-text);
+}
+
+.noe-model-providers button[aria-pressed="true"]::before {
+  content: "";
+  position: absolute;
+  inset: 7px 0 7px auto;
+  width: 2px;
+  border-radius: 2px;
+  background: var(--noe-action);
+}
+
+.noe-model-content {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
+.noe-model-search {
+  display: flex;
+  flex: none;
+  align-items: center;
+  margin: 0;
+  padding: 0 40px 0 var(--noe-space-3);
+  border-bottom: 1px solid var(--noe-border);
+  color: var(--noe-text-muted);
+}
+
+.noe-model-search:focus-within {
+  color: var(--noe-text);
+}
+
+.noe-model-search__input {
+  flex: 1;
+  min-width: 0;
+  height: 40px;
+  padding: 0 var(--noe-space-2);
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+  color: var(--noe-text);
+  font-size: var(--noe-text-sm);
+}
+
+.noe-model-search__input:focus-visible {
+  box-shadow: none;
+  outline: none;
+}
+
+.noe-vcomposer__modellist {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-height: 80px;
+  max-height: min(310px, 38dvh);
+  padding: var(--noe-space-1);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.noe-model-group__title {
+  display: none;
+  padding: 7px var(--noe-space-2) var(--noe-space-1);
+  color: var(--noe-text-muted);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.noe-model-layout[data-searching="true"] .noe-model-group__title {
+  display: block;
+}
+
+.noe-model-row {
+  display: flex;
+  border-radius: var(--noe-radius-sm);
+}
+
+.noe-model-row:hover,
+.noe-model-row:focus-within,
+.noe-model-row:has(.noe-vcomposer__pickitem[aria-pressed="true"]) {
+  background: var(--noe-surface-3);
+}
+
+.noe-model-row .noe-vcomposer__pickitem {
+  flex: 1;
+  flex-shrink: 0;
+  min-width: 0;
+  min-height: 34px;
+  padding: 5px var(--noe-space-2);
+  border: 0;
+  background: transparent;
+  font-size: var(--noe-text-sm);
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+
+.noe-model-row .noe-vcomposer__pickitem[aria-pressed="true"] svg {
+  color: var(--noe-action);
+}
+
+.noe-model-row .noe-vcomposer__pickitem {
+  justify-content: flex-start;
+}
+
+.noe-model-row .noe-vcomposer__picklabel {
+  font-size: var(--noe-text-sm);
+  font-weight: 500;
+}
+
+.noe-model-row__brand {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 22px;
+  height: 22px;
+  border-radius: var(--noe-radius-sm);
+  background: var(--noe-surface-2);
+}
+
+/* Capability icons (audio input today); muted, with the name in a title and screen-reader text. */
+.noe-model-caps {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: var(--noe-space-1);
+  color: var(--noe-text-muted);
+}
+
+.noe-model-caps:empty {
+  display: none;
+}
+
+.noe-model-cap {
+  display: inline-grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border-radius: var(--noe-radius-sm);
+  background: var(--noe-surface-2);
+}
+
+.noe-model-cap[data-cap="audio"] {
+  color: var(--noe-action);
+}
+
+.noe-model-row__check {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 18px;
+  color: var(--noe-action);
+}
+
+.noe-model-favorite {
+  min-width: 32px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--noe-text-muted);
+  font-size: 17px;
+  cursor: pointer;
+}
+
+.noe-model-favorite[aria-pressed="true"] {
+  color: var(--noe-action);
+}
+
+.noe-model-favorite:hover {
+  color: var(--noe-text);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .noe-model-row:not(:hover, :focus-within) .noe-model-favorite[aria-pressed="false"] {
+    opacity: 0.45;
+  }
+}
+
+.noe-model-empty {
+  display: flex;
+  align-items: center;
+  gap: var(--noe-space-2);
+  padding: var(--noe-space-3) var(--noe-space-1-5);
+  color: var(--noe-text-muted);
+  font-size: var(--noe-text-xs);
+  line-height: 1.45;
+}
+
+.noe-model-empty[hidden] {
+  display: none;
+}
+
+.noe-model-empty--none {
+  flex-direction: column;
+  gap: var(--noe-space-1);
+  padding: var(--noe-space-6) var(--noe-space-4) var(--noe-space-2);
+  text-align: center;
+}
+
+.noe-model-empty__icon {
+  display: inline-grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  margin-bottom: var(--noe-space-1);
+  border-radius: var(--noe-radius-md);
+  background: var(--noe-surface-3);
+  color: var(--noe-text-muted);
+}
+
+.noe-model-empty strong {
+  color: var(--noe-text);
+  font-weight: 600;
+}
+
+.noe-vcomposer__popover--model > :is(.noe-model-empty, .noe-vcomposer__effortgroup, .noe-model-discovery, .noe-vcomposer__pickfoot, .noe-vcomposer__pickalert) {
+  margin-inline: var(--noe-space-3);
+}
+
+.noe-vcomposer__pickalert {
+  display: flex;
+  align-items: center;
+  gap: var(--noe-space-1-5);
+  margin-block: var(--noe-space-2) 0;
+  color: var(--noe-status-waiting);
+  font-size: var(--noe-text-xs);
+}
+
+.noe-vcomposer__effortgroup {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  align-items: stretch;
+  gap: var(--noe-space-1-5);
+  padding-block: var(--noe-space-2);
+  border-top: 1px solid var(--noe-border);
+}
+
+.noe-vcomposer__effortlabel {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--noe-space-1);
+  font-size: var(--noe-text-2xs);
+}
+
+.noe-vcomposer__effortseg {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 2px;
+  padding: 2px;
+  border: 1px solid var(--noe-border);
+  border-radius: var(--noe-radius-md);
+  background: var(--noe-surface-2);
+}
+
+.noe-vcomposer__effortopt {
+  gap: var(--noe-space-1-5);
+  height: 30px;
+  min-height: 30px;
+  padding: 0 var(--noe-space-2);
+  border-radius: var(--noe-radius-sm);
+  color: var(--noe-text-muted);
+  font-size: var(--noe-text-2xs);
+}
+
+.noe-vcomposer__effortopt.is-active {
+  color: var(--noe-action-contrast);
+  font-weight: 600;
+}
+
+.noe-model-discovery {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--noe-space-1) var(--noe-space-2);
+  color: var(--noe-text-muted);
+  font-size: var(--noe-text-xs);
+}
+
+.noe-model-discovery > button {
+  gap: var(--noe-space-1-5);
+  color: var(--noe-action);
+}
+
+.noe-model-discovery__status {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--noe-space-1);
+}
+
+.noe-model-discovery__status[data-ok="true"] {
+  color: var(--noe-verified);
+}
+
+.noe-model-discovery__status[data-ok="false"] {
+  color: var(--noe-status-waiting);
+}
+
+.noe-vcomposer__pickfoot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--noe-space-1) var(--noe-space-2);
+  min-height: 44px;
+  padding-block: var(--noe-space-1);
+  border-top: 1px solid var(--noe-border);
+  font-size: var(--noe-text-2xs);
+}
+
+.noe-vcomposer__pickstatus {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--noe-space-1-5);
+  color: var(--noe-text-muted);
+}
+
+.noe-vcomposer__picklinks {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--noe-space-1);
+  margin-inline-start: auto;
+}
+
+.noe-vcomposer__picklink {
+  gap: var(--noe-space-1);
+  height: 32px;
+  padding: 0 var(--noe-space-1-5);
+  color: var(--noe-action);
+  font-size: var(--noe-text-xs);
+}
+
+.noe-model-workspace-default {
+  gap: var(--noe-space-1);
+  height: 32px;
+  padding: 0 var(--noe-space-1-5);
+  color: var(--noe-text);
+  font-size: var(--noe-text-xs);
+}
+
+.noe-model-workspace-default[aria-pressed="true"] {
+  color: var(--noe-text-muted);
+}
+
+.noe-vcomposer__connect {
+  gap: var(--noe-space-2);
+  width: 100%;
+  margin-block: var(--noe-space-2);
+}
+
+/* ---------------------------------------------------------------- @file / slash / stash (ComposerContext) */
+
+/* Inside the card the menu is a flat inset panel, not a floating one. */
 .noe-ctx__menu {
+  grid-area: menu;
   max-height: min(320px, 42vh);
   min-width: 0;
+  margin: var(--noe-space-2) var(--noe-space-2) 0;
+  padding: var(--noe-space-2);
+  border-color: var(--noe-border);
+  border-radius: var(--noe-radius-lg);
+  background: var(--noe-surface-1);
+  box-shadow: none;
+}
+
+.noe-ctx__menu > .noe-vcomposer__pickhead {
+  padding-inline-start: var(--noe-space-1);
+}
+
+.noe-ctx__title .noe-ctx__count {
+  height: 18px;
+}
+
+.noe-ctx__icon {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 22px;
+  height: 22px;
+  border-radius: var(--noe-radius-sm);
+  background: var(--noe-surface-3);
+  color: var(--noe-text-muted);
+}
+
+.noe-ctx__icon[data-skill="true"] {
+  color: var(--noe-action);
+}
+
+.noe-ctx__row.is-active .noe-ctx__icon {
+  color: var(--noe-text);
+}
+
+.noe-ctx__enter {
+  flex: none;
+  margin-inline-start: auto;
+}
+
+.noe-ctx__time {
+  flex: none;
+  font-size: var(--noe-text-2xs);
+  font-variant-numeric: tabular-nums;
 }
 
 .noe-ctx__list {
   display: flex;
   flex-direction: column;
   gap: 2px;
+  min-height: 0;
   margin: 0;
   padding: 0;
-  list-style: none;
   overflow-y: auto;
   overscroll-behavior: contain;
-  min-height: 0;
+  list-style: none;
 }
 
 .noe-ctx__row {
   display: flex;
   align-items: center;
   gap: 2px;
-  border-radius: 10px;
   border: 1px solid transparent;
-  transition: background-color 120ms var(--noe-t3-ease, ease), border-color 120ms var(--noe-t3-ease, ease);
+  border-radius: var(--noe-radius-md);
+  transition:
+    background-color 120ms var(--noe-t3-ease),
+    border-color 120ms var(--noe-t3-ease);
 }
 
 .noe-ctx__row:hover {
@@ -46,8 +1427,8 @@
 }
 
 .noe-ctx__row.is-active {
-  background: var(--noe-accent-soft);
   border-color: var(--noe-accent-border);
+  background: var(--noe-accent-soft);
 }
 
 .noe-ctx__pick {
@@ -57,9 +1438,9 @@
   gap: var(--noe-space-2);
   min-width: 0;
   min-height: 34px;
-  padding: 4px 8px;
+  padding: var(--noe-space-1) var(--noe-space-2);
   border: 0;
-  border-radius: 10px;
+  border-radius: var(--noe-radius-md);
   background: transparent;
   color: var(--noe-text);
   font: inherit;
@@ -68,10 +1449,7 @@
   cursor: pointer;
 }
 
-.noe-ctx__pick:focus-visible,
-.noe-ctx__attach:focus-visible,
-.noe-ctx__stashbtn:focus-visible,
-.noe-ctx__badge:focus-visible {
+.noe-ctx__pick:focus-visible {
   outline: var(--noe-focus-width) solid var(--noe-focus-ring);
   outline-offset: calc(var(--noe-focus-offset) * -1);
 }
@@ -86,6 +1464,7 @@
 
 .noe-ctx__dir,
 .noe-ctx__snippet {
+  margin-inline-end: auto;
   flex: 1 1 auto;
   min-width: 0;
   overflow: hidden;
@@ -114,57 +1493,268 @@
   color: var(--noe-text-muted);
 }
 
+.noe-ctx__delete:hover:not(:disabled) {
+  color: var(--noe-status-failed);
+}
+
 .noe-ctx__empty {
-  padding: 6px 8px;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--noe-space-2);
+  padding: var(--noe-space-1-5) var(--noe-space-2);
   font-size: var(--noe-text-xs);
 }
 
 .noe-ctx__keys {
   display: flex;
   flex-wrap: wrap;
-  gap: 4px 12px;
+  gap: var(--noe-space-1) var(--noe-space-3);
   margin: 0;
-  padding-top: 4px;
+  padding: var(--noe-space-2) var(--noe-space-1) 0;
   border-top: 1px solid var(--noe-border);
   font-size: var(--noe-text-2xs);
 }
 
+.noe-ctx__keys > span {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--noe-space-1);
+}
+
 .noe-ctx__strip {
+  grid-area: strip;
+  align-self: start;
   display: flex;
   align-items: center;
   justify-content: flex-end;
-  gap: var(--noe-space-1, 4px);
+  gap: 2px;
+  padding: var(--noe-space-2) var(--noe-space-2) 0 0;
 }
 
 .noe-ctx__stashbtn,
 .noe-ctx__badge {
-  gap: 6px;
-  font-size: var(--noe-text-2xs);
+  gap: var(--noe-space-1-5);
+  height: 32px;
+  padding: 0 var(--noe-space-2);
   color: var(--noe-text-muted);
+  font-size: var(--noe-text-2xs);
 }
 
 .noe-ctx__badge.is-active {
-  color: var(--noe-text);
   background: var(--noe-accent-soft);
+  color: var(--noe-text);
 }
+
+.noe-ctx__count {
+  padding: 0 var(--noe-space-1-5);
+  font-variant-numeric: tabular-nums;
+}
+
+/* ---------------------------------------------------------------- Bb variant tweaks */
+
+.noe-vcomposer__menuact {
+  background: var(--noe-surface-1);
+}
+
+.noe-voice__rec > button,
+.noe-model-discovery > button {
+  height: 32px;
+  padding: 0 var(--noe-space-2);
+  border-radius: var(--noe-radius-md);
+}
+
+.noe-vcomposer__modebtn.is-active:hover {
+  background: color-mix(in oklab, var(--noe-action) 20%, transparent);
+  color: var(--noe-action);
+}
+
+/* BbSwitch keeps its compact track; the touch-target rules for buttons must not stretch it. */
+.noe-vcomposer__autosend button[role="switch"] {
+  min-width: 0;
+  min-height: 0;
+}
+
+/* ---------------------------------------------------------------- touch, phones, narrow containers */
 
 /* Coarse pointers (phones, tablets): 44px targets, no keyboard legend. */
 @media (pointer: coarse) {
+  .noe-vcomposer__iconbtn,
+  .noe-vcomposer__modelbtn,
+  .noe-vcomposer__modebtn,
+  .noe-voice__mic,
+  .noe-vcomposer__send,
+  .noe-vcomposer__remove,
+  .noe-vcomposer__close,
+  .noe-vcomposer__pickitem,
+  .noe-vcomposer__menuitem,
+  .noe-vcomposer__menuact,
+  .noe-vcomposer__qchip,
+  .noe-vcomposer__effortopt,
+  .noe-vcomposer__picklink,
+  .noe-model-workspace-default,
+  .noe-model-providers :is(button, a),
+  .noe-model-row .noe-vcomposer__pickitem,
+  .noe-model-favorite,
   .noe-ctx__pick,
-  .noe-ctx__attach {
+  .noe-ctx__attach,
+  .noe-ctx__stashbtn,
+  .noe-ctx__badge {
     min-height: 44px;
   }
 
+  .noe-vcomposer__iconbtn,
+  .noe-voice__mic,
+  .noe-vcomposer__send,
+  .noe-vcomposer__remove,
+  .noe-vcomposer__close,
+  .noe-model-favorite,
   .noe-ctx__attach {
     min-width: 44px;
   }
 
-  .noe-ctx__keys {
+  .noe-vcomposer__iconbtn,
+  .noe-voice__mic,
+  .noe-vcomposer__send,
+  .noe-vcomposer__modelbtn,
+  .noe-vcomposer__modebtn {
+    height: 44px;
+  }
+
+  .noe-voice__mic,
+  .noe-vcomposer__send {
+    width: 44px;
+  }
+
+  .noe-ctx__keys,
+  .noe-ctx__enter,
+  .noe-vcomposer__menukbd,
+  .noe-vcomposer__trigkbd {
+    display: none;
+  }
+}
+
+/* No zoom-on-focus on iOS: text fields stay at 16px on phones and touch screens. */
+@media (max-width: 767px), (pointer: coarse) {
+  .noe-vcomposer__input,
+  .noe-model-search__input {
+    font-size: var(--noe-text-lg);
+  }
+}
+
+/* Narrow conversation column (side pane open, tablets): secondary actions move into the controls menu. */
+@container conversation (max-width: 720px) {
+  .noe-vcomposer__cmdbtn,
+  .noe-vcomposer__controls,
+  .noe-vcomposer__hint,
+  .noe-vcomposer__effortfull {
+    display: none;
+  }
+
+  .noe-vcomposer__effortshort {
+    display: inline;
+  }
+
+  .noe-vcomposer .noe-compact-commands {
+    display: flex;
+  }
+}
+
+@container conversation (max-width: 580px) {
+  .noe-model-pinned {
     display: none;
   }
 }
 
 @media (max-width: 640px) {
+  /* 16px gutters; the composer itself keeps the home-indicator clear. */
+  .noe-botpage__composer {
+    padding: var(--noe-space-2) var(--noe-page-px) 0;
+  }
+
+  .noe-vcomposer {
+    gap: var(--noe-space-1-5);
+    padding-bottom: max(var(--noe-space-2), env(safe-area-inset-bottom));
+  }
+
+  .noe-vcomposer__cmdbtn,
+  .noe-vcomposer__controls,
+  .noe-vcomposer__hint,
+  .noe-vcomposer__modebtn .noe-icon {
+    display: none;
+  }
+
+  .noe-vcomposer .noe-compact-commands {
+    display: flex;
+  }
+
+  .noe-vcomposer__box {
+    border-radius: 18px;
+  }
+
+  .noe-vcomposer__input {
+    min-height: 44px;
+    padding: var(--noe-space-3) var(--noe-space-3) var(--noe-space-1);
+  }
+
+  .noe-vcomposer__toolbar,
+  .noe-vcomposer__left {
+    gap: 2px;
+  }
+
+  .noe-vcomposer__toolbar {
+    padding: 2px var(--noe-space-1) var(--noe-space-1);
+  }
+
+  /* Model button: the name gets the width, effort sits under it. */
+  .noe-vcomposer__modelbtn {
+    display: inline-grid;
+    grid-template-columns: minmax(0, 1fr);
+    align-content: center;
+    justify-items: start;
+    gap: 0;
+    padding: 0 var(--noe-space-1-5);
+    line-height: 1.2;
+    text-align: start;
+  }
+
+  .noe-vcomposer__modelbtn :is(.noe-provider-brand, .noe-vcomposer__modelicon, .noe-vcomposer__audiobadge, .noe-vcomposer__caret, .noe-model-pinned) {
+    display: none;
+  }
+
+  .noe-vcomposer__modelname {
+    max-width: 100%;
+    font-size: var(--noe-text-sm);
+  }
+
+  .noe-vcomposer__effort {
+    font-size: 11px;
+  }
+
+  .noe-vcomposer__effort .noe-vcomposer__effortfull {
+    display: inline;
+  }
+
+  .noe-vcomposer__effort :is(.noe-vcomposer__effortsep, .noe-vcomposer__effortshort) {
+    display: none;
+  }
+
+  .noe-vcomposer__modebtn {
+    padding: 0 var(--noe-space-2);
+  }
+
+  .noe-vcomposer__actions {
+    gap: 2px;
+  }
+
+  .noe-vcomposer__popover {
+    border-radius: 16px;
+    padding: var(--noe-space-3);
+  }
+
+  .noe-vcomposer__menurow .noe-vcomposer__menuact {
+    padding: 0 var(--noe-space-1);
+  }
+
   .noe-ctx__menu {
     max-height: min(300px, 38vh);
   }
@@ -173,16 +1763,126 @@
     max-width: 70%;
   }
 
-  .noe-ctx__strip {
-    justify-content: flex-start;
+  .noe-ctx__stashbtn > span,
+  .noe-ctx__badgelabel {
+    display: none;
+  }
+
+  /* Controls menu: a bottom sheet over a scrim, like the model picker. */
+  .noe-vcomposer__scrim {
+    display: block;
+    position: fixed;
+    inset: 0;
+    z-index: var(--noe-z-drawer);
+    background: rgb(0 0 0 / 0.55);
+    animation: noe-blz-fade var(--noe-dur-slow) var(--noe-ease) both;
+  }
+
+  .noe-vcomposer__compactmenu {
+    position: fixed;
+    inset: auto 0 0 0;
+    z-index: var(--noe-z-popover);
+    max-height: min(85dvh, 640px);
+    padding: var(--noe-space-2) var(--noe-page-px) max(var(--noe-space-4), env(safe-area-inset-bottom));
+    border-width: 1px 0 0;
+    border-radius: 18px 18px 0 0;
+    background: var(--noe-surface-1);
+    animation: noe-vcomposer-sheet-in 200ms var(--noe-t3-ease) both;
+  }
+
+  .noe-vcomposer__compactmenu::before {
+    content: "";
+    display: block;
+    flex: none;
+    width: 36px;
+    height: 4px;
+    margin: 0 auto var(--noe-space-1);
+    border-radius: var(--noe-radius-pill);
+    background: var(--noe-border-strong);
+  }
+
+  .noe-voice__rec {
+    gap: var(--noe-space-1-5);
+  }
+
+  .noe-voice__rectier {
+    display: none;
+  }
+
+  /* Model picker becomes a bottom sheet; noe-ui.js positions it inline, hence !important. */
+  .noe-vcomposer .noe-vcomposer__popover--model {
+    inset: auto 0 0 0 !important;
+    width: 100%;
+    max-width: none;
+    max-height: min(85dvh, 640px) !important;
+    padding-bottom: env(safe-area-inset-bottom);
+    border-width: 1px 0 0;
+    border-radius: 18px 18px 0 0;
+    animation: noe-vcomposer-sheet-in 200ms var(--noe-t3-ease) both;
+  }
+
+  .noe-vcomposer .noe-vcomposer__popover--model::before {
+    content: "";
+    display: block;
+    width: 36px;
+    height: 4px;
+    margin: var(--noe-space-2) auto 0;
+    border-radius: var(--noe-radius-pill);
+    background: var(--noe-border-strong);
+  }
+
+  .noe-vcomposer__popover--model::backdrop {
+    background: rgb(0 0 0 / 0.55);
+  }
+
+  .noe-vcomposer__popover--model > .noe-vcomposer__pickhead {
+    inset: var(--noe-space-3) var(--noe-space-2) auto auto;
+  }
+
+  .noe-model-layout {
+    max-height: min(56dvh, 440px);
+  }
+
+  .noe-vcomposer__modellist {
+    max-height: none;
+  }
+
+  .noe-vcomposer__effortseg {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    width: 100%;
+  }
+
+  .noe-vcomposer__effortopt {
+    height: 40px;
   }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .noe-ctx__row {
+  .noe-vcomposer__popover,
+  .noe-vcomposer .noe-vcomposer__popover--model,
+  .noe-vcomposer__scrim,
+  .noe-voice__recdot,
+  .noe-voice__mic[data-recording="true"] {
+    animation: none;
+  }
+
+  .noe-ctx__row,
+  .noe-vcomposer__box,
+  .noe-voice__level,
+  .noe-voice__micwrap::before,
+  .noe-effort-gauge > span {
     transition: none;
   }
+
+  .noe-voice__mic,
+  .noe-vcomposer__send,
+  .noe-voice__mic[data-recording="true"] {
+    transform: none;
+  }
 }
+
+/* ---------------------------------------------------------------- queued drafts above the composer */
 
 .noe-queued-drafts summary {
   cursor: pointer;

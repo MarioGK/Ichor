@@ -41,7 +41,7 @@ This document enumerates all third-party repositories, browser/static assets, na
 
 - **SQLite** (bundled-via-Microsoft.Data.Sqlite) — Public Domain (SQLite authors disclaim copyright) — **Public-Domain** (`https://www.sqlite.org/`) — Embedded SQLite database engine supplied transitively via SQLitePCLRaw.bundle_e_sqlite3 (Apache-2.0 wrapper + Public Domain SQLite).
 
-## NuGet Packages — Redistributable Runtime (70)
+## NuGet Packages — Redistributable Runtime (71)
 
 | Package | Version | License | Attribution | Project |
 |---|---|---|---|---|
@@ -49,6 +49,7 @@ This document enumerates all third-party repositories, browser/static assets, na
 | `AngleSharp` | `1.11.1` | MIT | Copyright 2013-2026, AngleSharp. | `https://anglesharp.github.io/` |
 | `Anthropic` | `13.23.0` | Apache-2.0 | Copyright 2023 Anthropic, PBC. | `https://docs.anthropic.com/claude/reference/` |
 | `Azure.AI.OpenAI` | `2.9.0-beta.1` | MIT | © Microsoft Corporation. All rights reserved. | `https://github.com/Azure/azure-sdk-for-net/blob/Azure.AI.OpenAI_2.9.0-beta.1/sdk/openai/Azure.AI.OpenAI/README.md` |
+| `BlazorBlueprint.Components` | `4.3.0` | Apache-2.0 | Copyright (c) 2025-present Mathew Taylor | `https://blazorblueprintui.com/` |
 | `BouncyCastle.Cryptography` | `2.7.0` | MIT | Copyright © Legion of the Bouncy Castle Inc. 2000-2026 | `https://www.bouncycastle.org/stable/nuget/csharp/website` |
 | `Cocoar.JsEval.Engine` | `5.0.1` | Apache-2.0 | Copyright © COCOAR 2026 | `https://github.com/cocoar-dev/Cocoar.JsEval` |
 | `Cocoar.JsEval.TsDefinition` | `5.0.1` | Apache-2.0 | Copyright © COCOAR 2026 | `https://github.com/cocoar-dev/Cocoar.JsEval` |

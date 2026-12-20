@@ -1,60 +1,141 @@
+@* Read-only replica of the Bot conversation and composer for /p/demo/showcase. Nothing here sends or edits; only the
+   copy buttons work. Icons follow the real chat: user / bot role avatars, tool activity with status icons, verified
+   proof (shield-check), needs-you (circle-alert) and the composer toolbar (plus, slash, model, mode, mic, send) and a working copy button per bot message. *@
 <section class="noe-showcase-chat" aria-label="Demo Bot conversation">
-    <div class="noe-showcase-chat__transcript">
-        <article class="noe-showcase-chat__request">
-            <header><strong>You</strong><time datetime="09:41">09:41</time></header>
-            <p>Make project search feel instant. Keep results relevant and show me the test evidence before rollout.</p>
-        </article>
+    <div class="noe-showcase-chat__transcript" tabindex="0" role="log" aria-label="Sample messages">
+        <div class="noe-showcase-chat__stream">
+            <article class="noe-showcase-chat__request" data-role="user">
+                <header>
+                    <span class="noe-showcase-chat__avatar noe-showcase-chat__avatar--user" aria-hidden="true"><NoeIcon Name="user" Size="NoeSize.Xs" /></span>
+                    <strong>You</strong><time datetime="09:41">09:41</time>
+                </header>
+                <p>Make project search feel instant. Keep results relevant and show me the test evidence before rollout.</p>
+            </article>
 
-        <article class="noe-showcase-chat__message">
-            <header>
-                <span class="noe-showcase-chat__avatar" aria-hidden="true">D</span>
-                <strong>Demo Bot</strong><time datetime="09:42">09:42</time>
-            </header>
-            <p>I’ll reuse the project index, cancel stale requests, and test keyboard navigation. I’ve added the steps to Checklist.</p>
-            <details class="noe-showcase-chat__activity">
-                <summary><NoeIcon Name="check" Size="NoeSize.Sm" /> Inspected 4 files and ran 2 checks</summary>
-                <ul>
-                    <li><code>read_file</code> Search panel and keyboard bindings</li>
-                    <li><code>edit_file</code> Cancel stale result requests</li>
-                    <li><span>Tests</span> 24 passed, including keyboard navigation</li>
-                </ul>
-            </details>
-        </article>
+            <article class="noe-showcase-chat__message" data-role="bot">
+                <header>
+                    <span class="noe-showcase-chat__avatar" aria-hidden="true"><NoeIcon Name="bot" Size="NoeSize.Xs" /></span>
+                    <strong>Demo Bot</strong><time datetime="09:42">09:42</time>
+                    <NoeCopyButton Label="Copy message" Target="noe-showcase-msg-1" IconOnly="true" Class="noe-showcase-chat__copy" />
+                </header>
+                <p id="noe-showcase-msg-1">I’ll reuse the project index, cancel stale requests, and test keyboard navigation. I’ve added the steps to Checklist.</p>
+                <BbCollapsible Class="noe-showcase-chat__activity">
+                    <BbCollapsibleTrigger AsChild="true">
+                        <BbButton Variant="ButtonVariant.Ghost" Class="noe-showcase-chat__summary">
+                            <NoeIcon Name="circle-check" Size="NoeSize.Sm" Class="noe-showcase-chat__done" />
+                            <span>Inspected 4 files and ran 2 checks</span>
+                            <NoeIcon Name="chevron-down" Size="NoeSize.Sm" Class="noe-showcase-chat__chevron" />
+                        </BbButton>
+                    </BbCollapsibleTrigger>
+                    <BbCollapsibleContent>
+                        <ul class="noe-showcase-chat__steps">
+                            <li><NoeIcon Name="file-code" Size="NoeSize.Xs" /><code>read_file</code> Search panel and keyboard bindings</li>
+                            <li><NoeIcon Name="pencil" Size="NoeSize.Xs" /><code>edit_file</code> Cancel stale result requests</li>
+                            <li><NoeIcon Name="circle-check" Size="NoeSize.Xs" Class="noe-showcase-chat__done" /><span>Tests</span> 24 passed, including keyboard navigation</li>
+                        </ul>
+                    </BbCollapsibleContent>
+                </BbCollapsible>
+            </article>
 
-        <article class="noe-showcase-chat__message">
-            <header>
-                <span class="noe-showcase-chat__avatar" aria-hidden="true">D</span>
-                <strong>Demo Bot</strong><time datetime="09:48">09:48</time>
-            </header>
-            <p>Search now opens with recent results and updates as you type. The preview passed all 24 tests. Median result time in the sample benchmark dropped from 180 ms to 42 ms.</p>
-            <details class="noe-showcase-chat__activity">
-                <summary><NoeIcon Name="git-branch" Size="NoeSize.Sm" /> <code>feat/instant-search</code> · 3 files changed</summary>
-                <figure class="noe-showcase-chat__code">
-                    <figcaption>SearchPanel.razor.cs</figcaption>
-                    <pre><code>_previousSearch?.Cancel();
+            <article class="noe-showcase-chat__message" data-role="bot">
+                <header>
+                    <span class="noe-showcase-chat__avatar" aria-hidden="true"><NoeIcon Name="bot" Size="NoeSize.Xs" /></span>
+                    <strong>Demo Bot</strong><time datetime="09:48">09:48</time>
+                    <NoeCopyButton Label="Copy message" Target="noe-showcase-msg-2" IconOnly="true" Class="noe-showcase-chat__copy" />
+                </header>
+                <p id="noe-showcase-msg-2">Search now opens with recent results and updates as you type. The preview passed all 24 tests. Median result time in the sample benchmark dropped from 180 ms to 42 ms.</p>
+                <BbCollapsible Class="noe-showcase-chat__activity">
+                    <BbCollapsibleTrigger AsChild="true">
+                        <BbButton Variant="ButtonVariant.Ghost" Class="noe-showcase-chat__summary">
+                            <NoeIcon Name="git-branch" Size="NoeSize.Sm" />
+                            <span><code>feat/instant-search</code> · 3 files changed</span>
+                            <NoeIcon Name="chevron-down" Size="NoeSize.Sm" Class="noe-showcase-chat__chevron" />
+                        </BbButton>
+                    </BbCollapsibleTrigger>
+                    <BbCollapsibleContent>
+                        <figure class="noe-showcase-chat__code">
+                            <figcaption>
+                                <span><NoeIcon Name="file-code" Size="NoeSize.Xs" />SearchPanel.razor.cs</span>
+                                <NoeCopyButton Label="Copy code" Target="noe-showcase-code-1" IconOnly="true" />
+                            </figcaption>
+                            <pre id="noe-showcase-code-1"><code>_previousSearch?.Cancel();
 var results = await search.FindAsync(query, cancellationToken);</code></pre>
-                </figure>
-            </details>
-            <div class="noe-showcase-chat__proof">
-                <NoeIcon Name="check" Size="NoeSize.Sm" />
-                <div><strong>Preview verified</strong><span>PR #42 · 24 tests passed · rollout pending</span></div>
-            </div>
-        </article>
+                        </figure>
+                    </BbCollapsibleContent>
+                </BbCollapsible>
+                <div class="noe-showcase-chat__proof">
+                    <NoeIcon Name="shield-check" Size="NoeSize.Sm" />
+                    <div><strong>Preview verified</strong><span><NoeIcon Name="git-pull-request" Size="NoeSize.Xs" />PR #42 · 24 tests passed · rollout pending</span></div>
+                </div>
+            </article>
 
-        <aside class="noe-showcase-chat__decision" aria-label="Example pending decision">
-            <strong><NoeIcon Name="alert-triangle" Size="NoeSize.Sm" /> Needs you</strong>
-            <p>Ship to all projects or start with a preview group?</p>
-        </aside>
+            <BbAlert Variant="AlertVariant.Warning" AccentBorder="true" Class="noe-showcase-chat__decision" aria-label="Example pending decision">
+                <Icon><NoeIcon Name="circle-alert" Size="NoeSize.Sm" /></Icon>
+                <ChildContent>
+                    <BbAlertTitle>Needs you</BbAlertTitle>
+                    <BbAlertDescription>Ship to all projects or start with a preview group?</BbAlertDescription>
+                    <div class="noe-showcase-chat__choices" role="group" aria-label="Example answers (disabled in Demo)">
+                        <BbButton Variant="ButtonVariant.Outline" Size="ButtonSize.Small" Disabled="true" Class="noe-showcase-chat__choice">
+                            <NoeIcon Name="rocket" Size="NoeSize.Xs" />All projects
+                        </BbButton>
+                        <BbButton Variant="ButtonVariant.Outline" Size="ButtonSize.Small" Disabled="true" Class="noe-showcase-chat__choice">
+                            <NoeIcon Name="users" Size="NoeSize.Xs" />Preview group
+                        </BbButton>
+                    </div>
+                </ChildContent>
+            </BbAlert>
+        </div>
     </div>
 
-    <div class="noe-showcase-chat__composer" aria-label="Demo composer">
-        <p>Message Demo Bot</p>
-        <div class="noe-showcase-chat__composer-bar">
-            <span class="noe-showcase-chat__model"><ProviderBrand Provider="openai" Compact="true" /> GPT-5.4 Mini <small>· Low</small></span>
-            <span>Build</span>
-            <button type="button" class="noe-btn noe-btn--icon" disabled aria-label="Sending is unavailable in Demo">
-                <NoeIcon Name="arrow-up" Size="NoeSize.Sm" />
-            </button>
+    <div class="noe-showcase-chat__dock">
+        <div class="noe-showcase-chat__composer" role="group" aria-label="Demo composer">
+            <BbTextarea Disabled="true" Placeholder="Message Demo Bot" AriaLabel="Message Demo Bot (disabled in Demo)"
+                        Class="noe-showcase-chat__input" rows="1" />
+            <div class="noe-showcase-chat__composer-bar">
+                @ToolButton("plus", "Attach a file (disabled in Demo)")
+                @ToolButton("slash", "Commands (disabled in Demo)", "noe-showcase-chat__tool--wide")
+                <BbBadge Variant="BadgeVariant.Outline" Class="noe-showcase-chat__model">
+                    <ProviderBrand Provider="openai" Compact="true" /> GPT-5.4 Mini <small>· Low</small>
+                    <NoeIcon Name="chevron-down" Size="NoeSize.Xs" />
+                </BbBadge>
+                <BbBadge Variant="BadgeVariant.Secondary" Class="noe-showcase-chat__mode"><NoeIcon Name="terminal" Size="NoeSize.Xs" />Build</BbBadge>
+                <span class="noe-showcase-chat__spacer"></span>
+                <BbTooltip>
+                    <BbTooltipTrigger Focusable="false" Class="noe-showcase-chat__tip">
+                        <BbButton Variant="ButtonVariant.Outline" Size="ButtonSize.Icon" Disabled="true" AriaLabel="Voice input (disabled in Demo)" Class="noe-showcase-chat__mic">
+                            @* The same microphone glyph as the real composer's hold-to-talk button. *@
+                            <svg class="noe-icon noe-icon--sm" viewBox="0 0 24 24" aria-hidden="true" focusable="false" fill="none" stroke="currentColor"
+                                 stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+                                <path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z" /><path d="M19 10v2a7 7 0 0 1-14 0v-2" /><line x1="12" x2="12" y1="19" y2="22" />
+                            </svg>
+                        </BbButton>
+                    </BbTooltipTrigger>
+                    <BbTooltipContent>Voice input (disabled in Demo)</BbTooltipContent>
+                </BbTooltip>
+                <BbTooltip>
+                    <BbTooltipTrigger Focusable="false" Class="noe-showcase-chat__tip">
+                        <BbButton Size="ButtonSize.Icon" Disabled="true" AriaLabel="Sending is unavailable in Demo" Class="noe-showcase-chat__send">
+                            <NoeIcon Name="arrow-up" Size="NoeSize.Sm" />
+                        </BbButton>
+                    </BbTooltipTrigger>
+                    <BbTooltipContent>Sending is unavailable in Demo</BbTooltipContent>
+                </BbTooltip>
+            </div>
         </div>
     </div>
 </section>
+
+@code {
+    /// <summary>A disabled icon-only composer tool. The tooltip sits on a wrapper because disabled buttons get no hover.</summary>
+    private static RenderFragment ToolButton(string icon, string label, string? extraClass = null) => __builder =>
+    {
+        <BbTooltip>
+            <BbTooltipTrigger Focusable="false" Class="@($"noe-showcase-chat__tip {extraClass}".TrimEnd())">
+                <BbButton Variant="ButtonVariant.Ghost" Size="ButtonSize.IconSmall" Disabled="true" AriaLabel="@label" Class="noe-showcase-chat__tool">
+                    <NoeIcon Name="@icon" Size="NoeSize.Sm" />
+                </BbButton>
+            </BbTooltipTrigger>
+            <BbTooltipContent>@label</BbTooltipContent>
+        </BbTooltip>
+    };
+}

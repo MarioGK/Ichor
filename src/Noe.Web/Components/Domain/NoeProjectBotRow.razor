@@ -22,7 +22,7 @@
     <span class="noe-bot-row__main">
         <span class="noe-bot-row__name" style="display:block;">@Model.Name</span>
         <span class="noe-bot-row__meta">
-            <span>@statusLabel</span>
+            <span class="noe-bot-row__status" data-status="@NoeDisplayHelpers.StatusKey(Model.Status)"><NoeIcon Name="@NoeDisplayHelpers.StatusIcon(Model.Status)" Size="NoeSize.Xs" />@statusLabel</span>
             @{
                 var detail = !string.IsNullOrWhiteSpace(Model.StatusDetail) ? Model.StatusDetail : Model.Subtitle;
             }

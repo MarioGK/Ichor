@@ -8,11 +8,12 @@
             @ToolbarStart
             @{ var dirs = Directories; }
             <div class="noe-monaco__crumbs noe-blz-mono" title="@(Path ?? "untitled")">
+                <NoeIcon Name="@DevtoolsIcons.ForPath(Path ?? FileName)" Size="NoeSize.Xs" Class="noe-dt-filetype noe-monaco__fileicon" data-ext="@DevtoolsIcons.Extension(Path)" />
                 @if (dirs.Length > 0)
                 {
                     <span class="noe-monaco__crumbdirs"><bdi>@foreach (var dir in dirs)
                     {
-                        <span class="noe-monaco__crumbseg">@dir</span><span class="noe-monaco__crumbsep" aria-hidden="true">/</span>
+                        <span class="noe-monaco__crumbseg">@dir</span><NoeIcon Name="chevron-right" Size="NoeSize.Xs" Class="noe-monaco__crumbsep" />
                     }</bdi></span>
                 }
                 <span class="noe-monaco__crumbfile">@FileName</span>
@@ -24,47 +25,39 @@
                 <NoeCopyButton Label="Copy file contents" Target="@_copyId" IconOnly="true" Class="noe-monaco__tool" />
                 @if (ShowLanguagePicker)
                 {
-                    <label class="noe-monaco__langpick">
-                        <span class="noe-sr-only">Language</span>
-                        <select class="noe-select noe-monaco__lang" value="@_language" @onchange="ChangeLanguageAsync" aria-label="Editor language">
-                            @foreach (var (id, label) in NoeLanguages.All)
-                            {
-                                <option value="@id">@label</option>
-                            }
-                        </select>
-                    </label>
+                    <BbNativeSelect TValue="string" Value="@_language" ValueChanged="ChangeLanguageAsync" Size="NativeSelectSize.Small"
+                                    AriaLabel="Editor language" Class="noe-dt-select noe-monaco__lang noe-monaco__langpick">
+                        @foreach (var (id, label) in NoeLanguages.All)
+                        {
+                            <option value="@id">@label</option>
+                        }
+                    </BbNativeSelect>
                 }
                 @if (ShowFind)
                 {
-                    <button type="button" class="noe-btn noe-btn--ghost noe-btn--icon noe-btn--sm noe-blz-touch noe-monaco__tool" @onclick="FindAsync"
-                            aria-label="Find in file" title="Find (Ctrl+F)" aria-keyshortcuts="Control+F">
-                        <NoeIcon Name="search" Size="NoeSize.Xs" />
-                    </button>
+                    <DevtoolsIconButton Icon="search" Label="Find in file" Tooltip="Find (Ctrl+F)" Class="noe-monaco__tool" OnClick="FindAsync"
+                                        Placement="PopoverPlacement.Bottom" aria-keyshortcuts="Control+F" />
                 }
                 @if (ShowCopyPath && Path is { Length: > 0 })
                 {
-                    <button type="button" class="noe-btn noe-btn--ghost noe-btn--icon noe-btn--sm noe-blz-touch noe-monaco__tool" @onclick="CopyPathAsync"
-                            aria-label="@($"Copy path {Path}")" title="@(_copied ? "Copied" : "Copy path")">
-                        <NoeIcon Name="@(_copied ? "check" : "copy")" Size="NoeSize.Xs" />
-                    </button>
+                    <DevtoolsIconButton Icon="@(_copied ? "check" : "link")" Label="@($"Copy path {Path}")" Tooltip="@(_copied ? "Copied" : "Copy path")"
+                                        Class="noe-monaco__tool" Placement="PopoverPlacement.Bottom" OnClick="CopyPathAsync" data-copied="@(_copied ? "true" : "false")" />
                 }
                 @if (ShowWrapToggle)
                 {
-                    <button type="button" class="noe-btn noe-btn--ghost noe-btn--sm noe-blz-touch noe-monaco__tool noe-monaco__wrap" aria-pressed="@(_wordWrap ? "true" : "false")"
-                            @onclick="ToggleWrapAsync" title="Toggle word wrap (Alt+Z)" aria-keyshortcuts="Alt+Z" aria-label="Wrap">
-                        <svg class="noe-wrap-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                            <path d="M3 5h18M3 11h14a4 4 0 0 1 0 8h-5m3-3-3 3 3 3M3 17h4" />
-                        </svg>
-                        <span class="noe-wrap-label">Wrap</span><kbd class="noe-kbd noe-monaco__kbd">Alt Z</kbd>
-                    </button>
+                    <BbButton Variant="ButtonVariant.Ghost" Size="ButtonSize.Small" Class="noe-dt-btn noe-monaco__tool noe-monaco__wrap" aria-pressed="@(_wordWrap ? "true" : "false")"
+                              OnClick="ToggleWrapAsync" title="Toggle word wrap (Alt+Z)" aria-keyshortcuts="Alt+Z" AriaLabel="Wrap">
+                        <NoeIcon Name="wrap-text" Size="NoeSize.Xs" Class="noe-wrap-icon" />
+                        <span class="noe-wrap-label">Wrap</span><BbKbd Class="noe-monaco__kbd">Alt Z</BbKbd>
+                    </BbButton>
                 }
                 @ToolbarEnd
                 @if (!ReadOnly)
                 {
-                    <button type="button" class="noe-btn noe-btn--accent noe-btn--sm noe-blz-touch noe-monaco__save" disabled="@(!_dirty || _saving)"
-                            @onclick="SaveAsync" title="Save (Ctrl+S)" aria-keyshortcuts="Control+S">
-                        @(_saving ? "Saving…" : "Save")<kbd class="noe-kbd noe-monaco__kbd">Ctrl S</kbd>
-                    </button>
+                    <BbButton Size="ButtonSize.Small" Class="noe-dt-btn noe-monaco__save" Disabled="@(!_dirty)" Loading="@_saving" LoadingText="Saving…"
+                              OnClick="SaveAsync" title="Save (Ctrl+S)" aria-keyshortcuts="Control+S">
+                        <NoeIcon Name="save" Size="NoeSize.Xs" />Save<BbKbd Class="noe-monaco__kbd">Ctrl S</BbKbd>
+                    </BbButton>
                 }
             </div>
         </div>
@@ -73,6 +66,7 @@
     {
         <div class="noe-monaco__notice" role="status" data-notice="@notice">
             <span class="noe-monaco__noticetext">
+                <NoeIcon Name="@(notice is "restored" ? "history" : "triangle-alert")" Size="NoeSize.Xs" Class="noe-monaco__noticeicon" />
                 @(notice switch
                 {
                     "external" => "This file changed outside the editor while you had unsaved edits.",
@@ -84,18 +78,16 @@
                 @switch (notice)
                 {
                     case "external":
-                        <button type="button" class="noe-btn noe-btn--ghost noe-btn--sm noe-blz-touch" @onclick="KeepMine">Keep mine</button>
-                        <button type="button" class="noe-btn noe-btn--sm noe-blz-touch" @onclick="LoadLatestAsync">Load latest</button>
+                        <BbButton Variant="ButtonVariant.Ghost" Size="ButtonSize.Small" Class="noe-dt-btn noe-blz-touch" OnClick="KeepMine"><NoeIcon Name="check" Size="NoeSize.Xs" />Keep mine</BbButton>
+                        <BbButton Variant="ButtonVariant.Outline" Size="ButtonSize.Small" Class="noe-dt-btn noe-blz-touch" OnClick="LoadLatestAsync"><NoeIcon Name="refresh-cw" Size="NoeSize.Xs" />Load latest</BbButton>
                         break;
                     case "conflict":
-                        <button type="button" class="noe-btn noe-btn--ghost noe-btn--sm noe-blz-touch" @onclick="() => DiscardDraftAsync(revert: false)">Discard</button>
-                        <button type="button" class="noe-btn noe-btn--sm noe-blz-touch" @onclick="RestoreDraftAsync">Restore my edits</button>
+                        <BbButton Variant="ButtonVariant.Ghost" Size="ButtonSize.Small" Class="noe-dt-btn noe-blz-touch" OnClick="() => DiscardDraftAsync(revert: false)"><NoeIcon Name="trash-2" Size="NoeSize.Xs" />Discard</BbButton>
+                        <BbButton Variant="ButtonVariant.Outline" Size="ButtonSize.Small" Class="noe-dt-btn noe-blz-touch" OnClick="RestoreDraftAsync"><NoeIcon Name="history" Size="NoeSize.Xs" />Restore my edits</BbButton>
                         break;
                     default:
-                        <button type="button" class="noe-btn noe-btn--ghost noe-btn--sm noe-blz-touch" @onclick="() => DiscardDraftAsync(revert: true)">Discard edits</button>
-                        <button type="button" class="noe-btn noe-btn--ghost noe-btn--icon noe-btn--sm noe-blz-touch" aria-label="Dismiss" @onclick="DismissNotice">
-                            <NoeIcon Name="x" Size="NoeSize.Xs" />
-                        </button>
+                        <BbButton Variant="ButtonVariant.Ghost" Size="ButtonSize.Small" Class="noe-dt-btn noe-blz-touch" OnClick="() => DiscardDraftAsync(revert: true)"><NoeIcon Name="undo-2" Size="NoeSize.Xs" />Discard edits</BbButton>
+                        <DevtoolsIconButton Icon="x" Label="Dismiss" OnClick="DismissNotice" />
                         break;
                 }
             </span>
@@ -298,9 +290,9 @@
         }
     }
 
-    private async Task ChangeLanguageAsync(ChangeEventArgs e)
+    private async Task ChangeLanguageAsync(string? language)
     {
-        _language = e.Value?.ToString() ?? "plaintext";
+        _language = string.IsNullOrWhiteSpace(language) ? "plaintext" : language;
         if (_editorId is not null)
             await InvokeModuleVoidAsync("/js/noe-monaco.js", "setLanguage", _editorId, _language);
         await OnLanguageChanged.InvokeAsync(_language);

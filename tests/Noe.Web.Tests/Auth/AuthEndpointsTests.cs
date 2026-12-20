@@ -77,6 +77,15 @@ public sealed class AuthEndpointsTests
         Assert.Equal("same-origin", Assert.Single(page.Headers.GetValues("Referrer-Policy")));
         var html = await page.Content.ReadAsStringAsync();
         Assert.Contains("Create owner account", html);
+        // The sign-in card uses its own static stylesheet (no Blazor or /_content assets before a session exists).
+        Assert.Contains("href=\"/css/login.css\"", html, StringComparison.Ordinal);
+        Assert.Contains("<main class=\"noe-auth__card\">", html, StringComparison.Ordinal);
+        // Icon-led fields and an icon-only show/hide toggle; icons render inline or from the anonymous /icons/ sprite.
+        Assert.Contains("data-icon=\"at-sign\"", html, StringComparison.Ordinal);
+        Assert.Contains("data-icon=\"lock-keyhole\"", html, StringComparison.Ordinal);
+        Assert.Contains("aria-label=\"Show password\" aria-pressed=\"false\"", html, StringComparison.Ordinal);
+        Assert.Contains("data-icon=\"rocket\"", html, StringComparison.Ordinal);
+        Assert.DoesNotContain("/_content/", html, StringComparison.Ordinal);
         var token = Regex.Match(html, """name="__RequestVerificationToken" value="([^"]+)""").Groups[1].Value;
         Assert.NotEmpty(token);
         Assert.Equal(HttpStatusCode.Forbidden, (await client.PostAsJsonAsync("/auth/setup", Owner)).StatusCode);

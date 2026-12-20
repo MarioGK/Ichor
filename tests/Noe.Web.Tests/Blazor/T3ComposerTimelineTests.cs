@@ -52,11 +52,20 @@ public sealed partial class T3ComposerTimelineTests
         AssertClean(idleHtml);
         Assert.Contains("data-composer-surface=\"floating\"", idleHtml, StringComparison.Ordinal);
         Assert.Contains("class=\"noe-vcomposer__box\"", idleHtml, StringComparison.Ordinal);
-        Assert.Contains("class=\"noe-vcomposer__circle\"", idleHtml, StringComparison.Ordinal);
-        Assert.Contains("data-action=\"send\"", idleHtml, StringComparison.Ordinal);
+        // BbTextarea (auto-growing) and a round BbButton send action with its keyboard hint.
+        Assert.Matches(new Regex("<textarea [^>]*class=\"[^\"]*\\bnoe-vcomposer__input\\b[^\"]*\"[^>]*data-slot=\"textarea-control\""), idleHtml);
+        Assert.Matches(new Regex("class=\"[^\"]*\\bnoe-vcomposer__send\\b[^\"]*\"[^>]*data-action=\"send\""), idleHtml);
+        Assert.Contains("aria-label=\"Send (Enter)\"", idleHtml, StringComparison.Ordinal);
         Assert.Contains("data-compact-menu-trigger=\"true\"", idleHtml, StringComparison.Ordinal);
         Assert.Contains(">Model voice</span>", idleHtml, StringComparison.Ordinal);
-        Assert.Contains("· Med", idleText, StringComparison.Ordinal);
+        // Effort shows as "· Medium" on desktop and the short "Med" in narrow columns.
+        Assert.Matches(new Regex("noe-vcomposer__effortsep\"[^>]*>· </span><span class=\"noe-vcomposer__effortfull\">Medium</span><span class=\"noe-vcomposer__effortshort\"[^>]*>Med</span>"), idleText);
+        // Icon-led toolbar: attach paperclip, commands square-slash, Build hammer, more ellipsis, mic, send arrow-up,
+        // and effort as gauge bars (Medium = level 2 of 4).
+        foreach (var icon in new[] { "paperclip", "square-slash", "hammer", "ellipsis", "mic", "chevron-down" })
+            Assert.Contains($"data-icon=\"{icon}\"", idleHtml, StringComparison.Ordinal);
+        Assert.Contains("#icon-arrow-up", idleHtml, StringComparison.Ordinal);
+        Assert.Contains("class=\"noe-effort-gauge\" data-level=\"2\"", idleHtml, StringComparison.Ordinal);
 
         // Strict 1 -> 2 -> 3 voice pipeline order preserved.
         var modelIdx = idleText.IndexOf("Model Audio", StringComparison.Ordinal);
@@ -76,6 +85,7 @@ public sealed partial class T3ComposerTimelineTests
         Assert.Contains("data-streaming=\"true\"", streamingHtml, StringComparison.Ordinal);
         Assert.Contains("data-action=\"stop\"", streamingHtml, StringComparison.Ordinal);
         Assert.Contains("aria-label=\"Stop generation\"", streamingHtml, StringComparison.Ordinal);
+        Assert.Matches(new Regex("data-action=\"stop\"[\\s\\S]*?#icon-square"), streamingHtml);
     }
 
     [Fact]
@@ -100,6 +110,11 @@ public sealed partial class T3ComposerTimelineTests
         foreach (var level in new[] { "Low", "Medium", "High", "XHigh" })
             Assert.Contains($"data-effort=\"{level.ToLowerInvariant()}\"", html, StringComparison.Ordinal);
         Assert.Contains("data-effort=\"high\"", html, StringComparison.Ordinal);
+        Assert.Contains("data-icon=\"brain\"", html, StringComparison.Ordinal);
+        for (var level = 1; level <= 4; level++)
+            Assert.Contains($"class=\"noe-effort-gauge\" data-level=\"{level}\"", html, StringComparison.Ordinal);
+        Assert.Contains("data-cap=\"audio\"", html, StringComparison.Ordinal);
+        Assert.Contains("#icon-search", html, StringComparison.Ordinal);
         Assert.Contains("GPT-5.5 Audio", text, StringComparison.Ordinal);
         Assert.Contains("Claude Opus 5.5", text, StringComparison.Ordinal);
         Assert.Contains("href=\"/settings/team\"", html, StringComparison.Ordinal);
@@ -162,6 +177,8 @@ public sealed partial class T3ComposerTimelineTests
         Assert.Contains("data-mode=\"plan\"", plan, StringComparison.Ordinal);
         Assert.Matches(new Regex("noe-vcomposer__modebtn is-active\"[^>]*aria-pressed=\"true\""), plan);
         Assert.Contains(">Plan</span>", plan, StringComparison.Ordinal);
+        Assert.Contains("data-icon=\"notebook-pen\"", plan, StringComparison.Ordinal);
+        Assert.DoesNotContain("data-icon=\"hammer\"", plan, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -249,9 +266,10 @@ public sealed partial class T3ComposerTimelineTests
         Assert.Contains("class=\"noe-tool-group noe-motion-rise\" data-count=\"3\"", html, StringComparison.Ordinal);
         Assert.Contains("class=\"noe-tool-group__chevron\"", html, StringComparison.Ordinal);
         Assert.Contains("Ran 3 actions · 3 files", text, StringComparison.Ordinal);
-        Assert.Contains("class=\"noe-tool-group__badge noe-blz-mono\">read</span>", html, StringComparison.Ordinal);
-        Assert.Contains("class=\"noe-tool-group__badge noe-blz-mono\">shell</span>", html, StringComparison.Ordinal);
-        Assert.Contains("class=\"noe-tool-group__badge noe-blz-mono\">edit</span>", html, StringComparison.Ordinal);
+        // Each tool badge leads with its tool icon (read → file-text, shell → terminal, edit → file-pen).
+        Assert.Matches(ToolBadge("read", "data-icon=\"file-text\""), html);
+        Assert.Matches(ToolBadge("shell", "#icon-terminal"), html);
+        Assert.Matches(ToolBadge("edit", "data-icon=\"file-pen\""), html);
         Assert.Contains("class=\"noe-tool-group__pill noe-blz-mono\">3 steps · 14s</span>", text, StringComparison.Ordinal);
 
         // Hover/focus Copy buttons on user & completed assistant messages, omitted while streaming
@@ -266,8 +284,9 @@ public sealed partial class T3ComposerTimelineTests
 
         // Floating Scroll-to-Latest pill
         Assert.Contains("data-scroll-to-latest=\"true\"", html, StringComparison.Ordinal);
-        Assert.Contains("↓", text, StringComparison.Ordinal);
+        Assert.Matches(new Regex("""<svg class="noe-icon noe-icon--sm noe-stream__jumparrow"[^>]*data-icon="arrow-down"""), html);
         Assert.Contains("Latest", text, StringComparison.Ordinal);
+        Assert.Contains("class=\"noe-stream__jumpcount noe-num\"", html, StringComparison.Ordinal);
         Assert.Contains("class=\"noe-stream__jumpdot\"", html, StringComparison.Ordinal);
     }
 
@@ -284,6 +303,62 @@ public sealed partial class T3ComposerTimelineTests
         Assert.DoesNotContain("data-scroll-to-latest", html, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public async Task BotStream_IconConventions_AuthorTilesStatusIconsHoverActionsAndRetry()
+    {
+        var running = new WorkItemSummary("wi-run", SeededIds.ProjectNoe, "Implement passkeys", "Implement passkeys", WorkItemStatus.Running,
+            ["api"], [], null, null, false, null, null, 1, Now, Now);
+        var waiting = running with { WorkItemId = "wi-wait", Title = "Add fixtures", Status = WorkItemStatus.NeedsYou };
+        var entries = new List<NoeStreamEntry>
+        {
+            new("u-1", NoeStreamEntryKind.Message, Now.AddSeconds(-50), "user", "@reviewer", "Ship the passkey flow."),
+            new("w-1", NoeStreamEntryKind.WorkerPulse, Now.AddSeconds(-40), WorkItem: running),
+            new("w-2", NoeStreamEntryKind.WorkerPulse, Now.AddSeconds(-35), WorkItem: waiting),
+            new("s-1", NoeStreamEntryKind.Message, Now.AddSeconds(-30), "system", "merge-executor", "Verified round 3."),
+            new("e-1", NoeStreamEntryKind.Message, Now.AddSeconds(-20), "error", "Noe Bot", "The provider timed out."),
+            new("b-1", NoeStreamEntryKind.Message, Now.AddSeconds(-10), "bot", "Noe Bot", "Retried and passed."),
+            new("b-live", NoeStreamEntryKind.Message, Now, "bot", "Noe Bot", "Checking…", IsStreaming: true)
+        };
+
+        var html = await RenderIsolatedAsync<BotStream>(new Dictionary<string, object?> { ["Items"] = entries });
+
+        // Author tiles: people keep a monogram (without the handle's "@"); roles show their icon.
+        Assert.Matches(new Regex("""data-author="user" aria-hidden="true">\s*RE\s*</span>"""), html);
+        Assert.Matches(new Regex("""data-author="bot" aria-hidden="true">\s*<svg[^>]*><use href="/icons/sprite.svg#icon-bot"""), html);
+        Assert.Matches(new Regex("""data-author="system" aria-hidden="true">\s*<svg[^>]*data-icon="server-cog"""), html);
+        Assert.Matches(new Regex("""data-author="error" aria-hidden="true">\s*<svg[^>]*data-icon="circle-x"""), html);
+        Assert.Matches(new Regex("""data-author="worker" aria-hidden="true"><svg[^>]*><use href="/icons/sprite.svg#icon-cpu"""), html);
+        Assert.Contains("class=\"noe-bmsg__role\" data-author=\"system\">System</span>", html, StringComparison.Ordinal);
+
+        // Status badges carry their status icon; running states spin.
+        Assert.Matches(new Regex("""noe-status-badge"[^>]*data-state="running"><svg class="noe-icon noe-icon--xs noe-chat-spin"[^>]*data-icon="loader-circle"[^>]*data-status-icon="running"""), html);
+        Assert.Matches(new Regex("""noe-status-badge"[^>]*data-state="needs-you"><svg class="noe-icon noe-icon--xs"[^>]*data-icon="circle-alert"[^>]*data-status-icon="needs-you"""), html);
+        Assert.Matches(new Regex("""data-streaming-badge="true"[^>]*>\s*<svg class="noe-icon noe-icon--xs noe-chat-spin"[^>]*data-icon="loader-circle"""), html);
+
+        // Hover actions are icon buttons named for assistive tech: copy, read aloud, copy link, retry on failures only.
+        Assert.Contains("id=\"noe-msg-b-1\"", html, StringComparison.Ordinal);
+        Assert.Contains("data-chat-action=\"share-message\" data-message-anchor=\"noe-msg-b-1\" aria-label=\"Copy link to message\"", html, StringComparison.Ordinal);
+        Assert.Matches(new Regex("""data-read-aloud="b-1"[^>]*>\s*<svg[^>]*data-icon="volume-2"""), html);
+        Assert.Single(Regex.Matches(html, "data-retry-message="));
+        Assert.Contains("data-retry-message=\"e-1\"", html, StringComparison.Ordinal);
+        Assert.Contains("aria-label=\"Retry the last message\"", html, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task BotStream_EmptyThread_OffersSuggestionsThatFillTheComposer()
+    {
+        var html = await RenderIsolatedAsync<BotStream>(new Dictionary<string, object?> { ["Items"] = Array.Empty<NoeStreamEntry>() });
+
+        Assert.Contains("Start a conversation", html, StringComparison.Ordinal);
+        Assert.Matches(new Regex("""noe-stream__emptyicon"><svg[^>]*><use href="/icons/sprite.svg#icon-bot"""), html);
+        Assert.Equal(4, Regex.Matches(html, "data-chat-action=\"suggest\" data-suggestion=\"").Count);
+        Assert.Contains("aria-label=\"Ask: Summarize the latest changes\"", html, StringComparison.Ordinal);
+    }
+
+    // A tool badge whose leading icon matches marker (data-icon="…" for inline Lucide, #icon-… for sprite glyphs).
+    private static Regex ToolBadge(string tool, string marker) =>
+        new($$"""class="noe-tool-group__badge noe-blz-mono" data-tool="{{tool}}"><svg(?:(?!</svg>).)*{{Regex.Escape(marker)}}(?:(?!</svg>).)*</svg>{{tool}}</span>""", RegexOptions.Singleline);
+
     // ------------------------------------------------------------------ t3-motion.css audit
 
     [Fact]
@@ -295,17 +370,23 @@ public sealed partial class T3ComposerTimelineTests
 
         AssertBalancedDelimiters(css, "t3-motion.css");
 
-        // Floating composer card & mobile compact controls
-        Assert.Contains("border-radius: 16px;", css, StringComparison.Ordinal);
-        Assert.Contains("border-radius: 18px;", css, StringComparison.Ordinal);
-        Assert.Contains(".noe-vcomposer__box:focus-within", css, StringComparison.Ordinal);
+        // Floating composer card & mobile compact controls now live with the composer in composer-context.css.
+        var composerCss = File.ReadAllText(Path.Combine(RepoRoot(), "src", "Noe.Web", "wwwroot", "css", "composer-context.css"));
+        AssertBalancedDelimiters(composerCss, "composer-context.css");
+        Assert.Contains("border-radius: 16px;", composerCss, StringComparison.Ordinal);
+        Assert.Contains("border-radius: 18px;", composerCss, StringComparison.Ordinal);
+        Assert.Contains(".noe-vcomposer__box:focus-within", composerCss, StringComparison.Ordinal);
+        Assert.Contains("@media (max-width: 640px)", composerCss, StringComparison.Ordinal);
+        Assert.Contains("env(safe-area-inset-bottom)", composerCss, StringComparison.Ordinal);
+        Assert.Contains("scale(0.94)", composerCss, StringComparison.Ordinal);
+        Assert.Contains("field-sizing: content;", composerCss, StringComparison.Ordinal);
+        Assert.DoesNotContain(".noe-vcomposer", css, StringComparison.Ordinal);
         Assert.Contains("@media (max-width: 640px)", css, StringComparison.Ordinal);
-        Assert.Contains("env(safe-area-inset-bottom)", css, StringComparison.Ordinal);
-        Assert.Contains("scale(0.94)", css, StringComparison.Ordinal);
+        Assert.Empty(FindVioletViolations(CommentRegex().Replace(composerCss, string.Empty)));
 
         // Timeline copy button, tool accordion chevron & Scroll-to-Latest pill
         Assert.Contains(".noe-bmsg__copy", css, StringComparison.Ordinal);
-        Assert.Contains(".noe-tool-group[open] > .noe-tool-group__summary .noe-tool-group__chevron", css, StringComparison.Ordinal);
+        Assert.Contains(".noe-tool-group__summary[aria-expanded=\"true\"] .noe-tool-group__chevron", css, StringComparison.Ordinal);
         Assert.Contains("rotate(90deg)", css, StringComparison.Ordinal);
         Assert.Contains(".noe-stream__jump", css, StringComparison.Ordinal);
 
@@ -345,7 +426,7 @@ public sealed partial class T3ComposerTimelineTests
         services.AddNoeSeededProjections();
         services.AddSingleton<INoeRichProjectionReader>(sp => sp.GetRequiredService<SeededNoeProjectionReader>());
         services.AddSingleton<INoeBlazorViewerAccessor>(new FixedViewer(Viewer));
-        services.AddNoeBlazorUi();
+        services.AddNoeBlazorUi().AddBlueprintTestServices();
 
         var workboard = Substitute.For<INoeWorkboardService>();
         workboard.GetWorkboardAsync(Arg.Any<ViewerContext>(), Arg.Any<ProjectId>(), Arg.Any<CancellationToken>())
@@ -416,6 +497,7 @@ public sealed partial class T3ComposerTimelineTests
     {
         var services = new ServiceCollection();
         services.AddLogging();
+        services.AddBlueprintTestServices();
         await using var provider = services.BuildServiceProvider();
         return await RenderAsync<TComponent>(provider, parameters);
     }

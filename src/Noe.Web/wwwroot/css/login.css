@@ -1,0 +1,319 @@
+/* Static SSR sign-in pages (/auth/login, /auth/setup, /auth/invite, /auth/step-up, /auth/workspaces).
+   These pages are served before a session exists, so they load only tokens.css and this sheet (no Blazor, no
+   BlazorBlueprint CSS under /_content). The controls mirror the Bb look: 8px radius, 1px input border, blue primary
+   action, 16px text in inputs so iOS never zooms, and 44px tap targets. */
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html {
+  color-scheme: dark;
+  -webkit-text-size-adjust: 100%;
+}
+
+body.noe-auth {
+  display: grid;
+  place-items: center;
+  min-height: 100svh;
+  margin: 0;
+  padding: calc(var(--noe-space-6) + env(safe-area-inset-top, 0px)) calc(var(--noe-space-4) + env(safe-area-inset-right, 0px))
+    calc(var(--noe-space-6) + env(safe-area-inset-bottom, 0px)) calc(var(--noe-space-4) + env(safe-area-inset-left, 0px));
+  background: var(--noe-bg);
+  background-image: radial-gradient(ellipse at 50% 0%, var(--noe-accent-soft), transparent 62%);
+  color: var(--noe-text);
+  font-family: var(--noe-font-sans);
+  font-size: var(--noe-text-md);
+  line-height: var(--noe-leading);
+}
+
+.noe-auth__card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--noe-space-6);
+  width: min(100%, 26rem);
+  min-width: 0;
+  padding: var(--noe-space-6) var(--noe-space-5);
+  border: 1px solid var(--noe-border-strong);
+  border-radius: var(--noe-radius-lg);
+  background: var(--noe-surface-1);
+  box-shadow: var(--noe-shadow-overlay);
+}
+
+@media (min-width: 480px) {
+  .noe-auth__card {
+    padding: var(--noe-space-8);
+  }
+}
+
+.noe-auth__brand {
+  display: flex;
+  align-items: center;
+  gap: var(--noe-space-2);
+  font-size: var(--noe-text-lg);
+  font-weight: 600;
+}
+
+.noe-auth__logo {
+  display: grid;
+  place-items: center;
+  width: var(--noe-space-10);
+  height: var(--noe-space-10);
+  border-radius: var(--noe-radius-lg);
+  background: var(--noe-accent-soft);
+}
+
+.noe-auth__heading {
+  display: flex;
+  flex-direction: column;
+  gap: var(--noe-space-2);
+}
+
+.noe-auth__title {
+  margin: 0;
+  font-size: var(--noe-text-2xl);
+  font-weight: 600;
+  line-height: var(--noe-leading-tight);
+  letter-spacing: var(--noe-tracking-tight);
+}
+
+.noe-auth p,
+.noe-auth small {
+  margin: 0;
+  color: var(--noe-text-muted);
+  font-size: var(--noe-text-sm);
+}
+
+.noe-auth__form,
+.noe-auth__field {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.noe-auth__form {
+  gap: var(--noe-space-4);
+}
+
+.noe-auth__field {
+  gap: var(--noe-space-2);
+  font-size: var(--noe-text-sm);
+  font-weight: 500;
+}
+
+.noe-auth__input {
+  width: 100%;
+  min-width: 0;
+  min-height: 44px;
+  padding: var(--noe-space-2) var(--noe-space-3);
+  border: 1px solid var(--noe-border-strong);
+  border-radius: var(--noe-radius-md);
+  background: var(--noe-surface-2);
+  color: var(--noe-text);
+  font: 400 16px/1.4 var(--noe-font-sans);
+  transition: border-color 120ms ease, box-shadow 120ms ease;
+}
+
+.noe-auth__input--mono {
+  font-family: var(--noe-font-mono);
+}
+
+.noe-auth__input:focus {
+  border-color: var(--noe-focus-ring);
+  outline: none;
+  box-shadow: 0 0 0 3px color-mix(in oklab, var(--noe-focus-ring) 30%, transparent);
+}
+
+/* Icons: noe.css is not loaded here, so the NoeIcon sizes are restated. */
+.noe-auth .noe-icon {
+  flex: none;
+  width: 16px;
+  height: 16px;
+}
+
+.noe-auth .noe-icon--sm {
+  width: 14px;
+  height: 14px;
+}
+
+/* Icon-led fields: the icon sits inside the input's left padding and lights up with focus. */
+.noe-auth__control {
+  position: relative;
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+
+.noe-auth__fieldicon {
+  position: absolute;
+  left: var(--noe-space-3);
+  color: var(--noe-text-faint);
+  pointer-events: none;
+  transition: color 120ms ease;
+}
+
+.noe-auth__control:focus-within .noe-auth__fieldicon {
+  color: var(--noe-action);
+}
+
+.noe-auth__control .noe-auth__input {
+  padding-left: calc(var(--noe-space-3) + 14px + var(--noe-space-2));
+}
+
+.noe-auth__password .noe-auth__input {
+  padding-right: calc(44px + var(--noe-space-1));
+}
+
+/* Show/hide password: an icon button inside the field; noe-auth.js flips aria-pressed. */
+.noe-auth__reveal {
+  position: absolute;
+  right: 0;
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--noe-radius-md);
+  background: transparent;
+  color: var(--noe-text-muted);
+  cursor: pointer;
+}
+
+.noe-auth__reveal:hover {
+  color: var(--noe-text);
+}
+
+.noe-auth__reveal[hidden],
+.noe-auth__reveal[aria-pressed="true"] .noe-auth__reveal-show,
+.noe-auth__reveal:not([aria-pressed="true"]) .noe-auth__reveal-hide {
+  display: none;
+}
+
+.noe-auth__button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--noe-space-2);
+  min-height: 44px;
+  padding: var(--noe-space-2) var(--noe-space-4);
+  border: 1px solid transparent;
+  border-radius: var(--noe-radius-md);
+  background: var(--noe-action);
+  color: var(--noe-action-contrast);
+  font: 600 var(--noe-text-md) / 1.2 var(--noe-font-sans);
+  cursor: pointer;
+  overflow-wrap: anywhere;
+  transition: background-color 120ms ease, border-color 120ms ease;
+}
+
+.noe-auth__button:hover {
+  background: color-mix(in oklab, var(--noe-action) 86%, var(--noe-text));
+}
+
+.noe-auth__button[hidden] {
+  display: none;
+}
+
+.noe-auth__button--primary {
+  width: 100%;
+  margin-top: var(--noe-space-1);
+}
+
+.noe-auth__button--outline {
+  border-color: var(--noe-border-strong);
+  background: var(--noe-surface-2);
+  color: var(--noe-text);
+  font-weight: 500;
+}
+
+.noe-auth__button--outline:hover {
+  background: var(--noe-surface-3);
+}
+
+.noe-auth__button--choice {
+  width: 100%;
+  min-height: 56px;
+  justify-content: flex-start;
+  gap: var(--noe-space-3);
+  padding-inline: var(--noe-space-3);
+  text-align: start;
+}
+
+.noe-auth__choiceicon {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: var(--noe-space-8);
+  height: var(--noe-space-8);
+  border-radius: var(--noe-radius-md);
+  background: var(--noe-surface-3);
+  color: var(--noe-action);
+}
+
+.noe-auth__choicename {
+  flex: 1;
+  min-width: 0;
+}
+
+.noe-auth__chevron {
+  color: var(--noe-text-faint);
+}
+
+.noe-auth__button--choice:hover .noe-auth__chevron {
+  color: var(--noe-text);
+}
+
+.noe-auth :is(button, a):focus-visible {
+  outline: 2px solid var(--noe-focus-ring);
+  outline-offset: 2px;
+}
+
+.noe-auth__error,
+.noe-auth__notice {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--noe-space-2);
+}
+
+.noe-auth__error .noe-icon,
+.noe-auth__notice .noe-icon {
+  margin-top: 3px;
+}
+
+.noe-auth__error .noe-icon {
+  color: var(--noe-status-failed);
+}
+
+.noe-auth__error {
+  padding: var(--noe-space-2) var(--noe-space-3);
+  border: 1px solid color-mix(in oklab, var(--noe-status-failed) 45%, var(--noe-border));
+  border-radius: var(--noe-radius-md);
+  background: color-mix(in oklab, var(--noe-status-failed) 10%, var(--noe-surface-1));
+  overflow-wrap: anywhere;
+}
+
+.noe-auth p.noe-auth__error {
+  color: var(--noe-text);
+}
+
+.noe-auth__link {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--noe-space-1-5);
+  min-height: 44px;
+  align-self: flex-start;
+  color: var(--noe-action);
+  font-size: var(--noe-text-sm);
+  text-underline-offset: 3px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .noe-auth__input,
+  .noe-auth__fieldicon,
+  .noe-auth__button {
+    transition: none;
+  }
+}

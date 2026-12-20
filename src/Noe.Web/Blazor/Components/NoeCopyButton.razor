@@ -1,15 +1,21 @@
-<button type="button" class="noe-btn noe-btn--ghost noe-btn--sm noe-blz-touch noe-copy @Class @(IconOnly ? "noe-btn--icon" : null)"
-        data-noe-copy="" data-copy-target="@Target" aria-label="@Label" title="@Label">
+@* One copy control for code, commands and IDs. noe-ui.js handles the click (button[data-noe-copy]): it copies the
+   element named by data-copy-target, or the previous sibling when no target is given, and shows "Copied" feedback.
+   The button renders with no wrapper so it stays the target's next sibling. It uses a native title rather than a
+   BbTooltip: the tooltip portal needs JS interop, and this control is shared by many statically rendered surfaces. *@
+<BbButton Variant="ButtonVariant.Ghost" Size="@(IconOnly ? ButtonSize.IconSmall : ButtonSize.Small)"
+          Class="@CssClass" data-noe-copy="" data-copy-target="@Target" aria-label="@Label" title="@Label">
     <NoeIcon Name="copy" Size="NoeSize.Xs" />
     @if (!IconOnly)
     {
         <span>Copy</span>
     }
-</button>
+</BbButton>
 
 @code {
     [Parameter] public string Label { get; set; } = "Copy";
     [Parameter] public string? Target { get; set; }
     [Parameter] public string? Class { get; set; }
     [Parameter] public bool IconOnly { get; set; }
+
+    private string CssClass => IconOnly ? $"noe-copy noe-copy--icon {Class}".TrimEnd() : $"noe-copy {Class}".TrimEnd();
 }

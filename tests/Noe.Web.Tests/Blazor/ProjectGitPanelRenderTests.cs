@@ -78,7 +78,7 @@ public sealed class ProjectGitPanelRenderTests
         services.AddNoeSeededProjections();
         services.AddSingleton<INoeRichProjectionReader>(static sp => sp.GetRequiredService<SeededNoeProjectionReader>());
         services.AddSingleton<NavigationManager>(new TestNavigationManager("/p/noe"));
-        services.AddNoeBlazorUi();
+        services.AddNoeBlazorUi().AddBlueprintTestServices();
         if (git is not null)
             services.AddSingleton<INoeProjectGitService>(git);
         return services.BuildServiceProvider();
@@ -113,7 +113,8 @@ public sealed class ProjectGitPanelRenderTests
         // Toolbar: repo picker, current branch, tracking info and sync actions.
         Assert.Contains("aria-label=\"Repository\"", html, StringComparison.Ordinal);
         Assert.Contains("origin/feature/panel", text, StringComparison.Ordinal);
-        Assert.Contains("↑2", text, StringComparison.Ordinal);
+        // Ahead count: a badge that carries the arrow-up icon and names the count for screen readers.
+        Assert.Matches(@"aria-label=""2 ahead""[^>]*>\s*<svg[^>]*>\s*<use href=""[^""]*#icon-arrow-up""></use></svg>2", html);
         Assert.Contains("data-noe-git-action=\"push\"", html, StringComparison.Ordinal);
         Assert.Contains("data-noe-git-action=\"pull\"", html, StringComparison.Ordinal);
         // Changed files with stage toggles; first file's patch-backed diff loads automatically.
@@ -146,6 +147,46 @@ public sealed class ProjectGitPanelRenderTests
         Assert.DoesNotContain("Review diffs", html, StringComparison.Ordinal);
         Assert.Contains("TopicConnectionManager.cs", WebUtility.HtmlDecode(html), StringComparison.Ordinal);
     }
+
+    [Fact]
+    public async Task GitPanel_UsesTheDevtoolsIconConventions()
+    {
+        var git = new FakeGit();
+        git.Status = git.Status with { Behind = 1 };
+        await using var services = CreateServices(git);
+        var state = services.GetRequiredService<NoeAppState>();
+        Assert.True(await state.FocusProjectAsync("noe"));
+
+        var html = await RenderAsync<ProjectGitPanel>(services);
+
+        // Branch header: git-branch tile, ahead/behind arrows.
+        Assert.Contains("data-noe-git-head", html, StringComparison.Ordinal);
+        Assert.Matches(@"aria-label=""1 behind""[^>]*>\s*<svg[^>]*data-icon=""arrow-down""", html);
+        // File rows lead with their status icon in the diff colours and end with a + (stage) icon button.
+        Assert.Matches(@"class=""noe-dt-marker noe-git__kind"" data-kind=""modified""[^>]*>\s*<svg[^>]*data-icon=""file-pen""", html);
+        Assert.Matches(@"class=""noe-dt-marker noe-git__kind"" data-kind=""untracked""[^>]*>\s*<svg[^>]*data-icon=""file-plus""", html);
+        Assert.Matches(@"aria-label=""Stage src/App.cs""[^>]*>\s*<svg[^>]*><use href=""[^""]*#icon-plus""", html);
+        // Sync and commit actions carry their icons.
+        Assert.Matches(@"data-noe-git-action=""fetch""[^>]*>\s*<svg[^>]*><use href=""[^""]*#icon-refresh-cw""", html);
+        Assert.Matches(@"data-noe-git-action=""pull""[^>]*>\s*<svg[^>]*data-icon=""download""", html);
+        Assert.Matches(@"data-noe-git-action=""push""[^>]*>\s*<svg[^>]*data-icon=""upload""", html);
+        Assert.Matches(@"data-noe-git-action=""stageall""[^>]*>\s*<svg[^>]*><use href=""[^""]*#icon-plus""", html);
+        Assert.Contains("data-icon=\"git-commit-horizontal\"", html, StringComparison.Ordinal);
+        // Branch and worktree lists: icon rows, a switch action per branch, whole-row worktree buttons with a chevron.
+        Assert.Contains("data-noe-git-branchlist", html, StringComparison.Ordinal);
+        Assert.Contains("aria-label=\"Switch to main\"", html, StringComparison.Ordinal);
+        Assert.Matches(@"aria-label=""Open worktree fix-it""[\s\S]*?data-icon=""chevron-right""", html);
+    }
+
+    [Theory]
+    [InlineData(NoeGitChangeKind.Modified, "file-pen")]
+    [InlineData(NoeGitChangeKind.Added, "file-plus")]
+    [InlineData(NoeGitChangeKind.Untracked, "file-plus")]
+    [InlineData(NoeGitChangeKind.Deleted, "file-minus")]
+    [InlineData(NoeGitChangeKind.Renamed, "file-symlink")]
+    [InlineData(NoeGitChangeKind.Conflicted, "file-warning")]
+    public void ChangeKinds_MapToOneFileStatusIcon(NoeGitChangeKind kind, string icon) =>
+        Assert.Equal(icon, DevtoolsIcons.ForChange(kind));
 
     [Fact]
     public async Task CleanTreeShowsCleanStateAndExplainsDisabledPush()

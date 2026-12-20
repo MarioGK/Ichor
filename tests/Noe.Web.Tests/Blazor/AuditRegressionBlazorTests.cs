@@ -59,7 +59,7 @@ public sealed class AuditRegressionBlazorTests
         services.AddNoeLiveProjections(dbPath);
         services.AddSingleton(dispatcher);
         services.AddSingleton<INoeBlazorViewerAccessor>(new FixedViewer(Owner));
-        services.AddNoeBlazorUi();
+        services.AddNoeBlazorUi().AddBlueprintTestServices();
 
         await using var provider = services.BuildServiceProvider();
         var store = provider.GetRequiredService<SqliteLiveWorkspaceStore>();
@@ -168,7 +168,7 @@ public sealed class AuditRegressionBlazorTests
             .AddSingleton(workboard)
             .AddSingleton(dispatcher)
             .AddSingleton<INoeBlazorViewerAccessor>(new FixedViewer(Owner))
-            .AddNoeBlazorUi()
+            .AddNoeBlazorUi().AddBlueprintTestServices()
             .BuildServiceProvider();
 
         var state = services.GetRequiredService<NoeAppState>();
@@ -211,7 +211,7 @@ public sealed class AuditRegressionBlazorTests
             sp.GetRequiredService<INoeWorkboardService>(),
             sp.GetService<INoeRealtimeBroker>()));
         services.AddSingleton<INoeBlazorViewerAccessor>(new FixedViewer(Owner));
-        services.AddNoeBlazorUi();
+        services.AddNoeBlazorUi().AddBlueprintTestServices();
 
         await using var provider = services.BuildServiceProvider();
         _ = provider.GetRequiredService<SqliteLiveWorkspaceStore>();
@@ -266,7 +266,7 @@ public sealed class AuditRegressionBlazorTests
         services.AddLogging();
         services.AddNoeLiveProjections(dbPath);
         services.AddSingleton<INoeBlazorViewerAccessor>(new FixedViewer(ViewerOnly));
-        services.AddNoeBlazorUi();
+        services.AddNoeBlazorUi().AddBlueprintTestServices();
 
         await using var provider = services.BuildServiceProvider();
         _ = provider.GetRequiredService<SqliteLiveWorkspaceStore>();
@@ -303,6 +303,8 @@ public sealed class AuditRegressionBlazorTests
 
         var component = new NoeMonacoEditor();
         var activator = Substitute.For<IComponentActivator>();
+        // Child components (Bb buttons, selects, icons) activate normally; only the editor under test is pinned.
+        activator.CreateInstance(Arg.Any<Type>()).Returns(call => (IComponent)Activator.CreateInstance(call.Arg<Type>())!);
         activator.CreateInstance(typeof(NoeMonacoEditor)).Returns(component);
 
         var js = Substitute.For<IJSRuntime>();
@@ -365,6 +367,7 @@ public sealed class AuditRegressionBlazorTests
             .AddLogging()
             .AddSingleton(activator)
             .AddSingleton(js)
+            .AddBlueprintTestServices() // the toolbar's icon buttons carry BbTooltips (portal service); the mocked IJSRuntime stays
             .AddSingleton<NoeAppState>()
             .BuildServiceProvider();
 
@@ -423,7 +426,7 @@ public sealed class AuditRegressionBlazorTests
             .AddLogging()
             .AddSingleton(reader)
             .AddSingleton<INoeBlazorViewerAccessor>(new FixedViewer(Owner))
-            .AddNoeBlazorUi()
+            .AddNoeBlazorUi().AddBlueprintTestServices()
             .BuildServiceProvider();
 
         var state = services.GetRequiredService<NoeAppState>();
@@ -514,7 +517,7 @@ public sealed class AuditRegressionBlazorTests
             .AddSingleton(reader)
             .AddSingleton(workboard)
             .AddSingleton<INoeBlazorViewerAccessor>(new FixedViewer(Owner))
-            .AddNoeBlazorUi()
+            .AddNoeBlazorUi().AddBlueprintTestServices()
             .BuildServiceProvider();
 
         var state = services.GetRequiredService<NoeAppState>();
@@ -602,7 +605,7 @@ public sealed class AuditRegressionBlazorTests
             .AddLogging()
             .AddSingleton(reader)
             .AddSingleton<INoeBlazorViewerAccessor>(new FixedViewer(Owner))
-            .AddNoeBlazorUi()
+            .AddNoeBlazorUi().AddBlueprintTestServices()
             .BuildServiceProvider();
 
         var state = services.GetRequiredService<NoeAppState>();

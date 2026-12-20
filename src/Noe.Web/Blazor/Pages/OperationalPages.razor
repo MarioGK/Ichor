@@ -4,32 +4,74 @@
 @page "/analytics"
 @page "/audit"
 @page "/onboarding"
+@using System.Text
 @using Microsoft.Extensions.Logging
 @using Noe.Web.Projections
 @using Noe.Web.Projections.Live
 @using Noe.Web.Pages.Onboarding
 @using Noe.Web.Pages.Events
 @using Noe.Web.Blazor.Components.Settings
-@* Operational pages (Blazor): Sandboxes, Recoverability, Events, Analytics, Audit, Onboarding. *@
+@* Operational pages (Blazor): Sandboxes, Recoverability, Events, Analytics, Audit, Onboarding. Icon conventions:
+   page icons package (sandboxes), life-buoy, zap, chart-line, scroll-text, rocket; status badges carry their status
+   icon (circle-check, loader-circle, circle-x, triangle-alert, …); rows lead with an icon tile. *@
 @if (Section is null)
 {
     <PageTitle>@Title · Noe</PageTitle>
 }
 
-<div class="@(Section is null ? "noe-blz-page noe-ops" : "noe-ops")" data-section="@Current">
-    <header class="noe-settings__head">
-        @if (Section is null)
-        {
-            <h1>@Title</h1>
-        }
-        else
-        {
-            <h2>@Title</h2>
-        }
-        <p class="noe-muted">@(State.IsDemo ? "Demo data · " : "")@Subtitle</p>
+<div class="@(Section is null ? "noe-page noe-page--wide noe-ops" : "noe-ops noe-stack noe-stack--lg")" data-section="@Current"
+     aria-busy="@(IsLoading ? "true" : "false")">
+    <header class="@(Section is null ? "noe-page__header" : "noe-section__header") noe-ops__header">
+        <div class="noe-ops__headline">
+            <span class="noe-ops__pageicon" data-icon="@PageIcon" aria-hidden="true"><NoeIcon Name="@PageIcon" Size="@(Section is null ? NoeSize.Lg : NoeSize.Md)" /></span>
+            <div class="@(Section is null ? "noe-page__heading" : "noe-section__heading")">
+                @if (Section is null)
+                {
+                    <h1 class="noe-page__title">@Title</h1>
+                }
+                else
+                {
+                    <h2 class="noe-section__title">@Title</h2>
+                }
+                <div class="@(Section is null ? "noe-page__description" : "noe-section__description")">
+                    @if (State.IsDemo)
+                    {
+                        <BbBadge Variant="BadgeVariant.SoftInfo" Class="noe-ops__demo noe-ops__badge"><NoeIcon Name="eye" Size="NoeSize.Xs" />Demo data</BbBadge>
+                    }
+                    @Subtitle
+                </div>
+            </div>
+        </div>
         @if (!_failed && (State.Viewer is not null || Current == "onboarding"))
         {
-            <button class="noe-btn noe-btn--sm" type="button" disabled="@_loading" @onclick="RefreshAsync">Refresh</button>
+            <div class="@(Section is null ? "noe-page__actions" : "noe-section__actions") noe-ops__actions">
+                @if (Current == "analytics" && State.Viewer is not null && !State.IsDemo)
+                {
+                    <BbToggleGroup TValue="int" Type="ToggleGroupType.Single" Required="true" Value="@_usageDays"
+                                   ValueChanged="ChangeUsagePeriodAsync" Disabled="@_loading" AriaLabel="Usage period"
+                                   class="noe-ops__period">
+                        @foreach (var (days, label, name) in UsagePeriods)
+                        {
+                            <BbToggleGroupItem TValue="int" Value="@days" title="@name" aria-label="@name">@label</BbToggleGroupItem>
+                        }
+                    </BbToggleGroup>
+                }
+                @if (!IsLoading && ExportHref() is { } export)
+                {
+                    <BbButton Variant="ButtonVariant.Ghost" Size="ButtonSize.Small" Class="noe-ops__export" Href="@export.Href"
+                              download="@export.File" AriaLabel="@export.Label" title="@export.Label">
+                        <NoeIcon Name="download" Size="NoeSize.Xs" />Export CSV
+                    </BbButton>
+                }
+                <BbButton Variant="ButtonVariant.Outline" Size="ButtonSize.Small" Class="noe-ops__refresh"
+                          Loading="@_loading" Disabled="@_loading" OnClick="RefreshAsync">
+                    @if (!_loading)
+                    {
+                        <NoeIcon Name="refresh-cw" Size="NoeSize.Xs" />
+                    }
+                    Refresh
+                </BbButton>
+            </div>
         }
     </header>
 
@@ -38,216 +80,355 @@
         <SharedLimits Workspace="@limitsViewer.WorkspaceId" @key="limitsViewer.WorkspaceId" />
     }
 
-    @if (Current == "analytics" && State.Viewer is not null && !State.IsDemo)
-    {
-        <label class="noe-field">
-            <span class="noe-label">Usage period</span>
-            <select class="noe-select" value="@_usageDays" @onchange="ChangeUsagePeriodAsync" disabled="@_loading">
-                <option value="1">Last 24 hours</option>
-                <option value="7">Last 7 days</option>
-                <option value="30">Last 30 days</option>
-                <option value="90">Last 90 days</option>
-            </select>
-        </label>
-    }
-
     @if (State.Viewer is null && State.IsInitialized && Current != "onboarding")
     {
-        <div class="noe-blz-alert" role="alert">Sign in to see workspace operations.</div>
+        <BbAlert Variant="AlertVariant.Warning" Class="noe-ops__alert" role="alert">
+            <Icon><NoeIcon Name="lock" Size="NoeSize.Sm" /></Icon>
+            <ChildContent>
+                <BbAlertTitle>Sign in to see workspace operations.</BbAlertTitle>
+                <BbAlertDescription>Workspace data is only shown to signed-in members.</BbAlertDescription>
+            </ChildContent>
+        </BbAlert>
     }
-    else if (_loading || _loadedFor != (Current, State.Viewer?.WorkspaceId))
+    else if (IsLoading)
     {
-        <p class="noe-muted" role="status">Loading @Title.ToLowerInvariant()…</p>
+        <div class="noe-ops__loading" role="status">
+            <span class="noe-sr-only">Loading @Title.ToLowerInvariant()…</span>
+            <div class="noe-grid-auto noe-ops__stats" aria-hidden="true">
+                @for (var i = 0; i < 4; i++)
+                {
+                    <BbSkeleton Class="noe-ops__skeleton-tile" />
+                }
+            </div>
+            <BbSkeleton Class="noe-ops__skeleton-block" aria-hidden="true" />
+        </div>
     }
     else if (_failed)
     {
-        <div class="noe-blz-alert" role="alert">Couldn’t load @Title.ToLowerInvariant().</div>
-        <button class="noe-btn" type="button" @onclick="RefreshAsync">Try again</button>
+        <BbAlert Variant="AlertVariant.Danger" Class="noe-ops__alert" role="alert">
+            <Icon><NoeIcon Name="circle-x" Size="NoeSize.Sm" /></Icon>
+            <ChildContent>
+                <BbAlertTitle>Couldn’t load @Title.ToLowerInvariant().</BbAlertTitle>
+                <BbAlertDescription>
+                    <span>Check the server logs, then try again.</span>
+                    <BbButton Variant="ButtonVariant.Outline" Size="ButtonSize.Small" Class="noe-ops__retry" OnClick="RefreshAsync">
+                        <NoeIcon Name="refresh-cw" Size="NoeSize.Xs" />Try again
+                    </BbButton>
+                </BbAlertDescription>
+            </ChildContent>
+        </BbAlert>
     }
     else
     {
         @switch (Current)
         {
             case "sandboxes" when _sandboxes is { } sb:
-                <div class="noe-ops__kpis">
-                    <div class="noe-ops__kpi"><span class="noe-label">Active</span><strong class="noe-num">@sb.TotalActiveCount</strong></div>
-                    <div class="noe-ops__kpi"><span class="noe-label">Sleeping</span><strong class="noe-num">@sb.TotalSleepingCount</strong></div>
-                    <div class="noe-ops__kpi"><span class="noe-label">Est. spend / month</span><strong class="noe-num">@Usd(sb.MonthlyEstimatedSpendUsd)</strong>
-                        @if (sb.MonthlyBudgetUsd > 0m)
-                        {
-                            <span class="noe-muted">@Usd(sb.MonthlyBudgetUsd) budget</span>
-                        }
-                    </div>
+                var sandboxThreads = sb.Sandboxes.Sum(static s => s.ActiveThreadCount);
+                var budgetShare = sb.MonthlyBudgetUsd > 0m ? Math.Min(100m, sb.MonthlyEstimatedSpendUsd / sb.MonthlyBudgetUsd * 100m) : (decimal?)null;
+                <div class="noe-grid-auto noe-ops__stats" role="list" aria-label="Sandbox overview">
+                    @Stat("Active", sb.TotalActiveCount.ToString(CultureInfo.InvariantCulture), "activity",
+                        $"of {sb.Sandboxes.Count} {(sb.Sandboxes.Count == 1 ? "sandbox" : "sandboxes")}", tone: sb.TotalActiveCount > 0 ? "good" : "neutral")
+                    @Stat("Sleeping", sb.TotalSleepingCount.ToString(CultureInfo.InvariantCulture), "moon", "Wake on the next run")
+                    @Stat("Threads", sandboxThreads.ToString(CultureInfo.InvariantCulture), "message-square", "Running in sandboxes", tone: "action")
+                    @Stat("Est. spend / month", Usd(sb.MonthlyEstimatedSpendUsd), "wallet",
+                        budgetShare is { } share ? $"{share.ToString("0", CultureInfo.InvariantCulture)}% of {Usd(sb.MonthlyBudgetUsd)} budget" : null,
+                        budgetShare is { } pct ? (double)pct : null, tone: budgetShare >= 85m ? "warning" : "neutral")
                 </div>
                 @if (sb.Sandboxes.Count == 0)
                 {
-                    <p class="noe-muted">No sandboxes have been reported for this workspace.</p>
+                    <BbEmpty Size="EmptySize.Small" Class="noe-ops__empty" Title="No sandboxes yet"
+                             Description="No sandboxes have been reported for this workspace.">
+                        <Icon><NoeIcon Name="package" /></Icon>
+                    </BbEmpty>
                 }
-                <div class="noe-table-wrap noe-ops__inventory">
-                    <table class="noe-table noe-table--compact" role="table" aria-label="Sandbox inventory">
-                        <thead><tr><th scope="col">Sandbox</th><th scope="col">Pool</th><th scope="col">State</th><th scope="col">Readiness</th><th scope="col" class="is-num">vCPU / GB</th><th scope="col" class="is-num">Threads</th></tr></thead>
-                        <tbody>
-                            @foreach (var s in sb.Sandboxes)
-                            {
-                                <tr role="row">
-                                    <td role="cell" class="is-mono">@s.Name</td>
-                                    <td role="cell" data-label="Pool">@s.Pool</td>
-                                    <td role="cell" data-label="State">@s.State</td>
-                                    <td role="cell" data-label="Readiness">@ReadinessLabel(s.Readiness)</td>
-                                    <td role="cell" data-label="vCPU / GB" class="is-num">@s.Vcpus / @s.MemoryGb</td>
-                                    <td role="cell" data-label="Threads" class="is-num">@s.ActiveThreadCount</td>
-                                </tr>
-                            }
-                        </tbody>
-                    </table>
-                </div>
+                else
+                {
+                    <BbCard Class="noe-bbcard noe-ops__card">
+                        <div class="noe-table-wrap noe-ops__inventory noe-scroll-x">
+                            <table class="noe-table noe-ops-table" role="table" aria-label="Sandbox inventory">
+                                <thead><tr><th scope="col">Sandbox</th><th scope="col">Pool</th><th scope="col">State</th><th scope="col">Readiness</th><th scope="col" class="is-num">vCPU / GB</th><th scope="col" class="is-num">Threads</th></tr></thead>
+                                <tbody>
+                                    @foreach (var s in sb.Sandboxes)
+                                    {
+                                        <tr role="row" @key="s.SandboxId">
+                                            <td role="cell">
+                                                <span class="noe-ops__namecell">
+                                                    <span class="noe-ops__rowicon" aria-hidden="true"><NoeIcon Name="package" Size="NoeSize.Sm" /></span>
+                                                    <span class="noe-ops__id is-mono" title="@s.Name">@s.Name</span>
+                                                    <NoeCopyButton Label="@($"Copy sandbox name {s.Name}")" IconOnly="true" Class="noe-ops__copy" />
+                                                </span>
+                                            </td>
+                                            <td role="cell" data-label="Pool">@s.Pool</td>
+                                            <td role="cell" data-label="State">@StatusBadge(SandboxStateVariant(s.State), SandboxStateIcon(s.State), s.State.ToString(), "noe-ops__state")</td>
+                                            <td role="cell" data-label="Readiness">
+                                                <span class="noe-ops__readinesscell" data-ready="@(s.Readiness == GuestReadinessStage.ExecutionReady ? "true" : "false")">
+                                                    <NoeIcon Name="@(s.Readiness == GuestReadinessStage.ExecutionReady ? "circle-check" : "circle-dashed")" Size="NoeSize.Xs" />@ReadinessLabel(s.Readiness)
+                                                </span>
+                                            </td>
+                                            <td role="cell" data-label="vCPU / GB" class="is-num">@s.Vcpus / @s.MemoryGb</td>
+                                            <td role="cell" data-label="Threads" class="is-num">@s.ActiveThreadCount</td>
+                                        </tr>
+                                    }
+                                </tbody>
+                            </table>
+                        </div>
+                    </BbCard>
+                }
                 break;
 
             case "recoverability":
                 @if (_tiles.Count == 0)
                 {
-                    <p class="noe-muted">No recovery checks have been reported.</p>
+                    <BbEmpty Size="EmptySize.Small" Class="noe-ops__empty" Title="No recovery checks yet"
+                             Description="No recovery checks have been reported.">
+                        <Icon><NoeIcon Name="life-buoy" /></Icon>
+                    </BbEmpty>
                 }
-                <div class="noe-ops__tiles">
+                else
+                {
+                    var attention = _tiles.Where(static t => t.Health is TileHealth.Warning or TileHealth.Critical).ToArray();
+                    var critical = attention.Any(static t => t.Health == TileHealth.Critical);
+                    <BbAlert Variant="@(attention.Length == 0 ? AlertVariant.Success : critical ? AlertVariant.Danger : AlertVariant.Warning)"
+                             Class="noe-ops__summary" data-attention="@attention.Length">
+                        <Icon><NoeIcon Name="@(attention.Length == 0 ? "shield-check" : critical ? "circle-x" : "triangle-alert")" Size="NoeSize.Sm" /></Icon>
+                        <ChildContent>
+                            <BbAlertTitle>
+                                @(attention.Length == 0
+                                    ? $"All {_tiles.Count} recovery checks are healthy"
+                                    : $"{attention.Length} of {_tiles.Count} recovery {(attention.Length == 1 ? "check needs" : "checks need")} attention")
+                            </BbAlertTitle>
+                            <BbAlertDescription>
+                                @(attention.Length == 0 ? "Backups, snapshots and evacuation evidence are current." : string.Join(" · ", attention.Select(static t => t.Title)))
+                            </BbAlertDescription>
+                        </ChildContent>
+                    </BbAlert>
+                }
+                <div class="noe-grid-auto noe-ops__tiles" role="list" aria-label="Recovery checks">
                     @foreach (var tile in _tiles)
                     {
-                        <article class="noe-ops__tile" data-health="@tile.Health.ToString().ToLowerInvariant()">
-                            <span class="noe-label">@tile.Title</span>
-                            <strong class="noe-num">@tile.Value</strong>
-                            <span class="noe-muted">@tile.Detail</span>
-                        </article>
+                        var health = tile.Health.ToString().ToLowerInvariant();
+                        <BbCard Class="noe-bbcard noe-ops__tile" data-health="@health" role="listitem" @key="tile.Key">
+                            <BbCardContent Class="noe-ops__tilebody">
+                                <div class="noe-ops__tilehead">
+                                    <span class="noe-ops__chip" data-tone="@HealthTone(health)" aria-hidden="true"><NoeIcon Name="@HealthIcon(health)" Size="NoeSize.Sm" /></span>
+                                    @StatusBadge(HealthVariant(health), HealthIcon(health), HealthLabel(health), "noe-ops__health")
+                                </div>
+                                <span class="noe-ops__label noe-ops__tiletitle">@tile.Title</span>
+                                <strong class="noe-ops__value noe-num">@tile.Value</strong>
+                                <span class="noe-ops__hint">@tile.Detail</span>
+                            </BbCardContent>
+                        </BbCard>
                     }
                 </div>
                 break;
 
             case "events" when _events is { } ev:
-                <div class="noe-ops__kpis">
-                    <div class="noe-ops__kpi"><span class="noe-label">Handlers</span><strong class="noe-num">@ev.Handlers.Count</strong></div>
-                    <div class="noe-ops__kpi"><span class="noe-label">Dead letters</span><strong class="noe-num">@ev.DeadLetterCount</strong></div>
-                    <div class="noe-ops__kpi"><span class="noe-label">Auto-disabled</span><strong class="noe-num">@ev.AutoDisabledCount</strong></div>
+                var activeHandlers = ev.Handlers.Count(static h => h.Status == Noe.Contracts.Events.EventHandlerStatus.Active);
+                <div class="noe-grid-auto noe-ops__stats" role="list" aria-label="Event overview">
+                    @Stat("Handlers", ev.Handlers.Count.ToString(CultureInfo.InvariantCulture), "zap", $"{activeHandlers} active", tone: "action")
+                    @Stat("Runs / hour", ev.Handlers.Sum(static h => h.RunsLastHour).ToString(CultureInfo.InvariantCulture), "activity", "Across all handlers")
+                    @Stat("Dead letters", ev.DeadLetterCount.ToString(CultureInfo.InvariantCulture), "inbox",
+                        ev.DeadLetterCount == 0 ? "Nothing waiting for retry" : "Waiting for retry", tone: ev.DeadLetterCount > 0 ? "warning" : "good")
+                    @Stat("Auto-disabled", ev.AutoDisabledCount.ToString(CultureInfo.InvariantCulture), "circle-pause",
+                        ev.AutoDisabledCount == 0 ? "All handlers can run" : "Stopped after repeated failures", tone: ev.AutoDisabledCount > 0 ? "danger" : "good")
                 </div>
-                @if (ev.Handlers.Count == 0)
-                {
-                    <p class="noe-muted">No event handlers are configured for projects in this workspace.</p>
-                }
-                <div class="noe-table-wrap noe-ops__inventory">
-                    <table class="noe-table noe-table--compact" role="table" aria-label="Event handlers">
-                        <thead><tr><th scope="col">Handler</th><th scope="col" class="is-num">Version</th><th scope="col">Status</th><th scope="col" class="is-num">Runs / h</th><th scope="col" class="is-num">Failures</th></tr></thead>
-                        <tbody>
-                            @foreach (var h in ev.Handlers)
-                            {
-                                <tr role="row">
-                                    <td role="cell" class="is-mono">@h.Name</td>
-                                    <td role="cell" data-label="Version" class="is-num">v@(h.Version)</td>
-                                    <td role="cell" data-label="Status"><span class="noe-ops__handler-state" data-active="@(h.Status == Noe.Contracts.Events.EventHandlerStatus.Active ? "true" : "false")">@EventsDisplayHelpers.HandlerStatusLabel(h.Status)</span></td>
-                                    <td role="cell" data-label="Runs / h" class="is-num">@h.RunsLastHour</td>
-                                    <td role="cell" data-label="Failures" class="is-num">@h.ConsecutiveFailures</td>
-                                </tr>
-                            }
-                        </tbody>
-                    </table>
+                <div class="noe-ops__columns">
+                    <section class="noe-section" aria-labelledby="noe-ops-handlers-title">
+                        <h3 id="noe-ops-handlers-title" class="noe-section__title noe-ops__subtitle"><NoeIcon Name="file-code" Size="NoeSize.Sm" />Handlers <BbBadge Variant="BadgeVariant.Secondary" Class="noe-ops__count">@ev.Handlers.Count</BbBadge></h3>
+                        @if (ev.Handlers.Count == 0)
+                        {
+                            <BbEmpty Size="EmptySize.Small" Class="noe-ops__empty" Title="No event handlers"
+                                     Description="No event handlers are configured for projects in this workspace.">
+                                <Icon><NoeIcon Name="zap" /></Icon>
+                            </BbEmpty>
+                        }
+                        else
+                        {
+                            <BbCard Class="noe-bbcard noe-ops__card">
+                                <div class="noe-table-wrap noe-ops__inventory noe-scroll-x">
+                                    <table class="noe-table noe-ops-table" role="table" aria-label="Event handlers">
+                                        <thead><tr><th scope="col">Handler</th><th scope="col" class="is-num">Version</th><th scope="col">Status</th><th scope="col" class="is-num">Runs / h</th><th scope="col" class="is-num">Failures</th></tr></thead>
+                                        <tbody>
+                                            @foreach (var h in ev.Handlers)
+                                            {
+                                                var active = h.Status == Noe.Contracts.Events.EventHandlerStatus.Active;
+                                                <tr role="row" @key="h.HandlerId">
+                                                    <td role="cell">
+                                                        <span class="noe-ops__namecell">
+                                                            <span class="noe-ops__rowicon" aria-hidden="true"><NoeIcon Name="file-code" Size="NoeSize.Sm" /></span>
+                                                            <span class="noe-ops__id is-mono" title="@h.Name">@h.Name</span>
+                                                        </span>
+                                                    </td>
+                                                    <td role="cell" data-label="Version" class="is-num">v@(h.Version)</td>
+                                                    <td role="cell" data-label="Status">
+                                                        <BbBadge Variant="@(active ? BadgeVariant.SoftSuccess : BadgeVariant.SoftWarning)"
+                                                                 Class="noe-ops__handler-state noe-ops__badge" data-active="@(active ? "true" : "false")"><NoeIcon Name="@HandlerIcon(h.Status)" Size="NoeSize.Xs" />@EventsDisplayHelpers.HandlerStatusLabel(h.Status)</BbBadge>
+                                                    </td>
+                                                    <td role="cell" data-label="Runs / h" class="is-num">@h.RunsLastHour</td>
+                                                    <td role="cell" data-label="Failures" class="is-num">
+                                                        <span class="noe-ops__failures" data-failing="@(h.ConsecutiveFailures > 0 ? "true" : "false")">
+                                                            @if (h.ConsecutiveFailures > 0)
+                                                            {
+                                                                <NoeIcon Name="triangle-alert" Size="NoeSize.Xs" />
+                                                            }
+                                                            @h.ConsecutiveFailures
+                                                        </span>
+                                                    </td>
+                                                </tr>
+                                            }
+                                        </tbody>
+                                    </table>
+                                </div>
+                            </BbCard>
+                        }
+                    </section>
+                    <section class="noe-section" aria-labelledby="noe-ops-recent-title">
+                        <h3 id="noe-ops-recent-title" class="noe-section__title noe-ops__subtitle"><NoeIcon Name="history" Size="NoeSize.Sm" />Recent events <BbBadge Variant="BadgeVariant.Secondary" Class="noe-ops__count">@ev.RecentEvents.Count</BbBadge></h3>
+                        @if (ev.RecentEvents.Count == 0)
+                        {
+                            <BbEmpty Size="EmptySize.Small" Class="noe-ops__empty" Title="No events yet"
+                                     Description="No events recorded yet for this workspace.">
+                                <Icon><NoeIcon Name="zap" /></Icon>
+                            </BbEmpty>
+                        }
+                        else
+                        {
+                            <BbCard Class="noe-bbcard noe-ops__card">
+                                <ul class="noe-ops__recent" role="list">
+                                    @foreach (var e in ev.RecentEvents)
+                                    {
+                                        var eventDomId = $"noe-ops-event-{e.EventId.Value}";
+                                        <li class="noe-ops__row" @key="e.EventId">
+                                            <span class="noe-ops__rowicon" data-routing="@e.Routing.ToString().ToLowerInvariant()" aria-hidden="true"><NoeIcon Name="zap" Size="NoeSize.Sm" /></span>
+                                            <span class="noe-ops__rowmain"><strong class="noe-blz-mono">@e.EventType</strong><span class="noe-ops__hint">@e.Source · @e.Summary</span></span>
+                                            <span class="noe-ops__rowmeta">
+                                                <time class="noe-ops__time noe-blz-mono" datetime="@e.OccurredAt.UtcDateTime.ToString("O", CultureInfo.InvariantCulture)">@e.OccurredAt.UtcDateTime.ToString("MMM d, HH:mm", CultureInfo.InvariantCulture) UTC</time>
+                                                <span id="@eventDomId" class="noe-sr-only">@e.EventId.Value</span>
+                                                <NoeCopyButton Label="@($"Copy event ID {e.EventId.Value}")" Target="@eventDomId" IconOnly="true" Class="noe-ops__copy" />
+                                            </span>
+                                        </li>
+                                    }
+                                </ul>
+                            </BbCard>
+                        }
+                    </section>
                 </div>
-                <h3 class="noe-home__label">Recent events</h3>
-                @if (ev.RecentEvents.Count == 0)
-                {
-                    <p class="noe-muted">No events recorded yet for this workspace.</p>
-                }
-                <ul class="noe-settings__list noe-ops__recent" role="list">
-                    @foreach (var e in ev.RecentEvents)
-                    {
-                        <li class="noe-settings__row">
-                            <span class="noe-settings__rowmain"><strong class="noe-blz-mono">@e.EventType</strong><span class="noe-faint">@e.Source · @e.Summary</span></span>
-                            <time class="noe-muted noe-blz-mono" datetime="@e.OccurredAt.UtcDateTime.ToString("O", CultureInfo.InvariantCulture)">@e.OccurredAt.UtcDateTime.ToString("MMM d, HH:mm", CultureInfo.InvariantCulture) UTC</time>
-                        </li>
-                    }
-                </ul>
                 break;
 
             case "analytics" when _analytics is { } an:
-                <div class="noe-ops__kpis">
-                    <div class="noe-ops__kpi"><span class="noe-label">Usage records</span><strong class="noe-num">@an.TotalRuns</strong></div>
-                    <div class="noe-ops__kpi"><span class="noe-label">Input tokens</span><strong class="noe-num">@an.TotalInputTokens.ToString("N0", CultureInfo.InvariantCulture)</strong></div>
-                    <div class="noe-ops__kpi"><span class="noe-label">Output tokens</span><strong class="noe-num">@an.TotalOutputTokens.ToString("N0", CultureInfo.InvariantCulture)</strong></div>
-                    <div class="noe-ops__kpi"><span class="noe-label">Estimated cost</span><strong class="noe-num">@Usd(an.TotalEstimatedCostUsd)</strong></div>
+                <div class="noe-grid-auto noe-ops__stats" role="list" aria-label="Usage overview">
+                    @Stat("Usage records", an.TotalRuns.ToString("N0", CultureInfo.InvariantCulture), "activity",
+                        an.ModelUsage.Count > 0 ? $"Across {an.ModelUsage.Count} {(an.ModelUsage.Count == 1 ? "model" : "models")}" : "Model runs recorded")
+                    @Stat("Input tokens", an.TotalInputTokens.ToString("N0", CultureInfo.InvariantCulture), "arrow-down-to-line", "Sent to models")
+                    @Stat("Output tokens", an.TotalOutputTokens.ToString("N0", CultureInfo.InvariantCulture), "arrow-up-from-line", "Generated by models")
+                    @Stat("Estimated cost", Usd(an.TotalEstimatedCostUsd), "wallet", CostTrend(an.CostSeries) is null ? "In this period" : null,
+                        trend: CostTrend(an.CostSeries), tone: "action")
                 </div>
+                @if (an.CostSeries.Count == 0)
+                {
+                    <BbEmpty Size="EmptySize.Small" Class="noe-ops__empty" Title="No usage in this period"
+                             Description="No model usage recorded in this period.">
+                        <Icon><NoeIcon Name="chart-line" /></Icon>
+                    </BbEmpty>
+                }
+                else
+                {
+                    var peak = an.CostSeries.Max(static p => p.Value);
+                    <BbCard Class="noe-bbcard noe-ops__card">
+                        <BbCardContent>
+                            <figure class="noe-cost" aria-label="Estimated daily cost in US dollars">
+                                <figcaption><span class="noe-cost__title"><NoeIcon Name="chart-line" Size="NoeSize.Sm" />Daily cost (USD)</span> <span>@an.CostSeries.Count @(an.CostSeries.Count == 1 ? "day" : "days") with usage · peak @Usd(peak)</span></figcaption>
+                                <div class="noe-cost-plot" aria-hidden="true">
+                                    <div class="noe-cost-axis"><span>@Usd(peak)</span><span>$0</span></div>
+                                    <div class="noe-cost-series">
+                                        @foreach (var point in an.CostSeries)
+                                        {
+                                            var height = peak > 0 ? (int)Math.Round(point.Value / peak * 100) : 0;
+                                            <span title="@($"{point.Label} · {Usd(point.Value)}")" style="@($"height:{height}%")"></span>
+                                        }
+                                    </div>
+                                </div>
+                                <div class="noe-cost-dates">
+                                    <span>@an.CostSeries[0].Label</span>
+                                    @if (an.CostSeries.Count > 1) { <span>@an.CostSeries[^1].Label</span> }
+                                </div>
+                                <details class="noe-cost__values">
+                                    <summary><NoeIcon Name="chevron-right" Size="NoeSize.Xs" Class="noe-cost__caret" />Daily values</summary>
+                                    <div class="noe-scroll-x">
+                                        <table class="noe-table noe-ops-table">
+                                            <thead><tr><th scope="col">Date</th><th scope="col" class="is-num">Estimated cost</th></tr></thead>
+                                            <tbody>
+                                                @foreach (var point in an.CostSeries.Reverse())
+                                                {
+                                                    <tr><th scope="row">@point.Label</th><td class="is-num">@Usd(point.Value)</td></tr>
+                                                }
+                                            </tbody>
+                                        </table>
+                                    </div>
+                                </details>
+                            </figure>
+                        </BbCardContent>
+                    </BbCard>
+                }
                 @if (an.ModelUsage.Count > 0)
                 {
-                    <section class="noe-usage-models" aria-labelledby="noe-usage-models-title">
-                        <h3 id="noe-usage-models-title">Usage by model</h3>
-                        <label class="noe-field">
-                            <span class="noe-label">Filter models</span>
-                            <input type="search" class="noe-input" placeholder="Model name" @bind="_modelFilter" @bind:event="oninput" />
-                        </label>
+                    <section class="noe-section noe-usage-models" aria-labelledby="noe-usage-models-title">
+                        <div class="noe-section__header">
+                            <div class="noe-section__heading">
+                                <h3 id="noe-usage-models-title" class="noe-section__title noe-ops__subtitle"><NoeIcon Name="sparkles" Size="NoeSize.Sm" />Usage by model <BbBadge Variant="BadgeVariant.Secondary" Class="noe-ops__count">@an.ModelUsage.Count</BbBadge></h3>
+                            </div>
+                            <div class="noe-section__actions noe-usage-models__filter">
+                                <BbInputGroup Class="noe-ops__search">
+                                    <BbInputGroupAddon><NoeIcon Name="filter" Size="NoeSize.Xs" /></BbInputGroupAddon>
+                                    <BbInputGroupInput Type="InputType.Search" Placeholder="Filter models" AriaLabel="Filter models"
+                                                       Value="@_modelFilter" ValueChanged="@((string? v) => _modelFilter = v ?? string.Empty)"
+                                                       UpdateTiming="UpdateTiming.Immediate" />
+                                </BbInputGroup>
+                            </div>
+                        </div>
                         @{ var filteredModels = an.ModelUsage
                                .Where(model => model.Model.Contains(_modelFilter.Trim(), StringComparison.OrdinalIgnoreCase))
                                .ToArray(); }
                         @if (filteredModels.Length == 0)
                         {
-                            <p class="noe-muted" role="status">No models match your filter.</p>
+                            <BbEmpty Size="EmptySize.Small" Class="noe-ops__empty" Title="No models match your filter."
+                                     Description="Clear the filter to see every model." role="status">
+                                <Icon><NoeIcon Name="filter-x" /></Icon>
+                                <ChildContent>
+                                    <BbButton Variant="ButtonVariant.Outline" Size="ButtonSize.Small" Class="noe-ops__clear" OnClick="@(() => _modelFilter = string.Empty)">
+                                        <NoeIcon Name="x" Size="NoeSize.Xs" />Clear filter
+                                    </BbButton>
+                                </ChildContent>
+                            </BbEmpty>
                         }
                         else
                         {
-                            <div class="noe-usage-models__scroll" tabindex="0" role="region" aria-label="Per-model usage table">
-                                <table class="noe-table noe-table--compact">
-                                    <thead><tr>
-                                        <th scope="col">Model</th><th scope="col">Usage records</th>
-                                        <th scope="col">Input tokens</th><th scope="col">Cached input</th>
-                                        <th scope="col">Output tokens</th><th scope="col">Estimated cost</th>
-                                    </tr></thead>
-                                    <tbody>
-                                        @foreach (var model in filteredModels)
-                                        {
-                                            <tr @key="model.Model">
-                                                <th scope="row">@model.Model</th>
-                                                <td>@ModelCount(model.UsageRecords)</td>
-                                                <td>@ModelCount(model.InputTokens)</td>
-                                                <td>@ModelCount(model.CachedInputTokens)</td>
-                                                <td>@ModelCount(model.OutputTokens)</td>
-                                                <td>@ModelCost(model.EstimatedCostUsd)</td>
-                                            </tr>
-                                        }
-                                    </tbody>
-                                </table>
-                            </div>
+                            <BbCard Class="noe-bbcard noe-ops__card">
+                                <div class="noe-usage-models__scroll noe-scroll-x" tabindex="0" role="region" aria-label="Per-model usage table">
+                                    <table class="noe-table noe-ops-table noe-ops-table--wide">
+                                        <thead><tr>
+                                            <th scope="col">Model</th><th scope="col" class="is-num">Usage records</th>
+                                            <th scope="col" class="is-num">Input tokens</th><th scope="col" class="is-num">Cached input</th>
+                                            <th scope="col" class="is-num">Output tokens</th><th scope="col" class="is-num">Estimated cost</th>
+                                        </tr></thead>
+                                        <tbody>
+                                            @foreach (var model in filteredModels)
+                                            {
+                                                <tr @key="model.Model">
+                                                    <th scope="row" class="is-mono"><span class="noe-ops__modelname"><span class="noe-ops__rowicon" aria-hidden="true"><NoeIcon Name="sparkles" Size="NoeSize.Xs" /></span>@model.Model</span></th>
+                                                    <td class="is-num">@ModelCount(model.UsageRecords)</td>
+                                                    <td class="is-num">@ModelCount(model.InputTokens)</td>
+                                                    <td class="is-num">@ModelCount(model.CachedInputTokens)</td>
+                                                    <td class="is-num">@ModelCount(model.OutputTokens)</td>
+                                                    <td class="is-num">@ModelCost(model.EstimatedCostUsd)</td>
+                                                </tr>
+                                            }
+                                        </tbody>
+                                    </table>
+                                </div>
+                            </BbCard>
                         }
                     </section>
-                }
-                @if (an.CostSeries.Count == 0)
-                {
-                    <p class="noe-muted">No model usage recorded in this period.</p>
-                }
-                else
-                {
-                    var peak = an.CostSeries.Max(static p => p.Value);
-                    <figure class="noe-cost" aria-label="Estimated daily cost in US dollars">
-                        <figcaption>Daily cost (USD) <span>@an.CostSeries.Count @(an.CostSeries.Count == 1 ? "day" : "days") with usage</span></figcaption>
-                        <div class="noe-cost-plot" aria-hidden="true">
-                            <div class="noe-cost-axis"><span>@Usd(peak)</span><span>$0</span></div>
-                            <div class="noe-cost-series">
-                                @foreach (var point in an.CostSeries)
-                                {
-                                    var height = peak > 0 ? (int)Math.Round(point.Value / peak * 100) : 0;
-                                    <span title="@($"{point.Label} · {Usd(point.Value)}")" style="@($"height:{height}%")"></span>
-                                }
-                            </div>
-                        </div>
-                        <div class="noe-cost-dates">
-                            <span>@an.CostSeries[0].Label</span>
-                            @if (an.CostSeries.Count > 1) { <span>@an.CostSeries[^1].Label</span> }
-                        </div>
-                        <details>
-                            <summary>Daily values</summary>
-                            <table class="noe-table noe-table--compact">
-                                <thead><tr><th scope="col">Date</th><th scope="col">Estimated cost</th></tr></thead>
-                                <tbody>
-                                    @foreach (var point in an.CostSeries.Reverse())
-                                    {
-                                        <tr><th scope="row">@point.Label</th><td>@Usd(point.Value)</td></tr>
-                                    }
-                                </tbody>
-                            </table>
-                        </details>
-                    </figure>
                 }
                 break;
 
@@ -258,22 +439,190 @@
             case "onboarding":
                 var readiness = ReadinessItems.ToArray();
                 var readyCount = readiness.Count(static item => item.Ready);
-                <p class="noe-ops__readiness"><strong>@readyCount of @readiness.Length checks ready</strong></p>
-                <ol class="noe-voiceorder noe-ops__checklist" role="list">
-                    @foreach (var (label, ready) in readiness)
-                    {
-                        <li class="noe-voiceorder__item" data-available="@(ready ? "true" : "false")">
-                            <span class="noe-mstep__box" data-state="@(ready ? "done" : "todo")" aria-hidden="true">@(ready ? "✓" : " ")</span>
-                            <span class="noe-settings__rowmain"><strong>@label</strong><span class="noe-faint">@(ready ? "Ready" : "Needs setup")</span></span>
-                        </li>
-                    }
-                </ol>
+                var nextIndex = Array.FindIndex(readiness, static item => !item.Ready);
+                var allReady = readyCount == readiness.Length;
+                <div class="noe-split noe-ops__onboarding">
+                    <BbCard Class="noe-bbcard noe-ops__card noe-ops__steps">
+                        <BbCardContent>
+                            <ol class="noe-ops__checklist" role="list" aria-label="Production readiness steps">
+                                @for (var i = 0; i < readiness.Length; i++)
+                                {
+                                    var item = readiness[i];
+                                    var stepState = item.Ready ? "done" : i == nextIndex ? "current" : "todo";
+                                    <li class="noe-ops__step" data-available="@(item.Ready ? "true" : "false")" data-step="@stepState" @key="item.Label">
+                                        <span class="noe-ops__stepmark" data-state="@(item.Ready ? "done" : "todo")" aria-hidden="true">
+                                            <NoeIcon Name="@(item.Ready ? "circle-check" : stepState == "current" ? "circle-dot" : "circle")" Size="NoeSize.Lg" />
+                                        </span>
+                                        <span class="noe-ops__steptile" aria-hidden="true"><NoeIcon Name="@item.Icon" Size="NoeSize.Sm" /></span>
+                                        <span class="noe-ops__rowmain"><strong>@item.Label</strong><span class="noe-ops__hint">@(item.Ready ? "Ready" : "Needs setup") · @item.Description</span></span>
+                                        <BbBadge Variant="@(item.Ready ? BadgeVariant.SoftSuccess : BadgeVariant.SoftWarning)" Class="noe-ops__stepbadge noe-ops__badge" aria-hidden="true"><NoeIcon Name="@(item.Ready ? "circle-check" : "circle-dashed")" Size="NoeSize.Xs" />@(item.Ready ? "Done" : "To do")</BbBadge>
+                                        <BbButton Variant="@(stepState == "current" ? ButtonVariant.Default : item.Ready ? ButtonVariant.Ghost : ButtonVariant.Outline)"
+                                                  Size="ButtonSize.Small" Href="@StepHref(item.Href)" Class="noe-ops__stepaction"
+                                                  AriaLabel="@($"{(item.Ready ? "Review" : "Set up")} {item.Label}: {item.Action}")">
+                                            @(item.Ready ? "Review" : "Set up")<NoeIcon Name="chevron-right" Size="NoeSize.Xs" />
+                                        </BbButton>
+                                    </li>
+                                }
+                            </ol>
+                        </BbCardContent>
+                    </BbCard>
+                    <BbCard Class="noe-bbcard noe-ops__card noe-ops__readinesscard" data-ready="@(allReady ? "true" : "false")">
+                        <BbCardContent Class="noe-ops__readiness">
+                            <span class="noe-ops__chip noe-ops__chip--lg" data-tone="@(allReady ? "good" : "warning")" aria-hidden="true">
+                                <NoeIcon Name="@(allReady ? "shield-check" : "rocket")" Size="NoeSize.Lg" />
+                            </span>
+                            <div class="noe-ops__readinesshead">
+                                <strong>@readyCount of @readiness.Length checks ready</strong>
+                                @StatusBadge(allReady ? BadgeVariant.SoftSuccess : BadgeVariant.SoftWarning, allReady ? "shield-check" : "circle-alert",
+                                    allReady ? "Production-ready" : $"{readiness.Length - readyCount} left", "noe-ops__readybadge")
+                            </div>
+                            <BbProgress Value="@readyCount" Max="@readiness.Length" Class="noe-ops__progress"
+                                        aria-label="Onboarding progress" />
+                            <p class="noe-ops__hint">
+                                @(allReady
+                                    ? "Every dependency answered its last check. Refresh after changing infrastructure."
+                                    : $"Next: {readiness[nextIndex].Label}. {readiness[nextIndex].Action}.")
+                            </p>
+                        </BbCardContent>
+                    </BbCard>
+                </div>
                 break;
         }
     }
 </div>
 
 @code {
+    private static readonly (int Days, string Label, string Name)[] UsagePeriods =
+        [(1, "24h", "Last 24 hours"), (7, "7d", "Last 7 days"), (30, "30d", "Last 30 days"), (90, "90d", "Last 90 days")];
+
+    private bool IsLoading => _loading || _loadedFor != (Current, State.Viewer?.WorkspaceId);
+
+    /// <summary>A change between two equal periods. Spend uses HigherIsBetter = false, so an increase reads as a warning.</summary>
+    public sealed record OpsTrend(double Percent, string Basis, bool HigherIsBetter);
+
+    /// <summary>
+    /// One KPI tile: an icon chip (tone: neutral, action, good, warning, danger), label, large tabular value, then an
+    /// optional progress bar, trend and hint.
+    /// </summary>
+    private static RenderFragment Stat(string label, string value, string icon, string? hint = null, double? progress = null,
+        OpsTrend? trend = null, string tone = "neutral") => __builder =>
+    {
+        <BbCard Class="noe-bbcard noe-ops__stat" role="listitem" data-tone="@tone">
+            <BbCardContent Class="noe-ops__statbody">
+                <div class="noe-ops__stathead">
+                    <span class="noe-ops__chip" data-tone="@tone" aria-hidden="true"><NoeIcon Name="@icon" Size="NoeSize.Sm" /></span>
+                    <span class="noe-ops__label">@label</span>
+                </div>
+                <strong class="noe-ops__value noe-num">@value</strong>
+                @if (progress is { } pct)
+                {
+                    <BbProgress Value="@pct" Class="noe-ops__statbar" aria-label="@($"{label} against budget")" />
+                }
+                @if (trend is not null)
+                {
+                    @TrendView(trend)
+                }
+                @if (hint is not null)
+                {
+                    <span class="noe-ops__hint">@hint</span>
+                }
+            </BbCardContent>
+        </BbCard>
+    };
+
+    /// <summary>Trend line under a KPI: trending-up/down/minus icon, signed percentage and its basis.</summary>
+    public static RenderFragment TrendView(OpsTrend trend) => __builder =>
+    {
+        var direction = Math.Abs(trend.Percent) < 0.5 ? "flat" : trend.Percent > 0 ? "up" : "down";
+        var tone = direction == "flat" ? "neutral" : (direction == "up") == trend.HigherIsBetter ? "good" : "warning";
+        var sign = trend.Percent > 0 ? "+" : trend.Percent < 0 ? "−" : "";
+        <span class="noe-ops__trend" data-direction="@direction" data-tone="@tone">
+            <NoeIcon Name="@(direction switch { "up" => "trending-up", "down" => "trending-down", _ => "minus" })" Size="NoeSize.Xs" />
+            <span class="noe-num">@(sign)@(Math.Abs(trend.Percent).ToString("0", CultureInfo.InvariantCulture))%</span>
+            <span class="noe-ops__trendbasis">@trend.Basis</span>
+        </span>
+    };
+
+    /// <summary>A status badge that carries its status icon. loader-circle spins (reduced motion keeps it still).</summary>
+    public static RenderFragment StatusBadge(BadgeVariant variant, string icon, string text, string? cssClass = null) => __builder =>
+    {
+        <BbBadge Variant="@variant" Class="@($"noe-ops__badge {cssClass}".TrimEnd())" data-icon="@icon">
+            <NoeIcon Name="@icon" Size="NoeSize.Xs" Class="@(icon == "loader-circle" ? "noe-ops__spin" : null)" />@text
+        </BbBadge>
+    };
+
+    /// <summary>Last half of the daily cost series against the half before it (needs at least four days).</summary>
+    private static OpsTrend? CostTrend(IReadOnlyList<AnalyticsSeriesPoint> series)
+    {
+        var half = series.Count / 2;
+        if (half < 2)
+            return null;
+        var recent = series.Skip(series.Count - half).Sum(static p => p.Value);
+        var prior = series.Skip(series.Count - 2 * half).Take(half).Sum(static p => p.Value);
+        return prior <= 0m ? null : new((double)((recent - prior) / prior * 100m), $"vs previous {half} usage days", false);
+    }
+
+    private static BadgeVariant SandboxStateVariant(SandboxState state) => state switch
+    {
+        SandboxState.Running => BadgeVariant.SoftSuccess,
+        SandboxState.Failed => BadgeVariant.SoftDestructive,
+        SandboxState.Provisioning or SandboxState.Starting or SandboxState.Restarting
+            or SandboxState.Updating or SandboxState.Waking => BadgeVariant.SoftInfo,
+        SandboxState.Stopping or SandboxState.Draining or SandboxState.Deleting => BadgeVariant.SoftWarning,
+        _ => BadgeVariant.Secondary
+    };
+
+    internal static string SandboxStateIcon(SandboxState state) => state switch
+    {
+        SandboxState.Running => "activity",
+        SandboxState.Sleeping => "moon",
+        SandboxState.Failed => "circle-x",
+        SandboxState.Stopped => "circle-pause",
+        SandboxState.Deleted => "circle-minus",
+        _ => "loader-circle"
+    };
+
+    private static string HandlerIcon(Noe.Contracts.Events.EventHandlerStatus status) => status switch
+    {
+        Noe.Contracts.Events.EventHandlerStatus.Active => "circle-check",
+        Noe.Contracts.Events.EventHandlerStatus.ApprovalRequired => "hand",
+        Noe.Contracts.Events.EventHandlerStatus.AutoDisabled => "triangle-alert",
+        Noe.Contracts.Events.EventHandlerStatus.Disabled => "circle-pause",
+        _ => "circle-dashed"
+    };
+
+    private static BadgeVariant HealthVariant(string health) => health switch
+    {
+        "healthy" => BadgeVariant.SoftSuccess,
+        "warning" => BadgeVariant.SoftWarning,
+        "critical" => BadgeVariant.SoftDestructive,
+        _ => BadgeVariant.SoftInfo
+    };
+
+    internal static string HealthIcon(string health) => health switch
+    {
+        "healthy" => "shield-check",
+        "warning" => "triangle-alert",
+        "critical" => "circle-x",
+        _ => "info"
+    };
+
+    private static string HealthTone(string health) => health switch
+    {
+        "healthy" => "good",
+        "warning" => "warning",
+        "critical" => "danger",
+        _ => "action"
+    };
+
+    private static string HealthLabel(string health) => health switch
+    {
+        "healthy" => "Healthy",
+        "warning" => "Warning",
+        "critical" => "Critical",
+        _ => "Info"
+    };
+
     private static string ModelCount(long value) => value.ToString("N0", CultureInfo.CurrentCulture);
     private static string ModelCost(decimal value) => value == 0
         ? "—"
@@ -322,6 +671,17 @@
         _ => "Sandboxes"
     };
 
+    /// <summary>Page icon per the domain conventions (Lucide has no "box"; "package" is its box glyph).</summary>
+    internal string PageIcon => Current switch
+    {
+        "recoverability" => "life-buoy",
+        "events" => "zap",
+        "analytics" => "chart-line",
+        "audit" => "scroll-text",
+        "onboarding" => "rocket",
+        _ => "package"
+    };
+
     private string Subtitle => Current switch
     {
         "recoverability" => "Backups, snapshots and evacuation readiness.",
@@ -340,15 +700,65 @@
         _ => readiness.ToString()
     };
 
-    private IEnumerable<(string Label, bool Ready)> ReadinessItems =>
+    private sealed record ReadinessItem(string Label, bool Ready, string Icon, string Description, string Href, string Action);
+
+    private IEnumerable<ReadinessItem> ReadinessItems =>
     [
-        ("NetBird mesh", _readiness.NetBird),
-        ("Vault", _readiness.Vault),
-        ("Agent 37", _readiness.Agent37),
-        ("GitHub App", _readiness.GitHub),
-        ("SQLite storage", _readiness.Sqlite),
-        ("Golden sandbox image", _readiness.GoldenImage)
+        new("NetBird mesh", _readiness.NetBird, "network", "Private network between Noe nodes and sandboxes", "fleet", "Enroll this node in Fleet & Spend"),
+        new("Vault", _readiness.Vault, "key-round", "Holds provider keys and deploy secrets", "vault", "Add the secrets Noe needs in Vault"),
+        new("Agent 37", _readiness.Agent37, "package", "Runs sandboxes for project workers", "sandboxes", "Connect Agent 37 and check Sandboxes"),
+        new("GitHub App", _readiness.GitHub, "github", "Lets bots push branches and open pull requests", "repositories", "Install the GitHub App for your repositories"),
+        new("SQLite storage", _readiness.Sqlite, "database", "Durable journals and workspace state", "recoverability", "Check storage in Recoverability"),
+        new("Golden sandbox image", _readiness.GoldenImage, "hard-drive", "Base image that new sandboxes boot from", "sandboxes", "Publish a golden image for Sandboxes")
     ];
+
+    /// <summary>Settings keeps its frame; the legacy ops routes stay standalone (/fleet always lives in Settings).</summary>
+    private string StepHref(string section) =>
+        Section is null && section is "sandboxes" or "recoverability" ? "/" + section : "/settings/" + section;
+
+    private (string Href, string File, string Label)? ExportHref() => Current switch
+    {
+        "sandboxes" when _sandboxes is { Sandboxes.Count: > 0 } sb => (Csv(
+            ["Sandbox", "Pool", "State", "Readiness", "vCPU", "Memory GB", "Threads"],
+            sb.Sandboxes.Select(s => new[]
+            {
+                s.Name, s.Pool.ToString(), s.State.ToString(), ReadinessLabel(s.Readiness),
+                s.Vcpus.ToString(CultureInfo.InvariantCulture), s.MemoryGb.ToString(CultureInfo.InvariantCulture),
+                s.ActiveThreadCount.ToString(CultureInfo.InvariantCulture)
+            })), "noe-sandboxes.csv", "Download the sandbox inventory as CSV"),
+        "events" when _events is { RecentEvents.Count: > 0 } ev => (Csv(
+            ["Event ID", "Type", "Source", "Routing", "Summary", "Occurred (UTC)"],
+            ev.RecentEvents.Select(e => new[]
+            {
+                e.EventId.Value, e.EventType, e.Source, e.Routing.ToString(), e.Summary,
+                e.OccurredAt.UtcDateTime.ToString("O", CultureInfo.InvariantCulture)
+            })), "noe-recent-events.csv", "Download recent events as CSV"),
+        "analytics" when _analytics is { ModelUsage.Count: > 0 } an => (Csv(
+            ["Model", "Usage records", "Input tokens", "Cached input", "Output tokens", "Estimated cost USD"],
+            an.ModelUsage.Select(m => new[]
+            {
+                m.Model, m.UsageRecords.ToString(CultureInfo.InvariantCulture), m.InputTokens.ToString(CultureInfo.InvariantCulture),
+                m.CachedInputTokens.ToString(CultureInfo.InvariantCulture), m.OutputTokens.ToString(CultureInfo.InvariantCulture),
+                m.EstimatedCostUsd.ToString("0.######", CultureInfo.InvariantCulture)
+            })), "noe-model-usage.csv", "Download per-model usage as CSV"),
+        _ => null
+    };
+
+    /// <summary>A CSV data URL. Cells are quoted when needed, and leading formula characters are neutralized.</summary>
+    internal static string Csv(string[] header, IEnumerable<string[]> rows)
+    {
+        var csv = new StringBuilder();
+        foreach (var row in rows.Prepend(header))
+            csv.AppendJoin(',', row.Select(Cell)).Append("\r\n");
+        return "data:text/csv;charset=utf-8," + Uri.EscapeDataString(csv.ToString());
+
+        static string Cell(string value)
+        {
+            if (value.Length > 0 && value[0] is '=' or '+' or '-' or '@' or '\t' or '\r')
+                value = "'" + value;
+            return value.IndexOfAny([',', '"', '\n', '\r']) >= 0 ? "\"" + value.Replace("\"", "\"\"", StringComparison.Ordinal) + "\"" : value;
+        }
+    }
 
     protected override async Task OnParametersSetAsync()
     {
@@ -359,9 +769,9 @@
     protected override Task OnStateChangedAsync(NoeStateChange change) =>
         _loadedFor is not null && State.IsInitialized ? LoadAsync() : Task.CompletedTask;
 
-    private Task ChangeUsagePeriodAsync(ChangeEventArgs args)
+    private Task ChangeUsagePeriodAsync(int days)
     {
-        if (int.TryParse(args.Value as string, out var days) && days is 1 or 7 or 30 or 90 && _usageDays != days)
+        if (days is 1 or 7 or 30 or 90 && _usageDays != days)
         {
             _usageDays = days;
             return RefreshAsync();

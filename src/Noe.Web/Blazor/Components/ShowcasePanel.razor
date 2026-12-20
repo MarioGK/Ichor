@@ -1,97 +1,148 @@
+@* Read-only replica of the project side pane for /p/demo/showcase: checklist, code, diffs, threads, terminal, soul and routines.
+   Tabs use SidePane.TabIcon (list-checks, file-code, file-diff, git-branch, terminal, brain, calendar-clock); thread
+   statuses carry their status icon and code blocks have a working copy button. *@
 <aside class="noe-showcase-panel" aria-label="Demo project details">
-    <nav class="noe-showcase-panel__tabs" aria-label="Project views">
-        @foreach (var (label, icon) in Tabs)
+    <BbTabs Value="@_view" ValueChanged="@((string? view) => _view = view ?? "Checklist")" Class="noe-showcase-panel__tabs-root">
+        <BbTabsList Class="noe-showcase-panel__tabs" aria-label="Project views">
+            @foreach (var (label, icon) in Tabs)
+            {
+                <BbTabsTrigger Value="@label" Class="noe-showcase-panel__tab" title="@label">
+                    <NoeIcon Name="@icon" Size="NoeSize.Sm" />
+                    <span class="noe-showcase-panel__tablabel">@label</span>
+                </BbTabsTrigger>
+            }
+        </BbTabsList>
+        @foreach (var (label, _) in Tabs)
         {
-            <button type="button" class="noe-btn noe-btn--ghost" aria-pressed="@(_view == label ? "true" : "false")"
-                    title="@label" aria-label="@label" @onclick="() => _view = label">
-                <NoeIcon Name="@icon" Size="NoeSize.Sm" />
-                @if (_view == label)
-                {
-                    <span>@label</span>
-                }
-            </button>
+            <BbTabsContent Value="@label" Class="noe-showcase-panel__content">
+                @PanelBody(label)
+            </BbTabsContent>
         }
-    </nav>
-    <div class="noe-showcase-panel__content">
-        @switch (_view)
+    </BbTabs>
+</aside>
+
+@code {
+    private RenderFragment PanelBody(string view) => __builder =>
+    {
+        switch (view)
         {
             case "Checklist":
                 <MissionChecklistDrawer Snapshot="@Board" Clock="@SampleTime" Expanded="true" Docked="true" Showcase="true" />
                 break;
             case "Code":
-                <h2>Project files</h2>
-                <ul class="noe-showcase-panel__rows" aria-label="Sample files">
+                <h2 class="noe-showcase-panel__title"><NoeIcon Name="folder" Size="NoeSize.Sm" />Project files</h2>
+                <ul class="noe-showcase-panel__files" aria-label="Sample files">
                     @foreach (var file in Files)
                     {
                         <li>
-                            <button type="button" class="noe-btn noe-btn--ghost" aria-pressed="@(_file == file.Key ? "true" : "false")"
-                                    @onclick="() => _file = file.Key"><NoeIcon Name="file-code" Size="NoeSize.Xs" /> @file.Key</button>
+                            <BbButton Variant="ButtonVariant.Ghost" Size="ButtonSize.Small" Class="noe-showcase-panel__file"
+                                      aria-pressed="@(_file == file.Key ? "true" : "false")" OnClick="() => _file = file.Key">
+                                <NoeIcon Name="file-code" Size="NoeSize.Xs" /><span>@file.Key</span>
+                            </BbButton>
                         </li>
                     }
                 </ul>
-                <pre class="noe-showcase-panel__code" tabindex="0"><code>@Files[_file]</code></pre>
+                @CodeBlock("noe-showcase-file", Files[_file], "Copy file contents")
                 break;
             case "Diffs":
-                <h2>Working changes</h2>
-                <p class="noe-muted">instant-search · SearchIndex.cs</p>
+                <div class="noe-showcase-panel__head">
+                    <h2 class="noe-showcase-panel__title"><NoeIcon Name="file-diff" Size="NoeSize.Sm" />Working changes</h2>
+                    <span class="noe-showcase-panel__diffstat noe-num"><span class="noe-showcase-panel__added">+1</span> <span class="noe-showcase-panel__removed">−1</span></span>
+                </div>
+                <p class="noe-showcase-panel__meta"><NoeIcon Name="git-branch" Size="NoeSize.Xs" />instant-search · <NoeIcon Name="file-code" Size="NoeSize.Xs" />SearchIndex.cs</p>
                 <pre class="noe-showcase-panel__code" tabindex="0"><code><span class="noe-showcase-panel__removed">- return ScanDocuments(query);</span>
 <span class="noe-showcase-panel__added">+ return index.Find(query, limit: 20);</span></code></pre>
                 break;
             case "Threads":
-                <h2>Project threads</h2>
-                <ul class="noe-showcase-panel__rows">
-                    <li><strong>Demo Bot</strong><span class="noe-muted">Coordinator</span></li>
-                    <li><strong>Search QA</strong><span class="noe-showcase-panel__running">Running</span></li>
-                    <li><strong>Index Builder</strong><span class="noe-showcase-panel__added">Done</span></li>
-                    <li><strong>Release Review</strong><span class="noe-muted">Queued</span></li>
-                </ul>
+                <h2 class="noe-showcase-panel__title"><NoeIcon Name="message-square" Size="NoeSize.Sm" />Project threads <BbBadge Variant="BadgeVariant.Secondary" Class="noe-showcase-panel__count">@Threads.Length</BbBadge></h2>
+                <BbCard Class="noe-showcase-panel__list">
+                    <ul class="noe-showcase-panel__rows">
+                        @foreach (var (name, detail, status, variant, icon) in Threads)
+                        {
+                            <li>
+                                <span class="noe-showcase-panel__rowicon" aria-hidden="true"><NoeIcon Name="@(status == "Coordinator" ? "bot" : "message-square")" Size="NoeSize.Sm" /></span>
+                                <span class="noe-showcase-panel__rowtext"><strong>@name</strong><span class="noe-showcase-panel__meta">@detail</span></span>
+                                <BbBadge Variant="@variant" Class="noe-showcase-panel__status" data-status="@status.ToLowerInvariant()">
+                                    <NoeIcon Name="@icon" Size="NoeSize.Xs" Class="@(icon == "loader-circle" ? "noe-showcase-panel__spin" : null)" />@status
+                                </BbBadge>
+                            </li>
+                        }
+                    </ul>
+                </BbCard>
                 break;
             case "Terminal":
-                <h2>Search QA · Sample output</h2>
-                <pre class="noe-showcase-panel__code" tabindex="0"><code>$ dotnet test --filter Search
+                <h2 class="noe-showcase-panel__title"><NoeIcon Name="terminal" Size="NoeSize.Sm" />Search QA · Sample output</h2>
+                <pre class="noe-showcase-panel__code noe-showcase-panel__terminal" tabindex="0"><code>$ dotnet test --filter Search
 <span class="noe-showcase-panel__added">Passed 48 search tests</span>
 $ ./benchmark-search
 p50 18 ms · p95 42 ms
 $</code></pre>
                 break;
             case "Soul":
-                <nav class="noe-showcase-panel__guidance" aria-label="Bot guidance">
-                    <button type="button" class="noe-btn noe-btn--ghost" aria-pressed="@(!_instructions ? "true" : "false")"
-                            @onclick="() => _instructions = false">Soul</button>
-                    <button type="button" class="noe-btn noe-btn--ghost" aria-pressed="@(_instructions ? "true" : "false")"
-                            @onclick="() => _instructions = true">Instructions</button>
-                </nav>
-                @if (_instructions)
-                {
-                    <h2>INSTRUCTIONS.md</h2>
-                    <pre class="noe-showcase-panel__code" tabindex="0"><code>Run search and accessibility tests.
-Record p95 latency in release notes.
-Keep the fallback while reviewing launch.</code></pre>
-                }
-                else
-                {
-                    <h2>SOUL.md</h2>
-                    <pre class="noe-showcase-panel__code" tabindex="0"><code>Ship small, measurable improvements.
+                <BbTabs Value="@(_instructions ? "instructions" : "soul")" ValueChanged="@((string? v) => _instructions = v == "instructions")"
+                        Class="noe-showcase-panel__guidance-root">
+                    <BbTabsList Class="noe-showcase-panel__guidance" aria-label="Bot guidance">
+                        <BbTabsTrigger Value="soul" Class="noe-showcase-panel__tab"><NoeIcon Name="sparkles" Size="NoeSize.Xs" />Soul</BbTabsTrigger>
+                        <BbTabsTrigger Value="instructions" Class="noe-showcase-panel__tab"><NoeIcon Name="scroll-text" Size="NoeSize.Xs" />Instructions</BbTabsTrigger>
+                    </BbTabsList>
+                    <BbTabsContent Value="soul" Class="noe-showcase-panel__subcontent">
+                        <h2 class="noe-showcase-panel__title noe-blz-mono"><NoeIcon Name="file-code" Size="NoeSize.Sm" />SOUL.md</h2>
+                        <pre class="noe-showcase-panel__code" tabindex="0"><code>Ship small, measurable improvements.
 Give reviewers the evidence they need.
 Surface decisions early.</code></pre>
-                }
+                    </BbTabsContent>
+                    <BbTabsContent Value="instructions" Class="noe-showcase-panel__subcontent">
+                        <h2 class="noe-showcase-panel__title noe-blz-mono"><NoeIcon Name="file-code" Size="NoeSize.Sm" />INSTRUCTIONS.md</h2>
+                        <pre class="noe-showcase-panel__code" tabindex="0"><code>Run search and accessibility tests.
+Record p95 latency in release notes.
+Keep the fallback while reviewing launch.</code></pre>
+                    </BbTabsContent>
+                </BbTabs>
                 break;
             case "Routines":
-                <h2>Routines</h2>
-                <ul class="noe-showcase-panel__rows">
-                    <li><strong>Search release checks</strong><span class="noe-muted">Pull request updated</span></li>
-                    <li><strong>Latency baseline</strong><span class="noe-muted">Benchmark completed</span></li>
-                </ul>
-                <h2>Learned skills</h2>
-                <ul class="noe-showcase-panel__rows">
-                    <li><strong>Verify search ranking</strong><span class="noe-muted">Search QA</span></li>
-                </ul>
+                <h2 class="noe-showcase-panel__title"><NoeIcon Name="history" Size="NoeSize.Sm" />Routines</h2>
+                <BbCard Class="noe-showcase-panel__list">
+                    <ul class="noe-showcase-panel__rows">
+                        <li>
+                            <span class="noe-showcase-panel__rowicon" aria-hidden="true"><NoeIcon Name="git-pull-request" Size="NoeSize.Sm" /></span>
+                            <span class="noe-showcase-panel__rowtext"><strong>Search release checks</strong><span class="noe-showcase-panel__meta"><NoeIcon Name="zap" Size="NoeSize.Xs" />Pull request updated</span></span>
+                        </li>
+                        <li>
+                            <span class="noe-showcase-panel__rowicon" aria-hidden="true"><NoeIcon Name="gauge" Size="NoeSize.Sm" /></span>
+                            <span class="noe-showcase-panel__rowtext"><strong>Latency baseline</strong><span class="noe-showcase-panel__meta"><NoeIcon Name="zap" Size="NoeSize.Xs" />Benchmark completed</span></span>
+                        </li>
+                    </ul>
+                </BbCard>
+                <h2 class="noe-showcase-panel__title"><NoeIcon Name="wand-sparkles" Size="NoeSize.Sm" />Learned skills</h2>
+                <BbCard Class="noe-showcase-panel__list">
+                    <ul class="noe-showcase-panel__rows">
+                        <li>
+                            <span class="noe-showcase-panel__rowicon" aria-hidden="true"><NoeIcon Name="wand-sparkles" Size="NoeSize.Sm" /></span>
+                            <span class="noe-showcase-panel__rowtext"><strong>Verify search ranking</strong><span class="noe-showcase-panel__meta">Learned by Search QA</span></span>
+                        </li>
+                    </ul>
+                </BbCard>
                 break;
         }
-    </div>
-</aside>
+    };
 
-@code {
+    private static readonly (string Name, string Detail, string Status, BadgeVariant Variant, string Icon)[] Threads =
+    [
+        ("Demo Bot", "Plans the release and answers you", "Coordinator", BadgeVariant.Secondary, "bot"),
+        ("Search QA", "Checking 6 keyboard paths", "Running", BadgeVariant.SoftInfo, "loader-circle"),
+        ("Index Builder", "48 search tests passed", "Done", BadgeVariant.SoftSuccess, "circle-check"),
+        ("Release Review", "Starts after QA", "Queued", BadgeVariant.Outline, "circle-dashed")
+    ];
+
+    /// <summary>A read-only code block with a working copy button (the only live action in the Demo pane).</summary>
+    private static RenderFragment CodeBlock(string id, string source, string copyLabel) => __builder =>
+    {
+        <div class="noe-showcase-panel__codewrap">
+            <pre id="@id" class="noe-showcase-panel__code" tabindex="0"><code>@source</code></pre>
+            <NoeCopyButton Label="@copyLabel" Target="@id" IconOnly="true" Class="noe-showcase-panel__copy" />
+        </div>
+    };
+
     private const string SearchFile = "src/SearchIndex.cs";
     private string _view = "Checklist";
     private string _file = SearchFile;
@@ -99,8 +150,10 @@ Surface decisions early.</code></pre>
 
     private static readonly (string Label, string Icon)[] Tabs =
     [
-        ("Checklist", "check-circle"), ("Code", "file-code"), ("Diffs", "git-pull-request"),
-        ("Threads", "git-branch"), ("Terminal", "terminal"), ("Soul", "sparkles"), ("Routines", "clock")
+        ("Checklist", SidePane.TabIcon(NoeSidePaneTab.Checklist)), ("Code", SidePane.TabIcon(NoeSidePaneTab.Code)),
+        ("Diffs", SidePane.TabIcon(NoeSidePaneTab.Diffs)), ("Threads", SidePane.TabIcon(NoeSidePaneTab.Workers)),
+        ("Terminal", SidePane.TabIcon(NoeSidePaneTab.Terminal)), ("Soul", SidePane.TabIcon(NoeSidePaneTab.Soul)),
+        ("Routines", SidePane.TabIcon(NoeSidePaneTab.Routines))
     ];
 
     private static readonly IReadOnlyDictionary<string, string> Files = new Dictionary<string, string>(StringComparer.Ordinal)

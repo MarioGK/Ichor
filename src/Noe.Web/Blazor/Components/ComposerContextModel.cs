@@ -272,7 +272,7 @@ public static partial class NoeComposerContext
                 continue;
             if (Matches(query, slug, name) || (query.Length > 0 && description.Contains(query, StringComparison.OrdinalIgnoreCase)))
                 items.Add(new NoeComposerSlashItem("$" + slug, "/" + slug, string.IsNullOrWhiteSpace(description) ? name : description,
-                    "sparkles", true));
+                    "wand-sparkles", true));
         }
 
         return items;
@@ -327,6 +327,59 @@ public static partial class NoeComposerContext
             .Take(MaxStashEntries)
             .Select(e => e!)
             .ToArray();
+    }
+
+    // ------------------------------------------------------------------ icons
+
+    private static readonly Dictionary<string, string> FileIcons = new(StringComparer.OrdinalIgnoreCase)
+    {
+        [".cs"] = "file-code", [".razor"] = "file-code", [".cshtml"] = "file-code", [".js"] = "file-code", [".mjs"] = "file-code",
+        [".cjs"] = "file-code", [".ts"] = "file-code", [".tsx"] = "file-code", [".jsx"] = "file-code", [".py"] = "file-code",
+        [".go"] = "file-code", [".rs"] = "file-code", [".java"] = "file-code", [".kt"] = "file-code", [".swift"] = "file-code",
+        [".rb"] = "file-code", [".php"] = "file-code", [".c"] = "file-code", [".h"] = "file-code", [".cpp"] = "file-code",
+        [".hpp"] = "file-code", [".css"] = "file-code", [".scss"] = "file-code", [".html"] = "file-code", [".sql"] = "file-code",
+        [".vue"] = "file-code", [".svelte"] = "file-code", [".fs"] = "file-code", [".lua"] = "file-code",
+        [".json"] = "file-json", [".jsonc"] = "file-json",
+        [".md"] = "file-text", [".mdx"] = "file-text", [".txt"] = "file-text", [".rst"] = "file-text", [".adoc"] = "file-text",
+        [".pdf"] = "file-text", [".log"] = "file-text",
+        [".png"] = "file-image", [".jpg"] = "file-image", [".jpeg"] = "file-image", [".gif"] = "file-image",
+        [".webp"] = "file-image", [".svg"] = "file-image", [".ico"] = "file-image", [".avif"] = "file-image",
+        [".mp3"] = "file-audio", [".wav"] = "file-audio", [".ogg"] = "file-audio", [".webm"] = "file-audio",
+        [".m4a"] = "file-audio", [".flac"] = "file-audio",
+        [".zip"] = "file-archive", [".tar"] = "file-archive", [".gz"] = "file-archive", [".tgz"] = "file-archive",
+        [".7z"] = "file-archive",
+        [".sh"] = "file-terminal", [".bash"] = "file-terminal", [".zsh"] = "file-terminal", [".fish"] = "file-terminal",
+        [".ps1"] = "file-terminal", [".bat"] = "file-terminal", [".cmd"] = "file-terminal",
+        [".csv"] = "file-spreadsheet", [".tsv"] = "file-spreadsheet", [".xlsx"] = "file-spreadsheet",
+        [".yml"] = "file-cog", [".yaml"] = "file-cog", [".toml"] = "file-cog", [".ini"] = "file-cog", [".xml"] = "file-cog",
+        [".props"] = "file-cog", [".csproj"] = "file-cog", [".sln"] = "file-cog", [".slnx"] = "file-cog",
+        [".lock"] = "file-lock",
+        [".diff"] = "file-diff", [".patch"] = "file-diff"
+    };
+
+    /// <summary>
+    /// The Lucide icon for a composer context item: a voice snippet, a thread, a link, a folder (trailing slash) or a
+    /// file by its type. Used by attachment chips and the @file menu so one concept keeps one icon.
+    /// </summary>
+    public static string ContextIcon(string? name, string? kind = null)
+    {
+        if (string.Equals(kind, "audio", StringComparison.Ordinal))
+            return "file-audio";
+        if (string.Equals(kind, "thread", StringComparison.Ordinal))
+            return "message-square";
+        if (string.IsNullOrWhiteSpace(name))
+            return "file";
+        if (string.Equals(kind, "url", StringComparison.Ordinal)
+            || name.StartsWith("https://", StringComparison.OrdinalIgnoreCase) || name.StartsWith("http://", StringComparison.OrdinalIgnoreCase))
+            return "link";
+        if (string.Equals(kind, "folder", StringComparison.Ordinal) || name.EndsWith('/'))
+            return "folder";
+        int slash = name.LastIndexOf('/');
+        string file = slash >= 0 ? name[(slash + 1)..] : name;
+        if (file.Equals("Dockerfile", StringComparison.OrdinalIgnoreCase) || file.Equals("Makefile", StringComparison.OrdinalIgnoreCase))
+            return "file-cog";
+        int dot = file.LastIndexOf('.');
+        return dot > 0 && FileIcons.TryGetValue(file[dot..], out var icon) ? icon : "file";
     }
 
     /// <summary>One-line preview of a stashed prompt.</summary>

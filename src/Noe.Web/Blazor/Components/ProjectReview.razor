@@ -3,32 +3,33 @@
 <section class="noe-review" data-noe-review aria-label="Pull requests and issues" aria-busy="@(_loading ? "true" : "false")">
     <header class="noe-review__head">
         <div class="noe-review__title">
-            <NoeIcon Name="git-pull-request" Size="NoeSize.Sm" />
-            <h2 class="noe-review__h">Reviews</h2>
-            <span class="noe-faint noe-review__sub">Pull requests, issues and checks from GitHub</span>
+            <h2 class="noe-review__h"><span class="noe-dt-tile" aria-hidden="true"><NoeIcon Name="git-pull-request" Size="NoeSize.Sm" /></span>Reviews</h2>
+            <p class="noe-review__sub">Pull requests, issues and checks from GitHub</p>
         </div>
         @if (Viewer is not null && State.Projects.Count > 0)
         {
             <div class="noe-review__pickers">
                 <label class="noe-review__field">
-                    <span class="noe-review__label">Project</span>
-                    <select class="noe-review__select" value="@_projectId" @onchange="ChangeProjectAsync" aria-label="Project" data-noe-review-project>
+                    <span class="noe-review__label"><NoeIcon Name="folder" Size="NoeSize.Xs" />Project</span>
+                    <BbNativeSelect TValue="string" Value="@_projectId" ValueChanged="ChangeProjectAsync" AriaLabel="Project" Size="NativeSelectSize.Small"
+                                    Class="noe-dt-select noe-review__select" data-noe-review-project>
                         @foreach (var project in State.Projects)
                         {
                             <option value="@project.ProjectId.Value">@project.Name</option>
                         }
-                    </select>
+                    </BbNativeSelect>
                 </label>
                 @if (_overview is { } ov && ov.Repositories.Count > 0)
                 {
                     <label class="noe-review__field">
-                        <span class="noe-review__label">Repository</span>
-                        <select class="noe-review__select noe-blz-mono" value="@_repo" @onchange="ChangeRepoAsync" aria-label="Repository" data-noe-review-repo>
+                        <span class="noe-review__label"><NoeIcon Name="folder-git-2" Size="NoeSize.Xs" />Repository</span>
+                        <BbNativeSelect TValue="string" Value="@_repo" ValueChanged="ChangeRepoAsync" AriaLabel="Repository" Size="NativeSelectSize.Small"
+                                        Class="noe-dt-select noe-review__select noe-blz-mono" data-noe-review-repo>
                             @foreach (var repo in ov.Repositories)
                             {
                                 <option value="@repo.Alias" disabled="@(!repo.IsGitHub)">@repo.Alias@(repo.FullName is { } full ? $" · {full}" : " · not on GitHub")</option>
                             }
-                        </select>
+                        </BbNativeSelect>
                     </label>
                 }
             </div>
@@ -42,50 +43,73 @@
 
     @if (Service is null)
     {
-        <div class="noe-review__state" data-noe-review-state="unavailable">
-            <p><strong>Reviews aren't available on this host.</strong></p>
-            <p class="noe-muted">This Noe server runs without the live workspace store, so it can't read project repositories.</p>
-        </div>
+        <BbEmpty Size="EmptySize.Small" Class="noe-dt-empty noe-review__state" data-noe-review-state="unavailable"
+                 Title="Reviews aren't available on this host."
+                 Description="This Noe server runs without the live workspace store, so it can't read project repositories.">
+            <Icon><span class="noe-dt-empty__icon" aria-hidden="true"><NoeIcon Name="server-off" Size="NoeSize.Sm" /></span></Icon>
+        </BbEmpty>
     }
     else if (Viewer is null)
     {
-        <div class="noe-review__state" data-noe-review-state="signed-out">
-            <p><strong>Sign in to see pull requests and issues.</strong></p>
-            <a class="noe-btn noe-btn--sm" href="/login">Sign in</a>
-        </div>
+        <BbEmpty Size="EmptySize.Small" Class="noe-dt-empty noe-review__state" data-noe-review-state="signed-out"
+                 Title="Sign in to see pull requests and issues.">
+            <Icon><span class="noe-dt-empty__icon" aria-hidden="true"><NoeIcon Name="lock" Size="NoeSize.Sm" /></span></Icon>
+            <ChildContent>
+                <BbButton Variant="ButtonVariant.Default" Size="ButtonSize.Small" Class="noe-dt-btn noe-blz-touch" Href="/login"><NoeIcon Name="log-in" Size="NoeSize.Xs" />Sign in</BbButton>
+            </ChildContent>
+        </BbEmpty>
     }
     else if (State.Projects.Count == 0)
     {
-        <div class="noe-review__state" data-noe-review-state="no-projects">
-            <p><strong>No projects yet.</strong></p>
-            <p class="noe-muted">Create a project and attach its GitHub repository to review its pull requests here.</p>
-            <a class="noe-btn noe-btn--sm" href="/">Go to projects</a>
-        </div>
+        <BbEmpty Size="EmptySize.Small" Class="noe-dt-empty noe-review__state" data-noe-review-state="no-projects"
+                 Title="No projects yet." Description="Create a project and attach its GitHub repository to review its pull requests here.">
+            <Icon><span class="noe-dt-empty__icon" aria-hidden="true"><NoeIcon Name="folder" Size="NoeSize.Sm" /></span></Icon>
+            <ChildContent>
+                <BbButton Variant="ButtonVariant.Outline" Size="ButtonSize.Small" Class="noe-dt-btn noe-blz-touch" Href="/"><NoeIcon Name="folder-open" Size="NoeSize.Xs" />Go to projects</BbButton>
+            </ChildContent>
+        </BbEmpty>
     }
     else if (_overview is null)
     {
-        <p class="noe-review__loading" data-noe-review-state="loading">@(_loading ? "Loading repositories…" : "This project isn't available.")</p>
+        @if (_loading)
+        {
+            <div class="noe-review__skeleton" data-noe-review-state="loading" role="status">
+                <BbSkeleton Class="noe-review__skelrow" Height="72px" />
+                <BbSkeleton Class="noe-review__skelrow" Height="40px" />
+                <span class="noe-review__loading"><BbSpinner Size="SpinnerSize.Small" />Loading repositories…</span>
+            </div>
+        }
+        else
+        {
+            <p class="noe-review__loading" data-noe-review-state="loading"><NoeIcon Name="circle-alert" Size="NoeSize.Xs" />This project isn't available.</p>
+        }
     }
     else if (_overview.Repositories.Count == 0)
     {
-        <div class="noe-review__state" data-noe-review-state="no-repos">
-            <p><strong>No repository is attached to this project.</strong></p>
-            <p class="noe-muted">Attach the project's GitHub repository (with its GitHub URL as the remote) to see its pull requests and checks.</p>
-            <a class="noe-btn noe-btn--sm" href="/settings/repositories">Open Settings › Repositories</a>
-        </div>
+        <BbEmpty Size="EmptySize.Small" Class="noe-dt-empty noe-review__state" data-noe-review-state="no-repos"
+                 Title="No repository is attached to this project."
+                 Description="Attach the project's GitHub repository (with its GitHub URL as the remote) to see its pull requests and checks.">
+            <Icon><span class="noe-dt-empty__icon" aria-hidden="true"><NoeIcon Name="folder-git-2" Size="NoeSize.Sm" /></span></Icon>
+            <ChildContent>
+                @RepositoriesLink()
+            </ChildContent>
+        </BbEmpty>
     }
     else if (_overview.Repositories.All(static r => !r.IsGitHub))
     {
-        <div class="noe-review__state" data-noe-review-state="not-github">
-            <p><strong>None of this project's repositories point at @_overview.WebHost.</strong></p>
-            <ul class="noe-review__problems">
-                @foreach (var repo in _overview.Repositories)
-                {
-                    <li><span class="noe-blz-mono">@repo.Alias</span>: @Problem(repo.Problem, _overview.WebHost)</li>
-                }
-            </ul>
-            <a class="noe-btn noe-btn--sm" href="/settings/repositories">Open Settings › Repositories</a>
-        </div>
+        <BbEmpty Size="EmptySize.Small" Class="noe-dt-empty noe-review__state" data-noe-review-state="not-github"
+                 Title="@($"None of this project's repositories point at {_overview.WebHost}.")">
+            <Icon><span class="noe-dt-empty__icon noe-dt-empty__icon--warn" aria-hidden="true"><NoeIcon Name="triangle-alert" Size="NoeSize.Sm" /></span></Icon>
+            <ChildContent>
+                <ul class="noe-review__problems">
+                    @foreach (var repo in _overview.Repositories)
+                    {
+                        <li><NoeIcon Name="folder-git-2" Size="NoeSize.Xs" /><span><span class="noe-blz-mono">@repo.Alias</span>: @Problem(repo.Problem, _overview.WebHost)</span></li>
+                    }
+                </ul>
+                @RepositoriesLink()
+            </ChildContent>
+        </BbEmpty>
     }
     else
     {
@@ -93,33 +117,34 @@
         {
             <nav class="noe-review__bar" aria-label="Review views">
                 <div class="noe-review__tabs" role="tablist">
-                    <button type="button" role="tab" class="noe-review__tab @(_tab == Tab.Pulls ? "is-active" : null)" aria-selected="@(_tab == Tab.Pulls ? "true" : "false")"
-                            data-noe-review-tab="pulls" @onclick="() => SwitchTabAsync(Tab.Pulls)">
+                    <BbButton Variant="ButtonVariant.Ghost" Size="ButtonSize.Small" Class="noe-dt-btn noe-review__tab noe-blz-touch" role="tab"
+                              aria-selected="@(_tab == Tab.Pulls ? "true" : "false")" data-noe-review-tab="pulls" OnClick="() => SwitchTabAsync(Tab.Pulls)">
                         <NoeIcon Name="git-pull-request" Size="NoeSize.Xs" />Pull requests
-                    </button>
-                    <button type="button" role="tab" class="noe-review__tab @(_tab == Tab.Issues ? "is-active" : null)" aria-selected="@(_tab == Tab.Issues ? "true" : "false")"
-                            data-noe-review-tab="issues" @onclick="() => SwitchTabAsync(Tab.Issues)">
-                        <NoeIcon Name="check-circle" Size="NoeSize.Xs" />Issues
-                    </button>
+                    </BbButton>
+                    <BbButton Variant="ButtonVariant.Ghost" Size="ButtonSize.Small" Class="noe-dt-btn noe-review__tab noe-blz-touch" role="tab"
+                              aria-selected="@(_tab == Tab.Issues ? "true" : "false")" data-noe-review-tab="issues" OnClick="() => SwitchTabAsync(Tab.Issues)">
+                        <NoeIcon Name="circle-dot" Size="NoeSize.Xs" />Issues
+                    </BbButton>
                 </div>
                 <div class="noe-review__filters">
-                    <div class="noe-review__seg" role="group" aria-label="State">
+                    <BbButtonGroup AriaLabel="State" Class="noe-dt-seg">
                         @foreach (var filter in Enum.GetValues<NoeReviewStateFilter>())
                         {
-                            <button type="button" class="noe-review__segbtn @(_state == filter ? "is-active" : null)" aria-pressed="@(_state == filter ? "true" : "false")"
-                                    data-noe-review-filter="@filter.ToString().ToLowerInvariant()" @onclick="() => ChangeStateAsync(filter)">@filter</button>
+                            <BbButton Variant="ButtonVariant.Outline" Size="ButtonSize.Small" Class="noe-dt-seg__btn" aria-pressed="@(_state == filter ? "true" : "false")"
+                                      data-noe-review-filter="@filter.ToString().ToLowerInvariant()" OnClick="() => ChangeStateAsync(filter)"><NoeIcon Name="@FilterIcon(filter)" Size="NoeSize.Xs" />@filter</BbButton>
                         }
+                    </BbButtonGroup>
+                    <div class="noe-review__baractions">
+                        @if (CurrentRepo is { } current)
+                        {
+                            <BbButton Variant="ButtonVariant.Ghost" Size="ButtonSize.Small" Class="noe-dt-btn noe-blz-touch"
+                                      Href="@($"{current.WebUrl}/{(_tab == Tab.Pulls ? "pulls" : "issues")}")" Target="_blank">
+                                <NoeIcon Name="external-link" Size="NoeSize.Xs" />GitHub
+                            </BbButton>
+                        }
+                        <DevtoolsIconButton Icon="refresh-cw" Label="Refresh from GitHub" Loading="@_loading" data-noe-review-refresh
+                                            OnClick="() => LoadListAsync(refresh: true)" />
                     </div>
-                    @if (CurrentRepo is { } current)
-                    {
-                        <a class="noe-btn noe-btn--ghost noe-btn--sm" href="@($"{current.WebUrl}/{(_tab == Tab.Pulls ? "pulls" : "issues")}")" target="_blank" rel="noopener noreferrer">
-                            <NoeIcon Name="external-link" Size="NoeSize.Xs" />GitHub
-                        </a>
-                    }
-                    <button type="button" class="noe-btn noe-btn--ghost noe-btn--icon noe-btn--sm" aria-label="Refresh from GitHub" title="Refresh from GitHub"
-                            disabled="@_loading" data-noe-review-refresh @onclick="() => LoadListAsync(refresh: true)">
-                        <NoeIcon Name="refresh-cw" Size="NoeSize.Sm" />
-                    </button>
                 </div>
             </nav>
 
@@ -137,7 +162,7 @@
             }
             @if (_fetchedAt is { } at)
             {
-                <p class="noe-review__fresh noe-faint" data-noe-review-fresh>Updated @NoeReviewFormat.Ago(at, Now)@(_fromCache ? " (cached)" : "")</p>
+                <p class="noe-review__fresh" data-noe-review-fresh><NoeIcon Name="history" Size="NoeSize.Xs" />Updated @NoeReviewFormat.Ago(at, Now)@(_fromCache ? " (cached)" : "")</p>
             }
         }
     }
@@ -211,8 +236,8 @@
         await SelectProjectAsync(project.ProjectId.Value);
     }
 
-    private Task ChangeProjectAsync(ChangeEventArgs e) =>
-        e.Value?.ToString() is { } id && id != _projectId && State.Projects.Any(p => p.ProjectId.Value == id)
+    private Task ChangeProjectAsync(string? id) =>
+        id is not null && id != _projectId && State.Projects.Any(p => p.ProjectId.Value == id)
             ? SelectProjectAsync(id)
             : Task.CompletedTask;
 
@@ -252,9 +277,8 @@
             await LoadListAsync(refresh: false);
     }
 
-    private async Task ChangeRepoAsync(ChangeEventArgs e)
+    private async Task ChangeRepoAsync(string? alias)
     {
-        var alias = e.Value?.ToString();
         if (alias is null || alias == _repo || _overview?.Repositories.Any(r => r.Alias == alias && r.IsGitHub) != true) return;
         _repo = alias;
         ResetList();
@@ -435,111 +459,132 @@
         var owner = Viewer?.Role == WorkspaceRole.Owner;
         <section class="noe-review__connect" aria-label="Workspace GitHub connection"
                  data-noe-review-state="@(connected ? "connected" : "no-credential")">
+            <div class="noe-review__connecthead">
+                <span class="noe-dt-tile" aria-hidden="true"><NoeIcon Name="github" Size="NoeSize.Sm" /></span>
+                <div class="noe-review__connecttext">
+                    <div class="noe-review__connecttitle">
+                        GitHub
+                        <BbBadge Variant="@(connected ? BadgeVariant.SoftSuccess : BadgeVariant.Secondary)" Class="noe-dt-badge">
+                            <NoeIcon Name="@(connected ? "circle-check" : "unplug")" Size="NoeSize.Xs" />@(connected ? "Connected" : "Not connected")
+                        </BbBadge>
+                    </div>
+                @if (available && _signIn is null)
+                {
+                    <span class="noe-review__connectnote">GitHub CLI shares this connection across projects in this workspace.</span>
+                }
+                </div>
+            </div>
             @if (!available)
             {
-                @if (connected)
+                @if (!connected)
                 {
-                    <p><strong>GitHub connected</strong></p>
-                }
-                else
-                {
-                    <p class="noe-muted">GitHub CLI isn’t available on this Noe server.</p>
+                    <p class="noe-muted noe-review__note"><NoeIcon Name="info" Size="NoeSize.Xs" />GitHub CLI isn’t available on this Noe server.</p>
                 }
             }
             else if (_signIn is not null)
             {
                 @if (_challenge is { } challenge)
                 {
-                    <p>Enter this one-time code on GitHub and authorize GitHub CLI.</p>
+                    <p class="noe-review__note"><NoeIcon Name="key-round" Size="NoeSize.Xs" />Enter this one-time code on GitHub and authorize GitHub CLI.</p>
                     <div class="noe-review__connected-actions">
                         <code class="noe-device-code">@challenge.Code</code><NoeCopyButton Label="Copy device code" />
-                        <a class="noe-btn noe-btn--accent noe-btn--sm" href="@challenge.Url.AbsoluteUri"
-                           target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer">Open GitHub</a>
+                        <BbButton Size="ButtonSize.Small" Class="noe-dt-btn noe-blz-touch" Href="@challenge.Url.AbsoluteUri" Target="_blank"
+                                  referrerpolicy="no-referrer"><NoeIcon Name="external-link" Size="NoeSize.Xs" />Open GitHub</BbButton>
                     </div>
-                    <p class="noe-muted" role="status">Waiting for approval…</p>
+                    <p class="noe-review__waiting" role="status"><BbSpinner Size="SpinnerSize.Small" />Waiting for approval…</p>
                 }
                 else
                 {
-                    <p role="status">Starting GitHub sign-in…</p>
+                    <p class="noe-review__waiting" role="status"><BbSpinner Size="SpinnerSize.Small" />Starting GitHub sign-in…</p>
                 }
-                <button type="button" class="noe-btn noe-btn--sm" @onclick="() => _signIn?.Cancel()">Cancel sign-in</button>
+                <div class="noe-review__connected-actions">
+                    <BbButton Variant="ButtonVariant.Outline" Size="ButtonSize.Small" Class="noe-dt-btn noe-blz-touch" OnClick="() => _signIn?.Cancel()"><NoeIcon Name="x" Size="NoeSize.Xs" />Cancel sign-in</BbButton>
+                </div>
             }
-            else
+            else if (owner)
             {
-                <p><strong>@(connected ? "GitHub connected" : "Connect GitHub")</strong></p>
-                <p class="noe-muted">GitHub CLI shares this connection across projects in this workspace.</p>
-                @if (owner)
-                {
-                    @if (_confirmDisconnect)
+                <div class="noe-review__connected-actions">
+                    <BbButton Variant="@(connected ? ButtonVariant.Outline : ButtonVariant.Default)" Size="ButtonSize.Small" Class="noe-dt-btn noe-blz-touch"
+                              Disabled="@_saving" OnClick="SignInAsync"><NoeIcon Name="@(connected ? "plug" : "log-in")" Size="NoeSize.Xs" />@(connected ? "Reconnect GitHub" : "Sign in to GitHub")</BbButton>
+                    @if (connected)
                     {
-                        <p>Disconnect GitHub from every project in this workspace?</p>
-                        <div class="noe-review__connected-actions">
-                            <button type="button" class="noe-btn noe-btn--danger noe-btn--sm" disabled="@_saving"
-                                    @onclick="DisconnectAsync">Disconnect GitHub</button>
-                            <button type="button" class="noe-btn noe-btn--sm" @onclick="() => _confirmDisconnect = false">Cancel</button>
-                        </div>
+                        <BbButton Variant="ButtonVariant.Ghost" Size="ButtonSize.Small" Class="noe-dt-btn noe-blz-touch noe-review__danger" Disabled="@_saving"
+                                  Loading="@(_saving && _confirmDisconnect)" OnClick="() => _confirmDisconnect = true"><NoeIcon Name="unplug" Size="NoeSize.Xs" />Disconnect</BbButton>
                     }
-                    else
-                    {
-                        <div class="noe-review__connected-actions">
-                            <button type="button" class="noe-btn noe-btn--accent noe-btn--sm" disabled="@_saving"
-                                    @onclick="SignInAsync">@(connected ? "Reconnect GitHub" : "Sign in to GitHub")</button>
-                            @if (connected)
-                            {
-                                <button type="button" class="noe-btn noe-btn--ghost noe-btn--sm" disabled="@_saving"
-                                        @onclick="() => _confirmDisconnect = true">Disconnect</button>
-                            }
-                            <button type="button" class="noe-btn noe-btn--ghost noe-btn--sm" disabled="@_loading"
-                                    @onclick="RefreshConnectionAsync">Refresh connection</button>
-                        </div>
-                    }
-                }
-                else if (!connected)
-                {
-                    <p class="noe-muted" data-noe-review-ask-owner>Ask a workspace owner to connect GitHub.</p>
-                }
+                    <BbButton Variant="ButtonVariant.Ghost" Size="ButtonSize.Small" Class="noe-dt-btn noe-blz-touch" Disabled="@(_loading && !_saving)"
+                              Loading="@(_loading && !_saving)" OnClick="RefreshConnectionAsync"><NoeIcon Name="refresh-cw" Size="NoeSize.Xs" />Refresh connection</BbButton>
+                </div>
+                <BbAlertDialog Open="@_confirmDisconnect" OpenChanged="@((bool open) => { if (!open && !_saving) _confirmDisconnect = false; })">
+                    <BbAlertDialogContent Class="noe-dt-dialog" data-noe-review-disconnect>
+                        <BbAlertDialogHeader>
+                            <BbAlertDialogTitle Class="noe-dt-dialog__title"><NoeIcon Name="unplug" Size="NoeSize.Sm" />Disconnect GitHub?</BbAlertDialogTitle>
+                            <BbAlertDialogDescription>Disconnect GitHub from every project in this workspace? Pull requests, issues and checks stop loading until an owner signs in again.</BbAlertDialogDescription>
+                        </BbAlertDialogHeader>
+                        <BbAlertDialogFooter Class="noe-dt-dialog__footer">
+                            <BbButton Variant="ButtonVariant.Outline" Class="noe-blz-touch" Disabled="@_saving" OnClick="() => _confirmDisconnect = false">Cancel</BbButton>
+                            <BbButton Variant="ButtonVariant.Destructive" Class="noe-blz-touch" Loading="@_saving" OnClick="DisconnectAsync"><NoeIcon Name="unplug" Size="NoeSize.Xs" />Disconnect GitHub</BbButton>
+                        </BbAlertDialogFooter>
+                    </BbAlertDialogContent>
+                </BbAlertDialog>
+            }
+            else if (!connected)
+            {
+                <p class="noe-muted" data-noe-review-ask-owner>Ask a workspace owner to connect GitHub.</p>
             }
             @if (_connectionError is { } error)
             {
-                <p role="alert">@error</p>
+                <BbAlert Variant="AlertVariant.Danger" Class="noe-dt-alert" role="alert">
+                    <Icon><NoeIcon Name="circle-alert" Size="NoeSize.Sm" /></Icon>
+                    <ChildContent><BbAlertDescription>@error</BbAlertDescription></ChildContent>
+                </BbAlert>
             }
         </section>
     };
 
     private RenderFragment ErrorBlock(NoeReviewError error) => __builder =>
     {
-        <div class="noe-review__error" role="alert" data-noe-review-error="@error.Code">
-            <p><NoeIcon Name="alert-triangle" Size="NoeSize.Sm" /> <strong>@error.Message</strong></p>
-            @if (error.Hint is { } hint)
-            {
-                <p class="noe-muted">@hint</p>
-            }
-            <div class="noe-review__error-actions">
-                @if (error.Code is "not_github" or "unknown_repo")
+        <BbAlert Variant="AlertVariant.Danger" Class="noe-dt-alert noe-review__error" role="alert" data-noe-review-error="@error.Code">
+            <Icon><NoeIcon Name="circle-alert" Size="NoeSize.Sm" /></Icon>
+            <ChildContent>
+            <BbAlertTitle>@error.Message</BbAlertTitle>
+            <BbAlertDescription>
+                @if (error.Hint is { } hint)
                 {
-                    <a class="noe-btn noe-btn--sm" href="/settings/repositories">Open Settings › Repositories</a>
+                    <p>@hint</p>
                 }
-                <button type="button" class="noe-btn noe-btn--ghost noe-btn--sm" disabled="@_loading" @onclick="() => LoadListAsync(refresh: true)">Try again</button>
-            </div>
-        </div>
+                <div class="noe-review__error-actions">
+                    @if (error.Code is "not_github" or "unknown_repo")
+                    {
+                        @RepositoriesLink()
+                    }
+                    <BbButton Variant="ButtonVariant.Outline" Size="ButtonSize.Small" Class="noe-dt-btn noe-blz-touch" Loading="@_loading" OnClick="() => LoadListAsync(refresh: true)"><NoeIcon Name="refresh-cw" Size="NoeSize.Xs" />Try again</BbButton>
+                </div>
+            </BbAlertDescription>
+            </ChildContent>
+        </BbAlert>
     };
 
     private RenderFragment PullsView() => __builder =>
     {
         if (_pulls is null)
         {
-            <p class="noe-review__loading">Loading pull requests…</p>
+            @ListSkeleton("Loading pull requests…")
             return;
         }
         if (_pulls.Count == 0)
         {
-            <div class="noe-review__empty" data-noe-review-empty="pulls">
-                <p>No @StateWord() pull requests in <span class="noe-blz-mono">@CurrentRepo?.FullName</span>.</p>
-                @if (CurrentRepo is { } repo)
-                {
-                    <a href="@($"{repo.WebUrl}/pulls")" target="_blank" rel="noopener noreferrer">View pull requests on GitHub <NoeIcon Name="external-link" Size="NoeSize.Xs" /></a>
-                }
-            </div>
+            <BbEmpty Size="EmptySize.Small" Class="noe-dt-empty noe-review__empty" data-noe-review-empty="pulls"
+                     Title="@($"No {StateWord()} pull requests".Replace("  ", " "))" Description="@($"Nothing to review in {CurrentRepo?.FullName}.")">
+                <Icon><span class="noe-dt-empty__icon" aria-hidden="true"><NoeIcon Name="git-pull-request" Size="NoeSize.Sm" /></span></Icon>
+                <ChildContent>
+                    @if (CurrentRepo is { } repo)
+                    {
+                        <BbButton Variant="ButtonVariant.Outline" Size="ButtonSize.Small" Class="noe-dt-btn noe-blz-touch" Href="@($"{repo.WebUrl}/pulls")" Target="_blank">
+                            <NoeIcon Name="external-link" Size="NoeSize.Xs" />View pull requests on GitHub
+                        </BbButton>
+                    }
+                </ChildContent>
+            </BbEmpty>
             return;
         }
         <ul class="noe-review__list" role="list" data-noe-review-pulls>
@@ -548,23 +593,26 @@
                 var active = pr.Number == _selected;
                 <li class="noe-review__item @(active ? "is-active" : null)" data-state="@pr.State" data-noe-review-pr="@pr.Number">
                     <button type="button" class="noe-review__row" aria-expanded="@(active ? "true" : "false")" @onclick="() => SelectPullAsync(pr.Number)">
-                        <span class="noe-review__icon" data-state="@(pr.Draft ? "draft" : pr.State)" title="@(pr.Draft ? "Draft" : pr.State)">
-                            <NoeIcon Name="@(pr.State == "merged" ? "git-merge" : "git-pull-request")" Size="NoeSize.Sm" />
+                        <span class="noe-review__icon" data-state="@(pr.Draft && pr.State == "open" ? "draft" : pr.State)" title="@(pr.Draft ? "Draft" : pr.State)">
+                            <NoeIcon Name="@DevtoolsIcons.ForPull(pr.State, pr.Draft)" Size="NoeSize.Sm" />
                         </span>
                         <span class="noe-review__main">
                             <span class="noe-review__line">
                                 <span class="noe-review__name">@pr.Title</span>
-                                @if (pr.Draft) { <span class="noe-review__badge">Draft</span> }
-                                @foreach (var label in pr.Labels.Take(4)) { <span class="noe-review__label-chip">@label</span> }
+                                @if (pr.Draft) { <span class="noe-dt-badge noe-dt-badge--muted"><NoeIcon Name="git-pull-request-draft" Size="NoeSize.Xs" />Draft</span> }
+                                @foreach (var label in pr.Labels.Take(4)) { <span class="noe-dt-badge">@label</span> }
                             </span>
                             <span class="noe-review__meta noe-faint">
-                                #@pr.Number · @(pr.Author ?? "ghost") · <span class="noe-blz-mono">@pr.HeadRef → @pr.BaseRef</span> · @NoeReviewFormat.Ago(pr.UpdatedAt, Now)
+                                <span class="noe-review__metaitem noe-review__num">#@pr.Number</span>
+                                <span class="noe-review__metaitem"><NoeIcon Name="user" Size="NoeSize.Xs" />@(pr.Author ?? "ghost")</span>
+                                <span class="noe-review__metaitem noe-blz-mono"><NoeIcon Name="git-branch" Size="NoeSize.Xs" />@pr.HeadRef → @pr.BaseRef</span>
+                                <span class="noe-review__metaitem noe-review__time"><NoeIcon Name="clock" Size="NoeSize.Xs" />@NoeReviewFormat.Ago(pr.UpdatedAt, Now)</span>
                             </span>
                         </span>
+                        <NoeIcon Name="chevron-right" Size="NoeSize.Sm" Class="noe-dt-chev noe-review__chev" />
                     </button>
-                    <a class="noe-review__ext" href="@pr.Url" target="_blank" rel="noopener noreferrer" aria-label="@($"Open pull request #{pr.Number} on GitHub")">
-                        <NoeIcon Name="external-link" Size="NoeSize.Xs" />
-                    </a>
+                    <DevtoolsIconButton Icon="external-link" Class="noe-review__ext" Href="@pr.Url" Target="_blank" Placement="PopoverPlacement.Left"
+                                        Label="@($"Open pull request #{pr.Number} on GitHub")" Tooltip="Open on GitHub" />
                     @if (active)
                     {
                         @PullDetail(pr)
@@ -579,30 +627,42 @@
         <div class="noe-review__detail" data-noe-review-detail="@pr.Number">
             @if (_detailError is { } error)
             {
-                <p class="noe-review__error-inline" role="alert">@error.Message @(error.Hint)</p>
+                <BbAlert Variant="AlertVariant.Danger" Class="noe-dt-alert" role="alert">
+                    <Icon><NoeIcon Name="circle-alert" Size="NoeSize.Sm" /></Icon>
+                    <ChildContent><BbAlertDescription>@error.Message @(error.Hint)</BbAlertDescription></ChildContent>
+                </BbAlert>
             }
             else if (_detail is not { } d || d.Summary.Number != pr.Number)
             {
-                <p class="noe-review__loading">Loading checks and reviews…</p>
+                <div class="noe-review__skeleton" role="status">
+                    <span class="noe-review__loading"><BbSpinner Size="SpinnerSize.Small" />Loading checks and reviews…</span>
+                    <BbSkeleton Class="noe-review__skelrow" Height="28px" />
+                    <BbSkeleton Class="noe-review__skelrow" Height="96px" />
+                </div>
             }
             else
             {
                 var rollup = d.Rollup;
                 <div class="noe-review__facts">
-                    <span class="noe-review__rollup" data-outcome="@rollup.ToString().ToLowerInvariant()" data-noe-review-rollup>
-                        <NoeIcon Name="@OutcomeIcon(rollup)" Size="NoeSize.Xs" />@NoeReviewFormat.Label(rollup)
-                    </span>
-                    <span>@d.Commits commit@(d.Commits == 1 ? "" : "s")</span>
-                    <span>@d.ChangedFiles file@(d.ChangedFiles == 1 ? "" : "s")</span>
-                    <span class="noe-blz-diffstat__add">+@d.Additions</span>
-                    <span class="noe-blz-diffstat__del">−@d.Deletions</span>
-                    @if (MergeText(d) is { } merge) { <span class="noe-review__merge" data-mergeable="@(d.Mergeable?.ToString().ToLowerInvariant() ?? "unknown")">@merge</span> }
+                    <BbBadge Variant="@OutcomeVariant(rollup)" Class="noe-dt-badge noe-review__rollup" data-outcome="@rollup.ToString().ToLowerInvariant()" data-noe-review-rollup>
+                        <NoeIcon Name="@DevtoolsIcons.ForOutcome(rollup)" Size="NoeSize.Xs" Class="@(DevtoolsIcons.Spins(rollup) ? "noe-dt-spin" : null)" />@NoeReviewFormat.Label(rollup)
+                    </BbBadge>
+                    <span class="noe-review__fact"><NoeIcon Name="git-commit-horizontal" Size="NoeSize.Xs" />@d.Commits commit@(d.Commits == 1 ? "" : "s")</span>
+                    <span class="noe-review__fact"><NoeIcon Name="files" Size="NoeSize.Xs" />@d.ChangedFiles file@(d.ChangedFiles == 1 ? "" : "s")</span>
+                    <span class="noe-blz-diffstat noe-blz-mono"><span class="noe-blz-diffstat__add">+@d.Additions</span><span class="noe-blz-diffstat__del">−@d.Deletions</span></span>
+                    @if (MergeText(d) is { } merge)
+                    {
+                        <BbBadge Variant="@(d.Mergeable == false ? BadgeVariant.SoftDestructive : BadgeVariant.Outline)" Class="noe-dt-badge noe-review__merge"
+                                 data-mergeable="@(d.Mergeable?.ToString().ToLowerInvariant() ?? "unknown")"><NoeIcon Name="@MergeIcon(d)" Size="NoeSize.Xs" />@merge</BbBadge>
+                    }
                 </div>
 
-                <h3 class="noe-review__h3">Checks</h3>
+                <div class="noe-review__sections">
+                <section class="noe-review__block" aria-label="Checks">
+                <h3 class="noe-review__h3"><NoeIcon Name="list-checks" Size="NoeSize.Xs" />Checks @if (d.Checks.Count > 0) { <span class="noe-dt-badge noe-dt-badge--muted">@d.Checks.Count</span> }</h3>
                 @if (d.Checks.Count == 0)
                 {
-                    <p class="noe-muted" data-noe-review-nochecks>@(d.ChecksUnavailable ? "The connected GitHub account can’t read checks for this repository." : "No checks reported for the head commit.")</p>
+                    <p class="noe-muted noe-review__note" data-noe-review-nochecks><NoeIcon Name="circle-dashed" Size="NoeSize.Xs" />@(d.ChecksUnavailable ? "The connected GitHub account can’t read checks for this repository." : "No checks reported for the head commit.")</p>
                 }
                 else
                 {
@@ -610,7 +670,7 @@
                         @foreach (var check in d.Checks)
                         {
                             <li class="noe-review__check" data-outcome="@check.Outcome.ToString().ToLowerInvariant()">
-                                <NoeIcon Name="@OutcomeIcon(check.Outcome)" Size="NoeSize.Xs" />
+                                <NoeIcon Name="@DevtoolsIcons.ForOutcome(check.Outcome)" Size="NoeSize.Xs" Class="@(DevtoolsIcons.Spins(check.Outcome) ? "noe-dt-spin" : null)" />
                                 @if (check.Url is { } url)
                                 {
                                     <a href="@url" target="_blank" rel="noopener noreferrer">@check.Name</a>
@@ -619,27 +679,30 @@
                                 {
                                     <span>@check.Name</span>
                                 }
-                                <span class="noe-faint">@(check.Conclusion ?? check.Status)</span>
+                                <span class="noe-faint noe-review__checkstate">@(check.Conclusion ?? check.Status)</span>
                             </li>
                         }
                     </ul>
                     @if (d.ChecksUnavailable)
                     {
-                        <p class="noe-faint">Some checks may be missing because the account has limited access.</p>
+                        <p class="noe-faint noe-review__note"><NoeIcon Name="info" Size="NoeSize.Xs" />Some checks may be missing because the account has limited access.</p>
                     }
                 }
+                </section>
 
-                <h3 class="noe-review__h3">Reviews</h3>
+                <section class="noe-review__block" aria-label="Reviews">
+                <h3 class="noe-review__h3"><NoeIcon Name="message-square" Size="NoeSize.Xs" />Reviews</h3>
                 @if (d.Reviews.Count == 0 && d.Summary.RequestedReviewers.Count == 0)
                 {
-                    <p class="noe-muted">No reviews yet.</p>
+                    <p class="noe-muted noe-review__note"><NoeIcon Name="circle-dashed" Size="NoeSize.Xs" />No reviews yet.</p>
                 }
                 else
                 {
                     <ul class="noe-review__reviews" role="list" data-noe-review-reviews>
                         @foreach (var review in d.Reviews)
                         {
-                            <li data-review-state="@review.State.ToLowerInvariant()">
+                            <li class="noe-review__reviewer" data-review-state="@review.State.ToLowerInvariant()">
+                                <NoeIcon Name="@DevtoolsIcons.ForReview(review.State)" Size="NoeSize.Xs" Class="noe-review__verdicticon" />
                                 <strong>@review.Author</strong> <span class="noe-review__verdict" data-review-state="@review.State.ToLowerInvariant()">@NoeReviewFormat.ReviewLabel(review.State)</span>
                                 @if (review.SubmittedAt is { } at) { <span class="noe-faint"> · @NoeReviewFormat.Ago(at, Now)</span> }
                                 @if (review.Url is { } url) { <a class="noe-review__ext-inline" href="@url" target="_blank" rel="noopener noreferrer" aria-label="@($"Open {review.Author}'s review on GitHub")"><NoeIcon Name="external-link" Size="NoeSize.Xs" /></a> }
@@ -647,15 +710,18 @@
                         }
                         @foreach (var requested in d.Summary.RequestedReviewers)
                         {
-                            <li data-review-state="requested"><strong>@requested</strong> <span class="noe-review__verdict" data-review-state="requested">Review requested</span></li>
+                            <li class="noe-review__reviewer" data-review-state="requested"><NoeIcon Name="@DevtoolsIcons.ForReview("requested")" Size="NoeSize.Xs" Class="noe-review__verdicticon" /><strong>@requested</strong> <span class="noe-review__verdict" data-review-state="requested">Review requested</span></li>
                         }
                     </ul>
                 }
+                </section>
+                </div>
 
-                <h3 class="noe-review__h3">Files</h3>
+                <section class="noe-review__block" aria-label="Files">
+                <h3 class="noe-review__h3"><NoeIcon Name="files" Size="NoeSize.Xs" />Files <span class="noe-dt-badge noe-dt-badge--muted">@d.ChangedFiles</span></h3>
                 @if (d.Files.Count == 0)
                 {
-                    <p class="noe-muted">No changed files.</p>
+                    <p class="noe-muted noe-review__note"><NoeIcon Name="file" Size="NoeSize.Xs" />No changed files.</p>
                 }
                 else
                 {
@@ -663,8 +729,10 @@
                         @foreach (var file in d.Files)
                         {
                             <li>
-                                <span class="noe-review__fstatus" data-status="@file.Status">@FileLetter(file.Status)</span>
-                                <span class="noe-blz-mono noe-review__fpath" title="@(file.PreviousPath is { } from ? $"{from} → {file.Path}" : file.Path)">@file.Path</span>
+                                <span class="noe-dt-marker noe-review__fstatus" data-status="@file.Status" data-kind="@FileKind(file.Status)" title="@($"{file.Status} ({FileLetter(file.Status)})")">
+                                    <NoeIcon Name="@DevtoolsIcons.ForReviewFile(file.Status)" Size="NoeSize.Xs" /><span class="noe-sr-only">@file.Status</span>
+                                </span>
+                                <span class="noe-blz-mono noe-review__fpath" title="@(file.PreviousPath is { } from ? $"{from} → {file.Path}" : file.Path)"><span class="noe-review__fdir">@Dir(file.Path)</span>@Name(file.Path)</span>
                                 <span class="noe-blz-diffstat__add">+@file.Additions</span>
                                 <span class="noe-blz-diffstat__del">−@file.Deletions</span>
                             </li>
@@ -672,18 +740,19 @@
                     </ul>
                     @if (d.FilesTruncated)
                     {
-                        <p class="noe-faint">Showing the first @d.Files.Count of @d.ChangedFiles files.</p>
+                        <p class="noe-faint noe-review__note"><NoeIcon Name="info" Size="NoeSize.Xs" />Showing the first @d.Files.Count of @d.ChangedFiles files.</p>
                     }
                 }
+                </section>
                 <p class="noe-review__links">
-                    <a href="@pr.Url" target="_blank" rel="noopener noreferrer">Open on GitHub <NoeIcon Name="external-link" Size="NoeSize.Xs" /></a>
-                    <a href="@($"{pr.Url}/files")" target="_blank" rel="noopener noreferrer">Review files on GitHub <NoeIcon Name="external-link" Size="NoeSize.Xs" /></a>
-                    <a href="@($"{pr.Url}/checks")" target="_blank" rel="noopener noreferrer">Checks on GitHub <NoeIcon Name="external-link" Size="NoeSize.Xs" /></a>
+                    <a href="@pr.Url" target="_blank" rel="noopener noreferrer"><NoeIcon Name="git-pull-request" Size="NoeSize.Xs" />Open on GitHub<NoeIcon Name="external-link" Size="NoeSize.Xs" Class="noe-review__exticon" /></a>
+                    <a href="@($"{pr.Url}/files")" target="_blank" rel="noopener noreferrer"><NoeIcon Name="file-diff" Size="NoeSize.Xs" />Review files on GitHub<NoeIcon Name="external-link" Size="NoeSize.Xs" Class="noe-review__exticon" /></a>
+                    <a href="@($"{pr.Url}/checks")" target="_blank" rel="noopener noreferrer"><NoeIcon Name="list-checks" Size="NoeSize.Xs" />Checks on GitHub<NoeIcon Name="external-link" Size="NoeSize.Xs" Class="noe-review__exticon" /></a>
                 </p>
                 @if (!string.IsNullOrWhiteSpace(d.Body))
                 {
                     <details class="noe-review__body">
-                        <summary>Description</summary>
+                        <summary class="noe-review__bodytoggle"><NoeIcon Name="chevron-right" Size="NoeSize.Xs" Class="noe-dt-chev" /><NoeIcon Name="file-text" Size="NoeSize.Xs" />Description</summary>
                         <pre class="noe-review__bodytext">@(d.Body)</pre>
                         <NoeCopyButton Label="Copy pull request description" />
                     </details>
@@ -696,18 +765,23 @@
     {
         if (_issues is null)
         {
-            <p class="noe-review__loading">Loading issues…</p>
+            @ListSkeleton("Loading issues…")
             return;
         }
         if (_issues.Count == 0)
         {
-            <div class="noe-review__empty" data-noe-review-empty="issues">
-                <p>No @StateWord() issues in <span class="noe-blz-mono">@CurrentRepo?.FullName</span>.</p>
-                @if (CurrentRepo is { } repo)
-                {
-                    <a href="@($"{repo.WebUrl}/issues")" target="_blank" rel="noopener noreferrer">View issues on GitHub <NoeIcon Name="external-link" Size="NoeSize.Xs" /></a>
-                }
-            </div>
+            <BbEmpty Size="EmptySize.Small" Class="noe-dt-empty noe-review__empty" data-noe-review-empty="issues"
+                     Title="@($"No {StateWord()} issues".Replace("  ", " "))" Description="@($"Nothing filed in {CurrentRepo?.FullName}.")">
+                <Icon><span class="noe-dt-empty__icon" aria-hidden="true"><NoeIcon Name="circle-dot" Size="NoeSize.Sm" /></span></Icon>
+                <ChildContent>
+                    @if (CurrentRepo is { } repo)
+                    {
+                        <BbButton Variant="ButtonVariant.Outline" Size="ButtonSize.Small" Class="noe-dt-btn noe-blz-touch" Href="@($"{repo.WebUrl}/issues")" Target="_blank">
+                            <NoeIcon Name="external-link" Size="NoeSize.Xs" />View issues on GitHub
+                        </BbButton>
+                    }
+                </ChildContent>
+            </BbEmpty>
             return;
         }
         <ul class="noe-review__list" role="list" data-noe-review-issues>
@@ -715,24 +789,52 @@
             {
                 <li class="noe-review__item" data-state="@issue.State" data-noe-review-issue="@issue.Number">
                     <a class="noe-review__row" href="@issue.Url" target="_blank" rel="noopener noreferrer">
-                        <span class="noe-review__icon" data-state="@issue.State"><NoeIcon Name="@(issue.State == "closed" ? "check-circle" : "activity")" Size="NoeSize.Sm" /></span>
+                        <span class="noe-review__icon" data-state="@issue.State" title="@issue.State"><NoeIcon Name="@DevtoolsIcons.ForIssue(issue.State)" Size="NoeSize.Sm" /></span>
                         <span class="noe-review__main">
                             <span class="noe-review__line">
                                 <span class="noe-review__name">@issue.Title</span>
-                                @foreach (var label in issue.Labels.Take(4)) { <span class="noe-review__label-chip">@label</span> }
+                                @foreach (var label in issue.Labels.Take(4)) { <span class="noe-dt-badge">@label</span> }
                             </span>
                             <span class="noe-review__meta noe-faint">
-                                #@issue.Number · @(issue.Author ?? "ghost")
-                                @if (issue.Assignees.Count > 0) { <text> · assigned to @string.Join(", ", issue.Assignees)</text> }
-                                @if (issue.Comments > 0) { <text> · @issue.Comments comment@(issue.Comments == 1 ? "" : "s")</text> }
-                                · @NoeReviewFormat.Ago(issue.UpdatedAt, Now)
+                                <span class="noe-review__metaitem noe-review__num">#@issue.Number</span>
+                                <span class="noe-review__metaitem"><NoeIcon Name="user" Size="NoeSize.Xs" />@(issue.Author ?? "ghost")</span>
+                                @if (issue.Assignees.Count > 0) { <span class="noe-review__metaitem"><NoeIcon Name="users" Size="NoeSize.Xs" />assigned to @string.Join(", ", issue.Assignees)</span> }
+                                @if (issue.Comments > 0) { <span class="noe-review__metaitem" aria-label="@($"{issue.Comments} comment{(issue.Comments == 1 ? "" : "s")}")"><NoeIcon Name="message-square" Size="NoeSize.Xs" />@issue.Comments comment@(issue.Comments == 1 ? "" : "s")</span> }
+                                <span class="noe-review__metaitem noe-review__time"><NoeIcon Name="clock" Size="NoeSize.Xs" />@NoeReviewFormat.Ago(issue.UpdatedAt, Now)</span>
                             </span>
                         </span>
-                        <NoeIcon Name="external-link" Size="NoeSize.Xs" Class="noe-review__ext-icon" />
+                        <NoeIcon Name="external-link" Size="NoeSize.Sm" Class="noe-review__ext-icon" />
                     </a>
                 </li>
             }
         </ul>
+    };
+
+    private RenderFragment ListSkeleton(string label) => __builder =>
+    {
+        <div class="noe-review__skeleton" role="status">
+            @for (var i = 0; i < 3; i++)
+            {
+                <BbSkeleton Class="noe-review__skelrow" Height="56px" />
+            }
+            <span class="noe-sr-only">@label</span>
+        </div>
+    };
+
+    private static BadgeVariant OutcomeVariant(NoeReviewCheckOutcome outcome) => outcome switch
+    {
+        NoeReviewCheckOutcome.Passed => BadgeVariant.SoftSuccess,
+        NoeReviewCheckOutcome.Failed => BadgeVariant.SoftDestructive,
+        NoeReviewCheckOutcome.Pending => BadgeVariant.SoftWarning,
+        _ => BadgeVariant.Outline,
+    };
+
+    private static string FileKind(string status) => status switch
+    {
+        "added" => "added",
+        "removed" => "deleted",
+        "renamed" or "copied" => "renamed",
+        _ => "modified",
     };
 
     private string StateWord() => _state switch
@@ -749,12 +851,29 @@
         _ => "not available on this host.",
     };
 
-    private static string OutcomeIcon(NoeReviewCheckOutcome outcome) => outcome switch
+    private static string FilterIcon(NoeReviewStateFilter filter) => filter switch
     {
-        NoeReviewCheckOutcome.Passed => "check-circle",
-        NoeReviewCheckOutcome.Failed => "x",
-        NoeReviewCheckOutcome.Pending => "clock",
-        _ => "activity",
+        NoeReviewStateFilter.Closed => "circle-x",
+        NoeReviewStateFilter.All => "list-filter",
+        _ => "circle-dot",
+    };
+
+    private static string MergeIcon(NoeReviewPullRequestDetail d) => d.Summary.State switch
+    {
+        "merged" => "git-merge",
+        "closed" => "git-pull-request-closed",
+        _ => d.Mergeable == false || d.MergeableState is "dirty" or "blocked" ? "triangle-alert" : d.MergeableState == "clean" ? "circle-check" : "git-merge",
+    };
+
+    private static string Dir(string path) => path[..(path.LastIndexOf('/') + 1)];
+
+    private static string Name(string path) => path[(path.LastIndexOf('/') + 1)..];
+
+    private RenderFragment RepositoriesLink() => __builder =>
+    {
+        <BbButton Variant="ButtonVariant.Outline" Size="ButtonSize.Small" Class="noe-dt-btn noe-blz-touch" Href="/settings/repositories">
+            <NoeIcon Name="folder-git-2" Size="NoeSize.Xs" />Open Settings › Repositories
+        </BbButton>
     };
 
     private static string? MergeText(NoeReviewPullRequestDetail d) => d.Summary.State switch

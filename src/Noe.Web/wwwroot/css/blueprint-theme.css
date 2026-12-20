@@ -1,0 +1,120 @@
+/* BlazorBlueprint theme bridge.
+   BlazorBlueprint components read shadcn/ui variables (--background, --primary, …). This file maps every one of
+   them onto Noe's OLED tokens so Bb* components and Noe's own markup share one palette, one radius scale and one
+   type stack. Load order: blazorblueprint.css → tokens.css → blueprint-theme.css → layout.css → feature sheets.
+   Dark only: Noe ships a single OLED theme, so the light defaults in blazorblueprint.css are overridden here. */
+
+:root,
+.dark,
+[data-theme="oled"] {
+  /* Surfaces */
+  --background: var(--noe-bg);
+  --foreground: var(--noe-text);
+  --card: var(--noe-surface-1);
+  --card-foreground: var(--noe-text);
+  --popover: var(--noe-surface-3);
+  --popover-foreground: var(--noe-text);
+
+  /* Actions: Noe's blue action color drives every primary Bb control. */
+  --primary: var(--noe-action);
+  --primary-foreground: var(--noe-action-contrast);
+  --secondary: var(--noe-surface-2);
+  --secondary-foreground: var(--noe-text);
+  --muted: var(--noe-surface-2);
+  --muted-foreground: var(--noe-text-muted);
+  --accent: var(--noe-surface-3);
+  --accent-foreground: var(--noe-text);
+  --destructive: var(--noe-status-failed);
+  --destructive-foreground: #000000;
+
+  /* Lines and focus */
+  --border: var(--noe-border);
+  --input: var(--noe-border-strong);
+  --ring: var(--noe-focus-ring);
+  --radius: var(--noe-radius-md);
+
+  /* Type */
+  --font-sans: var(--noe-font-sans);
+  --font-mono: var(--noe-font-mono);
+  --bb-default-font-family: var(--noe-font-sans);
+  --bb-default-mono-font-family: var(--noe-font-mono);
+
+  /* Charts: blue, cyan, mint, yellow, orange (no violet hues). */
+  --chart-1: var(--noe-accent-blue);
+  --chart-2: var(--noe-accent-cyan);
+  --chart-3: var(--noe-accent-mint);
+  --chart-4: var(--noe-accent-yellow);
+  --chart-5: var(--noe-accent-orange);
+
+  /* Alerts use the status palette. */
+  --alert-success: var(--noe-verified);
+  --alert-success-foreground: var(--noe-text);
+  --alert-success-bg: color-mix(in oklab, var(--noe-verified) 10%, var(--noe-surface-1));
+  --alert-info: var(--noe-action);
+  --alert-info-foreground: var(--noe-text);
+  --alert-info-bg: color-mix(in oklab, var(--noe-action) 10%, var(--noe-surface-1));
+  --alert-warning: var(--noe-status-waiting);
+  --alert-warning-foreground: var(--noe-text);
+  --alert-warning-bg: color-mix(in oklab, var(--noe-status-waiting) 10%, var(--noe-surface-1));
+  --alert-danger: var(--noe-status-failed);
+  --alert-danger-foreground: var(--noe-text);
+  --alert-danger-bg: color-mix(in oklab, var(--noe-status-failed) 10%, var(--noe-surface-1));
+
+  /* Menus and overlays */
+  --bb-menu-background: var(--noe-surface-3);
+  --bb-menu-foreground: var(--noe-text);
+  --bb-menu-accent: var(--noe-surface-hover);
+  --bb-menu-accent-foreground: var(--noe-text);
+  --bb-menu-shadow: var(--noe-shadow-overlay);
+  --bb-card-shadow: none;
+
+  /* Sidebar */
+  --sidebar: var(--noe-surface-1);
+  --sidebar-foreground: var(--noe-text);
+  --sidebar-primary: var(--noe-action);
+  --sidebar-primary-foreground: var(--noe-action-contrast);
+  --sidebar-accent: var(--noe-surface-3);
+  --sidebar-accent-foreground: var(--noe-text);
+  --sidebar-border: var(--noe-border);
+  --sidebar-ring: var(--noe-focus-ring);
+  --sidebar-width: 17rem;
+}
+
+html.dark {
+  color-scheme: dark;
+}
+
+/* blazorblueprint.css ships Tailwind preflight in @layer base, which zeroes margins and list markers. Noe's
+   unlayered sheets win wherever they style an element; rendered Markdown and prose keep readable defaults here. */
+:where(.noe-md, .noe-mdcode__text, .noe-prose) :where(p, ul, ol, pre, blockquote, table) {
+  margin-block: 0 var(--noe-space-3);
+}
+
+:where(.noe-md, .noe-mdcode__text, .noe-prose) :where(ul) {
+  list-style: disc;
+  padding-inline-start: 1.25rem;
+}
+
+:where(.noe-md, .noe-mdcode__text, .noe-prose) :where(ol) {
+  list-style: decimal;
+  padding-inline-start: 1.5rem;
+}
+
+:where(.noe-md, .noe-mdcode__text, .noe-prose) :where(h1, h2, h3, h4) {
+  margin-block: var(--noe-space-4) var(--noe-space-2);
+  font-weight: 600;
+  line-height: var(--noe-leading-tight);
+}
+
+:where(.noe-md, .noe-mdcode__text, .noe-prose) :where(h1) { font-size: var(--noe-text-xl); }
+:where(.noe-md, .noe-mdcode__text, .noe-prose) :where(h2) { font-size: var(--noe-text-lg); }
+:where(.noe-md, .noe-mdcode__text, .noe-prose) :where(a) { color: var(--noe-action); text-decoration: underline; text-underline-offset: 2px; }
+:where(.noe-md, .noe-mdcode__text, .noe-prose) > :last-child { margin-block-end: 0; }
+
+/* Touch targets: Bb tabs, menu items and options reach 44px on coarse pointers without changing desktop density.
+   (Bb buttons: use ButtonSize.Default/Large or ButtonSize.Icon for touch-first controls.) */
+@media (pointer: coarse) {
+  :where(.noe-app) :where([role="tab"], [role="menuitem"], [role="option"]) {
+    min-height: 44px;
+  }
+}

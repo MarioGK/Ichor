@@ -5,43 +5,94 @@
 <section class="noe-git" data-noe-git-panel aria-label="Git" aria-busy="@(_busy ? "true" : "false")">
     @if (_repos is null)
     {
-        <p class="noe-git__empty">Loading repository status…</p>
+        <div class="noe-git__loading" role="status">
+            <BbSkeleton Class="noe-git__skel" Height="56px" />
+            <BbSkeleton Class="noe-git__skel" Height="32px" />
+            <BbSkeleton Class="noe-git__skel" Height="120px" />
+            <span class="noe-sr-only">Loading repository status…</span>
+        </div>
     }
     else if (_repos.Count == 0 || _repos.All(static r => !r.Available))
     {
-        <p class="noe-git__empty" data-noe-git-empty>No Git repository is attached to this project.</p>
+        <BbEmpty Size="EmptySize.Small" Class="noe-dt-empty" Title="No Git repository" data-noe-git-empty
+                 Description="No Git repository is attached to this project.">
+            <Icon><span class="noe-dt-empty__icon" aria-hidden="true"><NoeIcon Name="folder-git-2" Size="NoeSize.Sm" /></span></Icon>
+        </BbEmpty>
     }
     else
     {
         <header class="noe-git__bar">
+            <div class="noe-git__branchline" data-noe-git-head>
+                <span class="noe-dt-tile" aria-hidden="true"><NoeIcon Name="git-branch" Size="NoeSize.Sm" /></span>
+                <div class="noe-git__branchtext">
+                    @if (_status is { } s)
+                    {
+                        <span class="noe-git__current noe-blz-mono" title="@(s.Branch ?? "Detached HEAD")">@(s.Branch ?? $"detached {Short(s.HeadOid)}")</span>
+                        <span class="noe-git__track noe-blz-mono" data-noe-git-track title="@(s.Upstream is null ? "No upstream" : $"Tracking {s.Upstream}")">
+                            <NoeIcon Name="@(s.Upstream is null ? "cloud-off" : "arrow-right-left")" Size="NoeSize.Xs" />
+                            <span class="noe-git__upstream">@(s.Upstream ?? "no upstream")</span>
+                            @if (s.Ahead > 0)
+                            {
+                                <BbBadge Variant="BadgeVariant.SoftSuccess" Class="noe-dt-badge noe-git__ahead" aria-label="@($"{s.Ahead} ahead")" title="@($"{s.Ahead} commit{(s.Ahead == 1 ? "" : "s")} to push")">
+                                    <NoeIcon Name="arrow-up" Size="NoeSize.Xs" />@s.Ahead
+                                </BbBadge>
+                            }
+                            @if (s.Behind > 0)
+                            {
+                                <BbBadge Variant="BadgeVariant.SoftWarning" Class="noe-dt-badge noe-git__behind" aria-label="@($"{s.Behind} behind")" title="@($"{s.Behind} commit{(s.Behind == 1 ? "" : "s")} to pull")">
+                                    <NoeIcon Name="arrow-down" Size="NoeSize.Xs" />@s.Behind
+                                </BbBadge>
+                            }
+                            @if (s.Upstream is not null && s.Ahead == 0 && s.Behind == 0)
+                            {
+                                <span class="noe-git__insync"><NoeIcon Name="check" Size="NoeSize.Xs" />In sync</span>
+                            }
+                        </span>
+                    }
+                    else
+                    {
+                        <span class="noe-git__current noe-blz-mono">@(_repo ?? "Repository")</span>
+                    }
+                </div>
+                <div class="noe-git__syncactions">
+                    <DevtoolsIconButton Icon="folder-sync" Label="Refresh Git status" Disabled="@_busy" DisabledReason="A Git action is in progress."
+                                        OnClick="() => ReloadAsync(keepSelection: true)" />
+                    @(ActionButton(NoeGitAction.Fetch, "Fetch", ButtonVariant.Ghost, "refresh-cw"))
+                    @(ActionButton(NoeGitAction.Pull, "Pull", ButtonVariant.Outline, "download"))
+                    @(ActionButton(NoeGitAction.Push, static s2 => s2.Upstream is null ? "Publish" : "Push", ButtonVariant.Outline, "upload"))
+                </div>
+            </div>
             <div class="noe-git__pickers">
                 @if (_repos.Count > 1)
                 {
                     <label class="noe-git__field">
-                        <span class="noe-git__label">Repo</span>
-                        <select class="noe-git__select" value="@_repo" @onchange="ChangeRepoAsync" disabled="@_busy" aria-label="Repository">
+                        <span class="noe-git__label"><NoeIcon Name="folder-git-2" Size="NoeSize.Xs" />Repo</span>
+                        <BbNativeSelect TValue="string" Value="@_repo" ValueChanged="ChangeRepoAsync" Disabled="@_busy" AriaLabel="Repository"
+                                        Size="NativeSelectSize.Small" Class="noe-dt-select noe-git__select">
                             @foreach (var repo in _repos)
                             {
                                 <option value="@repo.Alias" disabled="@(!repo.Available)">@repo.Alias</option>
                             }
-                        </select>
+                        </BbNativeSelect>
                     </label>
                 }
                 @if (_worktrees is { Count: > 1 })
                 {
                     <label class="noe-git__field">
-                        <span class="noe-git__label">Worktree</span>
-                        <select class="noe-git__select" value="@(_worktreeId ?? MainWorktreeKey)" @onchange="ChangeWorktreeAsync" disabled="@_busy" aria-label="Worktree">
+                        <span class="noe-git__label"><NoeIcon Name="folder-tree" Size="NoeSize.Xs" />Worktree</span>
+                        <BbNativeSelect TValue="string" Value="@(_worktreeId ?? MainWorktreeKey)" ValueChanged="ChangeWorktreeAsync" Disabled="@_busy" AriaLabel="Worktree"
+                                        Size="NativeSelectSize.Small" Class="noe-dt-select noe-git__select">
                             @foreach (var wt in _worktrees.Where(static w => !w.Prunable))
                             {
                                 <option value="@(wt.IsMain ? MainWorktreeKey : wt.Id)">@(wt.IsMain ? "main checkout" : wt.Name)@(wt.Branch is { } b ? $" · {b}" : "")</option>
                             }
-                        </select>
+                        </BbNativeSelect>
                     </label>
                 }
                 <label class="noe-git__field">
                     <span class="noe-git__label"><NoeIcon Name="git-branch" Size="NoeSize.Xs" />Branch</span>
-                    <select class="noe-git__select noe-blz-mono" value="@_branchPick" @onchange="e => _branchPick = e.Value?.ToString()" disabled="@_busy" aria-label="Branch" data-noe-git-branch>
+                    <BbNativeSelect TValue="string" Value="@_branchPick" ValueChanged="@((string? v) => _branchPick = v)" Disabled="@_busy" AriaLabel="Branch"
+                                    Size="NativeSelectSize.Small" Class="noe-dt-select noe-git__select noe-blz-mono" data-noe-git-branch>
                         @if (_status?.Branch is null)
                         {
                             <option value="">(detached @Short(_status?.HeadOid))</option>
@@ -50,54 +101,48 @@
                         {
                             <option value="@branch.Name" disabled="@branch.CheckedOutElsewhere">@branch.Name@(branch.IsDefault ? " (default)" : "")@(branch.CheckedOutElsewhere ? " · in another worktree" : "")</option>
                         }
-                    </select>
+                    </BbNativeSelect>
                 </label>
                 @if (_branchPick is { Length: > 0 } pick && pick != _status?.Branch)
                 {
-                    <button type="button" class="noe-btn noe-btn--sm noe-blz-touch" disabled="@(Reason(NoeGitAction.Checkout) is not null)"
-                            title="@Reason(NoeGitAction.Checkout)" @onclick="() => RunAsync(new(NoeGitAction.Checkout, Target, Branch: pick))">Switch</button>
+                    <BbButton Variant="ButtonVariant.Default" Size="ButtonSize.Small" Class="noe-dt-btn noe-blz-touch noe-git__switch"
+                              Disabled="@(Reason(NoeGitAction.Checkout) is not null)" Loading="@(_running == NoeGitAction.Checkout)"
+                              title="@Reason(NoeGitAction.Checkout)" OnClick="() => SwitchToAsync(pick)">
+                        <NoeIcon Name="arrow-right-left" Size="NoeSize.Xs" />Switch
+                    </BbButton>
                 }
-            </div>
-            <div class="noe-git__sync">
-                @if (_status is { } s)
-                {
-                    <span class="noe-git__track noe-blz-mono" data-noe-git-track title="@(s.Upstream is null ? "No upstream" : $"Tracking {s.Upstream}")">
-                        @(s.Upstream ?? "no upstream")
-                        @if (s.Ahead > 0) { <span class="noe-git__ahead" aria-label="@($"{s.Ahead} ahead")">↑@s.Ahead</span> }
-                        @if (s.Behind > 0) { <span class="noe-git__behind" aria-label="@($"{s.Behind} behind")">↓@s.Behind</span> }
-                    </span>
-                }
-                <button type="button" class="noe-btn noe-btn--ghost noe-btn--icon noe-btn--sm noe-blz-touch" aria-label="Refresh Git status"
-                        disabled="@_busy" @onclick="() => ReloadAsync(keepSelection: true)">
-                    <NoeIcon Name="refresh-cw" Size="NoeSize.Sm" />
-                </button>
-                @(ActionButton(NoeGitAction.Fetch, "Fetch", ghost: true))
-                @(ActionButton(NoeGitAction.Pull, "Pull", ghost: true))
-                @(ActionButton(NoeGitAction.Push, static s2 => s2.Upstream is null ? "Publish" : "Push", ghost: false))
             </div>
         </header>
 
-        @if (_confirm is { } pending)
-        {
-            <div class="noe-git__confirm" role="alertdialog" aria-labelledby="noe-git-confirm-title" data-noe-git-confirm>
-                <p id="noe-git-confirm-title">
-                    <NoeIcon Name="alert-triangle" Size="NoeSize.Sm" />
-                    You're on the default branch <strong class="noe-blz-mono">@_status?.DefaultBranch</strong>.
-                    @(pending.Action == NoeGitAction.Push ? "Push directly to it?" : "Commit directly to it?")
-                </p>
-                <div class="noe-git__confirm-actions">
-                    <button type="button" class="noe-btn noe-btn--sm noe-blz-touch" @onclick="() => _confirm = null">Cancel</button>
-                    <button type="button" class="noe-btn noe-btn--primary noe-btn--sm noe-blz-touch" disabled="@_busy"
-                            @onclick="() => RunAsync(pending with { ConfirmDefaultBranch = true })">
-                        @(pending.Action == NoeGitAction.Push ? "Push to default branch" : "Commit to default branch")
-                    </button>
-                </div>
-            </div>
-        }
+        <BbAlertDialog Open="@(_confirm is not null)" OpenChanged="@((bool open) => { if (!open) _confirm = null; })">
+            <BbAlertDialogContent Class="noe-dt-dialog" data-noe-git-confirm>
+                @if (_confirm is { } pending)
+                {
+                    var push = pending.Action == NoeGitAction.Push;
+                    <BbAlertDialogHeader>
+                        <BbAlertDialogTitle Class="noe-dt-dialog__title"><NoeIcon Name="triangle-alert" Size="NoeSize.Sm" />@(push ? "Push directly to the default branch?" : "Commit directly to the default branch?")</BbAlertDialogTitle>
+                        <BbAlertDialogDescription>
+                            You're on the default branch <strong class="noe-blz-mono">@_status?.DefaultBranch</strong>.
+                            @(push ? "Pushing skips review on a feature branch." : "Committing here skips a feature branch and its review.")
+                        </BbAlertDialogDescription>
+                    </BbAlertDialogHeader>
+                    <BbAlertDialogFooter Class="noe-dt-dialog__footer">
+                        <BbButton Variant="ButtonVariant.Outline" Class="noe-blz-touch" OnClick="() => _confirm = null">Cancel</BbButton>
+                        <BbButton Variant="ButtonVariant.Destructive" Class="noe-blz-touch" Disabled="@_busy"
+                                  OnClick="() => RunAsync(pending with { ConfirmDefaultBranch = true })">
+                            <NoeIcon Name="@(push ? "upload" : "git-commit-horizontal")" Size="NoeSize.Xs" />@(push ? "Push to default branch" : "Commit to default branch")
+                        </BbButton>
+                    </BbAlertDialogFooter>
+                }
+            </BbAlertDialogContent>
+        </BbAlertDialog>
 
         @if (_loadError is { } error)
         {
-            <p class="noe-git__error" role="alert">@error</p>
+            <BbAlert Variant="AlertVariant.Danger" Class="noe-dt-alert" role="alert">
+                <Icon><NoeIcon Name="circle-alert" Size="NoeSize.Sm" /></Icon>
+                <ChildContent><BbAlertDescription>@error</BbAlertDescription></ChildContent>
+            </BbAlert>
         }
 
         @if (_status is { } status)
@@ -106,15 +151,21 @@
             <div class="noe-git__body">
                 <div class="noe-git__changes">
                     <div class="noe-git__listhead">
-                        <span class="noe-label">Changes <span class="noe-git__count">@status.Changes.Count@(status.Truncated ? "+" : "")</span></span>
+                        <span class="noe-git__heading">
+                            <NoeIcon Name="file-diff" Size="NoeSize.Sm" Class="noe-dt-headicon" />Changes
+                            <BbBadge Variant="BadgeVariant.Secondary" Class="noe-dt-badge noe-git__count">@status.Changes.Count@(status.Truncated ? "+" : "")</BbBadge>
+                        </span>
                         <span class="noe-git__listactions">
-                            @(ActionButton(NoeGitAction.StageAll, "Stage all", ghost: true))
-                            @(ActionButton(NoeGitAction.UnstageAll, "Unstage all", ghost: true))
+                            @(ActionButton(NoeGitAction.StageAll, "Stage all", ButtonVariant.Ghost, "plus"))
+                            @(ActionButton(NoeGitAction.UnstageAll, "Unstage all", ButtonVariant.Ghost, "minus"))
                         </span>
                     </div>
                     @if (status.Changes.Count == 0)
                     {
-                        <p class="noe-git__empty" data-noe-git-clean>Working tree clean.</p>
+                        <BbEmpty Size="EmptySize.Small" Class="noe-dt-empty" Title="Working tree clean." data-noe-git-clean
+                                 Description="Nothing to stage or commit on this branch.">
+                            <Icon><span class="noe-dt-empty__icon noe-dt-empty__icon--ok" aria-hidden="true"><NoeIcon Name="circle-check" Size="NoeSize.Sm" /></span></Icon>
+                        </BbEmpty>
                     }
                     else
                     {
@@ -122,23 +173,41 @@
                             @foreach (var change in status.Changes)
                             {
                                 var active = change.Path == _selectedPath;
-                                <li class="noe-git__file @(active ? "is-active" : null)" data-kind="@change.Kind.ToString().ToLowerInvariant()">
-                                    @{ var stageAction = change.Staged && !change.Unstaged ? NoeGitAction.Unstage : NoeGitAction.Stage; }
-                                    <button type="button" class="noe-git__stage" role="checkbox"
-                                            aria-checked="@(change.Staged ? (change.Unstaged ? "mixed" : "true") : "false")"
-                                            aria-label="@($"{(stageAction == NoeGitAction.Stage ? "Stage" : "Unstage")} {change.Path}")"
-                                            disabled="@(StageReason(stageAction) is not null || change.Kind == NoeGitChangeKind.Conflicted)"
-                                            title="@StageReason(stageAction)"
-                                            @onclick="() => RunAsync(new(stageAction, Target, Paths: [change.Path]))">
-                                        @(change.Staged ? (change.Unstaged ? "–" : "✓") : "")
-                                    </button>
+                                var kind = change.Kind.ToString().ToLowerInvariant();
+                                var kindLabel = DevtoolsIcons.ChangeLabel(change.Kind);
+                                var staged = change.Staged ? (change.Unstaged ? "mixed" : "true") : "false";
+                                <li @key="change.Path" class="noe-git__file @(active ? "is-active" : null)" data-kind="@kind" data-staged="@staged">
                                     <button type="button" class="noe-git__pick" aria-current="@(active ? "true" : null)" @onclick="() => SelectFileAsync(change.Path)">
-                                        <span class="noe-git__letter" data-kind="@change.Kind.ToString().ToLowerInvariant()" title="@change.Kind">@change.Letter</span>
+                                        <span class="noe-dt-marker noe-git__kind" data-kind="@kind" title="@($"{kindLabel} ({change.Letter})")">
+                                            <NoeIcon Name="@DevtoolsIcons.ForChange(change.Kind)" Size="NoeSize.Xs" /><span class="noe-sr-only">@kindLabel</span>
+                                        </span>
                                         <span class="noe-git__path noe-blz-mono" title="@(change.OriginalPath is { } from ? $"{from} → {change.Path}" : change.Path)">
                                             <span class="noe-git__dir">@Dir(change.Path)</span>@Name(change.Path)
                                         </span>
                                         @if (change.Additions is { } add) { <span class="noe-blz-diffstat__add">+@add</span> }
                                         @if (change.Deletions is { } del) { <span class="noe-blz-diffstat__del">−@del</span> }
+                                        @if (change.Staged)
+                                        {
+                                            <span class="noe-git__stagedmark" title="@(change.Unstaged ? "Partly staged" : "Staged")">
+                                                <NoeIcon Name="@(change.Unstaged ? "circle-dot" : "circle-check")" Size="NoeSize.Xs" /><span class="noe-sr-only">@(change.Unstaged ? "partly staged" : "staged")</span>
+                                            </span>
+                                        }
+                                    </button>
+                                    @{ var stageAction = change.Staged && !change.Unstaged ? NoeGitAction.Unstage : NoeGitAction.Stage; }
+                                    @{ var stageLabel = $"{(stageAction == NoeGitAction.Stage ? "Stage" : "Unstage")} {change.Path}"; }
+                                    <button type="button" class="noe-git__stage" role="checkbox" aria-checked="@staged"
+                                            aria-label="@stageLabel"
+                                            disabled="@(StageReason(stageAction) is not null || change.Kind == NoeGitChangeKind.Conflicted)"
+                                            title="@(StageReason(stageAction) ?? (change.Kind == NoeGitChangeKind.Conflicted ? "Resolve the conflict first." : stageLabel))"
+                                            @onclick="() => RunAsync(new(stageAction, Target, Paths: [change.Path]))">
+                                        @if (_running is NoeGitAction.Stage or NoeGitAction.Unstage && _runningPaths?.Contains(change.Path) == true)
+                                        {
+                                            <BbSpinner Size="SpinnerSize.Small" Class="noe-git__boxspin" />
+                                        }
+                                        else
+                                        {
+                                            <NoeIcon Name="@(stageAction == NoeGitAction.Stage ? "plus" : "minus")" Size="NoeSize.Sm" />
+                                        }
                                     </button>
                                 </li>
                             }
@@ -146,15 +215,21 @@
                     }
 
                     <form class="noe-git__commit" @onsubmit="CommitAsync" @onsubmit:preventDefault data-noe-git-commit>
-                        <label class="noe-git__label" for="noe-git-message">Commit message</label>
-                        <textarea id="noe-git-message" class="noe-git__message" rows="3" maxlength="10000" placeholder="Describe the change"
-                                  @bind="_commitMessage" @bind:event="oninput" disabled="@(Viewer is not { } commitViewer || !NoeGitPolicy.CanRun(commitViewer, NoeGitAction.Commit))"></textarea>
+                        <BbLabel For="noe-git-message" Class="noe-git__label"><NoeIcon Name="git-commit-horizontal" Size="NoeSize.Xs" />Commit message</BbLabel>
+                        <BbTextarea Id="noe-git-message" Class="noe-git__message" rows="3" MaxLength="10000" Placeholder="Describe the change"
+                                    @bind-Value="_commitMessage" UpdateTiming="UpdateTiming.Immediate"
+                                    Disabled="@(Viewer is not { } commitViewer || !NoeGitPolicy.CanRun(commitViewer, NoeGitAction.Commit))" />
                         @{ var commitReason = Reason(NoeGitAction.Commit) ?? (string.IsNullOrWhiteSpace(_commitMessage) ? "Write a commit message." : null); }
                         <div class="noe-git__commitrow">
-                            <span class="noe-git__hint">@(commitReason ?? $"{status.Changes.Count(static c => c.Staged)} staged on {status.Branch ?? "detached HEAD"}")</span>
-                            <button type="submit" class="noe-btn noe-btn--primary noe-btn--sm noe-blz-touch" disabled="@(commitReason is not null)" title="@commitReason">
-                                <NoeIcon Name="check" Size="NoeSize.Xs" />Commit
-                            </button>
+                            <span class="noe-git__hint" data-ready="@(commitReason is null ? "true" : "false")">
+                                <NoeIcon Name="@(commitReason is null ? "circle-check" : "info")" Size="NoeSize.Xs" />
+                                <span class="noe-git__hinttext">@(commitReason ?? $"{status.Changes.Count(static c => c.Staged)} staged on {status.Branch ?? "detached HEAD"}")</span>
+                            </span>
+                            <BbButton Type="ButtonType.Submit" Size="ButtonSize.Small" Class="noe-dt-btn noe-blz-touch noe-git__commitbtn"
+                                      Disabled="@(commitReason is not null && _running != NoeGitAction.Commit)" Loading="@(_running == NoeGitAction.Commit)"
+                                      LoadingText="Committing…" title="@commitReason">
+                                <NoeIcon Name="git-commit-horizontal" Size="NoeSize.Xs" />Commit
+                            </BbButton>
                         </div>
                     </form>
                 </div>
@@ -162,31 +237,42 @@
                 <div class="noe-git__diff" data-noe-git-diff>
                     @if (selected is null)
                     {
-                        <p class="noe-git__empty">Select a changed file to see its diff.</p>
+                        <BbEmpty Size="EmptySize.Small" Class="noe-dt-empty noe-git__nodiff" Title="No file selected"
+                                 Description="Select a changed file to see its diff.">
+                            <Icon><span class="noe-dt-empty__icon" aria-hidden="true"><NoeIcon Name="file-diff" Size="NoeSize.Sm" /></span></Icon>
+                        </BbEmpty>
                     }
                     else if (_diff is null || _diff.Path != selected.Path)
                     {
-                        <p class="noe-git__empty">Loading diff for <span class="noe-blz-mono">@selected.Path</span>…</p>
+                        <div class="noe-git__pending" role="status">
+                            <span class="noe-git__pendingline"><BbSpinner Size="SpinnerSize.Small" />Loading diff for <span class="noe-blz-mono">@selected.Path</span>…</span>
+                            <BbSkeleton Class="noe-git__skel" Height="240px" />
+                        </div>
                     }
                     else
                     {
                         <div class="noe-git__diffhead">
-                            <span class="noe-blz-mono noe-git__diffpath">@_diff.Path</span>
-                            <div class="noe-git__seg" role="group" aria-label="Diff view">
-                                <button type="button" class="noe-git__segbtn @(!_showPatch ? "is-active" : null)" aria-pressed="@(!_showPatch ? "true" : "false")"
-                                        disabled="@(_diff.Binary || _diff.TooLarge)" @onclick="() => _showPatch = false">Side by side</button>
-                                <button type="button" class="noe-git__segbtn @(_showPatch ? "is-active" : null)" aria-pressed="@(_showPatch ? "true" : "false")"
-                                        @onclick="() => _showPatch = true">Patch</button>
-                            </div>
+                            <span class="noe-git__diffpath noe-blz-mono" title="@_diff.Path">
+                                <NoeIcon Name="@DevtoolsIcons.ForPath(_diff.Path)" Size="NoeSize.Xs" Class="noe-dt-filetype" data-ext="@DevtoolsIcons.Extension(_diff.Path)" />
+                                <span class="noe-git__diffpathtext">@_diff.Path</span>
+                            </span>
+                            <BbButtonGroup AriaLabel="Diff view" Class="noe-dt-seg">
+                                <BbButton Variant="ButtonVariant.Outline" Size="ButtonSize.Small" Class="noe-dt-seg__btn" aria-pressed="@(!_showPatch ? "true" : "false")"
+                                          Disabled="@(_diff.Binary || _diff.TooLarge)" OnClick="() => _showPatch = false"><NoeIcon Name="git-compare" Size="NoeSize.Xs" />Diff</BbButton>
+                                <BbButton Variant="ButtonVariant.Outline" Size="ButtonSize.Small" Class="noe-dt-seg__btn" aria-pressed="@(_showPatch ? "true" : "false")"
+                                          OnClick="() => _showPatch = true"><NoeIcon Name="file-diff" Size="NoeSize.Xs" />Patch</BbButton>
+                            </BbButtonGroup>
                         </div>
                         @if (_diff.Binary || _diff.TooLarge)
                         {
-                            <p class="noe-git__empty">@(_diff.Binary ? "Binary file" : "File too large to show") — open the patch view for a summary.</p>
+                            <p class="noe-git__note"><NoeIcon Name="info" Size="NoeSize.Xs" />@(_diff.Binary ? "Binary file" : "File too large to show") — open the patch view for a summary.</p>
                         }
                         @if (_showPatch || _diff.Binary || _diff.TooLarge)
                         {
-                            <pre class="noe-git__patch" data-noe-git-patch>@foreach (var line in _diff.Patch.Split('\n')){<span class="noe-git__pl" data-line="@PatchLineKind(line)">@(line)</span>}</pre>
-                            <NoeCopyButton Label="Copy patch" />
+                            <div class="noe-git__patchwrap">
+                                <pre class="noe-git__patch noe-scroll-x" data-noe-git-patch tabindex="0" aria-label="@($"Patch for {_diff.Path}")">@foreach (var line in _diff.Patch.Split('\n')){<span class="noe-git__pl" data-line="@PatchLineKind(line)">@(line)</span>}</pre>
+                                <NoeCopyButton Label="Copy patch" />
+                            </div>
                         }
                         else
                         {
@@ -197,66 +283,113 @@
                 </div>
             </div>
 
-            <details class="noe-git__section" data-noe-git-branches>
-                <summary><NoeIcon Name="git-branch" Size="NoeSize.Xs" />Branches <span class="noe-git__count">@_branches.Count</span></summary>
-                <form class="noe-git__inline" @onsubmit="CreateBranchAsync" @onsubmit:preventDefault>
-                    <input class="noe-git__input noe-blz-mono" placeholder="new-branch-name" aria-label="New branch name" maxlength="200"
-                           @bind="_newBranch" @bind:event="oninput" />
-                    <select class="noe-git__select noe-blz-mono" aria-label="Start new branch from" @bind="_newBranchBase">
-                        <option value="">from current HEAD</option>
-                        @foreach (var b in _branches)
-                        {
-                            <option value="@b.Name">from @b.Name</option>
-                        }
-                    </select>
-                    @{ var branchReason = Reason(NoeGitAction.CreateBranch) ?? (NoeGitParsing.IsValidBranchName(_newBranch.Trim()) ? null : "Enter a valid branch name."); }
-                    <button type="submit" class="noe-btn noe-btn--sm noe-blz-touch" disabled="@(branchReason is not null)" title="@branchReason">
-                        <NoeIcon Name="plus" Size="NoeSize.Xs" />Create &amp; switch
-                    </button>
-                </form>
-            </details>
+            <div class="noe-git__lists">
+                <details class="noe-git__section" data-noe-git-branches>
+                    <summary class="noe-git__summary">
+                        <NoeIcon Name="git-branch" Size="NoeSize.Sm" Class="noe-dt-headicon" /><span class="noe-git__summarytext">Branches</span>
+                        <span class="noe-dt-badge noe-dt-badge--muted noe-git__count">@_branches.Count</span>
+                        <NoeIcon Name="chevron-right" Size="NoeSize.Sm" Class="noe-dt-chev" />
+                    </summary>
+                    @if (_branches.Count > 0)
+                    {
+                        <ul class="noe-git__rows" role="list" data-noe-git-branchlist>
+                            @foreach (var b in _branches)
+                            {
+                                var current = b.IsCurrent;
+                                <li @key="b.Name" class="noe-git__row @(current ? "is-active" : null)">
+                                    <span class="noe-git__rowicon" data-current="@(current ? "true" : null)" aria-hidden="true">
+                                        <NoeIcon Name="@(current ? "circle-check" : "git-branch")" Size="NoeSize.Xs" />
+                                    </span>
+                                    <span class="noe-blz-mono noe-git__rowname" title="@b.Name">@b.Name</span>
+                                    @if (current) { <span class="noe-sr-only">(current)</span> }
+                                    @if (b.Upstream is { } up) { <span class="noe-blz-mono noe-git__rowmeta" title="@($"Tracking {up}")">@up</span> }
+                                    else { <span class="noe-git__rowmeta"></span> }
+                                    @if (b.IsDefault) { <span class="noe-dt-badge">default</span> }
+                                    @if (b.CheckedOutElsewhere) { <span class="noe-dt-badge noe-dt-badge--muted" title="Checked out in another worktree"><NoeIcon Name="folder-tree" Size="NoeSize.Xs" />in worktree</span> }
+                                    else if (!current)
+                                    {
+                                        <BbButton Variant="ButtonVariant.Ghost" Size="ButtonSize.Small" Class="noe-dt-btn noe-blz-touch noe-git__rowaction"
+                                                  Disabled="@(Reason(NoeGitAction.Checkout) is not null)" Loading="@(_running == NoeGitAction.Checkout && _branchPick == b.Name)"
+                                                  title="@Reason(NoeGitAction.Checkout)" AriaLabel="@($"Switch to {b.Name}")" OnClick="() => SwitchToAsync(b.Name)">
+                                            <NoeIcon Name="arrow-right-left" Size="NoeSize.Xs" /><span class="noe-git__rowactionlabel">Switch</span>
+                                        </BbButton>
+                                    }
+                                </li>
+                            }
+                        </ul>
+                    }
+                    <form class="noe-git__inline" @onsubmit="CreateBranchAsync" @onsubmit:preventDefault>
+                        <BbInput Class="noe-git__input noe-blz-mono" Placeholder="new-branch-name" AriaLabel="New branch name" maxlength="200"
+                                 @bind-Value="_newBranch" UpdateTiming="UpdateTiming.Immediate" />
+                        <BbNativeSelect TValue="string" @bind-Value="_newBranchBase" AriaLabel="Start new branch from" Size="NativeSelectSize.Small"
+                                        Class="noe-dt-select noe-git__select noe-blz-mono">
+                            <option value="">from current HEAD</option>
+                            @foreach (var b in _branches)
+                            {
+                                <option value="@b.Name">from @b.Name</option>
+                            }
+                        </BbNativeSelect>
+                        @{ var branchReason = Reason(NoeGitAction.CreateBranch) ?? (NoeGitParsing.IsValidBranchName(_newBranch.Trim()) ? null : "Enter a valid branch name."); }
+                        <BbButton Type="ButtonType.Submit" Variant="ButtonVariant.Outline" Size="ButtonSize.Small" Class="noe-dt-btn noe-blz-touch"
+                                  Disabled="@(branchReason is not null && _running != NoeGitAction.CreateBranch)" Loading="@(_running == NoeGitAction.CreateBranch)" title="@branchReason">
+                            <NoeIcon Name="plus" Size="NoeSize.Xs" />Create &amp; switch
+                        </BbButton>
+                    </form>
+                </details>
 
-            <details class="noe-git__section" data-noe-git-worktrees open="@(_worktrees is { Count: > 1 })">
-                <summary><NoeIcon Name="layers" Size="NoeSize.Xs" />Worktrees <span class="noe-git__count">@(_worktrees?.Count ?? 0)</span></summary>
-                @if (_worktrees is { Count: > 0 } wts)
-                {
-                    <ul class="noe-git__worktrees" role="list">
-                        @foreach (var wt in wts)
-                        {
-                            var current = wt.IsMain ? _worktreeId is null : wt.Id == _worktreeId;
-                            <li class="noe-git__wt @(current ? "is-active" : null)">
-                                <span class="noe-blz-mono noe-git__wtname">@(wt.IsMain ? "main checkout" : wt.Name)</span>
-                                <span class="noe-blz-mono noe-git__wtbranch">@(wt.Branch ?? $"detached {Short(wt.HeadOid)}")</span>
-                                @if (wt.Managed) { <span class="noe-git__tag">Noe</span> }
-                                @if (wt.Locked) { <span class="noe-git__tag">locked</span> }
-                                @if (wt.Prunable) { <span class="noe-git__tag">missing</span> }
-                                else if (!current)
-                                {
-                                    <button type="button" class="noe-btn noe-btn--ghost noe-btn--sm noe-blz-touch" disabled="@_busy"
-                                            @onclick="() => SelectWorktreeAsync(wt.IsMain ? null : wt.Id)">Open</button>
-                                }
-                            </li>
-                        }
-                    </ul>
-                }
-                <form class="noe-git__inline" @onsubmit="CreateWorktreeAsync" @onsubmit:preventDefault data-noe-git-new-worktree>
-                    <input class="noe-git__input noe-blz-mono" placeholder="worktree-name" aria-label="New worktree name" maxlength="64"
-                           @bind="_wtName" @bind:event="oninput" />
-                    <input class="noe-git__input noe-blz-mono" placeholder="@($"branch (noe/{(_wtName.Length > 0 ? _wtName : "name")})")" aria-label="New worktree branch" maxlength="200"
-                           @bind="_wtBranch" @bind:event="oninput" />
-                    <select class="noe-git__select noe-blz-mono" aria-label="Worktree base branch" @bind="_wtBase">
-                        <option value="">from @(_status?.DefaultBranch ?? "default branch")</option>
-                        @foreach (var b in _branches)
-                        {
-                            <option value="@b.Name">from @b.Name</option>
-                        }
-                    </select>
-                    @{ var wtReason = Reason(NoeGitAction.CreateWorktree) ?? WorktreeFormError(); }
-                    <button type="submit" class="noe-btn noe-btn--sm noe-blz-touch" disabled="@(wtReason is not null)" title="@wtReason">
-                        <NoeIcon Name="plus" Size="NoeSize.Xs" />New worktree
-                    </button>
-                </form>
-            </details>
+                <details class="noe-git__section" data-noe-git-worktrees open="@(_worktrees is { Count: > 1 })">
+                    <summary class="noe-git__summary">
+                        <NoeIcon Name="folder-tree" Size="NoeSize.Sm" Class="noe-dt-headicon" /><span class="noe-git__summarytext">Worktrees</span>
+                        <span class="noe-dt-badge noe-dt-badge--muted noe-git__count">@(_worktrees?.Count ?? 0)</span>
+                        <NoeIcon Name="chevron-right" Size="NoeSize.Sm" Class="noe-dt-chev" />
+                    </summary>
+                    @if (_worktrees is { Count: > 0 } wts)
+                    {
+                        <ul class="noe-git__rows noe-git__worktrees" role="list">
+                            @foreach (var wt in wts)
+                            {
+                                var current = wt.IsMain ? _worktreeId is null : wt.Id == _worktreeId;
+                                var name = wt.IsMain ? "main checkout" : wt.Name;
+                                <li @key="wt.Id" class="noe-git__row noe-git__wt @(current ? "is-active" : null)">
+                                    @if (!current && !wt.Prunable)
+                                    {
+                                        <button type="button" class="noe-git__rowbtn" disabled="@_busy" aria-label="@($"Open worktree {name}")"
+                                                @onclick="() => SelectWorktreeAsync(wt.IsMain ? null : wt.Id)">
+                                            @WorktreeRow(wt, name, current)
+                                            <NoeIcon Name="chevron-right" Size="NoeSize.Sm" Class="noe-git__rowchev" />
+                                        </button>
+                                    }
+                                    else
+                                    {
+                                        <div class="noe-git__rowbtn is-static" aria-current="@(current ? "true" : null)">
+                                            @WorktreeRow(wt, name, current)
+                                        </div>
+                                    }
+                                </li>
+                            }
+                        </ul>
+                    }
+                    <form class="noe-git__inline" @onsubmit="CreateWorktreeAsync" @onsubmit:preventDefault data-noe-git-new-worktree>
+                        <BbInput Class="noe-git__input noe-blz-mono" Placeholder="worktree-name" AriaLabel="New worktree name" maxlength="64"
+                                 @bind-Value="_wtName" UpdateTiming="UpdateTiming.Immediate" />
+                        <BbInput Class="noe-git__input noe-blz-mono" Placeholder="@($"branch (noe/{(_wtName.Length > 0 ? _wtName : "name")})")" AriaLabel="New worktree branch" maxlength="200"
+                                 @bind-Value="_wtBranch" UpdateTiming="UpdateTiming.Immediate" />
+                        <BbNativeSelect TValue="string" @bind-Value="_wtBase" AriaLabel="Worktree base branch" Size="NativeSelectSize.Small"
+                                        Class="noe-dt-select noe-git__select noe-blz-mono">
+                            <option value="">from @(_status?.DefaultBranch ?? "default branch")</option>
+                            @foreach (var b in _branches)
+                            {
+                                <option value="@b.Name">from @b.Name</option>
+                            }
+                        </BbNativeSelect>
+                        @{ var wtReason = Reason(NoeGitAction.CreateWorktree) ?? WorktreeFormError(); }
+                        <BbButton Type="ButtonType.Submit" Variant="ButtonVariant.Outline" Size="ButtonSize.Small" Class="noe-dt-btn noe-blz-touch"
+                                  Disabled="@(wtReason is not null && _running != NoeGitAction.CreateWorktree)" Loading="@(_running == NoeGitAction.CreateWorktree)" title="@wtReason">
+                            <NoeIcon Name="plus" Size="NoeSize.Xs" />New worktree
+                        </BbButton>
+                    </form>
+                </details>
+            </div>
         }
     }
 </section>
@@ -286,6 +419,8 @@
     private string _wtBase = string.Empty;
     private bool _showPatch;
     private bool _busy;
+    private NoeGitAction? _running;
+    private IReadOnlyList<string>? _runningPaths;
     private bool _disposed;
     private long _load;
     private long _diffLoad;
@@ -397,9 +532,8 @@
         }
     }
 
-    private async Task ChangeRepoAsync(ChangeEventArgs e)
+    private async Task ChangeRepoAsync(string? alias)
     {
-        var alias = e.Value?.ToString();
         if (alias is null || alias == _repo || _repos?.Any(r => r.Alias == alias && r.Available) != true) return;
         _repo = alias;
         _worktreeId = null;
@@ -408,9 +542,8 @@
         await ReloadAsync(keepSelection: false);
     }
 
-    private Task ChangeWorktreeAsync(ChangeEventArgs e)
+    private Task ChangeWorktreeAsync(string? value)
     {
-        var value = e.Value?.ToString();
         return SelectWorktreeAsync(value is null or MainWorktreeKey ? null : value);
     }
 
@@ -426,6 +559,8 @@
     {
         if (_busy || Git is not { } git || Viewer is not { } viewer || State.FocusedProject is not { } project) return;
         _busy = true;
+        _running = request.Action;
+        _runningPaths = request.Paths;
         _confirm = null;
         StateHasChanged();
         NoeGitActionResult result;
@@ -440,6 +575,8 @@
         finally
         {
             _busy = false;
+            _running = null;
+            _runningPaths = null;
         }
         if (_disposed) return;
 
@@ -506,16 +643,36 @@
         !NoeGitPolicy.CanRun(Viewer, action) ? "Viewers can't change the repository." :
         _busy ? "A Git action is in progress." : null;
 
-    private RenderFragment ActionButton(NoeGitAction action, string label, bool ghost) => ActionButton(action, _ => label, ghost);
+    private RenderFragment ActionButton(NoeGitAction action, string label, ButtonVariant variant, string icon) => ActionButton(action, _ => label, variant, icon);
 
-    private RenderFragment ActionButton(NoeGitAction action, Func<NoeGitStatus, string> label, bool ghost) => __builder =>
+    private RenderFragment ActionButton(NoeGitAction action, Func<NoeGitStatus, string> label, ButtonVariant variant, string icon) => __builder =>
     {
         var reason = Reason(action);
         var text = _status is { } s ? label(s) : action.ToString();
-        <button type="button" class="noe-btn @(ghost ? "noe-btn--ghost" : null) noe-btn--sm noe-blz-touch" disabled="@(reason is not null)"
-                title="@reason" data-noe-git-action="@action.ToString().ToLowerInvariant()"
-                @onclick="() => RunAsync(new(action, Target))">@text</button>
+        var running = _running == action;
+        <BbButton Variant="@variant" Size="ButtonSize.Small" Class="noe-dt-btn noe-blz-touch" Disabled="@(reason is not null && !running)" Loading="@running"
+                  title="@reason" data-noe-git-action="@action.ToString().ToLowerInvariant()"
+                  OnClick="() => RunAsync(new(action, Target))"><NoeIcon Name="@icon" Size="NoeSize.Xs" /><span class="noe-git__actlabel">@text</span></BbButton>
     };
+
+    private RenderFragment WorktreeRow(NoeGitWorktree wt, string name, bool current) => __builder =>
+    {
+        <span class="noe-git__rowicon" data-current="@(current ? "true" : null)" aria-hidden="true">
+            <NoeIcon Name="@(current ? "circle-check" : wt.Prunable ? "triangle-alert" : "folder-tree")" Size="NoeSize.Xs" />
+        </span>
+        <span class="noe-blz-mono noe-git__rowname" title="@name">@name</span>
+        @if (current) { <span class="noe-sr-only">(current)</span> }
+        <span class="noe-blz-mono noe-git__rowmeta"><NoeIcon Name="git-branch" Size="NoeSize.Xs" />@(wt.Branch ?? $"detached {Short(wt.HeadOid)}")</span>
+        @if (wt.Managed) { <span class="noe-dt-badge noe-dt-badge--info">Noe</span> }
+        @if (wt.Locked) { <span class="noe-dt-badge"><NoeIcon Name="lock" Size="NoeSize.Xs" />locked</span> }
+        @if (wt.Prunable) { <span class="noe-dt-badge noe-dt-badge--warn">missing</span> }
+    };
+
+    private Task SwitchToAsync(string branch)
+    {
+        _branchPick = branch;
+        return RunAsync(new(NoeGitAction.Checkout, Target, Branch: branch));
+    }
 
     private static string Title(NoeGitAction action) => action switch
     {

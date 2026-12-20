@@ -1,87 +1,315 @@
+/* Demo project pane: icon tabs (labels for the active tab, or all tabs when the pane is wide) and read-only views. */
+
 .noe-showcase-panel {
-  min-height: 100%;
+  container-type: inline-size;
   display: flex;
   flex-direction: column;
   min-width: 0;
+  min-height: 100%;
+  background: var(--noe-surface-1);
+}
+
+.noe-showcase-panel__tabs-root {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.noe-showcase-panel__tabs {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  justify-content: flex-start;
+  gap: 2px;
+  width: 100%;
+  height: auto;
+  padding: var(--noe-space-2) var(--noe-space-3);
+  overflow-x: auto;
+  border-bottom: 1px solid var(--noe-border);
+  border-radius: 0;
+  background: var(--noe-surface-1);
+  scrollbar-width: none;
+}
+
+.noe-showcase-panel__tab {
+  flex: none;
+  gap: var(--noe-space-1-5);
+  min-width: 36px;
+  min-height: 36px;
+  padding: 0 var(--noe-space-2);
+  border-radius: var(--noe-radius-sm);
+  color: var(--noe-text-muted);
+  font-size: var(--noe-text-sm);
+}
+
+.noe-showcase-panel__tab:hover {
+  color: var(--noe-text);
   background: var(--noe-surface-2);
 }
 
-.noe-showcase-panel__tabs,
-.noe-showcase-panel__guidance {
+.noe-showcase-panel__tab[data-state="active"] {
+  background: var(--noe-action-soft);
+  color: var(--noe-action);
+  box-shadow: none;
+}
+
+.noe-showcase-panel__tab svg {
+  flex: none;
+}
+
+/* Narrow pane: inactive tabs show only their icon (the name is the tooltip and the accessible name). */
+@container (max-width: 559px) {
+  .noe-showcase-panel__tab:not([data-state="active"]) {
+    padding-inline: 0;
+  }
+
+  .noe-showcase-panel__tab:not([data-state="active"]) .noe-showcase-panel__tablabel {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+}
+
+.noe-showcase-panel__content {
+  flex: 1 1 auto;
+  min-width: 0;
+  margin: 0;
+  padding: var(--noe-space-4) calc(var(--noe-space-4) + var(--noe-safe-right)) calc(var(--noe-space-4) + var(--noe-safe-bottom)) calc(var(--noe-space-4) + var(--noe-safe-left));
+}
+
+.noe-showcase-panel__content:focus-visible {
+  outline: var(--noe-focus-width) solid var(--noe-focus-ring);
+  outline-offset: -2px;
+}
+
+.noe-showcase-panel__head {
   display: flex;
-  gap: 2px;
   align-items: center;
-  padding: 8px;
-  border-bottom: 1px solid var(--noe-border);
+  justify-content: space-between;
+  gap: var(--noe-space-2);
 }
 
-.noe-showcase-panel__tabs .noe-btn,
-.noe-showcase-panel__guidance .noe-btn {
-  min-width: 32px;
-  min-height: 36px;
-  padding-inline: 6px;
-  gap: 5px;
+.noe-showcase-panel__title {
+  display: flex;
+  align-items: center;
+  gap: var(--noe-space-2);
+  margin: 0 0 var(--noe-space-2);
+  font-size: var(--noe-text-body);
+  font-weight: 600;
 }
 
-.noe-showcase-panel button[aria-pressed="true"] {
+.noe-showcase-panel__title > svg {
+  flex: none;
+  color: var(--noe-text-muted);
+}
+
+.noe-showcase-panel__count {
+  font-variant-numeric: tabular-nums;
+}
+
+.noe-showcase-panel__diffstat {
+  font-family: var(--noe-font-mono);
+  font-size: var(--noe-text-xs);
+  font-weight: 600;
+}
+
+.noe-showcase-panel__title + .noe-showcase-panel__list,
+.noe-showcase-panel__head + .noe-showcase-panel__meta {
+  margin-top: var(--noe-space-1);
+}
+
+* + .noe-showcase-panel__title {
+  margin-top: var(--noe-space-5);
+}
+
+.noe-showcase-panel__head .noe-showcase-panel__title {
+  margin: 0;
+}
+
+.noe-showcase-panel__meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--noe-space-1);
+  margin: 0 0 var(--noe-space-3);
+  color: var(--noe-text-muted);
+  font-size: var(--noe-text-xs);
+}
+
+.noe-showcase-panel__files {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0 0 var(--noe-space-3);
+  padding: 0;
+  list-style: none;
+}
+
+.noe-showcase-panel__file {
+  justify-content: flex-start;
+  gap: var(--noe-space-2);
+  width: 100%;
+  min-height: 40px;
+  color: var(--noe-text-muted);
+  font-family: var(--noe-font-mono);
+  font-size: var(--noe-text-xs);
+  font-weight: 400;
+}
+
+.noe-showcase-panel__file > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.noe-showcase-panel__file[aria-pressed="true"] {
   background: var(--noe-action-soft);
   color: var(--noe-action);
 }
 
-.noe-showcase-panel__content {
-  min-width: 0;
-  overflow: auto;
-  padding: 16px;
+.noe-showcase-panel__code {
+  margin: 0;
+  padding: var(--noe-space-3);
+  overflow-x: auto;
+  border: 1px solid var(--noe-border);
+  border-radius: var(--noe-radius-md);
+  background: var(--noe-bg);
+  font-family: var(--noe-font-mono);
+  font-size: var(--noe-text-xs);
+  line-height: var(--noe-leading-relaxed);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 
-.noe-showcase-panel__content h2 {
-  margin: 0 0 8px;
-  font-size: 0.9375rem;
+.noe-showcase-panel__codewrap {
+  position: relative;
 }
 
-.noe-showcase-panel__guidance {
-  margin-bottom: 12px;
-  padding: 0 0 8px;
+.noe-showcase-panel__codewrap > .noe-showcase-panel__code {
+  padding-inline-end: calc(var(--noe-space-3) + 32px);
+}
+
+.noe-showcase-panel__copy {
+  position: absolute;
+  top: var(--noe-space-1);
+  right: var(--noe-space-1);
+  color: var(--noe-text-muted);
+}
+
+.noe-showcase-panel__code:focus-visible {
+  outline: var(--noe-focus-width) solid var(--noe-focus-ring);
+  outline-offset: 2px;
+}
+
+.noe-showcase-panel__list {
+  overflow: hidden;
 }
 
 .noe-showcase-panel__rows {
-  list-style: none;
-  margin: 0 0 16px;
+  margin: 0;
   padding: 0;
+  list-style: none;
 }
 
 .noe-showcase-panel__rows li {
-  display: flex;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
   align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  min-height: 38px;
-  border-bottom: 1px solid var(--noe-border);
+  gap: var(--noe-space-1) var(--noe-space-3);
+  min-height: 56px;
+  padding: var(--noe-space-2) var(--noe-space-4);
+  font-size: var(--noe-text-sm);
+  transition: background-color var(--noe-dur-fast) var(--noe-ease);
 }
 
-.noe-showcase-panel__code {
-  padding: 12px;
-  margin: 0 0 16px;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-  background: var(--noe-surface-1);
+.noe-showcase-panel__rows li:hover {
+  background: color-mix(in oklab, var(--noe-surface-2) 60%, transparent);
+}
+
+.noe-showcase-panel__rowicon {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
   border: 1px solid var(--noe-border);
-  border-radius: 8px;
-  font-size: .8125rem;
-  line-height: 1.7;
+  border-radius: var(--noe-radius-sm);
+  background: var(--noe-surface-2);
+  color: var(--noe-text-muted);
 }
 
-.noe-showcase-panel__added { color: #72dca3; }
-.noe-showcase-panel__removed { color: #ff9c9c; }
-.noe-showcase-panel__running { color: var(--noe-action); }
-
-@media (max-width: 420px) {
-  .noe-showcase-panel__tabs { flex-wrap: wrap; }
+.noe-showcase-panel__rowtext {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
 }
 
-@media (max-width: 680px) {
-  .noe-showcase-panel__tabs .noe-btn,
-  .noe-showcase-panel__guidance .noe-btn {
+.noe-showcase-panel__status {
+  gap: var(--noe-space-1);
+  white-space: nowrap;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .noe-showcase-panel__spin {
+    animation: noe-blz-spin 1.2s linear infinite;
+  }
+}
+
+.noe-showcase-panel__rows li + li {
+  border-top: 1px solid var(--noe-border);
+}
+
+.noe-showcase-panel__rows strong {
+  font-weight: 500;
+}
+
+.noe-showcase-panel__rows .noe-showcase-panel__meta {
+  margin: 0;
+}
+
+.noe-showcase-panel__guidance-root {
+  display: flex;
+  flex-direction: column;
+  gap: var(--noe-space-3);
+}
+
+.noe-showcase-panel__guidance .noe-showcase-panel__tab {
+  gap: var(--noe-space-1-5);
+}
+
+.noe-showcase-panel__guidance {
+  align-self: flex-start;
+  height: auto;
+  gap: 2px;
+  padding: 3px;
+  border: 1px solid var(--noe-border);
+  border-radius: var(--noe-radius-md);
+  background: var(--noe-bg);
+}
+
+.noe-showcase-panel__subcontent {
+  margin: 0;
+}
+
+.noe-showcase-panel__added { color: var(--noe-diff-add-fg); }
+.noe-showcase-panel__removed { color: var(--noe-diff-del-fg); }
+
+/* Phones: every tab reaches a 44px target. */
+@media (max-width: 767px) {
+  .noe-showcase-panel__tabs {
+    padding-inline: var(--noe-space-2);
+  }
+
+  .noe-showcase-panel__tab {
+    min-width: 44px;
+    min-height: 44px;
+  }
+
+  .noe-showcase-panel__file {
     min-height: 44px;
   }
 }

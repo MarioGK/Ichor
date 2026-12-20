@@ -45,6 +45,9 @@ function onGlobalKeyDown(event) {
   }
   if (key === "Escape" && !event.defaultPrevented && !event.isComposing) {
     if (document.querySelector("[popover]:popover-open")) return;
+    // Dialogs, popovers and menus (BlazorBlueprint overlays, the command palette) close themselves on Escape;
+    // closing the shell underneath as well would dismiss two layers at once.
+    if (event.target?.closest?.('[role="dialog"], [role="alertdialog"], [role="menu"]')) return;
     if (trap?.container.isConnected && trap.container.matches(".noe-sidepane") && !document.querySelector('[aria-modal="true"]')) {
       trap.container.querySelector(".noe-sidepane__close")?.click();
       return;
@@ -1086,6 +1089,18 @@ export async function switchWorkspace(workspaceId) {
   });
   // The auth endpoint may redirect to the home page after setting the HttpOnly workspace cookie.
   return response.ok && (!response.redirected || response.url === new URL("/", location.href).href);
+}
+
+/** Team switcher "Sign out": revokes the session (CSRF header), then loads the sign-in page. */
+export async function signOut() {
+  try {
+    const response = await fetch("/auth/logout", { method: "POST", credentials: "same-origin", headers: { "X-Noe-Csrf": "1" } });
+    if (!response.ok) return false;
+    setTimeout(() => location.assign("/auth/login"), 0);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 async function startBlazor() {

@@ -1,17 +1,28 @@
 @* Interactive PTY terminal (JetBrains Mono) over /cmd/pty/tickets + /ws/pty via noe-terminal.js. *@
 <div class="noe-term" data-status="@_status">
     <div class="noe-term__bar">
-        <span class="noe-term__title noe-blz-mono">@(Title ?? $"{SandboxId} · {PtyId}")</span>
-        @if (ReadOnly)
-        {
-            <span class="noe-term__ro">read-only</span>
-        }
-        <span class="noe-term__status" aria-live="polite">@StatusText</span>
-        <span class="noe-monaco__spacer"></span>
-        <NoeCopyButton Label="Copy terminal selection or output" Target="@_copyId" IconOnly="true" />
-        <button type="button" class="noe-btn noe-btn--ghost noe-btn--sm noe-blz-touch" @onclick="ReconnectAsync">
-            <NoeIcon Name="refresh-cw" Size="NoeSize.Xs" />Reconnect
-        </button>
+        <span class="noe-term__title noe-blz-mono" title="@(Title ?? $"{SandboxId} · {PtyId}")"><NoeIcon Name="terminal" Size="NoeSize.Xs" Class="noe-term__titleicon" /><span class="noe-term__titletext">@(Title ?? $"{SandboxId} · {PtyId}")</span></span>
+        <div class="noe-term__meta">
+            @if (ReadOnly)
+            {
+                <BbBadge Variant="BadgeVariant.SoftWarning" Class="noe-dt-badge noe-term__ro"><NoeIcon Name="lock" Size="NoeSize.Xs" />read-only</BbBadge>
+            }
+            <span class="noe-term__status" aria-live="polite" data-status="@_status">
+                <NoeIcon Name="@DevtoolsIcons.ForTerminal(_status)" Size="NoeSize.Xs" Class="@(_status == "connecting" ? "noe-term__statusicon noe-dt-spin" : "noe-term__statusicon")" />@StatusText
+            </span>
+        </div>
+        <div class="noe-term__tools">
+            <NoeCopyButton Label="Copy terminal selection or output" Target="@_copyId" IconOnly="true" />
+            <BbTooltip DelayDuration="400" Placement="PopoverPlacement.Bottom">
+                <BbTooltipTrigger AsChild>
+                    <BbButton Variant="ButtonVariant.Ghost" Size="ButtonSize.Small" Class="noe-dt-btn noe-blz-touch noe-term__reconnect"
+                              Loading="@(_status == "connecting")" AriaLabel="Reconnect terminal" OnClick="ReconnectAsync">
+                        <NoeIcon Name="plug" Size="NoeSize.Xs" /><span class="noe-term__label">Reconnect</span>
+                    </BbButton>
+                </BbTooltipTrigger>
+                <BbTooltipContent>Reconnect terminal</BbTooltipContent>
+            </BbTooltip>
+        </div>
     </div>
     <div id="@_copyId" class="noe-term__host" @ref="_host" tabindex="0" role="textbox" aria-multiline="true" aria-readonly="@(ReadOnly ? "true" : "false")"
          aria-label="Terminal"></div>

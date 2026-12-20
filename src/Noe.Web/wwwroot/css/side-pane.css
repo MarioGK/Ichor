@@ -1,0 +1,1239 @@
+/* side-pane: Project tools pane (BbTabs icon strip + panel), Live Mission Checklist, Soul / Rules / Routines / Skills,
+   Code / Drive search, review findings, thread inspector and the project preview toolbar. BlazorBlueprint parts are
+   restyled through Noe classes (these rules are unlayered, so they beat Bb's @layer utilities). Layout tokens come from
+   layout.css; spacing uses the --noe-space-* 4px scale only.
+
+   Loaded after editor-polish.css, chat-polish.css and t3-mobile-shell.css, so equal-specificity rules here win. The pane's
+   tab strip, expand / close controls and sheet chrome live only here (the older copies in those sheets were removed).
+
+   Icon conventions (NoeIcon): tabs list-checks / files / git-pull-request / git-branch / terminal / brain / calendar-clock;
+   statuses circle-check, loader-circle (.noe-sp-spin), circle-dashed, circle-alert, circle-x, circle-pause; worker cpu,
+   evidence shield-check, severity octagon-alert / circle-alert / triangle-alert / info. */
+
+.noe-sidepane {
+  --noe-sp-px: var(--noe-space-4); /* inner gutter: 16px phones, 20px desktop */
+  --noe-sp-tab: 32px;
+}
+
+@media (min-width: 1200px) {
+  .noe-sidepane { --noe-sp-px: var(--noe-space-5); }
+}
+
+/* ------------------------------------------------------------------ shell: tab bar + one scrolling panel */
+
+.noe-sidepane__root {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
+.noe-sidepane__bar {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--noe-space-2);
+  min-width: 0;
+  padding: var(--noe-space-2) var(--noe-space-3);
+  border-bottom: 1px solid var(--noe-border);
+}
+
+.noe-sidepane .noe-sidepane__tabs {
+  display: flex;
+  flex: 1 1 auto;
+  justify-content: flex-start;
+  align-items: center;
+  gap: var(--noe-space-1);
+  height: auto;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  overflow-x: auto;
+  overscroll-behavior-inline: contain;
+  scroll-snap-type: x proximity;
+  scrollbar-width: none;
+  container: noe-sptabs / inline-size;
+}
+
+.noe-sidepane .noe-sidepane__tabs::-webkit-scrollbar { display: none; }
+
+/* BbTooltip wraps each trigger in two spans; keep them as plain inline boxes so the tooltip can measure them. */
+.noe-sidepane__tipwrap,
+.noe-sidepane__tipwrap > span {
+  display: inline-flex;
+  flex: none;
+  scroll-snap-align: start;
+}
+
+.noe-sidepane .noe-sidepane__tabs .noe-sidepane__tab {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--noe-space-1-5);
+  width: auto;
+  height: var(--noe-sp-tab);
+  min-width: var(--noe-sp-tab);
+  min-height: 0;
+  padding: 0 var(--noe-space-2);
+  border-radius: var(--noe-radius-sm);
+  background: transparent;
+  box-shadow: none;
+  color: var(--noe-text-muted);
+  font-size: var(--noe-text-xs);
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.noe-sidepane .noe-sidepane__tabs .noe-sidepane__tab:hover {
+  background: var(--noe-surface-2);
+  color: var(--noe-text);
+}
+
+/* Active tab: a raised chip, its label and an accent underline, so the state never rests on colour alone. */
+.noe-sidepane .noe-sidepane__tabs .noe-sidepane__tab[aria-selected="true"] {
+  background: var(--noe-surface-3);
+  box-shadow: inset 0 0 0 1px var(--noe-border-strong);
+  color: var(--noe-text);
+  font-weight: 600;
+}
+
+.noe-sidepane .noe-sidepane__tabs .noe-sidepane__tab::after {
+  content: "";
+  position: absolute;
+  right: var(--noe-space-2);
+  bottom: 0;
+  left: var(--noe-space-2);
+  height: 2px;
+  border-radius: var(--noe-radius-pill);
+  background: var(--noe-action);
+  opacity: 0;
+  transform: scaleX(0.4);
+  transition: opacity var(--noe-dur-fast) var(--noe-ease), transform var(--noe-dur-slow) var(--noe-ease-out);
+}
+
+.noe-sidepane .noe-sidepane__tabs .noe-sidepane__tab[aria-selected="true"]::after {
+  opacity: 1;
+  transform: none;
+}
+
+.noe-sidepane .noe-sidepane__tabs .noe-sidepane__tab[aria-selected="true"] .noe-icon { color: var(--noe-action); }
+
+.noe-sidepane .noe-sidepane__tabs .noe-sidepane__tab:focus-visible {
+  outline: 2px solid var(--noe-action);
+  outline-offset: -2px;
+}
+
+/* Icon-only triggers (BbTooltip names them); the active tab also shows its short label when there is room. */
+.noe-sidepane .noe-sidepane__tabs .noe-sidepane__tab .noe-sidepane__tablabel { display: none; }
+.noe-sidepane .noe-sidepane__tabs .noe-sidepane__tab[aria-selected="true"] .noe-sidepane__tablabel { display: inline; }
+
+/* A wide (expanded) pane has room for every label, so nothing hides behind a tooltip. */
+@container noe-sptabs (min-width: 640px) {
+  .noe-sidepane .noe-sidepane__tabs .noe-sidepane__tab .noe-sidepane__tablabel { display: inline; }
+}
+
+.noe-sidepane .noe-sidepane__tab .noe-sidepane__tabcount {
+  display: inline-grid;
+  place-items: center;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 var(--noe-space-1);
+  border-radius: var(--noe-radius-pill);
+  background: var(--noe-action-soft);
+  color: var(--noe-action);
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1;
+}
+
+.noe-sidepane__tip { font-size: var(--noe-text-xs); }
+
+/* Touch screens: a tap focuses the tab, so a tooltip would stick over the panel. The tabs keep their aria-labels. */
+@media (hover: none) {
+  .noe-sidepane__tip { display: none; }
+}
+
+.noe-sidepane__baractions {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--noe-space-1);
+  padding-left: var(--noe-space-2);
+  border-left: 1px solid var(--noe-border);
+}
+
+.noe-sidepane .noe-sidepane__baractions :is(.noe-sidepane__expand, .noe-sidepane__close) {
+  position: static;
+  width: var(--noe-sp-tab);
+  height: var(--noe-sp-tab);
+  margin: 0;
+  background: transparent;
+  box-shadow: none;
+  color: var(--noe-text-muted);
+}
+
+.noe-sidepane .noe-sidepane__baractions :is(.noe-sidepane__expand, .noe-sidepane__close):hover {
+  background: var(--noe-surface-2);
+  color: var(--noe-text);
+}
+
+.noe-sidepane .noe-sidepane__baractions .noe-sidepane__expand[aria-pressed="true"] { color: var(--noe-action); }
+
+.noe-sidepane .noe-sidepane__panel {
+  flex: 1 1 auto;
+  min-height: 0;
+  margin: 0;
+  padding: var(--noe-sp-px) var(--noe-sp-px) calc(var(--noe-sp-px) + var(--noe-safe-bottom));
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.noe-sidepane .noe-sidepane__panel:focus-visible {
+  outline: 2px solid var(--noe-action);
+  outline-offset: -2px;
+}
+
+.noe-sidepane__alert { margin-bottom: var(--noe-space-3); }
+
+/* Phones and narrow tablets: the pane is a bottom sheet (t3-mobile-shell.css). One scrollable row of 44px icon tabs,
+   the close button stays pinned at the end of the bar. */
+@media (max-width: 860px) {
+  .noe-sidepane { --noe-sp-tab: 44px; }
+
+  .noe-sidepane .noe-sidepane__tabs {
+    display: flex;
+    gap: 2px;
+    margin: 0;
+    padding: 0;
+  }
+
+  .noe-sidepane .noe-sidepane__tabs .noe-sidepane__tab {
+    width: var(--noe-sp-tab);
+    min-width: var(--noe-sp-tab);
+    padding: 0;
+  }
+
+  .noe-sidepane .noe-sidepane__tabs .noe-sidepane__tab .noe-sidepane__tablabel,
+  .noe-sidepane .noe-sidepane__tabs .noe-sidepane__tab[aria-selected="true"] .noe-sidepane__tablabel { display: none; }
+  .noe-sidepane .noe-sidepane__baractions .noe-sidepane__expand { display: none; }
+
+  .noe-sidepane .noe-sidepane__tab .noe-sidepane__tabcount {
+    position: absolute;
+    top: var(--noe-space-1);
+    right: 2px;
+    display: inline-grid;
+  }
+
+  .noe-sidepane__bar {
+    padding: 0 var(--noe-space-2) var(--noe-space-2);
+  }
+
+  .noe-sidepane .noe-sidepane__panel { border-top: 0; animation: none; }
+  .noe-sidepane .noe-sidepane__baractions { padding-left: var(--noe-space-1); }
+}
+
+/* Expand (focus) mode: the pane takes most of the row on desktops and a wide overlay on small laptops. */
+@media (width > 1180px) {
+  .noe-botpage[data-pane-open="true"]:has(> .noe-sidepane[data-expanded="true"]) {
+    grid-template-columns: minmax(0, 1fr) clamp(480px, 100% - 400px, 1120px);
+  }
+}
+
+@media (860px < width <= 1180px) {
+  .noe-botpage[data-pane-open="true"] .noe-sidepane[data-expanded="true"] {
+    width: min(1120px, calc(100vw - 96px));
+  }
+}
+
+/* ------------------------------------------------------------------ shared pane parts: icons, counts, empty states */
+
+/* loader-circle for running / working states. */
+.noe-sp-spin { animation: noe-blz-spin 1s linear infinite; }
+
+@media (prefers-reduced-motion: reduce) {
+  .noe-sp-spin { animation: none; }
+}
+
+/* Small section headings with a muted leading icon and an optional BbBadge count. */
+.noe-sidepane .noe-sp-sectiontitle,
+.noe-preview .noe-sp-sectiontitle {
+  display: flex;
+  align-items: center;
+  gap: var(--noe-space-1-5);
+}
+
+.noe-sp-sectiontitle > .noe-icon { flex: none; color: var(--noe-text-faint); }
+
+.noe-sp-count,
+.noe-sidepane .noe-sp-count {
+  min-width: 18px;
+  justify-content: center;
+  padding: 0 var(--noe-space-1-5);
+  border: 0;
+  border-radius: var(--noe-radius-pill);
+  background: var(--noe-surface-3);
+  color: var(--noe-text-muted);
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 18px;
+  letter-spacing: 0;
+  text-transform: none;
+}
+
+/* Inline status lines (errors, unavailable): icon + text. */
+.noe-sp-status {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--noe-space-1-5);
+  margin: 0;
+}
+
+.noe-sp-status > .noe-icon { flex: none; margin-top: 3px; }
+[role="alert"].noe-sp-status > .noe-icon { color: var(--noe-status-failed); }
+
+/* BbEmpty inside the pane: compact, full panel width, icon in a soft tile. */
+.noe-sidepane .noe-sp-empty,
+.noe-soulpanel .noe-sp-empty,
+.noe-preview .noe-sp-empty,
+.noe-checklist .noe-sp-empty {
+  width: 100%;
+  min-width: 0;
+  margin: 0;
+  padding: var(--noe-space-6) var(--noe-space-4);
+  border: 1px dashed var(--noe-border-strong);
+  border-radius: var(--noe-radius-md);
+  background: transparent;
+  color: var(--noe-text-muted);
+  font-size: var(--noe-text-sm);
+}
+
+/* BbEmpty renders [icon box][h3 title][p description][action box]; the icon sits in a soft tile like the provider cards. */
+.noe-sp-empty > div:first-child {
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  margin-bottom: var(--noe-space-3);
+  padding: 10px;
+  border: 1px solid var(--noe-border);
+  border-radius: var(--noe-radius-md);
+  background: var(--noe-surface-2);
+  color: var(--noe-text-muted);
+}
+
+.noe-sp-empty > h3 { margin: 0; color: var(--noe-text); font-size: var(--noe-text-sm); }
+.noe-sp-empty > p { max-width: 42ch; color: var(--noe-text-muted); font-size: var(--noe-text-xs); line-height: 1.5; }
+.noe-sp-empty > div:last-child:empty { display: none; }
+.noe-sp-empty > div:last-child:not(:first-child) { margin-top: var(--noe-space-3); }
+
+/* ------------------------------------------------------------------ Live Mission Checklist */
+
+.noe-checklist__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--noe-space-1) var(--noe-space-2);
+  padding: var(--noe-space-2) var(--noe-space-4) var(--noe-space-3);
+}
+
+.noe-checklist .noe-checklist__toggle {
+  flex: 1 1 auto;
+  gap: var(--noe-space-2);
+  width: auto;
+  min-width: 0;
+  padding: 0 var(--noe-space-1);
+}
+
+.noe-checklist__toggle:hover .noe-checklist__title { color: var(--noe-action); }
+
+.noe-checklist__toggle:focus-visible {
+  outline: 2px solid var(--noe-action);
+  outline-offset: 2px;
+}
+
+.noe-checklist .noe-checklist__heading {
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 var(--noe-space-2);
+}
+
+.noe-checklist__count {
+  color: var(--noe-text-muted);
+  font-size: var(--noe-text-xs);
+  white-space: nowrap;
+}
+
+.noe-checklist__icon { flex: none; color: var(--noe-text-faint); }
+.noe-checklist__toggle:hover .noe-checklist__icon { color: var(--noe-action); }
+
+/* Chevrons are Lucide chevron-down icons that flip when open (blazor-app.css). */
+.noe-checklist .noe-checklist__chevron { margin: 0 0 0 var(--noe-space-1); }
+.noe-mission .noe-mission__chevron { align-self: center; margin: 0 var(--noe-space-1); }
+
+.noe-checklist__chip .noe-icon,
+.noe-mission__status .noe-icon,
+.noe-ttree__statusbadge .noe-icon,
+.noe-finding__sev .noe-icon,
+.noe-routine__learn .noe-icon,
+.noe-preview__blocked .noe-icon,
+.noe-code-preview__badge .noe-icon { flex: none; width: 12px; height: 12px; }
+
+.noe-checklist__chips {
+  display: flex;
+  flex: 0 1 auto;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--noe-space-1-5);
+  min-width: 0;
+}
+
+.noe-checklist__dock { flex: none; margin-left: auto; }
+
+/* BbProgress: a 4px full-width track under the header row. */
+.noe-checklist .noe-checklist__progress {
+  position: static;
+  flex: 1 0 100%;
+  order: 10;
+  height: 4px;
+  margin-top: var(--noe-space-1);
+  border-radius: var(--noe-radius-pill);
+  background: var(--noe-surface-3);
+}
+
+.noe-checklist .noe-checklist__bar {
+  border-radius: inherit;
+  background: var(--noe-verified);
+  transition: transform 260ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+/* Docked in the side pane: the pane panel already supplies the gutter. */
+.noe-checklist--docked .noe-checklist__head { padding: 0 0 var(--noe-space-3); }
+.noe-checklist--docked .noe-checklist__panel { gap: var(--noe-space-4); padding: var(--noe-space-3) 0 0; }
+
+.noe-checklist__panel { gap: var(--noe-space-4); }
+
+.noe-checklist .noe-checklist__completed,
+.noe-checklist .noe-mission__donecollapsed {
+  align-self: flex-start;
+  height: auto;
+  min-height: 32px;
+  padding: 0 var(--noe-space-2);
+  color: var(--noe-text-muted);
+  font-size: var(--noe-text-xs);
+  font-weight: 500;
+}
+
+/* Missions: progress ring, title + % complete, status badge on the right. */
+.noe-mission { gap: var(--noe-space-3); }
+
+.noe-mission .noe-mission__head { gap: var(--noe-space-3); }
+
+.noe-mission .noe-mission__status { flex: none; }
+
+.noe-mission__meta { color: var(--noe-text-faint); }
+.noe-mission .noe-mission__pct::before { content: none; }
+
+/* Status badges (BbBadge): one shape, tinted with the Noe status tokens so they match the ring, segments and markers. */
+.noe-mstep__status,
+.noe-mission__status,
+.noe-checklist__chip,
+.noe-ttree .noe-ttree__statusbadge,
+.noe-finding .noe-finding__sev,
+.noe-soulpanel .noe-routine__learn {
+  --noe-badge-tone: var(--noe-text-muted);
+  gap: var(--noe-space-1);
+  padding: 1px var(--noe-space-2);
+  border: 1px solid color-mix(in oklab, var(--noe-badge-tone) 32%, transparent);
+  border-radius: var(--noe-radius-pill);
+  background: color-mix(in oklab, var(--noe-badge-tone) 12%, transparent);
+  color: var(--noe-badge-tone);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 18px;
+  white-space: nowrap;
+}
+
+:is(.noe-mstep__status, .noe-mission__status, .noe-checklist__chip)[data-state="done"] { --noe-badge-tone: var(--noe-verified); }
+:is(.noe-mstep__status, .noe-mission__status, .noe-checklist__chip)[data-state="running"] { --noe-badge-tone: var(--noe-status-working); }
+:is(.noe-mstep__status, .noe-mission__status, .noe-checklist__chip)[data-state="needs-you"] { --noe-badge-tone: var(--noe-needs-you); }
+:is(.noe-mstep__status, .noe-mission__status, .noe-checklist__chip)[data-state="failed"] { --noe-badge-tone: var(--noe-status-failed); }
+:is(.noe-mstep__status, .noe-mission__status)[data-state="queued"] { --noe-badge-tone: var(--noe-action); }
+
+.noe-ttree .noe-ttree__statusbadge[data-status="working"] { --noe-badge-tone: var(--noe-status-working); }
+.noe-ttree .noe-ttree__statusbadge[data-status="waiting"] { --noe-badge-tone: var(--noe-status-waiting); }
+.noe-ttree .noe-ttree__statusbadge[data-status="failed"] { --noe-badge-tone: var(--noe-status-failed); }
+.noe-finding:is([data-severity="critical"], [data-severity="high"]) .noe-finding__sev { --noe-badge-tone: var(--noe-status-failed); }
+.noe-finding[data-severity="medium"] .noe-finding__sev { --noe-badge-tone: var(--noe-status-waiting); }
+.noe-finding:is([data-severity="low"], [data-severity="info"]) .noe-finding__sev { --noe-badge-tone: var(--noe-status-working); }
+.noe-soulpanel .noe-routine__learn { --noe-badge-tone: var(--noe-accent-mint); }
+
+:is(.noe-mstep__status, .noe-mission__status):is([data-state="todo"], [data-state="archived"]) {
+  border-color: var(--noe-border-strong);
+  background: transparent;
+  color: var(--noe-text-muted);
+}
+
+/* Step rows: [status icon] [number + title / detail rows] [status badge] [jump]. */
+.noe-mstep {
+  grid-template-columns: 20px minmax(0, 1fr) auto auto;
+  align-items: start;
+  column-gap: var(--noe-space-3);
+  padding: var(--noe-space-2);
+}
+
+.noe-mstep .noe-mstep__status { align-self: start; margin-top: 1px; }
+
+/* Status icon in the status colour: circle-check / loader-circle / circle-dashed / circle-alert / circle-x / circle. */
+.noe-mstep__icon {
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  margin-top: 1px;
+  color: var(--noe-text-faint);
+}
+
+.noe-mstep__icon[data-state="done"] { color: var(--noe-verified); }
+.noe-mstep__icon[data-state="running"] { color: var(--noe-status-working); }
+.noe-mstep__icon[data-state="queued"] { color: var(--noe-action); }
+.noe-mstep__icon[data-state="needs-you"] { color: var(--noe-needs-you); }
+.noe-mstep__icon[data-state="failed"] { color: var(--noe-status-failed); }
+
+/* Detail rows (worker heartbeat cpu, needs-you hand, failure, evidence shield-check) lead with a small icon. */
+.noe-mstep :is(.noe-mstep__reason, .noe-mstep__failed, .noe-mstep__proof) {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--noe-space-1-5);
+}
+
+.noe-mstep .noe-mstep__rowicon { flex: none; margin-top: 2px; color: var(--noe-text-faint); }
+.noe-mstep__heartbeat .noe-mstep__rowicon { margin-top: 0; color: var(--noe-status-working); }
+.noe-mstep__needs .noe-mstep__rowicon { color: var(--noe-needs-you); }
+.noe-mstep__failed .noe-mstep__rowicon { color: var(--noe-status-failed); }
+.noe-mstep__proof .noe-mstep__rowicon { color: var(--noe-verified); }
+
+.noe-mission__doneicon { color: var(--noe-verified); }
+
+.noe-mstep .noe-mstep__approve { height: 32px; gap: var(--noe-space-1-5); }
+
+.noe-mstep .noe-mstep__jump {
+  width: 28px;
+  height: 28px;
+  margin-top: -3px;
+  color: var(--noe-text-faint);
+}
+
+.noe-mstep .noe-mstep__jump:hover { color: var(--noe-text); }
+
+@media (pointer: coarse), (max-width: 900px) {
+  .noe-mstep .noe-mstep__jump { width: 44px; height: 44px; margin-top: -12px; }
+  .noe-mstep .noe-mstep__approve { min-height: 44px; }
+  .noe-checklist .noe-checklist__completed,
+  .noe-checklist .noe-mission__donecollapsed { min-height: 44px; }
+}
+
+/* Phones: the badge moves under the title instead of squeezing it. */
+@media (max-width: 480px) {
+  .noe-mstep { grid-template-columns: 20px minmax(0, 1fr) auto; }
+  .noe-mstep .noe-mstep__status { grid-column: 2; grid-row: 2; justify-self: start; margin-top: var(--noe-space-1-5); }
+  .noe-mstep .noe-mstep__jump { grid-column: 3; grid-row: 1; }
+}
+
+/* ------------------------------------------------------------------ Soul & Rules · Routines & Skills */
+
+.noe-soulpanel { gap: var(--noe-space-4); }
+.noe-soulpanel[data-section="soul"] { gap: var(--noe-space-4); }
+
+.noe-soulpanel__tabsroot {
+  display: flex;
+  flex-direction: column;
+  gap: var(--noe-space-4);
+  min-width: 0;
+}
+
+/* BbTabsList: a segmented control. */
+.noe-soulpanel .noe-soulpanel__tabs {
+  align-self: flex-start;
+  gap: var(--noe-space-1);
+  height: auto;
+  padding: var(--noe-space-1);
+  border: 1px solid var(--noe-border);
+  border-radius: var(--noe-radius-md);
+  background: var(--noe-surface-1);
+}
+
+.noe-soulpanel .noe-soulpanel__tabs .noe-soulpanel__tab {
+  gap: var(--noe-space-1-5);
+  height: 32px;
+  padding: 0 var(--noe-space-3);
+  border-radius: var(--noe-radius-sm);
+  box-shadow: none;
+  color: var(--noe-text-muted);
+  font-weight: 500;
+}
+
+.noe-soulpanel .noe-soulpanel__tabs .noe-soulpanel__tab[aria-selected="true"] {
+  background: var(--noe-surface-3);
+  box-shadow: inset 0 0 0 1px var(--noe-border-strong);
+  color: var(--noe-text);
+  font-weight: 600;
+}
+
+.noe-soulpanel__tabcount {
+  color: var(--noe-text-faint);
+  font-size: var(--noe-text-2xs);
+}
+
+.noe-soulpanel .noe-soulpanel__body { margin: 0; }
+.noe-soulpanel .noe-soulpanel__body[hidden] { display: none; }
+
+.noe-soulpanel .noe-soulpanel__body:not([hidden]) {
+  display: flex;
+  flex-direction: column;
+  gap: var(--noe-space-4);
+  min-width: 0;
+}
+
+/* BbCard sections on the pane's card scale. */
+.noe-sidepane .noe-soulcard,
+.noe-soulpanel .noe-soulcard {
+  --noe-card-px: var(--noe-space-4);
+  --noe-card-py: var(--noe-space-4);
+  gap: 0;
+  border-color: var(--noe-border);
+  border-radius: var(--noe-radius-md);
+  background: var(--noe-surface-1);
+  box-shadow: none;
+}
+
+.noe-soulpanel .noe-soulpanel__cardhead {
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--noe-space-2) var(--noe-space-3);
+}
+
+.noe-soulpanel .noe-soulpanel__cardhead > * { margin: 0; }
+
+.noe-soulpanel .noe-soulpanel__headtext {
+  flex: 1 1 12rem;
+  gap: 2px;
+}
+
+.noe-soulpanel .noe-soulpanel__title {
+  display: flex;
+  align-items: center;
+  gap: var(--noe-space-2);
+  margin: 0;
+  font-size: var(--noe-text-sm);
+  font-weight: 600;
+  line-height: 1.4;
+}
+
+.noe-soulpanel .noe-soulpanel__headtext p {
+  margin: 0;
+  color: var(--noe-text-faint);
+  font-size: var(--noe-text-xs);
+}
+
+.noe-soulpanel .noe-soulpanel__count {
+  padding: 0 var(--noe-space-1-5);
+  border: 0;
+  border-radius: var(--noe-radius-pill);
+  background: var(--noe-surface-3);
+  color: var(--noe-text-muted);
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 18px;
+}
+
+.noe-soulpanel__cardbody {
+  display: flex;
+  flex-direction: column;
+  gap: var(--noe-space-3);
+  min-width: 0;
+}
+
+.noe-soulpanel .noe-soulpanel__titleicon { flex: none; color: var(--noe-text-faint); }
+.noe-soulpanel .noe-soulpanel__tabs .noe-soulpanel__tab .noe-icon { flex: none; }
+
+.noe-soulpanel .noe-soulpanel__template { flex: none; color: var(--noe-action); }
+
+/* Row icon tile (routines by trigger, skills): the provider-card pattern in a compact size. */
+.noe-soulpanel__tile {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  align-self: flex-start;
+  border: 1px solid var(--noe-border);
+  border-radius: var(--noe-radius-sm);
+  background: var(--noe-surface-2);
+  color: var(--noe-text-muted);
+}
+
+.noe-routine[data-enabled="true"] .noe-soulpanel__tile { color: var(--noe-action); }
+.noe-soulpanel .noe-routine__lastrun { display: inline-flex; align-items: center; gap: var(--noe-space-1); }
+.noe-soulpanel .noe-rule__source { display: inline-flex; align-items: center; gap: var(--noe-space-1); }
+.noe-soulpanel .noe-rule__source .noe-icon { width: 12px; height: 12px; }
+
+.noe-soulpanel .noe-soulpanel__iconbtn { color: var(--noe-text-muted); }
+.noe-soulpanel .noe-soulpanel__iconbtn:hover { color: var(--noe-text); }
+.noe-soulpanel .noe-soulpanel__iconbtn[aria-pressed="true"] { background: var(--noe-action-soft); color: var(--noe-action); }
+
+.noe-soulpanel .noe-routine__run { gap: var(--noe-space-1-5); }
+.noe-soulpanel :is(.noe-rule__switch, .noe-routine__switch) { margin-left: var(--noe-space-1); }
+
+.noe-soulpanel__formtitle {
+  display: flex;
+  align-items: center;
+  gap: var(--noe-space-1-5);
+  margin: 0;
+  font-size: var(--noe-text-sm);
+  font-weight: 600;
+}
+
+.noe-soulpanel__formtitle .noe-icon { color: var(--noe-text-faint); }
+
+.noe-soulpanel__confirmtitle { display: flex; align-items: center; gap: var(--noe-space-2); }
+.noe-soulpanel__confirmtitle .noe-icon { color: var(--noe-status-failed); }
+
+.noe-soulpanel .noe-soulpanel__empty { margin: 0; line-height: 1.5; }
+
+.noe-rules__add {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--noe-space-2);
+}
+
+.noe-rules__add > input { flex: 1 1 14rem; min-width: 0; }
+.noe-rules__add > button { flex: none; }
+
+.noe-soulpanel .noe-rules__chip {
+  height: 32px;
+  border-style: dashed;
+  border-radius: var(--noe-radius-pill);
+  font-family: var(--noe-font-mono);
+  font-size: var(--noe-text-xs);
+}
+
+/* Rule / routine / skill rows. */
+.noe-soulpanel :is(.noe-rule, .noe-routine) {
+  gap: var(--noe-space-2) var(--noe-space-3);
+  padding: var(--noe-space-3);
+  border-color: var(--noe-border);
+  background: var(--noe-bg);
+}
+
+.noe-soulpanel .noe-rule[aria-busy="true"] { opacity: 0.7; }
+
+.noe-soulpanel :is(.noe-rule__actions, .noe-routine__actions) {
+  flex-wrap: wrap;
+  gap: var(--noe-space-2);
+  margin-left: auto;
+}
+
+.noe-soulpanel :is(.noe-rule__switch, .noe-routine__switch) { flex: none; }
+
+.noe-soulpanel .noe-routine__main { gap: var(--noe-space-1); }
+
+.noe-soulpanel .noe-routine__meta { align-items: center; }
+
+.noe-soulpanel .noe-routine__learn {
+  padding: 0 var(--noe-space-1-5);
+  font-size: 11px;
+  line-height: 18px;
+}
+
+.noe-soulpanel .noe-soulpanel__delete { color: var(--noe-text-faint); }
+
+.noe-soulpanel .noe-soulpanel__delete:hover {
+  background: color-mix(in oklab, var(--noe-status-failed) 12%, transparent);
+  color: var(--noe-status-failed);
+}
+
+/* Routine editor form. */
+.noe-soulpanel .noe-soulpanel__editor {
+  gap: var(--noe-space-4);
+  padding: var(--noe-space-4);
+  border-color: var(--noe-border-strong);
+  background: var(--noe-surface-2);
+}
+
+.noe-soulpanel .noe-soulpanel__editor--skill {
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+
+.noe-soulpanel__fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr));
+  gap: var(--noe-space-3);
+}
+
+.noe-soulpanel__field {
+  display: flex;
+  flex-direction: column;
+  gap: var(--noe-space-1-5);
+  min-width: 0;
+}
+
+.noe-soulpanel .noe-soulpanel__check {
+  display: flex;
+  align-items: center;
+  gap: var(--noe-space-3);
+}
+
+.noe-soulpanel .noe-soulpanel__formactions { flex-wrap: wrap; }
+
+@media (max-width: 600px) {
+  .noe-soulpanel :is(.noe-rule__actions, .noe-routine__actions) { width: 100%; margin-left: 0; }
+  .noe-soulpanel .noe-routine__actions > .noe-routine__run { flex: 1 1 auto; }
+  .noe-soulpanel :is(.noe-rule__actions, .noe-routine__actions) :is(.noe-rule__switch, .noe-routine__switch) { margin-left: auto; }
+  .noe-soulpanel .noe-soulpanel__formactions > button { flex: 1 1 auto; }
+  .noe-rules__add > button { flex: 1 1 100%; }
+}
+
+@media (pointer: coarse), (max-width: 900px) {
+  .noe-soulpanel .noe-rules__chip,
+  .noe-soulpanel .noe-soulpanel__tabs .noe-soulpanel__tab { min-height: 44px; }
+}
+
+/* BbSwitch keeps its 44×24 track on touch screens (noe.css gives every button a 44px minimum); an invisible
+   halo carries the 44px tap target instead. */
+.noe-soulpanel .noe-sp-switch {
+  position: relative;
+  flex: none;
+  min-width: 0;
+  min-height: 0;
+}
+
+.noe-soulpanel .noe-sp-switch::after {
+  content: "";
+  position: absolute;
+  inset: -10px -2px;
+}
+
+/* Delete confirmation (BbAlertDialog). */
+.noe-soulpanel__confirm { max-width: min(28rem, calc(100vw - 2 * var(--noe-space-4))); }
+
+/* ------------------------------------------------------------------ Code / Drive */
+
+.noe-drive__treeicon { flex: none; color: var(--noe-text-faint); }
+.noe-drive .noe-drive__count { margin-left: 0; }
+.noe-drive__treehead .noe-drive__treeactions { margin-left: auto; }
+
+.noe-drive__folder[aria-expanded="true"] .noe-drive__foldericon { color: var(--noe-text-muted); }
+
+.noe-drive__nomatch {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--noe-space-1-5);
+}
+
+.noe-drive__nomatch > .noe-icon { flex: none; color: var(--noe-text-faint); }
+.noe-drive__scroll > .noe-sp-empty { padding: var(--noe-space-5) var(--noe-space-3); }
+
+.noe-drive__note {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--noe-space-1-5);
+  margin: 0;
+  padding-inline: var(--noe-space-2);
+  color: var(--noe-text-muted);
+  font-size: var(--noe-text-xs);
+  line-height: 1.5;
+}
+
+.noe-sidepane .noe-drive__new { gap: var(--noe-space-2); }
+
+.noe-drive__new > input { width: 100%; min-width: 0; }
+
+.noe-drive .noe-drive__newactions {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--noe-space-2);
+}
+
+/* BbInputGroup filter with a search icon. */
+.noe-sidepane .noe-drive__filter {
+  height: 32px;
+  padding: 0;
+  border-color: var(--noe-border);
+  background: var(--noe-surface-2);
+}
+
+.noe-sidepane .noe-drive__filter .noe-icon { color: var(--noe-text-faint); }
+.noe-sidepane .noe-drive__filter .noe-drive__filterinput { height: 100%; padding: 0 var(--noe-space-2); font-size: var(--noe-text-xs); }
+
+.noe-code-preview {
+  display: flex;
+  align-items: center;
+  gap: var(--noe-space-2);
+}
+
+.noe-code-preview > .noe-icon { flex: none; margin-right: calc(-1 * var(--noe-space-1)); color: var(--noe-text-faint); }
+.noe-drive__note > .noe-icon { flex: none; margin-top: 2px; color: var(--noe-text-faint); }
+
+.noe-code-preview .noe-code-preview__badge {
+  gap: var(--noe-space-1);
+  padding: 0 var(--noe-space-1-5);
+  border-color: var(--noe-border-strong);
+  color: var(--noe-text-muted);
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 18px;
+}
+
+.noe-drive__keys kbd { margin-right: var(--noe-space-1); }
+
+/* Search file contents (live hosts). */
+.noe-csearch {
+  display: flex;
+  flex-direction: column;
+  gap: var(--noe-space-2);
+  padding-inline: var(--noe-space-2);
+}
+
+.noe-csearch__summary {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--noe-space-1-5);
+  min-height: 32px;
+  border-radius: var(--noe-radius-sm);
+  color: var(--noe-text-muted);
+  font-size: var(--noe-text-xs);
+  cursor: pointer;
+  list-style: none;
+}
+
+.noe-csearch__summary::-webkit-details-marker { display: none; }
+.noe-csearch__summary::marker { content: none; }
+
+.noe-csearch__chevron {
+  flex: none;
+  color: var(--noe-text-faint);
+  transition: transform var(--noe-dur-fast) var(--noe-ease);
+}
+
+.noe-csearch[open] > .noe-csearch__summary .noe-csearch__chevron { transform: rotate(90deg); }
+.noe-csearch__summary:hover,
+.noe-csearch[open] > .noe-csearch__summary { color: var(--noe-text); }
+
+.noe-csearch__summary:focus-visible {
+  outline: 2px solid var(--noe-action);
+  outline-offset: 2px;
+}
+
+.noe-csearch__form {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--noe-space-2);
+}
+
+.noe-csearch .noe-csearch__field {
+  flex: 1 1 10rem;
+  height: 32px;
+  border-color: var(--noe-border);
+  background: var(--noe-surface-2);
+}
+
+.noe-csearch .noe-csearch__field input { height: 100%; font-size: var(--noe-text-xs); }
+.noe-csearch .noe-csearch__field .noe-icon { color: var(--noe-text-faint); }
+
+.noe-csearch__status {
+  color: var(--noe-text-faint);
+  font-size: var(--noe-text-xs);
+}
+
+.noe-csearch__status > span { display: inline-flex; align-items: center; gap: var(--noe-space-1-5); }
+
+.noe-csearch__status:empty { display: none; }
+
+.noe-csearch__results {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-height: 16rem;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  list-style: none;
+}
+
+.noe-csearch__hit {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--noe-space-2);
+  width: 100%;
+  min-width: 0;
+  padding: var(--noe-space-1-5) var(--noe-space-2);
+  border-radius: var(--noe-radius-sm);
+  text-align: left;
+}
+
+.noe-csearch__hit:hover { background: var(--noe-surface-2); }
+
+.noe-csearch__hit:focus-visible {
+  outline: 2px solid var(--noe-action);
+  outline-offset: -2px;
+}
+
+.noe-csearch__fileicon { flex: none; margin-top: 2px; color: var(--noe-text-faint); }
+
+.noe-csearch__body {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.noe-csearch__pathrow { display: flex; min-width: 0; }
+
+.noe-csearch__path {
+  overflow: hidden;
+  color: var(--noe-text);
+  font-size: var(--noe-text-xs);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.noe-csearch__line { flex: none; color: var(--noe-text-faint); font-size: var(--noe-text-xs); }
+
+.noe-csearch__mark {
+  padding: 0 1px;
+  border-radius: 2px;
+  background: color-mix(in oklab, var(--noe-needs-you) 28%, transparent);
+  color: var(--noe-text);
+}
+
+.noe-csearch__text {
+  color: var(--noe-text-faint);
+  font-size: var(--noe-text-xs);
+  overflow-wrap: anywhere;
+}
+
+@media (pointer: coarse), (max-width: 900px) {
+  .noe-csearch__summary,
+  .noe-csearch__hit { min-height: 44px; }
+  .noe-sidepane .noe-drive__filter,
+  .noe-csearch .noe-csearch__field { height: 44px; }
+}
+
+/* ------------------------------------------------------------------ Diffs: file list and review findings */
+
+.noe-sidepane .noe-diffs__title { margin: var(--noe-space-4) 0 var(--noe-space-2); }
+
+.noe-sidepane .noe-diffs__file {
+  display: flex;
+  align-items: center;
+  gap: var(--noe-space-2);
+  width: 100%;
+  min-width: 0;
+  text-align: left;
+}
+
+.noe-diffs__fileicon { flex: none; color: var(--noe-text-faint); }
+
+.noe-diffs__path {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.noe-diffs__stat { flex: none; }
+
+.noe-sidepane .noe-findings { gap: var(--noe-space-3); }
+.noe-sidepane .noe-findings > .noe-sp-sectiontitle { margin: var(--noe-space-2) 0 0; }
+
+.noe-sidepane .noe-finding {
+  gap: var(--noe-space-2);
+  margin: 0;
+  padding: var(--noe-space-3) var(--noe-space-4);
+}
+
+.noe-sidepane .noe-finding header {
+  align-items: center;
+  gap: var(--noe-space-2);
+}
+
+.noe-finding .noe-finding__sev,
+.noe-finding .noe-finding__triage {
+  gap: var(--noe-space-1);
+  padding: 0 var(--noe-space-2);
+  font-size: 11px;
+  line-height: 18px;
+}
+
+.noe-finding .noe-finding__triage { margin-left: auto; color: var(--noe-text-muted); }
+.noe-finding__loc { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.noe-finding__title { font-size: var(--noe-text-sm); }
+.noe-finding .noe-finding__fix { align-self: flex-start; gap: var(--noe-space-1-5); }
+
+/* ------------------------------------------------------------------ Threads: tree, spawn form, inspector */
+
+.noe-ttree .noe-ttree__summarycounts > span { display: inline-flex; align-items: center; gap: var(--noe-space-1); }
+.noe-ttree .noe-ttree__summarycounts .noe-icon { width: 12px; height: 12px; color: var(--noe-text-faint); }
+.noe-ttree .noe-ttree__crumbsep { flex: none; width: 12px; height: 12px; }
+.noe-ttree__spawntitle { display: inline-flex; align-items: center; gap: var(--noe-space-1-5); }
+.noe-ttree__spawntitle > .noe-icon { flex: none; color: var(--noe-text-faint); }
+
+.noe-ttree .noe-ttree__addbtn {
+  gap: var(--noe-space-1);
+  height: 28px;
+  padding: 0 var(--noe-space-2);
+  border: 1px solid var(--noe-border);
+  font-family: var(--noe-font-mono);
+  font-size: 11px;
+}
+
+.noe-ttree .noe-ttree__addbtn:hover {
+  border-color: var(--noe-action-border);
+  background: var(--noe-action-soft);
+  color: var(--noe-action);
+}
+
+.noe-ttree .noe-ttree__statusbadge,
+.noe-ttree .noe-ttree__badge,
+.noe-ttree .noe-ttree__repo {
+  padding: 0 var(--noe-space-2);
+  font-size: 11px;
+  line-height: 18px;
+}
+
+.noe-ttree .noe-ttree__statusbadge { font-family: var(--noe-font-mono); }
+
+.noe-ttree__spawnrow > select { min-width: 9rem; }
+
+.noe-ttree__loading {
+  display: flex;
+  flex-direction: column;
+  gap: var(--noe-space-2);
+  padding: var(--noe-space-2) 0;
+}
+
+.noe-ttree .noe-ttree__actions { gap: var(--noe-space-2); padding-top: var(--noe-space-3); }
+
+@media (pointer: coarse), (max-width: 900px) {
+  .noe-ttree .noe-ttree__addbtn { min-height: 44px; }
+}
+
+@media (max-width: 640px) {
+  .noe-ttree .noe-ttree__actions > :is(button, a) { flex: 1 1 auto; }
+}
+
+/* ------------------------------------------------------------------ Project preview toolbar */
+
+.noe-preview .noe-preview__bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--noe-space-2);
+  container-type: inline-size;
+}
+
+.noe-preview .noe-preview__url {
+  display: flex;
+  flex: 1 1 10rem;
+  align-items: center;
+  gap: var(--noe-space-1-5);
+  min-width: 0;
+  height: 32px;
+  padding: 0 var(--noe-space-2);
+  border: 1px solid var(--noe-border);
+  border-radius: var(--noe-radius-pill);
+  background: var(--noe-surface-2);
+}
+
+.noe-preview__lock { flex: none; color: var(--noe-verified); }
+
+.noe-preview__urltext {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.noe-preview :is(.noe-preview__nav, .noe-preview__devices, .noe-preview__actions) {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 2px;
+}
+
+.noe-preview .noe-preview__devices {
+  padding: 2px;
+  border: 1px solid var(--noe-border);
+  border-radius: var(--noe-radius-sm);
+}
+
+.noe-preview .noe-preview__device.is-active { background: var(--noe-surface-3); color: var(--noe-action); }
+.noe-preview .noe-preview__actions { margin-left: auto; }
+
+/* Device widths: the frame stays centred and capped; the desktop width uses the whole pane. */
+.noe-preview__stage {
+  display: flex;
+  justify-content: center;
+  min-width: 0;
+}
+
+.noe-preview .noe-preview__frame { width: 100%; transition: max-width var(--noe-dur-slow) var(--noe-ease); }
+.noe-preview[data-device="tablet"] .noe-preview__frame { max-width: 768px; }
+.noe-preview[data-device="phone"] .noe-preview__frame { max-width: 390px; }
+
+/* Narrow panes: the URL takes its own row above the controls. */
+@container (max-width: 420px) {
+  .noe-preview .noe-preview__url { flex-basis: 100%; order: -1; }
+  .noe-preview .noe-preview__devices { display: none; }
+}
+
+.noe-preview .noe-preview__heading { text-transform: none; letter-spacing: 0; }
+
+.noe-preview .noe-preview__tile {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border-radius: var(--noe-radius-sm);
+  background: var(--noe-surface-2);
+  color: var(--noe-text-muted);
+}
+
+.noe-preview .noe-preview__meta,
+.noe-preview .noe-preview__note {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--noe-space-1);
+}
+
+.noe-preview .noe-preview__note { display: flex; align-items: flex-start; }
+.noe-preview .noe-preview__note > .noe-icon { flex: none; margin-top: 2px; }
+.noe-preview .noe-preview__blocked { gap: var(--noe-space-1); }
+
+.noe-preview .noe-preview__row { display: flex; flex-wrap: wrap; gap: var(--noe-space-2); }
+.noe-preview .noe-preview__row > input { flex: 1 1 14rem; min-width: 0; }
+.noe-preview .noe-preview__blocked { white-space: normal; font-size: 11px; }
+.noe-preview .noe-preview__error { margin: 0; }
+
+@media (prefers-reduced-motion: reduce) {
+  .noe-checklist .noe-checklist__bar,
+  .noe-sidepane .noe-sidepane__tabs .noe-sidepane__tab::after,
+  .noe-csearch__chevron,
+  .noe-preview .noe-preview__frame { transition: none; }
+}

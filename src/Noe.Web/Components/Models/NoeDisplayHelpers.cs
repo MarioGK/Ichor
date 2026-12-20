@@ -40,6 +40,15 @@ public static partial class NoeDisplayHelpers
         _ => "idle"
     };
 
+    /// <summary>Status icons used everywhere: working spins (loader-circle), waiting asks, failed crosses out, idle sleeps.</summary>
+    public static string StatusIcon(NoeBotStatus status) => status switch
+    {
+        NoeBotStatus.Working => "loader-circle",
+        NoeBotStatus.Waiting => "circle-alert",
+        NoeBotStatus.Failed => "circle-x",
+        _ => "moon"
+    };
+
     public static string StatusLabel(NoeBotStatus status) => status switch
     {
         NoeBotStatus.Working => "Working",

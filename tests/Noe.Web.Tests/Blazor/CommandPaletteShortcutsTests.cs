@@ -1,3 +1,4 @@
+using System.Text.RegularExpressions;
 using System.Diagnostics;
 using System.Net;
 using Microsoft.AspNetCore.Components;
@@ -134,6 +135,61 @@ public sealed class CommandPaletteShortcutsTests
     public void ParseProjectPath_IgnoresOtherRoutes(string path) =>
         Assert.Null(CommandPaletteCatalog.ParseProjectPath(path));
 
+    // ------------------------------------------------------------------ icon conventions
+
+    /// <summary>Matches a NoeIcon by name whether it renders from the sprite (<c>#icon-x</c>) or inline (<c>data-icon</c>).</summary>
+    private static string Icon(string name) => $"(?:data-icon=\"{Regex.Escape(name)}\"|#icon-{Regex.Escape(name)}\")";
+
+    /// <summary>An <c>&lt;svg&gt;</c> start tag that draws <paramref name="name"/> (inline attribute or sprite <c>&lt;use&gt;</c>).</summary>
+    private static string SvgIcon(string name) => $"<svg [^>]*(?:>\\s*<use [^>]*)?{Icon(name)}";
+
+    [Theory]
+    [InlineData("home", PaletteScope.Commands, "house")]
+    [InlineData("needs", PaletteScope.Commands, "hand")]
+    [InlineData("new-project", PaletteScope.Commands, "folder-plus")]
+    [InlineData("cmd-help", PaletteScope.Commands, "keyboard")]
+    [InlineData("p-noe", PaletteScope.Projects, "folder")]
+    [InlineData("t-123", PaletteScope.Threads, "message-square")]
+    [InlineData("team-abc", PaletteScope.Commands, "users")]
+    [InlineData("x-remote", PaletteScope.Threads, "message-square")]
+    public void IconFor_FollowsDomainConventions(string id, PaletteScope scope, string icon) =>
+        Assert.Equal(icon, CommandPaletteCatalog.IconFor(new PaletteEntry(id, "Label", "Category", scope, "/")));
+
+    [Fact]
+    public void IconFor_SettingsSectionsReuseTheSettingsNavigationIcon()
+    {
+        foreach (var (key, label, _) in CommandPaletteCatalog.SettingsSections)
+        {
+            var section = Noe.Web.Blazor.Components.Settings.SettingsSectionCatalog.Find(key);
+            Assert.NotNull(section);
+            Assert.Equal(section.Icon, CommandPaletteCatalog.IconFor(new PaletteEntry("s-" + key, label, "Settings", PaletteScope.Settings, "/settings/" + key)));
+        }
+    }
+
+    [Fact]
+    public void GroupIcons_CoverEveryPaletteAndShortcutGroup()
+    {
+        var groups = new[] { "Recent", "Go to", "Project Bots", "Threads", "Settings", "Commands", "Teams", "Search" }
+            .Concat(CommandPaletteCatalog.Shortcuts.Select(static s => s.Group));
+        Assert.All(groups, group => Assert.NotEqual("circle-dot", CommandPaletteCatalog.GroupIcon(group)));
+    }
+
+    [Fact]
+    public async Task NoMatches_ShowsIconEmptyStateWithGuidance()
+    {
+        await using var harness = await PaletteHarness.StartAsync("/");
+        await harness.RunAsync("palette.all");
+        await harness.WaitForAsync(h => h.Contains("class=\"noe-palette\"", StringComparison.Ordinal));
+        await harness.TypeAsync("zzqqxx");
+        var html = await harness.WaitForAsync(h => h.Contains("noe-palette__empty", StringComparison.Ordinal));
+        var text = WebUtility.HtmlDecode(html);
+
+        Assert.Contains("data-icon=\"search-x\"", html, StringComparison.Ordinal);
+        Assert.Contains("No matches for “zzqqxx”.", text, StringComparison.Ordinal);
+        Assert.Contains("narrow the search", text, StringComparison.Ordinal);
+        Assert.DoesNotContain("role=\"option\"", html, StringComparison.Ordinal);
+    }
+
     // ------------------------------------------------------------------ rendered palette
 
     [Fact]
@@ -145,8 +201,11 @@ public sealed class CommandPaletteShortcutsTests
         var text = WebUtility.HtmlDecode(html);
 
         Assert.Contains("data-scope=\"all\"", html, StringComparison.Ordinal);
+        // Each group header leads with its section icon, then the group name.
         foreach (var group in new[] { "Go to", "Project Bots", "Settings", "Commands" })
-            Assert.Contains($"class=\"noe-palette__group-label\" role=\"presentation\">{group}</li>", text, StringComparison.Ordinal);
+            Assert.Matches($"class=\"noe-palette__group-label\" role=\"presentation\">{SvgIcon(CommandPaletteCatalog.GroupIcon(group))}[\\s\\S]*?</svg>{Regex.Escape(group)}</li>", text);
+        // Every result leads with a domain icon tile.
+        Assert.Equal(Regex.Count(html, "role=\"option\""), Regex.Count(html, "class=\"noe-palette__tile\""));
         foreach (var key in SettingsKeys)
             Assert.Contains($"data-href=\"/settings/{key}\"", html, StringComparison.Ordinal);
         foreach (var project in harness.State.Projects)
@@ -167,7 +226,7 @@ public sealed class CommandPaletteShortcutsTests
         var html = await harness.WaitForAsync(h => h.Contains("data-scope=\"projects\"", StringComparison.Ordinal));
         var text = WebUtility.HtmlDecode(html);
 
-        Assert.Contains("class=\"noe-palette__scope\" aria-hidden=\"true\">Projects</span>", text, StringComparison.Ordinal);
+        Assert.Matches($"class=\"noe-palette__scope\" aria-hidden=\"true\">{SvgIcon("folder")}[\\s\\S]*?</svg>Projects</span>", text);
         Assert.Contains("Switch to a Project Bot", text, StringComparison.Ordinal);
         Assert.DoesNotContain("data-href=\"/settings/", html, StringComparison.Ordinal);
         Assert.DoesNotContain("data-kind=\"commands\"", html, StringComparison.Ordinal);
@@ -456,7 +515,7 @@ public sealed class CommandPaletteShortcutsTests
             services.AddNoeSeededProjections();
             services.AddSingleton<INoeRichProjectionReader>(static sp => sp.GetRequiredService<SeededNoeProjectionReader>());
             services.AddSingleton<NavigationManager>(new TestNavigationManager(route));
-            services.AddNoeBlazorUi();
+            services.AddNoeBlazorUi().AddBlueprintTestServices();
             var provider = services.BuildServiceProvider();
             await provider.GetRequiredService<NoeAppState>().EnsureInitializedAsync();
 
@@ -472,6 +531,8 @@ public sealed class CommandPaletteShortcutsTests
         }
 
         public Task RunAsync(string id) => _palette.RunShortcut(id);
+
+        public Task TypeAsync(string query) => _renderer.Dispatcher.InvokeAsync(() => _palette.SetQueryAsync(query));
 
         public async Task<string> WaitForAsync(Func<string, bool> predicate)
         {

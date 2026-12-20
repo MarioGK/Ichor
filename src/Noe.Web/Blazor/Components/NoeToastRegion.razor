@@ -1,23 +1,35 @@
-@* Polite live region for transient confirmations (attached, answered, captured, verified). *@
+@* Polite live region for transient confirmations (attached, answered, captured, verified).
+   NoeAppState owns the toast model; each toast renders as a BbAlert so it shares the app's alert visuals. *@
 <div class="noe-blz-toasts" role="status" aria-live="polite">
     @foreach (var toast in State.Toasts)
     {
         <div class="noe-blz-toast" data-kind="@toast.Kind" @key="toast.Id">
-            <div class="noe-blz-toast__text">
-                <strong>@toast.Title</strong>
-                @if (toast.Body is { Length: > 0 } body)
-                {
-                    <span>@body</span>
-                }
-            </div>
-            @if (toast.Undo is { } undo)
-            {
-                <button type="button" class="noe-btn noe-btn--sm noe-blz-touch" aria-label="Undo bot model change"
-                        @onclick="async () => { State.DismissToast(toast.Id); await undo(); }">Undo</button>
-            }
-            <button type="button" class="noe-btn noe-btn--ghost noe-btn--icon noe-btn--sm" aria-label="Dismiss" @onclick="() => State.DismissToast(toast.Id)">
-                <NoeIcon Name="x" Size="NoeSize.Xs" />
-            </button>
+            <BbAlert Variant="@Variant(toast.Kind)" AccentBorder="true" Class="noe-blz-toast__alert" role="presentation">
+                <div class="noe-blz-toast__row">
+                    <span class="noe-blz-toast__icon" aria-hidden="true"><NoeIcon Name="@IconFor(toast.Kind)" Size="NoeSize.Sm" /></span>
+                    <div class="noe-blz-toast__text">
+                        <BbAlertTitle As="strong" Class="noe-blz-toast__title">@toast.Title</BbAlertTitle>
+                        @if (toast.Body is { Length: > 0 } body)
+                        {
+                            <BbAlertDescription Class="noe-blz-toast__body">@body</BbAlertDescription>
+                        }
+                    </div>
+                    @if (toast.Undo is { } undo)
+                    {
+                        <BbButton Variant="ButtonVariant.Outline" Size="ButtonSize.Small" Class="noe-blz-touch noe-blz-toast__action" AriaLabel="Undo bot model change"
+                                  OnClick="async () => { State.DismissToast(toast.Id); await undo(); }"><NoeIcon Name="undo-2" Size="NoeSize.Sm" />Undo</BbButton>
+                    }
+                    <BbTooltip DelayDuration="500">
+                        <BbTooltipTrigger AsChild>
+                            <BbButton Variant="ButtonVariant.Ghost" Size="ButtonSize.IconSmall" Class="noe-blz-toast__close" AriaLabel="Dismiss"
+                                      OnClick="() => State.DismissToast(toast.Id)">
+                                <NoeIcon Name="x" Size="NoeSize.Xs" />
+                            </BbButton>
+                        </BbTooltipTrigger>
+                        <BbTooltipContent>Dismiss</BbTooltipContent>
+                    </BbTooltip>
+                </div>
+            </BbAlert>
         </div>
     }
 </div>
@@ -27,6 +39,23 @@
     private readonly HashSet<string> _scheduled = new(StringComparer.Ordinal);
 
     protected override IReadOnlySet<NoeStateArea>? ObservedAreas => Areas;
+
+    private static AlertVariant Variant(string? kind) => kind switch
+    {
+        "success" => AlertVariant.Success,
+        "warning" => AlertVariant.Warning,
+        "error" => AlertVariant.Danger,
+        _ => AlertVariant.Info
+    };
+
+    /// <summary>Status icon per toast kind: the same convention as status badges across the app.</summary>
+    public static string IconFor(string? kind) => kind switch
+    {
+        "success" => "circle-check",
+        "warning" => "triangle-alert",
+        "error" => "circle-x",
+        _ => "info"
+    };
 
     protected override void OnAfterRender(bool firstRender)
     {

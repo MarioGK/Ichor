@@ -1,159 +1,34 @@
-@* New Multi-Repo Project: one Project, one eternal Project Bot, 1..N attached repositories (alias + path + branch). *@
-@if (State.IsNewProjectOpen)
-{
-    <div class="noe-blz-overlay" @onclick="Close"></div>
-    <div class="noe-blz-modal" role="dialog" aria-modal="true" aria-labelledby="noe-newproj-title">
-        <form class="noe-blz-modal__form" @onsubmit="SubmitAsync" @onsubmit:preventDefault>
-            <header class="noe-blz-modal__header">
-                <h2 id="noe-newproj-title">New multi-repo project</h2>
-                <button type="button" class="noe-btn noe-btn--ghost noe-btn--icon noe-blz-touch" aria-label="Close" @onclick="Close">
-                    <NoeIcon Name="x" Size="NoeSize.Sm" />
-                </button>
-            </header>
-            <div class="noe-blz-modal__body">
-                <p class="noe-muted">The project gets one Project Bot that coordinates workers across every attached repository.</p>
-                <div class="noe-blz-grid2">
-                    <label class="noe-field">
-                        <span class="noe-label">Name</span>
-                        <input class="noe-input" required maxlength="80" @bind="_name" @bind:event="oninput" @bind:after="SyncSlug" placeholder="Edge Platform" />
-                    </label>
-                    <label class="noe-field">
-                        <span class="noe-label">Slug</span>
-                        <input class="noe-input noe-blz-mono" required maxlength="48" pattern="[a-z0-9][a-z0-9-]*" @bind="_slug" @bind:event="oninput" @bind:after="() => _slugEdited = true" placeholder="edge-platform" />
-                    </label>
-                </div>
-
-                <fieldset class="noe-blz-repos">
-                    <legend class="noe-label">Repositories</legend>
-                    @for (var i = 0; i < _repos.Count; i++)
-                    {
-                        var index = i;
-                        var repo = _repos[i];
-                        <div class="noe-blz-repos__row">
-                            <label class="noe-field">
-                                <span class="noe-label">Alias</span>
-                                <input class="noe-input noe-blz-mono" required maxlength="40" value="@repo.Alias"
-                                       @onchange="e => Update(index, 'a', e)" placeholder="api" />
-                            </label>
-                            <label class="noe-field noe-blz-repos__path">
-                                <span class="noe-label">Local path</span>
-                                <input class="noe-input noe-blz-mono" required value="@repo.LocalPath"
-                                       @onchange="e => Update(index, 'p', e)" placeholder="/srv/git/api" />
-                            </label>
-                            <label class="noe-field">
-                                <span class="noe-label">Branch</span>
-                                <input class="noe-input noe-blz-mono" value="@repo.Branch"
-                                       @onchange="e => Update(index, 'b', e)" placeholder="main" />
-                            </label>
-                            <button type="button" class="noe-btn noe-btn--ghost noe-btn--icon noe-blz-touch" aria-label="@($"Remove repository {index + 1}")"
-                                    disabled="@(_repos.Count == 1)" @onclick="() => Remove(index)">
-                                <NoeIcon Name="trash-2" Size="NoeSize.Sm" />
-                            </button>
-                        </div>
-                    }
-                    <button type="button" class="noe-btn noe-btn--secondary noe-blz-touch" @onclick="Add">
-                        <NoeIcon Name="plus" Size="NoeSize.Sm" />Add repository
-                    </button>
-                </fieldset>
-                @if (_error is not null)
-                {
-                    <p class="noe-error" role="alert">@_error</p>
-                }
+@* New Multi-Repo Project dialog. BbDialog owns the overlay, focus trap, scroll lock, Escape and focus return;
+   NewProjectForm holds the fields and submit logic. *@
+<BbDialog Open="State.IsNewProjectOpen" OpenChanged="OnOpenChanged">
+    <BbDialogContent Class="noe-newproj" ShowClose="false">
+        <BbDialogHeader Class="noe-newproj__header">
+            <span class="noe-newproj__headtile" aria-hidden="true"><NoeIcon Name="folder-plus" Size="NoeSize.Sm" /></span>
+            <div class="noe-newproj__headtext">
+                <BbDialogTitle Class="noe-newproj__title">New multi-repo project</BbDialogTitle>
+                <BbDialogDescription Class="noe-newproj__description">
+                    The project gets one Project Bot that coordinates workers across every attached repository.
+                </BbDialogDescription>
             </div>
-            <footer class="noe-blz-modal__footer">
-                <button type="button" class="noe-btn noe-blz-touch" @onclick="Close">Cancel</button>
-                <button type="submit" class="noe-btn noe-btn--accent noe-blz-touch" disabled="@_busy">
-                    @(_busy ? "Creating…" : "Create project")
-                </button>
-            </footer>
-        </form>
-    </div>
-}
+        </BbDialogHeader>
+        <NewProjectForm />
+        @* Last in DOM order so the focus trap lands on the Name field first; pinned top-right by CSS. *@
+        <BbDialogClose AsChild>
+            <BbButton Variant="ButtonVariant.Ghost" Size="ButtonSize.Icon" Class="noe-blz-touch noe-newproj__close" AriaLabel="Close">
+                <NoeIcon Name="x" Size="NoeSize.Sm" />
+            </BbButton>
+        </BbDialogClose>
+    </BbDialogContent>
+</BbDialog>
 
 @code {
     private static readonly IReadOnlySet<NoeStateArea> Areas = new HashSet<NoeStateArea> { NoeStateArea.Shell };
 
-    private string _name = string.Empty;
-    private string _slug = string.Empty;
-    private bool _slugEdited;
-    private List<NoeRepoDraft> _repos = [new(string.Empty, string.Empty)];
-    private string? _error;
-    private bool _busy;
-
     protected override IReadOnlySet<NoeStateArea>? ObservedAreas => Areas;
 
-    private void SyncSlug()
+    private void OnOpenChanged(bool open)
     {
-        if (_slugEdited && _slug.Length > 0)
-            return;
-        var chars = _name.Trim().ToLowerInvariant().Select(static c => char.IsAsciiLetterOrDigit(c) ? c : '-').ToArray();
-        _slug = string.Join('-', new string(chars).Split('-', StringSplitOptions.RemoveEmptyEntries));
-    }
-
-    private void Update(int index, char field, ChangeEventArgs e)
-    {
-        var value = e.Value?.ToString() ?? string.Empty;
-        var current = _repos[index];
-        var repo = field switch
-        {
-            'a' => current with { Alias = value },
-            'p' => current with { LocalPath = value },
-            _ => current with { Branch = value.Length == 0 ? "main" : value }
-        };
-        _repos[index] = repo;
-        if (repo.Alias.Length == 0 && repo.LocalPath.Length > 0)
-            _repos[index] = repo with { Alias = System.IO.Path.GetFileName(repo.LocalPath.TrimEnd('/', '\\')) };
-    }
-
-    private void Add() => _repos.Add(new(string.Empty, string.Empty));
-
-    private void Remove(int index)
-    {
-        if (_repos.Count > 1)
-            _repos.RemoveAt(index);
-    }
-
-    private void Close()
-    {
-        _error = null;
-        State.SetNewProjectOpen(false);
-    }
-
-    private async Task SubmitAsync()
-    {
-        _error = null;
-        if (string.IsNullOrWhiteSpace(_name) || string.IsNullOrWhiteSpace(_slug))
-        {
-            _error = "Name and slug are required.";
-            return;
-        }
-
-        var aliases = _repos.Select(static r => r.Alias.Trim()).Where(static a => a.Length > 0).ToArray();
-        if (aliases.Length != aliases.Distinct(StringComparer.OrdinalIgnoreCase).Count())
-        {
-            _error = "Each repository needs a unique alias.";
-            return;
-        }
-
-        _busy = true;
-        try
-        {
-            var project = await State.CreateProjectAsync(new NoeCreateProjectRequest(_name.Trim(), _slug.Trim(), null, _repos.ToArray()));
-            if (project is not null)
-            {
-                _name = _slug = string.Empty;
-                _slugEdited = false;
-                _repos = [new(string.Empty, string.Empty)];
-                Nav?.NavigateTo($"/p/{project.Slug}");
-            }
-        }
-        catch (Exception ex) when (ex is InvalidOperationException or ArgumentException)
-        {
-            _error = ex.Message;
-        }
-        finally
-        {
-            _busy = false;
-        }
+        if (open != State.IsNewProjectOpen)
+            State.SetNewProjectOpen(open);
     }
 }

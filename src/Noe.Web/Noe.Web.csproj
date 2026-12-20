@@ -19,5 +19,6 @@
     <PackageReference Include="Markdig" />
     <PackageReference Include="DiffPlex" />
     <PackageReference Include="Lib.Net.Http.WebPush" />
+    <PackageReference Include="BlazorBlueprint.Components" />
   </ItemGroup>
 </Project>

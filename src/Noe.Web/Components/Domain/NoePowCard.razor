@@ -168,10 +168,10 @@
 
     private static string OutcomeIcon(NoeCheckOutcome outcome) => outcome switch
     {
-        NoeCheckOutcome.Passed => "check-circle",
-        NoeCheckOutcome.Failed => "x",
-        NoeCheckOutcome.Running => "clock",
-        _ => "square"
+        NoeCheckOutcome.Passed => "circle-check",
+        NoeCheckOutcome.Failed => "circle-x",
+        NoeCheckOutcome.Running => "loader-circle",
+        _ => "circle-dashed"
     };
 
     private static string OutcomeColor(NoeCheckOutcome outcome) => outcome switch

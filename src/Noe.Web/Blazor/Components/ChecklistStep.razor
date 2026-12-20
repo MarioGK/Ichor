@@ -1,9 +1,11 @@
-@* One Live Mission Checklist row: [✓] / [▶] / [!] / [ ] marker, status, live 1-line worker heartbeat,
-   1-click jump to the worker thread or approve a Needs You gate. *@
-<li class="noe-mstep" data-state="@NoeMissionChecklist.StateToken(Item.Status)" data-work-item-id="@Item.WorkItemId"
+@* One Live Mission Checklist row: status icon (circle-check / spinning loader-circle / circle-dashed / circle-alert / circle-x),
+   number + title, a worker heartbeat row (cpu), an evidence row (shield-check), a status badge carrying the same icon, and
+   per-step actions (approve a Needs You gate, jump to the worker thread). side-pane.css *@
+<li class="noe-mstep" data-state="@StateToken" data-work-item-id="@Item.WorkItemId"
     aria-current="@(IsCurrent ? "step" : null)">
-    <span class="noe-mstep__box" data-state="@NoeMissionChecklist.StateToken(Item.Status)"
-          aria-hidden="true">@NoeMissionChecklist.Marker(Item.Status)</span>
+    <span class="noe-mstep__icon" data-state="@StateToken" aria-hidden="true">
+        <NoeIcon Name="@StatusIcon(Item.Status)" Size="NoeSize.Sm" Class="@(Item.Status == WorkItemStatus.Running ? "noe-sp-spin" : null)" />
+    </span>
     <div class="noe-mstep__main">
         <div class="noe-mstep__line">
             @if (Number is { } n)
@@ -15,44 +17,55 @@
         @if (Item.Status == WorkItemStatus.Running)
         {
             <div class="noe-mstep__heartbeat" data-noe-heartbeat>
-                <span class="noe-blz-pulse" aria-hidden="true"></span>
+                <NoeIcon Name="cpu" Size="NoeSize.Xs" Class="noe-mstep__rowicon" />
                 <span class="noe-mstep__heartbeattext">@(Item.LiveStatusLine ?? "Worker starting…")</span>
                 @if (Item.LastHeartbeatAt is { } beat)
                 {
-                    <span class="noe-mstep__ago">@NoeUiFormat.Relative(beat, Now)</span>
+                    <span class="noe-mstep__ago noe-num">@NoeUiFormat.Relative(beat, Now)</span>
                 }
             </div>
         }
         else if (Item.Status == WorkItemStatus.NeedsYou)
         {
             <div class="noe-mstep__needs">
-                <span class="noe-mstep__reason">@(Item.ApprovalReason ?? Item.LiveStatusLine ?? "Waiting for your approval.")</span>
+                <span class="noe-mstep__reason"><NoeIcon Name="hand" Size="NoeSize.Xs" Class="noe-mstep__rowicon" />@(Item.ApprovalReason ?? Item.LiveStatusLine ?? "Waiting for your approval.")</span>
                 @if (OnApprove.HasDelegate)
                 {
-                    <button type="button" class="noe-btn noe-btn--accent noe-btn--sm noe-blz-touch" @onclick="() => OnApprove.InvokeAsync(Item)">Approve</button>
+                    <BbButton Size="ButtonSize.Small" Class="noe-mstep__approve noe-blz-touch" Loading="_approving" LoadingText="Approving…" OnClick="ApproveAsync"><NoeIcon Name="check" Size="NoeSize.Xs" />Approve</BbButton>
                 }
             </div>
         }
         else if (Item.Status == WorkItemStatus.Failed && Item.LiveStatusLine is { Length: > 0 } failure)
         {
-            <div class="noe-mstep__failed">@failure</div>
+            <div class="noe-mstep__failed"><NoeIcon Name="triangle-alert" Size="NoeSize.Xs" Class="noe-mstep__rowicon" />@failure</div>
         }
         else if (Item.Status == WorkItemStatus.Done && Item.ProofSummary is { Length: > 0 } proof)
         {
-            <div class="noe-mstep__proof"><strong>Evidence</strong> @proof</div>
+            <div class="noe-mstep__proof"><NoeIcon Name="shield-check" Size="NoeSize.Xs" Class="noe-mstep__rowicon" /><strong>Evidence</strong> @proof</div>
         }
     </div>
-    <span class="noe-mstep__status">@NoeMissionChecklist.StatusLabel(Item.Status)</span>
+    <BbBadge Variant="@BadgeFor(Item.Status)" Class="noe-mstep__status" data-state="@StateToken">@NoeMissionChecklist.StatusLabel(Item.Status)</BbBadge>
     @if (Item.WorkerThreadId is { } worker && ProjectSlug is { Length: > 0 })
     {
-        <a class="noe-mstep__jump noe-blz-touch" href="@($"/p/{ProjectSlug}/t/{worker.Value}")" aria-label="@($"Open worker thread for {Item.Title}")">
-            <NoeIcon Name="external-link" Size="NoeSize.Xs" />
-        </a>
+        var jump = JumpButton($"/p/{ProjectSlug}/t/{worker.Value}");
+        @* BbTooltip needs JS interop; static renders without it keep the aria-label and a native title. *@
+        @if (Optional<IJSRuntime>() is not null)
+        {
+            <BbTooltip DelayDuration="400" Placement="PopoverPlacement.Left">
+                <BbTooltipTrigger AsChild>@jump</BbTooltipTrigger>
+                <BbTooltipContent Class="noe-sidepane__tip">Open worker thread</BbTooltipContent>
+            </BbTooltip>
+        }
+        else
+        {
+            @jump
+        }
     }
 </li>
 
 @code {
     private static readonly IReadOnlySet<NoeStateArea> NoAreas = new HashSet<NoeStateArea>();
+    private bool _approving;
 
     [Parameter, EditorRequired] public WorkItemSummary Item { get; set; } = default!;
     [Parameter] public int? Number { get; set; }
@@ -62,4 +75,55 @@
     [Parameter] public DateTimeOffset Now { get; set; } = DateTimeOffset.UtcNow;
 
     protected override IReadOnlySet<NoeStateArea>? ObservedAreas => NoAreas;
+
+    private string StateToken => NoeMissionChecklist.StateToken(Item.Status);
+
+    private RenderFragment JumpButton(string href) => __builder =>
+    {
+        <BbButton Href="@href" Variant="ButtonVariant.Ghost" Size="ButtonSize.IconSmall" Class="noe-mstep__jump noe-blz-touch"
+                  AriaLabel="@($"Open worker thread for {Item.Title}")">
+            <NoeIcon Name="arrow-up-right" Size="NoeSize.Xs" />
+        </BbButton>
+    };
+
+    /// <summary>Done / Running / Queued / Needs you / Failed each get their own soft badge; side-pane.css tints them with the status tokens.</summary>
+    internal static BadgeVariant BadgeFor(WorkItemStatus status) => status switch
+    {
+        WorkItemStatus.Done => BadgeVariant.SoftSuccess,
+        WorkItemStatus.Running => BadgeVariant.SoftInfo,
+        WorkItemStatus.NeedsYou => BadgeVariant.SoftWarning,
+        WorkItemStatus.Failed => BadgeVariant.SoftDestructive,
+        WorkItemStatus.Queued => BadgeVariant.Soft,
+        _ => BadgeVariant.Outline
+    };
+
+    /// <summary>
+    /// The one status icon per work-item state (Noe conventions): done circle-check, running loader-circle (spun by
+    /// <c>.noe-sp-spin</c>), queued circle-dashed, needs you circle-alert, failed circle-x, to do circle.
+    /// </summary>
+    internal static string StatusIcon(WorkItemStatus status) => status switch
+    {
+        WorkItemStatus.Done => "circle-check",
+        WorkItemStatus.Running => "loader-circle",
+        WorkItemStatus.Queued => "circle-dashed",
+        WorkItemStatus.NeedsYou => "circle-alert",
+        WorkItemStatus.Failed => "circle-x",
+        WorkItemStatus.Archived => "archive",
+        _ => "circle"
+    };
+
+    private async Task ApproveAsync()
+    {
+        if (_approving)
+            return;
+        _approving = true;
+        try
+        {
+            await OnApprove.InvokeAsync(Item);
+        }
+        finally
+        {
+            _approving = false;
+        }
+    }
 }

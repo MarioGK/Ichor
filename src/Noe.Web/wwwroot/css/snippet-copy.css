@@ -1,15 +1,51 @@
+/* Copy controls for code (NoeCopyButton, BbButton Ghost) and the buttons noe-ui.js adds after Markdown code.
+   noe-ui.js writes "Copied" into data-copy-feedback; the bubble below shows it next to the button. */
 .noe-copy {
   position: relative;
 }
 
+.noe-copy--icon {
+  padding: 0;
+}
+
+/* Inline code: the script's text glyph is replaced by the sprite's copy icon (a mask, so it follows the color). */
 .noe-copy--inline {
-  min-inline-size: 1.65rem;
-  min-block-size: 1.65rem;
-  padding: 0 .2rem;
-  margin-inline: .18rem;
-  vertical-align: baseline;
-  line-height: 1;
-  color: var(--noe-text-muted);
+  display: inline-grid;
+  place-items: center;
+  width: 24px;
+  min-width: 24px;
+  height: 24px;
+  min-height: 24px;
+  margin-inline: var(--noe-space-1);
+  padding: 0;
+  border: 0;
+  border-radius: var(--noe-radius-sm);
+  background: transparent;
+  vertical-align: middle;
+  color: var(--noe-text-faint);
+  font-size: 0;
+  line-height: 0;
+  cursor: pointer;
+}
+
+.noe-copy--inline::before {
+  content: "";
+  width: 14px;
+  height: 14px;
+  background: currentColor;
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect width='14' height='14' x='8' y='8' rx='2'/%3E%3Cpath d='M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2'/%3E%3C/svg%3E") center / contain no-repeat;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect width='14' height='14' x='8' y='8' rx='2'/%3E%3Cpath d='M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2'/%3E%3C/svg%3E") center / contain no-repeat;
+}
+
+.noe-copy--inline:hover,
+.noe-copy--inline:focus-visible {
+  background: var(--noe-surface-3);
+  color: var(--noe-text);
+}
+
+.noe-copy--inline:focus-visible {
+  outline: 2px solid var(--noe-focus-ring);
+  outline-offset: 1px;
 }
 
 .noe-copy--block {
@@ -20,14 +56,29 @@
 .noe-copy[data-copy-feedback]::after {
   content: attr(data-copy-feedback);
   position: absolute;
-  inset-block-end: calc(100% + .25rem);
+  inset-block-end: calc(100% + var(--noe-space-1));
   inset-inline-end: 0;
   z-index: 2;
-  padding: .25rem .5rem;
+  padding: var(--noe-space-1) var(--noe-space-2);
   border: 1px solid var(--noe-border-strong);
-  border-radius: .35rem;
+  border-radius: var(--noe-radius-sm);
   color: var(--noe-text);
   background: var(--noe-surface-2);
+  font-size: var(--noe-text-xs);
+  line-height: var(--noe-leading-tight);
   white-space: nowrap;
   pointer-events: none;
+}
+
+@media (pointer: coarse) {
+  /* A 44px hit area around the 24px inline icon without pushing the text apart. */
+  .noe-copy--inline {
+    position: relative;
+  }
+
+  .noe-copy--inline:not([data-copy-feedback])::after {
+    content: "";
+    position: absolute;
+    inset: -10px;
+  }
 }

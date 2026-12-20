@@ -1,82 +1,84 @@
-<section class="noe-card" @ref="_panel" aria-label="Personal preferences">
-    <header class="noe-card__header">
-        <div>
-            <h2 class="noe-card__title">Chat and editor</h2>
-            <p class="noe-card__subtitle">Adjust how you read and write in Noe.</p>
+@* Browser-local preferences. noe-preferences.js owns the values: it fills every [data-preference] select and saves changes. *@
+<BbCard Class="noe-bbcard noe-settings-card noe-settings-card--half" role="region" aria-label="Personal preferences" data-settings-card="chat">
+    <BbCardHeader Class="noe-settings-card__header">
+        <span class="noe-settings-card__icon" aria-hidden="true"><NoeIcon Name="message-square" Size="NoeSize.Sm" /></span>
+        <div class="noe-settings-card__heading">
+            <BbCardTitle As="h2" Class="noe-settings-card__title">Chat and editor</BbCardTitle>
+            <BbCardDescription Class="noe-settings-card__description">Adjust how you read and write in Noe.</BbCardDescription>
         </div>
-    </header>
-    <div class="noe-settings__grid">
-        <label class="noe-field">Conversation spacing
-            <select class="noe-select" data-preference="density">
-                <option value="comfortable">Comfortable</option>
-                <option value="compact">Compact</option>
-            </select>
-        </label>
-        <label class="noe-field">Message timestamps
-            <select class="noe-select" data-preference="timestamps">
-                <option value="show">Show</option>
-                <option value="hide">Hide</option>
-            </select>
-        </label>
-        <label class="noe-field">Project status badges
-            <select class="noe-select" data-preference="badges">
-                <option value="show">Show</option>
-                <option value="hide">Hide</option>
-            </select>
-        </label>
-        <label class="noe-field">Interface motion
-            <select class="noe-select" data-preference="motion">
-                <option value="device">Follow device</option>
-                <option value="reduce">Reduce motion</option>
-            </select>
-        </label>
-        <label class="noe-field">Editor text size
-            <select class="noe-select" data-preference="fontSize">
-                @foreach (var size in new[] { 12, 13, 14, 16, 18, 20 })
-                {
-                    <option value="@size" selected="@(size == 13)">@size px</option>
-                }
-            </select>
-        </label>
-    </div>
-</section>
+    </BbCardHeader>
+    <BbCardContent Class="noe-settings-card__content">
+        <div class="noe-settings__fields" @ref="_panel">
+            @foreach (var (name, label, icon, options) in ChatFields)
+            {
+                <BbField>
+                    <BbFieldLabel For="@($"noe-pref-{name}")" Class="noe-settings__iconlabel"><NoeIcon Name="@icon" Size="NoeSize.Xs" />@label</BbFieldLabel>
+                    <BbNativeSelect TValue="string" Id="@($"noe-pref-{name}")" data-preference="@name">
+                        @foreach (var (value, text) in options)
+                        {
+                            <option value="@value">@text</option>
+                        }
+                    </BbNativeSelect>
+                </BbField>
+            }
+            <BbField>
+                <BbFieldLabel For="noe-pref-fontSize" Class="noe-settings__iconlabel"><NoeIcon Name="type" Size="NoeSize.Xs" />Editor text size</BbFieldLabel>
+                <BbNativeSelect TValue="string" Id="noe-pref-fontSize" data-preference="fontSize">
+                    @foreach (var size in new[] { 12, 13, 14, 16, 18, 20 })
+                    {
+                        <option value="@size" selected="@(size == 13)">@size px</option>
+                    }
+                </BbNativeSelect>
+            </BbField>
+        </div>
+    </BbCardContent>
+</BbCard>
 
-<section class="noe-card" @ref="_diffPanel" aria-label="Diff preferences">
-    <header class="noe-card__header">
-        <h2 class="noe-card__title">Diffs</h2>
-    </header>
-    <div class="noe-settings__grid">
-        <label class="noe-field">Layout
-            <select class="noe-select" data-preference="diffLayout">
-                <option value="auto">Automatic</option>
-                <option value="inline">Inline</option>
-                <option value="split">Side by side</option>
-            </select>
-        </label>
-        <label class="noe-field">Leading and trailing whitespace
-            <select class="noe-select" data-preference="diffWhitespace">
-                <option value="ignore">Ignore changes</option>
-                <option value="show">Show changes</option>
-            </select>
-        </label>
-        <label class="noe-field">Word wrap
-            <select class="noe-select" data-preference="diffWrap">
-                <option value="off">Off</option>
-                <option value="on">On</option>
-            </select>
-        </label>
-        <label class="noe-field">Unchanged lines
-            <select class="noe-select" data-preference="diffUnchanged">
-                <option value="hide">Collapse long regions</option>
-                <option value="show">Show all</option>
-            </select>
-        </label>
-    </div>
-</section>
+<BbCard Class="noe-bbcard noe-settings-card noe-settings-card--half" role="region" aria-label="Diff preferences" data-settings-card="diffs">
+    <BbCardHeader Class="noe-settings-card__header">
+        <span class="noe-settings-card__icon" aria-hidden="true"><NoeIcon Name="file-diff" Size="NoeSize.Sm" /></span>
+        <div class="noe-settings-card__heading">
+            <BbCardTitle As="h2" Class="noe-settings-card__title">Diffs</BbCardTitle>
+            <BbCardDescription Class="noe-settings-card__description">How changes appear in reviews and the editor.</BbCardDescription>
+        </div>
+    </BbCardHeader>
+    <BbCardContent Class="noe-settings-card__content">
+        <div class="noe-settings__fields" @ref="_diffPanel">
+            @foreach (var (name, label, icon, options) in DiffFields)
+            {
+                <BbField>
+                    <BbFieldLabel For="@($"noe-pref-{name}")" Class="noe-settings__iconlabel"><NoeIcon Name="@icon" Size="NoeSize.Xs" />@label</BbFieldLabel>
+                    <BbNativeSelect TValue="string" Id="@($"noe-pref-{name}")" data-preference="@name">
+                        @foreach (var (value, text) in options)
+                        {
+                            <option value="@value">@text</option>
+                        }
+                    </BbNativeSelect>
+                </BbField>
+            }
+        </div>
+    </BbCardContent>
+</BbCard>
 
 @code {
     private ElementReference _panel;
     private ElementReference _diffPanel;
+
+    private static readonly (string Name, string Label, string Icon, (string Value, string Text)[] Options)[] ChatFields =
+    [
+        ("density", "Conversation spacing", "rows-3", [("comfortable", "Comfortable"), ("compact", "Compact")]),
+        ("timestamps", "Message timestamps", "clock", [("show", "Show"), ("hide", "Hide")]),
+        ("badges", "Project status badges", "circle-dot", [("show", "Show"), ("hide", "Hide")]),
+        ("motion", "Interface motion", "wind", [("device", "Follow device"), ("reduce", "Reduce motion")])
+    ];
+
+    private static readonly (string Name, string Label, string Icon, (string Value, string Text)[] Options)[] DiffFields =
+    [
+        ("diffLayout", "Layout", "columns-2", [("auto", "Automatic"), ("inline", "Inline"), ("split", "Side by side")]),
+        ("diffWhitespace", "Leading and trailing whitespace", "pilcrow", [("ignore", "Ignore changes"), ("show", "Show changes")]),
+        ("diffWrap", "Word wrap", "wrap-text", [("off", "Off"), ("on", "On")]),
+        ("diffUnchanged", "Unchanged lines", "fold-vertical", [("hide", "Collapse long regions"), ("show", "Show all")])
+    ];
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {

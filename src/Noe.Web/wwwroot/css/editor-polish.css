@@ -1,92 +1,9 @@
 /* ============================================================================
- * Editor polish: side-pane tabs, expand mode, Code / Drive workspace (file tree,
+ * Editor polish: Code / Drive workspace (file tree,
  * breadcrumb toolbar), Monaco chrome and Soul & Rules editing.
  * Load after blazor-app.css, t3-mobile-shell.css and chat-polish.css. Only overrides;
  * uses the shared OLED tokens and never redefines them.
  * ========================================================================= */
-
-/* ---------------------------------------------------------------- side-pane tabs */
-
-.noe-sidepane__tabs {
-  container: noe-sptabs / inline-size;
-}
-
-@media (width > 860px) {
-  .noe-sidepane .noe-sidepane__tab {
-    height: 32px;
-    min-width: 32px;
-    padding: 0 8px;
-    gap: 6px;
-  }
-
-  .noe-sidepane__tab .noe-sidepane__tablabel {
-    display: none;
-  }
-
-  .noe-sidepane__tab.is-active .noe-sidepane__tablabel {
-    display: inline;
-  }
-
-  /* Wide or expanded pane: every tab shows its short label, so nothing hides behind a tooltip. */
-  @container noe-sptabs (min-width: 480px) {
-    .noe-sidepane__tab .noe-sidepane__tablabel {
-      display: inline;
-    }
-  }
-}
-
-.noe-sidepane__tab.is-active .noe-icon {
-  color: var(--noe-action);
-}
-
-.noe-sidepane__expand {
-  position: sticky;
-  right: 28px;
-  z-index: 2;
-  flex: none;
-  margin-left: auto;
-  background: var(--noe-surface-1);
-  box-shadow: -8px 0 8px var(--noe-surface-1);
-}
-
-.noe-sidepane__expand + .noe-sidepane__close {
-  margin-left: 2px;
-  box-shadow: none;
-}
-
-.noe-sidepane__expand[aria-pressed="true"] {
-  color: var(--noe-action);
-}
-
-@media (pointer: coarse), (max-width: 900px) {
-  .noe-sidepane__expand {
-    right: 46px;
-  }
-}
-
-@media (max-width: 860px) {
-  .noe-sidepane__expand {
-    display: none;
-  }
-
-  .noe-sidepane__expand + .noe-sidepane__close {
-    margin-left: auto;
-  }
-}
-
-/* ---------------------------------------------------------------- expand (focus) mode */
-
-@media (width > 1180px) {
-  .noe-botpage[data-pane-open="true"]:has(> .noe-sidepane[data-expanded="true"]) {
-    grid-template-columns: minmax(0, 1fr) clamp(480px, 100% - 400px, 1120px);
-  }
-}
-
-@media (860px < width <= 1180px) {
-  .noe-botpage[data-pane-open="true"] .noe-sidepane[data-expanded="true"] {
-    width: min(1120px, calc(100vw - 96px));
-  }
-}
 
 /* ---------------------------------------------------------------- Code / Drive workspace */
 
@@ -445,9 +362,9 @@
 }
 
 .noe-monaco[data-noe-monaco="editor"] .noe-monaco__toolbar {
-  gap: 4px 6px;
-  min-height: 36px;
-  padding: 4px 6px 4px 10px;
+  gap: var(--noe-space-1) var(--noe-space-1-5);
+  min-height: 40px;
+  padding: var(--noe-space-1) var(--noe-space-1) var(--noe-space-1) var(--noe-space-3);
 }
 
 .noe-monaco__crumbs {
@@ -478,8 +395,51 @@
 }
 
 .noe-monaco__crumbsep {
-  padding: 0 3px;
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  margin-inline: calc(var(--noe-space-1) / 2);
+  vertical-align: -1px;
   opacity: 0.7;
+}
+
+/* File-type icon leading the breadcrumb (coloured by extension through .noe-dt-filetype). */
+.noe-monaco__fileicon {
+  flex: none;
+  margin-right: var(--noe-space-1-5);
+}
+
+/* The wrap toggle always shows its icon; the label hides on tight toolbars (see the 449px query below). */
+.noe-monaco__wrap .noe-wrap-icon {
+  display: inline-block;
+}
+
+.noe-monaco__noticetext {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--noe-space-1-5);
+}
+
+.noe-monaco__noticeicon {
+  color: var(--noe-status-waiting);
+}
+
+.noe-monaco__notice[data-notice="restored"] .noe-monaco__noticeicon {
+  color: var(--noe-action);
+}
+
+/* Diff editor path: file-type icon plus a truncating name. */
+.noe-monaco--diff .noe-monaco__path {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--noe-space-1-5);
+  min-width: 0;
+}
+
+.noe-monaco__pathtext {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .noe-monaco__crumbfile {
@@ -500,27 +460,18 @@
   display: flex;
   flex: none;
   align-items: center;
-  gap: 2px;
+  gap: var(--noe-space-1);
   margin-left: auto;
 }
 
-.noe-monaco[data-noe-monaco="editor"] .noe-monaco__actions .noe-monaco__langpick {
-  margin: 0 2px 0 0;
-}
-
-.noe-monaco[data-noe-monaco="editor"] .noe-monaco__lang {
-  width: auto;
-  max-width: 118px;
-  min-height: 26px;
-  height: 26px;
-  padding: 0 6px;
-  border-color: var(--noe-border);
-  background-color: var(--noe-surface-1);
+/* Bb native select: compact, muted, keeps Bb's own chevron. */
+.noe-monaco .noe-monaco__lang {
+  max-width: 8.5rem;
+  margin-right: var(--noe-space-1);
   color: var(--noe-text-muted);
-  font-size: 12px;
 }
 
-.noe-monaco[data-noe-monaco="editor"] .noe-monaco__lang:hover {
+.noe-monaco .noe-monaco__lang:hover {
   color: var(--noe-text);
 }
 
@@ -581,6 +532,30 @@
   font-style: normal;
 }
 
+/* Diff editor toolbar: on narrow panes the path takes its own row and the layout switch spans the width. */
+.noe-monaco--diff {
+  container: noe-monacodiff / inline-size;
+}
+
+/* Copy, language and layout controls wrap as one group, right-aligned under a long path. */
+.noe-monaco__diffactions {
+  display: flex;
+  flex: 0 1 auto;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--noe-space-1);
+  margin-left: auto;
+}
+
+@container noe-monacodiff (max-width: 480px) {
+  .noe-monaco--diff .noe-monaco__path { flex: 1 1 100%; }
+  .noe-monaco__diffactions { flex: 1 1 100%; justify-content: flex-start; }
+  .noe-monaco--diff .noe-monaco__lang { flex: 1 1 6rem; max-width: none; margin-right: 0; }
+  .noe-monaco--diff .noe-dt-seg { flex: 1 1 100%; }
+  .noe-monaco--diff .noe-dt-seg__btn { flex: 1 1 0; }
+}
+
 /* Consistent shortcut hints: all chips show together on roomy toolbars and hide together on tight ones. */
 @container noe-monaco (max-width: 639px) {
   .noe-monaco[data-noe-monaco="editor"]:not([data-compact="true"]) .noe-monaco__kbd {
@@ -604,15 +579,11 @@
   }
 
   .noe-monaco[data-noe-monaco="editor"] .noe-monaco__lang {
-    max-width: 92px;
+    max-width: 6rem;
   }
 }
 
 /* ---------------------------------------------------------------- Soul & Rules */
-
-.noe-soulpanel[data-section="soul"] {
-  gap: var(--noe-space-5);
-}
 
 .noe-soulcard {
   display: flex;
@@ -621,44 +592,12 @@
   min-width: 0;
 }
 
-.noe-soulcard > .noe-soulpanel__head {
-  flex-wrap: nowrap;
-  align-items: center;
-  margin-top: 0;
-}
-
 .noe-soulpanel__headtext {
   display: flex;
   flex: 1;
   flex-direction: column;
   gap: 2px;
   min-width: 0;
-}
-
-.noe-soulpanel__headtext h2 {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  margin: 0;
-}
-
-.noe-soulpanel__count {
-  padding: 0 7px;
-  border-radius: var(--noe-radius-pill);
-  background: var(--noe-surface-2);
-  color: var(--noe-text-muted);
-  font-size: 10.5px;
-  font-weight: 500;
-  line-height: 18px;
-}
-
-.noe-soulpanel__template {
-  flex: none;
-  color: var(--noe-action);
-}
-
-.noe-soulpanel__template .noe-icon {
-  color: var(--noe-action);
 }
 
 .noe-soulcard[data-empty="true"] .noe-monaco {
@@ -711,18 +650,6 @@
   outline-offset: 2px;
 }
 
-.noe-soulpanel__editor--skill {
-  padding: 0;
-  border: 0;
-  background: transparent;
-}
-
-@media (max-width: 600px) {
-  .noe-soulcard > .noe-soulpanel__head {
-    flex-wrap: wrap;
-  }
-}
-
 @media (pointer: coarse), (max-width: 900px) {
   .noe-rules__chip {
     min-height: 44px;
@@ -737,24 +664,11 @@
   }
 }
 
-@container noe-sptabs (480px <= width < 700px) {
-  .noe-sidepane .noe-sidepane__tab { flex: 1 1 auto; padding-inline: 4px; font-size: 12px; }
-  .noe-sidepane .noe-sidepane__tab .noe-icon { display: none; }
-}
 .noe-monaco[data-noe-monaco="editor"][data-dirty="false"] .noe-monaco__save { display: none; }
 @container noe-monaco (min-width: 330px) {
   .noe-monaco[data-noe-monaco="editor"] .noe-monaco__toolbar { flex-wrap: nowrap; }
   .noe-monaco .noe-monaco__crumbs { flex: 1 1 0; }
   .noe-monaco .noe-monaco__actions { flex: 0 0 auto; }
-}
-.noe-monaco .noe-monaco__wrap { font-size: 12px; padding-inline: 7px; }
-.noe-monaco[data-noe-monaco="editor"] .noe-monaco__lang {
-  appearance: none;
-  background-image: linear-gradient(45deg, transparent 50%, currentColor 50%), linear-gradient(135deg, currentColor 50%, transparent 50%);
-  background-position: right 10px center, right 6px center;
-  background-size: 4px 4px;
-  background-repeat: no-repeat;
-  padding-right: 20px;
 }
 .noe-tree-label, .noe-wrap-icon { display: none; }
 @container noe-monaco (min-width: 450px) {
@@ -764,43 +678,310 @@
 @container noe-monaco (max-width: 449px) {
   .noe-monaco .noe-wrap-icon { display: block; }
   .noe-monaco .noe-wrap-label { display: none; }
-  .noe-monaco .noe-monaco__wrap { padding-inline: 0; min-width: 36px; }
+  .noe-monaco .noe-monaco__wrap { width: 32px; padding-inline: 0; }
 }
 
-@media (max-width: 860px) {
-  .noe-sidepane .noe-sidepane__tabs {
-    display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4px; margin: 0;
-  }
-  .noe-sidepane .noe-sidepane__tabs .noe-sidepane__tab {
-    width: auto; min-width: 0; padding: 0 2px; gap: 5px; justify-content: center;
-  }
-  .noe-sidepane .noe-sidepane__tab:focus-visible { outline-offset: -2px; }
-  .noe-sidepane .noe-sidepane__tab .noe-sidepane__tablabel { display: inline; font-size: 13px; }
-  .noe-sidepane .noe-sidepane__tabs .noe-sidepane__close { position: static; margin: 0; justify-self: center; }
-  .noe-sidepane__tab .noe-botpage__toolbadge { display: none; }
-}
-@media (max-width: 410px) {
-  .noe-sidepane .noe-sidepane__tab .noe-icon { display: none; }
-}
 .noe-code-preview { color: var(--noe-text-muted); font-size: 12px; padding: 6px 12px; border-bottom: 1px solid var(--noe-border); }
 
-.noe-soulpanel__tabs {
-    display: flex;
-    gap: .25rem;
-    padding-bottom: .375rem;
-    border-bottom: 1px solid var(--noe-border);
+/* ---------------------------------------------------------------- Devtools Bb chrome
+   Shared sizing for the BlazorBlueprint parts used by the Git panel, Reviews, terminals and Monaco toolbars
+   (ProjectGitPanel, ProjectReview, TerminalWorkspace, TerminalPane, NoeMonacoEditor, NoeMonacoDiffEditor).
+   Bb's own classes live in @layer, so these unlayered rules win without !important. Dense 32px controls on
+   desktop, 44px targets on touch screens and narrow viewports. */
+
+.noe-dt-btn {
+  height: 32px;
+  gap: var(--noe-space-1-5);
+  padding-inline: var(--noe-space-3);
+  font-size: var(--noe-text-xs);
+  white-space: nowrap;
 }
 
-.noe-soulpanel__tabs [aria-selected="true"] {
-    background: var(--noe-action-soft);
-    box-shadow: inset 0 -2px var(--noe-accent);
-    color: var(--noe-action);
-    font-weight: 600;
+.noe-dt-btn--icon {
+  width: 32px;
+  padding: 0;
 }
 
-.noe-soulpanel__body:not([hidden]) {
-    display: grid;
-    gap: 1.25rem;
-    min-width: 0;
-    grid-template-columns: minmax(0, 1fr);
+.noe-dt-btn[aria-disabled="true"] {
+  pointer-events: none;
+}
+
+.noe-dt-select {
+  width: auto;
+  max-width: 100%;
+  min-width: 0;
+  height: 32px;
+  padding-block: 0;
+  padding-left: var(--noe-space-2);
+  padding-right: var(--noe-space-8);
+  font-size: var(--noe-text-xs);
+}
+
+.noe-dt-seg {
+  flex: none;
+  max-width: 100%;
+}
+
+.noe-dt-seg__btn {
+  height: 28px;
+  padding-inline: var(--noe-space-3);
+  background: transparent;
+  color: var(--noe-text-muted);
+  font-size: var(--noe-text-xs);
+  font-weight: 500;
+}
+
+.noe-dt-seg__btn[aria-pressed="true"] {
+  background: var(--noe-surface-3);
+  color: var(--noe-text);
+}
+
+/* Badges: BbBadge (a div) and plain span chips inside buttons share one size. */
+.noe-dt-badge {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: var(--noe-space-1);
+  padding: 0 var(--noe-space-2);
+  font-size: var(--noe-text-2xs);
+  font-weight: 500;
+  line-height: 20px;
+  white-space: nowrap;
+}
+
+span.noe-dt-badge {
+  border: 1px solid var(--noe-border-strong);
+  border-radius: var(--noe-radius-pill);
+  color: var(--noe-text-muted);
+}
+
+span.noe-dt-badge--muted {
+  background: var(--noe-surface-2);
+}
+
+/* File status markers (M/A/D/R/U/C) in the diff colors. */
+.noe-dt-marker {
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border-radius: var(--noe-radius-xs);
+  border-color: color-mix(in oklab, var(--noe-status-waiting) 40%, transparent);
+  background: color-mix(in oklab, var(--noe-status-waiting) 10%, transparent);
+  color: var(--noe-status-waiting);
+  font-family: var(--noe-font-mono);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1;
+}
+
+.noe-dt-marker:is([data-kind="added"], [data-kind="untracked"]) {
+  border-color: color-mix(in oklab, var(--noe-diff-add-fg) 40%, transparent);
+  background: var(--noe-diff-add-bg);
+  color: var(--noe-diff-add-fg);
+}
+
+.noe-dt-marker:is([data-kind="deleted"], [data-kind="conflicted"]) {
+  border-color: color-mix(in oklab, var(--noe-diff-del-fg) 40%, transparent);
+  background: var(--noe-diff-del-bg);
+  color: var(--noe-diff-del-fg);
+}
+
+.noe-dt-marker:is([data-kind="renamed"], [data-kind="copied"]) {
+  border-color: color-mix(in oklab, var(--noe-diff-hunk-fg) 40%, transparent);
+  background: var(--noe-diff-hunk-bg);
+  color: var(--noe-diff-hunk-fg);
+}
+
+.noe-dt-empty {
+  gap: 0;
+  padding: var(--noe-space-6) var(--noe-space-4);
+  border: 1px dashed var(--noe-border-strong);
+  border-radius: var(--noe-radius-md);
+  background: var(--noe-surface-1);
+}
+
+.noe-dt-empty > h3 {
+  margin: 0;
+  font-size: var(--noe-text-sm);
+  line-height: var(--noe-leading-tight);
+}
+
+.noe-dt-empty > p {
+  max-width: 40ch;
+  margin-top: var(--noe-space-1);
+  font-size: var(--noe-text-xs);
+  line-height: var(--noe-leading);
+}
+
+.noe-dt-empty > div {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: var(--noe-space-2);
+  margin-top: var(--noe-space-3);
+}
+
+.noe-dt-alert {
+  padding: var(--noe-space-3);
+  font-size: var(--noe-text-sm);
+}
+
+.noe-dt-alert p {
+  margin: 0;
+}
+
+.noe-dt-dialog {
+  width: calc(100vw - 2 * var(--noe-space-4));
+  max-width: 28rem;
+}
+
+/* Disclosure / navigation chevron (NoeIcon chevron-right): turns down when its row or section is open. */
+.noe-dt-chev {
+  flex: none;
+  color: var(--noe-text-faint);
+  transition: transform var(--noe-dur-fast) var(--noe-ease), color var(--noe-dur-fast) var(--noe-ease);
+}
+
+:is([aria-expanded="true"], [data-state="open"]) > .noe-dt-chev,
+details[open] > summary > .noe-dt-chev {
+  transform: rotate(90deg);
+  color: var(--noe-text-muted);
+}
+
+/* Icon tile leading a header (the Settings provider-card look, compact). */
+.noe-dt-tile {
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+  width: var(--noe-space-8);
+  height: var(--noe-space-8);
+  border: 1px solid var(--noe-border-strong);
+  border-radius: var(--noe-radius-md);
+  background: var(--noe-surface-2);
+  color: var(--noe-text-muted);
+}
+
+/* Small muted icon leading a section or list header. */
+.noe-dt-headicon {
+  color: var(--noe-text-faint);
+}
+
+/* Running / pending status icons spin (loader-circle). */
+.noe-dt-spin {
+  animation: noe-dt-spin 1s linear infinite;
+}
+
+@keyframes noe-dt-spin {
+  to { transform: rotate(360deg); }
+}
+
+/* Empty-state icon tile (BbEmpty Icon slot). */
+/* BbEmpty wraps the Icon slot in a fixed 32px box; let the tile size it instead. */
+.noe-dt-empty > div:has(> .noe-dt-empty__icon) {
+  display: block;
+  width: auto;
+  height: auto;
+  margin: 0 0 var(--noe-space-3);
+}
+
+.noe-dt-empty__icon {
+  display: grid;
+  place-items: center;
+  width: var(--noe-space-10);
+  height: var(--noe-space-10);
+  margin: 0 auto;
+  border: 1px solid var(--noe-border-strong);
+  border-radius: var(--noe-radius-md);
+  background: var(--noe-surface-2);
+  color: var(--noe-text-muted);
+}
+
+.noe-dt-empty__icon--ok {
+  border-color: color-mix(in oklab, var(--noe-verified) 35%, transparent);
+  color: var(--noe-verified);
+}
+
+.noe-dt-empty__icon--warn {
+  border-color: color-mix(in oklab, var(--noe-status-waiting) 35%, transparent);
+  color: var(--noe-status-waiting);
+}
+
+/* File-type icons coloured by extension (matches the Code tree). */
+.noe-dt-filetype { color: var(--noe-text-faint); }
+.noe-dt-filetype[data-ext="csproj"] { color: var(--noe-accent-mint); }
+.noe-dt-filetype:is([data-ext="md"], [data-ext="txt"]) { color: var(--noe-accent-blue); }
+.noe-dt-filetype:is([data-ext="json"], [data-ext="yaml"], [data-ext="yml"], [data-ext="toml"]) { color: var(--noe-accent-yellow); }
+.noe-dt-filetype:is([data-ext="razor"], [data-ext="html"], [data-ext="cshtml"]) { color: var(--noe-accent-orange); }
+.noe-dt-filetype:is([data-ext="ts"], [data-ext="tsx"], [data-ext="js"], [data-ext="mjs"], [data-ext="cs"]) { color: var(--noe-accent-cyan); }
+.noe-dt-filetype:is([data-ext="css"], [data-ext="sh"], [data-ext="sql"]) { color: var(--noe-accent-lime); }
+
+span.noe-dt-badge--info {
+  border-color: var(--noe-action-border);
+  background: var(--noe-action-soft);
+  color: var(--noe-action);
+}
+
+span.noe-dt-badge--warn {
+  border-color: color-mix(in oklab, var(--noe-status-waiting) 40%, transparent);
+  color: var(--noe-status-waiting);
+}
+
+.noe-dt-dialog__title {
+  display: flex;
+  align-items: center;
+  gap: var(--noe-space-2);
+}
+
+.noe-dt-dialog__title > .noe-icon {
+  color: var(--noe-status-waiting);
+}
+
+/* Status-bearing icons in buttons inherit the label colour; seg buttons keep icon + label tight. */
+.noe-dt-seg__btn {
+  gap: var(--noe-space-1-5);
+}
+
+@media (pointer: coarse), (max-width: 900px) {
+  .noe-dt-btn,
+  .noe-dt-seg__btn,
+  .noe-dt-select {
+    height: auto;
+    min-height: 44px;
+  }
+
+  .noe-dt-btn--icon {
+    width: auto;
+    min-width: 44px;
+  }
+}
+
+/* Phones: 16px form text keeps iOS from zooming on focus. */
+@media (max-width: 767px) {
+  .noe-dt-select {
+    font-size: var(--noe-text-lg);
+  }
+
+  .noe-dt-dialog__footer > * {
+    flex: 1 1 auto;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .noe-dt-chev {
+    transition: none;
+  }
+
+  .noe-dt-spin {
+    animation: none;
+  }
+}
+
+/* Tight editor toolbars (phones, narrow panes): keep the file name readable by letting the actions wrap to a second row. */
+@container noe-monaco (max-width: 449px) {
+  .noe-monaco[data-noe-monaco="editor"] .noe-monaco__toolbar { flex-wrap: wrap; }
+  .noe-monaco[data-noe-monaco="editor"] .noe-monaco__crumbs { flex: 1 1 8rem; min-width: 8rem; }
+  .noe-monaco[data-noe-monaco="editor"] .noe-monaco__actions { margin-left: auto; }
 }

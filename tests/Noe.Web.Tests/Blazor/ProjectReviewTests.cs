@@ -432,6 +432,9 @@ public sealed class ProjectReviewTests : IDisposable
         Assert.Contains("href=\"https://github.com/acme/api/pull/7\"", html);
         Assert.Contains("rel=\"noopener noreferrer\"", html);
         Assert.Contains("feat/login → main", html);
+        // Draft pull requests lead with the draft icon; the row ends with a disclosure chevron.
+        Assert.Matches(@"data-state=""draft""[^>]*>\s*<svg[^>]*data-icon=""git-pull-request-draft""", html);
+        Assert.Matches(@"aria-expanded=""false""[\s\S]*?data-icon=""chevron-right""", html);
 
         var failing = Overview(configured: true, canManage: true);
         failing.ListPullRequestsAsync(Arg.Any<ViewerContext>(), Arg.Any<ProjectId>(), "api", NoeReviewStateFilter.Open, Arg.Any<bool>(), Arg.Any<CancellationToken>())
@@ -439,7 +442,27 @@ public sealed class ProjectReviewTests : IDisposable
         var error = await RenderAsync(SeededOwner, failing);
         Assert.Contains("data-noe-review-error=\"bad_credential\"", error);
         Assert.Contains("Replace the token below.", error);
+        Assert.Matches(@"data-noe-review-error=""bad_credential""[\s\S]*?data-icon=""circle-alert""", error);
     }
+
+    [Theory]
+    [InlineData(NoeReviewCheckOutcome.Passed, "circle-check")]
+    [InlineData(NoeReviewCheckOutcome.Failed, "circle-x")]
+    [InlineData(NoeReviewCheckOutcome.Pending, "loader-circle")]
+    [InlineData(NoeReviewCheckOutcome.None, "circle-dashed")]
+    public void CheckOutcomes_MapToStatusIcons(NoeReviewCheckOutcome outcome, string icon)
+    {
+        Assert.Equal(icon, DevtoolsIcons.ForOutcome(outcome));
+        Assert.Equal(outcome == NoeReviewCheckOutcome.Pending, DevtoolsIcons.Spins(outcome));
+    }
+
+    [Theory]
+    [InlineData("open", false, "git-pull-request")]
+    [InlineData("open", true, "git-pull-request-draft")]
+    [InlineData("merged", false, "git-merge")]
+    [InlineData("closed", false, "git-pull-request-closed")]
+    public void PullStates_MapToPullRequestIcons(string state, bool draft, string icon) =>
+        Assert.Equal(icon, DevtoolsIcons.ForPull(state, draft));
 
     // ------------------------------------------------------------------ helpers
 
@@ -463,7 +486,7 @@ public sealed class ProjectReviewTests : IDisposable
         services.AddSingleton<INoeRichProjectionReader>(sp => sp.GetRequiredService<SeededNoeProjectionReader>());
         services.AddSingleton<INoeBlazorViewerAccessor>(new FixedViewer(viewer));
         services.AddSingleton<NavigationManager>(new TestNavigationManager("/settings/reviews"));
-        services.AddNoeBlazorUi();
+        services.AddNoeBlazorUi().AddBlueprintTestServices();
         if (review is not null) services.AddSingleton(review);
         await using var provider = services.BuildServiceProvider();
         await using var renderer = new HtmlRenderer(provider, provider.GetRequiredService<ILoggerFactory>());

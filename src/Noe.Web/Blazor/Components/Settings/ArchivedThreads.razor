@@ -2,53 +2,76 @@
 @using Noe.Web.Projections.Live
 @using Noe.Web.Realtime
 
-<section class="noe-card" aria-labelledby="noe-archives-heading">
-    <header class="noe-card__header">
-        <div>
-            <h2 class="noe-card__title" id="noe-archives-heading">Archived threads</h2>
-            <p class="noe-card__subtitle">Restore threads you archived from your sidebar.</p>
+<BbCard Class="noe-bbcard noe-settings-card" role="region" aria-labelledby="noe-archives-heading" data-settings-card="archives">
+    <BbCardHeader Class="noe-settings-card__header">
+        <span class="noe-settings-card__icon" aria-hidden="true"><NoeIcon Name="archive" Size="NoeSize.Sm" /></span>
+        <div class="noe-settings-card__heading">
+            <BbCardTitle As="h2" Class="noe-settings-card__title" id="noe-archives-heading">Archived threads</BbCardTitle>
+            <BbCardDescription Class="noe-settings-card__description">Restore threads you archived from your sidebar.</BbCardDescription>
         </div>
-    </header>
-    @if (_error)
-    {
-        <p role="alert">Couldn’t update your archive. Try again.</p>
-        <button type="button" class="noe-btn" @onclick="LoadAsync">Retry</button>
-    }
-    @if (_viewer != State.Viewer || _loading)
-    {
-        <p class="noe-muted" role="status">Loading your archive…</p>
-    }
-    else if (_rows.Count == 0 && !_error)
-    {
-        <p class="noe-muted">No archived threads in this workspace.</p>
-    }
-    else if (_rows.Count > 0)
-    {
-        <label class="noe-field">
-            Search your archive
-            <input class="noe-input" type="search" placeholder="Thread or project name" @bind="_query" @bind:event="oninput" />
-        </label>
-        var results = _rows.Where(Matches).ToArray();
-        if (results.Length == 0)
+    </BbCardHeader>
+    <BbCardContent Class="noe-settings-card__content">
+        @if (_error)
         {
-            <p class="noe-muted">No matching threads.</p>
+            <BbAlert Variant="AlertVariant.Danger" role="alert" Class="noe-settings__alert">
+                <Icon><NoeIcon Name="circle-alert" Size="NoeSize.Sm" /></Icon>
+                <ChildContent>
+                    <BbAlertDescription>
+                        <span class="noe-settings__alertrow">
+                            Couldn’t update your archive. Try again.
+                            <BbButton Variant="ButtonVariant.Outline" Size="ButtonSize.Small" Class="noe-blz-touch" Loading="_loading" OnClick="LoadAsync"><NoeIcon Name="refresh-cw" Size="NoeSize.Xs" />Retry</BbButton>
+                        </span>
+                    </BbAlertDescription>
+                </ChildContent>
+            </BbAlert>
         }
-        <ul class="noe-settings__list" role="list">
-            @foreach (var item in results)
+        @if (_viewer != State.Viewer || _loading)
+        {
+            <div class="noe-settings__skeleton" role="status" aria-label="Loading your archive">
+                <span class="noe-sr-only">Loading your archive…</span>
+                <BbSkeleton Height="64px" />
+                <BbSkeleton Height="64px" />
+            </div>
+        }
+        else if (_rows.Count == 0 && !_error)
+        {
+            <SettingsEmptyState Kind="archives" Icon="archive" Title="No archived threads"
+                                Body="Threads you archive from the sidebar appear here, ready to restore." />
+        }
+        else if (_rows.Count > 0)
+        {
+            <BbField>
+                <BbFieldLabel For="noe-archive-search">Search your archive</BbFieldLabel>
+                <div class="noe-settings__searchfield">
+                    <NoeIcon Name="search" Size="NoeSize.Sm" />
+                    <BbInput Id="noe-archive-search" Type="InputType.Search" Placeholder="Thread or project name" UpdateTiming="UpdateTiming.Immediate" @bind-Value="_query" />
+                </div>
+            </BbField>
+            var results = _rows.Where(Matches).ToArray();
+            if (results.Length == 0)
             {
-                <li class="noe-settings__row" @key="(item.Project.ProjectId, item.Row.Thread.ThreadId)">
-                    <div class="noe-settings__rowmain">
-                        <a href="@item.Row.Href">@item.Row.Title</a>
-                        <span class="noe-faint">@item.Project.Name</span>
-                    </div>
-                    <button type="button" class="noe-btn noe-btn--sm noe-blz-touch"
-                            aria-label="@($"Restore {item.Row.Title}")" disabled="@_restoring"
-                            @onclick="() => RestoreAsync(item)">Restore</button>
-                </li>
+                <p class="noe-help noe-settings__helpicon" role="status"><NoeIcon Name="search-x" Size="NoeSize.Xs" />No matching threads.</p>
             }
-        </ul>
-    }
-</section>
+            <ul class="noe-settings__list" role="list" aria-label="Archived threads">
+                @foreach (var item in results)
+                {
+                    <li class="noe-settings__row" @key="(item.Project.ProjectId, item.Row.Thread.ThreadId)">
+                        <span class="noe-settings__rowicon" aria-hidden="true"><NoeIcon Name="message-square" Size="NoeSize.Sm" /></span>
+                        <div class="noe-settings__rowmain">
+                            <a href="@item.Row.Href" class="noe-settings__truncate" title="@item.Row.Title">@item.Row.Title</a>
+                            <span class="noe-settings__meta"><span class="noe-settings__metaitem"><NoeIcon Name="folder" Size="NoeSize.Xs" />@item.Project.Name</span></span>
+                        </div>
+                        <span class="noe-settings__rowactions">
+                            <BbButton Variant="ButtonVariant.Outline" Size="ButtonSize.Small" Class="noe-blz-touch"
+                                      AriaLabel="@($"Restore {item.Row.Title}")" Disabled="_restoring"
+                                      OnClick="() => RestoreAsync(item)"><NoeIcon Name="archive-restore" Size="NoeSize.Xs" />Restore</BbButton>
+                        </span>
+                    </li>
+                }
+            </ul>
+        }
+    </BbCardContent>
+</BbCard>
 
 @code {
     private sealed record ArchiveRow(ProjectBotSummary Project, NoeThreadRow Row);

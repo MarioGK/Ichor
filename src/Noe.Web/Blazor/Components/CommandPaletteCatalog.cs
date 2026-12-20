@@ -284,6 +284,67 @@ public static class CommandPaletteCatalog
         return best;
     }
 
+    // ------------------------------------------------------------------ icons
+
+    /// <summary>Leading icon for a results group header (and for help rows, which reuse their shortcut group).</summary>
+    public static string GroupIcon(string? group) => group switch
+    {
+        "Recent" => "history",
+        "Go to" or "Navigation" => "compass",
+        "Project Bots" => "bot",
+        "Projects" => "folder",
+        "Threads" => "message-square",
+        "Settings" => "settings",
+        "Commands" or "Palette" => "command",
+        "Teams" => "users",
+        "Search" => "search",
+        _ => "circle-dot"
+    };
+
+    /// <summary>Icon for a palette scope (the scope chip and remote search hits).</summary>
+    public static string ScopeIcon(PaletteScope scope) => scope switch
+    {
+        PaletteScope.Commands => "command",
+        PaletteScope.Projects => "folder",
+        PaletteScope.Threads => "message-square",
+        PaletteScope.Settings => "settings",
+        PaletteScope.Help => "keyboard",
+        _ => "search"
+    };
+
+    private static readonly Dictionary<string, string> CommandIcons = new(StringComparer.Ordinal)
+    {
+        ["home"] = "house",
+        ["needs"] = "hand",
+        ["settings"] = "settings",
+        ["new-project"] = "folder-plus",
+        ["cmd-switch-project"] = "folder-search",
+        ["cmd-switch-thread"] = "messages-square",
+        ["cmd-settings"] = "text-search",
+        ["cmd-panel"] = "panel-right",
+        ["cmd-sidebar"] = "panel-left",
+        ["cmd-back"] = "arrow-left",
+        ["cmd-forward"] = "arrow-right",
+        ["cmd-help"] = "keyboard"
+    };
+
+    /// <summary>
+    /// Leading icon for one result, following the app-wide domain conventions: projects are folders, threads message
+    /// bubbles, settings sections reuse the Settings navigation icon, commands name their action.
+    /// </summary>
+    public static string IconFor(PaletteEntry entry)
+    {
+        if (CommandIcons.TryGetValue(entry.Id, out var icon))
+            return icon;
+        if (entry.Id.StartsWith("s-", StringComparison.Ordinal))
+            return Settings.SettingsSectionCatalog.Find(entry.Id[2..])?.Icon ?? "settings";
+        if (entry.Id.StartsWith("team-", StringComparison.Ordinal))
+            return "users";
+        if (entry.Scope == PaletteScope.Help)
+            return GroupIcon(entry.Group);
+        return ScopeIcon(entry.Scope);
+    }
+
     /// <summary>Records a visit at the front of the MRU list, de-duplicated by href and capped.</summary>
     public static IReadOnlyList<PaletteRecent> PushRecent(IReadOnlyList<PaletteRecent> recents, PaletteRecent visit)
     {

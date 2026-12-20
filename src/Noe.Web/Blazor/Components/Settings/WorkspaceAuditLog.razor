@@ -4,7 +4,8 @@
 <section class="audit-log" aria-label="Workspace audit activity">
     @if (Entries.Count == 0)
     {
-        <p class="audit-empty noe-muted">No audit entries recorded yet for this workspace.</p>
+        <SettingsEmptyState Kind="audit" Icon="scroll-text" Title="No audit entries yet"
+                            Body="Sign-ins, setting changes and approvals in this workspace are recorded here." />
     }
     else
     {
@@ -13,33 +14,42 @@
             .OrderByDescending(entry => entry.OccurredAt)
             .GroupBy(entry => entry.OccurredAt.UtcDateTime.Date).ToArray();
         <div class="audit-filters">
-            <label class="noe-field">
-                <span>Search audit log</span>
-                <input type="search" class="noe-input" placeholder="Action, target, or actor" maxlength="160" @bind="_query" @bind:event="oninput" />
-            </label>
-            <label class="noe-field">
-                <span>Outcome</span>
-                <select class="noe-select" @bind="_outcome">
+            <BbField>
+                <BbFieldLabel For="noe-audit-search">Search audit log</BbFieldLabel>
+                <div class="noe-settings__searchfield">
+                    <NoeIcon Name="search" Size="NoeSize.Sm" />
+                    <BbInput Id="noe-audit-search" Type="InputType.Search" Placeholder="Action, target, or actor" maxlength="160"
+                             UpdateTiming="UpdateTiming.Immediate" @bind-Value="_query" />
+                </div>
+            </BbField>
+            <BbField>
+                <BbFieldLabel For="noe-audit-outcome" Class="noe-settings__iconlabel"><NoeIcon Name="filter" Size="NoeSize.Xs" />Outcome</BbFieldLabel>
+                <BbNativeSelect TValue="string" Id="noe-audit-outcome" Value="@_outcome" ValueChanged="@(value => _outcome = value ?? string.Empty)">
                     <option value="">All outcomes</option>
                     @foreach (var outcome in Entries.Select(entry => entry.Outcome).Distinct(StringComparer.OrdinalIgnoreCase).Order())
                     {
                         <option value="@outcome">@outcome</option>
                     }
-                </select>
-            </label>
+                </BbNativeSelect>
+            </BbField>
         </div>
-        <p class="noe-muted audit-count" role="status">Showing @groups.Sum(group => group.Count()) of @Entries.Count recent entries · UTC</p>
+        <p class="noe-muted audit-count" role="status">
+            <NoeIcon Name="list-filter" Size="NoeSize.Xs" />
+            <span>Showing <BbBadge Variant="BadgeVariant.Secondary" Class="audit-countbadge noe-num">@groups.Sum(group => group.Count())</BbBadge> of <span class="noe-num">@Entries.Count</span> recent entries · UTC</span>
+        </p>
         @if (groups.Length == 0)
         {
-            <div class="audit-empty">
-                <p class="noe-muted">No entries match these filters.</p>
-                <button type="button" class="noe-btn noe-btn--sm" @onclick="ClearFilters">Clear filters</button>
+            <div class="audit-empty" role="status">
+                <SettingsEmptyState Kind="audit-filtered" Icon="search-x" Title="No entries match these filters."
+                                    Body="Try another action, target or actor, or show every outcome.">
+                    <BbButton Variant="ButtonVariant.Outline" Size="ButtonSize.Small" Class="noe-blz-touch" OnClick="ClearFilters"><NoeIcon Name="x" Size="NoeSize.Xs" />Clear filters</BbButton>
+                </SettingsEmptyState>
             </div>
         }
         @foreach (var group in groups)
         {
             <section class="audit-day">
-                <h3><time datetime="@group.Key.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)">@group.Key.ToString("MMMM d, yyyy", CultureInfo.InvariantCulture)</time></h3>
+                <h3><NoeIcon Name="calendar" Size="NoeSize.Xs" /><time datetime="@group.Key.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)">@group.Key.ToString("MMMM d, yyyy", CultureInfo.InvariantCulture)</time></h3>
                 <ul class="audit-entries" role="list">
                     @foreach (var entry in group)
                     {
@@ -59,9 +69,9 @@
                                             }
                                         </span>
                                     </span>
-                                    <span class="audit-outcome" data-tone="@Tone(entry.Outcome)">@entry.Outcome</span>
+                                    <SettingsStatusBadge Tone="@Tone(entry.Outcome)" Class="audit-outcome">@entry.Outcome</SettingsStatusBadge>
                                     <time class="noe-muted" datetime="@entry.OccurredAt.ToString("O", CultureInfo.InvariantCulture)">@entry.OccurredAt.UtcDateTime.ToString("HH:mm:ss", CultureInfo.InvariantCulture)</time>
-                                    <span class="audit-chevron" aria-hidden="true"></span>
+                                    <NoeIcon Name="chevron-down" Size="NoeSize.Xs" Class="audit-chevron" />
                                 </summary>
                                 <dl class="audit-details">
                                     <dt>Action key</dt><dd class="noe-blz-mono">@entry.Action</dd>
@@ -126,14 +136,15 @@
     private static (string Category, string Icon) Category(string action) =>
         action.Split('.', 2)[0].ToLowerInvariant() switch
         {
-            "auth" or "identity" or "vault" or "secret" or "credential" or "policy" => ("security", "shield"),
-            "thread" or "bot" or "worker" or "workboard" or "needs_you" => ("work", "activity"),
-            "github" or "git" or "pr" or "merge" or "pow" => ("source", "git-branch"),
+            "auth" or "identity" or "vault" or "secret" or "credential" or "policy" => ("security", "shield-check"),
+            "thread" or "bot" or "worker" or "workboard" or "needs_you" => ("work", "bot"),
+            "github" or "git" or "pr" or "merge" or "pow" => ("source", "git-pull-request"),
             "sandbox" or "fleet" => ("infrastructure", "server"),
             "share" or "member" => ("collaboration", "users"),
-            "settings" or "team" or "workspace" or "project" => ("settings", "settings"),
-            _ => ("other", "clock")
+            "settings" or "team" or "workspace" or "project" => ("settings", "sliders-horizontal"),
+            _ => ("other", "history")
         };
+
 
     private static string Tone(string outcome) => outcome.ToLowerInvariant() switch
     {

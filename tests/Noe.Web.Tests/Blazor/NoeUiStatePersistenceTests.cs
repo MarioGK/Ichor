@@ -76,7 +76,7 @@ public sealed class NoeUiStatePersistenceTests : IDisposable
     [Fact]
     public void Factory_FallsBackToMemory_WhenNoDataDirectoryIsKnown()
     {
-        using var services = new ServiceCollection().AddNoeBlazorUi().BuildServiceProvider();
+        using var services = new ServiceCollection().AddNoeBlazorUi().AddBlueprintTestServices().BuildServiceProvider();
 
         Assert.IsType<InMemoryNoeUiStateStore>(services.GetRequiredService<INoeUiStateStore>());
     }
@@ -86,7 +86,7 @@ public sealed class NoeUiStatePersistenceTests : IDisposable
     {
         var path = Path.Combine(_dir, "custom", "ui.db");
         using var services = new ServiceCollection()
-            .AddNoeBlazorUi(o => o.DatabasePath = path)
+            .AddNoeBlazorUi(o => o.DatabasePath = path).AddBlueprintTestServices()
             .BuildServiceProvider();
 
         var store = Assert.IsType<SqliteNoeUiStateStore>(services.GetRequiredService<INoeUiStateStore>());
@@ -400,7 +400,7 @@ public sealed class NoeUiStatePersistenceTests : IDisposable
         {
             o.WriteDelay = TimeSpan.FromMinutes(10); // tests flush explicitly or through DisposeAsync
             configure?.Invoke(o);
-        });
+        }).AddBlueprintTestServices();
         return services.BuildServiceProvider();
     }
 

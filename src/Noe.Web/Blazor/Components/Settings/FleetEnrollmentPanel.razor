@@ -3,96 +3,145 @@
 
 @if (_viewer is not null)
 {
-    <section class="noe-card noe-fleet__enrollment" aria-label="Server setup">
-        <div class="noe-fleet__sectionhead">
-            <h2 class="noe-card__title">Server setup</h2>
-            @if (_viewer.Role == WorkspaceRole.Owner && !_adding)
+    <BbCard Class="noe-bbcard noe-settings-card noe-fleet__enrollment" role="region" aria-label="Server setup">
+        <BbCardHeader Class="noe-settings-card__header">
+            <span class="noe-settings-card__icon" aria-hidden="true"><NoeIcon Name="server" Size="NoeSize.Sm" /></span>
+            <div class="noe-settings-card__heading">
+                <BbCardTitle As="h2" Class="noe-settings-card__title">Server setup</BbCardTitle>
+                <BbCardDescription Class="noe-settings-card__description">Register servers over Tailscale, NetBird, or SSH, then pair the Noe reporter to monitor them.</BbCardDescription>
+            </div>
+            @if (_viewer.Role == WorkspaceRole.Owner && !_adding && _servers.Count > 0)
             {
-                <button class="noe-btn noe-btn--accent noe-blz-touch" type="button" @onclick="() => _adding = true">Add server</button>
+                <BbCardAction Class="noe-settings-card__actions">
+                    <BbButton Class="noe-blz-touch" OnClick="() => _adding = true"><NoeIcon Name="plus" Size="NoeSize.Sm" />Add server</BbButton>
+                </BbCardAction>
             }
-        </div>
-        @if (_error is not null)
-        {
-            <p class="noe-blz-alert" role="alert">@_error</p>
-        }
-        @if (_adding)
-        {
-            <form @onsubmit="AddAsync" @onsubmit:preventDefault>
-                <div class="noe-fleet__setupfields">
-                    <label class="noe-field">Connection
-                        <select class="noe-select" @bind="_kind">
-                            <option value="@FleetConnectionKind.Tailscale">Tailscale</option>
-                            <option value="@FleetConnectionKind.NetBird">NetBird</option>
-                            <option value="@FleetConnectionKind.Ssh">SSH</option>
-                        </select>
-                    </label>
-                    <label class="noe-field">Name<input class="noe-input" required maxlength="120" @bind="_name" /></label>
-                    <label class="noe-field">Hostname or IP address
-                        <input class="noe-input" required maxlength="253" spellcheck="false" placeholder="@HostPlaceholder(_kind)" @bind="_host" />
-                    </label>
-                    <label class="noe-field">SSH user
-                        <input class="noe-input" required="@(_kind == FleetConnectionKind.Ssh)" maxlength="64" autocomplete="off" spellcheck="false" @bind="_user" />
-                    </label>
-                    <label class="noe-field">SSH port
-                        <input class="noe-input" type="number" min="1" max="65535" required @bind="_port" />
-                    </label>
-                </div>
-                <p class="noe-muted">@MethodHelp(_kind)</p>
-                <div class="noe-fleet__actions">
-                    <button class="noe-btn noe-btn--accent noe-blz-touch" type="submit" disabled="@_busy">Register server</button>
-                    <button class="noe-btn noe-blz-touch" type="button" disabled="@_busy" @onclick="Cancel">Cancel</button>
-                </div>
-            </form>
-        }
-        else if (_servers.Count == 0)
-        {
-            <p class="noe-muted">Register a server using its Tailscale, NetBird, or SSH address.</p>
-        }
-        @foreach (var server in _servers)
-        {
-            <details class="noe-fleet__setupserver" @key="server.Id" open="@(server.Id == _newId)">
-                <summary><strong>@server.Name</strong> <span class="noe-muted">@MethodName(server.Kind) · @server.Host · @(server.Paired ? "Monitor paired" : "Registered")</span></summary>
-                <p class="noe-muted">@MethodHelp(server.Kind)</p>
-                <div class="noe-fleet__setupcmd">
-                    <code>@SshCommand(server)</code><NoeCopyButton Label="Copy SSH command" />
-                </div>
-                @if (server.Paired)
-                {
-                    <p>CPU, memory and disk reports appear under Server Utilization. Monitoring does not enable job execution.</p>
-                }
-                @if (_viewer.Role == WorkspaceRole.Owner)
-                {
-                    @if (!server.Paired)
-                    {
-                        <p>On the server, use the <a href="https://github.com/MarioGK/Noe/blob/main/scripts/noe-fleet-report.py" target="_blank" rel="noopener noreferrer">Noe reporter</a> to create a monitoring key.</p>
-                        <div class="noe-fleet__setupcmd">
-                            <code>python3 noe-fleet-report.py --init --key-file ~/.config/noe/monitor.key</code><NoeCopyButton Label="Copy setup command" />
-                        </div>
-                        <form @onsubmit="() => PairAsync(server.Id)" @onsubmit:preventDefault>
-                            <label class="noe-field">Reporter fingerprint
-                                <input class="noe-input" required maxlength="64" minlength="64" autocomplete="off" placeholder="Paste the fingerprint printed during setup" @onchange="e => _fingerprints[server.Id] = e.Value?.ToString() ?? string.Empty" />
-                            </label>
-                            <button type="submit" class="noe-btn noe-blz-touch" disabled="@_busy">Pair monitor</button>
-                        </form>
-                    }
-                    <p>Start monitoring with your private Noe HTTPS address.</p>
-                    <div class="noe-fleet__setupcmd">
-                        <code>python3 noe-fleet-report.py --key-file ~/.config/noe/monitor.key --url https://YOUR_PRIVATE_NOE_HOST --loop</code><NoeCopyButton Label="Copy monitoring command" />
+        </BbCardHeader>
+        <BbCardContent Class="noe-settings-card__content">
+            @if (_error is not null)
+            {
+                <BbAlert Variant="AlertVariant.Danger" Class="noe-settings__alert" role="alert">
+                    <Icon><NoeIcon Name="circle-alert" Size="NoeSize.Sm" /></Icon>
+                    <ChildContent><BbAlertDescription>@_error</BbAlertDescription></ChildContent>
+                </BbAlert>
+            }
+            @if (_adding)
+            {
+                <form class="noe-settings__form" @onsubmit="AddAsync" @onsubmit:preventDefault>
+                    <div class="noe-fleet__setupfields">
+                        <BbField>
+                            <BbFieldLabel For="noe-fleet-kind">Connection</BbFieldLabel>
+                            <BbNativeSelect TValue="FleetConnectionKind" Id="noe-fleet-kind" @bind-Value="_kind">
+                                <option value="@FleetConnectionKind.Tailscale">Tailscale</option>
+                                <option value="@FleetConnectionKind.NetBird">NetBird</option>
+                                <option value="@FleetConnectionKind.Ssh">SSH</option>
+                            </BbNativeSelect>
+                        </BbField>
+                        <BbField>
+                            <BbFieldLabel For="noe-fleet-name">Name</BbFieldLabel>
+                            <BbInput Id="noe-fleet-name" Required="true" maxlength="120" @bind-Value="_name" />
+                        </BbField>
+                        <BbField>
+                            <BbFieldLabel For="noe-fleet-host">Hostname or IP address</BbFieldLabel>
+                            <BbInput Id="noe-fleet-host" Required="true" maxlength="253" spellcheck="false" Placeholder="@HostPlaceholder(_kind)" @bind-Value="_host" />
+                        </BbField>
+                        <BbField>
+                            <BbFieldLabel For="noe-fleet-user">SSH user</BbFieldLabel>
+                            <BbInput Id="noe-fleet-user" Required="@(_kind == FleetConnectionKind.Ssh)" maxlength="64" autocomplete="off" spellcheck="false" @bind-Value="_user" />
+                        </BbField>
+                        <BbField>
+                            <BbFieldLabel For="noe-fleet-port">SSH port</BbFieldLabel>
+                            <BbInput Id="noe-fleet-port" Type="InputType.Number" min="1" max="65535" Required="true"
+                                     Value="@_port.ToString(CultureInfo.InvariantCulture)" ValueChanged="SetPort" />
+                        </BbField>
                     </div>
-                    @if (_removeId == server.Id)
+                    <p class="noe-help noe-settings__helpicon"><NoeIcon Name="info" Size="NoeSize.Xs" />@MethodHelp(_kind)</p>
+                    <div class="noe-settings__formactions">
+                        <BbButton Variant="ButtonVariant.Outline" Class="noe-blz-touch" Disabled="_busy" OnClick="Cancel">Cancel</BbButton>
+                        <BbButton Type="ButtonType.Submit" Class="noe-blz-touch" Loading="_busy"><NoeIcon Name="plus" Size="NoeSize.Sm" />Register server</BbButton>
+                    </div>
+                </form>
+            }
+            else if (_servers.Count == 0)
+            {
+                <SettingsEmptyState Kind="fleet-servers" Icon="server" Title="No servers registered"
+                                    Body="Register a server using its Tailscale, NetBird, or SSH address, then pair the reporter to see its usage.">
+                    @if (_viewer.Role == WorkspaceRole.Owner)
                     {
-                        <p>Remove this registration and revoke its reporting key? The remote process will keep running.</p>
-                        <button class="noe-btn noe-blz-touch" type="button" disabled="@_busy" @onclick="() => RemoveAsync(server.Id)">Remove registration</button>
-                        <button class="noe-btn noe-blz-touch" type="button" @onclick="() => _removeId = null">Keep server</button>
+                        <BbButton Class="noe-blz-touch" OnClick="() => _adding = true"><NoeIcon Name="plus" Size="NoeSize.Sm" />Add server</BbButton>
                     }
-                    else
-                    {
-                        <button class="noe-btn noe-btn--ghost noe-blz-touch" type="button" @onclick="() => _removeId = server.Id">Remove…</button>
-                    }
-                }
-            </details>
-        }
-    </section>
+                </SettingsEmptyState>
+            }
+            @foreach (var server in _servers)
+            {
+                <details class="noe-fleet__setupserver" @key="server.Id" open="@(server.Id == _newId)">
+                    <summary>
+                        <span class="noe-settings__rowicon" aria-hidden="true"><NoeIcon Name="server" Size="NoeSize.Sm" /></span>
+                        <span class="noe-fleet__setupname">
+                            <strong>@server.Name</strong>
+                            <span class="noe-settings__meta">
+                                <span class="noe-settings__metaitem"><NoeIcon Name="@MethodIcon(server.Kind)" Size="NoeSize.Xs" />@MethodName(server.Kind)</span>
+                                <span class="noe-blz-mono noe-settings__truncate" title="@server.Host">@server.Host</span>
+                            </span>
+                        </span>
+                        <SettingsStatusBadge Tone="@(server.Paired ? "success" : "pending")">@(server.Paired ? "Monitor paired" : "Registered")</SettingsStatusBadge>
+                        <NoeIcon Name="chevron-down" Size="NoeSize.Xs" Class="noe-fleet__setupchevron" />
+                    </summary>
+                    <div class="noe-fleet__setupbody">
+                        <p class="noe-help">@MethodHelp(server.Kind)</p>
+                        <div class="noe-fleet__setupcmd">
+                            <code>@SshCommand(server)</code><NoeCopyButton Label="Copy SSH command" />
+                        </div>
+                        @if (server.Paired)
+                        {
+                            <p>CPU, memory and disk reports appear under Server Utilization. Monitoring does not enable job execution.</p>
+                        }
+                        @if (_viewer.Role == WorkspaceRole.Owner)
+                        {
+                            @if (!server.Paired)
+                            {
+                                <p>On the server, use the <a href="https://github.com/MarioGK/Noe/blob/main/scripts/noe-fleet-report.py" target="_blank" rel="noopener noreferrer">Noe reporter</a> to create a monitoring key.</p>
+                                <div class="noe-fleet__setupcmd">
+                                    <code>python3 noe-fleet-report.py --init --key-file ~/.config/noe/monitor.key</code><NoeCopyButton Label="Copy setup command" />
+                                </div>
+                                <form class="noe-fleet__pair" @onsubmit="() => PairAsync(server.Id)" @onsubmit:preventDefault>
+                                    <BbField>
+                                        <BbFieldLabel For="@($"noe-fleet-fp-{server.Id}")">Reporter fingerprint</BbFieldLabel>
+                                        <BbInput Id="@($"noe-fleet-fp-{server.Id}")" Required="true" maxlength="64" minlength="64" autocomplete="off" Class="noe-blz-mono"
+                                                 Placeholder="Paste the fingerprint printed during setup"
+                                                 Value="@_fingerprints.GetValueOrDefault(server.Id, "")" ValueChanged="@(value => _fingerprints[server.Id] = value ?? string.Empty)" />
+                                    </BbField>
+                                    <BbButton Type="ButtonType.Submit" Variant="ButtonVariant.Outline" Class="noe-blz-touch" Loading="_busy"><NoeIcon Name="link" Size="NoeSize.Sm" />Pair monitor</BbButton>
+                                </form>
+                            }
+                            <p>Start monitoring with your private Noe HTTPS address.</p>
+                            <div class="noe-fleet__setupcmd">
+                                <code>python3 noe-fleet-report.py --key-file ~/.config/noe/monitor.key --url https://YOUR_PRIVATE_NOE_HOST --loop</code><NoeCopyButton Label="Copy monitoring command" />
+                            </div>
+                            <div class="noe-settings__formactions noe-settings__formactions--start">
+                                <BbButton Variant="ButtonVariant.Ghost" Class="noe-blz-touch noe-settings__danger" OnClick="() => _removeId = server.Id">
+                                    <NoeIcon Name="trash-2" Size="NoeSize.Xs" />Remove…
+                                </BbButton>
+                            </div>
+                        }
+                    </div>
+                </details>
+            }
+        </BbCardContent>
+    </BbCard>
+
+    <BbAlertDialog Open="@(_removeId is not null)" OpenChanged="@(open => { if (!open && !_busy) _removeId = null; })">
+        <BbAlertDialogContent Class="noe-settings-confirm">
+            <BbAlertDialogHeader>
+                <BbAlertDialogTitle Class="noe-settings-confirm__title"><span class="noe-settings-confirm__icon" aria-hidden="true"><NoeIcon Name="triangle-alert" Size="NoeSize.Sm" /></span>Remove this server?</BbAlertDialogTitle>
+                <BbAlertDialogDescription>Remove this registration and revoke its reporting key? The remote process will keep running.</BbAlertDialogDescription>
+            </BbAlertDialogHeader>
+            <BbAlertDialogFooter>
+                <BbButton Variant="ButtonVariant.Outline" Disabled="_busy" OnClick="() => _removeId = null">Keep server</BbButton>
+                <BbButton Variant="ButtonVariant.Destructive" Loading="_busy" OnClick="RemoveConfirmedAsync"><NoeIcon Name="trash-2" Size="NoeSize.Sm" />Remove registration</BbButton>
+            </BbAlertDialogFooter>
+        </BbAlertDialogContent>
+    </BbAlertDialog>
 }
 
 @code {
@@ -124,6 +173,11 @@
         }
     }
 
+    private void SetPort(string? value)
+    {
+        if (int.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var port)) _port = port;
+    }
+
     private void Cancel()
     {
         _adding = false;
@@ -147,6 +201,13 @@
         _fingerprints.Remove(id);
         _newId = id;
     });
+
+    private async Task RemoveConfirmedAsync()
+    {
+        if (_removeId is not { } id) return;
+        await RemoveAsync(id);
+        _removeId = null; // On failure the error shows in the card once the dialog closes.
+    }
 
     private Task RemoveAsync(string id) => ChangeAsync(async (service, viewer) =>
     {
@@ -189,6 +250,8 @@
     }
 
     private static string MethodName(FleetConnectionKind kind) => kind == FleetConnectionKind.Ssh ? "SSH" : kind.ToString();
+
+    private static string MethodIcon(FleetConnectionKind kind) => kind == FleetConnectionKind.Ssh ? "terminal" : "network";
 
     private static string HostPlaceholder(FleetConnectionKind kind) => kind switch
     {

@@ -81,6 +81,40 @@ public sealed class PrimitivesSnapshotTests
     }
 
     [Theory]
+    [InlineData(NoeBadgeVariant.Working, "data-icon=\"loader-circle\"")]
+    [InlineData(NoeBadgeVariant.Waiting, "data-icon=\"circle-alert\"")]
+    [InlineData(NoeBadgeVariant.Failed, "data-icon=\"circle-x\"")]
+    [InlineData(NoeBadgeVariant.Idle, "#icon-moon")]
+    [InlineData(NoeBadgeVariant.NeedsYou, "data-icon=\"hand\"")]
+    [InlineData(NoeBadgeVariant.Verified, "data-icon=\"shield-check\"")]
+    public async Task NoeBadge_StatusVariantsCarryTheirStatusIcon(NoeBadgeVariant variant, string expectedIcon)
+    {
+        var html = await RazorTestHarness.RenderAsync<NoeBadge>(new Dictionary<string, object?>
+        {
+            ["Variant"] = variant,
+            ["Text"] = "Status"
+        });
+        Assert.Contains(expectedIcon, html, StringComparison.Ordinal);
+
+        // An explicit icon wins, and an empty icon opts out.
+        var custom = await RazorTestHarness.RenderAsync<NoeBadge>(new Dictionary<string, object?>
+        {
+            ["Variant"] = variant,
+            ["Icon"] = "zap",
+            ["Text"] = "Status"
+        });
+        Assert.Contains("#icon-zap", custom, StringComparison.Ordinal);
+        Assert.DoesNotContain(expectedIcon, custom, StringComparison.Ordinal);
+        var none = await RazorTestHarness.RenderAsync<NoeBadge>(new Dictionary<string, object?>
+        {
+            ["Variant"] = variant,
+            ["Icon"] = "",
+            ["Text"] = "Status"
+        });
+        Assert.DoesNotContain("noe-icon", none, StringComparison.Ordinal);
+    }
+
+    [Theory]
     [InlineData(NoeBotStatus.Working, false, "working", "Working")]
     [InlineData(NoeBotStatus.Waiting, false, "waiting", "Waiting")]
     [InlineData(NoeBotStatus.Failed, false, "failed", "Failed")]

@@ -1,3 +1,4 @@
+using Noe.Web.Tests.Blazor;
 using Microsoft.Extensions.DependencyInjection;
 using Noe.Abstractions.Ui;
 using Noe.Web.Blazor;
@@ -25,7 +26,7 @@ public sealed partial class ProjectThreadTreeTests
         Assert.Empty(live.QueuedDrafts(_ownerA, _botB));
         Assert.False(live.Discard(_ownerA with { UserId = _viewerA.UserId }, _botA.Value, first.BlockId));
 
-        using var services = new ServiceCollection().AddLogging().AddSingleton(live).BuildServiceProvider();
+        await using var services = new ServiceCollection().AddLogging().AddBlueprintTestServices().AddSingleton(live).BuildServiceProvider();
         await using var state = new NoeAppState(services);
         state.UseViewer(_ownerA);
         var html = await RenderAsync<QueuedDrafts>(services, new Dictionary<string, object?>
@@ -36,6 +37,12 @@ public sealed partial class ProjectThreadTreeTests
         Assert.Contains("First held draft", html, StringComparison.Ordinal);
         Assert.Contains("Send now", html, StringComparison.Ordinal);
         Assert.Contains("Discard", html, StringComparison.Ordinal);
+        // Clock-led header and icon actions: edit (pencil), send, discard (trash-2), each named for assistive tech.
+        Assert.Contains("#icon-clock", html, StringComparison.Ordinal);
+        Assert.Contains("aria-label=\"Edit in composer: First held draft\"", html, StringComparison.Ordinal);
+        Assert.Contains("data-icon=\"pencil\"", html, StringComparison.Ordinal);
+        Assert.Contains("#icon-send", html, StringComparison.Ordinal);
+        Assert.Contains("#icon-trash-2", html, StringComparison.Ordinal);
         state.UseViewer(_ownerB);
         Assert.Empty(await RenderAsync<QueuedDrafts>(services, new Dictionary<string, object?>
         {
@@ -71,7 +78,7 @@ public sealed partial class ProjectThreadTreeTests
         services.AddNoeLiveProjections(DbPath);
         services.AddSingleton(dispatcher);
         services.AddSingleton<INoeBlazorViewerAccessor>(new FixedViewer(_ownerA));
-        services.AddNoeBlazorUi();
+        services.AddNoeBlazorUi().AddBlueprintTestServices();
         await using var provider = services.BuildServiceProvider();
         var state = provider.GetRequiredService<NoeAppState>();
         Assert.True(await state.FocusProjectAsync("noe"));

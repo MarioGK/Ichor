@@ -1,0 +1,274 @@
+@* Body of the New Multi-Repo Project dialog (NewProjectModal): one Project, one eternal Project Bot,
+   1..N attached repositories (alias + path + branch). Kept separate so the form renders and tests without an overlay. *@
+<form class="noe-newproj__form" @onsubmit="SubmitAsync" @onsubmit:preventDefault>
+    <div class="noe-newproj__body">
+        <div class="noe-newproj__grid">
+            <div class="noe-field">
+                <BbLabel For="noe-newproj-name" Class="noe-label">Name</BbLabel>
+                <BbInput Id="noe-newproj-name" Required="true" maxlength="80" placeholder="Edge Platform" autocomplete="off"
+                         Value="@_name" ValueChanged="OnNameChanged" UpdateTiming="UpdateTiming.Immediate" />
+            </div>
+            <div class="noe-field">
+                <BbLabel For="noe-newproj-slug" Class="noe-label">Slug</BbLabel>
+                <BbInput Id="noe-newproj-slug" Class="noe-blz-mono" Required="true" maxlength="48" pattern="[a-z0-9][a-z0-9\-]*"
+                         placeholder="edge-platform" autocomplete="off" autocapitalize="none" spellcheck="false"
+                         Value="@_slug" ValueChanged="OnSlugChanged" UpdateTiming="UpdateTiming.Immediate" />
+            </div>
+        </div>
+
+        <fieldset class="noe-newproj__repos">
+            <legend class="noe-label noe-newproj__legend">
+                <NoeIcon Name="folder-git-2" Size="NoeSize.Xs" />Repositories
+                <BbBadge Variant="BadgeVariant.Secondary" Class="noe-newproj__count">@_repos.Count</BbBadge>
+            </legend>
+            <div class="noe-newproj__sources" role="group" aria-label="Repository source">
+                <button type="button" class="noe-newproj__source" aria-pressed="@(_source == RepoSource.Local ? "true" : "false")"
+                        @onclick="() => _source = RepoSource.Local">
+                    <span class="noe-newproj__tile" aria-hidden="true"><NoeIcon Name="hard-drive" Size="NoeSize.Sm" /></span>
+                    <span class="noe-newproj__sourcetext">
+                        <strong>Local path</strong>
+                        <span>Point at a Git checkout on this host.</span>
+                    </span>
+                    <NoeIcon Name="circle-check" Size="NoeSize.Sm" Class="noe-newproj__sourcecheck" />
+                </button>
+                <button type="button" class="noe-newproj__source" aria-pressed="@(_source == RepoSource.Project ? "true" : "false")"
+                        disabled="@(KnownRepos.Count == 0)" @onclick="() => _source = RepoSource.Project">
+                    <span class="noe-newproj__tile" aria-hidden="true"><NoeIcon Name="folder-git-2" Size="NoeSize.Sm" /></span>
+                    <span class="noe-newproj__sourcetext">
+                        <strong>@(SourceProject is { } from ? $"From {from.Name}" : "From a project")</strong>
+                        <span>@SourceHint</span>
+                    </span>
+                    <NoeIcon Name="circle-check" Size="NoeSize.Sm" Class="noe-newproj__sourcecheck" />
+                </button>
+            </div>
+            @if (_source == RepoSource.Project && KnownRepos.Count > 0)
+            {
+                <ul class="noe-newproj__known" aria-label="@($"Repositories in {SourceProject?.Name}")">
+                    @foreach (var known in KnownRepos)
+                    {
+                        var added = IsAdded(known);
+                        <li @key="known.RepoId">
+                            <button type="button" class="noe-newproj__knownrow" aria-pressed="@(added ? "true" : "false")"
+                                    disabled="@added" @onclick="() => AddKnown(known)">
+                                <span class="noe-newproj__tile" aria-hidden="true"><NoeIcon Name="folder-git-2" Size="NoeSize.Sm" /></span>
+                                <span class="noe-newproj__knowntext">
+                                    <strong class="noe-blz-mono">@known.Alias</strong>
+                                    <span class="noe-blz-mono" title="@known.LocalPath">@known.LocalPath</span>
+                                </span>
+                                <span class="noe-newproj__branchtag"><NoeIcon Name="git-branch" Size="NoeSize.Xs" />@known.DefaultBranch</span>
+                                <NoeIcon Name="@(added ? "check" : "plus")" Size="NoeSize.Sm" Class="noe-newproj__knownstate" AriaLabel="@(added ? "Added" : $"Add {known.Alias}")" />
+                            </button>
+                        </li>
+                    }
+                </ul>
+            }
+            @for (var i = 0; i < _repos.Count; i++)
+            {
+                var index = i;
+                var repo = _repos[i];
+                <div class="noe-newproj__repo" @key="repo.Key">
+                    <div class="noe-newproj__repohead">
+                        <span class="noe-newproj__tile" aria-hidden="true"><NoeIcon Name="folder-git-2" Size="NoeSize.Sm" /></span>
+                        <span class="@(repo.Draft.Alias.Length > 0 ? "noe-newproj__reponame noe-blz-mono" : "noe-newproj__reponame")">@(repo.Draft.Alias.Length > 0 ? repo.Draft.Alias : $"Repository {index + 1}")</span>
+                        @if (index == 0)
+                        {
+                            <BbBadge Variant="BadgeVariant.Outline" Class="noe-newproj__primary"><NoeIcon Name="star" Size="NoeSize.Xs" />Primary</BbBadge>
+                        }
+                        <BbTooltip DelayDuration="400">
+                            <BbTooltipTrigger AsChild>
+                                <BbButton Variant="ButtonVariant.Ghost" Size="ButtonSize.IconSmall" Class="noe-blz-touch noe-newproj__remove"
+                                          AriaLabel="@($"Remove repository {index + 1}")" Disabled="@(_repos.Count == 1)" OnClick="() => Remove(index)">
+                                    <NoeIcon Name="trash-2" Size="NoeSize.Sm" />
+                                </BbButton>
+                            </BbTooltipTrigger>
+                            <BbTooltipContent>@(_repos.Count == 1 ? "A project needs at least one repository" : "Remove repository")</BbTooltipContent>
+                        </BbTooltip>
+                    </div>
+                    <div class="noe-newproj__repofields">
+                        <div class="noe-field noe-newproj__alias">
+                            <BbLabel For="@($"noe-newproj-alias-{index}")" Class="noe-label">Alias</BbLabel>
+                            <BbInput Id="@($"noe-newproj-alias-{index}")" Class="noe-blz-mono" Required="true" maxlength="40" placeholder="api"
+                                     autocapitalize="none" spellcheck="false"
+                                     Value="@repo.Draft.Alias" ValueChanged="v => Update(index, 'a', v)" UpdateTiming="UpdateTiming.OnChange" />
+                        </div>
+                        <div class="noe-field noe-newproj__path">
+                            <BbLabel For="@($"noe-newproj-path-{index}")" Class="noe-label">Local path</BbLabel>
+                            <BbInput Id="@($"noe-newproj-path-{index}")" Class="noe-blz-mono" Required="true" placeholder="/srv/git/api"
+                                     autocapitalize="none" spellcheck="false"
+                                     Value="@repo.Draft.LocalPath" ValueChanged="v => Update(index, 'p', v)" UpdateTiming="UpdateTiming.OnChange" />
+                        </div>
+                        <div class="noe-field noe-newproj__branch">
+                            <BbLabel For="@($"noe-newproj-branch-{index}")" Class="noe-label">Branch</BbLabel>
+                            <BbInput Id="@($"noe-newproj-branch-{index}")" Class="noe-blz-mono" placeholder="main"
+                                     autocapitalize="none" spellcheck="false"
+                                     Value="@repo.Draft.Branch" ValueChanged="v => Update(index, 'b', v)" UpdateTiming="UpdateTiming.OnChange" />
+                        </div>
+                    </div>
+                </div>
+            }
+            <BbButton Variant="ButtonVariant.Outline" Class="noe-blz-touch noe-newproj__add" OnClick="Add">
+                <NoeIcon Name="plus" Size="NoeSize.Sm" />Add repository
+            </BbButton>
+        </fieldset>
+        @if (_error is not null)
+        {
+            <BbAlert Variant="AlertVariant.Danger" Class="noe-newproj__error" role="alert">
+                <Icon><NoeIcon Name="circle-alert" Size="NoeSize.Sm" /></Icon>
+                <ChildContent>@_error</ChildContent>
+            </BbAlert>
+        }
+    </div>
+    <div class="noe-newproj__footer">
+        <BbButton Variant="ButtonVariant.Outline" Class="noe-blz-touch" OnClick="Close" Disabled="_busy">Cancel</BbButton>
+        <BbButton Type="ButtonType.Submit" Class="noe-blz-touch" Loading="_busy" LoadingText="Creating…"><NoeIcon Name="folder-plus" Size="NoeSize.Sm" />Create project</BbButton>
+    </div>
+</form>
+
+@code {
+    private static readonly IReadOnlySet<NoeStateArea> Areas = new HashSet<NoeStateArea> { NoeStateArea.Shell };
+
+    /// <summary>A repository row with a stable key, so removing a row never shifts another row's typed values.</summary>
+    private sealed record RepoRow(int Key, NoeRepoDraft Draft);
+
+    private int _nextKey;
+
+    /// <summary>Where a new repository row comes from: a typed local path, or one already attached to the open project.</summary>
+    private enum RepoSource { Local, Project }
+
+    private RepoSource _source = RepoSource.Local;
+
+    /// <summary>The open project whose attached repositories can be reused (only ever the viewer's own workboard).</summary>
+    private ProjectBotSummary? SourceProject =>
+        State.FocusedProject is { } project && State.Workboard?.Repositories is { Count: > 0 } ? project : null;
+
+    private IReadOnlyList<ProjectRepoSummary> KnownRepos =>
+        SourceProject is { } project && State.Workboard?.Repositories is { } repos
+            ? repos.Where(r => r.ProjectId == project.ProjectId).ToArray()
+            : [];
+
+    private string SourceHint =>
+        KnownRepos.Count > 0 ? $"Reuse one of its {KnownRepos.Count} attached {(KnownRepos.Count == 1 ? "repository" : "repositories")}."
+        : State.FocusedProject is { } open ? $"{open.Name} has no attached repositories yet."
+        : "Open a project first to reuse its repositories.";
+
+    private bool IsAdded(ProjectRepoSummary known) =>
+        _repos.Any(r => string.Equals(r.Draft.LocalPath.TrimEnd('/', '\\'), known.LocalPath.TrimEnd('/', '\\'), StringComparison.Ordinal));
+
+    private void AddKnown(ProjectRepoSummary known)
+    {
+        if (IsAdded(known))
+            return;
+        var draft = new NoeRepoDraft(known.Alias, known.LocalPath, string.IsNullOrWhiteSpace(known.DefaultBranch) ? "main" : known.DefaultBranch);
+        var empty = _repos.FindIndex(static r => r.Draft.Alias.Length == 0 && r.Draft.LocalPath.Length == 0);
+        if (empty >= 0)
+            _repos[empty] = _repos[empty] with { Draft = draft };
+        else
+            _repos.Add(new(_nextKey++, draft));
+    }
+
+    private string _name = string.Empty;
+    private string _slug = string.Empty;
+    private bool _slugEdited;
+    private List<RepoRow> _repos = [];
+    private string? _error;
+    private bool _busy;
+
+    protected override IReadOnlySet<NoeStateArea>? ObservedAreas => Areas;
+
+    protected override void OnInitialized()
+    {
+        base.OnInitialized();
+        if (_repos.Count == 0)
+            Add();
+    }
+
+    private void OnNameChanged(string? value)
+    {
+        _name = value ?? string.Empty;
+        SyncSlug();
+    }
+
+    private void OnSlugChanged(string? value)
+    {
+        _slug = value ?? string.Empty;
+        _slugEdited = true;
+    }
+
+    private void SyncSlug()
+    {
+        if (_slugEdited && _slug.Length > 0)
+            return;
+        var chars = _name.Trim().ToLowerInvariant().Select(static c => char.IsAsciiLetterOrDigit(c) ? c : '-').ToArray();
+        _slug = string.Join('-', new string(chars).Split('-', StringSplitOptions.RemoveEmptyEntries));
+    }
+
+    private void Update(int index, char field, string? input)
+    {
+        if (index >= _repos.Count)
+            return;
+        var value = input ?? string.Empty;
+        var current = _repos[index].Draft;
+        var repo = field switch
+        {
+            'a' => current with { Alias = value },
+            'p' => current with { LocalPath = value },
+            _ => current with { Branch = value.Length == 0 ? "main" : value }
+        };
+        if (repo.Alias.Length == 0 && repo.LocalPath.Length > 0)
+            repo = repo with { Alias = System.IO.Path.GetFileName(repo.LocalPath.TrimEnd('/', '\\')) };
+        _repos[index] = _repos[index] with { Draft = repo };
+    }
+
+    private void Add() => _repos.Add(new(_nextKey++, new(string.Empty, string.Empty)));
+
+    private void Remove(int index)
+    {
+        if (_repos.Count > 1)
+            _repos.RemoveAt(index);
+    }
+
+    private void Close()
+    {
+        _error = null;
+        State.SetNewProjectOpen(false);
+    }
+
+    private async Task SubmitAsync()
+    {
+        _error = null;
+        if (string.IsNullOrWhiteSpace(_name) || string.IsNullOrWhiteSpace(_slug))
+        {
+            _error = "Name and slug are required.";
+            return;
+        }
+
+        var aliases = _repos.Select(static r => r.Draft.Alias.Trim()).Where(static a => a.Length > 0).ToArray();
+        if (aliases.Length != aliases.Distinct(StringComparer.OrdinalIgnoreCase).Count())
+        {
+            _error = "Each repository needs a unique alias.";
+            return;
+        }
+
+        _busy = true;
+        try
+        {
+            var project = await State.CreateProjectAsync(new NoeCreateProjectRequest(_name.Trim(), _slug.Trim(), null, _repos.Select(static r => r.Draft).ToArray()));
+            if (project is not null)
+            {
+                _name = _slug = string.Empty;
+                _slugEdited = false;
+                _repos = [];
+                Add();
+                Nav?.NavigateTo($"/p/{project.Slug}");
+            }
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or ArgumentException)
+        {
+            _error = ex.Message;
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+}

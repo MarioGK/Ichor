@@ -1,17 +1,19 @@
 @namespace Noe.Web.Blazor.Components.Settings
-
-<section class="noe-card" aria-label="Inbox alerts">
-    <header class="noe-card__header">
-        <div>
-            <h2 class="noe-card__title">Inbox alerts</h2>
-            <p class="noe-card__subtitle">Get alerts for new requests while Noe is open in the background. On supported devices, the installed app icon shows the number of open requests.</p>
+@* inbox-notifications.js owns the button element (its disabled state and text), so this stays a native button styled
+   like a Bb outline button (.noe-settings__jsbutton); BbButton does not expose its element for the script. *@
+<BbCard Class="noe-bbcard noe-settings-card noe-settings-card--half" role="region" aria-label="Inbox alerts" data-settings-card="alerts">
+    <BbCardHeader Class="noe-settings-card__header">
+        <span class="noe-settings-card__icon" aria-hidden="true"><NoeIcon Name="bell" Size="NoeSize.Sm" /></span>
+        <div class="noe-settings-card__heading">
+            <BbCardTitle As="h2" Class="noe-settings-card__title">Inbox alerts</BbCardTitle>
+            <BbCardDescription Class="noe-settings-card__description">Get alerts for new requests while Noe is open in the background. On supported devices, the installed app icon shows the number of open requests.</BbCardDescription>
         </div>
-    </header>
-    <p role="status" class="noe-muted" @ref="_status">Checking notification support…</p>
-    <div>
-        <button class="noe-btn" type="button" disabled @ref="_button">Enable alerts</button>
-    </div>
-</section>
+    </BbCardHeader>
+    <BbCardContent Class="noe-settings-card__content noe-settings__alerts">
+        <p role="status" class="noe-help" @ref="_status">Checking notification support…</p>
+        <button type="button" class="noe-settings__jsbutton noe-blz-touch" disabled @ref="_button">Enable alerts</button>
+    </BbCardContent>
+</BbCard>
 
 @code {
     protected override IReadOnlySet<NoeStateArea> ObservedAreas { get; } = new HashSet<NoeStateArea>();

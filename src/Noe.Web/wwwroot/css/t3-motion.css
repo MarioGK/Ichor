@@ -38,17 +38,6 @@
   }
 }
 
-@keyframes noe-t3-popover-in {
-  from {
-    opacity: 0;
-    transform: scale(0.98) translateY(-4px);
-  }
-  to {
-    opacity: 1;
-    transform: scale(1) translateY(0);
-  }
-}
-
 @keyframes noe-t3-slide-in-right {
   from {
     opacity: 0;
@@ -153,7 +142,6 @@
     border-color var(--noe-t3-dur-fast) var(--noe-t3-ease);
 }
 
-.noe-checklist__bar,
 .noe-mission__seg,
 .noe-fleet__meterfill,
 .noe-fleet__hbarfill {
@@ -171,13 +159,10 @@
 .noe-btn:hover:not(:disabled),
 .noe-btn:active:not(:disabled),
 .noe-blz-touch,
-.noe-voice__mic,
 button.noe-mstep__box,
 .noe-home__fleet a,
 .noe-projgroup__count,
 .noe-projlist__item,
-.noe-app__link,
-.noe-app__needs,
 .noe-team__current,
 .noe-homebot,
 .noe-sidepane__tab,
@@ -196,10 +181,8 @@ button.noe-mstep__box,
 
 button.noe-blz-touch:active:not(:disabled),
 button.noe-mstep__box:active:not(:disabled),
-.noe-voice__mic:active:not(:disabled),
 .noe-btn:active:not(:disabled),
 .noe-projlist__item:active,
-.noe-app__link:active,
 .noe-settings__tab:active {
   transform: scale(0.98);
 }
@@ -212,15 +195,9 @@ button.noe-mstep__box:active:not(:disabled),
   animation: noe-blz-fade var(--noe-t3-dur-fast) var(--noe-t3-ease) both;
 }
 
-.noe-blz-modal,
 .noe-palette {
   animation: noe-t3-scale-fade var(--noe-t3-dur-mid) var(--noe-t3-ease) both;
   transform-origin: top center;
-}
-
-.noe-team__popover {
-  animation: noe-t3-popover-in var(--noe-t3-dur-fast) var(--noe-t3-ease) both;
-  transform-origin: top left;
 }
 
 .noe-palette__item {
@@ -230,7 +207,7 @@ button.noe-mstep__box:active:not(:disabled),
 }
 
 /* ============================================================================
- * 5. Side pane, checklist drawer & voice level meter spring
+ * 5. Side pane & checklist drawer
  * ========================================================================= */
 
 .noe-sidepane {
@@ -248,479 +225,6 @@ button.noe-mstep__box:active:not(:disabled),
 .noe-checklist__chevron,
 .noe-team__chevron {
   transition: transform var(--noe-t3-dur-mid) var(--noe-t3-ease);
-}
-
-.noe-voice__level {
-  transition:
-    width var(--noe-t3-dur-fast) var(--noe-t3-ease-spring),
-    transform var(--noe-t3-dur-fast) var(--noe-t3-ease-spring);
-  will-change: width, transform;
-}
-
-.noe-voice__tier {
-  transition:
-    background-color var(--noe-t3-dur-fast) var(--noe-t3-ease),
-    border-color var(--noe-t3-dur-fast) var(--noe-t3-ease),
-    color var(--noe-t3-dur-fast) var(--noe-t3-ease),
-    transform var(--noe-t3-dur-fast) var(--noe-t3-ease);
-}
-
-@media (max-width: 900px) {
-  .noe-app__nav {
-    opacity: 0;
-    transition: transform 200ms var(--noe-t3-ease), opacity 200ms ease, visibility 0s linear 200ms;
-  }
-
-  .noe-app[data-nav-open="true"] .noe-app__nav {
-    opacity: 1;
-    transition: transform 200ms var(--noe-t3-ease), opacity 200ms ease;
-  }
-}
-
-/* ============================================================================
- * 6. Fleet & Spend Dashboard (/fleet) — OLED surface & utilization motion
- * ========================================================================= */
-
-.noe-fleet {
-  display: flex;
-  flex-direction: column;
-  gap: var(--noe-space-6);
-  font-family: var(--noe-font-sans);
-}
-
-.noe-fleet__head {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: var(--noe-space-4);
-}
-
-.noe-fleet__head h1 {
-  margin: 0 0 var(--noe-space-1);
-  letter-spacing: var(--noe-tracking-tight);
-}
-
-.noe-fleet__actions {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--noe-space-2);
-}
-
-.noe-fleet__pill {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--noe-space-1-5);
-  height: 26px;
-  padding: 0 var(--noe-space-2);
-  border: 1px solid var(--noe-border);
-  border-radius: var(--noe-radius-pill);
-  background: var(--noe-surface-1);
-  color: var(--noe-text-muted);
-  font-size: var(--noe-text-xs);
-}
-
-.noe-fleet__pill[data-mode="live"] {
-  border-color: color-mix(in oklab, var(--noe-verified) 38%, var(--noe-border));
-  color: var(--noe-verified);
-}
-
-.noe-fleet__kpis {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 210px), 1fr));
-  gap: var(--noe-space-3);
-}
-
-.noe-fleet__kpi {
-  display: flex;
-  flex-direction: column;
-  gap: var(--noe-space-1-5);
-  padding: var(--noe-space-4);
-  border: 1px solid var(--noe-border);
-  border-radius: var(--noe-radius-md);
-  background: var(--noe-surface-1);
-  animation: noe-slide-up-fade var(--noe-t3-dur-mid) var(--noe-t3-ease) both;
-  transition:
-    transform var(--noe-t3-dur-fast) var(--noe-t3-ease),
-    border-color var(--noe-t3-dur-fast) var(--noe-t3-ease),
-    background-color var(--noe-t3-dur-fast) var(--noe-t3-ease);
-}
-
-.noe-fleet__kpi:hover {
-  transform: translateY(-2px);
-  border-color: var(--noe-border-strong);
-  background: var(--noe-surface-2);
-}
-
-.noe-fleet__kpival {
-  font-family: var(--noe-font-mono);
-  font-size: var(--noe-text-2xl);
-  font-weight: 700;
-  line-height: var(--noe-leading-tight);
-  letter-spacing: var(--noe-tracking-tight);
-  color: var(--noe-text);
-  font-variant-numeric: tabular-nums;
-}
-
-.noe-fleet__kpival--accent {
-  color: var(--noe-action);
-}
-
-.noe-fleet__kpisub {
-  font-size: var(--noe-text-xs);
-  color: var(--noe-text-faint);
-}
-
-.noe-fleet__section {
-  display: flex;
-  flex-direction: column;
-  gap: var(--noe-space-3);
-  min-width: 0;
-}
-
-.noe-fleet__sectionhead {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: var(--noe-space-2);
-}
-
-.noe-fleet__sectionhead h2 {
-  margin: 0;
-  font-size: var(--noe-text-lg);
-  font-weight: 600;
-  letter-spacing: var(--noe-tracking-tight);
-}
-
-.noe-fleet__servers {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 275px), 1fr));
-  gap: var(--noe-space-3);
-}
-
-.noe-fleet__server {
-  display: flex;
-  flex-direction: column;
-  gap: var(--noe-space-3);
-  padding: var(--noe-space-4);
-  border: 1px solid var(--noe-border);
-  border-radius: var(--noe-radius-md);
-  background: var(--noe-surface-1);
-  animation: noe-slide-up-fade var(--noe-t3-dur-mid) var(--noe-t3-ease) both;
-  transition:
-    transform var(--noe-t3-dur-fast) var(--noe-t3-ease),
-    border-color var(--noe-t3-dur-fast) var(--noe-t3-ease),
-    background-color var(--noe-t3-dur-fast) var(--noe-t3-ease),
-    box-shadow var(--noe-t3-dur-mid) var(--noe-t3-ease);
-}
-
-.noe-fleet__server:hover {
-  transform: translateY(-2px);
-  border-color: var(--noe-border-strong);
-  background: var(--noe-surface-2);
-  box-shadow: 0 10px 28px rgb(0 0 0 / 0.35);
-}
-
-.noe-fleet__server[data-status="degraded"] {
-  border-color: color-mix(in oklab, var(--noe-status-waiting) 42%, var(--noe-border));
-}
-
-.noe-fleet__server[data-status="offline"] {
-  opacity: 0.72;
-  border-color: color-mix(in oklab, var(--noe-status-failed) 36%, var(--noe-border));
-}
-
-.noe-fleet__serverhead {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--noe-space-2);
-  min-width: 0;
-}
-
-.noe-fleet__serverid {
-  display: flex;
-  align-items: center;
-  gap: var(--noe-space-2);
-  min-width: 0;
-}
-
-.noe-fleet__dot {
-  position: relative;
-  display: inline-block;
-  flex: none;
-  width: 9px;
-  height: 9px;
-  border-radius: 50%;
-  background: var(--noe-status-idle);
-}
-
-.noe-fleet__dot[data-status="online"] {
-  background: var(--noe-verified);
-}
-
-.noe-fleet__dot[data-status="degraded"] {
-  background: var(--noe-status-waiting);
-}
-
-.noe-fleet__dot[data-status="offline"] {
-  background: var(--noe-status-failed);
-}
-
-.noe-fleet__host {
-  font-family: var(--noe-font-mono);
-  font-size: var(--noe-text-md);
-  font-weight: 600;
-  color: var(--noe-text);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.noe-fleet__role {
-  flex: none;
-  font-size: var(--noe-text-2xs);
-  text-transform: lowercase;
-}
-
-.noe-fleet__threads {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: var(--noe-space-3);
-  padding: var(--noe-space-3);
-  border: 1px solid var(--noe-border-subtle);
-  border-radius: var(--noe-radius-sm);
-  background: var(--noe-bg);
-}
-
-.noe-fleet__threadmain {
-  display: flex;
-  align-items: baseline;
-  gap: var(--noe-space-2);
-}
-
-.noe-fleet__threadhero {
-  font-family: var(--noe-font-mono);
-  font-size: var(--noe-text-2xl);
-  font-weight: 700;
-  line-height: 1;
-  color: var(--noe-action);
-  font-variant-numeric: tabular-nums;
-}
-
-.noe-fleet__threadlabel {
-  font-size: var(--noe-text-xs);
-  color: var(--noe-text-muted);
-}
-
-.noe-fleet__threadpills {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: flex-end;
-  gap: var(--noe-space-2);
-  font-size: var(--noe-text-xs);
-  color: var(--noe-text-faint);
-}
-
-.noe-fleet__meters {
-  display: flex;
-  flex-direction: column;
-  gap: var(--noe-space-2);
-}
-
-.noe-fleet__meter {
-  display: flex;
-  flex-direction: column;
-  gap: var(--noe-space-1);
-}
-
-.noe-fleet__meterhead {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: var(--noe-space-2);
-  font-size: var(--noe-text-xs);
-}
-
-.noe-fleet__metertrack {
-  position: relative;
-  height: 6px;
-  border-radius: var(--noe-radius-pill);
-  background: var(--noe-surface-3);
-  overflow: hidden;
-}
-
-.noe-fleet__meterfill {
-  display: block;
-  height: 100%;
-  border-radius: var(--noe-radius-pill);
-  background: var(--noe-action);
-}
-
-.noe-fleet__meterfill[data-level="warn"] {
-  background: var(--noe-status-waiting);
-}
-
-.noe-fleet__meterfill[data-level="hot"] {
-  background: var(--noe-status-failed);
-}
-
-.noe-fleet__serverfoot {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--noe-space-2);
-  padding-top: var(--noe-space-2);
-  border-top: 1px solid var(--noe-border-subtle);
-  font-size: var(--noe-text-xs);
-  color: var(--noe-text-faint);
-}
-
-.noe-fleet__spendgrid {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr));
-  gap: var(--noe-space-4);
-  align-items: start;
-}
-
-.noe-fleet__hbars {
-  display: flex;
-  flex-direction: column;
-  gap: var(--noe-space-2);
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-.noe-fleet__hbarrow {
-  display: flex;
-  flex-direction: column;
-  gap: var(--noe-space-1);
-}
-
-.noe-fleet__hbarhead {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: var(--noe-space-2);
-  font-size: var(--noe-text-xs);
-}
-
-.noe-fleet__hbarname {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--noe-space-1-5);
-  font-weight: 600;
-  color: var(--noe-text);
-}
-
-.noe-fleet__hbardot {
-  display: inline-block;
-  width: 8px;
-  height: 8px;
-  border-radius: 2px;
-  background: var(--noe-action);
-}
-
-.noe-fleet__hbardot[data-tool="agent37"],
-.noe-fleet__hbarfill[data-tool="agent37"] {
-  background: var(--noe-action);
-}
-
-.noe-fleet__hbardot[data-tool="t3-code"],
-.noe-fleet__hbarfill[data-tool="t3-code"] {
-  background: var(--noe-accent-cyan);
-}
-
-.noe-fleet__hbardot[data-tool="noe"],
-.noe-fleet__hbarfill[data-tool="noe"] {
-  background: var(--noe-verified);
-}
-
-.noe-fleet__hbardot[data-tool="opencode"],
-.noe-fleet__hbarfill[data-tool="opencode"] {
-  background: var(--noe-accent-orange);
-}
-
-.noe-fleet__hbardot[data-tool="claude"],
-.noe-fleet__hbarfill[data-tool="claude"] {
-  background: var(--noe-accent-coral);
-}
-
-.noe-fleet__hbardot[data-tool="codex"],
-.noe-fleet__hbarfill[data-tool="codex"] {
-  background: var(--noe-accent-cobalt);
-}
-
-.noe-fleet__hbardot[data-tool="antigravity"],
-.noe-fleet__hbarfill[data-tool="antigravity"] {
-  background: var(--noe-accent-yellow);
-}
-
-.noe-fleet__hbardot[data-tool="gemini"],
-.noe-fleet__hbarfill[data-tool="gemini"] {
-  background: var(--noe-accent-pink);
-}
-
-.noe-fleet__hbartrack {
-  position: relative;
-  height: 8px;
-  border-radius: var(--noe-radius-pill);
-  background: var(--noe-surface-3);
-  overflow: hidden;
-}
-
-.noe-fleet__hbarfill {
-  display: block;
-  height: 100%;
-  border-radius: var(--noe-radius-pill);
-  background: var(--noe-action);
-}
-
-.noe-fleet__formgrid {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 165px), 1fr));
-  gap: var(--noe-space-3);
-}
-
-.noe-fleet__formfoot {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--noe-space-3);
-  margin-top: var(--noe-space-3);
-}
-
-.noe-fleet__status {
-  font-size: var(--noe-text-xs);
-  color: var(--noe-text-muted);
-}
-
-.noe-fleet__status[data-kind="success"] {
-  color: var(--noe-verified);
-}
-
-.noe-fleet__status[data-kind="error"] {
-  color: var(--noe-status-failed);
-}
-
-@media (max-width: 720px) {
-  .noe-fleet__spendgrid {
-    grid-template-columns: 1fr;
-  }
-
-  .noe-fleet__threads {
-    flex-direction: column;
-    align-items: flex-start;
-  }
-
-  .noe-fleet__threadpills {
-    justify-content: flex-start;
-  }
 }
 
 /* ============================================================================
@@ -747,7 +251,6 @@ button.noe-mstep__box:active:not(:disabled),
   font-weight: 600;
 }
 
-.noe-app__needs:hover,
 .noe-projgroup__toggle:hover {
   color: var(--noe-text);
   background-color: var(--noe-surface-2);
@@ -811,75 +314,6 @@ button.noe-mstep__box:active:not(:disabled),
   height: 6px;
 }
 
-.noe-home__fleet,
-.noe-home__jumps {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--noe-space-2) var(--noe-space-4);
-}
-
-.noe-home__fleet {
-  margin-bottom: var(--noe-space-5);
-  padding: var(--noe-space-2) var(--noe-space-3);
-  border-block: 1px solid var(--noe-border);
-  background: var(--noe-surface-1);
-  color: var(--noe-text-muted);
-  font-size: var(--noe-text-xs);
-}
-
-.noe-home__fleettitle,
-.noe-home__metric {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--noe-space-1-5);
-}
-
-.noe-home__fleettitle,
-.noe-home__metric strong {
-  color: var(--noe-text);
-  font-size: var(--noe-text-sm);
-  font-weight: 600;
-}
-
-.noe-home__jumps {
-  margin-inline-start: auto;
-}
-
-.noe-home__fleet a {
-  line-height: 2;
-}
-
-.noe-home__fleettitle .noe-icon {
-  color: var(--noe-action);
-}
-
-.noe-home__fleet a:hover {
-  color: var(--noe-text);
-  text-decoration: underline;
-  text-underline-offset: 3px;
-}
-
-.noe-settings__search {
-  position: relative;
-  display: flex;
-  align-items: center;
-  margin-bottom: var(--noe-space-3);
-}
-
-.noe-settings__search .noe-icon {
-  position: absolute;
-  inset-inline-start: var(--noe-space-3);
-  color: var(--noe-text-muted);
-  pointer-events: none;
-}
-
-.noe-settings__search input {
-  width: 100%;
-  min-height: 38px;
-  padding-inline-start: 36px;
-}
-
 .noe-search-hit:not(:focus-visible) {
   outline: 2px solid transparent;
   outline-offset: -2px;
@@ -887,12 +321,6 @@ button.noe-mstep__box:active:not(:disabled),
 }
 
 @media (max-width: 720px) {
-  .noe-home__jumps {
-    width: 100%;
-    margin-inline-start: 0;
-  }
-
-  .noe-home__fleet a,
   .noe-projgroup__toggle {
     min-height: 44px;
     display: inline-flex;
@@ -901,19 +329,8 @@ button.noe-mstep__box:active:not(:disabled),
 }
 
 /* ============================================================================
- * 8. T3 Code Floating Composer Card & Compact Mobile Controls (<= 640px)
+ * 8. Timeline keyframes (the composer card lives in composer-context.css)
  * ========================================================================= */
-
-@keyframes noe-t3-composer-popover-in {
-  from {
-    opacity: 0;
-    transform: translateY(6px) scale(0.985);
-  }
-  to {
-    opacity: 1;
-    transform: translateY(0) scale(1);
-  }
-}
 
 @keyframes noe-t3-accordion-in {
   from {
@@ -950,558 +367,23 @@ button.noe-mstep__box:active:not(:disabled),
   }
 }
 
-.noe-vcomposer {
-  position: relative;
-}
-
-.noe-vcomposer__box {
-  border-radius: 16px;
-  border: 1px solid var(--noe-border-strong);
-  background: var(--noe-surface-2);
-  box-shadow:
-    0 12px 32px rgb(0 0 0 / 0.56),
-    inset 0 1px 0 rgb(255 255 255 / 0.05);
-  transition:
-    border-color 150ms var(--noe-t3-ease),
-    box-shadow 180ms var(--noe-t3-ease),
-    background-color 150ms var(--noe-t3-ease);
-}
-
-
-.noe-vcomposer__box:focus-within {
-  border-color: var(--noe-action);
-  box-shadow:
-    0 0 0 3px color-mix(in oklab, var(--noe-action) 20%, transparent),
-    0 14px 36px rgb(0 0 0 / 0.62),
-    inset 0 1px 0 rgb(255 255 255 / 0.06);
-}
-
-
-.noe-vcomposer[data-recording="true"] .noe-vcomposer__box {
-  border-color: var(--noe-status-failed);
-  box-shadow:
-    0 0 0 3px color-mix(in oklab, var(--noe-status-failed) 22%, transparent),
-    0 12px 32px rgb(0 0 0 / 0.56);
-}
-
-.noe-vcomposer__input {
-  padding: 13px 16px 6px;
-}
-
-.noe-vcomposer__toolbar {
-  display: flex;
-  flex-wrap: nowrap;
-  align-items: center;
-  gap: var(--noe-space-1-5);
-  padding: 4px 8px 8px;
-}
-
-.noe-vcomposer__left {
-  display: flex;
-  align-items: center;
-  gap: var(--noe-space-1);
-  min-width: 0;
-  flex: 0 1 auto;
-}
-
-.noe-vcomposer__actions {
-  display: flex;
-  align-items: center;
-  gap: 2px;
-  flex: none;
-}
-
-.noe-vcomposer__modelbtn {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  height: 30px;
-  padding: 0 10px;
-  border-radius: var(--noe-radius-pill);
-  border: 1px solid var(--noe-border);
-  background: var(--noe-surface-1);
-  color: var(--noe-text-muted);
-  font-size: var(--noe-text-2xs);
-  white-space: nowrap;
-  cursor: pointer;
-  transition:
-    background-color 140ms var(--noe-t3-ease),
-    border-color 140ms var(--noe-t3-ease),
-    color 140ms var(--noe-t3-ease);
-}
-
-.noe-vcomposer__modelbtn:hover,
-.noe-vcomposer__modelbtn.is-open {
-  border-color: var(--noe-action-border);
-  background: var(--noe-action-soft);
-  color: var(--noe-text);
-}
-
-.noe-vcomposer__modelname {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  color: var(--noe-text);
-  font-weight: 500;
-}
-
-.noe-vcomposer__effortshort {
-  display: none;
-}
-
-.noe-vcomposer__caret {
-  display: inline-block;
-  font-size: 10px;
-  transition: transform 150ms var(--noe-t3-ease);
-}
-
-.noe-vcomposer__modelbtn.is-open .noe-vcomposer__caret {
-  transform: rotate(180deg);
-}
-
-.noe-vcomposer__morebtn {
-  display: none;
-  align-items: center;
-  justify-content: center;
-  gap: 4px;
-  height: 30px;
-  padding: 0 8px;
-  border-radius: var(--noe-radius-pill);
-  border: 1px solid var(--noe-border);
-  background: var(--noe-surface-1);
-  color: var(--noe-text-muted);
-  font-size: 11px;
-  cursor: pointer;
-  flex: none;
-  transition:
-    background-color 140ms var(--noe-t3-ease),
-    border-color 140ms var(--noe-t3-ease),
-    color 140ms var(--noe-t3-ease);
-}
-
-.noe-vcomposer__morebtn:hover,
-.noe-vcomposer__morebtn.is-open {
-  border-color: var(--noe-action-border);
-  background: var(--noe-action-soft);
-  color: var(--noe-text);
-}
-
-.noe-vcomposer__moretier {
-  font-size: 10px;
-  font-weight: 600;
-  color: var(--noe-action);
-}
-
-.noe-vcomposer__morebtn[data-tier="unavailable"] .noe-vcomposer__moretier {
-  color: var(--noe-text-faint);
-}
-
-/* Circular 36x36 Mic & Send/Stop visuals inside a 44x44 hit target with 0.94 spring press */
-.noe-voice__mic,
-.noe-vcomposer__send {
-  display: inline-grid;
-  place-items: center;
-  width: 44px;
-  height: 44px;
-  min-width: 44px;
-  min-height: 44px;
-  padding: 0;
-  border: 0;
-  border-radius: 50%;
-  background: transparent;
-  box-shadow: none;
-  flex: none;
-}
-
-.noe-voice__mic:hover:not(:disabled),
-.noe-vcomposer__send:hover:not(:disabled),
-.noe-voice__mic:active:not(:disabled),
-.noe-vcomposer__send:active:not(:disabled) {
-  border-color: transparent;
-  background: transparent;
-  transform: none;
-}
-
-.noe-voice__mic[data-recording="true"] {
-  background: transparent;
-  transform: none;
-}
-
-.noe-vcomposer__circle {
-  display: inline-grid;
-  place-items: center;
-  width: 36px;
-  height: 36px;
-  border-radius: 50%;
-  transition:
-    background-color 140ms var(--noe-t3-ease),
-    border-color 140ms var(--noe-t3-ease),
-    color 140ms var(--noe-t3-ease),
-    transform 140ms var(--noe-t3-ease-spring),
-    box-shadow 150ms var(--noe-t3-ease);
-}
-
-.noe-voice__mic .noe-vcomposer__circle {
-  border: 1px solid var(--noe-border-strong);
-  background: var(--noe-surface-3);
-  color: var(--noe-text);
-}
-
-.noe-voice__mic:hover:not(:disabled) .noe-vcomposer__circle {
-  border-color: var(--noe-text-muted);
-  background: var(--noe-surface-hover);
-}
-
-.noe-voice__mic[data-recording="true"] .noe-vcomposer__circle {
-  border-color: transparent;
-  background: var(--noe-status-failed);
-  color: #000000;
-  transform: scale(1.06);
-  box-shadow: 0 0 0 4px color-mix(in oklab, var(--noe-status-failed) 24%, transparent);
-}
-
-.noe-vcomposer__send .noe-vcomposer__circle {
-  border: 1px solid transparent;
-  background: var(--noe-action);
-  color: var(--noe-action-contrast);
-  box-shadow: 0 3px 12px color-mix(in oklab, var(--noe-action) 34%, transparent);
-}
-
-.noe-vcomposer__send:hover:not(:disabled) .noe-vcomposer__circle {
-  filter: brightness(1.06);
-}
-
-.noe-vcomposer__send:disabled .noe-vcomposer__circle {
-  opacity: 0.4;
-  box-shadow: none;
-}
-
-.noe-vcomposer__send--stop .noe-vcomposer__circle {
-  border-color: var(--noe-border-strong);
-  background: var(--noe-surface-3);
-  color: var(--noe-text);
-  box-shadow: none;
-}
-
-.noe-vcomposer__send--stop:hover:not(:disabled) .noe-vcomposer__circle {
-  border-color: var(--noe-status-failed);
-  color: var(--noe-status-failed);
-}
-
-.noe-voice__mic:active:not(:disabled) .noe-vcomposer__circle,
-.noe-vcomposer__send:active:not(:disabled) .noe-vcomposer__circle {
-  transform: scale(0.94);
-}
-
-/* Composer popovers: Model & Effort picker, Compact Controls menu, Quick bar */
-.noe-vcomposer__popover {
-  display: flex;
-  flex-direction: column;
-  gap: var(--noe-space-2);
-  padding: var(--noe-space-3);
-  border: 1px solid var(--noe-border-strong);
-  border-radius: 14px;
-  background: var(--noe-surface-3);
-  box-shadow: var(--noe-shadow-overlay);
-  animation: noe-t3-composer-popover-in 150ms var(--noe-t3-ease) both;
-  transform-origin: bottom left;
-}
-
-
-.noe-vcomposer__pickhead {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--noe-space-2);
-}
-
-.noe-vcomposer__picklabel {
-  font-size: var(--noe-text-xs);
-  font-weight: 600;
-  color: var(--noe-text);
-}
-
-.noe-vcomposer__effortgroup {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--noe-space-2);
-}
-
-.noe-vcomposer__effortlabel {
-  font-size: var(--noe-text-2xs);
-}
-
-.noe-vcomposer__effortseg {
-  display: inline-flex;
-  flex-wrap: wrap;
-  gap: 2px;
-  padding: 2px;
-  border-radius: 10px;
-  border: 1px solid var(--noe-border);
-  background: var(--noe-surface-1);
-}
-
-.noe-vcomposer__effortopt {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-height: 28px;
-  padding: 0 10px;
-  border: 1px solid transparent;
-  border-radius: 8px;
-  background: transparent;
-  color: var(--noe-text-muted);
-  font-size: var(--noe-text-2xs);
-  font-weight: 500;
-  cursor: pointer;
-  transition:
-    background-color 140ms var(--noe-t3-ease),
-    color 140ms var(--noe-t3-ease),
-    border-color 140ms var(--noe-t3-ease);
-}
-
-.noe-vcomposer__effortopt:hover {
-  color: var(--noe-text);
-}
-
-.noe-vcomposer__effortopt.is-active {
-  border-color: var(--noe-action-border);
-  background: var(--noe-action);
-  color: var(--noe-action-contrast);
-  font-weight: 600;
-}
-
-.noe-vcomposer__modellist,
-.noe-vcomposer__tierlist {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  max-height: 224px;
-  overflow-y: auto;
-}
-
-.noe-vcomposer__pickitem {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--noe-space-2);
-  width: 100%;
-  padding: 7px 10px;
-  border-radius: 9px;
-  border: 1px solid transparent;
-  background: transparent;
-  color: var(--noe-text);
-  text-align: left;
-  cursor: pointer;
-  transition:
-    background-color 140ms var(--noe-t3-ease),
-    border-color 140ms var(--noe-t3-ease);
-}
-
-.noe-vcomposer__pickitem:hover:not(:disabled) {
-  background: var(--noe-surface-hover);
-}
-
-.noe-vcomposer__pickitem:disabled {
-  opacity: 0.45;
-  cursor: not-allowed;
-}
-
-.noe-vcomposer__pickitem.is-active {
-  border-color: var(--noe-action-border);
-  background: var(--noe-action-soft);
-}
-
-.noe-vcomposer__pickmeta {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--noe-space-1-5);
-  min-width: 0;
-}
-
-.noe-vcomposer__pickname {
-  font-size: var(--noe-text-xs);
-  font-weight: 600;
-}
-
-.noe-vcomposer__pickprovider {
-  font-size: var(--noe-text-2xs);
-}
-
-.noe-vcomposer__pickcheck {
-  display: inline-flex;
-  color: var(--noe-action);
-  flex: none;
-}
-
-.noe-vcomposer__pickfoot {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding-top: var(--noe-space-2);
-  border-top: 1px solid var(--noe-border);
-  font-size: var(--noe-text-2xs);
-}
-
-.noe-vcomposer__picklink {
-  font-size: var(--noe-text-xs);
-  color: var(--noe-action);
-  font-weight: 500;
-}
-
-.noe-vcomposer__menusection {
-  display: flex;
-  flex-direction: column;
-  gap: var(--noe-space-1-5);
-  padding-top: var(--noe-space-2);
-  border-top: 1px solid var(--noe-border);
-}
-
-.noe-vcomposer__menusection:first-of-type {
-  padding-top: 0;
-  border-top: 0;
-}
-
-.noe-vcomposer__menuheadrow {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--noe-space-2);
-}
-
-.noe-vcomposer__menutitle {
-  font-size: var(--noe-text-2xs);
-  font-weight: 600;
-  color: var(--noe-text-muted);
-}
-
-.noe-vcomposer__menurow {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: var(--noe-space-1-5);
-}
-
-.noe-vcomposer__menuact {
-  justify-content: center;
-  border: 1px solid var(--noe-border);
-  background: var(--noe-surface-1);
-}
-
-.noe-vcomposer__quickgroup {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--noe-space-1);
-}
-
-.noe-vcomposer__emptymsg {
-  font-size: var(--noe-text-2xs);
-}
-
-@media (max-width: 640px) {
-  .noe-botpage__composer {
-    padding: var(--noe-space-1-5) var(--noe-space-2) 0;
-  }
-
-  .noe-vcomposer {
-    padding-bottom: max(10px, env(safe-area-inset-bottom));
-  }
-
-  .noe-vcomposer__voicebar,
-  .noe-vcomposer__controls,
-  .noe-vcomposer__hint,
-  .noe-vcomposer__audiobadge,
-  .noe-vcomposer__effortfull,
-  .noe-vcomposer__cmdbtn {
-    display: none;
-  }
-
-  .noe-vcomposer__effortshort {
-    display: inline;
-  }
-
-  .noe-vcomposer__morebtn {
-    display: inline-flex;
-    min-height: 36px;
-    height: 36px;
-    padding: 0 9px;
-  }
-
-  .noe-vcomposer__box {
-    border-radius: 18px;
-  }
-
-  .noe-vcomposer__input {
-    min-height: 44px;
-    padding: 12px 14px 4px;
-  }
-
-  .noe-vcomposer__toolbar {
-    flex-wrap: nowrap;
-    gap: 4px;
-    padding: 4px 6px 6px;
-  }
-
-  .noe-vcomposer__left {
-    gap: 4px;
-    flex: 1 1 auto;
-  }
-
-  .noe-vcomposer__attach {
-    min-width: 38px;
-    min-height: 38px;
-    width: 38px;
-    height: 38px;
-  }
-
-  .noe-vcomposer__modelbtn {
-    display: inline-flex;
-    min-height: 36px;
-    height: 36px;
-    max-width: min(44vw, 168px);
-    padding: 0 9px;
-  }
-
-  .noe-vcomposer__spacer {
-    display: none;
-  }
-
-  .noe-vcomposer__actions {
-    margin-inline-start: auto;
-    gap: 0;
-  }
-
-  .noe-vcomposer__popover {
-    border-radius: 16px;
-    padding: var(--noe-space-2-5, 10px);
-  }
-}
-
-@media (max-width: 360px) {
-  .noe-vcomposer__modelbtn {
-    display: inline-flex;
-    max-width: 132px;
-  }
-}
-
+    padding: var(--noe-space-2) calc(var(--noe-page-px) + var(--noe-safe-right)) 0 calc(var(--noe-page-px) + var(--noe-safe-left));
 /* ============================================================================
  * 9. T3 Code Timeline Polish: Copy Actions, Tool Accordions & Scroll-to-Latest
+ *    Bb parts: BbButton (copy, read aloud, summary trigger, jump), BbBadge (streaming), BbCollapsible (tool groups).
  * ========================================================================= */
 
-.noe-stream__inner {
-  padding-bottom: var(--noe-space-8);
-}
-
+/* The header row keeps one height whether it shows the streaming badge or the copy actions: no jump when a
+   reply finishes. */
 .noe-bmsg__head {
-  min-height: 26px;
+  min-height: 28px;
   flex-wrap: wrap;
 }
 
 .noe-bmsg--error {
   padding: var(--noe-space-3) var(--noe-space-4);
   border: 1px solid color-mix(in oklab, var(--noe-status-failed) 45%, var(--noe-border));
-  border-radius: 12px;
+  border-radius: var(--noe-radius-lg);
   background: color-mix(in oklab, var(--noe-status-failed) 8%, var(--noe-surface-1));
 }
 
@@ -1510,31 +392,20 @@ button.noe-mstep__box:active:not(:disabled),
 }
 
 .noe-bmsg__streaming {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
+  gap: var(--noe-space-1-5);
   height: 20px;
-  padding: 0 7px;
-  border-radius: var(--noe-radius-pill);
-  border: 1px solid var(--noe-action-border);
+  padding: 0 var(--noe-space-2);
+  border-color: var(--noe-action-border);
   background: var(--noe-action-soft);
   color: var(--noe-action);
   font-size: 11px;
   font-weight: 600;
 }
 
-.noe-bmsg__streamdot {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: var(--noe-action);
-  animation: noe-t3-running 1.5s ease-in-out infinite;
-}
-
 .noe-bmsg__actions {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: var(--noe-space-1);
   margin-inline-start: auto;
   opacity: 0;
   transition: opacity 140ms var(--noe-t3-ease);
@@ -1552,30 +423,21 @@ button.noe-mstep__box:active:not(:disabled),
   }
 }
 
+/* BbButton Ghost IconSmall, compacted to the 28px header row on fine pointers. */
 .noe-bmsg__copy {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  height: 26px;
-  min-height: 26px;
-  padding: 0 8px;
+  width: 28px;
+  height: 28px;
+  padding: 0;
   border-radius: var(--noe-radius-sm);
-  border: 1px solid transparent;
-  background: transparent;
   color: var(--noe-text-muted);
-  font-size: 11px;
-  font-weight: 500;
-  cursor: pointer;
   transition:
     background-color 140ms var(--noe-t3-ease),
-    border-color 140ms var(--noe-t3-ease),
     color 140ms var(--noe-t3-ease),
     transform 120ms var(--noe-t3-ease);
 }
 
 .noe-bmsg__copy:hover {
-  border-color: var(--noe-border);
-  background: var(--noe-surface-2);
+  background: var(--noe-surface-3);
   color: var(--noe-text);
 }
 
@@ -1584,15 +446,23 @@ button.noe-mstep__box:active:not(:disabled),
 }
 
 .noe-bmsg__copy.is-copied {
-  border-color: color-mix(in oklab, var(--noe-verified) 38%, var(--noe-border));
-  background: color-mix(in oklab, var(--noe-verified) 10%, transparent);
+  background: color-mix(in oklab, var(--noe-verified) 12%, transparent);
   color: var(--noe-verified);
 }
 
-/* Collapsible Tool-Call Summary Cards (TimelineWorkGroupRows feel) */
+/* 44px touch targets that overlap the row padding instead of growing the header. */
+@media (pointer: coarse) {
+  .noe-bmsg__copy {
+    width: 44px;
+    height: 44px;
+    margin-block: -8px;
+  }
+}
+
+/* Collapsible tool-call summary cards (BbCollapsible + BbButton trigger) */
 .noe-tool-group {
   border: 1px solid var(--noe-border);
-  border-radius: 12px;
+  border-radius: var(--noe-radius-lg);
   background: var(--noe-surface-1);
   overflow: hidden;
   transition:
@@ -1601,33 +471,40 @@ button.noe-mstep__box:active:not(:disabled),
 }
 
 .noe-tool-group:hover,
-.noe-tool-group[open] {
+.noe-tool-group:has(> .noe-tool-group__summary[aria-expanded="true"]) {
   border-color: var(--noe-border-strong);
 }
 
 .noe-tool-group__summary {
-  list-style: none;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
+  justify-content: flex-start;
   gap: var(--noe-space-2);
-  padding: 9px 12px;
-  cursor: pointer;
+  width: 100%;
+  height: auto;
+  min-height: 44px;
+  padding: var(--noe-space-2) var(--noe-space-3);
+  border-radius: 0;
   font-size: var(--noe-text-xs);
+  font-weight: 400;
   color: var(--noe-text-muted);
+  text-align: start;
+  white-space: normal;
   user-select: none;
   transition:
     background-color 140ms var(--noe-t3-ease),
     color 140ms var(--noe-t3-ease);
 }
 
-.noe-tool-group__summary::-webkit-details-marker {
-  display: none;
-}
-
 .noe-tool-group__summary:hover {
   background: var(--noe-surface-hover);
   color: var(--noe-text);
+}
+
+.noe-tool-group__summary:focus-visible {
+  outline: 2px solid var(--noe-focus-ring);
+  outline-offset: -2px;
 }
 
 .noe-tool-group__chevron {
@@ -1640,18 +517,15 @@ button.noe-mstep__box:active:not(:disabled),
     color 140ms var(--noe-t3-ease);
 }
 
-.noe-tool-group[open] > .noe-tool-group__summary .noe-tool-group__chevron {
+.noe-tool-group__summary[aria-expanded="true"] .noe-tool-group__chevron {
   transform: rotate(90deg);
   color: var(--noe-action);
 }
 
+/* Status icon: every grouped step finished (running and failed rows never collapse into a group). */
 .noe-tool-group__icon {
-  color: var(--noe-text-faint);
+  color: var(--noe-verified);
   flex: none;
-}
-
-.noe-tool-group[open] > .noe-tool-group__summary .noe-tool-group__icon {
-  color: var(--noe-action);
 }
 
 .noe-tool-group__title {
@@ -1665,15 +539,17 @@ button.noe-mstep__box:active:not(:disabled),
   display: inline-flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 4px;
+  gap: var(--noe-space-1);
 }
 
+/* Same shape as BbBadge Outline; spans because they sit inside the trigger button. */
 .noe-tool-group__badge,
 .noe-tool-group__stepbadge {
   display: inline-flex;
   align-items: center;
+  gap: var(--noe-space-1);
   height: 20px;
-  padding: 0 6px;
+  padding: 0 var(--noe-space-2);
   border-radius: var(--noe-radius-pill);
   border: 1px solid var(--noe-border);
   background: var(--noe-surface-2);
@@ -1687,7 +563,7 @@ button.noe-mstep__box:active:not(:disabled),
   display: inline-flex;
   align-items: center;
   height: 20px;
-  padding: 0 7px;
+  padding: 0 var(--noe-space-2);
   border-radius: var(--noe-radius-pill);
   border: 1px solid var(--noe-border-subtle);
   background: var(--noe-bg);
@@ -1699,6 +575,7 @@ button.noe-mstep__box:active:not(:disabled),
 }
 
 .noe-tool-group__time {
+  color: var(--noe-text-faint);
   font-size: 11px;
   font-variant-numeric: tabular-nums;
 }
@@ -1707,31 +584,27 @@ button.noe-mstep__box:active:not(:disabled),
   display: flex;
   flex-direction: column;
   gap: var(--noe-space-2);
-  padding: var(--noe-space-2) var(--noe-space-3) var(--noe-space-3);
+  padding: var(--noe-space-3);
   border-top: 1px solid var(--noe-border);
 }
 
-.noe-tool-group[open] > .noe-tool-group__body {
-  animation: noe-t3-accordion-in 150ms var(--noe-t3-ease) both;
-}
-
 .noe-tool-group__step {
-  padding: var(--noe-space-2) var(--noe-space-2);
-  border-radius: var(--noe-radius-sm);
+  padding: var(--noe-space-2) var(--noe-space-3);
+  border-radius: var(--noe-radius-md);
   background: var(--noe-bg);
   border: 1px solid var(--noe-border-subtle);
 }
 
-/* Floating Scroll-to-Latest Pill (above floating composer on Desktop & 390px Mobile) */
+/* Floating Scroll-to-Latest button (BbButton Secondary) above the composer on desktop and 390px phones */
 .noe-stream__jumpwrap {
   position: sticky;
-  bottom: 12px;
+  bottom: var(--noe-space-3);
   z-index: 15;
   display: flex;
   justify-content: center;
+  height: 0;
   pointer-events: none;
   padding: 0 var(--noe-space-3);
-  margin-top: -12px;
 }
 
 .noe-stream__jumpwrap[data-visible="false"] {
@@ -1740,14 +613,12 @@ button.noe-mstep__box:active:not(:disabled),
 }
 
 .noe-stream__jump {
+  position: relative;
   pointer-events: auto;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-  height: 32px;
-  min-height: 32px;
-  padding: 0 13px;
+  gap: var(--noe-space-1-5);
+  height: 36px;
+  margin-top: -44px;
+  padding: 0 var(--noe-space-4) 0 var(--noe-space-3);
   border-radius: var(--noe-radius-pill);
   border: 1px solid var(--noe-border-strong);
   background: color-mix(in oklab, var(--noe-surface-2) 88%, transparent);
@@ -1756,7 +627,6 @@ button.noe-mstep__box:active:not(:disabled),
   color: var(--noe-text);
   font-size: var(--noe-text-xs);
   font-weight: 500;
-  cursor: pointer;
   box-shadow: 0 8px 24px rgb(0 0 0 / 0.45);
   animation: noe-t3-jump-in 180ms var(--noe-t3-ease) both;
   transition:
@@ -1766,13 +636,11 @@ button.noe-mstep__box:active:not(:disabled),
     opacity 160ms var(--noe-t3-ease);
 }
 
-
 .noe-stream__jump:hover {
   border-color: var(--noe-action-border);
   background: var(--noe-surface-3);
   transform: translateY(-1px);
 }
-
 
 .noe-stream__jump:active {
   transform: scale(0.95);
@@ -1780,8 +648,30 @@ button.noe-mstep__box:active:not(:disabled),
 
 .noe-stream__jumparrow {
   color: var(--noe-action);
+}
+
+/* "N new" count (chat-actions.js fills it while the reader is scrolled up). */
+.noe-stream__jumpcount {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 var(--noe-space-1);
+  border-radius: var(--noe-radius-pill);
+  background: var(--noe-action);
+  color: var(--noe-action-contrast);
+  font-size: 11px;
   font-weight: 700;
   line-height: 1;
+}
+
+.noe-stream__jumpcount:empty {
+  display: none;
+}
+
+.noe-stream__jump[data-has-new] {
+  border-color: var(--noe-action-border);
 }
 
 .noe-stream__jumpdot {
@@ -1810,14 +700,32 @@ button.noe-mstep__box:active:not(:disabled),
 }
 
 @media (max-width: 640px) {
-  .noe-stream__jumpwrap {
-    bottom: 10px;
+  .noe-stream__jump {
+    width: 44px;
+    height: 44px;
+    margin-top: -52px;
+    padding: 0;
   }
 
-  .noe-stream__jump {
-    min-height: 36px;
-    height: 36px;
-    padding: 0 14px;
+  .noe-stream__jumplabel {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+
+  .noe-stream__jumpcount {
+    position: absolute;
+    top: calc(-1 * var(--noe-space-1-5));
+    right: calc(-1 * var(--noe-space-1-5));
+  }
+
+  .noe-stream__jumpdot {
+    position: absolute;
+    bottom: var(--noe-space-1);
+    right: var(--noe-space-1);
   }
 
   .noe-tool-group__badges {
@@ -1843,13 +751,7 @@ button.noe-mstep__box:active:not(:disabled),
   .noe-btn:active,
   .noe-projlist__item:hover,
   .noe-projlist__item:active,
-  .noe-app__link:hover,
-  .noe-app__link:active,
   .noe-settings__tab:active,
-  .noe-fleet__kpi:hover,
-  .noe-fleet__server:hover,
-  .noe-voice__mic .noe-vcomposer__circle,
-  .noe-vcomposer__send .noe-vcomposer__circle,
   .noe-bmsg__copy:active,
   .noe-stream__jump:hover,
   .noe-stream__jump:active {
@@ -1871,12 +773,6 @@ button.noe-mstep__box:active:not(:disabled),
   button:active,
   .noe-projlist__item:hover,
   .noe-projlist__item:active,
-  .noe-app__link:hover,
-  .noe-app__link:active,
-  .noe-fleet__kpi:hover,
-  .noe-fleet__server:hover,
-  .noe-voice__mic .noe-vcomposer__circle,
-  .noe-vcomposer__send .noe-vcomposer__circle,
   .noe-stream__jump:hover,
   .noe-stream__jump:active
 ) {

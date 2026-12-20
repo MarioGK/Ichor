@@ -1,39 +1,61 @@
 @using Noe.Web.Blazor.Adapters
 
-<details>
-    <summary class="noe-btn noe-btn--ghost noe-btn--sm">
-        <NoeIcon Name="search" Size="NoeSize.Xs" />Search file contents
+@* Code / Drive: full-text search across the project's files (live hosts only). Hits lead with their file-type icon, show the
+   path and line, and highlight the searched text. side-pane.css *@
+<details class="noe-csearch">
+    <summary class="noe-csearch__summary noe-blz-touch">
+        <NoeIcon Name="chevron-right" Size="NoeSize.Xs" Class="noe-csearch__chevron" />
+        <NoeIcon Name="text-search" Size="NoeSize.Xs" />Search file contents
     </summary>
-    <form class="noe-drive__new" @onsubmit="SearchAsync" @onsubmit:preventDefault>
-        <input class="noe-input" type="search" aria-label="Text to find in project files" placeholder="Find text" maxlength="120"
-               required autocomplete="off" spellcheck="false" @bind="_query" />
-        <button class="noe-btn noe-btn--sm" type="submit" disabled="@_searching">Search</button>
+    <form class="noe-csearch__form" @onsubmit="SearchAsync" @onsubmit:preventDefault>
+        <BbInputGroup Class="noe-csearch__field">
+            <BbInputGroupAddon><NoeIcon Name="search" Size="NoeSize.Xs" /></BbInputGroupAddon>
+            <BbInputGroupInput Type="InputType.Search" AriaLabel="Text to find in project files" Placeholder="Find text" maxlength="120"
+                               Required="true" autocomplete="off" spellcheck="false" UpdateTiming="UpdateTiming.Immediate" @bind-Value="_query" />
+        </BbInputGroup>
+        <BbButton Type="ButtonType.Submit" Variant="ButtonVariant.Outline" Size="ButtonSize.Small" Class="noe-blz-touch"
+                  Loading="_searching" Disabled="@string.IsNullOrWhiteSpace(_query)">Search</BbButton>
     </form>
-    <div role="status">
+    <div class="noe-csearch__status" role="status">
         @if (_searching)
         {
-            <span>Searching files…</span>
+            <span><BbSpinner Size="SpinnerSize.Small" />Searching files…</span>
         }
         else if (_matches is { Count: 0 })
         {
-            <span>No matches in the files searched.</span>
+            <span><NoeIcon Name="search-x" Size="NoeSize.Xs" />No matches in the files searched.</span>
         }
         else if (_matches is { } matches)
         {
-            <span>@matches.Count matches</span>
+            <span><NoeIcon Name="circle-check" Size="NoeSize.Xs" />@matches.Count @(matches.Count == 1 ? "match" : "matches")</span>
         }
     </div>
     @if (_matches is { Count: > 0 })
     {
-        <ul class="noe-drive__scroll" style="max-height: 16rem; overflow: auto">
+        <ul class="noe-csearch__results" role="list">
             @foreach (var item in _matches)
             {
                 <li>
-                    <button type="button" class="noe-btn noe-btn--ghost noe-btn--sm" @onclick="() => OpenFile.InvokeAsync(item.Path)"
-                            title="@item.Text" style="max-width: 100%; overflow: hidden; text-overflow: ellipsis; display: block">
-                        @(item.Path):@item.Line
+                    <button type="button" class="noe-csearch__hit" @onclick="() => OpenFile.InvokeAsync(item.Path)" title="@($"{item.Path}:{item.Line}")">
+                        <NoeIcon Name="@SidePane.FileIcon(item.Path)" Size="NoeSize.Xs" Class="noe-csearch__fileicon" />
+                        <span class="noe-csearch__body">
+                            <span class="noe-csearch__pathrow">
+                                <span class="noe-csearch__path noe-blz-mono">@item.Path</span>
+                                <span class="noe-csearch__line noe-blz-mono noe-num">:@item.Line</span>
+                            </span>
+                            <span class="noe-csearch__text">@foreach (var (text, hit) in Highlight(item.Text, _searched))
+                            {
+                                if (hit)
+                                {
+                                    <mark class="noe-csearch__mark">@text</mark>
+                                }
+                                else
+                                {
+                                    <text>@text</text>
+                                }
+                            }</span>
+                        </span>
                     </button>
-                    <small style="overflow-wrap: anywhere">@item.Text</small>
                 </li>
             }
         </ul>
@@ -45,6 +67,7 @@
     private readonly CancellationTokenSource _lifetime = new();
     private IReadOnlyList<ProjectContentMatch>? _matches;
     private string _query = "";
+    private string _searched = "";
     private bool _searching;
 
     private async Task SearchAsync()
@@ -53,6 +76,7 @@
             Optional<INoeProjectFileService>() is not LiveProjectFileService files) return;
         _searching = true;
         _matches = null;
+        _searched = _query.Trim();
         try
         {
             var results = await files.SearchContentsAsync(viewer, project.ProjectId, _query, _lifetime.Token);
@@ -60,6 +84,31 @@
         }
         catch (OperationCanceledException) when (_lifetime.IsCancellationRequested) { }
         finally { _searching = false; }
+    }
+
+    /// <summary>Splits <paramref name="text"/> into runs, flagging case-insensitive occurrences of <paramref name="query"/>.</summary>
+    internal static IEnumerable<(string Text, bool Hit)> Highlight(string text, string query)
+    {
+        if (string.IsNullOrEmpty(text) || string.IsNullOrEmpty(query))
+        {
+            yield return (text, false);
+            yield break;
+        }
+
+        var start = 0;
+        while (start < text.Length)
+        {
+            var at = text.IndexOf(query, start, StringComparison.OrdinalIgnoreCase);
+            if (at < 0)
+                break;
+            if (at > start)
+                yield return (text[start..at], false);
+            yield return (text.Substring(at, query.Length), true);
+            start = at + query.Length;
+        }
+
+        if (start < text.Length)
+            yield return (text[start..], false);
     }
 
     protected override ValueTask DisposeCoreAsync()

@@ -1,3 +1,4 @@
+using BlazorBlueprint.Components;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Noe.Web.Blazor.State;
@@ -29,6 +30,10 @@ public static class NoeBlazorServiceCollectionExtensions
         services.TryAddScoped<NoeAppState>();
         // Personal sidebar preferences (pin, unread, snooze, archive, rename) per viewer/workspace/project.
         services.TryAddSingleton<INoeThreadPreferenceStore>(NoeThreadPreferenceStoreFactory.Create);
+        // BlazorBlueprint (shadcn-style components): portal, focus trap, positioning, toast and dialog services.
+        // Registered once; isolated renders in tests that never call AddNoeBlazorUi stay unaffected.
+        if (!services.Any(static d => d.ServiceType.FullName == "BlazorBlueprint.Primitives.Services.IPortalService"))
+            services.AddBlazorBlueprintComponents();
         return services;
     }
 }

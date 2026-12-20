@@ -1,104 +1,157 @@
+@* Read-only replica of Settings for /p/demo/showcase: every section with sample rows; nothing here changes settings.
+   Section icons follow the app conventions (sparkles models, chart-line analytics, scroll-text audit, server fleet,
+   package sandboxes, zap events, key-round vault, plug-zap MCP, wand-sparkles skills, …); status badges carry icons. *@
 <section class="showcase-settings" aria-label="Demo settings">
-    <p class="showcase-settings__scroll-hint" aria-hidden="true">Swipe to browse settings <span>↔</span></p>
-    <nav class="showcase-settings__nav" aria-label="Settings sections">
+    <BbTabs Value="@_current.Title" ValueChanged="@((string? title) => _current = Sections.FirstOrDefault(s => s.Title == title) ?? Sections[0])"
+            Orientation="BlazorBlueprint.Primitives.Tabs.TabsOrientation.Vertical" Class="showcase-settings__layout">
+        <div class="showcase-settings__navwrap">
+            <p class="showcase-settings__scroll-hint" aria-hidden="true">@Sections.Length sections · swipe to browse</p>
+            <BbTabsList Class="showcase-settings__nav" aria-label="Settings sections">
+                @foreach (var section in Sections)
+                {
+                    <BbTabsTrigger Value="@section.Title" Class="showcase-settings__tab">
+                        <NoeIcon Name="@section.Icon" Size="NoeSize.Sm" /><span>@section.Title</span>
+                    </BbTabsTrigger>
+                }
+            </BbTabsList>
+        </div>
         @foreach (var section in Sections)
         {
-            <button type="button" class="noe-btn noe-btn--ghost noe-btn--sm"
-                    aria-pressed="@(_current == section ? "true" : "false")"
-                    @onclick="() => _current = section"><NoeIcon Name="@section.Icon" Size="NoeSize.Sm" /> @section.Title</button>
+            <BbTabsContent Value="@section.Title" Class="showcase-settings__body">
+                @SectionBody(section)
+            </BbTabsContent>
         }
-    </nav>
-    <div class="showcase-settings__body">
-        <header>
-            <h2>@_current.Title</h2>
-            <p class="noe-muted">@_current.Description</p>
+    </BbTabs>
+</section>
+
+@code {
+    private static RenderFragment SectionBody(Section section) => __builder =>
+    {
+        <header class="showcase-settings__header">
+            <span class="showcase-settings__icon" aria-hidden="true"><NoeIcon Name="@section.Icon" Size="NoeSize.Md" /></span>
+            <div class="showcase-settings__heading">
+                <h2>@section.Title</h2>
+                <p>@section.Description</p>
+            </div>
+            <BbBadge Variant="BadgeVariant.Outline" Class="showcase-settings__readonly"><NoeIcon Name="lock" Size="NoeSize.Xs" />Read only</BbBadge>
         </header>
 
-        @if (_current == Sections[1])
+        @if (section == Sections[1])
         {
             <dl class="showcase-settings__metrics">
-                <div><dt>Model runs</dt><dd>48</dd></div>
-                <div><dt>Input tokens</dt><dd>894,212</dd></div>
-                <div><dt>Output tokens</dt><dd>61,482</dd></div>
-                <div><dt>Estimated spend</dt><dd>$3.40</dd></div>
+                @foreach (var (label, value, icon) in Metrics)
+                {
+                    <BbCard Class="noe-bbcard showcase-settings__metric">
+                        <BbCardContent>
+                            <dt><span class="showcase-settings__chip" aria-hidden="true"><NoeIcon Name="@icon" Size="NoeSize.Sm" /></span>@label</dt>
+                            <dd class="noe-num">@value</dd>
+                        </BbCardContent>
+                    </BbCard>
+                }
             </dl>
         }
 
-        @if (_current == Sections[0] || _current == Sections[1])
+        @if (section == Sections[0] || section == Sections[1])
         {
             <SharedLimits Workspace="@DemoWorkspace" Demo="true" />
         }
 
-        <ul class="showcase-settings__rows" role="list">
-            @foreach (var row in _current.Rows)
-            {
-                <li>
-                    <span class="showcase-settings__mark">
-                        @if (row.Provider is not null)
-                        {
-                            <ProviderBrand Provider="@row.Provider" Compact="true" />
-                        }
-                        else
-                        {
-                            <NoeIcon Name="@_current.Icon" Size="NoeSize.Sm" />
-                        }
-                    </span>
-                    <span class="showcase-settings__description"><strong>@row.Title</strong><small class="noe-muted">@row.Detail</small></span>
-                    <span class="showcase-settings__status" data-tone="@row.Tone">@row.Status</span>
-                </li>
-            }
-        </ul>
-    </div>
-</section>
+        <BbCard Class="showcase-settings__card">
+            <ul class="showcase-settings__rows" role="list">
+                @foreach (var row in section.Rows)
+                {
+                    <li>
+                        <span class="showcase-settings__mark">
+                            @if (row.Provider is not null)
+                            {
+                                <ProviderBrand Provider="@row.Provider" Compact="true" />
+                            }
+                            else
+                            {
+                                <NoeIcon Name="@section.Icon" Size="NoeSize.Sm" />
+                            }
+                        </span>
+                        <span class="showcase-settings__description"><strong>@row.Title</strong><small>@row.Detail</small></span>
+                        <BbBadge Variant="@ToneVariant(row.Tone)" Class="showcase-settings__status" data-tone="@row.Tone">
+                            @if ((row.Icon ?? ToneIcon(row.Tone)) is { } statusIcon)
+                            {
+                                <NoeIcon Name="@statusIcon" Size="NoeSize.Xs" Class="@(statusIcon == "loader-circle" ? "showcase-settings__spin" : null)" />
+                            }
+                            @row.Status
+                        </BbBadge>
+                    </li>
+                }
+            </ul>
+        </BbCard>
+    };
 
-@code {
-    private sealed record Row(string Title, string Detail, string Status, string Tone = "good", string? Provider = null);
+    private static string? ToneIcon(string tone) => tone switch
+    {
+        "good" => "circle-check",
+        "info" => "info",
+        "warning" => "circle-alert",
+        _ => null
+    };
+
+    private static BadgeVariant ToneVariant(string tone) => tone switch
+    {
+        "good" => BadgeVariant.SoftSuccess,
+        "info" => BadgeVariant.SoftInfo,
+        "warning" => BadgeVariant.SoftWarning,
+        _ => BadgeVariant.Secondary
+    };
+
+    private static readonly (string Label, string Value, string Icon)[] Metrics =
+        [("Model runs", "48", "activity"), ("Input tokens", "894,212", "arrow-down-to-line"),
+         ("Output tokens", "61,482", "arrow-up-from-line"), ("Estimated spend", "$3.40", "wallet")];
+
+    private sealed record Row(string Title, string Detail, string Status, string Tone = "good", string? Provider = null, string? Icon = null);
     private sealed record Section(string Title, string Description, string Icon, Row[] Rows);
     private static readonly WorkspaceId DemoWorkspace = new("demo");
 
     private static readonly Section[] Sections =
     [
-        new("Models", "Provider connections and shared limits for Demo Bot.", "cpu",
+        new("Models", "Provider connections and shared limits for Demo Bot.", "sparkles",
             [new("Codex", "GPT-5.4 Mini · Workspace default", "Connected", Provider: "codex"),
              new("Claude", "Haiku · Review and verification", "Connected", Provider: "claude"),
              new("OpenCode", "On-demand model catalog", "Available", "neutral", "opencode"),
              new("Antigravity", "Connect a workspace account", "Signed out", "neutral", "antigravity")]),
-        new("Analytics", "Recorded model usage for the instant search release over 30 days.", "activity",
+        new("Analytics", "Recorded model usage for the instant search release over 30 days.", "chart-line",
             [new("GPT-5.4 Mini", "30 runs · 560,180 input · 38,729 output", "$1.91", "neutral", "codex"),
              new("Haiku", "18 runs · 334,032 input · 22,753 output", "$1.49", "neutral", "claude")]),
-        new("Audit", "Actions and outcomes for the instant search release.", "shield",
-            [new("Proof verified", "17:18 UTC · QA Bot · Search latency under 120 ms", "Verified"),
-             new("Deployment started", "17:12 UTC · Demo Bot · Instant search preview", "Running", "info"),
+        new("Audit", "Actions and outcomes for the instant search release.", "scroll-text",
+            [new("Proof verified", "17:18 UTC · QA Bot · Search latency under 120 ms", "Verified", Icon: "shield-check"),
+             new("Deployment started", "17:12 UTC · Demo Bot · Instant search preview", "Running", "info", Icon: "loader-circle"),
              new("Preview retired", "17:03 UTC · Sandbox manager · Earlier search preview", "Complete")]),
         new("Fleet & Spend", "Host utilization and estimated monthly cost.", "server",
             [new("demo-beta", "Tailscale · 4 threads · CPU 34% · RAM 5.1 / 16 GiB", "Healthy"),
              new("demo-gamma", "SSH · 2 threads · CPU 16% · RAM 3.2 / 8 GiB", "Healthy"),
              new("Agent37", "14 sandbox hours · Month to date", "$4.20", "neutral")]),
-        new("Sandboxes", "Environments running search builds and checks.", "box",
-            [new("instant-search-preview", "Agent37 · 2 threads · Golden image v4", "Running", "info"),
-             new("search-latency-ci", "Agent37 · 0 threads · Last active 3 min ago", "Idle", "neutral"),
+        new("Sandboxes", "Environments running search builds and checks.", "package",
+            [new("instant-search-preview", "Agent37 · 2 threads · Golden image v4", "Running", "info", Icon: "loader-circle"),
+             new("search-latency-ci", "Agent37 · 0 threads · Last active 3 min ago", "Idle", "neutral", Icon: "circle-pause"),
              new("search-mobile-qa", "Agent37 · Mobile viewport checks", "Complete")]),
         new("Events", "Incoming triggers and recent deliveries.", "zap",
             [new("Pull request opened", "GitHub · Instant search · PR #42", "Delivered"),
              new("Preview ready", "Agent37 · Started a keyboard QA worker", "Delivered"),
-             new("Release approval requested", "Demo Bot · Waiting for rollout decision", "Pending", "warning")]),
-        new("Vault", "Workspace secret names and their consumers.", "key",
+             new("Release approval requested", "Demo Bot · Waiting for rollout decision", "Needs you", "warning")]),
+        new("Vault", "Workspace secret names and their consumers.", "key-round",
             [new("Search preview API", "Instant search preview · Updated Dec 19", "Configured"),
              new("Release webhook", "Release events · Updated Dec 18", "Configured")]),
-        new("MCP", "Tools available to the bot and project threads.", "plug",
+        new("MCP", "Tools available to the bot and project threads.", "plug-zap",
             [new("Search docs", "Read product guides and architecture decisions", "Connected"),
              new("Noe workspace", "Search, explain, and execute tools", "Connected")]),
-        new("Skills", "Reusable workflows shared with project workers.", "sparkles",
+        new("Skills", "Reusable workflows shared with project workers.", "wand-sparkles",
             [new("Verify search latency", "Benchmark queries against the fixture catalog", "Enabled"),
              new("Review accessibility", "Check keyboard navigation and focus in search", "Enabled")]),
-        new("Preferences", "Display and input options for this example workspace.", "settings",
+        new("Preferences", "Display and input options for this example workspace.", "sliders-horizontal",
             [new("Message sending", "Enter steers · Ctrl+Enter queues", "Steer", "neutral"),
              new("Inbox notifications", "Show new requests for your attention", "Enabled"),
              new("Theme", "Appearance across the workspace", "Dark", "neutral")]),
-        new("Voice", "Voice input for Demo Bot.", "activity",
+        new("Voice", "Voice input for Demo Bot.", "mic-vocal",
             [new("Transcription", "Local speech recognition · English", "Ready"),
              new("Microphone", "No recording in the demo", "Off", "neutral")]),
-        new("Repositories", "Source code attached to the example project.", "git-branch",
+        new("Repositories", "Source code attached to the example project.", "folder-git-2",
             [new("demo/search", "main · feat/instant-search", "Primary"),
              new("demo/search-docs", "main · Release notes", "Connected")]),
         new("Reviews", "Pull requests and evidence for the search release.", "git-pull-request",
@@ -108,10 +161,10 @@
             [new("alex", "Release lead", "Owner", "neutral"),
              new("sam", "Reviewing search quality", "Member", "neutral"),
              new("Search preview", "Read-only review · expires in 2 days", "Shared")]),
-        new("Recoverability", "Backups and restore checks for the example workspace.", "undo-2",
-            [new("Workspace snapshot", "Before instant search rollout · 12.4 MB", "Verified"),
+        new("Recoverability", "Backups and restore checks for the example workspace.", "life-buoy",
+            [new("Workspace snapshot", "Before instant search rollout · 12.4 MB", "Verified", Icon: "shield-check"),
              new("Restore rehearsal", "6 projects · 18 threads recovered", "Passed")]),
-        new("Onboarding", "Example project setup progress.", "check-circle",
+        new("Onboarding", "Example project setup progress.", "rocket",
             [new("Connect a model", "Codex and Claude connected", "Done"),
              new("Attach source", "2 repositories linked", "Done"),
              new("Review the first release", "PR #42 is waiting for a decision", "Next", "info")])

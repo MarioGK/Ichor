@@ -7,579 +7,799 @@
 @using Noe.Web.Blazor.Components.Settings
 @* Settings Hub: sections in two groups (Workspace, Operations). Models (isolated per-workspace subscriptions),
    Voice (1 → 2 → 3), Repositories, Reviews, Vault, Skills, MCP, Members & Shares, plus embedded Fleet & Spend
-   and the operational pages. Navigation lives in SettingsSectionNav; layout polish in css/settings-polish.css. *@
+   and the operational pages. Navigation lives in SettingsSectionNav; layout in css/settings-polish.css.
+   The header and section navigation stay put; only the section body scrolls. *@
 <PageTitle>@(SettingsSectionCatalog.Find(Tab) is { } titled ? $"{titled.Label} · Settings · Noe" : "Settings · Noe")</PageTitle>
 <SectionContent SectionName="mobile-project">
     <a class="noe-app__mobiletitle" href="/settings">Settings</a>
     <span class="noe-settings__mobileteam" title="@RoleLabel">@WorkspaceName</span>
-    <a class="noe-btn noe-btn--ghost noe-blz-touch" href="/" aria-label="Close settings"><NoeIcon Name="x" /></a>
+    <BbButton Variant="ButtonVariant.Ghost" Size="ButtonSize.Icon" Href="/" AriaLabel="Close settings" Class="noe-blz-touch noe-settings__mobileclose">
+        <NoeIcon Name="x" />
+    </BbButton>
 </SectionContent>
 
-<div class="noe-blz-page noe-settings">
+@{
+    var teams = FilterRows(State.Teams, "Teams workspaces create team switch account", t => $"{t.Name} {t.MyRole}");
+    var providers = FilterRows(Subscriptions, "Team provider subscriptions shared limits quota usage reset windows credentials display name base URL login sign in OpenAI Gemini Claude Codex Antigravity OpenCode Google Anthropic Mistral xAI API key",
+        s => $"{s.DisplayName} {s.ProviderKey} {s.ProviderType} {KindLabel(s.Kind)} {s.ApiBaseUrl}");
+    var models = FilterRows(State.Catalog?.EnabledModels, "Models enabled models & defaults bot coding compaction",
+        m => $"{m.DisplayName} {m.ProviderKey} {m.ModelId} {(m.SupportsAudioInput ? "audio input" : "")}");
+    var repos = FilterRows(State.Workboard?.Repositories, "Project repositories",
+        r => $"{r.Alias} {r.LocalPath} {r.DefaultBranch}");
+    var secrets = FilterRows(Workspace?.Secrets, "Vault secrets scope version rotated last used by",
+        s => $"{s.Name} {s.Scope} {s.LastUsedBy}");
+    var skills = FilterRows(Workspace?.Skills, "Installed skills",
+        s => $"{s.Name} {s.Origin} {s.Version} {s.ShortDigest} {string.Join(" ", s.Permissions)}");
+    var servers = FilterRows(Workspace?.McpServers, "MCP servers tools", s => $"{s.Name} {s.Transport} {(s.Enabled ? "enabled" : "disabled")}");
+    var members = FilterRows(Workspace?.Members, "Members", m => $"{m.DisplayName} {m.Handle} {m.Role}");
+    var invites = FilterRows(Workspace?.Invites, "Members invites pending", i => $"{i.HandleOrEmail} {i.CreatedBy} {i.Role}");
+    var shares = FilterRows(Workspace?.ShareLinks, "Members & Shares share links", s => $"{s.Title} {s.PublicPath} {(s.Revoked ? "revoked" : "active")}");
+    var audio = Matches($"Voice input order model audio speech microphone {_voice?.ActiveModelId}");
+    var browser = Matches("Voice input order browser STT web speech recognition microphone");
+    var proxy = Matches($"Voice input order HomeLab STT proxy speech {_voice?.HomeLabProxyModel}");
+
+    var sections = !Filtering ? SettingsSectionCatalog.All : SettingsSectionCatalog.All.Where(s => s.Key switch
+    {
+        "team" => teams.Show || providers.Show || models.Show,
+        "voice" => audio || browser || proxy,
+        "repositories" => repos.Show,
+        "reviews" => Matches("Reviews GitHub pull requests issues checks connection sign in gh CLI"),
+        "vault" => secrets.Show,
+        "skills" => skills.Show,
+        "mcp" => servers.Show,
+        "members" => members.Show || invites.Show || shares.Show,
+        _ => Matches($"{s.Label} {s.Group} {SearchTerms(s.Key)}")
+    }).ToArray();
+    var current = Current;
+    var selected = sections.FirstOrDefault(s => s.Key == current) ?? sections.FirstOrDefault();
+}
+
+<div class="noe-settings" data-settings-page>
     <header class="noe-settings__head">
         <div class="noe-settings__title">
-            <h1>Settings</h1>
+            <h1 class="noe-page__title">Settings</h1>
             <p class="noe-settings__context" data-settings-context>
                 <span class="noe-team__mono" aria-hidden="true">@NoeUiFormat.Monogram(WorkspaceName)</span>
                 <span class="noe-settings__contextname"><span class="noe-sr-only">Workspace: </span>@WorkspaceName</span>
-                <span class="noe-chip" data-role="@RoleKey"><span class="noe-sr-only">Your role: </span>@RoleLabel</span>
+                <BbBadge Variant="BadgeVariant.Outline" Class="noe-settings__role" data-role="@RoleKey"><NoeIcon Name="@SettingsIcons.Role(RoleKey)" Size="NoeSize.Xs" /><span class="noe-sr-only">Your role: </span>@RoleLabel</BbBadge>
             </p>
         </div>
-        <a class="noe-btn noe-btn--ghost noe-btn--icon noe-blz-touch noe-settings__close" href="/" aria-label="Close settings" title="Back to inbox"><NoeIcon Name="x" /></a>
+
+        <div class="noe-settings__search" role="search">
+            <NoeIcon Name="search" Size="NoeSize.Sm" />
+            <BbInput @ref="_searchInput" Type="InputType.Search" Class="noe-settings__searchinput" AriaLabel="Filter settings"
+                     Placeholder="Search settings" AriaDescribedBy="noe-settings-matches" UpdateTiming="UpdateTiming.Immediate"
+                     @bind-Value="_filter" @bind-Value:after="LoadSearchDataAsync" />
+            @if (Filtering)
+            {
+                <span class="noe-settings__matches noe-num" aria-hidden="true">@sections.Count / @SettingsSectionCatalog.All.Count</span>
+                <BbButton Variant="ButtonVariant.Ghost" Size="ButtonSize.IconSmall" Class="noe-settings__clear" AriaLabel="Clear settings search"
+                          title="Clear search" OnClick="ClearFilterAsync">
+                    <NoeIcon Name="x" Size="NoeSize.Xs" />
+                </BbButton>
+            }
+            <span id="noe-settings-matches" class="noe-sr-only" role="status">@(Filtering ? $"{sections.Count} of {SettingsSectionCatalog.All.Count} sections match" : null)</span>
+        </div>
+
+        <BbButton Variant="ButtonVariant.Ghost" Size="ButtonSize.Icon" Href="/" Class="noe-settings__close" AriaLabel="Close settings" title="Back to inbox">
+            <NoeIcon Name="x" />
+        </BbButton>
     </header>
 
-    @{
-        var teams = FilterRows(State.Teams, "Teams workspaces create team switch account", t => $"{t.Name} {t.MyRole}");
-        var providers = FilterRows(Subscriptions, "Team provider subscriptions shared limits quota usage reset windows credentials display name base URL login sign in OpenAI Gemini Claude Codex Antigravity OpenCode Google Anthropic Mistral xAI API key",
-            s => $"{s.DisplayName} {s.ProviderKey} {s.ProviderType} {KindLabel(s.Kind)} {s.ApiBaseUrl}");
-        var models = FilterRows(State.Catalog?.EnabledModels, "Models enabled models & defaults bot coding compaction",
-            m => $"{m.DisplayName} {m.ProviderKey} {m.ModelId} {(m.SupportsAudioInput ? "audio input" : "")}");
-        var repos = FilterRows(State.Workboard?.Repositories, "Project repositories",
-            r => $"{r.Alias} {r.LocalPath} {r.DefaultBranch}");
-        var secrets = FilterRows(Workspace?.Secrets, "Vault secrets scope version rotated last used by",
-            s => $"{s.Name} {s.Scope} {s.LastUsedBy}");
-        var skills = FilterRows(Workspace?.Skills, "Installed skills",
-            s => $"{s.Name} {s.Origin} {s.Version} {s.ShortDigest} {string.Join(" ", s.Permissions)}");
-        var servers = FilterRows(Workspace?.McpServers, "MCP servers tools", s => $"{s.Name} {s.Transport} {(s.Enabled ? "enabled" : "disabled")}");
-        var members = FilterRows(Workspace?.Members, "Members", m => $"{m.DisplayName} {m.Handle} {m.Role}");
-        var invites = FilterRows(Workspace?.Invites, "Members invites pending", i => $"{i.HandleOrEmail} {i.CreatedBy} {i.Role}");
-        var shares = FilterRows(Workspace?.ShareLinks, "Members & Shares share links", s => $"{s.Title} {s.PublicPath} {(s.Revoked ? "revoked" : "active")}");
-        var audio = Matches($"Voice input order model audio speech microphone {_voice?.ActiveModelId}");
-        var browser = Matches("Voice input order browser STT web speech recognition microphone");
-        var proxy = Matches($"Voice input order HomeLab STT proxy speech {_voice?.HomeLabProxyModel}");
+    <div class="noe-settings__main">
+        <SettingsSectionNav Sections="sections" SelectedKey="@selected?.Key" Filtering="Filtering" />
 
-        var sections = !Filtering ? SettingsSectionCatalog.All : SettingsSectionCatalog.All.Where(s => s.Key switch
-        {
-            "team" => teams.Show || providers.Show || models.Show,
-            "voice" => audio || browser || proxy,
-            "repositories" => repos.Show,
-            "reviews" => Matches("Reviews GitHub pull requests issues checks connection sign in gh CLI"),
-            "vault" => secrets.Show,
-            "skills" => skills.Show,
-            "mcp" => servers.Show,
-            "members" => members.Show || invites.Show || shares.Show,
-            _ => Matches($"{s.Label} {s.Group} {SearchTerms(s.Key)}")
-        }).ToArray();
-        var current = Current;
-        var selected = sections.FirstOrDefault(s => s.Key == current) ?? sections.FirstOrDefault();
-    }
-
-    <div class="noe-settings__search" role="search">
-        <NoeIcon Name="search" Size="NoeSize.Sm" />
-        <input type="search" class="noe-input" aria-label="Filter settings" placeholder="Search settings" @ref="_searchInput"
-               @bind="_filter" @bind:event="oninput" @bind:after="LoadSearchDataAsync" aria-describedby="noe-settings-matches" />
-        @if (Filtering)
-        {
-            <span class="noe-settings__matches noe-num" aria-hidden="true">@sections.Count / @SettingsSectionCatalog.All.Count</span>
-            <button type="button" class="noe-settings__clear" aria-label="Clear settings search" title="Clear search" @onclick="ClearFilterAsync">
-                <NoeIcon Name="x" Size="NoeSize.Xs" />
-            </button>
-        }
-        <span id="noe-settings-matches" class="noe-sr-only" role="status">@(Filtering ? $"{sections.Count} of {SettingsSectionCatalog.All.Count} sections match" : null)</span>
-    </div>
-
-    <SettingsSectionNav Sections="sections" SelectedKey="@selected?.Key" Filtering="Filtering" />
-
-    <section class="noe-settings__body" aria-label="@(selected?.Label ?? "Settings results")" data-section="@selected?.Key" @ref="_body">
-        @if (_error is not null)
-        {
-            <div class="noe-blz-alert" role="alert">@_error</div>
-        }
-        @* Embedded sections (Reviews, Fleet, operations) introduce themselves with their own heading and subtitle. *@
-        @if (selected is { Scope: not SettingsScope.Activity, Key: not "reviews" })
-        {
-            <p class="noe-settings__scope" data-scope="@selected.Scope.ToString().ToLowerInvariant()">
-                <NoeIcon Name="@ScopeIcon(selected.Scope)" Size="NoeSize.Xs" />
-                <span>@ScopeText(selected)</span>
-            </p>
-        }
-        @switch (selected?.Key)
-        {
-            case null:
-                <SettingsEmptyState Kind="search" Icon="search" Title="@($"No settings match “{_filter.Trim()}”")"
-                                    Body="Try a provider, model, secret or member name, or clear the search to browse all sections.">
-                    <button type="button" class="noe-btn noe-btn--sm noe-blz-touch" @onclick="ClearFilterAsync">Clear search</button>
-                </SettingsEmptyState>
-                break;
-
-            case "preferences":
-                <PersonalPreferences />
-                <article class="noe-card" data-settings-card="shortcuts">
-                    <header class="noe-card__header">
-                        <div>
-                            <h2 class="noe-card__title">Keyboard shortcuts</h2>
-                            <p class="noe-card__subtitle">Find and edit shortcuts for this browser.</p>
+        <section class="noe-settings__body" aria-label="@(selected?.Label ?? "Settings results")" data-section="@selected?.Key" @ref="_body">
+            <div class="noe-settings__content">
+                @* Embedded sections (Reviews, Fleet, operations) introduce themselves with their own heading and subtitle. *@
+                @if (selected is { Scope: not SettingsScope.Activity, Key: not "reviews" })
+                {
+                    <header class="noe-section__header noe-settings__sectionhead">
+                        <span class="noe-settings__sectionicon" aria-hidden="true"><NoeIcon Name="@selected.Icon" Size="NoeSize.Md" /></span>
+                        <div class="noe-section__heading">
+                            <h2 class="noe-section__title">@selected.Label</h2>
+                            <p class="noe-section__description noe-settings__scope" data-scope="@selected.Scope.ToString().ToLowerInvariant()">
+                                <NoeIcon Name="@ScopeIcon(selected.Scope)" Size="NoeSize.Xs" />
+                                <span>@ScopeText(selected)</span>
+                            </p>
                         </div>
-                        <button type="button" class="noe-btn" aria-haspopup="dialog" aria-controls="noe-shortcuts-dialog"
-                                @onclick="OpenShortcutsDialogAsync">View shortcuts</button>
                     </header>
-                </article>
-                <ArchivedThreads @key="State.CurrentWorkspaceId" />
-                break;
-            case "reviews":
-                <ProjectReview @key="State.CurrentWorkspaceId" />
-                break;
-            case "fleet":
-                <FleetDashboard Embedded="true" @key="State.CurrentWorkspaceId" />
-                break;
-            case "sandboxes" or "recoverability" or "events" or "analytics" or "audit" or "onboarding":
-                <OperationalPages Section="@selected!.Key" @key="(State.CurrentWorkspaceId, selected.Key)" />
-                break;
-            case "team":
-                <div class="noe-settings__grid">
-                    @if (providers.Show && State.Viewer is { } limitsViewer)
-                    {
-                        <SharedLimits Workspace="@limitsViewer.WorkspaceId" @key="limitsViewer.WorkspaceId" />
-                    }
-                    <article class="noe-card @(providers.Show ? SearchHit : null)" hidden="@(!providers.Show)" data-settings-card="providers">
-                        <header class="noe-card__header">
-                            <div>
-                                <h2 class="noe-card__title" id="noe-settings-providers" tabindex="-1" @ref="_providersHeading">Providers</h2>
-                                <p class="noe-card__subtitle">Connect a subscription, API key, or custom endpoint. Every connection belongs to this workspace.</p>
-                            </div>
-                        </header>
-                        @if (CanManage && _sub is null)
-                        {
-                            <ProviderConnect @key="State.CurrentWorkspaceId" />
-                        }
-                        else if (!CanManage && Subscriptions.Count == 0)
-                        {
-                            <SettingsEmptyState Kind="providers" Icon="lock" Title="No providers connected"
-                                                Body="Only workspace owners can connect providers. Ask an owner to sign in with a subscription or add an API key." />
-                        }
-                        <ul class="noe-settings__list" role="list">
-                            @foreach (var sub in providers.Rows)
-                            {
-                                <li class="noe-settings__row" data-enabled="@(sub.Enabled ? "true" : "false")" @key="sub.SubscriptionId">
-                                    <span class="noe-settings__rowmain">
-                                        <strong class="noe-models-connection-name">
-                                            <ProviderBrand Provider="@sub.ProviderType" Fallback="@(sub.HasCredential ? "key" : "terminal")" />
-                                            @sub.DisplayName
-                                        </strong>
-                                        <span class="noe-faint">
-                                            <span class="noe-chip">@KindLabel(sub.Kind)</span>
-                                            <span class="noe-blz-mono">@sub.ProviderKey</span>
-                                            @if (sub.ApiBaseUrl is { Length: > 0 } url)
-                                            {
-                                                <span class="noe-blz-mono">@url</span>
-                                            }
-                                            @if (sub.HasCredential)
-                                            {
-                                                <span class="noe-blz-mono">@(sub.MaskedHint ?? "••••")</span>
-                                            }
-                                            · @sub.Models.Count @(sub.Models.Count == 1 ? "model" : "models")
-                                        </span>
-                                    </span>
-                                    <button type="button" class="noe-btn noe-btn--sm noe-blz-touch" disabled="@(!CanManage)" @onclick="() => EditSubscription(SubscriptionDraft.From(sub))">Edit</button>
-                                    <button type="button" class="noe-btn noe-btn--ghost noe-btn--icon noe-btn--sm noe-blz-touch" aria-label="@($"Delete {sub.DisplayName}")"
-                                            disabled="@(!CanManage)" @onclick="() => RunAsync(() => DeleteSubscriptionAsync(sub))">
-                                        <NoeIcon Name="trash-2" Size="NoeSize.Xs" />
-                                    </button>
-                                </li>
-                            }
-                        </ul>
-                        @if (_sub is { } draft && draft.Workspace == State.CurrentWorkspaceId && CanManage)
-                        {
-                            <form class="noe-settings__form" @key="draft" @onsubmit="() => RunAsync(SaveSubscriptionAsync)" @onsubmit:preventDefault>
-                                <div class="noe-blz-grid2">
-                                    <label class="noe-field">
-                                        <span class="noe-label">Kind</span>
-                                        <select class="noe-select" @bind="draft.Kind">
-                                            @foreach (var kind in Enum.GetValues<TeamSubscriptionKind>())
-                                            {
-                                                <option value="@kind">@KindLabel(kind)</option>
-                                            }
-                                        </select>
-                                    </label>
-                                    <label class="noe-field"><span class="noe-label">Display name</span><input class="noe-input" required @bind="draft.DisplayName" /></label>
-                                    <label class="noe-field"><span class="noe-label">Provider key</span><input class="noe-input noe-blz-mono" required placeholder="openai" @bind="draft.ProviderKey" /></label>
-                                    @if (draft.Kind is TeamSubscriptionKind.ApiKey or TeamSubscriptionKind.OpenAiCompatibleEndpoint)
-                                    {
-                                        <label class="noe-field">
-                                            <span class="noe-label">Provider type</span>
-                                            <select class="noe-select" @bind="draft.ProviderType">
-                                                <option value="openai-chat">OpenAI Chat Completions</option>
-                                                <option value="openai-responses">OpenAI Responses</option>
-                                                @if (draft.Kind == TeamSubscriptionKind.ApiKey)
-                                                {
-                                                    <option value="anthropic">Anthropic</option>
-                                                    <option value="google-genai">Google Gemini</option>
-                                                    <option value="mistral">Mistral</option>
-                                                    <option value="xai">xAI</option>
-                                                }
-                                            </select>
-                                        </label>
-                                    }
-                                    @if (draft.Kind is TeamSubscriptionKind.ApiKey or TeamSubscriptionKind.OpenAiCompatibleEndpoint)
-                                    {
-                                        <label class="noe-field">
-                                            <span class="noe-label">API key @(draft.Id is null ? null : "(leave empty to keep)")</span>
-                                            <input class="noe-input noe-blz-mono" type="password" autocomplete="off" @bind="draft.Secret" />
-                                        </label>
-                                    }
-                                    @if (draft.Kind is TeamSubscriptionKind.OpenAiCompatibleEndpoint)
-                                    {
-                                        <label class="noe-field"><span class="noe-label">Base URL</span><input class="noe-input noe-blz-mono" type="url" placeholder="https://llm.homelab/v1" @bind="draft.BaseUrl" /></label>
-                                    }
-                                    <label class="noe-field"><span class="noe-label">Default model</span><input class="noe-input noe-blz-mono" @bind="draft.DefaultModel" /></label>
-                                    <label class="noe-field"><span class="noe-label">Enabled models (comma separated)</span><input class="noe-input noe-blz-mono" @bind="draft.Models" /></label>
-                                </div>
-                                @if (draft.Kind is TeamSubscriptionKind.CodexCli or TeamSubscriptionKind.ClaudeCodeCli or TeamSubscriptionKind.AntigravityCli or TeamSubscriptionKind.OpenCodeCli)
-                                {
-                                    <p class="noe-help">CLI subscriptions use the account signed in to this workspace.</p>
-                                }
-                                <label><input type="checkbox" role="switch" @bind="draft.Enabled" /> Enabled in this workspace</label>
-                                <div class="noe-soulpanel__formactions">
-                                    <button type="button" class="noe-btn noe-blz-touch" @onclick="() => _sub = null">Cancel</button>
-                                    <button type="submit" class="noe-btn noe-btn--accent noe-blz-touch" disabled="@_saving">Save subscription</button>
-                                </div>
-                            </form>
-                        }
-                    </article>
+                }
+                @if (_error is not null)
+                {
+                    <BbAlert Variant="AlertVariant.Danger" Class="noe-settings__alert" role="alert">
+                        <Icon><NoeIcon Name="circle-alert" Size="NoeSize.Sm" /></Icon>
+                        <ChildContent><BbAlertDescription>@_error</BbAlertDescription></ChildContent>
+                    </BbAlert>
+                }
+                @switch (selected?.Key)
+                {
+                    case null:
+                        <SettingsEmptyState Kind="search" Icon="search" Title="@($"No settings match “{_filter.Trim()}”")"
+                                            Body="Try a provider, model, secret or member name, or clear the search to browse all sections.">
+                            <BbButton Variant="ButtonVariant.Outline" Size="ButtonSize.Small" Class="noe-blz-touch" OnClick="ClearFilterAsync"><NoeIcon Name="x" Size="NoeSize.Xs" />Clear search</BbButton>
+                        </SettingsEmptyState>
+                        break;
 
-                    <article class="noe-card noe-settings__wide @(models.Show ? SearchHit : null)" hidden="@(!models.Show)" data-settings-card="models">
-                        <header class="noe-card__header">
-                            <div>
-                                <h2 class="noe-card__title">Enabled models &amp; defaults</h2>
-                                <p class="noe-card__subtitle">@(State.IsDemo && Subscriptions.Count == 0 ? "Demo models only. No provider account is connected." : "Default models for bots, coding and context compaction.")</p>
-                            </div>
-                        </header>
-                        @if (EnabledModelCount == 0)
-                        {
-                            <SettingsEmptyState Kind="models" Icon="bot" Title="No models enabled yet" Body="@ModelsEmptyBody">
-                                @if (CanManage && !providers.Show)
-                                {
-                                    <span class="noe-faint">Clear the search to see provider connections.</span>
-                                }
-                                else if (CanManage)
-                                {
-                                    <button type="button" class="noe-btn noe-btn--sm noe-blz-touch" @onclick="FocusProvidersAsync">
-                                        <NoeIcon Name="arrow-up" Size="NoeSize.Xs" />@(Subscriptions.Count == 0 ? "Connect a provider" : "Review connections")
-                                    </button>
-                                }
-                            </SettingsEmptyState>
-                        }
-                        else
-                        {
-                            <div class="noe-table-wrap">
-                                <table class="noe-table noe-table--compact">
-                                    <thead><tr><th scope="col">Model</th><th scope="col">Provider</th><th scope="col">Capabilities</th><th scope="col">Role</th></tr></thead>
-                                    <tbody>
-                                        @foreach (var model in models.Rows)
-                                        {
-                                            <tr>
-                                                <td class="is-mono">@model.DisplayName</td>
-                                                <td class="is-mono">@model.ProviderKey</td>
-                                                <td>@if (model.SupportsAudioInput) { <span class="noe-vcomposer__audiobadge">audio input</span> }</td>
-                                                <td>
-                                                    @if (model.IsDefault) { <span class="noe-chip">Bot</span> }
-                                                    @if (model.IsCodingDefault) { <span class="noe-chip">Coding</span> }
-                                                    @if (model.IsCompactionDefault) { <span class="noe-chip">Compaction</span> }
-                                                </td>
-                                            </tr>
-                                        }
-                                    </tbody>
-                                </table>
-                            </div>
-                            <form class="noe-settings__form" @onsubmit="() => RunAsync(SaveDefaultsAsync)" @onsubmit:preventDefault>
-                                <div class="noe-blz-grid3">
-                                    @foreach (var (label, slot) in DefaultSlots)
-                                    {
-                                        <label class="noe-field">
-                                            <span class="noe-label">@label default</span>
-                                            <select class="noe-select noe-blz-mono" value="@_defaults[slot]" disabled="@(!CanManage)" @onchange="e => _defaults[slot] = e.Value?.ToString() ?? string.Empty">
-                                                <option value="">Not set</option>
-                                                @foreach (var model in State.Catalog?.EnabledModels ?? [])
-                                                {
-                                                    <option value="@($"{model.ProviderKey}|{model.ModelId}")">@model.DisplayName</option>
-                                                }
-                                            </select>
-                                        </label>
-                                    }
+                    case "preferences":
+                        <PersonalPreferences />
+                        <BbCard Class="noe-bbcard noe-settings-card noe-settings-card--half" data-settings-card="shortcuts">
+                            <BbCardHeader Class="noe-settings-card__header">
+                                <span class="noe-settings-card__icon" aria-hidden="true"><NoeIcon Name="keyboard" Size="NoeSize.Sm" /></span>
+                                <div class="noe-settings-card__heading">
+                                    <BbCardTitle As="h2" Class="noe-settings-card__title">Keyboard shortcuts</BbCardTitle>
+                                    <BbCardDescription Class="noe-settings-card__description">Find and edit shortcuts for this browser.</BbCardDescription>
                                 </div>
-                                @if (CanManage)
+                                <BbCardAction Class="noe-settings-card__actions">
+                                    <BbButton Variant="ButtonVariant.Outline" aria-haspopup="dialog" aria-controls="noe-shortcuts-dialog"
+                                              OnClick="OpenShortcutsDialogAsync"><NoeIcon Name="keyboard" Size="NoeSize.Sm" />View shortcuts</BbButton>
+                                </BbCardAction>
+                            </BbCardHeader>
+                        </BbCard>
+                        <ArchivedThreads @key="State.CurrentWorkspaceId" />
+                        break;
+                    case "reviews":
+                        <ProjectReview @key="State.CurrentWorkspaceId" />
+                        break;
+                    case "fleet":
+                        <FleetDashboard Embedded="true" @key="State.CurrentWorkspaceId" />
+                        break;
+                    case "sandboxes" or "recoverability" or "events" or "analytics" or "audit" or "onboarding":
+                        <OperationalPages Section="@selected!.Key" @key="(State.CurrentWorkspaceId, selected.Key)" />
+                        break;
+                    case "team":
+                        @if (providers.Show && State.Viewer is { } limitsViewer)
+                        {
+                            <SharedLimits Workspace="@limitsViewer.WorkspaceId" @key="limitsViewer.WorkspaceId" />
+                        }
+                        <BbCard Class="@Card(providers.Show)" hidden="@(!providers.Show)" data-settings-card="providers">
+                            <BbCardHeader Class="noe-settings-card__header">
+                                <span class="noe-settings-card__icon" aria-hidden="true"><NoeIcon Name="plug" Size="NoeSize.Sm" /></span>
+                                <div class="noe-settings-card__heading">
+                                    <h2 class="noe-settings-card__title" id="noe-settings-providers" tabindex="-1" @ref="_providersHeading">Providers</h2>
+                                    <BbCardDescription Class="noe-settings-card__description">Connect a subscription, API key, or custom endpoint. Every connection belongs to this workspace.</BbCardDescription>
+                                </div>
+                            </BbCardHeader>
+                            <BbCardContent Class="noe-settings-card__content">
+                                @if (CanManage && _sub is null)
                                 {
-                                    <button type="submit" class="noe-btn noe-btn--accent noe-blz-touch" disabled="@_saving">Save defaults</button>
+                                    <ProviderConnect @key="State.CurrentWorkspaceId" />
+                                }
+                                else if (!CanManage && Subscriptions.Count == 0)
+                                {
+                                    <SettingsEmptyState Kind="providers" Icon="lock" Title="No providers connected"
+                                                        Body="Only workspace owners can connect providers. Ask an owner to sign in with a subscription or add an API key." />
+                                }
+                                @if (providers.Rows.Count > 0)
+                                {
+                                    <ul class="noe-settings__list" role="list" aria-label="Provider connections">
+                                        @foreach (var sub in providers.Rows)
+                                        {
+                                            <li class="noe-settings__row" data-enabled="@(sub.Enabled ? "true" : "false")" @key="sub.SubscriptionId">
+                                                <span class="noe-settings__rowicon" aria-hidden="true">
+                                                    <ProviderBrand Provider="@sub.ProviderType" Fallback="@(sub.HasCredential ? "key-round" : "terminal")" />
+                                                </span>
+                                                <span class="noe-settings__rowmain">
+                                                    <strong class="noe-models-connection-name">@sub.DisplayName</strong>
+                                                    <span class="noe-settings__meta">
+                                                        <BbBadge Variant="BadgeVariant.Secondary"><NoeIcon Name="@(sub.HasCredential ? "key-round" : "terminal")" Size="NoeSize.Xs" />@KindLabel(sub.Kind)</BbBadge>
+                                                        <span class="noe-blz-mono">@sub.ProviderKey</span>
+                                                        @if (sub.ApiBaseUrl is { Length: > 0 } url)
+                                                        {
+                                                            <span class="noe-blz-mono noe-settings__truncate" title="@url">@url</span>
+                                                        }
+                                                        @if (sub.HasCredential)
+                                                        {
+                                                            <span class="noe-blz-mono">@(sub.MaskedHint ?? "••••")</span>
+                                                        }
+                                                        <span class="noe-num">@sub.Models.Count @(sub.Models.Count == 1 ? "model" : "models")</span>
+                                                        @if (!sub.Enabled)
+                                                        {
+                                                            <BbBadge Variant="BadgeVariant.Outline"><NoeIcon Name="circle-pause" Size="NoeSize.Xs" />Disabled</BbBadge>
+                                                        }
+                                                    </span>
+                                                </span>
+                                                <span class="noe-settings__rowactions">
+                                                    <BbButton Variant="ButtonVariant.Outline" Size="ButtonSize.Small" Class="noe-blz-touch" Disabled="@(!CanManage)"
+                                                              OnClick="() => EditSubscription(SubscriptionDraft.From(sub))"><NoeIcon Name="pencil" Size="NoeSize.Xs" />Edit</BbButton>
+                                                    <BbTooltip>
+                                                        <BbTooltipTrigger AsChild>
+                                                            <BbButton Variant="ButtonVariant.Ghost" Size="ButtonSize.IconSmall" Class="noe-blz-touch noe-settings__danger" AriaLabel="@($"Delete {sub.DisplayName}")"
+                                                                      Disabled="@(!CanManage)" OnClick="() => ConfirmDeleteSubscription(sub)">
+                                                                <NoeIcon Name="trash-2" Size="NoeSize.Xs" />
+                                                            </BbButton>
+                                                        </BbTooltipTrigger>
+                                                        <BbTooltipContent>Delete connection</BbTooltipContent>
+                                                    </BbTooltip>
+                                                </span>
+                                            </li>
+                                        }
+                                    </ul>
+                                }
+                                @if (_sub is { } draft && draft.Workspace == State.CurrentWorkspaceId && CanManage)
+                                {
+                                    <form class="noe-settings__form" @key="draft" @onsubmit="() => RunAsync(SaveSubscriptionAsync)" @onsubmit:preventDefault>
+                                        <div class="noe-settings__fields">
+                                            <BbField>
+                                                <BbFieldLabel For="noe-sub-kind">Kind</BbFieldLabel>
+                                                <BbNativeSelect TValue="TeamSubscriptionKind" Id="noe-sub-kind" @bind-Value="draft.Kind">
+                                                    @foreach (var kind in Enum.GetValues<TeamSubscriptionKind>())
+                                                    {
+                                                        <option value="@kind">@KindLabel(kind)</option>
+                                                    }
+                                                </BbNativeSelect>
+                                            </BbField>
+                                            <BbField>
+                                                <BbFieldLabel For="noe-sub-name">Display name</BbFieldLabel>
+                                                <BbInput Id="noe-sub-name" Required="true" @bind-Value="draft.DisplayName" />
+                                            </BbField>
+                                            <BbField>
+                                                <BbFieldLabel For="noe-sub-key">Provider key</BbFieldLabel>
+                                                <BbInput Id="noe-sub-key" Class="noe-blz-mono" Required="true" Placeholder="openai" @bind-Value="draft.ProviderKey" />
+                                            </BbField>
+                                            @if (draft.Kind is TeamSubscriptionKind.ApiKey or TeamSubscriptionKind.OpenAiCompatibleEndpoint)
+                                            {
+                                                <BbField>
+                                                    <BbFieldLabel For="noe-sub-type">Provider type</BbFieldLabel>
+                                                    <BbNativeSelect TValue="string" Id="noe-sub-type" @bind-Value="draft.ProviderType">
+                                                        <option value="openai-chat">OpenAI Chat Completions</option>
+                                                        <option value="openai-responses">OpenAI Responses</option>
+                                                        @if (draft.Kind == TeamSubscriptionKind.ApiKey)
+                                                        {
+                                                            <option value="anthropic">Anthropic</option>
+                                                            <option value="google-genai">Google Gemini</option>
+                                                            <option value="mistral">Mistral</option>
+                                                            <option value="xai">xAI</option>
+                                                        }
+                                                    </BbNativeSelect>
+                                                </BbField>
+                                                <BbField>
+                                                    <BbFieldLabel For="noe-sub-secret">API key</BbFieldLabel>
+                                                    <BbInput Id="noe-sub-secret" Type="InputType.Password" Class="noe-blz-mono" autocomplete="off" @bind-Value="draft.Secret"
+                                                             AriaDescribedBy="@(draft.Id is null ? null : "noe-sub-secret-help")" />
+                                                    @if (draft.Id is not null)
+                                                    {
+                                                        <BbFieldDescription Id="noe-sub-secret-help">Leave empty to keep the saved key.</BbFieldDescription>
+                                                    }
+                                                </BbField>
+                                            }
+                                            @if (draft.Kind is TeamSubscriptionKind.OpenAiCompatibleEndpoint)
+                                            {
+                                                <BbField>
+                                                    <BbFieldLabel For="noe-sub-url">Base URL</BbFieldLabel>
+                                                    <BbInput Id="noe-sub-url" Type="InputType.Url" Class="noe-blz-mono" Placeholder="https://llm.homelab/v1" @bind-Value="draft.BaseUrl" />
+                                                </BbField>
+                                            }
+                                            <BbField>
+                                                <BbFieldLabel For="noe-sub-default">Default model</BbFieldLabel>
+                                                <BbInput Id="noe-sub-default" Class="noe-blz-mono" @bind-Value="draft.DefaultModel" />
+                                            </BbField>
+                                            <BbField>
+                                                <BbFieldLabel For="noe-sub-models">Enabled models</BbFieldLabel>
+                                                <BbInput Id="noe-sub-models" Class="noe-blz-mono" AriaDescribedBy="noe-sub-models-help" @bind-Value="draft.Models" />
+                                                <BbFieldDescription Id="noe-sub-models-help">Comma separated model IDs.</BbFieldDescription>
+                                            </BbField>
+                                        </div>
+                                        @if (draft.Kind is TeamSubscriptionKind.CodexCli or TeamSubscriptionKind.ClaudeCodeCli or TeamSubscriptionKind.AntigravityCli or TeamSubscriptionKind.OpenCodeCli)
+                                        {
+                                            <p class="noe-help noe-settings__helpicon"><NoeIcon Name="terminal" Size="NoeSize.Xs" />CLI subscriptions use the account signed in to this workspace.</p>
+                                        }
+                                        <BbField Orientation="FieldOrientation.Horizontal" Class="noe-settings__toggle">
+                                            <BbFieldContent>
+                                                <BbFieldLabel For="noe-sub-enabled">Enabled in this workspace</BbFieldLabel>
+                                                <BbFieldDescription Id="noe-sub-enabled-help">Bots can use this connection’s models. Turn it off to pause it without removing credentials.</BbFieldDescription>
+                                            </BbFieldContent>
+                                            <BbSwitch Id="noe-sub-enabled" aria-describedby="noe-sub-enabled-help" @bind-Checked="draft.Enabled" />
+                                        </BbField>
+                                        <div class="noe-settings__formactions">
+                                            <BbButton Variant="ButtonVariant.Outline" Class="noe-blz-touch" Disabled="_saving" OnClick="() => _sub = null">Cancel</BbButton>
+                                            <BbButton Type="ButtonType.Submit" Class="noe-blz-touch" Loading="_saving"><NoeIcon Name="check" Size="NoeSize.Sm" />Save subscription</BbButton>
+                                        </div>
+                                    </form>
+                                }
+                            </BbCardContent>
+                        </BbCard>
+
+                        <BbCard Class="@Card(models.Show)" hidden="@(!models.Show)" data-settings-card="models">
+                            <BbCardHeader Class="noe-settings-card__header">
+                                <span class="noe-settings-card__icon" aria-hidden="true"><NoeIcon Name="sparkles" Size="NoeSize.Sm" /></span>
+                                <div class="noe-settings-card__heading">
+                                    <BbCardTitle As="h2" Class="noe-settings-card__title">Enabled models &amp; defaults</BbCardTitle>
+                                    <BbCardDescription Class="noe-settings-card__description">@(State.IsDemo && Subscriptions.Count == 0 ? "Demo models only. No provider account is connected." : "Default models for bots, coding and context compaction.")</BbCardDescription>
+                                </div>
+                            </BbCardHeader>
+                            <BbCardContent Class="noe-settings-card__content">
+                                @if (EnabledModelCount == 0)
+                                {
+                                    <SettingsEmptyState Kind="models" Icon="sparkles" Title="No models enabled yet" Body="@ModelsEmptyBody">
+                                        @if (CanManage && !providers.Show)
+                                        {
+                                            <span class="noe-faint">Clear the search to see provider connections.</span>
+                                        }
+                                        else if (CanManage)
+                                        {
+                                            <BbButton Variant="ButtonVariant.Outline" Size="ButtonSize.Small" Class="noe-blz-touch" OnClick="FocusProvidersAsync">
+                                                <NoeIcon Name="@(Subscriptions.Count == 0 ? "plug" : "arrow-up")" Size="NoeSize.Xs" />@(Subscriptions.Count == 0 ? "Connect a provider" : "Review connections")
+                                            </BbButton>
+                                        }
+                                    </SettingsEmptyState>
                                 }
                                 else
                                 {
-                                    <p class="noe-help">Only workspace owners can change defaults.</p>
+                                    <div class="noe-scroll-x noe-settings__tablewrap">
+                                        <table class="noe-settings__table">
+                                            <thead><tr><th scope="col">Model</th><th scope="col">Provider</th><th scope="col">Capabilities</th><th scope="col">Role</th></tr></thead>
+                                            <tbody>
+                                                @foreach (var model in models.Rows)
+                                                {
+                                                    <tr>
+                                                        <td class="is-mono" data-label="Model"><span class="noe-settings__cellicon"><NoeIcon Name="sparkles" Size="NoeSize.Xs" />@model.DisplayName</span></td>
+                                                        <td class="is-mono" data-label="Provider"><span class="noe-settings__cellicon"><ProviderBrand Provider="@model.ProviderKey" Fallback="plug" Compact="true" />@model.ProviderKey</span></td>
+                                                        <td data-label="Capabilities">@if (model.SupportsAudioInput) { <BbBadge Variant="BadgeVariant.SoftSuccess"><NoeIcon Name="audio-lines" Size="NoeSize.Xs" />audio input</BbBadge> }</td>
+                                                        <td data-label="Role">
+                                                            <span class="noe-cluster">
+                                                                @if (model.IsDefault) { <BbBadge Variant="BadgeVariant.Secondary"><NoeIcon Name="bot" Size="NoeSize.Xs" />Bot</BbBadge> }
+                                                                @if (model.IsCodingDefault) { <BbBadge Variant="BadgeVariant.Secondary"><NoeIcon Name="code" Size="NoeSize.Xs" />Coding</BbBadge> }
+                                                                @if (model.IsCompactionDefault) { <BbBadge Variant="BadgeVariant.Secondary"><NoeIcon Name="minimize-2" Size="NoeSize.Xs" />Compaction</BbBadge> }
+                                                            </span>
+                                                        </td>
+                                                    </tr>
+                                                }
+                                            </tbody>
+                                        </table>
+                                    </div>
+                                    <form class="noe-settings__form" @onsubmit="() => RunAsync(SaveDefaultsAsync)" @onsubmit:preventDefault>
+                                        <div class="noe-settings__fields noe-settings__fields--3">
+                                            @foreach (var (label, slot) in DefaultSlots)
+                                            {
+                                                <BbField>
+                                                    <BbFieldLabel For="@($"noe-default-{slot}")">@label default</BbFieldLabel>
+                                                    <BbNativeSelect TValue="string" Id="@($"noe-default-{slot}")" Class="noe-blz-mono" Value="@_defaults[slot]" Disabled="@(!CanManage)"
+                                                                    ValueChanged="@(value => _defaults[slot] = value ?? string.Empty)">
+                                                        <option value="">Not set</option>
+                                                        @foreach (var model in State.Catalog?.EnabledModels ?? [])
+                                                        {
+                                                            <option value="@($"{model.ProviderKey}|{model.ModelId}")">@model.DisplayName</option>
+                                                        }
+                                                    </BbNativeSelect>
+                                                </BbField>
+                                            }
+                                        </div>
+                                        @if (CanManage)
+                                        {
+                                            <div class="noe-settings__formactions">
+                                                <BbButton Type="ButtonType.Submit" Class="noe-blz-touch" Loading="_saving"><NoeIcon Name="check" Size="NoeSize.Sm" />Save defaults</BbButton>
+                                            </div>
+                                        }
+                                        else
+                                        {
+                                            <p class="noe-help noe-settings__helpicon"><NoeIcon Name="lock" Size="NoeSize.Xs" />Only workspace owners can change defaults.</p>
+                                        }
+                                    </form>
                                 }
-                            </form>
-                        }
-                    </article>
+                            </BbCardContent>
+                        </BbCard>
 
-                    <article class="noe-card @(teams.Show ? SearchHit : null)" hidden="@(!teams.Show)" data-settings-card="teams">
-                        <header class="noe-card__header">
-                            <div>
-                                <h2 class="noe-card__title">Teams</h2>
-                                <p class="noe-card__subtitle">Workspaces your account belongs to. Switching team changes every section in Settings.</p>
-                            </div>
-                        </header>
-                        <ul class="noe-settings__list" role="list">
-                            @foreach (var team in teams.Rows)
-                            {
-                                <li class="noe-settings__row" @key="team.TeamId">
-                                    <span class="noe-team__mono" aria-hidden="true">@NoeUiFormat.Monogram(team.Name)</span>
-                                    <span class="noe-settings__rowmain">
-                                        <strong>@team.Name</strong>
-                                        <span class="noe-faint">@team.MemberCount @(team.MemberCount == 1 ? "member" : "members") · @team.ProjectCount @(team.ProjectCount == 1 ? "project" : "projects") · @team.MyRole</span>
-                                    </span>
-                                    @if (team.IsCurrent)
-                                    {
-                                        <span class="noe-chip">Current</span>
-                                    }
-                                    else
-                                    {
-                                        <button type="button" class="noe-btn noe-btn--sm noe-blz-touch" @onclick="() => State.SwitchTeamAsync(team.TeamId)">Switch</button>
-                                    }
-                                </li>
-                            }
-                        </ul>
-                        <form class="noe-settings__inline" @onsubmit="() => RunAsync(CreateTeamAsync)" @onsubmit:preventDefault>
-                            <input class="noe-input" aria-label="New team name" placeholder="New team name" maxlength="80" @bind="_newTeam" @bind:event="oninput" />
-                            <button type="submit" class="noe-btn noe-btn--accent noe-blz-touch" disabled="@string.IsNullOrWhiteSpace(_newTeam)">Create team</button>
-                        </form>
-                    </article>
-                </div>
-                break;
-
-            case "voice":
-                <article class="noe-card @SearchHit">
-                    <header class="noe-card__header">
-                        <div>
-                            <h2 class="noe-card__title">Voice input order</h2>
-                            <p class="noe-card__subtitle">Noe uses the first available option when you record a message.</p>
-                        </div>
-                    </header>
-                    <ol class="noe-voiceorder" role="list">
-                        <li class="noe-voiceorder__item" hidden="@(!audio)" data-tier="model-audio" data-available="@(_voice?.ModelSupportsAudio == true ? "true" : "false")">
-                            <span class="noe-voice__tiernum noe-num">1</span>
-                            <span class="noe-settings__rowmain">
-                                <strong>Model audio</strong>
-                                <span class="noe-faint">
-                                    @(_voice?.ModelSupportsAudio == true ? "Active model accepts audio" : "Active model is text-only")
-                                    @if (_voice?.ActiveModelId is { } m) { <span class="noe-blz-mono"> · @m</span> }
-                                </span>
-                            </span>
-                        </li>
-                        <li class="noe-voiceorder__item" hidden="@(!browser)" data-tier="browser-stt" data-available="@(_browserStt == true ? "true" : "false")">
-                            <span class="noe-voice__tiernum noe-num">2</span>
-                            <span class="noe-settings__rowmain">
-                                <strong>Browser speech recognition</strong>
-                                <span class="noe-faint">@(_browserStt switch { true => "Web Speech recognition available in this browser", false => "Not available in this browser", _ => "Checking this browser…" })</span>
-                            </span>
-                        </li>
-                        <li class="noe-voiceorder__item" hidden="@(!proxy)" data-tier="homelab-proxy" data-available="@(_voice?.HomeLabProxyConfigured == true ? "true" : "false")">
-                            <span class="noe-voice__tiernum noe-num">3</span>
-                            <span class="noe-settings__rowmain">
-                                <strong>HomeLab speech proxy</strong>
-                                <span class="noe-faint">
-                                    @(_voice?.HomeLabProxyConfigured == true ? "Configured" : "Not configured")
-                                    @if (_voice?.HomeLabProxyModel is { } pm) { <span class="noe-blz-mono"> · @pm</span> }
-                                </span>
-                            </span>
-                            <button type="button" class="noe-btn noe-btn--sm noe-blz-touch" disabled="@_testingProxy" @onclick="TestProxyAsync">
-                                @(_testingProxy ? "Testing…" : "Test connection")
-                            </button>
-                        </li>
-                    </ol>
-                    @if (proxy && _proxy is { } status)
-                    {
-                        <p class="noe-voiceorder__result" data-healthy="@(status.Healthy ? "true" : "false")" role="status">
-                            @(status.Healthy ? "Healthy" : "Unhealthy")
-                            @if (status.EndpointDisplay is { } ep) { <span class="noe-blz-mono"> · @ep</span> }
-                            @if (status.LatencyMs is { } ms) { <span class="noe-blz-mono"> · @(ms)ms</span> }
-                            @if (status.Error is { } err) { <span> · @err</span> }
-                        </p>
-                    }
-                    @if (_voice is { } v)
-                    {
-                        <p class="noe-help">Max snippet <span class="noe-blz-mono">@NoeUiFormat.Bytes(v.MaxAudioBytes)</span> · formats <span class="noe-blz-mono">@string.Join(", ", v.SupportedMediaTypes)</span></p>
-                    }
-                </article>
-                break;
-
-            case "repositories":
-                <article class="noe-card @SearchHit">
-                    <header class="noe-card__header">
-                        <h2 class="noe-card__title">Project repositories</h2>
-                        <label class="noe-field">
-                            <span class="noe-sr-only">Project</span>
-                            <select class="noe-select" value="@(_repoProject ?? State.FocusedProject?.Slug)" disabled="@_saving" @onchange="SelectRepoProjectAsync" aria-label="Project">
-                                @if (_repoProject is null && State.FocusedProject is null)
+                        <BbCard Class="@Card(teams.Show)" hidden="@(!teams.Show)" data-settings-card="teams">
+                            <BbCardHeader Class="noe-settings-card__header">
+                                <span class="noe-settings-card__icon" aria-hidden="true"><NoeIcon Name="building-2" Size="NoeSize.Sm" /></span>
+                                <div class="noe-settings-card__heading">
+                                    <BbCardTitle As="h2" Class="noe-settings-card__title">Teams</BbCardTitle>
+                                    <BbCardDescription Class="noe-settings-card__description">Workspaces your account belongs to. Switching team changes every section in Settings.</BbCardDescription>
+                                </div>
+                            </BbCardHeader>
+                            <BbCardContent Class="noe-settings-card__content">
+                                @if (teams.Rows.Count > 0)
                                 {
-                                    <option value="">Select project</option>
+                                <ul class="noe-settings__list" role="list" aria-label="Your teams">
+                                    @foreach (var team in teams.Rows)
+                                    {
+                                        <li class="noe-settings__row" data-current="@(team.IsCurrent ? "true" : null)" @key="team.TeamId">
+                                            <span class="noe-settings__rowicon noe-settings__rowicon--mono" aria-hidden="true">@NoeUiFormat.Monogram(team.Name)</span>
+                                            <span class="noe-settings__rowmain">
+                                                <strong>@team.Name</strong>
+                                                <span class="noe-settings__meta">
+                                                    <span class="noe-settings__metaitem"><NoeIcon Name="users" Size="NoeSize.Xs" /><span class="noe-num">@team.MemberCount</span> @(team.MemberCount == 1 ? "member" : "members")</span>
+                                                    <span class="noe-settings__metaitem"><NoeIcon Name="folder" Size="NoeSize.Xs" /><span class="noe-num">@team.ProjectCount</span> @(team.ProjectCount == 1 ? "project" : "projects")</span>
+                                                    <span class="noe-settings__metaitem"><NoeIcon Name="@SettingsIcons.Role(team.MyRole.ToString())" Size="NoeSize.Xs" />@team.MyRole</span>
+                                                </span>
+                                            </span>
+                                            <span class="noe-settings__rowactions">
+                                                @if (team.IsCurrent)
+                                                {
+                                                    <BbBadge Variant="BadgeVariant.SoftInfo"><NoeIcon Name="circle-check" Size="NoeSize.Xs" />Current</BbBadge>
+                                                }
+                                                else
+                                                {
+                                                    <BbButton Variant="ButtonVariant.Outline" Size="ButtonSize.Small" Class="noe-blz-touch" Loading="@(_switchingTeam == team.TeamId)"
+                                                              OnClick="() => SwitchTeamAsync(team.TeamId)"><NoeIcon Name="arrow-left-right" Size="NoeSize.Xs" />Switch</BbButton>
+                                                }
+                                            </span>
+                                        </li>
+                                    }
+                                </ul>
                                 }
-                                @foreach (var project in State.Projects)
+                                <form class="noe-settings__inline" @onsubmit="() => RunAsync(CreateTeamAsync)" @onsubmit:preventDefault>
+                                    <BbInput AriaLabel="New team name" Placeholder="New team name" maxlength="80" UpdateTiming="UpdateTiming.Immediate" @bind-Value="_newTeam" />
+                                    <BbButton Type="ButtonType.Submit" Class="noe-blz-touch" Disabled="@string.IsNullOrWhiteSpace(_newTeam)" Loading="_saving"><NoeIcon Name="plus" Size="NoeSize.Sm" />Create team</BbButton>
+                                </form>
+                            </BbCardContent>
+                        </BbCard>
+                        break;
+
+                    case "voice":
+                        <BbCard Class="@Card(true)" data-settings-card="voice">
+                            <BbCardHeader Class="noe-settings-card__header">
+                                <span class="noe-settings-card__icon" aria-hidden="true"><NoeIcon Name="audio-lines" Size="NoeSize.Sm" /></span>
+                                <div class="noe-settings-card__heading">
+                                    <BbCardTitle As="h2" Class="noe-settings-card__title">Voice input order</BbCardTitle>
+                                    <BbCardDescription Class="noe-settings-card__description">Noe uses the first available option when you record a message.</BbCardDescription>
+                                </div>
+                            </BbCardHeader>
+                            <BbCardContent Class="noe-settings-card__content">
+                                <ol class="noe-voiceorder" role="list">
+                                    <li class="noe-voiceorder__item" hidden="@(!audio)" data-tier="model-audio" data-available="@(_voice?.ModelSupportsAudio == true ? "true" : "false")">
+                                        <span class="noe-voice__tiernum noe-num">1</span>
+                                        <span class="noe-settings__rowicon" aria-hidden="true"><NoeIcon Name="sparkles" Size="NoeSize.Sm" /></span>
+                                        <span class="noe-settings__rowmain">
+                                            <strong>Model audio</strong>
+                                            <span class="noe-settings__meta">
+                                                @(_voice?.ModelSupportsAudio == true ? "Active model accepts audio" : "Active model is text-only")
+                                                @if (_voice?.ActiveModelId is { } m) { <span class="noe-blz-mono"> · @m</span> }
+                                            </span>
+                                        </span>
+                                        <SettingsStatusBadge Tone="@(_voice?.ModelSupportsAudio == true ? "success" : "off")">@(_voice?.ModelSupportsAudio == true ? "Available" : "Unavailable")</SettingsStatusBadge>
+                                    </li>
+                                    <li class="noe-voiceorder__item" hidden="@(!browser)" data-tier="browser-stt" data-available="@(_browserStt == true ? "true" : "false")">
+                                        <span class="noe-voice__tiernum noe-num">2</span>
+                                        <span class="noe-settings__rowicon" aria-hidden="true"><NoeIcon Name="globe" Size="NoeSize.Sm" /></span>
+                                        <span class="noe-settings__rowmain">
+                                            <strong>Browser speech recognition</strong>
+                                            <span class="noe-settings__meta">@(_browserStt switch { true => "Web Speech recognition available in this browser", false => "Not available in this browser", _ => "Checking this browser…" })</span>
+                                        </span>
+                                        @if (_browserStt is null)
+                                        {
+                                            <BbSpinner Size="SpinnerSize.Small" AriaLabel="Checking this browser" />
+                                        }
+                                        else
+                                        {
+                                            <SettingsStatusBadge Tone="@(_browserStt == true ? "success" : "off")">@(_browserStt == true ? "Available" : "Unavailable")</SettingsStatusBadge>
+                                        }
+                                    </li>
+                                    <li class="noe-voiceorder__item" hidden="@(!proxy)" data-tier="homelab-proxy" data-available="@(_voice?.HomeLabProxyConfigured == true ? "true" : "false")">
+                                        <span class="noe-voice__tiernum noe-num">3</span>
+                                        <span class="noe-settings__rowicon" aria-hidden="true"><NoeIcon Name="server" Size="NoeSize.Sm" /></span>
+                                        <span class="noe-settings__rowmain">
+                                            <strong>HomeLab speech proxy</strong>
+                                            <span class="noe-settings__meta">
+                                                @(_voice?.HomeLabProxyConfigured == true ? "Configured" : "Not configured")
+                                                @if (_voice?.HomeLabProxyModel is { } pm) { <span class="noe-blz-mono"> · @pm</span> }
+                                            </span>
+                                        </span>
+                                        <BbButton Variant="ButtonVariant.Outline" Size="ButtonSize.Small" Class="noe-blz-touch" Loading="_testingProxy" LoadingText="Testing…"
+                                                  OnClick="TestProxyAsync"><NoeIcon Name="activity" Size="NoeSize.Xs" />Test connection</BbButton>
+                                    </li>
+                                </ol>
+                                @if (proxy && _proxy is { } status)
                                 {
-                                    <option value="@project.Slug">@project.Name</option>
+                                    <BbAlert Variant="@(status.Healthy ? AlertVariant.Success : AlertVariant.Danger)" Class="noe-voiceorder__result"
+                                             data-healthy="@(status.Healthy ? "true" : "false")" role="status">
+                                        <Icon><NoeIcon Name="@(status.Healthy ? "circle-check" : "circle-x")" Size="NoeSize.Sm" /></Icon>
+                                        <ChildContent>
+                                        <BbAlertDescription>
+                                            @(status.Healthy ? "Healthy" : "Unhealthy")
+                                            @if (status.EndpointDisplay is { } ep) { <span class="noe-blz-mono"> · @ep</span> }
+                                            @if (status.LatencyMs is { } ms) { <span class="noe-blz-mono"> · @(ms)ms</span> }
+                                            @if (status.Error is { } err) { <span> · @err</span> }
+                                        </BbAlertDescription>
+                                        </ChildContent>
+                                    </BbAlert>
                                 }
-                            </select>
-                        </label>
-                    </header>
-                    @if (repos.Rows.Count == 0)
-                    {
-                        <SettingsEmptyState Kind="repositories" Icon="git-branch" Title="No repositories attached"
-                                            Body="@(State.Projects.Count == 0 ? "Choose repositories when you create a project." : "This project has no linked source repositories.")" />
-                    }
-                    <ul class="noe-settings__list" role="list">
-                        @foreach (var repo in repos.Rows)
-                        {
-                            <li class="noe-settings__row" @key="repo.RepoId">
-                                <span class="noe-settings__rowmain">
-                                    <strong class="noe-blz-mono">@repo.Alias</strong>
-                                    <span class="noe-faint noe-blz-mono">@repo.LocalPath · @repo.DefaultBranch</span>
-                                </span>
-                                @if (repo.IsPrimary) { <span class="noe-chip">primary</span> }
-                                <button type="button" class="noe-btn noe-btn--ghost noe-btn--sm noe-blz-touch" @onclick="() => State.RemoveRepositoryAsync(repo.RepoId)">Remove</button>
-                            </li>
-                        }
-                    </ul>
-                    @if (CanManage && State.FocusedProject is { } projectForRepo && projectForRepo.Slug == _repoProject)
-                    {
-                        <button type="button" class="noe-btn noe-btn--sm noe-blz-touch" disabled="@_saving"
-                                aria-expanded="@(_attaching ? "true" : "false")" @onclick="() => _attaching = !_attaching">
-                            <NoeIcon Name="@(_attaching ? "x" : "plus")" Size="NoeSize.Sm" />
-                            @(_attaching ? "Cancel" : "Attach repository")
-                        </button>
-                        @if (_attaching)
-                        {
-                            <form class="noe-settings__form" @onsubmit="() => RunAsync(AttachRepoAsync)" @onsubmit:preventDefault>
-                                <label class="noe-field">Alias<input class="noe-input" required maxlength="64" placeholder="search-api" @bind="_repoAlias" /></label>
-                                <label class="noe-field">Path on server<input class="noe-input" required maxlength="4096" placeholder="/data/repos/search-api" @bind="_repoPath" /></label>
-                                <label class="noe-field">Default branch<input class="noe-input" maxlength="256" placeholder="main" @bind="_repoBranch" /></label>
-                                <button type="submit" class="noe-btn noe-btn--accent noe-blz-touch" disabled="@_saving">Attach to @projectForRepo.Name</button>
-                            </form>
-                        }
-                    }
-                </article>
-                break;
+                                @if (_voice is { } v)
+                                {
+                                    <p class="noe-help noe-settings__helpicon"><NoeIcon Name="info" Size="NoeSize.Xs" /><span>Max snippet <span class="noe-blz-mono">@NoeUiFormat.Bytes(v.MaxAudioBytes)</span> · formats <span class="noe-blz-mono">@string.Join(", ", v.SupportedMediaTypes)</span></span></p>
+                                }
+                            </BbCardContent>
+                        </BbCard>
+                        break;
 
-            case "vault":
-                <article class="noe-card @SearchHit">
-                    <header class="noe-card__header"><h2 class="noe-card__title">Vault</h2><span class="noe-faint">Secret values are never displayed</span></header>
-                    @if (CanManage && Optional<WorkspaceVaultSettings>() is { IsAvailable: true })
-                    {
-                        <WorkspaceVaultPanel @key="State.CurrentWorkspaceId" />
-                    }
-                    else if (secrets.Rows.Count == 0)
-                    {
-                        <SettingsEmptyState Kind="vault" Icon="key" Title="@(CanManage ? "No secrets stored" : "Secret metadata is owner-only")"
-                                            Body="@(CanManage ? "Secrets that bots and integrations use appear here with their scope, version and last use." : "Only workspace owners can see which secrets exist.")" />
-                    }
-                    <ul class="noe-settings__list" role="list">
-                        @foreach (var secret in secrets.Rows)
-                        {
-                            <li class="noe-settings__row" @key="secret.Name">
-                                <span class="noe-settings__rowmain">
-                                    <strong class="noe-blz-mono">@secret.Name</strong>
-                                    <span class="noe-faint">
-                                        <span class="noe-chip">@secret.Scope</span>
-                                        <span class="noe-blz-mono">v@(secret.Version)</span>
-                                        <span>Rotated @secret.RotatedDaysAgo d ago</span>
-                                        <span>Used by <span class="noe-blz-mono">@secret.LastUsedBy</span></span>
-                                    </span>
-                                </span>
-                            </li>
-                        }
-                    </ul>
-                </article>
-                break;
+                    case "repositories":
+                        <BbCard Class="@Card(true)" data-settings-card="repositories">
+                            <BbCardHeader Class="noe-settings-card__header">
+                                <span class="noe-settings-card__icon" aria-hidden="true"><NoeIcon Name="folder-git-2" Size="NoeSize.Sm" /></span>
+                                <div class="noe-settings-card__heading">
+                                    <BbCardTitle As="h2" Class="noe-settings-card__title">Project repositories</BbCardTitle>
+                                    <BbCardDescription Class="noe-settings-card__description">Source checkouts on the server that this project’s bots work in.</BbCardDescription>
+                                </div>
+                                <BbCardAction Class="noe-settings-card__actions">
+                                    <BbNativeSelect TValue="string" Class="noe-settings__projectselect" AriaLabel="Project" Disabled="_saving"
+                                                    Value="@(_repoProject ?? State.FocusedProject?.Slug)" ValueChanged="SelectRepoProjectAsync">
+                                        @if (_repoProject is null && State.FocusedProject is null)
+                                        {
+                                            <option value="">Select project</option>
+                                        }
+                                        @foreach (var project in State.Projects)
+                                        {
+                                            <option value="@project.Slug">@project.Name</option>
+                                        }
+                                    </BbNativeSelect>
+                                    @if (CanManage && !_attaching && State.FocusedProject is { } attachTarget && attachTarget.Slug == _repoProject)
+                                    {
+                                        <BbButton Class="noe-blz-touch" Disabled="_saving" aria-expanded="false" OnClick="() => _attaching = true">
+                                            <NoeIcon Name="plus" Size="NoeSize.Sm" />Attach repository
+                                        </BbButton>
+                                    }
+                                </BbCardAction>
+                            </BbCardHeader>
+                            <BbCardContent Class="noe-settings-card__content">
+                                @if (repos.Rows.Count == 0)
+                                {
+                                    <SettingsEmptyState Kind="repositories" Icon="folder-git-2" Title="No repositories attached"
+                                                        Body="@(State.Projects.Count == 0 ? "Choose repositories when you create a project." : "This project has no linked source repositories.")" />
+                                }
+                                else
+                                {
+                                    <ul class="noe-settings__list" role="list" aria-label="Attached repositories">
+                                        @foreach (var repo in repos.Rows)
+                                        {
+                                            <li class="noe-settings__row" @key="repo.RepoId">
+                                                <span class="noe-settings__rowicon" aria-hidden="true"><NoeIcon Name="folder-git-2" Size="NoeSize.Sm" /></span>
+                                                <span class="noe-settings__rowmain">
+                                                    <strong class="noe-blz-mono">@repo.Alias</strong>
+                                                    <span class="noe-settings__meta">
+                                                        <span class="noe-settings__metaitem noe-blz-mono"><NoeIcon Name="hard-drive" Size="NoeSize.Xs" /><span class="noe-settings__truncate" title="@repo.LocalPath">@repo.LocalPath</span></span>
+                                                        <span class="noe-settings__metaitem noe-blz-mono"><NoeIcon Name="git-branch" Size="NoeSize.Xs" />@repo.DefaultBranch</span>
+                                                    </span>
+                                                </span>
+                                                <span class="noe-settings__rowactions">
+                                                    @if (repo.IsPrimary) { <BbBadge Variant="BadgeVariant.SoftInfo"><NoeIcon Name="star" Size="NoeSize.Xs" />primary</BbBadge> }
+                                                    <BbButton Variant="ButtonVariant.Ghost" Size="ButtonSize.Small" Class="noe-blz-touch noe-settings__danger"
+                                                              AriaLabel="@($"Remove {repo.Alias}")" OnClick="() => ConfirmRemoveRepository(repo)"><NoeIcon Name="trash-2" Size="NoeSize.Xs" />Remove</BbButton>
+                                                </span>
+                                            </li>
+                                        }
+                                    </ul>
+                                }
+                                @if (CanManage && State.FocusedProject is { } projectForRepo && projectForRepo.Slug == _repoProject)
+                                {
+                                    @if (_attaching)
+                                    {
+                                        <form class="noe-settings__form" @onsubmit="() => RunAsync(AttachRepoAsync)" @onsubmit:preventDefault>
+                                            <div class="noe-settings__fields">
+                                                <BbField>
+                                                    <BbFieldLabel For="noe-repo-alias">Alias</BbFieldLabel>
+                                                    <BbInput Id="noe-repo-alias" Required="true" maxlength="64" Placeholder="search-api" @bind-Value="_repoAlias" />
+                                                </BbField>
+                                                <BbField>
+                                                    <BbFieldLabel For="noe-repo-branch">Default branch</BbFieldLabel>
+                                                    <BbInput Id="noe-repo-branch" maxlength="256" Placeholder="main" @bind-Value="_repoBranch" />
+                                                </BbField>
+                                                <BbField Class="noe-settings__fieldwide">
+                                                    <BbFieldLabel For="noe-repo-path">Path on server</BbFieldLabel>
+                                                    <BbInput Id="noe-repo-path" Class="noe-blz-mono" Required="true" maxlength="4096" Placeholder="/data/repos/search-api" @bind-Value="_repoPath" />
+                                                </BbField>
+                                            </div>
+                                            <div class="noe-settings__formactions">
+                                                <BbButton Variant="ButtonVariant.Outline" Class="noe-blz-touch" Disabled="_saving" aria-expanded="true"
+                                                          OnClick="ResetRepoForm">Cancel</BbButton>
+                                                <BbButton Type="ButtonType.Submit" Class="noe-blz-touch" Loading="_saving"><NoeIcon Name="link" Size="NoeSize.Sm" />Attach to @projectForRepo.Name</BbButton>
+                                            </div>
+                                        </form>
+                                    }
+                                }
+                            </BbCardContent>
+                        </BbCard>
+                        break;
 
-            case "skills":
-                <article class="noe-card @SearchHit">
-                    <header class="noe-card__header"><h2 class="noe-card__title">Installed skills</h2></header>
-                    @if (skills.Rows.Count == 0)
-                    {
-                        <SettingsEmptyState Kind="skills" Icon="sparkles" Title="No skills installed"
-                                            Body="Skills that bots in this workspace can use appear here with their version and permissions." />
-                    }
-                    <ul class="noe-settings__list" role="list">
-                        @foreach (var skill in skills.Rows)
-                        {
-                            <li class="noe-settings__row">
-                                <span class="noe-settings__rowmain">
-                                    <strong>@skill.Name</strong>
-                                    <span class="noe-faint">@skill.Origin · <span class="noe-blz-mono">@skill.Version · @skill.ShortDigest</span></span>
-                                </span>
-                                @foreach (var permission in skill.Permissions) { <span class="noe-chip">@permission</span> }
-                            </li>
-                        }
-                    </ul>
-                </article>
-                break;
+                    case "vault":
+                        <BbCard Class="@Card(true)" data-settings-card="vault">
+                            <BbCardHeader Class="noe-settings-card__header">
+                                <span class="noe-settings-card__icon" aria-hidden="true"><NoeIcon Name="key-round" Size="NoeSize.Sm" /></span>
+                                <div class="noe-settings-card__heading">
+                                    <BbCardTitle As="h2" Class="noe-settings-card__title">Secrets</BbCardTitle>
+                                    <BbCardDescription Class="noe-settings-card__description">Secret values are never displayed</BbCardDescription>
+                                </div>
+                            </BbCardHeader>
+                            <BbCardContent Class="noe-settings-card__content">
+                                @if (CanManage && Optional<WorkspaceVaultSettings>() is { IsAvailable: true })
+                                {
+                                    <WorkspaceVaultPanel @key="State.CurrentWorkspaceId" />
+                                }
+                                else if (secrets.Rows.Count == 0)
+                                {
+                                    <SettingsEmptyState Kind="vault" Icon="@(CanManage ? "key-round" : "lock")" Title="@(CanManage ? "No secrets stored" : "Secret metadata is owner-only")"
+                                                        Body="@(CanManage ? "Secrets that bots and integrations use appear here with their scope, version and last use." : "Only workspace owners can see which secrets exist.")" />
+                                }
+                                @if (secrets.Rows.Count > 0)
+                                {
+                                    <ul class="noe-settings__list" role="list" aria-label="Secret metadata">
+                                        @foreach (var secret in secrets.Rows)
+                                        {
+                                            <li class="noe-settings__row" @key="secret.Name">
+                                                <span class="noe-settings__rowicon" aria-hidden="true"><NoeIcon Name="key-round" Size="NoeSize.Sm" /></span>
+                                                <span class="noe-settings__rowmain">
+                                                    <strong class="noe-blz-mono noe-settings__truncate" title="@secret.Name">@secret.Name</strong>
+                                                    <span class="noe-settings__meta">
+                                                        <BbBadge Variant="BadgeVariant.Secondary">@secret.Scope</BbBadge>
+                                                        <span class="noe-blz-mono">v@(secret.Version)</span>
+                                                        <span class="noe-settings__metaitem"><NoeIcon Name="history" Size="NoeSize.Xs" />Rotated <span class="noe-num">@secret.RotatedDaysAgo</span> d ago</span>
+                                                        <span class="noe-settings__metaitem"><NoeIcon Name="bot" Size="NoeSize.Xs" />Used by <span class="noe-blz-mono">@secret.LastUsedBy</span></span>
+                                                    </span>
+                                                </span>
+                                            </li>
+                                        }
+                                    </ul>
+                                }
+                            </BbCardContent>
+                        </BbCard>
+                        break;
 
-            case "mcp":
-                <article class="noe-card @SearchHit">
-                    <header class="noe-card__header"><h2 class="noe-card__title">MCP servers</h2></header>
-                    @if (servers.Rows.Count == 0)
-                    {
-                        <SettingsEmptyState Kind="mcp" Icon="plug" Title="No MCP servers configured"
-                                            Body="MCP servers give bots extra tools. Configured servers appear here with their transport and tool count." />
-                    }
-                    <ul class="noe-settings__list" role="list">
-                        @foreach (var server in servers.Rows)
-                        {
-                            <li class="noe-settings__row" data-enabled="@(server.Enabled ? "true" : "false")">
-                                <span class="noe-settings__rowmain">
-                                    <strong>@server.Name</strong>
-                                    <span class="noe-faint"><span class="noe-blz-mono">@server.Transport</span> · @server.ToolCount tools</span>
-                                </span>
-                                <span class="noe-chip">@(server.Enabled ? "Enabled" : "Disabled")</span>
-                            </li>
-                        }
-                    </ul>
-                </article>
-                break;
+                    case "skills":
+                        <BbCard Class="@Card(true)" data-settings-card="skills">
+                            <BbCardHeader Class="noe-settings-card__header">
+                                <span class="noe-settings-card__icon" aria-hidden="true"><NoeIcon Name="wand-sparkles" Size="NoeSize.Sm" /></span>
+                                <div class="noe-settings-card__heading">
+                                    <BbCardTitle As="h2" Class="noe-settings-card__title">Installed skills</BbCardTitle>
+                                    <BbCardDescription Class="noe-settings-card__description">Skills that bots in this workspace can use, with their version and permissions.</BbCardDescription>
+                                </div>
+                            </BbCardHeader>
+                            <BbCardContent Class="noe-settings-card__content">
+                                @if (skills.Rows.Count == 0)
+                                {
+                                    <SettingsEmptyState Kind="skills" Icon="wand-sparkles" Title="No skills installed"
+                                                        Body="Skills that bots in this workspace can use appear here with their version and permissions." />
+                                }
+                                else
+                                {
+                                    <ul class="noe-settings__list" role="list" aria-label="Installed skills">
+                                        @foreach (var skill in skills.Rows)
+                                        {
+                                            <li class="noe-settings__row">
+                                                <span class="noe-settings__rowicon" aria-hidden="true"><NoeIcon Name="wand-sparkles" Size="NoeSize.Sm" /></span>
+                                                <span class="noe-settings__rowmain">
+                                                    <strong>@skill.Name</strong>
+                                                    <span class="noe-settings__meta">
+                                                        <span class="noe-settings__metaitem"><NoeIcon Name="package" Size="NoeSize.Xs" />@skill.Origin</span>
+                                                        <span class="noe-blz-mono">@skill.Version · @skill.ShortDigest</span>
+                                                    </span>
+                                                </span>
+                                                <span class="noe-settings__rowactions noe-settings__badges" aria-label="Permissions">
+                                                    @foreach (var permission in skill.Permissions) { <BbBadge Variant="BadgeVariant.Outline"><NoeIcon Name="shield" Size="NoeSize.Xs" />@permission</BbBadge> }
+                                                </span>
+                                            </li>
+                                        }
+                                    </ul>
+                                }
+                            </BbCardContent>
+                        </BbCard>
+                        break;
 
-            case "members":
-                <div class="noe-settings__grid">
-                    <article class="noe-card @(members.Show || invites.Show ? SearchHit : null)" hidden="@(!(members.Show || invites.Show))">
-                        <header class="noe-card__header"><h2 class="noe-card__title">Members</h2></header>
-                        <ul class="noe-settings__list" role="list">
-                            @foreach (var member in members.Rows)
-                            {
-                                <li class="noe-settings__row">
-                                    <span class="noe-team__mono" aria-hidden="true">@NoeUiFormat.Monogram(member.DisplayName)</span>
-                                    <span class="noe-settings__rowmain"><strong>@member.DisplayName</strong><span class="noe-faint">@@@member.Handle</span></span>
-                                    <span class="noe-chip">@member.Role</span>
-                                </li>
-                            }
-                            @foreach (var invite in invites.Rows)
-                            {
-                                <li class="noe-settings__row">
-                                    <span class="noe-settings__rowmain"><strong>@invite.HandleOrEmail</strong><span class="noe-faint">Invited by @invite.CreatedBy</span></span>
-                                    <span class="noe-chip">@invite.Role · pending</span>
-                                </li>
-                            }
-                        </ul>
-                    </article>
-                    <article class="noe-card @(shares.Show ? SearchHit : null)" hidden="@(!shares.Show)">
-                        <header class="noe-card__header"><h2 class="noe-card__title">Shares</h2></header>
-                        @if (shares.Rows.Count == 0)
-                        {
-                            <SettingsEmptyState Kind="shares" Icon="share-2" Title="No shared links yet"
-                                                Body="Share a thread or review to see its link and status here." />
-                        }
-                        <ul class="noe-settings__list" role="list">
-                            @foreach (var share in shares.Rows)
-                            {
-                                <li class="noe-settings__row" data-revoked="@(share.Revoked ? "true" : "false")">
-                                    <span class="noe-settings__rowmain">
-                                        <strong>@share.Title</strong>
-                                        <span class="noe-faint noe-blz-mono">@share.PublicPath · @share.HmacPrefix…</span>
-                                    </span>
-                                    <span class="noe-chip">@(share.Revoked ? "Revoked" : "Active")</span>
-                                </li>
-                            }
-                        </ul>
-                    </article>
-                </div>
-                break;
-        }
-    </section>
+                    case "mcp":
+                        <BbCard Class="@Card(true)" data-settings-card="mcp">
+                            <BbCardHeader Class="noe-settings-card__header">
+                                <span class="noe-settings-card__icon" aria-hidden="true"><NoeIcon Name="plug-zap" Size="NoeSize.Sm" /></span>
+                                <div class="noe-settings-card__heading">
+                                    <BbCardTitle As="h2" Class="noe-settings-card__title">MCP servers</BbCardTitle>
+                                    <BbCardDescription Class="noe-settings-card__description">Servers that give bots extra tools, with their transport and tool count.</BbCardDescription>
+                                </div>
+                            </BbCardHeader>
+                            <BbCardContent Class="noe-settings-card__content">
+                                @if (servers.Rows.Count == 0)
+                                {
+                                    <SettingsEmptyState Kind="mcp" Icon="plug-zap" Title="No MCP servers configured"
+                                                        Body="MCP servers give bots extra tools. Configured servers appear here with their transport and tool count." />
+                                }
+                                else
+                                {
+                                    <ul class="noe-settings__list" role="list" aria-label="MCP servers">
+                                        @foreach (var server in servers.Rows)
+                                        {
+                                            <li class="noe-settings__row" data-enabled="@(server.Enabled ? "true" : "false")">
+                                                <span class="noe-settings__rowicon" aria-hidden="true"><NoeIcon Name="plug-zap" Size="NoeSize.Sm" /></span>
+                                                <span class="noe-settings__rowmain">
+                                                    <strong>@server.Name</strong>
+                                                    <span class="noe-settings__meta">
+                                                        <span class="noe-settings__metaitem noe-blz-mono"><NoeIcon Name="arrow-left-right" Size="NoeSize.Xs" />@server.Transport</span>
+                                                        <span class="noe-settings__metaitem"><NoeIcon Name="wrench" Size="NoeSize.Xs" /><span class="noe-num">@server.ToolCount</span> tools</span>
+                                                    </span>
+                                                </span>
+                                                <span class="noe-settings__rowactions">
+                                                    <SettingsStatusBadge Tone="@(server.Enabled ? "success" : "off")">@(server.Enabled ? "Enabled" : "Disabled")</SettingsStatusBadge>
+                                                </span>
+                                            </li>
+                                        }
+                                    </ul>
+                                }
+                            </BbCardContent>
+                        </BbCard>
+                        break;
+
+                    case "members":
+                        <BbCard Class="@Card(members.Show || invites.Show, half: shares.Show)" hidden="@(!(members.Show || invites.Show))" data-settings-card="members">
+                            <BbCardHeader Class="noe-settings-card__header">
+                                <span class="noe-settings-card__icon" aria-hidden="true"><NoeIcon Name="users" Size="NoeSize.Sm" /></span>
+                                <div class="noe-settings-card__heading">
+                                    <BbCardTitle As="h2" Class="noe-settings-card__title">Members</BbCardTitle>
+                                    <BbCardDescription Class="noe-settings-card__description">People in this workspace and pending invites.</BbCardDescription>
+                                </div>
+                            </BbCardHeader>
+                            <BbCardContent Class="noe-settings-card__content">
+                                <ul class="noe-settings__list" role="list" aria-label="Members and invites">
+                                    @foreach (var member in members.Rows)
+                                    {
+                                        <li class="noe-settings__row" data-role="@member.Role.ToString().ToLowerInvariant()">
+                                            <span class="noe-settings__rowicon noe-settings__rowicon--mono" aria-hidden="true">@NoeUiFormat.Monogram(member.DisplayName)</span>
+                                            <span class="noe-settings__rowmain"><strong>@member.DisplayName</strong><span class="noe-settings__meta">@@@member.Handle</span></span>
+                                            <span class="noe-settings__rowactions"><BbBadge Variant="BadgeVariant.Secondary" Class="noe-settings__rolebadge"><NoeIcon Name="@SettingsIcons.Role(member.Role.ToString())" Size="NoeSize.Xs" />@member.Role</BbBadge></span>
+                                        </li>
+                                    }
+                                    @foreach (var invite in invites.Rows)
+                                    {
+                                        <li class="noe-settings__row" data-pending="true">
+                                            <span class="noe-settings__rowicon" aria-hidden="true"><NoeIcon Name="mail" Size="NoeSize.Sm" /></span>
+                                            <span class="noe-settings__rowmain"><strong class="noe-settings__truncate" title="@invite.HandleOrEmail">@invite.HandleOrEmail</strong><span class="noe-settings__meta"><span class="noe-settings__metaitem"><NoeIcon Name="user-plus" Size="NoeSize.Xs" />Invited by @invite.CreatedBy</span></span></span>
+                                            <span class="noe-settings__rowactions"><SettingsStatusBadge Tone="pending" Class="noe-settings__rolebadge">@invite.Role · pending</SettingsStatusBadge></span>
+                                        </li>
+                                    }
+                                </ul>
+                            </BbCardContent>
+                        </BbCard>
+                        <BbCard Class="@Card(shares.Show, half: members.Show || invites.Show)" hidden="@(!shares.Show)" data-settings-card="shares">
+                            <BbCardHeader Class="noe-settings-card__header">
+                                <span class="noe-settings-card__icon" aria-hidden="true"><NoeIcon Name="share-2" Size="NoeSize.Sm" /></span>
+                                <div class="noe-settings-card__heading">
+                                    <BbCardTitle As="h2" Class="noe-settings-card__title">Shares</BbCardTitle>
+                                    <BbCardDescription Class="noe-settings-card__description">Public links to threads and reviews, with their status.</BbCardDescription>
+                                </div>
+                            </BbCardHeader>
+                            <BbCardContent Class="noe-settings-card__content">
+                                @if (shares.Rows.Count == 0)
+                                {
+                                    <SettingsEmptyState Kind="shares" Icon="share-2" Title="No shared links yet"
+                                                        Body="Share a thread or review to see its link and status here." />
+                                }
+                                else
+                                {
+                                    <ul class="noe-settings__list" role="list" aria-label="Share links">
+                                        @foreach (var share in shares.Rows)
+                                        {
+                                            <li class="noe-settings__row" data-revoked="@(share.Revoked ? "true" : "false")">
+                                                <span class="noe-settings__rowicon" aria-hidden="true"><NoeIcon Name="link" Size="NoeSize.Sm" /></span>
+                                                <span class="noe-settings__rowmain">
+                                                    <strong>@share.Title</strong>
+                                                    <span class="noe-settings__meta noe-blz-mono">
+                                                        <span class="noe-settings__truncate" title="@share.PublicPath">@share.PublicPath</span><NoeCopyButton IconOnly="true" Label="Copy share path" Class="noe-settings__copy" />
+                                                        <span>@share.HmacPrefix…</span>
+                                                    </span>
+                                                </span>
+                                                <span class="noe-settings__rowactions">
+                                                    <SettingsStatusBadge Tone="@(share.Revoked ? "danger" : "success")">@(share.Revoked ? "Revoked" : "Active")</SettingsStatusBadge>
+                                                </span>
+                                            </li>
+                                        }
+                                    </ul>
+                                }
+                            </BbCardContent>
+                        </BbCard>
+                        break;
+                }
+            </div>
+        </section>
+    </div>
 </div>
+
+<BbAlertDialog Open="@(_confirm is not null)" OpenChanged="OnConfirmOpenChanged">
+    <BbAlertDialogContent Class="noe-settings-confirm">
+        <BbAlertDialogHeader>
+            <BbAlertDialogTitle Class="noe-settings-confirm__title"><span class="noe-settings-confirm__icon" aria-hidden="true"><NoeIcon Name="triangle-alert" Size="NoeSize.Sm" /></span>@_confirm?.Title</BbAlertDialogTitle>
+            <BbAlertDialogDescription>@_confirm?.Body</BbAlertDialogDescription>
+        </BbAlertDialogHeader>
+        <BbAlertDialogFooter>
+            <BbButton Variant="ButtonVariant.Outline" Disabled="_saving" OnClick="() => _confirm = null">Cancel</BbButton>
+            <BbButton Variant="ButtonVariant.Destructive" Loading="_saving" OnClick="ConfirmAsync"><NoeIcon Name="trash-2" Size="NoeSize.Sm" />@_confirm?.Action</BbButton>
+        </BbAlertDialogFooter>
+    </BbAlertDialogContent>
+</BbAlertDialog>
 
 @code {
     private Task OpenShortcutsDialogAsync() =>
@@ -641,6 +861,45 @@
 
     private string? _error;
     private bool _saving;
+    private WorkspaceId? _switchingTeam;
+    private PendingConfirm? _confirm;
+
+    /// <summary>A destructive action waiting for confirmation in the alert dialog.</summary>
+    private sealed record PendingConfirm(string Title, string Body, string Action, Func<Task> Run);
+
+    /// <summary>Card classes. Half cards sit side by side when the body is wide (settings-polish.css).</summary>
+    private string Card(bool show, bool half = false) =>
+        $"noe-bbcard noe-settings-card{(half ? " noe-settings-card--half" : null)}{(Filtering && show ? " noe-search-hit" : null)}";
+
+    private void ConfirmDeleteSubscription(TeamSubscriptionSummaryDto sub) => _confirm = new(
+        $"Delete {sub.DisplayName}?",
+        "Bots in this workspace stop using this connection and its models. Saved credentials are removed.",
+        "Delete connection", () => DeleteSubscriptionAsync(sub));
+
+    private void ConfirmRemoveRepository(ProjectRepoSummary repo) => _confirm = new(
+        $"Remove {repo.Alias}?",
+        "The project stops using this repository. The checkout on the server is not deleted.",
+        "Remove repository", () => State.RemoveRepositoryAsync(repo.RepoId));
+
+    private void OnConfirmOpenChanged(bool open)
+    {
+        if (!open && !_saving) _confirm = null;
+    }
+
+    private async Task ConfirmAsync()
+    {
+        if (_confirm is not { } pending) return;
+        await RunAsync(pending.Run);
+        _confirm = null;
+    }
+
+    private async Task SwitchTeamAsync(WorkspaceId team)
+    {
+        if (_switchingTeam is not null) return;
+        _switchingTeam = team;
+        try { await State.SwitchTeamAsync(team); }
+        finally { _switchingTeam = null; }
+    }
     private string? _loadedWorkspace;
     private bool CanManage => State.Viewer?.Role == WorkspaceRole.Owner;
 
@@ -681,13 +940,13 @@
     }
 
     private string _filter = string.Empty;
-    private ElementReference _searchInput;
+    private BbInput? _searchInput;
     private ElementReference _providersHeading;
 
     private async Task ClearFilterAsync()
     {
         _filter = string.Empty;
-        await TryFocusAsync(_searchInput);
+        if (_searchInput is not null) await TryFocusAsync(_searchInput.Element);
     }
 
     private Task FocusProvidersAsync() => TryFocusAsync(_providersHeading);
@@ -949,10 +1208,10 @@
         else _error = "Could not attach this repository.";
     }
 
-    private async Task SelectRepoProjectAsync(ChangeEventArgs e)
+    private async Task SelectRepoProjectAsync(string? project)
     {
         ResetRepoForm();
-        _repoProject = e.Value?.ToString();
+        _repoProject = string.IsNullOrEmpty(project) ? null : project;
         if (_repoProject is not null)
             await State.FocusProjectAsync(_repoProject);
     }

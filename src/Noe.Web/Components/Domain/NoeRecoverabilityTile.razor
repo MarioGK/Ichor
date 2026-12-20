@@ -95,10 +95,10 @@
 
     private string StateIcon => Model.State switch
     {
-        NoeRecoverabilityState.Warn => "clock",
-        NoeRecoverabilityState.Critical => "alert-triangle",
-        NoeRecoverabilityState.Info => "activity",
-        _ => "check-circle"
+        NoeRecoverabilityState.Warn => "triangle-alert",
+        NoeRecoverabilityState.Critical => "octagon-alert",
+        NoeRecoverabilityState.Info => "info",
+        _ => "circle-check"
     };
 
     private NoeBadgeVariant BadgeVariant => Model.State switch

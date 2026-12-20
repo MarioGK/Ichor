@@ -19,7 +19,7 @@ public enum SettingsScope
     Personal
 }
 
-/// <summary>One entry in the Settings navigation.</summary>
+/// <summary>One entry in the Settings navigation. <see cref="Icon"/> is the Lucide name shown in the nav, the phone chooser and the section header.</summary>
 public sealed record SettingsSection(string Key, string Label, string Icon, string Group, SettingsScope Scope);
 
 /// <summary>The Settings sections in navigation order, grouped as Workspace then Operations.</summary>
@@ -30,22 +30,22 @@ public static class SettingsSectionCatalog
 
     public static IReadOnlyList<SettingsSection> All { get; } =
     [
-        new("preferences", "Preferences", "settings", WorkspaceGroup, SettingsScope.Personal),
-        new("team", "Models", "bot", WorkspaceGroup, SettingsScope.Workspace),
-        new("voice", "Voice", "activity", WorkspaceGroup, SettingsScope.Device),
-        new("repositories", "Repositories", "git-branch", WorkspaceGroup, SettingsScope.Project),
+        new("preferences", "Preferences", "sliders-horizontal", WorkspaceGroup, SettingsScope.Personal),
+        new("team", "Models", "sparkles", WorkspaceGroup, SettingsScope.Workspace),
+        new("voice", "Voice", "audio-lines", WorkspaceGroup, SettingsScope.Device),
+        new("repositories", "Repositories", "folder-git-2", WorkspaceGroup, SettingsScope.Project),
         new("reviews", "Reviews", "git-pull-request", WorkspaceGroup, SettingsScope.Project),
-        new("vault", "Vault", "key", WorkspaceGroup, SettingsScope.Workspace),
-        new("skills", "Skills", "sparkles", WorkspaceGroup, SettingsScope.Workspace),
-        new("mcp", "MCP", "plug", WorkspaceGroup, SettingsScope.Workspace),
+        new("vault", "Vault", "key-round", WorkspaceGroup, SettingsScope.Workspace),
+        new("skills", "Skills", "wand-sparkles", WorkspaceGroup, SettingsScope.Workspace),
+        new("mcp", "MCP", "plug-zap", WorkspaceGroup, SettingsScope.Workspace),
         new("members", "Members & Shares", "users", WorkspaceGroup, SettingsScope.Workspace),
-        new("fleet", "Fleet & Spend", "cpu", OperationsGroup, SettingsScope.Activity),
-        new("sandboxes", "Sandboxes", "server", OperationsGroup, SettingsScope.Activity),
+        new("fleet", "Fleet & Spend", "server", OperationsGroup, SettingsScope.Activity),
+        new("sandboxes", "Sandboxes", "package", OperationsGroup, SettingsScope.Activity),
         new("events", "Events", "zap", OperationsGroup, SettingsScope.Activity),
-        new("analytics", "Analytics", "eye", OperationsGroup, SettingsScope.Activity),
-        new("audit", "Audit", "file-code", OperationsGroup, SettingsScope.Activity),
-        new("recoverability", "Recoverability", "undo-2", OperationsGroup, SettingsScope.Activity),
-        new("onboarding", "Onboarding", "check-circle", OperationsGroup, SettingsScope.Activity)
+        new("analytics", "Analytics", "chart-line", OperationsGroup, SettingsScope.Activity),
+        new("audit", "Audit", "scroll-text", OperationsGroup, SettingsScope.Activity),
+        new("recoverability", "Recoverability", "life-buoy", OperationsGroup, SettingsScope.Activity),
+        new("onboarding", "Onboarding", "rocket", OperationsGroup, SettingsScope.Activity)
     ];
 
     public const string DefaultKey = "team";
@@ -55,4 +55,28 @@ public static class SettingsSectionCatalog
 
     /// <summary>The section a route segment names, or the default for <c>/settings</c> and unknown segments.</summary>
     public static SettingsSection Resolve(string? key) => Find(key) ?? Find(DefaultKey)!;
+}
+
+/// <summary>Icon conventions shared by every Settings section, so the same concept always shows the same icon.</summary>
+public static class SettingsIcons
+{
+    /// <summary>Role badges: crown owner, shield admin, user member/collaborator, eye viewer.</summary>
+    public static string Role(string? role) => role?.Trim().ToLowerInvariant() switch
+    {
+        "owner" => "crown",
+        "admin" or "administrator" => "shield",
+        "viewer" or "read-only" or "readonly" => "eye",
+        _ => "user"
+    };
+
+    /// <summary>Status badges: done circle-check, off circle-pause, failed circle-x, waiting circle-dashed, warning triangle-alert.</summary>
+    public static string Status(string tone) => tone switch
+    {
+        "success" => "circle-check",
+        "danger" => "circle-x",
+        "warning" => "triangle-alert",
+        "pending" => "circle-dashed",
+        "off" => "circle-pause",
+        _ => "info"
+    };
 }

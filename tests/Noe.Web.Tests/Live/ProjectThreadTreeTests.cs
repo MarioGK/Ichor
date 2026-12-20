@@ -1,3 +1,4 @@
+using Noe.Web.Tests.Blazor;
 using System.Net;
 using System.Net.Http.Json;
 using System.Reflection;
@@ -367,7 +368,7 @@ public sealed partial class ProjectThreadTreeTests : IDisposable
         services.AddSingleton<INoeProjectThreadTreeService>(_service);
         services.AddSingleton<INoeBlazorViewerAccessor>(new FixedViewer(_ownerA));
         services.AddSingleton<NavigationManager>(new TestNav($"/p/noe/t/{child.ThreadId.Value}"));
-        services.AddNoeBlazorUi();
+        services.AddNoeBlazorUi().AddBlueprintTestServices();
 
         await using var provider = services.BuildServiceProvider();
         var state = provider.GetRequiredService<NoeAppState>();
@@ -393,8 +394,9 @@ public sealed partial class ProjectThreadTreeTests : IDisposable
         Assert.Contains("Auth Refactor Agent", sideText, StringComparison.Ordinal);
         Assert.Contains("CSRF Header Audit", sideText, StringComparison.Ordinal);
         Assert.Contains("noe-ttree__branch", sidePaneHtml, StringComparison.Ordinal);
-        Assert.Contains("+ Thread", sideText, StringComparison.Ordinal);
-        Assert.Contains("+ Sub-thread", sideText, StringComparison.Ordinal);
+        Assert.Contains(">Thread</span>", sidePaneHtml, StringComparison.Ordinal);
+        Assert.Contains(">Sub-thread</span>", sidePaneHtml, StringComparison.Ordinal);
+        Assert.Contains("aria-label=\"Spawn child thread under Auth Refactor Agent\"", sidePaneHtml, StringComparison.Ordinal);
         Assert.Contains("1 agent", sideText, StringComparison.Ordinal);
         Assert.Contains("2 threads", sideText, StringComparison.Ordinal);
 

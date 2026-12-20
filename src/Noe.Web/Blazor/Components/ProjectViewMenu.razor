@@ -1,49 +1,113 @@
-<details class="noe-chat-views">
-    <summary class="noe-btn noe-btn--ghost noe-btn--sm" @onclick="LoadAsync">Views</summary>
-    <div class="noe-chat-views__items">
-        <a class="noe-btn noe-btn--ghost noe-btn--sm" href="@Href" target="_blank" rel="noopener noreferrer">Open in new tab</a>
-        <button type="button" class="noe-btn noe-btn--ghost noe-btn--sm"
-                data-share-path="@Href" disabled @ref="_shareButton">Share link</button>
-        <div role="status" class="noe-muted" @ref="_shareStatus"></div>
+@* Views for the current Project page: open in a new tab, share the canonical link, save/remove this view, reopen
+   the last closed thread and jump to saved views (noe-saved-views.js keeps them per workspace and user).
+   Desktop renders a BbDropdownMenu in the project header; Inline renders the same actions as a list for the
+   phone tools sheet. Saved views load when the menu opens (or on first render inline). *@
+@if (Inline)
+{
+    <div class="noe-chat-views noe-chat-views--inline" role="group" aria-label="Views">
+        <BbButton Variant="ButtonVariant.Ghost" Class="noe-chat-views__item" Href="@Href" Target="_blank">
+            <span class="noe-chat-views__tile" aria-hidden="true"><NoeIcon Name="external-link" Size="NoeSize.Sm" /></span>Open in new tab
+        </BbButton>
+        <BbButton Variant="ButtonVariant.Ghost" Class="noe-chat-views__item" data-share-path="@Href" Loading="@_sharing" OnClick="ShareAsync">
+            <span class="noe-chat-views__tile" aria-hidden="true"><NoeIcon Name="share-2" Size="NoeSize.Sm" /></span>Share link
+        </BbButton>
         @if (_views is { } views)
         {
-            <button type="button" class="noe-btn noe-btn--ghost noe-btn--sm" @onclick="ToggleAsync">
-                @(views.Saved.Any(view => view.Href == Href) ? "Remove saved view" : "Save this view")
-            </button>
+            var saved = IsSaved(views);
+            <BbButton Variant="ButtonVariant.Ghost" Class="noe-chat-views__item" OnClick="ToggleAsync">
+                <span class="noe-chat-views__tile" aria-hidden="true"><NoeIcon Name="@(saved ? "bookmark-minus" : "bookmark-plus")" Size="NoeSize.Sm" /></span>@(saved ? "Remove saved view" : "Save this view")
+            </BbButton>
             @if (views.LastClosed is { } closed && closed != Href)
             {
-                <a class="noe-btn noe-btn--ghost noe-btn--sm" href="@closed">Reopen last closed thread</a>
+                <BbButton Variant="ButtonVariant.Ghost" Class="noe-chat-views__item" Href="@closed">
+                    <span class="noe-chat-views__tile" aria-hidden="true"><NoeIcon Name="undo-2" Size="NoeSize.Sm" /></span>Reopen last closed thread
+                </BbButton>
             }
-            @foreach (var saved in views.Saved)
+            @foreach (var view in views.Saved)
             {
-                <a class="noe-btn noe-btn--ghost noe-btn--sm" href="@saved.Href" @key="saved.Href">@saved.Label</a>
+                <BbButton Variant="ButtonVariant.Ghost" Class="noe-chat-views__item" Href="@view.Href" @key="view.Href">
+                    <span class="noe-chat-views__tile" aria-hidden="true"><NoeIcon Name="bookmark" Size="NoeSize.Sm" /></span>@view.Label
+                </BbButton>
             }
         }
+        <div role="status" class="noe-chat-views__status">@_status</div>
     </div>
-</details>
+}
+else
+{
+    <div class="noe-chat-views">
+        <BbDropdownMenu OnOpenChange="OnOpenChangeAsync">
+            <BbDropdownMenuTrigger AsChild>
+                <BbButton Variant="ButtonVariant.Ghost" Size="ButtonSize.Small" Class="noe-chat-views__trigger" title="Views and sharing">
+                    <NoeIcon Name="layers" Size="NoeSize.Sm" /><span class="noe-botpage__actionlabel">Views</span>
+                    <NoeIcon Name="chevron-down" Size="NoeSize.Xs" Class="noe-botpage__caret" />
+                </BbButton>
+            </BbDropdownMenuTrigger>
+            <BbDropdownMenuContent Align="PopoverAlign.End" Class="noe-chat-views__menu">
+                <BbDropdownMenuItem Href="@Href" Target="_blank"><NoeIcon Name="external-link" Size="NoeSize.Sm" />Open in new tab</BbDropdownMenuItem>
+                <BbDropdownMenuItem OnClick="ShareAsync" data-share-path="@Href"><NoeIcon Name="share-2" Size="NoeSize.Sm" />Share link</BbDropdownMenuItem>
+                @if (_views is { } views)
+                {
+                    var saved = IsSaved(views);
+                    <BbDropdownMenuItem OnClick="ToggleAsync">
+                        <NoeIcon Name="@(saved ? "bookmark-minus" : "bookmark-plus")" Size="NoeSize.Sm" />@(saved ? "Remove saved view" : "Save this view")
+                    </BbDropdownMenuItem>
+                    @if (views.LastClosed is { } closed && closed != Href)
+                    {
+                        <BbDropdownMenuItem Href="@closed"><NoeIcon Name="undo-2" Size="NoeSize.Sm" />Reopen last closed thread</BbDropdownMenuItem>
+                    }
+                    @if (views.Saved.Length > 0)
+                    {
+                        <BbDropdownMenuSeparator />
+                        <BbDropdownMenuLabel>Saved views</BbDropdownMenuLabel>
+                        @foreach (var view in views.Saved)
+                        {
+                            <BbDropdownMenuItem Href="@view.Href" @key="view.Href"><NoeIcon Name="bookmark" Size="NoeSize.Sm" />@view.Label</BbDropdownMenuItem>
+                        }
+                    }
+                }
+                else
+                {
+                    <div class="noe-chat-views__loading"><NoeIcon Name="loader-circle" Size="NoeSize.Sm" Class="noe-chat-spin" /><span>Loading saved views…</span></div>
+                }
+            </BbDropdownMenuContent>
+        </BbDropdownMenu>
+        <div role="status" class="noe-sr-only">@_status</div>
+    </div>
+}
 
 @code {
     [Parameter, EditorRequired] public string Href { get; set; } = "";
     [Parameter, EditorRequired] public string ViewLabel { get; set; } = "";
+
+    /// <summary>Render the actions as a plain list (phone tools sheet) instead of a dropdown.</summary>
+    [Parameter] public bool Inline { get; set; }
+
     private const string Module = "/js/noe-saved-views.js";
     private ViewState? _views;
-    private ElementReference _shareButton;
-    private ElementReference _shareStatus;
-
-    protected override Task OnAfterRenderAsync(bool firstRender) =>
-        firstRender
-            ? InvokeModuleVoidAsync("/js/noe-share-link.js", "bindShareLink", _shareButton, _shareStatus)
-            : Task.CompletedTask;
+    private string? _status;
+    private bool _sharing;
 
     private sealed record ViewState(SavedView[] Saved, string? LastClosed);
     private sealed record SavedView(string Href, string Label);
+
+    private bool IsSaved(ViewState views) => views.Saved.Any(view => view.Href == Href);
+
+    protected override Task OnAfterRenderAsync(bool firstRender) =>
+        firstRender && Inline ? LoadAsync() : Task.CompletedTask;
+
+    private Task OnOpenChangeAsync(bool open) => open ? LoadAsync() : Task.CompletedTask;
 
     private async Task LoadAsync()
     {
         if (State.Viewer is { } viewer)
         {
             var views = await InvokeModuleAsync<ViewState>(Module, "load", viewer.WorkspaceId.Value, viewer.UserId.Value);
-            if (viewer == State.Viewer) _views = views;
+            if (viewer == State.Viewer && views is not null)
+            {
+                _views = views;
+                StateHasChanged();
+            }
         }
     }
 
@@ -53,7 +117,22 @@
         {
             var views = await InvokeModuleAsync<ViewState>(Module, "change", viewer.WorkspaceId.Value,
                 viewer.UserId.Value, "toggle", Href, ViewLabel);
-            if (viewer == State.Viewer) _views = views;
+            if (viewer == State.Viewer && views is not null) _views = views;
+        }
+    }
+
+    private async Task ShareAsync()
+    {
+        _sharing = true;
+        _status = null;
+        try
+        {
+            // Web Share needs the click's user activation, which is still live after one interop round trip.
+            _status = await InvokeModuleAsync<string>("/js/chat-actions.js", "shareLink", Href);
+        }
+        finally
+        {
+            _sharing = false;
         }
     }
 }

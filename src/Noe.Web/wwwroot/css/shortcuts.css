@@ -1,9 +1,204 @@
-/* Command palette + keyboard shortcuts (CommandPalette.razor, /js/noe-shortcuts.js).
- * Layered on top of blazor-app.css §7; uses tokens only, no theme switch. */
+/* Command palette + keyboard shortcuts (CommandPalette.razor, KeyboardShortcutsSettings.razor, /js/noe-shortcuts.js).
+ * The palette surface matches BlazorBlueprint popovers (blueprint-theme.css tokens); tokens only, no theme switch.
+ * noe.css also styles a legacy `.noe-palette` <dialog> (NoeCommandPalette); every property it sets is restated here. */
+
+.noe-palette-overlay {
+  -webkit-backdrop-filter: blur(2px);
+  backdrop-filter: blur(2px);
+}
+
+.noe-palette {
+  position: fixed;
+  z-index: calc(var(--noe-z-modal) + 1);
+  top: 12dvh;
+  left: 50%;
+  display: flex;
+  flex-direction: column;
+  width: min(40rem, calc(100vw - 2 * var(--noe-space-4)));
+  max-height: min(36rem, 72dvh);
+  margin: 0;
+  padding: 0;
+  transform: translateX(-50%);
+  border: 1px solid var(--noe-border-strong);
+  border-radius: var(--noe-radius-lg);
+  background: var(--popover, var(--noe-surface-3));
+  color: var(--popover-foreground, var(--noe-text));
+  box-shadow: var(--noe-shadow-overlay);
+  overflow: hidden;
+}
+
+.noe-palette__search {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--noe-space-2);
+  min-height: 52px;
+  padding: 0 var(--noe-space-2) 0 var(--noe-space-4);
+  border-bottom: 1px solid var(--noe-border-strong);
+  color: var(--noe-text-faint);
+}
+
+.noe-palette__icon {
+  flex: none;
+}
+
+.noe-palette__input {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 52px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--noe-text);
+  font: inherit;
+  font-size: var(--noe-text-lg);
+  outline: none;
+}
+
+.noe-palette__input::placeholder {
+  color: var(--noe-text-faint);
+}
+
+.noe-palette__input::-webkit-search-cancel-button {
+  display: none;
+}
+
+.noe-palette__spinner {
+  flex: none;
+  width: 16px;
+  height: 16px;
+}
+
+.noe-palette__esc {
+  flex: none;
+  height: 32px;
+  padding: 0 var(--noe-space-1);
+}
+
+.noe-palette__list {
+  flex: 1 1 auto;
+  min-height: 0;
+  max-height: none;
+  margin: 0;
+  padding: var(--noe-space-1) var(--noe-space-2) var(--noe-space-2);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  list-style: none;
+  scroll-padding-block: var(--noe-space-8) var(--noe-space-2);
+}
+
+.noe-palette__item {
+  display: flex;
+  align-items: center;
+  gap: var(--noe-space-3);
+  min-height: 40px;
+  padding: 0 var(--noe-space-2);
+  border-radius: var(--noe-radius-sm);
+  color: var(--noe-text-muted);
+  font-size: var(--noe-text-sm);
+  cursor: pointer;
+}
+
+.noe-palette__item.is-selected {
+  background: var(--noe-action-soft);
+  box-shadow: inset 2px 0 0 var(--noe-action);
+  color: var(--noe-text);
+}
+
+/* Leading icon tile: the result's domain (folder, thread, settings section, command). */
+.noe-palette__tile {
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: var(--noe-radius-sm);
+  background: var(--noe-surface-2);
+  color: var(--noe-text-muted);
+}
+
+.noe-palette__item.is-selected .noe-palette__tile {
+  background: var(--noe-surface-3);
+  color: var(--noe-action);
+}
+
+/* Category: shown after the label while searching (browse mode has group headers instead). */
+.noe-palette__cat {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--noe-text-faint);
+  font-size: var(--noe-text-xs);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.noe-palette__label:has(+ .noe-palette__cat) {
+  flex: 0 1 auto;
+}
+
+.noe-palette__enter {
+  flex: none;
+  color: var(--noe-text-faint);
+  opacity: 0;
+}
+
+.noe-palette__item.is-selected .noe-palette__enter {
+  opacity: 1;
+}
+
+.noe-palette__label {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--noe-text);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+/* Empty state: icon tile, title, one line of guidance (BbEmpty look, inside the listbox). */
+.noe-palette__empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--noe-space-2);
+  padding: var(--noe-space-8) var(--noe-space-4);
+  color: var(--noe-text-muted);
+  font-size: var(--noe-text-sm);
+  text-align: center;
+}
+
+.noe-palette__empty-icon {
+  display: inline-grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  margin-bottom: var(--noe-space-1);
+  border: 1px solid var(--noe-border-strong);
+  border-radius: var(--noe-radius-md);
+  background: var(--noe-surface-2);
+  color: var(--noe-text-faint);
+}
+
+.noe-palette__empty-title {
+  color: var(--noe-text);
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.noe-palette__empty-body {
+  max-width: 44ch;
+  color: var(--noe-text-muted);
+  font-size: var(--noe-text-xs);
+  line-height: 1.8;
+}
 
 /* Scope chip shown when a prefix (> @ # : ?) narrows the search. */
 .noe-palette__scope {
+  display: inline-flex;
   flex: none;
+  align-items: center;
+  gap: var(--noe-space-1);
   padding: 2px var(--noe-space-2);
   border: 1px solid var(--noe-action-border);
   border-radius: var(--noe-radius-sm);
@@ -15,7 +210,10 @@
 }
 
 .noe-palette__group-label {
-  padding: var(--noe-space-2) var(--noe-space-3) var(--noe-space-1);
+  display: flex;
+  align-items: center;
+  gap: var(--noe-space-1-5);
+  padding: var(--noe-space-3) var(--noe-space-2) var(--noe-space-1);
   color: var(--noe-text-faint);
   font-size: var(--noe-text-xs);
   font-weight: 600;
@@ -39,31 +237,29 @@
   text-overflow: ellipsis;
 }
 
-.noe-palette__item .noe-kbd {
+.noe-palette__kbd {
   flex: none;
   white-space: nowrap;
-}
-
-.noe-palette__item.is-selected .noe-palette__label {
-  color: var(--noe-text);
 }
 
 .noe-palette[data-scope="help"] .noe-palette__item {
   cursor: default;
 }
 
-.noe-palette[data-scope="help"] .noe-palette__item .noe-kbd {
+.noe-palette[data-scope="help"] .noe-palette__kbd {
   min-width: 2.5em;
-  text-align: center;
+  justify-content: center;
 }
 
 /* Footer: navigation and prefix hints. Hidden on small screens where the soft keyboard owns the space. */
 .noe-palette__hints {
   display: flex;
+  flex: none;
   flex-wrap: wrap;
-  gap: var(--noe-space-1) var(--noe-space-3);
-  padding: var(--noe-space-2) var(--noe-space-3);
+  gap: var(--noe-space-1) var(--noe-space-4);
+  padding: var(--noe-space-2) var(--noe-space-4);
   border-top: 1px solid var(--noe-border-strong);
+  background: var(--noe-surface-2);
   color: var(--noe-text-faint);
   font-size: var(--noe-text-xs);
 }
@@ -71,18 +267,47 @@
 .noe-palette__hints span {
   display: inline-flex;
   align-items: center;
-  gap: 2px;
+  gap: var(--noe-space-1);
 }
 
-.noe-palette__hints .noe-kbd {
+.noe-palette__hints kbd {
   min-width: 1.6em;
-  text-align: center;
+  justify-content: center;
 }
 
 @media (max-width: 640px), (pointer: coarse) {
   .noe-palette__hints,
-  .noe-palette__detail {
+  .noe-palette__detail,
+  .noe-palette__enter {
     display: none;
+  }
+}
+
+@media (pointer: coarse) {
+  .noe-palette__item {
+    min-height: 44px;
+  }
+}
+
+/* Phones: a full-width sheet under the status bar, sized to the visible viewport. */
+@media (max-width: 767px) {
+  .noe-palette {
+    top: max(var(--noe-space-2), env(safe-area-inset-top));
+    width: calc(100vw - 2 * var(--noe-space-2));
+    max-height: calc(100dvh - 2 * max(var(--noe-space-2), env(safe-area-inset-top)));
+  }
+
+  .noe-palette__item {
+    min-height: 44px;
+  }
+
+  .noe-palette__cat {
+    display: none;
+  }
+
+  .noe-palette__esc {
+    height: 44px;
+    min-width: 44px;
   }
 }
 
@@ -119,24 +344,27 @@
   }
 }
 
+/* margin:auto re-centres the modal: Bb's preflight zeroes the UA dialog margin. */
 .noe-shortcuts-dialog {
-  width: min(42rem, calc(100% - 2rem));
-  max-height: calc(100dvh - 2rem);
-  padding: 1.125rem;
-  border: 1px solid var(--noe-border);
-  border-radius: 0.875rem;
-  background: var(--noe-surface-2);
+  margin: auto;
+  width: min(42rem, calc(100% - 2 * var(--noe-space-4)));
+  max-height: calc(100dvh - 2 * var(--noe-space-4));
+  padding: var(--noe-space-5);
+  border: 1px solid var(--noe-border-strong);
+  border-radius: var(--noe-radius-lg);
+  background: var(--popover, var(--noe-surface-3));
   color: var(--noe-text);
+  box-shadow: var(--noe-shadow-overlay);
 }
 
 .noe-shortcuts-dialog[open] {
   display: flex;
   flex-direction: column;
-  gap: 0.875rem;
+  gap: var(--noe-space-4);
 }
 
 .noe-shortcuts-dialog::backdrop {
-  background: rgb(0 0 0 / 62%);
+  background: var(--noe-overlay);
 }
 
 .noe-shortcuts-dialog__header,
@@ -144,12 +372,55 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 0.875rem;
+  gap: var(--noe-space-4);
 }
 
-.noe-shortcuts-dialog__header h2,
-.noe-shortcuts-dialog__footer p {
+.noe-shortcuts-dialog__header {
+  align-items: flex-start;
+  justify-content: flex-start;
+  gap: var(--noe-space-3);
+}
+
+.noe-shortcuts-dialog__header > form {
+  margin-inline-start: auto;
+}
+
+.noe-shortcuts-dialog__tile {
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border: 1px solid var(--noe-action-border);
+  border-radius: var(--noe-radius-sm);
+  background: var(--noe-action-soft);
+  color: var(--noe-action);
+}
+
+.noe-shortcuts-dialog__titles {
+  display: flex;
+  flex-direction: column;
+  gap: var(--noe-space-1);
+  min-width: 0;
+}
+
+.noe-shortcuts-dialog__header h2 {
   margin: 0;
+  font-size: var(--noe-text-lg);
+  font-weight: 600;
+}
+
+.noe-shortcuts-dialog__hint,
+.noe-shortcuts-dialog__help p {
+  margin: 0;
+  color: var(--noe-text-muted);
+  font-size: var(--noe-text-sm);
+}
+
+.noe-shortcuts-dialog__search {
+  display: flex;
+  flex-direction: column;
+  gap: var(--noe-space-1-5);
 }
 
 .noe-shortcuts-dialog__list {
@@ -159,43 +430,111 @@
   scrollbar-gutter: stable;
 }
 
+.noe-shortcuts-dialog__group + .noe-shortcuts-dialog__group {
+  margin-top: var(--noe-space-3);
+}
+
+/* Group header: icon + name + count, pinned while its rows scroll past. */
+.noe-shortcuts-dialog__grouphead {
+  position: sticky;
+  z-index: 1;
+  top: 0;
+  display: flex;
+  align-items: center;
+  gap: var(--noe-space-1-5);
+  margin: 0;
+  padding: var(--noe-space-2) var(--noe-space-2) var(--noe-space-1-5);
+  background: var(--popover, var(--noe-surface-3));
+  color: var(--noe-text-muted);
+  font-size: var(--noe-text-xs);
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.noe-shortcuts-dialog__grouphead > .noe-icon {
+  color: var(--noe-text-faint);
+}
+
+.noe-shortcuts-dialog__count {
+  min-width: 20px;
+  height: 18px;
+  justify-content: center;
+  padding: 0 var(--noe-space-1-5);
+  font-size: var(--noe-text-2xs);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0;
+}
+
 .noe-shortcuts-dialog__row {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(8.5rem, 32%);
   align-items: center;
-  min-height: 3.25rem;
-  gap: 0.75rem;
-  padding: 0.375rem;
+  gap: var(--noe-space-3);
+  min-height: 52px;
+  padding: var(--noe-space-1) var(--noe-space-2);
   border-top: 1px solid var(--noe-border);
 }
 
-.noe-shortcuts-dialog__row .noe-input {
-  padding-inline: .5rem;
-  font-size: .8125rem;
-  width: 100%;
+.noe-shortcuts-dialog__label {
   min-width: 0;
+  font-size: var(--noe-text-sm);
 }
 
-.noe-shortcuts-dialog__row small {
-  display: block;
+
+.noe-shortcuts-dialog__keys {
+  width: 100%;
+  min-width: 0;
+  height: 36px;
+  font-size: var(--noe-text-sm);
+}
+
+.noe-shortcuts-dialog__empty {
+  border: 0;
+}
+
+.noe-shortcuts-dialog__status {
+  display: flex;
+  align-items: center;
+  gap: var(--noe-space-1-5);
+  min-height: 1.25rem;
+  color: var(--noe-verified);
+}
+
+.noe-shortcuts-dialog__status[data-kind="error"] {
+  color: var(--noe-status-failed);
 }
 
 .noe-shortcuts-dialog__footer {
   flex-wrap: wrap;
-  font-size: 0.8125rem;
+  font-size: var(--noe-text-sm);
 }
 
+.noe-shortcuts-dialog__help {
+  display: flex;
+  flex-direction: column;
+  gap: var(--noe-space-1);
+}
 
-@media (max-width: 420px) {
+@media (max-width: 767px) {
   .noe-shortcuts-dialog {
-    width: calc(100% - 1rem);
-    max-height: calc(100dvh - 1rem);
-    padding: .875rem;
+    width: calc(100% - 2 * var(--noe-space-2));
+    max-height: calc(100dvh - 2 * max(var(--noe-space-2), env(safe-area-inset-top)));
+    padding: var(--noe-space-4);
   }
 
   .noe-shortcuts-dialog__row {
     grid-template-columns: minmax(0, 1fr) minmax(8.5rem, 42%);
-    gap: .5rem;
+    gap: var(--noe-space-2);
     padding-inline: 0;
+  }
+
+  .noe-shortcuts-dialog__keys {
+    height: 44px;
+    font-size: var(--noe-text-lg);
+  }
+
+  .noe-shortcuts-dialog__footer > button {
+    width: 100%;
   }
 }

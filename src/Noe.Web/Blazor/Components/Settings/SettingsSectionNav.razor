@@ -1,36 +1,43 @@
 @namespace Noe.Web.Blazor.Components.Settings
 @inherits ComponentBase
 @* Settings section navigation. One set of links, two presentations:
-   - wide screens: a grouped vertical sidebar;
-   - narrow screens: the current section and an All button that opens the full grouped grid. *@
+   - wide screens: a grouped vertical sidebar of ghost buttons;
+   - narrow screens: a full-width chooser naming the current section that opens every section in a bottom sheet. *@
 <nav id="noe-settings-sections" class="noe-settings__tabs" aria-label="Settings sections"
-     data-expanded="@(_expanded ? "true" : "false")" hidden="@(Sections.Count == 0)" @onkeydown="OnKeyDown">
+     data-expanded="@(_expanded ? "true" : "false")" hidden="@(Sections.Count == 0)">
     @if (Sections.Count > 0)
     {
-        <button type="button" class="noe-settings__all" @ref="_toggle"
-                aria-expanded="@(_expanded ? "true" : "false")" aria-controls="noe-settings-sections"
-                aria-label="@(_expanded ? "Collapse settings sections" : Filtering ? $"Show {Sections.Count} matching settings sections" : $"Show all {Sections.Count} settings sections")"
-                @onclick="ToggleAsync">
-            <NoeIcon Name="@(_expanded ? "x" : "menu")" Size="NoeSize.Sm" />
-            <span class="noe-settings__alllabel">@(_expanded ? "Hide sections" : "All")</span>
+        var current = Sections.FirstOrDefault(s => s.Key == SelectedKey);
+        <BbButton Variant="ButtonVariant.Outline" Class="noe-settings__all" AriaLabel="@ToggleLabel"
+                  aria-expanded="@(_expanded ? "true" : "false")" aria-haspopup="dialog" OnClick="Open">
+            @if (current is not null)
+            {
+                <NoeIcon Name="@current.Icon" Size="NoeSize.Sm" />
+                <span class="noe-settings__alllabel">@current.Label</span>
+            }
+            else
+            {
+                <NoeIcon Name="menu" Size="NoeSize.Sm" />
+                <span class="noe-settings__alllabel">All sections</span>
+            }
             <span class="noe-settings__allcount noe-num" aria-hidden="true">@Sections.Count</span>
-        </button>
+            <NoeIcon Name="chevrons-up-down" Size="NoeSize.Xs" Class="noe-settings__allchevron" />
+        </BbButton>
     }
-    @{ string? group = null; }
-    @foreach (var section in Sections)
-    {
-        if (section.Group != group)
-        {
-            group = section.Group;
-            var count = Sections.Count(s => s.Group == section.Group);
-            <span class="noe-settings-group" @key="group">@group<span class="noe-settings-group__count noe-num" aria-hidden="true">@count</span></span>
-        }
-        var active = section.Key == SelectedKey;
-        <a class="noe-settings__tab @(active ? "is-active" : null) @(Filtering ? "noe-search-hit" : null)" href="@($"/settings/{section.Key}")"
-           aria-current="@(active ? "page" : null)" data-section="@section.Key" @key="section.Key"
-           @onclick="Collapse"><NoeIcon Name="@section.Icon" Size="NoeSize.Sm" /><span class="noe-settings__tablabel">@section.Label</span></a>
-    }
+    @Links(false)
 </nav>
+
+<BbSheet Open="_expanded" OpenChanged="OnOpenChanged" Side="SheetSide.Bottom">
+    <BbSheetContent Class="noe-settings-sheet">
+        <BbSheetHeader Class="noe-settings-sheet__header">
+            <BbSheetTitle Class="noe-settings-sheet__title"><NoeIcon Name="settings" Size="NoeSize.Sm" />Settings sections</BbSheetTitle>
+            <BbSheetDescription>@(Filtering ? $"{Sections.Count} sections match your search" : $"{Sections.Count} sections")</BbSheetDescription>
+        </BbSheetHeader>
+        <nav class="noe-settings-sheet__nav" aria-label="All settings sections" data-expanded="true">
+            @Links(true)
+        </nav>
+    </BbSheetContent>
+</BbSheet>
 
 @code {
     /// <summary>Sections to list, already narrowed by the settings search.</summary>
@@ -40,13 +47,16 @@
 
     [Parameter] public bool Filtering { get; set; }
 
-    private ElementReference _toggle;
     private bool _expanded;
     private string? _lastSelected;
 
+    private string ToggleLabel => Filtering
+        ? $"Show {Sections.Count} matching settings sections"
+        : $"Show all {Sections.Count} settings sections";
+
     protected override void OnParametersSet()
     {
-        // Choosing a section (or arriving by a direct link) always returns to the compact rail.
+        // Choosing a section (or arriving by a direct link) always closes the chooser.
         if (_lastSelected != SelectedKey)
         {
             _lastSelected = SelectedKey;
@@ -54,20 +64,29 @@
         }
     }
 
-    private Task ToggleAsync()
-    {
-        _expanded = !_expanded;
-        return Task.CompletedTask;
-    }
+    private void Open() => _expanded = true;
 
     private void Collapse() => _expanded = false;
 
-    private async Task OnKeyDown(KeyboardEventArgs e)
+    private void OnOpenChanged(bool open) => _expanded = open;
+
+    private RenderFragment Links(bool sheet) => __builder =>
     {
-        if (e.Key != "Escape" || !_expanded)
-            return;
-        _expanded = false;
-        try { await _toggle.FocusAsync(); }
-        catch (Exception ex) when (ex is JSException or JSDisconnectedException or InvalidOperationException or TaskCanceledException) { }
-    }
+        string? group = null;
+        foreach (var section in Sections)
+        {
+            if (section.Group != group)
+            {
+                group = section.Group;
+                var count = Sections.Count(s => s.Group == section.Group);
+                <span class="noe-settings-group" @key="group">@group<span class="noe-settings-group__count noe-num" aria-hidden="true">@count</span></span>
+            }
+            var active = section.Key == SelectedKey;
+            <BbButton Variant="ButtonVariant.Ghost" Href="@($"/settings/{section.Key}")" @key="section.Key"
+                      Class="@($"noe-settings__tab{(active ? " is-active" : null)}{(Filtering ? " noe-search-hit" : null)}{(sheet ? " noe-settings-sheet__link" : null)}")"
+                      aria-current="@(active ? "page" : null)" data-section="@section.Key" OnClick="Collapse">
+                <NoeIcon Name="@section.Icon" Size="NoeSize.Sm" /><span class="noe-settings__tablabel">@section.Label</span>
+            </BbButton>
+        }
+    };
 }

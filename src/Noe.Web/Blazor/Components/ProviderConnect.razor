@@ -9,22 +9,30 @@
         {
             var title = cliGroup ? "Connect a provider CLI" : "Connect with an API key or endpoint";
             <details class="noe-models-options" open="@cliGroup">
-            <summary class="noe-models-group"><NoeIcon Name="@(cliGroup ? "terminal" : "key")" Size="NoeSize.Sm" />@title</summary>
-            <div class="noe-providers" role="group" aria-label="@title">
-                @foreach (var choice in Choices.Where(c => IsCli(c) == cliGroup))
-                {
-                    var added = State.Catalog?.Subscriptions.Any(s => s.Kind == choice.Kind && s.Enabled &&
-                        (choice.Kind != TeamSubscriptionKind.ApiKey || s.ProviderType == choice.Type ||
-                         choice.Key == "openai" && s.ProviderType == "openai-chat")) == true;
-                    <button type="button" class="noe-provider" data-provider="@choice.Key" @onclick="() => OpenChoiceAsync(choice)" aria-label="@choice.Name">
-                        <span class="noe-provider-mark"><ProviderBrand Provider="@choice.Key" Fallback="@(choice.Key == "custom" ? "server" : "key")" /></span>
-                        <span class="noe-provider-label">@choice.Name
-                            <small class="noe-faint">@(added ? choice.Kind == TeamSubscriptionKind.OpenCodeCli ? "Manage connection" : "Manage sign-in" : cliGroup ? SignInLabel(choice.Kind) : "Add connection")</small>
-                        </span>
-                        <NoeIcon Name="@(added ? "check" : "arrow-right")" Size="NoeSize.Xs" />
-                    </button>
-                }
-            </div>
+                <summary class="noe-models-group"><NoeIcon Name="@(cliGroup ? "terminal" : "key-round")" Size="NoeSize.Sm" /><span>@title</span><BbBadge Variant="BadgeVariant.Secondary" Class="noe-models-count noe-num">@Choices.Count(c => IsCli(c) == cliGroup)</BbBadge><NoeIcon Name="chevron-down" Size="NoeSize.Xs" Class="noe-models-chevron" /></summary>
+                <div class="noe-providers" role="group" aria-label="@title">
+                    @foreach (var choice in Choices.Where(c => IsCli(c) == cliGroup))
+                    {
+                        var added = State.Catalog?.Subscriptions.Any(s => s.Kind == choice.Kind && s.Enabled &&
+                            (choice.Kind != TeamSubscriptionKind.ApiKey || s.ProviderType == choice.Type ||
+                             choice.Key == "openai" && s.ProviderType == "openai-chat")) == true;
+                        <BbButton Variant="ButtonVariant.Outline" Class="noe-provider" data-provider="@choice.Key" data-added="@(added ? "true" : null)"
+                                  AriaLabel="@choice.Name" OnClick="() => OpenChoiceAsync(choice)">
+                            <span class="noe-provider-mark"><ProviderBrand Provider="@choice.Key" Fallback="@(choice.Key == "custom" ? "server" : "key-round")" /></span>
+                            <span class="noe-provider-label">@choice.Name
+                                <small>@(added ? choice.Kind == TeamSubscriptionKind.OpenCodeCli ? "Manage connection" : "Manage sign-in" : cliGroup ? SignInLabel(choice.Kind) : "Add connection")</small>
+                            </span>
+                            @if (added)
+                            {
+                                <NoeIcon Name="circle-check" Size="NoeSize.Sm" Class="noe-provider-state is-added" />
+                            }
+                            else
+                            {
+                                <NoeIcon Name="chevron-right" Size="NoeSize.Sm" Class="noe-provider-state noe-provider-chevron" />
+                            }
+                        </BbButton>
+                    }
+                </div>
             </details>
         }
     }
@@ -35,66 +43,81 @@
         var cli = IsCli(choice);
         <form class="noe-connect" @key="choice" @onsubmit="SubmitAsync" @onsubmit:preventDefault>
             <fieldset disabled="@_busy">
-                <legend>Connect @choice.Name</legend>
+                <legend class="noe-connect__legend">
+                    <span class="noe-provider-mark"><ProviderBrand Provider="@choice.Key" Fallback="@(custom ? "server" : "key-round")" /></span>
+                    Connect @choice.Name
+                </legend>
                 @if (custom)
                 {
-                    <label class="noe-field">Endpoint URL
-                        <input class="noe-input" type="url" placeholder="https://your-endpoint.example/v1" required @bind="_url" />
-                    </label>
-                    <p class="noe-muted">Use an endpoint you trust. Only this address will receive the optional key.</p>
+                    <BbField>
+                        <BbFieldLabel For="noe-connect-url">Endpoint URL</BbFieldLabel>
+                        <BbInput Id="noe-connect-url" Type="InputType.Url" Placeholder="https://your-endpoint.example/v1" Required="true"
+                                 AriaDescribedBy="noe-connect-url-help" @bind-Value="_url" />
+                        <BbFieldDescription Id="noe-connect-url-help">Use an endpoint you trust. Only this address will receive the optional key.</BbFieldDescription>
+                    </BbField>
                 }
                 @if (choice.Kind == TeamSubscriptionKind.OpenCodeCli)
                 {
                     @if (_busy)
                     {
-                        <p role="status">Connecting to OpenCode… The first connection installs the CLI.</p>
+                        <p class="noe-connect__status" role="status"><BbSpinner Size="SpinnerSize.Small" AriaLabel="Connecting" />Connecting to OpenCode… The first connection installs the CLI.</p>
                     }
                     @if (_cliStatus is { SignedIn: true })
                     {
-                        <p role="status">This workspace has OpenCode credentials.</p>
+                        <BbAlert Variant="AlertVariant.Success" role="status"><Icon><NoeIcon Name="circle-check" Size="NoeSize.Sm" /></Icon><ChildContent><BbAlertDescription>This workspace has OpenCode credentials.</BbAlertDescription></ChildContent></BbAlert>
                     }
-                    <details>
-                        <summary>Import an existing OpenCode connection</summary>
-                        <p class="noe-muted">Run this on your computer after signing in with OpenCode. Replace the provider name as needed. Paste the export only in the private field below.</p>
-                        <pre><code>opencode auth export anthropic</code><NoeCopyButton Label="Copy export command" /></pre>
-                        <label class="noe-field">Exported credentials
-                            <input class="noe-input" type="password" autocomplete="off" spellcheck="false" @bind="_importCredentials" @bind:event="oninput" />
-                        </label>
-                        <button class="noe-btn" type="button" disabled="@(string.IsNullOrWhiteSpace(_importCredentials))" @onclick="ImportOpenCodeAsync">Import OpenCode credentials</button>
+                    <details class="noe-connect__more">
+                        <summary><NoeIcon Name="download" Size="NoeSize.Xs" />Import an existing OpenCode connection<NoeIcon Name="chevron-down" Size="NoeSize.Xs" Class="noe-connect__chevron" /></summary>
+                        <div class="noe-connect__morebody">
+                            <p class="noe-help">Run this on your computer after signing in with OpenCode. Replace the provider name as needed. Paste the export only in the private field below.</p>
+                            <pre class="noe-connect__cmd"><code>opencode auth export anthropic</code><NoeCopyButton Label="Copy export command" /></pre>
+                            <BbField>
+                                <BbFieldLabel For="noe-connect-import">Exported credentials</BbFieldLabel>
+                                <BbInput Id="noe-connect-import" Type="InputType.Password" autocomplete="off" spellcheck="false"
+                                         UpdateTiming="UpdateTiming.Immediate" @bind-Value="_importCredentials" />
+                            </BbField>
+                            <div class="noe-provider-actions noe-provider-actions--start">
+                                <BbButton Variant="ButtonVariant.Outline" Disabled="@(string.IsNullOrWhiteSpace(_importCredentials))" OnClick="ImportOpenCodeAsync"><NoeIcon Name="download" Size="NoeSize.Sm" />Import OpenCode credentials</BbButton>
+                            </div>
+                        </div>
                     </details>
-                    @if (_manual || _models.Count == 0)
-                    {
-                        <button class="noe-btn" type="button" @onclick="ListOpenCodeModelsAsync">List models</button>
-                    }
-                    else
-                    {
-                        <button class="noe-btn" type="button" @onclick="EnterOpenCodeModel">Enter a model ID</button>
-                    }
-                    <p class="noe-muted">Free OpenCode models can work without a provider login. Other listed models may need credentials.</p>
+                    <div class="noe-provider-actions noe-provider-actions--start">
+                        @if (_manual || _models.Count == 0)
+                        {
+                            <BbButton Variant="ButtonVariant.Outline" Loading="_busy" OnClick="ListOpenCodeModelsAsync"><NoeIcon Name="list" Size="NoeSize.Sm" />List models</BbButton>
+                        }
+                        else
+                        {
+                            <BbButton Variant="ButtonVariant.Outline" OnClick="EnterOpenCodeModel"><NoeIcon Name="pencil" Size="NoeSize.Sm" />Enter a model ID</BbButton>
+                        }
+                    </div>
+                    <p class="noe-help">Free OpenCode models can work without a provider login. Other listed models may need credentials.</p>
                 }
                 else if (cli)
                 {
-                    <p class="noe-muted">Use your subscription in <strong>@State.Catalog?.TeamName</strong>.</p>
+                    <p class="noe-help">Use your subscription in <strong>@State.Catalog?.TeamName</strong>.</p>
                     @if (_cliStatus is { Available: true })
                     {
-                        <p class="noe-muted">@(choice.Kind == TeamSubscriptionKind.CodexCli
+                        <p class="noe-help">@(choice.Kind == TeamSubscriptionKind.CodexCli
                             ? "Open the OpenAI page and enter the device code shown here. Approve the request, then return to Noe."
                             : choice.Kind == TeamSubscriptionKind.AntigravityCli
                                 ? "Sign in with Google, then paste the one-time code or the full callback URL here."
                                 : "Sign in with Claude, then paste the one-time code here.")</p>
                         @if (_cliStatus.OnDemand)
                         {
-                            <p class="noe-muted">On first sign-in, Noe installs the official CLI on this server. Use your own account in a private workspace.</p>
+                            <p class="noe-help">On first sign-in, Noe installs the official CLI on this server. Use your own account in a private workspace.</p>
                         }
                         @if (_cliStatus.SignedIn)
                         {
-                            <p role="status">An account is already signed in for this workspace.</p>
+                            <BbAlert Variant="AlertVariant.Success" role="status"><Icon><NoeIcon Name="circle-check" Size="NoeSize.Sm" /></Icon><ChildContent><BbAlertDescription>An account is already signed in for this workspace.</BbAlertDescription></ChildContent></BbAlert>
                         }
                         @if (_login is null)
                         {
-                            <button type="button" class="noe-btn @(_cliStatus.SignedIn ? "" : "noe-btn--accent")" @onclick="SignInAsync">
-                                @(_cliStatus.SignedIn ? "Replace workspace login" : SignInLabel(choice.Kind))
-                            </button>
+                            <div class="noe-provider-actions noe-provider-actions--start">
+                                <BbButton Variant="@(_cliStatus.SignedIn ? ButtonVariant.Outline : ButtonVariant.Default)" OnClick="SignInAsync">
+                                    <NoeIcon Name="@(_cliStatus.SignedIn ? "refresh-cw" : "log-in")" Size="NoeSize.Sm" />@(_cliStatus.SignedIn ? "Replace workspace login" : SignInLabel(choice.Kind))
+                                </BbButton>
+                            </div>
                         }
                         else
                         {
@@ -104,33 +127,38 @@
                                     @if (challenge.DeviceCode is { } code)
                                     {
                                         <span>Enter this code on OpenAI’s page. Keep it private.</span>
-                                        <code class="noe-device-code">@(code)</code>
-                                        <NoeCopyButton Label="Copy device code" />
+                                        <span class="noe-challenge__code"><code class="noe-device-code">@(code)</code><NoeCopyButton Label="Copy device code" /></span>
                                     }
-                                    <a class="noe-btn noe-btn--accent" href="@challenge.Url.AbsoluteUri" target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer">Open @challenge.Url.Host ↗</a>
+                                    <BbButton Href="@challenge.Url.AbsoluteUri" Target="_blank" referrerpolicy="no-referrer"><NoeIcon Name="external-link" Size="NoeSize.Sm" />Open @challenge.Url.Host</BbButton>
                                     @if (challenge.DeviceCode is null && _answer is { Task.IsCompleted: false })
                                     {
-                                        <label class="noe-field">@(choice.Kind == TeamSubscriptionKind.AntigravityCli ? "Code or callback URL" : "One-time code")
-                                            <input class="noe-input" type="password" autocomplete="one-time-code" @bind="_code" maxlength="2048" />
-                                        </label>
-                                        <button type="button" class="noe-btn" @onclick="ConfirmCode">Complete sign-in</button>
+                                        <BbField>
+                                            <BbFieldLabel For="noe-connect-code">@(choice.Kind == TeamSubscriptionKind.AntigravityCli ? "Code or callback URL" : "One-time code")</BbFieldLabel>
+                                            <BbInput Id="noe-connect-code" Type="InputType.Password" autocomplete="one-time-code" maxlength="2048" @bind-Value="_code" />
+                                        </BbField>
+                                        <BbButton Variant="ButtonVariant.Outline" OnClick="ConfirmCode"><NoeIcon Name="check" Size="NoeSize.Sm" />Complete sign-in</BbButton>
                                     }
-                                    <span>Waiting for approval…</span>
+                                    <span class="noe-connect__status"><BbSpinner Size="SpinnerSize.Small" AriaLabel="Waiting" />Waiting for approval…</span>
                                 }
                                 else
                                 {
-                                    <span>Starting @choice.Name…</span>
+                                    <span class="noe-connect__status"><BbSpinner Size="SpinnerSize.Small" AriaLabel="Starting" />Starting @choice.Name…</span>
                                 }
-                                <button class="noe-btn" type="button" @onclick="CancelLogin">Cancel sign-in</button>
+                                <BbButton Variant="ButtonVariant.Ghost" OnClick="CancelLogin"><NoeIcon Name="x" Size="NoeSize.Sm" />Cancel sign-in</BbButton>
                             </div>
                         }
                     }
                     else
                     {
-                        <p class="noe-muted" role="status">@choice.Name isn’t installed on this host. Ask the operator to install the CLI, or use an API key.</p>
+                        <BbAlert Variant="AlertVariant.Warning" role="status">
+                            <Icon><NoeIcon Name="triangle-alert" Size="NoeSize.Sm" /></Icon>
+                            <ChildContent><BbAlertDescription>@choice.Name isn’t installed on this host. Ask the operator to install the CLI, or use an API key.</BbAlertDescription></ChildContent>
+                        </BbAlert>
                         @if (choice.Kind is TeamSubscriptionKind.CodexCli or TeamSubscriptionKind.ClaudeCodeCli)
                         {
-                            <button type="button" class="noe-btn" @onclick="() => Choose(Choices[choice.Kind == TeamSubscriptionKind.CodexCli ? 0 : 1])">Use an API key instead</button>
+                            <div class="noe-provider-actions noe-provider-actions--start">
+                                <BbButton Variant="ButtonVariant.Outline" OnClick="() => Choose(Choices[choice.Kind == TeamSubscriptionKind.CodexCli ? 0 : 1])"><NoeIcon Name="key-round" Size="NoeSize.Sm" />Use an API key instead</BbButton>
+                            </div>
                         }
                     }
                 }
@@ -138,63 +166,82 @@
                 {
                     @if (!custom)
                     {
-                        <p class="noe-muted">Create a key in @choice.Name, paste it below, then pick a model. Checking the key only requests the model list.</p>
+                        <p class="noe-help">Create a key in @choice.Name, paste it below, then pick a model. Checking the key only requests the model list.</p>
                     }
-                    <div class="noe-provider-key">
-                        <label for="noe-connect-key">API key @(custom ? "(optional)" : "")</label>
-                        @if (choice.Link is { } link)
-                        {
-                            <a href="@link" target="_blank" rel="noopener noreferrer">Get a key ↗</a>
-                        }
-                    </div>
-                    <input id="noe-connect-key" class="noe-input" type="password" required="@(!custom)" autocomplete="off"
-                           spellcheck="false" placeholder="Paste your key" @bind="_secret" @bind:after="ResetCheck" />
+                    <BbField>
+                        <div class="noe-provider-key">
+                            <BbFieldLabel For="noe-connect-key">API key @(custom ? "(optional)" : "")</BbFieldLabel>
+                            @if (choice.Link is { } link)
+                            {
+                                <a href="@link" target="_blank" rel="noopener noreferrer" class="noe-provider-keylink">Get a key<NoeIcon Name="external-link" Size="NoeSize.Xs" /></a>
+                            }
+                        </div>
+                        <BbInput Id="noe-connect-key" Type="InputType.Password" Required="@(!custom)" autocomplete="off"
+                                 spellcheck="false" Placeholder="Paste your key" @bind-Value="_secret" @bind-Value:after="ResetCheck" />
+                    </BbField>
                 }
                 @if (CanDiscover && !_manual && _models.Count == 0)
                 {
-                    <button class="noe-btn noe-btn--ghost" type="button" @onclick="() => _manual = true">Enter a model ID manually</button>
+                    <div class="noe-provider-actions noe-provider-actions--start">
+                        <BbButton Variant="ButtonVariant.Link" Class="noe-connect__manual" OnClick="() => _manual = true"><NoeIcon Name="pencil" Size="NoeSize.Xs" />Enter a model ID manually</BbButton>
+                    </div>
                 }
                 else if (!cli || choice.Kind == TeamSubscriptionKind.OpenCodeCli || (_cliStatus is { Available: true, SignedIn: true } && _login is null))
                 {
                     @if (_models.Count > 0 && !_manual)
                     {
-                        <p class="noe-muted" role="status">Choose a chat model for this workspace.</p>
-                        <label class="noe-field">Model
-                            <select class="noe-select" required @bind="_model">
+                        <BbField>
+                            <BbFieldLabel For="noe-connect-model">Model</BbFieldLabel>
+                            <BbNativeSelect TValue="string" Id="noe-connect-model" Required="true" AriaDescribedBy="noe-connect-model-help"
+                                            Value="@_model" ValueChanged="@(value => _model = value ?? string.Empty)">
                                 <option value="">Select a model</option>
                                 @foreach (var model in _models) { <option value="@model">@model</option> }
-                            </select>
-                        </label>
+                            </BbNativeSelect>
+                            <BbFieldDescription Id="noe-connect-model-help" role="status">Choose a chat model for this workspace.</BbFieldDescription>
+                        </BbField>
                     }
                     else
                     {
-                        <label class="noe-field">@(choice.Kind == TeamSubscriptionKind.OpenCodeCli ? "Model ID (provider/model)" : cli ? "Model ID (optional automatic selection)" : "Model ID")
-                            <input class="noe-input" required placeholder="Model name from your provider" @bind="_model" />
-                        </label>
+                        <BbField>
+                            <BbFieldLabel For="noe-connect-model">@(choice.Kind == TeamSubscriptionKind.OpenCodeCli ? "Model ID (provider/model)" : cli ? "Model ID (optional automatic selection)" : "Model ID")</BbFieldLabel>
+                            <BbInput Id="noe-connect-model" Required="true" Placeholder="Model name from your provider" @bind-Value="_model" />
+                        </BbField>
                     }
-                    <details>
-                        <summary>Advanced settings</summary>
-                        @if (custom || choice.Key == "openai")
-                        {
-                            <label class="noe-field">API format
-                                <select class="noe-select" @bind="_type">
-                                    <option value="openai-responses">Responses</option>
-                                    <option value="openai-chat">Chat completions</option>
-                                </select>
-                            </label>
-                        }
-                        <label class="noe-field">Connection name<input class="noe-input" @bind="_name" /></label>
-                        <label class="noe-field">Additional model IDs<input class="noe-input" placeholder="Comma separated" @bind="_extra" /></label>
+                    <details class="noe-connect__more">
+                        <summary><NoeIcon Name="sliders-horizontal" Size="NoeSize.Xs" />Advanced settings<NoeIcon Name="chevron-down" Size="NoeSize.Xs" Class="noe-connect__chevron" /></summary>
+                        <div class="noe-connect__morebody">
+                            @if (custom || choice.Key == "openai")
+                            {
+                                <BbField>
+                                    <BbFieldLabel For="noe-connect-format">API format</BbFieldLabel>
+                                    <BbNativeSelect TValue="string" Id="noe-connect-format" Value="@_type" ValueChanged="@(value => _type = value ?? string.Empty)">
+                                        <option value="openai-responses">Responses</option>
+                                        <option value="openai-chat">Chat completions</option>
+                                    </BbNativeSelect>
+                                </BbField>
+                            }
+                            <BbField>
+                                <BbFieldLabel For="noe-connect-name">Connection name</BbFieldLabel>
+                                <BbInput Id="noe-connect-name" @bind-Value="_name" />
+                            </BbField>
+                            <BbField>
+                                <BbFieldLabel For="noe-connect-extra">Additional model IDs</BbFieldLabel>
+                                <BbInput Id="noe-connect-extra" Placeholder="Comma separated" @bind-Value="_extra" />
+                            </BbField>
+                        </div>
                     </details>
                 }
-                @if (_error is not null) { <p role="alert" class="noe-blz-alert">@_error</p> }
+                @if (_error is not null)
+                {
+                    <BbAlert Variant="AlertVariant.Danger" role="alert"><Icon><NoeIcon Name="circle-alert" Size="NoeSize.Sm" /></Icon><ChildContent><BbAlertDescription>@_error</BbAlertDescription></ChildContent></BbAlert>
+                }
                 <div class="noe-provider-actions" hidden="@(_login is not null)">
-                    <button class="noe-btn" type="button" @onclick="Back">Back</button>
+                    <BbButton Variant="ButtonVariant.Outline" OnClick="Back"><NoeIcon Name="arrow-left" Size="NoeSize.Sm" />Back</BbButton>
                     @if (!cli || choice.Kind == TeamSubscriptionKind.OpenCodeCli || _cliStatus is { Available: true, SignedIn: true })
                     {
-                        <button class="noe-btn noe-btn--accent" type="submit">
-                            @(_busy ? "Working…" : CanDiscover && !_manual && _models.Count == 0 ? "Check key & list models" : "Connect")
-                        </button>
+                        <BbButton Type="ButtonType.Submit" Loading="_busy" LoadingText="Working…">
+                            <NoeIcon Name="@(CanDiscover && !_manual && _models.Count == 0 ? "shield-check" : "plug")" Size="NoeSize.Sm" />@(CanDiscover && !_manual && _models.Count == 0 ? "Check key & list models" : "Connect")
+                        </BbButton>
                     }
                 </div>
             </fieldset>

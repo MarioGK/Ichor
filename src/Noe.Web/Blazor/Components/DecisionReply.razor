@@ -1,24 +1,34 @@
 @* Reply to a pending question in the composer slot. The chat draft stays mounted and untouched. *@
-<form class="noe-decision-reply" @onsubmit="SendAsync" @onsubmit:preventDefault @onkeydown="HandleKey">
-    <label for="noe-decision-text">@Request.Title</label>
-    <button type="button" class="noe-btn noe-btn--ghost noe-blz-touch" disabled="@_busy"
-            aria-label="Cancel reply" @onclick="OnClose"><NoeIcon Name="x" Size="NoeSize.Sm" /></button>
-    <textarea id="noe-decision-text" rows="2" placeholder="Answer the bot…" @ref="_input"
-              @bind="_answer" @bind:event="oninput" disabled="@_busy"></textarea>
-    <button type="submit" class="noe-btn noe-btn--accent noe-blz-touch" disabled="@(_busy || string.IsNullOrWhiteSpace(_answer))"
-            aria-label="Send answer"><NoeIcon Name="send" Size="NoeSize.Sm" /></button>
+<form class="noe-decision-reply" @onsubmit="SendAsync" @onsubmit:preventDefault @onkeydown="HandleKey" aria-busy="@(_busy ? "true" : null)">
+    <label for="noe-decision-text"><NoeIcon Name="reply" Size="NoeSize.Sm" Class="noe-decision-reply__icon" />@Request.Title</label>
+    <BbTooltip DelayDuration="400">
+        <BbTooltipTrigger AsChild>
+            <BbButton Variant="ButtonVariant.Ghost" Size="ButtonSize.Icon" Class="noe-blz-touch noe-decision-reply__cancel" Disabled="@_busy"
+                      AriaLabel="Cancel reply" OnClick="OnClose"><NoeIcon Name="x" Size="NoeSize.Sm" /></BbButton>
+        </BbTooltipTrigger>
+        <BbTooltipContent>Cancel reply <BbKbd>Esc</BbKbd></BbTooltipContent>
+    </BbTooltip>
+    <BbTextarea Id="noe-decision-text" Class="noe-decision-reply__input" rows="2" Placeholder="Answer the bot…" @ref="_input"
+                @bind-Value="_answer" UpdateTiming="UpdateTiming.Immediate" Disabled="@_busy" />
+    <BbTooltip DelayDuration="400">
+        <BbTooltipTrigger AsChild>
+            <BbButton Type="ButtonType.Submit" Size="ButtonSize.Icon" Class="noe-blz-touch noe-decision-reply__send" Loading="@_busy"
+                      Disabled="@(_busy || string.IsNullOrWhiteSpace(_answer))" AriaLabel="Send answer"><NoeIcon Name="send" Size="NoeSize.Sm" /></BbButton>
+        </BbTooltipTrigger>
+        <BbTooltipContent>Send answer</BbTooltipContent>
+    </BbTooltip>
 </form>
 
 @code {
     [Parameter, EditorRequired] public NeedsYouSummary Request { get; set; } = default!;
     [Parameter] public EventCallback OnClose { get; set; }
-    private ElementReference _input;
+    private BbTextarea? _input;
     private string _answer = "";
     private bool _busy;
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
-        if (firstRender) await _input.FocusAsync(preventScroll: true);
+        if (firstRender && _input is not null) await _input.Element.FocusAsync(preventScroll: true);
     }
 
     private Task HandleKey(KeyboardEventArgs e) =>

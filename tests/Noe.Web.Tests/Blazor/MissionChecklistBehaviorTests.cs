@@ -12,6 +12,7 @@ using Noe.Primitives;
 using Noe.Web.Blazor;
 using Noe.Web.Blazor.Components;
 using Noe.Web.Blazor.State;
+using Noe.Web.Components.Primitives;
 using Noe.Web.Projections;
 
 namespace Noe.Web.Tests.Blazor;
@@ -63,7 +64,8 @@ public sealed class MissionChecklistBehaviorTests
         var html = await RenderDrawerAsync(ReleasePlan());
 
         Assert.Contains("3/8 done · 1 worker active · 1 needs you", html);
-        Assert.Matches(@"role=""progressbar""[^>]*aria-valuenow=""38""[^>]*>\s*<span[^>]*style=""width:38%""", html);
+        // BbProgress: the indicator is translated so exactly 38% of the bar shows.
+        Assert.Matches(@"role=""progressbar""[^>]*aria-valuenow=""38""[^>]*>\s*<div[^>]*style=""transform: translateX\(-62%\)""", html);
         var missions = Regex.Matches(html, @"<article\b.*?</article>", RegexOptions.Singleline);
         Assert.Equal(2, missions.Count);
         var release = missions[0].Value;
@@ -89,7 +91,7 @@ public sealed class MissionChecklistBehaviorTests
         var html = await RenderDrawerAsync(ReleasePlan());
         var upNext = Regex.Match(html, """<section class="noe-upnext".*?</section>""", RegexOptions.Singleline).Value;
 
-        Assert.Contains(">Up next</h3>", upNext);
+        Assert.Matches("""<h3[^>]*noe-upnext__title[^>]*>(?:(?!</h3>).)*Up next""", upNext);
         Assert.Single(Regex.Matches(upNext, @"<ul\b"));
         Assert.Equal(["notify", "announce"], RowIds(upNext));
         Assert.Empty(StepNumbers(upNext));
@@ -97,7 +99,7 @@ public sealed class MissionChecklistBehaviorTests
         Assert.DoesNotContain("<form", upNext);
         Assert.Contains("aria-current=\"step\"", html);
         Assert.Equal(2, Regex.Matches(html, "1 step done").Count);
-        Assert.Matches("""noe-checklist__completed[^>]*aria-expanded="false"[^>]*>\s*Show completed \(3\)""", html);
+        Assert.Matches("""noe-checklist__completed[^>]*aria-expanded="false"[^>]*>\s*(?:<svg.*?</svg>)?Show completed \(3\)""", html);
         Assert.Equal(["review", "deploy", "publish", "notify", "announce"], RowIds(html));
         Assert.DoesNotContain("obsolete", html);
         Assert.DoesNotMatch("(?i)kanban|board__column|noe-column|data-(?:noe-)?column|role=\"columnheader\"", html);
@@ -133,8 +135,9 @@ public sealed class MissionChecklistBehaviorTests
             var initial = Html(drawer);
             Assert.Contains("Worker starting…", initial);
             Assert.Contains("href=\"/p/noe/t/thr-test\"", initial);
-            Assert.Matches("""<span class="noe-mstep__box"[^>]*data-state="running"[^>]*>▶</span>""", initial);
-            Assert.Contains("class=\"noe-mstep__status\">Running</span>", initial);
+            // Running steps lead with a spinning loader-circle in the status colour.
+            Assert.Matches("""<span class="noe-mstep__icon" data-state="running"[^>]*>\s*<svg class="noe-icon noe-icon--sm noe-sp-spin"[^>]*data-icon="loader-circle""", initial);
+            Assert.Contains("noe-mstep__status\" data-state=\"running\">Running</div>", initial);
 
             state.ApplyRealtimeEvent(new NoeRealtimeEvent(1, "work_item.heartbeat", SeededIds.Workspace, null, null,
                 """{"workItemId":"test","line":"Testing API"}""", Now.AddMinutes(-2)));
@@ -181,7 +184,43 @@ public sealed class MissionChecklistBehaviorTests
         Assert.DoesNotContain("<form", html);
         Assert.DoesNotContain("<input", html);
         Assert.DoesNotContain("type=\"submit\"", html);
-        Assert.Contains("class=\"noe-mstep__status\">To do</span>", html);
+        Assert.Contains("noe-mstep__status\" data-state=\"todo\">To do</div>", html);
+    }
+
+    [Theory]
+    [InlineData(WorkItemStatus.Done, "circle-check")]
+    [InlineData(WorkItemStatus.Running, "loader-circle")]
+    [InlineData(WorkItemStatus.Queued, "circle-dashed")]
+    [InlineData(WorkItemStatus.NeedsYou, "circle-alert")]
+    [InlineData(WorkItemStatus.Failed, "circle-x")]
+    [InlineData(WorkItemStatus.Inbox, "circle")]
+    public void ChecklistStep_StatusIconsFollowTheNoeConventions(WorkItemStatus status, string icon) =>
+        Assert.Equal(icon, ChecklistStep.StatusIcon(status));
+
+    [Fact]
+    public void SidePane_TabsFileTypesAndSeveritiesUseConventionIcons()
+    {
+        Assert.Equal(["list-checks", "file-code", "file-diff", "git-branch", "terminal", "brain", "calendar-clock"],
+            SidePane.Tabs.Select(static t => t.Icon));
+        Assert.Equal("list-checks", SidePane.TabIcon(NoeSidePaneTab.Checklist));
+        Assert.Equal("file-text", SidePane.FileIcon("docs/NOTES.md"));
+        Assert.Equal("file-json", SidePane.FileIcon("appsettings.json"));
+        Assert.Equal("file-code", SidePane.FileIcon("src/Noe.Web/Program.cs"));
+        Assert.Equal("file", SidePane.FileIcon("Dockerfile"));
+        Assert.Equal("octagon-alert", SidePane.SeverityIcon("Critical"));
+        Assert.Equal("triangle-alert", SidePane.SeverityIcon("medium"));
+        Assert.Equal("info", SidePane.SeverityIcon("low"));
+        // Every convention icon resolves (sprite or the inline Lucide set), so none renders as an empty box.
+        foreach (var icon in SidePane.Tabs.Select(static t => t.Icon).Concat(Enum.GetValues<WorkItemStatus>().Select(ChecklistStep.StatusIcon)))
+            Assert.True(NoeIcon.SpriteNames.Contains(icon) || BlazorBlueprint.Icons.Lucide.Data.LucideIconData.GetIcon(icon) is not null, icon);
+    }
+
+    [Fact]
+    public void ContentSearch_HighlightSplitsCaseInsensitiveMatches()
+    {
+        Assert.Equal([("var ", false), ("Reg", true), (" = ", false), ("reg", true)],
+            ProjectContentSearch.Highlight("var Reg = reg", "reg").ToArray());
+        Assert.Equal([("plain", false)], ProjectContentSearch.Highlight("plain", "").ToArray());
     }
 
     [Fact]
@@ -194,8 +233,8 @@ public sealed class MissionChecklistBehaviorTests
             ParameterView.FromDictionary(new Dictionary<string, object?> { [nameof(ChecklistStep.Item)] = item }))));
 
         Assert.Contains("data-state=\"needs-you\"", html);
-        Assert.Contains("class=\"noe-mstep__status\">Needs you</span>", html);
-        Assert.Contains(">!</span>", html);
+        Assert.Contains("noe-mstep__status\" data-state=\"needs-you\">Needs you</div>", html);
+        Assert.Matches("""<span class="noe-mstep__icon" data-state="needs-you"[^>]*>\s*<svg[^>]*data-icon="circle-alert""", html);
         Assert.Contains(">Confirm deployment</span>", html);
         Assert.DoesNotContain(">Approve</button>", html);
         Assert.DoesNotContain("data-noe-heartbeat", html);

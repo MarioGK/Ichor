@@ -202,6 +202,15 @@ public sealed class TerminalWorkspaceTests
         Assert.Contains("aria-label=\"New terminal\"", html);
         Assert.Contains("aria-label=\"Split terminal right\"", html);
         Assert.Contains("aria-label=\"Split terminal down\"", html);
+        // Tabs stay closable and the reconnect action keeps an accessible name when it collapses to an icon.
+        Assert.Contains("aria-label=\"Close Terminal 1\"", html);
+        Assert.Contains("aria-label=\"Reconnect terminal\"", html);
+        // Icon conventions: a terminal icon per tab, columns-2 / rows-2 splits, x to close, plug to reconnect.
+        Assert.Matches(@"role=""tab"" class=""noe-termtabs__tabbtn[^>]*>\s*<svg[^>]*><use href=""[^""]*#icon-terminal""", html);
+        Assert.Matches(@"aria-label=""Split terminal right""[^>]*>\s*<svg[^>]*data-icon=""columns-2""", html);
+        Assert.Matches(@"aria-label=""Split terminal down""[^>]*>\s*<svg[^>]*data-icon=""rows-2""", html);
+        Assert.Matches(@"aria-label=""Close focused terminal""[^>]*>\s*<svg[^>]*><use href=""[^""]*#icon-x""", html);
+        Assert.Matches(@"aria-label=""Reconnect terminal""[^>]*>\s*<svg[^>]*><use href=""[^""]*#icon-plug""", html);
         Assert.Contains("data-pane-id=\"tp-1\"", html);
         Assert.Equal(1, Count(html, "class=\"noe-term\""));
         Assert.Contains("#1 · Local host · /bin/bash · /srv/git/noe", WebUtility.HtmlDecode(html));
@@ -281,7 +290,7 @@ public sealed class TerminalWorkspaceTests
 
     private static async Task<string> RenderAsync<T>(Dictionary<string, object?> parameters) where T : IComponent
     {
-        await using var services = new ServiceCollection().AddLogging().BuildServiceProvider();
+        await using var services = new ServiceCollection().AddLogging().AddBlueprintTestServices().BuildServiceProvider();
         await using var renderer = new HtmlRenderer(services, services.GetRequiredService<ILoggerFactory>());
         return await renderer.Dispatcher.InvokeAsync(async () =>
         {

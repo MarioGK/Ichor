@@ -19,7 +19,7 @@ public sealed class T3SettingsAndFleetMobileTests
 {
     private static async Task<string> RenderAsync<T>(Dictionary<string, object?>? parameters = null) where T : IComponent
     {
-        await using var services = new ServiceCollection().AddLogging().BuildServiceProvider();
+        await using var services = new ServiceCollection().AddLogging().AddBlueprintTestServices().BuildServiceProvider();
         await using var renderer = new HtmlRenderer(services, services.GetRequiredService<ILoggerFactory>());
         return await renderer.Dispatcher.InvokeAsync(async () =>
         {
@@ -44,19 +44,23 @@ public sealed class T3SettingsAndFleetMobileTests
         Assert.Contains("noe-settings__search", html);
         Assert.Contains("type=\"search\"", html);
         Assert.Contains("aria-label=\"Filter settings\"", html);
-        Assert.Contains("@bind:event=\"oninput\" @bind:after=\"LoadSearchDataAsync\"", WebFile("Blazor/Pages/SettingsHub.razor"));
-        Assert.Equal(SettingsSectionCatalog.All.Count, Regex.Count(html, "class=\"noe-settings__tab "));
+        var source = WebFile("Blazor/Pages/SettingsHub.razor");
+        Assert.Contains("@bind-Value=\"_filter\" @bind-Value:after=\"LoadSearchDataAsync\"", source);
+        Assert.Contains("UpdateTiming=\"UpdateTiming.Immediate\"", source);
+        Assert.Equal(SettingsSectionCatalog.All.Count, Regex.Count(html, "class=\"[^\"]*\\bnoe-settings__tab\\b[^\"]*\""));
         foreach (var tab in new[] { "preferences", "team", "voice", "repositories", "reviews", "vault", "skills", "mcp", "members", "fleet", "sandboxes", "events", "analytics", "audit", "recoverability", "onboarding" })
         {
             var selected = await RenderAsync<SettingsHub>(new() { ["Tab"] = tab });
-            Assert.Contains($"href=\"/settings/{tab}\" aria-current=\"page\"", selected);
+            Assert.Matches($"<a href=\"/settings/{tab}\"[^>]*aria-current=\"page\"", selected);
             Assert.Contains("noe-settings__body", selected);
         }
 
-        var css = WebFile("wwwroot/css/blazor-app.css");
-        Assert.Matches(@"\.noe-settings__tabs\s*\{[^}]*position: sticky", css);
-        Assert.Matches(@"(?s)@media \(max-width: 768px\).*?\.noe-settings__tabs\s*\{[^}]*overflow-x: auto", css);
-        Assert.Matches(@"\.noe-settings__tab\)\s*\{[^}]*min-height: 44px", css);
+        // The header and rail stay fixed while the rail and the section body scroll on their own.
+        var css = WebFile("wwwroot/css/settings-polish.css");
+        Assert.Matches(@"\.noe-settings \.noe-settings__tabs\s*\{[^}]*overflow-y: auto", css);
+        Assert.Matches(@"\.noe-settings > \.noe-settings__main > \.noe-settings__body\s*\{[^}]*overflow-y: auto", css);
+        Assert.Matches(@"(?s)@media \(pointer: coarse\).*?\.noe-settings__tab\s*\{[^}]*min-height: 44px", css);
+        Assert.Matches(@"\.noe-settings__tab\)\s*\{[^}]*min-height: 44px", WebFile("wwwroot/css/blazor-app.css"));
     }
 
     [Fact]
@@ -77,8 +81,8 @@ public sealed class T3SettingsAndFleetMobileTests
         Assert.NotEmpty(nav);
         Assert.Contains("aria-label=\"Settings sections\"", nav);
         Assert.Contains("data-expanded=\"false\"", nav);
-        Assert.Contains("class=\"noe-settings__all\"", nav);
-        Assert.Contains("aria-expanded=\"false\" aria-controls=\"noe-settings-sections\"", nav);
+        Assert.Matches("class=\"[^\"]*\\bnoe-settings__all\"", nav);
+        Assert.Contains("aria-expanded=\"false\" aria-haspopup=\"dialog\"", nav);
         Assert.Contains($"aria-label=\"Show all {SettingsSectionCatalog.All.Count} settings sections\"", nav);
         Assert.Equal(SettingsSectionCatalog.All.Count, Regex.Count(nav, "class=\"noe-settings__tablabel\""));
         Assert.Single(Regex.Matches(nav, "aria-current=\"page\""));
@@ -91,7 +95,7 @@ public sealed class T3SettingsAndFleetMobileTests
 
         // Unknown direct links fall back to the first section instead of an empty page.
         var unknown = await RenderAsync<SettingsHub>(new() { ["Tab"] = "does-not-exist" });
-        Assert.Contains("href=\"/settings/team\" aria-current=\"page\"", unknown);
+        Assert.Matches("<a href=\"/settings/team\"[^>]*aria-current=\"page\"", unknown);
         Assert.Contains("data-section=\"team\"", unknown);
     }
 
@@ -124,8 +128,19 @@ public sealed class T3SettingsAndFleetMobileTests
         Assert.DoesNotContain("noe-settings__scope", fleet);
 
         var source = WebFile("Blazor/Pages/SettingsHub.razor");
-        Assert.Contains("aria-label=\"Clear settings search\"", source);
+        Assert.Contains("AriaLabel=\"Clear settings search\"", source);
         Assert.Contains("role=\"search\"", source);
+    }
+
+    [Fact]
+    public void DestructiveSettingsActionsAskForConfirmationFirst()
+    {
+        var hub = WebFile("Blazor/Pages/SettingsHub.razor");
+        Assert.Contains("<BbAlertDialog Open=\"@(_confirm is not null)\"", hub);
+        Assert.Contains("OnClick=\"() => ConfirmDeleteSubscription(sub)\"", hub);
+        Assert.Contains("OnClick=\"() => ConfirmRemoveRepository(repo)\"", hub);
+        Assert.DoesNotContain("OnClick=\"() => DeleteSubscriptionAsync(", hub);
+        Assert.Contains("<BbAlertDialog", WebFile("Blazor/Components/Settings/FleetEnrollmentPanel.razor"));
     }
 
     [Fact]
@@ -134,12 +149,64 @@ public sealed class T3SettingsAndFleetMobileTests
         var css = WebFile("wwwroot/css/settings-polish.css");
         Assert.Matches(@"(?s)@media \(max-width: 860px\).*?\.noe-settings__tabs\s*\{[^}]*position: sticky[^}]*display: flex", css);
         Assert.Matches(@"(?s)\.noe-settings__all\s*\{[^}]*display: inline-flex[^}]*min-height: 44px", css);
-        Assert.Contains(".noe-settings__tabs[data-expanded=\"false\"] .noe-settings__tab:not(.is-active)", css);
-        Assert.Contains(".noe-settings__tabs[data-expanded=\"true\"] ~ .noe-settings__body { display: none; }", css);
-        Assert.Matches(@"(?s)\.noe-settings__tabs\[data-expanded=""true""\]\s*\{[^}]*display: grid[^}]*repeat\(2, minmax\(0, 1fr\)\)", css);
-        Assert.Matches(@"(?s)\[data-expanded=""true""\] \.noe-settings-group\s*\{[^}]*display: flex", css);
-        Assert.Matches(@"(?s)@media \(max-width: 860px\).*?\.noe-settings__tab\s*\{[^}]*min-height: 44px", css);
+        // On phones the rail collapses to the chooser; every section stays reachable in the bottom sheet.
+        Assert.Matches(@"(?s)@media \(max-width: 860px\).*?\.noe-settings__tabs > :not\(\.noe-settings__all\)\s*\{[^}]*display: none", css);
+        Assert.Matches(@"(?s)\.noe-settings-sheet\s*\{[^}]*max-height:[^}]*overflow-y: auto", css);
+        Assert.Matches(@"(?s)\.noe-settings-sheet__nav\s*\{[^}]*display: grid[^}]*repeat\(2, minmax\(0, 1fr\)\)", css);
+        Assert.Matches(@"(?s)\.noe-settings-sheet__nav \.noe-settings-group\s*\{[^}]*display: flex", css);
+        Assert.Matches(@"(?s)\.noe-settings-sheet__nav \.noe-settings__tab\s*\{[^}]*min-height: 48px", css);
+
+        var nav = WebFile("Blazor/Components/Settings/SettingsSectionNav.razor");
+        Assert.Contains("<BbSheet Open=\"_expanded\"", nav);
+        Assert.Contains("aria-label=\"All settings sections\"", nav);
         Assert.Matches(@"(?s)prefers-reduced-motion: reduce\).*?animation: none", css);
+    }
+
+    [Fact]
+    public async Task SettingsSectionsAndBadgesCarryTheirConventionIcons()
+    {
+        // Each section header repeats its nav icon, and the phone chooser shows the current section's icon.
+        foreach (var section in SettingsSectionCatalog.All.Where(s => s.Scope != SettingsScope.Activity && s.Key != "reviews"))
+        {
+            var html = await RenderAsync<SettingsHub>(new() { ["Tab"] = section.Key });
+            var head = Regex.Match(html, "(?s)<span class=\"noe-settings__sectionicon\"[^>]*>.*?</span>").Value;
+            Assert.True(head.Contains($"#icon-{section.Icon}\"", StringComparison.Ordinal) || head.Contains($"data-icon=\"{section.Icon}\"", StringComparison.Ordinal),
+                $"{section.Key} header should show {section.Icon}");
+            var chooser = Regex.Match(html, "(?s)<[^>]*class=\"[^\"]*noe-settings__all\"[^>]*>.*?noe-settings__alllabel").Value;
+            Assert.True(chooser.Contains($"#icon-{section.Icon}\"", StringComparison.Ordinal) || chooser.Contains($"data-icon=\"{section.Icon}\"", StringComparison.Ordinal),
+                $"{section.Key} chooser should show {section.Icon}");
+        }
+
+        Assert.Equal(["sliders-horizontal", "sparkles", "audio-lines", "folder-git-2", "key-round", "wand-sparkles", "plug-zap", "users", "scroll-text"],
+            new[] { "preferences", "team", "voice", "repositories", "vault", "skills", "mcp", "members", "audit" }.Select(k => SettingsSectionCatalog.Find(k)!.Icon));
+        Assert.Equal("crown", SettingsIcons.Role("Owner"));
+        Assert.Equal("shield", SettingsIcons.Role("admin"));
+        Assert.Equal("user", SettingsIcons.Role("Collaborator"));
+        Assert.Equal("eye", SettingsIcons.Role("Viewer"));
+
+        // Status badges always render their status icon, never colour alone.
+        foreach (var (tone, icon) in new[] { ("success", "circle-check"), ("danger", "circle-x"), ("pending", "circle-dashed"), ("off", "circle-pause") })
+        {
+            var badge = await RenderAsync<SettingsStatusBadge>(new()
+            {
+                [nameof(SettingsStatusBadge.Tone)] = tone,
+                [nameof(SettingsStatusBadge.ChildContent)] = (RenderFragment)(b => b.AddContent(0, "State"))
+            });
+            Assert.Contains($"data-tone=\"{tone}\"", badge);
+            Assert.Contains($"data-icon=\"{icon}\"", badge);
+            Assert.Contains("State", badge);
+        }
+
+        // Destructive confirms lead with a warning icon and a trash action.
+        var hub = WebFile("Blazor/Pages/SettingsHub.razor");
+        Assert.Matches("(?s)<BbAlertDialogTitle[^>]*>.*?triangle-alert", hub);
+        Assert.Contains("<NoeIcon Name=\"trash-2\" Size=\"NoeSize.Sm\" />@_confirm?.Action", hub);
+
+        // Full width: the body is never capped; half cards pair up and list tiles grow columns on wide bodies.
+        var css = WebFile("wwwroot/css/settings-polish.css");
+        Assert.DoesNotMatch(@"\.noe-settings(__content|__body|__main)?\s*\{[^}]*max-width", css);
+        Assert.Matches(@"(?s)@container noe-settings-body \(min-width: 56rem\).*?\.noe-settings-card--half\s*\{[^}]*grid-column: auto", css);
+        Assert.Matches(@"\.noe-settings-card \.noe-settings__list\s*\{[^}]*repeat\(auto-fill, minmax\(min\(100%, 20rem\), 1fr\)\)", css);
     }
 
     [Fact]
@@ -155,14 +222,17 @@ public sealed class T3SettingsAndFleetMobileTests
         Assert.Contains("noe-fleet__ledger", html);
         Assert.Contains("noe-fleet__trend", html);
         Assert.Equal(30, Regex.Count(html, "<rect "));
-        Assert.Contains("<details", html);
+        // The log form is a collapsed disclosure (BbCollapsible) that keeps the API example and form in the markup.
+        Assert.Matches(@"<button type=""button""[^>]*noe-fleet__logtrigger[^>]*aria-expanded=""false""", html);
+        Assert.Contains("data-fleet-spend-form", html);
         Assert.Contains("POST /api/fleet/spend", html);
         Assert.Contains("\"source\":\"agent37\"", html);
         Assert.Contains("X-Noe-Csrf: 1", html);
-        var css = WebFile("wwwroot/css/blazor-app.css");
-        Assert.Matches(@"\.noe-fleet__kpis\s*\{[^}]*repeat\(4, minmax\(0, 1fr\)\)", css);
-        Assert.Matches(@"(?s)@media \(max-width: 768px\).*?\.noe-fleet__kpis\s*\{[^}]*repeat\(2, minmax\(0, 1fr\)\)", css);
-        Assert.Matches(@"\.noe-fleet__servers[^{}]+\{[^}]*grid-template-columns: minmax\(0, 1fr\)", css);
+        Assert.Contains("noe-grid-auto noe-ops__stats noe-fleet__kpis", html);
+        var css = WebFile("wwwroot/css/fleet-ops.css");
+        Assert.Matches(@"\.noe-ops__stats\s*\{[^}]*repeat\(auto-fit, minmax\(min\(100%, 11rem\), 1fr\)\)", css);
+        Assert.Matches(@"(?s)@media \(max-width: 767px\).*?\.noe-ops__stats\s*\{[^}]*repeat\(2, minmax\(0, 1fr\)\)", css);
+        Assert.Matches(@"(?s)@media \(max-width: 767px\).*?\.noe-fleet__servers[^{}]+\{[^}]*grid-template-columns: minmax\(0, 1fr\)", css);
     }
 
     [Fact]

@@ -1,80 +1,5 @@
-/* Keep the conversation and its controls on the same reading column. */
-.noe-botpage .noe-vcomposer__voicebar {
-  display: none;
-}
-
-.noe-botpage .noe-vcomposer__morebtn {
-  display: inline-flex;
-}
-
-.noe-botpage .noe-stream__empty {
-  color: var(--noe-text-muted);
-  text-align: left;
-  max-width: 42ch;
-  margin-inline: auto;
-}
-
-.noe-botpage .noe-stream__empty h2 {
-  color: var(--noe-text);
-  font-size: clamp(1.125rem, 2.5vw, 1.5rem);
-  font-weight: 600;
-  letter-spacing: -0.02em;
-}
-
-.noe-chat-mobile-tools,
-.noe-chat-tools-trigger {
-  display: none;
-}
-
-@media (max-width: 860px) {
-  .noe-botpage .noe-botpage__head {
-    padding: 0;
-    border: 0;
-  }
-
-  .noe-botpage .noe-botpage__tools {
-    display: none;
-  }
-
-  .noe-app__mobilebar .noe-app__mobiletitle {
-    flex: 1;
-    min-width: 0;
-  }
-
-  .noe-app__mobilebar .noe-chat-tools-trigger {
-    display: inline-flex;
-  }
-
-  .noe-chat-mobile-tools {
-    position: absolute;
-    inset: 100% 8px auto auto;
-    z-index: 5;
-    display: grid;
-    min-width: 10rem;
-    max-width: calc(100vw - 16px);
-    max-height: calc(100dvh - 64px);
-    overflow-y: auto;
-    overscroll-behavior: contain;
-    padding: 4px;
-    border: 1px solid var(--noe-border);
-    border-radius: 10px;
-    background: var(--noe-surface-2);
-    box-shadow: 0 8px 24px rgb(0 0 0 / 25%);
-  }
-
-  .noe-chat-mobile-tools .noe-btn {
-    min-height: 44px;
-    justify-content: flex-start;
-  }
-}
-
-/* When the side pane is open its tab strip already provides the project tools. */
-.noe-botpage[data-pane-open="true"] .noe-botpage__tools { display: none; }
-.noe-botpage .noe-vcomposer :is(.noe-vcomposer__moretier,.noe-vcomposer__modelname) {
-  font-family: inherit;
-  font-size: 13px;
-}
-.noe-botpage .noe-vcomposer .noe-vcomposer__modelbtn { gap: 6px; }
+/* Project Bot page (ProjectBot.razor): composer tweaks, then the page layout, header, phone tools sheet and states.
+   Spacing comes from layout.css tokens (--noe-page-px gutters, --noe-space-* scale). */
 .noe-botpage__main { container: conversation / inline-size; }
 .noe-botpage .noe-codeblock__bar { flex-wrap: wrap; }
 .noe-botpage .noe-codeblock__actions { margin-inline-start: auto; }
@@ -84,25 +9,822 @@
   overscroll-behavior-inline: contain;
 }
 .noe-botpage .noe-mdcode__text :where(code):not(pre code) { overflow-wrap: anywhere; }
-.noe-botpage .noe-sidepane__tabs { flex-shrink: 0; }
-.noe-botpage .noe-sidepane__tab { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-width: 34px; }
-.noe-botpage .noe-vcomposer[data-streaming="false"] .noe-vcomposer__controls { display: none; }
-.noe-vcomposer .noe-compact-commands { display: none; }
-@container conversation (max-width: 720px) {
-  .noe-botpage .noe-vcomposer :is(.noe-vcomposer__cmdbtn,.noe-vcomposer__moretier) { display: none; }
-  .noe-botpage .noe-vcomposer .noe-compact-commands { display: flex; gap: 8px; white-space: normal; text-align: left; }
-  .noe-botpage .noe-vcomposer .noe-vcomposer__modelname { max-width: 15ch; }
-  .noe-vcomposer .noe-vcomposer__controls,
-  .noe-vcomposer .noe-vcomposer__hint,
-  .noe-vcomposer .noe-vcomposer__effortfull { display: none; }
-  .noe-vcomposer .noe-vcomposer__effortshort { display: inline; }
-  .noe-botpage__tools .noe-botpage__toollabel { display: none; }
+/* At very wide screens the reading column grows a little (header, stream and composer all follow it), and stays
+   centered in the full-width page. */
+@media (min-width: 1680px) {
+  .noe-botpage { --noe-chat-max: 880px; }
+}
+
+/* Running states (streaming badge, pending checks, active workers, loading menus) spin their loader-circle. */
+.noe-chat-spin {
+  animation: noe-chat-spin 1s linear infinite;
+}
+
+@keyframes noe-chat-spin {
+  to { transform: rotate(360deg); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .noe-chat-spin { animation: none; }
 }
 @media (max-width: 860px) {
-  .noe-botpage .noe-sidepane__tab { min-width: 40px; min-height: 44px; }
-  .noe-botpage .noe-sidepane__tab span { display: none; }
   .noe-botpage[data-pane-open="true"] .noe-sidepane {
     top: max(12dvh, env(safe-area-inset-top));
   }
-  .noe-botpage .noe-codeblock__actions .noe-btn { min-height: 36px; }
+}
+
+/* ============================================================================
+ * Project header (rendered by ProjectBot as BotStream's Header; the conversation tools join the row)
+ * ========================================================================= */
+
+.noe-botpage__head {
+  display: flex;
+  flex: 1 1 auto;
+  align-items: center;
+  gap: var(--noe-space-3);
+  min-width: 0;
+  min-height: 56px;
+  padding: var(--noe-space-2) 0 var(--noe-space-2) calc(var(--noe-page-px) + var(--noe-safe-left));
+  container: bot-header / inline-size;
+}
+
+.noe-botpage__mono {
+  flex: none;
+  width: 32px;
+  height: 32px;
+}
+
+.noe-botpage__titles {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: var(--noe-space-1);
+  min-width: 0;
+}
+
+.noe-botpage__title {
+  margin: 0;
+  overflow: hidden;
+  font-size: var(--noe-text-lg);
+  font-weight: 600;
+  line-height: var(--noe-leading-tight);
+  letter-spacing: var(--noe-tracking-tight);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.noe-botpage__meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--noe-space-1) var(--noe-space-3);
+  max-height: 1.5rem;
+  margin: 0;
+  overflow: hidden;
+  color: var(--noe-text-muted);
+  font-size: var(--noe-text-xs);
+  line-height: 1.5rem;
+}
+
+.noe-botpage__meta > span {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--noe-space-1);
+  white-space: nowrap;
+}
+
+.noe-botpage__meta svg {
+  flex: none;
+  color: var(--noe-text-faint);
+}
+
+.noe-botpage__working svg {
+  color: var(--noe-action);
+}
+
+/* PR / proof-of-work chip: pull-request icon, number, head sha and a status icon with the checks count. */
+.noe-botpage__pow {
+  gap: var(--noe-space-1-5);
+  height: 22px;
+  padding: 0 var(--noe-space-2);
+  border-color: var(--noe-border);
+  color: var(--noe-text-muted);
+  font-size: 11px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.noe-botpage__powsep {
+  width: 1px;
+  height: 10px;
+  background: currentColor;
+  opacity: 0.3;
+}
+
+.noe-botpage__pow:is([data-state="verified"], [data-state="passed"]) {
+  border-color: color-mix(in oklab, var(--noe-verified) 40%, var(--noe-border));
+  background: color-mix(in oklab, var(--noe-verified) 8%, transparent);
+  color: var(--noe-verified);
+}
+
+.noe-botpage__pow[data-state="pending"] {
+  border-color: var(--noe-action-border);
+  color: var(--noe-action);
+}
+
+.noe-botpage__pow:is([data-state="failed"], [data-state="blocked"], [data-state="invalidated"]) {
+  border-color: color-mix(in oklab, var(--noe-status-failed) 40%, var(--noe-border));
+  background: color-mix(in oklab, var(--noe-status-failed) 8%, transparent);
+  color: var(--noe-status-failed);
+}
+
+.noe-botpage__actions,
+.noe-project-panels {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--noe-space-1);
+}
+
+.noe-botpage__actions :where(button, a) {
+  gap: var(--noe-space-1-5);
+  padding-inline: var(--noe-space-2);
+  color: var(--noe-text-muted);
+}
+
+.noe-botpage__actions :where(button, a):hover,
+.noe-botpage__actions [aria-expanded="true"] {
+  background: var(--noe-surface-3);
+  color: var(--noe-text);
+}
+
+.noe-botpage__caret {
+  margin-inline-start: calc(-1 * var(--noe-space-1) / 2);
+  color: var(--noe-text-faint);
+  transition: transform 160ms var(--noe-ease);
+}
+
+.noe-botpage__actions [aria-expanded="true"] .noe-botpage__caret {
+  transform: rotate(180deg);
+}
+
+/* Labels give way to icons when the conversation column narrows (split pane, tablets). */
+@container bot-header (max-width: 620px) {
+  .noe-botpage__actionlabel {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+
+  .noe-botpage__mono {
+    display: none;
+  }
+}
+
+/* Panels menu (BbDropdownMenuContent #noe-panel-menu) */
+.noe-botpage__tools {
+  min-width: 14rem;
+}
+
+.noe-botpage__toolshead {
+  color: var(--noe-text-faint);
+  font-size: var(--noe-text-xs);
+  font-weight: 500;
+}
+
+.noe-botpage__tools :where([role="menuitem"]) {
+  gap: var(--noe-space-2);
+  min-height: 36px;
+}
+
+/* Icon tile, like the Settings provider cards. */
+.noe-botpage__tooltile {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  border: 1px solid var(--noe-border);
+  border-radius: var(--noe-radius-sm);
+  background: var(--noe-surface-2);
+  color: var(--noe-text-muted);
+}
+
+.noe-botpage__tools :where([role="menuitem"]):is(:hover, :focus-visible, [data-highlighted]) .noe-botpage__tooltile {
+  border-color: var(--noe-action-border);
+  color: var(--noe-action);
+}
+
+.noe-botpage__tools .noe-botpage__toolbadge {
+  margin-inline-start: auto;
+}
+
+.noe-botpage__notice {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--noe-space-2);
+  margin: 0;
+  padding: var(--noe-space-2) var(--noe-page-px);
+  border-bottom: 1px solid var(--noe-border);
+  color: var(--noe-text-muted);
+  font-size: var(--noe-text-xs);
+}
+
+.noe-botpage__notice svg {
+  color: var(--noe-action);
+}
+
+/* ============================================================================
+ * Loading and missing-project states
+ * ========================================================================= */
+
+/* The skeleton keeps the final layout: a full-width header row, then the centered reading column. */
+.noe-botpage-loading {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+}
+
+.noe-botpage-loading__head {
+  display: flex;
+  align-items: center;
+  gap: var(--noe-space-3);
+  min-height: 56px;
+  padding: var(--noe-space-2) var(--noe-page-px);
+  border-bottom: 1px solid var(--noe-border);
+}
+
+.noe-botpage-loading__stream {
+  display: flex;
+  flex-direction: column;
+  gap: var(--noe-space-3);
+  width: 100%;
+  max-width: calc(var(--noe-chat-max) + 2 * var(--noe-page-px));
+  margin-inline: auto;
+  padding: var(--noe-space-6) var(--noe-page-px);
+}
+
+.noe-botpage-loading__bubble {
+  align-self: flex-end;
+  width: min(70%, 28rem);
+  border-radius: var(--noe-radius-lg);
+}
+
+.noe-botpage-missing {
+  justify-content: center;
+  min-height: 60dvh;
+}
+
+.noe-botpage-missing__body {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--noe-space-3);
+  text-align: center;
+}
+
+.noe-botpage-missing__body .noe-page__description {
+  margin-bottom: var(--noe-space-2);
+}
+
+.noe-botpage-missing__icon {
+  display: grid;
+  place-items: center;
+  width: 48px;
+  height: 48px;
+  border: 1px solid var(--noe-border);
+  border-radius: var(--noe-radius-lg);
+  background: var(--noe-surface-1);
+  color: var(--noe-text-muted);
+}
+
+/* ============================================================================
+ * Queued drafts (BbCollapsible above the composer)
+ * ========================================================================= */
+
+.noe-queued-drafts {
+  width: 100%;
+  max-width: var(--noe-chat-max);
+  margin-inline: auto;
+  border: 1px solid var(--noe-border);
+  border-radius: var(--noe-radius-lg);
+  background: var(--noe-surface-1);
+}
+
+.noe-queued-drafts__trigger {
+  justify-content: flex-start;
+  gap: var(--noe-space-2);
+  width: 100%;
+  min-height: 40px;
+  padding-inline: var(--noe-space-3);
+  color: var(--noe-text);
+}
+
+.noe-queued-drafts__chevron {
+  color: var(--noe-text-faint);
+  transition: transform 160ms var(--noe-ease);
+}
+
+.noe-queued-drafts__icon {
+  color: var(--noe-needs-you);
+}
+
+.noe-queued-drafts__trigger[aria-expanded="true"] .noe-queued-drafts__chevron {
+  transform: rotate(90deg);
+}
+
+.noe-queued-drafts__count {
+  min-width: 20px;
+  height: 20px;
+  justify-content: center;
+  padding: 0 var(--noe-space-1-5);
+  font-size: 11px;
+}
+
+.noe-queued-drafts__body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--noe-space-2);
+  padding: 0 var(--noe-space-2) var(--noe-space-2);
+}
+
+.noe-queued-drafts__hint {
+  margin: 0;
+  padding-inline: var(--noe-space-1);
+  color: var(--noe-text-muted);
+  font-size: var(--noe-text-xs);
+}
+
+/* Doubled class names outrank composer-context.css's older .noe-queued-drafts ul/li rules. */
+.noe-queued-drafts .noe-queued-drafts__list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--noe-space-1);
+  max-block-size: 14rem;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+}
+
+.noe-queued-drafts .noe-queued-drafts__item {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: var(--noe-space-2);
+  min-height: 44px;
+  padding: var(--noe-space-1) var(--noe-space-1) var(--noe-space-1) var(--noe-space-2);
+  border: 1px solid var(--noe-border-subtle);
+  border-radius: var(--noe-radius-md);
+  background: var(--noe-bg);
+  transition: border-color 140ms var(--noe-ease);
+}
+
+.noe-queued-drafts__item:hover,
+.noe-queued-drafts__item:focus-within {
+  border-color: var(--noe-border-strong);
+}
+
+.noe-queued-drafts .noe-queued-drafts__kind {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border-radius: var(--noe-radius-sm);
+  background: var(--noe-surface-2);
+  color: var(--noe-text-muted);
+}
+
+.noe-queued-drafts .noe-queued-drafts__text {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  font-size: var(--noe-text-sm);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.noe-queued-drafts .noe-queued-drafts__actions {
+  display: flex;
+  flex: none;
+  gap: var(--noe-space-1);
+}
+
+.noe-queued-drafts__icon-btn {
+  width: 32px;
+  height: 32px;
+  color: var(--noe-text-muted);
+}
+
+.noe-queued-drafts__icon-btn:hover:not(:disabled) {
+  background: var(--noe-surface-3);
+  color: var(--noe-text);
+}
+
+.noe-queued-drafts__send:hover:not(:disabled) {
+  background: var(--noe-action-soft);
+  color: var(--noe-action);
+}
+
+.noe-queued-drafts__discard:hover:not(:disabled) {
+  background: color-mix(in oklab, var(--noe-status-failed) 14%, transparent);
+  color: var(--noe-status-failed);
+}
+
+@media (pointer: coarse) {
+  .noe-queued-drafts__icon-btn {
+    width: 44px;
+    height: 44px;
+  }
+}
+
+.noe-queued-drafts__error {
+  max-width: var(--noe-chat-max);
+  margin-inline: auto;
+}
+
+/* ============================================================================
+ * Status badges in the stream (worker milestones)
+ * ========================================================================= */
+
+.noe-status-badge {
+  gap: var(--noe-space-1);
+  height: 20px;
+  padding: 0 var(--noe-space-2) 0 var(--noe-space-1-5);
+  border-color: var(--noe-border);
+  color: var(--noe-text-muted);
+  font-size: 11px;
+  font-weight: 500;
+}
+
+.noe-status-badge[data-state="done"] { border-color: color-mix(in oklab, var(--noe-verified) 40%, var(--noe-border)); color: var(--noe-verified); }
+.noe-status-badge[data-state="running"] { border-color: var(--noe-action-border); color: var(--noe-action); }
+.noe-status-badge[data-state="needs-you"] { border-color: color-mix(in oklab, var(--noe-needs-you) 40%, var(--noe-border)); color: var(--noe-needs-you); }
+.noe-status-badge[data-state="failed"] { border-color: color-mix(in oklab, var(--noe-status-failed) 40%, var(--noe-border)); color: var(--noe-status-failed); }
+.noe-status-badge[data-state="queued"] { color: var(--noe-text-muted); }
+
+/* ============================================================================
+ * Phones and narrow tablets: the app bar carries the title and the tools (SectionContent "mobile-project")
+ * ========================================================================= */
+
+.noe-chat-tools-trigger {
+  display: none;
+}
+
+.noe-app__mobiletitle .noe-mobile-proof {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--noe-space-1);
+}
+
+.noe-app__mobiletitle .noe-mobile-proof[data-state="verified"] { color: var(--noe-verified); }
+.noe-app__mobiletitle .noe-mobile-proof:is([data-state="failed"], [data-state="invalidated"]) { color: var(--noe-status-failed); }
+
+@media (max-width: 860px) {
+  .noe-app__mobilebar .noe-app__mobiletitle {
+    flex: 1;
+    min-width: 0;
+  }
+
+  /* 40px visual controls inside 44px hit areas, matching the bar's other buttons. */
+  .noe-app__mobilebar :is(.noe-app__threads, .noe-chat-tools-trigger) {
+    position: relative;
+    display: inline-flex;
+    flex: 0 0 44px;
+    width: 44px;
+    height: 44px;
+    color: var(--noe-text);
+  }
+
+  .noe-app__mobilebar :is(.noe-app__threads, .noe-chat-tools-trigger)[aria-expanded="true"] {
+    background: var(--noe-surface-3);
+  }
+
+  /* The header row becomes accessibility-only: the h1 stays for screen readers, every visible control lives in
+     the app bar and the tools sheet. */
+  .noe-botpage .noe-chat__head {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    border: 0;
+  }
+
+  .noe-botpage .noe-chat__head :is(.noe-botpage__actions, .noe-chat-tools) {
+    display: none;
+  }
+
+  .noe-chat-find {
+    top: var(--noe-space-2);
+  }
+}
+
+/* Bottom sheet (BbSheet Side=Bottom): panels as a grid of icon tiles, conversation and view actions as rows. */
+.noe-chat-mobile-tools {
+  max-height: min(88dvh, 44rem);
+  padding: 0 0 calc(var(--noe-space-4) + var(--noe-safe-bottom));
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  border-top: 1px solid var(--noe-border-strong);
+  border-radius: calc(2 * var(--noe-radius-md)) calc(2 * var(--noe-radius-md)) 0 0;
+  background: var(--noe-surface-1);
+}
+
+.noe-chat-mobile-tools::before {
+  content: "";
+  display: block;
+  width: 36px;
+  height: 4px;
+  margin: var(--noe-space-2) auto 0;
+  border-radius: var(--noe-radius-pill);
+  background: var(--noe-text-faint);
+}
+
+.noe-chat-mobile-tools__header {
+  flex-direction: row;
+  align-items: center;
+  gap: var(--noe-space-3);
+  padding: var(--noe-space-3) calc(var(--noe-page-px) + var(--noe-safe-right) + 40px) var(--noe-space-3) calc(var(--noe-page-px) + var(--noe-safe-left));
+  text-align: start;
+}
+
+.noe-chat-mobile-tools__avatar {
+  flex: none;
+  width: 36px;
+  height: 36px;
+}
+
+.noe-chat-mobile-tools__heading {
+  display: grid;
+  gap: var(--noe-space-1);
+  min-width: 0;
+}
+
+.noe-chat-mobile-tools__header h2 {
+  font-size: var(--noe-text-lg);
+}
+
+.noe-chat-mobile-tools__body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--noe-space-5);
+  padding: 0 calc(var(--noe-page-px) + var(--noe-safe-right)) 0 calc(var(--noe-page-px) + var(--noe-safe-left));
+}
+
+.noe-chat-mobile-tools__group {
+  display: grid;
+  gap: var(--noe-space-1);
+}
+
+.noe-chat-mobile-tools__label {
+  display: flex;
+  align-items: center;
+  gap: var(--noe-space-1-5);
+  margin: 0 0 var(--noe-space-1);
+  color: var(--noe-text-faint);
+  font-size: var(--noe-text-xs);
+  font-weight: 600;
+  letter-spacing: 0.02em;
+}
+
+.noe-chat-mobile-tools__grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--noe-space-2);
+}
+
+.noe-chat-mobile-tools__panel {
+  flex-direction: column;
+  gap: var(--noe-space-2);
+  height: auto;
+  min-height: 76px;
+  padding: var(--noe-space-3) var(--noe-space-1);
+  border: 1px solid var(--noe-border);
+  border-radius: var(--noe-radius-lg);
+  background: var(--noe-surface-2);
+  color: var(--noe-text);
+  font-size: var(--noe-text-sm);
+  font-weight: 500;
+}
+
+.noe-chat-mobile-tools__panel:active {
+  border-color: var(--noe-action-border);
+  background: var(--noe-surface-3);
+}
+
+.noe-chat-mobile-tools__item {
+  justify-content: flex-start;
+  gap: var(--noe-space-3);
+  width: 100%;
+  min-height: 48px;
+  padding-inline: var(--noe-space-1) var(--noe-space-3);
+  font-size: var(--noe-text-body);
+}
+
+.noe-chat-mobile-tools__tile {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border: 1px solid var(--noe-border);
+  border-radius: var(--noe-radius-md);
+  background: var(--noe-surface-2);
+  color: var(--noe-text-muted);
+}
+
+.noe-chat-mobile-tools__panel .noe-chat-mobile-tools__tile {
+  border-color: transparent;
+  background: var(--noe-surface-3);
+  color: var(--noe-action);
+}
+
+@media (pointer: coarse) {
+  .noe-codeblock__actions > :where(button, a) {
+    min-width: 44px;
+    height: 44px;
+    margin-block: calc(-1 * var(--noe-space-1));
+  }
+}
+
+/* ============================================================================
+ * Bot Stream rows (BotStream.razor): author tiles by role, role chips, pulses, soul chips, empty thread
+ * ========================================================================= */
+
+/* Avatar tiles: people keep their monogram; bots, workers, reviewers, system and tools show their role icon. */
+.noe-bmsg__avatar[data-author="bot"] {
+  border: 1px solid color-mix(in oklab, var(--noe-project-accent, var(--noe-action)) 35%, transparent);
+}
+
+.noe-bmsg__avatar[data-author="worker"] {
+  background: var(--noe-action-soft);
+  color: var(--noe-action);
+}
+
+.noe-bmsg__avatar[data-author="reviewer"] {
+  background: color-mix(in oklab, var(--noe-verified) 14%, var(--noe-surface-2));
+  color: var(--noe-verified);
+}
+
+.noe-bmsg__avatar:is([data-author="system"], [data-author="tool"]) {
+  background: var(--noe-surface-3);
+  color: var(--noe-text-muted);
+}
+
+.noe-bmsg__avatar[data-author="error"] {
+  background: color-mix(in oklab, var(--noe-status-failed) 16%, var(--noe-surface-2));
+  color: var(--noe-status-failed);
+}
+
+/* One header line at every width: a long author name truncates instead of breaking the time or pushing the
+   actions onto a line of their own. */
+.noe-bmsg__head {
+  flex-wrap: nowrap;
+}
+
+.noe-bmsg__author {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.noe-bmsg__avatar,
+.noe-bmsg__time,
+.noe-bmsg__voice,
+.noe-bmsg__actions {
+  flex: none;
+  white-space: nowrap;
+}
+
+.noe-bmsg__role {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  height: 18px;
+  padding: 0 var(--noe-space-1-5);
+  border: 1px solid var(--noe-border);
+  border-radius: var(--noe-radius-pill);
+  color: var(--noe-text-muted);
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 0.02em;
+}
+
+.noe-bmsg__role[data-author="reviewer"] {
+  border-color: color-mix(in oklab, var(--noe-verified) 35%, var(--noe-border));
+  color: var(--noe-verified);
+}
+
+.noe-bmsg__role[data-author="worker"] {
+  border-color: var(--noe-action-border);
+  color: var(--noe-action);
+}
+
+/* Narrow conversations: the avatar tile already names the role, so the chip gives its room to the author. */
+@container conversation (max-width: 520px) {
+  .noe-bmsg__role {
+    display: none;
+  }
+
+  .noe-codeblock__openlabel {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+}
+
+/* A message opened from a copied link flashes once. */
+.noe-bmsg[data-flash="true"] {
+  animation: noe-chat-flash 2.2s var(--noe-ease) both;
+}
+
+@keyframes noe-chat-flash {
+  0%, 30% { box-shadow: 0 0 0 2px var(--noe-action-border); background-color: var(--noe-action-soft); }
+  100% { box-shadow: 0 0 0 2px transparent; background-color: transparent; }
+}
+
+.noe-bmsg[data-role="bot"][data-flash="true"] {
+  border-radius: var(--noe-radius-lg);
+}
+
+.noe-bpulse__avatar {
+  flex: none;
+}
+
+.noe-soulchip__label {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--noe-space-1);
+}
+
+/* Empty thread */
+.noe-stream__emptycard {
+  max-width: 40rem;
+  margin-inline: auto;
+  border: 0;
+}
+
+.noe-stream__emptycard > :last-child {
+  width: 100%;
+}
+
+.noe-stream__suggestions {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(15rem, 1fr));
+  gap: var(--noe-space-2);
+  width: 100%;
+  margin: var(--noe-space-2) 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.noe-stream__suggestion {
+  justify-content: flex-start;
+  gap: var(--noe-space-2);
+  width: 100%;
+  height: auto;
+  min-height: 44px;
+  padding: var(--noe-space-2) var(--noe-space-3);
+  border-color: var(--noe-border);
+  background: var(--noe-surface-1);
+  color: var(--noe-text);
+  font-weight: 400;
+  text-align: start;
+  white-space: normal;
+}
+
+.noe-stream__suggestion > span {
+  flex: 1 1 auto;
+}
+
+.noe-stream__suggestionicon {
+  flex: none;
+  color: var(--noe-project-accent, var(--noe-action));
+}
+
+.noe-stream__suggestiongo {
+  flex: none;
+  color: var(--noe-text-faint);
+  transition: transform 140ms var(--noe-ease), color 140ms var(--noe-ease);
+}
+
+.noe-stream__suggestion:hover {
+  border-color: var(--noe-border-strong);
+  background: var(--noe-surface-2);
+}
+
+.noe-stream__suggestion:hover .noe-stream__suggestiongo {
+  color: var(--noe-action);
+  transform: translate(1px, -1px);
 }

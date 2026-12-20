@@ -50,15 +50,15 @@ public sealed class ChatActionsTests
         Assert.Contains("aria-keyshortcuts=\"Control+F Meta+F\"", WebUtility.HtmlDecode(html), StringComparison.Ordinal);
         Assert.Contains("aria-label=\"Previous turn\"", html, StringComparison.Ordinal);
         Assert.Contains("aria-label=\"Next turn\"", html, StringComparison.Ordinal);
-        Assert.DoesNotMatch(new Regex("data-chat-action=\"turn-(prev|next)\" disabled"), html);
+        Assert.DoesNotMatch(DisabledAction("turn-(prev|next)"), html);
 
         // Find bar: search role, input, live count, prev/next (disabled until matches), close.
         Assert.Contains("class=\"noe-chat-find\"", html, StringComparison.Ordinal);
         Assert.Contains("role=\"search\"", html, StringComparison.Ordinal);
         Assert.Contains("type=\"search\" class=\"noe-chat-find__input\" maxlength=\"200\"", html, StringComparison.Ordinal);
         Assert.Contains("class=\"noe-chat-find__count\"", html, StringComparison.Ordinal);
-        Assert.Contains("data-chat-action=\"find-prev\" disabled", html, StringComparison.Ordinal);
-        Assert.Contains("data-chat-action=\"find-next\" disabled", html, StringComparison.Ordinal);
+        Assert.Matches(DisabledAction("find-prev"), html);
+        Assert.Matches(DisabledAction("find-next"), html);
         Assert.Contains("aria-label=\"Close find\"", html, StringComparison.Ordinal);
 
         // Selection bar: copy + quote.
@@ -68,7 +68,8 @@ public sealed class ChatActionsTests
         Assert.Contains("class=\"noe-chat-status\" role=\"status\"", html, StringComparison.Ordinal);
 
         // Open in new tab.
-        Assert.Contains("href=\"https://noe.test/p/alpha\" target=\"_blank\" rel=\"noopener noreferrer\" data-open-new-tab=\"true\"", html, StringComparison.Ordinal);
+        // BbButton renders the link as an <a>; the attribute order is its own, so match each one on the same tag.
+        Assert.Matches(new Regex("""<a(?=[^>]*\shref="https://noe\.test/p/alpha")(?=[^>]*\starget="_blank")(?=[^>]*\srel="noopener noreferrer")(?=[^>]*\sdata-open-new-tab="true")[^>]*>"""), html);
         Assert.Contains("aria-label=\"Open conversation in new tab\"", html, StringComparison.Ordinal);
     }
 
@@ -97,8 +98,8 @@ public sealed class ChatActionsTests
             ["Items"] = new List<NoeStreamEntry> { new("b-1", NoeStreamEntryKind.Message, Now, "bot", "Noe Bot", "Hello") }
         });
 
-        Assert.Contains("data-chat-action=\"turn-prev\" disabled", html, StringComparison.Ordinal);
-        Assert.Contains("data-chat-action=\"turn-next\" disabled", html, StringComparison.Ordinal);
+        Assert.Matches(DisabledAction("turn-prev"), html);
+        Assert.Matches(DisabledAction("turn-next"), html);
         Assert.DoesNotContain("data-turn=", html, StringComparison.Ordinal);
     }
 
@@ -176,6 +177,16 @@ public sealed class ChatActionsTests
             assert.equal(m.keyAction(ev("F3"), false, false), null);
             assert.equal(m.keyAction({ ...ev("f", { ctrl: true }), isComposing: true }, false, false), null);
 
+            // Copy link: the page without query or fragment, plus the message anchor; Scroll-to-Latest count.
+            assert.equal(m.messageLink("https://noe.test/p/alpha?x=1#old", "noe-msg-b-1"), "https://noe.test/p/alpha#noe-msg-b-1");
+            assert.equal(m.messageLink("https://noe.test/p/alpha", ""), "https://noe.test/p/alpha");
+            assert.equal(m.newCountLabel(0), "");
+            assert.equal(m.newCountLabel(3), "3");
+            assert.equal(m.newCountLabel(120), "99+");
+            assert.equal(m.composerText("", "Plan it"), "Plan it");
+            assert.equal(m.composerText("Keep this  \n", "Plan it"), "Keep this\n\nPlan it");
+            assert.equal(m.fillComposer("x"), false); // no composer outside a page
+
             // attach/detach are safe no-ops without a root.
             m.attach(null);
             m.detach(null);
@@ -221,10 +232,16 @@ public sealed class ChatActionsTests
 
     // ------------------------------------------------------------------ helpers
 
+    // A <button> carrying both the given data-chat-action and a bare disabled attribute, in either order
+    // (BbButton renders disabled before the pass-through data attributes).
+    private static Regex DisabledAction(string action) =>
+        new($$"""<button(?=[^>]*\sdata-chat-action="{{action}}")(?=[^>]*\sdisabled[\s>=])[^>]*>""");
+
     private static async Task<string> RenderAsync(IReadOnlyDictionary<string, object?> parameters)
     {
         var services = new ServiceCollection();
         services.AddLogging();
+        services.AddBlueprintTestServices();
         await using var provider = services.BuildServiceProvider();
         var loggerFactory = provider.GetRequiredService<ILoggerFactory>();
         await using var renderer = new HtmlRenderer(provider, loggerFactory);

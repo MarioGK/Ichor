@@ -1,0 +1,156 @@
+@* Hover/focus actions for one Bot Stream message, icon buttons with tooltips: Copy (with a brief Copied check),
+   browser read-aloud, Copy link (to the message anchor) and, on failed replies, Retry (sends the user turn again).
+   Only immutable parameters, so streaming deltas elsewhere in the transcript never re-render these buttons.
+   Read-aloud and Copy link are driven by chat-actions.js through data-chat-action / aria-pressed. *@
+<div class="noe-bmsg__actions" role="group" aria-label="Message actions">
+    <BbTooltip>
+        <BbTooltipTrigger AsChild>
+            <BbButton Variant="ButtonVariant.Ghost" Size="ButtonSize.IconSmall"
+                      Class="@(_copied ? "noe-bmsg__copy is-copied" : "noe-bmsg__copy")"
+                      data-copy-message="@EntryId"
+                      data-copied="@(_copied ? "true" : "false")"
+                      aria-label="@(_copied ? "Copied message" : "Copy message")"
+                      OnClick="CopyAsync">
+                <NoeIcon Name="@(_copied ? "check" : "copy")" Size="NoeSize.Xs" />
+            </BbButton>
+        </BbTooltipTrigger>
+        <BbTooltipContent>@(_copied ? "Copied" : "Copy message")</BbTooltipContent>
+    </BbTooltip>
+    @if (CanReadAloud)
+    {
+        @* chat-actions.js toggles aria-pressed / aria-label while speaking; the tooltip names both states. *@
+        <BbTooltip>
+            <BbTooltipTrigger AsChild>
+                <BbButton Variant="ButtonVariant.Ghost" Size="ButtonSize.IconSmall"
+                          Class="noe-bmsg__copy noe-bmsg__speak"
+                          data-chat-action="read-aloud"
+                          data-read-aloud="@EntryId"
+                          aria-pressed="false"
+                          aria-label="Read message aloud">
+                    <NoeIcon Name="volume-2" Size="NoeSize.Xs" Class="noe-bmsg__speak-play" />
+                    <NoeIcon Name="square" Size="NoeSize.Xs" Class="noe-bmsg__speak-stop" />
+                </BbButton>
+            </BbTooltipTrigger>
+            <BbTooltipContent>Read aloud / stop</BbTooltipContent>
+        </BbTooltip>
+    }
+    @if (Anchor is { Length: > 0 } anchor)
+    {
+        <BbTooltip>
+            <BbTooltipTrigger AsChild>
+                <BbButton Variant="ButtonVariant.Ghost" Size="ButtonSize.IconSmall"
+                          Class="noe-bmsg__copy noe-bmsg__share"
+                          data-chat-action="share-message"
+                          data-message-anchor="@anchor"
+                          aria-label="Copy link to message">
+                    <NoeIcon Name="link" Size="NoeSize.Xs" />
+                </BbButton>
+            </BbTooltipTrigger>
+            <BbTooltipContent>Copy link</BbTooltipContent>
+        </BbTooltip>
+    }
+    @if (RetryPrompt is { Length: > 0 })
+    {
+        <BbTooltip>
+            <BbTooltipTrigger AsChild>
+                <BbButton Variant="ButtonVariant.Ghost" Size="ButtonSize.IconSmall"
+                          Class="noe-bmsg__copy noe-bmsg__retry"
+                          data-retry-message="@EntryId"
+                          Disabled="@_retrying" Loading="@_retrying"
+                          aria-label="Retry the last message"
+                          OnClick="RetryAsync">
+                    <NoeIcon Name="refresh-cw" Size="NoeSize.Xs" />
+                </BbButton>
+            </BbTooltipTrigger>
+            <BbTooltipContent>Retry</BbTooltipContent>
+        </BbTooltip>
+    }
+</div>
+
+@code {
+    private static readonly IReadOnlySet<NoeStateArea> NoAreas = new HashSet<NoeStateArea>();
+    private bool _copied;
+    private bool _disposed;
+    private CancellationTokenSource? _feedbackCts;
+
+    [Parameter, EditorRequired] public string EntryId { get; set; } = "";
+    [Parameter, EditorRequired] public string Markdown { get; set; } = "";
+    [Parameter] public bool CanReadAloud { get; set; }
+
+    /// <summary>Element id of the message row, for "Copy link".</summary>
+    [Parameter] public string? Anchor { get; set; }
+
+    /// <summary>The user turn to send again from a failed reply; null hides Retry.</summary>
+    [Parameter] public string? RetryPrompt { get; set; }
+
+    private bool _retrying;
+
+    private async Task RetryAsync()
+    {
+        if (_retrying || string.IsNullOrWhiteSpace(RetryPrompt))
+            return;
+
+        _retrying = true;
+        try
+        {
+            var result = await State.SendMessageAsync(RetryPrompt);
+            State.ShowToast(result.Accepted ? "success" : "error",
+                result.Accepted ? "Sent again" : "Retry failed", result.Accepted ? null : result.Error);
+        }
+        finally
+        {
+            _retrying = false;
+        }
+    }
+
+    protected override IReadOnlySet<NoeStateArea>? ObservedAreas => NoAreas;
+
+    private async Task CopyAsync()
+    {
+        if (string.IsNullOrEmpty(Markdown))
+            return;
+
+        var copied = await InvokeModuleAsync<bool>("/js/noe-ui.js", "copyText", Markdown);
+        if (!copied && Js is not null)
+            return;
+
+        _copied = true;
+        var previous = Interlocked.Exchange(ref _feedbackCts, new CancellationTokenSource());
+        if (previous is not null)
+        {
+            await previous.CancelAsync();
+            previous.Dispose();
+        }
+
+        if (_feedbackCts is { } cts)
+            _ = ClearFeedbackAsync(cts.Token);
+    }
+
+    private async Task ClearFeedbackAsync(CancellationToken ct)
+    {
+        try
+        {
+            await Task.Delay(1800, ct);
+            await InvokeAsync(() =>
+            {
+                if (_disposed || !_copied) return;
+                _copied = false;
+                StateHasChanged();
+            });
+        }
+        catch (OperationCanceledException)
+        {
+        }
+    }
+
+    protected override async ValueTask DisposeCoreAsync()
+    {
+        _disposed = true;
+        var cts = Interlocked.Exchange(ref _feedbackCts, null);
+        if (cts is not null)
+        {
+            await cts.CancelAsync();
+            cts.Dispose();
+        }
+    }
+}

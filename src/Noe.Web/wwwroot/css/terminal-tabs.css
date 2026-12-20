@@ -1,62 +1,59 @@
 /* Side-pane terminal workspace (TerminalWorkspace.razor): view switch, terminal tabs, splits, and the project preview
-   (ProjectPreviewPane.razor). Tokens only; responsive through a container query on the pane width. */
+   (ProjectPreviewPane.razor). Tabs stay hand-rolled (roving tabindex, close, keyboard cycling) but share the
+   BlazorBlueprint look; every action is a BbButton (.noe-dt-btn in editor-polish.css). Tokens only; responsive
+   through a container query on the pane width. */
 
 .noe-termtabs {
   display: flex;
   flex-direction: column;
-  gap: var(--noe-space-2);
+  gap: var(--noe-space-3);
+  width: 100%;
   min-width: 0;
   container-type: inline-size;
   container-name: noe-termtabs;
 }
 
+/* View switch (Terminals | Preview): a Bb-style segmented tab list. */
 .noe-termtabs__views {
   display: inline-flex;
   align-self: flex-start;
-  gap: 2px;
-  padding: 2px;
+  gap: var(--noe-space-1);
+  padding: var(--noe-space-1);
   border: 1px solid var(--noe-border);
   border-radius: var(--noe-radius-md);
   background: var(--noe-surface-1);
 }
 
-.noe-termtabs__view {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--noe-space-1-5);
-  padding: var(--noe-space-1) var(--noe-space-2);
-  border: 0;
-  border-radius: var(--noe-radius-sm);
-  background: transparent;
-  color: var(--noe-text-muted);
-  font-size: var(--noe-text-sm);
-  cursor: pointer;
-}
+.noe-termtabs__view { color: var(--noe-text-muted); }
 
 .noe-termtabs__view[aria-selected="true"] {
   background: var(--noe-surface-3);
   color: var(--noe-text);
 }
 
-.noe-termtabs__view:focus-visible,
-.noe-termtabs__tabbtn:focus-visible,
-.noe-termtabs__tabclose:focus-visible {
-  outline: 2px solid var(--noe-action);
-  outline-offset: 1px;
+/* Terminal count (BbBadge). */
+.noe-termtabs__count {
+  justify-content: center;
+  min-width: 20px;
+  padding-inline: var(--noe-space-1);
+  line-height: 18px;
+  font-variant-numeric: tabular-nums;
 }
 
-.noe-termtabs__count {
-  min-width: 1.4em;
-  padding: 0 4px;
-  border-radius: 999px;
-  background: var(--noe-surface-2);
-  color: var(--noe-text-faint);
-  font-size: var(--noe-text-xs);
-  text-align: center;
+.noe-termtabs__view[aria-selected="true"] .noe-termtabs__count {
+  background: var(--noe-action-soft);
+  color: var(--noe-action);
 }
 
 .noe-termtabs__panel[hidden] {
   display: none;
+}
+
+.noe-termtabs__panel:not([hidden]) {
+  display: flex;
+  flex-direction: column;
+  gap: var(--noe-space-2);
+  min-width: 0;
 }
 
 .noe-termtabs__bar {
@@ -70,9 +67,11 @@
 
 .noe-termtabs__tabs {
   display: flex;
-  gap: 2px;
+  flex: 1 1 8rem;
+  gap: var(--noe-space-1);
   min-width: 0;
   overflow-x: auto;
+  overscroll-behavior-x: contain;
   scrollbar-width: thin;
 }
 
@@ -80,58 +79,71 @@
   display: inline-flex;
   flex: none;
   align-items: center;
+  height: 32px;
   border: 1px solid var(--noe-border);
   border-radius: var(--noe-radius-sm);
   background: var(--noe-surface-1);
+  transition: border-color var(--noe-dur-fast) var(--noe-ease), background-color var(--noe-dur-fast) var(--noe-ease);
 }
+
+.noe-termtabs__tab:hover { border-color: var(--noe-border-strong); }
 
 .noe-termtabs__tab[data-active="true"] {
   border-color: var(--noe-action-border);
   background: var(--noe-action-soft);
 }
 
-.noe-termtabs__tabbtn,
-.noe-termtabs__tabclose {
+.noe-termtabs__tabbtn {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--noe-space-1-5);
+  align-self: stretch;
+  padding: 0 var(--noe-space-1) 0 var(--noe-space-2);
   border: 0;
   background: transparent;
   color: var(--noe-text-muted);
-  cursor: pointer;
-}
-
-.noe-termtabs__tabbtn {
-  padding: var(--noe-space-1) var(--noe-space-2);
   font-size: var(--noe-text-xs);
   white-space: nowrap;
+  cursor: pointer;
 }
 
 .noe-termtabs__tab[data-active="true"] .noe-termtabs__tabbtn {
   color: var(--noe-text);
 }
 
-.noe-termtabs__tabclose {
-  display: inline-grid;
-  place-items: center;
-  min-width: 24px;
-  min-height: 24px;
-  padding: 0 var(--noe-space-1);
+.noe-termtabs__tabicon { color: var(--noe-text-faint); }
+
+.noe-termtabs__tab[data-active="true"] .noe-termtabs__tabicon { color: var(--noe-action); }
+
+.noe-termtabs__tabbtn:focus-visible {
+  outline: var(--noe-focus-width) solid var(--noe-focus-ring);
+  outline-offset: calc(-1 * var(--noe-focus-width));
+  border-radius: var(--noe-radius-sm);
 }
 
-.noe-termtabs__tabclose:hover {
-  color: var(--noe-text);
+.noe-termtabs__tabclose {
+  width: 28px;
+  height: 28px;
+  margin-right: 1px;
+  color: var(--noe-text-faint);
 }
+
+.noe-termtabs__tabclose:hover { color: var(--noe-text); }
 
 .noe-termtabs__actions {
   display: flex;
+  flex: none;
   flex-wrap: wrap;
   gap: var(--noe-space-1);
+  margin-left: auto;
+  padding: calc(var(--noe-space-1) / 2);
+  border: 1px solid var(--noe-border);
+  border-radius: var(--noe-radius-md);
+  background: var(--noe-surface-1);
 }
 
-.noe-termtabs__none {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: var(--noe-space-2);
-}
+.noe-termtabs__actions .noe-dt-btn { color: var(--noe-text-muted); }
+.noe-termtabs__actions .noe-dt-btn:hover { color: var(--noe-text); }
 
 /* Every tab stays mounted and full-size so hidden shells keep their geometry; only the active one is visible. */
 .noe-termtabs__stage {
@@ -144,7 +156,7 @@
   position: absolute;
   inset: 0;
   display: flex;
-  gap: var(--noe-space-1);
+  gap: var(--noe-space-2);
   visibility: hidden;
   pointer-events: none;
 }
@@ -165,35 +177,57 @@
   border-radius: var(--noe-radius-md);
 }
 
-.noe-termtabs__pane[data-focused="true"] > .noe-term {
-  border-color: var(--noe-action-border);
-}
-
 .noe-termtabs__pane > .noe-term {
   height: 100%;
   min-height: 120px;
+  transition: border-color var(--noe-dur-fast) var(--noe-ease);
 }
 
-/* Narrow panes (phones, a collapsed side pane): icon-only actions and right splits stack vertically. */
-@container noe-termtabs (max-width: 460px) {
-  .noe-termtabs__actlabel {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    overflow: hidden;
-    clip: rect(0 0 0 0);
-    white-space: nowrap;
-  }
+.noe-termtabs__group:has(> .noe-termtabs__pane + .noe-termtabs__pane) .noe-termtabs__pane[data-focused="true"] > .noe-term {
+  border-color: var(--noe-action-border);
+}
 
+/* Terminal bar (TerminalPane): leading terminal icon, truncating title, status icon. */
+.noe-term__title {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--noe-space-1-5);
+}
+
+.noe-term__titleicon { color: var(--noe-text-faint); }
+
+.noe-term__titletext {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.noe-term[data-status="closed"] .noe-term__status { color: var(--noe-text-muted); }
+
+@container noe-termtabs (max-width: 460px) {
   .noe-termtabs__group[data-split="right"] {
     flex-direction: column;
   }
+}
+
+@media (pointer: coarse), (max-width: 900px) {
+  .noe-termtabs__tab { height: 44px; }
+  .noe-termtabs__tabclose { width: 44px; height: 44px; }
+
+  .noe-termtabs__actions .noe-dt-btn { min-width: 44px; }
 }
 
 @media (max-width: 640px) {
   .noe-termtabs__stage {
     height: calc(100dvh - 220px);
     min-height: 260px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .noe-termtabs__tab,
+  .noe-termtabs__pane > .noe-term {
+    transition: none;
   }
 }
 

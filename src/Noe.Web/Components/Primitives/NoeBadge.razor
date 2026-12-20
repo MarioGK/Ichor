@@ -2,9 +2,9 @@
       title="@Title"
       aria-label="@AriaLabel"
       @attributes="AdditionalAttributes">
-    @if (!string.IsNullOrWhiteSpace(Icon))
+    @if (ResolvedIcon is { } icon)
     {
-        <NoeIcon Name="@Icon" Size="NoeSize.Xs" />
+        <NoeIcon Name="@icon" Size="NoeSize.Xs" />
     }
     @if (ChildContent is not null)
     {
@@ -19,6 +19,7 @@
 @code {
     [Parameter] public NoeBadgeVariant Variant { get; set; } = NoeBadgeVariant.Default;
     [Parameter] public string? Text { get; set; }
+    /// <summary>Leading icon. Status variants default to their status icon; pass an empty string for none.</summary>
     [Parameter] public string? Icon { get; set; }
     [Parameter] public bool Outline { get; set; }
     [Parameter] public bool Mono { get; set; }
@@ -27,6 +28,20 @@
     [Parameter] public RenderFragment? ChildContent { get; set; }
     [Parameter] public string? Class { get; set; }
     [Parameter(CaptureUnmatchedValues = true)] public IReadOnlyDictionary<string, object>? AdditionalAttributes { get; set; }
+
+    private string? ResolvedIcon => Icon is null ? StatusIcon(Variant) : string.IsNullOrWhiteSpace(Icon) ? null : Icon;
+
+    /// <summary>The one icon per status used across Noe: running spins, waiting asks, failed crosses out, idle sleeps.</summary>
+    internal static string? StatusIcon(NoeBadgeVariant variant) => variant switch
+    {
+        NoeBadgeVariant.Working => "loader-circle",
+        NoeBadgeVariant.Waiting => "circle-alert",
+        NoeBadgeVariant.Failed => "circle-x",
+        NoeBadgeVariant.Idle => "moon",
+        NoeBadgeVariant.NeedsYou => "hand",
+        NoeBadgeVariant.Verified => "shield-check",
+        _ => null
+    };
 
     private string? VariantClass => Variant switch
     {

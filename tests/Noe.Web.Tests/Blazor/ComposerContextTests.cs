@@ -1,4 +1,5 @@
 using System.Net;
+using System.Text.RegularExpressions;
 using Microsoft.AspNetCore.Components;
 using Microsoft.AspNetCore.Components.Rendering;
 using Microsoft.AspNetCore.Components.Web;
@@ -247,6 +248,10 @@ public sealed class ComposerContextTests
         Assert.DoesNotContain(".ssh", html, StringComparison.Ordinal);
         Assert.Contains("aria-selected=\"true\"", html, StringComparison.Ordinal);
         Assert.Contains("Attach contents of api/src/Program.cs", html, StringComparison.Ordinal);
+        // Icon conventions: each row leads with its file-type icon, attach is a paperclip, the active row shows its Enter hint.
+        Assert.Contains("#icon-file-code", html, StringComparison.Ordinal);
+        Assert.Contains("data-icon=\"paperclip\"", html, StringComparison.Ordinal);
+        Assert.Single(Regex.Matches(html, "noe-ctx__enter"));
         await files.Received(1).ListFilesAsync(Viewer, SeededIds.ProjectNoe, Arg.Any<CancellationToken>());
     }
 
@@ -270,6 +275,9 @@ public sealed class ComposerContextTests
         Assert.Contains("data-slash=\"$flaky-test-triage\" data-skill=\"true\"", html, StringComparison.Ordinal);
         Assert.DoesNotContain("disabled-skill", html, StringComparison.Ordinal);
         Assert.Contains("Commands & skills", text, StringComparison.Ordinal);
+        // Skills lead with wand-sparkles, the menu title with square-slash.
+        Assert.Contains("data-icon=\"wand-sparkles\"", html, StringComparison.Ordinal);
+        Assert.Contains("data-icon=\"square-slash\"", html, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -289,6 +297,11 @@ public sealed class ComposerContextTests
         Assert.Contains("data-stash-id=\"st-1\"", html, StringComparison.Ordinal);
         Assert.Contains("Finish the migration plan", html, StringComparison.Ordinal);
         Assert.Contains("data-prompt-stash-badge=\"true\"", html, StringComparison.Ordinal);
+        Assert.Contains("aria-label=\"Stash this prompt\"", html, StringComparison.Ordinal);
+        // Stash is an archive; the stashed (queued) count carries a clock.
+        Assert.Contains("data-icon=\"archive\"", html, StringComparison.Ordinal);
+        Assert.Contains("aria-label=\"1 stashed prompt\"", html, StringComparison.Ordinal);
+        Assert.Contains("#icon-clock", html, StringComparison.Ordinal);
 
         var disabled = await RenderAsync(provider, new Dictionary<string, object?>
         {
@@ -427,7 +440,7 @@ public sealed class ComposerContextTests
         services.AddNoeSeededProjections();
         services.AddSingleton<INoeRichProjectionReader>(sp => sp.GetRequiredService<SeededNoeProjectionReader>());
         services.AddSingleton<INoeBlazorViewerAccessor>(new FixedViewer(Viewer));
-        services.AddNoeBlazorUi();
+        services.AddNoeBlazorUi().AddBlueprintTestServices();
 
         var intel = Substitute.For<INoeBotIntelligenceService>();
         intel.GetSoulAsync(Arg.Any<ViewerContext>(), Arg.Any<ProjectId>(), Arg.Any<CancellationToken>())
@@ -452,6 +465,21 @@ public sealed class ComposerContextTests
     {
         public ValueTask<ViewerContext?> GetViewerAsync(CancellationToken ct = default) => ValueTask.FromResult(viewer);
     }
+
+    [Theory]
+    [InlineData("api/src/Program.cs", null, "file-code")]
+    [InlineData("README.md", null, "file-text")]
+    [InlineData("appsettings.json", null, "file-json")]
+    [InlineData("docker/Dockerfile", null, "file-cog")]
+    [InlineData("assets/logo.png", null, "file-image")]
+    [InlineData("scripts/deploy.sh", null, "file-terminal")]
+    [InlineData("web/src/", null, "folder")]
+    [InlineData("https://example.com/spec", null, "link")]
+    [InlineData("voice snippet", "audio", "file-audio")]
+    [InlineData("Release notes", "thread", "message-square")]
+    [InlineData("LICENSE", null, "file")]
+    public void ContextIcon_MapsKindsAndFileTypesToOneIconEach(string name, string? kind, string expected) =>
+        Assert.Equal(expected, NoeComposerContext.ContextIcon(name, kind));
 
     private static Task<string> RenderAsync(IServiceProvider services, IReadOnlyDictionary<string, object?> parameters) =>
         RenderComponentAsync<ComposerContext>(services, parameters);

@@ -6,37 +6,50 @@
     <span class="noe-app__mobiletitle">Demo</span>
 </SectionContent>
 <section class="noe-showcase" data-mode="@_mode" aria-label="Demo project">
-    <header>
-        <div class="noe-showcase__name">
-            <h1>Demo</h1><span>Read only</span>
-        </div>
-        <div class="noe-showcase__views" role="group" aria-label="Demo views">
-            @foreach (var view in Views)
-            {
-                <button type="button" aria-pressed="@(_mode == view.Id ? "true" : "false")"
-                        @onclick="() => _mode = view.Id">@view.Name</button>
-            }
-        </div>
-    </header>
-    <div class="noe-showcase__notice">
-        <NoeIcon Name="eye" Size="NoeSize.Sm" />
-        <span>Read-only preview with sample data. Messages, jobs and changes are disabled.</span>
-    </div>
-    @if (_mode == "settings")
-    {
-        <div class="noe-showcase__settings"><ShowcaseSettings /></div>
-    }
-    else
-    {
-        <div class="noe-showcase__workspace">
-            <div class="noe-showcase__chat"><ShowcaseChat /></div>
-            <div class="noe-showcase__panel"><ShowcasePanel /></div>
-        </div>
-    }
+    <BbTabs Value="@_mode" ValueChanged="@((string? view) => _mode = view ?? "bot")" Class="noe-showcase__tabs">
+        <header class="noe-showcase__header">
+            <div class="noe-showcase__name">
+                <span class="noe-showcase__avatar" aria-hidden="true"><NoeIcon Name="folder" Size="NoeSize.Sm" /></span>
+                <div class="noe-showcase__title">
+                    <h1>Demo</h1>
+                    <span class="noe-showcase__subtitle">Demo Bot · Instant search release</span>
+                </div>
+                <BbBadge Variant="BadgeVariant.Secondary" Class="noe-showcase__badge"><NoeIcon Name="lock" Size="NoeSize.Xs" />Read only</BbBadge>
+            </div>
+            <BbTabsList Class="noe-showcase__views" aria-label="Demo views">
+                @foreach (var view in Views)
+                {
+                    <BbTabsTrigger Value="@view.Id" Class="noe-showcase__view">
+                        <NoeIcon Name="@view.Icon" Size="NoeSize.Sm" />
+                        <span>@view.Name</span>
+                    </BbTabsTrigger>
+                }
+            </BbTabsList>
+        </header>
+        <p class="noe-showcase__notice" role="note">
+            <NoeIcon Name="info" Size="NoeSize.Sm" />
+            <span class="noe-showcase__notice-long">Read-only preview with sample data. Messages, jobs and changes are disabled.</span>
+            <span class="noe-showcase__notice-short" aria-hidden="true">Read-only preview · sample data</span>
+        </p>
+        <BbTabsContent Value="bot" Class="noe-showcase__body">
+            <div class="noe-showcase__workspace">
+                <div class="noe-showcase__chat"><ShowcaseChat /></div>
+                <div class="noe-showcase__panel"><ShowcasePanel /></div>
+            </div>
+        </BbTabsContent>
+        <BbTabsContent Value="panel" Class="noe-showcase__body">
+            <div class="noe-showcase__workspace">
+                <div class="noe-showcase__panel"><ShowcasePanel /></div>
+            </div>
+        </BbTabsContent>
+        <BbTabsContent Value="settings" Class="noe-showcase__body">
+            <div class="noe-showcase__settings"><ShowcaseSettings /></div>
+        </BbTabsContent>
+    </BbTabs>
 </section>
 
 @code {
     private string _mode = "bot";
-    private static readonly (string Id, string Name)[] Views =
-        [("bot", "Bot"), ("panel", "Project tools"), ("settings", "Settings")];
+    private static readonly (string Id, string Name, string Icon)[] Views =
+        [("bot", "Bot", "bot"), ("panel", "Project tools", "panel-right"), ("settings", "Settings", "settings")];
 }

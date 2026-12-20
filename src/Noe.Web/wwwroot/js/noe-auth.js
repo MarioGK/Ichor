@@ -5,7 +5,10 @@
 
     function setPasswordVisibility(visible) {
         password.type = visible ? "text" : "password";
-        toggle.textContent = visible ? "Hide password" : "Show password";
+        const label = visible ? "Hide password" : "Show password";
+        toggle.setAttribute("aria-label", label);
+        toggle.setAttribute("aria-pressed", visible ? "true" : "false");
+        toggle.title = label;
     }
 
     toggle.addEventListener("click", () => setPasswordVisibility(password.type === "password"));

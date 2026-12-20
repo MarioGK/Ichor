@@ -37,7 +37,7 @@
 
                     <div class="noe-snapshot-banner" role="status" aria-live="polite">
                         <span class="noe-snapshot-banner__text">
-                            <NoeIcon Name="@(Snapshot.Revoked ? "alert-triangle" : "eye")" Size="NoeSize.Sm" />
+                            <NoeIcon Name="@(Snapshot.Revoked ? "triangle-alert" : "eye")" Size="NoeSize.Sm" />
                             @if (Snapshot.Revoked)
                             {
                                 <strong>Snapshot revoked — content is no longer publicly available</strong>
@@ -52,7 +52,7 @@
                         <span class="noe-snapshot-banner__meta">
                             @if (Snapshot.ExpiresAt is { } expires)
                             {
-                                <text>expires @expires.ToString("yyyy-MM-dd HH:mm 'UTC'", CultureInfo.InvariantCulture)</text>
+                                <NoeIcon Name="timer" Size="NoeSize.Xs" /><text>expires @expires.ToString("yyyy-MM-dd HH:mm 'UTC'", CultureInfo.InvariantCulture)</text>
                             }
                             else
                             {
@@ -61,8 +61,8 @@
                         </span>
                     </div>
 
-                    <div class="noe-page" style="padding-top:var(--noe-space-6);">
-                        <div class="noe-chat__inner" style="gap:var(--noe-space-5);">
+                    <div class="noe-page noe-snapshot__page">
+                        <div class="noe-chat__inner noe-snapshot__body">
                             @if (Snapshot.Revoked)
                             {
                                 <NoeEmptyState Icon="lock"
@@ -71,25 +71,25 @@
                             }
                             else
                             {
-                                <header style="display:flex;flex-direction:column;gap:var(--noe-space-2);padding-bottom:var(--noe-space-4);border-bottom:1px solid var(--noe-border);">
-                                    <div style="display:flex;align-items:center;gap:var(--noe-space-2);">
-                                        <span style="width:8px;height:8px;border-radius:2px;background:var(--noe-accent);" aria-hidden="true"></span>
-                                        <span class="noe-mono noe-muted" style="font-size:var(--noe-text-xs);">@(ProjectSlug ?? Snapshot.ProjectId.Value)</span>
+                                <header class="noe-snapshot__header">
+                                    <div class="noe-snapshot__meta">
+                                        <span class="noe-snapshot__swatch" aria-hidden="true"></span>
+                                        <span class="noe-mono noe-muted noe-snapshot__slug">@(ProjectSlug ?? Snapshot.ProjectId.Value)</span>
                                         <span class="noe-faint">·</span>
                                         <NoeBadge Outline="true" Icon="lock" Text="Frozen snapshot" />
                                     </div>
-                                    <h1 style="font-size:var(--noe-text-xl);font-weight:600;letter-spacing:-0.02em;color:var(--noe-text);">@Snapshot.Title</h1>
+                                    <h1 class="noe-snapshot__title">@Snapshot.Title</h1>
                                 </header>
 
                                 @if (PublicBlocks.Count == 0)
                                 {
-                                    <NoeEmptyState Icon="eye"
+                                    <NoeEmptyState Icon="message-square"
                                                    Title="No shared messages"
                                                    Body="This snapshot does not contain any public conversation blocks." />
                                 }
                                 else
                                 {
-                                    <div style="display:flex;flex-direction:column;gap:var(--noe-space-4);" role="log" aria-label="Snapshot messages">
+                                    <div class="noe-snapshot__log" role="log" aria-label="Snapshot messages">
                                         @foreach (var block in PublicBlocks)
                                         {
                                             var msgModel = ProjectionViewModelMapper.ToMessageModel(
@@ -114,9 +114,8 @@
                                     };
                                     <div class="noe-pow-wrapper"
                                          data-pow-id="@Pow.PowId.Value"
-                                         data-verification-state="@Pow.State.ToString().ToLowerInvariant()"
-                                         style="display:flex;flex-direction:column;gap:var(--noe-space-2);">
-                                        <div style="display:flex;align-items:center;flex-wrap:wrap;gap:var(--noe-space-1-5);">
+                                         data-verification-state="@Pow.State.ToString().ToLowerInvariant()">
+                                        <div class="noe-snapshot__chips">
                                             @if (PowDetail is { StackTotal: > 1 })
                                             {
                                                 <NoeStackChip Position="@PowDetail.StackIndex"
@@ -145,13 +144,13 @@
                                         {
                                             <div role="region"
                                                  aria-label="Check exit codes"
-                                                 style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:var(--noe-space-2);padding:var(--noe-space-2) var(--noe-space-3);border:1px solid var(--noe-border);border-radius:var(--noe-radius-sm);background:var(--noe-surface-1);">
-                                                <div style="display:flex;align-items:center;flex-wrap:wrap;gap:var(--noe-space-1-5);">
-                                                    <span class="noe-faint noe-mono" style="font-size:var(--noe-text-2xs);text-transform:uppercase;letter-spacing:0.04em;">Facts exit codes</span>
+                                                 class="noe-snapshot__facts">
+                                                <div class="noe-snapshot__chips">
+                                                    <span class="noe-faint noe-mono noe-snapshot__factslabel"><NoeIcon Name="terminal" Size="NoeSize.Xs" />Facts exit codes</span>
                                                     @foreach (var check in powModel.Facts)
                                                     {
                                                         <span class="@NoeDisplayHelpers.JoinClasses("noe-badge noe-badge--mono", ExitBadgeClass(check.Outcome))">
-                                                            @check.Name · @ExitCodeLabel(check.Outcome)
+                                                            <NoeIcon Name="@ExitIcon(check.Outcome)" Size="NoeSize.Xs" />@check.Name · @ExitCodeLabel(check.Outcome)
                                                         </span>
                                                     }
                                                 </div>
@@ -166,8 +165,8 @@
             }
             else
             {
-                <section class="noe-page" data-not-found="">
-                    <NoeEmptyState Icon="lock" Title="Snapshot unavailable" Body="This share link is invalid, expired or revoked." />
+                <section class="noe-page noe-snapshot__page" data-not-found="">
+                    <NoeEmptyState Icon="link-2-off" Title="Snapshot unavailable" Body="This share link is invalid, expired or revoked." />
                 </section>
             }
         </main>
@@ -224,6 +223,14 @@
         NoeCheckOutcome.Failed => "exit 1",
         NoeCheckOutcome.Running => "running",
         _ => "skipped"
+    };
+
+    private static string ExitIcon(NoeCheckOutcome outcome) => outcome switch
+    {
+        NoeCheckOutcome.Passed => "circle-check",
+        NoeCheckOutcome.Failed => "circle-x",
+        NoeCheckOutcome.Running => "loader-circle",
+        _ => "circle-dashed"
     };
 
     private static string ExitBadgeClass(NoeCheckOutcome outcome) => outcome switch

@@ -19,10 +19,10 @@
 
     private string IconName => State switch
     {
-        NoeVerificationState.Pending => "clock",
-        NoeVerificationState.Stale => "alert-triangle",
-        NoeVerificationState.Failed => "x",
-        _ => "check-circle"
+        NoeVerificationState.Pending => "circle-dashed",
+        NoeVerificationState.Stale => "triangle-alert",
+        NoeVerificationState.Failed => "circle-x",
+        _ => "shield-check"
     };
 
     private string ResolvedLabel => !string.IsNullOrWhiteSpace(Label)

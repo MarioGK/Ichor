@@ -1,16 +1,20 @@
 @inherits ComponentBase
 <!DOCTYPE html>
-<html lang="en" data-theme="oled">
+<html lang="en" data-theme="oled" class="dark">
 <head>
     <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <meta name="color-scheme" content="dark" />
     <title>Page not found · Noe</title>
+    <link rel="stylesheet" href="/_content/BlazorBlueprint.Components/blazorblueprint.css" />
     <link rel="stylesheet" href="/css/tokens.css" />
+    <link rel="stylesheet" href="/css/blueprint-theme.css" />
+    <link rel="stylesheet" href="/css/layout.css" />
     <link rel="stylesheet" href="/css/noe.css" />
     <link rel="stylesheet" href="/css/blazor-app.css" />
+    <link rel="stylesheet" href="/css/app-shell.css" />
 </head>
 <body>
-    <main><Noe.Web.Blazor.Pages.NotFoundPage /></main>
+    <main class="noe-notfound-host"><Noe.Web.Blazor.Pages.NotFoundPage /></main>
 </body>
 </html>

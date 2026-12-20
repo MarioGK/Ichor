@@ -125,7 +125,7 @@ public sealed partial class BlazorUiComponentsTests
         services.AddSingleton<INoeRichProjectionReader>(sp => sp.GetRequiredService<SeededNoeProjectionReader>());
         services.AddSingleton<INoeBlazorViewerAccessor>(new FixedViewer(withViewer ? Viewer : null));
         services.AddSingleton<NavigationManager>(new TestNavigationManager(route));
-        services.AddNoeBlazorUi();
+        services.AddNoeBlazorUi().AddBlueprintTestServices();
 
         var workboard = Substitute.For<INoeWorkboardService>();
         workboard.GetWorkboardAsync(Arg.Any<ViewerContext>(), Arg.Any<ProjectId>(), Arg.Any<CancellationToken>())
@@ -173,6 +173,7 @@ public sealed partial class BlazorUiComponentsTests
     {
         var services = new ServiceCollection();
         services.AddLogging();
+        services.AddBlueprintTestServices();
         await using var provider = services.BuildServiceProvider();
         return await RenderAsync<TComponent>(provider, parameters);
     }
@@ -258,6 +259,58 @@ public sealed partial class BlazorUiComponentsTests
         Assert.Contains("<strong>Ship passkey login</strong>", html, StringComparison.Ordinal);
         Assert.Contains("id=\"needs-you\"", html, StringComparison.Ordinal);
         Assert.Contains("noe-needscard", html, StringComparison.Ordinal);
+        // Layout system: page gutters, section rhythm and Bb cards for the bot list.
+        Assert.Contains("class=\"noe-page noe-home__page\"", html, StringComparison.Ordinal);
+        Assert.Contains("noe-home__columns", html, StringComparison.Ordinal);
+        Assert.Contains("noe-bbcard noe-home__botcard", html, StringComparison.Ordinal);
+        // Icon-led inbox: a title tile, summary chips, section icons, and bot rows with a status icon and a chevron.
+        Assert.Contains("data-icon=\"inbox\"", html, StringComparison.Ordinal);
+        Assert.Contains("noe-home__chips", html, StringComparison.Ordinal);
+        Assert.Contains("data-icon=\"list-checks\"", html, StringComparison.Ordinal);
+        Assert.Matches(@"(?s)class=""noe-homebot""[^>]*>.*?class=""noe-homebot__status"" data-status=""(working|waiting|failed|idle)"".*?data-icon=""chevron-right""", html);
+        Assert.Equal("loader-circle", Home.StatusIcon(ThreadStatus.Working));
+        Assert.Equal("circle-alert", Home.StatusIcon(ThreadStatus.Waiting));
+        Assert.Equal("moon", Home.StatusIcon(ThreadStatus.Idle));
+    }
+
+    [Fact]
+    public async Task NeedsYouPanel_RendersBbActionsLabelledAnswerAndEmptyState()
+    {
+        await using var h = CreateHarness();
+        var state = h.Provider.GetRequiredService<NoeAppState>();
+        await state.EnsureInitializedAsync();
+        var created = new DateTimeOffset(2026, 1, 1, 0, 0, 0, TimeSpan.Zero);
+        NeedsYouSummary Request(string id, NeedsYouKind kind, bool urgent = false) =>
+            new(new(id), new ProjectId("noe"), "noe", null, kind, NeedsYouState.Open, $"Title {id}", "Summary", urgent, null, created, Revision: 1);
+
+        var html = await RenderAsync<NeedsYouPanel>(h.Provider, new Dictionary<string, object?>
+        {
+            [nameof(NeedsYouPanel.Requests)] = new[] { Request("req-a", NeedsYouKind.Approval, urgent: true), Request("req-d", NeedsYouKind.Decision) },
+        });
+        var text = Text(html);
+
+        Assert.Contains("data-kind=\"approval\"", html, StringComparison.Ordinal);
+        Assert.Contains(">Approve</button>", html, StringComparison.Ordinal);
+        Assert.Contains(">Deny</button>", html, StringComparison.Ordinal);
+        Assert.Contains("Urgent", text, StringComparison.Ordinal);
+        // The decision answer stays collapsed, labelled, and its send button starts disabled.
+        Assert.Matches(@"<label class=""noe-sr-only"" for=""(ny-a-[0-9a-f]{8})"">Your answer</label>\s*<textarea id=""\1""", html);
+        Assert.Matches(@"class=""noe-needscard__reply-panel"" hidden", html);
+        Assert.Matches(@"(?s)type=""submit""[^>]*disabled[^>]*>\s*<svg\b.*?</svg>\s*Send answer</button>", html);
+        // Each card leads with its kind icon; urgency and actions carry icons too.
+        Assert.Contains("data-icon=\"badge-check\"", html, StringComparison.Ordinal);
+        Assert.Contains("data-icon=\"message-circle-question-mark\"", html, StringComparison.Ordinal);
+        Assert.Contains("data-icon=\"flame\"", html, StringComparison.Ordinal);
+        Assert.Contains("#icon-folder", html, StringComparison.Ordinal);
+        Assert.Contains("data-icon=\"reply\"", html, StringComparison.Ordinal);
+        Assert.Contains("aria-expanded=\"false\"", html, StringComparison.Ordinal);
+
+        var empty = await RenderAsync<NeedsYouPanel>(h.Provider, new Dictionary<string, object?>
+        {
+            [nameof(NeedsYouPanel.Requests)] = Array.Empty<NeedsYouSummary>(),
+        });
+        Assert.Contains("You're all caught up", Text(empty), StringComparison.Ordinal);
+        Assert.DoesNotContain("noe-needscard", empty, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -277,6 +330,9 @@ public sealed partial class BlazorUiComponentsTests
         Assert.Contains("role=\"log\"", html, StringComparison.Ordinal);
         Assert.Contains("data-noe-composer", html, StringComparison.Ordinal);
         Assert.Contains("2 repos", text, StringComparison.Ordinal);
+        // Icon + label header actions: Panels (panel-right) and Views (layers) both end in a chevron-down menu caret.
+        Assert.Contains("#icon-panel-right", html, StringComparison.Ordinal);
+        Assert.Equal(2, Regex.Matches(html, "noe-botpage__caret\"[^>]*data-icon=\"chevron-down\"").Count);
         // One eternal Project Bot: no multi-bot creation affordance on the project screen.
         Assert.DoesNotContain("New bot", text, StringComparison.OrdinalIgnoreCase);
         Assert.DoesNotContain("Add bot", text, StringComparison.OrdinalIgnoreCase);
@@ -370,13 +426,16 @@ public sealed partial class BlazorUiComponentsTests
         Assert.Contains("2/5 done · 1 worker active · 1 needs you", text, StringComparison.Ordinal);
         Assert.Contains("class=\"noe-mission\"", html, StringComparison.Ordinal);
         Assert.Contains("Ship passkey login", text, StringComparison.Ordinal);
-        // Numbered steps with [▶] / [!] markers; the done step collapses into "1 step done".
+        // Numbered steps with status icons (spinning loader-circle / circle-alert); the done step collapses into "1 step done".
         Assert.Contains(">2.</span>", text, StringComparison.Ordinal);
         Assert.Contains(">3.</span>", text, StringComparison.Ordinal);
         Assert.Contains("data-state=\"running\"", html, StringComparison.Ordinal);
         Assert.Contains("data-state=\"needs-you\"", html, StringComparison.Ordinal);
-        Assert.Contains(">▶</span>", text, StringComparison.Ordinal);
-        Assert.Contains(">!</span>", text, StringComparison.Ordinal);
+        Assert.Matches("""noe-mstep__icon" data-state="running"[^>]*>\s*<svg class="[^"]*noe-sp-spin"[^>]*data-icon="loader-circle""", html);
+        Assert.Matches("""noe-mstep__icon" data-state="needs-you"[^>]*>\s*<svg[^>]*data-icon="circle-alert""", html);
+        // Worker heartbeat rows lead with cpu; the mission badge carries its status icon.
+        Assert.Matches("""data-noe-heartbeat[^>]*>\s*<svg[^>]*><use href="[^"]*#icon-cpu""", html);
+        Assert.Matches("""noe-mission__status"[^>]*>\s*<svg[^>]*data-icon="circle-alert""", html);
         Assert.Contains("1 step done", text, StringComparison.Ordinal);
         // Live 1-line worker heartbeat + jump to the worker thread + approve Needs You.
         Assert.Contains("data-noe-heartbeat", html, StringComparison.Ordinal);
@@ -405,8 +464,9 @@ public sealed partial class BlazorUiComponentsTests
             ["Clock"] = Now
         });
 
-        foreach (var status in new[] { "Running", "Needs you", "Done", "To do" })
-            Assert.Contains($"class=\"noe-mstep__status\">{status}</span>", html, StringComparison.Ordinal);
+        // Every status is a BbBadge carrying its state token, so Done / Running / Needs you / To do read at a glance.
+        foreach (var (state, status) in new[] { ("running", "Running"), ("needs-you", "Needs you"), ("done", "Done"), ("todo", "To do") })
+            Assert.Contains($"noe-mstep__status\" data-state=\"{state}\">{status}</div>", html, StringComparison.Ordinal);
         Assert.DoesNotContain(">Approve</button>", html, StringComparison.Ordinal);
         Assert.DoesNotContain("href=\"/p/noe/t/", html, StringComparison.Ordinal);
     }
@@ -420,6 +480,11 @@ public sealed partial class BlazorUiComponentsTests
         Assert.Contains("aria-expanded=\"false\"", html, StringComparison.Ordinal);
         Assert.Contains("2/5 done", Text(html), StringComparison.Ordinal);
         Assert.DoesNotContain("noe-checklist__panel", html, StringComparison.Ordinal);
+        // The header never truncates its summary: workers and needs-you are separate chips that wrap.
+        Assert.Contains("noe-checklist__chip noe-num\" data-state=\"running\">", html, StringComparison.Ordinal);
+        Assert.Matches("""noe-checklist__chip noe-num" data-state="needs-you">\s*<svg[^>]*data-icon="circle-alert"[^>]*>.*?</svg>1 needs you</div>""", html);
+        Assert.Matches("""noe-checklist__chip noe-num" data-state="running">\s*<svg[^>]*><use href="[^"]*#icon-cpu""", html);
+        Assert.Contains("aria-valuetext=\"2/5 done · 1 worker active · 1 needs you\"", Text(html), StringComparison.Ordinal);
     }
 
     [Fact]
@@ -463,7 +528,7 @@ public sealed partial class BlazorUiComponentsTests
         Assert.Contains("data-tier=\"browser-stt\" data-active=\"false\"", html, StringComparison.Ordinal);
         Assert.Contains("role=\"switch\"", html, StringComparison.Ordinal);
         Assert.Contains("Auto-send voice", text, StringComparison.Ordinal);
-        Assert.Contains("class=\"noe-voice__mic", html, StringComparison.Ordinal);
+        Assert.Matches(new Regex("class=\"[^\"]*\\bnoe-voice__mic\\b"), html);
         Assert.Contains("tap or hold", text, StringComparison.Ordinal);
         Assert.Contains("class=\"noe-voice__meter\"", html, StringComparison.Ordinal);
         Assert.Contains("class=\"noe-voice__timer noe-blz-mono\"", html, StringComparison.Ordinal);
@@ -497,7 +562,8 @@ public sealed partial class BlazorUiComponentsTests
 
         Assert.Contains("data-tier=\"unavailable\"", html, StringComparison.Ordinal);
         Assert.Contains("<textarea", html, StringComparison.Ordinal);
-        Assert.Matches(new Regex("class=\"noe-voice__mic[^\"]*\"[^>]*disabled"), html);
+        Assert.Matches(new Regex("class=\"[^\"]*\\bnoe-voice__mic\\b[^\"]*\"[^>]*\\sdisabled"), html);
+        Assert.Contains("data-icon=\"mic-off\"", html, StringComparison.Ordinal);
     }
 
     // ------------------------------------------------------------------ Monaco
@@ -584,10 +650,21 @@ public sealed partial class BlazorUiComponentsTests
 
     // ------------------------------------------------------------------ soul, routines, skills
 
+    /// <summary>Isolated render for components built from BbTabs / BbInput / BbAlertDialog, which need the Bb services.</summary>
+    private static async Task<string> RenderIsolatedBlueprintAsync<TComponent>(IReadOnlyDictionary<string, object?>? parameters = null)
+        where TComponent : IComponent
+    {
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddBlueprintTestServices();
+        await using var provider = services.BuildServiceProvider();
+        return await RenderAsync<TComponent>(provider, parameters);
+    }
+
     [Fact]
     public async Task SoulRoutinesPanel_SoulSection_RendersMonacoMarkdownEditorsAndCapturedRulePills()
     {
-        var html = await RenderIsolatedAsync<SoulRoutinesPanel>(new Dictionary<string, object?>
+        var html = await RenderIsolatedBlueprintAsync<SoulRoutinesPanel>(new Dictionary<string, object?>
         {
             ["Section"] = "soul",
             ["SoulSnapshot"] = Soul()
@@ -602,16 +679,22 @@ public sealed partial class BlazorUiComponentsTests
         Assert.Contains("class=\"noe-soulpill\" data-trigger=\"when\"", html, StringComparison.Ordinal);
         Assert.Contains("always run the tests before opening a PR", text, StringComparison.Ordinal);
         Assert.Contains("auto-captured", text, StringComparison.Ordinal);
-        Assert.Contains(">Pinned</button>", html, StringComparison.Ordinal);
-        Assert.Contains(">Pin</button>", html, StringComparison.Ordinal);
+        // Pin is an icon toggle (bookmark / bookmark-check) with aria-pressed and a name that says what it does.
+        Assert.Matches("""aria-label="Unpin rule: [^"]+"[^>]*aria-pressed="true"|aria-pressed="true"[^>]*aria-label="Unpin rule: """, html);
+        Assert.Matches("""aria-label="Pin rule: [^"]+"[^>]*aria-pressed="false"|aria-pressed="false"[^>]*aria-label="Pin rule: """, html);
+        Assert.Contains("data-icon=\"bookmark-check\"", html, StringComparison.Ordinal);
         Assert.Contains("Delete rule:", html, StringComparison.Ordinal);
         Assert.Contains("Add rule", text, StringComparison.Ordinal);
+        // Rule toggles are BbSwitch controls; Soul / Instructions are BbTabs that keep both Monaco editors mounted.
+        Assert.Matches("""role="switch" aria-checked="(true|false)"[^>]*aria-label="Enable rule: """, html);
+        Assert.Contains("id=\"noe-soul-tab\"", html, StringComparison.Ordinal);
+        Assert.Contains("id=\"noe-instructions-content\"", html, StringComparison.Ordinal);
     }
 
     [Fact]
     public async Task SoulRoutinesPanel_RoutinesSection_RendersRunNowScheduleAndLearnedSkills()
     {
-        var html = await RenderIsolatedAsync<SoulRoutinesPanel>(new Dictionary<string, object?>
+        var html = await RenderIsolatedBlueprintAsync<SoulRoutinesPanel>(new Dictionary<string, object?>
         {
             ["Section"] = "routines",
             ["RoutineItems"] = Routines(),
@@ -648,6 +731,105 @@ public sealed partial class BlazorUiComponentsTests
         Assert.Contains("aria-selected=\"true\"", html, StringComparison.Ordinal);
         Assert.Contains("New team name", html, StringComparison.Ordinal);
         Assert.Contains("href=\"/settings/team\"", html, StringComparison.Ordinal);
+        // Icon-led panel: switch heading, settings row with a chevron, and sign-out outside the demo.
+        Assert.Matches($"class=\"noe-team__heading\">{SvgIcon("arrow-left-right")}", html);
+        Assert.Matches($"class=\"noe-team__menuitem\" href=\"/settings/team\"[^>]*>{SvgIcon("settings")}", html);
+        Assert.Equal(!state.IsDemo, html.Contains("noe-team__signout", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task TeamSwitcher_Closed_RendersLabelledTriggerWithoutPanel()
+    {
+        await using var h = CreateHarness();
+        var state = h.Provider.GetRequiredService<NoeAppState>();
+        await state.EnsureInitializedAsync();
+        var html = await RenderAsync<TeamSwitcher>(h.Provider);
+
+        AssertBlazorClean(html);
+        Assert.Contains("aria-label=\"Team: Karaziaki Lab. Switch team\"", html, StringComparison.Ordinal);
+        Assert.Contains("aria-haspopup=\"true\"", html, StringComparison.Ordinal);
+        Assert.Contains("aria-expanded=\"false\"", html, StringComparison.Ordinal);
+        Assert.Contains("data-open=\"false\"", html, StringComparison.Ordinal);
+        Assert.DoesNotContain("New team name", html, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task ToastRegion_RendersToastsAsAlertsInsideOnePoliteLiveRegion()
+    {
+        await using var h = CreateHarness();
+        var state = h.Provider.GetRequiredService<NoeAppState>();
+        await state.EnsureInitializedAsync();
+        state.ShowToast("success", "Attached", "Repository api attached.", () => Task.CompletedTask);
+        var html = await RenderAsync<NoeToastRegion>(h.Provider);
+        var text = Text(html);
+
+        AssertBlazorClean(html);
+        Assert.Contains("role=\"status\" aria-live=\"polite\"", html, StringComparison.Ordinal);
+        // The region announces; each toast must not add a second, assertive announcement.
+        Assert.DoesNotContain("role=\"alert\"", html, StringComparison.Ordinal);
+        Assert.Contains("data-kind=\"success\"", html, StringComparison.Ordinal);
+        Assert.Contains("Attached", text, StringComparison.Ordinal);
+        Assert.Contains("Repository api attached.", text, StringComparison.Ordinal);
+        Assert.Contains("aria-label=\"Undo bot model change\"", html, StringComparison.Ordinal);
+        Assert.Contains("aria-label=\"Dismiss\"", html, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("success", "circle-check")]
+    [InlineData("warning", "triangle-alert")]
+    [InlineData("error", "circle-x")]
+    [InlineData("info", "info")]
+    public async Task ToastRegion_LeadsEachToastWithItsStatusIconAndIconLedUndo(string kind, string icon)
+    {
+        await using var h = CreateHarness();
+        var state = h.Provider.GetRequiredService<NoeAppState>();
+        await state.EnsureInitializedAsync();
+        state.ShowToast(kind, "Title", null, () => Task.CompletedTask);
+        var html = await RenderAsync<NoeToastRegion>(h.Provider);
+
+        Assert.Equal(icon, NoeToastRegion.IconFor(kind));
+        Assert.Matches($"class=\"noe-blz-toast__icon\" aria-hidden=\"true\">{SvgIcon(icon)}", html);
+        Assert.Matches($"noe-blz-toast__action[^>]*>[\\s\\S]*?{Icon("undo-2")}", html);
+    }
+
+    /// <summary>Matches a NoeIcon by name whether it renders from the sprite (<c>#icon-x</c>) or inline (<c>data-icon</c>).</summary>
+    private static string Icon(string name) => $"(?:data-icon=\"{Regex.Escape(name)}\"|#icon-{Regex.Escape(name)}\")";
+
+    /// <summary>An <c>&lt;svg&gt;</c> start tag that draws <paramref name="name"/> (inline attribute or sprite <c>&lt;use&gt;</c>).</summary>
+    private static string SvgIcon(string name) => $"<svg [^>]*(?:>\\s*<use [^>]*)?{Icon(name)}";
+
+    [Fact]
+    public void InboxProject_StatusAndThreadIconsFollowAppConventions()
+    {
+        Assert.Equal(new InboxProject.RailStatus("working", "loader-circle", "Working"), InboxProject.StatusIcon(ThreadStatus.Working));
+        Assert.Equal(new InboxProject.RailStatus("waiting", "circle-alert", "Waiting"), InboxProject.StatusIcon(ThreadStatus.Waiting));
+        Assert.Equal(new InboxProject.RailStatus("failed", "circle-x", "Failed"), InboxProject.StatusIcon(ThreadStatus.Failed));
+        static ProjectThreadTreeNode Node(ThreadKind kind) =>
+            new(new ThreadId("thr-x"), null, "x", kind, ThreadStatus.Idle, 1, null, null, [], 0, DateTimeOffset.UnixEpoch, []);
+        Assert.Equal("message-square", InboxProject.ThreadIcon(Node(ThreadKind.Side)));
+        foreach (var kind in new[] { ThreadKind.Specialist, ThreadKind.Subagent, ThreadKind.Fork })
+            Assert.Equal("git-branch", InboxProject.ThreadIcon(Node(kind)));
+    }
+
+    [Fact]
+    public async Task MainLayout_RailRowsAndTeamSwitcherAreIconLed()
+    {
+        await using var h = CreateHarness(route: "/p/noe");
+        var html = await RenderAsync<MainLayout>(h.Provider, new Dictionary<string, object?>
+        {
+            ["Body"] = (RenderFragment)(b => b.AddMarkupContent(0, "<p>body</p>"))
+        });
+
+        // Inbox and Needs You are separate icon rows; the "+ New" project action keeps a visible label.
+        Assert.Matches($"class=\"noe-rail-row noe-rail-inbox[^\"]*\"[^>]*>{SvgIcon("inbox")}", html);
+        Assert.Matches($"class=\"noe-rail-row noe-rail-needs\"[^>]*>{SvgIcon("hand")}", html);
+        Assert.Matches("aria-label=\"New multi-repo project\"[^>]*>[\\s\\S]*?<span class=\"noe-rail-add__label\">New</span>", html);
+        // Project rows expand with a chevron icon; the team switcher uses chevrons-up-down.
+        Assert.Contains("noe-rail-chevron", html, StringComparison.Ordinal);
+        Assert.Contains("data-icon=\"chevron-right\"", html, StringComparison.Ordinal);
+        Assert.Matches($"noe-team__current[^>]*>[\\s\\S]*?{Icon("chevrons-up-down")}", html);
+        // Mobile bar icon buttons carry tooltips as well as labels.
+        Assert.Contains("Search and commands", html, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -724,9 +906,9 @@ public sealed partial class BlazorUiComponentsTests
         AssertBlazorClean(sandboxes);
         AssertBlazorClean(audit);
         AssertBlazorClean(onboarding);
-        Assert.Contains("Sandboxes</h2>", sandboxes, StringComparison.Ordinal);
+        Assert.Contains("<h2 class=\"noe-section__title\">Sandboxes</h2>", sandboxes, StringComparison.Ordinal);
         Assert.Contains("<table", sandboxes, StringComparison.Ordinal);
-        Assert.Contains("Audit</h2>", audit, StringComparison.Ordinal);
+        Assert.Contains("<h2 class=\"noe-section__title\">Audit</h2>", audit, StringComparison.Ordinal);
         Assert.Contains("Golden sandbox image", Text(onboarding), StringComparison.Ordinal);
     }
 
@@ -744,11 +926,30 @@ public sealed partial class BlazorUiComponentsTests
         var section = await RenderAsync<OperationalPages>(h.Provider,
             new Dictionary<string, object?> { ["Section"] = route[1..] });
 
-        Assert.Contains($"<h1>{title}</h1>", page, StringComparison.Ordinal);
-        Assert.Contains($"<h2>{title}</h2>", section, StringComparison.Ordinal);
-        Assert.DoesNotContain("<h1>", section, StringComparison.Ordinal);
+        Assert.Contains($"<h1 class=\"noe-page__title\">{title}</h1>", page, StringComparison.Ordinal);
+        Assert.Contains($"<h2 class=\"noe-section__title\">{title}</h2>", section, StringComparison.Ordinal);
+        Assert.DoesNotContain("<h1", section, StringComparison.Ordinal);
         Assert.Contains(content, Text(page), StringComparison.Ordinal);
         Assert.Contains(content, Text(section), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task OperationalPages_DemoAnalyticsHasRefreshChartAndOnboardingProgress()
+    {
+        await using var h = CreateHarness(route: "/analytics");
+        var analytics = await RenderAsync<OperationalPages>(h.Provider);
+
+        // Demo analytics cover a fixed sample window, so the usage period filter is hidden.
+        Assert.Contains("aria-busy=\"false\"", analytics, StringComparison.Ordinal);
+        Assert.Contains("Demo data", analytics, StringComparison.Ordinal);
+        Assert.DoesNotContain("aria-label=\"Usage period\"", analytics, StringComparison.Ordinal);
+        Assert.Matches(@"<button[^>]*noe-ops__refresh[^>]*>", analytics);
+        Assert.Contains("class=\"noe-cost\"", analytics, StringComparison.Ordinal);
+
+        var onboarding = await RenderAsync<OperationalPages>(h.Provider,
+            new Dictionary<string, object?> { ["Section"] = "onboarding" });
+        Assert.Contains("aria-label=\"Onboarding progress\"", onboarding, StringComparison.Ordinal);
+        Assert.Equal(6, Regex.Count(onboarding, "class=\"noe-ops__step\""));
     }
 
     [Fact]
@@ -757,11 +958,12 @@ public sealed partial class BlazorUiComponentsTests
         var services = new ServiceCollection();
         services.AddLogging();
         services.AddSingleton<INoeRuntimeReadinessProvider>(new AsyncReadinessProvider());
+        services.AddBlueprintTestServices();
         await using var provider = services.BuildServiceProvider();
         var html = await RenderAsync<OperationalPages>(provider,
             new Dictionary<string, object?> { ["Section"] = "onboarding" });
 
-        Assert.Contains("Golden sandbox image</strong><span class=\"noe-faint\">Ready", html, StringComparison.Ordinal);
+        Assert.Contains("Golden sandbox image</strong><span class=\"noe-ops__hint\">Ready", html, StringComparison.Ordinal);
     }
 
     private sealed class AsyncReadinessProvider : INoeRuntimeReadinessProvider

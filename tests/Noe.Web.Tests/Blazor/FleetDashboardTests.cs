@@ -107,7 +107,7 @@ public sealed partial class FleetDashboardTests
     public async Task FleetDashboard_IsolatedRender_ShowsServersRunningThreadsSpendAndJetBrainsMono()
     {
         var services = new ServiceCollection();
-        services.AddLogging();
+        services.AddLogging().AddBlueprintTestServices();
         await using var provider = services.BuildServiceProvider();
 
         var html = await RenderAsync(provider);
@@ -161,21 +161,42 @@ public sealed partial class FleetDashboardTests
     }
 
     [Fact]
+    public async Task FleetDashboard_LeadsWithIconsAndBadgesServerStatusWithItsIcon()
+    {
+        await using var provider = new ServiceCollection().AddLogging().AddBlueprintTestServices().BuildServiceProvider();
+
+        var html = await RenderAsync(provider);
+
+        // Page icon tile, one icon chip per KPI, the week-over-week spend trend and status badges with icons.
+        Assert.Contains("class=\"noe-ops__pageicon\" data-icon=\"server\"", html, StringComparison.Ordinal);
+        Assert.Equal(4, Regex.Matches(html, "class=\"noe-ops__chip\"").Count);
+        Assert.Matches(@"noe-ops__trend""[^>]*data-direction=""(up|down|flat)""", html);
+        Assert.Equal(4, Regex.Matches(html, @"noe-fleet__statuslabel""[^>]*data-icon=""circle-check""").Count);
+        Assert.Contains("aria-label=\"Copy hostname alpha\"", html, StringComparison.Ordinal);
+        Assert.Matches(@"noe-fleet__meterlabel""><svg[^>]*>\s*<use href=""[^""]*#icon-cpu""", html);
+
+        // A small fleet stretches across wide screens: the server grid auto-fits instead of leaving empty tracks.
+        var css = File.ReadAllText(Path.Combine(FindRepoRoot(), "src", "Noe.Web", "wwwroot", "css", "fleet-ops.css"));
+        Assert.Matches(@"\.noe-fleet__servers\s*\{[^}]*repeat\(auto-fit, minmax\(min\(100%, 16rem\), 1fr\)\)", css);
+        Assert.DoesNotContain("max-width: 48rem", css, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task FleetDashboard_EmbeddedRender_UsesSectionHeadingWithoutPageChrome()
     {
-        await using var provider = new ServiceCollection().AddLogging().BuildServiceProvider();
+        await using var provider = new ServiceCollection().AddLogging().AddBlueprintTestServices().BuildServiceProvider();
 
         var standalone = await RenderAsync(provider);
-        Assert.Contains("class=\"noe-blz-page noe-fleet\"", standalone, StringComparison.Ordinal);
-        Assert.Contains("<h1>Fleet &amp; Spend</h1>", standalone, StringComparison.Ordinal);
+        Assert.Contains("class=\"noe-page noe-page--wide noe-fleet\"", standalone, StringComparison.Ordinal);
+        Assert.Contains("<h1 class=\"noe-page__title\">Fleet &amp; Spend</h1>", standalone, StringComparison.Ordinal);
         Assert.DoesNotContain("data-embedded", standalone, StringComparison.Ordinal);
 
         var embedded = await RenderAsync(provider, new Dictionary<string, object?> { [nameof(FleetDashboard.Embedded)] = true });
-        Assert.Contains("class=\"noe-fleet\"", embedded, StringComparison.Ordinal);
+        Assert.Contains("class=\"noe-fleet noe-stack noe-stack--lg\"", embedded, StringComparison.Ordinal);
         Assert.Contains("data-embedded=\"true\"", embedded, StringComparison.Ordinal);
-        Assert.Contains("<h2>Fleet &amp; Spend</h2>", embedded, StringComparison.Ordinal);
+        Assert.Contains("<h2 class=\"noe-section__title\">Fleet &amp; Spend</h2>", embedded, StringComparison.Ordinal);
         Assert.DoesNotContain("<h1", embedded, StringComparison.Ordinal);
-        Assert.DoesNotContain("noe-blz-page", embedded, StringComparison.Ordinal);
+        Assert.DoesNotContain("noe-page--wide", embedded, StringComparison.Ordinal);
         Assert.Contains("data-fleet-spend-form", embedded, StringComparison.Ordinal);
 
         // PageTitle is only emitted standalone: the source keeps it behind the Embedded guard.
@@ -199,7 +220,7 @@ public sealed partial class FleetDashboardTests
             [new("n1", "omega", "worker", true, 10, 1024, 4096, 15, 50, 1, 7, 3, 2, 600, now),
              new("n2", "beta", "worker", false, 0, 0, 4096, 15, 50, 0, 12, 0, 0, 600, now)],
             rows, rows, trend);
-        await using var provider = new ServiceCollection().AddLogging().BuildServiceProvider();
+        await using var provider = new ServiceCollection().AddLogging().AddBlueprintTestServices().BuildServiceProvider();
 
         var html = Text(await RenderAsync(provider, new Dictionary<string, object?>
         {
@@ -248,7 +269,7 @@ public sealed partial class FleetDashboardTests
             ]);
 
         var services = new ServiceCollection();
-        services.AddLogging();
+        services.AddLogging().AddBlueprintTestServices();
         await using var provider = services.BuildServiceProvider();
 
         var html = await RenderAsync(provider, new Dictionary<string, object?>

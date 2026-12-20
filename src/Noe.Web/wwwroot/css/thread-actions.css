@@ -1,6 +1,7 @@
 /* Personal thread actions in the sidebar (InboxProject.razor): pin, unread, snooze, archive, rename, filter.
-   Everything is scoped to .noe-thread-* so the parent sidebar's .noe-rail-row markup and styling stay untouched.
-   Rows stay 32px on desktop and 44px touch targets on mobile; the action button appears only on hover/focus. */
+   Everything is scoped to .noe-thread-* so the parent sidebar's .noe-rail-row markup and styling stay untouched
+   (app-shell.css owns the rail). Rows stay 32px on desktop and 44px touch targets on mobile; the BbDropdownMenu
+   trigger appears on hover/focus, and the menu itself is Bb-styled and portaled. */
 
 .noe-thread-row {
   position: relative;
@@ -33,7 +34,8 @@
 }
 
 .noe-thread-flag + .noe-thread-flag,
-.noe-thread-row .noe-blz-pulse + .noe-thread-flag {
+.noe-thread-row .noe-blz-pulse + .noe-thread-flag,
+.noe-thread-row .noe-icon + .noe-thread-flag {
   margin-inline-start: var(--noe-space-1);
 }
 
@@ -45,44 +47,54 @@
 }
 
 .noe-thread-flag--pin {
-  inline-size: 6px;
-  block-size: 6px;
-  border-radius: 1px;
-  background: var(--noe-text-faint);
-  transform: rotate(45deg);
+  color: var(--noe-text-faint);
+}
+
+/* Status icons: working spins (app-shell .noe-rail-spin), waiting asks, failed stops. Scoped through the row so they
+   win over the shared "rail icons are faint" rule. */
+.noe-thread-row .noe-rail-row .noe-thread-flag--status {
+  color: var(--noe-status-working);
+}
+
+.noe-thread-row .noe-rail-row .noe-thread-flag--status[data-status="waiting"] {
+  color: var(--noe-status-waiting);
+}
+
+.noe-thread-row .noe-rail-row .noe-thread-flag--status[data-status="failed"] {
+  color: var(--noe-status-failed);
 }
 
 .noe-thread-flag--hidden {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--noe-space-1);
   font-size: var(--noe-text-2xs);
   color: var(--noe-text-faint);
 }
 
-/* ---------------------------------------------------------------- action button */
+/* ---------------------------------------------------------------- action button (BbDropdownMenu trigger) */
 
+/* Bb wraps the trigger in a display:contents element, so the button is positioned against the row. */
 .noe-thread-more {
   position: absolute;
   inset-inline-end: var(--noe-space-1);
   inset-block-start: 50%;
   translate: 0 -50%;
-  display: inline-grid;
-  place-items: center;
   inline-size: 24px;
   block-size: 24px;
+  min-block-size: 24px;
   padding: 0;
-  border: 0;
   border-radius: var(--noe-radius-xs);
-  background: transparent;
   color: var(--noe-text-muted);
-  font: inherit;
   line-height: 1;
-  cursor: pointer;
   opacity: 0;
   transition: opacity var(--noe-dur-fast) var(--noe-ease), background-color var(--noe-dur-fast) var(--noe-ease);
 }
 
-.noe-thread-row:hover > .noe-thread-more,
-.noe-thread-row:focus-within > .noe-thread-more,
-.noe-thread-row[data-menu-open] > .noe-thread-more {
+.noe-thread-row:hover .noe-thread-more,
+.noe-thread-row:focus-within .noe-thread-more,
+.noe-thread-row[data-menu-open] .noe-thread-more,
+.noe-thread-more:focus-visible {
   opacity: 1;
 }
 
@@ -93,52 +105,20 @@
 }
 
 .noe-thread-more:focus-visible {
-  opacity: 1;
-  outline: 2px solid var(--noe-accent);
+  outline: 2px solid var(--noe-focus-ring);
   outline-offset: -2px;
 }
 
-/* ---------------------------------------------------------------- menu */
+/* ---------------------------------------------------------------- menu (portaled BbDropdownMenuContent) */
 
 .noe-thread-menu {
-  position: absolute;
-  inset-inline-end: var(--noe-space-1);
-  inset-block-start: calc(100% - 2px);
-  z-index: 30;
-  display: flex;
-  flex-direction: column;
-  min-inline-size: 176px;
-  padding: var(--noe-space-1);
-  border-radius: var(--noe-radius-md);
-  background: var(--noe-surface-3);
-  box-shadow: var(--noe-shadow-overlay);
+  min-inline-size: 12rem;
 }
 
-.noe-thread-menu > button {
-  display: flex;
-  align-items: center;
-  min-block-size: 28px;
-  padding: 0 var(--noe-space-2);
-  border: 0;
-  border-radius: var(--noe-radius-xs);
-  background: transparent;
-  color: var(--noe-text);
-  font: inherit;
-  font-size: var(--noe-text-sm);
-  text-align: start;
-  cursor: pointer;
-}
-
-.noe-thread-menu > button:hover,
-.noe-thread-menu > button:focus-visible {
-  background: var(--noe-surface-hover);
-  outline: none;
-}
-
-.noe-thread-menu__sep {
-  margin: var(--noe-space-1) 0;
-  border: 0;
-  border-block-start: 1px solid var(--noe-border);
+.noe-thread-menu__icon {
+  flex: none;
+  margin-inline-end: var(--noe-space-2);
+  color: var(--noe-text-muted);
 }
 
 /* ---------------------------------------------------------------- rename, filter, hidden toggle */
@@ -148,7 +128,7 @@
   display: flex;
   min-inline-size: 0;
   margin-block: 2px;
-  padding-inline-start: var(--noe-space-6);
+  padding-inline-start: var(--noe-space-8);
 }
 
 .noe-thread-rename__input,
@@ -172,14 +152,30 @@
 }
 
 .noe-thread-filter {
-  padding: 2px var(--noe-space-1) 2px var(--noe-space-6);
+  position: relative;
+  padding: 2px var(--noe-space-1) 2px var(--noe-space-8);
+}
+
+.noe-thread-filter__icon {
+  position: absolute;
+  inset-inline-start: calc(var(--noe-space-8) + var(--noe-space-2));
+  inset-block-start: 50%;
+  translate: 0 -50%;
+  color: var(--noe-text-faint);
+  pointer-events: none;
+}
+
+.noe-thread-filter .noe-thread-filter__input {
+  padding-inline-start: calc(var(--noe-space-2) + 12px + var(--noe-space-1-5));
 }
 
 .noe-thread-hidden-toggle {
-  display: block;
+  display: flex;
+  align-items: center;
+  gap: var(--noe-space-1-5);
   inline-size: 100%;
   min-block-size: 28px;
-  padding: 0 var(--noe-space-2) 0 var(--noe-space-6);
+  padding: 0 var(--noe-space-2) 0 var(--noe-space-8);
   border: 0;
   background: transparent;
   color: var(--noe-text-faint);
@@ -196,7 +192,7 @@
 
 /* ---------------------------------------------------------------- touch / mobile */
 
-@media (max-width: 860px) {
+@media (max-width: 860px), (pointer: coarse) {
   .noe-thread-row,
   .noe-thread-row > .noe-rail-row {
     min-block-size: 44px;
@@ -211,10 +207,10 @@
     inset-inline-end: 0;
     inline-size: 44px;
     block-size: 44px;
+    min-block-size: 44px;
     opacity: 0.6;
   }
 
-  .noe-thread-menu > button,
   .noe-thread-hidden-toggle {
     min-block-size: 44px;
   }

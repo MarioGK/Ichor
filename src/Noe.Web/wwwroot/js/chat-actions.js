@@ -1,6 +1,7 @@
 // Conversation actions for BotStream.razor (ES module, Blazor interop: attach/detach only).
 // Find in transcript (Mod+F, Enter / Shift+Enter, F3, Esc), previous/next user turn (Alt+Shift+Up/Down),
-// copy or quote the selected transcript text, and browser read-aloud (speechSynthesis).
+// copy or quote the selected transcript text, browser read-aloud (speechSynthesis), copy a link to one message,
+// empty-thread suggestions (fill the composer) and the "N new" count on the Scroll-to-Latest button.
 //
 // The transcript DOM belongs to Blazor and keeps streaming while these run, so this module never edits it:
 // find matches are painted with the CSS Custom Highlight API, and state lives in data-* attributes on the
@@ -67,6 +68,17 @@ export function quoteMarkdown(selection, existing = "") {
   const quoted = body.split("\n").map(line => (line ? `> ${line}` : ">")).join("\n");
   const before = String(existing ?? "").replace(/\s+$/, "");
   return (before ? `${before}\n\n` : "") + `${quoted}\n\n`;
+}
+
+/** Absolute link to one message row: the current page without its query or fragment, plus #anchor. */
+export function messageLink(href, anchor) {
+  const base = String(href ?? "").replace(/[?#].*$/, "");
+  return anchor ? `${base}#${encodeURIComponent(anchor)}` : base;
+}
+
+/** Label of the Scroll-to-Latest count ("" hides it; caps at 99+). */
+export function newCountLabel(count) {
+  return count > 99 ? "99+" : count > 0 ? String(count) : "";
 }
 
 /** Collapses whitespace so speech engines don't pause on layout newlines; caps very long replies. */
@@ -210,7 +222,13 @@ function updateCount(ctx) {
   if (count) count.textContent = label;
   find?.toggleAttribute("data-no-results", !!ctx.query && ctx.matches.length === 0);
   ctx.root.querySelectorAll("[data-chat-action='find-prev'], [data-chat-action='find-next']")
-    .forEach(button => { button.disabled = ctx.matches.length === 0; });
+    .forEach(button => {
+      // BbButton mirrors disabled into aria-disabled and tabindex; keep all three in step.
+      const off = ctx.matches.length === 0;
+      button.disabled = off;
+      button.setAttribute("aria-disabled", off ? "true" : "false");
+      button.tabIndex = off ? -1 : 0;
+    });
 }
 
 function revealActive(ctx) {
@@ -354,11 +372,94 @@ async function copySelection(ctx) {
   hideSelbar(ctx);
 }
 
+function composerField() {
+  if (typeof document === "undefined") return null;
+  // The composer is owned by VoiceComposer.razor; an input event flows through its existing @bind and draft store.
+  return document.querySelector("[data-noe-composer] textarea:not([disabled]), textarea.noe-vcomposer__input:not([disabled])");
+}
+
+/** Composer text after adding <paramref name="text"/>: appended after a blank line when something is typed already. */
+export function composerText(existing, text) {
+  const before = String(existing ?? "").replace(/\s+$/, "");
+  const added = String(text ?? "");
+  return before ? `${before}\n\n${added}` : added;
+}
+
+/**
+ * Puts text in the Bot composer (after anything already typed) and focuses it. QueuedDrafts calls this to edit a
+ * held draft; empty-thread suggestions use it too. Returns false when no composer is on the page.
+ */
+export function fillComposer(text) {
+  const composer = composerField();
+  if (!composer) return false;
+  composer.value = composerText(composer.value, text);
+  composer.dispatchEvent(new Event("input", { bubbles: true }));
+  composer.focus();
+  composer.setSelectionRange?.(composer.value.length, composer.value.length);
+  return true;
+}
+
+function suggest(ctx, button) {
+  const text = button?.getAttribute("data-suggestion");
+  if (!text) return;
+  if (fillComposer(text)) announce(ctx, "Suggestion added to the composer");
+}
+
+async function shareMessage(ctx, button) {
+  const anchor = button?.getAttribute("data-message-anchor");
+  if (!anchor) return;
+  const ok = await copyToClipboard(messageLink(location.href, anchor));
+  announce(ctx, ok ? "Link to message copied" : "Copy failed");
+  if (!ok) return;
+  button.setAttribute("data-copied", "true");
+  clearTimeout(button._noeCopiedTimer);
+  button._noeCopiedTimer = setTimeout(() => button.removeAttribute("data-copied"), 1800);
+}
+
+/** Opening a copied message link scrolls that row into view and flashes it once. */
+function revealHashTarget(ctx) {
+  const id = decodeURIComponent(location.hash.slice(1));
+  if (!id.startsWith("noe-msg-")) return;
+  const row = document.getElementById(id);
+  if (!row || !ctx.root.contains(row)) return;
+  row.scrollIntoView({ block: "center" });
+  row.setAttribute("data-flash", "true");
+  setTimeout(() => row.removeAttribute("data-flash"), 2400);
+}
+
+// ---------------------------------------------------------------------------- new-message count
+
+const ROW_SELECTOR = ".noe-bmsg, .noe-bpulse, .noe-tool-group, .noe-stream__needs, .noe-soulchip";
+
+function nearBottom(stream) {
+  return stream.scrollHeight - stream.scrollTop - stream.clientHeight < 64;
+}
+
+function paintNewCount(ctx) {
+  const count = ctx.root.querySelector(".noe-stream__jumpcount");
+  const jump = ctx.root.querySelector(".noe-stream__jump");
+  const label = newCountLabel(ctx.unseen);
+  if (count && count.textContent !== label) count.textContent = label;
+  jump?.toggleAttribute("data-has-new", ctx.unseen > 0);
+  jump?.setAttribute("aria-label", ctx.unseen > 0 ? `Scroll to latest message (${ctx.unseen} new)` : "Scroll to latest message");
+}
+
+function onRowsAdded(ctx, mutations) {
+  const { stream } = parts(ctx.root);
+  if (!stream || nearBottom(stream)) return;
+  let added = 0;
+  for (const m of mutations)
+    for (const node of m.addedNodes)
+      if (node.nodeType === 1 && node.matches?.(ROW_SELECTOR)) added++;
+  if (!added) return;
+  ctx.unseen += added;
+  paintNewCount(ctx);
+}
+
 async function quoteSelection(ctx) {
   const text = selectionInside(ctx)?.toString() || ctx.selectionText;
   if (!text) return;
-  // The composer is owned by VoiceComposer.razor; an input event flows through its existing @bind and draft store.
-  const composer = document.querySelector("[data-noe-composer] textarea:not([disabled]), textarea.noe-vcomposer__input:not([disabled])");
+  const composer = composerField();
   hideSelbar(ctx);
   globalThis.getSelection?.()?.removeAllRanges();
   if (!composer) {
@@ -385,7 +486,6 @@ function setSpeaking(button, on) {
   if (!button) return;
   button.setAttribute("aria-pressed", on ? "true" : "false");
   button.setAttribute("aria-label", on ? "Stop reading aloud" : "Read message aloud");
-  button.title = on ? "Stop reading" : "Read aloud";
 }
 
 function stopSpeaking(ctx) {
@@ -437,6 +537,8 @@ function run(ctx, action, source) {
     case "copy-selection": return copySelection(ctx);
     case "quote-selection": return quoteSelection(ctx);
     case "read-aloud": return toggleReadAloud(ctx, source);
+    case "share-message": return shareMessage(ctx, source);
+    case "suggest": return suggest(ctx, source);
     default: return undefined;
   }
 }
@@ -448,7 +550,8 @@ export function attach(root) {
   const { signal } = controller;
   const ctx = {
     root, controller, mac: detectMac(), query: "", matches: [], active: -1,
-    returnFocus: null, refreshTimer: 0, statusTimer: 0, selectionText: "", speaking: null, observer: null
+    returnFocus: null, refreshTimer: 0, statusTimer: 0, selectionText: "", speaking: null, observer: null,
+    rowObserver: null, unseen: 0
   };
   roots.set(root, ctx);
 
@@ -499,6 +602,10 @@ export function attach(root) {
   }, { signal });
   parts(root).stream?.addEventListener("scroll", () => {
     if (root.hasAttribute("data-selection")) syncSelbar(ctx);
+    if (ctx.unseen && nearBottom(parts(root).stream)) {
+      ctx.unseen = 0;
+      paintNewCount(ctx);
+    }
   }, { passive: true, signal });
 
   // Streaming tokens replace text nodes: re-run an open find without moving the user's place.
@@ -510,6 +617,12 @@ export function attach(root) {
   const { inner } = parts(root);
   if (inner) ctx.observer.observe(inner, { childList: true, subtree: true, characterData: true });
 
+  // Rows that arrive while the reader is scrolled up feed the Scroll-to-Latest count.
+  ctx.rowObserver = new MutationObserver(mutations => onRowsAdded(ctx, mutations));
+  if (inner) ctx.rowObserver.observe(inner, { childList: true });
+
+  if (location.hash) setTimeout(() => { if (roots.get(root) === ctx) revealHashTarget(ctx); }, 300);
+
   signal.addEventListener("abort", () => clearTimeout(selTimer));
 }
 
@@ -519,8 +632,19 @@ export function detach(root) {
   roots.delete(root);
   ctx.controller.abort();
   ctx.observer?.disconnect();
+  ctx.rowObserver?.disconnect();
   clearTimeout(ctx.refreshTimer);
   clearTimeout(ctx.statusTimer);
   if (ctx.speaking) stopSpeaking(ctx);
   if (ctx.matches.length) clearPaint();
+}
+
+/**
+ * Shares (or copies) the canonical link for a project view. ProjectViewMenu calls this from its Bb menu item,
+ * one interop round trip after the click, while the click's user activation is still valid.
+ * Returns the status line to announce ("" when the user cancels the share sheet).
+ */
+export async function shareLink(path) {
+  const { shareProjectLink } = await import("./noe-share-link.js");
+  return shareProjectLink(path, location.origin, navigator);
 }

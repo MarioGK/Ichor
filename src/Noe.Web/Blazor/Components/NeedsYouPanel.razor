@@ -1,12 +1,21 @@
 @* Global Needs You queue: every open request across projects, answerable inline. *@
-<section id="needs-you" class="noe-needspanel" aria-labelledby="noe-needs-title">
-    <header class="noe-needspanel__head">
-        <h2 id="noe-needs-title">Needs You</h2>
-        <span class="noe-needspanel__count noe-num">@Open.Count</span>
+<section id="needs-you" class="noe-section noe-needspanel" aria-labelledby="noe-needs-title">
+    <header class="noe-section__header noe-needspanel__head">
+        <div class="noe-cluster noe-home__sectionhead">
+            <NoeIcon Name="hand" Class="noe-home__sectionicon" />
+            <h2 id="noe-needs-title" class="noe-section__title">Needs You</h2>
+            @if (Open.Count > 0)
+            {
+                <BbBadge Class="noe-needspanel__count noe-num">@Open.Count</BbBadge>
+            }
+        </div>
     </header>
     @if (Open.Count == 0)
     {
-        <p class="noe-needspanel__empty">You're all caught up. Bots will ask here when they need a decision.</p>
+        <BbEmpty Class="noe-needspanel__empty" Size="EmptySize.Small" Title="You're all caught up"
+                 Description="Bots will ask here when they need a decision.">
+            <Icon><NoeIcon Name="circle-check" /></Icon>
+        </BbEmpty>
     }
     else
     {

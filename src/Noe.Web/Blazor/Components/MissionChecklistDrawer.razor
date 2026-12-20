@@ -1,27 +1,58 @@
-@* Live Mission Checklist (numbered steps, no columns): slim sticky progress header + expandable / dockable panel with numbered
-   Missions, live 1-line worker heartbeats, flat Up Next todos, collapsed Completed. *@
+@* Live Mission Checklist (numbered steps, no columns): slim sticky progress header (list-checks icon, title, x/y done, worker /
+   needs-you chips with their icons that wrap instead of truncating, BbProgress) + expandable / dockable panel with numbered
+   Missions (status badge with its icon), live 1-line worker heartbeats, flat Up Next todos, collapsed Completed and an icon
+   empty state. side-pane.css *@
 <section class="noe-checklist @(Docked ? "noe-checklist--docked" : null)" data-noe-checklist data-expanded="@(_expanded ? "true" : "false")"
          aria-labelledby="noe-checklist-title-@_instanceId">
     <header class="noe-checklist__head">
         <button type="button" class="noe-checklist__toggle noe-blz-touch" aria-expanded="@(_expanded ? "true" : "false")"
                 aria-controls="noe-checklist-panel-@_instanceId" @onclick="ToggleExpanded">
+            <NoeIcon Name="list-checks" Size="NoeSize.Sm" Class="noe-checklist__icon" />
             <span class="noe-checklist__heading">
                 <span id="noe-checklist-title-@_instanceId" class="noe-checklist__title">Mission checklist</span>
-                <span class="noe-checklist__summary noe-num" data-needs-you="@(View.NeedsYouCount > 0 ? "true" : "false")">@(View.TotalCount > 0 ? View.Summary : "No tasks yet")</span>
+                @if (View.TotalCount > 0)
+                {
+                    @* Screen readers get the full one-line summary; the visible chips below wrap instead of truncating. *@
+                    <span class="noe-sr-only noe-checklist__summary">@View.Summary</span>
+                    <span class="noe-checklist__count noe-num" aria-hidden="true">@View.DoneCount/@View.TotalCount done</span>
+                }
+                else
+                {
+                    <span class="noe-checklist__count">No tasks yet</span>
+                }
             </span>
-            <span class="noe-checklist__chevron" aria-hidden="true"></span>
+            <NoeIcon Name="chevron-down" Size="NoeSize.Xs" Class="noe-checklist__chevron" />
         </button>
-        <div class="noe-checklist__progress" role="progressbar" aria-label="Checklist progress"
-             aria-valuemin="0" aria-valuemax="100" aria-valuenow="@View.ProgressPercent">
-            <span class="noe-checklist__bar" style="@($"width:{View.ProgressPercent}%")"></span>
-        </div>
+        @if (View.ActiveWorkers > 0 || View.NeedsYouCount > 0)
+        {
+            <span class="noe-checklist__chips" aria-hidden="true">
+                @if (View.ActiveWorkers > 0)
+                {
+                    <BbBadge Variant="BadgeVariant.SoftInfo" Class="noe-checklist__chip noe-num" data-state="running">
+                        <NoeIcon Name="cpu" Size="NoeSize.Xs" />@View.ActiveWorkers @(View.ActiveWorkers == 1 ? "worker" : "workers") active
+                    </BbBadge>
+                }
+                @if (View.NeedsYouCount > 0)
+                {
+                    <BbBadge Variant="BadgeVariant.SoftWarning" Class="noe-checklist__chip noe-num" data-state="needs-you"><NoeIcon Name="circle-alert" Size="NoeSize.Xs" />@View.NeedsYouCount needs you</BbBadge>
+                }
+            </span>
+        }
         @if (OnDock.HasDelegate)
         {
-            <button type="button" class="noe-btn noe-btn--ghost noe-btn--icon noe-btn--sm noe-blz-touch noe-checklist__dock"
-                    aria-label="@(Docked ? "Undock checklist" : "Dock checklist to the right panel")" @onclick="() => OnDock.InvokeAsync(!Docked)">
-                <NoeIcon Name="panel-right" Size="NoeSize.Sm" />
-            </button>
+            <BbTooltip DelayDuration="400" Placement="PopoverPlacement.Bottom">
+                <BbTooltipTrigger AsChild>
+                    <BbButton Variant="ButtonVariant.Ghost" Size="ButtonSize.IconSmall" Class="noe-checklist__dock noe-blz-touch"
+                              AriaLabel="@(Docked ? "Undock checklist" : "Dock checklist to the right panel")"
+                              OnClick="() => OnDock.InvokeAsync(!Docked)">
+                        <NoeIcon Name="panel-right" Size="NoeSize.Sm" />
+                    </BbButton>
+                </BbTooltipTrigger>
+                <BbTooltipContent Class="noe-sidepane__tip">@(Docked ? "Undock checklist" : "Dock to the right panel")</BbTooltipContent>
+            </BbTooltip>
         }
+        <BbProgress Value="View.ProgressPercent" Class="noe-checklist__progress" IndicatorClass="noe-checklist__bar"
+                    aria-label="Checklist progress" aria-valuetext="@(View.TotalCount > 0 ? View.Summary : "No tasks yet")" />
     </header>
 
     @if (_expanded)
@@ -29,7 +60,18 @@
         <div id="noe-checklist-panel-@_instanceId" class="noe-checklist__panel">
             @if (View.TotalCount == 0)
             {
-                <p class="noe-checklist__empty">Nothing planned yet. Ask the Project Bot what you’d like to accomplish. The bot will create and update the checklist here.</p>
+                <BbEmpty Size="EmptySize.Small" Class="noe-checklist__empty noe-sp-empty" Title="Nothing planned yet"
+                         Description="Ask the Project Bot what you’d like to accomplish. It creates and updates the checklist here.">
+                    <Icon><NoeIcon Name="list-checks" /></Icon>
+                    <ChildContent>
+                        @if (CanAskForPlan)
+                        {
+                            <BbButton Size="ButtonSize.Small" Class="noe-blz-touch" Loading="_asking" LoadingText="Asking…" OnClick="AskForPlanAsync">
+                                <NoeIcon Name="bot" Size="NoeSize.Xs" />Ask the bot for a plan
+                            </BbButton>
+                        }
+                    </ChildContent>
+                </BbEmpty>
             }
 
             @foreach (var mission in View.Missions)
@@ -63,12 +105,13 @@
                                     aria-controls="@stepsId" @onclick="() => ToggleMission(mission)">
                                 <span class="noe-mission__title">@mission.Title</span>
                                 <span class="noe-mission__meta">
-                                    <span class="noe-mission__status">@status</span>
+                                    <span class="noe-sr-only">@status,</span>
                                     <span class="noe-mission__pct noe-num">@mission.ProgressPercent% complete</span>
                                 </span>
-                                <span class="noe-checklist__chevron noe-mission__chevron" aria-hidden="true"></span>
+                                <NoeIcon Name="chevron-down" Size="NoeSize.Xs" Class="noe-checklist__chevron noe-mission__chevron" />
                             </button>
                         </h3>
+                        <BbBadge Variant="@MissionBadge(missionState)" Class="noe-mission__status" data-state="@missionState" aria-hidden="true"><NoeIcon Name="@MissionIcon(missionState)" Size="NoeSize.Xs" Class="@(missionState == "running" ? "noe-sp-spin" : null)" />@status</BbBadge>
                     </header>
                     <div class="noe-mission__segments" aria-hidden="true">
                         @for (var i = 0; i < mission.Steps.Count; i++)
@@ -92,10 +135,10 @@
                         </ol>
                         @if (hiddenDone > 0)
                         {
-                            <button type="button" class="noe-mission__donecollapsed" @onclick="() => _showCompleted = true">
-                                <span class="noe-mstep__box" data-state="done" aria-hidden="true">✓</span>
+                            <BbButton Variant="ButtonVariant.Ghost" Size="ButtonSize.Small" Class="noe-mission__donecollapsed" OnClick="() => _showCompleted = true">
+                                <NoeIcon Name="circle-check" Size="NoeSize.Xs" Class="noe-mission__doneicon" />
                                 @hiddenDone @(hiddenDone == 1 ? "step" : "steps") done
-                            </button>
+                            </BbButton>
                         }
                     }
                 </article>
@@ -104,7 +147,8 @@
             @if (View.UpNext.Count > 0)
             {
                 <section class="noe-upnext" aria-labelledby="noe-upnext-title-@_instanceId">
-                    <h3 id="noe-upnext-title-@_instanceId" class="noe-upnext__title">Up next</h3>
+                    <h3 id="noe-upnext-title-@_instanceId" class="noe-upnext__title noe-sp-sectiontitle"><NoeIcon Name="list-todo" Size="NoeSize.Xs" />Up next
+                        <BbBadge Variant="BadgeVariant.Secondary" Class="noe-sp-count noe-num">@View.UpNext.Count</BbBadge></h3>
                     <ul class="noe-upnext__list" role="list">
                         @foreach (var item in View.UpNext)
                         {
@@ -116,10 +160,10 @@
 
             @if (View.Completed.Count > 0)
             {
-                <button type="button" class="noe-checklist__completed noe-blz-touch" aria-expanded="@(_showCompleted ? "true" : "false")"
-                        @onclick="() => _showCompleted = !_showCompleted">
-                    @(_showCompleted ? "Hide completed" : $"Show completed ({View.Completed.Count})")
-                </button>
+                <BbButton Variant="ButtonVariant.Ghost" Size="ButtonSize.Small" Class="noe-checklist__completed noe-blz-touch"
+                          aria-expanded="@(_showCompleted ? "true" : "false")" OnClick="() => _showCompleted = !_showCompleted">
+                    <NoeIcon Name="@(_showCompleted ? "eye-off" : "circle-check")" Size="NoeSize.Xs" />@(_showCompleted ? "Hide completed" : $"Show completed ({View.Completed.Count})")
+                </BbButton>
                 @if (_showCompleted)
                 {
                     <ul class="noe-upnext__list noe-upnext__list--done" role="list" aria-label="Completed">
@@ -142,6 +186,7 @@
     private bool _expanded;
     private bool _showCompleted;
     private bool _initialized;
+    private bool _asking;
     private readonly Dictionary<string, bool> _missionOpen = new(StringComparer.Ordinal);
 
     /// <summary>Explicit snapshot (tests / previews); defaults to the focused Project's live workboard.</summary>
@@ -175,6 +220,41 @@
     }
 
     private void ToggleExpanded() => _expanded = !_expanded;
+
+    private static BadgeVariant MissionBadge(string state) => state switch
+    {
+        "needs-you" => BadgeVariant.SoftWarning,
+        "failed" => BadgeVariant.SoftDestructive,
+        "running" => BadgeVariant.SoftInfo,
+        "done" => BadgeVariant.SoftSuccess,
+        _ => BadgeVariant.Outline
+    };
+
+    private static string MissionIcon(string state) => state switch
+    {
+        "needs-you" => "circle-alert",
+        "failed" => "circle-x",
+        "running" => "loader-circle",
+        "done" => "circle-check",
+        _ => "circle-dashed"
+    };
+
+    private bool CanAskForPlan => !Showcase && Snapshot is null && State.FocusedProject is not null;
+
+    private async Task AskForPlanAsync()
+    {
+        if (_asking)
+            return;
+        _asking = true;
+        try
+        {
+            await State.SendMessageAsync("Plan the next steps for this project and add them to the mission checklist.");
+        }
+        finally
+        {
+            _asking = false;
+        }
+    }
 
     // Missions start open while they still have work; finished ones fold down to their progress header.
     private bool IsMissionOpen(NoeMission mission) =>

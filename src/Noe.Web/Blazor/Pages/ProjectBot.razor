@@ -2,20 +2,40 @@
 @using Microsoft.AspNetCore.Components.Sections
 @page "/p/{Slug}"
 @page "/p/{Slug}/t/{WorkerThreadId}"
-@* Bot-first Project screen: one eternal Project Bot per Project. Sticky Live Mission Checklist, Smart Bot Stream,
-   3-tier Voice Composer and the side pane (Code / Diffs / Workers / Terminal / Soul / Routines). *@
+@* Bot-first Project screen: one eternal Project Bot per Project. Header (title, PR proof, panel and view menus plus
+   the conversation tools), Live Mission Checklist, Smart Bot Stream, Voice Composer and the side pane
+   (Code / Diffs / Threads / Terminal / Soul / Routines). Phones move the title and tools into the app bar
+   (SectionContent "mobile-project") and open the tools as a bottom sheet. *@
 <PageTitle>@(Project?.Name ?? Slug) Bot · Noe</PageTitle>
 
 @if (!_loaded && Project is null)
 {
-    <section class="noe-blz-page noe-blz-empty" aria-busy="true"><p class="noe-muted">Opening the Project Bot…</p></section>
+    <section class="noe-botpage-loading" aria-busy="true" aria-label="Opening the Project Bot">
+        <div class="noe-botpage-loading__head">
+            <BbSkeleton Shape="SkeletonShape.Circular" Width="34px" Height="34px" />
+            <div class="noe-stack noe-stack--sm">
+                <BbSkeleton Width="12rem" Height="1rem" />
+                <BbSkeleton Width="8rem" Height="0.75rem" />
+            </div>
+        </div>
+        <div class="noe-botpage-loading__stream">
+            <BbSkeleton Class="noe-botpage-loading__bubble" Height="3.5rem" />
+            <BbSkeleton Width="85%" Height="1rem" />
+            <BbSkeleton Width="70%" Height="1rem" />
+            <BbSkeleton Width="40%" Height="1rem" />
+        </div>
+        <p class="noe-sr-only" role="status">Opening the Project Bot…</p>
+    </section>
 }
 else if (Project is null)
 {
-    <section class="noe-blz-page noe-blz-empty" aria-labelledby="noe-pb-missing">
-        <h1 id="noe-pb-missing">No project “@Slug”</h1>
-        <p class="noe-muted">It may belong to another team, or it was archived.</p>
-        <a class="noe-btn noe-btn--accent" href="/">Back to inbox</a>
+    <section class="noe-page noe-botpage-missing" aria-labelledby="noe-pb-missing">
+        <div class="noe-botpage-missing__body">
+            <span class="noe-botpage-missing__icon" aria-hidden="true"><NoeIcon Name="folder" /></span>
+            <h1 id="noe-pb-missing" class="noe-page__title">No project “@Slug”</h1>
+            <p class="noe-page__description">It may belong to another team, or it was archived.</p>
+            <BbButton Href="/">Back to inbox</BbButton>
+        </div>
     </section>
 }
 else
@@ -25,6 +45,7 @@ else
     var workers = State.Checklist.ActiveWorkers;
     var working = Project.Status == ThreadStatus.Working || workers > 0;
     var threads = ThreadBadgeCount;
+    var threadLabel = threads > 99 ? "99+" : threads.ToString(CultureInfo.InvariantCulture);
     var viewHref = ViewHref(Project.Slug, WorkerThreadId);
     var viewLabel = WorkerThreadId is null ? $"{Project.Name} Bot" : $"{Project.Name} · {WorkerThreadId}";
     <SectionContent SectionName="mobile-project">
@@ -32,137 +53,169 @@ else
             <span class="noe-app__botname">@Project.Name Bot</span>
             @if (State.LatestPow is { } proof)
             {
-                <span class="noe-mobile-proof noe-num">#@proof.PrNumber</span>
+                <span class="noe-mobile-proof noe-num" data-state="@PowToken(proof)"><NoeIcon Name="git-pull-request" Size="NoeSize.Xs" />#@proof.PrNumber</span>
             }
             @if (working)
             {
                 <span class="noe-blz-pulse" aria-label="Working" role="img"></span>
             }
         </a>
-        <button type="button" class="noe-btn noe-btn--ghost noe-blz-touch noe-app__threads"
-                aria-label="@($"Open Threads ({threads})")" title="Threads"
-                aria-expanded="@(PaneOpen && State.SidePaneTab == NoeSidePaneTab.Workers ? "true" : "false")"
-                @onclick="() => TogglePane(NoeSidePaneTab.Workers)">
+        <BbButton Variant="ButtonVariant.Ghost" Size="ButtonSize.Icon" Class="noe-app__threads"
+                  aria-label="@($"Open Threads ({threads})")" title="Threads"
+                  aria-expanded="@(PaneOpen && State.SidePaneTab == NoeSidePaneTab.Workers ? "true" : "false")"
+                  OnClick="() => TogglePane(NoeSidePaneTab.Workers)">
             <NoeIcon Name="git-branch" />
             @if (threads > 0)
             {
-                <span class="noe-app__threadcount" aria-hidden="true">@(threads > 99 ? "99+" : threads.ToString(CultureInfo.InvariantCulture))</span>
+                <span class="noe-app__threadcount" aria-hidden="true">@threadLabel</span>
             }
-        </button>
-        <button class="noe-btn noe-btn--ghost noe-blz-touch noe-chat-tools-trigger" type="button"
-                aria-label="Project tools" aria-expanded="@(_mobileToolsOpen ? "true" : "false")"
-                aria-controls="noe-chat-mobile-tools" @onclick="() => _mobileToolsOpen = !_mobileToolsOpen">
-            <NoeIcon Name="panel-left" />
-        </button>
-        @if (_mobileToolsOpen)
-        {
-            <nav id="noe-chat-mobile-tools" class="noe-chat-mobile-tools" aria-label="Project tools">
-                <ProjectViewMenu Href="@viewHref" ViewLabel="@viewLabel" />
-                <button type="button" class="noe-btn noe-btn--ghost noe-blz-touch" @onclick="() => TogglePane(NoeSidePaneTab.Checklist)">
-                    <NoeIcon Name="check-circle" Size="NoeSize.Sm" />Checklist
-                </button>
-                <button type="button" class="noe-btn noe-btn--ghost noe-blz-touch" @onclick='() => ChatActionAsync("find")'>
-                    <NoeIcon Name="search" Size="NoeSize.Sm" />Find in conversation
-                </button>
-                <button type="button" class="noe-btn noe-btn--ghost noe-blz-touch" @onclick='() => ChatActionAsync("turn-prev")'>
-                    <NoeIcon Name="arrow-up" Size="NoeSize.Sm" />Previous turn
-                </button>
-                <button type="button" class="noe-btn noe-btn--ghost noe-blz-touch" @onclick='() => ChatActionAsync("turn-next")'>
-                    <NoeIcon Name="arrow-up" Class="noe-next-turn" Size="NoeSize.Sm" />Next turn
-                </button>
-                <a class="noe-btn noe-btn--ghost noe-blz-touch" href="@($"/p/{Project.Slug}")" target="_blank" rel="noopener noreferrer">
-                    <NoeIcon Name="external-link" Size="NoeSize.Sm" />Open in new tab
-                </a>
-                @foreach (var (tab, label, icon) in Tools.Where(static t => t.Tab != NoeSidePaneTab.Workers))
-                {
-                    <button type="button" class="noe-btn noe-btn--ghost noe-blz-touch"
-                            @onclick="() => TogglePane(tab)">
-                        <NoeIcon Name="@icon" Size="NoeSize.Sm" />@label
-                    </button>
-                }
-            </nav>
-        }
+        </BbButton>
+        <BbButton Variant="ButtonVariant.Ghost" Size="ButtonSize.Icon" Class="noe-chat-tools-trigger"
+                  aria-label="Project tools" title="Project tools" aria-expanded="@(_mobileToolsOpen ? "true" : "false")"
+                  aria-controls="noe-chat-mobile-tools" OnClick="() => _mobileToolsOpen = !_mobileToolsOpen">
+            <NoeIcon Name="ellipsis" />
+        </BbButton>
+        <BbSheet Open="_mobileToolsOpen" OpenChanged="open => _mobileToolsOpen = open" Side="SheetSide.Bottom">
+            <BbSheetContent id="noe-chat-mobile-tools" Class="noe-chat-mobile-tools">
+                <BbSheetHeader Class="noe-chat-mobile-tools__header">
+                    <ProjectAvatar Project="Project" Class="noe-projlist__mono noe-chat-mobile-tools__avatar" />
+                    <div class="noe-chat-mobile-tools__heading">
+                        <BbSheetTitle>Project tools</BbSheetTitle>
+                        <BbSheetDescription>@Project.Name Bot</BbSheetDescription>
+                    </div>
+                </BbSheetHeader>
+                <nav class="noe-chat-mobile-tools__body" aria-label="Project tools">
+                    <section class="noe-chat-mobile-tools__group" aria-label="Panels">
+                        <h3 class="noe-chat-mobile-tools__label"><NoeIcon Name="panel-right" Size="NoeSize.Xs" />Panels</h3>
+                        <div class="noe-chat-mobile-tools__grid">
+                            <BbButton Variant="ButtonVariant.Ghost" Class="noe-chat-mobile-tools__panel" OnClick="() => TogglePane(NoeSidePaneTab.Checklist)">
+                                <span class="noe-chat-mobile-tools__tile" aria-hidden="true"><NoeIcon Name="list-checks" Size="NoeSize.Sm" /></span>Checklist
+                            </BbButton>
+                            @foreach (var (tab, label, icon) in Tools.Where(static t => t.Tab != NoeSidePaneTab.Workers))
+                            {
+                                <BbButton Variant="ButtonVariant.Ghost" Class="noe-chat-mobile-tools__panel" OnClick="() => TogglePane(tab)">
+                                    <span class="noe-chat-mobile-tools__tile" aria-hidden="true"><NoeIcon Name="@icon" Size="NoeSize.Sm" /></span>@label
+                                </BbButton>
+                            }
+                        </div>
+                    </section>
+                    <section class="noe-chat-mobile-tools__group" aria-label="Conversation">
+                        <h3 class="noe-chat-mobile-tools__label"><NoeIcon Name="message-square" Size="NoeSize.Xs" />Conversation</h3>
+                        <BbButton Variant="ButtonVariant.Ghost" Class="noe-chat-mobile-tools__item" OnClick='() => ChatActionAsync("find")'>
+                            <span class="noe-chat-mobile-tools__tile" aria-hidden="true"><NoeIcon Name="search" Size="NoeSize.Sm" /></span>Find in conversation
+                        </BbButton>
+                        <BbButton Variant="ButtonVariant.Ghost" Class="noe-chat-mobile-tools__item" OnClick='() => ChatActionAsync("turn-prev")'>
+                            <span class="noe-chat-mobile-tools__tile" aria-hidden="true"><NoeIcon Name="arrow-up" Size="NoeSize.Sm" /></span>Previous turn
+                        </BbButton>
+                        <BbButton Variant="ButtonVariant.Ghost" Class="noe-chat-mobile-tools__item" OnClick='() => ChatActionAsync("turn-next")'>
+                            <span class="noe-chat-mobile-tools__tile" aria-hidden="true"><NoeIcon Name="arrow-down" Size="NoeSize.Sm" /></span>Next turn
+                        </BbButton>
+                    </section>
+                    <section class="noe-chat-mobile-tools__group" aria-label="Views">
+                        <h3 class="noe-chat-mobile-tools__label"><NoeIcon Name="layers" Size="NoeSize.Xs" />Views</h3>
+                        <ProjectViewMenu Href="@viewHref" ViewLabel="@viewLabel" Inline="true" />
+                    </section>
+                </nav>
+            </BbSheetContent>
+        </BbSheet>
     </SectionContent>
 
     <div class="noe-botpage" data-pane-open="@(PaneOpen ? "true" : "false")" data-project="@Project.Slug"
          style="--noe-project-accent:@NoeUiFormat.SafeAccent(Project.AccentColor)">
         <div class="noe-botpage__main">
-            <header class="noe-botpage__head">
-                <ProjectAvatar Project="Project" Class="noe-projlist__mono noe-botpage__mono" />
-                <div class="noe-botpage__titles">
-                    <h1 class="noe-botpage__title">@Project.Name Bot</h1>
-                    <p class="noe-botpage__meta">
-                        @if (repos > 0)
-                        {
-                            <span><NoeIcon Name="git-branch" Size="NoeSize.Xs" />@repos @(repos == 1 ? "repo" : "repos")</span>
-                        }
-                        @if (workers > 0)
-                        {
-                            <span>@workers @(workers == 1 ? "worker" : "workers") active</span>
-                        }
-                        @if (State.Workboard?.LastCompactedAt is { } compacted)
-                        {
-                            <span>compacted @NoeUiFormat.Relative(compacted, DateTimeOffset.UtcNow)</span>
-                        }
-                        @if (State.LatestPow is { } pow)
-                        {
-                            <span class="noe-botpage__pow" data-state="@pow.State.ToString().ToLowerInvariant()">
-                                PR #@pow.PrNumber · <span class="noe-blz-mono">@NoeUiFormat.ShortSha(pow.HeadSha.Value)</span> · @pow.PassedChecks/@pow.TotalChecks checks
-                            </span>
-                        }
-                    </p>
-                </div>
-                @if (State.Checklist.TotalCount == 0 && !PaneOpen)
-                {
-                    <button type="button" class="noe-btn noe-btn--ghost noe-btn--sm noe-blz-touch noe-empty-checklist" data-noe-checklist
-                            aria-label="Mission checklist" title="Mission checklist" @onclick="() => TogglePane(NoeSidePaneTab.Checklist)">
-                        <NoeIcon Name="check-circle" Size="NoeSize.Sm" /><span>Checklist</span>
-                    </button>
-                }
-                @if (!PaneOpen)
-                {
-                    <div class="noe-project-panels">
-                        <button type="button" class="noe-btn noe-btn--ghost noe-btn--sm" title="Open code editor"
-                                @onclick="() => TogglePane(NoeSidePaneTab.Code)">
-                            <NoeIcon Name="file-code" Size="NoeSize.Sm" />Code
-                        </button>
-                        <button type="button" class="noe-btn noe-btn--ghost noe-btn--sm noe-panel-trigger"
-                                popovertarget="noe-panel-menu" aria-label="Open project panel">
-                            <NoeIcon Name="panel-left" Size="NoeSize.Sm" />Panels
-                            @if (threads > 0)
+            <BotStream @key="Project.BotThreadId" OnReply="SelectDecision">
+                <Header>
+                    <header class="noe-botpage__head">
+                        <ProjectAvatar Project="Project" Class="noe-projlist__mono noe-botpage__mono" />
+                        <div class="noe-botpage__titles">
+                            <h1 class="noe-botpage__title">@Project.Name Bot</h1>
+                            <p class="noe-botpage__meta">
+                                @if (State.LatestPow is { } pow)
+                                {
+                                    var powToken = PowToken(pow);
+                                    <BbBadge Variant="BadgeVariant.Outline" Class="noe-botpage__pow" data-state="@powToken"
+                                             title="@($"PR #{pow.PrNumber} at {NoeUiFormat.ShortSha(pow.HeadSha.Value)}: {pow.PassedChecks} of {pow.TotalChecks} checks passed ({pow.State})")">
+                                        <NoeIcon Name="git-pull-request" Size="NoeSize.Xs" Class="noe-botpage__powicon" />
+                                        <span>PR #@pow.PrNumber</span>
+                                        <span class="noe-botpage__powsep" aria-hidden="true"></span>
+                                        <span class="noe-blz-mono">@NoeUiFormat.ShortSha(pow.HeadSha.Value)</span>
+                                        <span class="noe-botpage__powsep" aria-hidden="true"></span>
+                                        <NoeIcon Name="@NoeChatIcons.Status(powToken)" Size="NoeSize.Xs" Class="@NoeChatIcons.SpinClass(powToken)" data-status-icon="@powToken" />
+                                        <span class="noe-num">@pow.PassedChecks/@pow.TotalChecks checks</span>
+                                    </BbBadge>
+                                }
+                                @if (repos > 0)
+                                {
+                                    <span><NoeIcon Name="folder-git-2" Size="NoeSize.Xs" />@repos @(repos == 1 ? "repo" : "repos")</span>
+                                }
+                                @if (workers > 0)
+                                {
+                                    <span class="noe-botpage__working"><NoeIcon Name="loader-circle" Size="NoeSize.Xs" Class="noe-chat-spin" />@workers @(workers == 1 ? "worker" : "workers") active</span>
+                                }
+                                @if (State.Workboard?.LastCompactedAt is { } compacted)
+                                {
+                                    <span><NoeIcon Name="history" Size="NoeSize.Xs" />compacted @NoeUiFormat.Relative(compacted, DateTimeOffset.UtcNow)</span>
+                                }
+                            </p>
+                        </div>
+                        <div class="noe-botpage__actions">
+                            @if (State.Checklist.TotalCount == 0 && !PaneOpen)
                             {
-                                <span class="noe-botpage__toolbadge noe-num" aria-label="@($"{threads} threads")">@threads</span>
+                                <BbButton Variant="ButtonVariant.Ghost" Size="ButtonSize.Small" Class="noe-empty-checklist" data-noe-checklist
+                                          aria-label="Mission checklist" title="Mission checklist" OnClick="() => TogglePane(NoeSidePaneTab.Checklist)">
+                                    <NoeIcon Name="list-checks" Size="NoeSize.Sm" /><span class="noe-botpage__actionlabel">Checklist</span>
+                                </BbButton>
                             }
-                            <span aria-hidden="true">⌄</span>
-                        </button>
-                        <nav id="noe-panel-menu" popover="auto" class="noe-botpage__tools" aria-label="Project tools">
-                            @foreach (var (tab, label, icon) in Tools)
+                            @if (!PaneOpen)
                             {
-                                <button type="button" class="noe-btn noe-btn--ghost noe-btn--sm"
-                                        popovertarget="noe-panel-menu" popovertargetaction="hide" @onclick="() => TogglePane(tab)">
-                                    <NoeIcon Name="@icon" Size="NoeSize.Sm" /><span class="noe-botpage__toollabel">@label</span>
-                                    @if (tab == NoeSidePaneTab.Workers && threads > 0)
-                                    {
-                                        <span class="noe-botpage__toolbadge noe-num">@threads</span>
-                                    }
-                                </button>
+                                <div class="noe-project-panels">
+                                    <BbButton Variant="ButtonVariant.Ghost" Size="ButtonSize.Small" title="Open code editor"
+                                              OnClick="() => TogglePane(NoeSidePaneTab.Code)">
+                                        <NoeIcon Name="file-code" Size="NoeSize.Sm" /><span class="noe-botpage__actionlabel">Code</span>
+                                    </BbButton>
+                                    <BbDropdownMenu>
+                                        <BbDropdownMenuTrigger AsChild>
+                                            <BbButton Variant="ButtonVariant.Ghost" Size="ButtonSize.Small" Class="noe-panel-trigger" aria-label="Open project panel" title="Panels">
+                                                <NoeIcon Name="panel-right" Size="NoeSize.Sm" /><span class="noe-botpage__actionlabel">Panels</span>
+                                                @if (threads > 0)
+                                                {
+                                                    <span class="noe-botpage__toolbadge noe-num" aria-label="@($"{threads} threads")">@threadLabel</span>
+                                                }
+                                                <NoeIcon Name="chevron-down" Size="NoeSize.Xs" Class="noe-botpage__caret" />
+                                            </BbButton>
+                                        </BbDropdownMenuTrigger>
+                                        <BbDropdownMenuContent id="noe-panel-menu" Align="PopoverAlign.End" Class="noe-botpage__tools">
+                                            <BbDropdownMenuLabel Class="noe-botpage__toolshead">Open a panel</BbDropdownMenuLabel>
+                                            @foreach (var (tab, label, icon) in Tools)
+                                            {
+                                                <BbDropdownMenuItem OnClick="() => TogglePane(tab)">
+                                                    <span class="noe-botpage__tooltile" aria-hidden="true"><NoeIcon Name="@icon" Size="NoeSize.Sm" /></span>
+                                                    <span class="noe-botpage__toollabel">@label</span>
+                                                    @if (tab == NoeSidePaneTab.Workers && threads > 0)
+                                                    {
+                                                        <span class="noe-botpage__toolbadge noe-num">@threadLabel</span>
+                                                    }
+                                                </BbDropdownMenuItem>
+                                            }
+                                        </BbDropdownMenuContent>
+                                    </BbDropdownMenu>
+                                </div>
                             }
-                        </nav>
-                    </div>
-                }
-                <div class="noe-chat-desktop-views"><ProjectViewMenu Href="@viewHref" ViewLabel="@viewLabel" /></div>
-            </header>
-
-            @if (State.Checklist.TotalCount > 0)
-            {
-                <MissionChecklistDrawer @key="State.ProjectScope" Docked="false" OnDock="DockAsync" />
-            }
-
-            @if (State.IsTranscriptFromCache)
-            {
-                <span class="noe-faint" role="status">Showing saved messages while reconnecting…</span>
-            }
-            <BotStream @key="Project.BotThreadId" OnReply="SelectDecision" />
+                            <ProjectViewMenu Href="@viewHref" ViewLabel="@viewLabel" />
+                        </div>
+                    </header>
+                </Header>
+                <Banner>
+                    @if (State.Checklist.TotalCount > 0)
+                    {
+                        <MissionChecklistDrawer @key="State.ProjectScope" Docked="false" OnDock="DockAsync" />
+                    }
+                    @if (State.IsTranscriptFromCache)
+                    {
+                        <p class="noe-botpage__notice" role="status"><NoeIcon Name="loader-circle" Size="NoeSize.Xs" Class="noe-chat-spin" />Showing saved messages while reconnecting…</p>
+                    }
+                </Banner>
+            </BotStream>
 
             <div class="noe-botpage__composer">
                 <QueuedDrafts @key="Project.BotThreadId" Thread="Project.BotThreadId" />
@@ -187,12 +240,13 @@ else
 @code {
     private static readonly (NoeSidePaneTab Tab, string Label, string Icon)[] Tools =
     [
-        (NoeSidePaneTab.Code, "Code", "file-code"),
-        (NoeSidePaneTab.Diffs, "Diffs", "git-pull-request"),
-        (NoeSidePaneTab.Workers, "Threads", "git-branch"),
-        (NoeSidePaneTab.Terminal, "Terminal", "terminal"),
-        (NoeSidePaneTab.Soul, "Soul", "sparkles"),
-        (NoeSidePaneTab.Routines, "Routines", "clock")
+        // Icons come from SidePane.TabIcon so the menu, the phone sheet and the pane tab strip always match.
+        (NoeSidePaneTab.Code, "Code", SidePane.TabIcon(NoeSidePaneTab.Code)),
+        (NoeSidePaneTab.Diffs, "Diffs", SidePane.TabIcon(NoeSidePaneTab.Diffs)),
+        (NoeSidePaneTab.Workers, "Threads", SidePane.TabIcon(NoeSidePaneTab.Workers)),
+        (NoeSidePaneTab.Terminal, "Terminal", SidePane.TabIcon(NoeSidePaneTab.Terminal)),
+        (NoeSidePaneTab.Soul, "Soul", SidePane.TabIcon(NoeSidePaneTab.Soul)),
+        (NoeSidePaneTab.Routines, "Routines", SidePane.TabIcon(NoeSidePaneTab.Routines))
     ];
 
     private static readonly IReadOnlySet<NoeStateArea> Areas = new HashSet<NoeStateArea>
@@ -202,6 +256,8 @@ else
 
     private NeedsYouSummary? _decision;
 
+    private static string PowToken(PowSummary pow) => pow.State.ToString().ToLowerInvariant();
+
     private void SelectDecision(NeedsYouSummary request)
     {
         if (request.ProjectId == Project?.ProjectId) _decision = request;
@@ -209,6 +265,7 @@ else
 
     private void CloseDecision() => _decision = null;
 
+    private const int SheetCloseDelayMs = 320;
     private bool _loaded;
     private bool _mobileToolsOpen;
     private long _loadGeneration;
@@ -300,7 +357,15 @@ else
 
     private async Task ChatActionAsync(string action)
     {
-        _mobileToolsOpen = false;
+        if (_mobileToolsOpen)
+        {
+            _mobileToolsOpen = false;
+            StateHasChanged();
+            // The sheet hands focus back to its trigger as it closes; run the action (which may focus the find
+            // field or move the transcript) once that has happened.
+            await Task.Delay(SheetCloseDelayMs);
+        }
+
         await InvokeModuleVoidAsync("/js/noe-ui.js", "runChatAction", action);
     }
 

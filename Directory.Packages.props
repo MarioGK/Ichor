@@ -22,6 +22,7 @@
     <PackageVersion Include="Markdig" Version="1.6.0" />
     <PackageVersion Include="DiffPlex" Version="1.9.0" />
     <PackageVersion Include="Lib.Net.Http.WebPush" Version="3.3.1" />
+    <PackageVersion Include="BlazorBlueprint.Components" Version="4.3.0" />
 
     <!-- Authority / Raft (Mode B) -->
     <PackageVersion Include="DotNext.Net.Cluster" Version="6.18.0" />

@@ -48,17 +48,19 @@
   margin: 0;
 }
 
-:where(a) {
+/* Element resets skip BlazorBlueprint parts ([class*="bb:"]): these rules are unlayered, so without the exclusion they
+   would beat Bb's layered utilities and strip every BbButton/BbInput of its fill, border, padding and type size. */
+:where(a:not([class*="bb:"])) {
   color: var(--noe-action);
   text-decoration: none;
 }
 
-:where(button, input, textarea, select) {
+:where(button, input, textarea, select):not([class*="bb:"]) {
   font: inherit;
   color: inherit;
 }
 
-:where(button) {
+:where(button:not([class*="bb:"])) {
   cursor: pointer;
   background: transparent;
   border: 0;
@@ -631,7 +633,7 @@ pre {
 
 :is(.noe-chat-view, .noe-chat-main, .noe-thread-shell) > :is(
   header, .noe-topbar, .noe-crew-strip, .noe-wake-banner, :has(> .noe-wake-banner),
-  [data-typing-thread], .noe-composer-dock
+  [data-typing-thread]
 ) {
   flex: 0 0 auto;
   min-width: 0;
@@ -662,7 +664,6 @@ noe-stream-scroll,
   overflow-anchor: auto;
 }
 
-.noe-chat,
 .noe-chat__inner {
   width: 100%;
   max-width: var(--noe-chat-max);
@@ -670,101 +671,6 @@ noe-stream-scroll,
   display: flex;
   flex-direction: column;
   gap: var(--noe-space-3);
-}
-
-/* Bottom Composer Dock */
-.noe-composer-dock {
-  flex-shrink: 0;
-  width: 100%;
-  padding: var(--noe-space-2) var(--noe-space-4) calc(var(--noe-space-3) + env(safe-area-inset-bottom));
-  background: var(--noe-bg);
-  border-top: 1px solid var(--noe-border-subtle);
-}
-
-.noe-composer-dock > noe-composer,
-.noe-composer-dock > .noe-composer {
-  display: block;
-  width: 100%;
-  max-width: var(--noe-chat-max);
-  margin: 0 auto;
-}
-
-.noe-composer__box {
-  display: flex;
-  flex-direction: column;
-  border-radius: var(--noe-radius-md);
-  border: 1px solid var(--noe-border-strong);
-  background: var(--noe-surface-2);
-  transition: border-color var(--noe-dur-fast) var(--noe-ease);
-}
-
-.noe-composer__box:focus-within {
-  border-color: var(--noe-action-border);
-}
-
-.noe-composer__box[data-mode="aside"] {
-  border-color: color-mix(in oklab, var(--noe-text-muted) 40%, transparent);
-  background: var(--noe-surface-1);
-}
-
-.noe-composer__attachments {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--noe-space-1-5);
-  padding: var(--noe-space-2) var(--noe-space-3) 0;
-}
-
-.noe-attachment-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--noe-space-1-5);
-  padding: 2px var(--noe-space-2);
-  border-radius: var(--noe-radius-sm);
-  border: 1px solid var(--noe-border-strong);
-  background: var(--noe-surface-3);
-  font-size: var(--noe-text-xs);
-  color: var(--noe-text);
-}
-
-.noe-composer__input {
-  width: 100%;
-  min-height: 44px;
-  max-height: 220px;
-  padding: 10px var(--noe-space-3);
-  border: 0;
-  background: transparent;
-  color: var(--noe-text);
-  font-size: var(--noe-text-md);
-  line-height: var(--noe-leading);
-  resize: none;
-}
-
-.noe-composer__input::placeholder {
-  color: var(--noe-text-faint);
-}
-
-.noe-composer__toolbar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--noe-space-2);
-  padding: var(--noe-space-1-5) var(--noe-space-2);
-  border-top: 1px solid var(--noe-border);
-}
-
-.noe-composer__tools,
-.noe-composer__modes {
-  display: flex;
-  align-items: center;
-  gap: var(--noe-space-1);
-}
-
-.noe-composer__hint {
-  font-size: var(--noe-text-xs);
-  color: var(--noe-text-muted);
-  display: inline-flex;
-  align-items: center;
-  gap: var(--noe-space-1);
 }
 
 /* Slide-Over Right Workbench Pane (#pane[popover]) — NEVER permanently docked */
@@ -1289,6 +1195,31 @@ body:has(> .noe-drawer:is(:popover-open, .is-open)) .noe-main {
 .noe-badge--failed { color: var(--noe-status-failed); }
 .noe-badge--waiting { color: var(--noe-status-waiting); }
 .noe-badge--verified { color: var(--noe-verified); }
+.noe-badge--working { color: var(--noe-status-working); }
+.noe-badge--needs-you { color: var(--noe-needs-you); }
+
+/* Status icons on badges and bot rows: the running icon turns slowly (still with reduced motion). */
+.noe-bot-row__status {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--noe-space-1);
+}
+
+.noe-bot-row__status[data-status="working"] { color: var(--noe-status-working); }
+.noe-bot-row__status[data-status="waiting"] { color: var(--noe-status-waiting); }
+.noe-bot-row__status[data-status="failed"] { color: var(--noe-status-failed); }
+
+@media (prefers-reduced-motion: no-preference) {
+  .noe-badge > .noe-icon[data-icon="loader-circle"],
+  .noe-bot-row__status > .noe-icon[data-icon="loader-circle"],
+  .noe-check-row .noe-icon[data-icon="loader-circle"] {
+    animation: noe-status-spin 1.4s linear infinite;
+  }
+}
+
+@keyframes noe-status-spin {
+  to { transform: rotate(360deg); }
+}
 
 /* NoeStatusDot — color PLUS distinct shape so meaning never relies on color alone */
 .noe-status-dot {
@@ -3121,15 +3052,13 @@ body:has(> .noe-drawer:is(:popover-open, .is-open)) .noe-main {
 .noe-grid--cols-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .noe-grid--cols-4 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 
-/* Sandboxes & Mesh Grid */
-.noe-sandbox-grid,
+/* Mesh Grid */
 .noe-mesh-grid {
   display: grid;
   gap: var(--noe-space-3);
   grid-template-columns: repeat(auto-fill, minmax(min(100%, 280px), 1fr));
 }
 
-.noe-sandbox-card,
 .noe-peer-card {
   display: flex;
   flex-direction: column;
@@ -3140,21 +3069,11 @@ body:has(> .noe-drawer:is(:popover-open, .is-open)) .noe-main {
   background: var(--noe-surface-1);
 }
 
-.noe-sandbox-card__state,
 .noe-peer-card__role {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: var(--noe-space-2);
-}
-
-.noe-sandbox-card__metrics {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: var(--noe-space-2);
-  font-size: var(--noe-text-xs);
-  color: var(--noe-text-muted);
-  font-variant-numeric: tabular-nums;
 }
 
 .noe-meter {
@@ -3318,49 +3237,6 @@ body:has(> .noe-drawer:is(:popover-open, .is-open)) .noe-main {
   display: flex;
   flex-wrap: wrap;
   gap: var(--noe-space-1);
-}
-
-/* Settings */
-.noe-settings {
-  display: grid;
-  grid-template-columns: 200px minmax(0, 1fr);
-  gap: var(--noe-space-6);
-  align-items: start;
-}
-
-.noe-settings__nav {
-  position: sticky;
-  top: var(--noe-space-4);
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-
-.noe-settings__content {
-  display: flex;
-  flex-direction: column;
-  gap: var(--noe-space-4);
-  max-width: 720px;
-}
-
-.noe-settings-group {
-  border-radius: var(--noe-radius-md);
-  border: 1px solid var(--noe-border);
-  background: var(--noe-surface-1);
-  overflow: hidden;
-}
-
-.noe-settings-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--noe-space-4);
-  padding: var(--noe-space-3) var(--noe-space-4);
-  border-bottom: 1px solid var(--noe-border);
-}
-
-.noe-settings-row:last-child {
-  border-bottom: 0;
 }
 
 /* Onboarding Wizard */
@@ -3604,7 +3480,129 @@ body:has(> .noe-drawer:is(:popover-open, .is-open)) .noe-main {
 }
 
 .noe-snapshot-banner__meta {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--noe-space-1-5);
   color: var(--noe-text-muted);
+}
+
+/* Shared snapshot page (/s/{token}): only tokens.css and noe.css are inlined there, so its layout lives here. */
+.noe-snapshot .noe-snapshot-banner {
+  position: sticky;
+  top: 0;
+  z-index: var(--noe-z-sticky);
+  padding: var(--noe-space-2) calc(var(--noe-space-4) + env(safe-area-inset-right, 0px)) var(--noe-space-2) calc(var(--noe-space-4) + env(safe-area-inset-left, 0px));
+}
+
+.noe-snapshot .noe-snapshot__page {
+  flex: none;
+  overflow: visible;
+  padding: var(--noe-space-6) calc(var(--noe-space-4) + env(safe-area-inset-right, 0px)) calc(var(--noe-space-10) + env(safe-area-inset-bottom, 0px)) calc(var(--noe-space-4) + env(safe-area-inset-left, 0px));
+}
+
+.noe-snapshot__body {
+  gap: var(--noe-space-6);
+}
+
+.noe-snapshot .noe-snapshot-banner__text {
+  flex-wrap: nowrap;
+  align-items: flex-start;
+}
+
+/* Wide Markdown tables scroll inside the message instead of crushing columns on phones. */
+@media (max-width: 767px) {
+  .noe-snapshot :is(.noe-md, .md) table {
+    display: block;
+    max-width: 100%;
+    overflow-x: auto;
+    overscroll-behavior-x: contain;
+  }
+
+  .noe-snapshot :is(.noe-md, .md) :is(th, td) {
+    min-width: 10ch;
+    overflow-wrap: normal;
+  }
+}
+
+.noe-snapshot__header {
+  display: flex;
+  flex-direction: column;
+  gap: var(--noe-space-2);
+  padding-bottom: var(--noe-space-4);
+  border-bottom: 1px solid var(--noe-border);
+}
+
+.noe-snapshot__meta,
+.noe-snapshot__chips {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--noe-space-1-5) var(--noe-space-2);
+  min-width: 0;
+}
+
+.noe-snapshot__swatch {
+  flex: none;
+  width: var(--noe-space-2);
+  height: var(--noe-space-2);
+  border-radius: var(--noe-radius-xs);
+  background: var(--noe-accent);
+}
+
+.noe-snapshot__slug {
+  min-width: 0;
+  font-size: var(--noe-text-xs);
+  overflow-wrap: anywhere;
+}
+
+.noe-snapshot__title {
+  margin: 0;
+  font-size: var(--noe-text-xl);
+  font-weight: 600;
+  line-height: var(--noe-leading-tight);
+  letter-spacing: var(--noe-tracking-tight);
+  color: var(--noe-text);
+  overflow-wrap: anywhere;
+}
+
+.noe-snapshot__log,
+.noe-snapshot .noe-pow-wrapper {
+  display: flex;
+  flex-direction: column;
+  gap: var(--noe-space-4);
+  min-width: 0;
+}
+
+.noe-snapshot .noe-pow-wrapper {
+  gap: var(--noe-space-2);
+}
+
+.noe-snapshot__facts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--noe-space-2);
+  padding: var(--noe-space-2) var(--noe-space-3);
+  border: 1px solid var(--noe-border);
+  border-radius: var(--noe-radius-sm);
+  background: var(--noe-surface-1);
+}
+
+.noe-snapshot__factslabel {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--noe-space-1);
+  font-size: var(--noe-text-2xs);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+@media (min-width: 768px) {
+  .noe-snapshot .noe-snapshot__page {
+    padding-inline: calc(var(--noe-space-6) + env(safe-area-inset-left, 0px)) calc(var(--noe-space-6) + env(safe-area-inset-right, 0px));
+    padding-top: var(--noe-space-8);
+  }
 }
 
 /* Diff (<noe-diff>) */
@@ -3716,14 +3714,6 @@ body:has(> .noe-drawer:is(:popover-open, .is-open)) .noe-main {
 @media (max-width: 1024px) {
   .noe-grid--cols-4 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .noe-grid--cols-3 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .noe-settings { grid-template-columns: minmax(0, 1fr); }
-  .noe-settings__nav {
-    position: static;
-    flex-direction: row;
-    overflow-x: auto;
-    padding-bottom: var(--noe-space-2);
-    border-bottom: 1px solid var(--noe-border);
-  }
 }
 
 @media (max-width: 768px) {
@@ -3822,7 +3812,7 @@ body:has(> .noe-drawer:is(:popover-open, .is-open)) .noe-main {
   }
 
   .noe-tabs { max-width: 100%; }
-  .noe-grid[style*="grid-template-columns"], .noe-sandbox-grid, .noe-rec-grid {
+  .noe-grid[style*="grid-template-columns"], .noe-rec-grid {
     grid-template-columns: minmax(0, 1fr) !important;
   }
 
@@ -3948,10 +3938,6 @@ body:has(> .noe-drawer:is(:popover-open, .is-open)) .noe-main {
 
   .noe-chat-scroll {
     padding: var(--noe-space-3) var(--noe-space-3) var(--noe-space-4);
-  }
-
-  .noe-composer-dock {
-    padding: var(--noe-space-2) var(--noe-space-2) calc(var(--noe-space-2) + env(safe-area-inset-bottom));
   }
 
   .noe-page {

@@ -1,28 +1,88 @@
 @using Noe.Web.Projections.Live
 @using Microsoft.Extensions.Logging
 
+@* Drafts held back while the Bot was busy. Collapsed by default under the composer (clock + count); each row
+   can be edited (moved back into the composer), sent now or discarded after a confirm. Icon buttons carry
+   tooltips; the send button shows progress while the draft is delivered. *@
 @if (_drafts.Count > 0)
 {
-    <details class="noe-queued-drafts">
-        <summary>Queued drafts (@_drafts.Count)</summary>
-        <p class="noe-faint">Drafts wait here until you send them.</p>
-        <ul>
-            @foreach (var draft in _drafts)
-            {
-                <li @key="draft.Id">
-                    <span>@Preview(draft)</span>
-                    <button type="button" class="noe-btn noe-btn--sm" disabled="@_busy"
-                            @onclick="() => SendAsync(draft.Id)">Send now<span class="noe-sr-only">: @Preview(draft)</span></button>
-                    <button type="button" class="noe-btn noe-btn--ghost noe-btn--sm" disabled="@_busy"
-                            @onclick="() => Discard(draft.Id)">Discard<span class="noe-sr-only">: @Preview(draft)</span></button>
-                </li>
-            }
-        </ul>
-    </details>
+    <BbCollapsible Class="noe-queued-drafts">
+        <BbCollapsibleTrigger AsChild>
+            <BbButton Variant="ButtonVariant.Ghost" Size="ButtonSize.Small" Class="noe-queued-drafts__trigger">
+                <NoeIcon Name="chevron-right" Size="NoeSize.Xs" Class="noe-queued-drafts__chevron" />
+                <NoeIcon Name="clock" Size="NoeSize.Sm" Class="noe-queued-drafts__icon" />
+                <span>Queued drafts</span>
+                <BbBadge Variant="BadgeVariant.Secondary" Class="noe-queued-drafts__count noe-num">@_drafts.Count</BbBadge>
+            </BbButton>
+        </BbCollapsibleTrigger>
+        <BbCollapsibleContent Class="noe-queued-drafts__body">
+            <p class="noe-queued-drafts__hint">Drafts wait here until you send them.</p>
+            <ul class="noe-queued-drafts__list">
+                @foreach (var draft in _drafts)
+                {
+                    var preview = Preview(draft);
+                    <li class="noe-queued-drafts__item" @key="draft.Id">
+                        <span class="noe-queued-drafts__kind" aria-hidden="true">
+                            <NoeIcon Name="@(draft.HasAudio && draft.Text.Trim().Length == 0 ? "mic-vocal" : draft.AttachmentCount > 0 ? "paperclip" : "clock")" Size="NoeSize.Xs" />
+                        </span>
+                        <span class="noe-queued-drafts__text">@preview</span>
+                        <span class="noe-queued-drafts__actions">
+                            @if (CanEdit(draft))
+                            {
+                                <BbTooltip>
+                                    <BbTooltipTrigger AsChild>
+                                        <BbButton Variant="ButtonVariant.Ghost" Size="ButtonSize.IconSmall" Class="noe-queued-drafts__icon-btn" Disabled="@_busy"
+                                                  aria-label="@($"Edit in composer: {preview}")" OnClick="() => EditAsync(draft)">
+                                            <NoeIcon Name="pencil" Size="NoeSize.Xs" />
+                                        </BbButton>
+                                    </BbTooltipTrigger>
+                                    <BbTooltipContent>Edit in composer</BbTooltipContent>
+                                </BbTooltip>
+                            }
+                            <BbTooltip>
+                                <BbTooltipTrigger AsChild>
+                                    <BbButton Variant="ButtonVariant.Ghost" Size="ButtonSize.IconSmall" Class="noe-queued-drafts__icon-btn noe-queued-drafts__send" Disabled="@_busy"
+                                              Loading="@(_sending == draft.Id)" aria-label="@($"Send now: {preview}")" OnClick="() => SendAsync(draft.Id)">
+                                        <NoeIcon Name="send" Size="NoeSize.Xs" />
+                                    </BbButton>
+                                </BbTooltipTrigger>
+                                <BbTooltipContent>Send now</BbTooltipContent>
+                            </BbTooltip>
+                            <BbTooltip>
+                                <BbTooltipTrigger AsChild>
+                                    <BbButton Variant="ButtonVariant.Ghost" Size="ButtonSize.IconSmall" Class="noe-queued-drafts__icon-btn noe-queued-drafts__discard" Disabled="@_busy"
+                                              aria-label="@($"Discard: {preview}")" OnClick="() => _confirmDiscard = draft">
+                                        <NoeIcon Name="trash-2" Size="NoeSize.Xs" />
+                                    </BbButton>
+                                </BbTooltipTrigger>
+                                <BbTooltipContent>Discard</BbTooltipContent>
+                            </BbTooltip>
+                        </span>
+                    </li>
+                }
+            </ul>
+        </BbCollapsibleContent>
+    </BbCollapsible>
+    @* Mounted only while confirming, so statically rendered drafts (and their tests) need no overlay services. *@
+    @if (_confirmDiscard is { } pending)
+    {
+        <BbAlertDialog Open="true" OpenChanged="@((bool open) => { if (!open) _confirmDiscard = null; })">
+            <BbAlertDialogContent Class="noe-queued-drafts__confirm">
+                <BbAlertDialogHeader>
+                    <BbAlertDialogTitle>Discard this draft?</BbAlertDialogTitle>
+                    <BbAlertDialogDescription>“@Preview(pending)” is removed from the queue and won’t be sent.</BbAlertDialogDescription>
+                </BbAlertDialogHeader>
+                <BbAlertDialogFooter>
+                    <BbButton Variant="ButtonVariant.Outline" OnClick="() => _confirmDiscard = null">Keep draft</BbButton>
+                    <BbButton Variant="ButtonVariant.Destructive" OnClick="DiscardConfirmed"><NoeIcon Name="trash-2" Size="NoeSize.Sm" />Discard</BbButton>
+                </BbAlertDialogFooter>
+            </BbAlertDialogContent>
+        </BbAlertDialog>
+    }
 }
 @if (_error is not null)
 {
-    <p role="alert">@_error</p>
+    <BbAlert Variant="AlertVariant.Danger" Class="noe-queued-drafts__error"><NoeIcon Name="circle-x" Size="NoeSize.Sm" />@_error</BbAlert>
 }
 
 @code {
@@ -30,7 +90,9 @@
     private IReadOnlyList<LiveWorkspaceMutator.QueuedDraft> _drafts = [];
     private (WorkspaceId Workspace, UserId User, WorkspaceRole Role, ThreadId Thread)? _scope;
     private bool _busy;
+    private string? _sending;
     private string? _error;
+    private LiveWorkspaceMutator.QueuedDraft? _confirmDiscard;
 
     protected override IReadOnlySet<NoeStateArea> ObservedAreas { get; } =
         new HashSet<NoeStateArea> { NoeStateArea.QueuedDrafts, NoeStateArea.Teams, NoeStateArea.Connection };
@@ -63,6 +125,7 @@
     {
         if (_busy || State.FocusedProject?.BotThreadId != Thread) return;
         _busy = true;
+        _sending = id;
         _error = null;
         try
         {
@@ -72,13 +135,14 @@
         finally
         {
             _busy = false;
+            _sending = null;
             Refresh();
         }
     }
 
-    private void Discard(string id)
+    private void Discard(string id, bool force = false)
     {
-        if (_busy || State.Viewer is not { Role: not WorkspaceRole.Viewer } viewer ||
+        if ((_busy && !force) || State.Viewer is not { Role: not WorkspaceRole.Viewer } viewer ||
             Optional<LiveWorkspaceMutator>() is not { } live) return;
         _error = null;
         try
@@ -90,6 +154,36 @@
         {
             Optional<ILogger<QueuedDrafts>>()?.LogWarning(ex, "Could not discard queued draft {DraftId}.", id);
             _error = "Could not discard the queued draft.";
+        }
+    }
+
+    private void DiscardConfirmed()
+    {
+        if (_confirmDiscard is not { } draft) return;
+        _confirmDiscard = null;
+        Discard(draft.Id);
+    }
+
+    /// <summary>Text-only drafts can move back into the composer without losing audio or attachments.</summary>
+    private static bool CanEdit(LiveWorkspaceMutator.QueuedDraft draft) =>
+        !draft.HasAudio && draft.AttachmentCount == 0 && draft.Text.Trim().Length > 0;
+
+    private async Task EditAsync(LiveWorkspaceMutator.QueuedDraft draft)
+    {
+        if (_busy || !CanEdit(draft)) return;
+        _busy = true;
+        _error = null;
+        try
+        {
+            // Fill the composer first; the draft leaves the queue only once its text is safely there.
+            if (await InvokeModuleAsync<bool>("/js/chat-actions.js", "fillComposer", draft.Text))
+                Discard(draft.Id, force: true);
+            else
+                _error = "Open the composer to edit this draft.";
+        }
+        finally
+        {
+            _busy = false;
         }
     }
 
