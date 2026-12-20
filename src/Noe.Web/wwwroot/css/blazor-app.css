@@ -1024,7 +1024,7 @@
   display: flex;
   align-items: center;
   gap: var(--noe-space-2);
-  padding: 0 var(--noe-space-4);
+  padding: var(--noe-space-1) var(--noe-space-4) var(--noe-space-1-5);
 }
 
 .noe-checklist__toggle {
@@ -1033,8 +1033,16 @@
   gap: var(--noe-space-3);
   flex: 1;
   min-width: 0;
-  min-height: 40px;
+  min-height: 44px;
   text-align: left;
+  border-radius: var(--noe-radius-sm);
+}
+
+.noe-checklist__heading {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
 }
 
 .noe-checklist__title {
@@ -1051,33 +1059,41 @@
   text-overflow: ellipsis;
 }
 
+.noe-checklist__summary[data-needs-you="true"] {
+  color: var(--noe-needs-you);
+}
+
 .noe-checklist__chevron {
   flex: none;
   width: 7px;
   height: 7px;
-  margin-left: auto;
+  margin: 0 var(--noe-space-1) 3px auto;
   border-right: 1.5px solid var(--noe-text-faint);
   border-bottom: 1.5px solid var(--noe-text-faint);
   transform: rotate(45deg);
   transition: transform var(--noe-dur-fast) var(--noe-ease);
 }
 
-.noe-checklist[data-expanded="true"] .noe-checklist__chevron {
+.noe-checklist[data-expanded="true"] > .noe-checklist__head .noe-checklist__chevron {
+  margin-bottom: -3px;
   transform: rotate(225deg);
 }
 
 .noe-checklist__progress {
   position: absolute;
-  left: 0;
-  right: 0;
-  bottom: -1px;
-  height: 2px;
-  background: transparent;
+  left: var(--noe-space-4);
+  right: var(--noe-space-4);
+  bottom: 0;
+  height: 3px;
+  border-radius: var(--noe-radius-pill);
+  background: var(--noe-surface-3);
+  overflow: hidden;
 }
 
 .noe-checklist__bar {
   display: block;
   height: 100%;
+  border-radius: inherit;
   background: var(--noe-verified);
   transition: width var(--noe-dur-slow) var(--noe-ease-out);
 }
@@ -1085,7 +1101,7 @@
 .noe-checklist__panel {
   display: flex;
   flex-direction: column;
-  gap: var(--noe-space-4);
+  gap: var(--noe-space-3);
   max-height: min(58dvh, 620px);
   padding: var(--noe-space-3) var(--noe-space-4) var(--noe-space-4);
   overflow-y: auto;
@@ -1104,51 +1120,183 @@
 .noe-checklist__completed {
   align-self: flex-start;
   min-height: 32px;
+  padding: 0 var(--noe-space-2);
+  border-radius: var(--noe-radius-sm);
   color: var(--noe-text-muted);
   font-size: var(--noe-text-xs);
 }
 
 .noe-checklist__completed:hover {
+  background: var(--noe-surface-2);
   color: var(--noe-text);
 }
 
+/* Mission card: progress ring + title/status, per-step segment bar, then numbered steps. */
 .noe-mission {
+  --noe-mission-accent: var(--noe-text-faint);
   display: flex;
   flex-direction: column;
   gap: var(--noe-space-2);
-  padding: var(--noe-space-3);
-  border: 1px solid var(--noe-border);
-  border-radius: var(--noe-radius-md);
-  background: var(--noe-surface-1);
 }
+
+/* Flat missions: separated by a hairline instead of boxed in cards. */
+.noe-mission + .noe-mission {
+  padding-top: var(--noe-space-4);
+  border-top: 1px solid var(--noe-border);
+}
+
+.noe-mission[data-state="running"] { --noe-mission-accent: var(--noe-status-working); }
+.noe-mission[data-state="needs-you"] { --noe-mission-accent: var(--noe-needs-you); }
+.noe-mission[data-state="failed"] { --noe-mission-accent: var(--noe-status-failed); }
+.noe-mission[data-state="done"] { --noe-mission-accent: var(--noe-verified); }
 
 .noe-mission__head {
   display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: var(--noe-space-2);
+  align-items: center;
+  gap: var(--noe-space-3);
 }
 
-.noe-mission__title {
-  font-size: var(--noe-text-sm);
+.noe-mission__ring {
+  position: relative;
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 40px;
+  height: 40px;
+}
+
+.noe-mission__ring svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  transform: rotate(-90deg);
+}
+
+.noe-mission__ringtrack,
+.noe-mission__ringfill {
+  fill: none;
+  stroke-width: 3.5;
+}
+
+.noe-mission__ringtrack {
+  stroke: var(--noe-surface-3);
+}
+
+.noe-mission__ringfill {
+  stroke: var(--noe-verified);
+  stroke-linecap: round;
+  transition: stroke-dasharray 260ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.noe-mission__ringfill[stroke-dasharray^="0 "] {
+  stroke: transparent;
 }
 
 .noe-mission__count {
+  color: var(--noe-text);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+}
+
+.noe-mission__heading {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  font: inherit;
+}
+
+.noe-mission__toggle {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  column-gap: var(--noe-space-2);
+  width: 100%;
+  min-height: 40px;
+  padding: 2px var(--noe-space-1);
+  border-radius: var(--noe-radius-sm);
+  text-align: left;
+}
+
+.noe-mission__toggle:hover {
+  background: var(--noe-surface-2);
+}
+
+.noe-mission__title {
+  grid-column: 1;
+  overflow-wrap: anywhere;
+  font-size: var(--noe-text-sm);
+  font-weight: 600;
+  line-height: 1.3;
+}
+
+.noe-mission__meta {
+  grid-column: 1;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 var(--noe-space-1-5);
   color: var(--noe-text-faint);
   font-size: var(--noe-text-xs);
 }
 
-.noe-mission__progress {
-  height: 3px;
-  border-radius: var(--noe-radius-pill);
-  background: var(--noe-surface-3);
-  overflow: hidden;
+.noe-mission__status {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--noe-mission-accent);
+  font-weight: 600;
 }
 
-.noe-mission__progress span {
-  display: block;
-  height: 100%;
-  background: var(--noe-verified);
+.noe-mission__status::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.noe-mission[data-state="todo"] .noe-mission__status {
+  color: var(--noe-text-muted);
+}
+
+.noe-mission__pct::before {
+  content: "·";
+  margin-right: var(--noe-space-1-5);
+}
+
+.noe-mission__chevron {
+  grid-column: 2;
+  grid-row: 1 / span 2;
+  margin: 0 var(--noe-space-1) 3px;
+}
+
+.noe-mission[data-open="true"] .noe-mission__chevron {
+  margin-bottom: -3px;
+  transform: rotate(225deg);
+}
+
+/* One segment per step, coloured by its state: the shape of the mission at a glance. */
+.noe-mission__segments {
+  display: flex;
+  gap: 3px;
+  height: 6px;
+}
+
+.noe-mission__seg {
+  flex: 1;
+  min-width: 4px;
+  border-radius: var(--noe-radius-pill);
+  background: var(--noe-surface-3);
+}
+
+.noe-mission__seg[data-state="done"] { background: var(--noe-verified); }
+.noe-mission__seg[data-state="running"] { background: var(--noe-status-working); }
+.noe-mission__seg[data-state="needs-you"] { background: var(--noe-needs-you); }
+.noe-mission__seg[data-state="failed"] { background: var(--noe-status-failed); }
+.noe-mission__seg[data-state="queued"] {
+  background: color-mix(in oklab, var(--noe-action) 35%, var(--noe-surface-3));
 }
 
 .noe-mission__steps,
@@ -1161,22 +1309,45 @@
   list-style: none;
 }
 
+.noe-mission__steps {
+  margin-top: var(--noe-space-1);
+}
+
 .noe-mission__donecollapsed {
   display: inline-flex;
   align-items: center;
   gap: var(--noe-space-2);
   align-self: flex-start;
   min-height: 28px;
+  padding: 0 var(--noe-space-1-5) 0 var(--noe-space-1);
+  border-radius: var(--noe-radius-sm);
   color: var(--noe-text-faint);
   font-size: var(--noe-text-xs);
 }
 
+.noe-mission__donecollapsed:hover {
+  background: var(--noe-surface-2);
+  color: var(--noe-text-muted);
+}
+
+.noe-mission__donecollapsed .noe-mstep__box {
+  width: 16px;
+  height: 16px;
+}
+
+/* Step row: [marker] [number + title / detail] [status] [jump]. The number never wraps away from its title. */
 .noe-mstep {
-  display: flex;
-  align-items: flex-start;
-  gap: var(--noe-space-2);
-  padding: var(--noe-space-1-5) var(--noe-space-1);
+  position: relative;
+  display: grid;
+  grid-template-columns: 20px minmax(0, 1fr) auto auto;
+  align-items: start;
+  column-gap: 10px;
+  padding: var(--noe-space-2) var(--noe-space-1);
   border-radius: var(--noe-radius-sm);
+}
+
+.noe-mstep + .noe-mstep {
+  box-shadow: 0 -1px 0 color-mix(in oklab, var(--noe-border) 55%, transparent);
 }
 
 .noe-mstep:hover {
@@ -1199,42 +1370,46 @@
   line-height: 1;
 }
 
-.noe-mstep[aria-current="step"] {
-  background: var(--noe-surface-2);
-  box-shadow: inset 2px 0 var(--noe-status-working);
-}
-
-.noe-mstep[aria-current="step"][data-state="needs-you"] {
-  box-shadow: inset 2px 0 var(--noe-needs-you);
+/* The current step is marked by its status colour alone: no accent bar, no tinted card. */
+.noe-mstep[aria-current="step"] .noe-mstep__title {
+  font-weight: 500;
 }
 
 .noe-mstep__status,
 .noe-mission__status {
   flex-shrink: 0;
-  color: var(--noe-text-muted);
   font-size: var(--noe-text-xs);
 }
 
 .noe-mstep__status {
-  padding: 2px 7px;
-  border-radius: var(--noe-radius-pill);
-  background: color-mix(in oklab, currentColor 10%, transparent);
-  font-weight: 600;
+  margin-top: 2px;
+  color: var(--noe-text-faint);
+  font-weight: 500;
+  line-height: 1.35;
   white-space: nowrap;
 }
 
-.noe-mstep[data-state="done"] .noe-mstep__status { color: var(--noe-verified); }
-.noe-mstep[data-state="running"] .noe-mstep__status { color: var(--noe-status-working); }
-.noe-mstep[data-state="needs-you"] .noe-mstep__status { color: var(--noe-needs-you); }
-.noe-mstep[data-state="failed"] .noe-mstep__status { color: var(--noe-status-failed); }
+.noe-mstep[data-state="running"] .noe-mstep__status { color: var(--noe-status-working); font-weight: 600; }
+.noe-mstep[data-state="needs-you"] .noe-mstep__status { color: var(--noe-needs-you); font-weight: 600; }
+.noe-mstep[data-state="failed"] .noe-mstep__status { color: var(--noe-status-failed); font-weight: 600; }
 .noe-mstep[data-state="queued"] .noe-mstep__status { color: var(--noe-action); }
+
+/* The check mark already says "done": keep the label for screen readers only. */
+.noe-mstep[data-state="done"] .noe-mstep__status {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
 
 .noe-mstep__box[data-state="done"] {
   border-color: var(--noe-verified);
   background: var(--noe-verified);
   color: var(--noe-text-on-accent-dark);
 }
-
 
 .noe-mstep__box[data-state="running"] {
   border-color: var(--noe-status-working);
@@ -1254,28 +1429,27 @@
 .noe-mstep__main {
   display: flex;
   flex-direction: column;
-  gap: 3px;
-  flex: 1;
+  gap: 4px;
   min-width: 0;
 }
 
 .noe-mstep__line {
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr) auto;
+  display: flex;
   align-items: baseline;
   gap: var(--noe-space-1-5);
   font-size: var(--noe-text-sm);
+  line-height: 1.45;
 }
 
 .noe-mstep__num {
+  flex: none;
+  min-width: 1.4em;
   color: var(--noe-text-faint);
 }
 
-.noe-mstep__title:first-child {
-  grid-column: 1 / 3;
-}
-
 .noe-mstep__title {
+  flex: 1;
+  min-width: 0;
   overflow-wrap: anywhere;
 }
 
@@ -1283,20 +1457,20 @@
   color: var(--noe-text-muted);
 }
 
-
-
 .noe-mstep__heartbeat {
   display: flex;
   align-items: center;
   gap: var(--noe-space-1-5);
   min-width: 0;
   color: var(--noe-text-muted);
-  font-family: var(--noe-font-mono);
-  font-size: 12px;
+  font-size: var(--noe-text-xs);
 }
 
 .noe-mstep__heartbeattext {
+  flex: 1;
   min-width: 0;
+  font-family: var(--noe-font-mono);
+  font-size: 11.5px;
   overflow-wrap: anywhere;
 }
 
@@ -1313,27 +1487,35 @@
 }
 
 .noe-mstep__reason {
-  color: var(--noe-needs-you);
+  color: var(--noe-text-muted);
   font-size: var(--noe-text-xs);
+  line-height: 1.45;
 }
 
 .noe-mstep__failed {
-  color: var(--noe-status-failed);
+  color: var(--noe-text-muted);
   font-size: var(--noe-text-xs);
+  line-height: 1.45;
 }
 
 .noe-mstep__proof {
   overflow-wrap: anywhere;
-  color: var(--noe-verified);
+  color: var(--noe-text-faint);
   font-size: var(--noe-text-xs);
+}
+
+.noe-mstep__proof strong {
+  color: var(--noe-verified);
+  font-weight: 600;
 }
 
 .noe-mstep__jump {
   display: grid;
   place-items: center;
   flex: none;
-  width: 28px;
-  height: 28px;
+  width: 24px;
+  height: 24px;
+  margin-top: -2px;
   border-radius: var(--noe-radius-sm);
   color: var(--noe-text-faint);
 }
@@ -3588,10 +3770,6 @@ main[tabindex="-1"]:focus:not(:focus-visible) {
   .noe-checklist__head,
   .noe-checklist__panel {
     padding-inline: var(--noe-space-3);
-  }
-
-  .noe-checklist__title {
-    display: none;
   }
 
   .noe-stream__inner {

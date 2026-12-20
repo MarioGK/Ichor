@@ -11,7 +11,6 @@
                 <span class="noe-mstep__num noe-num">@n.</span>
             }
             <span class="noe-mstep__title">@Item.Title</span>
-            <span class="noe-mstep__status">@NoeMissionChecklist.StatusLabel(Item.Status)</span>
         </div>
         @if (Item.Status == WorkItemStatus.Running)
         {
@@ -43,6 +42,7 @@
             <div class="noe-mstep__proof"><strong>Evidence</strong> @proof</div>
         }
     </div>
+    <span class="noe-mstep__status">@NoeMissionChecklist.StatusLabel(Item.Status)</span>
     @if (Item.WorkerThreadId is { } worker && ProjectSlug is { Length: > 0 })
     {
         <a class="noe-mstep__jump noe-blz-touch" href="@($"/p/{ProjectSlug}/t/{worker.Value}")" aria-label="@($"Open worker thread for {Item.Title}")">

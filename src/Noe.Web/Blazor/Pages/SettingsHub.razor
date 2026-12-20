@@ -80,7 +80,7 @@
 
     <SettingsSectionNav Sections="sections" SelectedKey="@selected?.Key" Filtering="Filtering" />
 
-    <section class="noe-settings__body" aria-label="@(selected?.Label ?? "Settings results")" data-section="@selected?.Key">
+    <section class="noe-settings__body" aria-label="@(selected?.Label ?? "Settings results")" data-section="@selected?.Key" @ref="_body">
         @if (_error is not null)
         {
             <div class="noe-blz-alert" role="alert">@_error</div>
@@ -818,8 +818,18 @@
     }
 
     private string? _discoveredWorkspace;
+    private ElementReference _body;
+    private string? _scrolledFor;
+
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
+        // Only the body scrolls; opening another section starts it at the top instead of mid-page.
+        if (_scrolledFor != Current)
+        {
+            var first = _scrolledFor is null;
+            _scrolledFor = Current;
+            if (!first) await InvokeModuleVoidAsync("/js/noe-ui.js", "scrollToTop", _body);
+        }
         if (Current == "team" && _discoveredWorkspace != State.CurrentWorkspaceId &&
             Subscriptions.Any(s => s.Enabled && s.Kind is (TeamSubscriptionKind.CodexCli or TeamSubscriptionKind.OpenCodeCli) && !s.HasCredential))
         {

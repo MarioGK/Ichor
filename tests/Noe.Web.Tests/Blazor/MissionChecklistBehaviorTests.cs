@@ -69,14 +69,16 @@ public sealed class MissionChecklistBehaviorTests
         var release = missions[0].Value;
         Assert.Contains("data-mission-id=\"release\"", release);
         Assert.Contains(">1/3</span>", release);
-        Assert.Contains("style=\"width:33%\"", release);
+        Assert.Matches(@"class=""noe-mission__ring"" role=""progressbar""[^>]*aria-valuenow=""33""[^>]*aria-valuetext=""1 of 3 steps done""", release);
+        Assert.Equal(["done", "needs-you", "queued"],
+            Regex.Matches(release, @"noe-mission__seg"" data-state=""([^""]+)""").Select(m => m.Groups[1].Value));
         Assert.Contains("<ol ", release);
         Assert.Equal(["review", "deploy"], RowIds(release));
         Assert.Equal(["2", "3"], StepNumbers(release));
         var docs = missions[1].Value;
         Assert.Contains("data-mission-id=\"docs\"", docs);
         Assert.Contains(">1/2</span>", docs);
-        Assert.Contains("style=\"width:50%\"", docs);
+        Assert.Matches(@"class=""noe-mission__ring"" role=""progressbar""[^>]*aria-valuenow=""50""", docs);
         Assert.Equal(["publish"], RowIds(docs));
         Assert.Equal(["2"], StepNumbers(docs));
     }

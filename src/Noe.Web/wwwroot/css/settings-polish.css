@@ -208,12 +208,65 @@
   border-radius: var(--noe-radius-xs);
 }
 
+/* ------------------------------------------------- fixed frame, scrolling body
+ * The page fills the main pane: the header, search and section nav stay put and
+ * only the section body scrolls (the nav scrolls on its own when it is tall). */
+
+.noe-app__main:has(> .noe-blz-page.noe-settings) {
+  overflow: hidden;
+}
+
+.noe-blz-page.noe-settings {
+  flex: 1 1 auto;
+  height: 100%;
+  min-height: 0;
+  grid-template-rows: auto auto minmax(0, 1fr);
+  align-items: stretch;
+  padding-bottom: 0;
+  overflow: hidden;
+}
+
+.noe-blz-page.noe-settings .noe-settings__tabs {
+  position: static;
+  align-self: stretch;
+  min-height: 0;
+  max-height: none;
+  padding-bottom: var(--noe-space-6);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.noe-blz-page.noe-settings > .noe-settings__body {
+  min-height: 0;
+  margin-right: calc(-1 * var(--noe-space-3));
+  padding: 2px var(--noe-space-3) calc(var(--noe-space-12) + env(safe-area-inset-bottom)) 2px;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+  scrollbar-width: thin;
+}
+
+/* A hairline under the fixed search shows when the body has scrolled beneath it. */
+@supports (animation-timeline: scroll()) {
+  .noe-blz-page.noe-settings > .noe-settings__body {
+    animation: noe-settings-scrolled linear both;
+    animation-timeline: scroll(self);
+    animation-range: 0 24px;
+  }
+
+  @keyframes noe-settings-scrolled {
+    from { box-shadow: inset 0 1px 0 transparent; }
+    to { box-shadow: inset 0 1px 0 var(--noe-border); }
+  }
+}
+
 /* ---------------------------------------------------------- narrow layout */
 
 @media (max-width: 860px) {
   .noe-blz-page.noe-settings {
     grid-template-columns: minmax(0, 1fr);
-    grid-template-rows: auto;
+    grid-template-rows: auto auto minmax(0, 1fr);
     grid-template-areas: "search" "tabs" "body";
     gap: 6px;
     padding-top: 10px;
@@ -316,6 +369,8 @@
     gap: var(--noe-space-1-5);
     padding: var(--noe-space-1-5) 0 var(--noe-space-4);
     overflow: visible;
+    max-height: min(70dvh, 560px);
+    overflow-y: auto;
     border-bottom: 1px solid var(--noe-border);
     animation: noe-settings-sheet-in 180ms var(--noe-ease-out) both;
   }
