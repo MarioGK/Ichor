@@ -1,5 +1,6 @@
 @using Microsoft.Extensions.DependencyInjection
 @using Noe.Web.Projections.Live
+@using Noe.Web.Blazor.Components.Settings
 
 @{
     var now = Now;
@@ -11,72 +12,87 @@
     var useNext = QuotaAdvice.UseNext(_accounts, _mode, now);
     var advice = QuotaAdvice.Build(filtered, _mode, now);
 }
-<section class="noe-card noe-shared-limits noe-quota" aria-label="Shared account limits" aria-busy="@(_loading ? "true" : "false")">
-    <header class="noe-card__header noe-shared-limits__header">
-        <div>
-            <h2 class="noe-card__title">Shared account limits</h2>
-            <p class="noe-card__subtitle">Models in the same provider pool draw from one allowance.</p>
+<BbCard Class="noe-bbcard noe-settings-card noe-shared-limits noe-quota" role="region" aria-label="Shared account limits"
+        aria-busy="@(_loading ? "true" : "false")" data-settings-card="limits">
+    <BbCardHeader Class="noe-settings-card__header noe-shared-limits__header">
+        <span class="noe-settings-card__icon" aria-hidden="true"><NoeIcon Name="gauge" Size="NoeSize.Sm" /></span>
+        <div class="noe-settings-card__heading">
+            <BbCardTitle As="h2" Class="noe-settings-card__title">Shared account limits</BbCardTitle>
+            <BbCardDescription Class="noe-settings-card__description">Models in the same provider pool draw from one allowance.</BbCardDescription>
         </div>
-        <div class="noe-quota__toolbar">
+        <BbCardAction Class="noe-settings-card__actions noe-quota__toolbar">
             @if (_accounts.Count > 0)
             {
                 <p class="noe-quota__summary">
-                    <span><span class="noe-quota__dot" data-tone="ok"></span>@health.Active active</span>
+                    <span data-tone="ok"><NoeIcon Name="circle-check" Size="NoeSize.Xs" />@health.Active active</span>
                     @if (health.Warning > 0)
                     {
-                        <span><span class="noe-quota__dot" data-tone="warn"></span>@health.Warning low</span>
+                        <span data-tone="warn"><NoeIcon Name="triangle-alert" Size="NoeSize.Xs" />@health.Warning low</span>
                     }
                     @if (health.Critical > 0)
                     {
-                        <span><span class="noe-quota__dot" data-tone="crit"></span>@health.Critical critical</span>
+                        <span data-tone="crit"><NoeIcon Name="circle-x" Size="NoeSize.Xs" />@health.Critical critical</span>
                     }
                 </p>
             }
-            <span class="noe-quota__updated noe-muted">@UpdatedText</span>
-            <button type="button" class="noe-quota__auto" aria-pressed="@Bool(_autoRefresh)" disabled="@IsDemoMode"
-                    title="Refresh limits every 5 minutes" @onclick="ToggleAutoRefreshAsync">
-                <span class="noe-quota__auto-dot" aria-hidden="true"></span>Auto 5m
-            </button>
-            <button type="button" class="noe-btn noe-btn--sm" disabled="@(_loading || IsDemoMode)"
-                    @onclick="() => LoadAsync(true)">Refresh limits</button>
-        </div>
-    </header>
+            <span class="noe-quota__updated"><NoeIcon Name="history" Size="NoeSize.Xs" />@UpdatedText</span>
+            <BbButtonGroup Class="noe-quota__refresh" AriaLabel="Refresh limits">
+                <BbButton Variant="ButtonVariant.Outline" Size="ButtonSize.Small" Class="noe-quota__auto" aria-pressed="@Bool(_autoRefresh)"
+                          Disabled="IsDemoMode" title="Refresh limits every 5 minutes" OnClick="ToggleAutoRefreshAsync">
+                    <span class="noe-quota__auto-dot" aria-hidden="true"></span>Auto 5m
+                </BbButton>
+                <BbButton Variant="ButtonVariant.Outline" Size="ButtonSize.Small" Disabled="@(_loading || IsDemoMode)"
+                          title="@(IsDemoMode ? "Limits are not checked in the demo" : null)" OnClick="() => LoadAsync(true)">
+                    <NoeIcon Name="refresh-cw" Size="NoeSize.Sm" Class="noe-quota__spin" data-spinning="@Bool(_loading)" />Refresh limits
+                </BbButton>
+            </BbButtonGroup>
+        </BbCardAction>
+    </BbCardHeader>
 
+    <BbCardContent Class="noe-settings-card__content noe-quota__body">
     @if (_accounts.Count > 0)
     {
         <div class="noe-quota__controls">
-            <div class="noe-quota__seg" role="group" aria-label="Limits view">
-                <button type="button" aria-pressed="@Bool(!_schedule)" @onclick="() => SetViewAsync(false)">Overview</button>
-                <button type="button" aria-pressed="@Bool(_schedule)" @onclick="() => SetViewAsync(true)">Reset schedule</button>
-            </div>
+            <BbButtonGroup Class="noe-quota__seg" role="group" AriaLabel="Limits view">
+                <BbButton Variant="ButtonVariant.Outline" Size="ButtonSize.Small" Class="noe-quota__segbtn" aria-pressed="@Bool(!_schedule)" OnClick="() => SetViewAsync(false)">
+                    <NoeIcon Name="layout-list" Size="NoeSize.Sm" />Overview
+                </BbButton>
+                <BbButton Variant="ButtonVariant.Outline" Size="ButtonSize.Small" Class="noe-quota__segbtn" aria-pressed="@Bool(_schedule)" OnClick="() => SetViewAsync(true)">
+                    <NoeIcon Name="calendar-clock" Size="NoeSize.Sm" />Reset schedule
+                </BbButton>
+            </BbButtonGroup>
             @if (providers.Length > 1)
             {
                 <div class="noe-quota__filters" role="group" aria-label="Filter by provider">
-                    <button type="button" aria-pressed="@Bool(_filter == "all")" @onclick="@(() => SetFilterAsync("all"))">
-                        All <span class="noe-quota__count">@_accounts.Count</span>
-                    </button>
+                    <BbButton Variant="ButtonVariant.Ghost" Size="ButtonSize.Small" Class="noe-quota__filter" aria-pressed="@Bool(_filter == "all")" OnClick="@(() => SetFilterAsync("all"))">
+                        <NoeIcon Name="layers" Size="NoeSize.Sm" />All <span class="noe-quota__count">@_accounts.Count</span>
+                    </BbButton>
                     @foreach (var provider in providers)
                     {
-                        <button type="button" aria-pressed="@Bool(_filter == provider)" @onclick="() => SetFilterAsync(provider)">
+                        <BbButton Variant="ButtonVariant.Ghost" Size="ButtonSize.Small" Class="noe-quota__filter" aria-pressed="@Bool(_filter == provider)" OnClick="() => SetFilterAsync(provider)">
                             <ProviderBrand Provider="@provider" Compact="true" /> @QuotaAdvice.ProviderLabel(provider)
                             <span class="noe-quota__count">@_accounts.Count(a => a.ProviderKey == provider)</span>
-                        </button>
+                        </BbButton>
                     }
                 </div>
             }
             <div class="noe-quota__mode">
-                <span class="noe-muted">Headline &amp; pace</span>
-                <div class="noe-quota__seg" role="group" aria-label="Headline and pacing window">
-                    <button type="button" aria-pressed="@Bool(!session)" @onclick="() => SetModeAsync(QuotaPaceMode.Weekly)">7d weekly</button>
-                    <button type="button" aria-pressed="@Bool(session)" @onclick="() => SetModeAsync(QuotaPaceMode.Session)">5h session</button>
-                </div>
+                <span class="noe-quota__mode-label"><NoeIcon Name="activity" Size="NoeSize.Xs" />Headline &amp; pace</span>
+                <BbButtonGroup Class="noe-quota__seg" role="group" AriaLabel="Headline and pacing window">
+                    <BbButton Variant="ButtonVariant.Outline" Size="ButtonSize.Small" Class="noe-quota__segbtn" aria-pressed="@Bool(!session)" OnClick="() => SetModeAsync(QuotaPaceMode.Weekly)">
+                        <NoeIcon Name="calendar-range" Size="NoeSize.Sm" />7d weekly
+                    </BbButton>
+                    <BbButton Variant="ButtonVariant.Outline" Size="ButtonSize.Small" Class="noe-quota__segbtn" aria-pressed="@Bool(session)" OnClick="() => SetModeAsync(QuotaPaceMode.Session)">
+                        <NoeIcon Name="timer" Size="NoeSize.Sm" />5h session
+                    </BbButton>
+                </BbButtonGroup>
             </div>
         </div>
 
         @if (useNext.Count > 0)
         {
             <div class="noe-quota__use-next">
-                <span class="noe-quota__use-next-label"><span class="noe-quota__dot" data-tone="ok"></span>Use next</span>
+                <span class="noe-quota__use-next-label" data-tone="ok"><NoeIcon Name="sparkles" Size="NoeSize.Xs" />Use next</span>
                 <div class="noe-quota__chips">
                     @foreach (var provider in providers)
                     {
@@ -104,13 +120,13 @@
 
         @if (advice.Shifts.Count > 0)
         {
-            <div class="noe-quota__shift" role="note">
-                <span class="noe-quota__shift-tag">Shift suggested</span>
+            <div class="noe-quota__shift" role="note" data-tone="warn">
+                <span class="noe-quota__shift-tag"><NoeIcon Name="arrow-left-right" Size="NoeSize.Xs" />Shift suggested</span>
                 @foreach (var shift in advice.Shifts.Take(2))
                 {
                     <span class="noe-quota__shift-item" title="@($"{shift.From.Account.DisplayName} → {shift.To.Account.DisplayName} ({shift.FromCue} / {shift.ToCue})")">
                         <strong>@shift.From.Account.ShortName</strong>
-                        <span aria-label="to">→</span>
+                        <NoeIcon Name="arrow-right" Size="NoeSize.Xs" /><span class="noe-sr-only">to</span>
                         <strong>@shift.To.Account.ShortName</strong>
                         <span class="noe-quota__shift-gain">@shift.DeltaText</span>
                     </span>
@@ -129,7 +145,7 @@
                         <div class="noe-quota__head">
                             <h3 class="noe-quota__provider">
                                 <ProviderBrand Provider="@group.Key" Compact="true" /> @QuotaAdvice.ProviderLabel(group.Key)
-                                <span class="noe-quota__count">@group.Count()</span>
+                                <BbBadge Variant="BadgeVariant.Secondary" Class="noe-quota__count">@group.Count()</BbBadge>
                             </h3>
                             <span class="noe-quota__col" aria-hidden="true">Remaining</span>
                             <span class="noe-quota__col" data-active="@Bool(session)" aria-hidden="true">5h session</span>
@@ -164,7 +180,7 @@
                                                 }
                                                 @foreach (var note in notes)
                                                 {
-                                                    <span class="noe-quota__pill noe-quota__note" data-kind="@note.Kind" title="@note.Detail">@note.Text</span>
+                                                    <span class="noe-quota__pill noe-quota__note" data-kind="@note.Kind" title="@note.Detail"><NoeIcon Name="@(note.Kind == "renewal" ? "calendar-check" : note.Kind == "reset" ? "rotate-ccw" : "info")" Size="NoeSize.Xs" />@note.Text</span>
                                                 }
                                             </div>
                                         }
@@ -173,11 +189,11 @@
                                     @Meter(account.FiveHour, "5h session", now)
                                     @Meter(account.Weekly, "7d weekly", now)
                                     @PaceCell(account, now)
-                                    <button type="button" class="noe-quota__expand" aria-expanded="@Bool(expanded)" aria-controls="@detailsId"
-                                            aria-label="@($"{(expanded ? "Hide" : "Show")} details for {account.DisplayName}")"
-                                            title="@(expanded ? "Hide details" : "Show details")" @onclick="() => ToggleExpanded(account.Key)">
-                                        <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M4 6l4 4 4-4" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" /></svg>
-                                    </button>
+                                    <BbButton Variant="ButtonVariant.Ghost" Size="ButtonSize.Icon" Class="noe-quota__expand" aria-expanded="@Bool(expanded)" aria-controls="@detailsId"
+                                              AriaLabel="@($"{(expanded ? "Hide" : "Show")} details for {account.DisplayName}")"
+                                              title="@(expanded ? "Hide details" : "Show details")" OnClick="() => ToggleExpanded(account.Key)">
+                                        <NoeIcon Name="chevron-down" Size="NoeSize.Sm" />
+                                    </BbButton>
                                 </div>
                                 @if (expanded)
                                 {
@@ -192,10 +208,12 @@
             @if (NextReset(filtered, now) is { } next)
             {
                 <div class="noe-quota__teaser">
-                    <span><span class="noe-quota__dot" data-tone="under"></span>Next reset:
+                    <span data-tone="under"><NoeIcon Name="timer-reset" Size="NoeSize.Xs" Class="noe-quota__tone-icon" />Next reset:
                         <strong>@next.Account.ShortName (@QuotaSchedule.ShortLabel(next.Window))</strong>
                         @QuotaPacing.Countdown(next.Window.ResetsAt!.Value, now) · @QuotaSchedule.FullDateTime(next.Window.ResetsAt!.Value)</span>
-                    <button type="button" class="noe-btn noe-btn--sm" @onclick="() => SetViewAsync(true)">Open reset schedule →</button>
+                    <BbButton Variant="ButtonVariant.Outline" Size="ButtonSize.Small" OnClick="() => SetViewAsync(true)">
+                        <NoeIcon Name="calendar-clock" Size="NoeSize.Sm" />Open reset schedule<NoeIcon Name="arrow-right" Size="NoeSize.Sm" />
+                    </BbButton>
                 </div>
             }
         }
@@ -205,25 +223,40 @@
         }
     }
 
-    <div class="noe-muted noe-shared-limits__status" role="status">
+    @if (_accounts.Count == 0 && !_loading)
+    {
+        <SettingsEmptyState Kind="limits" Icon="gauge" Title="Limit data unavailable"
+                            Body="Claude, Codex and Antigravity report limits after sign-in, and GLM after a z.ai endpoint is added. If the Claude sign-in has expired, its limits return after its next run." />
+    }
+    else if (_accounts.Count == 0)
+    {
+        <div class="noe-quota__skeleton" aria-hidden="true">
+            <BbSkeleton Height="44px" />
+            <BbSkeleton Height="112px" />
+            <BbSkeleton Height="112px" />
+        </div>
+    }
+
+    <p class="noe-help noe-shared-limits__status" role="status" data-state="@(_loading ? "loading" : _windows.Count == 0 ? "empty" : "ready")">
         @if (_loading)
         {
-            <span>Checking provider limits…</span>
+            <BbSpinner Size="SpinnerSize.Small" AriaLabel="Checking" /><span>Checking provider limits…</span>
         }
         else if (_windows.Count == 0)
         {
-            <span>Limit data unavailable. Claude, Codex and Antigravity report limits after sign-in, and GLM after a z.ai endpoint is added. If the Claude sign-in has expired, its limits return after its next run.</span>
+            <NoeIcon Name="info" Size="NoeSize.Xs" /><span>Limits appear here once a provider reports them.</span>
         }
         else if (IsDemoMode)
         {
-            <span>Demo data. Pace compares usage with time elapsed in each window.</span>
+            <NoeIcon Name="eye" Size="NoeSize.Xs" /><span>Demo data. Pace compares usage with time elapsed in each window.</span>
         }
         else
         {
-            <span>Percentages reflect the latest provider report. Pace compares usage with time elapsed in each window.</span>
+            <NoeIcon Name="info" Size="NoeSize.Xs" /><span>Percentages reflect the latest provider report. Pace compares usage with time elapsed in each window.</span>
         }
-    </div>
-</section>
+    </p>
+    </BbCardContent>
+</BbCard>
 
 @code {
     private static readonly TimeSpan AutoRefreshInterval = TimeSpan.FromMinutes(5);
@@ -401,7 +434,8 @@
             : tone == QuotaTone.Warn ? ("Low", "warn")
             : recommended ? ("Use next", "ok")
             : ("Ready", "ok");
-        return @<span class="noe-quota__badge" data-tone="@toneName">@text</span>;
+        var icon = toneName switch { "crit" => "circle-x", "warn" => "triangle-alert", _ => recommended ? "sparkles" : "circle-check" };
+        return @<span class="noe-quota__badge" data-tone="@toneName"><NoeIcon Name="@icon" Size="NoeSize.Xs" />@text</span>;
     }
 
     private RenderFragment Headline(QuotaAccount account)
@@ -518,7 +552,7 @@
 
         return @<div class="noe-quota__details" id="@id">
             <div class="noe-quota__detail-block">
-                <h4>Windows and resets</h4>
+                <h4><NoeIcon Name="timer-reset" Size="NoeSize.Xs" />Windows and resets</h4>
                 <dl>
                     @foreach (var (key, value) in windows)
                     {
@@ -529,7 +563,7 @@
             @if (NotesFor(account) is { Length: > 0 } accountNotes)
             {
                 <div class="noe-quota__detail-block">
-                    <h4>Account</h4>
+                    <h4><NoeIcon Name="user-round" Size="NoeSize.Xs" />Account</h4>
                     <dl>
                         @foreach (var note in accountNotes)
                         {
@@ -541,7 +575,7 @@
             @if (pacingRows.Count > 0)
             {
                 <div class="noe-quota__detail-block">
-                    <h4>Pacing analysis</h4>
+                    <h4><NoeIcon Name="activity" Size="NoeSize.Xs" />Pacing analysis</h4>
                     <dl>
                         @foreach (var (key, value) in pacingRows)
                         {
@@ -551,7 +585,7 @@
                 </div>
             }
             <div class="noe-quota__detail-block">
-                <h4>Source</h4>
+                <h4><NoeIcon Name="database" Size="NoeSize.Xs" />Source</h4>
                 <dl>
                     <div><dt>Provider</dt><dd>@account.ProviderLabel</dd></div>
                     <div><dt>Pool</dt><dd>@account.Pool</dd></div>
@@ -582,25 +616,35 @@
         return @<section class="noe-quota__schedule" aria-labelledby="noe-quota-schedule-title">
             <div class="noe-quota__schedule-head">
                 <div>
-                    <h3 id="noe-quota-schedule-title">Reset schedule and quota windows</h3>
+                    <h3 id="noe-quota-schedule-title"><NoeIcon Name="calendar-clock" Size="NoeSize.Sm" />Reset schedule and quota windows</h3>
                     <span class="noe-muted">@range</span>
                 </div>
                 <div class="noe-quota__schedule-controls">
-                    <div class="noe-quota__seg" role="group" aria-label="Timeline window span">
-                        <button type="button" aria-pressed="@Bool(!session)" @onclick="() => SetModeAsync(QuotaPaceMode.Weekly)">Weekly (7d)</button>
-                        <button type="button" aria-pressed="@Bool(session)" @onclick="() => SetModeAsync(QuotaPaceMode.Session)">Session (5h)</button>
-                    </div>
-                    <div class="noe-quota__nav" role="group" aria-label="Navigate schedule">
-                        <button type="button" aria-label="Previous period" title="Previous period" @onclick="() => _offset--">‹</button>
-                        <button type="button" aria-label="Jump to current period" disabled="@(_offset == 0)" @onclick="() => _offset = 0">@(_offset == 0 ? "Today" : QuotaSchedule.MonthDay(span.Start))</button>
-                        <button type="button" aria-label="Next period" title="Next period" @onclick="() => _offset++">›</button>
-                    </div>
+                    <BbButtonGroup Class="noe-quota__seg" role="group" AriaLabel="Timeline window span">
+                        <BbButton Variant="ButtonVariant.Outline" Size="ButtonSize.Small" Class="noe-quota__segbtn" aria-pressed="@Bool(!session)" OnClick="() => SetModeAsync(QuotaPaceMode.Weekly)">
+                            <NoeIcon Name="calendar-range" Size="NoeSize.Sm" />Weekly (7d)
+                        </BbButton>
+                        <BbButton Variant="ButtonVariant.Outline" Size="ButtonSize.Small" Class="noe-quota__segbtn" aria-pressed="@Bool(session)" OnClick="() => SetModeAsync(QuotaPaceMode.Session)">
+                            <NoeIcon Name="timer" Size="NoeSize.Sm" />Session (5h)
+                        </BbButton>
+                    </BbButtonGroup>
+                    <BbButtonGroup Class="noe-quota__nav" role="group" AriaLabel="Navigate schedule">
+                        <BbButton Variant="ButtonVariant.Outline" Size="ButtonSize.IconSmall" AriaLabel="Previous period" title="Previous period" OnClick="() => _offset--">
+                            <NoeIcon Name="chevron-left" Size="NoeSize.Sm" />
+                        </BbButton>
+                        <BbButton Variant="ButtonVariant.Outline" Size="ButtonSize.Small" AriaLabel="Jump to current period" Disabled="@(_offset == 0)" OnClick="() => _offset = 0">
+                            <NoeIcon Name="calendar-check" Size="NoeSize.Sm" />@(_offset == 0 ? "Today" : QuotaSchedule.MonthDay(span.Start))
+                        </BbButton>
+                        <BbButton Variant="ButtonVariant.Outline" Size="ButtonSize.IconSmall" AriaLabel="Next period" title="Next period" OnClick="() => _offset++">
+                            <NoeIcon Name="chevron-right" Size="NoeSize.Sm" />
+                        </BbButton>
+                    </BbButtonGroup>
                 </div>
             </div>
 
             @if (lanes.Count == 0)
             {
-                <p class="noe-quota__empty" role="status">@(session
+                <p class="noe-quota__empty" role="status"><NoeIcon Name="calendar-x" Size="NoeSize.Sm" />@(session
                     ? "No pool reports a running 5-hour session window."
                     : "No pool reports a scheduled reset window.")</p>
             }
@@ -666,7 +710,7 @@
                                 {
                                     <div class="noe-quota__sliver-note">
                                         <span>5h rolling timer only (@Pct(lane.Remaining) left)</span>
-                                        <button type="button" @onclick="() => SetModeAsync(QuotaPaceMode.Session)">Switch to session (5h)</button>
+                                        <BbButton Variant="ButtonVariant.Outline" Size="ButtonSize.Small" Class="noe-quota__switch" OnClick="() => SetModeAsync(QuotaPaceMode.Session)"><NoeIcon Name="timer" Size="NoeSize.Xs" />Switch to session (5h)</BbButton>
                                     </div>
                                 }
                                 @foreach (var bar in bars)
@@ -720,15 +764,15 @@
                             @if (sliver)
                             {
                                 <div class="noe-quota__agenda-meta"><span>5h rolling timer only</span>
-                                    <button type="button" @onclick="() => SetModeAsync(QuotaPaceMode.Session)">Switch to session (5h)</button></div>
+                                    <BbButton Variant="ButtonVariant.Outline" Size="ButtonSize.Small" Class="noe-quota__switch" OnClick="() => SetModeAsync(QuotaPaceMode.Session)"><NoeIcon Name="timer" Size="NoeSize.Xs" />Switch to session (5h)</BbButton></div>
                             }
                             else
                             {
-                                <div class="noe-quota__agenda-meta">Resets @QuotaPacing.Countdown(lane.Anchor, now) · @QuotaSchedule.FullDateTime(lane.Anchor)</div>
+                                <div class="noe-quota__agenda-meta"><NoeIcon Name="timer-reset" Size="NoeSize.Xs" />Resets @QuotaPacing.Countdown(lane.Anchor, now) · @QuotaSchedule.FullDateTime(lane.Anchor)</div>
                             }
                             @if (exhaust is not null)
                             {
-                                <span class="noe-quota__agenda-alert">Runs out @(session ? QuotaSchedule.Clock(exhaust.ExhaustsAt) : QuotaSchedule.MonthDay(exhaust.ExhaustsAt)) (@exhaust.EarlyLabel early)</span>
+                                <span class="noe-quota__agenda-alert"><NoeIcon Name="triangle-alert" Size="NoeSize.Xs" />Runs out @(session ? QuotaSchedule.Clock(exhaust.ExhaustsAt) : QuotaSchedule.MonthDay(exhaust.ExhaustsAt)) (@exhaust.EarlyLabel early)</span>
                             }
                         </li>
                     }

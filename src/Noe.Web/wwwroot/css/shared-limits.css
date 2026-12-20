@@ -3,19 +3,22 @@
   min-width: 0;
 }
 
+/* The card shell, header, buttons and badges come from BlazorBlueprint (settings-polish.css card styles);
+   this sheet only lays out the quota panel and colours its tones. */
 .noe-shared-limits__header {
   flex-wrap: wrap;
 }
 
-.noe-shared-limits__header button {
-  flex: none;
-  min-height: 44px;
-}
-
 .noe-shared-limits__status {
-  margin-top: .65rem;
+  display: flex;
+  align-items: center;
+  gap: .4rem;
+  margin: .85rem 0 0;
+  color: var(--noe-text-muted);
   font-size: .8rem;
 }
+
+.noe-shared-limits__status svg { flex: none; }
 
 .noe-usage-models { min-width: 0; margin-block: .75rem; }
 .noe-usage-models h3 { margin: 0 0 .5rem; font-size: .9375rem; }
@@ -44,7 +47,7 @@
 .noe-quota [data-tone="under"] { --q-tone: var(--q-under); }
 .noe-quota [data-tone="muted"] { --q-tone: var(--q-muted); }
 
-.noe-quota button:not(.noe-btn) {
+.noe-quota button:not(.noe-btn):not([class*="bb:"]) {
   font: inherit;
   color: inherit;
   cursor: pointer;
@@ -72,13 +75,31 @@
   font-size: .8rem;
 }
 
-.noe-quota__summary > span {
+.noe-quota__summary > span,
+.noe-quota__updated,
+.noe-quota__mode-label,
+.noe-quota__use-next-label,
+.noe-quota__shift-tag,
+.noe-quota__teaser > span,
+.noe-quota__schedule-head h3,
+.noe-quota__detail-block h4,
+.noe-quota__agenda-meta,
+.noe-quota__agenda-alert,
+.noe-quota__badge,
+.noe-quota__note {
   display: inline-flex;
   align-items: center;
   gap: .35rem;
 }
 
+.noe-quota__summary > span > svg,
+.noe-quota__use-next-label > svg,
+.noe-quota__tone-icon {
+  color: var(--q-tone, var(--q-muted));
+}
+
 .noe-quota__updated {
+  color: var(--noe-text-muted);
   font-size: .75rem;
 }
 
@@ -91,19 +112,8 @@
   background: var(--q-tone, var(--q-muted));
 }
 
-.noe-quota__auto {
-  display: inline-flex;
-  align-items: center;
-  gap: .4rem;
-  min-height: 44px;
-  padding: 0 .75rem;
-  border: 1px solid var(--noe-border-strong);
-  border-radius: 999px;
-  background: transparent;
-  font-size: .8rem;
-}
-
 .noe-quota__auto-dot {
+  flex: none;
   width: .5rem;
   height: .5rem;
   border-radius: 50%;
@@ -112,10 +122,27 @@
 
 .noe-quota__auto[aria-pressed="true"] {
   border-color: color-mix(in oklab, var(--q-ok) 45%, transparent);
+  color: var(--noe-text);
 }
 
 .noe-quota__auto[aria-pressed="true"] .noe-quota__auto-dot {
   background: var(--q-ok);
+  box-shadow: 0 0 0 3px color-mix(in oklab, var(--q-ok) 22%, transparent);
+}
+
+.noe-quota__spin[data-spinning="true"] {
+  animation: noe-quota-spin 1s linear infinite;
+}
+
+@keyframes noe-quota-spin { to { transform: rotate(360deg); } }
+
+.noe-quota__body > :first-child {
+  margin-top: 0;
+}
+
+.noe-quota__skeleton {
+  display: grid;
+  gap: .75rem;
 }
 
 /* controls */
@@ -130,39 +157,39 @@
 }
 
 .noe-quota__seg,
-.noe-quota__filters,
 .noe-quota__nav {
-  display: inline-flex;
-  flex-wrap: wrap;
-  gap: .25rem;
-  padding: .2rem;
-  border: 1px solid var(--noe-border);
-  border-radius: .6rem;
+  flex-wrap: nowrap;
   min-width: 0;
 }
 
-.noe-quota__seg button,
-.noe-quota__filters button,
-.noe-quota__nav button {
+.noe-quota__filters {
   display: inline-flex;
-  align-items: center;
-  gap: .35rem;
-  min-height: 36px;
-  padding: 0 .65rem;
-  border: 0;
-  border-radius: .45rem;
-  background: transparent;
-  color: var(--noe-text-muted);
-  font-size: .8rem;
+  flex-wrap: wrap;
+  gap: .25rem;
+  min-width: 0;
 }
 
-.noe-quota__seg button[aria-pressed="true"],
-.noe-quota__filters button[aria-pressed="true"] {
-  background: var(--noe-surface-hover);
+/* Pressed segments read as selected: action tint, not just a lighter grey. */
+.noe-quota__segbtn[aria-pressed="true"] {
+  border-color: var(--noe-action-border);
+  background: var(--noe-action-soft);
   color: var(--noe-text);
 }
 
+.noe-quota__segbtn[aria-pressed="false"],
+.noe-quota__filter[aria-pressed="false"] {
+  color: var(--noe-text-muted);
+}
+
+.noe-quota__filter[aria-pressed="true"] {
+  background: var(--noe-surface-hover);
+  color: var(--noe-text);
+  box-shadow: inset 0 0 0 1px var(--noe-border-strong);
+}
+
 .noe-quota__count {
+  min-width: 1.25rem;
+  justify-content: center;
   padding: 0 .35rem;
   border-radius: 999px;
   background: var(--noe-border);
@@ -243,6 +270,10 @@
 
 .noe-quota__shift-tag {
   color: var(--q-warn);
+}
+
+.noe-quota__shift-item > svg {
+  color: var(--noe-text-muted);
 }
 
 .noe-quota__shift-item {
@@ -480,22 +511,24 @@
 }
 
 .noe-quota__expand {
-  display: inline-grid;
-  place-items: center;
-  width: 44px;
-  height: 44px;
-  border: 0;
-  border-radius: .5rem;
-  background: transparent;
+  justify-self: end;
   color: var(--noe-text-muted);
 }
 
-.noe-quota__expand:hover {
-  background: var(--noe-surface-hover);
+.noe-quota__expand[aria-expanded="true"] {
+  color: var(--noe-text);
 }
 
 .noe-quota__expand[aria-expanded="true"] svg {
   transform: rotate(180deg);
+}
+
+@media (pointer: coarse) {
+  .noe-quota__expand { width: 44px; height: 44px; }
+  .noe-quota .noe-quota__segbtn,
+  .noe-quota .noe-quota__filter,
+  .noe-quota__refresh > *,
+  .noe-quota__nav > * { min-height: 44px; }
 }
 
 .noe-quota__details {
@@ -584,6 +617,9 @@
 }
 
 .noe-quota__empty {
+  display: flex;
+  align-items: center;
+  gap: .5rem;
   margin: 0;
   padding: 1rem;
   border: 1px dashed var(--noe-border);
@@ -829,13 +865,7 @@
   color: var(--noe-text-muted);
 }
 
-.noe-quota__sliver-note button,
-.noe-quota__agenda-meta button {
-  min-height: 32px;
-  padding: 0 .5rem;
-  border: 1px solid var(--noe-border-strong);
-  border-radius: .4rem;
-  background: transparent;
+.noe-quota__switch {
   font-size: .72rem;
 }
 
@@ -955,6 +985,39 @@
   .noe-quota__toolbar {
     justify-content: flex-start;
   }
+
+  /* Phone: full-width segments, one scrolling row of provider filters. */
+  .noe-quota__controls,
+  .noe-quota__mode {
+    flex-direction: column;
+    flex-wrap: nowrap;
+    align-items: stretch;
+    min-width: 0;
+  }
+
+  .noe-quota__refresh,
+  .noe-quota__seg {
+    display: flex;
+    width: 100%;
+  }
+
+  .noe-quota__refresh > *,
+  .noe-quota__seg > * {
+    flex: 1 1 0;
+    justify-content: center;
+  }
+
+  .noe-quota__filters {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    scrollbar-width: none;
+    margin-inline: -.25rem;
+    padding: .125rem .25rem;
+  }
+
+  .noe-quota__filters > * {
+    flex: none;
+  }
 }
 
 @container (max-width: 720px) {
@@ -966,6 +1029,10 @@
   .noe-quota__agenda {
     display: grid;
   }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .noe-quota__spin[data-spinning="true"] { animation: none; }
 }
 
 @media (prefers-reduced-motion: no-preference) {
