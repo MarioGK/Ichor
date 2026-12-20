@@ -47,6 +47,22 @@ public sealed class LiveProjectThreadTreeService(
         return Task.FromResult(tree);
     }
 
+    // All other project threads are descendants, including legacy or cyclic rows that
+    // ReadTree reattaches to the bot. Missing or inaccessible projects have no badge.
+    internal int GetWorkerCount(ViewerContext viewer, ProjectId projectId) =>
+        store.Read(db => checked((int)db.Number("""
+            SELECT count(*) FROM app_threads t
+            WHERE t.workspace_id=$0 AND t.project_id=$1 AND t.kind!='Bot'
+              AND EXISTS (SELECT 1 FROM app_threads b JOIN app_projects p
+                ON p.workspace_id=b.workspace_id AND p.project_id=b.project_id
+                WHERE b.workspace_id=$0 AND b.project_id=$1 AND b.kind='Bot')
+            """, viewer.WorkspaceId.Value, projectId.Value)));
+
+    // Search uses the work item's live status and repository aliases. Only the
+    // inspector needs per-thread transcript sizes, which scale with message history.
+    internal ProjectThreadTreeProjection? GetSidebarTree(ViewerContext viewer, ProjectId projectId) =>
+        store.Read(db => ReadTree(db, viewer.WorkspaceId, projectId, includeMessageCounts: false));
+
     public async Task<ProjectThreadTreeNode?> SpawnChildThreadAsync(
         ViewerContext viewer,
         ProjectId projectId,
@@ -214,7 +230,7 @@ public sealed class LiveProjectThreadTreeService(
                 : (ProjectId?)null);
     }
 
-    private static ProjectThreadTreeProjection? ReadTree(Unit db, WorkspaceId workspaceId, ProjectId projectId)
+    private static ProjectThreadTreeProjection? ReadTree(Unit db, WorkspaceId workspaceId, ProjectId projectId, bool includeMessageCounts = true)
     {
         string? slug = db.Text(
             "SELECT slug FROM app_projects WHERE workspace_id=$0 AND project_id=$1",
@@ -244,18 +260,21 @@ public sealed class LiveProjectThreadTreeService(
             return null;
 
         var messageCounts = new Dictionary<string, int>(StringComparer.Ordinal);
-        foreach (var entry in db.Query("""
-            SELECT m.thread_id,COUNT(*)
-            FROM app_messages m
-            JOIN app_threads t ON m.workspace_id=t.workspace_id AND m.thread_id=t.thread_id
-            WHERE m.workspace_id=$0 AND t.project_id=$1
-            GROUP BY m.thread_id
-            """,
-            r => (ThreadId: r.GetString(0), Count: (int)r.GetInt64(1)),
-            workspaceId.Value,
-            projectId.Value))
+        if (includeMessageCounts)
         {
-            messageCounts[entry.ThreadId] = entry.Count;
+            foreach (var entry in db.Query("""
+                SELECT m.thread_id,COUNT(*)
+                FROM app_messages m
+                JOIN app_threads t ON m.workspace_id=t.workspace_id AND m.thread_id=t.thread_id
+                WHERE m.workspace_id=$0 AND t.project_id=$1
+                GROUP BY m.thread_id
+                """,
+                r => (ThreadId: r.GetString(0), Count: (int)r.GetInt64(1)),
+                workspaceId.Value,
+                projectId.Value))
+            {
+                messageCounts[entry.ThreadId] = entry.Count;
+            }
         }
 
         var workLinks = new Dictionary<string, WorkItemLink>(StringComparer.Ordinal);

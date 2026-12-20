@@ -358,6 +358,10 @@ public sealed partial class LiveWorkspaceMutator
               status=CASE WHEN $1 IN ('interrupt','cancel','takeover') THEN 'Idle' ELSE status END,updated_at_ms=$3 WHERE thread_id=$0
             """, threadId, action, actor.UserId.Value, store.Now);
         db.Audit(actor, "thread." + action, threadId, store.Now);
+        if (action is "interrupt" or "cancel" or "takeover" or "settle")
+            db.Execute("""
+                DELETE FROM app_worker_resumes WHERE claimed<2 AND report_id IN (SELECT message_id FROM app_messages WHERE thread_id=$0)
+                """, threadId);
         if (action == "takeover")
         {
             db.Execute("""

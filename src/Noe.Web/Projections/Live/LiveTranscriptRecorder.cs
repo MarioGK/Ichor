@@ -104,6 +104,8 @@ internal sealed class LiveTranscriptRecorder(SqliteLiveWorkspaceStore store, ISe
                 }
                 return (t, now, seq, full, status, fresh, changed, interrupted, workerResult, committedWorker);
             });
+            if (result.changed && final && (result.workerResult is not null || result.t.Kind == ThreadKind.Bot))
+                services.GetService<LiveWorkerResumeService>()?.Signal();
             if (!result.changed || services.GetService<NoeStreamPublisher>() is not { } stream) return result.committedWorker;
             var thread = result.t;
             var shutdown = stream.ShutdownToken;

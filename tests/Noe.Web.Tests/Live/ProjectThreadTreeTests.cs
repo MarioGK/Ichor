@@ -177,6 +177,14 @@ public sealed partial class ProjectThreadTreeTests : IDisposable
         Assert.Equal(3, loadedGrandchild.Depth);
         Assert.Equal(1, loadedGrandchild.MessageCount);
 
+        var sidebar = _service.GetSidebarTree(_ownerA, _projectA);
+        Assert.NotNull(sidebar);
+        Assert.Equal(tree.TotalThreadCount, _service.GetWorkerCount(_ownerA, _projectA));
+        var row = Assert.Single(Assert.Single(sidebar.Roots).Children, c => c.ThreadId == agent1.ThreadId);
+        Assert.Equal(loadedAgent1.LiveStatusLine, row.LiveStatusLine);
+        Assert.Equal(loadedAgent1.TargetRepoAliases, row.TargetRepoAliases);
+        Assert.Equal(0, row.MessageCount);
+
         // Audit + realtime broker verification.
         Assert.Equal(6L, Sql("SELECT count(*) FROM app_audit_log WHERE workspace_id='ws-a' AND action='thread.spawned'"));
         await _broker.Received(6).PublishLocalAsync(
@@ -193,6 +201,7 @@ public sealed partial class ProjectThreadTreeTests : IDisposable
         var cyclicTree = await _service.GetTreeAsync(_ownerA, _projectA);
         Assert.NotNull(cyclicTree);
         Assert.Equal(9, cyclicTree.TotalThreadCount);
+        Assert.Equal(cyclicTree.TotalThreadCount, _service.GetWorkerCount(_ownerA, _projectA));
     }
 
     [Fact]
@@ -204,6 +213,8 @@ public sealed partial class ProjectThreadTreeTests : IDisposable
 
         // Team B cannot read Team A's tree.
         Assert.Null(await _service.GetTreeAsync(_ownerB, _projectA));
+        Assert.Null(_service.GetSidebarTree(_ownerB, _projectA));
+        Assert.Equal(0, _service.GetWorkerCount(_ownerB, _projectA));
 
         // Team B cannot spawn into Team A's project.
         Assert.Null(await _service.SpawnChildThreadAsync(_ownerB, _projectA,

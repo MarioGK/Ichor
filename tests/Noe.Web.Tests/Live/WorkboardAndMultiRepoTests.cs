@@ -6,6 +6,8 @@ using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging.Abstractions;
+using Noe.Identity.Sessions;
 using Noe.Abstractions.Ui;
 using Noe.Contracts.Policy;
 using Noe.Contracts.Ui;
@@ -274,6 +276,7 @@ public sealed class WorkboardAndMultiRepoTests : IDisposable
 
         Assert.Equal(1L, Sql("SELECT count(*) FROM app_messages WHERE thread_id='bot' AND kind='worker_result' AND markdown LIKE '%Docs reviewed.%'"));
         Assert.Equal(0L, Sql("SELECT count(*) FROM app_messages WHERE thread_id='other-bot' AND kind='worker_result'"));
+        Assert.Equal(0L, Sql("SELECT count(*) FROM app_worker_resumes"));
         Assert.Equal(WorkItemStatus.Done, Assert.Single((await Service.GetWorkboardAsync(_viewer, _project))!.Items).Status);
 
         var tree = _provider.GetRequiredService<INoeProjectThreadTreeService>();
@@ -284,6 +287,59 @@ public sealed class WorkboardAndMultiRepoTests : IDisposable
         await recorder.CompleteAssistantMessageAsync(nested!.ThreadId.Value, "nested-run", "Links verified.");
         Assert.Equal(1L, Sql("SELECT count(*) FROM app_messages WHERE thread_id!='bot' AND kind='worker_result' AND markdown LIKE '%Links verified.%'"));
         Assert.Equal(0L, Sql("SELECT count(*) FROM app_messages WHERE thread_id='bot' AND kind='worker_result' AND markdown LIKE '%Links verified.%'"));
+    }
+
+    [Theory]
+    [InlineData(false, false, true)]
+    [InlineData(true, false, false)]
+    [InlineData(false, true, false)]
+    public async Task DelegatedResultResumesOnceOnlyWhenIdleAndAuthorized(bool newerUserTurn, bool removed, bool resumes)
+    {
+        Sql("""
+            INSERT INTO app_messages(message_id,thread_id,workspace_id,role,author_id,author_name,markdown,kind,status,created_at_ms,updated_at_ms)
+            VALUES ('origin','bot','ws','user','user','Ada','Review this project','send','complete',1,1)
+            """);
+        var board = _provider.GetRequiredService<LiveWorkboardStore>();
+        var item = Assert.Single(board.Create(_viewer, _project, _ => [new("Read", "Inspect design notes")],
+            "delegation-origin-1", _bot)).Item;
+        var recorder = _provider.GetRequiredService<INoeLiveTranscriptRecorder>();
+        await recorder.CompleteAssistantMessageAsync(item.WorkerThreadId!.Value.Value, "result", "Reviewed the documentation.");
+        string report = Assert.IsType<string>(Sql("SELECT report_id FROM app_worker_resumes"));
+        await recorder.CompleteAssistantMessageAsync(item.WorkerThreadId.Value.Value, "result", "Duplicate");
+        Assert.Equal(1L, Sql("SELECT count(*) FROM app_worker_resumes"));
+        if (newerUserTurn)
+            Sql("""
+                INSERT INTO app_messages(message_id,thread_id,workspace_id,role,author_id,author_name,markdown,kind,status,created_at_ms,updated_at_ms)
+                VALUES ('next','bot','ws','user','user','Ada','Next task','send','complete',3,3)
+                """);
+
+        var identity = new InMemoryIdentityStore();
+        await identity.ExecuteAsync(tx =>
+        {
+            var now = DateTimeOffset.UtcNow;
+            tx.PutUser(new(new(_viewer.UserId, "Ada", "ada", "#abc123", now), null));
+            tx.PutMember(new(_viewer.WorkspaceId, _viewer.UserId, WorkspaceRole.Owner, null, now, removed ? now : null));
+            return 0;
+        }, default);
+        var native = Substitute.For<IReadOnlyWorkerResumeDispatcher>();
+        native.IsConfigured.Returns(true);
+        native.DispatchUserMessageAsync(Arg.Any<LiveChatTurnRequest>(), Arg.Any<CancellationToken>())
+            .Returns(new LiveChatDispatchResult(true));
+        using var services = new ServiceCollection()
+            .AddSingleton<INoeLiveChatDispatcher>(native)
+            .AddSingleton(_provider.GetRequiredService<INoeBotIntelligenceService>())
+            .AddSingleton<INoeWorkboardService>(Service)
+            .BuildServiceProvider();
+        var store = _provider.GetRequiredService<SqliteLiveWorkspaceStore>();
+        var dispatch = new LiveDispatch(store, services, recorder, new(store, identity: identity),
+            NullLogger<LiveDispatch>.Instance);
+        await dispatch.ResumeWorkerAsync("bot", report, default);
+        await dispatch.ResumeWorkerAsync("bot", report, default);
+        await native.Received(resumes ? 1 : 0).DispatchUserMessageAsync(Arg.Is<LiveChatTurnRequest>(request =>
+            request.MessageId == report && request.ThreadId == "bot" && request.UserId == "user" &&
+            request.InteractionMode == "plan" && request.Text.Contains("Reviewed the documentation.")), Arg.Any<CancellationToken>());
+        Assert.Equal(0L, Sql("SELECT count(*) FROM app_worker_resumes WHERE claimed<2"));
+        Assert.Equal(newerUserTurn ? 2L : 1L, Sql("SELECT count(*) FROM app_messages WHERE thread_id='bot' AND role='user'"));
     }
 
     [Fact]

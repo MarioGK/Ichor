@@ -30,7 +30,7 @@ public sealed class NoeAgentChatAdapter(
     ITransferStore transfers,
     IThreadOwnershipProvider ownership,
     IServiceProvider services)
-    : INoeLiveChatDispatcher, IWorkspaceChatReadiness, INoeRuntimeReadinessProvider
+    : IReadOnlyWorkerResumeDispatcher, IWorkspaceChatReadiness, INoeRuntimeReadinessProvider
 {
     public const string MissingWorkspaceProvider = "Add a model provider under Settings → Team & Models.";
 

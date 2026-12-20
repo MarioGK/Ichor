@@ -404,6 +404,12 @@ public sealed class SqliteLiveWorkspaceStore : IDisposable
         CREATE TABLE IF NOT EXISTS app_pending_dispatches(
           message_id TEXT PRIMARY KEY REFERENCES app_messages(message_id) ON DELETE CASCADE
         ) STRICT;
+        CREATE TABLE IF NOT EXISTS app_worker_resumes(
+          report_id TEXT PRIMARY KEY REFERENCES app_messages(message_id) ON DELETE CASCADE,
+          source_id TEXT NOT NULL REFERENCES app_messages(message_id) ON DELETE CASCADE,
+          claimed INTEGER NOT NULL DEFAULT 0
+        ) STRICT;
+        CREATE INDEX IF NOT EXISTS app_worker_resumes_pending ON app_worker_resumes(report_id) WHERE claimed<2;
         CREATE TABLE IF NOT EXISTS app_message_attachments(
           message_id TEXT NOT NULL REFERENCES app_messages(message_id) ON DELETE CASCADE,
           position INTEGER NOT NULL, digest TEXT NOT NULL, name TEXT NOT NULL, size INTEGER NOT NULL, content_type TEXT NOT NULL,

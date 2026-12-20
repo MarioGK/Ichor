@@ -1,3 +1,4 @@
+@using Noe.Web.Projections.Live
 @using Noe.Web.Projections
 @using Noe.Web.Blazor.State.Persistence
 @* Fetch the hierarchy on demand. The sidebar projection already contains every bot.
@@ -194,7 +195,9 @@
         {
             if (Optional<INoeProjectThreadTreeService>() is { } service)
             {
-                var tree = await service.GetTreeAsync(viewer, Project.ProjectId);
+                var tree = service is LiveProjectThreadTreeService live
+                    ? live.GetSidebarTree(viewer, Project.ProjectId)
+                    : await service.GetTreeAsync(viewer, Project.ProjectId);
                 // Only the viewer's own, authorized tree for this exact project becomes links.
                 _threads = tree is null || tree.ProjectId != Project.ProjectId ? [] : Descendants(tree.Roots).ToList();
             }

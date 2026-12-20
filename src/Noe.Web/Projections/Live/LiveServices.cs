@@ -65,6 +65,8 @@ public static class LiveServices
         services.TryAddSingleton<LiveTranscriptRecorder>();
         services.TryAddSingleton<LiveDispatch>();
         services.AddHostedService<LivePendingDispatchRecoveryHostedService>();
+        services.AddSingleton<LiveWorkerResumeService>();
+        services.AddHostedService(sp => sp.GetRequiredService<LiveWorkerResumeService>());
         services.TryAddSingleton<INoeLiveTranscriptRecorder, LiveTurnRecorder>();
         BindBridgeAdmission(services);
         services.TryAddSingleton<INoeRuntimeReadinessProvider, RuntimeReadinessProvider>();

@@ -59,7 +59,7 @@ public sealed partial class LiveWorkspaceMutator
 
     // Snapshot defaults when the message is written. An explicit API choice and a
     // queued turn's previously saved choice take precedence over the current bot.
-    private static LiveTurnOptions ApplyBotModel(Unit db, LiveThread thread, LiveTurnOptions options)
+    internal static LiveTurnOptions ApplyBotModel(Unit db, LiveThread thread, LiveTurnOptions options)
     {
         if (thread.Kind != ThreadKind.Bot || options.ProviderId is not null || options.ModelId is not null
             || ReadBotModel(db, thread.Workspace, thread.Id) is not { } choice) return options;

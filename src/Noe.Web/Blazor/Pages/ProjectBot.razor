@@ -1,3 +1,4 @@
+@using Noe.Web.Projections.Live
 @using Microsoft.AspNetCore.Components.Sections
 @page "/p/{Slug}"
 @page "/p/{Slug}/t/{WorkerThreadId}"
@@ -270,9 +271,11 @@ else
         _treeCountFor = project.ProjectId;
         try
         {
-            var tree = await treeService.GetTreeAsync(viewer, project.ProjectId);
-            if (_treeCountFor == project.ProjectId && tree is not null)
-                _treeThreadCount = tree.TotalThreadCount;
+            var count = treeService is LiveProjectThreadTreeService live
+                ? live.GetWorkerCount(viewer, project.ProjectId)
+                : (await treeService.GetTreeAsync(viewer, project.ProjectId))?.TotalThreadCount ?? 0;
+            if (_treeCountFor == project.ProjectId)
+                _treeThreadCount = count;
         }
         catch (Exception ex) when (ex is InvalidOperationException or KeyNotFoundException or OperationCanceledException)
         {

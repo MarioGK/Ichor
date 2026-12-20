@@ -190,7 +190,7 @@ The file tools in `NoeAgentTools.cs` read, list, search, write and edit within t
 |---|---|---|---|---|
 | 7.1 | MCP servers for agents: add / import / OAuth / per-project disable | `mcp/AgentMcpServers.ts` | 🟡 | `/cmd/mcp/*`, `/settings/mcp`. **Configured servers are not exposed to native agents.** Missing: per-project disable, tool approval memory. |
 | 7.2 | MCP gateway | `McpGateway.ts` | ❌ | — |
-| 7.3 | Orchestrator MCP for agents (`delegate_task`, `task_status`, …) | `mcp/OrchestratorMcpService.ts` | 🟡 | Native project bots can use `delegate_task`, `task_status` and `task_cancel` on authorized build turns. Each turn has three durable slots. Workers receive recent parent context and report results back for the next turn. Remote delegation, separate worktrees, automatic parent continuation and the full T3 MCP surface remain open. |
+| 7.3 | Orchestrator MCP for agents (`delegate_task`, `task_status`, …) | `mcp/OrchestratorMcpService.ts` | 🟡 | Native project bots can use `delegate_task`, `task_status` and `task_cancel` on authorized build turns. Each turn has three durable slots. Workers receive recent parent context. A successful delegated worker wakes the idle parent for a read-only summary. Newer user turns take priority. Failed, cancelled and manual workers leave reports for the next turn. Remote delegation, separate worktrees and the full T3 MCP surface remain open. |
 | 7.4 | `send_to_user`, `request_secret` tools | `toolkits/message` | 🟡 | `/cmd/secrets/request-fulfill` route exists; no agent-callable tool for either. |
 | 7.5 | HTML preview / render tool | `htmlRender/` | ❌ | — |
 | 7.6 | Browser preview automation for agents | `PreviewAutomationBroker.ts` | ❌ | — |
