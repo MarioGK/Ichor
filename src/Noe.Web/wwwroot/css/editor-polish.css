@@ -783,3 +783,24 @@
   .noe-sidepane .noe-sidepane__tab .noe-icon { display: none; }
 }
 .noe-code-preview { color: var(--noe-text-muted); font-size: 12px; padding: 6px 12px; border-bottom: 1px solid var(--noe-border); }
+
+.noe-soulpanel__tabs {
+    display: flex;
+    gap: .25rem;
+    padding-bottom: .375rem;
+    border-bottom: 1px solid var(--noe-border);
+}
+
+.noe-soulpanel__tabs [aria-selected="true"] {
+    background: var(--noe-action-soft);
+    box-shadow: inset 0 -2px var(--noe-accent);
+    color: var(--noe-action);
+    font-weight: 600;
+}
+
+.noe-soulpanel__body:not([hidden]) {
+    display: grid;
+    gap: 1.25rem;
+    min-width: 0;
+    grid-template-columns: minmax(0, 1fr);
+}

@@ -30,6 +30,13 @@ async function check() {
     await shortcutsDialog.waitFor();
     const shortcutSearch = shortcutsDialog.getByRole("searchbox", { name: "Find a shortcut" });
     assert.equal(await shortcutSearch.evaluate(input => input === document.activeElement), true);
+    const desktop = page.viewportSize();
+    await page.setViewportSize({ width: 390, height: 844 });
+    const nextBot = shortcutsDialog.getByRole("textbox", { name: "Next Project Bot", exact: false });
+    await nextBot.waitFor();
+    assert.ok(await nextBot.evaluate(input => input.scrollWidth <= input.clientWidth + 1),
+      "Next Project Bot key binding should fit on a phone");
+    await page.setViewportSize(desktop);
     await shortcutSearch.fill("toggle sidebar");
     await shortcutsDialog.getByRole("textbox", { name: "Toggle sidebar", exact: false }).waitFor();
     await shortcutsDialog.getByRole("textbox", { name: "Go back", exact: false }).waitFor({ state: "hidden" });

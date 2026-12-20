@@ -122,7 +122,12 @@
   .audit-event { grid-column: 1 / -1; }
 }
 @media (max-width: 480px) {
-  .audit-filters { grid-template-columns: minmax(0, 1fr); }
+  .audit-filters { grid-template-columns: minmax(0, 1fr) minmax(0, 8.5rem); gap: 8px; }
+  .audit-filters :is(input, select) { padding-inline-start: 8px; }
+  .audit-count { margin: 8px 0 10px; }
   .audit-entry { padding: 10px; gap: 8px; }
   .audit-marker { width: 28px; height: 28px; }
+}
+@media (max-width: 350px) {
+  .audit-filters { grid-template-columns: minmax(0, 1fr); }
 }

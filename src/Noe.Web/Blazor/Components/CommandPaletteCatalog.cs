@@ -87,7 +87,7 @@ public static class CommandPaletteCatalog
             new("palette.threads", "Switch thread", "Palette", "mod+e", AllowInEditable: true),
             new("palette.settings", "Search settings", "Palette", "mod+,", AllowInEditable: true),
             new("palette.help", "Keyboard shortcuts", "Palette", "?"),
-            new("palette.help.mod", "Keyboard shortcuts", "Palette", "mod+/", AllowInEditable: true),
+            new("palette.help.mod", "Keyboard shortcuts while typing", "Palette", "mod+/", AllowInEditable: true),
 
             new("project.next", "Next Project Bot", "Projects", "alt+arrowdown"),
             new("project.prev", "Previous Project Bot", "Projects", "alt+arrowup"),

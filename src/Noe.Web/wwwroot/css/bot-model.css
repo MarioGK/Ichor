@@ -288,3 +288,10 @@
 .noe-model-workspace-default[aria-pressed="true"] {
   color: var(--noe-text-muted);
 }
+
+.noe-provider-brand {
+    display: inline-block;
+    flex: none;
+    object-fit: contain;
+    vertical-align: middle;
+}
