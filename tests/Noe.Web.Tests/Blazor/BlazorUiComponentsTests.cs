@@ -616,6 +616,11 @@ public sealed partial class BlazorUiComponentsTests
         Assert.Contains("Compaction default", text, StringComparison.Ordinal);
         Assert.Contains("Create team", text, StringComparison.Ordinal);
         Assert.DoesNotContain("DecryptedSecret", html, StringComparison.Ordinal);
+        Assert.Contains("Applies to everyone in Karaziaki Lab.", text, StringComparison.Ordinal);
+        Assert.Contains("Karaziaki Lab</span>", text, StringComparison.Ordinal);
+        Assert.Contains("data-role=\"owner\"", html, StringComparison.Ordinal);
+        Assert.DoesNotContain("data-empty=", html, StringComparison.Ordinal);
+        Assert.Contains("Save defaults", text, StringComparison.Ordinal);
     }
 
     [Fact]

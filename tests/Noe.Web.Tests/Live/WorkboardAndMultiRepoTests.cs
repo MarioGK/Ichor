@@ -49,6 +49,60 @@ public sealed class WorkboardAndMultiRepoTests : IDisposable
             """);
     }
 
+    [Fact]
+    public async Task SidebarDigestsMatchIndividualReadsWithoutCrossingProjectsOrTeams()
+    {
+        ProjectId other = new("other");
+        var initial = Service.SidebarDigests(_viewer, [_project, other], default);
+        Assert.Equal(1, initial[_project.Value].RepositoryCount);
+        Assert.Equal(0, initial[other.Value].RepositoryCount);
+        Assert.Equal(0L, Sql("SELECT count(*) FROM app_project_repos"));
+        await Service.CreateWorkItemAsync(_viewer, _project, new("Review", "Check the design", AutoSpawn: false));
+        var both = Service.SidebarDigests(_viewer, [_project, other], default);
+        foreach (var id in new[] { _project, other })
+            Assert.Equal(await Service.BuildBotDigestAsync(_viewer, id), both[id.Value]);
+        Assert.Single(Service.SidebarDigests(_viewer, [other], default));
+        Assert.Empty(Service.SidebarDigests(_viewer with { WorkspaceId = new("unrelated") }, [_project], default));
+    }
+
+    [Fact]
+    public async Task NativeDelegationUsesProjectBotApprovalAndReusesDurableTaskSlot()
+    {
+        var board = _provider.GetRequiredService<LiveWorkboardStore>();
+        const string id = "delegation-command-1";
+        CreateWorkItemRequest request = new("Review release", "Check the deployment plan");
+        var item = Assert.Single(board.Create(_viewer, _project, _ => [request], id, _bot)).Item;
+        var replay = Assert.Single(board.Create(_viewer, _project, _ => [request], id, _bot)).Item;
+        Assert.Equal(id, replay.WorkItemId);
+        Assert.Equal(WorkItemStatus.NeedsYou, item.Status);
+        Assert.Null(item.WorkerThreadId);
+        Assert.Single((await Service.GetWorkboardAsync(_viewer, _project))!.Items);
+
+        Assert.Equal(id, board.FindDelegation(_viewer.WorkspaceId, _project, _bot, id)?.WorkItemId);
+        Assert.Null(board.FindDelegation(_viewer.WorkspaceId, new("other"), new("other-bot"), id));
+        Assert.Null(board.FindDelegation(new("other-team"), _project, _bot, id));
+        Assert.Throws<LiveCommandException>(() => board.Create(_viewer, _project, _ => [request], id, new("other-bot")));
+    }
+
+    [Fact]
+    public async Task DelegationCancellationTargetsOnlyActiveWorkersFromTheScopedBoard()
+    {
+        var board = _provider.GetRequiredService<LiveWorkboardStore>();
+        const string id = "delegation-command-2";
+        var item = Assert.Single(board.Create(_viewer, _project,
+            _ => [new("Read", "Inspect design notes")], id, _bot)).Item;
+        Assert.Equal(WorkItemStatus.Running, item.Status);
+        Assert.NotNull(item.WorkerThreadId);
+        List<ThreadId> cancelled = [];
+        var tools = new LiveBotDelegation((_, _, _, _) => throw new InvalidOperationException(),
+            (key, _) => Task.FromResult(board.FindDelegation(_viewer.WorkspaceId, _project, _bot, key)),
+            (worker, _) => { cancelled.Add(worker); return Task.FromResult(true); });
+        Assert.False(await tools.CancelAsync("other-bot", default));
+        Assert.False(await tools.CancelAsync(item.WorkerThreadId.Value.Value, default));
+        Assert.True(await tools.CancelAsync(id, default));
+        Assert.Equal(item.WorkerThreadId.Value, Assert.Single(cancelled));
+    }
+
     private void Configure(IServiceCollection services)
     {
         services.AddLogging();
@@ -198,6 +252,65 @@ public sealed class WorkboardAndMultiRepoTests : IDisposable
             Assert.Equal("primary", Assert.Single(item.TargetRepoAliases));
             Assert.Null(item.WorkerThreadId);
         });
+    }
+
+    [Fact]
+    public async Task WorkerHandoffUsesOnlyItsParentAndDeduplicatesResults()
+    {
+        Sql("""
+            INSERT INTO app_messages(message_id,thread_id,workspace_id,role,author_name,markdown,kind,status,created_at_ms,updated_at_ms)
+            VALUES ('parent-msg','bot','ws','user','Ada','public parent context','send','complete',1,1),
+                ('parent-aside','bot','ws','user','Ada','private aside','aside','complete',1,1),
+                ('other-msg','other-bot','ws','user','Ada','other project context','send','complete',1,1)
+            """);
+        var item = await Service.CreateWorkItemAsync(_viewer, _project, new("Read", "Review project docs"));
+        string child = item.WorkerThreadId!.Value.Value;
+        await _dispatcher.Received(1).DispatchUserMessageAsync(Arg.Is<LiveChatTurnRequest>(r =>
+            r.ThreadId == child && r.Text.Contains("public parent context") &&
+            !r.Text.Contains("private aside") && !r.Text.Contains("other project context")), Arg.Any<CancellationToken>());
+        var recorder = _provider.GetRequiredService<INoeLiveTranscriptRecorder>();
+        await recorder.CompleteAssistantMessageAsync(child, "run-1", "Docs reviewed.");
+        await recorder.CompleteAssistantMessageAsync(child, "run-1", "Docs reviewed.");
+
+        Assert.Equal(1L, Sql("SELECT count(*) FROM app_messages WHERE thread_id='bot' AND kind='worker_result' AND markdown LIKE '%Docs reviewed.%'"));
+        Assert.Equal(0L, Sql("SELECT count(*) FROM app_messages WHERE thread_id='other-bot' AND kind='worker_result'"));
+        Assert.Equal(WorkItemStatus.Done, Assert.Single((await Service.GetWorkboardAsync(_viewer, _project))!.Items).Status);
+
+        var tree = _provider.GetRequiredService<INoeProjectThreadTreeService>();
+        var nested = await tree.SpawnChildThreadAsync(_viewer, _project,
+            new("Verify", item.WorkerThreadId, InitialPrompt: "Verify doc links"));
+        await _dispatcher.Received(1).DispatchUserMessageAsync(Arg.Is<LiveChatTurnRequest>(r =>
+            r.ThreadId == nested!.ThreadId.Value && r.Text.Contains("Docs reviewed.")), Arg.Any<CancellationToken>());
+        await recorder.CompleteAssistantMessageAsync(nested!.ThreadId.Value, "nested-run", "Links verified.");
+        Assert.Equal(1L, Sql("SELECT count(*) FROM app_messages WHERE thread_id!='bot' AND kind='worker_result' AND markdown LIKE '%Links verified.%'"));
+        Assert.Equal(0L, Sql("SELECT count(*) FROM app_messages WHERE thread_id='bot' AND kind='worker_result' AND markdown LIKE '%Links verified.%'"));
+    }
+
+    [Fact]
+    public async Task CancellationKeepsDependentQueuedAndRetryCreatesFreshWorker()
+    {
+        var first = await Service.CreateWorkItemAsync(_viewer, _project, new("Read", "Review project docs"));
+        var second = await Service.CreateWorkItemAsync(_viewer, _project,
+            new("Follow up", "Summarize remaining questions", DependsOnWorkItemIds: [first.WorkItemId]));
+        var recorder = _provider.GetRequiredService<INoeLiveTranscriptRecorder>();
+        await recorder.AppendAssistantDeltaAsync(first.WorkerThreadId!.Value.Value, "run-1", "Partial result");
+        await recorder.RecordCancellationAsync(first.WorkerThreadId.Value.Value, "run-1");
+        var current = (await Service.GetWorkboardAsync(_viewer, _project))!.Items.ToDictionary(item => item.WorkItemId);
+        Assert.Equal(WorkItemStatus.Failed, current[first.WorkItemId].Status);
+        Assert.Equal("Cancelled", current[first.WorkItemId].LiveStatusLine);
+        Assert.Equal(WorkItemStatus.Queued, current[second.WorkItemId].Status);
+        Assert.Equal(1L, Sql("SELECT count(*) FROM app_messages WHERE status='failed' AND role='assistant'"));
+        Assert.Equal(1L, Sql("SELECT count(*) FROM app_messages WHERE thread_id='bot' AND kind='worker_result' AND markdown LIKE '%was cancelled.%'"));
+
+        var retried = await Service.SpawnWorkerForWorkItemAsync(_viewer, first.WorkItemId);
+        Assert.NotEqual(first.WorkerThreadId, retried!.WorkerThreadId);
+        await recorder.CompleteAssistantMessageAsync(retried.WorkerThreadId!.Value.Value, "run-2", "Review complete.");
+        current = (await Service.GetWorkboardAsync(_viewer, _project))!.Items.ToDictionary(item => item.WorkItemId);
+        Assert.Equal(WorkItemStatus.Done, current[first.WorkItemId].Status);
+        Assert.Equal(WorkItemStatus.Running, current[second.WorkItemId].Status);
+        string dependent = current[second.WorkItemId].WorkerThreadId!.Value.Value;
+        await _dispatcher.Received(1).DispatchUserMessageAsync(Arg.Is<LiveChatTurnRequest>(r =>
+            r.ThreadId == dependent && r.Text.Contains("Review complete.")), Arg.Any<CancellationToken>());
     }
 
     [Fact]

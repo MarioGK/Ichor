@@ -409,6 +409,8 @@ public sealed class SqliteLiveWorkspaceStore : IDisposable
           FOREIGN KEY(workspace_id,project_id) REFERENCES app_projects(workspace_id,project_id),
           FOREIGN KEY(workspace_id,thread_id) REFERENCES app_threads(workspace_id,thread_id)
         ) STRICT;
+        CREATE INDEX IF NOT EXISTS app_needs_you_workspace_thread_order
+          ON app_needs_you(workspace_id,thread_id,urgency DESC,updated_at_ms DESC);
         CREATE INDEX IF NOT EXISTS app_requests ON app_needs_you(workspace_id,project_id,status);
         CREATE INDEX IF NOT EXISTS app_needs_you_workspace_order
           ON app_needs_you(workspace_id,urgency DESC,updated_at_ms DESC,thread_id,project_id,status);
@@ -460,6 +462,8 @@ public sealed class SqliteLiveWorkspaceStore : IDisposable
           id INTEGER PRIMARY KEY, workspace_id TEXT NOT NULL, actor_id TEXT, actor_name TEXT NOT NULL, action TEXT NOT NULL,
           target TEXT NOT NULL, detail TEXT NOT NULL, created_at_ms INTEGER NOT NULL
         ) STRICT;
+        CREATE INDEX IF NOT EXISTS app_audit_workspace_time_id
+          ON app_audit_log(workspace_id,created_at_ms DESC,id DESC);
         CREATE INDEX IF NOT EXISTS app_audit_workspace ON app_audit_log(workspace_id,id);
         CREATE INDEX IF NOT EXISTS app_audit_workspace_target_id
           ON app_audit_log(workspace_id,target,id DESC,action,detail,created_at_ms);

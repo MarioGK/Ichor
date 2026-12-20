@@ -72,6 +72,13 @@ public sealed partial class LiveWorkspaceMutator
         _snippets = snippets;
         _identity = identity;
         store.Write(db => db.Execute("""
+            CREATE TABLE IF NOT EXISTS app_bot_models(
+              workspace_id TEXT NOT NULL, thread_id TEXT NOT NULL, provider_key TEXT, model_id TEXT,
+              effort TEXT NOT NULL CHECK(effort IN ('low','medium','high','xhigh')),
+              CHECK((provider_key IS NULL) = (model_id IS NULL)),
+              PRIMARY KEY(workspace_id,thread_id),
+              FOREIGN KEY(workspace_id,thread_id) REFERENCES app_threads(workspace_id,thread_id) ON DELETE CASCADE
+            ) STRICT;
             CREATE TABLE IF NOT EXISTS app_live_turns(
               message_id TEXT PRIMARY KEY REFERENCES app_messages(message_id) ON DELETE CASCADE,
               options_json TEXT, captures_json TEXT
@@ -269,6 +276,8 @@ public sealed partial class LiveWorkspaceMutator
                     VoiceTier = options.VoiceTier ?? saved.VoiceTier,
                     ProviderId = options.ProviderId ?? saved.ProviderId,
                     ModelId = options.ModelId ?? saved.ModelId,
+                    ReasoningEffort = options.ReasoningEffort ?? saved.ReasoningEffort,
+                    InteractionMode = options.InteractionMode ?? saved.InteractionMode,
                     AutoTriage = options.AutoTriage ?? saved.AutoTriage
                 };
                 db.Execute("DELETE FROM app_live_turns WHERE message_id=$0", draft.Id);
@@ -279,6 +288,7 @@ public sealed partial class LiveWorkspaceMutator
                 db.Execute("UPDATE app_messages SET status='promoted',client_command_id=NULL WHERE message_id=$0", draft.Id);
             }
         }
+        if (!aside) options = ApplyBotModel(db, t, options);
         var audio = options.ResolveAudio(_snippets, actor.WorkspaceId);
         if (text.Length == 0 && attachments.Count == 0 && audio.Length == 0) throw new LiveCommandException("empty_message");
         string prompt = text;

@@ -428,6 +428,27 @@ public sealed class BlazorSignalRBrowserTests
         await GotoAndWaitForBlazorAsync(page, target, DefaultProjectPath, tracker);
         await page.WaitForTimeoutAsync(200);
 
+        await Assertions.Expect(page.Locator("textarea[data-composer-ready]")).ToHaveValueAsync(string.Empty);
+        // The previous step may have opened Soul. Restoring it after navigation is intentional.
+        if (await page.Locator(".noe-sidepane").IsVisibleAsync())
+        {
+            await page.GetByRole(AriaRole.Button, new() { Name = "Close side pane", Exact = true }).ClickAsync();
+            await Assertions.Expect(page.Locator(".noe-sidepane")).ToBeHiddenAsync();
+        }
+        await page.GetByRole(AriaRole.Button, new() { Name = "Conversation actions", Exact = true }).ClickAsync();
+        await Assertions.Expect(page.Locator(".noe-turn-actions")).ToBeVisibleAsync();
+        await page.Keyboard.PressAsync("Escape");
+        await Assertions.Expect(page.Locator(".noe-turn-actions")).ToBeHiddenAsync();
+
+        var panels = page.GetByRole(AriaRole.Button, new() { Name = "Open project panel" });
+        await panels.ClickAsync();
+        var menu = page.Locator("#noe-panel-menu");
+        await Assertions.Expect(menu.GetByRole(AriaRole.Button)).ToHaveCountAsync(6);
+        await menu.GetByRole(AriaRole.Button, new() { Name = "Diffs" }).ClickAsync();
+        await Assertions.Expect(page.Locator("#noe-sp-tab-Diffs")).ToHaveAttributeAsync("aria-selected", "true");
+        await page.GetByRole(AriaRole.Button, new() { Name = "Close side pane", Exact = true }).ClickAsync();
+        await Assertions.Expect(panels).ToBeVisibleAsync();
+
         // Desktop 1440x900 — OLED theme screenshot.
         await page.SetViewportSizeAsync(1440, 900);
         Assert.Equal("oled", await page.Locator("html").GetAttributeAsync("data-theme"));
@@ -456,13 +477,98 @@ public sealed class BlazorSignalRBrowserTests
 
         var projectTools = page.GetByRole(AriaRole.Button, new() { Name = "Project tools", Exact = true });
         await projectTools.ClickAsync();
+        await page.Locator("#noe-chat-mobile-tools").GetByRole(AriaRole.Button, new() { Name = "Find in conversation" }).ClickAsync();
+        await Assertions.Expect(page.Locator(".noe-chat-find__input")).ToBeVisibleAsync();
+        await page.Locator("[data-chat-action=find-close]").ClickAsync();
+        await projectTools.ClickAsync();
         await page.Locator("#noe-chat-mobile-tools").GetByRole(AriaRole.Button, new() { Name = "Code", Exact = true }).ClickAsync();
         await page.Locator(".noe-sidepane[data-open='true'][data-tab='code']").WaitForAsync();
+        await AssertPageFitsAsync(page);
+        await CaptureScreenshotIfEnabledAsync(page, "mobile-editor-390x844.png");
         await page.GetByRole(AriaRole.Button, new() { Name = "Close side pane", Exact = true }).ClickAsync();
         await page.Locator(".noe-sidepane").WaitForAsync(new() { State = WaitForSelectorState.Hidden });
 
         Assert.Empty(tracker.ForbiddenDatastarRequests);
         tracker.AssertNoClientErrors();
+    }
+
+    [PlaywrightFact]
+    public async Task NavigationBeforeHydration_DoesNotRestoreTheStaleInbox()
+    {
+        await using BrowserTestTarget target = await BrowserTestTarget.StartAsync();
+        using IPlaywright playwright = await Playwright.CreateAsync();
+        await using IBrowser browser = await LaunchChromiumAsync(playwright);
+        var page = await browser.NewPageAsync();
+        var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        await page.RouteAsync("**/_blazor/negotiate*", async route =>
+        {
+            await gate.Task;
+            await route.ContinueAsync();
+        });
+        try
+        {
+            await page.GotoAsync(target.Url("/"), new() { WaitUntil = WaitUntilState.DOMContentLoaded });
+            await Assertions.Expect(page.Locator("body")).ToHaveAttributeAsync("data-enhance-nav", "false");
+            await page.Locator($"a.noe-rail-row[href='{DefaultProjectPath}']").ClickAsync();
+        }
+        finally { gate.TrySetResult(); }
+        await Assertions.Expect(page.Locator("textarea[data-composer-ready]")).ToBeVisibleAsync();
+        Assert.Equal(DefaultProjectPath, new Uri(page.Url).AbsolutePath);
+    }
+
+    [PlaywrightFact]
+    public async Task BotModel_ChangesInPlaceOnDesktopAndMobile()
+    {
+        await using BrowserTestTarget target = await BrowserTestTarget.StartAsync();
+        using IPlaywright playwright = await Playwright.CreateAsync();
+        await using IBrowser browser = await LaunchChromiumAsync(playwright);
+        foreach (var (width, height) in new[] { (1440, 900), (390, 844) })
+        {
+            await using var context = await browser.NewContextAsync(new()
+            {
+                ViewportSize = new ViewportSize { Width = width, Height = height }
+            });
+            var page = await context.NewPageAsync();
+            using var tracker = new BrowserSessionTracker(page);
+            await GotoAndWaitForBlazorAsync(page, target, DefaultProjectPath, tracker);
+            var field = page.Locator(".noe-vcomposer__input[data-composer-ready]");
+            await field.FillAsync("Keep this draft across model changes");
+            var reply = page.GetByRole(AriaRole.Button, new() { Name = "Reply to decision" }).First;
+            await reply.ClickAsync();
+            await Assertions.Expect(field).ToBeHiddenAsync();
+            await page.Locator("#noe-decision-text").FillAsync("Separate answer");
+            await page.GetByRole(AriaRole.Button, new() { Name = "Cancel reply" }).ClickAsync();
+            await Assertions.Expect(field).ToHaveValueAsync("Keep this draft across model changes");
+            var picker = page.Locator(".noe-vcomposer__modelbtn");
+            await picker.ClickAsync();
+            var menu = page.Locator(".noe-vcomposer__popover--model");
+            await Assertions.Expect(menu).ToBeVisibleAsync();
+            await CaptureScreenshotIfEnabledAsync(page, $"model-picker-{width}x{height}.png");
+            var search = menu.GetByRole(AriaRole.Searchbox);
+            await search.FillAsync("opus");
+            await Assertions.Expect(menu.Locator("[data-model]:visible")).ToHaveCountAsync(1);
+            await menu.Locator("[data-model]:visible").ClickAsync();
+            await Assertions.Expect(menu).ToBeHiddenAsync();
+            await Assertions.Expect(picker).ToContainTextAsync("Opus");
+            await Assertions.Expect(field).ToHaveValueAsync("Keep this draft across model changes");
+            await picker.ClickAsync();
+            await menu.Locator("button[data-effort=high]").ClickAsync();
+            await Assertions.Expect(picker).ToHaveAttributeAsync("data-effort", "high");
+            await menu.Locator("[data-workspace-default]").ClickAsync();
+            await Assertions.Expect(menu).ToBeHiddenAsync();
+            await Assertions.Expect(picker).ToContainTextAsync("GPT");
+            if (width == 390)
+            {
+                await reply.ClickAsync();
+                await page.Locator("#noe-decision-text").FillAsync("Use whichever threshold comes first.");
+                await page.GetByRole(AriaRole.Button, new() { Name = "Send answer" }).ClickAsync();
+                await Assertions.Expect(reply).ToHaveCountAsync(0);
+                await Assertions.Expect(field).ToBeVisibleAsync();
+                await Assertions.Expect(field).ToHaveValueAsync("Keep this draft across model changes");
+            }
+            await AssertPageFitsAsync(page);
+            await field.FillAsync("");
+        }
     }
 
     [PlaywrightFact]
@@ -502,6 +608,15 @@ public sealed class BlazorSignalRBrowserTests
 
             foreach (string section in settings)
             {
+                if (width == 390)
+                {
+                    await page.GetByRole(AriaRole.Button, new() { Name = "Show all 16 settings sections" }).ClickAsync();
+                    if (section == "events")
+                    {
+                        await Assertions.Expect(page.Locator("#noe-settings-sections[data-expanded=true]")).ToHaveCSSAsync("opacity", "1");
+                        await CaptureScreenshotIfEnabledAsync(page, "all-settings-390x844.png");
+                    }
+                }
                 var tab = page.GetByRole(AriaRole.Navigation, new() { Name = "Settings sections" }).Locator($"a[href='/settings/{section}']");
                 await tab.ClickAsync();
                 await Assertions.Expect(tab).ToHaveAttributeAsync("aria-current", "page");
@@ -518,7 +633,7 @@ public sealed class BlazorSignalRBrowserTests
                 if (operations.Contains(section))
                     await AssertOperationsLoadedAsync(page, section);
                 await AssertPageFitsAsync(page);
-                if (section is "team" or "analytics" or "events" or "audit")
+                if (section is "team" or "analytics" or "events" or "audit" or "fleet")
                 {
                     await page.Mouse.MoveAsync(1, 1);
                     await page.EvaluateAsync("() => Promise.all(document.getAnimations().filter(a => a.effect?.getTiming().iterations === 1).map(a => a.finished.catch(() => {})))");
@@ -913,7 +1028,7 @@ public sealed class BlazorSignalRBrowserTests
         {
             await composerInput.FillAsync(AutoCapturePrompt);
             await composerInput.PressAsync("Enter");
-            await page.WaitForTimeoutAsync(400);
+            await Assertions.Expect(composerInput).ToHaveValueAsync(string.Empty);
         }
 
         // Check for an auto-capture confirmation banner/badge or open the Soul panel to verify rules UI.
@@ -930,6 +1045,8 @@ public sealed class BlazorSignalRBrowserTests
             return;
 
         // Open the Soul tab/route and confirm the Soul & Rules UI renders cleanly.
+        var panels = page.GetByRole(AriaRole.Button, new() { Name = "Open project panel" });
+        if (await panels.IsVisibleAsync()) await panels.ClickAsync();
         string[] soulTriggers =
         [
             "[data-testid='tab-soul']",

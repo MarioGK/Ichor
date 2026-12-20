@@ -3,6 +3,7 @@ using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Noe.Abstractions.Ui;
 using Noe.Primitives;
+using Noe.Web.Projections.Live;
 
 namespace Noe.Host.Agents;
 
@@ -45,7 +46,8 @@ public sealed record NoeRunRequest(
     NoeRunLimits? Limits = null,
     string? PinnedMemory = null,
     string? ReasoningEffort = null,
-    IReadOnlyList<string>? WriteScope = null);
+    IReadOnlyList<string>? WriteScope = null,
+    LiveBotDelegation? Delegation = null);
 
 public sealed record NoeRunResult(NoeRunAdmission Admission, string RunId, string? SessionId, string? Code,
     NoeRunOutcome? Outcome = null, string? ProviderKey = null, string? ModelId = null)
@@ -71,7 +73,7 @@ public sealed class NoeAgentEngine(
     ILogger<NoeAgentEngine>? logger = null)
 {
     private readonly ILogger _logger = logger ?? NullLogger<NoeAgentEngine>.Instance;
-    private readonly ConcurrentDictionary<ThreadId, ThreadSlot> _threads = new();
+    private readonly ConcurrentDictionary<(WorkspaceId Workspace, ThreadId Thread), ThreadSlot> _threads = new();
     private readonly ConcurrentDictionary<WorkspaceId, NoeWorkspaceReadiness> _readiness = new();
     private readonly ConcurrentDictionary<WorkspaceId, ConcurrentDictionary<string, Task>> _active = new();
 
@@ -88,6 +90,13 @@ public sealed class NoeAgentEngine(
         internal readonly SemaphoreSlim Gate = new(1, 1);
         internal NoeAgentSession? Session;
         internal ActiveRun? Run;
+        internal BackgroundCompaction? Compaction;
+    }
+
+    private sealed record BackgroundCompaction(Task<NoeAgentCompactor.Prepared> Preparation,
+        CancellationTokenSource Cancellation)
+    {
+        internal TaskCompletionSource<bool> Adoption { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
     }
 
     private sealed class ActiveRun(string id, CancellationTokenSource cancel)
@@ -183,12 +192,13 @@ public sealed class NoeAgentEngine(
         return (provider, chosen, null);
     }
 
-    public string SystemPrompt(string workingDirectory, bool allowWrites) => $"""
+    public string SystemPrompt(string workingDirectory, bool allowWrites, bool allowDelegation = false) => $"""
         You are Noe, a software engineering agent working inside one team workspace.
         Working directory: {workingDirectory}
         Tool paths are relative to the working directory and cannot leave it.
-        Tools: read_file, list_files, search{(allowWrites ? ", write_file, edit_file" : "")}. There is no shell.
+        Tools: read_file, list_files, search{(allowWrites ? ", write_file, edit_file" : "")}{(allowWrites && allowDelegation ? ", delegate_task, task_status, task_cancel" : "")}. There is no shell.
         {(allowWrites ? "Read files before you edit them and keep edits minimal." : "This run is read-only.")}
+        {(allowWrites && allowDelegation ? "Delegate independent work in parallel when useful, up to three tasks per turn. Keep edits disjoint. Worker results return to this thread. Avoid status polling." : "")}
         Never print secrets, tokens or credentials. Be concise and say what you changed.
         """;
 
@@ -196,7 +206,7 @@ public sealed class NoeAgentEngine(
     public async Task<NoeRunResult> RunAsync(NoeRunRequest request, CancellationToken ct)
     {
         ArgumentException.ThrowIfNullOrEmpty(request.RunId);
-        var slot = _threads.GetOrAdd(request.Thread, _ => new());
+        var slot = _threads.GetOrAdd((request.Workspace, request.Thread), _ => new());
         if (!await slot.Gate.WaitAsync(0, ct)) return new(NoeRunAdmission.Busy, request.RunId, slot.Session?.SessionId, "session_busy");
         ActiveRun? run = null;
         ConcurrentDictionary<string, Task>? active = null;
@@ -211,34 +221,30 @@ public sealed class NoeAgentEngine(
             if (session is not null && !SamePath(session.WorkingDirectory, request.WorkingDirectory))
                 return Fail("thread_workspace_mismatch");
 
+            // A completed journal receipt stays valid even if its subscription has since changed.
+            if (session is not null && session.LastRunId == request.RunId)
+            {
+                var output = session.CompletedOutput;
+                if (output is null && session.LatestRunStart is null &&
+                    session.Messages is [.., { Role: NoeChatRole.Assistant } last] &&
+                    !last.Parts.Any(p => p is NoeContentPart.ToolCall))
+                    output = string.Concat(last.Parts.OfType<NoeContentPart.Text>().Select(t => t.Value));
+                if (output is not null)
+                    return new(NoeRunAdmission.Accepted, request.RunId, session.SessionId, null,
+                        new(NoeRunStatus.Completed, output, default, 0), session.ProviderKey, session.ModelId);
+            }
+
             var providers = await ResolveProvidersAsync(request.Workspace, ct);
             var (provider, chosen, error) = Select(providers, request.ProviderKey, request.ModelId, session);
             if (error is not null) return Fail(error);
 
             session ??= store.Create(request.Workspace, request.Thread, provider!.ProviderKey, chosen!, request.WorkingDirectory);
-            store.SetModel(session, provider!.ProviderKey, chosen!);
             slot.Session = session;
+            AdoptReadyCompaction(slot, session);
+            if (session.LastRunId != request.RunId)
+                store.BeginRun(session, request.RunId, request.Input);
 
-            // The outbox redelivers a turn whose receipt a crash lost. Never append its input twice: return the
-            // journaled answer when the run had finished, otherwise continue it from the journal.
-            var input = request.Input;
-            if (session.LastRunId == request.RunId)
-            {
-                input = [];
-                if (session.Messages is [.., { Role: NoeChatRole.Assistant } last] &&
-                    !last.Parts.Any(p => p is NoeContentPart.ToolCall))
-                {
-                    var text = string.Concat(last.Parts.OfType<NoeContentPart.Text>().Select(t => t.Value));
-                    return new(NoeRunAdmission.Accepted, request.RunId, session.SessionId, null,
-                        new(NoeRunStatus.Completed, text, default, 0), provider.ProviderKey, chosen);
-                }
-            }
-            else
-            {
-                store.BeginRun(session, request.RunId, input);
-                input = [];
-            }
-
+            store.SetModel(session, provider!.ProviderKey, chosen!);
             run = new(request.RunId, CancellationTokenSource.CreateLinkedTokenSource(ct));
             active = _active.GetOrAdd(request.Workspace, _ => new());
             active[request.RunId] = run.Done.Task;
@@ -246,12 +252,14 @@ public sealed class NoeAgentEngine(
 
             var authority = new NoeToolAuthority(request.WorkingDirectory, request.AllowWrites,
                 request.RequireWriteAsync ?? (static _ => Task.CompletedTask),
-                providers.Select(p => p.Credential.Value).OfType<string>().ToArray(), request.WriteScope);
+                providers.Select(p => p.Credential.Value).OfType<string>().ToArray(), request.WriteScope, request.Delegation);
             var context = new NoeRunContext(session, provider.Endpoint(chosen!), provider.Credential,
-                SystemPrompt(request.WorkingDirectory, request.AllowWrites), authority,
+                SystemPrompt(request.WorkingDirectory, request.AllowWrites, request.Delegation is not null), authority,
                 request.Observer ?? NullAgentObserver.Instance, request.Limits ?? new(), run.Steering, request.PinnedMemory,
-                request.ReasoningEffort);
-            var outcome = await loop.RunAsync(context, input, run.Cancel.Token);
+                request.ReasoningEffort, () => AdoptReadyCompaction(slot, session));
+            var outcome = await loop.RunAsync(context, [], run.Cancel.Token);
+            if (outcome.Status is NoeRunStatus.Completed or NoeRunStatus.BudgetExceeded)
+                ScheduleCompaction(slot, context);
             if (outcome.Status == NoeRunStatus.Failed)
                 _logger.LogWarning("Native agent run failed ({Kind}) for provider {Provider}", outcome.Error, provider.ProviderKey);
             return new(NoeRunAdmission.Accepted, request.RunId, session.SessionId, outcome.Status switch
@@ -298,7 +306,7 @@ public sealed class NoeAgentEngine(
 
     public NoeAgentThreadState? GetState(WorkspaceId workspace, ThreadId thread)
     {
-        var slot = _threads.GetValueOrDefault(thread);
+        var slot = _threads.GetValueOrDefault((workspace, thread));
         var session = slot?.Session is { } cached && cached.Workspace == workspace ? cached : null;
         if (session is null && store.Exists(workspace, thread))
         {
@@ -313,7 +321,7 @@ public sealed class NoeAgentEngine(
     public bool Steer(ThreadId thread, NoeAgentTarget target, string text)
     {
         if (string.IsNullOrWhiteSpace(text) || target.RunId is null) return false;
-        if (_threads.GetValueOrDefault(thread) is not { Run: { } run, Session: { } session } ||
+        if (FindSlot(thread, target.SessionId) is not { Run: { } run, Session: { } session } ||
             run.Id != target.RunId || session.SessionId != target.SessionId) return false;
         lock (run)
         {
@@ -326,7 +334,7 @@ public sealed class NoeAgentEngine(
     /// <summary>Cancel the exact running run and wait until its journal is consistent.</summary>
     public async Task<bool> InterruptAsync(ThreadId thread, NoeAgentTarget target, CancellationToken ct)
     {
-        if (target.RunId is null || _threads.GetValueOrDefault(thread) is not { Run: { } run, Session: { } session } ||
+        if (target.RunId is null || FindSlot(thread, target.SessionId) is not { Run: { } run, Session: { } session } ||
             run.Id != target.RunId || session.SessionId != target.SessionId) return false;
         try { await run.Cancel.CancelAsync(); }
         catch (ObjectDisposedException) { }
@@ -338,41 +346,125 @@ public sealed class NoeAgentEngine(
     public async Task<bool> CompactAsync(WorkspaceId workspace, ThreadId thread, NoeAgentTarget? target, bool onlyIfNeeded,
         string? pinnedMemory, CancellationToken ct)
     {
-        var slot = _threads.GetOrAdd(thread, _ => new());
+        var slot = _threads.GetOrAdd((workspace, thread), _ => new());
         if (!await slot.Gate.WaitAsync(0, ct)) return false;
+        NoeRunContext? context = null;
+        NoeAgentCompactor.Snapshot? snapshot = null;
+        Task<bool>? existing = null;
         try
         {
-            var session = slot.Session is { } cached && cached.Workspace == workspace ? cached : store.Load(workspace, thread);
+            var session = slot.Session ?? store.Load(workspace, thread);
             if (session is null || target is not null && (target.SessionId != session.SessionId || target.RunId is not null))
                 return false;
             slot.Session = session;
-            if (onlyIfNeeded && !compactor.ShouldCompact(session, session.ModelId)) return false;
-            var providers = await ResolveProvidersAsync(workspace, ct);
-            var (provider, chosen, error) = Select(providers, session.ProviderKey, session.ModelId, session);
-            if (error is not null) return false;
-            var context = new NoeRunContext(session, provider!.Endpoint(chosen!), provider.Credential,
-                SystemPrompt(session.WorkingDirectory, false), NoeToolAuthority.ReadOnly(session.WorkingDirectory),
-                NullAgentObserver.Instance, new(), PinnedMemory: pinnedMemory);
-            var before = session.Compactions;
-            await compactor.CompactAsync(context, ct);
-            return session.Compactions > before;
+            if (onlyIfNeeded && slot.Compaction is { } pending)
+                existing = pending.Adoption.Task;
+            else
+            {
+                if (onlyIfNeeded && !compactor.ShouldCompact(session, session.ModelId)) return false;
+                var providers = await ResolveProvidersAsync(workspace, ct);
+                var (provider, chosen, error) = Select(providers, session.ProviderKey, session.ModelId, session);
+                if (error is not null) return false;
+                context = new(session, provider!.Endpoint(chosen!), provider.Credential,
+                    SystemPrompt(session.WorkingDirectory, false), NoeToolAuthority.ReadOnly(session.WorkingDirectory),
+                    NullAgentObserver.Instance, new(), PinnedMemory: pinnedMemory);
+                snapshot = compactor.Capture(context);
+            }
+        }
+        finally { slot.Gate.Release(); }
+
+        if (existing is not null) return await existing.WaitAsync(ct);
+        if (context is null || snapshot is null) return false;
+        try
+        {
+            var prepared = await compactor.PrepareAsync(context, snapshot, ct);
+            await slot.Gate.WaitAsync(ct);
+            try { return slot.Session == context.Session && compactor.TryAdopt(context.Session, prepared); }
+            finally { slot.Gate.Release(); }
         }
         catch (NoeModelException e)
         {
             _logger.LogWarning("Native compaction failed ({Kind})", e.Kind);
             return false;
         }
-        finally { slot.Gate.Release(); }
     }
 
-    /// <summary>Forget the cached session of an idle thread. The journal stays for replay.</summary>
-    public bool Detach(ThreadId thread)
+    private void ScheduleCompaction(ThreadSlot slot, NoeRunContext context)
     {
-        // Slots are never removed: a concurrent run may already hold this one and must keep excluding others.
-        if (!_threads.TryGetValue(thread, out var slot)) return true;
-        if (!slot.Gate.Wait(0)) return false;
-        slot.Session = null;
-        slot.Gate.Release();
+        if (slot.Compaction is not null || !compactor.ShouldCompact(context.Session, context.Endpoint.ModelId) ||
+            compactor.Capture(context) is not { } snapshot)
+            return;
+        var cancellation = new CancellationTokenSource(TimeSpan.FromMinutes(2));
+        var preparation = Task.Run(async () =>
+        {
+            var prepared = await compactor.PrepareAsync(context, snapshot, cancellation.Token);
+            if (prepared.Usage != default)
+                await context.Observer.OnUsageAsync(context.Endpoint.ModelId, prepared.Usage, cancellation.Token);
+            return prepared;
+        });
+        var pending = new BackgroundCompaction(preparation, cancellation);
+        slot.Compaction = pending;
+        _ = AdoptWhenIdleAsync(slot, context.Session, pending);
+    }
+
+    private async Task AdoptWhenIdleAsync(ThreadSlot slot, NoeAgentSession session, BackgroundCompaction pending)
+    {
+        try
+        {
+            try { await pending.Preparation; }
+            catch { /* Adoption observes and reports preparation failures. */ }
+            await slot.Gate.WaitAsync();
+            try
+            {
+                if (slot.Compaction == pending && slot.Session == session)
+                    AdoptReadyCompaction(slot, session);
+            }
+            finally { slot.Gate.Release(); }
+        }
+        finally
+        {
+            pending.Adoption.TrySetResult(false);
+            pending.Cancellation.Dispose();
+        }
+    }
+
+    private void AdoptReadyCompaction(ThreadSlot slot, NoeAgentSession session)
+    {
+        if (slot.Compaction is not { Preparation.IsCompleted: true } pending) return;
+        slot.Compaction = null;
+        var adopted = false;
+        try
+        {
+            if (!pending.Cancellation.IsCancellationRequested)
+                adopted = compactor.TryAdopt(session, pending.Preparation.GetAwaiter().GetResult());
+        }
+        catch (Exception error)
+        {
+            _logger.LogWarning("Native background compaction failed ({Kind})", error.GetType().Name);
+        }
+        finally { pending.Adoption.TrySetResult(adopted); }
+    }
+
+    private ThreadSlot? FindSlot(ThreadId thread, string sessionId) =>
+        _threads.FirstOrDefault(entry => entry.Key.Thread == thread &&
+            entry.Value.Session?.SessionId == sessionId).Value;
+
+    /// <summary>Forget cached sessions for an idle thread. Their journals stay for replay.</summary>
+    public bool Detach(ThreadId thread, WorkspaceId? workspace = null)
+    {
+        foreach (var entry in _threads)
+        {
+            if (entry.Key.Thread != thread || workspace is { } owner && entry.Key.Workspace != owner) continue;
+            var slot = entry.Value;
+            if (!slot.Gate.Wait(0)) return false;
+            try
+            {
+                slot.Compaction?.Cancellation.Cancel();
+                slot.Compaction = null;
+                slot.Session = null;
+            }
+            finally { slot.Gate.Release(); }
+        }
         return true;
     }
 
@@ -386,9 +478,12 @@ public sealed class NoeAgentEngine(
         {
             if (excess <= 0) return;
             if (slot == keep || slot.Session is null || !slot.Gate.Wait(0)) continue;
-            slot.Session = null;
+            if (slot.Compaction is null)
+            {
+                slot.Session = null;
+                excess--;
+            }
             slot.Gate.Release();
-            excess--;
         }
     }
 
@@ -400,5 +495,11 @@ public sealed class NoeAgentEngine(
     {
         _readiness.TryRemove(workspace, out _);
         if (_active.TryGetValue(workspace, out var runs)) await Task.WhenAll(runs.Values.ToArray());
+        foreach (var entry in _threads)
+        {
+            if (entry.Key.Workspace != workspace || entry.Value.Compaction is not { } pending) continue;
+            try { await pending.Cancellation.CancelAsync(); }
+            catch (ObjectDisposedException) { }
+        }
     }
 }

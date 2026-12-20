@@ -31,7 +31,7 @@ public static class NoeNativeAgentsServiceCollectionExtensions
         services.TryAddSingleton<INoeAgentOwnershipFence, SqliteAgentOwnershipFence>();
         services.TryAddSingleton(sp => new NoeAgentSessionDispatcher(sp.GetRequiredService<NoeAgentEngine>(),
             sp.GetRequiredService<INoeAgentThreadDirectory>(), sp.GetRequiredService<INoeAgentOwnershipFence>(),
-            sp.GetService<INoeLiveTranscriptRecorder>()));
+            sp.GetService<INoeLiveTranscriptRecorder>(), sp.GetService<WorkboardOrchestrationService>()));
         services.AddSingleton<ISessionBridgeDispatcher>(sp => sp.GetRequiredService<NoeAgentSessionDispatcher>());
         services.TryAddSingleton<NoeAgentBranchRunner>();
         services.AddSingleton<IBranchRunner>(sp => sp.GetRequiredService<NoeAgentBranchRunner>());

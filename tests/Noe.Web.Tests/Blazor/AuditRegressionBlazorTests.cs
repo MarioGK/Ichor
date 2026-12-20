@@ -181,8 +181,9 @@ public sealed class AuditRegressionBlazorTests
         // Aside and queued turns must not run soul capture or mission triage.
         order.Clear();
         Assert.True((await state.SendMessageAsync("Always log everything\n- Fix login", mode: "aside")).Accepted);
-        Assert.True((await state.SendMessageAsync("Always log everything\n- Fix login", mode: "queue")).Accepted);
-        Assert.Equal(["dispatch", "dispatch"], order);
+        // A dispatcher without a durable queue must never run held text as an ordinary turn.
+        Assert.False((await state.SendMessageAsync("Always log everything\n- Fix login", mode: "queue")).Accepted);
+        Assert.Equal(["dispatch"], order);
         await intel.Received(1).InspectAndCaptureFromMessageAsync(Owner, Project, Arg.Any<string>(), Arg.Any<CancellationToken>());
         await workboard.Received(1).TriageBrainDumpAsync(Owner, Project, Arg.Any<string>(), Arg.Any<CancellationToken>());
     }

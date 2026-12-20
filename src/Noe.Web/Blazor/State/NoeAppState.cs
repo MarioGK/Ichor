@@ -67,6 +67,7 @@ public sealed partial class NoeAppState : IAsyncDisposable
     public ViewerContext? Viewer { get; private set; }
     public bool IsLive { get; private set; }
     public bool IsInitialized => _initialized;
+    public bool IsDemo => Svc<NoeCircuitContext>()?.IsDemo ?? (Svc<ISeededDemoMutator>() is not null);
     public string? LoadError { get; private set; }
 
     public IReadOnlyList<TeamSummaryDto> Teams { get; private set; } = [];
@@ -106,11 +107,6 @@ public sealed partial class NoeAppState : IAsyncDisposable
         lock (_gate)
             return _digests.TryGetValue(projectId.Value, out var digest) ? digest : null;
     }
-
-    public TeamModelOptionDto? ActiveModel =>
-        Catalog?.EnabledModels.FirstOrDefault(m => m.IsDefault)
-        ?? Catalog?.EnabledModels.FirstOrDefault(m => string.Equals(m.ModelId, Catalog?.DefaultModelId, StringComparison.Ordinal))
-        ?? Catalog?.EnabledModels.FirstOrDefault();
 
     private T? Svc<T>() where T : class => _services.GetService<T>();
 
@@ -175,8 +171,13 @@ public sealed partial class NoeAppState : IAsyncDisposable
 
     private async Task LoadTeamsAsync(CancellationToken ct)
     {
-        if (Viewer is not { } viewer || Svc<INoeTeamSubscriptionService>() is not { } teams)
+        if (Viewer is not { } viewer) return;
+        if (Svc<INoeTeamSubscriptionService>() is not { } teams)
+        {
+            if (Svc<ISeededDemoMutator>() is not null && Svc<LiveWorkspaceMutator>() is null)
+                Catalog = DemoCatalog(viewer.WorkspaceId);
             return;
+        }
 
         try
         {
@@ -212,8 +213,26 @@ public sealed partial class NoeAppState : IAsyncDisposable
 
         if (Svc<INoeWorkboardService>() is { } workboard)
         {
+            var projects = sidebar.Projects.Take(64);
+            if (workboard is WorkboardOrchestrationService live)
+            {
+                try
+                {
+                    var batch = live.SidebarDigests(viewer, projects.Select(p => p.ProjectId), ct);
+                    lock (_gate)
+                    {
+                        if (Viewer == viewer) _digests = batch;
+                    }
+                    return;
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException)
+                {
+                    _logger.LogWarning(ex, "Loading sidebar digests individually after the batch failed.");
+                }
+            }
+
             var digests = new Dictionary<string, ProjectBotDigest>(StringComparer.Ordinal);
-            foreach (var project in sidebar.Projects.Take(64))
+            foreach (var project in projects)
             {
                 try
                 {
@@ -263,6 +282,9 @@ public sealed partial class NoeAppState : IAsyncDisposable
             viewer = Viewer;
         }
 
+        if (viewer is not null && project is not null)
+            LoadBotModel(viewer, project, generation);
+
         // Paint the cached draft, pane and transcript before the authoritative loads below complete.
         if (switched && project is not null && viewer is not null
             && RestoreProjectUiState(viewer, project, generation))
@@ -289,6 +311,7 @@ public sealed partial class NoeAppState : IAsyncDisposable
     private void ResetProject()
     {
         FocusedProject = null;
+        BotModel = null;
         ActiveDocument = null;
         IsSidePaneOpen = false;
         SidePaneTab = NoeSidePaneTab.Checklist;
@@ -427,11 +450,13 @@ public sealed partial class NoeAppState : IAsyncDisposable
         string? voiceTier = null,
         string mode = "send",
         CancellationToken ct = default,
-        NoeTurnSelection? turn = null)
+        NoeTurnSelection? turn = null,
+        string? queuedBlockId = null)
     {
         var body = ComposeBody(text, attachments);
         var audio = attachments?.Where(static a => a.Kind == "audio").ToArray() ?? [];
-        if (string.IsNullOrWhiteSpace(body) && audio.Length == 0)
+        var audioUrl = audio.FirstOrDefault()?.PlaybackUrl;
+        if (queuedBlockId is null && string.IsNullOrWhiteSpace(body) && audio.Length == 0)
             return new NoeSendResult(false, "Type a message or attach a snippet first.");
         if (Viewer is not { } viewer || FocusedProject is not { } project)
             return new NoeSendResult(false, "Open a Project Bot first.");
@@ -455,6 +480,8 @@ public sealed partial class NoeAppState : IAsyncDisposable
                 {
                     // Validate the composer's model/effort/mode before anything is persisted, so a rejected
                     // choice leaves the text in the composer and no pending turn behind.
+                    if (turn is null && queuedBlockId is null && !isAside && BotModel is { } saved)
+                        turn = new(saved.Provider, saved.Model, saved.Effort);
                     var (options, invalid) = await ValidateTurnAsync(viewer, turn, token).ConfigureAwait(false);
                     if (invalid is not null)
                         return SendFailed(invalid);
@@ -462,14 +489,20 @@ public sealed partial class NoeAppState : IAsyncDisposable
                     // current primary repo_path and resolves workspace-owned snippets for admission.
                     var voiceSnippetIds = audio.Length == 0 ? null : audio.Select(static a => a.Id).ToArray();
                     var posted = live.Post(viewer, project.BotThreadId.Value, messageId, messageId, mode, body,
-                        isAside, null, [], true, options with { VoiceSnippetIds = voiceSnippetIds, VoiceTier = voiceTier });
+                        isAside, queuedBlockId, [], true, options with { VoiceSnippetIds = voiceSnippetIds, VoiceTier = voiceTier });
+                    if (queuedBlockId is not null)
+                    {
+                        body = posted.Text;
+                        isAside = posted.Aside;
+                        (audioUrl, voiceTier) = live.PostedAudio(viewer, project.BotThreadId, posted.BlockId);
+                    }
                     var command = messageId;
                     messageId = posted.BlockId;
                     at = posted.At;
                     bool isBotTurn = posted.Fresh && !isQueue && !posted.Aside && posted.Thread.Holder is null && posted.Thread.Kind == ThreadKind.Bot;
                     if (isBotTurn)
                     {
-                        captures = await InspectBotSoulAsync(viewer, project, text, messageId, live, token).ConfigureAwait(false);
+                        captures = await InspectBotSoulAsync(viewer, project, queuedBlockId is null ? text : posted.Prompt, messageId, live, token).ConfigureAwait(false);
                         await TriageMissionIfDetectedAsync(viewer, project, posted.Prompt, posted.AutoTriage, messageId, token).ConfigureAwait(false);
                     }
                     if (!isQueue && Svc<NoeStreamPublisher>() is { } publisher)
@@ -492,6 +525,8 @@ public sealed partial class NoeAppState : IAsyncDisposable
                 }
                 else
                 {
+                    if (isQueue || queuedBlockId is not null)
+                        return SendFailed("Queued drafts require the live message store.");
                     if (audio.Length > 0)
                         return SendFailed("This host cannot deliver voice snippets.");
                     if (!isQueue && !isAside)
@@ -507,7 +542,7 @@ public sealed partial class NoeAppState : IAsyncDisposable
                         return SendFailed(result.Error ?? "The Project Bot didn't accept the message.");
                 }
             }
-            else if (Svc<ISeededDemoMutator>() is { } demo)
+            else if (!isQueue && queuedBlockId is null && Svc<ISeededDemoMutator>() is { } demo)
             {
                 if (audio.Length > 0)
                     return SendFailed("Voice snippets require a live chat provider.");
@@ -525,16 +560,26 @@ public sealed partial class NoeAppState : IAsyncDisposable
                 return SendFailed("No model is ready for this workspace. Check Settings → Team & Models.");
             }
         }
+        catch (LiveCommandException ex) when (queuedBlockId is not null && ex.Message == "not_queued")
+        {
+            return SendFailed("This draft is no longer queued.");
+        }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
             _logger.LogWarning(ex, "Sending a message failed.");
-            return SendFailed("Sending failed. Your text is still in the composer.");
+            return SendFailed(queuedBlockId is null
+                ? "Sending failed. Your text is still in the composer."
+                : "Could not send the queued draft.");
         }
 
         if (Viewer != viewer || FocusedProject != project)
             return new NoeSendResult(true, null, captures);
+        if (isQueue || queuedBlockId is not null)
+            Notify(NoeStateArea.QueuedDrafts);
+        if (isQueue)
+            return new NoeSendResult(true);
         AppendEntry(new NoeStreamEntry(messageId, NoeStreamEntryKind.Message, at, "user", viewer.DisplayName,
-            body, IsAside: isAside, VoiceTier: voiceTier, AudioUrl: audio.FirstOrDefault()?.PlaybackUrl));
+            body, IsAside: isAside, VoiceTier: voiceTier, AudioUrl: audioUrl));
         TouchTranscriptCache();
         if (captures is { HasCaptures: true })
             await ApplyCapturedRulesAsync(captures, token).ConfigureAwait(false);
@@ -1108,7 +1153,7 @@ public sealed partial class NoeAppState : IAsyncDisposable
         try
         {
             var next = viewer with { WorkspaceId = teamId, Role = team.MyRole };
-            var demo = Svc<NoeCircuitContext>()?.IsDemo ?? (Svc<ISeededDemoMutator>() is not null);
+            var demo = IsDemo;
             if (!demo)
             {
                 // Only a browser request can install the HttpOnly workspace cookie for the next circuit.
@@ -1194,6 +1239,7 @@ public sealed partial class NoeAppState : IAsyncDisposable
 
     public void ToggleNav(bool? open = null)
     {
+        if (open == IsNavOpen) return;
         IsNavOpen = open ?? !IsNavOpen;
         Notify(NoeStateArea.Navigation);
     }

@@ -73,7 +73,10 @@
                     <label class="noe-field"><span class="noe-label">Description</span><input class="noe-input" @bind="_routineDraft.Description" /></label>
                 </div>
                 <label class="noe-soulpanel__check"><input type="checkbox" class="noe-checkbox" @bind="_routineDraft.AutoLearn" /> Auto-learn skills from runs</label>
-                <NoeMonacoEditor @ref="_routineEditor" Value="@_routineDraft.Instructions" Language="markdown" Path="ROUTINE.md" Height="240px" OnSave="SaveRoutineFromEditorAsync" />
+                <NoeMonacoEditor @ref="_routineEditor" Value="@_routineDraft.Instructions" Language="markdown" Path="ROUTINE.md" WordWrap="true"
+                                 ShowLanguagePicker="false" ShowWrapToggle="false" AutoHeight="true" MinHeight="180" MaxHeight="440"
+                                 DraftKey="@(_routineDraft.Id is { } routineId ? $"{State.ProjectScope}|routine:{routineId}" : null)"
+                                 OnSave="SaveRoutineFromEditorAsync" />
                 <div class="noe-soulpanel__formactions">
                     <button type="button" class="noe-btn noe-blz-touch" @onclick="() => _routineDraft = null">Cancel</button>
                     <button type="submit" class="noe-btn noe-btn--accent noe-blz-touch">Save routine</button>
@@ -113,69 +116,117 @@
         </ul>
         @if (_editingSkill is { } editing)
         {
-            <div class="noe-soulpanel__editor">
-                <NoeMonacoEditor Value="@editing.ContentMarkdown" Language="markdown" Path="@($"skills/{editing.Slug}/SKILL.md")" Height="320px"
-                                 OnSave="SaveSkillAsync" />
-                <button type="button" class="noe-btn noe-btn--sm noe-blz-touch" @onclick="() => _editingSkill = null">Close</button>
+            <div class="noe-soulpanel__editor noe-soulpanel__editor--skill">
+                <NoeMonacoEditor @key="editing.SkillId" Value="@editing.ContentMarkdown" Language="markdown" Path="@($"skills/{editing.Slug}/SKILL.md")" WordWrap="true"
+                                 ShowLanguagePicker="false" AutoHeight="true" MinHeight="220" MaxHeight="560"
+                                 DraftKey="@($"{State.ProjectScope}|skills/{editing.Slug}/SKILL.md")" OnSave="SaveSkillAsync">
+                    <ToolbarEnd>
+                        <button type="button" class="noe-btn noe-btn--ghost noe-btn--sm noe-blz-touch" @onclick="() => _editingSkill = null">Close</button>
+                    </ToolbarEnd>
+                </NoeMonacoEditor>
             </div>
         }
     }
     else
     {
-        <header class="noe-soulpanel__head">
-            <h2>Soul</h2>
-            <span class="noe-faint">Who this Project Bot is</span>
-        </header>
-        <NoeMonacoEditor Value="@(Soul?.SoulMarkdown ?? string.Empty)" Language="markdown" Path="SOUL.md" Height="168px" Placeholder="Describe the bot’s role in this project…" WordWrap="true"
-                         OnSave="@(v => SaveSoulAsync(v, null))" AriaLabel="Soul markdown" />
+        var soulEmpty = string.IsNullOrWhiteSpace(Soul?.SoulMarkdown) && !_soulDirty;
+        var instructionsValue = State.ActiveDocument is { Origin: "soul" } doc ? doc.Content : Soul?.InstructionsMarkdown ?? string.Empty;
+        var instructionsEmpty = string.IsNullOrWhiteSpace(instructionsValue) && !_instructionsDirty;
+        <div class="noe-soulcard" data-empty="@(soulEmpty ? "true" : "false")">
+            <header class="noe-soulpanel__head">
+                <div class="noe-soulpanel__headtext">
+                    <h2 id="noe-soul-h">Soul</h2>
+                    <span class="noe-faint">Who this Project Bot is</span>
+                </div>
+                @if (soulEmpty)
+                {
+                    <button type="button" class="noe-btn noe-btn--ghost noe-btn--sm noe-blz-touch noe-soulpanel__template" @onclick="() => ApplyTemplateAsync(_soulEditor, SoulTemplate)">
+                        <NoeIcon Name="sparkles" Size="NoeSize.Xs" />Start from template
+                    </button>
+                }
+            </header>
+            <NoeMonacoEditor @ref="_soulEditor" Value="@(Soul?.SoulMarkdown ?? string.Empty)" Language="markdown" Path="SOUL.md" Placeholder="Describe the bot’s role in this project…" WordWrap="true"
+                             ShowLanguagePicker="false" ShowWrapToggle="false" ShowFind="false" AutoHeight="true" MinHeight="132" MaxHeight="420"
+                             DraftKey="@($"{State.ProjectScope}|soul:SOUL.md")" OnDirtyChanged="(bool d) => { _soulDirty = d; }"
+                             OnSave="@(v => SaveSoulAsync(v, null))" AriaLabel="Soul markdown" />
+        </div>
 
-        <header class="noe-soulpanel__head">
-            <h2>Instructions</h2>
-            <span class="noe-faint">Pinned into every prompt, across compaction</span>
-        </header>
-        <NoeMonacoEditor Value="@(State.ActiveDocument is { Origin: "soul" } doc ? doc.Content : Soul?.InstructionsMarkdown ?? string.Empty)"
-                         Language="markdown" Path="INSTRUCTIONS.md" Height="192px" Placeholder="Add project rules, commands or conventions…" WordWrap="true"
-                         OnSave="@(v => SaveSoulAsync(null, v))" AriaLabel="Instructions markdown" />
+        <div class="noe-soulcard" data-empty="@(instructionsEmpty ? "true" : "false")">
+            <header class="noe-soulpanel__head">
+                <div class="noe-soulpanel__headtext">
+                    <h2 id="noe-instructions-h">Instructions</h2>
+                    <span class="noe-faint">Pinned into every prompt, across compaction</span>
+                </div>
+                @if (instructionsEmpty)
+                {
+                    <button type="button" class="noe-btn noe-btn--ghost noe-btn--sm noe-blz-touch noe-soulpanel__template" @onclick="() => ApplyTemplateAsync(_instructionsEditor, InstructionsTemplate)">
+                        <NoeIcon Name="sparkles" Size="NoeSize.Xs" />Start from template
+                    </button>
+                }
+            </header>
+            <NoeMonacoEditor @ref="_instructionsEditor" Value="@instructionsValue"
+                             Language="markdown" Path="INSTRUCTIONS.md" Placeholder="Add project rules, commands or conventions…" WordWrap="true"
+                             ShowLanguagePicker="false" ShowWrapToggle="false" ShowFind="false" AutoHeight="true" MinHeight="132" MaxHeight="480"
+                             DraftKey="@($"{State.ProjectScope}|soul:INSTRUCTIONS.md")" OnDirtyChanged="(bool d) => { _instructionsDirty = d; }"
+                             OnSave="@(v => SaveSoulAsync(null, v))" AriaLabel="Instructions markdown" />
+        </div>
 
-        <header class="noe-soulpanel__head">
-            <h2>Rules</h2>
-            <span class="noe-faint">Captured from “when…” / “always…” / “sempre…”</span>
-        </header>
-        @if (Rules.Count == 0)
-        {
-            <p class="noe-soulpanel__empty">No rules yet. Say “always run the tests before a PR” and the bot saves it here.</p>
-        }
-        <ul class="noe-rules" role="list">
-            @foreach (var rule in Rules)
+        <div class="noe-soulcard noe-soulcard--rules">
+            <header class="noe-soulpanel__head">
+                <div class="noe-soulpanel__headtext">
+                    <h2 id="noe-rules-h">Rules @if (Rules.Count > 0) { <span class="noe-soulpanel__count noe-blz-mono">@Rules.Count</span> }</h2>
+                    <span class="noe-faint">Captured from “when…” / “always…” / “sempre…”</span>
+                </div>
+            </header>
+            <form class="noe-rules__add" @onsubmit="AddRuleAsync" @onsubmit:preventDefault>
+                <label class="noe-sr-only" for="noe-rule-new">New rule</label>
+                <input id="noe-rule-new" class="noe-input" placeholder="Always … / When … / Never …" maxlength="300" autocomplete="off"
+                       aria-describedby="noe-rule-hint" @ref="_ruleInput" @bind="_newRule" @bind:event="oninput" />
+                <button type="submit" class="noe-btn noe-blz-touch" disabled="@string.IsNullOrWhiteSpace(_newRule)">Add rule</button>
+            </form>
+            @if (Rules.Count == 0)
             {
-                <li class="noe-rule" data-enabled="@(rule.Enabled ? "true" : "false")" data-pinned="@(rule.Pinned ? "true" : "false")" @key="rule.RuleId">
-                    <div class="noe-rule__main">
-                        @if (!string.IsNullOrWhiteSpace(rule.TriggerPhrase))
+                <div class="noe-rules__starter">
+                    <p id="noe-rule-hint" class="noe-soulpanel__empty">No rules yet. Say “always run the tests before a PR” in the chat and the bot saves it here, or start one:</p>
+                    <div class="noe-rules__chips" role="group" aria-label="Rule starters">
+                        @foreach (var starter in RuleStarters)
                         {
-                            <span class="noe-soulpill" data-trigger="@rule.TriggerPhrase.ToLowerInvariant()">@rule.TriggerPhrase</span>
+                            <button type="button" class="noe-rules__chip noe-blz-touch" @onclick="() => StartRuleAsync(starter)">@starter…</button>
                         }
-                        <span class="noe-rule__text">@rule.RuleText</span>
-                        <span class="noe-rule__source">@SourceLabel(rule.Source)</span>
                     </div>
-                    <div class="noe-rule__actions">
-                        <button type="button" class="noe-btn noe-btn--ghost noe-btn--sm noe-blz-touch" aria-pressed="@(rule.Pinned ? "true" : "false")"
-                                @onclick="() => PinAsync(rule)">@(rule.Pinned ? "Pinned" : "Pin")</button>
-                        <button type="button" role="switch" class="noe-switch @(rule.Enabled ? "is-on" : null)" aria-checked="@(rule.Enabled ? "true" : "false")"
-                                aria-label="@($"Enable rule: {rule.RuleText}")" disabled="@(Optional<INoeBotRuleEditor>() is null)"
-                                @onclick="() => ToggleAsync(rule)"></button>
-                        <button type="button" class="noe-btn noe-btn--ghost noe-btn--icon noe-btn--sm noe-blz-touch" aria-label="@($"Delete rule: {rule.RuleText}")"
-                                @onclick="() => DeleteRuleAsync(rule)">
-                            <NoeIcon Name="trash-2" Size="NoeSize.Xs" />
-                        </button>
-                    </div>
-                </li>
+                </div>
             }
-        </ul>
-        <form class="noe-rules__add" @onsubmit="AddRuleAsync" @onsubmit:preventDefault>
-            <label class="noe-sr-only" for="noe-rule-new">New rule</label>
-            <input id="noe-rule-new" class="noe-input" placeholder="Always … / When … / Never …" maxlength="300" @bind="_newRule" @bind:event="oninput" />
-            <button type="submit" class="noe-btn noe-blz-touch" disabled="@string.IsNullOrWhiteSpace(_newRule)">Add rule</button>
-        </form>
+            else
+            {
+                <p id="noe-rule-hint" class="noe-sr-only">Start with Always, When or Never. Press Enter to add.</p>
+            }
+            <ul class="noe-rules" role="list">
+                @foreach (var rule in Rules)
+                {
+                    <li class="noe-rule" data-enabled="@(rule.Enabled ? "true" : "false")" data-pinned="@(rule.Pinned ? "true" : "false")" @key="rule.RuleId">
+                        <div class="noe-rule__main">
+                            @if (!string.IsNullOrWhiteSpace(rule.TriggerPhrase))
+                            {
+                                <span class="noe-soulpill" data-trigger="@rule.TriggerPhrase.ToLowerInvariant()">@rule.TriggerPhrase</span>
+                            }
+                            <span class="noe-rule__text">@rule.RuleText</span>
+                            <span class="noe-rule__source">@SourceLabel(rule.Source)</span>
+                        </div>
+                        <div class="noe-rule__actions">
+                            <button type="button" class="noe-btn noe-btn--ghost noe-btn--sm noe-blz-touch" aria-pressed="@(rule.Pinned ? "true" : "false")"
+                                    @onclick="() => PinAsync(rule)">@(rule.Pinned ? "Pinned" : "Pin")</button>
+                            <button type="button" role="switch" class="noe-switch @(rule.Enabled ? "is-on" : null)" aria-checked="@(rule.Enabled ? "true" : "false")"
+                                    aria-label="@($"Enable rule: {rule.RuleText}")" disabled="@(Optional<INoeBotRuleEditor>() is null)"
+                                    @onclick="() => ToggleAsync(rule)"></button>
+                            <button type="button" class="noe-btn noe-btn--ghost noe-btn--icon noe-btn--sm noe-blz-touch" aria-label="@($"Delete rule: {rule.RuleText}")"
+                                    @onclick="() => DeleteRuleAsync(rule)">
+                                <NoeIcon Name="trash-2" Size="NoeSize.Xs" />
+                            </button>
+                        </div>
+                    </li>
+                }
+            </ul>
+        </div>
     }
 </section>
 
@@ -186,6 +237,34 @@
     private RoutineDraft? _routineDraft;
     private LearnedSkillSummary? _editingSkill;
     private NoeMonacoEditor? _routineEditor;
+    private NoeMonacoEditor? _soulEditor;
+    private NoeMonacoEditor? _instructionsEditor;
+    private ElementReference _ruleInput;
+    private bool _soulDirty;
+    private bool _instructionsDirty;
+
+    private static readonly string[] RuleStarters = ["Always", "When", "Never"];
+
+    private const string SoulTemplate =
+        "# Soul\n\n" +
+        "## Role\n" +
+        "You are the Project Bot for this project. Plan the work, delegate to worker threads and keep the team informed.\n\n" +
+        "## Voice\n" +
+        "- Concise and direct: lead with the answer.\n" +
+        "- Explain trade-offs when a decision is needed.\n\n" +
+        "## Boundaries\n" +
+        "- Ask before merging, deploying or deleting anything.\n" +
+        "- Never commit secrets or credentials.\n";
+
+    private const string InstructionsTemplate =
+        "# Instructions\n\n" +
+        "## Build & test\n" +
+        "- Build: `<build command>`\n" +
+        "- Test: `<test command>`, before every pull request.\n\n" +
+        "## Conventions\n" +
+        "- Keep changes small, reviewed and covered by tests.\n\n" +
+        "## Never\n" +
+        "- Push directly to the default branch.\n";
 
     /// <summary><c>soul</c> (Soul &amp; Rules) or <c>routines</c> (Routines &amp; Skills).</summary>
     [Parameter] public string Section { get; set; } = "soul";
@@ -278,6 +357,26 @@
     }
 
     private void NewRoutine() => _routineDraft = new RoutineDraft();
+
+    private async Task ApplyTemplateAsync(NoeMonacoEditor? editor, string template)
+    {
+        if (editor is null || !await editor.ReplaceContentAsync(template))
+            State.ShowToast("info", "Editor still loading", "Try again in a moment.");
+    }
+
+    private async Task StartRuleAsync(string starter)
+    {
+        _newRule = starter + " ";
+        StateHasChanged();
+        await Task.Yield();
+        try
+        {
+            await InvokeModuleVoidAsync("/js/noe-monaco.js", "focusEnd", _ruleInput);
+        }
+        catch (Exception ex) when (IsInteropUnavailable(ex))
+        {
+        }
+    }
 
     private void EditRoutine(BotRoutineSummary routine) => _routineDraft = new RoutineDraft
     {

@@ -150,7 +150,7 @@ public sealed class LiveProjectThreadTreeService(
                     viewer.WorkspaceId.Value,
                     viewer.UserId.Value,
                     viewer.DisplayName,
-                    initialPrompt,
+                    LiveWorkerHandoff.WithParentContext(db, viewer.WorkspaceId, projectId, parentId, initialPrompt),
                     now);
                 initialBlock = messageId;
                 messageCount = 1;

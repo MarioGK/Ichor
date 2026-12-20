@@ -67,6 +67,21 @@ public sealed class NativeAgentEngineTests : IDisposable
             AllowWrites: writes, Observer: observer);
 
     [Fact]
+    public async Task OrdinaryWritableRunCannotInvokeDelegationTools()
+    {
+        NoeToolAuthority authority = new(_repo, true, _ => Task.CompletedTask, []);
+        var start = await _tools.ExecuteAsync(authority, "delegate_task",
+            """{"title":"Review","task":"Review the project"}""", default);
+        var status = await _tools.ExecuteAsync(authority, "task_status", """{"taskId":"delegation-id"}""", default);
+        Assert.True(start.IsError);
+        Assert.True(status.IsError);
+        var cancel = await _tools.ExecuteAsync(authority, "task_cancel", """{"taskId":"delegation-id"}""", default);
+        Assert.True(cancel.IsError);
+        Assert.Contains("unavailable", start.Content);
+        Assert.Contains("unavailable", status.Content);
+    }
+
+    [Fact]
     public async Task TurnStreamsTextRunsToolsAndJournalsEveryStep()
     {
         _model.Script(ScriptedModel.Events(new NoeModelEvent.ToolCall("call_1", "read_file", """{"path":"a.txt"}"""),
@@ -403,8 +418,73 @@ public sealed class NativeAgentEngineTests : IDisposable
         Assert.Empty(_model.Requests);
 
         _model.Script(ScriptedModel.Events(new NoeModelEvent.TextDelta("summary"), new NoeModelEvent.Completed(NoeStopReason.EndTurn)));
-        Assert.True(await _engine.CompactAsync(TeamA, new("thr-bot"), null, onlyIfNeeded: false, "Pinned soul", Ct));
+        var restarted = new NoeAgentEngine(_teams, _model, _store, _loop, _compactor);
+        Assert.True(await restarted.CompactAsync(TeamA, new("thr-bot"), null, onlyIfNeeded: false, "Pinned soul", Ct));
         Assert.Contains("Pinned soul", _store.Load(TeamA, new("thr-bot"))!.Summary);
+    }
+
+    [Fact]
+    public async Task BackgroundCompactionPreservesNewerTurnsAcrossProviderHandoff()
+    {
+        Teams(TeamA, Provider(TeamA, "local", KeyA, "m1"), Provider(TeamA, "next", KeyB, "m2"));
+        var thread = new ThreadId("thr-1");
+        var session = _store.Create(TeamA, thread, "local", "m1", _repo);
+        _store.Append(session,
+            [NoeChatMessage.UserText("older request"), NoeChatMessage.AssistantText("older answer"),
+             NoeChatMessage.UserText("prior request"), NoeChatMessage.AssistantText("prior answer")]);
+
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        async IAsyncEnumerable<NoeModelEvent> Summarize([EnumeratorCancellation] CancellationToken ct)
+        {
+            started.SetResult();
+            await release.Task.WaitAsync(ct);
+            yield return new NoeModelEvent.TextDelta("Summary of older work");
+            yield return new NoeModelEvent.Completed(NoeStopReason.EndTurn);
+        }
+
+        _model.Script(ScriptedModel.Events(new NoeModelEvent.TextDelta("first answer"),
+            new NoeModelEvent.Usage(100_000, 10, 0, 0), new NoeModelEvent.Completed(NoeStopReason.EndTurn)));
+        _model.Script((_, ct) => Summarize(ct));
+        _model.Script(ScriptedModel.Events(new NoeModelEvent.TextDelta("second answer"),
+            new NoeModelEvent.Completed(NoeStopReason.EndTurn)));
+
+        try
+        {
+            Assert.True((await _engine.RunAsync(Request("first request"), Ct)).Succeeded);
+            await started.Task.WaitAsync(Ct);
+
+            var switched = await _engine.RunAsync(Request("second request", "run-2", model: "m2") with
+                { ProviderKey = "next" }, Ct);
+            Assert.True(switched.Succeeded);
+            Assert.Equal(("next", "m2"), (switched.ProviderKey, switched.ModelId));
+            var handoff = _model.Requests[2];
+            Assert.Equal(KeyB, handoff.Credential.Value);
+            Assert.Contains(handoff.Messages.SelectMany(m => m.Parts).OfType<NoeContentPart.Text>(),
+                p => p.Value == "first answer");
+
+            release.SetResult();
+            while (_engine.GetState(TeamA, thread)?.Compactions == 0)
+                await Task.Delay(10, Ct);
+
+            var restored = _store.Load(TeamA, thread)!;
+            Assert.Equal(1, restored.Compactions);
+            Assert.Equal("Summary of older work", restored.Summary);
+            Assert.Equal(("next", "m2"), (restored.ProviderKey, restored.ModelId));
+            Assert.Equal("second answer", Assert.IsType<NoeContentPart.Text>(restored.Messages[^1].Parts[0]).Value);
+            var journal = Directory.GetFiles(_store.WorkspaceRoot(TeamA), "*.jsonl", SearchOption.AllDirectories).Single();
+            Assert.Contains("older request", File.ReadAllText(journal));
+
+            _model.Script(ScriptedModel.Events(new NoeModelEvent.TextDelta("third answer"),
+                new NoeModelEvent.Completed(NoeStopReason.EndTurn)));
+            var restarted = new NoeAgentEngine(_teams, _model, _store, _loop, _compactor);
+            Assert.True((await restarted.RunAsync(Request("third request", "run-3"), Ct)).Succeeded);
+            Assert.Equal("next", _model.Requests[^1].Endpoint.ProviderKey);
+            Assert.Contains("Summary of older work", _model.Requests[^1].SystemPrompt);
+            Assert.Contains(_model.Requests[^1].Messages.SelectMany(m => m.Parts).OfType<NoeContentPart.Text>(),
+                part => part.Value == "second answer");
+        }
+        finally { release.TrySetResult(); }
     }
 
     private (NoeAgentSessionDispatcher, INoeLiveTranscriptRecorder, Fence) Dispatcher()

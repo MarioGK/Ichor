@@ -749,7 +749,9 @@ public sealed class CompactionAdaptersTests
         }
         else
         {
-            _clock.Advance(TimeSpan.FromMinutes(1));
+            // Consuming signals the write, before the reader necessarily arms its end-frame timer.
+            // Expire the already-armed overall adoption deadline, even on a busy test runner.
+            _clock.Advance(TimeSpan.FromMinutes(2));
             if (reply == "no-end")
                 // compact was sent: a missing compaction_end may hide a committed swap.
                 await Assert.ThrowsAsync<CompactionOutcomeUncertainException>(() => task.WaitAsync(TimeSpan.FromSeconds(5)));

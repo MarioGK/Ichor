@@ -16,7 +16,8 @@ public enum NoeStateArea
     Connection,
     Navigation,
     Editor,
-    Palette
+    Palette,
+    QueuedDrafts
 }
 
 public sealed record NoeStateChange(NoeStateArea Area, string? Detail = null);
@@ -64,7 +65,7 @@ public enum NoeSidePaneTab
 }
 
 /// <summary>A document opened in the Code / Drive Monaco editor ("Open in Monaco", "Edit in Monaco", New File).</summary>
-public sealed record NoeEditorDocument(string Path, string Language, string Content, string? Origin = null);
+public sealed record NoeEditorDocument(string Path, string Language, string Content, string? Origin = null, int?[]? SourceLines = null);
 
 public sealed record NoeRepoDraft(string Alias, string LocalPath, string Branch = "main");
 

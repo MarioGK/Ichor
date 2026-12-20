@@ -1,0 +1,110 @@
+/* Keep the active bot and its model in the same place at every width. */
+.noe-botpage .noe-vcomposer .noe-vcomposer__modelbtn {
+  display: inline-flex;
+  gap: 5px;
+  min-width: 0;
+  padding-inline: 9px;
+  background: transparent;
+  border-color: transparent;
+  color: var(--noe-text);
+}
+.noe-vcomposer:has(.noe-vcomposer__popover--model:popover-open) .noe-vcomposer__modelbtn,
+.noe-botpage .noe-vcomposer .noe-vcomposer__modelbtn:hover {
+  background: var(--noe-surface-3);
+  border-color: var(--noe-border-strong);
+}
+.noe-botpage .noe-vcomposer .noe-vcomposer__modelname {
+  font: 550 13px var(--noe-font-sans, sans-serif);
+  max-width: 24ch;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  overflow: hidden;
+}
+.noe-vcomposer .noe-vcomposer__popover--model {
+  position: fixed;
+  inset: auto auto 90px 10px;
+  margin: 0;
+  width: min(380px, 100vw - 20px);
+  max-height: calc(100dvh - 110px);
+  padding: 12px;
+  gap: 8px;
+  border: 1px solid var(--noe-border-strong);
+  box-shadow: 0 14px 40px #0006;
+  background: var(--noe-surface-1);
+  color: var(--noe-text);
+  font-size: 14px;
+  animation: none;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.noe-vcomposer__popover--model:not(:popover-open),
+.noe-vcomposer__popover--model [hidden] { display: none; }
+.noe-vcomposer__popover--model .noe-model-scope,
+.noe-vcomposer__popover--model .noe-model-empty {
+  font-size: 13px;
+  color: var(--noe-text-muted);
+  line-height: 1.45;
+}
+.noe-model-search {
+  display: flex;
+  align-items: center;
+  padding: 0 10px;
+  background: var(--noe-bg);
+  border: 1px solid var(--noe-border-strong);
+  border-radius: 8px;
+  color: var(--noe-text-muted);
+}
+.noe-model-search:focus-within { border-color: var(--noe-action); }
+.noe-model-search input {
+  background: none;
+  border: none;
+  outline: none;
+  color: var(--noe-text);
+  padding: 8px;
+  flex: 1;
+  min-width: 0;
+}
+.noe-vcomposer__popover--model .noe-vcomposer__modellist { min-height: 80px; max-height: min(310px, 38dvh); }
+.noe-vcomposer__popover--model .noe-vcomposer__pickitem { flex-shrink: 0; font-size: 14px; line-height: 1.35; overflow-wrap: anywhere; }
+.noe-vcomposer__pickitem small { display: block; font-size: 12px; color: var(--noe-text-muted); }
+.noe-vcomposer__pickitem[aria-checked="true"] { background: var(--noe-surface-3); }
+.noe-vcomposer__pickitem[aria-checked="true"] svg { color: var(--noe-action); }
+.noe-vcomposer__popover--model .noe-vcomposer__effortopt { min-height: 32px; }
+.noe-model-empty { padding: 12px 6px; }
+@container conversation (max-width: 720px) {
+  .noe-botpage .noe-vcomposer .noe-vcomposer__modelbtn { padding-inline: 5px; }
+  .noe-botpage .noe-vcomposer__modelbtn :is(.noe-icon,.noe-vcomposer__audiobadge) { display: none; }
+  .noe-botpage .noe-vcomposer .noe-vcomposer__morebtn { padding: 0; width: 38px; border: 0; background: none; }
+  .noe-vcomposer__left .noe-vcomposer__modebtn { flex-shrink: 0; }
+}
+@media (max-width: 640px) {
+  .noe-botpage .noe-vcomposer__toolbar { gap: 0; padding-inline: 2px; }
+  .noe-botpage .noe-vcomposer__left { gap: 0; }
+  .noe-botpage .noe-vcomposer__modelbtn { height: 44px; }
+  .noe-vcomposer__modebtn .noe-icon { display: none; }
+  .noe-vcomposer__popover--model .noe-vcomposer__effortopt { min-height: 42px; }
+  .noe-model-search input { font-size: 16px; }
+}
+
+/* Put secondary actions in the controls menu at every width. */
+.noe-botpage .noe-vcomposer :is(.noe-vcomposer__cmdbtn,.noe-vcomposer__moretier,.noe-vcomposer__audiobadge),
+.noe-botpage .noe-vcomposer__modelbtn > .noe-icon { display: none; }
+.noe-botpage .noe-vcomposer .noe-compact-commands { display: flex; gap: 8px; }
+.noe-botpage .noe-vcomposer .noe-vcomposer__morebtn { width: 40px; padding: 0; border: none; background: none; }
+
+.noe-default-badge { display: inline-block; font-size: 11px; padding: 1px 5px; margin-inline-start: 6px; background: var(--noe-action-soft); color: var(--noe-action); border-radius: 5px; }
+.noe-model-scope strong { color: var(--noe-text); font-weight: 600; }
+.noe-vcomposer__pickfoot button { background: transparent; border: 0; padding: 0; cursor: pointer; text-align: start; font: inherit; color: var(--noe-action); }
+@container conversation (max-width: 720px) {
+  .noe-botpage .noe-vcomposer__modelbtn .noe-vcomposer__effort { display: inline; flex: none; font-size: 11px; }
+  .noe-botpage .noe-vcomposer__modelbtn .noe-vcomposer__modelname { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+}
+.noe-model-policy { display: flex; gap: 3px; padding: 3px; border-radius: 10px; background: var(--noe-bg); }
+.noe-model-policy button { flex: 1; padding: 8px 4px; font: inherit; font-size: 13px; background: none; border: 0; color: var(--noe-text-muted); border-radius: 7px; cursor: pointer; }
+.noe-model-policy button[aria-pressed="true"] { color: var(--noe-text); background: var(--noe-surface-3); }
+.noe-model-pinned { font-size: 11px; color: var(--noe-action); }
+@container conversation (max-width: 580px) { .noe-model-pinned { display: none; } }
+@media (max-width: 640px) {
+  .noe-model-policy button { min-height: 40px; }
+  .noe-vcomposer__popover--model::backdrop { background: rgb(0 0 0 / 35%); }
+}

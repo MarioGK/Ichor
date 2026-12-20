@@ -26,7 +26,11 @@ else
     var threads = ThreadBadgeCount;
     <SectionContent SectionName="mobile-project">
         <a class="noe-app__mobiletitle" href="@($"/p/{Project.Slug}")" title="@Project.Name">
-            <span class="noe-app__botname">@Project.Name</span>
+            <span class="noe-app__botname">@Project.Name Bot</span>
+            @if (State.LatestPow is { } proof)
+            {
+                <span class="noe-mobile-proof noe-num">#@proof.PrNumber</span>
+            }
             @if (working)
             {
                 <span class="noe-blz-pulse" aria-label="Working" role="img"></span>
@@ -50,6 +54,21 @@ else
         @if (_mobileToolsOpen)
         {
             <nav id="noe-chat-mobile-tools" class="noe-chat-mobile-tools" aria-label="Project tools">
+                <button type="button" class="noe-btn noe-btn--ghost noe-blz-touch" @onclick="() => TogglePane(NoeSidePaneTab.Checklist)">
+                    <NoeIcon Name="check-circle" Size="NoeSize.Sm" />Checklist
+                </button>
+                <button type="button" class="noe-btn noe-btn--ghost noe-blz-touch" @onclick='() => ChatActionAsync("find")'>
+                    <NoeIcon Name="search" Size="NoeSize.Sm" />Find in conversation
+                </button>
+                <button type="button" class="noe-btn noe-btn--ghost noe-blz-touch" @onclick='() => ChatActionAsync("turn-prev")'>
+                    <NoeIcon Name="arrow-up" Size="NoeSize.Sm" />Previous turn
+                </button>
+                <button type="button" class="noe-btn noe-btn--ghost noe-blz-touch" @onclick='() => ChatActionAsync("turn-next")'>
+                    <NoeIcon Name="arrow-up" Class="noe-next-turn" Size="NoeSize.Sm" />Next turn
+                </button>
+                <a class="noe-btn noe-btn--ghost noe-blz-touch" href="@($"/p/{Project.Slug}")" target="_blank" rel="noopener noreferrer">
+                    <NoeIcon Name="external-link" Size="NoeSize.Sm" />Open in new tab
+                </a>
                 @foreach (var (tab, label, icon) in Tools.Where(static t => t.Tab != NoeSidePaneTab.Workers))
                 {
                     <button type="button" class="noe-btn noe-btn--ghost noe-blz-touch"
@@ -89,42 +108,73 @@ else
                         }
                     </p>
                 </div>
-                <nav class="noe-botpage__tools" aria-label="Project tools">
-                    @foreach (var (tab, label, icon) in Tools)
-                    {
-                        var active = PaneOpen && State.SidePaneTab == tab;
-                        var badgeCount = tab == NoeSidePaneTab.Workers ? threads : 0;
-                        <button type="button" class="noe-btn noe-btn--ghost noe-btn--sm noe-blz-touch @(active ? "is-active" : null)"
-                                aria-label="@(badgeCount > 0 ? $"{label} ({badgeCount})" : label)"
-                                title="@label"
-                                aria-pressed="@(active ? "true" : "false")" @onclick="() => TogglePane(tab)">
-                            <NoeIcon Name="@icon" Size="NoeSize.Xs" /><span class="noe-botpage__toollabel">@label</span>
-                            @if (badgeCount > 0)
-                            {
-                                <span class="noe-botpage__toolbadge noe-num" aria-label="@($"{badgeCount} threads")">@badgeCount</span>
-                            }
+                @if (State.Checklist.TotalCount == 0 && !PaneOpen)
+                {
+                    <button type="button" class="noe-btn noe-btn--ghost noe-btn--sm noe-blz-touch noe-empty-checklist" data-noe-checklist
+                            aria-label="Mission checklist" title="Mission checklist" @onclick="() => TogglePane(NoeSidePaneTab.Checklist)">
+                        <NoeIcon Name="check-circle" Size="NoeSize.Sm" /><span>Checklist</span>
+                    </button>
+                }
+                @if (!PaneOpen)
+                {
+                    <div class="noe-project-panels">
+                        <button type="button" class="noe-btn noe-btn--ghost noe-btn--sm" title="Open code editor"
+                                @onclick="() => TogglePane(NoeSidePaneTab.Code)">
+                            <NoeIcon Name="file-code" Size="NoeSize.Sm" />Code
                         </button>
-                    }
-                </nav>
+                        <button type="button" class="noe-btn noe-btn--ghost noe-btn--sm noe-panel-trigger"
+                                popovertarget="noe-panel-menu" aria-label="Open project panel">
+                            <NoeIcon Name="panel-left" Size="NoeSize.Sm" />Panels
+                            @if (threads > 0)
+                            {
+                                <span class="noe-botpage__toolbadge noe-num" aria-label="@($"{threads} threads")">@threads</span>
+                            }
+                            <span aria-hidden="true">⌄</span>
+                        </button>
+                        <nav id="noe-panel-menu" popover="auto" class="noe-botpage__tools" aria-label="Project tools">
+                            @foreach (var (tab, label, icon) in Tools)
+                            {
+                                <button type="button" class="noe-btn noe-btn--ghost noe-btn--sm"
+                                        popovertarget="noe-panel-menu" popovertargetaction="hide" @onclick="() => TogglePane(tab)">
+                                    <NoeIcon Name="@icon" Size="NoeSize.Sm" /><span class="noe-botpage__toollabel">@label</span>
+                                    @if (tab == NoeSidePaneTab.Workers && threads > 0)
+                                    {
+                                        <span class="noe-botpage__toolbadge noe-num">@threads</span>
+                                    }
+                                </button>
+                            }
+                        </nav>
+                    </div>
+                }
             </header>
 
-            <MissionChecklistDrawer @key="State.ProjectScope" Docked="false" OnDock="DockAsync" />
+            @if (State.Checklist.TotalCount > 0)
+            {
+                <MissionChecklistDrawer @key="State.ProjectScope" Docked="false" OnDock="DockAsync" />
+            }
 
             @if (State.IsTranscriptFromCache)
             {
                 <span class="noe-faint" role="status">Showing saved messages while reconnecting…</span>
             }
-            <BotStream @key="Project.BotThreadId" />
+            <BotStream @key="Project.BotThreadId" OnReply="SelectDecision" />
 
             <div class="noe-botpage__composer">
-                <VoiceComposer @key="State.ProjectScope" />
+                <QueuedDrafts @key="Project.BotThreadId" Thread="Project.BotThreadId" />
+                @if (_decision is { } decision && decision.ProjectId == Project.ProjectId)
+                {
+                    <DecisionReply @key="decision.RequestId" Request="decision" OnClose="CloseDecision" />
+                }
+                <div hidden="@(_decision?.ProjectId == Project.ProjectId)">
+                    <VoiceComposer @key="State.ProjectScope" />
+                </div>
             </div>
         </div>
 
         @if (PaneOpen)
         {
             <div class="noe-botpage__backdrop" aria-hidden="true" @onclick="ClosePane"></div>
-            <SidePane @key="State.ProjectScope" SelectedWorkerThreadId="@WorkerThreadId" />
+            <SidePane @key="State.ProjectScope" ThreadCount="threads" SelectedWorkerThreadId="@WorkerThreadId" />
         }
     </div>
 }
@@ -144,6 +194,15 @@ else
     {
         NoeStateArea.Navigation, NoeStateArea.Editor, NoeStateArea.Workboard, NoeStateArea.Shell, NoeStateArea.Connection
     };
+
+    private NeedsYouSummary? _decision;
+
+    private void SelectDecision(NeedsYouSummary request)
+    {
+        if (request.ProjectId == Project?.ProjectId) _decision = request;
+    }
+
+    private void CloseDecision() => _decision = null;
 
     private bool _loaded;
     private bool _mobileToolsOpen;
@@ -177,6 +236,7 @@ else
         {
             var generation = ++_loadGeneration;
             _loaded = false;
+            _decision = null;
             _focused = Slug;
             _treeThreadCount = 0;
             _treeCountFor = null;
@@ -229,6 +289,12 @@ else
 
         _renderedTab = tab;
         await InvokeModuleVoidAsync("/js/noe-ui.js", "syncSidePane");
+    }
+
+    private async Task ChatActionAsync(string action)
+    {
+        _mobileToolsOpen = false;
+        await InvokeModuleVoidAsync("/js/noe-ui.js", "runChatAction", action);
     }
 
     private void TogglePane(NoeSidePaneTab tab)

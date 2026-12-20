@@ -108,7 +108,8 @@ public sealed partial class ProjectThreadTreeTests : IDisposable
         Assert.Equal(1L, Sql("""
             SELECT COUNT(*) FROM app_pending_dispatches
             JOIN app_messages USING(message_id)
-            WHERE workspace_id='ws-a' AND markdown='Implement thread tree SQLite service.'
+            WHERE workspace_id='ws-a' AND thread_id IN (SELECT thread_id FROM app_threads WHERE parent_thread_id='thr-bot-a')
+              AND markdown LIKE 'Recent conversation from parent thread thr-bot-a.%Implement thread tree SQLite service.'
             """));
 
         // Spawn depth-1 Agent 2 (idle, no prompt).

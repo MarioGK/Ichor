@@ -59,6 +59,78 @@ public sealed class T3SettingsAndFleetMobileTests
     }
 
     [Fact]
+    public async Task SettingsNavListsAllSixteenLabeledSectionsWithMobileSheetToggle()
+    {
+        var html = WebUtility.HtmlDecode(await RenderAsync<SettingsHub>());
+        var nav = Regex.Match(html, "(?s)<nav id=\"noe-settings-sections\"[^>]*>.*?</nav>").Value;
+        Assert.NotEmpty(nav);
+        Assert.Contains("aria-label=\"Settings sections\"", nav);
+        Assert.Contains("data-expanded=\"false\"", nav);
+        Assert.Contains("class=\"noe-settings__all\"", nav);
+        Assert.Contains("aria-expanded=\"false\" aria-controls=\"noe-settings-sections\"", nav);
+        Assert.Contains("aria-label=\"Show all 16 settings sections\"", nav);
+        Assert.Equal(16, Regex.Count(nav, "class=\"noe-settings__tablabel\""));
+        Assert.Single(Regex.Matches(nav, "aria-current=\"page\""));
+        foreach (var label in new[] { "Team & Models", "Voice", "Repositories", "Reviews", "Vault", "Policy", "Skills", "MCP", "Members & Shares",
+                     "Fleet & Spend", "Sandboxes", "Events", "Analytics", "Audit", "Recoverability", "Onboarding" })
+            Assert.Contains($"<span class=\"noe-settings__tablabel\">{label}</span>", nav);
+        Assert.Contains(">Workspace<span class=\"noe-settings-group__count noe-num\" aria-hidden=\"true\">9</span>", nav);
+        Assert.Contains(">Operations<span class=\"noe-settings-group__count noe-num\" aria-hidden=\"true\">7</span>", nav);
+
+        // Unknown direct links fall back to the first section instead of an empty page.
+        var unknown = await RenderAsync<SettingsHub>(new() { ["Tab"] = "does-not-exist" });
+        Assert.Contains("href=\"/settings/team\" aria-current=\"page\"", unknown);
+        Assert.Contains("data-section=\"team\"", unknown);
+    }
+
+    [Fact]
+    public async Task SettingsHubShowsScopeOnceAndHelpfulEmptyStatesWithoutDuplicateHeadings()
+    {
+        var team = WebUtility.HtmlDecode(await RenderAsync<SettingsHub>(new() { ["Tab"] = "team" }));
+        Assert.Contains("data-settings-context", team);
+        Assert.Contains("aria-label=\"Close settings\"", team);
+        Assert.Contains("data-scope=\"workspace\"", team);
+        Assert.True(team.IndexOf("data-settings-card=\"providers\"", StringComparison.Ordinal)
+                    < team.IndexOf("data-settings-card=\"models\"", StringComparison.Ordinal), "Provider sign-in stays first.");
+        Assert.Contains("data-empty=\"models\"", team);
+        Assert.Contains("No models enabled yet", team);
+        Assert.Contains("data-empty=\"providers\"", team);
+        Assert.DoesNotContain("Bot default", team);
+        Assert.DoesNotContain("(unset)", team);
+
+        foreach (var tab in new[] { "team", "voice", "vault", "fleet", "reviews", "events", "onboarding" })
+        {
+            var html = WebUtility.HtmlDecode(await RenderAsync<SettingsHub>(new() { ["Tab"] = tab }));
+            Assert.Equal(1, Regex.Count(html, "<h1[ >]"));
+            var headings = Regex.Matches(html, "<h2[^>]*>([^<]+)</h2>").Select(m => m.Groups[1].Value.Trim()).ToArray();
+            Assert.Equal(headings.Length, headings.Distinct(StringComparer.Ordinal).Count());
+        }
+
+        var fleet = await RenderAsync<SettingsHub>(new() { ["Tab"] = "fleet" });
+        Assert.Contains("data-fleet-dashboard", fleet);
+        Assert.Contains("data-embedded=\"true\"", fleet);
+        Assert.DoesNotContain("noe-settings__scope", fleet);
+
+        var source = WebFile("Blazor/Pages/SettingsHub.razor");
+        Assert.Contains("aria-label=\"Clear settings search\"", source);
+        Assert.Contains("role=\"search\"", source);
+    }
+
+    [Fact]
+    public void SettingsPolishCssKeepsNarrowNavigationLabeledAndReachable()
+    {
+        var css = WebFile("wwwroot/css/settings-polish.css");
+        Assert.Matches(@"(?s)@media \(max-width: 860px\).*?\.noe-settings__tabs\s*\{[^}]*position: sticky[^}]*display: flex", css);
+        Assert.Matches(@"(?s)\.noe-settings__all\s*\{[^}]*display: inline-flex[^}]*min-height: 44px", css);
+        Assert.Contains(".noe-settings__tabs[data-expanded=\"false\"] .noe-settings__tab:not(.is-active)", css);
+        Assert.Contains(".noe-settings__tabs[data-expanded=\"true\"] ~ .noe-settings__body { display: none; }", css);
+        Assert.Matches(@"(?s)\.noe-settings__tabs\[data-expanded=""true""\]\s*\{[^}]*display: grid[^}]*repeat\(2, minmax\(0, 1fr\)\)", css);
+        Assert.Matches(@"(?s)\[data-expanded=""true""\] \.noe-settings-group\s*\{[^}]*display: flex", css);
+        Assert.Matches(@"(?s)@media \(max-width: 860px\).*?\.noe-settings__tab\s*\{[^}]*min-height: 44px", css);
+        Assert.Matches(@"(?s)prefers-reduced-motion: reduce\).*?animation: none", css);
+    }
+
+    [Fact]
     public async Task FleetRendersResponsiveKpisUtilizationSpendAndTrend()
     {
         var html = WebUtility.HtmlDecode(await RenderAsync<FleetDashboard>());

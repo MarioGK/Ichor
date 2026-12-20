@@ -1,0 +1,38 @@
+@* Reply to a pending question in the composer slot. The chat draft stays mounted and untouched. *@
+<form class="noe-decision-reply" @onsubmit="SendAsync" @onsubmit:preventDefault @onkeydown="HandleKey">
+    <label for="noe-decision-text">@Request.Title</label>
+    <button type="button" class="noe-btn noe-btn--ghost noe-blz-touch" disabled="@_busy"
+            aria-label="Cancel reply" @onclick="OnClose"><NoeIcon Name="x" Size="NoeSize.Sm" /></button>
+    <textarea id="noe-decision-text" rows="2" placeholder="Answer the bot…" @ref="_input"
+              @bind="_answer" @bind:event="oninput" disabled="@_busy"></textarea>
+    <button type="submit" class="noe-btn noe-btn--accent noe-blz-touch" disabled="@(_busy || string.IsNullOrWhiteSpace(_answer))"
+            aria-label="Send answer"><NoeIcon Name="send" Size="NoeSize.Sm" /></button>
+</form>
+
+@code {
+    [Parameter, EditorRequired] public NeedsYouSummary Request { get; set; } = default!;
+    [Parameter] public EventCallback OnClose { get; set; }
+    private ElementReference _input;
+    private string _answer = "";
+    private bool _busy;
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (firstRender) await _input.FocusAsync(preventScroll: true);
+    }
+
+    private Task HandleKey(KeyboardEventArgs e) =>
+        !_busy && e.Key == "Escape" ? OnClose.InvokeAsync() : Task.CompletedTask;
+
+    private async Task SendAsync()
+    {
+        if (_busy || string.IsNullOrWhiteSpace(_answer)) return;
+        _busy = true;
+        try
+        {
+            if (await State.AnswerNeedsYouAsync(Request.RequestId, _answer))
+                await OnClose.InvokeAsync();
+        }
+        finally { _busy = false; }
+    }
+}

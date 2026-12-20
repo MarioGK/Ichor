@@ -29,12 +29,17 @@
     <link rel="stylesheet" href="/css/chat-actions.css" />
     <link rel="stylesheet" href="/css/composer-context.css" />
     <link rel="stylesheet" href="/css/reviews.css" />
+    <link rel="stylesheet" href="/css/bot-model.css" />
+    <link rel="stylesheet" href="/css/editor-polish.css" />
+    <link rel="stylesheet" href="/css/settings-polish.css" />
     <link rel="manifest" href="/manifest.webmanifest" />
     <link rel="icon" href="/favicon.ico" />
     <link rel="apple-touch-icon" href="/icons/icon-192.png" />
     <HeadOutlet @rendermode="InteractiveServer" />
 </head>
-<body>
+@* Use normal navigation until the interactive router is ready. An enhanced navigation during
+   circuit startup can otherwise be replaced by the original page's first interactive render. *@
+<body data-enhance-nav="false">
     <Routes @rendermode="InteractiveServer" />
 
     <div id="noe-update-banner" class="noe-update-banner" role="status" aria-live="polite" hidden>Updating to new version…</div>

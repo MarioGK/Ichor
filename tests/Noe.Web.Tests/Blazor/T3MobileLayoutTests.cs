@@ -74,7 +74,7 @@ public sealed class T3MobileLayoutTests
     }
 
     [Fact]
-    public async Task ProjectBot_SharesTitleAndThreadsWithMobileBarAndRendersSingleToolStrip()
+    public async Task ProjectBot_SharesTitleAndThreadsWithMobileBarAndUsesOnlyPaneTabsInSplitView()
     {
         var html = await RenderShellAsync(project: true);
         var header = html[..html.IndexOf("</header>", StringComparison.Ordinal)];
@@ -84,12 +84,9 @@ public sealed class T3MobileLayoutTests
         Assert.Contains("Open Threads (0)", header);
         Assert.DoesNotContain("noe-app__threadcount", header);
         Assert.Contains("aria-expanded=\"true\"", header);
-        var tools = html.Split("<nav class=\"noe-botpage__tools\" aria-label=\"Project tools\"", StringSplitOptions.None);
-        Assert.Equal(2, tools.Length);
-        var strip = tools[1].Split("</nav>", 2)[0];
-        Assert.Equal(6, strip.Split("<button ", StringSplitOptions.None).Length - 1);
-        foreach (var label in new[] { "Code", "Diffs", "Threads", "Terminal", "Soul", "Routines" })
-            Assert.Contains($"class=\"noe-botpage__toollabel\">{label}</span>", strip);
+        Assert.DoesNotContain("noe-project-panels", html);
+        foreach (var tab in new[] { "Code", "Diffs", "Workers", "Terminal", "Soul", "Routines" })
+            Assert.Contains($"id=\"noe-sp-tab-{tab}\"", html);
         Assert.Contains("noe-botpage__backdrop", html);
         Assert.Contains("data-tab=\"workers\"", html);
         Assert.Contains("aria-label=\"Close side pane\"", html);

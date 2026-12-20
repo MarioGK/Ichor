@@ -41,26 +41,27 @@ public sealed partial class SqliteNoeProjectionReader(SqliteLiveWorkspaceStore s
     private DateTimeOffset Now => DateTimeOffset.FromUnixTimeMilliseconds(store.Now);
 
     private static List<NeedsYouSummary> Requests(Unit db, WorkspaceId ws, string? thread = null) =>
-        db.Query("""
+        db.Query($"""
             SELECT n.id,n.project_id,p.slug,n.thread_id,n.kind,n.status,n.title,n.body,n.urgency,n.claimed_by,n.created_at_ms,n.revision
-            FROM app_needs_you n JOIN app_projects p ON n.project_id=p.project_id
-            WHERE n.workspace_id=$0 AND ($1 IS NULL OR n.thread_id=$1)
+            FROM app_needs_you n JOIN app_projects p ON n.workspace_id=p.workspace_id AND n.project_id=p.project_id
+            WHERE n.workspace_id=$0 {(thread is null ? "" : "AND n.thread_id=$1")}
             ORDER BY n.urgency DESC,n.updated_at_ms DESC
             """, r => new NeedsYouSummary(new(r.GetString(0)), new(r.GetString(1)), r.GetString(2), r.Optional(3) is { } id ? new ThreadId(id) : null,
                 Enum.Parse<NeedsYouKind>(r.GetString(4)), Enum.Parse<NeedsYouState>(r.GetString(5)), r.GetString(6), r.GetString(7),
-                r.GetBoolean(8), r.Optional(9) is { } user ? new UserId(user) : null, r.Date(10), Revision: r.GetInt64(11)), ws.Value, thread);
+                r.GetBoolean(8), r.Optional(9) is { } user ? new UserId(user) : null, r.Date(10), Revision: r.GetInt64(11)), thread is null ? [ws.Value] : [ws.Value, thread]);
 
     public ValueTask<SidebarProjection> GetSidebarAsync(WorkspaceId workspaceId, CancellationToken ct = default)
     {
         ct.ThrowIfCancellationRequested();
-        using var db = store.Open();
+        using var db = store.OpenRead();
+        using var snapshot = new DeferredRead(db);
         long rev = db.Revision(workspaceId);
         var requests = Requests(db, workspaceId);
         bool frozen = db.Setting(workspaceId, "policy.frozen") == "true";
         var counts = requests.Where(x => x.State is NeedsYouState.Open or NeedsYouState.Claimed).CountBy(x => x.ProjectId).ToDictionary();
         var projects = db.Query("""
             SELECT p.project_id,p.slug,p.name,p.accent,t.thread_id,t.status,p.updated_at_ms
-            FROM app_projects p JOIN app_threads t ON t.project_id=p.project_id AND t.kind='Bot'
+            FROM app_projects p JOIN app_threads t ON t.workspace_id=p.workspace_id AND t.project_id=p.project_id AND t.kind='Bot'
             WHERE p.workspace_id=$0 ORDER BY p.updated_at_ms DESC,p.slug
             """, r => new ProjectBotSummary(new(r.GetString(0)), r.GetString(1), r.GetString(2), r.GetString(3), new(r.GetString(4)),
                 Enum.Parse<ThreadStatus>(r.GetString(5)), 0, counts.GetValueOrDefault(new(r.GetString(0))), 0, frozen, rev, r.Date(6)), workspaceId.Value);
@@ -125,16 +126,24 @@ public sealed partial class SqliteNoeProjectionReader(SqliteLiveWorkspaceStore s
 
     public IReadOnlyList<SeededThreadNavProjection> GetThreadNavItems(ProjectId? projectId = null)
     {
-        using var db = store.Open();
-        if (Scope is null && projectId is null) return [];
-        return db.Query("""
+        var scope = Scope;
+        if (scope is null && projectId is null) return [];
+        using var db = store.OpenRead();
+        // Bind only the active filters so SQLite can seek into the workspace/project index.
+        var where = (scope, projectId) switch
+        {
+            (null, _) => "t.project_id=$0",
+            (_, null) => "t.workspace_id=$0",
+            _ => "t.workspace_id=$0 AND t.project_id=$1"
+        };
+        return db.Query($"""
             SELECT project_id,thread_id,title,status,visibility,EXISTS(SELECT 1 FROM app_needs_you n
-              WHERE n.thread_id=t.thread_id AND n.status IN ('Open','Claimed'))
-            FROM app_threads t WHERE ($0 IS NULL OR t.workspace_id=$0) AND ($1 IS NULL OR project_id=$1)
+              WHERE n.workspace_id=t.workspace_id AND n.thread_id=t.thread_id AND n.status IN ('Open','Claimed'))
+            FROM app_threads t WHERE {where}
             ORDER BY t.updated_at_ms DESC
             """, r => new SeededThreadNavProjection(new(r.GetString(0)), new(r.GetString(1)), r.GetString(2),
                 Enum.Parse<ThreadStatus>(r.GetString(3)), Enum.Parse<ThreadVisibility>(r.GetString(4)), 0, r.GetBoolean(5), r.GetString(4)),
-            Scope?.Value, projectId?.Value);
+            scope is null ? [projectId!.Value.Value] : projectId is null ? [scope.Value.Value] : [scope.Value.Value, projectId.Value.Value]);
     }
 
     public SeededSidePaneDetail GetSidePaneDetail(ThreadId threadId)

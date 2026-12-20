@@ -77,7 +77,8 @@ public sealed class NoeAgentSessionDispatcher(
     NoeAgentEngine engine,
     INoeAgentThreadDirectory threads,
     INoeAgentOwnershipFence fence,
-    INoeLiveTranscriptRecorder? transcript = null) : ISessionBridgeDispatcher
+    INoeLiveTranscriptRecorder? transcript = null,
+    WorkboardOrchestrationService? workboard = null) : ISessionBridgeDispatcher
 {
     public const long MaxFileBytes = 25 * 1024 * 1024;
     private const string VoicePrompt = "Respond to the attached voice message.";
@@ -133,7 +134,7 @@ public sealed class NoeAgentSessionDispatcher(
                     ? Result(SessionBridgeStatus.Accepted, session: compactTarget.SessionId)
                     : Result(SessionBridgeStatus.NotFound, "target_unavailable");
             case ThreadCommandKind.Detach:
-                return engine.Detach(input.ThreadId)
+                return engine.Detach(input.ThreadId, workspace)
                     ? Result(SessionBridgeStatus.Accepted)
                     : Result(SessionBridgeStatus.Busy, "session_busy");
             default:
@@ -175,16 +176,22 @@ public sealed class NoeAgentSessionDispatcher(
         var observer = transcript is null ? (INoeAgentObserver)NullAgentObserver.Instance
             : new TranscriptObserver(transcript, thread.Value, runId);
         var epoch = command.OwnerEpoch;
+        var delegation = !payload.IsPlan && workboard is not null
+            ? await workboard.OpenBotDelegationAsync(workspace, thread, input.CommandId, ct)
+            : null;
         var result = await engine.RunAsync(new(workspace, thread, runId, [new NoeChatMessage(NoeChatRole.User, parts)],
             directory, payload.ProviderId, payload.ModelId, AllowWrites: !payload.IsPlan,
             RequireWriteAsync: token => fence.RequireAsync(thread, epoch, token),
-            Observer: observer, Limits: new(MaxModelCalls: 64), ReasoningEffort: payload.Effort), CancellationToken.None);
+            Observer: observer, Limits: new(MaxModelCalls: 64), ReasoningEffort: payload.Effort, Delegation: delegation), CancellationToken.None);
 
         switch (result.Admission)
         {
             case NoeRunAdmission.Busy:
                 return Result(SessionBridgeStatus.Busy, result.Code, result.SessionId);
-            case NoeRunAdmission.Accepted when result.Outcome!.Status is NoeRunStatus.Completed or NoeRunStatus.Cancelled:
+            case NoeRunAdmission.Accepted when result.Outcome!.Status == NoeRunStatus.Cancelled:
+                if (transcript is not null) await SafeAsync(() => transcript.RecordCancellationAsync(thread.Value, runId, ct));
+                return Result(SessionBridgeStatus.Accepted, result.Code, result.SessionId);
+            case NoeRunAdmission.Accepted when result.Outcome!.Status == NoeRunStatus.Completed:
                 if (transcript is not null) await SafeAsync(() => transcript.CompleteAssistantMessageAsync(thread.Value, runId, ct: ct));
                 return Result(SessionBridgeStatus.Accepted, result.Code, result.SessionId);
             case NoeRunAdmission.Accepted:

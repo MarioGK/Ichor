@@ -1,7 +1,8 @@
 // Self-hosted Monaco Editor 0.58.0 bridge for Blazor (ES module). Loads the AMD build from /vendor/monaco/vs
 // (zero CDN), defines the OLED theme (JetBrains Mono, blue / teal / amber / emerald syntax, no
 // violet), and exposes editor, diff editor and colorize helpers with Ctrl+S save, word wrap, dirty tracking,
-// ResizeObserver layout and clean disposal.
+// ResizeObserver layout, content-sized editors, crash-safe unsaved drafts (per draft key, kept in sessionStorage so a
+// file switch, tab change or reload never loses typing) and clean disposal.
 
 const VS_BASE = "/vendor/monaco/vs";
 const FONT_FAMILY = '"JetBrains Mono", ui-monospace, "Cascadia Code", Menlo, Consolas, monospace';
@@ -18,6 +19,124 @@ const editors = new Map();
 const diffs = new Map();
 const valueReads = new Map();
 const colorized = new WeakMap();
+const drafts = new Map();
+const DRAFT_STORAGE_PREFIX = "noe-draft:";
+const DRAFT_PERSIST_DELAY = 500;
+
+// ---------------------------------------------------------------------------- unsaved drafts
+
+function draftStorage() {
+  try {
+    return window.sessionStorage ?? null;
+  } catch {
+    return null;
+  }
+}
+
+function readDraft(key) {
+  if (!key) return null;
+  if (drafts.has(key)) return drafts.get(key);
+  const raw = draftStorage()?.getItem(DRAFT_STORAGE_PREFIX + key);
+  if (!raw) return null;
+  try {
+    const parsed = JSON.parse(raw);
+    if (typeof parsed?.text !== "string" || typeof parsed?.base !== "string") return null;
+    drafts.set(key, parsed);
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+function writeDraft(key, text, base) {
+  if (!key) return;
+  const draft = { text, base, at: Date.now() };
+  drafts.set(key, draft);
+  try {
+    draftStorage()?.setItem(DRAFT_STORAGE_PREFIX + key, JSON.stringify(draft));
+  } catch {
+    // Quota or privacy mode: the in-memory copy still survives file and tab switches.
+  }
+}
+
+function clearDraft(key) {
+  if (!key) return;
+  drafts.delete(key);
+  try {
+    draftStorage()?.removeItem(DRAFT_STORAGE_PREFIX + key);
+  } catch {
+    // Ignore storage failures.
+  }
+}
+
+function flushDraft(entry) {
+  if (entry.draftTimer) {
+    clearTimeout(entry.draftTimer);
+    entry.draftTimer = 0;
+  }
+  if (!entry.draftKey) return;
+  if (entry.dirty) {
+    entry.pendingConflict = false;
+    writeDraft(entry.draftKey, entry.model.getValue(), entry.baseText);
+  } else if (!entry.pendingConflict) {
+    // An unanswered conflict prompt keeps the older draft until the user restores or discards it.
+    clearDraft(entry.draftKey);
+  }
+}
+
+function scheduleDraft(entry) {
+  if (!entry.draftKey) return;
+  if (entry.draftTimer) clearTimeout(entry.draftTimer);
+  entry.draftTimer = setTimeout(() => {
+    entry.draftTimer = 0;
+    flushDraft(entry);
+  }, DRAFT_PERSIST_DELAY);
+}
+
+function replaceModelText(entry, text, source) {
+  const model = entry.model;
+  entry.editor.pushUndoStop();
+  entry.editor.executeEdits(source, [{ range: model.getFullModelRange(), text: String(text ?? ""), forceMoveMarkers: true }]);
+  entry.editor.pushUndoStop();
+}
+
+/** Lists draft keys that start with prefix (memory and sessionStorage), without the prefix. */
+export function listDrafts(prefix) {
+  const head = String(prefix ?? "");
+  const keys = new Set();
+  for (const key of drafts.keys()) if (key.startsWith(head)) keys.add(key);
+  const storage = draftStorage();
+  if (storage) {
+    for (let i = 0; i < storage.length; i++) {
+      const name = storage.key(i);
+      if (name?.startsWith(DRAFT_STORAGE_PREFIX + head)) keys.add(name.slice(DRAFT_STORAGE_PREFIX.length));
+    }
+  }
+  return Array.from(keys, (key) => key.slice(head.length));
+}
+
+/** Applies the stored draft for an editor (after a conflict prompt). */
+export function restoreDraft(id) {
+  const entry = editors.get(id);
+  const draft = entry ? readDraft(entry.draftKey) : null;
+  if (!entry || !draft) return false;
+  entry.pendingConflict = false;
+  replaceModelText(entry, draft.text, "noe-draft");
+  return true;
+}
+
+/** Drops the stored draft and, when the editor holds it, returns the text to the last saved baseline. */
+export function discardDraft(id, revert) {
+  const entry = editors.get(id);
+  if (!entry) return false;
+  entry.pendingConflict = false;
+  clearDraft(entry.draftKey);
+  if (revert && entry.model.getValue() !== entry.baseText) {
+    entry.model.setValue(entry.baseText);
+    markSaved(id);
+  }
+  return true;
+}
 
 function language(id) {
   const value = String(id ?? "plaintext").toLowerCase();
@@ -84,7 +203,7 @@ export function ensureMonaco() {
 function defineThemes(monaco) {
   if (themesDefined) return;
   themesDefined = true;
-  // OLED: true-black canvas, crisp blue keywords, teal types, amber strings, emerald numbers. Hues 270-330 banned.
+  // OLED: graphite canvas, crisp blue keywords, teal types, amber strings, emerald numbers. Hues 270-330 banned.
   monaco.editor.defineTheme("noe-oled", {
     base: "vs-dark",
     inherit: true,
@@ -127,7 +246,7 @@ function defineThemes(monaco) {
       { token: "invalid", foreground: "ff4f5e" },
     ],
     colors: {
-      "editor.background": "#000000",
+      "editor.background": "#111113",
       "editor.foreground": "#ededed",
       "editorLineNumber.foreground": "#4a4a4a",
       "editorLineNumber.activeForeground": "#9a9a9a",
@@ -146,7 +265,7 @@ function defineThemes(monaco) {
       "editorSuggestWidget.selectedBackground": "#3d9cff2e",
       "editorHoverWidget.background": "#101010",
       "editorHoverWidget.border": "#2a2a2a",
-      "editorGutter.background": "#000000",
+      "editorGutter.background": "#111113",
       "editorBracketMatch.background": "#3d9cff26",
       "editorBracketMatch.border": "#3d9cff",
       "editorBracketHighlight.foreground1": "#3d9cff",
@@ -155,7 +274,7 @@ function defineThemes(monaco) {
       "editorBracketHighlight.foreground4": "#22d3ee",
       "editorBracketHighlight.foreground5": "#ff8a3d",
       "editorBracketHighlight.foreground6": "#a3e635",
-      "minimap.background": "#000000",
+      "minimap.background": "#111113",
       "scrollbarSlider.background": "#26262680",
       "scrollbarSlider.hoverBackground": "#3a3a3a99",
       "scrollbarSlider.activeBackground": "#3a3a3acc",
@@ -189,6 +308,17 @@ function baseOptions(opts) {
     ariaLabel: opts.ariaLabel ?? "Code editor",
     stickyScroll: { enabled: false },
     fixedOverflowWidgets: true,
+    // Narrow side-pane friendly: slim gutter, indented soft wraps, no overview-ruler noise.
+    wrappingIndent: "indent",
+    lineNumbers: opts.sourceLines ? line => String(opts.sourceLines[line - 1] ?? "") : "on",
+    lineNumbersMinChars: 3,
+    lineDecorationsWidth: 8,
+    showFoldingControls: "mouseover",
+    overviewRulerLanes: 0,
+    overviewRulerBorder: false,
+    hideCursorInOverviewRuler: true,
+    renderLineHighlightOnlyWhenFocus: true,
+    scrollbar: { verticalScrollbarSize: 10, horizontalScrollbarSize: 10, useShadows: false, alwaysConsumeMouseWheel: false },
   };
 }
 
@@ -206,7 +336,10 @@ function observeSize(host, layout) {
   return observer;
 }
 
-/** Creates an editor in an empty, JS-owned host element. Returns an editor id or null when Monaco is unavailable. */
+/**
+ * Creates an editor in an empty, JS-owned host element. Returns an editor id or null when Monaco is unavailable.
+ * options.draftKey keeps unsaved text across disposal; options.autoHeight ({ min, max }) sizes the surface to content.
+ */
 export async function createEditor(host, dotnetRef, options) {
   if (!host) return null;
   const opts = options ?? {};
@@ -217,10 +350,22 @@ export async function createEditor(host, dotnetRef, options) {
     return null;
   }
   const lang = language(opts.language);
-  const model = monaco.editor.createModel(String(opts.value ?? ""), lang);
+  const initial = String(opts.value ?? "");
+  const model = monaco.editor.createModel(initial, lang);
   const editor = monaco.editor.create(host, { ...baseOptions(opts), model, placeholder: opts.placeholder ?? "" });
   const id = `noe-ed-${nextId++}`;
-  const entry = { editor, model, dotnetRef, savedVersion: model.getAlternativeVersionId(), dirty: false, wordWrap: Boolean(opts.wordWrap) };
+  const entry = {
+    editor,
+    model,
+    dotnetRef,
+    savedVersion: model.getAlternativeVersionId(),
+    dirty: false,
+    wordWrap: Boolean(opts.wordWrap),
+    draftKey: opts.draftKey ? String(opts.draftKey) : null,
+    baseText: initial,
+    draftTimer: 0,
+    pendingConflict: false,
+  };
   entry.resize = observeSize(host, () => editor.layout());
   entry.change = model.onDidChangeContent(() => {
     const dirty = model.getAlternativeVersionId() !== entry.savedVersion;
@@ -228,15 +373,71 @@ export async function createEditor(host, dotnetRef, options) {
       entry.dirty = dirty;
       dotnetRef?.invokeMethodAsync("OnMonacoDirty", dirty).catch(() => {});
     }
+    scheduleDraft(entry);
   });
+  if (opts.autoHeight && host.parentElement) {
+    const surface = host.parentElement;
+    const min = Math.max(60, Number(opts.autoHeight.min) || 120);
+    const max = Math.max(min, Number(opts.autoHeight.max) || 480);
+    const fit = () => {
+      const next = Math.min(max, Math.max(min, Math.ceil(editor.getContentHeight())));
+      if (surface.style.height !== `${next}px`) {
+        surface.style.height = `${next}px`;
+        editor.layout();
+      }
+    };
+    entry.contentSize = editor.onDidContentSizeChange(fit);
+    fit();
+  }
   editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyS, () => {
     if (editor.getOption(monaco.editor.EditorOption.readOnly)) return;
     dotnetRef?.invokeMethodAsync("NotifySaveRequested").catch(() => {});
   });
-  editor.addCommand(monaco.KeyMod.Alt | monaco.KeyCode.KeyZ, () => setWordWrap(id, !entry.wordWrap));
+  editor.addCommand(monaco.KeyMod.Alt | monaco.KeyCode.KeyZ, () => {
+    setWordWrap(id, !entry.wordWrap);
+    dotnetRef?.invokeMethodAsync("OnMonacoWrapChanged", entry.wordWrap).catch(() => {});
+  });
   editors.set(id, entry);
   editor.layout();
+
+  // Bring back unsaved typing from an earlier editor for the same draft key.
+  const draft = readDraft(entry.draftKey);
+  if (draft && !opts.readOnly) {
+    if (draft.text === initial) clearDraft(entry.draftKey);
+    else if (draft.base === initial) {
+      replaceModelText(entry, draft.text, "noe-draft");
+      dotnetRef?.invokeMethodAsync("OnMonacoDraft", "restored").catch(() => {});
+    } else {
+      entry.pendingConflict = true;
+      dotnetRef?.invokeMethodAsync("OnMonacoDraft", "conflict").catch(() => {});
+    }
+  }
   return id;
+}
+
+/** Replaces the whole document as one undoable edit (templates, snippets) and focuses the editor. */
+export function replaceAll(id, text) {
+  const entry = editors.get(id);
+  if (!entry) return false;
+  replaceModelText(entry, text, "noe-template");
+  entry.editor.focus();
+  return true;
+}
+
+/** Runs a built-in editor action such as "actions.find" or "editor.action.formatDocument". */
+export function runAction(id, actionId) {
+  const entry = editors.get(id);
+  if (!entry) return false;
+  entry.editor.focus();
+  const action = entry.editor.getAction(String(actionId ?? ""));
+  if (!action) return false;
+  action.run().catch(() => {});
+  return true;
+}
+
+/** Rendered width of an element in CSS pixels (0 when absent). */
+export function elementWidth(element) {
+  return element?.getBoundingClientRect?.().width ?? 0;
 }
 
 export function getValue(id) {
@@ -276,6 +477,7 @@ export function setValue(id, value) {
   if (!entry) return;
   const text = String(value ?? "");
   if (entry.model.getValue() !== text) entry.model.setValue(text);
+  entry.baseText = text;
   markSaved(id);
 }
 
@@ -283,6 +485,10 @@ export function markSaved(id, savedText) {
   const entry = editors.get(id);
   if (!entry || (savedText !== undefined && entry.model.getValue() !== savedText)) return false;
   entry.savedVersion = entry.model.getAlternativeVersionId();
+  entry.baseText = entry.model.getValue();
+  if (entry.draftTimer) clearTimeout(entry.draftTimer);
+  entry.draftTimer = 0;
+  clearDraft(entry.draftKey);
   if (entry.dirty) {
     entry.dirty = false;
     entry.dotnetRef?.invokeMethodAsync("OnMonacoDirty", false).catch(() => {});
@@ -297,6 +503,10 @@ export function markSavedVersion(id, versionId) {
     return false;
   }
   entry.savedVersion = entry.model.getAlternativeVersionId();
+  entry.baseText = entry.model.getValue();
+  if (entry.draftTimer) clearTimeout(entry.draftTimer);
+  entry.draftTimer = 0;
+  clearDraft(entry.draftKey);
   if (entry.dirty) {
     entry.dirty = false;
     entry.dotnetRef?.invokeMethodAsync("OnMonacoDirty", false).catch(() => {});
@@ -336,8 +546,10 @@ export function dispose(id) {
   const entry = editors.get(id);
   if (!entry) return;
   editors.delete(id);
+  flushDraft(entry);
   entry.resize?.disconnect();
   entry.change?.dispose();
+  entry.contentSize?.dispose();
   entry.editor.dispose();
   entry.model.dispose();
 }
@@ -433,5 +645,19 @@ export async function colorizeWithin(root) {
     } catch {
       colorized.delete(target);
     }
+  }
+}
+
+// ---------------------------------------------------------------------------- small focus helper
+
+/** Focuses a text input and places the caret after its current value. */
+export function focusEnd(element) {
+  if (!element?.focus) return;
+  element.focus();
+  const length = element.value?.length ?? 0;
+  try {
+    element.setSelectionRange?.(length, length);
+  } catch {
+    // Some input types do not support selection ranges.
   }
 }

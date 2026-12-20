@@ -459,6 +459,7 @@ export function attach(root) {
     const button = event.target.closest?.("[data-chat-action]");
     if (!button || !root.contains(button) || button.disabled) return;
     event.preventDefault();
+    button.closest(".noe-turn-actions:popover-open")?.hidePopover();
     run(ctx, button.getAttribute("data-chat-action"), button);
   }, { signal });
 

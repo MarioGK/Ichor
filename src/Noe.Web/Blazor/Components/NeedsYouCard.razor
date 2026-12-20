@@ -34,6 +34,12 @@
         <p class="noe-needscard__summary">Open the Vault to provide this securely — secrets are never typed into chat.</p>
         <a class="noe-btn noe-blz-touch" href="/settings/vault">Open Vault</a>
     }
+    else if (OnReply.HasDelegate)
+    {
+        <button type="button" class="noe-btn noe-btn--sm noe-blz-touch noe-reply-btn" @onclick="() => OnReply.InvokeAsync(Request)">
+            Reply to decision
+        </button>
+    }
     else
     {
         <form class="noe-needscard__answer" @onsubmit="() => AnswerAsync(_answer)" @onsubmit:preventDefault>
@@ -51,6 +57,7 @@
     private bool _busy;
 
     [Parameter, EditorRequired] public NeedsYouSummary Request { get; set; } = default!;
+    [Parameter] public EventCallback<NeedsYouSummary> OnReply { get; set; }
     [Parameter] public bool ShowProject { get; set; }
 
     protected override IReadOnlySet<NoeStateArea>? ObservedAreas => NoAreas;

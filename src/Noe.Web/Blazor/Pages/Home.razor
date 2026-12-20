@@ -1,7 +1,13 @@
 @page "/"
+@using Microsoft.AspNetCore.Components.Sections
 @* Home: active missions across projects, the Needs You queue, quick jump to any Project Bot, Create Multi-Repo Project. *@
 <PageTitle>Inbox · Noe</PageTitle>
 
+<SectionContent SectionName="mobile-project">
+    <a class="noe-app__mobiletitle" href="/">Inbox</a>
+    <button type="button" class="noe-btn noe-btn--ghost noe-blz-touch" @onclick="() => State.SetNewProjectOpen(true)"
+            aria-label="New multi-repo project" title="New project"><NoeIcon Name="plus" /></button>
+</SectionContent>
 <div class="noe-blz-page noe-home">
     <header class="noe-home__head">
         <h1>Inbox</h1>

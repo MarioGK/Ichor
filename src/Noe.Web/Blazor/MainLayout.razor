@@ -40,16 +40,18 @@
                     <NoeIcon Name="x" />
                 </button>
             </div>
-            <NavLink class="noe-rail-row" href="/" Match="NavLinkMatch.All" ActiveClass="is-active" @onclick="CloseNav">
-                <NoeIcon Name="layers" Size="NoeSize.Sm" />Inbox
-            </NavLink>
-            <a class="noe-rail-row" href="/#needs-you" @onclick="CloseNav">
-                <NoeIcon Name="bell" Size="NoeSize.Sm" />Needs You
-                @if (State.NeedsYouCount > 0)
-                {
-                    <span class="noe-inbox-count">@State.NeedsYouCount</span>
-                }
-            </a>
+            <div class="noe-inbox-link">
+                <NavLink class="noe-rail-row" href="/" Match="NavLinkMatch.All" ActiveClass="is-active">
+                    <NoeIcon Name="layers" Size="NoeSize.Sm" />Inbox
+                </NavLink>
+                <a class="noe-rail-needs" href="/#needs-you" aria-label="@NeedsYouLabel">
+                    Needs You
+                    @if (State.NeedsYouCount > 0)
+                    {
+                        <span class="noe-inbox-count">@State.NeedsYouCount</span>
+                    }
+                </a>
+            </div>
 
             <section class="noe-app__section" aria-labelledby="noe-nav-projects">
                 <div class="noe-app__sectionhead">
@@ -70,7 +72,7 @@
             </section>
             <div class="noe-app__footer">
                 <TeamSwitcher />
-                <NavLink href="/settings" class="noe-rail-gear" ActiveClass="is-active" title="Settings" aria-label="Settings" @onclick="CloseNav">
+                <NavLink href="/settings" class="noe-rail-gear" ActiveClass="is-active" title="Settings" aria-label="Settings">
                     <NoeIcon Name="settings" />
                 </NavLink>
             </div>

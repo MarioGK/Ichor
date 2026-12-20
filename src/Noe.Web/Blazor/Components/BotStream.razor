@@ -15,6 +15,9 @@
                 <NoeIcon Name="search" Size="NoeSize.Xs" Class="noe-chat-tool__glyph" />
                 <span class="noe-chat-tool__label">Find</span>
             </button>
+            <button type="button" class="noe-chat-tool noe-blz-touch noe-turn-trigger" popovertarget="@(_findId + "-actions")"
+                    title="Conversation actions" aria-label="Conversation actions">•••</button>
+            <div popover="auto" class="noe-turn-actions" id="@(_findId + "-actions")">
             <button type="button" class="noe-chat-tool noe-blz-touch" data-chat-action="turn-prev" disabled="@(!hasTurns)"
                     aria-keyshortcuts="Alt+Shift+ArrowUp" aria-label="Previous turn" title="Previous turn (Alt+Shift+↑)">
                 <svg class="noe-chat-tool__glyph" viewBox="0 0 16 16" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 10L8 5.5L12.5 10" /></svg>
@@ -34,6 +37,7 @@
                     <span class="noe-chat-tool__label">New tab</span>
                 </a>
             }
+            </div>
         </div>
     }
 
@@ -225,7 +229,7 @@
                             </div>
                             break;
                         case NoeStreamEntryKind.NeedsYou when entry.NeedsYou is { } request:
-                            <div class="noe-stream__needs noe-motion-rise" @key="entry.EntryId"><NeedsYouCard Request="request" /></div>
+                            <div class="noe-stream__needs noe-motion-rise" @key="entry.EntryId"><NeedsYouCard Request="request" OnReply="OnReply" /></div>
                             break;
                         case NoeStreamEntryKind.SoulCapture when entry.Rule is { } rule:
                             <div class="noe-soulchip noe-motion-rise" role="status" @key="entry.EntryId">
@@ -293,6 +297,7 @@
     private CancellationTokenSource? _copyFeedbackCts;
 
     /// <summary>Explicit entries (tests); defaults to the focused Project Bot's live stream.</summary>
+    [Parameter] public EventCallback<NeedsYouSummary> OnReply { get; set; }
     [Parameter] public IReadOnlyList<NoeStreamEntry>? Items { get; set; }
 
     /// <summary>Optional visibility override for the floating Scroll-to-Latest pill (tests).</summary>

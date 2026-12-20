@@ -52,7 +52,7 @@ public sealed class VoiceJsContractTests
             const calls = [...razor.matchAll(/"\/js\/noe-ui\.js",\s*"(\w+)"/g)].map(m => m[1]);
             assert.ok(calls.includes("voiceStart"));
             for (const method of calls) assert.equal(typeof ui[method], "function", method);
-            for (const method of [...calls, "getBrowserCapabilities", "startRecording", "stopRecording", "cancelRecording"]) {
+            for (const method of [...calls.filter(name => !["openBotPicker", "closeBotPicker"].includes(name)), "getBrowserCapabilities", "startRecording", "stopRecording", "cancelRecording"]) {
                 assert.equal(typeof voice[method], "function", method);
                 assert.equal(window.noeVoice[method], voice[method]);
             }

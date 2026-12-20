@@ -1,0 +1,73 @@
+@namespace Noe.Web.Blazor.Components.Settings
+@inherits ComponentBase
+@* Settings section navigation. One set of links, two presentations:
+   - wide screens: a grouped vertical sidebar;
+   - narrow screens: the current section and an All button that opens the full grouped grid. *@
+<nav id="noe-settings-sections" class="noe-settings__tabs" aria-label="Settings sections"
+     data-expanded="@(_expanded ? "true" : "false")" hidden="@(Sections.Count == 0)" @onkeydown="OnKeyDown">
+    @if (Sections.Count > 0)
+    {
+        <button type="button" class="noe-settings__all" @ref="_toggle"
+                aria-expanded="@(_expanded ? "true" : "false")" aria-controls="noe-settings-sections"
+                aria-label="@(_expanded ? "Collapse settings sections" : Filtering ? $"Show {Sections.Count} matching settings sections" : $"Show all {Sections.Count} settings sections")"
+                @onclick="ToggleAsync">
+            <NoeIcon Name="@(_expanded ? "x" : "menu")" Size="NoeSize.Sm" />
+            <span class="noe-settings__alllabel">@(_expanded ? "Hide sections" : "All")</span>
+            <span class="noe-settings__allcount noe-num" aria-hidden="true">@Sections.Count</span>
+        </button>
+    }
+    @{ string? group = null; }
+    @foreach (var section in Sections)
+    {
+        if (section.Group != group)
+        {
+            group = section.Group;
+            var count = Sections.Count(s => s.Group == section.Group);
+            <span class="noe-settings-group" @key="group">@group<span class="noe-settings-group__count noe-num" aria-hidden="true">@count</span></span>
+        }
+        var active = section.Key == SelectedKey;
+        <a class="noe-settings__tab @(active ? "is-active" : null) @(Filtering ? "noe-search-hit" : null)" href="@($"/settings/{section.Key}")"
+           aria-current="@(active ? "page" : null)" data-section="@section.Key" @key="section.Key"
+           @onclick="Collapse"><NoeIcon Name="@section.Icon" Size="NoeSize.Sm" /><span class="noe-settings__tablabel">@section.Label</span></a>
+    }
+</nav>
+
+@code {
+    /// <summary>Sections to list, already narrowed by the settings search.</summary>
+    [Parameter, EditorRequired] public IReadOnlyList<SettingsSection> Sections { get; set; } = [];
+
+    [Parameter] public string? SelectedKey { get; set; }
+
+    [Parameter] public bool Filtering { get; set; }
+
+    private ElementReference _toggle;
+    private bool _expanded;
+    private string? _lastSelected;
+
+    protected override void OnParametersSet()
+    {
+        // Choosing a section (or arriving by a direct link) always returns to the compact rail.
+        if (_lastSelected != SelectedKey)
+        {
+            _lastSelected = SelectedKey;
+            _expanded = false;
+        }
+    }
+
+    private Task ToggleAsync()
+    {
+        _expanded = !_expanded;
+        return Task.CompletedTask;
+    }
+
+    private void Collapse() => _expanded = false;
+
+    private async Task OnKeyDown(KeyboardEventArgs e)
+    {
+        if (e.Key != "Escape" || !_expanded)
+            return;
+        _expanded = false;
+        try { await _toggle.FocusAsync(); }
+        catch (Exception ex) when (ex is JSException or JSDisconnectedException or InvalidOperationException or TaskCanceledException) { }
+    }
+}

@@ -34,6 +34,8 @@ public interface INoeLiveTranscriptRecorder
     Task RecordUsageAsync(string threadId, string model, long inputTokens, long outputTokens, long cachedInputTokens = 0,
         decimal costUsd = 0, CancellationToken ct = default);
     Task RecordErrorAsync(string threadId, string error, CancellationToken ct = default);
+    Task RecordCancellationAsync(string threadId, string messageId, CancellationToken ct = default) =>
+        RecordErrorAsync(threadId, "Turn cancelled.", ct);
 }
 
 public sealed record LiveRuntimeReadiness(OnboardingReadiness Onboarding, bool ChatConfigured, string ChatStatus);

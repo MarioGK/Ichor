@@ -5,7 +5,7 @@ using Noe.Web.Streaming;
 
 namespace Noe.Web.Projections.Live;
 
-internal sealed class LiveTranscriptRecorder(SqliteLiveWorkspaceStore store, IServiceProvider services) : INoeLiveTranscriptRecorder
+internal sealed class LiveTranscriptRecorder(SqliteLiveWorkspaceStore store, IServiceProvider services, LiveWorkboardStore board)
 {
     // Keep the initial row, deltas and final block ordered without an unbounded per-thread lock cache.
     private readonly SemaphoreSlim[] _gates = Enumerable.Range(0, 64).Select(_ => new SemaphoreSlim(1, 1)).ToArray();
@@ -15,14 +15,17 @@ internal sealed class LiveTranscriptRecorder(SqliteLiveWorkspaceStore store, ISe
     public Task AppendAssistantDeltaAsync(string threadId, string messageId, string delta, CancellationToken ct = default) =>
         RecordAsync(threadId, messageId, delta, "assistant", "Assistant", false, ct);
 
-    public Task CompleteAssistantMessageAsync(string threadId, string messageId, string? markdown = null, CancellationToken ct = default) =>
+    internal Task<CommittedWorker?> CompleteAssistantMessageAsync(string threadId, string messageId, string? markdown = null, CancellationToken ct = default) =>
         RecordAsync(threadId, messageId, markdown, "assistant", "Assistant", true, ct);
 
     public Task RecordToolAsync(string threadId, string toolName, string summary, CancellationToken ct = default) =>
         RecordAsync(threadId, LiveWorkspaceMutator.Id("tool"), summary, "tool", toolName, true, ct);
 
-    public Task RecordErrorAsync(string threadId, string error, CancellationToken ct = default) =>
+    internal Task<CommittedWorker?> RecordErrorAsync(string threadId, string error, CancellationToken ct = default) =>
         RecordAsync(threadId, LiveWorkspaceMutator.Id("error"), error, "error", "Noe", true, ct);
+
+    internal Task<CommittedWorker?> RecordCancellationAsync(string threadId, string messageId, CancellationToken ct = default) =>
+        RecordAsync(threadId, "cancelled-" + messageId, "Turn cancelled.", "cancelled", "Noe", true, ct);
 
     internal Task NoticeAsync(string threadId, string notice, CancellationToken ct) =>
         RecordAsync(threadId, LiveWorkspaceMutator.Id("notice"), notice, "notice", "Noe", true, ct);
@@ -42,7 +45,9 @@ internal sealed class LiveTranscriptRecorder(SqliteLiveWorkspaceStore store, ISe
         await stream.PublishAsync("thread.status", payload, NoeStreamingJsonContext.Default.SwarmStatusPayload, t.Workspace, t.Project, t.Id, ct: ct);
     }
 
-    private async Task RecordAsync(string threadId, string messageId, string? content, string kind, string author, bool final, CancellationToken ct)
+    internal sealed record CommittedWorker(WorkspaceId Workspace, List<LiveWorkboardStore.Change> Changes);
+
+    private async Task<CommittedWorker?> RecordAsync(string threadId, string messageId, string? content, string kind, string author, bool final, CancellationToken ct)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(messageId);
         string block = "blk-" + Sha256Digest.Compute(threadId + "\n" + messageId).Value;
@@ -70,19 +75,36 @@ internal sealed class LiveTranscriptRecorder(SqliteLiveWorkspaceStore store, ISe
                 if (changed && (fresh || final))
                 {
                     db.Execute("UPDATE app_threads SET status=$1,updated_at_ms=$2 WHERE thread_id=$0", threadId, status.ToString(), now);
-                    db.Execute("UPDATE app_projects SET updated_at_ms=$1 WHERE project_id=$0", t.Project.Value, now);
+                    db.Execute("UPDATE app_projects SET updated_at_ms=$2 WHERE project_id=$0 AND workspace_id=$1",
+                        t.Project.Value, t.Workspace.Value, now);
                     db.Audit(t.Workspace, null, author, kind + (final ? ".completed" : ".started"), threadId, now);
                 }
-                var interrupted = kind != "error" ? [] : db.Query("""
+                var interrupted = kind is not ("error" or "cancelled") ? [] : db.Query("""
                     SELECT message_id,markdown FROM app_messages WHERE thread_id=$0 AND status='streaming'
                     """, r => (Id: r.GetString(0), Text: r.GetString(1)), threadId);
                 if (interrupted.Count > 0)
                     db.Execute("UPDATE app_messages SET status='failed',updated_at_ms=$1 WHERE thread_id=$0 AND status='streaming'", threadId, now);
                 long seq = fresh ? db.Number("SELECT seq FROM app_messages WHERE message_id=$0", block) : 0;
                 string? full = final ? content ?? db.Text("SELECT markdown FROM app_messages WHERE message_id=$0", block) : null;
-                return (t, now, seq, full, status, fresh, changed, interrupted);
+                var workerResult = changed && final && (kind is "assistant" or "error" or "cancelled") && full is not null
+                    ? LiveWorkerHandoff.RecordResult(db, t, block, full, kind switch
+                    {
+                        "assistant" => "finished",
+                        "cancelled" => "was cancelled",
+                        _ => "failed"
+                    }, now)
+                    : null;
+                CommittedWorker? committedWorker = null;
+                if (changed && final && (t.Kind is ThreadKind.Specialist or ThreadKind.Subagent) &&
+                    (kind is "assistant" or "error" or "cancelled"))
+                {
+                    var changes = board.CompleteWorker(db, t.Workspace, t.Project, t.Id, kind != "assistant", full,
+                        cancelled: kind == "cancelled");
+                    if (changes.Count > 0) committedWorker = new(t.Workspace, changes);
+                }
+                return (t, now, seq, full, status, fresh, changed, interrupted, workerResult, committedWorker);
             });
-            if (!result.changed || services.GetService<NoeStreamPublisher>() is not { } stream) return;
+            if (!result.changed || services.GetService<NoeStreamPublisher>() is not { } stream) return result.committedWorker;
             var thread = result.t;
             var shutdown = stream.ShutdownToken;
             try
@@ -97,7 +119,14 @@ internal sealed class LiveTranscriptRecorder(SqliteLiveWorkspaceStore store, ISe
                 else if (!result.fresh)
                     await stream.FinalizeBlockAsync(thread.Workspace, thread.Project, thread.Id, block, result.full!, shutdown);
                 if (final && kind != "tool")
-                    await stream.CompleteTurnAsync(thread.Workspace, thread.Project, thread.Id, kind == "error", kind == "error" ? content : null, shutdown);
+                    await stream.CompleteTurnAsync(thread.Workspace, thread.Project, thread.Id, kind is "error" or "cancelled", kind is "error" or "cancelled" ? content : null, shutdown);
+                if (result.workerResult is { } workerResult)
+                {
+                    var parent = workerResult.Parent;
+                    await PublishMessageAsync(stream, parent, new(parent.Id.Value, workerResult.Block, workerResult.Sequence,
+                        "system", "Noe", workerResult.Text, DateTimeOffset.FromUnixTimeMilliseconds(result.now),
+                        parent.Slug, IsStreaming: false, AccentHex: parent.Accent), shutdown);
+                }
                 if ((final || result.fresh) && kind != "tool")
                     await StatusAsync(stream, thread, result.status.ToString().ToLowerInvariant(), shutdown);
             }
@@ -105,6 +134,7 @@ internal sealed class LiveTranscriptRecorder(SqliteLiveWorkspaceStore store, ISe
             {
                 services.GetService<ILogger<LiveTranscriptRecorder>>()?.LogWarning(ex, "Unable to stream committed block {BlockId}", block);
             }
+            return result.committedWorker;
         }
         finally { gate.Release(); }
     }

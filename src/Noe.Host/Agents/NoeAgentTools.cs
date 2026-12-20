@@ -4,6 +4,8 @@ using System.Text.RegularExpressions;
 using Noe.Policy.Engine;
 using Noe.Identity.Shares;
 using XenoAtom.Glob;
+using Noe.Contracts.Ui;
+using Noe.Web.Projections.Live;
 
 namespace Noe.Host.Agents;
 
@@ -16,7 +18,8 @@ public sealed record NoeToolAuthority(
     bool AllowWrites,
     Func<CancellationToken, Task> RequireWriteAsync,
     IReadOnlyCollection<string> Secrets,
-    IReadOnlyList<string>? WriteScope = null)
+    IReadOnlyList<string>? WriteScope = null,
+    LiveBotDelegation? Delegation = null)
 {
     public static NoeToolAuthority ReadOnly(string root) =>
         new(root, false, static _ => Task.CompletedTask, []);
@@ -55,6 +58,20 @@ public sealed class NoeAgentTools(ISecretRedactor redactor)
     public static IReadOnlyList<NoeToolSpec> ReadOnlySpecs { get; } =
         Specs.Where(s => s.Name is "read_file" or "list_files" or "search").ToArray();
 
+    private static IReadOnlyList<NoeToolSpec> DelegationSpecs { get; } =
+    [
+        .. Specs,
+        Spec("delegate_task", "Queue an independent worker task in this project. Returns the task ID and current status.",
+            """{"type":"object","properties":{"title":{"type":"string","maxLength":120},"task":{"type":"string","maxLength":8000}},"required":["title","task"],"additionalProperties":false}"""),
+        Spec("task_cancel", "Stop a running worker created by this project bot. Use the task ID, not a thread ID.",
+            """{"type":"object","properties":{"taskId":{"type":"string","maxLength":256}},"required":["taskId"],"additionalProperties":false}"""),
+        Spec("task_status", "Get a delegated task's current status and available result by task ID.",
+            """{"type":"object","properties":{"taskId":{"type":"string","maxLength":256}},"required":["taskId"],"additionalProperties":false}"""),
+    ];
+
+    internal static IReadOnlyList<NoeToolSpec> ForAuthority(NoeToolAuthority authority) =>
+        !authority.AllowWrites ? ReadOnlySpecs : authority.Delegation is null ? Specs : DelegationSpecs;
+
     private static NoeToolSpec Spec(string name, string description, string schema) =>
         new(name, description, JsonDocument.Parse(schema).RootElement.Clone());
 
@@ -75,6 +92,8 @@ public sealed class NoeAgentTools(ISecretRedactor redactor)
                 "search" => Search(authority, Str(a, "pattern"), Opt(a, "path") ?? ".", ct),
                 "write_file" => await WriteAsync(authority, Str(a, "path"), Str(a, "content"), ct),
                 "edit_file" => await EditAsync(authority, Str(a, "path"), Str(a, "old_text"), Str(a, "new_text"), ct),
+                "delegate_task" => await DelegateAsync(authority, Str(a, "title"), Str(a, "task"), ct),
+                "task_status" or "task_cancel" => await TaskControlAsync(authority, Str(a, "taskId"), name == "task_cancel", ct),
                 _ => new($"Unknown tool '{name}'.", true),
             };
         }
@@ -88,6 +107,63 @@ public sealed class NoeAgentTools(ISecretRedactor redactor)
         catch (RegexMatchTimeoutException) { result = new("The search pattern took too long.", true); }
         return result with { Content = await RedactAsync(authority, Cap(result.Content), ct) };
     }
+
+    private async Task<NoeToolResult> DelegateAsync(NoeToolAuthority authority, string title, string task,
+        CancellationToken ct)
+    {
+        var delegation = await RequireDelegationAsync(authority, ct);
+        if (string.IsNullOrWhiteSpace(title) || title.Length > 120 || title.Contains('\0') ||
+            string.IsNullOrWhiteSpace(task) || task.Length > 8000 || task.Contains('\0'))
+            throw new ToolRefused("A title of up to 120 characters and a task of up to 8,000 characters are required.");
+        try
+        {
+            var item = await delegation.StartAsync(await RedactAsync(authority, title, ct),
+                await RedactAsync(authority, task, ct), ct);
+            return item is null ? new("This turn has reached its delegated task limit.", true) : DelegationResult(item);
+        }
+        catch (InvalidOperationException) { return new("The delegation could not be created.", true); }
+    }
+
+    private static async Task<NoeToolResult> TaskControlAsync(NoeToolAuthority authority, string id, bool cancel, CancellationToken ct)
+    {
+        var delegation = await RequireDelegationAsync(authority, ct);
+        if (string.IsNullOrWhiteSpace(id) || id.Length > 256 || id.Contains('\0'))
+            throw new ToolRefused("A valid task ID is required.");
+        try
+        {
+            if (cancel)
+                return await delegation.CancelAsync(id, ct)
+                    ? new("Worker stopped.", false)
+                    : new("No running worker could be stopped for this task.", true);
+            var item = await delegation.StatusAsync(id, ct);
+            return item is null ? new("Delegated task not found.", true) : DelegationResult(item);
+        }
+        catch (InvalidOperationException) { return new("The delegated task status is unavailable.", true); }
+    }
+
+    private static async Task<LiveBotDelegation> RequireDelegationAsync(NoeToolAuthority authority, CancellationToken ct)
+    {
+        if (!authority.AllowWrites || authority.Delegation is not { } delegation)
+            throw new ToolRefused("Delegation is unavailable for this run.");
+        try { await authority.RequireWriteAsync(ct); }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            throw new ToolRefused("This run no longer holds authority for the thread.");
+        }
+        return delegation;
+    }
+
+    private static NoeToolResult DelegationResult(WorkItemSummary item) => new(JsonSerializer.Serialize(new
+    {
+        taskId = item.WorkItemId,
+        threadId = item.WorkerThreadId?.Value,
+        status = item.Status.ToString(),
+        statusLine = item.LiveStatusLine,
+        requiresApproval = item.RequiresApproval,
+        approvalReason = item.ApprovalReason,
+        result = item.ProofSummary
+    }), false);
 
     private async Task<string> RedactAsync(NoeToolAuthority authority, string text, CancellationToken ct)
     {

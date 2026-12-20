@@ -222,3 +222,118 @@
   .noe-ops[data-section="events"] .noe-ops__kpi { padding: 10px 8px; justify-content: space-between; }
   .noe-ops[data-section="events"] .noe-label { font-size: 12px; white-space: normal; overflow-wrap: anywhere; }
 }
+
+@media (max-width: 860px) {
+  /* The mobile bar carries the inbox title and project creation action. */
+  .noe-home .noe-home__head { display: none; }
+  .noe-home.noe-blz-page { padding-top: 16px; }
+}
+
+/* Empty checklists live in the project toolbar. Keep the full progress row for active missions. */
+.noe-empty-checklist { flex: none; gap: 6px; color: var(--noe-text-muted); }
+@media (min-width: 861px) {
+  .noe-botpage__main:has(> .noe-chat .noe-chat-tools):not(:has(> .noe-checklist)) > .noe-botpage__head {
+    min-height: 56px;
+    padding-right: 94px;
+  }
+  .noe-botpage__main:not(:has(> .noe-checklist)) > .noe-chat .noe-chat-tools {
+    position: absolute;
+    inset: auto 4px 100% auto;
+    height: 56px;
+    width: auto;
+    gap: 0;
+    padding: 0;
+    z-index: var(--noe-z-sticky);
+  }
+  .noe-botpage__main:has(.noe-chat-tools) > .noe-checklist[data-expanded="false"] .noe-checklist__head { padding-right: 98px; }
+}
+.noe-botpage .noe-chat-tools::before { content: none; }
+.noe-turn-trigger { anchor-name: --turn-trigger; letter-spacing: 2px; }
+.noe-turn-actions {
+  position: fixed;
+  inset: 54px 12px auto auto;
+  margin: 0;
+  padding: 5px;
+  border: 1px solid var(--noe-border-strong);
+  border-radius: 12px;
+  background: var(--noe-surface-1);
+  color: var(--noe-text);
+  box-shadow: 0 8px 30px #0006;
+}
+@supports (position-anchor: --turn-trigger) {
+  .noe-turn-actions { position-anchor: --turn-trigger; top: anchor(bottom); right: anchor(right); }
+}
+.noe-botpage .noe-turn-actions .noe-chat-tool {
+  width: 100%; min-height: 36px; display: flex; justify-content: start; gap: 10px;
+}
+.noe-botpage .noe-chat-tools .noe-turn-actions .noe-chat-tool__label { display: inline; }
+@container conversation (max-width: 940px) {
+  .noe-botpage__tools .noe-botpage__toollabel, .noe-empty-checklist span { display: none; }
+}
+@media (max-width: 860px) {
+  .noe-botpage .noe-chat .noe-chat-tools { display: none; }
+  .noe-botpage__main:has(.noe-chat-tools) > .noe-checklist[data-expanded="false"] .noe-checklist__head { padding-right: 12px; }
+  .noe-app .noe-chat-mobile-tools { max-height: calc(100dvh - 60px); overflow-y: auto; }
+  .noe-app .noe-chat-mobile-tools .noe-btn { gap: 9px; }
+}
+.noe-app__nav .noe-team__current .noe-team__model { display: none; }
+.noe-app .noe-fleet :is(.noe-fleet__serverhead, .noe-fleet__serverid) { flex-wrap: nowrap; min-width: 0; }
+.noe-fleet__serverid { flex: 1; }
+.noe-fleet .noe-fleet__host { flex: 0 1 auto; min-width: 0; font-size: 13px; }
+.noe-fleet .noe-fleet__role, .noe-fleet__serverhead > .noe-faint { flex: none; white-space: nowrap; }
+@media (max-width: 860px) {
+  .noe-botpage .noe-botpage__main:not(:has(> .noe-checklist)) > .noe-botpage__head { min-height: 0; padding: 0; }
+  .noe-botpage .noe-botpage__main > .noe-botpage__head .noe-empty-checklist { display: none; }
+  .noe-chat-mobile-tools .noe-next-turn { transform: rotate(180deg); }
+}
+
+.noe-inbox-folder:has(.noe-rail-row.is-active) { background: var(--noe-surface-3); border-radius: 7px; }
+.noe-inbox-folder .noe-rail-row.is-active { background: transparent; }
+.noe-inbox-link { display: flex; align-items: center; border-radius: 7px; }
+.noe-inbox-link:has(.is-active) { background: var(--noe-surface-3); }
+.noe-inbox-link .noe-rail-row.is-active { background: transparent; }
+.noe-inbox-link > .noe-rail-row { flex: 1; }
+.noe-inbox-link .noe-rail-needs { display: inline-flex; align-items: center; gap: 6px; padding: 6px 8px; border-radius: 6px; font-size: 12px; color: var(--noe-text-muted); }
+.noe-rail-needs:hover, .noe-rail-needs:focus-visible { background: var(--noe-surface-hover); color: var(--noe-text); }
+.noe-reply-btn { justify-self: start; align-self: start; color: var(--noe-action); }
+.noe-decision-reply {
+  display: grid; grid-template-columns: minmax(0,1fr) auto; align-items: center; gap: 6px 12px;
+  max-width: 820px; margin-inline: auto; padding: 10px 12px 12px 16px;
+  background: var(--noe-surface-2); border: 1px solid var(--noe-border-strong); border-radius: 16px;
+}
+.noe-decision-reply label { font-weight: 600; overflow-wrap: anywhere; }
+.noe-decision-reply textarea { width: 100%; background: none; border: none; resize: vertical; color: var(--noe-text); font: inherit; }
+.noe-decision-reply button { min-width: 36px; min-height: 36px; padding: 0; border-radius: 50%; }
+.noe-mobile-proof { color: var(--noe-text-muted); font: 12px var(--noe-font-mono); }
+@media (min-width: 861px) {
+  .noe-app { --noe-list-width: clamp(232px, 18.5vw, 284px); }
+  .noe-app .noe-settings.noe-blz-page { max-width: 1340px; padding-inline: clamp(20px, 2.5vw, 42px); }
+}
+@media (max-width: 860px) {
+  .noe-decision-reply textarea { font-size: 16px; }
+  .noe-inbox-link .noe-rail-needs { min-height: 44px; }
+}
+
+@media (min-width: 861px) {
+  .noe-app:has(.noe-app__main > .noe-settings) { grid-template-columns: minmax(0,1fr); }
+  .noe-app:has(.noe-app__main > .noe-settings) .noe-app__nav { display: none; }
+  .noe-app .noe-settings.noe-blz-page { max-width: 1160px; }
+}
+
+.noe-project-panels { display: none; }
+@media (min-width: 861px) {
+  .noe-botpage__head .noe-project-panels { display: flex; align-items: center; gap: 2px; flex: none; }
+  .noe-project-panels > button { gap: 6px; color: var(--noe-text-muted); }
+  .noe-panel-trigger { anchor-name: --noe-panel-button; }
+  .noe-project-panels .noe-botpage__tools:not(:popover-open) { display: none; }
+  .noe-project-panels .noe-botpage__tools:popover-open {
+    display: grid; position: fixed; margin: 0; inset: 52px 96px auto auto;
+    padding: 5px; width: 192px; max-width: none; background: var(--noe-surface-1);
+    color: var(--noe-text); border: 1px solid var(--noe-border-strong); border-radius: 12px; box-shadow: 0 8px 30px #0006;
+  }
+  @supports (position-anchor: --noe-panel-button) {
+    .noe-project-panels .noe-botpage__tools:popover-open { position-anchor: --noe-panel-button; top: anchor(bottom); right: anchor(right); }
+  }
+  .noe-project-panels .noe-botpage__tools .noe-btn { width: 100%; height: 36px; justify-content: flex-start; gap: 10px; padding: 0 10px; }
+  .noe-project-panels .noe-botpage__tools .noe-botpage__toollabel { display: inline; }
+}

@@ -32,6 +32,7 @@ function onGlobalKeyDown(event) {
     return;
   }
   if (key === "Escape" && !event.defaultPrevented && !event.isComposing) {
+    if (document.querySelector("[popover]:popover-open")) return;
     if (trap?.container.isConnected && trap.container.matches(".noe-sidepane") && !document.querySelector('[aria-modal="true"]')) {
       trap.container.querySelector(".noe-sidepane__close")?.click();
       return;
@@ -43,6 +44,8 @@ function onGlobalKeyDown(event) {
 /** Called by MainLayout after first render. */
 export function init(dotnetRef) {
   paletteRef = dotnetRef ?? null;
+  document.body.removeAttribute("data-enhance-nav");
+  document.body.dataset.noeInteractive = "true";
   if (!keyHandlerInstalled) {
     document.addEventListener("keydown", onGlobalKeyDown);
     keyHandlerInstalled = true;
@@ -148,15 +151,6 @@ function wireDrawer(container, signal) {
   }, { signal });
 }
 
-export function revealSettingsTab() {
-  const tab = document.querySelector('.noe-settings__tab[aria-current="page"]');
-  const rail = tab?.parentElement;
-  if (rail && rail.scrollWidth > rail.clientWidth) {
-    const offset = tab.getBoundingClientRect().left - rail.getBoundingClientRect().left;
-    rail.scrollLeft += offset - (rail.clientWidth - tab.offsetWidth) / 2;
-  }
-}
-
 export function syncSidePane() {
   const pane = document.querySelector(".noe-botpage .noe-sidepane");
   const tab = pane?.querySelector('[role="tab"][aria-selected="true"]');
@@ -208,6 +202,72 @@ export function focusElement(el) {
 
 // ---------------------------------------------------------------------------- composer
 
+// A model menu belongs to a single mounted composer. Opening it and filtering the
+// current workspace list require no network round trip. Choices still go to Blazor.
+export function runChatAction(action) {
+  if (["find", "turn-prev", "turn-next"].includes(action))
+    document.querySelector(`.noe-botpage [data-chat-action="${action}"]`)?.click();
+}
+
+export function openBotPicker(id) {
+  document.getElementById(id)?.showPopover();
+}
+
+export function closeBotPicker(id) {
+  document.getElementById(id)?.hidePopover();
+}
+
+function wireBotPicker(form, signal) {
+  const menu = form?.querySelector(".noe-vcomposer__popover--model");
+  const button = form?.querySelector(".noe-vcomposer__modelbtn");
+  if (!menu || !button) return;
+  const search = menu.querySelector("input[type=search]");
+  function filter() {
+    const query = search?.value.toLowerCase().trim() ?? "";
+    let count = 0;
+    for (const row of menu.querySelectorAll(".noe-vcomposer__pickitem")) {
+      row.hidden = ![row.textContent, row.dataset.model, row.dataset.provider]
+        .some(value => value?.toLowerCase().includes(query));
+      if (!row.hidden) count++;
+    }
+    const empty = menu.querySelector(".noe-vcomposer__modellist .noe-model-empty");
+    if (empty) empty.hidden = count > 0;
+  }
+  function place() {
+    const rect = button.getBoundingClientRect();
+    const anchor = Math.max(138, form.getBoundingClientRect().top);
+    const left = Math.max(10, Math.min(window.innerWidth - 390, rect.left));
+    menu.style.left = left + "px";
+    menu.style.bottom = Math.max(10, window.innerHeight - anchor + 8) + "px";
+    menu.style.maxHeight = (anchor - 18) + "px";
+  }
+  menu.addEventListener("beforetoggle", event => {
+    if (event.newState !== "open") return;
+    if (search) search.value = "";
+    filter();
+    place();
+  }, { signal });
+  menu.addEventListener("toggle", () => {
+    if (menu.matches(":popover-open") && matchMedia("(pointer: fine)").matches)
+      search?.focus({ preventScroll: true });
+  }, { signal });
+  window.addEventListener("resize", () => { if (menu.matches(":popover-open")) place(); }, { signal });
+  search?.addEventListener("input", filter, { signal });
+  menu.addEventListener("keydown", event => {
+    if (event.isComposing) return;
+    const rows = [...menu.querySelectorAll(".noe-vcomposer__pickitem:not([hidden]):enabled")];
+    if (event.key === "Enter" && event.target === search) {
+      event.preventDefault();
+      rows[0]?.click();
+    } else if (rows.length && ["ArrowDown", "ArrowUp"].includes(event.key)) {
+      event.preventDefault();
+      const current = rows.indexOf(event.target);
+      const next = event.key === "ArrowDown" ? current + 1 : current < 0 ? rows.length - 1 : current - 1;
+      rows[(next + rows.length) % rows.length].focus();
+    }
+  }, { signal });
+}
+
 const composers = new WeakMap();
 
 function draftKey(scope) {
@@ -223,6 +283,8 @@ function autosize(area) {
 export function bindComposer(area, dotnetRef, scope) {
   if (!area || composers.has(area)) return null;
   const key = draftKey(scope);
+  const controller = new AbortController();
+  wireBotPicker(area.form, controller.signal);
   const onKey = (event) => {
     if (event.key !== "Enter" || event.shiftKey || event.isComposing || event.altKey) return;
     event.preventDefault();
@@ -230,6 +292,12 @@ export function bindComposer(area, dotnetRef, scope) {
     dotnetRef?.invokeMethodAsync("SubmitFromKeyboard", area.value).catch(() => {});
   };
   const onInput = () => {
+    // Reflect the local edit on this frame. The server handles the input and
+    // submit events in order, rechecking sendability and the model at admission.
+    const form = area.form;
+    const send = form?.querySelector('button[data-action="send"]');
+    if (send && form.dataset.canType === "true")
+      send.disabled = !area.value.trim() && form.dataset.hasAttachments !== "true";
     autosize(area);
     try {
       if (area.value) sessionStorage.setItem(key, area.value);
@@ -240,7 +308,8 @@ export function bindComposer(area, dotnetRef, scope) {
   };
   area.addEventListener("keydown", onKey);
   area.addEventListener("input", onInput);
-  composers.set(area, { key, onKey, onInput });
+  composers.set(area, { key, onKey, onInput, controller });
+  area.dataset.composerReady = "true";
   let draft = null;
   try {
     draft = sessionStorage.getItem(key);
@@ -254,20 +323,25 @@ export function bindComposer(area, dotnetRef, scope) {
 export function unbindComposer(area) {
   const entry = area && composers.get(area);
   if (!entry) return;
+  entry.controller.abort();
   area.removeEventListener("keydown", entry.onKey);
   area.removeEventListener("input", entry.onInput);
+  delete area.dataset.composerReady;
   composers.delete(area);
 }
 
-export function clearDraft(scope) {
+export function clearDraft(scope, submitted) {
   const key = draftKey(scope);
   try {
-    sessionStorage.removeItem(key);
+    const saved = sessionStorage.getItem(key);
+    if (submitted === undefined || saved === submitted) sessionStorage.removeItem(key);
   } catch {
     // Ignore storage failures.
   }
   document.querySelectorAll("[data-noe-composer] textarea").forEach((area) => {
-    area.style.height = "auto";
+    if (composers.get(area)?.key !== key) return;
+    if (submitted !== undefined && area.value === submitted) area.value = "";
+    autosize(area);
   });
 }
 

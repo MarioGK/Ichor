@@ -47,7 +47,8 @@ public sealed record NoeRunContext(
     NoeRunLimits Limits,
     ConcurrentQueue<string>? Steering = null,
     string? PinnedMemory = null,
-    string? ReasoningEffort = null);
+    string? ReasoningEffort = null,
+    Action? AdoptReadyCompaction = null);
 
 /// <summary>
 /// The native agent loop: one stateless model call per step over the persisted history, tool calls executed
@@ -60,7 +61,7 @@ public sealed class NoeAgentLoop(INoeModelClient model, NoeAgentTools tools, Noe
     {
         var session = run.Session;
         if (input.Count > 0) store.Append(session, input);
-        var specs = run.Authority.AllowWrites ? NoeAgentTools.Specs : NoeAgentTools.ReadOnlySpecs;
+        var specs = NoeAgentTools.ForAuthority(run.Authority);
         var total = default(NoeAgentUsage);
         var calls = 0;
         var overflowRetried = false;
@@ -73,8 +74,7 @@ public sealed class NoeAgentLoop(INoeModelClient model, NoeAgentTools tools, Noe
                 if (calls >= run.Limits.MaxModelCalls)
                     return new(NoeRunStatus.BudgetExceeded, lastText.ToString(), total, calls, ErrorMessage: "Too many model calls in one turn.");
                 DrainSteering(run, session);
-                if (compactor.ShouldCompact(session, run.Endpoint.ModelId))
-                    total += await compactor.CompactAsync(run, ct);
+                run.AdoptReadyCompaction?.Invoke();
 
                 var step = await StepAsync(run, specs, ct);
                 calls++;
@@ -85,28 +85,38 @@ public sealed class NoeAgentLoop(INoeModelClient model, NoeAgentTools tools, Noe
                         return new(NoeRunStatus.Failed, "", total, calls, NoeModelErrorKind.ContextOverflow,
                             "The conversation is too long for this model even after compaction.");
                     overflowRetried = true;
-                    total += await compactor.CompactAsync(run, ct);
+                    var generation = session.Compactions;
+                    run.AdoptReadyCompaction?.Invoke();
+                    if (session.Compactions == generation)
+                        total += await compactor.CompactAsync(run, ct);
+                    if (session.Compactions == generation)
+                        return new(NoeRunStatus.Failed, lastText.ToString(), total, calls, NoeModelErrorKind.ContextOverflow,
+                            "The latest turn exceeds this model’s context window.");
                     continue;
                 }
 
+                NoeChatMessage? answer = null;
                 if (step.Text.Length > 0 || step.Calls.Count > 0)
                 {
                     lastText.Clear().Append(step.Text);
-                    store.Append(session, Assistant(step.Text, step.Calls));
+                    answer = Assistant(step.Text, step.Calls);
                 }
-                store.RecordRun(session, session.LastRunId ?? "", step.Usage.TotalInput);
 
-                if (run.Limits.MaxOutputTokens is { } maxTokens && total.Output > maxTokens ||
-                    run.Limits.MaxCostUsd is { } maxCost && total.CostUsd > maxCost)
+                var overBudget = run.Limits.MaxOutputTokens is { } maxTokens && total.Output > maxTokens ||
+                    run.Limits.MaxCostUsd is { } maxCost && total.CostUsd > maxCost;
+                if (!overBudget && step.Calls.Count == 0 && run.Steering is not { IsEmpty: false })
+                {
+                    var output = lastText.ToString();
+                    store.MarkCompleted(session, output, answer, step.Usage.TotalInput);
+                    return new(NoeRunStatus.Completed, output, total, calls);
+                }
+
+                if (answer is not null) store.Append(session, answer);
+                store.RecordRun(session, session.LastRunId ?? "", step.Usage.TotalInput);
+                if (overBudget)
                 {
                     CloseCalls(session, step.Calls, "Not run: the turn budget was exceeded.");
                     return new(NoeRunStatus.BudgetExceeded, lastText.ToString(), total, calls, ErrorMessage: "Turn budget exceeded.");
-                }
-
-                if (step.Calls.Count == 0)
-                {
-                    if (run.Steering is { IsEmpty: false }) continue;
-                    return new(NoeRunStatus.Completed, lastText.ToString(), total, calls);
                 }
 
                 foreach (var call in step.Calls)
@@ -127,6 +137,7 @@ public sealed class NoeAgentLoop(INoeModelClient model, NoeAgentTools tools, Noe
         }
         catch (NoeModelException e)
         {
+            CloseOpenCalls(session, "The model turn failed.");
             return new(NoeRunStatus.Failed, lastText.ToString(), total, calls, e.Kind, e.Message);
         }
     }
@@ -160,7 +171,7 @@ public sealed class NoeAgentLoop(INoeModelClient model, NoeAgentTools tools, Noe
     {
         var request = new NoeModelRequest(run.Endpoint, run.Credential, compactor.SystemPrompt(run),
             run.Session.Messages.ToArray(), specs, run.Limits.MaxOutputTokensPerCall,
-            CacheKey: run.Session.SessionId, ReasoningEffort: run.ReasoningEffort);
+            CacheKey: $"{run.Session.SessionId}:{run.Endpoint.ProviderKey}:{run.Endpoint.ModelId}", ReasoningEffort: run.ReasoningEffort);
         var text = new StringBuilder();
         var calls = new List<NoeModelEvent.ToolCall>();
         NoeAgentUsage usage = default;
@@ -199,6 +210,11 @@ public sealed class NoeAgentLoop(INoeModelClient model, NoeAgentTools tools, Noe
         {
             // Keep what the viewer already saw so the next turn's history matches the transcript.
             if (text.Length > 0) store.Append(run.Session, NoeChatMessage.AssistantText(text + "\n\n[interrupted]"));
+            throw;
+        }
+        catch (NoeModelException)
+        {
+            if (text.Length > 0) store.Append(run.Session, NoeChatMessage.AssistantText(text + "\n\n[response interrupted]"));
             throw;
         }
         finally

@@ -29,14 +29,14 @@ Status counts use the first mark in each row's status cell (`✅ ⭐` counts as 
 | 4 Keyboard & command palette | `packages/contracts/src/keybindings.ts` (~100 command ids) | 10 | 2 | 4 | 4 | 0 | 0 |
 | 5 Git / VCS / worktrees / PRs | `rpc.ts` `vcs.*`, `git.*`, `pullRequests.*` (~45 methods), `review.*` | 16 | 1 | 9 | 5 | 0 | 1 |
 | 6 Providers & models | `apps/server/src/provider/builtInDrivers.ts`, `packages/provider-*` | 16 | 1 | 9 | 5 | 0 | 1 |
-| 7 Tools / MCP / agent orchestration | `apps/server/src/mcp/**` | 12 | 1 | 3 | 6 | 1 | 1 |
+| 7 Tools / MCP / agent orchestration | `apps/server/src/mcp/**` | 12 | 1 | 4 | 5 | 1 | 1 |
 | 8 Automation | `scheduledTasks.*`, `workflows.*`, `issues.*` | 10 | 0 | 5 | 3 | 1 | 1 |
 | 9 Terminal, preview, devices | `terminal.*`, `preview.*`, `device.*` | 9 | 1 | 2 | 3 | 2 | 1 |
 | 10 Settings (one row per T3 route) | `apps/web/src/routes/_chat.settings.*.tsx` | 27 | 3 | 9 | 12 | 2 | 1 |
 | 11 Usage, observability, storage | `server.getUsageSummary`, `observability`, `storageCleanup` | 8 | 0 | 3 | 3 | 0 | 2 |
-| **Total** | | **170** | **30** | **71** | **51** | **8** | **10** |
+| **Total** | | **170** | **30** | **72** | **50** | **8** | **10** |
 
-**Against the 160 T3 rows** (Noe-only ⭐ rows excluded): ✅ 30 (19%), 🟡 71 (44%), ❌ 51 (32%), ➖ 8 (5%).
+**Against the 160 T3 rows** (Noe-only ⭐ rows excluded): ✅ 30 (19%), 🟡 72 (45%), ❌ 50 (31%), ➖ 8 (5%).
 Counting every 🟡 as half, Noe covers about **41%** of the T3 surface enumerated here (baseline audit earlier today: 31%).
 
 Noe uses one project bot across multiple repositories. The native runtime handles production chat,
@@ -71,10 +71,10 @@ Production chat now runs on the **native agent engine** (`src/Noe.Host/Agents/*`
 |---|---|---|---|---|
 | 2.1 | Create thread / new chat (`thread.create`, `chat.new`) | `orchestrationV2.ts` | ✅ | `/cmd/projects`, `/cmd/projects/{slug}/threads`, `NewProjectModal.razor`. Threads are project-scoped; no project-less chat. |
 | 2.2 | Send message / start run (`message.dispatch`, `run.created`) | | ✅ | `NoeAppState.SendMessageAsync` → durable admission (`LiveDispatch.cs`) → `NoeAgentSessionDispatcher` → `NoeAgentLoop`. Transcripts persist as JSONL under `<data>/agents/` (`NoeAgentSessionStore.cs`). |
-| 2.3 | Queue while running; edit / reorder / cancel queued | | 🟡 | Queue + discard + promote (`/cmd/threads/{id}/queue`, `/queue/{msg}/{discard,promote}`). Missing: **edit** and **reorder**. |
+| 2.3 | Queue while running; edit / reorder / cancel queued | | 🟡 | The composer queues, lists, discards and manually sends private drafts using their stored turn options. Editing, reordering and automatic delivery remain open. |
 | 2.4 | Steer (`queued-message.promote-to-steer`) | | ✅ | `/cmd/threads/{id}/steer`, composer steer; native dispatcher maps it to `ThreadCommandKind.Steer`. |
 | 2.5 | Interrupt / stop (`run.interrupt`, `thread.stop`, `thread.interrupt.unresponsive`) | | 🟡 | Native `NoeAgentEngine.InterruptAsync` via the dispatcher. Missing: force-stop for an unresponsive provider. |
-| 2.6 | Compaction (`compaction`, idle/background settings) | | ✅ | `/cmd/threads/{id}/compact`; native in-place compaction (`NoeAgentCompactor.cs`) + workboard watermark hook keeping soul, checklist and repo map. |
+| 2.6 | Compaction (`compaction`, idle/background settings) | | ✅ | The native engine prepares summaries in the background and verifies the original message prefix before adoption. It preserves newer turns, tool pairs, the durable journal and pinned project memory. Manual compaction works after restart. |
 | 2.7 | Settle / unsettle / auto-settle | | 🟡 | `/cmd/threads/{id}/settle` only. Missing: unsettle, auto-settle on merge / after N days. |
 | 2.8 | Archive / unarchive / delete (`thread.archive`, `thread.delete`) | | 🟡 | Personal archive per viewer (`NoeThreadPreference.ArchivedAt`, sidebar "Hidden" toggle, `NoeThreadArrangement.cs`). It does not change the thread for others. Missing: shared archive, delete. |
 | 2.9 | Pin / unpin / reorder pins | | 🟡 | Personal pin (`PinnedAt`, pinned rows sort first). Missing: manual pin reorder. |
@@ -84,10 +84,10 @@ Production chat now runs on the **native agent engine** (`src/Noe.Host/Agents/*`
 | 2.13 | Rename / regenerate title | `threadTitle.ts` | 🟡 | Personal alias only (`NoeThreadPreference.Alias`, ≤120 chars). Missing: shared rename, generated titles. |
 | 2.14 | Fork thread (`thread.fork`) | | ❌ | — |
 | 2.15 | Per-turn checkpoints + rollback / undo | `apps/server/src/checkpointing` | 🟡 | `/cmd/checkpoints/{id}/rollback` + `Noe.Agents/Checkpoints/CheckpointRollbackService.cs`. Missing: "undo this turn" in `BotStream.razor`, checkpoint diff preview. |
-| 2.16 | Model selection per thread | `ChatView.modelPick` | ✅ | Composer model picker (`VoiceComposer.razor`, `NoeTurnSelection`), validated against the workspace catalog; native engine pins provider/model on the session (`NoeAgentEngine.Select`, `store.SetModel`). |
+| 2.16 | Model selection per thread | `ChatView.modelPick` | ✅ | The composer filters the enabled catalog locally. SQLite stores provider, model and reasoning effort by workspace and project bot. Switching back to the team default clears the pin. |
 | 2.17 | Reasoning effort (`composer.effort`, `increase/decreaseEffort`) | `keybindings.ts` | ✅ | Composer effort control → `LiveTurnOptions.ReasoningEffort` → `NoeAgentLoop` (`low`…`xhigh`). Missing: effort keybindings. |
 | 2.18 | Runtime mode / interaction mode (plan vs build, approval policy) | | 🟡 | Composer Plan/Build toggle; native dispatcher runs plan turns with `AllowWrites: false` and `LiveDispatch` adds a plan instruction. Missing: approval-policy modes. |
-| 2.19 | Provider switch mid-thread with context handoff | | 🟡 | Picking another provider re-pins the session; the native transcript is provider-neutral. Missing: explicit handoff event/notice. |
+| 2.19 | Provider switch mid-thread with context handoff | | 🟡 | Provider changes keep the journal, summary and recent turns. The picker confirms the next model and the audit log records the change. Cross-machine handoff remains separate (1.8). |
 | 2.20 | Runtime requests: approvals & user input (`runtime-request.respond`) | | 🟡 | Needs You (`/cmd/needs-you/{id}/*`, `NeedsYouPanel.razor`, ⭐ claim/release). **Native agents have no `request_user_input` or approval tool** (`NoeAgentTools.cs`), so a running agent cannot raise one. |
 | 2.21 | Plan updates rendering (`plan.updated`) | | 🟡 | Mission checklist is project-level, not per-run plan. |
 | 2.22 | Subagents tree + stop subagent | | 🟡 | Worker thread tree, spawn, `/p/{Slug}/t/{WorkerThreadId}`, swarm cancel; workers run on `NoeAgentBranchRunner`. Missing: `swarm/pause` (unhandled). |
@@ -184,14 +184,13 @@ Production chat now runs on the **native agent engine** (`src/Noe.Host/Agents/*`
 
 ## 7. Tools, MCP, agent-facing orchestration
 
-Native agent tool set (`NoeAgentTools.cs`): `read_file`, `list_files`, `search`, `write_file`, `edit_file`, all scoped and
-secret-redacted. There is **no shell/command tool**, no MCP bridge and no `request_user_input`.
+The file tools in `NoeAgentTools.cs` read, list, search, write and edit within the workspace. Eligible project bot turns also have the three worker tools in row 7.3. There is **no shell/command tool**, no MCP bridge and no `request_user_input`.
 
 | # | T3 feature | T3 source | Noe | Evidence / exact gap |
 |---|---|---|---|---|
 | 7.1 | MCP servers for agents: add / import / OAuth / per-project disable | `mcp/AgentMcpServers.ts` | 🟡 | `/cmd/mcp/*`, `/settings/mcp`. **Configured servers are not exposed to native agents.** Missing: per-project disable, tool approval memory. |
 | 7.2 | MCP gateway | `McpGateway.ts` | ❌ | — |
-| 7.3 | Orchestrator MCP for agents (`delegate_task`, `task_status`, …) | `mcp/OrchestratorMcpService.ts` | ❌ | Workers are spawned by the bot (`FanOutDispatcher.cs` → `NoeAgentBranchRunner`), but agents get no tool to delegate or inspect threads. |
+| 7.3 | Orchestrator MCP for agents (`delegate_task`, `task_status`, …) | `mcp/OrchestratorMcpService.ts` | 🟡 | Native project bots can use `delegate_task`, `task_status` and `task_cancel` on authorized build turns. Each turn has three durable slots. Workers receive recent parent context and report results back for the next turn. Remote delegation, separate worktrees, automatic parent continuation and the full T3 MCP surface remain open. |
 | 7.4 | `send_to_user`, `request_secret` tools | `toolkits/message` | 🟡 | `/cmd/secrets/request-fulfill` route exists; no agent-callable tool for either. |
 | 7.5 | HTML preview / render tool | `htmlRender/` | ❌ | — |
 | 7.6 | Browser preview automation for agents | `PreviewAutomationBroker.ts` | ❌ | — |
@@ -286,10 +285,10 @@ MCP, Members & Shares, Fleet & Spend, Sandboxes, Events, Analytics, Audit, Recov
 Ranked by impact. Each can be acted on independently of the parity rows.
 
 ### R1 (runtime, highest): native agents can read and edit files but cannot act
-- `NoeAgentTools.ExecuteAsync` dispatches only `read_file`, `list_files`, `search`, `write_file`, `edit_file`.
+- Native agents have scoped file tools. Project bots can also delegate work and read task status.
 - No shell/command tool, so agents cannot build, test, run git, or verify their own edits. Fan-out workers
   (`NoeAgentBranchRunner`) inherit the same limit.
-- No MCP bridge (7.1), no `request_user_input` / approvals (2.20), no orchestrator tools (7.3).
+- No MCP bridge (7.1), no `request_user_input` / approvals (2.20), partial orchestration (7.3).
 - Fix: add a sandbox-scoped `run_command` (first implement authorized build/test actions in the guest and bind each checkout to a workspace), then MCP tool exposure,
   then a Needs-You-backed `request_user_input`. Effort: M for `run_command` with policy; M for MCP.
 

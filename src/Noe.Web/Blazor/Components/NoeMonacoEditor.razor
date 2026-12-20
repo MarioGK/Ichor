@@ -1,35 +1,106 @@
-@* Self-hosted Monaco Editor 0.58.0 (/vendor/monaco/vs, zero CDN) with JetBrains Mono, the OLED theme,
-   language switcher, word wrap, dirty indicator and Ctrl+S save. *@
-<div class="noe-monaco @Class" data-noe-monaco="editor" data-language="@_language" data-dirty="@(_dirty ? "true" : "false")">
+@* Self-hosted Monaco Editor 0.58.0 (/vendor/monaco/vs, zero CDN) with JetBrains Mono, the OLED theme, a truncating
+   path breadcrumb, language switcher, find, word wrap, dirty indicator, Ctrl+S save and crash-safe unsaved drafts. *@
+<div class="noe-monaco @Class" data-noe-monaco="editor" data-language="@_language" data-dirty="@(_dirty ? "true" : "false")"
+     data-autoheight="@(AutoHeight ? "true" : null)" data-compact="@(!ShowLanguagePicker && !ShowWrapToggle ? "true" : null)">
     @if (ShowToolbar)
     {
-        <div class="noe-monaco__toolbar">
-            <span class="noe-monaco__path noe-blz-mono" title="@Path">@(Path ?? "untitled")</span>
-            <span class="noe-monaco__dirty" hidden="@(!_dirty)" aria-live="polite">
-                <span class="noe-monaco__dirtydot" aria-hidden="true"></span>Unsaved
-            </span>
-            <span class="noe-monaco__spacer"></span>
-            <label class="noe-monaco__langpick">
-                <span class="noe-sr-only">Language</span>
-                <select class="noe-select noe-monaco__lang" value="@_language" @onchange="ChangeLanguageAsync" aria-label="Editor language">
-                    @foreach (var (id, label) in NoeLanguages.All)
+        <div class="noe-monaco__toolbar" role="group" aria-label="@($"{FileName} editor")">
+            @ToolbarStart
+            @{ var dirs = Directories; }
+            <div class="noe-monaco__crumbs noe-blz-mono" title="@(Path ?? "untitled")">
+                @if (dirs.Length > 0)
+                {
+                    <span class="noe-monaco__crumbdirs"><bdi>@foreach (var dir in dirs)
                     {
-                        <option value="@id">@label</option>
-                    }
-                </select>
-            </label>
-            <button type="button" class="noe-btn noe-btn--ghost noe-btn--sm noe-blz-touch" aria-pressed="@(_wordWrap ? "true" : "false")"
-                    @onclick="ToggleWrapAsync" title="Toggle word wrap (Alt+Z)">Wrap</button>
-            @if (!ReadOnly)
-            {
-                <button type="button" class="noe-btn noe-btn--accent noe-btn--sm noe-blz-touch" disabled="@(!_dirty || _saving)"
-                        @onclick="SaveAsync" title="Save (Ctrl+S)">
-                    @(_saving ? "Saving…" : "Save")<kbd class="noe-kbd noe-monaco__kbd">Ctrl S</kbd>
-                </button>
-            }
+                        <span class="noe-monaco__crumbseg">@dir</span><span class="noe-monaco__crumbsep" aria-hidden="true">/</span>
+                    }</bdi></span>
+                }
+                <span class="noe-monaco__crumbfile">@FileName</span>
+            </div>
+            <span class="noe-monaco__dirty" hidden="@(!_dirty)" aria-live="polite" title="Unsaved changes">
+                <span class="noe-monaco__dirtydot" aria-hidden="true"></span><span class="noe-monaco__dirtylabel">Unsaved</span>
+            </span>
+            <div class="noe-monaco__actions">
+                @if (ShowLanguagePicker)
+                {
+                    <label class="noe-monaco__langpick">
+                        <span class="noe-sr-only">Language</span>
+                        <select class="noe-select noe-monaco__lang" value="@_language" @onchange="ChangeLanguageAsync" aria-label="Editor language">
+                            @foreach (var (id, label) in NoeLanguages.All)
+                            {
+                                <option value="@id">@label</option>
+                            }
+                        </select>
+                    </label>
+                }
+                @if (ShowFind)
+                {
+                    <button type="button" class="noe-btn noe-btn--ghost noe-btn--icon noe-btn--sm noe-blz-touch noe-monaco__tool" @onclick="FindAsync"
+                            aria-label="Find in file" title="Find (Ctrl+F)" aria-keyshortcuts="Control+F">
+                        <NoeIcon Name="search" Size="NoeSize.Xs" />
+                    </button>
+                }
+                @if (ShowCopyPath && Path is { Length: > 0 })
+                {
+                    <button type="button" class="noe-btn noe-btn--ghost noe-btn--icon noe-btn--sm noe-blz-touch noe-monaco__tool" @onclick="CopyPathAsync"
+                            aria-label="@($"Copy path {Path}")" title="@(_copied ? "Copied" : "Copy path")">
+                        <NoeIcon Name="@(_copied ? "check" : "copy")" Size="NoeSize.Xs" />
+                    </button>
+                }
+                @if (ShowWrapToggle)
+                {
+                    <button type="button" class="noe-btn noe-btn--ghost noe-btn--sm noe-blz-touch noe-monaco__tool noe-monaco__wrap" aria-pressed="@(_wordWrap ? "true" : "false")"
+                            @onclick="ToggleWrapAsync" title="Toggle word wrap (Alt+Z)" aria-keyshortcuts="Alt+Z" aria-label="Wrap">
+                        <svg class="noe-wrap-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                            <path d="M3 5h18M3 11h14a4 4 0 0 1 0 8h-5m3-3-3 3 3 3M3 17h4" />
+                        </svg>
+                        <span class="noe-wrap-label">Wrap</span><kbd class="noe-kbd noe-monaco__kbd">Alt Z</kbd>
+                    </button>
+                }
+                @ToolbarEnd
+                @if (!ReadOnly)
+                {
+                    <button type="button" class="noe-btn noe-btn--accent noe-btn--sm noe-blz-touch noe-monaco__save" disabled="@(!_dirty || _saving)"
+                            @onclick="SaveAsync" title="Save (Ctrl+S)" aria-keyshortcuts="Control+S">
+                        @(_saving ? "Saving…" : "Save")<kbd class="noe-kbd noe-monaco__kbd">Ctrl S</kbd>
+                    </button>
+                }
+            </div>
         </div>
     }
-    <div class="noe-monaco__surface" style="@($"height:{Height}")">
+    @if (_notice is { } notice)
+    {
+        <div class="noe-monaco__notice" role="status" data-notice="@notice">
+            <span class="noe-monaco__noticetext">
+                @(notice switch
+                {
+                    "external" => "This file changed outside the editor while you had unsaved edits.",
+                    "conflict" => "You have unsaved edits from earlier, but the file changed since.",
+                    _ => "Restored your unsaved edits."
+                })
+            </span>
+            <span class="noe-monaco__noticeactions">
+                @switch (notice)
+                {
+                    case "external":
+                        <button type="button" class="noe-btn noe-btn--ghost noe-btn--sm noe-blz-touch" @onclick="KeepMine">Keep mine</button>
+                        <button type="button" class="noe-btn noe-btn--sm noe-blz-touch" @onclick="LoadLatestAsync">Load latest</button>
+                        break;
+                    case "conflict":
+                        <button type="button" class="noe-btn noe-btn--ghost noe-btn--sm noe-blz-touch" @onclick="() => DiscardDraftAsync(revert: false)">Discard</button>
+                        <button type="button" class="noe-btn noe-btn--sm noe-blz-touch" @onclick="RestoreDraftAsync">Restore my edits</button>
+                        break;
+                    default:
+                        <button type="button" class="noe-btn noe-btn--ghost noe-btn--sm noe-blz-touch" @onclick="() => DiscardDraftAsync(revert: true)">Discard edits</button>
+                        <button type="button" class="noe-btn noe-btn--ghost noe-btn--icon noe-btn--sm noe-blz-touch" aria-label="Dismiss" @onclick="DismissNotice">
+                            <NoeIcon Name="x" Size="NoeSize.Xs" />
+                        </button>
+                        break;
+                }
+            </span>
+        </div>
+    }
+    <div class="noe-monaco__surface" style="@(AutoHeight ? null : $"height:{Height}")">
         <div class="noe-monaco__host" @ref="_host" role="presentation"></div>
         <pre class="noe-monaco__fallback" aria-label="@(AriaLabel ?? "Code")"><code class="@($"language-{_language}")">@Value</code></pre>
     </div>
@@ -47,11 +118,14 @@
     private bool _wordWrap;
     private bool _dirty;
     private bool _saving;
+    private bool _copied;
+    private string? _notice;
 
 
     [Parameter] public string? Value { get; set; }
     [Parameter] public string Language { get; set; } = "csharp";
     [Parameter] public string? Path { get; set; }
+    [Parameter] public int?[]? SourceLines { get; set; }
     [Parameter] public bool ReadOnly { get; set; }
     [Parameter] public string? Placeholder { get; set; }
     [Parameter] public bool WordWrap { get; set; }
@@ -62,6 +136,37 @@
     [Parameter] public Func<string, Task<bool>>? OnSave { get; set; }
     [Parameter] public EventCallback<bool> OnDirtyChanged { get; set; }
     [Parameter] public EventCallback<string> OnLanguageChanged { get; set; }
+
+    /// <summary>Show the language picker (hide it for files whose language never changes, such as SOUL.md).</summary>
+    [Parameter] public bool ShowLanguagePicker { get; set; } = true;
+    [Parameter] public bool ShowWrapToggle { get; set; } = true;
+    [Parameter] public bool ShowFind { get; set; } = true;
+    [Parameter] public bool ShowCopyPath { get; set; }
+    /// <summary>Grow with the content between <see cref="MinHeight"/> and <see cref="MaxHeight"/> pixels instead of a fixed <see cref="Height"/>.</summary>
+    [Parameter] public bool AutoHeight { get; set; }
+    [Parameter] public int MinHeight { get; set; } = 120;
+    [Parameter] public int MaxHeight { get; set; } = 480;
+    /// <summary>Stable key (scope + path) under which unsaved edits survive disposal, file switches and reloads.</summary>
+    [Parameter] public string? DraftKey { get; set; }
+    /// <summary>Leading toolbar content (for example a file-tree toggle).</summary>
+    [Parameter] public RenderFragment? ToolbarStart { get; set; }
+    /// <summary>Extra toolbar actions rendered before Save.</summary>
+    [Parameter] public RenderFragment? ToolbarEnd { get; set; }
+
+    private string FileName
+    {
+        get
+        {
+            if (Path is not { Length: > 0 } path)
+                return "untitled";
+            var name = path[(path.LastIndexOf('/') + 1)..];
+            return name.Length > 0 ? name : path;
+        }
+    }
+
+    private string[] Directories => Path is { Length: > 0 } p && p.LastIndexOf('/') is > 0 and var cut
+        ? p[..cut].Split('/', StringSplitOptions.RemoveEmptyEntries)
+        : [];
 
     private static readonly IReadOnlySet<NoeStateArea> EmptyAreas = new HashSet<NoeStateArea>();
     protected override IReadOnlySet<NoeStateArea>? ObservedAreas => EmptyAreas;
@@ -87,9 +192,21 @@
 
         if (!_saving && !string.Equals(_appliedValue, Value, StringComparison.Ordinal))
         {
-            _appliedValue = Value;
-            await InvokeModuleVoidAsync("/js/noe-monaco.js", "setValue", _editorId, Value ?? string.Empty);
-            _dirty = false;
+            if (_dirty)
+            {
+                // Never overwrite unsaved typing: ask instead.
+                if (_notice != "external")
+                {
+                    _notice = "external";
+                    StateHasChanged();
+                }
+            }
+            else
+            {
+                _appliedValue = Value;
+                await InvokeModuleVoidAsync("/js/noe-monaco.js", "setValue", _editorId, Value ?? string.Empty);
+                _dirty = false;
+            }
         }
 
         if (!string.Equals(_appliedLanguage, Language, StringComparison.Ordinal))
@@ -107,9 +224,12 @@
             value = Value ?? string.Empty,
             language = _language,
             readOnly = ReadOnly,
+            sourceLines = SourceLines,
             wordWrap = _wordWrap,
             placeholder = Placeholder,
-            ariaLabel = AriaLabel ?? Path ?? "Code editor"
+            ariaLabel = AriaLabel ?? Path ?? "Code editor",
+            draftKey = ReadOnly ? null : DraftKey,
+            autoHeight = AutoHeight ? new { min = MinHeight, max = MaxHeight } : null
         });
         if (_disposed)
         {
@@ -189,6 +309,99 @@
 
     private Task SaveAsync() => NotifySaveRequested();
 
+    private async Task FindAsync()
+    {
+        if (_editorId is not null)
+            await InvokeModuleAsync<bool>("/js/noe-monaco.js", "runAction", _editorId, "actions.find");
+    }
+
+    private async Task CopyPathAsync()
+    {
+        if (Path is not { Length: > 0 } path)
+            return;
+        _copied = await InvokeModuleAsync<bool>("/js/noe-ui.js", "copyText", path);
+        if (!_copied)
+            return;
+        StateHasChanged();
+        await Task.Delay(1400);
+        if (_disposed)
+            return;
+        _copied = false;
+    }
+
+    /// <summary>Replaces the whole document as one undoable, unsaved edit (for templates) and focuses the editor.</summary>
+    public async Task<bool> ReplaceContentAsync(string text)
+    {
+        if (_editorId is null || ReadOnly)
+            return false;
+        return await InvokeModuleAsync<bool>("/js/noe-monaco.js", "replaceAll", _editorId, text);
+    }
+
+    /// <summary>Moves keyboard focus into the editor.</summary>
+    public async Task FocusEditorAsync()
+    {
+        if (_editorId is not null)
+            await InvokeModuleVoidAsync("/js/noe-monaco.js", "focus", _editorId);
+    }
+
+    private void DismissNotice() => _notice = null;
+
+    private async Task LoadLatestAsync()
+    {
+        _notice = null;
+        _appliedValue = Value;
+        if (_editorId is not null)
+        {
+            await InvokeModuleVoidAsync("/js/noe-monaco.js", "discardDraft", _editorId, false);
+            await InvokeModuleVoidAsync("/js/noe-monaco.js", "setValue", _editorId, Value ?? string.Empty);
+        }
+        await OnMonacoDirty(false);
+    }
+
+    private void KeepMine()
+    {
+        // Keep the unsaved buffer; the next save overwrites the newer content on purpose.
+        _notice = null;
+        _appliedValue = Value;
+    }
+
+    private async Task RestoreDraftAsync()
+    {
+        _notice = null;
+        if (_editorId is not null)
+            await InvokeModuleAsync<bool>("/js/noe-monaco.js", "restoreDraft", _editorId);
+    }
+
+    private async Task DiscardDraftAsync(bool revert)
+    {
+        _notice = null;
+        if (_editorId is not null)
+            await InvokeModuleAsync<bool>("/js/noe-monaco.js", "discardDraft", _editorId, revert);
+        // Let the host refresh any "unsaved" markers (for example the file tree dot).
+        if (!_disposed)
+            await OnDirtyChanged.InvokeAsync(_dirty);
+    }
+
+    [JSInvokable]
+    public Task OnMonacoDraft(string kind)
+    {
+        if (_disposed)
+            return Task.CompletedTask;
+        _notice = kind is "conflict" ? "conflict" : "restored";
+        StateHasChanged();
+        return Task.CompletedTask;
+    }
+
+    [JSInvokable]
+    public Task OnMonacoWrapChanged(bool enabled)
+    {
+        if (_disposed || _wordWrap == enabled)
+            return Task.CompletedTask;
+        _wordWrap = enabled;
+        StateHasChanged();
+        return Task.CompletedTask;
+    }
+
     [JSInvokable]
     public async Task NotifySaveRequested()
     {
@@ -256,7 +469,11 @@
             markedSaved = await InvokeModuleAsync<bool>("/js/noe-monaco.js", "markSaved", _editorId);
 
         if (markedSaved)
+        {
+            if (_notice is "restored" or "conflict" or "external")
+                _notice = null;
             await OnMonacoDirty(false);
+        }
     }
 
     [JSInvokable]

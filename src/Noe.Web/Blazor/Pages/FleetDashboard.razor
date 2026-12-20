@@ -23,7 +23,7 @@
             {
                 <h1>Fleet &amp; Spend</h1>
             }
-            <p class="noe-muted">Server load and AI usage across your workspace.</p>
+            <p class="noe-muted">Server load and spend across all tools in this workspace.</p>
         </div>
         <div class="noe-fleet__actions">
             <span class="noe-blz-live" data-live="@(_realtimeConnected ? "on" : "off")"
@@ -31,7 +31,7 @@
                 <span class="noe-blz-live__dot" aria-hidden="true"></span>@(_realtimeConnected ? "Live stream" : "Snapshot")
             </span>
             <span class="noe-fleet__pill" data-mode="@ModeKey">
-                @(_mode switch { FleetMode.Preview => "Preview baseline", FleetMode.Live => "Live telemetry", _ => "Telemetry unavailable" })
+                @(_mode switch { FleetMode.Preview => "Demo data", FleetMode.Live => "Live telemetry", _ => "Telemetry unavailable" })
             </span>
             <time class="noe-faint noe-blz-mono" datetime="@_snapshot.CapturedAt.ToString("O", CultureInfo.InvariantCulture)">
                 Updated @_snapshot.CapturedAt.ToString("HH:mm:ss", CultureInfo.InvariantCulture) UTC
@@ -49,12 +49,12 @@
 
     <section class="noe-fleet__kpis" aria-label="Fleet overview">
         <article class="noe-fleet__kpi" data-kpi="today-spend">
-            <span class="noe-label">Today Spend</span>
+            <span class="noe-label">Today’s spend</span>
             <strong class="noe-fleet__kpival noe-blz-mono noe-num">@Usd(_snapshot.TodaySpendUsd)</strong>
             <span class="noe-fleet__kpisub noe-blz-mono noe-num">@_snapshot.SpendByTool.Count tools tracked</span>
         </article>
         <article class="noe-fleet__kpi" data-kpi="thirty-day-spend">
-            <span class="noe-label">30-Day Spend</span>
+            <span class="noe-label">30-day spend</span>
             <strong class="noe-fleet__kpival noe-blz-mono noe-num">@(_snapshot.Live is not null && _snapshot.Trend is not { Count: > 0 } ? "—" : Usd(_snapshot.ThirtyDaySpendUsd))</strong>
             <span class="noe-fleet__kpisub noe-blz-mono noe-num">
                 @if (_snapshot.Live is { } live)
@@ -105,7 +105,7 @@
                             <div class="noe-fleet__serverid">
                                 <span class="noe-fleet__dot" data-status="@server.StatusKey" data-active="@(activePulse ? "true" : "false")"
                                       title="@server.StatusLabel" aria-hidden="true"></span>
-                                <h3 class="noe-fleet__host noe-blz-mono">@server.Hostname</h3>
+                                <h3 class="noe-fleet__host noe-blz-mono" title="@server.Hostname">@server.Hostname</h3>
                                 <span class="noe-chip noe-fleet__role">@server.Role</span>
                             </div>
                             <span class="noe-faint noe-blz-mono noe-num" title="Server uptime">@server.UptimeDisplay</span>
@@ -418,6 +418,11 @@
 
     protected override async Task OnInitializedAsync()
     {
+        if (!Embedded && Nav is { } navigation && new Uri(navigation.Uri).AbsolutePath.TrimEnd('/') == "/fleet")
+        {
+            navigation.NavigateTo("/settings/fleet", replace: true);
+            return;
+        }
         _telemetry = Optional<FleetTelemetryService>();
         _circuit = Optional<NoeCircuitContext>();
         if (_circuit is not null)
@@ -779,7 +784,7 @@
         [
             new("Agent37", 18.40m, 342.80m, 1842, 48_200_000),
             new("T3 Code", 14.25m, 268.50m, 1410, 39_600_000),
-            new("Noe", 9.80m, 194.20m, 1125, 29_100_000),
+            new("Noe", 1.97m, 26.48m, 148, 10_045_000),
             new("OpenCode", 6.15m, 118.40m, 790, 21_400_000),
             new("Claude", 5.30m, 96.75m, 512, 14_800_000),
             new("Codex", 4.10m, 74.60m, 460, 12_900_000),
@@ -789,8 +794,8 @@
 
         IReadOnlyList<FleetModelSpendView> models =
         [
-            new("anthropic", "claude-opus-4-6", 1920, 56_400_000, 468.20m),
-            new("openai", "gpt-5.4", 1680, 49_200_000, 312.40m),
+            new("anthropic", "claude-opus-4-6", 1420, 46_400_000, 368.20m),
+            new("openai", "gpt-5.4", 1203, 40_145_000, 244.68m),
             new("google", "gemini-3.5-pro", 1245, 44_800_000, 198.60m),
             new("anthropic", "claude-sonnet-4-6", 1180, 28_600_000, 142.30m),
             new("openai", "gpt-5.4-mini", 842, 13_800_000, 77.20m)

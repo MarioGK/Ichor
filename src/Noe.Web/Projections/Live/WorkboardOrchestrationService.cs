@@ -138,10 +138,10 @@ public sealed partial class WorkboardOrchestrationService(
         await NotifyAsync(workspace, changes, ct);
     }
 
-    private async Task NotifyAsync(WorkspaceId workspace, List<Change> changes, CancellationToken ct)
+    internal async Task NotifyAsync(WorkspaceId workspace, List<Change> changes, CancellationToken ct)
     {
         var broker = services.GetService<INoeRealtimeBroker>();
-        foreach (var (item, block) in changes)
+        foreach (var (item, _) in changes)
         {
             // Publish Running before submission, which can synchronously record and publish a failure.
             try
@@ -154,13 +154,21 @@ public sealed partial class WorkboardOrchestrationService(
                 services.GetService<ILogger<WorkboardOrchestrationService>>()?.LogWarning(ex,
                     "Failed to publish work item {Id} revision {Revision}", item.WorkItemId, item.Revision);
             }
-            if (block is not null && services.GetService<LiveDispatch>() is { } dispatch)
-                await dispatch.SubmitAsync(item.WorkerThreadId!.Value.Value, block, ct);
         }
+
+        if (services.GetService<LiveDispatch>() is { } dispatch)
+            await Parallel.ForEachAsync(changes.Where(change => change.Block is not null),
+                new ParallelOptions { MaxDegreeOfParallelism = 4, CancellationToken = ct },
+                (change, token) => new ValueTask(dispatch.SubmitAsync(change.Item.WorkerThreadId!.Value.Value, change.Block!, token)));
     }
 
     public async Task<ProjectBotDigest?> BuildBotDigestAsync(ViewerContext viewer, ProjectId projectId, CancellationToken ct = default) =>
         await GetWorkboardAsync(viewer, projectId, ct) is { } snapshot ? Digest(snapshot) : null;
+
+    internal Dictionary<string, ProjectBotDigest> SidebarDigests(ViewerContext viewer,
+        IEnumerable<ProjectId> projects, CancellationToken ct) =>
+        board.SidebarBoards(viewer.WorkspaceId, projects, ct).ToDictionary(
+            b => b.ProjectId.Value, Digest, StringComparer.Ordinal);
 
     private static ProjectBotDigest Digest(WorkboardSnapshot snapshot)
     {

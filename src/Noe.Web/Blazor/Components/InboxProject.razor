@@ -5,7 +5,7 @@
 <div class="noe-inbox-project">
     <div class="noe-inbox-folder">
         <NavLink href="@($"/p/{Project.Slug}")" Match="NavLinkMatch.All" ActiveClass="is-active"
-                 class="noe-rail-row noe-rail-child" @onclick="CloseNav" aria-label="@($"{Project.Name} Bot")">
+                 class="noe-rail-row noe-rail-child" aria-label="@($"{Project.Name} Bot")">
             <NoeIcon Name="folder" Size="NoeSize.Sm" />
             <span class="noe-rail-title">@Project.Name</span>
             @if (Project.OpenNeedsYouCount > 0)
@@ -128,7 +128,7 @@
 
     [Parameter, EditorRequired] public ProjectBotSummary Project { get; set; } = default!;
 
-    /// <summary>Opens the thread list on first render (tests, deep links). The sidebar starts collapsed.</summary>
+    /// <summary>Opens the thread list on first render (tests, deep links). The active project opens when it has worker threads.</summary>
     [Parameter] public bool StartExpanded { get; set; }
 
     private bool _expanded, _loading, _error, _showHidden, _startHandled;
@@ -165,16 +165,17 @@
 
     protected override async Task OnParametersSetAsync()
     {
-        if (StartExpanded && !_startHandled)
+        if (!_startHandled && (StartExpanded || State.FocusedProject?.ProjectId == Project.ProjectId))
         {
             _startHandled = true;
-            _expanded = true;
             await LoadAsync();
+            _expanded = StartExpanded || _threads.Count > 0;
         }
     }
 
     private async Task ToggleAsync()
     {
+        _startHandled = true;
         _expanded = !_expanded;
         _menuFor = _renaming = null;
         if (_expanded) await LoadAsync();

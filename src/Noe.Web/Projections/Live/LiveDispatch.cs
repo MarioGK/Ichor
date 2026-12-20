@@ -71,6 +71,7 @@ internal sealed class LiveDispatch(SqliteLiveWorkspaceStore store, IServiceProvi
 
         string prompt = request.Text;
         if (prompt.Length == 0 && options.VoiceSnippetIds is { Length: > 0 }) prompt = "Respond to the attached voice message.";
+        prompt = LiveWorkerHandoff.WithResults(store, thread, request.MessageId, prompt);
         if (thread.Kind is ThreadKind.Bot or ThreadKind.Subagent or ThreadKind.Specialist)
         {
             var soul = await services.GetRequiredService<INoeBotIntelligenceService>()
@@ -199,7 +200,8 @@ internal sealed class LiveTurnRecorder(LiveTranscriptRecorder inner, LiveWorkspa
 {
     public async Task CompleteAssistantMessageAsync(string threadId, string messageId, string? markdown = null, CancellationToken ct = default)
     {
-        await inner.CompleteAssistantMessageAsync(threadId, messageId, markdown, ct);
+        if (await inner.CompleteAssistantMessageAsync(threadId, messageId, markdown, ct) is { } committed)
+            await board.NotifyAsync(committed.Workspace, committed.Changes, ct);
         try
         {
             if (live.ClaimCompletion(threadId, messageId) is not { } completed) return;
@@ -209,11 +211,7 @@ internal sealed class LiveTurnRecorder(LiveTranscriptRecorder inner, LiveWorkspa
                 await board.TriggerBackgroundCompactionIfNeededAsync(thread.Project, thread.Id, count, ct);
                 await intelligence.NotifyTurnCompletedAsync(thread.Workspace, thread.Project, ct);
             }
-            else
-            {
-                await board.CompleteWorkerThreadAsync(thread.Workspace, thread.Project, thread.Id, false, outcome, ct);
-                await intelligence.NotifyWorkerCompletedAsync(thread.Workspace, thread.Project, outcome, ct);
-            }
+            else await intelligence.NotifyWorkerCompletedAsync(thread.Workspace, thread.Project, outcome, ct);
         }
         catch (Exception ex) when (ex is not OutOfMemoryException && !ct.IsCancellationRequested)
         {
@@ -228,11 +226,17 @@ internal sealed class LiveTurnRecorder(LiveTranscriptRecorder inner, LiveWorkspa
     public Task RecordUsageAsync(string threadId, string model, long inputTokens, long outputTokens, long cachedInputTokens = 0,
         decimal costUsd = 0, CancellationToken ct = default) =>
         inner.RecordUsageAsync(threadId, model, inputTokens, outputTokens, cachedInputTokens, costUsd, ct);
+
+    public async Task RecordCancellationAsync(string threadId, string messageId, CancellationToken ct = default)
+    {
+        if (await inner.RecordCancellationAsync(threadId, messageId, ct) is { } committed)
+            await board.NotifyAsync(committed.Workspace, committed.Changes, ct);
+    }
+
     public async Task RecordErrorAsync(string threadId, string error, CancellationToken ct = default)
     {
-        await inner.RecordErrorAsync(threadId, error, ct);
-        if (live.FailedWorker(threadId) is { } thread)
-            await board.CompleteWorkerThreadAsync(thread.Workspace, thread.Project, thread.Id, true, error, ct);
+        if (await inner.RecordErrorAsync(threadId, error, ct) is { } committed)
+            await board.NotifyAsync(committed.Workspace, committed.Changes, ct);
     }
 }
 

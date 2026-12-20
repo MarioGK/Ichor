@@ -4,30 +4,32 @@
 @using Noe.Web.Projections
 @using Noe.Web.Projections.Live
 @using Noe.Web.Realtime
-@* Settings Hub: Team & Models (isolated per-team subscriptions), Voice (1 → 2 → 3), Repositories, Vault, Policy,
-   Skills, MCP, Members & Shares. *@
-<PageTitle>Settings · Noe</PageTitle>
+@using Noe.Web.Blazor.Components.Settings
+@* Settings Hub: 16 sections in two groups (Workspace, Operations). Team & Models (isolated per-workspace subscriptions),
+   Voice (1 → 2 → 3), Repositories, Reviews, Vault, Policy, Skills, MCP, Members & Shares, plus embedded Fleet & Spend
+   and the operational pages. Navigation lives in SettingsSectionNav; layout polish in css/settings-polish.css. *@
+<PageTitle>@(SettingsSectionCatalog.Find(Tab) is { } titled ? $"{titled.Label} · Settings · Noe" : "Settings · Noe")</PageTitle>
 <SectionContent SectionName="mobile-project">
     <a class="noe-app__mobiletitle" href="/settings">Settings</a>
+    <span class="noe-settings__mobileteam" title="@RoleLabel">@WorkspaceName</span>
+    <a class="noe-btn noe-btn--ghost noe-blz-touch" href="/" aria-label="Close settings"><NoeIcon Name="x" /></a>
 </SectionContent>
 
 <div class="noe-blz-page noe-settings">
     <header class="noe-settings__head">
-        <div>
+        <div class="noe-settings__title">
             <h1>Settings</h1>
-            <p class="noe-muted">@(State.CurrentTeam?.Name ?? State.Catalog?.TeamName ?? "Workspace") · @(State.Viewer?.Role.ToString() ?? "Signed out")</p>
+            <p class="noe-settings__context" data-settings-context>
+                <span class="noe-team__mono" aria-hidden="true">@NoeUiFormat.Monogram(WorkspaceName)</span>
+                <span class="noe-settings__contextname"><span class="noe-sr-only">Workspace: </span>@WorkspaceName</span>
+                <span class="noe-chip" data-role="@RoleKey"><span class="noe-sr-only">Your role: </span>@RoleLabel</span>
+            </p>
         </div>
-        <a class="noe-btn noe-btn--ghost noe-blz-touch" href="/" aria-label="Close settings" title="Back to inbox"><NoeIcon Name="x" /></a>
+        <a class="noe-btn noe-btn--ghost noe-btn--icon noe-blz-touch noe-settings__close" href="/" aria-label="Close settings" title="Back to inbox"><NoeIcon Name="x" /></a>
     </header>
 
-    <div class="noe-settings__search">
-        <NoeIcon Name="search" Size="NoeSize.Sm" />
-        <input type="search" class="noe-input" aria-label="Filter settings" placeholder="Search settings"
-               @bind="_filter" @bind:event="oninput" @bind:after="LoadSearchDataAsync" />
-    </div>
-
     @{
-        var teams = FilterRows(State.Teams, "Teams create team switch", t => $"{t.Name} {t.MyRole}");
+        var teams = FilterRows(State.Teams, "Teams workspaces create team switch account", t => $"{t.Name} {t.MyRole}");
         var providers = FilterRows(Subscriptions, "Team provider subscriptions credentials display name base URL login sign in OpenAI Gemini Claude Codex Anthropic Mistral xAI API key",
             s => $"{s.DisplayName} {s.ProviderKey} {s.ProviderType} {KindLabel(s.Kind)} {s.ApiBaseUrl}");
         var models = FilterRows(State.Catalog?.EnabledModels, "Team & Models enabled models & defaults bot coding compaction",
@@ -46,48 +48,63 @@
         var authority = Matches($"Policy authority {_settings?.AuthorityMode}");
         var merge = Matches("Policy auto-merge");
         var paths = Matches($"Policy protected paths {string.Join(", ", _settings?.DefaultProtectedPaths ?? [])}");
-        var audio = Matches($"Voice input order model audio {_voice?.ActiveModelId}");
-        var browser = Matches("Voice input order browser STT web speech recognition");
-        var proxy = Matches($"Voice input order HomeLab STT proxy {_voice?.HomeLabProxyModel}");
+        var audio = Matches($"Voice input order model audio speech microphone {_voice?.ActiveModelId}");
+        var browser = Matches("Voice input order browser STT web speech recognition microphone");
+        var proxy = Matches($"Voice input order HomeLab STT proxy speech {_voice?.HomeLabProxyModel}");
 
-        var sections = Sections.Where(s => s.Key switch
+        var sections = !Filtering ? SettingsSectionCatalog.All : SettingsSectionCatalog.All.Where(s => s.Key switch
         {
             "team" => teams.Show || providers.Show || models.Show,
             "voice" => audio || browser || proxy,
             "repositories" => repos.Show,
-            "reviews" => Matches("Reviews GitHub pull requests issues checks"),
+            "reviews" => Matches("Reviews GitHub pull requests issues checks token"),
             "vault" => secrets.Show,
             "policy" => rules.Show || authority || merge || paths,
             "skills" => skills.Show,
             "mcp" => servers.Show,
             "members" => members.Show || invites.Show || shares.Show,
-            _ => Matches(s.Label)
+            _ => Matches($"{s.Label} {s.Group} {SearchTerms(s.Key)}")
         }).ToArray();
         var current = Current;
-        var selected = sections.FirstOrDefault(s => s.Key == current, sections.FirstOrDefault());
+        var selected = sections.FirstOrDefault(s => s.Key == current) ?? sections.FirstOrDefault();
     }
 
-    <nav class="noe-settings__tabs" aria-label="Settings sections">
-        @foreach (var (key, label) in sections)
+    <div class="noe-settings__search" role="search">
+        <NoeIcon Name="search" Size="NoeSize.Sm" />
+        <input type="search" class="noe-input" aria-label="Filter settings" placeholder="Search settings" @ref="_searchInput"
+               @bind="_filter" @bind:event="oninput" @bind:after="LoadSearchDataAsync" aria-describedby="noe-settings-matches" />
+        @if (Filtering)
         {
-            @if (!Filtering && key is "team" or "fleet")
-            {
-                <span class="noe-settings-group">@(key == "team" ? "Workspace" : "Operations")</span>
-            }
-            <a class="noe-settings__tab @(key == selected.Key ? "is-active" : null) @SearchHit" href="@($"/settings/{key}")"
-               aria-current="@(key == selected.Key ? "page" : null)" @key="key"><NoeIcon Name="@SectionIcon(key)" Size="NoeSize.Sm" />@label</a>
+            <span class="noe-settings__matches noe-num" aria-hidden="true">@sections.Count / @SettingsSectionCatalog.All.Count</span>
+            <button type="button" class="noe-settings__clear" aria-label="Clear settings search" title="Clear search" @onclick="ClearFilterAsync">
+                <NoeIcon Name="x" Size="NoeSize.Xs" />
+            </button>
         }
-    </nav>
+        <span id="noe-settings-matches" class="noe-sr-only" role="status">@(Filtering ? $"{sections.Count} of {SettingsSectionCatalog.All.Count} sections match" : null)</span>
+    </div>
 
-    <section class="noe-settings__body" aria-label="@(selected.Label ?? "Settings results")">
+    <SettingsSectionNav Sections="sections" SelectedKey="@selected?.Key" Filtering="Filtering" />
+
+    <section class="noe-settings__body" aria-label="@(selected?.Label ?? "Settings results")" data-section="@selected?.Key">
         @if (_error is not null)
         {
             <div class="noe-blz-alert" role="alert">@_error</div>
         }
-        @switch (selected.Key)
+        @* Embedded sections (Reviews, Fleet, operations) introduce themselves with their own heading and subtitle. *@
+        @if (selected is { Scope: not SettingsScope.Activity, Key: not "reviews" })
+        {
+            <p class="noe-settings__scope" data-scope="@selected.Scope.ToString().ToLowerInvariant()">
+                <NoeIcon Name="@ScopeIcon(selected.Scope)" Size="NoeSize.Xs" />
+                <span>@ScopeText(selected)</span>
+            </p>
+        }
+        @switch (selected?.Key)
         {
             case null:
-                <p class="noe-muted" role="status">No matching settings. Try a different term or clear the filter.</p>
+                <SettingsEmptyState Kind="search" Icon="search" Title="@($"No settings match “{_filter.Trim()}”")"
+                                    Body="Try a provider, model, secret or member name, or clear the search to browse all sections.">
+                    <button type="button" class="noe-btn noe-btn--sm noe-blz-touch" @onclick="ClearFilterAsync">Clear search</button>
+                </SettingsEmptyState>
                 break;
 
             case "reviews":
@@ -97,15 +114,15 @@
                 <FleetDashboard Embedded="true" @key="State.CurrentWorkspaceId" />
                 break;
             case "sandboxes" or "recoverability" or "events" or "analytics" or "audit" or "onboarding":
-                <OperationalPages Section="@selected.Key" @key="(State.CurrentWorkspaceId, selected.Key)" />
+                <OperationalPages Section="@selected!.Key" @key="(State.CurrentWorkspaceId, selected.Key)" />
                 break;
             case "team":
                 <div class="noe-settings__grid">
-                    <article class="noe-card @(providers.Show ? SearchHit : null)" hidden="@(!providers.Show)">
+                    <article class="noe-card @(providers.Show ? SearchHit : null)" hidden="@(!providers.Show)" data-settings-card="providers">
                         <header class="noe-card__header">
                             <div>
-                                <h2 class="noe-card__title">Provider subscriptions</h2>
-                                <p class="noe-card__subtitle">API keys and accounts are shared only within this workspace. Only owners can change them.</p>
+                                <h2 class="noe-card__title" id="noe-settings-providers" tabindex="-1" @ref="_providersHeading">Provider subscriptions</h2>
+                                <p class="noe-card__subtitle">Sign in with a CLI subscription or add an API key. Connections stay inside this workspace; only owners can change them.</p>
                             </div>
                             @if (CanManage && Subscriptions.Count > 0 && !_adding)
                             {
@@ -120,7 +137,8 @@
                         }
                         else if (Subscriptions.Count == 0)
                         {
-                            <p class="noe-faint">Ask a workspace owner to connect a provider.</p>
+                            <SettingsEmptyState Kind="providers" Icon="lock" Title="No providers connected"
+                                                Body="Only workspace owners can connect providers. Ask an owner to sign in with a subscription or add an API key." />
                         }
                         <ul class="noe-settings__list" role="list">
                             @foreach (var sub in providers.Rows)
@@ -209,50 +227,85 @@
                         }
                     </article>
 
-                    <article class="noe-card noe-settings__wide @(models.Show ? SearchHit : null)" hidden="@(!models.Show)">
-                        <header class="noe-card__header"><h2 class="noe-card__title">Enabled models &amp; defaults</h2></header>
-                        <div class="noe-table-wrap">
-                            <table class="noe-table noe-table--compact">
-                                <thead><tr><th scope="col">Model</th><th scope="col">Provider</th><th scope="col">Capabilities</th><th scope="col">Role</th></tr></thead>
-                                <tbody>
-                                    @foreach (var model in models.Rows)
-                                    {
-                                        <tr>
-                                            <td class="is-mono">@model.DisplayName</td>
-                                            <td class="is-mono">@model.ProviderKey</td>
-                                            <td>@if (model.SupportsAudioInput) { <span class="noe-vcomposer__audiobadge">audio input</span> }</td>
-                                            <td>
-                                                @if (model.IsDefault) { <span class="noe-chip">Bot</span> }
-                                                @if (model.IsCodingDefault) { <span class="noe-chip">Coding</span> }
-                                                @if (model.IsCompactionDefault) { <span class="noe-chip">Compaction</span> }
-                                            </td>
-                                        </tr>
-                                    }
-                                </tbody>
-                            </table>
-                        </div>
-                        <form class="noe-settings__form" @onsubmit="() => RunAsync(SaveDefaultsAsync)" @onsubmit:preventDefault>
-                            <div class="noe-blz-grid3">
-                                @foreach (var (label, slot) in DefaultSlots)
-                                {
-                                    <label class="noe-field">
-                                        <span class="noe-label">@label default</span>
-                                        <select class="noe-select noe-blz-mono" value="@_defaults[slot]" @onchange="e => _defaults[slot] = e.Value?.ToString() ?? string.Empty">
-                                            <option value="">(unset)</option>
-                                            @foreach (var model in State.Catalog?.EnabledModels ?? [])
-                                            {
-                                                <option value="@($"{model.ProviderKey}|{model.ModelId}")">@model.DisplayName</option>
-                                            }
-                                        </select>
-                                    </label>
-                                }
+                    <article class="noe-card noe-settings__wide @(models.Show ? SearchHit : null)" hidden="@(!models.Show)" data-settings-card="models">
+                        <header class="noe-card__header">
+                            <div>
+                                <h2 class="noe-card__title">Enabled models &amp; defaults</h2>
+                                <p class="noe-card__subtitle">@(State.IsDemo && Subscriptions.Count == 0 ? "Demo models only. No provider account is connected." : "Default models for bots, coding and context compaction.")</p>
                             </div>
-                            <button type="submit" class="noe-btn noe-btn--accent noe-blz-touch" disabled="@(!CanManage)">Save defaults</button>
-                        </form>
+                        </header>
+                        @if (EnabledModelCount == 0)
+                        {
+                            <SettingsEmptyState Kind="models" Icon="bot" Title="No models enabled yet" Body="@ModelsEmptyBody">
+                                @if (CanManage && !providers.Show)
+                                {
+                                    <span class="noe-faint">Clear the search to see provider connections.</span>
+                                }
+                                else if (CanManage)
+                                {
+                                    <button type="button" class="noe-btn noe-btn--sm noe-blz-touch" @onclick="FocusProvidersAsync">
+                                        <NoeIcon Name="arrow-up" Size="NoeSize.Xs" />@(Subscriptions.Count == 0 ? "Connect a provider" : "Review connections")
+                                    </button>
+                                }
+                            </SettingsEmptyState>
+                        }
+                        else
+                        {
+                            <div class="noe-table-wrap">
+                                <table class="noe-table noe-table--compact">
+                                    <thead><tr><th scope="col">Model</th><th scope="col">Provider</th><th scope="col">Capabilities</th><th scope="col">Role</th></tr></thead>
+                                    <tbody>
+                                        @foreach (var model in models.Rows)
+                                        {
+                                            <tr>
+                                                <td class="is-mono">@model.DisplayName</td>
+                                                <td class="is-mono">@model.ProviderKey</td>
+                                                <td>@if (model.SupportsAudioInput) { <span class="noe-vcomposer__audiobadge">audio input</span> }</td>
+                                                <td>
+                                                    @if (model.IsDefault) { <span class="noe-chip">Bot</span> }
+                                                    @if (model.IsCodingDefault) { <span class="noe-chip">Coding</span> }
+                                                    @if (model.IsCompactionDefault) { <span class="noe-chip">Compaction</span> }
+                                                </td>
+                                            </tr>
+                                        }
+                                    </tbody>
+                                </table>
+                            </div>
+                            <form class="noe-settings__form" @onsubmit="() => RunAsync(SaveDefaultsAsync)" @onsubmit:preventDefault>
+                                <div class="noe-blz-grid3">
+                                    @foreach (var (label, slot) in DefaultSlots)
+                                    {
+                                        <label class="noe-field">
+                                            <span class="noe-label">@label default</span>
+                                            <select class="noe-select noe-blz-mono" value="@_defaults[slot]" disabled="@(!CanManage)" @onchange="e => _defaults[slot] = e.Value?.ToString() ?? string.Empty">
+                                                <option value="">Not set</option>
+                                                @foreach (var model in State.Catalog?.EnabledModels ?? [])
+                                                {
+                                                    <option value="@($"{model.ProviderKey}|{model.ModelId}")">@model.DisplayName</option>
+                                                }
+                                            </select>
+                                        </label>
+                                    }
+                                </div>
+                                @if (CanManage)
+                                {
+                                    <button type="submit" class="noe-btn noe-btn--accent noe-blz-touch" disabled="@_saving">Save defaults</button>
+                                }
+                                else
+                                {
+                                    <p class="noe-help">Only workspace owners can change defaults.</p>
+                                }
+                            </form>
+                        }
                     </article>
 
-                    <article class="noe-card @(teams.Show ? SearchHit : null)" hidden="@(!teams.Show)">
-                        <header class="noe-card__header"><h2 class="noe-card__title">Teams</h2></header>
+                    <article class="noe-card @(teams.Show ? SearchHit : null)" hidden="@(!teams.Show)" data-settings-card="teams">
+                        <header class="noe-card__header">
+                            <div>
+                                <h2 class="noe-card__title">Teams</h2>
+                                <p class="noe-card__subtitle">Workspaces your account belongs to. Switching team changes every section in Settings.</p>
+                            </div>
+                        </header>
                         <ul class="noe-settings__list" role="list">
                             @foreach (var team in teams.Rows)
                             {
@@ -355,7 +408,11 @@
                             </select>
                         </label>
                     </header>
-                    @if (repos.Rows.Count == 0) { <p class="noe-muted">No repositories attached to this project.</p> }
+                    @if (repos.Rows.Count == 0)
+                    {
+                        <SettingsEmptyState Kind="repositories" Icon="git-branch" Title="No repositories attached"
+                                            Body="@(State.Projects.Count == 0 ? "Create a project first, then attach the repositories its bot works in." : "Attach a repository to this project with the checklist below.")" />
+                    }
                     <ul class="noe-settings__list" role="list">
                         @foreach (var repo in repos.Rows)
                         {
@@ -376,18 +433,27 @@
             case "vault":
                 <article class="noe-card @SearchHit">
                     <header class="noe-card__header"><h2 class="noe-card__title">Vault</h2><span class="noe-faint">Secret values are never displayed</span></header>
-                    @if (secrets.Rows.Count == 0) { <p class="noe-muted">@(CanManage ? "No workspace secrets stored." : "Only owners can view secret metadata.")</p> }
-                    <div class="noe-table-wrap">
-                        <table class="noe-table noe-table--compact">
-                            <thead><tr><th scope="col">Name</th><th scope="col">Scope</th><th scope="col">Version</th><th scope="col">Rotated</th><th scope="col">Last used by</th></tr></thead>
-                            <tbody>
-                                @foreach (var secret in secrets.Rows)
-                                {
-                                    <tr><td class="is-mono">@secret.Name</td><td>@secret.Scope</td><td class="is-num">v@(secret.Version)</td><td>@secret.RotatedDaysAgo d ago</td><td>@secret.LastUsedBy</td></tr>
-                                }
-                            </tbody>
-                        </table>
-                    </div>
+                    @if (secrets.Rows.Count == 0)
+                    {
+                        <SettingsEmptyState Kind="vault" Icon="key" Title="@(CanManage ? "No secrets stored" : "Secret metadata is owner-only")"
+                                            Body="@(CanManage ? "Secrets that bots and integrations use appear here with their scope, version and last use." : "Only workspace owners can see which secrets exist.")" />
+                    }
+                    <ul class="noe-settings__list" role="list">
+                        @foreach (var secret in secrets.Rows)
+                        {
+                            <li class="noe-settings__row" @key="secret.Name">
+                                <span class="noe-settings__rowmain">
+                                    <strong class="noe-blz-mono">@secret.Name</strong>
+                                    <span class="noe-faint">
+                                        <span class="noe-chip">@secret.Scope</span>
+                                        <span class="noe-blz-mono">v@(secret.Version)</span>
+                                        <span>Rotated @secret.RotatedDaysAgo d ago</span>
+                                        <span>Used by <span class="noe-blz-mono">@secret.LastUsedBy</span></span>
+                                    </span>
+                                </span>
+                            </li>
+                        }
+                    </ul>
                 </article>
                 break;
 
@@ -420,7 +486,11 @@
             case "skills":
                 <article class="noe-card @SearchHit">
                     <header class="noe-card__header"><h2 class="noe-card__title">Installed skills</h2></header>
-                    @if (skills.Rows.Count == 0) { <p class="noe-muted">No skills installed in this workspace.</p> }
+                    @if (skills.Rows.Count == 0)
+                    {
+                        <SettingsEmptyState Kind="skills" Icon="sparkles" Title="No skills installed"
+                                            Body="Skills that bots in this workspace can use appear here with their version and permissions." />
+                    }
                     <ul class="noe-settings__list" role="list">
                         @foreach (var skill in skills.Rows)
                         {
@@ -439,7 +509,11 @@
             case "mcp":
                 <article class="noe-card @SearchHit">
                     <header class="noe-card__header"><h2 class="noe-card__title">MCP servers</h2></header>
-                    @if (servers.Rows.Count == 0) { <p class="noe-muted">No MCP servers configured.</p> }
+                    @if (servers.Rows.Count == 0)
+                    {
+                        <SettingsEmptyState Kind="mcp" Icon="plug" Title="No MCP servers configured"
+                                            Body="MCP servers give bots extra tools. Configured servers appear here with their transport and tool count." />
+                    }
                     <ul class="noe-settings__list" role="list">
                         @foreach (var server in servers.Rows)
                         {
@@ -479,8 +553,12 @@
                     </article>
                     <article class="noe-card @(shares.Show ? SearchHit : null)" hidden="@(!shares.Show)">
                         <header class="noe-card__header"><h2 class="noe-card__title">Shares</h2></header>
-                        @if (shares.Rows.Count == 0) { <p class="noe-muted">No shared links yet.</p> }
-                    <ul class="noe-settings__list" role="list">
+                        @if (shares.Rows.Count == 0)
+                        {
+                            <SettingsEmptyState Kind="shares" Icon="share-2" Title="No shared links yet"
+                                                Body="Links you share from a thread or review appear here, and you can see which are still active." />
+                        }
+                        <ul class="noe-settings__list" role="list">
                             @foreach (var share in shares.Rows)
                             {
                                 <li class="noe-settings__row" data-revoked="@(share.Revoked ? "true" : "false")">
@@ -500,32 +578,52 @@
 </div>
 
 @code {
-    private static readonly (string Key, string Label)[] Sections =
-    [
-        ("team", "Team & Models"),
-        ("voice", "Voice"),
-        ("repositories", "Repositories"),
-        ("reviews", "Reviews"),
-        ("vault", "Vault"),
-        ("policy", "Policy"),
-        ("skills", "Skills"),
-        ("mcp", "MCP"),
-        ("members", "Members & Shares"),
-        ("fleet", "Fleet & Spend"),
-        ("sandboxes", "Sandboxes"),
-        ("events", "Events"),
-        ("analytics", "Analytics"),
-        ("audit", "Audit"),
-        ("recoverability", "Recoverability"),
-        ("onboarding", "Onboarding")
-    ];
-
-    private static string SectionIcon(string key) => key switch
+    private static string SearchTerms(string key) => key switch
     {
-        "team" => "bot", "voice" => "activity", "repositories" => "git-branch", "vault" => "key",
-        "reviews" => "git-pull-request", "policy" => "shield", "skills" => "sparkles", "mcp" => "plug", "members" => "users",
-        "fleet" => "cpu", "sandboxes" => "server", "events" => "zap", "analytics" => "activity",
-        "audit" => "file-code", "recoverability" => "undo-2", _ => "check-circle"
+        "fleet" => "servers cpu memory disk cost spend usage tokens",
+        "sandboxes" => "containers runners images readiness",
+        "events" => "activity log realtime statuses",
+        "analytics" => "cost usage tokens charts",
+        "audit" => "history log outcome who changed",
+        "recoverability" => "backups restore snapshots",
+        "onboarding" => "setup readiness checklist golden image",
+        _ => string.Empty
+    };
+
+    private string WorkspaceName => State.CurrentTeam?.Name ?? State.Catalog?.TeamName ?? "Workspace";
+    private string RoleKey => State.Viewer?.Role.ToString().ToLowerInvariant() ?? "signed-out";
+    private string RoleLabel => State.Viewer?.Role.ToString() ?? "Signed out";
+
+    private static string ScopeIcon(SettingsScope scope) => scope switch
+    {
+        SettingsScope.Project => "folder",
+        SettingsScope.Activity => "activity",
+        SettingsScope.Device => "eye",
+        _ => "users"
+    };
+
+    private string ScopeText(SettingsSection section)
+    {
+        var workspace = State.CurrentTeam?.Name ?? State.Catalog?.TeamName ?? "this workspace";
+        return section.Scope switch
+        {
+            SettingsScope.Project => "Applies to one project at a time. Choose the project below.",
+            SettingsScope.Activity => $"Activity across {workspace}.",
+            SettingsScope.Device => $"Combines this browser’s speech support with the models in {workspace}.",
+            _ when State.Viewer is null => "Sign in to see this workspace’s settings.",
+            _ when CanManage => $"Applies to everyone in {workspace}.",
+            _ => $"Applies to everyone in {workspace}. Workspace owners make changes."
+        };
+    }
+
+    private int EnabledModelCount => State.Catalog?.EnabledModels.Count ?? 0;
+
+    private string ModelsEmptyBody => (Subscriptions.Count, CanManage) switch
+    {
+        (0, true) => "Connect a provider and its models appear here. Then pick the default for bots, coding and compaction.",
+        (0, false) => "Models appear here once a workspace owner connects a provider.",
+        (_, true) => "Your connections have no enabled models yet. Edit a connection and list the models this workspace may use.",
+        _ => "None of this workspace’s connections have enabled models yet. Ask a workspace owner to enable some."
     };
 
     private static readonly (string Label, string Slot)[] DefaultSlots = [("Bot", "bot"), ("Coding", "coding"), ("Compaction", "compaction")];
@@ -572,6 +670,22 @@
     }
 
     private string _filter = string.Empty;
+    private ElementReference _searchInput;
+    private ElementReference _providersHeading;
+
+    private async Task ClearFilterAsync()
+    {
+        _filter = string.Empty;
+        await TryFocusAsync(_searchInput);
+    }
+
+    private Task FocusProvidersAsync() => TryFocusAsync(_providersHeading);
+
+    private static async Task TryFocusAsync(ElementReference element)
+    {
+        try { await element.FocusAsync(); }
+        catch (Exception ex) when (ex is JSException or JSDisconnectedException or InvalidOperationException or TaskCanceledException) { }
+    }
     private Task? _searchData;
     private bool Filtering => !string.IsNullOrWhiteSpace(_filter);
     private string? SearchHit => Filtering ? "noe-search-hit" : null;
@@ -602,7 +716,7 @@
 
     protected override IReadOnlySet<NoeStateArea>? ObservedAreas => Areas;
 
-    private string Current => Sections.Any(s => s.Key == Tab) ? Tab! : "team";
+    private string Current => SettingsSectionCatalog.Resolve(Tab).Key;
     private IReadOnlyList<TeamSubscriptionSummaryDto> Subscriptions => State.Catalog?.Subscriptions ?? [];
     private SeededWorkspaceDetail? Workspace => _workspace;
 
@@ -710,20 +824,8 @@
         }
     }
 
-    private string? _visibleSection;
-
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
-        if (_visibleSection != Current && !Filtering)
-        {
-            _visibleSection = Current;
-            await InvokeModuleVoidAsync("/js/noe-ui.js", "revealSettingsTab");
-        }
-        else if (Filtering)
-        {
-            _visibleSection = null;
-        }
-
         if ((Current == "voice" || Filtering) && _browserStt is null)
         {
             var probe = await InvokeModuleAsync<VoiceProbe?>("/js/noe-ui.js", "voiceProbe");

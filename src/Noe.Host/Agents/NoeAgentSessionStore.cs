@@ -30,12 +30,13 @@ public sealed class NoeAgentSession
     public int Compactions { get; internal set; }
     public string? LastRunId { get; internal set; }
     public long? LastInputTokens { get; internal set; }
+    internal int? LatestRunStart { get; set; }
+    internal string? CompletedOutput { get; set; }
     public List<NoeChatMessage> Messages { get; } = [];
 }
 
 /// <summary>
-/// One append-only JSON-lines journal per thread under <c>agents/&lt;workspace&gt;/</c>. Compaction rewrites the
-/// file atomically. Replay ignores a torn final line and closes tool calls a crash left without results.
+/// One append-only JSON-lines journal per thread under <c>agents/&lt;workspace&gt;/</c>. Compaction appends a checkpoint and keeps the original transcript. Replay ignores a torn final line and closes tool calls a crash left without results.
 /// </summary>
 public sealed class NoeAgentSessionStore(string root)
 {
@@ -82,7 +83,7 @@ public sealed class NoeAgentSessionStore(string root)
         var path = FilePath(workspace, thread);
         if (!File.Exists(path)) return null;
         NoeAgentSession? session = null;
-        foreach (var line in File.ReadLines(path))
+        foreach (var line in ReadRecords(path))
         {
             if (line.Length == 0) continue;
             Entry? entry;
@@ -105,7 +106,26 @@ public sealed class NoeAgentSessionStore(string root)
                     session.Messages.Clear();
                     if (entry.Kept is { } kept) session.Messages.AddRange(kept.Select(k => k.ToMessage()));
                     break;
+                case "c" when session is not null && entry.Count is { } count:
+                    CloseDanglingToolCalls(session.Messages);
+                    if (count <= 0 || count >= session.Messages.Count || entry.Text is null)
+                        throw new InvalidDataException("Invalid agent compaction checkpoint.");
+                    ApplyCompaction(session, entry.Text, count);
+                    break;
+                case "b" when session is not null && entry.Kept is { } input:
+                    CloseDanglingToolCalls(session.Messages, session.LatestRunStart ?? 0);
+                    session.LatestRunStart = session.Messages.Count;
+                    session.Messages.AddRange(input.Select(m => m.ToMessage()));
+                    session.LastRunId = entry.Text;
+                    session.CompletedOutput = null;
+                    break;
+                case "d" when session is not null:
+                    if (entry.Message is { } answer) session.Messages.Add(answer.ToMessage());
+                    session.CompletedOutput = entry.Text;
+                    session.LastInputTokens = entry.Tokens;
+                    break;
                 case "p" when session is not null:
+                    session.LastInputTokens = null;
                     session.ProviderKey = entry.Provider ?? session.ProviderKey;
                     session.ModelId = entry.Model ?? session.ModelId;
                     break;
@@ -116,15 +136,15 @@ public sealed class NoeAgentSessionStore(string root)
             }
         }
         if (session is null) throw new InvalidDataException("Agent journal has no header.");
-        CloseDanglingToolCalls(session.Messages);
+        CloseDanglingToolCalls(session.Messages, session.LatestRunStart ?? 0);
         return session;
     }
 
     /// <summary>Every tool call must be answered before the next model call. A crash can leave some open.</summary>
-    internal static List<NoeChatMessage> CloseDanglingToolCalls(List<NoeChatMessage> messages)
+    internal static List<NoeChatMessage> CloseDanglingToolCalls(List<NoeChatMessage> messages, int start = 0)
     {
         var added = new List<NoeChatMessage>();
-        for (var i = 0; i < messages.Count; i++)
+        for (var i = start; i < messages.Count; i++)
         {
             if (messages[i].Role != NoeChatRole.Assistant) continue;
             var answered = new HashSet<string>(StringComparer.Ordinal);
@@ -146,13 +166,12 @@ public sealed class NoeAgentSessionStore(string root)
 
     public void Append(NoeAgentSession session, IEnumerable<NoeChatMessage> messages)
     {
+        var appended = messages.ToArray();
         using var stream = OpenAppend(session);
-        foreach (var message in messages)
-        {
+        foreach (var message in appended)
             WriteLine(stream, new Entry { T = "m", Message = MessageDto.From(message) });
-            session.Messages.Add(message);
-        }
         stream.Flush(true);
+        session.Messages.AddRange(appended);
     }
 
     public void Append(NoeAgentSession session, NoeChatMessage message) => Append(session, [message]);
@@ -164,20 +183,32 @@ public sealed class NoeAgentSessionStore(string root)
         WriteLine(stream, new Entry { T = "p", Provider = providerKey, Model = modelId });
         stream.Flush(true);
         (session.ProviderKey, session.ModelId) = (providerKey, modelId);
+        session.LastInputTokens = null;
     }
 
-    /// <summary>
-    /// Journal a run's input and its run marker in one flush, input first: a torn write can at worst repeat the
-    /// input on redelivery, never lose it.
-    /// </summary>
+    /// <summary>Store the input and its run marker in the same journal record.</summary>
     public void BeginRun(NoeAgentSession session, string runId, IReadOnlyList<NoeChatMessage> input)
     {
         using var stream = OpenAppend(session);
-        foreach (var message in input) WriteLine(stream, new Entry { T = "m", Message = MessageDto.From(message) });
-        WriteLine(stream, new Entry { T = "r", Text = runId, Tokens = session.LastInputTokens });
+        WriteLine(stream, new Entry { T = "b", Text = runId, Kept = input.Select(MessageDto.From).ToList() });
         stream.Flush(true);
+        session.LatestRunStart = session.Messages.Count;
         session.Messages.AddRange(input);
         session.LastRunId = runId;
+        session.CompletedOutput = null;
+    }
+
+    internal void MarkCompleted(NoeAgentSession session, string output, NoeChatMessage? answer, long inputTokens)
+    {
+        using var stream = OpenAppend(session);
+        WriteLine(stream, new Entry
+        {
+            T = "d", Text = output, Tokens = inputTokens, Message = answer is null ? null : MessageDto.From(answer),
+        });
+        stream.Flush(true);
+        if (answer is not null) session.Messages.Add(answer);
+        session.CompletedOutput = output;
+        session.LastInputTokens = inputTokens;
     }
 
     public void RecordRun(NoeAgentSession session, string runId, long? inputTokens)
@@ -188,28 +219,69 @@ public sealed class NoeAgentSessionStore(string root)
         (session.LastRunId, session.LastInputTokens) = (runId, inputTokens);
     }
 
-    /// <summary>Replace the history with a summary and a kept tail. The rewrite is atomic.</summary>
-    public void Compact(NoeAgentSession session, string summary, IReadOnlyList<NoeChatMessage> kept)
+    /// <summary>Advance the model context while leaving the original transcript in the journal.</summary>
+    internal void Compact(NoeAgentSession session, string summary, int prefixCount)
     {
-        var path = FilePath(session.Workspace, session.Thread);
-        var temp = path + ".tmp";
-        using (var stream = new FileStream(temp, FileMode.Create, FileAccess.Write, FileShare.None))
-        {
-            WriteLine(stream, Header(session));
-            WriteLine(stream, new Entry { T = "s", Text = summary, Kept = kept.Select(MessageDto.From).ToList() });
-            if (session.LastRunId is { } run) WriteLine(stream, new Entry { T = "r", Text = run });
-            stream.Flush(true);
-        }
-        File.Move(temp, path, overwrite: true);
+        using var stream = OpenAppend(session);
+        WriteLine(stream, new Entry { T = "c", Text = summary, Count = prefixCount });
+        stream.Flush(true);
+        ApplyCompaction(session, summary, prefixCount);
+    }
+
+    private static void ApplyCompaction(NoeAgentSession session, string summary, int prefixCount)
+    {
         session.Summary = summary;
         session.Compactions++;
         session.LastInputTokens = null;
-        session.Messages.Clear();
-        session.Messages.AddRange(kept);
+        session.Messages.RemoveRange(0, prefixCount);
+        if (session.LatestRunStart is { } start)
+            session.LatestRunStart = Math.Max(0, start - prefixCount);
     }
 
-    private FileStream OpenAppend(NoeAgentSession session) =>
-        new(FilePath(session.Workspace, session.Thread), FileMode.Append, FileAccess.Write, FileShare.Read);
+    private static IEnumerable<string> ReadRecords(string path)
+    {
+        using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+        if (stream.Length == 0) yield break;
+        stream.Position = stream.Length - 1;
+        var terminated = stream.ReadByte() == '\n';
+        stream.Position = 0;
+        using var reader = new StreamReader(stream);
+        while (reader.ReadLine() is { } line)
+        {
+            if (!terminated && reader.EndOfStream) yield break;
+            yield return line;
+        }
+    }
+
+    private FileStream OpenAppend(NoeAgentSession session)
+    {
+        var stream = new FileStream(FilePath(session.Workspace, session.Thread), FileMode.Open, FileAccess.ReadWrite,
+            FileShare.Read);
+        try
+        {
+            var end = stream.Length;
+            if (end > 0)
+            {
+                stream.Position = end - 1;
+                if (stream.ReadByte() != '\n')
+                {
+                    while (--end > 0)
+                    {
+                        stream.Position = end - 1;
+                        if (stream.ReadByte() == '\n') break;
+                    }
+                }
+            }
+            if (end < stream.Length) stream.SetLength(end);
+            stream.Position = end;
+            return stream;
+        }
+        catch
+        {
+            stream.Dispose();
+            throw;
+        }
+    }
 
     private static Entry Header(NoeAgentSession session) => new()
     {
@@ -235,6 +307,7 @@ public sealed class NoeAgentSessionStore(string root)
         public string? Model { get; set; }
         public string? Cwd { get; set; }
         public string? Text { get; set; }
+        public int? Count { get; set; }
         public long? Tokens { get; set; }
         public MessageDto? Message { get; set; }
         public List<MessageDto>? Kept { get; set; }

@@ -1,17 +1,34 @@
 @using Noe.Web.Projections
 @* Project Bot side pane: Checklist · Code / Drive · Diffs · Threads · Terminal · Soul & Rules · Routines & Skills. *@
-<aside class="noe-sidepane" data-open="@(Open ? "true" : "false")" data-tab="@Tab.ToString().ToLowerInvariant()" aria-label="Project side pane">
+<aside class="noe-sidepane" data-open="@(Open ? "true" : "false")" data-tab="@Tab.ToString().ToLowerInvariant()"
+       data-expanded="@(_expanded ? "true" : "false")" aria-label="Project side pane">
     <div class="noe-sidepane__tabs" role="tablist" aria-label="Side pane">
-        @foreach (var (tab, label, icon) in Tabs)
+        @foreach (var (tab, label, shortLabel, icon) in Tabs)
         {
             var selected = tab == Tab;
             <button type="button" role="tab" id="@($"noe-sp-tab-{tab}")" class="noe-sidepane__tab @(selected ? "is-active" : null)"
                     aria-selected="@(selected ? "true" : "false")" aria-controls="noe-sp-panel" tabindex="@(selected ? 0 : -1)"
                     aria-label="@label" title="@label" @onclick="() => State.OpenSidePane(tab)">
                 <NoeIcon Name="@icon" Size="NoeSize.Sm" />
-                @if (selected) { <span>@label</span> }
+                <span class="noe-sidepane__tablabel" aria-hidden="true">@shortLabel</span>
+                @if (tab == NoeSidePaneTab.Workers && ThreadCount > 0)
+                {
+                    <span class="noe-botpage__toolbadge noe-num">@ThreadCount</span>
+                }
             </button>
         }
+        <button type="button" class="noe-btn noe-btn--ghost noe-btn--icon noe-btn--sm noe-blz-touch noe-sidepane__expand"
+                aria-pressed="@(_expanded ? "true" : "false")" aria-label="@(_expanded ? "Restore side pane width" : "Expand side pane")"
+                title="@(_expanded ? "Restore width" : "Expand pane")" @onclick="ToggleExpanded">
+            @if (_expanded)
+            {
+                <svg class="noe-icon noe-icon--sm" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M4 14h6v6M20 10h-6V4M14 10l7-7M3 21l7-7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" /></svg>
+            }
+            else
+            {
+                <svg class="noe-icon noe-icon--sm" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" /></svg>
+            }
+        </button>
         <button type="button" class="noe-btn noe-btn--ghost noe-btn--icon noe-btn--sm noe-blz-touch noe-sidepane__close" aria-label="Close side pane"
                 @onclick="ClosePane">
             <NoeIcon Name="x" Size="NoeSize.Sm" />
@@ -25,40 +42,98 @@
                 break;
 
             case NoeSidePaneTab.Code:
-                <div class="noe-drive">
-                    <nav class="noe-drive__tree" aria-label="Files">
-                        <div class="noe-drive__treehead">
-                            <span class="noe-label">Files</span>
-                            <button type="button" class="noe-btn noe-btn--ghost noe-btn--sm noe-blz-touch" @onclick="() => _newFileOpen = !_newFileOpen">
-                                <NoeIcon Name="plus" Size="NoeSize.Xs" />New file
-                            </button>
-                        </div>
-                        @if (_newFileOpen)
-                        {
-                            <form class="noe-drive__new" @onsubmit="CreateFile" @onsubmit:preventDefault>
-                                <input class="noe-input noe-blz-mono" aria-label="New file path" placeholder="docs/NOTES.md" required @bind="_newFilePath" />
-                                <button type="submit" class="noe-btn noe-btn--accent noe-btn--sm">Create</button>
-                            </form>
-                        }
-                        <ul role="list">
-                            @foreach (var path in Files)
+                var activeDoc = State.ActiveDocument;
+                var files = Files;
+                var filter = _fileFilter.Trim();
+                <div class="noe-drive" data-noe-drive="true" data-tree="@TreeState(activeDoc)" @ref="_driveRef">
+                    <div class="noe-drive__body">
+                        <nav id="noe-drive-tree" class="noe-drive__tree" aria-label="Project files">
+                            <div class="noe-drive__treehead">
+                                <span class="noe-drive__treetitle">Files</span>
+                                <span class="noe-drive__count noe-blz-mono" aria-label="@($"{files.Count} files")">@files.Count</span>
+                                <span class="noe-drive__treeactions">
+                                    <button type="button" class="noe-btn noe-btn--ghost noe-btn--icon noe-btn--sm noe-blz-touch" aria-label="New file" title="New file"
+                                            aria-expanded="@(_newFileOpen ? "true" : "false")" aria-controls="noe-drive-new" @onclick="ToggleNewFile">
+                                        <NoeIcon Name="plus" Size="NoeSize.Xs" />
+                                    </button>
+                                </span>
+                            </div>
+                            @if (_newFileOpen)
                             {
-                                <li>
-                                    <button type="button" class="noe-drive__file noe-blz-mono @(State.ActiveDocument?.Path == path ? "is-active" : null)"
-                                            @onclick="() => OpenFileAsync(path)" title="@path">@path</button>
-                                </li>
+                                <form id="noe-drive-new" class="noe-drive__new" @onsubmit="CreateFile" @onsubmit:preventDefault @onkeydown="NewFileKeyDown">
+                                    <input class="noe-input noe-blz-mono" aria-label="New file path" placeholder="docs/NOTES.md" required autocomplete="off" spellcheck="false"
+                                           @ref="_newFileInput" @bind="_newFilePath" @bind:event="oninput" />
+                                    <span class="noe-drive__newactions">
+                                        <button type="button" class="noe-btn noe-btn--ghost noe-btn--sm" @onclick="() => _newFileOpen = false">Cancel</button>
+                                        <button type="submit" class="noe-btn noe-btn--accent noe-btn--sm" disabled="@string.IsNullOrWhiteSpace(_newFilePath)">Create</button>
+                                    </span>
+                                </form>
                             }
-                        </ul>
-                    </nav>
-                    <div class="noe-drive__editor">
-                        @if (State.ActiveDocument is { } doc)
-                        {
-                            <NoeMonacoEditor @key="doc.Path" Value="@doc.Content" Language="@doc.Language" Path="@doc.Path" WordWrap="true" Height="calc(100dvh - 220px)" OnSave="SaveFileAsync" />
-                        }
-                        else
-                        {
-                            <p class="noe-soulpanel__empty">Pick a file, open a code block from the chat, or create a new file.</p>
-                        }
+                            @if (files.Count > FilterThreshold)
+                            {
+                                <label class="noe-drive__filter">
+                                    <NoeIcon Name="search" Size="NoeSize.Xs" />
+                                    <span class="noe-sr-only">Filter files</span>
+                                    <input class="noe-drive__filterinput" type="search" placeholder="Filter files" autocomplete="off" spellcheck="false"
+                                           @bind="_fileFilter" @bind:event="oninput" />
+                                </label>
+                            }
+                            <div class="noe-drive__scroll">
+                                @if (files.Count == 0)
+                                {
+                                    <p class="noe-drive__hint">No files yet. Create one, or open a code block from the chat.</p>
+                                }
+                                else if (filter.Length > 0)
+                                {
+                                    var matches = files.Where(f => f.Contains(filter, StringComparison.OrdinalIgnoreCase)).ToArray();
+                                    @if (matches.Length == 0)
+                                    {
+                                        <p class="noe-drive__hint" role="status">No files match “@filter”.</p>
+                                    }
+                                    else
+                                    {
+                                        <ul class="noe-drive__list" role="list">
+                                            @foreach (var path in matches)
+                                            {
+                                                <li @key="path">@RenderFile(path, 0, showDirectory: true)</li>
+                                            }
+                                        </ul>
+                                    }
+                                }
+                                else
+                                {
+                                    @RenderFolder(DriveRoot(files), 0)
+                                }
+                            </div>
+                        </nav>
+                        <div class="noe-drive__editor">
+                            @if (activeDoc is { } doc)
+                            {
+                                @if (doc.SourceLines is not null)
+                                {
+                                    <div class="noe-code-preview">@(State.IsDemo ? "Demo data · " : "")Changed lines only · Read-only</div>
+                                }
+                                <NoeMonacoEditor @key="doc.Path" ReadOnly="@(doc.SourceLines is not null)" SourceLines="@doc.SourceLines" Value="@doc.Content" Language="@doc.Language" Path="@doc.Path" WordWrap="true" Height="100%"
+                                                 ShowCopyPath="true" DraftKey="@DraftKey(doc.Path)" OnSave="SaveFileAsync"
+                                                 OnDirtyChanged="dirty => OnDocDirtyChanged(doc.Path, dirty)" ToolbarStart="TreeToggle" />
+                            }
+                            else
+                            {
+                                <div class="noe-drive__empty">
+                                    <NoeIcon Name="file-code" Size="NoeSize.Lg" />
+                                    <p class="noe-drive__emptytitle">Open a file to start editing</p>
+                                    <p class="noe-drive__emptybody">Pick a file, use <strong>Open in editor</strong> on a code block in the chat, or create a new file.</p>
+                                    <button type="button" class="noe-btn noe-btn--sm noe-blz-touch" @onclick="ToggleNewFile">
+                                        <NoeIcon Name="plus" Size="NoeSize.Xs" />New file
+                                    </button>
+                                    <p class="noe-drive__keys" aria-label="Editor shortcuts">
+                                        <span><kbd class="noe-kbd">Ctrl S</kbd> Save</span>
+                                        <span><kbd class="noe-kbd">Ctrl F</kbd> Find</span>
+                                        <span><kbd class="noe-kbd">Alt Z</kbd> Wrap</span>
+                                    </p>
+                                </div>
+                            }
+                        </div>
                     </div>
                 </div>
                 break;
@@ -354,16 +429,22 @@
 </aside>
 
 @code {
-    private static readonly (NoeSidePaneTab Tab, string Label, string Icon)[] Tabs =
+    private static readonly (NoeSidePaneTab Tab, string Label, string ShortLabel, string Icon)[] Tabs =
     [
-        (NoeSidePaneTab.Checklist, "Checklist", "check-circle"),
-        (NoeSidePaneTab.Code, "Code / Drive", "file-code"),
-        (NoeSidePaneTab.Diffs, "Diffs", "git-pull-request"),
-        (NoeSidePaneTab.Workers, "Threads", "git-branch"),
-        (NoeSidePaneTab.Terminal, "Terminal", "terminal"),
-        (NoeSidePaneTab.Soul, "Soul & Rules", "sparkles"),
-        (NoeSidePaneTab.Routines, "Routines & Skills", "clock")
+        (NoeSidePaneTab.Checklist, "Checklist", "Checklist", "check-circle"),
+        (NoeSidePaneTab.Code, "Code / Drive", "Code", "file-code"),
+        (NoeSidePaneTab.Diffs, "Diffs", "Diffs", "git-pull-request"),
+        (NoeSidePaneTab.Workers, "Threads", "Threads", "git-branch"),
+        (NoeSidePaneTab.Terminal, "Terminal", "Terminal", "terminal"),
+        (NoeSidePaneTab.Soul, "Soul & Rules", "Soul", "sparkles"),
+        (NoeSidePaneTab.Routines, "Routines & Skills", "Routines", "clock")
     ];
+
+    /// <summary>Show a filter box once the file list is longer than this.</summary>
+    private const int FilterThreshold = 8;
+
+    /// <summary>Below this drive width the file tree stacks above the editor and hides after a pick.</summary>
+    private const double NarrowDriveWidth = 640;
 
     private static readonly IReadOnlySet<NoeStateArea> Areas = new HashSet<NoeStateArea>
     {
@@ -395,9 +476,23 @@
     private bool _spawning;
     private string? _spawnError;
     private bool _newFileOpen;
+    private bool _focusNewFile;
     private string _newFilePath = string.Empty;
+    private bool _expanded;
+    private bool? _treeOpen;
+    private bool _driveNarrow;
+    private bool _driveMeasured;
+    private string _fileFilter = string.Empty;
+    private ElementReference _driveRef;
+    private ElementReference _newFileInput;
+    private readonly HashSet<string> _collapsedFolders = new(StringComparer.Ordinal);
+    private readonly HashSet<string> _draftPaths = new(StringComparer.Ordinal);
+    private string? _draftsSeededFor;
+    private IReadOnlyList<string>? _driveRootFor;
+    private DriveFolder? _driveRoot;
 
     [Parameter] public NoeSidePaneTab? InitialTab { get; set; }
+    [Parameter] public int ThreadCount { get; set; }
     [Parameter] public string? SelectedWorkerThreadId { get; set; }
     [Parameter] public bool ForceOpen { get; set; }
 
@@ -419,6 +514,263 @@
         ?? State.ChangedFiles.Concat(_detail?.DriveDocs.Select(static d => d.Path) ?? []).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray();
 
     private ProjectThreadTreeProjection? EffectiveTree => _tree ?? BuildFallbackTree();
+
+    private string DraftPrefix => $"{State.ProjectScope}|";
+
+    private string DraftKey(string path) => DraftPrefix + path;
+
+    private bool TreeVisible => _treeOpen ?? !_driveNarrow;
+
+    private string TreeState(NoeEditorDocument? doc) => doc is null ? "open" : _treeOpen switch
+    {
+        true => "open",
+        false => "closed",
+        null => "auto"
+    };
+
+    private RenderFragment TreeToggle => __builder =>
+    {
+        var open = TreeVisible;
+        <button type="button" class="noe-btn noe-btn--ghost noe-btn--icon noe-btn--sm noe-blz-touch noe-drive__treetoggle"
+                aria-controls="noe-drive-tree" aria-expanded="@(open ? "true" : "false")"
+                aria-label="@(open ? "Hide file tree" : "Show file tree")" title="@(open ? "Hide files" : "Show files")"
+                @onclick="() => SetTreeOpen(!open)">
+            <NoeIcon Name="panel-left" Size="NoeSize.Xs" /><span class="noe-tree-label">Files</span>
+        </button>
+    };
+
+    private RenderFragment RenderFolder(DriveFolder folder, int depth) => __builder =>
+    {
+        <ul class="noe-drive__list" role="list">
+            @foreach (var sub in folder.Folders)
+            {
+                var open = !_collapsedFolders.Contains(sub.Path);
+                <li @key="@("d:" + sub.Path)">
+                    <button type="button" class="noe-drive__row noe-drive__folder" style="--depth:@depth" title="@sub.Path"
+                            aria-expanded="@(open ? "true" : "false")" @onclick="() => ToggleFolder(sub.Path)">
+                        <svg class="noe-drive__chevron" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M6 4l4 4-4 4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" /></svg>
+                        <NoeIcon Name="folder" Size="NoeSize.Xs" />
+                        <span class="noe-drive__name">@sub.Name</span>
+                    </button>
+                    @if (open)
+                    {
+                        @RenderFolder(sub, depth + 1)
+                    }
+                </li>
+            }
+            @foreach (var path in folder.Files)
+            {
+                <li @key="@("f:" + path)">@RenderFile(path, depth, showDirectory: false)</li>
+            }
+        </ul>
+    };
+
+    private RenderFragment RenderFile(string path, int depth, bool showDirectory) => __builder =>
+    {
+        var active = string.Equals(State.ActiveDocument?.Path, path, StringComparison.Ordinal);
+        var slash = path.LastIndexOf('/');
+        var name = slash >= 0 ? path[(slash + 1)..] : path;
+        var dir = slash > 0 ? path[..slash] : null;
+        var dot = name.LastIndexOf('.');
+        var ext = dot > 0 ? name[(dot + 1)..].ToLowerInvariant() : "none";
+        var unsaved = _draftPaths.Contains(path);
+        <button type="button" class="noe-drive__file noe-drive__row @(active ? "is-active" : null)" style="--depth:@depth" title="@path"
+                aria-current="@(active ? "true" : null)" data-ext="@ext" @onclick="() => PickFileAsync(path)">
+            <span class="noe-drive__fileicon" aria-hidden="true"><NoeIcon Name="file-code" Size="NoeSize.Xs" /></span>
+            <span class="noe-drive__name">@name</span>
+            @if (showDirectory && dir is not null)
+            {
+                <span class="noe-drive__dir">@dir</span>
+            }
+            @if (unsaved)
+            {
+                <span class="noe-drive__dirty" role="img" aria-label="Unsaved changes" title="Unsaved changes"></span>
+            }
+        </button>
+    };
+
+    private DriveFolder DriveRoot(IReadOnlyList<string> files)
+    {
+        if (_driveRoot is null || !ReferenceEquals(_driveRootFor, files))
+        {
+            _driveRootFor = files;
+            _driveRoot = BuildDriveTree(files);
+        }
+
+        return _driveRoot;
+    }
+
+    private static DriveFolder BuildDriveTree(IReadOnlyList<string> files)
+    {
+        var root = new DriveFolder(string.Empty, string.Empty);
+        var index = new Dictionary<string, DriveFolder>(StringComparer.Ordinal);
+        foreach (var file in files)
+        {
+            var parts = file.Split('/', StringSplitOptions.RemoveEmptyEntries);
+            var current = root;
+            var prefix = string.Empty;
+            for (var i = 0; i < parts.Length - 1; i++)
+            {
+                prefix = prefix.Length == 0 ? parts[i] : $"{prefix}/{parts[i]}";
+                if (!index.TryGetValue(prefix, out var next))
+                {
+                    next = new DriveFolder(parts[i], prefix);
+                    index[prefix] = next;
+                    current.Folders.Add(next);
+                }
+
+                current = next;
+            }
+
+            current.Files.Add(file);
+        }
+
+        CompactAndSort(root);
+        return root;
+    }
+
+    /// <summary>Merges single-child folder chains (src/Noe.Web/Projections) and sorts folders and files by name.</summary>
+    private static void CompactAndSort(DriveFolder folder)
+    {
+        for (var i = 0; i < folder.Folders.Count; i++)
+        {
+            var sub = folder.Folders[i];
+            while (sub.Files.Count == 0 && sub.Folders.Count == 1)
+            {
+                var only = sub.Folders[0];
+                only.Name = $"{sub.Name}/{only.Name}";
+                sub = only;
+            }
+
+            folder.Folders[i] = sub;
+            CompactAndSort(sub);
+        }
+
+        folder.Folders.Sort(static (a, b) => StringComparer.OrdinalIgnoreCase.Compare(a.Name, b.Name));
+        folder.Files.Sort(static (a, b) => StringComparer.OrdinalIgnoreCase.Compare(a[(a.LastIndexOf('/') + 1)..], b[(b.LastIndexOf('/') + 1)..]));
+    }
+
+    private sealed class DriveFolder(string name, string path)
+    {
+        public string Name { get; set; } = name;
+        public string Path { get; } = path;
+        public List<DriveFolder> Folders { get; } = [];
+        public List<string> Files { get; } = [];
+    }
+
+    private void ToggleFolder(string path)
+    {
+        if (!_collapsedFolders.Add(path))
+            _collapsedFolders.Remove(path);
+    }
+
+    private void RevealPath(string? path)
+    {
+        if (path is null || _collapsedFolders.Count == 0)
+            return;
+        _collapsedFolders.RemoveWhere(folder => path.StartsWith(folder + "/", StringComparison.Ordinal));
+    }
+
+    private void SetTreeOpen(bool open) => _treeOpen = open;
+
+    private void ToggleExpanded()
+    {
+        _expanded = !_expanded;
+        if (_expanded)
+        {
+            // Expanded is always wide enough for the tree beside the editor.
+            if (_driveNarrow && _treeOpen is false)
+                _treeOpen = true;
+            _driveNarrow = false;
+        }
+        else
+        {
+            _driveMeasured = false;
+        }
+    }
+
+    private void ToggleNewFile()
+    {
+        _newFileOpen = !_newFileOpen;
+        if (!_newFileOpen)
+            return;
+        var current = State.ActiveDocument?.Path;
+        var slash = current?.LastIndexOf('/') ?? -1;
+        _newFilePath = slash > 0 ? current![..(slash + 1)] : string.Empty;
+        _focusNewFile = true;
+        if (State.ActiveDocument is not null)
+            _treeOpen = true;
+    }
+
+    private void NewFileKeyDown(KeyboardEventArgs e)
+    {
+        if (e.Key == "Escape")
+            _newFileOpen = false;
+    }
+
+    private async Task PickFileAsync(string path)
+    {
+        if (_driveNarrow)
+            _treeOpen = false;
+        if (string.Equals(State.ActiveDocument?.Path, path, StringComparison.Ordinal))
+            return;
+        await OpenFileAsync(path);
+    }
+
+    private void OnDocDirtyChanged(string path, bool dirty)
+    {
+        if (dirty)
+            _draftPaths.Add(path);
+        else
+            _draftPaths.Remove(path);
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (_disposed || Tab != NoeSidePaneTab.Code)
+            return;
+
+        if (_focusNewFile && _newFileOpen)
+        {
+            _focusNewFile = false;
+            try
+            {
+                await _newFileInput.FocusAsync();
+            }
+            catch (Exception ex) when (IsInteropUnavailable(ex))
+            {
+            }
+        }
+
+        var changed = false;
+        if (!_driveMeasured && State.ActiveDocument is not null && !string.IsNullOrEmpty(_driveRef.Id))
+        {
+            _driveMeasured = true;
+            var width = await InvokeModuleAsync<double>("/js/noe-monaco.js", "elementWidth", _driveRef);
+            if (width > 0)
+            {
+                var narrow = width < NarrowDriveWidth;
+                changed |= narrow != _driveNarrow;
+                _driveNarrow = narrow;
+                if (_treeOpen is null)
+                {
+                    _treeOpen = !narrow;
+                    changed = true;
+                }
+            }
+        }
+
+        if (_draftsSeededFor != State.ProjectScope)
+        {
+            _draftsSeededFor = State.ProjectScope;
+            var paths = await InvokeModuleAsync<string[]>("/js/noe-monaco.js", "listDrafts", DraftPrefix);
+            foreach (var path in paths ?? [])
+                changed |= _draftPaths.Add(path);
+        }
+
+        if (changed && !_disposed)
+            StateHasChanged();
+    }
 
     private RenderFragment RenderTreeNode(ProjectThreadTreeNode node) => __builder =>
     {
@@ -562,13 +914,22 @@
         }
 
         if (change.Area is NoeStateArea.Navigation or NoeStateArea.Editor)
+        {
+            RevealPath(State.ActiveDocument?.Path);
             await EnsureInitialCodeFileAsync();
+        }
     }
 
     private async Task EnsureInitialCodeFileAsync()
     {
-        if (!_disposed && Tab == NoeSidePaneTab.Code && State.ActiveDocument is null && Files.Count > 0)
-            await OpenFileAsync(Files[0]);
+        if (!_disposed && Tab == NoeSidePaneTab.Code && State.ActiveDocument is null && Files is { Count: > 0 } files)
+        {
+            // Prefer a changed source file over the alphabetically first project note.
+            var changed = State.ChangedFiles.FirstOrDefault(f => files.Contains(f) && IsSource(f));
+            await OpenFileAsync(changed ?? files.FirstOrDefault(IsSource) ?? files[0]);
+        }
+
+        static bool IsSource(string path) => NoeLanguages.FromPath(path) is not ("markdown" or "plaintext");
     }
 
     private async Task LoadDetailAsync()
@@ -943,7 +1304,14 @@
             return;
         content ??= _detail?.DriveDocs.FirstOrDefault(d => d.Path == path)?.PreviewMarkdown;
         if (content is null && _detail?.DiffFiles.FirstOrDefault(d => d.Path == path) is { } diff)
-            content = NoeDiffText.Reconstruct(diff).Modified;
+        {
+            // A diff is an excerpt, never a safe replacement for the full file.
+            var lines = diff.Hunks.SelectMany((hunk, index) => hunk.Lines.Where(l => l.Kind != '-')
+                .Select(l => l.NewLine).Prepend(index == 0 ? 0 : (int?)null)).Skip(1).ToArray();
+            State.OpenInEditor(new NoeEditorDocument(path, NoeLanguages.FromPath(path),
+                NoeDiffText.Reconstruct(diff).Modified.TrimEnd('\n'), "diff", lines));
+            return;
+        }
         content ??= string.Empty;
         State.OpenInEditor(new NoeEditorDocument(path, NoeLanguages.FromPath(path), content, "drive"));
     }
@@ -956,6 +1324,9 @@
         ++_fileLoad;
         _newFileOpen = false;
         _newFilePath = string.Empty;
+        RevealPath(path);
+        if (_driveNarrow)
+            _treeOpen = false;
         _files = [.. Files.Append(path).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal)];
         State.OpenInEditor(new NoeEditorDocument(path, NoeLanguages.FromPath(path), string.Empty, "drive"));
     }
@@ -975,7 +1346,10 @@
             return false;
         State.ShowToast(ok ? "success" : "error", ok ? "Saved" : "Save failed", doc.Path);
         if (ok)
+        {
+            _draftPaths.Remove(doc.Path);
             State.OpenInEditor(doc with { Content = content });
+        }
         return ok;
     }
 

@@ -4,6 +4,8 @@
    mobile controls menu (<= 640px), hold-to-talk mic, and Stop / Steer / Compact. *@
 <form class="noe-vcomposer"
       data-noe-composer
+      data-can-type="@(!_sending && !_recording && !_savingModel ? "true" : "false")"
+      data-has-attachments="@(_attachments.Count > 0 ? "true" : "false")"
       data-composer-surface="floating"
       data-recording="@(_recording ? "true" : "false")"
       data-tier="@NoeUiFormat.TierToken(ActiveTier)"
@@ -62,83 +64,77 @@
         </div>
     }
 
-    @if (_pickerOpen)
-    {
-        var models = AvailableModels;
-        <div id="@_pickerId"
-             class="noe-vcomposer__popover noe-vcomposer__popover--model"
-             role="menu"
-             aria-label="Model and reasoning effort"
-             @onkeydown="OnPickerKeyDown">
-            <div class="noe-vcomposer__pickhead">
-                <span class="noe-vcomposer__picklabel">Model &amp; reasoning effort</span>
-                <button type="button" class="noe-btn noe-btn--ghost noe-btn--sm noe-blz-touch" aria-label="Close model picker"
-                        @onclick="ClosePicker">
-                    <NoeIcon Name="x" Size="NoeSize.Xs" />
-                </button>
+    <div id="@_pickerId" popover="auto" class="noe-vcomposer__popover noe-vcomposer__popover--model"
+         role="menu" aria-label="Model and reasoning effort" aria-busy="@(_savingModel ? "true" : "false")">
+        <div class="noe-vcomposer__pickhead">
+            <strong>Model &amp; reasoning effort</strong>
+            <button type="button" class="noe-btn noe-btn--ghost noe-btn--sm noe-blz-touch" aria-label="Close model picker"
+                    popovertarget="@_pickerId" popovertargetaction="hide"><NoeIcon Name="x" Size="NoeSize.Xs" /></button>
+        </div>
+        <div class="noe-model-scope">
+            <strong>@(State.FocusedProject?.Name ?? "Project") Bot</strong> · @(State.BotModel?.Model is null ? "Following workspace default" : "Pinned to " + ActiveModelLabel)
+            <div>The next turn keeps this thread’s history and summaries.</div>
+            @if (State.Workboard?.LastCompactedAt is { } compacted)
+            {
+                <span>Last compacted @NoeUiFormat.Relative(compacted, DateTimeOffset.UtcNow)</span>
+            }
+        </div>
+        @if (State.Catalog?.EnabledModels.Any(m => m.Enabled) == true)
+        {
+            @if (State.WorkspaceModel is not null && State.Viewer?.Role != WorkspaceRole.Viewer)
+            {
+                <div class="noe-model-policy" role="group" aria-label="Bot model policy">
+                    <button type="button" aria-pressed="@(State.BotModel?.Model is null ? "true" : "false")"
+                            disabled="@(!CanChooseModel)" data-workspace-default @onclick="() => SelectModelAsync(null)">Follow default</button>
+                    <button type="button" aria-pressed="@(State.BotModel?.Model is not null ? "true" : "false")"
+                            disabled="@(!CanChooseModel || SelectedModel is null)" @onclick="() => SelectModelAsync(SelectedModel)">Pin current model</button>
+                </div>
+            }
+            <label class="noe-model-search"><NoeIcon Name="search" Size="NoeSize.Sm" />
+                <input type="search" aria-label="Find a model" placeholder="Find a model or provider" autocomplete="off" />
+            </label>
+            <div class="noe-vcomposer__modellist" role="group" aria-label="Enabled models">
+                @foreach (var option in State.Catalog.EnabledModels.Where(m => m.Enabled))
+                {
+                    var selected = option == SelectedModel;
+                    <button type="button" role="menuitemradio" aria-checked="@(selected ? "true" : "false")"
+                            class="noe-vcomposer__pickitem" data-model="@option.ModelId" data-provider="@option.ProviderKey"
+                            disabled="@(!CanChooseModel)" @onclick="() => SelectModelAsync(option)">
+                        <span>@option.DisplayName
+                            @if (option == State.WorkspaceModel) { <span class="noe-default-badge">Default</span> }
+                            <small>@option.ProviderKey@(option.SupportsAudioInput ? " · Audio" : "")</small></span>
+                        @if (selected) { <NoeIcon Name="check" Size="NoeSize.Sm" /> }
+                    </button>
+                }
+                <span class="noe-model-empty" hidden>No matching models</span>
             </div>
-
             <div class="noe-vcomposer__effortgroup" role="radiogroup" aria-label="Reasoning effort">
                 <span class="noe-vcomposer__effortlabel noe-faint">Effort</span>
                 <div class="noe-vcomposer__effortseg">
                     @foreach (var level in EffortLevels)
                     {
-                        var selectedEffort = string.Equals(_effort, level, StringComparison.OrdinalIgnoreCase);
-                        <button type="button"
-                                role="menuitemradio"
-                                aria-checked="@(selectedEffort ? "true" : "false")"
-                                class="noe-vcomposer__effortopt noe-blz-touch @(selectedEffort ? "is-active" : null)"
-                                data-effort="@level.ToLowerInvariant()"
-                                @onclick="() => SelectEffort(level)">
-                            @level
-                        </button>
+                        var active = _effort == level;
+                        <button type="button" role="radio" aria-checked="@(active ? "true" : "false")"
+                                class="noe-vcomposer__effortopt noe-blz-touch @(active ? "is-active" : null)"
+                                disabled="@(!CanChooseModel || State.BotModelUnavailable)"
+                                data-effort="@level.ToLowerInvariant()" @onclick="() => SelectEffortAsync(level)">@level</button>
                     }
                 </div>
             </div>
-
-            <div class="noe-vcomposer__modellist" role="group" aria-label="Enabled models">
-                @foreach (var option in models)
-                {
-                    var selected = IsSelectedModel(option);
-                    <button type="button"
-                            role="menuitemradio"
-                            aria-checked="@(selected ? "true" : "false")"
-                            class="noe-vcomposer__pickitem noe-blz-touch @(selected ? "is-active" : null)"
-                            data-model="@option.ModelId"
-                            @onclick="() => SelectModel(option)">
-                        <span class="noe-vcomposer__pickmeta">
-                            <NoeIcon Name="cpu" Size="NoeSize.Xs" />
-                            <span class="noe-blz-mono noe-vcomposer__pickname">@option.DisplayName</span>
-                            <span class="noe-faint noe-vcomposer__pickprovider">@option.ProviderKey</span>
-                            @if (option.SupportsAudioInput)
-                            {
-                                <span class="noe-vcomposer__audiobadge">audio</span>
-                            }
-                            @if (option.IsDefault)
-                            {
-                                <span class="noe-chip">default</span>
-                            }
-                            else if (option.IsCodingDefault)
-                            {
-                                <span class="noe-chip">coding</span>
-                            }
-                        </span>
-                        @if (selected)
-                        {
-                            <span class="noe-vcomposer__pickcheck" aria-hidden="true">
-                                <NoeIcon Name="check" Size="NoeSize.Xs" />
-                            </span>
-                        }
-                    </button>
-                }
-            </div>
-
-            <div class="noe-vcomposer__pickfoot">
-                <span class="noe-faint">@(State.Catalog?.TeamName ?? "Default models")</span>
-                <a class="noe-vcomposer__picklink" href="/settings/team">Manage models</a>
-            </div>
+        }
+        else
+        {
+            <p class="noe-model-empty">Connect a provider to enable models in this workspace.</p>
+        }
+        @if (State.BotModelUnavailable)
+        {
+            <p role="alert">The saved model is unavailable. Choose another model to continue.</p>
+        }
+        <div class="noe-vcomposer__pickfoot">
+            <span>@(_savingModel ? "Saving…" : State.Viewer?.Role == WorkspaceRole.Viewer ? "View only" : "Selecting a model pins it")</span>
+            <a class="noe-vcomposer__picklink" href="/settings/team">Manage models</a>
         </div>
-    }
+    </div>
 
     @if (_compactMenuOpen)
     {
@@ -156,13 +152,13 @@
                 </button>
             </div>
 
-            <div class="noe-vcomposer__menusection noe-mobile-model" role="group" aria-label="Model and effort">
-                <button type="button" role="menuitem" class="noe-btn noe-btn--ghost noe-blz-touch" @onclick="TogglePicker">
-                    <NoeIcon Name="cpu" Size="NoeSize.Sm" />
-                    <span>@ActiveModelLabel · @_effort</span>
-                    <NoeIcon Name="chevron-right" Size="NoeSize.Xs" />
+            @if (Optional<Noe.Web.Projections.Live.LiveWorkspaceMutator>() is not null)
+            {
+                <button type="button" role="menuitem" class="noe-btn noe-btn--ghost noe-blz-touch"
+                        disabled="@(!CanSend)" title="Save this message for manual sending" @onclick="() => SendTurnAsync(true)">
+                    <NoeIcon Name="clock" Size="NoeSize.Sm" />Queue draft
                 </button>
-            </div>
+            }
             <button type="button" role="menuitem" class="noe-btn noe-btn--ghost noe-blz-touch noe-compact-commands"
                     @onclick="ToggleQuickBar">
                 <NoeIcon Name="terminal" Size="NoeSize.Sm" />Commands, repositories and skills
@@ -399,13 +395,10 @@
                     <span class="noe-blz-mono" aria-hidden="true">/</span>
                 </button>
                 <button type="button"
-                        class="noe-vcomposer__model noe-vcomposer__modelbtn noe-blz-touch @(_pickerOpen ? "is-open" : null)"
-                        aria-haspopup="menu"
-                        aria-expanded="@(_pickerOpen ? "true" : "false")"
-                        aria-controls="@_pickerId"
-                        data-effort="@_effort.ToLowerInvariant()"
-                        title="@($"{ActiveProviderKey} · {ActiveModelId} · {_effort} effort")"
-                        @onclick="TogglePicker">
+                        class="noe-vcomposer__model noe-vcomposer__modelbtn noe-blz-touch"
+                        popovertarget="@_pickerId" aria-haspopup="menu" aria-controls="@_pickerId"
+                        aria-label="@($"Change bot model, {ActiveModelLabel}")" data-effort="@_effort.ToLowerInvariant()"
+                        title="@($"{ActiveProviderKey} · {ActiveModelLabel} · {_effort} effort")">
                     <NoeIcon Name="cpu" Size="NoeSize.Xs" />
                     <span class="noe-blz-mono noe-vcomposer__modelname">@ActiveModelLabel</span>
                     <span class="noe-vcomposer__effort noe-faint" data-effort="@_effort.ToLowerInvariant()">
@@ -415,6 +408,10 @@
                     @if (ActiveModelSupportsAudio)
                     {
                         <span class="noe-vcomposer__audiobadge">audio</span>
+                    }
+                    @if (State.BotModel?.Model is not null)
+                    {
+                        <span class="noe-model-pinned" title="Pinned to this bot">Pinned</span>
                     }
                     <span class="noe-vcomposer__caret" aria-hidden="true">▾</span>
                 </button>
@@ -438,7 +435,6 @@
                         aria-label="More composer controls and voice options"
                         title="More controls & voice tier (@NoeUiFormat.TierLabel(ActiveTier))"
                         @onclick="ToggleCompactMenu">
-                    <span class="noe-mobile-model">Model</span>
                     <span class="noe-vcomposer__moretier noe-blz-mono" aria-hidden="true">@ActiveVoiceMode</span>
                     <svg class="noe-icon noe-icon--xs" viewBox="0 0 24 24" aria-hidden="true" focusable="false" fill="currentColor">
                         <circle cx="5" cy="12" r="2" />
@@ -518,12 +514,6 @@
         NoeStateArea.Stream
     };
     private static readonly string[] EffortLevels = ["Low", "Medium", "High", "XHigh"];
-    private static readonly TeamModelOptionDto[] FallbackModels =
-    [
-        new("openai", "gpt-5.5-audio", "GPT-5.5 Audio", true, true, true),
-        new("anthropic", "claude-opus-5-5", "Claude Opus 5.5", true, false, false, IsCodingDefault: true),
-        new("openai", "gpt-5.5-mini", "GPT-5.5 mini", true, false, false, IsCompactionDefault: true)
-    ];
     private static readonly QuickCommandOption[] BuiltInCommands =
     [
         new("/compact", "Compact context", "layers"),
@@ -553,11 +543,11 @@
     private bool _holdStarted;
     private VoiceInputTier? _transcribedBy;
     private VoiceInputTier? _preferredTier;
-    private bool _pickerOpen;
+    private bool _savingModel;
     private bool _compactMenuOpen;
     private bool _quickBarPinned;
     private string? _quickBarDismissedText;
-    private TeamModelOptionDto? _selectedModel;
+    private bool CanChooseModel => !_savingModel && State.Viewer?.Role is WorkspaceRole.Owner or WorkspaceRole.Collaborator;
     private string _effort = "Medium";
     private bool _planMode;
     private bool _lastStreaming;
@@ -581,7 +571,7 @@
     [Parameter] public VoiceCapabilitiesDto? Capabilities { get; set; }
     [Parameter] public bool? BrowserSttAvailable { get; set; }
     [Parameter] public bool AutoSendVoice { get; set; }
-    [Parameter] public string Placeholder { get; set; } = "Message the Project Bot…";
+    [Parameter] public string Placeholder { get; set; } = "Message the Project Bot…  / for commands";
     [Parameter] public EventCallback<NoeSendResult> OnSent { get; set; }
     [Parameter] public bool PickerInitiallyOpen { get; set; }
     [Parameter] public bool CompactMenuInitiallyOpen { get; set; }
@@ -593,27 +583,15 @@
     public string SelectedEffort => _effort;
     public bool IsPlanMode => _planMode;
 
-    /// <summary>What the next send carries: the picked model only when it is an enabled catalog model (fallback
-    /// placeholders never pin a model), the shown effort and the Build/Plan toggle. Null model = team default.</summary>
-    public NoeTurnSelection CurrentTurn
-    {
-        get
-        {
-            var pinned = _selectedModel is { } chosen && State.Catalog?.EnabledModels is { } catalogModels
-                && catalogModels.Any(m => m.Enabled
-                    && string.Equals(m.ModelId, chosen.ModelId, StringComparison.Ordinal)
-                    && string.Equals(m.ProviderKey, chosen.ProviderKey, StringComparison.OrdinalIgnoreCase))
-                ? _selectedModel : null;
-            return new NoeTurnSelection(pinned?.ProviderKey, pinned?.ModelId, _effort.ToLowerInvariant(), CurrentMode);
-        }
-    }
+    public NoeTurnSelection CurrentTurn => new(State.BotModel?.Provider, State.BotModel?.Model,
+        _effort.ToLowerInvariant(), CurrentMode);
 
     private string CurrentMode => _planMode ? NoeTurnSelection.Plan : NoeTurnSelection.Build;
-    public TeamModelOptionDto? SelectedModel => _selectedModel ?? State.ActiveModel;
+    public TeamModelOptionDto? SelectedModel => State.ActiveModel;
 
     protected override IReadOnlySet<NoeStateArea>? ObservedAreas => Areas;
 
-    private bool CanSend => !_sending && !_recording && (!string.IsNullOrWhiteSpace(Text) || _attachments.Count > 0);
+    private bool CanSend => !_savingModel && !_sending && !_recording && (!string.IsNullOrWhiteSpace(Text) || _attachments.Count > 0);
 
     private bool IsBotStreaming => IsStreamingOverride ?? State.Stream.Any(static e => e.IsStreaming);
 
@@ -633,65 +611,10 @@
         _ => effort
     };
 
-    private IReadOnlyList<TeamModelOptionDto> AvailableModels
-    {
-        get
-        {
-            if (State.Catalog?.EnabledModels is { Count: > 0 } catalogModels)
-            {
-                var enabled = catalogModels.Where(static m => m.Enabled).ToArray();
-                return enabled.Length > 0 ? enabled : catalogModels;
-            }
-
-            if (Capabilities?.ActiveModelId is { Length: > 0 } activeId)
-            {
-                var list = new List<TeamModelOptionDto>(FallbackModels.Length + 1)
-                {
-                    new(Capabilities.ActiveProviderId ?? "default", activeId, activeId, true, true, Capabilities.ModelSupportsAudio)
-                };
-                foreach (var fallback in FallbackModels)
-                {
-                    if (!string.Equals(fallback.ModelId, activeId, StringComparison.OrdinalIgnoreCase))
-                        list.Add(fallback);
-                }
-
-                return list;
-            }
-
-            return FallbackModels;
-        }
-    }
-
-    private string ActiveModelLabel =>
-        _selectedModel is { } chosen
-            ? (string.IsNullOrWhiteSpace(chosen.DisplayName) ? chosen.ModelId : chosen.DisplayName)
-            : State.ActiveModel is { } active
-                ? (string.IsNullOrWhiteSpace(active.DisplayName) ? active.ModelId : active.DisplayName)
-                : Capabilities?.ActiveModelId is { Length: > 0 } capId
-                    ? capId
-                    : FallbackModels[0].DisplayName;
-
-    private string ActiveModelId =>
-        _selectedModel?.ModelId
-        ?? State.ActiveModel?.ModelId
-        ?? Capabilities?.ActiveModelId
-        ?? FallbackModels[0].ModelId;
-
-    private string ActiveProviderKey =>
-        _selectedModel?.ProviderKey
-        ?? State.ActiveModel?.ProviderKey
-        ?? Capabilities?.ActiveProviderId
-        ?? FallbackModels[0].ProviderKey;
-
-    private bool ActiveModelSupportsAudio =>
-        _selectedModel?.SupportsAudioInput
-        ?? State.ActiveModel?.SupportsAudioInput
-        ?? Capabilities?.ModelSupportsAudio
-        ?? false;
-
-    private bool IsSelectedModel(TeamModelOptionDto option) =>
-        string.Equals(option.ModelId, ActiveModelId, StringComparison.OrdinalIgnoreCase)
-        && string.Equals(option.ProviderKey, ActiveProviderKey, StringComparison.OrdinalIgnoreCase);
+    private string ActiveModelLabel => State.BotModelUnavailable ? "Choose model" :
+        SelectedModel?.DisplayName ?? (State.Catalog is null ? Capabilities?.ActiveModelId : null) ?? "Connect model";
+    private string ActiveProviderKey => SelectedModel?.ProviderKey ?? "Workspace";
+    private bool ActiveModelSupportsAudio => SelectedModel?.SupportsAudioInput ?? Capabilities?.ModelSupportsAudio ?? false;
 
     private bool ShowQuickBar
     {
@@ -716,7 +639,7 @@
             if (_preferredTier is { } preferred && IsTierAvailable(preferred))
                 return preferred;
 
-            if (_selectedModel is null && Capabilities is null && _browserStt is null && BrowserSttAvailable is null)
+            if (SelectedModel is null && Capabilities is null && _browserStt is null && BrowserSttAvailable is null)
                 return State.ActiveModel?.SupportsAudioInput == true ? VoiceInputTier.ModelAudio : VoiceInputTier.Unavailable;
             foreach (var tier in TierOrder)
             {
@@ -730,10 +653,7 @@
 
     private bool IsTierAvailable(VoiceInputTier tier) => tier switch
     {
-        VoiceInputTier.ModelAudio => _selectedModel?.SupportsAudioInput
-            ?? Capabilities?.ModelSupportsAudio
-            ?? State.ActiveModel?.SupportsAudioInput
-            ?? false,
+        VoiceInputTier.ModelAudio => ActiveModelSupportsAudio,
         VoiceInputTier.BrowserStt => BrowserSttAvailable ?? _browserStt
             ?? Capabilities?.RecommendedTier == VoiceInputTier.BrowserStt,
         VoiceInputTier.HomeLabSttProxy => Capabilities?.HomeLabProxyConfigured ?? false,
@@ -746,13 +666,12 @@
         if (_text.Length == 0 && State.DraftFor(_scope) is { Length: > 0 } restored)
             _text = restored;
         _autoSend = AutoSendVoice;
-        _pickerOpen = PickerInitiallyOpen;
         _compactMenuOpen = CompactMenuInitiallyOpen;
         _quickBarPinned = QuickBarInitiallyOpen;
         _lastStreaming = IsBotStreaming;
         _planMode = PlanModeInitially;
-        if (EffortLevels.Contains(DefaultEffort, StringComparer.OrdinalIgnoreCase))
-            _effort = EffortLevels.First(e => string.Equals(e, DefaultEffort, StringComparison.OrdinalIgnoreCase));
+        _effort = EffortLevels.FirstOrDefault(e => string.Equals(e, State.BotModel?.Effort ?? DefaultEffort,
+            StringComparison.OrdinalIgnoreCase)) ?? "Medium";
 
         if (Capabilities is null && State.Viewer is { } viewer && Optional<INoeVoiceCapabilityService>() is { } voice)
         {
@@ -790,14 +709,8 @@
             return Task.CompletedTask;
         }
 
-        if (change.Area == NoeStateArea.Teams && _selectedModel is { } chosen
-            && State.Catalog?.EnabledModels is { Count: > 0 } catalogModels
-            && !catalogModels.Any(m => string.Equals(m.ModelId, chosen.ModelId, StringComparison.OrdinalIgnoreCase)
-                && string.Equals(m.ProviderKey, chosen.ProviderKey, StringComparison.OrdinalIgnoreCase)))
-        {
-            _selectedModel = null;
-        }
-
+        if (change.Area == NoeStateArea.Teams && State.BotModel is { } model)
+            _effort = EffortLevels.FirstOrDefault(e => string.Equals(e, model.Effort, StringComparison.OrdinalIgnoreCase)) ?? "Medium";
         return Task.CompletedTask;
     }
 
@@ -808,6 +721,8 @@
 
         _self = DotNetObjectReference.Create(this);
         var draft = await InvokeModuleAsync<string?>("/js/noe-ui.js", "bindComposer", _textarea, _self, _scope);
+        if (PickerInitiallyOpen)
+            await InvokeModuleVoidAsync("/js/noe-ui.js", "openBotPicker", _pickerId);
         var probe = await InvokeModuleAsync<VoiceProbe?>("/js/noe-ui.js", "voiceProbe");
         if (!IsCurrent)
             return;
@@ -822,23 +737,32 @@
     [JSInvokable]
     public async Task SubmitFromKeyboard(string value)
     {
+        if (!IsCurrent || _sending) return;
         Text = value;
         await SubmitAsync();
+        // JSInvokable callbacks do not get the render scheduled by a Blazor event.
+        if (IsCurrent) StateHasChanged();
     }
 
-    private async Task SubmitAsync()
+    private Task SubmitAsync() => SendTurnAsync(false);
+
+    private async Task SendTurnAsync(bool queue)
     {
         if (!IsCurrent || !CanSend)
             return;
 
-        _pickerOpen = false;
         _compactMenuOpen = false;
         _quickBarPinned = false;
         _quickBarDismissedText = null;
 
-        if (_attachments.Count == 0 && await TryExecuteQuickCommandAsync(Text.Trim()))
+        if (!queue && _attachments.Count == 0 && await TryExecuteQuickCommandAsync(Text.Trim()))
             return;
 
+        if (State.BotModelUnavailable)
+        {
+            await InvokeModuleVoidAsync("/js/noe-ui.js", "openBotPicker", _pickerId);
+            return;
+        }
         _sending = true;
         var text = Text;
         var attachments = _attachments.ToArray();
@@ -846,13 +770,17 @@
         try
         {
             var result = await State.SendMessageAsync(text, attachments, tier is { } t ? NoeUiFormat.TierLabel(t) : null,
-                turn: CurrentTurn);
+                mode: queue ? "queue" : "send", turn: CurrentTurn);
             if (result.Accepted)
             {
-                Text = string.Empty;
-                _attachments.Clear();
+                // A dispatch can finish after the user has started the next draft.
+                if (Text == text)
+                {
+                    Text = string.Empty;
+                    await InvokeModuleVoidAsync("/js/noe-ui.js", "clearDraft", _scope, text);
+                }
+                foreach (var attachment in attachments) _attachments.Remove(attachment);
                 _transcribedBy = null;
-                await InvokeModuleVoidAsync("/js/noe-ui.js", "clearDraft", _scope);
             }
 
             await OnSent.InvokeAsync(result);
@@ -880,7 +808,7 @@
         {
             Text = string.Empty;
             await InvokeModuleVoidAsync("/js/noe-ui.js", "clearDraft", _scope);
-            Nav.NavigateTo("/fleet");
+            Nav.NavigateTo("/settings/fleet");
             return true;
         }
 
@@ -924,7 +852,6 @@
         _compactMenuOpen = !_compactMenuOpen;
         if (_compactMenuOpen)
         {
-            _pickerOpen = false;
             _quickBarPinned = false;
         }
     }
@@ -991,36 +918,31 @@
 
     // ------------------------------------------------------------------ model & effort picker
 
-    private void TogglePicker()
+    private async Task SelectModelAsync(TeamModelOptionDto? model)
     {
-        _pickerOpen = !_pickerOpen;
-        if (_pickerOpen)
+        if (!CanChooseModel || !IsCurrent) return;
+        _savingModel = true;
+        try
         {
-            _quickBarPinned = false;
-            _compactMenuOpen = false;
+            if (await State.ChooseBotModelAsync(_scope, model, _effort) && IsCurrent)
+                await InvokeModuleVoidAsync("/js/noe-ui.js", "closeBotPicker", _pickerId);
         }
+        finally { _savingModel = false; }
     }
 
-    private void ClosePicker() => _pickerOpen = false;
-
-    private void SelectModel(TeamModelOptionDto option)
+    private async Task SelectEffortAsync(string level)
     {
-        _selectedModel = option;
-        _pickerOpen = false;
-    }
-
-    private void SelectEffort(string level)
-    {
-        _effort = level;
+        if (!CanChooseModel || !IsCurrent || State.BotModelUnavailable) return;
+        _savingModel = true;
+        try
+        {
+            if (await State.ChooseBotModelAsync(_scope, State.BotModel?.Model is null ? null : SelectedModel, level))
+                _effort = level;
+        }
+        finally { _savingModel = false; }
     }
 
     private void TogglePlanMode() => _planMode = !_planMode;
-
-    private void OnPickerKeyDown(KeyboardEventArgs e)
-    {
-        if (e.Key == "Escape")
-            _pickerOpen = false;
-    }
 
     // ------------------------------------------------------------------ quick command / context bar
 
@@ -1030,7 +952,6 @@
         _quickBarDismissedText = null;
         if (_quickBarPinned)
         {
-            _pickerOpen = false;
             _compactMenuOpen = false;
         }
     }
@@ -1240,7 +1161,6 @@
         if (tier == VoiceInputTier.Unavailable)
             return false;
 
-        _pickerOpen = false;
         _compactMenuOpen = false;
         _quickBarPinned = false;
         _self ??= DotNetObjectReference.Create(this);

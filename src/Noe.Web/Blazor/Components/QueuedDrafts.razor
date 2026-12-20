@@ -1,0 +1,104 @@
+@using Noe.Web.Projections.Live
+@using Microsoft.Extensions.Logging
+
+@if (_drafts.Count > 0)
+{
+    <details class="noe-queued-drafts">
+        <summary>Queued drafts (@_drafts.Count)</summary>
+        <p class="noe-faint">Drafts wait here until you send them.</p>
+        <ul>
+            @foreach (var draft in _drafts)
+            {
+                <li @key="draft.Id">
+                    <span>@Preview(draft)</span>
+                    <button type="button" class="noe-btn noe-btn--sm" disabled="@_busy"
+                            @onclick="() => SendAsync(draft.Id)">Send now<span class="noe-sr-only">: @Preview(draft)</span></button>
+                    <button type="button" class="noe-btn noe-btn--ghost noe-btn--sm" disabled="@_busy"
+                            @onclick="() => Discard(draft.Id)">Discard<span class="noe-sr-only">: @Preview(draft)</span></button>
+                </li>
+            }
+        </ul>
+    </details>
+}
+@if (_error is not null)
+{
+    <p role="alert">@_error</p>
+}
+
+@code {
+    [Parameter, EditorRequired] public ThreadId Thread { get; set; }
+    private IReadOnlyList<LiveWorkspaceMutator.QueuedDraft> _drafts = [];
+    private (WorkspaceId Workspace, UserId User, WorkspaceRole Role, ThreadId Thread)? _scope;
+    private bool _busy;
+    private string? _error;
+
+    protected override IReadOnlySet<NoeStateArea> ObservedAreas { get; } =
+        new HashSet<NoeStateArea> { NoeStateArea.QueuedDrafts, NoeStateArea.Teams, NoeStateArea.Connection };
+
+    protected override void OnParametersSet()
+    {
+        (WorkspaceId, UserId, WorkspaceRole, ThreadId)? scope = State.Viewer is { } viewer
+            ? (viewer.WorkspaceId, viewer.UserId, viewer.Role, Thread)
+            : null;
+        if (scope == _scope) return;
+        _scope = scope;
+        _error = null;
+        Refresh();
+    }
+
+    protected override Task OnStateChangedAsync(NoeStateChange change)
+    {
+        if (change.Area == NoeStateArea.Teams)
+            OnParametersSet();
+        else
+            Refresh();
+        return Task.CompletedTask;
+    }
+
+    private void Refresh() => _drafts = State.Viewer is { } viewer && Optional<LiveWorkspaceMutator>() is { } live
+        ? live.QueuedDrafts(viewer, Thread)
+        : [];
+
+    private async Task SendAsync(string id)
+    {
+        if (_busy || State.FocusedProject?.BotThreadId != Thread) return;
+        _busy = true;
+        _error = null;
+        try
+        {
+            var result = await State.SendMessageAsync("", queuedBlockId: id);
+            if (!result.Accepted) _error = result.Error;
+        }
+        finally
+        {
+            _busy = false;
+            Refresh();
+        }
+    }
+
+    private void Discard(string id)
+    {
+        if (_busy || State.Viewer is not { Role: not WorkspaceRole.Viewer } viewer ||
+            Optional<LiveWorkspaceMutator>() is not { } live) return;
+        _error = null;
+        try
+        {
+            live.Discard(viewer, Thread.Value, id);
+            Refresh();
+        }
+        catch (Exception ex)
+        {
+            Optional<ILogger<QueuedDrafts>>()?.LogWarning(ex, "Could not discard queued draft {DraftId}.", id);
+            _error = "Could not discard the queued draft.";
+        }
+    }
+
+    private static string Preview(LiveWorkspaceMutator.QueuedDraft draft)
+    {
+        var text = draft.Text.Trim();
+        if (text.Length > 140) return text[..140] + "…";
+        if (text.Length != 0) return text;
+        if (draft.HasAudio) return "Voice message";
+        return draft.AttachmentCount == 1 ? "1 attachment" : $"{draft.AttachmentCount} attachments";
+    }
+}

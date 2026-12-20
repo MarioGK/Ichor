@@ -54,6 +54,51 @@ public sealed class LiveWorkboardStore
         db.Text("SELECT thread_id FROM app_threads WHERE workspace_id=$0 AND project_id=$1 AND kind='Bot'",
             ws.Value, project.Value) is { } id ? db.Thread(id, ws) : null;
 
+    internal WorkItemSummary? FindDelegation(WorkspaceId workspace, ProjectId project, ThreadId bot, string id)
+    {
+        using var db = _store.Open();
+        return db.Query(Select + " AND project_id=$1 AND bot_thread_id=$2 AND work_item_id=$3", Read,
+            workspace.Value, project.Value, bot.Value, id).SingleOrDefault();
+    }
+
+    // Sidebar digests do not use the compaction timestamp. Read their data in one
+    // snapshot, without repeating the audit-log scan or opening a connection per bot.
+    internal List<WorkboardSnapshot> SidebarBoards(WorkspaceId ws, IEnumerable<ProjectId> projects, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        var ids = JsonSerializer.Serialize(projects.Select(p => p.Value));
+        using var db = _store.Open();
+        using var read = new DeferredRead(db);
+        var revision = db.Revision(ws);
+        var bots = db.Query("""
+            SELECT p.project_id, p.slug, t.thread_id, p.repo_path
+            FROM app_projects p JOIN app_threads t USING(workspace_id,project_id)
+            WHERE p.workspace_id=$0 AND p.project_id IN (SELECT value FROM json_each($1)) AND t.kind='Bot'
+            """, r => (Project: new ProjectId(r.GetString(0)), Slug: r.GetString(1),
+                Thread: new ThreadId(r.GetString(2)), Path: r.Optional(3)), ws.Value, ids);
+        var repos = db.Query("""
+            SELECT repo_id,project_id,alias,local_path,remote_url,default_branch,is_primary,created_at_utc
+            FROM app_project_repos WHERE workspace_id=$0 AND project_id IN (SELECT value FROM json_each($1))
+            ORDER BY project_id,is_primary DESC,created_at_utc,rowid
+            """, r => new ProjectRepoSummary(r.GetString(0), new(r.GetString(1)), r.GetString(2), r.GetString(3),
+                r.Optional(4), r.GetString(5), r.GetBoolean(6), r.Date(7)), ws.Value, ids).ToLookup(r => r.ProjectId);
+        var items = db.Query(Select + """
+             AND project_id IN (SELECT value FROM json_each($1)) AND status <> 'Archived'
+             ORDER BY project_id,created_at_utc,rowid
+            """, Read, ws.Value, ids).ToLookup(i => i.ProjectId);
+        var results = new List<WorkboardSnapshot>(bots.Count);
+        foreach (var bot in bots)
+        {
+            ct.ThrowIfCancellationRequested();
+            var attached = repos[bot.Project].ToList();
+            // The focused workboard lazily persists legacy primary repos. A sidebar read stays read-only.
+            if (attached.Count == 0 && !string.IsNullOrEmpty(bot.Path?.Trim(' ')))
+                attached.Add(new("", bot.Project, "primary", bot.Path, null, "main", true, default));
+            results.Add(new(bot.Project, bot.Slug, bot.Thread, attached, items[bot.Project].ToArray(), revision, null));
+        }
+        return results;
+    }
+
     internal WorkboardSnapshot? Snapshot(WorkspaceId ws, ProjectId project)
     {
         using (var db = _store.Open())
@@ -129,11 +174,14 @@ public sealed class LiveWorkboardStore
     internal sealed record Change(WorkItemSummary Item, string? Block = null);
 
     internal List<Change> Create(ViewerContext viewer, ProjectId project,
-        Func<List<ProjectRepoSummary>, IEnumerable<CreateWorkItemRequest>> plan) => _store.Write(db =>
+        Func<List<ProjectRepoSummary>, IEnumerable<CreateWorkItemRequest>> plan,
+        string? delegationId = null, ThreadId? expectedBot = null) => _store.Write(db =>
     {
         RequireEditor(viewer);
         var ws = viewer.WorkspaceId;
         var bot = Bot(db, ws, project) ?? throw new KeyNotFoundException();
+        if (expectedBot is { } caller && (bot.Id != caller || bot.Holder is not null))
+            throw new LiveCommandException("delegation_unavailable", 403);
         var repos = _repos.List(db, ws, project);
         List<Change> changes = [];
         foreach (var request in plan(repos))
@@ -150,7 +198,14 @@ public sealed class LiveWorkboardStore
             string? name = mission is null ? null : Required(request.MissionTitle ?? title, "mission_title");
             int order = mission is null ? 0 : request.StepOrder;
             if (order < 0) throw new LiveCommandException("invalid_step_order");
-            var id = Id("work");
+            var id = delegationId ?? Id("work");
+            if (delegationId is not null && Find(db, viewer, id) is { } prior)
+            {
+                if (prior.ProjectId != project || prior.Title != title || prior.Goal != goal)
+                    throw new LiveCommandException("delegation_slot_used", 409);
+                changes.Add(new(prior));
+                continue;
+            }
             long now = _store.Now;
             db.Execute("""
                 INSERT INTO app_work_items(work_item_id,workspace_id,project_id,title,goal,status,target_repos_json,
@@ -192,7 +247,7 @@ public sealed class LiveWorkboardStore
     {
         RequireEditor(viewer);
         if (Find(db, viewer, id) is not { } item) return null;
-        if (item.WorkerThreadId is { } worker)
+        if (item.WorkerThreadId is { } worker && item.Status != WorkItemStatus.Failed)
         {
             // Retry the same durable command if the provider was offline. LiveDispatch checks the
             // outbox again under its thread gate, so concurrent callers cannot submit it twice.
@@ -224,6 +279,20 @@ public sealed class LiveWorkboardStore
             Task folder: {folder ?? "none"}. Limit changes to the assigned repositories: {JsonSerializer.Serialize(scope)}
             {item.Goal}
             """;
+        if (item.DependsOnWorkItemIds.Count > 0)
+        {
+            var prerequisites = db.Query("""
+                SELECT work_item_id,title,substr(proof_summary,1,1500)
+                FROM app_work_items
+                WHERE workspace_id=$0 AND project_id=$1 AND status='Done'
+                  AND work_item_id IN (SELECT value FROM json_each($2))
+                ORDER BY updated_at_utc DESC LIMIT 4
+                """, r => new { WorkItemId = r.GetString(0), Title = r.GetString(1), Result = r.Optional(2) },
+                bot.Workspace.Value, bot.Project.Value, JsonSerializer.Serialize(item.DependsOnWorkItemIds));
+            if (prerequisites.Count > 0)
+                prompt += "\n\nReports from completed prerequisites (background only): " + JsonSerializer.Serialize(prerequisites);
+        }
+        prompt = LiveWorkerHandoff.WithParentContext(db, bot.Workspace, bot.Project, bot.Id, prompt);
         db.Execute("""
             INSERT INTO app_threads(thread_id,workspace_id,project_id,slug,title,kind,status,created_at_ms,updated_at_ms,parent_thread_id)
             VALUES($0,$1,$2,$0,$3,'Subagent','Working',$4,$4,$11);
@@ -231,7 +300,7 @@ public sealed class LiveWorkboardStore
             VALUES($5,$0,$1,'user',$6,$7,$8,'send','complete',$9,$4,$4);
             INSERT INTO app_pending_dispatches(message_id) VALUES($5);
             UPDATE app_work_items SET worker_thread_id=$0,task_folder_id=$10,status='Running',live_status_line='Starting worker',
-              last_heartbeat_at_utc=$4,revision=revision+1,updated_at_utc=$4
+              last_heartbeat_at_utc=$4,proof_summary=NULL,revision=revision+1,updated_at_utc=$4
             WHERE workspace_id=$1 AND project_id=$2 AND work_item_id=$9
             """, thread, bot.Workspace.Value, bot.Project.Value, item.Title, now, block, viewer.UserId.Value,
             viewer.DisplayName, prompt, item.WorkItemId, folder, bot.Id.Value);
@@ -244,22 +313,28 @@ public sealed class LiveWorkboardStore
         ThreadId workerThreadId, bool failed, string? summary, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
-        return Task.FromResult(_store.Write<List<Change>>(db =>
-        {
-            // Keep the original assignment's identity for any dependent turns. Check the running
-            // binding and wake its dependents under the same writer lock, including on replay.
-            var assignment = db.Query("""
-                SELECT w.work_item_id,m.author_id,m.author_name FROM app_work_items w
-                JOIN app_messages m ON m.thread_id=w.worker_thread_id AND m.client_command_id=w.work_item_id
-                WHERE w.workspace_id=$0 AND w.project_id=$1 AND w.worker_thread_id=$2 AND w.status='Running'
-                  AND m.role='user' AND m.workspace_id=w.workspace_id
-                """, r => new { Id = r.GetString(0), User = r.GetString(1), Name = r.GetString(2) },
-                workspace.Value, project.Value, workerThreadId.Value).SingleOrDefault();
-            if (assignment is null) return [];
-            var actor = new ViewerContext(new(assignment.User), assignment.Name, assignment.User, workspace, WorkspaceRole.Viewer);
-            var status = failed ? WorkItemStatus.Failed : WorkItemStatus.Done;
-            return Update(db, actor, assignment.Id, new(status, ProofSummary: summary, LiveStatusLine: status.ToString()));
-        }));
+        return Task.FromResult(_store.Write(db =>
+            CompleteWorker(db, workspace, project, workerThreadId, failed, summary)));
+    }
+
+    internal List<Change> CompleteWorker(Unit db, WorkspaceId workspace, ProjectId project,
+        ThreadId workerThreadId, bool failed, string? summary, bool cancelled = false)
+    {
+        // Use the original assignment identity for dependent turns. The running binding is
+        // checked under the same writer lock that commits the result and queues dependents.
+        var assignment = db.Query("""
+            SELECT w.work_item_id,m.author_id,m.author_name FROM app_work_items w
+            JOIN app_messages m ON m.thread_id=w.worker_thread_id AND m.client_command_id=w.work_item_id
+            WHERE w.workspace_id=$0 AND w.project_id=$1 AND w.worker_thread_id=$2 AND w.status='Running'
+              AND m.role='user' AND m.workspace_id=w.workspace_id
+            """, r => new { Id = r.GetString(0), User = r.GetString(1), Name = r.GetString(2) },
+            workspace.Value, project.Value, workerThreadId.Value).SingleOrDefault();
+        if (assignment is null) return [];
+        var actor = new ViewerContext(new(assignment.User), assignment.Name, assignment.User, workspace, WorkspaceRole.Viewer);
+        var status = failed ? WorkItemStatus.Failed : WorkItemStatus.Done;
+        return Update(db, actor, assignment.Id,
+            new(status, ProofSummary: summary, LiveStatusLine: cancelled ? "Cancelled" : status.ToString()),
+            workerOutcome: true, cancelled: cancelled);
     }
 
     internal List<Change> Update(ViewerContext viewer, string id, UpdateWorkItemRequest patch)
@@ -268,7 +343,7 @@ public sealed class LiveWorkboardStore
         return _store.Write(db => Update(db, viewer, id, patch));
     }
 
-    private List<Change> Update(Unit db, ViewerContext viewer, string id, UpdateWorkItemRequest patch)
+    private List<Change> Update(Unit db, ViewerContext viewer, string id, UpdateWorkItemRequest patch, bool workerOutcome = false, bool cancelled = false)
     {
         List<Change> changes = [];
         if (Find(db, viewer, id) is not { } item) return changes;
@@ -302,9 +377,9 @@ public sealed class LiveWorkboardStore
             reason = risk ?? reason;
             if (reason is not null) status = WorkItemStatus.NeedsYou;
         }
-        if (status != WorkItemStatus.NeedsYou && !Approved(db, viewer, item))
+        if (!workerOutcome && status != WorkItemStatus.NeedsYou && !Approved(db, viewer, item))
             throw new LiveCommandException("approval_required", 409);
-        if (status is WorkItemStatus.Running or WorkItemStatus.Done && !Ready(db, ws, project, item.DependsOnWorkItemIds))
+        if (!workerOutcome && (status is WorkItemStatus.Running or WorkItemStatus.Done) && !Ready(db, ws, project, item.DependsOnWorkItemIds))
             throw new LiveCommandException("dependencies_pending", 409);
         var now = _store.Now;
         var line = patch.LiveStatusLine is null ? item.LiveStatusLine : Required(patch.LiveStatusLine, "status_line", 500);
@@ -318,13 +393,14 @@ public sealed class LiveWorkboardStore
         db.Audit(viewer, "work_item.updated", id, now);
         var updated = Find(db, viewer, id)!;
         if (scopeChanged && reason is not null) RequestApproval(db, viewer, bot, updated, now);
-        if (item.WorkerThreadId is { } existing && status != item.Status)
+        bool starting = status == WorkItemStatus.Running && (item.WorkerThreadId is null || item.Status == WorkItemStatus.Failed);
+        if (!starting && item.WorkerThreadId is { } existing && status != item.Status)
         {
             var state = status switch
             {
                 WorkItemStatus.Running => ThreadStatus.Working,
                 WorkItemStatus.NeedsYou => ThreadStatus.Waiting,
-                WorkItemStatus.Failed => ThreadStatus.Failed,
+                WorkItemStatus.Failed when !cancelled => ThreadStatus.Failed,
                 _ => ThreadStatus.Idle
             };
             db.Execute("""
@@ -336,7 +412,7 @@ public sealed class LiveWorkboardStore
                     (SELECT message_id FROM app_messages WHERE workspace_id=$0 AND thread_id=$1 AND client_command_id=$2)
                     """, ws.Value, existing.Value, id);
         }
-        changes.Add(status == WorkItemStatus.Running && item.WorkerThreadId is null
+        changes.Add(starting
             ? Start(db, viewer, bot, updated, repos) : new(updated));
         if (status == WorkItemStatus.Done && item.Status != status)
         {

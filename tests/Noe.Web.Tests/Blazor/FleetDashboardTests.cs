@@ -90,6 +90,20 @@ public sealed partial class FleetDashboardTests
     // ------------------------------------------------------------------ FleetDashboard render tests
 
     [Fact]
+    public async Task PreviewNoeSpendMatchesTheAnalyticsSample()
+    {
+        var preview = FleetDashboard.CreateBaselinePreview();
+        var analytics = await new SeededNoeProjectionReader().GetAnalyticsPageAsync(
+            default, preview.CapturedAt.AddDays(-30), preview.CapturedAt);
+        var noe = Assert.Single(preview.SpendByTool, t => t.Tool == "Noe");
+        Assert.Equal(analytics.TotalEstimatedCostUsd, noe.ThirtyDayUsd);
+        Assert.Equal(analytics.TotalRuns, noe.Requests);
+        Assert.Equal(analytics.TotalInputTokens + analytics.TotalOutputTokens, noe.TotalTokens);
+        Assert.Equal(analytics.CostSeries.Last().Value, noe.TodayUsd);
+        Assert.Equal(preview.ThirtyDaySpendUsd, preview.SpendByModel.Sum(m => m.CostUsd));
+    }
+
+    [Fact]
     public async Task FleetDashboard_IsolatedRender_ShowsServersRunningThreadsSpendAndJetBrainsMono()
     {
         var services = new ServiceCollection();
@@ -103,8 +117,8 @@ public sealed partial class FleetDashboardTests
 
         // Header & KPIs
         Assert.Contains("Fleet & Spend", text, StringComparison.Ordinal);
-        Assert.Contains("Today Spend", text, StringComparison.Ordinal);
-        Assert.Contains("30-Day Spend", text, StringComparison.Ordinal);
+        Assert.Contains("Today’s spend", text, StringComparison.Ordinal);
+        Assert.Contains("30-day spend", text, StringComparison.Ordinal);
         Assert.Contains("Running Threads", text, StringComparison.Ordinal);
         Assert.Contains("Online Servers", text, StringComparison.Ordinal);
 
