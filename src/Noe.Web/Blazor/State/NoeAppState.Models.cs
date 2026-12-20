@@ -40,12 +40,15 @@ public sealed partial class NoeAppState
         }
     }
 
-    public async Task<bool> ChooseBotModelAsync(string scope, TeamModelOptionDto? model, string effort,
-        CancellationToken ct = default)
+    public Task<bool> ChooseBotModelAsync(string scope, TeamModelOptionDto? model, string effort,
+        CancellationToken ct = default) => SaveBotModelAsync(scope, model, effort, null, ct);
+
+    private async Task<bool> SaveBotModelAsync(string scope, TeamModelOptionDto? model, string effort,
+        BotModelChoice? undoing, CancellationToken ct)
     {
         if (_disposed || Viewer is not { } viewer || FocusedProject is not { } project ||
             scope != ProjectScope || viewer.Role == WorkspaceRole.Viewer) return false;
-        var previous = ActiveModel;
+        var previous = BotModel;
         var choice = new BotModelChoice(model?.ProviderKey, model?.ModelId, effort.ToLowerInvariant());
         if (!LiveTurnOptions.IsAllowed(choice.Effort, LiveTurnOptions.Efforts)) return false;
         var live = Svc<LiveWorkspaceMutator>();
@@ -61,18 +64,38 @@ public sealed partial class NoeAppState
                 return false;
             }
 
-            if (live is not null) await live.SetBotModelAsync(viewer, project.BotThreadId, choice, catalog, ct);
+            if (live is not null)
+                (previous, choice) = await live.SetBotModelAsync(viewer, project.BotThreadId, choice, catalog, ct, undoing);
             lock (_gate)
             {
-                if (live is null) _demoModels[(viewer.WorkspaceId, project.BotThreadId)] = choice;
                 if (_disposed || viewer != Viewer || scope != ProjectScope) return false;
+                if (live is null)
+                {
+                    if (undoing is not null && BotModel != undoing)
+                        throw new LiveCommandException("model_changed", 409);
+                    choice = choice with { Revision = (BotModel?.Revision ?? 0) + 1 };
+                    _demoModels[(viewer.WorkspaceId, project.BotThreadId)] = choice;
+                }
                 Catalog = catalog;
                 BotModel = choice;
             }
             Notify(NoeStateArea.Teams);
-            if (ActiveModel is { } next && (previous?.ProviderKey != next.ProviderKey || previous.ModelId != next.ModelId))
-                ShowToast("success", $"{next.DisplayName} will take the next turn", "This bot keeps its conversation history.");
+            if (undoing is not null)
+                ShowToast("success", "Previous model restored", null);
+            else if (previous?.Model != choice.Model || previous?.Provider != choice.Provider)
+            {
+                var oldModel = previous?.Resolve(catalog);
+                var title = choice.Model is null ? "Following workspace default" : $"Pinned to {model!.DisplayName}";
+                ShowToast("success", title, $"{project.Name} Bot keeps its conversation history.",
+                    previous?.Model is not null && oldModel is null ? null : () =>
+                        SaveBotModelAsync(scope, oldModel, previous?.Effort ?? "medium", choice, CancellationToken.None));
+            }
             return true;
+        }
+        catch (LiveCommandException ex) when (ex.Message == "model_changed")
+        {
+            ShowToast("warning", "Model changed again", "Kept the newer selection.");
+            return false;
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {

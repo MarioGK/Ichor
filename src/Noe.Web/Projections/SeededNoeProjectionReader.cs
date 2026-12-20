@@ -1055,6 +1055,17 @@ public sealed class SeededNoeProjectionReader : INoeRichProjectionReader, ISeede
         }
     }
 
+    internal IReadOnlyList<ProjectThreadTreeNode> DemoWorkers(ProjectBotSummary project)
+    {
+        if (project.ProjectId != SeededIds.ProjectNoe || project.BotThreadId != SeededIds.ThreadNoeBot)
+            return [];
+        lock (_gate)
+            return _subagents.Select(sub => new ProjectThreadTreeNode(
+                new ThreadId(sub.SubagentId), project.BotThreadId, sub.Label, ThreadKind.Subagent, sub.Status,
+                Depth: 1, WorkItemId: null, LiveStatusLine: sub.CurrentTask, TargetRepoAliases: [],
+                MessageCount: 0, project.UpdatedAt, Children: [])).ToArray();
+    }
+
     public SeededSidePaneDetail GetSidePaneDetail(ThreadId threadId)
     {
         lock (_gate)

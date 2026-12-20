@@ -10,6 +10,11 @@
                     <span>@body</span>
                 }
             </div>
+            @if (toast.Undo is { } undo)
+            {
+                <button type="button" class="noe-btn noe-btn--sm noe-blz-touch" aria-label="Undo bot model change"
+                        @onclick="async () => { State.DismissToast(toast.Id); await undo(); }">Undo</button>
+            }
             <button type="button" class="noe-btn noe-btn--ghost noe-btn--icon noe-btn--sm" aria-label="Dismiss" @onclick="() => State.DismissToast(toast.Id)">
                 <NoeIcon Name="x" Size="NoeSize.Xs" />
             </button>

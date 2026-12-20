@@ -51,7 +51,7 @@ public sealed record NoeStreamEntry(
         || string.Equals(AuthorRole, "human", StringComparison.OrdinalIgnoreCase);
 }
 
-public sealed record NoeToastNotice(string Id, string Kind, string Title, string? Body, DateTimeOffset At);
+public sealed record NoeToastNotice(string Id, string Kind, string Title, string? Body, DateTimeOffset At, Func<Task>? Undo = null);
 
 public enum NoeSidePaneTab
 {

@@ -72,13 +72,6 @@ public sealed partial class LiveWorkspaceMutator
         _snippets = snippets;
         _identity = identity;
         store.Write(db => db.Execute("""
-            CREATE TABLE IF NOT EXISTS app_bot_models(
-              workspace_id TEXT NOT NULL, thread_id TEXT NOT NULL, provider_key TEXT, model_id TEXT,
-              effort TEXT NOT NULL CHECK(effort IN ('low','medium','high','xhigh')),
-              CHECK((provider_key IS NULL) = (model_id IS NULL)),
-              PRIMARY KEY(workspace_id,thread_id),
-              FOREIGN KEY(workspace_id,thread_id) REFERENCES app_threads(workspace_id,thread_id) ON DELETE CASCADE
-            ) STRICT;
             CREATE TABLE IF NOT EXISTS app_live_turns(
               message_id TEXT PRIMARY KEY REFERENCES app_messages(message_id) ON DELETE CASCADE,
               options_json TEXT, captures_json TEXT

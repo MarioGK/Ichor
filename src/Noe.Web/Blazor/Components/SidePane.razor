@@ -725,9 +725,21 @@
             _draftPaths.Remove(path);
     }
 
+    private string? _revealedWorker;
+
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
-        if (_disposed || Tab != NoeSidePaneTab.Code)
+        if (_disposed) return;
+
+        var worker = Tab == NoeSidePaneTab.Workers ? _selectedThreadId : null;
+        if (worker != _revealedWorker)
+        {
+            if (worker is null)
+                _revealedWorker = null;
+            else if (await InvokeModuleAsync<bool>("/js/noe-ui.js", "revealWorker", worker))
+                _revealedWorker = worker;
+        }
+        if (Tab != NoeSidePaneTab.Code)
             return;
 
         if (_focusNewFile && _newFileOpen)
@@ -1042,25 +1054,8 @@
                 Children: []));
         }
 
-        foreach (var sub in Detail?.Subagents ?? [])
-        {
-            if (string.IsNullOrWhiteSpace(sub.SubagentId) || !seen.Add(sub.SubagentId))
-                continue;
-
-            agentNodes.Add(new ProjectThreadTreeNode(
-                new ThreadId(sub.SubagentId),
-                project.BotThreadId,
-                sub.Label,
-                ThreadKind.Subagent,
-                sub.Status,
-                Depth: 1,
-                WorkItemId: null,
-                LiveStatusLine: sub.CurrentTask,
-                TargetRepoAliases: [],
-                MessageCount: 0,
-                project.UpdatedAt,
-                Children: []));
-        }
+        if (Optional<INoeRichProjectionReader>() is SeededNoeProjectionReader demo)
+            agentNodes.AddRange(demo.DemoWorkers(project).Where(node => seen.Add(node.ThreadId.Value)));
 
         var botRoot = new ProjectThreadTreeNode(
             project.BotThreadId,
@@ -1306,8 +1301,8 @@
         if (content is null && _detail?.DiffFiles.FirstOrDefault(d => d.Path == path) is { } diff)
         {
             // A diff is an excerpt, never a safe replacement for the full file.
-            var lines = diff.Hunks.SelectMany((hunk, index) => hunk.Lines.Where(l => l.Kind != '-')
-                .Select(l => l.NewLine).Prepend(index == 0 ? 0 : (int?)null)).Skip(1).ToArray();
+            var lines = diff.Hunks.SelectMany(hunk => hunk.Lines.Where(l => l.Kind != '-')
+                .Select(l => l.NewLine).Prepend(null)).Skip(1).ToArray();
             State.OpenInEditor(new NoeEditorDocument(path, NoeLanguages.FromPath(path),
                 NoeDiffText.Reconstruct(diff).Modified.TrimEnd('\n'), "diff", lines));
             return;

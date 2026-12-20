@@ -173,6 +173,18 @@ function run(id) {
   dotnet?.invokeMethodAsync("RunShortcut", id).catch(() => {});
 }
 
+// Follow the rendered order, including personal pins, filters and hidden threads.
+// Using the actual links also preserves the normal read marker and drawer behavior.
+function workerLink(id) {
+  const current = document.querySelector('.noe-inbox-project a[aria-current="page"]');
+  const links = [...(current?.closest(".noe-inbox-project").querySelectorAll(".noe-thread-row a[href]") ?? [])];
+  if (!links.length) return null;
+  const index = links.indexOf(current);
+  if (id === "worker.next") return links[(index + 1) % links.length];
+  if (id === "worker.prev") return links[index <= 0 ? links.length - 1 : index - 1];
+  return links[Number(id.slice("worker.".length)) - 1];
+}
+
 /** Global keydown handler (exported for tests). Returns the triggered binding id, or null. */
 export function handleKeyDown(event) {
   if (!dotnet || event.defaultPrevented || event.isComposing || event.keyCode === 229) return null;
@@ -194,6 +206,17 @@ export function handleKeyDown(event) {
 
   const binding = resolveBinding(event);
   if (binding) {
+    const id = binding.id;
+    if (id.startsWith("worker.") || id.startsWith("panel.")) {
+      if (!document.querySelector(".noe-botpage") || document.querySelector('[aria-modal="true"]')) return null;
+      if (id !== "panel.toggle") {
+        const target = id === "panel.expand" ? document.querySelector(".noe-sidepane__expand") : workerLink(id);
+        if (!target) return null;
+        event.preventDefault();
+        target.click();
+        return id;
+      }
+    }
     event.preventDefault();
     run(binding.id);
     return binding.id;

@@ -6,7 +6,7 @@
         <span class="noe-needscard__kind">@KindLabel(Request.Kind)</span>
         @if (ShowProject)
         {
-            <a class="noe-needscard__project" href="@($"/p/{Request.ProjectSlug}")">@Request.ProjectSlug</a>
+            <a class="noe-needscard__project" href="@ConversationHref" aria-label="@($"Open conversation in {Request.ProjectSlug}")">@Request.ProjectSlug ↗</a>
         }
         @if (Request.Urgent)
         {
@@ -61,6 +61,17 @@
     [Parameter] public bool ShowProject { get; set; }
 
     protected override IReadOnlySet<NoeStateArea>? ObservedAreas => NoAreas;
+
+    private string ConversationHref
+    {
+        get
+        {
+            string path = "/p/" + Uri.EscapeDataString(Request.ProjectSlug);
+            var project = State.Projects.FirstOrDefault(p => p.ProjectId == Request.ProjectId);
+            return project is not null && Request.ThreadId is { } thread && thread != project.BotThreadId
+                ? NoeThreadArrangement.ThreadHref(Request.ProjectSlug, thread) : path;
+        }
+    }
 
     private async Task AnswerAsync(string answer)
     {

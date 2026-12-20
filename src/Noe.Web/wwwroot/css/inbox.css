@@ -128,7 +128,7 @@
 .noe-cost-plot { display: grid; grid-template-columns: 54px 1fr; height: 130px; }
 .noe-cost-axis { flex-direction: column; font-variant-numeric: tabular-nums; }
 .noe-cost-series { display: flex; align-items: flex-end; gap: 3px; border-block: 1px solid var(--noe-border); }
-.noe-cost-series span { flex: 1; max-width: 46px; background: var(--noe-action); border-radius: 3px 3px 0 0; }
+.noe-cost-series span { flex: 1; background: var(--noe-action); border-radius: 3px 3px 0 0; }
 .noe-cost-series span:hover { background: var(--noe-text); }
 .noe-cost-dates { padding-left: 54px; margin-top: 6px; }
 .noe-cost summary { cursor: pointer; padding-top: 12px; color: var(--noe-action); font-size: 13px; }

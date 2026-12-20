@@ -116,6 +116,7 @@ public sealed class SqliteLiveWorkspaceStore : IDisposable
             }
             cmd.CommandText = Schema;
             cmd.ExecuteNonQuery();
+            EnsureColumn(cmd, "app_bot_models", "revision", "INTEGER NOT NULL DEFAULT 0");
             EnsureColumn(cmd, "app_threads", "parent_thread_id", "TEXT");
             EnsureColumn(cmd, "app_messages", "audio_url", "TEXT");
             EnsureColumn(cmd, "app_messages", "voice_tier", "TEXT");
@@ -372,6 +373,14 @@ public sealed class SqliteLiveWorkspaceStore : IDisposable
           ON app_threads(workspace_id,status);
         CREATE INDEX IF NOT EXISTS app_threads_project_kind
           ON app_threads(project_id,kind,thread_id,title,status,updated_at_ms);
+        CREATE TABLE IF NOT EXISTS app_bot_models(
+          workspace_id TEXT NOT NULL, thread_id TEXT NOT NULL, provider_key TEXT, model_id TEXT,
+          effort TEXT NOT NULL CHECK(effort IN ('low','medium','high','xhigh')),
+          revision INTEGER NOT NULL DEFAULT 0,
+          CHECK((provider_key IS NULL) = (model_id IS NULL)),
+          PRIMARY KEY(workspace_id,thread_id),
+          FOREIGN KEY(workspace_id,thread_id) REFERENCES app_threads(workspace_id,thread_id) ON DELETE CASCADE
+        ) STRICT;
         CREATE TABLE IF NOT EXISTS app_messages(
           seq INTEGER PRIMARY KEY AUTOINCREMENT, message_id TEXT NOT NULL UNIQUE, thread_id TEXT NOT NULL,
           workspace_id TEXT NOT NULL, role TEXT NOT NULL, author_id TEXT, author_name TEXT NOT NULL, markdown TEXT NOT NULL,

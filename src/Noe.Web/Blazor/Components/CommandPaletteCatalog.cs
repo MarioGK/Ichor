@@ -94,6 +94,10 @@ public static class CommandPaletteCatalog
             new("project.new", "New multi-repo project", "Projects", "mod+alt+n", AllowInEditable: true),
             new("project.recent", "Last visited project or thread", "Projects", "alt+`"),
 
+            new("worker.next", "Next visible worker thread", "Threads", "alt+j"),
+            new("worker.prev", "Previous visible worker thread", "Threads", "alt+k"),
+            new("panel.toggle", "Toggle project panel", "Navigation", "alt+b"),
+            new("panel.expand", "Expand or restore project panel", "Navigation", "alt+m"),
             new("nav.back", "Go back", "Navigation", "mod+[", AllowInEditable: false),
             new("nav.forward", "Go forward", "Navigation", "mod+]", AllowInEditable: false),
             new("sidebar.toggle", "Toggle sidebar", "Navigation", "mod+b"),
@@ -104,7 +108,10 @@ public static class CommandPaletteCatalog
         ];
 
         for (var i = 1; i <= 9; i++)
+        {
             list.Add(new($"project.{i}", $"Jump to Project Bot {i}", "Projects", $"alt+{i}"));
+            list.Add(new($"worker.{i}", $"Jump to visible worker thread {i}", "Threads", $"alt+shift+{i}"));
+        }
 
         foreach (var (key, label, keys) in SettingsSections)
         {

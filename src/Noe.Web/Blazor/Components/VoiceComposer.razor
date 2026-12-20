@@ -72,6 +72,7 @@
                     popovertarget="@_pickerId" popovertargetaction="hide"><NoeIcon Name="x" Size="NoeSize.Xs" /></button>
         </div>
         <div class="noe-model-scope">
+            @if (State.IsDemo) { <span class="noe-default-badge">Demo</span> }
             <strong>@(State.FocusedProject?.Name ?? "Project") Bot</strong> · @(State.BotModel?.Model is null ? "Following workspace default" : "Pinned to " + ActiveModelLabel)
             <div>The next turn keeps this thread’s history and summaries.</div>
             @if (State.Workboard?.LastCompactedAt is { } compacted)

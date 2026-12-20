@@ -25,7 +25,7 @@
         {
             <h2>@Title</h2>
         }
-        <p class="noe-muted">@Subtitle</p>
+        <p class="noe-muted">@(State.IsDemo ? "Demo data · " : "")@Subtitle</p>
         @if (!_failed && (State.Viewer is not null || Current == "onboarding"))
         {
             <button class="noe-btn noe-btn--sm" type="button" disabled="@_loading" @onclick="RefreshAsync">Refresh</button>
@@ -267,7 +267,7 @@
     {
         "recoverability" => "Backups, snapshots and evacuation readiness.",
         "events" => "Event handlers, deliveries and dead letters.",
-        "analytics" => State.IsDemo ? "Demo data · Noe model usage over the last 30 days." : "Noe model usage and estimated spend over the last 30 days.",
+        "analytics" => State.IsDemo ? "Noe model usage over 14 days." : "Noe model usage and estimated spend over the last 30 days.",
         "audit" => "Recorded workspace actions and outcomes.",
         "onboarding" => "What's left to make this node production-ready.",
         _ => "Where workers run, and what they cost."

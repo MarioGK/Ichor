@@ -108,3 +108,6 @@
   .noe-model-policy button { min-height: 40px; }
   .noe-vcomposer__popover--model::backdrop { background: rgb(0 0 0 / 35%); }
 }
+
+/* Keep confirmation and undo clear of composer controls, especially on a phone. */
+.noe-app:has(.noe-botpage) .noe-blz-toasts { bottom: auto; top: calc(60px + env(safe-area-inset-top)); right: 12px; }

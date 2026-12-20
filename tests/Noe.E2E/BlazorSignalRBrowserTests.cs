@@ -493,6 +493,37 @@ public sealed class BlazorSignalRBrowserTests
     }
 
     [PlaywrightFact]
+    public async Task ClaimedInboxItem_OpensConversationAndWorkerTree()
+    {
+        await using BrowserTestTarget target = await BrowserTestTarget.StartAsync();
+        using IPlaywright playwright = await Playwright.CreateAsync();
+        await using IBrowser browser = await LaunchChromiumAsync(playwright);
+        var page = await browser.NewPageAsync(new() { ViewportSize = new() { Width = 1440, Height = 900 } });
+        using var tracker = new BrowserSessionTracker(page);
+        await GotoAndWaitForBlazorAsync(page, target, "/", tracker);
+        await page.Locator(".noe-needscard[data-kind=approval] a.noe-needscard__project").ClickAsync();
+        await page.WaitForURLAsync("**/p/noe");
+        var worker = page.Locator(".noe-thread-row a[href='/p/noe/t/agt-02']");
+        await worker.ClickAsync();
+        await Assertions.Expect(worker).ToHaveAttributeAsync("aria-current", "page");
+        var inspector = page.Locator(".noe-ttree__inspector");
+        await Assertions.Expect(inspector).ToHaveAttributeAsync("data-thread-id", "agt-02");
+        await page.Keyboard.PressAsync("Alt+j");
+        await Assertions.Expect(inspector).ToHaveAttributeAsync("data-thread-id", "agt-03");
+        await page.Keyboard.PressAsync("Alt+k");
+        await Assertions.Expect(inspector).ToHaveAttributeAsync("data-thread-id", "agt-02");
+        await page.Keyboard.PressAsync("Alt+Shift+Digit3");
+        await Assertions.Expect(inspector).ToHaveAttributeAsync("data-thread-id", "agt-04");
+        await page.Keyboard.PressAsync("Alt+m");
+        await Assertions.Expect(page.Locator(".noe-sidepane")).ToHaveAttributeAsync("data-expanded", "true");
+        await page.Keyboard.PressAsync("Alt+b");
+        await page.WaitForURLAsync("**/p/noe");
+        await Assertions.Expect(page.Locator(".noe-sidepane")).ToHaveCountAsync(0);
+        await page.Keyboard.PressAsync("Alt+b");
+        await Assertions.Expect(page.Locator("#noe-sp-tab-Workers")).ToHaveAttributeAsync("aria-selected", "true");
+    }
+
+    [PlaywrightFact]
     public async Task NavigationBeforeHydration_DoesNotRestoreTheStaleInbox()
     {
         await using BrowserTestTarget target = await BrowserTestTarget.StartAsync();
@@ -549,6 +580,11 @@ public sealed class BlazorSignalRBrowserTests
             await Assertions.Expect(menu.Locator("[data-model]:visible")).ToHaveCountAsync(1);
             await menu.Locator("[data-model]:visible").ClickAsync();
             await Assertions.Expect(menu).ToBeHiddenAsync();
+            await Assertions.Expect(picker).ToContainTextAsync("Opus");
+            await page.GetByRole(AriaRole.Button, new() { Name = "Undo bot model change" }).ClickAsync();
+            await Assertions.Expect(picker).ToContainTextAsync("GPT");
+            await picker.ClickAsync();
+            await menu.Locator("[data-provider=anthropic]").ClickAsync();
             await Assertions.Expect(picker).ToContainTextAsync("Opus");
             await Assertions.Expect(field).ToHaveValueAsync("Keep this draft across model changes");
             await picker.ClickAsync();

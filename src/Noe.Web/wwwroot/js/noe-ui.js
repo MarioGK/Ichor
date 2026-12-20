@@ -151,6 +151,16 @@ function wireDrawer(container, signal) {
   }, { signal });
 }
 
+// Reveal a newly selected inspector once. Subsequent transcript updates must
+// leave the reader's scroll position alone.
+export function revealWorker(id) {
+  const inspector = document.querySelector(".noe-sidepane .noe-ttree__inspector");
+  if (inspector?.dataset.threadId !== id) return false;
+  inspector.scrollIntoView({ block: "start", inline: "nearest" });
+  document.querySelector('.noe-thread-row a[aria-current="page"]')?.scrollIntoView({ block: "nearest", inline: "nearest" });
+  return true;
+}
+
 export function syncSidePane() {
   const pane = document.querySelector(".noe-botpage .noe-sidepane");
   const tab = pane?.querySelector('[role="tab"][aria-selected="true"]');

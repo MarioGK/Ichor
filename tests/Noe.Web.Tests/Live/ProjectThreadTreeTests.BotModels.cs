@@ -81,5 +81,15 @@ public sealed partial class ProjectThreadTreeTests
         await Assert.ThrowsAsync<LiveCommandException>(() => live.SetBotModelAsync(_ownerA, _botA, choice with { Model = "unknown" }, catalog, default));
         Assert.Null(live.ReadBotModel(_ownerA.WorkspaceId, _botA));
         Assert.Null(live.ReadBotModel(_ownerB.WorkspaceId, _botB));
+
+        // An old Undo cannot overwrite a teammate's more recent change.
+        var first = await live.SetBotModelAsync(_ownerA, _botA, choice, catalog, default);
+        var newer = await live.SetBotModelAsync(_ownerA, _botA, choice with { Effort = "high" }, catalog, default);
+        Assert.Equal(first.Saved, newer.Previous);
+        var again = await live.SetBotModelAsync(_ownerA, _botA, choice, catalog, default);
+        Assert.NotEqual(first.Saved.Revision, again.Saved.Revision);
+        await Assert.ThrowsAsync<LiveCommandException>(() => live.SetBotModelAsync(
+            _ownerA, _botA, new(null, null, "medium"), catalog, default, expected: first.Saved));
+        Assert.Equal(again.Saved, live.ReadBotModel(_ownerA.WorkspaceId, _botA));
     }
 }

@@ -251,6 +251,20 @@
                 State.SetPaletteOpen(false);
                 State.SetNewProjectOpen(true);
                 return;
+            case "panel.toggle":
+                if (CurrentProjectSlug() is { } slug && State.FocusedProject?.Slug == slug)
+                {
+                    State.SetPaletteOpen(false);
+                    if (State.IsSidePaneOpen)
+                    {
+                        State.CloseSidePane();
+                        if (!IsCurrent($"/p/{Uri.EscapeDataString(slug)}"))
+                            Navigate($"/p/{Uri.EscapeDataString(slug)}");
+                    }
+                    else
+                        State.OpenSidePane(State.SidePaneTab);
+                }
+                return;
             case "sidebar.toggle":
                 State.ToggleNav();
                 return;
@@ -431,6 +445,8 @@
         yield return new("cmd-switch-project", "Switch Project Bot…", "Command", PaletteScope.Commands, "#scope:@", Key("palette.projects"), Group: "Commands");
         yield return new("cmd-switch-thread", "Switch thread…", "Command", PaletteScope.Commands, "#scope:#", Key("palette.threads"), Group: "Commands");
         yield return new("cmd-settings", "Search settings…", "Command", PaletteScope.Commands, "#scope::", Key("palette.settings"), Group: "Commands");
+        if (current is not null)
+            yield return new("cmd-panel", "Toggle project panel", "Command", PaletteScope.Commands, "#run:panel.toggle", Key("panel.toggle"), Group: "Commands");
         yield return new("cmd-sidebar", "Toggle sidebar", "Command", PaletteScope.Commands, "#run:sidebar.toggle", Key("sidebar.toggle"), Group: "Commands");
         yield return new("cmd-back", "Go back", "Command", PaletteScope.Commands, "#run:nav.back", Key("nav.back"), Group: "Commands");
         yield return new("cmd-forward", "Go forward", "Command", PaletteScope.Commands, "#run:nav.forward", Key("nav.forward"), Group: "Commands");

@@ -1278,9 +1278,9 @@ public sealed partial class NoeAppState : IAsyncDisposable
         OpenSidePane(document.Language == "markdown" && document.Origin == "soul" ? NoeSidePaneTab.Soul : NoeSidePaneTab.Code);
     }
 
-    public void ShowToast(string kind, string title, string? body)
+    public void ShowToast(string kind, string title, string? body, Func<Task>? undo = null)
     {
-        var toast = new NoeToastNotice("t-" + Guid.CreateVersion7().ToString("N"), kind, title, body, _time.GetUtcNow());
+        var toast = new NoeToastNotice("t-" + Guid.CreateVersion7().ToString("N"), kind, title, body, _time.GetUtcNow(), undo);
         lock (_gate)
             _toasts = [.. _toasts.TakeLast(MaxToasts - 1), toast];
         Notify(NoeStateArea.Toast);

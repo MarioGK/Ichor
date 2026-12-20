@@ -26,7 +26,7 @@ Status counts use the first mark in each row's status cell (`✅ ⭐` counts as 
 | 1 Transports & auth | `apps/server/src/{ws,http,auth,relay,peer,guest}` | 12 | 3 | 7 | 0 | 2 | 0 |
 | 2 Thread & turn lifecycle | `packages/contracts/src/orchestrationV2.ts` (~90 command/event types) | 28 | 7 | 13 | 6 | 0 | 2 |
 | 3 Composer & chat UI | `apps/web/src/components/{ChatView,Composer*,chat}` | 22 | 11 | 7 | 4 | 0 | 0 |
-| 4 Keyboard & command palette | `packages/contracts/src/keybindings.ts` (~100 command ids) | 10 | 2 | 4 | 4 | 0 | 0 |
+| 4 Keyboard & command palette | `packages/contracts/src/keybindings.ts` (~100 command ids) | 10 | 4 | 2 | 4 | 0 | 0 |
 | 5 Git / VCS / worktrees / PRs | `rpc.ts` `vcs.*`, `git.*`, `pullRequests.*` (~45 methods), `review.*` | 16 | 1 | 9 | 5 | 0 | 1 |
 | 6 Providers & models | `apps/server/src/provider/builtInDrivers.ts`, `packages/provider-*` | 16 | 1 | 9 | 5 | 0 | 1 |
 | 7 Tools / MCP / agent orchestration | `apps/server/src/mcp/**` | 12 | 1 | 4 | 5 | 1 | 1 |
@@ -34,9 +34,9 @@ Status counts use the first mark in each row's status cell (`✅ ⭐` counts as 
 | 9 Terminal, preview, devices | `terminal.*`, `preview.*`, `device.*` | 9 | 1 | 2 | 3 | 2 | 1 |
 | 10 Settings (one row per T3 route) | `apps/web/src/routes/_chat.settings.*.tsx` | 27 | 3 | 9 | 12 | 2 | 1 |
 | 11 Usage, observability, storage | `server.getUsageSummary`, `observability`, `storageCleanup` | 8 | 0 | 3 | 3 | 0 | 2 |
-| **Total** | | **170** | **30** | **72** | **50** | **8** | **10** |
+| **Total** | | **170** | **32** | **70** | **50** | **8** | **10** |
 
-**Against the 160 T3 rows** (Noe-only ⭐ rows excluded): ✅ 30 (19%), 🟡 72 (45%), ❌ 50 (31%), ➖ 8 (5%).
+**Against the 160 T3 rows** (Noe-only ⭐ rows excluded): ✅ 32 (20%), 🟡 70 (44%), ❌ 50 (31%), ➖ 8 (5%).
 Counting every 🟡 as half, Noe covers about **41%** of the T3 surface enumerated here (baseline audit earlier today: 31%).
 
 Noe uses one project bot across multiple repositories. The native runtime handles production chat,
@@ -133,8 +133,8 @@ Production chat now runs on the **native agent engine** (`src/Noe.Host/Agents/*`
 | 4.2 | Palette shortcut Ctrl/Cmd+K | `commandPalette.toggle` | ✅ | `wwwroot/js/noe-ui.js`. |
 | 4.3 | Chord shortcuts | — | ✅ | `g h/n/s/p` + `g <letter>` per settings section, 1.2 s chord window (`wwwroot/js/noe-shortcuts.js`, bindings from `CommandPaletteCatalog.KeyBindings`). |
 | 4.4 | User-configurable keybindings + settings page | `keybindings.ts`, `_chat.settings.keybindings.tsx` | ❌ | Fixed catalog; `?` / Mod+/ shows a read-only shortcut sheet. |
-| 4.5 | Thread jump 1–9, next/prev, recent | `thread.jump.*`, `thread.recent.*` | 🟡 | Project-level: Alt+1–9, Alt+Up/Down, Alt+\` (last visited). Missing: thread-level jump/next/prev. |
-| 4.6 | Sidebar toggle, right-panel toggle/maximize | `sidebar.toggle`, `rightPanel.*` | 🟡 | Mod+B sidebar. Missing: right-panel bindings. |
+| 4.5 | Thread jump 1–9, next/prev, recent | `thread.jump.*`, `thread.recent.*` | ✅ | Alt+Shift+1–9 jumps to a visible worker in sidebar order. Alt+J/K cycles through those workers. Alt+1–9 and Alt+Up/Down navigate projects. Alt+Backquote returns to the last visited thread or project. |
+| 4.6 | Sidebar toggle, right-panel toggle/maximize | `sidebar.toggle`, `rightPanel.*` | ✅ | Mod+B toggles the sidebar. Alt+B toggles the project panel. Alt+M expands or restores an open panel. |
 | 4.7 | Back/forward history, swipe navigation | `navigation.back/forward` | 🟡 | Mod+[ / Mod+]. Missing: swipe. |
 | 4.8 | Reopen closed view | | ❌ | — |
 | 4.9 | Saved views | `SavedViewsMenu.tsx` | ❌ | — |
@@ -365,7 +365,7 @@ Ongoing account health and provider quota checks remain open.
 5. **PR actions**: open PR from the git panel; merge / update-branch / revert handlers (5.4, 5.12).
 6. **Shared authorization and audit for in-process actions** (S4, 1.6).
 7. **Queued message edit + reorder** (2.3); unsettle / auto-settle (2.7); per-turn undo (2.15).
-8. **Configurable keybindings** + thread-level jump/next/prev + palette thread actions (4.1, 4.4, 4.5).
+8. **Configurable keybindings** and palette thread actions (4.1, 4.4).
 9. Terminal persistence across tabs/threads + metadata (9.2, 9.3); preview publishing from live sandboxes (9.5, 9.6).
 10. **Orchestrator MCP** for agents (7.3); issue trackers (8.4); scheduled-task interval/one-shot/history (8.1).
 11. Wire **backup create/drill** and **webhooks reconcile** live handlers (10.20, 8.2).

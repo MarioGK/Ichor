@@ -768,12 +768,17 @@
 }
 
 @media (max-width: 860px) {
-  .noe-sidepane .noe-sidepane__tabs { overflow-x: auto; scrollbar-width: thin; }
-  .noe-sidepane .noe-sidepane__tabs .noe-sidepane__tab { flex: none; width: auto; gap: 5px; padding-inline: 12px; }
+  .noe-sidepane .noe-sidepane__tabs {
+    display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 2px; margin: 0;
+  }
+  .noe-sidepane .noe-sidepane__tabs .noe-sidepane__tab {
+    width: auto; min-width: 0; padding: 0 2px; gap: 5px; justify-content: center;
+  }
   .noe-sidepane .noe-sidepane__tab .noe-sidepane__tablabel { display: inline; font-size: 13px; }
+  .noe-sidepane .noe-sidepane__tabs .noe-sidepane__close { position: static; margin: 0; justify-self: center; }
+  .noe-sidepane__tab .noe-botpage__toolbadge { display: none; }
+}
+@media (max-width: 410px) {
+  .noe-sidepane .noe-sidepane__tab .noe-icon { display: none; }
 }
 .noe-code-preview { color: var(--noe-text-muted); font-size: 12px; padding: 6px 12px; border-bottom: 1px solid var(--noe-border); }
-@media (max-width: 860px) {
-  .noe-sidepane .noe-sidepane__tabs { padding-right: 20px; }
-  .noe-sidepane .noe-sidepane__tabs .noe-sidepane__close { box-shadow: -10px 0 10px var(--noe-surface-1); }
-}
