@@ -14,7 +14,7 @@ else
 
     private int Pixels => Compact ? 16 : 20;
 
-    private string? Asset => Provider switch
+    private string? Asset => Provider?.Trim().ToLowerInvariant() switch
     {
         "openai" or "openai-responses" or "codex" or "codex-cli" => "openai",
         "anthropic" or "claude" or "claude-code" or "claude-code-cli" => "claude",

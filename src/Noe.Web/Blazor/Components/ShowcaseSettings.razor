@@ -1,10 +1,11 @@
 <section class="showcase-settings" aria-label="Demo settings">
+    <p class="showcase-settings__scroll-hint" aria-hidden="true">Swipe to browse settings <span>↔</span></p>
     <nav class="showcase-settings__nav" aria-label="Settings sections">
         @foreach (var section in Sections)
         {
             <button type="button" class="noe-btn noe-btn--ghost noe-btn--sm"
                     aria-pressed="@(_current == section ? "true" : "false")"
-                    @onclick="() => _current = section">@section.Title</button>
+                    @onclick="() => _current = section"><NoeIcon Name="@section.Icon" Size="NoeSize.Sm" /> @section.Title</button>
         }
     </nav>
     <div class="showcase-settings__body">
@@ -13,7 +14,17 @@
             <p class="noe-muted">@_current.Description</p>
         </header>
 
-        @if (_current == Sections[0])
+        @if (_current == Sections[1])
+        {
+            <dl class="showcase-settings__metrics">
+                <div><dt>Model runs</dt><dd>48</dd></div>
+                <div><dt>Input tokens</dt><dd>894,212</dd></div>
+                <div><dt>Output tokens</dt><dd>61,482</dd></div>
+                <div><dt>Estimated spend</dt><dd>$3.40</dd></div>
+            </dl>
+        }
+
+        @if (_current == Sections[0] || _current == Sections[1])
         {
             <section class="noe-card noe-shared-limits" aria-label="Shared account limits">
                 <h3>Shared account limits</h3>
@@ -26,25 +37,18 @@
                             @foreach (var window in pool.Windows)
                             {
                                 <div class="noe-shared-limits__window">
-                                    <div class="noe-shared-limits__row"><span>@window.Name</span><strong>@(window.Used)% used</strong></div>
-                                    <progress max="100" value="@window.Used" aria-label="@($"{pool.Name}, {window.Name} used")"></progress>
-                                    <small class="noe-muted">Resets @window.Reset UTC</small>
+                                    <div class="noe-shared-limits__row"><span>@window.Name</span><strong>@(100 - window.Used)% left</strong></div>
+                                    <meter min="0" max="100" value="@(100 - window.Used)" aria-label="@($"{pool.Name}, {window.Name} remaining")"></meter>
+                                    <div class="noe-shared-limits__row noe-muted">
+                                        <span>Resets @window.Reset UTC</span>
+                                        <span class="noe-shared-limits__checked">Checked 17:20 UTC</span>
+                                    </div>
                                 </div>
                             }
                         </section>
                     }
                 </div>
             </section>
-        }
-
-        @if (_current == Sections[1])
-        {
-            <dl class="showcase-settings__metrics">
-                <div><dt>Model runs</dt><dd>48</dd></div>
-                <div><dt>Input tokens</dt><dd>894,212</dd></div>
-                <div><dt>Output tokens</dt><dd>61,482</dd></div>
-                <div><dt>Estimated spend</dt><dd>$3.40</dd></div>
-            </dl>
         }
 
         <ul class="showcase-settings__rows" role="list">

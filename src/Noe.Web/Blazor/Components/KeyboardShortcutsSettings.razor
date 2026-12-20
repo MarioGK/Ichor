@@ -12,7 +12,8 @@
         <input class="noe-input" type="search" autofocus placeholder="Search by action or key" @bind="_query" @bind:event="oninput" />
     </label>
     <div class="noe-shortcuts-dialog__list">
-        @foreach (var shortcut in MatchingShortcuts)
+        @{ var matches = MatchingShortcuts().ToArray(); }
+        @foreach (var shortcut in matches)
         {
             <label class="noe-shortcuts-dialog__row" @key="(shortcut.Id, _inputRevision)">
                 <span>@shortcut.Label <small class="noe-muted">@shortcut.Group</small></span>
@@ -21,7 +22,7 @@
                        @onchange="e => SaveAsync(shortcut, e.Value?.ToString())" />
             </label>
         }
-        @if (!MatchingShortcuts.Any())
+        @if (matches.Length == 0)
         {
             <p class="noe-muted">No shortcuts match your search.</p>
         }
@@ -45,10 +46,16 @@
     private int _inputRevision;
 
     private string? Scope => State.Viewer?.UserId.Value;
-    private IEnumerable<PaletteShortcut> MatchingShortcuts => CommandPaletteCatalog.Shortcuts.Where(
-        s => s.Label.Contains(_query.Trim(), StringComparison.OrdinalIgnoreCase)
-             || s.Group.Contains(_query.Trim(), StringComparison.OrdinalIgnoreCase)
-             || Keys(s).Contains(_query.Trim(), StringComparison.OrdinalIgnoreCase));
+    private IEnumerable<PaletteShortcut> MatchingShortcuts()
+    {
+        var query = _query.Trim();
+        return CommandPaletteCatalog.Shortcuts.Where(shortcut =>
+            shortcut.Label.Contains(query, StringComparison.OrdinalIgnoreCase)
+            || shortcut.Group.Contains(query, StringComparison.OrdinalIgnoreCase)
+            || Keys(shortcut).Contains(query, StringComparison.OrdinalIgnoreCase)
+            || Keys(shortcut).Replace("mod+", "ctrl+", StringComparison.Ordinal).Contains(query, StringComparison.OrdinalIgnoreCase)
+            || Keys(shortcut).Replace("mod+", "cmd+", StringComparison.Ordinal).Contains(query, StringComparison.OrdinalIgnoreCase));
+    }
 
     private string Keys(PaletteShortcut shortcut) => _overrides.GetValueOrDefault(shortcut.Id, shortcut.Keys);
 

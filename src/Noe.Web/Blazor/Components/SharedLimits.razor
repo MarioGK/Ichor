@@ -2,16 +2,17 @@
 @using Noe.Web.Projections.Live
 
 <section class="noe-card noe-shared-limits" aria-label="Shared account limits" aria-busy="@(_loading ? "true" : "false")">
-    <header class="noe-card__header">
+    <header class="noe-card__header noe-shared-limits__header">
         <div>
             <h2 class="noe-card__title">Shared account limits</h2>
-            <p class="noe-card__subtitle">Models using the same provider pool share its allowance.</p>
+            <p class="noe-card__subtitle">Models in the same provider pool draw from one allowance.</p>
         </div>
         <button type="button" class="noe-btn noe-btn--sm" disabled="@(_loading || State.IsDemo)"
                 @onclick="() => LoadAsync(true)">Refresh limits</button>
     </header>
     @if (_windows.Count > 0)
     {
+        var now = DateTimeOffset.UtcNow;
         <div class="noe-shared-limits__providers">
             @foreach (var group in _windows.GroupBy(w => (w.ProviderKey, w.Pool)))
             {
@@ -19,23 +20,27 @@
                     <h3><ProviderBrand Provider="@group.Key.ProviderKey" Compact="true" /> @ProviderName(group.Key.ProviderKey) <small>@group.Key.Pool</small></h3>
                     @foreach (var window in group)
                     {
-                        var percent = window.UsedPercent.ToString("0.#", CultureInfo.InvariantCulture);
-                        <div class="noe-shared-limits__window">
+                        var resetPassed = window.ResetsAt is { } resetTime && resetTime <= now;
+                        var remaining = 100 - window.UsedPercent;
+                        var tone = resetPassed ? "stale" : remaining <= 0 ? "empty" : remaining <= 10 ? "low" : null;
+                        var label = $"{ProviderName(window.ProviderKey)} {window.Pool} {window.Window} remaining";
+                        var percent = remaining.ToString(CultureInfo.InvariantCulture);
+                        <div class="noe-shared-limits__window" data-tone="@tone">
                             <div class="noe-shared-limits__row">
                                 <span>@window.Window</span>
-                                <strong>@percent% used</strong>
+                                <strong>@(resetPassed ? $"{Percent(remaining)} left at last check" : $"{Percent(remaining)} left")</strong>
                             </div>
-                            <progress max="100" value="@percent" aria-label="@($"{ProviderName(window.ProviderKey)} {window.Pool} {window.Window} used")"></progress>
+                            <meter min="0" max="100" value="@percent" aria-label="@label"></meter>
                             <div class="noe-shared-limits__row noe-muted">
                                 @if (window.ResetsAt is { } reset)
                                 {
-                                    <span>Resets <time datetime="@reset.ToString("O")">@Utc(reset)</time></span>
+                                    <span>@(resetPassed ? "Reported reset passed" : "Resets") <time datetime="@reset.ToString("O")">@Utc(reset)</time></span>
                                 }
                                 else
                                 {
                                     <span>Reset time unavailable</span>
                                 }
-                                <span>Read <time datetime="@window.ObservedAt.ToString("O")">@Utc(window.ObservedAt)</time></span>
+                                <span class="noe-shared-limits__checked">Checked <time datetime="@window.ObservedAt.ToString("O")">@Utc(window.ObservedAt)</time></span>
                             </div>
                         </div>
                     }
@@ -54,7 +59,7 @@
         }
         else
         {
-            <span>Only limits reported by providers are shown.</span>
+            <span>Percentages reflect the latest provider report.</span>
         }
     </div>
 </section>
@@ -108,6 +113,9 @@
         "claude" => "Claude",
         _ => key
     };
+
+    private static string Percent(double value) =>
+        value is > 0 and < 0.1 ? "<0.1%" : $"{value.ToString("0.#", CultureInfo.CurrentCulture)}%";
 
     private static string Utc(DateTimeOffset time) => time.ToUniversalTime().ToString("MMM d, HH:mm 'UTC'", CultureInfo.InvariantCulture);
 

@@ -49,6 +49,8 @@
 .audit-marker[data-category="work"] { color: #77beff; }
 .audit-marker[data-category="source"] { color: #72dca3; }
 .audit-marker[data-category="settings"] { color: #7dd9cf; }
+.audit-marker[data-category="infrastructure"] { color: #bba1ff; }
+.audit-marker[data-category="collaboration"] { color: #7dd9cf; }
 .audit-entry summary {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, auto) auto auto;
@@ -122,8 +124,9 @@
   .audit-event { grid-column: 1 / -1; }
 }
 @media (max-width: 480px) {
-  .audit-filters { grid-template-columns: minmax(0, 1fr) minmax(0, 8.5rem); gap: 8px; }
+  .audit-filters { grid-template-columns: minmax(0, 1fr) minmax(0, 9.25rem); gap: 8px; }
   .audit-filters :is(input, select) { padding-inline-start: 8px; }
+  .audit-filters input { min-height: 44px; }
   .audit-count { margin: 8px 0 10px; }
   .audit-entry { padding: 10px; gap: 8px; }
   .audit-marker { width: 28px; height: 28px; }

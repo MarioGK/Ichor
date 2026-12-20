@@ -883,18 +883,6 @@ public sealed partial class NoeAppState : IAsyncDisposable
 
     // ------------------------------------------------------------------ workboard commands
 
-    public async Task<WorkItemSummary?> AddTodoAsync(string title, CancellationToken ct = default)
-    {
-        if (Viewer is null || FocusedProject is null || string.IsNullOrWhiteSpace(title)
-            || Svc<INoeWorkboardService>() is not { } workboard)
-            return null;
-
-        var item = await workboard.CreateWorkItemAsync(Viewer, FocusedProject.ProjectId,
-            new CreateWorkItemRequest(title.Trim(), title.Trim(), AutoSpawn: false), ct).ConfigureAwait(false);
-        await ReloadWorkboardAsync(ct).ConfigureAwait(false);
-        return item;
-    }
-
     public async Task<bool> ApproveWorkItemAsync(string workItemId, CancellationToken ct = default)
     {
         if (Viewer is not { } viewer || Svc<INoeWorkboardService>() is not { } workboard)

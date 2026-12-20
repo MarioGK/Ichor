@@ -323,6 +323,7 @@ function wireBotPicker(form, signal) {
   if (!menu || !button) return;
   let search;
   let provider = "all";
+  let opener;
   const preferenceScope = menu.querySelector("[data-favorites-scope]")?.dataset.favoritesScope;
   const preferenceKey = preferenceScope ? "noe-model-favorites:" + preferenceScope : null;
   let favorites = new Set();
@@ -371,7 +372,8 @@ function wireBotPicker(form, signal) {
     const bottom = top + (view?.height ?? innerHeight);
     const anchor = form.getBoundingClientRect().top;
     const edge = Math.min(bottom - 10, anchor - top < 340 ? bottom - 10 : anchor - 8);
-    menu.style.left = Math.max(10, Math.min(innerWidth - Math.min(innerWidth - 20, 370), rect.left)) + "px";
+    const width = menu.getBoundingClientRect().width || Math.min(innerWidth - 20, 360);
+    menu.style.left = Math.max(10, Math.min(innerWidth - width - 10, rect.left)) + "px";
     menu.style.bottom = Math.max(0, innerHeight - edge) + "px";
     menu.style.maxHeight = Math.max(0, edge - top - 10) + "px";
   }
@@ -386,11 +388,16 @@ function wireBotPicker(form, signal) {
 
   menu.addEventListener("beforetoggle", event => {
     if (event.newState !== "open") return;
+    opener = document.activeElement;
     search = menu.querySelector("input[type=search]");
     if (search) search.value = "";
     provider = menu.querySelector(".noe-vcomposer__pickitem[aria-pressed=true]")?.dataset.provider;
     provider = provider ? "provider:" + provider : menu.querySelector("[data-model-filter^='provider:']")?.dataset.modelFilter ?? "all";
+    if (Array.from(menu.querySelectorAll("[data-model]:enabled")).some(row => favorites.has(modelKey(row))))
+      provider = "favorites";
     menu.scrollTop = 0;
+    const list = menu.querySelector(".noe-vcomposer__modellist");
+    if (list) list.scrollTop = 0;
     filter();
     place();
   }, { signal });
@@ -423,6 +430,40 @@ function wireBotPicker(form, signal) {
   }, { signal });
   menu.addEventListener("keydown", event => {
     if (event.isComposing) return;
+    if (event.altKey || event.ctrlKey || event.metaKey) return;
+    if (event.key === "Escape" && event.target === search && search.value) {
+      event.preventDefault();
+      search.value = "";
+      filter();
+      return;
+    }
+    if (event.key === "Escape") {
+      // The keyboard shortcut can open the picker while focus is in the composer.
+      event.preventDefault();
+      menu.hidePopover();
+      if (opener instanceof HTMLElement && !menu.contains(opener)) opener.focus({ preventScroll: true });
+      else button.focus({ preventScroll: true });
+      return;
+    }
+    const rail = menu.querySelector(".noe-model-providers:not([hidden])");
+    if (rail && event.target === search && event.key === "ArrowLeft" && !search.value) {
+      event.preventDefault();
+      rail.querySelector('[aria-pressed="true"]')?.focus();
+      return;
+    }
+    if (rail?.contains(event.target)) {
+      const items = Array.from(rail.querySelectorAll("button:enabled, a[href]"));
+      const current = items.indexOf(event.target);
+      if (event.key === "ArrowRight") {
+        event.preventDefault();
+        search?.focus({ preventScroll: true });
+      } else if (current >= 0 && (event.key === "ArrowUp" || event.key === "ArrowDown")) {
+        event.preventDefault();
+        const step = event.key === "ArrowDown" ? 1 : -1;
+        items[(current + step + items.length) % items.length]?.focus();
+      }
+      return;
+    }
     if (event.target.matches("button[data-effort]")) {
       const levels = [...menu.querySelectorAll("button[data-effort]:enabled")];
       const step = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[event.key];

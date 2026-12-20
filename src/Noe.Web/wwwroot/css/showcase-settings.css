@@ -42,8 +42,6 @@
   min-width: 0;
 }
 
-.showcase-settings__body .noe-shared-limits__pool progress { accent-color: var(--noe-action); }
-
 .showcase-settings__rows {
   list-style: none;
   margin: 0;
@@ -114,4 +112,32 @@
 
   .showcase-settings__nav button { flex: none; min-height: 44px; }
   .showcase-settings__rows li { padding: 9px; gap: 8px; }
+}
+
+.showcase-settings__scroll-hint { display: none; }
+
+.showcase-settings__nav button {
+  gap: 8px;
+  text-align: start;
+}
+
+.showcase-settings__nav svg { flex: none; }
+
+@media (max-width: 680px) {
+  .showcase-settings { row-gap: 12px; }
+
+  .showcase-settings__scroll-hint {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin: 0 4px -8px;
+    font-size: .75rem;
+    color: var(--noe-text-muted);
+  }
+
+  .showcase-settings__nav {
+    border-bottom: 1px solid var(--noe-border);
+    padding-bottom: 6px;
+    scroll-padding-inline: 3px;
+  }
 }

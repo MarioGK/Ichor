@@ -203,6 +203,7 @@ public sealed class NativeCliAndGeminiModelClientTests : IDisposable
             #!/bin/sh
             set -eu
             test "$1" = app-server
+            echo read >> "$CODEX_HOME/reads"
             test -f "$CODEX_HOME/auth.json"
             test "${OPENAI_API_KEY-}${CODEX_API_KEY-}" = ""
             IFS= read -r hello
@@ -211,17 +212,21 @@ public sealed class NativeCliAndGeminiModelClientTests : IDisposable
             IFS= read -r initialized
             IFS= read -r query
             case "$query" in *'"method":"account/rateLimits/read"'*) ;; *) exit 1;; esac
-            printf '%s\n' '{"id":2,"result":{"rateLimitsByLimitId":{"codex":{"limitId":"codex","primary":{"usedPercent":25,"windowDurationMins":300,"resetsAt":1800000000},"secondary":{"usedPercent":70,"windowDurationMins":10080}},"spark":{"primary":{"usedPercent":1}}},"rateLimits":{"limitId":"codex","primary":{"usedPercent":25}}}}'
+            printf '%s\n' '{"id":2,"result":{"rateLimitsByLimitId":{"codex":{"limitId":"codex","primary":{"usedPercent":25,"windowDurationMins":300,"resetsAt":4102444800},"secondary":{"usedPercent":70,"windowDurationMins":10080}},"spark":{"primary":{"usedPercent":1}}},"rateLimits":{"limitId":"codex","primary":{"usedPercent":25}}}}'
             """.Replace("\r\n", "\n"));
         File.SetUnixFileMode(executable, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
         var limits = new CodexWorkspaceRateLimits(homes, new(homes, Options(executable)));
 
-        var windows = await limits.ReadAsync(s_teamA, refresh: false, default);
+        var reads = await Task.WhenAll(Enumerable.Range(0, 6)
+            .Select(_ => limits.ReadAsync(s_teamA, refresh: false, default)));
+        var windows = reads[0];
+        Assert.All(reads, result => Assert.Same(windows, result));
+        Assert.Single(File.ReadAllLines(Path.Combine(home, "reads")));
         Assert.Equal(3, windows.Count);
         var primary = Assert.Single(windows, w => w.Window == "5 h");
         Assert.Equal("codex", primary.ProviderKey);
         Assert.Equal(25d, primary.UsedPercent);
-        Assert.Equal(DateTimeOffset.FromUnixTimeSeconds(1800000000), primary.ResetsAt);
+        Assert.Equal(DateTimeOffset.FromUnixTimeSeconds(4102444800), primary.ResetsAt);
         Assert.Contains(windows, w => w.Pool == "codex" && w.Window == "7 d");
         Assert.Contains(windows, w => w.Pool == "spark" && w.UsedPercent == 1);
         Assert.Empty(await limits.ReadAsync(s_teamB, refresh: false, default));

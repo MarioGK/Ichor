@@ -1794,14 +1794,14 @@ button.noe-mstep__box:active:not(:disabled),
 
 @supports (animation-timeline: scroll()) {
   @media (prefers-reduced-motion: no-preference) {
-    .noe-stream__jumpwrap:not([data-force-visible="true"]) .noe-stream__jump {
+    .noe-stream__jumpwrap:not([data-force-visible="true"]):not([data-motion="reduce"] *) .noe-stream__jump {
       opacity: 0;
       visibility: hidden;
       animation: noe-t3-jump-scroll linear both;
       animation-timeline: scroll(nearest y);
     }
 
-    .noe-stream__jumpwrap:not([data-force-visible="true"]) .noe-stream__jump:focus-visible {
+    .noe-stream__jumpwrap:not([data-force-visible="true"]):not([data-motion="reduce"] *) .noe-stream__jump:focus-visible {
       opacity: 1;
       visibility: visible;
       transform: translateY(0);
@@ -1855,4 +1855,30 @@ button.noe-mstep__box:active:not(:disabled),
   .noe-stream__jump:active {
     transform: none !important;
   }
+}
+
+/* Personal preference applies to this workspace even when the OS allows motion. */
+.noe-app[data-motion="reduce"],
+.noe-app[data-motion="reduce"] *,
+.noe-app[data-motion="reduce"] *::before,
+.noe-app[data-motion="reduce"] *::after {
+  animation: none !important;
+  transition: none !important;
+  scroll-behavior: auto !important;
+}
+
+.noe-app[data-motion="reduce"] :is(
+  button:active,
+  .noe-projlist__item:hover,
+  .noe-projlist__item:active,
+  .noe-app__link:hover,
+  .noe-app__link:active,
+  .noe-fleet__kpi:hover,
+  .noe-fleet__server:hover,
+  .noe-voice__mic .noe-vcomposer__circle,
+  .noe-vcomposer__send .noe-vcomposer__circle,
+  .noe-stream__jump:hover,
+  .noe-stream__jump:active
+) {
+  transform: none !important;
 }

@@ -65,7 +65,7 @@ public sealed class T3SettingsAndFleetMobileTests
         var html = await RenderAsync<SettingsHub>(new() { ["Tab"] = "preferences" });
         Assert.Contains("Saved in this browser", html);
         Assert.Contains("Archived threads", html);
-        foreach (var preference in new[] { "density", "timestamps", "badges", "fontSize", "diffLayout", "diffWhitespace", "diffWrap", "diffUnchanged" })
+        foreach (var preference in new[] { "density", "timestamps", "badges", "motion", "fontSize", "diffLayout", "diffWhitespace", "diffWrap", "diffUnchanged" })
             Assert.Contains($"data-preference=\"{preference}\"", html);
     }
 

@@ -357,3 +357,12 @@
 .noe-needscard__reply-panel {
     width: min(100%, 36rem);
 }
+
+.noe-home .noe-needscard__head {
+  flex-wrap: wrap;
+}
+
+.noe-home :is(.noe-needscard__project, .noe-needscard__title, .noe-needscard__summary) {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}

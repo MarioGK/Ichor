@@ -2,6 +2,7 @@ const choices = {
   density: ["comfortable", "compact"],
   timestamps: ["show", "hide"],
   badges: ["show", "hide"],
+  motion: ["device", "reduce"],
   fontSize: ["13", "12", "14", "16", "18", "20"],
   diffLayout: ["auto", "inline", "split"],
   diffWhitespace: ["ignore", "show"],
@@ -39,6 +40,7 @@ function apply() {
   root.dataset.chatDensity = prefs.density;
   root.dataset.chatTimestamps = prefs.timestamps;
   root.dataset.projectBadges = prefs.badges;
+  root.dataset.motion = prefs.motion;
   for (const panel of root.querySelectorAll("[data-preference]")) {
     if (Object.hasOwn(prefs, panel.dataset.preference)) panel.value = prefs[panel.dataset.preference];
   }

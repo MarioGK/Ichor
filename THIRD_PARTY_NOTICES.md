@@ -156,9 +156,9 @@ Noe never redistributes vendor CLIs or publishes public container images contain
 The provider marks identify their respective services. The original marks are distributed as published by their owners.
 
 - **Claude mark** by Anthropic. [Official source](https://claude.com/icon.svg) · [Brand usage terms](https://www.anthropic.com/legal)
-- **Google Antigravity full-color icon** by Google. [Official source](https://antigravity.google/press/) · [Brand usage terms](https://antigravity.google/press/)
-- **OpenAI Blossom (white)** by OpenAI. [Official source](https://openai.com/brand/) · [Brand usage terms](https://openai.com/brand/)
-- **OpenCode dark square logo** by Anomaly. [Official source](https://opencode.ai/brand) · [Brand usage terms](https://opencode.ai/brand#trademarks)
+- **Google Antigravity full-color icon** by Google. [Official source](https://antigravity.google/assets/image/brand/antigravity-icon__full-color.svg) · [Brand usage terms](https://antigravity.google/press/)
+- **OpenAI Blossom (white)** by OpenAI. [Official source](https://assets.ctfassets.net/kftzwdyauwt9/1HZOG40P2AQ264b9J2jklX/c16adce3ceff2f2c98669a1c5e100dd9/OpenAI-logos.zip) · [Brand usage terms](https://openai.com/brand/)
+- **OpenCode dark square logo** by Anomaly. [Official source](https://opencode.ai/brand/files/opencode-logo-dark-square.svg) · [Brand usage terms](https://opencode.ai/brand#trademarks)
 
 ## Excluded References (Zero Code Copied)
 

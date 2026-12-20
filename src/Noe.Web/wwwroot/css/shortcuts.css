@@ -153,8 +153,10 @@
 }
 
 .noe-shortcuts-dialog__list {
+  min-height: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
+  scrollbar-gutter: stable;
 }
 
 .noe-shortcuts-dialog__row {
@@ -181,4 +183,19 @@
 .noe-shortcuts-dialog__footer {
   flex-wrap: wrap;
   font-size: 0.8125rem;
+}
+
+
+@media (max-width: 420px) {
+  .noe-shortcuts-dialog {
+    width: calc(100% - 1rem);
+    max-height: calc(100dvh - 1rem);
+    padding: .875rem;
+  }
+
+  .noe-shortcuts-dialog__row {
+    grid-template-columns: minmax(0, 1fr) minmax(8.5rem, 42%);
+    gap: .5rem;
+    padding-inline: 0;
+  }
 }

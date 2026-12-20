@@ -38,6 +38,19 @@
         <SharedLimits Workspace="@limitsViewer.WorkspaceId" @key="limitsViewer.WorkspaceId" />
     }
 
+    @if (Current == "analytics" && State.Viewer is not null && !State.IsDemo)
+    {
+        <label class="noe-field">
+            <span class="noe-label">Usage period</span>
+            <select class="noe-select" value="@_usageDays" @onchange="ChangeUsagePeriodAsync" disabled="@_loading">
+                <option value="1">Last 24 hours</option>
+                <option value="7">Last 7 days</option>
+                <option value="30">Last 30 days</option>
+                <option value="90">Last 90 days</option>
+            </select>
+        </label>
+    }
+
     @if (State.Viewer is null && State.IsInitialized && Current != "onboarding")
     {
         <div class="noe-blz-alert" role="alert">Sign in to see workspace operations.</div>
@@ -161,33 +174,47 @@
                 {
                     <section class="noe-usage-models" aria-labelledby="noe-usage-models-title">
                         <h3 id="noe-usage-models-title">Usage by model</h3>
-                        <div class="noe-usage-models__scroll" tabindex="0" role="region" aria-label="Per-model usage table">
-                            <table class="noe-table noe-table--compact">
-                                <thead><tr>
-                                    <th scope="col">Model</th><th scope="col">Usage records</th>
-                                    <th scope="col">Input tokens</th><th scope="col">Cached input</th>
-                                    <th scope="col">Output tokens</th><th scope="col">Estimated cost</th>
-                                </tr></thead>
-                                <tbody>
-                                    @foreach (var model in an.ModelUsage)
-                                    {
-                                        <tr @key="model.Model">
-                                            <th scope="row">@model.Model</th>
-                                            <td>@ModelCount(model.UsageRecords)</td>
-                                            <td>@ModelCount(model.InputTokens)</td>
-                                            <td>@ModelCount(model.CachedInputTokens)</td>
-                                            <td>@ModelCount(model.OutputTokens)</td>
-                                            <td>@ModelCost(model.EstimatedCostUsd)</td>
-                                        </tr>
-                                    }
-                                </tbody>
-                            </table>
-                        </div>
+                        <label class="noe-field">
+                            <span class="noe-label">Filter models</span>
+                            <input type="search" class="noe-input" placeholder="Model name" @bind="_modelFilter" @bind:event="oninput" />
+                        </label>
+                        @{ var filteredModels = an.ModelUsage
+                               .Where(model => model.Model.Contains(_modelFilter.Trim(), StringComparison.OrdinalIgnoreCase))
+                               .ToArray(); }
+                        @if (filteredModels.Length == 0)
+                        {
+                            <p class="noe-muted" role="status">No models match your filter.</p>
+                        }
+                        else
+                        {
+                            <div class="noe-usage-models__scroll" tabindex="0" role="region" aria-label="Per-model usage table">
+                                <table class="noe-table noe-table--compact">
+                                    <thead><tr>
+                                        <th scope="col">Model</th><th scope="col">Usage records</th>
+                                        <th scope="col">Input tokens</th><th scope="col">Cached input</th>
+                                        <th scope="col">Output tokens</th><th scope="col">Estimated cost</th>
+                                    </tr></thead>
+                                    <tbody>
+                                        @foreach (var model in filteredModels)
+                                        {
+                                            <tr @key="model.Model">
+                                                <th scope="row">@model.Model</th>
+                                                <td>@ModelCount(model.UsageRecords)</td>
+                                                <td>@ModelCount(model.InputTokens)</td>
+                                                <td>@ModelCount(model.CachedInputTokens)</td>
+                                                <td>@ModelCount(model.OutputTokens)</td>
+                                                <td>@ModelCost(model.EstimatedCostUsd)</td>
+                                            </tr>
+                                        }
+                                    </tbody>
+                                </table>
+                            </div>
+                        }
                     </section>
                 }
                 @if (an.CostSeries.Count == 0)
                 {
-                    <p class="noe-muted">No model usage recorded in the last 30 days.</p>
+                    <p class="noe-muted">No model usage recorded in this period.</p>
                 }
                 else
                 {
@@ -262,6 +289,9 @@
     private IReadOnlyList<RecoverabilityTileProjection> _tiles = [];
     private EventsPageProjection? _events;
     private AnalyticsPageProjection? _analytics;
+    private int _usageDays = 30;
+    private string _modelFilter = string.Empty;
+
     private IReadOnlyList<AuditEntryProjection> _audit = [];
     private OnboardingReadiness _readiness = new();
 
@@ -296,7 +326,7 @@
     {
         "recoverability" => "Backups, snapshots and evacuation readiness.",
         "events" => "Event handlers, deliveries and dead letters.",
-        "analytics" => State.IsDemo ? "Noe model usage over 14 days." : "Noe model usage and estimated spend over the last 30 days.",
+        "analytics" => State.IsDemo ? "Noe model usage over 14 days." : "Workspace model usage and estimated spend.",
         "audit" => "Recorded workspace actions and outcomes.",
         "onboarding" => "What's left to make this node production-ready.",
         _ => "Worker environments, capacity and monthly spending."
@@ -328,6 +358,17 @@
 
     protected override Task OnStateChangedAsync(NoeStateChange change) =>
         _loadedFor is not null && State.IsInitialized ? LoadAsync() : Task.CompletedTask;
+
+    private Task ChangeUsagePeriodAsync(ChangeEventArgs args)
+    {
+        if (int.TryParse(args.Value as string, out var days) && days is 1 or 7 or 30 or 90 && _usageDays != days)
+        {
+            _usageDays = days;
+            return RefreshAsync();
+        }
+
+        return Task.CompletedTask;
+    }
 
     private Task RefreshAsync()
     {
@@ -389,7 +430,7 @@
                     break;
                 case "analytics":
                     var end = DateTimeOffset.UtcNow;
-                    var analytics = await reader.GetAnalyticsPageAsync(ws, end.AddDays(-30), end, ct);
+                    var analytics = await reader.GetAnalyticsPageAsync(ws, end.AddDays(-_usageDays), end, ct);
                     if (!ct.IsCancellationRequested)
                         _analytics = analytics;
                     break;

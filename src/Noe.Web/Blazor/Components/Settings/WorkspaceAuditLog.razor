@@ -108,6 +108,9 @@
 
     private static string ActionLabel(string action)
     {
+        if (string.Equals(action, "pow.verify", StringComparison.OrdinalIgnoreCase))
+            return "Verify proof of work";
+
         var label = action.Replace('.', ' ').Replace('_', ' ').Replace('-', ' ');
         return label.Length == 0 ? "Activity" : char.ToUpperInvariant(label[0]) + label[1..];
     }
@@ -116,15 +119,17 @@
         action.Split('.', 2)[0].ToLowerInvariant() switch
         {
             "auth" or "identity" or "vault" or "secret" or "credential" or "policy" => ("security", "shield"),
-            "thread" or "bot" or "worker" or "workboard" => ("work", "activity"),
+            "thread" or "bot" or "worker" or "workboard" or "needs_you" => ("work", "activity"),
             "github" or "git" or "pr" or "merge" or "pow" => ("source", "git-branch"),
+            "sandbox" or "fleet" => ("infrastructure", "server"),
+            "share" or "member" => ("collaboration", "users"),
             "settings" or "team" or "workspace" or "project" => ("settings", "settings"),
             _ => ("other", "clock")
         };
 
     private static string Tone(string outcome) => outcome.ToLowerInvariant() switch
     {
-        "success" or "ok" or "accepted" or "completed" or "applied" or "recorded" or "verified" or "rotated" or "created" or "merged" => "success",
+        "success" or "ok" or "accepted" or "completed" or "applied" or "recorded" or "verified" or "rotated" or "created" or "merged" or "issued" or "answered" => "success",
         "failed" or "failure" or "rejected" or "denied" or "error" or "blocked" => "danger",
         "pending" or "cancelled" or "canceled" or "warning" or "skipped" => "warning",
         _ => "neutral"

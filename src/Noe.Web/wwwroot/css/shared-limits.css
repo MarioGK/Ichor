@@ -64,3 +64,54 @@
   text-align: end;
   font-variant-numeric: tabular-nums;
 }
+
+.noe-shared-limits__header {
+  flex-wrap: wrap;
+}
+
+.noe-shared-limits__header button {
+  flex: none;
+  min-height: 44px;
+}
+
+.noe-shared-limits__pool,
+.noe-shared-limits__row {
+  overflow-wrap: anywhere;
+}
+
+.noe-shared-limits__window + .noe-shared-limits__window {
+  padding-top: .65rem;
+  border-top: 1px solid var(--noe-border);
+}
+
+.noe-shared-limits__row strong,
+.noe-shared-limits__row time {
+  font-variant-numeric: tabular-nums;
+}
+
+.noe-shared-limits meter {
+  display: block;
+  width: 100%;
+  height: .75rem;
+  margin: .3rem 0;
+}
+
+.noe-shared-limits meter::-webkit-meter-optimum-value {
+  background: var(--noe-action);
+}
+
+.noe-shared-limits meter::-moz-meter-bar {
+  background: var(--noe-action);
+}
+
+.noe-shared-limits__window[data-tone="stale"] meter {
+  opacity: .55;
+}
+
+.noe-shared-limits__window[data-tone="empty"] strong {
+  color: var(--noe-status-failed);
+}
+
+.noe-shared-limits__window[data-tone="low"] strong {
+  color: #f5b971;
+}

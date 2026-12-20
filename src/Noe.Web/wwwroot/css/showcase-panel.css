@@ -78,3 +78,10 @@
 @media (max-width: 420px) {
   .noe-showcase-panel__tabs { flex-wrap: wrap; }
 }
+
+@media (max-width: 680px) {
+  .noe-showcase-panel__tabs .noe-btn,
+  .noe-showcase-panel__guidance .noe-btn {
+    min-height: 44px;
+  }
+}

@@ -9,40 +9,54 @@ namespace Noe.Host.Agents.Providers;
 internal sealed class CodexWorkspaceRateLimits(NativeCliAccountHomes homes, CodexModelDiscovery appServer)
     : IWorkspaceRateLimits
 {
-    private readonly ConcurrentDictionary<WorkspaceId, Entry> _cache = new();
+    // Models and Analytics can mount at the same time in different tabs.
+    // Serialize only reads for the same workspace so they share a single CLI call.
+    private readonly ConcurrentDictionary<WorkspaceId, Account> _accounts = new();
+    private sealed class Account
+    {
+        public SemaphoreSlim Gate { get; } = new(1, 1);
+        public Entry? Snapshot { get; set; }
+    }
     private sealed record Entry(DateTime LastWrite, DateTimeOffset CachedAt, IReadOnlyList<WorkspaceRateWindow> Windows);
 
     public async Task<IReadOnlyList<WorkspaceRateWindow>> ReadAsync(WorkspaceId workspace, bool refresh, CancellationToken ct)
     {
-        if (!homes.HasLogin(workspace, NativeCliKind.Codex))
-        {
-            _cache.TryRemove(workspace, out _);
-            return [];
-        }
-
-        var login = Path.Combine(homes.Home(workspace, NativeCliKind.Codex),
-            NativeCliAccountHomes.LoginFileName(NativeCliKind.Codex));
-        var lastWrite = File.GetLastWriteTimeUtc(login);
-        if (!refresh && _cache.TryGetValue(workspace, out var cached) && cached.LastWrite == lastWrite &&
-            DateTimeOffset.UtcNow - cached.CachedAt < TimeSpan.FromMinutes(1))
-            return cached.Windows;
-
+        var requested = DateTimeOffset.UtcNow;
+        var account = _accounts.GetOrAdd(workspace, static _ => new());
+        await account.Gate.WaitAsync(ct);
         try
         {
+            if (!homes.HasLogin(workspace, NativeCliKind.Codex))
+            {
+                account.Snapshot = null;
+                return [];
+            }
+
+            var login = Path.Combine(homes.Home(workspace, NativeCliKind.Codex),
+                NativeCliAccountHomes.LoginFileName(NativeCliKind.Codex));
+            var lastWrite = File.GetLastWriteTimeUtc(login);
+            var now = DateTimeOffset.UtcNow;
+            if (account.Snapshot is { } cached && cached.LastWrite == lastWrite &&
+                (!refresh || cached.CachedAt >= requested) && now - cached.CachedAt < TimeSpan.FromMinutes(1) &&
+                !cached.Windows.Any(w => w.ResetsAt <= now))
+                return cached.Windows;
+
+            account.Snapshot = null;
             var response = await appServer.ReadRateLimitsAsync(workspace, ct);
             var observedAt = DateTimeOffset.UtcNow;
             var windows = Parse(response, observedAt);
-            if (!homes.HasLogin(workspace, NativeCliKind.Codex))
-            {
-                _cache.TryRemove(workspace, out _);
+            if (!homes.HasLogin(workspace, NativeCliKind.Codex) || File.GetLastWriteTimeUtc(login) != lastWrite)
                 return [];
-            }
-            _cache[workspace] = new(File.GetLastWriteTimeUtc(login), observedAt, windows);
+            account.Snapshot = new(lastWrite, observedAt, windows);
             return windows;
         }
         catch (InvalidOperationException) when (!ct.IsCancellationRequested)
         {
             return [];
+        }
+        finally
+        {
+            account.Gate.Release();
         }
     }
 

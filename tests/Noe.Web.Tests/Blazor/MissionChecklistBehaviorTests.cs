@@ -160,7 +160,7 @@ public sealed class MissionChecklistBehaviorTests
     }
 
     [Fact]
-    public async Task Drawer_DoesNotShowRepositoryControlsOrAliases()
+    public async Task Drawer_ShowsBotTaskStatusWithoutRepositoryOrTaskCreationControls()
     {
         var snapshot = Board(Item("integrate", WorkItemStatus.Inbox) with { TargetRepoAliases = ["web", "api"] }) with
         {
@@ -176,6 +176,9 @@ public sealed class MissionChecklistBehaviorTests
         Assert.DoesNotContain("Project repositories", html);
         Assert.DoesNotContain("+ Attach repo", html);
         Assert.DoesNotContain("noe-mstep__repo", html);
+        Assert.DoesNotContain("<form", html);
+        Assert.DoesNotContain("<input", html);
+        Assert.DoesNotContain("type=\"submit\"", html);
         Assert.Contains("class=\"noe-mstep__status\">To do</span>", html);
     }
 

@@ -246,7 +246,7 @@ MCP, Members & Shares, Fleet & Spend, Sandboxes, Events, Analytics, Audit, Recov
 | # | T3 route (`apps/web/src/routes/_chat.settings.*.tsx`) | Noe | Exact gap |
 |---|---|---|---|
 | 10.1 | `general` | 🟡 | Workspace name. Missing machine environment identity, background activity profiles, and notification preferences. |
-| 10.2 | `appearance` (theme, fonts, smoothing, chat width, row layout) | 🟡 | Preferences controls transcript spacing and timestamps, project status badges, and editor/diff font size. Dark presentation by product choice. Chat width, theme editing and motion preferences remain open. |
+| 10.2 | `appearance` (theme, fonts, smoothing, chat width, row layout) | 🟡 | Preferences controls transcript spacing and timestamps, project status badges, and editor/diff font size. Dark presentation by product choice. Interface motion can follow the device or reduce animations in this browser. Chat width and theme editing remain open. |
 | 10.3 | `chat` (send shortcut, follow-up, streaming, rich text) | 🟡 | Enter steers an active text turn. Ctrl/Cmd+Enter queues, and Shift+Enter inserts a newline. Streaming presentation options remain open. |
 | 10.4 | `providers` | 🟡 | `/settings/team` subscriptions + model defaults. Codex account catalog discovery is in this worktree. Missing ACP registry, usage limits, custom generator and account load-balancing setup. |
 | 10.5 | `keybindings` | 🟡 | Preferences supports personal keyboard overrides in the browser. See 4.4 for the scope and limits. |
@@ -279,7 +279,7 @@ MCP, Members & Shares, Fleet & Spend, Sandboxes, Events, Analytics, Audit, Recov
 
 | # | T3 feature | Noe | Evidence / exact gap |
 |---|---|---|---|
-| 11.1 | Usage page: tokens / cost / limits by day / week / month / quarter (`/usage`, `usage.*` keybindings) | 🟡 | `/analytics` + CSV/JSONL export (`NoeAppEndpoints.cs` `AnalyticsCsvExportPattern`), `NoeCostChip.razor`, `/fleet` spend. Analytics shows model usage, token counts, estimated cost and shared limit windows. Per-model aliases and price overrides remain open. |
+| 11.1 | Usage page: tokens / cost / limits by day / week / month / quarter (`/usage`, `usage.*` keybindings) | 🟡 | `/analytics` + CSV/JSONL export (`NoeAppEndpoints.cs` `AnalyticsCsvExportPattern`), `NoeCostChip.razor`, `/fleet` spend. Analytics shows searchable model usage, token counts and estimated cost for 24 hours, 7, 30 or 90 days. Live shared limit windows stay independent of this period. Per-model aliases and price overrides remain open. |
 | 11.2 | Per-thread usage in details panel (`threadDetailsUsageEnabled`) | 🟡 | `NoeCostChip.razor`. |
 | 11.3 | OTLP export (traces, metrics, logs) | ❌ | — |
 | 11.4 | Resource telemetry (CPU / RAM history per process) | 🟡 | `/fleet` utilization (`FleetDashboard.razor`). |

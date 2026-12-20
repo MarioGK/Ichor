@@ -193,7 +193,7 @@ public sealed partial class DemoAndOnboardingFlowTests(DemoAndOnboardingFlowTest
     [InlineData("/settings", "Settings</h1>", "Providers", "Enabled models", "Models")]
     [InlineData("/settings/team", "Settings</h1>", "Providers", "Create team", "aria-current=\"page\"")]
     [InlineData("/settings/voice", "Voice input order", "Model audio", "Browser speech recognition", "HomeLab speech proxy")]
-    [InlineData("/settings/repositories", "Project repositories", "TerraScale Core", "Edge Proxy", "data-noe-checklist")]
+    [InlineData("/settings/repositories", "Project repositories", "TerraScale Core", "Edge Proxy", "aria-label=\"Project\"")]
     [InlineData("/settings/vault", "Secret values are never displayed", "GITHUB_APP_PRIVATE_KEY", "AGENT37_MANAGEMENT_TOKEN", "DEEPSEEK_FLASH_API_KEY")]
     [InlineData("/settings/skills", "Installed skills", "dotnet-build-verify", "stacked-pr-restack", "oled-contrast-audit")]
     [InlineData("/settings/mcp", "MCP servers", "github-mcp", "sqlite-readonly", "netbird-mesh-diag")]
@@ -214,6 +214,16 @@ public sealed partial class DemoAndOnboardingFlowTests(DemoAndOnboardingFlowTest
         Assert.Equal("text/html", response.Content.Headers.ContentType?.MediaType);
         AssertValidInteractiveServerDocument(html);
         Assert.Contains("data-theme=\"oled\"", html, StringComparison.Ordinal);
+
+        if (route == "/audit")
+        {
+            Assert.Contains("Verify proof of work", text, StringComparison.Ordinal);
+            Assert.Contains("data-category=\"infrastructure\"", html, StringComparison.Ordinal);
+            Assert.Contains("data-category=\"collaboration\"", html, StringComparison.Ordinal);
+        }
+
+        if (route == "/settings/repositories")
+            Assert.DoesNotContain("data-noe-checklist", html, StringComparison.Ordinal);
 
         foreach (var expected in new[] { expected1, expected2, expected3, expected4 })
         {

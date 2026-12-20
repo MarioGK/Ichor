@@ -2084,7 +2084,7 @@
     {
       "name": "Google Antigravity full-color icon",
       "owner": "Google",
-      "source": "https://antigravity.google/press/",
+      "source": "https://antigravity.google/assets/image/brand/antigravity-icon__full-color.svg",
       "path": "src/Noe.Web/wwwroot/icons/providers/antigravity.svg",
       "sha256": "d775965ea1f8060538c15f758a3e22487317211fcb6051333b5e023f35aa726f",
       "license": "Google trademark and brand usage terms",
@@ -2102,7 +2102,7 @@
     {
       "name": "OpenAI Blossom (white)",
       "owner": "OpenAI",
-      "source": "https://openai.com/brand/",
+      "source": "https://assets.ctfassets.net/kftzwdyauwt9/1HZOG40P2AQ264b9J2jklX/c16adce3ceff2f2c98669a1c5e100dd9/OpenAI-logos.zip",
       "path": "src/Noe.Web/wwwroot/icons/providers/openai.svg",
       "sha256": "01d158767c4eec0e47bd617e67759c33da0accd1438be1a8d29dfdb99ce87285",
       "license": "OpenAI trademark and brand usage terms",
@@ -2111,7 +2111,7 @@
     {
       "name": "OpenCode dark square logo",
       "owner": "Anomaly",
-      "source": "https://opencode.ai/brand",
+      "source": "https://opencode.ai/brand/files/opencode-logo-dark-square.svg",
       "path": "src/Noe.Web/wwwroot/icons/providers/opencode.svg",
       "sha256": "6a5e91d7e8f306280a4f4f6acd32e8761fae698e56165602c7f0714ef1a315b3",
       "license": "Anomaly trademark and brand usage terms",

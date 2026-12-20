@@ -34,7 +34,7 @@
             s => $"{s.DisplayName} {s.ProviderKey} {s.ProviderType} {KindLabel(s.Kind)} {s.ApiBaseUrl}");
         var models = FilterRows(State.Catalog?.EnabledModels, "Models enabled models & defaults bot coding compaction",
             m => $"{m.DisplayName} {m.ProviderKey} {m.ModelId} {(m.SupportsAudioInput ? "audio input" : "")}");
-        var repos = FilterRows(State.Workboard?.Repositories, "Project repositories mission checklist",
+        var repos = FilterRows(State.Workboard?.Repositories, "Project repositories",
             r => $"{r.Alias} {r.LocalPath} {r.DefaultBranch}");
         var secrets = FilterRows(Workspace?.Secrets, "Vault secrets scope version rotated last used by",
             s => $"{s.Name} {s.Scope} {s.LastUsedBy}");
@@ -406,7 +406,7 @@
                         <h2 class="noe-card__title">Project repositories</h2>
                         <label class="noe-field">
                             <span class="noe-sr-only">Project</span>
-                            <select class="noe-select" value="@(_repoProject ?? State.FocusedProject?.Slug)" @onchange="SelectRepoProjectAsync" aria-label="Project">
+                            <select class="noe-select" value="@(_repoProject ?? State.FocusedProject?.Slug)" disabled="@_saving" @onchange="SelectRepoProjectAsync" aria-label="Project">
                                 @if (_repoProject is null && State.FocusedProject is null)
                                 {
                                     <option value="">Select project</option>
@@ -421,7 +421,7 @@
                     @if (repos.Rows.Count == 0)
                     {
                         <SettingsEmptyState Kind="repositories" Icon="git-branch" Title="No repositories attached"
-                                            Body="@(State.Projects.Count == 0 ? "Create a project first, then attach the repositories its bot works in." : "Choose Attach repo below and select a repository for this project.")" />
+                                            Body="@(State.Projects.Count == 0 ? "Choose repositories when you create a project." : "This project has no linked source repositories.")" />
                     }
                     <ul class="noe-settings__list" role="list">
                         @foreach (var repo in repos.Rows)
@@ -436,7 +436,23 @@
                             </li>
                         }
                     </ul>
-                    <MissionChecklistDrawer Expanded="true" />
+                    @if (CanManage && State.FocusedProject is { } projectForRepo && projectForRepo.Slug == _repoProject)
+                    {
+                        <button type="button" class="noe-btn noe-btn--sm noe-blz-touch" disabled="@_saving"
+                                aria-expanded="@(_attaching ? "true" : "false")" @onclick="() => _attaching = !_attaching">
+                            <NoeIcon Name="@(_attaching ? "x" : "plus")" Size="NoeSize.Sm" />
+                            @(_attaching ? "Cancel" : "Attach repository")
+                        </button>
+                        @if (_attaching)
+                        {
+                            <form class="noe-settings__form" @onsubmit="() => RunAsync(AttachRepoAsync)" @onsubmit:preventDefault>
+                                <label class="noe-field">Alias<input class="noe-input" required maxlength="64" placeholder="search-api" @bind="_repoAlias" /></label>
+                                <label class="noe-field">Path on server<input class="noe-input" required maxlength="4096" placeholder="/data/repos/search-api" @bind="_repoPath" /></label>
+                                <label class="noe-field">Default branch<input class="noe-input" maxlength="256" placeholder="main" @bind="_repoBranch" /></label>
+                                <button type="submit" class="noe-btn noe-btn--accent noe-blz-touch" disabled="@_saving">Attach to @projectForRepo.Name</button>
+                            </form>
+                        }
+                    }
                 </article>
                 break;
 
@@ -571,7 +587,7 @@
 
     private static string SearchTerms(string key) => key switch
     {
-        "preferences" => "chat editor font size display spacing density timestamps sidebar badge send Enter keyboard shortcuts archive archived restore threads",
+        "preferences" => "chat editor font size display spacing density motion animations accessibility timestamps sidebar badge send Enter keyboard shortcuts archive archived restore threads",
         "fleet" => "servers cpu memory disk cost spend usage tokens",
         "sandboxes" => "containers runners images readiness",
         "events" => "activity log realtime statuses",
@@ -645,6 +661,9 @@
         {
             _error = ex.Message switch
             {
+                "invalid_alias" => "Use lowercase letters, numbers, dots, underscores or hyphens. Start with a letter or number.",
+                "alias_taken" => "This project already uses that repository alias.",
+                "invalid_local_path" => "Enter the path to a checkout on the server.",
                 "duplicate_provider_key" => "That provider key is already in use in this workspace.",
                 "invalid_provider_type" => "Select a supported provider type.",
                 "provider_credential_required" or "new_credential_required" => "Enter an API key for this provider.",
@@ -734,6 +753,7 @@
         _voice = null;
         _proxy = null;
         _repoProject = null;
+        ResetRepoForm();
         _searchData = null;
         _filter = string.Empty;
         _error = null;
@@ -900,8 +920,28 @@
         }
     }
 
+    private bool _attaching;
+    private string _repoAlias = "", _repoPath = "", _repoBranch = "main";
+
+    private void ResetRepoForm()
+    {
+        _attaching = false;
+        _repoAlias = _repoPath = "";
+        _repoBranch = "main";
+    }
+
+    private async Task AttachRepoAsync()
+    {
+        if (!CanManage || _repoProject is null || State.FocusedProject?.Slug != _repoProject) return;
+        var repo = await State.AttachRepositoryAsync(new AttachProjectRepoRequest(_repoAlias.Trim(), _repoPath.Trim(),
+            DefaultBranch: string.IsNullOrWhiteSpace(_repoBranch) ? "main" : _repoBranch.Trim()));
+        if (repo is not null) ResetRepoForm();
+        else _error = "Could not attach this repository.";
+    }
+
     private async Task SelectRepoProjectAsync(ChangeEventArgs e)
     {
+        ResetRepoForm();
         _repoProject = e.Value?.ToString();
         if (_repoProject is not null)
             await State.FocusProjectAsync(_repoProject);
