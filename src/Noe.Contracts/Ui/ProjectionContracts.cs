@@ -245,7 +245,13 @@ public sealed record AnalyticsPageProjection(
     decimal TotalEstimatedCostUsd,
     double MedianVerifyToMergeMinutes,
     IReadOnlyList<AnalyticsSeriesPoint> CostSeries,
-    long Revision);
+    long Revision)
+{
+    public IReadOnlyList<AnalyticsModelUsage> ModelUsage { get; init; } = [];
+}
+
+public sealed record AnalyticsModelUsage(
+    string Model, int UsageRecords, long InputTokens, long OutputTokens, long CachedInputTokens, decimal EstimatedCostUsd);
 
 public sealed record AnalyticsSeriesPoint(string Label, decimal Value);
 

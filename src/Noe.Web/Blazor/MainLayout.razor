@@ -69,6 +69,11 @@
                 {
                     <InboxProject Project="project" @key="(State.CurrentWorkspaceId, project.ProjectId)" />
                 }
+                <NavLink href="/p/demo/showcase" class="noe-rail-row noe-demo-link" ActiveClass="is-active"
+                         aria-label="Demo project, read only" @onclick="CloseNav">
+                    <NoeIcon Name="layers" Size="NoeSize.Sm" />
+                    <span class="noe-rail-title">Demo</span><small>Read only</small>
+                </NavLink>
             </section>
             <div class="noe-app__footer">
                 <TeamSwitcher />
@@ -90,6 +95,7 @@
 
         <CommandPalette />
         <KeyboardShortcutsSettings />
+        <InboxNotificationBridge />
         <NewProjectModal />
         <NoeToastRegion />
     </div>

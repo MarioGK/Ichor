@@ -2,6 +2,9 @@
     <summary class="noe-btn noe-btn--ghost noe-btn--sm" @onclick="LoadAsync">Views</summary>
     <div class="noe-chat-views__items">
         <a class="noe-btn noe-btn--ghost noe-btn--sm" href="@Href" target="_blank" rel="noopener noreferrer">Open in new tab</a>
+        <button type="button" class="noe-btn noe-btn--ghost noe-btn--sm"
+                data-share-path="@Href" disabled @ref="_shareButton">Share link</button>
+        <div role="status" class="noe-muted" @ref="_shareStatus"></div>
         @if (_views is { } views)
         {
             <button type="button" class="noe-btn noe-btn--ghost noe-btn--sm" @onclick="ToggleAsync">
@@ -24,6 +27,14 @@
     [Parameter, EditorRequired] public string ViewLabel { get; set; } = "";
     private const string Module = "/js/noe-saved-views.js";
     private ViewState? _views;
+    private ElementReference _shareButton;
+    private ElementReference _shareStatus;
+
+    protected override Task OnAfterRenderAsync(bool firstRender) =>
+        firstRender
+            ? InvokeModuleVoidAsync("/js/noe-share-link.js", "bindShareLink", _shareButton, _shareStatus)
+            : Task.CompletedTask;
+
     private sealed record ViewState(SavedView[] Saved, string? LastClosed);
     private sealed record SavedView(string Href, string Label);
 

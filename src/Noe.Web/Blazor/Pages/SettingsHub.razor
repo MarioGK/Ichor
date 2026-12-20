@@ -30,7 +30,7 @@
 
     @{
         var teams = FilterRows(State.Teams, "Teams workspaces create team switch account", t => $"{t.Name} {t.MyRole}");
-        var providers = FilterRows(Subscriptions, "Team provider subscriptions credentials display name base URL login sign in OpenAI Gemini Claude Codex Antigravity OpenCode Google Anthropic Mistral xAI API key",
+        var providers = FilterRows(Subscriptions, "Team provider subscriptions shared limits quota usage reset windows credentials display name base URL login sign in OpenAI Gemini Claude Codex Antigravity OpenCode Google Anthropic Mistral xAI API key",
             s => $"{s.DisplayName} {s.ProviderKey} {s.ProviderType} {KindLabel(s.Kind)} {s.ApiBaseUrl}");
         var models = FilterRows(State.Catalog?.EnabledModels, "Models enabled models & defaults bot coding compaction",
             m => $"{m.DisplayName} {m.ProviderKey} {m.ModelId} {(m.SupportsAudioInput ? "audio input" : "")}");
@@ -127,6 +127,10 @@
                 break;
             case "team":
                 <div class="noe-settings__grid">
+                    @if (providers.Show && State.Viewer is { } limitsViewer)
+                    {
+                        <SharedLimits Workspace="@limitsViewer.WorkspaceId" @key="limitsViewer.WorkspaceId" />
+                    }
                     <article class="noe-card @(providers.Show ? SearchHit : null)" hidden="@(!providers.Show)" data-settings-card="providers">
                         <header class="noe-card__header">
                             <div>

@@ -1,0 +1,60 @@
+<section class="noe-showcase-chat" aria-label="Demo Bot conversation">
+    <div class="noe-showcase-chat__transcript">
+        <article class="noe-showcase-chat__request">
+            <header><strong>You</strong><time datetime="09:41">09:41</time></header>
+            <p>Make project search feel instant. Keep results relevant and show me the test evidence before rollout.</p>
+        </article>
+
+        <article class="noe-showcase-chat__message">
+            <header>
+                <span class="noe-showcase-chat__avatar" aria-hidden="true">D</span>
+                <strong>Demo Bot</strong><time datetime="09:42">09:42</time>
+            </header>
+            <p>I’ll reuse the project index, cancel stale requests, and test keyboard navigation. I’ve added the steps to Checklist.</p>
+            <details class="noe-showcase-chat__activity">
+                <summary><NoeIcon Name="check" Size="NoeSize.Sm" /> Inspected 4 files and ran 2 checks</summary>
+                <ul>
+                    <li><code>read_file</code> Search panel and keyboard bindings</li>
+                    <li><code>edit_file</code> Cancel stale result requests</li>
+                    <li><span>Tests</span> 24 passed, including keyboard navigation</li>
+                </ul>
+            </details>
+        </article>
+
+        <article class="noe-showcase-chat__message">
+            <header>
+                <span class="noe-showcase-chat__avatar" aria-hidden="true">D</span>
+                <strong>Demo Bot</strong><time datetime="09:48">09:48</time>
+            </header>
+            <p>Search now opens with recent results and updates as you type. The preview passed all 24 tests. Median result time in the sample benchmark dropped from 180 ms to 42 ms.</p>
+            <details class="noe-showcase-chat__activity">
+                <summary><NoeIcon Name="git-branch" Size="NoeSize.Sm" /> <code>feat/instant-search</code> · 3 files changed</summary>
+                <figure class="noe-showcase-chat__code">
+                    <figcaption>SearchPanel.razor.cs</figcaption>
+                    <pre><code>_previousSearch?.Cancel();
+var results = await search.FindAsync(query, cancellationToken);</code></pre>
+                </figure>
+            </details>
+            <div class="noe-showcase-chat__proof">
+                <NoeIcon Name="check" Size="NoeSize.Sm" />
+                <div><strong>Preview verified</strong><span>PR #42 · 24 tests passed · rollout pending</span></div>
+            </div>
+        </article>
+
+        <aside class="noe-showcase-chat__decision" aria-label="Example pending decision">
+            <strong><NoeIcon Name="alert-triangle" Size="NoeSize.Sm" /> Needs you</strong>
+            <p>Ship to all projects or start with a preview group?</p>
+        </aside>
+    </div>
+
+    <div class="noe-showcase-chat__composer" aria-label="Demo composer">
+        <p>Message Demo Bot</p>
+        <div class="noe-showcase-chat__composer-bar">
+            <span class="noe-showcase-chat__model"><ProviderBrand Provider="openai" Compact="true" /> GPT-5.4 Mini <small>· Low</small></span>
+            <span>Build</span>
+            <button type="button" class="noe-btn noe-btn--icon" disabled aria-label="Sending is unavailable in Demo">
+                <NoeIcon Name="arrow-up" Size="NoeSize.Sm" />
+            </button>
+        </div>
+    </div>
+</section>

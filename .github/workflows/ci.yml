@@ -110,6 +110,12 @@ jobs:
             node --check "$js"
           done
 
+      - name: Check PWA behavior
+        run: |
+          node scripts/check-pwa-share.mjs
+          node scripts/check-pwa-inbox.mjs
+          node scripts/check-pwa-recovery.mjs
+
       - name: Check THIRD_PARTY_NOTICES.md freshness
         shell: bash
         run: |

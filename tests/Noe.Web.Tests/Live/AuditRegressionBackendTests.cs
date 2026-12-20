@@ -249,7 +249,14 @@ public sealed class AuditRegressionBackendTests : IDisposable
             var usage = await reader.GetAnalyticsPageAsync(owner.WorkspaceId, now.AddHours(-1), now);
             Assert.Equal(27, usage.TotalInputTokens);
             Assert.Equal(7, usage.TotalOutputTokens);
-            Assert.Equal(0, (await reader.GetAnalyticsPageAsync(new("other-team"), now.AddHours(-1), now)).TotalRuns);
+            var byModel = Assert.Single(usage.ModelUsage);
+            Assert.Equal("fixture", byModel.Model);
+            Assert.Equal(1, byModel.UsageRecords);
+            Assert.Equal(27, byModel.InputTokens);
+            Assert.Equal(7, byModel.OutputTokens);
+            var otherUsage = await reader.GetAnalyticsPageAsync(new("other-team"), now.AddHours(-1), now);
+            Assert.Equal(0, otherUsage.TotalRuns);
+            Assert.Empty(otherUsage.ModelUsage);
         }
         finally { await app.StopAsync(); }
     }

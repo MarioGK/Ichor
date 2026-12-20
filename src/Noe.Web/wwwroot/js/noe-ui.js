@@ -882,7 +882,7 @@ export function retryConnection(reason = "manual") {
 
 function onConnectivitySignal(reason) {
   if (reason === "online" || document.visibilityState === "visible") {
-    if (reconnectState === "failed" || reconnectState === "paused") void retryConnection(reason);
+    if (["failed", "paused", "rejected", "resume-failed"].includes(reconnectState)) void retryConnection(reason);
   } else {
     saveComposerDrafts();
   }
@@ -936,6 +936,7 @@ function wireReconnectModal() {
     if (state === "rejected" || state === "resume-failed") {
       // The server no longer has this circuit (restart, eviction): a fresh one restores from durable UI state.
       if (autoReload(state)) return;
+      startReconnectPoll();
     } else if (state === "failed" || state === "paused") {
       startReconnectPoll();
       if (state === "paused" && document.visibilityState === "visible" && navigator.onLine !== false) void retryConnection("paused");

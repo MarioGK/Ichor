@@ -33,6 +33,11 @@
         }
     </header>
 
+    @if (Current == "analytics" && State.Viewer is { } limitsViewer)
+    {
+        <SharedLimits Workspace="@limitsViewer.WorkspaceId" @key="limitsViewer.WorkspaceId" />
+    }
+
     @if (State.Viewer is null && State.IsInitialized && Current != "onboarding")
     {
         <div class="noe-blz-alert" role="alert">Sign in to see workspace operations.</div>
@@ -152,6 +157,34 @@
                     <div class="noe-ops__kpi"><span class="noe-label">Output tokens</span><strong class="noe-num">@an.TotalOutputTokens.ToString("N0", CultureInfo.InvariantCulture)</strong></div>
                     <div class="noe-ops__kpi"><span class="noe-label">Estimated cost</span><strong class="noe-num">@Usd(an.TotalEstimatedCostUsd)</strong></div>
                 </div>
+                @if (an.ModelUsage.Count > 0)
+                {
+                    <section class="noe-usage-models" aria-labelledby="noe-usage-models-title">
+                        <h3 id="noe-usage-models-title">Usage by model</h3>
+                        <div class="noe-usage-models__scroll" tabindex="0" role="region" aria-label="Per-model usage table">
+                            <table class="noe-table noe-table--compact">
+                                <thead><tr>
+                                    <th scope="col">Model</th><th scope="col">Usage records</th>
+                                    <th scope="col">Input tokens</th><th scope="col">Cached input</th>
+                                    <th scope="col">Output tokens</th><th scope="col">Estimated cost</th>
+                                </tr></thead>
+                                <tbody>
+                                    @foreach (var model in an.ModelUsage)
+                                    {
+                                        <tr @key="model.Model">
+                                            <th scope="row">@model.Model</th>
+                                            <td>@ModelCount(model.UsageRecords)</td>
+                                            <td>@ModelCount(model.InputTokens)</td>
+                                            <td>@ModelCount(model.CachedInputTokens)</td>
+                                            <td>@ModelCount(model.OutputTokens)</td>
+                                            <td>@ModelCost(model.EstimatedCostUsd)</td>
+                                        </tr>
+                                    }
+                                </tbody>
+                            </table>
+                        </div>
+                    </section>
+                }
                 @if (an.CostSeries.Count == 0)
                 {
                     <p class="noe-muted">No model usage recorded in the last 30 days.</p>
@@ -214,6 +247,11 @@
 </div>
 
 @code {
+    private static string ModelCount(long value) => value.ToString("N0", CultureInfo.CurrentCulture);
+    private static string ModelCost(decimal value) => value == 0
+        ? "—"
+        : value.ToString("0.00####", CultureInfo.CurrentCulture) + " USD";
+
     private static readonly IReadOnlySet<NoeStateArea> Areas = new HashSet<NoeStateArea> { NoeStateArea.Shell, NoeStateArea.Teams };
 
     private (string Section, WorkspaceId? Workspace)? _loadedFor;

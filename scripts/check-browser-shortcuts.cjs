@@ -96,6 +96,25 @@ async function check() {
     await page.keyboard.press("z");
     await page.keyboard.press("u");
     await model.waitFor();
+    await page.keyboard.press("Escape");
+    await page.getByRole("link", { name: "Demo project, read only" }).click();
+    await page.waitForURL("**/p/demo/showcase");
+    const demo = page.locator(".noe-showcase");
+    for (const width of [1440, 390]) {
+      await page.setViewportSize({ width, height: 844 });
+      await demo.getByRole("button", { name: "Project tools", exact: true }).click();
+      await demo.locator(".noe-mstep__status").first().waitFor();
+      const labels = await demo.locator(".noe-mstep__status").allTextContents();
+      assert.equal(new Set(labels).size, 5);
+      assert.equal(await demo.locator(".noe-mstep").count(), labels.length);
+      assert.equal(await demo.locator("a, form, button[type=submit]").count(), 0);
+      assert.equal(await demo.getByText("Project repositories").count(), 0);
+      await demo.getByRole("button", { name: "Settings", exact: true }).click();
+      await demo.getByRole("heading", { name: "Shared account limits" }).waitFor();
+      assert.ok(await demo.evaluate(root => root.scrollWidth <= root.clientWidth + 1));
+      await demo.getByRole("button", { name: "Bot", exact: true }).click();
+      await demo.locator(".noe-showcase-chat").waitFor();
+    }
     assert.deepEqual(errors, []);
   } finally {
     await browser.close();

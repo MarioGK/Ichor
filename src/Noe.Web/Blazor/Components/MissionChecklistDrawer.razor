@@ -1,5 +1,5 @@
 @* Live Mission Checklist (numbered steps, no columns): slim sticky progress header + expandable / dockable panel with numbered
-   Missions, live 1-line worker heartbeats, flat Up Next todos, collapsed Completed and the attached repositories. *@
+   Missions, live 1-line worker heartbeats, flat Up Next todos, collapsed Completed. *@
 <section class="noe-checklist @(Docked ? "noe-checklist--docked" : null)" data-noe-checklist data-expanded="@(_expanded ? "true" : "false")"
          aria-labelledby="noe-checklist-title-@_instanceId">
     <header class="noe-checklist__head">
@@ -56,7 +56,7 @@
                             var number = i + 1;
                             if (step.Status == WorkItemStatus.Done && !showDone)
                                 continue;
-                            <ChecklistStep Item="step" @key="step.WorkItemId" Number="number" IsCurrent="@(step == current)" ProjectSlug="@Slug" OnApprove="ApproveAsync" Now="Now" />
+                            <ChecklistStep Item="step" @key="step.WorkItemId" Number="number" IsCurrent="@(step == current)" ProjectSlug="@Slug" OnApprove="Approval" Now="Now" />
                         }
                     </ol>
                     @if (hiddenDone > 0)
@@ -76,7 +76,7 @@
                     <ul class="noe-upnext__list" role="list">
                         @foreach (var item in View.UpNext)
                         {
-                            <ChecklistStep Item="item" ProjectSlug="@Slug" OnApprove="ApproveAsync" Now="Now" @key="item.WorkItemId" />
+                            <ChecklistStep Item="item" ProjectSlug="@Slug" OnApprove="Approval" Now="Now" @key="item.WorkItemId" />
                         }
                     </ul>
                 </section>
@@ -99,36 +99,6 @@
                 }
             }
 
-            <section class="noe-repos" aria-labelledby="noe-repos-title-@_instanceId">
-                <h3 id="noe-repos-title-@_instanceId" class="noe-upnext__title">Project repositories</h3>
-                <ul class="noe-repos__strip" role="list">
-                    @foreach (var repo in Repositories)
-                    {
-                        <li class="noe-repos__chip" title="@repo.LocalPath" @key="repo.RepoId">
-                            <NoeIcon Name="git-branch" Size="NoeSize.Xs" />
-                            <span class="noe-blz-mono">@repo.Alias</span>
-                            <span class="noe-repos__branch noe-blz-mono">@repo.DefaultBranch</span>
-                            @if (repo.IsPrimary)
-                            {
-                                <span class="noe-repos__primary">primary</span>
-                            }
-                        </li>
-                    }
-                    <li>
-                        <button type="button" class="noe-repos__add noe-blz-touch" aria-expanded="@(_attachOpen ? "true" : "false")"
-                                @onclick="() => _attachOpen = !_attachOpen">+ Attach repo</button>
-                    </li>
-                </ul>
-                @if (_attachOpen)
-                {
-                    <form class="noe-repos__form" @onsubmit="AttachAsync" @onsubmit:preventDefault>
-                        <input class="noe-input noe-blz-mono" aria-label="Alias" placeholder="alias" required maxlength="40" @bind="_alias" />
-                        <input class="noe-input noe-blz-mono" aria-label="Local path" placeholder="/srv/git/repo" required @bind="_path" />
-                        <input class="noe-input noe-blz-mono" aria-label="Branch" placeholder="main" @bind="_branch" />
-                        <button type="submit" class="noe-btn noe-btn--accent noe-blz-touch">Attach</button>
-                    </form>
-                }
-            </section>
         </div>
     }
 </section>
@@ -139,14 +109,11 @@
     private readonly string _instanceId = Guid.NewGuid().ToString("N");
     private bool _expanded;
     private bool _showCompleted;
-    private bool _attachOpen;
-    private string _alias = string.Empty;
-    private string _path = string.Empty;
-    private string _branch = "main";
     private bool _initialized;
 
     /// <summary>Explicit snapshot (tests / previews); defaults to the focused Project's live workboard.</summary>
     [Parameter] public WorkboardSnapshot? Snapshot { get; set; }
+    [Parameter] public bool Showcase { get; set; }
     [Parameter] public bool Expanded { get; set; }
     [Parameter] public bool Docked { get; set; }
     [Parameter] public EventCallback<bool> OnDock { get; set; }
@@ -158,9 +125,9 @@
 
     private NoeChecklistView View => Snapshot is not null ? NoeMissionChecklist.Build(Snapshot) : State.Checklist;
 
-    private IReadOnlyList<ProjectRepoSummary> Repositories => Source?.Repositories ?? [];
+    private string Slug => Showcase ? string.Empty : Source?.ProjectSlug ?? State.FocusedProject?.Slug ?? string.Empty;
 
-    private string Slug => Source?.ProjectSlug ?? State.FocusedProject?.Slug ?? string.Empty;
+    private EventCallback<WorkItemSummary> Approval => Showcase ? default : EventCallback.Factory.Create<WorkItemSummary>(this, ApproveAsync);
 
     private DateTimeOffset Now => Clock ?? DateTimeOffset.UtcNow;
 
@@ -169,23 +136,13 @@
         if (!_initialized)
         {
             _expanded = Expanded || Docked;
+            _showCompleted = Showcase;
             _initialized = true;
         }
     }
 
     private void ToggleExpanded() => _expanded = !_expanded;
 
-    private Task ApproveAsync(WorkItemSummary item) => State.ApproveWorkItemAsync(item.WorkItemId);
-
-    private async Task AttachAsync()
-    {
-        if (string.IsNullOrWhiteSpace(_alias) || string.IsNullOrWhiteSpace(_path))
-            return;
-
-        await State.AttachRepositoryAsync(new AttachProjectRepoRequest(_alias.Trim(), _path.Trim(),
-            DefaultBranch: string.IsNullOrWhiteSpace(_branch) ? "main" : _branch.Trim(), IsPrimary: Repositories.Count == 0));
-        _alias = _path = string.Empty;
-        _branch = "main";
-        _attachOpen = false;
-    }
+    private Task ApproveAsync(WorkItemSummary item) =>
+        Showcase ? Task.CompletedTask : State.ApproveWorkItemAsync(item.WorkItemId);
 }

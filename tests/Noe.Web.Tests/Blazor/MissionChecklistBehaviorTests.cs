@@ -160,7 +160,7 @@ public sealed class MissionChecklistBehaviorTests
     }
 
     [Fact]
-    public async Task Drawer_SeparatesTargetPillsFromAttachedRepositoriesAndMarksOnlyPrimary()
+    public async Task Drawer_DoesNotShowRepositoryControlsOrAliases()
     {
         var snapshot = Board(Item("integrate", WorkItemStatus.Inbox) with { TargetRepoAliases = ["web", "api"] }) with
         {
@@ -173,17 +173,10 @@ public sealed class MissionChecklistBehaviorTests
         };
         var html = await RenderDrawerAsync(snapshot);
 
-        Assert.Equal(["web", "api"], Regex.Matches(html, """noe-mstep__repo[^>]*>([^<]+)</span>""")
-            .Select(m => m.Groups[1].Value));
-        var chips = Regex.Matches(html, """<li class="noe-repos__chip".*?</li>""", RegexOptions.Singleline);
-        Assert.Equal(3, chips.Count);
-        Assert.Contains("title=\"/git/api\"", chips[0].Value);
-        Assert.Contains(">main</span>", chips[0].Value);
-        Assert.Contains(">primary</span>", chips[0].Value);
-        Assert.Single(Regex.Matches(html, "noe-repos__primary"));
-        Assert.Contains(">web</span>", chips[1].Value);
-        Assert.Contains(">develop</span>", chips[1].Value);
-        Assert.Contains(">docs</span>", chips[2].Value);
+        Assert.DoesNotContain("Project repositories", html);
+        Assert.DoesNotContain("+ Attach repo", html);
+        Assert.DoesNotContain("noe-mstep__repo", html);
+        Assert.Contains("class=\"noe-mstep__status\">To do</span>", html);
     }
 
     [Fact]

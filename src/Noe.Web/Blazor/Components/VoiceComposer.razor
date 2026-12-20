@@ -174,6 +174,7 @@
                 {
                     <span aria-live="polite">@(_savingModel ? "Saving…" : State.Viewer?.Role == WorkspaceRole.Viewer ? "View only" : "")</span>
                 }
+                <a class="noe-vcomposer__picklink" href="/settings/analytics" title="Usage and shared limits">Usage</a>
                 <a class="noe-vcomposer__picklink" href="/settings/team">Manage models</a>
             }
             else if (State.Viewer?.Role == WorkspaceRole.Owner)

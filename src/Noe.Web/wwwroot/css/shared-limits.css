@@ -1,0 +1,66 @@
+.noe-shared-limits {
+  grid-column: 1 / -1;
+  min-width: 0;
+}
+
+.noe-shared-limits__providers {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 18rem), 1fr));
+  gap: .75rem;
+  margin-top: .75rem;
+}
+
+.noe-shared-limits__pool {
+  padding: .75rem;
+  border: 1px solid var(--noe-border);
+  border-radius: .625rem;
+  min-width: 0;
+}
+
+.noe-shared-limits__pool h3 {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .4rem;
+  margin: 0;
+  font-size: .9rem;
+}
+
+.noe-shared-limits__pool small {
+  font-weight: 400;
+  color: var(--noe-text-muted);
+}
+
+.noe-shared-limits__window {
+  margin-top: .65rem;
+}
+
+.noe-shared-limits__row {
+  display: flex;
+  gap: .25rem .75rem;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  font-size: .8rem;
+}
+
+.noe-shared-limits progress {
+  display: block;
+  width: 100%;
+  height: .5rem;
+  margin: .35rem 0;
+  accent-color: var(--noe-accent);
+}
+
+.noe-shared-limits__status {
+  margin-top: .65rem;
+  font-size: .8rem;
+}
+
+.noe-usage-models { min-width: 0; margin-block: .75rem; }
+.noe-usage-models h3 { margin: 0 0 .5rem; font-size: .9375rem; }
+.noe-usage-models__scroll { overflow-x: auto; max-width: 100%; }
+.noe-usage-models th, .noe-usage-models td { white-space: nowrap; }
+.noe-usage-models th:not(:first-child), .noe-usage-models td {
+  text-align: end;
+  font-variant-numeric: tabular-nums;
+}

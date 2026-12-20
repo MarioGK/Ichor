@@ -518,7 +518,7 @@ public static class NoeModelClientServiceCollectionExtensions
             {
                 var options = sp.GetRequiredService<NativeCliOptions>();
                 clients.Add(new CodexCliModelClient(homes, options));
-                clients.Add(new ClaudeCodeCliModelClient(homes, options));
+                clients.Add(new ClaudeCodeCliModelClient(homes, options, sp.GetService<ClaudeWorkspaceRateLimits>()));
                 clients.Add(new AntigravityCliModelClient(homes, options));
                 clients.Add(new OpenCodeCliModelClient(homes, options));
             }

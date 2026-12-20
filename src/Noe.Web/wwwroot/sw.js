@@ -63,9 +63,35 @@ const OFFLINE_HTML = `<!doctype html>
 </head>
 <body>
   <main>
-    <h1>Noe requires a connection</h1>
-    <p>Reconnect to the network and retry to load the latest version of Noe.</p>
-    <button type="button" onclick="location.reload()">Retry</button>
+    <h1>Reconnecting to Noe</h1>
+    <p role="status">This page will reopen automatically when the server is back.</p>
+    <button type="button" id="retry">Retry now</button>
+    <script>
+      let checking = false;
+      let timer;
+      async function retry() {
+        if (checking) return;
+        clearTimeout(timer);
+        checking = true;
+        const controller = new AbortController();
+        const timeout = setTimeout(() => controller.abort(), 6000);
+        try {
+          const reply = await fetch("/manifest.webmanifest", {
+            cache: "no-store", credentials: "omit", signal: controller.signal
+          });
+          if (reply.ok && (await reply.json()).name === "Noe") {
+            location.reload();
+            return;
+          }
+        } catch {}
+        finally { clearTimeout(timeout); checking = false; }
+        timer = setTimeout(retry, document.hidden ? 15000 : 4000);
+      }
+      document.getElementById("retry").onclick = retry;
+      addEventListener("online", retry);
+      document.addEventListener("visibilitychange", () => { if (!document.hidden) retry(); });
+      timer = setTimeout(retry, 3000);
+    </script>
   </main>
 </body>
 </html>`;
@@ -140,22 +166,21 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Online-only: for top-level navigation requests, pass straight to network and only return
-  // a minimal inline HTML fallback if the network itself is completely unreachable.
+  // A rollout may briefly return a gateway error even when the device is online.
+  // Recover only safe navigations. Never replay form submissions or cache user data.
   if (request.mode === 'navigate') {
-    event.respondWith(
-      fetch(request).catch(
-        () =>
-          new Response(OFFLINE_HTML, {
-            status: 503,
-            statusText: 'Service Unavailable',
-            headers: {
-              'Content-Type': 'text/html; charset=utf-8',
-              'Cache-Control': 'no-store',
-            },
-          })
-      )
-    );
+    const recovery = () => new Response(OFFLINE_HTML, {
+      status: 503,
+      statusText: 'Service Unavailable',
+      headers: {
+        'Content-Type': 'text/html; charset=utf-8',
+        'Cache-Control': 'no-store',
+      },
+    });
+    event.respondWith(fetch(request).then(
+      response => [502, 503, 504].includes(response.status) ? recovery() : response,
+      recovery
+    ));
     return;
   }
 

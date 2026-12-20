@@ -20,9 +20,13 @@ public static class NoeNativeAgentsServiceCollectionExtensions
         services.TryAddSingleton<INoeModelClient, UnavailableModelClient>();
         services.TryAddSingleton(new NoeAgentSessionStore(Path.Combine(dataDirectory, "agents")));
         services.TryAddSingleton<Providers.NativeCliAccountHomes>();
+        services.TryAddSingleton<Providers.ClaudeWorkspaceRateLimits>();
+        services.AddSingleton<IWorkspaceRateLimits>(sp => sp.GetRequiredService<Providers.ClaudeWorkspaceRateLimits>());
         services.TryAddSingleton<IWorkspaceCliLogin, Providers.WorkspaceCliLogin>();
         services.TryAddSingleton<IOpenCodeModelDiscovery, Providers.OpenCodeModelDiscovery>();
-        services.TryAddSingleton<ICodexModelDiscovery, Providers.CodexModelDiscovery>();
+        services.TryAddSingleton<Providers.CodexModelDiscovery>();
+        services.TryAddSingleton<ICodexModelDiscovery>(sp => sp.GetRequiredService<Providers.CodexModelDiscovery>());
+        services.TryAddEnumerable(ServiceDescriptor.Singleton<IWorkspaceRateLimits, Providers.CodexWorkspaceRateLimits>());
         services.TryAddSingleton(new NoeCompactionOptions());
         services.TryAddSingleton<NoeAgentTools>();
         services.TryAddSingleton<NoeAgentCompactor>();

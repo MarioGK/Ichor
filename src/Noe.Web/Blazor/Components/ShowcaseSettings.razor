@@ -1,0 +1,126 @@
+<section class="showcase-settings" aria-label="Demo settings">
+    <nav class="showcase-settings__nav" aria-label="Settings sections">
+        @foreach (var section in Sections)
+        {
+            <button type="button" class="noe-btn noe-btn--ghost noe-btn--sm"
+                    aria-pressed="@(_current == section ? "true" : "false")"
+                    @onclick="() => _current = section">@section.Title</button>
+        }
+    </nav>
+    <div class="showcase-settings__body">
+        <header>
+            <h2>@_current.Title</h2>
+            <p class="noe-muted">@_current.Description</p>
+        </header>
+
+        @if (_current == Sections[0])
+        {
+            <section class="noe-card noe-shared-limits" aria-label="Shared account limits">
+                <h3>Shared account limits</h3>
+                <p class="noe-muted">Models in the same provider pool share these limits.</p>
+                <div class="noe-shared-limits__providers">
+                    @foreach (var pool in Pools)
+                    {
+                        <section class="noe-shared-limits__pool">
+                            <h3><ProviderBrand Provider="@pool.Provider" Compact="true" /> @pool.Name</h3>
+                            @foreach (var window in pool.Windows)
+                            {
+                                <div class="noe-shared-limits__window">
+                                    <div class="noe-shared-limits__row"><span>@window.Name</span><strong>@(window.Used)% used</strong></div>
+                                    <progress max="100" value="@window.Used" aria-label="@($"{pool.Name}, {window.Name} used")"></progress>
+                                    <small class="noe-muted">Resets @window.Reset UTC</small>
+                                </div>
+                            }
+                        </section>
+                    }
+                </div>
+            </section>
+        }
+
+        @if (_current == Sections[1])
+        {
+            <dl class="showcase-settings__metrics">
+                <div><dt>Model runs</dt><dd>48</dd></div>
+                <div><dt>Input tokens</dt><dd>894,212</dd></div>
+                <div><dt>Output tokens</dt><dd>61,482</dd></div>
+                <div><dt>Estimated spend</dt><dd>$3.40</dd></div>
+            </dl>
+        }
+
+        <ul class="showcase-settings__rows" role="list">
+            @foreach (var row in _current.Rows)
+            {
+                <li>
+                    <span class="showcase-settings__mark">
+                        @if (row.Provider is not null)
+                        {
+                            <ProviderBrand Provider="@row.Provider" Compact="true" />
+                        }
+                        else
+                        {
+                            <NoeIcon Name="@_current.Icon" Size="NoeSize.Sm" />
+                        }
+                    </span>
+                    <span class="showcase-settings__description"><strong>@row.Title</strong><small class="noe-muted">@row.Detail</small></span>
+                    <span class="showcase-settings__status" data-tone="@row.Tone">@row.Status</span>
+                </li>
+            }
+        </ul>
+    </div>
+</section>
+
+@code {
+    private sealed record Row(string Title, string Detail, string Status, string Tone = "good", string? Provider = null);
+    private sealed record Section(string Title, string Description, string Icon, Row[] Rows);
+    private sealed record Window(string Name, int Used, string Reset);
+    private sealed record Pool(string Name, string Provider, Window[] Windows);
+
+    private static readonly Pool[] Pools =
+    [
+        new("Codex", "codex", [new("5-hour window", 32, "19:10"), new("Weekly window", 61, "Dec 23, 08:00")]),
+        new("Claude", "claude", [new("5-hour window", 20, "18:45"), new("Weekly window", 47, "Dec 25, 09:30")])
+    ];
+
+    private static readonly Section[] Sections =
+    [
+        new("Models", "Provider connections and shared limits for Demo Bot.", "cpu",
+            [new("Codex", "GPT-5.4 Mini · Workspace default", "Connected", Provider: "codex"),
+             new("Claude", "Haiku · Review and verification", "Connected", Provider: "claude"),
+             new("OpenCode", "On-demand model catalog", "Available", "neutral", "opencode"),
+             new("Antigravity", "Connect a workspace account", "Signed out", "neutral", "antigravity")]),
+        new("Analytics", "Recorded model usage for the instant search release over 30 days.", "activity",
+            [new("GPT-5.4 Mini", "30 runs · 560,180 input · 38,729 output", "$1.91", "neutral", "codex"),
+             new("Haiku", "18 runs · 334,032 input · 22,753 output", "$1.49", "neutral", "claude")]),
+        new("Audit", "Actions and outcomes for the instant search release.", "shield",
+            [new("Proof verified", "17:18 UTC · QA Bot · Search latency under 120 ms", "Verified"),
+             new("Deployment started", "17:12 UTC · Demo Bot · Instant search preview", "Running", "info"),
+             new("Preview retired", "17:03 UTC · Sandbox manager · Earlier search preview", "Complete")]),
+        new("Fleet & spend", "Host utilization and estimated monthly cost.", "server",
+            [new("demo-beta", "Tailscale · 4 threads · CPU 34% · RAM 5.1 / 16 GiB", "Healthy"),
+             new("demo-gamma", "SSH · 2 threads · CPU 16% · RAM 3.2 / 8 GiB", "Healthy"),
+             new("Agent37", "14 sandbox hours · Month to date", "$4.20", "neutral")]),
+        new("Sandboxes", "Environments running search builds and checks.", "box",
+            [new("instant-search-preview", "Agent37 · 2 threads · Golden image v4", "Running", "info"),
+             new("search-latency-ci", "Agent37 · 0 threads · Last active 3 min ago", "Idle", "neutral"),
+             new("search-mobile-qa", "Agent37 · Mobile viewport checks", "Complete")]),
+        new("Events", "Incoming triggers and recent deliveries.", "zap",
+            [new("Pull request opened", "GitHub · Instant search · PR #42", "Delivered"),
+             new("Preview ready", "Agent37 · Started a keyboard QA worker", "Delivered"),
+             new("Release approval requested", "Demo Bot · Waiting for rollout decision", "Pending", "warning")]),
+        new("Vault", "Workspace secret names and their consumers.", "key",
+            [new("Search preview API", "Instant search preview · Updated Dec 19", "Configured"),
+             new("Release webhook", "Release events · Updated Dec 18", "Configured")]),
+        new("MCP", "Tools available to the bot and project threads.", "plug",
+            [new("Search docs", "Read product guides and architecture decisions", "Connected"),
+             new("Noe workspace", "Search, explain, and execute tools", "Connected")]),
+        new("Skills", "Reusable workflows shared with project workers.", "sparkles",
+            [new("Verify search latency", "Benchmark queries against the fixture catalog", "Enabled"),
+             new("Review accessibility", "Check keyboard navigation and focus in search", "Enabled")]),
+        new("Preferences", "Display and input options for this example workspace.", "settings",
+            [new("Message sending", "Enter steers · Ctrl+Enter queues", "Steer", "neutral"),
+             new("Inbox notifications", "Show new requests for your attention", "Enabled"),
+             new("Theme", "Appearance across the workspace", "Dark", "neutral")])
+    ];
+
+    private Section _current = Sections[0];
+}

@@ -1,4 +1,4 @@
-@* One Live Mission Checklist row: [✓] / [▶] / [!] / [ ] marker, target repo chips, live 1-line worker heartbeat,
+@* One Live Mission Checklist row: [✓] / [▶] / [!] / [ ] marker, status, live 1-line worker heartbeat,
    1-click jump to the worker thread or approve a Needs You gate. *@
 <li class="noe-mstep" data-state="@NoeMissionChecklist.StateToken(Item.Status)" data-work-item-id="@Item.WorkItemId"
     aria-current="@(IsCurrent ? "step" : null)">
@@ -12,10 +12,6 @@
             }
             <span class="noe-mstep__title">@Item.Title</span>
             <span class="noe-mstep__status">@NoeMissionChecklist.StatusLabel(Item.Status)</span>
-            @foreach (var alias in Item.TargetRepoAliases)
-            {
-                <span class="noe-mstep__repo noe-blz-mono">@alias</span>
-            }
         </div>
         @if (Item.Status == WorkItemStatus.Running)
         {

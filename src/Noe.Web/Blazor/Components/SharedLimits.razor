@@ -1,0 +1,120 @@
+@using Microsoft.Extensions.DependencyInjection
+@using Noe.Web.Projections.Live
+
+<section class="noe-card noe-shared-limits" aria-label="Shared account limits" aria-busy="@(_loading ? "true" : "false")">
+    <header class="noe-card__header">
+        <div>
+            <h2 class="noe-card__title">Shared account limits</h2>
+            <p class="noe-card__subtitle">Models using the same provider pool share its allowance.</p>
+        </div>
+        <button type="button" class="noe-btn noe-btn--sm" disabled="@(_loading || State.IsDemo)"
+                @onclick="() => LoadAsync(true)">Refresh limits</button>
+    </header>
+    @if (_windows.Count > 0)
+    {
+        <div class="noe-shared-limits__providers">
+            @foreach (var group in _windows.GroupBy(w => (w.ProviderKey, w.Pool)))
+            {
+                <section class="noe-shared-limits__pool">
+                    <h3><ProviderBrand Provider="@group.Key.ProviderKey" Compact="true" /> @ProviderName(group.Key.ProviderKey) <small>@group.Key.Pool</small></h3>
+                    @foreach (var window in group)
+                    {
+                        var percent = window.UsedPercent.ToString("0.#", CultureInfo.InvariantCulture);
+                        <div class="noe-shared-limits__window">
+                            <div class="noe-shared-limits__row">
+                                <span>@window.Window</span>
+                                <strong>@percent% used</strong>
+                            </div>
+                            <progress max="100" value="@percent" aria-label="@($"{ProviderName(window.ProviderKey)} {window.Pool} {window.Window} used")"></progress>
+                            <div class="noe-shared-limits__row noe-muted">
+                                @if (window.ResetsAt is { } reset)
+                                {
+                                    <span>Resets <time datetime="@reset.ToString("O")">@Utc(reset)</time></span>
+                                }
+                                else
+                                {
+                                    <span>Reset time unavailable</span>
+                                }
+                                <span>Read <time datetime="@window.ObservedAt.ToString("O")">@Utc(window.ObservedAt)</time></span>
+                            </div>
+                        </div>
+                    }
+                </section>
+            }
+        </div>
+    }
+    <div class="noe-muted noe-shared-limits__status" role="status">
+        @if (_loading)
+        {
+            <span>Checking provider limits…</span>
+        }
+        else if (_windows.Count == 0)
+        {
+            <span>Limit data unavailable. Codex can report limits after sign-in. Claude limits appear when its CLI reports them during a run.</span>
+        }
+        else
+        {
+            <span>Only limits reported by providers are shown.</span>
+        }
+    </div>
+</section>
+
+@code {
+    [Parameter, EditorRequired] public WorkspaceId Workspace { get; set; }
+
+    private readonly CancellationTokenSource _lifetime = new();
+    private IReadOnlyList<WorkspaceRateWindow> _windows = [];
+    private bool _loading;
+
+    protected override Task OnAfterRenderAsync(bool firstRender) =>
+        firstRender && !State.IsDemo ? LoadAsync(false) : Task.CompletedTask;
+
+    private async Task LoadAsync(bool refresh)
+    {
+        if (_loading || State.Viewer?.WorkspaceId != Workspace || State.IsDemo) return;
+        _loading = true;
+        StateHasChanged();
+        var ct = _lifetime.Token;
+        var workspace = Workspace;
+        try
+        {
+            var providers = Services.GetServices<IWorkspaceRateLimits>();
+            var results = await Task.WhenAll(providers.Select(p => ReadAsync(p, workspace, refresh, ct)));
+            if (!ct.IsCancellationRequested && State.Viewer?.WorkspaceId == workspace && Workspace == workspace)
+            {
+                _windows = results.SelectMany(r => r)
+                    .Where(w => double.IsFinite(w.UsedPercent) && w.UsedPercent is >= 0 and <= 100)
+                    .OrderBy(w => w.ProviderKey, StringComparer.OrdinalIgnoreCase)
+                    .ToArray();
+            }
+        }
+        finally
+        {
+            _loading = false;
+            if (!ct.IsCancellationRequested) StateHasChanged();
+        }
+    }
+
+    private static async Task<IReadOnlyList<WorkspaceRateWindow>> ReadAsync(
+        IWorkspaceRateLimits provider, WorkspaceId workspace, bool refresh, CancellationToken ct)
+    {
+        try { return await provider.ReadAsync(workspace, refresh, ct); }
+        catch (Exception ex) when (ex is not OutOfMemoryException) { return []; }
+    }
+
+    private static string ProviderName(string key) => key switch
+    {
+        "codex" => "Codex",
+        "claude" => "Claude",
+        _ => key
+    };
+
+    private static string Utc(DateTimeOffset time) => time.ToUniversalTime().ToString("MMM d, HH:mm 'UTC'", CultureInfo.InvariantCulture);
+
+    protected override ValueTask DisposeCoreAsync()
+    {
+        _lifetime.Cancel();
+        _lifetime.Dispose();
+        return ValueTask.CompletedTask;
+    }
+}

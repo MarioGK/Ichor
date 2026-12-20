@@ -207,7 +207,13 @@ public sealed partial class SqliteNoeProjectionReader
         if (Http is { } http) http.Items[typeof(SeededAnalyticsDetail)] = detail;
         return ValueTask.FromResult(new AnalyticsPageProjection(windowStart, windowEnd, models.Sum(m => m.Count), 0, 0,
             models.Sum(m => m.Model.InputTokens), models.Sum(m => m.Model.OutputTokens), models.Sum(m => m.Model.EstimatedCostUsd), 0,
-            days.Select(d => new AnalyticsSeriesPoint(d.Date, d.Cost)).ToArray(), db.Revision(workspaceId)));
+            days.Select(d => new AnalyticsSeriesPoint(d.Date, d.Cost)).ToArray(), db.Revision(workspaceId))
+        {
+            ModelUsage = models.OrderByDescending(m => m.Model.EstimatedCostUsd).ThenByDescending(m => m.Count)
+                .ThenBy(m => m.Model.Model, StringComparer.Ordinal)
+                .Select(m => new AnalyticsModelUsage(m.Model.Model, m.Count, m.Model.InputTokens, m.Model.OutputTokens,
+                    m.Model.CachedInputTokens, m.Model.EstimatedCostUsd)).ToArray()
+        });
     }
 
     public SeededAnalyticsDetail GetAnalyticsDetail() =>

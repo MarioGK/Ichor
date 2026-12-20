@@ -11,7 +11,7 @@ namespace Noe.Host.Agents.Providers;
 /// settings, skills, hooks and slash commands are off and nothing is persisted. A tool in the session's init
 /// event, or any tool use, ends the call.
 /// </summary>
-public sealed class ClaudeCodeCliModelClient(NativeCliAccountHomes homes, NativeCliOptions? options = null)
+public sealed class ClaudeCodeCliModelClient(NativeCliAccountHomes homes, NativeCliOptions? options = null, ClaudeWorkspaceRateLimits? rateLimits = null)
     : NativeCliModelClient(homes, options)
 {
     private static readonly HashSet<string> s_efforts = new(StringComparer.Ordinal) { "low", "medium", "high", "xhigh", "max" };
@@ -67,6 +67,9 @@ public sealed class ClaudeCodeCliModelClient(NativeCliAccountHomes homes, Native
 
         env[secret.StartsWith("sk-ant-api", StringComparison.Ordinal) ? "ANTHROPIC_API_KEY" : "CLAUDE_CODE_OAUTH_TOKEN"] = secret;
     }
+
+    protected override Action<JsonElement>? ObserveFrames(Noe.Primitives.WorkspaceId workspace, string? secret) =>
+        secret is null ? rateLimits?.Observe(workspace) : null;
 
     private protected override NativeCliDecoder CreateDecoder(string? secret) => new ClaudeStreamJsonDecoder(DisplayName, secret);
 }

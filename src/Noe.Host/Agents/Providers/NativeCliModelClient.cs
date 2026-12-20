@@ -158,6 +158,7 @@ public abstract class NativeCliModelClient : INoeModelClient, IDisposable
         }
 
         var home = Homes.EnsureHome(workspace, Cli);
+        var observeFrame = ObserveFrames(workspace, secret);
         var prompt = await NativeCliPrompt.RenderAsync(request, IncludeSystemPromptInInput, ct).ConfigureAwait(false);
 
         await _gate.WaitAsync(ct).ConfigureAwait(false);
@@ -211,7 +212,7 @@ public abstract class NativeCliModelClient : INoeModelClient, IDisposable
             var response = offered.Length > 0 ? new StringBuilder() : null;
             bool jsonCandidate = false;
             NoeModelEvent.Completed? completed = null;
-            await foreach (var evt in ReadEventsAsync(process, decoder, stderr, secret, ct).ConfigureAwait(false))
+            await foreach (var evt in ReadEventsAsync(process, decoder, stderr, secret, observeFrame, ct).ConfigureAwait(false))
             {
                 if (response is not null && evt is NoeModelEvent.TextDelta text)
                 {
@@ -286,7 +287,7 @@ public abstract class NativeCliModelClient : INoeModelClient, IDisposable
     }
 
     private async IAsyncEnumerable<NoeModelEvent> ReadEventsAsync(Process process, NativeCliDecoder decoder,
-        Task<string> stderr, string? secret, [EnumeratorCancellation] CancellationToken ct)
+        Task<string> stderr, string? secret, Action<JsonElement>? observeFrame, [EnumeratorCancellation] CancellationToken ct)
     {
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
         var counted = new CountingReader(process.StandardOutput.BaseStream, Options.MaxResponseBytes, DisplayName);
@@ -336,6 +337,7 @@ public abstract class NativeCliModelClient : INoeModelClient, IDisposable
 
             using (doc)
             {
+                observeFrame?.Invoke(doc.RootElement);
                 decoder.Decode(doc.RootElement, pending);
             }
 
@@ -414,6 +416,8 @@ public abstract class NativeCliModelClient : INoeModelClient, IDisposable
 
     /// <summary>Points the CLI at <paramref name="home"/> and passes the workspace secret, if any.</summary>
     protected abstract void ConfigureEnvironment(IDictionary<string, string?> env, string home, string? secret);
+
+    protected virtual Action<JsonElement>? ObserveFrames(Noe.Primitives.WorkspaceId workspace, string? secret) => null;
 
     private protected abstract NativeCliDecoder CreateDecoder(string? secret);
 

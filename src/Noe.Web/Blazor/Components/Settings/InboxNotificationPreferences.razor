@@ -1,0 +1,27 @@
+@namespace Noe.Web.Blazor.Components.Settings
+
+<section class="noe-card" aria-label="Inbox alerts">
+    <header class="noe-card__header">
+        <div>
+            <h2 class="noe-card__title">Inbox alerts</h2>
+            <p class="noe-card__subtitle">Get alerts for new requests while Noe is open in the background. On supported devices, the installed app icon shows the number of open requests.</p>
+        </div>
+    </header>
+    <p role="status" class="noe-muted" @ref="_status">Checking notification support…</p>
+    <div>
+        <button class="noe-btn" type="button" disabled @ref="_button">Enable alerts</button>
+    </div>
+</section>
+
+@code {
+    protected override IReadOnlySet<NoeStateArea> ObservedAreas { get; } = new HashSet<NoeStateArea>();
+
+    private ElementReference _button;
+    private ElementReference _status;
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (firstRender)
+            await InvokeModuleVoidAsync("/js/inbox-notifications.js", "bindPreferences", _button, _status);
+    }
+}

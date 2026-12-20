@@ -1,0 +1,131 @@
+<aside class="noe-showcase-panel" aria-label="Demo project details">
+    <nav class="noe-showcase-panel__tabs" aria-label="Project views">
+        @foreach (var (label, icon) in Tabs)
+        {
+            <button type="button" class="noe-btn noe-btn--ghost" aria-pressed="@(_view == label ? "true" : "false")"
+                    title="@label" aria-label="@label" @onclick="() => _view = label">
+                <NoeIcon Name="@icon" Size="NoeSize.Sm" />
+                @if (_view == label)
+                {
+                    <span>@label</span>
+                }
+            </button>
+        }
+    </nav>
+    <div class="noe-showcase-panel__content">
+        @switch (_view)
+        {
+            case "Checklist":
+                <MissionChecklistDrawer Snapshot="@Board" Clock="@SampleTime" Expanded="true" Docked="true" Showcase="true" />
+                break;
+            case "Code":
+                <h2>Project files</h2>
+                <ul class="noe-showcase-panel__rows" aria-label="Sample files">
+                    @foreach (var file in Files)
+                    {
+                        <li>
+                            <button type="button" class="noe-btn noe-btn--ghost" aria-pressed="@(_file == file.Key ? "true" : "false")"
+                                    @onclick="() => _file = file.Key"><NoeIcon Name="file-code" Size="NoeSize.Xs" /> @file.Key</button>
+                        </li>
+                    }
+                </ul>
+                <pre class="noe-showcase-panel__code" tabindex="0"><code>@Files[_file]</code></pre>
+                break;
+            case "Diffs":
+                <h2>Working changes</h2>
+                <p class="noe-muted">instant-search · SearchIndex.cs</p>
+                <pre class="noe-showcase-panel__code" tabindex="0"><code><span class="noe-showcase-panel__removed">- return ScanDocuments(query);</span>
+<span class="noe-showcase-panel__added">+ return index.Find(query, limit: 20);</span></code></pre>
+                break;
+            case "Threads":
+                <h2>Project threads</h2>
+                <ul class="noe-showcase-panel__rows">
+                    <li><strong>Demo Bot</strong><span class="noe-muted">Coordinator</span></li>
+                    <li><strong>Search QA</strong><span class="noe-showcase-panel__running">Running</span></li>
+                    <li><strong>Index Builder</strong><span class="noe-showcase-panel__added">Done</span></li>
+                    <li><strong>Release Review</strong><span class="noe-muted">Queued</span></li>
+                </ul>
+                break;
+            case "Terminal":
+                <h2>Search QA · Sample output</h2>
+                <pre class="noe-showcase-panel__code" tabindex="0"><code>$ dotnet test --filter Search
+<span class="noe-showcase-panel__added">Passed 48 search tests</span>
+$ ./benchmark-search
+p50 18 ms · p95 42 ms
+$</code></pre>
+                break;
+            case "Soul":
+                <nav class="noe-showcase-panel__guidance" aria-label="Bot guidance">
+                    <button type="button" class="noe-btn noe-btn--ghost" aria-pressed="@(!_instructions ? "true" : "false")"
+                            @onclick="() => _instructions = false">Soul</button>
+                    <button type="button" class="noe-btn noe-btn--ghost" aria-pressed="@(_instructions ? "true" : "false")"
+                            @onclick="() => _instructions = true">Instructions</button>
+                </nav>
+                @if (_instructions)
+                {
+                    <h2>INSTRUCTIONS.md</h2>
+                    <pre class="noe-showcase-panel__code" tabindex="0"><code>Run search and accessibility tests.
+Record p95 latency in release notes.
+Keep the fallback while reviewing launch.</code></pre>
+                }
+                else
+                {
+                    <h2>SOUL.md</h2>
+                    <pre class="noe-showcase-panel__code" tabindex="0"><code>Ship small, measurable improvements.
+Give reviewers the evidence they need.
+Surface decisions early.</code></pre>
+                }
+                break;
+            case "Routines":
+                <h2>Routines</h2>
+                <ul class="noe-showcase-panel__rows">
+                    <li><strong>Search release checks</strong><span class="noe-muted">Pull request updated</span></li>
+                    <li><strong>Latency baseline</strong><span class="noe-muted">Benchmark completed</span></li>
+                </ul>
+                <h2>Learned skills</h2>
+                <ul class="noe-showcase-panel__rows">
+                    <li><strong>Verify search ranking</strong><span class="noe-muted">Search QA</span></li>
+                </ul>
+                break;
+        }
+    </div>
+</aside>
+
+@code {
+    private const string SearchFile = "src/SearchIndex.cs";
+    private string _view = "Checklist";
+    private string _file = SearchFile;
+    private bool _instructions;
+
+    private static readonly (string Label, string Icon)[] Tabs =
+    [
+        ("Checklist", "check-circle"), ("Code", "file-code"), ("Diffs", "git-pull-request"),
+        ("Threads", "git-branch"), ("Terminal", "terminal"), ("Soul", "sparkles"), ("Routines", "clock")
+    ];
+
+    private static readonly IReadOnlyDictionary<string, string> Files = new Dictionary<string, string>(StringComparer.Ordinal)
+    {
+        [SearchFile] = "public SearchResult[] Find(string query)\n{\n    return index.Find(query, limit: 20);\n}",
+        ["tests/SearchTests.cs"] = "[Fact]\npublic void FindsPrefixMatches()\n{\n    Assert.NotEmpty(Search.Find(\"noe\"));\n}",
+        ["@bot/plans/search-release.md"] = "# Instant search release\n\n- Build the prefix index\n- Compare ranking and latency\n- Review the rollout plan"
+    };
+
+    private static readonly ProjectId DemoProject = new("showcase-instant-search");
+    private static readonly DateTimeOffset SampleTime = new(2026, 12, 20, 12, 0, 0, TimeSpan.Zero);
+    private static readonly WorkboardSnapshot Board = new(DemoProject, "demo", new("showcase-bot"), [],
+        [
+            Step(1, "Build the prefix index", WorkItemStatus.Done, proof: "48 search tests passed."),
+            Step(2, "Check ranking and keyboard navigation", WorkItemStatus.Running, live: "Search QA · checking 6 keyboard paths"),
+            Step(3, "Prepare release notes", WorkItemStatus.Queued),
+            Step(4, "Confirm the rollout window", WorkItemStatus.NeedsYou, reason: "Choose when to enable instant search."),
+            Step(5, "Compare cold-start benchmarks", WorkItemStatus.Failed, live: "One baseline exceeded the latency budget.")
+        ],
+        1, null);
+
+    private static WorkItemSummary Step(int order, string title, WorkItemStatus status, string? live = null,
+        string? reason = null, string? proof = null) =>
+        new($"showcase-step-{order}", DemoProject, title, title, status, [], [],
+            status == WorkItemStatus.Running ? new ThreadId("showcase-search-qa") : null,
+            null, status == WorkItemStatus.NeedsYou, reason, proof, 1, SampleTime, SampleTime,
+            "showcase-search-release", "Ship instant search", order, live, live is null ? null : SampleTime);
+}

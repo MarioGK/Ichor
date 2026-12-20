@@ -6,6 +6,10 @@
 | Noe revision | branch `feat/blazor-signalr-bot-platform`, release changes as of 2026-12-20 |
 | Method | Static code inspection of both trees. No Noe feature was exercised at runtime for this document. "Present" means a route, component or service exists and is wired in DI; it does not mean "verified working". |
 
+## Scope
+
+A feature stays in scope if it can work in a regular browser, an installed PWA, or through Noe’s server. Comparable workflows count even when the platform uses different controls. Electron windows, native mobile clients, OS tray integration, WSL bootstrap, browser profile import from the local machine, and desktop updater internals require native clients and are outside scope. Server-side provider CLIs, remote SSH, and browser APIs remain in scope. Browser capabilities should be detected at runtime so unsupported devices can use an available fallback.
+
 ## Legend
 
 | Mark | Meaning |
@@ -13,7 +17,7 @@
 | ✅ | Present in Noe with comparable scope |
 | 🟡 | Partial: exists but narrower, demo-only, not yet mounted/registered, or missing UI or handler |
 | ❌ | Missing |
-| ➖ | Out of scope for Noe by design (README: web-native, online-only PWA, no native desktop shell) |
+| ➖ | Requires a native client or an operating-system integration with no web or server equivalent in the listed scope |
 | ⭐ | Noe-only capability with no T3 equivalent |
 
 ## Coverage summary
@@ -25,7 +29,7 @@ Status counts use the first mark in each row's status cell (`✅ ⭐` counts as 
 |---|---|---|---|---|---|---|---|
 | 1 Transports & auth | `apps/server/src/{ws,http,auth,relay,peer,guest}` | 12 | 3 | 7 | 0 | 2 | 0 |
 | 2 Thread & turn lifecycle | `packages/contracts/src/orchestrationV2.ts` (~90 command/event types) | 28 | 7 | 13 | 6 | 0 | 2 |
-| 3 Composer & chat UI | `apps/web/src/components/{ChatView,Composer*,chat}` | 22 | 11 | 8 | 3 | 0 | 0 |
+| 3 Composer & chat UI | `apps/web/src/components/{ChatView,Composer*,chat}` | 22 | 12 | 7 | 3 | 0 | 0 |
 | 4 Keyboard & command palette | `packages/contracts/src/keybindings.ts` (~100 command ids) | 10 | 5 | 5 | 0 | 0 | 0 |
 | 5 Git / VCS / worktrees / PRs | `rpc.ts` `vcs.*`, `git.*`, `pullRequests.*` (~45 methods), `review.*` | 16 | 1 | 9 | 5 | 0 | 1 |
 | 6 Providers & models | `apps/server/src/provider/builtInDrivers.ts`, `packages/provider-*` | 16 | 1 | 9 | 5 | 0 | 1 |
@@ -34,10 +38,10 @@ Status counts use the first mark in each row's status cell (`✅ ⭐` counts as 
 | 9 Terminal, preview, devices | `terminal.*`, `preview.*`, `device.*` | 9 | 1 | 2 | 3 | 2 | 1 |
 | 10 Settings panels | `apps/web/src/routes/_chat.settings.*.tsx` | 29 | 1 | 17 | 8 | 2 | 1 |
 | 11 Usage, observability, storage | `server.getUsageSummary`, `observability`, `storageCleanup` | 8 | 0 | 3 | 3 | 0 | 2 |
-| 14 Desktop, mobile and platform preferences | `apps/{desktop,mobile,mobile-nitro}` and platform contracts | 9 | 0 | 4 | 4 | 1 | 0 |
-| **Total** | | **181** | **31** | **88** | **43** | **9** | **10** |
+| 14 Web and PWA platform preferences | `apps/{desktop,mobile,mobile-nitro}` and platform contracts | 9 | 0 | 5 | 3 | 1 | 0 |
+| **Total** | | **181** | **32** | **88** | **42** | **9** | **10** |
 
-**Across 171 matching rows** there are ✅ 31, 🟡 88, ❌ 43, ➖ 9.
+**Across 162 in-scope T3 rows** there are ✅ 32, 🟡 88 and ❌ 42. The inventory also records 9 native-only or platform-specific rows and 10 Noe-only rows.
 
 Noe uses one project bot across multiple repositories. The sidebar and project header use locally discovered favicons and fall back to a folder or initials. Custom overrides and TSX declarations remain open. The native runtime handles production chat,
 worker threads, tool calls and compaction. Its file tools can inspect and edit code. The runtime still
@@ -120,8 +124,8 @@ Production chat now runs on the **native agent engine** (`src/Noe.Host/Agents/*`
 | 3.16 | Read-aloud (TTS) | `readAloud.ts` | 🟡 | Browser `speechSynthesis` only (`chat-actions.js`). Missing: provider voices. |
 | 3.17 | Diff panel (per turn / per thread) | `DiffPanel.tsx` | ✅ | `NoeMonacoDiffEditor.razor`, `SidePaneTab.Diffs`. Preferences control diff layout, wrapping, trim whitespace, and unchanged regions. Viewed-file tracking remains open. |
 | 3.18 | Code / file viewer & editor | `components/files` | ✅ | `NoeMonacoEditor.razor`, `SidePaneTab.Code`. |
-| 3.19 | Open in external editor | | ❌ | Web-only host; a `vscode://` deep link would be the equivalent. |
-| 3.20 | Thread popout window | `ThreadPopoutHost.tsx` | 🟡 | The Views menu in `ProjectViewMenu.razor` opens the current scoped thread route in a new browser tab. T3’s desktop popout window lifecycle is missing. |
+| 3.19 | Open in external editor | | ❌ | Browser-supported editor links and hosted editors are in scope. Launching arbitrary local executables is outside scope. |
+| 3.20 | Open thread in another window or tab | `ThreadPopoutHost.tsx` | ✅ | The Views menu in `ProjectViewMenu.razor` opens the current scoped thread route in a new browser tab. |
 | 3.21 | Prompt suggestions | | ❌ | — |
 | 3.22 | Right panel tabs (diff / terminal / preview / files) | `RightPanelTabs.tsx` | 🟡 | `SidePane.razor`: Checklist, Code, Diffs, Git, Routines, Soul, Terminal (with Preview), Workers. Alt+M expands the panel. A dedicated PR tab remains open. |
 
@@ -214,7 +218,7 @@ The file tools in `NoeAgentTools.cs` read, list, search, write and edit within t
 | 8.7 | Milestones | `milestones/` | ❌ | — |
 | 8.8 | Triage (`server.prepareTriage`) | `apps/server/src/triage` | 🟡 | `/cmd/findings/{id}/triage` (`NoeAppEndpoints.cs:471`). |
 | 8.9 | Events dry-run / replay / emit | — | 🟡 | Live via `LiveEventAsync`. Demo mode echoes "queued" without doing anything (`AcknowledgeAsync`, `NoeAppEndpoints.cs:1717-1733`). |
-| 8.10 | Background-activity throttling (pause on battery/lock/low power) | `BackgroundActivitySettings` | ➖ | Server-side homelab; not applicable. |
+| 8.10 | OS battery, lock and low-power controls for local background jobs | `BackgroundActivitySettings` | ➖ | Browser visibility and reconnect behavior are tracked separately. |
 
 ## 9. Terminal, preview, devices
 
@@ -371,23 +375,35 @@ Ongoing account health and provider quota checks remain open.
 9. Terminal persistence across tabs/threads + metadata (9.2, 9.3); preview publishing from live sandboxes (9.5, 9.6).
 10. **Orchestrator MCP** for agents (7.3); issue trackers (8.4); scheduled-task interval/one-shot/history (8.1).
 11. Wire **backup create/drill** and **webhooks reconcile** live handlers (10.20, 8.2).
-12. Lower priority: fork, tags/groups, math, citations, desktop popout lifecycle, advanced saved views, worktree cleanup/setup/scripts, OTLP,
-    storage cleanup, more source-control hosts and providers (2.12, 2.14, 3.2, 3.20, 4.9, 5.6–5.8, 11.3–11.6, 5.14, 6.7–6.9).
+12. Lower priority: fork, tags/groups, math, citations, advanced saved views, worktree cleanup/setup/scripts, OTLP,
+    storage cleanup, more source-control hosts and providers (2.12, 2.14, 3.2, 4.9, 5.6–5.8, 11.3–11.6, 5.14, 6.7–6.9).
 
 ## 14. Platform surfaces beyond browser Settings
 
 | # | T3 surface | Source | Noe | Evidence and gap |
 |---|---|---|---|---|
-| 14.1 | Native desktop windows, tray, notifications, IPC, local backend bootstrap, updater | `apps/desktop/src/{app,backend,ipc,updates,window}` | ➖ | Noe deploys the web app and server. Desktop integration is outside the current PWA design. |
-| 14.2 | Desktop SSH environment bootstrap and WSL | `apps/desktop/src/{ssh,wsl}` | ❌ | Fleet registers SSH endpoint metadata. Remote install, bootstrap and WSL handling are still missing. |
-| 14.3 | Native mobile client, environment switching and reconnect | `apps/mobile`, `apps/mobile-nitro` | 🟡 | Responsive Noe PWA and SignalR reconnection. No native client or equivalent mobile linked-environment management. |
-| 14.4 | Desktop capture, PiP, and embedded preview selection | `apps/desktop/src/{preview,snapShot}` and `packages/contracts/src/previewCapture.ts` | ❌ | Preview infrastructure exists. Desktop capture, PiP and capture-to-chat flows are missing. |
-| 14.5 | Imported browser profiles and account-aware browser preview | `packages/contracts/src/{browserImport,browserProfile,desktopBrowser}.ts` | ❌ | No profile import or credentialed browser preview interface. |
+| 14.1 | Native desktop windows, tray, IPC, local backend bootstrap, updater | `apps/desktop/src/{app,backend,ipc,updates,window}` | ➖ | Web notifications are tracked in 1.10. |
+| 14.2 | Server-assisted SSH environment onboarding | `apps/desktop/src/{ssh,wsl}` | 🟡 | Fleet registers SSH endpoints. Guided remote setup is in scope. Local WSL setup is outside scope. |
+| 14.3 | Mobile PWA environment switching and reconnect | `apps/mobile`, `apps/mobile-nitro` | 🟡 | Responsive Noe PWA and SignalR reconnection. Linked-environment management in the PWA remains open. |
+| 14.4 | Browser capture, picture-in-picture and embedded preview selection | `apps/desktop/src/{preview,snapShot}` and `packages/contracts/src/previewCapture.ts` | ❌ | Preview infrastructure exists. User-mediated browser capture, capture-to-chat, and browser-supported picture-in-picture remain open. |
+| 14.5 | Account-aware web preview | `packages/contracts/src/{browserImport,browserProfile,desktopBrowser}.ts` | ❌ | Authenticated web previews are in scope. Reading or importing profiles from the local OS is outside scope. |
 | 14.6 | Environment, machine, organization, and project preferences | `SettingsScopeContext.tsx`, `SettingInheritance.tsx`, `settings.ts` | 🟡 | Noe scopes credentials to workspace and supports per-bot model pins. Settings lacks explicit scope selectors and inherited values across environments and projects. |
 | 14.7 | Managed policy and client RPC permissions | `packages/contracts/src/{managedPolicy,clientRpcPermissions}.ts` | 🟡 | Noe gates work by workspace roles and policy. Managed client settings and RPC permission management differ. |
 | 14.8 | Dashboard widgets and milestones | `packages/contracts/src/{homeWidget,milestones}.ts` | 🟡 | Noe Inbox, proof summaries and mission checklist exist. Configurable widgets and explicit milestones remain open. |
-| 14.9 | Localized desktop application shell | `apps/desktop/src/i18n` | ❌ | No comparable localization controls. |
+| 14.9 | Localized web and PWA interface | `apps/desktop/src/i18n` | ❌ | Web interface translation and locale preferences remain open. |
 
+
+## PWA capabilities
+
+| Capability | Status | Evidence |
+|---|---|---|
+| Install on supported devices | Present | `wwwroot/manifest.webmanifest` includes standalone display and regular and maskable icons. |
+| Mobile navigation and connection recovery | Present | `css/t3-mobile-shell.css` and `js/noe-ui.js` provide responsive layout and SignalR reconnect handling. |
+| Offline recovery screen | Present | `wwwroot/sw.js` provides the connection-required screen. Workspace content still requires a connection. |
+| Web Push, Inbox links and app badges | Partial | `Push/PushEndpoints.cs` and `wwwroot/sw.js` handle subscriptions, notification click routing and badges where supported. Device permission UX and installed-device verification are separate. |
+| Share a project or thread and open app shortcuts | Present in code | `ProjectViewMenu.razor`, `js/noe-share-link.js` and the manifest implement sharing with copy-link fallback and app shortcuts. Installed-device verification remains open. |
+| Screen capture and picture-in-picture | Open | Keep both in scope where the browser supports them. |
+| Locale controls and translations | Open | Applies to the same interface in the browser and installed PWA. |
 
 ## 15. Upstream contract index
 

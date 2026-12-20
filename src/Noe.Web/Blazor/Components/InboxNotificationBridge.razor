@@ -1,0 +1,20 @@
+@code {
+    private string? _scope;
+    private string[] _ids = [];
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        var viewer = State.Viewer;
+        var scope = viewer is null || State.IsDemo || State.Sidebar is null
+            ? null : $"{viewer.WorkspaceId.Value}/{viewer.UserId.Value}";
+        string[] ids = scope is null ? [] : State.NeedsYou
+            .Where(item => item.State is NeedsYouState.Open or NeedsYouState.Claimed)
+            .Select(item => item.RequestId.Value)
+            .Order(StringComparer.Ordinal)
+            .ToArray();
+        if (!firstRender && scope == _scope && ids.AsSpan().SequenceEqual(_ids)) return;
+        _scope = scope;
+        _ids = ids;
+        await InvokeModuleVoidAsync("/js/inbox-notifications.js", "syncInbox", scope, ids);
+    }
+}

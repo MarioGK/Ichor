@@ -177,6 +177,18 @@ public sealed partial class BlazorUiComponentsTests
         return await RenderAsync<TComponent>(provider, parameters);
     }
 
+    [Fact]
+    public async Task SharedLimitsWithoutProviderDataDoesNotSuggestZeroUsage()
+    {
+        var html = await RenderIsolatedAsync<SharedLimits>(
+            new Dictionary<string, object?> { [nameof(SharedLimits.Workspace)] = new WorkspaceId("team-a") });
+
+        Assert.Contains("Shared account limits", html, StringComparison.Ordinal);
+        Assert.Contains("Limit data unavailable", html, StringComparison.Ordinal);
+        Assert.DoesNotContain("<progress", html, StringComparison.Ordinal);
+        Assert.DoesNotContain("0% used", html, StringComparison.Ordinal);
+    }
+
     [GeneratedRegex(@"data-on[:-]|data-bind|data-signals|datastar|/sse/app", RegexOptions.IgnoreCase)]
     private static partial Regex DatastarPattern();
 
@@ -316,7 +328,7 @@ public sealed partial class BlazorUiComponentsTests
     // ------------------------------------------------------------------ Live Mission Checklist
 
     [Fact]
-    public async Task MissionChecklistDrawer_RendersMissionsHeartbeatsUpNextCompletedAndRepos_WithoutKanban()
+    public async Task MissionChecklistDrawer_RendersMissionsHeartbeatsUpNextAndCompleted_WithoutRepositories()
     {
         var html = await RenderIsolatedAsync<MissionChecklistDrawer>(new Dictionary<string, object?>
         {
@@ -344,15 +356,31 @@ public sealed partial class BlazorUiComponentsTests
         Assert.Contains("href=\"/p/noe/t/thr-worker-2\"", html, StringComparison.Ordinal);
         Assert.Contains("Migration drops a column on prod", text, StringComparison.Ordinal);
         Assert.Contains(">Approve</button>", html, StringComparison.Ordinal);
-        // Flat Up Next, collapsed Completed, repositories strip.
+        // Flat Up Next and collapsed Completed.
         Assert.Contains("Up next", text, StringComparison.Ordinal);
         Assert.Contains("Write release notes", text, StringComparison.Ordinal);
         Assert.Contains("Show completed (2)", text, StringComparison.Ordinal);
         Assert.DoesNotContain("Bump Monaco to 0.58", text, StringComparison.Ordinal);
         Assert.DoesNotContain("Old archived idea", text, StringComparison.Ordinal);
-        Assert.Contains("+ Attach repo", text, StringComparison.Ordinal);
-        Assert.Contains("title=\"/srv/git/api\"", html, StringComparison.Ordinal);
-        Assert.Contains("develop", text, StringComparison.Ordinal);
+        Assert.DoesNotContain("+ Attach repo", text, StringComparison.Ordinal);
+        Assert.DoesNotContain("Project repositories", text, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task MissionChecklistDrawer_ShowcaseDisplaysStatusesWithoutLiveActions()
+    {
+        var html = await RenderIsolatedAsync<MissionChecklistDrawer>(new Dictionary<string, object?>
+        {
+            ["Snapshot"] = Workboard(),
+            ["Expanded"] = true,
+            ["Showcase"] = true,
+            ["Clock"] = Now
+        });
+
+        foreach (var status in new[] { "Running", "Needs you", "Done", "To do" })
+            Assert.Contains($"class=\"noe-mstep__status\">{status}</span>", html, StringComparison.Ordinal);
+        Assert.DoesNotContain(">Approve</button>", html, StringComparison.Ordinal);
+        Assert.DoesNotContain("href=\"/p/noe/t/", html, StringComparison.Ordinal);
     }
 
     [Fact]

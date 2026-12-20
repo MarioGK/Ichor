@@ -8,7 +8,15 @@ namespace Noe.Host.Agents.Providers;
 /// <summary>Reads the model catalog from the workspace's own Codex app server without starting a turn.</summary>
 public sealed class CodexModelDiscovery(NativeCliAccountHomes homes, NativeCliOptions? options = null) : ICodexModelDiscovery
 {
-    public async Task<IReadOnlyList<string>> DiscoverAsync(WorkspaceId workspace, CancellationToken ct)
+    public Task<IReadOnlyList<string>> DiscoverAsync(WorkspaceId workspace, CancellationToken ct) =>
+        RunAsync(workspace, ReadCatalogAsync, ct);
+
+    internal Task<JsonElement> ReadRateLimitsAsync(WorkspaceId workspace, CancellationToken ct) =>
+        RunAsync(workspace, static (output, input, token) => ReadAsync(output, input,
+            static request => request(2, """{"id":2,"method":"account/rateLimits/read"}"""), token), ct);
+
+    private async Task<T> RunAsync<T>(WorkspaceId workspace,
+        Func<TextReader, TextWriter, CancellationToken, Task<T>> read, CancellationToken ct)
     {
         using var client = new CodexCliModelClient(homes, options);
         if (!homes.HasLogin(workspace, NativeCliKind.Codex) || client.ResolveExecutable() is not { } executable)
@@ -34,7 +42,7 @@ public sealed class CodexModelDiscovery(NativeCliAccountHomes homes, NativeCliOp
             var stderr = process.StandardError.BaseStream.CopyToAsync(Stream.Null, token);
             try
             {
-                return await ReadCatalogAsync(process.StandardOutput, process.StandardInput, token);
+                return await read(process.StandardOutput, process.StandardInput, token);
             }
             finally
             {
@@ -57,7 +65,11 @@ public sealed class CodexModelDiscovery(NativeCliAccountHomes homes, NativeCliOp
         }
     }
 
-    internal static async Task<IReadOnlyList<string>> ReadCatalogAsync(TextReader output, TextWriter input, CancellationToken ct)
+    internal static Task<IReadOnlyList<string>> ReadCatalogAsync(TextReader output, TextWriter input, CancellationToken ct) =>
+        ReadAsync(output, input, ReadModelsAsync, ct);
+
+    private static async Task<T> ReadAsync<T>(TextReader output, TextWriter input,
+        Func<Func<int, string, Task<JsonElement>>, Task<T>> read, CancellationToken ct)
     {
         async Task Send(string json)
         {
@@ -86,14 +98,22 @@ public sealed class CodexModelDiscovery(NativeCliAccountHomes homes, NativeCliOp
         _ = await Receive(1);
         await Send("""{"method":"initialized"}""");
 
+        return await read(async (id, json) =>
+        {
+            await Send(json);
+            return await Receive(id);
+        });
+    }
+
+    private static async Task<IReadOnlyList<string>> ReadModelsAsync(Func<int, string, Task<JsonElement>> request)
+    {
         var models = new List<string>();
         var seen = new HashSet<string>(StringComparer.Ordinal);
         var cursors = new HashSet<string>(StringComparer.Ordinal);
         string? cursor = null;
         for (int id = 2; id < 34; id++)
         {
-            await Send(JsonSerializer.Serialize(new { id, method = "model/list", @params = new { limit = 100, includeHidden = true, cursor } }));
-            var page = await Receive(id);
+            var page = await request(id, JsonSerializer.Serialize(new { id, method = "model/list", @params = new { limit = 100, includeHidden = true, cursor } }));
             if (!page.TryGetProperty("data", out var rows) || rows.ValueKind != JsonValueKind.Array) throw Unavailable();
             foreach (var row in rows.EnumerateArray())
             {
@@ -118,5 +138,5 @@ public sealed class CodexModelDiscovery(NativeCliAccountHomes homes, NativeCliOp
         throw Unavailable();
     }
 
-    private static InvalidOperationException Unavailable() => new("Codex model discovery failed.");
+    private static InvalidOperationException Unavailable() => new("Codex app server request failed.");
 }
