@@ -10,6 +10,10 @@
 
 A feature stays in scope if it can work in a regular browser, an installed PWA, or through Noe’s server. Comparable workflows count even when the platform uses different controls. Electron windows, native mobile clients, OS tray integration, WSL bootstrap, browser profile import from the local machine, and desktop updater internals require native clients and are outside scope. Server-side provider CLIs, remote SSH, and browser APIs remain in scope. Browser capabilities should be detected at runtime so unsupported devices can use an available fallback.
 
+## Exploring Noe
+
+Open **Demo** in the project list or go to `/p/demo/showcase` after signing in. **Bot** shows a sample conversation. **Project tools** includes the mission checklist, files, diffs, threads, terminal output, bot guidance and routines. **Settings** shows sample content for all 16 sections. Demo is read-only. Its example usage, costs and task results do not reflect the current workspace. For real measurements, open the workspace settings from the bottom of the sidebar and choose **Models** or **Analytics**.
+
 ## Legend
 
 | Mark | Meaning |
@@ -32,16 +36,16 @@ Status counts use the first mark in each row's status cell (`✅ ⭐` counts as 
 | 3 Composer & chat UI | `apps/web/src/components/{ChatView,Composer*,chat}` | 22 | 12 | 7 | 3 | 0 | 0 |
 | 4 Keyboard & command palette | `packages/contracts/src/keybindings.ts` (~100 command ids) | 10 | 5 | 5 | 0 | 0 | 0 |
 | 5 Git / VCS / worktrees / PRs | `rpc.ts` `vcs.*`, `git.*`, `pullRequests.*` (~45 methods), `review.*` | 16 | 1 | 9 | 5 | 0 | 1 |
-| 6 Providers & models | `apps/server/src/provider/builtInDrivers.ts`, `packages/provider-*` | 16 | 1 | 9 | 5 | 0 | 1 |
+| 6 Providers & models | `apps/server/src/provider/builtInDrivers.ts`, `packages/provider-*` | 16 | 1 | 10 | 4 | 0 | 1 |
 | 7 Tools / MCP / agent orchestration | `apps/server/src/mcp/**` | 12 | 1 | 6 | 3 | 1 | 1 |
 | 8 Automation | `scheduledTasks.*`, `workflows.*`, `issues.*` | 10 | 0 | 5 | 3 | 1 | 1 |
 | 9 Terminal, preview, devices | `terminal.*`, `preview.*`, `device.*` | 9 | 1 | 2 | 3 | 2 | 1 |
 | 10 Settings panels | `apps/web/src/routes/_chat.settings.*.tsx` | 29 | 1 | 17 | 8 | 2 | 1 |
 | 11 Usage, observability, storage | `server.getUsageSummary`, `observability`, `storageCleanup` | 8 | 0 | 3 | 3 | 0 | 2 |
 | 14 Web and PWA platform preferences | `apps/{desktop,mobile,mobile-nitro}` and platform contracts | 9 | 0 | 5 | 3 | 1 | 0 |
-| **Total** | | **181** | **32** | **88** | **42** | **9** | **10** |
+| **Total** | | **181** | **32** | **89** | **41** | **9** | **10** |
 
-**Across 162 in-scope T3 rows** there are ✅ 32, 🟡 88 and ❌ 42. The inventory also records 9 native-only or platform-specific rows and 10 Noe-only rows.
+**Across 162 in-scope T3 rows** there are ✅ 32, 🟡 89 and ❌ 41. The inventory also records 9 native-only or platform-specific rows and 10 Noe-only rows.
 
 Noe uses one project bot across multiple repositories. The sidebar and project header use locally discovered favicons and fall back to a folder or initials. Custom overrides and TSX declarations remain open. The native runtime handles production chat,
 worker threads, tool calls and compaction. Its file tools can inspect and edit code. The runtime still
@@ -93,7 +97,7 @@ Production chat now runs on the **native agent engine** (`src/Noe.Host/Agents/*`
 | 2.18 | Runtime mode / interaction mode (plan vs build, approval policy) | | 🟡 | Composer Plan/Build toggle; native dispatcher runs plan turns with `AllowWrites: false` and `LiveDispatch` adds a plan instruction. Missing: approval-policy modes. |
 | 2.19 | Provider switch mid-thread with context handoff | | 🟡 | Provider changes keep the journal, summary and recent turns. The picker confirms the next model and the audit log records the change. Cross-machine handoff remains separate (1.8). |
 | 2.20 | Runtime requests: approvals & user input (`runtime-request.respond`) | | 🟡 | Needs You (`/cmd/needs-you/{id}/*`, `NeedsYouPanel.razor`, ⭐ claim/release). **Native agents have no `request_user_input` or approval tool** (`NoeAgentTools.cs`), so a running agent cannot raise one. |
-| 2.21 | Plan updates rendering (`plan.updated`) | | 🟡 | Chat turns have durable mission keys. Bots publish steps and progress with `mission.plan` and `mission.step.update`. Provider-native plan events remain separate. |
+| 2.21 | Plan updates rendering (`plan.updated`) | | 🟡 | Chat turns have durable mission keys. Bots publish steps and progress with `mission.plan` and `mission.step.update`. Checklist rows show each task’s status. Repository controls live in Settings. Provider-native plan events remain separate. |
 | 2.22 | Subagents tree + stop subagent | | 🟡 | Worker thread tree, spawn, `/p/{Slug}/t/{WorkerThreadId}`, swarm cancel; workers run on `NoeAgentBranchRunner`. Missing: `swarm/pause` (unhandled). |
 | 2.23 | Background work + settle | | ❌ | — |
 | 2.24 | Run output submission (`run.output.submit`) | | ❌ | — |
@@ -182,7 +186,7 @@ Production chat now runs on the **native agent engine** (`src/Noe.Host/Agents/*`
 | 6.11 | Provider install / update / auth flows in UI | `ProviderUpdatesAction.tsx` | 🟡 | Guided workspace sign-in and key checks in `/settings/team`. The container bundles Codex and supports on-demand CLI installation where configured. No provider update screen. |
 | 6.12 | Model catalog: favorites, hidden, order, custom models | `setModelFavorites`, `hiddenModels` | 🟡 | The composer has a provider rail, favorites saved in the browser and cross-provider search. Manual ordering, hiding and full custom model editing remain open. |
 | 6.13 | Fallback model selection | `fallbackModelSelection` | 🟡 | Provider fallback only in the legacy adapter path (`LiveDispatch.cs`). No setting. |
-| 6.14 | Usage limits per provider, snooze when limited | `providerUsageLimits.ts` | ❌ | — |
+| 6.14 | Usage limits per provider, snooze when limited | `providerUsageLimits.ts` | 🟡 | Models and Analytics share `SharedLimits.razor`. Codex reads `account/rateLimits/read` from the workspace app server. Claude reports available windows through `rate_limit_event`. Automatic snooze is missing. |
 | 6.15 | ⭐ Per-team Vault-isolated credentials | — | ⭐ | Native engine resolves decrypted workspace providers per workspace (`NoeAgentEngine`), `Noe.Secrets` (AES-256-GCM). |
 | 6.16 | Text generators for titles / branch names / commit messages | `textGeneration/` | ❌ | — |
 
@@ -275,7 +279,7 @@ MCP, Members & Shares, Fleet & Spend, Sandboxes, Events, Analytics, Audit, Recov
 
 | # | T3 feature | Noe | Evidence / exact gap |
 |---|---|---|---|
-| 11.1 | Usage page: tokens / cost / limits by day / week / month / quarter (`/usage`, `usage.*` keybindings) | 🟡 | `/analytics` + CSV/JSONL export (`NoeAppEndpoints.cs` `AnalyticsCsvExportPattern`), `NoeCostChip.razor`, `/fleet` spend. Missing: provider rate-limit view, per-model aliases, and price overrides (`usagePriceOverrides`). |
+| 11.1 | Usage page: tokens / cost / limits by day / week / month / quarter (`/usage`, `usage.*` keybindings) | 🟡 | `/analytics` + CSV/JSONL export (`NoeAppEndpoints.cs` `AnalyticsCsvExportPattern`), `NoeCostChip.razor`, `/fleet` spend. Analytics shows model usage, token counts, estimated cost and shared limit windows. Per-model aliases and price overrides remain open. |
 | 11.2 | Per-thread usage in details panel (`threadDetailsUsageEnabled`) | 🟡 | `NoeCostChip.razor`. |
 | 11.3 | OTLP export (traces, metrics, logs) | ❌ | — |
 | 11.4 | Resource telemetry (CPU / RAM history per process) | 🟡 | `/fleet` utilization (`FleetDashboard.razor`). |
@@ -304,7 +308,7 @@ The native provider selector routes direct API requests to the HTTP clients and 
 workspace-specific account directories. CLI inference requires an installed executable and a workspace
 login or credential. `ProviderConnect.razor` drives native login and API model discovery.
 Sign-in checks for an installed command, successful exit and a workspace login file.
-Ongoing account health and provider quota checks remain open.
+Codex can refresh account limits without a model turn. Claude reports limits during turns when the CLI provides them. Other providers and continuous account health checks remain open.
 
 ### S1: three provider stacks, one serves chat
 - Native engine (chat, workers, compaction hook) ← production.
