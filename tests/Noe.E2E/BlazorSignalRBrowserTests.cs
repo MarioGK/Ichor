@@ -317,6 +317,17 @@ public sealed class BlazorSignalRBrowserTests
             if (markdownTokens.SpanCount > 0 && markdownTokens.DistinctTokenClasses >= 2)
                 markdownVerified = true;
 
+            var soulTab = page.Locator("#noe-soul-tab");
+            var instructionsTab = page.Locator("#noe-instructions-tab");
+            await soulTab.ClickAsync();
+            await Assertions.Expect(page.Locator("#noe-soul-content")).ToBeVisibleAsync();
+            await Assertions.Expect(page.Locator("#noe-instructions-content")).ToBeHiddenAsync();
+            await soulTab.PressAsync("ArrowRight");
+            await Assertions.Expect(instructionsTab).ToBeFocusedAsync();
+            await Assertions.Expect(page.Locator("#noe-instructions-content")).ToBeVisibleAsync();
+            await Assertions.Expect(page.Locator("#noe-soul-content")).ToBeHiddenAsync();
+            await instructionsTab.PressAsync("ArrowLeft");
+            await Assertions.Expect(soulTab).ToBeFocusedAsync();
             await CaptureScreenshotIfEnabledAsync(page, "monaco-soul-editor-oled.png");
 
             const string unsaved = "# Unsaved copy test\n\n  Preserve indentation.";
@@ -648,6 +659,7 @@ public sealed class BlazorSignalRBrowserTests
             await page.GetByRole(AriaRole.Button, new() { Name = "Undo bot model change" }).ClickAsync();
             await Assertions.Expect(picker).ToContainTextAsync("GPT");
             await picker.ClickAsync();
+            await menu.Locator("[data-model-filter='provider:anthropic']").ClickAsync();
             await menu.Locator("[data-provider=anthropic]").ClickAsync();
             await Assertions.Expect(picker).ToContainTextAsync("Opus");
             await Assertions.Expect(field).ToHaveValueAsync("Keep this draft across model changes");

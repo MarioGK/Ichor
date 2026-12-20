@@ -100,7 +100,13 @@ public sealed class CodexModelDiscovery(NativeCliAccountHomes homes, NativeCliOp
                 if (row.ValueKind == JsonValueKind.Object && row.TryGetProperty("model", out var model) &&
                     model.ValueKind == JsonValueKind.String && model.GetString() is { } value &&
                     value != "auto" && NativeCliModelClient.IsModelId(value) && seen.Add(value))
-                    models.Add(value);
+                {
+                    // Hidden models are selectable, but should never displace the provider's default.
+                    if (row.TryGetProperty("isDefault", out var preferred) && preferred.ValueKind == JsonValueKind.True)
+                        models.Insert(0, value);
+                    else
+                        models.Add(value);
+                }
             }
 
             if (!page.TryGetProperty("nextCursor", out var next) || next.ValueKind == JsonValueKind.Null)

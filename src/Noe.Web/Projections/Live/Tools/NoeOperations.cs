@@ -6,7 +6,7 @@ namespace Noe.Web.Projections.Live;
 
 public sealed record NoeToolContext(WorkspaceId Workspace, ProjectId Project, ThreadId Thread, bool AllowWrites,
     Func<CancellationToken, Task<ViewerContext?>> AuthorizeAsync, Func<CancellationToken, Task> RequireWriteAsync,
-    LiveBotDelegation? Delegation = null);
+    LiveBotDelegation? Delegation = null, CommandId? Command = null);
 
 public sealed record NoeOperation(string Name, string Description, string Schema, bool Writes,
     Func<ViewerContext, JsonElement, CancellationToken, Task<object?>> Run);
@@ -31,7 +31,7 @@ public sealed class LiveToolContextFactory(SqliteLiveWorkspaceStore store, LiveW
             if (string.IsNullOrWhiteSpace(author)) return null;
             var actor = new LiveControlActor(workspace, new(author));
             return new(workspace, current.Project, thread, allowWrites,
-                ct => live.ResolveControlActorAsync(actor, thread, ct).AsTask(), requireWriteAsync, delegation);
+                ct => live.ResolveControlActorAsync(actor, thread, ct).AsTask(), requireWriteAsync, delegation, command);
         });
 }
 

@@ -180,12 +180,12 @@ public sealed class NativeCliAndGeminiModelClientTests : IDisposable
             printf '%s\n' '{"method":"ignored"}' '{"id":2,"result":{"data":[{"model":"first"},{"model":"--invalid"}],"nextCursor":"second-page"}}'
             IFS= read -r second
             case "$second" in *'"cursor":"second-page"'*) ;; *) exit 1;; esac
-            printf '%s\n' '{"id":3,"result":{"data":[{"model":"later"},{"model":"first"}],"nextCursor":null}}'
+            printf '%s\n' '{"id":3,"result":{"data":[{"model":"later","isDefault":true},{"model":"first"}],"nextCursor":null}}'
             """.Replace("\r\n", "\n"));
         File.SetUnixFileMode(executable, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
         var discovery = new CodexModelDiscovery(homes, Options(executable));
 
-        Assert.Equal(new[] { "first", "later" }, await discovery.DiscoverAsync(s_teamA, default));
+        Assert.Equal(new[] { "later", "first" }, await discovery.DiscoverAsync(s_teamA, default));
         await Assert.ThrowsAsync<InvalidOperationException>(() => discovery.DiscoverAsync(s_teamB, default));
     }
 

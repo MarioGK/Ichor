@@ -1,11 +1,9 @@
 @* One Live Mission Checklist row: [✓] / [▶] / [!] / [ ] marker, target repo chips, live 1-line worker heartbeat,
    1-click jump to the worker thread or approve a Needs You gate. *@
-<li class="noe-mstep" data-state="@NoeMissionChecklist.StateToken(Item.Status)" data-work-item-id="@Item.WorkItemId">
-    <button type="button" class="noe-mstep__box" data-state="@NoeMissionChecklist.StateToken(Item.Status)"
-            aria-label="@($"{NoeMissionChecklist.StatusLabel(Item.Status)}: {Item.Title}")"
-            aria-pressed="@(Item.Status == WorkItemStatus.Done ? "true" : "false")"
-            disabled="@(!OnToggleDone.HasDelegate || Item.Status is WorkItemStatus.Running)"
-            @onclick="() => OnToggleDone.InvokeAsync(Item)">@NoeMissionChecklist.Marker(Item.Status)</button>
+<li class="noe-mstep" data-state="@NoeMissionChecklist.StateToken(Item.Status)" data-work-item-id="@Item.WorkItemId"
+    aria-current="@(IsCurrent ? "step" : null)">
+    <span class="noe-mstep__box" data-state="@NoeMissionChecklist.StateToken(Item.Status)"
+          aria-hidden="true">@NoeMissionChecklist.Marker(Item.Status)</span>
     <div class="noe-mstep__main">
         <div class="noe-mstep__line">
             @if (Number is { } n)
@@ -13,6 +11,7 @@
                 <span class="noe-mstep__num noe-num">@n.</span>
             }
             <span class="noe-mstep__title">@Item.Title</span>
+            <span class="noe-mstep__status">@NoeMissionChecklist.StatusLabel(Item.Status)</span>
             @foreach (var alias in Item.TargetRepoAliases)
             {
                 <span class="noe-mstep__repo noe-blz-mono">@alias</span>
@@ -45,7 +44,7 @@
         }
         else if (Item.Status == WorkItemStatus.Done && Item.ProofSummary is { Length: > 0 } proof)
         {
-            <div class="noe-mstep__proof">@proof</div>
+            <div class="noe-mstep__proof"><strong>Evidence</strong> @proof</div>
         }
     </div>
     @if (Item.WorkerThreadId is { } worker && ProjectSlug is { Length: > 0 })
@@ -63,7 +62,7 @@
     [Parameter] public int? Number { get; set; }
     [Parameter] public string? ProjectSlug { get; set; }
     [Parameter] public EventCallback<WorkItemSummary> OnApprove { get; set; }
-    [Parameter] public EventCallback<WorkItemSummary> OnToggleDone { get; set; }
+    [Parameter] public bool IsCurrent { get; set; }
     [Parameter] public DateTimeOffset Now { get; set; } = DateTimeOffset.UtcNow;
 
     protected override IReadOnlySet<NoeStateArea>? ObservedAreas => NoAreas;

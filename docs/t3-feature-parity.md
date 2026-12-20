@@ -89,7 +89,7 @@ Production chat now runs on the **native agent engine** (`src/Noe.Host/Agents/*`
 | 2.18 | Runtime mode / interaction mode (plan vs build, approval policy) | | 🟡 | Composer Plan/Build toggle; native dispatcher runs plan turns with `AllowWrites: false` and `LiveDispatch` adds a plan instruction. Missing: approval-policy modes. |
 | 2.19 | Provider switch mid-thread with context handoff | | 🟡 | Provider changes keep the journal, summary and recent turns. The picker confirms the next model and the audit log records the change. Cross-machine handoff remains separate (1.8). |
 | 2.20 | Runtime requests: approvals & user input (`runtime-request.respond`) | | 🟡 | Needs You (`/cmd/needs-you/{id}/*`, `NeedsYouPanel.razor`, ⭐ claim/release). **Native agents have no `request_user_input` or approval tool** (`NoeAgentTools.cs`), so a running agent cannot raise one. |
-| 2.21 | Plan updates rendering (`plan.updated`) | | 🟡 | Mission checklist is project-level, not per-run plan. |
+| 2.21 | Plan updates rendering (`plan.updated`) | | 🟡 | Chat turns have durable mission keys. Bots publish steps and progress with `mission.plan` and `mission.step.update`. Provider-native plan events remain separate. |
 | 2.22 | Subagents tree + stop subagent | | 🟡 | Worker thread tree, spawn, `/p/{Slug}/t/{WorkerThreadId}`, swarm cancel; workers run on `NoeAgentBranchRunner`. Missing: `swarm/pause` (unhandled). |
 | 2.23 | Background work + settle | | ❌ | — |
 | 2.24 | Run output submission (`run.output.submit`) | | ❌ | — |
@@ -123,7 +123,7 @@ Production chat now runs on the **native agent engine** (`src/Noe.Host/Agents/*`
 | 3.19 | Open in external editor | | ❌ | Web-only host; a `vscode://` deep link would be the equivalent. |
 | 3.20 | Thread popout window | `ThreadPopoutHost.tsx` | 🟡 | The Views menu in `ProjectViewMenu.razor` opens the current scoped thread route in a new browser tab. T3’s desktop popout window lifecycle is missing. |
 | 3.21 | Prompt suggestions | | ❌ | — |
-| 3.22 | Right panel tabs (diff / terminal / preview / files) | `RightPanelTabs.tsx` | 🟡 | `SidePane.razor`: Checklist, Code, Diffs, Git, Routines, Soul, Terminal (with Preview), Workers. Missing: PR tab, maximize toggle. |
+| 3.22 | Right panel tabs (diff / terminal / preview / files) | `RightPanelTabs.tsx` | 🟡 | `SidePane.razor`: Checklist, Code, Diffs, Git, Routines, Soul, Terminal (with Preview), Workers. Alt+M expands the panel. A dedicated PR tab remains open. |
 
 ## 4. Keyboard, command palette, navigation
 
@@ -176,7 +176,7 @@ Production chat now runs on the **native agent engine** (`src/Noe.Host/Agents/*`
 | 6.9 | ACP registry | `packages/provider-acp-registry` | ❌ | — |
 | 6.10 | Multiple instances per provider + load balancing | `providerInstance.ts` | 🟡 | Per-team subscriptions give multiple accounts. No weighted load balancing. |
 | 6.11 | Provider install / update / auth flows in UI | `ProviderUpdatesAction.tsx` | 🟡 | Guided workspace sign-in and key checks in `/settings/team`. The container bundles Codex and supports on-demand CLI installation where configured. No provider update screen. |
-| 6.12 | Model catalog: favorites, hidden, order, custom models | `setModelFavorites`, `hiddenModels` | 🟡 | Team catalog + composer picker. Missing: favorites, ordering, hiding, custom models. |
+| 6.12 | Model catalog: favorites, hidden, order, custom models | `setModelFavorites`, `hiddenModels` | 🟡 | The composer has a provider rail, favorites saved in the browser and cross-provider search. Manual ordering, hiding and full custom model editing remain open. |
 | 6.13 | Fallback model selection | `fallbackModelSelection` | 🟡 | Provider fallback only in the legacy adapter path (`LiveDispatch.cs`). No setting. |
 | 6.14 | Usage limits per provider, snooze when limited | `providerUsageLimits.ts` | ❌ | — |
 | 6.15 | ⭐ Per-team Vault-isolated credentials | — | ⭐ | Native engine resolves decrypted workspace providers per workspace (`NoeAgentEngine`), `Noe.Secrets` (AES-256-GCM). |
@@ -199,7 +199,7 @@ The file tools in `NoeAgentTools.cs` read, list, search, write and edit within t
 | 7.9 | Tool search / per-thread tool overrides | `toolkits/toolSearch` | 🟡 | `NoeToolCatalog` implements search, explain, and execute with scoped checks. Per-thread overrides remain open. |
 | 7.10 | Agent feedback channel | `toolkits/feedback` | ❌ | — |
 | 7.11 | Secret providers (1Password etc.) | `packages/secret-provider-*` | 🟡 | Built-in Vault only. |
-| 7.12 | ⭐ Bot Soul (standing rules captured from chat) | — | ⭐ | `LiveBotSoulStore.cs`, `RuleIntentDetector.cs`. |
+| 7.12 | ⭐ Bot Soul (standing rules captured from chat) | — | ⭐ | Separate Soul and Instructions tabs in `SoulRoutinesPanel.razor`. Bot files under `@bot/` persist outside the checkout and are scoped to the workspace and project. |
 
 ## 8. Automation: scheduled tasks, workflows, issues
 

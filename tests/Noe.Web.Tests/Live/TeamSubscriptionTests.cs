@@ -71,6 +71,29 @@ public sealed class TeamSubscriptionTests : IDisposable
             EnabledModelIds: [model, "dynamic", "text"]);
 
     [Fact]
+    public async Task NativeAutomaticDefaultUsesAnAvailableModelAndReportsItsName()
+    {
+        var team = await Create("Codex");
+        var cli = Substitute.For<ICodexModelDiscovery>();
+        cli.DiscoverAsync(team.WorkspaceId, Arg.Any<CancellationToken>())
+            .Returns(Task.FromResult<IReadOnlyList<string>>(["gpt-6-luna", "gpt-5.4-mini"]));
+        var service = new TeamSubscriptionService(new(_db), _identity, _sessions, discovery: cli);
+        await service.UpsertSubscriptionAsync(team, new("codex", "codex-cli", "Codex CLI",
+            TeamSubscriptionKind.CodexCli, DefaultModelId: "auto", UseAsFirstDefault: true));
+
+        Assert.Equal("Automatic", Assert.Single((await service.GetTeamCatalogAsync(team)).EnabledModels).DisplayName);
+        Assert.True(await service.DiscoverModelsAsync(team, false));
+
+        var catalog = await service.GetTeamCatalogAsync(team);
+        Assert.Equal("gpt-6-luna", catalog.DefaultModelId);
+        Assert.Equal("GPT-6 Luna", Assert.Single(catalog.EnabledModels, model => model.IsDefault).DisplayName);
+        Assert.Equal(catalog.DefaultModelId, Assert.Single(await service.ResolveTeamProvidersAsync(team.WorkspaceId)).DefaultModelId);
+
+        await service.UpdateModelDefaultsAsync(team, new("codex", "gpt-5.4-mini"));
+        Assert.Equal("gpt-5.4-mini", Assert.Single(await service.ResolveTeamProvidersAsync(team.WorkspaceId)).DefaultModelId);
+    }
+
+    [Fact]
     public async Task SignedInCodexDiscoversModelsPersistsPinsAndIsolatesWorkspaces()
     {
         var team = await Create("Codex");

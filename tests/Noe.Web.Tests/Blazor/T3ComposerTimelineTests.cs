@@ -94,7 +94,8 @@ public sealed partial class T3ComposerTimelineTests
 
         AssertClean(html);
         Assert.Contains("noe-vcomposer__popover--model", html, StringComparison.Ordinal);
-        Assert.Contains("Model & reasoning effort", text, StringComparison.Ordinal);
+        Assert.Contains("role=\"dialog\" aria-label=\"Model and reasoning effort\"", html, StringComparison.Ordinal);
+        Assert.Contains("aria-label=\"Find a model\"", html, StringComparison.Ordinal);
         Assert.Contains("role=\"radiogroup\" aria-label=\"Reasoning effort\"", html, StringComparison.Ordinal);
         foreach (var level in new[] { "Low", "Medium", "High", "XHigh" })
             Assert.Contains($"data-effort=\"{level.ToLowerInvariant()}\"", html, StringComparison.Ordinal);

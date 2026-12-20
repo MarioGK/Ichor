@@ -1,0 +1,18 @@
+.noe-soulpanel__tabs {
+    display: flex;
+    gap: .25rem;
+    padding-bottom: .375rem;
+    border-bottom: 1px solid var(--noe-border);
+}
+
+.noe-soulpanel__tabs [aria-selected="true"] {
+    background: var(--noe-bg-2, #181818);
+    box-shadow: inset 0 -2px var(--noe-accent);
+    color: var(--noe-text);
+}
+
+.noe-soulpanel__body:not([hidden]) {
+    display: grid;
+    gap: .75rem;
+    min-width: 0;
+}

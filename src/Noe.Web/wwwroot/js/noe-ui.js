@@ -317,13 +317,43 @@ function wireBotPicker(form, signal) {
   const button = form?.querySelector(".noe-vcomposer__modelbtn");
   if (!menu || !button) return;
   let search;
+  let provider = "all";
+  const preferenceScope = menu.querySelector("[data-favorites-scope]")?.dataset.favoritesScope;
+  const preferenceKey = preferenceScope ? "noe-model-favorites:" + preferenceScope : null;
+  let favorites = new Set();
+  try {
+    if (preferenceKey) favorites = new Set(JSON.parse(localStorage.getItem(preferenceKey) ?? "[]"));
+  } catch { /* Favorites remain available for this tab when storage is disabled. */ }
+  const modelKey = row => JSON.stringify([row.dataset.provider, row.dataset.model]);
   function filter() {
-    const terms = (search?.value ?? "").trim().toLowerCase().split(/\s+/);
+    const query = (search?.value ?? "").trim().toLowerCase();
+    const terms = query.split(/\s+/);
+    const layout = menu.querySelector(".noe-model-layout");
+    if (layout) layout.dataset.searching = String(Boolean(query));
+    const rail = menu.querySelector(".noe-model-providers");
+    if (rail) rail.hidden = Boolean(query);
     let count = 0;
-    for (const row of menu.querySelectorAll(".noe-vcomposer__pickitem")) {
-      const text = [row.textContent, row.dataset.model, row.dataset.provider].join(" ").toLowerCase();
-      row.hidden = !terms.every(term => text.includes(term));
-      if (!row.hidden) count++;
+    for (const filterButton of menu.querySelectorAll("[data-model-filter]"))
+      filterButton.setAttribute("aria-pressed", String(provider === filterButton.dataset.modelFilter));
+    for (const group of menu.querySelectorAll(".noe-model-group")) {
+      let visible = false;
+      for (const wrapper of group.querySelectorAll(".noe-model-row")) {
+        const row = wrapper.querySelector(".noe-vcomposer__pickitem");
+        const text = [row.textContent, group.getAttribute("aria-label"), row.dataset.model, row.dataset.provider].join(" ").toLowerCase();
+        const favorite = favorites.has(modelKey(row));
+        const star = wrapper.querySelector("[data-model-favorite]");
+        star.setAttribute("aria-pressed", String(favorite));
+        const symbol = favorite ? "★" : "☆";
+        if (star.textContent !== symbol) star.textContent = symbol;
+        const matchesGroup = Boolean(query) || provider === "all" || (provider === "favorites" && favorite)
+          || provider === "provider:" + row.dataset.provider;
+        wrapper.hidden = !matchesGroup || !terms.every(term => text.includes(term));
+        if (!wrapper.hidden) {
+          visible = true;
+          count++;
+        }
+      }
+      group.hidden = !visible;
     }
     const empty = menu.querySelector(".noe-vcomposer__modellist .noe-model-empty");
     if (empty) empty.hidden = count > 0;
@@ -336,7 +366,7 @@ function wireBotPicker(form, signal) {
     const bottom = top + (view?.height ?? innerHeight);
     const anchor = form.getBoundingClientRect().top;
     const edge = Math.min(bottom - 10, anchor - top < 340 ? bottom - 10 : anchor - 8);
-    menu.style.left = Math.max(10, Math.min(innerWidth - 390, rect.left)) + "px";
+    menu.style.left = Math.max(10, Math.min(innerWidth - Math.min(innerWidth - 20, 370), rect.left)) + "px";
     menu.style.bottom = Math.max(0, innerHeight - edge) + "px";
     menu.style.maxHeight = Math.max(0, edge - top - 10) + "px";
   }
@@ -353,6 +383,8 @@ function wireBotPicker(form, signal) {
     if (event.newState !== "open") return;
     search = menu.querySelector("input[type=search]");
     if (search) search.value = "";
+    provider = menu.querySelector(".noe-vcomposer__pickitem[aria-pressed=true]")?.dataset.provider;
+    provider = provider ? "provider:" + provider : menu.querySelector("[data-model-filter^='provider:']")?.dataset.modelFilter ?? "all";
     menu.scrollTop = 0;
     filter();
     place();
@@ -366,6 +398,24 @@ function wireBotPicker(form, signal) {
   window.visualViewport?.addEventListener("resize", reposition, { signal });
   window.visualViewport?.addEventListener("scroll", reposition, { signal });
   menu.addEventListener("input", event => { if (event.target === search) filter(); }, { signal });
+  menu.addEventListener("click", event => {
+    const filterButton = event.target.closest("[data-model-filter]");
+    if (filterButton) {
+      provider = filterButton.dataset.modelFilter;
+      menu.querySelector(".noe-vcomposer__modellist").scrollTop = 0;
+      filter();
+      return;
+    }
+    const star = event.target.closest("[data-model-favorite]");
+    if (!star) return;
+    const key = modelKey(star.parentElement.querySelector("[data-model]"));
+    if (!favorites.delete(key)) favorites.add(key);
+    try {
+      if (preferenceKey) localStorage.setItem(preferenceKey, JSON.stringify([...favorites]));
+    } catch { /* Keep the current selection usable with storage disabled. */ }
+    filter();
+    if (star.closest("[hidden]")) menu.querySelector('[data-model-filter="favorites"]')?.focus();
+  }, { signal });
   menu.addEventListener("keydown", event => {
     if (event.isComposing) return;
     if (event.target.matches("button[data-effort]")) {
@@ -380,7 +430,7 @@ function wireBotPicker(form, signal) {
       return;
     }
     if (event.target !== search && !event.target.matches("[data-model]")) return;
-    const rows = [...menu.querySelectorAll(".noe-vcomposer__pickitem:not([hidden]):enabled")];
+    const rows = [...menu.querySelectorAll(".noe-model-group:not([hidden]) .noe-model-row:not([hidden]) .noe-vcomposer__pickitem:enabled")];
     if (event.key === "Enter" && event.target === search) {
       event.preventDefault();
       rows[0]?.click();

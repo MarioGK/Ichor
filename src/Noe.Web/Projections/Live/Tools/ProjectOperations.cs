@@ -46,6 +46,32 @@ public sealed partial class NoeToolCatalog
             """, true, async (viewer, args, ct) => await services.GetRequiredService<INoeWorkboardService>()
                 .CreateWorkItemAsync(viewer, context.Project,
                     new CreateWorkItemRequest(ProjectText(args, "title", 200), ProjectText(args, "goal", 4000), AutoSpawn: false), ct));
+        if (services.GetService<INoeWorkboardService>() is WorkboardOrchestrationService workboard)
+        {
+            if (context.Command is { } command)
+                yield return new("mission.plan", "Create this request's numbered mission from a heading and newline-separated steps. Returns the existing mission on retries. Use workboard.list first.",
+                    """
+                    {"type":"object","properties":{"plan":{"type":"string","minLength":1,"maxLength":4000}},"required":["plan"],"additionalProperties":false}
+                    """, true, async (viewer, args, ct) =>
+                        await workboard.EnsureChatMissionAsync(viewer, context.Project, context.Thread,
+                            command.Value, ProjectText(args, "plan", 4000), ct));
+            yield return new("mission.step.update", "Update an unassigned checklist step with the actual result. Supply proof for a completed step. Use worker reporting for delegated steps.",
+                """
+                {"type":"object","properties":{"id":{"type":"string","maxLength":256},"status":{"type":"string","enum":["running","done","failed"]},"evidence":{"type":"string","maxLength":2000}},"required":["id","status","evidence"],"additionalProperties":false}
+                """, true, async (viewer, args, ct) =>
+                {
+                    var status = ProjectText(args, "status", 16) switch
+                    {
+                        "running" => WorkItemStatus.Running,
+                        "done" => WorkItemStatus.Done,
+                        "failed" => WorkItemStatus.Failed,
+                        _ => throw new LiveCommandException("invalid_status")
+                    };
+                    var evidence = ProjectText(args, "evidence", 2000);
+                    return await workboard.UpdateBotStepAsync(viewer, context.Project, ProjectText(args, "id", 256),
+                        new(Status: status, ProofSummary: evidence), ct);
+                });
+        }
         yield return new("bot.soul", "Read the current project's bot instructions and rules.", empty, false,
             async (viewer, _, ct) => await services.GetRequiredService<INoeBotIntelligenceService>()
                 .GetSoulAsync(viewer, context.Project, ct));

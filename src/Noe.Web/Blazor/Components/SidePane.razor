@@ -52,6 +52,13 @@
                                 <span class="noe-drive__treetitle">Files</span>
                                 <span class="noe-drive__count noe-blz-mono" aria-label="@($"{files.Count} files")">@files.Count</span>
                                 <span class="noe-drive__treeactions">
+                                    @if (Optional<INoeProjectFileService>() is Noe.Web.Blazor.Adapters.LiveProjectFileService)
+                                    {
+                                        <button type="button" class="noe-btn noe-btn--ghost noe-btn--icon noe-btn--sm noe-blz-touch"
+                                                aria-label="Refresh files" title="Refresh files" @onclick="RefreshFilesAsync">
+                                            <NoeIcon Name="refresh-cw" Size="NoeSize.Xs" />
+                                        </button>
+                                    }
                                     <button type="button" class="noe-btn noe-btn--ghost noe-btn--icon noe-btn--sm noe-blz-touch" aria-label="New file" title="New file"
                                             aria-expanded="@(_newFileOpen ? "true" : "false")" aria-controls="noe-drive-new" @onclick="ToggleNewFile">
                                         <NoeIcon Name="plus" Size="NoeSize.Xs" />
@@ -60,6 +67,7 @@
                             </div>
                             @if (Optional<INoeProjectFileService>() is Noe.Web.Blazor.Adapters.LiveProjectFileService)
                             {
+                                <p class="noe-muted" style="padding-inline: 8px">Bot files appear in <code>@("@bot")</code> when the bot saves a plan or note.</p>
                                 <ProjectContentSearch @key="State.ProjectScope" OpenFile="PickFileAsync" AppState="State" />
                             }
                             @if (_newFileOpen)
@@ -113,11 +121,15 @@
                         <div class="noe-drive__editor">
                             @if (activeDoc is { } doc)
                             {
+                                @if (IsBotFile(doc.Path))
+                                {
+                                    <div class="noe-code-preview">Bot file · Read-only</div>
+                                }
                                 @if (doc.SourceLines is not null)
                                 {
                                     <div class="noe-code-preview">@(State.IsDemo ? "Demo data · " : "")Changed lines only · Read-only</div>
                                 }
-                                <NoeMonacoEditor @key="doc.Path" ReadOnly="@(doc.SourceLines is not null)" SourceLines="@doc.SourceLines" Value="@doc.Content" Language="@doc.Language" Path="@doc.Path" WordWrap="true" Height="100%"
+                                <NoeMonacoEditor @key="doc.Path" ReadOnly="@(doc.SourceLines is not null || IsBotFile(doc.Path))" SourceLines="@doc.SourceLines" Value="@doc.Content" Language="@doc.Language" Path="@doc.Path" WordWrap="true" Height="100%"
                                                  ShowCopyPath="true" DraftKey="@DraftKey(doc.Path)" OnSave="SaveFileAsync"
                                                  OnDirtyChanged="dirty => OnDocDirtyChanged(doc.Path, dirty)" ToolbarStart="TreeToggle" />
                             }
@@ -1293,6 +1305,15 @@
         _ => "Idle"
     };
 
+    private static bool IsBotFile(string path) => path.StartsWith(
+        Noe.Web.Blazor.Adapters.LiveProjectFileService.BotFilesAlias + "/", StringComparison.Ordinal);
+
+    private async Task RefreshFilesAsync()
+    {
+        _detailFor = null;
+        await LoadDetailAsync();
+    }
+
     private async Task OpenFileAsync(string path)
     {
         var load = ++_fileLoad;
@@ -1302,6 +1323,11 @@
             content = await files.ReadFileAsync(viewer, project.ProjectId, path);
         if (_disposed || load != _fileLoad || scope != State.ProjectScope)
             return;
+        if (content is null && IsBotFile(path))
+        {
+            State.ShowToast("warning", "Bot file unavailable", "Refresh the file list and try again.");
+            return;
+        }
         content ??= _detail?.DriveDocs.FirstOrDefault(d => d.Path == path)?.PreviewMarkdown;
         if (content is null && _detail?.DiffFiles.FirstOrDefault(d => d.Path == path) is { } diff)
         {
@@ -1319,7 +1345,7 @@
     private void CreateFile()
     {
         var path = _newFilePath.Trim().TrimStart('/');
-        if (path.Length == 0 || path.Contains("..", StringComparison.Ordinal))
+        if (path.Length == 0 || IsBotFile(path) || path.Contains("..", StringComparison.Ordinal))
             return;
         ++_fileLoad;
         _newFileOpen = false;
@@ -1333,7 +1359,7 @@
 
     private async Task<bool> SaveFileAsync(string content)
     {
-        if (_disposed || State.ActiveDocument is not { } doc)
+        if (_disposed || State.ActiveDocument is not { } doc || IsBotFile(doc.Path))
             return false;
         if (State.Viewer is not { } viewer || State.FocusedProject is not { } project || Optional<INoeProjectFileService>() is not { } files)
         {

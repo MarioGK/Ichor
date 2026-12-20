@@ -27,17 +27,26 @@
         <div id="noe-checklist-panel-@_instanceId" class="noe-checklist__panel">
             @if (View.TotalCount == 0)
             {
-                <p class="noe-checklist__empty">Nothing planned yet. Tell the Project Bot what you want done, or add a quick todo below.</p>
+                <p class="noe-checklist__empty">Nothing planned yet. Ask the Project Bot what you’d like to accomplish. The bot will create and update the checklist here.</p>
             }
 
             @foreach (var mission in View.Missions)
             {
+                var current = mission.Steps.FirstOrDefault(step => step.Status == WorkItemStatus.NeedsYou)
+                    ?? mission.Steps.FirstOrDefault(step => step.Status == WorkItemStatus.Running)
+                    ?? mission.Steps.FirstOrDefault(step => step.Status != WorkItemStatus.Done);
+                var status = mission.NeedsYouCount > 0 ? "Needs you"
+                    : mission.FailedCount > 0 ? "Needs attention"
+                    : mission.RunningCount > 0 ? "In progress"
+                    : mission.DoneCount == mission.Total ? "Complete"
+                    : "Planned";
                 var showDone = _showCompleted;
                 var hiddenDone = showDone ? 0 : mission.DoneCount;
                 <article class="noe-mission" data-mission-id="@mission.MissionId" @key="mission.MissionId">
                     <header class="noe-mission__head">
                         <h3 class="noe-mission__title">@mission.Title</h3>
-                        <span class="noe-mission__count noe-num">@mission.DoneCount/@mission.Total</span>
+                        <span class="noe-mission__status">@status</span>
+                        <span class="noe-mission__count noe-num" title="@($"{mission.DoneCount} of {mission.Total} steps completed")">@mission.DoneCount/@mission.Total</span>
                     </header>
                     <div class="noe-mission__progress" aria-hidden="true"><span style="@($"width:{mission.ProgressPercent}%")"></span></div>
                     <ol class="noe-mission__steps" role="list">
@@ -47,7 +56,7 @@
                             var number = i + 1;
                             if (step.Status == WorkItemStatus.Done && !showDone)
                                 continue;
-                            <ChecklistStep Item="step" Number="number" ProjectSlug="@Slug" OnApprove="ApproveAsync" OnToggleDone="ToggleDoneAsync" Now="Now" />
+                            <ChecklistStep Item="step" @key="step.WorkItemId" Number="number" IsCurrent="@(step == current)" ProjectSlug="@Slug" OnApprove="ApproveAsync" Now="Now" />
                         }
                     </ol>
                     @if (hiddenDone > 0)
@@ -60,24 +69,18 @@
                 </article>
             }
 
-            <section class="noe-upnext" aria-labelledby="noe-upnext-title-@_instanceId">
-                <h3 id="noe-upnext-title-@_instanceId" class="noe-upnext__title">Up next</h3>
-                @if (View.UpNext.Count > 0)
-                {
+            @if (View.UpNext.Count > 0)
+            {
+                <section class="noe-upnext" aria-labelledby="noe-upnext-title-@_instanceId">
+                    <h3 id="noe-upnext-title-@_instanceId" class="noe-upnext__title">Up next</h3>
                     <ul class="noe-upnext__list" role="list">
                         @foreach (var item in View.UpNext)
                         {
-                            <ChecklistStep Item="item" ProjectSlug="@Slug" OnApprove="ApproveAsync" OnToggleDone="ToggleDoneAsync" Now="Now" @key="item.WorkItemId" />
+                            <ChecklistStep Item="item" ProjectSlug="@Slug" OnApprove="ApproveAsync" Now="Now" @key="item.WorkItemId" />
                         }
                     </ul>
-                }
-                <form class="noe-upnext__add" @onsubmit="AddTodoAsync" @onsubmit:preventDefault>
-                    <label class="noe-sr-only" for="noe-upnext-input-@_instanceId">Quick todo</label>
-                    <input id="noe-upnext-input-@_instanceId" class="noe-input" placeholder="Add a quick todo…" maxlength="200" autocomplete="off"
-                           @bind="_todo" @bind:event="oninput" />
-                    <button type="submit" class="noe-btn noe-blz-touch" disabled="@string.IsNullOrWhiteSpace(_todo)">Add</button>
-                </form>
-            </section>
+                </section>
+            }
 
             @if (View.Completed.Count > 0)
             {
@@ -90,7 +93,7 @@
                     <ul class="noe-upnext__list noe-upnext__list--done" role="list" aria-label="Completed">
                         @foreach (var item in View.Completed.Where(static c => string.IsNullOrWhiteSpace(c.MissionId)))
                         {
-                            <ChecklistStep Item="item" ProjectSlug="@Slug" OnToggleDone="ToggleDoneAsync" Now="Now" @key="item.WorkItemId" />
+                            <ChecklistStep Item="item" ProjectSlug="@Slug" Now="Now" @key="item.WorkItemId" />
                         }
                     </ul>
                 }
@@ -137,7 +140,6 @@
     private bool _expanded;
     private bool _showCompleted;
     private bool _attachOpen;
-    private string _todo = string.Empty;
     private string _alias = string.Empty;
     private string _path = string.Empty;
     private string _branch = "main";
@@ -174,15 +176,6 @@
     private void ToggleExpanded() => _expanded = !_expanded;
 
     private Task ApproveAsync(WorkItemSummary item) => State.ApproveWorkItemAsync(item.WorkItemId);
-
-    private Task ToggleDoneAsync(WorkItemSummary item) => State.SetWorkItemDoneAsync(item.WorkItemId, item.Status != WorkItemStatus.Done);
-
-    private async Task AddTodoAsync()
-    {
-        var title = _todo;
-        _todo = string.Empty;
-        await State.AddTodoAsync(title);
-    }
 
     private async Task AttachAsync()
     {

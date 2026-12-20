@@ -32,6 +32,32 @@ public sealed class NativeAgentEngineTests : IDisposable
     private readonly NoeAgentEngine _engine;
     private readonly string _repo;
 
+    [Fact]
+    public async Task ProjectBotFilesArePersistentAndWorkspaceScoped()
+    {
+        ProjectId project = new("project-one");
+        var root = BotFilePaths.Resolve(_root.FullName, TeamA, project);
+        var authority = new NoeToolAuthority(_repo, true, _ => Task.CompletedTask, [], BotRoot: root);
+        Task<NoeToolResult> Call(NoeToolAuthority toolAuthority, string name, object args) =>
+            _tools.ExecuteAsync(toolAuthority, name, JsonSerializer.Serialize(args), default);
+
+        Assert.False((await Call(authority, "write_file", new { path = "@bot/plans/next.md", content = "next step" })).IsError);
+        Assert.False(Directory.Exists(Path.Combine(_repo, "@bot")));
+        Assert.Contains("@bot/plans/next.md", (await Call(authority, "list_files", new { path = "@bot" })).Content);
+        Assert.Contains("next step", (await Call(authority, "read_file", new { path = "@bot/plans/next.md" })).Content);
+        Assert.True((await Call(authority with { BotRoot = BotFilePaths.Resolve(_root.FullName, TeamB, project) },
+            "read_file", new { path = "@bot/plans/next.md" })).IsError);
+        Assert.True((await Call(authority, "read_file", new { path = "@bot/../outside" })).IsError);
+        Assert.True((await Call(authority with { AllowWrites = false }, "write_file",
+            new { path = "@bot/plans/next.md", content = "outside authority" })).IsError);
+        if (!OperatingSystem.IsWindows())
+        {
+            File.CreateSymbolicLink(Path.Combine(root, "outside.md"), Path.Combine(_repo, "missing.md"));
+            Assert.True((await Call(authority, "write_file", new { path = "@bot/outside.md", content = "outside" })).IsError);
+            Assert.False(File.Exists(Path.Combine(_repo, "missing.md")));
+        }
+    }
+
     public NativeAgentEngineTests()
     {
         _store = new(Path.Combine(_root.FullName, "agents"));

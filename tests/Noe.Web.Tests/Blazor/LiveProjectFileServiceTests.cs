@@ -47,6 +47,24 @@ public sealed class LiveProjectFileServiceTests : IDisposable
     public void Dispose() => _dir.Delete(true);
 
     [Fact]
+    public async Task BotFilesCanBeBrowsedWithinTheProjectAndAreReadOnly()
+    {
+        var botRoot = BotFilePaths.Resolve(_dir.FullName, Owner.WorkspaceId, Project);
+        var plans = Directory.CreateDirectory(Path.Combine(botRoot, "plans"));
+        File.WriteAllText(Path.Combine(plans.FullName, "release.md"), "# Release");
+        const string path = "@bot/plans/release.md";
+
+        Assert.Contains(path, await _files.ListFilesAsync(Owner, Project));
+        Assert.Equal("# Release", await _files.ReadFileAsync(Owner, Project, path));
+        Assert.False(await _files.WriteFileAsync(Owner, Project, path, "Changed"));
+        var otherWorkspace = Owner with { WorkspaceId = new("other") };
+        Assert.DoesNotContain(path, await _files.ListFilesAsync(otherWorkspace, Project));
+        Assert.Null(await _files.ReadFileAsync(otherWorkspace, Project, path));
+        Assert.Null(await _files.ReadFileAsync(Owner, new("other-project"), path));
+        Assert.Null(await _files.ReadFileAsync(Owner, Project, "@bot/../release.md"));
+    }
+
+    [Fact]
     public async Task DiscoversRepositoryIconsWithoutLeakingAcrossWorkspaces()
     {
         const string svg = """<svg xmlns="http://www.w3.org/2000/svg"><path d="M0 0L1 1"/></svg>""";

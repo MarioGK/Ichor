@@ -1199,8 +1199,20 @@
   line-height: 1;
 }
 
-button.noe-mstep__box:not(:disabled):hover {
-  border-color: var(--noe-text-muted);
+.noe-mstep[aria-current="step"] {
+  background: var(--noe-surface-2);
+  box-shadow: inset 2px 0 var(--noe-status-working);
+}
+
+.noe-mstep[aria-current="step"][data-state="needs-you"] {
+  box-shadow: inset 2px 0 var(--noe-needs-you);
+}
+
+.noe-mstep__status,
+.noe-mission__status {
+  flex-shrink: 0;
+  color: var(--noe-text-muted);
+  font-size: var(--noe-text-xs);
 }
 
 .noe-mstep__box[data-state="done"] {
@@ -1251,8 +1263,6 @@ button.noe-mstep__box:not(:disabled):hover {
 
 .noe-mstep[data-state="done"] .noe-mstep__title {
   color: var(--noe-text-muted);
-  text-decoration: line-through;
-  text-decoration-color: var(--noe-text-faint);
 }
 
 .noe-mstep__repo {
@@ -1302,6 +1312,7 @@ button.noe-mstep__box:not(:disabled):hover {
 }
 
 .noe-mstep__proof {
+  overflow-wrap: anywhere;
   color: var(--noe-verified);
   font-size: var(--noe-text-xs);
 }
@@ -1327,7 +1338,6 @@ button.noe-mstep__box:not(:disabled):hover {
   gap: var(--noe-space-2);
 }
 
-.noe-upnext__add,
 .noe-rules__add,
 .noe-settings__inline {
   display: flex;

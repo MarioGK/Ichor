@@ -129,20 +129,44 @@ public sealed class TeamSubscriptionService(
     private TeamModelCatalogSnapshot Catalog(WorkspaceDescriptor team, Snapshot snapshot)
     {
         var d = snapshot.Defaults;
+        var preferred = snapshot.Providers.FirstOrDefault(p => p.Enabled && p.Key == d.DefaultProviderKey);
+        var effective = preferred is null ? d.DefaultModelId : ResolveModel(preferred, d.DefaultModelId);
         var subscriptions = snapshot.Providers.Select(p => new TeamSubscriptionSummaryDto(
-            p.Id, team.WorkspaceId, p.Key, p.Type, p.Name, p.Kind, p.Url, p.DefaultModel,
+            p.Id, team.WorkspaceId, p.Key, p.Type, p.Name, p.Kind, p.Url, ResolveModel(p, p.DefaultModel),
             p.VaultId is not null, p.Hint, p.Enabled,
             p.AvailableModels.Select(id => new TeamModelOptionDto(p.Key, id,
-                id == "auto" && p.Kind is TeamSubscriptionKind.CodexCli or TeamSubscriptionKind.ClaudeCodeCli or TeamSubscriptionKind.AntigravityCli
-                    ? $"{p.Name} default" : id, p.Enabled,
-                p.Enabled && d.DefaultProviderKey == p.Key && d.DefaultModelId == id,
+                ModelDisplayName(id), p.Enabled,
+                p.Enabled && d.DefaultProviderKey == p.Key && effective == id,
                 audioSupport?.Invoke(team.WorkspaceId, p.Key, id) ?? KnownAudio(id),
                 p.Enabled && d.DefaultCodingModelId == id, p.Enabled && d.DefaultCompactionModelId == id)).ToArray(),
             p.Revision, p.Created, p.Updated)).ToArray();
-        return new(team.WorkspaceId, team.Name, d.DefaultProviderKey, d.DefaultModelId, d.DefaultCodingModelId,
+        return new(team.WorkspaceId, team.Name, d.DefaultProviderKey, effective, d.DefaultCodingModelId,
             d.DefaultCompactionModelId, subscriptions, subscriptions.Where(p => p.Enabled).SelectMany(p => p.Models).ToArray(),
             snapshot.Revision);
     }
+
+    private static string? ResolveModel(Subscription subscription, string? model)
+    {
+        if (model != "auto" || subscription.Kind is not (TeamSubscriptionKind.CodexCli or
+                TeamSubscriptionKind.ClaudeCodeCli or TeamSubscriptionKind.AntigravityCli))
+            return model;
+
+        return subscription.Models.FirstOrDefault(id => id != "auto")
+            ?? subscription.AvailableModels.FirstOrDefault(id => id != "auto")
+            ?? model;
+    }
+
+    private static string ModelDisplayName(string id) => id switch
+    {
+        "auto" => "Automatic",
+        "haiku" => "Claude Haiku",
+        "sonnet" => "Claude Sonnet",
+        "opus" => "Claude Opus",
+        "gpt-6-luna" => "GPT-6 Luna",
+        "gpt-5.4-mini" => "GPT-5.4 Mini",
+        "gpt-5.3-codex-spark" => "GPT-5.3 Codex Spark",
+        _ => id
+    };
 
     private static readonly string[] AudioPrefixes =
     [
@@ -374,7 +398,7 @@ public sealed class TeamSubscriptionService(
                 }
                 var model = row.Key == d.DefaultProviderKey && row.AvailableModels.Contains(d.DefaultModelId)
                     ? d.DefaultModelId : row.DefaultModel;
-                result.Add(new(row.Id, teamId, row.Key, row.Type, row.Kind, secret, row.Url, model, row.AvailableModels));
+                result.Add(new(row.Id, teamId, row.Key, row.Type, row.Kind, secret, row.Url, ResolveModel(row, model), row.AvailableModels));
             }
             return result;
         }, ct);

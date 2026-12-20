@@ -129,3 +129,146 @@
     flex: 1;
     min-width: 0;
 }
+
+.noe-vcomposer .noe-vcomposer__popover--model {
+  width: min(482px, 100vw - 20px);
+}
+.noe-model-layout {
+  display: grid;
+  grid-template-columns: minmax(110px, 32%) minmax(0, 1fr);
+  min-height: 0;
+  border: 1px solid var(--noe-border);
+  border-radius: 8px;
+  overflow: hidden;
+}
+.noe-model-providers {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 5px;
+  border-inline-end: 1px solid var(--noe-border);
+  background: var(--noe-surface-2);
+  overflow: auto;
+  max-height: min(310px, 38dvh);
+}
+.noe-model-providers button {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  text-align: left;
+  color: var(--noe-text-muted);
+  overflow-wrap: anywhere;
+  font-size: 12px;
+}
+.noe-model-providers button:is(:hover,[aria-pressed="true"]),
+.noe-model-row:hover,
+.noe-model-row:has(.noe-vcomposer__pickitem[aria-pressed="true"]) {
+  color: var(--noe-text);
+  background: var(--noe-surface-3);
+}
+.noe-model-group__title {
+  padding: 7px 8px 4px;
+  color: var(--noe-text-muted);
+  font-size: 11px;
+  font-weight: 600;
+}
+.noe-model-row {
+  display: flex;
+  border-radius: 6px;
+}
+.noe-vcomposer__popover--model .noe-model-row .noe-vcomposer__pickitem {
+  flex: 1;
+  min-width: 0;
+  min-height: 32px;
+  padding: 5px 7px;
+  background: transparent;
+}
+.noe-model-favorite {
+  min-width: 32px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--noe-text-muted);
+  font-size: 17px;
+}
+.noe-model-favorite[aria-pressed="true"] { color: var(--noe-action); }
+.noe-model-favorite:hover { color: var(--noe-text); }
+@media (max-width: 640px) {
+  .noe-model-layout { grid-template-columns: minmax(0, 1fr); }
+  .noe-model-providers {
+    flex-direction: row;
+    max-height: none;
+    border-inline-end: 0;
+    border-bottom: 1px solid var(--noe-border);
+  }
+  .noe-model-providers button { flex: 0 0 auto; min-height: 36px; }
+  .noe-model-favorite { min-width: 42px; min-height: 42px; }
+}
+
+.noe-vcomposer .noe-vcomposer__popover--model {
+  width: min(360px, 100vw - 20px);
+  padding: 0;
+}
+.noe-vcomposer__popover--model .noe-vcomposer__pickhead {
+  position: absolute;
+  inset: 3px 4px auto auto;
+  z-index: 1;
+}
+.noe-model-layout {
+  grid-template-columns: 44px minmax(0, 1fr);
+  border: 0;
+  border-radius: 0;
+  min-height: 110px;
+  max-height: min(346px, 56dvh);
+}
+.noe-model-layout[data-searching="true"] { grid-template-columns: minmax(0, 1fr); }
+.noe-model-content { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+.noe-model-content .noe-model-search {
+  margin: 0;
+  padding: 0 36px 0 9px;
+  border: 0;
+  border-bottom: 1px solid var(--noe-border);
+  border-radius: 0;
+}
+.noe-model-content .noe-vcomposer__modellist { padding: 4px; }
+.noe-model-group__title { display: none; }
+.noe-model-layout .noe-model-providers {
+  flex-direction: column;
+  padding: 4px 0;
+  max-height: 100%;
+  border-bottom: 0;
+  border-inline-end: 1px solid var(--noe-border);
+}
+.noe-model-providers :is(button, a) {
+  display: grid;
+  place-items: center;
+  flex: 0 0 auto;
+  position: relative;
+  padding: 0;
+  margin-inline: 3px;
+  min-height: 34px;
+  color: var(--noe-text-muted);
+}
+.noe-model-providers a { text-decoration: none; font-size: 16px; }
+.noe-model-providers button[data-model-filter="favorites"] { font-size: 17px; }
+.noe-model-providers button[aria-pressed="true"]::before {
+  content: "";
+  position: absolute;
+  inset: 6px auto 6px -3px;
+  width: 2px;
+  background: var(--noe-action);
+  border-radius: 2px;
+}
+.noe-vcomposer__popover--model > :is(.noe-model-empty,.noe-model-policy,.noe-vcomposer__effortgroup,.noe-model-discovery,.noe-vcomposer__pickfoot) {
+  margin-inline: 9px;
+}
+.noe-vcomposer__popover--model > .noe-vcomposer__pickfoot { margin-bottom: 8px; }
+.noe-vcomposer__popover--model > .noe-model-empty { margin-top: 30px; }
+.noe-model-row__brand { display: none; }
+.noe-model-layout:is([data-searching="true"], :has([data-model-filter="favorites"][aria-pressed="true"])) .noe-model-row__brand {
+  display: inline-flex;
+}

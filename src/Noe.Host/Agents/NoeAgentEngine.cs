@@ -48,7 +48,8 @@ public sealed record NoeRunRequest(
     string? ReasoningEffort = null,
     IReadOnlyList<string>? WriteScope = null,
     LiveBotDelegation? Delegation = null,
-    NoeToolContext? ToolContext = null);
+    NoeToolContext? ToolContext = null,
+    ProjectId? BotProject = null);
 
 public sealed record NoeRunResult(NoeRunAdmission Admission, string RunId, string? SessionId, string? Code,
     NoeRunOutcome? Outcome = null, string? ProviderKey = null, string? ModelId = null)
@@ -193,13 +194,14 @@ public sealed class NoeAgentEngine(
         return (provider, chosen, null);
     }
 
-    public string SystemPrompt(string workingDirectory, bool allowWrites, bool hasNoeTools = false) => $"""
+    public string SystemPrompt(string workingDirectory, bool allowWrites, bool hasNoeTools = false, bool hasBotFiles = false) => $"""
         You are Noe, a software engineering agent working inside one team workspace.
         Working directory: {workingDirectory}
         Tool paths are relative to the working directory and cannot leave it.
+        {(hasBotFiles ? "Use @bot/ to access this project bot’s persistent plans and notes, for example @bot/plans/next.md. Workers in the same project share these files." : "")}
         Tools: read_file, list_files, search{(allowWrites ? ", write_file, edit_file" : "")}{(hasNoeTools ? ", search_tool, explain_tool, execute_tool" : "")}. There is no shell.
         {(allowWrites ? "Read files before you edit them and keep edits minimal." : "This run is read-only.")}
-        {(hasNoeTools ? "Use search_tool to discover Noe operations, explain_tool for their inputs, and execute_tool to run them. If delegation is available, keep parallel changes disjoint and avoid status polling." : "")}
+        {(hasNoeTools ? "Use search_tool to discover Noe operations, explain_tool for their inputs, and execute_tool to run them. For multi-step user work, inspect workboard.list and use mission.plan to record missing steps. Update unassigned steps with mission.step.update as you work. Mark steps done only with observed evidence, or failed with the actual blocker. If delegation is available, keep parallel changes disjoint and avoid status polling." : "")}
         Never print secrets, tokens or credentials. Be concise and say what you changed.
         """;
 
@@ -251,14 +253,27 @@ public sealed class NoeAgentEngine(
             active[request.RunId] = run.Done.Task;
             slot.Run = run;
 
+            var botProject = request.BotProject ?? request.ToolContext?.Project;
+            var botRoot = botProject is { } project ? BotFilePaths.Resolve(
+                Path.GetDirectoryName(store.Root)!, request.Workspace, project) : null;
+            var deployment = request.AllowWrites && request.ToolContext is { } tools && tools.Workspace == request.Workspace
+                ? await BotAutoDeploy.BeginAsync(Path.GetDirectoryName(store.Root)!, tools, request.WorkingDirectory, run.Cancel.Token)
+                : null;
             var authority = new NoeToolAuthority(request.WorkingDirectory, request.AllowWrites,
                 request.RequireWriteAsync ?? (static _ => Task.CompletedTask),
-                providers.Select(p => p.Credential.Value).OfType<string>().ToArray(), request.WriteScope, request.Delegation, request.ToolContext);
+                providers.Select(p => p.Credential.Value).OfType<string>().ToArray(), request.WriteScope, request.Delegation, request.ToolContext, botRoot) { Deployment = deployment };
             var context = new NoeRunContext(session, provider.Endpoint(chosen!), provider.Credential,
-                SystemPrompt(request.WorkingDirectory, request.AllowWrites, request.ToolContext is not null), authority,
+                SystemPrompt(request.WorkingDirectory, request.AllowWrites, request.ToolContext is not null, botRoot is not null)
+                    + (deployment is null ? "" : "\nNoe will publish this turn’s successful repository edits to main for CI and deployment. Use @bot/ for plans. Do not claim deployment before verification."), authority,
                 request.Observer ?? NullAgentObserver.Instance, request.Limits ?? new(), run.Steering, request.PinnedMemory,
                 request.ReasoningEffort, () => AdoptReadyCompaction(slot, session));
             var outcome = await loop.RunAsync(context, [], run.Cancel.Token);
+            if (outcome.Status == NoeRunStatus.Completed && deployment is not null &&
+                await deployment.PublishAsync(run.Cancel.Token) is { } status)
+            {
+                await context.Observer.OnTextDeltaAsync("\n\n" + status, run.Cancel.Token);
+                outcome = outcome with { Output = outcome.Output + "\n\n" + status };
+            }
             if (outcome.Status is NoeRunStatus.Completed or NoeRunStatus.BudgetExceeded)
                 ScheduleCompaction(slot, context);
             if (outcome.Status == NoeRunStatus.Failed)

@@ -57,6 +57,18 @@ async function check() {
     const model = page.getByRole("dialog", { name: "Model and reasoning effort" });
     await draft.press("Control+Shift+m");
     await model.waitFor();
+    const firstModel = model.locator(".noe-model-row:visible").first();
+    const modelId = await firstModel.locator("[data-model]").getAttribute("data-model");
+    await firstModel.locator("[data-model-favorite]").click();
+    await model.getByRole("button", { name: "Favorites", exact: true }).click();
+    assert.equal(await model.locator(".noe-model-row:visible").count(), 1);
+    assert.equal(await model.locator(".noe-model-row:visible [data-model]").getAttribute("data-model"), modelId);
+    const search = model.getByRole("searchbox", { name: "Find a model" });
+    await search.fill("no-such-model-qa");
+    await model.getByText("No matching models", { exact: true }).waitFor();
+    await search.fill("");
+    await model.locator(".noe-model-row:visible [data-model-favorite]").click();
+    await model.getByText("No matching models", { exact: true }).waitFor();
     await page.keyboard.press("Escape");
     await model.waitFor({ state: "hidden" });
 

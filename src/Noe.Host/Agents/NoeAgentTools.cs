@@ -20,8 +20,11 @@ public sealed record NoeToolAuthority(
     IReadOnlyCollection<string> Secrets,
     IReadOnlyList<string>? WriteScope = null,
     LiveBotDelegation? Delegation = null,
-    NoeToolContext? ToolContext = null)
+    NoeToolContext? ToolContext = null,
+    string? BotRoot = null)
 {
+    internal BotAutoDeploy? Deployment { get; init; }
+
     public static NoeToolAuthority ReadOnly(string root) =>
         new(root, false, static _ => Task.CompletedTask, []);
 }
@@ -88,14 +91,30 @@ public sealed class NoeAgentTools(ISecretRedactor redactor, NoeToolCatalog? cata
             using var args = JsonDocument.Parse(string.IsNullOrWhiteSpace(argumentsJson) ? "{}" : argumentsJson);
             var a = args.RootElement;
             if (a.ValueKind != JsonValueKind.Object) throw new ToolRefused("Arguments must be a JSON object.");
+            string? path = null;
+            if (name is "read_file" or "list_files" or "search" or "write_file" or "edit_file")
+            {
+                path = name is "list_files" or "search" ? Opt(a, "path") ?? "." : Str(a, "path");
+                if (path == "@bot" || path.StartsWith("@bot/", StringComparison.Ordinal))
+                {
+                    if (authority.BotRoot is not { } root || !BotFilePaths.IsSafeRoot(root))
+                        throw new ToolRefused("Bot files are unavailable.");
+                    path = path.Length > 5 ? path[5..] : ".";
+                    if (Path.IsPathRooted(path) || path.Contains('\\') || path.Split('/').Contains(".."))
+                        throw new ToolRefused("Paths must stay inside bot storage.");
+                    authority = authority with { Root = root, BotRoot = root, WriteScope = null };
+                    if (path == "." && !Directory.Exists(root) && (name is "list_files" or "search"))
+                        return new(name == "search" ? "No matches." : "(empty)", false);
+                }
+            }
             result = name switch
             {
                 "search_tool" or "explain_tool" or "execute_tool" => await RunCatalogAsync(authority, name, a, ct),
-                "read_file" => Read(authority, Str(a, "path"), Int(a, "offset"), Int(a, "limit")),
-                "list_files" => List(authority, Opt(a, "path") ?? ".", Bool(a, "recursive") ?? true, ct),
-                "search" => Search(authority, Str(a, "pattern"), Opt(a, "path") ?? ".", ct),
-                "write_file" => await WriteAsync(authority, Str(a, "path"), Str(a, "content"), ct),
-                "edit_file" => await EditAsync(authority, Str(a, "path"), Str(a, "old_text"), Str(a, "new_text"), ct),
+                "read_file" => Read(authority, path!, Int(a, "offset"), Int(a, "limit")),
+                "list_files" => List(authority, path!, Bool(a, "recursive") ?? true, ct),
+                "search" => Search(authority, Str(a, "pattern"), path!, ct),
+                "write_file" => await WriteAsync(authority, path!, Str(a, "content"), ct),
+                "edit_file" => await EditAsync(authority, path!, Str(a, "old_text"), Str(a, "new_text"), ct),
                 "delegate_task" => await DelegateAsync(authority, Str(a, "title"), Str(a, "task"), ct),
                 "task_status" or "task_cancel" => await TaskControlAsync(authority, Str(a, "taskId"), name == "task_cancel", ct),
                 _ => new($"Unknown tool '{name}'.", true),
@@ -269,9 +288,9 @@ public sealed class NoeAgentTools(ISecretRedactor redactor, NoeToolCatalog? cata
         if (Encoding.UTF8.GetByteCount(content) > MaxWriteBytes) throw new ToolRefused("Content is too large.");
         Directory.CreateDirectory(Path.GetDirectoryName(full)!);
         // Recheck the parent after creating it: a concurrent writer could have swapped in a link.
-        Resolve(authority, Relative(authority, full), mustExist: false);
+        Resolve(authority, full, mustExist: false);
         var existed = File.Exists(full);
-        await File.WriteAllTextAsync(full, content, new UTF8Encoding(false), ct);
+        await SaveAsync(authority, full, content, ct);
         return new($"{(existed ? "Updated" : "Created")} {Relative(authority, full)}.", false);
     }
 
@@ -289,8 +308,32 @@ public sealed class NoeAgentTools(ISecretRedactor redactor, NoeToolCatalog? cata
             throw new ToolRefused("old_text matches more than once. Include more context.");
         var updated = string.Concat(text.AsSpan(0, first), newText, text.AsSpan(first + oldText.Length));
         if (Encoding.UTF8.GetByteCount(updated) > MaxWriteBytes) throw new ToolRefused("Content is too large.");
-        await File.WriteAllTextAsync(full, updated, new UTF8Encoding(false), ct);
+        await SaveAsync(authority, full, updated, ct);
         return new($"Edited {Relative(authority, full)}.", false);
+    }
+
+    private static async Task SaveAsync(NoeToolAuthority authority, string full, string content, CancellationToken ct)
+    {
+        if (authority.Root != authority.BotRoot)
+        {
+            await File.WriteAllTextAsync(full, content, new UTF8Encoding(false), ct);
+            authority.Deployment?.Track(Relative(authority, full), content);
+            return;
+        }
+
+        // Workers can read simultaneously. Publish a completed file with one rename.
+        var temporary = Path.Combine(Path.GetDirectoryName(full)!, $".noe-write-{Guid.NewGuid():N}");
+        try
+        {
+            await using (var stream = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+            {
+                await stream.WriteAsync(Encoding.UTF8.GetBytes(content), ct);
+            }
+            Resolve(authority, full, mustExist: false);
+            ct.ThrowIfCancellationRequested();
+            File.Move(temporary, full, overwrite: true);
+        }
+        finally { File.Delete(temporary); }
     }
 
     private static async Task<string> AuthorizeWriteAsync(NoeToolAuthority authority, string path, CancellationToken ct)
@@ -298,6 +341,7 @@ public sealed class NoeAgentTools(ISecretRedactor redactor, NoeToolCatalog? cata
         if (!authority.AllowWrites) throw new ToolRefused("This run is read-only.");
         var full = Resolve(authority, path, mustExist: false);
         var relative = Relative(authority, full);
+        if (Path.GetRelativePath(authority.Root, full) == ".") throw new ToolRefused("Specify a file path.");
         if (relative.Split('/').Any(s => s.Equals(".git", StringComparison.OrdinalIgnoreCase)))
             throw new ToolRefused("Writing inside .git is not allowed.");
         if (authority.WriteScope is { } scope && !scope.Any(glob => GlobPattern.Parse(glob).IsMatch(relative, isDirectory: false)))
@@ -319,6 +363,8 @@ public sealed class NoeAgentTools(ISecretRedactor redactor, NoeToolCatalog? cata
     {
         if (string.IsNullOrWhiteSpace(path) || path.Contains('\0')) throw new ToolRefused("A path is required.");
         var root = Path.GetFullPath(authority.Root);
+        if (authority.Root == authority.BotRoot && !BotFilePaths.IsSafeRoot(root))
+            throw new ToolRefused("Bot files are unavailable.");
         var full = Path.GetFullPath(Path.IsPathRooted(path) ? path : Path.Combine(root, path));
         var prefix = root.EndsWith(Path.DirectorySeparatorChar) ? root : root + Path.DirectorySeparatorChar;
         if (full != root && !full.StartsWith(prefix, StringComparison.Ordinal))
@@ -329,8 +375,8 @@ public sealed class NoeAgentTools(ISecretRedactor redactor, NoeToolCatalog? cata
             if (segment is "." or "") continue;
             current = Path.Combine(current, segment);
             FileSystemInfo info = Directory.Exists(current) ? new DirectoryInfo(current) : new FileInfo(current);
-            if (!info.Exists) break;
             if (info.LinkTarget is not null) throw new ToolRefused("Symbolic links are not followed.");
+            if (!info.Exists) break;
         }
         if (mustExist && !File.Exists(full) && !Directory.Exists(full)) throw new ToolRefused("Path not found.");
         return full;
@@ -339,6 +385,8 @@ public sealed class NoeAgentTools(ISecretRedactor redactor, NoeToolCatalog? cata
     private static string Relative(NoeToolAuthority authority, string full)
     {
         var relative = Path.GetRelativePath(Path.GetFullPath(authority.Root), full).Replace('\\', '/');
+        if (authority.BotRoot == authority.Root)
+            return relative == "." ? "@bot" : "@bot/" + relative;
         return relative.Length == 0 ? "." : relative;
     }
 
@@ -356,7 +404,7 @@ public sealed class NoeAgentTools(ISecretRedactor redactor, NoeToolCatalog? cata
             var subdirectories = new List<string>();
             foreach (var entry in entries)
             {
-                if (entry.LinkTarget is not null) continue;
+                if (entry.LinkTarget is not null || entry.Name.StartsWith(".noe-write-", StringComparison.Ordinal)) continue;
                 var isDirectory = entry is DirectoryInfo;
                 if (isDirectory && SkippedDirectories.Contains(entry.Name, StringComparer.OrdinalIgnoreCase)) continue;
                 yield return (entry.FullName, isDirectory);

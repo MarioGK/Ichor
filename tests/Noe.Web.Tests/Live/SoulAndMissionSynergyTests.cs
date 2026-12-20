@@ -67,6 +67,29 @@ public sealed class SoulAndMissionSynergyTests : IDisposable
             """);
     }
 
+    [Fact]
+    public async Task BotMissionIsIdempotentAndRecordsDirectWorkWithoutStartingAWorker()
+    {
+        var steps = await _board.EnsureChatMissionAsync(Owner, Project, new("bot"), "request-one",
+            "Release:\n1. Verify build\n2. Verify health", default);
+        Assert.Equal(2, steps.Count);
+        var retry = await _board.EnsureChatMissionAsync(Owner, Project, new("bot"), "request-one",
+            "A repeated plan", default);
+        Assert.Equal(steps.Select(step => step.WorkItemId), retry.Select(step => step.WorkItemId));
+
+        var stepId = steps[0].WorkItemId;
+        var running = await _board.UpdateBotStepAsync(Owner, Project, stepId,
+            new(Status: WorkItemStatus.Running, ProofSummary: "Running the build"), default);
+        Assert.Null(running!.WorkerThreadId);
+        var done = new UpdateWorkItemRequest(Status: WorkItemStatus.Done, ProofSummary: "Build passed");
+        var completed = await _board.UpdateBotStepAsync(Owner, Project, stepId, done, default);
+        var repeated = await _board.UpdateBotStepAsync(Owner, Project, stepId, done, default);
+        Assert.Equal("Build passed", completed!.ProofSummary);
+        Assert.Equal(completed.Revision, repeated!.Revision);
+        await Assert.ThrowsAsync<LiveCommandException>(() => _board.UpdateBotStepAsync(Owner,
+            new("unrelated"), stepId, done, default));
+    }
+
     private object? Sql(string sql, string? target = null)
     {
         using var connection = new SqliteConnection($"Data Source={Database};Pooling=False");

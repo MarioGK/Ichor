@@ -79,7 +79,9 @@ public sealed class LocalHostPtySessionBridge(SqliteLiveWorkspaceStore store) : 
         if (script is not null)
         {
             info.ArgumentList.Add("-qefc");
-            info.ArgumentList.Add($"tty; stty cols {request.InitialCols} rows {request.InitialRows}; exec {Shell} -i");
+            // Publishing the device path signals readiness. Set the initial size first so a
+            // resize immediately after attach cannot be overwritten by startup.
+            info.ArgumentList.Add($"stty cols {request.InitialCols} rows {request.InitialRows}; tty; exec {Shell} -i");
             info.ArgumentList.Add("/dev/null");
         }
         else info.ArgumentList.Add("-i");

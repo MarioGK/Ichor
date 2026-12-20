@@ -92,7 +92,8 @@ public sealed class MissionChecklistBehaviorTests
         Assert.Equal(["notify", "announce"], RowIds(upNext));
         Assert.Empty(StepNumbers(upNext));
         Assert.DoesNotContain("<ol", upNext);
-        Assert.Matches("id=\"noe-upnext-input-[a-f0-9]+\"", upNext);
+        Assert.DoesNotContain("<form", upNext);
+        Assert.Contains("aria-current=\"step\"", html);
         Assert.Equal(2, Regex.Matches(html, "1 step done").Count);
         Assert.Matches("""noe-checklist__completed[^>]*aria-expanded="false"[^>]*>\s*Show completed \(3\)""", html);
         Assert.Equal(["review", "deploy", "publish", "notify", "announce"], RowIds(html));
@@ -130,7 +131,8 @@ public sealed class MissionChecklistBehaviorTests
             var initial = Html(drawer);
             Assert.Contains("Worker starting…", initial);
             Assert.Contains("href=\"/p/noe/t/thr-test\"", initial);
-            Assert.Matches("""aria-label="Running: test"[^>]*disabled[^>]*>▶</button>""", initial);
+            Assert.Matches("""<span class="noe-mstep__box"[^>]*data-state="running"[^>]*>▶</span>""", initial);
+            Assert.Contains("class=\"noe-mstep__status\">Running</span>", initial);
 
             state.ApplyRealtimeEvent(new NoeRealtimeEvent(1, "work_item.heartbeat", SeededIds.Workspace, null, null,
                 """{"workItemId":"test","line":"Testing API"}""", Now.AddMinutes(-2)));
@@ -194,8 +196,8 @@ public sealed class MissionChecklistBehaviorTests
             ParameterView.FromDictionary(new Dictionary<string, object?> { [nameof(ChecklistStep.Item)] = item }))));
 
         Assert.Contains("data-state=\"needs-you\"", html);
-        Assert.Contains("aria-label=\"Needs you: deploy\"", html);
-        Assert.Contains(">!</button>", html);
+        Assert.Contains("class=\"noe-mstep__status\">Needs you</span>", html);
+        Assert.Contains(">!</span>", html);
         Assert.Contains(">Confirm deployment</span>", html);
         Assert.DoesNotContain(">Approve</button>", html);
         Assert.DoesNotContain("data-noe-heartbeat", html);

@@ -81,6 +81,32 @@ public sealed partial class WorkboardOrchestrationService(
         return changes.Select(c => c.Item).ToArray();
     }
 
+    internal async Task<IReadOnlyList<WorkItemSummary>> EnsureChatMissionAsync(ViewerContext viewer, ProjectId project,
+        ThreadId thread, string commandId, string prompt, CancellationToken ct, bool autoSpawn = false)
+    {
+        ct.ThrowIfCancellationRequested();
+        var key = "mission-chat-" + commandId;
+        var changes = board.Create(viewer, project, repos => Parse(prompt, repos).Take(24)
+            .Select((step, index) => step with
+            {
+                MissionId = key,
+                MissionTitle = step.MissionTitle ?? step.Title,
+                StepOrder = index + 1,
+                AutoSpawn = autoSpawn
+            }), expectedBot: thread, missionKey: key);
+        await NotifyAsync(viewer.WorkspaceId, changes, ct);
+        return changes.Select(change => change.Item).ToArray();
+    }
+
+    internal async Task<WorkItemSummary?> UpdateBotStepAsync(ViewerContext viewer, ProjectId project,
+        string id, UpdateWorkItemRequest patch, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        var changes = board.Update(viewer, id, patch, project);
+        await NotifyAsync(viewer.WorkspaceId, changes, ct);
+        return changes.FirstOrDefault()?.Item;
+    }
+
     public async Task<WorkItemSummary> CreateWorkItemAsync(ViewerContext viewer, ProjectId projectId,
         CreateWorkItemRequest request, CancellationToken ct = default)
     {

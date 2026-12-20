@@ -67,24 +67,57 @@
     <div id="@_pickerId" popover="auto" class="noe-vcomposer__popover noe-vcomposer__popover--model"
          role="dialog" aria-label="Model and reasoning effort" aria-busy="@(_savingModel ? "true" : "false")">
         <div class="noe-vcomposer__pickhead">
-            <strong>Model &amp; reasoning effort</strong>
             <button type="button" class="noe-btn noe-btn--ghost noe-btn--sm noe-blz-touch" aria-label="Close model picker"
                     popovertarget="@_pickerId" popovertargetaction="hide"><NoeIcon Name="x" Size="NoeSize.Xs" /></button>
         </div>
-        <div class="noe-model-scope">
-            @if (State.IsDemo) { <span class="noe-default-badge">Demo</span> }
-            <strong>@(State.FocusedProject?.Name ?? "Project") Bot</strong> · @ModelPolicyLabel
-            <div>Switching models keeps this thread’s history.</div>
-            @if (State.Workboard?.LastCompactedAt is { } compacted)
-            {
-                <span>Last compacted @NoeUiFormat.Relative(compacted, DateTimeOffset.UtcNow)</span>
-            }
-        </div>
         @if (HasModels)
         {
-            <label class="noe-model-search"><NoeIcon Name="search" Size="NoeSize.Sm" />
-                <input type="search" aria-label="Find a model" placeholder="Find a model or provider" autocomplete="off" />
-            </label>
+            <div class="noe-model-layout" data-favorites-scope="@State.Viewer?.UserId.Value">
+                <div class="noe-model-providers" role="group" aria-label="Filter by provider">
+                    <button type="button" data-model-filter="favorites" aria-pressed="false" aria-label="Favorites" title="Favorites">☆</button>
+                    @foreach (var provider in EnabledModels.Select(m => m.ProviderKey).Distinct(StringComparer.Ordinal))
+                    {
+                        <button type="button" data-model-filter="@($"provider:{provider}")" aria-pressed="false"
+                                aria-label="@ModelProviderLabel(provider)" title="@ModelProviderLabel(provider)">
+                            <ProviderBrand Provider="@ModelProviderType(provider)" Fallback="cpu" Compact="true" />
+                        </button>
+                    }
+                    <a href="/settings/team" aria-label="Set up a provider" title="Set up a provider">+</a>
+                </div>
+                <div class="noe-model-content">
+                    <label class="noe-model-search"><NoeIcon Name="search" Size="NoeSize.Sm" />
+                        <input type="search" aria-label="Find a model" placeholder="Search models..." autocomplete="off" />
+                    </label>
+                    <div class="noe-vcomposer__modellist" aria-label="Enabled models">
+                        @foreach (var group in EnabledModels.GroupBy(m => m.ProviderKey))
+                        {
+                            <section class="noe-model-group" aria-label="@ModelProviderLabel(group.Key)">
+                                <div class="noe-model-group__title">@ModelProviderLabel(group.Key)</div>
+                                @foreach (var option in group)
+                                {
+                                    var selected = option == SelectedModel;
+                                    <div class="noe-model-row" @key="(option.ProviderKey, option.ModelId)">
+                                        <button type="button" aria-pressed="@(selected ? "true" : "false")"
+                                                class="noe-vcomposer__pickitem" data-model="@option.ModelId" data-provider="@option.ProviderKey"
+                                                disabled="@(!CanChooseModel)" @onclick="() => SelectModelAsync(option)">
+                                            <span class="noe-model-row__brand">
+                                                <ProviderBrand Provider="@ModelProviderType(option.ProviderKey)" Fallback="cpu" Compact="true" />
+                                            </span>
+                                            <span class="noe-vcomposer__picklabel">@option.DisplayName
+                                                @if (option.SupportsAudioInput) { <span class="noe-default-badge">Audio</span> }
+                                            </span>
+                                            @if (selected) { <NoeIcon Name="check" Size="NoeSize.Sm" /> }
+                                        </button>
+                                        <button type="button" class="noe-model-favorite" data-model-favorite
+                                                aria-label="@($"Favorite {option.DisplayName}")" aria-pressed="false" title="Toggle favorite">☆</button>
+                                    </div>
+                                }
+                            </section>
+                        }
+                        <p class="noe-model-empty" role="status" hidden>No matching models</p>
+                    </div>
+                </div>
+            </div>
             @if (State.WorkspaceModel is not null && State.Viewer?.Role != WorkspaceRole.Viewer)
             {
                 <div class="noe-model-policy" role="group" aria-label="Bot model selection">
@@ -94,22 +127,6 @@
                             disabled="@(!CanChooseModel || SelectedModel is null)" @onclick="() => SelectModelAsync(SelectedModel)">Pin current model</button>
                 </div>
             }
-            <div class="noe-vcomposer__modellist" role="radiogroup" aria-label="Enabled models">
-                @foreach (var option in State.Catalog!.EnabledModels.Where(m => m.Enabled).OrderByDescending(m => m == SelectedModel))
-                {
-                    var selected = option == SelectedModel;
-                    <button type="button" role="radio" aria-checked="@(selected ? "true" : "false")"
-                            class="noe-vcomposer__pickitem" data-model="@option.ModelId" data-provider="@option.ProviderKey"
-                            disabled="@(!CanChooseModel)" @onclick="() => SelectModelAsync(option)">
-                        <ProviderBrand Provider="@ModelProviderType(option.ProviderKey)" Fallback="cpu" />
-                        <span class="noe-vcomposer__picklabel">@option.DisplayName
-                            @if (option == State.WorkspaceModel) { <span class="noe-default-badge">Default</span> }
-                            <small>@ModelProviderLabel(option.ProviderKey)@(option.SupportsAudioInput ? " · Audio" : "")</small></span>
-                        @if (selected) { <NoeIcon Name="check" Size="NoeSize.Sm" /> }
-                    </button>
-                }
-                <span class="noe-model-empty" role="status" hidden>No matching models</span>
-            </div>
             <div class="noe-vcomposer__effortgroup" role="radiogroup" aria-label="Reasoning effort">
                 <span class="noe-vcomposer__effortlabel noe-faint">Effort</span>
                 <div class="noe-vcomposer__effortseg">
@@ -126,9 +143,12 @@
         }
         else
         {
-            <p class="noe-model-empty">@(State.Viewer?.Role == WorkspaceRole.Owner
-                ? "Sign in with a provider to start chatting. Your draft stays here."
-                : "Ask a workspace owner to connect a provider and enable a model.")</p>
+            <div class="noe-model-empty">
+                <strong>No models enabled</strong>
+                <div>@(State.Viewer?.Role == WorkspaceRole.Owner
+                    ? "Sign in with a provider to start chatting. Your draft stays here."
+                    : "Ask a workspace owner to connect a provider and enable a model.")</div>
+            </div>
         }
         @if (State.BotModelUnavailable && HasModels)
         {
@@ -633,9 +653,11 @@
         _ => effort
     };
 
-    private string ModelPolicyLabel => State.BotModelUnavailable ? $"Unavailable · {State.BotModel?.Model}"
-        : !HasModels ? "No models enabled"
-        : State.BotModel?.Model is null ? "Following workspace default" : $"Pinned to {ActiveModelLabel}";
+    private IEnumerable<TeamModelOptionDto> EnabledModels =>
+        State.Catalog?.EnabledModels.Where(m => m.Enabled)
+            .OrderBy(m => ModelProviderLabel(m.ProviderKey), StringComparer.OrdinalIgnoreCase)
+            .ThenBy(m => m.DisplayName, StringComparer.OrdinalIgnoreCase).AsEnumerable() ?? [];
+
     private bool _refreshingModels;
     private string? _modelRefreshStatus;
 

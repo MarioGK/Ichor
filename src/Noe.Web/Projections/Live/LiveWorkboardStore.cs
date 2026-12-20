@@ -175,13 +175,22 @@ public sealed class LiveWorkboardStore
 
     internal List<Change> Create(ViewerContext viewer, ProjectId project,
         Func<List<ProjectRepoSummary>, IEnumerable<CreateWorkItemRequest>> plan,
-        string? delegationId = null, ThreadId? expectedBot = null) => _store.Write(db =>
+        string? delegationId = null, ThreadId? expectedBot = null, string? missionKey = null) => _store.Write(db =>
     {
         RequireEditor(viewer);
         var ws = viewer.WorkspaceId;
         var bot = Bot(db, ws, project) ?? throw new KeyNotFoundException();
         if (expectedBot is { } caller && (bot.Id != caller || bot.Holder is not null))
             throw new LiveCommandException("delegation_unavailable", 403);
+        if (missionKey is not null)
+        {
+            var existing = db.Query("""
+                SELECT work_item_id FROM app_work_items
+                WHERE workspace_id=$0 AND project_id=$1 AND mission_id=$2 ORDER BY step_order
+                """, row => row.GetString(0), ws.Value, project.Value, missionKey);
+            if (existing.Count != 0)
+                return existing.Select(id => new Change(Find(db, viewer, id)!)).ToList();
+        }
         var repos = _repos.List(db, ws, project);
         List<Change> changes = [];
         foreach (var request in plan(repos))
@@ -340,16 +349,31 @@ public sealed class LiveWorkboardStore
             workerOutcome: true, cancelled: cancelled);
     }
 
-    internal List<Change> Update(ViewerContext viewer, string id, UpdateWorkItemRequest patch)
+    internal List<Change> Update(ViewerContext viewer, string id, UpdateWorkItemRequest patch, ProjectId? project = null)
     {
         RequireEditor(viewer);
-        return _store.Write(db => Update(db, viewer, id, patch));
+        return _store.Write(db =>
+        {
+            return Update(db, viewer, id, patch, directBotProject: project);
+        });
     }
 
-    private List<Change> Update(Unit db, ViewerContext viewer, string id, UpdateWorkItemRequest patch, bool workerOutcome = false, bool cancelled = false)
+    private List<Change> Update(Unit db, ViewerContext viewer, string id, UpdateWorkItemRequest patch, bool workerOutcome = false, bool cancelled = false, ProjectId? directBotProject = null)
     {
         List<Change> changes = [];
         if (Find(db, viewer, id) is not { } item) return changes;
+        if (directBotProject is { } projectScope)
+        {
+            if (item.ProjectId != projectScope)
+                throw new LiveCommandException("unknown_step", 404);
+            if (item.WorkerThreadId is not null)
+                throw new LiveCommandException("worker_scope_managed", 409);
+            if (item.Status == patch.Status && item.ProofSummary == patch.ProofSummary)
+                return [new(item)];
+            if (item.Status is WorkItemStatus.Done or WorkItemStatus.Archived)
+                throw new LiveCommandException("finished_step", 409);
+        }
+
         if (patch.ExpectedRevision is { } expected && expected != item.Revision)
             throw new InvalidOperationException("revision_conflict");
 
@@ -394,7 +418,7 @@ public sealed class LiveWorkboardStore
         db.Audit(viewer, "work_item.updated", id, now);
         var updated = Find(db, viewer, id)!;
         if (scopeChanged && reason is not null) RequestApproval(db, viewer, bot, updated, now);
-        bool starting = status == WorkItemStatus.Running && (item.WorkerThreadId is null || item.Status == WorkItemStatus.Failed);
+        bool starting = directBotProject is null && status == WorkItemStatus.Running && (item.WorkerThreadId is null || item.Status == WorkItemStatus.Failed);
         if (!starting && item.WorkerThreadId is { } existing && status != item.Status)
         {
             var state = status switch

@@ -335,8 +335,8 @@ public sealed partial class BlazorUiComponentsTests
         Assert.Contains(">3.</span>", text, StringComparison.Ordinal);
         Assert.Contains("data-state=\"running\"", html, StringComparison.Ordinal);
         Assert.Contains("data-state=\"needs-you\"", html, StringComparison.Ordinal);
-        Assert.Contains(">▶</button>", text, StringComparison.Ordinal);
-        Assert.Contains(">!</button>", text, StringComparison.Ordinal);
+        Assert.Contains(">▶</span>", text, StringComparison.Ordinal);
+        Assert.Contains(">!</span>", text, StringComparison.Ordinal);
         Assert.Contains("1 step done", text, StringComparison.Ordinal);
         // Live 1-line worker heartbeat + jump to the worker thread + approve Needs You.
         Assert.Contains("data-noe-heartbeat", html, StringComparison.Ordinal);
@@ -565,7 +565,7 @@ public sealed partial class BlazorUiComponentsTests
 
         AssertBlazorClean(html);
         Assert.Contains("Nightly dependency audit", text, StringComparison.Ordinal);
-        Assert.Contains("<code class=\"noe-blz-mono\">0 3 * * *</code>", html, StringComparison.Ordinal);
+        Assert.Matches("""<code\b[^>]*\bclass="noe-blz-mono"[^>]*>0 3 \* \* \*</code>""", html);
         Assert.Contains("Run now", text, StringComparison.Ordinal);
         Assert.Contains("learns skills", text, StringComparison.Ordinal);
         Assert.Contains("flaky-test-triage", text, StringComparison.Ordinal);

@@ -94,6 +94,24 @@ buildah bud --layers \
   -t noe-brain:local .
 ```
 
+## Publishing changes from the Noe project
+
+In the Noe project, ask the project bot for a change in **Build** mode. The bot can keep plans in `@bot/plans/` outside the Git checkout. When the owner’s turn succeeds, Noe commits the repository files it wrote, pushes the commit to `main`, and reports the revision. The usual CI checks gate the Alpha rollout. A published revision is live when `/_noe/version` matches its first 12 characters and `/_noe/readyz` returns 200.
+
+The installation opts in through `/data/auto-deploy.json`. The service account must own this file and have read access. Keep credentials out of this file and use a repository-specific deploy key with a pinned SSH host.
+
+```json
+{
+  "workspace": "<workspace ID>",
+  "project": "<project ID>",
+  "checkout": "/data/repos/Noe",
+  "origin": "<exact origin fetch URL>",
+  "pushOrigin": "<exact origin push URL>"
+}
+```
+
+The checkout must be clean, on `main`, and able to fast-forward to the remote. Noe checks the configured workspace, project, actor, remote and file contents before publishing. Plan mode and failed turns never publish. A paused publication keeps local work. If a push fails, the bot reports the saved commit so the operator can compare it with `origin/main` and resolve the difference without force-pushing. Remove the configuration file to disable publication for future runs.
+
 ## Rollback
 
 Pin the previous known-good Harbor `@sha256:...` digest in HomeLab and re-run `python3 scripts/tofu-on-alpha.py`. The `/data` SQLite volume is preserved across image swaps; `/_noe/version` updates immediately and clients auto-refresh to the rolled-back build.

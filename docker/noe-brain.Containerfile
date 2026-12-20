@@ -186,6 +186,7 @@ RUN set -eux; \
         ca-certificates \
         curl \
         gh \
+        openssh-client \
         git; \
     apt-get clean; \
     rm -rf /var/lib/apt/lists/* /var/cache/apt/*; \

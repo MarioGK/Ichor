@@ -272,7 +272,10 @@ public static partial class NoeAppEndpoints
         {
             try
             {
-                await c.Services.GetRequiredService<INoeWorkboardService>().TriageBrainDumpAsync(c.Viewer, t.Project, mission, shutdown);
+                if (configured && c.Services.GetRequiredService<INoeWorkboardService>() is WorkboardOrchestrationService workboard)
+                    await workboard.EnsureChatMissionAsync(c.Viewer, t.Project, thread, posted.BlockId, mission, shutdown, autoSpawn: true);
+                else
+                    await c.Services.GetRequiredService<INoeWorkboardService>().TriageBrainDumpAsync(c.Viewer, t.Project, mission, shutdown);
             }
             catch (Exception ex) when (ex is not OutOfMemoryException && !shutdown.IsCancellationRequested)
             {

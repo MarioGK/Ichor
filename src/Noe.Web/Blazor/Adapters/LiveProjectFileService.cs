@@ -10,6 +10,7 @@ namespace Noe.Web.Blazor.Adapters;
 public sealed partial class LiveProjectFileService(
     SqliteLiveWorkspaceStore store, LiveProjectRepoStore repos, LiveWorkspaceMutator mutator) : INoeProjectFileService
 {
+    public const string BotFilesAlias = "@bot";
     private const int MaxFiles = 1_000;
     private const int MaxBytes = 2 * 1024 * 1024;
     private static readonly UTF8Encoding Utf8 = new(false, true);
@@ -59,6 +60,15 @@ public sealed partial class LiveProjectFileService(
         var docs = db.Query("""
             SELECT path FROM app_drive_docs WHERE workspace_id=$0 AND project_id=$1 ORDER BY path LIMIT $2
             """, r => r.GetString(0), viewer.WorkspaceId.Value, projectId.Value, MaxFiles);
+        try
+        {
+            if (BotFiles(viewer, projectId) is { } bot)
+                files.AddRange(EnumerateFiles(bot, ct).Take(MaxFiles));
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            // Bot storage may be unavailable while repository and Drive files are still readable.
+        }
         files.AddRange(docs.Where(ValidDrivePath).Select(path => $"drive/{path}"));
         files.Sort(StringComparer.Ordinal);
         return Task.FromResult<IReadOnlyList<string>>(files);
@@ -118,7 +128,7 @@ public sealed partial class LiveProjectFileService(
     {
         ct.ThrowIfCancellationRequested();
         if (viewer.Role == WorkspaceRole.Viewer || !TrySplit(path, out var alias, out var relative)
-            || content.Length > MaxBytes || content.Contains('\0')) return false;
+            || alias == BotFilesAlias || content.Length > MaxBytes || content.Contains('\0')) return false;
         try
         {
             if (Utf8.GetByteCount(content) > MaxBytes) return false;
@@ -161,6 +171,15 @@ public sealed partial class LiveProjectFileService(
     private List<ProjectRepoSummary> Repositories(ViewerContext viewer, ProjectId projectId) =>
         store.Write(db => repos.List(db, viewer.WorkspaceId, projectId));
 
+    private ProjectRepoSummary? BotFiles(ViewerContext viewer, ProjectId projectId)
+    {
+        using var db = store.Open();
+        if (db.Text("SELECT project_id FROM app_projects WHERE workspace_id=$0 AND project_id=$1",
+            viewer.WorkspaceId.Value, projectId.Value) is null) return null;
+        return new ProjectRepoSummary("", projectId, BotFilesAlias,
+            BotFilePaths.Resolve(store.DataDirectory, viewer.WorkspaceId, projectId), null, "", false, default);
+    }
+
     private static bool TrySplit(string path, out string alias, out string relative)
     {
         int split = path.IndexOf('/');
@@ -188,7 +207,7 @@ public sealed partial class LiveProjectFileService(
 
     private string? Resolve(ViewerContext viewer, ProjectId projectId, string alias, string relative)
     {
-        var repo = Repositories(viewer, projectId).Find(r => r.Alias == alias);
+        var repo = alias == BotFilesAlias ? BotFiles(viewer, projectId) : Repositories(viewer, projectId).Find(r => r.Alias == alias);
         return repo is null ? null : Resolve(repo, relative);
     }
 

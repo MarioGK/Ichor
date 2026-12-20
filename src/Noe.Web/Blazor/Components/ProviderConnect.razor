@@ -168,7 +168,7 @@
                     }
                     else
                     {
-                        <label class="noe-field">@(choice.Kind == TeamSubscriptionKind.OpenCodeCli ? "Model ID (provider/model)" : cli ? "Model ID (auto uses the CLI default)" : "Model ID")
+                        <label class="noe-field">@(choice.Kind == TeamSubscriptionKind.OpenCodeCli ? "Model ID (provider/model)" : cli ? "Model ID (optional automatic selection)" : "Model ID")
                             <input class="noe-input" required placeholder="Model name from your provider" @bind="_model" />
                         </label>
                     }
