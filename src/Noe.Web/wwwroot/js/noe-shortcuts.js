@@ -207,6 +207,13 @@ export function handleKeyDown(event) {
   const binding = resolveBinding(event);
   if (binding) {
     const id = binding.id;
+    if (id === "bot.model") {
+      const button = document.querySelector(".noe-botpage .noe-vcomposer__modelbtn");
+      if (!button?.getClientRects().length || document.querySelector('[aria-modal="true"]')) return null;
+      event.preventDefault();
+      button.click();
+      return id;
+    }
     if (id.startsWith("worker.") || id.startsWith("panel.")) {
       if (!document.querySelector(".noe-botpage") || document.querySelector('[aria-modal="true"]')) return null;
       if (id !== "panel.toggle") {

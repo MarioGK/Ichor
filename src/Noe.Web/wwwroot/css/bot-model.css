@@ -92,6 +92,9 @@
 .noe-botpage .noe-vcomposer .noe-compact-commands { display: flex; gap: 8px; }
 .noe-botpage .noe-vcomposer .noe-vcomposer__morebtn { width: 40px; padding: 0; border: none; background: none; }
 
+.noe-vcomposer__modelbtn .noe-vcomposer__effort[hidden] { display: none !important; }
+.noe-model-scope .noe-default-badge { margin-inline: 0 6px; }
+.noe-vcomposer__popover--model :is(.noe-model-search, .noe-model-policy, .noe-vcomposer__effortgroup) { flex-shrink: 0; }
 .noe-default-badge { display: inline-block; font-size: 11px; padding: 1px 5px; margin-inline-start: 6px; background: var(--noe-action-soft); color: var(--noe-action); border-radius: 5px; }
 .noe-model-scope strong { color: var(--noe-text); font-weight: 600; }
 .noe-vcomposer__pickfoot button { background: transparent; border: 0; padding: 0; cursor: pointer; text-align: start; font: inherit; color: var(--noe-action); }

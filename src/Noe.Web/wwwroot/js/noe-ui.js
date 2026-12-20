@@ -224,20 +224,24 @@ export function openBotPicker(id) {
 }
 
 export function closeBotPicker(id) {
-  document.getElementById(id)?.hidePopover();
+  const picker = document.getElementById(id);
+  if (!picker?.matches(":popover-open")) return;
+  picker.hidePopover();
+  if (matchMedia("(pointer: fine)").matches)
+    picker.closest("form")?.querySelector("textarea[data-composer-ready]")?.focus({ preventScroll: true });
 }
 
 function wireBotPicker(form, signal) {
   const menu = form?.querySelector(".noe-vcomposer__popover--model");
   const button = form?.querySelector(".noe-vcomposer__modelbtn");
   if (!menu || !button) return;
-  const search = menu.querySelector("input[type=search]");
+  let search;
   function filter() {
-    const query = search?.value.toLowerCase().trim() ?? "";
+    const terms = (search?.value ?? "").trim().toLowerCase().split(/\s+/);
     let count = 0;
     for (const row of menu.querySelectorAll(".noe-vcomposer__pickitem")) {
-      row.hidden = ![row.textContent, row.dataset.model, row.dataset.provider]
-        .some(value => value?.toLowerCase().includes(query));
+      const text = [row.textContent, row.dataset.model, row.dataset.provider].join(" ").toLowerCase();
+      row.hidden = !terms.every(term => text.includes(term));
       if (!row.hidden) count++;
     }
     const empty = menu.querySelector(".noe-vcomposer__modellist .noe-model-empty");
@@ -245,15 +249,21 @@ function wireBotPicker(form, signal) {
   }
   function place() {
     const rect = button.getBoundingClientRect();
-    const anchor = Math.max(138, form.getBoundingClientRect().top);
-    const left = Math.max(10, Math.min(window.innerWidth - 390, rect.left));
-    menu.style.left = left + "px";
-    menu.style.bottom = Math.max(10, window.innerHeight - anchor + 8) + "px";
-    menu.style.maxHeight = (anchor - 18) + "px";
+    // The soft keyboard can shrink the visual viewport without resizing the page.
+    const view = window.visualViewport;
+    const top = view?.offsetTop ?? 0;
+    const bottom = top + (view?.height ?? innerHeight);
+    const anchor = form.getBoundingClientRect().top;
+    const edge = Math.min(bottom - 10, anchor - top < 340 ? bottom - 10 : anchor - 8);
+    menu.style.left = Math.max(10, Math.min(innerWidth - 390, rect.left)) + "px";
+    menu.style.bottom = Math.max(0, innerHeight - edge) + "px";
+    menu.style.maxHeight = Math.max(0, edge - top - 10) + "px";
   }
   menu.addEventListener("beforetoggle", event => {
     if (event.newState !== "open") return;
+    search = menu.querySelector("input[type=search]");
     if (search) search.value = "";
+    menu.scrollTop = 0;
     filter();
     place();
   }, { signal });
@@ -261,10 +271,25 @@ function wireBotPicker(form, signal) {
     if (menu.matches(":popover-open") && matchMedia("(pointer: fine)").matches)
       search?.focus({ preventScroll: true });
   }, { signal });
-  window.addEventListener("resize", () => { if (menu.matches(":popover-open")) place(); }, { signal });
-  search?.addEventListener("input", filter, { signal });
+  const reposition = () => { if (menu.matches(":popover-open")) place(); };
+  window.addEventListener("resize", reposition, { signal });
+  window.visualViewport?.addEventListener("resize", reposition, { signal });
+  window.visualViewport?.addEventListener("scroll", reposition, { signal });
+  menu.addEventListener("input", event => { if (event.target === search) filter(); }, { signal });
   menu.addEventListener("keydown", event => {
     if (event.isComposing) return;
+    if (event.target.matches("button[data-effort]")) {
+      const levels = [...menu.querySelectorAll("button[data-effort]:enabled")];
+      const step = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[event.key];
+      if (step && levels.length) {
+        event.preventDefault();
+        const next = levels[(levels.indexOf(event.target) + step + levels.length) % levels.length];
+        next.focus();
+        next.click();
+      }
+      return;
+    }
+    if (event.target !== search && !event.target.matches("[data-model]")) return;
     const rows = [...menu.querySelectorAll(".noe-vcomposer__pickitem:not([hidden]):enabled")];
     if (event.key === "Enter" && event.target === search) {
       event.preventDefault();

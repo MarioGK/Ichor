@@ -96,6 +96,7 @@ public static class CommandPaletteCatalog
 
             new("worker.next", "Next visible worker thread", "Threads", "alt+j"),
             new("worker.prev", "Previous visible worker thread", "Threads", "alt+k"),
+            new("bot.model", "Choose bot model and effort", "Projects", "mod+shift+m", AllowInEditable: true),
             new("panel.toggle", "Toggle project panel", "Navigation", "alt+b"),
             new("panel.expand", "Expand or restore project panel", "Navigation", "alt+m"),
             new("nav.back", "Go back", "Navigation", "mod+[", AllowInEditable: false),

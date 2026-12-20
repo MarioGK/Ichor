@@ -105,6 +105,23 @@ public sealed partial class T3ComposerTimelineTests
     }
 
     [Fact]
+    public async Task VoiceComposer_EmptyWorkspaceLinksToProviderSetupWithoutOfferingModelControls()
+    {
+        await using var provider = CreateStateProvider();
+        var teams = provider.GetRequiredService<INoeTeamSubscriptionService>();
+        teams.GetTeamCatalogAsync(Arg.Any<ViewerContext>(), Arg.Any<CancellationToken>())
+            .Returns(new TeamModelCatalogSnapshot(SeededIds.Workspace, "Karaziaki Lab", null, null, null, null, [], [], 1));
+        await provider.GetRequiredService<NoeAppState>().FocusProjectAsync("noe");
+
+        var html = await RenderAsync<VoiceComposer>(provider);
+        Assert.Contains("No models enabled", html, StringComparison.Ordinal);
+        Assert.Contains("href=\"/settings/team#noe-settings-providers\"", html, StringComparison.Ordinal);
+        Assert.DoesNotContain("Find a model", html, StringComparison.Ordinal);
+        Assert.DoesNotContain("Selecting a model pins it", html, StringComparison.Ordinal);
+        Assert.DoesNotContain("noe-vcomposer__effortopt", html, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task VoiceComposer_RendersCompactBuildPlanToggle()
     {
         var caps = new VoiceCapabilitiesDto(true, "openai", "gpt-5.5-audio", true, "whisper-large-v3", 10_000_000, ["audio/webm"], VoiceInputTier.ModelAudio);

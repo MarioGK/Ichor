@@ -37,7 +37,7 @@ Status counts use the first mark in each row's status cell (`✅ ⭐` counts as 
 | **Total** | | **170** | **32** | **70** | **50** | **8** | **10** |
 
 **Against the 160 T3 rows** (Noe-only ⭐ rows excluded): ✅ 32 (20%), 🟡 70 (44%), ❌ 50 (31%), ➖ 8 (5%).
-Counting every 🟡 as half, Noe covers about **41%** of the T3 surface enumerated here (baseline audit earlier today: 31%).
+Counting every 🟡 as half, Noe covers about **42%** of the T3 surface enumerated here (baseline audit earlier today: 31%).
 
 Noe uses one project bot across multiple repositories. The native runtime handles production chat,
 worker threads, tool calls and compaction. Its file tools can inspect and edit code. The runtime still
@@ -134,7 +134,7 @@ Production chat now runs on the **native agent engine** (`src/Noe.Host/Agents/*`
 | 4.3 | Chord shortcuts | — | ✅ | `g h/n/s/p` + `g <letter>` per settings section, 1.2 s chord window (`wwwroot/js/noe-shortcuts.js`, bindings from `CommandPaletteCatalog.KeyBindings`). |
 | 4.4 | User-configurable keybindings + settings page | `keybindings.ts`, `_chat.settings.keybindings.tsx` | ❌ | Fixed catalog; `?` / Mod+/ shows a read-only shortcut sheet. |
 | 4.5 | Thread jump 1–9, next/prev, recent | `thread.jump.*`, `thread.recent.*` | ✅ | Alt+Shift+1–9 jumps to a visible worker in sidebar order. Alt+J/K cycles through those workers. Alt+1–9 and Alt+Up/Down navigate projects. Alt+Backquote returns to the last visited thread or project. |
-| 4.6 | Sidebar toggle, right-panel toggle/maximize | `sidebar.toggle`, `rightPanel.*` | ✅ | Mod+B toggles the sidebar. Alt+B toggles the project panel. Alt+M expands or restores an open panel. |
+| 4.6 | Sidebar toggle, right-panel toggle/maximize | `sidebar.toggle`, `rightPanel.*` | ✅ | Mod+B toggles the sidebar. Alt+B toggles the project panel. Alt+M expands or restores an open panel. Ctrl/Cmd+Shift+M opens the bot model picker while drafting. |
 | 4.7 | Back/forward history, swipe navigation | `navigation.back/forward` | 🟡 | Mod+[ / Mod+]. Missing: swipe. |
 | 4.8 | Reopen closed view | | ❌ | — |
 | 4.9 | Saved views | `SavedViewsMenu.tsx` | ❌ | — |

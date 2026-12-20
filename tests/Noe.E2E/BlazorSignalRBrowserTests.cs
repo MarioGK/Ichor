@@ -571,14 +571,31 @@ public sealed class BlazorSignalRBrowserTests
             await page.GetByRole(AriaRole.Button, new() { Name = "Cancel reply" }).ClickAsync();
             await Assertions.Expect(field).ToHaveValueAsync("Keep this draft across model changes");
             var picker = page.Locator(".noe-vcomposer__modelbtn");
-            await picker.ClickAsync();
+            if (width == 1440)
+                await field.PressAsync("Control+Shift+m");
+            else
+                await picker.ClickAsync();
             var menu = page.Locator(".noe-vcomposer__popover--model");
             await Assertions.Expect(menu).ToBeVisibleAsync();
             await CaptureScreenshotIfEnabledAsync(page, $"model-picker-{width}x{height}.png");
             var search = menu.GetByRole(AriaRole.Searchbox);
-            await search.FillAsync("opus");
+            if (width == 390)
+            {
+                await page.SetViewportSizeAsync(width, 380);
+                await Assertions.Expect(menu).ToBeInViewportAsync(new() { Ratio = 0.99f });
+            }
+            await search.FillAsync("anthropic opus");
             await Assertions.Expect(menu.Locator("[data-model]:visible")).ToHaveCountAsync(1);
-            await menu.Locator("[data-model]:visible").ClickAsync();
+            if (width == 1440)
+            {
+                await search.PressAsync("Enter");
+                await Assertions.Expect(field).ToBeFocusedAsync();
+            }
+            else
+            {
+                await menu.Locator("[data-model]:visible").ClickAsync();
+                await page.SetViewportSizeAsync(width, height);
+            }
             await Assertions.Expect(menu).ToBeHiddenAsync();
             await Assertions.Expect(picker).ToContainTextAsync("Opus");
             await page.GetByRole(AriaRole.Button, new() { Name = "Undo bot model change" }).ClickAsync();
@@ -588,7 +605,10 @@ public sealed class BlazorSignalRBrowserTests
             await Assertions.Expect(picker).ToContainTextAsync("Opus");
             await Assertions.Expect(field).ToHaveValueAsync("Keep this draft across model changes");
             await picker.ClickAsync();
-            await menu.Locator("button[data-effort=high]").ClickAsync();
+            if (width == 1440)
+                await menu.Locator("button[data-effort=medium]").PressAsync("ArrowRight");
+            else
+                await menu.Locator("button[data-effort=high]").ClickAsync();
             await Assertions.Expect(picker).ToHaveAttributeAsync("data-effort", "high");
             await menu.Locator("[data-workspace-default]").ClickAsync();
             await Assertions.Expect(menu).ToBeHiddenAsync();
