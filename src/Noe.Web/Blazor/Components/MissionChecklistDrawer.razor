@@ -5,8 +5,10 @@
     <header class="noe-checklist__head">
         <button type="button" class="noe-checklist__toggle noe-blz-touch" aria-expanded="@(_expanded ? "true" : "false")"
                 aria-controls="noe-checklist-panel-@_instanceId" @onclick="ToggleExpanded">
-            <span id="noe-checklist-title-@_instanceId" class="noe-checklist__title">Mission checklist</span>
-            <span class="noe-checklist__summary noe-num">@(View.TotalCount > 0 ? View.Summary : "No tasks yet")</span>
+            <span class="noe-checklist__heading">
+                <span id="noe-checklist-title-@_instanceId" class="noe-checklist__title">Mission checklist</span>
+                <span class="noe-checklist__summary noe-num" data-needs-you="@(View.NeedsYouCount > 0 ? "true" : "false")">@(View.TotalCount > 0 ? View.Summary : "No tasks yet")</span>
+            </span>
             <span class="noe-checklist__chevron" aria-hidden="true"></span>
         </button>
         <div class="noe-checklist__progress" role="progressbar" aria-label="Checklist progress"
@@ -35,36 +37,66 @@
                 var current = mission.Steps.FirstOrDefault(step => step.Status == WorkItemStatus.NeedsYou)
                     ?? mission.Steps.FirstOrDefault(step => step.Status == WorkItemStatus.Running)
                     ?? mission.Steps.FirstOrDefault(step => step.Status != WorkItemStatus.Done);
-                var status = mission.NeedsYouCount > 0 ? "Needs you"
-                    : mission.FailedCount > 0 ? "Needs attention"
-                    : mission.RunningCount > 0 ? "In progress"
-                    : mission.DoneCount == mission.Total ? "Complete"
-                    : "Planned";
-                var showDone = _showCompleted;
+                var (status, missionState) = mission.NeedsYouCount > 0 ? ("Needs you", "needs-you")
+                    : mission.FailedCount > 0 ? ("Needs attention", "failed")
+                    : mission.RunningCount > 0 ? ("In progress", "running")
+                    : mission.DoneCount == mission.Total ? ("Complete", "done")
+                    : ("Planned", "todo");
+                var showDone = _showCompleted || mission.DoneCount == mission.Total;
                 var hiddenDone = showDone ? 0 : mission.DoneCount;
-                <article class="noe-mission" data-mission-id="@mission.MissionId" @key="mission.MissionId">
+                var open = IsMissionOpen(mission);
+                var stepsId = $"noe-mission-steps-{_instanceId}-{mission.MissionId.GetHashCode(StringComparison.Ordinal):x8}";
+                <article class="noe-mission" data-mission-id="@mission.MissionId" data-state="@missionState" data-open="@(open ? "true" : "false")" @key="mission.MissionId">
                     <header class="noe-mission__head">
-                        <h3 class="noe-mission__title">@mission.Title</h3>
-                        <span class="noe-mission__status">@status</span>
-                        <span class="noe-mission__count noe-num" title="@($"{mission.DoneCount} of {mission.Total} steps completed")">@mission.DoneCount/@mission.Total</span>
+                        <div class="noe-mission__ring" role="progressbar" aria-label="@($"{mission.Title} progress")"
+                             aria-valuemin="0" aria-valuemax="100" aria-valuenow="@mission.ProgressPercent"
+                             aria-valuetext="@($"{mission.DoneCount} of {mission.Total} steps done")">
+                            <svg viewBox="0 0 36 36" aria-hidden="true" focusable="false">
+                                <circle class="noe-mission__ringtrack" cx="18" cy="18" r="15.5" />
+                                <circle class="noe-mission__ringfill" cx="18" cy="18" r="15.5" pathLength="100"
+                                        stroke-dasharray="@($"{mission.ProgressPercent} 100")" />
+                            </svg>
+                            <span class="noe-mission__count noe-num">@mission.DoneCount/@mission.Total</span>
+                        </div>
+                        <h3 class="noe-mission__heading">
+                            <button type="button" class="noe-mission__toggle noe-blz-touch" aria-expanded="@(open ? "true" : "false")"
+                                    aria-controls="@stepsId" @onclick="() => ToggleMission(mission)">
+                                <span class="noe-mission__title">@mission.Title</span>
+                                <span class="noe-mission__meta">
+                                    <span class="noe-mission__status">@status</span>
+                                    <span class="noe-mission__pct noe-num">@mission.ProgressPercent% complete</span>
+                                </span>
+                                <span class="noe-checklist__chevron noe-mission__chevron" aria-hidden="true"></span>
+                            </button>
+                        </h3>
                     </header>
-                    <div class="noe-mission__progress" aria-hidden="true"><span style="@($"width:{mission.ProgressPercent}%")"></span></div>
-                    <ol class="noe-mission__steps" role="list">
+                    <div class="noe-mission__segments" aria-hidden="true">
                         @for (var i = 0; i < mission.Steps.Count; i++)
                         {
-                            var step = mission.Steps[i];
-                            var number = i + 1;
-                            if (step.Status == WorkItemStatus.Done && !showDone)
-                                continue;
-                            <ChecklistStep Item="step" @key="step.WorkItemId" Number="number" IsCurrent="@(step == current)" ProjectSlug="@Slug" OnApprove="Approval" Now="Now" />
+                            var seg = mission.Steps[i];
+                            <span class="noe-mission__seg" data-state="@NoeMissionChecklist.StateToken(seg.Status)"
+                                  title="@($"{i + 1}. {seg.Title} · {NoeMissionChecklist.StatusLabel(seg.Status)}")"></span>
                         }
-                    </ol>
-                    @if (hiddenDone > 0)
+                    </div>
+                    @if (open)
                     {
-                        <button type="button" class="noe-mission__donecollapsed" @onclick="() => _showCompleted = true">
-                            <span class="noe-mstep__box" data-state="done" aria-hidden="true">✓</span>
-                            @hiddenDone @(hiddenDone == 1 ? "step" : "steps") done
-                        </button>
+                        <ol id="@stepsId" class="noe-mission__steps" role="list">
+                            @for (var i = 0; i < mission.Steps.Count; i++)
+                            {
+                                var step = mission.Steps[i];
+                                var number = i + 1;
+                                if (step.Status == WorkItemStatus.Done && !showDone)
+                                    continue;
+                                <ChecklistStep Item="step" @key="step.WorkItemId" Number="number" IsCurrent="@(step == current)" ProjectSlug="@Slug" OnApprove="Approval" Now="Now" />
+                            }
+                        </ol>
+                        @if (hiddenDone > 0)
+                        {
+                            <button type="button" class="noe-mission__donecollapsed" @onclick="() => _showCompleted = true">
+                                <span class="noe-mstep__box" data-state="done" aria-hidden="true">✓</span>
+                                @hiddenDone @(hiddenDone == 1 ? "step" : "steps") done
+                            </button>
+                        }
                     }
                 </article>
             }
@@ -110,6 +142,7 @@
     private bool _expanded;
     private bool _showCompleted;
     private bool _initialized;
+    private readonly Dictionary<string, bool> _missionOpen = new(StringComparer.Ordinal);
 
     /// <summary>Explicit snapshot (tests / previews); defaults to the focused Project's live workboard.</summary>
     [Parameter] public WorkboardSnapshot? Snapshot { get; set; }
@@ -142,6 +175,12 @@
     }
 
     private void ToggleExpanded() => _expanded = !_expanded;
+
+    // Missions start open while they still have work; finished ones fold down to their progress header.
+    private bool IsMissionOpen(NoeMission mission) =>
+        _missionOpen.TryGetValue(mission.MissionId, out var open) ? open : mission.DoneCount < mission.Total;
+
+    private void ToggleMission(NoeMission mission) => _missionOpen[mission.MissionId] = !IsMissionOpen(mission);
 
     private Task ApproveAsync(WorkItemSummary item) =>
         Showcase ? Task.CompletedTask : State.ApproveWorkItemAsync(item.WorkItemId);

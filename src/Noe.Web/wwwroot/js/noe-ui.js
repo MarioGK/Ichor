@@ -206,6 +206,10 @@ export function scrollToBottom(el) {
   if (el) el.scrollTop = el.scrollHeight;
 }
 
+export function scrollToTop(el) {
+  if (el) el.scrollTop = 0;
+}
+
 // ---------------------------------------------------------------------------- mobile drawer and project sheet
 
 const mobileShell = globalThis.matchMedia?.("(max-width: 860px)");
