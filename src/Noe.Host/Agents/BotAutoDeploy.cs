@@ -9,8 +9,17 @@ using Noe.Web.Projections.Live;
 namespace Noe.Host.Agents;
 
 /// <summary>Opt-in per installation. Only an owner's successful build turn can publish its own edits.</summary>
-internal sealed class BotAutoDeploy
+internal sealed class BotAutoDeploy : IDisposable
 {
+    // One configured checkout per host. Keep owner turns on it ordered across thread IDs.
+    private static readonly SemaphoreSlim CheckoutGate = new(1, 1);
+    private int _disposed;
+
+    public void Dispose()
+    {
+        if (Interlocked.Exchange(ref _disposed, 1) == 0) CheckoutGate.Release();
+    }
+
     private sealed record Target(string Workspace, string Project, string Checkout, string Origin, string? PushOrigin = null);
     private readonly Dictionary<string, byte[]> _writes = new(StringComparer.Ordinal);
     private readonly NoeToolContext _context;
@@ -34,23 +43,37 @@ internal sealed class BotAutoDeploy
                 return null;
 
             var run = new BotAutoDeploy(target, context);
-            if (!await run.ValidTargetAsync(ct) || await run.GitAsync(ct, "status", "--porcelain", "--untracked-files=normal") != "")
-                return run;
-            await context.RequireWriteAsync(ct);
-            // Keep a dedicated checkout current, without rebasing or discarding local work.
-            if (await run.GitAsync(ct, "fetch", "--no-tags", "origin", "refs/heads/main") is null)
-                return run;
-            string? remote = await run.GitAsync(ct, "rev-parse", "FETCH_HEAD");
-            if (remote is not { Length: 40 or 64 }) return run;
-            if (await run.GitAsync(ct, "rev-parse", "HEAD") != remote &&
-                await run.GitAsync(ct, "merge", "--ff-only", remote) is null) return run;
-            if (await run.GitAsync(ct, "rev-parse", "HEAD") == remote) run._base = remote;
+            await CheckoutGate.WaitAsync(ct);
+            try
+            {
+                await run.PrepareAsync(ct);
+            }
+            catch
+            {
+                run.Dispose();
+                throw;
+            }
             return run;
         }
         catch (Exception ex) when (ex is IOException or JsonException or InvalidOperationException or UnauthorizedAccessException or System.ComponentModel.Win32Exception)
         {
             return null;
         }
+    }
+
+    private async Task PrepareAsync(CancellationToken ct)
+    {
+        if (!await ValidTargetAsync(ct) || await GitAsync(ct, "status", "--porcelain", "--untracked-files=normal") != "")
+            return;
+        await _context.RequireWriteAsync(ct);
+        // Keep a dedicated checkout current, without rebasing or discarding local work.
+        if (await GitAsync(ct, "fetch", "--no-tags", "origin", "refs/heads/main") is null)
+            return;
+        string? remote = await GitAsync(ct, "rev-parse", "FETCH_HEAD");
+        if (remote is not { Length: 40 or 64 }) return;
+        if (await GitAsync(ct, "rev-parse", "HEAD") != remote &&
+            await GitAsync(ct, "merge", "--ff-only", remote) is null) return;
+        if (await GitAsync(ct, "rev-parse", "HEAD") == remote) _base = remote;
     }
 
     internal void Track(string relativePath, string content) =>
@@ -99,6 +122,16 @@ internal sealed class BotAutoDeploy
             var revision = await GitAsync(ct, "rev-parse", "HEAD");
             if (revision is not { Length: 40 or 64 } || await GitAsync(ct, "rev-parse", "HEAD^") != _base)
                 return Skipped;
+            // Git commit --only reads the worktree. Recheck the immutable blobs before pushing
+            // in case an editor or other process changed a file while the commit was being made.
+            foreach (var (path, hash) in _writes)
+            {
+                var blob = await NoeGitCli.RunAsync(_target.Checkout, ["cat-file", "blob", revision + ":" + path],
+                    TimeSpan.FromSeconds(10), ct, readOnly: true);
+                if (!blob.Ok || !SHA256.HashData(Encoding.UTF8.GetBytes(blob.Stdout)).AsSpan().SequenceEqual(hash))
+                    return Skipped;
+            }
+            if (!await ValidTargetAsync(ct)) return Skipped;
             await _context.RequireWriteAsync(ct);
             return await GitAsync(ct, "push", "origin", revision + ":refs/heads/main") is not null
                 ? $"Published {revision[..12]} to main. Deployment follows successful CI."

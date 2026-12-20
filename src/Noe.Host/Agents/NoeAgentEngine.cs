@@ -256,7 +256,7 @@ public sealed class NoeAgentEngine(
             var botProject = request.BotProject ?? request.ToolContext?.Project;
             var botRoot = botProject is { } project ? BotFilePaths.Resolve(
                 Path.GetDirectoryName(store.Root)!, request.Workspace, project) : null;
-            var deployment = request.AllowWrites && request.ToolContext is { } tools && tools.Workspace == request.Workspace
+            using var deployment = request.AllowWrites && request.ToolContext is { } tools && tools.Workspace == request.Workspace
                 ? await BotAutoDeploy.BeginAsync(Path.GetDirectoryName(store.Root)!, tools, request.WorkingDirectory, run.Cancel.Token)
                 : null;
             var authority = new NoeToolAuthority(request.WorkingDirectory, request.AllowWrites,

@@ -14,7 +14,7 @@ public sealed class BotAutoDeployTests
     {
         using var fixture = new GitFixture();
         await fixture.InitializeAsync();
-        var publisher = Assert.IsType<BotAutoDeploy>(await fixture.BeginAsync());
+        using var publisher = Assert.IsType<BotAutoDeploy>(await fixture.BeginAsync());
 
         await File.WriteAllTextAsync(Path.Combine(fixture.Checkout, "requested.txt"), "bot edit");
         publisher.Track("requested.txt", "bot edit");
@@ -45,19 +45,32 @@ public sealed class BotAutoDeployTests
         using var fixture = new GitFixture();
         await fixture.InitializeAsync();
         string before = await fixture.GitAsync(fixture.Origin, "rev-parse", "main");
-        var publisher = Assert.IsType<BotAutoDeploy>(await fixture.BeginAsync());
+        using var publisher = Assert.IsType<BotAutoDeploy>(await fixture.BeginAsync());
         Assert.Null(await publisher.PublishAsync(default));
+        publisher.Dispose();
         Assert.Equal(before, await fixture.GitAsync(fixture.Origin, "rev-parse", "main"));
 
         await File.WriteAllTextAsync(Path.Combine(fixture.Checkout, "unrelated.txt"), "already dirty");
-        var paused = Assert.IsType<BotAutoDeploy>(await fixture.BeginAsync());
+        using var paused = Assert.IsType<BotAutoDeploy>(await fixture.BeginAsync());
         await File.WriteAllTextAsync(Path.Combine(fixture.Checkout, "requested.txt"), "new");
         paused.Track("requested.txt", "new");
         Assert.Contains("paused", await paused.PublishAsync(default));
         Assert.Equal(before, await fixture.GitAsync(fixture.Origin, "rev-parse", "main"));
     }
 
-    private sealed class GitFixture : IDisposable
+    [Fact]
+    public async Task OwnerTurnsInDifferentThreadsCannotPrepareTheSameCheckoutTogether()
+    {
+        using var fixture = new GitFixture();
+        await fixture.InitializeAsync();
+        using var first = Assert.IsType<BotAutoDeploy>(await fixture.BeginAsync());
+        using var deadline = new CancellationTokenSource(TimeSpan.FromMilliseconds(200));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => fixture.BeginAsync(thread: "other", ct: deadline.Token));
+        first.Dispose();
+        using var next = Assert.IsType<BotAutoDeploy>(await fixture.BeginAsync(thread: "other"));
+    }
+
+    internal sealed class GitFixture : IDisposable
     {
         private readonly DirectoryInfo _root = Directory.CreateTempSubdirectory("noe-auto-publish-");
         public string Checkout => Path.Combine(_root.FullName, "checkout");
@@ -83,12 +96,12 @@ public sealed class BotAutoDeployTests
         }
 
         public Task<BotAutoDeploy?> BeginAsync(string workspace = "ws", string project = "proj",
-            WorkspaceRole role = WorkspaceRole.Owner, bool allowWrites = true)
+            WorkspaceRole role = WorkspaceRole.Owner, bool allowWrites = true, string thread = "thread", CancellationToken ct = default)
         {
             var viewer = new ViewerContext(new("owner"), "Owner", "owner", new WorkspaceId(workspace), role);
-            var context = new NoeToolContext(viewer.WorkspaceId, new ProjectId(project), new ThreadId("thread"),
+            var context = new NoeToolContext(viewer.WorkspaceId, new ProjectId(project), new ThreadId(thread),
                 allowWrites, _ => Task.FromResult<ViewerContext?>(viewer), _ => Task.CompletedTask);
-            return BotAutoDeploy.BeginAsync(_root.FullName, context, Checkout, default);
+            return BotAutoDeploy.BeginAsync(_root.FullName, context, Checkout, ct);
         }
 
         public async Task<string> GitAsync(string directory, params string[] arguments)

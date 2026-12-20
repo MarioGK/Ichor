@@ -718,7 +718,18 @@ public sealed class BlazorSignalRBrowserTests
                 }
                 """), $"The inbox should fill its content pane at {width}px.");
             var decision = page.Locator(".noe-needscard[data-kind=decision]").First;
-            await Assertions.Expect(decision.GetByRole(AriaRole.Button, new() { Name = "Send answer" })).ToBeDisabledAsync();
+            var answer = decision.GetByRole(AriaRole.Textbox, new() { Name = "Your answer" });
+            await Assertions.Expect(answer).ToBeHiddenAsync();
+            await decision.GetByRole(AriaRole.Button, new() { Name = "Reply", Exact = true }).ClickAsync();
+            var send = decision.GetByRole(AriaRole.Button, new() { Name = "Send answer" });
+            await Assertions.Expect(send).ToBeDisabledAsync();
+            await answer.FillAsync("A draft answer");
+            await Assertions.Expect(send).ToBeEnabledAsync();
+            await decision.GetByRole(AriaRole.Button, new() { Name = "Hide reply" }).ClickAsync();
+            await Assertions.Expect(answer).ToBeHiddenAsync();
+            await decision.GetByRole(AriaRole.Button, new() { Name = "Continue reply" }).ClickAsync();
+            await Assertions.Expect(answer).ToHaveValueAsync("A draft answer");
+            await decision.GetByRole(AriaRole.Button, new() { Name = "Hide reply" }).ClickAsync();
             await Assertions.Expect(page.Locator(".noe-needscard[data-kind=approval], .noe-needscard[data-kind=policy]")).ToHaveCountAsync(0);
             await Assertions.Expect(decision).ToHaveCSSAsync("opacity", "1");
             await CaptureScreenshotIfEnabledAsync(page, $"inbox-{width}x{height}.png");

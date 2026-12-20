@@ -104,7 +104,10 @@
                                                 <ProviderBrand Provider="@ModelProviderType(option.ProviderKey)" Fallback="cpu" Compact="true" />
                                             </span>
                                             <span class="noe-vcomposer__picklabel">@option.DisplayName
-                                                @if (option.SupportsAudioInput) { <span class="noe-default-badge">Audio</span> }
+                                                @if (option.SupportsAudioInput && !option.DisplayName.Contains("audio", StringComparison.OrdinalIgnoreCase))
+                                                {
+                                                    <span class="noe-default-badge">Audio</span>
+                                                }
                                             </span>
                                             @if (selected) { <NoeIcon Name="check" Size="NoeSize.Sm" /> }
                                         </button>
@@ -118,15 +121,6 @@
                     </div>
                 </div>
             </div>
-            @if (State.WorkspaceModel is not null && State.Viewer?.Role != WorkspaceRole.Viewer)
-            {
-                <div class="noe-model-policy" role="group" aria-label="Bot model selection">
-                    <button type="button" aria-pressed="@(State.BotModel?.Model is null ? "true" : "false")"
-                            disabled="@(!CanChooseModel)" data-workspace-default @onclick="() => SelectModelAsync(null)">Follow default</button>
-                    <button type="button" aria-pressed="@(State.BotModel?.Model is not null ? "true" : "false")"
-                            disabled="@(!CanChooseModel || SelectedModel is null)" @onclick="() => SelectModelAsync(SelectedModel)">Pin current model</button>
-                </div>
-            }
             <div class="noe-vcomposer__effortgroup" role="radiogroup" aria-label="Reasoning effort">
                 <span class="noe-vcomposer__effortlabel noe-faint">Effort</span>
                 <div class="noe-vcomposer__effortseg">
@@ -166,7 +160,20 @@
         <div class="noe-vcomposer__pickfoot">
             @if (HasModels)
             {
-                <span aria-live="polite">@(_savingModel ? "Saving…" : State.Viewer?.Role == WorkspaceRole.Viewer ? "View only" : "Selecting a model pins it")</span>
+                @if (State.WorkspaceModel is not null && State.Viewer?.Role != WorkspaceRole.Viewer && !_savingModel)
+                {
+                    <button type="button" class="noe-model-workspace-default"
+                            aria-pressed="@(State.BotModel?.Model is null ? "true" : "false")"
+                            title="Follow the workspace model default"
+                            disabled="@(!CanChooseModel)" data-workspace-default @onclick="() => SelectModelAsync(null)">
+                        @if (State.BotModel?.Model is null) { <NoeIcon Name="check" Size="NoeSize.Xs" /> }
+                        Workspace default
+                    </button>
+                }
+                else
+                {
+                    <span aria-live="polite">@(_savingModel ? "Saving…" : State.Viewer?.Role == WorkspaceRole.Viewer ? "View only" : "")</span>
+                }
                 <a class="noe-vcomposer__picklink" href="/settings/team">Manage models</a>
             }
             else if (State.Viewer?.Role == WorkspaceRole.Owner)

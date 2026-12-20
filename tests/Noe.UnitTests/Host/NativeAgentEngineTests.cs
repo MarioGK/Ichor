@@ -33,6 +33,34 @@ public sealed class NativeAgentEngineTests : IDisposable
     private readonly string _repo;
 
     [Fact]
+    public async Task SuccessfulOwnerTurnPublishesItsEditAndKeepsItsPlanOutsideGit()
+    {
+        using var fixture = new BotAutoDeployTests.GitFixture();
+        await fixture.InitializeAsync();
+        await File.WriteAllTextAsync(Path.Combine(_root.FullName, "auto-deploy.json"),
+            JsonSerializer.Serialize(new { workspace = TeamA.Value, project = "project", checkout = fixture.Checkout, origin = fixture.Origin }));
+        var owner = new ViewerContext(new("owner"), "Owner", "owner", TeamA, WorkspaceRole.Owner);
+        var context = new NoeToolContext(TeamA, new("project"), new("thr-1"), true,
+            _ => Task.FromResult<ViewerContext?>(owner), _ => Task.CompletedTask);
+
+        _model.Script(ScriptedModel.Events(
+            new NoeModelEvent.ToolCall("c1", "write_file", """{"path":"@bot/plans/next.md","content":"plan"}"""),
+            new NoeModelEvent.ToolCall("c2", "write_file", """{"path":"requested.txt","content":"new content"}"""),
+            new NoeModelEvent.Completed(NoeStopReason.ToolUse)));
+        _model.Script(ScriptedModel.Events(new NoeModelEvent.TextDelta("Updated"),
+            new NoeModelEvent.Completed(NoeStopReason.EndTurn)));
+        var result = await _engine.RunAsync(Request("Update the project") with
+            { WorkingDirectory = fixture.Checkout, ToolContext = context }, Ct);
+
+        Assert.True(result.Succeeded);
+        Assert.Contains("Published ", result.Outcome!.Output);
+        Assert.Equal("new content", await fixture.GitAsync(fixture.Origin, "show", "main:requested.txt"));
+        Assert.Equal("requested.txt", (await fixture.GitAsync(fixture.Origin, "diff", "--name-only", "main^", "main")).Trim());
+        var root = BotFilePaths.Resolve(_root.FullName, TeamA, new("project"));
+        Assert.Equal("plan", await File.ReadAllTextAsync(Path.Combine(root, "plans", "next.md")));
+    }
+
+    [Fact]
     public async Task ProjectBotFilesArePersistentAndWorkspaceScoped()
     {
         ProjectId project = new("project-one");

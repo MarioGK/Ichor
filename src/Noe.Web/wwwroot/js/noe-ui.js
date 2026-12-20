@@ -244,16 +244,21 @@ export function revealWorker(id) {
 
 export function syncSidePane() {
   const pane = document.querySelector(".noe-botpage .noe-sidepane");
-  const tab = pane?.querySelector('[role="tab"][aria-selected="true"]');
+  const tab = pane?.querySelector('.noe-sidepane__tab[aria-selected="true"]');
   tab?.scrollIntoView({ block: "nearest", inline: "nearest" });
   if (!pane || !mobileShell?.matches) {
     if (trap?.container.matches(".noe-sidepane")) releaseFocus();
   } else if (trap?.container !== pane) {
-    trapFocus(pane);
+    trapFocus(pane, tab);
+  } else {
+    const focused = document.activeElement;
+    if (focused !== tab && pane.contains(focused) && focused.matches(".noe-sidepane__tab")) {
+      tab?.focus({ preventScroll: true });
+    }
   }
 }
 
-export function trapFocus(container) {
+export function trapFocus(container, initialFocus) {
   releaseFocus();
   if (!container) return;
   const previous = document.activeElement;
@@ -275,7 +280,7 @@ export function trapFocus(container) {
   };
   container.addEventListener("keydown", onKey, { signal: controller.signal });
   trap = { container, controller, previous };
-  const firstFocusable = container.querySelector('[role="tab"][aria-selected="true"]') ?? container.querySelector(FOCUSABLE);
+  const firstFocusable = initialFocus ?? container.querySelector('[role="tab"][aria-selected="true"]') ?? container.querySelector(FOCUSABLE);
   firstFocusable?.focus({ preventScroll: true });
 }
 

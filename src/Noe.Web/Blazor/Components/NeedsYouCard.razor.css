@@ -1,0 +1,7 @@
+.noe-needscard__reply {
+    align-self: flex-start;
+}
+
+.noe-needscard__reply-panel {
+    width: min(100%, 36rem);
+}

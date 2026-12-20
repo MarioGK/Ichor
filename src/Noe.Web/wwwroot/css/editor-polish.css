@@ -769,11 +769,12 @@
 
 @media (max-width: 860px) {
   .noe-sidepane .noe-sidepane__tabs {
-    display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 2px; margin: 0;
+    display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4px; margin: 0;
   }
   .noe-sidepane .noe-sidepane__tabs .noe-sidepane__tab {
     width: auto; min-width: 0; padding: 0 2px; gap: 5px; justify-content: center;
   }
+  .noe-sidepane .noe-sidepane__tab:focus-visible { outline-offset: -2px; }
   .noe-sidepane .noe-sidepane__tab .noe-sidepane__tablabel { display: inline; font-size: 13px; }
   .noe-sidepane .noe-sidepane__tabs .noe-sidepane__close { position: static; margin: 0; justify-self: center; }
   .noe-sidepane__tab .noe-botpage__toolbadge { display: none; }

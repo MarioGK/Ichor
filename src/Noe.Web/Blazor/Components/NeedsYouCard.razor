@@ -42,11 +42,18 @@
     }
     else
     {
-        <form class="noe-needscard__answer" @onsubmit="() => AnswerAsync(_answer)" @onsubmit:preventDefault>
-            <label class="noe-sr-only" for="@($"ny-a-{_id}")">Your answer</label>
-            <textarea id="@($"ny-a-{_id}")" class="noe-textarea" rows="2" placeholder="Answer the bot…" @bind="_answer" @bind:event="oninput"></textarea>
-            <button type="submit" class="noe-btn noe-btn--accent noe-blz-touch" disabled="@(_busy || string.IsNullOrWhiteSpace(_answer))">Send answer</button>
-        </form>
+        <button type="button" class="noe-btn noe-btn--sm noe-blz-touch noe-reply-btn noe-needscard__reply"
+                aria-expanded="@(_replyOpen ? "true" : "false")" aria-controls="@($"ny-reply-{_id}")"
+                @onclick="() => _replyOpen = !_replyOpen">
+            @(_replyOpen ? "Hide reply" : string.IsNullOrWhiteSpace(_answer) ? "Reply" : "Continue reply")
+        </button>
+        <div id="@($"ny-reply-{_id}")" class="noe-needscard__reply-panel" hidden="@(!_replyOpen)">
+            <form class="noe-needscard__answer" @onsubmit="() => AnswerAsync(_answer)" @onsubmit:preventDefault>
+                <label class="noe-sr-only" for="@($"ny-a-{_id}")">Your answer</label>
+                <textarea id="@($"ny-a-{_id}")" class="noe-textarea" rows="2" placeholder="Answer the bot…" @bind="_answer" @bind:event="oninput"></textarea>
+                <button type="submit" class="noe-btn noe-btn--accent noe-blz-touch" disabled="@(_busy || string.IsNullOrWhiteSpace(_answer))">Send answer</button>
+            </form>
+        </div>
     }
 </article>
 
@@ -55,6 +62,7 @@
     private readonly string _id = Guid.NewGuid().ToString("N")[..8];
     private string _answer = string.Empty;
     private bool _busy;
+    private bool _replyOpen;
 
     [Parameter, EditorRequired] public NeedsYouSummary Request { get; set; } = default!;
     [Parameter] public EventCallback<NeedsYouSummary> OnReply { get; set; }
