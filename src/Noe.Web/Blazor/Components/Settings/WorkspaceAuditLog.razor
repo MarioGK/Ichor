@@ -108,8 +108,16 @@
 
     private static string ActionLabel(string action)
     {
-        if (string.Equals(action, "pow.verify", StringComparison.OrdinalIgnoreCase))
-            return "Verify proof of work";
+        switch (action.ToLowerInvariant())
+        {
+            case "pow.verify": return "Verify proof of work";
+            case "needs_you.claim": return "Claim a decision";
+            case "sandbox.sleep": return "Put sandbox to sleep";
+            case "sandbox.wake": return "Wake sandbox";
+            case "share.create": return "Create a sharing link";
+            case "policy.activate": return "Activate workspace policy";
+            case "secret.rotate": return "Rotate a secret";
+        }
 
         var label = action.Replace('.', ' ').Replace('_', ' ').Replace('-', ' ');
         return label.Length == 0 ? "Activity" : char.ToUpperInvariant(label[0]) + label[1..];

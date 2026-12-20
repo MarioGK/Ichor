@@ -80,10 +80,32 @@
 @media (max-width: 640px) {
   .noe-botpage .noe-vcomposer__toolbar { gap: 0; padding-inline: 2px; }
   .noe-botpage .noe-vcomposer__left { gap: 0; }
-  .noe-botpage .noe-vcomposer__modelbtn { height: 44px; }
+  .noe-botpage .noe-vcomposer .noe-vcomposer__modelbtn {
+    min-height: 44px;
+    height: auto;
+    padding-inline: 2px;
+    gap: 3px;
+  }
+  .noe-botpage .noe-vcomposer .noe-vcomposer__modelbtn .noe-vcomposer__modelname {
+    white-space: normal;
+    overflow-wrap: anywhere;
+    line-height: 1.15;
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+  }
+  .noe-botpage .noe-vcomposer__modelbtn .noe-vcomposer__caret { display: none; }
   .noe-vcomposer__modebtn .noe-icon { display: none; }
   .noe-vcomposer__popover--model .noe-vcomposer__effortopt { min-height: 42px; }
   .noe-model-search input { font-size: 16px; }
+}
+
+@media (max-width: 370px) {
+  .noe-botpage .noe-vcomposer .noe-vcomposer__modelbtn .noe-vcomposer__effort { display: none; }
+}
+
+@media (max-width: 335px) {
+  .noe-botpage .noe-vcomposer .noe-vcomposer__modelbtn .noe-provider-brand { display: none; }
 }
 
 /* Put secondary actions in the controls menu at every width. */

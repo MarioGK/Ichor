@@ -57,6 +57,13 @@ async function check() {
     await ready();
     const draft = page.locator("textarea[data-composer-ready]");
     await draft.waitFor();
+    for (const width of [320, 360, 390]) {
+      await page.setViewportSize({ width, height: 844 });
+      const name = page.locator(".noe-vcomposer__modelbtn .noe-vcomposer__modelname");
+      assert.ok(await name.evaluate(el => el.clientWidth > 0 && el.scrollWidth <= el.clientWidth + 1 &&
+        el.scrollHeight <= el.clientHeight + 1), "Show the selected model at " + width);
+    }
+    await page.setViewportSize(desktop);
     const copy = page.locator(".noe-mdcode__text button[data-noe-copy]").first();
     await copy.click();
     const snippet = await copy.evaluate(button => button.previousElementSibling.textContent);
@@ -123,6 +130,13 @@ async function check() {
       assert.equal(await demo.locator(".noe-mstep").count(), labels.length);
       assert.equal(await demo.locator("a, form, button[type=submit]").count(), 0);
       assert.equal(await demo.getByText("Project repositories").count(), 0);
+      const running = demo.locator('.noe-mstep[data-state="running"]');
+      assert.ok(await running.evaluate(row => {
+        const top = cls => row.querySelector(cls).getBoundingClientRect().top;
+        const update = row.querySelector(".noe-mstep__heartbeattext");
+        return Math.abs(top(".noe-mstep__num") - top(".noe-mstep__title")) < 2 &&
+          update.scrollWidth <= update.clientWidth + 1 && update.scrollHeight <= update.clientHeight + 1;
+      }), "Keep step numbers with titles and show the whole worker update");
       await demo.getByRole("button", { name: "Settings", exact: true }).click();
       await demo.getByRole("heading", { name: "Shared account limits" }).waitFor();
       const sections = demo.locator(".showcase-settings__nav button");
