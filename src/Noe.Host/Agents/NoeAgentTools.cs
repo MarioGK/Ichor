@@ -19,7 +19,8 @@ public sealed record NoeToolAuthority(
     Func<CancellationToken, Task> RequireWriteAsync,
     IReadOnlyCollection<string> Secrets,
     IReadOnlyList<string>? WriteScope = null,
-    LiveBotDelegation? Delegation = null)
+    LiveBotDelegation? Delegation = null,
+    NoeToolContext? ToolContext = null)
 {
     public static NoeToolAuthority ReadOnly(string root) =>
         new(root, false, static _ => Task.CompletedTask, []);
@@ -32,7 +33,7 @@ public sealed record NoeToolResult(string Content, bool IsError);
 /// writes pass the protected-path policy and the run's authority fence, and output is size capped and
 /// redacted before the model or transcript sees it. There is deliberately no shell: commands need a sandbox.
 /// </summary>
-public sealed class NoeAgentTools(ISecretRedactor redactor)
+public sealed class NoeAgentTools(ISecretRedactor redactor, NoeToolCatalog? catalog = null)
 {
     public const int MaxReadBytes = 256 * 1024;
     public const int MaxWriteBytes = 1024 * 1024;
@@ -58,19 +59,21 @@ public sealed class NoeAgentTools(ISecretRedactor redactor)
     public static IReadOnlyList<NoeToolSpec> ReadOnlySpecs { get; } =
         Specs.Where(s => s.Name is "read_file" or "list_files" or "search").ToArray();
 
-    private static IReadOnlyList<NoeToolSpec> DelegationSpecs { get; } =
+    private static IReadOnlyList<NoeToolSpec> CatalogSpecs { get; } =
     [
-        .. Specs,
-        Spec("delegate_task", "Queue an independent worker task in this project. Returns the task ID and current status.",
-            """{"type":"object","properties":{"title":{"type":"string","maxLength":120},"task":{"type":"string","maxLength":8000}},"required":["title","task"],"additionalProperties":false}"""),
-        Spec("task_cancel", "Stop a running worker created by this project bot. Use the task ID, not a thread ID.",
-            """{"type":"object","properties":{"taskId":{"type":"string","maxLength":256}},"required":["taskId"],"additionalProperties":false}"""),
-        Spec("task_status", "Get a delegated task's current status and available result by task ID.",
-            """{"type":"object","properties":{"taskId":{"type":"string","maxLength":256}},"required":["taskId"],"additionalProperties":false}"""),
+        Spec("search_tool", "Find Noe operations by name or purpose.",
+            """{"type":"object","properties":{"query":{"type":"string"},"cursor":{"type":"string"},"limit":{"type":"integer"}},"additionalProperties":false}"""),
+        Spec("explain_tool", "Describe a Noe operation and show its argument schema.",
+            """{"type":"object","properties":{"name":{"type":"string"}},"required":["name"],"additionalProperties":false}"""),
+        Spec("execute_tool", "Run a Noe operation within the current workspace and thread.",
+            """{"type":"object","properties":{"name":{"type":"string"},"arguments":{"type":"object"}},"required":["name","arguments"],"additionalProperties":false}"""),
     ];
 
-    internal static IReadOnlyList<NoeToolSpec> ForAuthority(NoeToolAuthority authority) =>
-        !authority.AllowWrites ? ReadOnlySpecs : authority.Delegation is null ? Specs : DelegationSpecs;
+    internal static IReadOnlyList<NoeToolSpec> ForAuthority(NoeToolAuthority authority)
+    {
+        var files = authority.AllowWrites ? Specs : ReadOnlySpecs;
+        return authority.ToolContext is null ? files : [.. files, .. CatalogSpecs];
+    }
 
     private static NoeToolSpec Spec(string name, string description, string schema) =>
         new(name, description, JsonDocument.Parse(schema).RootElement.Clone());
@@ -87,6 +90,7 @@ public sealed class NoeAgentTools(ISecretRedactor redactor)
             if (a.ValueKind != JsonValueKind.Object) throw new ToolRefused("Arguments must be a JSON object.");
             result = name switch
             {
+                "search_tool" or "explain_tool" or "execute_tool" => await RunCatalogAsync(authority, name, a, ct),
                 "read_file" => Read(authority, Str(a, "path"), Int(a, "offset"), Int(a, "limit")),
                 "list_files" => List(authority, Opt(a, "path") ?? ".", Bool(a, "recursive") ?? true, ct),
                 "search" => Search(authority, Str(a, "pattern"), Opt(a, "path") ?? ".", ct),
@@ -106,6 +110,18 @@ public sealed class NoeAgentTools(ISecretRedactor redactor)
         catch (RegexParseException) { result = new("The search pattern is not a valid regular expression.", true); }
         catch (RegexMatchTimeoutException) { result = new("The search pattern took too long.", true); }
         return result with { Content = await RedactAsync(authority, Cap(result.Content), ct) };
+    }
+
+    private async Task<NoeToolResult> RunCatalogAsync(NoeToolAuthority authority, string name, JsonElement arguments,
+        CancellationToken ct)
+    {
+        if (authority.ToolContext is not { } context || catalog is null)
+            throw new ToolRefused("Noe operations are unavailable for this run.");
+
+        var result = await catalog.InvokeAsync(context, name, arguments, ct);
+        using var payload = JsonDocument.Parse(result);
+        return new(result, payload.RootElement.ValueKind == JsonValueKind.Object &&
+            payload.RootElement.TryGetProperty("error", out _));
     }
 
     private async Task<NoeToolResult> DelegateAsync(NoeToolAuthority authority, string title, string task,

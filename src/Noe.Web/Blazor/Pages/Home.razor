@@ -47,7 +47,7 @@
                     <li @key="project.ProjectId">
                         <a class="noe-homebot" href="@($"/p/{project.Slug}")" data-status="@project.Status.ToString().ToLowerInvariant()"
                            style="--noe-project-accent:@NoeUiFormat.SafeAccent(project.AccentColor)">
-                            <span class="noe-projlist__mono" aria-hidden="true">@NoeUiFormat.Monogram(project.Name)</span>
+                            <ProjectAvatar Project="project" Class="noe-projlist__mono" />
                             <span class="noe-homebot__main">
                                 <span class="noe-homebot__name">@project.Name Bot</span>
                                 <span class="noe-homebot__meta">

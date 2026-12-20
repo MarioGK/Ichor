@@ -1,0 +1,186 @@
+@using Noe.Contracts.Policy
+@using Noe.Web.Projections.Live
+@using Noe.Web.Realtime
+
+<p class="noe-muted">Store secrets for this workspace. Saved values stay hidden.</p>
+@if (_editorOpen)
+{
+    <form class="noe-connect" @onsubmit="SaveAsync" @onsubmit:preventDefault autocomplete="off">
+        <label class="noe-field">Name
+            <input class="noe-input noe-blz-mono" @bind="_name" readonly="@(_replacement is not null || _saving)"
+                   maxlength="128" placeholder="SERVICE_API_KEY" required />
+        </label>
+        <label class="noe-field">@(_replacement is null ? "Secret value" : "New secret value")
+            <input class="noe-input noe-blz-mono" type="password" autocomplete="new-password" spellcheck="false"
+                   @bind="_value" @bind:after="DetectAssignment" readonly="@_saving" required />
+        </label>
+        @if (_replacement is null)
+        {
+            <p class="noe-help">You can paste a single NAME=value assignment into the value field to fill both fields.</p>
+        }
+        <div class="noe-soulpanel__formactions">
+            <button type="button" class="noe-btn" @onclick="CloseEditor" disabled="@_saving">Cancel</button>
+            <button type="submit" class="noe-btn noe-btn--accent" disabled="@_saving">
+                @(_saving ? "Saving…" : _replacement is null ? "Save secret" : "Replace secret")
+            </button>
+        </div>
+    </form>
+}
+else
+{
+    <button type="button" class="noe-btn noe-btn--accent" @onclick="() => OpenEditor(null)" disabled="@_loading">Add secret</button>
+}
+@if (_error is not null)
+{
+    <p class="noe-blz-alert" role="alert">@_error</p>
+}
+@if (_loading)
+{
+    <p role="status" class="noe-muted">Loading secrets…</p>
+}
+else if (_rows.Count == 0 && _error is null)
+{
+    <SettingsEmptyState Kind="vault" Icon="key" Title="No workspace secrets yet"
+                        Body="Add a secret to keep its value out of project files and conversations." />
+}
+else if (_rows.Count > 0)
+{
+    <label class="noe-field">Find a secret
+        <input type="search" class="noe-input" placeholder="Search by name" @bind="_filter" @bind:event="oninput" />
+    </label>
+    @if (!FilteredRows.Any())
+    {
+        <p class="noe-muted" role="status">No secrets match your search.</p>
+    }
+    <ul class="noe-settings__list" role="list">
+        @foreach (var secret in FilteredRows)
+        {
+            <li class="noe-settings__row" @key="secret.SecretId">
+                <span class="noe-settings__rowmain">
+                    <strong class="noe-blz-mono">@secret.Name</strong>
+                    <span class="noe-faint">v@(secret.Version) · Updated @secret.UpdatedAt.ToLocalTime().ToString("d", CultureInfo.CurrentCulture)</span>
+                </span>
+                <button class="noe-btn noe-btn--sm noe-blz-touch" type="button" aria-label="@($"Replace {secret.Name}")"
+                        @onclick="() => OpenEditor(secret)" disabled="@_editorOpen">Replace</button>
+            </li>
+        }
+    </ul>
+}
+
+@code {
+    private IReadOnlyList<SecretMetadata> _rows = [];
+    private SecretId? _replacement;
+    private string _name = "", _value = "", _filter = "";
+    private string? _error;
+    private bool _editorOpen, _loading = true, _saving;
+
+    private IEnumerable<SecretMetadata> FilteredRows =>
+        _rows.Where(s => s.Name.Contains(_filter.Trim(), StringComparison.OrdinalIgnoreCase));
+
+    protected override async Task OnInitializedAsync()
+    {
+        try
+        {
+            if (State.Viewer is { } viewer && Optional<WorkspaceVaultSettings>() is { } vault &&
+                Optional<NoeCircuitContext>() is { } circuit)
+                _rows = await vault.ListAsync(viewer, actor: await circuit.GetValidatedPrincipalAsync());
+        }
+        catch (Exception ex) when (ex is not (OutOfMemoryException or OperationCanceledException))
+        {
+            _error = "Couldn’t load workspace secrets. Reopen Vault to retry.";
+        }
+        finally { _loading = false; }
+    }
+
+    private void OpenEditor(SecretMetadata? replacement)
+    {
+        _replacement = replacement?.SecretId;
+        _name = replacement?.Name ?? "";
+        _value = "";
+        _error = null;
+        _editorOpen = true;
+    }
+
+    private void CloseEditor()
+    {
+        _editorOpen = false;
+        _replacement = null;
+        _name = _value = "";
+        _error = null;
+    }
+
+    private void DetectAssignment()
+    {
+        if (_replacement is not null || !string.IsNullOrWhiteSpace(_name) || _value.Contains('\n') || _value.Contains('\r'))
+            return;
+        var separator = _value.IndexOf('=');
+        if (separator is <= 0 or > 128 || separator == _value.Length - 1)
+            return;
+        var name = _value[..separator].Trim();
+        if (name.Length == 0 || !(char.IsAsciiLetter(name[0]) || name[0] == '_') ||
+            name.Any(c => !char.IsAsciiLetterOrDigit(c) && c != '_'))
+            return;
+        _name = name;
+        _value = _value[(separator + 1)..];
+        if (_value.Length >= 2 && (_value[0] is '\'' or '"') && _value[^1] == _value[0])
+            _value = _value[1..^1];
+    }
+
+    private async Task SaveAsync()
+    {
+        if (_saving || State.Viewer is not { Role: WorkspaceRole.Owner } viewer ||
+            Optional<WorkspaceVaultSettings>() is not { } vault)
+            return;
+        DetectAssignment();
+        _error = null;
+        if (string.IsNullOrWhiteSpace(_name) || _value.Length == 0)
+        {
+            _error = "Enter a name and secret value.";
+            return;
+        }
+
+        _saving = true;
+        try
+        {
+            if (Optional<NoeCircuitContext>() is not { IsDemo: false } circuit ||
+                await circuit.RefreshAndValidateAsync() is not { Role: WorkspaceRole.Owner } current ||
+                current.UserId != viewer.UserId || current.WorkspaceId != viewer.WorkspaceId ||
+                State.CurrentWorkspaceId != viewer.WorkspaceId.Value)
+                throw new UnauthorizedAccessException();
+
+            var actor = await circuit.GetValidatedPrincipalAsync();
+            var saved = await vault.SaveAsync(current, _name.Trim(), _value, _replacement, actor: actor);
+            if (State.CurrentWorkspaceId != current.WorkspaceId.Value)
+                return;
+            _rows = _rows.Where(r => r.SecretId != saved.SecretId && r.SecretId != _replacement).Append(saved)
+                .OrderBy(r => r.Name, StringComparer.OrdinalIgnoreCase).ToArray();
+            var replaced = _replacement is not null;
+            CloseEditor();
+            State.ShowToast("success", replaced ? "Secret replaced" : "Secret saved", null);
+        }
+        catch (UnauthorizedAccessException)
+        {
+            _error = "Sign in again as a workspace owner to make changes.";
+        }
+        catch (LiveCommandException ex)
+        {
+            _error = ex.Message switch
+            {
+                "invalid_secret_name" => "Enter a valid secret name.",
+                "invalid_secret_value" => "Enter a valid secret value.",
+                "secret_already_exists" => "That name already exists. Cancel and choose Replace to update it.",
+                "secret_not_found" => "This secret no longer exists. Reopen Vault to refresh the list.",
+                _ => "Couldn’t save the secret. Try again.",
+            };
+        }
+        catch (Exception ex) when (ex is not (OutOfMemoryException or OperationCanceledException))
+        {
+            _error = "Couldn’t save the secret. Try again.";
+        }
+        finally
+        {
+            _value = "";
+            _saving = false;
+        }
+    }
+}

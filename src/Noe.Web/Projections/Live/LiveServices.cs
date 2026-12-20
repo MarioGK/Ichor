@@ -44,6 +44,7 @@ public static class LiveServices
         services.TryAddSingleton<INoeBotIntelligenceService>(sp => sp.GetRequiredService<BotIntelligenceService>());
         services.AddHostedService<BotRoutineRunnerService>();
         services.TryAddSingleton<LiveTeamSubscriptionStore>();
+        services.TryAddSingleton<WorkspaceVaultSettings>();
         // Projection-only hosts may omit identity. Keep their empty catalog isolated from host authentication.
         services.TryAddSingleton(sp =>
         {
@@ -52,13 +53,17 @@ public static class LiveServices
                 ActivatorUtilities.CreateInstance<IdentitySessionService>(sp, identity);
             return new TeamSubscriptionService(sp.GetRequiredService<LiveTeamSubscriptionStore>(), identity, sessions,
                 sp.GetService<IVaultService>(), sp.GetService<Func<WorkspaceId, Task>>(),
-                sp.GetService<Func<WorkspaceId, string, string, bool?>>());
+                sp.GetService<Func<WorkspaceId, string, string, bool?>>(), sp.GetService<ICodexModelDiscovery>());
         });
         services.TryAddSingleton<INoeTeamSubscriptionService>(sp => sp.GetRequiredService<TeamSubscriptionService>());
         services.TryAddSingleton<FleetTelemetryService>();
+        services.TryAddSingleton<WorkspaceFleetServers>();
         services.TryAddSingleton<LocalToolCostCollectorService>();
         services.AddHostedService(sp => sp.GetRequiredService<LocalToolCostCollectorService>());
         services.TryAddSingleton<LiveWorkspaceMutator>();
+        services.TryAddSingleton<NoeToolCatalog>();
+        services.TryAddSingleton<LiveToolContextFactory>();
+        services.TryAddSingleton<NoeMcpHandler>();
         services.TryAddSingleton<SqliteNoeProjectionReader>();
         services.AddSingleton<INoeProjectionReader>(sp => sp.GetRequiredService<SqliteNoeProjectionReader>());
         services.AddSingleton<INoeRichProjectionReader>(sp => sp.GetRequiredService<SqliteNoeProjectionReader>());

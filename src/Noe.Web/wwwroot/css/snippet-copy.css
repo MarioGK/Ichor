@@ -1,0 +1,33 @@
+.noe-copy {
+  position: relative;
+}
+
+.noe-copy--inline {
+  min-inline-size: 1.65rem;
+  min-block-size: 1.65rem;
+  padding: 0 .2rem;
+  margin-inline: .18rem;
+  vertical-align: baseline;
+  line-height: 1;
+  color: var(--noe-text-muted);
+}
+
+.noe-copy--block {
+  display: flex;
+  margin-inline-start: auto;
+}
+
+.noe-copy[data-copy-feedback]::after {
+  content: attr(data-copy-feedback);
+  position: absolute;
+  inset-block-end: calc(100% + .25rem);
+  inset-inline-end: 0;
+  z-index: 2;
+  padding: .25rem .5rem;
+  border: 1px solid var(--noe-border-strong);
+  border-radius: .35rem;
+  color: var(--noe-text);
+  background: var(--noe-surface-2);
+  white-space: nowrap;
+  pointer-events: none;
+}

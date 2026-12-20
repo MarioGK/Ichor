@@ -602,8 +602,12 @@ public sealed partial class BlazorUiComponentsTests
         var text = Text(html);
 
         AssertBlazorClean(html);
-        foreach (var tab in new[] { "Team & Models", "Voice", "Repositories", "Vault", "Policy", "Skills", "MCP", "Members & Shares" })
+        foreach (var tab in new[] { "Models", "Voice", "Repositories", "Vault", "Preferences", "Skills", "MCP", "Members & Shares" })
             Assert.Contains(tab, text, StringComparison.Ordinal);
+        Assert.Contains("aria-label=\"Codex CLI\"", html, StringComparison.Ordinal);
+        Assert.Contains("aria-label=\"Claude Code CLI\"", html, StringComparison.Ordinal);
+        Assert.Contains("aria-label=\"Antigravity CLI\"", html, StringComparison.Ordinal);
+        Assert.Contains("Sign in with Google", text, StringComparison.Ordinal);
         Assert.Contains("OpenAI (team key)", text, StringComparison.Ordinal);
         Assert.Contains("API key", text, StringComparison.Ordinal);
         Assert.Contains("OpenAI-compatible URL", text, StringComparison.Ordinal);

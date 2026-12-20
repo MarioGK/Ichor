@@ -29,6 +29,32 @@ public sealed partial class NoeAppState
 
     public TeamModelOptionDto? ActiveModel => BotModel?.Model is null ? WorkspaceModel : BotModel.Resolve(Catalog);
 
+    public async Task DiscoverModelsAsync() => await RefreshModelsCoreAsync(false, default);
+    public Task<bool> RefreshModelsAsync(CancellationToken ct = default) => RefreshModelsCoreAsync(true, ct);
+
+    private async Task<bool> RefreshModelsCoreAsync(bool force, CancellationToken ct)
+    {
+        if (_disposed || Viewer is not { } viewer || Svc<INoeTeamSubscriptionService>() is not TeamSubscriptionService service)
+            return false;
+        try
+        {
+            if (!await service.DiscoverModelsAsync(viewer, force, ct) || viewer != Viewer || _disposed) return false;
+            var catalog = await service.GetTeamCatalogAsync(viewer, ct);
+            lock (_gate)
+            {
+                if (viewer != Viewer || _disposed) return false;
+                if (Catalog is null || Catalog.TeamId != catalog.TeamId || Catalog.Revision <= catalog.Revision)
+                    Catalog = catalog;
+            }
+            Notify(NoeStateArea.Teams);
+            return true;
+        }
+        catch (Exception ex) when (ex is UnauthorizedAccessException or LiveCommandException or IOException or InvalidOperationException)
+        {
+            return false;
+        }
+    }
+
     private void LoadBotModel(ViewerContext viewer, ProjectBotSummary project, long generation)
     {
         var live = Svc<LiveWorkspaceMutator>();

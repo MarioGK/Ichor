@@ -58,6 +58,10 @@
                                     </button>
                                 </span>
                             </div>
+                            @if (Optional<INoeProjectFileService>() is Noe.Web.Blazor.Adapters.LiveProjectFileService)
+                            {
+                                <ProjectContentSearch @key="State.ProjectScope" OpenFile="PickFileAsync" AppState="State" />
+                            }
                             @if (_newFileOpen)
                             {
                                 <form id="noe-drive-new" class="noe-drive__new" @onsubmit="CreateFile" @onsubmit:preventDefault @onkeydown="NewFileKeyDown">
@@ -328,6 +332,7 @@
 
                                 <div class="noe-ttree__metabar">
                                     <code class="noe-ttree__id noe-blz-mono">@selectedNode.ThreadId.Value</code>
+                                    <NoeCopyButton Label="Copy thread ID" IconOnly="true" />
                                     <span class="noe-ttree__badge">@selectedNode.Kind</span>
                                     <span class="noe-blz-mono noe-faint">@selectedNode.MessageCount @(selectedNode.MessageCount == 1 ? "msg" : "msgs")</span>
                                     @foreach (var alias in selectedNode.TargetRepoAliases)

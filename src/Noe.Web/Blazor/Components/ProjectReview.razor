@@ -1,6 +1,5 @@
-@* Pull requests, issues and checks for a Project's attached GitHub repositories. Read-only: every link opens GitHub,
-   and nothing here changes anything on GitHub. The only write is an owner storing or removing the Project's own
-   GitHub token in the workspace vault. No parameters are required; it follows the focused Project when there is one. *@
+@using Noe.Web.Blazor.Adapters
+@using Noe.Web.Realtime
 <section class="noe-review" data-noe-review aria-label="Pull requests and issues" aria-busy="@(_loading ? "true" : "false")">
     <header class="noe-review__head">
         <div class="noe-review__title">
@@ -35,6 +34,11 @@
             </div>
         }
     </header>
+
+    @if (Viewer is not null && (Optional<WorkspaceGitHubCli>() is not null || _overview is not null))
+    {
+        @ConnectionPanel()
+    }
 
     @if (Service is null)
     {
@@ -85,8 +89,6 @@
     }
     else
     {
-        @CredentialPanel(_overview)
-
         @if (_overview.CredentialConfigured)
         {
             <nav class="noe-review__bar" aria-label="Review views">
@@ -159,9 +161,11 @@
     private int? _selected;
     private Tab _tab = Tab.Pulls;
     private NoeReviewStateFilter _state = NoeReviewStateFilter.Open;
-    private string _token = string.Empty;
+    private readonly CancellationTokenSource _lifetime = new();
+    private CancellationTokenSource? _signIn;
+    private (Uri Url, string Code)? _challenge;
+    private string? _connectionError;
     private bool _confirmDisconnect;
-    private bool _editingToken;
     private bool _loading;
     private bool _saving;
     private bool _disposed;
@@ -219,7 +223,6 @@
         _repo = null;
         ResetList();
         _confirmDisconnect = false;
-        _editingToken = false;
         await LoadOverviewAsync();
     }
 
@@ -345,122 +348,162 @@
         _detailError = result.Error;
     }
 
-    private async Task SaveTokenAsync()
+    private async Task<bool> IsCurrentAsync(ViewerContext viewer, CancellationToken ct)
     {
-        if (_saving || Service is not { } service || Viewer is not { } viewer || CurrentProject is not { } project) return;
-        var token = _token;
-        _token = string.Empty;
-        if (string.IsNullOrWhiteSpace(token)) return;
+        if (Optional<NoeCircuitContext>() is not { IsDemo: false } circuit) return false;
+        return await circuit.RefreshAndValidateAsync(ct) is { Role: WorkspaceRole.Owner } current
+            && current.UserId == viewer.UserId && current.WorkspaceId == viewer.WorkspaceId
+            && Viewer?.UserId == viewer.UserId && State.CurrentWorkspaceId == viewer.WorkspaceId.Value
+            && !_disposed;
+    }
+
+    private async Task SignInAsync()
+    {
+        if (_saving || Viewer is not { Role: WorkspaceRole.Owner } viewer ||
+            Optional<WorkspaceGitHubCli>() is not { Available: true } cli) return;
+        _connectionError = null;
         _saving = true;
+        using var login = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token);
+        _signIn = login;
         try
         {
-            var result = await service.SaveCredentialAsync(viewer, project, token);
-            State.ShowToast(result.Ok ? "success" : "error", result.Ok ? "GitHub connected" : "GitHub not connected", result.Message);
-            if (result.Ok) _editingToken = false;
+            await cli.SignInAsync(viewer, async (url, code, ct) =>
+            {
+                ct.ThrowIfCancellationRequested();
+                await InvokeAsync(() =>
+                {
+                    if (_disposed || !ReferenceEquals(_signIn, login) || login.IsCancellationRequested) return;
+                    _challenge = (url, code);
+                    StateHasChanged();
+                });
+            }, ct => IsCurrentAsync(viewer, ct), login.Token);
+            if (!_disposed) State.ShowToast("success", "GitHub connected", null);
+        }
+        catch (OperationCanceledException) when (login.IsCancellationRequested) { }
+        catch (OperationCanceledException) { _connectionError = "The code expired. Start a new sign-in."; }
+        catch (UnauthorizedAccessException) { _connectionError = "Sign in to Noe again as a workspace owner."; }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            _connectionError = "GitHub sign-in didn’t finish. Try again for a fresh code.";
         }
         finally
         {
+            _challenge = null;
+            _signIn = null;
             _saving = false;
         }
-        ResetList();
-        await LoadOverviewAsync();
+        if (!_disposed) await RefreshConnectionAsync();
     }
 
     private async Task DisconnectAsync()
     {
-        if (_saving || Service is not { } service || Viewer is not { } viewer || CurrentProject is not { } project) return;
+        if (_saving || Viewer is not { Role: WorkspaceRole.Owner } viewer ||
+            Optional<WorkspaceGitHubCli>() is not { } cli) return;
         _saving = true;
+        _connectionError = null;
         try
         {
-            var result = await service.RemoveCredentialAsync(viewer, project);
-            State.ShowToast(result.Ok ? "success" : "error", result.Ok ? "GitHub disconnected" : "Disconnect failed", result.Message);
+            await cli.DisconnectAsync(viewer, ct => IsCurrentAsync(viewer, ct), _lifetime.Token);
+            if (!_disposed) State.ShowToast("success", "GitHub disconnected", null);
+        }
+        catch (OperationCanceledException) when (_disposed) { }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            _connectionError = "Couldn’t disconnect. Try again from an active owner session.";
         }
         finally
         {
             _saving = false;
             _confirmDisconnect = false;
         }
+        if (!_disposed) await RefreshConnectionAsync();
+    }
+
+    private async Task RefreshConnectionAsync()
+    {
         ResetList();
         await LoadOverviewAsync();
     }
 
-    // ------------------------------------------------------------------ fragments
-
-    private RenderFragment CredentialPanel(NoeReviewOverview overview) => __builder =>
+    private RenderFragment ConnectionPanel() => __builder =>
     {
-        var tokenUrl = $"https://{overview.WebHost}/settings/personal-access-tokens/new";
-        if (!overview.CredentialStoreAvailable)
-        {
-            <div class="noe-review__state" data-noe-review-state="no-vault">
-                <p><strong>GitHub can't be connected on this host.</strong></p>
-                <p class="noe-muted">Project GitHub tokens are kept in the workspace vault, and the vault isn't enabled on this Noe server. Enable the vault, then connect a token here.</p>
-            </div>
-        }
-        else if (!overview.CredentialConfigured || _editingToken)
-        {
-            <div class="noe-review__connect" data-noe-review-state="@(overview.CredentialConfigured ? "replace-credential" : "no-credential")">
-                @if (!overview.CredentialConfigured)
+        var cli = Optional<WorkspaceGitHubCli>();
+        var available = cli?.Available == true;
+        var connected = cli is not null && Viewer is { } viewer
+            ? cli.IsConnected(viewer.WorkspaceId)
+            : _overview?.CredentialConfigured == true;
+        var owner = Viewer?.Role == WorkspaceRole.Owner;
+        <section class="noe-review__connect" aria-label="Workspace GitHub connection"
+                 data-noe-review-state="@(connected ? "connected" : "no-credential")">
+            @if (!available)
+            {
+                @if (connected)
                 {
-                    <p><strong>Connect this project to GitHub.</strong></p>
-                    <p class="noe-muted">
-                        Reviews use a token that belongs to this project only. Noe never uses the server's own GitHub App or login to read your workspace's repositories.
-                    </p>
-                }
-                @if (overview.CanManageCredential)
-                {
-                    <ol class="noe-review__steps">
-                        <li>
-                            <a href="@tokenUrl" target="_blank" rel="noopener noreferrer">Create a fine-grained token on @overview.WebHost <NoeIcon Name="external-link" Size="NoeSize.Xs" /></a>
-                            limited to @(string.Join(", ", overview.Repositories.Where(static r => r.IsGitHub).Select(static r => r.FullName)))
-                        </li>
-                        <li>Give it <strong>read-only</strong> access to Metadata, Pull requests, Issues, Checks and Commit statuses.</li>
-                        <li>Paste it here. It's stored in the vault for this project and never shown again.</li>
-                    </ol>
-                    <form class="noe-review__tokenform" @onsubmit="SaveTokenAsync" @onsubmit:preventDefault="true">
-                        <label class="noe-review__field noe-review__field--grow">
-                            <span class="noe-review__label">GitHub token</span>
-                            <input class="noe-input noe-blz-mono" type="password" autocomplete="off" spellcheck="false" placeholder="github_pat_…"
-                                   @bind="_token" @bind:event="oninput" aria-label="GitHub token" data-noe-review-token />
-                        </label>
-                        <button type="submit" class="noe-btn noe-btn--primary noe-btn--sm" disabled="@(_saving || string.IsNullOrWhiteSpace(_token))" data-noe-review-save>
-                            @(_saving ? "Saving…" : "Save token")
-                        </button>
-                        @if (overview.CredentialConfigured)
-                        {
-                            <button type="button" class="noe-btn noe-btn--ghost noe-btn--sm" @onclick="() => { _editingToken = false; _token = string.Empty; }">Cancel</button>
-                        }
-                    </form>
+                    <p><strong>GitHub connected</strong></p>
                 }
                 else
                 {
-                    <p class="noe-muted" data-noe-review-ask-owner>Ask a workspace owner to connect a read-only GitHub token for this project in Settings › Reviews.</p>
+                    <p class="noe-muted">GitHub CLI isn’t available on this Noe server.</p>
                 }
-            </div>
-        }
-        else
-        {
-            <div class="noe-review__connected" data-noe-review-state="connected">
-                <span class="noe-review__ok"><NoeIcon Name="key" Size="NoeSize.Xs" />Connected with this project's GitHub token</span>
-                @if (overview.CanManageCredential)
+            }
+            else if (_signIn is not null)
+            {
+                @if (_challenge is { } challenge)
+                {
+                    <p>Enter this one-time code on GitHub and authorize GitHub CLI.</p>
+                    <div class="noe-review__connected-actions">
+                        <code class="noe-device-code">@challenge.Code</code><NoeCopyButton Label="Copy device code" />
+                        <a class="noe-btn noe-btn--accent noe-btn--sm" href="@challenge.Url.AbsoluteUri"
+                           target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer">Open GitHub</a>
+                    </div>
+                    <p class="noe-muted" role="status">Waiting for approval…</p>
+                }
+                else
+                {
+                    <p role="status">Starting GitHub sign-in…</p>
+                }
+                <button type="button" class="noe-btn noe-btn--sm" @onclick="() => _signIn?.Cancel()">Cancel sign-in</button>
+            }
+            else
+            {
+                <p><strong>@(connected ? "GitHub connected" : "Connect GitHub")</strong></p>
+                <p class="noe-muted">GitHub CLI shares this connection across projects in this workspace.</p>
+                @if (owner)
                 {
                     @if (_confirmDisconnect)
                     {
-                        <span class="noe-review__confirm" role="alert">
-                            Remove the token from the vault?
-                            <button type="button" class="noe-btn noe-btn--sm" @onclick="() => _confirmDisconnect = false">Keep</button>
-                            <button type="button" class="noe-btn noe-btn--danger noe-btn--sm" disabled="@_saving" data-noe-review-disconnect-confirm @onclick="DisconnectAsync">Remove token</button>
-                        </span>
+                        <p>Disconnect GitHub from every project in this workspace?</p>
+                        <div class="noe-review__connected-actions">
+                            <button type="button" class="noe-btn noe-btn--danger noe-btn--sm" disabled="@_saving"
+                                    @onclick="DisconnectAsync">Disconnect GitHub</button>
+                            <button type="button" class="noe-btn noe-btn--sm" @onclick="() => _confirmDisconnect = false">Cancel</button>
+                        </div>
                     }
                     else
                     {
-                        <span class="noe-review__connected-actions">
-                            <button type="button" class="noe-btn noe-btn--ghost noe-btn--sm" @onclick="() => _editingToken = true">Replace token</button>
-                            <button type="button" class="noe-btn noe-btn--ghost noe-btn--sm" data-noe-review-disconnect @onclick="() => _confirmDisconnect = true">Disconnect</button>
-                        </span>
+                        <div class="noe-review__connected-actions">
+                            <button type="button" class="noe-btn noe-btn--accent noe-btn--sm" disabled="@_saving"
+                                    @onclick="SignInAsync">@(connected ? "Reconnect GitHub" : "Sign in to GitHub")</button>
+                            @if (connected)
+                            {
+                                <button type="button" class="noe-btn noe-btn--ghost noe-btn--sm" disabled="@_saving"
+                                        @onclick="() => _confirmDisconnect = true">Disconnect</button>
+                            }
+                            <button type="button" class="noe-btn noe-btn--ghost noe-btn--sm" disabled="@_loading"
+                                    @onclick="RefreshConnectionAsync">Refresh connection</button>
+                        </div>
                     }
                 }
-            </div>
-        }
+                else if (!connected)
+                {
+                    <p class="noe-muted" data-noe-review-ask-owner>Ask a workspace owner to connect GitHub.</p>
+                }
+            }
+            @if (_connectionError is { } error)
+            {
+                <p role="alert">@error</p>
+            }
+        </section>
     };
 
     private RenderFragment ErrorBlock(NoeReviewError error) => __builder =>
@@ -472,10 +515,6 @@
                 <p class="noe-muted">@hint</p>
             }
             <div class="noe-review__error-actions">
-                @if (error.Code is "bad_credential" && _overview?.CanManageCredential == true)
-                {
-                    <button type="button" class="noe-btn noe-btn--sm" @onclick="() => _editingToken = true">Replace token</button>
-                }
                 @if (error.Code is "not_github" or "unknown_repo")
                 {
                     <a class="noe-btn noe-btn--sm" href="/settings/repositories">Open Settings › Repositories</a>
@@ -563,7 +602,7 @@
                 <h3 class="noe-review__h3">Checks</h3>
                 @if (d.Checks.Count == 0)
                 {
-                    <p class="noe-muted" data-noe-review-nochecks>@(d.ChecksUnavailable ? "The project's token can't read checks for this repository (grant Checks and Commit statuses: read)." : "No checks reported for the head commit.")</p>
+                    <p class="noe-muted" data-noe-review-nochecks>@(d.ChecksUnavailable ? "The connected GitHub account can’t read checks for this repository." : "No checks reported for the head commit.")</p>
                 }
                 else
                 {
@@ -586,7 +625,7 @@
                     </ul>
                     @if (d.ChecksUnavailable)
                     {
-                        <p class="noe-faint">Some checks may be missing: the token can't read all check data.</p>
+                        <p class="noe-faint">Some checks may be missing because the account has limited access.</p>
                     }
                 }
 
@@ -645,7 +684,8 @@
                 {
                     <details class="noe-review__body">
                         <summary>Description</summary>
-                        <pre class="noe-review__bodytext">@d.Body</pre>
+                        <pre class="noe-review__bodytext">@(d.Body)</pre>
+                        <NoeCopyButton Label="Copy pull request description" />
                     </details>
                 }
             }
@@ -745,6 +785,8 @@
     protected override ValueTask DisposeCoreAsync()
     {
         _disposed = true;
+        _lifetime.Cancel();
+        _lifetime.Dispose();
         return ValueTask.CompletedTask;
     }
 }

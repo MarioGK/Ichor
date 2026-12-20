@@ -191,7 +191,10 @@ public sealed class LiveWorkboardStore
             var targets = Targets(request.TargetRepoAliases, repos);
             var dependencies = request.DependsOnWorkItemIds?.Distinct().ToArray() ?? [];
             bool ready = Ready(db, ws, project, dependencies);
-            var reason = WorkboardApproval.Reason(title, goal, request);
+            // Only an explicitly requested review pauses a new task. Its title is descriptive text.
+            var reason = !request.RequiresApproval ? null
+                : string.IsNullOrWhiteSpace(request.ApprovalReason) ? "Approval requested before work begins."
+                : request.ApprovalReason;
             var status = reason is not null ? WorkItemStatus.NeedsYou :
                 request.AutoSpawn ? WorkItemStatus.Queued : WorkItemStatus.Inbox;
             string? mission = request.MissionId is null ? null : Required(request.MissionId, "mission_id");
@@ -370,11 +373,9 @@ public sealed class LiveWorkboardStore
         var reason = item.ApprovalReason;
         if (scopeChanged)
         {
-            var risk = WorkboardApproval.Reason(title, goal);
-            if (item.WorkerThreadId is not null && (risk is not null || item.RequiresApproval ||
+            if (item.WorkerThreadId is not null && (item.RequiresApproval ||
                 goal != item.Goal || !targets.SequenceEqual(item.TargetRepoAliases)))
                 throw new LiveCommandException("worker_scope_managed", 409);
-            reason = risk ?? reason;
             if (reason is not null) status = WorkItemStatus.NeedsYou;
         }
         if (!workerOutcome && status != WorkItemStatus.NeedsYou && !Approved(db, viewer, item))

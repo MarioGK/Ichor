@@ -84,6 +84,7 @@ public static partial class NoeAppEndpoints
         endpoints.MapMethods("/s/{token}", ["GET", "HEAD"], RenderSharedSnapshotAsync).WithDisplayName("Noe share snapshot");
 
         endpoints.MapGet("/api/search", SearchAsync);
+        endpoints.MapPost(McpThreadPattern, (RequestDelegate)HandleThreadMcpAsync);
         MapCommands(endpoints);
         if (endpoints.ServiceProvider.GetService<LiveWorkspaceMutator>() is not null)
             MapLiveCommands(endpoints);

@@ -7,7 +7,8 @@ public enum TeamSubscriptionKind
     ApiKey,
     OpenAiCompatibleEndpoint,
     CodexCli,
-    ClaudeCodeCli
+    ClaudeCodeCli,
+    AntigravityCli
 }
 
 public sealed record TeamSummaryDto(

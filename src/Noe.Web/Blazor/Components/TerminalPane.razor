@@ -8,16 +8,18 @@
         }
         <span class="noe-term__status" aria-live="polite">@StatusText</span>
         <span class="noe-monaco__spacer"></span>
+        <NoeCopyButton Label="Copy terminal selection or output" Target="@_copyId" IconOnly="true" />
         <button type="button" class="noe-btn noe-btn--ghost noe-btn--sm noe-blz-touch" @onclick="ReconnectAsync">
             <NoeIcon Name="refresh-cw" Size="NoeSize.Xs" />Reconnect
         </button>
     </div>
-    <div class="noe-term__host" @ref="_host" tabindex="0" role="textbox" aria-multiline="true" aria-readonly="@(ReadOnly ? "true" : "false")"
+    <div id="@_copyId" class="noe-term__host" @ref="_host" tabindex="0" role="textbox" aria-multiline="true" aria-readonly="@(ReadOnly ? "true" : "false")"
          aria-label="Terminal"></div>
 </div>
 
 @code {
     private static readonly IReadOnlySet<NoeStateArea> NoAreas = new HashSet<NoeStateArea>();
+    private readonly string _copyId = $"noe-terminal-copy-{Guid.NewGuid():N}";
     private ElementReference _host;
     private DotNetObjectReference<TerminalPane>? _self;
     private string? _terminalId;

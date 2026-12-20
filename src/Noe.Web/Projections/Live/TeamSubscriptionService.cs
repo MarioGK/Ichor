@@ -12,13 +12,18 @@ using static Noe.Web.Projections.Live.LiveTeamSubscriptionStore;
 
 namespace Noe.Web.Projections.Live;
 
-// The host binds the callbacks lazily so Web need not reference CodeAlta or construct a pool on catalog reads.
+public interface ICodexModelDiscovery
+{
+    Task<IReadOnlyList<string>> DiscoverAsync(WorkspaceId workspace, CancellationToken ct);
+}
+
 public sealed class TeamSubscriptionService(
     LiveTeamSubscriptionStore store, IIdentityStore identity, IIdentitySessionService sessions,
     IVaultService? vault = null, Func<WorkspaceId, Task>? invalidateTeam = null,
-    Func<WorkspaceId, string, string, bool?>? audioSupport = null) : INoeTeamSubscriptionService
+    Func<WorkspaceId, string, string, bool?>? audioSupport = null, ICodexModelDiscovery? discovery = null) : INoeTeamSubscriptionService
 {
     private readonly ConcurrentDictionary<WorkspaceId, SemaphoreSlim> _gates = new();
+    private readonly ConcurrentDictionary<WorkspaceId, SemaphoreSlim> _discoveryGates = new();
     private static readonly Principal SystemActor = new(PrincipalKind.System);
     private static string Scope(WorkspaceId team) => $"team:{team.Value}";
     private static string Name(string id) => $"team.sub.{id}.secret";
@@ -76,14 +81,42 @@ public sealed class TeamSubscriptionService(
         return Catalog(team, store.Read(team.WorkspaceId));
     }
 
+    public async Task<bool> DiscoverModelsAsync(ViewerContext viewer, bool force, CancellationToken ct = default)
+    {
+        if (discovery is null) return false;
+        var team = viewer.WorkspaceId;
+        await Authorize(viewer, false, ct);
+        var gate = _discoveryGates.GetOrAdd(team, _ => new(1));
+        bool first = await gate.WaitAsync(0, ct);
+        if (!first) await gate.WaitAsync(ct);
+        try
+        {
+            if ((!force || !first) && store.DiscoveryFresh(team)) return true;
+            var before = store.Read(team);
+            if (!before.Providers.Any(p => p.UsesWorkspaceCodex)) return false;
+            IReadOnlyList<string> discovered;
+            try { discovered = await discovery.DiscoverAsync(team, ct); }
+            catch (InvalidOperationException) { return false; }
+            var ids = discovered.Where(id => !string.IsNullOrWhiteSpace(id) && id.Length <= 256 &&
+                !id.Any(char.IsControl)).Distinct(StringComparer.Ordinal).ToArray();
+            if (ids.Length == 0) return false;
+            await Authorize(viewer, false, ct);
+            var saved = await WithTeamAsync(team, current => Task.FromResult(
+                current.Revision == before.Revision && store.SaveDiscovery(team, current, ids)), ct);
+            if (saved && invalidateTeam is not null) await invalidateTeam(team);
+            return saved;
+        }
+        finally { gate.Release(); }
+    }
+
     private TeamModelCatalogSnapshot Catalog(WorkspaceDescriptor team, Snapshot snapshot)
     {
         var d = snapshot.Defaults;
         var subscriptions = snapshot.Providers.Select(p => new TeamSubscriptionSummaryDto(
             p.Id, team.WorkspaceId, p.Key, p.Type, p.Name, p.Kind, p.Url, p.DefaultModel,
             p.VaultId is not null, p.Hint, p.Enabled,
-            p.Models.Select(id => new TeamModelOptionDto(p.Key, id,
-                id == "auto" && p.Kind is TeamSubscriptionKind.CodexCli or TeamSubscriptionKind.ClaudeCodeCli
+            p.AvailableModels.Select(id => new TeamModelOptionDto(p.Key, id,
+                id == "auto" && p.Kind is TeamSubscriptionKind.CodexCli or TeamSubscriptionKind.ClaudeCodeCli or TeamSubscriptionKind.AntigravityCli
                     ? $"{p.Name} default" : id, p.Enabled,
                 p.Enabled && d.DefaultProviderKey == p.Key && d.DefaultModelId == id,
                 audioSupport?.Invoke(team.WorkspaceId, p.Key, id) ?? KnownAudio(id),
@@ -127,6 +160,7 @@ public sealed class TeamSubscriptionService(
         {
             TeamSubscriptionKind.CodexCli => "codex-cli",
             TeamSubscriptionKind.ClaudeCodeCli => "claude-code",
+            TeamSubscriptionKind.AntigravityCli => "antigravity-acp",
             TeamSubscriptionKind.OpenAiCompatibleEndpoint => providerType == "openai-responses" ? "openai-responses" : "openai-chat",
             TeamSubscriptionKind.ApiKey => providerType switch
             {
@@ -145,6 +179,8 @@ public sealed class TeamSubscriptionService(
             throw new LiveCommandException("provider_url_required");
 
         var secret = request.SecretCredential;
+        if (kind == TeamSubscriptionKind.AntigravityCli && (url is not null || !string.IsNullOrWhiteSpace(secret)))
+            throw new LiveCommandException("invalid_provider_credential");
         if (!string.IsNullOrWhiteSpace(secret))
         {
             if (secret.Contains("${", StringComparison.Ordinal) || secret.Any(char.IsControl))
@@ -224,13 +260,13 @@ public sealed class TeamSubscriptionService(
         if (current.Providers.SingleOrDefault(p => p.Id == id) is not { } old) return d;
         var enabled = current.Providers.Where(p => p.Id != id && p.Enabled).ToList();
         if (replacement is { Enabled: true }) enabled.Add(replacement);
-        string? Keep(string? model) => model is not null && old.Models.Contains(model) &&
-            !enabled.Any(p => p.Models.Contains(model)) ? null : model;
+        string? Keep(string? model) => model is not null && old.AvailableModels.Contains(model) &&
+            !enabled.Any(p => p.AvailableModels.Contains(model)) ? null : model;
         if (old.Key == d.DefaultProviderKey)
         {
             var selected = enabled.SingleOrDefault(p => p.Key == old.Key);
             d = d with { DefaultProviderKey = selected?.Key,
-                DefaultModelId = selected is not null && selected.Models.Contains(d.DefaultModelId)
+                DefaultModelId = selected is not null && selected.AvailableModels.Contains(d.DefaultModelId)
                     ? d.DefaultModelId : selected?.DefaultModel };
         }
         return d with { DefaultCodingModelId = Keep(d.DefaultCodingModelId), DefaultCompactionModelId = Keep(d.DefaultCompactionModelId) };
@@ -276,11 +312,11 @@ public sealed class TeamSubscriptionService(
             var model = Optional(request.DefaultModelId);
             var coding = Optional(request.DefaultCodingModelId);
             var compaction = Optional(request.DefaultCompactionModelId);
-            if (provider is null && model is not null) provider = enabled.FirstOrDefault(p => p.Models.Contains(model))?.Key;
+            if (provider is null && model is not null) provider = enabled.FirstOrDefault(p => p.AvailableModels.Contains(model))?.Key;
             var selected = enabled.SingleOrDefault(p => p.Key == provider);
-            if (provider is not null && selected is null || model is not null && selected?.Models.Contains(model) != true ||
-                coding is not null && !enabled.Any(p => p.Models.Contains(coding)) ||
-                compaction is not null && !enabled.Any(p => p.Models.Contains(compaction)))
+            if (provider is not null && selected is null || model is not null && selected?.AvailableModels.Contains(model) != true ||
+                coding is not null && !enabled.Any(p => p.AvailableModels.Contains(coding)) ||
+                compaction is not null && !enabled.Any(p => p.AvailableModels.Contains(compaction)))
                 throw new LiveCommandException("default_model_not_enabled");
             return Task.FromResult(store.Save(team, current, new(provider, model ?? selected?.DefaultModel, coding, compaction)));
         }, ct);
@@ -308,9 +344,9 @@ public sealed class TeamSubscriptionService(
                     if (!read.IsSuccess || !Matches(read.Value, teamId, row.Id) || read.Value.SecretId.Value != vaultId ||
                         string.IsNullOrWhiteSpace(secret)) throw VaultFailure();
                 }
-                var model = row.Key == d.DefaultProviderKey && row.Models.Contains(d.DefaultModelId)
+                var model = row.Key == d.DefaultProviderKey && row.AvailableModels.Contains(d.DefaultModelId)
                     ? d.DefaultModelId : row.DefaultModel;
-                result.Add(new(row.Id, teamId, row.Key, row.Type, row.Kind, secret, row.Url, model, row.Models));
+                result.Add(new(row.Id, teamId, row.Key, row.Type, row.Kind, secret, row.Url, model, row.AvailableModels));
             }
             return result;
         }, ct);

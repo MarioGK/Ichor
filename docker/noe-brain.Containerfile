@@ -186,6 +186,7 @@ RUN set -eux; \
     apt-get install -y --no-install-recommends \
         ca-certificates \
         curl \
+        gh \
         git; \
     apt-get clean; \
     rm -rf /var/lib/apt/lists/* /var/cache/apt/*; \
@@ -223,6 +224,8 @@ ENV DOTNET_CLI_TELEMETRY_OPTOUT=1
 COPY docker/claude-on-demand.sh /opt/noe/on-demand/bin/claude
 RUN sed -i "s/@VERSION@/${CLAUDE_CODE_VERSION}/g; s/@DIGEST@/${CLAUDE_CODE_SHA256}/g" /opt/noe/on-demand/bin/claude \
     && chmod 0755 /opt/noe/on-demand/bin/claude
+COPY docker/antigravity-on-demand.sh /opt/noe/on-demand/bin/agy
+RUN chmod 0755 /opt/noe/on-demand/bin/agy
 ENV PATH="/app:/opt/noe/host-clis/bin:/opt/noe/provider-clis/bin:${PATH}:/opt/noe/on-demand/bin"
 
 RUN printf '%s\n' \

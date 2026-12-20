@@ -203,6 +203,17 @@ public sealed partial class NoeAppState : IAsyncDisposable
             return;
 
         var sidebar = await reader.GetSidebarAsync(viewer.WorkspaceId, ct).ConfigureAwait(false);
+        var visible = sidebar.NeedsYou.Where(static n => n.Kind is not (NeedsYouKind.Approval or NeedsYouKind.Policy)).ToArray();
+        if (visible.Length != sidebar.NeedsYou.Count)
+        {
+            var counts = visible.Where(static n => n.State is NeedsYouState.Open or NeedsYouState.Claimed)
+                .ToLookup(static n => n.ProjectId);
+            sidebar = sidebar with
+            {
+                NeedsYou = visible,
+                Projects = sidebar.Projects.Select(p => p with { OpenNeedsYouCount = counts[p.ProjectId].Count() }).ToArray()
+            };
+        }
         lock (_gate)
         {
             if (viewer != Viewer)
@@ -444,6 +455,9 @@ public sealed partial class NoeAppState : IAsyncDisposable
 
     // ------------------------------------------------------------------ chat
 
+    internal bool BotHasActiveRun => Viewer is { } viewer && FocusedProject is { } project &&
+        Svc<INoeLiveChatDispatcher>()?.HasActiveRun(viewer.WorkspaceId, project.BotThreadId) == true;
+
     public async Task<NoeSendResult> SendMessageAsync(
         string text,
         IReadOnlyList<NoeComposerAttachment>? attachments = null,
@@ -499,7 +513,7 @@ public sealed partial class NoeAppState : IAsyncDisposable
                     var command = messageId;
                     messageId = posted.BlockId;
                     at = posted.At;
-                    bool isBotTurn = posted.Fresh && !isQueue && !posted.Aside && posted.Thread.Holder is null && posted.Thread.Kind == ThreadKind.Bot;
+                    bool isBotTurn = posted.Fresh && !isQueue && mode != "steer" && !posted.Aside && posted.Thread.Holder is null && posted.Thread.Kind == ThreadKind.Bot;
                     if (isBotTurn)
                     {
                         captures = await InspectBotSoulAsync(viewer, project, queuedBlockId is null ? text : posted.Prompt, messageId, live, token).ConfigureAwait(false);
@@ -557,7 +571,7 @@ public sealed partial class NoeAppState : IAsyncDisposable
             }
             else
             {
-                return SendFailed("No model is ready for this workspace. Check Settings → Team & Models.");
+                return SendFailed("No model is ready for this workspace. Check Settings → Models.");
             }
         }
         catch (LiveCommandException ex) when (queuedBlockId is not null && ex.Message == "not_queued")
@@ -1706,7 +1720,9 @@ public sealed partial class NoeAppState : IAsyncDisposable
 
     private void ApplyNeedsYou(JsonElement payload)
     {
-        if (payload.TryGetProperty("count", out var count) && count.TryGetInt32(out var value))
+        // Live summaries can include historical approval requests, which the Inbox no longer shows.
+        if (Svc<INoeProjectionReader>() is not SqliteNoeProjectionReader &&
+            payload.TryGetProperty("count", out var count) && count.TryGetInt32(out var value))
         {
             NeedsYouCount = Math.Max(0, value);
             Notify(NoeStateArea.NeedsYou);

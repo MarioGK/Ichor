@@ -81,6 +81,38 @@ public sealed class NativeAgentEngineTests : IDisposable
         Assert.Contains("unavailable", status.Content);
     }
 
+    [Theory]
+    [InlineData(true, 8)]
+    [InlineData(false, 6)]
+    public async Task NativeRunAdvertisesCatalogAndOnlyPermittedFileTools(bool writes, int expectedCount)
+    {
+        var context = new NoeToolContext(TeamA, new("project"), new("thr-1"), writes,
+            _ => Task.FromResult<ViewerContext?>(null), _ => Task.CompletedTask);
+        _model.Script(ScriptedModel.Events(new NoeModelEvent.TextDelta("Done"),
+            new NoeModelEvent.Completed(NoeStopReason.EndTurn)));
+
+        var result = await _engine.RunAsync(Request("List tools", writes: writes) with { ToolContext = context }, Ct);
+        Assert.True(result.Succeeded);
+
+        var names = Assert.Single(_model.Requests).Tools.Select(tool => tool.Name).ToArray();
+        Assert.Equal(expectedCount, names.Length);
+        Assert.Contains("search_tool", names);
+        Assert.Contains("explain_tool", names);
+        Assert.Contains("execute_tool", names);
+        Assert.DoesNotContain("delegate_task", names);
+        Assert.Equal(writes, names.Contains("write_file"));
+        Assert.Equal(writes, names.Contains("edit_file"));
+    }
+
+    [Fact]
+    public async Task NativeRunCannotInvokeCatalogWithoutScopedAuthority()
+    {
+        var authority = NoeToolAuthority.ReadOnly(_repo);
+        var result = await _tools.ExecuteAsync(authority, "execute_tool", """{"name":"threads.list","arguments":{}}""", Ct);
+        Assert.True(result.IsError);
+        Assert.Contains("unavailable", result.Content);
+    }
+
     [Fact]
     public async Task TurnStreamsTextRunsToolsAndJournalsEveryStep()
     {
@@ -183,6 +215,8 @@ public sealed class NativeAgentEngineTests : IDisposable
         Assert.Equal(NoeRunAdmission.Busy, (await _engine.RunAsync(Request("again", "run-2"), Ct)).Admission);
         var state = _engine.GetState(TeamA, new("thr-1"))!;
         Assert.Equal("run-1", state.Target.RunId);
+        Assert.True(_engine.HasActiveRun(TeamA, new("thr-1")));
+        Assert.False(_engine.HasActiveRun(TeamB, new("thr-1")));
         Assert.False(_engine.Steer(new("thr-1"), state.Target with { RunId = "run-x" }, "nope"));
         Assert.False(await _engine.InterruptAsync(new("thr-1"), state.Target with { RunId = "run-x" }, Ct));
 
@@ -191,6 +225,7 @@ public sealed class NativeAgentEngineTests : IDisposable
 
         Assert.Equal(NoeRunStatus.Cancelled, result.Outcome!.Status);
         Assert.Null(_engine.GetState(TeamA, new("thr-1"))!.Target.RunId);
+        Assert.False(_engine.HasActiveRun(TeamA, new("thr-1")));
         var last = _store.Load(TeamA, new("thr-1"))!.Messages[^1];
         Assert.Equal("partial\n\n[interrupted]", Assert.IsType<NoeContentPart.Text>(Assert.Single(last.Parts)).Value);
 

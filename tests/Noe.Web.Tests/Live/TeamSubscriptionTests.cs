@@ -71,6 +71,38 @@ public sealed class TeamSubscriptionTests : IDisposable
             EnabledModelIds: [model, "dynamic", "text"]);
 
     [Fact]
+    public async Task SignedInCodexDiscoversModelsPersistsPinsAndIsolatesWorkspaces()
+    {
+        var team = await Create("Codex");
+        var other = await Create("Other");
+        var cli = Substitute.For<ICodexModelDiscovery>();
+        cli.DiscoverAsync(team.WorkspaceId, Arg.Any<CancellationToken>())
+            .Returns(Task.FromResult<IReadOnlyList<string>>(["luna", "luna", "another"]));
+        var service = new TeamSubscriptionService(new(_db), _identity, _sessions, discovery: cli);
+        var account = await service.UpsertSubscriptionAsync(team,
+            new("codex", "codex-cli", "Codex", TeamSubscriptionKind.CodexCli,
+                DefaultModelId: "auto", EnabledModelIds: ["auto", "manual"]));
+        Assert.False(await service.DiscoverModelsAsync(other, false));
+        Assert.True(await service.DiscoverModelsAsync(team, false));
+        Assert.True(await service.DiscoverModelsAsync(team, false));
+        await cli.Received(1).DiscoverAsync(team.WorkspaceId, Arg.Any<CancellationToken>());
+        Assert.Equal(["auto", "manual", "luna", "another"],
+            (await service.GetTeamCatalogAsync(team)).EnabledModels.Select(m => m.ModelId));
+        await service.UpdateModelDefaultsAsync(team, new("codex", "luna"));
+        var reopened = new TeamSubscriptionService(new(_db), _identity, _sessions);
+        var resolved = Assert.Single(await reopened.ResolveTeamProvidersAsync(team.WorkspaceId));
+        Assert.Equal("luna", resolved.DefaultModelId);
+        Assert.Contains("luna", resolved.EnabledModelIds);
+        Assert.Empty(await reopened.ResolveTeamProvidersAsync(other.WorkspaceId));
+        cli.DiscoverAsync(team.WorkspaceId, Arg.Any<CancellationToken>())
+            .Returns(Task.FromException<IReadOnlyList<string>>(new InvalidOperationException()));
+        Assert.False(await service.DiscoverModelsAsync(team, true));
+        Assert.Contains((await service.GetTeamCatalogAsync(team)).EnabledModels, m => m.IsDefault && m.ModelId == "luna");
+        await service.DeleteSubscriptionAsync(team, account.SubscriptionId);
+        Assert.Empty((await service.GetTeamCatalogAsync(team)).EnabledModels);
+    }
+
+    [Fact]
     public async Task FirstConnectionPicksADefaultAndLeavesOtherTeamsAndLaterDefaultsAlone()
     {
         var a = await Create("A");

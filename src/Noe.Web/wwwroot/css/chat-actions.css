@@ -242,3 +242,30 @@
     transition: none;
   }
 }
+
+.noe-chat-views { position: relative; }
+.noe-chat-views summary { cursor: pointer; }
+.noe-chat-views__items {
+  display: grid;
+  position: absolute;
+  inset-inline-end: 0;
+  z-index: 20;
+  min-width: 12rem;
+  max-width: min(20rem, 80vw);
+  max-height: 50vh;
+  overflow: auto;
+  padding: 0.25rem;
+  background: var(--noe-surface-1);
+  border: 1px solid var(--noe-border);
+  border-radius: 0.5rem;
+}
+.noe-chat-views__items > * {
+  justify-content: flex-start;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 640px) {
+  .noe-chat-desktop-views { display: none; }
+  .noe-chat-mobile-tools .noe-chat-views__items { position: static; }
+  .noe-chat-mobile-tools .noe-chat-views .noe-btn { min-height: 44px; }
+}

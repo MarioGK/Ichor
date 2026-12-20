@@ -91,7 +91,7 @@ public sealed class LiveNeedsYouResponderAdapterTests : IDisposable
     [Fact]
     public async Task Approval_UnblocksGatedWorkItem_SpawnsWorker_AndPublishesNeedsYouUpdate()
     {
-        var item = await Workboard.CreateWorkItemAsync(_owner, _project, new("Ship release", "Deploy to production"));
+        var item = await Workboard.CreateWorkItemAsync(_owner, _project, new("Ship release", "Deploy to production", RequiresApproval: true));
         Assert.Equal(WorkItemStatus.NeedsYou, item.Status);
         Assert.Null(item.WorkerThreadId);
         var requestId = new RequestId("req-" + item.WorkItemId);
@@ -128,7 +128,7 @@ public sealed class LiveNeedsYouResponderAdapterTests : IDisposable
     [Fact]
     public async Task CollaboratorApproval_IsAuthorized_AndUnblocksWorkItem()
     {
-        var item = await Workboard.CreateWorkItemAsync(_owner, _project, new("Rotate keys", "Rotate vault secret"));
+        var item = await Workboard.CreateWorkItemAsync(_owner, _project, new("Rotate keys", "Rotate vault secret", RequiresApproval: true));
         Assert.Equal(WorkItemStatus.NeedsYou, item.Status);
         var requestId = new RequestId("req-" + item.WorkItemId);
         _publishedEvents.Clear();
@@ -151,7 +151,7 @@ public sealed class LiveNeedsYouResponderAdapterTests : IDisposable
     [InlineData("no")]
     public async Task RejectionOrDismissal_KeepsGatedWorkItemStopped_AndPublishesDismissedEvent(string answer)
     {
-        var item = await Workboard.CreateWorkItemAsync(_owner, _project, new("Drop table", "Delete legacy table"));
+        var item = await Workboard.CreateWorkItemAsync(_owner, _project, new("Drop table", "Delete legacy table", RequiresApproval: true));
         Assert.Equal(WorkItemStatus.NeedsYou, item.Status);
         var requestId = new RequestId("req-" + item.WorkItemId);
         _publishedEvents.Clear();
@@ -184,7 +184,7 @@ public sealed class LiveNeedsYouResponderAdapterTests : IDisposable
     [Fact]
     public async Task CrossWorkspaceApproval_IsRejected_WithoutMutatingRequestOrWorkItem()
     {
-        var item = await Workboard.CreateWorkItemAsync(_owner, _project, new("Prod push", "Push hotfix to prod"));
+        var item = await Workboard.CreateWorkItemAsync(_owner, _project, new("Prod push", "Push hotfix to prod", RequiresApproval: true));
         var requestId = new RequestId("req-" + item.WorkItemId);
         _publishedEvents.Clear();
 
@@ -207,7 +207,7 @@ public sealed class LiveNeedsYouResponderAdapterTests : IDisposable
     [InlineData("Looks good")]
     public async Task ViewerRole_IsDenied_WithoutMutatingRequestOrWorkItem(string answer)
     {
-        var item = await Workboard.CreateWorkItemAsync(_owner, _project, new("Merge PR", "Merge release branch"));
+        var item = await Workboard.CreateWorkItemAsync(_owner, _project, new("Merge PR", "Merge release branch", RequiresApproval: true));
         var requestId = new RequestId("req-" + item.WorkItemId);
         _publishedEvents.Clear();
 
@@ -229,7 +229,7 @@ public sealed class LiveNeedsYouResponderAdapterTests : IDisposable
     {
         var prereq = await Workboard.CreateWorkItemAsync(_owner, _project, new("Run tests", "Verify unit suite", AutoSpawn: false));
         var gated = await Workboard.CreateWorkItemAsync(_owner, _project,
-            new("Deploy build", "Deploy to production", DependsOnWorkItemIds: [prereq.WorkItemId]));
+            new("Deploy build", "Deploy to production", DependsOnWorkItemIds: [prereq.WorkItemId], RequiresApproval: true));
         Assert.Equal(WorkItemStatus.NeedsYou, gated.Status);
         var requestId = new RequestId("req-" + gated.WorkItemId);
         _publishedEvents.Clear();
@@ -251,7 +251,7 @@ public sealed class LiveNeedsYouResponderAdapterTests : IDisposable
     [Fact]
     public async Task Approval_InvokesWorkboardUpdateToQueuedThenSpawnWorkerInOrder()
     {
-        var item = await Workboard.CreateWorkItemAsync(_owner, _project, new("Release", "Release build"));
+        var item = await Workboard.CreateWorkItemAsync(_owner, _project, new("Release", "Release build", RequiresApproval: true));
         var requestId = new RequestId("req-" + item.WorkItemId);
 
         var calls = new List<string>();

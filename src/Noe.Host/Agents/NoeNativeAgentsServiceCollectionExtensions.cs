@@ -21,6 +21,7 @@ public static class NoeNativeAgentsServiceCollectionExtensions
         services.TryAddSingleton(new NoeAgentSessionStore(Path.Combine(dataDirectory, "agents")));
         services.TryAddSingleton<Providers.NativeCliAccountHomes>();
         services.TryAddSingleton<IWorkspaceCliLogin, Providers.WorkspaceCliLogin>();
+        services.TryAddSingleton<ICodexModelDiscovery, Providers.CodexModelDiscovery>();
         services.TryAddSingleton(new NoeCompactionOptions());
         services.TryAddSingleton<NoeAgentTools>();
         services.TryAddSingleton<NoeAgentCompactor>();
@@ -31,7 +32,8 @@ public static class NoeNativeAgentsServiceCollectionExtensions
         services.TryAddSingleton<INoeAgentOwnershipFence, SqliteAgentOwnershipFence>();
         services.TryAddSingleton(sp => new NoeAgentSessionDispatcher(sp.GetRequiredService<NoeAgentEngine>(),
             sp.GetRequiredService<INoeAgentThreadDirectory>(), sp.GetRequiredService<INoeAgentOwnershipFence>(),
-            sp.GetService<INoeLiveTranscriptRecorder>(), sp.GetService<WorkboardOrchestrationService>()));
+            sp.GetService<INoeLiveTranscriptRecorder>(), sp.GetService<WorkboardOrchestrationService>(),
+            sp.GetService<LiveToolContextFactory>()));
         services.AddSingleton<ISessionBridgeDispatcher>(sp => sp.GetRequiredService<NoeAgentSessionDispatcher>());
         services.TryAddSingleton<NoeAgentBranchRunner>();
         services.AddSingleton<IBranchRunner>(sp => sp.GetRequiredService<NoeAgentBranchRunner>());

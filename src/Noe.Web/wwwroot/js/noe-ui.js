@@ -1,3 +1,4 @@
+import { initPreferences } from "./noe-preferences.js";
 // Noe Blazor UI helpers (ES module, Blazor interop only): Ctrl+K palette shortcut,
 // sticky stream scroll, clipboard copy, mobile nav focus trap, composer Enter-to-send + draft persistence,
 // Blazor reconnect modal wiring, auto-refresh on new server build, service worker registration and the
@@ -10,12 +11,14 @@ const STICKY_THRESHOLD_PX = 96;
 
 let paletteRef = null;
 let keyHandlerInstalled = false;
+let copyHandlerInstalled = false;
 
 // ---------------------------------------------------------------------------- shortcuts
 
 function onGlobalKeyDown(event) {
+  if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
   const key = event.key;
-  if (event.target?.matches?.(".noe-sidepane__tab") && ["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) {
+  if (!event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey && event.target?.matches?.(".noe-sidepane__tab") && ["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) {
     event.preventDefault();
     const tabs = Array.from(event.target.closest('[role="tablist"]').querySelectorAll(".noe-sidepane__tab"));
     const step = event.key === "ArrowLeft" ? -1 : 1;
@@ -26,9 +29,9 @@ function onGlobalKeyDown(event) {
     return;
   }
 
-  if ((event.ctrlKey || event.metaKey) && !event.altKey && (key === "k" || key === "K")) {
+  if ((event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey && (key === "k" || key === "K") && paletteRef) {
     event.preventDefault();
-    paletteRef?.invokeMethodAsync("OpenCommandPalette").catch(() => {});
+    if (!event.repeat) paletteRef.invokeMethodAsync("OpenCommandPalette").catch(() => {});
     return;
   }
   if (key === "Escape" && !event.defaultPrevented && !event.isComposing) {
@@ -43,8 +46,13 @@ function onGlobalKeyDown(event) {
 
 /** Called by MainLayout after first render. */
 export function init(dotnetRef) {
+  initPreferences();
   paletteRef = dotnetRef ?? null;
   document.body.removeAttribute("data-enhance-nav");
+  if (!copyHandlerInstalled) {
+    installCopyButtons();
+    copyHandlerInstalled = true;
+  }
   document.body.dataset.noeInteractive = "true";
   if (!keyHandlerInstalled) {
     document.addEventListener("keydown", onGlobalKeyDown);
@@ -70,6 +78,7 @@ export async function copyText(text) {
   area.style.position = "fixed";
   area.style.opacity = "0";
   document.body.appendChild(area);
+  const previousFocus = document.activeElement;
   area.select();
   let ok = false;
   try {
@@ -78,7 +87,70 @@ export async function copyText(text) {
     ok = false;
   }
   area.remove();
+  previousFocus?.focus({ preventScroll: true });
   return ok;
+}
+
+const markdownCopyTargets = new WeakMap();
+const copyFeedback = new WeakMap();
+
+function installCopyButtons() {
+  // MarkupString owns these Markdown interiors. Leave Blazor-managed figures
+  // alone since they already render their own controls.
+  const selector = ".noe-mdcode__text code, .noe-mdcode__text pre, [data-noe-markdown] code, [data-noe-markdown] pre";
+  const decorated = new WeakSet();
+  function decorate(root) {
+    const snippets = [...root.querySelectorAll(selector)];
+    if (root.matches?.(selector)) snippets.unshift(root);
+    for (const snippet of snippets) {
+      if (decorated.has(snippet) || (snippet.tagName === "CODE" && snippet.closest("pre"))) continue;
+      decorated.add(snippet);
+      const block = snippet.tagName === "PRE";
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "noe-btn noe-btn--ghost noe-btn--sm noe-blz-touch noe-copy " +
+        (block ? "noe-copy--block" : "noe-copy--inline");
+      button.dataset.noeCopy = "";
+      button.setAttribute("aria-label", block ? "Copy code block" : "Copy inline code");
+      button.title = button.getAttribute("aria-label");
+      button.textContent = block ? "Copy" : "⧉";
+      markdownCopyTargets.set(button, snippet.querySelector("code") ?? snippet);
+      (snippet.closest("a") ?? snippet).after(button);
+    }
+  }
+  decorate(document);
+  new MutationObserver(records => {
+    for (const { addedNodes } of records)
+      for (const node of addedNodes)
+        if (node.nodeType === Node.ELEMENT_NODE && !node.matches(".noe-copy")) decorate(node);
+  }).observe(document.body, { childList: true, subtree: true });
+
+  const status = document.createElement("div");
+  status.className = "noe-sr-only";
+  status.setAttribute("role", "status");
+  document.body.append(status);
+  document.addEventListener("click", async event => {
+    const button = event.target.closest?.("button[data-noe-copy]");
+    if (!button) return;
+    const id = button.dataset.copyTarget;
+    const target = markdownCopyTargets.get(button) ??
+      (id ? document.getElementById(id) : button.previousElementSibling);
+    if (!target || target.closest("[hidden], [aria-hidden=true], input[type=password]")) return;
+    const value = typeof target.noeCopyValue === "function" ? target.noeCopyValue()
+      : target.hasAttribute("data-noe-git-patch") ? [...target.children].map(line => line.textContent).join("\n")
+        : target.textContent;
+    const copied = value != null && await copyText(value);
+    const message = copied ? "Copied" : "Couldn’t copy";
+    const label = button.getAttribute("aria-label") ?? "Copy";
+    status.textContent = message;
+    button.dataset.copyFeedback = message;
+    button.title = message;
+    clearTimeout(copyFeedback.get(button));
+    copyFeedback.set(button, setTimeout(() => {
+      delete button.dataset.copyFeedback;
+      button.title = label;
+    }, 1800));
+  });
 }
 
 // ---------------------------------------------------------------------------- sticky scroll
@@ -259,6 +331,15 @@ function wireBotPicker(form, signal) {
     menu.style.bottom = Math.max(0, innerHeight - edge) + "px";
     menu.style.maxHeight = Math.max(0, edge - top - 10) + "px";
   }
+  // A Codex refresh can add rows while the picker is open.
+  const watchModels = new MutationObserver(() => {
+    if (!menu.matches(":popover-open")) return;
+    search = menu.querySelector("input[type=search]");
+    filter();
+  });
+  watchModels.observe(menu, { childList: true, subtree: true, characterData: true });
+  signal.addEventListener("abort", () => watchModels.disconnect(), { once: true });
+
   menu.addEventListener("beforetoggle", event => {
     if (event.newState !== "open") return;
     search = menu.querySelector("input[type=search]");
@@ -314,7 +395,7 @@ function autosize(area) {
   area.style.height = `${Math.min(area.scrollHeight, Math.round(window.innerHeight * 0.4))}px`;
 }
 
-/** Enter sends, Shift+Enter inserts a newline. Returns a restored draft (after an auto-update reload), if any. */
+/** Enter sends or steers, Ctrl/Cmd+Enter queues, and Shift+Enter inserts a newline. */
 export function bindComposer(area, dotnetRef, scope) {
   if (!area || composers.has(area)) return null;
   const key = draftKey(scope);
@@ -323,8 +404,8 @@ export function bindComposer(area, dotnetRef, scope) {
   const onKey = (event) => {
     if (event.key !== "Enter" || event.shiftKey || event.isComposing || event.altKey) return;
     event.preventDefault();
-    if (!area.value.trim()) return;
-    dotnetRef?.invokeMethodAsync("SubmitFromKeyboard", area.value).catch(() => {});
+    if (event.repeat || (!area.value.trim() && area.form?.dataset.hasAttachments !== "true")) return;
+    dotnetRef?.invokeMethodAsync("SubmitFromKeyboard", area.value, event.ctrlKey || event.metaKey).catch(() => {});
   };
   const onInput = () => {
     // Reflect the local edit on this frame. The server handles the input and

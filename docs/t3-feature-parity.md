@@ -2,8 +2,8 @@
 
 | | |
 |---|---|
-| Upstream reference | [`pingdotgg/t3code@42fa660`](https://github.com/pingdotgg/t3code/commit/42fa6600f36cf686a9dd1d8dcf81530c53dd29d6) (`perf(shared): avoid parsing an entire list for a top-level code fence`) |
-| Noe revision | branch `feat/blazor-signalr-bot-platform`, working tree as of 2026-12-19 (uncommitted edits included) |
+| Upstream reference | [`pingdotgg/t3code@bb4e926`](https://github.com/pingdotgg/t3code/commit/bb4e926baeec643cd90bbe7b3d3f382385f77127) |
+| Noe revision | branch `feat/blazor-signalr-bot-platform`, release changes as of 2026-12-20 |
 | Method | Static code inspection of both trees. No Noe feature was exercised at runtime for this document. "Present" means a route, component or service exists and is wired in DI; it does not mean "verified working". |
 
 ## Legend
@@ -18,30 +18,30 @@
 
 ## Coverage summary
 
-T3 surface was enumerated from contracts. Each row groups related upstream methods, so totals are row counts, not raw method counts.
+T3 coverage is grouped by feature family. Row counts describe the inventory below and are separate from individual methods, settings fields, or test results.
 Status counts use the first mark in each row's status cell (`✅ ⭐` counts as ✅).
 
 | Area | T3 source of truth | Rows | ✅ | 🟡 | ❌ | ➖ | ⭐ (Noe-only) |
 |---|---|---|---|---|---|---|---|
 | 1 Transports & auth | `apps/server/src/{ws,http,auth,relay,peer,guest}` | 12 | 3 | 7 | 0 | 2 | 0 |
 | 2 Thread & turn lifecycle | `packages/contracts/src/orchestrationV2.ts` (~90 command/event types) | 28 | 7 | 13 | 6 | 0 | 2 |
-| 3 Composer & chat UI | `apps/web/src/components/{ChatView,Composer*,chat}` | 22 | 11 | 7 | 4 | 0 | 0 |
-| 4 Keyboard & command palette | `packages/contracts/src/keybindings.ts` (~100 command ids) | 10 | 4 | 2 | 4 | 0 | 0 |
+| 3 Composer & chat UI | `apps/web/src/components/{ChatView,Composer*,chat}` | 22 | 11 | 8 | 3 | 0 | 0 |
+| 4 Keyboard & command palette | `packages/contracts/src/keybindings.ts` (~100 command ids) | 10 | 5 | 5 | 0 | 0 | 0 |
 | 5 Git / VCS / worktrees / PRs | `rpc.ts` `vcs.*`, `git.*`, `pullRequests.*` (~45 methods), `review.*` | 16 | 1 | 9 | 5 | 0 | 1 |
 | 6 Providers & models | `apps/server/src/provider/builtInDrivers.ts`, `packages/provider-*` | 16 | 1 | 9 | 5 | 0 | 1 |
-| 7 Tools / MCP / agent orchestration | `apps/server/src/mcp/**` | 12 | 1 | 4 | 5 | 1 | 1 |
+| 7 Tools / MCP / agent orchestration | `apps/server/src/mcp/**` | 12 | 1 | 6 | 3 | 1 | 1 |
 | 8 Automation | `scheduledTasks.*`, `workflows.*`, `issues.*` | 10 | 0 | 5 | 3 | 1 | 1 |
 | 9 Terminal, preview, devices | `terminal.*`, `preview.*`, `device.*` | 9 | 1 | 2 | 3 | 2 | 1 |
-| 10 Settings (one row per T3 route) | `apps/web/src/routes/_chat.settings.*.tsx` | 27 | 3 | 9 | 12 | 2 | 1 |
+| 10 Settings panels | `apps/web/src/routes/_chat.settings.*.tsx` | 29 | 1 | 17 | 8 | 2 | 1 |
 | 11 Usage, observability, storage | `server.getUsageSummary`, `observability`, `storageCleanup` | 8 | 0 | 3 | 3 | 0 | 2 |
-| **Total** | | **170** | **32** | **70** | **50** | **8** | **10** |
+| 14 Desktop, mobile and platform preferences | `apps/{desktop,mobile,mobile-nitro}` and platform contracts | 9 | 0 | 4 | 4 | 1 | 0 |
+| **Total** | | **181** | **31** | **88** | **43** | **9** | **10** |
 
-**Against the 160 T3 rows** (Noe-only ⭐ rows excluded): ✅ 32 (20%), 🟡 70 (44%), ❌ 50 (31%), ➖ 8 (5%).
-Counting every 🟡 as half, Noe covers about **42%** of the T3 surface enumerated here (baseline audit earlier today: 31%).
+**Across 171 matching rows** there are ✅ 31, 🟡 88, ❌ 43, ➖ 9.
 
-Noe uses one project bot across multiple repositories. The native runtime handles production chat,
+Noe uses one project bot across multiple repositories. The sidebar and project header use locally discovered favicons and fall back to a folder or initials. Custom overrides and TSX declarations remain open. The native runtime handles production chat,
 worker threads, tool calls and compaction. Its file tools can inspect and edit code. The runtime still
-needs a trusted sandbox build and test service, MCP tools and interactive requests for user input.
+needs a trusted sandbox build and test service, configured upstream MCP server access, and interactive requests for user input.
 
 ---
 
@@ -71,7 +71,7 @@ Production chat now runs on the **native agent engine** (`src/Noe.Host/Agents/*`
 |---|---|---|---|---|
 | 2.1 | Create thread / new chat (`thread.create`, `chat.new`) | `orchestrationV2.ts` | ✅ | `/cmd/projects`, `/cmd/projects/{slug}/threads`, `NewProjectModal.razor`. Threads are project-scoped; no project-less chat. |
 | 2.2 | Send message / start run (`message.dispatch`, `run.created`) | | ✅ | `NoeAppState.SendMessageAsync` → durable admission (`LiveDispatch.cs`) → `NoeAgentSessionDispatcher` → `NoeAgentLoop`. Transcripts persist as JSONL under `<data>/agents/` (`NoeAgentSessionStore.cs`). |
-| 2.3 | Queue while running; edit / reorder / cancel queued | | 🟡 | The composer queues, lists, discards and manually sends private drafts using their stored turn options. Editing, reordering and automatic delivery remain open. |
+| 2.3 | Queue while running; edit / reorder / cancel queued | | 🟡 | Ctrl/Cmd+Enter submits the next turn to the durable queue. Queue draft is separate and waits for manual delivery. Editing and reordering submitted turns remain open. |
 | 2.4 | Steer (`queued-message.promote-to-steer`) | | ✅ | `/cmd/threads/{id}/steer`, composer steer; native dispatcher maps it to `ThreadCommandKind.Steer`. |
 | 2.5 | Interrupt / stop (`run.interrupt`, `thread.stop`, `thread.interrupt.unresponsive`) | | 🟡 | Native `NoeAgentEngine.InterruptAsync` via the dispatcher. Missing: force-stop for an unresponsive provider. |
 | 2.6 | Compaction (`compaction`, idle/background settings) | | ✅ | The native engine prepares summaries in the background and verifies the original message prefix before adoption. It preserves newer turns, tool pairs, the durable journal and pinned project memory. Manual compaction works after restart. |
@@ -118,10 +118,10 @@ Production chat now runs on the **native agent engine** (`src/Noe.Host/Agents/*`
 | 3.14 | Stash composer (`composer.stash`) | | ✅ | Mod+S stash, per-project restore list (`NoePromptStashEntry`). |
 | 3.15 | Dictation / voice | `apps/web/src/speech` | ✅ ⭐ | 3-tier cascade: model audio → browser STT → HomeLab `stt-proxy`. Missing vs T3: custom words, filler removal, translate, on-device model. |
 | 3.16 | Read-aloud (TTS) | `readAloud.ts` | 🟡 | Browser `speechSynthesis` only (`chat-actions.js`). Missing: provider voices. |
-| 3.17 | Diff panel (per turn / per thread) | `DiffPanel.tsx` | ✅ | `NoeMonacoDiffEditor.razor`, `SidePaneTab.Diffs`. Missing: ignore-whitespace, layout setting, files-viewed. |
+| 3.17 | Diff panel (per turn / per thread) | `DiffPanel.tsx` | ✅ | `NoeMonacoDiffEditor.razor`, `SidePaneTab.Diffs`. Preferences control diff layout, wrapping, trim whitespace, and unchanged regions. Viewed-file tracking remains open. |
 | 3.18 | Code / file viewer & editor | `components/files` | ✅ | `NoeMonacoEditor.razor`, `SidePaneTab.Code`. |
 | 3.19 | Open in external editor | | ❌ | Web-only host; a `vscode://` deep link would be the equivalent. |
-| 3.20 | Thread popout window | `ThreadPopoutHost.tsx` | ❌ | — |
+| 3.20 | Thread popout window | `ThreadPopoutHost.tsx` | 🟡 | The Views menu in `ProjectViewMenu.razor` opens the current scoped thread route in a new browser tab. T3’s desktop popout window lifecycle is missing. |
 | 3.21 | Prompt suggestions | | ❌ | — |
 | 3.22 | Right panel tabs (diff / terminal / preview / files) | `RightPanelTabs.tsx` | 🟡 | `SidePane.razor`: Checklist, Code, Diffs, Git, Routines, Soul, Terminal (with Preview), Workers. Missing: PR tab, maximize toggle. |
 
@@ -132,13 +132,13 @@ Production chat now runs on the **native agent engine** (`src/Noe.Host/Agents/*`
 | 4.1 | Command palette | `CommandPalette*.tsx` | 🟡 | `CommandPalette.razor` + `CommandPaletteCatalog.cs`: projects, threads (Mod+E), settings search (Mod+,), recents, server search. Missing: per-thread actions, themes, port forwards. |
 | 4.2 | Palette shortcut Ctrl/Cmd+K | `commandPalette.toggle` | ✅ | `wwwroot/js/noe-ui.js`. |
 | 4.3 | Chord shortcuts | — | ✅ | `g h/n/s/p` + `g <letter>` per settings section, 1.2 s chord window (`wwwroot/js/noe-shortcuts.js`, bindings from `CommandPaletteCatalog.KeyBindings`). |
-| 4.4 | User-configurable keybindings + settings page | `keybindings.ts`, `_chat.settings.keybindings.tsx` | ❌ | Fixed catalog; `?` / Mod+/ shows a read-only shortcut sheet. |
+| 4.4 | User-configurable keybindings + settings page | `keybindings.ts`, `_chat.settings.keybindings.tsx` | 🟡 | Preferences includes searchable shortcut overrides with reset. Stored for the current viewer in this browser. The command palette opener retains its fixed shortcut. Cross-device sync and T3’s conditional keybindings remain open. |
 | 4.5 | Thread jump 1–9, next/prev, recent | `thread.jump.*`, `thread.recent.*` | ✅ | Alt+Shift+1–9 jumps to a visible worker in sidebar order. Alt+J/K cycles through those workers. Alt+1–9 and Alt+Up/Down navigate projects. Alt+Backquote returns to the last visited thread or project. |
 | 4.6 | Sidebar toggle, right-panel toggle/maximize | `sidebar.toggle`, `rightPanel.*` | ✅ | Mod+B toggles the sidebar. Alt+B toggles the project panel. Alt+M expands or restores an open panel. Ctrl/Cmd+Shift+M opens the bot model picker while drafting. |
 | 4.7 | Back/forward history, swipe navigation | `navigation.back/forward` | 🟡 | Mod+[ / Mod+]. Missing: swipe. |
-| 4.8 | Reopen closed view | | ❌ | — |
-| 4.9 | Saved views | `SavedViewsMenu.tsx` | ❌ | — |
-| 4.10 | Project search (`projects.searchContents`) | | ❌ | `/api/search` searches palette entities, not file contents. |
+| 4.8 | Reopen closed view | | 🟡 | The Views menu reopens the last closed worker thread. General closed-view history is missing. |
+| 4.9 | Saved views | `SavedViewsMenu.tsx` | 🟡 | The Views menu saves or removes project and worker routes in browser storage. Custom view layouts and cross-device sync remain open. |
+| 4.10 | Project search (`projects.searchContents`) | | ✅ | `ProjectContentSearch.razor` and `LiveProjectFileService.Search.cs` search authorized attached repositories with bounded text matching and provide file and line results. |
 
 ## 5. Git, VCS, worktrees, pull requests, review
 
@@ -165,17 +165,17 @@ Production chat now runs on the **native agent engine** (`src/Noe.Host/Agents/*`
 
 | # | T3 feature | T3 source | Noe | Evidence / exact gap |
 |---|---|---|---|---|
-| 6.1 | Codex (app-server + ChatGPT auth) | `provider/Codex*` | 🟡 | Codex CLI text inference with an isolated workspace login directory. Guided ChatGPT device sign-in. No app-server transport. |
-| 6.2 | Claude Code | `provider/Claude*` | 🟡 | Claude Code CLI text inference with an isolated workspace login directory. Guided browser sign-in with a one-time code. |
+| 6.1 | Codex (app-server + ChatGPT auth) | `provider/Codex*` | 🟡 | Workspace-scoped CLI login, account catalog discovery through app-server, and `codex exec` turns. Native provider session resumption remains open. |
+| 6.2 | Claude Code | `provider/Claude*` | 🟡 | Workspace-scoped CLI inference and guided browser sign-in with a one-time code. T3’s persistent Agent SDK session lifecycle remains open. |
 | 6.3 | Direct API: OpenAI / Anthropic / Google / Mistral / xAI | — | ✅ ⭐ | Native HTTP clients for OpenAI Chat/Responses, Anthropic, Gemini, Mistral, xAI and compatible endpoints. |
 | 6.4 | OpenCode | `packages/provider-opencode` | 🟡 | `src/Noe.Provider.OpenCode` registered but not a chat provider (compaction, doctor). |
 | 6.5 | Pi | `packages/provider-pi` | 🟡 | Same as 6.4 (`src/Noe.Provider.Pi`). |
-| 6.6 | Antigravity (ACP) | `provider/Antigravity*` | 🟡 | Same as 6.4 (`src/Noe.Provider.Antigravity`). |
+| 6.6 | Antigravity (ACP) | `provider/Antigravity*` | 🟡 | Workspace owner login in Settings, headless `agy` streaming turns, and Noe tool translation. T3’s persistent ACP session and account catalog behavior remain open. |
 | 6.7 | Cursor | `packages/provider-cursor` | ❌ | — |
 | 6.8 | Kiro, Fx, Muse | `packages/provider-{kiro,fx,muse}` | ❌ | — |
 | 6.9 | ACP registry | `packages/provider-acp-registry` | ❌ | — |
 | 6.10 | Multiple instances per provider + load balancing | `providerInstance.ts` | 🟡 | Per-team subscriptions give multiple accounts. No weighted load balancing. |
-| 6.11 | Provider install / update / auth flows in UI | `ProviderUpdatesAction.tsx` | 🟡 | Guided sign-in and key checks in `/settings/team`. The container bundles Codex and can install Claude Code on demand. No update UI. |
+| 6.11 | Provider install / update / auth flows in UI | `ProviderUpdatesAction.tsx` | 🟡 | Guided workspace sign-in and key checks in `/settings/team`. The container bundles Codex and supports on-demand CLI installation where configured. No provider update screen. |
 | 6.12 | Model catalog: favorites, hidden, order, custom models | `setModelFavorites`, `hiddenModels` | 🟡 | Team catalog + composer picker. Missing: favorites, ordering, hiding, custom models. |
 | 6.13 | Fallback model selection | `fallbackModelSelection` | 🟡 | Provider fallback only in the legacy adapter path (`LiveDispatch.cs`). No setting. |
 | 6.14 | Usage limits per provider, snooze when limited | `providerUsageLimits.ts` | ❌ | — |
@@ -184,19 +184,19 @@ Production chat now runs on the **native agent engine** (`src/Noe.Host/Agents/*`
 
 ## 7. Tools, MCP, agent-facing orchestration
 
-The file tools in `NoeAgentTools.cs` read, list, search, write and edit within the workspace. Eligible project bot turns also have the three worker tools in row 7.3. There is **no shell/command tool**, no MCP bridge and no `request_user_input`.
+The file tools in `NoeAgentTools.cs` read, list, search, write and edit within the workspace. Eligible project bot turns also have the three worker tools in row 7.3. This worktree adds the three-action `NoeToolCatalog` and MCP request handler. Generic shell commands and interactive `request_user_input` remain open.
 
 | # | T3 feature | T3 source | Noe | Evidence / exact gap |
 |---|---|---|---|---|
 | 7.1 | MCP servers for agents: add / import / OAuth / per-project disable | `mcp/AgentMcpServers.ts` | 🟡 | `/cmd/mcp/*`, `/settings/mcp`. **Configured servers are not exposed to native agents.** Missing: per-project disable, tool approval memory. |
-| 7.2 | MCP gateway | `McpGateway.ts` | ❌ | — |
-| 7.3 | Orchestrator MCP for agents (`delegate_task`, `task_status`, …) | `mcp/OrchestratorMcpService.ts` | 🟡 | Native project bots can use `delegate_task`, `task_status` and `task_cancel` on authorized build turns. Each turn has three durable slots. Workers receive recent parent context. A successful delegated worker wakes the idle parent for a read-only summary. Newer user turns take priority. Failed, cancelled and manual workers leave reports for the next turn. Remote delegation, separate worktrees and the full T3 MCP surface remain open. |
+| 7.2 | MCP gateway | `McpGateway.ts` | 🟡 | `NoeMcpHandler` implements initialization, discovery, and calls over the Noe action catalog. External MCP interoperability and existing configured-server execution require end-to-end verification. |
+| 7.3 | Orchestrator MCP for agents (`delegate_task`, `task_status`, …) | `mcp/OrchestratorMcpService.ts` | 🟡 | Native project bots can use `delegate_task`, `task_status` and `task_cancel` on authorized build turns. Each turn has three durable slots. Eligible work items can auto-start workers within the workboard’s concurrency limit. Workers receive recent parent context. A successful delegated worker wakes the idle parent for a read-only summary. Newer user turns take priority. Failed, cancelled and manual workers leave reports for the next turn. Remote delegation, separate worktrees and the full T3 MCP surface remain open. |
 | 7.4 | `send_to_user`, `request_secret` tools | `toolkits/message` | 🟡 | `/cmd/secrets/request-fulfill` route exists; no agent-callable tool for either. |
 | 7.5 | HTML preview / render tool | `htmlRender/` | ❌ | — |
 | 7.6 | Browser preview automation for agents | `PreviewAutomationBroker.ts` | ❌ | — |
 | 7.7 | Device/simulator tools | `toolkits/device` | ➖ | — |
 | 7.8 | Skills (enable/disable, slash menu) | `disabledSkills`, `showSkillsInSlashMenu` | ✅ ⭐ | `/api/teams/skills`, auto-learned `SKILL.md`, composer slash menu (3.11). |
-| 7.9 | Tool search / per-thread tool overrides | `toolkits/toolSearch` | ❌ | — |
+| 7.9 | Tool search / per-thread tool overrides | `toolkits/toolSearch` | 🟡 | `NoeToolCatalog` implements search, explain, and execute with scoped checks. Per-thread overrides remain open. |
 | 7.10 | Agent feedback channel | `toolkits/feedback` | ❌ | — |
 | 7.11 | Secret providers (1Password etc.) | `packages/secret-provider-*` | 🟡 | Built-in Vault only. |
 | 7.12 | ⭐ Bot Soul (standing rules captured from chat) | — | ⭐ | `LiveBotSoulStore.cs`, `RuleIntentDetector.cs`. |
@@ -230,40 +230,42 @@ The file tools in `NoeAgentTools.cs` read, list, search, write and edit within t
 | 9.8 | Device simulators | `device/*` | ➖ | — |
 | 9.9 | ⭐ Sandbox fleet: Agent 37 pool, sleep/wake, snapshots, cost | — | ⭐ | `/sandboxes`, `/cmd/sandboxes/{id}/*`, `src/Noe.Sandboxes`. `sandboxes/create` is unhandled. |
 
-## 10. Settings (one row per T3 settings route)
+## 10. Settings (one row per named T3 settings panel)
 
 The 16 Settings sections cover Team & Models, Voice, Repositories, Reviews, Vault, Policy, Skills,
 MCP, Members & Shares, Fleet & Spend, Sandboxes, Events, Analytics, Audit, Recoverability and Onboarding.
 
 | # | T3 route (`apps/web/src/routes/_chat.settings.*.tsx`) | Noe | Exact gap |
 |---|---|---|---|
-| 10.1 | `general` | 🟡 | Workspace name only. |
-| 10.2 | `appearance` (theme, fonts, smoothing, chat width, row layout) | 🟡 | Dark only by product choice. Layout and typography preferences are fixed. |
-| 10.3 | `chat` (send shortcut, follow-up, streaming, rich text) | ❌ | — |
-| 10.4 | `providers` | 🟡 | `/settings/team` subscriptions + model defaults. |
-| 10.5 | `keybindings` | ❌ | Read-only shortcut sheet only (4.4). |
+| 10.1 | `general` | 🟡 | Workspace name. Missing machine environment identity, background activity profiles, and notification preferences. |
+| 10.2 | `appearance` (theme, fonts, smoothing, chat width, row layout) | 🟡 | Preferences controls transcript spacing and timestamps, project status badges, and editor/diff font size. Dark presentation by product choice. Chat width, theme editing and motion preferences remain open. |
+| 10.3 | `chat` (send shortcut, follow-up, streaming, rich text) | 🟡 | Enter steers an active text turn. Ctrl/Cmd+Enter queues, and Shift+Enter inserts a newline. Streaming presentation options remain open. |
+| 10.4 | `providers` | 🟡 | `/settings/team` subscriptions + model defaults. Codex account catalog discovery is in this worktree. Missing ACP registry, usage limits, custom generator and account load-balancing setup. |
+| 10.5 | `keybindings` | 🟡 | Preferences supports personal keyboard overrides in the browser. See 4.4 for the scope and limits. |
 | 10.6 | `voice` | ✅ | `/settings/voice`. |
-| 10.7 | `secrets` | ✅ | `/settings/vault`. |
+| 10.7 | `secrets` | 🟡 | `/settings/vault` supports owner-managed workspace secrets and replacement. Missing external secret providers and T3-style secret references. |
 | 10.8 | `access` (pairing, device approval) | 🟡 | `/settings/members` (invites, roles, sessions). |
-| 10.9 | `connections` (peer links) | ❌ | See 1.8. |
+| 10.9 | `connections` (peer links) | ❌ | Fleet registration stores Tailscale, NetBird, and SSH connection metadata. Paired environment routing, connection health, and handoff remain open. |
 | 10.10 | `devices` | ➖ | — |
-| 10.11 | `projects` (per-project overrides) | 🟡 | `/settings/repositories`. |
-| 10.12 | `source-control` | 🟡 | GitHub App onboarding and a project-scoped GitHub token in Settings → Reviews. |
+| 10.11 | `projects` (per-project overrides) | 🟡 | `/settings/repositories`. Missing inheritance, repo-specific actions and provider, worktree, or text-generation overrides. |
+| 10.12 | `source-control` | 🟡 | GitHub App onboarding and workspace-scoped GitHub CLI sign-in for reviews in `WorkspaceGitHubCli`. Missing multi-host, writing preferences, merge attribution and review guide settings. |
 | 10.13 | `integrations` (issue trackers) | ❌ | — |
-| 10.14 | `tools` (MCP, agent tools) | ✅ | `/settings/mcp`, `/settings/skills` (see 7.1: not yet used by native agents). |
+| 10.14 | `tools` (MCP, agent tools) | 🟡 | `/settings/mcp` and `/settings/skills`. Missing per-thread overrides and complete gateway integration. |
 | 10.15 | `scheduled-tasks` | 🟡 | Routines in the project side pane, not settings. |
 | 10.16 | `threads` (confirmations, auto-settle) | ❌ | — |
 | 10.17 | `worktrees` | ❌ | — |
-| 10.18 | `diffs` | ❌ | — |
+| 10.18 | `diffs` | 🟡 | Settings → Preferences controls inline and split view, whitespace, wrapping and unchanged regions. Preferences apply in this browser. |
 | 10.19 | `browser` | ❌ | — |
 | 10.20 | `storage` | 🟡 | Recoverability page + `BackupService`/`RestoreDrillRunner`. `/cmd/backup/create` and `/cmd/backup/drill` return 503 in live mode. |
 | 10.21 | `diagnostics` | 🟡 | `/api/doctor` (owner only), `noe doctor` CLI. |
 | 10.22 | `maintenance` | ❌ | — |
-| 10.23 | `archived` | ❌ | Personal archive exists in the sidebar (2.8); no settings page. |
-| 10.24 | `labs` / `beta` | ❌ | — |
+| 10.23 | `archived` | 🟡 | Preferences lists and restores personally archived threads in the selected workspace. Project archiving remains open. |
+| 10.24 | `labs` | ❌ | Experiments and staged feature switches. |
 | 10.25 | `snap-shot` | ❌ | — |
-| 10.26 | `about`, `open-source-licenses` | ➖ | `THIRD_PARTY_NOTICES.md`, `docs/licenses-inventory.json`. Not in UI. |
-| 10.27 | ⭐ `policy` (freeze, auto-merge, rules) | ⭐ | `/settings/policy`. |
+| 10.26 | `about` | 🟡 | `/_noe/version` and CLI build metadata. No About screen. |
+| 10.27 | `open-source-licenses` | 🟡 | `THIRD_PARTY_NOTICES.md`, `docs/licenses-inventory.json`. No Settings viewer. |
+| 10.28 | `beta` | ➖ | Desktop update channels. |
+| 10.29 | ⭐ `policy` (freeze, auto-merge, rules) | ⭐ | `/settings/policy`. |
 
 ## 11. Usage, observability, storage
 
@@ -288,7 +290,7 @@ Ranked by impact. Each can be acted on independently of the parity rows.
 - Native agents have scoped file tools. Project bots can also delegate work and read task status.
 - No shell/command tool, so agents cannot build, test, run git, or verify their own edits. Fan-out workers
   (`NoeAgentBranchRunner`) inherit the same limit.
-- No MCP bridge (7.1), no `request_user_input` / approvals (2.20), partial orchestration (7.3).
+- Configured MCP servers, interactive `request_user_input`, and remote orchestration remain open (7.1, 2.20, 7.3).
 - Fix: add a sandbox-scoped `run_command` (first implement authorized build/test actions in the guest and bind each checkout to a workspace), then MCP tool exposure,
   then a Needs-You-backed `request_user_input`. Effort: M for `run_command` with policy; M for MCP.
 
@@ -365,9 +367,115 @@ Ongoing account health and provider quota checks remain open.
 5. **PR actions**: open PR from the git panel; merge / update-branch / revert handlers (5.4, 5.12).
 6. **Shared authorization and audit for in-process actions** (S4, 1.6).
 7. **Queued message edit + reorder** (2.3); unsettle / auto-settle (2.7); per-turn undo (2.15).
-8. **Configurable keybindings** and palette thread actions (4.1, 4.4).
+8. **Advanced keybindings** for conditional bindings and cross-device sync, plus palette thread actions (4.1, 4.4).
 9. Terminal persistence across tabs/threads + metadata (9.2, 9.3); preview publishing from live sandboxes (9.5, 9.6).
 10. **Orchestrator MCP** for agents (7.3); issue trackers (8.4); scheduled-task interval/one-shot/history (8.1).
 11. Wire **backup create/drill** and **webhooks reconcile** live handlers (10.20, 8.2).
-12. Lower priority: fork, tags/groups, math, citations, popout, saved views, worktree cleanup/setup/scripts, OTLP,
+12. Lower priority: fork, tags/groups, math, citations, desktop popout lifecycle, advanced saved views, worktree cleanup/setup/scripts, OTLP,
     storage cleanup, more source-control hosts and providers (2.12, 2.14, 3.2, 3.20, 4.9, 5.6–5.8, 11.3–11.6, 5.14, 6.7–6.9).
+
+## 14. Platform surfaces beyond browser Settings
+
+| # | T3 surface | Source | Noe | Evidence and gap |
+|---|---|---|---|---|
+| 14.1 | Native desktop windows, tray, notifications, IPC, local backend bootstrap, updater | `apps/desktop/src/{app,backend,ipc,updates,window}` | ➖ | Noe deploys the web app and server. Desktop integration is outside the current PWA design. |
+| 14.2 | Desktop SSH environment bootstrap and WSL | `apps/desktop/src/{ssh,wsl}` | ❌ | Fleet registers SSH endpoint metadata. Remote install, bootstrap and WSL handling are still missing. |
+| 14.3 | Native mobile client, environment switching and reconnect | `apps/mobile`, `apps/mobile-nitro` | 🟡 | Responsive Noe PWA and SignalR reconnection. No native client or equivalent mobile linked-environment management. |
+| 14.4 | Desktop capture, PiP, and embedded preview selection | `apps/desktop/src/{preview,snapShot}` and `packages/contracts/src/previewCapture.ts` | ❌ | Preview infrastructure exists. Desktop capture, PiP and capture-to-chat flows are missing. |
+| 14.5 | Imported browser profiles and account-aware browser preview | `packages/contracts/src/{browserImport,browserProfile,desktopBrowser}.ts` | ❌ | No profile import or credentialed browser preview interface. |
+| 14.6 | Environment, machine, organization, and project preferences | `SettingsScopeContext.tsx`, `SettingInheritance.tsx`, `settings.ts` | 🟡 | Noe scopes credentials to workspace and supports per-bot model pins. Settings lacks explicit scope selectors and inherited values across environments and projects. |
+| 14.7 | Managed policy and client RPC permissions | `packages/contracts/src/{managedPolicy,clientRpcPermissions}.ts` | 🟡 | Noe gates work by workspace roles and policy. Managed client settings and RPC permission management differ. |
+| 14.8 | Dashboard widgets and milestones | `packages/contracts/src/{homeWidget,milestones}.ts` | 🟡 | Noe Inbox, proof summaries and mission checklist exist. Configurable widgets and explicit milestones remain open. |
+| 14.9 | Localized desktop application shell | `apps/desktop/src/i18n` | ❌ | No comparable localization controls. |
+
+
+## 15. Upstream contract index
+
+Each table lists the declared identifiers at the pinned T3 revision. Combine the namespace and name with a period to recover the identifier. Read this index with the feature assessment above, which groups related methods and distinguishes source coverage from live verification.
+
+### WebSocket RPC methods (258)
+
+| Namespace | Names |
+|---|---|
+| `Standalone` | `subscribeProjectClones`, `subscribeVcsStatus`, `subscribeVcsBranch`, `subscribeWorktreeSetup`, `subscribeTerminalMetadata`, `subscribePreviewEvents`, `subscribeHtmlPreviewTheme`, `subscribeDiscoveredLocalServers`, `subscribeDeviceState`, `subscribeServerConfig`, `subscribeServerLifecycle`, `subscribeAuthAccess`, `subscribeResourceTelemetry` |
+| `agentFeedback` | `answerRequest` |
+| `agentSessions` | `scan`, `import` |
+| `assets` | `createUrl`, `persistChatAttachments` |
+| `attachments` | `createUploadUrl`, `delete` |
+| `cloud` | `getRelayClientStatus`, `installRelayClient` |
+| `device` | `configure`, `list`, `testHost`, `easAccount`, `simlockIdentity`, `open`, `close`, `shutdown`, `detail`, `action` |
+| `filesystem` | `browse`, `getMetadata` |
+| `git` | `runStackedAction`, `resolvePullRequest`, `preparePullRequestThread` |
+| `guestShare` | `create` |
+| `homeWidgets` | `subscribe`, `delete`, `applyEdits` |
+| `issueTrackers` | `list`, `connect`, `bindProject` |
+| `issues` | `list`, `detail`, `summaries`, `comments`, `templates`, `candidates`, `create`, `comment`, `update`, `setState`, `react`, `linkedThreads` |
+| `mcpApps` | `callTool`, `toolInfo`, `readResource`, `updateModelContext` |
+| `mcpGateway` | `servers`, `serverIcons`, `signIn.start`, `signIn.complete`, `signOut` |
+| `peerLinks` | `list`, `names`, `link`, `unlink`, `answerRequest`, `subscribeThread`, `threadHistoryPage`, `threadItem`, `pairClient`, `pairLink` |
+| `preview` | `open`, `resize`, `adjust`, `close`, `list`, `clearProfile`, `reportProfiles`, `reportStatus`, `stopLocalServer` |
+| `projectClone` | `start`, `cancel`, `retry` |
+| `projects` | `listEntries`, `listIgnoredFiles`, `readFile`, `searchContents`, `searchEntries`, `writeFile`, `mutate`, `ensureScratch`, `createNew`, `createFromThread` |
+| `provider` | `uploadFeedback`, `mcpSignIn.start`, `mcpSignIn.complete`, `auth.start`, `consumeResetCredit`, `auth.complete`, `chatgpt.reconnect-profile`, `chatgpt.import-profile`, `chatgpt.handoff.subscribe`, `auth.respond`, `auth.cancel`, `auth.removeMethod`, `auth.logout`, `auth.subscribe`, `install.start`, `install.cancel`, `install.subscribe`, `install.remove` |
+| `pullRequests` | `list`, `listStats`, `filterOptions`, `summary`, `routing`, `routingIdentity`, `stack`, `linkedThreads`, `detail`, `preview`, `checks`, `activity`, `artifacts`, `reviewGuide`, `generateReviewGuide`, `threadComments`, `diffFileContents`, `filesViewed`, `changeBreakdown`, `setFilesViewed`, `runAction`, `update`, `comment`, `updateComment`, `submitReview`, `replyToThread`, `setThreadResolution`, `setReaction`, `invalidate`, `reportState`, `subscribeRefreshes`, `subscribeLinkedThreadRefreshes`, `reviewerCandidates`, `requestReviewers`, `labelCandidates`, `setLabels` |
+| `review` | `getBranchCommits`, `getDiffPreview`, `getDiffFileContents` |
+| `scheduledTasks` | `subscribe`, `upsert`, `setEnabled`, `delete`, `runNow`, `rotateWebhookToken`, `listWebhookDeliveries`, `getWebhookDelivery` |
+| `secrets` | `answerRequest`, `storePasted` |
+| `server` | `probe`, `getConfig`, `getNpmRelease`, `refreshProviders`, `getProviderRuntimeModeLimits`, `updateProvider`, `updateServer`, `updateServerWithProgress`, `commitDesktopUpdate`, `upsertKeybinding`, `removeKeybinding`, `runStorageCleanup`, `getStorageCleanupReport`, `getDatabaseStorage`, `reclaimDatabaseSpace`, `getSettings`, `updateSettings`, `discoverSourceControl`, `checkSecretSource`, `searchAcpRegistry`, `prepareAcpRegistryAgent`, `uninstallAcpRegistryManagedBinary`, `acceptAcpRegistryUrlAuth`, `listAcpRegistrySessions`, `importAcpRegistrySession`, `deleteAcpRegistrySession`, `listAcpRegistryProviders`, `setAcpRegistryProvider`, `disableAcpRegistryProvider`, `logoutAcpRegistry`, `getTraceDiagnostics`, `getProcessDiagnostics`, `getHostResources`, `getProcessResourceHistory`, `getResourceTelemetryHistory`, `retryResourceTelemetry`, `checkOtlpEndpoint`, `listTextGeneratorModels`, `prepareTriage`, `signalProcess`, `reportClientActivity`, `getUsageSummary`, `refreshUsageRates` |
+| `shell` | `openInEditor` |
+| `sourceControl` | `lookupRepository`, `cloneRepository`, `publishRepository`, `publishHost`, `signInStart`, `signInWait`, `signInCancel`, `appAccess`, `starred`, `star` |
+| `terminal` | `open`, `attach`, `observe`, `write`, `resize`, `clear`, `close` |
+| `threadHandoff` | `options`, `start`, `cancel`, `adopt` |
+| `threads` | `moveWorkspace` |
+| `tools` | `list`, `agentMcpServers` |
+| `vcs` | `pull`, `refreshStatus`, `listRefs`, `createWorktree`, `removeWorktree`, `createRef`, `switchRef`, `init`, `refreshBranch` |
+| `workflows` | `subscribe`, `counts`, `get`, `about`, `answer`, `resume`, `cancel`, `getDefinition`, `saveDefinition`, `deleteDefinition` |
+| `workspace` | `listFolders`, `scanFolders`, `taskFolder`, `addTaskFolderRepository`, `layoutCommands`, `approveLayoutCommands` |
+| `worktreeSetup` | `cancel` |
+
+### Orchestration command literals (65)
+
+| Namespace | Names |
+|---|---|
+| `Standalone` | `defer_start`, `steer_active`, `restart_active`, `queue_after_active`, `start_immediately` |
+| `checkpoint` | `rollback` |
+| `delegated_task` | `request`, `wake-policy`, `completion-delivery.acknowledge`, `completion-delivery.dispose` |
+| `message` | `dispatch` |
+| `notification` | `delivery.accept` |
+| `prepared-run` | `release`, `progress`, `fail`, `retry` |
+| `provider` | `switch` |
+| `provider-session` | `detach` |
+| `queue` | `resume` |
+| `queued-message` | `promote-to-steer` |
+| `queued-run` | `start`, `reorder`, `cancel`, `edit` |
+| `run` | `interrupt` |
+| `runtime-request` | `respond` |
+| `subagent` | `stop` |
+| `thread` | `stop`, `create`, `archive`, `guest-share.close`, `guest-message.dismiss`, `unarchive`, `delete`, `settle`, `auto-settle`, `unsettle`, `snooze`, `unsnooze`, `auto-settle.set`, `pin`, `unpin`, `tag.set`, `group.set`, `tool-overrides.set`, `pin.reorder`, `active.reorder`, `visit`, `mark-unread`, `metadata.update`, `pull-request.link`, `pull-request.unlink`, `pull-request-link.sync`, `issue.link`, `issue.unlink`, `pull-request.watch`, `pull-request.sync`, `title.regeneration.complete`, `runtime-mode.set`, `interaction-mode.set`, `model-selection.set`, `user-input.dismiss`, `fork`, `merge_back`, `created.record` |
+
+### Static keybinding commands (62)
+
+| Namespace | Names |
+|---|---|
+| `appearance` | `cycle` |
+| `chat` | `new`, `newLocal`, `newWithoutProject`, `find`, `citeSelection` |
+| `commandPalette` | `toggle` |
+| `composer` | `stash`, `sendAlternate`, `sendBackground`, `sendAndNewThread`, `sendAndNextThread`, `dictation`, `host`, `cycleHost`, `effort`, `increaseEffort`, `decreaseEffort`, `mode`, `workspace`, `previousWorktree`, `branch` |
+| `diff` | `toggle` |
+| `editor` | `openFavorite` |
+| `filePicker` | `toggle` |
+| `navigation` | `back`, `forward` |
+| `preview` | `toggle`, `refresh`, `focusUrl`, `zoomIn`, `zoomOut`, `resetZoom`, `find` |
+| `projectSearch` | `toggle` |
+| `pullRequest` | `copyNumber` |
+| `rightPanel` | `toggle`, `new`, `toggleMaximized`, `close` |
+| `sidebar` | `toggle` |
+| `terminal` | `toggle`, `split`, `splitVertical`, `new`, `close`, `previous`, `next` |
+| `theme` | `select` |
+| `themeEditor` | `toggle` |
+| `threadPanel` | `toggle` |
+| `usage` | `open`, `cost`, `tokens`, `limits`, `period.day`, `period.week`, `period.month`, `period.quarter` |
+| `view` | `reopenClosed` |
+| `workspace` | `focusNext`, `focusPrevious` |
+
+T3 also accepts dynamic project script commands matching its `script.<id>.run` pattern in `keybindings.ts`.

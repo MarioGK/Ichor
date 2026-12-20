@@ -21,6 +21,7 @@
                 <span class="noe-monaco__dirtydot" aria-hidden="true"></span><span class="noe-monaco__dirtylabel">Unsaved</span>
             </span>
             <div class="noe-monaco__actions">
+                <NoeCopyButton Label="Copy file contents" Target="@_copyId" IconOnly="true" Class="noe-monaco__tool" />
                 @if (ShowLanguagePicker)
                 {
                     <label class="noe-monaco__langpick">
@@ -100,13 +101,18 @@
             </span>
         </div>
     }
+    @if (!ShowToolbar)
+    {
+        <NoeCopyButton Label="Copy file contents" Target="@_copyId" IconOnly="true" Class="noe-monaco__tool" />
+    }
     <div class="noe-monaco__surface" style="@(AutoHeight ? null : $"height:{Height}")">
         <div class="noe-monaco__host" @ref="_host" role="presentation"></div>
-        <pre class="noe-monaco__fallback" aria-label="@(AriaLabel ?? "Code")"><code class="@($"language-{_language}")">@Value</code></pre>
+        <pre class="noe-monaco__fallback" aria-label="@(AriaLabel ?? "Code")"><code id="@_copyId" class="@($"language-{_language}")">@Value</code></pre>
     </div>
 </div>
 
 @code {
+    private readonly string _copyId = $"noe-editor-copy-{Guid.NewGuid():N}";
     private ElementReference _host;
     private bool _disposed;
     private Task? _creating;

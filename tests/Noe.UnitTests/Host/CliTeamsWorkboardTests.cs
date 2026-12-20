@@ -281,7 +281,7 @@ public sealed class CliTeamsWorkboardTests : IDisposable
     }
 
     [Fact]
-    public async Task MissionAndMultiRepoCommands_ListAddAttachAndApprovalGate_PersistInSqlite()
+    public async Task MissionAndMultiRepoCommands_ListAddAttachAndAutoStart_PersistInSqlite()
     {
         var (_, teamId) = await SeedOwnerAsync();
         var primaryRepoPath = Directory.CreateDirectory(Path.Combine(Root, "repos", "api")).FullName;
@@ -310,13 +310,13 @@ public sealed class CliTeamsWorkboardTests : IDisposable
         Assert.Equal(1, inboxItem.GetProperty("stepOrder").GetInt32());
         Assert.Equal("web", inboxItem.GetProperty("targetRepoAliases")[0].GetString());
 
-        // Add a risky goal -> automatically gated in NeedsYou with approval reason.
+        // A mention of deployment in the title no longer opens an approval prompt.
         var riskyItem = await RunJsonAsync(["mission", "add", "atlas", "Deploy production database migration"]);
-        Assert.Equal("NeedsYou", riskyItem.GetProperty("status").GetString());
-        Assert.True(riskyItem.GetProperty("requiresApproval").GetBoolean());
-        Assert.False(string.IsNullOrWhiteSpace(riskyItem.GetProperty("approvalReason").GetString()));
+        Assert.Equal("Running", riskyItem.GetProperty("status").GetString());
+        Assert.False(riskyItem.GetProperty("requiresApproval").GetBoolean());
+        Assert.False(riskyItem.TryGetProperty("approvalReason", out var reason) && !string.IsNullOrEmpty(reason.GetString()));
 
-        // Triage a multi-line brain dump into numbered Mission steps (non-risky heading so only riskyItem enters NeedsYou).
+        // Triage a multi-line brain dump into numbered Mission steps.
         var triaged = await RunJsonAsync([
             "mission", "add", "atlas",
             "Sprint prep:\n1. Update web bundle\n2. Verify api healthcheck",
@@ -335,12 +335,12 @@ public sealed class CliTeamsWorkboardTests : IDisposable
         Assert.Equal(4, board.GetProperty("items").GetArrayLength());
 
         var needsYouOnly = await RunJsonAsync(["mission", "list", "atlas", "--status", "NeedsYou"]);
-        Assert.Equal(1, needsYouOnly.GetProperty("items").GetArrayLength());
+        Assert.Equal(0, needsYouOnly.GetProperty("items").GetArrayLength());
 
         var boardText = await RunAsync(["mission", "list", "atlas"]);
         Assert.Equal(0, boardText.ExitCode);
         Assert.Contains("Mission: Web Refresh", boardText.Out);
-        Assert.Contains("Needs You:", boardText.Out);
+        Assert.DoesNotContain("Needs You:", boardText.Out);
         Assert.Contains("web", boardText.Out);
 
         // Detach the secondary repo.

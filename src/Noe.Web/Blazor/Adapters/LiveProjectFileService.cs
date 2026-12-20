@@ -7,7 +7,7 @@ using Noe.Web.Projections.Live;
 
 namespace Noe.Web.Blazor.Adapters;
 
-public sealed class LiveProjectFileService(
+public sealed partial class LiveProjectFileService(
     SqliteLiveWorkspaceStore store, LiveProjectRepoStore repos, LiveWorkspaceMutator mutator) : INoeProjectFileService
 {
     private const int MaxFiles = 1_000;
@@ -189,7 +189,12 @@ public sealed class LiveProjectFileService(
     private string? Resolve(ViewerContext viewer, ProjectId projectId, string alias, string relative)
     {
         var repo = Repositories(viewer, projectId).Find(r => r.Alias == alias);
-        if (repo is null || Root(repo) is not { } root) return null;
+        return repo is null ? null : Resolve(repo, relative);
+    }
+
+    private static string? Resolve(ProjectRepoSummary repo, string relative)
+    {
+        if (Root(repo) is not { } root) return null;
         string file = Path.GetFullPath(relative, root);
         string prefix = Path.EndsInDirectorySeparator(root) ? root : root + Path.DirectorySeparatorChar;
         if (!file.StartsWith(prefix, StringComparison.Ordinal)) return null;

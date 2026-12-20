@@ -189,6 +189,35 @@ public sealed class ProjectReviewTests : IDisposable
     // ------------------------------------------------------------------ reads
 
     [Fact]
+    public async Task GitHubCliReadsOnlyAttachedRepositoriesWithTheWorkspaceSession()
+    {
+        var cli = Substitute.For<INoeReviewGitHubCli>();
+        cli.IsAvailable.Returns(true);
+        const string path = "repos/acme/api/pulls?state=open&sort=updated&direction=desc&per_page=50";
+        cli.HasAsync(Owner.WorkspaceId, Arg.Any<CancellationToken>()).Returns(true);
+        cli.GetAsync(Owner.WorkspaceId, "github.com", path, Arg.Any<CancellationToken>())
+            .Returns(new NoeGitHubCliResponse(HttpStatusCode.OK, "[]"u8.ToArray()));
+        var service = new LiveProjectReviewService(_store, new LiveProjectRepoStore(_store), _credentials,
+            handler: _github, githubCli: cli);
+
+        var overview = await service.GetOverviewAsync(Owner, Project);
+        Assert.NotNull(overview);
+        Assert.True(overview.GitHubCli);
+        Assert.True(overview.CredentialConfigured);
+
+        var result = await service.ListPullRequestsAsync(Reader, Project, "api", NoeReviewStateFilter.Open);
+        Assert.True(result.Ok, result.Error?.Message);
+        var foreign = await service.ListPullRequestsAsync(Stranger, Project, "api", NoeReviewStateFilter.Open);
+        Assert.Equal("unknown_repo", foreign.Error?.Code);
+        cli.HasAsync(Owner.WorkspaceId, Arg.Any<CancellationToken>()).Returns(false);
+        _credentials.Tokens[("ws", "project")] = Token;
+        var disconnected = await service.ListPullRequestsAsync(Reader, Project, "api", NoeReviewStateFilter.Open);
+        Assert.Equal("no_credential", disconnected.Error?.Code);
+        await cli.Received(1).GetAsync(Arg.Any<WorkspaceId>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<CancellationToken>());
+        Assert.Empty(_github.Requests);
+    }
+
+    [Fact]
     public async Task ListsPullRequestsWithTheProjectTokenUsingOnlyGets()
     {
         _credentials.Tokens[("ws", "project")] = Token;
@@ -354,20 +383,16 @@ public sealed class ProjectReviewTests : IDisposable
     }
 
     [Fact]
-    public async Task ComponentAsksOwnersForAProjectTokenAndOthersToAskAnOwner()
+    public async Task ComponentExplainsWhenWorkspaceGitHubCliIsUnavailable()
     {
         var review = Overview(configured: false, canManage: true);
-        var owner = await RenderAsync(SeededOwner, review);
-        Assert.Contains("data-noe-review-project", owner);
-        Assert.Contains("data-noe-review-state=\"no-credential\"", owner);
-        Assert.Contains("data-noe-review-token", owner);
-        Assert.Contains("https://github.com/settings/personal-access-tokens/new", owner);
-        Assert.Contains("acme/api", owner);
-        Assert.DoesNotContain("data-noe-review-pulls", owner);
-
-        var reader = await RenderAsync(SeededOwner with { Role = WorkspaceRole.Viewer }, Overview(configured: false, canManage: false));
-        Assert.Contains("data-noe-review-ask-owner", reader);
-        Assert.DoesNotContain("data-noe-review-token", reader);
+        var html = await RenderAsync(SeededOwner, review);
+        Assert.Contains("data-noe-review-project", html);
+        Assert.Contains("GitHub CLI", html);
+        Assert.DoesNotContain("data-noe-review-token", html);
+        Assert.DoesNotContain("personal-access-tokens", html);
+        Assert.Contains("acme/api", html);
+        Assert.DoesNotContain("data-noe-review-pulls", html);
     }
 
     [Fact]

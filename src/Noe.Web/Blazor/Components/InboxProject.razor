@@ -8,7 +8,7 @@
     <div class="noe-inbox-folder">
         <NavLink href="@($"/p/{Project.Slug}")" Match="NavLinkMatch.All" ActiveClass="is-active"
                  class="noe-rail-row noe-rail-child" aria-label="@($"{Project.Name} Bot")">
-            <NoeIcon Name="folder" Size="NoeSize.Sm" />
+            <ProjectAvatar Project="Project" Class="noe-project-avatar--rail" FolderFallback="true" />
             <span class="noe-rail-title">@Project.Name</span>
             @if (Project.OpenNeedsYouCount > 0)
             {

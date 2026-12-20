@@ -1,0 +1,69 @@
+#!/usr/bin/env node
+// Usage: node scripts/check-browser-shortcuts.cjs <demo-url> <playwright-dir> <chromium-executable>
+const assert = require("node:assert/strict");
+const { chromium } = require(require("node:path").resolve(process.argv[3]));
+
+async function check() {
+  const browser = await chromium.launch({ executablePath: process.argv[4] });
+  try {
+    const page = await browser.newPage();
+    await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+    const errors = [];
+    page.on("pageerror", error => errors.push(error.message));
+
+    const ready = () => page.locator("body[data-noe-interactive][data-noe-shortcuts-ready]").waitFor();
+    const palette = page.locator(".noe-palette");
+    const settings = page.getByRole("heading", { name: "Settings", exact: true });
+    await page.goto(new URL("/", process.argv[2]).href);
+    await ready();
+    await page.keyboard.press("Control+k");
+    await palette.waitFor();
+    await page.keyboard.press("Escape");
+    await palette.waitFor({ state: "hidden" });
+    await page.keyboard.press("g");
+    await page.keyboard.press("s");
+    await page.waitForURL("**/settings");
+    await settings.waitFor();
+
+    await page.keyboard.press("Alt+1");
+    await page.waitForURL("**/p/noe");
+    await ready();
+    const draft = page.locator("textarea[data-composer-ready]");
+    await draft.waitFor();
+    const copy = page.locator(".noe-mdcode__text button[data-noe-copy]").first();
+    await copy.click();
+    const snippet = await copy.evaluate(button => button.previousElementSibling.textContent);
+    await page.waitForFunction(value => navigator.clipboard.readText().then(text => text === value), snippet);
+    const model = page.getByRole("dialog", { name: "Model and reasoning effort" });
+    await draft.press("Control+Shift+m");
+    await model.waitFor();
+    await page.keyboard.press("Escape");
+    await model.waitFor({ state: "hidden" });
+
+    await page.evaluate(async () => {
+      const shortcuts = await import("/js/noe-shortcuts.js");
+      shortcuts.setShortcutScope("browser-regression");
+      const error = shortcuts.saveShortcut("browser-regression", "bot.model", "z u");
+      if (error) throw Error(error);
+    });
+    await draft.evaluate(input => input.blur());
+    await page.keyboard.press("z");
+    await draft.focus();
+    await draft.fill("");
+    await page.keyboard.press("u");
+    assert.equal(await draft.inputValue(), "u");
+    assert.equal(await model.isVisible(), false);
+    await draft.evaluate(input => input.blur());
+    await page.keyboard.press("z");
+    await page.keyboard.press("u");
+    await model.waitFor();
+    assert.deepEqual(errors, []);
+  } finally {
+    await browser.close();
+  }
+}
+
+check().catch(error => {
+  console.error(error);
+  process.exitCode = 1;
+});

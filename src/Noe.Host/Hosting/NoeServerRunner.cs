@@ -690,6 +690,8 @@ public sealed partial class NoeServerRunner : INoeServerRunner
         services.AddScoped<INoeProjectGitService, LiveProjectGitService>();
         services.TryAddSingleton(NoeReviewOptions.FromApiBase(config.GitHub.ApiBase));
         services.TryAddSingleton<INoeReviewCredentialStore, VaultReviewCredentialStore>();
+        services.TryAddSingleton<WorkspaceGitHubCli>();
+        services.TryAddSingleton<INoeReviewGitHubCli>(sp => sp.GetRequiredService<WorkspaceGitHubCli>());
         services.TryAddSingleton<INoeProjectReviewService, LiveProjectReviewService>();
         services.AddScoped<INoeBotRuleEditor, LiveBotRuleEditorAdapter>();
         services.TryAddSingleton(new TopicConnectionManagerOptions());

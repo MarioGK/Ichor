@@ -8,26 +8,24 @@
         @foreach (var cliGroup in new[] { true, false })
         {
             var title = cliGroup ? "Sign in with a subscription" : "Connect with an API key or endpoint";
-            <p class="noe-muted">@title</p>
+            <details class="noe-models-options" open="@cliGroup">
+            <summary class="noe-models-group"><NoeIcon Name="@(cliGroup ? "terminal" : "key")" Size="NoeSize.Sm" />@title</summary>
             <div class="noe-providers" role="group" aria-label="@title">
                 @foreach (var choice in Choices.Where(c => IsCli(c) == cliGroup))
                 {
                     var added = State.Catalog?.Subscriptions.Any(s => s.Kind == choice.Kind && s.Enabled &&
                         (choice.Kind != TeamSubscriptionKind.ApiKey || s.ProviderType == choice.Type ||
                          choice.Key == "openai" && s.ProviderType == "openai-chat")) == true;
-                    <button type="button" class="noe-provider" @onclick="() => Choose(choice)" aria-label="@choice.Name">
-                        <NoeIcon Name="@(cliGroup ? "terminal" : choice.Link is null ? "server" : "key")" Size="NoeSize.Sm" />
+                    <button type="button" class="noe-provider" data-provider="@choice.Key" @onclick="() => OpenChoiceAsync(choice)" aria-label="@choice.Name">
+                        <span class="noe-provider-mark"><NoeIcon Name="@ProviderIcon(choice)" Size="NoeSize.Sm" /></span>
                         <span class="noe-provider-label">@choice.Name
-                            <small class="noe-faint">@(added ? "Configured" : cliGroup ? "Sign in" : "Add connection")</small>
+                            <small class="noe-faint">@(added ? "Manage sign-in" : cliGroup ? SignInLabel(choice.Kind) : "Add connection")</small>
                         </span>
-                        <span aria-hidden="true">›</span>
+                        <NoeIcon Name="@(added ? "check" : "arrow-right")" Size="NoeSize.Xs" />
                     </button>
                 }
             </div>
-        }
-        @if (State.Catalog?.Subscriptions.Count > 0)
-        {
-            <button type="button" class="noe-btn noe-btn--ghost" @onclick="OnClose">Cancel</button>
+            </details>
         }
     }
     else
@@ -47,15 +45,17 @@
                 }
                 @if (cli)
                 {
-                    <p>Connect to <strong>@State.Catalog?.TeamName</strong> for text replies. Use an API key for file tools.</p>
+                    <p class="noe-muted">Use your subscription in <strong>@State.Catalog?.TeamName</strong>.</p>
                     @if (_cliStatus is { Available: true })
                     {
                         <p class="noe-muted">@(choice.Kind == TeamSubscriptionKind.CodexCli
                             ? "Open the OpenAI page and enter the device code shown here. Approve the request, then return to Noe."
-                            : "Open Claude and approve access. If Claude gives you a one-time code, paste it here to finish.")</p>
+                            : choice.Kind == TeamSubscriptionKind.AntigravityCli
+                                ? "Sign in with Google, then paste the one-time code or the full callback URL here."
+                                : "Sign in with Claude, then paste the one-time code here.")</p>
                         @if (_cliStatus.OnDemand)
                         {
-                            <p class="noe-muted">On first sign-in, Noe downloads the official Claude Code CLI from Anthropic to this server and verifies it. Use your own account in a private workspace.</p>
+                            <p class="noe-muted">On first sign-in, Noe installs the official CLI on this server. Use your own account in a private workspace.</p>
                         }
                         @if (_cliStatus.SignedIn)
                         {
@@ -64,7 +64,7 @@
                         @if (_login is null)
                         {
                             <button type="button" class="noe-btn @(_cliStatus.SignedIn ? "" : "noe-btn--accent")" @onclick="SignInAsync">
-                                @(_cliStatus.SignedIn ? "Replace workspace login" : choice.Kind == TeamSubscriptionKind.CodexCli ? "Sign in with ChatGPT" : "Sign in with Claude")
+                                @(_cliStatus.SignedIn ? "Replace workspace login" : SignInLabel(choice.Kind))
                             </button>
                         }
                         else
@@ -76,11 +76,12 @@
                                     {
                                         <span>Enter this code on OpenAI’s page. Keep it private.</span>
                                         <code class="noe-device-code">@(code)</code>
+                                        <NoeCopyButton Label="Copy device code" />
                                     }
                                     <a class="noe-btn noe-btn--accent" href="@challenge.Url.AbsoluteUri" target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer">Open @challenge.Url.Host ↗</a>
                                     @if (challenge.DeviceCode is null && _answer is { Task.IsCompleted: false })
                                     {
-                                        <label class="noe-field">One-time code from Claude
+                                        <label class="noe-field">@(choice.Kind == TeamSubscriptionKind.AntigravityCli ? "Code or callback URL" : "One-time code")
                                             <input class="noe-input" type="password" autocomplete="one-time-code" @bind="_code" maxlength="2048" />
                                         </label>
                                         <button type="button" class="noe-btn" @onclick="ConfirmCode">Complete sign-in</button>
@@ -98,7 +99,10 @@
                     else
                     {
                         <p class="noe-muted" role="status">@choice.Name isn’t installed on this host. Ask the operator to install the CLI, or use an API key.</p>
-                        <button type="button" class="noe-btn" @onclick="() => Choose(Choices[choice.Kind == TeamSubscriptionKind.CodexCli ? 0 : 1])">Use an API key instead</button>
+                        @if (choice.Kind is TeamSubscriptionKind.CodexCli or TeamSubscriptionKind.ClaudeCodeCli)
+                        {
+                            <button type="button" class="noe-btn" @onclick="() => Choose(Choices[choice.Kind == TeamSubscriptionKind.CodexCli ? 0 : 1])">Use an API key instead</button>
+                        }
                     }
                 }
                 else
@@ -170,8 +174,6 @@
 }
 
 @code {
-    [Parameter] public EventCallback OnClose { get; set; }
-
     private sealed record Choice(string Key, string Name, string Type, string? Link = null,
         TeamSubscriptionKind Kind = TeamSubscriptionKind.ApiKey);
 
@@ -184,7 +186,8 @@
         new("xai", "xAI", "xai", "https://console.x.ai/"),
         new("custom", "Custom endpoint", "openai-chat", Kind: TeamSubscriptionKind.OpenAiCompatibleEndpoint),
         new("codex", "Codex CLI", "codex-cli", Kind: TeamSubscriptionKind.CodexCli),
-        new("claude", "Claude Code CLI", "claude-code", Kind: TeamSubscriptionKind.ClaudeCodeCli)
+        new("claude", "Claude Code CLI", "claude-code", Kind: TeamSubscriptionKind.ClaudeCodeCli),
+        new("antigravity", "Antigravity CLI", "antigravity-acp", Kind: TeamSubscriptionKind.AntigravityCli)
     ];
 
     private readonly CancellationTokenSource _lifetime = new();
@@ -192,7 +195,7 @@
     private TaskCompletionSource<string?>? _answer;
     private CliLoginPrompt? _prompt;
     private string _code = "";
-    private static bool IsCli(Choice c) => c.Kind is TeamSubscriptionKind.CodexCli or TeamSubscriptionKind.ClaudeCodeCli;
+    private static bool IsCli(Choice c) => c.Kind is TeamSubscriptionKind.CodexCli or TeamSubscriptionKind.ClaudeCodeCli or TeamSubscriptionKind.AntigravityCli;
     private Choice? _selected;
     private string _secret = "", _name = "", _url = "", _model = "", _extra = "", _type = "";
     private string? _workspace, _error;
@@ -216,6 +219,29 @@
         _cliStatus = null;
         _url = _secret = _extra = "";
         ResetCheck();
+    }
+
+    private static string SignInLabel(TeamSubscriptionKind kind) => kind switch
+    {
+        TeamSubscriptionKind.CodexCli => "Sign in with ChatGPT",
+        TeamSubscriptionKind.ClaudeCodeCli => "Sign in with Claude",
+        _ => "Sign in with Google"
+    };
+
+    private static string ProviderIcon(Choice choice) => choice.Key switch
+    {
+        "codex" => "terminal",
+        "claude" => "sparkles",
+        "antigravity" => "bot",
+        "custom" => "server",
+        _ => "key"
+    };
+
+    private async Task OpenChoiceAsync(Choice choice)
+    {
+        Choose(choice);
+        if (_selected == choice && IsCli(choice) && _cliStatus is { Available: true, SignedIn: false })
+            await SignInAsync();
     }
 
     private void Choose(Choice choice)
@@ -290,15 +316,17 @@
         {
             _error = choice.Kind == TeamSubscriptionKind.CodexCli
                 ? "Couldn’t finish. Check that device sign-in is enabled in ChatGPT security settings, then retry."
-                : "Couldn’t finish. Start a new sign-in and use the latest code from Claude.";
+                : "Couldn’t finish. Start a new sign-in and use the latest code from the provider.";
         }
         finally { _code = ""; _prompt = null; _answer = null; _login = null; }
         if (!success) return;
+        if (choice.Kind == TeamSubscriptionKind.CodexCli &&
+            State.Catalog?.Subscriptions.Any(s => s.Kind == choice.Kind && !s.HasCredential && s.Enabled) == true)
+            _ = await State.RefreshModelsAsync();
         if (State.Catalog?.Subscriptions.Any(s => s.Kind == choice.Kind && !s.HasCredential && s.Enabled) == true)
         {
             Back();
             State.ShowToast("success", $"{choice.Name} signed in", null);
-            await OnClose.InvokeAsync();
             return;
         }
         await SubmitAsync();
@@ -353,8 +381,8 @@
             await teams.UpsertSubscriptionAsync(viewer, request, ct: ct);
             Back();
             await State.RefreshCatalogAsync();
+            if (choice.Kind == TeamSubscriptionKind.CodexCli) _ = await State.RefreshModelsAsync();
             State.ShowToast("success", $"{choice.Name} connected", null);
-            await OnClose.InvokeAsync();
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
         catch (UnauthorizedAccessException) { _secret = ""; _error = "Only a workspace owner can connect a provider."; }

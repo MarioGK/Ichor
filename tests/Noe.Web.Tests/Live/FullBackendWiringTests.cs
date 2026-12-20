@@ -99,16 +99,17 @@ public sealed class FullBackendWiringTests : IDisposable
                 e.WorkspaceId == Viewer.WorkspaceId && e.ProjectId == project && e.ThreadId == new ThreadId(bot) &&
                 e.PayloadJson.Contains(rule)), Arg.Any<CancellationToken>());
             var items = (await board.GetWorkboardAsync(Viewer, project))!.Items;
-            Assert.Equal([WorkItemStatus.Running, WorkItemStatus.NeedsYou], items.Select(i => i.Status));
-            Assert.Null(items[1].WorkerThreadId);
-            Assert.Equal([items[0].WorkerThreadId!.Value.Value, bot], _turns.Select(t => t.ThreadId));
+            Assert.Equal([WorkItemStatus.Running, WorkItemStatus.Running], items.Select(i => i.Status));
+            Assert.Equal(3, _turns.Count);
+            Assert.Equal(bot, _turns.Last().ThreadId);
+            Assert.Equal(items.Select(item => item.WorkerThreadId!.Value.Value).Order(),
+                _turns.Take(2).Select(turn => turn.ThreadId).Order());
             Assert.All(_turns, turn =>
             {
                 Assert.StartsWith("<project_bot_context", turn.Text);
                 Assert.Contains("Always use pnpm.", turn.Text);
                 Assert.Contains("/api", turn.Text);
                 Assert.Contains("/web", turn.Text);
-                Assert.Contains("Needs You", turn.Text);
                 Assert.Contains(items[0].WorkItemId, turn.Text);
             });
             var reader = host.Services.GetRequiredService<INoeProjectionReader>();
@@ -116,7 +117,7 @@ public sealed class FullBackendWiringTests : IDisposable
         }
         await using var restarted = await StartAsync();
         Assert.Equal(rule, (await Post(restarted, path, body)).GetProperty("capturedRules")[0].GetProperty("ruleId").GetString());
-        Assert.Equal(2, _turns.Count);
+        Assert.Equal(3, _turns.Count);
     }
 
     [Fact]

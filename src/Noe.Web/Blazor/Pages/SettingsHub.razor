@@ -5,8 +5,8 @@
 @using Noe.Web.Projections.Live
 @using Noe.Web.Realtime
 @using Noe.Web.Blazor.Components.Settings
-@* Settings Hub: 16 sections in two groups (Workspace, Operations). Team & Models (isolated per-workspace subscriptions),
-   Voice (1 → 2 → 3), Repositories, Reviews, Vault, Policy, Skills, MCP, Members & Shares, plus embedded Fleet & Spend
+@* Settings Hub: sections in two groups (Workspace, Operations). Models (isolated per-workspace subscriptions),
+   Voice (1 → 2 → 3), Repositories, Reviews, Vault, Skills, MCP, Members & Shares, plus embedded Fleet & Spend
    and the operational pages. Navigation lives in SettingsSectionNav; layout polish in css/settings-polish.css. *@
 <PageTitle>@(SettingsSectionCatalog.Find(Tab) is { } titled ? $"{titled.Label} · Settings · Noe" : "Settings · Noe")</PageTitle>
 <SectionContent SectionName="mobile-project">
@@ -30,9 +30,9 @@
 
     @{
         var teams = FilterRows(State.Teams, "Teams workspaces create team switch account", t => $"{t.Name} {t.MyRole}");
-        var providers = FilterRows(Subscriptions, "Team provider subscriptions credentials display name base URL login sign in OpenAI Gemini Claude Codex Anthropic Mistral xAI API key",
+        var providers = FilterRows(Subscriptions, "Team provider subscriptions credentials display name base URL login sign in OpenAI Gemini Claude Codex Antigravity Google Anthropic Mistral xAI API key",
             s => $"{s.DisplayName} {s.ProviderKey} {s.ProviderType} {KindLabel(s.Kind)} {s.ApiBaseUrl}");
-        var models = FilterRows(State.Catalog?.EnabledModels, "Team & Models enabled models & defaults bot coding compaction",
+        var models = FilterRows(State.Catalog?.EnabledModels, "Models enabled models & defaults bot coding compaction",
             m => $"{m.DisplayName} {m.ProviderKey} {m.ModelId} {(m.SupportsAudioInput ? "audio input" : "")}");
         var repos = FilterRows(State.Workboard?.Repositories, "Project repositories mission checklist",
             r => $"{r.Alias} {r.LocalPath} {r.DefaultBranch}");
@@ -44,10 +44,6 @@
         var members = FilterRows(Workspace?.Members, "Members", m => $"{m.DisplayName} {m.Handle} {m.Role}");
         var invites = FilterRows(Workspace?.Invites, "Members invites pending", i => $"{i.HandleOrEmail} {i.CreatedBy} {i.Role}");
         var shares = FilterRows(Workspace?.ShareLinks, "Members & Shares share links", s => $"{s.Title} {s.PublicPath} {(s.Revoked ? "revoked" : "active")}");
-        var rules = FilterRows(Workspace?.PolicyRules, "Policy rules", r => r);
-        var authority = Matches($"Policy authority {_settings?.AuthorityMode}");
-        var merge = Matches("Policy auto-merge");
-        var paths = Matches($"Policy protected paths {string.Join(", ", _settings?.DefaultProtectedPaths ?? [])}");
         var audio = Matches($"Voice input order model audio speech microphone {_voice?.ActiveModelId}");
         var browser = Matches("Voice input order browser STT web speech recognition microphone");
         var proxy = Matches($"Voice input order HomeLab STT proxy speech {_voice?.HomeLabProxyModel}");
@@ -57,9 +53,8 @@
             "team" => teams.Show || providers.Show || models.Show,
             "voice" => audio || browser || proxy,
             "repositories" => repos.Show,
-            "reviews" => Matches("Reviews GitHub pull requests issues checks token"),
+            "reviews" => Matches("Reviews GitHub pull requests issues checks connection sign in gh CLI"),
             "vault" => secrets.Show,
-            "policy" => rules.Show || authority || merge || paths,
             "skills" => skills.Show,
             "mcp" => servers.Show,
             "members" => members.Show || invites.Show || shares.Show,
@@ -107,6 +102,11 @@
                 </SettingsEmptyState>
                 break;
 
+            case "preferences":
+                <PersonalPreferences />
+                <KeyboardShortcutsSettings />
+                <ArchivedThreads @key="State.CurrentWorkspaceId" />
+                break;
             case "reviews":
                 <ProjectReview @key="State.CurrentWorkspaceId" />
                 break;
@@ -121,21 +121,15 @@
                     <article class="noe-card @(providers.Show ? SearchHit : null)" hidden="@(!providers.Show)" data-settings-card="providers">
                         <header class="noe-card__header">
                             <div>
-                                <h2 class="noe-card__title" id="noe-settings-providers" tabindex="-1" @ref="_providersHeading">Provider subscriptions</h2>
-                                <p class="noe-card__subtitle">Sign in with a CLI subscription or add an API key. Connections stay inside this workspace; only owners can change them.</p>
+                                <h2 class="noe-card__title" id="noe-settings-providers" tabindex="-1" @ref="_providersHeading">Providers</h2>
+                                <p class="noe-card__subtitle">Connect a subscription, API key, or custom endpoint. Every connection belongs to this workspace.</p>
                             </div>
-                            @if (CanManage && Subscriptions.Count > 0 && !_adding)
-                            {
-                                <button type="button" class="noe-btn noe-btn--sm noe-blz-touch" @onclick="() => { _sub = null; _adding = true; }">
-                                    <NoeIcon Name="plus" Size="NoeSize.Xs" />Connect provider
-                                </button>
-                            }
                         </header>
-                        @if (CanManage && (Subscriptions.Count == 0 || _adding))
+                        @if (CanManage && _sub is null)
                         {
-                            <ProviderConnect @key="State.CurrentWorkspaceId" OnClose="() => _adding = false" />
+                            <ProviderConnect @key="State.CurrentWorkspaceId" />
                         }
-                        else if (Subscriptions.Count == 0)
+                        else if (!CanManage && Subscriptions.Count == 0)
                         {
                             <SettingsEmptyState Kind="providers" Icon="lock" Title="No providers connected"
                                                 Body="Only workspace owners can connect providers. Ask an owner to sign in with a subscription or add an API key." />
@@ -145,7 +139,10 @@
                             {
                                 <li class="noe-settings__row" data-enabled="@(sub.Enabled ? "true" : "false")" @key="sub.SubscriptionId">
                                     <span class="noe-settings__rowmain">
-                                        <strong>@sub.DisplayName</strong>
+                                        <strong class="noe-models-connection-name">
+                                            <NoeIcon Name="@(sub.HasCredential ? "key" : "terminal")" Size="NoeSize.Sm" />
+                                            @sub.DisplayName
+                                        </strong>
                                         <span class="noe-faint">
                                             <span class="noe-chip">@KindLabel(sub.Kind)</span>
                                             <span class="noe-blz-mono">@sub.ProviderKey</span>
@@ -214,9 +211,9 @@
                                     <label class="noe-field"><span class="noe-label">Default model</span><input class="noe-input noe-blz-mono" @bind="draft.DefaultModel" /></label>
                                     <label class="noe-field"><span class="noe-label">Enabled models (comma separated)</span><input class="noe-input noe-blz-mono" @bind="draft.Models" /></label>
                                 </div>
-                                @if (draft.Kind is TeamSubscriptionKind.CodexCli or TeamSubscriptionKind.ClaudeCodeCli)
+                                @if (draft.Kind is TeamSubscriptionKind.CodexCli or TeamSubscriptionKind.ClaudeCodeCli or TeamSubscriptionKind.AntigravityCli)
                                 {
-                                    <p class="noe-help">CLI subscriptions use the team's signed-in CLI session on the runner; no key is stored here.</p>
+                                    <p class="noe-help">CLI subscriptions use the account signed in to this workspace.</p>
                                 }
                                 <label><input type="checkbox" role="switch" @bind="draft.Enabled" /> Enabled in this workspace</label>
                                 <div class="noe-soulpanel__formactions">
@@ -433,7 +430,11 @@
             case "vault":
                 <article class="noe-card @SearchHit">
                     <header class="noe-card__header"><h2 class="noe-card__title">Vault</h2><span class="noe-faint">Secret values are never displayed</span></header>
-                    @if (secrets.Rows.Count == 0)
+                    @if (CanManage && Optional<WorkspaceVaultSettings>() is { IsAvailable: true })
+                    {
+                        <WorkspaceVaultPanel @key="State.CurrentWorkspaceId" />
+                    }
+                    else if (secrets.Rows.Count == 0)
                     {
                         <SettingsEmptyState Kind="vault" Icon="key" Title="@(CanManage ? "No secrets stored" : "Secret metadata is owner-only")"
                                             Body="@(CanManage ? "Secrets that bots and integrations use appear here with their scope, version and last use." : "Only workspace owners can see which secrets exist.")" />
@@ -452,32 +453,6 @@
                                     </span>
                                 </span>
                             </li>
-                        }
-                    </ul>
-                </article>
-                break;
-
-            case "policy":
-                <article class="noe-card @SearchHit">
-                    <header class="noe-card__header"><h2 class="noe-card__title">Policy</h2></header>
-                    <dl class="noe-settings__facts">
-                        @if (authority)
-                        {
-                            <dt>Authority</dt><dd>@(_settings?.AuthorityMode.ToString() ?? "—")</dd>
-                        }
-                        @if (merge)
-                        {
-                            <dt>Auto-merge</dt><dd>@(_settings is null ? "—" : _settings.AutoMergeFrozen ? "Frozen" : _settings.AutoMergeEnabled ? "Enabled" : "Off")</dd>
-                        }
-                        @if (paths)
-                        {
-                            <dt>Protected paths</dt><dd class="noe-blz-mono">@string.Join(", ", _settings?.DefaultProtectedPaths ?? [])</dd>
-                        }
-                    </dl>
-                    <ul class="noe-settings__list" role="list">
-                        @foreach (var rule in rules.Rows)
-                        {
-                            <li class="noe-settings__row noe-blz-mono">@rule</li>
                         }
                     </ul>
                 </article>
@@ -580,6 +555,7 @@
 @code {
     private static string SearchTerms(string key) => key switch
     {
+        "preferences" => "chat editor font size display spacing density timestamps sidebar badge send Enter keyboard shortcuts archive archived restore threads",
         "fleet" => "servers cpu memory disk cost spend usage tokens",
         "sandboxes" => "containers runners images readiness",
         "events" => "activity log realtime statuses",
@@ -609,6 +585,7 @@
         {
             SettingsScope.Project => "Applies to one project at a time. Choose the project below.",
             SettingsScope.Activity => $"Activity across {workspace}.",
+            SettingsScope.Personal => "Saved in this browser for your account in this workspace.",
             SettingsScope.Device => $"Combines this browser’s speech support with the models in {workspace}.",
             _ when State.Viewer is null => "Sign in to see this workspace’s settings.",
             _ when CanManage => $"Applies to everyone in {workspace}.",
@@ -631,14 +608,13 @@
     private static readonly IReadOnlySet<NoeStateArea> Areas = new HashSet<NoeStateArea> { NoeStateArea.Teams, NoeStateArea.Shell, NoeStateArea.Workboard };
 
     private string? _error;
-    private bool _saving, _adding;
+    private bool _saving;
     private string? _loadedWorkspace;
     private bool CanManage => State.Viewer?.Role == WorkspaceRole.Owner;
 
     private void EditSubscription(SubscriptionDraft draft)
     {
         _error = null;
-        _adding = false;
         draft.Workspace = State.CurrentWorkspaceId;
         _sub = draft;
     }
@@ -708,8 +684,6 @@
     private bool _testingProxy;
     private bool? _browserStt;
     private string? _repoProject;
-    private sealed record PolicyView(AuthorityMode AuthorityMode, bool AutoMergeEnabled, bool AutoMergeFrozen, IReadOnlyList<string> DefaultProtectedPaths);
-    private PolicyView? _settings;
     private SeededWorkspaceDetail? _workspace;
 
     [Parameter] public string? Tab { get; set; }
@@ -725,7 +699,6 @@
     protected override async Task OnParametersSetAsync()
     {
         _loadedWorkspace = State.CurrentWorkspaceId;
-        _adding = false;
         _error = null;
         _sub = null;
         SyncDefaults();
@@ -740,9 +713,7 @@
             return;
         }
         _loadedWorkspace = State.CurrentWorkspaceId;
-        _adding = false;
         _sub = null;
-        _settings = null;
         _workspace = null;
         _voice = null;
         _proxy = null;
@@ -766,7 +737,7 @@
                 if (_repoProject is not null && State.FocusedProject?.Slug != _repoProject)
                     await State.FocusProjectAsync(_repoProject);
                 break;
-            case "vault" or "policy" or "skills" or "mcp" or "members":
+            case "vault" or "skills" or "mcp" or "members":
                 await LoadWorkspaceAsync();
                 break;
         }
@@ -788,20 +759,6 @@
         if (State.Viewer is not { } viewer) return;
         try
         {
-            if (_settings is null && Optional<INoeProjectionReader>() is { } reader)
-            {
-                if (reader is SqliteNoeProjectionReader live)
-                {
-                    var policy = live.PolicyFor(viewer.WorkspaceId);
-                    _settings = new(policy.Mode, policy.Enabled, policy.Frozen, policy.Paths);
-                }
-                else
-                {
-                    var settings = await reader.GetSettingsPageAsync(viewer.WorkspaceId);
-                    if (State.Viewer != viewer) return;
-                    _settings = new(settings.AuthorityMode, settings.AutoMergeEnabled, settings.AutoMergeFrozen, settings.DefaultProtectedPaths);
-                }
-            }
             if (_workspace is null && Optional<INoeRichProjectionReader>() is { } rich)
             {
                 var actor = Optional<NoeCircuitContext>() is { } circuit ? await circuit.GetValidatedPrincipalAsync() : null;
@@ -824,8 +781,15 @@
         }
     }
 
+    private string? _discoveredWorkspace;
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
+        if (Current == "team" && _discoveredWorkspace != State.CurrentWorkspaceId &&
+            Subscriptions.Any(s => s.Enabled && s.Kind == TeamSubscriptionKind.CodexCli && !s.HasCredential))
+        {
+            _discoveredWorkspace = State.CurrentWorkspaceId;
+            await State.DiscoverModelsAsync();
+        }
         if ((Current == "voice" || Filtering) && _browserStt is null)
         {
             var probe = await InvokeModuleAsync<VoiceProbe?>("/js/noe-ui.js", "voiceProbe");
@@ -933,6 +897,7 @@
         TeamSubscriptionKind.OpenAiCompatibleEndpoint => "OpenAI-compatible URL",
         TeamSubscriptionKind.CodexCli => "Codex CLI",
         TeamSubscriptionKind.ClaudeCodeCli => "Claude Code CLI",
+        TeamSubscriptionKind.AntigravityCli => "Antigravity CLI",
         _ => kind.ToString()
     };
 

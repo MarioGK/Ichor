@@ -10,6 +10,8 @@
             </span>
         }
         <span class="noe-monaco__spacer"></span>
+        <NoeCopyButton Label="Copy original file" Target="@OriginalCopyId" IconOnly="true" Class="noe-monaco__tool" />
+        <NoeCopyButton Label="Copy modified file" Target="@ModifiedCopyId" IconOnly="true" Class="noe-monaco__tool" />
         <label>
             <span class="noe-sr-only">Language</span>
             <select class="noe-select noe-monaco__lang" value="@_language" @onchange="ChangeLanguageAsync" aria-label="Diff language">
@@ -27,13 +29,16 @@
     <div class="noe-monaco__surface" style="@($"height:{Height}")">
         <div class="noe-monaco__host" @ref="_host" role="presentation"></div>
         <div class="noe-monaco__fallback noe-monaco__fallback--diff">
-            <pre aria-label="Original"><code class="@($"language-{_language}")">@Original</code></pre>
-            <pre aria-label="Modified"><code class="@($"language-{_language}")">@Modified</code></pre>
+            <pre id="@OriginalCopyId" aria-label="Original"><code class="@($"language-{_language}")">@Original</code></pre>
+            <pre id="@ModifiedCopyId" aria-label="Modified"><code class="@($"language-{_language}")">@Modified</code></pre>
         </div>
     </div>
 </div>
 
 @code {
+    private readonly string _copyId = $"noe-diff-copy-{Guid.NewGuid():N}";
+    private string OriginalCopyId => _copyId + "-original";
+    private string ModifiedCopyId => _copyId + "-modified";
     private ElementReference _host;
     private bool _disposed;
     private Task? _creating;

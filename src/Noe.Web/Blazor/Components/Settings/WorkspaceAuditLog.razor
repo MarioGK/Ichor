@@ -1,0 +1,117 @@
+@using Noe.Contracts.Ui
+@using System.Globalization
+
+<section class="audit-log" aria-label="Workspace audit activity">
+    @if (Entries.Count == 0)
+    {
+        <p class="noe-muted">No audit entries recorded yet for this workspace.</p>
+    }
+    else
+    {
+        var terms = _query.Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        var groups = Entries.Where(entry => Matches(entry, terms))
+            .OrderByDescending(entry => entry.OccurredAt)
+            .GroupBy(entry => entry.OccurredAt.UtcDateTime.Date).ToArray();
+        <div class="audit-filters">
+            <label class="noe-field">
+                <span>Search audit log</span>
+                <input type="search" class="noe-input" placeholder="Action, target, or actor" maxlength="160" @bind="_query" @bind:event="oninput" />
+            </label>
+            <label class="noe-field">
+                <span>Outcome</span>
+                <select class="noe-select" @bind="_outcome">
+                    <option value="">All outcomes</option>
+                    @foreach (var outcome in Entries.Select(entry => entry.Outcome).Distinct(StringComparer.OrdinalIgnoreCase).Order())
+                    {
+                        <option value="@outcome">@outcome</option>
+                    }
+                </select>
+            </label>
+        </div>
+        <p class="noe-muted audit-count" role="status">Showing @groups.Sum(group => group.Count()) of @Entries.Count recent entries · UTC</p>
+        @if (groups.Length == 0)
+        {
+            <p class="noe-muted">No entries match these filters.</p>
+        }
+        @foreach (var group in groups)
+        {
+            <section class="audit-day">
+                <h2>@group.Key.ToString("MMMM d, yyyy", CultureInfo.InvariantCulture)</h2>
+                <ul class="audit-entries" role="list">
+                    @foreach (var entry in group)
+                    {
+                        var (category, icon) = Category(entry.Action);
+                        <li class="audit-entry" @key="entry.EntryId">
+                            <span class="audit-marker" data-category="@category" aria-hidden="true"><NoeIcon Name="@icon" Size="NoeSize.Sm" /></span>
+                            <details>
+                                <summary>
+                                    <span class="audit-event">
+                                        <strong>@ActionLabel(entry.Action)</strong>
+                                        <span class="audit-target noe-muted">@entry.TargetRef</span>
+                                        <span class="audit-actor noe-muted">@(entry.ActorUserId?.Value ?? "System")</span>
+                                    </span>
+                                    <span class="audit-outcome" data-tone="@Tone(entry.Outcome)">@entry.Outcome</span>
+                                    <time class="noe-muted" datetime="@entry.OccurredAt.ToString("O", CultureInfo.InvariantCulture)">@entry.OccurredAt.UtcDateTime.ToString("HH:mm", CultureInfo.InvariantCulture)</time>
+                                    <span class="audit-chevron" aria-hidden="true"></span>
+                                </summary>
+                                <dl class="audit-details">
+                                    <dt>Action key</dt><dd class="noe-blz-mono">@entry.Action</dd>
+                                    @if (entry.RunAs is { } runAs && runAs != entry.ActorUserId?.Value)
+                                    {
+                                        <dt>Run as</dt><dd class="noe-blz-mono">@runAs</dd>
+                                    }
+                                    @if (entry.AuthorityTerm.Value > 0)
+                                    {
+                                        <dt>Authority term</dt><dd>@entry.AuthorityTerm</dd>
+                                    }
+                                </dl>
+                            </details>
+                        </li>
+                    }
+                </ul>
+            </section>
+        }
+    }
+</section>
+
+@code {
+    [Parameter, EditorRequired] public IReadOnlyList<AuditEntryProjection> Entries { get; set; } = [];
+    private string _query = "";
+    private string _outcome = "";
+
+    private bool Matches(AuditEntryProjection entry, string[] terms)
+    {
+        if (_outcome.Length != 0 && !string.Equals(entry.Outcome, _outcome, StringComparison.OrdinalIgnoreCase))
+            return false;
+
+        if (terms.Length == 0)
+            return true;
+
+        string?[] fields = [entry.Action, ActionLabel(entry.Action), entry.TargetRef, entry.Outcome, entry.ActorUserId?.Value ?? "System", entry.RunAs];
+        return terms.All(term => fields.Any(field => field?.Contains(term, StringComparison.OrdinalIgnoreCase) == true));
+    }
+
+    private static string ActionLabel(string action)
+    {
+        var label = action.Replace('.', ' ').Replace('_', ' ').Replace('-', ' ');
+        return label.Length == 0 ? "Activity" : char.ToUpperInvariant(label[0]) + label[1..];
+    }
+
+    private static (string Category, string Icon) Category(string action) =>
+        action.Split('.', 2)[0].ToLowerInvariant() switch
+        {
+            "auth" or "identity" or "vault" or "secret" or "credential" or "policy" => ("security", "shield"),
+            "thread" or "bot" or "worker" or "workboard" => ("work", "activity"),
+            "github" or "git" or "pr" or "merge" or "pow" => ("source", "git-branch"),
+            "settings" or "team" or "workspace" or "project" => ("settings", "settings"),
+            _ => ("other", "clock")
+        };
+
+    private static string Tone(string outcome) => outcome.ToLowerInvariant() switch
+    {
+        "success" or "ok" or "accepted" or "completed" or "applied" or "recorded" or "verified" or "rotated" or "created" or "merged" => "success",
+        "failed" or "failure" or "rejected" or "denied" or "error" or "blocked" => "danger",
+        "pending" or "cancelled" or "canceled" or "warning" or "skipped" => "warning",
+        _ => "neutral"
+    };
+}

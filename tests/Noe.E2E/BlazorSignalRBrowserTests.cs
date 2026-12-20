@@ -189,6 +189,34 @@ public sealed class BlazorSignalRBrowserTests
     // -------------------------------------------------------------------------
 
     [PlaywrightFact]
+    public async Task TranscriptCopy_CopiesSourceAndInlineCode()
+    {
+        await using BrowserTestTarget target = await BrowserTestTarget.StartAsync();
+        using IPlaywright playwright = await Playwright.CreateAsync();
+        await using IBrowser browser = await LaunchChromiumAsync(playwright);
+        await using IBrowserContext context = await browser.NewContextAsync();
+        await context.GrantPermissionsAsync(["clipboard-read", "clipboard-write"]);
+        var page = await context.NewPageAsync();
+        using var tracker = new BrowserSessionTracker(page);
+        await GotoAndWaitForBlazorAsync(page, target, DefaultProjectPath, tracker);
+
+        var block = page.Locator(".noe-codeblock").First;
+        var source = await block.Locator("pre code").TextContentAsync();
+        Assert.False(string.IsNullOrEmpty(source));
+        var button = block.GetByRole(AriaRole.Button, new() { NameRegex = new System.Text.RegularExpressions.Regex("^Copy .* code$") });
+        await button.ClickAsync();
+        await Assertions.Expect(button).ToHaveAttributeAsync("data-copy-feedback", "Copied");
+        Assert.Equal(source, await page.EvaluateAsync<string>("navigator.clipboard.readText()"));
+
+        var inline = page.Locator(".noe-mdcode__text code + button.noe-copy--inline").First;
+        var inlineSource = await inline.EvaluateAsync<string>("button => button.previousElementSibling.textContent");
+        Assert.False(string.IsNullOrEmpty(inlineSource));
+        await inline.ClickAsync();
+        await Assertions.Expect(inline).ToHaveAttributeAsync("data-copy-feedback", "Copied");
+        Assert.Equal(inlineSource, await page.EvaluateAsync<string>("navigator.clipboard.readText()"));
+    }
+
+    [PlaywrightFact]
     public async Task MonacoEditor_RendersCSharpAndMarkdownTokens_WithJetBrainsMonoAndZeroErrors()
     {
         await using BrowserTestTarget target = await BrowserTestTarget.StartAsync();
@@ -290,6 +318,25 @@ public sealed class BlazorSignalRBrowserTests
                 markdownVerified = true;
 
             await CaptureScreenshotIfEnabledAsync(page, "monaco-soul-editor-oled.png");
+
+            const string unsaved = "# Unsaved copy test\n\n  Preserve indentation.";
+            var copy = page.GetByRole(AriaRole.Button, new() { Name = "Copy file contents", Exact = true }).First;
+            await Assertions.Expect(copy).ToBeVisibleAsync();
+            await copy.EvaluateAsync("""
+                (button, unsaved) => {
+                    const container = button.closest('[data-noe-monaco="editor"]');
+                    const editor = window.monaco.editor.getEditors()
+                        .find(editor => container.contains(editor.getDomNode()));
+                    editor.getModel().setValue(unsaved);
+                    Object.defineProperty(navigator, 'clipboard', {
+                        configurable: true,
+                        value: { writeText: async value => { window.noeCopiedEditor = value; } }
+                    });
+                }
+                """, unsaved);
+            await copy.ClickAsync();
+            await Assertions.Expect(copy).ToHaveAttributeAsync("data-copy-feedback", "Copied");
+            Assert.Equal(unsaved, await page.EvaluateAsync<string>("window.noeCopiedEditor"));
         }
 
         // Ensure both C# and Markdown syntax tokenization (.mtk*) are verified against the live mounted Monaco bundle.
@@ -501,7 +548,7 @@ public sealed class BlazorSignalRBrowserTests
         var page = await browser.NewPageAsync(new() { ViewportSize = new() { Width = 1440, Height = 900 } });
         using var tracker = new BrowserSessionTracker(page);
         await GotoAndWaitForBlazorAsync(page, target, "/", tracker);
-        await page.Locator(".noe-needscard[data-kind=approval] a.noe-needscard__project").ClickAsync();
+        await page.Locator(".noe-needscard[data-kind=decision]:has(.noe-needscard__claimed) a.noe-needscard__project").ClickAsync();
         await page.WaitForURLAsync("**/p/noe");
         var worker = page.Locator(".noe-thread-row a[href='/p/noe/t/agt-02']");
         await worker.ClickAsync();
@@ -634,7 +681,7 @@ public sealed class BlazorSignalRBrowserTests
         using IPlaywright playwright = await Playwright.CreateAsync();
         await using IBrowser browser = await LaunchChromiumAsync(playwright);
 
-        string[] settings = ["team", "voice", "repositories", "reviews", "vault", "policy", "skills", "mcp", "members", "fleet",
+        string[] settings = ["team", "voice", "repositories", "reviews", "vault", "skills", "mcp", "members", "fleet",
             "sandboxes", "recoverability", "events", "analytics", "audit", "onboarding"];
         string[] operations = ["sandboxes", "recoverability", "events", "analytics", "audit", "onboarding"];
 
@@ -652,10 +699,10 @@ public sealed class BlazorSignalRBrowserTests
 
             await GotoAndWaitForBlazorAsync(page, target, "/", tracker);
             await AssertPageFitsAsync(page);
-            var approval = page.Locator(".noe-needscard[data-kind=policy]");
-            await Assertions.Expect(approval.GetByRole(AriaRole.Button, new() { Name = "Approve" })).ToBeEnabledAsync();
-            await Assertions.Expect(approval.GetByRole(AriaRole.Button, new() { Name = "Deny" })).ToBeEnabledAsync();
-            await Assertions.Expect(approval).ToHaveCSSAsync("opacity", "1");
+            var decision = page.Locator(".noe-needscard[data-kind=decision]").First;
+            await Assertions.Expect(decision.GetByRole(AriaRole.Button, new() { Name = "Send answer" })).ToBeDisabledAsync();
+            await Assertions.Expect(page.Locator(".noe-needscard[data-kind=approval], .noe-needscard[data-kind=policy]")).ToHaveCountAsync(0);
+            await Assertions.Expect(decision).ToHaveCSSAsync("opacity", "1");
             await CaptureScreenshotIfEnabledAsync(page, $"inbox-{width}x{height}.png");
             if (width == 390)
                 await page.GetByRole(AriaRole.Button, new() { Name = "Open navigation", Exact = true }).ClickAsync();
@@ -666,7 +713,7 @@ public sealed class BlazorSignalRBrowserTests
             {
                 if (width == 390)
                 {
-                    await page.GetByRole(AriaRole.Button, new() { Name = "Show all 16 settings sections" }).ClickAsync();
+                    await page.GetByRole(AriaRole.Button, new() { NameRegex = new System.Text.RegularExpressions.Regex("Show all [0-9]+ settings sections") }).ClickAsync();
                     if (section == "events")
                     {
                         await Assertions.Expect(page.Locator("#noe-settings-sections[data-expanded=true]")).ToHaveCSSAsync("opacity", "1");
@@ -697,16 +744,33 @@ public sealed class BlazorSignalRBrowserTests
                 }
                 if (section == "events")
                     await Assertions.Expect(page.Locator(".noe-ops tbody")).ToContainTextAsync("Inactive · needs approval");
-                if (width == 390 && section is "events" or "audit")
+                if (width == 390 && section == "events")
                     Assert.True(await page.Locator(".noe-ops .noe-table-wrap").EvaluateAsync<bool>("e => e.scrollWidth <= e.clientWidth + 1"));
+                if (section == "audit")
+                {
+                    var audit = page.GetByRole(AriaRole.Region, new() { Name = "Workspace audit activity" });
+                    await Assertions.Expect(audit.Locator(".audit-entry").First).ToBeVisibleAsync();
+                    var search = audit.GetByRole(AriaRole.Searchbox, new() { Name = "Search audit log" });
+                    await search.FillAsync("unlikely-audit-search-01234");
+                    await Assertions.Expect(audit.GetByText("No entries match these filters.")).ToBeVisibleAsync();
+                    await search.FillAsync("");
+                    var entry = audit.Locator(".audit-entry").First;
+                    await entry.Locator("summary").ClickAsync();
+                    await Assertions.Expect(entry.GetByText("Action key")).ToBeVisibleAsync();
+                    Assert.True(await audit.EvaluateAsync<bool>("e => e.scrollWidth <= e.clientWidth + 1"));
+                }
                 if (section == "team")
                 {
                     var providers = page.Locator(".noe-providers");
-                    await Assertions.Expect(providers.Locator("button")).ToHaveCountAsync(8);
+                    await Assertions.Expect(providers.Locator("button")).ToHaveCountAsync(9);
+                    await Assertions.Expect(providers.Locator("[data-provider=antigravity]")).ToBeVisibleAsync();
+                    var apiOptions = page.Locator("details.noe-models-options").Filter(new() { HasText = "Connect with an API key" });
+                    await apiOptions.Locator("summary").ClickAsync();
                     await providers.GetByRole(AriaRole.Button, new() { Name = "OpenAI", Exact = true }).ClickAsync();
                     var form = page.Locator(".noe-connect");
                     await form.Locator("input[type=password]").FillAsync("fake-not-a-credential");
                     await form.GetByRole(AriaRole.Button, new() { Name = "Back" }).ClickAsync();
+                    await apiOptions.Locator("summary").ClickAsync();
                     await providers.GetByRole(AriaRole.Button, new() { Name = "Custom endpoint" }).ClickAsync();
                     await Assertions.Expect(form.Locator("input[type=password]")).ToHaveValueAsync("");
                     await Assertions.Expect(form.Locator("input[type=url]")).ToBeVisibleAsync();

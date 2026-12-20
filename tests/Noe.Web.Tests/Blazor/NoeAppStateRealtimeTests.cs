@@ -272,9 +272,9 @@ public sealed class NoeAppStateRealtimeTests
 
         await WaitUntilAsync(state, () => state.Checklist.TotalCount == 3);
         Assert.Equal(0, state.Checklist.DoneCount);
-        Assert.Equal(2, state.Checklist.ActiveWorkers);
-        Assert.Equal(1, state.Checklist.NeedsYouCount);
-        Assert.Equal("0/3 done · 2 workers active · 1 needs you", state.Checklist.Summary);
+        Assert.Equal(3, state.Checklist.ActiveWorkers);
+        Assert.Equal(0, state.Checklist.NeedsYouCount);
+        Assert.Equal("0/3 done · 3 workers active", state.Checklist.Summary);
 
         // Real WorkboardOrchestrationService.UpdateHeartbeatAsync publishes through broker into NoeAppState.
         var first = items[0];
@@ -293,9 +293,9 @@ public sealed class NoeAppStateRealtimeTests
         await WaitUntilAsync(state, () => state.Checklist.DoneCount == 1);
 
         Assert.Equal(33, state.Checklist.ProgressPercent);
-        Assert.Equal(1, state.Checklist.ActiveWorkers);
-        Assert.Equal(1, state.Checklist.NeedsYouCount);
-        Assert.Equal("1/3 done · 1 worker active · 1 needs you", state.Checklist.Summary);
+        Assert.Equal(2, state.Checklist.ActiveWorkers);
+        Assert.Equal(0, state.Checklist.NeedsYouCount);
+        Assert.Equal("1/3 done · 2 workers active", state.Checklist.Summary);
         Assert.Contains(state.Stream, e => e.Kind == NoeStreamEntryKind.WorkerPulse && e.WorkItem?.WorkItemId == first.WorkItemId);
     }
 

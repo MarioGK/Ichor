@@ -57,7 +57,10 @@ public sealed record NoeReviewOverview(
     bool CredentialConfigured,
     bool CredentialStoreAvailable,
     bool CanManageCredential,
-    string WebHost);
+    string WebHost)
+{
+    public bool GitHubCli { get; init; }
+}
 
 /// <summary>An attached repository and the GitHub repository its remote points to (when it does).</summary>
 public sealed record NoeReviewRepository(string Alias, bool IsPrimary, string? Owner, string? Name, string? WebUrl, NoeReviewRepoProblem Problem)

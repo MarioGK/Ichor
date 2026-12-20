@@ -1,3 +1,4 @@
+import { readPreferences } from "./noe-preferences.js";
 // Self-hosted Monaco Editor 0.58.0 bridge for Blazor (ES module). Loads the AMD build from /vendor/monaco/vs
 // (zero CDN), defines the OLED theme (JetBrains Mono, blue / teal / amber / emerald syntax, no
 // violet), and exposes editor, diff editor and colorize helpers with Ctrl+S save, word wrap, dirty tracking,
@@ -17,6 +18,22 @@ let nextId = 1;
 let nextReadToken = 1;
 const editors = new Map();
 const diffs = new Map();
+if (typeof document !== "undefined") {
+  document.addEventListener("noe-editor-font-size", ({ detail: fontSize }) => {
+    for (const { editor } of editors.values()) editor.updateOptions({ fontSize });
+    for (const { editor } of diffs.values()) editor.updateOptions({ fontSize });
+  });
+  document.addEventListener("noe-diff-preferences", ({ detail }) => {
+    for (const entry of diffs.values()) {
+      const options = diffPreferences(detail);
+      if (entry.layout !== detail.diffLayout) {
+        options.renderSideBySide = detail.diffLayout !== "inline";
+        entry.layout = detail.diffLayout;
+      }
+      entry.editor.updateOptions(options);
+    }
+  });
+}
 const valueReads = new Map();
 const colorized = new WeakMap();
 const drafts = new Map();
@@ -291,7 +308,7 @@ function baseOptions(opts) {
   return {
     theme: "noe-oled",
     fontFamily: FONT_FAMILY,
-    fontSize: 13,
+    fontSize: Number(readPreferences().fontSize),
     lineHeight: 20,
     fontLigatures: true,
     automaticLayout: false,
@@ -397,6 +414,8 @@ export async function createEditor(host, dotnetRef, options) {
     setWordWrap(id, !entry.wordWrap);
     dotnetRef?.invokeMethodAsync("OnMonacoWrapChanged", entry.wordWrap).catch(() => {});
   });
+  entry.copyTarget = host.parentElement?.querySelector(".noe-monaco__fallback code");
+  if (entry.copyTarget) entry.copyTarget.noeCopyValue = () => entry.model.getValue();
   editors.set(id, entry);
   editor.layout();
 
@@ -546,6 +565,7 @@ export function dispose(id) {
   const entry = editors.get(id);
   if (!entry) return;
   editors.delete(id);
+  if (entry.copyTarget) delete entry.copyTarget.noeCopyValue;
   flushDraft(entry);
   entry.resize?.disconnect();
   entry.change?.dispose();
@@ -555,6 +575,19 @@ export function dispose(id) {
 }
 
 // ---------------------------------------------------------------------------- diff editor
+
+function diffPreferences(prefs) {
+  return {
+    useInlineViewWhenSpaceIsLimited: prefs.diffLayout === "auto",
+    ignoreTrimWhitespace: prefs.diffWhitespace === "ignore",
+    diffWordWrap: prefs.diffWrap,
+    hideUnchangedRegions: {
+      enabled: prefs.diffUnchanged === "hide",
+      contextLineCount: 3,
+      minimumLineCount: 6,
+    },
+  };
+}
 
 /** Creates a DiffEditor (side-by-side or inline) with full syntax highlighting. Returns a diff id or null. */
 export async function createDiffEditor(host, options) {
@@ -569,18 +602,26 @@ export async function createDiffEditor(host, options) {
   const lang = language(opts.language);
   const original = monaco.editor.createModel(String(opts.original ?? ""), lang);
   const modified = monaco.editor.createModel(String(opts.modified ?? ""), lang);
+  const prefs = readPreferences();
   const editor = monaco.editor.createDiffEditor(host, {
     ...baseOptions({ ...opts, readOnly: opts.readOnly !== false }),
-    renderSideBySide: opts.renderSideBySide !== false,
-    useInlineViewWhenSpaceIsLimited: true,
+    ...diffPreferences(prefs),
+    renderSideBySide: prefs.diffLayout === "auto" ? opts.renderSideBySide !== false : prefs.diffLayout === "split",
     renderOverviewRuler: true,
     originalEditable: false,
     enableSplitViewResizing: true,
-    hideUnchangedRegions: { enabled: true, contextLineCount: 3, minimumLineCount: 6 },
   });
   editor.setModel({ original, modified });
   const id = `noe-diff-${nextId++}`;
-  const entry = { editor, original, modified };
+  const entry = { editor, original, modified, layout: prefs.diffLayout };
+  const fallback = host.parentElement?.querySelector(".noe-monaco__fallback--diff");
+  entry.copyTargets = [
+    [fallback?.querySelector('[aria-label="Original"]'), original],
+    [fallback?.querySelector('[aria-label="Modified"]'), modified],
+  ];
+  for (const [target, model] of entry.copyTargets) {
+    if (target) target.noeCopyValue = () => model.getValue();
+  }
   entry.resize = observeSize(host, () => editor.layout());
   diffs.set(id, entry);
   editor.layout();
@@ -605,6 +646,9 @@ export function disposeDiff(id) {
   const entry = diffs.get(id);
   if (!entry) return;
   diffs.delete(id);
+  for (const [target] of entry.copyTargets) {
+    if (target) delete target.noeCopyValue;
+  }
   entry.resize?.disconnect();
   entry.editor.dispose();
   entry.original.dispose();

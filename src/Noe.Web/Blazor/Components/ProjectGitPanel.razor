@@ -185,8 +185,8 @@
                         }
                         @if (_showPatch || _diff.Binary || _diff.TooLarge)
                         {
-                            <pre class="noe-git__patch" data-noe-git-patch>@foreach (var line in _diff.Patch.Split('\n')){<span class="noe-git__pl" data-line="@PatchLineKind(line)">@line
-</span>}</pre>
+                            <pre class="noe-git__patch" data-noe-git-patch>@foreach (var line in _diff.Patch.Split('\n')){<span class="noe-git__pl" data-line="@PatchLineKind(line)">@(line)</span>}</pre>
+                            <NoeCopyButton Label="Copy patch" />
                         }
                         else
                         {

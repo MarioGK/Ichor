@@ -77,6 +77,9 @@
         NoeStateArea.Palette, NoeStateArea.Shell, NoeStateArea.Teams, NoeStateArea.NeedsYou
     };
 
+    private Dictionary<string, string> _shortcutOverrides = new(StringComparer.Ordinal);
+    private string? _shortcutViewer;
+
     private const string ShortcutsModule = "/js/noe-shortcuts.js";
     private const int MaxResults = 60;
     private const int RemoteDebounceMs = 120;
@@ -164,6 +167,13 @@
         if (firstRender)
             await InitShortcutsAsync();
 
+        var viewerId = State.Viewer?.UserId.Value;
+        if (_jsReady && viewerId != _shortcutViewer)
+        {
+            _shortcutViewer = viewerId;
+            await InvokeModuleVoidAsync(ShortcutsModule, "setShortcutScope", viewerId);
+        }
+
         if (_focusPending && State.IsPaletteOpen)
         {
             _focusPending = false;
@@ -183,7 +193,7 @@
         if (await ImportAsync(ShortcutsModule) is null)
             return;
 
-        _isMac = await InvokeModuleAsync<bool>(ShortcutsModule, "init", _self, CommandPaletteCatalog.KeyBindings);
+        _isMac = await InvokeModuleAsync<bool>(ShortcutsModule, "init", _self, CommandPaletteCatalog.KeyBindings, State.Viewer?.UserId.Value);
         _jsReady = true;
 
         var stored = await InvokeModuleAsync<PaletteRecent[]>(ShortcutsModule, "readRecents", State.CurrentWorkspaceId);
@@ -464,7 +474,7 @@
         foreach (var group in CommandPaletteCatalog.Shortcuts.GroupBy(static s => (s.Group, s.Label)))
         {
             var first = group.First();
-            var keys = string.Join("  ", group.Select(s => CommandPaletteCatalog.FormatKeys(s.Keys, _isMac)));
+            var keys = string.Join("  ", group.Select(s => CommandPaletteCatalog.FormatKeys(_shortcutOverrides.GetValueOrDefault(s.Id, s.Keys), _isMac)));
             yield return new("h-" + first.Id, first.Label, first.Group, PaletteScope.Help, "#run:" + first.Id, keys, Group: first.Group);
         }
 
@@ -473,7 +483,9 @@
             CommandPaletteCatalog.FormatKeys("mod+enter", _isMac), Group: "Palette");
     }
 
-    private string? Key(string shortcutId) => CommandPaletteCatalog.KeysFor(shortcutId, _isMac);
+    private string? Key(string shortcutId) => _shortcutOverrides.TryGetValue(shortcutId, out var keys)
+        ? CommandPaletteCatalog.FormatKeys(keys, _isMac)
+        : CommandPaletteCatalog.KeysFor(shortcutId, _isMac);
 
     // ------------------------------------------------------------------ search
 
@@ -481,6 +493,10 @@
 
     private async Task SearchAsync(bool resetSelection)
     {
+        if (_jsReady)
+            _shortcutOverrides = await InvokeModuleAsync<Dictionary<string, string>>(ShortcutsModule, "getShortcutOverrides",
+                State.Viewer?.UserId.Value) ?? new(StringComparer.Ordinal);
+
         _searchCts?.Cancel();
         _searchCts?.Dispose();
         _searchCts = new CancellationTokenSource();

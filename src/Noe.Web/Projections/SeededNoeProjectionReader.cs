@@ -140,10 +140,10 @@ public sealed class SeededNoeProjectionReader : INoeRichProjectionReader, ISeede
                     SeededIds.ProjectNoe,
                     "noe",
                     SeededIds.ThreadNoeBot,
-                    NeedsYouKind.Approval,
+                    NeedsYouKind.Decision,
                     NeedsYouState.Claimed,
-                    "Protected path edit in Directory.Packages.props",
-                    "PR #142 bumps Markdig patch version for fenced table alignment; requires owner or delegated approval.",
+                    "Review the Markdig package update",
+                    "PR #142 bumps Markdig patch version for fenced table alignment; please check the rendered examples.",
                     Urgent: false,
                     ClaimedByUserId: SeededIds.UserElena,
                     CreatedAt: _baseTime.AddMinutes(-19),
@@ -157,9 +157,9 @@ public sealed class SeededNoeProjectionReader : INoeRichProjectionReader, ISeede
                     SeededIds.ProjectTerrascale,
                     "terrascale-core",
                     SeededIds.ThreadTerrascaleBot,
-                    NeedsYouKind.Policy,
+                    NeedsYouKind.Decision,
                     NeedsYouState.Open,
-                    "Approve migration window for index rebuild",
+                    "Choose a migration window for the index rebuild",
                     "Online HNSW shard compaction is ready on replica set eu-west; awaiting confirmation before switching read alias.",
                     Urgent: false,
                     ClaimedByUserId: null,
@@ -307,7 +307,7 @@ public sealed class SeededNoeProjectionReader : INoeRichProjectionReader, ISeede
                 103,
                 "user",
                 "@reviewer",
-                "Flagging for Mario: I already claimed the Markdig package bump approval so we don't double-review it.",
+                "Flagging for Mario: I already claimed the Markdig package review so we don't double-review it.",
                 null,
                 IsStreaming: false,
                 IsAside: true,
@@ -405,7 +405,7 @@ public sealed class SeededNoeProjectionReader : INoeRichProjectionReader, ISeede
                 TerrascaleAccentCyan,
                 [
                     new("blk-ts-301", 301, "user", "@ops", "Prepare eu-west HNSW shard compaction before read-alias switchover.", null, false, false, true, _baseTime.AddMinutes(-42), 34),
-                    new("blk-ts-302", 302, "assistant", "terrascale-core", "Compaction dry run completed in 4m 12s with 0 recall regression at `ef_search=128`. Waiting on policy approval before flipping the read alias.", null, false, false, true, _baseTime.AddMinutes(-35), 37)
+                    new("blk-ts-302", 302, "assistant", "terrascale-core", "Compaction dry run completed in 4m 12s with 0 recall regression at `ef_search=128`. Waiting for the migration window before switching the read alias.", null, false, false, true, _baseTime.AddMinutes(-35), 37)
                 ],
                 new Dictionary<string, SeededMessageMeta>(StringComparer.Ordinal)
                 {
@@ -527,7 +527,7 @@ public sealed class SeededNoeProjectionReader : INoeRichProjectionReader, ISeede
 
         _driveDocs =
         [
-            new("BOT.md", "Project Bot Charter", Version: 7, Sha256Digest.Compute("bot-md-v7"), "mario", HasConflictCopy: false, _baseTime.AddDays(-1), "Coordinates project tasks. Requests approval for protected paths and design decisions."),
+            new("BOT.md", "Project Bot Charter", Version: 7, Sha256Digest.Compute("bot-md-v7"), "mario", HasConflictCopy: false, _baseTime.AddDays(-1), "Coordinates project tasks. Asks for input on design decisions."),
             new("TEAM.md", "Team Conventions", Version: 12, Sha256Digest.Compute("team-md-v12"), "reviewer", HasConflictCopy: false, _baseTime.AddHours(-5), "Blazor Interactive Server + SignalR. OLED #000 default. TreatWarningsAsErrors=true. Zero Node build steps."),
             new("NOTES.md", "Working Notes", Version: 4, Sha256Digest.Compute("notes-md-v4"), "mario", HasConflictCopy: false, _baseTime.AddMinutes(-22), "Verify 10-minute cursor retention with FakeTimeProvider and test duplicate cid cancellation under concurrency."),
             new("DIGEST.md", "Daily Engineering Digest", Version: 19, Sha256Digest.Compute("digest-md-v19"), "noe", HasConflictCopy: false, _baseTime.AddHours(-3), "Merged 6 PRs yesterday ($1.84 LLM spend, 81.4% prompt cache hit). All 7 harness parity suites green.")

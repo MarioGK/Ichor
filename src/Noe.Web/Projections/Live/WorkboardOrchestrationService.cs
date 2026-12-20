@@ -16,21 +16,6 @@ namespace Noe.Web.Projections.Live;
 public delegate Task WorkboardCompactionHook(ProjectId project, ThreadId bot, int messageCount,
     Func<ProjectBotDigest> afterAdoption, CancellationToken ct);
 
-internal static partial class WorkboardApproval
-{
-    [GeneratedRegex(@"(?<![a-z0-9])(merge|push|deploy|delete|drop|secrets?|vault|rotate|prod|production|release)(?![a-z0-9])",
-        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
-    private static partial Regex Risk();
-
-    internal static string? Reason(string title, string goal, CreateWorkItemRequest? request = null)
-    {
-        var match = Risk().Match(title + "\n" + goal);
-        if (match.Success) return $"Approval required before a destructive or external action ({match.Value}).";
-        if (request?.RequiresApproval != true) return null;
-        return string.IsNullOrWhiteSpace(request.ApprovalReason) ? "Approval requested before work begins." : request.ApprovalReason;
-    }
-}
-
 public sealed partial class WorkboardOrchestrationService(
     LiveWorkboardStore board, LiveProjectRepoStore repositories, IServiceProvider services) : INoeWorkboardService
 {

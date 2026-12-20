@@ -9,6 +9,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 using Noe.Contracts.Ui;
 using Noe.Primitives;
 using Noe.Web.Blazor.Pages;
+using Noe.Web.Blazor.Components.Settings;
 using Noe.Web.Fleet;
 using Noe.Web.Projections.Live;
 
@@ -44,8 +45,8 @@ public sealed class T3SettingsAndFleetMobileTests
         Assert.Contains("type=\"search\"", html);
         Assert.Contains("aria-label=\"Filter settings\"", html);
         Assert.Contains("@bind:event=\"oninput\" @bind:after=\"LoadSearchDataAsync\"", WebFile("Blazor/Pages/SettingsHub.razor"));
-        Assert.Equal(16, Regex.Count(html, "href=\"/settings/"));
-        foreach (var tab in new[] { "team", "voice", "repositories", "reviews", "vault", "policy", "skills", "mcp", "members", "fleet", "sandboxes", "events", "analytics", "audit", "recoverability", "onboarding" })
+        Assert.Equal(SettingsSectionCatalog.All.Count, Regex.Count(html, "class=\"noe-settings__tab "));
+        foreach (var tab in new[] { "preferences", "team", "voice", "repositories", "reviews", "vault", "skills", "mcp", "members", "fleet", "sandboxes", "events", "analytics", "audit", "recoverability", "onboarding" })
         {
             var selected = await RenderAsync<SettingsHub>(new() { ["Tab"] = tab });
             Assert.Contains($"href=\"/settings/{tab}\" aria-current=\"page\"", selected);
@@ -59,7 +60,17 @@ public sealed class T3SettingsAndFleetMobileTests
     }
 
     [Fact]
-    public async Task SettingsNavListsAllSixteenLabeledSectionsWithMobileSheetToggle()
+    public async Task PreferencesExposePersonalChatAndEditorControls()
+    {
+        var html = await RenderAsync<SettingsHub>(new() { ["Tab"] = "preferences" });
+        Assert.Contains("Saved in this browser", html);
+        Assert.Contains("Archived threads", html);
+        foreach (var preference in new[] { "density", "timestamps", "badges", "fontSize", "diffLayout", "diffWhitespace", "diffWrap", "diffUnchanged" })
+            Assert.Contains($"data-preference=\"{preference}\"", html);
+    }
+
+    [Fact]
+    public async Task SettingsNavListsAllLabeledSectionsWithMobileSheetToggle()
     {
         var html = WebUtility.HtmlDecode(await RenderAsync<SettingsHub>());
         var nav = Regex.Match(html, "(?s)<nav id=\"noe-settings-sections\"[^>]*>.*?</nav>").Value;
@@ -68,13 +79,14 @@ public sealed class T3SettingsAndFleetMobileTests
         Assert.Contains("data-expanded=\"false\"", nav);
         Assert.Contains("class=\"noe-settings__all\"", nav);
         Assert.Contains("aria-expanded=\"false\" aria-controls=\"noe-settings-sections\"", nav);
-        Assert.Contains("aria-label=\"Show all 16 settings sections\"", nav);
-        Assert.Equal(16, Regex.Count(nav, "class=\"noe-settings__tablabel\""));
+        Assert.Contains($"aria-label=\"Show all {SettingsSectionCatalog.All.Count} settings sections\"", nav);
+        Assert.Equal(SettingsSectionCatalog.All.Count, Regex.Count(nav, "class=\"noe-settings__tablabel\""));
         Assert.Single(Regex.Matches(nav, "aria-current=\"page\""));
-        foreach (var label in new[] { "Team & Models", "Voice", "Repositories", "Reviews", "Vault", "Policy", "Skills", "MCP", "Members & Shares",
+        foreach (var label in new[] { "Preferences", "Models", "Voice", "Repositories", "Reviews", "Vault", "Skills", "MCP", "Members & Shares",
                      "Fleet & Spend", "Sandboxes", "Events", "Analytics", "Audit", "Recoverability", "Onboarding" })
             Assert.Contains($"<span class=\"noe-settings__tablabel\">{label}</span>", nav);
-        Assert.Contains(">Workspace<span class=\"noe-settings-group__count noe-num\" aria-hidden=\"true\">9</span>", nav);
+        Assert.Contains($">Workspace<span class=\"noe-settings-group__count noe-num\" aria-hidden=\"true\">{SettingsSectionCatalog.All.Count(section => section.Group == SettingsSectionCatalog.WorkspaceGroup)}</span>", nav);
+        Assert.DoesNotContain("href=\"/settings/policy\"", nav);
         Assert.Contains(">Operations<span class=\"noe-settings-group__count noe-num\" aria-hidden=\"true\">7</span>", nav);
 
         // Unknown direct links fall back to the first section instead of an empty page.
@@ -98,7 +110,7 @@ public sealed class T3SettingsAndFleetMobileTests
         Assert.DoesNotContain("Bot default", team);
         Assert.DoesNotContain("(unset)", team);
 
-        foreach (var tab in new[] { "team", "voice", "vault", "fleet", "reviews", "events", "onboarding" })
+        foreach (var tab in new[] { "preferences", "team", "voice", "vault", "fleet", "reviews", "events", "onboarding" })
         {
             var html = WebUtility.HtmlDecode(await RenderAsync<SettingsHub>(new() { ["Tab"] = tab }));
             Assert.Equal(1, Regex.Count(html, "<h1[ >]"));

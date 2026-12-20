@@ -32,12 +32,12 @@ public sealed class NoeAgentChatAdapter(
     IServiceProvider services)
     : IReadOnlyWorkerResumeDispatcher, IWorkspaceChatReadiness, INoeRuntimeReadinessProvider
 {
-    public const string MissingWorkspaceProvider = "Add a model provider under Settings → Team & Models.";
+    public const string MissingWorkspaceProvider = "Add a model provider under Settings → Models.";
 
     private static string Summary(NoeWorkspaceReadiness ready) => ready.ChatReady
         ? $"Noe agents use {ready.DefaultProvider} ({ready.DefaultModel})."
         : ready.Providers.Count == 0 ? MissingWorkspaceProvider
-        : "No configured provider in this workspace is supported by Noe agents. Check Settings → Team & Models.";
+        : "No configured provider in this workspace is supported by Noe agents. Check Settings → Models.";
 
     // Synchronous UI checks never decrypt credentials. The dispatch path always resolves the thread's workspace.
     private (bool Configured, string Summary) Status()
@@ -56,6 +56,7 @@ public sealed class NoeAgentChatAdapter(
     }
 
     public bool IsConfigured => Status().Configured;
+    public bool HasActiveRun(WorkspaceId workspace, ThreadId thread) => engine.HasActiveRun(workspace, thread);
     public string StatusSummary => Status().Summary;
 
     public async Task<bool> IsConfiguredAsync(WorkspaceId workspace, CancellationToken ct) =>

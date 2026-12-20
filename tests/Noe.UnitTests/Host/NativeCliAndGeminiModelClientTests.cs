@@ -24,6 +24,31 @@ public sealed class NativeCliAndGeminiModelClientTests : IDisposable
 
     private readonly string _root = Directory.CreateTempSubdirectory("noe-cli-tests-").FullName;
 
+    [Fact]
+    public void AntigravityReadsSingleResultAndRejectsNativeToolSteps()
+    {
+        var decoder = new AntigravityStreamDecoder("Antigravity CLI");
+        var events = new List<NoeModelEvent>();
+        using var delta = JsonDocument.Parse("""
+            {"event":"step_update","step_update":{"step_type":"agent_response","text_delta":"answer"}}
+            """);
+        decoder.Decode(delta.RootElement, events);
+        Assert.Empty(events);
+
+        using var result = JsonDocument.Parse("""
+            {"event":"result","result":{"status":"SUCCESS","response":"answer","usage":{"input_tokens":5,"output_tokens":1}}}
+            """);
+        decoder.Decode(result.RootElement, events);
+        Assert.Single(events.OfType<NoeModelEvent.TextDelta>());
+        Assert.True(decoder.IsComplete);
+
+        using var tool = JsonDocument.Parse("""
+            {"event":"step_update","step_update":{"step_type":"run_command"}}
+            """);
+        Assert.Throws<NoeModelException>(() => new AntigravityStreamDecoder("Antigravity CLI")
+            .Decode(tool.RootElement, []));
+    }
+
     public void Dispose()
     {
         try
@@ -56,7 +81,7 @@ public sealed class NativeCliAndGeminiModelClientTests : IDisposable
     private static NoeModelRequest Request(string type, TeamSubscriptionKind kind, WorkspaceId? workspace, string? secret,
         IReadOnlyList<NoeChatMessage>? messages = null, string model = "test-model") =>
         new(new NoeModelEndpoint("sub", type, kind, null, model, workspace), new NoeModelCredential(secret),
-            "You are Noe.", messages ?? [NoeChatMessage.UserText("hello")], [new NoeToolSpec("read_file", "Read a file.", s_schema)],
+            "You are Noe.", messages ?? [NoeChatMessage.UserText("hello")], [],
             ReasoningEffort: "high");
 
     /// <summary>A fake CLI: records argv (one per line), stdin and env, then prints <paramref name="output"/>.</summary>
@@ -94,6 +119,41 @@ public sealed class NativeCliAndGeminiModelClientTests : IDisposable
         }
 
         return events;
+    }
+
+    [Fact]
+    public async Task CodexDiscovery_ReadsAllPagesThroughTheSignedInWorkspace()
+    {
+        if (OperatingSystem.IsWindows()) return;
+
+        var homes = Homes();
+        var home = Directory.CreateDirectory(homes.Home(s_teamA, NativeCliKind.Codex)).FullName;
+        File.WriteAllText(Path.Combine(home, "auth.json"), "{}");
+        var executable = Path.Combine(_root, "catalog-codex");
+        File.WriteAllText(executable, """
+            #!/bin/sh
+            set -eu
+            test "$1" = app-server
+            test "$CODEX_HOME" = "$HOME"
+            test -f "$CODEX_HOME/auth.json"
+            test "${OPENAI_API_KEY-}${CODEX_API_KEY-}" = ""
+            IFS= read -r hello
+            case "$hello" in *'"method":"initialize"'*) ;; *) exit 1;; esac
+            printf '%s\n' '{"id":1,"result":{}}'
+            IFS= read -r initialized
+            case "$initialized" in *'"method":"initialized"'*) ;; *) exit 1;; esac
+            IFS= read -r first
+            case "$first" in *'"method":"model/list"'*'"includeHidden":true'*) ;; *) exit 1;; esac
+            printf '%s\n' '{"method":"ignored"}' '{"id":2,"result":{"data":[{"model":"first"},{"model":"--invalid"}],"nextCursor":"second-page"}}'
+            IFS= read -r second
+            case "$second" in *'"cursor":"second-page"'*) ;; *) exit 1;; esac
+            printf '%s\n' '{"id":3,"result":{"data":[{"model":"later"},{"model":"first"}],"nextCursor":null}}'
+            """.Replace("\r\n", "\n"));
+        File.SetUnixFileMode(executable, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        var discovery = new CodexModelDiscovery(homes, Options(executable));
+
+        Assert.Equal(new[] { "first", "later" }, await discovery.DiscoverAsync(s_teamA, default));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => discovery.DiscoverAsync(s_teamB, default));
     }
 
     [Fact]
@@ -162,6 +222,41 @@ public sealed class NativeCliAndGeminiModelClientTests : IDisposable
         Assert.Contains(NativeCliModelClient.ToolFreeNoticeText, stdin);
         Assert.Contains("contents of a", stdin);
         Assert.Contains("summarize", stdin);
+    }
+
+    [Theory]
+    [InlineData("{\"noe_tool\":\"search_tool\",\"arguments\":{\"query\":\"audit\"}}", true)]
+    [InlineData("{\"noe_tool\":\"execute_tool\",\"arguments\":{}}", false)]
+    [InlineData("{\"noe_tool\":\"read_file\",\"arguments\":{\"path\":\"README.md\"}}", true)]
+    [InlineData("{\"noe_tool\":\"edit_file\",\"arguments\":{\"path\":\"README.md\"}}", false)]
+    [InlineData("{\"noe_tool\":\"shell\",\"arguments\":{}}", false)]
+    [InlineData("{\"noe_tool\":\"search_tool\",\"arguments\":[]}", false)]
+    [InlineData("Here is JSON: {\"noe_tool\":\"search_tool\",\"arguments\":{}}", false)]
+    public void CliGateway_OnlyParsesAnOfferedToolFromACompleteResponse(string answer, bool accepted)
+    {
+        using var schema = System.Text.Json.JsonDocument.Parse("{}");
+        var offered = new NoeToolSpec[]
+        {
+            new("search_tool", "Search", schema.RootElement),
+            new("read_file", "Read", schema.RootElement),
+            new("shell", "Shell", schema.RootElement),
+        };
+        Assert.Equal(accepted, NativeCliModelClient.ParseToolResponse(answer, offered) is not null);
+    }
+
+    [Fact]
+    public void CliGateway_AdvertisesOnlyOfferedFileToolsWithTheirActualSchemas()
+    {
+        using var schema = JsonDocument.Parse("""{"type":"object","required":["path"]}""");
+        var request = Request("codex-cli", TeamSubscriptionKind.CodexCli, s_teamA, null) with
+        {
+            Tools = [new("read_file", "Read a file.", schema.RootElement), new("shell", "Run a command.", s_schema)]
+        };
+        var prompt = NativeCliModelClient.SystemPromptOf(request);
+        Assert.Contains("\"read_file\"", prompt);
+        Assert.Contains("\"required\":[\"path\"]", prompt);
+        Assert.DoesNotContain("\"shell\"", prompt);
+        Assert.DoesNotContain("\"write_file\"", prompt);
     }
 
     [Fact]
@@ -368,7 +463,10 @@ public sealed class NativeCliAndGeminiModelClientTests : IDisposable
             NoeChatMessage.UserText("read a"),
             new(NoeChatRole.Assistant, [new NoeContentPart.ToolCall("c1", "read_file", """{"path":"x"}""")]),
             new(NoeChatRole.Tool, [new NoeContentPart.ToolResult("c1", "x contents", false)]),
-        ], model: "gemini-3-pro-preview");
+        ], model: "gemini-3-pro-preview") with
+        {
+            Tools = [new("read_file", "Read a file.", s_schema)]
+        };
 
         var events = await Collect(client, request);
 
@@ -432,7 +530,8 @@ public sealed class NativeCliAndGeminiModelClientTests : IDisposable
             c => Assert.IsType<NativeHttpModelProvider>(c),
             c => Assert.IsType<GeminiModelClient>(c),
             c => Assert.IsType<CodexCliModelClient>(c),
-            c => Assert.IsType<ClaudeCodeCliModelClient>(c));
+            c => Assert.IsType<ClaudeCodeCliModelClient>(c),
+            c => Assert.IsType<AntigravityCliModelClient>(c));
 
         Assert.True(client.Supports(new("o", "openai-chat", TeamSubscriptionKind.ApiKey, null, "gpt-test", s_teamA)));
         Assert.True(client.Supports(new("g", "google-genai", TeamSubscriptionKind.ApiKey, null, "gemini-2.5-pro", s_teamA)));

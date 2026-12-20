@@ -24,8 +24,8 @@ public sealed class CommandPaletteShortcutsTests
 {
     private static readonly string[] SettingsKeys =
     [
-        "fleet", "analytics", "events", "audit", "sandboxes", "recoverability", "onboarding", "team", "voice",
-        "policy", "repositories", "reviews", "vault", "skills", "mcp", "members"
+        "fleet", "analytics", "events", "audit", "sandboxes", "recoverability", "onboarding", "preferences", "team", "voice",
+        "repositories", "reviews", "vault", "skills", "mcp", "members"
     ];
 
     // ------------------------------------------------------------------ catalog

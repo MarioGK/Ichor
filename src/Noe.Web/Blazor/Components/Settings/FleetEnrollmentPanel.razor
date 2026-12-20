@@ -1,0 +1,193 @@
+@using Noe.Web.Projections.Live
+@using Noe.Web.Realtime
+
+@if (_viewer is not null)
+{
+    <section class="noe-card noe-fleet__enrollment" aria-label="Server setup">
+        <div class="noe-fleet__sectionhead">
+            <h2 class="noe-card__title">Server setup</h2>
+            @if (_viewer.Role == WorkspaceRole.Owner && !_adding)
+            {
+                <button class="noe-btn noe-btn--accent noe-blz-touch" type="button" @onclick="() => _adding = true">Add server</button>
+            }
+        </div>
+        @if (_error is not null)
+        {
+            <p class="noe-blz-alert" role="alert">@_error</p>
+        }
+        @if (_adding)
+        {
+            <form @onsubmit="AddAsync" @onsubmit:preventDefault>
+                <div class="noe-fleet__setupfields">
+                    <label class="noe-field">Connection
+                        <select class="noe-select" @bind="_kind">
+                            <option value="@FleetConnectionKind.Tailscale">Tailscale</option>
+                            <option value="@FleetConnectionKind.NetBird">NetBird</option>
+                            <option value="@FleetConnectionKind.Ssh">SSH</option>
+                        </select>
+                    </label>
+                    <label class="noe-field">Name<input class="noe-input" required maxlength="120" @bind="_name" /></label>
+                    <label class="noe-field">Hostname or IP address
+                        <input class="noe-input" required maxlength="253" spellcheck="false" placeholder="@HostPlaceholder(_kind)" @bind="_host" />
+                    </label>
+                    <label class="noe-field">SSH user
+                        <input class="noe-input" required="@(_kind == FleetConnectionKind.Ssh)" maxlength="64" autocomplete="off" spellcheck="false" @bind="_user" />
+                    </label>
+                    <label class="noe-field">SSH port
+                        <input class="noe-input" type="number" min="1" max="65535" required @bind="_port" />
+                    </label>
+                </div>
+                <p class="noe-muted">@MethodHelp(_kind)</p>
+                <div class="noe-fleet__actions">
+                    <button class="noe-btn noe-btn--accent noe-blz-touch" type="submit" disabled="@_busy">Register server</button>
+                    <button class="noe-btn noe-blz-touch" type="button" disabled="@_busy" @onclick="Cancel">Cancel</button>
+                </div>
+            </form>
+        }
+        else if (_servers.Count == 0)
+        {
+            <p class="noe-muted">Register a server using its Tailscale, NetBird, or SSH address.</p>
+        }
+        @foreach (var server in _servers)
+        {
+            <details class="noe-fleet__setupserver" @key="server.Id" open="@(server.Id == _newId)">
+                <summary><strong>@server.Name</strong> <span class="noe-muted">@MethodName(server.Kind) · @server.Host · Registered</span></summary>
+                <p class="noe-muted">@MethodHelp(server.Kind)</p>
+                <div class="noe-fleet__setupcmd">
+                    <code>@SshCommand(server)</code><NoeCopyButton Label="Copy SSH command" />
+                </div>
+                <p>On the current Noe host, create a one-time worker invite.</p>
+                <div class="noe-fleet__setupcmd">
+                    <code>noe peer invite --tier worker</code><NoeCopyButton Label="Copy invite command" />
+                </div>
+                <p>On the new server, run the join command with the current Noe host’s URL. Paste the invite into standard input and press Ctrl+D, then start Noe.</p>
+                <div class="noe-fleet__setupcmd">
+                    <code>noe join --role worker --anchor 'YOUR_NOE_URL' --token-stdin</code><NoeCopyButton Label="Copy join command" />
+                </div>
+                <div class="noe-fleet__setupcmd">
+                    <code>noe up</code><NoeCopyButton Label="Copy start command" />
+                </div>
+                <p class="noe-muted">Registration saves the address. Connected servers report separately under Server Utilization.</p>
+                @if (_viewer.Role == WorkspaceRole.Owner)
+                {
+                    @if (_removeId == server.Id)
+                    {
+                        <p>Remove this registration? This leaves the remote Noe node running.</p>
+                        <button class="noe-btn noe-blz-touch" type="button" disabled="@_busy" @onclick="() => RemoveAsync(server.Id)">Remove registration</button>
+                        <button class="noe-btn noe-blz-touch" type="button" @onclick="() => _removeId = null">Keep server</button>
+                    }
+                    else
+                    {
+                        <button class="noe-btn noe-btn--ghost noe-blz-touch" type="button" @onclick="() => _removeId = server.Id">Remove…</button>
+                    }
+                }
+            </details>
+        }
+    </section>
+}
+
+@code {
+    private NoeCircuitContext? _circuit;
+    private WorkspaceFleetServers? _service;
+    private ViewerContext? _viewer;
+    private IReadOnlyList<FleetServerRegistration> _servers = [];
+    private FleetConnectionKind _kind;
+    private string _name = "", _host = "", _user = "";
+    private int _port = 22;
+    private string? _newId, _removeId, _error;
+    private bool _adding, _busy;
+
+    protected override async Task OnInitializedAsync()
+    {
+        _service = Optional<WorkspaceFleetServers>();
+        _circuit = Optional<NoeCircuitContext>();
+        if (_service is null || _circuit is null || _circuit.IsDemo) return;
+        try
+        {
+            await _circuit.EnsureCapturedAsync(default);
+            _viewer = await _circuit.RefreshAndValidateAsync(default);
+            if (_viewer is { } viewer)
+                _servers = await _service.ListAsync(viewer);
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            _error = "Couldn’t load saved servers. Reload Fleet to retry.";
+        }
+    }
+
+    private void Cancel()
+    {
+        _adding = false;
+        _error = null;
+        _name = _host = _user = "";
+        _port = 22;
+    }
+
+    private Task AddAsync() => ChangeAsync(async (service, viewer) =>
+    {
+        var server = await service.AddAsync(viewer, _name, _kind, _host, _user, _port);
+        _newId = server.Id;
+        Cancel();
+    });
+
+    private Task RemoveAsync(string id) => ChangeAsync(async (service, viewer) =>
+    {
+        await service.RemoveAsync(viewer, id);
+        _removeId = null;
+    });
+
+    private async Task ChangeAsync(Func<WorkspaceFleetServers, ViewerContext, Task> change)
+    {
+        if (_busy || _service is null || _circuit is null) return;
+        _busy = true;
+        _error = null;
+        try
+        {
+            if (await _circuit.RefreshAndValidateAsync(default) is not { Role: WorkspaceRole.Owner } viewer ||
+                viewer.WorkspaceId != _viewer?.WorkspaceId)
+                throw new UnauthorizedAccessException();
+            await change(_service, viewer);
+            _servers = await _service.ListAsync(viewer);
+        }
+        catch (UnauthorizedAccessException) { _error = "Sign in again as a workspace owner."; }
+        catch (LiveCommandException ex)
+        {
+            _error = ex.Message switch
+            {
+                "invalid_fleet_host" => "Enter a hostname or IP address without a URL scheme or port.",
+                "invalid_fleet_server" => "Check the name, SSH user, and port.",
+                "fleet_server_exists" => "This server address is already registered.",
+                "fleet_registration_denied" => "Sign in again as a workspace owner.",
+                _ => "Server registration is unavailable. Try again in a moment."
+            };
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            _error = "Couldn’t update the registration. Check the hostname, SSH details, and whether this address is already registered.";
+        }
+        finally { _busy = false; }
+    }
+
+    private static string MethodName(FleetConnectionKind kind) => kind == FleetConnectionKind.Ssh ? "SSH" : kind.ToString();
+
+    private static string HostPlaceholder(FleetConnectionKind kind) => kind switch
+    {
+        FleetConnectionKind.Tailscale => "worker.example.ts.net",
+        FleetConnectionKind.NetBird => "worker.netbird.cloud",
+        _ => "worker.example.com"
+    };
+
+    private static string MethodHelp(FleetConnectionKind kind) => kind switch
+    {
+        FleetConnectionKind.Tailscale => "Use the server’s Tailscale name or IP. Connect from a machine in the same tailnet.",
+        FleetConnectionKind.NetBird => "Use the server’s NetBird name or IP. Connect from a machine with access to that peer.",
+        _ => "Use the server’s reachable hostname or IP. Sign in with your existing SSH key."
+    };
+
+    private static string SshCommand(FleetServerRegistration server)
+    {
+        static string Quote(string value) => "'" + value.Replace("'", "'\"'\"'") + "'";
+        var destination = string.IsNullOrWhiteSpace(server.SshUser) ? server.Host : $"{server.SshUser}@{server.Host}";
+        return $"ssh -p {server.Port} -- {Quote(destination)}";
+    }
+}

@@ -1,0 +1,83 @@
+<section class="noe-card" @ref="_panel" aria-label="Personal preferences">
+    <header class="noe-card__header">
+        <div>
+            <h2 class="noe-card__title">Chat and editor</h2>
+            <p class="noe-card__subtitle">Adjust how you read and write in Noe.</p>
+        </div>
+    </header>
+    <div class="noe-settings__grid">
+        <label class="noe-field">Conversation spacing
+            <select class="noe-select" data-preference="density">
+                <option value="comfortable">Comfortable</option>
+                <option value="compact">Compact</option>
+            </select>
+        </label>
+        <label class="noe-field">Message timestamps
+            <select class="noe-select" data-preference="timestamps">
+                <option value="show">Show</option>
+                <option value="hide">Hide</option>
+            </select>
+        </label>
+        <label class="noe-field">Project status badges
+            <select class="noe-select" data-preference="badges">
+                <option value="show">Show</option>
+                <option value="hide">Hide</option>
+            </select>
+        </label>
+        <label class="noe-field">Editor text size
+            <select class="noe-select" data-preference="fontSize">
+                @foreach (var size in new[] { 12, 13, 14, 16, 18, 20 })
+                {
+                    <option value="@size" selected="@(size == 13)">@size px</option>
+                }
+            </select>
+        </label>
+    </div>
+</section>
+
+<section class="noe-card" @ref="_diffPanel" aria-label="Diff preferences">
+    <header class="noe-card__header">
+        <h2 class="noe-card__title">Diffs</h2>
+    </header>
+    <div class="noe-settings__grid">
+        <label class="noe-field">Layout
+            <select class="noe-select" data-preference="diffLayout">
+                <option value="auto">Automatic</option>
+                <option value="inline">Inline</option>
+                <option value="split">Side by side</option>
+            </select>
+        </label>
+        <label class="noe-field">Leading and trailing whitespace
+            <select class="noe-select" data-preference="diffWhitespace">
+                <option value="ignore">Ignore changes</option>
+                <option value="show">Show changes</option>
+            </select>
+        </label>
+        <label class="noe-field">Word wrap
+            <select class="noe-select" data-preference="diffWrap">
+                <option value="off">Off</option>
+                <option value="on">On</option>
+            </select>
+        </label>
+        <label class="noe-field">Unchanged lines
+            <select class="noe-select" data-preference="diffUnchanged">
+                <option value="hide">Collapse long regions</option>
+                <option value="show">Show all</option>
+            </select>
+        </label>
+    </div>
+</section>
+
+@code {
+    private ElementReference _panel;
+    private ElementReference _diffPanel;
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (firstRender)
+        {
+            await InvokeModuleVoidAsync("/js/noe-preferences.js", "bindPanel", _panel);
+            await InvokeModuleVoidAsync("/js/noe-preferences.js", "bindPanel", _diffPanel);
+        }
+    }
+}

@@ -190,12 +190,11 @@ public sealed partial class DemoAndOnboardingFlowTests(DemoAndOnboardingFlowTest
     [InlineData("/analytics", "Analytics</h1>", "data-section=\"analytics\"", "Estimated cost", "noe-cost")]
     [InlineData("/audit", "Audit</h1>", "data-section=\"audit\"", "pow.verify", "secret.rotate")]
     [InlineData("/onboarding", "Onboarding</h1>", "data-section=\"onboarding\"", "NetBird mesh", "Golden sandbox image")]
-    [InlineData("/settings", "Settings</h1>", "Provider subscriptions", "Enabled models", "Team & Models")]
-    [InlineData("/settings/team", "Settings</h1>", "Provider subscriptions", "Create team", "aria-current=\"page\"")]
+    [InlineData("/settings", "Settings</h1>", "Providers", "Enabled models", "Models")]
+    [InlineData("/settings/team", "Settings</h1>", "Providers", "Create team", "aria-current=\"page\"")]
     [InlineData("/settings/voice", "Voice input order", "Model Audio", "Browser STT", "HomeLab STT Proxy")]
     [InlineData("/settings/repositories", "Project repositories", "TerraScale Core", "Edge Proxy", "data-noe-checklist")]
     [InlineData("/settings/vault", "Secret values are never displayed", "GITHUB_APP_PRIVATE_KEY", "AGENT37_MANAGEMENT_TOKEN", "DEEPSEEK_FLASH_API_KEY")]
-    [InlineData("/settings/policy", "AnchorAuthoritative", ".noe/**", "Protected paths require owner", "Auto-merge")]
     [InlineData("/settings/skills", "Installed skills", "dotnet-build-verify", "stacked-pr-restack", "oled-contrast-audit")]
     [InlineData("/settings/mcp", "MCP servers", "github-mcp", "sqlite-readonly", "netbird-mesh-diag")]
     [InlineData("/settings/members", "Mario Karaziaki", "dev-peer-04@mesh.internal", "PR #142 SSE Replay Walkthrough", "/s/shr-noe-demo-snapshot")]
@@ -489,7 +488,7 @@ public sealed partial class DemoAndOnboardingFlowTests(DemoAndOnboardingFlowTest
         var homeText = Decode(homeHtml);
         AssertZeroDatastar(homeHtml);
         Assert.DoesNotContain("Select SSE backpressure skip threshold", homeText, StringComparison.Ordinal);
-        Assert.Contains("Approve migration window for index rebuild", homeText, StringComparison.Ordinal);
+        Assert.Contains("Choose a migration window for the index rebuild", homeText, StringComparison.Ordinal);
     }
 
     [Fact]

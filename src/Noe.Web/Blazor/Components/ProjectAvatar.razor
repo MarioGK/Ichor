@@ -1,0 +1,52 @@
+@using Noe.Web.Blazor.Adapters
+@using Noe.Web.Realtime
+
+<span class="noe-project-avatar @Class" aria-hidden="true">
+    @if (_icon is not null && _loaded == Scope)
+    {
+        <img src="@_icon" alt="" @onerror="() => _icon = null" />
+    }
+    else if (FolderFallback)
+    {
+        <NoeIcon Name="folder" Size="NoeSize.Sm" />
+    }
+    else
+    {
+        @NoeUiFormat.Monogram(Project.Name)
+    }
+</span>
+
+@code {
+    [Parameter, EditorRequired] public ProjectBotSummary Project { get; set; } = default!;
+    [Parameter] public string? Class { get; set; }
+    [Parameter] public bool FolderFallback { get; set; }
+
+    private (WorkspaceId Workspace, ProjectId Project)? Scope =>
+        State.Viewer is { } viewer ? (viewer.WorkspaceId, Project.ProjectId) : null;
+    private (WorkspaceId Workspace, ProjectId Project)? _loaded;
+    private string? _icon;
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (Scope is not { } scope || scope == _loaded ||
+            Optional<INoeProjectFileService>() is not LiveProjectFileService files ||
+            Optional<NoeCircuitContext>() is not { IsDemo: false } circuit)
+            return;
+
+        _loaded = scope;
+        _icon = null;
+        try
+        {
+            if (await circuit.RefreshAndValidateAsync() is not { } viewer || viewer.WorkspaceId != scope.Workspace)
+                return;
+            var icon = await files.ReadProjectIconAsync(viewer, scope.Project);
+            if (scope != Scope || scope != _loaded || icon is null) return;
+            _icon = icon;
+            StateHasChanged();
+        }
+        catch (Exception ex) when (ex is IOException or InvalidOperationException or UnauthorizedAccessException)
+        {
+            // The project remains usable when storage or the circuit is unavailable.
+        }
+    }
+}

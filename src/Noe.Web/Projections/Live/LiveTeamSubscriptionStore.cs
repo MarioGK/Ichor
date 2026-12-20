@@ -23,6 +23,9 @@ public sealed class LiveTeamSubscriptionStore
               created_at_ms INTEGER NOT NULL, updated_at_ms INTEGER NOT NULL,
               PRIMARY KEY(workspace_id,subscription_id), UNIQUE(workspace_id,provider_key)
             );
+            CREATE TABLE IF NOT EXISTS app_codex_models(
+              workspace_id TEXT PRIMARY KEY, models TEXT NOT NULL, refreshed_at_ms INTEGER NOT NULL
+            );
             CREATE TABLE IF NOT EXISTS app_team_model_defaults(
               workspace_id TEXT PRIMARY KEY, provider_key TEXT, model_id TEXT,
               coding_model_id TEXT, compaction_model_id TEXT, revision INTEGER NOT NULL
@@ -33,7 +36,19 @@ public sealed class LiveTeamSubscriptionStore
     // A separate persistence shape keeps credential input out of SQL and serialized model lists.
     internal sealed record Subscription(string Id, string Key, string Type, string Name, TeamSubscriptionKind Kind,
         string? Url, string? DefaultModel, string[] Models, bool Enabled, string? VaultId, string? Hint,
-        long Revision, DateTimeOffset Created, DateTimeOffset Updated);
+        long Revision, DateTimeOffset Created, DateTimeOffset Updated)
+    {
+        public bool UsesWorkspaceCodex => Enabled && Kind == TeamSubscriptionKind.CodexCli && VaultId is null;
+        public string[]? Discovered { get; init; }
+        public string[] AvailableModels => Kind switch
+        {
+            TeamSubscriptionKind.CodexCli when UsesWorkspaceCodex && Discovered is { } ids =>
+                Models.Union(ids, StringComparer.Ordinal).ToArray(),
+            TeamSubscriptionKind.ClaudeCodeCli when Enabled && VaultId is null && Models.Contains("auto") =>
+                Models.Union(["haiku", "sonnet", "opus"], StringComparer.Ordinal).ToArray(),
+            _ => Models
+        };
+    }
 
     internal sealed record Snapshot(UpdateTeamModelDefaultsRequest Defaults, long Revision, List<Subscription> Providers);
 
@@ -66,6 +81,13 @@ public sealed class LiveTeamSubscriptionStore
                 Enum.Parse<TeamSubscriptionKind>(r.GetString(4)), r.Optional(5), r.Optional(6),
                 JsonSerializer.Deserialize<string[]>(r.GetString(7))!, r.GetBoolean(8), r.Optional(9),
                 r.Optional(10), r.GetInt64(11), r.Date(12), r.Date(13)), team.Value);
+        if (rows.Any(p => p.UsesWorkspaceCodex) &&
+            db.Text("SELECT models FROM app_codex_models WHERE workspace_id=$0", team.Value) is { } json)
+        {
+            var discovered = JsonSerializer.Deserialize<string[]>(json);
+            for (int i = 0; i < rows.Count; i++)
+                if (rows[i].UsesWorkspaceCodex) rows[i] = rows[i] with { Discovered = discovered };
+        }
         return db.Query("""
             SELECT provider_key,model_id,coding_model_id,compaction_model_id,revision
             FROM app_team_model_defaults WHERE workspace_id=$0
@@ -74,6 +96,22 @@ public sealed class LiveTeamSubscriptionStore
     }
 
     internal DateTimeOffset Now => DateTimeOffset.FromUnixTimeMilliseconds(_store.Now);
+
+    internal bool DiscoveryFresh(WorkspaceId team) => _store.Read(db =>
+        db.Number("SELECT refreshed_at_ms FROM app_codex_models WHERE workspace_id=$0", team.Value)
+            > _store.Now - (long)TimeSpan.FromMinutes(10).TotalMilliseconds);
+
+    internal bool SaveDiscovery(WorkspaceId team, Snapshot current, string[] ids) => _store.Write(db =>
+    {
+        if (db.Number("SELECT revision FROM app_team_model_defaults WHERE workspace_id=$0", team.Value) != current.Revision)
+            return false;
+        db.Execute("""
+            INSERT INTO app_codex_models(workspace_id,models,refreshed_at_ms) VALUES($0,$1,$2)
+            ON CONFLICT(workspace_id) DO UPDATE SET models=excluded.models, refreshed_at_ms=excluded.refreshed_at_ms;
+            UPDATE app_team_model_defaults SET revision=revision+1 WHERE workspace_id=$0;
+            """, team.Value, JsonSerializer.Serialize(ids), _store.Now);
+        return true;
+    });
 
     internal Snapshot Save(WorkspaceId team, Snapshot previous, UpdateTeamModelDefaultsRequest defaults,
         Subscription? upsert = null, string? delete = null) => _store.Write(db =>
@@ -98,6 +136,12 @@ public sealed class LiveTeamSubscriptionStore
         if (delete is not null)
             db.Execute("DELETE FROM app_team_subscriptions WHERE workspace_id=$0 AND subscription_id=$1", team.Value, delete);
 
+        if (delete is not null || upsert is not null)
+            db.Execute("""
+                DELETE FROM app_codex_models WHERE workspace_id=$0 AND NOT EXISTS
+                  (SELECT 1 FROM app_team_subscriptions WHERE workspace_id=$0 AND kind='CodexCli'
+                    AND enabled=1 AND vault_secret_id IS NULL)
+                """, team.Value);
         db.Execute("""
             INSERT INTO app_team_model_defaults(workspace_id,provider_key,model_id,coding_model_id,compaction_model_id,revision)
             VALUES($0,$1,$2,$3,$4,$5)

@@ -105,6 +105,26 @@ public sealed partial class T3ComposerTimelineTests
     }
 
     [Fact]
+    public async Task VoiceComposer_ListsCodexModelsAndOffersRefresh()
+    {
+        await using var provider = CreateStateProvider();
+        TeamModelOptionDto automatic = new("codex", "auto", "Codex CLI default", true, true, false);
+        TeamModelOptionDto discovered = new("codex", "discovered-model", "Discovered model", true, false, false);
+        TeamSubscriptionSummaryDto subscription = new("codex-id", SeededIds.Workspace, "codex", "codex-cli",
+            "Codex CLI", TeamSubscriptionKind.CodexCli, null, "auto", false, null, true, [automatic, discovered], 1, Now, Now);
+        provider.GetRequiredService<INoeTeamSubscriptionService>()
+            .GetTeamCatalogAsync(Arg.Any<ViewerContext>(), Arg.Any<CancellationToken>())
+            .Returns(new TeamModelCatalogSnapshot(SeededIds.Workspace, "Karaziaki Lab", "codex", "auto", null, null,
+                [subscription], [automatic, discovered], 1));
+        await provider.GetRequiredService<NoeAppState>().FocusProjectAsync("noe");
+
+        var html = await RenderAsync<VoiceComposer>(provider);
+        Assert.Contains("data-model=\"discovered-model\"", html, StringComparison.Ordinal);
+        Assert.Contains("data-model=\"auto\"", html, StringComparison.Ordinal);
+        Assert.Contains("Refresh Codex models", html, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task VoiceComposer_EmptyWorkspaceLinksToProviderSetupWithoutOfferingModelControls()
     {
         await using var provider = CreateStateProvider();

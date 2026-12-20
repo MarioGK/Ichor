@@ -185,6 +185,30 @@ function workerLink(id) {
   return links[Number(id.slice("worker.".length)) - 1];
 }
 
+function dispatchBinding(binding, event) {
+  const id = binding.id;
+  if (id === "bot.model") {
+    const button = document.querySelector(".noe-botpage .noe-vcomposer__modelbtn");
+    if (!button?.getClientRects().length || document.querySelector('[aria-modal="true"]')) return null;
+    event.preventDefault();
+    button.click();
+    return id;
+  }
+  if (id.startsWith("worker.") || id.startsWith("panel.")) {
+    if (!document.querySelector(".noe-botpage") || document.querySelector('[aria-modal="true"]')) return null;
+    if (id !== "panel.toggle") {
+      const target = id === "panel.expand" ? document.querySelector(".noe-sidepane__expand") : workerLink(id);
+      if (!target) return null;
+      event.preventDefault();
+      target.click();
+      return id;
+    }
+  }
+  event.preventDefault();
+  run(id);
+  return id;
+}
+
 /** Global keydown handler (exported for tests). Returns the triggered binding id, or null. */
 export function handleKeyDown(event) {
   if (!dotnet || event.defaultPrevented || event.isComposing || event.keyCode === 229) return null;
@@ -192,13 +216,9 @@ export function handleKeyDown(event) {
   if (pendingChord) {
     const candidates = chordBindings.get(pendingChord) ?? [];
     cancelChord();
-    if (event.key === "Escape") return null;
+    if (event.key === "Escape" || isEditableTarget(event.target) || isCodeSurface(event.target)) return null;
     const hit = candidates.find(b => matchesSpec(b.specs[1], event));
-    if (hit) {
-      event.preventDefault();
-      run(hit.id);
-      return hit.id;
-    }
+    if (hit && !event.repeat) return dispatchBinding(hit, event);
     // Unknown follow-up: fall through so the key still does its normal job.
   }
 
@@ -206,27 +226,7 @@ export function handleKeyDown(event) {
 
   const binding = resolveBinding(event);
   if (binding) {
-    const id = binding.id;
-    if (id === "bot.model") {
-      const button = document.querySelector(".noe-botpage .noe-vcomposer__modelbtn");
-      if (!button?.getClientRects().length || document.querySelector('[aria-modal="true"]')) return null;
-      event.preventDefault();
-      button.click();
-      return id;
-    }
-    if (id.startsWith("worker.") || id.startsWith("panel.")) {
-      if (!document.querySelector(".noe-botpage") || document.querySelector('[aria-modal="true"]')) return null;
-      if (id !== "panel.toggle") {
-        const target = id === "panel.expand" ? document.querySelector(".noe-sidepane__expand") : workerLink(id);
-        if (!target) return null;
-        event.preventDefault();
-        target.click();
-        return id;
-      }
-    }
-    event.preventDefault();
-    run(binding.id);
-    return binding.id;
+    return dispatchBinding(binding, event);
   }
 
   const target = event.target;
@@ -245,14 +245,20 @@ export function handleKeyDown(event) {
  * Installs the global handler. Returns whether the platform is macOS so .NET can render ⌘ labels.
  * Re-calling replaces the .NET reference and bindings (one palette per circuit).
  */
-export function init(dotnetRef, keyBindings) {
+export function init(dotnetRef, keyBindings, scope = null) {
   dotnet = dotnetRef ?? null;
-  bindings = compile(keyBindings);
-  chordBindings = indexChords(bindings);
+  defaultBindings = (keyBindings ?? []).map(binding => ({
+    id: binding.id ?? binding.Id,
+    keys: binding.keys ?? binding.Keys,
+    allowInEditable: binding.allowInEditable ?? binding.AllowInEditable
+  }));
+  preferenceScope = scope;
+  applyShortcuts(scope);
   if (!installed && typeof document !== "undefined") {
     document.addEventListener("keydown", handleKeyDown);
     installed = true;
   }
+  if (typeof document !== "undefined") document.body.dataset.noeShortcutsReady = "true";
   return isMac;
 }
 
@@ -260,6 +266,7 @@ export function dispose(dotnetRef) {
   if (dotnetRef && dotnet !== dotnetRef) return;
   cancelChord();
   dotnet = null;
+  if (typeof document !== "undefined") delete document.body.dataset.noeShortcutsReady;
   bindings = [];
   chordBindings = new Map();
   if (installed && typeof document !== "undefined") {
@@ -340,4 +347,76 @@ export function writeRecents(workspaceId, recents) {
 
 export function historyGo(delta) {
   globalThis.history?.go(Number(delta) || 0);
+}
+
+// Browser-local shortcuts belong to the signed-in viewer.
+let defaultBindings = [];
+let preferenceScope = null;
+
+export function getShortcutOverrides(scope) {
+  if (!scope) return {};
+  try {
+    const value = JSON.parse(storage()?.getItem("noe-keybindings:" + scope) ?? "{}");
+    return value && typeof value === "object" && !Array.isArray(value) ? value : {};
+  } catch {
+    return {};
+  }
+}
+
+function applyShortcuts(scope) {
+  const overrides = getShortcutOverrides(scope);
+  bindings = compile(defaultBindings.map(binding => ({
+    ...binding,
+    keys: overrides[binding.id] ?? binding.keys
+  })));
+  chordBindings = indexChords(bindings);
+  cancelChord();
+}
+
+export function setShortcutScope(scope) {
+  if (preferenceScope === scope) return;
+  preferenceScope = scope;
+  applyShortcuts(scope);
+}
+
+export function saveShortcut(scope, id, keys) {
+  if (!scope) return "Sign in to save personal shortcuts.";
+  const action = defaultBindings.find(binding => binding.id === id);
+  if (!action) return "This shortcut cannot be edited.";
+  const overrides = getShortcutOverrides(scope);
+  if (keys === null) {
+    const defaultSpec = JSON.stringify(parseBinding(action.keys));
+    if (defaultBindings.some(other => other.id !== id
+        && JSON.stringify(parseBinding(overrides[other.id] ?? other.keys)) === defaultSpec))
+      return "That default combination is assigned to another action.";
+    delete overrides[id];
+  } else {
+    const normalized = keys.trim().toLowerCase().replace(/\s+/g, " ");
+    if (!/^(?:(?:mod|alt)\+(?:shift\+)?(?:[a-z0-9]|arrow(?:up|down|left|right))|[a-z] [a-z])$/.test(normalized)
+        || normalized === "mod+k")
+      return "Use Ctrl/Cmd or Alt with a letter, digit or arrow, or use two letters separated by a space. Ctrl/Cmd+K is reserved.";
+    const spec = JSON.stringify(parseBinding(normalized));
+    if (defaultBindings.some(other => other.id !== id
+        && JSON.stringify(parseBinding(overrides[other.id] ?? other.keys)) === spec))
+      return "That combination is already assigned.";
+    overrides[id] = normalized;
+  }
+  return writeShortcutOverrides(scope, overrides);
+}
+
+export function resetShortcuts(scope) {
+  if (!scope) return "Sign in to reset personal shortcuts.";
+  return writeShortcutOverrides(scope, {});
+}
+
+function writeShortcutOverrides(scope, overrides) {
+  try {
+    const target = storage();
+    if (!target) return "Browser storage is unavailable.";
+    target.setItem("noe-keybindings:" + scope, JSON.stringify(overrides));
+    if (scope === preferenceScope) applyShortcuts(scope);
+    return "";
+  } catch {
+    return "The browser could not save your shortcuts.";
+  }
 }

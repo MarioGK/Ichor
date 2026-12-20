@@ -1,0 +1,60 @@
+using Microsoft.Extensions.DependencyInjection;
+using Noe.Abstractions.Ui;
+using Noe.Contracts.Ui;
+using Noe.Primitives;
+
+namespace Noe.Web.Projections.Live;
+
+public sealed partial class NoeToolCatalog
+{
+    private IEnumerable<NoeOperation> WorkflowOperations(NoeToolContext context)
+    {
+        if (services.GetService<INoeBotIntelligenceService>() is not { } bot)
+            yield break;
+
+        yield return new("bot.instructions.set", "Replace the current project's bot instructions.",
+            """
+            {"type":"object","properties":{"instructions":{"type":"string","maxLength":8000}},"required":["instructions"]}
+            """, true, async (viewer, args, ct) =>
+            {
+                RequireWorkflowOwner(viewer);
+                return await bot.UpdateSoulAsync(viewer, context.Project,
+                    new(InstructionsMarkdown: Text(args, "instructions")!), ct);
+            });
+
+        yield return new("bot.rules.add", "Add a rule to the current project's bot.",
+            """
+            {"type":"object","properties":{"rule":{"type":"string","minLength":1,"maxLength":2000},"trigger":{"type":"string","maxLength":200}},"required":["rule"]}
+            """, true, async (viewer, args, ct) =>
+            {
+                RequireWorkflowOwner(viewer);
+                return await bot.AddRuleAsync(viewer, context.Project,
+                    new(Text(args, "rule")!, Text(args, "trigger")), ct);
+            });
+
+        yield return new("skills.save", "Create or update a skill in the current project using its slug.",
+            """
+            {"type":"object","properties":{"slug":{"type":"string","minLength":1,"maxLength":64},"name":{"type":"string","minLength":1,"maxLength":120},"description":{"type":"string","maxLength":1000},"content":{"type":"string","minLength":1,"maxLength":8000}},"required":["slug","name","description","content"]}
+            """, true, async (viewer, args, ct) =>
+            {
+                RequireWorkflowOwner(viewer);
+                return await bot.SaveSkillAsync(viewer, context.Project,
+                    new(Text(args, "slug")!, Text(args, "name")!, Text(args, "description")!, Text(args, "content")!), ct);
+            });
+
+        yield return new("routines.run", "Run an existing routine in the current project once.",
+            """
+            {"type":"object","properties":{"routineId":{"type":"string","minLength":1,"maxLength":256}},"required":["routineId"]}
+            """, true, async (viewer, args, ct) =>
+            {
+                RequireWorkflowOwner(viewer);
+                return await bot.RunRoutineNowAsync(viewer, context.Project, Text(args, "routineId")!, ct);
+            });
+    }
+
+    private static void RequireWorkflowOwner(ViewerContext viewer)
+    {
+        if (viewer.Role != WorkspaceRole.Owner)
+            throw new UnauthorizedAccessException();
+    }
+}

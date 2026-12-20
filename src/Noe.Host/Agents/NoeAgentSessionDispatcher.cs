@@ -78,7 +78,8 @@ public sealed class NoeAgentSessionDispatcher(
     INoeAgentThreadDirectory threads,
     INoeAgentOwnershipFence fence,
     INoeLiveTranscriptRecorder? transcript = null,
-    WorkboardOrchestrationService? workboard = null) : ISessionBridgeDispatcher
+    WorkboardOrchestrationService? workboard = null,
+    LiveToolContextFactory? toolContexts = null) : ISessionBridgeDispatcher
 {
     public const long MaxFileBytes = 25 * 1024 * 1024;
     private const string VoicePrompt = "Respond to the attached voice message.";
@@ -179,10 +180,12 @@ public sealed class NoeAgentSessionDispatcher(
         var delegation = !payload.IsPlan && workboard is not null
             ? await workboard.OpenBotDelegationAsync(workspace, thread, input.CommandId, ct)
             : null;
+        Task RequireWriteAsync(CancellationToken token) => fence.RequireAsync(thread, epoch, token);
+        var toolContext = toolContexts?.Open(workspace, thread, input.CommandId, !payload.IsPlan, RequireWriteAsync, delegation);
         var result = await engine.RunAsync(new(workspace, thread, runId, [new NoeChatMessage(NoeChatRole.User, parts)],
             directory, payload.ProviderId, payload.ModelId, AllowWrites: !payload.IsPlan,
-            RequireWriteAsync: token => fence.RequireAsync(thread, epoch, token),
-            Observer: observer, Limits: new(MaxModelCalls: 64), ReasoningEffort: payload.Effort, Delegation: delegation), CancellationToken.None);
+            RequireWriteAsync: RequireWriteAsync,
+            Observer: observer, Limits: new(MaxModelCalls: 64), ReasoningEffort: payload.Effort, Delegation: delegation, ToolContext: toolContext), CancellationToken.None);
 
         switch (result.Admission)
         {
@@ -221,8 +224,8 @@ public sealed class NoeAgentSessionDispatcher(
             "The provider rate limit or quota was reached. Try again later.",
         nameof(NoeModelErrorKind.ContextOverflow) => "The conversation is too long for this model.",
         nameof(NoeModelErrorKind.ModelUnavailable) or "model_unavailable" or "provider_not_configured" or "provider_unsupported" =>
-            "The selected model is not available for this workspace. Check Settings → Team & Models.",
-        "no_model_configured" => "Add a model provider under Settings → Team & Models.",
+            "The selected model is not available for this workspace. Check Settings → Models.",
+        "no_model_configured" => "Add a model provider under Settings → Models.",
         "workspace_missing" or "thread_workspace_mismatch" => "The workspace for this thread is unavailable.",
         "budget_exceeded" => "This turn reached its step or cost budget.",
         "invalid_audio_attachment" or "invalid_attachment" => "An attachment could not be read.",

@@ -341,7 +341,7 @@ public sealed class WebAuthSecurityTests
 
     [Theory]
     [InlineData("req-noe-auth-freeze", "approve")] // a Decision is answered, never approved
-    [InlineData("req-noe-protected-path", "answer")] // an Approval is approved, never answered free-form
+    [InlineData("req-noe-protected-path", "approve")] // a Decision does not accept approval actions
     public async Task M16_ActionsMustMatchTheRequestKind(string request, string action)
     {
         await using var host = await AppTestHost.StartAsync();

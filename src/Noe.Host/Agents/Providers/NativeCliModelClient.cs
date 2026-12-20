@@ -16,6 +16,8 @@ public sealed record NativeCliOptions
     /// <summary>Claude Code CLI executable: an absolute path, or a name looked up on the host <c>PATH</c>.</summary>
     public string ClaudeExecutable { get; init; } = "claude";
 
+    public string AntigravityExecutable { get; init; } = "agy";
+
     /// <summary>Longest wait between two output lines. CLIs report whole items, so this is generous.</summary>
     public TimeSpan IdleTimeout { get; init; } = TimeSpan.FromMinutes(10);
 
@@ -50,7 +52,7 @@ public sealed record NativeCliOptions
 /// <summary>
 /// Text-only inference through a subscription CLI, scoped to one workspace. The CLI runs non-interactively in a
 /// fresh empty directory with every tool surface disabled, a cleared environment and the workspace's own auth
-/// home. Noe tools are never offered: the model answers in text. Any sign that the CLI used a tool ends the call.
+/// home. Native CLI tools remain disabled. An offered Noe tool can be requested as a structured text response and dispatched by Noe.
 /// Without a workspace on the endpoint, or without a workspace credential or sign-in, the call fails closed.
 /// </summary>
 public abstract class NativeCliModelClient : INoeModelClient, IDisposable
@@ -90,7 +92,7 @@ public abstract class NativeCliModelClient : INoeModelClient, IDisposable
     public bool Supports(NoeModelEndpoint endpoint) =>
         endpoint is { WorkspaceId: not null } && endpoint.Kind == Kind &&
         string.Equals(endpoint.ProviderType, ProviderType, StringComparison.Ordinal) &&
-        IsModelId(endpoint.ModelId) && ResolveExecutable() is not null;
+        IsSupportedModelId(endpoint.ModelId) && ResolveExecutable() is not null;
 
     /// <summary>The executable that would run, or <see langword="null"/> when it cannot be found.</summary>
     public string? ResolveExecutable()
@@ -141,19 +143,20 @@ public abstract class NativeCliModelClient : INoeModelClient, IDisposable
             throw new NoeModelException(NoeModelErrorKind.Auth, $"{DisplayName} needs a workspace-scoped endpoint.");
         }
 
-        if (!Supports(endpoint))
+        if (!Supports(endpoint) || ResolveExecutable() is not { } executable)
         {
             throw new NoeModelException(NoeModelErrorKind.ModelUnavailable, $"{DisplayName} is not available on this host.");
         }
 
         var secret = string.IsNullOrWhiteSpace(request.Credential?.Value) ? null : request.Credential!.Value!.Trim();
-        if (secret is null && !Homes.HasLogin(workspace, Cli))
+        if (Cli == NativeCliKind.Antigravity
+            ? secret is not null || !Homes.AntigravitySignedIn(executable, workspace)
+            : secret is null && !Homes.HasLogin(workspace, Cli))
         {
             throw new NoeModelException(NoeModelErrorKind.Auth,
                 $"No {DisplayName} account is signed in for this workspace.");
         }
 
-        var executable = ResolveExecutable()!;
         var home = Homes.EnsureHome(workspace, Cli);
         var prompt = await NativeCliPrompt.RenderAsync(request, IncludeSystemPromptInInput, ct).ConfigureAwait(false);
 
@@ -194,7 +197,7 @@ public abstract class NativeCliModelClient : INoeModelClient, IDisposable
             stderr = ReadBoundedAsync(process.StandardError, Options.MaxStderrBytes);
             try
             {
-                await process.StandardInput.WriteAsync(prompt.AsMemory(), ct).ConfigureAwait(false);
+                await process.StandardInput.WriteAsync(EncodePrompt(prompt).AsMemory(), ct).ConfigureAwait(false);
                 await process.StandardInput.FlushAsync(ct).ConfigureAwait(false);
                 process.StandardInput.Close();
             }
@@ -204,9 +207,45 @@ public abstract class NativeCliModelClient : INoeModelClient, IDisposable
             }
 
             var decoder = CreateDecoder(secret);
+            var offered = NoeToolOffers(request);
+            var response = offered.Length > 0 ? new StringBuilder() : null;
+            bool jsonCandidate = false;
+            NoeModelEvent.Completed? completed = null;
             await foreach (var evt in ReadEventsAsync(process, decoder, stderr, secret, ct).ConfigureAwait(false))
             {
-                yield return evt;
+                if (response is not null && evt is NoeModelEvent.TextDelta text)
+                {
+                    // Only a complete JSON object can request a tool. Stream ordinary prose immediately.
+                    response.Append(text.Text);
+                    if (!jsonCandidate && !string.IsNullOrWhiteSpace(text.Text))
+                    {
+                        jsonCandidate = text.Text.TrimStart().StartsWith('{');
+                        if (!jsonCandidate)
+                        {
+                            yield return new NoeModelEvent.TextDelta(response.ToString());
+                            response = null;
+                        }
+                    }
+                }
+                else if (response is not null && evt is NoeModelEvent.Completed end)
+                    completed = end;
+                else
+                    yield return evt;
+            }
+            if (response is not null)
+            {
+                var answer = response.ToString();
+                var call = completed?.Reason == NoeStopReason.EndTurn ? ParseToolResponse(answer, offered) : null;
+                if (call is not null)
+                {
+                    yield return call;
+                    yield return new NoeModelEvent.Completed(NoeStopReason.ToolUse);
+                }
+                else
+                {
+                    if (answer.Length != 0) yield return new NoeModelEvent.TextDelta(answer);
+                    if (completed is not null) yield return completed;
+                }
             }
         }
         finally
@@ -378,12 +417,55 @@ public abstract class NativeCliModelClient : INoeModelClient, IDisposable
 
     private protected abstract NativeCliDecoder CreateDecoder(string? secret);
 
+    protected virtual string EncodePrompt(string prompt) => prompt;
+
+    protected virtual bool IsSupportedModelId(string model) => IsModelId(model);
+
     internal static bool IsModelId(string? model) =>
         !string.IsNullOrWhiteSpace(model) && model.Length <= 200 && model[0] != '-' &&
         model.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_' or '.' or ':' or '/' or '[' or ']' or '@');
 
-    internal static string SystemPromptOf(NoeModelRequest request) =>
-        string.IsNullOrWhiteSpace(request.SystemPrompt) ? ToolFreeNotice : request.SystemPrompt.TrimEnd() + "\n\n" + ToolFreeNotice;
+    private static bool IsNoeTool(string name) => name is
+        "search_tool" or "explain_tool" or "execute_tool" or
+        "read_file" or "list_files" or "search" or "write_file" or "edit_file";
+
+    private static NoeToolSpec[] NoeToolOffers(NoeModelRequest request) =>
+        request.Tools.Where(t => IsNoeTool(t.Name)).ToArray();
+
+    internal static NoeModelEvent.ToolCall? ParseToolResponse(string answer, IReadOnlyList<NoeToolSpec> offered)
+    {
+        if (answer.Length > 64 * 1024 || !answer.AsSpan().TrimStart().StartsWith("{", StringComparison.Ordinal))
+            return null;
+        try
+        {
+            using var json = JsonDocument.Parse(answer);
+            var root = json.RootElement;
+            if (root.ValueKind != JsonValueKind.Object || root.EnumerateObject().Count() != 2 ||
+                !root.TryGetProperty("noe_tool", out var tool) || tool.ValueKind != JsonValueKind.String ||
+                !root.TryGetProperty("arguments", out var args) || args.ValueKind != JsonValueKind.Object)
+                return null;
+            var name = tool.GetString()!;
+            return IsNoeTool(name) && offered.Any(t => t.Name == name)
+                ? new NoeModelEvent.ToolCall("", name, args.GetRawText())
+                : null;
+        }
+        catch (JsonException) { return null; }
+    }
+
+    internal static string SystemPromptOf(NoeModelRequest request)
+    {
+        var offered = NoeToolOffers(request);
+        var instruction = offered.Length == 0 ? ToolFreeNotice : """
+            The CLI has no built-in tools. For a Noe tool, respond with exactly one JSON object
+            with a "noe_tool" string and an "arguments" object matching one of the schemas below.
+            For project file tools, use paths relative to the project root. For large edits, split the work
+            into small requests. Each tool request is limited to 65,536 JSON characters.
+            Do not wrap the object in Markdown or include prose. Noe will validate the request and
+            return the tool result as conversation history. For a normal answer, respond in plain text.
+            Available Noe tools:
+            """ + "\n" + JsonSerializer.Serialize(offered);
+        return string.IsNullOrWhiteSpace(request.SystemPrompt) ? instruction : request.SystemPrompt.TrimEnd() + "\n\n" + instruction;
+    }
 
     private static void Kill(Process process)
     {
@@ -628,7 +710,7 @@ internal static class NativeCliPrompt
             sb.Append("</").Append(role).Append(">\n");
         }
 
-        sb.Append("</conversation>\n\nReply as the assistant to the last user message, in text only.\n");
+        sb.Append("</conversation>\n\nReply as the assistant using the response format in the system instructions.\n");
         return sb.ToString();
     }
 

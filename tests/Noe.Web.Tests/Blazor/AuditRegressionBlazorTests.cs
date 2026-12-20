@@ -221,7 +221,7 @@ public sealed class AuditRegressionBlazorTests
         var gated = await workboard.CreateWorkItemAsync(
             Owner,
             Project,
-            new CreateWorkItemRequest("Deploy release", "Deploy the build to production"));
+            new CreateWorkItemRequest("Deploy release", "Deploy the build to production", RequiresApproval: true));
         Assert.Equal(WorkItemStatus.NeedsYou, gated.Status);
         Assert.True(gated.RequiresApproval);
         Assert.Null(gated.WorkerThreadId);
@@ -276,7 +276,7 @@ public sealed class AuditRegressionBlazorTests
         var gated = await workboard.CreateWorkItemAsync(
             Owner,
             Project,
-            new CreateWorkItemRequest("Drop legacy table", "Delete old analytics table"));
+            new CreateWorkItemRequest("Drop legacy table", "Delete old analytics table", RequiresApproval: true));
         Assert.Equal(WorkItemStatus.NeedsYou, gated.Status);
 
         await using var scope = provider.CreateAsyncScope();

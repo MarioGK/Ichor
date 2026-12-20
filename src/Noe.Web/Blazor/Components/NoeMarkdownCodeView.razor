@@ -13,10 +13,7 @@
                 <figcaption class="noe-codeblock__bar">
                     <span class="noe-codeblock__lang">@NoeLanguages.Label(segment.Language)</span>
                     <span class="noe-codeblock__actions">
-                        <button type="button" class="noe-btn noe-btn--ghost noe-btn--sm noe-blz-touch" @onclick="() => CopyAsync(segment.Code)"
-                                aria-label="@($"Copy {NoeLanguages.Label(segment.Language)} code")">
-                            <NoeIcon Name="copy" Size="NoeSize.Xs" />Copy
-                        </button>
+                        <NoeCopyButton Label="@($"Copy {NoeLanguages.Label(segment.Language)} code")" Target="@($"{_id}-{i}")" />
                         <button type="button" class="noe-btn noe-btn--ghost noe-btn--sm noe-blz-touch" @onclick="() => OpenAsync(segment)"
                                 aria-label="Open in Monaco editor">
                             <NoeIcon Name="file-code" Size="NoeSize.Xs" />Open in editor
@@ -24,7 +21,7 @@
                     </span>
                 </figcaption>
                 <div class="noe-codeblock__colorized" data-noe-colorize="@segment.Language" aria-hidden="true"></div>
-                <pre class="noe-codeblock__source"><code class="@($"language-{segment.Language}")" data-lang="@segment.Language">@segment.Code</code></pre>
+                <pre class="noe-codeblock__source"><code id="@($"{_id}-{i}")" class="@($"language-{segment.Language}")" data-lang="@segment.Language">@segment.Code</code></pre>
             </figure>
         }
     }
@@ -66,7 +63,7 @@
         await InvokeModuleVoidAsync("/js/noe-monaco.js", "colorizeWithin", _root);
     }
 
-    private Task CopyAsync(string code) => InvokeModuleVoidAsync("/js/noe-ui.js", "copyText", code);
+    private readonly string _id = "code-" + Guid.NewGuid().ToString("N");
 
     private async Task OpenAsync(NoeMarkdownSegment segment)
     {

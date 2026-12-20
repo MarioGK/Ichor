@@ -74,7 +74,7 @@
         <div class="noe-model-scope">
             @if (State.IsDemo) { <span class="noe-default-badge">Demo</span> }
             <strong>@(State.FocusedProject?.Name ?? "Project") Bot</strong> · @ModelPolicyLabel
-            <div>The next turn keeps this thread’s history and summaries.</div>
+            <div>Switching models keeps this thread’s history.</div>
             @if (State.Workboard?.LastCompactedAt is { } compacted)
             {
                 <span>Last compacted @NoeUiFormat.Relative(compacted, DateTimeOffset.UtcNow)</span>
@@ -82,20 +82,20 @@
         </div>
         @if (HasModels)
         {
+            <label class="noe-model-search"><NoeIcon Name="search" Size="NoeSize.Sm" />
+                <input type="search" aria-label="Find a model" placeholder="Find a model or provider" autocomplete="off" />
+            </label>
             @if (State.WorkspaceModel is not null && State.Viewer?.Role != WorkspaceRole.Viewer)
             {
-                <div class="noe-model-policy" role="group" aria-label="Bot model policy">
+                <div class="noe-model-policy" role="group" aria-label="Bot model selection">
                     <button type="button" aria-pressed="@(State.BotModel?.Model is null ? "true" : "false")"
                             disabled="@(!CanChooseModel)" data-workspace-default @onclick="() => SelectModelAsync(null)">Follow default</button>
                     <button type="button" aria-pressed="@(State.BotModel?.Model is not null ? "true" : "false")"
                             disabled="@(!CanChooseModel || SelectedModel is null)" @onclick="() => SelectModelAsync(SelectedModel)">Pin current model</button>
                 </div>
             }
-            <label class="noe-model-search"><NoeIcon Name="search" Size="NoeSize.Sm" />
-                <input type="search" aria-label="Find a model" placeholder="Find a model or provider" autocomplete="off" />
-            </label>
             <div class="noe-vcomposer__modellist" role="radiogroup" aria-label="Enabled models">
-                @foreach (var option in State.Catalog!.EnabledModels.Where(m => m.Enabled))
+                @foreach (var option in State.Catalog!.EnabledModels.Where(m => m.Enabled).OrderByDescending(m => m == SelectedModel))
                 {
                     var selected = option == SelectedModel;
                     <button type="button" role="radio" aria-checked="@(selected ? "true" : "false")"
@@ -103,7 +103,7 @@
                             disabled="@(!CanChooseModel)" @onclick="() => SelectModelAsync(option)">
                         <span>@option.DisplayName
                             @if (option == State.WorkspaceModel) { <span class="noe-default-badge">Default</span> }
-                            <small>@option.ProviderKey@(option.SupportsAudioInput ? " · Audio" : "")</small></span>
+                            <small>@ModelProviderLabel(option.ProviderKey)@(option.SupportsAudioInput ? " · Audio" : "")</small></span>
                         @if (selected) { <NoeIcon Name="check" Size="NoeSize.Sm" /> }
                     </button>
                 }
@@ -132,6 +132,15 @@
         @if (State.BotModelUnavailable && HasModels)
         {
             <p role="alert">The saved model is unavailable. Choose another model to continue.</p>
+        }
+        @if (HasCodexModels)
+        {
+            <div class="noe-model-discovery">
+                <button type="button" class="noe-btn noe-btn--ghost noe-btn--sm noe-blz-touch" disabled="@_refreshingModels" @onclick="RefreshModelsAsync">
+                    @(_refreshingModels ? "Refreshing…" : "Refresh Codex models")
+                </button>
+                <span role="status">@_modelRefreshStatus</span>
+            </div>
         }
         <div class="noe-vcomposer__pickfoot">
             @if (HasModels)
@@ -499,7 +508,8 @@
                             class="noe-btn noe-btn--accent noe-blz-touch noe-vcomposer__send"
                             data-action="send"
                             disabled="@(!CanSend)"
-                            aria-label="Send (Enter)">
+                            aria-label="@(ShouldSteer ? "Steer (Enter)" : "Send (Enter)")"
+                            title="@(ShouldSteer ? "Steer (Enter)" : "Send (Enter)")">
                         <span class="noe-vcomposer__circle" aria-hidden="true">
                             <NoeIcon Name="send" Size="NoeSize.Sm" />
                         </span>
@@ -509,7 +519,7 @@
         </div>
     </div>
     <p id="@($"{_inputId}-hint")" class="noe-vcomposer__hint">
-        <kbd class="noe-kbd">Enter</kbd> send · <kbd class="noe-kbd">Shift</kbd>+<kbd class="noe-kbd">Enter</kbd> newline · <kbd class="noe-kbd">/</kbd> commands · <kbd class="noe-kbd">@@</kbd> files · <kbd class="noe-kbd">$</kbd> skills · <kbd class="noe-kbd">Ctrl</kbd>+<kbd class="noe-kbd">S</kbd> stash · hold the mic to talk
+        <kbd class="noe-kbd">Enter</kbd> @(ShouldSteer ? "steer" : "send") · <kbd class="noe-kbd">Ctrl</kbd>+<kbd class="noe-kbd">Enter</kbd> queue · <kbd class="noe-kbd">Shift</kbd>+<kbd class="noe-kbd">Enter</kbd> newline · <kbd class="noe-kbd">/</kbd> commands · <kbd class="noe-kbd">@@</kbd> files · <kbd class="noe-kbd">$</kbd> skills · <kbd class="noe-kbd">Ctrl</kbd>+<kbd class="noe-kbd">S</kbd> stash · hold the mic to talk
     </p>
 </form>
 
@@ -603,8 +613,9 @@
 
     private bool CanSend => !_savingModel && !_sending && !_recording && (!string.IsNullOrWhiteSpace(Text) || _attachments.Count > 0);
 
-    private bool IsBotStreaming => IsStreamingOverride ?? State.Stream.Any(static e => e.IsStreaming);
+    private bool IsBotStreaming => IsStreamingOverride ?? (State.BotHasActiveRun || State.Stream.Any(static e => e.IsStreaming));
 
+    private bool ShouldSteer => IsBotStreaming && _attachments.Count == 0;
     private bool ShowPrimaryStop => IsBotStreaming && !CanSend;
 
     private string ActiveVoiceMode => ActiveTier switch
@@ -624,6 +635,29 @@
     private string ModelPolicyLabel => State.BotModelUnavailable ? $"Unavailable · {State.BotModel?.Model}"
         : !HasModels ? "No models enabled"
         : State.BotModel?.Model is null ? "Following workspace default" : $"Pinned to {ActiveModelLabel}";
+    private bool _refreshingModels;
+    private string? _modelRefreshStatus;
+
+    private bool HasCodexModels => State.Catalog?.Subscriptions.Any(s =>
+        s.Enabled && s.Kind == TeamSubscriptionKind.CodexCli) == true;
+
+    private string ModelProviderLabel(string key) =>
+        State.Catalog?.Subscriptions.FirstOrDefault(s => s.ProviderKey == key)?.DisplayName ?? key;
+
+    private async Task RefreshModelsAsync()
+    {
+        if (_refreshingModels || !IsCurrent) return;
+        _refreshingModels = true;
+        _modelRefreshStatus = null;
+        try
+        {
+            var refreshed = await State.RefreshModelsAsync();
+            if (IsCurrent)
+                _modelRefreshStatus = refreshed ? "Codex models refreshed." : "Couldn’t refresh. Showing saved models.";
+        }
+        finally { _refreshingModels = false; }
+    }
+
     private bool HasModels => State.Catalog?.EnabledModels.Any(m => m.Enabled) == true;
     private string ActiveModelLabel => State.BotModelUnavailable ? "Choose model" :
         SelectedModel?.DisplayName ?? (State.Catalog is null ? Capabilities?.ActiveModelId : null) ?? "Connect model";
@@ -746,21 +780,23 @@
             Text = draft;
         if (probe is not null || !string.IsNullOrEmpty(draft))
             StateHasChanged();
+        if (HasCodexModels)
+            await State.DiscoverModelsAsync();
     }
 
     [JSInvokable]
-    public async Task SubmitFromKeyboard(string value)
+    public async Task SubmitFromKeyboard(string value, bool queue)
     {
         if (!IsCurrent || _sending) return;
         Text = value;
-        await SubmitAsync();
+        await SendTurnAsync(false, forceNextTurn: queue);
         // JSInvokable callbacks do not get the render scheduled by a Blazor event.
         if (IsCurrent) StateHasChanged();
     }
 
     private Task SubmitAsync() => SendTurnAsync(false);
 
-    private async Task SendTurnAsync(bool queue)
+    private async Task SendTurnAsync(bool queue, bool forceNextTurn = false)
     {
         if (!IsCurrent || !CanSend)
             return;
@@ -769,7 +805,7 @@
         _quickBarPinned = false;
         _quickBarDismissedText = null;
 
-        if (!queue && _attachments.Count == 0 && await TryExecuteQuickCommandAsync(Text.Trim()))
+        if (!queue && !forceNextTurn && _attachments.Count == 0 && await TryExecuteQuickCommandAsync(Text.Trim()))
             return;
 
         if (State.BotModelUnavailable)
@@ -784,7 +820,7 @@
         try
         {
             var result = await State.SendMessageAsync(text, attachments, tier is { } t ? NoeUiFormat.TierLabel(t) : null,
-                mode: queue ? "queue" : "send", turn: CurrentTurn);
+                mode: queue ? "queue" : !forceNextTurn && ShouldSteer ? "steer" : "send", turn: CurrentTurn);
             if (result.Accepted)
             {
                 // A dispatch can finish after the user has started the next draft.
@@ -851,8 +887,12 @@
     {
         if (string.IsNullOrWhiteSpace(Text))
             return;
-        if (await State.ControlAsync("steer", Text.Trim()))
+        var text = Text;
+        if (await State.ControlAsync("steer", text.Trim()) && Text == text)
+        {
             Text = string.Empty;
+            await InvokeModuleVoidAsync("/js/noe-ui.js", "clearDraft", _scope, text);
+        }
     }
 
     private Task CompactAsync() => State.ControlAsync("compact");

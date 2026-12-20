@@ -25,6 +25,8 @@ else
     var workers = State.Checklist.ActiveWorkers;
     var working = Project.Status == ThreadStatus.Working || workers > 0;
     var threads = ThreadBadgeCount;
+    var viewHref = ViewHref(Project.Slug, WorkerThreadId);
+    var viewLabel = WorkerThreadId is null ? $"{Project.Name} Bot" : $"{Project.Name} · {WorkerThreadId}";
     <SectionContent SectionName="mobile-project">
         <a class="noe-app__mobiletitle" href="@($"/p/{Project.Slug}")" title="@Project.Name">
             <span class="noe-app__botname">@Project.Name Bot</span>
@@ -55,6 +57,7 @@ else
         @if (_mobileToolsOpen)
         {
             <nav id="noe-chat-mobile-tools" class="noe-chat-mobile-tools" aria-label="Project tools">
+                <ProjectViewMenu Href="@viewHref" ViewLabel="@viewLabel" />
                 <button type="button" class="noe-btn noe-btn--ghost noe-blz-touch" @onclick="() => TogglePane(NoeSidePaneTab.Checklist)">
                     <NoeIcon Name="check-circle" Size="NoeSize.Sm" />Checklist
                 </button>
@@ -85,7 +88,7 @@ else
          style="--noe-project-accent:@NoeUiFormat.SafeAccent(Project.AccentColor)">
         <div class="noe-botpage__main">
             <header class="noe-botpage__head">
-                <span class="noe-projlist__mono noe-botpage__mono" aria-hidden="true">@NoeUiFormat.Monogram(Project.Name)</span>
+                <ProjectAvatar Project="Project" Class="noe-projlist__mono noe-botpage__mono" />
                 <div class="noe-botpage__titles">
                     <h1 class="noe-botpage__title">@Project.Name Bot</h1>
                     <p class="noe-botpage__meta">
@@ -147,6 +150,7 @@ else
                         </nav>
                     </div>
                 }
+                <div class="noe-chat-desktop-views"><ProjectViewMenu Href="@viewHref" ViewLabel="@viewLabel" /></div>
             </header>
 
             @if (State.Checklist.TotalCount > 0)
@@ -174,7 +178,7 @@ else
 
         @if (PaneOpen)
         {
-            <div class="noe-botpage__backdrop" aria-hidden="true" @onclick="ClosePane"></div>
+            <div class="noe-botpage__backdrop" aria-hidden="true" @onclick="ClosePaneAsync"></div>
             <SidePane @key="State.ProjectScope" ThreadCount="threads" SelectedWorkerThreadId="@WorkerThreadId" />
         }
     </div>
@@ -300,20 +304,27 @@ else
         await InvokeModuleVoidAsync("/js/noe-ui.js", "runChatAction", action);
     }
 
-    private void TogglePane(NoeSidePaneTab tab)
+    private async Task TogglePane(NoeSidePaneTab tab)
     {
         _mobileToolsOpen = false;
         if (State.IsSidePaneOpen && State.SidePaneTab == tab)
-            ClosePane();
+            await ClosePaneAsync();
         else
             State.OpenSidePane(tab);
     }
 
-    private void ClosePane()
+    private static string ViewHref(string slug, string? thread) => thread is null
+        ? $"/p/{Uri.EscapeDataString(slug)}"
+        : $"/p/{Uri.EscapeDataString(slug)}/t/{Uri.EscapeDataString(thread)}";
+
+    private async Task ClosePaneAsync()
     {
         State.CloseSidePane();
-        if (WorkerThreadId is not null)
-            Nav?.NavigateTo($"/p/{Slug}");
+        if (WorkerThreadId is not { } thread || Slug is not { } slug) return;
+        if (State.Viewer is { } viewer)
+            await InvokeModuleAsync<object>("/js/noe-saved-views.js", "change",
+                viewer.WorkspaceId.Value, viewer.UserId.Value, "close", ViewHref(slug, thread), "");
+        if (WorkerThreadId == thread && Slug == slug) Nav?.NavigateTo(ViewHref(slug, null));
     }
 
     private Task DockAsync(bool dock)

@@ -94,7 +94,7 @@ public sealed class SoulAndMissionSynergyTests : IDisposable
     }
 
     [Fact]
-    public async Task OneMessageCapturesBothRulesAndDispatchesOnlySafeStepsOfOneMission()
+    public async Task OneMessageCapturesBothRulesAndDispatchesAllStepsOfOneMission()
     {
         var (capture, steps) = await StartMissionAsync();
 
@@ -113,7 +113,7 @@ public sealed class SoulAndMissionSynergyTests : IDisposable
         Assert.Equal(["Fix auth in api", "Add Monaco editor in web", "Deploy production release in infra"],
             steps.Select(s => s.Title));
         Assert.Equal(["api", "web", "infra"], steps.Select(s => Assert.Single(s.TargetRepoAliases)));
-        foreach (var step in steps.Take(2))
+        foreach (var step in steps)
         {
             Assert.Equal(WorkItemStatus.Running, step.Status);
             Assert.False(step.RequiresApproval);
@@ -124,16 +124,9 @@ public sealed class SoulAndMissionSynergyTests : IDisposable
                 Arg.Any<CancellationToken>());
         }
         Assert.NotEqual(steps[0].WorkerThreadId, steps[1].WorkerThreadId);
-        await _dispatcher.Received(2).DispatchUserMessageAsync(Arg.Any<LiveChatTurnRequest>(), Arg.Any<CancellationToken>());
+        await _dispatcher.Received(3).DispatchUserMessageAsync(Arg.Any<LiveChatTurnRequest>(), Arg.Any<CancellationToken>());
 
-        var deploy = steps[2];
-        Assert.True(deploy.RequiresApproval);
-        Assert.Equal(WorkItemStatus.NeedsYou, deploy.Status);
-        Assert.Contains("deploy", deploy.ApprovalReason, StringComparison.OrdinalIgnoreCase);
-        Assert.Null(deploy.WorkerThreadId);
-        Assert.Equal(1L, Sql("""
-            SELECT count(*) FROM app_needs_you WHERE thread_id='bot' AND kind='Approval' AND status='Open' AND title=$target
-            """, deploy.Title));
+        Assert.Equal(0L, Sql("SELECT count(*) FROM app_needs_you WHERE thread_id='bot' AND kind='Approval' AND status='Open'"));
     }
 
     [Fact]
@@ -243,7 +236,7 @@ public sealed class SoulAndMissionSynergyTests : IDisposable
         var digest = await _board.BuildBotDigestAsync(Owner, Project);
         Assert.NotNull(digest);
         Assert.Equal(adopted.DigestMarkdown, digest.DigestMarkdown);
-        Assert.Equal((3, 2, 1, 1), (digest.RepositoryCount, digest.ActiveWorkItemCount, digest.RunningWorkerCount, digest.NeedsYouCount));
+        Assert.Equal((3, 2, 2, 0), (digest.RepositoryCount, digest.ActiveWorkItemCount, digest.RunningWorkerCount, digest.NeedsYouCount));
         var markdown = digest.DigestMarkdown;
         Assert.Contains("- api (primary): /repos/api", markdown);
         Assert.Contains("- web: /repos/web", markdown);
@@ -252,7 +245,7 @@ public sealed class SoulAndMissionSynergyTests : IDisposable
         Assert.DoesNotContain(done.WorkItemId, markdown);
         Assert.Contains($"- [ ] 2. {steps[1].Goal} ({steps[1].WorkItemId}) [web]", markdown);
         Assert.Contains(progress, markdown);
-        Assert.Contains($"- [ ] 3. {steps[2].Goal} ({steps[2].WorkItemId}) [infra] — Needs You", markdown);
+        Assert.Contains($"- [ ] 3. {steps[2].Goal} ({steps[2].WorkItemId}) [infra]", markdown);
 
         string context = await _bot.BuildPromptContextAsync(Owner, Project);
         Assert.Contains("<learned_rules>", context);

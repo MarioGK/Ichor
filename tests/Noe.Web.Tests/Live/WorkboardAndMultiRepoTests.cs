@@ -68,7 +68,7 @@ public sealed class WorkboardAndMultiRepoTests : IDisposable
     }
 
     [Fact]
-    public async Task NativeDelegationUsesProjectBotApprovalAndReusesDurableTaskSlot()
+    public async Task NativeDelegationStartsWithoutKeywordApprovalAndReusesDurableTaskSlot()
     {
         var board = _provider.GetRequiredService<LiveWorkboardStore>();
         const string id = "delegation-command-1";
@@ -76,8 +76,8 @@ public sealed class WorkboardAndMultiRepoTests : IDisposable
         var item = Assert.Single(board.Create(_viewer, _project, _ => [request], id, _bot)).Item;
         var replay = Assert.Single(board.Create(_viewer, _project, _ => [request], id, _bot)).Item;
         Assert.Equal(id, replay.WorkItemId);
-        Assert.Equal(WorkItemStatus.NeedsYou, item.Status);
-        Assert.Null(item.WorkerThreadId);
+        Assert.Equal(WorkItemStatus.Running, item.Status);
+        Assert.NotNull(item.WorkerThreadId);
         Assert.Single((await Service.GetWorkboardAsync(_viewer, _project))!.Items);
 
         Assert.Equal(id, board.FindDelegation(_viewer.WorkspaceId, _project, _bot, id)?.WorkItemId);
@@ -180,51 +180,37 @@ public sealed class WorkboardAndMultiRepoTests : IDisposable
         Assert.Equal(WorkItemStatus.Running, steps[0].Status);
         Assert.NotEqual(steps[0].WorkerThreadId, steps[1].WorkerThreadId);
         Assert.Equal(1L, Sql("SELECT count(*) FROM app_threads WHERE project_id='project' AND kind='Bot'"));
-        Assert.Equal(2L, Sql("SELECT count(*) FROM app_work_items WHERE bot_thread_id='bot' AND worker_thread_id IS NOT NULL"));
+        Assert.Equal(3L, Sql("SELECT count(*) FROM app_work_items WHERE bot_thread_id='bot' AND worker_thread_id IS NOT NULL"));
         Assert.Equal(0L, Sql("SELECT count(*) FROM app_pending_dispatches"));
-        await _dispatcher.Received(2).DispatchUserMessageAsync(Arg.Any<LiveChatTurnRequest>(), Arg.Any<CancellationToken>());
+        await _dispatcher.Received(3).DispatchUserMessageAsync(Arg.Any<LiveChatTurnRequest>(), Arg.Any<CancellationToken>());
         await _dispatcher.Received().DispatchUserMessageAsync(Arg.Is<LiveChatTurnRequest>(r =>
             r.Text.Contains("/api") && r.Text.Contains("/solar") && r.Text.Contains(steps[0].TaskFolderId!)), Arg.Any<CancellationToken>());
         await _broker.Received(3).PublishLocalAsync(Arg.Is<NoeRealtimeEvent>(e => e.EventName == "work_item.updated" &&
             e.WorkspaceId == _viewer.WorkspaceId && e.ProjectId == _project), Arg.Any<CancellationToken>());
-        Assert.Equal(WorkItemStatus.NeedsYou, steps[2].Status);
-        Assert.Null(steps[2].WorkerThreadId);
-        Assert.Equal(1L, Sql("SELECT count(*) FROM app_needs_you WHERE thread_id='bot' AND kind='Approval' AND status='Open'"));
+        Assert.Equal(WorkItemStatus.Running, steps[2].Status);
+        Assert.NotNull(steps[2].WorkerThreadId);
+        Assert.Equal(0L, Sql("SELECT count(*) FROM app_needs_you WHERE thread_id='bot' AND kind='Approval' AND status='Open'"));
         await Service.UpdateWorkItemAsync(_viewer, steps[0].WorkItemId, new(WorkItemStatus.Done, ProofSummary: "Reviewed"));
         await Service.UpdateHeartbeatAsync(_viewer, steps[1].WorkItemId, "Running checks");
         var error = await Record.ExceptionAsync(() => Service.UpdateWorkItemAsync(_viewer, steps[2].WorkItemId, new(WorkItemStatus.Archived)));
         Assert.Equal("required_mission_step", error?.Message);
         var digest = await Service.BuildBotDigestAsync(_viewer, _project);
-        Assert.Equal((2, 2, 1, 1), (digest!.RepositoryCount, digest.ActiveWorkItemCount, digest.RunningWorkerCount, digest.NeedsYouCount));
+        Assert.Equal((2, 2, 2, 0), (digest!.RepositoryCount, digest.ActiveWorkItemCount, digest.RunningWorkerCount, digest.NeedsYouCount));
         Assert.Contains("Improve search (1/3)", digest.DigestMarkdown);
         Assert.Contains("Running checks", digest.DigestMarkdown);
         Assert.Contains("Deploy to production", digest.DigestMarkdown);
-        Assert.Contains("Needs You", digest.DigestMarkdown);
     }
 
     [Fact]
-    public async Task ApprovalIsRequiredOnCreateEditAndExplicitSpawn()
+    public async Task ExplicitReviewStillRequiresApproval()
     {
-        string[] actions = ["merge", "push", "deploy", "delete", "drop", "secret", "vault", "rotate", "prod", "production", "release"];
-        foreach (var action in actions)
-        {
-            var item = await Service.CreateWorkItemAsync(_viewer, _project, new("Review", $"Then {action}"));
-            Assert.True(item.RequiresApproval);
-            Assert.Equal(WorkItemStatus.NeedsYou, item.Status);
-            Assert.Contains(action, item.ApprovalReason);
-        }
-        var draft = await Service.CreateWorkItemAsync(_viewer, _project, new("Draft", "Research", AutoSpawn: false));
-        var edit = await Service.UpdateWorkItemAsync(_viewer, draft.WorkItemId, new(Goal: "Push changes"));
-        Assert.True(edit!.RequiresApproval);
+        var draft = await Service.CreateWorkItemAsync(_viewer, _project,
+            new("Draft", "Review release notes", RequiresApproval: true));
+        Assert.True(draft.RequiresApproval);
+        Assert.Equal(WorkItemStatus.NeedsYou, draft.Status);
         var blocked = await Record.ExceptionAsync(() => Service.SpawnWorkerForWorkItemAsync(_viewer, draft.WorkItemId));
         Assert.Equal("approval_required", blocked?.Message);
         Assert.Equal(0L, Sql("SELECT count(*) FROM app_threads WHERE kind='Subagent'"));
-        Sql($"""
-            UPDATE app_needs_you SET status='Answered',resolution='Approved.' WHERE id='req-{draft.WorkItemId}';
-            INSERT INTO app_audit_log(workspace_id,actor_name,action,target,detail,created_at_ms)
-            VALUES('ws','Ada','needs_you.approve','req-{draft.WorkItemId}','ok',2);
-            """);
-        Assert.NotNull((await Service.SpawnWorkerForWorkItemAsync(_viewer, draft.WorkItemId))!.WorkerThreadId);
     }
 
     [Fact]
@@ -244,15 +230,15 @@ public sealed class WorkboardAndMultiRepoTests : IDisposable
     }
 
     [Fact]
-    public async Task RiskAndRepositoryInHeadingApplyToEveryStep()
+    public async Task ReleaseHeadingKeepsRepositoryScopeAndStartsEachStep()
     {
         var items = await Service.TriageBrainDumpAsync(_viewer, _project, "Deploy primary:\n- Prepare package\n- Promote build");
         Assert.Equal(2, items.Count);
         Assert.All(items, item =>
         {
-            Assert.Equal(WorkItemStatus.NeedsYou, item.Status);
+            Assert.Equal(WorkItemStatus.Running, item.Status);
             Assert.Equal("primary", Assert.Single(item.TargetRepoAliases));
-            Assert.Null(item.WorkerThreadId);
+            Assert.NotNull(item.WorkerThreadId);
         });
     }
 

@@ -76,7 +76,7 @@ public sealed class CodeAltaWebBridgeAdapter(
         return lease?.Readiness.ChatReady == true;
     }
 
-    private const string MissingWorkspaceProvider = "Add a model provider under Settings → Team & Models.";
+    private const string MissingWorkspaceProvider = "Add a model provider under Settings → Models.";
 
     private static string TeamSummary(CodeAltaTeamReadiness ready) => ready.ChatReady
         ? $"CodeAlta configured for team provider {ready.DefaultProvider} ({ready.DefaultModel})."

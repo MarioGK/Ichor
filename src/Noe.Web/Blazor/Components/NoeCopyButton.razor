@@ -1,0 +1,15 @@
+<button type="button" class="noe-btn noe-btn--ghost noe-btn--sm noe-blz-touch noe-copy @Class @(IconOnly ? "noe-btn--icon" : null)"
+        data-noe-copy="" data-copy-target="@Target" aria-label="@Label" title="@Label">
+    <NoeIcon Name="copy" Size="NoeSize.Xs" />
+    @if (!IconOnly)
+    {
+        <span>Copy</span>
+    }
+</button>
+
+@code {
+    [Parameter] public string Label { get; set; } = "Copy";
+    [Parameter] public string? Target { get; set; }
+    [Parameter] public string? Class { get; set; }
+    [Parameter] public bool IconOnly { get; set; }
+}

@@ -19,6 +19,7 @@ public readonly record struct LiveControlActor(WorkspaceId WorkspaceId, UserId U
 public interface INoeLiveChatDispatcher
 {
     bool IsConfigured { get; }
+    bool HasActiveRun(WorkspaceId workspace, ThreadId thread) => false;
     string StatusSummary { get; }
     Task<LiveChatDispatchResult> DispatchUserMessageAsync(LiveChatTurnRequest request, CancellationToken ct);
     Task<bool> ControlThreadAsync(LiveControlActor actor, string threadId, string action, string? text, CancellationToken ct);

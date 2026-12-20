@@ -1,0 +1,71 @@
+@using Noe.Web.Blazor.Adapters
+
+<details>
+    <summary class="noe-btn noe-btn--ghost noe-btn--sm">
+        <NoeIcon Name="search" Size="NoeSize.Xs" />Search file contents
+    </summary>
+    <form class="noe-drive__new" @onsubmit="SearchAsync" @onsubmit:preventDefault>
+        <input class="noe-input" type="search" aria-label="Text to find in project files" placeholder="Find text" maxlength="120"
+               required autocomplete="off" spellcheck="false" @bind="_query" />
+        <button class="noe-btn noe-btn--sm" type="submit" disabled="@_searching">Search</button>
+    </form>
+    <div role="status">
+        @if (_searching)
+        {
+            <span>Searching files…</span>
+        }
+        else if (_matches is { Count: 0 })
+        {
+            <span>No matches in the files searched.</span>
+        }
+        else if (_matches is { } matches)
+        {
+            <span>@matches.Count matches</span>
+        }
+    </div>
+    @if (_matches is { Count: > 0 })
+    {
+        <ul class="noe-drive__scroll" style="max-height: 16rem; overflow: auto">
+            @foreach (var item in _matches)
+            {
+                <li>
+                    <button type="button" class="noe-btn noe-btn--ghost noe-btn--sm" @onclick="() => OpenFile.InvokeAsync(item.Path)"
+                            title="@item.Text" style="max-width: 100%; overflow: hidden; text-overflow: ellipsis; display: block">
+                        @(item.Path):@item.Line
+                    </button>
+                    <small style="overflow-wrap: anywhere">@item.Text</small>
+                </li>
+            }
+        </ul>
+    }
+</details>
+
+@code {
+    [Parameter] public EventCallback<string> OpenFile { get; set; }
+    private readonly CancellationTokenSource _lifetime = new();
+    private IReadOnlyList<ProjectContentMatch>? _matches;
+    private string _query = "";
+    private bool _searching;
+
+    private async Task SearchAsync()
+    {
+        if (_searching || State.Viewer is not { } viewer || State.FocusedProject is not { } project ||
+            Optional<INoeProjectFileService>() is not LiveProjectFileService files) return;
+        _searching = true;
+        _matches = null;
+        try
+        {
+            var results = await files.SearchContentsAsync(viewer, project.ProjectId, _query, _lifetime.Token);
+            if (!_lifetime.IsCancellationRequested) _matches = results;
+        }
+        catch (OperationCanceledException) when (_lifetime.IsCancellationRequested) { }
+        finally { _searching = false; }
+    }
+
+    protected override ValueTask DisposeCoreAsync()
+    {
+        _lifetime.Cancel();
+        _lifetime.Dispose();
+        return ValueTask.CompletedTask;
+    }
+}

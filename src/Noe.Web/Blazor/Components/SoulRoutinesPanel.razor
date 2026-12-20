@@ -24,6 +24,7 @@
                             @if (routine.ScheduleExpression is { Length: > 0 } schedule)
                             {
                                 <code class="noe-blz-mono">@schedule</code>
+                                <NoeCopyButton Label="Copy schedule" IconOnly="true" />
                             }
                         </span>
                         @if (!string.IsNullOrWhiteSpace(routine.Description))
@@ -97,7 +98,8 @@
             {
                 <li class="noe-routine" data-enabled="@(skill.Enabled ? "true" : "false")" @key="skill.SkillId">
                     <div class="noe-routine__main">
-                        <span class="noe-routine__name">@skill.Name <code class="noe-blz-mono">@skill.Slug</code></span>
+                        <span class="noe-routine__name">@skill.Name <code class="noe-blz-mono">@skill.Slug</code>
+                            <NoeCopyButton Label="Copy skill slug" IconOnly="true" /></span>
                         <span class="noe-routine__desc">@skill.Description</span>
                         @if (skill.AutoLearned)
                         {

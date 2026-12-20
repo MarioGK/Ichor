@@ -72,7 +72,7 @@ async function measure(page, name, { trigger, ready, pathname, key }) {
     // The original picker was a menu. The new one is a dialog with search and radio groups.
     const modelPicker = ':is([role="menu"],[role="dialog"])[aria-label="Model and reasoning effort"]';
     const home = 'a.noe-rail-row[href="/"]';
-    const inbox = '.noe-needscard[data-kind="policy"]';
+    const inbox = '.noe-needscard[data-kind="decision"]';
     for (let iteration = 0; iteration < warmup + iterations; iteration++) {
       await measure(page, 'Open Noe project', { trigger: project, ready: composer, pathname: '/p/noe' });
       // The prerendered textarea may be replaced during initial hydration.

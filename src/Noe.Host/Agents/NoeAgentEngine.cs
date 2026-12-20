@@ -47,7 +47,8 @@ public sealed record NoeRunRequest(
     string? PinnedMemory = null,
     string? ReasoningEffort = null,
     IReadOnlyList<string>? WriteScope = null,
-    LiveBotDelegation? Delegation = null);
+    LiveBotDelegation? Delegation = null,
+    NoeToolContext? ToolContext = null);
 
 public sealed record NoeRunResult(NoeRunAdmission Admission, string RunId, string? SessionId, string? Code,
     NoeRunOutcome? Outcome = null, string? ProviderKey = null, string? ModelId = null)
@@ -192,13 +193,13 @@ public sealed class NoeAgentEngine(
         return (provider, chosen, null);
     }
 
-    public string SystemPrompt(string workingDirectory, bool allowWrites, bool allowDelegation = false) => $"""
+    public string SystemPrompt(string workingDirectory, bool allowWrites, bool hasNoeTools = false) => $"""
         You are Noe, a software engineering agent working inside one team workspace.
         Working directory: {workingDirectory}
         Tool paths are relative to the working directory and cannot leave it.
-        Tools: read_file, list_files, search{(allowWrites ? ", write_file, edit_file" : "")}{(allowWrites && allowDelegation ? ", delegate_task, task_status, task_cancel" : "")}. There is no shell.
+        Tools: read_file, list_files, search{(allowWrites ? ", write_file, edit_file" : "")}{(hasNoeTools ? ", search_tool, explain_tool, execute_tool" : "")}. There is no shell.
         {(allowWrites ? "Read files before you edit them and keep edits minimal." : "This run is read-only.")}
-        {(allowWrites && allowDelegation ? "Delegate independent work in parallel when useful, up to three tasks per turn. Keep edits disjoint. Worker results return to this thread. Avoid status polling." : "")}
+        {(hasNoeTools ? "Use search_tool to discover Noe operations, explain_tool for their inputs, and execute_tool to run them. If delegation is available, keep parallel changes disjoint and avoid status polling." : "")}
         Never print secrets, tokens or credentials. Be concise and say what you changed.
         """;
 
@@ -252,9 +253,9 @@ public sealed class NoeAgentEngine(
 
             var authority = new NoeToolAuthority(request.WorkingDirectory, request.AllowWrites,
                 request.RequireWriteAsync ?? (static _ => Task.CompletedTask),
-                providers.Select(p => p.Credential.Value).OfType<string>().ToArray(), request.WriteScope, request.Delegation);
+                providers.Select(p => p.Credential.Value).OfType<string>().ToArray(), request.WriteScope, request.Delegation, request.ToolContext);
             var context = new NoeRunContext(session, provider.Endpoint(chosen!), provider.Credential,
-                SystemPrompt(request.WorkingDirectory, request.AllowWrites, request.Delegation is not null), authority,
+                SystemPrompt(request.WorkingDirectory, request.AllowWrites, request.ToolContext is not null), authority,
                 request.Observer ?? NullAgentObserver.Instance, request.Limits ?? new(), run.Steering, request.PinnedMemory,
                 request.ReasoningEffort, () => AdoptReadyCompaction(slot, session));
             var outcome = await loop.RunAsync(context, [], run.Cancel.Token);
@@ -303,6 +304,10 @@ public sealed class NoeAgentEngine(
     private static bool SamePath(string a, string b) =>
         string.Equals(Path.TrimEndingDirectorySeparator(Path.GetFullPath(a)),
             Path.TrimEndingDirectorySeparator(Path.GetFullPath(b)), StringComparison.Ordinal);
+
+    // UI checks must work before the first token and between tool calls without loading the journal.
+    public bool HasActiveRun(WorkspaceId workspace, ThreadId thread) =>
+        _threads.TryGetValue((workspace, thread), out var slot) && Volatile.Read(ref slot.Run) is { Closed: false };
 
     public NoeAgentThreadState? GetState(WorkspaceId workspace, ThreadId thread)
     {

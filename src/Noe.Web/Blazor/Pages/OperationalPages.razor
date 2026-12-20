@@ -9,6 +9,7 @@
 @using Noe.Web.Projections.Live
 @using Noe.Web.Pages.Onboarding
 @using Noe.Web.Pages.Events
+@using Noe.Web.Blazor.Components.Settings
 @* Operational pages (Blazor): Sandboxes, Recoverability, Events, Analytics, Audit, Onboarding. *@
 @if (Section is null)
 {
@@ -178,33 +179,7 @@
                 break;
 
             case "audit":
-                @if (_audit.Count == 0)
-                {
-                    <p class="noe-muted">No audit entries recorded yet for this workspace.</p>
-                }
-                <div class="noe-table-wrap">
-                    <table class="noe-table noe-table--compact">
-                        <thead><tr><th scope="col">When (UTC)</th><th scope="col">Action</th><th scope="col">Target</th><th scope="col">Outcome</th><th scope="col">Actor</th><th scope="col" title="Authority term">Term</th></tr></thead>
-                        <tbody>
-                            @foreach (var entry in _audit)
-                            {
-                                <tr>
-                                    <td data-label="When (UTC)" class="is-mono">@entry.OccurredAt.UtcDateTime.ToString("MMM d HH:mm", CultureInfo.InvariantCulture)</td>
-                                    <td data-label="Action" class="is-mono">@entry.Action</td>
-                                    <td data-label="Target" class="is-mono">@entry.TargetRef</td>
-                                    <td data-label="Outcome">@entry.Outcome</td>
-                                    <td data-label="Actor" class="is-mono">@(entry.ActorUserId?.Value ?? "system")
-                                        @if (entry.RunAs is { } runAs && runAs != entry.ActorUserId?.Value)
-                                        {
-                                            <span class="noe-audit-actor noe-faint">as @runAs</span>
-                                        }
-                                    </td>
-                                    <td data-label="Authority term" class="is-mono">@(entry.AuthorityTerm.Value > 0 ? entry.AuthorityTerm.ToString() : "—")</td>
-                                </tr>
-                            }
-                        </tbody>
-                    </table>
-                </div>
+                <WorkspaceAuditLog Entries="@_audit" @key="State.CurrentWorkspaceId" />
                 break;
 
             case "onboarding":

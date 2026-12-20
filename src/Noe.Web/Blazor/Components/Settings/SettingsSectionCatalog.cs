@@ -13,13 +13,16 @@ public enum SettingsScope
     Activity,
 
     /// <summary>Combines this browser's capabilities with workspace voice settings.</summary>
-    Device
+    Device,
+
+    /// <summary>Personal preferences saved in this browser.</summary>
+    Personal
 }
 
 /// <summary>One entry in the Settings navigation.</summary>
 public sealed record SettingsSection(string Key, string Label, string Icon, string Group, SettingsScope Scope);
 
-/// <summary>The 16 Settings sections in navigation order, grouped as Workspace then Operations.</summary>
+/// <summary>The Settings sections in navigation order, grouped as Workspace then Operations.</summary>
 public static class SettingsSectionCatalog
 {
     public const string WorkspaceGroup = "Workspace";
@@ -27,12 +30,12 @@ public static class SettingsSectionCatalog
 
     public static IReadOnlyList<SettingsSection> All { get; } =
     [
-        new("team", "Team & Models", "bot", WorkspaceGroup, SettingsScope.Workspace),
+        new("preferences", "Preferences", "settings", WorkspaceGroup, SettingsScope.Personal),
+        new("team", "Models", "bot", WorkspaceGroup, SettingsScope.Workspace),
         new("voice", "Voice", "activity", WorkspaceGroup, SettingsScope.Device),
         new("repositories", "Repositories", "git-branch", WorkspaceGroup, SettingsScope.Project),
         new("reviews", "Reviews", "git-pull-request", WorkspaceGroup, SettingsScope.Project),
         new("vault", "Vault", "key", WorkspaceGroup, SettingsScope.Workspace),
-        new("policy", "Policy", "shield", WorkspaceGroup, SettingsScope.Workspace),
         new("skills", "Skills", "sparkles", WorkspaceGroup, SettingsScope.Workspace),
         new("mcp", "MCP", "plug", WorkspaceGroup, SettingsScope.Workspace),
         new("members", "Members & Shares", "users", WorkspaceGroup, SettingsScope.Workspace),

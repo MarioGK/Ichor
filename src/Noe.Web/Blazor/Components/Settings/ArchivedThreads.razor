@@ -1,0 +1,182 @@
+@using Noe.Web.Blazor.State.Persistence
+@using Noe.Web.Projections.Live
+@using Noe.Web.Realtime
+
+<section class="noe-card" aria-labelledby="noe-archives-heading">
+    <header class="noe-card__header">
+        <div>
+            <h2 class="noe-card__title" id="noe-archives-heading">Archived threads</h2>
+            <p class="noe-card__subtitle">Restore threads you archived from your sidebar.</p>
+        </div>
+    </header>
+    @if (_error)
+    {
+        <p role="alert">Couldn’t update your archive. Try again.</p>
+        <button type="button" class="noe-btn" @onclick="LoadAsync">Retry</button>
+    }
+    @if (_viewer != State.Viewer || _loading)
+    {
+        <p class="noe-muted" role="status">Loading your archive…</p>
+    }
+    else if (_rows.Count == 0 && !_error)
+    {
+        <p class="noe-muted">No archived threads in this workspace.</p>
+    }
+    else if (_rows.Count > 0)
+    {
+        <label class="noe-field">
+            Search your archive
+            <input class="noe-input" type="search" placeholder="Thread or project name" @bind="_query" @bind:event="oninput" />
+        </label>
+        var results = _rows.Where(Matches).ToArray();
+        if (results.Length == 0)
+        {
+            <p class="noe-muted">No matching threads.</p>
+        }
+        <ul class="noe-settings__list" role="list">
+            @foreach (var item in results)
+            {
+                <li class="noe-settings__row" @key="(item.Project.ProjectId, item.Row.Thread.ThreadId)">
+                    <div class="noe-settings__rowmain">
+                        <a href="@item.Row.Href">@item.Row.Title</a>
+                        <span class="noe-faint">@item.Project.Name</span>
+                    </div>
+                    <button type="button" class="noe-btn noe-btn--sm noe-blz-touch"
+                            aria-label="@($"Restore {item.Row.Title}")" disabled="@_restoring"
+                            @onclick="() => RestoreAsync(item)">Restore</button>
+                </li>
+            }
+        </ul>
+    }
+</section>
+
+@code {
+    private sealed record ArchiveRow(ProjectBotSummary Project, NoeThreadRow Row);
+    private IReadOnlyList<ArchiveRow> _rows = [];
+    private ViewerContext? _viewer;
+    private string _query = "";
+    private bool _loading = true;
+    private bool _error;
+    private bool _restoring;
+    private int _loadVersion;
+
+    protected override IReadOnlySet<NoeStateArea>? ObservedAreas { get; } =
+        new HashSet<NoeStateArea> { NoeStateArea.Shell, NoeStateArea.Teams, NoeStateArea.Workboard };
+
+    protected override Task OnInitializedAsync() => LoadAsync();
+    protected override Task OnStateChangedAsync(NoeStateChange change) => LoadAsync();
+
+    private bool Matches(ArchiveRow item) =>
+        _query.Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .All(term => item.Project.Name.Contains(term, StringComparison.OrdinalIgnoreCase) ||
+                         item.Row.Title.Contains(term, StringComparison.OrdinalIgnoreCase) ||
+                         item.Row.Thread.Title.Contains(term, StringComparison.OrdinalIgnoreCase));
+
+    private async Task LoadAsync()
+    {
+        var version = ++_loadVersion;
+        var expected = State.Viewer;
+        if (_viewer != expected)
+        {
+            _viewer = expected;
+            _rows = [];
+            _query = "";
+        }
+
+        _loading = true;
+        _error = false;
+        try
+        {
+            if (await ValidateAsync(expected) is not { } viewer ||
+                Optional<INoeThreadPreferenceStore>() is not { } store)
+            {
+                if (version == _loadVersion) _rows = [];
+                return;
+            }
+
+            var now = (Optional<TimeProvider>() ?? TimeProvider.System).GetUtcNow();
+            var rows = new List<ArchiveRow>();
+            foreach (var project in State.Projects.ToArray())
+            {
+                var preferences = store.Load(NoeThreadPreferenceScope.For(viewer, project.ProjectId));
+                if (!preferences.Values.Any(p => p.IsArchived)) continue;
+                var tree = await GetTreeAsync(viewer, project.ProjectId);
+                if (version != _loadVersion || State.Viewer != expected) return;
+                if (tree is null || tree.ProjectId != project.ProjectId) continue;
+                var arrangement = NoeThreadArrangement.Arrange(project.Slug,
+                    Threads(tree.Roots).Where(t => preferences.GetValueOrDefault(t.ThreadId.Value)?.IsArchived == true),
+                    preferences, now, showHidden: true);
+                rows.AddRange(arrangement.Rows.Select(r => new ArchiveRow(project, r)));
+            }
+            if (version == _loadVersion && State.Viewer == expected)
+                _rows = rows.OrderByDescending(r => r.Row.Preference.ArchivedAt).ToArray();
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            if (version == _loadVersion && State.Viewer == expected) _error = true;
+        }
+        finally
+        {
+            if (version == _loadVersion) _loading = false;
+        }
+    }
+
+    private async Task RestoreAsync(ArchiveRow item)
+    {
+        if (_restoring) return;
+        _restoring = true;
+        var expected = _viewer;
+        try
+        {
+            if (await ValidateAsync(expected) is not { } viewer ||
+                Optional<INoeThreadPreferenceStore>() is not { } store ||
+                !State.Projects.Any(p => p.ProjectId == item.Project.ProjectId))
+                return;
+
+            var tree = await GetTreeAsync(viewer, item.Project.ProjectId);
+            var id = item.Row.Thread.ThreadId;
+            if (State.Viewer != expected || tree is null || tree.ProjectId != item.Project.ProjectId ||
+                !Threads(tree.Roots).Any(t => t.ThreadId == id))
+                return;
+
+            var scope = NoeThreadPreferenceScope.For(viewer, item.Project.ProjectId);
+            if (store.Load(scope).GetValueOrDefault(id.Value) is { IsArchived: true } preference)
+                store.Save(scope, preference with { ArchivedAt = null, SnoozedUntil = null });
+
+            _rows = _rows.Where(row => row != item).ToArray();
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            if (State.Viewer == expected) _error = true;
+        }
+        finally { _restoring = false; }
+    }
+
+    private async Task<ViewerContext?> ValidateAsync(ViewerContext? expected)
+    {
+        if (expected is null || State.Viewer != expected) return null;
+        if (Optional<NoeCircuitContext>() is not { IsDemo: false } circuit)
+            return State.IsDemo ? expected : null;
+
+        var current = await circuit.RefreshAndValidateAsync();
+        return current is not null && current.WorkspaceId == expected.WorkspaceId && current.UserId == expected.UserId &&
+               State.Viewer == expected ? current : null;
+    }
+
+    private async Task<ProjectThreadTreeProjection?> GetTreeAsync(ViewerContext viewer, ProjectId project) =>
+        Optional<INoeProjectThreadTreeService>() switch
+        {
+            LiveProjectThreadTreeService live => live.GetSidebarTree(viewer, project),
+            { } service => await service.GetTreeAsync(viewer, project),
+            _ => null
+        };
+
+    private static IEnumerable<ProjectThreadTreeNode> Threads(IReadOnlyList<ProjectThreadTreeNode> nodes)
+    {
+        foreach (var node in nodes)
+        {
+            if (node.Kind != ThreadKind.Bot) yield return node;
+            foreach (var child in Threads(node.Children)) yield return child;
+        }
+    }
+}

@@ -161,6 +161,26 @@ public sealed class MultiTeamIsolationEndToEndTests : IAsyncLifetime
         Assert.NotEqual(_alphaProject, _betaProject);
     }
 
+    [Fact]
+    public async Task McpTransportChecksWorkspaceOriginAndRequestSize()
+    {
+        var board = await _alpha.GetFromJsonAsync<WorkboardSnapshot>($"{_alphaProject}/workboard", NoeJsonConventions.Options);
+        var endpoint = $"/api/threads/{board!.BotThreadId.Value}/mcp";
+        var request = new { jsonrpc = "2.0", id = 1, method = "tools/list" };
+
+        using var response = await _collaborator.PostAsJsonAsync(endpoint, request);
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Contains("search_tool", await response.Content.ReadAsStringAsync());
+        Assert.Equal(HttpStatusCode.NotFound, (await _beta.PostAsJsonAsync(endpoint, request)).StatusCode);
+
+        using var external = new HttpRequestMessage(HttpMethod.Post, endpoint) { Content = JsonContent.Create(request) };
+        external.Headers.Add("Origin", "https://other.invalid");
+        Assert.Equal(HttpStatusCode.Forbidden, (await _alpha.SendAsync(external)).StatusCode);
+
+        var oversized = new { jsonrpc = "2.0", id = 1, method = "tools/list", extra = new string('x', 65_537) };
+        Assert.Equal(HttpStatusCode.RequestEntityTooLarge, (await _alpha.PostAsJsonAsync(endpoint, oversized)).StatusCode);
+    }
+
     private static async Task<string> CreateProject(HttpClient client, string name)
     {
         using var response = await client.PostAsJsonAsync("/cmd/projects", new { name, slug = "shared" });

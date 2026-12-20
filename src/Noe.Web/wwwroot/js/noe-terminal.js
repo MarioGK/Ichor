@@ -368,6 +368,14 @@ class Terminal {
     this.host.replaceChildren(view);
     this.view = view;
     this.pre = pre;
+    this.host.noeCopyValue = () => {
+      const selection = window.getSelection();
+      if (selection && this.host.contains(selection.anchorNode) && this.host.contains(selection.focusNode)) {
+        const text = selection.toString();
+        if (text) return text;
+      }
+      return this.lineEls.map(line => line.textContent).join("\n");
+    };
     this.probe = probe;
     this.onKey = (event) => this.handleKey(event);
     this.onPaste = (event) => {
@@ -549,6 +557,7 @@ class Terminal {
         // Already closing.
       }
     }
+    delete this.host.noeCopyValue;
     this.host.replaceChildren();
   }
 }

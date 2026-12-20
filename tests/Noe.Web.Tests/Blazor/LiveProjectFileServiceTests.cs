@@ -47,6 +47,55 @@ public sealed class LiveProjectFileServiceTests : IDisposable
     public void Dispose() => _dir.Delete(true);
 
     [Fact]
+    public async Task DiscoversRepositoryIconsWithoutLeakingAcrossWorkspaces()
+    {
+        const string svg = """<svg xmlns="http://www.w3.org/2000/svg"><path d="M0 0L1 1"/></svg>""";
+        File.WriteAllText(Local("api/favicon.svg"),
+            """<svg xmlns="http://www.w3.org/2000/svg" onload="alert(1)"/>""");
+        File.WriteAllText(Local("api/index.html"), """
+            <!-- <link rel="icon" href="/comment.svg"> -->
+            <link rel="shortcut icon" href="/custom.svg?v=2">
+            """);
+        File.WriteAllText(Local("api/comment.svg"), svg.Replace("L1 1", "L2 2"));
+        _dir.CreateSubdirectory("api/public");
+        File.WriteAllText(Local("api/public/custom.svg"), svg);
+        if (!OperatingSystem.IsWindows())
+        {
+            File.WriteAllBytes(Local("outside.png"), [137, 80, 78, 71, 13, 10, 26, 10]);
+            File.CreateSymbolicLink(Local("api/favicon.png"), Local("outside.png"));
+        }
+
+        var live = Assert.IsType<LiveProjectFileService>(_files);
+        var icon = await live.ReadProjectIconAsync(Owner, Project);
+        var expected = Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes(svg));
+        Assert.Equal("data:image/svg+xml;base64," + expected, icon);
+        Assert.Null(await live.ReadProjectIconAsync(Owner with { WorkspaceId = new("another") }, Project));
+    }
+
+    [Fact]
+    public async Task ContentSearchIsScopedAndSkipsProtectedAndBinaryFiles()
+    {
+        _dir.CreateSubdirectory("api/deploy");
+        File.WriteAllText(Local("api/src/App.cs"), "one\nNeedle");
+        File.WriteAllText(Local("web/README.md"), "needle");
+        File.WriteAllText(Local("api/.env"), "needle");
+        File.WriteAllText(Local("api/deploy/production.yaml"), "needle");
+        File.WriteAllBytes(Local("api/binary"), [0, 110, 101, 101, 100, 108, 101]);
+        if (!OperatingSystem.IsWindows())
+        {
+            File.WriteAllText(Local("outside.txt"), "needle");
+            File.CreateSymbolicLink(Local("api/link.txt"), Local("outside.txt"));
+        }
+
+        var live = Assert.IsType<LiveProjectFileService>(_files);
+        var matches = await live.SearchContentsAsync(Owner, Project, "needle", default);
+        Assert.Collection(matches,
+            row => Assert.Equal(new ProjectContentMatch("api/src/App.cs", 2, "Needle"), row),
+            row => Assert.Equal(new ProjectContentMatch("web/README.md", 1, "needle"), row));
+        Assert.Empty(await live.SearchContentsAsync(Owner with { WorkspaceId = new("other") }, Project, "needle", default));
+    }
+
+    [Fact]
     public async Task ListsAllRepositoriesAndDriveInOrderAndPrunesGeneratedDirectories()
     {
         foreach (string name in new[] { ".git", "bin", "obj", "node_modules", "artifacts" })

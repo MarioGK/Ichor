@@ -236,6 +236,7 @@ internal sealed class LiveDispatch(SqliteLiveWorkspaceStore store, IServiceProvi
                 """, r => new LiveChatTurnRequest(t.Workspace.Value, t.Project.Value, t.Slug, thread, r.GetString(0),
                     r.GetString(1), r.GetString(2), block, r.Optional(3), t.Repo, r.GetString(4)), block, thread).SingleOrDefault();
             if (request is null) return;
+            string userText = request.Text;
             var options = live.TurnOptions(db, block);
             var audio = options.ResolveAudio(services.GetService<VoiceSnippetStore>(), t.Workspace);
             // A retry after a crash must present the same payload digest even if the board has changed.
@@ -270,7 +271,7 @@ internal sealed class LiveDispatch(SqliteLiveWorkspaceStore store, IServiceProvi
             // Text-only steering has no attachment channel. Submit a full turn for files.
             if (request.Mode == "interrupt" || request.Mode == "steer" && files.Count == 0 && audio.Length == 0)
             {
-                bool controlled = await dispatcher.ControlThreadAsync(new(t.Workspace, new(request.UserId)), thread, request.Mode, request.Mode == "steer" ? request.Text : null, ct);
+                bool controlled = await dispatcher.ControlThreadAsync(new(t.Workspace, new(request.UserId)), thread, request.Mode, request.Mode == "steer" ? userText : null, ct);
                 admitted = request.Mode == "steer" && controlled;
             }
             if (!admitted)

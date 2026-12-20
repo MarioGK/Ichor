@@ -1,0 +1,87 @@
+using System.Text.Json;
+using Microsoft.Extensions.DependencyInjection;
+using Noe.Abstractions.Ui;
+using Noe.Contracts.Ui;
+
+namespace Noe.Web.Projections.Live;
+
+public sealed partial class NoeToolCatalog
+{
+    private IEnumerable<NoeOperation> ProjectOperations(NoeToolContext context)
+    {
+        const string empty = """{"type":"object","additionalProperties":false}""";
+        yield return new("project.get", "Read the current project and its attached repositories.", empty, false,
+            async (viewer, _, ct) =>
+            {
+                var board = await services.GetRequiredService<INoeWorkboardService>().GetWorkboardAsync(viewer, context.Project, ct);
+                return board is null ? null : new
+                {
+                    board.ProjectId, board.ProjectSlug, board.BotThreadId,
+                    repositories = board.Repositories.Select(repo => new { repo.Alias, repo.DefaultBranch, repo.IsPrimary })
+                };
+            });
+        yield return new("threads.list", "Read the current project's bot and worker hierarchy.", empty, false,
+            async (viewer, _, ct) => await services.GetRequiredService<INoeProjectThreadTreeService>()
+                .GetTreeAsync(viewer, context.Project, ct));
+        yield return new("chat.recent", "Read the most recent completed shared messages in the current thread.", empty, false,
+            (viewer, _, ct) =>
+            {
+                ct.ThrowIfCancellationRequested();
+                var rows = services.GetRequiredService<SqliteLiveWorkspaceStore>().Read(db => db.Query("""
+                    SELECT m.seq,m.role,substr(m.markdown,1,1000)
+                    FROM app_messages m JOIN app_threads t ON t.workspace_id=m.workspace_id AND t.thread_id=m.thread_id
+                    WHERE t.workspace_id=$0 AND t.project_id=$1 AND t.thread_id=$2
+                      AND m.status='complete' AND m.kind!='aside'
+                    ORDER BY m.seq DESC LIMIT 10
+                    """, row => new { sequence = row.GetInt64(0), role = row.GetString(1), text = row.GetString(2) },
+                    viewer.WorkspaceId.Value, context.Project.Value, context.Thread.Value));
+                rows.Reverse();
+                return Task.FromResult<object?>(rows);
+            });
+        yield return new("workboard.list", "Read work items in the current project.", empty, false,
+            async (viewer, _, ct) => (await services.GetRequiredService<INoeWorkboardService>()
+                .GetWorkboardAsync(viewer, context.Project, ct))?.Items.Take(50));
+        yield return new("workboard.create", "Create an unassigned work item for the current project.", """
+            {"type":"object","properties":{"title":{"type":"string"},"goal":{"type":"string"}},"required":["title","goal"],"additionalProperties":false}
+            """, true, async (viewer, args, ct) => await services.GetRequiredService<INoeWorkboardService>()
+                .CreateWorkItemAsync(viewer, context.Project,
+                    new CreateWorkItemRequest(ProjectText(args, "title", 200), ProjectText(args, "goal", 4000), AutoSpawn: false), ct));
+        yield return new("bot.soul", "Read the current project's bot instructions and rules.", empty, false,
+            async (viewer, _, ct) => await services.GetRequiredService<INoeBotIntelligenceService>()
+                .GetSoulAsync(viewer, context.Project, ct));
+        yield return new("routines.list", "List the current project's routines and their schedules.", empty, false,
+            async (viewer, _, ct) => (await services.GetRequiredService<INoeBotIntelligenceService>()
+                .ListRoutinesAsync(viewer, context.Project, ct)).Take(50).Select(routine => new
+                {
+                    routine.RoutineId, routine.Name, routine.TriggerKind, routine.ScheduleExpression,
+                    routine.Enabled, routine.LastRunAt
+                }));
+        yield return new("skills.list", "List skills available to the current project.", empty, false,
+            async (viewer, _, ct) => (await services.GetRequiredService<INoeBotIntelligenceService>()
+                .ListSkillsAsync(viewer, context.Project, ct)).Take(50).Select(skill => new
+                {
+                    skill.SkillId, skill.Slug, skill.Name, skill.Description, skill.Enabled
+                }));
+        yield return new("decisions.list", "List open decisions and approvals in the current project.", empty, false,
+            (viewer, _, ct) =>
+            {
+                ct.ThrowIfCancellationRequested();
+                return Task.FromResult<object?>(services.GetRequiredService<SqliteLiveWorkspaceStore>().Read(db => db.Query("""
+                    SELECT id,kind,title,status,urgency,revision FROM app_needs_you
+                    WHERE workspace_id=$0 AND project_id=$1 AND kind IN ('Decision','Approval') AND status IN ('Open','Claimed')
+                    ORDER BY urgency DESC,updated_at_ms DESC LIMIT 50
+                    """, row => new
+                    {
+                        id = row.GetString(0), kind = row.GetString(1), title = row.GetString(2),
+                        status = row.GetString(3), urgent = row.GetBoolean(4), revision = row.GetInt64(5)
+                    }, viewer.WorkspaceId.Value, context.Project.Value)));
+            });
+    }
+
+    private static string ProjectText(JsonElement arguments, string key, int maximumLength) =>
+        arguments.TryGetProperty(key, out var property) && property.ValueKind == JsonValueKind.String &&
+        property.GetString() is { } value && !string.IsNullOrWhiteSpace(value) &&
+        value.Length <= maximumLength && !value.Contains('\0')
+            ? value.Trim()
+            : throw new LiveCommandException("invalid_arguments");
+}

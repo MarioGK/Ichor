@@ -1,0 +1,66 @@
+<article class="noe-card" data-settings-card="shortcuts">
+    <header class="noe-card__header">
+        <div>
+            <h2 class="noe-card__title">Keyboard shortcuts</h2>
+            <p class="noe-card__subtitle">Shortcuts apply to your account in this browser. Use forms like <code>mod+shift+j</code>, <code>alt+2</code>, or <code>g u</code>.</p>
+        </div>
+        <button class="noe-btn" type="button" disabled="@(!_ready)" @onclick="ResetAsync">Reset defaults</button>
+    </header>
+    <div role="status">@_message</div>
+    <label class="noe-field">Find a shortcut
+        <input class="noe-input" type="search" @bind="_query" @bind:event="oninput" />
+    </label>
+    @foreach (var shortcut in MatchingShortcuts)
+    {
+        <div class="noe-field" @key="shortcut.Id">
+            <label>
+                @shortcut.Label <span class="noe-muted">· @shortcut.Group</span>
+                <input class="noe-input noe-blz-mono" value="@Keys(shortcut)" maxlength="40"
+                       disabled="@(!_ready || shortcut.Id == "palette.all")"
+                       @onchange="e => SaveAsync(shortcut, e.Value?.ToString())" />
+            </label>
+        </div>
+    }
+</article>
+
+@code {
+    private const string Module = "/js/noe-shortcuts.js";
+    private Dictionary<string, string> _overrides = new(StringComparer.Ordinal);
+    private string _query = "";
+    private string? _message;
+    private bool _ready;
+
+    private string? Scope => State.Viewer?.UserId.Value;
+    private IEnumerable<PaletteShortcut> MatchingShortcuts => CommandPaletteCatalog.Shortcuts.Where(
+        s => s.Label.Contains(_query, StringComparison.OrdinalIgnoreCase)
+             || s.Group.Contains(_query, StringComparison.OrdinalIgnoreCase));
+
+    private string Keys(PaletteShortcut shortcut) => _overrides.GetValueOrDefault(shortcut.Id, shortcut.Keys);
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!firstRender || Scope is null) return;
+        await ReloadAsync();
+        _ready = true;
+        StateHasChanged();
+    }
+
+    private async Task ReloadAsync() =>
+        _overrides = await InvokeModuleAsync<Dictionary<string, string>>(Module, "getShortcutOverrides", Scope)
+            ?? new(StringComparer.Ordinal);
+
+    private async Task SaveAsync(PaletteShortcut shortcut, string? value)
+    {
+        var error = await InvokeModuleAsync<string>(Module, "saveShortcut", Scope, shortcut.Id,
+            string.IsNullOrWhiteSpace(value) || value == shortcut.Keys ? null : value);
+        _message = error == "" ? "Shortcut saved." : error ?? "Shortcut could not be saved.";
+        await ReloadAsync();
+    }
+
+    private async Task ResetAsync()
+    {
+        var error = await InvokeModuleAsync<string>(Module, "resetShortcuts", Scope);
+        _message = error == "" ? "Default shortcuts restored." : error ?? "Shortcuts could not be reset.";
+        await ReloadAsync();
+    }
+}

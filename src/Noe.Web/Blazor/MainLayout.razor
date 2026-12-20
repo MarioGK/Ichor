@@ -4,7 +4,7 @@
 @using Microsoft.Extensions.DependencyInjection
 
 <CascadingValue Value="State" IsFixed="true">
-    <div class="noe-app" data-nav-open="@(State.IsNavOpen ? "true" : "false")">
+    <div class="noe-app" data-preference-user="@State.Viewer?.UserId.Value" data-preference-workspace="@State.CurrentWorkspaceId" data-nav-open="@(State.IsNavOpen ? "true" : "false")">
         <a class="noe-skip-link" href="#noe-main">Skip to content</a>
 
         <header class="noe-app__mobilebar">

@@ -1,3 +1,4 @@
+using System.Text.RegularExpressions;
 using System.Text.Encodings.Web;
 using Microsoft.AspNetCore.Components;
 using Microsoft.AspNetCore.Components.Web;
@@ -48,7 +49,7 @@ public sealed class MonacoAndMarkdownViewTests
 
         Assert.Contains($"data-language=\"{language}\"", html);
         Assert.Contains($"<option value=\"{language}\" selected>{label}</option>", html);
-        Assert.Contains($"<code class=\"language-{language}\">{HtmlEncoder.Default.Encode(source)}</code>", html);
+        AssertCopySource(html, "Copy file contents", "<code", $" class=\"language-{language}\">{HtmlEncoder.Default.Encode(source)}</code>");
         Assert.DoesNotContain("title=\"Save ", html);
     }
 
@@ -68,8 +69,8 @@ public sealed class MonacoAndMarkdownViewTests
         Assert.Contains($"<option value=\"{language}\" selected>{label}</option>", html);
         var original = HtmlEncoder.Default.Encode(source);
         var modified = HtmlEncoder.Default.Encode(source + "\n");
-        Assert.Contains($"<pre aria-label=\"Original\"><code class=\"language-{language}\">{original}</code>", html);
-        Assert.Contains($"<pre aria-label=\"Modified\"><code class=\"language-{language}\">{modified}</code>", html);
+        AssertCopySource(html, "Copy original file", "<pre", $" aria-label=\"Original\"><code class=\"language-{language}\">{original}</code>");
+        AssertCopySource(html, "Copy modified file", "<pre", $" aria-label=\"Modified\"><code class=\"language-{language}\">{modified}</code>");
     }
 
     [Theory]
@@ -85,7 +86,15 @@ public sealed class MonacoAndMarkdownViewTests
         Assert.Contains($"data-noe-colorize=\"{language}\"", html);
         Assert.Contains($"aria-label=\"Copy {label} code\"", html);
         Assert.Contains("aria-label=\"Open in Monaco editor\"", html);
-        Assert.Contains($"<code class=\"language-{language}\" data-lang=\"{language}\">{HtmlEncoder.Default.Encode(source)}</code>", html);
+        AssertCopySource(html, $"Copy {label} code", "<code", $" class=\"language-{language}\" data-lang=\"{language}\">{HtmlEncoder.Default.Encode(source)}</code>");
+    }
+
+    private static void AssertCopySource(string html, string label, string openingTag, string source)
+    {
+        var match = Regex.Match(html, Regex.Escape(openingTag) + " id=\"([a-z0-9-]+)\"" + Regex.Escape(source));
+        Assert.True(match.Success, $"Expected the copy source with exact markup and contents: {source}");
+        var target = match.Groups[1].Value;
+        Assert.Contains($"data-copy-target=\"{target}\" aria-label=\"{label}\"", html);
     }
 
     [Fact]

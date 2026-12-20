@@ -1,6 +1,7 @@
 @page "/fleet"
 @using Microsoft.Extensions.Logging
 @using Noe.Web.Fleet
+@using Noe.Web.Blazor.Components.Settings
 @using Noe.Web.Projections.Live
 @using Noe.Web.Realtime
 @* Fleet & Spend Dashboard (/fleet, also embedded in Settings): server utilization, running threads and multi-tool
@@ -46,6 +47,8 @@
     {
         <div class="noe-blz-alert" role="alert">@loadError</div>
     }
+
+    <FleetEnrollmentPanel />
 
     <section class="noe-fleet__kpis" aria-label="Fleet overview">
         <article class="noe-fleet__kpi" data-kpi="today-spend">
@@ -281,11 +284,12 @@
         <details class="noe-card noe-fleet__logform">
             <summary id="noe-fleet-log-heading">Log / Ingest Spend</summary>
             <h2 class="noe-card__title">Log External Spend</h2>
-            <p class="noe-card__subtitle">Send one charge per request to <code>POST /api/fleet/spend</code>.
+            <p class="noe-card__subtitle">Send one charge per request to <code>POST /api/fleet/spend</code><NoeCopyButton Label="Copy spend API endpoint" IconOnly="true" />.
                 Use your Noe origin and an authenticated owner or collaborator cookie file. Set source to agent37 or t3-code.</p>
-            <pre class="noe-blz-mono">@SpendExample</pre>
+            <pre class="noe-blz-mono"><code>@SpendExample</code></pre>
+            <NoeCopyButton Label="Copy spend example" />
             <p class="noe-card__subtitle">For local collection, append one JSON object per line to a JSONL file in
-                <code>fleet-feeds</code> under the data directory. Use only one ingestion method per charge.</p>
+                <code>fleet-feeds</code><NoeCopyButton Label="Copy fleet feeds folder name" IconOnly="true" /> under the data directory. Use only one ingestion method per charge.</p>
 
             <form data-fleet-spend-form @onsubmit="SubmitSpendAsync" @onsubmit:preventDefault>
                 <div class="noe-fleet__formgrid">

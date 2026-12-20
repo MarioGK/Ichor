@@ -114,3 +114,13 @@
 
 /* Keep confirmation and undo clear of composer controls, especially on a phone. */
 .noe-app:has(.noe-botpage) .noe-blz-toasts { bottom: auto; top: calc(60px + env(safe-area-inset-top)); right: 12px; }
+
+.noe-model-discovery {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  color: var(--noe-text-muted);
+  font-size: 12px;
+}
+.noe-model-discovery .noe-btn { color: var(--noe-action); }

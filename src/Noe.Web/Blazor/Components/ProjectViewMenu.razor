@@ -1,0 +1,48 @@
+<details class="noe-chat-views">
+    <summary class="noe-btn noe-btn--ghost noe-btn--sm" @onclick="LoadAsync">Views</summary>
+    <div class="noe-chat-views__items">
+        <a class="noe-btn noe-btn--ghost noe-btn--sm" href="@Href" target="_blank" rel="noopener noreferrer">Open in new tab</a>
+        @if (_views is { } views)
+        {
+            <button type="button" class="noe-btn noe-btn--ghost noe-btn--sm" @onclick="ToggleAsync">
+                @(views.Saved.Any(view => view.Href == Href) ? "Remove saved view" : "Save this view")
+            </button>
+            @if (views.LastClosed is { } closed && closed != Href)
+            {
+                <a class="noe-btn noe-btn--ghost noe-btn--sm" href="@closed">Reopen last closed thread</a>
+            }
+            @foreach (var saved in views.Saved)
+            {
+                <a class="noe-btn noe-btn--ghost noe-btn--sm" href="@saved.Href" @key="saved.Href">@saved.Label</a>
+            }
+        }
+    </div>
+</details>
+
+@code {
+    [Parameter, EditorRequired] public string Href { get; set; } = "";
+    [Parameter, EditorRequired] public string ViewLabel { get; set; } = "";
+    private const string Module = "/js/noe-saved-views.js";
+    private ViewState? _views;
+    private sealed record ViewState(SavedView[] Saved, string? LastClosed);
+    private sealed record SavedView(string Href, string Label);
+
+    private async Task LoadAsync()
+    {
+        if (State.Viewer is { } viewer)
+        {
+            var views = await InvokeModuleAsync<ViewState>(Module, "load", viewer.WorkspaceId.Value, viewer.UserId.Value);
+            if (viewer == State.Viewer) _views = views;
+        }
+    }
+
+    private async Task ToggleAsync()
+    {
+        if (State.Viewer is { } viewer)
+        {
+            var views = await InvokeModuleAsync<ViewState>(Module, "change", viewer.WorkspaceId.Value,
+                viewer.UserId.Value, "toggle", Href, ViewLabel);
+            if (viewer == State.Viewer) _views = views;
+        }
+    }
+}
