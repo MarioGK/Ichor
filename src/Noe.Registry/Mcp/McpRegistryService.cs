@@ -493,7 +493,7 @@ public sealed partial class McpRegistryService : IMcpRegistry
             HarnessParity.OpenCodeV1 => BuildOpenCodeConfig(harness, materialized, warnings),
             HarnessParity.OpenCodeV2 => BuildOpenCodeConfig(harness, materialized, warnings),
             HarnessParity.Codex => BuildCodexTomlConfig(materialized, warnings),
-            HarnessParity.Antigravity => BuildJsonServerMapConfig(harness, "antigravity-acp-profile", ".antigravity/mcp.json", "mcpServers", materialized, warnings, includeType: true),
+            HarnessParity.Antigravity => BuildJsonServerMapConfig(harness, "antigravity-cli-disabled", ".antigravity/mcp.json", "mcpServers", materialized, warnings, includeType: true),
             HarnessParity.Pi => BuildJsonServerMapConfig(harness, "pi-extension-config", ".pi/mcp-extension.json", "servers", materialized, warnings, includeType: true),
             HarnessParity.DirectApi => BuildJsonServerMapConfig(harness, "direct-api-inproc", "inproc://noe/mcp.json", "mcpServers", materialized, warnings, includeType: true),
             _ => throw new ArgumentOutOfRangeException(nameof(harness), harness, "Unknown harness parity entry.")

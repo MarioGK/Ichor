@@ -13,6 +13,7 @@ public sealed class AntigravityCliModelClient(NativeCliAccountHomes homes, Nativ
 
     public override NativeCliKind Cli => NativeCliKind.Antigravity;
     protected override TeamSubscriptionKind Kind => TeamSubscriptionKind.AntigravityCli;
+    // Saved subscriptions use this provider ID. The CLI runs in headless stream-JSON mode.
     protected override string ProviderType => "antigravity-acp";
     protected override string DisplayName => "Antigravity CLI";
     protected override string ExecutableSetting => Options.AntigravityExecutable;

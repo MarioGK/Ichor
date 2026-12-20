@@ -51,28 +51,37 @@
         @foreach (var server in _servers)
         {
             <details class="noe-fleet__setupserver" @key="server.Id" open="@(server.Id == _newId)">
-                <summary><strong>@server.Name</strong> <span class="noe-muted">@MethodName(server.Kind) · @server.Host · Registered</span></summary>
+                <summary><strong>@server.Name</strong> <span class="noe-muted">@MethodName(server.Kind) · @server.Host · @(server.Paired ? "Monitor paired" : "Registered")</span></summary>
                 <p class="noe-muted">@MethodHelp(server.Kind)</p>
                 <div class="noe-fleet__setupcmd">
                     <code>@SshCommand(server)</code><NoeCopyButton Label="Copy SSH command" />
                 </div>
-                <p>On the current Noe host, create a one-time worker invite.</p>
-                <div class="noe-fleet__setupcmd">
-                    <code>noe peer invite --tier worker</code><NoeCopyButton Label="Copy invite command" />
-                </div>
-                <p>On the new server, run the join command with the current Noe host’s URL. Paste the invite into standard input and press Ctrl+D, then start Noe.</p>
-                <div class="noe-fleet__setupcmd">
-                    <code>noe join --role worker --anchor 'YOUR_NOE_URL' --token-stdin</code><NoeCopyButton Label="Copy join command" />
-                </div>
-                <div class="noe-fleet__setupcmd">
-                    <code>noe up</code><NoeCopyButton Label="Copy start command" />
-                </div>
-                <p class="noe-muted">Registration saves the address. Connected servers report separately under Server Utilization.</p>
+                @if (server.Paired)
+                {
+                    <p>CPU, memory and disk reports appear under Server Utilization. Monitoring does not enable job execution.</p>
+                }
                 @if (_viewer.Role == WorkspaceRole.Owner)
                 {
+                    @if (!server.Paired)
+                    {
+                        <p>On the server, use the <a href="https://github.com/MarioGK/Noe/blob/main/scripts/noe-fleet-report.py" target="_blank" rel="noopener noreferrer">Noe reporter</a> to create a monitoring key.</p>
+                        <div class="noe-fleet__setupcmd">
+                            <code>python3 noe-fleet-report.py --init --key-file ~/.config/noe/monitor.key</code><NoeCopyButton Label="Copy setup command" />
+                        </div>
+                        <form @onsubmit="() => PairAsync(server.Id)" @onsubmit:preventDefault>
+                            <label class="noe-field">Reporter fingerprint
+                                <input class="noe-input" required maxlength="64" minlength="64" autocomplete="off" placeholder="Paste the fingerprint printed during setup" @onchange="e => _fingerprints[server.Id] = e.Value?.ToString() ?? string.Empty" />
+                            </label>
+                            <button type="submit" class="noe-btn noe-blz-touch" disabled="@_busy">Pair monitor</button>
+                        </form>
+                    }
+                    <p>Start monitoring with your private Noe HTTPS address.</p>
+                    <div class="noe-fleet__setupcmd">
+                        <code>python3 noe-fleet-report.py --key-file ~/.config/noe/monitor.key --url https://YOUR_PRIVATE_NOE_HOST --loop</code><NoeCopyButton Label="Copy monitoring command" />
+                    </div>
                     @if (_removeId == server.Id)
                     {
-                        <p>Remove this registration? This leaves the remote Noe node running.</p>
+                        <p>Remove this registration and revoke its reporting key? The remote process will keep running.</p>
                         <button class="noe-btn noe-blz-touch" type="button" disabled="@_busy" @onclick="() => RemoveAsync(server.Id)">Remove registration</button>
                         <button class="noe-btn noe-blz-touch" type="button" @onclick="() => _removeId = null">Keep server</button>
                     }
@@ -130,6 +139,15 @@
         Cancel();
     });
 
+    private readonly Dictionary<string, string> _fingerprints = new();
+
+    private Task PairAsync(string id) => ChangeAsync(async (service, viewer) =>
+    {
+        await service.PairAsync(viewer, id, _fingerprints.GetValueOrDefault(id, ""));
+        _fingerprints.Remove(id);
+        _newId = id;
+    });
+
     private Task RemoveAsync(string id) => ChangeAsync(async (service, viewer) =>
     {
         await service.RemoveAsync(viewer, id);
@@ -154,6 +172,8 @@
         {
             _error = ex.Message switch
             {
+                "invalid_fleet_fingerprint" => "Enter the 64-character fingerprint from the reporter.",
+                "fleet_pairing_failed" => "This fingerprint or server is already paired. Refresh Fleet to check its status.",
                 "invalid_fleet_host" => "Enter a hostname or IP address without a URL scheme or port.",
                 "invalid_fleet_server" => "Check the name, SSH user, and port.",
                 "fleet_server_exists" => "This server address is already registered.",

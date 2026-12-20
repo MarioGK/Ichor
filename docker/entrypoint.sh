@@ -196,7 +196,7 @@ run_builder_mode() {
 
   # Optional vendor CLI presence check (never initializes provider homes).
   local cli
-  for cli in claude codex opencode pi agy antigravity-acp; do
+  for cli in claude codex opencode pi agy; do
     if command -v "${cli}" >/dev/null 2>&1; then
       log "INFO" "Vendor CLI present: ${cli} -> $(command -v "${cli}")"
     fi

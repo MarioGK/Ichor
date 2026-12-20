@@ -7,7 +7,6 @@
     <ProjectReference Include="../Noe.Policy/Noe.Policy.csproj" />
     <ProjectReference Include="../Noe.Execution/Noe.Execution.csproj" />
     <ProjectReference Include="../Noe.Provider.OpenCode/Noe.Provider.OpenCode.csproj" />
-    <ProjectReference Include="../Noe.Provider.Antigravity/Noe.Provider.Antigravity.csproj" />
     <ProjectReference Include="../Noe.Provider.Pi/Noe.Provider.Pi.csproj" />
   </ItemGroup>
   <ItemGroup>

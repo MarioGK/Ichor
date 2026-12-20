@@ -53,7 +53,7 @@ public static class LiveServices
                 ActivatorUtilities.CreateInstance<IdentitySessionService>(sp, identity);
             return new TeamSubscriptionService(sp.GetRequiredService<LiveTeamSubscriptionStore>(), identity, sessions,
                 sp.GetService<IVaultService>(), sp.GetService<Func<WorkspaceId, Task>>(),
-                sp.GetService<Func<WorkspaceId, string, string, bool?>>(), sp.GetService<ICodexModelDiscovery>());
+                sp.GetService<Func<WorkspaceId, string, string, bool?>>(), sp.GetService<ICodexModelDiscovery>(), sp.GetService<IOpenCodeModelDiscovery>());
         });
         services.TryAddSingleton<INoeTeamSubscriptionService>(sp => sp.GetRequiredService<TeamSubscriptionService>());
         services.TryAddSingleton<FleetTelemetryService>();

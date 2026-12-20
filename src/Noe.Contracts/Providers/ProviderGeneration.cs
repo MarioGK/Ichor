@@ -36,7 +36,7 @@ public sealed record ProviderGeneration
     public ProviderKind Kind { get; }
     public HarnessParity Parity { get; }
 
-    /// <summary>Wire protocol, for example <c>http-sse</c>, <c>stdio-jsonrpc</c>, <c>stream-json</c>, <c>acp</c>.</summary>
+    /// <summary>Wire protocol, for example <c>http-sse</c>, <c>stdio-jsonrpc</c>, <c>stream-json</c>.</summary>
     public string Protocol { get; }
 
     /// <summary>Probed version string (CLI, app-server, server or provider profile version).</summary>
@@ -66,7 +66,7 @@ public sealed record ProviderGeneration
         HarnessParity.OpenCodeV1 or HarnessParity.OpenCodeV2 => "http-sse",
         HarnessParity.Codex => "stdio-jsonrpc",
         HarnessParity.ClaudeCode => "stream-json",
-        HarnessParity.Antigravity => "acp",
+        HarnessParity.Antigravity => "stream-json",
         HarnessParity.Pi => "rpc",
         _ => throw new ArgumentOutOfRangeException(nameof(parity), parity, "Unknown parity entry.")
     };

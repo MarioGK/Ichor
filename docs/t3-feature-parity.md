@@ -168,9 +168,9 @@ Production chat now runs on the **native agent engine** (`src/Noe.Host/Agents/*`
 | 6.1 | Codex (app-server + ChatGPT auth) | `provider/Codex*` | 🟡 | Workspace-scoped CLI login, account catalog discovery through app-server, and `codex exec` turns. Native provider session resumption remains open. |
 | 6.2 | Claude Code | `provider/Claude*` | 🟡 | Workspace-scoped CLI inference and guided browser sign-in with a one-time code. T3’s persistent Agent SDK session lifecycle remains open. |
 | 6.3 | Direct API: OpenAI / Anthropic / Google / Mistral / xAI | — | ✅ ⭐ | Native HTTP clients for OpenAI Chat/Responses, Anthropic, Gemini, Mistral, xAI and compatible endpoints. |
-| 6.4 | OpenCode | `packages/provider-opencode` | 🟡 | `src/Noe.Provider.OpenCode` registered but not a chat provider (compaction, doctor). |
+| 6.4 | OpenCode | `packages/provider-opencode` | 🟡 | Official OpenCode CLI chat, model discovery and account import. No native session resume. |
 | 6.5 | Pi | `packages/provider-pi` | 🟡 | Same as 6.4 (`src/Noe.Provider.Pi`). |
-| 6.6 | Antigravity (ACP) | `provider/Antigravity*` | 🟡 | Workspace owner login in Settings, headless `agy` streaming turns, and Noe tool translation. T3’s persistent ACP session and account catalog behavior remain open. |
+| 6.6 | Antigravity (ACP) | `provider/Antigravity*` | 🟡 | Workspace owner login in Settings, headless `agy` streaming turns, and Noe tool translation. Noe uses the official CLI exclusively. Persistent provider sessions and account discovery remain open. |
 | 6.7 | Cursor | `packages/provider-cursor` | ❌ | — |
 | 6.8 | Kiro, Fx, Muse | `packages/provider-{kiro,fx,muse}` | ❌ | — |
 | 6.9 | ACP registry | `packages/provider-acp-registry` | ❌ | — |
@@ -245,7 +245,7 @@ MCP, Members & Shares, Fleet & Spend, Sandboxes, Events, Analytics, Audit, Recov
 | 10.6 | `voice` | ✅ | `/settings/voice`. |
 | 10.7 | `secrets` | 🟡 | `/settings/vault` supports owner-managed workspace secrets and replacement. Missing external secret providers and T3-style secret references. |
 | 10.8 | `access` (pairing, device approval) | 🟡 | `/settings/members` (invites, roles, sessions). |
-| 10.9 | `connections` (peer links) | ❌ | Fleet registration stores Tailscale, NetBird, and SSH connection metadata. Paired environment routing, connection health, and handoff remain open. |
+| 10.9 | `connections` (peer links) | ❌ | Fleet stores Tailscale, NetBird and SSH connections. Paired monitors report CPU, memory, disk and uptime. Job routing and handoff remain open. |
 | 10.10 | `devices` | ➖ | — |
 | 10.11 | `projects` (per-project overrides) | 🟡 | `/settings/repositories`. Missing inheritance, repo-specific actions and provider, worktree, or text-generation overrides. |
 | 10.12 | `source-control` | 🟡 | GitHub App onboarding and workspace-scoped GitHub CLI sign-in for reviews in `WorkspaceGitHubCli`. Missing multi-host, writing preferences, merge attribution and review guide settings. |
@@ -305,7 +305,7 @@ Ongoing account health and provider quota checks remain open.
 ### S1: three provider stacks, one serves chat
 - Native engine (chat, workers, compaction hook) ← production.
 - CodeAlta bridge + `src/upstream/codealta` closure ← compatibility tests only.
-- `Noe.Providers`, `Noe.Provider.{OpenCode,Pi,Antigravity}` ← compaction adapters and doctor probes.
+- `Noe.Providers`, `Noe.Provider.{OpenCode,Pi}` ← compaction adapters and doctor probes.
 - Proposal: finish R2, move compaction and doctor probes to `INoeModelClient`, then delete the CodeAlta bridge,
   the vendored closure and the unused Noe adapters with their replay tests. Effort: L. Largest LOC and maintenance payoff.
 

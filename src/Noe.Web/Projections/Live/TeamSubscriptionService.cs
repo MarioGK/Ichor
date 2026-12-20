@@ -17,13 +17,18 @@ public interface ICodexModelDiscovery
     Task<IReadOnlyList<string>> DiscoverAsync(WorkspaceId workspace, CancellationToken ct);
 }
 
+public interface IOpenCodeModelDiscovery
+{
+    Task<IReadOnlyList<string>> DiscoverAsync(WorkspaceId workspace, CancellationToken ct);
+}
+
 public sealed class TeamSubscriptionService(
     LiveTeamSubscriptionStore store, IIdentityStore identity, IIdentitySessionService sessions,
     IVaultService? vault = null, Func<WorkspaceId, Task>? invalidateTeam = null,
-    Func<WorkspaceId, string, string, bool?>? audioSupport = null, ICodexModelDiscovery? discovery = null) : INoeTeamSubscriptionService
+    Func<WorkspaceId, string, string, bool?>? audioSupport = null, ICodexModelDiscovery? discovery = null, IOpenCodeModelDiscovery? openCodeDiscovery = null) : INoeTeamSubscriptionService
 {
     private readonly ConcurrentDictionary<WorkspaceId, SemaphoreSlim> _gates = new();
-    private readonly ConcurrentDictionary<WorkspaceId, SemaphoreSlim> _discoveryGates = new();
+    private readonly ConcurrentDictionary<(WorkspaceId, TeamSubscriptionKind), SemaphoreSlim> _discoveryGates = new();
     private static readonly Principal SystemActor = new(PrincipalKind.System);
     private static string Scope(WorkspaceId team) => $"team:{team.Value}";
     private static string Name(string id) => $"team.sub.{id}.secret";
@@ -83,26 +88,38 @@ public sealed class TeamSubscriptionService(
 
     public async Task<bool> DiscoverModelsAsync(ViewerContext viewer, bool force, CancellationToken ct = default)
     {
-        if (discovery is null) return false;
+        var codex = discovery is null ? Task.FromResult(false) :
+            DiscoverModelsAsync(viewer, force, TeamSubscriptionKind.CodexCli, discovery.DiscoverAsync, ct);
+        var openCode = openCodeDiscovery is null ? Task.FromResult(false) :
+            DiscoverModelsAsync(viewer, force, TeamSubscriptionKind.OpenCodeCli, openCodeDiscovery.DiscoverAsync, ct);
+        var results = await Task.WhenAll(codex, openCode);
+        return results.Any(result => result);
+    }
+
+    private async Task<bool> DiscoverModelsAsync(ViewerContext viewer, bool force, TeamSubscriptionKind kind,
+        Func<WorkspaceId, CancellationToken, Task<IReadOnlyList<string>>> discover, CancellationToken ct)
+    {
         var team = viewer.WorkspaceId;
         await Authorize(viewer, false, ct);
-        var gate = _discoveryGates.GetOrAdd(team, _ => new(1));
+        var gate = _discoveryGates.GetOrAdd((team, kind), _ => new(1));
         bool first = await gate.WaitAsync(0, ct);
         if (!first) await gate.WaitAsync(ct);
         try
         {
-            if ((!force || !first) && store.DiscoveryFresh(team)) return true;
+            if ((!force || !first) && store.DiscoveryFresh(team, kind)) return true;
             var before = store.Read(team);
-            if (!before.Providers.Any(p => p.UsesWorkspaceCodex)) return false;
+            if (!before.Providers.Any(p => p.UsesWorkspaceDiscovery(kind))) return false;
             IReadOnlyList<string> discovered;
-            try { discovered = await discovery.DiscoverAsync(team, ct); }
+            try { discovered = await discover(team, ct); }
             catch (InvalidOperationException) { return false; }
             var ids = discovered.Where(id => !string.IsNullOrWhiteSpace(id) && id.Length <= 256 &&
-                !id.Any(char.IsControl)).Distinct(StringComparer.Ordinal).ToArray();
+                !id.Any(char.IsControl) && (kind != TeamSubscriptionKind.OpenCodeCli || IsOpenCodeModel(id))).Distinct(StringComparer.Ordinal).ToArray();
             if (ids.Length == 0) return false;
             await Authorize(viewer, false, ct);
             var saved = await WithTeamAsync(team, current => Task.FromResult(
-                current.Revision == before.Revision && store.SaveDiscovery(team, current, ids)), ct);
+                current.Providers.Where(p => p.UsesWorkspaceDiscovery(kind)).Select(p => (p.Id, p.Revision))
+                    .SequenceEqual(before.Providers.Where(p => p.UsesWorkspaceDiscovery(kind)).Select(p => (p.Id, p.Revision))) &&
+                store.SaveDiscovery(team, current, ids, kind)), ct);
             if (saved && invalidateTeam is not null) await invalidateTeam(team);
             return saved;
         }
@@ -139,6 +156,13 @@ public sealed class TeamSubscriptionService(
         return AudioPrefixes.Any(prefix => model.StartsWith(prefix, StringComparison.OrdinalIgnoreCase));
     }
 
+    private static bool IsOpenCodeModel(string id)
+    {
+        var slash = id.IndexOf('/');
+        return slash > 0 && slash < id.Length - 1 && id.Length <= 200 && id[0] != '-' &&
+            id.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_' or '.' or ':' or '/' or '[' or ']' or '@');
+    }
+
     private static string? Optional(string? value) => string.IsNullOrWhiteSpace(value) ? null : Required(value);
     private static string Required(string? value) =>
         !string.IsNullOrWhiteSpace(value) && value.Length <= 512 && !value.Any(char.IsControl)
@@ -161,6 +185,7 @@ public sealed class TeamSubscriptionService(
             TeamSubscriptionKind.CodexCli => "codex-cli",
             TeamSubscriptionKind.ClaudeCodeCli => "claude-code",
             TeamSubscriptionKind.AntigravityCli => "antigravity-acp",
+            TeamSubscriptionKind.OpenCodeCli => "opencode-cli",
             TeamSubscriptionKind.OpenAiCompatibleEndpoint => providerType == "openai-responses" ? "openai-responses" : "openai-chat",
             TeamSubscriptionKind.ApiKey => providerType switch
             {
@@ -179,7 +204,7 @@ public sealed class TeamSubscriptionService(
             throw new LiveCommandException("provider_url_required");
 
         var secret = request.SecretCredential;
-        if (kind == TeamSubscriptionKind.AntigravityCli && (url is not null || !string.IsNullOrWhiteSpace(secret)))
+        if (kind is (TeamSubscriptionKind.AntigravityCli or TeamSubscriptionKind.OpenCodeCli) && (url is not null || !string.IsNullOrWhiteSpace(secret)))
             throw new LiveCommandException("invalid_provider_credential");
         if (!string.IsNullOrWhiteSpace(secret))
         {
@@ -194,6 +219,9 @@ public sealed class TeamSubscriptionService(
         var model = Optional(request.DefaultModelId);
         var models = request.EnabledModelIds?.Select(Required).Distinct(StringComparer.Ordinal).ToArray()
             ?? old?.Models ?? (model is null ? [] : [model]);
+        if (kind == TeamSubscriptionKind.OpenCodeCli &&
+            (models.Any(id => !IsOpenCodeModel(id)) || model is not null && !IsOpenCodeModel(model)))
+            throw new LiveCommandException("invalid_opencode_model");
         if (model is null && old?.DefaultModel is { } previous && models.Contains(previous)) model = previous;
         if (model is not null && !models.Contains(model)) throw new LiveCommandException("default_model_not_enabled");
         var name = Required(request.DisplayName);

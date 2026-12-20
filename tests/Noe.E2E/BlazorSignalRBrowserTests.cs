@@ -699,6 +699,12 @@ public sealed class BlazorSignalRBrowserTests
 
             await GotoAndWaitForBlazorAsync(page, target, "/", tracker);
             await AssertPageFitsAsync(page);
+            Assert.True(await page.Locator(".noe-home").EvaluateAsync<bool>("""
+                inbox => {
+                    const main = inbox.closest(".noe-app__main");
+                    return main !== null && Math.abs(inbox.getBoundingClientRect().width - main.clientWidth) <= 1;
+                }
+                """), $"The inbox should fill its content pane at {width}px.");
             var decision = page.Locator(".noe-needscard[data-kind=decision]").First;
             await Assertions.Expect(decision.GetByRole(AriaRole.Button, new() { Name = "Send answer" })).ToBeDisabledAsync();
             await Assertions.Expect(page.Locator(".noe-needscard[data-kind=approval], .noe-needscard[data-kind=policy]")).ToHaveCountAsync(0);
@@ -753,8 +759,12 @@ public sealed class BlazorSignalRBrowserTests
                     var search = audit.GetByRole(AriaRole.Searchbox, new() { Name = "Search audit log" });
                     await search.FillAsync("unlikely-audit-search-01234");
                     await Assertions.Expect(audit.GetByText("No entries match these filters.")).ToBeVisibleAsync();
-                    await search.FillAsync("");
+                    await audit.GetByRole(AriaRole.Button, new() { Name = "Clear filters" }).ClickAsync();
+                    await Assertions.Expect(search).ToHaveValueAsync("");
                     var entry = audit.Locator(".audit-entry").First;
+                    var actor = entry.Locator(".audit-actor");
+                    await Assertions.Expect(actor).ToBeVisibleAsync();
+                    Assert.True(await actor.EvaluateAsync<bool>("e => e.scrollWidth <= e.clientWidth + 1"));
                     await entry.Locator("summary").ClickAsync();
                     await Assertions.Expect(entry.GetByText("Action key")).ToBeVisibleAsync();
                     Assert.True(await audit.EvaluateAsync<bool>("e => e.scrollWidth <= e.clientWidth + 1"));
@@ -762,7 +772,9 @@ public sealed class BlazorSignalRBrowserTests
                 if (section == "team")
                 {
                     var providers = page.Locator(".noe-providers");
-                    await Assertions.Expect(providers.Locator("button")).ToHaveCountAsync(9);
+                    await Assertions.Expect(providers.Locator("button")).ToHaveCountAsync(10);
+                    await Assertions.Expect(providers.Locator("[data-provider=opencode]")).ToBeVisibleAsync();
+                    await Assertions.Expect(providers.Locator("img[src^='/icons/providers/']:visible")).ToHaveCountAsync(4);
                     await Assertions.Expect(providers.Locator("[data-provider=antigravity]")).ToBeVisibleAsync();
                     var apiOptions = page.Locator("details.noe-models-options").Filter(new() { HasText = "Connect with an API key" });
                     await apiOptions.Locator("summary").ClickAsync();

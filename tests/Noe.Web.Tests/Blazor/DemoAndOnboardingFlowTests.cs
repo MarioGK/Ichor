@@ -192,7 +192,7 @@ public sealed partial class DemoAndOnboardingFlowTests(DemoAndOnboardingFlowTest
     [InlineData("/onboarding", "Onboarding</h1>", "data-section=\"onboarding\"", "NetBird mesh", "Golden sandbox image")]
     [InlineData("/settings", "Settings</h1>", "Providers", "Enabled models", "Models")]
     [InlineData("/settings/team", "Settings</h1>", "Providers", "Create team", "aria-current=\"page\"")]
-    [InlineData("/settings/voice", "Voice input order", "Model Audio", "Browser STT", "HomeLab STT Proxy")]
+    [InlineData("/settings/voice", "Voice input order", "Model audio", "Browser speech recognition", "HomeLab speech proxy")]
     [InlineData("/settings/repositories", "Project repositories", "TerraScale Core", "Edge Proxy", "data-noe-checklist")]
     [InlineData("/settings/vault", "Secret values are never displayed", "GITHUB_APP_PRIVATE_KEY", "AGENT37_MANAGEMENT_TOKEN", "DEEPSEEK_FLASH_API_KEY")]
     [InlineData("/settings/skills", "Installed skills", "dotnet-build-verify", "stacked-pr-restack", "oled-contrast-audit")]

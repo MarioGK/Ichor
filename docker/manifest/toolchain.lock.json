@@ -315,19 +315,6 @@
       "operatorInstalled": true,
       "images": ["sandbox-default", "sandbox-vm"],
       "mandatory": true
-    },
-    "antigravity-acp": {
-      "version": "1.6.0",
-      "source": "operator-installed",
-      "url": "OPERATOR_SUPPLIED",
-      "unpackedBytesMeasured": 331196504,
-      "unpackedMeasurementNote": "Local operator binary /home/mariogk/.local/bin/agy (agy --version => 1.6.0). No public unauthenticated download URL pinned in this spike.",
-      "sha256": "TO_PIN_IN_CI",
-      "license": "Vendor terms (operator-installed in private template only)",
-      "operatorInstalled": true,
-      "images": ["sandbox-default", "sandbox-vm"],
-      "mandatory": false,
-      "note": "Operator-installed binary placed at /usr/local/bin/agy (or /opt/antigravity/agy) outside /home/node. Never bake OAuth tokens, brain/, conversations/, or installation_id into the image."
     }
   },
   "vmExtras": {

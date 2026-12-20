@@ -502,6 +502,7 @@ public static class NoeModelClientServiceCollectionExtensions
         ArgumentNullException.ThrowIfNull(services);
         services.TryAddSingleton(_ => new NativeCliOptions
         {
+            OpenCodeExecutable = Environment.GetEnvironmentVariable("NOE_OPENCODE_EXECUTABLE") is { Length: > 0 } opencode ? opencode : "opencode",
             AntigravityExecutable = Environment.GetEnvironmentVariable("NOE_ANTIGRAVITY_EXECUTABLE") is { Length: > 0 } agy ? agy : "agy",
             CodexExecutable = Environment.GetEnvironmentVariable("NOE_CODEX_EXECUTABLE") is { Length: > 0 } codex ? codex : "codex",
             ClaudeExecutable = Environment.GetEnvironmentVariable("NOE_CLAUDE_EXECUTABLE") is { Length: > 0 } claude ? claude : "claude",
@@ -519,6 +520,7 @@ public static class NoeModelClientServiceCollectionExtensions
                 clients.Add(new CodexCliModelClient(homes, options));
                 clients.Add(new ClaudeCodeCliModelClient(homes, options));
                 clients.Add(new AntigravityCliModelClient(homes, options));
+                clients.Add(new OpenCodeCliModelClient(homes, options));
             }
 
             return new NoeCompositeModelClient(clients);

@@ -70,7 +70,6 @@ COPY src/Noe.Ledger/Noe.Ledger.csproj src/Noe.Ledger/
 COPY src/Noe.Mesh/Noe.Mesh.csproj src/Noe.Mesh/
 COPY src/Noe.Policy/Noe.Policy.csproj src/Noe.Policy/
 COPY src/Noe.Primitives/Noe.Primitives.csproj src/Noe.Primitives/
-COPY src/Noe.Provider.Antigravity/Noe.Provider.Antigravity.csproj src/Noe.Provider.Antigravity/
 COPY src/Noe.Provider.OpenCode/Noe.Provider.OpenCode.csproj src/Noe.Provider.OpenCode/
 COPY src/Noe.Provider.Pi/Noe.Provider.Pi.csproj src/Noe.Provider.Pi/
 COPY src/Noe.Providers/Noe.Providers.csproj src/Noe.Providers/
@@ -225,7 +224,8 @@ COPY docker/claude-on-demand.sh /opt/noe/on-demand/bin/claude
 RUN sed -i "s/@VERSION@/${CLAUDE_CODE_VERSION}/g; s/@DIGEST@/${CLAUDE_CODE_SHA256}/g" /opt/noe/on-demand/bin/claude \
     && chmod 0755 /opt/noe/on-demand/bin/claude
 COPY docker/antigravity-on-demand.sh /opt/noe/on-demand/bin/agy
-RUN chmod 0755 /opt/noe/on-demand/bin/agy
+COPY docker/opencode-on-demand.sh /opt/noe/on-demand/bin/opencode
+RUN chmod 0755 /opt/noe/on-demand/bin/agy /opt/noe/on-demand/bin/opencode
 ENV PATH="/app:/opt/noe/host-clis/bin:/opt/noe/provider-clis/bin:${PATH}:/opt/noe/on-demand/bin"
 
 RUN printf '%s\n' \

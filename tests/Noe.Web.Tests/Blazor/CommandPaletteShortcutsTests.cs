@@ -176,19 +176,19 @@ public sealed class CommandPaletteShortcutsTests
     }
 
     [Fact]
-    public async Task HelpShortcut_ListsKeyboardShortcuts()
+    public async Task HelpShortcut_ClosesPaletteAndProvidesSearchableDialog()
     {
         await using var harness = await PaletteHarness.StartAsync("/");
-        await harness.RunAsync("palette.help");
-        var html = await harness.WaitForAsync(h => h.Contains("data-scope=\"help\"", StringComparison.Ordinal));
-        var text = WebUtility.HtmlDecode(html);
+        await harness.RunAsync("palette.all");
+        Assert.True(harness.State.IsPaletteOpen);
 
-        foreach (var label in new[] { "Open command palette", "Switch Project Bot", "Switch thread", "Jump to Project Bot 1", "Go back", "Toggle sidebar", "Go to Fleet & Spend utilization" })
-            Assert.Contains(label, text, StringComparison.Ordinal);
-        foreach (var keys in new[] { "Ctrl+K", "Ctrl+P", "Ctrl+E", "Ctrl+,", "Alt+↓", "Ctrl+[", "G H", "G F" })
-            Assert.Contains($">{keys}<", text, StringComparison.Ordinal);
-        // "?" and Ctrl+/ share one row.
-        Assert.Contains("?  Ctrl+/", text, StringComparison.Ordinal);
+        await harness.RunAsync("palette.help");
+        var html = await harness.WaitForAsync(h => !h.Contains("class=\"noe-palette\"", StringComparison.Ordinal));
+        Assert.False(harness.State.IsPaletteOpen);
+        Assert.Contains("<dialog id=\"noe-shortcuts-dialog\"", html, StringComparison.Ordinal);
+        Assert.Contains("Find a shortcut", html, StringComparison.Ordinal);
+        Assert.Contains("Toggle sidebar", html, StringComparison.Ordinal);
+        Assert.Contains("Reset defaults", html, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -420,6 +420,8 @@ public sealed class CommandPaletteShortcutsTests
         {
             builder.OpenComponent<CommandPalette>(0);
             builder.AddComponentReferenceCapture(1, r => Captured?.Invoke((CommandPalette)r));
+            builder.CloseComponent();
+            builder.OpenComponent<KeyboardShortcutsSettings>(2);
             builder.CloseComponent();
         }
     }

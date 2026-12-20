@@ -3,7 +3,6 @@ using Microsoft.Extensions.Time.Testing;
 using Noe.Abstractions.Providers;
 using Noe.Contracts.Providers;
 using Noe.Primitives;
-using Noe.Provider.Antigravity;
 using Noe.Provider.OpenCode;
 using Noe.Provider.Pi;
 using Noe.Providers.Codex;
@@ -304,11 +303,10 @@ public sealed class ProviderRegistryTests
     }
 
     [Theory]
-    [InlineData("antigravity,direct,codex,pi")]
-    [InlineData("direct,antigravity,codex,pi")]
-    [InlineData("direct,codex,pi,antigravity")]
-    [InlineData("codex,pi,direct,antigravity,antigravity")]
-    public async Task MultiAdapterDi_DirectApiCodexPiAntigravityAndOpenCode_CoexistCleanlyRegardlessOfOrder(string order)
+    [InlineData("direct,codex,pi")]
+    [InlineData("pi,direct,codex")]
+    [InlineData("codex,pi,direct,pi")]
+    public async Task MultiAdapterDi_DirectApiCodexPiAndOpenCode_CoexistCleanlyRegardlessOfOrder(string order)
     {
         var services = new ServiceCollection();
         services.AddSingleton<IApiKeyProvider>(new StaticApiKeyProvider("sk-di-all"));
@@ -317,9 +315,6 @@ public sealed class ProviderRegistryTests
         {
             switch (entry)
             {
-                case "antigravity":
-                    services.AddNoeAntigravityProvider();
-                    break;
                 case "direct":
                     services.AddNoeProviders(
                         new DirectApiOptions
@@ -349,22 +344,18 @@ public sealed class ProviderRegistryTests
         var direct = provider.GetRequiredKeyedService<INoeProviderAdapter>("direct-api");
         var codex = provider.GetRequiredKeyedService<INoeProviderAdapter>(CodexServiceCollectionExtensions.ProviderKey);
         var pi = provider.GetRequiredKeyedService<INoeProviderAdapter>(NoePiProviderServiceCollectionExtensions.ProviderKey);
-        var antigravity = provider.GetRequiredKeyedService<INoeProviderAdapter>(NoeAntigravityProviderServiceCollectionExtensions.ServiceKey);
         var openCodeFactory = provider.GetRequiredKeyedService<OpenCodeProviderFactory>(NoeOpenCodeProviderServiceCollectionExtensions.ProviderKey);
 
         Assert.IsType<DirectApiProviderAdapter>(direct);
         Assert.IsType<CodexProviderAdapter>(codex);
         Assert.IsType<PiProviderAdapter>(pi);
-        Assert.IsType<AntigravityProviderAdapter>(antigravity);
         Assert.Same(provider.GetRequiredService<OpenCodeProviderFactory>(), openCodeFactory);
 
         var allAdapters = provider.GetServices<INoeProviderAdapter>().ToList();
-        Assert.Equal(4, allAdapters.Count);
-        Assert.Equal(4, allAdapters.Distinct(ReferenceEqualityComparer.Instance).Count());
+        Assert.Equal(3, allAdapters.Count);
+        Assert.Equal(3, allAdapters.Distinct(ReferenceEqualityComparer.Instance).Count());
         Assert.Contains(allAdapters, a => ReferenceEquals(a, direct));
         Assert.Contains(allAdapters, a => ReferenceEquals(a, codex));
         Assert.Contains(allAdapters, a => ReferenceEquals(a, pi));
-        Assert.Single(allAdapters.OfType<AntigravityProviderAdapter>());
-        Assert.Contains(allAdapters, a => ReferenceEquals(a, antigravity));
     }
 }

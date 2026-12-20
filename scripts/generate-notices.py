@@ -53,7 +53,7 @@ REQUIRED_OPERATOR_CLIS = {
     "codex",
     "opencode",
     "pi",
-    "antigravity-acp",
+    "agy",
     "netbird",
 }
 
@@ -419,6 +419,17 @@ def validate_inventory(
 
     excluded = inventory.get("excludedReferences", [])
 
+    brand_assets = inventory.get("providerBrandAssets", [])
+    brand_paths = {entry["path"] for entry in brand_assets}
+    provider_icons = repo_root / "src/Noe.Web/wwwroot/icons/providers"
+    for asset in sorted(provider_icons.glob("*.svg")):
+        if asset.relative_to(repo_root).as_posix() not in brand_paths:
+            errors.append(f"Provider icon missing attribution: {asset.name}")
+    for entry in brand_assets:
+        asset = repo_root / entry["path"]
+        if not asset.is_file() or sha256_file(asset)[0] != entry["sha256"]:
+            errors.append(f"Provider icon missing or digest changed: {entry['path']}")
+
     # 3. Validate metadata & licenses for NuGet packages (both redistributable and dev/test)
     disallowed_redistributables = 0
     license_counts: Counter[str] = Counter()
@@ -715,6 +726,19 @@ def render_notices(inventory: dict[str, Any]) -> str:
             f"| {_escape_md_cell(cli.get('notes'))} |"
         )
     lines.append("")
+
+    brand_assets = sorted(inventory.get("providerBrandAssets", []), key=lambda entry: entry["name"])
+    if brand_assets:
+        lines.append("## Provider brand assets")
+        lines.append("")
+        lines.append("The provider marks identify their respective services. The original marks are distributed as published by their owners.")
+        lines.append("")
+        for entry in brand_assets:
+            lines.append(
+                f"- **{entry['name']}** by {entry['owner']}. [Official source]({entry['source']})"
+                f" · [Brand usage terms]({entry['guidelines']})"
+            )
+        lines.append("")
 
     # Excluded References
     excluded = sorted(

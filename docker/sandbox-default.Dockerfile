@@ -37,10 +37,6 @@ ARG CODEX_VERSION=0.179.0
 ARG OPENCODE_VERSION=2.6.4
 ARG OPENCODE_NPM_PACKAGE=@opencode/cli
 ARG PI_CODING_AGENT_VERSION=0.73.1
-ARG INSTALL_ANTIGRAVITY_ACP=false
-ARG ANTIGRAVITY_ACP_NPM_PACKAGE=""
-ARG ANTIGRAVITY_ACP_TARBALL_URL=""
-ARG ANTIGRAVITY_ACP_SHA256=""
 
 # Optional Noe binary installation (prebuilt release archive OR source build)
 ARG BUILD_NOE_FROM_SOURCE=false
@@ -238,10 +234,6 @@ ARG CODEX_VERSION
 ARG OPENCODE_VERSION
 ARG OPENCODE_NPM_PACKAGE
 ARG PI_CODING_AGENT_VERSION
-ARG INSTALL_ANTIGRAVITY_ACP
-ARG ANTIGRAVITY_ACP_NPM_PACKAGE
-ARG ANTIGRAVITY_ACP_TARBALL_URL
-ARG ANTIGRAVITY_ACP_SHA256
 ARG REQUIRE_PINNED_DIGESTS
 
 COPY --from=toolchain-node /opt/node /opt/node
@@ -269,22 +261,6 @@ RUN set -euo pipefail; \
         "${OPENCODE_NPM_PACKAGE}@${OPENCODE_VERSION}" \
         "@mariozechner/pi-coding-agent@${PI_CODING_AGENT_VERSION}"; \
       command -v pi >/dev/null 2>&1 || { echo "ERROR: @mariozechner/pi-coding-agent (pi) is mandatory when INSTALL_VENDOR_CLIS=true" >&2; exit 1; }; \
-    fi; \
-    if [[ "${INSTALL_ANTIGRAVITY_ACP}" == "true" ]]; then \
-      if [[ -n "${ANTIGRAVITY_ACP_TARBALL_URL}" ]]; then \
-        /usr/local/bin/fetch-verified \
-          "${ANTIGRAVITY_ACP_TARBALL_URL}" \
-          /tmp/antigravity-acp.tar.gz \
-          "${ANTIGRAVITY_ACP_SHA256}" \
-          "${REQUIRE_PINNED_DIGESTS}"; \
-        tar -xzf /tmp/antigravity-acp.tar.gz -C /opt/vendor-clis; \
-        rm -f /tmp/antigravity-acp.tar.gz; \
-      elif [[ -n "${ANTIGRAVITY_ACP_NPM_PACKAGE}" ]]; then \
-        npm install -g --prefix /opt/vendor-clis --no-audit --no-fund "${ANTIGRAVITY_ACP_NPM_PACKAGE}"; \
-      else \
-        echo "ERROR: INSTALL_ANTIGRAVITY_ACP=true requires ANTIGRAVITY_ACP_TARBALL_URL or ANTIGRAVITY_ACP_NPM_PACKAGE (operator private template only)" >&2; \
-        exit 1; \
-      fi; \
     fi; \
     if [[ -d /opt/vendor-clis/lib/node_modules ]]; then \
       find /opt/vendor-clis/lib/node_modules -type f -name '*.map' -delete; \

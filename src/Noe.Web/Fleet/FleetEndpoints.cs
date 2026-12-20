@@ -14,6 +14,7 @@ public static class FleetEndpoints
 {
     public static IEndpointRouteBuilder MapNoeFleetEndpoints(this IEndpointRouteBuilder app)
     {
+        FleetReporterEndpoint.Map(app);
         var fleet = app.MapGroup("/api/fleet");
         fleet.AddEndpointFilter(async (invocation, next) =>
         {

@@ -509,3 +509,37 @@
     line-height: 1;
 }
 .noe-models-options[open] summary::after { transform: rotate(90deg); }
+
+/* Give workspace settings a readable surface and keep long values inside it. */
+.noe-settings__body:is([data-section="mcp"], [data-section="members"], [data-section="skills"], [data-section="voice"], [data-section="vault"], [data-section="preferences"], [data-section="reviews"], [data-section="repositories"]) > .noe-card,
+.noe-settings__body[data-section="members"] > .noe-settings__grid > .noe-card {
+  border: 1px solid var(--noe-border);
+  border-radius: var(--noe-radius-lg);
+  background: var(--noe-surface-1);
+  padding: clamp(14px, 2vw, 22px);
+}
+
+.noe-settings__body:is([data-section="mcp"], [data-section="members"], [data-section="skills"], [data-section="vault"], [data-section="repositories"]) .noe-settings__row {
+  min-height: 58px;
+  padding-block: 10px;
+}
+
+.noe-settings__body:is([data-section="mcp"], [data-section="members"], [data-section="skills"], [data-section="voice"], [data-section="vault"], [data-section="repositories"]) .noe-settings__rowmain {
+  flex-basis: 9rem;
+  gap: 4px;
+}
+
+.noe-settings__body:is([data-section="mcp"], [data-section="members"], [data-section="skills"], [data-section="voice"], [data-section="vault"], [data-section="repositories"]) .noe-settings__rowmain .noe-faint {
+  color: var(--noe-text-muted);
+  line-height: 1.5;
+}
+
+.noe-settings__body[data-section="preferences"] {
+  container-type: inline-size;
+}
+
+@container (min-width: 580px) {
+  .noe-settings__body[data-section="preferences"] > .noe-card > .noe-settings__grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}

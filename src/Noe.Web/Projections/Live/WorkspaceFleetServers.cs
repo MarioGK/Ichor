@@ -8,7 +8,9 @@ namespace Noe.Web.Projections.Live;
 public enum FleetConnectionKind { Tailscale, NetBird, Ssh }
 
 public sealed record FleetServerRegistration(string Id, string Name, FleetConnectionKind Kind,
-    string Host, string? SshUser, int Port);
+    string Host, string? SshUser, int Port, bool Paired = false);
+
+public sealed record FleetReporterIdentity(WorkspaceId WorkspaceId, string Id, string Name);
 
 /// <summary>Stores connection details for operator-managed fleet servers.</summary>
 public sealed class WorkspaceFleetServers
@@ -32,6 +34,13 @@ public sealed class WorkspaceFleetServers
                 PRIMARY KEY (workspace_id, id),
                 UNIQUE (workspace_id, kind, host, port)
             ) STRICT;
+            CREATE TABLE IF NOT EXISTS app_fleet_reporters (
+                workspace_id TEXT NOT NULL,
+                server_id TEXT NOT NULL,
+                token_hash TEXT NOT NULL UNIQUE,
+                PRIMARY KEY (workspace_id,server_id),
+                FOREIGN KEY(workspace_id,server_id) REFERENCES app_fleet_registrations(workspace_id,id) ON DELETE CASCADE
+            ) STRICT;
             """));
     }
 
@@ -39,10 +48,12 @@ public sealed class WorkspaceFleetServers
     {
         await AuthorizeAsync(viewer, write: false, ct);
         return _store.Read(db => db.Query("""
-            SELECT id,name,kind,host,ssh_user,port
-            FROM app_fleet_registrations WHERE workspace_id=$0 ORDER BY name COLLATE NOCASE,id
+            SELECT id,name,kind,host,ssh_user,port,r.server_id IS NOT NULL
+            FROM app_fleet_registrations s LEFT JOIN app_fleet_reporters r
+            ON r.workspace_id=s.workspace_id AND s.id=r.server_id
+            WHERE s.workspace_id=$0 ORDER BY name COLLATE NOCASE,id
             """, row => new FleetServerRegistration(row.GetString(0), row.GetString(1),
-                Enum.Parse<FleetConnectionKind>(row.GetString(2)), row.GetString(3), row.Optional(4), row.GetInt32(5)),
+                Enum.Parse<FleetConnectionKind>(row.GetString(2)), row.GetString(3), row.Optional(4), row.GetInt32(5), row.GetInt32(6) != 0),
             viewer.WorkspaceId.Value));
     }
 
@@ -70,13 +81,41 @@ public sealed class WorkspaceFleetServers
         return registration;
     }
 
+    // A reporting key can only identify a pre-registered machine. The caller never supplies
+    // a workspace, hostname, workload count, or role.
+    public FleetReporterIdentity? ResolveReporter(string tokenHash) => _store.Read(db => db.Query("""
+        SELECT s.workspace_id,s.id,s.name
+        FROM app_fleet_reporters r JOIN app_fleet_registrations s
+        ON s.workspace_id=r.workspace_id AND s.id=r.server_id
+        WHERE r.token_hash=$0
+        """, row => new FleetReporterIdentity(new(row.GetString(0)), row.GetString(1), row.GetString(2)),
+        tokenHash).SingleOrDefault());
+
+    public async Task PairAsync(ViewerContext viewer, string id, string fingerprint, CancellationToken ct = default)
+    {
+        await AuthorizeAsync(viewer, write: true, ct);
+        string hash = fingerprint.Trim().ToLowerInvariant();
+        if (hash.Length != 64 || !hash.All(char.IsAsciiHexDigit))
+            throw new LiveCommandException("invalid_fleet_fingerprint");
+        int changed = _store.Write(db => db.Execute("""
+            INSERT INTO app_fleet_reporters(workspace_id,server_id,token_hash)
+            SELECT workspace_id,id,$2 FROM app_fleet_registrations WHERE workspace_id=$0 AND id=$1
+            ON CONFLICT DO NOTHING
+            """, viewer.WorkspaceId.Value, id, hash));
+        if (changed != 1) throw new LiveCommandException("fleet_pairing_failed", 409);
+    }
+
     public async Task<bool> RemoveAsync(ViewerContext viewer, string id, CancellationToken ct = default)
     {
         await AuthorizeAsync(viewer, write: true, ct);
-        ct.ThrowIfCancellationRequested();
-        return _store.Write(db => db.Execute("""
-            DELETE FROM app_fleet_registrations WHERE workspace_id=$0 AND id=$1
-            """, viewer.WorkspaceId.Value, id)) != 0;
+        return _store.Write(db =>
+        {
+            db.Execute("DELETE FROM app_fleet_reporters WHERE workspace_id=$0 AND server_id=$1", viewer.WorkspaceId.Value, id);
+            if (db.Query("SELECT 1 FROM sqlite_master WHERE type='table' AND name='app_fleet_nodes'", r => r.GetInt32(0)).Count != 0)
+                db.Execute("DELETE FROM app_fleet_nodes WHERE workspace_id=$0 AND node_id=$1", viewer.WorkspaceId.Value, "reporter-" + id);
+            return db.Execute("DELETE FROM app_fleet_registrations WHERE workspace_id=$0 AND id=$1",
+                viewer.WorkspaceId.Value, id) != 0;
+        });
     }
 
     private async ValueTask AuthorizeAsync(ViewerContext viewer, bool write, CancellationToken ct)

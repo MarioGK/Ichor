@@ -11,7 +11,7 @@ This document enumerates all third-party repositories, browser/static assets, na
 - Zero copyleft or noncommercial licenses are permitted in redistributable components or repository NuGet dependencies.
 - SIL OFL-1.1 is permitted for bundled static fonts with their accompanying license texts.
 - Zero source code is copied from openbot-hub/openbot (PolyForm-Noncommercial-1.0.0).
-- Vendor CLIs (claude-code, codex, opencode, pi, antigravity-acp) are operator-installed in private templates per vendor policy and never redistributed by Noe.
+- Vendor CLIs (claude-code, codex, opencode, pi, agy) are operator-installed in private templates per vendor policy and never redistributed by Noe.
 - NetBird is invoked solely as an unmodified BSD-3-Clause client/CLI; upstream AGPLv3 server directories (management/, signal/, relay/, combined/) are never vendored or redistributed.
 
 ## Vendored & Ported Repositories
@@ -144,12 +144,21 @@ Noe never redistributes vendor CLIs or publishes public container images contain
 
 | Tool | Upstream Package | License | Distribution Model | Project | Notes |
 |---|---|---|---|---|---|
-| `antigravity-acp` | `antigravity-acp` | Proprietary | operator-installed-private-template | `https://antigravity.google/` | Never redistributed by Noe. Operator-installed in private templates per Google Antigravity terms; official login flows only. |
+| `agy` | `agy` | Proprietary | operator-installed-private-template | `https://antigravity.google/` | Never redistributed by Noe. Downloaded on demand from Google's official release service; official login flows only. |
 | `claude-code` | `@anthropic-ai/claude-code` | Proprietary | operator-installed-private-template | `https://github.com/anthropics/claude-code` | Never redistributed by Noe. Operator-installed in private templates per Anthropic commercial and authentication terms; official login flows only; consumer subscription credentials are never centralized in workspace vault (§8.6). |
 | `codex` | `@openai/codex` | Apache-2.0 | operator-installed-private-template | `https://github.com/openai/codex` | Operator-installed in private templates; version-pinned and digest-verified in docker/manifest/toolchain.lock.json (S06). |
 | `netbird` | `netbird` | BSD-3-Clause | operator-installed-client-cli | `https://github.com/netbirdio/netbird` | Unmodified client/CLI invoked only; AGPLv3 applies solely to upstream server directories (management/, signal/, relay/, combined/) which are NEVER vendored or redistributed by Noe. |
 | `opencode` | `opencode-ai` | MIT | operator-installed-private-template | `https://github.com/anomalyco/opencode` | Operator-installed in private templates; version-pinned and digest-verified in docker/manifest/toolchain.lock.json (S06). |
 | `pi` | `@mariozechner/pi-coding-agent` | MIT | operator-installed-private-template | `https://github.com/badlogic/pi-mono` | Operator-installed in private templates; version-pinned and digest-verified in docker/manifest/toolchain.lock.json (S06). |
+
+## Provider brand assets
+
+The provider marks identify their respective services. The original marks are distributed as published by their owners.
+
+- **Claude mark** by Anthropic. [Official source](https://claude.com/icon.svg) · [Brand usage terms](https://www.anthropic.com/legal)
+- **Google Antigravity full-color icon** by Google. [Official source](https://antigravity.google/press/) · [Brand usage terms](https://antigravity.google/press/)
+- **OpenAI Blossom (white)** by OpenAI. [Official source](https://openai.com/brand/) · [Brand usage terms](https://openai.com/brand/)
+- **OpenCode dark square logo** by Anomaly. [Official source](https://opencode.ai/brand) · [Brand usage terms](https://opencode.ai/brand#trademarks)
 
 ## Excluded References (Zero Code Copied)
 

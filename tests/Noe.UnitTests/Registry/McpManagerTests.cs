@@ -523,14 +523,10 @@ public sealed class McpManagerTests : IDisposable
         Assert.Equal(McpCompatibilityStatus.Supported, matrix.Evaluate(stdioServer, HarnessParity.Codex).Status);
         Assert.Equal(McpCompatibilityStatus.Degraded, matrix.Evaluate(sseServer, HarnessParity.Codex).Status);
 
-        // Antigravity requires readiness check; unconfirmed readiness degrades.
-        var agyReady = matrix.Evaluate(httpServer, HarnessParity.Antigravity, new McpCompatibilityContext(AntigravityReadinessConfirmed: true));
-        Assert.Equal(McpCompatibilityStatus.Supported, agyReady.Status);
-        Assert.True(agyReady.RequiresReadinessCheck);
-
-        var agyNotReady = matrix.Evaluate(httpServer, HarnessParity.Antigravity, new McpCompatibilityContext(AntigravityReadinessConfirmed: false));
-        Assert.Equal(McpCompatibilityStatus.Degraded, agyNotReady.Status);
-        Assert.NotNull(agyNotReady.Reason);
+        var antigravity = matrix.Evaluate(httpServer, HarnessParity.Antigravity);
+        Assert.Equal(McpCompatibilityStatus.Unsupported, antigravity.Status);
+        Assert.False(antigravity.RequiresReadinessCheck);
+        Assert.Equal("noe-tool-catalog", antigravity.DiscoveryMode);
 
         // Pi uses extension wrapper (Degraded when available, Unsupported when missing).
         var piWithExt = matrix.Evaluate(httpServer, HarnessParity.Pi, new McpCompatibilityContext(PiExtensionAvailable: true));

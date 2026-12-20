@@ -57,7 +57,7 @@ Each of the **7 parity contracts** across the **6 harnesses** is backed by recor
 | 3 | **OpenCode v2** | Direct HTTP + SSE; same probe (native compaction gated `≥ 2.3.1`) | Generation detection, execution events, native compaction consumption (`session.compact`), stream recovery, no simultaneous compaction | `T02` (v2) |
 | 4 | **Codex** | stdio JSON-RPC app-server; version-probed async-compaction shape (bool vs table) | App-server version compatibility, native async compaction (bool/table), resume, steer | `T03` |
 | 5 | **Claude Code** | `stream-json`; CLI version matrix | Settled fork, **fail-closed splice**, warm-cache expiry tracking (conservative on unknown TTL), background-work exclusion, adoption recovery | `T04` |
-| 6 | **Antigravity** | `agy acp`; executable probe (pre-1.5 queue vs 1.5+ steer, MCP readiness, IPv6, auth) | ACP negotiation, authorization, steering (version-gated), child-work tracking, elicitation, MCP readiness | `T05` |
+| 6 | **Antigravity** | Official workspace sign-in with `agy login --no-browser`. Headless turns use the CLI stream-JSON format. | Noe tool catalog, persisted Noe chat context, and cancellable CLI processes | Native CLI decoder tests |
 | 7 | **Pi** | Direct RPC; version + extension API | RPC, helper snapshot, live extension consumption + acknowledgement, cancellation | `T06` |
 
 **Version-specific rules:**

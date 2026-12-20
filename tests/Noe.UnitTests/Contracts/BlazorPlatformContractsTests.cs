@@ -558,7 +558,7 @@ public sealed class BlazorPlatformContractsTests
     [Fact]
     public void TeamSubscriptionKind_HasExactMemberCount_AndRejectsIntegerJson()
     {
-        Assert.Equal(5, Enum.GetValues<TeamSubscriptionKind>().Length);
+        Assert.Equal(6, Enum.GetValues<TeamSubscriptionKind>().Length);
         Assert.Throws<JsonException>(() => JsonSerializer.Deserialize<TeamSubscriptionKind>("0", JsonOptions));
         Assert.Throws<JsonException>(() => JsonSerializer.Deserialize<TeamSubscriptionKind>("\"oauth\"", JsonOptions));
     }

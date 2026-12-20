@@ -25,7 +25,46 @@ public sealed class WorkspaceCliLoginTests : IDisposable
         await File.WriteAllTextAsync(file, "#!/bin/sh\nset -eu\n" + script + "\n");
         if (!OperatingSystem.IsWindows())
             File.SetUnixFileMode(file, UnixFileMode.UserRead | UnixFileMode.UserExecute);
-        return new(Homes, new() { CodexExecutable = file, ClaudeExecutable = file }, _identity);
+        return new(Homes, new() { CodexExecutable = file, ClaudeExecutable = file, OpenCodeExecutable = file }, _identity);
+    }
+
+    [Fact]
+    public async Task OpenCodeImportsThroughStandardInputIntoTheInitiatingWorkspace()
+    {
+        if (OperatingSystem.IsWindows()) return;
+        var service = await Fixture("""
+            test "$1" = --standalone
+            test "$2" = auth
+            test -n "$XDG_DATA_HOME"
+            case "$3" in
+                import)
+                    payload=$(cat)
+                    test "$payload" = '[{"id":"fixture"}]'
+                    mkdir -p "$XDG_DATA_HOME"
+                    touch "$XDG_DATA_HOME/imported"
+                    ;;
+                list)
+                    if test -f "$XDG_DATA_HOME/imported"; then
+                        printf '[{"connections":[{"type":"credential"}]}]'
+                    else
+                        printf '[{"connections":[{"type":"env"}]}]'
+                    fi
+                    ;;
+                *) exit 1;;
+            esac
+            """);
+        const TeamSubscriptionKind kind = TeamSubscriptionKind.OpenCodeCli;
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(() => service.ImportOpenCodeAsync(
+            _viewer, """[{"id":"fixture"}]""", _ => Task.FromResult(false), timeout.Token));
+
+        await service.ImportOpenCodeAsync(_viewer, """[{"id":"fixture"}]""",
+            _ => Task.FromResult(true), timeout.Token);
+
+        Assert.True((await service.StatusAsync(_viewer, kind, timeout.Token)).SignedIn);
+        var other = await service.StatusAsync(_viewer with { WorkspaceId = new("second") }, kind, timeout.Token);
+        Assert.True(other.Available);
+        Assert.False(other.SignedIn);
     }
 
     private const string Codex = """

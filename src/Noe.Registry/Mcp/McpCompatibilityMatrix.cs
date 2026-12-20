@@ -14,10 +14,9 @@ public enum McpCompatibilityStatus
 }
 
 /// <summary>
-/// Optional runtime context refining compatibility evaluation (for example Antigravity Connect-RPC readiness).
+/// Optional runtime context refining compatibility evaluation.
 /// </summary>
 public sealed record McpCompatibilityContext(
-    bool AntigravityReadinessConfirmed = true,
     bool PiExtensionAvailable = true,
     bool UsesOAuth = false);
 
@@ -56,7 +55,7 @@ public sealed class McpCompatibilityMatrix
             HarnessParity.OpenCodeV2 => EvaluateOpenCode(harness, server.Transport, ctx),
             HarnessParity.Codex => EvaluateCodex(server.Transport, ctx),
             HarnessParity.ClaudeCode => EvaluateClaudeCode(server.Transport, ctx),
-            HarnessParity.Antigravity => EvaluateAntigravity(server.Transport, ctx),
+            HarnessParity.Antigravity => EvaluateAntigravity(),
             HarnessParity.Pi => EvaluatePi(server.Transport, ctx),
             _ => throw new ArgumentOutOfRangeException(nameof(harness), harness, "Unknown harness parity entry.")
         };
@@ -206,44 +205,15 @@ public sealed class McpCompatibilityMatrix
             _ => throw new ArgumentOutOfRangeException(nameof(transport), transport, "Unknown MCP transport.")
         };
 
-    private static McpCompatibilityEntry EvaluateAntigravity(McpTransport transport, McpCompatibilityContext ctx)
-    {
-        if (!ctx.AntigravityReadinessConfirmed)
-        {
-            return new McpCompatibilityEntry(
-                Harness: HarnessParity.Antigravity,
-                Status: McpCompatibilityStatus.Degraded,
-                InjectionMechanism: "acp-mcp-profile",
-                DiscoveryMode: "native",
-                ElicitationSupport: "acp",
-                SupportsOAuth: false,
-                RequiresReadinessCheck: true,
-                Reason: "Antigravity Connect-RPC / ACP MCP readiness check has not completed.");
-        }
-
-        return transport switch
-        {
-            McpTransport.Stdio or McpTransport.Http => new McpCompatibilityEntry(
-                Harness: HarnessParity.Antigravity,
-                Status: McpCompatibilityStatus.Supported,
-                InjectionMechanism: "acp-mcp-profile",
-                DiscoveryMode: "native",
-                ElicitationSupport: "acp",
-                SupportsOAuth: false,
-                RequiresReadinessCheck: true,
-                Reason: null),
-            McpTransport.Sse => new McpCompatibilityEntry(
-                Harness: HarnessParity.Antigravity,
-                Status: McpCompatibilityStatus.Degraded,
-                InjectionMechanism: "acp-mcp-profile",
-                DiscoveryMode: "native",
-                ElicitationSupport: "acp",
-                SupportsOAuth: false,
-                RequiresReadinessCheck: true,
-                Reason: "Antigravity ACP MCP profile prefers stdio or Streamable HTTP; SSE requires loopback bridge and readiness wait."),
-            _ => throw new ArgumentOutOfRangeException(nameof(transport), transport, "Unknown MCP transport.")
-        };
-    }
+    private static McpCompatibilityEntry EvaluateAntigravity() => new(
+        Harness: HarnessParity.Antigravity,
+        Status: McpCompatibilityStatus.Unsupported,
+        InjectionMechanism: "none",
+        DiscoveryMode: "noe-tool-catalog",
+        ElicitationSupport: "none",
+        SupportsOAuth: false,
+        RequiresReadinessCheck: false,
+        Reason: "Noe runs Antigravity through its headless CLI and exposes Noe tools through the agent catalog.");
 
     private static McpCompatibilityEntry EvaluatePi(McpTransport transport, McpCompatibilityContext ctx)
     {

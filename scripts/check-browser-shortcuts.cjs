@@ -25,6 +25,26 @@ async function check() {
     await page.waitForURL("**/settings");
     await settings.waitFor();
 
+    const shortcutsDialog = page.getByRole("dialog", { name: "Keyboard shortcuts" });
+    await page.keyboard.press("Control+/");
+    await shortcutsDialog.waitFor();
+    const shortcutSearch = shortcutsDialog.getByRole("searchbox", { name: "Find a shortcut" });
+    assert.equal(await shortcutSearch.evaluate(input => input === document.activeElement), true);
+    await shortcutSearch.fill("toggle sidebar");
+    await shortcutsDialog.getByRole("textbox", { name: "Toggle sidebar", exact: false }).waitFor();
+    await shortcutsDialog.getByRole("textbox", { name: "Go back", exact: false }).waitFor({ state: "hidden" });
+    await page.keyboard.press("Escape");
+    await shortcutsDialog.waitFor({ state: "hidden" });
+
+    await page.keyboard.press("Control+k");
+    await palette.waitFor();
+    await palette.getByRole("combobox").fill(">keyboard shortcuts");
+    await palette.getByRole("option").filter({ hasText: "Keyboard shortcuts" }).click();
+    await shortcutsDialog.waitFor();
+    await shortcutsDialog.getByRole("button", { name: "Close keyboard shortcuts" }).click();
+    await shortcutsDialog.waitFor({ state: "hidden" });
+
+
     await page.keyboard.press("Alt+1");
     await page.waitForURL("**/p/noe");
     await ready();

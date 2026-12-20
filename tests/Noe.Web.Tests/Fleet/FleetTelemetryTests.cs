@@ -262,6 +262,54 @@ public sealed class FleetTelemetryTests : IDisposable
     }
 
     [Fact]
+    public async Task ReporterAcceptsOnlyScopedCredentialsAndStrictMetrics()
+    {
+        var servers = new WorkspaceFleetServers(_store);
+        const string token = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+        string hash = Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.ASCII.GetBytes(token)));
+        Sql($"""
+            INSERT INTO app_fleet_registrations VALUES ('team-a','test','Beta','Tailscale','beta.test',NULL,22);
+            INSERT INTO app_fleet_reporters VALUES ('team-a','test','{hash}');
+            """);
+
+        var builder = WebApplication.CreateBuilder();
+        builder.WebHost.UseTestServer();
+        builder.Services.AddSingleton(servers);
+        builder.Services.AddSingleton(_fleet);
+        var options = new Noe.Identity.Sessions.NoeHostGuardOptions();
+        options.AllowedHosts.Add("localhost");
+        builder.Services.AddSingleton(new Noe.Identity.Sessions.HostOriginCsrfGuard(options));
+        await using var app = builder.Build();
+        app.UseNoeHostGuards();
+        app.MapNoeFleetEndpoints();
+        await app.StartAsync();
+        using var client = app.GetTestClient();
+        const string endpoint = "/api/fleet/report";
+        const string metrics = """
+            {"cpuPercent":23.5,"memoryUsedMb":1024,"memoryTotalMb":4096,"diskUsedGb":10.5,"diskTotalGb":50,"load1m":0.5,"uptimeSeconds":300}
+            """;
+        Task<HttpResponseMessage> Post(string body) =>
+            client.PostAsync(endpoint, new StringContent(body, System.Text.Encoding.UTF8, "application/json"));
+
+        Assert.Equal(HttpStatusCode.Unauthorized, (await Post(metrics)).StatusCode);
+        client.DefaultRequestHeaders.Authorization = new("Bearer", token);
+        Assert.Equal(HttpStatusCode.RequestEntityTooLarge, (await Post(new string(' ', 1025))).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await Post(metrics.Replace("{", "{\"workspaceId\":\"team-b\",", StringComparison.Ordinal))).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await Post(metrics.Replace("{", "{\"cpuPercent\":1,", StringComparison.Ordinal))).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await Post(metrics.Replace("23.5", "200", StringComparison.Ordinal))).StatusCode);
+        Assert.Equal(HttpStatusCode.NoContent, (await Post(metrics)).StatusCode);
+        var node = Assert.Single((await _fleet.GetSnapshotAsync(A)).Nodes, n => n.NodeId == "reporter-test");
+        Assert.Equal("Beta", node.Hostname);
+        Assert.Equal("monitor", node.Role);
+        Assert.True(node.Online);
+        Assert.Equal(0, node.RunningThreads);
+        Assert.Equal(_clock.Now, node.LastHeartbeatUtc);
+        Assert.DoesNotContain((await _fleet.GetSnapshotAsync(B)).Nodes, n => n.NodeId == "reporter-test");
+        Sql("DELETE FROM app_fleet_reporters WHERE server_id='test'");
+        Assert.Equal(HttpStatusCode.Unauthorized, (await Post(metrics)).StatusCode);
+    }
+
+    [Fact]
     public async Task RoutesRequireAuthenticatedWorkspaceAndGuardWrites()
     {
         var builder = WebApplication.CreateBuilder();

@@ -124,3 +124,8 @@
   font-size: 12px;
 }
 .noe-model-discovery .noe-btn { color: var(--noe-action); }
+
+.noe-vcomposer__picklabel {
+    flex: 1;
+    min-width: 0;
+}

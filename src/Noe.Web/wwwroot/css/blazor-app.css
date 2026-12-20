@@ -4081,3 +4081,77 @@ main[tabindex="-1"]:focus:not(:focus-visible) {
     flex: 0 0 1rem;
     border-radius: 3px;
 }
+
+.noe-ops[data-section="recoverability"] .noe-ops__tile { overflow-wrap: anywhere; }
+.noe-ops[data-section="onboarding"] .noe-ops__checklist {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr));
+  gap: 8px;
+}
+.noe-ops__readiness { margin: 0 0 12px; }
+.noe-ops__handler-state {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
+}
+.noe-ops__handler-state::before {
+  content: "";
+  inline-size: 7px;
+  block-size: 7px;
+  flex: 0 0 auto;
+  border-radius: 50%;
+  background: var(--noe-text-muted);
+}
+.noe-ops__handler-state[data-active="true"]::before { background: var(--noe-verified); }
+.noe-ops__recent .noe-settings__rowmain { overflow-wrap: anywhere; }
+.noe-ops__recent time { white-space: nowrap; }
+
+@media (max-width: 960px) {
+  .noe-ops .noe-ops__inventory .noe-table thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  .noe-ops .noe-ops__inventory .noe-table tbody { display: block; }
+  .noe-ops:is([data-section]) .noe-ops__inventory .noe-table tr {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 6px 10px;
+    padding: 10px 12px;
+    border-bottom: 1px solid var(--noe-border);
+  }
+  .noe-ops:is([data-section]) .noe-ops__inventory .noe-table tbody tr:last-child { border-bottom: 0; }
+  .noe-ops:is([data-section]) .noe-ops__inventory .noe-table td,
+  .noe-ops:is([data-section]) .noe-ops__inventory .noe-table td[data-label] {
+    display: block;
+    min-height: auto;
+    padding: 0;
+    border: 0;
+    text-align: start;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  .noe-ops:is([data-section]) .noe-ops__inventory .noe-table td:first-child {
+    grid-column: 1 / -1;
+    font-weight: 600;
+  }
+  .noe-ops .noe-ops__inventory .noe-table td[data-label]::before {
+    content: attr(data-label);
+    display: block;
+    position: static;
+    width: auto;
+    color: var(--noe-text-muted);
+    font-size: 12px;
+  }
+}
+
+@media (max-width: 560px) {
+  .noe-ops[data-section="sandboxes"] .noe-ops__kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .noe-ops[data-section="sandboxes"] .noe-ops__kpi:last-child { grid-column: 1 / -1; }
+  .noe-ops__recent .noe-settings__row {
+    flex-wrap: wrap;
+    gap: 4px 12px;
+  }
+}

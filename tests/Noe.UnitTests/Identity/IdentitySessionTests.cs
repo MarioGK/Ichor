@@ -942,6 +942,22 @@ public sealed class IdentitySessionTests
         bool webSocket = false) =>
         new(method, path, scheme, host, origin, surface, loopback, csrf, secFetchSite, webSocket);
 
+    [Fact]
+    public void FleetReporterGuardExemptsOnlyExactPrivateMachinePost()
+    {
+        var guard = Guard();
+        const string path = HostOriginCsrfGuard.FleetReportPath;
+        Assert.Equal(SessionRequirement.None, guard.Evaluate(Req("POST", path)).Session);
+        Assert.Equal(HostGuardVerdict.UnknownHost, guard.Evaluate(Req("POST", path, host: "other.example")).Verdict);
+        Assert.Equal(HostGuardVerdict.NotFound, guard.Evaluate(Req("POST", path, host: "hooks.example.com",
+            surface: NoeRequestSurface.Public)).Verdict);
+        Assert.Equal(HostGuardVerdict.CrossOrigin, guard.Evaluate(Req("POST", path, origin: "https://other.example")).Verdict);
+        Assert.Equal(HostGuardVerdict.CrossOrigin, guard.Evaluate(Req("POST", path, secFetchSite: "same-origin")).Verdict);
+        Assert.Equal(HostGuardVerdict.CrossOrigin, guard.Evaluate(Req("POST", path + "/")).Verdict);
+        Assert.Equal(HostGuardVerdict.CrossOrigin, guard.Evaluate(Req("POST", "/api/fleet/nodes/heartbeat")).Verdict);
+        Assert.Equal(SessionRequirement.Required, guard.Evaluate(Req("GET", path)).Session);
+    }
+
     [Theory]
     [InlineData("noe.mesh.example:8443")]
     [InlineData("NOE.Mesh.Example:8443")]

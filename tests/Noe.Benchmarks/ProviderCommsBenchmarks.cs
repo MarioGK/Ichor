@@ -1,9 +1,6 @@
 using System.Globalization;
 using System.Net;
 using System.Text;
-using System.Text.Json;
-using System.Text.Json.Nodes;
-using System.Threading.Channels;
 using BenchmarkDotNet.Attributes;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
@@ -14,8 +11,6 @@ using Microsoft.AspNetCore.Server.Kestrel.Core;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Noe.Primitives;
-using Noe.Provider.Antigravity.Protocol;
-using Noe.Provider.Antigravity.Transport;
 using Noe.Provider.OpenCode.Lifecycle;
 using Noe.Provider.OpenCode.Probe;
 using Noe.Providers.Claude.Protocol;
@@ -28,7 +23,7 @@ namespace Noe.Benchmarks;
 
 /// <summary>
 /// End-to-end provider communication latency and allocation benchmarks across:
-/// Cloud DirectApi SSE, Claude stream-json NDJSON, Codex JSON-RPC 2.0, Antigravity ACP,
+/// Cloud DirectApi SSE, Claude stream-json NDJSON, Codex JSON-RPC 2.0,
 /// and OpenCode direct loopback HTTP/1.1 &amp; HTTP/2 keep-alive SSE vs per-request setup.
 /// </summary>
 [MemoryDiagnoser]
@@ -55,11 +50,7 @@ public class ProviderCommsBenchmarks
     // 3. Codex JSON-RPC 2.0
     private string[] _codexInboundLines = null!;
 
-    // 4. Antigravity ACP multiplexed JSON-RPC 2.0
-    private CountingAcpClientHandler _acpHandler = null!;
-    private AntigravityAcpConnection _acpConnection = null!;
-
-    // 5. OpenCode direct loopback HTTP/1.1 & HTTP/2 SSE
+    // 4. OpenCode direct loopback HTTP/1.1 & HTTP/2 SSE
     private byte[] _openCodeSsePayload = null!;
     private OpenCodeSseOptions _openCodeSseOptions = null!;
     private WebApplication _http1App = null!;
@@ -75,7 +66,6 @@ public class ProviderCommsBenchmarks
         SetupDirectApi();
         SetupClaude();
         SetupCodex();
-        SetupAntigravityAcp();
         await SetupOpenCodeLoopbackAsync().ConfigureAwait(false);
     }
 
@@ -84,11 +74,6 @@ public class ProviderCommsBenchmarks
     {
         _http1KeepAliveReader?.Dispose();
         _http2KeepAliveReader?.Dispose();
-
-        if (_acpConnection is not null)
-        {
-            await _acpConnection.DisposeAsync().ConfigureAwait(false);
-        }
 
         if (_http1App is not null)
         {
@@ -196,31 +181,6 @@ public class ProviderCommsBenchmarks
         }
 
         return totalChars;
-    }
-
-    [Benchmark]
-    public async Task<int> Antigravity_AcpStream_250Notifications()
-    {
-        _acpHandler.Reset();
-
-        var parameters = new JsonObject
-        {
-            ["sessionId"] = "agy-ses-bench",
-            ["prompt"] = "Stream 250 benchmark tokens.",
-        };
-
-        var response = await _acpConnection
-            .RequestAsync("session/prompt", parameters, CancellationToken.None, bounded: false)
-            .ConfigureAwait(false);
-
-        var notifications = _acpHandler.NotificationCount;
-        if (!response.IsSuccess || notifications != DeltaCount)
-        {
-            throw new InvalidOperationException(
-                $"Expected {DeltaCount} ACP notifications with success response, observed {notifications} (IsSuccess={response.IsSuccess}).");
-        }
-
-        return notifications;
     }
 
     [Benchmark(Baseline = true)]
@@ -336,24 +296,6 @@ public class ProviderCommsBenchmarks
         }
     }
 
-    private void SetupAntigravityAcp()
-    {
-        const string notificationLine =
-            """{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"agy-ses-bench","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"tok "}}}}""";
-
-        var notifications = new string[DeltaCount];
-        Array.Fill(notifications, notificationLine);
-
-        var transport = new LoopbackAcpTransport(notifications);
-        _acpHandler = new CountingAcpClientHandler();
-        _acpConnection = new AntigravityAcpConnection(
-            transport,
-            TimeSpan.FromSeconds(30),
-            TimeProvider.System,
-            _acpHandler);
-        _acpConnection.Start();
-    }
-
     private async Task SetupOpenCodeLoopbackAsync()
     {
         var sb = new StringBuilder(DeltaCount * 170);
@@ -457,97 +399,6 @@ public class ProviderCommsBenchmarks
             }
 
             return base.SendAsync(request, cancellationToken);
-        }
-    }
-
-    private sealed class LoopbackAcpTransport(string[] notifications) : IAntigravityAcpTransport
-    {
-        private readonly Channel<string> _inbound = Channel.CreateUnbounded<string>(new UnboundedChannelOptions
-        {
-            SingleReader = true,
-            SingleWriter = false,
-        });
-        private int _closed;
-
-        public bool IsClosed => Volatile.Read(ref _closed) != 0;
-
-        public string StderrDiagnostics => string.Empty;
-
-        public ValueTask SendLineAsync(string jsonLine, CancellationToken ct)
-        {
-            ct.ThrowIfCancellationRequested();
-            ObjectDisposedException.ThrowIf(IsClosed, this);
-
-            var id = ExtractNumericId(jsonLine);
-            var writer = _inbound.Writer;
-            for (var i = 0; i < notifications.Length; i++)
-            {
-                writer.TryWrite(notifications[i]);
-            }
-
-            writer.TryWrite(string.Create(
-                CultureInfo.InvariantCulture,
-                $"{{\"jsonrpc\":\"2.0\",\"id\":{id},\"result\":{{\"stopReason\":\"end_turn\"}}}}"));
-            return ValueTask.CompletedTask;
-        }
-
-        public IAsyncEnumerable<string> ReadLinesAsync(CancellationToken ct) =>
-            _inbound.Reader.ReadAllAsync(ct);
-
-        public Task CloseAsync(CancellationToken ct = default)
-        {
-            if (Interlocked.Exchange(ref _closed, 1) == 0)
-            {
-                _inbound.Writer.TryComplete();
-            }
-
-            return Task.CompletedTask;
-        }
-
-        public ValueTask DisposeAsync()
-        {
-            _ = CloseAsync();
-            return ValueTask.CompletedTask;
-        }
-
-        private static long ExtractNumericId(string jsonLine)
-        {
-            const string marker = "\"id\":";
-            var idx = jsonLine.IndexOf(marker, StringComparison.Ordinal);
-            if (idx < 0)
-            {
-                throw new InvalidOperationException("ACP outbound request is missing numeric 'id'.");
-            }
-
-            var span = jsonLine.AsSpan(idx + marker.Length).TrimStart();
-            var end = 0;
-            while (end < span.Length && char.IsAsciiDigit(span[end]))
-            {
-                end++;
-            }
-
-            return long.Parse(span[..end], CultureInfo.InvariantCulture);
-        }
-    }
-
-    private sealed class CountingAcpClientHandler : IAcpClientHandler
-    {
-        private int _notificationCount;
-
-        public int NotificationCount => Volatile.Read(ref _notificationCount);
-
-        public void Reset() => Volatile.Write(ref _notificationCount, 0);
-
-        public void OnNotification(string method, JsonElement parameters)
-        {
-            Interlocked.Increment(ref _notificationCount);
-        }
-
-        public Task<JsonNode?> OnRequestAsync(string method, JsonElement parameters, CancellationToken ct) =>
-            Task.FromResult<JsonNode?>(new JsonObject());
-
-        public void OnClosed(Exception? fault)
-        {
         }
     }
 }

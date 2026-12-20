@@ -9,6 +9,7 @@ public enum NativeCliKind
     Codex,
     ClaudeCode,
     Antigravity,
+    OpenCode,
 }
 
 /// <summary>
@@ -51,6 +52,7 @@ public sealed class NativeCliAccountHomes
             NativeCliKind.Codex => "codex",
             NativeCliKind.ClaudeCode => "claude",
             NativeCliKind.Antigravity => "antigravity",
+            NativeCliKind.OpenCode => "opencode",
             _ => throw new ArgumentOutOfRangeException(nameof(kind))
         });
 

@@ -17,6 +17,15 @@ let copyHandlerInstalled = false;
 
 function onGlobalKeyDown(event) {
   if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
+  const shortcuts = event.target?.closest?.("#noe-shortcuts-dialog");
+  if (shortcuts) {
+    // A search input consumes Escape to clear its value before a native dialog sees it.
+    if (event.key === "Escape") {
+      event.preventDefault();
+      shortcuts.close();
+    }
+    return;
+  }
   const key = event.key;
   if (!event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey && event.target?.matches?.(".noe-sidepane__tab") && ["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) {
     event.preventDefault();

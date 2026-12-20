@@ -26,7 +26,6 @@
     <Project Path="src/Noe.Sandboxes/Noe.Sandboxes.csproj" />
     <Project Path="src/Noe.Execution/Noe.Execution.csproj" />
     <Project Path="src/Noe.Provider.OpenCode/Noe.Provider.OpenCode.csproj" />
-    <Project Path="src/Noe.Provider.Antigravity/Noe.Provider.Antigravity.csproj" />
     <Project Path="src/Noe.Provider.Pi/Noe.Provider.Pi.csproj" />
     <Project Path="src/Noe.Providers/Noe.Providers.csproj" />
     <Project Path="src/Noe.Compaction/Noe.Compaction.csproj" />

@@ -49,6 +49,39 @@ public sealed class NativeCliAndGeminiModelClientTests : IDisposable
             .Decode(tool.RootElement, []));
     }
 
+    [Fact]
+    public void OpenCodeDecodesOfficialEventsAndChecksExit()
+    {
+        var decoder = new OpenCodeStreamDecoder();
+        var events = new List<NoeModelEvent>();
+        using var answer = JsonDocument.Parse("""{"type":"text","part":{"text":"NOE_OK"}}""");
+        using var finish = JsonDocument.Parse("""
+            {"type":"step_finish","part":{"reason":"stop","cost":0,"tokens":{"input":10,"output":1}}}
+            """);
+
+        decoder.Decode(answer.RootElement, events);
+        decoder.Decode(finish.RootElement, events);
+        Assert.Single(events.OfType<NoeModelEvent.TextDelta>());
+        Assert.Empty(events.OfType<NoeModelEvent.Completed>());
+        Assert.Throws<NoeModelException>(() => decoder.Finish(1, "", events));
+        decoder.Finish(0, "", events);
+        Assert.Equal(NoeStopReason.EndTurn, Assert.Single(events.OfType<NoeModelEvent.Completed>()).Reason);
+    }
+
+    [Fact]
+    public void OpenCodeRejectsNativeToolsAndClassifiesFreeLimit()
+    {
+        var decoder = new OpenCodeStreamDecoder();
+        using var tool = JsonDocument.Parse("""{"type":"tool_use","part":{"tool":"read"}}""");
+        Assert.Throws<NoeModelException>(() => decoder.Decode(tool.RootElement, []));
+        using var limited = JsonDocument.Parse("""
+            {"type":"error","error":{"type":"provider.free-limit","status":429,"message":"Provider payload"}}
+            """);
+        var error = Assert.Throws<NoeModelException>(() => decoder.Decode(limited.RootElement, []));
+        Assert.Equal(NoeModelErrorKind.QuotaExhausted, error.Kind);
+        Assert.DoesNotContain("Provider payload", error.Message);
+    }
+
     public void Dispose()
     {
         try
@@ -531,7 +564,8 @@ public sealed class NativeCliAndGeminiModelClientTests : IDisposable
             c => Assert.IsType<GeminiModelClient>(c),
             c => Assert.IsType<CodexCliModelClient>(c),
             c => Assert.IsType<ClaudeCodeCliModelClient>(c),
-            c => Assert.IsType<AntigravityCliModelClient>(c));
+            c => Assert.IsType<AntigravityCliModelClient>(c),
+            c => Assert.IsType<OpenCodeCliModelClient>(c));
 
         Assert.True(client.Supports(new("o", "openai-chat", TeamSubscriptionKind.ApiKey, null, "gpt-test", s_teamA)));
         Assert.True(client.Supports(new("g", "google-genai", TeamSubscriptionKind.ApiKey, null, "gemini-2.5-pro", s_teamA)));

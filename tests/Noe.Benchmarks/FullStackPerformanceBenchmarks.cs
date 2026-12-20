@@ -1,9 +1,6 @@
 using System.Buffers;
-using System.Runtime.CompilerServices;
 using System.Text;
 using System.Text.Json;
-using System.Text.Json.Nodes;
-using System.Threading.Channels;
 using BenchmarkDotNet.Attributes;
 using Microsoft.AspNetCore.Components;
 using Microsoft.AspNetCore.Components.Web;
@@ -16,9 +13,6 @@ using Noe.Contracts.Policy;
 using Noe.Contracts.Ui;
 using Noe.Identity.Sessions;
 using Noe.Primitives;
-using Noe.Provider.Antigravity;
-using Noe.Provider.Antigravity.Protocol;
-using Noe.Provider.Antigravity.Transport;
 using Noe.Provider.OpenCode.Lifecycle;
 using Noe.Providers.Claude.Transport;
 using Noe.Providers.Codex.Protocol;
@@ -590,7 +584,7 @@ public class UiAndIntelligenceBenchmarks
 
 /// <summary>
 /// Layer 4 (Agent &amp; Provider Communication): OpenCode direct SSE decoding (100 token events),
-/// Claude NDJSON frame splitting, Codex JSON-RPC 2.0 encode/decode, Antigravity ACP JSON-RPC 2.0 round-trip
+/// Claude NDJSON frame splitting, Codex JSON-RPC 2.0 encode/decode
 /// &amp; isolated environment/version gating, and DirectApi SSE token decoding.
 /// </summary>
 [MemoryDiagnoser]
@@ -611,11 +605,6 @@ public class AgentAndProviderBenchmarks
     private byte[] _claudeNdjsonPayload = null!;
     private List<ClaudeStreamLine> _claudeLines = null!;
 
-    private LoopbackAcpTransport _antigravityTransport = null!;
-    private AntigravityAcpConnection _antigravityConnection = null!;
-    private ProviderInstanceId _antigravityInstanceId;
-    private string _antigravityStateRoot = null!;
-    private Dictionary<string, string> _antigravityHostEnv = null!;
 
     private DirectApiSseParser _directApiParser = null!;
     private byte[] _directApiSsePayload = null!;
@@ -649,23 +638,6 @@ public class AgentAndProviderBenchmarks
 
         _claudeNdjsonPayload = Encoding.UTF8.GetBytes(claudeBuilder.ToString());
 
-        _antigravityTransport = new LoopbackAcpTransport();
-        _antigravityConnection = new AntigravityAcpConnection(
-            _antigravityTransport,
-            TimeSpan.FromSeconds(10),
-            TimeProvider.System,
-            new NullAcpClientHandler());
-        _antigravityConnection.Start();
-        _antigravityInstanceId = new ProviderInstanceId("antigravity-bench");
-        _antigravityStateRoot = Path.Combine(Path.GetTempPath(), "noe-bench-antigravity-state");
-        _antigravityHostEnv = new Dictionary<string, string>(StringComparer.Ordinal)
-        {
-            ["PATH"] = "/usr/local/bin:/usr/bin:/bin",
-            ["LANG"] = "en_US.UTF-8",
-            ["TERM"] = "xterm-256color",
-            ["GEMINI_API_KEY"] = "should-never-leak",
-        };
-
         var directApiBuilder = new StringBuilder((TokenEventCount + 2) * 140);
         for (int i = 0; i < TokenEventCount; i++)
         {
@@ -686,11 +658,7 @@ public class AgentAndProviderBenchmarks
     }
 
     [GlobalCleanup]
-    public async Task Cleanup()
-    {
-        await _antigravityConnection.DisposeAsync().ConfigureAwait(false);
-        _openCodeReader.Dispose();
-    }
+    public void Cleanup() => _openCodeReader.Dispose();
 
     [Benchmark]
     public async Task<int> OpenCodeSseReader_Decode100TokenEvents()
@@ -746,33 +714,6 @@ public class AgentAndProviderBenchmarks
     }
 
     [Benchmark]
-    public async Task<bool> AntigravityAcpConnection_JsonRpcRoundTrip()
-    {
-        var response = await _antigravityConnection.RequestAsync(
-            "session/prompt",
-            new JsonObject
-            {
-                ["sessionId"] = "agy-ses-bench",
-                ["prompt"] = "Verify benchmark harness status.",
-            },
-            CancellationToken.None,
-            bounded: false).ConfigureAwait(false);
-
-        return response.IsSuccess;
-    }
-
-    [Benchmark]
-    public int AntigravityEnvironmentAndVersionGate()
-    {
-        bool eagerMcp = AntigravityVersion.IsAtLeast("1.5.29", AntigravityFeatureGates.EagerMcpServers);
-        var isolated = AntigravityEnvironmentBuilder.Build(
-            _antigravityInstanceId,
-            _antigravityStateRoot,
-            hostEnvironment: _antigravityHostEnv);
-        return isolated.Variables.Count + (eagerMcp ? 1 : 0);
-    }
-
-    [Benchmark]
     public async Task<int> DirectApiSseParser_Decode100TokenEvents()
     {
         using var stream = new MemoryStream(_directApiSsePayload, writable: false);
@@ -793,68 +734,5 @@ public class AgentAndProviderBenchmarks
         }
 
         return count;
-    }
-
-    private sealed class LoopbackAcpTransport : IAntigravityAcpTransport
-    {
-        private readonly Channel<string> _inbound = Channel.CreateUnbounded<string>(new UnboundedChannelOptions
-        {
-            SingleReader = true,
-            SingleWriter = false,
-        });
-
-        private int _closed;
-
-        public bool IsClosed => Volatile.Read(ref _closed) != 0;
-
-        public string StderrDiagnostics => string.Empty;
-
-        public ValueTask SendLineAsync(string jsonLine, CancellationToken ct)
-        {
-            ct.ThrowIfCancellationRequested();
-            using var doc = JsonDocument.Parse(jsonLine);
-            if (doc.RootElement.TryGetProperty("id", out var idProp) && idProp.TryGetInt64(out var id))
-            {
-                string idText = id.ToString(System.Globalization.CultureInfo.InvariantCulture);
-                _inbound.Writer.TryWrite(
-                    "{\"jsonrpc\":\"2.0\",\"id\":" + idText + ",\"result\":{\"stopReason\":\"end_turn\"}}");
-            }
-
-            return ValueTask.CompletedTask;
-        }
-
-        public async IAsyncEnumerable<string> ReadLinesAsync([EnumeratorCancellation] CancellationToken ct)
-        {
-            await foreach (var line in _inbound.Reader.ReadAllAsync(ct).ConfigureAwait(false))
-            {
-                yield return line;
-            }
-        }
-
-        public Task CloseAsync(CancellationToken ct = default)
-        {
-            if (Interlocked.Exchange(ref _closed, 1) == 0)
-            {
-                _inbound.Writer.TryComplete();
-            }
-
-            return Task.CompletedTask;
-        }
-
-        public ValueTask DisposeAsync() => new(CloseAsync());
-    }
-
-    private sealed class NullAcpClientHandler : IAcpClientHandler
-    {
-        public void OnNotification(string method, JsonElement parameters)
-        {
-        }
-
-        public Task<JsonNode?> OnRequestAsync(string method, JsonElement parameters, CancellationToken ct) =>
-            Task.FromResult<JsonNode?>(new JsonObject());
-
-        public void OnClosed(Exception? fault)
-        {
-        }
     }
 }

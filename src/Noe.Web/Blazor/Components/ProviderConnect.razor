@@ -7,7 +7,7 @@
     {
         @foreach (var cliGroup in new[] { true, false })
         {
-            var title = cliGroup ? "Sign in with a subscription" : "Connect with an API key or endpoint";
+            var title = cliGroup ? "Connect a provider CLI" : "Connect with an API key or endpoint";
             <details class="noe-models-options" open="@cliGroup">
             <summary class="noe-models-group"><NoeIcon Name="@(cliGroup ? "terminal" : "key")" Size="NoeSize.Sm" />@title</summary>
             <div class="noe-providers" role="group" aria-label="@title">
@@ -17,9 +17,9 @@
                         (choice.Kind != TeamSubscriptionKind.ApiKey || s.ProviderType == choice.Type ||
                          choice.Key == "openai" && s.ProviderType == "openai-chat")) == true;
                     <button type="button" class="noe-provider" data-provider="@choice.Key" @onclick="() => OpenChoiceAsync(choice)" aria-label="@choice.Name">
-                        <span class="noe-provider-mark"><NoeIcon Name="@ProviderIcon(choice)" Size="NoeSize.Sm" /></span>
+                        <span class="noe-provider-mark"><ProviderBrand Provider="@choice.Key" Fallback="@(choice.Key == "custom" ? "server" : "key")" /></span>
                         <span class="noe-provider-label">@choice.Name
-                            <small class="noe-faint">@(added ? "Manage sign-in" : cliGroup ? SignInLabel(choice.Kind) : "Add connection")</small>
+                            <small class="noe-faint">@(added ? choice.Kind == TeamSubscriptionKind.OpenCodeCli ? "Manage connection" : "Manage sign-in" : cliGroup ? SignInLabel(choice.Kind) : "Add connection")</small>
                         </span>
                         <NoeIcon Name="@(added ? "check" : "arrow-right")" Size="NoeSize.Xs" />
                     </button>
@@ -43,7 +43,36 @@
                     </label>
                     <p class="noe-muted">Use an endpoint you trust. Only this address will receive the optional key.</p>
                 }
-                @if (cli)
+                @if (choice.Kind == TeamSubscriptionKind.OpenCodeCli)
+                {
+                    @if (_busy)
+                    {
+                        <p role="status">Connecting to OpenCode… The first connection installs the CLI.</p>
+                    }
+                    @if (_cliStatus is { SignedIn: true })
+                    {
+                        <p role="status">This workspace has OpenCode credentials.</p>
+                    }
+                    <details>
+                        <summary>Import an existing OpenCode connection</summary>
+                        <p class="noe-muted">Run this on your computer after signing in with OpenCode. Replace the provider name as needed. Paste the export only in the private field below.</p>
+                        <pre><code>opencode auth export anthropic</code><NoeCopyButton Label="Copy export command" /></pre>
+                        <label class="noe-field">Exported credentials
+                            <input class="noe-input" type="password" autocomplete="off" spellcheck="false" @bind="_importCredentials" @bind:event="oninput" />
+                        </label>
+                        <button class="noe-btn" type="button" disabled="@(string.IsNullOrWhiteSpace(_importCredentials))" @onclick="ImportOpenCodeAsync">Import OpenCode credentials</button>
+                    </details>
+                    @if (_manual || _models.Count == 0)
+                    {
+                        <button class="noe-btn" type="button" @onclick="ListOpenCodeModelsAsync">List models</button>
+                    }
+                    else
+                    {
+                        <button class="noe-btn" type="button" @onclick="EnterOpenCodeModel">Enter a model ID</button>
+                    }
+                    <p class="noe-muted">Free OpenCode models can work without a provider login. Other listed models may need credentials.</p>
+                }
+                else if (cli)
                 {
                     <p class="noe-muted">Use your subscription in <strong>@State.Catalog?.TeamName</strong>.</p>
                     @if (_cliStatus is { Available: true })
@@ -125,11 +154,11 @@
                 {
                     <button class="noe-btn noe-btn--ghost" type="button" @onclick="() => _manual = true">Enter a model ID manually</button>
                 }
-                else if (!cli || (_cliStatus is { Available: true, SignedIn: true } && _login is null))
+                else if (!cli || choice.Kind == TeamSubscriptionKind.OpenCodeCli || (_cliStatus is { Available: true, SignedIn: true } && _login is null))
                 {
-                    @if (_models.Count > 0)
+                    @if (_models.Count > 0 && !_manual)
                     {
-                        <p class="noe-muted" role="status">Key verified. Choose a chat model for this workspace.</p>
+                        <p class="noe-muted" role="status">Choose a chat model for this workspace.</p>
                         <label class="noe-field">Model
                             <select class="noe-select" required @bind="_model">
                                 <option value="">Select a model</option>
@@ -139,7 +168,7 @@
                     }
                     else
                     {
-                        <label class="noe-field">@(cli ? "Model ID (auto uses the CLI default)" : "Model ID")
+                        <label class="noe-field">@(choice.Kind == TeamSubscriptionKind.OpenCodeCli ? "Model ID (provider/model)" : cli ? "Model ID (auto uses the CLI default)" : "Model ID")
                             <input class="noe-input" required placeholder="Model name from your provider" @bind="_model" />
                         </label>
                     }
@@ -161,7 +190,7 @@
                 @if (_error is not null) { <p role="alert" class="noe-blz-alert">@_error</p> }
                 <div class="noe-provider-actions" hidden="@(_login is not null)">
                     <button class="noe-btn" type="button" @onclick="Back">Back</button>
-                    @if (!cli || _cliStatus is { Available: true, SignedIn: true })
+                    @if (!cli || choice.Kind == TeamSubscriptionKind.OpenCodeCli || _cliStatus is { Available: true, SignedIn: true })
                     {
                         <button class="noe-btn noe-btn--accent" type="submit">
                             @(_busy ? "Working…" : CanDiscover && !_manual && _models.Count == 0 ? "Check key & list models" : "Connect")
@@ -187,7 +216,8 @@
         new("custom", "Custom endpoint", "openai-chat", Kind: TeamSubscriptionKind.OpenAiCompatibleEndpoint),
         new("codex", "Codex CLI", "codex-cli", Kind: TeamSubscriptionKind.CodexCli),
         new("claude", "Claude Code CLI", "claude-code", Kind: TeamSubscriptionKind.ClaudeCodeCli),
-        new("antigravity", "Antigravity CLI", "antigravity-acp", Kind: TeamSubscriptionKind.AntigravityCli)
+        new("antigravity", "Antigravity CLI", "antigravity-acp", Kind: TeamSubscriptionKind.AntigravityCli),
+        new("opencode", "OpenCode CLI", "opencode-cli", Kind: TeamSubscriptionKind.OpenCodeCli)
     ];
 
     private readonly CancellationTokenSource _lifetime = new();
@@ -195,7 +225,8 @@
     private TaskCompletionSource<string?>? _answer;
     private CliLoginPrompt? _prompt;
     private string _code = "";
-    private static bool IsCli(Choice c) => c.Kind is TeamSubscriptionKind.CodexCli or TeamSubscriptionKind.ClaudeCodeCli or TeamSubscriptionKind.AntigravityCli;
+    private string _importCredentials = "";
+    private static bool IsCli(Choice c) => c.Kind is TeamSubscriptionKind.CodexCli or TeamSubscriptionKind.ClaudeCodeCli or TeamSubscriptionKind.AntigravityCli or TeamSubscriptionKind.OpenCodeCli;
     private Choice? _selected;
     private string _secret = "", _name = "", _url = "", _model = "", _extra = "", _type = "";
     private string? _workspace, _error;
@@ -217,7 +248,7 @@
         _selected = null;
         _manual = false;
         _cliStatus = null;
-        _url = _secret = _extra = "";
+        _url = _secret = _extra = _importCredentials = "";
         ResetCheck();
     }
 
@@ -225,21 +256,18 @@
     {
         TeamSubscriptionKind.CodexCli => "Sign in with ChatGPT",
         TeamSubscriptionKind.ClaudeCodeCli => "Sign in with Claude",
+        TeamSubscriptionKind.OpenCodeCli => "Set up OpenCode",
         _ => "Sign in with Google"
-    };
-
-    private static string ProviderIcon(Choice choice) => choice.Key switch
-    {
-        "codex" => "terminal",
-        "claude" => "sparkles",
-        "antigravity" => "bot",
-        "custom" => "server",
-        _ => "key"
     };
 
     private async Task OpenChoiceAsync(Choice choice)
     {
         Choose(choice);
+        if (_selected == choice && choice.Kind == TeamSubscriptionKind.OpenCodeCli)
+        {
+            await ListOpenCodeModelsAsync();
+            return;
+        }
         if (_selected == choice && IsCli(choice) && _cliStatus is { Available: true, SignedIn: false })
             await SignInAsync();
     }
@@ -254,9 +282,75 @@
         _name = choice.Name;
         if (IsCli(choice))
         {
-            _model = "auto";
+            _model = choice.Kind == TeamSubscriptionKind.OpenCodeCli
+                ? State.Catalog?.Subscriptions.FirstOrDefault(s => s.Kind == choice.Kind)?.DefaultModelId ?? ""
+                : "auto";
             CheckCli();
         }
+    }
+
+    private async Task ImportOpenCodeAsync()
+    {
+        if (_busy || State.Viewer is not { Role: WorkspaceRole.Owner } viewer ||
+            Optional<IWorkspaceCliLogin>() is not { } service) return;
+        var credentials = _importCredentials;
+        _importCredentials = "";
+        _busy = true;
+        _error = null;
+        var ct = _lifetime.Token;
+        try
+        {
+            if (!await IsCurrentAsync(viewer, ct)) return;
+            await service.ImportOpenCodeAsync(viewer, credentials, token => IsCurrentAsync(viewer, token), ct);
+            if (await IsCurrentAsync(viewer, ct))
+                _cliStatus = await service.StatusAsync(viewer, TeamSubscriptionKind.OpenCodeCli, ct);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            _error = "Couldn’t import credentials. Export them with the OpenCode CLI and try again.";
+        }
+        finally { _busy = false; }
+        if (_error is null)
+        {
+            if (State.Catalog?.Subscriptions.Any(s => s.Kind == TeamSubscriptionKind.OpenCodeCli && s.Enabled) == true)
+                _ = await State.RefreshModelsAsync();
+            await ListOpenCodeModelsAsync();
+        }
+    }
+
+    private void EnterOpenCodeModel()
+    {
+        _manual = true;
+        _error = null;
+    }
+
+    private async Task ListOpenCodeModelsAsync()
+    {
+        if (_busy || State.Viewer is not { Role: WorkspaceRole.Owner } viewer ||
+            Optional<IOpenCodeModelDiscovery>() is not { } discovery) return;
+        _busy = true;
+        _error = null;
+        var ct = _lifetime.Token;
+        try
+        {
+            if (!await IsCurrentAsync(viewer, ct)) return;
+            if (Optional<IWorkspaceCliLogin>() is { } service)
+                _cliStatus = await service.StatusAsync(viewer, TeamSubscriptionKind.OpenCodeCli, ct);
+            var models = await discovery.DiscoverAsync(viewer.WorkspaceId, ct);
+            if (!await IsCurrentAsync(viewer, ct)) return;
+            _manual = false;
+            _models = models.OrderByDescending(model => model.StartsWith("opencode/", StringComparison.Ordinal) &&
+                model.EndsWith("-free", StringComparison.Ordinal)).ToArray();
+            if (models.Count == 0) _error = "No models were listed. You can enter a model ID directly.";
+            else if (models.Count == 1) _model = models[0];
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
+        catch (InvalidOperationException)
+        {
+            _error = "OpenCode couldn’t list models. Import credentials or enter a model ID directly.";
+        }
+        finally { _busy = false; }
     }
 
     private void CheckCli()
@@ -364,24 +458,33 @@
                 if (_models.Count == 0) _error ??= "No models were listed. Enter a model ID manually.";
                 return;
             }
-            if (IsCli(choice))
+            if (IsCli(choice) && choice.Kind != TeamSubscriptionKind.OpenCodeCli)
             {
                 CheckCli();
                 if (_cliStatus is not { SignedIn: true, Available: true }) return;
             }
+            if (choice.Kind == TeamSubscriptionKind.OpenCodeCli && !_model.Trim().Contains('/'))
+            {
+                _error = "Choose a model or enter its provider/model ID.";
+                return;
+            }
             if (string.IsNullOrWhiteSpace(_model)) { _error = "Choose a model or enter its ID."; return; }
-            var key = choice.Key;
-            for (int i = 2; State.Catalog?.Subscriptions.Any(s => s.ProviderKey == key) == true; i++)
-                key = $"{choice.Key}-{i}";
+            var existing = choice.Kind == TeamSubscriptionKind.OpenCodeCli
+                ? State.Catalog?.Subscriptions.FirstOrDefault(s => s.Kind == choice.Kind)
+                : null;
+            var key = existing?.ProviderKey ?? choice.Key;
+            if (existing is null)
+                for (int i = 2; State.Catalog?.Subscriptions.Any(s => s.ProviderKey == key) == true; i++)
+                    key = $"{choice.Key}-{i}";
             var ids = _extra.Split([',', ' ', '\n'], StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries)
                 .Prepend(_model.Trim()).Distinct(StringComparer.Ordinal).ToArray();
             var request = new UpsertTeamSubscriptionRequest(key, _type, string.IsNullOrWhiteSpace(_name) ? choice.Name : _name.Trim(),
                 choice.Kind, string.IsNullOrWhiteSpace(_secret) ? null : _secret.Trim(),
                 string.IsNullOrWhiteSpace(_url) ? null : _url.Trim(), ids[0], ids, UseAsFirstDefault: true);
-            await teams.UpsertSubscriptionAsync(viewer, request, ct: ct);
+            await teams.UpsertSubscriptionAsync(viewer, request, existing?.SubscriptionId, ct);
             Back();
             await State.RefreshCatalogAsync();
-            if (choice.Kind == TeamSubscriptionKind.CodexCli) _ = await State.RefreshModelsAsync();
+            if (choice.Kind is TeamSubscriptionKind.CodexCli or TeamSubscriptionKind.OpenCodeCli) _ = await State.RefreshModelsAsync();
             State.ShowToast("success", $"{choice.Name} connected", null);
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
@@ -392,6 +495,7 @@
             {
                 "team_credential_vault_unavailable" => "The workspace vault is unavailable. Check Vault in Settings.",
                 "invalid_provider_url" or "provider_url_required" => "Enter an HTTP or HTTPS URL without credentials or query parameters.",
+                "invalid_opencode_model" => "Use provider/model IDs for OpenCode models.",
                 "duplicate_provider_key" => "Refresh this page and try adding the connection again.",
                 _ => "Check your key and model ID, then try again."
             };

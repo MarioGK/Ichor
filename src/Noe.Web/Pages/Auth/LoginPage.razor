@@ -13,17 +13,21 @@
     <link rel="icon" type="image/svg+xml" href="/icons/icon.svg" />
     <link rel="icon" type="image/png" href="/icons/icon-192.png" />
     <link rel="stylesheet" href="/css/tokens.css" />
+    <script nonce="@ScriptNonce" src="/js/noe-auth.js" defer></script>
     <style>
         * { box-sizing: border-box }
         body { margin: 0; background: var(--noe-bg,#000000); color: var(--noe-text,#ededed);
             font: 16px/1.45 "Instrument Sans",system-ui,sans-serif; color-scheme: dark;
-            min-height: 100svh; display: grid; place-items: center; padding: 24px 16px }
+            min-height: 100svh; display: grid; place-items: center; padding: 24px 16px;
+            background-image: radial-gradient(ellipse at 50% 0%, var(--noe-accent-soft), transparent 62%) }
         main { width: min(100%,26rem); min-width: 0; background: var(--noe-surface-1,#080808);
-            border: 1px solid var(--noe-border,#1f1f1f); border-radius: 16px; padding: clamp(22px,6vw,36px) }
+            border: 1px solid var(--noe-border,#1f1f1f); border-radius: 16px; padding: clamp(20px,6vw,36px); box-shadow: 0 16px 48px #0007 }
         header { display: flex; align-items: center; gap: 8px; font-size: 20px; font-weight: 650 }
+        .auth-logo { display: grid; place-items: center; width: 38px; height: 38px; border-radius: 10px;
+            background: var(--noe-accent-soft); color: var(--noe-accent) }
         h1 { font-size: 27px; letter-spacing: -.035em; line-height: 1.2; margin: 28px 0 8px }
         p, small { color: #aaa; margin: 0; font-size: 14px }
-        form, label { display: grid; gap: 7px; min-width: 0 }
+        form, label, .auth-password-field { display: grid; gap: 7px; min-width: 0 }
         form { margin-top: 24px; gap: 17px }
         label { font-size: 14px; font-weight: 500 }
         input, button { width: 100%; min-width: 0; min-height: 46px; border: 1px solid #383838;
@@ -32,6 +36,13 @@
         input[name=handle], input[name=token] { font-family: "JetBrains Mono",monospace }
         button { cursor: pointer; background: #3d9cff; border: none; color: #000; font-weight: 650; margin-top: 5px }
         button:hover { background: #65b1ff }
+        .auth-password { display: flex; align-items: stretch; gap: 6px }
+        .auth-password input { flex: 1 }
+        .auth-password button { width: auto; margin: 0; background: var(--noe-surface-2); color: inherit;
+            border: 1px solid #383838; font-size: 14px; font-weight: 500 }
+        .auth-password button:hover { background: var(--noe-surface-3) }
+        button[name=workspaceId] { overflow-wrap: anywhere }
+        input:focus { border-color: var(--noe-accent) }
         :focus-visible { outline: 2px solid #3d9cff; outline-offset: 3px }
         [role=alert] { color: #ff9f94; overflow-wrap: anywhere }
         a { color: #acd4ff; font-size: 14px; text-underline-offset: 3px; display: inline-block; margin-top: 20px }
@@ -40,6 +51,7 @@
 <body>
 <main>
     <header>
+        <span class="auth-logo">
         <svg aria-hidden="true" width="24" height="24" viewBox="0 0 512 512" fill="none">
             <defs>
                 <linearGradient id="login-noe-w" x1="47.62" y1="51.76" x2="268.42" y2="460.24" gradientUnits="userSpaceOnUse">
@@ -56,6 +68,7 @@
             <path d="M 47.62 440.92 V 71.08 Q 47.62 51.76 66.94 51.76 H 149.74 Q 159.4 51.76 164.92 60.04 L 279.74 214.05 L 209.08 267.04 L 135.94 169.52 V 440.92 Q 135.94 460.24 116.62 460.24 H 66.94 Q 47.62 460.24 47.62 440.92 Z" fill="url(#login-noe-w)" />
             <path d="M 464.38 71.08 V 440.92 Q 464.38 460.24 445.06 460.24 H 362.26 Q 352.6 460.24 347.08 451.96 L 232.26 297.95 L 302.92 244.96 L 376.06 342.48 V 71.08 Q 376.06 51.76 395.38 51.76 H 445.06 Q 464.38 51.76 464.38 71.08 Z" fill="url(#login-noe-b)" />
         </svg>
+        </span>
         Noe
     </header>
     <h1>@Title</h1>
@@ -100,14 +113,20 @@
                            maxlength="32" minlength="2" spellcheck="false" />
                 </label>
             }
-            <label>Password
-                <input type="password" name="passphrase" autocomplete="@(NewAccount ? "new-password" : "current-password")"
-                       required minlength="@(NewAccount ? 9 : 1)" maxlength="1024" />
+            <div class="auth-password-field">
+                <label for="auth-passphrase">Password</label>
+                <div class="auth-password">
+                    <input id="auth-passphrase" type="password" name="passphrase"
+                           autocomplete="@(NewAccount ? "new-password" : "current-password")"
+                           aria-describedby="@(NewAccount ? "auth-password-hint" : null)"
+                           required minlength="@(NewAccount ? 9 : 1)" maxlength="1024" />
+                    <button type="button" data-password-toggle aria-controls="auth-passphrase" hidden>Show password</button>
+                </div>
                 @if (NewAccount)
                 {
-                    <small>Use at least 9 characters. Letters or numbers are fine.</small>
+                    <small id="auth-password-hint">Use at least 9 characters. Letters or numbers are fine.</small>
                 }
-            </label>
+            </div>
             @if (Error is not null)
             {
                 <p role="alert">@Error</p>
@@ -128,6 +147,7 @@
 </html>
 
 @code {
+    [Parameter] public string? ScriptNonce { get; set; }
     [Parameter] public Noe.Contracts.Policy.WorkspaceDescriptor[] Workspaces { get; set; } = [];
     [Parameter] public string Action { get; set; } = "login";
     [Parameter] public string Next { get; set; } = "/";

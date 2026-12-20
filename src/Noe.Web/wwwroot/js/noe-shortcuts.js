@@ -213,6 +213,11 @@ function dispatchBinding(binding, event) {
 export function handleKeyDown(event) {
   if (!dotnet || event.defaultPrevented || event.isComposing || event.keyCode === 229) return null;
 
+  if (closestFrom(event.target, "#noe-shortcuts-dialog")) {
+    cancelChord();
+    return null;
+  }
+
   if (pendingChord) {
     const candidates = chordBindings.get(pendingChord) ?? [];
     cancelChord();
@@ -419,4 +424,10 @@ function writeShortcutOverrides(scope, overrides) {
   } catch {
     return "The browser could not save your shortcuts.";
   }
+}
+
+
+export function openShortcutsDialog() {
+  const dialog = document.getElementById("noe-shortcuts-dialog");
+  if (dialog && !dialog.open) dialog.showModal();
 }

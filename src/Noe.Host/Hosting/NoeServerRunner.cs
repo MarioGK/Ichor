@@ -49,7 +49,6 @@ using Noe.Mesh.Replication;
 using Noe.Mesh.Transport;
 using Noe.Policy.Service;
 using Noe.Primitives;
-using Noe.Provider.Antigravity;
 using Noe.Provider.OpenCode;
 using Noe.Provider.Pi;
 using Noe.Providers.Claude;
@@ -645,7 +644,6 @@ public sealed partial class NoeServerRunner : INoeServerRunner
         });
         services.AddNoePiProvider();
         services.AddNoeCodexProvider();
-        services.AddNoeAntigravityProvider();
         services.AddNoeOpenCodeProvider();
         services.AddNoeClaudeCodeProvider(o => o.ConfigDirectory = Path.Combine(root, "claude-config"));
         services.AddNoeProviders();

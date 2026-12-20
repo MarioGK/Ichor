@@ -1,5 +1,6 @@
 @* Command palette (T3 Code parity): Ctrl+K (noe-ui.js) plus global shortcuts from /js/noe-shortcuts.js.
    Prefixes scope the search: > commands, @ Project Bots, # threads, : settings, ? keyboard shortcuts. *@
+
 @if (State.IsPaletteOpen)
 {
     <div class="noe-blz-overlay" @onclick="Close"></div>
@@ -245,7 +246,8 @@
                 await OpenAsync(":");
                 return;
             case "palette.help" or "palette.help.mod":
-                await OpenAsync("?");
+                State.SetPaletteOpen(false);
+                await InvokeModuleVoidAsync(ShortcutsModule, "openShortcutsDialog");
                 return;
             case "project.next":
                 CycleProject(+1);
@@ -460,7 +462,7 @@
         yield return new("cmd-sidebar", "Toggle sidebar", "Command", PaletteScope.Commands, "#run:sidebar.toggle", Key("sidebar.toggle"), Group: "Commands");
         yield return new("cmd-back", "Go back", "Command", PaletteScope.Commands, "#run:nav.back", Key("nav.back"), Group: "Commands");
         yield return new("cmd-forward", "Go forward", "Command", PaletteScope.Commands, "#run:nav.forward", Key("nav.forward"), Group: "Commands");
-        yield return new("cmd-help", "Keyboard shortcuts", "Command", PaletteScope.Commands, "#scope:?", Key("palette.help"), Group: "Commands");
+        yield return new("cmd-help", "Keyboard shortcuts", "Command", PaletteScope.Commands, "#run:palette.help", Key("palette.help"), Group: "Commands");
         foreach (var team in State.Teams.Where(static t => !t.IsCurrent))
             yield return new("team-" + team.TeamId.Value, "Switch to team " + team.Name, "Team", PaletteScope.Commands, "#team:" + team.TeamId.Value, Group: "Teams");
 

@@ -169,8 +169,12 @@ public static class NoeAuthEndpoints
         WorkspaceDescriptor[]? workspaces = null)
     {
         var csrf = context.RequestServices.GetRequiredService<IAntiforgery>().GetAndStoreTokens(context);
+        string scriptNonce = Convert.ToBase64String(System.Security.Cryptography.RandomNumberGenerator.GetBytes(24));
+        context.Response.Headers.ContentSecurityPolicy =
+            $"{context.Response.Headers.ContentSecurityPolicy}; script-src 'nonce-{scriptNonce}'";
         return new RazorComponentResult<LoginPage>(new Dictionary<string, object?>
         {
+            [nameof(LoginPage.ScriptNonce)] = scriptNonce,
             [nameof(LoginPage.Workspaces)] = workspaces ?? [],
             [nameof(LoginPage.Action)] = action,
             [nameof(LoginPage.Next)] = next,

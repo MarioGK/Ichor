@@ -54,24 +54,31 @@
                 <div class="noe-ops__kpis">
                     <div class="noe-ops__kpi"><span class="noe-label">Active</span><strong class="noe-num">@sb.TotalActiveCount</strong></div>
                     <div class="noe-ops__kpi"><span class="noe-label">Sleeping</span><strong class="noe-num">@sb.TotalSleepingCount</strong></div>
-                    <div class="noe-ops__kpi"><span class="noe-label">Est. spend / month</span><strong class="noe-num">@Usd(sb.MonthlyEstimatedSpendUsd)
+                    <div class="noe-ops__kpi"><span class="noe-label">Est. spend / month</span><strong class="noe-num">@Usd(sb.MonthlyEstimatedSpendUsd)</strong>
                         @if (sb.MonthlyBudgetUsd > 0m)
                         {
-                            <span class="noe-faint">of @Usd(sb.MonthlyBudgetUsd)</span>
+                            <span class="noe-muted">@Usd(sb.MonthlyBudgetUsd) budget</span>
                         }
-                    </strong></div>
+                    </div>
                 </div>
                 @if (sb.Sandboxes.Count == 0)
                 {
                     <p class="noe-muted">No sandboxes have been reported for this workspace.</p>
                 }
-                <div class="noe-table-wrap">
-                    <table class="noe-table noe-table--compact">
+                <div class="noe-table-wrap noe-ops__inventory">
+                    <table class="noe-table noe-table--compact" role="table" aria-label="Sandbox inventory">
                         <thead><tr><th scope="col">Sandbox</th><th scope="col">Pool</th><th scope="col">State</th><th scope="col">Readiness</th><th scope="col" class="is-num">vCPU / GB</th><th scope="col" class="is-num">Threads</th></tr></thead>
                         <tbody>
                             @foreach (var s in sb.Sandboxes)
                             {
-                                <tr><td class="is-mono">@s.Name</td><td>@s.Pool</td><td>@s.State</td><td>@s.Readiness</td><td class="is-num">@s.Vcpus / @s.MemoryGb</td><td class="is-num">@s.ActiveThreadCount</td></tr>
+                                <tr role="row">
+                                    <td role="cell" class="is-mono">@s.Name</td>
+                                    <td role="cell" data-label="Pool">@s.Pool</td>
+                                    <td role="cell" data-label="State">@s.State</td>
+                                    <td role="cell" data-label="Readiness">@ReadinessLabel(s.Readiness)</td>
+                                    <td role="cell" data-label="vCPU / GB" class="is-num">@s.Vcpus / @s.MemoryGb</td>
+                                    <td role="cell" data-label="Threads" class="is-num">@s.ActiveThreadCount</td>
+                                </tr>
                             }
                         </tbody>
                     </table>
@@ -89,7 +96,7 @@
                         <article class="noe-ops__tile" data-health="@tile.Health.ToString().ToLowerInvariant()">
                             <span class="noe-label">@tile.Title</span>
                             <strong class="noe-num">@tile.Value</strong>
-                            <span class="noe-faint">@tile.Detail</span>
+                            <span class="noe-muted">@tile.Detail</span>
                         </article>
                     }
                 </div>
@@ -105,28 +112,34 @@
                 {
                     <p class="noe-muted">No event handlers are configured for projects in this workspace.</p>
                 }
-                <div class="noe-table-wrap">
-                    <table class="noe-table noe-table--compact">
+                <div class="noe-table-wrap noe-ops__inventory">
+                    <table class="noe-table noe-table--compact" role="table" aria-label="Event handlers">
                         <thead><tr><th scope="col">Handler</th><th scope="col" class="is-num">Version</th><th scope="col">Status</th><th scope="col" class="is-num">Runs / h</th><th scope="col" class="is-num">Failures</th></tr></thead>
                         <tbody>
                             @foreach (var h in ev.Handlers)
                             {
-                                <tr><td data-label="Handler" class="is-mono">@h.Name</td><td data-label="Version" class="is-num">v@(h.Version)</td><td data-label="Status">@EventsDisplayHelpers.HandlerStatusLabel(h.Status)</td><td data-label="Runs / h" class="is-num">@h.RunsLastHour</td><td data-label="Failures" class="is-num">@h.ConsecutiveFailures</td></tr>
+                                <tr role="row">
+                                    <td role="cell" class="is-mono">@h.Name</td>
+                                    <td role="cell" data-label="Version" class="is-num">v@(h.Version)</td>
+                                    <td role="cell" data-label="Status"><span class="noe-ops__handler-state" data-active="@(h.Status == Noe.Contracts.Events.EventHandlerStatus.Active ? "true" : "false")">@EventsDisplayHelpers.HandlerStatusLabel(h.Status)</span></td>
+                                    <td role="cell" data-label="Runs / h" class="is-num">@h.RunsLastHour</td>
+                                    <td role="cell" data-label="Failures" class="is-num">@h.ConsecutiveFailures</td>
+                                </tr>
                             }
                         </tbody>
                     </table>
                 </div>
-                <h2 class="noe-home__label">Recent events</h2>
+                <h3 class="noe-home__label">Recent events</h3>
                 @if (ev.RecentEvents.Count == 0)
                 {
                     <p class="noe-muted">No events recorded yet for this workspace.</p>
                 }
-                <ul class="noe-settings__list" role="list">
+                <ul class="noe-settings__list noe-ops__recent" role="list">
                     @foreach (var e in ev.RecentEvents)
                     {
                         <li class="noe-settings__row">
                             <span class="noe-settings__rowmain"><strong class="noe-blz-mono">@e.EventType</strong><span class="noe-faint">@e.Source · @e.Summary</span></span>
-                            <time class="noe-faint noe-blz-mono">@e.OccurredAt.UtcDateTime.ToString("HH:mm:ss", CultureInfo.InvariantCulture) UTC</time>
+                            <time class="noe-muted noe-blz-mono" datetime="@e.OccurredAt.UtcDateTime.ToString("O", CultureInfo.InvariantCulture)">@e.OccurredAt.UtcDateTime.ToString("MMM d, HH:mm", CultureInfo.InvariantCulture) UTC</time>
                         </li>
                     }
                 </ul>
@@ -146,8 +159,8 @@
                 else
                 {
                     var peak = an.CostSeries.Max(static p => p.Value);
-                    <figure class="noe-cost" aria-label="Estimated cost per day">
-                        <figcaption>Daily cost <span>@an.CostSeries.Count @(an.CostSeries.Count == 1 ? "day" : "days") with usage</span></figcaption>
+                    <figure class="noe-cost" aria-label="Estimated daily cost in US dollars">
+                        <figcaption>Daily cost (USD) <span>@an.CostSeries.Count @(an.CostSeries.Count == 1 ? "day" : "days") with usage</span></figcaption>
                         <div class="noe-cost-plot" aria-hidden="true">
                             <div class="noe-cost-axis"><span>@Usd(peak)</span><span>$0</span></div>
                             <div class="noe-cost-series">
@@ -183,8 +196,11 @@
                 break;
 
             case "onboarding":
-                <ol class="noe-voiceorder" role="list">
-                    @foreach (var (label, ready) in ReadinessItems)
+                var readiness = ReadinessItems.ToArray();
+                var readyCount = readiness.Count(static item => item.Ready);
+                <p class="noe-ops__readiness"><strong>@readyCount of @readiness.Length checks ready</strong></p>
+                <ol class="noe-voiceorder noe-ops__checklist" role="list">
+                    @foreach (var (label, ready) in readiness)
                     {
                         <li class="noe-voiceorder__item" data-available="@(ready ? "true" : "false")">
                             <span class="noe-mstep__box" data-state="@(ready ? "done" : "todo")" aria-hidden="true">@(ready ? "✓" : " ")</span>
@@ -245,7 +261,15 @@
         "analytics" => State.IsDemo ? "Noe model usage over 14 days." : "Noe model usage and estimated spend over the last 30 days.",
         "audit" => "Recorded workspace actions and outcomes.",
         "onboarding" => "What's left to make this node production-ready.",
-        _ => "Where workers run, and what they cost."
+        _ => "Worker environments, capacity and monthly spending."
+    };
+
+    private static string ReadinessLabel(GuestReadinessStage readiness) => readiness switch
+    {
+        GuestReadinessStage.ProcessAlive => "Process running",
+        GuestReadinessStage.StateSynchronized => "State synchronized",
+        GuestReadinessStage.ExecutionReady => "Ready to run",
+        _ => readiness.ToString()
     };
 
     private IEnumerable<(string Label, bool Ready)> ReadinessItems =>

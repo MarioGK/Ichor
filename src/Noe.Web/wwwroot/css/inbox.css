@@ -74,15 +74,30 @@
 .noe-app__footer .noe-team__create .noe-btn { width: auto; }
 .noe-rail-gear { justify-content: center; width: 36px; height: 36px; }
 .noe-app :is(.noe-rail-row,.noe-rail-gear,.noe-settings__tab,.noe-homebot):focus-visible { outline: 2px solid var(--noe-action); outline-offset: -2px; }
-.noe-home { max-width: 860px; padding-top: clamp(24px, 6vh, 72px); }
+.noe-blz-page.noe-home {
+  max-width: none;
+  margin-inline: 0;
+  padding-inline: clamp(16px, 2.5vw, 40px);
+  padding-top: clamp(24px, 3vh, 40px);
+}
 .noe-home__head { align-items: center; padding-bottom: 16px; border-bottom: 1px solid var(--noe-border); }
 .noe-home__grid { grid-template-columns: minmax(0,1fr); gap: 28px; }
 .noe-home .noe-home__label, .noe-home .noe-needspanel__head h2 { color: var(--noe-text-muted); font-size: 14px; font-weight: 600; letter-spacing: 0; }
 .noe-home .noe-needspanel__empty, .noe-home .noe-home__empty { padding: 6px 0; background: none; border: 0; color: var(--noe-text-faint); }
 .noe-home .noe-needspanel__list { display: grid; grid-template-columns: minmax(0,1fr); gap: 0; }
 .noe-home :is(.noe-needscard, .noe-home__mission) { padding: 14px 0; border: none; background: none; border-radius: 0; border-bottom: 1px solid var(--noe-border); }
-.noe-homebot { background: none; border: none; padding: 10px; margin-inline: -10px; }
-.noe-homebot time { font-size: 12px; }
+.noe-home .noe-homebot {
+  background: none;
+  border-color: transparent;
+}
+.noe-home .noe-homebot:hover,
+.noe-home .noe-homebot:focus-visible {
+  background: var(--noe-surface-2);
+  border-color: var(--noe-border);
+}
+.noe-homebot__name { overflow-wrap: anywhere; }
+.noe-homebot__meta { flex-wrap: wrap; }
+.noe-homebot time { flex: none; font-size: 12px; white-space: nowrap; }
 .noe-inbox-connect { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; color: var(--noe-text-muted); background: var(--noe-surface-1); padding: 14px 16px; border-radius: 10px; }
 .noe-inbox-connect strong { margin-left: auto; color: var(--noe-action); }
 .noe-settings-group { padding: 8px 10px 4px; }
@@ -107,7 +122,6 @@
   .noe-settings .noe-settings__tab { white-space: nowrap; flex-shrink: 0; }
   .noe-settings .noe-settings__tabs { flex-direction: row; overflow-x: auto; scrollbar-width: none; }
   .noe-settings .noe-settings__tab.is-active { border-color: var(--noe-border-strong); }
-  .noe-home { padding-top: 18px; }
   .noe-inbox-connect span { flex: 1; }
   .noe-inbox-connect strong { flex-basis: 100%; padding-left: 28px; }
 }

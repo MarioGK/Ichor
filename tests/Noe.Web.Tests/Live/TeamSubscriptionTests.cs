@@ -103,6 +103,33 @@ public sealed class TeamSubscriptionTests : IDisposable
     }
 
     [Fact]
+    public async Task OpenCodeDiscoverySharesWorkspaceCatalogWithoutMixingCliProviders()
+    {
+        var team = await Create("Local models");
+        var other = await Create("Separate workspace");
+        var codex = Substitute.For<ICodexModelDiscovery>();
+        codex.DiscoverAsync(team.WorkspaceId, Arg.Any<CancellationToken>())
+            .Returns(Task.FromResult<IReadOnlyList<string>>(["luna"]));
+        var openCode = Substitute.For<IOpenCodeModelDiscovery>();
+        openCode.DiscoverAsync(team.WorkspaceId, Arg.Any<CancellationToken>())
+            .Returns(Task.FromResult<IReadOnlyList<string>>(["opencode/quick-free", "unexpected"]));
+        var service = new TeamSubscriptionService(new(_db), _identity, _sessions,
+            discovery: codex, openCodeDiscovery: openCode);
+        await service.UpsertSubscriptionAsync(team,
+            new("codex", "codex-cli", "Codex", TeamSubscriptionKind.CodexCli, DefaultModelId: "auto"));
+        await service.UpsertSubscriptionAsync(team,
+            new("opencode", "opencode-cli", "OpenCode", TeamSubscriptionKind.OpenCodeCli,
+                DefaultModelId: "opencode/basic-free"));
+        Assert.True(await service.DiscoverModelsAsync(team, false));
+        var reopened = new TeamSubscriptionService(new(_db), _identity, _sessions);
+        var subscriptions = (await reopened.GetTeamCatalogAsync(team)).Subscriptions;
+        Assert.Equal(["auto", "luna"], subscriptions.Single(s => s.ProviderKey == "codex").Models.Select(m => m.ModelId));
+        Assert.Equal(["opencode/basic-free", "opencode/quick-free"],
+            subscriptions.Single(s => s.ProviderKey == "opencode").Models.Select(m => m.ModelId));
+        Assert.Empty((await reopened.GetTeamCatalogAsync(other)).EnabledModels);
+    }
+
+    [Fact]
     public async Task FirstConnectionPicksADefaultAndLeavesOtherTeamsAndLaterDefaultsAlone()
     {
         var a = await Create("A");

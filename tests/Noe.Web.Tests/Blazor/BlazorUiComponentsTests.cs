@@ -635,11 +635,11 @@ public sealed partial class BlazorUiComponentsTests
         var text = Text(html);
 
         AssertBlazorClean(html);
-        var model = text.IndexOf("Model Audio", StringComparison.Ordinal);
-        var browser = text.IndexOf("Browser STT", StringComparison.Ordinal);
-        var proxy = text.IndexOf("HomeLab STT Proxy", StringComparison.Ordinal);
+        var model = text.IndexOf("Model audio", StringComparison.Ordinal);
+        var browser = text.IndexOf("Browser speech recognition", StringComparison.Ordinal);
+        var proxy = text.IndexOf("HomeLab speech proxy", StringComparison.Ordinal);
         Assert.True(model >= 0 && model < browser && browser < proxy);
-        Assert.Contains("Test stt-proxy", text, StringComparison.Ordinal);
+        Assert.Contains("Test connection", text, StringComparison.Ordinal);
         Assert.Contains("whisper-large-v3", text, StringComparison.Ordinal);
         Assert.Contains("data-tier=\"model-audio\" data-available=\"true\"", html, StringComparison.Ordinal);
     }

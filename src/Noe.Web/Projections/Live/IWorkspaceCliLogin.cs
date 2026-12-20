@@ -15,6 +15,13 @@ public interface IWorkspaceCliLogin
 {
     WorkspaceCliStatus Status(ViewerContext viewer, TeamSubscriptionKind kind);
 
+    Task<WorkspaceCliStatus> StatusAsync(ViewerContext viewer, TeamSubscriptionKind kind, CancellationToken ct) =>
+        Task.FromResult(Status(viewer, kind));
+
+    Task ImportOpenCodeAsync(ViewerContext viewer, string credentials,
+        Func<CancellationToken, Task<bool>> sessionIsCurrent, CancellationToken ct) =>
+        Task.FromException(new NotSupportedException());
+
     Task SignInAsync(ViewerContext viewer, TeamSubscriptionKind kind,
         Func<CliLoginPrompt, CancellationToken, Task<string?>> prompt,
         Func<CancellationToken, Task<bool>> sessionIsCurrent, CancellationToken ct);

@@ -101,7 +101,8 @@
                     <button type="button" role="radio" aria-checked="@(selected ? "true" : "false")"
                             class="noe-vcomposer__pickitem" data-model="@option.ModelId" data-provider="@option.ProviderKey"
                             disabled="@(!CanChooseModel)" @onclick="() => SelectModelAsync(option)">
-                        <span>@option.DisplayName
+                        <ProviderBrand Provider="@ModelProviderType(option.ProviderKey)" Fallback="cpu" />
+                        <span class="noe-vcomposer__picklabel">@option.DisplayName
                             @if (option == State.WorkspaceModel) { <span class="noe-default-badge">Default</span> }
                             <small>@ModelProviderLabel(option.ProviderKey)@(option.SupportsAudioInput ? " · Audio" : "")</small></span>
                         @if (selected) { <NoeIcon Name="check" Size="NoeSize.Sm" /> }
@@ -133,11 +134,11 @@
         {
             <p role="alert">The saved model is unavailable. Choose another model to continue.</p>
         }
-        @if (HasCodexModels)
+        @if (HasDiscoverableModels)
         {
             <div class="noe-model-discovery">
                 <button type="button" class="noe-btn noe-btn--ghost noe-btn--sm noe-blz-touch" disabled="@_refreshingModels" @onclick="RefreshModelsAsync">
-                    @(_refreshingModels ? "Refreshing…" : "Refresh Codex models")
+                    @(_refreshingModels ? "Refreshing…" : HasOpenCodeModels ? "Refresh models" : "Refresh Codex models")
                 </button>
                 <span role="status">@_modelRefreshStatus</span>
             </div>
@@ -418,7 +419,7 @@
                         popovertarget="@_pickerId" aria-haspopup="dialog" aria-controls="@_pickerId" aria-keyshortcuts="Control+Shift+M Meta+Shift+M"
                         aria-label="@($"Change bot model, {ActiveModelLabel}")" data-effort="@_effort.ToLowerInvariant()"
                         title="@(HasModels ? $"{ActiveProviderKey} · {ActiveModelLabel} · {_effort} effort · Ctrl/Cmd+Shift+M" : "Connect a provider · Ctrl/Cmd+Shift+M")">
-                    <NoeIcon Name="cpu" Size="NoeSize.Xs" />
+                    <ProviderBrand Provider="@ModelProviderType(ActiveProviderKey)" Fallback="cpu" Compact="true" />
                     <span class="noe-blz-mono noe-vcomposer__modelname">@ActiveModelLabel</span>
                     <span class="noe-vcomposer__effort noe-faint" hidden="@(!HasModels)" data-effort="@_effort.ToLowerInvariant()">
                         <span class="noe-vcomposer__effortfull">· @_effort</span>
@@ -638,8 +639,14 @@
     private bool _refreshingModels;
     private string? _modelRefreshStatus;
 
-    private bool HasCodexModels => State.Catalog?.Subscriptions.Any(s =>
-        s.Enabled && s.Kind == TeamSubscriptionKind.CodexCli) == true;
+    private bool HasOpenCodeModels => State.Catalog?.Subscriptions.Any(s =>
+        s.Enabled && s.Kind == TeamSubscriptionKind.OpenCodeCli) == true;
+
+    private bool HasDiscoverableModels => State.Catalog?.Subscriptions.Any(s =>
+        s.Enabled && s.Kind is (TeamSubscriptionKind.CodexCli or TeamSubscriptionKind.OpenCodeCli)) == true;
+
+    private string ModelProviderType(string key) =>
+        State.Catalog?.Subscriptions.FirstOrDefault(s => s.ProviderKey == key)?.ProviderType ?? key;
 
     private string ModelProviderLabel(string key) =>
         State.Catalog?.Subscriptions.FirstOrDefault(s => s.ProviderKey == key)?.DisplayName ?? key;
@@ -653,7 +660,7 @@
         {
             var refreshed = await State.RefreshModelsAsync();
             if (IsCurrent)
-                _modelRefreshStatus = refreshed ? "Codex models refreshed." : "Couldn’t refresh. Showing saved models.";
+                _modelRefreshStatus = refreshed ? "Models refreshed." : "Couldn’t refresh. Showing saved models.";
         }
         finally { _refreshingModels = false; }
     }
@@ -780,7 +787,7 @@
             Text = draft;
         if (probe is not null || !string.IsNullOrEmpty(draft))
             StateHasChanged();
-        if (HasCodexModels)
+        if (HasDiscoverableModels)
             await State.DiscoverModelsAsync();
     }
 

@@ -16,6 +16,8 @@ public sealed record NativeCliOptions
     /// <summary>Claude Code CLI executable: an absolute path, or a name looked up on the host <c>PATH</c>.</summary>
     public string ClaudeExecutable { get; init; } = "claude";
 
+    public string OpenCodeExecutable { get; init; } = "opencode";
+
     public string AntigravityExecutable { get; init; } = "agy";
 
     /// <summary>Longest wait between two output lines. CLIs report whole items, so this is generous.</summary>
@@ -149,9 +151,7 @@ public abstract class NativeCliModelClient : INoeModelClient, IDisposable
         }
 
         var secret = string.IsNullOrWhiteSpace(request.Credential?.Value) ? null : request.Credential!.Value!.Trim();
-        if (Cli == NativeCliKind.Antigravity
-            ? secret is not null || !Homes.AntigravitySignedIn(executable, workspace)
-            : secret is null && !Homes.HasLogin(workspace, Cli))
+        if (!CanAuthenticate(executable, workspace, secret))
         {
             throw new NoeModelException(NoeModelErrorKind.Auth,
                 $"No {DisplayName} account is signed in for this workspace.");
@@ -416,6 +416,11 @@ public abstract class NativeCliModelClient : INoeModelClient, IDisposable
     protected abstract void ConfigureEnvironment(IDictionary<string, string?> env, string home, string? secret);
 
     private protected abstract NativeCliDecoder CreateDecoder(string? secret);
+
+    protected virtual bool CanAuthenticate(string executable, WorkspaceId workspace, string? secret) =>
+        Cli == NativeCliKind.Antigravity
+            ? secret is null && Homes.AntigravitySignedIn(executable, workspace)
+            : secret is not null || Homes.HasLogin(workspace, Cli);
 
     protected virtual string EncodePrompt(string prompt) => prompt;
 

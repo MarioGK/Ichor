@@ -24,7 +24,6 @@
     <ProjectReference Include="../Noe.Sandboxes/Noe.Sandboxes.csproj" />
     <ProjectReference Include="../Noe.Execution/Noe.Execution.csproj" />
     <ProjectReference Include="../Noe.Provider.OpenCode/Noe.Provider.OpenCode.csproj" />
-    <ProjectReference Include="../Noe.Provider.Antigravity/Noe.Provider.Antigravity.csproj" />
     <ProjectReference Include="../Noe.Provider.Pi/Noe.Provider.Pi.csproj" />
     <ProjectReference Include="../Noe.Providers/Noe.Providers.csproj" />
     <ProjectReference Include="../Noe.Compaction/Noe.Compaction.csproj" />

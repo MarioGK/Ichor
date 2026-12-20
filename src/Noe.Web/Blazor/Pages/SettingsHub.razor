@@ -30,7 +30,7 @@
 
     @{
         var teams = FilterRows(State.Teams, "Teams workspaces create team switch account", t => $"{t.Name} {t.MyRole}");
-        var providers = FilterRows(Subscriptions, "Team provider subscriptions credentials display name base URL login sign in OpenAI Gemini Claude Codex Antigravity Google Anthropic Mistral xAI API key",
+        var providers = FilterRows(Subscriptions, "Team provider subscriptions credentials display name base URL login sign in OpenAI Gemini Claude Codex Antigravity OpenCode Google Anthropic Mistral xAI API key",
             s => $"{s.DisplayName} {s.ProviderKey} {s.ProviderType} {KindLabel(s.Kind)} {s.ApiBaseUrl}");
         var models = FilterRows(State.Catalog?.EnabledModels, "Models enabled models & defaults bot coding compaction",
             m => $"{m.DisplayName} {m.ProviderKey} {m.ModelId} {(m.SupportsAudioInput ? "audio input" : "")}");
@@ -104,7 +104,16 @@
 
             case "preferences":
                 <PersonalPreferences />
-                <KeyboardShortcutsSettings />
+                <article class="noe-card" data-settings-card="shortcuts">
+                    <header class="noe-card__header">
+                        <div>
+                            <h2 class="noe-card__title">Keyboard shortcuts</h2>
+                            <p class="noe-card__subtitle">Find and edit shortcuts for this browser.</p>
+                        </div>
+                        <button type="button" class="noe-btn" aria-haspopup="dialog" aria-controls="noe-shortcuts-dialog"
+                                @onclick="OpenShortcutsDialogAsync">View shortcuts</button>
+                    </header>
+                </article>
                 <ArchivedThreads @key="State.CurrentWorkspaceId" />
                 break;
             case "reviews":
@@ -140,7 +149,7 @@
                                 <li class="noe-settings__row" data-enabled="@(sub.Enabled ? "true" : "false")" @key="sub.SubscriptionId">
                                     <span class="noe-settings__rowmain">
                                         <strong class="noe-models-connection-name">
-                                            <NoeIcon Name="@(sub.HasCredential ? "key" : "terminal")" Size="NoeSize.Sm" />
+                                            <ProviderBrand Provider="@sub.ProviderType" Fallback="@(sub.HasCredential ? "key" : "terminal")" />
                                             @sub.DisplayName
                                         </strong>
                                         <span class="noe-faint">
@@ -211,7 +220,7 @@
                                     <label class="noe-field"><span class="noe-label">Default model</span><input class="noe-input noe-blz-mono" @bind="draft.DefaultModel" /></label>
                                     <label class="noe-field"><span class="noe-label">Enabled models (comma separated)</span><input class="noe-input noe-blz-mono" @bind="draft.Models" /></label>
                                 </div>
-                                @if (draft.Kind is TeamSubscriptionKind.CodexCli or TeamSubscriptionKind.ClaudeCodeCli or TeamSubscriptionKind.AntigravityCli)
+                                @if (draft.Kind is TeamSubscriptionKind.CodexCli or TeamSubscriptionKind.ClaudeCodeCli or TeamSubscriptionKind.AntigravityCli or TeamSubscriptionKind.OpenCodeCli)
                                 {
                                     <p class="noe-help">CLI subscriptions use the account signed in to this workspace.</p>
                                 }
@@ -336,14 +345,14 @@
                     <header class="noe-card__header">
                         <div>
                             <h2 class="noe-card__title">Voice input order</h2>
-                            <p class="noe-card__subtitle">The composer uses the first available tier, strictly in this order.</p>
+                            <p class="noe-card__subtitle">Noe uses the first available option when you record a message.</p>
                         </div>
                     </header>
                     <ol class="noe-voiceorder" role="list">
                         <li class="noe-voiceorder__item" hidden="@(!audio)" data-tier="model-audio" data-available="@(_voice?.ModelSupportsAudio == true ? "true" : "false")">
                             <span class="noe-voice__tiernum noe-num">1</span>
                             <span class="noe-settings__rowmain">
-                                <strong>Model Audio</strong>
+                                <strong>Model audio</strong>
                                 <span class="noe-faint">
                                     @(_voice?.ModelSupportsAudio == true ? "Active model accepts audio" : "Active model is text-only")
                                     @if (_voice?.ActiveModelId is { } m) { <span class="noe-blz-mono"> · @m</span> }
@@ -353,21 +362,21 @@
                         <li class="noe-voiceorder__item" hidden="@(!browser)" data-tier="browser-stt" data-available="@(_browserStt == true ? "true" : "false")">
                             <span class="noe-voice__tiernum noe-num">2</span>
                             <span class="noe-settings__rowmain">
-                                <strong>Browser STT</strong>
+                                <strong>Browser speech recognition</strong>
                                 <span class="noe-faint">@(_browserStt switch { true => "Web Speech recognition available in this browser", false => "Not available in this browser", _ => "Checking this browser…" })</span>
                             </span>
                         </li>
                         <li class="noe-voiceorder__item" hidden="@(!proxy)" data-tier="homelab-proxy" data-available="@(_voice?.HomeLabProxyConfigured == true ? "true" : "false")">
                             <span class="noe-voice__tiernum noe-num">3</span>
                             <span class="noe-settings__rowmain">
-                                <strong>HomeLab STT Proxy</strong>
+                                <strong>HomeLab speech proxy</strong>
                                 <span class="noe-faint">
                                     @(_voice?.HomeLabProxyConfigured == true ? "Configured" : "Not configured")
                                     @if (_voice?.HomeLabProxyModel is { } pm) { <span class="noe-blz-mono"> · @pm</span> }
                                 </span>
                             </span>
                             <button type="button" class="noe-btn noe-btn--sm noe-blz-touch" disabled="@_testingProxy" @onclick="TestProxyAsync">
-                                @(_testingProxy ? "Testing…" : "Test stt-proxy")
+                                @(_testingProxy ? "Testing…" : "Test connection")
                             </button>
                         </li>
                     </ol>
@@ -408,7 +417,7 @@
                     @if (repos.Rows.Count == 0)
                     {
                         <SettingsEmptyState Kind="repositories" Icon="git-branch" Title="No repositories attached"
-                                            Body="@(State.Projects.Count == 0 ? "Create a project first, then attach the repositories its bot works in." : "Attach a repository to this project with the checklist below.")" />
+                                            Body="@(State.Projects.Count == 0 ? "Create a project first, then attach the repositories its bot works in." : "Choose Attach repo below and select a repository for this project.")" />
                     }
                     <ul class="noe-settings__list" role="list">
                         @foreach (var repo in repos.Rows)
@@ -531,7 +540,7 @@
                         @if (shares.Rows.Count == 0)
                         {
                             <SettingsEmptyState Kind="shares" Icon="share-2" Title="No shared links yet"
-                                                Body="Links you share from a thread or review appear here, and you can see which are still active." />
+                                                Body="Share a thread or review to see its link and status here." />
                         }
                         <ul class="noe-settings__list" role="list">
                             @foreach (var share in shares.Rows)
@@ -553,6 +562,9 @@
 </div>
 
 @code {
+    private Task OpenShortcutsDialogAsync() =>
+        InvokeModuleVoidAsync("/js/noe-shortcuts.js", "openShortcutsDialog");
+
     private static string SearchTerms(string key) => key switch
     {
         "preferences" => "chat editor font size display spacing density timestamps sidebar badge send Enter keyboard shortcuts archive archived restore threads",
@@ -785,7 +797,7 @@
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
         if (Current == "team" && _discoveredWorkspace != State.CurrentWorkspaceId &&
-            Subscriptions.Any(s => s.Enabled && s.Kind == TeamSubscriptionKind.CodexCli && !s.HasCredential))
+            Subscriptions.Any(s => s.Enabled && s.Kind is (TeamSubscriptionKind.CodexCli or TeamSubscriptionKind.OpenCodeCli) && !s.HasCredential))
         {
             _discoveredWorkspace = State.CurrentWorkspaceId;
             await State.DiscoverModelsAsync();
@@ -898,6 +910,7 @@
         TeamSubscriptionKind.CodexCli => "Codex CLI",
         TeamSubscriptionKind.ClaudeCodeCli => "Claude Code CLI",
         TeamSubscriptionKind.AntigravityCli => "Antigravity CLI",
+        TeamSubscriptionKind.OpenCodeCli => "OpenCode CLI",
         _ => kind.ToString()
     };
 

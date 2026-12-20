@@ -43,7 +43,16 @@ public sealed class WorkspaceFleetServersTests
                 service.AddAsync(first, "Invalid user", FleetConnectionKind.Ssh, "builder", "a; touch /tmp/x", 22));
             await Assert.ThrowsAsync<LiveCommandException>(() =>
                 service.AddAsync(first, "Invalid host", FleetConnectionKind.NetBird, "https://builder", null, 22));
+            var fingerprint = new string('c', 64);
+            await Assert.ThrowsAsync<LiveCommandException>(() => service.PairAsync(second, server.Id, fingerprint));
+            await Assert.ThrowsAsync<LiveCommandException>(() => service.PairAsync(first, server.Id, "invalid"));
+            Assert.Null(service.ResolveReporter(fingerprint));
+            await service.PairAsync(first, server.Id, fingerprint);
+            Assert.True(Assert.Single(await service.ListAsync(first)).Paired);
+            Assert.Equal(new FleetReporterIdentity(first.WorkspaceId, server.Id, server.Name), service.ResolveReporter(fingerprint));
+            await Assert.ThrowsAsync<LiveCommandException>(() => service.PairAsync(first, server.Id, new string('b', 64)));
             Assert.True(await service.RemoveAsync(first, server.Id));
+            Assert.Null(service.ResolveReporter(fingerprint));
             Assert.Empty(await service.ListAsync(first));
         }
         finally

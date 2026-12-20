@@ -21,6 +21,7 @@ public static class NoeNativeAgentsServiceCollectionExtensions
         services.TryAddSingleton(new NoeAgentSessionStore(Path.Combine(dataDirectory, "agents")));
         services.TryAddSingleton<Providers.NativeCliAccountHomes>();
         services.TryAddSingleton<IWorkspaceCliLogin, Providers.WorkspaceCliLogin>();
+        services.TryAddSingleton<IOpenCodeModelDiscovery, Providers.OpenCodeModelDiscovery>();
         services.TryAddSingleton<ICodexModelDiscovery, Providers.CodexModelDiscovery>();
         services.TryAddSingleton(new NoeCompactionOptions());
         services.TryAddSingleton<NoeAgentTools>();

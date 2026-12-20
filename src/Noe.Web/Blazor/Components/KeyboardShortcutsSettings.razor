@@ -1,27 +1,39 @@
-<article class="noe-card" data-settings-card="shortcuts">
-    <header class="noe-card__header">
-        <div>
-            <h2 class="noe-card__title">Keyboard shortcuts</h2>
-            <p class="noe-card__subtitle">Shortcuts apply to your account in this browser. Use forms like <code>mod+shift+j</code>, <code>alt+2</code>, or <code>g u</code>.</p>
-        </div>
-        <button class="noe-btn" type="button" disabled="@(!_ready)" @onclick="ResetAsync">Reset defaults</button>
+<dialog id="noe-shortcuts-dialog" class="noe-shortcuts-dialog" aria-labelledby="noe-shortcuts-title">
+    <header class="noe-shortcuts-dialog__header">
+        <h2 id="noe-shortcuts-title">Keyboard shortcuts</h2>
+        <form method="dialog">
+            <button class="noe-btn noe-btn--ghost noe-btn--icon noe-blz-touch" type="submit" aria-label="Close keyboard shortcuts">
+                <NoeIcon Name="x" Size="NoeSize.Sm" />
+            </button>
+        </form>
     </header>
-    <div role="status">@_message</div>
-    <label class="noe-field">Find a shortcut
-        <input class="noe-input" type="search" @bind="_query" @bind:event="oninput" />
+    <label class="noe-field">
+        <span class="noe-label">Find a shortcut</span>
+        <input class="noe-input" type="search" autofocus placeholder="Search by action or key" @bind="_query" @bind:event="oninput" />
     </label>
-    @foreach (var shortcut in MatchingShortcuts)
-    {
-        <div class="noe-field" @key="shortcut.Id">
-            <label>
-                @shortcut.Label <span class="noe-muted">· @shortcut.Group</span>
+    <div class="noe-shortcuts-dialog__list">
+        @foreach (var shortcut in MatchingShortcuts)
+        {
+            <label class="noe-shortcuts-dialog__row" @key="(shortcut.Id, _inputRevision)">
+                <span>@shortcut.Label <small class="noe-muted">@shortcut.Group</small></span>
                 <input class="noe-input noe-blz-mono" value="@Keys(shortcut)" maxlength="40"
                        disabled="@(!_ready || shortcut.Id == "palette.all")"
                        @onchange="e => SaveAsync(shortcut, e.Value?.ToString())" />
             </label>
+        }
+        @if (!MatchingShortcuts.Any())
+        {
+            <p class="noe-muted">No shortcuts match your search.</p>
+        }
+    </div>
+    <footer class="noe-shortcuts-dialog__footer">
+        <div>
+            <p class="noe-muted">Use <code>mod+shift+j</code>, <code>alt+2</code>, or <code>g u</code>. Mod means Ctrl or Cmd.</p>
+            <div role="status">@_message</div>
         </div>
-    }
-</article>
+        <button class="noe-btn" type="button" disabled="@(!_ready)" @onclick="ResetAsync">Reset defaults</button>
+    </footer>
+</dialog>
 
 @code {
     private const string Module = "/js/noe-shortcuts.js";
@@ -29,19 +41,23 @@
     private string _query = "";
     private string? _message;
     private bool _ready;
+    private string? _loadedScope;
+    private int _inputRevision;
 
     private string? Scope => State.Viewer?.UserId.Value;
     private IEnumerable<PaletteShortcut> MatchingShortcuts => CommandPaletteCatalog.Shortcuts.Where(
-        s => s.Label.Contains(_query, StringComparison.OrdinalIgnoreCase)
-             || s.Group.Contains(_query, StringComparison.OrdinalIgnoreCase));
+        s => s.Label.Contains(_query.Trim(), StringComparison.OrdinalIgnoreCase)
+             || s.Group.Contains(_query.Trim(), StringComparison.OrdinalIgnoreCase)
+             || Keys(s).Contains(_query.Trim(), StringComparison.OrdinalIgnoreCase));
 
     private string Keys(PaletteShortcut shortcut) => _overrides.GetValueOrDefault(shortcut.Id, shortcut.Keys);
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
-        if (!firstRender || Scope is null) return;
+        if (!firstRender && _loadedScope == Scope) return;
+        _loadedScope = Scope;
         await ReloadAsync();
-        _ready = true;
+        _ready = Scope is not null;
         StateHasChanged();
     }
 
@@ -55,6 +71,7 @@
             string.IsNullOrWhiteSpace(value) || value == shortcut.Keys ? null : value);
         _message = error == "" ? "Shortcut saved." : error ?? "Shortcut could not be saved.";
         await ReloadAsync();
+        if (error != "") _inputRevision++;
     }
 
     private async Task ResetAsync()
@@ -62,5 +79,6 @@
         var error = await InvokeModuleAsync<string>(Module, "resetShortcuts", Scope);
         _message = error == "" ? "Default shortcuts restored." : error ?? "Shortcuts could not be reset.";
         await ReloadAsync();
+        if (error != "") _inputRevision++;
     }
 }

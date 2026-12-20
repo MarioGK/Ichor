@@ -4,7 +4,7 @@
 <section class="audit-log" aria-label="Workspace audit activity">
     @if (Entries.Count == 0)
     {
-        <p class="noe-muted">No audit entries recorded yet for this workspace.</p>
+        <p class="audit-empty noe-muted">No audit entries recorded yet for this workspace.</p>
     }
     else
     {
@@ -31,12 +31,15 @@
         <p class="noe-muted audit-count" role="status">Showing @groups.Sum(group => group.Count()) of @Entries.Count recent entries · UTC</p>
         @if (groups.Length == 0)
         {
-            <p class="noe-muted">No entries match these filters.</p>
+            <div class="audit-empty">
+                <p class="noe-muted">No entries match these filters.</p>
+                <button type="button" class="noe-btn noe-btn--sm" @onclick="ClearFilters">Clear filters</button>
+            </div>
         }
         @foreach (var group in groups)
         {
             <section class="audit-day">
-                <h2>@group.Key.ToString("MMMM d, yyyy", CultureInfo.InvariantCulture)</h2>
+                <h3><time datetime="@group.Key.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)">@group.Key.ToString("MMMM d, yyyy", CultureInfo.InvariantCulture)</time></h3>
                 <ul class="audit-entries" role="list">
                     @foreach (var entry in group)
                     {
@@ -47,11 +50,17 @@
                                 <summary>
                                     <span class="audit-event">
                                         <strong>@ActionLabel(entry.Action)</strong>
-                                        <span class="audit-target noe-muted">@entry.TargetRef</span>
-                                        <span class="audit-actor noe-muted">@(entry.ActorUserId?.Value ?? "System")</span>
+                                        <span class="audit-meta noe-muted">
+                                            <span class="audit-actor">@(entry.ActorUserId?.Value ?? "System")</span>
+                                            @if (!string.IsNullOrWhiteSpace(entry.TargetRef))
+                                            {
+                                                <span aria-hidden="true">→</span>
+                                                <span class="audit-target">@entry.TargetRef</span>
+                                            }
+                                        </span>
                                     </span>
                                     <span class="audit-outcome" data-tone="@Tone(entry.Outcome)">@entry.Outcome</span>
-                                    <time class="noe-muted" datetime="@entry.OccurredAt.ToString("O", CultureInfo.InvariantCulture)">@entry.OccurredAt.UtcDateTime.ToString("HH:mm", CultureInfo.InvariantCulture)</time>
+                                    <time class="noe-muted" datetime="@entry.OccurredAt.ToString("O", CultureInfo.InvariantCulture)">@entry.OccurredAt.UtcDateTime.ToString("HH:mm:ss", CultureInfo.InvariantCulture)</time>
                                     <span class="audit-chevron" aria-hidden="true"></span>
                                 </summary>
                                 <dl class="audit-details">
@@ -78,6 +87,12 @@
     [Parameter, EditorRequired] public IReadOnlyList<AuditEntryProjection> Entries { get; set; } = [];
     private string _query = "";
     private string _outcome = "";
+
+    private void ClearFilters()
+    {
+        _query = "";
+        _outcome = "";
+    }
 
     private bool Matches(AuditEntryProjection entry, string[] terms)
     {
