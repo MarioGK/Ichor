@@ -558,10 +558,12 @@
             State.ShowToast("success", $"{label} signed in", null);
             return;
         }
-        await SubmitAsync();
+        await SaveConnectionAsync(verifiedAgyLogin: choice.Kind == TeamSubscriptionKind.AntigravityCli);
     }
 
-    private async Task SubmitAsync()
+    private Task SubmitAsync() => SaveConnectionAsync(verifiedAgyLogin: false);
+
+    private async Task SaveConnectionAsync(bool verifiedAgyLogin)
     {
         if (_login is not null) { ConfirmCode(); return; }
         if (_busy || _selected is not { } choice || _workspace != State.CurrentWorkspaceId ||
@@ -595,8 +597,14 @@
             }
             if (IsCli(choice) && choice.Kind != TeamSubscriptionKind.OpenCodeCli)
             {
-                CheckCli();
-                if (_cliStatus is not { SignedIn: true, Available: true }) return;
+                // Automatic submission just checked the promoted AGY home. Manual saves still recheck it.
+                if (!verifiedAgyLogin || choice.Kind != TeamSubscriptionKind.AntigravityCli) CheckCli();
+                if (_cliStatus is not { SignedIn: true, Available: true })
+                {
+                    if (choice.Kind == TeamSubscriptionKind.AntigravityCli)
+                        _error = "Noe couldn’t verify the Antigravity account. Check your connection and sign in again.";
+                    return;
+                }
             }
             if (choice.Kind == TeamSubscriptionKind.OpenCodeCli && !_model.Trim().Contains('/'))
             {
