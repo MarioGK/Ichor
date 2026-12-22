@@ -142,6 +142,9 @@ public sealed class QuorumAuthorityLog : IAuthorityLog, IHostedService, IAsyncDi
                         LowerValue = _options.LowerElectionTimeoutMs,
                         UpperValue = _options.UpperElectionTimeoutMs
                     },
+                    // The default follows the election timeout. A snapshot install that outlasts it leaves the leader
+                    // and the rejoining voter waiting for each other, and that voter never catches up.
+                    RequestTimeout = _options.OperationTimeout,
                     HeartbeatThreshold = _options.HeartbeatThreshold,
                     MaxReplicationLag = 128,
                     // Failure detection must never shrink this deployment's voting set.

@@ -177,7 +177,8 @@ public sealed class ModeBRaftAuthorityTests
     [Fact]
     public async Task Witness_elects_successor_and_resumed_old_leader_cannot_dispatch_a_paused_intent()
     {
-        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(12));
+        // About 2 s alone, up to 10 s when the full suite takes the CPU.
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
         var ct = timeout.Token;
         await using var cluster = new Cluster(snapshotInterval: 2);
         await cluster.StartAsync(ct);
