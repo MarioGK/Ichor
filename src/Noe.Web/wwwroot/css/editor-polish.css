@@ -191,7 +191,6 @@
 .noe-sidepane .noe-drive .noe-drive__file.is-active {
   background: var(--noe-action-soft);
   color: var(--noe-text);
-  box-shadow: inset 2px 0 0 var(--noe-action);
 }
 
 .noe-drive__chevron {

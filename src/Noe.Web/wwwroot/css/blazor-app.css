@@ -37,9 +37,7 @@
 
 .noe-blz-page {
   width: 100%;
-  max-width: 1180px;
-  margin: 0 auto;
-  padding: var(--noe-space-6) var(--noe-space-6) var(--noe-space-12);
+  padding: var(--noe-page-py) var(--noe-page-px) var(--noe-space-10);
   min-width: 0;
 }
 
@@ -198,7 +196,6 @@
 
 .noe-projlist__item.is-active {
   background: var(--noe-surface-3);
-  box-shadow: inset 2px 0 0 var(--noe-project-accent, var(--noe-accent));
 }
 
 .noe-projlist__mono,
@@ -444,8 +441,8 @@
   display: flex;
   align-items: center;
   gap: var(--noe-space-3);
-  min-height: 64px;
-  padding: var(--noe-space-3) var(--noe-card-px);
+  min-height: 48px;
+  padding: var(--noe-space-2) var(--noe-card-px);
   color: var(--noe-text);
   text-decoration: none;
   transition: background-color var(--noe-dur) var(--noe-ease);
@@ -465,9 +462,9 @@
 }
 
 .noe-home .noe-homebot__avatar {
-  width: var(--noe-space-10);
-  height: var(--noe-space-10);
-  border-radius: var(--noe-radius-md);
+  width: 28px;
+  height: 28px;
+  border-radius: var(--noe-radius-sm);
   font-size: var(--noe-text-xs);
 }
 
@@ -482,6 +479,12 @@
 .noe-homebot__name {
   font-weight: 600;
   overflow-wrap: anywhere;
+}
+
+/* Desktop: name and status share one line, so a bot takes one compact row. */
+@media (min-width: 768px) {
+  .noe-homebot__main { flex-direction: row; align-items: center; gap: var(--noe-space-4); }
+  .noe-homebot__name { flex: 0 1 16rem; }
 }
 
 .noe-homebot__meta {
@@ -1821,19 +1824,8 @@ main[tabindex="-1"]:focus:not(:focus-visible) {
   gap: var(--noe-space-1-5);
   padding: var(--noe-space-3);
   border: 1px solid var(--noe-border);
-  border-left: 3px solid var(--noe-status-waiting);
   border-radius: var(--noe-radius-md);
   background: var(--noe-bg);
-}
-
-.noe-finding[data-severity="critical"],
-.noe-finding[data-severity="high"] {
-  border-left-color: var(--noe-status-failed);
-}
-
-.noe-finding[data-severity="low"],
-.noe-finding[data-severity="info"] {
-  border-left-color: var(--noe-status-working);
 }
 
 .noe-finding header {
@@ -1984,7 +1976,6 @@ main[tabindex="-1"]:focus:not(:focus-visible) {
 .noe-ttree__node.is-selected {
   background: var(--noe-surface-2);
   border-color: var(--noe-action-border);
-  box-shadow: inset 2px 0 0 var(--noe-action);
 }
 
 .noe-ttree__node--root {

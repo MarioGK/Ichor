@@ -341,10 +341,6 @@
   border-top: 1px solid var(--noe-border);
 }
 
-.noe-quota__row[data-recommended="true"] {
-  box-shadow: inset 3px 0 0 var(--q-ok);
-}
-
 .noe-quota__identity,
 .noe-quota__name-line,
 .noe-quota__pills {

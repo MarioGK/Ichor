@@ -193,7 +193,6 @@
 
 .noe-git__file.is-active {
   background: var(--noe-action-soft);
-  box-shadow: inset 2px 0 0 var(--noe-action);
 }
 
 /* The whole row (minus the stage button) selects the file. */

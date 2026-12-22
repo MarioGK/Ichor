@@ -187,10 +187,6 @@ button.noe-mstep__box:active:not(:disabled),
   transform: scale(0.98);
 }
 
-.noe-projlist__item.is-active {
-  box-shadow: inset 2px 0 0 var(--noe-project-accent, var(--noe-action));
-}
-
 .noe-blz-overlay {
   animation: noe-blz-fade var(--noe-t3-dur-fast) var(--noe-t3-ease) both;
 }

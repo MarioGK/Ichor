@@ -19,13 +19,13 @@
    .noe-toolbar         sticky header strip that respects safe areas                                         */
 
 :root {
-  --noe-page-px: var(--noe-space-4); /* 16px on phones */
+  --noe-page-px: var(--noe-space-4); /* 16px everywhere: pages use the full width */
   --noe-page-py: var(--noe-space-4);
-  --noe-page-gap: var(--noe-space-6); /* between page sections */
+  --noe-page-gap: var(--noe-space-4); /* between page sections */
   --noe-page-max: 72rem; /* 1152px reading/content width */
   --noe-page-max-wide: 90rem; /* 1440px dashboards */
-  --noe-card-px: var(--noe-space-4);
-  --noe-card-py: var(--noe-space-4);
+  --noe-card-px: var(--noe-space-3);
+  --noe-card-py: var(--noe-space-3);
   --noe-stack-gap: var(--noe-space-3);
   --noe-safe-left: env(safe-area-inset-left, 0px);
   --noe-safe-right: env(safe-area-inset-right, 0px);
@@ -34,20 +34,8 @@
 
 @media (min-width: 768px) {
   :root {
-    --noe-page-px: var(--noe-space-6); /* 24px */
-    --noe-page-py: var(--noe-space-6);
-    --noe-page-gap: var(--noe-space-8);
-    --noe-card-px: var(--noe-space-5);
-    --noe-card-py: var(--noe-space-5);
-  }
-}
-
-@media (min-width: 1200px) {
-  :root {
-    --noe-page-px: var(--noe-space-8); /* 32px */
-    --noe-page-py: var(--noe-space-8);
-    --noe-card-px: var(--noe-space-6);
-    --noe-card-py: var(--noe-space-5);
+    --noe-page-py: var(--noe-space-3);
+    --noe-card-px: var(--noe-space-4);
   }
 }
 
@@ -88,7 +76,7 @@
 
 .noe-page__title {
   margin: 0;
-  font-size: var(--noe-text-2xl);
+  font-size: var(--noe-text-xl);
   font-weight: 600;
   line-height: var(--noe-leading-tight);
   letter-spacing: var(--noe-tracking-tight);
@@ -107,7 +95,6 @@
 .noe-page__description,
 .noe-section__description {
   margin: 0;
-  max-width: 65ch;
   font-size: var(--noe-text-sm);
   line-height: var(--noe-leading);
   color: var(--noe-text-muted);
@@ -182,7 +169,6 @@
   .noe-section__actions { width: 100%; }
   .noe-page__actions > :where(button, a),
   .noe-section__actions > :where(button, a) { flex: 1 1 auto; }
-  .noe-page__title { font-size: var(--noe-text-xl); }
 }
 
 /* Long tables and code scroll inside their own box instead of widening the page. */

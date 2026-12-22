@@ -202,7 +202,7 @@
   /* Shell geometry */
   --noe-rail-width: 56px;
   --noe-list-width: 272px;
-  --noe-chat-max: 780px;
+  --noe-chat-max: 100%;
   --noe-header-h: 44px;
   --noe-pane-width: min(560px, 92vw);
   --noe-pane-wide: min(760px, 94vw);

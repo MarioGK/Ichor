@@ -9,12 +9,6 @@
   overscroll-behavior-inline: contain;
 }
 .noe-botpage .noe-mdcode__text :where(code):not(pre code) { overflow-wrap: anywhere; }
-/* At very wide screens the reading column grows a little (header, stream and composer all follow it), and stays
-   centered in the full-width page. */
-@media (min-width: 1680px) {
-  .noe-botpage { --noe-chat-max: 840px; }
-}
-
 /* Running states (streaming badge, pending checks, active workers, loading menus) spin their loader-circle. */
 .noe-chat-spin {
   animation: noe-chat-spin 1s linear infinite;

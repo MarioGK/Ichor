@@ -101,7 +101,6 @@
 
 .noe-palette__item.is-selected {
   background: var(--noe-action-soft);
-  box-shadow: inset 2px 0 0 var(--noe-action);
   color: var(--noe-text);
 }
 

@@ -4,7 +4,7 @@
  * tokens. Bb utilities live in @layer, so these unlayered rules win without !important. Tokens only.
  *
  * Frame: the header (title, search) and the section navigation stay put; only the section body scrolls.
- *   desktop/tablet  header row · [gutter | 15rem nav | body]  full width: the body fills the space beside the nav
+ *   desktop/tablet  header row · [13rem nav | body]  full width: the body fills the space beside the nav
  *   phone (≤860px)  search · full-width section chooser (opens a BbSheet with every section) · body
  *
  * Body: full width, never capped. Cards flow in a grid; .noe-settings-card--half cards sit side by side once the body is
@@ -21,7 +21,7 @@
 .noe-settings {
   /* Full width: the nav and body span the whole main column with the standard page gutters. */
   --noe-settings-gutter: var(--noe-page-px);
-  --noe-settings-nav: 15rem;
+  --noe-settings-nav: 13rem;
   container: noe-settings / inline-size;
   display: flex;
   flex: 1 1 auto;
@@ -34,21 +34,29 @@
 
 .noe-settings > .noe-settings__head {
   display: flex;
+  flex: none;
   flex-wrap: wrap;
   align-items: center;
-  gap: var(--noe-space-3) var(--noe-space-6);
+  gap: var(--noe-space-2) var(--noe-space-3);
+  min-height: 48px;
   margin: 0;
-  padding: var(--noe-page-py) calc(var(--noe-settings-gutter) + var(--noe-safe-right)) var(--noe-space-5)
-    calc(var(--noe-settings-gutter) + var(--noe-safe-left));
+  padding: var(--noe-space-1-5) calc(var(--noe-settings-gutter) + var(--noe-safe-right)) var(--noe-space-1-5)
+    calc(var(--noe-space-2) + var(--noe-safe-left));
   border-bottom: 1px solid var(--noe-border);
 }
 
 .noe-settings__title {
   display: flex;
   flex: 1 1 16rem;
-  flex-direction: column;
-  gap: var(--noe-space-1-5);
+  flex-direction: row;
+  align-items: center;
+  gap: var(--noe-space-3);
   min-width: 0;
+}
+
+.noe-settings__title .noe-page__title {
+  flex: none;
+  font-size: var(--noe-text-md, 1rem);
 }
 
 .noe-settings__context {
@@ -151,21 +159,22 @@
 .noe-settings__main {
   display: grid;
   flex: 1 1 auto;
-  grid-template-columns: calc(var(--noe-settings-gutter) + var(--noe-safe-left)) var(--noe-settings-nav) minmax(0, 1fr);
+  grid-template-columns: calc(var(--noe-settings-nav) + var(--noe-safe-left)) minmax(0, 1fr);
   min-height: 0;
 }
 
 .noe-settings .noe-settings__tabs {
   position: static;
   display: flex;
-  grid-column: 2;
+  grid-column: 1;
   flex-direction: column;
-  gap: 2px;
+  gap: 1px;
   min-width: 0;
   min-height: 0;
   max-height: none;
   margin: 0;
-  padding: var(--noe-space-5) 0 var(--noe-space-8);
+  padding: var(--noe-space-2) var(--noe-space-2) var(--noe-space-6) calc(var(--noe-space-2) + var(--noe-safe-left));
+  border-inline-end: 1px solid var(--noe-border);
   overflow-y: auto;
   overscroll-behavior: contain;
   scrollbar-width: thin;
@@ -180,7 +189,7 @@
   align-items: baseline;
   justify-content: space-between;
   margin: 0;
-  padding: var(--noe-space-4) var(--noe-space-3) var(--noe-space-1-5);
+  padding: var(--noe-space-3) var(--noe-space-2) var(--noe-space-1);
   border: 0;
   background: none;
   color: var(--noe-text-faint);
@@ -202,11 +211,11 @@
   display: flex;
   flex: none;
   justify-content: flex-start;
-  gap: var(--noe-space-3);
+  gap: var(--noe-space-2);
   width: 100%;
   height: auto;
-  min-height: 36px;
-  padding: 0 var(--noe-space-3);
+  min-height: 30px;
+  padding: 0 var(--noe-space-2);
   border: 0;
   border-radius: var(--noe-radius-sm);
   background: transparent;
@@ -224,7 +233,6 @@
 
 .noe-settings .noe-settings__tabs .noe-settings__tab.is-active {
   background: var(--noe-surface-3);
-  box-shadow: inset 2px 0 0 var(--noe-action);
   color: var(--noe-text);
 }
 
@@ -249,12 +257,12 @@
 }
 
 .noe-settings > .noe-settings__main > .noe-settings__body {
-  grid-column: 3;
+  grid-column: 2;
   min-width: 0;
   min-height: 0;
   margin: 0;
-  padding: var(--noe-space-5) calc(var(--noe-settings-gutter) + var(--noe-safe-right)) calc(var(--noe-space-12) + var(--noe-safe-bottom))
-    var(--noe-space-8);
+  padding: var(--noe-page-py) calc(var(--noe-settings-gutter) + var(--noe-safe-right)) calc(var(--noe-space-8) + var(--noe-safe-bottom))
+    var(--noe-settings-gutter);
   overflow-x: hidden;
   overflow-y: auto;
   overflow-wrap: anywhere;
@@ -268,7 +276,7 @@
 .noe-settings__content {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: var(--noe-space-5);
+  gap: var(--noe-space-3);
   min-width: 0;
 }
 
@@ -319,10 +327,10 @@
   display: grid;
   flex: none;
   place-items: center;
-  width: var(--noe-space-10);
-  height: var(--noe-space-10);
+  width: 28px;
+  height: 28px;
   border: 1px solid var(--noe-action-border);
-  border-radius: var(--noe-radius-md);
+  border-radius: var(--noe-radius-sm);
   background: var(--noe-action-soft);
   color: var(--noe-action);
 }
@@ -372,8 +380,8 @@
   display: grid;
   flex: none;
   place-items: center;
-  width: var(--noe-space-8);
-  height: var(--noe-space-8);
+  width: 28px;
+  height: 28px;
   border-radius: var(--noe-radius-sm);
   background: var(--noe-surface-3);
   color: var(--noe-text-muted);
@@ -407,7 +415,6 @@
 }
 
 .noe-settings-card .noe-settings-card__description {
-  max-width: 65ch;
   margin: 0;
   color: var(--noe-text-muted);
   font-size: var(--noe-text-sm);
@@ -465,9 +472,9 @@
   align-items: center;
   gap: var(--noe-space-2) var(--noe-space-3);
   min-width: 0;
-  min-height: 64px;
+  min-height: 48px;
   margin: 0;
-  padding: var(--noe-space-3);
+  padding: var(--noe-space-2) var(--noe-space-3);
   border: 1px solid var(--noe-border);
   border-radius: var(--noe-radius-md);
   background: var(--noe-surface-1);
@@ -497,9 +504,9 @@
   display: grid;
   flex: none;
   place-items: center;
-  width: 36px;
-  height: 36px;
-  border-radius: var(--noe-radius-md);
+  width: 28px;
+  height: 28px;
+  border-radius: var(--noe-radius-sm);
   background: var(--noe-surface-3);
   color: var(--noe-text-muted);
 }
@@ -1027,9 +1034,9 @@
   display: grid;
   flex: none;
   place-items: center;
-  width: 36px;
-  height: 36px;
-  border-radius: var(--noe-radius-md);
+  width: 28px;
+  height: 28px;
+  border-radius: var(--noe-radius-sm);
   background: var(--noe-surface-3);
 }
 

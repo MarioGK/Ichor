@@ -4,7 +4,7 @@
     @foreach (var toast in State.Toasts)
     {
         <div class="noe-blz-toast" data-kind="@toast.Kind" @key="toast.Id">
-            <BbAlert Variant="@Variant(toast.Kind)" AccentBorder="true" Class="noe-blz-toast__alert" role="presentation">
+            <BbAlert Variant="@Variant(toast.Kind)" Class="noe-blz-toast__alert" role="presentation">
                 <div class="noe-blz-toast__row">
                     <span class="noe-blz-toast__icon" aria-hidden="true"><NoeIcon Name="@IconFor(toast.Kind)" Size="NoeSize.Sm" /></span>
                     <div class="noe-blz-toast__text">
