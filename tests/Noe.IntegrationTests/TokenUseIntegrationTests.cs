@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text;
+using System.Text.RegularExpressions;
 using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.DependencyInjection;
 using Noe.Host.Agents;
@@ -28,7 +29,10 @@ public sealed class TokenUseIntegrationTests(ITestOutputHelper output)
             var page = await host.WaitForBotIdleWithAssistantReplyAsync(project, minAssistantMessages: 1);
             Assert.Contains(page.Blocks, b => b.AuthorRole == "assistant" && b.ContentMarkdown.Contains(code, StringComparison.Ordinal));
             var answer = page.Blocks.Last(b => b.AuthorRole == "assistant").ContentMarkdown;
-            Assert.True(answer.Split(code).Length == 2, $"The answer came more than once:\n{answer}");
+            // A model may name the code twice in one answer. The same paragraph twice means that the answer came twice.
+            var paragraphs = answer.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+            Assert.True(paragraphs.Distinct(StringComparer.Ordinal).Count() == paragraphs.Length && !Regex.IsMatch(answer.Trim(), @"^(.+)\s*\1$", RegexOptions.Singleline),
+                $"The answer came more than once:\n{answer}");
             Assert.True(steps.Count >= Files, $"Expected one step per file, got {steps.Count}.");
             Assert.All(steps, s => Assert.InRange(s.Cached, 0, s.Input));
             // A provider may miss its cache now and then, so look at the turn and not at every step.
