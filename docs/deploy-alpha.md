@@ -38,6 +38,12 @@ The deployer on alpha rolls a commit once `checks` and `test` have passed and it
 
 A new base image or new runtime settings rebuild the container, which takes about a minute longer. So does a rollback. The label `io.noe.app-layers` tells the deployer which layers hold the application, so a commit must not put anything outside `/app` into them.
 
+If a commit takes longer than two minutes, find the part that was slow:
+
+1. Compare the start of its CI run with the end of `checks`, `test` and `build`. The last of them decides when the rollout can start.
+2. Compare that with the time of the commit status `deploy/alpha`. The rollout itself should take a few seconds.
+3. On alpha, `journalctl -u homelab-deployer` says whether the application was unpacked next to the running one or the container needed a rebuild.
+
 ### Build Arguments
 
 | Arg | Default | Purpose |
