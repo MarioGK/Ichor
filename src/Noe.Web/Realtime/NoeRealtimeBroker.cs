@@ -327,7 +327,6 @@ public sealed partial class NoeRealtimeBroker : INoeRealtimeBroker, IHostedServi
         eventName is NoeStreamKinds.TokenDelta
             or NoeStreamKinds.BlockFinal
             or NoeStreamKinds.MessageCreated
-            or "message.append"
             or "message.completed"
             or NoeStreamKinds.Typing
             or "thread.status"

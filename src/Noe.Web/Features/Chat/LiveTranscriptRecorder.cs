@@ -242,14 +242,11 @@ internal sealed class LiveTranscriptRecorder : IDisposable, IAsyncDisposable
     {
         await stream.PublishAsync(NoeStreamKinds.MessageCreated, payload, NoeStreamingJsonContext.Default.MessageCreatedPayload,
             t.Workspace, t.Project, t.Id, onlyUser is { } user ? NoeTopics.User(user) : null, ct).ConfigureAwait(false);
-        await stream.PublishAsync("message.append", payload, NoeStreamingJsonContext.Default.MessageCreatedPayload,
-            t.Workspace, t.Project, t.Id, onlyUser is { } recipient ? NoeTopics.User(recipient) : null, ct).ConfigureAwait(false);
     }
 
     internal static async ValueTask StatusAsync(NoeStreamPublisher stream, LiveThread t, string status, CancellationToken ct)
     {
         var payload = new SwarmStatusPayload(ThreadId: t.Id.Value, Status: status);
-        await stream.PublishAsync(NoeStreamKinds.Status, payload, NoeStreamingJsonContext.Default.SwarmStatusPayload, t.Workspace, t.Project, t.Id, ct: ct).ConfigureAwait(false);
         await stream.PublishAsync("thread.status", payload, NoeStreamingJsonContext.Default.SwarmStatusPayload, t.Workspace, t.Project, t.Id, ct: ct).ConfigureAwait(false);
     }
 
