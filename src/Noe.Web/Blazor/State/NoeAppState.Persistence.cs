@@ -19,12 +19,13 @@ public sealed partial class NoeAppState
     private const int MaxDraftChars = 32 * 1024;
     private const int MaxCachedEntryChars = 16 * 1024;
 
-    private readonly Lock _uiWriteGate = new();
+    // One write at a time, captured and stored in order, so an older draft can never land after a newer one.
+    private readonly SemaphoreSlim _uiWriteGate = new(1, 1);
+    private readonly Lock _uiTimerGate = new();
     private INoeUiStateStore? _uiStore;
     private bool _uiStoreResolved;
     private NoeUiStateOptions? _uiOptions;
-    private ITimer? _uiSaveTimer;
-    private int _uiSaveScheduled;
+    private ITimer? _uiSaveTimer; // guarded by _uiTimerGate; non-null while a save is scheduled
     private static readonly TimeSpan UiStoreRetryDelay = TimeSpan.FromSeconds(15);
     private long _uiStoreRetryAt; // UTC ticks; 0 while the store works
 
@@ -107,7 +108,7 @@ public sealed partial class NoeAppState
         ScheduleUiSave();
     }
 
-    /// <summary>Writes pending UI state now (tests, shutdown). Safe to call at any time.</summary>
+    /// <summary>Writes pending UI state now (a sent message, shutdown). Safe to call at any time.</summary>
     public Task FlushUiStateAsync() => WriteUiStateAsync();
 
     // ------------------------------------------------------------------ restore
@@ -205,8 +206,6 @@ public sealed partial class NoeAppState
     {
         if (_disposed || UiStore is null)
             return;
-        if (Interlocked.Exchange(ref _uiSaveScheduled, 1) != 0)
-            return;
 
         var delay = UiOptions.WriteDelay;
         if (delay <= TimeSpan.Zero)
@@ -215,15 +214,8 @@ public sealed partial class NoeAppState
             return;
         }
 
-        try
-        {
-            var timer = _time.CreateTimer(static s => _ = ((NoeAppState)s!).WriteUiStateAsync(), this, delay, Timeout.InfiniteTimeSpan);
-            Interlocked.Exchange(ref _uiSaveTimer, timer)?.Dispose();
-        }
-        catch (ObjectDisposedException)
-        {
-            Volatile.Write(ref _uiSaveScheduled, 0);
-        }
+        lock (_uiTimerGate)
+            _uiSaveTimer ??= _time.CreateTimer(static s => _ = ((NoeAppState)s!).WriteUiStateAsync(), this, delay, Timeout.InfiniteTimeSpan);
     }
 
     /// <summary>Marks the transcript cache for refresh at the next coalesced write.</summary>
@@ -290,8 +282,27 @@ public sealed partial class NoeAppState
 
     private async Task WriteUiStateAsync()
     {
-        Volatile.Write(ref _uiSaveScheduled, 0);
-        Interlocked.Exchange(ref _uiSaveTimer, null)?.Dispose();
+        await _uiWriteGate.WaitAsync().ConfigureAwait(false);
+        try
+        {
+            // Before the capture: a change made after it schedules its own save.
+            lock (_uiTimerGate)
+            {
+                _uiSaveTimer?.Dispose();
+                _uiSaveTimer = null;
+            }
+
+            await WriteUiStateCoreAsync().ConfigureAwait(false);
+        }
+        finally
+        {
+            _uiWriteGate.Release();
+        }
+    }
+
+    /// <summary>Captures and stores pending UI state (call while holding <see cref="_uiWriteGate"/>).</summary>
+    private async Task WriteUiStateCoreAsync()
+    {
         if (UiStore is not { } store)
             return;
 
@@ -327,44 +338,41 @@ public sealed partial class NoeAppState
                 transcript = [.. list];
             }
 
-            lock (_uiWriteGate)
+            var existingJson = store.Load(write.Key);
+            NoeUiProjectState? stored = null;
+            try
             {
-                var existingJson = store.Load(write.Key);
-                NoeUiProjectState? stored = null;
-                try
-                {
-                    stored = existingJson is null ? null : JsonSerializer.Deserialize(existingJson, NoeUiStateJson.Default.NoeUiProjectState);
-                }
-                catch (JsonException)
-                {
-                    // A corrupt row is replaced by this write.
-                }
+                stored = existingJson is null ? null : JsonSerializer.Deserialize(existingJson, NoeUiStateJson.Default.NoeUiProjectState);
+            }
+            catch (JsonException)
+            {
+                // A corrupt row is replaced by this write.
+            }
 
-                stored ??= new NoeUiProjectState();
-                var merged = stored with
-                {
-                    Draft = write.DraftTouched ? draft : stored.Draft,
-                    PaneOpen = write.PaneTouched ? write.PaneOpen : stored.PaneOpen,
-                    PaneTab = write.PaneTouched ? write.PaneTab : stored.PaneTab,
-                    Transcript = transcript ?? stored.Transcript
-                };
+            stored ??= new NoeUiProjectState();
+            var merged = stored with
+            {
+                Draft = write.DraftTouched ? draft : stored.Draft,
+                PaneOpen = write.PaneTouched ? write.PaneOpen : stored.PaneOpen,
+                PaneTab = write.PaneTouched ? write.PaneTab : stored.PaneTab,
+                Transcript = transcript ?? stored.Transcript
+            };
 
-                if (merged.Draft is null && !merged.PaneOpen && merged.Transcript is not { Count: > 0 })
-                {
-                    if (existingJson is not null)
-                        store.Delete(write.Key);
-                }
-                else
-                {
-                    var json = JsonSerializer.Serialize(merged, NoeUiStateJson.Default.NoeUiProjectState);
-                    if (!string.Equals(existingJson, json, StringComparison.Ordinal))
-                        store.Save(write.Key, json);
-                }
+            if (merged.Draft is null && !merged.PaneOpen && merged.Transcript is not { Count: > 0 })
+            {
+                if (existingJson is not null)
+                    store.Delete(write.Key);
+            }
+            else
+            {
+                var json = JsonSerializer.Serialize(merged, NoeUiStateJson.Default.NoeUiProjectState);
+                if (!string.Equals(existingJson, json, StringComparison.Ordinal))
+                    store.Save(write.Key, json);
+            }
 
-                if (write.LastProjectSlug is { } slug)
-                {
-                    store.Save(write.WorkspaceKey, JsonSerializer.Serialize(new NoeUiWorkspaceState(slug), NoeUiStateJson.Default.NoeUiWorkspaceState));
-                }
+            if (write.LastProjectSlug is { } slug)
+            {
+                store.Save(write.WorkspaceKey, JsonSerializer.Serialize(new NoeUiWorkspaceState(slug), NoeUiStateJson.Default.NoeUiWorkspaceState));
             }
         }
         catch (Exception ex) when (IsStoreFailure(ex) || ex is OperationCanceledException)

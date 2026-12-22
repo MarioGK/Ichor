@@ -55,7 +55,7 @@
   "summary": {
     "nugetPackages": 86,
     "vendoredAndPortedRepos": 4,
-    "jsAssets": 11,
+    "jsAssets": 12,
     "nativeAndRuntimeAssets": 1,
     "operatorInstalledClis": 6,
     "excludedReferences": 1,

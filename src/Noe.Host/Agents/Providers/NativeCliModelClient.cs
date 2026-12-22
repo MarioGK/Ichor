@@ -468,6 +468,31 @@ public abstract class NativeCliModelClient : INoeModelClient, IDisposable
         {"type":"object","properties":{"mode":{"type":"string","enum":["tool","text"]},"noe_tool":{"type":["string","null"]},"arguments_json":{"type":["string","null"]},"text":{"type":["string","null"]}},"required":["mode","noe_tool","arguments_json","text"],"additionalProperties":false}
         """;
 
+    internal const int MaxToolRequestChars = 64 * 1024;
+
+    /// <summary>The JSON object <see cref="ParseToolResponses"/> reads as one tool request.</summary>
+    internal static string ToolEnvelope(string tool, JsonElement arguments) =>
+        new System.Text.Json.Nodes.JsonObject
+        {
+            ["noe_tool"] = tool,
+            ["arguments"] = System.Text.Json.Nodes.JsonObject.Create(arguments.Clone()),
+        }.ToJsonString();
+
+    internal static bool IsToolEnvelope(string text)
+    {
+        if (!text.AsSpan().TrimStart().StartsWith("{", StringComparison.Ordinal))
+            return false;
+        try
+        {
+            using var doc = JsonDocument.Parse(text);
+            return doc.RootElement.TryGetProperty("noe_tool", out _);
+        }
+        catch (JsonException)
+        {
+            return false;
+        }
+    }
+
     internal static string UnwrapStructuredToolEnvelope(string raw)
     {
         if (!raw.AsSpan().TrimStart().StartsWith("{", StringComparison.Ordinal))
@@ -529,7 +554,7 @@ public abstract class NativeCliModelClient : INoeModelClient, IDisposable
 
     internal static IReadOnlyList<NoeModelEvent.ToolCall> ParseToolResponses(string answer, IReadOnlyList<NoeToolSpec> offered)
     {
-        if (answer.Length > 64 * 1024 || !answer.Contains("\"noe_tool\"", StringComparison.Ordinal))
+        if (answer.Length > MaxToolRequestChars || !answer.Contains("\"noe_tool\"", StringComparison.Ordinal))
             return [];
 
         // Strip common reasoning/tool XML wrappers and markdown fences models emit around JSON tool calls.
@@ -597,7 +622,7 @@ public abstract class NativeCliModelClient : INoeModelClient, IDisposable
         var offered = NoeToolOffers(request);
         var instruction = offered.Length == 0 ? ToolFreeNotice : usesStructuredToolSchema
             ? """
-            Noe executes all tools listed below for you via structured JSON responses (built-in CLI tools such as exec or wait are disabled; never call Noe tool names directly as native CLI tools and never claim Noe tools are unavailable).
+            Noe executes all tools listed below for you via structured JSON responses (built-in CLI tools such as exec or wait are disabled; never call Noe tool names directly as native CLI tools and never claim Noe tools are unavailable). A "No such tool available" error only means the call was made natively: send the same call again as JSON.
             Respond on EVERY turn using the JSON output schema (if a StructuredOutput tool is provided by the CLI, ALWAYS call StructuredOutput with this exact object):
             - To run a Noe tool (one tool per turn), set "mode" to "tool", "noe_tool" to the tool name from the list below, "arguments_json" to a JSON object string matching that tool's inputSchema, and "text" to null.
               Example: {"mode":"tool","noe_tool":"read_file","arguments_json":"{\"path\":\"README.md\"}","text":null}

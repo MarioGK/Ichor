@@ -97,14 +97,16 @@ public sealed class ClaudeCodeCliModelClient(NativeCliAccountHomes homes, Native
         secret is null ? rateLimits?.Observe(workspace, accountId) : null;
 
     private protected override NativeCliDecoder CreateDecoder(NoeModelRequest request, string? secret) =>
-        new ClaudeStreamJsonDecoder(DisplayName, secret, allowStructuredOutput: request.Tools.Count > 0);
+        new ClaudeStreamJsonDecoder(DisplayName, secret, allowStructuredOutput: request.Tools.Count > 0,
+            offeredTools: request.Tools.Select(t => t.Name).ToHashSet(StringComparer.Ordinal));
 
     private protected override NativeCliDecoder CreateDecoder(string? secret) =>
         new ClaudeStreamJsonDecoder(DisplayName, secret, allowStructuredOutput: false);
 }
 
 /// <summary>Decodes Claude Code <c>stream-json</c>. Partial deltas are preferred; whole messages are the fallback.</summary>
-internal sealed class ClaudeStreamJsonDecoder(string displayName, string? secret, bool allowStructuredOutput = false)
+internal sealed class ClaudeStreamJsonDecoder(string displayName, string? secret, bool allowStructuredOutput = false,
+    IReadOnlySet<string>? offeredTools = null)
     : NativeCliDecoder(displayName, secret)
 {
     private const string StructuredOutputToolName = "StructuredOutput";
@@ -112,6 +114,7 @@ internal sealed class ClaudeStreamJsonDecoder(string displayName, string? secret
     private bool _initVerifiedStructuredOnly;
     private bool _inAllowedToolBlock;
     private int _rejectedNoeToolCalls;
+    private string? _rejectedNoeCall;
     private bool _partial;
     private string? _stop;
     private string? _lastError;
@@ -194,7 +197,18 @@ internal sealed class ClaudeStreamJsonDecoder(string displayName, string? secret
                             }
 
                             if (AllowHallucinatedNoeTool(toolName, toolId, countAttempt: false))
+                            {
+                                // Kept for Result: the first call the model wanted, in case it never repeats it in JSON.
+                                // Plan mode offers fewer tools, and a request over the limit would end up as text in the chat.
+                                if (_rejectedNoeCall is null && offeredTools?.Contains(toolName!) == true &&
+                                    Obj(block, "input") is { ValueKind: JsonValueKind.Object } input &&
+                                    NativeCliModelClient.ToolEnvelope(toolName!, input) is { Length: <= NativeCliModelClient.MaxToolRequestChars } call)
+                                {
+                                    _rejectedNoeCall = call;
+                                }
+
                                 break;
+                            }
 
                             throw ToolAttempt();
                         case "server_tool_use" or "mcp_tool_use":
@@ -315,6 +329,13 @@ internal sealed class ClaudeStreamJsonDecoder(string displayName, string? secret
             else if (Str(line, "result") is { Length: > 0 } rawResult)
             {
                 decoded = NativeCliModelClient.UnwrapStructuredToolEnvelope(rawResult);
+            }
+
+            // The model called a Noe tool natively, Claude Code refused it, and the model then answered in text
+            // (often "the tool is unavailable"). That answer rests on a false premise, so Noe runs the call instead.
+            if (_rejectedNoeCall is not null && !NativeCliModelClient.IsToolEnvelope(decoded))
+            {
+                decoded = _rejectedNoeCall;
             }
 
             if (decoded.Length > 0)

@@ -1931,7 +1931,6 @@ public sealed partial class NoeAppState : IAsyncDisposable
 
         _disposed = true;
         Changed = null;
-        Interlocked.Exchange(ref _uiSaveTimer, null)?.Dispose();
         try
         {
             // Circuit gone (tab closed, reload, eviction, shutdown): keep the latest draft and pane for the next one.

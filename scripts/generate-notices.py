@@ -45,7 +45,8 @@ REQUIRED_VENDORED_REPOS = {
 
 REQUIRED_JS_ASSETS = {
     "monaco-editor",
-    "xterm.js",
+    "wterm-core-wasm",
+    "wterm-dom",
 }
 
 REQUIRED_OPERATOR_CLIS = {

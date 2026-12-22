@@ -65,6 +65,7 @@ async function check() {
     }
     await page.setViewportSize(desktop);
     const copy = page.locator(".noe-mdcode__text button[data-noe-copy]").first();
+    await page.locator(".noe-mdcode__text code:has(+ button[data-noe-copy])").first().hover();
     await copy.click();
     const snippet = await copy.evaluate(button => button.previousElementSibling.textContent);
     await page.waitForFunction(value => navigator.clipboard.readText().then(text => text === value), snippet);
@@ -123,7 +124,7 @@ async function check() {
     const demo = page.locator(".noe-showcase");
     for (const width of [1440, 390]) {
       await page.setViewportSize({ width, height: 844 });
-      await demo.getByRole("button", { name: "Project tools", exact: true }).click();
+      await demo.getByRole("tab", { name: "Project tools", exact: true }).click();
       await demo.locator(".noe-mstep__status").first().waitFor();
       const labels = await demo.locator(".noe-mstep__status").allTextContents();
       assert.equal(new Set(labels).size, 5);
@@ -137,7 +138,7 @@ async function check() {
         return Math.abs(top(".noe-mstep__num") - top(".noe-mstep__title")) < 2 &&
           update.scrollWidth <= update.clientWidth + 1 && update.scrollHeight <= update.clientHeight + 1;
       }), "Keep step numbers with titles and show the whole worker update");
-      await demo.getByRole("button", { name: "Settings", exact: true }).click();
+      await demo.getByRole("tab", { name: "Settings", exact: true }).click();
       await demo.getByRole("heading", { name: "Shared account limits" }).waitFor();
       const sections = demo.locator(".showcase-settings__nav button");
       assert.equal(await sections.count(), 16);
@@ -148,7 +149,7 @@ async function check() {
         assert.equal(await demo.locator("a, form, input, textarea, button[type=submit]").count(), 0, name);
         assert.ok(await demo.evaluate(root => root.scrollWidth <= root.clientWidth + 1), name);
       }
-      await demo.getByRole("button", { name: "Bot", exact: true }).click();
+      await demo.getByRole("tab", { name: "Bot", exact: true }).click();
       await demo.locator(".noe-showcase-chat").waitFor();
     }
     assert.deepEqual(errors, []);

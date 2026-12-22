@@ -40,6 +40,14 @@ a:hover + .noe-copy--inline,
   pointer-events: auto;
 }
 
+/* Bridges the gap to the snippet, so the button stays up while the pointer moves onto it. */
+.noe-copy--inline:not([data-copy-feedback])::after {
+  content: "";
+  position: absolute;
+  inset-block: 0;
+  inset-inline: -8px 0;
+}
+
 .noe-copy--inline::before {
   content: "";
   width: 14px;
