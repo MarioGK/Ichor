@@ -25,7 +25,8 @@ public sealed partial class NoeAppState
     private NoeUiStateOptions? _uiOptions;
     private ITimer? _uiSaveTimer;
     private int _uiSaveScheduled;
-    private bool _uiStoreFailed;
+    private static readonly TimeSpan UiStoreRetryDelay = TimeSpan.FromSeconds(15);
+    private long _uiStoreRetryAt; // UTC ticks; 0 while the store works
 
     // Guarded by _gate.
     private string? _draft;
@@ -48,7 +49,7 @@ public sealed partial class NoeAppState
     {
         get
         {
-            if (_uiStoreFailed)
+            if (_time.GetUtcNow().UtcTicks < Volatile.Read(ref _uiStoreRetryAt))
                 return null;
             if (!_uiStoreResolved)
             {
@@ -368,8 +369,9 @@ public sealed partial class NoeAppState
         }
         catch (Exception ex) when (IsStoreFailure(ex) || ex is OperationCanceledException)
         {
-            _logger.LogWarning(ex, "Persisting UI state failed; continuing without durable UI state for this circuit.");
-            _uiStoreFailed = true;
+            // A busy database must not stop drafts from being saved for the rest of the session.
+            _logger.LogWarning(ex, "Persisting UI state failed; pausing durable UI state for {Delay}.", UiStoreRetryDelay);
+            Volatile.Write(ref _uiStoreRetryAt, (_time.GetUtcNow() + UiStoreRetryDelay).UtcTicks);
         }
     }
 

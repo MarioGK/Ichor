@@ -262,11 +262,10 @@ public sealed class TerminalWorkspaceTests
     {
         var root = RepoRoot();
         var sidePane = File.ReadAllText(Path.Combine(root, "src", "Noe.Web", "Blazor", "Components", "SidePane.razor"));
-        var app = File.ReadAllText(Path.Combine(root, "src", "Noe.Web", "Blazor", "App.razor"));
 
         Assert.Contains("<TerminalWorkspace", sidePane);
         Assert.DoesNotContain("<TerminalPane", sidePane);
-        Assert.Contains("<link rel=\"stylesheet\" href=\"/css/terminal-tabs.css\" />", app);
+        Assert.Contains("/css/terminal-tabs.css", Noe.Web.Assets.NoeStylesheetBundle.Files);
         Assert.True(File.Exists(Path.Combine(root, "src", "Noe.Web", "wwwroot", "css", "terminal-tabs.css")));
     }
 

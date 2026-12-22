@@ -132,7 +132,19 @@ public sealed partial class NoeRealtimeHub(
             using var timer = new PeriodicTimer(interval, timeProvider);
             while (await timer.WaitForNextTickAsync(stream.Token).ConfigureAwait(false))
             {
-                if (await state.Circuit.RefreshAndValidateAsync(stream.Token).ConfigureAwait(false) is null)
+                ViewerContext? viewer;
+                try
+                {
+                    viewer = await state.Circuit.RefreshAndValidateAsync(stream.Token).ConfigureAwait(false);
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException and not OutOfMemoryException)
+                {
+                    // A busy identity store says nothing about the session. Check again on the next tick.
+                    Log.RevalidationFailed(_logger, connection.ConnectionId, ex);
+                    continue;
+                }
+
+                if (viewer is null)
                 {
                     Log.Revoked(_logger, connection.ConnectionId);
                     await stream.CancelAsync().ConfigureAwait(false);
@@ -187,6 +199,9 @@ public sealed partial class NoeRealtimeHub(
 
         [LoggerMessage(EventId = 2, Level = LogLevel.Information, Message = "Realtime hub connection {ConnectionId} aborted: the viewer failed revalidation.")]
         public static partial void Revoked(ILogger logger, string connectionId);
+
+        [LoggerMessage(EventId = 20, Level = LogLevel.Warning, Message = "Session revalidation for realtime connection {ConnectionId} failed; retrying.")]
+        public static partial void RevalidationFailed(ILogger logger, string connectionId, Exception exception);
     }
 
     /// <summary>Per-connection state kept in <see cref="HubCallerContext.Items"/> (invocations and the stream run concurrently).</summary>

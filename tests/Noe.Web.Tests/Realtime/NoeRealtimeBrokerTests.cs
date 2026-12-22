@@ -64,6 +64,31 @@ public sealed class NoeRealtimeBrokerTests
         Assert.All(theirs, e => Assert.Equal(W2, e.WorkspaceId));
     }
 
+    /// <summary>A private aside goes to its author's topic. Teammates in the same workspace and thread must not receive it.</summary>
+    [Fact]
+    public async Task EventsOnAUserTopicOnlyReachThatUser_LiveAndOnReplay()
+    {
+        var stream = new InMemoryNoeEventStream();
+        await using var broker = new NoeRealtimeBroker(stream);
+        await using var alice = await broker.SubscribeAsync(new(W1, Alice, P1, ThreadA), Ct);
+        await using var bob = await broker.SubscribeAsync(new(W1, Bob, P1, ThreadA), Ct);
+
+        async Task Aside(string kind) => await stream.AppendAsync(new StreamAppend(NoeTopics.User(Alice), W1, kind,
+            Delta(ThreadA, "aside", "private"), DateTimeOffset.UtcNow, P1, ThreadA), Ct);
+        var first = await AppendAsync(stream, W1, "card.upsert", """{"n":1}""");
+        await Aside(NoeStreamKinds.MessageCreated);
+        await Aside("card.upsert");
+        await AppendAsync(stream, W1, "card.upsert", """{"n":2}""");
+
+        Assert.Equal(4, (await ReadAsync(alice, 4)).Count);
+        Assert.All(await ReadAsync(bob, 2), e => Assert.DoesNotContain("private", e.PayloadJson, StringComparison.Ordinal));
+        await AssertQuietAsync(bob);
+
+        await using var reconnected = await broker.SubscribeAsync(new(W1, Bob, P1, ThreadA, first), Ct);
+        Assert.DoesNotContain("private", Assert.Single(await ReadAsync(reconnected, 1)).PayloadJson, StringComparison.Ordinal);
+        await AssertQuietAsync(reconnected);
+    }
+
     [Fact]
     public async Task LocalEventClaimingAnotherWorkspaceOnlyReachesThatWorkspace()
     {

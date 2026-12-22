@@ -211,6 +211,8 @@ public sealed class BlazorSignalRBrowserTests
         var inline = page.Locator(".noe-mdcode__text code + button.noe-copy--inline").First;
         var inlineSource = await inline.EvaluateAsync<string>("button => button.previousElementSibling.textContent");
         Assert.False(string.IsNullOrEmpty(inlineSource));
+        // The button floats over the text, so it only shows (and takes clicks) while the snippet is hovered or focused.
+        await page.Locator(".noe-mdcode__text code:has(+ button.noe-copy--inline)").First.HoverAsync();
         await inline.ClickAsync();
         await Assertions.Expect(inline).ToHaveAttributeAsync("data-copy-feedback", "Copied");
         Assert.Equal(inlineSource, await page.EvaluateAsync<string>("navigator.clipboard.readText()"));
@@ -773,7 +775,7 @@ public sealed class BlazorSignalRBrowserTests
                 if (section is "team" or "analytics" or "events" or "audit" or "fleet")
                 {
                     await page.Mouse.MoveAsync(1, 1);
-                    await page.EvaluateAsync("() => Promise.all(document.getAnimations().filter(a => a.effect?.getTiming().iterations === 1).map(a => a.finished.catch(() => {})))");
+                    await page.EvaluateAsync("() => Promise.all(document.getAnimations().filter(a => a.timeline === document.timeline && a.effect?.getTiming().iterations === 1).map(a => a.finished.catch(() => {})))");
                     await CaptureScreenshotIfEnabledAsync(page, $"settings-{section}-{width}x{height}.png");
                 }
                 if (section == "events")
@@ -912,7 +914,8 @@ public sealed class BlazorSignalRBrowserTests
         ILocator operations = page.Locator($".noe-ops[data-section='{section}']");
         await Assertions.Expect(operations).ToBeVisibleAsync();
         await Assertions.Expect(operations.GetByText($"Loading {section}…", new() { Exact = true })).ToHaveCountAsync(0);
-        await Assertions.Expect(operations.GetByRole(AriaRole.Alert)).ToHaveCountAsync(0);
+        // Sample data may raise its own warnings; only the load failure is a problem here.
+        await Assertions.Expect(operations.Locator(".noe-ops__retry")).ToHaveCountAsync(0);
     }
 
     private static async Task AssertPageFitsAsync(IPage page)
@@ -956,6 +959,8 @@ public sealed class BlazorSignalRBrowserTests
         Assert.NotNull(response);
         Assert.Equal(200, response!.Status);
         await tracker.WaitForBlazorSignalRAsync(DefaultTimeout);
+        // The socket opens before the prerendered markup is live; clicks made in between are lost.
+        await page.Locator("body[data-noe-interactive]").WaitForAsync(new() { Timeout = (float)DefaultTimeout.TotalMilliseconds });
     }
 
     private static async Task AssertPngAssetAsync(HttpClient httpClient, string iconSrc)
@@ -1271,9 +1276,15 @@ public sealed class BlazorSignalRBrowserTests
 
         // Open the Soul tab/route and confirm the Soul & Rules UI renders cleanly.
         var panels = page.GetByRole(AriaRole.Button, new() { Name = "Open project panel" });
-        if (await panels.IsVisibleAsync()) await panels.ClickAsync();
+        if (await panels.IsVisibleAsync())
+        {
+            await panels.ClickAsync();
+            await page.GetByRole(AriaRole.Menuitem, new() { Name = "Soul" }).ClickAsync();
+            await page.Locator("#noe-sp-tab-Soul").WaitForAsync();
+        }
         string[] soulTriggers =
         [
+            "#noe-sp-tab-Soul",
             "[data-testid='tab-soul']",
             "[data-tab='soul']",
             "button:has-text('Soul')",

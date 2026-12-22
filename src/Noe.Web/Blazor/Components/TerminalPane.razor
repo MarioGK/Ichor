@@ -34,6 +34,7 @@
     private ElementReference _host;
     private DotNetObjectReference<TerminalPane>? _self;
     private string? _terminalId;
+    private Task<string?>? _connecting;
     private string _status = "idle";
 
     [Parameter, EditorRequired] public string SandboxId { get; set; } = string.Empty;
@@ -58,8 +59,9 @@
             return;
 
         _self = DotNetObjectReference.Create(this);
-        _terminalId = await InvokeModuleAsync<string>("/js/noe-terminal.js", "connect", _host, _self,
+        _connecting = InvokeModuleAsync<string>("/js/noe-terminal.js", "connect", _host, _self,
             new { sandboxId = SandboxId, ptyId = PtyId, readOnly = ReadOnly });
+        _terminalId = await _connecting;
     }
 
     [JSInvokable]
@@ -77,8 +79,10 @@
 
     protected override async ValueTask DisposeCoreAsync()
     {
-        if (_terminalId is not null)
-            await InvokeModuleVoidAsync("/js/noe-terminal.js", "disconnect", _terminalId);
+        // Closed while still connecting: wait for the id, or the socket would stay open with nothing left to close it.
+        var terminalId = _terminalId ?? (_connecting is null ? null : await _connecting);
+        if (terminalId is not null)
+            await InvokeModuleVoidAsync("/js/noe-terminal.js", "disconnect", terminalId);
         _self?.Dispose();
     }
 }

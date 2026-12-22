@@ -173,6 +173,7 @@
             Query = _pendingQuery ?? string.Empty;
             _pendingQuery = null;
             _focusPending = true;
+            await LoadShortcutOverridesAsync();
             await SearchAsync(resetSelection: true);
         }
         else if (State.IsPaletteOpen && change.Area != NoeStateArea.Palette)
@@ -232,7 +233,10 @@
         if (_isMac || State.IsPaletteOpen)
         {
             if (State.IsPaletteOpen)
+            {
+                await LoadShortcutOverridesAsync();
                 await SearchAsync(resetSelection: false);
+            }
             StateHasChanged();
         }
     }
@@ -512,6 +516,14 @@
 
     // ------------------------------------------------------------------ search
 
+    /// <summary>Reads the user's own key bindings once per open. A browser round trip per keystroke made typing lag.</summary>
+    private async Task LoadShortcutOverridesAsync()
+    {
+        if (_jsReady)
+            _shortcutOverrides = await InvokeModuleAsync<Dictionary<string, string>>(ShortcutsModule, "getShortcutOverrides",
+                State.Viewer?.UserId.Value) ?? new(StringComparer.Ordinal);
+    }
+
     private Task OnQueryChangedAsync() => SearchAsync(resetSelection: true);
 
     /// <summary>Types <paramref name="query"/> into the open palette, as the input's oninput binding would.</summary>
@@ -524,10 +536,6 @@
 
     private async Task SearchAsync(bool resetSelection)
     {
-        if (_jsReady)
-            _shortcutOverrides = await InvokeModuleAsync<Dictionary<string, string>>(ShortcutsModule, "getShortcutOverrides",
-                State.Viewer?.UserId.Value) ?? new(StringComparer.Ordinal);
-
         _searchCts?.Cancel();
         _searchCts?.Dispose();
         _searchCts = new CancellationTokenSource();
@@ -583,7 +591,8 @@
                 await Task.Delay(RemoteDebounceMs, ct);
             }
 
-            var remote = await reader.SearchCommandPaletteAsync(viewer.WorkspaceId, term, 20, ct);
+            // The live search scans message text, so it runs off the circuit's dispatcher.
+            var remote = await Task.Run(() => reader.SearchCommandPaletteAsync(viewer.WorkspaceId, term, 20, ct).AsTask(), ct);
             if (ct.IsCancellationRequested)
                 return;
             _remotePending = false;
@@ -606,7 +615,7 @@
         catch (OperationCanceledException)
         {
         }
-        catch (Exception ex) when (ex is InvalidOperationException or HttpRequestException)
+        catch (Exception ex) when (ex is InvalidOperationException or HttpRequestException or System.Data.Common.DbException)
         {
         }
         finally

@@ -10,9 +10,24 @@ public sealed class SharedJsonIdentityStore(string path) : IIdentityStore
     private readonly string _lockPath = Path.GetFullPath(path) + ".lock";
     private readonly AtomicJsonIdentityStorePersistence _persistence = new(path);
     private readonly byte[] _instance = Guid.NewGuid().ToByteArray();
+    // Callers in this process queue here. Only another process can make AcquireAsync poll the lock file.
+    private readonly SemaphoreSlim _local = new(1, 1);
     private InMemoryIdentityStore? _cache;
 
     public async ValueTask<TResult> ExecuteAsync<TResult>(Func<IIdentityTransaction, TResult> work, CancellationToken ct)
+    {
+        await _local.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            return await ExecuteExclusiveAsync(work, ct).ConfigureAwait(false);
+        }
+        finally
+        {
+            _local.Release();
+        }
+    }
+
+    private async ValueTask<TResult> ExecuteExclusiveAsync<TResult>(Func<IIdentityTransaction, TResult> work, CancellationToken ct)
     {
         using var lease = await AcquireAsync(ct).ConfigureAwait(false);
         Span<byte> previous = stackalloc byte[16];

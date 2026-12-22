@@ -1403,6 +1403,34 @@ public sealed class IdentitySessionTests
         Assert.Null(reached);
     }
 
+    /// <summary>One page load makes many identity reads at once. They queue in memory instead of polling the lock file.</summary>
+    [Fact]
+    public async Task SharedStore_RunsConcurrentCallsOneAtATime_AndACancelledCallerReleasesTheQueue()
+    {
+        var root = Directory.CreateTempSubdirectory("noe-identity-queue-");
+        try
+        {
+            var store = new SharedJsonIdentityStore(Path.Combine(root.FullName, "identity.json"));
+            int active = 0, total = 0;
+            await Task.WhenAll(Enumerable.Range(0, 64).Select(_ => Task.Run(async () => await store.ExecuteAsync(_ =>
+            {
+                Assert.Equal(1, Interlocked.Increment(ref active));
+                total++;
+                Interlocked.Decrement(ref active);
+                return 0;
+            }, Ct))));
+            Assert.Equal(64, total);
+
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(async () => await store.ExecuteAsync(static _ => 0, new CancellationToken(true)));
+            await Assert.ThrowsAsync<InvalidOperationException>(async () => await store.ExecuteAsync<int>(static _ => throw new InvalidOperationException(), Ct));
+            Assert.Equal(7, await store.ExecuteAsync(static _ => 7, Ct));
+        }
+        finally
+        {
+            root.Delete(recursive: true);
+        }
+    }
+
     [Fact]
     public void HostGuard_AllowsHttp2WebSocketConnect_WithSameOrigin_ButStillRequiresCsrfOnPost()
     {

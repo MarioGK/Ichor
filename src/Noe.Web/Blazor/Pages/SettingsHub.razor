@@ -56,6 +56,9 @@
 
 <div class="noe-settings" data-settings-page>
     <header class="noe-settings__head">
+        <BbButton Variant="ButtonVariant.Outline" Href="/" Class="noe-settings__close" title="Back to inbox">
+            <NoeIcon Name="arrow-left" Size="NoeSize.Sm" />Back to inbox
+        </BbButton>
         <div class="noe-settings__title">
             <h1 class="noe-page__title">Settings</h1>
             <p class="noe-settings__context" data-settings-context>
@@ -80,10 +83,6 @@
             }
             <span id="noe-settings-matches" class="noe-sr-only" role="status">@(Filtering ? $"{sections.Count} of {SettingsSectionCatalog.All.Count} sections match" : null)</span>
         </div>
-
-        <BbButton Variant="ButtonVariant.Ghost" Size="ButtonSize.Icon" Href="/" Class="noe-settings__close" AriaLabel="Close settings" title="Back to inbox">
-            <NoeIcon Name="x" />
-        </BbButton>
     </header>
 
     <div class="noe-settings__main">
@@ -511,7 +510,7 @@
                                     <BbCardTitle As="h2" Class="noe-settings-card__title">Project repositories</BbCardTitle>
                                     <BbCardDescription Class="noe-settings-card__description">Source checkouts on the server that this project’s bots work in.</BbCardDescription>
                                 </div>
-                                <BbCardAction Class="noe-settings-card__actions">
+                                <BbCardAction Class="noe-settings-card__actions noe-settings-card__actions--row">
                                     <BbNativeSelect TValue="string" Class="noe-settings__projectselect" AriaLabel="Project" Disabled="_saving"
                                                     Value="@(_repoProject ?? State.FocusedProject?.Slug)" ValueChanged="SelectRepoProjectAsync">
                                         @if (_repoProject is null && State.FocusedProject is null)

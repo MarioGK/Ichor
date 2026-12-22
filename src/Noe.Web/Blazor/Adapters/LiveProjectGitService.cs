@@ -402,7 +402,7 @@ public sealed class LiveProjectGitService(SqliteLiveWorkspaceStore store, LivePr
     }
 
     private List<ProjectRepoSummary> Repositories(ViewerContext viewer, ProjectId projectId) =>
-        store.Write(db => repos.List(db, viewer.WorkspaceId, projectId));
+        repos.Find(viewer.WorkspaceId, projectId);
 
     private static Task<NoeGitProcessResult> Git(string workDir, IReadOnlyList<string> args, TimeSpan timeout, CancellationToken ct,
         bool readOnly = false) => NoeGitCli.RunAsync(workDir, args, timeout, ct, readOnly);

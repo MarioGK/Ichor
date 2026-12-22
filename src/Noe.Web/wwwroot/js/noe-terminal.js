@@ -99,7 +99,10 @@ class Screen {
       this.lines.splice(0, drop);
       this.row -= drop;
       this.trimmed += drop;
-      this.dirty = new Set(this.lines.map((_, i) => i));
+      // Rows moved up: keep pointing at the same lines. render() removes the matching elements.
+      const moved = new Set();
+      for (const i of this.dirty) if (i >= drop) moved.add(i - drop);
+      this.dirty = moved;
     }
   }
 
@@ -500,6 +503,10 @@ class Terminal {
 
   render() {
     const s = this.screen;
+    if (s.trimmed) {
+      for (const el of this.lineEls.splice(0, s.trimmed)) el.remove();
+      s.trimmed = 0;
+    }
     if (this.lineEls.length > s.lines.length) {
       for (const el of this.lineEls.splice(s.lines.length)) el.remove();
     }

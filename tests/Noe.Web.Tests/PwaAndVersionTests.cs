@@ -96,8 +96,8 @@ public sealed class PwaAndVersionTests
         Assert.Equal("/", root.GetProperty("start_url").GetString());
         Assert.Equal("/", root.GetProperty("scope").GetString());
         Assert.Equal("standalone", root.GetProperty("display").GetString());
-        Assert.Equal("#000000", root.GetProperty("background_color").GetString());
-        Assert.Equal("#000000", root.GetProperty("theme_color").GetString());
+        Assert.Equal("#111113", root.GetProperty("background_color").GetString());
+        Assert.Equal("#111113", root.GetProperty("theme_color").GetString());
 
         string[] displayOverride = root.GetProperty("display_override")
             .EnumerateArray()

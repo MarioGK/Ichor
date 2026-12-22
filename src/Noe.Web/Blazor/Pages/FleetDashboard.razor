@@ -155,9 +155,11 @@
                                           title="@server.StatusLabel" aria-hidden="true"></span>
                                     <h3 class="noe-fleet__host noe-blz-mono" title="@server.Hostname">@server.Hostname</h3>
                                     <NoeCopyButton Label="@($"Copy hostname {server.Hostname}")" IconOnly="true" Class="noe-ops__copy" />
-                                    <BbBadge Variant="BadgeVariant.Outline" Class="noe-fleet__role">@server.Role</BbBadge>
                                 </div>
-                                <span class="noe-fleet__uptime noe-blz-mono noe-num" title="Server uptime">@server.UptimeDisplay</span>
+                                <div class="noe-fleet__servermeta">
+                                    <BbBadge Variant="BadgeVariant.Outline" Class="noe-fleet__role">@server.Role</BbBadge>
+                                    <span class="noe-fleet__uptime noe-blz-mono noe-num" title="Server uptime">@server.UptimeDisplay</span>
+                                </div>
                             </header>
 
                             <div class="noe-fleet__threads">

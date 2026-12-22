@@ -266,6 +266,11 @@
         {
             _error = ex.Message;
         }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            Optional<ILoggerFactory>()?.CreateLogger<NewProjectForm>().LogWarning(ex, "Creating a project failed.");
+            _error = "Couldn't create the project. Your entries are still here, so try again in a moment.";
+        }
         finally
         {
             _busy = false;

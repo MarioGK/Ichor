@@ -12,7 +12,8 @@ public static class NoeTopics
     public static TopicKey Workspace(WorkspaceId id) => new($"ws:{id.Value}");
     public static TopicKey Project(ProjectId id) => new($"project:{id.Value}");
     public static TopicKey Thread(ThreadId id) => new($"thread:{id.Value}");
-    public static TopicKey User(UserId id) => new($"user:{id.Value}");
+    public const string UserPrefix = "user:";
+    public static TopicKey User(UserId id) => new(UserPrefix + id.Value);
 }
 
 /// <summary>

@@ -67,6 +67,7 @@ using Noe.Sandboxes.Snapshots;
 using Noe.Secrets.Service;
 using Noe.Vpn;
 using Noe.Web;
+using Noe.Web.Assets;
 using Noe.Web.Blazor;
 using Noe.Web.Blazor.Adapters;
 using Noe.Web.Blazor.State;
@@ -945,7 +946,13 @@ public sealed partial class NoeServerRunner : INoeServerRunner
         services.AddSingleton<NoeDemoState>();
         services.AddSingleton<NoeStreamPublisher>();
         services.AddNoeBlazorUi();
-        services.AddNoeRealtime(o => o.HubPath = NoeRealtimeHub.DefaultPath);
+        services.AddSingleton<NoeStylesheetBundleHolder>();
+        services.AddNoeRealtime(o =>
+        {
+            o.HubPath = NoeRealtimeHub.DefaultPath;
+            // The publisher already flushes tails every 40 ms. Merging pairs halves the renders and still reads as live text.
+            o.CoalesceWindow = TimeSpan.FromMilliseconds(80);
+        });
         services.AddScoped<INoeBlazorViewerAccessor, NoeCircuitViewerAccessor>();
         services.AddNoeWebVoice(dataDir);
     }
@@ -1024,7 +1031,17 @@ public sealed partial class NoeServerRunner : INoeServerRunner
         {
             ContentTypeProvider = contentTypes,
             FileProvider = aliases,
+            OnPrepareResponse = static file => file.Context.Response.Headers.CacheControl = StaticCacheControl(file.Context.Request.Path),
         });
+
+        // Development links each sheet, so an edit shows on the next reload.
+        if (!app.Environment.IsDevelopment())
+        {
+            var webRoot = app.Environment.WebRootFileProvider;
+            app.Services.GetRequiredService<NoeStylesheetBundleHolder>().Bundle = NoeStylesheetBundle.TryCreate(path =>
+                path.StartsWith("/_content/", StringComparison.Ordinal) ? webRoot.GetFileInfo(path) : aliases.GetFileInfo(path));
+        }
+        app.MapNoeStylesheetBundle();
 
         // The vendored license has no extension for the static-file MIME lookup.
         const string licensePath = "/vendor/monaco/LICENSE";
@@ -1040,6 +1057,16 @@ public sealed partial class NoeServerRunner : INoeServerRunner
             app.MapStaticAssets(manifest);
         }
     }
+
+    /// <summary>
+    /// These URLs carry no version, so scripts and styles must be revalidated (a cheap 304). Without a policy browsers guess a
+    /// lifetime, and a deploy can then run old scripts against new markup. Fonts never change under the same name.
+    /// </summary>
+    internal static string StaticCacheControl(PathString path) =>
+        path.StartsWithSegments("/fonts") ? "public, max-age=2592000"
+        : path.StartsWithSegments("/icons") ? "public, max-age=86400"
+        : path.StartsWithSegments("/vendor") ? "public, max-age=3600"
+        : "no-cache";
 
     private static string? ResolveStaticWebAssetsRuntimeManifest(WebApplication app)
     {

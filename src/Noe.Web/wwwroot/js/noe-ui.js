@@ -127,7 +127,17 @@ function installCopyButtons() {
       button.title = button.getAttribute("aria-label");
       button.textContent = block ? "Copy" : "⧉";
       markdownCopyTargets.set(button, snippet.querySelector("code") ?? snippet);
-      (snippet.closest("a") ?? snippet).after(button);
+      if (block) {
+        // Inside the element, so replacing streamed Markdown removes the button with it.
+        const code = snippet.querySelector("code");
+        if (!code) {
+          const wrapped = document.createElement("code");
+          wrapped.append(...snippet.childNodes);
+          snippet.append(wrapped);
+          markdownCopyTargets.set(button, wrapped);
+        }
+        snippet.append(button);
+      } else (snippet.closest("a") ?? snippet).after(button);
     }
   }
   decorate(document);

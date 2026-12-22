@@ -19,7 +19,11 @@ public sealed partial class LiveProjectFileService(
         ".git", "bin", "obj", "node_modules", "artifacts"
     };
 
-    public Task<IReadOnlyList<string>> ListFilesAsync(ViewerContext viewer, ProjectId projectId, CancellationToken ct = default)
+    /// <summary>Walks the checkouts on the thread pool, so a large or slow repository never freezes the caller's circuit.</summary>
+    public Task<IReadOnlyList<string>> ListFilesAsync(ViewerContext viewer, ProjectId projectId, CancellationToken ct = default) =>
+        Task.Run(() => ListFiles(viewer, projectId, ct), ct);
+
+    private IReadOnlyList<string> ListFiles(ViewerContext viewer, ProjectId projectId, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
         var files = new List<string>();
@@ -71,7 +75,7 @@ public sealed partial class LiveProjectFileService(
         }
         files.AddRange(docs.Where(ValidDrivePath).Select(path => $"drive/{path}"));
         files.Sort(StringComparer.Ordinal);
-        return Task.FromResult<IReadOnlyList<string>>(files);
+        return files;
     }
 
     private static IEnumerable<string> EnumerateFiles(ProjectRepoSummary repo, CancellationToken ct)
@@ -169,7 +173,7 @@ public sealed partial class LiveProjectFileService(
     }
 
     private List<ProjectRepoSummary> Repositories(ViewerContext viewer, ProjectId projectId) =>
-        store.Write(db => repos.List(db, viewer.WorkspaceId, projectId));
+        repos.Find(viewer.WorkspaceId, projectId);
 
     private ProjectRepoSummary? BotFiles(ViewerContext viewer, ProjectId projectId)
     {

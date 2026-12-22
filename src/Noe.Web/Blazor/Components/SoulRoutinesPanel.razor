@@ -3,6 +3,7 @@
    routines calendar-clock, skills wand-sparkles); rows lead with an icon tile, keep their actions as icon buttons with tooltips and
    end in an inline BbSwitch (optimistic). Empty states are BbEmpty with an action; destructive actions confirm in a BbAlertDialog.
    side-pane.css *@
+@using Noe.Web.Projections.Live
 <section class="noe-soulpanel" data-section="@Section" aria-label="@(Section == "routines" ? "Routines and skills" : "Soul and rules")">
     @if (Section == "routines")
     {
@@ -445,13 +446,48 @@
         }
     }
 
+    /// <summary>
+    /// Runs a change and reports a refusal as a toast. The store throws for bad schedules, missing roles, stale revisions
+    /// and limits; an exception that escapes an event handler would end the whole session.
+    /// </summary>
+    private async Task<bool> TryAsync(Func<Task> action)
+    {
+        try
+        {
+            await action();
+            return true;
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            if (ex is not BotIntelligenceException)
+                Optional<ILoggerFactory>()?.CreateLogger<SoulRoutinesPanel>().LogWarning(ex, "Changing bot guidance failed.");
+            State.ShowToast("error", "Change not saved", Explain(ex));
+            return false;
+        }
+    }
+
+    internal static string Explain(Exception error) => (error as BotIntelligenceException)?.Code switch
+    {
+        "invalid_schedule" => "Enter a valid cron schedule, for example 0 9 * * 1-5 for weekdays at 09:00.",
+        "invalid_trigger_kind" => "Choose when the routine should run.",
+        "invalid_routine_name" or "invalid_skill_name" => "Enter a shorter name without special characters.",
+        "forbidden" or "unauthenticated" => "Your role can view this bot but not change it.",
+        "revision_conflict" => "Someone else changed this first. Reload it, then apply your edit again.",
+        "too_many_rules" or "too_many_routines" or "too_many_skills" => "This bot reached its limit. Delete one you no longer need.",
+        "rule_text_required" => "Enter the rule first.",
+        "rule_removed" or "routine_not_found" or "project_not_found" => "It no longer exists. Reload to see the current list.",
+        { } code when code.EndsWith("too_long", StringComparison.Ordinal) || code.EndsWith("too_large", StringComparison.Ordinal) =>
+            "The text is too long. Shorten it and save again.",
+        _ => "Try again in a moment. Your text is still here."
+    };
+
     private async Task WithBusyAsync(string id, Func<Task> action)
     {
         if (!_busy.Add(id))
             return;
         try
         {
-            await action();
+            await TryAsync(action);
         }
         finally
         {
@@ -518,7 +554,8 @@
     {
         if (!TryContext(out var viewer, out var projectId, out var intel))
             return false;
-        await intel.UpdateSoulAsync(viewer, projectId, new UpdateBotSoulRequest(soul, instructions));
+        if (!await TryAsync(() => intel.UpdateSoulAsync(viewer, projectId, new UpdateBotSoulRequest(soul, instructions))))
+            return false;
         State.ShowToast("success", "Bot Soul saved", null);
         await State.ReloadSoulAsync();
         return true;
@@ -533,8 +570,10 @@
         _addingRule = true;
         try
         {
-            await intel.AddRuleAsync(viewer, projectId, new CreateBotRuleRequest(text, NoeSoulTriggers.Detect(text)));
-            await State.ReloadSoulAsync();
+            if (await TryAsync(() => intel.AddRuleAsync(viewer, projectId, new CreateBotRuleRequest(text, NoeSoulTriggers.Detect(text)))))
+                await State.ReloadSoulAsync();
+            else if (string.IsNullOrEmpty(_newRule))
+                _newRule = text;
         }
         finally
         {
@@ -568,7 +607,7 @@
             return;
         try
         {
-            await action();
+            await TryAsync(action);
         }
         finally
         {
@@ -612,7 +651,7 @@
     {
         if (!TryContext(out var viewer, out var projectId, out var intel))
             return;
-        await intel.DeleteRuleAsync(viewer, projectId, rule.RuleId);
+        await TryAsync(() => intel.DeleteRuleAsync(viewer, projectId, rule.RuleId));
         await State.ReloadSoulAsync();
     }
 
@@ -683,9 +722,16 @@
         {
             if (instructions is null && _routineEditor is not null)
                 instructions = await _routineEditor.GetValueAsync();
-            await intel.SaveRoutineAsync(viewer, projectId, new CreateRoutineRequest(draft.Name.Trim(), draft.Description ?? string.Empty,
+            if (draft.Trigger == RoutineTriggerKind.Cron && string.IsNullOrWhiteSpace(draft.Schedule))
+            {
+                State.ShowToast("warning", "Routine not saved", Explain(new BotIntelligenceException("invalid_schedule")));
+                return false;
+            }
+
+            if (!await TryAsync(() => intel.SaveRoutineAsync(viewer, projectId, new CreateRoutineRequest(draft.Name.Trim(), draft.Description ?? string.Empty,
                 draft.Trigger, string.IsNullOrWhiteSpace(draft.Schedule) ? null : draft.Schedule.Trim(), instructions ?? draft.Instructions ?? string.Empty,
-                draft.AutoLearn, draft.Enabled), draft.Id);
+                draft.AutoLearn, draft.Enabled), draft.Id)))
+                return false;
             _routineDraft = null;
             State.ShowToast("success", "Routine saved", null);
             await State.ReloadSoulAsync();
@@ -701,7 +747,7 @@
     {
         if (!TryContext(out var viewer, out var projectId, out var intel))
             return;
-        await intel.DeleteRoutineAsync(viewer, projectId, routine.RoutineId);
+        await TryAsync(() => intel.DeleteRoutineAsync(viewer, projectId, routine.RoutineId));
         await State.ReloadSoulAsync();
     }
 
@@ -709,9 +755,11 @@
     {
         if (_editingSkill is not { } skill || !TryContext(out var viewer, out var projectId, out var intel))
             return false;
-        var saved = await intel.SaveSkillAsync(viewer, projectId, new SaveLearnedSkillRequest(skill.Slug, skill.Name, skill.Description, content,
-            skill.SourceRoutineId, skill.AutoLearned, skill.Enabled));
-        if (_editingSkill == skill)
+        LearnedSkillSummary? saved = null;
+        if (!await TryAsync(async () => saved = await intel.SaveSkillAsync(viewer, projectId, new SaveLearnedSkillRequest(skill.Slug, skill.Name, skill.Description, content,
+                skill.SourceRoutineId, skill.AutoLearned, skill.Enabled))))
+            return false;
+        if (_editingSkill == skill && saved is not null)
             _editingSkill = saved;
         State.ShowToast("success", "Skill saved", skill.Slug);
         await State.ReloadSoulAsync();
@@ -722,8 +770,7 @@
     {
         if (!TryContext(out var viewer, out var projectId, out var intel))
             return;
-        await intel.DeleteSkillAsync(viewer, projectId, skill.SkillId);
-        if (_editingSkill?.SkillId == skill.SkillId)
+        if (await TryAsync(() => intel.DeleteSkillAsync(viewer, projectId, skill.SkillId)) && _editingSkill?.SkillId == skill.SkillId)
             _editingSkill = null;
         await State.ReloadSoulAsync();
     }

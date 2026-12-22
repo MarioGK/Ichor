@@ -53,8 +53,8 @@
   flex-direction: column;
   gap: var(--noe-space-2);
   width: 100%;
-  /* Same text column as the stream: --noe-chat-max minus the stream's own side padding. */
-  max-width: calc(var(--noe-chat-max) - 2 * var(--noe-space-4));
+  /* The same column as the stream above it. */
+  max-width: var(--noe-chat-max);
   margin: 0 auto;
   min-width: 0;
 }
@@ -665,7 +665,7 @@
 .noe-vcomposer__hint kbd {
   height: 18px;
   padding: 0 var(--noe-space-1);
-  font-size: 11px;
+  font-size: 12px;
   vertical-align: baseline;
 }
 
@@ -871,7 +871,7 @@
   height: 18px;
   border-radius: 50%;
   background: var(--noe-surface-3);
-  font-size: 10px;
+  font-size: 11px;
   font-weight: 700;
 }
 
@@ -1061,7 +1061,7 @@
   display: none;
   padding: 7px var(--noe-space-2) var(--noe-space-1);
   color: var(--noe-text-muted);
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 600;
 }
 
@@ -1665,6 +1665,24 @@
   }
 }
 
+/* Beside an expanded side pane the desktop toolbar keeps the model name; effort and mode shrink to their icons. */
+@media (min-width: 641px) {
+  @container conversation (max-width: 460px) {
+    .noe-vcomposer__effort,
+    .noe-vcomposer__audiobadge {
+      display: none;
+    }
+
+    .noe-vcomposer__modebtn > span {
+      font-size: 0;
+    }
+
+    .noe-vcomposer__modebtn {
+      gap: 0;
+    }
+  }
+}
+
 @media (max-width: 640px) {
   /* 16px gutters; the composer itself keeps the home-indicator clear. */
   .noe-botpage__composer {
@@ -1727,7 +1745,7 @@
   }
 
   .noe-vcomposer__effort {
-    font-size: 11px;
+    font-size: 12px;
   }
 
   .noe-vcomposer__effort .noe-vcomposer__effortfull {

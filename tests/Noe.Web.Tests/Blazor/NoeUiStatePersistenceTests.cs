@@ -146,6 +146,26 @@ public sealed class NoeUiStatePersistenceTests : IDisposable
     }
 
     [Fact]
+    public async Task Draft_IsSavedAgainAfterATemporaryStoreFailure()
+    {
+        var clock = new ManualClock(DateTimeOffset.UtcNow);
+        var store = new RecordingStore();
+        await using var services = CreateServices(store, Mario, clock: clock);
+        await using var state = new NoeAppState(services);
+        Assert.True(await state.FocusProjectAsync("noe"));
+
+        store.Failing = true;
+        state.UpdateDraft(state.ProjectScope, "typed while the disk was busy");
+        await state.FlushUiStateAsync();
+        store.Failing = false;
+        clock.Now += TimeSpan.FromMinutes(1);
+        state.UpdateDraft(state.ProjectScope, "typed after it recovered");
+        await state.FlushUiStateAsync();
+
+        Assert.Contains(store.Saved.Values, json => json.Contains("typed after it recovered", StringComparison.Ordinal));
+    }
+
+    [Fact]
     public async Task Draft_IsIsolatedPerUserAndPerProject()
     {
         var store = new InMemoryNoeUiStateStore();
@@ -374,10 +394,13 @@ public sealed class NoeUiStatePersistenceTests : IDisposable
         INoeUiStateStore store,
         ViewerContext viewer,
         TaskCompletionSource<ChatPageProjection?>? gatedTranscript = null,
-        Action<NoeUiStateOptions>? configure = null)
+        Action<NoeUiStateOptions>? configure = null,
+        TimeProvider? clock = null)
     {
         var services = new ServiceCollection();
         services.AddLogging();
+        if (clock is not null)
+            services.AddSingleton(clock);
         services.AddNoeWebCore(o => o.AllowAnonymousLocalViewer = false);
         services.AddNoeSeededProjections();
         services.AddSingleton<INoeBlazorViewerAccessor>(new FixedViewer(viewer));
@@ -440,10 +463,14 @@ public sealed class NoeUiStatePersistenceTests : IDisposable
 
         public int SaveCount => Volatile.Read(ref _saves);
 
+        public bool Failing { get; set; }
+
         public string? Load(NoeUiStateKey key) => Saved.TryGetValue(key, out var json) ? json : null;
 
         public void Save(NoeUiStateKey key, string payloadJson)
         {
+            if (Failing)
+                throw new IOException("database is locked");
             Interlocked.Increment(ref _saves);
             Saved[key] = payloadJson;
         }

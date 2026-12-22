@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using System.Text.RegularExpressions;
 using System.Xml;
 using System.Xml.Linq;
@@ -5,6 +6,7 @@ using Microsoft.Extensions.Caching.Memory;
 using Noe.Contracts.Ui;
 using Noe.Policy.Engine;
 using Noe.Primitives;
+using Noe.Web.Projections.Live;
 
 namespace Noe.Web.Blazor.Adapters;
 
@@ -23,7 +25,9 @@ public sealed partial class LiveProjectFileService
     private static readonly string[] FallbackIcons =
         ["web/favicon.png", "static/favicon.svg", "static/favicon.ico", "static/favicon.png", "src/lib/assets/favicon.svg"];
     private static readonly string[] IconSources = ["index.html", "public/index.html", "src/index.html", "web/index.html"];
-    private readonly MemoryCache _projectIcons = new(new MemoryCacheOptions { SizeLimit = 128 });
+    // Attached to the singleton store: this service is scoped, and every page load is a new scope.
+    private static readonly ConditionalWeakTable<SqliteLiveWorkspaceStore, MemoryCache> IconCaches = new();
+    private MemoryCache ProjectIcons => IconCaches.GetValue(store, static _ => new(new MemoryCacheOptions { SizeLimit = 128 }));
     private static readonly Regex HtmlLink = new("""<!--.*?(?:-->|\z)|<link\b(?:[^"'<>]|"[^"]*"|'[^']*')*>""",
         RegexOptions.IgnoreCase | RegexOptions.Singleline, TimeSpan.FromMilliseconds(100));
     private static readonly Regex HtmlAttribute = new("""\s+(rel|href)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))""",
@@ -37,7 +41,7 @@ public sealed partial class LiveProjectFileService
     private string? ReadProjectIcon(ViewerContext viewer, ProjectId project, CancellationToken ct)
     {
         var key = (viewer.WorkspaceId, project);
-        if (_projectIcons.TryGetValue(key, out string? cached)) return cached;
+        if (ProjectIcons.TryGetValue(key, out string? cached)) return cached;
         var repos = Repositories(viewer, project).Where(r => r.Alias != "drive").OrderByDescending(r => r.IsPrimary).Take(4);
         foreach (var repo in repos)
         {
@@ -48,12 +52,12 @@ public sealed partial class LiveProjectFileService
                 var bytes = ReadIconCandidate(repo, path);
                 if (bytes is null || Mime(path, bytes) is not { } mime) continue;
                 var icon = $"data:{mime};base64,{Convert.ToBase64String(bytes)}";
-                _projectIcons.Set(key, icon, new MemoryCacheEntryOptions
+                ProjectIcons.Set(key, icon, new MemoryCacheEntryOptions
                     { Size = 1, AbsoluteExpirationRelativeToNow = TimeSpan.FromMinutes(10) });
                 return icon;
             }
         }
-        _projectIcons.Set<string?>(key, null, new MemoryCacheEntryOptions
+        ProjectIcons.Set<string?>(key, null, new MemoryCacheEntryOptions
             { Size = 1, AbsoluteExpirationRelativeToNow = TimeSpan.FromMinutes(1) });
         return null;
     }

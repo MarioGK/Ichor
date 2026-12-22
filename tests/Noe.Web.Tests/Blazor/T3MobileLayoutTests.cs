@@ -71,8 +71,8 @@ public sealed class T3MobileLayoutTests
         Assert.Contains("noe-app__unread", html);
         Assert.Contains("href=\"/settings\"", html);
         Assert.DoesNotContain("href=\"/fleet\"", html);
-        Assert.Contains("href=\"/#needs-you\"", html);
-        Assert.Contains("Needs You", html);
+        Assert.Contains("noe-rail-inbox", html);
+        Assert.Contains("requests need you", html);
         Assert.Contains("Open command palette", html);
         Assert.DoesNotContain("noe-app__threads", html);
     }

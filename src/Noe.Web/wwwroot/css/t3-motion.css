@@ -1,6 +1,6 @@
 /* Noe T3 Code-inspired crisp micro-animations & Fleet/Spend OLED surface styles.
  * Loaded after tokens.css, noe.css, and blazor-app.css.
- * Pure OLED (#000000 canvas, #080808/#101010 cards, #1f1f1f hairlines), explicit Light theme support,
+ * Colors come from tokens.css,
  * electric blue actions (#3d9cff OLED / #0960bd Light), Instrument Sans UI + JetBrains Mono metrics.
  */
 
@@ -231,13 +231,6 @@ button.noe-mstep__box:active:not(:disabled),
  * 7. Project groups, Home fleet summary and settings search
  * ========================================================================= */
 
-[data-theme="oled"] :is(.noe-app__nav, .noe-home__fleet, .noe-settings) {
-  --noe-surface-1: #0a0a0a;
-  --noe-needs-you: #f59e0b;
-  --noe-verified: #22c55e;
-  --noe-status-failed: #ef4444;
-}
-
 .noe-projgroup__toggle {
   display: flex;
   align-items: center;
@@ -398,7 +391,7 @@ button.noe-mstep__box:active:not(:disabled),
   border-color: var(--noe-action-border);
   background: var(--noe-action-soft);
   color: var(--noe-action);
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 600;
 }
 
@@ -555,7 +548,7 @@ button.noe-mstep__box:active:not(:disabled),
   background: var(--noe-surface-2);
   color: var(--noe-text-muted);
   font-family: var(--noe-font-mono);
-  font-size: 11px;
+  font-size: 12px;
   line-height: 1;
 }
 
@@ -569,14 +562,14 @@ button.noe-mstep__box:active:not(:disabled),
   background: var(--noe-bg);
   color: var(--noe-text-faint);
   font-family: var(--noe-font-mono);
-  font-size: 11px;
+  font-size: 12px;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
 
 .noe-tool-group__time {
   color: var(--noe-text-faint);
-  font-size: 11px;
+  font-size: 12px;
   font-variant-numeric: tabular-nums;
 }
 
@@ -661,7 +654,7 @@ button.noe-mstep__box:active:not(:disabled),
   border-radius: var(--noe-radius-pill);
   background: var(--noe-action);
   color: var(--noe-action-contrast);
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 700;
   line-height: 1;
 }

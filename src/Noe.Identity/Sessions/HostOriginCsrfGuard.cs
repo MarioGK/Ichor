@@ -46,7 +46,7 @@ public sealed class NoeHostGuardOptions
 
     /// <summary>Static assets reachable without a session by <c>GET</c>/<c>HEAD</c>.</summary>
     public IList<string> StaticPathPrefixes { get; } =
-        ["/fonts", "/css", "/js", "/icons", "/vendor/monaco", "/_framework", "/manifest.webmanifest", "/sw.js", "/offline.html"];
+        ["/fonts", "/css", "/js", "/icons", "/vendor/monaco", "/_framework", "/_content", "/manifest.webmanifest", "/sw.js", "/offline.html"];
 
     /// <summary>Health endpoints: <c>GET</c>/<c>HEAD</c> bypass every check, so probes work with any <c>Host</c>.</summary>
     public IList<string> HealthPaths { get; } = ["/_noe/livez", "/_noe/readyz"];

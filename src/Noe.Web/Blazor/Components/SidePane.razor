@@ -1,7 +1,7 @@
 @using Noe.Web.Projections
 @* Project Bot side pane: Checklist · Code / Drive · Diffs · Threads · Terminal · Soul & Rules · Routines & Skills.
-   BbTabs icon strip (one convention icon per tool, BbTooltip names, the active tab adds its label and an underline, every label
-   shows once the pane is wide) + one full-width tab panel; on phones the pane is a bottom sheet (t3-mobile-shell.css,
+   BbTabs strip (one convention icon per tool with its name; BbTooltip gives the full name; the active tab is raised and
+   underlined) + one full-width tab panel; on phones the pane is a bottom sheet (t3-mobile-shell.css,
    noe-ui.js syncSidePane). side-pane.css *@
 <aside class="noe-sidepane" data-open="@(Open ? "true" : "false")" data-tab="@Tab.ToString().ToLowerInvariant()"
        data-expanded="@(_expanded ? "true" : "false")" aria-label="Project side pane">
@@ -23,7 +23,11 @@
                             }
                         </BbTabsTrigger>
                     </BbTooltipTrigger>
-                    <BbTooltipContent Class="noe-sidepane__tip">@label</BbTooltipContent>
+                    @* The name is already under the icon; the tooltip only adds the longer one. *@
+                    @if (label != shortLabel)
+                    {
+                        <BbTooltipContent Class="noe-sidepane__tip">@label</BbTooltipContent>
+                    }
                 </BbTooltip>
             }
         </BbTabsList>
@@ -579,7 +583,7 @@
 
     private static readonly IReadOnlySet<NoeStateArea> Areas = new HashSet<NoeStateArea>
     {
-        NoeStateArea.Editor, NoeStateArea.Navigation, NoeStateArea.Workboard, NoeStateArea.Stream
+        NoeStateArea.Editor, NoeStateArea.Navigation, NoeStateArea.Workboard
     };
 
     private SeededSidePaneDetail? _detail;
@@ -1096,10 +1100,16 @@
         {
             try
             {
-                _detail = rich.GetSidePaneDetail(project.BotThreadId);
+                // The live reader runs git and loads whole documents, so keep it off the circuit's dispatcher.
+                var detail = await Task.Run(() => rich.GetSidePaneDetail(project.BotThreadId));
+                if (_disposed || _detailFor != project.BotThreadId)
+                    return;
+                _detail = detail;
             }
-            catch (Exception ex) when (ex is InvalidOperationException or KeyNotFoundException)
+            catch (Exception ex) when (ex is InvalidOperationException or KeyNotFoundException or IOException or System.Data.Common.DbException)
             {
+                if (_disposed || _detailFor != project.BotThreadId)
+                    return;
                 _detail = null;
             }
         }
@@ -1112,7 +1122,7 @@
                 if (!_disposed && _detailFor == project.BotThreadId)
                     _files = paths;
             }
-            catch (Exception ex) when (ex is InvalidOperationException or IOException or UnauthorizedAccessException)
+            catch (Exception ex) when (ex is InvalidOperationException or IOException or UnauthorizedAccessException or System.Data.Common.DbException)
             {
                 if (_detailFor == project.BotThreadId)
                     _files = null;
@@ -1148,11 +1158,11 @@
         _treeFor = project.ProjectId;
         try
         {
-            var tree = await treeService.GetTreeAsync(viewer, project.ProjectId);
+            var tree = await Task.Run(() => treeService.GetTreeAsync(viewer, project.ProjectId));
             if (!_disposed && load == _treeLoad && _treeFor == project.ProjectId)
                 _tree = tree;
         }
-        catch (Exception ex) when (ex is InvalidOperationException or KeyNotFoundException or OperationCanceledException)
+        catch (Exception ex) when (ex is InvalidOperationException or KeyNotFoundException or OperationCanceledException or System.Data.Common.DbException)
         {
             if (load == _treeLoad && _treeFor == project.ProjectId)
                 _treeError = true;

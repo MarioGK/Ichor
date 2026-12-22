@@ -33,7 +33,18 @@
   font-size: var(--noe-text-body);
   font-variant-numeric: tabular-nums;
   line-height: var(--noe-leading);
+  word-spacing: var(--noe-word-spacing);
   overflow: hidden;
+}
+
+/* Code keeps the exact column grid of the monospace font. */
+:where(pre, code, kbd, samp, .noe-blz-mono, .noe-term, .monaco-editor) {
+  word-spacing: normal;
+}
+
+/* Browsers reset spacing on form controls, which glued button labels together. */
+:where(button, input, textarea, select) {
+  word-spacing: inherit;
 }
 
 :where(h1, h2, h3, h4, h5, h6) {
@@ -147,14 +158,11 @@
   font-variant-numeric: tabular-nums;
 }
 
-code, pre, kbd, samp, time,
-.noe-mono, .is-mono, .noe-kbd, .noe-badge--mono,
-.noe-msg__time, .noe-event-row__time, .noe-event-row__kind, .noe-event-row__route,
-.noe-event-row__payload, .noe-filter-trace, .noe-audit-row__time, .noe-audit-row__term,
-.noe-audit-id, .noe-cost-chip, .noe-crew-chip__count, .noe-crew-chip__cost,
-.noe-check-row__name, .noe-check-row__dur, .noe-pow-card__diff-summary, .noe-pow-card__round,
-.noe-snapshot-banner__meta, .noe-file-path, .noe-commit-hash, .noe-token-count,
-.noe-diff, noe-diff, .noe-terminal-wrap, noe-terminal {
+/* Code, ids and hashes are monospace. Times and counts are not: tabular sans digits line up and read better. */
+code, pre, kbd, samp, .noe-mono, .is-mono, .noe-kbd, .noe-badge--mono, .noe-event-row__kind,
+.noe-event-row__route, .noe-event-row__payload, .noe-filter-trace, .noe-audit-row__term, .noe-audit-id,
+.noe-check-row__name, .noe-snapshot-banner__meta, .noe-file-path, .noe-commit-hash, .noe-diff, noe-diff,
+.noe-terminal-wrap, noe-terminal {
   font-family: var(--noe-font-mono);
   font-variant-numeric: tabular-nums;
   font-variant-ligatures: none;

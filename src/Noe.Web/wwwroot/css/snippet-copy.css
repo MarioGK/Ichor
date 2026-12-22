@@ -8,24 +8,36 @@
   padding: 0;
 }
 
-/* Inline code: the script's text glyph is replaced by the sprite's copy icon (a mask, so it follows the color). */
+/* Inline code: the script's text glyph is replaced by the sprite's copy icon (a mask, so it follows the color).
+   The button floats after the snippet and appears on hover, tap or keyboard focus, so it never pushes text apart. */
 .noe-copy--inline {
+  position: absolute;
+  z-index: 1;
   display: inline-grid;
   place-items: center;
   width: 24px;
   min-width: 24px;
   height: 24px;
   min-height: 24px;
-  margin-inline: var(--noe-space-1);
+  margin-inline: 1px;
   padding: 0;
-  border: 0;
+  border: 1px solid var(--noe-border-strong);
   border-radius: var(--noe-radius-sm);
-  background: transparent;
+  background: var(--noe-surface-3);
+  opacity: 0;
+  pointer-events: none;
   vertical-align: middle;
   color: var(--noe-text-faint);
   font-size: 0;
   line-height: 0;
   cursor: pointer;
+}
+
+code:hover + .noe-copy--inline,
+a:hover + .noe-copy--inline,
+.noe-copy--inline:is(:hover, :focus-visible, [data-copy-feedback]) {
+  opacity: 1;
+  pointer-events: auto;
 }
 
 .noe-copy--inline::before {
@@ -48,10 +60,34 @@
   outline-offset: 1px;
 }
 
-.noe-copy--block {
+/* Plain code blocks: the button sits in the top corner of the block and stays there while the code scrolls. */
+pre:has(> .noe-copy--block) {
+  position: relative;
   display: flex;
-  margin-inline-start: auto;
+  align-items: flex-start;
+  gap: var(--noe-space-3);
 }
+
+pre > code:has(+ .noe-copy--block) {
+  flex: 1 0 auto;
+}
+
+.noe-copy--block {
+  position: sticky;
+  inset-inline-end: 0;
+  flex: none;
+  min-height: 28px;
+  padding: 0 var(--noe-space-2);
+  border: 1px solid var(--noe-border-strong);
+  border-radius: var(--noe-radius-sm);
+  background: var(--noe-surface-3);
+  color: var(--noe-text-muted);
+  font-family: var(--noe-font-sans);
+  font-size: var(--noe-text-xs);
+  cursor: pointer;
+}
+
+.noe-copy--block:hover { color: var(--noe-text); }
 
 .noe-copy[data-copy-feedback]::after {
   content: attr(data-copy-feedback);
@@ -71,11 +107,7 @@
 }
 
 @media (pointer: coarse) {
-  /* A 44px hit area around the 24px inline icon without pushing the text apart. */
-  .noe-copy--inline {
-    position: relative;
-  }
-
+  /* A 44px hit area around the 24px inline icon. */
   .noe-copy--inline:not([data-copy-feedback])::after {
     content: "";
     position: absolute;

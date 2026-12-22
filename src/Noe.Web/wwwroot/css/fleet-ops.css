@@ -76,10 +76,10 @@
   color: var(--noe-action);
 }
 
-.noe-section__header .noe-ops__pageicon {
-  width: 32px;
-  height: 32px;
-  border-radius: var(--noe-radius-sm);
+/* Embedded in Settings: the same heading size as every other Settings section. */
+.noe-section__header .noe-ops__headline .noe-section__title,
+.noe-ops__headline > .noe-section__heading > .noe-section__title {
+  font-size: var(--noe-text-xl);
 }
 
 /* Icon chips (KPI tiles, recovery tiles, readiness) and inline status badges share one tone scale. */
@@ -405,7 +405,7 @@
 
   .noe-ops__inventory .noe-ops-table tr {
     display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
     gap: var(--noe-space-2) var(--noe-space-3);
     padding: var(--noe-space-3) var(--noe-space-4);
     border-bottom: 1px solid var(--noe-border);
@@ -434,6 +434,11 @@
     align-items: center;
     font-size: var(--noe-text-sm);
     font-weight: 600;
+  }
+
+  .noe-ops__inventory .noe-ops-table .noe-ops__badge {
+    max-width: 100%;
+    white-space: normal;
   }
 
   .noe-ops__inventory .noe-ops-table .noe-ops__namecell .noe-ops__id {
@@ -919,6 +924,13 @@
 
 .noe-fleet__serverhead {
   display: flex;
+  flex-direction: column;
+  gap: var(--noe-space-1-5);
+  min-width: 0;
+}
+
+.noe-fleet__servermeta {
+  display: flex;
   align-items: center;
   justify-content: space-between;
   gap: var(--noe-space-2);
@@ -946,7 +958,7 @@
 .noe-fleet__dot[data-status="offline"] { background: var(--noe-status-failed); }
 
 .noe-fleet__host {
-  flex: 0 1 auto;
+  flex: 1 1 auto;
   min-width: 0;
   margin: 0;
   overflow: hidden;

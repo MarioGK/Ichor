@@ -1162,8 +1162,8 @@ public sealed partial class HostWiringTests
                 try
                 {
                     using var http = new HttpClient { BaseAddress = new Uri(Address(app)) };
-                    Assert.Contains("/css/noe.css", await http.GetStringAsync("/", Ct), StringComparison.Ordinal);
-                    foreach (var asset in (string[])["/css/noe.css", "/css/tokens.css", "/css/t3-motion.css", "/js/noe-ui.js", "/js/noe-monaco.js", "/js/noe-voice.js", "/manifest.webmanifest", "/sw.js", "/_content/Noe.Web/css/noe.css"])
+                    Assert.Contains("href=\"/css/noe.bundle.css?v=", await http.GetStringAsync("/", Ct), StringComparison.Ordinal);
+                    foreach (var asset in (string[])["/css/noe.bundle.css", "/css/noe.css", "/css/tokens.css", "/css/t3-motion.css", "/js/noe-ui.js", "/js/noe-monaco.js", "/js/noe-voice.js", "/manifest.webmanifest", "/sw.js", "/_content/Noe.Web/css/noe.css"])
                     {
                         using var response = await http.GetAsync(asset, Ct);
                         Assert.True(response.StatusCode == HttpStatusCode.OK, $"GET {asset} -> {(int)response.StatusCode}");

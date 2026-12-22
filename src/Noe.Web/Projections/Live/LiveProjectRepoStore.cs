@@ -37,12 +37,28 @@ public sealed class LiveProjectRepoStore
             FROM app_projects WHERE workspace_id=$0 AND project_id=$1 AND trim(repo_path)<>''
               AND NOT EXISTS(SELECT 1 FROM app_project_repos WHERE workspace_id=$0 AND project_id=$1)
             """, ws, pid);
-        return db.Query("""
+        return Select(db, workspace, project);
+    }
+
+    /// <summary>Lists repositories without reserving the writer slot, except once for a legacy project that has no rows yet.</summary>
+    internal List<ProjectRepoSummary> Find(WorkspaceId workspace, ProjectId project)
+    {
+        var (rows, legacy) = _store.Read(db =>
+        {
+            var found = Select(db, workspace, project);
+            return (found, found.Count == 0 && db.Text("""
+                SELECT project_id FROM app_projects WHERE workspace_id=$0 AND project_id=$1 AND trim(repo_path)<>''
+                """, workspace.Value, project.Value) is not null);
+        });
+        return legacy ? _store.Write(db => List(db, workspace, project)) : rows;
+    }
+
+    private static List<ProjectRepoSummary> Select(Unit db, WorkspaceId workspace, ProjectId project) =>
+        db.Query("""
             SELECT repo_id,alias,local_path,remote_url,default_branch,is_primary,created_at_utc
             FROM app_project_repos WHERE workspace_id=$0 AND project_id=$1 ORDER BY is_primary DESC,created_at_utc,rowid
             """, r => new ProjectRepoSummary(r.GetString(0), project, r.GetString(1), r.GetString(2), r.Optional(3),
-                r.GetString(4), r.GetBoolean(5), r.Date(6)), ws, pid);
-    }
+                r.GetString(4), r.GetBoolean(5), r.Date(6)), workspace.Value, project.Value);
 
     internal ProjectRepoSummary Attach(ViewerContext viewer, ProjectId project, AttachProjectRepoRequest request)
     {

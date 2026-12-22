@@ -370,7 +370,7 @@
   border: 1px solid color-mix(in oklab, var(--q-tone, var(--q-muted)) 45%, transparent);
   border-radius: 999px;
   color: var(--q-tone, var(--q-muted));
-  font-size: .68rem;
+  font-size: 0.75rem;
   font-weight: 600;
   letter-spacing: .03em;
   white-space: nowrap;
@@ -381,7 +381,7 @@
   border-radius: 999px;
   background: var(--noe-surface-hover);
   color: var(--noe-text-muted);
-  font-size: .68rem;
+  font-size: 0.75rem;
   white-space: nowrap;
 }
 
@@ -390,7 +390,7 @@
   border: 1px solid var(--noe-border);
   border-radius: 999px;
   color: var(--noe-text-muted);
-  font-size: .72rem;
+  font-size: 0.75rem;
 }
 
 .noe-quota__note {
@@ -422,7 +422,7 @@
 .noe-quota__pace-projection,
 .noe-quota__pace-budget {
   color: var(--noe-text-muted);
-  font-size: .72rem;
+  font-size: 0.75rem;
 }
 
 .noe-quota__meter {
@@ -432,7 +432,7 @@
 .noe-quota__mobile-label {
   display: none;
   color: var(--noe-text-muted);
-  font-size: .68rem;
+  font-size: 0.75rem;
   letter-spacing: .04em;
   text-transform: uppercase;
 }
@@ -673,7 +673,7 @@
   padding: .3rem .25rem;
   overflow: hidden;
   color: var(--noe-text-muted);
-  font-size: .65rem;
+  font-size: 0.6875rem;
   white-space: nowrap;
 }
 
@@ -708,7 +708,7 @@
   border-radius: .25rem;
   background: var(--q-crit);
   color: #000;
-  font-size: .6rem;
+  font-size: 0.6875rem;
   font-weight: 700;
   transform: translateX(-50%);
 }
@@ -768,7 +768,7 @@
   border: 1px solid var(--noe-border);
   border-radius: .3rem;
   color: var(--noe-text-muted);
-  font-size: .65rem;
+  font-size: 0.6875rem;
 }
 
 .noe-quota__lane-limits {
@@ -776,7 +776,7 @@
   flex-wrap: wrap;
   gap: .1rem .5rem;
   color: var(--noe-text-muted);
-  font-size: .68rem;
+  font-size: 0.75rem;
 }
 
 .noe-quota__window {
@@ -816,7 +816,7 @@
   position: relative;
   padding: 0 .4rem;
   overflow: hidden;
-  font-size: .68rem;
+  font-size: 0.75rem;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -838,7 +838,7 @@
   border-radius: .25rem;
   background: var(--q-crit);
   color: #000;
-  font-size: .6rem;
+  font-size: 0.6875rem;
   font-weight: 700;
   white-space: nowrap;
 }
@@ -854,7 +854,7 @@
   flex-wrap: wrap;
   align-items: center;
   gap: .25rem .5rem;
-  font-size: .72rem;
+  font-size: 0.75rem;
 }
 
 .noe-quota__sliver-note {
@@ -866,7 +866,7 @@
 }
 
 .noe-quota__switch {
-  font-size: .72rem;
+  font-size: 0.75rem;
 }
 
 .noe-quota__agenda {
@@ -912,7 +912,7 @@
   border: 1px solid color-mix(in oklab, var(--q-crit) 50%, transparent);
   border-radius: 999px;
   color: var(--q-crit);
-  font-size: .72rem;
+  font-size: 0.75rem;
 }
 
 .noe-quota__legend {
@@ -921,7 +921,7 @@
   gap: .35rem 1rem;
   margin-top: .6rem;
   color: var(--noe-text-muted);
-  font-size: .72rem;
+  font-size: 0.75rem;
 }
 
 .noe-quota__legend > span {

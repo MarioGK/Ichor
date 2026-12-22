@@ -1,4 +1,6 @@
-/* Noe design tokens — OLED-first. Pure CSS custom properties; no preprocessor or build step. */
+/* Noe design tokens: one dark graphite palette for every page, dialog and menu. Pure CSS custom properties; no
+   preprocessor or build step. Feature sheets must not redefine these colors: overlays render outside .noe-app, so a
+   scoped override splits the app into two palettes. */
 
 @font-face {
   font-family: "Instrument Sans";
@@ -76,22 +78,23 @@
 [data-theme="oled"] {
   color-scheme: dark;
 
-  /* Canvas & near-black tonal surfaces (true black default) */
-  --noe-bg: #000000;
-  --noe-surface-1: #080808; /* rail, list sidebar, cards */
-  --noe-surface-2: #101010; /* hover rows, inputs, composer */
-  --noe-surface-3: #161616; /* dialogs, popovers, active row */
-  --noe-surface-hover: #141414;
-  --noe-border-subtle: #141414;
-  --noe-border: #1f1f1f; /* primary hairline */
-  --noe-border-strong: #2a2a2a; /* active containers, table headers, popovers */
+  /* Graphite canvas; each raised surface is a visible step lighter than the one below it */
+  --noe-rail: #0c0c0e; /* navigation rail, one step below the canvas */
+  --noe-bg: #111113;
+  --noe-surface-1: #18181b; /* cards */
+  --noe-surface-2: #202023; /* inputs, menus, composer */
+  --noe-surface-3: #28282d; /* active row, selected item */
+  --noe-surface-hover: #252529;
+  --noe-border-subtle: #25252a;
+  --noe-border: #2c2c31; /* primary hairline */
+  --noe-border-strong: #414147; /* inputs, active containers, popovers */
   --noe-overlay: rgb(0 0 0 / 0.76);
   --noe-shadow-overlay: 0 20px 56px rgb(0 0 0 / 0.78), 0 0 0 1px var(--noe-border-strong);
 
-  /* Text (glare-free off-white on OLED) */
-  --noe-text: #ededed; /* 17.9:1 on #000 */
-  --noe-text-muted: #9a9a9a; /* 7.5:1 on #000, 6.4:1 on #161616 */
-  --noe-text-faint: #858585; /* 4.9:1 on #161616 */
+  /* Text (off-white, glare free) */
+  --noe-text: #eeeef0; /* 16.3:1 on the canvas */
+  --noe-text-muted: #b1b1bb;
+  --noe-text-faint: #9898a2; /* at least 4.5:1 on every surface */
   --noe-text-on-accent-dark: #000000;
   --noe-text-on-accent-light: #ffffff;
 
@@ -132,8 +135,8 @@
   --noe-status-working: #3d9cff;
   --noe-status-waiting: #f5a524;
   --noe-status-failed: #ff4f5e;
-  --noe-status-idle: #6e7681;
-  --noe-needs-you: #ff3ea5;
+  --noe-status-idle: #8b929c;
+  --noe-needs-you: #ffb75d;
   --noe-needs-you-contrast: #000000;
 
   /* Specialist badges */
@@ -171,7 +174,8 @@
   --noe-leading-tight: 1.25;
   --noe-leading: 1.55;
   --noe-leading-relaxed: 1.65;
-  --noe-tracking-tight: -0.02em;
+  --noe-tracking-tight: 0em; /* Instrument Sans has narrow spaces: tighter tracking glues words together */
+  --noe-word-spacing: 0.09em;
   --noe-tracking-normal: 0em;
   --noe-tracking-wide: 0em;
 
@@ -198,7 +202,7 @@
   /* Shell geometry */
   --noe-rail-width: 56px;
   --noe-list-width: 272px;
-  --noe-chat-max: 820px;
+  --noe-chat-max: 780px;
   --noe-header-h: 44px;
   --noe-pane-width: min(560px, 92vw);
   --noe-pane-wide: min(760px, 94vw);
@@ -223,8 +227,8 @@
   --noe-dur-press: 90ms;
 
   /* Scrollbars */
-  --noe-scrollbar-thumb: #262626;
-  --noe-scrollbar-thumb-hover: #3a3a3a;
+  --noe-scrollbar-thumb: #3a3a41;
+  --noe-scrollbar-thumb-hover: #55555e;
 }
 
 

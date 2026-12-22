@@ -21,22 +21,10 @@
                     }
                 </div>
             </div>
-            <div class="noe-page__actions">
-                <BbButton Variant="ButtonVariant.Outline" Class="noe-blz-touch" AriaLabel="New multi-repo project"
-                          OnClick="() => State.SetNewProjectOpen(true)">
-                    <NoeIcon Name="plus" Size="NoeSize.Sm" />New project
-                </BbButton>
-            </div>
             @if (State.IsInitialized && State.Viewer is not null)
             {
                 <div class="noe-home__chips" aria-hidden="true">
-                    @if (OpenCount > 0)
-                    {
-                        <BbBadge Variant="BadgeVariant.Outline" Class="noe-home__chip noe-num" data-chip="needs-you">
-                            <NoeIcon Name="hand" Size="NoeSize.Xs" />@(OpenCount == 1 ? "1 needs you" : $"{OpenCount} need you")
-                        </BbBadge>
-                    }
-                    else
+                    @if (OpenCount == 0)
                     {
                         <BbBadge Variant="BadgeVariant.Outline" Class="noe-home__chip" data-chip="clear">
                             <NoeIcon Name="circle-check" Size="NoeSize.Xs" />All caught up
@@ -56,6 +44,12 @@
                     }
                 </div>
             }
+            <div class="noe-page__actions">
+                <BbButton Variant="ButtonVariant.Outline" Class="noe-blz-touch" AriaLabel="New multi-repo project"
+                          OnClick="() => State.SetNewProjectOpen(true)">
+                    <NoeIcon Name="plus" Size="NoeSize.Sm" />New project
+                </BbButton>
+            </div>
         </header>
 
         @if (!State.IsInitialized)
@@ -99,7 +93,7 @@
 
             <NeedsYouPanel />
 
-            <div class="noe-home__columns">
+            <div class="noe-home__columns" data-missions="@(ActiveDigests.Count == 0 ? "none" : null)">
                 <section class="noe-section noe-home__projects" aria-labelledby="noe-home-projects">
                     <div class="noe-section__header">
                         <div class="noe-cluster noe-home__sectionhead">
@@ -176,10 +170,7 @@
                     </div>
                     @if (ActiveDigests.Count == 0)
                     {
-                        <BbEmpty Class="noe-home__empty" Size="EmptySize.Small" Title="No missions running"
-                                 Description="Missions show up here while a bot works through a plan.">
-                            <Icon><NoeIcon Name="list-checks" /></Icon>
-                        </BbEmpty>
+                        <p class="noe-home__none">No missions running. A mission shows up here while a bot works through a plan.</p>
                     }
                     else
                     {

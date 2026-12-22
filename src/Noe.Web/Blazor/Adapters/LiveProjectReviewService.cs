@@ -410,7 +410,7 @@ public sealed class LiveProjectReviewService : INoeProjectReviewService
     }
 
     private List<ProjectRepoSummary> Attached(ViewerContext viewer, ProjectId project) =>
-        _store.Write(db => _repos.List(db, viewer.WorkspaceId, project)).Where(static r => r.Alias != "drive").ToList();
+        _repos.Find(viewer.WorkspaceId, project).Where(static r => r.Alias != "drive").ToList();
 
     // ------------------------------------------------------------------ HTTP (GET only)
 

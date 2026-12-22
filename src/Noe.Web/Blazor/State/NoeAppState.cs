@@ -127,13 +127,13 @@ public sealed partial class NoeAppState : IAsyncDisposable
     /// <summary>Loads viewer, teams, sidebar and starts the realtime subscription once per circuit.</summary>
     public async Task EnsureInitializedAsync(CancellationToken ct = default)
     {
-        if (_initialized || _disposed)
+        if ((_initialized && LoadError is null) || _disposed)
             return;
 
         await _initGate.WaitAsync(ct).ConfigureAwait(false);
         try
         {
-            if (_initialized)
+            if (_initialized && LoadError is null)
                 return;
 
             Viewer = await NoeViewerResolution.ResolveAsync(_services, ct).ConfigureAwait(false);
@@ -145,11 +145,13 @@ public sealed partial class NoeAppState : IAsyncDisposable
                 StartRealtime();
             }
 
+            LoadError = null;
             _initialized = true;
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            LoadError = "Couldn't load your workspace. Check the server logs and reload.";
+            // The next navigation or "Try again" repeats the load, so one busy moment does not break the whole session.
+            LoadError = "Couldn't load your workspace.";
             _logger.LogWarning(ex, "Noe Blazor state initialization failed.");
             _initialized = true;
         }
@@ -399,7 +401,10 @@ public sealed partial class NoeAppState : IAsyncDisposable
 
         try
         {
-            var beforeLoad = Volatile.Read(ref _stream).ToHashSet(ReferenceEqualityComparer.Instance);
+            var before = Volatile.Read(ref _stream);
+            var beforeLoad = before.ToHashSet(ReferenceEqualityComparer.Instance);
+            var beforeText = before.Where(static e => e.IsStreaming)
+                .ToDictionary(static e => e.EntryId, static e => e.ContentMarkdown, StringComparer.Ordinal);
             var page = await reader.GetChatPageAsync(project.ProjectId, project.BotThreadId, limit: 100, ct: ct).ConfigureAwait(false);
             if (page is null)
                 return;
@@ -427,7 +432,10 @@ public sealed partial class NoeAppState : IAsyncDisposable
                 // Keep deltas and locally sent blocks received while the snapshot was loading.
                 var entryById = entries.ToDictionary(static e => e.EntryId, StringComparer.Ordinal);
                 var changed = _stream.Where(e => !beforeLoad.Contains(e)
-                    || (e.AudioUrl is not null && (!entryById.TryGetValue(e.EntryId, out var loaded) || loaded.AudioUrl is null)));
+                    || (e.AudioUrl is not null && (!entryById.TryGetValue(e.EntryId, out var loaded) || loaded.AudioUrl is null)))
+                    .Select(e => e.IsStreaming && entryById.TryGetValue(e.EntryId, out var loaded)
+                        ? e with { ContentMarkdown = MergeStreamed(loaded.ContentMarkdown, beforeText.GetValueOrDefault(e.EntryId), e.ContentMarkdown) }
+                        : e);
                 Volatile.Write(ref _stream, [.. changed.Concat(entries).DistinctBy(static e => e.EntryId)
                     .OrderBy(static e => e.At).TakeLast(MaxStreamEntries)]);
                 IsTranscriptFromCache = false;
@@ -441,6 +449,27 @@ public sealed partial class NoeAppState : IAsyncDisposable
         }
 
         Notify(NoeStateArea.Stream);
+    }
+
+    /// <summary>
+    /// Joins a stored partial reply with the deltas that arrived while it loaded. The recorder stores a delta before it
+    /// publishes it, so the two usually overlap: keeping either side alone loses text, and concatenating repeats it.
+    /// </summary>
+    internal static string MergeStreamed(string? stored, string? before, string? current)
+    {
+        stored ??= string.Empty;
+        current ??= string.Empty;
+        if (current.StartsWith(stored, StringComparison.Ordinal))
+            return current;
+
+        var arrived = before is not null && current.StartsWith(before, StringComparison.Ordinal) ? current[before.Length..] : current;
+        for (var overlap = Math.Min(stored.Length, arrived.Length); overlap > 0; overlap--)
+        {
+            if (stored.AsSpan().EndsWith(arrived.AsSpan(0, overlap), StringComparison.Ordinal))
+                return string.Concat(stored, arrived.AsSpan(overlap));
+        }
+
+        return stored + arrived;
     }
 
     private void SetWorkboard(WorkboardSnapshot? snapshot)
@@ -1131,12 +1160,21 @@ public sealed partial class NoeAppState : IAsyncDisposable
         if (Viewer is null || FocusedProject is null || Svc<INoeBotIntelligenceService>() is not { } intel)
             return;
 
-        if (await intel.DeleteRuleAsync(Viewer, FocusedProject.ProjectId, ruleId, ct).ConfigureAwait(false))
+        try
         {
-            RemoveEntry("cap-" + ruleId);
-            ShowToast("info", "Rule removed from Bot Soul", null);
-            await ReloadSoulAsync(ct).ConfigureAwait(false);
+            if (!await intel.DeleteRuleAsync(Viewer, FocusedProject.ProjectId, ruleId, ct).ConfigureAwait(false))
+                return;
         }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _logger.LogWarning(ex, "Undoing a captured rule failed.");
+            ShowToast("error", "Rule not removed", "You may not have permission to change this bot. Ask an owner or try again.");
+            return;
+        }
+
+        RemoveEntry("cap-" + ruleId);
+        ShowToast("info", "Rule removed from Bot Soul", null);
+        await ReloadSoulAsync(ct).ConfigureAwait(false);
     }
 
     // ------------------------------------------------------------------ teams
@@ -1224,7 +1262,18 @@ public sealed partial class NoeAppState : IAsyncDisposable
         if (Viewer is null || string.IsNullOrWhiteSpace(name) || Svc<INoeTeamSubscriptionService>() is not { } teams)
             return null;
 
-        var team = await teams.CreateTeamAsync(Viewer, new CreateTeamRequest(name.Trim()), ct);
+        TeamSummaryDto team;
+        try
+        {
+            team = await teams.CreateTeamAsync(Viewer, new CreateTeamRequest(name.Trim()), ct);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _logger.LogWarning(ex, "Creating a team failed.");
+            ShowToast("error", "Team not created", "Try again, or choose a different name.");
+            return null;
+        }
+
         Teams = [.. Teams, team];
         Notify(NoeStateArea.Teams);
         await SwitchTeamAsync(team.TeamId, ct).ConfigureAwait(false);

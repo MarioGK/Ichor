@@ -99,3 +99,13 @@ Measured with `wc -c`, `gzip -6 -c | wc -c`, and `gzip -9 -c | wc -c` on stdin (
 | `offline.html` | Offline fallback | 5,361 | 5,361 | 0 | 1,987 | 1,987 | 0 | 1,987 | 1,987 | 0 |
 | `sw.js` | Service Worker (`load`) | 6,865 | 6,865 | 0 | 2,218 | 2,218 | 0 | 2,218 | 2,218 | 0 |
 | **Total (all 21 files)** | — | **363,752** | **370,177** | **+6,425** | **88,450** | **89,842** | **+1,392** | **87,918** | **89,329** | **+1,411** |
+
+## Stylesheet bundle and caching (December 2026)
+
+The app grew to 30 render-blocking stylesheets, sent without a `Cache-Control` header. The host now joins them once at
+startup (`src/Noe.Web/Assets/NoeStylesheetBundle.cs`) and serves `/css/noe.bundle.css?v=<content hash>`, compressed once
+and cached as immutable. The files in `wwwroot/css` stay separate; there is still no Node build step.
+
+- Add a new sheet to `NoeStylesheetBundle.Files`. Order is cascade order. Use absolute `url(/...)` paths.
+- In Development, or when a sheet is missing, the page links the files one by one.
+- Fonts are cached for 30 days, icons for 1 day and vendor files for 1 hour. Other static files revalidate (`no-cache`).

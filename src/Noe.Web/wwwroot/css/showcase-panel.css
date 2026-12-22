@@ -58,19 +58,17 @@
   flex: none;
 }
 
-/* Narrow pane: inactive tabs show only their icon (the name is the tooltip and the accessible name). */
+/* Narrow pane: the name sits below the icon, like the tabs of a real project (side-pane.css). */
 @container (max-width: 559px) {
-  .noe-showcase-panel__tab:not([data-state="active"]) {
-    padding-inline: 0;
-  }
-
-  .noe-showcase-panel__tab:not([data-state="active"]) .noe-showcase-panel__tablabel {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    overflow: hidden;
-    clip-path: inset(50%);
-    white-space: nowrap;
+  .noe-showcase-panel__tabs > .noe-showcase-panel__tab {
+    flex: 1 0 auto;
+    flex-direction: column;
+    gap: 3px;
+    min-width: 48px;
+    height: 46px;
+    padding-inline: 2px;
+    font-size: 11px;
+    line-height: 1.2;
   }
 }
 

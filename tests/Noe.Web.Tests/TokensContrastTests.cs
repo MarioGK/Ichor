@@ -50,19 +50,32 @@ public sealed partial class TokensContrastTests
     ];
 
     [Fact]
-    public void OledTheme_UsesTrueBlackCanvasAndDistinctNearBlackSurfaces()
+    public void Theme_UsesOneGraphiteCanvasWithDistinctSurfaces()
     {
         var tokens = LoadThemeTokens();
 
-        Assert.Equal("#000000", ResolveHex(tokens, "--noe-bg"));
-        Assert.Equal("#080808", ResolveHex(tokens, "--noe-surface-1"));
-        Assert.Equal("#101010", ResolveHex(tokens, "--noe-surface-2"));
-        Assert.Equal("#161616", ResolveHex(tokens, "--noe-surface-3"));
-        Assert.Equal("#1f1f1f", ResolveHex(tokens, "--noe-border"));
-        Assert.Equal("#2a2a2a", ResolveHex(tokens, "--noe-border-strong"));
-        Assert.Equal("#ededed", ResolveHex(tokens, "--noe-text"));
-        Assert.Equal("#9a9a9a", ResolveHex(tokens, "--noe-text-muted"));
-        Assert.Equal("#858585", ResolveHex(tokens, "--noe-text-faint"));
+        Assert.Equal("#111113", ResolveHex(tokens, "--noe-bg"));
+        Assert.Equal("#18181b", ResolveHex(tokens, "--noe-surface-1"));
+        Assert.Equal("#202023", ResolveHex(tokens, "--noe-surface-2"));
+        Assert.Equal("#28282d", ResolveHex(tokens, "--noe-surface-3"));
+        Assert.Equal("#2c2c31", ResolveHex(tokens, "--noe-border"));
+        Assert.Equal("#414147", ResolveHex(tokens, "--noe-border-strong"));
+        Assert.Equal("#eeeef0", ResolveHex(tokens, "--noe-text"));
+        Assert.Equal("#b1b1bb", ResolveHex(tokens, "--noe-text-muted"));
+        Assert.Equal("#9898a2", ResolveHex(tokens, "--noe-text-faint"));
+    }
+
+    /// <summary>
+    /// Dialogs, menus, sign-in and the 404 page render outside <c>.noe-app</c>. A sheet that redefines the palette on a
+    /// container gives those a different set of colors from the page behind them.
+    /// </summary>
+    [Fact]
+    public void FeatureSheets_DoNotRedefineThePalette()
+    {
+        var folder = Path.Combine(FindRepoRoot(), "src", "Noe.Web", "wwwroot", "css");
+        var palette = new Regex(@"(?m)^\s*--noe-(bg|rail|surface-[123]|surface-hover|border|border-subtle|border-strong|text|text-muted|text-faint|action|needs-you|verified|status-[a-z]+)\s*:");
+        foreach (var sheet in Directory.EnumerateFiles(folder, "*.css").Where(static f => Path.GetFileName(f) != "tokens.css"))
+            Assert.False(palette.IsMatch(CommentRegex().Replace(File.ReadAllText(sheet), string.Empty)), $"{Path.GetFileName(sheet)} redefines a palette token; change tokens.css instead.");
     }
 
     [Fact]

@@ -290,7 +290,7 @@ flowchart LR
   - `manifest.webmanifest` (`display: "standalone"`, `#000000` canvas/theme) lets desktop and mobile browsers install Noe as a standalone app.
   - **Network-only `sw.js`:** Handles Web Push notifications and minimal static offline fallback (`/offline.html`), while strictly bypassing `/_blazor`, `/hubs/*`, `/ws/*`, `/cmd/*`, `/api/*`, `/auth/*`, `/upload/*`, `/hooks/*`, and `/_noe/*`—never caching API state or queueing mutations offline.
   - **Auto-refresh via `/_noe/version`:** Clients check `/_noe/version` so anchor upgrades automatically refresh installed PWAs and open browser tabs without stale script or circuit mismatches.
-- **OLED-first theme (`wwwroot/css/tokens.css`, pure CSS):** True-black canvas `#000000`, surfaces `#080808` / `#101010` / `#161616`, hairlines `#1f1f1f` / `#2a2a2a`, body text `#ededed`, muted `#9a9a9a`, self-hosted `Instrument Sans` & `JetBrains Mono` fonts, vibrant semantic accents (`Needs you` `#ff3ea5`, specialist badges, swarm `#ffe14d`, verified `#2ee59d`, per-Bot accent override). Status dots encode color + shape. Secondary light theme toggle.
+- **Dark graphite theme (`wwwroot/css/tokens.css`, pure CSS):** The only place that defines the palette: rail `#0c0c0e`, canvas `#111113`, surfaces `#18181b` / `#202023` / `#28282d`, hairlines `#2c2c31` / `#414147`, body text `#eeeef0`, muted `#b1b1bb`, self-hosted `Instrument Sans` & `JetBrains Mono` fonts, vibrant semantic accents (`Needs you` `#ffb75d`, specialist badges, swarm `#ffe14d`, verified `#2ee59d`, per-Bot accent override). Status dots encode color + shape. Secondary light theme toggle.
 
 ---
 

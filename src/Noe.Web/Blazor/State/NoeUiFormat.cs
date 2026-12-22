@@ -65,7 +65,7 @@ public static class NoeUiFormat
     public static string Relative(DateTimeOffset at, DateTimeOffset now)
     {
         var span = now - at;
-        if (span < TimeSpan.FromSeconds(45))
+        if (span < TimeSpan.FromMinutes(1))
             return "just now";
         if (span < TimeSpan.FromMinutes(60))
             return string.Create(CultureInfo.InvariantCulture, $"{(int)span.TotalMinutes}m ago");

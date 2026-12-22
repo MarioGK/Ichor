@@ -130,7 +130,7 @@
 
 .noe-settings .noe-settings__close {
   flex: none;
-  color: var(--noe-text-muted);
+  gap: var(--noe-space-2);
 }
 
 /* The close link sits in the shell's mobile bar, outside .noe-settings. */
@@ -421,6 +421,16 @@
   align-items: center;
   gap: var(--noe-space-2);
   min-width: 0;
+}
+
+.noe-settings-card__actions > :where(button, a) {
+  flex: none;
+  white-space: nowrap;
+}
+
+/* A picker with its action: one row beside the title, stacked on phones. */
+@media (min-width: 768px) {
+  .noe-settings-card__actions--row { flex: none; flex-wrap: nowrap; }
 }
 
 .noe-settings-card .noe-settings-card__content {

@@ -1282,19 +1282,42 @@
         }
     }
 
+    private const int MaxAttachments = 8;
+
     private async Task AttachFilesAsync(InputFileChangeEventArgs e)
     {
-        foreach (var file in e.GetMultipleFiles(8))
+        // GetMultipleFiles throws when the picker returned more files than its limit.
+        var files = e.GetMultipleFiles(Math.Max(1, e.FileCount));
+        if (files.Count > MaxAttachments - _attachments.Count)
+            State.ShowToast("warning", "Too many files", $"A message can hold {MaxAttachments} attachments. The extra files were left out.");
+
+        foreach (var file in files)
         {
+            if (_attachments.Count >= MaxAttachments)
+                break;
             if (file.Size > MaxSnippetBytes)
             {
                 State.ShowToast("warning", "File too large", $"{file.Name} is over {NoeUiFormat.Bytes(MaxSnippetBytes)}; attach a smaller snippet.");
                 continue;
             }
 
-            await using var stream = file.OpenReadStream(MaxSnippetBytes);
-            using var reader = new StreamReader(stream);
-            var text = await reader.ReadToEndAsync();
+            string text;
+            try
+            {
+                await using var stream = file.OpenReadStream(MaxSnippetBytes);
+                using var reader = new StreamReader(stream);
+                text = await reader.ReadToEndAsync();
+            }
+            catch (Exception ex) when (IsInteropUnavailable(ex) || ex is IOException or OperationCanceledException)
+            {
+                if (_disposed)
+                    return;
+                State.ShowToast("error", "File not attached", $"{file.Name} couldn't be read. Try adding it again.");
+                continue;
+            }
+
+            if (_disposed)
+                return;
             _attachments.Add(new NoeComposerAttachment("att-" + Guid.NewGuid().ToString("N")[..10], file.Name, "file", text,
                 MediaType: file.ContentType, SizeBytes: file.Size));
         }
@@ -1322,7 +1345,7 @@
 
     private void OnContextAttach(NoeComposerAttachment attachment)
     {
-        if (_attachments.Count >= 8 || _attachments.Any(a => a.Kind == "file" && a.Name == attachment.Name))
+        if (_attachments.Count >= MaxAttachments || _attachments.Any(a => a.Kind == "file" && a.Name == attachment.Name))
             return;
         _attachments.Add(attachment);
     }
@@ -1456,10 +1479,11 @@
         _disposed = true;
         _attachments.Clear();
         Text = string.Empty;
+        // First: once the textarea leaves the DOM its reference resolves to null and its window listeners would leak.
+        await InvokeModuleVoidAsync("/js/noe-ui.js", "unbindComposer", TextareaElement);
         if (State.ProjectScope != _scope)
             await InvokeModuleVoidAsync("/js/noe-ui.js", "clearDraft", _scope);
         await InvokeModuleVoidAsync("/js/noe-ui.js", "voiceCancel", _inputId);
-        await InvokeModuleVoidAsync("/js/noe-ui.js", "unbindComposer", TextareaElement);
         _self?.Dispose();
     }
 

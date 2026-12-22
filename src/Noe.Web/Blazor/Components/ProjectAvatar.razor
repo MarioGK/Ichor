@@ -44,7 +44,7 @@
             _icon = icon;
             StateHasChanged();
         }
-        catch (Exception ex) when (ex is IOException or InvalidOperationException or UnauthorizedAccessException)
+        catch (Exception ex) when (ex is IOException or InvalidOperationException or UnauthorizedAccessException or OperationCanceledException or System.Data.Common.DbException)
         {
             // The project remains usable when storage or the circuit is unavailable.
         }

@@ -55,18 +55,15 @@
                 </BbButton>
             </div>
             <div class="noe-rail-primary">
-                <NavLink class="noe-rail-row noe-rail-inbox" href="/" Match="NavLinkMatch.All" ActiveClass="is-active">
+                @* The inbox opens on the Needs You queue, so one row carries the link and the count. *@
+                <NavLink class="noe-rail-row noe-rail-inbox" href="/" Match="NavLinkMatch.All" ActiveClass="is-active"
+                         data-needs="@(State.NeedsYouCount > 0 ? "true" : "false")" @onclick="CloseNav">
                     <NoeIcon Name="inbox" Size="NoeSize.Sm" /><span class="noe-rail-title">Inbox</span>
-                </NavLink>
-                <a class="noe-rail-row noe-rail-needs" href="/#needs-you" aria-label="@NeedsYouLabel"
-                   data-needs="@(State.NeedsYouCount > 0 ? "true" : "false")" @onclick="CloseNav">
-                    <NoeIcon Name="hand" Size="NoeSize.Sm" />
-                    <span class="noe-rail-title">Needs You</span>
                     @if (State.NeedsYouCount > 0)
                     {
-                        <BbBadge Class="noe-inbox-count">@State.NeedsYouCount</BbBadge>
+                        <BbBadge Class="noe-inbox-count" title="@NeedsYouLabel"><span aria-hidden="true">@State.NeedsYouCount</span><span class="noe-sr-only">, @NeedsYouLabel</span></BbBadge>
                     }
-                </a>
+                </NavLink>
             </div>
 
             <BbSeparator Class="noe-rail-sep" />
@@ -124,16 +121,37 @@
             {
                 <BbAlert Variant="AlertVariant.Danger" Class="noe-app__loaderror" role="alert">
                     <Icon><NoeIcon Name="circle-alert" Size="NoeSize.Sm" /></Icon>
-                    <ChildContent>@error</ChildContent>
+                    <ChildContent>
+                        <span class="noe-app__loaderrorbody">@error
+                            <BbButton Variant="ButtonVariant.Outline" Size="ButtonSize.Small" Class="noe-blz-touch" OnClick="RetryLoadAsync">
+                                <NoeIcon Name="refresh-cw" Size="NoeSize.Xs" />Try again
+                            </BbButton>
+                        </span>
+                    </ChildContent>
                 </BbAlert>
             }
-            @Body
+            <NoeErrorBoundary @ref="_pageBoundary" Region="page">
+                <ChildContent>@Body</ChildContent>
+                <ErrorContent>
+                    <div class="noe-page noe-page--narrow noe-app__crash" role="alert">
+                        <span class="noe-app__crashicon" aria-hidden="true"><NoeIcon Name="triangle-alert" Size="NoeSize.Lg" /></span>
+                        <h1 class="noe-page__title">This page hit a problem</h1>
+                        <p class="noe-page__description">The rest of Noe still works and your saved drafts are safe. Open the page again, or go back to the inbox.</p>
+                        <div class="noe-cluster">
+                            <BbButton Class="noe-blz-touch" OnClick="() => _pageBoundary?.Recover()"><NoeIcon Name="refresh-cw" Size="NoeSize.Sm" />Open again</BbButton>
+                            <BbButton Variant="ButtonVariant.Outline" Class="noe-blz-touch" Href="/"><NoeIcon Name="inbox" Size="NoeSize.Sm" />Go to inbox</BbButton>
+                        </div>
+                    </div>
+                </ErrorContent>
+            </NoeErrorBoundary>
         </main>
 
-        <CommandPalette />
-        <KeyboardShortcutsSettings />
-        <InboxNotificationBridge />
-        <NewProjectModal />
+        <NoeErrorBoundary @ref="_overlayBoundary" Region="overlays">
+            <CommandPalette />
+            <KeyboardShortcutsSettings />
+            <InboxNotificationBridge />
+            <NewProjectModal />
+        </NoeErrorBoundary>
         <NoeToastRegion />
     </div>
     @* Overlay host for BlazorBlueprint dialogs, sheets, popovers, menus, selects and tooltips. *@
@@ -149,6 +167,22 @@
     private DotNetObjectReference<MainLayout>? _self;
     private IJSObjectReference? _ui;
     private bool _navWasOpen;
+    private NoeErrorBoundary? _pageBoundary;
+    private NoeErrorBoundary? _overlayBoundary;
+
+    private async Task RetryLoadAsync()
+    {
+        await State.EnsureInitializedAsync();
+        _pageBoundary?.Recover();
+    }
+
+    // Leaving a failed page clears its error, so the next page renders normally.
+    protected override void OnParametersSet()
+    {
+        _pageBoundary?.Recover();
+        _overlayBoundary?.Recover();
+    }
+
     private void CloseNav() => State.ToggleNav(false);
 
     private void NewProject()
@@ -159,7 +193,7 @@
 
     private NoeAppState State => _state ??= Services.GetService<NoeAppState>() ?? (_ownedState = new NoeAppState(Services));
 
-    private string NeedsYouLabel => $"{State.NeedsYouCount} requests need you";
+    private string NeedsYouLabel => State.NeedsYouCount == 1 ? "1 request needs you" : $"{State.NeedsYouCount} requests need you";
 
     protected override async Task OnInitializedAsync()
     {

@@ -49,7 +49,10 @@ public abstract class NoeComponentBase : ComponentBase, IAsyncDisposable
 
     protected T? Optional<T>() where T : class => Services.GetService<T>();
 
-    /// <summary>Areas that trigger a re-render; <c>null</c> means every change, an empty set means none.</summary>
+    /// <summary>
+    /// Areas that trigger a re-render; <c>null</c> means every change except <see cref="NoeStateArea.Stream"/>, an empty set
+    /// means none. Stream changes arrive many times per second while a bot replies, so a component must ask for them.
+    /// </summary>
     protected virtual IReadOnlySet<NoeStateArea>? ObservedAreas => null;
 
     protected override void OnInitialized()
@@ -64,7 +67,7 @@ public abstract class NoeComponentBase : ComponentBase, IAsyncDisposable
 
     private void HandleStateChanged(NoeStateChange change)
     {
-        if (ObservedAreas is { } areas && !areas.Contains(change.Area))
+        if (ObservedAreas is { } areas ? !areas.Contains(change.Area) : change.Area == NoeStateArea.Stream)
             return;
 
         _ = InvokeAsync(async () =>

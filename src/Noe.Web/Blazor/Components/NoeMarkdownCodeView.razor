@@ -57,7 +57,8 @@
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
-        if (!_needsColorize)
+        // Re-tokenizing a growing block on every delta is quadratic. The plain source stays visible until the reply ends.
+        if (!_needsColorize || Streaming)
             return;
 
         _needsColorize = false;

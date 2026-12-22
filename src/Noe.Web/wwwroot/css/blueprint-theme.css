@@ -1,8 +1,8 @@
 /* BlazorBlueprint theme bridge.
    BlazorBlueprint components read shadcn/ui variables (--background, --primary, …). This file maps every one of
-   them onto Noe's OLED tokens so Bb* components and Noe's own markup share one palette, one radius scale and one
+   them onto Noe's tokens so Bb* components and Noe's own markup share one palette, one radius scale and one
    type stack. Load order: blazorblueprint.css → tokens.css → blueprint-theme.css → layout.css → feature sheets.
-   Dark only: Noe ships a single OLED theme, so the light defaults in blazorblueprint.css are overridden here. */
+   Dark only: Noe ships a single dark theme, so the light defaults in blazorblueprint.css are overridden here. */
 
 :root,
 .dark,
@@ -12,7 +12,7 @@
   --foreground: var(--noe-text);
   --card: var(--noe-surface-1);
   --card-foreground: var(--noe-text);
-  --popover: var(--noe-surface-3);
+  --popover: var(--noe-surface-2);
   --popover-foreground: var(--noe-text);
 
   /* Actions: Noe's blue action color drives every primary Bb control. */
@@ -61,15 +61,16 @@
   --alert-danger-bg: color-mix(in oklab, var(--noe-status-failed) 10%, var(--noe-surface-1));
 
   /* Menus and overlays */
-  --bb-menu-background: var(--noe-surface-3);
+  --bb-menu-background: var(--noe-surface-2);
+  --bb-menu-surface: var(--noe-surface-2);
   --bb-menu-foreground: var(--noe-text);
-  --bb-menu-accent: var(--noe-surface-hover);
+  --bb-menu-accent: var(--noe-surface-3);
   --bb-menu-accent-foreground: var(--noe-text);
   --bb-menu-shadow: var(--noe-shadow-overlay);
   --bb-card-shadow: none;
 
   /* Sidebar */
-  --sidebar: var(--noe-surface-1);
+  --sidebar: var(--noe-rail);
   --sidebar-foreground: var(--noe-text);
   --sidebar-primary: var(--noe-action);
   --sidebar-primary-foreground: var(--noe-action-contrast);
@@ -78,6 +79,11 @@
   --sidebar-border: var(--noe-border);
   --sidebar-ring: var(--noe-focus-ring);
   --sidebar-width: 17rem;
+}
+
+/* Bb sets this on the menu itself, mixed in oklch, which turns a neutral gray slightly red. */
+[role="menu"] {
+  --bb-menu-surface: var(--noe-surface-2);
 }
 
 html.dark {

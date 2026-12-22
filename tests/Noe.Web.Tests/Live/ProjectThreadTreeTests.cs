@@ -80,7 +80,14 @@ public sealed partial class ProjectThreadTreeTests : IDisposable
     public void Dispose()
     {
         _store.Dispose();
-        _dir.Delete(true);
+        try
+        {
+            _dir.Delete(true);
+        }
+        catch (IOException)
+        {
+            // A background read (file list, project icon) can still hold a SQLite side file for a moment.
+        }
     }
 
     [Fact]

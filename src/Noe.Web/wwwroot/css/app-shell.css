@@ -58,7 +58,7 @@
   min-height: 0;
   padding: var(--noe-space-3) var(--noe-space-2);
   border-right: 1px solid var(--noe-border);
-  background: var(--noe-surface-1);
+  background: var(--noe-rail);
   overflow: hidden;
 }
 
@@ -101,8 +101,7 @@
 }
 
 .noe-rail-row:focus-visible,
-.noe-rail-gear:focus-visible,
-.noe-rail-needs:focus-visible {
+.noe-rail-gear:focus-visible {
   outline: 2px solid var(--noe-focus-ring);
   outline-offset: -2px;
 }
@@ -134,7 +133,7 @@
   margin-inline-start: auto;
 }
 
-/* Inbox and Needs You: two primary rows. Needs You turns amber while requests are open. */
+/* Inbox: the primary row. Its icon turns amber while requests are open. */
 .noe-rail-primary {
   display: flex;
   flex: none;
@@ -142,7 +141,7 @@
   gap: 2px;
 }
 
-.noe-rail-needs[data-needs="true"] > .noe-icon {
+.noe-rail-inbox[data-needs="true"] > .noe-icon {
   color: var(--noe-needs-you);
 }
 
@@ -1056,6 +1055,40 @@
   min-height: 28px;
   margin: calc(-1 * var(--noe-space-1)) calc(-1 * var(--noe-space-1)) 0 0;
   color: var(--noe-text-muted);
+}
+
+/* ----------------------------------------------------------------------------------------------- load and page errors */
+
+.noe-app__loaderrorbody {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--noe-space-2) var(--noe-space-3);
+}
+
+.noe-app__crash {
+  flex: 1 0 auto;
+  align-items: center;
+  justify-content: center;
+  gap: var(--noe-space-3);
+  text-align: center;
+}
+
+.noe-app__crash .noe-cluster {
+  justify-content: center;
+  margin-top: var(--noe-space-2);
+}
+
+.noe-app__crashicon {
+  display: grid;
+  place-items: center;
+  width: 56px;
+  height: 56px;
+  border: 1px solid color-mix(in oklab, var(--noe-status-waiting) 40%, var(--noe-border));
+  border-radius: var(--noe-radius-lg);
+  background: color-mix(in oklab, var(--noe-status-waiting) 10%, var(--noe-surface-1));
+  color: var(--noe-status-waiting);
 }
 
 /* ----------------------------------------------------------------------------------------------- not found */

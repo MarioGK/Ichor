@@ -38,20 +38,20 @@
     {
         <p class="noe-needscard__summary">Open the Vault to provide this securely — secrets are never typed into chat.</p>
         <div class="noe-needscard__actions">
-            <BbButton Variant="ButtonVariant.Outline" Href="/settings/vault" Class="noe-blz-touch"><NoeIcon Name="key-round" Size="NoeSize.Sm" />Open Vault</BbButton>
+            <BbButton Href="/settings/vault" Class="noe-blz-touch"><NoeIcon Name="key-round" Size="NoeSize.Sm" />Open Vault</BbButton>
         </div>
     }
     else if (OnReply.HasDelegate)
     {
         <div class="noe-needscard__actions">
-            <BbButton Variant="ButtonVariant.Outline" Size="ButtonSize.Small" Class="noe-blz-touch noe-reply-btn"
+            <BbButton Size="ButtonSize.Small" Class="noe-blz-touch noe-reply-btn"
                       OnClick="() => OnReply.InvokeAsync(Request)"><NoeIcon Name="reply" Size="NoeSize.Sm" />Reply to decision</BbButton>
         </div>
     }
     else
     {
         <div class="noe-needscard__actions">
-            <BbButton Variant="ButtonVariant.Outline" Size="ButtonSize.Small" Class="noe-blz-touch noe-reply-btn noe-needscard__reply"
+            <BbButton Variant="@(_replyOpen ? ButtonVariant.Ghost : ButtonVariant.Default)" Size="ButtonSize.Small" Class="noe-blz-touch noe-reply-btn noe-needscard__reply"
                       aria-expanded="@(_replyOpen ? "true" : "false")" aria-controls="@($"ny-reply-{_id}")"
                       OnClick="() => _replyOpen = !_replyOpen">
                 <NoeIcon Name="@(_replyOpen ? "chevron-up" : "reply")" Size="NoeSize.Sm" />@(_replyOpen ? "Hide reply" : string.IsNullOrWhiteSpace(_answer) ? "Reply" : "Continue reply")

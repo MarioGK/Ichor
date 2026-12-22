@@ -104,7 +104,7 @@ public sealed class T3SettingsAndFleetMobileTests
     {
         var team = WebUtility.HtmlDecode(await RenderAsync<SettingsHub>(new() { ["Tab"] = "team" }));
         Assert.Contains("data-settings-context", team);
-        Assert.Contains("aria-label=\"Close settings\"", team);
+        Assert.Matches("class=\"[^\"]*noe-settings__close[^\"]*\"[\\s\\S]*?Back to inbox", team);
         Assert.Contains("data-scope=\"workspace\"", team);
         Assert.True(team.IndexOf("data-settings-card=\"providers\"", StringComparison.Ordinal)
                     < team.IndexOf("data-settings-card=\"models\"", StringComparison.Ordinal), "Provider sign-in stays first.");

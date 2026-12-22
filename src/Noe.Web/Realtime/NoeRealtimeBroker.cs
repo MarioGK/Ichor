@@ -354,7 +354,7 @@ public sealed partial class NoeRealtimeBroker : INoeRealtimeBroker, IHostedServi
                         if (entry.WorkspaceId != feed.WorkspaceId || entry.Seq <= last)
                             continue;
                         last = entry.Seq;
-                        (routed ??= new List<RoutedEvent>(batch.Entries.Count)).Add(RoutedEvent.Create(ToEvent(entry), isLocal: false));
+                        (routed ??= new List<RoutedEvent>(batch.Entries.Count)).Add(RoutedEvent.Create(ToEvent(entry), isLocal: false, Recipient(entry)));
                     }
 
                     if (routed is null)
@@ -457,7 +457,7 @@ public sealed partial class NoeRealtimeBroker : INoeRealtimeBroker, IHostedServi
                         break;
                     }
 
-                    subscription.DeliverReplayed(RoutedEvent.Create(ToEvent(entry), isLocal: false));
+                    subscription.DeliverReplayed(RoutedEvent.Create(ToEvent(entry), isLocal: false, Recipient(entry)));
                     if (entry.Seq == target)
                     {
                         reached = true;
@@ -511,6 +511,12 @@ public sealed partial class NoeRealtimeBroker : INoeRealtimeBroker, IHostedServi
 
     private static NoeRealtimeEvent ToEvent(StreamEntry entry) =>
         new(entry.Seq, entry.Kind, entry.WorkspaceId, entry.ProjectId, entry.ThreadId, entry.PayloadJson, entry.CreatedAt);
+
+    /// <summary>The only user allowed to receive an entry published to a <c>user:</c> topic, or null for everyone.</summary>
+    private static string? Recipient(StreamEntry entry) =>
+        entry.Topic.Value is { } topic && topic.StartsWith(NoeTopics.UserPrefix, StringComparison.Ordinal)
+            ? topic[NoeTopics.UserPrefix.Length..]
+            : null;
 
     /// <summary>Thread-scoped events are only delivered to subscriptions focused on that thread.</summary>
     internal static bool IsThreadScoped(string eventName) =>
@@ -655,8 +661,9 @@ public sealed partial class NoeRealtimeBroker : INoeRealtimeBroker, IHostedServi
     /// <summary>A delivered event plus the routing facts computed once per fan-out instead of once per subscriber.</summary>
     internal sealed class RoutedEvent
     {
-        private RoutedEvent(NoeRealtimeEvent evt, bool isLocal, bool threadScoped, ThreadId? thread, TokenDelta? delta)
+        private RoutedEvent(NoeRealtimeEvent evt, bool isLocal, bool threadScoped, ThreadId? thread, TokenDelta? delta, string? recipient)
         {
+            Recipient = recipient;
             Event = evt;
             IsLocal = isLocal;
             ThreadScoped = threadScoped;
@@ -674,11 +681,14 @@ public sealed partial class NoeRealtimeBroker : INoeRealtimeBroker, IHostedServi
 
         public TokenDelta? Delta { get; }
 
-        public static RoutedEvent Create(NoeRealtimeEvent evt, bool isLocal)
+        /// <summary>When set, only this user may receive the event.</summary>
+        public string? Recipient { get; }
+
+        public static RoutedEvent Create(NoeRealtimeEvent evt, bool isLocal, string? recipient = null)
         {
             bool threadScoped = IsThreadScoped(evt.EventName);
             if (!threadScoped)
-                return new RoutedEvent(evt, isLocal, false, evt.ThreadId, null);
+                return new RoutedEvent(evt, isLocal, false, evt.ThreadId, null, recipient);
 
             TokenDelta? delta = null;
             string? payloadThread = null;
@@ -686,7 +696,7 @@ public sealed partial class NoeRealtimeBroker : INoeRealtimeBroker, IHostedServi
                 (payloadThread, delta) = ReadPayload(evt);
 
             ThreadId? thread = evt.ThreadId ?? (ThreadId.TryParse(payloadThread, out ThreadId parsed) ? parsed : null);
-            return new RoutedEvent(evt, isLocal, true, thread, delta);
+            return new RoutedEvent(evt, isLocal, true, thread, delta, recipient);
         }
 
         private static (string? Thread, TokenDelta? Delta) ReadPayload(NoeRealtimeEvent evt)
@@ -1026,6 +1036,8 @@ public sealed partial class NoeRealtimeBroker : INoeRealtimeBroker, IHostedServi
 
         private bool Matches(RoutedEvent evt)
         {
+            if (evt.Recipient is { } recipient && !string.Equals(recipient, UserId.Value, StringComparison.Ordinal))
+                return false;
             if (!evt.ThreadScoped)
                 return true;
             if (_focusedThread is not { } focused || evt.Thread is not { } thread || thread != focused)

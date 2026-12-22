@@ -820,9 +820,10 @@ public sealed partial class BlazorUiComponentsTests
             ["Body"] = (RenderFragment)(b => b.AddMarkupContent(0, "<p>body</p>"))
         });
 
-        // Inbox and Needs You are separate icon rows; the "+ New" project action keeps a visible label.
+        // Inbox is one icon row that carries the open-request count; the "+ New" project action keeps a visible label.
         Assert.Matches($"class=\"noe-rail-row noe-rail-inbox[^\"]*\"[^>]*>{SvgIcon("inbox")}", html);
-        Assert.Matches($"class=\"noe-rail-row noe-rail-needs\"[^>]*>{SvgIcon("hand")}", html);
+        Assert.Matches("noe-rail-inbox[\\s\\S]*?noe-inbox-count[\\s\\S]*?requests? needs? you", html);
+        Assert.DoesNotContain("noe-rail-needs", html, StringComparison.Ordinal);
         Assert.Matches("aria-label=\"New multi-repo project\"[^>]*>[\\s\\S]*?<span class=\"noe-rail-add__label\">New</span>", html);
         // Project rows expand with a chevron icon; the team switcher uses chevrons-up-down.
         Assert.Contains("noe-rail-chevron", html, StringComparison.Ordinal);
@@ -1077,9 +1078,7 @@ public sealed partial class BlazorUiComponentsTests
         Assert.Contains("data-theme=\"oled\"", app, StringComparison.Ordinal);
         Assert.Contains("instrument-sans-latin-wght-normal.woff2\" as=\"font\"", app, StringComparison.Ordinal);
         Assert.Contains("jetbrains-mono-latin-wght-normal.woff2\" as=\"font\"", app, StringComparison.Ordinal);
-        foreach (var css in new[] { "/css/tokens.css", "/css/noe.css", "/css/blazor-app.css" })
-            Assert.Contains($"href=\"{css}\"", app, StringComparison.Ordinal);
-        Assert.True(app.IndexOf("/css/noe.css", StringComparison.Ordinal) < app.IndexOf("/css/blazor-app.css", StringComparison.Ordinal));
+        Assert.Contains("<Noe.Web.Assets.NoeStylesheets />", app, StringComparison.Ordinal);
         Assert.Contains("<link rel=\"manifest\" href=\"/manifest.webmanifest\" />", app, StringComparison.Ordinal);
         Assert.Contains("<link rel=\"apple-touch-icon\" href=\"/icons/icon-192.png\" />", app, StringComparison.Ordinal);
         Assert.Contains("href=\"/favicon.ico\"", app, StringComparison.Ordinal);

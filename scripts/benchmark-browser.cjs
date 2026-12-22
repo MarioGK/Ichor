@@ -90,7 +90,7 @@ async function measure(page, name, { trigger, ready, pathname, key }) {
       await measure(page, 'Return to Inbox', { trigger: home, ready: inbox, pathname: '/' });
       await measure(page, 'Open Settings', {
         trigger: 'a.noe-rail-gear[href="/settings"]',
-        ready: '.noe-card__title', pathname: '/settings'
+        ready: '.noe-settings__content h2', pathname: '/settings'
       });
       await measure(page, 'Open Analytics', {
         trigger: 'a[href="/settings/analytics"]', ready: '.noe-cost', pathname: '/settings/analytics'

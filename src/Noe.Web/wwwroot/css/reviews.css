@@ -37,14 +37,23 @@
   gap: var(--noe-space-3);
   margin: 0;
   color: var(--noe-text);
-  font-size: var(--noe-text-lg);
+  font-size: var(--noe-text-xl);
   font-weight: 600;
   line-height: var(--noe-leading-tight);
 }
 
+/* Same heading size and icon tile as every other Settings section. */
+.noe-review__h .noe-dt-tile {
+  width: var(--noe-space-10);
+  height: var(--noe-space-10);
+  border-color: var(--noe-action-border);
+  background: var(--noe-action-soft);
+  color: var(--noe-action);
+}
+
 .noe-review__sub {
   margin: 0;
-  padding-left: calc(var(--noe-space-8) + var(--noe-space-3));
+  padding-left: calc(var(--noe-space-10) + var(--noe-space-3));
   color: var(--noe-text-muted);
   font-size: var(--noe-text-sm);
 }
@@ -78,7 +87,7 @@
   font-size: var(--noe-text-2xs);
   font-weight: 500;
   letter-spacing: var(--noe-tracking-wide);
-  text-transform: uppercase;
+  text-transform: none;
 }
 
 .noe-review__select { max-width: 18rem; }
@@ -371,7 +380,7 @@
   color: var(--noe-text-faint);
   font-size: var(--noe-text-2xs);
   font-weight: 600;
-  text-transform: uppercase;
+  text-transform: none;
   letter-spacing: var(--noe-tracking-wide);
 }
 
