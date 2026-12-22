@@ -16,6 +16,13 @@ public partial class BotStream
     [GeneratedRegex(@"\AWorker (.+) \(([^\s()]+)\) ([a-z ]+)\.\n\n", RegexOptions.CultureInvariant, 250)]
     private static partial Regex WorkerReportRegex();
 
+    // The stored message names each attachment with its digest for the model; people only need the file name.
+    [GeneratedRegex(@"^(Attachment: .+) \(sha256:[0-9a-f]{64}\)$", RegexOptions.CultureInvariant | RegexOptions.Multiline, 250)]
+    private static partial Regex AttachmentDigestRegex();
+
+    internal static string WithoutDigests(string markdown) =>
+        markdown.Contains("(sha256:", StringComparison.Ordinal) ? AttachmentDigestRegex().Replace(markdown, "$1") : markdown;
+
     /// <summary>A worker's result as LiveWorkerHandoff writes it into the parent chat.</summary>
     internal sealed record WorkerReport(string Title, string ThreadId, string State, string Body);
 

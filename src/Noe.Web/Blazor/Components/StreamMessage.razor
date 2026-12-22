@@ -82,7 +82,7 @@
 
     private NoeChatIcons.Author Author => _report is null ? NoeChatIcons.AuthorOf(Entry, IsError) : new("worker", "cpu", "Worker");
 
-    private string Body => _report?.Body ?? Entry.ContentMarkdown;
+    private string Body => _report?.Body ?? (Entry.IsUser ? BotStream.WithoutDigests(Entry.ContentMarkdown) : Entry.ContentMarkdown);
 
     /// <summary>"Copy link" points here and chat-actions.js scrolls to it on load.</summary>
     private string Anchor => BotStream.MessageAnchor(Entry.EntryId);
