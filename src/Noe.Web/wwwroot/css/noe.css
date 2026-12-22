@@ -544,56 +544,6 @@ pre {
   to { opacity: 1; transform: translateY(0); }
 }
 
-/* Tables */
-.noe-table-wrap {
-  width: 100%;
-  overflow-x: auto;
-  border: 1px solid var(--noe-border);
-  border-radius: var(--noe-radius-md);
-  background: var(--noe-surface-1);
-}
-
-.noe-table {
-  width: 100%;
-  border-collapse: collapse;
-  font-size: var(--noe-text-sm);
-  text-align: left;
-}
-
-.noe-table th {
-  padding: var(--noe-space-2) var(--noe-space-3);
-  border-bottom: 1px solid var(--noe-border-strong);
-  background: var(--noe-surface-1);
-  color: var(--noe-text-muted);
-  font-size: var(--noe-text-xs);
-  font-weight: 500;
-  white-space: nowrap;
-}
-
-.noe-table td {
-  padding: var(--noe-space-2) var(--noe-space-3);
-  border-bottom: 1px solid var(--noe-border);
-  vertical-align: middle;
-}
-
-.noe-table tbody tr:last-child td {
-  border-bottom: 0;
-}
-
-.noe-table tbody tr:hover {
-  background: var(--noe-surface-2);
-}
-
-.noe-table .is-num {
-  text-align: right;
-  font-variant-numeric: tabular-nums;
-}
-
-.noe-table .is-mono {
-  font-family: var(--noe-font-mono);
-  font-size: var(--noe-text-xs);
-}
-
 /* Keys */
 .noe-kbd {
   display: inline-flex;

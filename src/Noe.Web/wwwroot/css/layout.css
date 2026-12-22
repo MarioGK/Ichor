@@ -91,6 +91,12 @@
   color: var(--noe-text);
 }
 
+/* In a column the heading keeps its own height. */
+.noe-section > .noe-section__heading { flex: none; }
+
+/* A section that is the whole Settings page. */
+.noe-section__title.noe-section__title--page { font-size: var(--noe-text-xl); }
+
 .noe-page__description,
 .noe-section__description {
   margin: 0;
@@ -126,17 +132,6 @@
   grid-template-columns: repeat(auto-fill, minmax(min(100%, var(--noe-grid-min, 16rem)), 1fr));
   gap: var(--noe-space-3);
   min-width: 0;
-}
-
-.noe-split {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: var(--noe-page-gap);
-  min-width: 0;
-}
-
-@media (min-width: 1200px) {
-  .noe-split { grid-template-columns: minmax(0, 1fr) 20rem; }
 }
 
 /* Bb cards are 24px padded with a 24px title by default; .noe-bbcard brings them onto the page card scale. Noe's
@@ -209,7 +204,6 @@
   flex: none;
   color: var(--noe-text-faint);
 }
-
 
 .noe-iconlabel {
   display: inline-flex;

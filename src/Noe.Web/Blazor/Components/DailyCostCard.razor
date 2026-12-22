@@ -1,0 +1,55 @@
+@inherits ComponentBase
+@* Cost per day as bars, with the exact values in a table underneath. Bars are decorative: the table carries the data. *@
+@if (Points.Count > 0)
+{
+    var peak = Points.Max(static point => point.Value);
+    <BbCard Class="noe-bbcard" @attributes="AdditionalAttributes">
+        <BbCardHeader>
+            <div class="noe-settings-card__head">
+                <BbCardTitle As="h3"><span class="noe-iconlabel"><NoeIcon Name="chart-line" Size="NoeSize.Sm" />@Title</span></BbCardTitle>
+                <span class="noe-meta noe-num">@(Note is null ? null : Note + " · ")Peak @Usd(peak)</span>
+            </div>
+        </BbCardHeader>
+        <BbCardContent>
+            <div class="noe-cost" aria-hidden="true">
+                <div class="noe-cost__axis"><span>@Usd(peak)</span><span>$0</span></div>
+                <div class="noe-cost__bars">
+                    @foreach (var point in Points)
+                    {
+                        var height = peak > 0 ? (int)Math.Round(point.Value / peak * 100) : 0;
+                        <span title="@($"{point.Label} · {Usd(point.Value)}")" style="@($"height:{height}%")"></span>
+                    }
+                </div>
+                <div class="noe-cost__dates">
+                    <span>@Points[0].Label</span>
+                    @if (Points.Count > 1) { <span>@Points[^1].Label</span> }
+                </div>
+            </div>
+            <BbAccordion Type="AccordionType.Single" Collapsible="true">
+                <BbAccordionItem Value="values">
+                    <BbAccordionTrigger>Daily values</BbAccordionTrigger>
+                    <BbAccordionContent ForceMount="false">
+                        <table class="noe-table" aria-label="@Title">
+                            <thead><tr><th scope="col">Date</th><th scope="col" class="is-num">Cost (USD)</th></tr></thead>
+                            <tbody>
+                                @foreach (var point in Points.Reverse())
+                                {
+                                    <tr><td>@point.Label</td><td class="is-num">@Usd(point.Value)</td></tr>
+                                }
+                            </tbody>
+                        </table>
+                    </BbAccordionContent>
+                </BbAccordionItem>
+            </BbAccordion>
+        </BbCardContent>
+    </BbCard>
+}
+
+@code {
+    [Parameter, EditorRequired] public string Title { get; set; } = string.Empty;
+    [Parameter, EditorRequired] public IReadOnlyList<AnalyticsSeriesPoint> Points { get; set; } = [];
+    [Parameter] public string? Note { get; set; }
+    [Parameter(CaptureUnmatchedValues = true)] public IReadOnlyDictionary<string, object>? AdditionalAttributes { get; set; }
+
+    private static string Usd(decimal value) => value.ToString("$#,0.00", CultureInfo.InvariantCulture);
+}

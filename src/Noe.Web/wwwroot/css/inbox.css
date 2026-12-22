@@ -30,7 +30,6 @@
 .noe-settings .noe-settings__body .noe-settings__head { display: grid; grid-template-columns: 1fr auto; gap: 4px 8px; margin-bottom: 16px; }
 .noe-settings__body .noe-settings__head p { grid-row: 2; }
 .noe-settings__body .noe-settings__head button { grid-area: 1 / 2 / 3 / 3; }
-.noe-settings .noe-table-wrap { max-width: 100%; overflow: auto; }
 @media (max-width: 860px) {
   .noe-app__nav .noe-rail-row, .noe-settings .noe-settings__tab { min-height: 44px; }
 }

@@ -14,37 +14,31 @@
 
 <div class="@(Embedded ? "noe-fleet noe-stack noe-stack--lg" : "noe-page noe-page--wide noe-fleet")" data-fleet-dashboard data-mode="@ModeKey"
      data-embedded="@(Embedded ? "true" : null)">
-    <header class="@(Embedded ? "noe-section__header" : "noe-page__header") noe-fleet__head">
-        <div class="noe-ops__headline">
-        <span class="noe-ops__pageicon" data-icon="server" aria-hidden="true"><NoeIcon Name="server" Size="@(Embedded ? NoeSize.Md : NoeSize.Lg)" /></span>
+    <header class="@(Embedded ? "noe-section__header" : "noe-page__header")">
         <div class="@(Embedded ? "noe-section__heading" : "noe-page__heading")">
             @if (Embedded)
             {
-                <h2 class="noe-section__title">Fleet &amp; Spend</h2>
+                <h2 class="noe-section__title noe-section__title--page">Fleet &amp; Spend</h2>
             }
             else
             {
                 <h1 class="noe-page__title">Fleet &amp; Spend</h1>
             }
-            <p class="@(Embedded ? "noe-section__description" : "noe-page__description")">Server load and spend across all tools in this workspace.</p>
-            <div class="noe-cluster noe-fleet__status-row">
-                <BbBadge Variant="@(_mode switch { FleetMode.Live => BadgeVariant.SoftSuccess, FleetMode.Preview => BadgeVariant.SoftInfo, _ => BadgeVariant.SoftWarning })"
-                         Class="noe-fleet__pill noe-ops__badge" data-mode="@ModeKey">
+            <div class="@(Embedded ? "noe-section__description" : "noe-page__description") noe-cluster">
+                <span>Server load and spend across all tools in this workspace.</span>
+                <BbBadge Variant="@(_mode switch { FleetMode.Live => BadgeVariant.SoftSuccess, FleetMode.Preview => BadgeVariant.SoftInfo, _ => BadgeVariant.SoftWarning })" data-mode="@ModeKey">
                     <NoeIcon Name="@(_mode switch { FleetMode.Preview => "eye", FleetMode.Live => "circle-check", _ => "triangle-alert" })" Size="NoeSize.Xs" />
                     @(_mode switch { FleetMode.Preview => "Demo data", FleetMode.Live => "Live telemetry", _ => "Telemetry unavailable" })
                 </BbBadge>
-                <BbBadge Variant="BadgeVariant.Outline" Class="noe-fleet__live" data-live="@(_realtimeConnected ? "on" : "off")"
+                <BbBadge Variant="BadgeVariant.Outline" data-live="@(_realtimeConnected ? "on" : "off")"
                          title="@(_realtimeConnected ? "Subscribed to fleet.updated realtime events" : "Refreshes on demand")">
-                    <span class="noe-fleet__livedot" aria-hidden="true"></span>@(_realtimeConnected ? "Live stream" : "Snapshot")
+                    <NoeIcon Name="@(_realtimeConnected ? "radio" : "camera")" Size="NoeSize.Xs" />@(_realtimeConnected ? "Live stream" : "Snapshot")
                 </BbBadge>
-                <time class="noe-fleet__updated noe-blz-mono noe-num" datetime="@_snapshot.CapturedAt.ToString("O", CultureInfo.InvariantCulture)">
-                    <NoeIcon Name="clock" Size="NoeSize.Xs" />Updated @LocalTime.Format(_snapshot.CapturedAt, "HH:mm:ss")
-                </time>
+                <time class="noe-meta noe-num" datetime="@_snapshot.CapturedAt.ToString("O", CultureInfo.InvariantCulture)">Updated @LocalTime.Format(_snapshot.CapturedAt, "HH:mm:ss")</time>
             </div>
         </div>
-        </div>
-        <div class="@(Embedded ? "noe-section__actions" : "noe-page__actions") noe-fleet__actions">
-            <BbButton Variant="ButtonVariant.Outline" Size="ButtonSize.Small" Class="noe-ops__refresh"
+        <div class="@(Embedded ? "noe-section__actions" : "noe-page__actions")">
+            <BbButton Variant="ButtonVariant.Outline" Size="ButtonSize.Small" Class="noe-blz-touch"
                       Loading="@_loading" Disabled="@_loading" OnClick="RefreshAsync">
                 @if (!_loading)
                 {
@@ -57,7 +51,7 @@
 
     @if (_loadError is { Length: > 0 } loadError)
     {
-        <BbAlert Variant="AlertVariant.Danger" Class="noe-ops__alert" role="alert">
+        <BbAlert Variant="AlertVariant.Danger" role="alert">
             <Icon><NoeIcon Name="circle-alert" Size="NoeSize.Sm" /></Icon>
             <ChildContent><BbAlertDescription>@loadError</BbAlertDescription></ChildContent>
         </BbAlert>
@@ -65,125 +59,63 @@
 
     <FleetEnrollmentPanel />
 
-    <section class="noe-grid-auto noe-ops__stats noe-fleet__kpis" aria-label="Fleet overview">
-        <BbCard Class="noe-bbcard noe-ops__stat noe-fleet__kpi" data-kpi="today-spend">
-            <BbCardContent Class="noe-ops__statbody">
-                <div class="noe-ops__stathead">
-                    <span class="noe-ops__chip" data-tone="action" aria-hidden="true"><NoeIcon Name="wallet" Size="NoeSize.Sm" /></span>
-                    <span class="noe-ops__label">Today’s spend</span>
-                </div>
-                <strong class="noe-fleet__kpival noe-blz-mono noe-num">@Usd(_snapshot.TodaySpendUsd)</strong>
-                <span class="noe-fleet__kpisub noe-blz-mono noe-num">@_snapshot.SpendByTool.Count tools tracked</span>
-            </BbCardContent>
-        </BbCard>
-        <BbCard Class="noe-bbcard noe-ops__stat noe-fleet__kpi" data-kpi="thirty-day-spend">
-            <BbCardContent Class="noe-ops__statbody">
-                <div class="noe-ops__stathead">
-                    <span class="noe-ops__chip" data-tone="action" aria-hidden="true"><NoeIcon Name="chart-line" Size="NoeSize.Sm" /></span>
-                    <span class="noe-ops__label">30-day spend</span>
-                </div>
-                <strong class="noe-fleet__kpival noe-blz-mono noe-num">@(_snapshot.Live is not null && _snapshot.Trend is not { Count: > 0 } ? "—" : Usd(_snapshot.ThirtyDaySpendUsd))</strong>
-                @if (WeekTrend() is { } weekTrend)
-                {
-                    @OperationalPages.TrendView(weekTrend)
-                }
-                <span class="noe-fleet__kpisub noe-blz-mono noe-num">
-                    @if (_snapshot.Live is { } live)
-                    {
-                        <span>Spend this month · @Usd(live.TotalMonthUsd)</span>
-                    }
-                    else
-                    {
-                        <span>@CompactTokens(TotalTokens) tokens · @TotalRequests.ToString("N0", CultureInfo.InvariantCulture) reqs</span>
-                    }
-                </span>
-            </BbCardContent>
-        </BbCard>
-        <BbCard Class="noe-bbcard noe-ops__stat noe-fleet__kpi" data-kpi="running-threads">
-            <BbCardContent Class="noe-ops__statbody">
-                <div class="noe-ops__stathead">
-                    <span class="noe-ops__chip" data-tone="action" aria-hidden="true"><NoeIcon Name="message-square" Size="NoeSize.Sm" /></span>
-                    <span class="noe-ops__label">Running Threads</span>
-                </div>
-                <strong class="noe-fleet__kpival noe-fleet__kpival--accent noe-blz-mono noe-num">@_snapshot.TotalRunningThreads</strong>
-                <span class="noe-fleet__kpisub noe-blz-mono noe-num">@TotalQueuedThreads queued · @TotalActiveSandboxes sandboxes</span>
-            </BbCardContent>
-        </BbCard>
-        <BbCard Class="noe-bbcard noe-ops__stat noe-fleet__kpi" data-kpi="online-servers">
-            <BbCardContent Class="noe-ops__statbody">
-                <div class="noe-ops__stathead">
-                    <span class="noe-ops__chip" data-tone="@(_snapshot.Servers.Count > 0 && _snapshot.OnlineServers < _snapshot.Servers.Count ? "warning" : "good")" aria-hidden="true"><NoeIcon Name="server" Size="NoeSize.Sm" /></span>
-                    <span class="noe-ops__label">Online Servers</span>
-                </div>
-                <strong class="noe-fleet__kpival noe-blz-mono noe-num">@_snapshot.OnlineServers / @_snapshot.Servers.Count</strong>
-                <span class="noe-fleet__kpisub noe-blz-mono noe-num">avg CPU @AverageCpuPercent.ToString("0.0", CultureInfo.InvariantCulture)%</span>
-            </BbCardContent>
-        </BbCard>
-    </section>
+    <div class="noe-stats" role="list" aria-label="Fleet overview">
+        <StatCard Label="Today’s spend" Value="@Usd(_snapshot.TodaySpendUsd)" Icon="wallet" Tone="action" data-kpi="today-spend"
+                  Hint="@($"{_snapshot.SpendByTool.Count} tools tracked")" />
+        <StatCard Label="30-day spend" Icon="chart-line" Tone="action" data-kpi="thirty-day-spend" Trend="@WeekTrend()"
+                  Value="@(_snapshot.Live is not null && _snapshot.Trend is not { Count: > 0 } ? "—" : Usd(_snapshot.ThirtyDaySpendUsd))"
+                  Hint="@(_snapshot.Live is { } live ? $"Spend this month · {Usd(live.TotalMonthUsd)}" : UsageTotals)" />
+        <StatCard Label="Running threads" Value="@_snapshot.TotalRunningThreads.ToString(CultureInfo.InvariantCulture)" Icon="message-square" Tone="action" data-kpi="running-threads"
+                  Hint="@($"{TotalQueuedThreads} queued · {TotalActiveSandboxes} sandboxes")" />
+        <StatCard Label="Online servers" Value="@($"{_snapshot.OnlineServers} / {_snapshot.Servers.Count}")" Icon="server" data-kpi="online-servers"
+                  Tone="@(_snapshot.OnlineServers < _snapshot.Servers.Count ? "warning" : "good")"
+                  Hint="@($"avg CPU {AverageCpuPercent.ToString("0.0", CultureInfo.InvariantCulture)}%")" />
+    </div>
 
-    <section class="noe-section noe-fleet__section" aria-labelledby="noe-fleet-servers-heading">
-        <div class="noe-section__header">
-            <div class="noe-section__heading">
-                <h2 id="noe-fleet-servers-heading" class="noe-section__title noe-fleet__sectiontitle"><NoeIcon Name="server" Size="NoeSize.Sm" />Server Utilization</h2>
-                <p class="noe-section__description noe-blz-mono noe-num">@_snapshot.OnlineServers online · @_snapshot.TotalRunningThreads active threads</p>
-            </div>
+    <section class="noe-section" aria-labelledby="noe-fleet-servers-heading">
+        <div class="noe-section__heading">
+            <h2 id="noe-fleet-servers-heading" class="noe-section__title noe-iconlabel"><NoeIcon Name="server" Size="NoeSize.Sm" />Server utilization</h2>
+            <p class="noe-section__description noe-num">@_snapshot.OnlineServers online · @_snapshot.TotalRunningThreads active threads</p>
         </div>
 
         @if (_snapshot.Servers.Count == 0)
         {
-            <BbEmpty Size="EmptySize.Small" Class="noe-ops__empty" Title="No servers yet">
-                <Icon><NoeIcon Name="server" /></Icon>
-                <ChildContent>
-                <p class="noe-ops__hint">No fleet servers have reported telemetry yet. Heartbeats appear here automatically via <span class="noe-blz-mono">fleet.updated</span>.</p>
-                </ChildContent>
-            </BbEmpty>
+            <SettingsEmptyState Kind="fleet-servers" Icon="server" Title="No servers yet"
+                                Body="A server appears here after its first report. Add one under Server setup." />
         }
         else
         {
-            <div class="noe-fleet__servers" data-fleet-servers>
+            <div class="noe-stats noe-stats--wide" data-fleet-servers>
                 @foreach (var server in _snapshot.Servers)
                 {
                     var cpuPct = ClampPercent(server.CpuPercent);
                     var ramPct = ClampPercent(server.RamPercent);
                     var diskPct = ClampPercent(server.DiskPercent);
-                    var activePulse = server.IsOnline && server.RunningThreads > 0;
-                    <BbCard Class="noe-bbcard noe-fleet__server" data-server="@server.Hostname" data-status="@server.StatusKey" @key="server.ServerId">
-                        <BbCardContent Class="noe-fleet__serverbody">
-                            <header class="noe-fleet__serverhead">
-                                <div class="noe-fleet__serverid">
-                                    <span class="noe-fleet__dot" data-status="@server.StatusKey" data-active="@(activePulse ? "true" : "false")"
-                                          title="@server.StatusLabel" aria-hidden="true"></span>
-                                    <h3 class="noe-fleet__host noe-blz-mono" title="@server.Hostname">@server.Hostname</h3>
-                                    <NoeCopyButton Label="@($"Copy hostname {server.Hostname}")" IconOnly="true" Class="noe-ops__copy" />
-                                </div>
-                                <div class="noe-fleet__servermeta">
-                                    <BbBadge Variant="BadgeVariant.Outline" Class="noe-fleet__role">@server.Role</BbBadge>
-                                    <span class="noe-fleet__uptime noe-blz-mono noe-num" title="Server uptime">@server.UptimeDisplay</span>
-                                </div>
-                            </header>
-
-                            <div class="noe-fleet__threads">
-                                <div class="noe-fleet__threadmain">
-                                    <strong class="noe-fleet__threadhero noe-blz-mono noe-num" data-running-threads="@server.RunningThreads">@server.RunningThreads</strong>
-                                    <span class="noe-fleet__threadlabel">running threads</span>
-                                </div>
-                                <div class="noe-fleet__threadpills noe-blz-mono noe-num">
+                    <BbCard Class="noe-bbcard" data-tone="@(server.StatusKey switch { "offline" => "danger", "degraded" => "warning", _ => null })"
+                            data-server="@server.Hostname" data-status="@server.StatusKey" @key="server.ServerId">
+                        <BbCardHeader>
+                            <div class="noe-settings-card__head noe-fleet__host">
+                                <BbCardTitle As="h3"><span class="noe-iconlabel"><span class="noe-blz-mono noe-truncate" title="@server.Hostname">@server.Hostname</span><NoeCopyButton Label="@($"Copy hostname {server.Hostname}")" IconOnly="true" /></span></BbCardTitle>
+                                @OperationalPages.StatusBadge(server.StatusKey switch { "offline" => BadgeVariant.SoftDestructive, "degraded" => BadgeVariant.SoftWarning, _ => BadgeVariant.SoftSuccess },
+                                    server.StatusKey switch { "offline" => "circle-x", "degraded" => "triangle-alert", _ => "circle-check" }, server.StatusLabel)
+                            </div>
+                            <div class="noe-meta noe-num">
+                                <span>@server.Role</span>
+                                <span title="Server uptime">Up @server.UptimeDisplay</span>
+                                <span>Load @server.Load1m.ToString("0.00", CultureInfo.InvariantCulture)</span>
+                            </div>
+                        </BbCardHeader>
+                        <BbCardContent>
+                            <div class="noe-stack noe-stack--sm">
+                                <div class="noe-meta noe-num">
+                                    <span><strong class="noe-stat__value" data-running-threads="@server.RunningThreads">@server.RunningThreads</strong> running threads</span>
                                     <span>@server.QueuedThreads queued</span>
                                     <span>@server.ActiveSandboxes sandboxes</span>
                                 </div>
-                            </div>
-
-                            <div class="noe-fleet__meters">
                                 @Meter(server.Hostname, "CPU", "cpu", cpuPct, cpuPct.ToString("0.0", CultureInfo.InvariantCulture) + "%")
                                 @Meter(server.Hostname, "RAM", "memory-stick", ramPct, $"{FormatGigabytes(server.RamUsedGb)} / {FormatGigabytes(server.RamTotalGb)} GB ({ramPct.ToString("0", CultureInfo.InvariantCulture)}%)")
                                 @Meter(server.Hostname, "Disk", "hard-drive", diskPct, $"{FormatGigabytes(server.DiskUsedGb)} / {FormatGigabytes(server.DiskTotalGb)} GB ({diskPct.ToString("0", CultureInfo.InvariantCulture)}%)")
                             </div>
-
-                            <footer class="noe-fleet__serverfoot">
-                                <span>Load 1m <strong class="noe-blz-mono noe-num">@server.Load1m.ToString("0.00", CultureInfo.InvariantCulture)</strong></span>
-                                @OperationalPages.StatusBadge(server.StatusKey switch { "offline" => BadgeVariant.SoftDestructive, "degraded" => BadgeVariant.SoftWarning, _ => BadgeVariant.SoftSuccess },
-                                    server.StatusKey switch { "offline" => "circle-x", "degraded" => "triangle-alert", _ => "circle-check" }, server.StatusLabel, "noe-fleet__statuslabel")
-                            </footer>
                         </BbCardContent>
                     </BbCard>
                 }
@@ -191,197 +123,145 @@
         }
     </section>
 
-    <section class="noe-section noe-fleet__section" aria-labelledby="noe-fleet-spend-heading">
-        <div class="noe-section__header">
-            <div class="noe-section__heading">
-                <h2 id="noe-fleet-spend-heading" class="noe-section__title noe-fleet__sectiontitle"><NoeIcon Name="wallet" Size="NoeSize.Sm" />Multi-Tool Spend Breakdown</h2>
-                <p class="noe-section__description noe-blz-mono noe-num">@(_snapshot.Live is null ? "30 days" : "All time") · @CompactTokens(TotalTokens) tokens · @TotalRequests.ToString("N0", CultureInfo.InvariantCulture) reqs</p>
-            </div>
+    <section class="noe-section" aria-labelledby="noe-fleet-spend-heading">
+        <div class="noe-section__heading">
+            <h2 id="noe-fleet-spend-heading" class="noe-section__title noe-iconlabel"><NoeIcon Name="wallet" Size="NoeSize.Sm" />Spend by tool and model</h2>
+            <p class="noe-section__description noe-num">@(_snapshot.Live is null ? "30 days" : "All time") · @UsageTotals</p>
         </div>
 
         @if (_snapshot.Trend is { Count: > 0 } trend)
         {
-            var peak = trend.Max(point => point.CostUsd);
-            <BbCard Class="noe-bbcard noe-fleet__trendcard">
-                <figure class="noe-fleet__trend" data-fleet-trend>
-                    <figcaption class="noe-fleet__trendhead">
-                        <span class="noe-fleet__trendtitle"><NoeIcon Name="chart-line" Size="NoeSize.Sm" />Daily spend · last 30 days</span>
-                        <span class="noe-blz-mono noe-num">Peak @Usd(peak)</span>
-                    </figcaption>
-                    <svg width="100%" height="96" viewBox="0 0 @(trend.Count * 10) 50" preserveAspectRatio="none"
-                         role="img" aria-label="Daily spend in USD over the last 30 days">
-                        @for (var i = 0; i < trend.Count; i++)
-                        {
-                            var point = trend[i];
-                            var height = point.CostUsd > 0 ? Math.Max(1, (int)Math.Round(point.CostUsd / peak * 50)) : 0;
-                            <rect x="@(i * 10)" y="@(50 - height)" width="8" height="@height" fill="currentColor">
-                                <title>@point.DateUtc.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) · @Usd(point.CostUsd)</title>
-                            </rect>
-                        }
-                    </svg>
-                    <div class="noe-fleet__axis noe-blz-mono">
-                        <span>@trend[0].DateUtc.ToString("MMM d", CultureInfo.InvariantCulture)</span>
-                        <span>@trend[^1].DateUtc.ToString("MMM d", CultureInfo.InvariantCulture)</span>
-                    </div>
-                </figure>
-            </BbCard>
+            <DailyCostCard Title="Daily spend · last 30 days" data-fleet-trend
+                           Points="@trend.Select(static point => new AnalyticsSeriesPoint(point.DateUtc.ToString("MMM d", CultureInfo.InvariantCulture), point.CostUsd)).ToArray()" />
         }
 
         <div class="noe-fleet__spendgrid">
             @foreach (var group in SpendGroups())
             {
                 var total = group.Rows.Sum(row => row.Amount);
-                <BbCard Class="noe-bbcard noe-fleet__spendcard" data-fleet-spend-tools="@group.Tools" data-fleet-spend-models="@(!group.Tools)">
-                    <BbCardHeader>
-                        <BbCardTitle Class="noe-fleet__spendtitle"><NoeIcon Name="@(group.Tools ? "wallet" : "sparkles")" Size="NoeSize.Sm" />@group.Title</BbCardTitle>
-                        <BbCardDescription>@PeriodLabel spend share in USD</BbCardDescription>
-                    </BbCardHeader>
-                    <BbCardContent>
-                        @if (group.Rows.Length == 0)
-                        {
-                            <p class="noe-ops__hint noe-fleet__spendempty"><NoeIcon Name="info" Size="NoeSize.Xs" />@(group.Tools
-                                ? "Log a charge from Agent 37, T3 Code or a CLI below. Noe usage appears automatically."
-                                : "Provider totals appear after the first charge.")</p>
-                        }
-                        else
-                        {
-                            <table class="noe-fleet__ledger" aria-label="@group.Title">
-                                <tbody>
-                                    @foreach (var row in group.Rows.OrderByDescending(row => row.Amount))
-                                    {
-                                        var share = total > 0 ? row.Amount / total * 100 : 0;
-                                        var key = NormalizeToolKey(row.Name);
-                                        <tr class="noe-fleet__entry" data-tool="@(group.Tools ? key : null)">
-                                            @if (group.Tools)
+                <SettingsCard Icon="@(group.Tools ? "wallet" : "sparkles")" Title="@group.Title" Description="@($"{PeriodLabel} spend share in USD")"
+                              data-fleet-spend-tools="@group.Tools" data-fleet-spend-models="@(!group.Tools)">
+                    @if (group.Rows.Length == 0)
+                    {
+                        <p class="noe-help">@(group.Tools
+                            ? "Log a charge from Agent 37, T3 Code or a CLI below. Noe usage appears automatically."
+                            : "Provider totals appear after the first charge.")</p>
+                    }
+                    else
+                    {
+                        <div class="noe-stack" role="list" aria-label="@group.Title">
+                            @foreach (var row in group.Rows.OrderByDescending(row => row.Amount))
+                            {
+                                var share = total > 0 ? row.Amount / total * 100 : 0;
+                                var key = NormalizeToolKey(row.Name);
+                                <div class="noe-meter" role="listitem" data-tool="@key">
+                                    <div class="noe-meter__head">
+                                        <span class="noe-meta">
+                                            <strong title="@row.Name">@(group.Tools ? ToolLabel(row.Name) ?? row.Name : row.Name)</strong>
+                                            @if (row.Model is not null)
                                             {
-                                                <td class="noe-fleet__source">
-                                                    <span class="noe-fleet__hbardot" data-tool="@key" aria-hidden="true"></span>
-                                                    @if (ToolLabel(row.Name) is { } label)
-                                                    {
-                                                        <span>@label</span>
-                                                        <span class="noe-sr-only">Source ID <strong>@row.Name</strong></span>
-                                                    }
-                                                    else
-                                                    {
-                                                        <strong>@row.Name</strong>
-                                                    }
-                                                </td>
+                                                <span class="noe-blz-mono">@row.Model</span>
                                             }
-                                            else
-                                            {
-                                                <td class="noe-fleet__provider">@row.Name</td>
-                                                <td class="noe-fleet__model noe-blz-mono">@row.Model</td>
-                                            }
-                                            <td class="is-num is-mono noe-blz-mono noe-num">
-                                                @Usd(row.Amount) <span class="noe-fleet__share">@share.ToString("0.#", CultureInfo.InvariantCulture)%</span>
-                                            </td>
-                                            <td class="noe-fleet__hbartrack" role="progressbar" aria-label="@($"{row.Name} {PeriodLabel} spend share")"
-                                                aria-valuemin="0" aria-valuemax="100" aria-valuenow="@Math.Round(share)">
-                                                <span class="noe-fleet__hbarfill" data-tool="@key" style="@($"width:{share.ToString("0.##", CultureInfo.InvariantCulture)}%")"></span>
-                                            </td>
-                                            <td class="noe-fleet__detail">
-                                                @if (row.Today is { } today)
-                                                {
-                                                    <span>Today <b>@Usd(today)</b></span>
-                                                }
-                                                @if (row.Lifetime is { } lifetime)
-                                                {
-                                                    <span>All time <b>@lifetime.ToString("N2", CultureInfo.InvariantCulture) USD</b></span>
-                                                }
-                                                <span><b>@CompactTokens(row.Tokens)</b> tokens</span>
-                                                <span><b>@row.Requests.ToString("N0", CultureInfo.InvariantCulture)</b> reqs</span>
-                                            </td>
-                                        </tr>
-                                    }
-                                </tbody>
-                            </table>
-                        }
-                    </BbCardContent>
-                </BbCard>
+                                        </span>
+                                        <span class="noe-meta noe-num"><strong>@Usd(row.Amount)</strong><span>@share.ToString("0.#", CultureInfo.InvariantCulture)%</span></span>
+                                    </div>
+                                    <BbProgress Value="@((double)share)" Class="noe-bar" aria-label="@($"{row.Name} {PeriodLabel} spend share")" />
+                                    <div class="noe-meta noe-num">
+                                        @if (row.Today is { } today)
+                                        {
+                                            <span>Today @Usd(today)</span>
+                                        }
+                                        @if (row.Lifetime is { } lifetime)
+                                        {
+                                            <span>All time @lifetime.ToString("N2", CultureInfo.InvariantCulture) USD</span>
+                                        }
+                                        <span>@CompactTokens(row.Tokens) tokens</span>
+                                        <span>@row.Requests.ToString("N0", CultureInfo.InvariantCulture) @(row.Requests == 1 ? "request" : "requests")</span>
+                                    </div>
+                                </div>
+                            }
+                        </div>
+                    }
+                </SettingsCard>
             }
         </div>
     </section>
 
-    <section class="noe-section noe-fleet__section" aria-labelledby="noe-fleet-log-heading">
-        <BbCard Class="noe-bbcard noe-fleet__logcard">
-            <BbCollapsible Open="@_logOpen" OpenChanged="@(open => _logOpen = open)" Class="noe-fleet__logform">
-                <BbCollapsibleTrigger AsChild="true">
-                    <BbButton Variant="ButtonVariant.Ghost" Class="noe-fleet__logtrigger">
-                        <span class="noe-fleet__logtitle">
-                            <NoeIcon Name="plus" Size="NoeSize.Sm" />
-                            <span id="noe-fleet-log-heading">Log External Spend</span>
-                        </span>
-                        <NoeIcon Name="chevron-down" Size="NoeSize.Sm" Class="noe-fleet__chevron" />
-                    </BbButton>
-                </BbCollapsibleTrigger>
-                <BbCollapsibleContent>
-                    <div class="noe-fleet__logbody noe-stack">
-                        <p class="noe-ops__hint">Send one charge per request to <code>POST /api/fleet/spend</code><NoeCopyButton Label="Copy spend API endpoint" IconOnly="true" />.
-                            Use your Noe origin and an authenticated owner or collaborator cookie file. Set source to agent37 or t3-code.</p>
-                        <div class="noe-fleet__code">
-                            <pre class="noe-blz-mono noe-scroll-x"><code>@SpendExample</code></pre>
-                            <NoeCopyButton Label="Copy spend example" />
+    <BbCard Class="noe-bbcard" role="region" aria-label="Log external spend">
+        <BbAccordion Type="AccordionType.Single" Collapsible="true">
+            <BbAccordionItem Value="log">
+                <BbAccordionTrigger><span class="noe-iconlabel"><NoeIcon Name="plus" Size="NoeSize.Sm" />Log external spend</span></BbAccordionTrigger>
+                <BbAccordionContent ForceMount="false">
+                    <form class="noe-stack" data-fleet-spend-form @onsubmit="SubmitSpendAsync" @onsubmit:preventDefault>
+                        <div class="noe-settings__fields noe-settings__fields--3">
+                            <BbField>
+                                <BbFieldLabel For="noe-spend-tool">Tool / source</BbFieldLabel>
+                                <BbNativeSelect TValue="string" Id="noe-spend-tool" @bind-Value="_draft.Tool">
+                                    @foreach (var tool in KnownTools)
+                                    {
+                                        <option value="@tool">@tool</option>
+                                    }
+                                </BbNativeSelect>
+                            </BbField>
+                            <BbField>
+                                <BbFieldLabel For="noe-spend-provider">Provider</BbFieldLabel>
+                                <BbInput Id="noe-spend-provider" Required="true" maxlength="64" Placeholder="anthropic" @bind-Value="_draft.Provider" />
+                            </BbField>
+                            <BbField>
+                                <BbFieldLabel For="noe-spend-model">Model</BbFieldLabel>
+                                <BbInput Id="noe-spend-model" Required="true" maxlength="128" Placeholder="claude-opus-4-6" @bind-Value="_draft.Model" />
+                            </BbField>
+                            <BbField>
+                                <BbFieldLabel For="noe-spend-cost">Cost (USD)</BbFieldLabel>
+                                <BbInput Id="noe-spend-cost" Type="InputType.Number" step="any" min="0" inputmode="decimal" Required="true"
+                                         Value="@_draft.CostUsd.ToString("0.####", CultureInfo.InvariantCulture)"
+                                         ValueChanged="@(value => _draft.CostUsd = decimal.TryParse(value, CultureInfo.InvariantCulture, out var cost) ? cost : 0m)" />
+                            </BbField>
+                            <BbField>
+                                <BbFieldLabel For="noe-spend-in">Input tokens</BbFieldLabel>
+                                <BbInput Id="noe-spend-in" Type="InputType.Number" step="1" min="0" Value="@_draft.InputTokens.ToString(CultureInfo.InvariantCulture)"
+                                         ValueChanged="@(value => _draft.InputTokens = long.TryParse(value, CultureInfo.InvariantCulture, out var tokens) ? tokens : 0)" />
+                            </BbField>
+                            <BbField>
+                                <BbFieldLabel For="noe-spend-out">Output tokens</BbFieldLabel>
+                                <BbInput Id="noe-spend-out" Type="InputType.Number" step="1" min="0" Value="@_draft.OutputTokens.ToString(CultureInfo.InvariantCulture)"
+                                         ValueChanged="@(value => _draft.OutputTokens = long.TryParse(value, CultureInfo.InvariantCulture, out var tokens) ? tokens : 0)" />
+                            </BbField>
                         </div>
-                        <p class="noe-ops__hint">For local collection, append one JSON object per line to a JSONL file in
-                            <code>fleet-feeds</code><NoeCopyButton Label="Copy fleet feeds folder name" IconOnly="true" /> under the data directory. Use only one ingestion method per charge.</p>
-
-                        <form data-fleet-spend-form @onsubmit="SubmitSpendAsync" @onsubmit:preventDefault>
-                            <div class="noe-fleet__formgrid">
-                                <label class="noe-fleet__field">
-                                    <span class="noe-ops__label">Tool / Source</span>
-                                    <BbNativeSelect TValue="string" AriaLabel="Tool or source" @bind-Value="_draft.Tool" Class="noe-fleet__control">
-                                        @foreach (var tool in KnownTools)
-                                        {
-                                            <option value="@tool">@tool</option>
-                                        }
-                                    </BbNativeSelect>
-                                </label>
-                                <label class="noe-fleet__field">
-                                    <span class="noe-ops__label">Provider</span>
-                                    <BbInput Class="noe-fleet__control noe-blz-mono" Required="true" maxlength="64" Placeholder="anthropic" @bind-Value="_draft.Provider" />
-                                </label>
-                                <label class="noe-fleet__field">
-                                    <span class="noe-ops__label">Model</span>
-                                    <BbInput Class="noe-fleet__control noe-blz-mono" Required="true" maxlength="128" Placeholder="claude-opus-4-6" @bind-Value="_draft.Model" />
-                                </label>
-                                <label class="noe-fleet__field">
-                                    <span class="noe-ops__label">Cost (USD)</span>
-                                    <BbNumericInput TValue="decimal" Class="noe-fleet__control noe-blz-mono noe-num" Step="0.0001m" Min="0m" DecimalPlaces="4"
-                                                    Required="true" @bind-Value="_draft.CostUsd" />
-                                </label>
-                                <label class="noe-fleet__field">
-                                    <span class="noe-ops__label">Input tokens</span>
-                                    <BbNumericInput TValue="long" Class="noe-fleet__control noe-blz-mono noe-num" Min="0L" @bind-Value="_draft.InputTokens" />
-                                </label>
-                                <label class="noe-fleet__field">
-                                    <span class="noe-ops__label">Output tokens</span>
-                                    <BbNumericInput TValue="long" Class="noe-fleet__control noe-blz-mono noe-num" Min="0L" @bind-Value="_draft.OutputTokens" />
-                                </label>
-                            </div>
-
-                            <div class="noe-fleet__formfoot">
-                                <span class="noe-fleet__status" data-kind="@_submitStatusKind" role="status" aria-live="polite">
-                                    @if (_submitStatus.Length > 0 && _submitStatusKind is "success" or "error")
-                                    {
-                                        <NoeIcon Name="@(_submitStatusKind == "success" ? "circle-check" : "circle-alert")" Size="NoeSize.Xs" />
-                                    }
-                                    @_submitStatus
-                                </span>
-                                <BbButton Type="ButtonType.Submit" Class="noe-fleet__submit" Loading="@_submitting"
-                                          Disabled="@(_submitting || _mode == FleetMode.Unavailable)">
-                                    @if (!_submitting)
-                                    {
-                                        <NoeIcon Name="plus" Size="NoeSize.Xs" />
-                                    }
-                                    @(_submitting ? "Logging…" : "Log spend")
-                                </BbButton>
-                            </div>
-                        </form>
+                        <div class="noe-cluster">
+                            <BbButton Type="ButtonType.Submit" Class="noe-blz-touch" Loading="@_submitting"
+                                      Disabled="@(_submitting || _mode == FleetMode.Unavailable)">
+                                @if (!_submitting)
+                                {
+                                    <NoeIcon Name="plus" Size="NoeSize.Xs" />
+                                }
+                                @(_submitting ? "Logging…" : "Log spend")
+                            </BbButton>
+                            <span class="noe-iconlabel noe-toned" data-tone="@(_submitStatusKind switch { "success" => "good", "error" => "danger", _ => "neutral" })" role="status" aria-live="polite">
+                                @if (_submitStatus.Length > 0 && _submitStatusKind is "success" or "error")
+                                {
+                                    <NoeIcon Name="@(_submitStatusKind == "success" ? "circle-check" : "circle-alert")" Size="NoeSize.Xs" />
+                                }
+                                @_submitStatus
+                            </span>
+                        </div>
+                    </form>
+                </BbAccordionContent>
+            </BbAccordionItem>
+            <BbAccordionItem Value="api">
+                <BbAccordionTrigger><span class="noe-iconlabel"><NoeIcon Name="code" Size="NoeSize.Sm" />Log spend from a script</span></BbAccordionTrigger>
+                <BbAccordionContent ForceMount="false">
+                    <div class="noe-stack">
+                        <p class="noe-help">Send one charge per request to <code>POST /api/fleet/spend</code>, from your Noe origin, with the cookie file
+                            of a signed-in owner or collaborator. Set source to agent37 or t3-code.</p>
+                        <div class="noe-settings__cmd"><code>@SpendExample</code><NoeCopyButton Label="Copy spend example" /></div>
+                        <p class="noe-help">On this machine you can instead append one JSON object per line to a JSONL file in the <code>fleet-feeds</code>
+                            folder of the data directory. Use only one of the two for each charge.</p>
                     </div>
-                </BbCollapsibleContent>
-            </BbCollapsible>
-        </BbCard>
-    </section>
+                </BbAccordionContent>
+            </BbAccordionItem>
+        </BbAccordion>
+    </BbCard>
 </div>
 
 @code {
@@ -439,7 +319,6 @@
     private NoeCircuitContext? _circuit;
     private bool _loading;
     private bool _submitting;
-    private bool _logOpen;
     private bool _realtimeConnected;
     private string? _loadError;
     private string _submitStatus = string.Empty;
@@ -458,13 +337,14 @@
 
     protected override IReadOnlySet<NoeStateArea>? ObservedAreas => Areas;
 
+    private string UsageTotals => $"{CompactTokens(TotalTokens)} tokens · {TotalRequests.ToString("N0", CultureInfo.InvariantCulture)} requests";
     private int TotalQueuedThreads => _snapshot.Servers.Sum(static s => s.QueuedThreads);
     private int TotalActiveSandboxes => _snapshot.Servers.Sum(static s => s.ActiveSandboxes);
     private long TotalRequests => _snapshot.SpendByTool.Sum(static t => t.Requests);
     private long TotalTokens => _snapshot.SpendByTool.Sum(static t => t.TotalTokens);
 
     /// <summary>Last 7 days of the daily trend against the 7 before (spend, so a rise reads as a warning).</summary>
-    private OperationalPages.OpsTrend? WeekTrend()
+    private StatCard.Change? WeekTrend()
     {
         if (_snapshot.Trend is not { Count: >= 14 } trend)
             return null;
@@ -929,13 +809,12 @@
     /// <summary>One utilization meter (CPU, RAM or Disk): label, reading and a level-colored bar.</summary>
     private static RenderFragment Meter(string host, string label, string icon, double percent, string reading) => __builder =>
     {
-        <div class="noe-fleet__meter">
-            <div class="noe-fleet__meterhead">
-                <span class="noe-ops__label noe-fleet__meterlabel"><NoeIcon Name="@icon" Size="NoeSize.Xs" />@label</span>
-                <span class="noe-blz-mono noe-num">@reading</span>
+        <div class="noe-meter" data-level="@MeterLevel(percent)">
+            <div class="noe-meter__head">
+                <span class="noe-meta__item"><NoeIcon Name="@icon" Size="NoeSize.Xs" />@label</span>
+                <span class="noe-num">@reading</span>
             </div>
-            <BbProgress Value="@Math.Round(percent, 1)" Class="noe-fleet__metertrack" IndicatorClass="@($"noe-fleet__meterfill noe-fleet__meterfill--{MeterLevel(percent)}")"
-                        aria-label="@($"{host} {label} utilization")" data-level="@MeterLevel(percent)" />
+            <BbProgress Value="@Math.Round(percent, 1)" Class="noe-bar" aria-label="@($"{host} {label} utilization")" />
         </div>
     };
 

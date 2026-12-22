@@ -17,15 +17,6 @@
 
 .noe-shared-limits__status svg { flex: none; }
 
-.noe-usage-models { min-width: 0; margin-block: .75rem; }
-.noe-usage-models h3 { margin: 0 0 .5rem; font-size: .9375rem; }
-.noe-usage-models__scroll { overflow-x: auto; max-width: 100%; }
-.noe-usage-models th, .noe-usage-models td { white-space: nowrap; }
-.noe-usage-models th:not(:first-child), .noe-usage-models td {
-  text-align: end;
-  font-variant-numeric: tabular-nums;
-}
-
 /* ---------------------------------------------------------------- quota overview */
 
 .noe-quota {

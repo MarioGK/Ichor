@@ -104,16 +104,13 @@
   content: none;
 }
 
-.noe-blz-pulse,
-.noe-fleet__dot[data-active="true"] {
+.noe-blz-pulse {
   animation: noe-t3-running 2s ease-in-out infinite;
 }
 
 /* Checklist markers are text. Draw the two strokes in place of the glyph. */
 
-.noe-mission__seg,
-.noe-fleet__meterfill,
-.noe-fleet__hbarfill {
+.noe-mission__seg {
   transition:
     width 260ms cubic-bezier(0.22, 1, 0.36, 1),
     background-color var(--noe-t3-dur-mid) var(--noe-t3-ease);

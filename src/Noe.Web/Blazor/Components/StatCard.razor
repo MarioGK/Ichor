@@ -1,0 +1,47 @@
+@inherits ComponentBase
+@* One number: label with a toned icon, the value, then an optional progress bar, trend and hint. Sits in a
+   .noe-stats grid with role="list". Tone: neutral, action, good, warning or danger. *@
+<BbCard Class="noe-bbcard noe-stat" role="listitem" data-tone="@Tone" @attributes="AdditionalAttributes">
+    <BbCardContent>
+        <div class="noe-stat__head">
+            <span class="noe-iconlabel"><NoeIcon Name="@Icon" Size="NoeSize.Sm" />@Label</span>
+            @Badge
+        </div>
+        <strong class="noe-stat__value noe-num">@Value</strong>
+        @if (Progress is { } percent)
+        {
+            <BbProgress Value="@percent" Class="noe-bar" aria-label="@($"{Label} against budget")" />
+        }
+        @if (Trend is { } trend)
+        {
+            var direction = Math.Abs(trend.Percent) < 0.5 ? "flat" : trend.Percent > 0 ? "up" : "down";
+            var tone = direction == "flat" ? "neutral" : (direction == "up") == trend.HigherIsBetter ? "good" : "warning";
+            <span class="noe-meta" data-direction="@direction">
+                <span class="noe-meta__item noe-stat__trend noe-num" data-tone="@tone"><NoeIcon Name="@(direction switch { "up" => "trending-up", "down" => "trending-down", _ => "minus" })" Size="NoeSize.Xs" />@(trend.Percent > 0 ? "+" : trend.Percent < 0 ? "−" : "")@(Math.Abs(trend.Percent).ToString("0", CultureInfo.InvariantCulture))%</span>
+                <span>@trend.Basis</span>
+            </span>
+        }
+        @if (Hint is not null)
+        {
+            <span class="noe-meta">@Hint</span>
+        }
+    </BbCardContent>
+</BbCard>
+
+@code {
+    /// <summary>A change between two equal periods. Spend uses HigherIsBetter = false, so an increase reads as a warning.</summary>
+    public sealed record Change(double Percent, string Basis, bool HigherIsBetter);
+
+    [Parameter, EditorRequired] public string Label { get; set; } = string.Empty;
+    [Parameter, EditorRequired] public string Value { get; set; } = string.Empty;
+    [Parameter, EditorRequired] public string Icon { get; set; } = "activity";
+    [Parameter] public string Tone { get; set; } = "neutral";
+    [Parameter] public string? Hint { get; set; }
+    [Parameter] public double? Progress { get; set; }
+    [Parameter] public Change? Trend { get; set; }
+
+    /// <summary>A status badge at the end of the label row.</summary>
+    [Parameter] public RenderFragment? Badge { get; set; }
+
+    [Parameter(CaptureUnmatchedValues = true)] public IReadOnlyDictionary<string, object>? AdditionalAttributes { get; set; }
+}
