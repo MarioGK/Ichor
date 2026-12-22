@@ -40,7 +40,7 @@ public sealed class OpenCodeCliModelClient(NativeCliAccountHomes homes, NativeCl
     protected override bool CanAuthenticate(string executable, WorkspaceId workspace, string? secret) =>
         secret is null;
 
-    protected override IReadOnlyList<string> BuildArguments(NoeModelRequest request, string runDirectory)
+    protected override IReadOnlyList<string> BuildArguments(NoeModelRequest request, string runDirectory, bool functions)
     {
         File.WriteAllText(Path.Combine(runDirectory, "opencode.json"), RunSettings);
         return ["--standalone", "run", "--format", "json", "--archived", "--agent", "noe",
@@ -51,7 +51,7 @@ public sealed class OpenCodeCliModelClient(NativeCliAccountHomes homes, NativeCl
     {
     }
 
-    private protected override NativeCliDecoder CreateDecoder(string? secret) => new OpenCodeStreamDecoder();
+    private protected override NativeCliDecoder CreateDecoder(NoeModelRequest request, string? secret, bool functions) => new OpenCodeStreamDecoder();
 }
 
 internal sealed class OpenCodeStreamDecoder() : NativeCliDecoder("OpenCode CLI", null)

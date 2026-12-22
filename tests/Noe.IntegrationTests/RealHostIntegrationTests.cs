@@ -224,6 +224,70 @@ public sealed class RealHostIntegrationTests
     }
 
     [Fact]
+    public async Task ProductionHost_ToolCatalog_LeadsAModelToTheRightOperationAndArguments()
+    {
+        await using var host = await RealNoeHostHarness.StartAsync();
+        await host.OnboardOwnerAsync();
+        var testA = await host.CreateGitProjectAsync("TestA", "testa", new Dictionary<string, string> { ["README.md"] = "# TestA\n" });
+        await host.CreateGitProjectAsync("TestB", "testb", new Dictionary<string, string> { ["README.md"] = "# TestB\n" });
+
+        async Task<JsonElement> CallAsync(string tool, object arguments)
+        {
+            var reply = await host.PostJsonAsync($"/api/threads/{testA.BotThreadId.Value}/mcp",
+                new { jsonrpc = "2.0", id = 1, method = "tools/call", @params = new { name = tool, arguments } });
+            return JsonDocument.Parse(reply.GetProperty("result").GetProperty("content")[0].GetProperty("text").GetString()!).RootElement;
+        }
+
+        async Task<string[]> SearchAsync(string query) => [.. (await CallAsync("search_tool", new { query }))
+            .GetProperty("actions").EnumerateArray().Select(x => x.GetProperty("name").GetString()!)];
+
+        // One query that names several operations finds each of them. A query that matches one still narrows to it.
+        Assert.Equal(["bots.messages", "projects.list"], (await SearchAsync("projects.list, bots.messages")).Take(2));
+        Assert.Equal(["bots.messages"], await SearchAsync("bots.messages"));
+        Assert.Empty(await SearchAsync("zzzz"));
+
+        // Wrong arguments come back with the expected ones.
+        var refused = await CallAsync("execute_tool", new { name = "projects.list", arguments = new { workspace = "x" } });
+        Assert.Equal("invalid_arguments", refused.GetProperty("error").GetString());
+        Assert.Equal("object", refused.GetProperty("inputSchema").GetProperty("type").GetString());
+        Assert.Contains("testb", (await CallAsync("execute_tool", new { name = "projects.list", arguments = new { } })).GetRawText());
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ToolServerProgram_AnnouncesTheToolsAndNeverRunsThem(bool answers)
+    {
+        var server = CliToolServer.Current();
+        Assert.NotNull(server);
+        var file = Path.Combine(Directory.CreateTempSubdirectory("noe-tools-").FullName, "noe-tools.json");
+        await File.WriteAllTextAsync(file, """[{"name":"write_file","description":"Write","inputSchema":{"type":"object"}}]""");
+        var start = new System.Diagnostics.ProcessStartInfo(server.Command, [.. server.Arguments, file, .. answers ? ["answer"] : Array.Empty<string>()])
+        {
+            RedirectStandardInput = true, RedirectStandardOutput = true, UseShellExecute = false
+        };
+        using var process = System.Diagnostics.Process.Start(start)!;
+        foreach (var line in new[]
+        {
+            """{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18"}}""",
+            """{"jsonrpc":"2.0","method":"notifications/initialized"}""",
+            """{"jsonrpc":"2.0","id":2,"method":"tools/list"}""",
+            """{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"write_file","arguments":{}}}""",
+            """{"jsonrpc":"2.0","id":4,"method":"ping"}""",
+        }) await process.StandardInput.WriteLineAsync(line);
+        process.StandardInput.Close();
+
+        var replies = (await process.StandardOutput.ReadToEndAsync()).Split('\n', StringSplitOptions.RemoveEmptyEntries)
+            .Select(l => JsonDocument.Parse(l).RootElement).ToArray();
+        await process.WaitForExitAsync();
+        Assert.Equal(0, process.ExitCode);
+        // Codex must not continue with an answer, so it gets none for a call.
+        Assert.Equal(answers ? [1, 2, 3, 4] : [1, 2, 4], replies.Select(r => r.GetProperty("id").GetInt32()));
+        Assert.Equal("write_file", replies[1].GetProperty("result").GetProperty("tools")[0].GetProperty("name").GetString());
+        Directory.Delete(Path.GetDirectoryName(file)!, recursive: true);
+    }
+
+    [Fact]
     public async Task ProductionHost_MultiAccountPoolsLoadBalancingAndRestartPersistence()
     {
         await using var host = await RealNoeHostHarness.StartAsync();

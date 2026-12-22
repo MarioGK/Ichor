@@ -1,4 +1,7 @@
+using System.Collections.Concurrent;
+using System.Diagnostics;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using Noe.Contracts.Ui;
 
 namespace Noe.Host.Agents.Providers;
@@ -8,7 +11,7 @@ namespace Noe.Host.Agents.Providers;
 /// (<see cref="TeamSubscriptionKind.CodexCli"/>, provider type <c>codex-cli</c>). <c>CODEX_HOME</c> is the
 /// workspace's own home; the workspace secret, if any, is passed as <c>CODEX_API_KEY</c>. The user config, rules,
 /// subagents, MCP servers, web search and every tool feature are off, the sandbox is read-only and the working
-/// directory is a fresh empty folder. Any tool item ends the call.
+/// directory is a fresh empty folder. Noe's own tools are offered as functions; any other tool item ends the call.
 /// </summary>
 public sealed class CodexCliModelClient(NativeCliAccountHomes homes, NativeCliOptions? options = null)
     : NativeCliModelClient(homes, options)
@@ -38,18 +41,33 @@ public sealed class CodexCliModelClient(NativeCliAccountHomes homes, NativeCliOp
 
     protected override bool UsesStructuredToolSchema => true;
 
-    protected override IReadOnlyList<string> BuildArguments(NoeModelRequest request, string runDirectory)
+    protected override IReadOnlyList<string> BuildArguments(NoeModelRequest request, string runDirectory, bool functions)
     {
-        bool useToolSchema = request.Tools.Count > 0;
+        bool useToolSchema = request.Tools.Count > 0 && !functions;
         List<string> args =
         [
             "exec", "--json", "--ephemeral", "--skip-git-repo-check", "--ignore-user-config", "--ignore-rules",
             "--no-subagents", "--sandbox", "read-only", "--color", "never", "--cd", runDirectory,
             "-c", "approval_policy=\"never\"",
             "-c", "web_search=\"disabled\"",
-            "-c", "mcp_servers={}",
-            "-c", useToolSchema ? DeveloperNoeToolOverride : DeveloperToolFreeOverride,
         ];
+        if (functions)
+        {
+            var server = Options.ToolServer!;
+            args.AddRange([
+                "-c", $"model_catalog_json={Toml(CatalogFile(runDirectory))}",
+                "-c", $"mcp_servers.noe.command={Toml(server.Command)}",
+                "-c", $"mcp_servers.noe.args=[{string.Join(',', ToolServerArguments(runDirectory).Select(Toml))}]",
+                "-c", $"mcp_servers.noe.env={{{string.Join(',', server.Environment.Select(e => e.Key + "=" + Toml(e.Value)))}}}",
+                "-c", "mcp_servers.noe.required=true",
+                "-c", "mcp_servers.noe.default_tools_approval_mode=\"approve\"",
+            ]);
+        }
+        else
+        {
+            args.AddRange(["-c", "mcp_servers={}", "-c", useToolSchema ? DeveloperNoeToolOverride : DeveloperToolFreeOverride]);
+        }
+
         if (useToolSchema)
         {
             var schemaFile = Path.Combine(runDirectory, "noe-output-schema.json");
@@ -78,6 +96,80 @@ public sealed class CodexCliModelClient(NativeCliAccountHomes homes, NativeCliOp
         return args;
     }
 
+    private static string Toml(string value) => JsonSerializer.Serialize(value);
+
+    private static string CatalogFile(string runDirectory) => Path.Combine(runDirectory, "models.json");
+
+    /// <summary>
+    /// Current Codex models reach functions only through Codex's own code runner, which Noe keeps off. Codex reads that
+    /// choice from its model catalog, so give this call a copy of the catalog that lets the model call functions directly.
+    /// </summary>
+    protected override async Task<bool> PrepareFunctionsAsync(NoeModelRequest request, string executable, string home,
+        string runDirectory, string? secret, CancellationToken ct)
+    {
+        if (!_catalogs.TryGetValue(home, out var catalog) || catalog.ReadAt < DateTimeOffset.UtcNow.AddMinutes(-10))
+        {
+            if (await ReadCatalogAsync(executable, home, runDirectory, secret, ct).ConfigureAwait(false) is not { } json) return false;
+            _catalogs[home] = catalog = (DateTimeOffset.UtcNow, json);
+        }
+
+        try
+        {
+            var root = JsonNode.Parse(catalog.Json)!;
+            var models = root["models"]!.AsArray();
+            var model = request.Endpoint.ModelId;
+            var kept = models.Where(m => model == "auto" || (string?)m?["slug"] == model).Select(m => m!.DeepClone().AsObject()).ToArray();
+            if (kept.Length == 0) return false;
+            foreach (var entry in kept)
+            {
+                entry["tool_mode"] = null;
+                entry["supports_search_tool"] = false; // Otherwise the functions hide behind a search the model may skip.
+            }
+
+            await File.WriteAllTextAsync(CatalogFile(runDirectory), new JsonObject { ["models"] = new JsonArray(kept) }.ToJsonString(), ct).ConfigureAwait(false);
+            return true;
+        }
+        catch (Exception ex) when (ex is JsonException or InvalidOperationException or NullReferenceException)
+        {
+            return false; // An unknown catalog format: the model writes tool requests as text instead.
+        }
+    }
+
+    private readonly ConcurrentDictionary<string, (DateTimeOffset ReadAt, string Json)> _catalogs = new(StringComparer.Ordinal);
+
+    private async Task<string?> ReadCatalogAsync(string executable, string home, string runDirectory, string? secret, CancellationToken ct)
+    {
+        var start = new ProcessStartInfo(executable, ["debug", "models"])
+        {
+            RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true,
+            UseShellExecute = false, CreateNoWindow = true, WorkingDirectory = runDirectory
+        };
+        BuildEnvironment(start.Environment, home, runDirectory, secret);
+        using var limit = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        limit.CancelAfter(TimeSpan.FromSeconds(15));
+        using var process = new Process { StartInfo = start };
+        try
+        {
+            process.Start();
+            process.StandardInput.Close();
+            var errors = process.StandardError.ReadToEndAsync(limit.Token);
+            var output = await process.StandardOutput.ReadToEndAsync(limit.Token).ConfigureAwait(false);
+            await errors.ConfigureAwait(false);
+            await process.WaitForExitAsync(limit.Token).ConfigureAwait(false);
+            return process.ExitCode == 0 ? output : null;
+        }
+        catch (Exception ex) when (!ct.IsCancellationRequested &&
+            ex is System.ComponentModel.Win32Exception or InvalidOperationException or IOException or OperationCanceledException)
+        {
+            return null;
+        }
+        finally
+        {
+            try { if (!process.HasExited) process.Kill(entireProcessTree: true); }
+            catch (InvalidOperationException) { }
+        }
+    }
+
     protected override void ConfigureEnvironment(IDictionary<string, string?> env, string home, string? secret)
     {
         env["CODEX_HOME"] = home;
@@ -87,15 +179,12 @@ public sealed class CodexCliModelClient(NativeCliAccountHomes homes, NativeCliOp
         }
     }
 
-    private protected override NativeCliDecoder CreateDecoder(NoeModelRequest request, string? secret) =>
-        new CodexExecDecoder(DisplayName, secret, structuredOutput: request.Tools.Count > 0);
-
-    private protected override NativeCliDecoder CreateDecoder(string? secret) =>
-        new CodexExecDecoder(DisplayName, secret, structuredOutput: false);
+    private protected override NativeCliDecoder CreateDecoder(NoeModelRequest request, string? secret, bool functions) =>
+        new CodexExecDecoder(DisplayName, secret, structuredOutput: request.Tools.Count > 0 && !functions, functions);
 }
 
 /// <summary>Decodes <c>codex exec --json</c> JSONL. Only message and reasoning items are allowed.</summary>
-internal sealed class CodexExecDecoder(string displayName, string? secret, bool structuredOutput = false)
+internal sealed class CodexExecDecoder(string displayName, string? secret, bool structuredOutput = false, bool functions = false)
     : NativeCliDecoder(displayName, secret)
 {
     private bool _wroteText;
@@ -112,13 +201,13 @@ internal sealed class CodexExecDecoder(string displayName, string? secret, bool 
                 var completed = Str(line, "type") == "item.completed";
                 switch (Str(item, "type") ?? Str(item, "item_type"))
                 {
+                    case "agent_message" or "assistant_message" when Str(item, "phase") == "commentary":
+                        // A progress note before the answer. As answer text it would hide a tool request that follows.
+                        if (completed && Str(item, "text") is { Length: > 0 } note) output.Add(new NoeModelEvent.ReasoningDelta(note));
+                        break;
                     case "agent_message" or "assistant_message":
                         if (completed && Str(item, "text") is { Length: > 0 } raw)
                         {
-                            // In structured output mode, ignore interim commentary updates so they never corrupt
-                            // the final JSON envelope parsed for Noe tool dispatch.
-                            if (structuredOutput && string.Equals(Str(item, "phase"), "commentary", StringComparison.Ordinal))
-                                break;
                             string decoded = structuredOutput ? NativeCliModelClient.UnwrapStructuredToolEnvelope(raw) : raw;
                             if (decoded.Length > 0)
                             {
@@ -155,6 +244,16 @@ internal sealed class CodexExecDecoder(string displayName, string? secret, bool 
                         if (completed && ++_rejectedExecCalls > 2)
                             throw ToolAttempt();
                         break;
+                    case "mcp_tool_call" when functions && Str(item, "server") == CliFunctions.Server && Str(item, "tool") is { } tool:
+                        // The call is complete here. Stop the CLI: Noe runs the tool and starts the next call with its result.
+                        var arguments = Obj(item, "arguments") is { ValueKind: JsonValueKind.Object } a ? a.GetRawText() : "{}";
+                        output.Add(new NoeModelEvent.ToolCall("", tool, arguments));
+                        output.Add(new NoeModelEvent.Usage(PromptChars / 4, arguments.Length / 4, 0, 0));
+                        output.Add(new NoeModelEvent.Completed(NoeStopReason.ToolUse));
+                        IsComplete = StopNow = true;
+                        break;
+                    case "mcp_tool_call" when functions && Str(item, "server") == "codex":
+                        break; // Codex's own lookup of the tool servers above.
                     default:
                         throw ToolAttempt(); // command_execution, file_change, mcp_tool_call, web_search, todo_list, ...
                 }

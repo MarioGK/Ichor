@@ -101,7 +101,7 @@ public sealed class TestATestBJourneyTests
             testB.BotThreadId,
             $"First call read_file on contract.txt. Next, call write_file to create service-b.txt containing both " +
             $"'{serviceBMarker}' and the exact CONTRACT_NUMBER you read from contract.txt. " +
-            $"Do not return mode=\"text\" until write_file has succeeded; then reply with the exact CONTRACT_NUMBER.",
+            $"Only after write_file has succeeded, reply with the exact CONTRACT_NUMBER.",
             interactionMode: "build",
             reasoningEffort: "medium");
 
@@ -151,6 +151,37 @@ public sealed class TestATestBJourneyTests
             StringComparison.Ordinal);
         Assert.True(Convert.ToInt64(host.QueryMainDbScalar(
             "SELECT count(*) FROM app_bot_exchanges WHERE state = 'done'") ?? 0L) >= 1L);
+
+        // Stage 6b: Plain-language commands in both directions. The receiving bot changes its own project and the sender reports it.
+        foreach (var (from, to) in new[] { (testA, testB), (testB, testA) })
+        {
+            string marker = "PEER-" + Guid.NewGuid().ToString("N")[..8].ToUpperInvariant();
+            long doneBefore = Convert.ToInt64(host.QueryMainDbScalar(DoneExchanges) ?? 0L);
+            await host.SendThreadMessageAsync(
+                from.BotThreadId,
+                $"Can you send the {to.Name} project's bot a command to save a file at @bot/{marker}.md containing the single line {marker}, and then tell me what it answered?",
+                interactionMode: "build",
+                reasoningEffort: "low");
+
+            await host.WaitUntilAsync(async () =>
+            {
+                if (Convert.ToInt64(host.QueryMainDbScalar(DoneExchanges) ?? 0L) <= doneBefore)
+                    return false;
+                var page = await host.Services.GetRequiredService<INoeProjectionReader>().GetChatPageAsync(from.ProjectId, from.BotThreadId);
+                return page is not null && page.Status != ThreadStatus.Working;
+            }, $"{from.Name} commanding {to.Name} to write {marker}.md", TimeSpan.FromMinutes(3));
+
+            var targetPage = await host.Services.GetRequiredService<INoeProjectionReader>().GetChatPageAsync(to.ProjectId, to.BotThreadId);
+            string[] files = Directory.GetFiles(host.DataDir, marker + ".md", SearchOption.AllDirectories);
+            Assert.True(files.Length == 1, $"Expected {to.Name} to write {marker}.md once, found {files.Length} after {host.QueryMainDbScalar("SELECT group_concat(CASE command WHEN 1 THEN 'command' ELSE 'message' END||':'||state) FROM app_bot_exchanges")}. Its chat:\n" +
+                string.Join("\n---\n", targetPage!.Blocks.TakeLast(4).Select(b => $"[{b.AuthorRole}] {b.ContentMarkdown}")));
+            string written = files[0];
+            Assert.Equal(marker, (await File.ReadAllTextAsync(written)).Trim());
+            Assert.Equal(to.BotThreadId.Value, host.QueryMainDbScalar(
+                "SELECT target_thread_id FROM app_bot_exchanges ORDER BY rowid DESC LIMIT 1"));
+        }
+
+        afterPeerA = await host.WaitForBotIdleWithAssistantReplyAsync(testA, minAssistantMessages: 1);
 
         // Stage 7: Subagent worker delegation on TestA (delegate_task -> worker executes -> creates worker-output.txt).
         int aRepliesBeforeDelegation = CountAssistantMessages(afterPeerA);
@@ -226,6 +257,8 @@ public sealed class TestATestBJourneyTests
             Assert.Contains(gitB!.Changes, c => c.Path == "service-b.txt");
         }
     }
+
+    private const string DoneExchanges = "SELECT count(*) FROM app_bot_exchanges WHERE state = 'done'";
 
     private static int CountAssistantMessages(ChatPageProjection page) =>
         page.Blocks.Count(b =>

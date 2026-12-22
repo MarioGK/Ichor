@@ -46,7 +46,8 @@ public sealed partial class NoeToolCatalog(IServiceProvider services)
 
             var input = arguments.TryGetProperty("arguments", out var supplied) ? supplied : EmptyArguments;
             if (input.ValueKind != JsonValueKind.Object || !Matches(input, operation.Schema))
-                return ErrorResult("invalid_arguments");
+                // Include the schema: a model that guessed a field name otherwise keeps guessing.
+                return (JsonSerializer.Serialize(new { error = "invalid_arguments", inputSchema = operation.Schema }, Json), true);
             if (operation.Writes)
                 await context.RequireWriteAsync(ct);
             var result = await operation.Run(services, context, viewer, input, ct);
@@ -90,49 +91,26 @@ public sealed partial class NoeToolCatalog(IServiceProvider services)
             (provided.ValueKind != JsonValueKind.Number || !provided.TryGetInt32(out limit) || limit is < 1 or > 50))
             return ErrorResult("invalid_limit");
 
-        var words = query.Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-        List<object> actions = new(Math.Min(limit, AllOperations.Length));
-        int skipped = 0;
-        bool hasMore = false;
-        // AllOperations is pre-sorted by Name (Ordinal), so streaming avoids sorting allocations per search.
-        foreach (var op in AllOperations)
-        {
-            if ((op.Writes && !canWrite) || !op.IsAvailable(services, context))
-                continue;
-            if (!MatchesQuery(op, words))
-                continue;
-            if (skipped < offset)
-            {
-                skipped++;
-                continue;
-            }
-            if (actions.Count == limit)
-            {
-                hasMore = true;
-                break;
-            }
-            actions.Add(new { op.Name, op.Description, op.Writes });
-        }
-
+        var words = query.Split([' ', ',', ';'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        // AllOperations is pre-sorted by Name (Ordinal).
+        var available = AllOperations.Where(op => (!op.Writes || canWrite) && op.IsAvailable(services, context)).ToArray();
+        var matches = available.Where(op => words.All(word => Score(op, word) > 0)).ToArray();
+        // Models often name several actions in one query. When no action matches every word, offer the closest ones.
+        if (matches.Length == 0)
+            matches = [.. available.Select(op => (op, score: words.Sum(word => Score(op, word))))
+                .Where(x => x.score > 0).OrderByDescending(x => x.score).Select(x => x.op)];
         string encoded = JsonSerializer.Serialize(new
         {
-            actions,
-            nextCursor = hasMore ? (offset + limit).ToString(CultureInfo.InvariantCulture) : null
+            actions = matches.Skip(offset).Take(limit).Select(op => new { op.Name, op.Description, op.Writes }),
+            nextCursor = matches.Length > offset + limit ? (offset + limit).ToString(CultureInfo.InvariantCulture) : null
         }, Json);
         return (encoded, false);
     }
 
-    private static bool MatchesQuery(OperationDescriptor op, string[] words)
-    {
-        for (int i = 0; i < words.Length; i++)
-        {
-            string w = words[i];
-            if (!op.Name.Contains(w, StringComparison.OrdinalIgnoreCase) &&
-                !op.Description.Contains(w, StringComparison.OrdinalIgnoreCase))
-                return false;
-        }
-        return true;
-    }
+    private static int Score(OperationDescriptor op, string word) =>
+        op.Name.Equals(word, StringComparison.OrdinalIgnoreCase) ? 20 :
+        op.Name.Contains(word, StringComparison.OrdinalIgnoreCase) ? 3 :
+        op.Description.Contains(word, StringComparison.OrdinalIgnoreCase) ? 1 : 0;
 
     // Operations use a bounded subset of JSON Schema. Validate at the execution boundary
     // so an omitted or mistyped value cannot reach a mutation.

@@ -90,7 +90,7 @@ public sealed class NoeAgentTools(ISecretRedactor redactor, NoeToolCatalog? cata
 
     private static IReadOnlyList<NoeToolSpec> CatalogSpecs { get; } =
     [
-        Spec("search_tool", "Find Noe operations by name or purpose.",
+        Spec("search_tool", "Find Noe operations by name or purpose. Your other tools, such as the file tools, are not listed there: call them directly.",
             """{"type":"object","properties":{"query":{"type":"string"},"cursor":{"type":"string"},"limit":{"type":"integer"}},"additionalProperties":false}"""),
         Spec("explain_tool", "Describe a Noe operation and show its argument schema.",
             """{"type":"object","properties":{"name":{"type":"string"}},"required":["name"],"additionalProperties":false}"""),
@@ -197,6 +197,9 @@ public sealed class NoeAgentTools(ISecretRedactor redactor, NoeToolCatalog? cata
     {
         if (authority.ToolContext is not { } context || catalog is null)
             throw new ToolRefused("Noe operations are unavailable for this run.");
+        // Models sometimes wrap a tool in execute_tool. "unknown_action" alone makes them conclude that it does not exist.
+        if (name != "search_tool" && Opt(arguments, "name") is { } wanted && ForAuthority(authority).Any(t => t.Name == wanted))
+            throw new ToolRefused($"{wanted} is a tool of its own, not a Noe operation. Call {wanted} directly.");
 
         var result = await catalog.InvokeAsync(context, name, arguments, ct);
         using var payload = JsonDocument.Parse(result);

@@ -10,7 +10,7 @@ namespace Noe.Host.Agents.Providers;
 /// <c>CLAUDE_CODE_OAUTH_TOKEN</c> (or <c>ANTHROPIC_API_KEY</c> for an API key). Built-in tools, MCP servers,
 /// settings, skills, hooks and slash commands are off and nothing is persisted. When Noe tools are offered,
 /// <c>--json-schema</c> enforces structured JSON output via Claude Code's built-in <c>StructuredOutput</c>
-/// schema emitter; any other CLI tool in the session ends the call.
+/// schema emitter, unless <see cref="CliFunctions"/> offers them as functions; any other CLI tool in the session ends the call.
 /// </summary>
 public sealed class ClaudeCodeCliModelClient(NativeCliAccountHomes homes, NativeCliOptions? options = null, ClaudeWorkspaceRateLimits? rateLimits = null)
     : NativeCliModelClient(homes, options)
@@ -49,22 +49,27 @@ public sealed class ClaudeCodeCliModelClient(NativeCliAccountHomes homes, Native
             },
         }) + "\n";
 
-    protected override IReadOnlyList<string> BuildArguments(NoeModelRequest request, string runDirectory)
+    protected override IReadOnlyList<string> BuildArguments(NoeModelRequest request, string runDirectory, bool functions)
     {
-        bool useToolSchema = request.Tools.Count > 0;
+        bool useToolSchema = request.Tools.Count > 0 && !functions;
         // The system prompt goes through a file in the private run directory: argv is world-readable and bounded.
         var systemFile = Path.Combine(runDirectory, "system-prompt.md");
-        File.WriteAllText(systemFile, SystemPromptOf(request, useToolSchema));
+        File.WriteAllText(systemFile, SystemPromptOf(request, useToolSchema, functions));
         List<string> args =
         [
             "-p", "--output-format", "stream-json", "--verbose", "--include-partial-messages",
             "--input-format", NativeCliPrompt.ImagesOf(request).Count == 0 ? "text" : "stream-json",
             "--system-prompt-file", systemFile,
             "--tools", "",
-            "--strict-mcp-config", "--mcp-config", """{"mcpServers":{}}""",
-            "--safe-mode", "--disable-slash-commands", "--no-session-persistence",
+            "--strict-mcp-config", "--mcp-config", functions ? WriteServer(runDirectory) : """{"mcpServers":{}}""",
+            "--disable-slash-commands", "--no-session-persistence",
             "--permission-mode", "dontAsk",
         ];
+        // One model turn: the CLI then stops and reports usage, and Noe runs the calls.
+        // Safe mode would also drop the tool server, so leave out every settings source instead.
+        args.AddRange(functions
+            ? ["--setting-sources", "", "--allowedTools", CliFunctions.Prefix + "*", "--max-turns", "1"]
+            : ["--safe-mode"]);
         if (useToolSchema)
             args.AddRange(["--json-schema", StructuredToolOutputSchemaJson]);
         if (request.Endpoint.ModelId != "auto")
@@ -76,6 +81,22 @@ public sealed class ClaudeCodeCliModelClient(NativeCliAccountHomes homes, Native
         }
 
         return args;
+    }
+
+    protected override Task<bool> PrepareFunctionsAsync(NoeModelRequest request, string executable, string home, string runDirectory,
+        string? secret, CancellationToken ct) => Task.FromResult(true);
+
+    private string WriteServer(string runDirectory)
+    {
+        var file = Path.Combine(runDirectory, "mcp.json");
+        File.WriteAllText(file, JsonSerializer.Serialize(new
+        {
+            mcpServers = new Dictionary<string, object>
+            {
+                [CliFunctions.Server] = new { command = Options.ToolServer!.Command, args = (string[])[.. ToolServerArguments(runDirectory), "answer"], env = Options.ToolServer.Environment }
+            }
+        }));
+        return file;
     }
 
     protected override void ConfigureEnvironment(IDictionary<string, string?> env, string home, string? secret)
@@ -96,17 +117,14 @@ public sealed class ClaudeCodeCliModelClient(NativeCliAccountHomes homes, Native
     protected override Action<JsonElement>? ObserveFrames(Noe.Primitives.WorkspaceId workspace, string? accountId, string? secret) =>
         secret is null ? rateLimits?.Observe(workspace, accountId) : null;
 
-    private protected override NativeCliDecoder CreateDecoder(NoeModelRequest request, string? secret) =>
-        new ClaudeStreamJsonDecoder(DisplayName, secret, allowStructuredOutput: request.Tools.Count > 0,
-            offeredTools: request.Tools.Select(t => t.Name).ToHashSet(StringComparer.Ordinal));
-
-    private protected override NativeCliDecoder CreateDecoder(string? secret) =>
-        new ClaudeStreamJsonDecoder(DisplayName, secret, allowStructuredOutput: false);
+    private protected override NativeCliDecoder CreateDecoder(NoeModelRequest request, string? secret, bool functions) =>
+        new ClaudeStreamJsonDecoder(DisplayName, secret, allowStructuredOutput: request.Tools.Count > 0 && !functions,
+            offeredTools: request.Tools.Select(t => t.Name).ToHashSet(StringComparer.Ordinal), functions);
 }
 
 /// <summary>Decodes Claude Code <c>stream-json</c>. Partial deltas are preferred; whole messages are the fallback.</summary>
 internal sealed class ClaudeStreamJsonDecoder(string displayName, string? secret, bool allowStructuredOutput = false,
-    IReadOnlySet<string>? offeredTools = null)
+    IReadOnlySet<string>? offeredTools = null, bool functions = false)
     : NativeCliDecoder(displayName, secret)
 {
     private const string StructuredOutputToolName = "StructuredOutput";
@@ -116,6 +134,7 @@ internal sealed class ClaudeStreamJsonDecoder(string displayName, string? secret
     private int _rejectedNoeToolCalls;
     private string? _rejectedNoeCall;
     private bool _partial;
+    private bool _called;
     private string? _stop;
     private string? _lastError;
 
@@ -137,7 +156,15 @@ internal sealed class ClaudeStreamJsonDecoder(string displayName, string? secret
         switch (Str(line, "type"))
         {
             case "system":
-                if (Str(line, "subtype") == "init")
+                if (Str(line, "subtype") == "init" && functions)
+                {
+                    var offered = Obj(line, "tools") is { ValueKind: JsonValueKind.Array } list ? list.EnumerateArray().Select(t => t.GetString()).ToArray() : [];
+                    if (offered.Any(t => !IsNoeFunction(t))) throw ToolAttempt();
+                    // Without its functions the model writes made-up calls and results as its answer.
+                    if (offered.Length == 0)
+                        throw new NoeModelException(NoeModelErrorKind.Transient, $"{DisplayName} did not load Noe's tools.");
+                }
+                else if (Str(line, "subtype") == "init")
                 {
                     if (Obj(line, "tools") is { ValueKind: JsonValueKind.Array } tools && tools.GetArrayLength() > 0)
                     {
@@ -185,6 +212,11 @@ internal sealed class ClaudeStreamJsonDecoder(string displayName, string? secret
                         case "thinking" when !_partial && Str(block, "thinking") is { Length: > 0 } thought:
                             output.Add(new NoeModelEvent.ReasoningDelta(thought));
                             break;
+                        case "tool_use" when IsNoeFunction(Str(block, "name")):
+                            _called = true;
+                            output.Add(new NoeModelEvent.ToolCall("", Str(block, "name")![CliFunctions.Prefix.Length..],
+                                Obj(block, "input") is { ValueKind: JsonValueKind.Object } arguments ? arguments.GetRawText() : "{}"));
+                            break;
                         case "tool_use":
                             var toolName = Str(block, "name");
                             var toolId = Str(block, "id");
@@ -217,7 +249,7 @@ internal sealed class ClaudeStreamJsonDecoder(string displayName, string? secret
                 }
 
                 break;
-            case "user":
+            case "user" when !_called:
                 if (Obj(Obj(line, "message"), "content") is { ValueKind: JsonValueKind.Array } results)
                 {
                     foreach (var b in results.EnumerateArray())
@@ -248,6 +280,12 @@ internal sealed class ClaudeStreamJsonDecoder(string displayName, string? secret
                 {
                     var toolName = Str(block, "name");
                     var toolId = Str(block, "id");
+                    if (IsNoeFunction(toolName))
+                    {
+                        _inAllowedToolBlock = true;
+                        break;
+                    }
+
                     if (allowStructuredOutput &&
                         string.Equals(toolName, StructuredOutputToolName, StringComparison.Ordinal))
                     {
@@ -303,10 +341,14 @@ internal sealed class ClaudeStreamJsonDecoder(string displayName, string? secret
         }
     }
 
+    private bool IsNoeFunction(string? name) => functions && name?.StartsWith(CliFunctions.Prefix, StringComparison.Ordinal) == true;
+
     private void Result(JsonElement line, List<NoeModelEvent> output)
     {
+        // The CLI reports the one-turn limit as an error. After a call that is the expected end.
+        var handedOver = _called && Str(line, "subtype") is "success" or "error_max_turns";
         var isError = line.TryGetProperty("is_error", out var e) && e.ValueKind == JsonValueKind.True;
-        if (isError || Str(line, "subtype") is { } subtype && subtype != "success")
+        if (!handedOver && (isError || Str(line, "subtype") is { } subtype && subtype != "success"))
         {
             var message = Str(line, "result") ?? _lastError ?? Str(line, "subtype") ?? "The turn failed.";
             var status = (int)Num(line, "api_error_status");
@@ -350,7 +392,7 @@ internal sealed class ClaudeStreamJsonDecoder(string displayName, string? secret
         output.Add(new NoeModelEvent.Usage(Num(usage, "input_tokens") + cacheRead + cacheWrite, Num(usage, "output_tokens"),
             cacheRead, cacheWrite, cost));
         _stop = Str(line, "stop_reason") ?? _stop;
-        output.Add(new NoeModelEvent.Completed(_stop switch
+        output.Add(new NoeModelEvent.Completed(_called ? NoeStopReason.ToolUse : _stop switch
         {
             "max_tokens" => NoeStopReason.MaxTokens,
             "refusal" => NoeStopReason.ContentFilter,

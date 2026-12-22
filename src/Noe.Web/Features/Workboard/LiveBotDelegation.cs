@@ -246,6 +246,21 @@ public sealed class LiveBotDelegation
         return true;
     }
 
+    /// <summary>Block until <paramref name="done"/>, a user message or the limit. The model is not called while this waits.</summary>
+    internal async Task WaitUntilAsync(Func<bool> done, TimeSpan limit, CancellationToken ct)
+    {
+        if (_wait is null) return;
+        long started = Stopwatch.GetTimestamp();
+        while (true)
+        {
+            var change = _wait.Signal.Next;
+            var left = limit - Stopwatch.GetElapsedTime(started);
+            if (done() || _hasSteering() || _wait.HasNewerMessage() || left <= TimeSpan.Zero) return;
+            try { await change.WaitAsync(left < Recheck ? left : Recheck, ct); }
+            catch (TimeoutException) { }
+        }
+    }
+
     /// <summary>The bot has seen this result, so it must not start another turn.</summary>
     internal void MarkRead(WorkItemSummary item)
     {

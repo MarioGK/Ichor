@@ -34,9 +34,9 @@ A project bot can bring in the bots of other projects in the same workspace.
 
 - `projects.list` shows the other projects, their repositories and whether their bot is busy.
 - `bots.send` sends text to another project's bot. Use kind `message` for a read-only question and `command` for work that may change that project.
-- `bots.messages` shows this bot's five most recent exchanges with their state and answers.
+- `bots.messages` shows this bot's five most recent exchanges with their state and answers. In a build turn it waits up to two minutes for an answer that is still open, so the bot can use it in the same turn.
 
-A request waits until the other bot finishes its current turn. That bot's final answer then starts a new turn for the sender. Both turns run as the user who started the work, and access is checked again on delivery. Both conversations show the messages as "Bot to bot", and the audit log records them.
+A request waits until the other bot finishes its current turn. That bot's final answer then starts a new turn for the sender, unless the sender's turn already took it with `bots.messages`. Both turns run as the user who started the work, and access is checked again on delivery. Both conversations show the messages as "Bot to bot", and the audit log records them.
 
 Limits:
 

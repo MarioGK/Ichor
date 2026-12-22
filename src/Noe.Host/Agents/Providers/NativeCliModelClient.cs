@@ -20,6 +20,9 @@ public sealed record NativeCliOptions
 
     public string AntigravityExecutable { get; init; } = "agy";
 
+    /// <summary>Announces Noe's tools to a CLI as functions. Without it, models write tool requests as text.</summary>
+    public CliToolServer? ToolServer { get; init; }
+
     /// <summary>Longest wait between two output lines. CLIs report whole items, so this is generous.</summary>
     public TimeSpan IdleTimeout { get; init; } = TimeSpan.FromMinutes(10);
 
@@ -36,6 +39,7 @@ public sealed record NativeCliOptions
     /// <summary>Executable names from the environment, or the defaults on <c>PATH</c>.</summary>
     public static NativeCliOptions FromEnvironment() => new()
     {
+        ToolServer = CliToolServer.Current(),
         OpenCodeExecutable = Setting("NOE_OPENCODE_EXECUTABLE", "opencode"),
         AntigravityExecutable = Setting("NOE_ANTIGRAVITY_EXECUTABLE", "agy"),
         CodexExecutable = Setting("NOE_CODEX_EXECUTABLE", "codex"),
@@ -133,7 +137,6 @@ public abstract class NativeCliModelClient : INoeModelClient, IDisposable
         var home = Homes.EnsureHome(workspace, Cli, accountId);
         var observeFrame = Options.FrameObserver ?? ObserveFrames(workspace, accountId, secret);
         var images = SupportsImages ? NativeCliPrompt.ImagesOf(request) : [];
-        var prompt = await NativeCliPrompt.RenderAsync(request, IncludeSystemPromptInInput, images, UsesStructuredToolSchema, ct).ConfigureAwait(false);
 
         string? runDir = null;
         Process? process = null;
@@ -153,7 +156,15 @@ public abstract class NativeCliModelClient : INoeModelClient, IDisposable
                 StandardErrorEncoding = NativeCliProcessRunner.Utf8NoBom,
                 StandardInputEncoding = NativeCliProcessRunner.Utf8NoBom,
             };
-            foreach (var arg in BuildArguments(request, runDir))
+            var functions = false;
+            if (Options.ToolServer is not null && NoeToolOffers(request) is { Length: > 0 } tools)
+            {
+                CliFunctions.WriteTools(runDir, tools);
+                functions = await PrepareFunctionsAsync(request, executable, home, runDir, secret, ct).ConfigureAwait(false);
+            }
+
+            var prompt = await NativeCliPrompt.RenderAsync(request, IncludeSystemPromptInInput, images, UsesStructuredToolSchema, functions, ct).ConfigureAwait(false);
+            foreach (var arg in BuildArguments(request, runDir, functions))
             {
                 start.ArgumentList.Add(arg);
             }
@@ -180,7 +191,8 @@ public abstract class NativeCliModelClient : INoeModelClient, IDisposable
                 // The process exited early; its output and exit code explain why.
             }
 
-            var decoder = CreateDecoder(request, secret);
+            var decoder = CreateDecoder(request, secret, functions);
+            decoder.PromptChars = prompt.Length;
             var offered = NoeToolOffers(request);
             var response = offered.Length > 0 ? new StringBuilder() : null;
             bool jsonCandidate = false;
@@ -315,6 +327,7 @@ public abstract class NativeCliModelClient : INoeModelClient, IDisposable
             pending.Clear();
         }
 
+        if (decoder.StopNow) NativeCliProcessRunner.Kill(process);
         var exitCode = await NativeCliProcessRunner.WaitForExitAsync(process, Options.ExitTimeout, ct).ConfigureAwait(false);
         string errorText;
         try
@@ -345,7 +358,16 @@ public abstract class NativeCliModelClient : INoeModelClient, IDisposable
 
     protected virtual bool UsesStructuredToolSchema => false;
 
-    protected abstract IReadOnlyList<string> BuildArguments(NoeModelRequest request, string runDirectory);
+    /// <param name="functions">Whether the CLI must offer the tools in the run directory as functions.</param>
+    protected abstract IReadOnlyList<string> BuildArguments(NoeModelRequest request, string runDirectory, bool functions);
+
+    /// <summary>Whether this CLI can offer Noe's tools as functions for this call.</summary>
+    protected virtual Task<bool> PrepareFunctionsAsync(NoeModelRequest request, string executable, string home, string runDirectory,
+        string? secret, CancellationToken ct) => Task.FromResult(false);
+
+    /// <summary>The tool server's arguments for the tools written to <paramref name="runDirectory"/>.</summary>
+    protected string[] ToolServerArguments(string runDirectory) =>
+        [.. Options.ToolServer!.Arguments, Path.Combine(runDirectory, "noe-tools.json")];
 
     /// <summary>Points the CLI at <paramref name="home"/> and passes the workspace secret, if any.</summary>
     protected abstract void ConfigureEnvironment(IDictionary<string, string?> env, string home, string? secret);
@@ -355,9 +377,7 @@ public abstract class NativeCliModelClient : INoeModelClient, IDisposable
 
     protected virtual Action<JsonElement>? ObserveFrames(WorkspaceId workspace, string? secret) => null;
 
-    private protected virtual NativeCliDecoder CreateDecoder(NoeModelRequest request, string? secret) => CreateDecoder(secret);
-
-    private protected abstract NativeCliDecoder CreateDecoder(string? secret);
+    private protected abstract NativeCliDecoder CreateDecoder(NoeModelRequest request, string? secret, bool functions);
 
     protected virtual bool CanAuthenticate(string executable, WorkspaceId workspace, string? accountId, string? secret) =>
         accountId is null
@@ -387,7 +407,7 @@ public abstract class NativeCliModelClient : INoeModelClient, IDisposable
         "read_file" or "list_files" or "search" or "write_file" or "edit_file" or "delete_file" or
         "repo_status" or "repo_publish";
 
-    private static NoeToolSpec[] NoeToolOffers(NoeModelRequest request) =>
+    internal static NoeToolSpec[] NoeToolOffers(NoeModelRequest request) =>
         request.Tools.Where(t => IsNoeTool(t.Name)).ToArray();
 
     internal const string StructuredToolOutputSchemaJson = """
@@ -517,6 +537,7 @@ public abstract class NativeCliModelClient : INoeModelClient, IDisposable
         var bytes = Encoding.UTF8.GetBytes(cleaned);
         var reader = new Utf8JsonReader(bytes, new JsonReaderOptions { AllowMultipleValues = true });
         var calls = new List<NoeModelEvent.ToolCall>();
+        var end = 0;
         try
         {
             while (reader.Read())
@@ -533,20 +554,24 @@ public abstract class NativeCliModelClient : INoeModelClient, IDisposable
                 if (!IsNoeTool(name) || !offered.Any(t => t.Name == name))
                     return [];
                 calls.Add(new NoeModelEvent.ToolCall("", name, args.GetRawText()));
+                end = (int)reader.BytesConsumed;
             }
         }
         catch (JsonException)
         {
-            return [];
+            // Small models sometimes close the object once too often. The request before that is complete.
+            return calls.Count > 0 && bytes.AsSpan(end).Trim("}] \r\n\t"u8).IsEmpty ? calls : [];
         }
 
         return calls;
     }
 
-    internal static string SystemPromptOf(NoeModelRequest request, bool usesStructuredToolSchema = false)
+    internal static string SystemPromptOf(NoeModelRequest request, bool usesStructuredToolSchema = false, bool functions = false)
     {
         var offered = NoeToolOffers(request);
-        var instruction = offered.Length == 0 ? ToolFreeNotice : usesStructuredToolSchema
+        var instruction = offered.Length == 0 ? ToolFreeNotice
+            : functions ? "Use the functions of the noe server for all work. No other function works here. For large edits, split the work into small calls."
+            : usesStructuredToolSchema
             ? """
             Noe executes all tools listed below for you via structured JSON responses (built-in CLI tools such as exec or wait are disabled; never call Noe tool names directly as native CLI tools and never claim Noe tools are unavailable). A "No such tool available" error only means the call was made natively: send the same call again as JSON.
             Respond on EVERY turn using the JSON output schema (if a StructuredOutput tool is provided by the CLI, ALWAYS call StructuredOutput with this exact object):
@@ -576,7 +601,13 @@ internal abstract class NativeCliDecoder(string displayName, string? secret)
 {
     protected string DisplayName { get; } = displayName;
 
+    /// <summary>Length of the prompt, to estimate usage when the CLI is stopped before it reports any.</summary>
+    public int PromptChars { get; set; }
+
     public bool IsComplete { get; protected set; }
+
+    /// <summary>Whether the CLI would go on working after the last event Noe needs.</summary>
+    public bool StopNow { get; protected set; }
 
     public abstract void Decode(JsonElement line, List<NoeModelEvent> output);
 
@@ -686,12 +717,12 @@ internal static class NativeCliPrompt
             .TakeLast(MaxImages).ToArray();
 
     public static async Task<string> RenderAsync(NoeModelRequest request, bool includeSystem,
-        IReadOnlyList<NoeContentPart.File> images, bool usesStructuredToolSchema, CancellationToken ct)
+        IReadOnlyList<NoeContentPart.File> images, bool usesStructuredToolSchema, bool functions, CancellationToken ct)
     {
         var sb = new StringBuilder();
         if (includeSystem)
         {
-            sb.Append("<system>\n").Append(NativeCliModelClient.SystemPromptOf(request, usesStructuredToolSchema)).Append("\n</system>\n\n");
+            sb.Append("<system>\n").Append(NativeCliModelClient.SystemPromptOf(request, usesStructuredToolSchema, functions)).Append("\n</system>\n\n");
         }
 
         var messages = request.Messages;
@@ -737,7 +768,30 @@ internal static class NativeCliPrompt
             sb.Append("</").Append(role).Append(">\n");
         }
 
-        sb.Append("</conversation>\n\nReply as the assistant using the response format in the system instructions.\n");
+        // Small models follow the newest text. An old plan-mode notice in the history otherwise outweighs the system prompt.
+        sb.Append("</conversation>\n\n");
+        var tools = NativeCliModelClient.NoeToolOffers(request);
+        bool working = messages is [.., { Role: NoeChatRole.Tool }];
+        if (tools.Length == 0 && working)
+        {
+            sb.Append("No tool is available now. Reply as the assistant with your full answer, based on the results above.\n");
+            return sb.ToString();
+        }
+
+        sb.Append(functions
+            ? "Continue as the assistant. The bracketed tool records above are history: call a function to use a tool.\n"
+            : "Reply as the assistant using the response format in the system instructions.\n");
+        if (tools.Length == 0) return sb.ToString();
+        sb.Append(tools.Any(t => t.Name == "write_file")
+            ? "This is a build turn" + (working ? ". " : ": do the requested work now. ") + "Plan-mode and read-only notices above belong to earlier turns. "
+            : "This turn is read-only. ");
+        // Asked for work again after every result, a small model repeats steps that are already done.
+        sb.Append(working
+            ? "The records after the newest user message are steps you already completed in this turn. If they cover the request, " +
+                "reply now with the full answer: the reader sees your reply, not the records. Otherwise take the next missing step. Never repeat a step that succeeded. "
+            : "");
+        sb.Append("A reply without a tool request ends your turn, so never end by announcing work you could do now. " +
+            "End the turn when only another bot or worker can continue: its answer starts a new turn.\n");
         return sb.ToString();
     }
 

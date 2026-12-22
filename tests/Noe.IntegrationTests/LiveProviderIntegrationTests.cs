@@ -53,7 +53,7 @@ public sealed class LiveProviderIntegrationTests
             testA.BotThreadId,
             $"First call read_file on README.md. Next, call write_file to create haiku-out.txt containing both " +
             $"'{writeTokenA}' and the exact TOKEN_A value you read from README.md. " +
-            $"Do not return mode=\"text\" until write_file has succeeded; then reply with the exact TOKEN_A value.",
+            $"Only after write_file has succeeded, reply with the exact TOKEN_A value.",
             interactionMode: "build",
             reasoningEffort: "low");
 
@@ -61,7 +61,7 @@ public sealed class LiveProviderIntegrationTests
             testB.BotThreadId,
             $"First call read_file on README.md. Next, call write_file to create luna-out.txt containing both " +
             $"'{writeTokenB}' and the exact TOKEN_B value you read from README.md. " +
-            $"Do not return mode=\"text\" until write_file has succeeded; then reply with the exact TOKEN_B value.",
+            $"Only after write_file has succeeded, reply with the exact TOKEN_B value.",
             interactionMode: "build",
             reasoningEffort: "low");
 

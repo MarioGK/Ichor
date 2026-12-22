@@ -388,7 +388,11 @@ internal sealed class LiveTranscriptRecorder : IDisposable, IAsyncDisposable
             }
 
             if (result.changed && (result.workerResult is not null || result.t.Kind == ThreadKind.Bot))
+            {
                 _services.GetService<LiveWorkerResumeService>()?.Signal();
+                // Another project's bot may be waiting for this answer in its running turn.
+                _services.GetService<LiveWorkSignal>()?.Pulse();
+            }
             if (!result.changed || _services.GetService<NoeStreamPublisher>() is not { } stream) return result.committedWorker;
             var thread = result.t;
             var shutdown = stream.ShutdownToken;

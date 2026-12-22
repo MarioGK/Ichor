@@ -25,7 +25,7 @@ public sealed class AntigravityCliModelClient(NativeCliAccountHomes homes, Nativ
     protected override bool IsSupportedModelId(string model) =>
         model.Length <= 200 && model == model.Trim() && IsModelId(model.Replace(" ", ""));
 
-    protected override IReadOnlyList<string> BuildArguments(NoeModelRequest request, string runDirectory)
+    protected override IReadOnlyList<string> BuildArguments(NoeModelRequest request, string runDirectory, bool functions)
     {
         List<string> arguments =
         [
@@ -46,7 +46,7 @@ public sealed class AntigravityCliModelClient(NativeCliAccountHomes homes, Nativ
         // HOME/XDG/TMPDIR and allowlisted proxy/cert variables; keep them intact.
     }
 
-    private protected override NativeCliDecoder CreateDecoder(string? secret) => new AntigravityStreamDecoder(DisplayName);
+    private protected override NativeCliDecoder CreateDecoder(NoeModelRequest request, string? secret, bool functions) => new AntigravityStreamDecoder(DisplayName);
 }
 
 internal sealed class AntigravityStreamDecoder(string displayName) : NativeCliDecoder(displayName, null)

@@ -95,6 +95,36 @@ public sealed class NoeAgentLoop(INoeModelClient model, NoeAgentTools tools, Noe
         _ => false,
     };
 
+    /// <summary>Small models may poll one call forever although the earlier results are still in the conversation.</summary>
+    private sealed class RepeatGuard
+    {
+        private const int MaxSameResults = 2;
+        private const int MaxIgnored = 1;
+        private readonly Dictionary<(string Name, string Arguments), (string Result, int Count, int Compactions)> _seen = [];
+        private int _ignored;
+
+        public bool Exhausted => _ignored > MaxIgnored;
+
+        public NoeToolResult Check(NoeContentPart.ToolCall call, NoeToolResult result, int compactions)
+        {
+            var key = (call.Name, call.ArgumentsJson);
+            var same = _seen.TryGetValue(key, out var seen) && seen.Result == result.Content && seen.Compactions == compactions
+                ? seen.Count + 1 : 1;
+            _seen[key] = (result.Content, same, compactions);
+            if (same <= MaxSameResults)
+            {
+                _ignored = 0;
+                return result;
+            }
+            _ignored++;
+            return result with
+            {
+                Content = "This is the same result as before. Do not make this call again in this turn. Use the result and reply now. " +
+                    "If you wait for another bot or worker, finish the turn: its answer starts a new one.\n\n" + result.Content
+            };
+        }
+    }
+
     public async Task<NoeRunOutcome> RunAsync(NoeRunContext run, IReadOnlyList<NoeChatMessage> input, CancellationToken ct)
     {
         var session = run.Session;
@@ -103,13 +133,15 @@ public sealed class NoeAgentLoop(INoeModelClient model, NoeAgentTools tools, Noe
         var total = default(NoeAgentUsage);
         var calls = 0;
         var overflowRetried = false;
+        var emptyRetried = false;
+        var repeats = new RepeatGuard();
         var lastText = new StringBuilder();
         try
         {
             if (run.Resumed)
             {
                 await run.Observer.OnRewindAsync(session.RunTextLength, ct);
-                await RunCallsAsync(run, OpenCalls(session), ct);
+                await RunCallsAsync(run, OpenCalls(session), ct, repeats);
             }
             while (true)
             {
@@ -118,7 +150,9 @@ public sealed class NoeAgentLoop(INoeModelClient model, NoeAgentTools tools, Noe
                 DrainSteering(run, session);
                 run.AdoptReadyCompaction?.Invoke();
 
-                var step = await StepWithRetryAsync(run, specs, ct);
+                // A CLI model that keeps repeating a step answers from what it has. Without tools it can do nothing else.
+                var answerOnly = repeats.Exhausted;
+                var step = await StepWithRetryAsync(run, answerOnly ? [] : specs, ct);
                 calls++;
                 total += step.Usage;
                 if (step.Overflow)
@@ -150,6 +184,12 @@ public sealed class NoeAgentLoop(INoeModelClient model, NoeAgentTools tools, Noe
                     run.Limits.MaxCostUsd is { } maxCost && total.CostUsd > maxCost;
                 if (!overBudget && step.Calls.Count == 0 && run.Steering is not { IsEmpty: false })
                 {
+                    // A model sometimes ends a call without saying anything. Ask once more before finishing.
+                    if (answer is null && !emptyRetried)
+                    {
+                        emptyRetried = true;
+                        continue;
+                    }
                     var output = lastText.ToString();
                     store.MarkCompleted(session, output, answer, step.Usage.TotalInput);
                     return new(NoeRunStatus.Completed, output, total, calls);
@@ -163,7 +203,17 @@ public sealed class NoeAgentLoop(INoeModelClient model, NoeAgentTools tools, Noe
                     return new(NoeRunStatus.BudgetExceeded, lastText.ToString(), total, calls, ErrorMessage: "Turn budget exceeded.");
                 }
 
-                await RunCallsAsync(run, step.Calls.Select(c => new NoeContentPart.ToolCall(c.Id, c.Name, c.ArgumentsJson)), ct);
+                await RunCallsAsync(run, step.Calls.Select(c => new NoeContentPart.ToolCall(c.Id, c.Name, c.ArgumentsJson)), ct, repeats);
+                // The user steered this turn meanwhile, so it goes on with its tools.
+                if (answerOnly && step.Calls.Count == 0) repeats = new();
+                // Not every HTTP provider accepts a history with tool calls when no tool is offered.
+                if (repeats.Exhausted && (answerOnly || Servers.ServerCredentials.CliOf(run.Endpoint) is null))
+                {
+                    const string output = "I ended this turn because the same step kept giving the same result.";
+                    await run.Observer.OnTextDeltaAsync(output, ct);
+                    store.MarkCompleted(session, output, Assistant(output, []), step.Usage.TotalInput);
+                    return new(NoeRunStatus.Completed, output, total, calls);
+                }
             }
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
@@ -197,7 +247,7 @@ public sealed class NoeAgentLoop(INoeModelClient model, NoeAgentTools tools, Noe
     /// Run calls in order and journal each result before the next one starts. A suspension cuts off a call that can be
     /// repeated, lets one with side effects finish, and leaves the rest for the resumed run.
     /// </summary>
-    private async Task RunCallsAsync(NoeRunContext run, IEnumerable<NoeContentPart.ToolCall> calls, CancellationToken ct)
+    private async Task RunCallsAsync(NoeRunContext run, IEnumerable<NoeContentPart.ToolCall> calls, CancellationToken ct, RepeatGuard repeats)
     {
         using var live = CancellationTokenSource.CreateLinkedTokenSource(ct, run.Suspend);
         foreach (var call in calls)
@@ -212,6 +262,7 @@ public sealed class NoeAgentLoop(INoeModelClient model, NoeAgentTools tools, Noe
                 if (!repeatable) store.MarkCallStarted(run.Session, call.Id);
                 await run.Observer.OnToolStartedAsync(call.Name, ct);
                 result = await tools.ExecuteAsync(run.Authority, call.Name, call.ArgumentsJson, repeatable ? live.Token : ct);
+                result = repeats.Check(call, result, run.Session.Compactions);
             }
             store.Append(run.Session, new NoeChatMessage(NoeChatRole.Tool,
                 [new NoeContentPart.ToolResult(call.Id, result.Content, result.IsError)]));
