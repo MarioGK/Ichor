@@ -6,22 +6,29 @@ on:
   pull_request:
     branches: [main]
   workflow_dispatch:
+  # Renews the weekly base image and the saved build output before the first push of the week.
+  schedule:
+    - cron: "10 4 * * 1"
 
 permissions:
   contents: read
 
-# Let an in-progress main run finish building and publishing its image.
+# Every commit on main gets its own run and never waits for the one before it.
 concurrency:
-  group: ci-${{ github.workflow }}-${{ github.ref }}
+  group: ci-${{ github.workflow }}-${{ github.ref == 'refs/heads/main' && github.sha || github.ref }}
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 env:
   DOTNET_CLI_TELEMETRY_OPTOUT: "1"
   DOTNET_SKIP_FIRST_TIME_EXPERIENCE: "1"
   DOTNET_NOLOGO: "1"
+  # MSBuild reads these as properties. The commit ID must not reach every assembly, or no build output can be reused.
+  EnableSourceControlManagerQueries: "false"
+  IncludeSourceRevisionInInformationalVersion: "false"
 
 # Every push to main runs `checks`, `test`, and `build` (publishing the verified
-# linux/amd64 OCI image to Harbor via repository secrets and to public GHCR).
+# linux/amd64 OCI image to public GHCR). `test` and `build` reuse build output
+# saved by an earlier commit, see scripts/build-cache.py. It starts afresh every week.
 # homelab-deployer on alpha polls main, verifies all three check runs succeeded,
 # snapshots SQLite, rolls the noe-brain instance with health gating + automatic
 # rollback, and reports the deploy/alpha commit status.
@@ -54,7 +61,7 @@ jobs:
           node-version: "24"
 
       - name: Validate Python scripts
-        run: python3 -m py_compile scripts/check-licenses.py scripts/check-owners.py scripts/check-closure.py scripts/generate-notices.py scripts/report-test-failures.py scripts/noe-worker.py
+        run: python3 -m py_compile scripts/check-licenses.py scripts/check-owners.py scripts/check-closure.py scripts/generate-notices.py scripts/report-test-failures.py scripts/build-cache.py scripts/noe-worker.py
 
       - name: Validate OWNERS.toml registry
         run: python3 scripts/check-owners.py --validate-only
@@ -164,18 +171,35 @@ jobs:
         with:
           global-json-file: global.json
 
-      - name: Cache NuGet packages
-        uses: actions/cache@v4
+      - name: Name the saved build output
+        id: week
+        run: echo "week=$(date -u +%G-%V)" >> "$GITHUB_OUTPUT"
+
+      - name: Restore build output
+        id: output
+        uses: actions/cache/restore@v4
         with:
-          path: ~/.nuget/packages
-          key: nuget-${{ runner.os }}-${{ hashFiles('Directory.Packages.props', 'src/**/*.csproj', 'tests/**/*.csproj') }}
-          restore-keys: nuget-${{ runner.os }}-
+          path: |
+            artifacts/source-files.txt
+            artifacts/obj
+            artifacts/bin/*
+            !artifacts/bin/Noe.Host
+            !artifacts/bin/Noe.IntegrationTests
+            !artifacts/bin/Noe.JourneyTests
+          key: test-${{ steps.week.outputs.week }}-${{ hashFiles('global.json', 'Directory.Build.props', 'src/upstream/codealta/Directory.Build.*', 'scripts/build-cache.py', '.github/workflows/ci.yml') }}-${{ github.sha }}
+          restore-keys: |
+            test-${{ steps.week.outputs.week }}-${{ hashFiles('global.json', 'Directory.Build.props', 'src/upstream/codealta/Directory.Build.*', 'scripts/build-cache.py', '.github/workflows/ci.yml') }}-
+
+      - name: Keep the output of unchanged projects
+        run: python3 scripts/build-cache.py prepare
 
       - name: Restore solution
         run: dotnet restore Noe.slnx
 
       - name: Build solution (Release)
-        run: dotnet build Noe.slnx --configuration Release --no-restore -m:4
+        run: |
+          dotnet build Noe.slnx --configuration Release --no-restore -m:4
+          python3 scripts/build-cache.py record
 
       - name: Run Integration tests
         run: dotnet test tests/Noe.IntegrationTests/Noe.IntegrationTests.csproj --configuration Release --no-build --logger "trx;LogFileName=integration-tests.trx"
@@ -186,6 +210,19 @@ jobs:
       - name: Annotate failed tests
         if: failure()
         run: python3 scripts/report-test-failures.py
+
+      - name: Save build output
+        if: github.ref == 'refs/heads/main' && steps.output.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            artifacts/source-files.txt
+            artifacts/obj
+            artifacts/bin/*
+            !artifacts/bin/Noe.Host
+            !artifacts/bin/Noe.IntegrationTests
+            !artifacts/bin/Noe.JourneyTests
+          key: ${{ steps.output.outputs.cache-primary-key }}
 
   build:
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
@@ -204,13 +241,37 @@ jobs:
           git fetch --no-tags --depth=1 origin "${GITHUB_SHA}"
           git checkout --detach FETCH_HEAD
 
-      - name: Compute image metadata
-        id: meta
-        shell: bash
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: global.json
+
+      - name: Name the saved build output
+        id: week
+        run: echo "week=$(date -u +%G-%V)" >> "$GITHUB_OUTPUT"
+
+      - name: Restore build output
+        id: output
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            artifacts
+          key: image-${{ steps.week.outputs.week }}-${{ hashFiles('global.json', 'Directory.Build.props', 'src/upstream/codealta/Directory.Build.*', 'scripts/build-cache.py', '.github/workflows/ci.yml') }}-${{ github.sha }}
+          restore-keys: |
+            image-${{ steps.week.outputs.week }}-${{ hashFiles('global.json', 'Directory.Build.props', 'src/upstream/codealta/Directory.Build.*', 'scripts/build-cache.py', '.github/workflows/ci.yml') }}-
+
+      - name: Keep the output of unchanged projects
+        run: python3 scripts/build-cache.py prepare
+
+      - name: Publish the host (linux-x64, ReadyToRun)
         run: |
-          set -euo pipefail
-          echo "sha12=${GITHUB_SHA::12}" >> "$GITHUB_OUTPUT"
-          echo "owner=${GITHUB_REPOSITORY_OWNER,,}" >> "$GITHUB_OUTPUT"
+          dotnet restore src/Noe.Host/Noe.Host.csproj -r linux-x64
+          dotnet publish src/Noe.Host/Noe.Host.csproj -c Release -r linux-x64 --no-restore --no-self-contained \
+            -p:PublishReadyToRun=true -p:NoeBuildVersion="${GITHUB_SHA::12}" -p:DebugType=None -p:DebugSymbols=false \
+            -m:4 -o "$RUNNER_TEMP/image/app/publish"
+          rm -f "$RUNNER_TEMP"/image/app/publish/*.pdb
+          sh docker/package-worker.sh "${GITHUB_SHA::12}" "$RUNNER_TEMP/image/app/publish/worker"
+          python3 scripts/build-cache.py record
 
       - name: Log in to GHCR
         env:
@@ -221,44 +282,32 @@ jobs:
         uses: docker/setup-buildx-action@v3
 
       - name: Build and push noe-brain OCI image to GHCR
-        uses: docker/build-push-action@v6
-        with:
-          context: .
-          file: docker/noe-brain.Containerfile
-          platforms: linux/amd64
-          push: true
-          provenance: false
-          sbom: false
-          build-args: |
-            SDK_IMAGE=mcr.microsoft.com/dotnet/sdk:11.0.100-resolute
-            RUNTIME_IMAGE=mcr.microsoft.com/dotnet/aspnet:11.0.0-resolute
-            NOE_BUILD_VERSION=${{ steps.meta.outputs.sha12 }}
-          tags: |
-            ghcr.io/${{ steps.meta.outputs.owner }}/noe-brain:${{ github.sha }}
-            ghcr.io/${{ steps.meta.outputs.owner }}/noe-brain:${{ steps.meta.outputs.sha12 }}
-            ghcr.io/${{ steps.meta.outputs.owner }}/noe-brain:latest
-          cache-from: type=gha,scope=noe-brain
-          cache-to: type=gha,mode=max,scope=noe-brain
-
-      - name: Mirror image to Harbor (when externally reachable)
-        continue-on-error: true
-        shell: bash
         env:
-          HARBOR_REGISTRY: ${{ secrets.HARBOR_REGISTRY }}
-          HARBOR_IMAGE_REPO: ${{ secrets.HARBOR_IMAGE_REPO }}
-          HARBOR_USER: ${{ secrets.HARBOR_USER }}
-          HARBOR_TOKEN: ${{ secrets.HARBOR_TOKEN }}
-          GHCR_REF: ghcr.io/${{ steps.meta.outputs.owner }}/noe-brain:${{ github.sha }}
-          SHA12: ${{ steps.meta.outputs.sha12 }}
+          WEEK: ${{ steps.week.outputs.week }}
+          BASE_FILES: ${{ hashFiles('docker/**') }}
+          SCHEDULED: ${{ github.event_name == 'schedule' }}
         run: |
           set -euo pipefail
-          if [ -z "${HARBOR_REGISTRY}" ] || [ -z "${HARBOR_IMAGE_REPO}" ] || [ -z "${HARBOR_USER}" ] || [ -z "${HARBOR_TOKEN}" ]; then
-            echo "::notice::Harbor secrets not set; skipping optional Harbor mirror."
-            exit 0
+          image="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/noe-brain"
+          base="${image}:base-${WEEK}-${BASE_FILES::12}"
+          args=(--file docker/noe-brain.Containerfile --platform linux/amd64 --provenance=false --sbom=false --push
+            --build-arg SDK_IMAGE=mcr.microsoft.com/dotnet/sdk:11.0.100-resolute
+            --build-arg RUNTIME_IMAGE=mcr.microsoft.com/dotnet/aspnet:11.0.0-resolute)
+          if ! docker buildx imagetools inspect "$base" >/dev/null 2>&1; then
+            docker buildx build "${args[@]}" --target base --tag "$base" .
           fi
-          if ! curl -fsS --connect-timeout 8 --max-time 12 "https://${HARBOR_REGISTRY}/api/v2.0/ping" >/dev/null; then
-            echo "::notice::Harbor endpoint not reachable from runner; alpha homelab-deployer will pull directly from GHCR."
-            exit 0
-          fi
-          printf '%s' "$HARBOR_TOKEN" | docker login "$HARBOR_REGISTRY" --username "$HARBOR_USER" --password-stdin
-          docker buildx imagetools create --tag "${HARBOR_REGISTRY}/${HARBOR_IMAGE_REPO}:${GITHUB_SHA}" --tag "${HARBOR_REGISTRY}/${HARBOR_IMAGE_REPO}:${SHA12}" "$GHCR_REF"
+          # The scheduled run only prepares the week. Its commit already has an image.
+          if [ "$SCHEDULED" = true ]; then exit 0; fi
+          docker buildx build "${args[@]}" \
+            --build-context "base=docker-image://${base}" \
+            --build-context "build=${RUNNER_TEMP}/image" \
+            --build-arg "NOE_BUILD_VERSION=${GITHUB_SHA::12}" \
+            --tag "${image}:${GITHUB_SHA}" --tag "${image}:${GITHUB_SHA::12}" --tag "${image}:latest" .
+
+      - name: Save build output
+        if: github.ref == 'refs/heads/main' && steps.output.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            artifacts
+          key: ${{ steps.output.outputs.cache-primary-key }}

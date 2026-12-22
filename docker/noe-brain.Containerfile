@@ -5,17 +5,22 @@
 #      *.props, and *.targets files (including src/upstream/codealta/**), then
 #      runs `dotnet restore`. Code-only edits hit the cached restore layer.
 #   2. Publish layer: copies src/ and runs `dotnet publish --no-restore` with
-#      ReadyToRun enabled and NOE_BUILD_VERSION stamped into InformationalVersion.
+#      ReadyToRun enabled and NOE_BUILD_VERSION stamped into the host assembly. It also
+#      packages the worker that connected servers run (docker/package-worker.sh).
 #   3. Provider-CLI stage: downloads pinned, SHA-256-verified official provider CLIs
 #      (docker/install-provider-clis.sh). Only the verified binaries reach the runtime.
 #        - OpenAI Codex CLI (Apache-2.0): always installed; `codex login --device-auth`.
 #        - Claude Code CLI (proprietary): opt-in with INSTALL_CLAUDE_CODE=1, for private
 #          images only. Never enable it for an image pushed to a shared/public registry;
 #          mount a host binary or let an owner install it privately on first sign-in.
-#   4. Worker stage: the portable program that connected servers download and run
-#      (scripts/noe-worker.py, docker/noe-worker.Containerfile).
-#   5. Runtime stage: lean ASP.NET runtime running as non-root noe (1654:1654,
-#      matching the HomeLab Incus idmap convention).
+#   4. Base stage: lean ASP.NET runtime with system packages, provider CLIs and the
+#      non-root user noe (1654:1654, matching the HomeLab Incus idmap convention).
+#      Nothing in it depends on the commit.
+#   5. Runtime stage: the base plus the published application and its version.
+#
+# CI replaces two stages with ready-made ones through named build contexts: `base` with an
+# image it builds once a week, and `build` with output it published outside Docker. The
+# runtime stage must therefore stay free of RUN, so nothing in the base is unpacked.
 #
 # Signing in (per workspace, no secrets baked in), e.g. inside the running container:
 #   CODEX_HOME=<workspace home>/accounts/codex codex login --device-auth
@@ -41,7 +46,7 @@ ARG CLAUDE_CODE_SHA256=8bc94a846d365351c589c3e249b3c15de0f4fa7b17e32b903ad137d9c
 # ---------------------------------------------------------------------------
 # Stage 1: Layer-cached restore + ReadyToRun publish (linux-x64)
 # ---------------------------------------------------------------------------
-FROM ${SDK_IMAGE} AS sources
+FROM ${SDK_IMAGE} AS build
 
 ARG NOE_BUILD_VERSION=dev
 
@@ -118,40 +123,9 @@ COPY src/upstream/codealta/CodeAlta.Search/CodeAlta.Search.csproj src/upstream/c
 
 RUN dotnet restore src/Noe.Host/Noe.Host.csproj -r linux-x64
 
-# Layer 2: Application sources (skips restore on code-only changes).
+# Layer 2: Application sources and ReadyToRun publish (skips restore on code-only changes).
 COPY src/ ./src/
 
-# The program that runs work on other servers. Portable, because the servers are Linux and macOS and precompiled
-# Linux files do not load on macOS. Without the dependency manifest the runtime uses the files that are present.
-FROM sources AS worker
-ARG NOE_BUILD_VERSION=dev
-ARG CODEX_VERSION
-ARG CODEX_SHA256
-ARG CLAUDE_CODE_VERSION
-ARG CLAUDE_CODE_SHA256
-RUN set -eux; \
-    dotnet publish src/Noe.Host/Noe.Host.csproj \
-        -c Release \
-        --no-restore \
-        --no-self-contained \
-        -p:UseAppHost=false \
-        -p:PublishReadyToRun=false \
-        -p:CompressionEnabled=false \
-        -p:InformationalVersion="${NOE_BUILD_VERSION}" \
-        -p:DebugType=None \
-        -p:DebugSymbols=false \
-        -o /worker/publish; \
-    mkdir -p /worker/package; \
-    cd /worker/publish; \
-    find . -maxdepth 1 -type f \( -name '*.dll' -o -name '*.runtimeconfig.json' \) -print0 \
-        | sort -z | tar --null --owner=0 --group=0 -T - -czf /worker/package/noe-worker.tar.gz; \
-    printf '%s\n' \
-        "CODEX_VERSION=${CODEX_VERSION}" "CODEX_SHA256=${CODEX_SHA256}" INSTALL_CLAUDE_CODE=1 \
-        "CLAUDE_CODE_VERSION=${CLAUDE_CODE_VERSION}" "CLAUDE_CODE_SHA256=${CLAUDE_CODE_SHA256}" \
-        > /worker/package/provider-clis.env
-
-FROM sources AS build
-ARG NOE_BUILD_VERSION=dev
 RUN set -eux; \
     dotnet publish src/Noe.Host/Noe.Host.csproj \
         -c Release \
@@ -159,11 +133,15 @@ RUN set -eux; \
         --no-restore \
         --no-self-contained \
         -p:PublishReadyToRun=true \
-        -p:InformationalVersion="${NOE_BUILD_VERSION}" \
+        -p:NoeBuildVersion="${NOE_BUILD_VERSION}" \
         -p:DebugType=None \
         -p:DebugSymbols=false \
         -o /app/publish; \
     rm -f /app/publish/*.pdb
+
+# The worker program for connected servers, served from /app/worker.
+COPY docker/package-worker.sh docker/install-provider-clis.sh docker/noe-worker.Containerfile docker/noe-brain.Containerfile ./docker/
+RUN sh docker/package-worker.sh "${NOE_BUILD_VERSION}" /app/publish/worker
 
 # ---------------------------------------------------------------------------
 # Stage 2: Pinned, digest-verified provider CLIs (download tooling stays here)
@@ -193,11 +171,10 @@ RUN set -eu; \
     sh /usr/local/bin/install-provider-clis.sh
 
 # ---------------------------------------------------------------------------
-# Stage 3: Lean Runtime (non-root noe 1654:1654 for HomeLab Incus idmap)
+# Stage 3: Base (system packages, CLIs, non-root noe 1654:1654 for HomeLab Incus idmap)
 # ---------------------------------------------------------------------------
-FROM ${RUNTIME_IMAGE} AS runtime
+FROM ${RUNTIME_IMAGE} AS base
 
-ARG NOE_BUILD_VERSION=dev
 ARG CODEX_VERSION
 ARG INSTALL_CLAUDE_CODE
 ARG CLAUDE_CODE_VERSION
@@ -207,7 +184,6 @@ LABEL org.opencontainers.image.title="noe-brain" \
       org.opencontainers.image.description="Noe Brain host for HomeLab alpha deployment" \
       org.opencontainers.image.source="https://github.com/MarioGK/Noe" \
       org.opencontainers.image.licenses="MIT" \
-      org.opencontainers.image.version="${NOE_BUILD_VERSION}" \
       io.noe.provider-cli.codex.version="${CODEX_VERSION}" \
       io.noe.provider-cli.claude-code.bundled="${INSTALL_CLAUDE_CODE}"
 
@@ -243,12 +219,6 @@ RUN set -eux; \
 # Root-owned, read-only to noe: the runtime user cannot replace the CLIs it executes.
 COPY --from=provider-clis --chown=0:0 /opt/noe/provider-clis/ /opt/noe/provider-clis/
 
-COPY --from=build --chown=1654:1654 /app/publish/ /app/
-COPY --from=worker --chown=0:0 /worker/package/ /app/worker/
-COPY --chown=0:0 docker/install-provider-clis.sh /app/worker/
-COPY --chown=0:0 docker/noe-worker.Containerfile /app/worker/Dockerfile
-
-ENV NOE_BUILD_VERSION=${NOE_BUILD_VERSION}
 ENV ASPNETCORE_URLS=http://0.0.0.0:8080
 ENV NOE_DATA_DIR=/data
 ENV NOE_HOME=/data
@@ -275,6 +245,17 @@ RUN printf '%s\n' \
     'fi' \
     'exec /app/noe up --bind 0.0.0.0 --port 8080 --data-dir /data "$@"' \
     > /app/entrypoint.sh && chmod 0755 /app/entrypoint.sh
+
+# ---------------------------------------------------------------------------
+# Stage 4: Runtime (the application on top of the base)
+# ---------------------------------------------------------------------------
+FROM base AS runtime
+
+COPY --link --from=build --chown=1654:1654 /app/publish/ /app/
+
+ARG NOE_BUILD_VERSION=dev
+LABEL org.opencontainers.image.version="${NOE_BUILD_VERSION}"
+ENV NOE_BUILD_VERSION=${NOE_BUILD_VERSION}
 
 VOLUME ["/data"]
 WORKDIR /app
