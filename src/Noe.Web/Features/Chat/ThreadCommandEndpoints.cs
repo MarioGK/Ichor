@@ -508,7 +508,8 @@ public static partial class NoeAppEndpoints
             new(thread.Value, posted.BlockId, posted.Seq, "user", c.Viewer.DisplayName, posted.Text, posted.At, t.Slug,
                 IsAside: posted.Aside, ClientCommandId: command), ct, posted.Aside ? c.UserId : null)).ConfigureAwait(false);
         if (posted.Aside || t.Holder is not null) return reply;
-        if (botTurn && MissionPrompt(posted.Prompt, posted.AutoTriage) is { } mission)
+        // The running turn reads a steer itself. A worker for it would do the same work a second time.
+        if (botTurn && mode != "steer" && MissionPrompt(posted.Prompt, posted.AutoTriage) is { } mission)
         {
             try
             {

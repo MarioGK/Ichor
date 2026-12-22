@@ -6,6 +6,9 @@ using Noe.Primitives;
 
 namespace Noe.Host.Agents;
 
+/// <summary>A message for a running turn. <paramref name="Message"/> is its ID in the chat, if it has one.</summary>
+public readonly record struct NoeSteering(string Text, string? Message = null);
+
 /// <summary>The durable state of one agent thread. Messages start after the last compaction summary.</summary>
 public sealed class NoeAgentSession
 {
@@ -40,7 +43,7 @@ public sealed class NoeAgentSession
     internal HashSet<string> StartedCalls { get; } = new(StringComparer.Ordinal);
 
     /// <summary>Steering that was accepted but not yet read by a model call.</summary>
-    internal List<string> PendingSteering { get; } = [];
+    internal List<NoeSteering> PendingSteering { get; } = [];
 
     /// <summary>In-memory results for calls the previous process left open. <see cref="NoeAgentSessionStore.ReopenCalls"/> drops them.</summary>
     internal List<NoeChatMessage> Placeholders { get; set; } = [];
@@ -132,7 +135,10 @@ public sealed class NoeAgentSessionStore(string root)
                     session.StartedCalls.Add(call);
                     break;
                 case "q" when session is not null && entry.Text is { } steer:
-                    session.PendingSteering.Add(steer);
+                    session.PendingSteering.Add(new(steer, entry.Steer));
+                    break;
+                case "u" when session is not null:
+                    if (session.PendingSteering.Count > 0) session.PendingSteering.RemoveAt(0);
                     break;
                 case "s" when session is not null:
                     session.Summary = entry.Text;
@@ -223,13 +229,16 @@ public sealed class NoeAgentSessionStore(string root)
     public void Append(NoeAgentSession session, NoeChatMessage message) => Append(session, [message]);
 
     /// <summary>Accept steering durably. It joins the history in <see cref="AppendSteering"/>.</summary>
-    internal void QueueSteering(NoeAgentSession session, string text) =>
-        Write(session, new AgentJournalEntry { T = "q", Text = text });
+    internal void QueueSteering(NoeAgentSession session, NoeSteering steer) =>
+        Write(session, new AgentJournalEntry { T = "q", Text = steer.Text, Steer = steer.Message });
+
+    /// <summary>The oldest accepted steering starts a turn of its own, so it must not join the history as well.</summary>
+    internal void ReturnSteering(NoeAgentSession session) => Write(session, new AgentJournalEntry { T = "u" });
 
     /// <summary>Move accepted steering into the history, in the order it was queued.</summary>
-    internal void AppendSteering(NoeAgentSession session, IReadOnlyList<string> steering)
+    internal void AppendSteering(NoeAgentSession session, IReadOnlyList<NoeSteering> steering)
     {
-        var messages = steering.Select(NoeChatMessage.UserText).ToArray();
+        var messages = steering.Select(s => NoeChatMessage.UserText(s.Text)).ToArray();
         Write(session, messages.Select(m => new AgentJournalEntry { T = "m", Message = AgentJournalMessage.From(m), Count = SteeringMark }));
         foreach (var message in messages) session.Add(message);
     }
@@ -385,6 +394,7 @@ internal sealed class AgentJournalEntry
     public string? Model { get; set; }
     public string? Cwd { get; set; }
     public string? Text { get; set; }
+    public string? Steer { get; set; }
     public int? Count { get; set; }
     public long? Tokens { get; set; }
     public AgentJournalMessage? Message { get; set; }

@@ -24,6 +24,12 @@ public interface INoeAgentObserver
     /// <summary>A model call failed for a reason that usually passes. The run continues after <paramref name="delay"/>.</summary>
     ValueTask OnRetryingAsync(TimeSpan delay, CancellationToken ct) => ValueTask.CompletedTask;
 
+    /// <summary>
+    /// A message reached the turn after its last model call. True when it starts a turn of its own now. Otherwise the next
+    /// turn reads it in the history.
+    /// </summary>
+    ValueTask<bool> OnUnreadAsync(string? message, bool stopped, CancellationToken ct) => new(false);
+
     /// <summary>One model call's final usage. Input includes cache reads and writes.</summary>
     ValueTask OnUsageAsync(string model, NoeAgentUsage usage, CancellationToken ct) => ValueTask.CompletedTask;
 }
@@ -78,7 +84,7 @@ public sealed record NoeRunContext(
     NoeToolAuthority Authority,
     INoeAgentObserver Observer,
     NoeRunLimits Limits,
-    ConcurrentQueue<string>? Steering = null,
+    ConcurrentQueue<NoeSteering>? Steering = null,
     string? PinnedMemory = null,
     string? ReasoningEffort = null,
     Action? AdoptReadyCompaction = null,
@@ -289,9 +295,9 @@ public sealed class NoeAgentLoop(INoeModelClient model, NoeAgentTools tools, Noe
     private bool DrainSteering(NoeRunContext run, NoeAgentSession session)
     {
         if (run.Steering is null) return false;
-        var steer = new List<string>();
-        while (run.Steering.TryDequeue(out var text))
-            if (!string.IsNullOrWhiteSpace(text)) steer.Add(text);
+        var steer = new List<NoeSteering>();
+        while (run.Steering.TryDequeue(out var item))
+            if (!string.IsNullOrWhiteSpace(item.Text)) steer.Add(item);
         // Consecutive user messages are legal in the stored history; clients merge them when the wire requires it.
         if (steer.Count > 0) store.AppendSteering(session, steer);
         return steer.Count > 0;

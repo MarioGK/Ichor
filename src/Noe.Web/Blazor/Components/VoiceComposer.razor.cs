@@ -487,16 +487,8 @@ public partial class VoiceComposer
 
     private Task StopAsync() => State.ControlAsync("interrupt");
 
-    private async Task SteerAsync()
-    {
-        if (string.IsNullOrWhiteSpace(Text))
-            return;
-        var text = Text;
-        if (await State.ControlAsync("steer", text.Trim()) && Text == text)
-        {
-            await ClearDraftAsync(text);
-        }
-    }
+    /// <summary>Like Enter during a turn, so the message also shows in the chat.</summary>
+    private Task SteerAsync() => SendTurnAsync(false);
 
     private Task CompactAsync() => State.ControlAsync("compact");
 

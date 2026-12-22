@@ -238,8 +238,9 @@ internal sealed class LiveTranscriptRecorder : IDisposable, IAsyncDisposable
     internal Task<CommittedWorker?> RecordErrorAsync(string threadId, string error, CancellationToken ct = default, string? turn = null) =>
         RecordFinalAsync(threadId, LiveWorkspaceMutator.Id("error"), error, "error", "Noe", ct, turn);
 
-    internal Task<CommittedWorker?> RecordCancellationAsync(string threadId, string messageId, CancellationToken ct = default) =>
-        RecordFinalAsync(threadId, "cancelled-" + messageId, "Turn cancelled.", "cancelled", "Noe", ct, turn: messageId);
+    internal Task<CommittedWorker?> RecordCancellationAsync(string threadId, string messageId, bool unread, CancellationToken ct = default) =>
+        RecordFinalAsync(threadId, "cancelled-" + messageId, unread
+            ? "Turn cancelled before it read your last message. Send a message to continue from there." : "Turn cancelled.", "cancelled", "Noe", ct, turn: messageId);
 
     internal Task NoticeAsync(string threadId, string notice, CancellationToken ct) =>
         RecordFinalAsync(threadId, LiveWorkspaceMutator.Id("notice"), notice, "notice", "Noe", ct);

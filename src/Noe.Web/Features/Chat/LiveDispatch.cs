@@ -322,7 +322,7 @@ internal sealed class LiveDispatch(SqliteLiveWorkspaceStore store, IServiceProvi
             // Text-only steering has no attachment channel. Submit a full turn for files.
             if (request.Mode == "interrupt" || request.Mode == "steer" && files.Count == 0 && audio.Length == 0)
             {
-                bool controlled = await dispatcher.ControlThreadAsync(new(t.Workspace, new(request.UserId)), thread, request.Mode, request.Mode == "steer" ? userText : null, ct);
+                bool controlled = await dispatcher.ControlThreadAsync(new(t.Workspace, new(request.UserId)), thread, request.Mode, request.Mode == "steer" ? userText : null, ct, block);
                 admitted = request.Mode == "steer" && controlled;
             }
             if (!admitted)
@@ -333,10 +333,12 @@ internal sealed class LiveDispatch(SqliteLiveWorkspaceStore store, IServiceProvi
             }
             _startFailures.TryRemove(block, out _);
             if (admitted)
+                // A steer that came too late for its turn may wait here again as the next turn. Its kind changed then, and
+                // it still needs its options.
                 store.Write(unit => unit.Execute("""
-                    DELETE FROM app_pending_dispatches WHERE message_id=$0;
-                    UPDATE app_live_turns SET options_json=NULL WHERE message_id=$0;
-                    """, block));
+                    DELETE FROM app_pending_dispatches WHERE message_id=$0 AND EXISTS(SELECT 1 FROM app_messages WHERE message_id=$0 AND kind=$1);
+                    UPDATE app_live_turns SET options_json=NULL WHERE message_id=$0 AND $1!='steer';
+                    """, block, request.Mode));
             else
             {
                 logger.LogWarning("Turn refused before it started: {Reason}. Message {Message}, thread {Thread}, provider {Provider}, model {Model}",
@@ -381,7 +383,7 @@ internal sealed class LiveTurnAdmission(ICommandAdmissionService inner, LiveDisp
 // callbacks must never trigger learning. The durable claim also handles repeated final events.
 internal sealed class LiveTurnRecorder(LiveTranscriptRecorder inner, LiveWorkspaceMutator live,
     BotIntelligenceService intelligence, WorkboardOrchestrationService board,
-    ILogger<LiveTurnRecorder> logger) : INoeLiveTranscriptRecorder
+    IServiceProvider services, ILogger<LiveTurnRecorder> logger) : INoeLiveTranscriptRecorder
 {
     public async Task CompleteAssistantMessageAsync(string threadId, string messageId, string? markdown = null, CancellationToken ct = default)
     {
@@ -425,9 +427,16 @@ internal sealed class LiveTurnRecorder(LiveTranscriptRecorder inner, LiveWorkspa
         decimal costUsd = 0, CancellationToken ct = default) =>
         inner.RecordUsageAsync(threadId, model, inputTokens, outputTokens, cachedInputTokens, costUsd, ct);
 
-    public async Task RecordCancellationAsync(string threadId, string messageId, CancellationToken ct = default)
+    public Task<bool> RequeueMessageAsync(string threadId, string messageId, CancellationToken ct = default)
     {
-        if (await inner.RecordCancellationAsync(threadId, messageId, ct) is { } committed)
+        bool requeued = live.Requeue(threadId, messageId);
+        if (requeued) services.GetService<LiveWorkRecoveryService>()?.Signal();
+        return Task.FromResult(requeued);
+    }
+
+    public async Task RecordCancellationAsync(string threadId, string messageId, bool unread = false, CancellationToken ct = default)
+    {
+        if (await inner.RecordCancellationAsync(threadId, messageId, unread, ct) is { } committed)
             await board.NotifyAsync(committed.Workspace, committed.Changes, ct);
     }
 

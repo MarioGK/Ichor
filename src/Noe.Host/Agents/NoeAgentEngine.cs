@@ -126,7 +126,7 @@ public sealed class NoeAgentEngine(
         internal bool Closed;
         internal string Id { get; } = id;
         internal CancellationTokenSource Cancel { get; } = cancel;
-        internal ConcurrentQueue<string> Steering { get; } = new();
+        internal ConcurrentQueue<NoeSteering> Steering { get; } = new();
         internal LiveBotDelegation? Delegation { get; init; }
         internal TaskCompletionSource Done { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
     }
@@ -320,6 +320,10 @@ public sealed class NoeAgentEngine(
                     // Drop a publish status that a restart cut short. It is not part of the journal.
                     if (request.Observer is { } viewer && session.LatestRunStart is not null)
                         await viewer.OnRewindAsync(session.RunTextLength, ct).ConfigureAwait(false);
+                    // The process ended between the answer and a message that was still waiting for this turn.
+                    NoeSteering[] waiting = [.. session.PendingSteering];
+                    session.PendingSteering.Clear();
+                    await ReturnUnreadAsync(session, waiting, request.Observer, stopped: false).ConfigureAwait(false);
                     if (await FinishPublishAsync(request, ct).ConfigureAwait(false) is { } published) output += "\n\n" + published;
                     return new(NoeRunAdmission.Accepted, request.RunId, session.SessionId, null,
                         new(NoeRunStatus.Completed, output, default, 0), session.ProviderKey, session.ModelId);
@@ -441,20 +445,16 @@ public sealed class NoeAgentEngine(
         {
             if (run is not null)
             {
-                // A steer that raced the run's last step becomes history for the next turn instead of vanishing.
-                List<string> late = [];
+                List<NoeSteering> late = [];
                 lock (run)
                 {
                     run.Closed = true;
                     slot.Run = null;
-                    while (run.Steering.TryDequeue(out var text)) late.Add(text);
+                    while (run.Steering.TryDequeue(out var steer)) late.Add(steer);
                 }
-                // A suspended run finds its unread steering in the journal.
-                if (late.Count > 0 && slot.Session is { } current && !_suspend.IsCancellationRequested)
-                {
-                    try { store.AppendSteering(current, late); }
-                    catch (IOException e) { _logger.LogWarning(e, "Could not keep a late steer"); }
-                }
+                // A suspended run finds its unread steering in the journal, unless it had answered already.
+                if (late.Count > 0 && slot.Session is { } current && (!_suspend.IsCancellationRequested || current.CompletedOutput is not null))
+                    await ReturnUnreadAsync(current, late, request.Observer, run.Cancel.IsCancellationRequested).ConfigureAwait(false);
                 active?.TryRemove(run.Id, out _);
                 run.Cancel.Dispose();
                 run.Done.TrySetResult();
@@ -462,6 +462,26 @@ public sealed class NoeAgentEngine(
             Volatile.Write(ref slot.LastUsed, Interlocked.Increment(ref _accessSequence));
             slot.Gate.Release();
             TrimCachedSessions(slot);
+        }
+    }
+
+    /// <summary>
+    /// Messages that reached a turn after its last step, for example while it published. Each starts a turn of its own.
+    /// After a stop nothing starts by itself, so they stay in the history for the next turn.
+    /// </summary>
+    private async Task ReturnUnreadAsync(NoeAgentSession session, IReadOnlyList<NoeSteering> unread, INoeAgentObserver? observer, bool stopped)
+    {
+        foreach (var steer in unread)
+        {
+            var returned = false;
+            try { returned = observer is not null && await observer.OnUnreadAsync(steer.Message, stopped, CancellationToken.None).ConfigureAwait(false); }
+            catch (Exception e) when (e is not OutOfMemoryException) { _logger.LogWarning(e, "Could not start a turn for message {Message}", steer.Message); }
+            try
+            {
+                if (returned) store.ReturnSteering(session);
+                else store.AppendSteering(session, [steer]);
+            }
+            catch (IOException e) { _logger.LogWarning(e, "Could not keep a late steer"); }
         }
     }
 
@@ -537,7 +557,7 @@ public sealed class NoeAgentEngine(
     }
 
     /// <summary>Queue text for the exact running run. It is read before the run's next model call.</summary>
-    public bool Steer(ThreadId thread, NoeAgentTarget target, string text)
+    public bool Steer(ThreadId thread, NoeAgentTarget target, string text, string? message = null)
     {
         if (string.IsNullOrWhiteSpace(text) || target.RunId is null) return false;
         if (FindSlot(thread, target.SessionId) is not { Run: { } run, Session: { } session } ||
@@ -545,9 +565,9 @@ public sealed class NoeAgentEngine(
         lock (run)
         {
             if (run.Closed) return false;
-            try { store.QueueSteering(session, text); }
+            try { store.QueueSteering(session, new(text, message)); }
             catch (IOException e) { _logger.LogWarning(e, "Could not journal steering"); }
-            run.Steering.Enqueue(text);
+            run.Steering.Enqueue(new(text, message));
             run.Delegation?.Wake();
             return true;
         }
@@ -557,7 +577,7 @@ public sealed class NoeAgentEngine(
     /// Steering that arrives while a restart has the run suspended. The journal keeps it, so the run reads it when it
     /// continues.
     /// </summary>
-    public bool SteerSuspended(WorkspaceId workspace, ThreadId thread, NoeAgentTarget target, string text)
+    public bool SteerSuspended(WorkspaceId workspace, ThreadId thread, NoeAgentTarget target, string text, string? message = null)
     {
         if (string.IsNullOrWhiteSpace(text) || target.RunId is null) return false;
         ThreadSlot? slot;
@@ -579,8 +599,8 @@ public sealed class NoeAgentEngine(
             var session = slot.Session ?? store.Load(workspace, thread);
             if (session is null || session.SessionId != target.SessionId || session.LastRunId != target.RunId ||
                 session.CompletedOutput is not null) return false;
-            store.QueueSteering(session, text);
-            session.PendingSteering.Add(text);
+            store.QueueSteering(session, new(text, message));
+            session.PendingSteering.Add(new(text, message));
             SetSlotSession(slot, session);
             return true;
         }

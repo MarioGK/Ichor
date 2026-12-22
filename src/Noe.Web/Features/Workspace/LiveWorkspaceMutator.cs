@@ -326,6 +326,20 @@ public sealed partial class LiveWorkspaceMutator
         DELETE FROM app_pending_dispatches WHERE message_id IN (SELECT message_id FROM app_messages WHERE thread_id=$0)
         """, thread);
 
+    /// <summary>
+    /// A steer that its turn never read becomes a turn of its own. <see cref="LiveWorkRecoveryService"/> submits it, also
+    /// after a restart. The changed kind makes sure that this happens once.
+    /// </summary>
+    internal bool Requeue(string threadId, string message) => store.Write(db =>
+    {
+        if (db.Thread(threadId) is not { Holder: null } || db.Execute("""
+            UPDATE app_messages SET kind='send' WHERE message_id=$0 AND thread_id=$1 AND role='user' AND status='complete' AND kind='steer'
+            """, message, threadId) == 0) return false;
+        db.Execute("INSERT INTO app_pending_dispatches(message_id) VALUES($0) ON CONFLICT DO NOTHING", message);
+        db.Execute("UPDATE app_threads SET status='Working',updated_at_ms=$1 WHERE thread_id=$0", threadId, store.Now);
+        return true;
+    });
+
     internal bool Discard(ViewerContext actor, string threadId, string message) => store.Write(db =>
     {
         RequireThread(db, actor, threadId);

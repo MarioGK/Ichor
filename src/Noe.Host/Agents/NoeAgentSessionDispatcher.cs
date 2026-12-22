@@ -26,7 +26,8 @@ public sealed record NoeAgentCommandPayload(
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<string>? AudioFilePaths = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<NoeAgentFile>? Files = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? ReasoningEffort = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? InteractionMode = null)
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? InteractionMode = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? MessageId = null)
 {
     private static readonly string[] Efforts = ["low", "medium", "high", "xhigh"];
 
@@ -122,8 +123,11 @@ public sealed class NoeAgentSessionDispatcher(
             case ThreadCommandKind.Steer:
                 if (string.IsNullOrWhiteSpace(text)) return Result(SessionBridgeStatus.Failed, "prompt_required");
                 if (payload.Target is not { } steerTarget) return Result(SessionBridgeStatus.Failed, "exact_target_required");
-                return engine.Steer(input.ThreadId, steerTarget, text) ||
-                    engine.SteerSuspended(workspace, input.ThreadId, steerTarget, text)
+                // A turn that ended meanwhile cannot read the message any more, so it starts the next one.
+                return engine.Steer(input.ThreadId, steerTarget, text, payload.MessageId) ||
+                    engine.SteerSuspended(workspace, input.ThreadId, steerTarget, text, payload.MessageId) ||
+                    payload.MessageId is { } message && transcript is not null &&
+                    await transcript.RequeueMessageAsync(input.ThreadId.Value, message, ct)
                     ? Result(SessionBridgeStatus.Accepted, session: steerTarget.SessionId, run: steerTarget.RunId)
                     : Result(SessionBridgeStatus.NotFound, "target_unavailable");
             case ThreadCommandKind.Interrupt or ThreadCommandKind.Cancel:
@@ -183,8 +187,7 @@ public sealed class NoeAgentSessionDispatcher(
         if (repository is null) Directory.CreateDirectory(directory);
 
         List<NoeContentPart> parts = [new NoeContentPart.Text(text), .. files];
-        var observer = transcript is null ? (INoeAgentObserver)NullAgentObserver.Instance
-            : new TranscriptObserver(transcript, thread.Value, runId);
+        var observer = transcript is null ? null : new TranscriptObserver(transcript, thread.Value, runId);
         var epoch = command.OwnerEpoch;
         var delegation = !payload.IsPlan && workboard is not null
             ? await workboard.OpenBotDelegationAsync(workspace, thread, input.CommandId, ct)
@@ -204,7 +207,7 @@ public sealed class NoeAgentSessionDispatcher(
             case NoeRunAdmission.Busy:
                 return Result(SessionBridgeStatus.Busy, result.Code, result.SessionId);
             case NoeRunAdmission.Accepted when result.Outcome!.Status == NoeRunStatus.Cancelled:
-                if (transcript is not null) await SafeAsync(() => transcript.RecordCancellationAsync(thread.Value, runId, ct));
+                if (transcript is not null) await SafeAsync(() => transcript.RecordCancellationAsync(thread.Value, runId, observer?.Unread == true, ct));
                 return Result(SessionBridgeStatus.Accepted, result.Code, result.SessionId);
             case NoeRunAdmission.Accepted when result.Outcome!.Status == NoeRunStatus.Completed:
                 if (transcript is not null) await SafeAsync(() => transcript.CompleteAssistantMessageAsync(thread.Value, runId, ct: ct));
@@ -301,6 +304,15 @@ public sealed class NoeAgentSessionDispatcher(
     /// <summary>Streams a run into the live transcript under the command's message ID.</summary>
     private sealed class TranscriptObserver(INoeLiveTranscriptRecorder transcript, string thread, string message) : INoeAgentObserver
     {
+        /// <summary>The user stopped the turn before it read their last message.</summary>
+        public bool Unread { get; private set; }
+
+        public async ValueTask<bool> OnUnreadAsync(string? steer, bool stopped, CancellationToken ct)
+        {
+            Unread |= stopped;
+            return !stopped && steer is not null && await transcript.RequeueMessageAsync(thread, steer, ct);
+        }
+
         public async ValueTask OnStartedAsync(CancellationToken ct) => await SafeAsync(() => transcript.AnnounceTurnAsync(thread, ct));
 
         public async ValueTask OnTextDeltaAsync(string text, CancellationToken ct) =>

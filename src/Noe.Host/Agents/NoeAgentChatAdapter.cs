@@ -84,7 +84,8 @@ public sealed class NoeAgentChatAdapter(
         return new(decision.Accepted, decision.Reason, decision.CommandId.Value);
     }
 
-    public Task<bool> ControlThreadAsync(LiveControlActor actor, string threadId, string action, string? text, CancellationToken ct) =>
+    public Task<bool> ControlThreadAsync(LiveControlActor actor, string threadId, string action, string? text, CancellationToken ct,
+        string? messageId = null) =>
         RuntimeControlHelpers.ControlThreadAsync(
             services,
             live,
@@ -95,8 +96,8 @@ public sealed class NoeAgentChatAdapter(
             text,
             getTargetAsync: (thread, _) => Task.FromResult(dispatcher.GetState(thread)?.Target),
             getRunId: static target => target.RunId,
-            serializePayload: static (target, steerText) =>
-                JsonSerializer.Serialize(new NoeAgentCommandPayload(Text: steerText, Target: target), NoeJsonConventions.Options),
+            serializePayload: (target, steerText) =>
+                JsonSerializer.Serialize(new NoeAgentCommandPayload(Text: steerText, Target: target, MessageId: messageId), NoeJsonConventions.Options),
             isIdleAsync: (thread, _) => Task.FromResult(dispatcher.GetState(thread) is { Target.RunId: null }),
             ct);
 

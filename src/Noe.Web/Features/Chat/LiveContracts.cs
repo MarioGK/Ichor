@@ -28,7 +28,7 @@ public interface INoeLiveChatDispatcher
     bool TracksTurnsInOutbox => false;
     string StatusSummary { get; }
     Task<LiveChatDispatchResult> DispatchUserMessageAsync(LiveChatTurnRequest request, CancellationToken ct);
-    Task<bool> ControlThreadAsync(LiveControlActor actor, string threadId, string action, string? text, CancellationToken ct);
+    Task<bool> ControlThreadAsync(LiveControlActor actor, string threadId, string action, string? text, CancellationToken ct, string? messageId = null);
 }
 
 /// <summary>Use the same provider message id for all deltas and completion. Pass null final text
@@ -55,8 +55,11 @@ public interface INoeLiveTranscriptRecorder
     /// <summary>Record a failure of one known turn, so whoever is waiting on that turn learns about it.</summary>
     Task RecordTurnErrorAsync(string threadId, string messageId, string error, CancellationToken ct = default) =>
         RecordErrorAsync(threadId, error, ct);
-    Task RecordCancellationAsync(string threadId, string messageId, CancellationToken ct = default) =>
+    /// <summary><paramref name="unread"/>: the turn was stopped before it read the user's last message.</summary>
+    Task RecordCancellationAsync(string threadId, string messageId, bool unread = false, CancellationToken ct = default) =>
         RecordErrorAsync(threadId, "Turn cancelled.", ct);
+    /// <summary>Start a turn for a message that was sent to a running turn but came too late for it.</summary>
+    Task<bool> RequeueMessageAsync(string threadId, string messageId, CancellationToken ct = default) => Task.FromResult(false);
 }
 
 public sealed record LiveRuntimeReadiness(OnboardingReadiness Onboarding, bool ChatConfigured, string ChatStatus);
