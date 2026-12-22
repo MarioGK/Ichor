@@ -104,7 +104,7 @@ Production chat now runs on the **native agent engine** (`src/Noe.Host/Agents/*`
 | 2.25 | Link PR / issue to thread, PR watch | | ❌ | — |
 | 2.26 | Move thread workspace / adopt folder | | ❌ | — |
 | 2.27 | Takeover / handback (human drives) | — | ⭐ | `/cmd/threads/{id}/takeover|handback`. |
-| 2.28 | Typing presence | — | ⭐ | `/cmd/threads/{id}/typing`, `NoePresenceBar.razor`, `NoeTypingIndicator.razor`. |
+| 2.28 | Typing presence | — | ⭐ | `/cmd/threads/{id}/typing`. |
 
 ## 3. Composer and chat rendering
 
@@ -280,7 +280,7 @@ MCP, Members & Shares, Fleet & Spend, Sandboxes, Events, Analytics, Audit, Recov
 | # | T3 feature | Noe | Evidence / exact gap |
 |---|---|---|---|
 | 11.1 | Usage page: tokens / cost / limits by day / week / month / quarter (`/usage`, `usage.*` keybindings) | 🟡 | `/analytics` + CSV/JSONL export (`NoeAppEndpoints.cs` `AnalyticsCsvExportPattern`), `NoeCostChip.razor`, `/fleet` spend. Analytics shows searchable model usage, token counts and estimated cost for 24 hours, 7, 30 or 90 days. Live shared limit windows stay independent of this period. Shared account limits (`SharedLimits.razor`, `QuotaPacing.cs`, `QuotaAdvice.cs`, `QuotaSchedule.cs`) show 5h and 7d meters with target-pace markers, a pace status (use more, use less, on pace, just reset, limit hit) with the safe hourly or daily budget and projected run-out, Use next picks per provider, shift suggestions from over-paced to under-paced pools, per-pool details, and a 14-day or 3-day UTC reset schedule with a phone agenda. They auto-refresh every 5 minutes. Claude limits come from Anthropic's OAuth usage endpoint with the workspace's own Claude sign-in (`ClaudeUsageProbe.cs`: all 5h and 7d pools, extra usage in dollars, and the plan), merged with newer CLI stream reports. An expired sign-in is not refreshed by the probe; limits return after the next CLI run. Claude weekly reset grants show as a note. Codex reads plan, credit balance and reset credits from its app-server and the renewal date from the local ID token (`CodexWorkspaceRateLimits.cs`). Antigravity runs `agy --print /usage` in the workspace home, so each model group is a pool with 5h and 7d windows (`AntigravityWorkspaceRateLimits.cs`). GLM reads the z.ai plan monitor with the key of a workspace endpoint on `api.z.ai` or `open.bigmodel.cn`, giving 5h, 7d, MCP tools and the renewal date (`GlmWorkspaceRateLimits.cs`). xAI has no plan quota for API keys. Per-model aliases and price overrides remain open. |
-| 11.2 | Per-thread usage in details panel (`threadDetailsUsageEnabled`) | 🟡 | `NoeCostChip.razor`. |
+| 11.2 | Per-thread usage in details panel (`threadDetailsUsageEnabled`) | 🟡 | — |
 | 11.3 | OTLP export (traces, metrics, logs) | ❌ | — |
 | 11.4 | Resource telemetry (CPU / RAM history per process) | 🟡 | `/fleet` utilization (`FleetDashboard.razor`). |
 | 11.5 | Storage cleanup (artifacts / logs / worktrees after N days) | ❌ | — |

@@ -103,15 +103,6 @@
   font-size: .75rem;
 }
 
-.noe-quota__dot {
-  display: inline-block;
-  flex: none;
-  width: .5rem;
-  height: .5rem;
-  border-radius: 50%;
-  background: var(--q-tone, var(--q-muted));
-}
-
 .noe-quota__auto-dot {
   flex: none;
   width: .5rem;

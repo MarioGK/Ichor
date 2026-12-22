@@ -44,22 +44,6 @@ public enum NoeSize
     Xl
 }
 
-public enum NoeDrawerPlacement
-{
-    Right,
-    Left,
-    Bottom
-}
-
-public enum NoeToastVariant
-{
-    Info,
-    Success,
-    Warning,
-    Error,
-    NeedsYou
-}
-
 public enum NoeMessageKind
 {
     User,
@@ -89,35 +73,4 @@ public enum NoeCheckOutcome
     Failed,
     Running,
     Skipped
-}
-
-public enum NoeNeedsYouKind
-{
-    Decision,
-    Approval,
-    SecretRequest,
-    Escalation,
-    Review
-}
-
-public enum NoeNeedsYouState
-{
-    Open,
-    Claimed,
-    Resolved
-}
-
-public enum NoeRecoverabilityState
-{
-    Ok,
-    Warn,
-    Critical,
-    Info
-}
-
-public enum NoeCostState
-{
-    Normal,
-    Warn,
-    Over
 }

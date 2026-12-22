@@ -52,8 +52,7 @@
 }
 
 .noe-page--narrow { max-width: calc(var(--noe-page-max) + 2 * var(--noe-page-px)); }
-.noe-page--wide,
-.noe-page--full { max-width: none; }
+.noe-page--wide { max-width: none; }
 
 .noe-page__header,
 .noe-section__header {
@@ -121,8 +120,6 @@
 .noe-stack--lg { --noe-stack-gap: var(--noe-space-6); }
 
 .noe-cluster { display: flex; flex-wrap: wrap; align-items: center; gap: var(--noe-space-2); min-width: 0; }
-.noe-cluster--end { justify-content: flex-end; }
-.noe-cluster--between { justify-content: space-between; }
 
 .noe-grid-auto {
   display: grid;
@@ -140,20 +137,6 @@
 
 @media (min-width: 1200px) {
   .noe-split { grid-template-columns: minmax(0, 1fr) 20rem; }
-}
-
-.noe-toolbar {
-  position: sticky;
-  top: 0;
-  z-index: var(--noe-z-sticky);
-  display: flex;
-  align-items: center;
-  gap: var(--noe-space-2);
-  min-height: var(--noe-header-h);
-  padding-inline: calc(var(--noe-page-px) + var(--noe-safe-left)) calc(var(--noe-page-px) + var(--noe-safe-right));
-  background: color-mix(in oklab, var(--noe-bg) 88%, transparent);
-  backdrop-filter: blur(12px);
-  border-bottom: 1px solid var(--noe-border);
 }
 
 /* Bb cards are 24px padded with a 24px title by default; .noe-bbcard brings them onto the page card scale. Noe's

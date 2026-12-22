@@ -65,12 +65,6 @@
   50% { opacity: 0.45; }
 }
 
-@keyframes noe-t3-check-draw {
-  0% { clip-path: inset(80% 100% 0 0); }
-  35% { clip-path: inset(80% 0 0 0); }
-  100% { clip-path: inset(0); }
-}
-
 @keyframes noe-t3-search-pulse {
   0%, 100% { outline-color: transparent; }
   30% { outline-color: var(--noe-action); }
@@ -111,36 +105,11 @@
 }
 
 .noe-blz-pulse,
-.noe-mstep__box[data-state="running"],
 .noe-fleet__dot[data-active="true"] {
   animation: noe-t3-running 2s ease-in-out infinite;
 }
 
 /* Checklist markers are text. Draw the two strokes in place of the glyph. */
-@media (prefers-reduced-motion: no-preference) {
-  .noe-mstep__box[data-state="done"] {
-    font-size: 0;
-  }
-
-  .noe-mstep__box[data-state="done"]::before {
-    content: "";
-    grid-area: 1 / 1;
-    width: 5px;
-    height: 10px;
-    border: solid currentColor;
-    border-width: 0 2px 2px 0;
-    transform: translateY(-1px) rotate(45deg);
-    animation: noe-t3-check-draw 200ms ease-out;
-  }
-}
-
-.noe-mstep__box[data-state="running"] {
-  position: relative;
-  box-shadow: 0 0 0 2px color-mix(in oklab, var(--noe-status-working) 28%, transparent);
-  transition:
-    box-shadow var(--noe-t3-dur-mid) var(--noe-t3-ease),
-    border-color var(--noe-t3-dur-fast) var(--noe-t3-ease);
-}
 
 .noe-mission__seg,
 .noe-fleet__meterfill,
@@ -159,10 +128,6 @@
 .noe-btn:hover:not(:disabled),
 .noe-btn:active:not(:disabled),
 .noe-blz-touch,
-button.noe-mstep__box,
-.noe-home__fleet a,
-.noe-projgroup__count,
-.noe-projlist__item,
 .noe-team__current,
 .noe-homebot,
 .noe-sidepane__tab,
@@ -174,15 +139,8 @@ button.noe-mstep__box,
     transform 90ms var(--noe-t3-ease);
 }
 
-.noe-projlist__item:hover,
-.noe-app__link:hover {
-  transform: translateX(2px);
-}
-
 button.noe-blz-touch:active:not(:disabled),
-button.noe-mstep__box:active:not(:disabled),
 .noe-btn:active:not(:disabled),
-.noe-projlist__item:active,
 .noe-settings__tab:active {
   transform: scale(0.98);
 }
@@ -227,110 +185,15 @@ button.noe-mstep__box:active:not(:disabled),
  * 7. Project groups, Home fleet summary and settings search
  * ========================================================================= */
 
-.noe-projgroup__toggle {
-  display: flex;
-  align-items: center;
-  gap: var(--noe-space-2);
-  width: 100%;
-  min-height: 32px;
-  padding: 0 var(--noe-space-2);
-  border-radius: var(--noe-radius-sm);
-  color: var(--noe-text-muted);
-  font-size: var(--noe-text-xs);
-  font-weight: 600;
-}
-
-.noe-projgroup__toggle:hover {
-  color: var(--noe-text);
-  background-color: var(--noe-surface-2);
-}
-
-.noe-projgroup__chevron {
-  width: 6px;
-  height: 6px;
-  border: solid currentColor;
-  border-width: 0 1.5px 1.5px 0;
-  transform: rotate(-45deg);
-  transition: transform var(--noe-t3-dur-fast) var(--noe-t3-ease);
-}
-
-.noe-projgroup__toggle[aria-expanded="true"] .noe-projgroup__chevron {
-  transform: rotate(45deg);
-}
-
-.noe-projgroup__count,
-.noe-projlist__workers {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 3px;
-  min-width: 20px;
-  padding: 1px 5px;
-  border-radius: var(--noe-radius-pill);
-  background: var(--noe-surface-2);
-}
-
-.noe-projgroup__count {
-  margin-inline-start: auto;
-}
-
-.noe-projgroup__toggle:hover .noe-projgroup__count,
-.noe-projgroup__toggle[aria-expanded="false"] .noe-projgroup__count {
-  background-color: var(--noe-surface-3);
-  color: var(--noe-text);
-}
-
-.noe-projlist__workers {
-  color: var(--noe-action);
-  background: color-mix(in oklab, var(--noe-action) 12%, transparent);
-}
-
-.noe-projlist__meta {
-  flex-wrap: wrap;
-}
-
-.noe-projlist__item .noe-projlist__needs {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--noe-space-1-5);
-  padding-inline: var(--noe-space-2);
-  color: var(--noe-needs-you);
-  background: color-mix(in oklab, var(--noe-needs-you) 14%, transparent);
-}
-
-.noe-projlist__needs .noe-blz-needs-pill__diamond {
-  width: 6px;
-  height: 6px;
-}
-
 .noe-search-hit:not(:focus-visible) {
   outline: 2px solid transparent;
   outline-offset: -2px;
   animation: noe-t3-search-pulse 650ms ease-in-out 2;
 }
 
-@media (max-width: 720px) {
-  .noe-projgroup__toggle {
-    min-height: 44px;
-    display: inline-flex;
-    align-items: center;
-  }
-}
-
 /* ============================================================================
  * 8. Timeline keyframes (the composer card lives in composer-context.css)
  * ========================================================================= */
-
-@keyframes noe-t3-accordion-in {
-  from {
-    opacity: 0;
-    transform: translateY(-3px);
-  }
-  to {
-    opacity: 1;
-    transform: translateY(0);
-  }
-}
 
 @keyframes noe-t3-jump-in {
   from {
@@ -738,8 +601,6 @@ button.noe-mstep__box:active:not(:disabled),
 
   .noe-app button:active,
   .noe-btn:active,
-  .noe-projlist__item:hover,
-  .noe-projlist__item:active,
   .noe-settings__tab:active,
   .noe-bmsg__copy:active,
   .noe-stream__jump:hover,
@@ -758,12 +619,6 @@ button.noe-mstep__box:active:not(:disabled),
   scroll-behavior: auto !important;
 }
 
-.noe-app[data-motion="reduce"] :is(
-  button:active,
-  .noe-projlist__item:hover,
-  .noe-projlist__item:active,
-  .noe-stream__jump:hover,
-  .noe-stream__jump:active
-) {
+.noe-app[data-motion="reduce"] :is(button:active, .noe-stream__jump:hover, .noe-stream__jump:active) {
   transform: none !important;
 }

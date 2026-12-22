@@ -48,15 +48,12 @@
   .noe-settings .noe-settings__body .noe-settings__head p { grid-column: 1 / -1; }
 }
 
-
 .noe-botpage .noe-checklist__chevron { margin-left: 0; }
-.noe-audit-actor { display: block; margin-top: 2px; }
 @media (max-width: 860px) {
   /* The mobile bar carries the inbox title and project creation action; the status chips stay. */
   .noe-home .noe-home__head > :not(.noe-home__chips) { display: none; }
   .noe-home .noe-home__head:not(:has(.noe-home__chips)) { display: none; }
 }
-
 
 .noe-inbox-folder:has(.noe-rail-row.is-active) { background: var(--noe-surface-3); border-radius: 7px; }
 .noe-inbox-folder .noe-rail-row.is-active { background: transparent; }

@@ -92,30 +92,30 @@ html.dark {
 
 /* blazorblueprint.css ships Tailwind preflight in @layer base, which zeroes margins and list markers. Noe's
    unlayered sheets win wherever they style an element; rendered Markdown and prose keep readable defaults here. */
-:where(.noe-md, .noe-mdcode__text, .noe-prose) :where(p, ul, ol, pre, blockquote, table) {
+:where(.noe-md, .noe-mdcode__text) :where(p, ul, ol, pre, blockquote, table) {
   margin-block: 0 var(--noe-space-3);
 }
 
-:where(.noe-md, .noe-mdcode__text, .noe-prose) :where(ul) {
+:where(.noe-md, .noe-mdcode__text) :where(ul) {
   list-style: disc;
   padding-inline-start: 1.25rem;
 }
 
-:where(.noe-md, .noe-mdcode__text, .noe-prose) :where(ol) {
+:where(.noe-md, .noe-mdcode__text) :where(ol) {
   list-style: decimal;
   padding-inline-start: 1.5rem;
 }
 
-:where(.noe-md, .noe-mdcode__text, .noe-prose) :where(h1, h2, h3, h4) {
+:where(.noe-md, .noe-mdcode__text) :where(h1, h2, h3, h4) {
   margin-block: var(--noe-space-4) var(--noe-space-2);
   font-weight: 600;
   line-height: var(--noe-leading-tight);
 }
 
-:where(.noe-md, .noe-mdcode__text, .noe-prose) :where(h1) { font-size: var(--noe-text-xl); }
-:where(.noe-md, .noe-mdcode__text, .noe-prose) :where(h2) { font-size: var(--noe-text-lg); }
-:where(.noe-md, .noe-mdcode__text, .noe-prose) :where(a) { color: var(--noe-action); text-decoration: underline; text-underline-offset: 2px; }
-:where(.noe-md, .noe-mdcode__text, .noe-prose) > :last-child { margin-block-end: 0; }
+:where(.noe-md, .noe-mdcode__text) :where(h1) { font-size: var(--noe-text-xl); }
+:where(.noe-md, .noe-mdcode__text) :where(h2) { font-size: var(--noe-text-lg); }
+:where(.noe-md, .noe-mdcode__text) :where(a) { color: var(--noe-action); text-decoration: underline; text-underline-offset: 2px; }
+:where(.noe-md, .noe-mdcode__text) > :last-child { margin-block-end: 0; }
 
 /* Touch targets: Bb tabs, menu items and options reach 44px on coarse pointers without changing desktop density.
    (Bb buttons: use ButtonSize.Default/Large or ButtonSize.Icon for touch-first controls.) */

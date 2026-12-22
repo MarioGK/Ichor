@@ -1,6 +1,5 @@
 /* Command palette + keyboard shortcuts (CommandPalette.razor, KeyboardShortcutsSettings.razor, /js/noe-shortcuts.js).
- * The palette surface matches BlazorBlueprint popovers (blueprint-theme.css tokens); tokens only, no theme switch.
- * noe.css also styles a legacy `.noe-palette` <dialog> (NoeCommandPalette); every property it sets is restated here. */
+ * The palette surface matches BlazorBlueprint popovers (blueprint-theme.css tokens); tokens only, no theme switch. */
 
 .noe-palette-overlay {
   -webkit-backdrop-filter: blur(2px);

@@ -52,43 +52,6 @@
     white-space: nowrap;
   }
 
-  .noe-app__status {
-    flex: 0 0 6px;
-    height: 6px;
-    border-radius: 50%;
-    background: var(--noe-status-idle);
-  }
-
-  .noe-app__status[data-status="Live"] {
-    background: var(--noe-verified);
-  }
-
-  .noe-app__status[data-status="Working"] {
-    background: var(--noe-status-working);
-  }
-
-  .noe-app__metrics {
-    display: inline-flex;
-    align-items: center;
-    gap: 3px;
-    flex: none;
-    padding: 3px 6px;
-    border-radius: var(--noe-radius-pill);
-    color: var(--noe-text-muted);
-    background: var(--noe-surface-2);
-    font: 500 0.6875rem/1.2 var(--noe-font-mono);
-    letter-spacing: normal;
-  }
-
-  .noe-app__metrics .noe-icon {
-    width: 13px;
-    height: 13px;
-  }
-
-  .noe-app__metrics .noe-icon ~ .noe-icon {
-    margin-left: 4px;
-  }
-
   body:has(.noe-app[data-nav-open="true"], .noe-botpage[data-pane-open="true"]),
   .noe-app[data-nav-open="true"] .noe-app__main,
   .noe-app__main:has(.noe-botpage[data-pane-open="true"]) {
@@ -99,11 +62,6 @@
   .noe-app__nav :is(a, button) {
     min-height: 44px;
     min-width: 44px;
-  }
-
-  .noe-projlist__meta {
-    flex-wrap: wrap;
-    row-gap: 2px;
   }
 
   .noe-app__scrim:not([hidden]),
