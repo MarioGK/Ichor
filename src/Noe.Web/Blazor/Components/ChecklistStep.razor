@@ -4,7 +4,7 @@
 <li class="noe-mstep" data-state="@StateToken" data-work-item-id="@Item.WorkItemId"
     aria-current="@(IsCurrent ? "step" : null)">
     <span class="noe-mstep__icon" data-state="@StateToken" aria-hidden="true">
-        <NoeIcon Name="@StatusIcon(Item.Status)" Size="NoeSize.Sm" Class="@(Item.Status == WorkItemStatus.Running ? "noe-sp-spin" : null)" />
+        <NoeIcon Name="@StatusIcon(Item.Status)" Size="NoeSize.Sm" Class="@(Item.Status == WorkItemStatus.Running ? "noe-spin" : null)" />
     </span>
     <div class="noe-mstep__main">
         <div class="noe-mstep__line">
@@ -99,7 +99,7 @@
 
     /// <summary>
     /// The one status icon per work-item state (Noe conventions): done circle-check, running loader-circle (spun by
-    /// <c>.noe-sp-spin</c>), queued circle-dashed, needs you circle-alert, failed circle-x, to do circle.
+    /// <c>.noe-spin</c>), queued circle-dashed, needs you circle-alert, failed circle-x, to do circle.
     /// </summary>
     internal static string StatusIcon(WorkItemStatus status) => status switch
     {

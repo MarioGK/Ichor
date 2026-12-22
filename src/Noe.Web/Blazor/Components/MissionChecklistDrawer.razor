@@ -111,7 +111,7 @@
                                 <NoeIcon Name="chevron-down" Size="NoeSize.Xs" Class="noe-checklist__chevron noe-mission__chevron" />
                             </button>
                         </h3>
-                        <BbBadge Variant="@MissionBadge(missionState)" Class="noe-mission__status" data-state="@missionState" aria-hidden="true"><NoeIcon Name="@MissionIcon(missionState)" Size="NoeSize.Xs" Class="@(missionState == "running" ? "noe-sp-spin" : null)" />@status</BbBadge>
+                        <BbBadge Variant="@MissionBadge(missionState)" Class="noe-mission__status" data-state="@missionState" aria-hidden="true"><NoeIcon Name="@MissionIcon(missionState)" Size="NoeSize.Xs" Class="@(missionState == "running" ? "noe-spin" : null)" />@status</BbBadge>
                     </header>
                     <div class="noe-mission__segments" aria-hidden="true">
                         @for (var i = 0; i < mission.Steps.Count; i++)

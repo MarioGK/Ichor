@@ -200,7 +200,7 @@
                                                 }
                                                 @if (sub.ApiBaseUrl is { Length: > 0 } url)
                                                 {
-                                                    <span class="noe-blz-mono noe-settings__truncate" title="@url">@url</span>
+                                                    <span class="noe-blz-mono noe-truncate" title="@url">@url</span>
                                                 }
                                                 @if (sub.HasCredential)
                                                 {
@@ -412,9 +412,9 @@
                                     <SettingsItem Title="@team.Name" data-current="@(team.IsCurrent ? "true" : null)" @key="team.TeamId">
                                         <Media>@NoeUiFormat.Monogram(team.Name)</Media>
                                         <ChildContent>
-                                            <span class="noe-settings__metaitem"><NoeIcon Name="users" Size="NoeSize.Xs" /><span class="noe-num">@team.MemberCount</span> @(team.MemberCount == 1 ? "member" : "members")</span>
-                                            <span class="noe-settings__metaitem"><NoeIcon Name="folder" Size="NoeSize.Xs" /><span class="noe-num">@team.ProjectCount</span> @(team.ProjectCount == 1 ? "project" : "projects")</span>
-                                            <span class="noe-settings__metaitem"><NoeIcon Name="@SettingsIcons.Role(team.MyRole.ToString())" Size="NoeSize.Xs" />@team.MyRole</span>
+                                            <span class="noe-meta__item"><NoeIcon Name="users" Size="NoeSize.Xs" /><span class="noe-num">@team.MemberCount</span> @(team.MemberCount == 1 ? "member" : "members")</span>
+                                            <span class="noe-meta__item"><NoeIcon Name="folder" Size="NoeSize.Xs" /><span class="noe-num">@team.ProjectCount</span> @(team.ProjectCount == 1 ? "project" : "projects")</span>
+                                            <span class="noe-meta__item"><NoeIcon Name="@SettingsIcons.Role(team.MyRole.ToString())" Size="NoeSize.Xs" />@team.MyRole</span>
                                         </ChildContent>
                                         <Actions>
                                             @if (team.IsCurrent)
@@ -531,8 +531,8 @@
                                         {
                                             <SettingsItem Icon="folder-git-2" Title="@repo.Alias" Mono="true" @key="repo.RepoId">
                                                 <ChildContent>
-                                                    <span class="noe-settings__metaitem noe-blz-mono"><NoeIcon Name="hard-drive" Size="NoeSize.Xs" /><span class="noe-settings__truncate" title="@repo.LocalPath">@repo.LocalPath</span></span>
-                                                    <span class="noe-settings__metaitem noe-blz-mono"><NoeIcon Name="git-branch" Size="NoeSize.Xs" />@repo.DefaultBranch</span>
+                                                    <span class="noe-meta__item noe-blz-mono"><NoeIcon Name="hard-drive" Size="NoeSize.Xs" /><span class="noe-truncate" title="@repo.LocalPath">@repo.LocalPath</span></span>
+                                                    <span class="noe-meta__item noe-blz-mono"><NoeIcon Name="git-branch" Size="NoeSize.Xs" />@repo.DefaultBranch</span>
                                                 </ChildContent>
                                                 <Actions>
                                                     @if (repo.IsPrimary) { <BbBadge Variant="BadgeVariant.SoftInfo"><NoeIcon Name="star" Size="NoeSize.Xs" />primary</BbBadge> }
@@ -595,8 +595,8 @@
                                             <ChildContent>
                                                 <BbBadge Variant="BadgeVariant.Secondary">@secret.Scope</BbBadge>
                                                 <span class="noe-blz-mono">v@(secret.Version)</span>
-                                                <span class="noe-settings__metaitem"><NoeIcon Name="history" Size="NoeSize.Xs" />Rotated <span class="noe-num">@secret.RotatedDaysAgo</span> d ago</span>
-                                                <span class="noe-settings__metaitem"><NoeIcon Name="bot" Size="NoeSize.Xs" />Used by <span class="noe-blz-mono">@secret.LastUsedBy</span></span>
+                                                <span class="noe-meta__item"><NoeIcon Name="history" Size="NoeSize.Xs" />Rotated <span class="noe-num">@secret.RotatedDaysAgo</span> d ago</span>
+                                                <span class="noe-meta__item"><NoeIcon Name="bot" Size="NoeSize.Xs" />Used by <span class="noe-blz-mono">@secret.LastUsedBy</span></span>
                                             </ChildContent>
                                         </SettingsItem>
                                     }
@@ -620,7 +620,7 @@
                                     {
                                         <SettingsItem Icon="wand-sparkles" Title="@skill.Name">
                                             <ChildContent>
-                                                <span class="noe-settings__metaitem"><NoeIcon Name="package" Size="NoeSize.Xs" />@skill.Origin</span>
+                                                <span class="noe-meta__item"><NoeIcon Name="package" Size="NoeSize.Xs" />@skill.Origin</span>
                                                 <span class="noe-blz-mono">@skill.Version · @skill.ShortDigest</span>
                                             </ChildContent>
                                             <Actions>@foreach (var permission in skill.Permissions) { <BbBadge Variant="BadgeVariant.Outline"><NoeIcon Name="shield" Size="NoeSize.Xs" />@permission</BbBadge> }</Actions>
@@ -646,8 +646,8 @@
                                     {
                                         <SettingsItem Icon="plug-zap" Title="@server.Name" data-enabled="@(server.Enabled ? "true" : "false")">
                                             <ChildContent>
-                                                <span class="noe-settings__metaitem noe-blz-mono"><NoeIcon Name="arrow-left-right" Size="NoeSize.Xs" />@server.Transport</span>
-                                                <span class="noe-settings__metaitem"><NoeIcon Name="wrench" Size="NoeSize.Xs" /><span class="noe-num">@server.ToolCount</span> tools</span>
+                                                <span class="noe-meta__item noe-blz-mono"><NoeIcon Name="arrow-left-right" Size="NoeSize.Xs" />@server.Transport</span>
+                                                <span class="noe-meta__item"><NoeIcon Name="wrench" Size="NoeSize.Xs" /><span class="noe-num">@server.ToolCount</span> tools</span>
                                             </ChildContent>
                                             <Actions><SettingsStatusBadge Tone="@(server.Enabled ? "success" : "off")">@(server.Enabled ? "Enabled" : "Disabled")</SettingsStatusBadge></Actions>
                                         </SettingsItem>
@@ -672,7 +672,7 @@
                                 @foreach (var invite in invites.Rows)
                                 {
                                     <SettingsItem Icon="mail" Title="@invite.HandleOrEmail" data-pending="true">
-                                        <ChildContent><span class="noe-settings__metaitem"><NoeIcon Name="user-plus" Size="NoeSize.Xs" />Invited by @invite.CreatedBy</span></ChildContent>
+                                        <ChildContent><span class="noe-meta__item"><NoeIcon Name="user-plus" Size="NoeSize.Xs" />Invited by @invite.CreatedBy</span></ChildContent>
                                         <Actions><SettingsStatusBadge Tone="pending">@invite.Role · pending</SettingsStatusBadge></Actions>
                                     </SettingsItem>
                                 }
@@ -692,7 +692,7 @@
                                     {
                                         <SettingsItem Icon="link" Title="@share.Title" data-revoked="@(share.Revoked ? "true" : "false")">
                                             <ChildContent>
-                                                <span class="noe-settings__truncate" title="@share.PublicPath">@share.PublicPath</span><NoeCopyButton IconOnly="true" Label="Copy share path" Class="noe-settings__copy" />
+                                                <span class="noe-truncate" title="@share.PublicPath">@share.PublicPath</span><NoeCopyButton IconOnly="true" Label="Copy share path" Class="noe-settings__copy" />
                                                 <span>@share.HmacPrefix…</span>
                                             </ChildContent>
                                             <Actions><SettingsStatusBadge Tone="@(share.Revoked ? "danger" : "success")">@(share.Revoked ? "Revoked" : "Active")</SettingsStatusBadge></Actions>

@@ -5,7 +5,7 @@
         @foreach (var (name, label, icon, options) in ChatFields)
         {
             <BbField>
-                <BbFieldLabel For="@($"noe-pref-{name}")" Class="noe-settings__iconlabel"><NoeIcon Name="@icon" Size="NoeSize.Xs" />@label</BbFieldLabel>
+                <BbFieldLabel For="@($"noe-pref-{name}")" Class="noe-iconlabel"><NoeIcon Name="@icon" Size="NoeSize.Xs" />@label</BbFieldLabel>
                 <BbNativeSelect TValue="string" Id="@($"noe-pref-{name}")" data-preference="@name">
                     @foreach (var (value, text) in options)
                     {
@@ -15,7 +15,7 @@
             </BbField>
         }
         <BbField>
-            <BbFieldLabel For="noe-pref-fontSize" Class="noe-settings__iconlabel"><NoeIcon Name="type" Size="NoeSize.Xs" />Editor text size</BbFieldLabel>
+            <BbFieldLabel For="noe-pref-fontSize" Class="noe-iconlabel"><NoeIcon Name="type" Size="NoeSize.Xs" />Editor text size</BbFieldLabel>
             <BbNativeSelect TValue="string" Id="noe-pref-fontSize" data-preference="fontSize">
                 @foreach (var size in new[] { 12, 13, 14, 16, 18, 20 })
                 {
@@ -32,7 +32,7 @@
         @foreach (var (name, label, icon, options) in DiffFields)
         {
             <BbField>
-                <BbFieldLabel For="@($"noe-pref-{name}")" Class="noe-settings__iconlabel"><NoeIcon Name="@icon" Size="NoeSize.Xs" />@label</BbFieldLabel>
+                <BbFieldLabel For="@($"noe-pref-{name}")" Class="noe-iconlabel"><NoeIcon Name="@icon" Size="NoeSize.Xs" />@label</BbFieldLabel>
                 <BbNativeSelect TValue="string" Id="@($"noe-pref-{name}")" data-preference="@name">
                     @foreach (var (value, text) in options)
                     {

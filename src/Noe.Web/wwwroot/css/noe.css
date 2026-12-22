@@ -215,12 +215,6 @@ pre {
   color: var(--noe-text-faint);
 }
 
-.noe-truncate {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
 .noe-icon {
   width: 16px;
   height: 16px;

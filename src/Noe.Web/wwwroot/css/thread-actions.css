@@ -50,7 +50,7 @@
   color: var(--noe-text-faint);
 }
 
-/* Status icons: working spins (app-shell .noe-rail-spin), waiting asks, failed stops. Scoped through the row so they
+/* Status icons: working spins (app-shell .noe-spin), waiting asks, failed stops. Scoped through the row so they
    win over the shared "rail icons are faint" rule. */
 .noe-thread-row .noe-rail-row .noe-thread-flag--status {
   color: var(--noe-status-working);

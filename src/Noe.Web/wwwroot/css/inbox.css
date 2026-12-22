@@ -26,7 +26,7 @@
 .noe-rail-row.is-active, .noe-settings .noe-settings__tab.is-active {
   background: var(--noe-surface-3); color: var(--noe-text); box-shadow: none;
 }
-.noe-app :is(.noe-rail-row,.noe-settings__tab,.noe-homebot):focus-visible { outline: 2px solid var(--noe-action); outline-offset: -2px; }
+.noe-app :is(.noe-rail-row,.noe-settings__tab):focus-visible { outline: 2px solid var(--noe-action); outline-offset: -2px; }
 .noe-settings .noe-settings__body .noe-settings__head { display: grid; grid-template-columns: 1fr auto; gap: 4px 8px; margin-bottom: 16px; }
 .noe-settings__body .noe-settings__head p { grid-row: 2; }
 .noe-settings__body .noe-settings__head button { grid-area: 1 / 2 / 3 / 3; }

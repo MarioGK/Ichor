@@ -10,7 +10,7 @@
             {
                 var title = cliGroup ? "Connect a provider CLI" : "Connect with an API key or endpoint";
                 <BbAccordionItem Value="@(cliGroup ? "cli" : "key")">
-                    <BbAccordionTrigger><span class="noe-settings__iconlabel"><NoeIcon Name="@(cliGroup ? "terminal" : "key-round")" Size="NoeSize.Sm" />@title</span></BbAccordionTrigger>
+                    <BbAccordionTrigger><span class="noe-iconlabel"><NoeIcon Name="@(cliGroup ? "terminal" : "key-round")" Size="NoeSize.Sm" />@title</span></BbAccordionTrigger>
                     <BbAccordionContent ForceMount="false">
                         <div class="noe-grid-auto" role="group" aria-label="@title">
                             @foreach (var choice in Choices.Where(c => IsCli(c) == cliGroup))
@@ -39,7 +39,7 @@
         var cli = IsCli(choice);
         <form class="noe-connect" @key="choice" @onsubmit="SubmitAsync" @onsubmit:preventDefault>
             <fieldset disabled="@_busy">
-                <legend class="noe-section__title noe-settings__iconlabel">
+                <legend class="noe-section__title noe-iconlabel">
                     <span><ProviderBrand Provider="@choice.Key" Fallback="@(custom ? "server" : "key-round")" /></span>
                     @(_reAuth is not null ? $"Sign in · {_reAuth.DisplayName}" : $"Connect {choice.Name}")
                 </legend>
@@ -72,7 +72,7 @@
                     }
                     <BbAccordion>
                         <BbAccordionItem Value="more">
-                            <BbAccordionTrigger><span class="noe-settings__iconlabel"><NoeIcon Name="download" Size="NoeSize.Xs" />Import an existing OpenCode connection</span></BbAccordionTrigger>
+                            <BbAccordionTrigger><span class="noe-iconlabel"><NoeIcon Name="download" Size="NoeSize.Xs" />Import an existing OpenCode connection</span></BbAccordionTrigger>
                             <BbAccordionContent ForceMount="false">
                                 <div class="noe-stack">
                             <p class="noe-help">Run this on your computer after signing in with OpenCode. Replace the provider name as needed. Paste the export only in the private field below.</p>
@@ -181,7 +181,7 @@
                             <BbFieldLabel For="noe-connect-key">API key @(custom ? "(optional)" : "")</BbFieldLabel>
                             @if (choice.Link is { } link)
                             {
-                                <a href="@link" target="_blank" rel="noopener noreferrer" class="noe-settings__iconlabel">Get a key<NoeIcon Name="external-link" Size="NoeSize.Xs" /></a>
+                                <a href="@link" target="_blank" rel="noopener noreferrer" class="noe-iconlabel">Get a key<NoeIcon Name="external-link" Size="NoeSize.Xs" /></a>
                             }
                         </div>
                         <BbInput Id="noe-connect-key" Type="InputType.Password" Required="@(!custom)" autocomplete="off"
@@ -217,7 +217,7 @@
                     }
                     <BbAccordion>
                         <BbAccordionItem Value="more">
-                            <BbAccordionTrigger><span class="noe-settings__iconlabel"><NoeIcon Name="sliders-horizontal" Size="NoeSize.Xs" />Advanced settings</span></BbAccordionTrigger>
+                            <BbAccordionTrigger><span class="noe-iconlabel"><NoeIcon Name="sliders-horizontal" Size="NoeSize.Xs" />Advanced settings</span></BbAccordionTrigger>
                             <BbAccordionContent ForceMount="false">
                                 <div class="noe-stack">
                             @if (custom || choice.Key == "openai")

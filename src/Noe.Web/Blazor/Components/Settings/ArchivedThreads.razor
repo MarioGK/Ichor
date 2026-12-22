@@ -43,7 +43,7 @@
             @foreach (var item in results)
             {
                 <SettingsItem Icon="message-square" Title="@item.Row.Title" Href="@item.Row.Href" @key="(item.Project.ProjectId, item.Row.Thread.ThreadId)">
-                    <ChildContent><span class="noe-settings__metaitem"><NoeIcon Name="folder" Size="NoeSize.Xs" />@item.Project.Name</span></ChildContent>
+                    <ChildContent><span class="noe-meta__item"><NoeIcon Name="folder" Size="NoeSize.Xs" />@item.Project.Name</span></ChildContent>
                     <Actions>
                         <BbButton Variant="ButtonVariant.Outline" Size="ButtonSize.Small" Class="noe-blz-touch"
                                   AriaLabel="@($"Restore {item.Row.Title}")" Disabled="_restoring"

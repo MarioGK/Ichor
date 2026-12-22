@@ -1,33 +1,34 @@
 @* Inline Needs You approval / answer card (Bot stream, Home queue, project panel). *@
-<article class="noe-needscard" data-kind="@Request.Kind.ToString().ToLowerInvariant()" data-urgent="@(Request.Urgent ? "true" : "false")"
-         data-busy="@(_busy ? "true" : null)" aria-labelledby="@($"ny-{_id}")" aria-busy="@(_busy ? "true" : null)">
-    <header class="noe-needscard__head">
-        <span class="noe-needscard__kind">
-            <span class="noe-needscard__kindicon" aria-hidden="true"><NoeIcon Name="@KindIcon(Request.Kind)" Size="NoeSize.Sm" /></span>@KindLabel(Request.Kind)
-        </span>
-        @if (ShowProject)
+<BbCard Class="noe-bbcard noe-needscard" role="article" data-kind="@Request.Kind.ToString().ToLowerInvariant()" data-urgent="@(Request.Urgent ? "true" : "false")"
+        aria-labelledby="@($"ny-{_id}")" aria-busy="@(_busy ? "true" : null)">
+    <BbCardHeader>
+        <div class="noe-cluster">
+            <BbBadge Variant="BadgeVariant.SoftWarning"><NoeIcon Name="@KindIcon(Request.Kind)" Size="NoeSize.Xs" />@KindLabel(Request.Kind)</BbBadge>
+            @if (Request.Urgent)
+            {
+                <BbBadge Variant="BadgeVariant.SoftDestructive"><NoeIcon Name="flame" Size="NoeSize.Xs" />Urgent</BbBadge>
+            }
+            @if (ShowProject)
+            {
+                <BbButton Variant="ButtonVariant.Ghost" Size="ButtonSize.Small" Class="noe-blz-touch noe-needscard__project" Href="@ConversationHref" AriaLabel="@($"Open conversation in {Request.ProjectSlug}")">
+                    <span class="noe-truncate">@Request.ProjectSlug</span><NoeIcon Name="arrow-up-right" Size="NoeSize.Xs" />
+                </BbButton>
+            }
+        </div>
+        <BbCardTitle As="h3" id="@($"ny-{_id}")">@Request.Title</BbCardTitle>
+        @if (!string.IsNullOrWhiteSpace(Request.Summary))
         {
-            <a class="noe-needscard__project" href="@ConversationHref" aria-label="@($"Open conversation in {Request.ProjectSlug}")">
-                <NoeIcon Name="folder" Size="NoeSize.Xs" /><span class="noe-needscard__slug">@Request.ProjectSlug</span><NoeIcon Name="arrow-up-right" Size="NoeSize.Xs" />
-            </a>
+            <BbCardDescription>@Request.Summary</BbCardDescription>
         }
-        @if (Request.Urgent)
-        {
-            <BbBadge Variant="BadgeVariant.SoftDestructive" Class="noe-needscard__urgent"><NoeIcon Name="flame" Size="NoeSize.Xs" />Urgent</BbBadge>
-        }
-    </header>
-    <h3 id="@($"ny-{_id}")" class="noe-needscard__title">@Request.Title</h3>
-    @if (!string.IsNullOrWhiteSpace(Request.Summary))
-    {
-        <p class="noe-needscard__summary">@Request.Summary</p>
-    }
+    </BbCardHeader>
+    <BbCardContent Class="noe-needscard__body">
     @if (Request.State == NeedsYouState.Claimed && Request.ClaimedByUserId is { } claimant && claimant != State.Viewer?.UserId)
     {
-        <p class="noe-needscard__claimed"><NoeIcon Name="user-check" Size="NoeSize.Sm" />Claimed by a teammate</p>
+        <p class="noe-help noe-iconlabel"><NoeIcon Name="user-check" Size="NoeSize.Sm" />Claimed by a teammate</p>
     }
     else if (Request.Kind is NeedsYouKind.Approval or NeedsYouKind.Policy)
     {
-        <div class="noe-needscard__actions">
+        <div class="noe-cluster noe-needscard__actions">
             <BbButton Class="noe-blz-touch" Disabled="@_busy" Loading="@(_pending == "approve")"
                       OnClick="@(() => AnswerAsync("approve", "approve"))"><NoeIcon Name="check" Size="NoeSize.Sm" />Approve</BbButton>
             <BbButton Variant="ButtonVariant.Destructive" Class="noe-blz-touch" Disabled="@_busy" Loading="@(_pending == "deny")"
@@ -36,38 +37,39 @@
     }
     else if (Request.Kind is NeedsYouKind.Secret or NeedsYouKind.OAuth)
     {
-        <p class="noe-needscard__summary">Open the Vault to provide this securely — secrets are never typed into chat.</p>
-        <div class="noe-needscard__actions">
+        <p class="noe-help">Open the Vault to provide this securely — secrets are never typed into chat.</p>
+        <div class="noe-cluster noe-needscard__actions">
             <BbButton Href="/settings/vault" Class="noe-blz-touch"><NoeIcon Name="key-round" Size="NoeSize.Sm" />Open Vault</BbButton>
         </div>
     }
     else if (OnReply.HasDelegate)
     {
-        <div class="noe-needscard__actions">
+        <div class="noe-cluster noe-needscard__actions">
             <BbButton Size="ButtonSize.Small" Class="noe-blz-touch noe-reply-btn"
                       OnClick="() => OnReply.InvokeAsync(Request)"><NoeIcon Name="reply" Size="NoeSize.Sm" />Reply to decision</BbButton>
         </div>
     }
     else
     {
-        <div class="noe-needscard__actions">
-            <BbButton Variant="@(_replyOpen ? ButtonVariant.Ghost : ButtonVariant.Default)" Size="ButtonSize.Small" Class="noe-blz-touch noe-reply-btn noe-needscard__reply"
+        <div class="noe-cluster noe-needscard__actions">
+            <BbButton Variant="@(_replyOpen ? ButtonVariant.Ghost : ButtonVariant.Default)" Size="ButtonSize.Small" Class="noe-blz-touch noe-reply-btn"
                       aria-expanded="@(_replyOpen ? "true" : "false")" aria-controls="@($"ny-reply-{_id}")"
-                      OnClick="() => _replyOpen = !_replyOpen">
+                      OnClick="ToggleReply">
                 <NoeIcon Name="@(_replyOpen ? "chevron-up" : "reply")" Size="NoeSize.Sm" />@(_replyOpen ? "Hide reply" : string.IsNullOrWhiteSpace(_answer) ? "Reply" : "Continue reply")
             </BbButton>
         </div>
-        <div id="@($"ny-reply-{_id}")" class="noe-needscard__reply-panel" hidden="@(!_replyOpen)">
-            <form class="noe-needscard__answer" @onsubmit="@(() => AnswerAsync(_answer, "answer"))" @onsubmit:preventDefault>
+        <div id="@($"ny-reply-{_id}")" hidden="@(!_replyOpen)">
+            <form class="noe-stack noe-stack--sm" @onsubmit="@(() => AnswerAsync(_answer, "answer"))" @onsubmit:preventDefault>
                 <label class="noe-sr-only" for="@($"ny-a-{_id}")">Your answer</label>
-                <BbTextarea Id="@($"ny-a-{_id}")" Class="noe-needscard__input" rows="2" Placeholder="Answer the bot…"
+                <BbTextarea @ref="_input" Id="@($"ny-a-{_id}")" rows="2" Placeholder="Answer the bot…"
                             @bind-Value="_answer" UpdateTiming="UpdateTiming.Immediate" Disabled="@_busy" />
                 <BbButton Type="ButtonType.Submit" Class="noe-blz-touch" Loading="@(_pending == "answer")"
                           Disabled="@(_busy || string.IsNullOrWhiteSpace(_answer))"><NoeIcon Name="send" Size="NoeSize.Sm" />Send answer</BbButton>
             </form>
         </div>
     }
-</article>
+    </BbCardContent>
+</BbCard>
 
 @code {
     private static readonly IReadOnlySet<NoeStateArea> NoAreas = new HashSet<NoeStateArea>();
@@ -76,6 +78,8 @@
     private bool _busy;
     private string? _pending;
     private bool _replyOpen;
+    private bool _focusReply;
+    private BbTextarea? _input;
 
     [Parameter, EditorRequired] public NeedsYouSummary Request { get; set; } = default!;
     [Parameter] public EventCallback<NeedsYouSummary> OnReply { get; set; }
@@ -92,6 +96,17 @@
             return project is not null && Request.ThreadId is { } thread && thread != project.BotThreadId
                 ? NoeThreadArrangement.ThreadHref(Request.ProjectSlug, thread) : path;
         }
+    }
+
+    private void ToggleReply() => _focusReply = _replyOpen = !_replyOpen;
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        await base.OnAfterRenderAsync(firstRender);
+        if (!_focusReply || _input is null)
+            return;
+        _focusReply = false;
+        await _input.Element.FocusAsync(preventScroll: true);
     }
 
     private async Task AnswerAsync(string answer, string action)

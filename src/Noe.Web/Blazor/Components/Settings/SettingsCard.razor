@@ -5,7 +5,7 @@
 <BbCard Class="@CardClass" hidden="@(!Show)" data-settings-card="@Key" @attributes="AdditionalAttributes">
     <BbCardHeader>
         <div class="noe-settings-card__head">
-            <BbCardTitle As="h2" id="@TitleId"><span class="noe-settings__iconlabel" tabindex="-1" @ref="_title"><NoeIcon Name="@Icon" Size="NoeSize.Sm" />@Title</span></BbCardTitle>
+            <BbCardTitle As="h2" id="@TitleId"><span class="noe-iconlabel" tabindex="-1" @ref="_title"><NoeIcon Name="@Icon" Size="NoeSize.Sm" />@Title</span></BbCardTitle>
             @if (Actions is not null)
             {
                 <BbCardAction>@Actions</BbCardAction>

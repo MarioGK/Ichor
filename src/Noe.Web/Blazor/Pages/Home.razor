@@ -8,106 +8,82 @@
     <BbButton Variant="ButtonVariant.Ghost" Size="ButtonSize.Icon" Class="noe-blz-touch" AriaLabel="New multi-repo project"
               title="New project" OnClick="() => State.SetNewProjectOpen(true)"><NoeIcon Name="plus" /></BbButton>
 </SectionContent>
-<div class="noe-home">
-    <div class="noe-page noe-home__page">
+<div class="noe-home noe-page">
         <header class="noe-page__header noe-home__head">
-            <div class="noe-home__titlerow">
-                <span class="noe-home__titleicon" aria-hidden="true"><NoeIcon Name="inbox" Size="NoeSize.Lg" /></span>
-                <div class="noe-page__heading">
-                    <h1 class="noe-page__title">Inbox</h1>
-                    @if (State.IsInitialized && State.Viewer is not null)
-                    {
-                        <p class="noe-sr-only noe-home__summary">@Summary</p>
-                    }
-                </div>
+            <div class="noe-cluster noe-home__title">
+                <h1 class="noe-page__title">Inbox</h1>
+                @if (State.IsInitialized && State.Viewer is not null)
+                {
+                    <p class="noe-sr-only">@Summary</p>
+                }
             </div>
             @if (State.IsInitialized && State.Viewer is not null)
             {
-                <div class="noe-home__chips" aria-hidden="true">
+                <div class="noe-cluster noe-home__chips" aria-hidden="true">
                     @if (OpenCount == 0)
                     {
-                        <BbBadge Variant="BadgeVariant.Outline" Class="noe-home__chip" data-chip="clear">
-                            <NoeIcon Name="circle-check" Size="NoeSize.Xs" />All caught up
-                        </BbBadge>
+                        <BbBadge Variant="BadgeVariant.SoftSuccess" data-chip="clear"><NoeIcon Name="circle-check" Size="NoeSize.Xs" />All caught up</BbBadge>
                     }
                     @if (WorkingCount > 0)
                     {
-                        <BbBadge Variant="BadgeVariant.Outline" Class="noe-home__chip noe-num" data-chip="working">
-                            <NoeIcon Name="loader-circle" Size="NoeSize.Xs" Class="noe-home__spin" />@WorkingCount @(WorkingCount == 1 ? "bot" : "bots") working
-                        </BbBadge>
+                        <BbBadge Variant="BadgeVariant.SoftInfo" Class="noe-num" data-chip="working"><NoeIcon Name="loader-circle" Size="NoeSize.Xs" Class="noe-spin" />@WorkingCount @(WorkingCount == 1 ? "bot" : "bots") working</BbBadge>
                     }
                     else if (State.Projects.Count > 0)
                     {
-                        <BbBadge Variant="BadgeVariant.Outline" Class="noe-home__chip" data-chip="idle">
-                            <NoeIcon Name="moon" Size="NoeSize.Xs" />All bots idle
-                        </BbBadge>
+                        <BbBadge Variant="BadgeVariant.Outline" data-chip="idle"><NoeIcon Name="moon" Size="NoeSize.Xs" />All bots idle</BbBadge>
                     }
                 </div>
             }
             <div class="noe-page__actions">
                 <BbButton Variant="ButtonVariant.Outline" Class="noe-blz-touch" AriaLabel="New multi-repo project"
-                          OnClick="() => State.SetNewProjectOpen(true)">
-                    <NoeIcon Name="plus" Size="NoeSize.Sm" />New project
-                </BbButton>
+                          OnClick="() => State.SetNewProjectOpen(true)"><NoeIcon Name="plus" Size="NoeSize.Sm" />New project</BbButton>
             </div>
         </header>
 
         @if (!State.IsInitialized)
         {
-            <div class="noe-home__loading" role="status" aria-label="Loading inbox">
-                <BbSkeleton Class="noe-home__skeleton-title" />
-                <div class="noe-needspanel__list">
-                    <BbSkeleton Class="noe-home__skeleton-card" />
-                    <BbSkeleton Class="noe-home__skeleton-card" />
-                    <BbSkeleton Class="noe-home__skeleton-card" />
+            <div class="noe-stack" role="status" aria-label="Loading inbox">
+                <div class="noe-grid-auto">
+                    <BbSkeleton Height="9rem" />
+                    <BbSkeleton Height="9rem" />
+                    <BbSkeleton Height="9rem" />
                 </div>
-                <div class="noe-home__columns">
-                    <BbSkeleton Class="noe-home__skeleton-list" />
-                    <BbSkeleton Class="noe-home__skeleton-list" />
-                </div>
+                <BbSkeleton Height="12rem" />
             </div>
         }
         else
         {
             @if (State.Viewer is null)
             {
-                <BbAlert Variant="AlertVariant.Warning" Class="noe-home__alert" role="alert">
-                    <BbAlertDescription>
-                        <span class="noe-home__alertbody"><NoeIcon Name="triangle-alert" Size="NoeSize.Sm" />Sign in to see your team's Project Bots.</span>
-                    </BbAlertDescription>
+                <BbAlert Variant="AlertVariant.Warning" role="alert">
+                    <Icon><NoeIcon Name="triangle-alert" Size="NoeSize.Sm" /></Icon>
+                    <ChildContent><BbAlertDescription>Sign in to see your team's Project Bots.</BbAlertDescription></ChildContent>
                 </BbAlert>
             }
 
             @if (State.Catalog is { EnabledModels.Count: 0 } && State.Viewer?.Role == WorkspaceRole.Owner)
             {
-                <BbAlert Variant="AlertVariant.Info" Class="noe-home__alert noe-inbox-connect">
-                    <div class="noe-inbox-connect__body">
-                        <NoeIcon Name="plug" Size="NoeSize.Sm" />
-                        <span>Connect a model to start chatting with your project bots.</span>
-                    </div>
-                    <BbButton Href="/settings/team" Size="ButtonSize.Small" Class="noe-blz-touch noe-inbox-connect__action">
-                        <NoeIcon Name="plug" Size="NoeSize.Sm" />Set up provider
-                    </BbButton>
-                </BbAlert>
+                <BbItem Variant="ItemVariant.Outline" Size="ItemSize.Sm" Class="noe-item noe-inbox-connect">
+                    <BbItemMedia Variant="ItemMediaVariant.Icon"><NoeIcon Name="plug" Size="NoeSize.Sm" /></BbItemMedia>
+                    <BbItemContent Class="noe-item__main"><BbItemTitle>Connect a model to start chatting with your project bots.</BbItemTitle></BbItemContent>
+                    <BbItemActions Class="noe-item__actions"><BbButton Href="/settings/team" Size="ButtonSize.Small" Class="noe-blz-touch">Set up provider</BbButton></BbItemActions>
+                </BbItem>
             }
 
             <NeedsYouPanel />
 
-            <div class="noe-home__columns" data-missions="@(ActiveDigests.Count == 0 ? "none" : null)">
-                <section class="noe-section noe-home__projects" aria-labelledby="noe-home-projects">
-                    <div class="noe-section__header">
-                        <div class="noe-cluster noe-home__sectionhead">
-                            <NoeIcon Name="bot" Class="noe-home__sectionicon" />
-                            <h2 id="noe-home-projects" class="noe-section__title">Project bots</h2>
-                            @if (State.Projects.Count > 0)
-                            {
-                                <BbBadge Variant="BadgeVariant.Secondary" Class="noe-home__count noe-num">@State.Projects.Count</BbBadge>
-                            }
-                        </div>
+                <section class="noe-section noe-home__section" aria-labelledby="noe-home-projects">
+                    <div class="noe-cluster">
+                        <NoeIcon Name="bot" Size="NoeSize.Sm" />
+                        <h2 id="noe-home-projects" class="noe-section__title">Project bots</h2>
+                        @if (State.Projects.Count > 0)
+                        {
+                            <BbBadge Variant="BadgeVariant.Secondary" Class="noe-num">@State.Projects.Count</BbBadge>
+                        }
                     </div>
                     @if (State.Projects.Count == 0)
                     {
-                        <BbEmpty Class="noe-home__empty" Size="EmptySize.Small" Title="No projects yet"
+                        <BbEmpty Size="EmptySize.Small" Title="No projects yet"
                                  Description="Add a project to start working with its bot.">
                             <Icon><NoeIcon Name="folder" /></Icon>
                             <ChildContent>
@@ -117,93 +93,81 @@
                     }
                     else
                     {
-                        <BbCard Class="noe-bbcard noe-home__botcard">
-                            <ul class="noe-home__botlist" role="list">
-                                @foreach (var project in State.Projects.OrderByDescending(static p => p.OpenNeedsYouCount).ThenBy(static p => p.Status).ThenByDescending(static p => p.UpdatedAt))
-                                {
-                                    var digest = State.DigestFor(project.ProjectId);
-                                    string status = project.Status.ToString().ToLowerInvariant();
-                                    <li @key="project.ProjectId">
-                                        <a class="noe-homebot" href="@($"/p/{project.Slug}")" data-status="@status"
-                                           style="--noe-project-accent:@NoeUiFormat.SafeAccent(project.AccentColor)">
-                                            <ProjectAvatar Project="project" Class="noe-projlist__mono noe-homebot__avatar" />
-                                            <span class="noe-homebot__main">
-                                                <span class="noe-homebot__name">@project.Name Bot</span>
-                                                <span class="noe-homebot__meta">
-                                                    <span class="noe-homebot__status" data-status="@status">
-                                                        <NoeIcon Name="@StatusIcon(project.Status)" Size="NoeSize.Xs" Class="@(project.Status == ThreadStatus.Working ? "noe-home__spin" : null)" />@project.Status
-                                                    </span>
-                                                    @if (digest is not null)
-                                                    {
-                                                        <span class="noe-homebot__fact"><NoeIcon Name="folder-git-2" Size="NoeSize.Xs" />@digest.RepositoryCount @(digest.RepositoryCount == 1 ? "repository" : "repositories")</span>
-                                                    }
-                                                    @if (digest?.RunningWorkerCount is > 0)
-                                                    {
-                                                        <span class="noe-homebot__fact"><NoeIcon Name="cpu" Size="NoeSize.Xs" />@digest.RunningWorkerCount running</span>
-                                                    }
-                                                </span>
-                                            </span>
-                                            <time class="noe-faint noe-num noe-homebot__time" datetime="@project.UpdatedAt.ToString("O", CultureInfo.InvariantCulture)">@NoeUiFormat.Relative(project.UpdatedAt, DateTimeOffset.UtcNow)</time>
+                        <div class="noe-grid-auto" role="list">
+                            @foreach (var project in State.Projects.OrderByDescending(static p => p.OpenNeedsYouCount).ThenBy(static p => p.Status).ThenByDescending(static p => p.UpdatedAt))
+                            {
+                                var digest = State.DigestFor(project.ProjectId);
+                                string status = project.Status.ToString().ToLowerInvariant();
+                                <div role="listitem" @key="project.ProjectId">
+                                    <BbItem Href="@($"/p/{project.Slug}")" Variant="ItemVariant.Outline" Size="ItemSize.Sm" Class="noe-homebot" data-status="@status"
+                                            style="@($"--noe-project-accent:{NoeUiFormat.SafeAccent(project.AccentColor)}")">
+                                        <BbItemMedia><ProjectAvatar Project="project" Class="noe-projlist__mono" /></BbItemMedia>
+                                        <BbItemContent Class="noe-item__main">
+                                            <BbItemTitle><span class="noe-truncate">@project.Name Bot</span></BbItemTitle>
+                                            <div class="noe-meta">
+                                                <span class="noe-meta__item" data-status="@status"><NoeIcon Name="@StatusIcon(project.Status)" Size="NoeSize.Xs" Class="@(project.Status == ThreadStatus.Working ? "noe-spin" : null)" />@project.Status</span>
+                                                @if (digest is not null)
+                                                {
+                                                    <span class="noe-meta__item"><NoeIcon Name="folder-git-2" Size="NoeSize.Xs" />@digest.RepositoryCount @(digest.RepositoryCount == 1 ? "repository" : "repositories")</span>
+                                                }
+                                                @if (digest?.RunningWorkerCount is > 0)
+                                                {
+                                                    <span class="noe-meta__item"><NoeIcon Name="cpu" Size="NoeSize.Xs" />@digest.RunningWorkerCount running</span>
+                                                }
+                                                <time class="noe-num" datetime="@project.UpdatedAt.ToString("O", CultureInfo.InvariantCulture)">@NoeUiFormat.Relative(project.UpdatedAt, DateTimeOffset.UtcNow)</time>
+                                            </div>
+                                        </BbItemContent>
+                                        <BbItemActions>
                                             @if (project.OpenNeedsYouCount > 0)
                                             {
-                                                <BbBadge Class="noe-homebot__needs noe-num" aria-label="@($"{project.OpenNeedsYouCount} need you")">@project.OpenNeedsYouCount</BbBadge>
+                                                <BbBadge Class="noe-inbox-count" aria-label="@($"{project.OpenNeedsYouCount} need you")">@project.OpenNeedsYouCount</BbBadge>
                                             }
-                                            <NoeIcon Name="chevron-right" Size="NoeSize.Sm" Class="noe-homebot__chevron" />
-                                        </a>
-                                    </li>
-                                }
-                            </ul>
-                        </BbCard>
+                                            <NoeIcon Name="chevron-right" Size="NoeSize.Sm" />
+                                        </BbItemActions>
+                                    </BbItem>
+                                </div>
+                            }
+                        </div>
                     }
                 </section>
 
-                <section class="noe-section noe-home__missions" aria-labelledby="noe-home-missions">
-                    <div class="noe-section__header">
-                        <div class="noe-cluster noe-home__sectionhead">
-                            <NoeIcon Name="list-checks" Class="noe-home__sectionicon" />
-                            <h2 id="noe-home-missions" class="noe-section__title">Active missions</h2>
-                            @if (ActiveDigests.Count > 0)
-                            {
-                                <BbBadge Variant="BadgeVariant.Secondary" Class="noe-home__count noe-num">@ActiveDigests.Count</BbBadge>
-                            }
-                        </div>
+                <section class="noe-section noe-home__section" aria-labelledby="noe-home-missions">
+                    <div class="noe-cluster">
+                        <NoeIcon Name="list-checks" Size="NoeSize.Sm" />
+                        <h2 id="noe-home-missions" class="noe-section__title">Active missions</h2>
+                        @if (ActiveDigests.Count > 0)
+                        {
+                            <BbBadge Variant="BadgeVariant.Secondary" Class="noe-num">@ActiveDigests.Count</BbBadge>
+                        }
                     </div>
                     @if (ActiveDigests.Count == 0)
                     {
-                        <p class="noe-home__none">No missions running. A mission shows up here while a bot works through a plan.</p>
+                        <p class="noe-section__description">No missions running. A mission shows up here while a bot works through a plan.</p>
                     }
                     else
                     {
-                        <div class="noe-home__missionlist">
+                        <div class="noe-grid-auto noe-home__missionlist">
                             @foreach (var (project, digest) in ActiveDigests)
                             {
-                                <BbCard Class="noe-bbcard noe-home__mission noe-motion-rise" @key="project.ProjectId">
-                                    <BbCardHeader Class="noe-home__missionhead">
-                                        <a class="noe-home__missionlink" href="@($"/p/{project.Slug}")">
-                                            <span class="noe-home__missionicon" aria-hidden="true"><NoeIcon Name="list-checks" Size="NoeSize.Sm" /></span>
-                                            <span class="noe-home__missionname">@project.Name</span>
-                                            <NoeIcon Name="chevron-right" Size="NoeSize.Sm" Class="noe-home__missionchevron" />
-                                        </a>
-                                        <span class="noe-cluster noe-home__missionstats">
+                                <BbCard Class="noe-bbcard" @key="project.ProjectId">
+                                    <BbCardHeader>
+                                        <BbCardTitle As="h3"><a href="@($"/p/{project.Slug}")">@project.Name</a></BbCardTitle>
+                                        <div class="noe-cluster">
                                             <BbBadge Variant="BadgeVariant.Secondary" Class="noe-num" data-stat="active"><NoeIcon Name="list-todo" Size="NoeSize.Xs" />@digest.ActiveWorkItemCount active</BbBadge>
                                             <BbBadge Variant="BadgeVariant.Secondary" Class="noe-num" data-stat="running"><NoeIcon Name="cpu" Size="NoeSize.Xs" />@digest.RunningWorkerCount running</BbBadge>
                                             @if (digest.NeedsYouCount > 0)
                                             {
-                                                <BbBadge Class="noe-home__needsbadge noe-num" data-stat="needs-you"><NoeIcon Name="hand" Size="NoeSize.Xs" />@digest.NeedsYouCount needs you</BbBadge>
+                                                <BbBadge Variant="BadgeVariant.SoftWarning" Class="noe-num" data-stat="needs-you"><NoeIcon Name="hand" Size="NoeSize.Xs" />@digest.NeedsYouCount @(digest.NeedsYouCount == 1 ? "needs" : "need") you</BbBadge>
                                             }
-                                        </span>
+                                        </div>
                                     </BbCardHeader>
-                                    <BbCardContent Class="noe-home__missionbody">
-                                        <NoeMarkdownCodeView Markdown="@digest.DigestMarkdown" />
-                                    </BbCardContent>
+                                    <BbCardContent><NoeMarkdownCodeView Markdown="@digest.DigestMarkdown" /></BbCardContent>
                                 </BbCard>
                             }
                         </div>
                     }
                 </section>
-            </div>
         }
-    </div>
 </div>
 
 @code {

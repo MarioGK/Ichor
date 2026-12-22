@@ -7,7 +7,7 @@
    tab strip, expand / close controls and sheet chrome live only here (the older copies in those sheets were removed).
 
    Icon conventions (NoeIcon): tabs list-checks / files / git-pull-request / git-branch / terminal / brain / calendar-clock;
-   statuses circle-check, loader-circle (.noe-sp-spin), circle-dashed, circle-alert, circle-x, circle-pause; worker cpu,
+   statuses circle-check, loader-circle (.noe-spin), circle-dashed, circle-alert, circle-x, circle-pause; worker cpu,
    evidence shield-check, severity octagon-alert / circle-alert / triangle-alert / info. */
 
 .noe-sidepane {
@@ -271,10 +271,8 @@
 /* ------------------------------------------------------------------ shared pane parts: icons, counts, empty states */
 
 /* loader-circle for running / working states. */
-.noe-sp-spin { animation: noe-blz-spin 1s linear infinite; }
-
 @media (prefers-reduced-motion: reduce) {
-  .noe-sp-spin { animation: none; }
+  .noe-spin { animation: none; }
 }
 
 /* Small section headings with a muted leading icon and an optional BbBadge count. */

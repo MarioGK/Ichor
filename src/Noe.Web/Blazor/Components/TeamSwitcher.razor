@@ -130,7 +130,7 @@
                 @if (!State.IsDemo)
                 {
                     <button type="button" class="noe-team__menuitem noe-team__signout" disabled="@_signingOut" @onclick="SignOutAsync">
-                        <NoeIcon Name="@(_signingOut ? "loader-circle" : "log-out")" Size="NoeSize.Sm" Class="@(_signingOut ? "noe-rail-spin" : null)" />
+                        <NoeIcon Name="@(_signingOut ? "loader-circle" : "log-out")" Size="NoeSize.Sm" Class="@(_signingOut ? "noe-spin" : null)" />
                         <span>@(_signingOut ? "Signing out…" : "Sign out")</span>
                     </button>
                 }

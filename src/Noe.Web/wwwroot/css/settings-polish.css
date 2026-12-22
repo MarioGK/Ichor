@@ -322,40 +322,6 @@
 
 /* SettingsCard: title row with its actions on the right, wrapping on phones. */
 
-/* SettingsItem: actions drop under the text when the row is too narrow for both. */
-.noe-settings__body {
-  --noe-grid-min: 22rem;
-}
-
-/* SettingsCard: title on the left, actions on the right; actions wrap below on phones. */
-.noe-settings-card__head {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--noe-space-2) var(--noe-space-4);
-}
-
-.noe-settings-card__head > div {
-  flex-wrap: wrap;
-}
-
-/* SettingsItem: actions drop under the text when the row is too narrow for both. */
-.noe-settings-item {
-  flex-wrap: wrap;
-}
-
-.noe-settings-item__main {
-  flex: 1 1 8rem;
-  min-width: 0;
-}
-
-.noe-settings-item__actions {
-  flex-wrap: wrap;
-  margin-inline-start: auto;
-  white-space: nowrap;
-}
-
 /* Provider choices are BbItem buttons that fill their grid cell. */
 .noe-provider {
   width: 100%;
@@ -382,48 +348,6 @@
   overflow-wrap: anywhere;
 }
 
-.noe-settings__meta {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--noe-space-1) var(--noe-space-3);
-  min-width: 0;
-  color: var(--noe-text-muted);
-  font-size: var(--noe-text-xs);
-  line-height: var(--noe-leading);
-}
-
-/* An icon + text pair inside row meta (members count, branch, transport…). */
-.noe-settings__metaitem {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--noe-space-1);
-  min-width: 0;
-  max-width: 100%;
-}
-
-.noe-settings__metaitem > .noe-icon,
-.noe-settings__iconlabel > .noe-icon,
-.noe-settings__helpicon > .noe-icon {
-  flex: none;
-  color: var(--noe-text-faint);
-}
-
-/* Long ids and paths: one line with an ellipsis; the full value is in the title tooltip. */
-.noe-settings__truncate {
-  min-width: 0;
-  max-width: 100%;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.noe-settings__iconlabel {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--noe-space-1-5);
-}
-
 .noe-settings__helpicon {
   display: flex;
   align-items: flex-start;
@@ -431,11 +355,11 @@
 }
 
 .noe-settings__helpicon > .noe-icon {
+  flex: none;
   margin-top: 3px;
+  color: var(--noe-text-faint);
 }
 
-/* Badges that carry an icon (status, role, kind). */
-.noe-settings__status[data-tone="off"] .noe-icon,
 /* ------------------------------------------------------------------ forms */
 
 .noe-settings__fields {
@@ -464,17 +388,6 @@
 /* Toggles: label + description on the left, BbSwitch on the right, in one bordered row. */
 
 /* Search inputs inside cards lead with a search icon. */
-
-.noe-settings .noe-settings__inline {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--noe-space-2);
-}
-
-.noe-settings .noe-settings__inline > input {
-  flex: 1 1 14rem;
-  width: auto;
-}
 
 .noe-settings-card__head :has(> .noe-settings__projectselect),
 .noe-settings__projectselect {
@@ -800,10 +713,6 @@
 
   .noe-settings__projectselect {
     min-width: 0;
-  }
-
-  .noe-settings .noe-settings__inline > * {
-    flex: 1 1 100%;
   }
 
   /* Tables reflow into labelled cards. */

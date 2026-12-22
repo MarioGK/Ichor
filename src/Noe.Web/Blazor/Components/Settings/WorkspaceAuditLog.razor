@@ -16,7 +16,7 @@
         <div class="audit-filters">
             <SettingsSearch Id="noe-audit-search" Label="Search audit log" Placeholder="Action, target, or actor" @bind-Value="_query" />
             <BbField>
-                <BbFieldLabel For="noe-audit-outcome" Class="noe-settings__iconlabel"><NoeIcon Name="filter" Size="NoeSize.Xs" />Outcome</BbFieldLabel>
+                <BbFieldLabel For="noe-audit-outcome" Class="noe-iconlabel"><NoeIcon Name="filter" Size="NoeSize.Xs" />Outcome</BbFieldLabel>
                 <BbNativeSelect TValue="string" Id="noe-audit-outcome" Value="@_outcome" ValueChanged="@(value => _outcome = value ?? string.Empty)">
                     <option value="">All outcomes</option>
                     @foreach (var outcome in Entries.Select(entry => entry.Outcome).Distinct(StringComparer.OrdinalIgnoreCase).Order())
