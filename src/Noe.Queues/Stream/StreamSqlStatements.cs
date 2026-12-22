@@ -51,6 +51,7 @@ internal static class StreamSqlStatements
         RETURNING value;
         """;
 
+    // The newest event always stays: after a restart its seq is the stream head that viewers resume from.
     public const string PruneEvents =
         """
         DELETE FROM stream_events
@@ -58,7 +59,8 @@ internal static class StreamSqlStatements
           SELECT stream_seq
           FROM stream_events
           WHERE stream_seq <= (SELECT COALESCE(MAX(stream_seq), 0) FROM stream_events) - @max_rows
-             OR created_at_ms < @cutoff_ms
+             OR (created_at_ms < @cutoff_ms
+                 AND stream_seq < (SELECT COALESCE(MAX(stream_seq), 0) FROM stream_events))
           ORDER BY stream_seq
           LIMIT @limit
         )

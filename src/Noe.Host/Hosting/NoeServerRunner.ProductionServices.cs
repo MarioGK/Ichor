@@ -47,6 +47,7 @@ using Noe.Providers.Codex;
 using Noe.Web.Blazor.State;
 using Noe.Web.Projections;
 using Noe.Providers.Registry;
+using Noe.Queues;
 using Noe.Queues.Engine;
 using Noe.Queues.Stream;
 using Noe.Registry.Mcp;
@@ -116,6 +117,7 @@ public sealed partial class NoeServerRunner
         services.AddNoeEventStream();
         services.TryAddSingleton<INoeStreamPosition, SqliteEventStreamPositionAdapter>();
         services.AddNoeQueueEngine();
+        services.AddHostedService<StorageRetentionHostedService>();
         services.AddNoeJournals(o => o.DataDirectory = root);
         services.AddSqliteJournalReferenceStore();
         services.AddNoeBackupRestore();

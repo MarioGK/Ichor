@@ -7,6 +7,8 @@ public sealed class QueueEngineOptions
     public TimeSpan BackoffCap { get; set; } = TimeSpan.FromMinutes(5);
     public int PurgeBatchSize { get; set; } = 5000;
     public TimeSpan DedupeReceiptRetention { get; set; } = TimeSpan.FromDays(30);
+    /// <summary>How long done and cancelled items stay. Their dedupe receipts start to count after that.</summary>
+    public TimeSpan CompletedRetention { get; set; } = TimeSpan.FromDays(7);
     public bool EnableStartupRecovery { get; set; } = true;
 
     public void Validate()
@@ -29,6 +31,11 @@ public sealed class QueueEngineOptions
         if (PurgeBatchSize <= 0)
         {
             throw new ArgumentOutOfRangeException(nameof(PurgeBatchSize), PurgeBatchSize, "PurgeBatchSize must be positive.");
+        }
+
+        if (CompletedRetention <= TimeSpan.Zero)
+        {
+            throw new ArgumentOutOfRangeException(nameof(CompletedRetention), CompletedRetention, "CompletedRetention must be positive.");
         }
 
         if (DedupeReceiptRetention <= TimeSpan.Zero)
