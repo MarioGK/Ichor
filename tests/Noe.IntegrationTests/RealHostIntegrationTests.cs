@@ -474,6 +474,56 @@ public sealed class RealHostIntegrationTests
         Assert.Equal(9, shown.EnabledModels.Count(m => m.ProviderKey.StartsWith("zai", StringComparison.Ordinal)));
     }
 
+    /// <summary>
+    /// A deployment waits for the host to stop. Tabs that connect in that moment and never answer must not hold it for
+    /// the shutdown timeout.
+    /// </summary>
+    [Fact]
+    public async Task LiveConnectionsDuringAStop_DoNotDelayIt()
+    {
+        await using var host = await RealNoeHostHarness.StartAsync();
+        await host.OnboardOwnerAsync();
+        using var login = await host.PostJsonRawAsync("/auth/login",
+            new { handle = RealNoeHostHarness.OwnerHandle, passphrase = RealNoeHostHarness.OwnerPassphrase });
+        string cookie = login.Headers.GetValues("Set-Cookie").First(c => c.StartsWith("noe_session=", StringComparison.Ordinal)).Split(';')[0];
+        string agent = host.Client.DefaultRequestHeaders.UserAgent.ToString();
+        var address = new Uri(host.BaseUrl);
+        string request = $"GET /_blazor HTTP/1.1\r\nHost: {address.Authority}\r\nOrigin: {host.BaseUrl}\r\nX-Noe-Csrf: 1\r\nCookie: {cookie}\r\n" +
+            (agent.Length > 0 ? $"User-Agent: {agent}\r\n" : "") + "Connection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Version: 13\r\n" +
+            "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n";
+
+        var open = new System.Collections.Concurrent.ConcurrentBag<System.Net.Sockets.TcpClient>();
+        int accepted = 0;
+        using var done = new CancellationTokenSource();
+        var tabs = Enumerable.Range(0, 4).Select(_ => Task.Run(async () =>
+        {
+            var answer = new byte[64];
+            while (!done.IsCancellationRequested)
+            {
+                try
+                {
+                    var tab = new System.Net.Sockets.TcpClient();
+                    open.Add(tab);
+                    await tab.ConnectAsync(address.Host, address.Port, done.Token);
+                    await tab.GetStream().WriteAsync(System.Text.Encoding.ASCII.GetBytes(request), done.Token);
+                    int read = await tab.GetStream().ReadAsync(answer, done.Token);
+                    if (System.Text.Encoding.ASCII.GetString(answer, 0, read).StartsWith("HTTP/1.1 101", StringComparison.Ordinal)) Interlocked.Increment(ref accepted);
+                }
+                catch (Exception ex) when (ex is IOException or System.Net.Sockets.SocketException or OperationCanceledException) { }
+                await Task.Delay(3);
+            }
+        })).ToArray();
+        await host.WaitUntilAsync(() => Task.FromResult(Volatile.Read(ref accepted) >= 4), "the first live connections");
+
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+        await host.App.StopAsync();
+        watch.Stop();
+        await done.CancelAsync();
+        await Task.WhenAll(tabs);
+        foreach (var tab in open) tab.Dispose();
+        Assert.InRange(watch.Elapsed, TimeSpan.Zero, TimeSpan.FromSeconds(8));
+    }
+
     [Fact]
     public async Task Workspaces_AreCreatedSwitchedAndRememberedAfterABrowserRestart()
     {
