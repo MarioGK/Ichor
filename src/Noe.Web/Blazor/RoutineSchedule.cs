@@ -1,5 +1,6 @@
 using System.Globalization;
 using Noe.Contracts.Ui;
+using Noe.Web.Blazor.State;
 using Noe.Web.Projections.Live;
 
 namespace Noe.Web.Blazor;
@@ -8,7 +9,7 @@ public enum RoutineRepeat { Hourly, Daily, Weekdays, Weekly, Monthly, Custom }
 
 /// <summary>
 /// The schedule form of a routine: a cron expression as "repeat, day and time" and back, plus plain wording for lists.
-/// Anything the form cannot show stays an editable cron expression. Times are UTC, like <see cref="CronSchedule"/>.
+/// Structured fields use browser time. Custom expressions retain the scheduler's native syntax.
 /// </summary>
 public sealed record RoutineSchedule
 {
@@ -18,15 +19,79 @@ public sealed record RoutineSchedule
     public int MonthDay { get; set; } = 1;
     public string Custom { get; set; } = string.Empty;
 
-    public string ToCron() => Repeat switch
+    public DayOfWeek FirstWeekday { get; set; } = DayOfWeek.Monday;
+    public BrowserTime Calendar { get; init; } = BrowserTime.Fallback;
+    private DateTimeOffset Reference { get; init; }
+    private string? Original { get; init; }
+    private string? OriginalFields { get; init; }
+
+    // Resolve the offset at the next actual run. A changed weekday can move it across a DST boundary.
+    public string ToCron()
+    {
+        if (Repeat == RoutineRepeat.Custom || Calendar == BrowserTime.Fallback)
+            return Fields();
+        if (Fields() == OriginalFields && Original is not null)
+            return Original;
+        var offset = Calendar.Local(Reference).Offset;
+        for (int attempt = 0; attempt < 3; attempt++)
+        {
+            if (Shift(-offset) is not { } stored)
+                return string.Empty;
+            var expression = stored.Fields();
+            if (!CronSchedule.TryParse(expression, out var cron) || cron.GetNextOccurrence(Reference) is not { } next)
+                return string.Empty;
+            var actual = Calendar.Local(next).Offset;
+            if (actual == offset)
+                return expression;
+            offset = actual;
+        }
+        return string.Empty;
+    }
+
+    private RoutineSchedule? Shift(TimeSpan offset)
+    {
+        var time = Time.Add(offset, out var days);
+        // A shift involving days 29–31 can add or remove runs in shorter months.
+        if (Repeat == RoutineRepeat.Monthly && days != 0 &&
+            (MonthDay > 28 || MonthDay + days is < 1 or > 28))
+            return null;
+        return this with
+        {
+            Time = time,
+            Weekday = Repeat == RoutineRepeat.Weekly ? Move(Weekday, days) : Weekday,
+            FirstWeekday = Repeat == RoutineRepeat.Weekdays ? Move(FirstWeekday, days) : FirstWeekday,
+            MonthDay = Repeat == RoutineRepeat.Monthly ? MonthDay + days : MonthDay
+        };
+    }
+
+    private static DayOfWeek Move(DayOfWeek day, int days) => (DayOfWeek)(((int)day + days + 7) % 7);
+
+    public string WeekdaysLabel => FirstWeekday == DayOfWeek.Monday ? "Weekdays" : $"{FirstWeekday}–{Move(FirstWeekday, 4)}";
+
+    private string WeekdayRange => FirstWeekday <= DayOfWeek.Tuesday
+        ? $"{(int)FirstWeekday}-{(int)FirstWeekday + 4}"
+        : string.Join(",", Enumerable.Range(0, 5).Select(i => (int)Move(FirstWeekday, i)));
+
+    private string Fields() => Repeat switch
     {
         RoutineRepeat.Hourly => $"{Time.Minute} * * * *",
         RoutineRepeat.Daily => $"{Time.Minute} {Time.Hour} * * *",
-        RoutineRepeat.Weekdays => $"{Time.Minute} {Time.Hour} * * 1-5",
+        RoutineRepeat.Weekdays => $"{Time.Minute} {Time.Hour} * * {WeekdayRange}",
         RoutineRepeat.Weekly => $"{Time.Minute} {Time.Hour} * * {(int)Weekday}",
         RoutineRepeat.Monthly => $"{Time.Minute} {Time.Hour} {MonthDay} * *",
         _ => Custom.Trim()
     };
+
+    public static RoutineSchedule Parse(string? cron, BrowserTime calendar, DateTimeOffset now, bool starter = false)
+    {
+        var form = Parse(cron) with { Calendar = calendar, Reference = now };
+        if (starter || form.Repeat == RoutineRepeat.Custom || !CronSchedule.TryParse(cron, out var parsed)
+            || parsed.GetNextOccurrence(now) is not { } next)
+            return form;
+        if (form.Shift(calendar.Local(next).Offset) is not { } local)
+            return form with { Repeat = RoutineRepeat.Custom, Custom = cron!.Trim() };
+        return local with { Original = cron, OriginalFields = local.Fields() };
+    }
 
     public static RoutineSchedule Parse(string? cron)
     {
@@ -49,6 +114,8 @@ public sealed record RoutineSchedule
         return f[4] switch
         {
             "*" => new() { Repeat = RoutineRepeat.Daily, Time = time },
+            "0-4" => new() { Repeat = RoutineRepeat.Weekdays, FirstWeekday = DayOfWeek.Sunday, Time = time },
+            "2-6" => new() { Repeat = RoutineRepeat.Weekdays, FirstWeekday = DayOfWeek.Tuesday, Time = time },
             "1-5" or "mon-fri" => new() { Repeat = RoutineRepeat.Weekdays, Time = time },
             var name when Day(name) is { } weekday => new() { Repeat = RoutineRepeat.Weekly, Time = time, Weekday = weekday },
             _ => custom
@@ -57,12 +124,12 @@ public sealed record RoutineSchedule
 
     public override string ToString()
     {
-        var at = Time.ToString("HH:mm", CultureInfo.InvariantCulture) + " UTC";
+        var at = Time.ToString("HH:mm", CultureInfo.InvariantCulture);
         return Repeat switch
         {
             RoutineRepeat.Hourly => Time.Minute == 0 ? "Every hour" : $"Every hour at :{Time.Minute:00}",
             RoutineRepeat.Daily => $"Every day at {at}",
-            RoutineRepeat.Weekdays => $"Weekdays at {at}",
+            RoutineRepeat.Weekdays => $"{WeekdaysLabel} at {at}",
             RoutineRepeat.Weekly => $"{Weekday}s at {at}",
             RoutineRepeat.Monthly => $"Monthly on day {MonthDay} at {at}",
             _ => DescribeSteps(Custom) ?? $"Cron {Custom}"
@@ -70,14 +137,23 @@ public sealed record RoutineSchedule
     }
 
     /// <summary>When a routine runs, in words.</summary>
-    public static string Describe(RoutineTriggerKind trigger, string? schedule) => trigger switch
+    public static string Describe(RoutineTriggerKind trigger, string? schedule, BrowserTime calendar, DateTimeOffset now) => trigger switch
     {
-        RoutineTriggerKind.Cron => Parse(schedule).ToString(),
+        RoutineTriggerKind.Cron => DescribeCron(schedule, calendar, now),
         RoutineTriggerKind.OnTurnComplete => "After every reply",
         RoutineTriggerKind.OnWorkerComplete => "When an agent finishes",
         RoutineTriggerKind.Idle => $"After {IdleMinutes(schedule)} minutes without activity",
         _ => "Only when you run it"
     };
+
+    private static string DescribeCron(string? schedule, BrowserTime calendar, DateTimeOffset now)
+    {
+        var form = Parse(schedule, calendar, now);
+        if (form.Repeat == RoutineRepeat.Custom && DescribeSteps(form.Custom) is null &&
+            CronSchedule.TryParse(schedule, out var cron) && cron.GetNextOccurrence(now) is { } next)
+            return $"Custom schedule · {calendar.ShortDateTime(next)}";
+        return form.ToString();
+    }
 
     public static int IdleMinutes(string? schedule) =>
         int.TryParse(schedule, NumberStyles.None, CultureInfo.InvariantCulture, out var minutes) && minutes > 0 ? minutes : LiveRoutineStore.DefaultIdleMinutes;

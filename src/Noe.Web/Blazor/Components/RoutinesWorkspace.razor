@@ -48,8 +48,8 @@
                         <button type="button" class="noe-routines__pick" aria-current="@(_selected == routine.RoutineId ? "true" : null)" @onclick="() => _selected = routine.RoutineId">
                             <NoeIcon Name="@TriggerIcon(routine.TriggerKind)" Size="NoeSize.Sm" />
                             <span class="noe-routines__name">@routine.Name@(_drafts.TryGetValue(routine.RoutineId, out var draft) && draft.Dirty ? UnsavedDot : null)</span>
-                            <span class="noe-routines__when">@RoutineSchedule.Describe(routine.TriggerKind, routine.ScheduleExpression)@(enabled ? next is null ? null : $" · next {next}" : " · paused")</span>
-                            <span class="noe-routines__last" data-failed="@(Failed(routine) ? "true" : null)">@(routine.LastRunAt is { } last ? $"Ran {NoeUiFormat.Relative(last, Now)}{(routine.LastOutcome is { } outcome ? $" · {outcome}" : null)}" : "Not run yet")</span>
+                            <span class="noe-routines__when">@RoutineSchedule.Describe(routine.TriggerKind, routine.ScheduleExpression, LocalTime, Now)@(enabled ? next is null ? null : $" · next {next}" : " · paused")</span>
+                            <span class="noe-routines__last" data-failed="@(Failed(routine) ? "true" : null)">@(routine.LastRunAt is { } last ? $"Ran {LocalTime.Relative(last, Now)}{(routine.LastOutcome is { } outcome ? $" · {outcome}" : null)}" : "Not run yet")</span>
                         </button>
                         <BbSwitch Checked="enabled" CheckedChanged="@((bool _) => ToggleRoutineAsync(routine))" AriaLabel="@($"Enable routine {routine.Name}")" Disabled="@(ReadOnly || IsToggling(routine.RoutineId))" />
                     </li>
@@ -112,7 +112,7 @@
                             <BbNativeSelect TValue="RoutineRepeat" Id="@($"{_formId}-repeat")" Value="schedule.Repeat" ValueChanged="@((RoutineRepeat repeat) => SetRepeat(schedule, repeat))">
                                 <option value="@RoutineRepeat.Hourly">Every hour</option>
                                 <option value="@RoutineRepeat.Daily">Every day</option>
-                                <option value="@RoutineRepeat.Weekdays">Weekdays</option>
+                                <option value="@RoutineRepeat.Weekdays">@schedule.WeekdaysLabel</option>
                                 <option value="@RoutineRepeat.Weekly">Every week</option>
                                 <option value="@RoutineRepeat.Monthly">Every month</option>
                                 <option value="@RoutineRepeat.Custom">Custom (cron)</option>
@@ -145,14 +145,14 @@
                         @if (schedule.Repeat == RoutineRepeat.Custom)
                         {
                             <div class="noe-routines__field">
-                                <BbLabel For="@($"{_formId}-cron")">Cron expression</BbLabel>
+                                <BbLabel For="@($"{_formId}-cron")">Stored cron expression</BbLabel>
                                 <BbInput Id="@($"{_formId}-cron")" Class="noe-blz-mono" Placeholder="0 9 * * 1-5" UpdateTiming="UpdateTiming.Immediate" @bind-Value="schedule.Custom" autocomplete="off" spellcheck="false" />
                             </div>
                         }
                         else
                         {
                             <div class="noe-routines__field">
-                                <BbLabel For="@($"{_formId}-time")">@(schedule.Repeat == RoutineRepeat.Hourly ? "Minute" : "Time (UTC)")</BbLabel>
+                                <BbLabel For="@($"{_formId}-time")">@(schedule.Repeat == RoutineRepeat.Hourly ? "Minute" : "Time")</BbLabel>
                                 @if (schedule.Repeat == RoutineRepeat.Hourly)
                                 {
                                     <BbNativeSelect TValue="int" Id="@($"{_formId}-time")" Value="schedule.Time.Minute" ValueChanged="@((int minute) => schedule.Time = new(schedule.Time.Hour, minute))">
@@ -187,7 +187,7 @@
                             @if (CronSchedule.TryParse(cron, out _))
                             {
                                 <NoeIcon Name="calendar-clock" Size="NoeSize.Xs" />
-                                @RoutineSchedule.Describe(open.Trigger, cron)
+                                @RoutineSchedule.Describe(open.Trigger, cron, LocalTime, Now)
                                 @if (open.Source is null or { Enabled: true } && RoutineSchedule.NextRun(open.Trigger, cron, Now) is { } next)
                                 {
                                     <span>next run @next</span>
@@ -196,13 +196,13 @@
                             else
                             {
                                 <NoeIcon Name="circle-alert" Size="NoeSize.Xs" />
-                                <span>Five fields: minute, hour, day, month, weekday. For example 0 9 * * 1-5</span>
+                                <span>@(open.Schedule.Repeat == RoutineRepeat.Custom ? "Enter minute, hour, day, month and weekday, for example 0 9 * * 1-5" : ScheduleWarning)</span>
                             }
                         </p>
                     }
                     @if (open.Source is { LastRunAt: { } ran } done)
                     {
-                        <p class="noe-routines__summary" data-failed="@(Failed(done) ? "true" : null)"><NoeIcon Name="@(Failed(done) ? "circle-x" : "history")" Size="NoeSize.Xs" />Ran @NoeUiFormat.Relative(ran, Now)<span>@done.LastOutcome</span></p>
+                        <p class="noe-routines__summary" data-failed="@(Failed(done) ? "true" : null)"><NoeIcon Name="@(Failed(done) ? "circle-x" : "history")" Size="NoeSize.Xs" />Ran @LocalTime.Relative(ran, Now)<span>@done.LastOutcome</span></p>
                     }
                 </fieldset>
                 <NoeMonacoEditor @ref="_editor" Value="@open.Instructions" Language="markdown" Path="ROUTINE.md" WordWrap="true" StatusBar="true" ShowLanguagePicker="false" ShowToolbar="false"
@@ -270,6 +270,7 @@
 
     private IReadOnlyList<BotRoutineSummary> Routines => RoutineItems ?? State.Routines;
     private IReadOnlyList<LearnedSkillSummary> Skills => SkillItems ?? State.Skills;
+    private const string ScheduleWarning = "This time cannot repeat reliably across a clock or month change. Choose another day or time.";
     private static DateTimeOffset Now => DateTimeOffset.UtcNow;
 
     private LearnedSkillSummary? OpenSkill => _skillsView ? Skills.FirstOrDefault(s => s.SkillId == _selected) : null;
@@ -286,8 +287,8 @@
                 return draft;
             if (Routines.FirstOrDefault(r => r.RoutineId == id) is not { } routine)
                 return null;
-            if (draft is null || (draft.Source != routine && !draft.Dirty))
-                _drafts[id] = draft = new(routine);
+            if (draft is null || ((draft.Source != routine || draft.Schedule.Calendar != LocalTime) && !draft.Dirty))
+                _drafts[id] = draft = new(routine, LocalTime);
             return draft;
         }
     }
@@ -319,7 +320,7 @@
         _skillsView = false;
         _selected = NewId;
         if (example is not null || !_drafts.ContainsKey(NewId))
-            _drafts[NewId] = new(example);
+            _drafts[NewId] = new(example, LocalTime);
     }
 
     /// <summary>Custom starts from the schedule shown so far instead of an empty field.</summary>
@@ -327,6 +328,8 @@
     {
         if (repeat == RoutineRepeat.Custom)
             schedule.Custom = schedule.ToCron();
+        if (repeat != RoutineRepeat.Weekdays)
+            schedule.FirstWeekday = DayOfWeek.Monday;
         schedule.Repeat = repeat;
     }
 
@@ -345,6 +348,11 @@
     {
         if (_saving || OpenDraft is not { } draft)
             return false;
+        if (draft.Trigger == RoutineTriggerKind.Cron && draft.Schedule.Repeat != RoutineRepeat.Custom && string.IsNullOrEmpty(draft.Expression))
+        {
+            State.ShowToast("warning", "Routine not saved", ScheduleWarning);
+            return false;
+        }
         if (string.IsNullOrWhiteSpace(draft.Name))
         {
             State.ShowToast("warning", "Routine not saved", "Enter a name first.");
@@ -437,22 +445,22 @@
 
     private sealed class Draft
     {
-        public Draft(StarterRoutine? example)
+        public Draft(StarterRoutine? example, BrowserTime calendar)
         {
             Name = example?.Name ?? string.Empty;
             Description = example?.Description ?? string.Empty;
             Trigger = example?.Trigger ?? RoutineTriggerKind.Cron;
-            Schedule = RoutineSchedule.Parse(example?.Schedule);
+            Schedule = RoutineSchedule.Parse(example?.Schedule, calendar, Now, starter: true);
             Instructions = example?.Instructions ?? string.Empty;
         }
 
-        public Draft(BotRoutineSummary source)
+        public Draft(BotRoutineSummary source, BrowserTime calendar)
         {
             Source = source;
             Name = source.Name;
             Description = source.Description;
             Trigger = source.TriggerKind;
-            Schedule = RoutineSchedule.Parse(source.TriggerKind == RoutineTriggerKind.Cron ? source.ScheduleExpression : null);
+            Schedule = RoutineSchedule.Parse(source.TriggerKind == RoutineTriggerKind.Cron ? source.ScheduleExpression : null, calendar, Now);
             IdleMinutes = RoutineSchedule.IdleMinutes(source.TriggerKind == RoutineTriggerKind.Idle ? source.ScheduleExpression : null);
             Instructions = source.InstructionMarkdown;
             AutoLearn = source.AutoLearnSkills;
