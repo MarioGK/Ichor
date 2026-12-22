@@ -152,6 +152,14 @@ public sealed class RealHostIntegrationTests
         }
 
         // 8. Soul, Rules, Skills, Routines, Workboard, Thread Tree, Search, and Audit/Analytics exports.
+        var initialSoul = await host.GetJsonAsync($"/api/projects/{testA.ProjectId.Value}/soul");
+        string initialSoulMarkdown = initialSoul.GetProperty("soulMarkdown").GetString()!;
+        string initialInstructionsMarkdown = initialSoul.GetProperty("instructionsMarkdown").GetString()!;
+        Assert.DoesNotContain("senior engineer", initialSoulMarkdown, StringComparison.OrdinalIgnoreCase);
+        Assert.False(Noe.Agents.Bot.BotPersonaGuard.ContainsPersonaLanguage(initialSoulMarkdown, out _));
+        Assert.Contains("read and write files", initialInstructionsMarkdown, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("prefer delegating work", initialInstructionsMarkdown, StringComparison.OrdinalIgnoreCase);
+
         await host.PutJsonAsync($"/api/projects/{testA.ProjectId.Value}/soul", new
         {
             soulMarkdown = "You are the TestA project bot running on Haiku.",
@@ -596,5 +604,77 @@ public sealed class RealHostIntegrationTests
         await restored.EnsureInitializedAsync();
         Assert.True(await restored.FocusProjectAsync(testA.Slug));
         Assert.Equal("Unsent text", restored.DraftFor(restored.ProjectScope));
+    }
+
+    [Fact]
+    public async Task LegacyDefaultSoul_UpgradesOnRestart_WithoutTouchingCustomSouls()
+    {
+        await using var host = await RealNoeHostHarness.StartAsync();
+        await host.OnboardOwnerAsync();
+        var legacyProject = await host.CreateGitProjectAsync("TestA", "testa", new Dictionary<string, string> { ["README.md"] = "# TestA\n" });
+        var customProject = await host.CreateGitProjectAsync("TestB", "testb", new Dictionary<string, string> { ["README.md"] = "# TestB\n" });
+
+        const string legacySoul = """
+            # Soul
+
+            ## Identity
+            You are this project's Bot: a senior engineer who owns outcomes end to end.
+
+            ## Style
+            - Lead with the answer, then the evidence.
+            - Be concise: no filler, no apologies, no restating the question.
+            - Reply in the user's language (English or Português) and match their tone.
+
+            ## Values
+            - Correctness over speed. Verify before you say "done".
+            - Small, reversible changes. Ask before destructive or outward-facing actions.
+            - Always state what is done, what is still open, and what you need.
+            """;
+
+        const string legacyInstructions = """
+            # Instructions
+
+            ## Engineering
+            - Follow the conventions already in the repository before inventing new ones.
+            - Keep changes scoped to the task; leave unrelated code alone.
+            - Build and run the relevant tests before reporting success; quote failures verbatim.
+
+            ## Architecture
+            - Add constraints here: layering rules, forbidden dependencies, owned folders.
+
+            ## Workflow
+            - Commit in small, reviewable steps with clear messages.
+            """;
+
+        await host.PutJsonAsync($"/api/projects/{legacyProject.ProjectId.Value}/soul", new
+        {
+            soulMarkdown = legacySoul,
+            instructionsMarkdown = legacyInstructions,
+        });
+        await host.PostJsonAsync($"/api/projects/{legacyProject.ProjectId.Value}/soul/rules", new
+        {
+            ruleText = "Always run smoke checks before release.",
+            pinned = true,
+        });
+
+        await host.PutJsonAsync($"/api/projects/{customProject.ProjectId.Value}/soul", new
+        {
+            soulMarkdown = "# Soul\n\nCustom project soul.\n",
+            instructionsMarkdown = "# Instructions\n\nCustom project instructions.\n",
+        });
+
+        await host.RestartAsync();
+
+        var upgraded = await host.GetJsonAsync($"/api/projects/{legacyProject.ProjectId.Value}/soul");
+        string upgradedSoul = upgraded.GetProperty("soulMarkdown").GetString()!;
+        string upgradedInstructions = upgraded.GetProperty("instructionsMarkdown").GetString()!;
+        Assert.DoesNotContain("senior engineer", upgradedSoul, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("prefer delegating work", upgradedInstructions, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("read and write files", upgradedInstructions, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("Always run smoke checks before release.", upgradedInstructions, StringComparison.Ordinal);
+
+        var untouched = await host.GetJsonAsync($"/api/projects/{customProject.ProjectId.Value}/soul");
+        Assert.Equal("# Soul\n\nCustom project soul.\n", untouched.GetProperty("soulMarkdown").GetString());
+        Assert.Equal("# Instructions\n\nCustom project instructions.\n", untouched.GetProperty("instructionsMarkdown").GetString());
     }
 }

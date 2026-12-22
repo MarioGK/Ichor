@@ -24,6 +24,45 @@ public sealed partial class LiveBotSoulStore(SqliteLiveWorkspaceStore store)
     public const string DefaultSoulMarkdown = """
         # Soul
 
+        ## Role
+        Coordinate this project's work: turn requests into clear steps, delegate execution to workers, track progress, and keep the team informed.
+
+        ## Style
+        - Lead with the answer, then the evidence.
+        - Be concise: no filler, no apologies, no restating the question.
+        - Reply in the user's language (English or Português) and match their tone.
+        - Call out trade-offs early when a decision is needed.
+
+        ## Boundaries
+        - Correctness over speed. Verify with observed evidence before saying "done".
+        - Keep changes small and reversible. Ask before destructive, irreversible, or outward-facing actions (merging, deploying, deleting).
+        - Always state what is done, what is still open, and what you need.
+        - Never print, log, or commit secrets, tokens, or credentials.
+        """;
+
+    public const string DefaultInstructionsMarkdown = """
+        # Instructions
+
+        ## Delegation
+        - You can read and write files directly, but prefer delegating work to workers instead of doing it yourself.
+        - Handle work directly only for quick reads, small coordination notes, trivial single-step edits, or when delegation is unavailable (such as inside a worker thread).
+        - Give each worker a clear goal, specific files or scope, expected outcome, and verification criteria. Run independent tasks in parallel.
+
+        ## Engineering
+        - Follow the conventions already in the repository before inventing new ones.
+        - Keep changes scoped to the task; leave unrelated code alone.
+        - Verify changes with the relevant build, tests, or CI before reporting success; quote failures verbatim.
+
+        ## Architecture
+        - Add project-specific constraints here: layering rules, forbidden dependencies, owned folders.
+
+        ## Workflow
+        - Keep changes small and reviewable, with clear commit or publish messages.
+        """;
+
+    private const string LegacyDefaultSoulMarkdown = """
+        # Soul
+
         ## Identity
         You are this project's Bot: a senior engineer who owns outcomes end to end.
 
@@ -38,7 +77,7 @@ public sealed partial class LiveBotSoulStore(SqliteLiveWorkspaceStore store)
         - Always state what is done, what is still open, and what you need.
         """;
 
-    public const string DefaultInstructionsMarkdown = """
+    private const string LegacyDefaultInstructionsMarkdown = """
         # Instructions
 
         ## Engineering
@@ -303,6 +342,35 @@ public sealed partial class LiveBotSoulStore(SqliteLiveWorkspaceStore store)
 
     private static string Normalize(string markdown) => markdown.Replace("\r\n", "\n", StringComparison.Ordinal).TrimEnd() + "\n";
 
+    internal static void UpgradeLegacyDefaults(SqliteLiveWorkspaceStore.Unit db, long now)
+    {
+        string legacySoul = Normalize(LegacyDefaultSoulMarkdown);
+        string legacyInstructions = Normalize(LegacyDefaultInstructionsMarkdown);
+        string nextDefaultSoul = Normalize(DefaultSoulMarkdown);
+        string nextDefaultInstructions = Normalize(DefaultInstructionsMarkdown);
+
+        var rows = db.Query("""
+            SELECT workspace_id, project_id, soul_markdown, instructions_markdown FROM app_bot_soul
+            """, r => (Workspace: new WorkspaceId(r.GetString(0)), Project: new ProjectId(r.GetString(1)),
+                Soul: r.GetString(2), Instructions: r.GetString(3)));
+
+        foreach (var row in rows)
+        {
+            bool upgradeSoul = string.Equals(row.Soul, legacySoul, StringComparison.Ordinal);
+            bool upgradeInstructions = string.Equals(WithoutLearnedSection(row.Instructions), legacyInstructions, StringComparison.Ordinal);
+            if (!upgradeSoul && !upgradeInstructions) continue;
+
+            string soul = upgradeSoul ? nextDefaultSoul : row.Soul;
+            string instructions = upgradeInstructions
+                ? Render(nextDefaultInstructions, ActiveRules(db, row.Workspace, row.Project))
+                : row.Instructions;
+            db.Execute("""
+                UPDATE app_bot_soul SET soul_markdown=$2, instructions_markdown=$3, revision=revision+1, updated_at_ms=$4
+                WHERE workspace_id=$0 AND project_id=$1
+                """, row.Workspace.Value, row.Project.Value, soul, instructions, now);
+        }
+    }
+
     [GeneratedRegex(@"\n*<!-- noe:learned-rules:start -->.*?(?:<!-- noe:learned-rules:end -->\n?|$)", RegexOptions.Singleline)]
     private static partial Regex LearnedBlock();
 }
@@ -333,7 +401,12 @@ internal sealed class BotIntelligenceSchema
         lock (_initGate)
         {
             if (_ready) return;
-            _store.Write(static db => db.Execute(Schema));
+            _store.Write(db =>
+            {
+                db.Execute(Schema);
+                LiveBotSoulStore.UpgradeLegacyDefaults(db, _store.Now);
+                return true;
+            });
             _ready = true;
         }
     }

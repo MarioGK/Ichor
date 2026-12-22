@@ -32,7 +32,7 @@
             }
             @if (!ReadOnly && !_soulDirty && string.IsNullOrWhiteSpace(Soul?.SoulMarkdown))
             {
-                @Starter("Tell the bot who it is: its role, its voice and what it must ask about first.", () => ApplyTemplateAsync(_soulEditor, SoulTemplate))
+                @Starter("Describe this project’s bot role, style and boundaries.", () => ApplyTemplateAsync(_soulEditor, SoulTemplate))
             }
             <NoeMonacoEditor @ref="_soulEditor" Value="@(Soul?.SoulMarkdown ?? string.Empty)" Language="markdown" Path="SOUL.md" Placeholder="Describe the bot’s role in this project…"
                              WordWrap="true" StatusBar="true" ShowLanguagePicker="false" Height="100%" ReadOnly="ReadOnly" ReadOnlyNote="@ReadOnlyNote"
@@ -104,26 +104,9 @@
 @code {
     private static readonly string[] RuleStarters = ["Always", "When", "Never"];
 
-    private const string SoulTemplate =
-        "# Soul\n\n" +
-        "## Role\n" +
-        "You are the Project Bot for this project. Plan the work, delegate to worker threads and keep the team informed.\n\n" +
-        "## Voice\n" +
-        "- Concise and direct: lead with the answer.\n" +
-        "- Explain trade-offs when a decision is needed.\n\n" +
-        "## Boundaries\n" +
-        "- Ask before merging, deploying or deleting anything.\n" +
-        "- Never commit secrets or credentials.\n";
+    private const string SoulTemplate = LiveBotSoulStore.DefaultSoulMarkdown + "\n";
 
-    private const string InstructionsTemplate =
-        "# Instructions\n\n" +
-        "## Build & test\n" +
-        "- Build: `<build command>`\n" +
-        "- Test: `<test command>`, before every pull request.\n\n" +
-        "## Conventions\n" +
-        "- Keep changes small, reviewed and covered by tests.\n\n" +
-        "## Never\n" +
-        "- Push directly to the default branch.\n";
+    private const string InstructionsTemplate = LiveBotSoulStore.DefaultInstructionsMarkdown + "\n";
 
     private string? _tab;
     private string? _preview;
