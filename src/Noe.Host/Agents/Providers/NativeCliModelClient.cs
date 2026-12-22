@@ -196,6 +196,7 @@ public abstract class NativeCliModelClient : INoeModelClient, IDisposable
             decoder.PromptChars = prompt.Sum(block => block.Length);
             var offered = NoeToolOffers(request);
             var response = offered.Length > 0 ? new StringBuilder() : null;
+            var held = new StringBuilder();
             bool jsonCandidate = false;
             NoeModelEvent.Completed? completed = null;
             await foreach (var evt in ReadEventsAsync(process, decoder, stderr, secret, observeFrame, ct).ConfigureAwait(false))
@@ -210,16 +211,38 @@ public abstract class NativeCliModelClient : INoeModelClient, IDisposable
                         jsonCandidate = trimmedStart.StartsWith('{') || trimmedStart.StartsWith('`') || trimmedStart.StartsWith('<');
                         if (!jsonCandidate)
                         {
-                            yield return new NoeModelEvent.TextDelta(response.ToString());
+                            held.Append(response);
                             response = null;
+                            if (TakeProse(held) is { Length: > 0 } prose) yield return new NoeModelEvent.TextDelta(prose);
                         }
                     }
                 }
                 else if (response is not null && evt is NoeModelEvent.Completed end)
                     completed = end;
+                else if (offered.Length > 0 && evt is NoeModelEvent.TextDelta more)
+                {
+                    held.Append(more.Text);
+                    if (TakeProse(held) is { Length: > 0 } prose) yield return new NoeModelEvent.TextDelta(prose);
+                }
+                else if (held.Length > 0 && evt is NoeModelEvent.Completed last)
+                {
+                    var written = held.ToString();
+                    held.Clear();
+                    if (last.Reason == NoeStopReason.EndTurn && ParseWrittenCall(written, offered) is { } call)
+                    {
+                        yield return call;
+                        yield return new NoeModelEvent.Completed(NoeStopReason.ToolUse);
+                    }
+                    else
+                    {
+                        yield return new NoeModelEvent.TextDelta(written);
+                        yield return last;
+                    }
+                }
                 else
                     yield return evt;
             }
+            if (held.Length > 0) yield return new NoeModelEvent.TextDelta(held.ToString());
             if (response is not null)
             {
                 var answer = response.ToString();
@@ -576,6 +599,46 @@ public abstract class NativeCliModelClient : INoeModelClient, IDisposable
         return calls;
     }
 
+    private const string CallRecord = "[called tool ";
+
+    /// <summary>Takes the text that can be shown now. What may be a written call record stays in <paramref name="held"/>.</summary>
+    private static string TakeProse(StringBuilder held)
+    {
+        var text = held.ToString();
+        int at = text.IndexOf(CallRecord, StringComparison.Ordinal);
+        for (int n = Math.Min(CallRecord.Length - 1, text.Length); at < 0 && n > 0; n--)
+            if (text.EndsWith(CallRecord[..n], StringComparison.Ordinal)) at = text.Length - n;
+        if (at < 0) at = text.Length;
+        held.Remove(0, at);
+        return text[..at];
+    }
+
+    /// <summary>
+    /// Small models sometimes copy the history format of <see cref="NativeCliPrompt"/> instead of calling the tool, which would
+    /// end the turn with the work undone. An answer that ends with such a record is the call it describes.
+    /// </summary>
+    private static NoeModelEvent.ToolCall? ParseWrittenCall(string text, IReadOnlyList<NoeToolSpec> offered)
+    {
+        int with = text.IndexOf(" with {", Math.Min(CallRecord.Length, text.Length), StringComparison.Ordinal);
+        if (!text.StartsWith(CallRecord, StringComparison.Ordinal) || with < 0 || text.Length > MaxToolRequestChars) return null;
+        var name = text[CallRecord.Length..with];
+        if (!IsNoeTool(name) || !offered.Any(t => t.Name == name)) return null;
+        var bytes = Encoding.UTF8.GetBytes(text[(with + 6)..]);
+        try
+        {
+            var reader = new Utf8JsonReader(bytes, new JsonReaderOptions { AllowMultipleValues = true });
+            reader.Read();
+            using var args = JsonDocument.ParseValue(ref reader);
+            var rest = Encoding.UTF8.GetString(bytes.AsSpan((int)reader.BytesConsumed)).TrimEnd();
+            return rest == "]" || rest.StartsWith(" as ", StringComparison.Ordinal) && rest.IndexOf(']') == rest.Length - 1
+                ? new NoeModelEvent.ToolCall("", name, args.RootElement.GetRawText()) : null;
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+    }
+
     private const string TurnRules =
         "The bracketed tool records in the conversation are history; writing one does not run a tool. The records after the newest user message " +
         "are steps you already completed in this turn. The reader sees your reply, not the records. A reply without a tool request ends your turn, " +
@@ -828,7 +891,8 @@ internal static class NativeCliPrompt
         sb.Append(working
             ? $"The steps after the newest user message are done. If they fully cover it, reply with the full answer. Otherwise {act} for the next missing step, or correct a failed call. "
             : $"Do what the newest user message asks now and do not answer an earlier one again. If it needs a tool, {act}. ");
-        sb.Append("A reply without a call ends your turn, so never announce work instead of doing it, and never repeat a step that succeeded.\n");
+        sb.Append("A reply without a call ends your turn, so never announce work instead of doing it, and never repeat a step that succeeded. " +
+            $"Writing a [called tool] record runs nothing: {act}.\n");
         CloseBlock();
         return blocks;
 
