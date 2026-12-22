@@ -27,6 +27,8 @@ public sealed class TokenUseIntegrationTests(ITestOutputHelper output)
             var steps = await UsageAsync(host, project);
             var page = await host.WaitForBotIdleWithAssistantReplyAsync(project, minAssistantMessages: 1);
             Assert.Contains(page.Blocks, b => b.AuthorRole == "assistant" && b.ContentMarkdown.Contains(code, StringComparison.Ordinal));
+            var answer = page.Blocks.Last(b => b.AuthorRole == "assistant").ContentMarkdown;
+            Assert.True(answer.Split(code).Length == 2, $"The answer came more than once:\n{answer}");
             Assert.True(steps.Count >= Files, $"Expected one step per file, got {steps.Count}.");
             Assert.All(steps, s => Assert.InRange(s.Cached, 0, s.Input));
             // A provider may miss its cache now and then, so look at the turn and not at every step.

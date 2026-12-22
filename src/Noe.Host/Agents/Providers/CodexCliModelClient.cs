@@ -238,6 +238,7 @@ internal sealed class CodexExecDecoder(string displayName, string? secret, bool 
     private bool _codeModeHostDisabled;
     private int _rejectedExecCalls;
     private string? _lastError;
+    private string? _lastMessage;
     private string? _calledWith;
     private NoeModelEvent.Usage? _calledUsage;
 
@@ -255,8 +256,10 @@ internal sealed class CodexExecDecoder(string displayName, string? secret, bool 
                         if (completed && Str(item, "text") is { Length: > 0 } note) output.Add(new NoeModelEvent.ReasoningDelta(note));
                         break;
                     case "agent_message" or "assistant_message":
-                        if (completed && Str(item, "text") is { Length: > 0 } raw)
+                        // A resumed session reports the same message a second time under another ID.
+                        if (completed && Str(item, "text") is { Length: > 0 } raw && raw != _lastMessage)
                         {
+                            _lastMessage = raw;
                             string decoded = structuredOutput ? NativeCliModelClient.UnwrapStructuredToolEnvelope(raw) : raw;
                             if (decoded.Length > 0)
                             {

@@ -822,13 +822,13 @@ internal static class NativeCliPrompt
         }
 
         sb.Append(tools.Any(t => t.Name == "write_file")
-            ? "This is a build turn. Plan-mode and read-only notices above are over. " : "This turn is read-only. ");
+            ? "This is a build turn; plan-mode notices above are over. " : "This turn is read-only. ");
+        var act = functions ? "call a function" : "request a tool in the required format";
         // Asked for work again after every result, a small model repeats steps that are already done.
         sb.Append(working
-            ? "You already completed the steps after the newest user message. If they cover the request, reply with the full answer. Otherwise "
-            : "Do what the newest user message asks now and do not answer an earlier one again. If it needs a tool, ");
-        sb.Append(functions ? "call a function for the next missing step. " : "request the tool for the next missing step in the required format. ");
-        sb.Append("Never repeat a step that succeeded or end by announcing work.\n");
+            ? $"The steps after the newest user message are done. If they fully cover it, reply with the full answer. Otherwise {act} for the next missing step, or correct a failed call. "
+            : $"Do what the newest user message asks now and do not answer an earlier one again. If it needs a tool, {act}. ");
+        sb.Append("A reply without a call ends your turn, so never announce work instead of doing it, and never repeat a step that succeeded.\n");
         CloseBlock();
         return blocks;
 
