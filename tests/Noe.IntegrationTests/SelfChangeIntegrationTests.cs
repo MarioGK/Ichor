@@ -355,26 +355,32 @@ public sealed class SelfChangeStatusTests(ITestOutputHelper output) : SelfChange
     // CI failed on this commit of main.
     private const string Broken = "7fea5641861c1de8013779cc988701bf50cafcc98739eea8c1f746d6513c9ad0";
 
-    [LiveDualModelFact]
-    public Task StatusReportsAFailedCi()
+    private async Task WithoutSignInAsync(Func<Task> scenario)
     {
-        string home = Directory.CreateTempSubdirectory("noe-no-sign-in-").FullName;
-        return RunAsync(async () =>
+        var home = Directory.CreateTempSubdirectory("noe-no-sign-in-");
+        try
+        {
+            await RunAsync(scenario, GitHub, new Dictionary<string, string>
+            {
+                ["HOME"] = home.FullName, ["XDG_CONFIG_HOME"] = home.FullName, ["GIT_CONFIG_NOSYSTEM"] = "1", ["GH_TOKEN"] = "", ["GITHUB_TOKEN"] = "",
+            });
+        }
+        finally { home.Delete(recursive: true); }
+    }
+
+    [LiveDualModelFact]
+    public Task StatusReportsAFailedCi() => WithoutSignInAsync(async () =>
         {
             await SendAsync(Project, $"Call repo_status with wait for revision {Broken}. Then tell me the exact value of ci.state, and what failed.", mode: "plan");
             // The wait outlasts GitHub's limit on anonymous reads when it can.
             string reply = await ReplyAsync(Project, minutes: 35);
             Assert.Contains("failed", reply, StringComparison.OrdinalIgnoreCase);
             Assert.Contains("checks", reply, StringComparison.OrdinalIgnoreCase);
-        }, GitHub, new Dictionary<string, string> { ["HOME"] = home, ["XDG_CONFIG_HOME"] = home, ["GIT_CONFIG_NOSYSTEM"] = "1", ["GH_TOKEN"] = "", ["GITHUB_TOKEN"] = "" });
-    }
+        });
 
     /// <summary>A deployment restarts the host while the bot waits for exactly that deployment.</summary>
     [LiveDualModelFact]
-    public Task HostRestartsDuringTheWait()
-    {
-        string home = Directory.CreateTempSubdirectory("noe-no-sign-in-").FullName;
-        return RunAsync(async () =>
+    public Task HostRestartsDuringTheWait() => WithoutSignInAsync(async () =>
         {
             await SendAsync(Project, $"Call repo_status with wait for revision {new string('0', 64)}. Then tell me the exact value of ci.state.", mode: "plan");
             await WaitAsync(() => Directory.Exists(Worktree(Project)), "the turn to start");
@@ -383,8 +389,7 @@ public sealed class SelfChangeStatusTests(ITestOutputHelper output) : SelfChange
             await Host.RestartAsync();
             Log("the host is back");
             Assert.Contains("unavailable", await ReplyAsync(Project, minutes: 35), StringComparison.OrdinalIgnoreCase);
-        }, GitHub, new Dictionary<string, string> { ["HOME"] = home, ["XDG_CONFIG_HOME"] = home, ["GIT_CONFIG_NOSYSTEM"] = "1", ["GH_TOKEN"] = "", ["GITHUB_TOKEN"] = "" });
-    }
+        });
 
     [LiveDualModelFact]
     public Task StatusSaysWhenThereIsNoCi() => RunAsync(async () =>
