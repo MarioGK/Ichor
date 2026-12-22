@@ -190,13 +190,14 @@ internal sealed class WorkerRuntime
             var client = Client(call, home, limits => _ = SendLimitsAsync(link, frame.Call, limits, ct));
             await foreach (var item in client.StreamAsync(request, ct))
                 await link.SendAsync(ServerProtocol.Event, frame.Call, new EventBox(item), ct: ct);
-            await link.SendAsync(ServerProtocol.Done, frame.Call, ct: ct);
         }
         finally
         {
             try { Directory.Delete(home, recursive: true); }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { _logger?.LogWarning(ex, "Could not delete a call folder"); }
         }
+        // Finished only once its sign-in is gone from this machine.
+        await link.SendAsync(ServerProtocol.Done, frame.Call, ct: ct);
     }
 
     private NoeChatMessage Localize(NoeChatMessage message) => message.Parts.Any(p => p is NoeContentPart.File)
