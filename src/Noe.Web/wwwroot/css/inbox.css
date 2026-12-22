@@ -4,38 +4,9 @@
   font-size: 14px;
   color: var(--noe-text);
 }
-.noe-app__sectionhead h2, .noe-settings-group { font-size: 12px; font-weight: 500; letter-spacing: 0; color: var(--noe-text-faint); }
-.noe-rail-row, .noe-settings .noe-settings__tab {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding-inline: 10px;
-  text-align: left;
-  min-height: 34px;
-  font-size: 14px;
-  font-weight: 500;
-  border-radius: 7px;
-  color: var(--noe-text-muted);
-  transition: color .12s ease, background-color .12s ease;
-}
-.noe-rail-row .noe-icon, .noe-settings__tab .noe-icon { color: var(--noe-text-faint); flex: none; }
-.noe-inbox-count { padding: 0 6px; border-radius: 5px; font-size: 12px; color: var(--noe-needs-you); background: #392b20; }
-.noe-rail-row:hover, .noe-settings__tab:hover, .noe-team__current:hover {
-  color: var(--noe-text); background: var(--noe-surface-hover);
-}
-.noe-rail-row.is-active, .noe-settings .noe-settings__tab.is-active {
-  background: var(--noe-surface-3); color: var(--noe-text); box-shadow: none;
-}
-.noe-app :is(.noe-rail-row,.noe-settings__tab):focus-visible { outline: 2px solid var(--noe-action); outline-offset: -2px; }
 .noe-settings .noe-settings__body .noe-settings__head { display: grid; grid-template-columns: 1fr auto; gap: 4px 8px; margin-bottom: 16px; }
 .noe-settings__body .noe-settings__head p { grid-row: 2; }
 .noe-settings__body .noe-settings__head button { grid-area: 1 / 2 / 3 / 3; }
-@media (max-width: 860px) {
-  .noe-app__nav .noe-rail-row, .noe-settings .noe-settings__tab { min-height: 44px; }
-}
-@media (prefers-reduced-motion: reduce) {
-  .noe-rail-row, .noe-rail-chevron, .noe-settings .noe-settings__tab { transition: none; }
-}
 
 .noe-app h1[tabindex="-1"]:focus { outline: none; }
 
@@ -51,8 +22,6 @@
   .noe-home .noe-home__head:not(:has(.noe-home__chips)) { display: none; }
 }
 
-.noe-inbox-folder:has(.noe-rail-row.is-active) { background: var(--noe-surface-3); border-radius: 7px; }
-.noe-inbox-folder .noe-rail-row.is-active { background: transparent; }
 /* Reply to a pending decision in the composer slot: title and cancel on top, answer and send below. */
 .noe-decision-reply {
   display: grid; grid-template-columns: minmax(0,1fr) auto; align-items: center; gap: var(--noe-space-2) var(--noe-space-3);

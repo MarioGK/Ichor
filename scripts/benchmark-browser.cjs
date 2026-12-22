@@ -67,11 +67,11 @@ async function measure(page, name, { trigger, ready, pathname, key }) {
     ]);
     // A websocket can open before the first interactive render installs navigation.
     await page.locator('body[data-noe-interactive]').waitFor();
-    const project = 'a.noe-rail-row[href="/p/noe"]';
+    const project = '#noe-app-nav a[href="/p/noe"]';
     const composer = 'textarea[aria-label="Message the Project Bot"]';
     // The original picker was a menu. The new one is a dialog with search and radio groups.
     const modelPicker = ':is([role="menu"],[role="dialog"])[aria-label="Model and reasoning effort"]';
-    const home = 'a.noe-rail-row[href="/"]';
+    const home = '#noe-app-nav a[href="/"]';
     const inbox = '.noe-needscard[data-kind="decision"]';
     for (let iteration = 0; iteration < warmup + iterations; iteration++) {
       await measure(page, 'Open Noe project', { trigger: project, ready: composer, pathname: '/p/noe' });
@@ -89,7 +89,7 @@ async function measure(page, name, { trigger, ready, pathname, key }) {
       await page.locator('button[data-action="send"]:disabled').waitFor();
       await measure(page, 'Return to Inbox', { trigger: home, ready: inbox, pathname: '/' });
       await measure(page, 'Open Settings', {
-        trigger: 'a.noe-rail-settings[href="/settings"]',
+        trigger: '#noe-app-nav a[href="/settings"]',
         ready: '.noe-settings__content h2', pathname: '/settings'
       });
       await measure(page, 'Open Analytics', {

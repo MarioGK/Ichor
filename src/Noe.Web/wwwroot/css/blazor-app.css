@@ -85,7 +85,6 @@
  * 1. App shell (left rail + main)
  * ========================================================================= */
 
-.noe-app__label,
 .noe-upnext__title {
   color: var(--noe-text-faint);
   font-size: var(--noe-text-2xs);
@@ -1240,7 +1239,6 @@ main[tabindex="-1"]:focus:not(:focus-visible) {
   .noe-blz-touch,
 .noe-blz-touch.noe-btn,
 .noe-sidepane__tab,
-.noe-settings__tab,
 .noe-palette__item,
 .noe-mstep__jump {
     min-height: 44px;
@@ -1262,7 +1260,7 @@ main[tabindex="-1"]:focus:not(:focus-visible) {
 
 @media (max-width: 768px) {
 
-  .noe-settings :is(.noe-btn, .noe-input, .noe-settings__tab) {
+  .noe-settings :is(.noe-btn, .noe-input) {
     min-width: 44px;
     min-height: 44px;
   }
@@ -1270,7 +1268,7 @@ main[tabindex="-1"]:focus:not(:focus-visible) {
 }
 .noe-app[data-chat-density="compact"] .noe-stream__inner { gap: var(--noe-space-2); }
 .noe-app[data-chat-timestamps="hide"] .noe-bmsg__time,
-.noe-app[data-project-badges="hide"] .noe-rail-status { display: none; }
+.noe-app[data-project-badges="hide"] .noe-rail__status--project { display: none; }
 
 .noe-project-avatar {
     overflow: hidden;

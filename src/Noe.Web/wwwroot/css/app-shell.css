@@ -7,8 +7,8 @@
      page class, so content is never padded twice. Main only scrolls.
    - The rail is one <nav id="noe-app-nav">: a fixed column on desktop, an off-canvas drawer on phones (scrim, focus
      trap, swipe and Escape in noe-ui.js). It is never rendered twice.
-   - Rail rhythm sits on the 4px grid: 36px rows (32px thread rows) on desktop, 44px touch rows on phones and coarse
-     pointers; 8px inline padding; titles truncate and show the full name in a tooltip. */
+   - Rail rows are 32px (28px for threads) on desktop and 44px on phones and coarse pointers; names truncate and show
+     in full in a tooltip. */
 
 /* ----------------------------------------------------------------------------------------------- grid */
 
@@ -48,17 +48,18 @@
   display: none;
 }
 
-/* ----------------------------------------------------------------------------------------------- rail */
+/* ----------------------------------------------------------------------------------------------- rail
+   Rows, groups and sub-lists are BbSidebar parts, sized by the --sidebar-* tokens in blueprint-theme.css. These rules
+   add what the library has no part for: the rail itself, trailing counts and states, and the row actions. */
 
 .noe-app__nav {
   display: flex;
   flex-direction: column;
-  gap: var(--noe-space-1);
   min-width: 0;
   min-height: 0;
-  padding: var(--noe-space-2);
   border-right: 1px solid var(--noe-border);
   background: var(--noe-rail);
+  color: var(--noe-text-muted);
   overflow: hidden;
 }
 
@@ -68,83 +69,177 @@
   gap: var(--noe-space-1);
 }
 
-.noe-rail-row {
-  display: flex;
-  align-items: center;
-  gap: var(--noe-space-2);
-  width: 100%;
-  min-width: 0;
-  min-height: 32px;
-  padding: 0 var(--noe-space-2);
+/* Projects: the heading stays put, the list is the only part of the rail that scrolls. */
+.noe-rail__projects {
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+.noe-rail__projects > .noe-rail__top {
+  justify-content: space-between;
+  padding: var(--noe-space-1) var(--noe-space-2);
+}
+
+.noe-rail__projects > [data-sidebar="content"] {
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+}
+
+.noe-rail__footer {
+  border-top: 1px solid var(--noe-border);
+}
+
+[data-sidebar="group-label"] {
+  color: var(--noe-text-faint);
+}
+
+[data-sidebar="menu-sub"] {
   border: 0;
-  border-radius: var(--noe-radius-sm);
-  background: transparent;
-  color: var(--noe-text-muted);
-  font: inherit;
-  font-size: var(--noe-text-sm);
-  font-weight: 500;
-  line-height: var(--noe-leading-tight, 1.25);
-  text-align: start;
-  text-decoration: none;
-  cursor: pointer;
-  transition: color var(--noe-dur-fast) var(--noe-ease), background-color var(--noe-dur-fast) var(--noe-ease);
+  translate: none;
 }
 
-.noe-rail-row:hover {
-  background: var(--noe-surface-hover);
-  color: var(--noe-text);
+[data-sidebar="menu-sub-button"] {
+  padding-inline-start: var(--noe-space-6);
 }
 
-.noe-rail-row.is-active {
-  background: var(--noe-surface-3);
-  color: var(--noe-text);
+[data-sidebar="menu-sub-button"][data-active="true"] {
+  background: var(--sidebar-menu-button-active-bg);
 }
 
-.noe-rail-row:focus-visible {
-  outline: 2px solid var(--noe-focus-ring);
-  outline-offset: -2px;
-}
-
-.noe-rail-row > .noe-icon,
-.noe-rail-row > .noe-project-avatar {
+:is([data-sidebar="menu-button"], [data-sidebar="menu-sub-button"]) > .noe-icon {
   flex: none;
   color: var(--noe-text-faint);
 }
 
-.noe-rail-row.is-active > .noe-icon {
-  color: var(--noe-text-muted);
-}
-
-.noe-rail-title {
-  flex: 1 1 auto;
-  min-width: 0;
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-}
-
-.noe-rail-search {
-  flex: 1 1 auto;
-}
-
-.noe-rail-kbd {
-  flex: none;
-  margin-inline-start: auto;
-}
-
-/* Inbox: the primary row. Its icon turns amber while requests are open. */
-.noe-rail-primary {
-  display: flex;
-  flex: none;
-  flex-direction: column;
-  gap: 2px;
-}
-
-.noe-rail-inbox[data-needs="true"] > .noe-icon {
+[data-sidebar="menu-button"] > .noe-rail__needs {
   color: var(--noe-needs-you);
 }
 
-/* Counts: BbBadge carries .noe-inbox-count (colour pair audited in inbox.css). */
+/* The name takes the free width, so counts and states sit at the end of the row. */
+.noe-rail__name {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-align: start;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.noe-rail__project > .noe-rail__name {
+  color: var(--noe-text);
+}
+
+/* Room for the action that sits over the end of the row. */
+.noe-rail__project,
+.noe-thread-row > [data-sidebar="menu-sub-button"] {
+  padding-inline-end: 32px;
+}
+
+.noe-rail__status {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: var(--noe-space-1);
+  color: var(--noe-status-working);
+  font-size: var(--noe-text-xs);
+  font-weight: 600;
+}
+
+.noe-rail__status[data-status="waiting"] { color: var(--noe-status-waiting); }
+.noe-rail__status[data-status="failed"] { color: var(--noe-status-failed); }
+
+.noe-rail__unread {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: var(--noe-radius-pill);
+  background: var(--noe-accent);
+}
+
+.noe-thread-row[data-unread] .noe-rail__name {
+  color: var(--noe-text);
+  font-weight: 600;
+}
+
+.noe-thread-row[data-hidden] .noe-rail__name {
+  color: var(--noe-text-faint);
+}
+
+.noe-rail__note {
+  display: flex;
+  align-items: center;
+  gap: var(--noe-space-2);
+  min-height: var(--sidebar-sub-button-height);
+  padding-inline-start: var(--noe-space-6);
+  color: var(--noe-text-faint);
+  font-size: var(--noe-text-xs);
+}
+
+.noe-rail__note[data-status="failed"] { color: var(--noe-status-failed); }
+
+.noe-rail__input {
+  width: calc(100% - var(--noe-space-6) - var(--noe-space-1));
+  height: 28px;
+  margin: 1px var(--noe-space-1) 1px var(--noe-space-6);
+  font-size: var(--noe-text-xs);
+}
+
+/* The two row actions: open the thread list (always visible) and the thread menu (on hover or focus). */
+.noe-rail__action {
+  position: absolute;
+  top: calc((var(--noe-rail-row, 32px) - 24px) / 2);
+  right: var(--noe-space-1);
+  width: 24px;
+  height: 24px;
+  min-height: 0;
+  padding: 0;
+  color: var(--noe-text-faint);
+}
+
+.noe-thread-row .noe-rail__action {
+  top: 2px;
+}
+
+.noe-rail__action:is(:hover, [aria-expanded="true"]) {
+  color: var(--noe-text);
+}
+
+@media (hover: hover) {
+  .noe-thread-row:not(:hover, :focus-within) .noe-rail__action:not([aria-expanded="true"]) {
+    opacity: 0;
+  }
+}
+
+.noe-rail__chevron {
+  transition: rotate var(--noe-dur) var(--noe-ease);
+}
+
+[aria-expanded="true"] > .noe-rail__chevron {
+  rotate: 90deg;
+}
+
+.noe-rail__menu [role="menuitem"] {
+  gap: var(--noe-space-2);
+}
+
+.noe-rail__menu .noe-icon {
+  color: var(--noe-text-muted);
+}
+
+.noe-rail__new {
+  height: 28px;
+  padding-inline: var(--noe-space-2);
+  color: var(--noe-text-muted);
+}
+
+.noe-project-avatar--rail {
+  flex: 0 0 16px;
+  width: 16px;
+  height: 16px;
+  color: var(--noe-text-faint);
+}
+
+/* Counts: a pill at the end of the row. */
 .noe-inbox-count {
   display: inline-grid;
   flex: none;
@@ -155,285 +250,34 @@
   padding: 0 var(--noe-space-1-5);
   border: 0;
   border-radius: var(--noe-radius-pill);
-  font-size: var(--noe-text-2xs);
+  background: #392b20;
+  color: var(--noe-needs-you);
+  font-size: var(--noe-text-xs);
   font-weight: 600;
   font-variant-numeric: tabular-nums;
   line-height: 1;
 }
 
-/* Project status icon (working spins, waiting asks, failed stops); hidden by the "project badges" preference. */
-.noe-rail-status {
-  display: inline-grid;
-  flex: none;
-  place-items: center;
-  width: 20px;
-  height: 20px;
-  margin-inline-start: auto;
-  color: var(--noe-status-working);
-}
-
-/* inbox.css paints every rail icon faint; status icons keep their status colour. */
-.noe-rail-row .noe-rail-status > .noe-icon {
-  color: inherit;
-}
-
-.noe-rail-status[data-status="waiting"] {
-  color: var(--noe-status-waiting);
-}
-
-.noe-rail-status[data-status="failed"] {
-  color: var(--noe-status-failed);
-}
-
-/* Trailing chevron on rows that open something (first-project row). */
-.noe-rail-trail {
-  flex: none;
-  margin-inline-start: auto;
-  color: var(--noe-text-faint);
-}
-
-.noe-rail-addrow {
-  border: 1px dashed var(--noe-border-strong);
-}
-
-.noe-rail-addrow:hover {
-  border-color: var(--noe-action-border);
-}
-
-.noe-rail-tag {
-  flex: none;
-  gap: var(--noe-space-1);
-  height: 20px;
-  margin-inline-start: auto;
-  padding: 0 var(--noe-space-2);
-  border-color: var(--noe-border-strong);
-  color: var(--noe-text-faint);
-  font-size: var(--noe-text-2xs);
-  font-weight: 500;
-}
-
-.noe-rail-sep {
-  flex: none;
-  margin-block: var(--noe-space-2);
-}
-
-/* Projects: the only part of the rail that scrolls. */
-.noe-app__section {
-  display: flex;
-  flex: 1 1 auto;
-  flex-direction: column;
-  gap: var(--noe-space-1);
-  min-height: 0;
-  margin: 0;
-}
-
-.noe-app__sectionhead {
-  display: flex;
-  flex: none;
-  align-items: center;
-  justify-content: space-between;
-  min-height: 28px;
-  padding: 0 0 0 var(--noe-space-2);
-}
-
-.noe-app__sectionhead .noe-app__label {
-  margin: 0;
-  color: var(--noe-text-faint);
-  font-size: var(--noe-text-2xs);
-  font-weight: 500;
-  letter-spacing: 0;
-}
-
-/* "+ New" project action: labelled, so it stays findable next to the list it adds to. */
-.noe-rail-add {
-  gap: var(--noe-space-1);
-  height: 28px;
-  min-height: 28px;
-  padding: 0 var(--noe-space-2);
-  border-radius: var(--noe-radius-sm);
-  color: var(--noe-text-muted);
-  font-size: var(--noe-text-xs);
-  font-weight: 500;
-}
-
-.noe-rail-add:hover {
-  background: var(--noe-action-soft);
-  color: var(--noe-text);
-}
-
-.noe-rail-add > .noe-icon {
-  color: var(--noe-action);
-}
-
-.noe-app__projects {
-  display: flex;
-  flex: 1 1 auto;
-  flex-direction: column;
-  min-height: 0;
-  margin-inline: calc(-1 * var(--noe-space-1));
-  padding-inline: var(--noe-space-1);
-  overflow-y: auto;
-  overscroll-behavior: contain;
-  scrollbar-width: thin;
-}
-
-.noe-app__projects > * {
-  flex: none;
-}
-
-/* Project row: the name link and the thread toggle share one highlight. */
-.noe-inbox-folder {
-  display: flex;
-  align-items: center;
-  gap: 0;
-  border-radius: var(--noe-radius-sm);
-}
-
-.noe-inbox-folder:hover {
-  background: var(--noe-surface-hover);
-}
-
-.noe-inbox-folder:has(.noe-rail-row.is-active) {
-  background: var(--noe-surface-3);
-}
-
-.noe-inbox-folder .noe-rail-row,
-.noe-inbox-folder .noe-rail-row:hover,
-.noe-inbox-folder .noe-rail-row.is-active {
-  background: transparent;
-}
-
-.noe-inbox-folder .noe-rail-child {
-  min-height: 32px;
-  padding-inline: var(--noe-space-2);
-  color: var(--noe-text);
-  font-size: var(--noe-text-sm);
-}
-
-/* BbTooltipTrigger renders two wrapper spans around the link; both must stretch like the link would. */
-.noe-rail-tipwrap,
-.noe-rail-tipwrap > span {
-  display: flex;
-  flex: 1 1 auto;
-  min-width: 0;
-}
-
-.noe-project-toggle {
-  flex: none;
-  justify-content: center;
-  width: 28px;
-  min-height: 32px;
-  height: 32px;
-  padding: 0;
-  border-radius: var(--noe-radius-sm);
-}
-
-.noe-rail-chevron {
-  color: var(--noe-text-faint);
-  transition: transform var(--noe-dur) var(--noe-ease), color var(--noe-dur-fast) var(--noe-ease);
-}
-
-.noe-project-toggle:hover .noe-rail-chevron {
-  color: var(--noe-text);
-}
-
-[aria-expanded="true"] .noe-rail-chevron {
-  transform: rotate(90deg);
-}
-
-.noe-project-avatar--rail {
-  width: 16px;
-  height: 16px;
-  flex: 0 0 16px;
-}
-
-/* Thread tree: indented so the branch icon sits under the project name. */
-.noe-inbox-threads__body {
-  display: flex;
-  flex-direction: column;
-  padding-block: 2px var(--noe-space-1);
-}
-
-.noe-inbox-threads__body .noe-rail-child,
-.noe-thread-row > .noe-rail-row {
-  min-height: 32px;
-  padding-inline-start: var(--noe-space-8);
-  font-size: var(--noe-text-xs);
-}
-
-.noe-rail-empty {
-  display: flex;
-  align-items: center;
-  gap: var(--noe-space-2);
-  min-height: 32px;
-  margin: 0;
-  padding-inline-start: var(--noe-space-8);
-  color: var(--noe-text-faint);
-  font-size: var(--noe-text-xs);
-}
-
-.noe-rail-spinner {
-  width: 14px;
-  height: 14px;
-  color: var(--noe-text-faint);
-}
-
-.noe-rail-empty > .noe-icon {
-  flex: none;
-}
-
-.noe-rail-empty[data-state="error"] {
-  color: var(--noe-status-failed);
-}
-
-/* Footer: team switcher + settings. */
-.noe-app__footer {
-  display: flex;
-  flex: none;
-  flex-direction: row;
-  align-items: center;
-  gap: var(--noe-space-1);
-  margin-top: auto;
-  padding-top: var(--noe-space-2);
-  border-top: 1px solid var(--noe-border);
-}
-
-.noe-rail__top .noe-team {
-  flex: 1 1 auto;
-  min-width: 0;
-}
-
-.noe-rail-settings {
-  flex: 1 1 auto;
-}
-
-/* ----------------------------------------------------------------------------------------------- team switcher */
+/* ----------------------------------------------------------------------------------------------- workspace switcher */
 
 .noe-team {
-  position: relative;
+  flex: 1 1 auto;
+  min-width: 0;
 }
 
 .noe-team__current {
-  display: flex;
   justify-content: flex-start;
   gap: var(--noe-space-2);
   width: 100%;
-  height: auto;
-  min-height: 44px;
-  padding: var(--noe-space-1) var(--noe-space-2);
-  border-radius: var(--noe-radius-sm);
+  height: 40px;
+  padding: 0 var(--noe-space-2);
   color: var(--noe-text);
-  font-weight: 500;
-  text-align: start;
+  font-weight: 600;
 }
 
-.noe-team__current:hover {
-  background: var(--noe-surface-hover);
-}
-
-.noe-team__mono {
-  width: 28px;
-  height: 28px;
+.noe-team__current > .noe-icon {
+  flex: none;
+  color: var(--noe-text-faint);
 }
 
 .noe-team__text {
@@ -441,193 +285,23 @@
   flex: 1 1 auto;
   flex-direction: column;
   min-width: 0;
-}
-
-.noe-team__name {
-  overflow: hidden;
-  font-size: var(--noe-text-sm);
-  font-weight: 600;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-}
-
-.noe-team__model {
-  display: flex;
-  gap: var(--noe-space-1);
-  overflow: hidden;
-  color: var(--noe-text-faint);
-  font-size: var(--noe-text-2xs);
-  font-weight: 400;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-}
-
-.noe-team__provider {
-  color: var(--noe-text-muted);
-}
-
-.noe-app__nav .noe-team__current .noe-team__model {
-  display: none;
-}
-
-.noe-team__chevron {
-  flex: none;
-  color: var(--noe-text-faint);
-}
-
-.noe-team__current:hover .noe-team__chevron,
-.noe-team__current[aria-expanded="true"] .noe-team__chevron {
   color: var(--noe-text);
 }
 
 .noe-team__popover {
+  display: flex;
+  flex-direction: column;
+  gap: var(--noe-space-1);
   width: min(18rem, calc(100vw - 2 * var(--noe-space-4)));
+  max-height: 80dvh;
   padding: var(--noe-space-2);
-}
-
-.noe-team__panel {
-  display: flex;
-  flex-direction: column;
-  gap: var(--noe-space-2);
-}
-
-.noe-team__heading {
-  display: flex;
-  align-items: center;
-  gap: var(--noe-space-1-5);
-  margin: 0;
-  padding: var(--noe-space-1) var(--noe-space-2) 0;
-  color: var(--noe-text-faint);
-  font-size: var(--noe-text-2xs);
-  font-weight: 500;
-}
-
-.noe-team__heading--intro {
-  align-items: flex-start;
-  color: var(--noe-text-muted);
-  font-size: var(--noe-text-xs);
-}
-
-.noe-team__heading--intro > .noe-icon {
-  margin-top: 2px;
-}
-
-.noe-team__list {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  max-height: min(18rem, 50dvh);
-  margin: 0;
-  padding: 0;
   overflow-y: auto;
-  list-style: none;
 }
 
-.noe-team__option {
-  display: flex;
-  justify-content: flex-start;
-  gap: var(--noe-space-2);
-  width: 100%;
+/* Workspace rows carry two lines. */
+.noe-team__popover [data-sidebar="menu-button"] {
   height: auto;
-  min-height: 44px;
-  padding: var(--noe-space-1) var(--noe-space-2);
-  border-radius: var(--noe-radius-sm);
-  text-align: start;
-}
-
-.noe-team__option.is-current,
-.noe-team__option:disabled.is-current {
-  background: var(--noe-surface-2);
-  opacity: 1;
-}
-
-.noe-team__option .noe-team__model {
-  display: block;
-}
-
-.noe-team__state {
-  flex: none;
-  color: var(--noe-action);
-}
-
-.noe-team__switch {
-  color: var(--noe-text-faint);
-  opacity: 0;
-  transition: opacity var(--noe-dur-fast) var(--noe-ease);
-}
-
-.noe-team__option:is(:hover, :focus-visible) .noe-team__switch {
-  opacity: 1;
-}
-
-.noe-team__sep {
-  margin: 0;
-}
-
-/* Account rows under the team list: settings and sign-out, icon-led like menu items. */
-.noe-team__menu {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-
-.noe-team__menuitem {
-  display: flex;
-  align-items: center;
-  gap: var(--noe-space-2);
-  width: 100%;
-  min-height: 36px;
-  padding: 0 var(--noe-space-2);
-  border: 0;
-  border-radius: var(--noe-radius-sm);
-  background: transparent;
-  color: var(--noe-text-muted);
-  font: inherit;
-  font-size: var(--noe-text-sm);
-  text-align: start;
-  text-decoration: none;
-  cursor: pointer;
-}
-
-.noe-team__menuitem:hover {
-  background: var(--noe-surface-hover);
-  color: var(--noe-text);
-}
-
-.noe-team__menuitem:focus-visible {
-  outline: 2px solid var(--noe-focus-ring);
-  outline-offset: -2px;
-}
-
-.noe-team__menuitem:disabled {
-  cursor: progress;
-  opacity: 0.7;
-}
-
-.noe-team__menuitem[hidden] {
-  display: none;
-}
-
-.noe-team__menuitem > .noe-icon {
-  flex: none;
-  color: var(--noe-text-faint);
-}
-
-.noe-team__menuitem > span {
-  flex: 1 1 auto;
-  min-width: 0;
-}
-
-.noe-team__new {
-  color: var(--noe-text);
-}
-
-.noe-team__new > .noe-icon {
-  color: var(--noe-action);
-}
-
-.noe-team__signout:hover > .noe-icon {
-  color: var(--noe-status-failed);
+  min-height: var(--sidebar-menu-button-height);
 }
 
 /* ----------------------------------------------------------------------------------------------- new project dialog */
@@ -1132,20 +806,6 @@
 /* ----------------------------------------------------------------------------------------------- coarse pointers */
 
 @media (pointer: coarse) {
-  .noe-rail-row,
-  .noe-inbox-folder .noe-rail-child,
-  .noe-inbox-threads__body .noe-rail-child,
-  .noe-thread-row > .noe-rail-row,
-  .noe-team__menuitem {
-    min-height: 44px;
-  }
-
-  .noe-rail-add {
-    height: 44px;
-    min-height: 44px;
-  }
-
-  .noe-project-toggle,
   .noe-blz-toast__close {
     width: 44px;
     height: 44px;
@@ -1154,6 +814,44 @@
 }
 
 /* ----------------------------------------------------------------------------------------------- phones and small tablets */
+
+/* Every sidebar control is a 44px touch target. */
+@media (max-width: 860px), (pointer: coarse) {
+  :root {
+    --noe-rail-row: 44px;
+    --sidebar-menu-button-height: 44px;
+    --sidebar-menu-button-font-size: var(--noe-text-body);
+    --sidebar-sub-button-height: 44px;
+    --sidebar-sub-button-font-size: var(--noe-text-sm);
+  }
+
+  .noe-rail__project,
+  .noe-thread-row > [data-sidebar="menu-sub-button"] {
+    padding-inline-end: 48px;
+  }
+
+  .noe-rail__action,
+  .noe-thread-row .noe-rail__action {
+    top: 0;
+    right: 0;
+    width: 44px;
+    height: 44px;
+  }
+
+  .noe-rail__new,
+  .noe-team__current {
+    height: 44px;
+  }
+
+  .noe-rail__input {
+    height: 40px;
+    font-size: 16px; /* below 16px iOS zooms the page on focus */
+  }
+
+  .noe-rail__kbd {
+    display: none;
+  }
+}
 
 @media (max-width: 860px) {
   .noe-app {
@@ -1234,7 +932,7 @@
     bottom: 0;
     left: 0;
     width: min(20rem, 86vw);
-    padding: max(var(--noe-space-3), env(safe-area-inset-top)) var(--noe-space-3) max(var(--noe-space-3), env(safe-area-inset-bottom)) max(var(--noe-space-3), env(safe-area-inset-left));
+    padding: env(safe-area-inset-top) 0 env(safe-area-inset-bottom) env(safe-area-inset-left);
     border-right: 1px solid var(--noe-border-strong);
     box-shadow: var(--noe-shadow-overlay);
     transform: translateX(-100%);
@@ -1276,42 +974,6 @@
     visibility: visible;
     opacity: 1;
     transition: opacity var(--noe-dur-slow) var(--noe-ease);
-  }
-
-  /* Every rail control is a 44px touch target. */
-  .noe-rail-row,
-  .noe-inbox-folder .noe-rail-child,
-  .noe-inbox-threads__body .noe-rail-child,
-  .noe-thread-row > .noe-rail-row,
-  .noe-rail-empty,
-  .noe-team__menuitem {
-    min-height: 44px;
-  }
-
-  .noe-rail-row,
-  .noe-inbox-folder .noe-rail-child {
-    font-size: var(--noe-text-body);
-  }
-
-  .noe-project-toggle {
-    width: 44px;
-    height: 44px;
-    min-height: 44px;
-  }
-
-  .noe-rail-add {
-    height: 44px;
-    min-height: 44px;
-    padding-inline: var(--noe-space-3);
-    font-size: var(--noe-text-sm);
-  }
-
-  .noe-rail-kbd {
-    display: none;
-  }
-
-  .noe-team__current {
-    min-height: 48px;
   }
 
   /* New project: a bottom sheet that keeps the actions in reach. */
@@ -1402,9 +1064,7 @@
 @media (prefers-reduced-motion: reduce) {
   .noe-app__nav,
   .noe-app__scrim,
-  .noe-rail-row,
-  .noe-rail-chevron,
-  .noe-team__switch,
+  .noe-rail__chevron,
   .noe-newproj__source,
   .noe-newproj__knownrow {
     transition: none;

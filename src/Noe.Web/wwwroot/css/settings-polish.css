@@ -118,7 +118,6 @@
   display: flex;
   grid-column: 1;
   flex-direction: column;
-  gap: 1px;
   min-width: 0;
   min-height: 0;
   max-height: none;
@@ -134,71 +133,8 @@
   display: none;
 }
 
-.noe-settings .noe-settings-group {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  margin: 0;
-  padding: var(--noe-space-3) var(--noe-space-2) var(--noe-space-1);
-  border: 0;
-  background: none;
-  color: var(--noe-text-faint);
-  font-size: var(--noe-text-xs);
-  font-weight: 500;
-  letter-spacing: 0;
-}
-
-.noe-settings .noe-settings__tabs > .noe-settings-group:first-of-type {
-  padding-top: 0;
-}
-
-.noe-settings .noe-settings-group__count {
-  display: none;
-}
-
-/* Nav rows are BbButton (Ghost) links; these rules turn them into left-aligned list rows. */
-.noe-settings .noe-settings__tabs .noe-settings__tab {
-  display: flex;
-  flex: none;
-  justify-content: flex-start;
-  gap: var(--noe-space-2);
-  width: 100%;
-  height: auto;
-  min-height: 30px;
-  padding: 0 var(--noe-space-2);
-  border: 0;
-  border-radius: var(--noe-radius-sm);
-  background: transparent;
-  box-shadow: none;
-  color: var(--noe-text-muted);
-  font-size: var(--noe-text-sm);
-  font-weight: 500;
-  white-space: nowrap;
-}
-
-.noe-settings .noe-settings__tabs .noe-settings__tab:hover {
-  background: var(--noe-surface-hover);
-  color: var(--noe-text);
-}
-
-.noe-settings .noe-settings__tabs .noe-settings__tab.is-active {
-  background: var(--noe-surface-3);
-  color: var(--noe-text);
-}
-
-.noe-settings .noe-settings__tab .noe-icon {
-  flex: none;
-  color: var(--noe-text-faint);
-}
-
-.noe-settings .noe-settings__tab.is-active .noe-icon {
-  color: var(--noe-action);
-}
-
-.noe-settings__tablabel {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
+.noe-settings__tabs > [data-sidebar="group"] + [data-sidebar="group"] {
+  margin-top: var(--noe-space-3);
 }
 
 /* The section chooser only exists on narrow screens. */
@@ -488,81 +424,18 @@
 
 .noe-settings-sheet__nav {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: var(--noe-space-2);
+  gap: var(--noe-space-3);
 }
 
-.noe-settings-sheet__nav .noe-settings-group {
-  display: flex;
-  grid-column: 1 / -1;
-  align-items: baseline;
-  justify-content: space-between;
-  margin: var(--noe-space-2) 0 0;
-  padding: 0 2px;
-  color: var(--noe-text-faint);
-  font-size: var(--noe-text-xs);
-  font-weight: 500;
-}
-
-.noe-settings-sheet__nav .noe-settings-group:first-child {
-  margin-top: 0;
-}
-
-.noe-settings-sheet__nav .noe-settings__tab {
-  display: flex;
-  justify-content: flex-start;
-  gap: var(--noe-space-2);
-  height: auto;
-  min-width: 0;
-  min-height: 48px;
-  padding: var(--noe-space-2) var(--noe-space-3);
-  border: 1px solid var(--noe-border);
-  border-radius: var(--noe-radius-lg);
-  background: var(--noe-surface-2);
-  box-shadow: none;
-  color: var(--noe-text);
-  font-size: var(--noe-text-sm);
-  font-weight: 500;
-  line-height: var(--noe-leading-tight);
-  white-space: normal;
-}
-
-.noe-settings-sheet__nav .noe-settings__tab .noe-icon {
-  flex: none;
-  color: var(--noe-text-faint);
-}
-
-.noe-settings-sheet__nav .noe-settings__tab.is-active {
-  border-color: var(--noe-action-border);
-  background: var(--noe-action-soft);
-}
-
-.noe-settings-sheet__nav .noe-settings__tab.is-active .noe-icon {
-  color: var(--noe-action);
-}
-
-.noe-settings-sheet__nav .noe-settings__tablabel {
-  overflow: visible;
-  overflow-wrap: anywhere;
-}
-
-@media (max-width: 340px) {
-  .noe-settings-sheet__nav {
-    grid-template-columns: minmax(0, 1fr);
-  }
+.noe-settings-sheet__nav [data-sidebar="menu"] {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr));
 }
 
 /* ---------------------------------------------------- destructive confirm
  * BbAlertDialog portals outside .noe-settings. */
 
 /* ------------------------------------------------------------- tablet */
-
-/* Touch screens wider than the phone chooser still get 44px rail rows. */
-@media (pointer: coarse) {
-  .noe-settings .noe-settings__tabs .noe-settings__tab {
-    min-height: 44px;
-  }
-}
 
 @media (max-width: 1199px) {
   .noe-settings {

@@ -1,8 +1,6 @@
 /* Read-only Demo (/p/demo/showcase): header with view tabs, notice, and the Bot / Project tools / Settings views.
    The page fills the main column; each view scrolls inside itself so the composer stays in reach on phones. */
 
-.noe-demo-link .noe-rail-title { flex: 1; }
-.noe-demo-link small { font-size: var(--noe-text-2xs); color: var(--noe-text-muted); }
 
 .noe-showcase {
   display: flex;

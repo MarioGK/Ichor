@@ -69,16 +69,29 @@
   --bb-menu-shadow: var(--noe-shadow-overlay);
   --bb-card-shadow: none;
 
-  /* Sidebar */
+  /* Sidebar. Sizes are the library's own tokens: 32px rows, 28px thread rows; phones raise both (app-shell.css). */
   --sidebar: var(--noe-rail);
-  --sidebar-foreground: var(--noe-text);
+  --sidebar-foreground: var(--noe-text-muted);
   --sidebar-primary: var(--noe-action);
   --sidebar-primary-foreground: var(--noe-action-contrast);
-  --sidebar-accent: var(--noe-surface-3);
+  --sidebar-accent: var(--noe-surface-hover);
   --sidebar-accent-foreground: var(--noe-text);
   --sidebar-border: var(--noe-border);
   --sidebar-ring: var(--noe-focus-ring);
-  --sidebar-width: 17rem;
+  --sidebar-menu-gap: 1px;
+  --sidebar-menu-button-font-weight: 500;
+  --sidebar-menu-button-height: 2rem;
+  --sidebar-menu-button-active-bg: var(--noe-surface-3);
+  --sidebar-group-px: 0;
+  --sidebar-group-py: 0;
+  --sidebar-group-label-height: 1.75rem;
+  --sidebar-content-px: var(--noe-space-2);
+  --sidebar-content-py: 0;
+  --sidebar-header-gap: var(--noe-space-1);
+  --sidebar-sub-gap: 0;
+  --sidebar-sub-mx: 0;
+  --sidebar-sub-px: 0;
+  --sidebar-sub-button-font-size: var(--noe-text-xs);
 }
 
 /* Bb sets this on the menu itself, mixed in oklch, which turns a neutral gray slightly red. */

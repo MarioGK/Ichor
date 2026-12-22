@@ -31,7 +31,6 @@ public sealed class NoeStylesheetBundle
         "/css/terminal-tabs.css",
         "/css/git-panel.css",
         "/css/shortcuts.css",
-        "/css/thread-actions.css",
         "/css/chat-actions.css",
         "/css/composer-context.css",
         "/css/reviews.css",

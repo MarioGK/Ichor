@@ -125,10 +125,8 @@
 .noe-btn:hover:not(:disabled),
 .noe-btn:active:not(:disabled),
 .noe-blz-touch,
-.noe-team__current,
 .noe-homebot,
-.noe-sidepane__tab,
-.noe-settings__tab {
+.noe-sidepane__tab {
   transition:
     background-color var(--noe-t3-dur-fast) var(--noe-t3-ease),
     border-color var(--noe-t3-dur-fast) var(--noe-t3-ease),
@@ -137,8 +135,7 @@
 }
 
 button.noe-blz-touch:active:not(:disabled),
-.noe-btn:active:not(:disabled),
-.noe-settings__tab:active {
+.noe-btn:active:not(:disabled) {
   transform: scale(0.98);
 }
 
@@ -173,8 +170,7 @@ button.noe-blz-touch:active:not(:disabled),
   animation: noe-t3-drawer-in var(--noe-t3-dur-panel) var(--noe-t3-ease) both;
 }
 
-.noe-checklist__chevron,
-.noe-team__chevron {
+.noe-checklist__chevron {
   transition: transform var(--noe-t3-dur-mid) var(--noe-t3-ease);
 }
 
@@ -598,7 +594,6 @@ button.noe-blz-touch:active:not(:disabled),
 
   .noe-app button:active,
   .noe-btn:active,
-  .noe-settings__tab:active,
   .noe-bmsg__copy:active,
   .noe-stream__jump:hover,
   .noe-stream__jump:active {

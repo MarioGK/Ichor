@@ -2,180 +2,156 @@
 @using Noe.Web.Projections
 @using Noe.Web.Blazor.State.Persistence
 @* Fetch the hierarchy on demand. The sidebar projection already contains every bot.
-   Pin, unread, snooze, archive and rename are this viewer's personal sidebar preferences (thread-actions.css);
+   Pin, unread, snooze, archive and rename are this viewer's personal sidebar preferences;
    they never change a thread's lifecycle, status or title for anyone else. *@
-<div class="noe-inbox-project" data-expanded="@(_expanded ? "true" : "false")">
-    <div class="noe-inbox-folder">
-        <BbTooltip DelayDuration="600" Placement="PopoverPlacement.Right">
-            <BbTooltipTrigger Focusable="false" Class="noe-rail-tipwrap">
-                <NavLink href="@($"/p/{Project.Slug}")" Match="NavLinkMatch.All" ActiveClass="is-active"
-                         class="noe-rail-row noe-rail-child" aria-label="@ProjectLabel">
-                    <ProjectAvatar Project="Project" Class="noe-project-avatar--rail" FolderFallback="true" />
-                    <span class="noe-rail-title">@Project.Name</span>
-                    @if (Project.OpenNeedsYouCount > 0)
-                    {
-                        <BbBadge Class="noe-inbox-count" aria-label="@($"{Project.OpenNeedsYouCount} need you")">@Project.OpenNeedsYouCount</BbBadge>
-                    }
-                    else if (ProjectStatus is { } status)
-                    {
-                        <span class="noe-rail-status" data-status="@status.Key" title="@status.Label">
-                            <NoeIcon Name="@status.Icon" Size="NoeSize.Sm" Class="@(status.Key == "working" ? "noe-spin" : null)" />
-                        </span>
-                    }
-                </NavLink>
-            </BbTooltipTrigger>
-            <BbTooltipContent>@TooltipText</BbTooltipContent>
-        </BbTooltip>
-        <BbButton Variant="ButtonVariant.Ghost" Size="ButtonSize.IconSmall" Class="noe-rail-row noe-project-toggle" OnClick="ToggleAsync"
-                  title="Show or hide threads" aria-expanded="@(_expanded ? "true" : "false")" aria-controls="@ThreadsId"
-                  AriaLabel="@($"{Project.Name} threads")">
-            <NoeIcon Name="chevron-right" Size="NoeSize.Sm" Class="noe-rail-chevron" />
-        </BbButton>
-    </div>
-    <BbCollapsible Open="_expanded" OpenChanged="OnCollapsibleChanged" Class="noe-inbox-threads">
-        <BbCollapsibleContent id="@ThreadsId">
-            @if (_expanded)
+<BbSidebarMenuItem Class="noe-inbox-project">
+    <BbSidebarMenuButton Href="@($"/p/{Project.Slug}")" Match="NavLinkMatch.All" Class="noe-rail__project" aria-expanded="@null"
+                         aria-label="@ProjectLabel" title="@TooltipText">
+        <ProjectAvatar Project="Project" Class="noe-project-avatar--rail" FolderFallback="true" />
+        <span class="noe-rail__name">@Project.Name</span>
+        @if (Project.OpenNeedsYouCount > 0)
+        {
+            <BbBadge Class="noe-inbox-count" aria-label="@($"{Project.OpenNeedsYouCount} need you")">@Project.OpenNeedsYouCount</BbBadge>
+        }
+        else if (ProjectStatus is { } status)
+        {
+            <span class="noe-rail__status noe-rail__status--project" data-status="@status.Key" title="@status.Label">
+                <NoeIcon Name="@status.Icon" Size="NoeSize.Sm" Class="@(status.Key == "working" ? "noe-spin" : null)" />
+            </span>
+        }
+    </BbSidebarMenuButton>
+    <BbSidebarMenuAction Class="noe-rail__action" title="Show or hide threads" aria-label="@($"{Project.Name} threads")"
+                         aria-expanded="@(_expanded ? "true" : "false")" aria-controls="@(_expanded ? ThreadsId : null)" @onclick="ToggleAsync">
+        <NoeIcon Name="chevron-right" Class="noe-rail__chevron" />
+    </BbSidebarMenuAction>
+    @if (_expanded)
+    {
+        <BbSidebarMenuSub id="@ThreadsId" aria-label="@($"{Project.Name} threads")">
+            @if (_loading)
             {
-                <div class="noe-inbox-threads__body">
-                    @if (_loading || _error)
-                    {
-                        <p class="noe-rail-empty" role="status" data-state="@(_loading ? "loading" : "error")">
-                            @if (_loading)
-                            {
-                                <BbSpinner Size="SpinnerSize.Small" Class="noe-rail-spinner" AriaLabel="Loading threads" />
-                                <span>Loading threads…</span>
-                            }
-                            else
-                            {
-                                <NoeIcon Name="circle-alert" Size="NoeSize.Xs" />
-                                <span>Couldn’t load threads. Reopen to retry.</span>
-                            }
-                        </p>
-                    }
-                    else if (_threads.Count == 0)
-                    {
-                        <p class="noe-rail-empty"><NoeIcon Name="message-square-dashed" Size="NoeSize.Xs" /><span>No worker threads yet</span></p>
-                    }
-                    @if (ShowFilter)
-                    {
-                        <div class="noe-thread-filter">
-                            <NoeIcon Name="filter" Size="NoeSize.Xs" Class="noe-thread-filter__icon" />
-                            <input type="search" class="noe-thread-filter__input" placeholder="Filter threads" maxlength="80"
-                                   aria-label="@($"Filter {Project.Name} threads")" value="@_filter"
-                                   @oninput="OnFilterInput" @onkeydown="OnFilterKeyDown" />
-                        </div>
-                        @if (!string.IsNullOrWhiteSpace(_filter) && _arranged.Rows.Count == 0)
-                        {
-                            <p class="noe-rail-empty" role="status"><NoeIcon Name="search-x" Size="NoeSize.Xs" /><span>No matching threads</span></p>
-                        }
-                    }
-                    @foreach (var row in _arranged.Rows)
-                    {
-                        var id = row.Thread.ThreadId.Value;
-                        var status = StatusIcon(row.Thread.Status);
-                        <div class="noe-thread-row" @key="row.Thread.ThreadId"
-                             data-pinned="@(row.IsPinned ? "true" : null)" data-unread="@(row.IsUnread ? "true" : null)"
-                             data-hidden="@(row.IsHidden ? "true" : null)" data-menu-open="@(_menuFor == id ? "true" : null)">
-                            @if (_renaming == id)
-                            {
-                                <form class="noe-thread-rename" @onsubmit="() => CommitRename(id)" @onsubmit:preventDefault="true">
-                                    <input class="noe-thread-rename__input" value="@_renameText" maxlength="@NoeThreadPreference.MaxAliasChars"
-                                           aria-label="@($"Rename {row.Title} (only for you)")" autofocus
-                                           @oninput="e => _renameText = e.Value?.ToString()" @onkeydown="e => OnRenameKeyDown(e)" />
-                                </form>
-                            }
-                            else
-                            {
-                                <NavLink href="@row.Href" ActiveClass="is-active"
-                                         class="noe-rail-row noe-rail-child" title="@row.Thread.Title" @onclick="() => Open(id)">
-                                    <NoeIcon Name="@ThreadIcon(row.Thread)" Size="NoeSize.Sm" />
-                                    <span class="noe-rail-title">@row.Title</span>
-                                    @if (row.IsPinned)
-                                    {
-                                        <NoeIcon Name="arrow-up-to-line" Size="NoeSize.Xs" Class="noe-thread-flag noe-thread-flag--pin" AriaLabel="Pinned" title="Pinned" />
-                                    }
-                                    @if (row.Thread.Status == ThreadStatus.Working)
-                                    {
-                                        <NoeIcon Name="loader-circle" Size="NoeSize.Xs" Class="noe-thread-flag noe-thread-flag--status noe-spin" AriaLabel="Working" data-status="working" />
-                                    }
-                                    else if (status is { } s && row.Thread.Status != ThreadStatus.Idle)
-                                    {
-                                        <NoeIcon Name="@s.Icon" Size="NoeSize.Xs" Class="noe-thread-flag noe-thread-flag--status" AriaLabel="@s.Label" data-status="@s.Key" />
-                                    }
-                                    else if (row.IsUnread)
-                                    {
-                                        <span class="noe-thread-flag noe-thread-flag--unread" aria-label="Unread" title="Unread"></span>
-                                    }
-                                    @if (row.IsHidden)
-                                    {
-                                        <span class="noe-thread-flag noe-thread-flag--hidden">
-                                            <NoeIcon Name="@(row.IsArchived ? "archive" : "alarm-clock")" Size="NoeSize.Xs" />@(row.IsArchived ? "Archived" : "Snoozed")
-                                        </span>
-                                    }
-                                </NavLink>
-                                <BbDropdownMenu Open="@(_menuFor == id)" OpenChanged="@(open => OnMenuOpenChanged(id, open))">
-                                    <BbDropdownMenuTrigger AsChild>
-                                        <BbButton Variant="ButtonVariant.Ghost" Size="ButtonSize.IconSmall" Class="noe-thread-more"
-                                                  AriaLabel="@($"Thread actions for {row.Title}")" title="Thread actions">
-                                            <NoeIcon Name="ellipsis" Size="NoeSize.Sm" />
-                                        </BbButton>
-                                    </BbDropdownMenuTrigger>
-                                    <BbDropdownMenuContent Class="noe-thread-menu" Align="PopoverAlign.End" Strategy="PositioningStrategy.Fixed"
-                                                           ZIndex="@MenuZIndex" aria-label="@($"Actions for {row.Title}")">
-                                        <BbDropdownMenuItem OnClick="() => TogglePin(id)">
-                                            <NoeIcon Name="@(row.IsPinned ? "pin-off" : "arrow-up-to-line")" Size="NoeSize.Sm" Class="noe-thread-menu__icon" />@(row.IsPinned ? "Unpin" : "Pin to top")
-                                        </BbDropdownMenuItem>
-                                        <BbDropdownMenuItem OnClick="() => ToggleUnread(id)">
-                                            <NoeIcon Name="@(row.IsUnread ? "mail-open" : "mail")" Size="NoeSize.Sm" Class="noe-thread-menu__icon" />@(row.IsUnread ? "Mark as read" : "Mark as unread")
-                                        </BbDropdownMenuItem>
-                                        <BbDropdownMenuItem OnClick="() => BeginRename(id)">
-                                            <NoeIcon Name="pencil" Size="NoeSize.Sm" Class="noe-thread-menu__icon" />Rename…
-                                        </BbDropdownMenuItem>
-                                        @if (row.Preference.Alias is not null)
-                                        {
-                                            <BbDropdownMenuItem OnClick="() => ResetTitle(id)">
-                                                <NoeIcon Name="rotate-ccw" Size="NoeSize.Sm" Class="noe-thread-menu__icon" />Reset title
-                                            </BbDropdownMenuItem>
-                                        }
-                                        <BbDropdownMenuSeparator />
-                                        @if (row.Preference.IsSnoozed(Now))
-                                        {
-                                            <BbDropdownMenuItem OnClick="() => Unsnooze(id)">
-                                                <NoeIcon Name="alarm-clock-off" Size="NoeSize.Sm" Class="noe-thread-menu__icon" />Unsnooze
-                                            </BbDropdownMenuItem>
-                                        }
-                                        else
-                                        {
-                                            <BbDropdownMenuItem OnClick="() => Snooze(id, NoeThreadSnooze.OneHour)">
-                                                <NoeIcon Name="alarm-clock" Size="NoeSize.Sm" Class="noe-thread-menu__icon" />Snooze 1 hour
-                                            </BbDropdownMenuItem>
-                                            <BbDropdownMenuItem OnClick="() => Snooze(id, NoeThreadSnooze.Tomorrow)">
-                                                <NoeIcon Name="sunrise" Size="NoeSize.Sm" Class="noe-thread-menu__icon" />Snooze until tomorrow
-                                            </BbDropdownMenuItem>
-                                            <BbDropdownMenuItem OnClick="() => Snooze(id, NoeThreadSnooze.NextWeek)">
-                                                <NoeIcon Name="calendar-clock" Size="NoeSize.Sm" Class="noe-thread-menu__icon" />Snooze 1 week
-                                            </BbDropdownMenuItem>
-                                        }
-                                        <BbDropdownMenuItem OnClick="() => ToggleArchive(id)">
-                                            <NoeIcon Name="@(row.IsArchived ? "archive-restore" : "archive")" Size="NoeSize.Sm" Class="noe-thread-menu__icon" />@(row.IsArchived ? "Restore" : "Archive for me")
-                                        </BbDropdownMenuItem>
-                                    </BbDropdownMenuContent>
-                                </BbDropdownMenu>
-                            }
-                        </div>
-                    }
-                    @if (_arranged.HiddenCount > 0 && string.IsNullOrWhiteSpace(_filter))
-                    {
-                        <button type="button" class="noe-thread-hidden-toggle" aria-pressed="@(_showHidden ? "true" : "false")" @onclick="ToggleHidden">
-                            <NoeIcon Name="@(_showHidden ? "eye-off" : "archive")" Size="NoeSize.Xs" />
-                            @(_showHidden ? "Hide archived and snoozed" : $"Archived and snoozed ({_arranged.HiddenCount})")
-                        </button>
-                    }
-                </div>
+                <li class="noe-rail__note" role="status"><BbSpinner Size="SpinnerSize.Small" AriaLabel="Loading threads" />Loading threads…</li>
             }
-        </BbCollapsibleContent>
-    </BbCollapsible>
-</div>
+            else if (_error)
+            {
+                <li class="noe-rail__note" role="status" data-status="failed"><NoeIcon Name="circle-alert" Size="NoeSize.Xs" />Couldn’t load threads. Reopen to retry.</li>
+            }
+            else if (_threads.Count == 0)
+            {
+                <li class="noe-rail__note"><NoeIcon Name="message-square-dashed" Size="NoeSize.Xs" />No worker threads yet</li>
+            }
+            @if (ShowFilter)
+            {
+                <li>
+                    <BbInput Type="InputType.Search" Class="noe-rail__input" Placeholder="Filter threads" maxlength="80"
+                             AriaLabel="@($"Filter {Project.Name} threads")" Value="@_filter" ValueChanged="OnFilterInput"
+                             UpdateTiming="UpdateTiming.Immediate" @onkeydown="OnFilterKeyDown" />
+                </li>
+                @if (!string.IsNullOrWhiteSpace(_filter) && _arranged.Rows.Count == 0)
+                {
+                    <li class="noe-rail__note" role="status"><NoeIcon Name="search-x" Size="NoeSize.Xs" />No matching threads</li>
+                }
+            }
+            @foreach (var row in _arranged.Rows)
+            {
+                var id = row.Thread.ThreadId.Value;
+                var status = StatusIcon(row.Thread.Status);
+                <BbSidebarMenuItem Class="noe-thread-row" @key="row.Thread.ThreadId"
+                                   data-unread="@(row.IsUnread ? "true" : null)" data-hidden="@(row.IsHidden ? "true" : null)">
+                    @if (_renaming == id)
+                    {
+                        <form @onsubmit="() => CommitRename(id)" @onsubmit:preventDefault="true">
+                            <BbInput @ref="_renameInput" Class="noe-rail__input" @bind-Value="_renameText" UpdateTiming="UpdateTiming.Immediate"
+                                     maxlength="@NoeThreadPreference.MaxAliasChars" AriaLabel="@($"Rename {row.Title} (only for you)")"
+                                     @onkeydown="OnRenameKeyDown" />
+                        </form>
+                    }
+                    else
+                    {
+                        <BbSidebarMenuSubButton Href="@row.Href" title="@row.Thread.Title" @onclick="() => Open(id)">
+                            <NoeIcon Name="@ThreadIcon(row.Thread)" />
+                            <span class="noe-rail__name">@row.Title</span>
+                            @if (row.IsPinned)
+                            {
+                                <NoeIcon Name="arrow-up-to-line" Size="NoeSize.Xs" AriaLabel="Pinned" title="Pinned" />
+                            }
+                            @if (row.Thread.Status != ThreadStatus.Idle)
+                            {
+                                <span class="noe-rail__status" data-status="@status.Key" title="@status.Label">
+                                    <NoeIcon Name="@status.Icon" Size="NoeSize.Xs" AriaLabel="@status.Label" Class="@(status.Key == "working" ? "noe-spin" : null)" />
+                                </span>
+                            }
+                            else if (row.IsUnread)
+                            {
+                                <span class="noe-rail__unread" role="img" aria-label="Unread" title="Unread"></span>
+                            }
+                            @if (row.IsHidden)
+                            {
+                                <span class="noe-meta"><NoeIcon Name="@(row.IsArchived ? "archive" : "alarm-clock")" Size="NoeSize.Xs" AriaLabel="@(row.IsArchived ? "Archived" : "Snoozed")" /></span>
+                            }
+                        </BbSidebarMenuSubButton>
+                        <BbDropdownMenu Open="@(_menuFor == id)" OpenChanged="@(open => OnMenuOpenChanged(id, open))">
+                            <BbDropdownMenuTrigger AsChild>
+                                <BbButton Variant="ButtonVariant.Ghost" Size="ButtonSize.IconSmall" Class="noe-rail__action noe-rail__action--hover"
+                                          AriaLabel="@($"Thread actions for {row.Title}")" title="Thread actions">
+                                    <NoeIcon Name="ellipsis" Size="NoeSize.Sm" />
+                                </BbButton>
+                            </BbDropdownMenuTrigger>
+                            <BbDropdownMenuContent Class="noe-rail__menu" Align="PopoverAlign.End" Strategy="PositioningStrategy.Fixed"
+                                                   ZIndex="@MenuZIndex" aria-label="@($"Actions for {row.Title}")">
+                                <BbDropdownMenuItem OnClick="() => TogglePin(id)">
+                                    <NoeIcon Name="@(row.IsPinned ? "pin-off" : "arrow-up-to-line")" Size="NoeSize.Sm" />@(row.IsPinned ? "Unpin" : "Pin to top")
+                                </BbDropdownMenuItem>
+                                <BbDropdownMenuItem OnClick="() => ToggleUnread(id)">
+                                    <NoeIcon Name="@(row.IsUnread ? "mail-open" : "mail")" Size="NoeSize.Sm" />@(row.IsUnread ? "Mark as read" : "Mark as unread")
+                                </BbDropdownMenuItem>
+                                <BbDropdownMenuItem OnClick="() => BeginRename(id)">
+                                    <NoeIcon Name="pencil" Size="NoeSize.Sm" />Rename…
+                                </BbDropdownMenuItem>
+                                @if (row.Preference.Alias is not null)
+                                {
+                                    <BbDropdownMenuItem OnClick="() => ResetTitle(id)">
+                                        <NoeIcon Name="rotate-ccw" Size="NoeSize.Sm" />Reset title
+                                    </BbDropdownMenuItem>
+                                }
+                                <BbDropdownMenuSeparator />
+                                @if (row.Preference.IsSnoozed(Now))
+                                {
+                                    <BbDropdownMenuItem OnClick="() => Unsnooze(id)">
+                                        <NoeIcon Name="alarm-clock-off" Size="NoeSize.Sm" />Unsnooze
+                                    </BbDropdownMenuItem>
+                                }
+                                else
+                                {
+                                    <BbDropdownMenuItem OnClick="() => Snooze(id, NoeThreadSnooze.OneHour)">
+                                        <NoeIcon Name="alarm-clock" Size="NoeSize.Sm" />Snooze 1 hour
+                                    </BbDropdownMenuItem>
+                                    <BbDropdownMenuItem OnClick="() => Snooze(id, NoeThreadSnooze.Tomorrow)">
+                                        <NoeIcon Name="sunrise" Size="NoeSize.Sm" />Snooze until tomorrow
+                                    </BbDropdownMenuItem>
+                                    <BbDropdownMenuItem OnClick="() => Snooze(id, NoeThreadSnooze.NextWeek)">
+                                        <NoeIcon Name="calendar-clock" Size="NoeSize.Sm" />Snooze 1 week
+                                    </BbDropdownMenuItem>
+                                }
+                                <BbDropdownMenuItem OnClick="() => ToggleArchive(id)">
+                                    <NoeIcon Name="@(row.IsArchived ? "archive-restore" : "archive")" Size="NoeSize.Sm" />@(row.IsArchived ? "Restore" : "Archive for me")
+                                </BbDropdownMenuItem>
+                            </BbDropdownMenuContent>
+                        </BbDropdownMenu>
+                    }
+                </BbSidebarMenuItem>
+            }
+            @if (_arranged.HiddenCount > 0 && string.IsNullOrWhiteSpace(_filter))
+            {
+                <BbSidebarMenuItem>
+                    <BbSidebarMenuSubButton Size="SidebarMenuSubButtonSize.Small" aria-pressed="@(_showHidden ? "true" : "false")" @onclick="ToggleHidden">
+                        <NoeIcon Name="@(_showHidden ? "eye-off" : "archive")" />
+                        <span class="noe-rail__name">@(_showHidden ? "Hide archived and snoozed" : $"Archived and snoozed ({_arranged.HiddenCount})")</span>
+                    </BbSidebarMenuSubButton>
+                </BbSidebarMenuItem>
+            }
+        </BbSidebarMenuSub>
+    }
+</BbSidebarMenuItem>
 
 @code {
     /// <summary>Threads above this count get a filter box; a short list needs none.</summary>
@@ -191,6 +167,8 @@
     private Dictionary<string, NoeThreadPreference> _prefs = new(StringComparer.Ordinal);
     private NoeThreadArrangementResult _arranged = new([], 0, 0);
     private string? _filter, _menuFor, _renaming, _renameText;
+    private BbInput? _renameInput;
+    private bool _focusRename;
     private INoeThreadPreferenceStore? _store;
     private bool _storeResolved;
     private static readonly IReadOnlySet<NoeStateArea> Areas = new HashSet<NoeStateArea> { NoeStateArea.Workboard };
@@ -254,8 +232,6 @@
         : $"{Project.Name} Bot";
 
     private void CloseNav() => State.ToggleNav(false);
-
-    private Task OnCollapsibleChanged(bool open) => open == _expanded ? Task.CompletedTask : ToggleAsync();
 
     private void OnMenuOpenChanged(string threadId, bool open)
     {
@@ -436,7 +412,18 @@
         if (Authorized(threadId) is not { } thread) return;
         _renameText = _prefs.TryGetValue(threadId, out var p) && p.Alias is { } alias ? alias : thread.Title;
         _renaming = threadId;
+        _focusRename = true;
         CloseMenu();
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        await base.OnAfterRenderAsync(firstRender);
+        if (!_focusRename || _renameInput is null) return;
+        _focusRename = false;
+        // The menu returns focus to its button while it closes, so the field asks for focus after that.
+        await Task.Delay(60);
+        if (_renameInput is { } input) await InvokeModuleVoidAsync("/js/noe-ui.js", "focusElement", input.Element);
     }
 
     private void CommitRename(string threadId)
@@ -459,9 +446,8 @@
         if (e.Key == "Escape") _renaming = _renameText = null;
     }
 
-    private void OnFilterInput(ChangeEventArgs e)
+    private void OnFilterInput(string? text)
     {
-        var text = e.Value?.ToString();
         _filter = string.IsNullOrWhiteSpace(text) ? null : text.Length > 80 ? text[..80] : text;
         Rearrange();
     }

@@ -44,76 +44,82 @@
         @* One nav element serves both layouts: a fixed rail on desktop, an off-canvas drawer (scrim + focus trap in
            noe-ui.js) below 861px. It is never duplicated, so its id, aria-controls and the swipe/Escape wiring stay unique. *@
         <nav id="noe-app-nav" class="noe-app__nav" aria-label="Primary" @ref="_nav">
-            <div class="noe-rail__top">
-                <TeamSwitcher />
-                <BbButton Variant="ButtonVariant.Ghost" Size="ButtonSize.Icon" Class="noe-app__navclose" AriaLabel="Close navigation" OnClick="CloseNav">
-                    <NoeIcon Name="x" />
-                </BbButton>
-            </div>
-            <div class="noe-rail-primary">
-                <button type="button" class="noe-rail-row noe-rail-search" title="Search and commands" @onclick="() => State.SetPaletteOpen(true)">
-                    <NoeIcon Name="search" Size="NoeSize.Sm" />
-                    <span class="noe-rail-title">Search</span>
-                    <BbKbd Class="noe-rail-kbd">Ctrl K</BbKbd>
-                </button>
-                @* The inbox opens on the Needs You queue, so one row carries the link and the count. *@
-                <NavLink class="noe-rail-row noe-rail-inbox" href="/" Match="NavLinkMatch.All" ActiveClass="is-active"
-                         data-needs="@(State.NeedsYouCount > 0 ? "true" : "false")" @onclick="CloseNav">
-                    <NoeIcon Name="inbox" Size="NoeSize.Sm" /><span class="noe-rail-title">Inbox</span>
-                    @if (State.NeedsYouCount > 0)
-                    {
-                        <BbBadge Class="noe-inbox-count" title="@NeedsYouLabel"><span aria-hidden="true">@State.NeedsYouCount</span><span class="noe-sr-only">, @NeedsYouLabel</span></BbBadge>
-                    }
-                </NavLink>
-                <NavLink class="noe-rail-row noe-rail-agents" href="/agents" ActiveClass="is-active" @onclick="CloseNav">
-                    <NoeIcon Name="cpu" Size="NoeSize.Sm" /><span class="noe-rail-title">Agents</span>
-                    @if (State.WorkingAgentCount is > 0 and var running)
-                    {
-                        <span class="noe-rail-running" title="@($"{running} working")"><NoeIcon Name="loader-circle" Size="NoeSize.Xs" Class="noe-spin" /><span class="noe-num">@running</span><span class="noe-sr-only"> working</span></span>
-                    }
-                </NavLink>
-            </div>
-
-            <BbSeparator Class="noe-rail-sep" />
-
-            <section class="noe-app__section" aria-labelledby="noe-nav-projects">
-                <div class="noe-app__sectionhead">
-                    <h2 id="noe-nav-projects" class="noe-app__label">Projects</h2>
-                    <BbTooltip DelayDuration="400" Placement="PopoverPlacement.Right">
-                        <BbTooltipTrigger AsChild>
-                            <BbButton Variant="ButtonVariant.Ghost" Size="ButtonSize.Small" Class="noe-rail-add noe-blz-touch"
-                                      AriaLabel="New multi-repo project" OnClick="NewProject">
-                                <NoeIcon Name="plus" Size="NoeSize.Sm" /><span class="noe-rail-add__label">New</span>
-                            </BbButton>
-                        </BbTooltipTrigger>
-                        <BbTooltipContent>New multi-repo project</BbTooltipContent>
-                    </BbTooltip>
+            <BbSidebarHeader>
+                <div class="noe-rail__top">
+                    <TeamSwitcher />
+                    <BbButton Variant="ButtonVariant.Ghost" Size="ButtonSize.Icon" Class="noe-app__navclose" AriaLabel="Close navigation" OnClick="CloseNav">
+                        <NoeIcon Name="x" />
+                    </BbButton>
                 </div>
-                <div class="noe-app__projects">
-                    @if (State.Projects.Count == 0)
-                    {
-                        <button type="button" class="noe-rail-row noe-rail-addrow" @onclick="NewProject">
-                            <NoeIcon Name="folder-plus" Size="NoeSize.Sm" /><span class="noe-rail-title">Add your first project</span>
-                            <NoeIcon Name="chevron-right" Size="NoeSize.Xs" Class="noe-rail-trail" />
-                        </button>
-                    }
-                    @foreach (var project in State.Projects.OrderByDescending(p => p.OpenNeedsYouCount > 0).ThenByDescending(p => p.UpdatedAt))
-                    {
-                        <InboxProject Project="project" @key="(State.CurrentWorkspaceId, project.ProjectId)" />
-                    }
-                    <NavLink href="/p/demo/showcase" class="noe-rail-row noe-demo-link" ActiveClass="is-active"
-                             aria-label="Demo project, read only" @onclick="CloseNav">
-                        <NoeIcon Name="presentation" Size="NoeSize.Sm" />
-                        <span class="noe-rail-title">Demo</span>
-                        <BbBadge Variant="BadgeVariant.Outline" Class="noe-rail-tag"><NoeIcon Name="eye" Size="NoeSize.Xs" />Read only</BbBadge>
-                    </NavLink>
+                <BbSidebarMenu>
+                    <BbSidebarMenuItem>
+                        <BbSidebarMenuButton title="Search and commands" aria-expanded="@null" OnClick="() => State.SetPaletteOpen(true)">
+                            <NoeIcon Name="search" /><span class="noe-rail__name">Search</span><BbKbd Class="noe-rail__kbd">Ctrl K</BbKbd>
+                        </BbSidebarMenuButton>
+                    </BbSidebarMenuItem>
+                    @* The inbox opens on the Needs You queue, so one row carries the link and the count. *@
+                    <BbSidebarMenuItem>
+                        <BbSidebarMenuButton Href="/" Match="NavLinkMatch.All" aria-expanded="@null" OnClick="CloseNav">
+                            <NoeIcon Name="inbox" Class="@(State.NeedsYouCount > 0 ? "noe-rail__needs" : null)" /><span class="noe-rail__name">Inbox</span>
+                            @if (State.NeedsYouCount > 0)
+                            {
+                                <BbBadge Class="noe-inbox-count" title="@NeedsYouLabel"><span aria-hidden="true">@State.NeedsYouCount</span><span class="noe-sr-only">, @NeedsYouLabel</span></BbBadge>
+                            }
+                        </BbSidebarMenuButton>
+                    </BbSidebarMenuItem>
+                    <BbSidebarMenuItem>
+                        <BbSidebarMenuButton Href="/agents" aria-expanded="@null" OnClick="CloseNav">
+                            <NoeIcon Name="cpu" /><span class="noe-rail__name">Agents</span>
+                            @if (State.WorkingAgentCount is > 0 and var running)
+                            {
+                                <span class="noe-rail__status" data-status="working" title="@($"{running} working")"><NoeIcon Name="loader-circle" Size="NoeSize.Xs" Class="noe-spin" /><span class="noe-num">@running</span><span class="noe-sr-only"> working</span></span>
+                            }
+                        </BbSidebarMenuButton>
+                    </BbSidebarMenuItem>
+                </BbSidebarMenu>
+            </BbSidebarHeader>
+
+            <BbSidebarGroup Class="noe-rail__projects" role="group" aria-labelledby="noe-nav-projects">
+                <div class="noe-rail__top">
+                    <BbSidebarGroupLabel id="noe-nav-projects" role="heading" aria-level="2">Projects</BbSidebarGroupLabel>
+                    <BbButton Variant="ButtonVariant.Ghost" Size="ButtonSize.Small" Class="noe-rail__new" title="New multi-repo project"
+                              AriaLabel="New multi-repo project" OnClick="NewProject">
+                        <NoeIcon Name="plus" Size="NoeSize.Sm" />New
+                    </BbButton>
                 </div>
-            </section>
-            <div class="noe-app__footer">
-                <NavLink href="/settings" class="noe-rail-row noe-rail-settings" ActiveClass="is-active" @onclick="CloseNav">
-                    <NoeIcon Name="settings" Size="NoeSize.Sm" /><span class="noe-rail-title">Settings</span>
-                </NavLink>
-            </div>
+                <BbSidebarContent>
+                    <BbSidebarMenu>
+                        @if (State.Projects.Count == 0)
+                        {
+                            <BbSidebarMenuItem>
+                                <BbSidebarMenuButton aria-expanded="@null" OnClick="NewProject">
+                                    <NoeIcon Name="folder-plus" /><span class="noe-rail__name">Add your first project</span>
+                                </BbSidebarMenuButton>
+                            </BbSidebarMenuItem>
+                        }
+                        @foreach (var project in State.Projects.OrderByDescending(p => p.OpenNeedsYouCount > 0).ThenByDescending(p => p.UpdatedAt))
+                        {
+                            <InboxProject Project="project" @key="(State.CurrentWorkspaceId, project.ProjectId)" />
+                        }
+                        <BbSidebarMenuItem>
+                            <BbSidebarMenuButton Href="/p/demo/showcase" aria-expanded="@null" aria-label="Demo project, read only" OnClick="CloseNav">
+                                <NoeIcon Name="presentation" /><span class="noe-rail__name">Demo</span>
+                                <BbBadge Variant="BadgeVariant.Outline"><NoeIcon Name="eye" Size="NoeSize.Xs" />Read only</BbBadge>
+                            </BbSidebarMenuButton>
+                        </BbSidebarMenuItem>
+                    </BbSidebarMenu>
+                </BbSidebarContent>
+            </BbSidebarGroup>
+
+            <BbSidebarFooter Class="noe-rail__footer">
+                <BbSidebarMenu>
+                    <BbSidebarMenuItem>
+                        <BbSidebarMenuButton Href="/settings" aria-expanded="@null" OnClick="CloseNav">
+                            <NoeIcon Name="settings" /><span class="noe-rail__name">Settings</span>
+                        </BbSidebarMenuButton>
+                    </BbSidebarMenuItem>
+                </BbSidebarMenu>
+            </BbSidebarFooter>
         </nav>
 
         <div class="noe-app__scrim" @onclick="() => State.ToggleNav(false)" aria-hidden="true"></div>

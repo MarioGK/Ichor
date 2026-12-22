@@ -1,7 +1,7 @@
 @namespace Noe.Web.Blazor.Components.Settings
 @inherits ComponentBase
 @* Settings section navigation. One set of links, two presentations:
-   - wide screens: a grouped vertical sidebar of ghost buttons;
+   - wide screens: a grouped sidebar;
    - narrow screens: a full-width chooser naming the current section that opens every section in a bottom sheet. *@
 <nav id="noe-settings-sections" class="noe-settings__tabs" aria-label="Settings sections"
      data-expanded="@(_expanded ? "true" : "false")" hidden="@(Sections.Count == 0)">
@@ -24,17 +24,17 @@
             <NoeIcon Name="chevrons-up-down" Size="NoeSize.Xs" Class="noe-settings__allchevron" />
         </BbButton>
     }
-    @Links(false)
+    @Links
 </nav>
 
 <BbSheet Open="_expanded" OpenChanged="OnOpenChanged" Side="SheetSide.Bottom">
     <BbSheetContent Class="noe-settings-sheet">
         <BbSheetHeader Class="noe-settings-sheet__header">
-            <BbSheetTitle Class="noe-settings-sheet__title"><NoeIcon Name="settings" Size="NoeSize.Sm" />Settings sections</BbSheetTitle>
+            <BbSheetTitle>Settings sections</BbSheetTitle>
             <BbSheetDescription>@(Filtering ? $"{Sections.Count} sections match your search" : $"{Sections.Count} sections")</BbSheetDescription>
         </BbSheetHeader>
         <nav class="noe-settings-sheet__nav" aria-label="All settings sections" data-expanded="true">
-            @Links(true)
+            @Links
         </nav>
     </BbSheetContent>
 </BbSheet>
@@ -70,23 +70,24 @@
 
     private void OnOpenChanged(bool open) => _expanded = open;
 
-    private RenderFragment Links(bool sheet) => __builder =>
+    private RenderFragment Links => __builder =>
     {
-        string? group = null;
-        foreach (var section in Sections)
+        foreach (var group in Sections.GroupBy(s => s.Group))
         {
-            if (section.Group != group)
-            {
-                group = section.Group;
-                var count = Sections.Count(s => s.Group == section.Group);
-                <span class="noe-settings-group" @key="group">@group<span class="noe-settings-group__count noe-num" aria-hidden="true">@count</span></span>
-            }
-            var active = section.Key == SelectedKey;
-            <BbButton Variant="ButtonVariant.Ghost" Href="@($"/settings/{section.Key}")" @key="section.Key"
-                      Class="@($"noe-settings__tab{(active ? " is-active" : null)}{(Filtering ? " noe-search-hit" : null)}{(sheet ? " noe-settings-sheet__link" : null)}")"
-                      aria-current="@(active ? "page" : null)" data-section="@section.Key" OnClick="Collapse">
-                <NoeIcon Name="@section.Icon" Size="NoeSize.Sm" /><span class="noe-settings__tablabel">@section.Label</span>
-            </BbButton>
+            <BbSidebarGroup @key="group.Key">
+                <BbSidebarGroupLabel>@group.Key</BbSidebarGroupLabel>
+                <BbSidebarMenu aria-label="@group.Key">
+                    @foreach (var section in group)
+                    {
+                        <BbSidebarMenuItem @key="section.Key">
+                            <BbSidebarMenuButton Href="@($"/settings/{section.Key}")" IsActive="section.Key == SelectedKey" aria-expanded="@null"
+                                                 Class="@(Filtering ? "noe-search-hit" : null)" data-section="@section.Key" OnClick="Collapse">
+                                <NoeIcon Name="@section.Icon" /><span>@section.Label</span>
+                            </BbSidebarMenuButton>
+                        </BbSidebarMenuItem>
+                    }
+                </BbSidebarMenu>
+            </BbSidebarGroup>
         }
     };
 }

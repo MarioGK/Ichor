@@ -129,7 +129,7 @@
 .noe-agent__send { width: 34px; height: 34px; border-radius: var(--noe-radius-md); }
 .noe-agent__reply > .noe-agents__error { grid-column: 1 / -1; padding: 0 var(--noe-space-2) var(--noe-space-1); }
 
-/* ------------------------------------------------------------------ strip above the composer, sidebar row */
+/* ------------------------------------------------------------------ strip above the composer */
 
 .noe-agentstrip { display: flex; align-items: center; gap: var(--noe-space-1); min-width: 0; }
 .noe-agentstrip > ul { display: flex; flex: 1 1 auto; gap: var(--noe-space-1); min-width: 0; margin: 0; padding: 0; overflow-x: auto; list-style: none; scrollbar-width: none; }
@@ -140,8 +140,6 @@
 .noe-agentstrip a > strong { flex: 0 1 auto; overflow: hidden; font-weight: 600; text-overflow: ellipsis; }
 .noe-agentstrip a > span { flex: 1 1 0; min-width: 0; overflow: hidden; color: var(--noe-text-muted); text-overflow: ellipsis; }
 .noe-agentstrip__all { flex: none; }
-
-.noe-rail-running { display: inline-flex; align-items: center; gap: var(--noe-space-1); margin-left: auto; color: var(--noe-status-working); font-size: 12px; font-weight: 600; }
 
 @media (max-width: 860px) {
   .noe-agents__row { padding-block: 10px; }
