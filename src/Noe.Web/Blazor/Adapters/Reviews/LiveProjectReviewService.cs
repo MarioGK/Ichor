@@ -328,7 +328,7 @@ public sealed class LiveProjectReviewService : INoeProjectReviewService
         }
         if (e.RateLimited)
             return new("rate_limited", "GitHub’s rate limit has been reached.",
-                e.RetryAt is { } at ? $"Try again after {at.ToLocalTime():HH:mm}." : "Try again in a few minutes.", e.RetryAt);
+                e.RetryAt.HasValue ? null : "Try again in a few minutes.", e.RetryAt);
         return e.Status switch
         {
             HttpStatusCode.Unauthorized => new("bad_credential", "GitHub rejected this project's token (expired or revoked).",

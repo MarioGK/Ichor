@@ -129,8 +129,7 @@ internal sealed class CodexWorkspaceRateLimits(
                     "Prepaid credit balance used after the plan limits run out."));
         }
         if (subscriptionUntil is { } until && until > observedAt)
-            notes.Add(new("codex", "codex", "renewal", $"Renews {until:MMM d}",
-                $"Subscription active until {until:MMM d, yyyy, HH:mm} UTC", until));
+            notes.Add(new("codex", "codex", "renewal", "Renews", At: until));
         return new(windows, notes);
     }
 
@@ -183,8 +182,10 @@ internal sealed class CodexWorkspaceRateLimits(
         expiries.Sort();
         var text = count == 1 ? "1 reset credit" : $"{count} reset credits";
         if (expiries.Count == 0) return new("codex", "codex", "reset", text, "Each credit resets the Codex limits once.");
-        var detail = string.Join("; ", expiries.Select((e, i) => $"Credit {i + 1} expires {e:MMM d, HH:mm} UTC"));
-        return new("codex", "codex", "reset", $"{text} · exp {expiries[0]:MMM d}", detail, expiries[0]);
+        return new("codex", "codex", "reset", text, At: expiries[0])
+        {
+            Expiries = expiries.Select((e, i) => new QuotaExpiry($"Credit {i + 1} expires", e)).ToArray()
+        };
     }
 
     /// <summary>

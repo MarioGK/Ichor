@@ -24,7 +24,7 @@
                         {
                             <a href="@Href(Agent with { ThreadId = parentId })"><NoeIcon Name="corner-left-up" Size="NoeSize.Xs" />@parent</a>
                         }
-                        <span>started @NoeUiFormat.Relative(Agent.StartedAt, DateTimeOffset.UtcNow)</span>
+                        <span>started @LocalTime.Relative(Agent.StartedAt, DateTimeOffset.UtcNow)</span>
                     </p>
                 </div>
                 <div class="noe-agent__actions">

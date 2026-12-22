@@ -15,7 +15,12 @@ public sealed record WorkspaceRateWindow(string ProviderKey, string Pool, string
 /// <param name="Detail">Longer text for the details drawer.</param>
 /// <param name="At">The date the fact refers to, such as an expiry or renewal.</param>
 public sealed record WorkspaceQuotaNote(string ProviderKey, string Pool, string Kind, string Text,
-    string? Detail = null, DateTimeOffset? At = null, string? AccountId = null, string? AccountLabel = null);
+    string? Detail = null, DateTimeOffset? At = null, string? AccountId = null, string? AccountLabel = null)
+{
+    public IReadOnlyList<QuotaExpiry> Expiries { get; init; } = [];
+}
+
+public sealed record QuotaExpiry(string Label, DateTimeOffset? At);
 
 /// <summary>Why a provider has no limits to show, so a missing row is never a silent gap.</summary>
 /// <param name="Text">Short sentence for the page. Never contains account data or CLI output.</param>

@@ -128,7 +128,7 @@
 
     private string? RelativeHeartbeat =>
         Item.Status == WorkItemStatus.Running && Item.LastHeartbeatAt is { } beat
-            ? NoeUiFormat.Relative(beat, Now)
+            ? LocalTime.Relative(beat, Now)
             : null;
 
     protected override bool ShouldRender() =>

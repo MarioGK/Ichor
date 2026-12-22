@@ -114,7 +114,7 @@
                                                 {
                                                     <span class="noe-meta__item"><NoeIcon Name="cpu" Size="NoeSize.Xs" />@digest.RunningWorkerCount running</span>
                                                 }
-                                                <time class="noe-num" datetime="@project.UpdatedAt.ToString("O", CultureInfo.InvariantCulture)">@NoeUiFormat.Relative(project.UpdatedAt, DateTimeOffset.UtcNow)</time>
+                                                <time class="noe-num" datetime="@project.UpdatedAt.ToString("O", CultureInfo.InvariantCulture)">@LocalTime.Relative(project.UpdatedAt, DateTimeOffset.UtcNow)</time>
                                             </div>
                                         </BbItemContent>
                                         <BbItemActions>

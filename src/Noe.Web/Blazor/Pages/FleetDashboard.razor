@@ -365,7 +365,9 @@
     {
         if (ReferenceEquals(_snapshotCalendar, LocalTime)) return;
         _snapshotCalendar = LocalTime;
-        if (_telemetry is not null && InitialSnapshot is null)
+        if (_mode == FleetMode.Preview && InitialSnapshot is null)
+            _snapshot = CreateBaselinePreview(LocalTime);
+        else if (_telemetry is not null && InitialSnapshot is null)
             await RefreshAsync();
     }
 
@@ -396,7 +398,7 @@
         else if (_circuit is null || _circuit.IsDemo)
         {
             // Only hosts without live telemetry (isolated renders, demo) show the labeled sample data.
-            _snapshot = CreateBaselinePreview();
+            _snapshot = CreateBaselinePreview(LocalTime);
             _mode = FleetMode.Preview;
         }
         else
@@ -740,7 +742,7 @@
         Live = snapshot
     };
 
-    public static FleetSnapshotView CreateBaselinePreview()
+    public static FleetSnapshotView CreateBaselinePreview(BrowserTime? calendar = null)
     {
         var now = DateTimeOffset.UtcNow;
         IReadOnlyList<FleetServerView> servers =
@@ -782,14 +784,13 @@
             tools,
             models)
         {
-            Trend = PreviewTrend(now, tools)
+            Trend = PreviewTrend((calendar ?? BrowserTime.Fallback).Date(now), tools)
         };
     }
 
-    private static DailySpendPointDto[] PreviewTrend(DateTimeOffset now, IReadOnlyList<FleetToolSpendView> tools)
+    private static DailySpendPointDto[] PreviewTrend(DateOnly today, IReadOnlyList<FleetToolSpendView> tools)
     {
         // Only the labeled preview uses sample history. Keep it consistent with both preview KPIs.
-        var today = DateOnly.FromDateTime(now.UtcDateTime);
         var remaining = tools.Sum(t => t.ThirtyDayUsd - t.TodayUsd);
         var weights = Enumerable.Range(1, 29).Select(i => 12 + i * 17 % 31).ToArray();
         int sum = weights.Sum();

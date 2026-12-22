@@ -216,7 +216,7 @@ public sealed class FleetTelemetryService
     public Task<FleetSnapshotDto> GetSnapshotAsync(WorkspaceId workspaceId, CancellationToken ct = default) =>
         GetSnapshotForCalendarAsync(workspaceId, BrowserTime.Fallback, ct);
 
-    internal async Task<FleetSnapshotDto> GetSnapshotForCalendarAsync(WorkspaceId workspaceId, BrowserTime calendar,
+    public async Task<FleetSnapshotDto> GetSnapshotForCalendarAsync(WorkspaceId workspaceId, BrowserTime calendar,
         CancellationToken ct = default)
     {
         ct.ThrowIfCancellationRequested();

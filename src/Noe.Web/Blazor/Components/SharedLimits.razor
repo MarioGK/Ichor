@@ -391,7 +391,25 @@
 
     private WorkspaceQuotaNote[] NotesFor(QuotaAccount account) =>
         _notes.Where(n => n.ProviderKey == account.ProviderKey && n.Pool == account.Pool &&
-            string.Equals(n.AccountId ?? "", account.AccountId ?? "", StringComparison.Ordinal)).ToArray();
+            string.Equals(n.AccountId ?? "", account.AccountId ?? "", StringComparison.Ordinal)).Select(LocalNote).ToArray();
+
+    private WorkspaceQuotaNote LocalNote(WorkspaceQuotaNote note)
+    {
+        if (note.Kind == "renewal" && note.At is { } renewal)
+            return note with
+            {
+                Text = $"Renews {LocalTime.MonthDay(renewal)}",
+                Detail = "Subscription active until " + LocalTime.Format(renewal, "MMM d, yyyy, HH:mm")
+            };
+        if (note.Expiries.Count == 0) return note;
+        return note with
+        {
+            Text = note.ProviderKey == "codex" && note.At is { } first
+                ? $"{note.Text} · exp {LocalTime.MonthDay(first)}" : note.Text,
+            Detail = string.Join("; ", note.Expiries.Select(e => e.At is { } at
+                ? $"{e.Label} {LocalTime.ShortDateTime(at)}" : e.Label))
+        };
+    }
 
     /// <summary>Re-renders countdowns every 30 seconds and refreshes limits every 5 minutes when Auto is on.</summary>
     private async Task TickAsync(CancellationToken ct)
@@ -858,10 +876,11 @@
     private IReadOnlyList<WorkspaceQuotaNote> DemoNotes(DateTimeOffset now) =>
     [
         new("claude", "All models", "reset", "1 reset grant", "Weekly reset: 1 of 2 left", now.AddDays(11)),
-        new("codex", "codex", "reset", $"2 reset credits · exp {LocalTime.Local(now.AddDays(9)):MMM d}",
-            $"Credit 1 expires {LocalTime.Local(now.AddDays(9)):MMM d, HH:mm} · Credit 2 expires {LocalTime.Local(now.AddDays(20)):MMM d, HH:mm}", now.AddDays(9)),
-        new("codex", "codex", "renewal", $"Renews {LocalTime.Local(now.AddDays(22)):MMM d}",
-            $"Subscription active until {LocalTime.Local(now.AddDays(22)):MMM d, yyyy, HH:mm}", now.AddDays(22)),
+        new("codex", "codex", "reset", "2 reset credits", At: now.AddDays(9))
+        {
+            Expiries = [new("Credit 1 expires", now.AddDays(9)), new("Credit 2 expires", now.AddDays(20))]
+        },
+        new("codex", "codex", "renewal", "Renews", At: now.AddDays(22)),
     ];
 
     private static string ToneOf(double? remaining) => QuotaPacing.ToneName(QuotaPacing.Tone(remaining));

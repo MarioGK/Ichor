@@ -97,7 +97,7 @@
                                    @onclick="() => Pick(agent)" @onclick:preventDefault="@(OnPick.HasDelegate)">
                                     <NoeIcon Name="@look.Icon" Size="NoeSize.Sm" Class="@(agent.State == NoeAgentState.Working ? "noe-agents__state noe-spin" : "noe-agents__state")" AriaLabel="@look.Label" />
                                     <span class="noe-agents__name">@agent.Title</span>
-                                    <span class="noe-agents__time noe-num" title="@agent.UpdatedAt.ToString("g", CultureInfo.CurrentCulture)">@NoeUiFormat.Relative(agent.UpdatedAt, DateTimeOffset.UtcNow)</span>
+                                    <span class="noe-agents__time noe-num" title="@LocalTime.Format(agent.UpdatedAt, "g", CultureInfo.CurrentCulture)">@LocalTime.Relative(agent.UpdatedAt, DateTimeOffset.UtcNow)</span>
                                     @if (agent.Activity is { } activity)
                                     {
                                         <span class="noe-agents__activity">@activity</span>

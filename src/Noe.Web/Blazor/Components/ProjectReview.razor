@@ -162,7 +162,7 @@
             }
             @if (_fetchedAt is { } at)
             {
-                <p class="noe-review__fresh" data-noe-review-fresh><NoeIcon Name="history" Size="NoeSize.Xs" />Updated @NoeReviewFormat.Ago(at, Now)@(_fromCache ? " (cached)" : "")</p>
+                <p class="noe-review__fresh" data-noe-review-fresh><NoeIcon Name="history" Size="NoeSize.Xs" />Updated @NoeReviewFormat.Ago(LocalTime.Local(at), Now)@(_fromCache ? " (cached)" : "")</p>
             }
         }
     }
@@ -541,6 +541,9 @@
         </section>
     };
 
+    private string? ReviewHint(NoeReviewError error) => error.RetryAt is { } retry
+        ? $"Try again after {LocalTime.ShortDateTime(retry)}." : error.Hint;
+
     private RenderFragment ErrorBlock(NoeReviewError error) => __builder =>
     {
         <BbAlert Variant="AlertVariant.Danger" Class="noe-dt-alert noe-review__error" role="alert" data-noe-review-error="@error.Code">
@@ -548,7 +551,7 @@
             <ChildContent>
             <BbAlertTitle>@error.Message</BbAlertTitle>
             <BbAlertDescription>
-                @if (error.Hint is { } hint)
+                @if (ReviewHint(error) is { } hint)
                 {
                     <p>@hint</p>
                 }
@@ -606,7 +609,7 @@
                                 <span class="noe-review__metaitem noe-review__num">#@pr.Number</span>
                                 <span class="noe-review__metaitem"><NoeIcon Name="user" Size="NoeSize.Xs" />@(pr.Author ?? "ghost")</span>
                                 <span class="noe-review__metaitem noe-blz-mono"><NoeIcon Name="git-branch" Size="NoeSize.Xs" />@pr.HeadRef → @pr.BaseRef</span>
-                                <span class="noe-review__metaitem noe-review__time"><NoeIcon Name="clock" Size="NoeSize.Xs" />@NoeReviewFormat.Ago(pr.UpdatedAt, Now)</span>
+                                <span class="noe-review__metaitem noe-review__time"><NoeIcon Name="clock" Size="NoeSize.Xs" />@NoeReviewFormat.Ago(LocalTime.Local(pr.UpdatedAt), Now)</span>
                             </span>
                         </span>
                         <NoeIcon Name="chevron-right" Size="NoeSize.Sm" Class="noe-dt-chev noe-review__chev" />
@@ -629,7 +632,7 @@
             {
                 <BbAlert Variant="AlertVariant.Danger" Class="noe-dt-alert" role="alert">
                     <Icon><NoeIcon Name="circle-alert" Size="NoeSize.Sm" /></Icon>
-                    <ChildContent><BbAlertDescription>@error.Message @(error.Hint)</BbAlertDescription></ChildContent>
+                    <ChildContent><BbAlertDescription>@error.Message @ReviewHint(error)</BbAlertDescription></ChildContent>
                 </BbAlert>
             }
             else if (_detail is not { } d || d.Summary.Number != pr.Number)
@@ -706,7 +709,7 @@
                             <li @key="(0, review.Author, i)" class="noe-review__reviewer" data-review-state="@review.State.ToLowerInvariant()">
                                 <NoeIcon Name="@DevtoolsIcons.ForReview(review.State)" Size="NoeSize.Xs" Class="noe-review__verdicticon" />
                                 <strong>@review.Author</strong> <span class="noe-review__verdict" data-review-state="@review.State.ToLowerInvariant()">@NoeReviewFormat.ReviewLabel(review.State)</span>
-                                @if (review.SubmittedAt is { } at) { <span class="noe-faint"> · @NoeReviewFormat.Ago(at, Now)</span> }
+                                @if (review.SubmittedAt is { } at) { <span class="noe-faint"> · @NoeReviewFormat.Ago(LocalTime.Local(at), Now)</span> }
                                 @if (review.Url is { } url) { <a class="noe-review__ext-inline" href="@url" target="_blank" rel="noopener noreferrer" aria-label="@($"Open {review.Author}'s review on GitHub")"><NoeIcon Name="external-link" Size="NoeSize.Xs" /></a> }
                             </li>
                         }
@@ -803,7 +806,7 @@
                                 <span class="noe-review__metaitem"><NoeIcon Name="user" Size="NoeSize.Xs" />@(issue.Author ?? "ghost")</span>
                                 @if (issue.Assignees.Count > 0) { <span class="noe-review__metaitem"><NoeIcon Name="users" Size="NoeSize.Xs" />assigned to @string.Join(", ", issue.Assignees)</span> }
                                 @if (issue.Comments > 0) { <span class="noe-review__metaitem" aria-label="@($"{issue.Comments} comment{(issue.Comments == 1 ? "" : "s")}")"><NoeIcon Name="message-square" Size="NoeSize.Xs" />@issue.Comments comment@(issue.Comments == 1 ? "" : "s")</span> }
-                                <span class="noe-review__metaitem noe-review__time"><NoeIcon Name="clock" Size="NoeSize.Xs" />@NoeReviewFormat.Ago(issue.UpdatedAt, Now)</span>
+                                <span class="noe-review__metaitem noe-review__time"><NoeIcon Name="clock" Size="NoeSize.Xs" />@NoeReviewFormat.Ago(LocalTime.Local(issue.UpdatedAt), Now)</span>
                             </span>
                         </span>
                         <NoeIcon Name="external-link" Size="NoeSize.Sm" Class="noe-review__ext-icon" />

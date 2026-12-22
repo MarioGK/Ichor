@@ -333,7 +333,7 @@ public sealed class ClaudeUsageProbe : IDisposable
             return [];
         var left = 0;
         DateTimeOffset? soonest = null;
-        var details = new List<string>();
+        var details = new List<QuotaExpiry>();
         foreach (var grant in grants.EnumerateArray().Take(16))
         {
             if (grant.ValueKind != JsonValueKind.Object || ProviderJson.Double(grant, "resets_left") is not { } count || count < 1 || count > 1000)
@@ -344,12 +344,12 @@ public sealed class ClaudeUsageProbe : IDisposable
             if (ends is { } e && (soonest is null || e < soonest)) soonest = e;
             var label = ProviderJson.Str(grant, "label") is { Length: > 0 and <= 80 } text && !text.Any(char.IsControl) ? text.Trim() : "Reset grant";
             var total = ProviderJson.Double(grant, "resets_total") is { } t && t >= n && t <= 1000 ? $" of {(int)t}" : "";
-            details.Add($"{label}: {n}{total} left" + (ends is { } end ? $", ends {end:MMM d, HH:mm} UTC" : ""));
+            details.Add(new($"{label}: {n}{total} left" + (ends.HasValue ? ", ends" : ""), ends));
         }
         return left == 0 ? [] :
         [
             new("claude", "All models", "reset", left == 1 ? "1 reset grant" : $"{left} reset grants",
-                string.Join("; ", details), soonest)
+                At: soonest) { Expiries = details }
         ];
     }
 
