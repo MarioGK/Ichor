@@ -80,6 +80,17 @@ public sealed class LiveWorkboardStore
         return id is null ? null : db.Query(Select + " AND work_item_id=$1", Read, worker.Workspace.Value, id).SingleOrDefault();
     }
 
+    /// <summary>
+    /// Put the steps that a bot was doing itself back on its list when its turn is over. Nobody works on them now. The
+    /// last evidence stays, and the next turn or a worker can continue them.
+    /// </summary>
+    internal static List<Change> ReopenOwnSteps(Unit db, WorkspaceId workspace, ThreadId bot, long now) => db.Query("""
+        UPDATE app_work_items SET status='Inbox',live_status_line=NULL,revision=revision+1,updated_at_utc=$2
+        WHERE workspace_id=$0 AND bot_thread_id=$1 AND status='Running' AND worker_thread_id IS NULL
+        RETURNING work_item_id
+        """, r => r.GetString(0), workspace.Value, bot.Value, now)
+        .ConvertAll(id => new Change(db.Query(Select + " AND work_item_id=$1", Read, workspace.Value, id).Single()));
+
     /// <summary>The workers that one bot turn has started, by their slot. A turn that continues after a restart counts on.</summary>
     internal IReadOnlyList<(int Slot, string Id)> Delegations(WorkspaceId workspace, ThreadId bot, string message)
     {

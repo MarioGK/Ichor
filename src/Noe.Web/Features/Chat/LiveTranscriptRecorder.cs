@@ -295,6 +295,7 @@ internal sealed class LiveTranscriptRecorder : IDisposable, IAsyncDisposable
 
             string? pendingOwn = ownBuffer?.CopyPending();
             long nowTicks = Environment.TickCount64;
+            var dispatcher = kind is "assistant" or "error" or "cancelled" ? _services.GetService<INoeLiveChatDispatcher>() : null;
 
             var result = _store.Write(db =>
             {
@@ -323,7 +324,10 @@ internal sealed class LiveTranscriptRecorder : IDisposable, IAsyncDisposable
                         status='complete',updated_at_ms=$3
                     WHERE message_id=$0 AND status='streaming'
                     """, block, content, pendingOwn, now) == 1;
-                var status = kind == "tool" ? t.Status : kind == "error" ? ThreadStatus.Failed : ThreadStatus.Idle;
+                // A message that arrived during this turn already waits in the outbox. The thread is still busy with it.
+                var status = kind == "tool" ? t.Status
+                    : turn is not null && LiveWorkRecoveryService.HasOtherTurn(db, threadId, turn) ? ThreadStatus.Working
+                    : kind == "error" ? ThreadStatus.Failed : ThreadStatus.Idle;
                 if (changed)
                 {
                     db.Execute("UPDATE app_threads SET status=$1,updated_at_ms=$2 WHERE thread_id=$0", threadId, status.ToString(), now);
@@ -360,6 +364,11 @@ internal sealed class LiveTranscriptRecorder : IDisposable, IAsyncDisposable
                     Activity(author, content) is { } activity &&
                     LiveWorkboardStore.RecordActivity(db, t, OnServer(activity, t.Id), now) is { } active)
                     committedWorker = new(t.Workspace, [new(active)]);
+                // A message that could not start must not touch the steps of the turn that runs meanwhile.
+                else if (changed && t.Kind == ThreadKind.Bot && (kind is "assistant" or "error" or "cancelled") &&
+                    dispatcher?.HasActiveRun(t.Workspace, t.Id) != true &&
+                    LiveWorkboardStore.ReopenOwnSteps(db, t.Workspace, t.Id, now) is { Count: > 0 } reopened)
+                    committedWorker = new(t.Workspace, reopened);
                 return (t, now, seq, full, status, fresh, changed, interrupted, workerResult, committedWorker);
             });
 
