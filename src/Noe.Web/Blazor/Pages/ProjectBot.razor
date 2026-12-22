@@ -148,22 +148,18 @@ else
                                 {
                                     <span><NoeIcon Name="folder-git-2" Size="NoeSize.Xs" />@repos @(repos == 1 ? "repo" : "repos")</span>
                                 }
-                                @if (workers > 0)
-                                {
-                                    <span class="noe-botpage__working"><NoeIcon Name="loader-circle" Size="NoeSize.Xs" Class="noe-spin" />@workers @(workers == 1 ? "worker" : "workers") active</span>
-                                }
-                                @if (State.Workboard?.LastCompactedAt is { } compacted)
-                                {
-                                    <span><NoeIcon Name="history" Size="NoeSize.Xs" />compacted @NoeUiFormat.Relative(compacted, DateTimeOffset.UtcNow)</span>
-                                }
                             </p>
                         </div>
                         <div class="noe-botpage__actions">
-                            @if (State.Checklist.TotalCount == 0 && !PaneOpen)
+                            @if (!PaneOpen)
                             {
                                 <BbButton Variant="ButtonVariant.Ghost" Size="ButtonSize.Small" Class="noe-empty-checklist" data-noe-checklist
                                           aria-label="Mission checklist" title="Mission checklist" OnClick="() => TogglePane(NoeSidePaneTab.Checklist)">
                                     <NoeIcon Name="list-checks" Size="NoeSize.Sm" /><span class="noe-botpage__actionlabel">Checklist</span>
+                                    @if (State.Checklist.TotalCount > 0)
+                                    {
+                                        <span class="noe-num">@State.Checklist.DoneCount/@State.Checklist.TotalCount</span>
+                                    }
                                 </BbButton>
                             }
                             @if (!PaneOpen)
@@ -206,10 +202,6 @@ else
                     </header>
                 </Header>
                 <Banner>
-                    @if (State.Checklist.TotalCount > 0)
-                    {
-                        <MissionChecklistDrawer @key="State.ProjectScope" Docked="false" OnDock="DockAsync" />
-                    }
                     @if (State.IsTranscriptFromCache)
                     {
                         <p class="noe-botpage__notice" role="status"><NoeIcon Name="loader-circle" Size="NoeSize.Xs" Class="noe-spin" />Showing saved messages while reconnecting…</p>
@@ -391,14 +383,5 @@ else
             await InvokeModuleAsync<object>("/js/noe-saved-views.js", "change",
                 viewer.WorkspaceId.Value, viewer.UserId.Value, "close", ViewHref(slug, thread), "");
         if (WorkerThreadId == thread && Slug == slug) Nav?.NavigateTo(ViewHref(slug, null));
-    }
-
-    private Task DockAsync(bool dock)
-    {
-        if (dock)
-            State.OpenSidePane(NoeSidePaneTab.Checklist);
-        else
-            State.CloseSidePane();
-        return Task.CompletedTask;
     }
 }

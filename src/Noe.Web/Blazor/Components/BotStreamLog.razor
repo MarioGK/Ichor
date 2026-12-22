@@ -13,11 +13,11 @@
 }
 <div class="noe-stream" @ref="_scroller" role="log" aria-live="polite" aria-relevant="additions" aria-label="@Label">
     <div class="noe-stream__inner">
-        @if (entries.Count == 0 && Empty is not null)
+        @if (entries.Count == 0 && !CanLoadEarlier && Empty is not null)
         {
             <div class="noe-stream__empty">@Empty</div>
         }
-        else if (entries.Count == 0)
+        else if (entries.Count == 0 && !CanLoadEarlier)
         {
             <div class="noe-stream__empty">
                 <BbEmpty Class="noe-stream__emptycard" Title="Start a conversation"
@@ -41,7 +41,7 @@
                 </BbEmpty>
             </div>
         }
-        @if (entries.Count > 0 && CanLoadEarlier)
+        @if (CanLoadEarlier)
         {
             <BbButton Variant="ButtonVariant.Ghost" Size="ButtonSize.Small" Class="noe-stream__earlier noe-blz-touch"
                       Loading="_loadingEarlier" LoadingText="Loading…" OnClick="LoadEarlierAsync">
@@ -155,7 +155,7 @@
         "tool", "tool_call", "tool-call", "tool_result", "tool-result",
         "command", "shell", "exec",
         "file", "file_read", "file-read", "file_edit", "file-edit", "file_write", "file-write",
-        "search", "activity", "system"
+        "search", "activity", "worker", "subagent"
     };
     private static readonly (string Icon, string Prompt)[] Suggestions =
     [
@@ -176,7 +176,16 @@
     private bool _lastHasEmpty;
     private bool _lastHasOnReply;
 
-    // Workers report their result as a message, so their status pulses would only repeat it here.
+    // Keep system notices and turn errors. Worker reports remain available to the bot and in agent threads.
+    internal static bool InBotConversation(NoeStreamEntry entry) => entry.Kind switch
+    {
+        NoeStreamEntryKind.WorkerPulse => false,
+        NoeStreamEntryKind.Message => entry.IsUser || IsErrorEntry(entry) ||
+            (!entry.EntryId.StartsWith("blk-worker-", StringComparison.Ordinal) &&
+             !ToolActivityRoles.Contains(entry.AuthorRole)),
+        _ => true
+    };
+
     private IReadOnlyList<NoeStreamEntry>? _source;
     private IReadOnlyList<NoeStreamEntry> _entries = [];
 
@@ -228,14 +237,14 @@
                 return Items;
             var stream = State.Stream;
             if (!ReferenceEquals(stream, _source))
-                (_source, _entries) = (stream, [.. stream.Where(static e => e.Kind != NoeStreamEntryKind.WorkerPulse)]);
+                (_source, _entries) = (stream, [.. stream.Where(InBotConversation)]);
             return _entries;
         }
     }
 
     /// <summary>What the bot does while it writes nothing. Null when it is idle or its answer is streaming.</summary>
     private string? CurrentActivity(IReadOnlyList<NoeStreamEntry> entries) =>
-        Items is null && !HasStreamingEntry(entries) && State.BotHasActiveRun ? State.BotActivity ?? "Working" : null;
+        Items is null && !HasStreamingEntry(entries) && State.BotHasActiveRun ? "Thinking" : null;
 
     protected override bool ShouldRender() =>
         !_hasRendered

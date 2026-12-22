@@ -504,6 +504,22 @@
  * Bot Stream rows (BotStream.razor, StreamMessage.razor)
  * ========================================================================= */
 
+/* Keep the project conversation quiet. Agent transcripts retain their role tiles. */
+.noe-botpage__main .noe-bmsg__avatar[data-author="bot"] {
+  display: none;
+}
+
+.noe-botpage__main .noe-bmsg[data-role="bot"] [data-slot="bubble-content"] {
+  padding-inline: 0;
+  background: transparent;
+  box-shadow: none;
+}
+
+.noe-botpage__main .noe-bmsg[data-role="user"] [data-slot="bubble-content"] {
+  border-radius: 1.35rem;
+  padding: var(--noe-space-3) var(--noe-space-4);
+}
+
 .noe-bmsg__avatar:is([data-author="bot"], [data-author="worker"], [data-author="peer"]) {
   background: var(--noe-action-soft);
   color: var(--noe-action);

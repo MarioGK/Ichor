@@ -76,7 +76,7 @@
                 return Items;
             var stream = State.Stream;
             if (!ReferenceEquals(stream, _source))
-                (_source, _entries) = (stream, [.. stream.Where(static e => e.Kind != NoeStreamEntryKind.WorkerPulse)]);
+                (_source, _entries) = (stream, [.. stream.Where(BotStreamLog.InBotConversation)]);
             return _entries;
         }
     }
