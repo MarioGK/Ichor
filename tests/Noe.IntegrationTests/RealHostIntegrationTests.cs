@@ -4,7 +4,10 @@ using System.Text.Json;
 using Microsoft.Extensions.DependencyInjection;
 using Noe.Abstractions.Ui;
 using Noe.Contracts.Ui;
+using Noe.Host.Agents;
+using Noe.Host.Agents.Providers;
 using Noe.Web.Blazor.State;
+using Noe.Web.Projections.Live;
 
 namespace Noe.IntegrationTests;
 
@@ -218,5 +221,137 @@ public sealed class RealHostIntegrationTests
             Assert.True(await state.FocusProjectAsync(testB.Slug));
             Assert.Equal(validatedLuna, state.ActiveModel?.ModelId);
         }
+    }
+
+    [Fact]
+    public async Task ProductionHost_MultiAccountPoolsLoadBalancingAndRestartPersistence()
+    {
+        await using var host = await RealNoeHostHarness.StartAsync();
+        await host.OnboardOwnerAsync();
+
+        var workspace = host.Viewer.WorkspaceId;
+        var homes = host.Services.GetRequiredService<NativeCliAccountHomes>();
+        var lb = host.Services.GetRequiredService<NoeAccountLoadBalancer>();
+        var teams = host.Services.GetRequiredService<INoeTeamSubscriptionService>();
+
+        // 1. Register multiple accounts across Codex CLI, Claude Code CLI, Antigravity CLI, OpenCode CLI, and GLM endpoints.
+        var codex1 = await teams.UpsertSubscriptionAsync(host.Viewer, new(
+            "codex", "codex-cli", "Codex Personal", TeamSubscriptionKind.CodexCli,
+            DefaultModelId: RealNoeHostHarness.LunaModel, EnabledModelIds: [RealNoeHostHarness.LunaModel],
+            Enabled: true, UseAsFirstDefault: true, AccountId: "codex-acct-1", Priority: 0, Weight: 2));
+        var codex2 = await teams.UpsertSubscriptionAsync(host.Viewer, new(
+            "codex-2", "codex-cli", "Codex Work", TeamSubscriptionKind.CodexCli,
+            DefaultModelId: RealNoeHostHarness.LunaModel, EnabledModelIds: [RealNoeHostHarness.LunaModel],
+            Enabled: true, AccountId: "codex-acct-2", Priority: 1, Weight: 1));
+        var claude1 = await teams.UpsertSubscriptionAsync(host.Viewer, new(
+            "claude", "claude-code", "Claude Max #1", TeamSubscriptionKind.ClaudeCodeCli,
+            DefaultModelId: RealNoeHostHarness.HaikuModel, EnabledModelIds: [RealNoeHostHarness.HaikuModel],
+            Enabled: true, AccountId: "claude-acct-1", Priority: 0, Weight: 1));
+        var claude2 = await teams.UpsertSubscriptionAsync(host.Viewer, new(
+            "claude-2", "claude-code", "Claude Max #2", TeamSubscriptionKind.ClaudeCodeCli,
+            DefaultModelId: RealNoeHostHarness.HaikuModel, EnabledModelIds: [RealNoeHostHarness.HaikuModel],
+            Enabled: true, AccountId: "claude-acct-2", Priority: 1, Weight: 1));
+        var agy1 = await teams.UpsertSubscriptionAsync(host.Viewer, new(
+            "antigravity", "antigravity-acp", "Antigravity #1", TeamSubscriptionKind.AntigravityCli,
+            DefaultModelId: "auto", EnabledModelIds: ["auto"], Enabled: true, AccountId: "agy-acct-1"));
+        var agy2 = await teams.UpsertSubscriptionAsync(host.Viewer, new(
+            "antigravity-2", "antigravity-acp", "Antigravity #2", TeamSubscriptionKind.AntigravityCli,
+            DefaultModelId: "auto", EnabledModelIds: ["auto"], Enabled: true, AccountId: "agy-acct-2"));
+        var glm1 = await teams.UpsertSubscriptionAsync(host.Viewer, new(
+            "zai", "openai-chat", "GLM #1", TeamSubscriptionKind.OpenAiCompatibleEndpoint,
+            SecretCredential: "glm-test-key-alpha", ApiBaseUrl: "https://api.z.ai/api/coding/paas/v4",
+            DefaultModelId: "glm-4.7", EnabledModelIds: ["glm-4.7"], Enabled: true, Priority: 0, Weight: 1));
+        var glm2 = await teams.UpsertSubscriptionAsync(host.Viewer, new(
+            "zai-2", "openai-chat", "GLM #2", TeamSubscriptionKind.OpenAiCompatibleEndpoint,
+            SecretCredential: "glm-test-key-beta", ApiBaseUrl: "https://api.z.ai/api/coding/paas/v4/",
+            DefaultModelId: "glm-4.7", EnabledModelIds: ["glm-4.7"], Enabled: true, Priority: 1, Weight: 1));
+
+        // 2. Verify isolated per-account CLI auth homes on real disk.
+        var home1 = homes.Home(workspace, NativeCliKind.Codex, "codex-acct-1");
+        var home2 = homes.Home(workspace, NativeCliKind.Codex, "codex-acct-2");
+        Directory.CreateDirectory(home1);
+        Directory.CreateDirectory(home2);
+        Assert.NotEqual(home1, home2);
+        await File.WriteAllTextAsync(Path.Combine(home1, "auth.json"), """{"tokens":{"access_token":"t1"}}""");
+        await File.WriteAllTextAsync(Path.Combine(home2, "auth.json"), """{"tokens":{"access_token":"t2"}}""");
+        Assert.True(homes.HasLogin(workspace, NativeCliKind.Codex, "codex-acct-1"));
+        Assert.True(homes.HasLogin(workspace, NativeCliKind.Codex, "codex-acct-2"));
+        Assert.False(homes.HasLogin(workspace, NativeCliKind.Codex));
+
+        // 3. Verify load balancer pool resolution, quota-aware routing, concurrency spread, and failover cooldowns.
+        var resolved = await teams.ResolveTeamProvidersAsync(workspace);
+        var modelProviders = resolved.Select(p => new NoeTeamModelProvider(
+            workspace, p.ProviderKey, p.ProviderType, p.Kind, p.ApiBaseUrl, p.DefaultModelId, p.EnabledModelIds,
+            new NoeModelCredential(p.DecryptedSecret), true, p.SubscriptionId, p.AccountId, p.Priority, p.Weight,
+            p.LoadBalanceStrategy, p.DisplayName)).ToArray();
+
+        var codexPool = NoeAccountLoadBalancer.ResolvePool(modelProviders, modelProviders.First(p => p.ProviderKey == "codex"), RealNoeHostHarness.LunaModel);
+        Assert.Equal(2, codexPool.Count);
+        var glmPool = NoeAccountLoadBalancer.ResolvePool(modelProviders, modelProviders.First(p => p.ProviderKey == "zai"), "glm-4.7");
+        Assert.Equal(2, glmPool.Count);
+
+        var now = DateTimeOffset.UtcNow;
+        lb.UpdateQuota(workspace, codex1.SubscriptionId, codex1.ProviderKey,
+            [new WorkspaceRateWindow("codex", "codex", "5 h", 30, now.AddHours(2), now, TimeSpan.FromHours(5))]);
+        lb.UpdateQuota(workspace, codex2.SubscriptionId, codex2.ProviderKey,
+            [new WorkspaceRateWindow("codex", "codex", "5 h", 10, now.AddHours(2), now, TimeSpan.FromHours(5))]);
+
+        using (var firstLease = lb.Acquire(workspace, codexPool, TeamLoadBalanceStrategy.QuotaAware, "sess-q"))
+        {
+            Assert.NotNull(firstLease);
+            Assert.Equal("codex-2", firstLease!.Provider.ProviderKey);
+            // A concurrent turn spreads to the idle sibling account.
+            using var secondLease = lb.Acquire(workspace, codexPool, TeamLoadBalanceStrategy.QuotaAware, "sess-q2");
+            Assert.NotNull(secondLease);
+            Assert.Equal("codex", secondLease!.Provider.ProviderKey);
+        }
+
+        // Cooling down codex-2 routes immediately to codex.
+        lb.RecordFailure(workspace, codexPool.Single(p => p.ProviderKey == "codex-2"),
+            new NoeModelException(NoeModelErrorKind.RateLimited, "429", TimeSpan.FromMinutes(5)));
+        using (var failoverLease = lb.Acquire(workspace, codexPool, TeamLoadBalanceStrategy.QuotaAware, "sess-q"))
+            Assert.Equal("codex", failoverLease!.Provider.ProviderKey);
+
+        // 4. Verify real HTTP /api/teams/current/load-balancer and strategy persistence across server restart.
+        var lbStatus = await host.GetJsonAsync("/api/teams/current/load-balancer");
+        Assert.Equal(JsonValueKind.Array, lbStatus.ValueKind);
+        Assert.True(lbStatus.GetArrayLength() >= 2);
+
+        await teams.UpdateModelDefaultsAsync(host.Viewer, new(
+            "codex", RealNoeHostHarness.LunaModel, LoadBalanceStrategy: TeamLoadBalanceStrategy.RoundRobin));
+
+        using (var settingsResp = await host.Client.GetAsync("/settings/team"))
+        {
+            Assert.Equal(HttpStatusCode.OK, settingsResp.StatusCode);
+            var html = await settingsResp.Content.ReadAsStringAsync();
+            Assert.Contains("Codex Personal", html, StringComparison.Ordinal);
+            Assert.Contains("Codex Work", html, StringComparison.Ordinal);
+        }
+
+        await host.RestartAsync();
+
+        var afterRestart = await host.GetJsonAsync("/api/teams/current/catalog");
+        var strategyProp = afterRestart.GetProperty("loadBalanceStrategy");
+        var persistedStrategy = strategyProp.ValueKind == JsonValueKind.Number
+            ? (TeamLoadBalanceStrategy)strategyProp.GetInt32()
+            : Enum.Parse<TeamLoadBalanceStrategy>(strategyProp.GetString()!, ignoreCase: true);
+        Assert.Equal(TeamLoadBalanceStrategy.RoundRobin, persistedStrategy);
+        Assert.Equal(8, afterRestart.GetProperty("subscriptions").GetArrayLength());
+
+        // 5. Deleting primary default account transfers default to sibling codex-2 and removes only codex-acct-1 home.
+        var restartedTeams = host.Services.GetRequiredService<INoeTeamSubscriptionService>();
+        var restartedHomes = host.Services.GetRequiredService<NativeCliAccountHomes>();
+        Assert.True(await restartedTeams.DeleteSubscriptionAsync(host.Viewer, codex1.SubscriptionId));
+        var afterDelete = await restartedTeams.GetTeamCatalogAsync(host.Viewer);
+        Assert.Equal("codex-2", afterDelete.DefaultProviderKey);
+        Assert.Equal(RealNoeHostHarness.LunaModel, afterDelete.DefaultModelId);
+        Assert.False(restartedHomes.HasLogin(workspace, NativeCliKind.Codex, "codex-acct-1"));
+        Assert.True(restartedHomes.HasLogin(workspace, NativeCliKind.Codex, "codex-acct-2"));
+        Assert.NotNull(claude1);
+        Assert.NotNull(claude2);
+        Assert.NotNull(agy1);
+        Assert.NotNull(agy2);
+        Assert.NotNull(glm1);
+        Assert.NotNull(glm2);
     }
 }
