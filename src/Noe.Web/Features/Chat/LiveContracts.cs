@@ -35,6 +35,8 @@ public interface INoeLiveChatDispatcher
 /// to finalize the durable accumulated text. Error and tool summaries must be safe for viewers.</summary>
 public interface INoeLiveTranscriptRecorder
 {
+    /// <summary>Tell open pages that a turn runs now, so they show it and offer Stop before the first text.</summary>
+    Task AnnounceTurnAsync(string threadId, CancellationToken ct = default) => Task.CompletedTask;
     Task AppendAssistantDeltaAsync(string threadId, string messageId, string delta, CancellationToken ct = default);
     Task CompleteAssistantMessageAsync(string threadId, string messageId, string? markdown = null, CancellationToken ct = default);
     Task RecordToolAsync(string threadId, string toolName, string summary, CancellationToken ct = default);

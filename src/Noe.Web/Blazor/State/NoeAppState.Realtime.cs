@@ -170,6 +170,10 @@ public sealed partial class NoeAppState
 
         switch (evt.EventName)
         {
+            case "thread.status" when focused:
+                // The composer and the activity line ask the dispatcher whether a turn runs.
+                Notify(NoeStateArea.Stream);
+                break;
             case "token.delta" when focused:
                 ApplyTokenDelta(payload, evt.CreatedAt);
                 break;

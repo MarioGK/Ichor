@@ -349,6 +349,7 @@ public sealed class NoeAgentEngine(
             active = _active.GetOrAdd(request.Workspace, _ => new());
             active[request.RunId] = run.Done.Task;
             slot.Run = run;
+            if (request.Observer is { } viewers) await viewers.OnStartedAsync(run.Cancel.Token).ConfigureAwait(false);
 
             var botProject = request.BotProject ?? request.ToolContext?.Project;
             var botRoot = botProject is { } project ? BotFilePaths.Resolve(

@@ -45,6 +45,12 @@ internal sealed class LiveTranscriptRecorder : IDisposable, IAsyncDisposable
     private static string BlockIdFor(string threadId, string messageId) =>
         "blk-" + Sha256Digest.Compute(threadId + "\n" + messageId).Value;
 
+    internal async Task AnnounceTurnAsync(string threadId, CancellationToken ct = default)
+    {
+        if (_services.GetService<NoeStreamPublisher>() is { } stream && _store.Read(db => db.Thread(threadId)) is { } thread)
+            await StatusAsync(stream, thread, ThreadStatus.Working.ToString().ToLowerInvariant(), ct).ConfigureAwait(false);
+    }
+
     public async Task AppendAssistantDeltaAsync(string threadId, string messageId, string delta, CancellationToken ct = default)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(messageId);

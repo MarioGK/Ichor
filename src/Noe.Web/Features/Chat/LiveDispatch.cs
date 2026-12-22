@@ -405,6 +405,7 @@ internal sealed class LiveTurnRecorder(LiveTranscriptRecorder inner, LiveWorkspa
         }
     }
 
+    public Task AnnounceTurnAsync(string threadId, CancellationToken ct = default) => inner.AnnounceTurnAsync(threadId, ct);
     public Task AppendAssistantDeltaAsync(string threadId, string messageId, string delta, CancellationToken ct = default) =>
         inner.AppendAssistantDeltaAsync(threadId, messageId, delta, ct);
     public Task RewindAssistantMessageAsync(string threadId, string messageId, int length, CancellationToken ct = default) =>

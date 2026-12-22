@@ -300,6 +300,8 @@ public sealed class NoeAgentSessionDispatcher(
     /// <summary>Streams a run into the live transcript under the command's message ID.</summary>
     private sealed class TranscriptObserver(INoeLiveTranscriptRecorder transcript, string thread, string message) : INoeAgentObserver
     {
+        public async ValueTask OnStartedAsync(CancellationToken ct) => await SafeAsync(() => transcript.AnnounceTurnAsync(thread, ct));
+
         public async ValueTask OnTextDeltaAsync(string text, CancellationToken ct) =>
             await SafeAsync(() => transcript.AppendAssistantDeltaAsync(thread, message, text, ct));
 

@@ -6,6 +6,8 @@ namespace Noe.Host.Agents;
 /// <summary>Receives a run's live output. Implementations must not throw for viewer-side failures.</summary>
 public interface INoeAgentObserver
 {
+    /// <summary>The run can be steered and stopped from now on. The first text can still take a while.</summary>
+    ValueTask OnStartedAsync(CancellationToken ct) => ValueTask.CompletedTask;
     ValueTask OnTextDeltaAsync(string text, CancellationToken ct) => ValueTask.CompletedTask;
     ValueTask OnThinkingAsync(CancellationToken ct) => ValueTask.CompletedTask;
     ValueTask OnToolStartedAsync(string tool, CancellationToken ct) => ValueTask.CompletedTask;
