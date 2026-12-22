@@ -391,6 +391,13 @@
   margin-block: var(--noe-space-4);
 }
 
+/* Phones: name and status share the first line, the address goes below. */
+@media (max-width: 640px) {
+  .noe-fleet__enrollment button > div:has(> .noe-meta) { flex-wrap: wrap; row-gap: var(--noe-space-1); }
+  .noe-fleet__enrollment button > div > .noe-iconlabel { flex: 1 1 0; min-width: 0; overflow-wrap: anywhere; text-align: start; }
+  .noe-fleet__enrollment button > div > .noe-meta { order: 1; flex: 1 0 100%; min-width: 0; }
+}
+
 .noe-fleet__pair {
   display: flex;
   flex-wrap: wrap;
