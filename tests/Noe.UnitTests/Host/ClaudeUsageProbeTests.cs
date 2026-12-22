@@ -118,6 +118,65 @@ public sealed class ClaudeUsageProbeTests : IDisposable
     }
 
     [Fact]
+    public async Task RenewsAnExpiredSignInThroughTheCliOnceAndThenReadsLimits()
+    {
+        SignIn(s_teamA, expires: _clock.Now.AddHours(-3));
+        var handler = new RecordingHandler(_ => Json(UsageJson));
+        var renewals = 0;
+        var works = false;
+        var probe = new ClaudeUsageProbe(_homes, handler, _clock, (workspace, _) =>
+        {
+            renewals++;
+            if (works) File.SetLastWriteTimeUtc(SignIn(workspace, "sk-ant-oat01-renewed-access-token"), DateTime.UtcNow.AddMinutes(1));
+            return Task.CompletedTask;
+        });
+
+        var failed = await probe.ReadAsync(s_teamA, false, default);
+        Assert.Empty(failed.Windows);
+        Assert.True(failed.Issue!.NeedsSignIn);
+        await probe.ReadAsync(s_teamA, true, default);
+        Assert.Equal(1, renewals); // A sign-in that cannot be renewed is not retried on every refresh.
+        Assert.Empty(handler.Requests);
+
+        works = true;
+        _clock.Now += TimeSpan.FromMinutes(6);
+        var report = await probe.ReadAsync(s_teamA, false, default);
+        Assert.Equal(4, report.Windows.Count);
+        Assert.Null(report.Issue);
+        Assert.Equal("Bearer sk-ant-oat01-renewed-access-token", Assert.Single(handler.Requests).Authorization);
+    }
+
+    [Theory]
+    [InlineData(HttpStatusCode.TooManyRequests, false)]
+    [InlineData(HttpStatusCode.Forbidden, true)]
+    [InlineData(HttpStatusCode.InternalServerError, false)]
+    public async Task SaysWhyLimitsAreMissing(HttpStatusCode status, bool needsSignIn)
+    {
+        var probe = new ClaudeUsageProbe(_homes, new RecordingHandler(_ => new HttpResponseMessage(status)), _clock);
+        var limits = new ClaudeWorkspaceRateLimits(_homes, _clock, probe);
+        Assert.Equal("Not signed in", (await limits.ReadReportAsync(s_teamA, false, default)).Issue!.Text);
+        SignIn(s_teamA);
+        var issue = (await limits.ReadReportAsync(s_teamA, true, default)).Issue!;
+        Assert.Equal(("claude", needsSignIn), (issue.ProviderKey, issue.NeedsSignIn));
+    }
+
+    [Fact]
+    public void ReadsLimitRowsForWindowsWithoutAFieldOfTheirOwn()
+    {
+        using var usage = JsonDocument.Parse("""
+            {"five_hour":null,"seven_day":{"utilization":7,"resets_at":"2026-11-30T00:00:00Z"},
+             "limits":[
+              {"kind":"session","group":"session","percent":3,"resets_at":"2026-11-25T19:00:00Z","scope":null},
+              {"kind":"weekly_all","group":"weekly","percent":99,"resets_at":"2026-11-30T00:00:00Z","scope":null},
+              {"kind":"weekly_scoped","group":"weekly","percent":21,"resets_at":"2026-11-30T00:00:00Z","scope":{"model":{"id":null,"display_name":"Fable"},"surface":null}},
+              {"kind":"something_new","percent":50}]}
+            """);
+        var windows = ClaudeUsageProbe.Parse(usage.RootElement, _clock.Now, null)!.Windows.Values;
+        Assert.Equal([("All models", 3d), ("All models", 7d), ("Fable", 21d)],
+            windows.Select(w => (w.Pool, w.UsedPercent)).OrderBy(w => w.UsedPercent));
+    }
+
+    [Fact]
     public async Task KeepsTheLastGoodReportWhenAProbeFailsAndDropsItWhenTheSignInChanges()
     {
         var login = SignIn(s_teamA);

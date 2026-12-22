@@ -45,11 +45,24 @@ public sealed partial class NoeToolCatalog
         foreach (var op in PeerOperations(context)) yield return op;
         if (context.Delegation is not { } delegation) yield break;
         const string taskId = """{"type":"object","properties":{"taskId":{"type":"string","minLength":1,"maxLength":256}},"required":["taskId"]}""";
-        yield return new("delegate_task", "Start a worker in this project. Returns the delegated work item.",
+        yield return new("delegate_task", "Start a worker in this project. It runs in the background. Its result comes from task_wait, or starts a new turn here if this turn has ended.",
             """{"type":"object","properties":{"title":{"type":"string","minLength":1,"maxLength":120},"task":{"type":"string","minLength":1,"maxLength":8000}},"required":["title","task"]}""",
-            true, async (_, args, ct) => await delegation.StartAsync(Text(args, "title")!, Text(args, "task")!, ct));
-        yield return new("task_status", "Read a delegated work item by its task ID.", taskId, false,
-            async (_, args, ct) => await delegation.StatusAsync(Text(args, "taskId")!, ct));
+            true, async (_, args, ct) => LiveBotDelegation.Describe(
+                await delegation.StartAsync(Text(args, "title")!, Text(args, "task")!, ct),
+                "Continue with other work. Call task_wait once when you need the result. If nothing depends on it, finish the turn."));
+        yield return new("task_wait", "Wait for delegated workers without using tokens. Returns their results when all have settled, or the first with any=true. " +
+            "Returns early if the user sends a message. Omit taskIds to wait for every worker this turn started.",
+            """{"type":"object","properties":{"taskIds":{"type":"array","items":{"type":"string","minLength":1,"maxLength":256}},"any":{"type":"boolean"}},"additionalProperties":false}""",
+            false, async (_, args, ct) => await delegation.WaitAsync(
+                args.TryGetProperty("taskIds", out var ids) ? [.. ids.EnumerateArray().Select(id => id.GetString()!)] : [],
+                args.TryGetProperty("any", out var any) && any.GetBoolean(), ct));
+        yield return new("task_status", "Read one delegated work item once, for example to answer a user's question. Never repeat it to wait. Use task_wait.", taskId, false,
+            async (_, args, ct) =>
+            {
+                if (await delegation.StatusAsync(Text(args, "taskId")!, ct) is not { } item) return null;
+                delegation.MarkRead(item);
+                return LiveBotDelegation.Describe(item, LiveBotDelegation.IsPending(item) ? "Still running. Do not check again. Use task_wait." : null);
+            });
         yield return new("task_cancel", "Stop a running delegated worker.", taskId, true,
             async (_, args, ct) => await delegation.CancelAsync(Text(args, "taskId")!, ct));
     }

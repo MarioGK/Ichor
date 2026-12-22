@@ -22,7 +22,9 @@ public static class NoeNativeAgentsServiceCollectionExtensions
         services.TryAddSingleton(new NoeAgentSessionStore(Path.Combine(dataDirectory, "agents")));
         services.TryAddSingleton<Providers.NativeCliAccountHomes>();
         services.TryAddSingleton(sp => new Providers.ClaudeUsageProbe(
-            sp.GetRequiredService<Providers.NativeCliAccountHomes>(), handler: null, sp.GetService<TimeProvider>()));
+            sp.GetRequiredService<Providers.NativeCliAccountHomes>(), handler: null, sp.GetService<TimeProvider>(),
+            new Providers.ClaudeSignInRenewal(sp.GetRequiredService<Providers.NativeCliAccountHomes>(),
+                sp.GetService<Providers.NativeCliOptions>()).RenewAsync));
         services.TryAddSingleton(sp => new Providers.ClaudeWorkspaceRateLimits(
             sp.GetRequiredService<Providers.NativeCliAccountHomes>(), sp.GetService<TimeProvider>(),
             sp.GetRequiredService<Providers.ClaudeUsageProbe>()));
@@ -34,7 +36,7 @@ public static class NoeNativeAgentsServiceCollectionExtensions
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IWorkspaceRateLimits, Providers.CodexWorkspaceRateLimits>());
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IWorkspaceRateLimits, Providers.AntigravityWorkspaceRateLimits>(
             sp => new Providers.AntigravityWorkspaceRateLimits(sp.GetRequiredService<Providers.NativeCliAccountHomes>(),
-                sp.GetService<Providers.NativeCliOptions>())));
+                sp.GetService<Providers.NativeCliOptions>(), sp.GetService<ILogger<Providers.AntigravityWorkspaceRateLimits>>())));
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IWorkspaceRateLimits, Providers.GlmWorkspaceRateLimits>(
             sp => new Providers.GlmWorkspaceRateLimits(sp.GetService<INoeTeamSubscriptionService>())));
         services.TryAddSingleton(new NoeCompactionOptions());

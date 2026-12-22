@@ -1,9 +1,10 @@
-@* Interactive PTY terminal (JetBrains Mono) over /cmd/pty/tickets + /ws/pty via noe-terminal.js. *@
+@* Interactive PTY terminal (xterm.js, JetBrains Mono) over /cmd/pty/tickets + /ws/pty via noe-terminal.js. With Sample it only
+   shows that text and never connects. terminal-tabs.css *@
 <div class="noe-term" data-status="@_status">
     <div class="noe-term__bar">
         <span class="noe-term__title noe-blz-mono" title="@(Title ?? $"{SandboxId} · {PtyId}")"><NoeIcon Name="terminal" Size="NoeSize.Xs" Class="noe-term__titleicon" /><span class="noe-term__titletext">@(Title ?? $"{SandboxId} · {PtyId}")</span></span>
         <div class="noe-term__meta">
-            @if (ReadOnly)
+            @if (ReadOnly && Sample is null)
             {
                 <BbBadge Variant="BadgeVariant.SoftWarning" Class="noe-dt-badge noe-term__ro"><NoeIcon Name="lock" Size="NoeSize.Xs" />read-only</BbBadge>
             }
@@ -12,20 +13,54 @@
             </span>
         </div>
         <div class="noe-term__tools">
+            <DevtoolsIconButton Icon="search" Label="Find in terminal" Tooltip="Find (Ctrl Shift F)" Placement="PopoverPlacement.Bottom"
+                                aria-expanded="@(_finding ? "true" : "false")" OnClick="ToggleFindAsync" />
             <NoeCopyButton Label="Copy terminal selection or output" Target="@_copyId" IconOnly="true" />
-            <BbTooltip DelayDuration="400" Placement="PopoverPlacement.Bottom">
-                <BbTooltipTrigger AsChild>
-                    <BbButton Variant="ButtonVariant.Ghost" Size="ButtonSize.Small" Class="noe-dt-btn noe-blz-touch noe-term__reconnect"
-                              Loading="@(_status == "connecting")" AriaLabel="Reconnect terminal" OnClick="ReconnectAsync">
-                        <NoeIcon Name="plug" Size="NoeSize.Xs" /><span class="noe-term__label">Reconnect</span>
-                    </BbButton>
-                </BbTooltipTrigger>
-                <BbTooltipContent>Reconnect terminal</BbTooltipContent>
-            </BbTooltip>
+            <DevtoolsIconButton Icon="eraser" Label="Clear terminal" Placement="PopoverPlacement.Bottom" OnClick="ClearAsync" />
+            @if (Sample is null)
+            {
+                <BbTooltip DelayDuration="400" Placement="PopoverPlacement.Bottom">
+                    <BbTooltipTrigger AsChild>
+                        <BbButton Variant="ButtonVariant.Ghost" Size="ButtonSize.Small" Class="noe-dt-btn noe-blz-touch noe-term__reconnect"
+                                  Loading="@(_status == "connecting")" AriaLabel="Reconnect terminal" OnClick="ReconnectAsync">
+                            <NoeIcon Name="plug" Size="NoeSize.Xs" /><span class="noe-term__label">Reconnect</span>
+                        </BbButton>
+                    </BbTooltipTrigger>
+                    <BbTooltipContent>Reconnect terminal</BbTooltipContent>
+                </BbTooltip>
+            }
         </div>
     </div>
-    <div id="@_copyId" class="noe-term__host" @ref="_host" tabindex="0" role="textbox" aria-multiline="true" aria-readonly="@(ReadOnly ? "true" : "false")"
-         aria-label="Terminal"></div>
+    <div class="noe-term__stage">
+        @if (_finding)
+        {
+            <form class="noe-term__find" role="search" aria-label="Find in terminal" @onsubmit="() => FindAsync(_findBack ? -1 : 1)" @onsubmit:preventDefault
+                  @onkeydown="FindKeyDown">
+                <BbInput @ref="_findInput" Class="noe-term__findinput" AriaLabel="Find in terminal" Placeholder="Find" autocomplete="off" spellcheck="false"
+                         UpdateTiming="UpdateTiming.Immediate" @bind-Value="_query" @bind-Value:after="() => FindAsync(0)" />
+                <span class="noe-term__findcount noe-num" role="status">@FindStatus</span>
+                <DevtoolsIconButton Icon="chevron-up" Label="Previous match" Disabled="@(_matches == 0)" DisabledReason="No matches" Placement="PopoverPlacement.Bottom" OnClick="() => FindAsync(-1)" />
+                <DevtoolsIconButton Icon="chevron-down" Label="Next match" Disabled="@(_matches == 0)" DisabledReason="No matches" Placement="PopoverPlacement.Bottom" OnClick="() => FindAsync(1)" />
+                <DevtoolsIconButton Icon="x" Label="Close find" Placement="PopoverPlacement.Bottom" OnClick="CloseFindAsync" />
+            </form>
+        }
+        <div id="@_copyId" class="noe-term__host" @ref="_host"></div>
+    </div>
+    @if (!ReadOnly)
+    {
+        <div class="noe-term__keys" role="toolbar" aria-label="Terminal keys" data-term-keys>
+            <button type="button" data-key="Escape">Esc</button>
+            <button type="button" data-key="Tab">Tab</button>
+            <button type="button" data-key="Control" aria-pressed="false">Ctrl</button>
+            <button type="button" data-key="ArrowLeft" aria-label="Left"><NoeIcon Name="arrow-left" Size="NoeSize.Xs" /></button>
+            <button type="button" data-key="ArrowUp" aria-label="Up"><NoeIcon Name="arrow-up" Size="NoeSize.Xs" /></button>
+            <button type="button" data-key="ArrowDown" aria-label="Down"><NoeIcon Name="arrow-down" Size="NoeSize.Xs" /></button>
+            <button type="button" data-key="ArrowRight" aria-label="Right"><NoeIcon Name="arrow-right" Size="NoeSize.Xs" /></button>
+            <button type="button" data-key="/">/</button>
+            <button type="button" data-key="-">-</button>
+            <button type="button" data-key="|">|</button>
+        </div>
+    }
 </div>
 
 @code {
@@ -36,11 +71,21 @@
     private string? _terminalId;
     private Task<string?>? _connecting;
     private string _status = "idle";
+    private BbInput? _findInput;
+    private bool _finding;
+    private bool _focusFind;
+    private bool _findBack;
+    private string _query = string.Empty;
+    private int _match = -1;
+    private int _matches;
 
     [Parameter, EditorRequired] public string SandboxId { get; set; } = string.Empty;
     [Parameter, EditorRequired] public string PtyId { get; set; } = string.Empty;
     [Parameter] public bool ReadOnly { get; set; }
     [Parameter] public string? Title { get; set; }
+
+    /// <summary>Terminal output (with ANSI codes) to show instead of a live PTY, for the Demo project.</summary>
+    [Parameter] public string? Sample { get; set; }
 
     protected override IReadOnlySet<NoeStateArea>? ObservedAreas => NoAreas;
 
@@ -50,17 +95,26 @@
         "connecting" => "Connecting…",
         "closed" => "Disconnected",
         "error" => "Connection failed",
+        "sample" => "Sample output",
         _ => "Not connected"
     };
 
+    private string FindStatus => _query.Length == 0 ? string.Empty : _matches == 0 ? "No results" : $"{_match + 1} of {_matches}";
+
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
-        if (!firstRender || string.IsNullOrEmpty(SandboxId) || string.IsNullOrEmpty(PtyId))
+        if (_focusFind && _findInput is not null)
+        {
+            _focusFind = false;
+            await InvokeModuleVoidAsync("/js/noe-ui.js", "focusElement", _findInput.Element);
+        }
+
+        if (!firstRender || (Sample is null && (string.IsNullOrEmpty(SandboxId) || string.IsNullOrEmpty(PtyId))))
             return;
 
         _self = DotNetObjectReference.Create(this);
         _connecting = InvokeModuleAsync<string>("/js/noe-terminal.js", "connect", _host, _self,
-            new { sandboxId = SandboxId, ptyId = PtyId, readOnly = ReadOnly });
+            new { sandboxId = SandboxId, ptyId = PtyId, readOnly = ReadOnly, sample = Sample });
         _terminalId = await _connecting;
     }
 
@@ -69,6 +123,59 @@
     {
         _status = status;
         return InvokeAsync(StateHasChanged);
+    }
+
+    [JSInvokable]
+    public Task OnFindResults(int index, int count)
+    {
+        (_match, _matches) = (index, count);
+        return InvokeAsync(StateHasChanged);
+    }
+
+    [JSInvokable]
+    public Task OnFindRequested() => InvokeAsync(() =>
+    {
+        _finding = _focusFind = true;
+        StateHasChanged();
+    });
+
+    private Task ToggleFindAsync()
+    {
+        if (_finding)
+            return CloseFindAsync();
+        _finding = _focusFind = true;
+        return Task.CompletedTask;
+    }
+
+    private async Task CloseFindAsync()
+    {
+        _finding = false;
+        _query = string.Empty;
+        _matches = 0;
+        if (_terminalId is not null)
+            await InvokeModuleVoidAsync("/js/noe-terminal.js", "endFind", _terminalId);
+    }
+
+    private async Task FindKeyDown(KeyboardEventArgs e)
+    {
+        if (e.Key == "Escape")
+            await CloseFindAsync();
+        else if (e.Key == "Enter")
+            _findBack = e.ShiftKey; // The form submits next.
+    }
+
+    private async Task FindAsync(int direction)
+    {
+        if (_query.Length == 0)
+            _matches = 0;
+        if (_terminalId is not null)
+            await InvokeModuleVoidAsync("/js/noe-terminal.js", "find", _terminalId, _query, direction);
+    }
+
+    private async Task ClearAsync()
+    {
+        if (_terminalId is not null)
+            await InvokeModuleVoidAsync("/js/noe-terminal.js", "clear", _terminalId);
     }
 
     private async Task ReconnectAsync()

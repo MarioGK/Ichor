@@ -5,10 +5,11 @@ namespace Noe.Web.Blazor.Components;
 
 public partial class BotStream
 {
-    // Generate the matcher at build time so cold compilation cannot consume the match budget.
+    // Generate the matcher at build time so cold compilation cannot consume the match budget. The budget is
+    // wall-clock time over at most 2 KB, so it leaves room for a busy server; a miss drops the file count.
     [GeneratedRegex(
         @"(?<![\w/.-])(?:[\w.-]+/)*[\w.-]+\.(?:cs|razor|cshtml|ts|tsx|js|jsx|mjs|css|html|json|yml|yaml|md|sql|sh|csproj|slnx|py|go|rs|toml|xml|txt)(?![\w.-])",
-        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, 50)]
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, 250)]
     private static partial Regex FileRefRegex();
 }
 

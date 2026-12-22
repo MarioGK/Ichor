@@ -612,6 +612,31 @@
   gap: .5rem;
 }
 
+/* Providers without numbers, each with its reason. */
+.noe-quota__issues {
+  display: grid;
+  gap: 0;
+  margin: 0;
+  padding: 0;
+  border: 1px solid var(--noe-border);
+  border-radius: var(--noe-radius-md);
+  list-style: none;
+}
+
+.noe-quota__issues > li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--noe-space-1) var(--noe-space-2);
+  min-height: 44px;
+  padding: var(--noe-space-1) var(--noe-space-3);
+  font-size: var(--noe-text-sm);
+}
+
+.noe-quota__issues > li + li { border-top: 1px solid var(--noe-border); }
+.noe-quota__issues > li > span { color: var(--noe-text-muted); }
+.noe-quota__issues > li > :last-child:not(span) { margin-inline-start: auto; }
+
 .noe-quota__empty {
   display: flex;
   align-items: center;

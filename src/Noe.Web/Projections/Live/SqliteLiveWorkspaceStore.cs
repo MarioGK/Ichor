@@ -118,6 +118,7 @@ public sealed class SqliteLiveWorkspaceStore : IDisposable
             cmd.ExecuteNonQuery();
             EnsureColumn(cmd, "app_bot_models", "revision", "INTEGER NOT NULL DEFAULT 0");
             EnsureColumn(cmd, "app_threads", "parent_thread_id", "TEXT");
+            EnsureColumn(cmd, "app_worker_resumes", "worker_id", "TEXT");
             EnsureColumn(cmd, "app_messages", "audio_url", "TEXT");
             EnsureColumn(cmd, "app_messages", "voice_tier", "TEXT");
             cmd.CommandText = """
@@ -407,7 +408,8 @@ public sealed class SqliteLiveWorkspaceStore : IDisposable
         CREATE TABLE IF NOT EXISTS app_worker_resumes(
           report_id TEXT PRIMARY KEY REFERENCES app_messages(message_id) ON DELETE CASCADE,
           source_id TEXT NOT NULL REFERENCES app_messages(message_id) ON DELETE CASCADE,
-          claimed INTEGER NOT NULL DEFAULT 0
+          claimed INTEGER NOT NULL DEFAULT 0,
+          worker_id TEXT
         ) STRICT;
         CREATE INDEX IF NOT EXISTS app_worker_resumes_pending ON app_worker_resumes(report_id) WHERE claimed<2;
         CREATE TABLE IF NOT EXISTS app_bot_exchanges(

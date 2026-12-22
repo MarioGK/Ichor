@@ -16,19 +16,45 @@
   min-width: 0;
 }
 
-.noe-showcase-panel__tabs {
+/* Tabs and the full-window button. */
+.noe-showcase-panel__bar {
   position: sticky;
   top: 0;
   z-index: 1;
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--noe-space-1);
+  padding: var(--noe-space-2) var(--noe-space-3);
+  border-bottom: 1px solid var(--noe-border);
+  background: var(--noe-surface-1);
+}
+
+.noe-showcase-panel__bar > :last-child { flex: none; }
+
+/* Full window and the terminal: the panel has a fixed height and its content scrolls or fills it. */
+.noe-showcase-panel:is([data-full="true"], [data-tab="terminal"]) { height: 100%; }
+.noe-showcase-panel:is([data-full="true"], [data-tab="terminal"]) .noe-showcase-panel__tabs-root { min-height: 0; }
+.noe-showcase-panel[data-full="true"] .noe-showcase-panel__content { overflow-y: auto; }
+
+.noe-showcase-panel[data-tab="terminal"] .noe-showcase-panel__content {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  padding: 0;
+  overflow: hidden;
+}
+
+.noe-showcase-panel__tabs {
+  flex: 1 1 auto;
   justify-content: flex-start;
   gap: 2px;
-  width: 100%;
+  min-width: 0;
   height: auto;
-  padding: var(--noe-space-2) var(--noe-space-3);
+  padding: 0;
   overflow-x: auto;
-  border-bottom: 1px solid var(--noe-border);
   border-radius: 0;
-  background: var(--noe-surface-1);
+  background: transparent;
   scrollbar-width: none;
 }
 

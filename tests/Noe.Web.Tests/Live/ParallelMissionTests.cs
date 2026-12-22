@@ -120,10 +120,8 @@ public sealed class ParallelMissionTests : IDisposable
         steps = await StepsAsync();
         Assert.Equal(WorkItemStatus.Running, steps[3].Status);
         Assert.Equal(4, _started.Count);
-        // The bot hears once, when the last worker is done, instead of after every step.
-        Assert.Equal(0L, Sql("SELECT count(*) FROM app_worker_resumes"));
         await FinishAsync(steps[3]);
-        Assert.Equal(1L, Sql("SELECT count(*) FROM app_worker_resumes"));
+        Assert.Equal(4L, Sql("SELECT count(*) FROM app_worker_resumes"));
         Assert.Equal("origin", Sql("SELECT source_id FROM app_worker_resumes"));
     }
 
@@ -131,20 +129,18 @@ public sealed class ParallelMissionTests : IDisposable
     public async Task OneTurnStartsManyWorkersAndLateDelegationsJoinTheMission()
     {
         var delegation = await DelegationAsync();
-        var steps = string.Join(',', Enumerable.Range(1, LiveBotDelegation.MaxTasks - 1).Select(n => $$"""{"title":"Part {{n}}"}"""));
+        var steps = string.Join(',', Enumerable.Range(1, 39).Select(n => $$"""{"title":"Part {{n}}"}"""));
         await CallAsync(delegation, "mission.plan", $$"""{"title":"Big change","steps":[{{steps}}]}""");
-        Assert.Equal(LiveBotDelegation.MaxTasks - 1, _started.Count);
+        Assert.Equal(39, _started.Count);
 
         var last = await CallAsync(delegation, "delegate_task", """{"title":"One more","task":"Do the last part"}""");
         Assert.Equal("Big change", last.GetProperty("result").GetProperty("missionTitle").GetString());
-        Assert.Equal(LiveBotDelegation.MaxTasks, last.GetProperty("result").GetProperty("stepOrder").GetInt32());
-        Assert.Equal(JsonValueKind.Null, (await CallAsync(delegation, "delegate_task",
-            """{"title":"Too many","task":"Never starts"}""")).GetProperty("result").ValueKind);
-        Assert.Equal(LiveBotDelegation.MaxTasks, _started.Count);
+        Assert.Equal(40, last.GetProperty("result").GetProperty("stepOrder").GetInt32());
+        Assert.Equal(40, _started.Count);
 
         // Two-digit slots must still lead back to the turn that delegated them.
         foreach (var step in await StepsAsync()) await FinishAsync(step);
-        Assert.Equal(1L, Sql("SELECT count(*) FROM app_worker_resumes WHERE source_id='origin'"));
+        Assert.Equal(40L, Sql("SELECT count(*) FROM app_worker_resumes WHERE source_id='origin'"));
     }
 
     [Theory]

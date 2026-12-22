@@ -49,16 +49,16 @@ public sealed partial class NoeToolCatalog
         if (services.GetService<INoeWorkboardService>() is WorkboardOrchestrationService workboard)
         {
             if (context.Command is { } command)
-                yield return new("mission.plan", $"""
+                yield return new("mission.plan", """
                     Create this request's numbered mission. Send title and steps. Steps go to workers by default, and all steps
                     without prerequisites start at once, so list independent work as separate steps. after holds the numbers of
                     earlier steps that must finish first; those steps then start by themselves. Give a worker a self-contained goal
-                    and files no other worker edits. Set owner to bot only for steps you will do in this turn. Up to
-                    {LiveBotDelegation.MaxTasks} workers per turn. Without delegation, send plan: a heading line, then one step per line.
+                    and files no other worker edits. Set owner to bot only for steps you will do in this turn. There
+                    is no limit on workers: Noe spreads them over its servers. Without delegation, send plan: a heading line, then one step per line.
                     Returns the existing mission on retries. Use workboard.list first.
                     """,
                     """
-                    {"type":"object","properties":{"title":{"type":"string","minLength":1,"maxLength":120},"steps":{"type":"array","minItems":1,"maxItems":24,"items":{"type":"object","properties":{"title":{"type":"string","minLength":1,"maxLength":120},"goal":{"type":"string","minLength":1,"maxLength":8000},"after":{"type":"array","items":{"type":"integer","minimum":1}},"owner":{"type":"string","enum":["worker","bot"]}},"required":["title"],"additionalProperties":false}},"plan":{"type":"string","minLength":1,"maxLength":4000}},"additionalProperties":false}
+                    {"type":"object","properties":{"title":{"type":"string","minLength":1,"maxLength":120},"steps":{"type":"array","minItems":1,"items":{"type":"object","properties":{"title":{"type":"string","minLength":1,"maxLength":120},"goal":{"type":"string","minLength":1,"maxLength":8000},"after":{"type":"array","items":{"type":"integer","minimum":1}},"owner":{"type":"string","enum":["worker","bot"]}},"required":["title"],"additionalProperties":false}},"plan":{"type":"string","minLength":1,"maxLength":4000}},"additionalProperties":false}
                     """, true, async (viewer, args, ct) =>
                     {
                         var steps = args.TryGetProperty("steps", out var planned)

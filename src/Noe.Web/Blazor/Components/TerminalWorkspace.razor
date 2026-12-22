@@ -4,21 +4,60 @@
 @using Noe.Web.Projections
 
 <section class="noe-termtabs" data-view="@(_view == View.Preview ? "preview" : "terminals")" aria-label="Terminals and preview">
-    <div class="noe-termtabs__views" role="tablist" aria-label="Terminal or preview">
-        <BbButton Variant="ButtonVariant.Ghost" Size="ButtonSize.Small" Class="noe-dt-btn noe-termtabs__view noe-blz-touch"
-                  role="tab" id="@($"{_uid}-view-term")" aria-selected="@(_view == View.Terminals ? "true" : "false")" aria-controls="@($"{_uid}-terminals")"
-                  OnClick="() => _view = View.Terminals">
-            <NoeIcon Name="terminal" Size="NoeSize.Xs" />Terminals
-            @if (Terminal is not null)
-            {
-                <BbBadge Variant="BadgeVariant.Secondary" Class="noe-dt-badge noe-termtabs__count" aria-label="@($"{_layout.TerminalCount} open")">@_layout.TerminalCount</BbBadge>
-            }
-        </BbButton>
-        <BbButton Variant="ButtonVariant.Ghost" Size="ButtonSize.Small" Class="noe-dt-btn noe-termtabs__view noe-blz-touch"
-                  role="tab" id="@($"{_uid}-view-preview")" aria-selected="@(_view == View.Preview ? "true" : "false")" aria-controls="@($"{_uid}-preview")"
-                  OnClick="() => _view = View.Preview">
-            <NoeIcon Name="monitor" Size="NoeSize.Xs" />Preview
-        </BbButton>
+    <div class="noe-termtabs__bar">
+        @if (Terminal is not null && _view == View.Terminals)
+        {
+            <div class="noe-termtabs__tabs" role="tablist" aria-label="Terminals" @onkeydown="OnTabKeyDown">
+                @foreach (var group in _layout.Groups)
+                {
+                    var active = group.Id == _layout.ActiveGroupId;
+                    <span class="noe-termtabs__tab" data-active="@(active ? "true" : "false")">
+                        <button type="button" role="tab" class="noe-termtabs__tabbtn noe-blz-mono"
+                                aria-selected="@(active ? "true" : "false")" tabindex="@(active ? 0 : -1)"
+                                aria-controls="@($"{_uid}-{group.Id}")" @onclick="() => _layout.ActivateGroup(group.Id)">
+                            <NoeIcon Name="@(group.Panes.Count > 1 ? (group.Split == NoeTerminalSplit.Down ? "rows-2" : "columns-2") : "terminal")" Size="NoeSize.Xs" Class="noe-termtabs__tabicon" />
+                            <span class="noe-termtabs__tablabel">@NoeTerminalLayout.Label(group)</span>
+                        </button>
+                        <BbTooltip DelayDuration="400" Placement="PopoverPlacement.Bottom">
+                            <BbTooltipTrigger AsChild>
+                                <BbButton Variant="ButtonVariant.Ghost" Size="ButtonSize.IconSmall" Class="noe-termtabs__tabclose"
+                                          AriaLabel="@($"Close {NoeTerminalLayout.Label(group)}")"
+                                          OnClick="() => { _layout.CloseGroup(group.Id); }">
+                                    <NoeIcon Name="x" Size="NoeSize.Xs" />
+                                </BbButton>
+                            </BbTooltipTrigger>
+                            <BbTooltipContent>Close tab</BbTooltipContent>
+                        </BbTooltip>
+                    </span>
+                }
+            </div>
+            <div class="noe-termtabs__actions" role="toolbar" aria-label="Terminal actions">
+                <DevtoolsIconButton Icon="plus" Label="New terminal" Tooltip="New terminal tab" Disabled="@(!_layout.CanAddTerminal)" DisabledReason="@LimitText"
+                                    Placement="PopoverPlacement.Bottom" OnClick="() => { _layout.NewTerminal(); }" />
+                <DevtoolsIconButton Icon="columns-2" Label="Split terminal right" Tooltip="Split right" Disabled="@(!_layout.CanSplit)" DisabledReason="@SplitLimitText"
+                                    Placement="PopoverPlacement.Bottom" OnClick="() => { _layout.Split(NoeTerminalSplit.Right); }" />
+                <DevtoolsIconButton Icon="rows-2" Label="Split terminal down" Tooltip="Split down" Disabled="@(!_layout.CanSplit)" DisabledReason="@SplitLimitText"
+                                    Placement="PopoverPlacement.Bottom" OnClick="() => { _layout.Split(NoeTerminalSplit.Down); }" />
+                <DevtoolsIconButton Icon="x" Label="Close focused terminal" Disabled="@(_layout.ActivePaneId is null)" DisabledReason="No terminal is focused."
+                                    Placement="PopoverPlacement.Bottom" OnClick="CloseActivePane" />
+            </div>
+        }
+        <div class="noe-termtabs__views" role="tablist" aria-label="Terminal or preview">
+            <BbButton Variant="ButtonVariant.Ghost" Size="ButtonSize.Small" Class="noe-dt-btn noe-termtabs__view noe-blz-touch"
+                      role="tab" id="@($"{_uid}-view-term")" aria-selected="@(_view == View.Terminals ? "true" : "false")" aria-controls="@($"{_uid}-terminals")"
+                      OnClick="() => _view = View.Terminals">
+                <NoeIcon Name="terminal" Size="NoeSize.Xs" /><span class="noe-termtabs__viewname">Terminals</span>
+                @if (Terminal is not null)
+                {
+                    <BbBadge Variant="BadgeVariant.Secondary" Class="noe-dt-badge noe-termtabs__count" aria-label="@($"{_layout.TerminalCount} open")">@_layout.TerminalCount</BbBadge>
+                }
+            </BbButton>
+            <BbButton Variant="ButtonVariant.Ghost" Size="ButtonSize.Small" Class="noe-dt-btn noe-termtabs__view noe-blz-touch"
+                      role="tab" id="@($"{_uid}-view-preview")" aria-selected="@(_view == View.Preview ? "true" : "false")" aria-controls="@($"{_uid}-preview")"
+                      OnClick="() => _view = View.Preview">
+                <NoeIcon Name="monitor" Size="NoeSize.Xs" /><span class="noe-termtabs__viewname">Preview</span>
+            </BbButton>
+        </div>
     </div>
 
     <div id="@($"{_uid}-terminals")" class="noe-termtabs__panel" role="tabpanel" aria-labelledby="@($"{_uid}-view-term")"
@@ -32,43 +71,6 @@
         }
         else
         {
-            <div class="noe-termtabs__bar">
-                <div class="noe-termtabs__tabs" role="tablist" aria-label="Terminals" @onkeydown="OnTabKeyDown">
-                    @foreach (var group in _layout.Groups)
-                    {
-                        var active = group.Id == _layout.ActiveGroupId;
-                        <span class="noe-termtabs__tab" data-active="@(active ? "true" : "false")">
-                            <button type="button" role="tab" class="noe-termtabs__tabbtn noe-blz-mono"
-                                    aria-selected="@(active ? "true" : "false")" tabindex="@(active ? 0 : -1)"
-                                    aria-controls="@($"{_uid}-{group.Id}")" @onclick="() => _layout.ActivateGroup(group.Id)">
-                                <NoeIcon Name="@(group.Panes.Count > 1 ? (group.Split == NoeTerminalSplit.Down ? "rows-2" : "columns-2") : "terminal")" Size="NoeSize.Xs" Class="noe-termtabs__tabicon" />
-                                <span class="noe-termtabs__tablabel">@NoeTerminalLayout.Label(group)</span>
-                            </button>
-                            <BbTooltip DelayDuration="400" Placement="PopoverPlacement.Bottom">
-                                <BbTooltipTrigger AsChild>
-                                    <BbButton Variant="ButtonVariant.Ghost" Size="ButtonSize.IconSmall" Class="noe-termtabs__tabclose"
-                                              AriaLabel="@($"Close {NoeTerminalLayout.Label(group)}")"
-                                              OnClick="() => { _layout.CloseGroup(group.Id); }">
-                                        <NoeIcon Name="x" Size="NoeSize.Xs" />
-                                    </BbButton>
-                                </BbTooltipTrigger>
-                                <BbTooltipContent>Close tab</BbTooltipContent>
-                            </BbTooltip>
-                        </span>
-                    }
-                </div>
-                <div class="noe-termtabs__actions" role="toolbar" aria-label="Terminal actions">
-                    <DevtoolsIconButton Icon="plus" Label="New terminal" Tooltip="New terminal tab" Disabled="@(!_layout.CanAddTerminal)" DisabledReason="@LimitText"
-                                        Placement="PopoverPlacement.Bottom" OnClick="() => { _layout.NewTerminal(); }" />
-                    <DevtoolsIconButton Icon="columns-2" Label="Split terminal right" Tooltip="Split right" Disabled="@(!_layout.CanSplit)" DisabledReason="@SplitLimitText"
-                                        Placement="PopoverPlacement.Bottom" OnClick="() => { _layout.Split(NoeTerminalSplit.Right); }" />
-                    <DevtoolsIconButton Icon="rows-2" Label="Split terminal down" Tooltip="Split down" Disabled="@(!_layout.CanSplit)" DisabledReason="@SplitLimitText"
-                                        Placement="PopoverPlacement.Bottom" OnClick="() => { _layout.Split(NoeTerminalSplit.Down); }" />
-                    <DevtoolsIconButton Icon="x" Label="Close focused terminal" Disabled="@(_layout.ActivePaneId is null)" DisabledReason="No terminal is focused."
-                                        Placement="PopoverPlacement.Bottom" OnClick="CloseActivePane" />
-                </div>
-            </div>
-
             @if (_layout.Groups.Count == 0)
             {
                 <BbEmpty Size="EmptySize.Small" Class="noe-dt-empty noe-termtabs__none" Title="All terminals are closed."

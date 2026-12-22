@@ -1,6 +1,8 @@
 using System.Collections.Concurrent;
 using System.Runtime.CompilerServices;
 using System.Text.Json;
+using Microsoft.Data.Sqlite;
+using Microsoft.Extensions.DependencyInjection;
 using Noe.Abstractions.Ui;
 using Noe.Contracts.Providers;
 using Noe.Contracts.Queues;
@@ -9,6 +11,7 @@ using Noe.Execution.Admission;
 using Noe.Host.Agents;
 using Noe.Primitives;
 using Noe.Primitives.Serialization;
+using Noe.Identity.Sessions;
 using Noe.Identity.Shares;
 using Noe.Web.Projections.Live;
 using NSubstitute;
@@ -345,6 +348,117 @@ public sealed class NativeAgentEngineTests : IDisposable
     }
 
     [Fact]
+    public async Task BotTurnsHaveNoStepCap()
+    {
+        const int steps = 200;
+        var (dispatcher, transcript, _) = Dispatcher();
+        for (var i = 0; i < steps; i++) _model.Script(ToolStep($"c{i}"));
+        _model.Script(ScriptedModel.Events(new NoeModelEvent.TextDelta("all done"), new NoeModelEvent.Completed(NoeStopReason.EndTurn)));
+
+        var result = await dispatcher.SubmitAsync(Admitted("cmd-long", new NoeAgentCommandPayload(Prompt: "keep going")), Ct);
+
+        Assert.Equal(SessionBridgeStatus.Accepted, result.Status);
+        Assert.Equal(steps + 1, _model.Requests.Count);
+        await transcript.DidNotReceive().RecordTurnErrorAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task LongTurnCompactsItsOwnOlderStepsEveryTimeTheWindowFills()
+    {
+        void Overflow(string summary)
+        {
+            _model.Script((_, _) => throw new NoeModelException(NoeModelErrorKind.ContextOverflow, "too long"));
+            _model.Script(ScriptedModel.Events(new NoeModelEvent.TextDelta(summary), new NoeModelEvent.Completed(NoeStopReason.EndTurn)));
+        }
+
+        for (var i = 0; i < 4; i++) _model.Script(ToolStep($"a{i}"));
+        Overflow("FIRST summary");
+        for (var i = 0; i < 4; i++) _model.Script(ToolStep($"b{i}"));
+        Overflow("SECOND summary");
+        _model.Script(ScriptedModel.Events(new NoeModelEvent.TextDelta("finished"), new NoeModelEvent.Completed(NoeStopReason.EndTurn)));
+
+        var result = await _engine.RunAsync(Request("the original request"), Ct);
+
+        Assert.Equal((NoeRunStatus.Completed, "finished"), (result.Outcome!.Status, result.Outcome.Output));
+        var last = _model.Requests[^1];
+        Assert.Contains("SECOND summary", last.SystemPrompt);
+        // The request stays verbatim and exactly once, followed by whole steps only.
+        Assert.Equal("the original request", Assert.IsType<NoeContentPart.Text>(Assert.Single(last.Messages[0].Parts)).Value);
+        Assert.Equal([NoeChatRole.User, NoeChatRole.Assistant, NoeChatRole.Tool], last.Messages.Select(m => m.Role));
+        Assert.Equal("b3", Assert.IsType<NoeContentPart.ToolCall>(Assert.Single(last.Messages[1].Parts)).Id);
+
+        var replayed = _store.Load(TeamA, new("thr-1"))!;
+        Assert.Equal(2, replayed.Compactions);
+        Assert.Equal(last.Messages.Select(m => m.Role).Append(NoeChatRole.Assistant), replayed.Messages.Select(m => m.Role));
+        Assert.Equal("the original request", Assert.IsType<NoeContentPart.Text>(Assert.Single(replayed.Messages[0].Parts)).Value);
+    }
+
+    [Fact]
+    public async Task WaitingForAWorkerUsesNoModelCallsAndASteerEndsTheWait()
+    {
+        var identity = new InMemoryIdentityStore();
+        await identity.ExecuteAsync(tx =>
+        {
+            var now = DateTimeOffset.UtcNow;
+            tx.PutUser(new(new(new("user"), "Ada", "ada", "#abc123", now), null));
+            tx.PutWorkspace(new(TeamA, "Team", new("user"), "#112233", now));
+            tx.PutMember(new(TeamA, new("user"), WorkspaceRole.Owner, null, now, null));
+            return 0;
+        }, Ct);
+        var chat = Substitute.For<INoeLiveChatDispatcher>();
+        chat.IsConfigured.Returns(true);
+        chat.DispatchUserMessageAsync(Arg.Any<LiveChatTurnRequest>(), Arg.Any<CancellationToken>()).Returns(new LiveChatDispatchResult(true));
+        var database = Path.Combine(_root.FullName, "live.db");
+        await using var services = new ServiceCollection().AddLogging().AddSingleton<IIdentityStore>(identity)
+            .AddNoeLiveProjections(database).AddSingleton(chat).BuildServiceProvider();
+        services.GetRequiredService<SqliteLiveWorkspaceStore>();
+        await using (var db = new SqliteConnection($"Data Source={database};Pooling=False"))
+        {
+            await db.OpenAsync(Ct);
+            await using var seed = db.CreateCommand();
+            seed.CommandText = """
+                INSERT INTO app_projects VALUES('team-a','project','web','Web',NULL,'#123456','active',1,1);
+                INSERT INTO app_threads(thread_id,workspace_id,project_id,slug,title,kind,status,created_at_ms,updated_at_ms)
+                VALUES('thr-1','team-a','project','bot','Bot','Bot','Working',1,1);
+                INSERT INTO app_messages(message_id,thread_id,workspace_id,role,author_id,author_name,markdown,kind,status,created_at_ms,updated_at_ms)
+                VALUES('run-1','thr-1','team-a','user','user','Ada','Review','send','complete',1,1);
+                """;
+            await seed.ExecuteNonQueryAsync(Ct);
+        }
+        var delegation = await services.GetRequiredService<WorkboardOrchestrationService>()
+            .OpenBotDelegationAsync(TeamA, new("thr-1"), new("run-1"), Ct);
+        var owner = new ViewerContext(new("user"), "Ada", "ada", TeamA, WorkspaceRole.Owner);
+        var context = new NoeToolContext(TeamA, new("project"), new("thr-1"), true,
+            _ => Task.FromResult<ViewerContext?>(owner), _ => Task.CompletedTask, delegation, new("run-1"));
+        var tools = new NoeAgentTools(new MarkerRedactor(), services.GetRequiredService<NoeToolCatalog>());
+        var engine = new NoeAgentEngine(_teams, _model, _store, new(_model, tools, _store, _compactor), _compactor);
+
+        IAsyncEnumerable<NoeModelEvent> Execute(string id, string arguments) => ScriptedModel.Events(
+            new NoeModelEvent.ToolCall(id, "execute_tool", arguments), new NoeModelEvent.Completed(NoeStopReason.ToolUse));
+        _model.Script(Execute("c1", """{"name":"delegate_task","arguments":{"title":"Docs","task":"Review the docs"}}"""));
+        _model.Script(Execute("c2", """{"name":"task_wait","arguments":{}}"""));
+        _model.Script(ScriptedModel.Events(new NoeModelEvent.TextDelta("on it"), new NoeModelEvent.Completed(NoeStopReason.EndTurn)));
+
+        var run = engine.RunAsync(Request("Review") with { Delegation = delegation, ToolContext = context }, Ct);
+        while (_model.Calls < 2) await Task.Delay(10, Ct);
+        await Task.Delay(300, Ct);
+        Assert.False(run.IsCompleted);
+        Assert.Equal(2, _model.Calls);
+
+        Assert.True(engine.Steer(new("thr-1"), engine.GetState(TeamA, new("thr-1"))!.Target, "also check the logo"));
+        var result = await run.WaitAsync(TimeSpan.FromSeconds(20), Ct);
+
+        Assert.Equal("on it", result.Outcome!.Output);
+        Assert.Equal(3, _model.Calls);
+        var sent = _model.Requests[^1].Messages;
+        Assert.Contains("user_message", Assert.IsType<NoeContentPart.ToolResult>(Assert.Single(sent[^2].Parts)).Content);
+        Assert.Equal("also check the logo", Assert.IsType<NoeContentPart.Text>(Assert.Single(sent[^1].Parts)).Value);
+    }
+
+    private static IAsyncEnumerable<NoeModelEvent> ToolStep(string id) => ScriptedModel.Events(
+        new NoeModelEvent.ToolCall(id, "read_file", """{"path":"a.txt"}"""), new NoeModelEvent.Completed(NoeStopReason.ToolUse));
+
+    [Fact]
     public async Task CredentialRotationWaitsForRunsThatStartedWithTheOldKey()
     {
         var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -639,6 +753,7 @@ public sealed class NativeAgentEngineTests : IDisposable
     {
         private readonly ConcurrentQueue<Func<NoeModelRequest, CancellationToken, IAsyncEnumerable<NoeModelEvent>>> _steps = new();
         public List<NoeModelRequest> Requests { get; } = [];
+        public int Calls { get { lock (Requests) return Requests.Count; } }
 
         public void Script(IAsyncEnumerable<NoeModelEvent> events) => _steps.Enqueue((_, _) => events);
         public void Script(Func<NoeModelRequest, CancellationToken, IAsyncEnumerable<NoeModelEvent>> step) => _steps.Enqueue(step);

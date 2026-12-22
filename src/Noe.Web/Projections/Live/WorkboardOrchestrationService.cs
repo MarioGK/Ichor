@@ -91,7 +91,7 @@ public sealed partial class WorkboardOrchestrationService(
     {
         ct.ThrowIfCancellationRequested();
         var key = MissionKey(commandId);
-        var changes = board.Create(viewer, project, repos => Parse(prompt, repos, titled: !autoSpawn).Take(LiveBotDelegation.MaxSteps)
+        var changes = board.Create(viewer, project, repos => Parse(prompt, repos, titled: !autoSpawn)
             .Select((step, index) => step with
             {
                 MissionId = key,
@@ -156,6 +156,9 @@ public sealed partial class WorkboardOrchestrationService(
 
     internal async Task NotifyAsync(WorkspaceId workspace, List<Change> changes, CancellationToken ct)
     {
+        services.GetService<LiveWorkSignal>()?.Pulse();
+        // A step closed by hand can be the last one a batch of worker reports waits for.
+        services.GetService<LiveWorkerResumeService>()?.Signal();
         var broker = services.GetService<INoeRealtimeBroker>();
         foreach (var (item, _) in changes)
         {
@@ -174,7 +177,7 @@ public sealed partial class WorkboardOrchestrationService(
 
         if (services.GetService<LiveDispatch>() is { } dispatch)
             await Parallel.ForEachAsync(changes.Where(change => change.Block is not null),
-                new ParallelOptions { MaxDegreeOfParallelism = LiveBotDelegation.MaxTasks, CancellationToken = ct },
+                new ParallelOptions { CancellationToken = ct },
                 (change, token) => new ValueTask(dispatch.SubmitAsync(change.Item.WorkerThreadId!.Value.Value, change.Block!, token)));
     }
 
