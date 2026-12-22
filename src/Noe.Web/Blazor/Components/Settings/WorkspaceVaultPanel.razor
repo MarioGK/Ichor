@@ -2,7 +2,7 @@
 @using Noe.Web.Projections.Live
 @using Noe.Web.Realtime
 
-<div class="noe-settings__vault">
+<div class="noe-stack">
     <div class="noe-settings__toolbar">
         <p class="noe-help noe-settings__helpicon"><NoeIcon Name="eye-off" Size="NoeSize.Xs" />Store secrets for this workspace. Saved values stay hidden.</p>
         @if (!_editorOpen && !IsEmpty)
@@ -14,7 +14,7 @@
     </div>
     @if (_editorOpen)
     {
-        <form class="noe-connect noe-settings__form" @onsubmit="SaveAsync" @onsubmit:preventDefault autocomplete="off">
+        <form class="noe-settings__form noe-stack" @onsubmit="SaveAsync" @onsubmit:preventDefault autocomplete="off">
             <div class="noe-settings__fields">
                 <BbField>
                     <BbFieldLabel For="noe-vault-name">Name</BbFieldLabel>
@@ -42,14 +42,14 @@
     }
     @if (_error is not null)
     {
-        <BbAlert Variant="AlertVariant.Danger" Class="noe-settings__alert" role="alert">
+        <BbAlert Variant="AlertVariant.Danger" role="alert">
             <Icon><NoeIcon Name="circle-alert" Size="NoeSize.Sm" /></Icon>
             <ChildContent><BbAlertDescription>@_error</BbAlertDescription></ChildContent>
         </BbAlert>
     }
     @if (_loading)
     {
-        <div class="noe-settings__skeleton" role="status" aria-label="Loading secrets">
+        <div class="noe-stack noe-stack--sm" role="status" aria-label="Loading secrets">
             <span class="noe-sr-only">Loading secrets…</span>
             <BbSkeleton Height="64px" />
             <BbSkeleton Height="64px" />
@@ -68,36 +68,26 @@
     }
     else if (_rows.Count > 0)
     {
-        <BbField>
-            <BbFieldLabel For="noe-vault-search">Find a secret</BbFieldLabel>
-            <div class="noe-settings__searchfield">
-                <NoeIcon Name="search" Size="NoeSize.Sm" />
-                <BbInput Id="noe-vault-search" Type="InputType.Search" Placeholder="Search by name" UpdateTiming="UpdateTiming.Immediate" @bind-Value="_filter" />
-            </div>
-        </BbField>
+        <SettingsSearch Id="noe-vault-search" Label="Find a secret" Placeholder="Search by name" @bind-Value="_filter" />
         @if (!FilteredRows.Any())
         {
             <p class="noe-help noe-settings__helpicon" role="status"><NoeIcon Name="search-x" Size="NoeSize.Xs" />No secrets match your search.</p>
         }
-        <ul class="noe-settings__list" role="list" aria-label="Workspace secrets">
+        <div class="noe-grid-auto" role="list" aria-label="Workspace secrets">
             @foreach (var secret in FilteredRows)
             {
-                <li class="noe-settings__row" @key="secret.SecretId">
-                    <span class="noe-settings__rowicon" aria-hidden="true"><NoeIcon Name="key-round" Size="NoeSize.Sm" /></span>
-                    <span class="noe-settings__rowmain">
-                        <strong class="noe-blz-mono noe-settings__truncate" title="@secret.Name">@secret.Name</strong>
-                        <span class="noe-settings__meta">
-                            <span class="noe-blz-mono">v@(secret.Version)</span>
-                            <span class="noe-settings__metaitem"><NoeIcon Name="history" Size="NoeSize.Xs" />Updated <time class="noe-num" datetime="@secret.UpdatedAt.ToString("O", CultureInfo.InvariantCulture)">@LocalTime.Format(secret.UpdatedAt, "d", CultureInfo.CurrentCulture)</time></span>
-                        </span>
-                    </span>
-                    <span class="noe-settings__rowactions">
+                <SettingsItem Icon="key-round" Title="@secret.Name" Mono="true" @key="secret.SecretId">
+                    <ChildContent>
+                        <span class="noe-blz-mono">v@(secret.Version)</span>
+                        <span class="noe-settings__metaitem"><NoeIcon Name="history" Size="NoeSize.Xs" />Updated <time class="noe-num" datetime="@secret.UpdatedAt.ToString("O", CultureInfo.InvariantCulture)">@LocalTime.Format(secret.UpdatedAt, "d", CultureInfo.CurrentCulture)</time></span>
+                    </ChildContent>
+                    <Actions>
                         <BbButton Variant="ButtonVariant.Outline" Size="ButtonSize.Small" Class="noe-blz-touch" AriaLabel="@($"Replace {secret.Name}")"
                                   OnClick="() => OpenEditor(secret)" Disabled="_editorOpen"><NoeIcon Name="key-round" Size="NoeSize.Xs" />Replace</BbButton>
-                    </span>
-                </li>
+                    </Actions>
+                </SettingsItem>
             }
-        </ul>
+        </div>
     }
 </div>
 

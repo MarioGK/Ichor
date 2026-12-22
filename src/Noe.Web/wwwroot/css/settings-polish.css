@@ -8,8 +8,7 @@
  *   phone (≤860px)  search · full-width section chooser (opens a BbSheet with every section) · body
  *
  * Body: full width, never capped. Cards flow in a grid; .noe-settings-card--half cards sit side by side once the body is
- * at least 56rem wide (≈1200px viewports). Lists are grids of icon-led tiles (icon/avatar tile, title + muted meta,
- * trailing actions) that grow from one column on phones to four on wide screens, like the provider cards.
+ * at least 56rem wide (≈1200px viewports). Lists are .noe-grid-auto grids of SettingsItem (BbItem) rows.
  * ========================================================================= */
 
 /* ------------------------------------------------------------------ frame */
@@ -86,56 +85,7 @@
   white-space: nowrap;
 }
 
-.noe-settings__role {
-  flex: none;
-  gap: var(--noe-space-1);
-  color: var(--noe-text-muted);
-  font-weight: 500;
-}
-
-.noe-settings__role[data-role="owner"] .noe-icon {
-  color: var(--noe-status-waiting);
-}
-
 /* Search: icon, Bb input, match count and a clear button inside one field. */
-.noe-settings__search {
-  position: relative;
-  display: flex;
-  flex: 0 1 22rem;
-  align-items: center;
-  min-width: 0;
-  margin: 0;
-}
-
-.noe-settings__search > .noe-icon {
-  position: absolute;
-  inset-inline-start: var(--noe-space-3);
-  color: var(--noe-text-faint);
-  pointer-events: none;
-}
-
-.noe-settings .noe-settings__searchinput {
-  padding-inline: var(--noe-space-10) var(--noe-space-12);
-}
-
-.noe-settings .noe-settings__searchinput::-webkit-search-cancel-button {
-  appearance: none;
-}
-
-.noe-settings__matches {
-  position: absolute;
-  inset-inline-end: var(--noe-space-10);
-  color: var(--noe-text-faint);
-  font-size: var(--noe-text-xs);
-  pointer-events: none;
-}
-
-.noe-settings .noe-settings__clear {
-  position: absolute;
-  inset-inline-end: var(--noe-space-1);
-  color: var(--noe-text-muted);
-}
-
 .noe-settings .noe-settings__close {
   flex: none;
   gap: var(--noe-space-2);
@@ -352,190 +302,84 @@
 
 /* ------------------------------------------------------------------ cards */
 
-.noe-settings-card {
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
-}
-
-.noe-settings-card[hidden] {
-  display: none;
-}
-
-.noe-settings-card .noe-settings-card__header {
-  display: flex;
-  flex-direction: row;
-  flex-wrap: wrap;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: var(--noe-space-3) var(--noe-space-4);
-}
-
-.noe-settings-card .noe-settings-card__header > * {
-  margin: 0;
-}
-
 /* Small muted leading icon in every card header. */
-.noe-settings-card__icon {
-  display: grid;
-  flex: none;
-  place-items: center;
-  width: 28px;
-  height: 28px;
-  border-radius: var(--noe-radius-sm);
-  background: var(--noe-surface-3);
-  color: var(--noe-text-muted);
-}
-
-.noe-settings-card__heading {
-  display: flex;
-  flex: 1 1 12rem;
-  flex-direction: column;
-  gap: var(--noe-space-1);
-  min-width: 0;
-}
-
-.noe-settings-card .noe-settings-card__title {
-  margin: 0;
-  color: var(--noe-text);
-  font-size: var(--noe-text-lg);
-  font-weight: 600;
-  letter-spacing: 0;
-  line-height: var(--noe-leading-tight);
-}
-
-.noe-settings-card__title[tabindex="-1"]:focus {
-  outline: none;
-}
-
-.noe-settings-card__title[tabindex="-1"]:focus-visible {
-  border-radius: var(--noe-radius-xs);
-  outline: 2px solid var(--noe-action);
-  outline-offset: 4px;
-}
-
-.noe-settings-card .noe-settings-card__description {
-  margin: 0;
-  color: var(--noe-text-muted);
-  font-size: var(--noe-text-sm);
-  line-height: var(--noe-leading);
-}
-
-.noe-settings-card__actions {
-  display: flex;
-  flex: 0 1 auto;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--noe-space-2);
-  min-width: 0;
-}
-
-.noe-settings-card__actions > :where(button, a) {
-  flex: none;
-  white-space: nowrap;
-}
 
 /* A picker with its action: one row beside the title, stacked on phones. */
-@media (min-width: 768px) {
-  .noe-settings-card__actions--row { flex: none; flex-wrap: nowrap; }
-}
-
-.noe-settings-card .noe-settings-card__content {
-  display: flex;
-  flex-direction: column;
-  gap: var(--noe-space-4);
-  min-width: 0;
-}
-
-.noe-settings-card .noe-help,
-.noe-settings-card .noe-settings-card__content > p {
-  margin: 0;
-  color: var(--noe-text-muted);
-  font-size: var(--noe-text-sm);
-  line-height: var(--noe-leading);
-}
 
 /* ------------------------------------------------------------------ rows */
 
-.noe-settings-card .noe-settings__list {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(min(100%, 20rem), 1fr));
-  gap: var(--noe-space-2);
-  margin: 0;
-  padding: 0;
-  list-style: none;
+/* Leading icon or avatar tile: the provider-card mark, reused by every list row. */
+
+/* Search field in the header. The browser's own clear button would duplicate ours. */
+.noe-settings__search {
+  flex: 0 1 22rem;
+  min-width: 0;
 }
 
-.noe-settings-card .noe-settings__row {
+.noe-settings input[type="search"]::-webkit-search-cancel-button {
+  appearance: none;
+}
+
+/* SettingsCard: title row with its actions on the right, wrapping on phones. */
+
+/* SettingsItem: actions drop under the text when the row is too narrow for both. */
+.noe-settings__body {
+  --noe-grid-min: 22rem;
+}
+
+/* SettingsCard: title on the left, actions on the right; actions wrap below on phones. */
+.noe-settings-card__head {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: var(--noe-space-2) var(--noe-space-3);
+  justify-content: space-between;
+  gap: var(--noe-space-2) var(--noe-space-4);
+}
+
+.noe-settings-card__head > div {
+  flex-wrap: wrap;
+}
+
+/* SettingsItem: actions drop under the text when the row is too narrow for both. */
+.noe-settings-item {
+  flex-wrap: wrap;
+}
+
+.noe-settings-item__main {
+  flex: 1 1 8rem;
   min-width: 0;
-  min-height: 48px;
+}
+
+.noe-settings-item__actions {
+  flex-wrap: wrap;
+  margin-inline-start: auto;
+  white-space: nowrap;
+}
+
+/* Provider choices are BbItem buttons that fill their grid cell. */
+.noe-provider {
+  width: 100%;
+  text-align: start;
+}
+
+/* A form below a list starts after a rule. */
+.noe-settings__form {
+  padding-top: var(--noe-space-3);
+  border-top: 1px solid var(--noe-border);
+}
+
+/* One copyable command. */
+.noe-settings__cmd {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--noe-space-2);
   margin: 0;
-  padding: var(--noe-space-2) var(--noe-space-3);
-  border: 1px solid var(--noe-border);
-  border-radius: var(--noe-radius-md);
-  background: var(--noe-surface-1);
-  font-size: var(--noe-text-sm);
-  transition: border-color var(--noe-dur) var(--noe-ease), background-color var(--noe-dur) var(--noe-ease);
-}
-
-.noe-settings-card .noe-settings__row:is(:hover, :focus-within) {
-  border-color: var(--noe-border-strong);
-  background: var(--noe-surface-2);
-}
-
-.noe-settings-card .noe-settings__row[data-current="true"] {
-  border-color: var(--noe-action-border);
-}
-
-.noe-settings-card .noe-settings__row[data-pending="true"] {
-  border-style: dashed;
-}
-
-.noe-settings-card .noe-settings__row:is([data-enabled="false"], [data-revoked="true"]) :is(.noe-settings__rowmain, .noe-settings__rowicon) {
-  opacity: 0.65;
-}
-
-/* Leading icon or avatar tile: the provider-card mark, reused by every list row. */
-.noe-settings__rowicon {
-  display: grid;
-  flex: none;
-  place-items: center;
-  width: 28px;
-  height: 28px;
+  padding: var(--noe-space-1) var(--noe-space-3);
   border-radius: var(--noe-radius-sm);
   background: var(--noe-surface-3);
-  color: var(--noe-text-muted);
-}
-
-.noe-settings__rowicon--mono {
-  border: 1px solid var(--noe-action-border);
-  background: var(--noe-action-soft);
-  color: var(--noe-action);
   font-size: var(--noe-text-xs);
-  font-weight: 600;
-  letter-spacing: 0;
-}
-
-.noe-settings-card .noe-settings__rowmain {
-  display: flex;
-  flex: 1 1 8rem;
-  flex-direction: column;
-  gap: var(--noe-space-1);
-  min-width: 0;
   overflow-wrap: anywhere;
-}
-
-.noe-settings-card .noe-settings__rowmain > :is(strong, a) {
-  color: var(--noe-text);
-  font-weight: 500;
-}
-
-.noe-settings-card .noe-settings__rowmain > a:hover {
-  color: var(--noe-action);
 }
 
 .noe-settings__meta {
@@ -559,7 +403,6 @@
 }
 
 .noe-settings__metaitem > .noe-icon,
-.noe-settings__cellicon > .noe-icon,
 .noe-settings__iconlabel > .noe-icon,
 .noe-settings__helpicon > .noe-icon {
   flex: none;
@@ -575,7 +418,6 @@
   white-space: nowrap;
 }
 
-.noe-settings__cellicon,
 .noe-settings__iconlabel {
   display: inline-flex;
   align-items: center;
@@ -593,61 +435,8 @@
 }
 
 /* Badges that carry an icon (status, role, kind). */
-.noe-settings :is(.noe-settings__status, .noe-settings__rolebadge),
-.noe-settings-card .noe-settings__meta > [class*="bb:"]:has(> .noe-icon),
-.noe-settings-card .noe-settings__rowactions > [class*="bb:"]:has(> .noe-icon),
-.noe-settings__table [class*="bb:"]:has(> .noe-icon),
-.noe-models-group > [class*="bb:"] {
-  gap: var(--noe-space-1);
-}
-
 .noe-settings__status[data-tone="off"] .noe-icon,
-.noe-settings__status[data-tone="neutral"] .noe-icon {
-  color: var(--noe-text-faint);
-}
-
-.noe-settings .noe-settings__copy {
-  width: var(--noe-space-6);
-  height: var(--noe-space-6);
-  min-height: 0;
-  color: var(--noe-text-faint);
-}
-
-.noe-settings__rowactions {
-  display: flex;
-  flex: 0 1 auto;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: flex-end;
-  gap: var(--noe-space-2);
-  margin-inline-start: auto;
-}
-
-.noe-settings .noe-settings__danger {
-  color: var(--noe-text-muted);
-}
-
-.noe-settings .noe-settings__danger:hover {
-  background: color-mix(in oklab, var(--noe-status-failed) 12%, transparent);
-  color: var(--noe-status-failed);
-}
-
-.noe-models-connection-name {
-  min-width: 0;
-}
-
 /* ------------------------------------------------------------------ forms */
-
-.noe-settings-card .noe-settings__form {
-  display: flex;
-  flex-direction: column;
-  gap: var(--noe-space-4);
-  margin: 0;
-  padding: var(--noe-space-4);
-  border: 1px solid var(--noe-border-strong);
-  border-radius: var(--noe-radius-md);
-  background: var(--noe-surface-2);
-}
 
 .noe-settings__fields {
   display: grid;
@@ -672,49 +461,9 @@
   gap: var(--noe-space-2);
 }
 
-.noe-settings__formactions--start {
-  justify-content: flex-start;
-}
-
 /* Toggles: label + description on the left, BbSwitch on the right, in one bordered row. */
-.noe-settings .noe-settings__toggle {
-  display: flex;
-  flex-direction: row;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--noe-space-4);
-  min-height: 56px;
-  padding: var(--noe-space-3) var(--noe-space-4);
-  border: 1px solid var(--noe-border);
-  border-radius: var(--noe-radius-md);
-  background: var(--noe-surface-1);
-}
-
-.noe-settings .noe-settings__toggle > :first-child {
-  flex: 1 1 auto;
-  min-width: 0;
-}
 
 /* Search inputs inside cards lead with a search icon. */
-.noe-settings__searchfield {
-  position: relative;
-  display: flex;
-  align-items: center;
-  min-width: 0;
-}
-
-.noe-settings__searchfield > .noe-icon {
-  position: absolute;
-  z-index: 1;
-  inset-inline-start: var(--noe-space-3);
-  color: var(--noe-text-faint);
-  pointer-events: none;
-}
-
-.noe-settings__searchfield > input {
-  width: 100%;
-  padding-inline-start: var(--noe-space-10);
-}
 
 .noe-settings .noe-settings__inline {
   display: flex;
@@ -727,7 +476,9 @@
   width: auto;
 }
 
+.noe-settings-card__head :has(> .noe-settings__projectselect),
 .noe-settings__projectselect {
+  width: auto;
   min-width: 12rem;
 }
 
@@ -739,347 +490,23 @@
   gap: var(--noe-space-3);
 }
 
-.noe-settings__vault {
-  display: flex;
-  flex-direction: column;
-  gap: var(--noe-space-4);
-  min-width: 0;
-}
-
-.noe-settings__skeleton {
-  display: flex;
-  flex-direction: column;
-  gap: var(--noe-space-2);
-}
-
-.noe-settings__alertrow {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--noe-space-2) var(--noe-space-3);
-}
-
 /* inbox-notifications.js owns this element, so it mirrors BbButton (Outline) by hand. */
-.noe-settings__jsbutton {
-  --noe-jsbutton-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9'/%3E%3Cpath d='M10.3 21a1.94 1.94 0 0 0 3.4 0'/%3E%3C/svg%3E");
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  align-self: flex-start;
-  gap: var(--noe-space-2);
-  min-height: 40px;
-  padding: 0 var(--noe-space-4);
-  border: 1px solid var(--noe-border-strong);
-  border-radius: var(--noe-radius-md);
-  background: var(--noe-surface-2);
-  color: var(--noe-text);
-  font: inherit;
-  font-size: var(--noe-text-sm);
-  font-weight: 500;
-  cursor: pointer;
-  transition: background-color var(--noe-dur) var(--noe-ease);
-}
 
 /* inbox-notifications.js rewrites the button text, so its bell icon is drawn here instead of in markup. */
-.noe-settings__jsbutton::before {
-  content: "";
-  flex: none;
-  width: 16px;
-  height: 16px;
-  background: currentColor;
-  mask: var(--noe-jsbutton-icon) center / contain no-repeat;
-}
-
-.noe-settings__jsbutton--install {
-  --noe-jsbutton-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4'/%3E%3Cpolyline points='7 10 12 15 17 10'/%3E%3Cline x1='12' x2='12' y1='15' y2='3'/%3E%3C/svg%3E");
-}
-
-.noe-settings__jsbutton[hidden] {
-  display: none;
-}
-
-.noe-settings__jsbutton:hover:enabled {
-  background: var(--noe-surface-3);
-}
-
-.noe-settings__jsbutton:focus-visible {
-  outline: 2px solid var(--noe-focus-ring);
-  outline-offset: 2px;
-}
-
-.noe-settings__jsbutton:disabled {
-  cursor: not-allowed;
-  opacity: 0.5;
-}
 
 /* ----------------------------------------------------------------- tables */
 
-.noe-settings__tablewrap {
-  border: 1px solid var(--noe-border);
-  border-radius: var(--noe-radius-md);
-}
-
-.noe-settings__table {
-  width: 100%;
-  border-collapse: collapse;
-  font-size: var(--noe-text-sm);
-}
-
-.noe-settings__table th {
-  padding: var(--noe-space-2) var(--noe-space-3);
-  border-bottom: 1px solid var(--noe-border);
-  background: var(--noe-surface-2);
-  color: var(--noe-text-muted);
-  font-size: var(--noe-text-xs);
-  font-weight: 500;
-  text-align: start;
-  white-space: nowrap;
-}
-
-.noe-settings__table td {
-  padding: var(--noe-space-2) var(--noe-space-3);
-  border-top: 1px solid var(--noe-border);
-  vertical-align: middle;
-}
-
-.noe-settings__table tbody tr:first-child td {
-  border-top: 0;
-}
-
-.noe-settings__table .is-mono {
-  font-family: var(--noe-font-mono);
-  font-size: var(--noe-text-xs);
-}
-
 /* ------------------------------------------------------------ empty state */
-
-.noe-settings__empty {
-  gap: var(--noe-space-1);
-  padding: var(--noe-space-8) var(--noe-space-4);
-  border: 1px dashed var(--noe-border-strong);
-  border-radius: var(--noe-radius-lg);
-  background: transparent;
-}
-
-.noe-settings__empty h3 {
-  margin: 0;
-  font-size: var(--noe-text-sm);
-  font-weight: 600;
-}
-
-.noe-settings__empty p {
-  max-width: 52ch;
-  margin: 0;
-  line-height: var(--noe-leading);
-}
-
-.noe-settings__emptyicon {
-  display: grid;
-  place-items: center;
-  width: var(--noe-space-12);
-  height: var(--noe-space-12);
-  margin-bottom: var(--noe-space-2);
-  border: 1px solid var(--noe-border-strong);
-  border-radius: var(--noe-radius-lg);
-  background: var(--noe-surface-2);
-  color: var(--noe-text-muted);
-}
-
-.noe-settings__emptyactions {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: center;
-  gap: var(--noe-space-2);
-  margin-top: var(--noe-space-3);
-  font-size: var(--noe-text-xs);
-}
 
 /* -------------------------------------------------------------- voice tiers */
 
-.noe-settings .noe-voiceorder {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 18rem), 1fr));
-  gap: var(--noe-space-2);
-}
-
 /* Tier tiles: number, icon tile and text on one row; the status or test action sits under the text. */
-.noe-settings .noe-voiceorder__item {
-  display: grid;
-  grid-template-columns: auto auto minmax(0, 1fr);
-  align-items: center;
-  gap: var(--noe-space-2) var(--noe-space-3);
-  min-height: 64px;
-  padding: var(--noe-space-3);
-  background: var(--noe-surface-1);
-}
-
-.noe-settings .noe-voiceorder__item .noe-settings__rowmain {
-  display: flex;
-  flex: 1 1 8rem;
-  flex-direction: column;
-  gap: var(--noe-space-1);
-  min-width: 0;
-}
-
-.noe-settings .noe-voiceorder__item .noe-settings__rowmain > strong {
-  font-weight: 500;
-}
-
-.noe-settings .noe-voiceorder__item[data-available="true"] .noe-settings__rowicon {
-  background: color-mix(in oklab, var(--noe-verified) 14%, transparent);
-  color: var(--noe-verified);
-}
-
-.noe-settings .noe-voiceorder__item > :last-child {
-  grid-column: 3;
-  justify-self: start;
-}
-
-.noe-settings .noe-voiceorder__item[hidden] {
-  display: none;
-}
-
-.noe-settings .noe-voice__tiernum {
-  width: var(--noe-space-6);
-  height: var(--noe-space-6);
-  font-size: var(--noe-text-xs);
-}
 
 /* ------------------------------------------------------- provider connect */
 
-.noe-models-options {
-  min-width: 0;
-}
-
-.noe-models-options + .noe-models-options {
-  margin-top: var(--noe-space-2);
-}
-
-.noe-models-options > summary {
-  display: flex;
-  align-items: center;
-  gap: var(--noe-space-2);
-  min-height: 44px;
-  color: var(--noe-text-muted);
-  font-size: var(--noe-text-sm);
-  font-weight: 600;
-  list-style: none;
-  cursor: pointer;
-}
-
-.noe-models-options > summary::-webkit-details-marker {
-  display: none;
-}
-
-.noe-models-options > summary:hover {
-  color: var(--noe-text);
-}
-
-.noe-models-chevron,
-.noe-provider-chevron,
-.noe-connect__chevron,
-.noe-fleet__setupchevron {
-  flex: none;
-  transition: transform var(--noe-dur) var(--noe-ease), color var(--noe-dur) var(--noe-ease);
-}
-
-.noe-models-chevron,
-.noe-connect__chevron {
-  transform: rotate(-90deg);
-}
-
-.noe-models-options[open] > summary .noe-models-chevron,
-.noe-connect__more[open] > summary .noe-connect__chevron {
-  transform: none;
-}
-
 /* 1 column on phones, then 2–4 columns that grow with the body; tiles stretch to fill the row. */
-.noe-providers {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr));
-  gap: var(--noe-space-2);
-  margin: var(--noe-space-1) 0 var(--noe-space-2);
-}
 
 /* Provider tiles are BbButton (Outline): icon, name + hint, state on the right. */
-.noe-providers .noe-provider {
-  display: flex;
-  justify-content: flex-start;
-  gap: var(--noe-space-3);
-  height: auto;
-  min-height: 64px;
-  padding: var(--noe-space-3);
-  border: 1px solid var(--noe-border);
-  border-radius: var(--noe-radius-md);
-  background: var(--noe-surface-1);
-  color: var(--noe-text);
-  font-weight: 500;
-  text-align: start;
-  white-space: normal;
-}
-
-.noe-providers .noe-provider:is(:hover, :focus-visible) {
-  border-color: var(--noe-action-border);
-  background: var(--noe-surface-2);
-}
-
-.noe-providers .noe-provider:is(:hover, :focus-visible) .noe-provider-chevron {
-  color: var(--noe-action);
-  transform: translateX(2px);
-}
-
-.noe-providers .noe-provider:active {
-  background: var(--noe-surface-3);
-}
-
-.noe-providers .noe-provider[data-added="true"] {
-  border-color: color-mix(in oklab, var(--noe-verified) 32%, var(--noe-border));
-}
-
-.noe-provider-mark {
-  display: grid;
-  flex: none;
-  place-items: center;
-  width: 28px;
-  height: 28px;
-  border-radius: var(--noe-radius-sm);
-  background: var(--noe-surface-3);
-}
-
-.noe-provider-mark .noe-icon {
-  color: var(--noe-action);
-}
-
-.noe-provider-label {
-  display: flex;
-  flex: 1 1 auto;
-  flex-direction: column;
-  gap: 2px;
-  min-width: 0;
-  line-height: var(--noe-leading-tight);
-}
-
-.noe-provider-label small {
-  color: var(--noe-text-muted);
-  font-size: var(--noe-text-xs);
-  font-weight: 400;
-}
-
-.noe-provider-state {
-  flex: none;
-  margin-inline: auto var(--noe-space-1);
-  color: var(--noe-text-faint);
-}
-
-.noe-provider-state.is-added {
-  color: var(--noe-verified);
-}
-
-.noe-connect {
-  min-width: 0;
-}
 
 .noe-connect fieldset {
   display: flex;
@@ -1091,15 +518,8 @@
   border: 0;
 }
 
-.noe-connect .noe-connect__legend {
-  display: flex;
-  align-items: center;
-  gap: var(--noe-space-3);
-  margin-bottom: var(--noe-space-1);
-  padding: 0;
-  color: var(--noe-text);
-  font-size: var(--noe-text-lg);
-  font-weight: 600;
+.noe-connect legend {
+  margin-bottom: var(--noe-space-3);
 }
 
 .noe-connect p {
@@ -1114,86 +534,6 @@
   font-size: var(--noe-text-sm);
 }
 
-.noe-connect__more {
-  border-top: 1px solid var(--noe-border);
-}
-
-.noe-connect__more > summary {
-  display: flex;
-  align-items: center;
-  gap: var(--noe-space-2);
-  min-height: 44px;
-  list-style: none;
-  color: var(--noe-text-muted);
-  font-size: var(--noe-text-sm);
-  cursor: pointer;
-}
-
-.noe-connect__more > summary::-webkit-details-marker {
-  display: none;
-}
-
-.noe-connect__more > summary:hover {
-  color: var(--noe-text);
-}
-
-.noe-connect__morebody {
-  display: flex;
-  flex-direction: column;
-  gap: var(--noe-space-3);
-  padding-bottom: var(--noe-space-2);
-}
-
-.noe-connect__cmd {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--noe-space-2);
-  margin: 0;
-  padding: var(--noe-space-2) var(--noe-space-3);
-  border-radius: var(--noe-radius-sm);
-  background: var(--noe-surface-3);
-  font-size: var(--noe-text-xs);
-  overflow-x: auto;
-}
-
-.noe-provider-key {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--noe-space-2);
-}
-
-.noe-provider-key a {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--noe-space-1);
-  color: var(--noe-action);
-  font-size: var(--noe-text-sm);
-}
-
-.noe-provider-actions {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: flex-end;
-  gap: var(--noe-space-2);
-}
-
-.noe-provider-actions--start {
-  justify-content: flex-start;
-}
-
-.noe-provider-actions[hidden] {
-  display: none;
-}
-
-.noe-connect .noe-connect__manual {
-  height: auto;
-  min-height: 44px;
-  padding-inline: 0;
-}
-
 .noe-challenge {
   display: flex;
   flex-direction: column;
@@ -1204,12 +544,6 @@
   border-radius: var(--noe-radius-md);
   background: var(--noe-surface-2);
   font-size: var(--noe-text-sm);
-}
-
-.noe-challenge__code {
-  display: flex;
-  align-items: center;
-  gap: var(--noe-space-2);
 }
 
 .noe-device-code {
@@ -1223,81 +557,6 @@
 
 .noe-fleet__enrollment {
   margin-block: var(--noe-space-4);
-}
-
-.noe-fleet__setupfields {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 11rem), 1fr));
-  gap: var(--noe-space-4);
-}
-
-.noe-fleet__setupserver {
-  min-width: 0;
-  border-top: 1px solid var(--noe-border);
-  overflow-wrap: anywhere;
-}
-
-.noe-fleet__setupserver > summary {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--noe-space-2) var(--noe-space-3);
-  min-height: 64px;
-  padding-block: var(--noe-space-3);
-  list-style: none;
-  cursor: pointer;
-}
-
-.noe-fleet__setupserver > summary::-webkit-details-marker {
-  display: none;
-}
-
-.noe-fleet__setupserver > summary:hover .noe-fleet__setupchevron {
-  color: var(--noe-text);
-}
-
-.noe-fleet__setupserver[open] > summary .noe-fleet__setupchevron {
-  transform: rotate(180deg);
-}
-
-.noe-fleet__setupchevron {
-  color: var(--noe-text-faint);
-}
-
-.noe-fleet__setupname {
-  display: flex;
-  flex: 1 1 10rem;
-  flex-direction: column;
-  gap: var(--noe-space-1);
-  min-width: 0;
-}
-
-.noe-fleet__setupbody {
-  display: flex;
-  flex-direction: column;
-  gap: var(--noe-space-3);
-  padding-bottom: var(--noe-space-4);
-  font-size: var(--noe-text-sm);
-}
-
-.noe-fleet__setupbody p {
-  margin: 0;
-}
-
-.noe-fleet__setupcmd {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--noe-space-2);
-  padding: var(--noe-space-2) var(--noe-space-3);
-  border-radius: var(--noe-radius-sm);
-  background: var(--noe-surface-2);
-}
-
-.noe-fleet__setupcmd code {
-  min-width: 0;
-  overflow-wrap: anywhere;
-  font-size: var(--noe-text-xs);
 }
 
 .noe-fleet__pair {
@@ -1329,16 +588,6 @@
   gap: var(--noe-space-1);
   padding: 0 var(--noe-space-10) var(--noe-space-3) 0;
   text-align: start;
-}
-
-.noe-settings-sheet .noe-settings-sheet__title {
-  display: flex;
-  align-items: center;
-  gap: var(--noe-space-2);
-}
-
-.noe-settings-sheet__title .noe-icon {
-  color: var(--noe-action);
 }
 
 .noe-settings-sheet__nav {
@@ -1410,23 +659,6 @@
 /* ---------------------------------------------------- destructive confirm
  * BbAlertDialog portals outside .noe-settings. */
 
-.noe-settings-confirm .noe-settings-confirm__title {
-  display: flex;
-  align-items: center;
-  gap: var(--noe-space-3);
-}
-
-.noe-settings-confirm__icon {
-  display: grid;
-  flex: none;
-  place-items: center;
-  width: var(--noe-space-8);
-  height: var(--noe-space-8);
-  border-radius: var(--noe-radius-md);
-  background: color-mix(in oklab, var(--noe-status-failed) 14%, transparent);
-  color: var(--noe-status-failed);
-}
-
 /* ------------------------------------------------------------- tablet */
 
 /* Touch screens wider than the phone chooser still get 44px rail rows. */
@@ -1475,8 +707,8 @@
     flex: 1 1 100%;
   }
 
-  .noe-settings .noe-settings__searchinput {
-    min-height: 44px;
+  .noe-settings__search > div {
+    height: 44px;
   }
 
   .noe-settings__main {
@@ -1554,23 +786,15 @@
     border-radius: var(--noe-radius-sm);
     background: var(--noe-surface-1);
   }
-
-  .noe-settings__empty {
-    padding: var(--noe-space-6) var(--noe-space-3);
-  }
 }
 
 @media (max-width: 767px) {
   /* Full-width controls and action rows on phones. */
-  .noe-settings-card__actions,
-  .noe-settings__formactions,
-  .noe-provider-actions {
+  .noe-settings__formactions {
     width: 100%;
   }
 
-  .noe-settings-card__actions > *,
-  .noe-settings__formactions > *,
-  .noe-provider-actions > * {
+  .noe-settings__formactions > * {
     flex: 1 1 auto;
   }
 
@@ -1578,82 +802,14 @@
     min-width: 0;
   }
 
-  .noe-settings-card .noe-settings__rowactions {
-    margin-inline-start: 0;
-  }
-
   .noe-settings .noe-settings__inline > * {
     flex: 1 1 100%;
   }
 
   /* Tables reflow into labelled cards. */
-  .noe-settings__tablewrap {
-    border: 0;
-  }
-
-  .noe-settings__table thead {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    overflow: hidden;
-    clip-path: inset(50%);
-  }
-
-  .noe-settings__table,
-  .noe-settings__table tbody {
-    display: flex;
-    flex-direction: column;
-    gap: var(--noe-space-2);
-  }
-
-  .noe-settings__table tr {
-    display: grid;
-    gap: var(--noe-space-1);
-    padding: var(--noe-space-3);
-    border: 1px solid var(--noe-border);
-    border-radius: var(--noe-radius-md);
-  }
-
-  .noe-settings__table td,
-  .noe-settings__table tbody tr:first-child td {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: var(--noe-space-2);
-    padding: 0;
-    border: 0;
-  }
-
-  .noe-settings__table td:empty {
-    display: none;
-  }
-
-  .noe-settings__table td::before {
-    content: attr(data-label);
-    min-width: 6rem;
-    color: var(--noe-text-faint);
-    font-family: var(--noe-font-sans);
-    font-size: var(--noe-text-xs);
-  }
-
-  .noe-settings__table td:first-child {
-    color: var(--noe-text);
-    font-size: var(--noe-text-sm);
-  }
-
-  .noe-settings__table td:first-child::before {
-    display: none;
-  }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .noe-models-chevron,
-  .noe-provider-chevron,
-  .noe-connect__chevron,
-  .noe-fleet__setupchevron,
-  .noe-settings-card .noe-settings__row {
-    transition: none;
-  }
 
   .noe-settings > .noe-settings__main > .noe-settings__body {
     animation: none;

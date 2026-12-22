@@ -5,9 +5,6 @@
 
 /* The card shell, header, buttons and badges come from BlazorBlueprint (settings-polish.css card styles);
    this sheet only lays out the quota panel and colours its tones. */
-.noe-shared-limits__header {
-  flex-wrap: wrap;
-}
 
 .noe-shared-limits__status {
   display: flex;
@@ -56,15 +53,6 @@
 .noe-quota button:disabled {
   cursor: default;
   opacity: .55;
-}
-
-.noe-quota__toolbar {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: flex-end;
-  gap: .5rem .75rem;
-  min-width: 0;
 }
 
 .noe-quota__summary {
@@ -126,10 +114,6 @@
 }
 
 @keyframes noe-quota-spin { to { transform: rotate(360deg); } }
-
-.noe-quota__body > :first-child {
-  margin-top: 0;
-}
 
 .noe-quota__skeleton {
   display: grid;
@@ -989,14 +973,6 @@
 }
 
 @container (max-width: 560px) {
-  .noe-shared-limits__header {
-    flex-direction: column;
-    align-items: stretch;
-  }
-
-  .noe-quota__toolbar {
-    justify-content: flex-start;
-  }
 
   /* Phone: full-width segments, one scrolling row of provider filters. */
   .noe-quota__controls,

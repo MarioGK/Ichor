@@ -1,0 +1,49 @@
+@namespace Noe.Web.Blazor.Components.Settings
+@inherits ComponentBase
+@* One row of a settings list (a BbItem): icon or custom media, title, muted details and trailing actions. *@
+<BbItem Variant="ItemVariant.Outline" Size="ItemSize.Sm" Class="noe-settings-item" role="listitem" @attributes="AdditionalAttributes">
+    <BbItemMedia Variant="ItemMediaVariant.Icon" aria-hidden="true">
+        @if (Media is not null)
+        {
+            @Media
+        }
+        else
+        {
+            <NoeIcon Name="@Icon" Size="NoeSize.Sm" />
+        }
+    </BbItemMedia>
+    <BbItemContent Class="noe-settings-item__main">
+        <BbItemTitle Class="@(Mono ? "noe-blz-mono" : null)" title="@Title">
+            @if (Href is not null)
+            {
+                <a href="@Href" class="noe-settings__truncate">@Title</a>
+            }
+            else
+            {
+                <span class="noe-settings__truncate">@Title</span>
+            }
+        </BbItemTitle>
+        @if (ChildContent is not null)
+        {
+            <div class="noe-settings__meta">@ChildContent</div>
+        }
+    </BbItemContent>
+    @if (Actions is not null)
+    {
+        <BbItemActions Class="noe-settings-item__actions">@Actions</BbItemActions>
+    }
+</BbItem>
+
+@code {
+    [Parameter] public string Icon { get; set; } = "circle";
+    [Parameter, EditorRequired] public string Title { get; set; } = string.Empty;
+    [Parameter] public string? Href { get; set; }
+    [Parameter] public bool Mono { get; set; }
+    [Parameter] public RenderFragment? Media { get; set; }
+    [Parameter] public RenderFragment? Actions { get; set; }
+
+    /// <summary>Muted details under the title.</summary>
+    [Parameter] public RenderFragment? ChildContent { get; set; }
+
+    [Parameter(CaptureUnmatchedValues = true)] public IReadOnlyDictionary<string, object>? AdditionalAttributes { get; set; }
+}

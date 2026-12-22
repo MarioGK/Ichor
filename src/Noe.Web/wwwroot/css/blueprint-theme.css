@@ -86,6 +86,11 @@
   --bb-menu-surface: var(--noe-surface-2);
 }
 
+/* BbInputGroup draws the focus ring around the whole field, so its input needs none of its own. */
+[data-slot="input-group-control"]:focus-visible {
+  outline: none;
+}
+
 html.dark {
   color-scheme: dark;
 }

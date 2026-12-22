@@ -12,15 +12,10 @@
     var useNext = QuotaAdvice.UseNext(_accounts, _mode, now);
     var advice = QuotaAdvice.Build(filtered, _mode, now);
 }
-<BbCard Class="noe-bbcard noe-settings-card noe-shared-limits noe-quota" role="region" aria-label="Shared account limits"
-        aria-busy="@(_loading ? "true" : "false")" data-settings-card="limits">
-    <BbCardHeader Class="noe-settings-card__header noe-shared-limits__header">
-        <span class="noe-settings-card__icon" aria-hidden="true"><NoeIcon Name="gauge" Size="NoeSize.Sm" /></span>
-        <div class="noe-settings-card__heading">
-            <BbCardTitle As="h2" Class="noe-settings-card__title">Shared account limits</BbCardTitle>
-            <BbCardDescription Class="noe-settings-card__description">Models in the same provider pool draw from one allowance.</BbCardDescription>
-        </div>
-        <BbCardAction Class="noe-settings-card__actions noe-quota__toolbar">
+<SettingsCard Icon="gauge" Title="Shared account limits" Description="Models in the same provider pool draw from one allowance."
+              Class="noe-shared-limits noe-quota" role="region" aria-label="Shared account limits"
+              aria-busy="@(_loading ? "true" : "false")" Key="limits">
+    <Actions>
             @if (_accounts.Count > 0)
             {
                 <p class="noe-quota__summary">
@@ -46,10 +41,8 @@
                     <NoeIcon Name="refresh-cw" Size="NoeSize.Sm" Class="noe-quota__spin" data-spinning="@Bool(_loading)" />Refresh limits
                 </BbButton>
             </BbButtonGroup>
-        </BbCardAction>
-    </BbCardHeader>
-
-    <BbCardContent Class="noe-settings-card__content noe-quota__body">
+    </Actions>
+    <ChildContent>
     @if (_accounts.Count > 0)
     {
         <div class="noe-quota__controls">
@@ -275,8 +268,8 @@
             <NoeIcon Name="info" Size="NoeSize.Xs" /><span>Percentages reflect the latest provider report. Pace compares usage with time elapsed in each window.</span>
         }
     </p>
-    </BbCardContent>
-</BbCard>
+    </ChildContent>
+</SettingsCard>
 
 @code {
     private static readonly TimeSpan AutoRefreshInterval = TimeSpan.FromMinutes(5);
