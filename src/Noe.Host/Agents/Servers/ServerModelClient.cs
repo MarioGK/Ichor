@@ -46,6 +46,8 @@ internal sealed class ServerModelClient(ServerPool pool, ServerCredentials crede
         var cli = ServerCredentials.CliOf(endpoint);
         var (messages, attachments) = await AttachAsync(request.Messages, ct);
         var weight = cli is null ? CallWeight.Light : CallWeight.Process;
+        // A turn that nobody is signed in for fails now. Waiting for a server would only show it as working.
+        _ = await credentials.ForAsync(request, null, ct);
         string? lost = null;
         string? refused = null;
         for (var move = 0; ; move++)
