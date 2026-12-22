@@ -68,6 +68,7 @@ public sealed partial class NoeServerRunner
     private static void MapPipeline(WebApplication app, bool mapGitHubWebhook)
     {
         var isService = app.Services.GetRequiredService<IServiceProviderIsService>();
+        EndLiveConnectionsWhileStopping(app);
         app.UseNoeHostGuards(o => o.ResolveSurface = MapSurface);
         app.UseNoeHttpContextUserBridge();
         app.UseWebSockets();
@@ -113,6 +114,41 @@ public sealed partial class NoeServerRunner
         if (mapGitHubWebhook)
         {
             app.MapNoeGitHubWebhook();
+        }
+    }
+
+    /// <summary>
+    /// SignalR closes its connections once, when the shutdown starts, and Kestrel then waits for all of them up to the
+    /// whole shutdown timeout. So a tab that connects again right away, or a sleeping device that never answers the
+    /// close, would delay every deployment. New connections are refused and the remaining ones cut after a second.
+    /// </summary>
+    private static void EndLiveConnectionsWhileStopping(WebApplication app)
+    {
+        var stopping = app.Lifetime.ApplicationStopping;
+        app.Use(async (context, next) =>
+        {
+            var path = context.Request.Path;
+            if (!path.StartsWithSegments("/_blazor") && !path.StartsWithSegments(NoeRealtimeHub.DefaultPath) && !path.StartsWithSegments("/ws"))
+            {
+                await next(context);
+                return;
+            }
+            if (stopping.IsCancellationRequested)
+            {
+                context.Response.StatusCode = StatusCodes.Status503ServiceUnavailable;
+                context.Response.Headers.Connection = "close";
+                return;
+            }
+            using var ended = new CancellationTokenSource();
+            using var registration = stopping.Register(() => _ = CutAsync(context, ended.Token));
+            try { await next(context); }
+            finally { await ended.CancelAsync(); }
+        });
+
+        static async Task CutAsync(HttpContext context, CancellationToken ended)
+        {
+            await Task.Delay(TimeSpan.FromSeconds(1), ended).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+            if (!ended.IsCancellationRequested) context.Abort();
         }
     }
 
