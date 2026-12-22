@@ -54,20 +54,6 @@
   font-variant-numeric: tabular-nums;
 }
 
-.noe-showcase-chat__request {
-  align-self: flex-end;
-  width: fit-content;
-  max-width: min(100%, 36rem);
-  padding: var(--noe-space-3) var(--noe-space-4);
-  border: 1px solid var(--noe-border);
-  border-radius: var(--noe-radius-lg);
-  background: var(--noe-surface-2);
-}
-
-.noe-showcase-chat__request > p {
-  margin-top: var(--noe-space-1);
-}
-
 /* Role avatars: bot (action tint) and user (neutral), the same 24px tiles as the real stream. */
 .noe-showcase-chat__avatar {
   display: inline-grid;
@@ -78,11 +64,6 @@
   border-radius: var(--noe-radius-sm);
   background: var(--noe-action-soft);
   color: var(--noe-action);
-}
-
-.noe-showcase-chat__avatar--user {
-  background: var(--noe-surface-3);
-  color: var(--noe-text-muted);
 }
 
 .noe-showcase-chat__done {

@@ -14,7 +14,7 @@
                 <div class="noe-agent__titles">
                     <h2 class="noe-agent__title">@Agent.Title</h2>
                     <p class="noe-agent__meta">
-                        <span class="noe-agent__status" data-state="@look.Token"><NoeIcon Name="@look.Icon" Size="NoeSize.Xs" Class="@(Agent.State == NoeAgentState.Working ? "noe-chat-spin" : null)" />@look.Label</span>
+                        <span class="noe-agent__status" data-state="@look.Token"><NoeIcon Name="@look.Icon" Size="NoeSize.Xs" Class="@(Agent.State == NoeAgentState.Working ? "noe-spin" : null)" />@look.Label</span>
                         @if (ShowProject)
                         {
                             <a href="@($"/p/{Agent.ProjectSlug}")"><NoeIcon Name="folder" Size="NoeSize.Xs" />@Agent.ProjectName</a>
@@ -57,7 +57,7 @@
                     {
                         var childLook = NoeAgentLook.Of(child.State);
                         <a class="noe-agent__chip" href="@Href(child)" data-state="@childLook.Token">
-                            <NoeIcon Name="@childLook.Icon" Size="NoeSize.Xs" Class="@(child.State == NoeAgentState.Working ? "noe-chat-spin" : null)" AriaLabel="@childLook.Label" />@child.Title
+                            <NoeIcon Name="@childLook.Icon" Size="NoeSize.Xs" Class="@(child.State == NoeAgentState.Working ? "noe-spin" : null)" AriaLabel="@childLook.Label" />@child.Title
                         </a>
                     }
                 </nav>
@@ -86,7 +86,7 @@
 
     @if (Agent.State == NoeAgentState.Working && Agent.Activity is { } activity && !Entries.Any(static e => e.IsStreaming))
     {
-        <p class="noe-agent__now" role="status"><NoeIcon Name="loader-circle" Size="NoeSize.Xs" Class="noe-chat-spin" />@activity</p>
+        <p class="noe-agent__now" role="status"><NoeIcon Name="loader-circle" Size="NoeSize.Xs" Class="noe-spin" />@activity</p>
     }
     @if (Sample is null && State.CanRunAgents)
     {
@@ -180,7 +180,10 @@
         {
             _sendError = await State.SendToAgentAsync(Agent, _draft);
             if (_sendError is null)
+            {
                 _draft = string.Empty;
+                await InvokeModuleVoidAsync("/js/noe-ui.js", "followLatest");
+            }
         }
         finally { _sending = false; }
     }

@@ -621,33 +621,34 @@
   color: var(--noe-project-accent, var(--noe-action));
 }
 
-.noe-bmsg {
-  display: flex;
-  flex-direction: column;
-  gap: var(--noe-space-2);
-  min-width: 0;
-  line-height: var(--noe-leading);
+/* Messages are BbMessage + BbBubble; these rules set the reading size, the header line and our corners. */
+.noe-bmsg [data-slot="message-content"] {
+  gap: var(--noe-space-1);
 }
 
-.noe-bmsg[data-role="user"] {
-  align-self: flex-end;
-  max-width: min(88%, 640px);
-  padding: var(--noe-space-3) var(--noe-space-4);
-  border: 1px solid var(--noe-border);
+.noe-bmsg [data-slot="bubble-content"] {
   border-radius: var(--noe-radius-lg);
-  background: var(--noe-surface-2);
+  font-size: inherit;
 }
 
-.noe-bmsg[data-aside="true"] {
-  border: 1px dashed var(--noe-border-strong);
+.noe-bmsg:not([data-role="user"]) :is([data-slot="bubble"], [data-slot="bubble-content"]) {
+  width: 100%;
+}
+
+.noe-bmsg[data-role="user"] [data-slot="bubble"] {
+  max-width: min(88%, 640px);
 }
 
 .noe-bmsg__head {
-  display: flex;
-  align-items: center;
   gap: var(--noe-space-2);
-  min-width: 0;
-  font-size: var(--noe-text-xs);
+  min-height: 28px;
+  padding: 0;
+  color: var(--noe-text-muted);
+}
+
+.noe-bmsg__head > strong {
+  color: var(--noe-text);
+  font-weight: 600;
 }
 
 .noe-bmsg__avatar {
@@ -657,23 +658,22 @@
   width: 24px;
   height: 24px;
   border-radius: var(--noe-radius-sm);
-  background: color-mix(in oklab, var(--noe-project-accent, var(--noe-accent)) 20%, var(--noe-surface-2));
-  color: var(--noe-project-accent, var(--noe-accent));
-  font-size: 11px;
-  font-weight: 700;
-}
-
-.noe-bmsg[data-role="user"] .noe-bmsg__avatar {
   background: var(--noe-surface-3);
   color: var(--noe-text-muted);
 }
 
-.noe-bmsg__author {
+.noe-bmsg__worker {
+  color: var(--noe-text);
   font-weight: 600;
+  text-decoration: none;
 }
 
-.noe-bmsg__time,
-.noe-bmsg__voice {
+.noe-bmsg__worker:hover {
+  text-decoration: underline;
+}
+
+.noe-bmsg__time {
+  flex: none;
   color: var(--noe-text-faint);
   font-variant-numeric: tabular-nums;
 }
@@ -683,13 +683,11 @@
   height: 36px;
 }
 
-/* A thin caret after the streamed text; it sits in the flow below the markdown, so appearing or leaving never
-   shifts the header. */
+/* The caret sits below the text, so its coming and going never moves the header. */
 .noe-bmsg__caret {
   display: block;
   width: 7px;
   height: 15px;
-  margin-top: calc(-1 * var(--noe-space-1));
   border-radius: 1px;
   background: var(--noe-action);
   animation: noe-blz-blink 1s steps(2, start) infinite;
@@ -697,61 +695,6 @@
 
 @keyframes noe-blz-blink {
   to { visibility: hidden; }
-}
-
-.noe-bpulse,
-.noe-soulchip {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--noe-space-2) var(--noe-space-3);
-  min-width: 0;
-  padding: var(--noe-space-3) var(--noe-space-4);
-  border-radius: var(--noe-radius-lg);
-  border: 1px solid var(--noe-border);
-  background: var(--noe-surface-1);
-  font-size: var(--noe-text-sm);
-}
-
-.noe-bpulse__title {
-  flex: 1 1 12rem;
-  min-width: 0;
-  overflow-wrap: anywhere;
-}
-
-.noe-bpulse[data-state="done"] { border-color: color-mix(in oklab, var(--noe-verified) 40%, var(--noe-border)); }
-.noe-bpulse[data-state="needs-you"] { border-color: color-mix(in oklab, var(--noe-needs-you) 40%, var(--noe-border)); }
-.noe-bpulse[data-state="failed"] { border-color: color-mix(in oklab, var(--noe-status-failed) 40%, var(--noe-border)); }
-
-.noe-bpulse__detail {
-  flex-basis: 100%;
-  color: var(--noe-text-muted);
-  font-family: var(--noe-font-mono);
-  font-size: 12px;
-}
-
-.noe-soulchip {
-  border-color: color-mix(in oklab, var(--noe-accent-mint) 40%, var(--noe-border));
-  background: color-mix(in oklab, var(--noe-accent-mint) 6%, var(--noe-surface-1));
-}
-
-.noe-soulchip__label {
-  color: var(--noe-accent-mint);
-  font-size: var(--noe-text-xs);
-  font-weight: 600;
-}
-
-.noe-soulchip__text {
-  flex: 1 1 200px;
-  min-width: 0;
-  overflow-wrap: anywhere;
-}
-
-.noe-soulchip__actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--noe-space-1);
-  margin-inline-start: auto;
 }
 
 .noe-soulpill {

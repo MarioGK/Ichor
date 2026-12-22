@@ -11,6 +11,23 @@ public partial class BotStream
         @"(?<![\w/.-])(?:[\w.-]+/)*[\w.-]+\.(?:cs|razor|cshtml|ts|tsx|js|jsx|mjs|css|html|json|yml|yaml|md|sql|sh|csproj|slnx|py|go|rs|toml|xml|txt)(?![\w.-])",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, 250)]
     internal static partial Regex FileRefRegex();
+
+    // The bot reads the same text, so it names the thread; people get a title and a link instead.
+    [GeneratedRegex(@"\AWorker (.+) \(([^\s()]+)\) ([a-z ]+)\.\n\n", RegexOptions.CultureInvariant, 250)]
+    private static partial Regex WorkerReportRegex();
+
+    /// <summary>A worker's result as LiveWorkerHandoff writes it into the parent chat.</summary>
+    internal sealed record WorkerReport(string Title, string ThreadId, string State, string Body);
+
+    internal static WorkerReport? ReadWorkerReport(NoeStreamEntry entry)
+    {
+        if (entry.IsUser || !entry.EntryId.StartsWith("blk-worker-", StringComparison.Ordinal))
+            return null;
+        var match = WorkerReportRegex().Match(entry.ContentMarkdown);
+        return match.Success
+            ? new(match.Groups[1].Value, match.Groups[2].Value, match.Groups[3].Value, entry.ContentMarkdown[match.Length..])
+            : null;
+    }
 }
 
 /// <summary>
@@ -19,7 +36,7 @@ public partial class BotStream
 /// </summary>
 internal static class NoeChatIcons
 {
-    /// <summary>Who wrote a stream row: the avatar tile shows <see cref="Icon"/> (or the monogram for people).</summary>
+    /// <summary>Who wrote a stream row: the header tile shows <see cref="Icon"/>; people have none.</summary>
     internal readonly record struct Author(string Kind, string? Icon, string? RoleLabel);
 
     public static Author AuthorOf(NoeStreamEntry entry, bool isError)
@@ -72,8 +89,5 @@ internal static class NoeChatIcons
     };
 
     /// <summary>Running states spin their loader.</summary>
-    public static string? SpinClass(string token) => token is "running" or "pending" ? "noe-chat-spin" : null;
-
-    /// <summary>Monogram for people, without the leading "@" of handles such as "@reviewer".</summary>
-    public static string Monogram(string label) => NoeUiFormat.Monogram(label.TrimStart('@'));
+    public static string? SpinClass(string token) => token is "running" or "pending" ? "noe-spin" : null;
 }

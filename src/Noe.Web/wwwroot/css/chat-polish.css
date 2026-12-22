@@ -9,18 +9,6 @@
   overscroll-behavior-inline: contain;
 }
 .noe-botpage .noe-mdcode__text :where(code):not(pre code) { overflow-wrap: anywhere; }
-/* Running states (streaming badge, pending checks, active workers, loading menus) spin their loader-circle. */
-.noe-chat-spin {
-  animation: noe-chat-spin 1s linear infinite;
-}
-
-@keyframes noe-chat-spin {
-  to { transform: rotate(360deg); }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .noe-chat-spin { animation: none; }
-}
 @media (max-width: 860px) {
   .noe-botpage[data-pane-open="true"] .noe-sidepane {
     top: max(12dvh, env(safe-area-inset-top));
@@ -296,150 +284,15 @@
   color: var(--noe-text-muted);
 }
 
-/* ============================================================================
- * Queued drafts (BbCollapsible above the composer)
- * ========================================================================= */
-
 .noe-queued-drafts {
   width: 100%;
   max-width: var(--noe-chat-max);
   margin-inline: auto;
-  border: 1px solid var(--noe-border);
-  border-radius: var(--noe-radius-lg);
-  background: var(--noe-surface-1);
 }
 
-.noe-queued-drafts__trigger {
-  justify-content: flex-start;
-  gap: var(--noe-space-2);
-  width: 100%;
-  min-height: 40px;
-  padding-inline: var(--noe-space-3);
-  color: var(--noe-text);
-}
-
-.noe-queued-drafts__chevron {
-  color: var(--noe-text-faint);
-  transition: transform 160ms var(--noe-ease);
-}
-
-.noe-queued-drafts__icon {
-  color: var(--noe-needs-you);
-}
-
-.noe-queued-drafts__trigger[aria-expanded="true"] .noe-queued-drafts__chevron {
-  transform: rotate(90deg);
-}
-
-.noe-queued-drafts__count {
-  min-width: 20px;
-  height: 20px;
-  justify-content: center;
-  padding: 0 var(--noe-space-1-5);
-  font-size: 12px;
-}
-
-.noe-queued-drafts__body {
-  display: flex;
-  flex-direction: column;
-  gap: var(--noe-space-2);
-  padding: 0 var(--noe-space-2) var(--noe-space-2);
-}
-
-.noe-queued-drafts__hint {
-  margin: 0;
-  padding-inline: var(--noe-space-1);
-  color: var(--noe-text-muted);
-  font-size: var(--noe-text-xs);
-}
-
-/* Doubled class names outrank composer-context.css's older .noe-queued-drafts ul/li rules. */
-.noe-queued-drafts .noe-queued-drafts__list {
-  display: flex;
-  flex-direction: column;
-  gap: var(--noe-space-1);
-  max-block-size: 14rem;
-  margin: 0;
-  padding: 0;
+.noe-queued-drafts .noe-steps__body {
+  max-height: 14rem;
   overflow-y: auto;
-  list-style: none;
-}
-
-.noe-queued-drafts .noe-queued-drafts__item {
-  display: flex;
-  flex-wrap: nowrap;
-  align-items: center;
-  gap: var(--noe-space-2);
-  min-height: 44px;
-  padding: var(--noe-space-1) var(--noe-space-1) var(--noe-space-1) var(--noe-space-2);
-  border: 1px solid var(--noe-border-subtle);
-  border-radius: var(--noe-radius-md);
-  background: var(--noe-bg);
-  transition: border-color 140ms var(--noe-ease);
-}
-
-.noe-queued-drafts__item:hover,
-.noe-queued-drafts__item:focus-within {
-  border-color: var(--noe-border-strong);
-}
-
-.noe-queued-drafts .noe-queued-drafts__kind {
-  display: grid;
-  flex: none;
-  place-items: center;
-  width: 24px;
-  height: 24px;
-  border-radius: var(--noe-radius-sm);
-  background: var(--noe-surface-2);
-  color: var(--noe-text-muted);
-}
-
-.noe-queued-drafts .noe-queued-drafts__text {
-  flex: 1 1 auto;
-  min-width: 0;
-  overflow: hidden;
-  font-size: var(--noe-text-sm);
-  white-space: nowrap;
-  text-overflow: ellipsis;
-}
-
-.noe-queued-drafts .noe-queued-drafts__actions {
-  display: flex;
-  flex: none;
-  gap: var(--noe-space-1);
-}
-
-.noe-queued-drafts__icon-btn {
-  width: 32px;
-  height: 32px;
-  color: var(--noe-text-muted);
-}
-
-.noe-queued-drafts__icon-btn:hover:not(:disabled) {
-  background: var(--noe-surface-3);
-  color: var(--noe-text);
-}
-
-.noe-queued-drafts__send:hover:not(:disabled) {
-  background: var(--noe-action-soft);
-  color: var(--noe-action);
-}
-
-.noe-queued-drafts__discard:hover:not(:disabled) {
-  background: color-mix(in oklab, var(--noe-status-failed) 14%, transparent);
-  color: var(--noe-status-failed);
-}
-
-@media (pointer: coarse) {
-  .noe-queued-drafts__icon-btn {
-    width: 44px;
-    height: 44px;
-  }
-}
-
-.noe-queued-drafts__error {
-  max-width: var(--noe-chat-max);
-  margin-inline: auto;
 }
 
 /* ============================================================================
@@ -648,15 +501,10 @@
 }
 
 /* ============================================================================
- * Bot Stream rows (BotStream.razor): author tiles by role, role chips, pulses, soul chips, empty thread
+ * Bot Stream rows (BotStream.razor, StreamMessage.razor)
  * ========================================================================= */
 
-/* Avatar tiles: people keep their monogram; bots, workers, reviewers, system and tools show their role icon. */
-.noe-bmsg__avatar[data-author="bot"] {
-  border: 1px solid color-mix(in oklab, var(--noe-project-accent, var(--noe-action)) 35%, transparent);
-}
-
-.noe-bmsg__avatar:is([data-author="worker"], [data-author="peer"]) {
+.noe-bmsg__avatar:is([data-author="bot"], [data-author="worker"], [data-author="peer"]) {
   background: var(--noe-action-soft);
   color: var(--noe-action);
 }
@@ -666,60 +514,9 @@
   color: var(--noe-verified);
 }
 
-.noe-bmsg__avatar:is([data-author="system"], [data-author="tool"]) {
-  background: var(--noe-surface-3);
-  color: var(--noe-text-muted);
-}
-
 .noe-bmsg__avatar[data-author="error"] {
   background: color-mix(in oklab, var(--noe-status-failed) 16%, var(--noe-surface-2));
   color: var(--noe-status-failed);
-}
-
-/* One header line at every width: a long author name truncates instead of breaking the time or pushing the
-   actions onto a line of their own. */
-.noe-bmsg__head {
-  flex-wrap: nowrap;
-}
-
-.noe-bmsg__author {
-  flex: 0 1 auto;
-  min-width: 0;
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-}
-
-.noe-bmsg__avatar,
-.noe-bmsg__time,
-.noe-bmsg__voice,
-.noe-bmsg__actions {
-  flex: none;
-  white-space: nowrap;
-}
-
-.noe-bmsg__role {
-  flex: none;
-  display: inline-flex;
-  align-items: center;
-  height: 18px;
-  padding: 0 var(--noe-space-1-5);
-  border: 1px solid var(--noe-border);
-  border-radius: var(--noe-radius-pill);
-  color: var(--noe-text-muted);
-  font-size: 12px;
-  font-weight: 500;
-  letter-spacing: 0.02em;
-}
-
-.noe-bmsg__role[data-author="reviewer"] {
-  border-color: color-mix(in oklab, var(--noe-verified) 35%, var(--noe-border));
-  color: var(--noe-verified);
-}
-
-.noe-bmsg__role:is([data-author="worker"], [data-author="peer"]) {
-  border-color: var(--noe-action-border);
-  color: var(--noe-action);
 }
 
 /* Narrow conversations: the avatar tile already names the role, so the chip gives its room to the author. */
@@ -746,20 +543,6 @@
 @keyframes noe-chat-flash {
   0%, 30% { box-shadow: 0 0 0 2px var(--noe-action-border); background-color: var(--noe-action-soft); }
   100% { box-shadow: 0 0 0 2px transparent; background-color: transparent; }
-}
-
-.noe-bmsg[data-role="bot"][data-flash="true"] {
-  border-radius: var(--noe-radius-lg);
-}
-
-.noe-bpulse__avatar {
-  flex: none;
-}
-
-.noe-soulchip__label {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--noe-space-1);
 }
 
 /* Empty thread */
@@ -823,12 +606,6 @@
   transform: translate(1px, -1px);
 }
 
-/* One quiet line while the bot works without writing. Its single steps are listed in the Threads pane. */
-.noe-stream__activity {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin: 0;
-  color: var(--noe-text-muted, var(--noe-faint));
+color: var(--noe-text-muted, var(--noe-faint));
   font-size: 0.8125rem;
 }

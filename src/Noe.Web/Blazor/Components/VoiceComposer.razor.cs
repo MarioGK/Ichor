@@ -413,6 +413,7 @@ public partial class VoiceComposer
                 }
                 foreach (var attachment in attachments) _attachments.Remove(attachment);
                 _transcribedBy = null;
+                await InvokeModuleVoidAsync("/js/noe-ui.js", "followLatest");
             }
 
             await OnSent.InvokeAsync(result);

@@ -167,8 +167,7 @@ samp,
 .noe-kbd,
 .noe-badge--mono,
 .noe-check-row__name,
-.noe-snapshot-banner__meta,
-.noe-diff {
+.noe-snapshot-banner__meta {
   font-family: var(--noe-font-mono);
   font-variant-numeric: tabular-nums;
   font-variant-ligatures: none;
@@ -870,6 +869,10 @@ pre {
   gap: var(--noe-space-1);
 }
 
+/* Room for two- and three-digit numbers, which the message bubble would cut off. */
+:is(.noe-md, .md) ol:has(> li:nth-child(10)) { padding-left: 2em; }
+:is(.noe-md, .md) ol:has(> li:nth-child(100)) { padding-left: 2.6em; }
+
 .noe-md blockquote, .md blockquote {
   padding: var(--noe-space-1) var(--noe-space-3);
   border-radius: 0 var(--noe-radius-sm) var(--noe-radius-sm) 0;
@@ -1277,12 +1280,6 @@ pre {
 }
 
 /* Diff */
-.noe-diff {
-  display: flex;
-  flex-direction: column;
-  gap: var(--noe-space-3);
-  font-size: var(--noe-text-xs);
-}
 
 .noe-diff-file {
   border-radius: var(--noe-radius-md);

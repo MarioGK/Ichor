@@ -1,7 +1,4 @@
-@* Smart Bot Stream: live transcript (token.delta over SignalR) with sticky auto-scroll, Monaco-highlighted code,
-   collapsible tool/activity summaries (BbCollapsible) with mono type badges, per-message Copy / Read aloud actions
-   (BotMessageActions), inline worker milestone cards, Needs You and error cards, "Saved to Bot Soul" chips and a
-   floating Scroll-to-Latest button.
+@* Smart Bot Stream: the conversation column. BotStreamLog holds the live transcript with sticky auto-scroll.
    Conversation actions (chat-actions.js / chat-actions.css): find in transcript, previous/next turn, copy or quote
    the selection, browser read-aloud, open in a new tab. The JS module only reads this DOM and paints highlights.
    ProjectBot passes its page header as Header (the conversation tools join that row) and the mission checklist as
@@ -44,7 +41,7 @@
             </BbButton>
         </div>
 
-        <BotStreamLog AppState="AppState" Items="Items" OnReply="OnReply" ScrollToLatestVisible="ScrollToLatestVisible" Empty="Empty" Label="@Label" />
+        <BotStreamLog AppState="AppState" Items="Items" OnReply="OnReply" Empty="Empty" Label="@Label" />
     </div>
 
     <div class="noe-chat-selbar" role="toolbar" aria-label="Selected text">
@@ -73,9 +70,6 @@
     /// <summary>Explicit entries (tests); defaults to the focused Project Bot's live stream.</summary>
     [Parameter] public EventCallback<NeedsYouSummary> OnReply { get; set; }
     [Parameter] public IReadOnlyList<NoeStreamEntry>? Items { get; set; }
-
-    /// <summary>Optional visibility override for the floating Scroll-to-Latest pill (tests).</summary>
-    [Parameter] public bool? ScrollToLatestVisible { get; set; }
 
     /// <summary>Link for "Open conversation in new tab"; defaults to the current page without its fragment.</summary>
     [Parameter] public string? ConversationHref { get; set; }

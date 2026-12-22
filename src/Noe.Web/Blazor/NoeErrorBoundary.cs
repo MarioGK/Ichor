@@ -17,11 +17,15 @@ public sealed class NoeErrorBoundary : ErrorBoundaryBase
     /// <summary>Names the region in the log.</summary>
     [Parameter] public string Region { get; set; } = "app";
 
-    protected override Task OnErrorAsync(Exception exception)
+    protected override async Task OnErrorAsync(Exception exception)
     {
         Services.GetService<ILoggerFactory>()?.CreateLogger<NoeErrorBoundary>()
             .LogError(exception, "Unhandled UI error in {Region}.", Region);
-        return Task.CompletedTask;
+
+        // The renderer empties the boundary for every error. When two components fail in one batch, the second clearing
+        // comes after the error content and leaves a blank page, so draw the error content once more.
+        await Task.Yield();
+        await InvokeAsync(StateHasChanged);
     }
 
     protected override void BuildRenderTree(RenderTreeBuilder builder)

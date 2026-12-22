@@ -75,9 +75,6 @@
  * ========================================================================= */
 
 .noe-motion-rise,
-.noe-bmsg,
-.noe-bpulse,
-.noe-soulchip,
 .noe-mstep,
 .noe-blz-toast {
   animation: noe-slide-up-fade var(--noe-t3-dur-mid) var(--noe-t3-ease) both;
@@ -183,34 +180,9 @@ button.noe-blz-touch:active:not(:disabled),
 }
 
 /* ============================================================================
- * 8. Timeline keyframes (the composer card lives in composer-context.css)
+ * 8. Message actions, tool steps and the "Latest" button
  * ========================================================================= */
 
-@keyframes noe-t3-jump-in {
-  from {
-    opacity: 0;
-    transform: translateY(8px) scale(0.96);
-  }
-  to {
-    opacity: 1;
-    transform: translateY(0) scale(1);
-  }
-}
-
-@keyframes noe-t3-jump-scroll {
-  0%, 92% {
-    opacity: 1;
-    visibility: visible;
-    transform: translateY(0) scale(1);
-  }
-  97%, 100% {
-    opacity: 0;
-    visibility: hidden;
-    transform: translateY(8px) scale(0.96);
-  }
-}
-
-/* ============================================================================
  * 9. T3 Code Timeline Polish: Copy Actions, Tool Accordions & Scroll-to-Latest
  *    Bb parts: BbButton (copy, read aloud, summary trigger, jump), BbBadge (streaming), BbCollapsible (tool groups).
  * ========================================================================= */
@@ -222,39 +194,22 @@ button.noe-blz-touch:active:not(:disabled),
   flex-wrap: wrap;
 }
 
-.noe-bmsg--error {
-  padding: var(--noe-space-3) var(--noe-space-4);
-  border: 1px solid color-mix(in oklab, var(--noe-status-failed) 45%, var(--noe-border));
-  border-radius: var(--noe-radius-lg);
-  background: color-mix(in oklab, var(--noe-status-failed) 8%, var(--noe-surface-1));
-}
-
-.noe-bmsg__erricon {
-  color: var(--noe-status-failed);
-}
-
-.noe-bmsg__streaming {
-  gap: var(--noe-space-1-5);
-  height: 20px;
-  padding: 0 var(--noe-space-2);
-  border-color: var(--noe-action-border);
-  background: var(--noe-action-soft);
-  color: var(--noe-action);
-  font-size: 12px;
-  font-weight: 600;
-}
-
+=======
 .noe-bmsg__actions {
   display: inline-flex;
-  align-items: center;
+  flex: none;
   gap: var(--noe-space-1);
   margin-inline-start: auto;
   opacity: 0;
   transition: opacity 140ms var(--noe-t3-ease);
 }
 
-.noe-bmsg:hover .noe-bmsg__actions,
-.noe-bmsg:focus-within .noe-bmsg__actions,
+/* The sender's name stays at the edge of their bubble; the actions open on its inner side. */
+.noe-bmsg[data-role="user"] .noe-bmsg__actions {
+  order: -1;
+}
+
+.noe-bmsg:is(:hover, :focus-within) .noe-bmsg__actions,
 .noe-bmsg__actions:has(.is-copied) {
   opacity: 1;
 }
@@ -265,26 +220,12 @@ button.noe-blz-touch:active:not(:disabled),
   }
 }
 
-/* BbButton Ghost IconSmall, compacted to the 28px header row on fine pointers. */
 .noe-bmsg__copy {
   width: 28px;
   height: 28px;
+  min-height: 0;
   padding: 0;
-  border-radius: var(--noe-radius-sm);
   color: var(--noe-text-muted);
-  transition:
-    background-color 140ms var(--noe-t3-ease),
-    color 140ms var(--noe-t3-ease),
-    transform 120ms var(--noe-t3-ease);
-}
-
-.noe-bmsg__copy:hover {
-  background: var(--noe-surface-3);
-  color: var(--noe-text);
-}
-
-.noe-bmsg__copy:active {
-  transform: scale(0.95);
 }
 
 .noe-bmsg__copy.is-copied {
@@ -301,128 +242,48 @@ button.noe-blz-touch:active:not(:disabled),
   }
 }
 
-/* Collapsible tool-call summary cards (BbCollapsible + BbButton trigger) */
-.noe-tool-group {
+/* Finished tool steps and queued drafts: a one-line summary that opens a list. */
+.noe-steps {
   border: 1px solid var(--noe-border);
   border-radius: var(--noe-radius-lg);
   background: var(--noe-surface-1);
   overflow: hidden;
-  transition:
-    border-color 150ms var(--noe-t3-ease),
-    background-color 150ms var(--noe-t3-ease);
 }
 
-.noe-tool-group:hover,
-.noe-tool-group:has(> .noe-tool-group__summary[aria-expanded="true"]) {
-  border-color: var(--noe-border-strong);
-}
-
-.noe-tool-group__summary {
-  display: flex;
+.noe-steps__summary {
   flex-wrap: wrap;
-  align-items: center;
   justify-content: flex-start;
-  gap: var(--noe-space-2);
+  gap: var(--noe-space-1) var(--noe-space-2);
   width: 100%;
   height: auto;
-  min-height: 44px;
-  padding: var(--noe-space-2) var(--noe-space-3);
+  min-height: 36px;
+  padding: var(--noe-space-1) var(--noe-space-3);
   border-radius: 0;
-  font-size: var(--noe-text-xs);
-  font-weight: 400;
-  color: var(--noe-text-muted);
   text-align: start;
-  white-space: normal;
-  user-select: none;
-  transition:
-    background-color 140ms var(--noe-t3-ease),
-    color 140ms var(--noe-t3-ease);
 }
 
-.noe-tool-group__summary:hover {
-  background: var(--noe-surface-hover);
-  color: var(--noe-text);
-}
-
-.noe-tool-group__summary:focus-visible {
-  outline: 2px solid var(--noe-focus-ring);
-  outline-offset: -2px;
-}
-
-.noe-tool-group__chevron {
-  width: 14px;
-  height: 14px;
+.noe-steps__summary > .noe-icon {
   flex: none;
   color: var(--noe-text-faint);
-  transition:
-    transform 160ms var(--noe-t3-ease),
-    color 140ms var(--noe-t3-ease);
 }
 
-.noe-tool-group__summary[aria-expanded="true"] .noe-tool-group__chevron {
-  transform: rotate(90deg);
-  color: var(--noe-action);
-}
-
-/* Status icon: every grouped step finished (running and failed rows never collapse into a group). */
-.noe-tool-group__icon {
+.noe-steps__summary > .noe-steps__done {
   color: var(--noe-verified);
-  flex: none;
 }
 
-.noe-tool-group__title {
-  flex: 1 1 140px;
-  min-width: 0;
-  font-weight: 500;
-  color: var(--noe-text);
+.noe-steps__summary > .noe-meta:last-child {
+  margin-inline-start: auto;
 }
 
-.noe-tool-group__badges {
-  display: inline-flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--noe-space-1);
+.noe-steps__chevron {
+  transition: rotate 160ms var(--noe-t3-ease);
 }
 
-/* Same shape as BbBadge Outline; spans because they sit inside the trigger button. */
-.noe-tool-group__badge,
-.noe-tool-group__stepbadge {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--noe-space-1);
-  height: 20px;
-  padding: 0 var(--noe-space-2);
-  border-radius: var(--noe-radius-pill);
-  border: 1px solid var(--noe-border);
-  background: var(--noe-surface-2);
-  color: var(--noe-text-muted);
-  font-family: var(--noe-font-mono);
-  font-size: 12px;
-  line-height: 1;
+[aria-expanded="true"] > .noe-steps__chevron {
+  rotate: 90deg;
 }
 
-.noe-tool-group__pill {
-  display: inline-flex;
-  align-items: center;
-  height: 20px;
-  padding: 0 var(--noe-space-2);
-  border-radius: var(--noe-radius-pill);
-  border: 1px solid var(--noe-border-subtle);
-  background: var(--noe-bg);
-  color: var(--noe-text-faint);
-  font-family: var(--noe-font-mono);
-  font-size: 12px;
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-}
-
-.noe-tool-group__time {
-  color: var(--noe-text-faint);
-  font-size: 12px;
-  font-variant-numeric: tabular-nums;
-}
-
-.noe-tool-group__body {
+.noe-steps__body {
   display: flex;
   flex-direction: column;
   gap: var(--noe-space-2);
@@ -430,14 +291,7 @@ button.noe-blz-touch:active:not(:disabled),
   border-top: 1px solid var(--noe-border);
 }
 
-.noe-tool-group__step {
-  padding: var(--noe-space-2) var(--noe-space-3);
-  border-radius: var(--noe-radius-md);
-  background: var(--noe-bg);
-  border: 1px solid var(--noe-border-subtle);
-}
-
-/* Floating Scroll-to-Latest button (BbButton Secondary) above the composer on desktop and 390px phones */
+/* "Latest": chat-actions.js marks the conversation while the reader is scrolled up. */
 .noe-stream__jumpwrap {
   position: sticky;
   bottom: var(--noe-space-3);
@@ -445,134 +299,58 @@ button.noe-blz-touch:active:not(:disabled),
   display: flex;
   justify-content: center;
   height: 0;
-  pointer-events: none;
-  padding: 0 var(--noe-space-3);
-}
-
-.noe-stream__jumpwrap[data-visible="false"] {
   opacity: 0;
   visibility: hidden;
+  pointer-events: none;
+  transition: opacity 160ms var(--noe-t3-ease), visibility 160ms;
+}
+
+[data-scrolled-up] .noe-stream__jumpwrap {
+  opacity: 1;
+  visibility: visible;
 }
 
 .noe-stream__jump {
-  position: relative;
-  pointer-events: auto;
-  gap: var(--noe-space-1-5);
   height: 36px;
   margin-top: -44px;
-  padding: 0 var(--noe-space-4) 0 var(--noe-space-3);
   border-radius: var(--noe-radius-pill);
-  border: 1px solid var(--noe-border-strong);
-  background: color-mix(in oklab, var(--noe-surface-2) 88%, transparent);
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
-  color: var(--noe-text);
-  font-size: var(--noe-text-xs);
-  font-weight: 500;
+  background: var(--noe-surface-2);
   box-shadow: 0 8px 24px rgb(0 0 0 / 0.45);
-  animation: noe-t3-jump-in 180ms var(--noe-t3-ease) both;
-  transition:
-    border-color 140ms var(--noe-t3-ease),
-    background-color 140ms var(--noe-t3-ease),
-    transform 140ms var(--noe-t3-ease-spring),
-    opacity 160ms var(--noe-t3-ease);
+  pointer-events: auto;
 }
 
-.noe-stream__jump:hover {
-  border-color: var(--noe-action-border);
-  background: var(--noe-surface-3);
-  transform: translateY(-1px);
-}
-
-.noe-stream__jump:active {
-  transform: scale(0.95);
-}
-
-.noe-stream__jumparrow {
+.noe-stream__jump > .noe-icon {
   color: var(--noe-action);
-}
-
-/* "N new" count (chat-actions.js fills it while the reader is scrolled up). */
-.noe-stream__jumpcount {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-width: 18px;
-  height: 18px;
-  padding: 0 var(--noe-space-1);
-  border-radius: var(--noe-radius-pill);
-  background: var(--noe-action);
-  color: var(--noe-action-contrast);
-  font-size: 12px;
-  font-weight: 700;
-  line-height: 1;
-}
-
-.noe-stream__jumpcount:empty {
-  display: none;
 }
 
 .noe-stream__jump[data-has-new] {
   border-color: var(--noe-action-border);
 }
 
-.noe-stream__jumpdot {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
+.noe-stream__jumpcount {
+  min-width: 18px;
+  padding: 0 var(--noe-space-1);
+  border-radius: var(--noe-radius-pill);
   background: var(--noe-action);
-  animation: noe-t3-running 1.6s ease-in-out infinite;
+  color: var(--noe-action-contrast);
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 18px;
+  text-align: center;
 }
 
-@supports (animation-timeline: scroll()) {
-  @media (prefers-reduced-motion: no-preference) {
-    .noe-stream__jumpwrap:not([data-force-visible="true"]):not([data-motion="reduce"] *) .noe-stream__jump {
-      opacity: 0;
-      visibility: hidden;
-      animation: noe-t3-jump-scroll linear both;
-      animation-timeline: scroll(nearest y);
-    }
-
-    .noe-stream__jumpwrap:not([data-force-visible="true"]):not([data-motion="reduce"] *) .noe-stream__jump:focus-visible {
-      opacity: 1;
-      visibility: visible;
-      transform: translateY(0);
-    }
-  }
+.noe-stream__jumpcount:empty {
+  display: none;
 }
 
-@media (max-width: 640px) {
+@media (pointer: coarse) {
   .noe-stream__jump {
-    width: 44px;
     height: 44px;
     margin-top: -52px;
-    padding: 0;
   }
 
-  .noe-stream__jumplabel {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    overflow: hidden;
-    clip-path: inset(50%);
-    white-space: nowrap;
-  }
-
-  .noe-stream__jumpcount {
-    position: absolute;
-    top: calc(-1 * var(--noe-space-1-5));
-    right: calc(-1 * var(--noe-space-1-5));
-  }
-
-  .noe-stream__jumpdot {
-    position: absolute;
-    bottom: var(--noe-space-1);
-    right: var(--noe-space-1);
-  }
-
-  .noe-tool-group__badges {
-    order: 10;
-    width: 100%;
+  .noe-steps__summary {
+    min-height: 44px;
   }
 }
 
@@ -591,9 +369,7 @@ button.noe-blz-touch:active:not(:disabled),
 
   .noe-app button:active,
   .noe-btn:active,
-  .noe-bmsg__copy:active,
-  .noe-stream__jump:hover,
-  .noe-stream__jump:active {
+  .noe-bmsg__copy:active {
     transform: none !important;
   }
 }
@@ -608,6 +384,6 @@ button.noe-blz-touch:active:not(:disabled),
   scroll-behavior: auto !important;
 }
 
-.noe-app[data-motion="reduce"] :is(button:active, .noe-stream__jump:hover, .noe-stream__jump:active) {
+.noe-app[data-motion="reduce"] button:active {
   transform: none !important;
 }

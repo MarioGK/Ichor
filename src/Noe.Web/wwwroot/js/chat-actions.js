@@ -455,10 +455,14 @@ function revealHashTarget(ctx) {
 
 // ---------------------------------------------------------------------------- new-message count
 
-const ROW_SELECTOR = ".noe-bmsg, .noe-bpulse, .noe-tool-group, .noe-stream__needs, .noe-soulchip";
-
 function nearBottom(stream) {
   return stream.scrollHeight - stream.scrollTop - stream.clientHeight < 64;
+}
+
+/** Shows the "Latest" button only while the reader is away from the end. */
+function syncScrolledUp(ctx) {
+  const stream = getPart(ctx, "stream");
+  if (stream) ctx.root.toggleAttribute("data-scrolled-up", !nearBottom(stream));
 }
 
 function paintNewCount(ctx) {
@@ -474,7 +478,7 @@ function onRowsAdded(ctx, mutations) {
   let added = 0;
   for (const m of mutations)
     for (const node of m.addedNodes)
-      if (node.nodeType === 1 && node.matches?.(ROW_SELECTOR)) added++;
+      if (node.nodeType === 1 && !node.matches(".noe-stream__activity, .noe-stream__empty")) added++;
   if (!added) return;
   ctx.pendingAdded += added;
   if (ctx.rowRaf) return;
@@ -511,7 +515,7 @@ async function quoteSelection(ctx) {
 
 function messageText(article) {
   const clone = article.cloneNode(true);
-  clone.querySelectorAll("header, audio, pre, [aria-hidden='true'], .noe-bmsg__actions").forEach(n => n.remove());
+  clone.querySelectorAll(".noe-bmsg__head, audio, pre, [aria-hidden='true']").forEach(n => n.remove());
   return spokenText(clone.textContent);
 }
 
@@ -584,7 +588,7 @@ export function attach(root) {
   const ctx = {
     root, controller, mac: detectMac(), query: "", matches: [], active: -1,
     returnFocus: null, refreshTimer: 0, statusTimer: 0, selectionText: "", speaking: null,
-    observer: null, observingFind: false, rowObserver: null, unseen: 0,
+    observer: null, observingFind: false, rowObserver: null, resize: null, unseen: 0,
     pendingAdded: 0, rowRaf: 0, scrollRaf: 0, parts: Object.create(null)
   };
   roots.set(root, ctx);
@@ -640,6 +644,7 @@ export function attach(root) {
     ctx.scrollRaf = requestAnimationFrame(() => {
       ctx.scrollRaf = 0;
       if (root.hasAttribute("data-selection")) syncSelbar(ctx);
+      syncScrolledUp(ctx);
       const stream = getPart(ctx, "stream");
       if (ctx.unseen && stream && nearBottom(stream)) {
         ctx.unseen = 0;
@@ -661,6 +666,10 @@ export function attach(root) {
   ctx.rowObserver = new MutationObserver(mutations => onRowsAdded(ctx, mutations));
   if (inner) ctx.rowObserver.observe(inner, { childList: true });
 
+  // The end also moves when the window, the composer or a reply changes size.
+  ctx.resize = new ResizeObserver(() => syncScrolledUp(ctx));
+  for (const el of [getPart(ctx, "stream"), inner]) if (el) ctx.resize.observe(el);
+
   if (location.hash) setTimeout(() => { if (roots.get(root) === ctx) revealHashTarget(ctx); }, 300);
 
   signal.addEventListener("abort", () => {
@@ -677,6 +686,7 @@ export function detach(root) {
   ctx.controller.abort();
   stopFindObserver(ctx);
   ctx.rowObserver?.disconnect();
+  ctx.resize?.disconnect();
   clearTimeout(ctx.refreshTimer);
   clearTimeout(ctx.statusTimer);
   if (ctx.speaking) stopSpeaking(ctx);

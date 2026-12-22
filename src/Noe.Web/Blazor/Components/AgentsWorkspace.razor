@@ -13,7 +13,7 @@
             <p class="noe-agents__counts" role="status">
                 @if (working > 0)
                 {
-                    <span data-state="running"><NoeIcon Name="loader-circle" Size="NoeSize.Xs" Class="noe-chat-spin" />@working working</span>
+                    <span data-state="running"><NoeIcon Name="loader-circle" Size="NoeSize.Xs" Class="noe-spin" />@working working</span>
                 }
                 @if (attention > 0)
                 {
@@ -95,7 +95,7 @@
                                 <a class="noe-agents__row" href="@Href(agent)" data-state="@look.Token" data-thread-id="@agent.ThreadId.Value"
                                    aria-current="@(agent.ThreadId == Shown?.ThreadId ? "true" : null)" data-picked="@(Selected is null ? null : "true")"
                                    @onclick="() => Pick(agent)" @onclick:preventDefault="@(OnPick.HasDelegate)">
-                                    <NoeIcon Name="@look.Icon" Size="NoeSize.Sm" Class="@(agent.State == NoeAgentState.Working ? "noe-agents__state noe-chat-spin" : "noe-agents__state")" AriaLabel="@look.Label" />
+                                    <NoeIcon Name="@look.Icon" Size="NoeSize.Sm" Class="@(agent.State == NoeAgentState.Working ? "noe-agents__state noe-spin" : "noe-agents__state")" AriaLabel="@look.Label" />
                                     <span class="noe-agents__name">@agent.Title</span>
                                     <span class="noe-agents__time noe-num" title="@agent.UpdatedAt.ToString("g", CultureInfo.CurrentCulture)">@NoeUiFormat.Relative(agent.UpdatedAt, DateTimeOffset.UtcNow)</span>
                                     @if (agent.Activity is { } activity)

@@ -150,7 +150,7 @@ else
                                 }
                                 @if (workers > 0)
                                 {
-                                    <span class="noe-botpage__working"><NoeIcon Name="loader-circle" Size="NoeSize.Xs" Class="noe-chat-spin" />@workers @(workers == 1 ? "worker" : "workers") active</span>
+                                    <span class="noe-botpage__working"><NoeIcon Name="loader-circle" Size="NoeSize.Xs" Class="noe-spin" />@workers @(workers == 1 ? "worker" : "workers") active</span>
                                 }
                                 @if (State.Workboard?.LastCompactedAt is { } compacted)
                                 {
@@ -212,7 +212,7 @@ else
                     }
                     @if (State.IsTranscriptFromCache)
                     {
-                        <p class="noe-botpage__notice" role="status"><NoeIcon Name="loader-circle" Size="NoeSize.Xs" Class="noe-chat-spin" />Showing saved messages while reconnecting…</p>
+                        <p class="noe-botpage__notice" role="status"><NoeIcon Name="loader-circle" Size="NoeSize.Xs" Class="noe-spin" />Showing saved messages while reconnecting…</p>
                     }
                 </Banner>
             </BotStream>

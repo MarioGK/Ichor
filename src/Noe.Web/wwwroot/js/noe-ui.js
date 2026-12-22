@@ -215,10 +215,17 @@ function isNearBottom(el) {
 
 export function attachStickyScroll(el) {
   if (!el || sticky.has(el)) return;
-  const state = { pinned: true, raf: 0 };
+  const state = { pinned: true, raf: 0, top: 0, input: -1e9 };
+  // Only a reader moving up lets go of the end. Scroll events also fire when rows arrive, a row is replaced by a
+  // shorter one or the view gets smaller (the checklist or the worker strip appears); those must keep following.
   const onScroll = () => {
-    state.pinned = isNearBottom(el);
+    if (isNearBottom(el)) state.pinned = true;
+    else if (el.scrollTop < state.top && (!state.raf || performance.now() - state.input < 600)) state.pinned = false;
+    state.top = el.scrollTop;
   };
+  const input = new AbortController();
+  for (const type of ["wheel", "touchmove", "pointerdown", "keydown"])
+    el.addEventListener(type, () => { state.input = performance.now(); }, { passive: true, signal: input.signal });
   const scrollToEnd = () => {
     if (state.raf) return;
     state.raf = requestAnimationFrame(() => {
@@ -231,7 +238,7 @@ export function attachStickyScroll(el) {
   const resize = typeof ResizeObserver === "function" ? new ResizeObserver(scrollToEnd) : null;
   resize?.observe(el);
   el.addEventListener("scroll", onScroll, { passive: true });
-  sticky.set(el, { observer, resize, onScroll, state });
+  sticky.set(el, { observer, resize, onScroll, scrollToEnd, input, state });
   el.scrollTop = el.scrollHeight;
 }
 
@@ -241,12 +248,23 @@ export function detachStickyScroll(el) {
   entry.observer.disconnect();
   entry.resize?.disconnect();
   el.removeEventListener("scroll", entry.onScroll);
+  entry.input.abort();
   if (entry.state.raf) cancelAnimationFrame(entry.state.raf);
   sticky.delete(el);
 }
 
 export function scrollToBottom(el) {
   if (el) el.scrollTop = el.scrollHeight;
+}
+
+/** Your own message was sent: go to the end and follow the reply, even after reading further up. */
+export function followLatest() {
+  for (const el of document.querySelectorAll(".noe-stream")) {
+    const entry = sticky.get(el);
+    if (!entry) continue;
+    entry.state.pinned = true;
+    entry.scrollToEnd();
+  }
 }
 
 export function scrollToTop(el) {

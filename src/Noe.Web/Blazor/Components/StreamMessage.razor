@@ -1,0 +1,100 @@
+@* One message of the Bot Stream: BbMessage with a header line (who, when, actions) over a BbBubble. People speak in a
+   bubble on the right; bots, workers and tools write over the full width; failures use the destructive bubble.
+   Renders again only when its own entry changes, so a streaming reply never rebuilds the messages above it.
+   chat-actions.js finds messages by .noe-bmsg and turns by data-turn. *@
+<BbMessage Align="@(Entry.IsUser ? MessageAlign.End : MessageAlign.Start)" Class="noe-bmsg noe-motion-rise"
+           id="@Anchor" role="@(IsError ? "alert" : "article")" tabindex="@(Entry.IsUser ? "-1" : null)"
+           aria-label="@(Entry.IsUser ? $"Turn by {Entry.AuthorLabel}" : null)"
+           data-role="@(IsError ? "error" : Entry.IsUser ? "user" : "bot")"
+           data-streaming="@(Entry.IsStreaming ? "true" : "false")"
+           data-turn="@(Entry.IsUser ? "true" : null)">
+    <BbMessageContent>
+        <BbMessageHeader Class="noe-bmsg__head">
+            @if (Author.Icon is { } icon)
+            {
+                <span class="noe-bmsg__avatar" data-author="@Author.Kind" aria-hidden="true"><NoeIcon Name="@icon" Size="NoeSize.Xs" /></span>
+            }
+            @if (_report is { } report)
+            {
+                <a class="noe-bmsg__worker noe-truncate" href="@($"/agents/{Uri.EscapeDataString(report.ThreadId)}")" title="Open this worker">@report.Title</a>
+                <BbBadge Variant="@(report.State switch { "finished" => BadgeVariant.SoftSuccess, "failed" => BadgeVariant.SoftDestructive, _ => BadgeVariant.Secondary })">Worker @report.State</BbBadge>
+            }
+            else
+            {
+                <strong class="noe-truncate">@Entry.AuthorLabel</strong>
+            }
+            @if (_report is null && (Tool ?? Author.RoleLabel) is { } role)
+            {
+                <BbBadge Variant="BadgeVariant.Outline" Class="noe-bmsg__role">@role</BbBadge>
+            }
+            <time class="noe-bmsg__time" datetime="@Entry.At.ToString("O", CultureInfo.InvariantCulture)">@LocalTime.Local(Entry.At).ToString("HH:mm", CultureInfo.InvariantCulture)</time>
+            @if (Entry.IsAside)
+            {
+                <span class="noe-bmsg__time">aside</span>
+            }
+            @if (Entry.VoiceTier is { } tier)
+            {
+                <span class="noe-bmsg__time">via @tier</span>
+            }
+            @if (Entry.IsStreaming)
+            {
+                <BbBadge Variant="BadgeVariant.SoftInfo" aria-label="Streaming response"><NoeIcon Name="loader-circle" Size="NoeSize.Xs" Class="noe-spin" />Streaming</BbBadge>
+            }
+            else if (Tool is null && !string.IsNullOrWhiteSpace(Entry.ContentMarkdown))
+            {
+                <BotMessageActions EntryId="@Entry.EntryId" Markdown="@Body" Anchor="@Anchor"
+                                   CanReadAloud="@(!Entry.IsUser && !IsError)" RetryPrompt="@RetryPrompt" />
+            }
+        </BbMessageHeader>
+        <BbBubble Variant="@(IsError ? BubbleVariant.Destructive : !Entry.IsUser ? BubbleVariant.Ghost : Entry.IsAside ? BubbleVariant.Outline : BubbleVariant.Secondary)"
+                  Align="@(Entry.IsUser ? BubbleAlign.End : BubbleAlign.Start)">
+            <BbBubbleContent>
+                @if (Entry.AudioUrl is { Length: > 0 } audio)
+                {
+                    <audio class="noe-bmsg__audio" controls preload="none" src="@audio"></audio>
+                }
+                <NoeMarkdownCodeView Markdown="@Body" Streaming="Entry.IsStreaming" />
+                @if (Entry.IsStreaming)
+                {
+                    <span class="noe-bmsg__caret" aria-hidden="true"></span>
+                }
+            </BbBubbleContent>
+        </BbBubble>
+    </BbMessageContent>
+</BbMessage>
+
+@code {
+    private static readonly IReadOnlySet<NoeStateArea> NoAreas = new HashSet<NoeStateArea>();
+    private (NoeStreamEntry Entry, bool IsError, string? Tool, string? RetryPrompt, BrowserTime Time)? _rendered;
+    private bool _changed;
+    private BotStream.WorkerReport? _report;
+
+    [Parameter, EditorRequired] public NoeStreamEntry Entry { get; set; } = default!;
+    [Parameter] public bool IsError { get; set; }
+
+    /// <summary>Tool name for a step inside a tool group; such a step shows no message actions.</summary>
+    [Parameter] public string? Tool { get; set; }
+
+    /// <summary>The user turn a failed reply answered; null hides Retry.</summary>
+    [Parameter] public string? RetryPrompt { get; set; }
+
+    protected override IReadOnlySet<NoeStateArea>? ObservedAreas => NoAreas;
+
+    private NoeChatIcons.Author Author => _report is null ? NoeChatIcons.AuthorOf(Entry, IsError) : new("worker", "cpu", "Worker");
+
+    private string Body => _report?.Body ?? Entry.ContentMarkdown;
+
+    /// <summary>"Copy link" points here and chat-actions.js scrolls to it on load.</summary>
+    private string Anchor => BotStream.MessageAnchor(Entry.EntryId);
+
+    protected override void OnParametersSet()
+    {
+        var next = (Entry, IsError, Tool, RetryPrompt, LocalTime);
+        _changed = !next.Equals(_rendered);
+        _rendered = next;
+        if (_changed)
+            _report = BotStream.ReadWorkerReport(Entry);
+    }
+
+    protected override bool ShouldRender() => _changed;
+}

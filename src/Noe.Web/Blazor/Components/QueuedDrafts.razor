@@ -1,73 +1,45 @@
 @using Noe.Web.Projections.Live
 @using Microsoft.Extensions.Logging
+@using Noe.Web.Blazor.Components.Settings
 
 @* Drafts held back while the Bot was busy. Collapsed by default under the composer (clock + count); each row
-   can be edited (moved back into the composer), sent now or discarded after a confirm. Icon buttons carry
-   tooltips; the send button shows progress while the draft is delivered. *@
+   can be edited (moved back into the composer), sent now or discarded after a confirm. The send button shows progress while the draft is delivered. *@
 @if (_drafts.Count > 0)
 {
-    <BbCollapsible Class="noe-queued-drafts">
+    <BbCollapsible Class="noe-steps noe-queued-drafts">
         <BbCollapsibleTrigger AsChild>
-            <BbButton Variant="ButtonVariant.Ghost" Size="ButtonSize.Small" Class="noe-queued-drafts__trigger">
-                <NoeIcon Name="chevron-right" Size="NoeSize.Xs" Class="noe-queued-drafts__chevron" />
-                <NoeIcon Name="clock" Size="NoeSize.Sm" Class="noe-queued-drafts__icon" />
+            <BbButton Variant="ButtonVariant.Ghost" Class="noe-steps__summary">
+                <NoeIcon Name="chevron-right" Size="NoeSize.Sm" Class="noe-steps__chevron" />
+                <NoeIcon Name="clock" Size="NoeSize.Sm" />
                 <span>Queued drafts</span>
-                <BbBadge Variant="BadgeVariant.Secondary" Class="noe-queued-drafts__count noe-num">@_drafts.Count</BbBadge>
+                <span class="noe-meta noe-num">@_drafts.Count waiting until you send them</span>
             </BbButton>
         </BbCollapsibleTrigger>
-        <BbCollapsibleContent Class="noe-queued-drafts__body">
-            <p class="noe-queued-drafts__hint">Drafts wait here until you send them.</p>
-            <ul class="noe-queued-drafts__list">
-                @foreach (var draft in _drafts)
-                {
-                    var preview = Preview(draft);
-                    <li class="noe-queued-drafts__item" @key="draft.Id">
-                        <span class="noe-queued-drafts__kind" aria-hidden="true">
-                            <NoeIcon Name="@(draft.HasAudio && draft.Text.Trim().Length == 0 ? "mic-vocal" : draft.AttachmentCount > 0 ? "paperclip" : "clock")" Size="NoeSize.Xs" />
-                        </span>
-                        <span class="noe-queued-drafts__text">@preview</span>
-                        <span class="noe-queued-drafts__actions">
-                            @if (CanEdit(draft))
-                            {
-                                <BbTooltip>
-                                    <BbTooltipTrigger AsChild>
-                                        <BbButton Variant="ButtonVariant.Ghost" Size="ButtonSize.IconSmall" Class="noe-queued-drafts__icon-btn" Disabled="@_busy"
-                                                  aria-label="@($"Edit in composer: {preview}")" OnClick="() => EditAsync(draft)">
-                                            <NoeIcon Name="pencil" Size="NoeSize.Xs" />
-                                        </BbButton>
-                                    </BbTooltipTrigger>
-                                    <BbTooltipContent>Edit in composer</BbTooltipContent>
-                                </BbTooltip>
-                            }
-                            <BbTooltip>
-                                <BbTooltipTrigger AsChild>
-                                    <BbButton Variant="ButtonVariant.Ghost" Size="ButtonSize.IconSmall" Class="noe-queued-drafts__icon-btn noe-queued-drafts__send" Disabled="@_busy"
-                                              Loading="@(_sending == draft.Id)" aria-label="@($"Send now: {preview}")" OnClick="() => SendAsync(draft.Id)">
-                                        <NoeIcon Name="send" Size="NoeSize.Xs" />
-                                    </BbButton>
-                                </BbTooltipTrigger>
-                                <BbTooltipContent>Send now</BbTooltipContent>
-                            </BbTooltip>
-                            <BbTooltip>
-                                <BbTooltipTrigger AsChild>
-                                    <BbButton Variant="ButtonVariant.Ghost" Size="ButtonSize.IconSmall" Class="noe-queued-drafts__icon-btn noe-queued-drafts__discard" Disabled="@_busy"
-                                              aria-label="@($"Discard: {preview}")" OnClick="() => _confirmDiscard = draft">
-                                        <NoeIcon Name="trash-2" Size="NoeSize.Xs" />
-                                    </BbButton>
-                                </BbTooltipTrigger>
-                                <BbTooltipContent>Discard</BbTooltipContent>
-                            </BbTooltip>
-                        </span>
-                    </li>
-                }
-            </ul>
+        <BbCollapsibleContent Class="noe-steps__body" role="list" aria-label="Queued drafts">
+            @foreach (var draft in _drafts)
+            {
+                var preview = Preview(draft);
+                <SettingsItem Icon="@(draft.HasAudio && draft.Text.Trim().Length == 0 ? "mic-vocal" : draft.AttachmentCount > 0 ? "paperclip" : "clock")" Title="@preview" @key="draft.Id">
+                    <Actions>
+                        @if (CanEdit(draft))
+                        {
+                            <BbButton Variant="ButtonVariant.Ghost" Size="ButtonSize.IconSmall" Class="noe-blz-touch" Disabled="@_busy" title="Edit in composer"
+                                      aria-label="@($"Edit in composer: {preview}")" OnClick="() => EditAsync(draft)"><NoeIcon Name="pencil" Size="NoeSize.Xs" /></BbButton>
+                        }
+                        <BbButton Variant="ButtonVariant.Ghost" Size="ButtonSize.IconSmall" Class="noe-blz-touch" Disabled="@_busy" Loading="@(_sending == draft.Id)" title="Send now"
+                                  aria-label="@($"Send now: {preview}")" OnClick="() => SendAsync(draft.Id)"><NoeIcon Name="send" Size="NoeSize.Xs" /></BbButton>
+                        <BbButton Variant="ButtonVariant.Ghost" Size="ButtonSize.IconSmall" Class="noe-blz-touch" Disabled="@_busy" title="Discard"
+                                  aria-label="@($"Discard: {preview}")" OnClick="() => _confirmDiscard = draft"><NoeIcon Name="trash-2" Size="NoeSize.Xs" /></BbButton>
+                    </Actions>
+                </SettingsItem>
+            }
         </BbCollapsibleContent>
     </BbCollapsible>
     @* Mounted only while confirming, so statically rendered drafts (and their tests) need no overlay services. *@
     @if (_confirmDiscard is { } pending)
     {
         <BbAlertDialog Open="true" OpenChanged="@((bool open) => { if (!open) _confirmDiscard = null; })">
-            <BbAlertDialogContent Class="noe-queued-drafts__confirm">
+            <BbAlertDialogContent>
                 <BbAlertDialogHeader>
                     <BbAlertDialogTitle>Discard this draft?</BbAlertDialogTitle>
                     <BbAlertDialogDescription>“@Preview(pending)” is removed from the queue and won’t be sent.</BbAlertDialogDescription>
@@ -82,7 +54,7 @@
 }
 @if (_error is not null)
 {
-    <BbAlert Variant="AlertVariant.Danger" Class="noe-queued-drafts__error"><NoeIcon Name="circle-x" Size="NoeSize.Sm" />@_error</BbAlert>
+    <BbAlert Variant="AlertVariant.Danger"><NoeIcon Name="circle-x" Size="NoeSize.Sm" />@_error</BbAlert>
 }
 
 @code {

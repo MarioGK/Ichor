@@ -5,13 +5,14 @@
 <section class="noe-showcase-chat" aria-label="Demo Bot conversation">
     <div class="noe-showcase-chat__transcript" tabindex="0" role="log" aria-label="Sample messages">
         <div class="noe-showcase-chat__stream">
-            <article class="noe-showcase-chat__request" data-role="user">
-                <header>
-                    <span class="noe-showcase-chat__avatar noe-showcase-chat__avatar--user" aria-hidden="true"><NoeIcon Name="user" Size="NoeSize.Xs" /></span>
-                    <strong>You</strong><time datetime="09:41">09:41</time>
-                </header>
-                <p>Make project search feel instant. Keep results relevant and show me the test evidence before rollout.</p>
-            </article>
+            <BbMessage Align="MessageAlign.End" Class="noe-bmsg" role="article" data-role="user">
+                <BbMessageContent>
+                    <BbMessageHeader Class="noe-bmsg__head"><strong>You</strong><time class="noe-bmsg__time" datetime="09:41">09:41</time></BbMessageHeader>
+                    <BbBubble Variant="BubbleVariant.Secondary" Align="BubbleAlign.End">
+                        <BbBubbleContent><p>Make project search feel instant. Keep results relevant and show me the test evidence before rollout.</p></BbBubbleContent>
+                    </BbBubble>
+                </BbMessageContent>
+            </BbMessage>
 
             <article class="noe-showcase-chat__message" data-role="bot">
                 <header>

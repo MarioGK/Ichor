@@ -38,46 +38,49 @@
 
     @if (_attachments.Count > 0 || _transcribedBy is not null)
     {
-        <div class="noe-vcomposer__attachments" role="list" aria-label="Attached context">
+        <BbAttachmentGroup Class="noe-vcomposer__attachments" role="list" aria-label="Attached context">
             @if (_transcribedBy is { } by)
             {
-                <BbBadge Variant="BadgeVariant.SoftInfo" Class="noe-voice__transcribed" data-tier="@NoeUiFormat.TierToken(by)">
+                <BbBadge Variant="BadgeVariant.SoftInfo" role="listitem" data-tier="@NoeUiFormat.TierToken(by)">
                     <NoeIcon Name="captions" Size="NoeSize.Xs" />Transcribed by @NoeUiFormat.TierLabel(by)
                 </BbBadge>
             }
             @foreach (var attachment in _attachments)
             {
-                <BbBadge @key="attachment.Id" Variant="BadgeVariant.Outline" Class="noe-vcomposer__chip noe-motion-rise" data-kind="@attachment.Kind" role="listitem">
-                    @if (attachment.Kind == "image" && attachment.Preview is { } preview)
-                    {
-                        <img src="@preview" alt="@attachment.Name" width="40" height="40" style="object-fit:contain;border-radius:4px" />
-                    }
-                    else
-                    {
-                        <span class="noe-vcomposer__chipicon" aria-hidden="true">
-                            <NoeIcon Name="@NoeComposerContext.ContextIcon(attachment.Name, attachment.Kind)" Size="NoeSize.Xs" />
-                        </span>
-                    }
-                    @if (attachment.Kind == "audio")
-                    {
-                        <span class="noe-voice__snippetlabel">Voice snippet@(attachment.DurationSeconds is { } d ? $" · {d:0.#}s" : null)</span>
-                        <audio controls preload="metadata" src="@attachment.PlaybackUrl"></audio>
-                    }
-                    else
-                    {
-                        <span class="noe-vcomposer__chipname noe-blz-mono" title="@attachment.Name">@ChipName(attachment.Name)</span>
-                        @if (attachment.SizeBytes is > 0)
+                var image = attachment.Kind == "image" ? attachment.Preview : null;
+                <BbAttachment @key="attachment.Id" Size="AttachmentSize.Sm" Class="noe-motion-rise" role="listitem" data-kind="@attachment.Kind">
+                    <BbAttachmentMedia Variant="@(image is null ? AttachmentMediaVariant.Icon : AttachmentMediaVariant.Image)">
+                        @if (image is not null)
                         {
-                            <span class="noe-vcomposer__chipsize noe-faint noe-num">@NoeUiFormat.Bytes(attachment.SizeBytes)</span>
+                            <img src="@image" alt="@attachment.Name" />
                         }
-                    }
-                    <BbButton Variant="ButtonVariant.Ghost" Size="ButtonSize.IconSmall" Class="noe-vcomposer__remove"
-                              AriaLabel="@($"Remove {attachment.Name}")" title="Remove" OnClick="() => Remove(attachment.Id)">
-                        <NoeIcon Name="x" Size="NoeSize.Xs" />
-                    </BbButton>
-                </BbBadge>
+                        else
+                        {
+                            <NoeIcon Name="@NoeComposerContext.ContextIcon(attachment.Name, attachment.Kind)" Size="NoeSize.Sm" />
+                        }
+                    </BbAttachmentMedia>
+                    <BbAttachmentContent>
+                        @if (attachment.Kind == "audio")
+                        {
+                            <BbAttachmentTitle>Voice snippet@(attachment.DurationSeconds is { } d ? $" · {d:0.#}s" : null)</BbAttachmentTitle>
+                            <audio controls preload="metadata" src="@attachment.PlaybackUrl"></audio>
+                        }
+                        else
+                        {
+                            <BbAttachmentTitle title="@attachment.Name">@ChipName(attachment.Name)</BbAttachmentTitle>
+                            @if (attachment.SizeBytes is > 0)
+                            {
+                                <BbAttachmentDescription Class="noe-num">@NoeUiFormat.Bytes(attachment.SizeBytes)</BbAttachmentDescription>
+                            }
+                        }
+                    </BbAttachmentContent>
+                    <BbAttachmentActions>
+                        <BbButton Variant="ButtonVariant.Ghost" Size="ButtonSize.IconSmall" Class="noe-blz-touch" AriaLabel="@($"Remove {attachment.Name}")" title="Remove"
+                                  OnClick="() => Remove(attachment.Id)"><NoeIcon Name="x" Size="NoeSize.Xs" /></BbButton>
+                    </BbAttachmentActions>
+                </BbAttachment>
             }
-        </div>
+        </BbAttachmentGroup>
     }
 
     <ComposerModelPicker PickerId="@_pickerId"

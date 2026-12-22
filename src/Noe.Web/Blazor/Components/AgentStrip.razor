@@ -8,7 +8,7 @@
                 var look = NoeAgentLook.Of(agent.State);
                 <li @key="agent.ThreadId.Value">
                     <a href="@NoeThreadArrangement.ThreadHref(agent.ProjectSlug, agent.ThreadId)" data-state="@look.Token" title="@(agent.Activity ?? agent.Title)">
-                        <NoeIcon Name="@look.Icon" Size="NoeSize.Xs" Class="@(agent.State == NoeAgentState.Working ? "noe-chat-spin" : null)" AriaLabel="@look.Label" />
+                        <NoeIcon Name="@look.Icon" Size="NoeSize.Xs" Class="@(agent.State == NoeAgentState.Working ? "noe-spin" : null)" AriaLabel="@look.Label" />
                         <strong>@agent.Title</strong>
                         @if (agent.Activity is { } activity)
                         {
