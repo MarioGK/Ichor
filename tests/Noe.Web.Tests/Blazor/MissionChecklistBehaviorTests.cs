@@ -200,7 +200,7 @@ public sealed class MissionChecklistBehaviorTests
     [Fact]
     public void SidePane_TabsFileTypesAndSeveritiesUseConventionIcons()
     {
-        Assert.Equal(["list-checks", "file-code", "file-diff", "git-branch", "terminal", "brain", "calendar-clock"],
+        Assert.Equal(["list-checks", "file-code", "file-diff", "cpu", "terminal", "brain", "calendar-clock"],
             SidePane.Tabs.Select(static t => t.Icon));
         Assert.Equal("list-checks", SidePane.TabIcon(NoeSidePaneTab.Checklist));
         Assert.Equal("file-text", SidePane.FileIcon("docs/NOTES.md"));

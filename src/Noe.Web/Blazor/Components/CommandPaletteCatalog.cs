@@ -104,6 +104,7 @@ public static class CommandPaletteCatalog
             new("sidebar.toggle", "Toggle sidebar", "Navigation", "mod+b"),
             new("go:/", "Go to Home", "Navigation", "g h"),
             new("go:/#needs-you", "Go to Needs You", "Navigation", "g n"),
+            new("go:/agents", "Go to Agents", "Navigation", "g w"),
             new("go:/settings", "Go to Settings", "Navigation", "g s"),
             new("palette.projects.chord", "Switch Project Bot", "Navigation", "g p")
         ];

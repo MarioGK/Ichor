@@ -85,7 +85,7 @@ public sealed class T3MobileLayoutTests
         Assert.Contains("noe-app__botname\">Noe", header);
         Assert.DoesNotContain("noe-app__status", header);
         Assert.Contains("noe-chat-tools-trigger", header);
-        Assert.Contains("Open Threads (0)", header);
+        Assert.Contains("Open Agents (0)", header);
         Assert.DoesNotContain("noe-app__threadcount", header);
         Assert.Contains("aria-expanded=\"true\"", header);
         Assert.DoesNotContain("noe-project-panels", html);

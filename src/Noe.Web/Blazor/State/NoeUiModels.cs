@@ -17,7 +17,9 @@ public enum NoeStateArea
     Navigation,
     Editor,
     Palette,
-    QueuedDrafts
+    QueuedDrafts,
+    /// <summary>The workspace's agents: one started, reported progress or stopped.</summary>
+    Agents
 }
 
 public sealed record NoeStateChange(NoeStateArea Area, string? Detail = null);

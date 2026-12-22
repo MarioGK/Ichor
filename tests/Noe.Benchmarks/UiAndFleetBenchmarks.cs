@@ -572,9 +572,9 @@ public class UiAndFleetSuite
         };
 
         string html = await RenderHtmlAsync<ProjectBot>(_botRenderServices, _botLoggerFactory, _botRenderParameters).ConfigureAwait(false);
-        if (!html.Contains("data-noe-thread-tree=\"true\"", StringComparison.Ordinal) ||
-            !html.Contains("noe-ttree__branch", StringComparison.Ordinal) ||
-            !html.Contains("noe-ttree__inspector", StringComparison.Ordinal) ||
+        if (!html.Contains("data-noe-agents=\"true\"", StringComparison.Ordinal) ||
+            !html.Contains("noe-agents__row", StringComparison.Ordinal) ||
+            !html.Contains("class=\"noe-agent\"", StringComparison.Ordinal) ||
             !html.Contains(inspectedChildId, StringComparison.Ordinal))
         {
             throw new InvalidOperationException("ProjectBot + SidePane (Threads tree tab) SSR validation failed.");

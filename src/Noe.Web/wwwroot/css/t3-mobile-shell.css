@@ -97,7 +97,7 @@
   }
 
   .noe-app__nav :is(a, button),
-  .noe-sidepane :is(.noe-btn, .noe-drive__file, .noe-ttree__toggle, .noe-ttree__select, .noe-ttree__crumbbtn) {
+  .noe-sidepane :is(.noe-btn, .noe-drive__file) {
     min-height: 44px;
     min-width: 44px;
   }

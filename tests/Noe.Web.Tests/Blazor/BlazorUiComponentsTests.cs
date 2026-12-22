@@ -356,14 +356,16 @@ public sealed partial class BlazorUiComponentsTests
         var html = await RenderAsync<ProjectBot>(h.Provider, new Dictionary<string, object?>
         {
             ["Slug"] = "noe",
-            ["WorkerThreadId"] = "thr-worker-2"
+            ["WorkerThreadId"] = "agt-02"
         });
 
         AssertBlazorClean(html);
         Assert.Contains("data-tab=\"workers\"", html, StringComparison.Ordinal);
-        Assert.Contains("Implement passkey endpoints", Text(html), StringComparison.Ordinal);
-        Assert.Contains("thr-worker-2", html, StringComparison.Ordinal);
-        Assert.Contains("Open worker thread", Text(html), StringComparison.Ordinal);
+        // The open agent with its transcript and reply box, plus the running agents above the bot's composer.
+        Assert.Contains("aria-label=\"Agent: CursorRetentionPruner\" data-thread-id=\"agt-02\" data-state=\"running\"", html, StringComparison.Ordinal);
+        Assert.Contains("Adding expiry boundary assertions.", Text(html), StringComparison.Ordinal);
+        Assert.Contains("aria-label=\"Message CursorRetentionPruner\"", html, StringComparison.Ordinal);
+        Assert.Contains("class=\"noe-agentstrip\"", html, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -377,8 +379,8 @@ public sealed partial class BlazorUiComponentsTests
         });
 
         AssertBlazorClean(html);
-        Assert.Contains("This thread is unavailable in this project.", Text(html), StringComparison.Ordinal);
-        Assert.DoesNotContain("Thread transcript", html, StringComparison.Ordinal);
+        Assert.Contains("This agent is no longer available", Text(html), StringComparison.Ordinal);
+        Assert.DoesNotContain("class=\"noe-agent\"", html, StringComparison.Ordinal);
     }
 
     [Fact]

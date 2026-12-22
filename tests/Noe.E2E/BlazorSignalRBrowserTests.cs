@@ -567,7 +567,7 @@ public sealed class BlazorSignalRBrowserTests
         var worker = page.Locator(".noe-thread-row a[href='/p/noe/t/agt-02']");
         await worker.ClickAsync();
         await Assertions.Expect(worker).ToHaveAttributeAsync("aria-current", "page");
-        var inspector = page.Locator(".noe-ttree__inspector");
+        var inspector = page.Locator(".noe-agent");
         await Assertions.Expect(inspector).ToHaveAttributeAsync("data-thread-id", "agt-02");
         await page.Keyboard.PressAsync("Alt+j");
         await Assertions.Expect(inspector).ToHaveAttributeAsync("data-thread-id", "agt-03");

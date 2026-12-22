@@ -33,11 +33,11 @@
 .noe-showcase-panel__bar > :last-child { flex: none; }
 
 /* Full window and the terminal: the panel has a fixed height and its content scrolls or fills it. */
-.noe-showcase-panel:is([data-full="true"], [data-tab="terminal"]) { height: 100%; }
-.noe-showcase-panel:is([data-full="true"], [data-tab="terminal"]) .noe-showcase-panel__tabs-root { min-height: 0; }
+.noe-showcase-panel:is([data-full="true"], [data-tab="terminal"], [data-tab="agents"]) { height: 100%; }
+.noe-showcase-panel:is([data-full="true"], [data-tab="terminal"], [data-tab="agents"]) .noe-showcase-panel__tabs-root { min-height: 0; }
 .noe-showcase-panel[data-full="true"] .noe-showcase-panel__content { overflow-y: auto; }
 
-.noe-showcase-panel[data-tab="terminal"] .noe-showcase-panel__content {
+.noe-showcase-panel:is([data-tab="terminal"], [data-tab="agents"]) .noe-showcase-panel__content {
   display: flex;
   flex-direction: column;
   min-height: 0;

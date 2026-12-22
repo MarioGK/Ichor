@@ -142,6 +142,7 @@ public sealed partial class NoeAppState : IAsyncDisposable
                 RestoreWorkspaceUiState(Viewer);
                 await LoadTeamsAsync(ct).ConfigureAwait(false);
                 await LoadShellAsync(ct).ConfigureAwait(false);
+                await ReloadAgentsAsync(ct).ConfigureAwait(false);
                 StartRealtime();
             }
 
@@ -1231,6 +1232,7 @@ public sealed partial class NoeAppState : IAsyncDisposable
                 Sidebar = null;
                 Catalog = null;
                 NeedsYouCount = 0;
+                Agents = [];
                 _digests.Clear();
                 Teams = [.. Teams.Select(t => t with { IsCurrent = t.TeamId == teamId })];
                 LastProjectSlug = null;
@@ -1240,6 +1242,7 @@ public sealed partial class NoeAppState : IAsyncDisposable
             await LoadTeamsAsync(ct);
             Teams = [.. Teams.Select(t => t with { IsCurrent = t.TeamId == teamId })];
             await LoadShellAsync(ct);
+            await ReloadAgentsAsync(ct);
             StartRealtime();
             ShowToast("success", "Switched team", team.Name);
             Notify(NoeStateArea.Teams);
@@ -1480,6 +1483,8 @@ public sealed partial class NoeAppState : IAsyncDisposable
 
         using var doc = JsonDocument.Parse(string.IsNullOrWhiteSpace(evt.PayloadJson) ? "{}" : evt.PayloadJson);
         var payload = doc.RootElement;
+        if (evt.EventName is "thread.tree.updated" or "thread.status" or "thread.created" or "work_item.updated" or "work_item.heartbeat")
+            QueueAgentReload();
         bool focused = FocusedProject is { } fp
             && (evt.ProjectId is null || evt.ProjectId == fp.ProjectId)
             && (evt.ThreadId is null || evt.ThreadId == fp.BotThreadId);
@@ -1635,6 +1640,7 @@ public sealed partial class NoeAppState : IAsyncDisposable
                 var token = _lifetime.Token;
                 var generation = Volatile.Read(ref _loadGeneration);
                 await LoadShellAsync(token).ConfigureAwait(false);
+                await ReloadAgentsAsync(token).ConfigureAwait(false);
                 Notify(NoeStateArea.Shell);
                 Notify(NoeStateArea.NeedsYou);
 
@@ -1789,7 +1795,7 @@ public sealed partial class NoeAppState : IAsyncDisposable
             .Replace("-", string.Empty, StringComparison.Ordinal), ignoreCase: true, out status);
     }
 
-    private static string? Str(JsonElement element, params ReadOnlySpan<string> names)
+    internal static string? Str(JsonElement element, params ReadOnlySpan<string> names)
     {
         if (element.ValueKind != JsonValueKind.Object)
             return null;

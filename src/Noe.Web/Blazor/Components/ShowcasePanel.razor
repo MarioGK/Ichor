@@ -1,6 +1,6 @@
-@* Read-only replica of the project side pane for /p/demo/showcase: checklist, code, diffs, threads, terminal, soul and routines.
-   Tabs use SidePane.TabIcon (list-checks, file-code, file-diff, git-branch, terminal, brain, calendar-clock); thread
-   statuses carry their status icon and code blocks have a working copy button. *@
+@* Read-only replica of the project side pane for /p/demo/showcase: checklist, code, diffs, agents, terminal, soul and routines.
+   Tabs use SidePane.TabIcon (list-checks, file-code, file-diff, cpu, terminal, brain, calendar-clock); the
+   Agents tab is the real AgentsWorkspace with sample data, and code blocks have a working copy button. *@
 <aside class="noe-showcase-panel" data-tab="@_view.ToLowerInvariant()" data-full="@(_full ? "true" : null)" aria-label="Demo project details">
     <BbTabs Value="@_view" ValueChanged="@((string? view) => _view = view ?? "Checklist")" Class="noe-showcase-panel__tabs-root">
         <div class="noe-showcase-panel__bar">
@@ -56,22 +56,9 @@
                 <pre class="noe-showcase-panel__code" tabindex="0"><code><span class="noe-showcase-panel__removed">- return ScanDocuments(query);</span>
 <span class="noe-showcase-panel__added">+ return index.Find(query, limit: 20);</span></code></pre>
                 break;
-            case "Threads":
-                <h2 class="noe-showcase-panel__title"><NoeIcon Name="message-square" Size="NoeSize.Sm" />Project threads <BbBadge Variant="BadgeVariant.Secondary" Class="noe-showcase-panel__count">@Threads.Length</BbBadge></h2>
-                <BbCard Class="noe-showcase-panel__list">
-                    <ul class="noe-showcase-panel__rows">
-                        @foreach (var (name, detail, status, variant, icon) in Threads)
-                        {
-                            <li>
-                                <span class="noe-showcase-panel__rowicon" aria-hidden="true"><NoeIcon Name="@(status == "Coordinator" ? "bot" : "message-square")" Size="NoeSize.Sm" /></span>
-                                <span class="noe-showcase-panel__rowtext"><strong>@name</strong><span class="noe-showcase-panel__meta">@detail</span></span>
-                                <BbBadge Variant="@variant" Class="noe-showcase-panel__status" data-status="@status.ToLowerInvariant()">
-                                    <NoeIcon Name="@icon" Size="NoeSize.Xs" Class="@(icon == "loader-circle" ? "noe-showcase-panel__spin" : null)" />@status
-                                </BbBadge>
-                            </li>
-                        }
-                    </ul>
-                </BbCard>
+            case "Agents":
+                <AgentsWorkspace Project="DemoProject" Items="Agents" Selected="@_agent" Href="@(static _ => "/p/demo/showcase")"
+                                 OnPick="@((NoeAgent a) => _agent = a.ThreadId.Value)" OnBack="@(() => _agent = null)" BackHref="/p/demo/showcase" Sample="AgentTalk" />
                 break;
             case "Terminal":
                 <TerminalPane SandboxId="" PtyId="" Title="Search QA" ReadOnly="true" Sample="@SampleOutput" />
@@ -124,13 +111,34 @@ Keep the fallback while reviewing launch.</code></pre>
         }
     };
 
-    private static readonly (string Name, string Detail, string Status, BadgeVariant Variant, string Icon)[] Threads =
+    private string? _agent;
+
+    private static readonly IReadOnlyList<NoeAgent> Agents =
     [
-        ("Demo Bot", "Plans the release and answers you", "Coordinator", BadgeVariant.Secondary, "bot"),
-        ("Search QA", "Checking 6 keyboard paths", "Running", BadgeVariant.SoftInfo, "loader-circle"),
-        ("Index Builder", "48 search tests passed", "Done", BadgeVariant.SoftSuccess, "circle-check"),
-        ("Release Review", "Starts after QA", "Queued", BadgeVariant.Outline, "circle-dashed")
+        Agent("search-qa", "Search QA", NoeAgentState.Working, "Checking 6 keyboard paths", "Test ranking and keyboard navigation in the search box.", 4),
+        Agent("release-review", "Release Review", NoeAgentState.NeedsYou, "When should instant search go live?", "Prepare the rollout and its release notes.", 9),
+        Agent("index-builder", "Index Builder", NoeAgentState.Finished, "Prefix index built. 48 search tests passed.", "Build the prefix index and keep cold search under 40 ms.", 26),
+        Agent("bench", "Cold-start benchmarks", NoeAgentState.Finished, "Warm search takes 6 ms, cold search 31 ms.", "Compare cold and warm search.", 41, parent: "index-builder")
     ];
+
+    private static NoeAgent Agent(string id, string title, NoeAgentState state, string activity, string goal, int minutes, string? parent = null) =>
+        new(new("demo-" + id), DemoProject, "demo", "Demo", parent is null ? null : new ThreadId("demo-" + parent), parent is null ? null : "Index Builder",
+            title, ThreadKind.Subagent, state, activity, goal, ["instant-search"], DateTimeOffset.UtcNow.AddMinutes(-minutes - 12), DateTimeOffset.UtcNow.AddMinutes(-minutes));
+
+    private static IReadOnlyList<NoeStreamEntry> AgentTalk(NoeAgent agent)
+    {
+        NoeStreamEntry Say(int step, string role, string name, string text) =>
+            new($"{agent.ThreadId.Value}-{step}", NoeStreamEntryKind.Message, agent.StartedAt.AddMinutes(step), role, name, text);
+        return
+        [
+            Say(0, "system", "Demo Bot", agent.Goal ?? agent.Title),
+            Say(1, "file_read", "Read", "Read `src/SearchIndex.cs`"),
+            Say(2, "command", "Shell", "Ran `dotnet test --filter Search`"),
+            Say(3, "assistant", agent.Title, agent.State == NoeAgentState.NeedsYou
+                ? "The release notes are ready. **When should instant search go live?** I suggest Tuesday at 10:00, when traffic is lowest."
+                : agent.Activity ?? "")
+        ];
+    }
 
     /// <summary>A read-only code block with a working copy button (the only live action in the Demo pane).</summary>
     private static RenderFragment CodeBlock(string id, string source, string copyLabel) => __builder =>
@@ -164,7 +172,7 @@ Keep the fallback while reviewing launch.</code></pre>
     private static readonly (string Label, string Icon)[] Tabs =
     [
         ("Checklist", SidePane.TabIcon(NoeSidePaneTab.Checklist)), ("Code", SidePane.TabIcon(NoeSidePaneTab.Code)),
-        ("Diffs", SidePane.TabIcon(NoeSidePaneTab.Diffs)), ("Threads", SidePane.TabIcon(NoeSidePaneTab.Workers)),
+        ("Diffs", SidePane.TabIcon(NoeSidePaneTab.Diffs)), ("Agents", SidePane.TabIcon(NoeSidePaneTab.Workers)),
         ("Terminal", SidePane.TabIcon(NoeSidePaneTab.Terminal)), ("Soul", SidePane.TabIcon(NoeSidePaneTab.Soul)),
         ("Routines", SidePane.TabIcon(NoeSidePaneTab.Routines))
     ];

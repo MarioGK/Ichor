@@ -82,9 +82,13 @@
             </BbButton>
         </div>
 
-        <div class="noe-stream" @ref="_scroller" role="log" aria-live="polite" aria-relevant="additions" aria-label="Project Bot conversation">
+        <div class="noe-stream" @ref="_scroller" role="log" aria-live="polite" aria-relevant="additions" aria-label="@Label">
             <div class="noe-stream__inner">
-                @if (Entries.Count == 0)
+                @if (Entries.Count == 0 && Empty is not null)
+                {
+                    <div class="noe-stream__empty">@Empty</div>
+                }
+                else if (Entries.Count == 0)
                 {
                     <div class="noe-stream__empty">
                         <BbEmpty Class="noe-stream__emptycard" Title="Start a conversation"
@@ -354,6 +358,12 @@
 
     /// <summary>Content between the header and the transcript (ProjectBot's mission checklist and notices).</summary>
     [Parameter] public RenderFragment? Banner { get; set; }
+
+    /// <summary>Replaces the bot's "Start a conversation" card while there are no messages.</summary>
+    [Parameter] public RenderFragment? Empty { get; set; }
+
+    /// <summary>Accessible name of the transcript.</summary>
+    [Parameter] public string Label { get; set; } = "Project Bot conversation";
 
     private string? ConversationLink => ConversationHref ?? CurrentPageLink();
 

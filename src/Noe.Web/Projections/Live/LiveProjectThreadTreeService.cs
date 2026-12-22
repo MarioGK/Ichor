@@ -63,6 +63,37 @@ public sealed class LiveProjectThreadTreeService(
     internal ProjectThreadTreeProjection? GetSidebarTree(ViewerContext viewer, ProjectId projectId) =>
         store.Read(db => ReadTree(db, viewer.WorkspaceId, projectId, includeMessageCounts: false));
 
+    /// <summary>One agent thread of the workspace with its task and last words, newest first.</summary>
+    internal sealed record AgentRow(
+        ThreadId ThreadId, ProjectId ProjectId, ThreadId? ParentThreadId, string Title, ThreadKind Kind, ThreadStatus Status,
+        DateTimeOffset CreatedAt, DateTimeOffset UpdatedAt, string? WorkStatus, string? Goal, string? LiveStatusLine,
+        IReadOnlyList<string> Repos, string? LastText);
+
+    /// <summary>Every agent of the workspace in one read, so an overview does not load a tree per project.</summary>
+    internal IReadOnlyList<AgentRow> GetAgents(ViewerContext viewer, int limit = 400) => store.Read(db =>
+    {
+        bool hasWork = db.Number("SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name='app_work_items')") == 1;
+        string work = hasWork
+            ? "w.status,w.goal,w.live_status_line,w.target_repos_json"
+            : "NULL,NULL,NULL,NULL";
+        string join = hasWork
+            ? "LEFT JOIN app_work_items w ON w.worker_thread_id=t.thread_id AND w.workspace_id=t.workspace_id"
+            : "";
+        return db.Query($"""
+            SELECT t.thread_id,t.project_id,t.parent_thread_id,t.title,t.kind,t.status,t.created_at_ms,t.updated_at_ms,{work},
+              (SELECT substr(m.markdown,1,400) FROM app_messages m
+               WHERE m.thread_id=t.thread_id AND m.role!='user' AND m.status IN ('complete','streaming','failed')
+                 AND m.kind!='aside' AND m.markdown!='' ORDER BY m.seq DESC LIMIT 1)
+            FROM app_threads t {join}
+            WHERE t.workspace_id=$0 AND t.kind!='Bot'
+            ORDER BY t.updated_at_ms DESC,t.thread_id LIMIT $1
+            """,
+            r => new AgentRow(new(r.GetString(0)), new(r.GetString(1)), r.Optional(2) is { } parent ? new ThreadId(parent) : null,
+                r.GetString(3), Enum.Parse<ThreadKind>(r.GetString(4)), Enum.Parse<ThreadStatus>(r.GetString(5)), r.Date(6), r.Date(7),
+                r.Optional(8), r.Optional(9), r.Optional(10), ParseRepoAliases(r.Optional(11)), r.Optional(12)),
+            viewer.WorkspaceId.Value, limit).ToArray();
+    });
+
     public async Task<ProjectThreadTreeNode?> SpawnChildThreadAsync(
         ViewerContext viewer,
         ProjectId projectId,

@@ -249,16 +249,6 @@ function wireDrawer(container, signal) {
   }, { signal });
 }
 
-// Reveal a newly selected inspector once. Subsequent transcript updates must
-// leave the reader's scroll position alone.
-export function revealWorker(id) {
-  const inspector = document.querySelector(".noe-sidepane .noe-ttree__inspector");
-  if (inspector?.dataset.threadId !== id) return false;
-  inspector.scrollIntoView({ block: "start", inline: "nearest" });
-  document.querySelector('.noe-thread-row a[aria-current="page"]')?.scrollIntoView({ block: "nearest", inline: "nearest" });
-  return true;
-}
-
 export function syncSidePane() {
   const pane = document.querySelector(".noe-botpage .noe-sidepane");
   const tab = pane?.querySelector('.noe-sidepane__tab[aria-selected="true"]');
@@ -505,6 +495,17 @@ function wireBotPicker(form, signal) {
     }
   }, { signal });
 }
+
+// Plain message boxes. Enter sends and Shift+Enter adds a line; with "ctrl" only Ctrl/Cmd+Enter sends. On touch
+// keyboards Enter adds a line, because the send button is right there.
+globalThis.document?.addEventListener("keydown", (event) => {
+  const area = event.target;
+  if (event.key !== "Enter" || event.shiftKey || event.altKey || event.isComposing || !area.matches?.("textarea[data-enter-submits]")) return;
+  const chord = event.ctrlKey || event.metaKey;
+  if (!chord && (area.dataset.enterSubmits === "ctrl" || matchMedia("(pointer: coarse)").matches)) return;
+  event.preventDefault();
+  if (!event.repeat && area.value.trim()) area.form?.requestSubmit();
+});
 
 const composers = new WeakMap();
 
