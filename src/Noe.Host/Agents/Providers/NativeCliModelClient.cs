@@ -246,14 +246,8 @@ public abstract class NativeCliModelClient : INoeModelClient, IDisposable
 
             if (stderr is not null)
             {
-                try
-                {
-                    await stderr.ConfigureAwait(false);
-                }
-                catch
-                {
-                    // Already killed.
-                }
+                // A process that outlives the CLI can keep the pipe open. The call must still end.
+                await ((Task)stderr.WaitAsync(TimeSpan.FromSeconds(2))).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
             }
 
             if (runDir is not null)
