@@ -78,7 +78,9 @@ public sealed record NeedsYouSummary(
     UserId? ClaimedByUserId,
     DateTimeOffset CreatedAt,
     DateTimeOffset? ExpiresAt = null,
-    long Revision = 0);
+    long Revision = 0,
+    IReadOnlyList<string>? Options = null,
+    string? SecretName = null);
 
 public sealed record ChatPageProjection(
     ProjectId ProjectId,

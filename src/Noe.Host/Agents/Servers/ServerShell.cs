@@ -15,7 +15,9 @@ namespace Noe.Host.Agents.Servers;
 /// </summary>
 /// <param name="files">Its server runs commands unless another one is named. They start in its folder.</param>
 /// <param name="run">The id of the turn.</param>
-internal sealed class ServerShell(ServerPool pool, NoeToolContext context, ServerRepository files, string run)
+/// <param name="secrets">Commands can use the project's secrets by name.</param>
+/// <param name="hide">Takes every value that must not show in an output.</param>
+internal sealed class ServerShell(ServerPool pool, NoeToolContext context, ServerRepository files, string run, ProjectSecrets? secrets, Action<string> hide)
 {
     private const int DefaultWaitSeconds = 120, MaxWaitSeconds = 600, MaxCommandChars = 100_000;
 
@@ -31,8 +33,8 @@ internal sealed class ServerShell(ServerPool pool, NoeToolContext context, Serve
     [
         NoeAgentTools.Spec("run_command", "Run a command with bash on a server. There is no time limit: after wait_seconds (default 120, at most 600) it keeps running and you get its output so far. " +
             "Use a high value for builds and tests, and 0 to start a process that stays, such as a development server. The result has the exit code and the end of the output. " +
-            "Input is empty, so pass flags such as --yes to programs that ask. directory is relative to the working directory. server names another connected server; commands start in its home folder.",
-            """{"type":"object","properties":{"command":{"type":"string"},"directory":{"type":"string"},"wait_seconds":{"type":"integer","minimum":0,"maximum":600},"server":{"type":"string"}},"required":["command"],"additionalProperties":false}"""),
+            "Input is empty, so pass flags such as --yes to programs that ask. directory is relative to the working directory. server names another connected server; commands start in its home folder. secrets lists names of project secrets that the command gets as environment variables.",
+            """{"type":"object","properties":{"command":{"type":"string"},"directory":{"type":"string"},"wait_seconds":{"type":"integer","minimum":0,"maximum":600},"server":{"type":"string"},"secrets":{"type":"array","items":{"type":"string"}}},"required":["command"],"additionalProperties":false}"""),
         NoeAgentTools.Spec("command_status", "Wait for a command that is still running and read its output so far. Without an id it lists this thread's running commands.",
             """{"type":"object","properties":{"id":{"type":"string"},"wait_seconds":{"type":"integer","minimum":0,"maximum":600},"server":{"type":"string"}},"additionalProperties":false}"""),
         NoeAgentTools.Spec("command_stop", "Stop a command with every process that it started.",
@@ -90,9 +92,18 @@ internal sealed class ServerShell(ServerPool pool, NoeToolContext context, Serve
             case "run_command":
                 if (Text("command") is not { } command || string.IsNullOrWhiteSpace(command) || command.Contains('\0')) return new("'command' is required.", true);
                 if (command.Length > MaxCommandChars) return new("The command is too long. Write a script file and run that.", true);
+                Dictionary<string, string>? variables = null;
+                if (arguments.TryGetProperty("secrets", out var names) && names.ValueKind == JsonValueKind.Array && names.GetArrayLength() > 0)
+                {
+                    var saved = await LoadSecretsAsync(ct);
+                    variables = [];
+                    foreach (var secret in names.EnumerateArray().Select(n => n.ValueKind == JsonValueKind.String ? n.GetString()! : ""))
+                        if (saved.TryGetValue(secret, out var value)) variables[secret] = value;
+                        else return new($"This project has no secret {secret}. It has: {(saved.Count == 0 ? "none" : string.Join(", ", saved.Keys))}. Ask the user for it with the operation user.secret.", true);
+                }
                 Used = true;
                 var id = ServerProtocol.Hash(Encoding.UTF8.GetBytes($"{context.Thread.Value}\n{run}\n{callId ?? Guid.NewGuid().ToString("N")}"))[..12];
-                return await FollowAsync(target, new(ShellOp.Run, id, command, Folder(target, Text("directory")), Thread: context.Thread.Value, Run: run), wait, ct);
+                return await FollowAsync(target, new(ShellOp.Run, id, command, Folder(target, Text("directory")), Thread: context.Thread.Value, Run: run, Secrets: variables), wait, ct);
             case "command_status":
                 return Text("id") is { } known ? await FollowAsync(target, new(ShellOp.Status, known), wait, ct) : await ListAsync(ct);
             default:
@@ -101,6 +112,20 @@ internal sealed class ServerShell(ServerPool pool, NoeToolContext context, Serve
 
         static bool Same(ServerIdentity server, string name) =>
             server.Name.Equals(name, StringComparison.OrdinalIgnoreCase) || server.Id == name;
+    }
+
+    /// <summary>A person can save one during the turn, so this reads them again. Their values never reach the model.</summary>
+    internal async Task<Dictionary<string, string>> LoadSecretsAsync(CancellationToken ct)
+    {
+        if (secrets is null) return [];
+        var values = await secrets.ReadAsync(context.Project, ct);
+        foreach (var value in values.Values)
+        {
+            hide(value);
+            // A command can print a key line by line.
+            foreach (var line in value.Split('\n', StringSplitOptions.TrimEntries).Where(static l => l.Length >= 16)) hide(line);
+        }
+        return values;
     }
 
     private string? Folder(ServerIdentity target, string? wanted) => target.Id != files.Server.Id ? wanted

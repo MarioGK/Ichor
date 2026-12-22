@@ -1,3 +1,4 @@
+using System.Text.Json;
 using System.Collections.Concurrent;
 using System.Security.Claims;
 using Microsoft.AspNetCore.Http;
@@ -64,15 +65,18 @@ public sealed partial class SqliteNoeProjectionReader(SqliteLiveWorkspaceStore s
         return computed;
     }
 
-    private static List<NeedsYouSummary> Requests(Unit db, WorkspaceId ws, string? thread = null) =>
+    internal static List<NeedsYouSummary> Requests(Unit db, WorkspaceId ws, string? thread = null, string? request = null) =>
         db.Query($"""
-            SELECT n.id,n.project_id,p.slug,n.thread_id,n.kind,n.status,n.title,n.body,n.urgency,n.claimed_by,n.created_at_ms,n.revision
+            SELECT n.id,n.project_id,p.slug,n.thread_id,n.kind,n.status,n.title,n.body,n.urgency,n.claimed_by,n.created_at_ms,n.revision,
+                   n.options_json,n.secret_name
             FROM app_needs_you n JOIN app_projects p ON n.workspace_id=p.workspace_id AND n.project_id=p.project_id
-            WHERE n.workspace_id=$0 {(thread is null ? "" : "AND n.thread_id=$1")}
+            WHERE n.workspace_id=$0 {(request is not null ? "AND n.id=$1" : thread is not null ? "AND n.thread_id=$1" : "")}
             ORDER BY n.urgency DESC,n.updated_at_ms DESC
             """, r => new NeedsYouSummary(new(r.GetString(0)), new(r.GetString(1)), r.GetString(2), r.Optional(3) is { } id ? new ThreadId(id) : null,
                 Enum.Parse<NeedsYouKind>(r.GetString(4)), Enum.Parse<NeedsYouState>(r.GetString(5)), r.GetString(6), r.GetString(7),
-                r.GetBoolean(8), r.Optional(9) is { } user ? new UserId(user) : null, r.Date(10), Revision: r.GetInt64(11)), thread is null ? [ws.Value] : [ws.Value, thread]);
+                r.GetBoolean(8), r.Optional(9) is { } user ? new UserId(user) : null, r.Date(10), Revision: r.GetInt64(11),
+                Options: r.Optional(12) is { } options ? JsonSerializer.Deserialize<string[]>(options) : null, SecretName: r.Optional(13)),
+            (request ?? thread) is { } key ? [ws.Value, key] : [ws.Value]);
 
     public ValueTask<SidebarProjection> GetSidebarAsync(WorkspaceId workspaceId, CancellationToken ct = default)
     {

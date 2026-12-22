@@ -122,6 +122,9 @@ public interface INoeProjectCreationService
 public interface INoeNeedsYouResponder
 {
     Task<bool> AnswerAsync(ViewerContext viewer, RequestId requestId, string answer, CancellationToken ct = default);
+
+    /// <summary>Store the value that a bot asked for. The bot never sees it.</summary>
+    Task<bool> SaveSecretAsync(ViewerContext viewer, RequestId requestId, string value, CancellationToken ct = default) => Task.FromResult(false);
 }
 
 /// <param name="Problem">Why the files of the repositories are missing, when their server cannot be reached.</param>

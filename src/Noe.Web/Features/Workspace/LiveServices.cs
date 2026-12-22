@@ -11,6 +11,8 @@ using Noe.Identity.Sessions;
 using Noe.Identity.Shares;
 using Noe.Primitives;
 using Noe.Secrets.Service;
+using Noe.Web.Blazor.Adapters;
+using Noe.Web.Blazor.State;
 using Noe.Web.Fleet;
 using Noe.Web.Streaming;
 
@@ -72,6 +74,9 @@ public static class LiveServices
         services.TryAddSingleton<LiveTranscriptRecorder>();
         services.TryAddSingleton<LiveDispatch>();
         services.TryAddSingleton<LivePeerBots>();
+        services.TryAddSingleton<ProjectSecrets>();
+        services.TryAddSingleton<LiveUserRequests>();
+        services.TryAddScoped<INoeNeedsYouResponder, LiveNeedsYouResponderAdapter>();
         services.TryAddSingleton<LiveWorkSignal>();
         services.TryAddSingleton<LiveWorkRecoveryService>();
         services.AddHostedService(sp => sp.GetRequiredService<LiveWorkRecoveryService>());

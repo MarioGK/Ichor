@@ -274,6 +274,7 @@ public sealed partial class NoeAppState : IAsyncDisposable
         try
         {
             await LoadShellAsync(_lifetime.Token).ConfigureAwait(false);
+            SyncRequests();
             Notify(NoeStateArea.NeedsYou);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)

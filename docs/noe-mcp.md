@@ -21,6 +21,10 @@ A project bot starts up to 10 workers with `delegate_task` in a build turn. It n
 
 A turn that makes progress has no practical step limit. It ends when the bot stops calling tools or someone stops it. A runaway stops after 200 steps in a row without a new change, or after 2,000 steps. The message names the limit and the usage, and the next message continues the work. Long turns summarize their own older steps when the model's context window fills.
 
+## Asking the user
+
+`user.ask` and `user.secret` are for the bot of a project. Clients that connect through MCP talk to their user themselves, so they do not get them. `secrets.list` gives names only.
+
 ## Skills
 
 A skill is a saved procedure of one project. Every bot turn lists the names and descriptions of the enabled skills.

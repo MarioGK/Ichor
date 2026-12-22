@@ -1,4 +1,5 @@
 @* Inline Needs You approval / answer card (Bot stream, Home queue, project panel). *@
+@using Noe.Web.Projections.Live
 @{
     var conversationHref = ShowProject ? ConversationHref : null;
     RecordRender(conversationHref);
@@ -39,6 +40,24 @@
                       OnClick="@(() => AnswerAsync("deny", "deny"))"><NoeIcon Name="x" Size="NoeSize.Sm" />Deny</BbButton>
         </div>
     }
+    else if (Request.SecretName is { } secret)
+    {
+        <form class="noe-stack noe-stack--sm" @onsubmit="SaveSecretAsync" @onsubmit:preventDefault autocomplete="off">
+            <label class="noe-help" for="@($"ny-s-{_id}")">Value of <code>@secret</code>. Only commands of this project get it. It never shows in the chat.</label>
+            <BbInput Id="@($"ny-s-{_id}")" Type="InputType.Password" Class="noe-blz-mono" autocomplete="new-password" spellcheck="false"
+                     @bind-Value="_answer" UpdateTiming="UpdateTiming.Immediate" Disabled="@_busy" AriaDescribedBy="@(_problem is null ? null : $"ny-p-{_id}")" />
+            @if (_problem is not null)
+            {
+                <p class="noe-help" role="alert" id="@($"ny-p-{_id}")">@_problem</p>
+            }
+            <div class="noe-cluster noe-needscard__actions">
+                <BbButton Type="ButtonType.Submit" Class="noe-blz-touch" Loading="@(_pending == "secret")"
+                          Disabled="@(_busy || string.IsNullOrWhiteSpace(_answer))"><NoeIcon Name="key-round" Size="NoeSize.Sm" />Save secret</BbButton>
+                <BbButton Variant="ButtonVariant.Ghost" Class="noe-blz-touch" Disabled="@_busy" Loading="@(_pending == "decline")"
+                          OnClick="@(() => AnswerAsync("I do not want to give this secret.", "decline"))">Decline</BbButton>
+            </div>
+        </form>
+    }
     else if (Request.Kind is NeedsYouKind.Secret or NeedsYouKind.OAuth)
     {
         <p class="noe-help">Open the Vault to provide this securely — secrets are never typed into chat.</p>
@@ -48,18 +67,20 @@
     }
     else if (OnReply.HasDelegate)
     {
+        @Choices
         <div class="noe-cluster noe-needscard__actions">
-            <BbButton Size="ButtonSize.Small" Class="noe-blz-touch noe-reply-btn"
-                      OnClick="() => OnReply.InvokeAsync(Request)"><NoeIcon Name="reply" Size="NoeSize.Sm" />Reply to decision</BbButton>
+            <BbButton Variant="@(Request.Options is null ? ButtonVariant.Default : ButtonVariant.Ghost)" Size="ButtonSize.Small" Class="noe-blz-touch noe-reply-btn"
+                      OnClick="() => OnReply.InvokeAsync(Request)"><NoeIcon Name="reply" Size="NoeSize.Sm" />@(Request.Options is null ? "Reply to decision" : "Answer in your own words")</BbButton>
         </div>
     }
     else
     {
+        @Choices
         <div class="noe-cluster noe-needscard__actions">
-            <BbButton Variant="@(_replyOpen ? ButtonVariant.Ghost : ButtonVariant.Default)" Size="ButtonSize.Small" Class="noe-blz-touch noe-reply-btn"
+            <BbButton Variant="@(_replyOpen || Request.Options is not null ? ButtonVariant.Ghost : ButtonVariant.Default)" Size="ButtonSize.Small" Class="noe-blz-touch noe-reply-btn"
                       aria-expanded="@(_replyOpen ? "true" : "false")" aria-controls="@($"ny-reply-{_id}")"
                       OnClick="ToggleReply">
-                <NoeIcon Name="@(_replyOpen ? "chevron-up" : "reply")" Size="NoeSize.Sm" />@(_replyOpen ? "Hide reply" : string.IsNullOrWhiteSpace(_answer) ? "Reply" : "Continue reply")
+                <NoeIcon Name="@(_replyOpen ? "chevron-up" : "reply")" Size="NoeSize.Sm" />@(_replyOpen ? "Hide reply" : string.IsNullOrWhiteSpace(_answer) ? Request.Options is null ? "Reply" : "Answer in your own words" : "Continue reply")
             </BbButton>
         </div>
         <div id="@($"ny-reply-{_id}")" hidden="@(!_replyOpen)">
@@ -93,7 +114,9 @@
     private string? _lastAnswer;
     private bool _lastBusy;
     private string? _lastPending;
+    private string? _lastProblem;
     private bool _lastReplyOpen;
+    private string? _problem;
 
     [Parameter, EditorRequired] public NeedsYouSummary Request { get; set; } = default!;
     [Parameter] public EventCallback<NeedsYouSummary> OnReply { get; set; }
@@ -111,6 +134,7 @@
         || !string.Equals(_lastAnswer, _answer, StringComparison.Ordinal)
         || _lastBusy != _busy
         || !string.Equals(_lastPending, _pending, StringComparison.Ordinal)
+        || !string.Equals(_lastProblem, _problem, StringComparison.Ordinal)
         || _lastReplyOpen != _replyOpen;
 
     private void RecordRender(string? conversationHref)
@@ -124,8 +148,20 @@
         _lastAnswer = _answer;
         _lastBusy = _busy;
         _lastPending = _pending;
+        _lastProblem = _problem;
         _lastReplyOpen = _replyOpen;
     }
+
+    private RenderFragment Choices => @<text>@if (Request.Options is { Count: > 0 } options)
+        {
+            <div class="noe-needscard__options" role="group" aria-labelledby="@($"ny-{_id}")">
+                @foreach (var option in options)
+                {
+                    <BbButton Variant="ButtonVariant.Outline" Class="noe-blz-touch" Disabled="@_busy" Loading="@(_pending == option)"
+                              OnClick="@(() => AnswerAsync(option, option))">@option</BbButton>
+                }
+            </div>
+        }</text>;
 
     private string ConversationHref
     {
@@ -159,6 +195,28 @@
         {
             if (await State.AnswerNeedsYouAsync(Request.RequestId, answer))
                 _answer = string.Empty;
+        }
+        finally
+        {
+            _busy = false;
+            _pending = null;
+        }
+    }
+
+    private async Task SaveSecretAsync()
+    {
+        if (_busy || string.IsNullOrWhiteSpace(_answer))
+            return;
+        _problem = _answer.Trim().Length < ProjectSecrets.MinLength
+            ? $"Use at least {ProjectSecrets.MinLength} characters. Noe cannot hide shorter values in the output of a command." : null;
+        if (_problem is not null)
+            return;
+        _busy = true;
+        _pending = "secret";
+        try
+        {
+            await State.SaveSecretAsync(Request.RequestId, _answer.Trim());
+            _answer = string.Empty;
         }
         finally
         {

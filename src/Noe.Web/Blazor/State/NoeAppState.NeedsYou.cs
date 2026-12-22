@@ -28,21 +28,45 @@ public sealed partial class NoeAppState
             _logger.LogWarning(ex, "Answering Needs You failed.");
         }
 
+        Close(requestId, ok, "Answer sent", "Answer not delivered");
+        return ok;
+    }
+
+    /// <summary>Store the secret that a bot asked for.</summary>
+    public async Task<bool> SaveSecretAsync(RequestId requestId, string value, CancellationToken ct = default)
+    {
+        if (Viewer is null || string.IsNullOrEmpty(value) || Svc<INoeNeedsYouResponder>() is not { } responder)
+            return false;
+
+        bool ok = false;
+        try
+        {
+            ok = await responder.SaveSecretAsync(Viewer, requestId, value, ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _logger.LogWarning("Saving a requested secret failed ({Kind}).", ex.GetType().Name);
+        }
+
+        Close(requestId, ok, "Secret saved", "Secret not saved");
+        return ok;
+    }
+
+    private void Close(RequestId requestId, bool ok, string done, string failed)
+    {
         if (ok)
         {
             RemoveEntry("ny-" + requestId.Value);
             NeedsYouCount = Math.Max(0, NeedsYouCount - 1);
             if (Sidebar is not null)
                 Sidebar = Sidebar with { NeedsYou = [.. Sidebar.NeedsYou.Where(n => n.RequestId != requestId)] };
-            ShowToast("success", "Answer sent", null);
+            ShowToast("success", done, null);
             Notify(NoeStateArea.NeedsYou);
         }
         else
         {
-            ShowToast("error", "Answer not delivered", "Try again or open the thread.");
+            ShowToast("error", failed, "Try again or open the thread.");
         }
-
-        return ok;
     }
 
     private void MarkNeedsYouResolvedLocally(RequestId requestId)
@@ -55,6 +79,24 @@ public sealed partial class NoeAppState
             NeedsYouCount = remaining.Count(static n => n.State is NeedsYouState.Open or NeedsYouState.Claimed);
             Notify(NoeStateArea.NeedsYou);
         }
+    }
+
+    /// <summary>A bot asked, or somebody answered, while this chat is open.</summary>
+    private void SyncRequests()
+    {
+        lock (_gate)
+        {
+            NoeStreamEntry[] wanted = FocusedProject is { } project ? [.. RequestEntries(project)] : [];
+            var shown = _stream.Where(static e => e.Kind == NoeStreamEntryKind.NeedsYou).ToArray();
+            if (shown.Length == wanted.Length && shown.All(s => wanted.Any(w => w.EntryId == s.EntryId && w.NeedsYou == s.NeedsYou)))
+                return;
+            CommitStreamingEntryLocked();
+            var added = wanted.ExceptBy(shown.Select(static e => e.EntryId), static e => e.EntryId);
+            SetStreamLocked(Trim([.. _stream.Where(e => e.Kind != NoeStreamEntryKind.NeedsYou || wanted.Any(w => w.EntryId == e.EntryId))
+                .Select(e => wanted.FirstOrDefault(w => w.EntryId == e.EntryId) ?? e).Concat(added)]));
+        }
+
+        Notify(NoeStateArea.Stream);
     }
 
     private void ApplyNeedsYou(JsonElement payload)

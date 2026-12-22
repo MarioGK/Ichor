@@ -12,6 +12,7 @@ using Noe.Identity.Multiplayer;
 using Noe.Primitives;
 using Noe.Secrets.Crypto;
 using Noe.Secrets.Service;
+using Noe.Web.Projections.Live;
 using Noe.Web.Streaming;
 
 namespace Noe.Web.Endpoints;
@@ -178,6 +179,15 @@ public static partial class NoeAppEndpoints
 
         if (vault is null)
             return await FulfillSeededSecretRequestAsync(c, request).ConfigureAwait(false);
+        if (c.Live is not null && request is { SecretName: not null })
+        {
+            var saved = await c.Services.GetRequiredService<LiveUserRequests>().SaveSecretAsync(c.Viewer, request, value, c.Ct).ConfigureAwait(false);
+            return c.Commit(CommandReply.Accepted(bodyJson: Json(w =>
+            {
+                w.WriteString("requestId", saved.RequestId.Value);
+                w.WriteString("state", StateName(saved.State));
+            })));
+        }
 
         // Every dependency is checked before the value is bound: a binding is single-use and cannot be undone.
         if (c.Services.GetService<IMultiplayerService>() is not { } multiplayer)

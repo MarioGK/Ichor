@@ -32,24 +32,24 @@ Status counts use the first mark in each row's status cell (`✅ ⭐` counts as 
 | Area | T3 source of truth | Rows | ✅ | 🟡 | ❌ | ➖ | ⭐ (Noe-only) |
 |---|---|---|---|---|---|---|---|
 | 1 Transports & auth | `apps/server/src/{ws,http,auth,relay,peer,guest}` | 12 | 3 | 7 | 0 | 2 | 0 |
-| 2 Thread & turn lifecycle | `packages/contracts/src/orchestrationV2.ts` (~90 command/event types) | 28 | 7 | 13 | 6 | 0 | 2 |
+| 2 Thread & turn lifecycle | `packages/contracts/src/orchestrationV2.ts` (~90 command/event types) | 28 | 8 | 12 | 6 | 0 | 2 |
 | 3 Composer & chat UI | `apps/web/src/components/{ChatView,Composer*,chat}` | 22 | 12 | 7 | 3 | 0 | 0 |
 | 4 Keyboard & command palette | `packages/contracts/src/keybindings.ts` (~100 command ids) | 10 | 5 | 5 | 0 | 0 | 0 |
 | 5 Git / VCS / worktrees / PRs | `rpc.ts` `vcs.*`, `git.*`, `pullRequests.*` (~45 methods), `review.*` | 16 | 1 | 9 | 5 | 0 | 1 |
 | 6 Providers & models | `apps/server/src/provider/builtInDrivers.ts`, `packages/provider-*` | 16 | 1 | 10 | 4 | 0 | 1 |
-| 7 Tools / MCP / agent orchestration | `apps/server/src/mcp/**` | 12 | 1 | 6 | 3 | 1 | 1 |
+| 7 Tools / MCP / agent orchestration | `apps/server/src/mcp/**` | 12 | 2 | 5 | 3 | 1 | 1 |
 | 8 Automation | `scheduledTasks.*`, `workflows.*`, `issues.*` | 10 | 0 | 5 | 3 | 1 | 1 |
 | 9 Terminal, preview, devices | `terminal.*`, `preview.*`, `device.*` | 9 | 1 | 2 | 3 | 2 | 1 |
 | 10 Settings panels | `apps/web/src/routes/_chat.settings.*.tsx` | 29 | 1 | 17 | 8 | 2 | 1 |
 | 11 Usage, observability, storage | `server.getUsageSummary`, `observability`, `storageCleanup` | 8 | 0 | 3 | 3 | 0 | 2 |
 | 14 Web and PWA platform preferences | `apps/{desktop,mobile,mobile-nitro}` and platform contracts | 9 | 0 | 5 | 3 | 1 | 0 |
-| **Total** | | **181** | **32** | **89** | **41** | **9** | **10** |
+| **Total** | | **181** | **34** | **87** | **41** | **9** | **10** |
 
-**Across 162 in-scope T3 rows** there are ✅ 32, 🟡 89 and ❌ 41. The inventory also records 9 native-only or platform-specific rows and 10 Noe-only rows.
+**Across 162 in-scope T3 rows** there are ✅ 34, 🟡 87 and ❌ 41. The inventory also records 9 native-only or platform-specific rows and 10 Noe-only rows.
 
 Noe uses one project bot across multiple repositories. The sidebar and project header use locally discovered favicons and fall back to a folder or initials. Custom overrides and TSX declarations remain open. The native runtime handles production chat,
 worker threads, tool calls and compaction. Its file tools can inspect and edit code. The runtime still
-needs configured upstream MCP server access and interactive requests for user input.
+needs configured upstream MCP server access.
 
 ---
 
@@ -96,7 +96,7 @@ Production chat now runs on the **native agent engine** (`src/Noe.Host/Agents/*`
 | 2.17 | Reasoning effort (`composer.effort`, `increase/decreaseEffort`) | `keybindings.ts` | ✅ | Composer effort control → `LiveTurnOptions.ReasoningEffort` → `NoeAgentLoop` (`low`…`xhigh`). Missing: effort keybindings. |
 | 2.18 | Runtime mode / interaction mode (plan vs build, approval policy) | | 🟡 | Composer Plan/Build toggle; native dispatcher runs plan turns with `AllowWrites: false` and `LiveDispatch` adds a plan instruction. Missing: approval-policy modes. |
 | 2.19 | Provider switch mid-thread with context handoff | | 🟡 | Provider changes keep the journal, summary and recent turns. The picker confirms the next model and the audit log records the change. Cross-machine handoff remains separate (1.8). |
-| 2.20 | Runtime requests: approvals & user input (`runtime-request.respond`) | | 🟡 | Needs You (`/cmd/needs-you/{id}/*`, `NeedsYouPanel.razor`, ⭐ claim/release). **Native agents have no `request_user_input` or approval tool** (`NoeAgentTools.cs`), so a running agent cannot raise one. |
+| 2.20 | Runtime requests: approvals & user input (`runtime-request.respond`) | | ✅ | Bots ask with `user.ask` (`UserOperations.cs`), with options and in plan turns too. The question shows in the open chat and in the Inbox (`/cmd/needs-you/{id}/*`, ⭐ claim/release). The answer is a message, so a running turn reads it and otherwise it starts the next one in the same mode. Agents run commands without approval by design. |
 | 2.21 | Plan updates rendering (`plan.updated`) | | 🟡 | Chat turns have durable mission keys. Bots publish steps and progress with `mission.plan` and `mission.step.update`. Checklist rows show each task’s status. Repository controls live in Settings. Provider-native plan events remain separate. |
 | 2.22 | Subagents tree + stop subagent | | 🟡 | Worker thread tree, spawn, `/p/{Slug}/t/{WorkerThreadId}`, swarm cancel; workers run on `NoeAgentBranchRunner`. Missing: `swarm/pause` (unhandled). |
 | 2.23 | Background work + settle | | ❌ | — |
@@ -199,7 +199,7 @@ The file tools in `NoeAgentTools.cs` read, list, search, write and edit within t
 | 7.1 | MCP servers for agents: add / import / OAuth / per-project disable | `mcp/AgentMcpServers.ts` | 🟡 | `/cmd/mcp/*`, `/settings/mcp`. **Configured servers are not exposed to native agents.** Missing: per-project disable, tool approval memory. |
 | 7.2 | MCP gateway | `McpGateway.ts` | 🟡 | `NoeMcpHandler` implements initialization, discovery, and calls over the Noe action catalog. External MCP interoperability and existing configured-server execution require end-to-end verification. |
 | 7.3 | Orchestrator MCP for agents (`delegate_task`, `task_status`, …) | `mcp/OrchestratorMcpService.ts` | 🟡 | Native project bots can use `delegate_task`, `task_status` and `task_cancel` on authorized build turns. A turn can start any number of workers. `mission.plan` starts all steps without prerequisites at once and starts dependent steps when their prerequisites finish. Workers run on the paired servers, never in the coordination server. Workers receive recent parent context. `task_wait` blocks on commit events, so a waiting bot makes no model calls. Results it has read start no further turn. When all workers of a request settle and the parent is idle, one read-only turn summarizes them, including failures. Newer user turns take priority. Cancelled and manual workers leave reports for the next turn. The full T3 MCP surface remains open. |
-| 7.4 | `send_to_user`, `request_secret` tools | `toolkits/message` | 🟡 | `/cmd/secrets/request-fulfill` route exists; no agent-callable tool for either. |
+| 7.4 | `send_to_user`, `request_secret` tools | `toolkits/message` | ✅ | `user.secret` opens a private form in the chat. The value goes to the vault, and `run_command` puts it into the environment of a command by name and hides it in the output (`ProjectSecrets.cs`). `secrets.list` gives the names. Settings → Vault manages them and shares workspace secrets with bots. Text that a bot writes during a turn already shows in the chat, so `send_to_user` has no use. |
 | 7.5 | HTML preview / render tool | `htmlRender/` | ❌ | — |
 | 7.6 | Browser preview automation for agents | `PreviewAutomationBroker.ts` | ❌ | — |
 | 7.7 | Device/simulator tools | `toolkits/device` | ➖ | — |
@@ -294,10 +294,10 @@ MCP, Members & Shares, Fleet & Spend, Sandboxes, Events, Analytics, Audit, Recov
 
 Ranked by impact. Each can be acted on independently of the parity rows.
 
-### R1 (runtime): MCP tools and questions for native agents
+### R1 (runtime): MCP tools for native agents
 - Agents of every project have file tools and a full shell on the server that has the project's files (`WorkerShell`,
   `WorkerCheckouts`). Project bots can also delegate work and read task status.
-- Configured MCP servers, interactive `request_user_input`, and remote orchestration remain open (7.1, 2.20, 7.3).
+- Bots can ask the user and request secrets. Configured MCP servers and remote orchestration remain open (7.1, 7.3).
 - Fix: MCP tool exposure, then a Needs-You-backed `request_user_input`. Effort: M.
 
 ### R2. Provider setup
@@ -365,7 +365,7 @@ Codex can refresh account limits without a model turn. Claude reports limits dur
 
 ## 13. Remaining gaps, prioritized
 
-1. **MCP tools + `request_user_input` for native agents** (7.1, 2.20).
+1. **MCP tools for native agents** (7.1).
 2. **Provider setup**: ongoing account health checks and provider updates (R2, 6.1–6.3).
 3. **Review detail**: activity, artifacts and in-app diffs (5.9–5.10, 10.12).
 4. **PR actions**: open PR from the git panel; merge / update-branch / revert handlers (5.4, 5.12).

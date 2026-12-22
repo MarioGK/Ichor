@@ -141,6 +141,9 @@ public sealed class SqliteLiveWorkspaceStore : IDisposable
             EnsureColumn(cmd, "app_worker_resumes", "worker_id", "TEXT");
             EnsureColumn(cmd, "app_messages", "audio_url", "TEXT");
             EnsureColumn(cmd, "app_messages", "voice_tier", "TEXT");
+            EnsureColumn(cmd, "app_needs_you", "options_json", "TEXT");
+            EnsureColumn(cmd, "app_needs_you", "secret_name", "TEXT");
+            EnsureColumn(cmd, "app_needs_you", "reply_mode", "TEXT");
             cmd.CommandText = """
                 CREATE INDEX IF NOT EXISTS app_threads_parent
                   ON app_threads(workspace_id,project_id,parent_thread_id,updated_at_ms DESC);

@@ -80,6 +80,7 @@ public sealed partial class NoeToolCatalog
         ops.AddRange(CreateWorkflowOperations());
         ops.AddRange(CreatePeerOperations());
         ops.AddRange(CreateDelegationOperations());
+        ops.AddRange(CreateUserOperations());
         ops.Sort(static (a, b) => string.CompareOrdinal(a.Name, b.Name));
         return [.. ops];
     }

@@ -88,6 +88,7 @@ public static class NoeNativeAgentsServiceCollectionExtensions
             sp.GetService<Providers.NoeAccountLoadBalancer>()) 
             {
                 Servers = sp.GetService<Servers.ServerPool>(), Checkouts = sp.GetService<Servers.ProjectCheckouts>(),
+                ProjectSecrets = sp.GetService<ProjectSecrets>(),
             });
         services.TryAddEnumerable(ServiceDescriptor.Singleton<INoeShutdownHook, NoeAgentSuspendHook>());
         services.TryAddSingleton<INoeAgentThreadDirectory, LiveAgentThreadDirectory>();

@@ -283,7 +283,6 @@ public sealed partial class NoeServerRunner
         // Web.
         AddInteractiveWeb(services, root, isDemo: false);
         services.AddScoped<INoeProjectCreationService, LiveProjectCreationAdapter>();
-        services.AddScoped<INoeNeedsYouResponder, LiveNeedsYouResponderAdapter>();
         services.AddScoped<INoeProjectFileService, LiveProjectFileService>();
         services.AddScoped<INoeProjectGitService, LiveProjectGitService>();
         services.TryAddSingleton(NoeReviewOptions.FromApiBase(config.GitHub.ApiBase));

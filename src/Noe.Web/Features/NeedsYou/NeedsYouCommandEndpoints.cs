@@ -1,8 +1,10 @@
 using System.Globalization;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
+using Microsoft.Extensions.DependencyInjection;
 using Noe.Contracts.Ui;
 using Noe.Primitives;
+using Noe.Web.Projections.Live;
 using Noe.Web.Streaming;
 
 namespace Noe.Web.Endpoints;
@@ -83,9 +85,9 @@ public static partial class NoeAppEndpoints
                 return NeedsYouConflict("claimed_by_other", current);
             }
 
-            if (c.Live is { } live)
+            if (c.Live is not null)
             {
-                updated = live.UpdateRequest(c.Viewer, current, action, answer);
+                updated = await c.Services.GetRequiredService<LiveUserRequests>().ResolveAsync(c.Viewer, current, action, answer, c.Ct).ConfigureAwait(false);
             }
             else
             {
@@ -127,7 +129,8 @@ public static partial class NoeAppEndpoints
             w.WriteString("state", StateName(resolved.State));
             w.WriteNumber("revision", resolved.Revision);
         }));
-        return await c.PublishCommittedAsync(reply, ct => PublishNeedsYouAsync(c, resolved, ct)).ConfigureAwait(false);
+        return c.Live is not null ? c.Commit(reply)
+            : await c.PublishCommittedAsync(reply, ct => PublishNeedsYouAsync(c, resolved, ct)).ConfigureAwait(false);
     }
 
     private static async ValueTask<CommandReply> CreateRequestAsync(CommandContext c)

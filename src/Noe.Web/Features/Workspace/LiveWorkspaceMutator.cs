@@ -234,6 +234,10 @@ public sealed partial class LiveWorkspaceMutator
 
     internal Posted Post(ViewerContext actor, string threadId, string? command, string fingerprint, string mode, string text,
         bool aside, string? promote, IReadOnlyList<NoeDemoState.Attachment> attachments, bool configured, LiveTurnOptions options) => store.Write(db =>
+        Post(db, actor, threadId, command, fingerprint, mode, text, aside, promote, attachments, configured, options));
+
+    private Posted Post(Unit db, ViewerContext actor, string threadId, string? command, string fingerprint, string mode, string text,
+        bool aside, string? promote, IReadOnlyList<NoeDemoState.Attachment> attachments, bool configured, LiveTurnOptions options)
     {
         var t = RequireThread(db, actor, threadId);
         bool queue = mode is "queue" or "queued";
@@ -316,7 +320,7 @@ public sealed partial class LiveWorkspaceMutator
         SaveReceipt(db, actor, op, command, fingerprint, block);
         db.Audit(actor, queue ? "message.queued" : "message.sent", threadId, now);
         return new Posted(t, block, seq, text, aside, true, DateTimeOffset.FromUnixTimeMilliseconds(now), prompt, options.AutoTriage);
-    });
+    }
 
     /// <summary>
     /// A failed thread keeps a message that could not start for one more try after a restart. A newer turn replaces it.
@@ -410,7 +414,22 @@ public sealed partial class LiveWorkspaceMutator
         return id;
     });
 
-    internal NeedsYouSummary UpdateRequest(ViewerContext actor, NeedsYouSummary current, string action, string? answer) => store.Write(db =>
+    /// <summary>
+    /// Close or claim a request. The answer to a question of a bot is also a message to it, stored in the same transaction.
+    /// </summary>
+    /// <param name="busy">The bot has a running turn, which reads the message.</param>
+    internal (NeedsYouSummary Request, Posted? Message) Resolve(ViewerContext actor, NeedsYouSummary current, string action, string? answer,
+        bool busy, bool configured) => store.Write(db =>
+    {
+        var request = UpdateRequest(db, actor, current, action, answer);
+        if (action != "answer" || current.ThreadId is not { } thread ||
+            db.Text("SELECT reply_mode FROM app_needs_you WHERE id=$0", current.RequestId.Value) is not { } mode) return (request, (Posted?)null);
+        var command = "answer-" + current.RequestId.Value;
+        return (request, Post(db, actor, thread.Value, command, command, busy ? "steer" : "send",
+            $"> {current.Title}\n\n{answer}", false, null, [], configured, new(InteractionMode: mode)));
+    });
+
+    private NeedsYouSummary UpdateRequest(Unit db, ViewerContext actor, NeedsYouSummary current, string action, string? answer)
     {
         if (current.ClaimedByUserId is { } other && other != actor.UserId && !(action == "release" && actor.Role == WorkspaceRole.Owner))
             throw new LiveCommandException("claimed_by_other", 409);
@@ -431,7 +450,7 @@ public sealed partial class LiveWorkspaceMutator
             throw new LiveCommandException("stale_revision", 409);
         db.Audit(actor, "needs_you." + action, current.RequestId.Value, store.Now);
         return current with { State = state, Revision = current.Revision + 1, ClaimedByUserId = claimed ? actor.UserId : null };
-    });
+    }
 
     internal void Set(ViewerContext actor, string key, string value) => store.Write(db =>
     {

@@ -170,6 +170,18 @@
 }
 
 /* The negative margin keeps a full-size touch target without making the badge row taller. */
+.noe-needscard__options {
+  display: grid;
+  gap: var(--noe-space-2);
+  margin-bottom: var(--noe-space-2);
+}
+.noe-needscard__options > button {
+  height: auto;
+  justify-content: flex-start;
+  padding-block: var(--noe-space-2);
+  text-align: start;
+  white-space: normal;
+}
 .noe-needscard__project {
   min-width: 0;
   margin-block: -8px;

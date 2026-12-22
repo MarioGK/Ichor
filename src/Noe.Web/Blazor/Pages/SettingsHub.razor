@@ -26,7 +26,8 @@
         m => $"{m.DisplayName} {m.ProviderKey} {m.ModelId} {(m.SupportsAudioInput ? "audio input" : "")}");
     var repos = FilterRows(State.Workboard?.Repositories, "Project repositories",
         r => $"{r.Alias} {r.Source} {r.DefaultBranch}");
-    var secrets = FilterRows(Workspace?.Secrets, "Vault secrets scope version rotated last used by",
+    // The panel above the list shows the ones that owners manage.
+    var secrets = FilterRows(Workspace?.Secrets.Where(s => s.Scope != SecretScope.Project || !ProjectSecrets.IsName(s.Name)).ToArray(), "Vault secrets scope version rotated last used by",
         s => $"{s.Name} {s.Scope} {s.LastUsedBy}");
     var skills = FilterRows(Workspace?.Skills, "Installed skills",
         s => $"{s.Name} {s.Origin} {s.Version} {s.ShortDigest} {string.Join(" ", s.Permissions)}");

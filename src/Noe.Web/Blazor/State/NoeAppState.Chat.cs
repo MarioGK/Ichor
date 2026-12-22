@@ -60,6 +60,11 @@ public sealed partial class NoeAppState
         b.BlockId, NoeStreamEntryKind.Message, b.CreatedAt, b.AuthorRole, b.AuthorLabel,
         b.ContentMarkdown, b.IsStreaming, b.IsAside, VoiceTier: b.VoiceTier, AudioUrl: b.AudioUrl, Seq: b.Seq);
 
+    /// <summary>What the bot still waits for in this chat.</summary>
+    private IEnumerable<NoeStreamEntry> RequestEntries(ProjectBotSummary project) => NeedsYou
+        .Where(n => n.ThreadId == project.BotThreadId && n.State is NeedsYouState.Open or NeedsYouState.Claimed)
+        .Select(static n => new NoeStreamEntry("ny-" + n.RequestId.Value, NoeStreamEntryKind.NeedsYou, n.CreatedAt, NeedsYou: n));
+
     private async Task LoadTranscriptAsync(ProjectBotSummary project, long generation, CancellationToken ct)
     {
         if (Svc<INoeProjectionReader>() is not { } reader)
@@ -80,11 +85,7 @@ public sealed partial class NoeAppState
                 .Select(ToEntry)
                 .ToList();
 
-            foreach (var request in NeedsYou.Where(n => n.ThreadId == project.BotThreadId
-                && n.State is NeedsYouState.Open or NeedsYouState.Claimed))
-            {
-                entries.Add(new NoeStreamEntry("ny-" + request.RequestId.Value, NoeStreamEntryKind.NeedsYou, request.CreatedAt, NeedsYou: request));
-            }
+            entries.AddRange(RequestEntries(project));
 
             lock (_gate)
             {

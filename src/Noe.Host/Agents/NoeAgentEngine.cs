@@ -106,6 +106,9 @@ public sealed class NoeAgentEngine(
     /// <summary>Finds the project files on them.</summary>
     internal Servers.ProjectCheckouts? Checkouts { get; init; }
 
+    /// <summary>What commands of a project can use by name.</summary>
+    internal ProjectSecrets? ProjectSecrets { get; init; }
+
     private sealed class ThreadSlot
     {
         internal readonly SemaphoreSlim Gate = new(1, 1);
@@ -230,7 +233,8 @@ public sealed class NoeAgentEngine(
 
     /// <param name="canDelegate">The run has workers and a mission. Named to a run without them, a small model searches for them step after step.</param>
     /// <param name="shell">What the run has to know about its shell. Null without one.</param>
-    public string SystemPrompt(string workingDirectory, bool allowWrites, bool hasNoeTools = false, bool hasBotFiles = false, bool canDelegate = false, string? shell = null) => $"""
+    /// <param name="canAsk">The run belongs to a project's bot, so it can ask the user for decisions and secrets.</param>
+    public string SystemPrompt(string workingDirectory, bool allowWrites, bool hasNoeTools = false, bool hasBotFiles = false, bool canDelegate = false, string? shell = null, bool canAsk = false) => $"""
         You are Noe, a software engineering agent working inside one team workspace.
         Working directory: {workingDirectory}
         Tool paths are relative to the working directory and cannot leave it.
@@ -243,6 +247,7 @@ public sealed class NoeAgentEngine(
         {(canDelegate ? "For multi-step work, inspect workboard.list and record the missing steps with mission.plan if it is available: one numbered step for each distinct request, implementation, regression test and verification. When the user adds work, add the missing steps without duplicating existing ones. Update unassigned steps with mission.step.update as you work. Mark steps done only with observed evidence, or failed with the actual blocker. Even though you can read and write files directly, when delegation is available prefer delegating work to workers instead of doing it yourself. Work in parallel by default: split the request into independent steps and give each one to a worker through mission.plan (or delegate_task for a single task). Workers start together, and a step that lists earlier steps in after starts by itself once they are done. Use after only for a real dependency. There is no limit on workers, so split work as far as it is truly independent. Give each worker different files, the expected outcome and how to verify it. Keep a step for yourself only when it is quick, explicitly asks you to do it directly, or needs this conversation. Never poll workers or other bots. Do your own work first, then call task_wait once for workers, or bots.messages once for another project's bot, if this turn needs their results. Otherwise finish the turn: results start a new turn here. When the work needs another project in this workspace, find it with projects.list and use bots.send if it is available."
             : allowWrites ? "Do the work yourself in this turn. This thread has no workers and no mission checklist." : "")}
         {(hasNoeTools ? "Project skills are saved procedures. Read one with skills.read before you follow or change it. When you find a procedure worth repeating, or a skill is wrong or incomplete, save it with skills.save." : "")}
+        {(canAsk ? "Decide small things yourself. When only the user can decide, ask with user.ask. When you need a token, password or key, request it with user.secret and never in the chat. secrets.list shows what is saved. Commands get these in their secrets argument." : "")}
         Never print secrets, tokens or credentials. Be concise and say what you changed.
         """;
 
@@ -264,7 +269,7 @@ public sealed class NoeAgentEngine(
         A deployment restarts Noe. An interrupted turn continues by itself afterwards. Never say that a change is live before repo_status shows it. Use @bot/ for plans and notes.
         """ : "");
 
-    private static string? WithoutSecrets(string? text, string[] secrets) =>
+    private static string? WithoutSecrets(string? text, IEnumerable<string> secrets) =>
         secrets.Where(s => s.Length > 0).Aggregate(text, (current, secret) => current?.Replace(secret, "[redacted]", StringComparison.Ordinal));
 
     /// <summary>No connected server can open the project files.</summary>
@@ -375,14 +380,17 @@ public sealed class NoeAgentEngine(
             var botRoot = botProject is { } project ? BotFilePaths.Resolve(
                 Path.GetDirectoryName(store.Root)!, request.Workspace, project) : null;
             using var starting = CancellationTokenSource.CreateLinkedTokenSource(run.Cancel.Token, _suspend.Token);
-            var secrets = providers.Select(p => p.Credential.Value).OfType<string>().ToArray();
+            var secrets = new ConcurrentBag<string>(providers.Select(p => p.Credential.Value).OfType<string>());
             await using var remote = await OpenRepositoryAsync(request, secrets, publishing: false, starting.Token).ConfigureAwait(false);
             if (remote is not null) remote.HasSteering = () => !unread.IsEmpty;
             var directory = remote?.Directory ?? NoDirectory;
             // The shell checks this again before each command.
             var owner = remote is not null && await request.ToolContext!.AuthorizeAsync(starting.Token).ConfigureAwait(false) is { Role: WorkspaceRole.Owner };
             var shell = !owner || remote is null || Servers is null ? null
-                : new Servers.ServerShell(Servers, request.ToolContext!, remote, request.RunId) { HasSteering = () => !unread.IsEmpty, Used = resumed };
+                : new Servers.ServerShell(Servers, request.ToolContext!, remote, request.RunId, ProjectSecrets,
+                    value => { if (!secrets.Contains(value)) secrets.Add(value); }) { HasSteering = () => !unread.IsEmpty, Used = resumed };
+            // An earlier command can still print one.
+            if (shell is not null) await shell.LoadSecretsAsync(starting.Token).ConfigureAwait(false);
             var authority = new NoeToolAuthority(directory, request.AllowWrites,
                 request.RequireWriteAsync ?? (static _ => Task.CompletedTask),
                 secrets, request.WriteScope, request.Delegation, request.ToolContext, botRoot) {
@@ -390,7 +398,7 @@ public sealed class NoeAgentEngine(
                 };
             var accountPool = Providers.NoeAccountLoadBalancer.ResolvePool(providers, provider, chosen!);
             var context = new NoeRunContext(session, provider.Endpoint(chosen!), provider.Credential,
-                SystemPrompt(directory, request.AllowWrites, request.ToolContext is not null, botRoot is not null, request.Delegation is not null, shell?.Prompt())
+                SystemPrompt(directory, request.AllowWrites, request.ToolContext is not null, botRoot is not null, request.Delegation is not null, shell?.Prompt(), request.ToolContext is { Command: not null } && request.BotProject is null)
                     + (remote is null ? "" : "\n" + (remote.Publishes ? PublishingPrompt(remote.CanPublish, shell is not null) : FilesPrompt(remote))), authority,
                 request.Observer ?? NullAgentObserver.Instance, request.Limits ?? DefaultLimits, run.Steering, request.PinnedMemory,
                 request.ReasoningEffort, () => AdoptReadyCompaction(slot, session),
@@ -512,7 +520,7 @@ public sealed class NoeAgentEngine(
     /// which a turn that continues after a restart needs.
     /// </summary>
     /// <param name="publishing">Only for a project that publishes itself.</param>
-    private async Task<Servers.ServerRepository?> OpenRepositoryAsync(NoeRunRequest request, string[] secrets, bool publishing, CancellationToken ct) =>
+    private async Task<Servers.ServerRepository?> OpenRepositoryAsync(NoeRunRequest request, IReadOnlyCollection<string> secrets, bool publishing, CancellationToken ct) =>
         Servers is { } pool && request.ToolContext is { } tools && tools.Workspace == request.Workspace
             ? await Agents.Servers.ServerRepository.OpenAsync(pool, publishing ? null : Checkouts, Path.GetDirectoryName(store.Root)!, tools, request.WriteScope, secrets, ct).ConfigureAwait(false)
             : null;

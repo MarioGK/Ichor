@@ -30,8 +30,9 @@ internal enum ShellOp
 }
 
 /// <param name="Run">The turn that started the command.</param>
+/// <param name="Secrets">Variables for the command alone. They are not written to its folder.</param>
 internal sealed record ShellCall(ShellOp Op, string Id, string? Command = null, string? Directory = null, int WaitMs = 0,
-    string? Thread = null, string? Run = null);
+    string? Thread = null, string? Run = null, IReadOnlyDictionary<string, string>? Secrets = null);
 
 /// <summary>A command as its server sees it now.</summary>
 /// <param name="ExitCode">Null while it runs, and when it was ended from outside.</param>
@@ -164,6 +165,7 @@ internal sealed partial class WorkerShell
         start.Environment["TERM"] = "dumb";
         start.Environment["PAGER"] = start.Environment["GIT_PAGER"] = "cat";
         start.Environment["GIT_TERMINAL_PROMPT"] = "0";
+        foreach (var (name, value) in call.Secrets ?? new Dictionary<string, string>()) start.Environment[name] = value;
         using var launcher = Process.Start(start) ?? throw new IOException("Cannot start bash.");
         launcher.StandardInput.Close();
         await launcher.WaitForExitAsync(CancellationToken.None);

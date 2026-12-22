@@ -4,7 +4,7 @@
 
 <div class="noe-stack">
     <div class="noe-settings__toolbar">
-        <p class="noe-help noe-settings__helpicon"><NoeIcon Name="eye-off" Size="NoeSize.Xs" />Store secrets for this workspace. Saved values stay hidden.</p>
+        <p class="noe-help noe-settings__helpicon"><NoeIcon Name="eye-off" Size="NoeSize.Xs" />Bots only know the names of the secrets you let them use. Their commands get the values, and Noe hides them in the output.</p>
         @if (!_editorOpen && !IsEmpty)
         {
             <BbButton Class="noe-blz-touch" Disabled="_loading" OnClick="() => OpenEditor(null)">
@@ -30,6 +30,20 @@
                     {
                         <BbFieldDescription Id="noe-vault-value-help">You can paste a single NAME=value assignment to fill both fields.</BbFieldDescription>
                     }
+                </BbField>
+                <BbField>
+                    <BbFieldLabel For="noe-vault-use">Who can use it</BbFieldLabel>
+                    <BbNativeSelect TValue="string" Id="noe-vault-use" @bind-Value="_use" Disabled="@(_replacement?.Project is not null || _saving)">
+                        @if (_replacement?.Project is null)
+                        {
+                            <option value="@AllBots">Bots of all projects</option>
+                            <option value="@NoBot">No bot, only store it</option>
+                        }
+                        @foreach (var project in State.Projects.Where(p => _replacement is null || p.ProjectId == _replacement.Project))
+                        {
+                            <option value="@project.ProjectId.Value">Bot of @project.Name</option>
+                        }
+                    </BbNativeSelect>
                 </BbField>
             </div>
             <div class="noe-settings__formactions">
@@ -58,7 +72,7 @@
     }
     else if (_rows.Count == 0 && _error is null)
     {
-        <SettingsEmptyState Kind="vault" Icon="key-round" Title="No workspace secrets yet"
+        <SettingsEmptyState Kind="vault" Icon="key-round" Title="No secrets yet"
                             Body="Add a secret to keep its value out of project files and conversations.">
             @if (!_editorOpen)
             {
@@ -73,17 +87,26 @@
         {
             <p class="noe-help noe-settings__helpicon" role="status"><NoeIcon Name="search-x" Size="NoeSize.Xs" />No secrets match your search.</p>
         }
-        <div class="noe-grid-auto" role="list" aria-label="Workspace secrets">
-            @foreach (var secret in FilteredRows)
+        <div class="noe-grid-auto" role="list" aria-label="Secrets">
+            @foreach (var entry in FilteredRows)
             {
+                var secret = entry.Secret;
                 <SettingsItem Icon="key-round" Title="@secret.Name" Mono="true" @key="secret.SecretId">
                     <ChildContent>
+                        <span class="noe-meta__item"><NoeIcon Name="@(entry.Usable ? "bot" : "lock")" Size="NoeSize.Xs" />@UseLabel(entry)</span>
                         <span class="noe-blz-mono">v@(secret.Version)</span>
                         <span class="noe-meta__item"><NoeIcon Name="history" Size="NoeSize.Xs" />Updated <time class="noe-num" datetime="@secret.UpdatedAt.ToString("O", CultureInfo.InvariantCulture)">@LocalTime.Format(secret.UpdatedAt, "d", CultureInfo.CurrentCulture)</time></span>
                     </ChildContent>
                     <Actions>
                         <BbButton Variant="ButtonVariant.Outline" Size="ButtonSize.Small" Class="noe-blz-touch" AriaLabel="@($"Replace {secret.Name}")"
-                                  OnClick="() => OpenEditor(secret)" Disabled="_editorOpen"><NoeIcon Name="key-round" Size="NoeSize.Xs" />Replace</BbButton>
+                                  OnClick="() => OpenEditor(entry)" Disabled="_editorOpen"><NoeIcon Name="key-round" Size="NoeSize.Xs" />Replace</BbButton>
+                        @if (entry.Project is null)
+                        {
+                            <BbButton Variant="ButtonVariant.Ghost" Size="ButtonSize.Small" Class="noe-blz-touch" Disabled="_saving"
+                                      AriaLabel="@($"{(entry.Usable ? "Stop sharing with bots:" : "Share with bots:")} {secret.Name}")" OnClick="() => ShareAsync(entry)">@(entry.Usable ? "Stop sharing" : "Share with bots")</BbButton>
+                        }
+                        <BbButton Variant="ButtonVariant.Ghost" Size="ButtonSize.Icon" Class="noe-blz-touch" AriaLabel="@($"Delete {secret.Name}")"
+                                  Disabled="_saving" OnClick="() => _deleting = entry"><NoeIcon Name="trash-2" Size="NoeSize.Sm" /></BbButton>
                     </Actions>
                 </SettingsItem>
             }
@@ -91,11 +114,26 @@
     }
 </div>
 
+<BbAlertDialog Open="@(_deleting is not null)" OpenChanged="@(open => { if (!open && !_saving) _deleting = null; })">
+    <BbAlertDialogContent>
+        <BbAlertDialogHeader>
+            <BbAlertDialogTitle>Delete @_deleting?.Secret.Name?</BbAlertDialogTitle>
+            <BbAlertDialogDescription>Commands that need it stop working. You cannot get the value back.</BbAlertDialogDescription>
+        </BbAlertDialogHeader>
+        <BbAlertDialogFooter>
+            <BbButton Variant="ButtonVariant.Outline" Disabled="_saving" OnClick="() => _deleting = null">Cancel</BbButton>
+            <BbButton Variant="ButtonVariant.Destructive" Loading="_saving" OnClick="DeleteAsync"><NoeIcon Name="trash-2" Size="NoeSize.Sm" />Delete secret</BbButton>
+        </BbAlertDialogFooter>
+    </BbAlertDialogContent>
+</BbAlertDialog>
+
 @code {
+    private const string AllBots = "all", NoBot = "none";
     private static readonly IReadOnlySet<NoeStateArea> NoAreas = new HashSet<NoeStateArea>();
 
-    private IReadOnlyList<SecretMetadata> _rows = [];
-    private SecretId? _replacement;
+    private IReadOnlyList<VaultEntry> _rows = [];
+    private VaultEntry? _replacement, _deleting;
+    private string _use = AllBots;
     private string _name = "", _value = "", _filter = "";
     private string? _error;
     private bool _editorOpen, _loading = true, _saving;
@@ -105,8 +143,11 @@
     /// <summary>The empty state shows its own Add secret action, so the toolbar keeps one primary action at a time.</summary>
     private bool IsEmpty => !_loading && _rows.Count == 0 && _error is null;
 
-    private IEnumerable<SecretMetadata> FilteredRows =>
-        _rows.Where(s => s.Name.Contains(_filter.Trim(), StringComparison.OrdinalIgnoreCase));
+    private string UseLabel(VaultEntry entry) => entry.Project is { } project
+        ? State.Projects.FirstOrDefault(p => p.ProjectId == project)?.Name ?? "One project" : entry.Usable ? "All projects" : "Not for bots";
+
+    private IEnumerable<VaultEntry> FilteredRows =>
+        _rows.Where(s => s.Secret.Name.Contains(_filter.Trim(), StringComparison.OrdinalIgnoreCase));
 
     protected override async Task OnInitializedAsync()
     {
@@ -114,7 +155,7 @@
         {
             if (State.Viewer is { } viewer && Optional<WorkspaceVaultSettings>() is { } vault &&
                 Optional<NoeCircuitContext>() is { } circuit)
-                _rows = await vault.ListAsync(viewer, actor: await circuit.GetValidatedPrincipalAsync());
+                _rows = Sorted(await vault.ListAsync(viewer, actor: await circuit.GetValidatedPrincipalAsync()));
         }
         catch (Exception ex) when (ex is not (OutOfMemoryException or OperationCanceledException))
         {
@@ -123,10 +164,14 @@
         finally { _loading = false; }
     }
 
-    private void OpenEditor(SecretMetadata? replacement)
+    private static VaultEntry[] Sorted(IEnumerable<VaultEntry> rows) =>
+        [.. rows.OrderBy(static r => r.Secret.Name, StringComparer.OrdinalIgnoreCase).ThenBy(static r => r.Project?.Value, StringComparer.Ordinal)];
+
+    private void OpenEditor(VaultEntry? replacement)
     {
-        _replacement = replacement?.SecretId;
-        _name = replacement?.Name ?? "";
+        _replacement = replacement;
+        _name = replacement?.Secret.Name ?? "";
+        _use = replacement is null ? AllBots : replacement.Project?.Value ?? (replacement.Usable ? AllBots : NoBot);
         _value = "";
         _error = null;
         _editorOpen = true;
@@ -164,12 +209,67 @@
             return;
         DetectAssignment();
         _error = null;
-        if (string.IsNullOrWhiteSpace(_name) || _value.Length == 0)
+        var name = _name.Trim();
+        if (name.Length == 0 || _value.Length == 0)
         {
             _error = "Enter a name and secret value.";
             return;
         }
+        if (_use != NoBot && !ProjectSecrets.IsName(name))
+        {
+            _error = "Commands need a name of letters, digits and underscores that does not start with a digit.";
+            return;
+        }
+        if (_use != NoBot && _value.Trim().Length < ProjectSecrets.MinLength)
+        {
+            _error = $"Use at least {ProjectSecrets.MinLength} characters. Noe cannot hide shorter values in the output of a command.";
+            return;
+        }
 
+        await ChangeAsync(viewer, async (current, actor) =>
+        {
+            var replaced = _replacement?.Secret.SecretId;
+            VaultEntry saved;
+            if (_use is AllBots or NoBot)
+            {
+                saved = new(await vault.SaveAsync(current, name, _value, replaced, actor: actor), null, _use == AllBots);
+                await vault.ShareAsync(current, name, saved.Usable, actor: actor);
+            }
+            else
+            {
+                var project = new ProjectId(_use);
+                saved = new(await vault.SaveForProjectAsync(current, project, name, _value, replaced, actor: actor), project, true);
+            }
+            _rows = Sorted(_rows.Where(r => r.Secret.SecretId != saved.Secret.SecretId && r.Secret.SecretId != replaced).Append(saved));
+            CloseEditor();
+            State.ShowToast("success", replaced is null ? "Secret saved" : "Secret replaced", null);
+        });
+        _value = "";
+    }
+
+    private Task ShareAsync(VaultEntry entry) => State.Viewer is not { } viewer || Optional<WorkspaceVaultSettings>() is not { } vault ? Task.CompletedTask
+        : ChangeAsync(viewer, async (current, actor) =>
+        {
+            await vault.ShareAsync(current, entry.Secret.Name, !entry.Usable, actor: actor);
+            _rows = Sorted(_rows.Select(r => r == entry ? r with { Usable = !r.Usable } : r));
+        });
+
+    private async Task DeleteAsync()
+    {
+        if (_deleting is not { } entry || State.Viewer is not { } viewer || Optional<WorkspaceVaultSettings>() is not { } vault) return;
+        await ChangeAsync(viewer, async (current, actor) =>
+        {
+            await vault.DeleteAsync(current, entry, actor: actor);
+            _rows = [.. _rows.Where(r => r != entry)];
+            State.ShowToast("success", "Secret deleted", null);
+        });
+        _deleting = null;
+    }
+
+    private async Task ChangeAsync(ViewerContext viewer, Func<ViewerContext, Principal?, Task> change)
+    {
+        if (_saving) return;
+        _error = null;
         _saving = true;
         try
         {
@@ -179,15 +279,7 @@
                 State.CurrentWorkspaceId != viewer.WorkspaceId.Value)
                 throw new UnauthorizedAccessException();
 
-            var actor = await circuit.GetValidatedPrincipalAsync();
-            var saved = await vault.SaveAsync(current, _name.Trim(), _value, _replacement, actor: actor);
-            if (State.CurrentWorkspaceId != current.WorkspaceId.Value)
-                return;
-            _rows = _rows.Where(r => r.SecretId != saved.SecretId && r.SecretId != _replacement).Append(saved)
-                .OrderBy(r => r.Name, StringComparer.OrdinalIgnoreCase).ToArray();
-            var replaced = _replacement is not null;
-            CloseEditor();
-            State.ShowToast("success", replaced ? "Secret replaced" : "Secret saved", null);
+            await change(current, await circuit.GetValidatedPrincipalAsync());
         }
         catch (UnauthorizedAccessException)
         {
@@ -197,20 +289,19 @@
         {
             _error = ex.Message switch
             {
-                "invalid_secret_name" => "Enter a valid secret name.",
+                "invalid_secret_name" => "Commands cannot use a secret with this name. Use letters, digits and underscores.",
                 "invalid_secret_value" => "Enter a valid secret value.",
                 "secret_already_exists" => "That name already exists. Cancel and choose Replace to update it.",
                 "secret_not_found" => "This secret no longer exists. Reopen Vault to refresh the list.",
-                _ => "Couldn’t save the secret. Try again.",
+                _ => "Couldn’t change the secret. Try again.",
             };
         }
         catch (Exception ex) when (ex is not (OutOfMemoryException or OperationCanceledException))
         {
-            _error = "Couldn’t save the secret. Try again.";
+            _error = "Couldn’t change the secret. Try again.";
         }
         finally
         {
-            _value = "";
             _saving = false;
         }
     }

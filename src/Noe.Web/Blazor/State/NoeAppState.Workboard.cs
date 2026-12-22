@@ -113,7 +113,7 @@ public sealed partial class NoeAppState
             {
                 if (LiveNeedsYouResponderAdapter.FindOpenRequest(store, viewer.WorkspaceId, requestId) is { } pending)
                 {
-                    mutator.UpdateRequest(viewer, pending, "approve", "Approved.");
+                    mutator.Resolve(viewer, pending, "approve", "Approved.", busy: false, configured: false);
                     MarkNeedsYouResolvedLocally(requestId);
                 }
             }
