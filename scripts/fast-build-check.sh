@@ -51,7 +51,12 @@ require_pattern "Restore layer runs dotnet restore for linux-x64" 'dotnet restor
 require_pattern "Publish uses --no-restore" '--no-restore' "${CONTAINERFILE}"
 require_pattern "Publish uses --no-self-contained" '--no-self-contained' "${CONTAINERFILE}"
 require_pattern "Publish enables PublishReadyToRun=true" 'PublishReadyToRun=true' "${CONTAINERFILE}"
-require_pattern "Publish stamps InformationalVersion with NOE_BUILD_VERSION" 'InformationalVersion="\$\{NOE_BUILD_VERSION\}"' "${CONTAINERFILE}"
+require_pattern "Publish stamps the host with NOE_BUILD_VERSION" 'NoeBuildVersion="\$\{NOE_BUILD_VERSION\}"' "${CONTAINERFILE}"
+if sed -n '/^FROM base AS runtime$/,$p' "${CONTAINERFILE}" | grep -q '^RUN '; then
+  fail "Runtime stage must not use RUN: it would unpack the whole base image in CI"
+else
+  pass "Runtime stage only adds files and metadata to the base"
+fi
 
 restore_line="$(grep -nE 'dotnet restore src/Noe\.Host/Noe\.Host\.csproj' "${CONTAINERFILE}" | head -n 1 | cut -d: -f1 || true)"
 copy_src_line="$(grep -nE '^COPY src/ \./src/$' "${CONTAINERFILE}" | head -n 1 | cut -d: -f1 || true)"

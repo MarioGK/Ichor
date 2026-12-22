@@ -11,12 +11,21 @@ Fast, layer-cached OCI builds and incremental deploys for `noe-brain` on HomeLab
    dotnet restore src/Noe.Host/Noe.Host.csproj -r linux-x64
    ```
    Code-only edits (`*.cs`, `*.razor`, `*.css`, `*.js`) hit this cached layer and skip NuGet restore completely.
-2. **Layer 2 (ReadyToRun publish):** Copies `src/` and runs `dotnet publish src/Noe.Host/Noe.Host.csproj -c Release -r linux-x64 --no-restore --no-self-contained -p:PublishReadyToRun=true -p:InformationalVersion="${NOE_BUILD_VERSION}" -o /app/publish`.
+2. **Layer 2 (ReadyToRun publish):** Copies `src/` and runs `dotnet publish src/Noe.Host/Noe.Host.csproj -c Release -r linux-x64 --no-restore --no-self-contained -p:PublishReadyToRun=true -p:NoeBuildVersion="${NOE_BUILD_VERSION}" -o /app/publish`.
 3. **Provider CLIs.** A separate build stage fetches and verifies the official Codex executable. The public image omits the Claude Code binary. If no host executable is mounted, **Sign in with Claude** downloads the pinned official release into the private server volume and checks its SHA-256 before installation. The initial sign-in needs HTTPS access to Anthropic and enough disk space for the binary. The image contains no provider accounts. See [workspace setup](quickstart-homelab.md#connect-a-workspace-model).
-4. **Runtime stage:** Lean `aspnet:11.0.0-resolute` image with `git`, `ca-certificates`, and `curl`, running as non-root `noe` (`UID=1654`, `GID=1654` to match the HomeLab Incus idmap convention). Probes `http://127.0.0.1:8080/_noe/livez` and launches:
+4. **Base and runtime stages:** The base holds everything that does not depend on the commit. The runtime stage adds the application and its version, and must not use `RUN`. Lean `aspnet:11.0.0-resolute` image with `git`, `ca-certificates`, and `curl`, running as non-root `noe` (`UID=1654`, `GID=1654` to match the HomeLab Incus idmap convention). Probes `http://127.0.0.1:8080/_noe/livez` and launches:
    ```bash
    /app/noe up --bind 0.0.0.0 --port 8080 --data-dir /data
    ```
+
+### How CI stays fast
+
+A commit on `main` should be live in under five minutes. GitHub runs `checks`, `test` and `build` at the same time, and commits never queue behind each other.
+
+- **Saved build output.** `test` and `build` restore `artifacts/` from an earlier commit. A checkout makes every file look new to MSBuild, so [`scripts/build-cache.py`](../scripts/build-cache.py) compares contents and gives unchanged files an old date. Only changed projects and the projects that use them compile again.
+- **One project carries the version.** Set it with `-p:NoeBuildVersion`. `InformationalVersion`, or a commit ID from Git, would recompile every project for each commit.
+- **Prepared base image.** `ghcr.io/mariogk/noe-brain:base-<week>-<hash of docker/>` holds the system packages and Codex. CI builds it when it is missing and passes it to the Containerfile as the named context `base`. The published application is the named context `build`.
+- **Weekly fresh start.** The week number is part of both names, so stale output and old packages last a week at most. A run early on Monday prepares the new week. A change to `ci.yml`, `global.json` or `Directory.Build.props` also starts afresh. The first run after such a change takes several minutes longer.
 
 ### Build Arguments
 
@@ -24,7 +33,7 @@ Fast, layer-cached OCI builds and incremental deploys for `noe-brain` on HomeLab
 |---|---|---|
 | `SDK_IMAGE` | `registry.mariogk.com/mcr/dotnet/sdk:11.0.100-resolute` | Harbor-mirrored .NET 11 SDK |
 | `RUNTIME_IMAGE` | `registry.mariogk.com/mcr/dotnet/aspnet:11.0.0-resolute` | Harbor-mirrored ASP.NET 11 runtime |
-| `NOE_BUILD_VERSION` | `dev` | Stamped into `InformationalVersion` and runtime `ENV NOE_BUILD_VERSION` |
+| `NOE_BUILD_VERSION` | `dev` | Stamped into the host's `InformationalVersion` and runtime `ENV NOE_BUILD_VERSION` |
 
 ## Pre-Flight Check
 

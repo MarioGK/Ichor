@@ -41,9 +41,10 @@ public static class NoeSchemaMetadata
     public static IReadOnlyList<string> CompanionStoreTableNames { get; } =
         ["pending_authority_commands", "authority_local_state", "handler_calls", "github_inbox_deliveries"];
 
-    /// <summary>Informational version of <c>Noe.Data</c>, recorded as <c>app_version</c>.</summary>
+    /// <summary>The deployed build, or the version of <c>Noe.Data</c> outside an image. Recorded as <c>app_version</c>.</summary>
     public static string AppVersion { get; } =
-        typeof(NoeSchemaMetadata).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion
+        (Environment.GetEnvironmentVariable("NOE_BUILD_VERSION") is { Length: > 0 } build ? build : null)
+        ?? typeof(NoeSchemaMetadata).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion
         ?? typeof(NoeSchemaMetadata).Assembly.GetName().Version?.ToString()
         ?? "0.0.0";
 }
