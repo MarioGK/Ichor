@@ -1082,7 +1082,9 @@ public sealed partial class BlazorUiComponentsTests
         Assert.Contains("jetbrains-mono-latin-wght-normal.woff2\" as=\"font\"", app, StringComparison.Ordinal);
         Assert.Contains("<Noe.Web.Assets.NoeStylesheets />", app, StringComparison.Ordinal);
         Assert.Contains("<link rel=\"manifest\" href=\"/manifest.webmanifest\" />", app, StringComparison.Ordinal);
-        Assert.Contains("<link rel=\"apple-touch-icon\" href=\"/icons/icon-192.png\" />", app, StringComparison.Ordinal);
+        Assert.Contains("<link rel=\"apple-touch-icon\" sizes=\"180x180\" href=\"/icons/apple-touch-icon.png\" />", app, StringComparison.Ordinal);
+        Assert.Contains("<meta name=\"apple-mobile-web-app-capable\" content=\"yes\" />", app, StringComparison.Ordinal);
+        Assert.Contains("<meta name=\"mobile-web-app-capable\" content=\"yes\" />", app, StringComparison.Ordinal);
         Assert.Contains("href=\"/favicon.ico\"", app, StringComparison.Ordinal);
         Assert.Contains("<meta name=\"noe-build-version\" content=\"@BuildVersion\" />", app, StringComparison.Ordinal);
         Assert.Contains("<script src=\"_framework/blazor.web.js\" autostart=\"false\"></script>", app, StringComparison.Ordinal);

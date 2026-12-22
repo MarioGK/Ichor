@@ -1027,12 +1027,27 @@ public sealed partial class NoeServerRunner : INoeServerRunner
         contentTypes.Mappings[".ttf"] = "font/ttf";
         contentTypes.Mappings[".ts"] = "text/plain";
         contentTypes.Mappings[".wasm"] = "application/wasm";
+        contentTypes.Mappings[".webmanifest"] = "application/manifest+json";
         var aliases = new RootAliasFileProvider(app.Environment.WebRootFileProvider, WebStaticAssetsBase, RootStaticAssetPrefixes);
         app.UseStaticFiles(new StaticFileOptions
         {
             ContentTypeProvider = contentTypes,
             FileProvider = aliases,
-            OnPrepareResponse = static file => file.Context.Response.Headers.CacheControl = StaticCacheControl(file.Context.Request.Path),
+            OnPrepareResponse = static file =>
+            {
+                var path = file.Context.Request.Path;
+                var headers = file.Context.Response.Headers;
+                headers.CacheControl = StaticCacheControl(path);
+                if (path.Equals("/sw.js", StringComparison.Ordinal))
+                {
+                    headers["Service-Worker-Allowed"] = "/";
+                    headers["X-Content-Type-Options"] = "nosniff";
+                }
+                else if (path.Equals("/manifest.webmanifest", StringComparison.Ordinal))
+                {
+                    headers["X-Content-Type-Options"] = "nosniff";
+                }
+            },
         });
 
         // Development links each sheet, so an edit shows on the next reload.

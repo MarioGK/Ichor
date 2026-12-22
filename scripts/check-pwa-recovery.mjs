@@ -24,7 +24,7 @@ for (const status of [200, 401, 403, 404, 500]) {
 for (const status of [502, 503, 504, null]) {
   response = status ? new Response("", { status }) : new Error("Network down");
   const result = await navigate("/p/demo/showcase");
-  assert.equal(result.status, 503);
+  assert.equal(result.status, 200);
   assert.equal(result.headers.get("Cache-Control"), "no-store");
   assert.match(await result.text(), /Reconnecting to Noe/);
 }

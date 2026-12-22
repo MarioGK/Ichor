@@ -12,6 +12,14 @@
   ],
   "background_color": "#111113",
   "theme_color": "#111113",
+  "prefer_related_applications": false,
+  "categories": [
+    "developer tools",
+    "productivity"
+  ],
+  "launch_handler": {
+    "client_mode": "focus-existing"
+  },
   "icons": [
     {
       "src": "/icons/icon-192.png",
@@ -26,6 +34,12 @@
       "purpose": "any"
     },
     {
+      "src": "/icons/icon-maskable-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "maskable"
+    },
+    {
       "src": "/icons/icon-maskable-512.png",
       "sizes": "512x512",
       "type": "image/png",
@@ -38,18 +52,61 @@
       "purpose": "any"
     }
   ],
+  "screenshots": [
+    {
+      "src": "/icons/screenshot-wide.png",
+      "sizes": "1280x720",
+      "type": "image/png",
+      "form_factor": "wide",
+      "label": "Noe workspace on desktop"
+    },
+    {
+      "src": "/icons/screenshot-narrow.png",
+      "sizes": "540x960",
+      "type": "image/png",
+      "form_factor": "narrow",
+      "label": "Noe workspace on mobile"
+    }
+  ],
   "shortcuts": [
     {
       "name": "Inbox",
-      "url": "/"
+      "short_name": "Inbox",
+      "description": "Open your Needs You inbox",
+      "url": "/",
+      "icons": [
+        {
+          "src": "/icons/icon-192.png",
+          "sizes": "192x192",
+          "type": "image/png"
+        }
+      ]
     },
     {
       "name": "Models",
-      "url": "/settings/team"
+      "short_name": "Models",
+      "description": "Manage workspace models and subscriptions",
+      "url": "/settings/team",
+      "icons": [
+        {
+          "src": "/icons/icon-192.png",
+          "sizes": "192x192",
+          "type": "image/png"
+        }
+      ]
     },
     {
       "name": "Fleet",
-      "url": "/settings/fleet"
+      "short_name": "Fleet",
+      "description": "View fleet servers and spend",
+      "url": "/settings/fleet",
+      "icons": [
+        {
+          "src": "/icons/icon-192.png",
+          "sizes": "192x192",
+          "type": "image/png"
+        }
+      ]
     }
   ]
 }

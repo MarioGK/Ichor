@@ -640,6 +640,10 @@
   opacity: 0.7;
 }
 
+.noe-team__menuitem[hidden] {
+  display: none;
+}
+
 .noe-team__menuitem > .noe-icon {
   flex: none;
   color: var(--noe-text-faint);
@@ -1399,6 +1403,25 @@
     bottom: max(var(--noe-space-4), env(safe-area-inset-bottom));
     left: max(var(--noe-space-4), env(safe-area-inset-left));
     width: auto;
+  }
+}
+
+@media (display-mode: window-controls-overlay) {
+  .noe-app {
+    padding-top: env(titlebar-area-height, 0px);
+  }
+
+  .noe-app::before {
+    content: "";
+    position: fixed;
+    top: 0;
+    left: env(titlebar-area-x, 0px);
+    width: env(titlebar-area-width, 100%);
+    height: env(titlebar-area-height, 0px);
+    z-index: var(--noe-z-header);
+    background: var(--noe-rail);
+    -webkit-app-region: drag;
+    app-region: drag;
   }
 }
 

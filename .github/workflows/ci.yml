@@ -115,6 +115,7 @@ jobs:
           node scripts/check-pwa-share.mjs
           node scripts/check-pwa-inbox.mjs
           node scripts/check-pwa-recovery.mjs
+          node scripts/check-pwa-install.mjs
 
       - name: Check THIRD_PARTY_NOTICES.md freshness
         shell: bash

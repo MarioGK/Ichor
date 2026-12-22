@@ -130,6 +130,10 @@
                     <span>Manage subscriptions &amp; models</span>
                     <NoeIcon Name="chevron-right" Size="NoeSize.Xs" Class="noe-team__trail" />
                 </a>
+                <button type="button" class="noe-team__menuitem" hidden @ref="_installButton">
+                    <NoeIcon Name="download" Size="NoeSize.Sm" />
+                    <span>Install Noe</span>
+                </button>
                 @if (!State.IsDemo)
                 {
                     <button type="button" class="noe-team__menuitem noe-team__signout" disabled="@_signingOut" @onclick="SignOutAsync">
@@ -142,6 +146,13 @@
     };
 
     private bool _signingOut;
+    private ElementReference _installButton;
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if ((_open || InitiallyOpen) && _installButton.Context is not null)
+            await InvokeModuleVoidAsync("/js/noe-pwa.js", "bindInstallMenuItem", _installButton);
+    }
 
     /// <summary>Posts /auth/logout (CSRF header) from noe-ui.js, which then loads the sign-in page.</summary>
     private async Task SignOutAsync()
