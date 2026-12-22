@@ -1038,6 +1038,7 @@ main[tabindex="-1"]:focus:not(:focus-visible) {
 
 #components-reconnect-modal.noe-reconnect {
   width: min(420px, calc(100vw - 32px));
+  margin: auto;
   padding: 0;
   border: 0;
   border-radius: var(--noe-radius-lg);
