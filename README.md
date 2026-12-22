@@ -16,7 +16,7 @@
 
 ## Using Noe
 
-Open **Settings → Team & Models** from the gear at the bottom of the inbox. An owner can connect a provider and select defaults for the current workspace. A new workspace starts without a provider. See the [homelab guide](docs/quickstart-homelab.md) for CLI account setup.
+Switch or create workspaces from the menu at the top of the sidebar (or `g 1`–`g 9` and `g c`). Open **Settings → Models** at the bottom of the sidebar. An owner can connect a provider and select defaults for the current workspace. A new workspace starts without a provider. See the [homelab guide](docs/quickstart-homelab.md) for CLI account setup.
 
 The native runtime streams model replies and can list, search, read and edit project files. Plan mode is read-only. Running builds and tests from inside an agent requires a future sandbox execution service. See the [T3 Code feature inventory](docs/t3-feature-parity.md) for supported features and remaining gaps.
 
@@ -28,7 +28,7 @@ The native runtime streams model replies and can list, search, read and edit pro
 2. **SQLite is the queue, the stream, and the ledger.** `noe.db` (`WAL`, `synchronous=FULL`, group-committed) holds authoritative state, durable queues (`Noe.Queues`), and the execution ledger (`Noe.Ledger`). `noe-stream.db` (`WAL`, `synchronous=NORMAL`) holds the hot UI ring. A post-commit `CommitNotifier` delivers changes in under 1 ms in-process with zero polling.
 3. **Trusted policy & multi-team isolation.** Each **Team (= Workspace)** owns its own AES-256-GCM Vault-encrypted provider subscriptions, isolated CLI directories, and enabled model catalog via `TeamSubscriptionService` and `NoeAgentEngine`. Agents and automation act autonomously only within capabilities granted by policy evaluated from the **trusted base revision** and admin settings—never from an untrusted PR head.
 4. **Multiplayer by construction.** Teammates on the same NetBird mesh share workspaces and Project Bots in real time as `owner`, `collaborator`, or `viewer`. Every command, event, effect, and audit row carries `actorUserId`, `runAsPolicy`, and `authorityTerm`.
-5. **Full web-native Blazor SSR + SignalR OLED UI.** Pages render with **Blazor SSR + Interactive Server** (`/_blazor`) backed by the authenticated SignalR hub (`/hubs/noe`) and `NoeRealtimeBroker`, self-hosted **Monaco Editor 0.58.0** for C# & Markdown editing/diff/syntax highlighting, and a dark inbox with a project rail and a Settings gear. Installable as an online-only PWA (`manifest.webmanifest`, network-only `sw.js`, auto-refresh via `/_noe/version`) with no native desktop shell, no WASM runtime, and no Node build step.
+5. **Full web-native Blazor SSR + SignalR OLED UI.** Pages render with **Blazor SSR + Interactive Server** (`/_blazor`) backed by the authenticated SignalR hub (`/hubs/noe`) and `NoeRealtimeBroker`, self-hosted **Monaco Editor 0.58.0** for C# & Markdown editing/diff/syntax highlighting, and a dark inbox with a workspace switcher, project rail and Settings. Installable as an online-only PWA (`manifest.webmanifest`, network-only `sw.js`, auto-refresh via `/_noe/version`) with no native desktop shell, no WASM runtime, and no Node build step.
 
 ## Architecture at a Glance
 

@@ -5,7 +5,7 @@
   color: var(--noe-text);
 }
 .noe-app__sectionhead h2, .noe-settings-group { font-size: 12px; font-weight: 500; letter-spacing: 0; color: var(--noe-text-faint); }
-.noe-rail-row, .noe-rail-gear, .noe-settings .noe-settings__tab {
+.noe-rail-row, .noe-settings .noe-settings__tab {
   display: flex;
   align-items: center;
   gap: 10px;
@@ -20,15 +20,13 @@
 }
 .noe-rail-row .noe-icon, .noe-settings__tab .noe-icon { color: var(--noe-text-faint); flex: none; }
 .noe-inbox-count { padding: 0 6px; border-radius: 5px; font-size: 12px; color: var(--noe-needs-you); background: #392b20; }
-.noe-rail-row:hover, .noe-rail-gear:hover, .noe-settings__tab:hover, .noe-app__footer .noe-team__current:hover {
+.noe-rail-row:hover, .noe-settings__tab:hover, .noe-team__current:hover {
   color: var(--noe-text); background: var(--noe-surface-hover);
 }
-.noe-rail-row.is-active, .noe-rail-gear.is-active, .noe-settings .noe-settings__tab.is-active {
+.noe-rail-row.is-active, .noe-settings .noe-settings__tab.is-active {
   background: var(--noe-surface-3); color: var(--noe-text); box-shadow: none;
 }
-.noe-app__footer .noe-team__create .noe-btn { width: auto; }
-.noe-rail-gear { justify-content: center; width: 36px; height: 36px; }
-.noe-app :is(.noe-rail-row,.noe-rail-gear,.noe-settings__tab,.noe-homebot):focus-visible { outline: 2px solid var(--noe-action); outline-offset: -2px; }
+.noe-app :is(.noe-rail-row,.noe-settings__tab,.noe-homebot):focus-visible { outline: 2px solid var(--noe-action); outline-offset: -2px; }
 .noe-settings .noe-settings__body .noe-settings__head { display: grid; grid-template-columns: 1fr auto; gap: 4px 8px; margin-bottom: 16px; }
 .noe-settings__body .noe-settings__head p { grid-row: 2; }
 .noe-settings__body .noe-settings__head button { grid-area: 1 / 2 / 3 / 3; }
@@ -37,7 +35,7 @@
   .noe-app__nav .noe-rail-row, .noe-settings .noe-settings__tab { min-height: 44px; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .noe-rail-row, .noe-rail-gear, .noe-rail-chevron, .noe-settings .noe-settings__tab { transition: none; }
+  .noe-rail-row, .noe-rail-chevron, .noe-settings .noe-settings__tab { transition: none; }
 }
 
 .noe-app h1[tabindex="-1"]:focus { outline: none; }

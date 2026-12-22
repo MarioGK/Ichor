@@ -19,7 +19,7 @@
 </SectionContent>
 
 @{
-    var teams = FilterRows(State.Teams, "Teams workspaces create team switch account", t => $"{t.Name} {t.MyRole}");
+    var teams = FilterRows(State.Teams, "Teams workspaces new create workspace switch account", t => $"{t.Name} {t.MyRole}");
     var providers = FilterRows(Subscriptions, "Team provider subscriptions shared limits quota usage reset windows credentials display name base URL login sign in OpenAI Gemini Claude Codex Antigravity OpenCode Google Anthropic Mistral xAI API key",
         s => $"{s.DisplayName} {s.ProviderKey} {s.ProviderType} {KindLabel(s.Kind)} {s.ApiBaseUrl}");
     var models = FilterRows(State.Catalog?.EnabledModels, "Models enabled models & defaults bot coding compaction",
@@ -402,11 +402,11 @@
                             }
                         </SettingsCard>
 
-                        <SettingsCard Icon="building-2" Title="Teams" Show="@(teams.Show)" Hit="Filtering" Key="teams"
-                                      Description="Workspaces your account belongs to. Switching team changes every section in Settings.">
+                        <SettingsCard Icon="building-2" Title="Workspaces" Show="@(teams.Show)" Hit="Filtering" Key="teams"
+                                      Description="Workspaces your account belongs to. Switching changes every section in Settings.">
                             @if (teams.Rows.Count > 0)
                             {
-                            <div class="noe-grid-auto" role="list" aria-label="Your teams">
+                            <div class="noe-grid-auto" role="list" aria-label="Your workspaces">
                                 @foreach (var team in teams.Rows)
                                 {
                                     <SettingsItem Title="@team.Name" data-current="@(team.IsCurrent ? "true" : null)" @key="team.TeamId">
@@ -431,10 +431,9 @@
                                 }
                             </div>
                             }
-                            <form class="noe-settings__inline" @onsubmit="() => RunAsync(CreateTeamAsync)" @onsubmit:preventDefault>
-                                <BbInput AriaLabel="New team name" Placeholder="New team name" maxlength="80" UpdateTiming="UpdateTiming.Immediate" @bind-Value="_newTeam" />
-                                <BbButton Type="ButtonType.Submit" Class="noe-blz-touch" Disabled="@string.IsNullOrWhiteSpace(_newTeam)" Loading="_saving"><NoeIcon Name="plus" Size="NoeSize.Sm" />Create team</BbButton>
-                            </form>
+                            <div class="noe-settings__formactions">
+                                <BbButton Variant="ButtonVariant.Outline" Class="noe-blz-touch" OnClick="() => State.SetNewWorkspaceOpen(true)"><NoeIcon Name="plus" Size="NoeSize.Sm" />New workspace</BbButton>
+                            </div>
                         </SettingsCard>
                         break;
 
@@ -914,7 +913,6 @@
         return (matches.Length > 0, matches);
     }
 
-    private string _newTeam = string.Empty;
     private SubscriptionDraft? _sub;
     private TeamSubscriptionSummaryDto? _reAuthSub;
     private TeamLoadBalanceStrategy _loadBalanceStrategy = TeamLoadBalanceStrategy.QuotaAware;
@@ -1069,13 +1067,6 @@
 
     private static string Pick(TeamModelCatalogSnapshot catalog, Func<TeamModelOptionDto, bool> predicate) =>
         catalog.EnabledModels.FirstOrDefault(predicate) is { } m ? $"{m.ProviderKey}|{m.ModelId}" : string.Empty;
-
-    private async Task CreateTeamAsync()
-    {
-        var name = _newTeam;
-        _newTeam = string.Empty;
-        await State.CreateTeamAsync(name);
-    }
 
     private async Task SaveSubscriptionAsync()
     {

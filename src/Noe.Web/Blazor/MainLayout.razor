@@ -45,16 +45,17 @@
            noe-ui.js) below 861px. It is never duplicated, so its id, aria-controls and the swipe/Escape wiring stay unique. *@
         <nav id="noe-app-nav" class="noe-app__nav" aria-label="Primary" @ref="_nav">
             <div class="noe-rail__top">
-                <button type="button" class="noe-rail-row noe-rail-search" title="Search and commands" @onclick="() => State.SetPaletteOpen(true)">
-                    <NoeIcon Name="search" Size="NoeSize.Sm" />
-                    <span class="noe-rail-title">Search</span>
-                    <BbKbd Class="noe-rail-kbd">Ctrl K</BbKbd>
-                </button>
+                <TeamSwitcher />
                 <BbButton Variant="ButtonVariant.Ghost" Size="ButtonSize.Icon" Class="noe-app__navclose" AriaLabel="Close navigation" OnClick="CloseNav">
                     <NoeIcon Name="x" />
                 </BbButton>
             </div>
             <div class="noe-rail-primary">
+                <button type="button" class="noe-rail-row noe-rail-search" title="Search and commands" @onclick="() => State.SetPaletteOpen(true)">
+                    <NoeIcon Name="search" Size="NoeSize.Sm" />
+                    <span class="noe-rail-title">Search</span>
+                    <BbKbd Class="noe-rail-kbd">Ctrl K</BbKbd>
+                </button>
                 @* The inbox opens on the Needs You queue, so one row carries the link and the count. *@
                 <NavLink class="noe-rail-row noe-rail-inbox" href="/" Match="NavLinkMatch.All" ActiveClass="is-active"
                          data-needs="@(State.NeedsYouCount > 0 ? "true" : "false")" @onclick="CloseNav">
@@ -109,15 +110,9 @@
                 </div>
             </section>
             <div class="noe-app__footer">
-                <TeamSwitcher />
-                <BbTooltip DelayDuration="400" Placement="PopoverPlacement.Top">
-                    <BbTooltipTrigger Focusable="false" Class="noe-rail-gearwrap">
-                        <NavLink href="/settings" class="noe-rail-gear" ActiveClass="is-active" aria-label="Settings">
-                            <NoeIcon Name="settings" />
-                        </NavLink>
-                    </BbTooltipTrigger>
-                    <BbTooltipContent>Settings</BbTooltipContent>
-                </BbTooltip>
+                <NavLink href="/settings" class="noe-rail-row noe-rail-settings" ActiveClass="is-active" @onclick="CloseNav">
+                    <NoeIcon Name="settings" Size="NoeSize.Sm" /><span class="noe-rail-title">Settings</span>
+                </NavLink>
             </div>
         </nav>
 
@@ -158,6 +153,7 @@
             <KeyboardShortcutsSettings />
             <InboxNotificationBridge />
             <NewProjectModal />
+            <NewWorkspaceModal />
         </NoeErrorBoundary>
         <NoeToastRegion />
     </div>
@@ -250,6 +246,8 @@
             State.SetPaletteOpen(false);
         else if (State.IsNewProjectOpen)
             State.SetNewProjectOpen(false);
+        else if (State.IsNewWorkspaceOpen)
+            State.SetNewWorkspaceOpen(false);
         else if (State.IsNavOpen)
             State.ToggleNav(false);
     });

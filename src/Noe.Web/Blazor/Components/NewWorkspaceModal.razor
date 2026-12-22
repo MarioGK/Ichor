@@ -1,0 +1,34 @@
+@* The one place to create a workspace: opened from the workspace switcher, the command palette, Settings and G C.
+   NewWorkspaceForm holds the field and submit logic, so it renders and tests without an overlay. *@
+<BbDialog Open="State.IsNewWorkspaceOpen" OpenChanged="OnOpenChanged">
+    <BbDialogContent Class="noe-newproj noe-newspace" ShowClose="false">
+        <BbDialogHeader Class="noe-newproj__header">
+            <span class="noe-newproj__headtile" aria-hidden="true"><NoeIcon Name="building-2" Size="NoeSize.Sm" /></span>
+            <div class="noe-newproj__headtext">
+                <BbDialogTitle Class="noe-newproj__title">New workspace</BbDialogTitle>
+                <BbDialogDescription Class="noe-newproj__description">
+                    Each workspace keeps its own projects, models, secrets and members.
+                </BbDialogDescription>
+            </div>
+        </BbDialogHeader>
+        <NewWorkspaceForm />
+        @* Last in DOM order so the focus trap lands on the Name field first; pinned top-right by CSS. *@
+        <BbDialogClose AsChild>
+            <BbButton Variant="ButtonVariant.Ghost" Size="ButtonSize.Icon" Class="noe-blz-touch noe-newproj__close" AriaLabel="Close">
+                <NoeIcon Name="x" Size="NoeSize.Sm" />
+            </BbButton>
+        </BbDialogClose>
+    </BbDialogContent>
+</BbDialog>
+
+@code {
+    private static readonly IReadOnlySet<NoeStateArea> Areas = new HashSet<NoeStateArea> { NoeStateArea.Shell };
+
+    protected override IReadOnlySet<NoeStateArea>? ObservedAreas => Areas;
+
+    private void OnOpenChanged(bool open)
+    {
+        if (open != State.IsNewWorkspaceOpen)
+            State.SetNewWorkspaceOpen(open);
+    }
+}

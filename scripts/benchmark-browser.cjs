@@ -89,7 +89,7 @@ async function measure(page, name, { trigger, ready, pathname, key }) {
       await page.locator('button[data-action="send"]:disabled').waitFor();
       await measure(page, 'Return to Inbox', { trigger: home, ready: inbox, pathname: '/' });
       await measure(page, 'Open Settings', {
-        trigger: 'a.noe-rail-gear[href="/settings"]',
+        trigger: 'a.noe-rail-settings[href="/settings"]',
         ready: '.noe-settings__content h2', pathname: '/settings'
       });
       await measure(page, 'Open Analytics', {

@@ -94,6 +94,8 @@ public static class CommandPaletteCatalog
             new("project.new", "New multi-repo project", "Projects", "mod+alt+n", AllowInEditable: true),
             new("project.recent", "Last visited project or thread", "Projects", "alt+`"),
 
+            new("workspace.new", "New workspace", "Workspaces", "g c"),
+
             new("worker.next", "Next visible worker thread", "Threads", "alt+j"),
             new("worker.prev", "Previous visible worker thread", "Threads", "alt+k"),
             new("bot.model", "Choose bot model and effort", "Projects", "mod+shift+m", AllowInEditable: true),
@@ -113,6 +115,7 @@ public static class CommandPaletteCatalog
         {
             list.Add(new($"project.{i}", $"Jump to Project Bot {i}", "Projects", $"alt+{i}"));
             list.Add(new($"worker.{i}", $"Jump to visible worker thread {i}", "Threads", $"alt+shift+{i}"));
+            list.Add(new($"workspace.{i}", $"Switch to workspace {i}", "Workspaces", $"g {i}"));
         }
 
         foreach (var (key, label, keys) in SettingsSections)
@@ -297,7 +300,7 @@ public static class CommandPaletteCatalog
         "Threads" => "message-square",
         "Settings" => "settings",
         "Commands" or "Palette" => "command",
-        "Teams" => "users",
+        "Workspaces" => "building-2",
         "Search" => "search",
         _ => "circle-dot"
     };
@@ -319,6 +322,7 @@ public static class CommandPaletteCatalog
         ["needs"] = "hand",
         ["settings"] = "settings",
         ["new-project"] = "folder-plus",
+        ["new-workspace"] = "plus",
         ["cmd-switch-project"] = "folder-search",
         ["cmd-switch-thread"] = "messages-square",
         ["cmd-settings"] = "text-search",
@@ -340,7 +344,7 @@ public static class CommandPaletteCatalog
         if (entry.Id.StartsWith("s-", StringComparison.Ordinal))
             return Settings.SettingsSectionCatalog.Find(entry.Id[2..])?.Icon ?? "settings";
         if (entry.Id.StartsWith("team-", StringComparison.Ordinal))
-            return "users";
+            return "building-2";
         if (entry.Scope == PaletteScope.Help)
             return GroupIcon(entry.Group);
         return ScopeIcon(entry.Scope);

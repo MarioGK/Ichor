@@ -288,6 +288,10 @@
                 State.SetPaletteOpen(false);
                 State.SetNewProjectOpen(true);
                 return;
+            case "workspace.new":
+                State.SetPaletteOpen(false);
+                State.SetNewWorkspaceOpen(true);
+                return;
             case "panel.toggle":
                 if (CurrentProjectSlug() is { } slug && State.FocusedProject?.Slug == slug)
                 {
@@ -316,6 +320,13 @@
         if (id.StartsWith("go:", StringComparison.Ordinal))
         {
             Navigate(id[3..]);
+            return;
+        }
+
+        if (id.StartsWith("workspace.", StringComparison.Ordinal)
+            && int.TryParse(id.AsSpan("workspace.".Length), out var w) && w >= 1 && w <= State.Teams.Count)
+        {
+            await State.SwitchTeamAsync(State.Teams[w - 1].TeamId);
             return;
         }
 
@@ -451,6 +462,15 @@
         yield return new("agents", "Agents", "Go to", PaletteScope.Commands, "/agents", Key("go:/agents"),
             State.WorkingAgentCount > 0 ? $"{State.WorkingAgentCount} working" : null, "Go to");
 
+        // Before the projects, so a long project list can't push them past MaxResults.
+        for (var i = 0; i < State.Teams.Count; i++)
+        {
+            var team = State.Teams[i];
+            if (!team.IsCurrent)
+                yield return new("team-" + team.TeamId.Value, "Switch to workspace " + team.Name, "Workspace", PaletteScope.Commands,
+                    "#team:" + team.TeamId.Value, i < 9 ? Key($"workspace.{i + 1}") : null, Group: "Workspaces");
+        }
+
         var index = 0;
         foreach (var project in State.Projects)
         {
@@ -480,6 +500,7 @@
             yield return new("s-" + key, label, "Settings", PaletteScope.Settings, $"/settings/{key}", Key($"go:/settings/{key}"), Group: "Settings");
 
         yield return new("new-project", "New multi-repo project", "Command", PaletteScope.Commands, "#new-project", Key("project.new"), Group: "Commands");
+        yield return new("new-workspace", "New workspace", "Command", PaletteScope.Commands, "#run:workspace.new", Key("workspace.new"), Group: "Commands");
         yield return new("cmd-switch-project", "Switch Project Bot…", "Command", PaletteScope.Commands, "#scope:@", Key("palette.projects"), Group: "Commands");
         yield return new("cmd-switch-thread", "Switch thread…", "Command", PaletteScope.Commands, "#scope:#", Key("palette.threads"), Group: "Commands");
         yield return new("cmd-settings", "Search settings…", "Command", PaletteScope.Commands, "#scope::", Key("palette.settings"), Group: "Commands");
@@ -489,8 +510,6 @@
         yield return new("cmd-back", "Go back", "Command", PaletteScope.Commands, "#run:nav.back", Key("nav.back"), Group: "Commands");
         yield return new("cmd-forward", "Go forward", "Command", PaletteScope.Commands, "#run:nav.forward", Key("nav.forward"), Group: "Commands");
         yield return new("cmd-help", "Keyboard shortcuts", "Command", PaletteScope.Commands, "#run:palette.help", Key("palette.help"), Group: "Commands");
-        foreach (var team in State.Teams.Where(static t => !t.IsCurrent))
-            yield return new("team-" + team.TeamId.Value, "Switch to team " + team.Name, "Team", PaletteScope.Commands, "#team:" + team.TeamId.Value, Group: "Teams");
 
         foreach (var entry in HelpEntries())
             yield return entry;
