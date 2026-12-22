@@ -144,7 +144,7 @@ internal sealed class LiveDispatch(SqliteLiveWorkspaceStore store, IServiceProvi
                 return (Thread: t, source.Author, source.Text, source.Claimed);
             });
             if (candidate.Thread is not { } bot || candidate.Author is not { } author ||
-                bot.Status != ThreadStatus.Idle && !candidate.Claimed) return;
+                bot.Status == ThreadStatus.Working && !candidate.Claimed) return;
 
             var viewer = await live.ResolveControlActorAsync(new(bot.Workspace, new(author)), bot.Id, ct);
             if (viewer is null || !await ReadyAsync(dispatcher, bot.Workspace, ct))
@@ -191,7 +191,7 @@ internal sealed class LiveDispatch(SqliteLiveWorkspaceStore store, IServiceProvi
     private bool ClaimWorkerResume(LiveThread bot, string report, LiveTurnOptions options, bool claimed) => store.Write(db =>
     {
         if (db.Thread(bot.Id.Value, bot.Workspace) is not { Holder: null, Visibility: ThreadVisibility.Active } current ||
-            current.Status != ThreadStatus.Idle && !claimed)
+            current.Status == ThreadStatus.Working && !claimed)
             return false;
 
         // A human turn admitted before this transaction gets priority. Its normal dispatch can
