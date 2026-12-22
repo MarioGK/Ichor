@@ -68,6 +68,7 @@ internal sealed class ServerPool(ServerPoolOptions? options = null, TimeProvider
     private readonly List<Server> _servers = [];
     private readonly Dictionary<object, (WorkspaceId Workspace, NativeCliKind? Cli, DateTimeOffset Since)> _waiting = [];
     private readonly ConcurrentDictionary<string, string> _lastServer = new(StringComparer.Ordinal);
+    private readonly Dictionary<object, ThreadId> _waitingThreads = [];
     private readonly HashSet<WorkspaceId> _starting = [];
     private TaskCompletionSource _changed = NewSignal();
     private long _callIds;
@@ -244,13 +245,21 @@ internal sealed class ServerPool(ServerPoolOptions? options = null, TimeProvider
                             : "No server is connected. Connect one on the Fleet page, then try again.")
                             { Cause = _servers.Any(s => Usable(s, workspace, null)) ? NoeFailureCause.CliMissing : NoeFailureCause.NoServer };
                     _waiting.TryAdd(ticket, (workspace, cli, started));
+                    if (thread is { } waits) _waitingThreads[ticket] = waits;
                     changed = _changed.Task;
                 }
                 await Task.WhenAny(changed, Task.Delay(_options.Recheck, _time, ct));
                 ct.ThrowIfCancellationRequested();
             }
         }
-        finally { lock (_gate) _waiting.Remove(ticket); }
+        finally
+        {
+            lock (_gate)
+            {
+                _waiting.Remove(ticket);
+                _waitingThreads.Remove(ticket);
+            }
+        }
     }
 
     /// <summary>Waits for a server that publishes the project. Unpublished work of the thread is only on <paramref name="home"/>.</summary>
@@ -270,6 +279,7 @@ internal sealed class ServerPool(ServerPoolOptions? options = null, TimeProvider
                     var id = ++_callIds;
                     var call = new Call(CallWeight.Light, thread, _time.GetUtcNow());
                     server.Calls.Add(id, call);
+                    _lastServer.TryAdd(thread.Value, server.Identity.Id);
                     return new(this, server, call, id);
                 }
                 changed = _changed.Task;
@@ -407,6 +417,24 @@ internal sealed class ServerPool(ServerPoolOptions? options = null, TimeProvider
                 ?.Identity.Name;
     }
 
+    /// <summary>
+    /// A turn holds no call between two steps, but it still belongs to its last server. While a step waits for room it
+    /// belongs to none.
+    /// </summary>
+    public string? NodeOf(ThreadId thread)
+    {
+        lock (_gate)
+        {
+            // The model runs where the thread was placed last. A repository call only holds the checkout.
+            var server = _servers.LastOrDefault(s => s.Calls.Values.Any(c => c.Thread == thread && c.Weight == CallWeight.Process));
+            if (server is null && !_waitingThreads.ContainsValue(thread) && _lastServer.TryGetValue(thread.Value, out var last))
+                server = _servers.LastOrDefault(s => s.Identity.Id == last);
+            return server is null ? null : NodeId(server.Identity);
+        }
+    }
+
+    private static string NodeId(ServerIdentity identity) => identity.Managed ? identity.Id : IThreadServers.PairedNode(identity.Id);
+
     /// <summary>Why Noe cannot start more servers by itself right now.</summary>
     public string? Notice { get; set; }
 
@@ -417,7 +445,7 @@ internal sealed class ServerPool(ServerPoolOptions? options = null, TimeProvider
         return Servers().Where(s => s.Identity.Workspace == workspace && s.Stats is not null).GroupBy(s => s.Identity.Id).Select(g =>
         {
             var (identity, hello, stats) = (g.Last().Identity, g.Last().Hello, g.Last().Stats!);
-            return new FleetNodeUtilizationDto(identity.Managed ? identity.Id : IThreadServers.PairedNode(identity.Id), identity.Name,
+            return new FleetNodeUtilizationDto(NodeId(identity), identity.Name,
                 identity.Managed ? "agent 37" : "worker", true, Math.Clamp(stats.CpuPercent, 0, 100),
                 stats.MemoryTotalMb - stats.MemoryAvailableMb, stats.MemoryTotalMb, stats.DiskUsedGb, stats.DiskTotalGb,
                 stats.Load1m, g.Sum(s => s.Threads), 0, 0, stats.UptimeSeconds, now, $"{hello.Os} {hello.Arch}, {hello.Cores} cores");

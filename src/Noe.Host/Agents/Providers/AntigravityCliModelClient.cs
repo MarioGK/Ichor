@@ -1,10 +1,13 @@
 using System.Text.Json;
 using Noe.Contracts.Ui;
+using Noe.Primitives;
 
 namespace Noe.Host.Agents.Providers;
 
 /// <summary>Runs a headless Antigravity turn with the workspace account and Noe's tool loop.</summary>
-public sealed class AntigravityCliModelClient(NativeCliAccountHomes homes, NativeCliOptions? options = null)
+/// <param name="lentSignIn">The home holds a short-lived access token for this call. The CLI cannot renew it, so its status
+/// command reports it as signed out although calls work.</param>
+public sealed class AntigravityCliModelClient(NativeCliAccountHomes homes, NativeCliOptions? options = null, bool lentSignIn = false)
     : NativeCliModelClient(homes, options)
 {
     private const string ToolSettings = """
@@ -22,8 +25,14 @@ public sealed class AntigravityCliModelClient(NativeCliAccountHomes homes, Nativ
     protected override string EncodePrompt(IReadOnlyList<string> prompt, IReadOnlyList<NoeContentPart.File> images, string? secret) =>
         JsonSerializer.Serialize(new { @event = "user", message = new { content = string.Concat(prompt) } }) + "\n";
 
-    protected override bool IsSupportedModelId(string model) =>
-        model.Length <= 200 && model == model.Trim() && IsModelId(model.Replace(" ", ""));
+    protected override bool CanAuthenticate(string executable, WorkspaceId workspace, string? accountId, string? secret) =>
+        lentSignIn ? secret is null : base.CanAuthenticate(executable, workspace, accountId, secret);
+
+    protected override bool IsSupportedModelId(string model) => IsAntigravityModel(model);
+
+    /// <summary>Its models have display names such as "Gemini Neon (Low)".</summary>
+    internal static bool IsAntigravityModel(string model) =>
+        model.Length <= 200 && model == model.Trim() && IsModelId(model.Replace(" ", "").Replace("(", "").Replace(")", ""));
 
     protected override IReadOnlyList<string> BuildArguments(NoeModelRequest request, string runDirectory, bool functions)
     {

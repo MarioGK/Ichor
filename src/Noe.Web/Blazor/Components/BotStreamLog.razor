@@ -9,7 +9,8 @@
 @{
     var entries = Entries;
     var activity = CurrentActivity(entries);
-    RecordRender(activity);
+    var stopped = StoppedSteps(activity, entries);
+    RecordRender(activity, stopped);
 }
 <div class="noe-stream" @ref="_scroller" role="log" aria-live="polite" aria-relevant="additions" aria-label="@Label">
     <div class="noe-stream__inner">
@@ -125,6 +126,17 @@
                 <BbMarkerContent>@activity…</BbMarkerContent>
             </BbMarker>
         }
+        else if (stopped > 0)
+        {
+            <BbMarker Class="noe-stream__activity" role="status" data-state="stopped">
+                <BbMarkerIcon><NoeIcon Name="circle-alert" /></BbMarkerIcon>
+                <BbMarkerContent>
+                    Stopped. @stopped @(stopped == 1 ? "step is" : "steps are") not finished.
+                    <BbButton Variant="ButtonVariant.Outline" Size="ButtonSize.Small" Class="noe-blz-touch" OnClick="ContinueAsync"
+                              Loading="_continuing" LoadingText="Starting…"><NoeIcon Name="play" Size="NoeSize.Xs" />Continue</BbButton>
+                </BbMarkerContent>
+            </BbMarker>
+        }
     </div>
 
     @if (entries.Count > 0)
@@ -144,7 +156,7 @@
 @code {
     private static readonly IReadOnlySet<NoeStateArea> Areas = new HashSet<NoeStateArea>
     {
-        NoeStateArea.Stream, NoeStateArea.Navigation
+        NoeStateArea.Stream, NoeStateArea.Navigation, NoeStateArea.Workboard
     };
     private static readonly HashSet<string> ErrorRoles = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -171,6 +183,9 @@
     private bool _hasRendered;
     private IReadOnlyList<NoeStreamEntry>? _lastRenderedStream;
     private string? _lastRenderedActivity;
+    private int _lastStopped;
+    private bool _continuing;
+    private bool _lastContinuing;
     private BrowserTime? _lastLocalTime;
     private string? _lastLabel;
     private bool _lastHasEmpty;
@@ -246,11 +261,34 @@
     private string? CurrentActivity(IReadOnlyList<NoeStreamEntry> entries) =>
         Items is null && !HasStreamingEntry(entries) && State.BotHasActiveRun ? "Thinking" : null;
 
+    /// <summary>Unfinished mission steps while the bot is idle, so a plan nobody works on never looks like it runs.</summary>
+    private int StoppedSteps(string? activity, IReadOnlyList<NoeStreamEntry> entries) =>
+        Items is null && entries.Count > 0 && activity is null && !State.BotHasActiveRun && !HasStreamingEntry(entries) ? State.Checklist.StoppedSteps : 0;
+
+    private async Task ContinueAsync()
+    {
+        if (_continuing)
+            return;
+        _continuing = true;
+        try
+        {
+            var result = await State.SendMessageAsync("Continue with the unfinished steps until they are all done.");
+            if (!result.Accepted)
+                State.ShowToast("error", "Could not continue", result.Error);
+        }
+        finally
+        {
+            _continuing = false;
+        }
+    }
+
     protected override bool ShouldRender() =>
         !_hasRendered
         || Items is not null
         || !ReferenceEquals(_lastRenderedStream, State.Stream)
         || !string.Equals(_lastRenderedActivity, CurrentActivity(Entries), StringComparison.Ordinal)
+        || _lastStopped != StoppedSteps(CurrentActivity(Entries), Entries)
+        || _lastContinuing != _continuing
         || !ReferenceEquals(_lastLocalTime, LocalTime)
         || !string.Equals(_lastLabel, Label, StringComparison.Ordinal)
         || _lastLoadingEarlier != _loadingEarlier
@@ -258,11 +296,13 @@
         || _lastHasEmpty != (Empty is not null)
         || _lastHasOnReply != OnReply.HasDelegate;
 
-    private void RecordRender(string? activity)
+    private void RecordRender(string? activity, int stopped)
     {
         _hasRendered = true;
         _lastRenderedStream = State.Stream;
         _lastRenderedActivity = activity;
+        _lastStopped = stopped;
+        _lastContinuing = _continuing;
         _lastLocalTime = LocalTime;
         _lastLabel = Label;
         _lastLoadingEarlier = _loadingEarlier;

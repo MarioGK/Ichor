@@ -14,15 +14,13 @@ internal sealed class ServerModelClient(ServerPool pool, ServerCredentials crede
     private static readonly NativeHttpModelProvider s_http = new();
     private static readonly GeminiModelClient s_gemini = new();
 
-    /// <summary>
-    /// Whether some server could run it. Not whether one is connected: work waits for a server. An Antigravity sign-in
-    /// cannot be lent to a server for one call, so it is not offered.
-    /// </summary>
+    /// <summary>Whether some server could run it. Not whether one is connected: work waits for a server.</summary>
     public bool Supports(NoeModelEndpoint endpoint)
     {
-        if (endpoint is null || endpoint.Kind == Contracts.Ui.TeamSubscriptionKind.AntigravityCli) return false;
+        if (endpoint is null) return false;
         return ServerCredentials.CliOf(endpoint) is { } cli
-            ? endpoint.WorkspaceId is not null && endpoint.ProviderType == ProviderType(cli) && NativeCliModelClient.IsModelId(endpoint.ModelId) &&
+            ? endpoint.WorkspaceId is not null && endpoint.ProviderType == ProviderType(cli) &&
+                (cli == NativeCliKind.Antigravity ? AntigravityCliModelClient.IsAntigravityModel(endpoint.ModelId) : NativeCliModelClient.IsModelId(endpoint.ModelId)) &&
                 (cli != NativeCliKind.OpenCode || OpenCodeCliModelClient.IsOpenCodeModel(endpoint.ModelId))
             : s_http.Supports(endpoint) || s_gemini.Supports(endpoint);
     }
@@ -31,6 +29,7 @@ internal sealed class ServerModelClient(ServerPool pool, ServerCredentials crede
     {
         NativeCliKind.Codex => "codex-cli",
         NativeCliKind.ClaudeCode => "claude-code",
+        NativeCliKind.Antigravity => "antigravity-acp",
         _ => "opencode-cli",
     };
 

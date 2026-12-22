@@ -341,6 +341,11 @@ public sealed class SelfChangeWorkerUpdateTests(ITestOutputHelper output) : Self
             Assert.Contains(name, await ShowAsync($"docs/{name}-3.md"), StringComparison.Ordinal);
         Assert.Equal(4, (await PublishedAsync()).Length);
         foreach (var thread in threads) AssertNothingLeft(thread);
+        string log = "";
+        // The old worker looks once a second whether it is idle.
+        await WaitAsync(() => (log = string.Concat(Directory.GetFiles(Path.Combine(Host.DataDir, "logs"), "noe-*.log").Order().Select(File.ReadAllText)))
+            .Contains("disconnected with", StringComparison.Ordinal), "the old worker to leave");
+        Assert.DoesNotMatch("disconnected with [1-9][0-9]* calls running", log);
     });
 }
 

@@ -18,7 +18,8 @@ internal sealed record ServerCredential(string? Secret, CallLogin? Login, string
 /// rotate the same sign-in against each other. Renewal happens here, before the token expires.
 /// </summary>
 internal sealed class ServerCredentials(NativeCliAccountHomes homes, Func<WorkspaceId, string?, CancellationToken, Task>? renewClaude = null,
-    Func<WorkspaceId, string?, CancellationToken, Task>? renewCodex = null, TimeProvider? time = null, ILogger? logger = null)
+    Func<WorkspaceId, string?, CancellationToken, Task>? renewCodex = null, TimeProvider? time = null, ILogger? logger = null,
+    Func<WorkspaceId, string?, CancellationToken, Task>? renewAntigravity = null)
 {
     private static readonly TimeSpan Margin = TimeSpan.FromMinutes(4);
     private readonly TimeProvider _time = time ?? TimeProvider.System;
@@ -46,8 +47,8 @@ internal sealed class ServerCredentials(NativeCliAccountHomes homes, Func<Worksp
             NativeCliKind.ClaudeCode => await ClaudeAsync(workspace, account, refused, ct),
             NativeCliKind.Codex => await CodexAsync(workspace, account, refused, ct),
             NativeCliKind.OpenCode => new(null, OpenCode(workspace, account)),
-            _ => throw new NoeModelException(NoeModelErrorKind.ModelUnavailable,
-                "An Antigravity sign-in cannot be used on another server. Choose a different subscription for this thread."),
+            NativeCliKind.Antigravity => await AntigravityAsync(workspace, account, refused, ct),
+            _ => throw new NoeModelException(NoeModelErrorKind.ModelUnavailable, "This subscription cannot run on a server."),
         };
     }
 
@@ -78,6 +79,44 @@ internal sealed class ServerCredentials(NativeCliAccountHomes homes, Func<Worksp
         }
         return current is { Login: { } login } ready && !(ready.ExpiresAt <= _time.GetUtcNow())
             ? new(null, new(NativeCliKind.Codex, "auth.json", login), ready.Access) : throw Expired("Codex CLI");
+    }
+
+    /// <summary>Where the Antigravity CLI keeps its sign-in, relative to its home.</summary>
+    internal const string AntigravityLogin = ".gemini/antigravity-cli/antigravity-oauth-token";
+
+    private async Task<ServerCredential> AntigravityAsync(WorkspaceId workspace, string? account, string? refused, CancellationToken ct)
+    {
+        const string name = "Antigravity CLI";
+        var path = Path.Combine(homes.Home(workspace, NativeCliKind.Antigravity, account), AntigravityLogin);
+        var current = ReadAntigravity(path) ?? throw SignedOut(name);
+        if (Stale(current.ExpiresAt) || refused is not null && current.Access == refused)
+        {
+            await RenewAsync(workspace, account, NativeCliKind.Antigravity, renewAntigravity,
+                () => ReadAntigravity(path) is { } c && c.Access != current.Access, ct);
+            current = ReadAntigravity(path);
+        }
+        return current is { } ready && ready.ExpiresAt > _time.GetUtcNow()
+            ? new(null, new(NativeCliKind.Antigravity, AntigravityLogin, ready.Login), ready.Access) : throw Expired(name);
+    }
+
+    private sealed record AntigravityToken(string Access, DateTimeOffset ExpiresAt, string Login);
+
+    private static AntigravityToken? ReadAntigravity(string path)
+    {
+        try
+        {
+            if (new FileInfo(path) is not { Exists: true, Length: > 0 and <= 64 * 1024 } file ||
+                (file.Attributes & FileAttributes.ReparsePoint) != 0 ||
+                JsonNode.Parse(File.ReadAllBytes(path)) is not JsonObject root || root["token"] is not JsonObject token ||
+                (string?)token["access_token"] is not { Length: > 0 } access ||
+                !DateTimeOffset.TryParse((string?)token["expiry"], System.Globalization.CultureInfo.InvariantCulture, out var expires)) return null;
+            token["refresh_token"] = "";
+            return new(access, expires, root.ToJsonString());
+        }
+        catch (Exception ex) when (ex is JsonException or IOException or UnauthorizedAccessException or InvalidOperationException)
+        {
+            return null;
+        }
     }
 
     private bool Stale(DateTimeOffset? expires) => expires is { } at && at - _time.GetUtcNow() < Margin;

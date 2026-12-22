@@ -146,6 +146,10 @@ internal sealed class AntigravityWorkspaceRateLimits(
         }
     }
 
+    /// <summary>Renews the sign-in in <paramref name="home"/>: the CLI does that by itself when it reads the plan limits.</summary>
+    internal static Task RenewSignInAsync(string executable, string home, NativeCliOptions? options, CancellationToken ct) =>
+        RunAsync(executable, home, options, ct);
+
     private static WorkspaceQuotaReport Tag(WorkspaceQuotaReport report, string? accountId, string? label) =>
         accountId is null ? report : new(
             report.Windows.Select(w => w with { AccountId = accountId, AccountLabel = label }).ToArray(),

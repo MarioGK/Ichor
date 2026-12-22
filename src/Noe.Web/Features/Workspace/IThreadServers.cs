@@ -9,7 +9,10 @@ public interface IThreadServers
     /// <summary>The server of the current step, or of the last one. <see langword="null"/> before the first step.</summary>
     string? ServerOf(ThreadId thread);
 
-    /// <summary>The connected servers with their load and running threads.</summary>
+    /// <summary>The Fleet node that runs the thread's turn. <see langword="null"/> while the turn waits for a server.</summary>
+    string? NodeOf(ThreadId thread);
+
+    /// <summary>The connected servers with their load and the threads that have a step running this instant.</summary>
     IReadOnlyList<FleetNodeUtilizationDto> Connected(WorkspaceId workspace);
 
     /// <summary>Why no further servers can be started automatically. <see langword="null"/> when they can.</summary>

@@ -70,6 +70,12 @@ public sealed class ServerWorkIntegrationTests
         string[] Used() => [.. projects.Select(p => servers.ServerOf(p.BotThreadId)).OfType<string>().Distinct().Order()];
         await host.WaitUntilAsync(() => Task.FromResult(Used().Length == 2), "both servers to run threads", TimeSpan.FromMinutes(2));
 
+        // The Fleet page counts each running thread once, on the server that runs it.
+        var fleet = await host.GetJsonAsync("/api/fleet/snapshot");
+        int total = fleet.GetProperty("totalRunningThreads").GetInt32();
+        Assert.InRange(total, 2, projects.Count);
+        Assert.Equal(total, fleet.GetProperty("nodes").EnumerateArray().Sum(n => n.GetProperty("runningThreads").GetInt32()));
+
         // One server disappears in the middle of the work. Its threads continue on the other one.
         await host.KillServerAsync("server-2");
         for (int i = 0; i < projects.Count; i++)

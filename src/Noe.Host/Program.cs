@@ -21,7 +21,8 @@ Console.CancelKeyPress += onCancelKeyPress;
 
 try
 {
-    using var sigterm = PosixSignalRegistration.Create(PosixSignal.SIGTERM, context =>
+    // A worker finishes its running calls first and handles the signal itself. Cancelling here would end them at once.
+    using var sigterm = args is ["worker", ..] ? null : PosixSignalRegistration.Create(PosixSignal.SIGTERM, context =>
     {
         context.Cancel = true;
         shutdown.Cancel();

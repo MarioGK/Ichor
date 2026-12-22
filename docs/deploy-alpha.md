@@ -194,7 +194,7 @@ Noe places each call on the server with the most free memory and CPU. A server t
 ### Add a server
 
 1. Register and pair the server on the Fleet page. See `scripts/noe-fleet-report.py --init`.
-2. Install the ASP.NET Core 11 runtime and the CLIs you use, `claude` or `codex`. They do not need a sign-in there. Linux and macOS work.
+2. Install the ASP.NET Core 11 runtime and the CLIs you use, `claude`, `codex` or `agy`. They do not need a sign-in there. Linux and macOS work.
 3. Copy `scripts/noe-worker.py` to the server and run:
    ```bash
    python3 noe-worker.py install --url https://alpha.tail057f.ts.net:18410 --key-file ~/.config/noe/monitor.key
@@ -208,7 +208,7 @@ Logs are in `journalctl --user -u noe-worker` or `~/Library/Logs/noe-worker.log`
 
 **What a server receives.** A pairing key lets its machine run work for the workspace. The server gets the project files that Git does not ignore, the conversation of the call, and an API key or a short-lived access token. Refresh tokens stay on `noe-brain`. Pair only machines you trust.
 
-**Limits.** Ignored files such as `.env` or `node_modules` are not copied, so agents cannot read them. A file over 4 MB is listed but not copied. A provider URL such as `http://localhost:11434` points to the server that runs the call. Antigravity sign-ins cannot be shared as a short-lived token, so models that use one do not run.
+**Limits.** Ignored files such as `.env` or `node_modules` are not copied, so agents cannot read them. A file over 4 MB is listed but not copied. A provider URL such as `http://localhost:11434` points to the server that runs the call.
 
 ### Extra servers from Agent 37
 

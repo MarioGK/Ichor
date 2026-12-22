@@ -15,6 +15,7 @@ public sealed class StuckWorkRecoveryTests
         var testB = await host.CreateGitProjectAsync("TestB", "testb", files);
         foreach (string title in new[] { "abandoned", "outside", "finished" })
             await host.PostJsonAsync($"/api/projects/{testA.ProjectId.Value}/work-items", new { title, goal = title, autoSpawn = false });
+        await host.PostJsonAsync($"/api/projects/{testB.ProjectId.Value}/work-items", new { title = "left", goal = "left", autoSpawn = false });
 
         string a = testA.BotThreadId.Value, b = testB.BotThreadId.Value, workspace = host.WorkspaceId.Value;
         long old = DateTimeOffset.UtcNow.AddHours(-3).ToUnixTimeMilliseconds();
@@ -25,6 +26,7 @@ public sealed class StuckWorkRecoveryTests
             Execute($"UPDATE app_work_items SET status='Running',live_status_line='Working',proof_summary='evidence',updated_at_utc={old - 1000} WHERE title='abandoned'");
             Execute($"UPDATE app_work_items SET status='Running',updated_at_utc={old + 1000} WHERE title='outside'");
             Execute($"UPDATE app_work_items SET status='Done',updated_at_utc={old - 1000} WHERE title='finished'");
+            Execute("UPDATE app_work_items SET mission_id='m1',mission_title='Unfinished' WHERE title='left'");
             // The bot of TestB still works on a request of TestA, but its turn is gone.
             Execute($"""
                 INSERT INTO app_messages(message_id,thread_id,workspace_id,role,author_id,author_name,markdown,kind,status,created_at_ms,updated_at_ms)
@@ -46,6 +48,10 @@ public sealed class StuckWorkRecoveryTests
         Assert.Equal("Failed", Status(b));
         Assert.Contains("could not finish", (string)host.QueryMainDbScalar("SELECT reply FROM app_bot_exchanges")!);
         Assert.Equal(1L, host.QueryMainDbScalar($"SELECT count(*) FROM app_messages WHERE thread_id='{b}' AND kind='error'"));
+
+        // The page says that the plan of TestB stopped and offers to continue it.
+        string page = System.Net.WebUtility.HtmlDecode(await host.Client.GetStringAsync($"/p/{testB.Slug}"));
+        Assert.Contains("data-state=\"stopped\"", page, StringComparison.Ordinal);
 
         object? before = Snapshot();
         await host.RestartAsync();

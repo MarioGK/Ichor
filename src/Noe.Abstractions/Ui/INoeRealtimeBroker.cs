@@ -72,7 +72,9 @@ public interface INoeBotIntelligenceService
 
     Task<bool> DeleteRuleAsync(ViewerContext viewer, ProjectId projectId, string ruleId, CancellationToken ct = default);
 
-    Task<AutoCaptureResult> InspectAndCaptureFromMessageAsync(ViewerContext viewer, ProjectId projectId, string userText, CancellationToken ct = default);
+    /// <param name="timeZoneId">Where the user is, so "every day at 9" means 9 o'clock there.</param>
+    Task<AutoCaptureResult> InspectAndCaptureFromMessageAsync(ViewerContext viewer, ProjectId projectId, string userText, CancellationToken ct = default,
+        string? timeZoneId = null);
 
     Task<IReadOnlyList<BotRoutineSummary>> ListRoutinesAsync(ViewerContext viewer, ProjectId projectId, CancellationToken ct = default);
 

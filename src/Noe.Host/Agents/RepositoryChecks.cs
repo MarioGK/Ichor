@@ -120,7 +120,7 @@ internal sealed partial class RepositoryChecks
         }
         catch (HttpRequestException ex) when (ex.StatusCode is HttpStatusCode.Forbidden or HttpStatusCode.TooManyRequests && _allowance is { Remaining: 0 } empty)
         {
-            return new(revision, "unavailable", Next: $"GitHub limits how often this server may read CI results. Reading works again at {empty.Reset:HH:mm} UTC. " +
+            return new(revision, "unavailable", Next: $"GitHub limits how often this server may read CI results. Reading works again in {Math.Max(1, (int)Math.Ceiling((empty.Reset - DateTimeOffset.UtcNow).TotalMinutes))} minutes. " +
                 "Until then the result of this commit is unknown. Say so instead of asking again.") { Retry = true };
         }
         catch (Exception ex) when (ex is HttpRequestException or JsonException or KeyNotFoundException or InvalidOperationException ||

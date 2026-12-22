@@ -1,3 +1,5 @@
+using Noe.Web.Blazor.State;
+using Noe.Web.Blazor;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
@@ -122,7 +124,7 @@ public sealed partial class BotIntelligenceService(
     /// Read-only viewers capture nothing.
     /// </summary>
     public async Task<AutoCaptureResult> InspectAndCaptureFromMessageAsync(ViewerContext viewer, ProjectId projectId, string userText,
-        CancellationToken ct = default)
+        CancellationToken ct = default, string? timeZoneId = null)
     {
         ct.ThrowIfCancellationRequested();
         Read(viewer);
@@ -149,10 +151,14 @@ public sealed partial class BotIntelligenceService(
                 if (existingKeys.Contains(key))
                     continue;
                 bool learns = LearnIntent().IsMatch(detected.Instruction);
-                string description = (detected.Explicit ? "Captured from chat." : "Draft captured from chat; enable it to run.")
-                    + (detected.TriggerKind == RoutineTriggerKind.Cron ? $" Schedule: {detected.ScheduleExpression}." : "");
+                string description = detected.Explicit ? "Captured from chat." : "Draft captured from chat; enable it to run.";
+                // "Every day at 9" means 9 o'clock where the user is. The scheduler runs in UTC.
+                string? schedule = detected.ScheduleExpression;
+                if (detected.TriggerKind == RoutineTriggerKind.Cron && timeZoneId is not null &&
+                    RoutineSchedule.Parse(schedule, BrowserTime.FromId(timeZoneId), DateTimeOffset.UtcNow, starter: true).ToCron() is { Length: > 0 } utc)
+                    schedule = utc;
                 var saved = routines.Save(ws, projectId, new CreateRoutineRequest(detected.Name, description, detected.TriggerKind,
-                    detected.ScheduleExpression, detected.Instruction, AutoLearnSkills: learns, Enabled: detected.Explicit), routineId: null);
+                    schedule, detected.Instruction, AutoLearnSkills: learns, Enabled: detected.Explicit), routineId: null);
                 if (saved is not null)
                 {
                     existingKeys.Add(key);

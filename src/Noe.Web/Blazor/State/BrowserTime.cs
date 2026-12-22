@@ -11,6 +11,8 @@ public sealed class BrowserTime(TimeZoneInfo zone)
         !string.IsNullOrWhiteSpace(id) && TimeZoneInfo.TryFindSystemTimeZoneById(id, out var resolved)
             ? new(resolved) : Fallback;
 
+    public string ZoneId => zone.Id;
+
     public DateTimeOffset Local(DateTimeOffset instant) => TimeZoneInfo.ConvertTime(instant, zone);
 
     public DateOnly Date(DateTimeOffset instant) => DateOnly.FromDateTime(Local(instant).DateTime);

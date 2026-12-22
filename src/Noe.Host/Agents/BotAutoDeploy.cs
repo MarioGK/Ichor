@@ -57,6 +57,9 @@ internal sealed partial class BotAutoDeploy : IAsyncDisposable
     /// <summary>The worktree is based on a main that was fetched for this turn, or holds unfinished work.</summary>
     internal bool IsReady => _ready;
 
+    /// <summary>What Git said when the worktree is not ready.</summary>
+    internal string? Problem { get; private set; }
+
     /// <summary>The thread's worktree still exists. It is removed once its work is on main.</summary>
     internal bool HoldsWork => Directory.Exists(_worktree);
 
@@ -83,7 +86,7 @@ internal sealed partial class BotAutoDeploy : IAsyncDisposable
         var run = new BotAutoDeploy(target, Path.Combine(folder, "repos", target.Project), context, context.AllowWrites && owner,
             Path.Combine(folder, "worktrees", context.Thread.Value), checks ?? RepositoryChecks.Shared, ct);
         try { await run.PrepareAsync(ct); }
-        catch (Exception ex) when (IsGitFailure(ex)) { }
+        catch (Exception ex) when (IsGitFailure(ex)) { run.Problem = ex.Message; }
         return run;
     }
 
@@ -96,12 +99,18 @@ internal sealed partial class BotAutoDeploy : IAsyncDisposable
                 // Cloned next to its place first, so an interrupted clone is never mistaken for a repository.
                 var repos = Directory.CreateDirectory(Path.GetDirectoryName(_checkout)!).FullName;
                 var partial = Path.Combine(repos, "clone-" + Guid.NewGuid().ToString("N"));
-                if (!(await RunAsync(repos, CloneTimeout, ct, "clone", "--quiet", "--no-tags", "--", _target.Origin, partial)).Ok) return;
+                if (!Succeeded(await RunAsync(repos, CloneTimeout, ct, "clone", "--quiet", "--no-tags", "--", _target.Origin, partial))) return;
                 Directory.Move(partial, _checkout);
             }
-            if (!await ValidTargetAsync(ct)) return;
+            if (!await ValidTargetAsync(ct))
+            {
+                Problem = "The clone does not belong to the configured origin.";
+                return;
+            }
             if (CanPublish) await _context.RequireWriteAsync(ct);
             var remote = await FetchAsync(_checkout, ct);
+            if (await IsWorktreeAsync(ct) && await IsHalfMadeAsync(ct))
+                await GitAsync(_checkout, ct, "worktree", "remove", "--force", "--force", "--", _worktree);
             if (await IsWorktreeAsync(ct))
             {
                 _ready = true;
@@ -116,7 +125,7 @@ internal sealed partial class BotAutoDeploy : IAsyncDisposable
             if (remote is null) return;
             Directory.CreateDirectory(Path.GetDirectoryName(_worktree)!);
             await GitAsync(_checkout, ct, "worktree", "prune");
-            _ready = await GitAsync(_checkout, ct, "worktree", "add", "--quiet", "--detach", "--", _worktree, remote) is not null;
+            _ready = Succeeded(await RunAsync(_checkout, LocalTimeout, ct, "worktree", "add", "--quiet", "--detach", "--", _worktree, remote));
         }
     }
 
@@ -317,14 +326,26 @@ internal sealed partial class BotAutoDeploy : IAsyncDisposable
         await GitAsync(_checkout, ct, "remote", "get-url", "--push", "--all", "origin") == _target.Origin;
 
     private async Task<string?> FetchAsync(string directory, CancellationToken ct) =>
-        (await RunAsync(directory, NetworkTimeout, ct, "fetch", "--quiet", "--no-tags", "origin",
-            "+refs/heads/main:refs/remotes/origin/main")).Ok &&
+        Succeeded(await RunAsync(directory, NetworkTimeout, ct, "fetch", "--quiet", "--no-tags", "origin",
+            "+refs/heads/main:refs/remotes/origin/main")) &&
         await GitAsync(directory, ct, "rev-parse", "refs/remotes/origin/main") is { Length: 40 or 64 } remote ? remote : null;
 
     private async Task<bool> IsWorktreeAsync(CancellationToken ct) =>
         File.Exists(Path.Combine(_worktree, ".git")) &&
         await GitAsync(_worktree, ct, "rev-parse", "--path-format=absolute", "--git-common-dir") is { } common &&
         Path.GetFullPath(common) == Path.Combine(_checkout, ".git");
+
+    /// <summary>Git was killed while it made the worktree. Its missing files are not deletions, so nothing there is work.</summary>
+    private async Task<bool> IsHalfMadeAsync(CancellationToken ct) =>
+        await GitAsync(_worktree, ct, "rev-parse", "--absolute-git-dir") is { } directory &&
+        File.Exists(Path.Combine(directory, "locked")) &&
+        (await File.ReadAllTextAsync(Path.Combine(directory, "locked"), ct)).Trim() == "initializing";
+
+    private bool Succeeded(NoeGitProcessResult result)
+    {
+        if (!result.Ok) Problem = Credentials().Replace(NoeGitCli.Summarize(result), "//");
+        return result.Ok;
+    }
 
     private async Task<bool> IsCleanAsync(CancellationToken ct) =>
         await GitAsync(_worktree, ct, "status", "--porcelain", "--untracked-files=normal") == "";

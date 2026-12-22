@@ -222,15 +222,19 @@ public sealed class FleetTelemetryService
         ct.ThrowIfCancellationRequested();
         var cpu = SampleCpuAsync(ct);
         var now = Now;
-        var (running, queued, nodes, spend) = ReadTelemetry(workspaceId, now, calendar, ct);
-        // The coordinator only queues work. Connected servers run it and report how much each has right now.
+        var (active, queued, nodes, spend) = ReadTelemetry(workspaceId, now, calendar, ct);
+        // The coordinator only queues work. A turn that no server runs is waiting for one.
+        var placed = active.Select(thread => _servers?.NodeOf(new(thread))).ToArray();
+        int waiting = _servers is null ? 0 : placed.Count(static node => node is null);
+        int running = active.Count - waiting;
         foreach (var server in _servers?.Connected(workspaceId) ?? [])
         {
+            var node = server with { RunningThreads = placed.Count(p => p == server.NodeId) };
             int known = nodes.FindIndex(n => n.NodeId.Equals(server.NodeId, StringComparison.OrdinalIgnoreCase));
-            if (known >= 0) nodes[known] = server;
-            else nodes.Add(server);
+            if (known >= 0) nodes[known] = node;
+            else nodes.Add(node);
         }
-        nodes.Insert(0, SampleHost(await cpu.ConfigureAwait(false), _servers is null ? running : 0, queued, now));
+        nodes.Insert(0, SampleHost(await cpu.ConfigureAwait(false), _servers is null ? running : 0, queued + waiting, now));
 
         DateOnly today = calendar.Date(now);
         var sources = Breakdown(spend.GroupBy(s => s.Source), today);
@@ -290,7 +294,7 @@ public sealed class FleetTelemetryService
             static (sum, price, count) => sum + price * count);
     }
 
-    private (int, int, List<FleetNodeUtilizationDto>, List<Spend>) ReadTelemetry(
+    private (IReadOnlyList<string>, int, List<FleetNodeUtilizationDto>, List<Spend>) ReadTelemetry(
         WorkspaceId workspaceId, DateTimeOffset now, BrowserTime calendar, CancellationToken ct)
     {
         using var db = _store.OpenRead();
@@ -298,7 +302,7 @@ public sealed class FleetTelemetryService
         // External prices are decimal text. Combine repeated historical prices in
         // SQLite before adding them, without converting through binary floating point.
         EnsureFleetSum(transaction.Connection!);
-        var (running, queued) = ThreadCounts(db, workspaceId);
+        var (active, queued) = Threads(db, workspaceId);
         var nodes = db.Query("""
             SELECT snapshot_json FROM app_fleet_nodes WHERE workspace_id=$0 ORDER BY node_id
             """, r =>
@@ -345,7 +349,7 @@ public sealed class FleetTelemetryService
                 return new Spend(r.GetString(0), provider, model, r.GetDecimal(3), r.GetInt64(4), r.GetInt64(5),
                     at, r.GetInt64(7), calendar.Date(at));
             }, workspaceId.Value, windowStart.ToUnixTimeMilliseconds(), now.ToUnixTimeMilliseconds());
-        return (running, queued, nodes, spend);
+        return (active, queued, nodes, spend);
     }
 
     private readonly record struct Spend(string Source, string Provider, string Model, decimal Cost,
@@ -367,24 +371,18 @@ public sealed class FleetTelemetryService
         }).ToArray();
     }
 
-    private static (int Running, int Queued) ThreadCounts(SqliteLiveWorkspaceStore.Unit db, WorkspaceId workspace)
+    /// <summary>
+    /// The threads with a turn, and the agents that have not started. A checklist step is not a thread: its label can
+    /// outlive the turn that worked on it, so it never counts as running.
+    /// </summary>
+    private static (IReadOnlyList<string> Active, int Queued) Threads(SqliteLiveWorkspaceStore.Unit db, WorkspaceId workspace)
     {
-        // The workboard is initialized lazily. A worker can appear in both tables.
-        // Match exact stored casings instead of lower(status) so SQLite uses app_threads_workspace_status.
-        bool workboard = db.Has("app_work_items");
-        const string workers = """
-            UNION ALL
-            SELECT coalesce('thread:' || worker_thread_id,'item:' || work_item_id),status IN ('Running','running')
-            FROM app_work_items WHERE workspace_id=$0 AND status IN ('Running','running','Queued','queued')
-            """;
-        return db.Query($"""
-            WITH activity(id,running) AS (
-                SELECT 'thread:' || thread_id,status NOT IN ('Queued','queued') FROM app_threads
-                WHERE workspace_id=$0 AND status IN ('Working','working','Running','running','Queued','queued')
-                {(workboard ? workers : "")}
-            ), distinct_workers AS (SELECT max(running) AS active FROM activity GROUP BY id)
-            SELECT count(*) FILTER (WHERE active=1),count(*) FILTER (WHERE active=0) FROM distinct_workers
-            """, r => (r.GetInt32(0), r.GetInt32(1)), workspace.Value).Single();
+        // Match the exact stored casing instead of lower(status) so SQLite uses app_threads_workspace_status.
+        var active = db.Query("SELECT thread_id FROM app_threads WHERE workspace_id=$0 AND status='Working'",
+            r => r.GetString(0), workspace.Value);
+        // The workboard is initialized lazily.
+        return (active, !db.Has("app_work_items") ? 0
+            : (int)db.Number("SELECT count(*) FROM app_work_items WHERE workspace_id=$0 AND status='Queued'", workspace.Value));
     }
 
     private static FleetNodeUtilizationDto SampleHost(double cpu, int running, int queued, DateTimeOffset now)

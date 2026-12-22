@@ -9,7 +9,11 @@ using Noe.Web.Projections.Live;
 namespace Noe.Host.Agents.Servers;
 
 /// <summary>No server can hold the repository of this turn. Nothing was changed.</summary>
-internal sealed class RepositoryUnavailableException(string message, Exception? inner = null) : Exception(message, inner);
+internal sealed class RepositoryUnavailableException(string message, Exception? inner = null) : Exception(message, inner)
+{
+    /// <summary>A server was there but did not open it this time. A worker update or a busy machine can cause that.</summary>
+    public bool Retry { get; init; }
+}
 
 /// <summary>One message about a turn's repository. It travels in both directions while the call runs.</summary>
 internal sealed record RepositoryMessage(string Op)
@@ -38,6 +42,7 @@ internal sealed partial class ServerRepository : IAsyncDisposable
     private const string Unknown = "The server disconnected during this call and is connected again. The change may or may not have been made. " +
         "Read the file, then continue.";
     private const int MaxReconnects = 3;
+    private const int MaxOpens = 3;
     private static readonly TimeSpan OpenTimeout = TimeSpan.FromMinutes(5);
     private static readonly TimeSpan CloseTimeout = TimeSpan.FromSeconds(30);
 
@@ -123,7 +128,12 @@ internal sealed partial class ServerRepository : IAsyncDisposable
             Workspace = context.Workspace.Value, Project = context.Project.Value, Thread = context.Thread.Value,
             Flag = context.AllowWrites, Scope = scope?.ToArray(),
         }, context, secrets, note);
-        return await repository.ConnectAsync(home, ct) ? repository : null;
+        for (var attempt = 1; ; attempt++)
+        {
+            try { return await repository.ConnectAsync(home, ct) ? repository : null; }
+            // Nothing ran yet, so opening it again is safe.
+            catch (RepositoryUnavailableException ex) when (ex.Retry && attempt < MaxOpens) { await Task.Delay(TimeSpan.FromSeconds(2 * attempt), ct); }
+        }
     }
 
     /// <summary>Opens the thread's worktree. False when the server says that this viewer may not work in it.</summary>
@@ -142,7 +152,7 @@ internal sealed partial class ServerRepository : IAsyncDisposable
                 return false;
             }
             if (ready is not { Op: "ready", Text: { Length: > 0 } directory })
-                throw new RepositoryUnavailableException(ready.Text ?? "The server gave an unexpected answer.");
+                throw new RepositoryUnavailableException(ready.Text ?? "The server gave an unexpected answer.") { Retry = true };
             System.IO.Directory.CreateDirectory(Path.GetDirectoryName(_note)!);
             await File.WriteAllTextAsync(_note, connection.Server.Id, CancellationToken.None);
             (_connection, Directory, CanPublish) = (connection, directory, ready.Flag);
@@ -152,7 +162,7 @@ internal sealed partial class ServerRepository : IAsyncDisposable
         {
             await connection.DisposeAsync();
             if (ex is IOException || ex is OperationCanceledException && !ct.IsCancellationRequested)
-                throw new RepositoryUnavailableException($"{connection.Server.Name} did not open the repository.", ex);
+                throw new RepositoryUnavailableException($"{connection.Server.Name} did not open the repository.", ex) { Retry = ex is IOException };
             throw;
         }
     }
@@ -375,7 +385,7 @@ internal sealed class WorkerRepositories(string? folder)
             if (deployment is not { IsReady: true })
             {
                 // Without an owner there is no worktree, and the coordinator handles the turn like any other project's.
-                await send(new("refused") { Flag = deployment is null, Text = "The repository could not be fetched on this server." }, turn.Token);
+                await send(new("refused") { Flag = deployment is null, Text = $"The repository could not be opened on this server. {deployment?.Problem}" }, turn.Token);
                 return;
             }
             deployment.HasSteering = () => link.Steered;

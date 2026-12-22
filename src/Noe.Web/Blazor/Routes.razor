@@ -1,5 +1,6 @@
 @inherits ComponentBase
 @inject IJSRuntime JS
+@inject NoeAppState State
 @* Router for the Blazor Interactive Server app. Every page renders inside MainLayout (project rail + team switcher). *@
 <CascadingValue Value="_browserTime">
     <Router AppAssembly="typeof(App).Assembly" NotFoundPage="typeof(Pages.NotFoundPage)">
@@ -22,6 +23,8 @@
             await using var module = await JS.InvokeAsync<IJSObjectReference>("import", "/js/noe-browser-time.js");
             var id = await module.InvokeAsync<string?>("getTimeZone");
             _browserTime = BrowserTime.FromId(id);
+            if (!ReferenceEquals(_browserTime, BrowserTime.Fallback))
+                State.TimeZoneId = _browserTime.ZoneId;
             StateHasChanged();
         }
         catch (Exception ex) when (ex is JSException or InvalidOperationException or TaskCanceledException or ObjectDisposedException)

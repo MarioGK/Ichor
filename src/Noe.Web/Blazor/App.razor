@@ -4,12 +4,14 @@
     Wave 2: app.MapRazorComponents<Noe.Web.Blazor.App>().AddInteractiveServerRenderMode();
 *@
 <!DOCTYPE html>
-<html lang="en" data-theme="oled" class="dark">
+<html lang="en" data-theme="oled" class="dark" translate="no">
 <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <meta name="color-scheme" content="dark" />
     <meta name="theme-color" content="#111113" />
+    @* A browser translation replaces text nodes that Blazor still updates, which ends the circuit. *@
+    <meta name="google" content="notranslate" />
     <meta name="application-name" content="Noe" />
     <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
@@ -33,6 +35,7 @@
 <body data-enhance-nav="false">
     <Routes @rendermode="InteractiveServer" />
 
+    <div id="blazor-error-ui" hidden></div>
     <div id="noe-update-banner" class="noe-update-banner" role="status" aria-live="polite" hidden>Updating to new version…</div>
 
     <dialog id="components-reconnect-modal" class="noe-reconnect" data-nosnippet aria-labelledby="noe-reconnect-title">
@@ -118,6 +121,8 @@
             window.addEventListener("error", event => {
                 if (event.target instanceof HTMLScriptElement && event.target.hasAttribute("data-noe-required")) reload("script");
             }, true);
+            // Blazor shows this element when an error ended the circuit. It never reconnects after that, so the page is dead.
+            new MutationObserver(() => reload("circuit")).observe(document.getElementById("blazor-error-ui"), { attributes: true, attributeFilter: ["style"] });
             document.addEventListener("click", event => {
                 if (event.target?.closest?.('[data-noe-reconnect="reload"]')) location.reload();
             });

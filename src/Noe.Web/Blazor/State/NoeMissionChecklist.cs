@@ -51,6 +51,14 @@ public sealed record NoeChecklistView(
 {
     public static readonly NoeChecklistView Empty = new([], [], [], [], 0, 0, 0, 0);
 
+    /// <summary>
+    /// Mission steps nobody works on: not done, not waiting for the user, while no step of any mission runs.
+    /// With an idle bot this means the work stopped.
+    /// </summary>
+    public int StoppedSteps => WorkingNow.Count > 0 || Missions.Any(static m => m.Steps.Any(static s =>
+            s.Status == WorkItemStatus.Running || s is { Status: WorkItemStatus.Queued, WorkerThreadId: not null })) ? 0
+        : Missions.Where(static m => m.NeedsYouCount == 0).Sum(static m => m.Total - m.DoneCount);
+
     public int ProgressPercent => TotalCount == 0 ? 0 : (int)Math.Round(DoneCount * 100d / TotalCount);
 
     /// <summary><c>3/7 done · 2 workers active · 1 needs you</c></summary>

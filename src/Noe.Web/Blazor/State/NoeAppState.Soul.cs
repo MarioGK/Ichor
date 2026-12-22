@@ -37,6 +37,9 @@ public sealed partial class NoeAppState
         Notify(NoeStateArea.Soul);
     }
 
+    /// <summary>The time zone of this browser, once it is known.</summary>
+    internal string? TimeZoneId { get; set; }
+
     private async Task<AutoCaptureResult?> InspectBotSoulAsync(
         ViewerContext viewer,
         ProjectBotSummary project,
@@ -50,7 +53,7 @@ public sealed partial class NoeAppState
 
         try
         {
-            var captures = await intel.InspectAndCaptureFromMessageAsync(viewer, project.ProjectId, text, ct).ConfigureAwait(false);
+            var captures = await intel.InspectAndCaptureFromMessageAsync(viewer, project.ProjectId, text, ct, TimeZoneId).ConfigureAwait(false);
             if (captures.HasCaptures && live is not null)
             {
                 var json = JsonSerializer.Serialize(new

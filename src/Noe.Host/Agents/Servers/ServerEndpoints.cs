@@ -35,7 +35,10 @@ public static class ServerEndpoints
             return new ServerCredentials(homes, new ClaudeSignInRenewal(homes, options).RenewAsync,
                 // Reading the plan limits makes the CLI renew an old sign-in. It calls no model.
                 (workspace, account, ct) => codex.ReadRateLimitsAsync(workspace, ct, account), sp.GetService<TimeProvider>(),
-                sp.GetService<ILogger<ServerPool>>());
+                sp.GetService<ILogger<ServerPool>>(),
+                (workspace, account, ct) => NativeCliExecutableResolver.Resolve(options, NativeCliKind.Antigravity) is { } executable
+                    ? AntigravityWorkspaceRateLimits.RenewSignInAsync(executable, homes.Home(workspace, NativeCliKind.Antigravity, account), options, ct)
+                    : Task.CompletedTask);
         });
         services.TryAddSingleton<INoeModelClient>(sp => new ServerModelClient(sp.GetRequiredService<ServerPool>(),
             sp.GetRequiredService<ServerCredentials>(), sp.GetService<ClaudeWorkspaceRateLimits>()));

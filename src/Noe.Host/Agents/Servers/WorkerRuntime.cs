@@ -58,7 +58,8 @@ internal sealed class WorkerRuntime
     private NativeCliKind[] InstalledClis()
     {
         var homes = new NativeCliAccountHomes(_ => _state);
-        NativeCliModelClient[] clients = [new CodexCliModelClient(homes, _options), new ClaudeCodeCliModelClient(homes, _options), new OpenCodeCliModelClient(homes, _options)];
+        NativeCliModelClient[] clients = [new CodexCliModelClient(homes, _options), new ClaudeCodeCliModelClient(homes, _options), new OpenCodeCliModelClient(homes, _options),
+            new AntigravityCliModelClient(homes, _options)];
         return clients.Where(c => c.ResolveExecutable() is not null).Select(c => c.Cli).ToArray();
     }
 
@@ -248,6 +249,7 @@ internal sealed class WorkerRuntime
             NativeCliKind.Codex => new CodexCliModelClient(homes, options),
             NativeCliKind.ClaudeCode => new ClaudeCodeCliModelClient(homes, options),
             NativeCliKind.OpenCode => new OpenCodeCliModelClient(homes, options),
+            NativeCliKind.Antigravity => new AntigravityCliModelClient(homes, options, lentSignIn: true),
             _ => throw new NoeModelException(NoeModelErrorKind.ModelUnavailable, "This subscription cannot run on a server."),
         };
 
