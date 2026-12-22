@@ -826,7 +826,7 @@ internal static class NativeCliPrompt
         // Asked for work again after every result, a small model repeats steps that are already done.
         sb.Append(working
             ? "You already completed the steps after the newest user message. If they cover the request, reply with the full answer. Otherwise "
-            : "Do the requested work now: ");
+            : "Do what the newest user message asks now and do not answer an earlier one again. If it needs a tool, ");
         sb.Append(functions ? "call a function for the next missing step. " : "request the tool for the next missing step in the required format. ");
         sb.Append("Never repeat a step that succeeded or end by announcing work.\n");
         CloseBlock();
