@@ -177,7 +177,8 @@ internal sealed class LiveWorkRecoveryService(SqliteLiveWorkspaceStore store, Li
         {
             if (dispatcher?.HasActiveRun(workspace, bot) == true) continue;
             var changes = store.Write(db => db.Thread(bot.Value, workspace) is { Status: not ThreadStatus.Working }
-                ? LiveWorkboardStore.ReopenOwnSteps(db, workspace, bot, store.Now) : []);
+                ? LiveWorkboardStore.ReopenOwnSteps(db, workspace, bot, store.Now,
+                    db.Number("SELECT updated_at_ms FROM app_threads WHERE thread_id=$0", bot.Value)) : []);
             if (changes.Count == 0) continue;
             logger.LogInformation("Reopened {Count} steps that bot {Thread} left running", changes.Count, bot.Value);
             if (services.GetService<WorkboardOrchestrationService>() is { } board) await board.NotifyAsync(workspace, changes, ct);
