@@ -34,7 +34,8 @@ public static class ServerEndpoints
             var codex = sp.GetRequiredService<CodexModelDiscovery>();
             return new ServerCredentials(homes, new ClaudeSignInRenewal(homes, options).RenewAsync,
                 // Reading the plan limits makes the CLI renew an old sign-in. It calls no model.
-                (workspace, account, ct) => codex.ReadRateLimitsAsync(workspace, ct, account), sp.GetService<TimeProvider>());
+                (workspace, account, ct) => codex.ReadRateLimitsAsync(workspace, ct, account), sp.GetService<TimeProvider>(),
+                sp.GetService<ILogger<ServerPool>>());
         });
         services.TryAddSingleton<INoeModelClient>(sp => new ServerModelClient(sp.GetRequiredService<ServerPool>(),
             sp.GetRequiredService<ServerCredentials>(), sp.GetService<ClaudeWorkspaceRateLimits>()));

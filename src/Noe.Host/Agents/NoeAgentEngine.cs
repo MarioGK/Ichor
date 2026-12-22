@@ -60,7 +60,7 @@ public sealed record NoeRunRequest(
     ProjectId? BotProject = null);
 
 public sealed record NoeRunResult(NoeRunAdmission Admission, string RunId, string? SessionId, string? Code,
-    NoeRunOutcome? Outcome = null, string? ProviderKey = null, string? ModelId = null)
+    NoeRunOutcome? Outcome = null, string? ProviderKey = null, string? ModelId = null, string? ProviderName = null)
 {
     public bool Succeeded => Admission == NoeRunAdmission.Accepted && Outcome?.Status == NoeRunStatus.Completed;
 }
@@ -254,6 +254,32 @@ public sealed class NoeAgentEngine(
     /// <summary>Run one turn to completion. Busy when the thread already has a run.</summary>
     public async Task<NoeRunResult> RunAsync(NoeRunRequest request, CancellationToken ct)
     {
+        var started = Environment.TickCount64;
+        NoeRunResult result;
+        try { result = await RunTurnAsync(request, ct).ConfigureAwait(false); }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _logger.LogError(ex, "Turn failed unexpectedly. Message {Message}, thread {Thread}", request.RunId, request.Thread);
+            throw;
+        }
+        var seconds = (Environment.TickCount64 - started) / 1000;
+        if (result.Admission is NoeRunAdmission.Failed || result.Outcome?.Status == NoeRunStatus.Failed)
+        {
+            var failure = result.Outcome?.Failure;
+            _logger.LogWarning(
+                "Turn failed after {Seconds} s: {Cause}. Message {Message}, thread {Thread}, provider {Provider}, model {Model}, server {Server}, exit code {ExitCode}: {Reason}",
+                seconds, failure?.Cause ?? result.Code, request.RunId, request.Thread, result.ProviderKey ?? request.ProviderKey,
+                result.ModelId ?? request.ModelId, failure?.Server ?? "none", (object?)failure?.ExitCode ?? "none", result.Outcome?.ErrorMessage);
+        }
+        else if (result.Admission != NoeRunAdmission.Busy)
+            _logger.LogInformation("Turn {Status} after {Seconds} s. Message {Message}, thread {Thread}, provider {Provider}, model {Model}, {Calls} model calls",
+                result.Outcome?.Status.ToString() ?? result.Admission.ToString(), seconds, request.RunId, request.Thread, result.ProviderKey, result.ModelId,
+                result.Outcome?.ModelCalls ?? 0);
+        return result;
+    }
+
+    private async Task<NoeRunResult> RunTurnAsync(NoeRunRequest request, CancellationToken ct)
+    {
         ArgumentException.ThrowIfNullOrEmpty(request.RunId);
         var (slot, busySessionId) = await TryAcquireSlotAsync((request.Workspace, request.Thread), ct).ConfigureAwait(false);
         if (slot is null) return new(NoeRunAdmission.Busy, request.RunId, busySessionId, "session_busy");
@@ -292,7 +318,7 @@ public sealed class NoeAgentEngine(
 
             var providers = await ResolveProvidersAsync(request.Workspace, ct).ConfigureAwait(false);
             var (provider, chosen, error) = Select(providers, request.ProviderKey, request.ModelId, session);
-            if (error is not null) return Fail(error);
+            if (error is not null) return Fail(error) with { ProviderKey = provider?.ProviderKey, ProviderName = provider?.DisplayName };
 
             session ??= store.Create(request.Workspace, request.Thread, provider!.ProviderKey, chosen!, request.WorkingDirectory);
             SetSlotSession(slot, session);
@@ -345,7 +371,8 @@ public sealed class NoeAgentEngine(
                 request.Observer ?? NullAgentObserver.Instance, request.Limits ?? new(), run.Steering, request.PinnedMemory,
                 request.ReasoningEffort, () => AdoptReadyCompaction(slot, session),
                 accountPool, provider.LoadBalanceStrategy, resumed, _suspend.Token);
-            if (resumed) _logger.LogInformation("Continuing run {RunId} after a restart", request.RunId);
+            _logger.LogInformation("Turn {Event}. Message {Message}, thread {Thread}, provider {Provider}, model {Model}",
+                resumed ? "continues after a restart" : "started", request.RunId, request.Thread, provider.ProviderKey, chosen);
             var outcome = await loop.RunAsync(context, [], run.Cancel.Token).ConfigureAwait(false);
             if (outcome.Status == NoeRunStatus.Suspended)
                 return new(NoeRunAdmission.Suspended, request.RunId, session.SessionId, "suspended", outcome, provider.ProviderKey, chosen);
@@ -358,18 +385,18 @@ public sealed class NoeAgentEngine(
             if (outcome.Status is NoeRunStatus.Completed or NoeRunStatus.BudgetExceeded)
                 ScheduleCompaction(slot, context);
             if (outcome.Status == NoeRunStatus.Failed)
-                _logger.LogWarning("Native agent run failed ({Kind}) for provider {Provider}: {Reason}", outcome.Error,
-                    provider.ProviderKey, WithoutSecrets(outcome.ErrorMessage, secrets));
+                outcome = outcome with { ErrorMessage = WithoutSecrets(outcome.ErrorMessage, secrets) };
             return new(NoeRunAdmission.Accepted, request.RunId, session.SessionId, outcome.Status switch
             {
                 NoeRunStatus.Completed => null,
                 NoeRunStatus.Cancelled => "cancelled",
                 NoeRunStatus.BudgetExceeded => "budget_exceeded",
                 _ => outcome.Error?.ToString() ?? "failed",
-            }, outcome, provider.ProviderKey, chosen);
+            }, outcome, provider.ProviderKey, chosen, provider.DisplayName);
         }
-        catch (InvalidDataException)
+        catch (InvalidDataException ex)
         {
+            _logger.LogError(ex, "The journal of thread {Thread} cannot be read", request.Thread);
             return new(NoeRunAdmission.Failed, request.RunId, null, "journal_corrupt");
         }
         catch (Agents.Servers.RepositoryUnavailableException ex)

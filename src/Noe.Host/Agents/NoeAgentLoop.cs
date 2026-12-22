@@ -41,7 +41,7 @@ public readonly record struct NoeAgentUsage(long Input, long Output, long CacheR
 public enum NoeRunStatus { Completed, Cancelled, Failed, BudgetExceeded, Suspended }
 
 public sealed record NoeRunOutcome(NoeRunStatus Status, string Output, NoeAgentUsage Usage, int ModelCalls,
-    NoeModelErrorKind? Error = null, string? ErrorMessage = null);
+    NoeModelErrorKind? Error = null, string? ErrorMessage = null, NoeModelException? Failure = null);
 
 /// <summary>Optional spending caps. A run has no step cap: it ends when the model stops calling tools or someone stops it.</summary>
 public sealed record NoeRunLimits(long? MaxOutputTokens = null, decimal? MaxCostUsd = null,
@@ -70,7 +70,7 @@ public sealed record NoeRunContext(
 /// in order, steering folded in between steps. Every message is journaled before the next step starts.
 /// </summary>
 public sealed class NoeAgentLoop(INoeModelClient model, NoeAgentTools tools, NoeAgentSessionStore store,
-    NoeAgentCompactor compactor, Providers.NoeAccountLoadBalancer? loadBalancer = null)
+    NoeAgentCompactor compactor, Providers.NoeAccountLoadBalancer? loadBalancer = null, ILogger<NoeAgentLoop>? logger = null)
 {
     internal const string UnknownOutcome = "Noe restarted while this tool was running. It may or may not have finished. " +
         "Check the current state before you repeat it.";
@@ -229,7 +229,7 @@ public sealed class NoeAgentLoop(INoeModelClient model, NoeAgentTools tools, Noe
         catch (NoeModelException e)
         {
             CloseOpenCalls(session, "The model turn failed.");
-            return new(NoeRunStatus.Failed, lastText.ToString(), total, calls, e.Kind, e.Message);
+            return new(NoeRunStatus.Failed, lastText.ToString(), total, calls, e.Kind, e.Message, e);
         }
     }
 
@@ -406,6 +406,12 @@ public sealed class NoeAgentLoop(INoeModelClient model, NoeAgentTools tools, Noe
         {
             // The viewer has seen part of this answer, so another account must not simply go on with a new one.
             e.Data["noe_produced"] = true;
+            LogFailure(e);
+            throw;
+        }
+        catch (NoeModelException e) when (!ct.IsCancellationRequested)
+        {
+            LogFailure(e);
             throw;
         }
         finally
@@ -413,6 +419,12 @@ public sealed class NoeAgentLoop(INoeModelClient model, NoeAgentTools tools, Noe
             if (usage != default) await run.Observer.OnUsageAsync(endpoint.ModelId, usage, CancellationToken.None);
         }
         return new(text.ToString(), calls, usage, false);
+
+        // The turn may still recover, so each failed call is reported on its own.
+        void LogFailure(NoeModelException e) => logger?.LogWarning(
+            "Model call failed: {Cause}. Message {Message}, thread {Thread}, provider {Provider}, model {Model}, server {Server}, exit code {ExitCode}: {Reason} {ErrorOutput}",
+            e.Cause ?? e.Kind.ToString(), run.Session.LastRunId, run.Session.Thread, endpoint.ProviderKey, endpoint.ModelId, e.Server ?? "none",
+            (object?)e.ExitCode ?? "none", Providers.NativeCliErrors.Summary(e.Message, credential.Value), Providers.NativeCliErrors.Summary(e.ErrorOutput, credential.Value));
     }
 
     private static NoeChatMessage Assistant(string text, IReadOnlyList<NoeModelEvent.ToolCall> calls)

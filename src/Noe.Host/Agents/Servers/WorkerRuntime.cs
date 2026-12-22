@@ -168,7 +168,12 @@ internal sealed class WorkerRuntime
             else await ModelAsync(link, frame, ct);
             return;
         }
-        catch (NoeModelException ex) { failure = new(ex.Kind, ex.Message, ex.RetryAfter?.TotalSeconds); }
+        catch (NoeModelException ex)
+        {
+            failure = new(ex.Kind, ex.Message, ex.RetryAfter?.TotalSeconds, ex.Cause, ex.ExitCode, ex.ErrorOutput);
+            _logger?.LogWarning("A {Type} call failed: {Cause}, exit code {ExitCode}: {Reason} {ErrorOutput}", frame.Type,
+                ex.Cause ?? ex.Kind.ToString(), (object?)ex.ExitCode ?? "none", NativeCliErrors.Summary(ex.Message, null), ex.ErrorOutput);
+        }
         catch (Exception ex) when (ct.IsCancellationRequested || ex is WebSocketException) { return; }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {

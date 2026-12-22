@@ -319,6 +319,7 @@ internal sealed class LiveDispatch(SqliteLiveWorkspaceStore store, IServiceProvi
                 request = request with { Attachments = resolved };
             }
             bool admitted = false;
+            string? refusal = null;
             // Text-only steering has no attachment channel. Submit a full turn for files.
             if (request.Mode == "interrupt" || request.Mode == "steer" && files.Count == 0 && audio.Length == 0)
             {
@@ -328,7 +329,7 @@ internal sealed class LiveDispatch(SqliteLiveWorkspaceStore store, IServiceProvi
             if (!admitted)
             {
                 _submitting[(thread, block)] = (options, audio);
-                try { admitted = (await dispatcher.DispatchUserMessageAsync(request, ct)).Accepted; }
+                try { (admitted, refusal, _) = await dispatcher.DispatchUserMessageAsync(request, ct); }
                 finally { _submitting.TryRemove((thread, block), out _); }
             }
             _startFailures.TryRemove(block, out _);
@@ -338,24 +339,30 @@ internal sealed class LiveDispatch(SqliteLiveWorkspaceStore store, IServiceProvi
                     UPDATE app_live_turns SET options_json=NULL WHERE message_id=$0;
                     """, block));
             else
-                await recorder.RecordTurnErrorAsync(thread, block, "The provider declined this turn. Check your provider configuration.", ct);
+            {
+                logger.LogWarning("Turn refused before it started: {Reason}. Message {Message}, thread {Thread}, provider {Provider}, model {Model}",
+                    refusal, block, thread, options.ProviderId, options.ModelId);
+                // A readiness check answers with a sentence for the user, the command queue with a code.
+                await recorder.RecordTurnErrorAsync(thread, block, refusal is not null && refusal.EndsWith('.') ? refusal
+                    : "Noe could not accept this message. Send it again. The administrator can see the cause under Settings → Logs.", ct);
+            }
         }
         catch (LiveCommandException ex) when (ex.Message == "model_not_enabled" && !ct.IsCancellationRequested)
         {
-            logger.LogWarning("Chat dispatch skipped: the pinned model is not enabled for the team.");
+            logger.LogWarning("Turn refused: the pinned model is not enabled for the team. Message {Message}, thread {Thread}", block, thread);
             await recorder.RecordTurnErrorAsync(thread, block, "The selected model isn't enabled for this team. Pick another model and resend.", ct);
         }
         catch (Exception ex) when (ex is not OutOfMemoryException && !ct.IsCancellationRequested)
         {
             int failures = _startFailures.AddOrUpdate(block, 1, static (_, count) => count + 1);
-            logger.LogWarning("Chat dispatch failed ({Kind}, attempt {Attempt})", ex.GetType().Name, failures);
+            logger.LogWarning(ex, "Turn could not start (attempt {Attempt}). Message {Message}, thread {Thread}", failures, block, thread);
             if (failures <= MaxStartRetries && services.GetService<LiveWorkRecoveryService>() is { } recovery)
             {
                 recovery.Signal();
                 return;
             }
             _startFailures.TryRemove(block, out _);
-            await recorder.RecordTurnErrorAsync(thread, block, "Unable to start a turn. Check the provider connection and try again.", ct);
+            await recorder.RecordTurnErrorAsync(thread, block, "Noe could not start this turn because of an internal error. Send the message again. The administrator can see the cause under Settings → Logs.", ct);
         }
         finally { gate.Release(); }
     }

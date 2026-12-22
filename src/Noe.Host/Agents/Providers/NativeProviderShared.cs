@@ -136,7 +136,7 @@ internal static class NativeProviderHttp
             catch (OperationCanceledException ex)
             {
                 failure = new NoeModelException(NoeModelErrorKind.Transient,
-                    $"The model provider did not respond within {options.IdleTimeout.TotalSeconds:0.#}s.", inner: ex);
+                    $"The model provider did not respond within {options.IdleTimeout.TotalSeconds:0.#}s.", inner: ex) { Cause = NoeFailureCause.Timeout };
             }
             catch (HttpRequestException ex)
             {
@@ -247,7 +247,7 @@ internal static class NativeProviderHttp
     {
         OperationCanceledException when ct.IsCancellationRequested => new OperationCanceledException(ct),
         OperationCanceledException => new NoeModelException(NoeModelErrorKind.Transient,
-            $"The model stream was idle for more than {idleTimeout.TotalSeconds:0.#}s.", inner: ex),
+            $"The model stream was idle for more than {idleTimeout.TotalSeconds:0.#}s.", inner: ex) { Cause = NoeFailureCause.Timeout },
         JsonException => new NoeModelException(NoeModelErrorKind.Other, "The model stream sent a malformed event.", inner: ex),
         _ => new NoeModelException(NoeModelErrorKind.Transient, "The model stream was interrupted.", inner: ex),
     };

@@ -74,7 +74,8 @@ internal sealed class ServerModelClient(ServerPool pool, ServerCredentials crede
                 }
                 catch (ServerLostException gone)
                 {
-                    throw new NoeModelException(NoeModelErrorKind.Transient, "The servers running this work kept disconnecting.", inner: gone);
+                    throw new NoeModelException(NoeModelErrorKind.Transient, "The servers running this work kept disconnecting.", inner: gone)
+                        { Cause = NoeFailureCause.ServerLost, Server = lease.Server.Name };
                 }
                 catch (NoeModelException error) when (error.Kind == NoeModelErrorKind.Auth && refused is null && !produced &&
                     credential.AccessToken is not null)

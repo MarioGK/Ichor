@@ -79,7 +79,8 @@ public sealed class NoeAgentSessionDispatcher(
     INoeAgentOwnershipFence fence,
     INoeLiveTranscriptRecorder? transcript = null,
     WorkboardOrchestrationService? workboard = null,
-    LiveToolContextFactory? toolContexts = null) : ISessionBridgeDispatcher
+    LiveToolContextFactory? toolContexts = null,
+    ILogger<NoeAgentSessionDispatcher>? logger = null) : ISessionBridgeDispatcher
 {
     public const long MaxFileBytes = 25 * 1024 * 1024;
     private const string VoicePrompt = "Respond to the attached voice message.";
@@ -209,43 +210,65 @@ public sealed class NoeAgentSessionDispatcher(
                 if (transcript is not null) await SafeAsync(() => transcript.CompleteAssistantMessageAsync(thread.Value, runId, ct: ct));
                 return Result(SessionBridgeStatus.Accepted, result.Code, result.SessionId);
             case NoeRunAdmission.Accepted:
-                await ReportAsync(result.Outcome!.Error?.ToString() ?? result.Code);
+                await ReportAsync(result.Outcome!.Error?.ToString() ?? result.Code, result);
                 return Result(SessionBridgeStatus.Failed, result.Code, result.SessionId) with { RunId = runId };
             default:
-                return await RejectAsync(result.Code ?? "failed");
+                await ReportAsync(result.Code, result);
+                return Result(SessionBridgeStatus.Failed, result.Code ?? "failed");
         }
 
+        // Refused before the engine saw it, so the engine did not log it.
         async Task<SessionBridgeResult> RejectAsync(string code)
         {
+            logger?.LogWarning("Turn refused: {Cause}. Message {Message}, thread {Thread}, provider {Provider}, model {Model}",
+                code, runId, thread, payload.ProviderId, payload.ModelId);
             await ReportAsync(code);
             return Result(SessionBridgeStatus.Failed, code);
         }
 
-        async Task ReportAsync(string? code)
+        async Task ReportAsync(string? code, NoeRunResult? failed = null)
         {
-            if (transcript is not null) await SafeAsync(() => transcript.RecordTurnErrorAsync(thread.Value, runId, FailureMessage(code), ct));
+            if (transcript is not null) await SafeAsync(() => transcript.RecordTurnErrorAsync(thread.Value, runId,
+                FailureMessage(code, failed?.ProviderName ?? failed?.ProviderKey, failed?.ModelId ?? payload.ModelId, failed?.Outcome?.Failure), ct));
         }
     }
 
-    /// <summary>Viewer-safe text for a failure code. Never includes provider detail.</summary>
-    public static string FailureMessage(string? code) => code switch
+    /// <summary>Viewer-safe text for a failure code. Names the provider and server, but never quotes provider output.</summary>
+    public static string FailureMessage(string? code, string? provider = null, string? model = null, NoeModelException? failure = null)
     {
-        nameof(NoeModelErrorKind.Auth) => "Authentication failed. Check the provider API key or sign in again.",
-        nameof(NoeModelErrorKind.RateLimited) or nameof(NoeModelErrorKind.QuotaExhausted) =>
-            "The provider rate limit or quota was reached. Try again later.",
-        nameof(NoeModelErrorKind.ContextOverflow) => "The conversation is too long for this model.",
-        nameof(NoeModelErrorKind.ModelUnavailable) or "model_unavailable" or "provider_not_configured" or "provider_unsupported" =>
-            "The selected model is not available for this workspace. Check Settings → Models.",
-        "no_model_configured" => "Add a model provider under Settings → Models.",
-        "workspace_missing" or "thread_workspace_mismatch" => "The workspace for this thread is unavailable.",
-        NoeAgentEngine.RepositoryUnavailable => "The server that holds this project's repository is unavailable, so nothing was changed. Check it on the Fleet page, then try again.",
-        "invalid_audio_attachment" or "invalid_attachment" => "An attachment could not be read.",
-        nameof(NoeModelErrorKind.Transient) =>
-            "The connection to the model was lost and trying again did not help. Send a message to continue from here.",
-        nameof(NoeModelErrorKind.InvalidRequest) => "The model did not accept this request. Try again without attachments or with another model.",
-        "budget_exceeded" => "This turn reached its budget. Send a message to continue from here.",
-        _ => "The agent could not complete this turn. Try again. If it keeps failing, choose another model.",
-    };
+        provider ??= "the model provider";
+        var server = failure?.Server is { } name ? $" on {name}" : "";
+        return (failure?.Cause ?? code) switch
+        {
+            NoeFailureCause.SignedOut => $"No account is signed in for {provider}. Sign in under Settings → Models, then send the message again.",
+            NoeFailureCause.SignInExpired => $"The sign-in for {provider} has expired and could not be renewed. Sign in again under Settings → Models, then send the message again.",
+            NoeFailureCause.NoServer => "No server is connected to run this work. Connect one on the Fleet page, then send the message again.",
+            NoeFailureCause.CliMissing => $"No connected server has the program for {provider} installed. Install it on a server or choose another model.",
+            NoeFailureCause.CliCrashed => $"The program for {provider} stopped unexpectedly{server}" +
+                (failure?.ExitCode is { } exit ? $" (exit code {exit})" : "") + $". Send the message again. {SeeLogs}",
+            NoeFailureCause.Timeout => $"Waited too long for an answer from {provider}{server}. Send a message to continue from here.",
+            NoeFailureCause.ServerLost => "The servers running this turn kept disconnecting. Check them on the Fleet page, then send a message to continue from here.",
+            nameof(NoeModelErrorKind.Auth) => $"The sign-in or API key was refused by {provider}. Sign in again or replace the key under Settings → Models.",
+            nameof(NoeModelErrorKind.RateLimited) => $"Too many requests for {provider} right now. Try again in a few minutes or choose another model.",
+            nameof(NoeModelErrorKind.QuotaExhausted) => $"The usage limit or credit of {provider} is used up. Wait until it resets or choose another model.",
+            nameof(NoeModelErrorKind.ContextOverflow) => "The conversation is too long for this model.",
+            nameof(NoeModelErrorKind.ModelUnavailable) or "model_unavailable" or "provider_unsupported" =>
+                $"The model {(model is null ? "" : model + " ")}is not available from {provider}. Choose another model or check Settings → Models.",
+            "provider_not_configured" => "The provider chosen for this turn is no longer connected. Choose another model or check Settings → Models.",
+            "no_model_configured" => "Add a model provider under Settings → Models.",
+            "workspace_missing" or "thread_workspace_mismatch" => "The workspace for this thread is unavailable.",
+            "journal_corrupt" => $"The saved history of this thread cannot be read. Start a new thread. {SeeLogs}",
+            NoeAgentEngine.RepositoryUnavailable => "The server that holds this project's repository is unavailable, so nothing was changed. Check it on the Fleet page, then try again.",
+            "invalid_audio_attachment" or "invalid_attachment" => "An attachment could not be read.",
+            nameof(NoeModelErrorKind.Transient) =>
+                "The connection to the model was lost and trying again did not help. Send a message to continue from here.",
+            nameof(NoeModelErrorKind.InvalidRequest) => "The model did not accept this request. Try again without attachments or with another model.",
+            "budget_exceeded" => "This turn reached its budget. Send a message to continue from here.",
+            _ => $"This turn failed for a reason Noe does not recognize. Try again or choose another model. {SeeLogs}",
+        };
+    }
+
+    private const string SeeLogs = "The administrator can see the cause under Settings → Logs.";
 
     public static string? AudioMediaType(string path) => Path.GetExtension(path).ToLowerInvariant() switch
     {

@@ -109,7 +109,8 @@ internal sealed record EventBox(NoeModelEvent Item);
 
 internal sealed record BlobHeader(string Id, bool Missing = false);
 
-internal sealed record CallFailure(NoeModelErrorKind Kind, string Message, double? RetryAfterSeconds = null);
+internal sealed record CallFailure(NoeModelErrorKind Kind, string Message, double? RetryAfterSeconds = null,
+    string? Cause = null, int? ExitCode = null, string? ErrorOutput = null);
 
 /// <summary>
 /// One model call. <paramref name="Secret"/> and <paramref name="Login"/> live only for this call: a workspace API key,

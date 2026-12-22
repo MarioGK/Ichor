@@ -241,7 +241,8 @@ internal sealed class ServerPool(ServerPoolOptions? options = null, TimeProvider
                     if (!usable && waited >= (_starting.Contains(workspace) ? _options.StartingServerWait : _options.NoServerWait))
                         throw new NoeModelException(NoeModelErrorKind.ModelUnavailable, cli is { } kind && _servers.Any(s => Usable(s, workspace, null))
                             ? $"No connected server has the {Name(kind)} CLI installed."
-                            : "No server is connected. Connect one on the Fleet page, then try again.");
+                            : "No server is connected. Connect one on the Fleet page, then try again.")
+                            { Cause = _servers.Any(s => Usable(s, workspace, null)) ? NoeFailureCause.CliMissing : NoeFailureCause.NoServer };
                     _waiting.TryAdd(ticket, (workspace, cli, started));
                     changed = _changed.Task;
                 }
@@ -442,8 +443,12 @@ internal sealed class ServerPool(ServerPoolOptions? options = null, TimeProvider
                 {
                     finished = true;
                     var failure = frame.Read<CallFailure>();
+                    // The agent loop reports model calls together with their turn.
+                    if (type != ServerProtocol.Model)
+                        logger?.LogWarning("A {Type} call failed ({Kind}). Thread {Thread}, server {Server}: {Reason}", type, failure.Kind, call.Thread, server.Identity.Name, failure.Message);
                     throw new NoeModelException(failure.Kind, failure.Message,
-                        failure.RetryAfterSeconds is { } seconds ? TimeSpan.FromSeconds(seconds) : null);
+                        failure.RetryAfterSeconds is { } seconds ? TimeSpan.FromSeconds(seconds) : null)
+                        { Cause = failure.Cause, ExitCode = failure.ExitCode, ErrorOutput = failure.ErrorOutput, Server = server.Identity.Name };
                 }
                 if (frame.Type == ServerProtocol.Done) finished = true;
                 yield return frame;

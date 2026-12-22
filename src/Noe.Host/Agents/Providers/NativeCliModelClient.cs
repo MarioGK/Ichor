@@ -123,7 +123,7 @@ public abstract class NativeCliModelClient : INoeModelClient, IDisposable
 
         if (!Supports(endpoint) || ResolveExecutable() is not { } executable)
         {
-            throw new NoeModelException(NoeModelErrorKind.ModelUnavailable, $"{DisplayName} is not available on this host.");
+            throw new NoeModelException(NoeModelErrorKind.ModelUnavailable, $"{DisplayName} is not available on this host.") { Cause = NoeFailureCause.CliMissing };
         }
 
         var secret = string.IsNullOrWhiteSpace(request.Credential?.Value) ? null : request.Credential!.Value!.Trim();
@@ -131,7 +131,7 @@ public abstract class NativeCliModelClient : INoeModelClient, IDisposable
         if (!CanAuthenticate(executable, workspace, accountId, secret))
         {
             throw new NoeModelException(NoeModelErrorKind.Auth,
-                $"No {DisplayName} account is signed in for this workspace.");
+                $"No {DisplayName} account is signed in for this workspace.") { Cause = NoeFailureCause.SignedOut };
         }
 
         var home = Homes.EnsureHome(workspace, Cli, accountId);
@@ -176,7 +176,7 @@ public abstract class NativeCliModelClient : INoeModelClient, IDisposable
             }
             catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException or IOException)
             {
-                throw new NoeModelException(NoeModelErrorKind.ModelUnavailable, $"{DisplayName} could not be started.", inner: ex);
+                throw new NoeModelException(NoeModelErrorKind.ModelUnavailable, $"{DisplayName} could not be started.", inner: ex) { Cause = NoeFailureCause.CliCrashed };
             }
 
             stderr = NativeCliProcessRunner.ReadTailAsync(process.StandardError, Options.MaxStderrBytes);
@@ -286,7 +286,7 @@ public abstract class NativeCliModelClient : INoeModelClient, IDisposable
             catch (OperationCanceledException ex)
             {
                 throw new NoeModelException(NoeModelErrorKind.Transient,
-                    $"{DisplayName} was silent for more than {Options.IdleTimeout.TotalSeconds:0.#}s.", inner: ex);
+                    $"{DisplayName} was silent for more than {Options.IdleTimeout.TotalSeconds:0.#}s.", inner: ex) { Cause = NoeFailureCause.Timeout };
             }
             catch (IOException ex)
             {
@@ -339,7 +339,13 @@ public abstract class NativeCliModelClient : INoeModelClient, IDisposable
             errorText = "";
         }
 
-        decoder.Finish(exitCode, NativeCliErrors.LastLine(errorText), pending);
+        try { decoder.Finish(exitCode, NativeCliErrors.LastLine(errorText), pending); }
+        catch (NoeModelException ex)
+        {
+            ex.ExitCode = exitCode;
+            ex.ErrorOutput = NativeCliErrors.Summary(errorText, secret);
+            throw;
+        }
         foreach (var evt in pending)
         {
             yield return evt;
@@ -624,10 +630,11 @@ internal abstract class NativeCliDecoder(string displayName, string? secret)
         lastError is { Length: > 0 }
             ? Failure(lastError)
             : stderrTail.Length > 0
-                ? Failure(stderrTail)
+                ? Failure(stderrTail) is { Kind: NoeModelErrorKind.Other } unknown
+                    ? new(unknown.Kind, unknown.Message) { Cause = NoeFailureCause.CliCrashed } : Failure(stderrTail)
                 : new NoeModelException(NoeModelErrorKind.Transient, exitCode is { } code
                     ? $"{DisplayName} exited with code {code} before finishing."
-                    : $"{DisplayName} did not exit after its output ended.");
+                    : $"{DisplayName} did not exit after its output ended.") { Cause = NoeFailureCause.CliCrashed };
 
     protected static string? Str(JsonElement obj, string name) => ProviderJson.Str(obj, name);
 
@@ -676,6 +683,16 @@ internal static class NativeCliErrors
 
     public static string Redact(string text, string? secret) =>
         string.IsNullOrEmpty(secret) || secret.Length < 4 ? text : text.Replace(secret, "***", StringComparison.Ordinal);
+
+    /// <summary>The end of <paramref name="text"/> on one line, without credentials.</summary>
+    public static string Summary(string? text, string? secret)
+    {
+        if (string.IsNullOrWhiteSpace(text)) return "";
+        // Redacted first, so that a cut cannot hide the start of a credential.
+        var clean = Noe.Providers.Claude.ClaudeSecretRedactor.Scrub(Redact(text, secret), 32 * 1024);
+        var line = string.Join(" | ", clean.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).TakeLast(4));
+        return line.Length > 500 ? "…" + line[^500..] : line;
+    }
 
     public static string LastLine(string text)
     {

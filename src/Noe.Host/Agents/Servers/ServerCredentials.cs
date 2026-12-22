@@ -18,7 +18,7 @@ internal sealed record ServerCredential(string? Secret, CallLogin? Login, string
 /// rotate the same sign-in against each other. Renewal happens here, before the token expires.
 /// </summary>
 internal sealed class ServerCredentials(NativeCliAccountHomes homes, Func<WorkspaceId, string?, CancellationToken, Task>? renewClaude = null,
-    Func<WorkspaceId, string?, CancellationToken, Task>? renewCodex = null, TimeProvider? time = null)
+    Func<WorkspaceId, string?, CancellationToken, Task>? renewCodex = null, TimeProvider? time = null, ILogger? logger = null)
 {
     private static readonly TimeSpan Margin = TimeSpan.FromMinutes(4);
     private readonly TimeProvider _time = time ?? TimeProvider.System;
@@ -62,7 +62,7 @@ internal sealed class ServerCredentials(NativeCliAccountHomes homes, Func<Worksp
             current = ClaudeUsageProbe.ReadCredentials(path);
         }
         return current is { } ready && !(ready.ExpiresAt <= _time.GetUtcNow())
-            ? new(ready.AccessToken, null, ready.AccessToken) : throw SignedOut("Claude Code CLI");
+            ? new(ready.AccessToken, null, ready.AccessToken) : throw Expired("Claude Code CLI");
     }
 
     private async Task<ServerCredential> CodexAsync(WorkspaceId workspace, string? account, string? refused, CancellationToken ct)
@@ -77,7 +77,7 @@ internal sealed class ServerCredentials(NativeCliAccountHomes homes, Func<Worksp
             current = ReadCodex(path);
         }
         return current is { Login: { } login } ready && !(ready.ExpiresAt <= _time.GetUtcNow())
-            ? new(null, new(NativeCliKind.Codex, "auth.json", login), ready.Access) : throw SignedOut("Codex CLI");
+            ? new(null, new(NativeCliKind.Codex, "auth.json", login), ready.Access) : throw Expired("Codex CLI");
     }
 
     private bool Stale(DateTimeOffset? expires) => expires is { } at && at - _time.GetUtcNow() < Margin;
@@ -96,7 +96,9 @@ internal sealed class ServerCredentials(NativeCliAccountHomes homes, Func<Worksp
         }
         catch (Exception ex) when (ex is InvalidOperationException or IOException or NoeModelException)
         {
-            // The old sign-in stays, and an expired one is reported as signed out.
+            // The old sign-in stays, and an expired one is reported to the user.
+            logger?.LogWarning("Could not renew the {Cli} sign-in of workspace {Workspace}, account {Account}: {Reason}",
+                cli, workspace, account ?? "default", NativeCliErrors.Summary(ex.Message, null));
         }
         finally { gate.Release(); }
     }
@@ -105,7 +107,10 @@ internal sealed class ServerCredentials(NativeCliAccountHomes homes, Func<Worksp
         ? Path.Combine(homes.Home(workspace, cli, account), NativeCliAccountHomes.LoginFileName(cli)) : throw SignedOut(name);
 
     private static NoeModelException SignedOut(string name) =>
-        new(NoeModelErrorKind.Auth, $"No {name} account is signed in for this workspace.");
+        new(NoeModelErrorKind.Auth, $"No {name} account is signed in for this workspace.") { Cause = NoeFailureCause.SignedOut };
+
+    private static NoeModelException Expired(string name) =>
+        new(NoeModelErrorKind.Auth, $"The {name} sign-in of this workspace has expired and could not be renewed.") { Cause = NoeFailureCause.SignInExpired };
 
     private sealed record CodexLogin(string? ApiKey, string? Access, DateTimeOffset? ExpiresAt, string? Login);
 

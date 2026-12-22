@@ -181,7 +181,7 @@ public sealed class CodeAltaWebBridgeAdapter(
                     "Auth" => "CodeAlta authentication failed. Check the provider API key or sign in again.",
                     "RateLimited" or "QuotaExhausted" => "The provider rate limit or quota was reached. Try again later.",
                     "workspace_missing" or "thread_workspace_mismatch" => "The workspace for this thread is unavailable.",
-                    _ => "CodeAlta could not complete this turn. Check the provider credentials and model, then try again."
+                    _ => "CodeAlta could not complete this turn. Try again or choose another model. The administrator can see the cause under Settings → Logs."
                 };
                 await transcript.RecordErrorAsync(thread, failure, ct).ConfigureAwait(false);
                 turn.Finished = true;

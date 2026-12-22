@@ -92,6 +92,30 @@ public sealed class NoeModelException(NoeModelErrorKind kind, string safeMessage
 {
     public NoeModelErrorKind Kind { get; } = kind;
     public TimeSpan? RetryAfter { get; } = retryAfter;
+
+    /// <summary>One of <see cref="NoeFailureCause"/> when more is known than the kind says.</summary>
+    public string? Cause { get; init; }
+
+    /// <summary>Exit code of the provider CLI.</summary>
+    public int? ExitCode { get; set; }
+
+    /// <summary>The end of the CLI's error output, without secrets. For the log only.</summary>
+    public string? ErrorOutput { get; set; }
+
+    /// <summary>The server that ran the call.</summary>
+    public string? Server { get; init; }
+}
+
+/// <summary>Why a model call failed, where the user can do something specific about it.</summary>
+public static class NoeFailureCause
+{
+    public const string SignedOut = "signed_out";
+    public const string SignInExpired = "sign_in_expired";
+    public const string NoServer = "no_server";
+    public const string CliMissing = "cli_missing";
+    public const string CliCrashed = "cli_crashed";
+    public const string Timeout = "timeout";
+    public const string ServerLost = "server_lost";
 }
 
 /// <summary>Streams one stateless model call. Implemented by the provider clients.</summary>

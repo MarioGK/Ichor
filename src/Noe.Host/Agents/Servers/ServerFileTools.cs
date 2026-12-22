@@ -45,7 +45,7 @@ internal sealed class ServerFileTools(ServerPool pool) : IProjectFileRunner
                 catch (ServerLostException) when (attempt < MaxAttempts) { lost = lease.Server.Id; }
                 catch (ServerLostException gone)
                 {
-                    throw new NoeModelException(NoeModelErrorKind.Transient, "The servers running this work kept disconnecting.", inner: gone);
+                    throw new NoeModelException(NoeModelErrorKind.Transient, "The servers running this work kept disconnecting.", inner: gone) { Cause = NoeFailureCause.ServerLost, Server = lease.Server.Name };
                 }
             }
             if (result is null || snapshot.Outdated && attempt < MaxAttempts) continue;
