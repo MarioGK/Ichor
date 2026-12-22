@@ -57,7 +57,7 @@
         </BbAlert>
     }
 
-    <FleetEnrollmentPanel />
+    <FleetEnrollmentPanel RefreshedAt="_snapshot.CapturedAt" />
 
     <div class="noe-stats" role="list" aria-label="Fleet overview">
         <StatCard Label="Today’s spend" Value="@Usd(_snapshot.TodaySpendUsd)" Icon="wallet" Tone="action" data-kpi="today-spend"
@@ -327,6 +327,7 @@
     private CancellationTokenSource? _realtimeCts;
     private WorkspaceId? _realtimeWorkspace;
     private bool _pendingUpdate;
+    private static readonly TimeSpan LoadRefreshInterval = TimeSpan.FromSeconds(15);
     private Task _refreshLoop = Task.CompletedTask;
 
     /// <summary>Renders inside another page (Settings): no page title, an h2 heading and no page padding.</summary>
@@ -477,6 +478,7 @@
         _realtimeWorkspace = viewer.WorkspaceId;
         _realtimeCts = CancellationTokenSource.CreateLinkedTokenSource(_cts.Token);
         _ = RunRealtimeLoopAsync(broker, new NoeRealtimeSubscriptionFilter(viewer.WorkspaceId, viewer.UserId), _realtimeCts.Token);
+        _ = RefreshLoadAsync(_realtimeCts.Token);
     }
 
     private void StopRealtime()
@@ -510,12 +512,7 @@
                     if (!IsFleetEvent(evt.EventName))
                         continue;
 
-                    await InvokeAsync(() =>
-                    {
-                        _pendingUpdate = true;
-                        if (_refreshLoop.IsCompleted)
-                            _refreshLoop = DrainUpdatesAsync(ct);
-                    }).ConfigureAwait(false);
+                    await InvokeAsync(() => QueueRefresh(ct)).ConfigureAwait(false);
                 }
             }
         }
@@ -543,6 +540,27 @@
                 }
             }
         }
+    }
+
+    // Workers report their load to this process without an event, so an open page reads it again now and then.
+    private async Task RefreshLoadAsync(CancellationToken ct)
+    {
+        try
+        {
+            using var timer = new PeriodicTimer(LoadRefreshInterval);
+            while (await timer.WaitForNextTickAsync(ct))
+                QueueRefresh(ct);
+        }
+        catch (Exception ex) when (ex is OperationCanceledException or ObjectDisposedException)
+        {
+        }
+    }
+
+    private void QueueRefresh(CancellationToken ct)
+    {
+        _pendingUpdate = true;
+        if (_refreshLoop.IsCompleted)
+            _refreshLoop = DrainUpdatesAsync(ct);
     }
 
     // Refresh at once on the first signal, then at most once more per cooldown however many signals arrive.

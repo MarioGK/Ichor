@@ -152,6 +152,9 @@
 @code {
     private static readonly IReadOnlySet<NoeStateArea> NoAreas = new HashSet<NoeStateArea>();
 
+    /// <summary>Changes with every Fleet refresh, so the worker badges show who is connected now.</summary>
+    [Parameter] public DateTimeOffset RefreshedAt { get; set; }
+
     private NoeCircuitContext? _circuit;
     private WorkspaceFleetServers? _service;
     private IThreadServers? _threads;
