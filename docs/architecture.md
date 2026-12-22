@@ -161,6 +161,20 @@ planned ──dispatch──► dispatched ──receipt──► confirmed
 - `ICommandAdmission` sits in front of `Noe.CodeAlta.Bridge` (`CodeAltaSessionDispatcher`, `CodeAltaTeamRuntimePool`) and persists `command_receipts` atomically with domain effects.
 - Every crash point either reconciles to exactly one outcome or stops visibly as `outcome_unknown` / `Needs you`—never silent duplication.
 
+### Agent Turns Across Restarts
+
+A restart, planned or not, does not end agent work. The next process continues it without a person:
+
+1. **Planned stop.** `NoeAgentSuspendHook` runs first. It ends the model streams, gives running tools up to half of `node.shutdown_timeout_seconds` to finish and refuses new runs. The connections to the servers that run the work close after that, and the servers connect again by themselves. The outbox hands the commands back without counting a delivery attempt, so any number of deployments can interrupt a long turn.
+2. **Crash.** One process owns the data directory, so at startup `FourLaneOutbox.ReclaimAbandonedLeasesAsync` takes back every leased effect at once. This counts as an attempt. A turn that keeps crashing the process ends after eight attempts and its thread says so.
+3. **Continue.** The same command ID continues the run from its journal (`<data>/agents/`). The input is not repeated, unfinished text is removed from the transcript and written again, and steering sent before or during the restart is read once.
+4. **Tool calls.** Calls that had not started run now. Read-only tools, including a wait in `task_wait` or `repo_status`, are cut off by a planned stop and simply run again. A call with side effects that had started is never repeated: the agent is told that the outcome is unknown and checks it.
+5. **Repository work.** Edits stay in the thread's worktree, so the continued turn finds and publishes them. If the restart came after the answer but before the edits were published, the next process publishes them. A continued turn waits up to about 45 seconds for the work machine to come back.
+
+`LiveWorkRecoveryService` covers what the outbox cannot see. It submits messages whose turn never started, at startup and every 30 seconds, wakes stalled worker reports, and ends turns that can no longer continue. Transient model failures and rate limits are retried inside the turn with growing delays (five times, or after the provider's requested pause of up to five minutes). Authentication, quota and context errors are reported at once.
+
+Terminal shells are child processes and do not survive a restart.
+
 ---
 
 ## 5. Multi-Team Isolation & Trusted Policy Layer

@@ -11,6 +11,15 @@ public interface INoeAgentObserver
     ValueTask OnToolStartedAsync(string tool, CancellationToken ct) => ValueTask.CompletedTask;
     ValueTask OnToolCompletedAsync(string tool, bool succeeded, CancellationToken ct) => ValueTask.CompletedTask;
 
+    /// <summary>
+    /// Output after the first <paramref name="length"/> characters of this turn's answer was never journaled and will
+    /// be produced again. Viewers must drop it.
+    /// </summary>
+    ValueTask OnRewindAsync(int length, CancellationToken ct) => ValueTask.CompletedTask;
+
+    /// <summary>A model call failed for a reason that usually passes. The run continues after <paramref name="delay"/>.</summary>
+    ValueTask OnRetryingAsync(TimeSpan delay, CancellationToken ct) => ValueTask.CompletedTask;
+
     /// <summary>One model call's final usage. Input includes cache reads and writes.</summary>
     ValueTask OnUsageAsync(string model, NoeAgentUsage usage, CancellationToken ct) => ValueTask.CompletedTask;
 }
@@ -28,7 +37,8 @@ public readonly record struct NoeAgentUsage(long Input, long Output, long CacheR
     public long TotalInput => Input + CacheRead + CacheWrite;
 }
 
-public enum NoeRunStatus { Completed, Cancelled, Failed, BudgetExceeded }
+/// <summary><see cref="Suspended"/>: the host is stopping. The same run ID continues from the journal.</summary>
+public enum NoeRunStatus { Completed, Cancelled, Failed, BudgetExceeded, Suspended }
 
 public sealed record NoeRunOutcome(NoeRunStatus Status, string Output, NoeAgentUsage Usage, int ModelCalls,
     NoeModelErrorKind? Error = null, string? ErrorMessage = null);
@@ -51,7 +61,9 @@ public sealed record NoeRunContext(
     string? ReasoningEffort = null,
     Action? AdoptReadyCompaction = null,
     IReadOnlyList<NoeTeamModelProvider>? AccountPool = null,
-    Contracts.Ui.TeamLoadBalanceStrategy LoadBalanceStrategy = Contracts.Ui.TeamLoadBalanceStrategy.QuotaAware);
+    Contracts.Ui.TeamLoadBalanceStrategy LoadBalanceStrategy = Contracts.Ui.TeamLoadBalanceStrategy.QuotaAware,
+    bool Resumed = false,
+    CancellationToken Suspend = default);
 
 /// <summary>
 /// The native agent loop: one stateless model call per step over the persisted history, tool calls executed
@@ -60,16 +72,24 @@ public sealed record NoeRunContext(
 public sealed class NoeAgentLoop(INoeModelClient model, NoeAgentTools tools, NoeAgentSessionStore store,
     NoeAgentCompactor compactor, Providers.NoeAccountLoadBalancer? loadBalancer = null)
 {
+    internal const string UnknownOutcome = "Noe restarted while this tool was running. It may or may not have finished. " +
+        "Check the current state before you repeat it.";
+
     /// <summary>
-    /// Pauses before a failed model call is repeated. Nothing has run yet at that point, so repeating is safe. The first
-    /// pause also outlasts the moment in which a host restart has already stopped a provider CLI but not this process.
+    /// Pauses before a failed model call is repeated. Nothing of it was journaled at that point, so repeating is safe.
+    /// The first pause also outlasts the moment in which a host restart has already stopped a provider CLI but not this
+    /// process.
     /// </summary>
     internal IReadOnlyList<TimeSpan> RetryDelays { get; init; } =
-        [TimeSpan.FromSeconds(3), TimeSpan.FromSeconds(10), TimeSpan.FromSeconds(30)];
+        [TimeSpan.FromSeconds(3), TimeSpan.FromSeconds(10), TimeSpan.FromSeconds(30), TimeSpan.FromMinutes(1), TimeSpan.FromMinutes(1)];
+
+    /// <summary>A provider that asks for a longer pause than this fails the turn instead.</summary>
+    private static readonly TimeSpan MaxRetryAfter = TimeSpan.FromMinutes(5);
 
     private bool CanRetry(NoeModelException e, int failures) => e.Kind switch
     {
-        NoeModelErrorKind.Transient => failures < RetryDelays.Count,
+        _ when e.RetryAfter > MaxRetryAfter => false,
+        NoeModelErrorKind.Transient or NoeModelErrorKind.RateLimited => failures < RetryDelays.Count,
         // Unclassified, for example a CLI that tried its own tools. One more sample is usually enough.
         NoeModelErrorKind.Other => failures < Math.Min(1, RetryDelays.Count),
         _ => false,
@@ -83,27 +103,22 @@ public sealed class NoeAgentLoop(INoeModelClient model, NoeAgentTools tools, Noe
         var total = default(NoeAgentUsage);
         var calls = 0;
         var overflowRetried = false;
-        var failures = 0;
         var lastText = new StringBuilder();
         try
         {
+            if (run.Resumed)
+            {
+                await run.Observer.OnRewindAsync(session.RunTextLength, ct);
+                await RunCallsAsync(run, OpenCalls(session), ct);
+            }
             while (true)
             {
                 ct.ThrowIfCancellationRequested();
+                run.Suspend.ThrowIfCancellationRequested();
                 DrainSteering(run, session);
                 run.AdoptReadyCompaction?.Invoke();
 
-                Step step;
-                try { step = await StepAsync(run, specs, failures, ct); }
-                catch (NoeModelException e) when (CanRetry(e, failures))
-                {
-                    calls++;
-                    var delay = RetryDelays[failures++];
-                    if (e.RetryAfter is { } wanted && wanted > delay) delay = wanted < TimeSpan.FromMinutes(1) ? wanted : TimeSpan.FromMinutes(1);
-                    await Task.Delay(delay, ct);
-                    continue;
-                }
-                failures = 0;
+                var step = await StepWithRetryAsync(run, specs, ct);
                 calls++;
                 total += step.Usage;
                 if (step.Overflow)
@@ -148,21 +163,18 @@ public sealed class NoeAgentLoop(INoeModelClient model, NoeAgentTools tools, Noe
                     return new(NoeRunStatus.BudgetExceeded, lastText.ToString(), total, calls, ErrorMessage: "Turn budget exceeded.");
                 }
 
-                foreach (var call in step.Calls)
-                {
-                    ct.ThrowIfCancellationRequested();
-                    await run.Observer.OnToolStartedAsync(call.Name, ct);
-                    var result = await tools.ExecuteAsync(run.Authority, call.Name, call.ArgumentsJson, ct);
-                    store.Append(session, new NoeChatMessage(NoeChatRole.Tool,
-                        [new NoeContentPart.ToolResult(call.Id, result.Content, result.IsError)]));
-                    await run.Observer.OnToolCompletedAsync(call.Name, !result.IsError, ct);
-                }
+                await RunCallsAsync(run, step.Calls.Select(c => new NoeContentPart.ToolCall(c.Id, c.Name, c.ArgumentsJson)), ct);
             }
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
             CloseOpenCalls(session, "Cancelled before this tool finished.");
             return new(NoeRunStatus.Cancelled, lastText.ToString(), total, calls);
+        }
+        catch (OperationCanceledException) when (run.Suspend.IsCancellationRequested)
+        {
+            // Leave the journal as it is. The next process runs the open calls and asks the model again.
+            return new(NoeRunStatus.Suspended, lastText.ToString(), total, calls);
         }
         catch (NoeModelException e)
         {
@@ -174,35 +186,99 @@ public sealed class NoeAgentLoop(INoeModelClient model, NoeAgentTools tools, Noe
     private void DrainSteering(NoeRunContext run, NoeAgentSession session)
     {
         if (run.Steering is null) return;
-        var steer = new List<NoeChatMessage>();
+        var steer = new List<string>();
         while (run.Steering.TryDequeue(out var text))
-            if (!string.IsNullOrWhiteSpace(text)) steer.Add(NoeChatMessage.UserText(text));
+            if (!string.IsNullOrWhiteSpace(text)) steer.Add(text);
         // Consecutive user messages are legal in the stored history; clients merge them when the wire requires it.
-        if (steer.Count > 0) store.Append(session, steer);
+        if (steer.Count > 0) store.AppendSteering(session, steer);
+    }
+
+    /// <summary>
+    /// Run calls in order and journal each result before the next one starts. A suspension cuts off a call that can be
+    /// repeated, lets one with side effects finish, and leaves the rest for the resumed run.
+    /// </summary>
+    private async Task RunCallsAsync(NoeRunContext run, IEnumerable<NoeContentPart.ToolCall> calls, CancellationToken ct)
+    {
+        using var live = CancellationTokenSource.CreateLinkedTokenSource(ct, run.Suspend);
+        foreach (var call in calls)
+        {
+            ct.ThrowIfCancellationRequested();
+            run.Suspend.ThrowIfCancellationRequested();
+            NoeToolResult result;
+            if (run.Session.StartedCalls.Contains(call.Id)) result = new(UnknownOutcome, true);
+            else
+            {
+                var repeatable = tools.IsRepeatable(run.Authority, call.Name, call.ArgumentsJson);
+                if (!repeatable) store.MarkCallStarted(run.Session, call.Id);
+                await run.Observer.OnToolStartedAsync(call.Name, ct);
+                result = await tools.ExecuteAsync(run.Authority, call.Name, call.ArgumentsJson, repeatable ? live.Token : ct);
+            }
+            store.Append(run.Session, new NoeChatMessage(NoeChatRole.Tool,
+                [new NoeContentPart.ToolResult(call.Id, result.Content, result.IsError)]));
+            await run.Observer.OnToolCompletedAsync(call.Name, !result.IsError, ct);
+        }
     }
 
     /// <summary>Only the newest assistant message can have open calls during a live run.</summary>
-    private void CloseOpenCalls(NoeAgentSession session, string reason)
+    private static NoeContentPart.ToolCall[] OpenCalls(NoeAgentSession session)
     {
         var messages = session.Messages;
         var last = messages.FindLastIndex(m => m.Role == NoeChatRole.Assistant);
-        if (last < 0) return;
+        if (last < 0) return [];
         var answered = messages.Skip(last + 1).SelectMany(m => m.Parts.OfType<NoeContentPart.ToolResult>())
             .Select(r => r.CallId).ToHashSet(StringComparer.Ordinal);
-        var open = messages[last].Parts.OfType<NoeContentPart.ToolCall>().Where(c => !answered.Contains(c.Id))
+        return messages[last].Parts.OfType<NoeContentPart.ToolCall>().Where(c => !answered.Contains(c.Id)).ToArray();
+    }
+
+    private void CloseOpenCalls(NoeAgentSession session, string reason)
+    {
+        var open = OpenCalls(session)
             .Select(c => new NoeChatMessage(NoeChatRole.Tool, [new NoeContentPart.ToolResult(c.Id, reason, true)])).ToArray();
         if (open.Length > 0) store.Append(session, open);
     }
 
     private sealed record Step(string Text, List<NoeModelEvent.ToolCall> Calls, NoeAgentUsage Usage, bool Overflow);
 
-    private async Task<Step> StepAsync(NoeRunContext run, IReadOnlyList<NoeToolSpec> specs, int failures, CancellationToken ct)
+    /// <summary>Nothing of a failed step is journaled, so the same request can be sent again.</summary>
+    private async Task<Step> StepWithRetryAsync(NoeRunContext run, IReadOnlyList<NoeToolSpec> specs, CancellationToken ct)
+    {
+        using var live = CancellationTokenSource.CreateLinkedTokenSource(ct, run.Suspend);
+        for (var failures = 0; ; failures++)
+        {
+            var text = new StringBuilder();
+            try { return await StepAsync(run, specs, text, live.Token); }
+            // A client may report the closed stream instead of the cancellation.
+            catch (Exception e) when (live.IsCancellationRequested && e is (OperationCanceledException or NoeModelException))
+            {
+                // Keep what the viewer already saw so the next turn's history matches the transcript.
+                if (ct.IsCancellationRequested && text.Length > 0)
+                    store.Append(run.Session, NoeChatMessage.AssistantText(text + "\n\n[interrupted]"));
+                throw new OperationCanceledException(live.Token);
+            }
+            catch (NoeModelException e)
+            {
+                if (!CanRetry(e, failures))
+                {
+                    if (text.Length > 0) store.Append(run.Session, NoeChatMessage.AssistantText(text + "\n\n[response interrupted]"));
+                    throw;
+                }
+                // Spread the retries of turns that failed together.
+                var delay = RetryDelays[failures] * (1 + Random.Shared.NextDouble() * 0.2);
+                if (e.RetryAfter > delay) delay = e.RetryAfter.Value;
+                if (text.Length > 0) await run.Observer.OnRewindAsync(run.Session.RunTextLength, live.Token);
+                await run.Observer.OnRetryingAsync(delay, live.Token);
+                await Task.Delay(delay, live.Token);
+            }
+        }
+    }
+
+    private async Task<Step> StepAsync(NoeRunContext run, IReadOnlyList<NoeToolSpec> specs, StringBuilder text, CancellationToken ct)
     {
         var systemPrompt = compactor.SystemPrompt(run);
         var messages = run.Session.Messages.ToArray();
         var pool = run.AccountPool;
         if (loadBalancer is null || pool is not { Count: > 0 })
-            return await ExecuteStepOnceAsync(run, run.Endpoint, run.Credential, systemPrompt, messages, specs, failures, failFastOnRateLimit: false, ct);
+            return await ExecuteStepOnceAsync(run, run.Endpoint, run.Credential, systemPrompt, messages, specs, text, failFastOnRateLimit: false, ct);
 
         var tried = new HashSet<string>(StringComparer.Ordinal);
         while (true)
@@ -218,7 +294,7 @@ public sealed class NoeAgentLoop(INoeModelClient model, NoeAgentTools tools, Noe
             try
             {
                 var step = await ExecuteStepOnceAsync(run, endpoint, chosen.Credential, systemPrompt, messages, specs,
-                    failures, failFastOnRateLimit: hasFallback, ct, suppressFailureNotice: hasFallback);
+                    text, failFastOnRateLimit: hasFallback, ct);
                 loadBalancer.RecordSuccess(run.Session.Workspace, chosen, run.Session.SessionId);
                 return step;
             }
@@ -234,15 +310,14 @@ public sealed class NoeAgentLoop(INoeModelClient model, NoeAgentTools tools, Noe
     }
 
     private async Task<Step> ExecuteStepOnceAsync(NoeRunContext run, NoeModelEndpoint endpoint, NoeModelCredential credential,
-        string systemPrompt, NoeChatMessage[] messages, IReadOnlyList<NoeToolSpec> specs, int failures,
-        bool failFastOnRateLimit, CancellationToken ct, bool suppressFailureNotice = false)
+        string systemPrompt, NoeChatMessage[] messages, IReadOnlyList<NoeToolSpec> specs, StringBuilder text,
+        bool failFastOnRateLimit, CancellationToken ct)
     {
         var request = new NoeModelRequest(endpoint, credential, systemPrompt, messages, specs,
             run.Limits.MaxOutputTokensPerCall,
             CacheKey: $"{run.Session.SessionId}:{endpoint.ProviderKey}:{endpoint.ModelId}",
             ReasoningEffort: run.ReasoningEffort,
             FailFastOnRateLimit: failFastOnRateLimit) { Thread = run.Session.Thread };
-        var text = new StringBuilder();
         var calls = new List<NoeModelEvent.ToolCall>();
         NoeAgentUsage usage = default;
         var thinking = false;
@@ -276,22 +351,10 @@ public sealed class NoeAgentLoop(INoeModelClient model, NoeAgentTools tools, Noe
         {
             return new("", [], usage, true);
         }
-        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        catch (NoeModelException e) when (produced)
         {
-            // Keep what the viewer already saw so the next turn's history matches the transcript.
-            if (text.Length > 0) store.Append(run.Session, NoeChatMessage.AssistantText(text + "\n\n[interrupted]"));
-            throw;
-        }
-        catch (NoeModelException e)
-        {
-            if (produced) e.Data["noe_produced"] = true;
-            if (!suppressFailureNotice || produced)
-            {
-                if (text.Length > 0 && CanRetry(e, failures))
-                    await run.Observer.OnTextDeltaAsync("\n\n[The connection was lost. Trying again.]\n\n", ct);
-                else if (text.Length > 0)
-                    store.Append(run.Session, NoeChatMessage.AssistantText(text + "\n\n[response interrupted]"));
-            }
+            // The viewer has seen part of this answer, so another account must not simply go on with a new one.
+            e.Data["noe_produced"] = true;
             throw;
         }
         finally

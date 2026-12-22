@@ -48,6 +48,7 @@ public sealed class RealNoeHostHarness : IAsyncDisposable
     private readonly CookieContainer _cookies = new();
     private WebApplication? _app;
     private HttpClient? _client;
+    private Process? _server;
     private int _port;
     private readonly List<CreatedProjectHandle> _projects = [];
     private readonly Dictionary<string, WorkerServer> _servers = new(StringComparer.Ordinal);
@@ -169,7 +170,8 @@ public sealed class RealNoeHostHarness : IAsyncDisposable
             }
         }
 
-        _port = ReserveFreeLoopbackPort();
+        // Restarts keep the address, as in production.
+        if (_port == 0) _port = ReserveFreeLoopbackPort();
         var config = new NoeConfig
         {
             Node = new NoeNodeConfig
@@ -197,7 +199,11 @@ public sealed class RealNoeHostHarness : IAsyncDisposable
 
         _app = await NoeServerRunner.CreateProductionApplicationAsync(config, EnvLookup, args: null, ct);
         await _app.StartAsync(ct);
+        CreateClient();
+    }
 
+    private void CreateClient()
+    {
         var handler = new HttpClientHandler
         {
             CookieContainer = _cookies,
@@ -617,12 +623,23 @@ public sealed class RealNoeHostHarness : IAsyncDisposable
 
     public async Task RestartAsync(CancellationToken ct = default)
     {
-        if (_client is not null)
-        {
-            _client.Dispose();
-            _client = null;
-        }
+        await StopHostAsync(ct);
+        await StartAgainAsync(ct);
+    }
 
+    private async Task StartAgainAsync(CancellationToken ct)
+    {
+        await StartHostAsync(ct);
+        await LoginOwnerAsync(ct);
+        // The servers kept running and connect again by themselves.
+        await WaitUntilAsync(() => Task.FromResult(_servers.Where(s => s.Value.Process is not null)
+            .All(s => ConnectedServers().Any(c => c.Hostname == s.Key))), "the servers to connect again", TimeSpan.FromSeconds(60), ct);
+    }
+
+    private async Task StopHostAsync(CancellationToken ct)
+    {
+        _client?.Dispose();
+        _client = null;
         if (_app is not null)
         {
             await _app.StopAsync(ct);
@@ -631,12 +648,54 @@ public sealed class RealNoeHostHarness : IAsyncDisposable
         }
 
         SqliteConnection.ClearAllPools();
-        string[] servers = [.. _servers.Where(s => s.Value.Process is not null).Select(s => s.Key)];
-        foreach (string name in servers) await KillServerAsync(name);
-        await StartHostAsync(ct);
-        await LoginOwnerAsync(ct);
-        // The restarted host listens on another port, so its servers start again with the new address.
-        foreach (string name in servers) await StartServerAsync(name, ct);
+    }
+
+    /// <summary>
+    /// Continue on the same data in a separate <c>noe</c> process, which <see cref="CrashAsync"/> can kill.
+    /// <see cref="Services"/> is not available until then.
+    /// </summary>
+    public async Task MoveToServerProcessAsync(CancellationToken ct = default)
+    {
+        await StopHostAsync(ct);
+        var start = new ProcessStartInfo("dotnet") { WorkingDirectory = RootDir, UseShellExecute = false };
+        foreach (string argument in new[] { Path.Combine(AppContext.BaseDirectory, "noe.dll"), "up", "--foreground", "--data-dir=" + DataDir })
+            start.ArgumentList.Add(argument);
+        start.Environment["NOE_VAULT_AUTO_KEY"] = "1";
+        start.Environment["NOE_PRIVATE_LISTEN"] = BaseUrl;
+        start.Environment["NOE_PUBLIC_LISTEN"] = $"http://127.0.0.1:{ReserveFreeLoopbackPort()}";
+        _server = Process.Start(start) ?? throw new InvalidOperationException("Could not start noe.");
+        CreateClient();
+        await WaitUntilAsync(async () =>
+        {
+            Assert.False(_server.HasExited, "The noe process ended during startup.");
+            try
+            {
+                using var ready = await Client.GetAsync("/_noe/readyz", ct);
+                return ready.IsSuccessStatusCode;
+            }
+            catch (HttpRequestException) { return false; }
+        }, "the noe process to become ready", TimeSpan.FromMinutes(1), ct);
+        using var login = await PostJsonRawAsync("/auth/login", new { handle = OwnerHandle, passphrase = OwnerPassphrase }, ct);
+        Assert.True(login.StatusCode is HttpStatusCode.Found or HttpStatusCode.OK, $"Login failed: {(int)login.StatusCode}");
+    }
+
+    /// <summary>Kill the server process without any warning, as a power loss would, and start Noe again on its data.</summary>
+    public async Task CrashAsync(CancellationToken ct = default)
+    {
+        KillServerProcess();
+        await StopHostAsync(ct);
+        await StartAgainAsync(ct);
+    }
+
+    private void KillServerProcess()
+    {
+        if (_server is null) return;
+        using (_server)
+        {
+            if (!_server.HasExited) _server.Kill(entireProcessTree: true);
+            _server.WaitForExit();
+        }
+        _server = null;
     }
 
     public async Task<HttpResponseMessage> PostJsonRawAsync(string path, object body, CancellationToken ct = default, JsonSerializerOptions? options = null)
@@ -706,7 +765,7 @@ public sealed class RealNoeHostHarness : IAsyncDisposable
     public async ValueTask DisposeAsync()
     {
         foreach (string name in _servers.Keys) await KillServerAsync(name);
-
+        KillServerProcess();
         if (_client is not null)
         {
             _client.Dispose();

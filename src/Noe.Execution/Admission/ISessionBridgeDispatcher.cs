@@ -12,7 +12,11 @@ public interface ISessionBridgeDispatcher
     Task<IReadOnlyList<UpstreamResumeRecord>> ExportPendingResumesAsync(CancellationToken ct);
 }
 
-public enum SessionBridgeStatus { Accepted, Busy, NotFound, Failed }
+/// <summary>
+/// <see cref="Suspended"/>: the host is stopping before the command finished. It gets no receipt and is handed back
+/// without using up a delivery attempt.
+/// </summary>
+public enum SessionBridgeStatus { Accepted, Busy, NotFound, Failed, Suspended }
 
 public sealed record SessionBridgeResult(string CommandId, string SessionId, long OwnerEpoch,
     SessionBridgeStatus Status, string? Code = null, string? RunId = null);

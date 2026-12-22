@@ -102,6 +102,25 @@ public sealed class NoeAgentTools(ISecretRedactor redactor, NoeToolCatalog? cata
         Spec("repo_publish", "Commit all edits on top of the latest main and push them. CI tests the commit and a passing commit deploys. Without edits it only updates your files to the latest main.",
             """{"type":"object","properties":{"message":{"type":"string"}},"required":["message"],"additionalProperties":false}""");
 
+    /// <summary>
+    /// Calls without side effects. A suspension may cut them off, and a restarted run simply runs them again. This
+    /// includes read-only Noe operations such as task_wait. It and repo_status can block for a long time.
+    /// </summary>
+    internal bool IsRepeatable(NoeToolAuthority authority, string name, string argumentsJson)
+    {
+        if (name is "read_file" or "list_files" or "search" or "search_tool" or "explain_tool" or "task_status" or
+            "repo_status") return true;
+        if (name != "execute_tool" || authority.ToolContext is not { } context || catalog is null) return false;
+        try
+        {
+            using var args = JsonDocument.Parse(argumentsJson);
+            return args.RootElement.ValueKind == JsonValueKind.Object &&
+                args.RootElement.TryGetProperty("name", out var action) && action.ValueKind == JsonValueKind.String &&
+                catalog.IsReadOnly(context, action.GetString()!);
+        }
+        catch (JsonException) { return false; }
+    }
+
     internal static IReadOnlyList<NoeToolSpec> ForAuthority(NoeToolAuthority authority)
     {
         List<NoeToolSpec> tools = [.. authority.AllowWrites ? Specs : ReadOnlySpecs];

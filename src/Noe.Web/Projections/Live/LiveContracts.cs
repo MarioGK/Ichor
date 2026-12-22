@@ -20,6 +20,12 @@ public interface INoeLiveChatDispatcher
 {
     bool IsConfigured { get; }
     bool HasActiveRun(WorkspaceId workspace, ThreadId thread) => false;
+
+    /// <summary>
+    /// True when a turn's command stays on the durable <c>effects</c> queue until the turn ends, so a dead letter
+    /// there means that the turn was lost.
+    /// </summary>
+    bool TracksTurnsInOutbox => false;
     string StatusSummary { get; }
     Task<LiveChatDispatchResult> DispatchUserMessageAsync(LiveChatTurnRequest request, CancellationToken ct);
     Task<bool> ControlThreadAsync(LiveControlActor actor, string threadId, string action, string? text, CancellationToken ct);
@@ -35,6 +41,12 @@ public interface INoeLiveTranscriptRecorder
     Task RecordUsageAsync(string threadId, string model, long inputTokens, long outputTokens, long cachedInputTokens = 0,
         decimal costUsd = 0, CancellationToken ct = default);
     Task RecordErrorAsync(string threadId, string error, CancellationToken ct = default);
+    /// <summary>
+    /// Drop everything after the first <paramref name="length"/> characters of an unfinished answer. The rest was
+    /// interrupted and will be written again.
+    /// </summary>
+    Task RewindAssistantMessageAsync(string threadId, string messageId, int length, CancellationToken ct = default) =>
+        Task.CompletedTask;
     /// <summary>Record a failure of one known turn, so whoever is waiting on that turn learns about it.</summary>
     Task RecordTurnErrorAsync(string threadId, string messageId, string error, CancellationToken ct = default) =>
         RecordErrorAsync(threadId, error, ct);

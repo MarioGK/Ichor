@@ -663,13 +663,14 @@ public sealed class FourLaneOutbox : IOutboxEffectEnqueuer
             return ValueTask.FromResult(delete.ExecuteNonQuery() > 0);
         }, ct);
 
-    private async ValueTask<bool> ReleaseLeaseAttemptNeutralAsync(ISqliteWriteExecutor writer, QueueLease lease, CancellationToken ct)
+    private async ValueTask<bool> ReleaseLeaseAttemptNeutralAsync(
+        ISqliteWriteExecutor writer, QueueLease lease, TimeSpan delay, CancellationToken ct)
     {
         var (released, visibleAtMs) = await writer.ExecuteAsync((unit, token) =>
         {
             token.ThrowIfCancellationRequested();
             long nowMs = _time.GetUtcNow().ToUnixTimeMilliseconds();
-            long nextVisibleAtMs = checked(nowMs + (long)UnroutedCommandRetryDelay.TotalMilliseconds);
+            long nextVisibleAtMs = checked(nowMs + (long)delay.TotalMilliseconds);
             using var update = unit.Connection.CreateCommand();
             update.Transaction = unit.Transaction;
             update.CommandText = """
@@ -914,7 +915,7 @@ public sealed class FourLaneOutbox : IOutboxEffectEnqueuer
         {
             if (_writer.Value is { } writer)
             {
-                bool released = await ReleaseLeaseAttemptNeutralAsync(writer, lease, CancellationToken.None).ConfigureAwait(false);
+                bool released = await ReleaseLeaseAttemptNeutralAsync(writer, lease, UnroutedCommandRetryDelay, CancellationToken.None).ConfigureAwait(false);
                 var releasedOutcome = released ? OutboxDispatchOutcome.Released : OutboxDispatchOutcome.LeaseLost;
                 return lane?.Count(releasedOutcome) ?? releasedOutcome;
             }
@@ -969,6 +970,15 @@ public sealed class FourLaneOutbox : IOutboxEffectEnqueuer
                 var cmdOutcome = lane is not null
                     ? await commandDispatcher.DispatchWithHeldPermitAsync(lease, dispatchToken).ConfigureAwait(false)
                     : await commandDispatcher.DispatchAsync(lease, dispatchToken).ConfigureAwait(false);
+                if (cmdOutcome == CommandDispatchOutcome.Suspended)
+                {
+                    // Released now, this process would only lease it again. Hold it until the workers stop.
+                    if (ct.CanBeCanceled)
+                        await Task.Delay(Timeout.InfiniteTimeSpan, _time, dispatchToken).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+                    return keeper.Lost
+                        ? lane?.Count(OutboxDispatchOutcome.LeaseLost) ?? OutboxDispatchOutcome.LeaseLost
+                        : await HandBackCommandAsync(lease, lane).ConfigureAwait(false);
+                }
                 var outcome = cmdOutcome switch
                 {
                     CommandDispatchOutcome.Completed => OutboxDispatchOutcome.Acked,
@@ -985,10 +995,62 @@ public sealed class FourLaneOutbox : IOutboxEffectEnqueuer
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
-            return lane is not null
-                ? await AbandonAsync(lease, lane).ConfigureAwait(false)
-                : OutboxDispatchOutcome.Abandoned;
+            return await HandBackCommandAsync(lease, lane).ConfigureAwait(false);
         }
+    }
+
+    /// <summary>
+    /// Shutdown: make an admitted command available to the next process at once. A planned restart is not a failed
+    /// attempt, so any number of them can interrupt a long turn.
+    /// </summary>
+    private async ValueTask<OutboxDispatchOutcome> HandBackCommandAsync(QueueLease lease, LaneState? lane)
+    {
+        if (_writer.Value is not { } writer)
+            return lane is not null ? await AbandonAsync(lease, lane).ConfigureAwait(false) : OutboxDispatchOutcome.Abandoned;
+        try
+        {
+            await ReleaseLeaseAttemptNeutralAsync(writer, lease, TimeSpan.Zero, CancellationToken.None).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            _logger.LogDebug(ex, "Could not hand back command lease {LeaseId} at shutdown; the next start reclaims it.", lease.Id);
+        }
+        return lane?.Count(OutboxDispatchOutcome.Abandoned) ?? OutboxDispatchOutcome.Abandoned;
+    }
+
+    /// <summary>
+    /// Startup: a lease on the <c>effects</c> queue can only belong to a process that is gone, because one process owns
+    /// the data directory. Take the items back now instead of waiting for the leases to expire. Unlike a planned
+    /// restart this counts as an attempt, so a turn that keeps crashing the process ends as a dead letter. Call it
+    /// before any consumer starts.
+    /// </summary>
+    public async ValueTask<int> ReclaimAbandonedLeasesAsync(CancellationToken ct)
+    {
+        if (_writer.Value is not { } writer)
+            return 0;
+        int reclaimed = await writer.ExecuteAsync((unit, token) =>
+        {
+            token.ThrowIfCancellationRequested();
+            using var update = unit.Connection.CreateCommand();
+            update.Transaction = unit.Transaction;
+            update.CommandText = """
+                UPDATE queue_items
+                SET status = CASE WHEN attempts >= max_attempts THEN 'dead' ELSE 'ready' END,
+                    visible_at_ms = $now,
+                    last_error = 'owner_restarted',
+                    lease_owner = NULL,
+                    lease_token = NULL,
+                    lease_expires_ms = NULL,
+                    updated_at_ms = $now
+                WHERE queue_name = $queue AND status = 'leased'
+                """;
+            AddParameter(update, "$now", _time.GetUtcNow().ToUnixTimeMilliseconds());
+            AddParameter(update, "$queue", QueueNameValue);
+            return ValueTask.FromResult(update.ExecuteNonQuery());
+        }, ct).ConfigureAwait(false);
+        if (reclaimed > 0)
+            _logger.LogInformation("Reclaimed {Count} effects that the previous process was working on.", reclaimed);
+        return reclaimed;
     }
 
     /// <summary>Retires or dead-letters a stale/malformed lease; returns <see cref="OutboxDispatchOutcome.Released"/> for a fresh one or an admitted command (still held).</summary>

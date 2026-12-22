@@ -195,6 +195,8 @@ When work waits 15 seconds for room, Noe starts servers on Agent 37 with 4 cores
 
 Add the Agent 37 API key in **Settings**. The first use builds a private image from `/app/worker`, which takes a few minutes. `sandboxes.agent37.monthly_budget_usd` stops further starts when the month's budget is used up. The Fleet page shows why no server can be started.
 
+A rollout that replaces the container while a turn is running does not end the turn. The new container continues it and publishes edits made before the restart. Give the container a stop period longer than `node.shutdown_timeout_seconds` (30 seconds by default) and an automatic restart policy. See [Agent Turns Across Restarts](architecture.md#agent-turns-across-restarts).
+
 ## Rollback
 
 Pin the previous known-good Harbor `@sha256:...` digest in HomeLab and re-run `python3 scripts/tofu-on-alpha.py`. The `/data` SQLite volume is preserved across image swaps; `/_noe/version` updates immediately and clients auto-refresh to the rolled-back build.

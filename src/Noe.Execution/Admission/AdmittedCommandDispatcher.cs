@@ -10,7 +10,8 @@ using Noe.Primitives.Serialization;
 
 namespace Noe.Execution.Admission;
 
-public enum CommandDispatchOutcome { Completed, Requeued, DeadLettered, LeaseLost }
+/// <summary><see cref="Suspended"/> keeps the lease. The caller must release it without counting the attempt.</summary>
+public enum CommandDispatchOutcome { Completed, Requeued, DeadLettered, LeaseLost, Suspended }
 
 /// <summary>
 /// Handles a command lease routed by the shared effects consumer. The consumer retains responsibility
@@ -130,6 +131,7 @@ public sealed class AdmittedCommandDispatcher
         // Once an actor result is observed, don't discard it on cancellation of the worker.
         if (result.CommandId != command.CommandId.Value || result.OwnerEpoch != admitted.OwnerEpoch.Value)
             return await FailAsync(lease, "BridgeResultMismatch", true, CancellationToken.None);
+        if (result.Status == SessionBridgeStatus.Suspended) return CommandDispatchOutcome.Suspended;
         if (result.Status == SessionBridgeStatus.Busy && lease.Attempt < lease.MaxAttempts)
             return await FailAsync(lease, "Busy", false, CancellationToken.None);
 

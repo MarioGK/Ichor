@@ -2,6 +2,7 @@ using System.Net.WebSockets;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Noe.Abstractions.Sandboxes;
 using Noe.Host.Agents.Providers;
+using Noe.Host.Hosting;
 using Noe.Primitives;
 using Noe.Sandboxes.Agent37;
 using Noe.Web.Endpoints;
@@ -23,6 +24,7 @@ public static class ServerEndpoints
     {
         services.TryAddSingleton(_ => NativeCliOptions.FromEnvironment());
         services.TryAddSingleton(sp => new ServerPool(null, sp.GetService<TimeProvider>(), sp.GetService<ILogger<ServerPool>>()));
+        services.TryAddEnumerable(ServiceDescriptor.Singleton<INoeShutdownHook, CloseServersHook>());
         services.TryAddSingleton<IThreadServers>(sp => sp.GetRequiredService<ServerPool>());
         services.TryAddSingleton<IProjectFileRunner>(sp => new ServerFileTools(sp.GetRequiredService<ServerPool>()));
         services.TryAddSingleton(sp =>
@@ -37,6 +39,16 @@ public static class ServerEndpoints
         services.TryAddSingleton<INoeModelClient>(sp => new ServerModelClient(sp.GetRequiredService<ServerPool>(),
             sp.GetRequiredService<ServerCredentials>(), sp.GetService<ClaudeWorkspaceRateLimits>()));
         return services;
+    }
+
+    /// <summary>Runs after the hook that suspends the running turns.</summary>
+    private sealed class CloseServersHook(ServerPool pool) : INoeShutdownHook
+    {
+        public ValueTask OnShutdownAsync(CancellationToken cancellationToken)
+        {
+            pool.Close();
+            return ValueTask.CompletedTask;
+        }
     }
 
     /// <summary>Starts more servers on Agent 37 while the connected ones are full.</summary>
@@ -54,7 +66,7 @@ public static class ServerEndpoints
         app.MapMethods(ServerProtocol.PackagePath, ["GET", "HEAD"], Package);
     }
 
-    private static async Task ConnectAsync(HttpContext http, ServerPool pool, IHostApplicationLifetime lifetime)
+    private static async Task ConnectAsync(HttpContext http, ServerPool pool)
     {
         if (Authenticate(http) is not { } machine)
         {
@@ -70,7 +82,7 @@ public static class ServerEndpoints
         {
             KeepAliveInterval = ServerLink.KeepAliveInterval, KeepAliveTimeout = ServerLink.KeepAliveTimeout,
         });
-        await pool.RunAsync(new(machine.WorkspaceId, machine.Id, machine.Name), socket, lifetime.ApplicationStopping);
+        await pool.RunAsync(new(machine.WorkspaceId, machine.Id, machine.Name), socket, pool.Closing);
     }
 
     private static IResult Package(HttpContext http)

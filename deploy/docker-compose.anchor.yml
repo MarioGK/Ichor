@@ -29,7 +29,8 @@ services:
     image: noe-anchor:local
     container_name: noe-anchor
     restart: unless-stopped
-    stop_grace_period: 30s
+    # Longer than node.shutdown_timeout_seconds (30), so running turns can hand over before SIGKILL.
+    stop_grace_period: 45s
 
     environment:
       NOE_ROLE: anchor

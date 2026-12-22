@@ -200,6 +200,7 @@ public sealed class FourLaneOutboxHostedService : IHostedService, IAsyncDisposab
 
     public async Task StartAsync(CancellationToken cancellationToken)
     {
+        await _outbox.ReclaimAbandonedLeasesAsync(cancellationToken).ConfigureAwait(false);
         StartupReport = await _outbox.RetireStaleIncarnationsAsync(cancellationToken).ConfigureAwait(false);
         _logger.LogInformation("Effects outbox started (incarnation {Incarnation}); startup sweep retired {Retired}, released {Released}.",
             _outbox.Incarnation.Id, StartupReport.Retired, StartupReport.Released);

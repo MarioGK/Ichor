@@ -249,6 +249,13 @@ internal sealed class LiveDispatch(SqliteLiveWorkspaceStore store, IServiceProvi
                 (m.status='streaming' OR EXISTS(SELECT 1 FROM app_pending_dispatches d WHERE d.message_id=m.message_id)))
             """, thread, report);
 
+    /// <summary>
+    /// Automatic retries after an unexpected failure to start a turn. The turn stays "working" meanwhile and
+    /// <see cref="LiveWorkRecoveryService"/> submits it again.
+    /// </summary>
+    internal const int MaxStartRetries = 5;
+    private readonly ConcurrentDictionary<string, int> _startFailures = new();
+
     internal async Task SubmitAsync(string thread, string block, CancellationToken ct)
     {
         // The message is committed. A bot that waits for workers lets it start.
@@ -311,6 +318,7 @@ internal sealed class LiveDispatch(SqliteLiveWorkspaceStore store, IServiceProvi
                 try { admitted = (await dispatcher.DispatchUserMessageAsync(request, ct)).Accepted; }
                 finally { _submitting.TryRemove((thread, block), out _); }
             }
+            _startFailures.TryRemove(block, out _);
             if (admitted)
                 store.Write(unit => unit.Execute("""
                     DELETE FROM app_pending_dispatches WHERE message_id=$0;
@@ -326,7 +334,14 @@ internal sealed class LiveDispatch(SqliteLiveWorkspaceStore store, IServiceProvi
         }
         catch (Exception ex) when (ex is not OutOfMemoryException && !ct.IsCancellationRequested)
         {
-            logger.LogWarning("Chat dispatch failed ({Kind})", ex.GetType().Name);
+            int failures = _startFailures.AddOrUpdate(block, 1, static (_, count) => count + 1);
+            logger.LogWarning("Chat dispatch failed ({Kind}, attempt {Attempt})", ex.GetType().Name, failures);
+            if (failures <= MaxStartRetries && services.GetService<LiveWorkRecoveryService>() is { } recovery)
+            {
+                recovery.Signal();
+                return;
+            }
+            _startFailures.TryRemove(block, out _);
             await recorder.RecordTurnErrorAsync(thread, block, "Unable to start a turn. Check the provider connection and try again.", ct);
         }
         finally { gate.Release(); }
@@ -372,6 +387,8 @@ internal sealed class LiveTurnRecorder(LiveTranscriptRecorder inner, LiveWorkspa
 
     public Task AppendAssistantDeltaAsync(string threadId, string messageId, string delta, CancellationToken ct = default) =>
         inner.AppendAssistantDeltaAsync(threadId, messageId, delta, ct);
+    public Task RewindAssistantMessageAsync(string threadId, string messageId, int length, CancellationToken ct = default) =>
+        inner.RewindAssistantMessageAsync(threadId, messageId, length, ct);
     public async Task RecordToolAsync(string threadId, string toolName, string summary, CancellationToken ct = default)
     {
         if (await inner.RecordToolAsync(threadId, toolName, summary, ct) is { } committed)
@@ -399,19 +416,4 @@ internal sealed class LiveTurnRecorder(LiveTranscriptRecorder inner, LiveWorkspa
         if (await inner.RecordErrorAsync(threadId, error, ct, turn) is { } committed)
             await board.NotifyAsync(committed.Workspace, committed.Changes, ct);
     }
-}
-
-internal sealed class LivePendingDispatchRecoveryHostedService(SqliteLiveWorkspaceStore store, LiveDispatch dispatch) : IHostedService
-{
-    public async Task StartAsync(CancellationToken cancellationToken)
-    {
-        using var db = store.Open();
-        var pending = db.Query("""
-            SELECT thread_id,message_id FROM app_pending_dispatches JOIN app_messages USING(message_id) ORDER BY seq
-            """, r => (Thread: r.GetString(0), Block: r.GetString(1)));
-        foreach (var item in pending)
-            await dispatch.SubmitAsync(item.Thread, item.Block, cancellationToken);
-    }
-
-    public Task StopAsync(CancellationToken cancellationToken) => Task.CompletedTask;
 }

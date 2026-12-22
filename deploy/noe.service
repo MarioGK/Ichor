@@ -3,6 +3,8 @@ Description=Noe Anchor Node (AI Software Engineering Platform)
 Documentation=https://github.com/MarioGK/Noe
 After=network-online.target
 Wants=network-online.target
+# Noe continues interrupted turns after every start, so never give up on starting it.
+StartLimitIntervalSec=0
 
 [Service]
 Type=simple
@@ -25,10 +27,14 @@ EnvironmentFile=-/etc/noe/noe.env
 
 ExecStart=/usr/local/bin/noe up --config /etc/noe/noe.toml --foreground
 
-Restart=on-failure
+# always: a host that stops itself after an internal failure can exit with code 0.
+Restart=always
 RestartSec=5s
-TimeoutStopSec=30
+# Longer than node.shutdown_timeout_seconds (30), so running turns can hand over before SIGKILL.
+TimeoutStopSec=45
 KillSignal=SIGTERM
+# Signal only Noe first. It hands running turns over before its child processes (ssh, provider CLIs) end.
+KillMode=mixed
 
 # Hardening
 NoNewPrivileges=true

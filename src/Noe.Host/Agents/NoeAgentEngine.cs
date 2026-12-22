@@ -37,7 +37,8 @@ public sealed record NoeWorkspaceReadiness(WorkspaceId Workspace, IReadOnlyList<
     public bool ChatReady => DefaultProvider is not null && DefaultModel is not null;
 }
 
-public enum NoeRunAdmission { Accepted, Busy, NotFound, Failed }
+/// <summary><see cref="Suspended"/>: the host is stopping. Submit the same run ID again after the restart.</summary>
+public enum NoeRunAdmission { Accepted, Busy, NotFound, Failed, Suspended }
 
 public sealed record NoeRunRequest(
     WorkspaceId Workspace,
@@ -87,6 +88,8 @@ public sealed class NoeAgentEngine(
     private readonly ConcurrentDictionary<WorkspaceId, NoeWorkspaceReadiness> _readiness = new();
     private readonly ConcurrentDictionary<WorkspaceId, ConcurrentDictionary<string, Task>> _active = new();
 
+    private readonly CancellationTokenSource _suspend = new();
+
     private static readonly string[] AudioPrefixes =
     [
         "gemini-2.5-", "gemini-3", "gpt-4o-audio", "gpt-4o-mini-audio", "gpt-4o-realtime",
@@ -117,7 +120,6 @@ public sealed class NoeAgentEngine(
     private sealed class ActiveRun(string id, CancellationTokenSource cancel)
     {
         internal bool Closed;
-        internal volatile bool Interrupted;
         internal string Id { get; } = id;
         internal CancellationTokenSource Cancel { get; } = cancel;
         internal ConcurrentQueue<string> Steering { get; } = new();
@@ -242,9 +244,6 @@ public sealed class NoeAgentEngine(
     private static string? WithoutSecrets(string? text, string[] secrets) =>
         secrets.Where(s => s.Length > 0).Aggregate(text, (current, secret) => current?.Replace(secret, "[redacted]", StringComparison.Ordinal));
 
-    /// <summary>The run ended only because the host is shutting down. Deliver the same command again to resume it.</summary>
-    public const string HostStopping = "host_stopping";
-
     /// <summary>The machine for repository work is configured but cannot be used.</summary>
     public const string RunnerUnavailable = "runner_unavailable";
 
@@ -261,6 +260,7 @@ public sealed class NoeAgentEngine(
             NoeRunResult Fail(string code, NoeRunAdmission admission = NoeRunAdmission.Failed) =>
                 new(admission, request.RunId, slot.Session?.SessionId, code);
 
+            if (_suspend.IsCancellationRequested) return Fail("suspended", NoeRunAdmission.Suspended);
             if (!Directory.Exists(request.WorkingDirectory)) return Fail("workspace_missing");
             var session = slot.Session is { } cached && cached.Workspace == request.Workspace
                 ? cached : store.Load(request.Workspace, request.Thread);
@@ -276,8 +276,14 @@ public sealed class NoeAgentEngine(
                     !last.Parts.Any(p => p is NoeContentPart.ToolCall))
                     output = string.Concat(last.Parts.OfType<NoeContentPart.Text>().Select(t => t.Value));
                 if (output is not null)
+                {
+                    // Drop a publish status that a restart cut short. It is not part of the journal.
+                    if (request.Observer is { } viewer && session.LatestRunStart is not null)
+                        await viewer.OnRewindAsync(session.RunTextLength, ct);
+                    if (await FinishPublishAsync(request, ct) is { } published) output += "\n\n" + published;
                     return new(NoeRunAdmission.Accepted, request.RunId, session.SessionId, null,
                         new(NoeRunStatus.Completed, output, default, 0), session.ProviderKey, session.ModelId);
+                }
             }
 
             var providers = await ResolveProvidersAsync(request.Workspace, ct);
@@ -287,15 +293,29 @@ public sealed class NoeAgentEngine(
             session ??= store.Create(request.Workspace, request.Thread, provider!.ProviderKey, chosen!, request.WorkingDirectory);
             slot.Session = session;
             AdoptReadyCompaction(slot, session);
-            if (session.LastRunId != request.RunId)
+            // The outbox redelivers a run that a restart cut short. Continue it from the last journaled step.
+            var resumed = session.LastRunId == request.RunId;
+            var steering = session.PendingSteering.ToArray();
+            session.PendingSteering.Clear();
+            if (resumed)
+            {
+                NoeAgentSessionStore.ReopenCalls(session);
+                // An older version could stop in the middle of an answer. Most models refuse a history that ends with one.
+                if (steering.Length == 0 && session.Messages is [.., { Role: NoeChatRole.Assistant } cut] &&
+                    !cut.Parts.Any(p => p is NoeContentPart.ToolCall))
+                    store.Append(session, NoeChatMessage.UserText("Noe restarted during your answer. Continue this turn from where it stopped."));
+            }
+            else
+            {
+                if (steering.Length > 0) store.AppendSteering(session, steering);
                 store.BeginRun(session, request.RunId, request.Input);
-            else if (session.Messages is [.., { Role: NoeChatRole.Assistant }])
-                store.Append(session, NoeChatMessage.UserText("Noe restarted during your answer. Continue this turn from where it stopped."));
+            }
 
             store.SetModel(session, provider!.ProviderKey, chosen!);
             run = new(request.RunId, CancellationTokenSource.CreateLinkedTokenSource(ct)) { Delegation = request.Delegation };
-            var steering = run.Steering;
-            request.Delegation?.AttachSteering(() => !steering.IsEmpty);
+            if (resumed) foreach (var text in steering) run.Steering.Enqueue(text);
+            var unread = run.Steering;
+            request.Delegation?.AttachSteering(() => !unread.IsEmpty);
             active = _active.GetOrAdd(request.Workspace, _ => new());
             active[request.RunId] = run.Done.Task;
             slot.Run = run;
@@ -303,17 +323,13 @@ public sealed class NoeAgentEngine(
             var botProject = request.BotProject ?? request.ToolContext?.Project;
             var botRoot = botProject is { } project ? BotFilePaths.Resolve(
                 Path.GetDirectoryName(store.Root)!, request.Workspace, project) : null;
-            await using var deployment = PublishFromThisProcess && request.ToolContext is { } tools && tools.Workspace == request.Workspace
-                ? await BotAutoDeploy.BeginAsync(Path.GetDirectoryName(store.Root)!, tools, request.WorkingDirectory, run.Cancel.Token)
-                : null;
-            if (deployment is not null) deployment.HasSteering = () => !steering.IsEmpty;
-            var dataDir = Path.GetDirectoryName(store.Root)!;
+            using var starting = CancellationTokenSource.CreateLinkedTokenSource(run.Cancel.Token, _suspend.Token);
             var secrets = providers.Select(p => p.Credential.Value).OfType<string>().ToArray();
-            await using var remote = RemoteWorkspace.IsConfigured(dataDir)
-                ? await RemoteWorkspace.StartAsync(dataDir, request.ToolContext?.Workspace == request.Workspace ? request.ToolContext : null,
-                    request.WriteScope, secrets, run.Cancel.Token)
-                : null;
-            if (remote is not null) remote.HasSteering = () => !steering.IsEmpty;
+            var (remote, deployment) = await OpenWorkAsync(request, secrets, resumed, starting.Token);
+            await using var closeRemote = remote;
+            await using var closeDeployment = deployment;
+            if (remote is not null) remote.HasSteering = () => !unread.IsEmpty;
+            if (deployment is not null) deployment.HasSteering = () => !unread.IsEmpty;
             // The session stays bound to the project checkout. Only this turn's files live in the thread's worktree.
             var directory = remote?.Directory ?? deployment?.WorkDirectory ?? request.WorkingDirectory;
             bool? publishes = remote is { TracksRepository: true } ? remote.CanPublish : deployment?.CanPublish;
@@ -328,8 +344,11 @@ public sealed class NoeAgentEngine(
                     + (publishes is { } canPublish ? "\n" + PublishingPrompt(canPublish) : ""), authority,
                 request.Observer ?? NullAgentObserver.Instance, request.Limits ?? new(), run.Steering, request.PinnedMemory,
                 request.ReasoningEffort, () => AdoptReadyCompaction(slot, session),
-                accountPool, provider.LoadBalanceStrategy);
+                accountPool, provider.LoadBalanceStrategy, resumed, _suspend.Token);
+            if (resumed) _logger.LogInformation("Continuing run {RunId} after a restart", request.RunId);
             var outcome = await loop.RunAsync(context, [], run.Cancel.Token);
+            if (outcome.Status == NoeRunStatus.Suspended)
+                return new(NoeRunAdmission.Suspended, request.RunId, session.SessionId, "suspended", outcome, provider.ProviderKey, chosen);
             if (outcome.Status == NoeRunStatus.Completed && publishes == true &&
                 await (remote?.PublishRemainingAsync(run.Cancel.Token) ?? deployment!.PublishRemainingAsync(secrets, run.Cancel.Token)) is { } status)
             {
@@ -344,7 +363,7 @@ public sealed class NoeAgentEngine(
             return new(NoeRunAdmission.Accepted, request.RunId, session.SessionId, outcome.Status switch
             {
                 NoeRunStatus.Completed => null,
-                NoeRunStatus.Cancelled => ct.IsCancellationRequested && !run.Interrupted ? HostStopping : "cancelled",
+                NoeRunStatus.Cancelled => "cancelled",
                 NoeRunStatus.BudgetExceeded => "budget_exceeded",
                 _ => outcome.Error?.ToString() ?? "failed",
             }, outcome, provider.ProviderKey, chosen);
@@ -355,24 +374,37 @@ public sealed class NoeAgentEngine(
         }
         catch (AgentRunnerUnavailableException ex)
         {
+            // Stopping this host can end the connection before the run hears about it.
+            if (_suspend.IsCancellationRequested)
+                return new(NoeRunAdmission.Suspended, request.RunId, slot.Session?.SessionId, "suspended");
             _logger.LogWarning(ex, "Native agent run {RunId} could not use the work machine", request.RunId);
             return new(NoeRunAdmission.Failed, request.RunId, slot.Session?.SessionId, RunnerUnavailable);
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+        {
+            // Stopped before the first model call, or while publishing.
+            var cancelled = run?.Cancel.IsCancellationRequested == true;
+            if (cancelled || !_suspend.IsCancellationRequested)
+                return new(NoeRunAdmission.Accepted, request.RunId, slot.Session?.SessionId, "cancelled",
+                    new(NoeRunStatus.Cancelled, "", default, 0));
+            return new(NoeRunAdmission.Suspended, request.RunId, slot.Session?.SessionId, "suspended");
         }
         finally
         {
             if (run is not null)
             {
                 // A steer that raced the run's last step becomes history for the next turn instead of vanishing.
-                List<NoeChatMessage> late = [];
+                List<string> late = [];
                 lock (run)
                 {
                     run.Closed = true;
                     slot.Run = null;
-                    while (run.Steering.TryDequeue(out var text)) late.Add(NoeChatMessage.UserText(text));
+                    while (run.Steering.TryDequeue(out var text)) late.Add(text);
                 }
-                if (late.Count > 0 && slot.Session is { } current)
+                // A suspended run finds its unread steering in the journal.
+                if (late.Count > 0 && slot.Session is { } current && !_suspend.IsCancellationRequested)
                 {
-                    try { store.Append(current, late); }
+                    try { store.AppendSteering(current, late); }
                     catch (IOException e) { _logger.LogWarning(e, "Could not keep a late steer"); }
                 }
                 active?.TryRemove(run.Id, out _);
@@ -381,6 +413,71 @@ public sealed class NoeAgentEngine(
             }
             slot.Gate.Release();
             TrimCachedSessions(slot);
+        }
+    }
+
+    /// <summary>
+    /// Stop every run so that the next process can continue it: model streams end now, a running tool gets until
+    /// <paramref name="grace"/> to finish, and new runs are refused.
+    /// </summary>
+    public async Task SuspendAsync(TimeSpan grace, CancellationToken ct = default)
+    {
+        await _suspend.CancelAsync();
+        var running = _active.Values.SelectMany(runs => runs.Values).ToArray();
+        if (running.Length == 0) return;
+        try { await Task.WhenAll(running).WaitAsync(grace, ct); }
+        catch (TimeoutException) { }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
+        var unfinished = running.Count(run => !run.IsCompleted);
+        _logger.LogInformation("Suspended {Count} agent runs for the restart; {Unfinished} did not stop in time",
+            running.Length - unfinished, unfinished);
+    }
+
+    /// <summary>
+    /// Open the place where this run's repository work happens. A turn that continues after a restart gives the work
+    /// machine a moment to come back.
+    /// </summary>
+    private async Task<(RemoteWorkspace? Remote, BotAutoDeploy? Deployment)> OpenWorkAsync(NoeRunRequest request, string[] secrets,
+        bool resumed, CancellationToken ct)
+    {
+        var data = Path.GetDirectoryName(store.Root)!;
+        var tools = request.ToolContext?.Workspace == request.Workspace ? request.ToolContext : null;
+        if (!RemoteWorkspace.IsConfigured(data))
+            return (null, PublishFromThisProcess && tools is not null
+                ? await BotAutoDeploy.BeginAsync(data, tools, request.WorkingDirectory, ct) : null);
+        for (var failures = 0; ; failures++)
+        {
+            try { return (await RemoteWorkspace.StartAsync(data, tools, request.WriteScope, secrets, ct), null); }
+            catch (AgentRunnerUnavailableException) when (resumed && tools is not null && failures < Math.Min(3, loop.RetryDelays.Count))
+            {
+                await Task.Delay(loop.RetryDelays[failures], ct);
+            }
+        }
+    }
+
+    /// <summary>
+    /// The answer is journaled before the remaining edits are published. Publish them if a restart came in between.
+    /// Doing it twice is harmless, and a failure keeps the edits for the next turn.
+    /// </summary>
+    private async Task<string?> FinishPublishAsync(NoeRunRequest request, CancellationToken ct)
+    {
+        if (!request.AllowWrites || !PublishFromThisProcess && !RemoteWorkspace.IsConfigured(Path.GetDirectoryName(store.Root)!)) return null;
+        using var live = CancellationTokenSource.CreateLinkedTokenSource(ct, _suspend.Token);
+        try
+        {
+            var secrets = (await ResolveProvidersAsync(request.Workspace, live.Token)).Select(p => p.Credential.Value).OfType<string>().ToArray();
+            var (remote, deployment) = await OpenWorkAsync(request, secrets, resumed: true, live.Token);
+            await using var closeRemote = remote;
+            await using var closeDeployment = deployment;
+            var status = remote is not null ? await remote.PublishRemainingAsync(live.Token)
+                : deployment is not null ? await deployment.PublishRemainingAsync(secrets, live.Token) : null;
+            if (status is not null && request.Observer is { } observer) await observer.OnTextDeltaAsync("\n\n" + status, ct);
+            return status;
+        }
+        catch (Exception ex) when (ex is AgentRunnerUnavailableException or InvalidOperationException)
+        {
+            _logger.LogWarning(ex, "Run {RunId} finished, but its remaining edits could not be published", request.RunId);
+            return null;
         }
     }
 
@@ -414,10 +511,37 @@ public sealed class NoeAgentEngine(
         lock (run)
         {
             if (run.Closed) return false;
+            try { store.QueueSteering(session, text); }
+            catch (IOException e) { _logger.LogWarning(e, "Could not journal steering"); }
             run.Steering.Enqueue(text);
             run.Delegation?.Wake();
             return true;
         }
+    }
+
+    /// <summary>
+    /// Steering that arrives while a restart has the run suspended. The journal keeps it, so the run reads it when it
+    /// continues.
+    /// </summary>
+    public bool SteerSuspended(WorkspaceId workspace, ThreadId thread, NoeAgentTarget target, string text)
+    {
+        if (string.IsNullOrWhiteSpace(text) || target.RunId is null) return false;
+        var slot = _threads.GetOrAdd((workspace, thread), _ => new());
+        if (!slot.Gate.Wait(0)) return false;
+        try
+        {
+            // A cached session in a running process belongs to a run that ended. Only a restart leaves one open.
+            if (slot.Session is not null && !_suspend.IsCancellationRequested) return false;
+            var session = slot.Session ?? store.Load(workspace, thread);
+            if (session is null || session.SessionId != target.SessionId || session.LastRunId != target.RunId ||
+                session.CompletedOutput is not null) return false;
+            store.QueueSteering(session, text);
+            session.PendingSteering.Add(text);
+            slot.Session = session;
+            return true;
+        }
+        catch (Exception e) when (e is IOException or InvalidDataException) { return false; }
+        finally { slot.Gate.Release(); }
     }
 
     /// <summary>Cancel the exact running run and wait until its journal is consistent.</summary>
@@ -425,7 +549,6 @@ public sealed class NoeAgentEngine(
     {
         if (target.RunId is null || FindSlot(thread, target.SessionId) is not { Run: { } run, Session: { } session } ||
             run.Id != target.RunId || session.SessionId != target.SessionId) return false;
-        run.Interrupted = true;
         try { await run.Cancel.CancelAsync(); }
         catch (ObjectDisposedException) { }
         await run.Done.Task.WaitAsync(ct);
@@ -469,7 +592,8 @@ public sealed class NoeAgentEngine(
         if (context is null || snapshot is null) return false;
         try
         {
-            var prepared = await compactor.PrepareAsync(context, snapshot, ct);
+            using var live = CancellationTokenSource.CreateLinkedTokenSource(ct, _suspend.Token);
+            var prepared = await compactor.PrepareAsync(context, snapshot, live.Token);
             await slot.Gate.WaitAsync(ct);
             try { return slot.Session == context.Session && compactor.TryAdopt(context.Session, prepared); }
             finally { slot.Gate.Release(); }

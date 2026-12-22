@@ -71,6 +71,15 @@ internal sealed class ServerPool(ServerPoolOptions? options = null, TimeProvider
     private readonly HashSet<WorkspaceId> _starting = [];
     private TaskCompletionSource _changed = NewSignal();
     private long _callIds;
+    private readonly CancellationTokenSource _closing = new();
+
+    /// <summary>
+    /// Ends the connections. That happens after the running turns are suspended, so a file tool that is already running
+    /// can still store its result.
+    /// </summary>
+    public CancellationToken Closing => _closing.Token;
+
+    public void Close() => _closing.Cancel();
 
     /// <summary>Raised after a server connects, reports or disconnects.</summary>
     public event Action<ServerStatus>? StatusChanged;

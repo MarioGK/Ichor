@@ -72,8 +72,9 @@ public static class LiveServices
         services.TryAddSingleton<LiveTranscriptRecorder>();
         services.TryAddSingleton<LiveDispatch>();
         services.TryAddSingleton<LivePeerBots>();
-        services.AddHostedService<LivePendingDispatchRecoveryHostedService>();
         services.TryAddSingleton<LiveWorkSignal>();
+        services.TryAddSingleton<LiveWorkRecoveryService>();
+        services.AddHostedService(sp => sp.GetRequiredService<LiveWorkRecoveryService>());
         services.AddSingleton<LiveWorkerResumeService>();
         services.AddHostedService(sp => sp.GetRequiredService<LiveWorkerResumeService>());
         services.TryAddSingleton<INoeLiveTranscriptRecorder, LiveTurnRecorder>();

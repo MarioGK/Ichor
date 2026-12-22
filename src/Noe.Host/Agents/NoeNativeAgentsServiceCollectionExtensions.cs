@@ -1,5 +1,6 @@
 using Noe.Abstractions.Ui;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Options;
 using Noe.Agents.Orchestration;
 using Noe.Execution.Admission;
 using Noe.Host.Hosting;
@@ -83,14 +84,14 @@ public static class NoeNativeAgentsServiceCollectionExtensions
         services.TryAddSingleton<NoeAgentCompactor>();
         services.TryAddSingleton<NoeAgentLoop>();
         services.TryAddSingleton<NoeAgentEngine>();
+        services.TryAddEnumerable(ServiceDescriptor.Singleton<INoeShutdownHook, NoeAgentSuspendHook>());
         services.TryAddSingleton<INoeAgentThreadDirectory, LiveAgentThreadDirectory>();
         services.TryAddSingleton<INoeAgentProjectDirectory, LiveAgentProjectDirectory>();
         services.TryAddSingleton<INoeAgentOwnershipFence, SqliteAgentOwnershipFence>();
         services.TryAddSingleton(sp => new NoeAgentSessionDispatcher(sp.GetRequiredService<NoeAgentEngine>(),
             sp.GetRequiredService<INoeAgentThreadDirectory>(), sp.GetRequiredService<INoeAgentOwnershipFence>(),
             sp.GetService<INoeLiveTranscriptRecorder>(), sp.GetService<WorkboardOrchestrationService>(),
-            sp.GetService<LiveToolContextFactory>(),
-            sp.GetService<IHostApplicationLifetime>()?.ApplicationStopping ?? CancellationToken.None));
+            sp.GetService<LiveToolContextFactory>()));
         services.AddSingleton<ISessionBridgeDispatcher>(sp => sp.GetRequiredService<NoeAgentSessionDispatcher>());
         services.TryAddSingleton<NoeAgentBranchRunner>();
         services.AddSingleton<IBranchRunner>(sp => sp.GetRequiredService<NoeAgentBranchRunner>());
@@ -114,6 +115,16 @@ public static class NoeNativeAgentsServiceCollectionExtensions
                 afterAdoption();
         });
         return services;
+    }
+
+    /// <summary>First step of a shutdown. The outbox still runs, so suspended turns can hand their commands back.</summary>
+    private sealed class NoeAgentSuspendHook(NoeAgentEngine engine, IOptions<HostOptions> host) : INoeShutdownHook
+    {
+        public int Order => -100;
+
+        public async ValueTask OnShutdownAsync(CancellationToken cancellationToken) =>
+            // The other half of the shutdown time is for the remaining hooks and services.
+            await engine.SuspendAsync(host.Value.ShutdownTimeout / 2, cancellationToken);
     }
 
     private static async Task<(string?, string?, bool)> ActiveModelAsync(IServiceProvider services, ThreadId? thread,

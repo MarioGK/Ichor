@@ -79,8 +79,7 @@ public sealed class NoeAgentSessionDispatcher(
     INoeAgentOwnershipFence fence,
     INoeLiveTranscriptRecorder? transcript = null,
     WorkboardOrchestrationService? workboard = null,
-    LiveToolContextFactory? toolContexts = null,
-    CancellationToken hostStopping = default) : ISessionBridgeDispatcher
+    LiveToolContextFactory? toolContexts = null) : ISessionBridgeDispatcher
 {
     public const long MaxFileBytes = 25 * 1024 * 1024;
     private const string VoicePrompt = "Respond to the attached voice message.";
@@ -122,7 +121,8 @@ public sealed class NoeAgentSessionDispatcher(
             case ThreadCommandKind.Steer:
                 if (string.IsNullOrWhiteSpace(text)) return Result(SessionBridgeStatus.Failed, "prompt_required");
                 if (payload.Target is not { } steerTarget) return Result(SessionBridgeStatus.Failed, "exact_target_required");
-                return engine.Steer(input.ThreadId, steerTarget, text)
+                return engine.Steer(input.ThreadId, steerTarget, text) ||
+                    engine.SteerSuspended(workspace, input.ThreadId, steerTarget, text)
                     ? Result(SessionBridgeStatus.Accepted, session: steerTarget.SessionId, run: steerTarget.RunId)
                     : Result(SessionBridgeStatus.NotFound, "target_unavailable");
             case ThreadCommandKind.Interrupt or ThreadCommandKind.Cancel:
@@ -132,9 +132,16 @@ public sealed class NoeAgentSessionDispatcher(
                     : Result(SessionBridgeStatus.NotFound, "target_unavailable");
             case ThreadCommandKind.Compact:
                 if (payload.Target is not { } compactTarget) return Result(SessionBridgeStatus.Failed, "exact_target_required");
-                return await engine.CompactAsync(workspace, input.ThreadId, compactTarget, onlyIfNeeded: false, null, ct)
-                    ? Result(SessionBridgeStatus.Accepted, session: compactTarget.SessionId)
-                    : Result(SessionBridgeStatus.NotFound, "target_unavailable");
+                try
+                {
+                    return await engine.CompactAsync(workspace, input.ThreadId, compactTarget, onlyIfNeeded: false, null, ct)
+                        ? Result(SessionBridgeStatus.Accepted, session: compactTarget.SessionId)
+                        : Result(SessionBridgeStatus.NotFound, "target_unavailable");
+                }
+                catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+                {
+                    return Result(SessionBridgeStatus.Suspended, "suspended", compactTarget.SessionId);
+                }
             case ThreadCommandKind.Detach:
                 return engine.Detach(input.ThreadId, workspace)
                     ? Result(SessionBridgeStatus.Accepted)
@@ -183,25 +190,17 @@ public sealed class NoeAgentSessionDispatcher(
             : null;
         Task RequireWriteAsync(CancellationToken token) => fence.RequireAsync(thread, epoch, token);
         var toolContext = toolContexts?.Open(workspace, thread, input.CommandId, !payload.IsPlan, RequireWriteAsync, delegation);
-        NoeRunResult result;
-        try
-        {
-            result = await engine.RunAsync(new(workspace, thread, runId, [new NoeChatMessage(NoeChatRole.User, parts)],
-                directory, payload.ProviderId, payload.ModelId, AllowWrites: !payload.IsPlan,
-                RequireWriteAsync: RequireWriteAsync,
-                Observer: observer, ReasoningEffort: payload.Effort, Delegation: delegation, ToolContext: toolContext), hostStopping);
-        }
-        catch (OperationCanceledException) when (hostStopping.IsCancellationRequested)
-        {
-            return Result(SessionBridgeStatus.Busy, NoeAgentEngine.HostStopping);
-        }
+        var result = await engine.RunAsync(new(workspace, thread, runId, [new NoeChatMessage(NoeChatRole.User, parts)],
+            directory, payload.ProviderId, payload.ModelId, AllowWrites: !payload.IsPlan,
+            RequireWriteAsync: RequireWriteAsync,
+            Observer: observer, ReasoningEffort: payload.Effort, Delegation: delegation, ToolContext: toolContext), CancellationToken.None);
 
         switch (result.Admission)
         {
+            case NoeRunAdmission.Suspended:
+                // No receipt and no transcript entry: the outbox hands the command to the next process.
+                return Result(SessionBridgeStatus.Suspended, result.Code, result.SessionId);
             case NoeRunAdmission.Busy:
-                return Result(SessionBridgeStatus.Busy, result.Code, result.SessionId);
-            // Busy puts the turn back in the queue. The next process continues it from the journal.
-            case NoeRunAdmission.Accepted when result.Code == NoeAgentEngine.HostStopping:
                 return Result(SessionBridgeStatus.Busy, result.Code, result.SessionId);
             case NoeRunAdmission.Accepted when result.Outcome!.Status == NoeRunStatus.Cancelled:
                 if (transcript is not null) await SafeAsync(() => transcript.RecordCancellationAsync(thread.Value, runId, ct));
@@ -283,6 +282,13 @@ public sealed class NoeAgentSessionDispatcher(
 
         public async ValueTask OnThinkingAsync(CancellationToken ct) =>
             await SafeAsync(() => transcript.RecordToolAsync(thread, "Noe", "Thinking", ct));
+
+        public async ValueTask OnRewindAsync(int length, CancellationToken ct) =>
+            await SafeAsync(() => transcript.RewindAssistantMessageAsync(thread, message, length, ct));
+
+        public async ValueTask OnRetryingAsync(TimeSpan delay, CancellationToken ct) =>
+            await SafeAsync(() => transcript.RecordToolAsync(thread, "Noe",
+                $"The model provider did not respond. Retrying in {Math.Max(1, (int)Math.Ceiling(delay.TotalSeconds))} s", ct));
 
         public async ValueTask OnToolStartedAsync(string tool, CancellationToken ct) =>
             await SafeAsync(() => transcript.RecordToolAsync(thread, tool, "Started", ct));

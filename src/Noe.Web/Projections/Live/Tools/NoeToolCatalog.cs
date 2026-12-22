@@ -62,6 +62,10 @@ public sealed partial class NoeToolCatalog(IServiceProvider services)
         }
     }
 
+    /// <summary>True for a known operation that changes nothing, so it can be repeated safely.</summary>
+    public bool IsReadOnly(NoeToolContext context, string action) =>
+        Enumerate(context).FirstOrDefault(op => op.Name == action) is { Writes: false };
+
     private static string Search(JsonElement input, IEnumerable<NoeOperation> operations)
     {
         var query = Text(input, "query") ?? "";

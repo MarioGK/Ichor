@@ -55,6 +55,7 @@ public sealed class NoeAgentChatAdapter(
             : (false, MissingWorkspaceProvider);
     }
 
+    public bool TracksTurnsInOutbox => true;
     public bool IsConfigured => Status().Configured;
     public bool HasActiveRun(WorkspaceId workspace, ThreadId thread) => engine.HasActiveRun(workspace, thread);
     public string StatusSummary => Status().Summary;

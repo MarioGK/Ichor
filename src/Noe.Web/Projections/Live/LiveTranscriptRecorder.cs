@@ -18,6 +18,39 @@ internal sealed class LiveTranscriptRecorder(SqliteLiveWorkspaceStore store, ISe
     internal Task<CommittedWorker?> CompleteAssistantMessageAsync(string threadId, string messageId, string? markdown = null, CancellationToken ct = default) =>
         RecordAsync(threadId, messageId, markdown, "assistant", "Assistant", true, ct, turn: messageId);
 
+    /// <summary>Cut an unfinished answer back to its journaled part and show viewers the shorter text.</summary>
+    public async Task RewindAssistantMessageAsync(string threadId, string messageId, int length, CancellationToken ct = default)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegative(length);
+        string block = Block(threadId, messageId);
+        var gate = Gate(threadId);
+        await gate.WaitAsync(ct);
+        try
+        {
+            var cut = store.Write<(LiveThread Thread, string Text, long Seq, long Created)?>(db =>
+            {
+                if (db.Thread(threadId) is not { Holder: null } thread) return null;
+                var row = db.Query("""
+                    SELECT markdown,seq,created_at_ms FROM app_messages WHERE message_id=$0 AND thread_id=$1 AND status='streaming'
+                    """, r => (Text: r.GetString(0), Seq: r.GetInt64(1), Created: r.GetInt64(2)), block, threadId).SingleOrDefault();
+                if (row.Text is null || row.Text.Length <= length) return null;
+                var text = row.Text[..length];
+                db.Execute("UPDATE app_messages SET markdown=$1,updated_at_ms=$2 WHERE message_id=$0", block, text, store.Now);
+                return (thread, text, row.Seq, row.Created);
+            });
+            if (cut is not { } kept || services.GetService<NoeStreamPublisher>() is not { } stream) return;
+            var (t, markdown, seq, created) = kept;
+            // Deltas that are still buffered belong to the text that was just removed.
+            await stream.Tail.FlushAsync(threadId, block, ct: stream.ShutdownToken);
+            await PublishMessageAsync(stream, t, new(threadId, block, seq, "assistant", "Assistant", markdown,
+                DateTimeOffset.FromUnixTimeMilliseconds(created), t.Slug, IsStreaming: true, AccentHex: t.Accent), stream.ShutdownToken);
+        }
+        finally { gate.Release(); }
+    }
+
+    private static string Block(string threadId, string messageId) =>
+        "blk-" + Sha256Digest.Compute(threadId + "\n" + messageId).Value;
+
     internal Task<CommittedWorker?> RecordToolAsync(string threadId, string toolName, string summary, CancellationToken ct = default) =>
         RecordAsync(threadId, LiveWorkspaceMutator.Id("tool"), summary, "tool", toolName, true, ct);
 
@@ -66,7 +99,7 @@ internal sealed class LiveTranscriptRecorder(SqliteLiveWorkspaceStore store, ISe
         string? turn = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(messageId);
-        string block = "blk-" + Sha256Digest.Compute(threadId + "\n" + messageId).Value;
+        string block = Block(threadId, messageId);
         string role = kind == "assistant" ? "assistant" : "system";
         var gate = Gate(threadId);
         await gate.WaitAsync(ct);
