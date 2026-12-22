@@ -35,9 +35,10 @@ public sealed class TokenUseIntegrationTests(ITestOutputHelper output)
                 $"The answer came more than once:\n{answer}");
             Assert.True(steps.Count >= Files, $"Expected one step per file, got {steps.Count}.");
             Assert.All(steps, s => Assert.InRange(s.Cached, 0, s.Input));
-            // A provider may miss its cache now and then, so look at the turn and not at every step.
+            // A provider may miss its cache now and then, so allow one missed step in the turn. Two mean that the prompt of a
+            // step does not start with the prompt of the step before it.
             var later = steps.Skip(2).ToArray();
-            Assert.True(later.Sum(s => s.Cached) > later.Sum(s => s.Input) * 0.6, $"{project.Name} hardly used the prompt cache.");
+            Assert.True(later.Sum(s => s.Cached) > later.Sum(s => s.Input) * 0.7, $"{project.Name} hardly used the prompt cache.");
         }
     }
 

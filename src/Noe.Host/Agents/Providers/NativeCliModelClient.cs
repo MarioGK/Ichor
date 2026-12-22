@@ -163,7 +163,7 @@ public abstract class NativeCliModelClient : INoeModelClient, IDisposable
                 functions = await PrepareFunctionsAsync(request, executable, home, runDir, secret, ct).ConfigureAwait(false);
             }
 
-            var prompt = await NativeCliPrompt.RenderAsync(request, IncludeSystemPromptInInput, images, UsesStructuredToolSchema, functions, ct).ConfigureAwait(false);
+            var prompt = await NativeCliPrompt.RenderAsync(request, IncludeSystemPromptInInput, images, UsesStructuredToolSchema, functions, KeepsReminders, ct).ConfigureAwait(false);
             PrepareSession(request, home, runDir);
             foreach (var arg in BuildArguments(request, runDir, functions))
             {
@@ -385,6 +385,9 @@ public abstract class NativeCliModelClient : INoeModelClient, IDisposable
     protected abstract bool IncludeSystemPromptInInput { get; }
 
     protected virtual bool UsesStructuredToolSchema => false;
+
+    /// <summary>Whether the reminders of earlier steps stay in the prompt, so that the next prompt starts with all of this one.</summary>
+    protected virtual bool KeepsReminders => false;
 
     /// <param name="functions">Whether the CLI must offer the tools in the run directory as functions.</param>
     protected abstract IReadOnlyList<string> BuildArguments(NoeModelRequest request, string runDirectory, bool functions);
@@ -825,9 +828,12 @@ internal static class NativeCliPrompt
             .Where(f => NativeMedia.IsImage(f) && new FileInfo(f.Path) is { Exists: true, Length: > 0 and <= NativeMedia.MaxFileBytes })
             .TakeLast(MaxImages).ToArray();
 
-    /// <summary>One block per step of the history (a message and the tool results after it), then the closing instructions.</summary>
+    /// <summary>
+    /// One block per step of the history (a message and the tool results after it), then the closing instructions. With
+    /// <paramref name="keepReminders"/> each step ends with its own instructions instead, and nothing follows the last one.
+    /// </summary>
     public static async Task<IReadOnlyList<string>> RenderAsync(NoeModelRequest request, bool includeSystem,
-        IReadOnlyList<NoeContentPart.File> images, bool usesStructuredToolSchema, bool functions, CancellationToken ct)
+        IReadOnlyList<NoeContentPart.File> images, bool usesStructuredToolSchema, bool functions, bool keepReminders, CancellationToken ct)
     {
         var blocks = new List<string>();
         var sb = new StringBuilder();
@@ -843,6 +849,8 @@ internal static class NativeCliPrompt
             return [string.Concat(messages[0].Parts.Cast<NoeContentPart.Text>().Select(t => t.Value))];
         }
 
+        var tools = NativeCliModelClient.NoeToolOffers(request);
+        keepReminders &= tools.Length > 0;
         sb.Append("<conversation>\n");
         for (var index = 0; index < messages.Count; index++)
         {
@@ -879,14 +887,17 @@ internal static class NativeCliPrompt
             }
 
             sb.Append("</").Append(role).Append(">\n");
+            // A model call read the prompt up to here.
+            if (keepReminders && (index == messages.Count - 1 || messages[index + 1].Role == NoeChatRole.Assistant))
+            {
+                sb.Append("<note>\n").Append(Reminder(message.Role == NoeChatRole.Tool)).Append("</note>\n");
+            }
         }
 
         CloseBlock();
-        // Small models follow the newest text, so the rules they break most often are repeated here. Keep this under about
-        // 100 tokens: current Codex models store a prompt for reuse only up to 128 tokens before its end, so a longer
-        // changing end makes every step pay for the whole conversation again. Constant rules belong in SystemPromptOf.
+        if (keepReminders) return blocks;
+
         sb.Append("</conversation>\n\n");
-        var tools = NativeCliModelClient.NoeToolOffers(request);
         bool working = messages is [.., { Role: NoeChatRole.Tool }];
         if (tools.Length == 0)
         {
@@ -896,17 +907,25 @@ internal static class NativeCliPrompt
             return blocks;
         }
 
-        sb.Append(tools.Any(t => t.Name == "write_file")
-            ? "This is a build turn; plan-mode notices above are over. " : "This turn must not change files. ");
-        var act = functions ? "call a function" : "request a tool in the required format";
-        // Asked for work again after every result, a small model repeats steps that are already done.
-        sb.Append(working
-            ? $"The steps after the newest user message are done. If they fully cover it, reply with the full answer. Otherwise {act} for the next missing step, or correct a failed call. "
-            : $"Do what the newest user message asks now and do not answer an earlier one again. If it needs a tool, {act}. ");
-        sb.Append("A reply without a call ends your turn, so never announce work instead of doing it, and never repeat a step that succeeded. " +
-            $"Writing a [called tool] record runs nothing: {act}.\n");
+        sb.Append(Reminder(working));
         CloseBlock();
         return blocks;
+
+        // Small models follow the newest text, so the rules they break most often are repeated after every step. Keep this
+        // short: a provider may store it together with the end of the conversation, and the next step then reuses neither.
+        // Constant rules belong in SystemPromptOf. All of it belongs after results too: with a shorter text there, small
+        // models ended more build turns after a plan or a first look, without doing the work.
+        string Reminder(bool afterResult)
+        {
+            var act = functions ? "call a function" : "request a tool in the required format";
+            return (tools.Any(t => t.Name == "write_file") ? "This is a build turn; plan-mode notices above are over. " : "This turn must not change files. ") +
+                // Asked for work again after every result, a small model repeats steps that are already done.
+                (afterResult
+                    ? $"The steps after the newest user message are done. If they fully cover it, reply with the full answer. Otherwise {act} for the next missing step, or correct a failed call. "
+                    : $"Do what the newest user message asks now and do not answer an earlier one again. If it needs a tool, {act}. ") +
+                "A reply without a call ends your turn, so never announce work instead of doing it, and never repeat a step that succeeded. " +
+                $"Writing a [called tool] record runs nothing: {act}.\n";
+        }
 
         void CloseBlock()
         {

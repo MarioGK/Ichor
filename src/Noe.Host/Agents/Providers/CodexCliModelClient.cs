@@ -43,6 +43,12 @@ public sealed class CodexCliModelClient(NativeCliAccountHomes homes, NativeCliOp
 
     protected override bool UsesStructuredToolSchema => true;
 
+    /// <summary>
+    /// Newer Codex models store a prompt for reuse in steps of 128 tokens almost up to its end. An end that the next step
+    /// does not repeat then spoils the last stored part, and most steps pay for the whole conversation again.
+    /// </summary>
+    protected override bool KeepsReminders => true;
+
     protected override IReadOnlyList<string> BuildArguments(NoeModelRequest request, string runDirectory, bool functions)
     {
         bool useToolSchema = request.Tools.Count > 0 && !functions;
@@ -58,6 +64,9 @@ public sealed class CodexCliModelClient(NativeCliAccountHomes homes, NativeCliOp
             "-c", "include_environment_context=false",
             "-c", "skills.include_instructions=false",
             "-c", "skills.bundled.enabled=false",
+            // Codex also says before the conversation that its sandbox only permits reading. That is true for its own tools,
+            // which are off, but models took it for Noe's tools and ended build turns without writing anything.
+            "-c", "include_permissions_instructions=false",
         ];
         if (session is null) args.AddRange(["--ephemeral", "--no-subagents"]); // The session file says the same.
         if (functions)
