@@ -91,7 +91,7 @@ internal sealed class WorkerRuntime
                         if (frame.Type == ServerProtocol.Repository) pipes[frame.Call] = Channel.CreateUnbounded<RepositoryMessage>();
                         var cancel = CancellationTokenSource.CreateLinkedTokenSource(life.Token);
                         calls[frame.Call] = cancel;
-                        running[frame.Call] = Task.Run(async () =>
+                        var work = running[frame.Call] = Task.Run(async () =>
                         {
                             Interlocked.Increment(ref _calls);
                             try { await RunAsync(link, frame, pipes.GetValueOrDefault(frame.Call), cancel.Token); }
@@ -99,11 +99,12 @@ internal sealed class WorkerRuntime
                             {
                                 Interlocked.Decrement(ref _calls);
                                 calls.TryRemove(frame.Call, out _);
-                                running.TryRemove(frame.Call, out _);
                                 pipes.TryRemove(frame.Call, out _);
                                 cancel.Dispose();
                             }
                         }, CancellationToken.None);
+                        // Only now, because a very fast call can end before it is added. A call left here would block draining.
+                        _ = work.ContinueWith(ended => running.TryRemove(frame.Call, out _), TaskScheduler.Default);
                         break;
                 }
             }

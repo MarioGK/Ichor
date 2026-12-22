@@ -26,6 +26,7 @@ public sealed class SqliteLiveWorkspaceStore : IDisposable
         """;
 
     private const string WriteConnectionPragmasSql = """
+        PRAGMA journal_size_limit=67108864;
         PRAGMA foreign_keys=ON;
         PRAGMA busy_timeout=5000;
         PRAGMA synchronous=NORMAL;
