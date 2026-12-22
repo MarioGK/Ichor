@@ -390,6 +390,7 @@ public sealed partial class LiveWorkspaceMutator
         if (action == "takeover")
         {
             LivePeerBots.StopReceived(db, threadId, store.Now);
+            LiveRoutineRuns.StopRunning(db, threadId, store.Now);
             db.Execute("""
                 DELETE FROM app_pending_dispatches WHERE message_id IN (SELECT message_id FROM app_messages WHERE thread_id=$0)
                 """, threadId);

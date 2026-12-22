@@ -17,32 +17,21 @@ public enum RuleIntentLanguage
 /// <param name="DedupKey">Case-, accent- and filler-insensitive key used to merge equivalent rules.</param>
 public sealed record DetectedRule(string TriggerPhrase, string RuleText, string DedupKey, RuleIntentLanguage Language);
 
-/// <summary>A request to create a routine ("create a routine to…", "every morning, …", "cria uma rotina…").</summary>
-/// <param name="Explicit">The user named a routine. Implicit schedule phrasing ("every day, …") becomes a disabled draft.</param>
-public sealed record DetectedRoutine(
-    string Name,
-    string Instruction,
-    RoutineTriggerKind TriggerKind,
-    string? ScheduleExpression,
-    bool Explicit,
-    RuleIntentLanguage Language);
-
 /// <summary>A request to learn a reusable skill ("learn a skill for…", "cria uma skill para…").</summary>
 public sealed record DetectedSkill(string Slug, string Name, string Description, RuleIntentLanguage Language);
 
 public sealed record RuleIntentScan(
     IReadOnlyList<DetectedRule> Rules,
-    IReadOnlyList<DetectedRoutine> Routines,
     IReadOnlyList<DetectedSkill> Skills)
 {
-    public static readonly RuleIntentScan Empty = new([], [], []);
-    public bool IsEmpty => Rules.Count == 0 && Routines.Count == 0 && Skills.Count == 0;
+    public static readonly RuleIntentScan Empty = new([], []);
+    public bool IsEmpty => Rules.Count == 0 && Skills.Count == 0;
 }
 
 /// <summary>
 /// Deterministic EN + PT-BR detector for standing instructions in natural conversation. Each sentence yields at most
-/// one capture, in priority order: skill request, explicit routine request, (questions stop here), implicit scheduled
-/// routine, rule. Questions ("when will the build finish?", "quando vai terminar?") and narrative or one-off phrasing
+/// one capture: a skill request, or else a rule. A request for something on a schedule is neither. The bot turns it into a
+/// routine itself. Questions ("when will the build finish?", "quando vai terminar?") and narrative or one-off phrasing
 /// ("whenever you're ready, merge it", "when I was…") are rejected. Fenced code and quoted lines are ignored.
 /// </summary>
 public static partial class RuleIntentDetector
@@ -62,7 +51,6 @@ public static partial class RuleIntentDetector
             text = text[..MaxInputChars];
 
         List<DetectedRule> rules = [];
-        List<DetectedRoutine> routines = [];
         List<DetectedSkill> skills = [];
         HashSet<string> seen = new(StringComparer.Ordinal);
         foreach (string sentence in Sentences(text).Take(MaxSentences))
@@ -72,15 +60,12 @@ public static partial class RuleIntentDetector
                 case DetectedRule r when seen.Add("r:" + r.DedupKey):
                     rules.Add(r);
                     break;
-                case DetectedRoutine r when seen.Add("o:" + Fold(r.Instruction)):
-                    routines.Add(r);
-                    break;
                 case DetectedSkill s when seen.Add("s:" + s.Slug):
                     skills.Add(s);
                     break;
             }
         }
-        return rules.Count == 0 && routines.Count == 0 && skills.Count == 0 ? RuleIntentScan.Empty : new(rules, routines, skills);
+        return rules.Count == 0 && skills.Count == 0 ? RuleIntentScan.Empty : new(rules, skills);
     }
 
     /// <summary>
@@ -173,9 +158,7 @@ public static partial class RuleIntentDetector
         }
 
         if (DetectSkill(s) is { } skill) return skill;
-        if (DetectExplicitRoutine(s) is { } routine) return routine;
-        if (question) return null;
-        if (DetectImplicitRoutine(s) is { } draft) return draft;
+        if (question || IsRoutineRequest(s)) return null;
         return DetectRule(s, depth: 0);
     }
 
@@ -286,136 +269,12 @@ public static partial class RuleIntentDetector
 
     // ---- routines -------------------------------------------------------------------------------------------------
 
-    private static DetectedRoutine? DetectExplicitRoutine(string s)
-    {
-        Match m = ExplicitRoutineEn().Match(s);
-        RuleIntentLanguage language = RuleIntentLanguage.English;
-        if (!m.Success)
-        {
-            m = ExplicitRoutinePt().Match(s);
-            language = RuleIntentLanguage.Portuguese;
-        }
-        if (!m.Success) return null;
-        string adjective = m.Groups["adj"].Value;
-        return Routine(m.Groups["what"].Value, adjective, explicitRequest: true, language);
-    }
+    private static bool IsRoutineRequest(string s) =>
+        ExplicitRoutineEn().IsMatch(s) || ExplicitRoutinePt().IsMatch(s) ||
+        Scheduled(ScheduledEn().Match(s), SubjectStartEn()) || Scheduled(ScheduledPt().Match(s), SubjectStartPt());
 
-    private static DetectedRoutine? DetectImplicitRoutine(string s)
-    {
-        Match m = ScheduledEn().Match(s);
-        RuleIntentLanguage language = RuleIntentLanguage.English;
-        Regex subject = SubjectStartEn();
-        if (!m.Success)
-        {
-            m = ScheduledPt().Match(s);
-            language = RuleIntentLanguage.Portuguese;
-            subject = SubjectStartPt();
-        }
-        if (!m.Success) return null;
-        string what = m.Groups["what"].Value.Trim();
-        if (subject.IsMatch(what) || Narrative().IsMatch(what)) return null;
-        return Routine(what, m.Groups["sch"].Value, explicitRequest: false, language);
-    }
-
-    private static DetectedRoutine? Routine(string what, string schedulePrefix, bool explicitRequest, RuleIntentLanguage language)
-    {
-        what = what.Trim();
-        string? cron = null;
-        RoutineTriggerKind kind = RoutineTriggerKind.Manual;
-
-        if (TryMapSchedule(schedulePrefix, what, out string? mapped, out string remaining))
-        {
-            cron = mapped;
-            kind = RoutineTriggerKind.Cron;
-            what = remaining;
-        }
-        else if (AfterWorker().IsMatch(what)) kind = RoutineTriggerKind.OnWorkerComplete;
-        else if (AfterTurn().IsMatch(what)) kind = RoutineTriggerKind.OnTurnComplete;
-        else if (WhenIdle().IsMatch(what)) { kind = RoutineTriggerKind.Idle; cron = "30"; }
-
-        what = what.Trim().TrimEnd('.', ',', ';', ':', ' ');
-        if (what.Length < 3 || !what.Any(char.IsLetter)) return null;
-        string instruction = Sentence(what, 1_000);
-        string name = Truncate(Capitalize(string.Join(' ', what.Split(' ', StringSplitOptions.RemoveEmptyEntries).Take(7))), 60);
-        return new DetectedRoutine(name, instruction, kind, cron, explicitRequest, language);
-    }
-
-    /// <summary>Maps "every day", "hourly", "every 15 minutes", "toda segunda às 10h"… to a 5-field UTC cron expression.</summary>
-    internal static bool TryMapSchedule(string prefix, string body, out string? cron, out string remaining)
-    {
-        remaining = body;
-        cron = null;
-        string phrase;
-        if (prefix.Length > 0 && SchedulePhrase().IsMatch(prefix))
-            phrase = prefix;
-        else if (SchedulePhrase().Match(body) is { Success: true } inBody)
-        {
-            phrase = inBody.Value;
-            remaining = Cut(body, inBody);
-        }
-        else return false;
-
-        int hour = 9, minute = 0;
-        bool timed = false;
-        Match at = TimeOfDay().Match(remaining);
-        bool inRemaining = at.Success;
-        if (!at.Success) at = TimeOfDay().Match(prefix);
-        if (at.Success && int.TryParse(at.Groups["h"].Value, CultureInfo.InvariantCulture, out int h))
-        {
-            int min = at.Groups["m"].Success && int.TryParse(at.Groups["m"].Value, CultureInfo.InvariantCulture, out int mm) && mm is >= 0 and <= 59 ? mm : 0;
-            string ampm = at.Groups["ap"].Value.ToLowerInvariant();
-            if (ampm == "pm" && h < 12) h += 12;
-            if (ampm == "am" && h == 12) h = 0;
-            if (h is >= 0 and <= 23)
-            {
-                hour = h;
-                minute = min;
-                timed = true;
-                if (inRemaining) remaining = Cut(remaining, at);
-            }
-        }
-
-        string f = Fold(phrase);
-        Match every = EveryN().Match(f);
-        if (every.Success && int.TryParse(every.Groups["n"].Value, CultureInfo.InvariantCulture, out int n) && n > 0)
-        {
-            string unit = every.Groups["u"].Value;
-            if (unit.StartsWith("min", StringComparison.Ordinal)) cron = n < 60 ? $"*/{n} * * * *" : "0 * * * *";
-            else if (unit.StartsWith('h')) cron = n < 24 ? $"0 */{n} * * *" : "0 0 * * *";
-            else cron = n < 32 ? $"{minute} {hour} */{n} * *" : $"{minute} {hour} 1 * *";
-        }
-        else if (Has(f, "hour", "hourly", "hora", "horaria")) cron = "0 * * * *";
-        else if (Has(f, "weekday", "weekdays", "dia util", "dias uteis")) cron = $"{minute} {hour} * * 1-5";
-        else if (WeekdayIndex(f) is int dow) cron = $"{minute} {hour} * * {dow}";
-        else if (Has(f, "week", "weekly", "semana", "semanal", "semanalmente")) cron = $"{minute} {hour} * * 1";
-        else if (Has(f, "month", "monthly", "mes", "mensal", "mensalmente")) cron = $"{minute} {hour} 1 * *";
-        else if (Has(f, "night", "nightly", "noite", "noites", "noturna")) cron = timed ? $"{minute} {hour} * * *" : "0 22 * * *";
-        else if (Has(f, "evening", "tarde", "tardes")) cron = timed ? $"{minute} {hour} * * *" : "0 18 * * *";
-        else cron = $"{minute} {hour} * * *"; // day, daily, morning, todo dia, diariamente, manhã
-        remaining = WhiteSpace().Replace(remaining.Trim().TrimStart(',', ':', '-', ' '), " ");
-        return true;
-    }
-
-    private static string Cut(string text, Match m) =>
-        WhiteSpace().Replace((text[..m.Index] + " " + text[(m.Index + m.Length)..]).Trim(), " ");
-
-    private static bool Has(string folded, params string[] words)
-    {
-        string padded = " " + folded + " ";
-        return words.Any(w => padded.Contains(" " + w + " ", StringComparison.Ordinal));
-    }
-
-    private static int? WeekdayIndex(string folded)
-    {
-        string[][] days =
-        [
-            ["sunday", "domingo"], ["monday", "segunda"], ["tuesday", "terca"], ["wednesday", "quarta"],
-            ["thursday", "quinta"], ["friday", "sexta"], ["saturday", "sabado"]
-        ];
-        for (int i = 0; i < days.Length; i++)
-            if (Has(folded, days[i]) || Has(folded, days[i].Select(d => d + "s").ToArray())) return i;
-        return null;
-    }
+    private static bool Scheduled(Match m, Regex subject) =>
+        m.Groups["what"].Value.Trim() is { Length: > 0 } what && !subject.IsMatch(what) && !Narrative().IsMatch(what);
 
     // ---- skills ---------------------------------------------------------------------------------------------------
 
@@ -574,16 +433,16 @@ public static partial class RuleIntentDetector
     [GeneratedRegex(@"^(?:(?:eu|n[oó]s|a\s+gente)\s+)?(?:prefira|prefiro|preferimos|d[eê]\s+prefer[eê]ncia\s+(?:a|ao|à|aos|às|para|pra|por))\s+(?<act>.{2,})$", Opts)]
     private static partial Regex PreferPt();
 
-    [GeneratedRegex(@"\b(?:create|make|set\s*up|add|schedule|start|build)\s+(?:me\s+)?(?:a\s+|an\s+)?(?:new\s+)?(?<adj>daily|weekly|hourly|nightly|monthly)?\s*(?:recurring\s+)?(?:routine|recurring\s+task|cron\s+job|cron|scheduled\s+(?:task|job)|automation)\s*(?:to|that|for|which|:|-|–)\s*(?<what>.{3,})$", Opts)]
+    [GeneratedRegex(@"\b(?:create|make|set\s*up|add|schedule|start|build)\s+(?:me\s+)?(?:a\s+|an\s+)?(?:new\s+)?(?:daily|weekly|hourly|nightly|monthly)?\s*(?:recurring\s+)?(?:routine|recurring\s+task|cron\s+job|cron|scheduled\s+(?:task|job)|automation)\s*(?:to|that|for|which|:|-|–)\s*(?<what>.{3,})$", Opts)]
     private static partial Regex ExplicitRoutineEn();
 
-    [GeneratedRegex(@"\b(?:cri[ae]|crie|fa[cç]a|faz|configur[ae]|adicion[ae]|agend[ae]|mont[ae])\s+(?:uma\s+)?(?:nova\s+)?(?:rotina|tarefa\s+(?:recorrente|agendada)|automa[cç][aã]o|cron)\s*(?<adj>di[aá]ria|semanal|noturna|mensal|hor[aá]ria)?\s*(?:para|pra|que|de|:|-|–)\s*(?<what>.{3,})$", Opts)]
+    [GeneratedRegex(@"\b(?:cri[ae]|crie|fa[cç]a|faz|configur[ae]|adicion[ae]|agend[ae]|mont[ae])\s+(?:uma\s+)?(?:nova\s+)?(?:rotina|tarefa\s+(?:recorrente|agendada)|automa[cç][aã]o|cron)\s*(?:di[aá]ria|semanal|noturna|mensal|hor[aá]ria)?\s*(?:para|pra|que|de|:|-|–)\s*(?<what>.{3,})$", Opts)]
     private static partial Regex ExplicitRoutinePt();
 
-    [GeneratedRegex(@"^(?<sch>(?:every\s+(?:single\s+)?(?:day|morning|evening|night|hour|week|weekday|month|monday|tuesday|wednesday|thursday|friday|saturday|sunday|\d{1,3}\s+(?:minutes?|mins?|hours?|hrs?|days?))|daily|hourly|weekly|nightly|monthly|each\s+(?:day|morning|evening|night|week|hour))(?:\s+at\s+\d{1,2}(?::\d{2})?\s*(?:am|pm)?)?)\s*[,:\-–]?\s*(?<what>.{3,})$", Opts)]
+    [GeneratedRegex(@"^(?:(?:every\s+(?:single\s+)?(?:day|morning|evening|night|hour|week|weekday|month|monday|tuesday|wednesday|thursday|friday|saturday|sunday|\d{1,3}\s+(?:minutes?|mins?|hours?|hrs?|days?))|daily|hourly|weekly|nightly|monthly|each\s+(?:day|morning|evening|night|week|hour))(?:\s+at\s+\d{1,2}(?::\d{2})?\s*(?:am|pm)?)?)\s*[,:\-–]?\s*(?<what>.{3,})$", Opts)]
     private static partial Regex ScheduledEn();
 
-    [GeneratedRegex(@"^(?<sch>(?:todo\s+dia|todos\s+os\s+dias|diariamente|toda\s+manh[aã]|todas\s+as\s+manh[aã]s|toda\s+noite|todas\s+as\s+noites|toda\s+tarde|toda\s+hora|de\s+hora\s+em\s+hora|toda\s+semana|semanalmente|todo\s+m[eê]s|mensalmente|toda\s+(?:segunda|ter[cç]a|quarta|quinta|sexta)(?:-feira)?|todo\s+(?:s[aá]bado|domingo)|a\s+cada\s+\d{1,3}\s+(?:minutos?|horas?|dias?))(?:\s+[àa]s?\s+\d{1,2}(?:h|:)\d{0,2})?)\s*[,:\-–]?\s*(?<what>.{3,})$", Opts)]
+    [GeneratedRegex(@"^(?:(?:todo\s+dia|todos\s+os\s+dias|diariamente|toda\s+manh[aã]|todas\s+as\s+manh[aã]s|toda\s+noite|todas\s+as\s+noites|toda\s+tarde|toda\s+hora|de\s+hora\s+em\s+hora|toda\s+semana|semanalmente|todo\s+m[eê]s|mensalmente|toda\s+(?:segunda|ter[cç]a|quarta|quinta|sexta)(?:-feira)?|todo\s+(?:s[aá]bado|domingo)|a\s+cada\s+\d{1,3}\s+(?:minutos?|horas?|dias?))(?:\s+[àa]s?\s+\d{1,2}(?:h|:)\d{0,2})?)\s*[,:\-–]?\s*(?<what>.{3,})$", Opts)]
     private static partial Regex ScheduledPt();
 
     [GeneratedRegex(@"^(?:i|we|it|there|the|this|that|he|she|they|my|our|its|nothing|something|someone|everything)\b", Opts)]
@@ -591,24 +450,6 @@ public static partial class RuleIntentDetector
 
     [GeneratedRegex(@"^(?:eu|n[oó]s|a\s+gente|o|a|os|as|ele|ela|eles|elas|isso|isto|tem|h[aá]|meu|minha|nosso|nossa|algu[eé]m|nada|tudo)\b", Opts)]
     private static partial Regex SubjectStartPt();
-
-    [GeneratedRegex(@"\b(?:every\s+(?:single\s+)?(?:day|morning|evening|night|hour|week|weekday|month|monday|tuesday|wednesday|thursday|friday|saturday|sunday|\d{1,3}\s+(?:minutes?|mins?|hours?|hrs?|days?))|daily|hourly|weekly|nightly|monthly|on\s+weekdays|each\s+(?:day|morning|evening|night|week|hour)|todo\s+dia|todos\s+os\s+dias|diariamente|toda\s+manh[aã]|todas\s+as\s+manh[aã]s|toda\s+noite|todas\s+as\s+noites|toda\s+tarde|toda\s+hora|de\s+hora\s+em\s+hora|toda\s+semana|semanalmente|todo\s+m[eê]s|mensalmente|toda\s+(?:segunda|ter[cç]a|quarta|quinta|sexta)(?:-feira)?|todo\s+(?:s[aá]bado|domingo)|a\s+cada\s+\d{1,3}\s+(?:minutos?|horas?|dias?)|di[aá]ria|semanal|noturna|mensal|hor[aá]ria)\b", Opts)]
-    private static partial Regex SchedulePhrase();
-
-    [GeneratedRegex(@"(?:\bat\s+(?<h>\d{1,2})(?::(?<m>\d{2})\s*(?<ap>am|pm)?|\s*(?<ap>am|pm))\b|\b[àa]s?\s+(?<h>\d{1,2})(?:h|:)(?<m>\d{2})?\b)", Opts)]
-    private static partial Regex TimeOfDay();
-
-    [GeneratedRegex(@"(?:every|a cada)\s+(?<n>\d{1,3})\s+(?<u>minutes?|mins?|minutos?|hours?|hrs?|horas?|days?|dias?)")]
-    private static partial Regex EveryN();
-
-    [GeneratedRegex(@"\b(?:after\s+(?:each|every|a)\s+worker|when(?:ever)?\s+(?:a\s+)?worker\s+(?:finishes|completes|is\s+done)|on\s+worker\s+complet\w*|quando\s+(?:um\s+)?worker\s+(?:terminar|concluir|acabar)|ap[oó]s\s+cada\s+worker)\b", Opts)]
-    private static partial Regex AfterWorker();
-
-    [GeneratedRegex(@"\b(?:after\s+(?:each|every)\s+(?:turn|reply|response|answer|message)|ap[oó]s\s+cada\s+(?:turno|resposta|mensagem))\b", Opts)]
-    private static partial Regex AfterTurn();
-
-    [GeneratedRegex(@"\b(?:when(?:ever)?\s+(?:the\s+project\s+is\s+|you(?:'re|\s+are)\s+|it'?s\s+)?idle|quando\s+(?:estiver\s+)?ocios[oa])\b", Opts)]
-    private static partial Regex WhenIdle();
 
     [GeneratedRegex(@"\b(?:learn|create|make|save|write|add|build|draft)\s+(?:me\s+)?(?:a\s+|an\s+)?(?:new\s+)?(?:reusable\s+)?skill\s*(?:for|to|on|about|that|which|covering|:|-|–)\s*(?<what>.{3,})$", Opts)]
     private static partial Regex SkillEn();

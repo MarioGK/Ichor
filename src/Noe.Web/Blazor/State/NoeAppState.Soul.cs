@@ -38,7 +38,7 @@ public sealed partial class NoeAppState
     }
 
     /// <summary>The time zone of this browser, once it is known.</summary>
-    internal string? TimeZoneId { get; set; }
+    public string? TimeZoneId { get; set; }
 
     private async Task<AutoCaptureResult?> InspectBotSoulAsync(
         ViewerContext viewer,
@@ -62,7 +62,6 @@ public sealed partial class NoeAppState
                     threadId = project.BotThreadId.Value,
                     blockId = entryId,
                     capturedRules = captures.CapturedRules.Select(static r => new { ruleId = r.RuleId, ruleText = r.RuleText, triggerPhrase = r.TriggerPhrase }),
-                    createdRoutines = captures.CreatedRoutines.Select(static r => new { routineId = r.RoutineId, name = r.Name }),
                     createdSkills = captures.CreatedSkills.Select(static s => new { skillId = s.SkillId, name = s.Name, slug = s.Slug })
                 });
                 live.SaveCaptures(entryId, json);

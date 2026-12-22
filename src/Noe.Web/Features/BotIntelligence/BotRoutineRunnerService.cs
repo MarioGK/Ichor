@@ -8,8 +8,9 @@ namespace Noe.Web.Projections.Live;
 
 /// <summary>
 /// Background scheduler for Project Bot routines. Every <see cref="PollInterval"/> it fires enabled
-/// <see cref="RoutineTriggerKind.Cron"/> routines whose next occurrence (after their scheduling cursor) has passed, and
-/// enabled <see cref="RoutineTriggerKind.Idle"/> routines once per quiet period. Each slot is claimed with a
+/// <see cref="RoutineTriggerKind.Cron"/>, <see cref="RoutineTriggerKind.Interval"/> and <see cref="RoutineTriggerKind.Once"/>
+/// routines whose next time (after their scheduling cursor) has passed, and enabled <see cref="RoutineTriggerKind.Idle"/>
+/// routines once per quiet period. Each slot is claimed with a
 /// compare-and-set on the cursor, so a slot fires once even with several runners, and missed slots are not backfilled.
 /// Event triggers (<c>OnTurnComplete</c>, <c>OnWorkerComplete</c>) are driven by
 /// <see cref="BotIntelligenceService.NotifyTurnCompletedAsync"/> and <see cref="BotIntelligenceService.NotifyWorkerCompletedAsync"/>.
@@ -49,16 +50,18 @@ public sealed class BotRoutineRunnerService(
         long nowMs = now.ToUnixTimeMilliseconds();
         long slotMs = nowMs - (nowMs % 60_000);
 
-        foreach (var scheduled in routines.ListAllEnabled(RoutineTriggerKind.Cron))
-        {
-            ct.ThrowIfCancellationRequested();
-            var routine = scheduled.Routine;
-            if (!CronSchedule.TryParse(routine.ScheduleExpression, out var cron)) continue;
-            long anchor = scheduled.LastSlotMs ?? routine.UpdatedAt.ToUnixTimeMilliseconds();
-            if (cron.GetNextOccurrence(DateTimeOffset.FromUnixTimeMilliseconds(anchor)) is not { } next || next > now) continue;
-            if (!routines.TryClaimSlot(routine.RoutineId, scheduled.LastSlotMs, Math.Max(slotMs, anchor))) continue;
-            if (await RunAsync(scheduled, "cron", ct) is { } done) ran.Add(done);
-        }
+        // Also starts what another process queued, such as the command line.
+        routines.WakeRuns();
+        foreach (var kind in Timed)
+            foreach (var scheduled in routines.ListAllEnabled(kind))
+            {
+                ct.ThrowIfCancellationRequested();
+                var routine = scheduled.Routine;
+                long anchor = scheduled.LastSlotMs ?? routine.UpdatedAt.ToUnixTimeMilliseconds();
+                if (LiveRoutineStore.NextRun(kind, routine.ScheduleExpression, DateTimeOffset.FromUnixTimeMilliseconds(anchor)) is not { } next || next > now) continue;
+                if (!routines.TryClaimSlot(routine.RoutineId, scheduled.LastSlotMs, Math.Max(slotMs, anchor))) continue;
+                if (await RunAsync(scheduled, "schedule", ct) is { } done) ran.Add(done);
+            }
 
         var idleRoutines = routines.ListAllEnabled(RoutineTriggerKind.Idle);
         if (idleRoutines.Count > 0)
@@ -79,6 +82,8 @@ public sealed class BotRoutineRunnerService(
         }
         return ran;
     }
+
+    private static readonly RoutineTriggerKind[] Timed = [RoutineTriggerKind.Cron, RoutineTriggerKind.Interval, RoutineTriggerKind.Once];
 
     private async Task<BotRoutineSummary?> RunAsync(ScheduledBotRoutine scheduled, string trigger, CancellationToken ct)
     {

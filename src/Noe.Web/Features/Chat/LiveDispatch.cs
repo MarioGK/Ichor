@@ -72,6 +72,7 @@ internal sealed class LiveDispatch(SqliteLiveWorkspaceStore store, IServiceProvi
         string prompt = request.Text;
         if (prompt.Length == 0 && options.VoiceSnippetIds is { Length: > 0 }) prompt = "Respond to the attached voice message.";
         prompt = LivePeerBots.Frame(store, request.MessageId, prompt);
+        prompt = LiveRoutineRuns.Frame(store, request.MessageId, prompt);
         prompt = LiveWorkerHandoff.WithResults(store, thread, request.MessageId, prompt);
         if (thread.Kind is ThreadKind.Bot or ThreadKind.Subagent or ThreadKind.Specialist)
         {
@@ -381,7 +382,7 @@ internal sealed class LiveTurnAdmission(ICommandAdmissionService inner, LiveDisp
 
 // Only a committed assistant final is a completion. Provider admission, errors and takeover
 // callbacks must never trigger learning. The durable claim also handles repeated final events.
-internal sealed class LiveTurnRecorder(LiveTranscriptRecorder inner, LiveWorkspaceMutator live,
+internal sealed class LiveTurnRecorder(LiveTranscriptRecorder inner, LiveWorkspaceMutator live, SqliteLiveWorkspaceStore store,
     BotIntelligenceService intelligence, WorkboardOrchestrationService board,
     IServiceProvider services, ILogger<LiveTurnRecorder> logger) : INoeLiveTranscriptRecorder
 {
@@ -389,16 +390,18 @@ internal sealed class LiveTurnRecorder(LiveTranscriptRecorder inner, LiveWorkspa
     {
         if (await inner.CompleteAssistantMessageAsync(threadId, messageId, markdown, ct) is { } committed)
             await board.NotifyAsync(committed.Workspace, committed.Changes, ct);
+        await intelligence.NotifyRoutineRunAsync(messageId, ct);
         try
         {
             if (live.ClaimCompletion(threadId, messageId) is not { } completed) return;
             var (thread, outcome, count) = completed;
+            bool automatic = LiveRoutineRuns.IsAutomatic(store, thread.Id, messageId);
             if (thread.Kind == ThreadKind.Bot)
             {
                 await board.TriggerBackgroundCompactionIfNeededAsync(thread.Project, thread.Id, count, ct);
-                await intelligence.NotifyTurnCompletedAsync(thread.Workspace, thread.Project, ct);
+                await intelligence.NotifyTurnCompletedAsync(thread.Workspace, thread.Project, automatic, ct);
             }
-            else await intelligence.NotifyWorkerCompletedAsync(thread.Workspace, thread.Project, outcome, ct);
+            else await intelligence.NotifyWorkerCompletedAsync(thread.Workspace, thread.Project, outcome, automatic, ct);
         }
         catch (Exception ex) when (ex is not OutOfMemoryException && !ct.IsCancellationRequested)
         {
@@ -438,6 +441,7 @@ internal sealed class LiveTurnRecorder(LiveTranscriptRecorder inner, LiveWorkspa
     {
         if (await inner.RecordCancellationAsync(threadId, messageId, unread, ct) is { } committed)
             await board.NotifyAsync(committed.Workspace, committed.Changes, ct);
+        await intelligence.NotifyRoutineRunAsync(messageId, ct);
     }
 
     public Task RecordErrorAsync(string threadId, string error, CancellationToken ct = default) =>
@@ -450,5 +454,6 @@ internal sealed class LiveTurnRecorder(LiveTranscriptRecorder inner, LiveWorkspa
     {
         if (await inner.RecordErrorAsync(threadId, error, ct, turn) is { } committed)
             await board.NotifyAsync(committed.Workspace, committed.Changes, ct);
+        await intelligence.NotifyRoutineRunAsync(turn, ct);
     }
 }

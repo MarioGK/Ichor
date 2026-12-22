@@ -372,7 +372,10 @@ internal sealed class LiveTranscriptRecorder : IDisposable, IAsyncDisposable
                     }, now)
                     : null;
                 if (changed && turn is not null && full is not null)
+                {
                     LivePeerBots.RecordOutcome(db, t, turn, kind, full, now);
+                    LiveRoutineRuns.RecordOutcome(db, turn, kind, full, now);
+                }
                 CommittedWorker? committedWorker = null;
                 if (changed && (t.Kind is ThreadKind.Specialist or ThreadKind.Subagent) &&
                     (kind is "assistant" or "error" or "cancelled"))

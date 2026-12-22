@@ -10,7 +10,7 @@ public interface IReadOnlyWorkerResumeDispatcher : INoeLiveChatDispatcher;
 
 /// <summary>Completion events wake the drain. SQLite owns the work across process restarts.</summary>
 internal sealed class LiveWorkerResumeService(SqliteLiveWorkspaceStore store, LiveDispatch dispatch, LivePeerBots peers,
-    ILogger<LiveWorkerResumeService> logger) : BackgroundService
+    LiveRoutineRuns routines, LiveRoutineStore queue, ILogger<LiveWorkerResumeService> logger) : BackgroundService
 {
     private readonly Channel<bool> _wake = Channel.CreateBounded<bool>(new BoundedChannelOptions(1)
     {
@@ -23,6 +23,7 @@ internal sealed class LiveWorkerResumeService(SqliteLiveWorkspaceStore store, Li
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         Signal();
+        queue.RunQueued += Signal;
         await foreach (var _ in _wake.Reader.ReadAllAsync(stoppingToken))
         {
             try
@@ -41,6 +42,7 @@ internal sealed class LiveWorkerResumeService(SqliteLiveWorkspaceStore store, Li
                 }
                 // Worker reports go first: a delivered bot message starts a turn that reads them anyway.
                 await peers.PumpAsync(stoppingToken);
+                await routines.PumpAsync(stoppingToken);
             }
             catch (Exception ex) when (ex is not OutOfMemoryException && !stoppingToken.IsCancellationRequested)
             {

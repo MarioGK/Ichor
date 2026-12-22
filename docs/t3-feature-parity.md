@@ -38,14 +38,14 @@ Status counts use the first mark in each row's status cell (`✅ ⭐` counts as 
 | 5 Git / VCS / worktrees / PRs | `rpc.ts` `vcs.*`, `git.*`, `pullRequests.*` (~45 methods), `review.*` | 16 | 1 | 9 | 5 | 0 | 1 |
 | 6 Providers & models | `apps/server/src/provider/builtInDrivers.ts`, `packages/provider-*` | 16 | 1 | 10 | 4 | 0 | 1 |
 | 7 Tools / MCP / agent orchestration | `apps/server/src/mcp/**` | 12 | 2 | 5 | 3 | 1 | 1 |
-| 8 Automation | `scheduledTasks.*`, `workflows.*`, `issues.*` | 10 | 0 | 5 | 3 | 1 | 1 |
+| 8 Automation | `scheduledTasks.*`, `workflows.*`, `issues.*` | 10 | 1 | 4 | 3 | 1 | 1 |
 | 9 Terminal, preview, devices | `terminal.*`, `preview.*`, `device.*` | 9 | 1 | 2 | 3 | 2 | 1 |
 | 10 Settings panels | `apps/web/src/routes/_chat.settings.*.tsx` | 29 | 1 | 17 | 8 | 2 | 1 |
 | 11 Usage, observability, storage | `server.getUsageSummary`, `observability`, `storageCleanup` | 8 | 0 | 3 | 3 | 0 | 2 |
 | 14 Web and PWA platform preferences | `apps/{desktop,mobile,mobile-nitro}` and platform contracts | 9 | 0 | 5 | 3 | 1 | 0 |
-| **Total** | | **181** | **34** | **87** | **41** | **9** | **10** |
+| **Total** | | **181** | **35** | **86** | **41** | **9** | **10** |
 
-**Across 162 in-scope T3 rows** there are ✅ 34, 🟡 87 and ❌ 41. The inventory also records 9 native-only or platform-specific rows and 10 Noe-only rows.
+**Across 162 in-scope T3 rows** there are ✅ 35, 🟡 86 and ❌ 41. The inventory also records 9 native-only or platform-specific rows and 10 Noe-only rows.
 
 Noe uses one project bot across multiple repositories. The sidebar and project header use locally discovered favicons and fall back to a folder or initials. Custom overrides and TSX declarations remain open. The native runtime handles production chat,
 worker threads, tool calls and compaction. Its file tools can inspect and edit code. The runtime still
@@ -213,7 +213,7 @@ The file tools in `NoeAgentTools.cs` read, list, search, write and edit within t
 
 | # | T3 feature | T3 source | Noe | Evidence / exact gap |
 |---|---|---|---|---|
-| 8.1 | Scheduled tasks: cron / interval / once (`scheduledTasks.upsert/runNow/setEnabled`) | `scheduledTasks/Schedule.ts` | 🟡 | Routines with 5-field UTC cron and `OnWorkerComplete` triggers (`LiveRoutineStore.cs`, `BotRoutineRunnerService.cs`, `/api/teams/routines/{id}/run`). Missing: interval, one-shot, and a per-run history view. |
+| 8.1 | Scheduled tasks: cron / interval / once (`scheduledTasks.upsert/runNow/setEnabled`) | `scheduledTasks/Schedule.ts` | ✅ | Routines run on cron with a time zone, every few minutes, once, after a reply, when an agent finishes or when idle, in the bot's chat or a new agent (`LiveRoutineStore.cs`, `LiveRoutineRuns.cs`, `BotRoutineRunnerService.cs`). Bots create them with `routines.save`. The Routines tab shows each run and its result. |
 | 8.2 | Webhook-triggered tasks: signed URL, filter, template, dedupe, delivery log, rotate token | `scheduledTasks/webhook*.ts` | 🟡 | Events ingress with streaming HMAC + JSON-Pointer filters (`src/Noe.Events`, `docs/events-cookbook.md`). Handlers `enable/disable/approve` are live (`LiveCommands.cs:45`). **`/cmd/webhooks/reconcile` returns 503 in live mode**: it routes through `AcknowledgeAsync` → `LiveActionAsync` `default: Unavailable` (`NoeAppEndpoints.cs:486`, `LiveAdministration.cs:125`). |
 | 8.3 | Workflows (multi-agent scripts, forge, run history, resume) | `apps/server/src/workflows/*`, `/workflows` route | 🟡 | `FanOutDispatcher.cs` + `NoeAgentBranchRunner.cs` run fan-outs. Missing: user-authored workflow definitions, a run list, and resume. |
 | 8.4 | Issues page + GitHub / Linear / Jira trackers (`issues.*`, `issueTrackers.*`) | `routes/_chat.issues.tsx`, `packages/issue-tracker-*` | ❌ | The workboard (`WorkboardEndpoints.cs`) is internal work items, not external trackers. |
@@ -259,7 +259,7 @@ MCP, Members & Shares, Fleet & Spend, Sandboxes, Events, Analytics, Audit, Recov
 | 10.12 | `source-control` | 🟡 | GitHub App onboarding and workspace-scoped GitHub CLI sign-in for reviews in `WorkspaceGitHubCli`. Missing multi-host, writing preferences, merge attribution and review guide settings. |
 | 10.13 | `integrations` (issue trackers) | ❌ | — |
 | 10.14 | `tools` (MCP, agent tools) | 🟡 | `/settings/mcp` and `/settings/skills`. Missing per-thread overrides and complete gateway integration. |
-| 10.15 | `scheduled-tasks` | 🟡 | Routines in the project side pane, not settings. |
+| 10.15 | `scheduled-tasks` | 🟡 | Routines are in the project side pane. No list across projects. |
 | 10.16 | `threads` (confirmations, auto-settle) | ❌ | — |
 | 10.17 | `worktrees` | ❌ | — |
 | 10.18 | `diffs` | 🟡 | Settings → Preferences controls inline and split view, whitespace, wrapping and unchanged regions. Preferences apply in this browser. |

@@ -78,6 +78,7 @@ public sealed partial class NoeToolCatalog
         ops.AddRange(CreateProjectOperations());
         ops.AddRange(CreateSettingsOperations());
         ops.AddRange(CreateWorkflowOperations());
+        ops.AddRange(CreateRoutineOperations());
         ops.AddRange(CreatePeerOperations());
         ops.AddRange(CreateDelegationOperations());
         ops.AddRange(CreateUserOperations());

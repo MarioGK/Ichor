@@ -451,7 +451,6 @@ public static partial class NoeAppEndpoints
             {
                 projectId = t.Project.Value, threadId = t.Id.Value, blockId = posted.BlockId,
                 capturedRules = capture.CapturedRules.Select(r => new { ruleId = r.RuleId, ruleText = r.RuleText, triggerPhrase = r.TriggerPhrase }),
-                createdRoutines = capture.CreatedRoutines.Select(r => new { routineId = r.RoutineId, name = r.Name }),
                 createdSkills = capture.CreatedSkills.Select(s => new { skillId = s.SkillId, name = s.Name, slug = s.Slug })
             });
             c.Live!.SaveCaptures(posted.BlockId, json);

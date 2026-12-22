@@ -81,6 +81,9 @@ public static class BotIntelligenceEndpoints
             RunWithBody<CreateRoutineRequest>(http, projectId, async (svc, viewer, pid, body, ct) =>
                 Ok(await svc.SaveRoutineAsync(viewer, pid, body, routineId, ct).ConfigureAwait(false))));
 
+        group.MapGet("/routines/{routineId}/runs", (HttpContext http, string projectId, string routineId) =>
+            Run(http, projectId, async (svc, viewer, pid, ct) => Ok(await svc.ListRoutineRunsAsync(viewer, pid, routineId, ct: ct).ConfigureAwait(false))));
+
         group.MapDelete("/routines/{routineId}", (HttpContext http, string projectId, string routineId) =>
             Run(http, projectId, async (svc, viewer, pid, ct) =>
                 await svc.DeleteRoutineAsync(viewer, pid, routineId, ct).ConfigureAwait(false) ? Results.NoContent() : Error(StatusCodes.Status404NotFound, "not_found")));

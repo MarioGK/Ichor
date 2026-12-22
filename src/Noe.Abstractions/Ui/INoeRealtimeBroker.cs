@@ -82,6 +82,9 @@ public interface INoeBotIntelligenceService
 
     Task<bool> DeleteRoutineAsync(ViewerContext viewer, ProjectId projectId, string routineId, CancellationToken ct = default);
 
+    /// <summary>The latest runs of a routine, newest first.</summary>
+    Task<IReadOnlyList<BotRoutineRun>> ListRoutineRunsAsync(ViewerContext viewer, ProjectId projectId, string routineId, int limit = 20, CancellationToken ct = default);
+
     Task<BotRoutineSummary?> RunRoutineNowAsync(ViewerContext viewer, ProjectId projectId, string routineId, CancellationToken ct = default);
 
     Task<IReadOnlyList<LearnedSkillSummary>> ListSkillsAsync(ViewerContext viewer, ProjectId projectId, CancellationToken ct = default);

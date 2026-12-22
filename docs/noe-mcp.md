@@ -32,6 +32,10 @@ A skill is a saved procedure of one project. Every bot turn lists the names and 
 - `skills.list` lists all skills. `skills.read` returns the text of one by its `slug`. A long skill comes in parts: pass `nextOffset` as `offset`.
 - `skills.save` creates a skill or replaces the one with the same `slug`. To improve a skill, read it first and send the complete new text, up to 32,000 characters. Only a workspace owner's build turn can save.
 
+## Routines
+
+`routines.save` creates work that the bot does later or again: `cron` with a `timeZone`, `everyMinutes`, `at` or `inMinutes` for one run, or `on` (`reply`, `agent`, `idle`). The user's browser gives the default time zone. Each run gets only the saved instruction, so it must be complete. `routines.list` also returns the current time, and `routines.runs` the results of the latest runs. `routines.run` works only in turns that a person started.
+
 ## Working with other projects
 
 A project bot can bring in the bots of other projects in the same workspace.

@@ -108,7 +108,7 @@ internal sealed class LiveWorkRecoveryService(SqliteLiveWorkspaceStore store, Li
         var pending = store.Read(db => db.Query("""
             SELECT m.thread_id,m.message_id FROM app_pending_dispatches JOIN app_messages m USING(message_id)
             JOIN app_threads t ON t.thread_id=m.thread_id
-            WHERE $0=0 AND (t.status!='Failed' OR (t.kind='Bot' OR t.parent_thread_id IS NULL) AND m.kind!='bot_message') OR t.status='Working' AND m.created_at_ms<=$1 ORDER BY m.seq
+            WHERE $0=0 AND (t.status!='Failed' OR (t.kind='Bot' OR t.parent_thread_id IS NULL) AND m.kind NOT IN ('bot_message','routine')) OR t.status='Working' AND m.created_at_ms<=$1 ORDER BY m.seq
             """, r => (Thread: r.GetString(0), Block: r.GetString(1)), workingOnly ? 1 : 0,
             store.Now - (long)RetryDelay.TotalMilliseconds));
         foreach (var item in pending)

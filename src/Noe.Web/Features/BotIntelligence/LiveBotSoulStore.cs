@@ -404,6 +404,8 @@ internal sealed class BotIntelligenceSchema
             _store.Write(db =>
             {
                 db.Execute(Schema);
+                if (db.Number("SELECT count(*) FROM pragma_table_info('app_bot_routines') WHERE name='author_id'") == 0)
+                    db.Execute("ALTER TABLE app_bot_routines ADD COLUMN author_id TEXT; ALTER TABLE app_bot_routines ADD COLUMN in_agent INTEGER NOT NULL DEFAULT 0;");
                 LiveBotSoulStore.UpgradeLegacyDefaults(db, _store.Now);
                 return true;
             });

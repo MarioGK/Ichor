@@ -74,6 +74,7 @@ public static class LiveServices
         services.TryAddSingleton<LiveTranscriptRecorder>();
         services.TryAddSingleton<LiveDispatch>();
         services.TryAddSingleton<LivePeerBots>();
+        services.TryAddSingleton<LiveRoutineRuns>();
         services.TryAddSingleton<ProjectSecrets>();
         services.TryAddSingleton<LiveUserRequests>();
         services.TryAddScoped<INoeNeedsYouResponder, LiveNeedsYouResponderAdapter>();

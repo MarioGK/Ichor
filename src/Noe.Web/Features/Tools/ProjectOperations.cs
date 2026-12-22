@@ -106,13 +106,6 @@ public sealed partial class NoeToolCatalog
         yield return new("bot.soul", "Read the current project's bot instructions and rules.", EmptyObjectSchema, false, AlwaysAvailable,
             static async (sp, context, viewer, _, ct) => await sp.GetRequiredService<INoeBotIntelligenceService>()
                 .GetSoulAsync(viewer, context.Project, ct));
-        yield return new("routines.list", "List the current project's routines and their schedules.", EmptyObjectSchema, false, AlwaysAvailable,
-            static async (sp, context, viewer, _, ct) => (await sp.GetRequiredService<INoeBotIntelligenceService>()
-                .ListRoutinesAsync(viewer, context.Project, ct)).Take(50).Select(routine => new
-                {
-                    routine.RoutineId, routine.Name, routine.TriggerKind, routine.ScheduleExpression,
-                    routine.Enabled, routine.LastRunAt
-                }));
         yield return new("skills.list", "List skills available to the current project.", EmptyObjectSchema, false, AlwaysAvailable,
             static async (sp, context, viewer, _, ct) => (await sp.GetRequiredService<INoeBotIntelligenceService>()
                 .ListSkillsAsync(viewer, context.Project, ct)).Take(50).Select(skill => new

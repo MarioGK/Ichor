@@ -222,10 +222,15 @@ Each **Team (= Workspace)** is an isolated execution and credential boundary man
 - **Questions to the user:** A Project Bot asks for a decision with `user.ask` and for a token with `user.secret` (`LiveUserRequests`). `app_needs_you` keeps the question, its options and the mode of the turn. Closing it and posting the answer is one transaction, and the answer is a normal message: a running turn reads it, otherwise it starts the next one. Secrets go to the vault in the project's scope. The model never gets a value.
 - **Bot-to-bot messages:** Project Bots in one workspace exchange questions and commands with `bots.send`. `app_bot_exchanges` holds each exchange until the receiving bot is free, and `LivePeerBots` returns the answer as a new turn. See [Noe MCP](noe-mcp.md#working-with-other-projects).
 
-### Auto-Capturing Bot Soul, Auto-Learning Routines & `SKILL.md` Skills
+### Bot Soul, Routines & `SKILL.md` Skills
 
 - **Auto-Capturing Bot Soul (`/api/projects/{projectId}/soul*`):** `RuleIntentDetector` deterministically scans user messages in **English and PT-BR** (triggers such as `when …`, `always …`, `never …`, `from now on …`, `sempre …`, `nunca …`, `quando …`, ignoring questions and fenced code) and persists new standing rules into the project's Bot Soul (`BotIntelligenceService`), returning captured items so the UI offers instant **Undo**, **Pin**, and **Enable/Disable** controls.
-- **Auto-Learning Routines (`/api/projects/{projectId}/routines*`):** Routines run on demand (`/run`), on `OnTurnComplete`, on `OnWorkerComplete`, or on schedule. When auto-learning is enabled, routine execution distills active rules, recurring request patterns (≥ 3 occurrences), and worker outcomes into structured skills.
+- **Routines (`/api/projects/{projectId}/routines*`):** Work that a bot does by itself. A routine runs on a cron schedule, every few minutes, once at a set time, after a reply, when an agent finishes, when the project is idle, or on demand (`/run`). Users save them in the project's **Routines** tab and bots with `routines.save`.
+  - A cron expression keeps its time zone (`TZ=Europe/Lisbon 0 9 * * 1-5`), so 9 o'clock stays 9 o'clock when the clocks change. Without a zone it is UTC. Bots use the time zone of the user's browser.
+  - Each run is a row in `app_bot_routine_runs`: queued, running, then done, failed or stopped. `LiveRoutineRuns` turns it into a normal turn in the bot's chat once the bot is free, or in a new agent. The row survives a restart. `/routines/{routineId}/runs` returns the last 50 with their results.
+  - A run has the rights of the person who saved the routine, checked again at each start.
+  - A routine whose last run is still open is skipped. Work that a routine or another bot started never starts routines, so they cannot keep each other busy.
+  - With **Learn skills**, a run also distills active rules, request patterns (≥ 3 occurrences) and agent results into skills. This needs no model. The built-in routine of each project does only that.
 - **`SKILL.md` Skills (`/api/projects/{projectId}/skills*`):** Learned and imported skills are stored as `SKILL.md` documents (bounded local imports verified via `LiveSkillBundle` SHA-256 directory digests, rejecting symlinks and traversal). Active Bot Soul rules and learned `SKILL.md` skills are compiled into prompt context (up to 12,000 chars) injected into every Project Bot turn and spawned worker.
 
 ### 3-Tier Voice Pipeline (`/api/voice/*`)

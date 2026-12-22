@@ -3,6 +3,7 @@ using System.Text.Json;
 using Microsoft.Extensions.Logging;
 using Noe.Abstractions.Ui;
 using Noe.Contracts.Ui;
+using Noe.Web.Projections.Live;
 using Noe.Primitives;
 using Noe.Web.Realtime;
 using Noe.Web.Streaming;
@@ -192,6 +193,9 @@ public sealed partial class NoeAppState
                 break;
             case "bot.soul.captured" when evt.ProjectId is null || evt.ProjectId == FocusedProject?.ProjectId:
                 ApplySoulCaptured(payload, evt.CreatedAt);
+                break;
+            case BotIntelligenceService.UpdatedEventName when evt.ProjectId == FocusedProject?.ProjectId:
+                _ = ReloadSoulAsync(_lifetime.Token);
                 break;
             case "needs_you":
                 ApplyNeedsYou(payload);

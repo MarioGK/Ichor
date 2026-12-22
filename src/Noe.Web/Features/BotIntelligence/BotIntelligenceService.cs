@@ -11,22 +11,6 @@ using Noe.Primitives;
 
 namespace Noe.Web.Projections.Live;
 
-/// <summary>What a routine run hands to an optional model-backed executor (Wave 2: the Bot chat dispatcher).</summary>
-public sealed record BotRoutineExecution(
-    WorkspaceId WorkspaceId,
-    ProjectId ProjectId,
-    BotRoutineSummary Routine,
-    string Trigger,
-    string PromptContext,
-    string? OutcomeSummary);
-
-/// <summary>Optional executor for a routine's free-form instruction. Without one, only auto-learning runs.</summary>
-public interface IBotRoutineExecutor
-{
-    /// <returns>A short, viewer-safe outcome line, or null for none.</returns>
-    Task<string?> ExecuteAsync(BotRoutineExecution execution, CancellationToken ct);
-}
-
 /// <summary>
 /// <see cref="INoeBotIntelligenceService"/> over the live SQLite stores: Soul &amp; Instructions, EN + PT-BR rule
 /// auto-capture, routines with deterministic skill learning, and the prompt context injected into every Bot turn and
@@ -39,7 +23,6 @@ public sealed partial class BotIntelligenceService(
     LiveLearnedSkillStore skills,
     TimeProvider? clock = null,
     INoeRealtimeBroker? broker = null,
-    IBotRoutineExecutor? executor = null,
     ILogger<BotIntelligenceService>? logger = null) : INoeBotIntelligenceService
 {
     public const string UpdatedEventName = "bot.intelligence.updated";
@@ -53,9 +36,8 @@ public sealed partial class BotIntelligenceService(
     private readonly TimeProvider _clock = clock ?? TimeProvider.System;
     private readonly ILogger _logger = logger ?? NullLogger<BotIntelligenceService>.Instance;
 
-    public static BotIntelligenceService Create(SqliteLiveWorkspaceStore store, INoeRealtimeBroker? broker = null,
-        IBotRoutineExecutor? executor = null, TimeProvider? clock = null) =>
-        new(new LiveBotSoulStore(store), new LiveRoutineStore(store), new LiveLearnedSkillStore(store), clock, broker, executor);
+    public static BotIntelligenceService Create(SqliteLiveWorkspaceStore store, INoeRealtimeBroker? broker = null, TimeProvider? clock = null) =>
+        new(new LiveBotSoulStore(store), new LiveRoutineStore(store), new LiveLearnedSkillStore(store), clock, broker);
 
     public LiveBotSoulStore SoulStore => soul;
     public LiveRoutineStore RoutineStore => routines;
@@ -119,7 +101,7 @@ public sealed partial class BotIntelligenceService(
     }
 
     /// <summary>
-    /// Scans a user message for standing rules, routine requests and skill requests (EN + PT-BR) and saves them.
+    /// Scans a user message for standing rules and skill requests (EN + PT-BR) and saves them.
     /// Returns only what is new, so the UI can show "Saved to Bot Soul" with Undo (<see cref="DeleteRuleAsync"/>).
     /// Read-only viewers capture nothing.
     /// </summary>
@@ -130,42 +112,13 @@ public sealed partial class BotIntelligenceService(
         Read(viewer);
         if (viewer.Role == WorkspaceRole.Viewer || string.IsNullOrWhiteSpace(userText))
             return AutoCaptureResult.Empty;
+        routines.RememberUserZone(viewer.WorkspaceId, viewer.UserId, timeZoneId);
         var scan = RuleIntentDetector.Scan(userText);
         if (scan.IsEmpty)
             return AutoCaptureResult.Empty;
 
         WorkspaceId ws = viewer.WorkspaceId;
         var rules = soul.AddDetected(ws, projectId, scan.Rules, BotRuleSource.AutoCaptured, viewer.UserId.Value);
-
-        List<BotRoutineSummary> createdRoutines = [];
-        if (scan.Routines.Count > 0)
-        {
-            var existing = routines.List(ws, projectId);
-            HashSet<string> existingKeys = new(StringComparer.Ordinal);
-            foreach (var r in existing)
-                existingKeys.Add(RuleIntentDetector.Fold(r.InstructionMarkdown));
-
-            foreach (var detected in scan.Routines)
-            {
-                string key = RuleIntentDetector.Fold(detected.Instruction);
-                if (existingKeys.Contains(key))
-                    continue;
-                bool learns = LearnIntent().IsMatch(detected.Instruction);
-                string description = detected.Explicit ? "Captured from chat." : "Draft captured from chat; enable it to run.";
-                // "Every day at 9" means 9 o'clock where the user is. The scheduler runs in UTC.
-                string? schedule = detected.ScheduleExpression;
-                if (detected.TriggerKind == RoutineTriggerKind.Cron && timeZoneId is not null &&
-                    RoutineSchedule.Parse(schedule, BrowserTime.FromId(timeZoneId), DateTimeOffset.UtcNow, starter: true).ToCron() is { Length: > 0 } utc)
-                    schedule = utc;
-                var saved = routines.Save(ws, projectId, new CreateRoutineRequest(detected.Name, description, detected.TriggerKind,
-                    schedule, detected.Instruction, AutoLearnSkills: learns, Enabled: detected.Explicit), routineId: null);
-                if (saved is not null)
-                {
-                    existingKeys.Add(key);
-                    createdRoutines.Add(saved);
-                }
-            }
-        }
 
         List<LearnedSkillSummary> createdSkills = [];
         if (scan.Skills.Count > 0)
@@ -180,13 +133,12 @@ public sealed partial class BotIntelligenceService(
             }
         }
 
-        var result = new AutoCaptureResult(rules, createdSkills, createdRoutines);
+        var result = new AutoCaptureResult(rules, createdSkills);
         if (result.HasCaptures)
         {
             await PublishAsync(ws, projectId, "captured", w =>
             {
                 w.WriteNumber("rules", rules.Count);
-                w.WriteNumber("routines", createdRoutines.Count);
                 w.WriteNumber("skills", createdSkills.Count);
             }, ct);
         }
@@ -209,10 +161,24 @@ public sealed partial class BotIntelligenceService(
         ct.ThrowIfCancellationRequested();
         Write(viewer);
         if (routineId is null) routines.EnsureSeed(viewer.WorkspaceId, projectId);
-        var saved = routines.Save(viewer.WorkspaceId, projectId, request, routineId)
+        var saved = routines.Save(viewer.WorkspaceId, projectId, request, routineId, viewer.UserId)
             ?? throw new BotIntelligenceException("routine_not_found", 404);
         await PublishAsync(viewer.WorkspaceId, projectId, "routine.saved", w => w.WriteString("routineId", saved.RoutineId), ct);
         return saved;
+    }
+
+    public Task<IReadOnlyList<BotRoutineRun>> ListRoutineRunsAsync(ViewerContext viewer, ProjectId projectId, string routineId, int limit = 20, CancellationToken ct = default)
+    {
+        ct.ThrowIfCancellationRequested();
+        Read(viewer);
+        return Task.FromResult(routines.Runs(viewer.WorkspaceId, projectId, routineId, limit));
+    }
+
+    /// <summary>Tells open pages that a run started or ended.</summary>
+    internal async Task NotifyRoutineRunAsync(string? turn, CancellationToken ct)
+    {
+        if (turn?.StartsWith(LiveRoutineRuns.IdPrefix, StringComparison.Ordinal) == true && routines.RunScope(turn) is { } run)
+            await PublishAsync(run.Workspace, run.Project, "routine.run", w => w.WriteString("routineId", run.Routine), ct);
     }
 
     public async Task<bool> DeleteRoutineAsync(ViewerContext viewer, ProjectId projectId, string routineId, CancellationToken ct = default)
@@ -235,34 +201,32 @@ public sealed partial class BotIntelligenceService(
         return await ExecuteRoutineAsync(viewer.WorkspaceId, projectId, routine, "manual", null, ct);
     }
 
-    /// <summary>Event hook (Wave 2: after each completed Bot turn) — runs enabled <see cref="RoutineTriggerKind.OnTurnComplete"/> routines.</summary>
-    public Task<IReadOnlyList<BotRoutineSummary>> NotifyTurnCompletedAsync(WorkspaceId workspace, ProjectId projectId, CancellationToken ct = default) =>
-        RunTriggeredRoutinesAsync(workspace, projectId, RoutineTriggerKind.OnTurnComplete, null, ct);
+    /// <summary>Runs enabled <see cref="RoutineTriggerKind.OnTurnComplete"/> routines.</summary>
+    /// <param name="automatic">See <see cref="LiveRoutineRuns.IsAutomatic"/>. Then a routine may only learn.</param>
+    public Task NotifyTurnCompletedAsync(WorkspaceId workspace, ProjectId projectId, bool automatic, CancellationToken ct = default) =>
+        RunTriggeredRoutinesAsync(workspace, projectId, RoutineTriggerKind.OnTurnComplete, null, automatic, ct);
 
-    /// <summary>Event hook (Wave 2: worker/mission completion) — runs enabled <see cref="RoutineTriggerKind.OnWorkerComplete"/> routines.</summary>
-    public Task<IReadOnlyList<BotRoutineSummary>> NotifyWorkerCompletedAsync(WorkspaceId workspace, ProjectId projectId, string? outcomeSummary,
-        CancellationToken ct = default) =>
-        RunTriggeredRoutinesAsync(workspace, projectId, RoutineTriggerKind.OnWorkerComplete, outcomeSummary, ct);
+    /// <summary>Runs enabled <see cref="RoutineTriggerKind.OnWorkerComplete"/> routines.</summary>
+    public Task NotifyWorkerCompletedAsync(WorkspaceId workspace, ProjectId projectId, string? outcomeSummary, bool automatic, CancellationToken ct = default) =>
+        RunTriggeredRoutinesAsync(workspace, projectId, RoutineTriggerKind.OnWorkerComplete, outcomeSummary, automatic, ct);
 
-    public async Task<IReadOnlyList<BotRoutineSummary>> RunTriggeredRoutinesAsync(WorkspaceId workspace, ProjectId projectId,
-        RoutineTriggerKind kind, string? outcomeSummary, CancellationToken ct = default)
+    private async Task RunTriggeredRoutinesAsync(WorkspaceId workspace, ProjectId projectId,
+        RoutineTriggerKind kind, string? outcomeSummary, bool learnOnly, CancellationToken ct)
     {
-        List<BotRoutineSummary> ran = [];
         foreach (var routine in routines.ListEnabled(workspace, projectId, kind))
         {
             ct.ThrowIfCancellationRequested();
-            if (await ExecuteRoutineAsync(workspace, projectId, routine, kind.ToString(), outcomeSummary, ct) is { } done)
-                ran.Add(done);
+            if (!learnOnly || routine.AutoLearnSkills)
+                await ExecuteRoutineAsync(workspace, projectId, routine, kind.ToString(), outcomeSummary, ct, learnOnly);
         }
-        return ran;
     }
 
     /// <summary>
     /// Runs one routine: auto-learning (when enabled) distills rules, recurring request patterns and worker outcomes into
-    /// SKILL.md skills; then the optional <see cref="IBotRoutineExecutor"/> runs the instruction. Records the outcome.
+    /// SKILL.md skills. Then <see cref="LiveRoutineRuns"/> gives the instruction to the bot or an agent. Records the outcome.
     /// </summary>
     public async Task<BotRoutineSummary?> ExecuteRoutineAsync(WorkspaceId workspace, ProjectId projectId, BotRoutineSummary routine,
-        string trigger, string? outcomeSummary, CancellationToken ct = default)
+        string trigger, string? outcomeSummary, CancellationToken ct = default, bool learnOnly = false)
     {
         ArgumentNullException.ThrowIfNull(routine);
         DateTimeOffset startedAt = _clock.GetUtcNow();
@@ -277,14 +241,9 @@ public sealed partial class BotIntelligenceService(
                     ? "No new patterns to learn."
                     : $"Learned {learned.Count} skill(s): {string.Join(", ", learned.Select(s => s.Slug))}.");
             }
-            if (executor is not null)
-            {
-                string context = BuildPromptContext(workspace, projectId);
-                string? result = await executor.ExecuteAsync(new BotRoutineExecution(workspace, projectId, routine, trigger, context, outcomeSummary), ct);
-                if (!string.IsNullOrWhiteSpace(result)) parts.Add(result.Trim());
-            }
-            else if (!routine.AutoLearnSkills)
-                parts.Add("Recorded; no routine executor is configured yet.");
+            // The built-in routine only learns. That needs no model.
+            if (!learnOnly && !routine.Builtin && !string.IsNullOrWhiteSpace(routine.InstructionMarkdown))
+                parts.Add(routines.QueueRun(workspace, projectId, routine, trigger, outcomeSummary) ?? "Started.");
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
@@ -294,6 +253,7 @@ public sealed partial class BotIntelligenceService(
 
         string outcome = string.Join(' ', parts);
         var recorded = routines.RecordRun(workspace, projectId, routine.RoutineId, startedAt, outcome);
+        routines.WakeRuns();
         await PublishAsync(workspace, projectId, "routine.run", w =>
         {
             w.WriteString("routineId", routine.RoutineId);
@@ -680,7 +640,4 @@ public sealed partial class BotIntelligenceService(
             _logger.LogWarning(ex, "Publishing {Event} for project {ProjectId} failed", UpdatedEventName, projectId.Value);
         }
     }
-
-    [GeneratedRegex(@"\b(?:learn|skill|skills|aprend\w*|habilidade\w*)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
-    private static partial Regex LearnIntent();
 }

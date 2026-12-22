@@ -116,14 +116,31 @@
 .noe-routines__field[data-wide] { grid-column: span 2; }
 .noe-routines__field label { color: var(--noe-text-muted); font-size: 12px; font-weight: 500; }
 .noe-routines__field :is(input, select) { width: 100%; height: 34px; min-height: 0; font-size: var(--noe-text-sm); }
-.noe-routines__field input[type="time"] { color-scheme: dark; }
+.noe-routines__field select { padding-block: 0; }
+.noe-routines__field input:is([type="time"], [type="datetime-local"]) { color-scheme: dark; }
 .noe-routines__learn { display: flex; align-items: center; gap: var(--noe-space-2); min-height: 34px; font-size: var(--noe-text-sm); }
 .noe-routines__learn > span { display: flex; flex-direction: column; line-height: 1.25; white-space: nowrap; }
 .noe-routines__learn small { color: var(--noe-text-faint); font-size: 12px; }
 .noe-routines__summary { display: flex; grid-column: 1 / -1; align-items: center; gap: var(--noe-space-1-5); min-width: 0; margin: 0; color: var(--noe-text-muted); font-size: var(--noe-text-xs); }
 .noe-routines__summary > .noe-icon { flex: none; }
 .noe-routines__summary > span { min-width: 0; overflow: hidden; color: var(--noe-text-faint); text-overflow: ellipsis; white-space: nowrap; }
-.noe-routines__summary[data-failed] { color: var(--noe-status-failed); }
+
+.noe-routines__runs { flex: none; border-bottom: 1px solid var(--noe-border); color: var(--noe-text-muted); font-size: var(--noe-text-xs); }
+.noe-routines__runs > summary { display: flex; align-items: center; gap: var(--noe-space-1-5); min-height: 34px; padding: 0 var(--noe-space-3); cursor: pointer; list-style: none; }
+.noe-routines__runs > summary::-webkit-details-marker { display: none; }
+.noe-routines__runs > summary:focus-visible { outline: 2px solid var(--noe-action); outline-offset: -2px; }
+.noe-routines__runs[open] > summary > .noe-icon { transform: rotate(90deg); }
+.noe-routines__runlast { margin-left: auto; color: var(--noe-text-faint); }
+.noe-routines__runs > ul { display: flex; flex-direction: column; gap: var(--noe-space-2); max-height: 260px; margin: 0; padding: 0 var(--noe-space-3) var(--noe-space-3); overflow-y: auto; list-style: none; scrollbar-width: thin; }
+.noe-routines__runs li { display: grid; grid-template-columns: 16px minmax(0, 1fr); align-items: start; gap: 2px var(--noe-space-1-5); }
+.noe-routines__runs li > .noe-icon { margin-top: 2px; }
+.noe-routines__runs li[data-state="done"] > .noe-icon { color: var(--noe-action); }
+.noe-routines__runs li[data-state="running"] > .noe-icon { color: var(--noe-action); }
+.noe-routines__runs :is(li[data-state="failed"] > .noe-icon, .noe-routines__runlast[data-state="failed"]) { color: var(--noe-status-failed); }
+.noe-routines__runhead { color: var(--noe-text); }
+.noe-routines__runhead > span { color: var(--noe-text-faint); }
+.noe-routines__runhead > a { margin-left: var(--noe-space-1-5); }
+.noe-routines__runs p { grid-column: 2; display: -webkit-box; margin: 0; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 4; overflow-wrap: anywhere; white-space: pre-line; }
 
 @container noe-guide (max-width: 440px) {
   .noe-routines__fields { grid-template-columns: repeat(2, minmax(0, 1fr)); }

@@ -1,0 +1,79 @@
+@inherits NoeComponentBase
+@using Noe.Web.Projections.Live
+@* What a routine did: its latest runs with their result. It follows the routine, which reloads when a run starts or ends. *@
+@if (_runs is { Count: > 0 } runs)
+{
+    <details class="noe-routines__runs">
+        <summary><NoeIcon Name="chevron-right" Size="NoeSize.Xs" />Runs <span class="noe-guide__count noe-num">@runs.Count</span><span class="noe-routines__runlast" data-state="@runs[0].State">@StateText(runs[0]) · @LocalTime.Relative(runs[0].CreatedAt, Now)</span></summary>
+        <ul>
+            @foreach (var run in runs)
+            {
+                <li data-state="@run.State" @key="run.RunId">
+                    <NoeIcon Name="@Icon(run.State)" Size="NoeSize.Xs" />
+                    <span class="noe-routines__runhead">@StateText(run) <span>@LocalTime.ShortDateTime(run.CreatedAt) · @Trigger(run.Trigger)@(run.FinishedAt is { } end ? $" · {Took(end - run.CreatedAt)}" : null)</span>
+                        @if (run.ThreadId is { } thread && Routine.InAgent && State.FocusedProject is { } project)
+                        {
+                            <a href="@NoeThreadArrangement.ThreadHref(project.Slug, thread)">Open agent</a>
+                        }
+                    </span>
+                    @if (run.Outcome is { Length: > 0 } outcome)
+                    {
+                        <p>@outcome</p>
+                    }
+                </li>
+            }
+        </ul>
+    </details>
+}
+
+@code {
+    [Parameter, EditorRequired] public BotRoutineSummary Routine { get; set; } = null!;
+
+    private static DateTimeOffset Now => DateTimeOffset.UtcNow;
+    private BotRoutineSummary? _loaded;
+    private IReadOnlyList<BotRoutineRun>? _runs;
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (ReferenceEquals(_loaded, Routine))
+            return;
+        if (_loaded?.RoutineId != Routine.RoutineId)
+            _runs = null;
+        var routine = _loaded = Routine;
+        if (State.Viewer is not { } viewer || Optional<INoeBotIntelligenceService>() is not { } intel)
+            return;
+        var runs = await intel.ListRoutineRunsAsync(viewer, routine.ProjectId, routine.RoutineId);
+        if (ReferenceEquals(_loaded, routine))
+            _runs = runs;
+    }
+
+    private static string StateText(BotRoutineRun run) => run.State switch
+    {
+        "queued" => "Waiting for the bot",
+        "running" => "Working",
+        "failed" => "Failed",
+        "stopped" => "Stopped",
+        _ => "Done"
+    };
+
+    private static string Icon(string state) => state switch
+    {
+        "queued" => "clock",
+        "running" => "loader",
+        "failed" => "circle-x",
+        "stopped" => "circle-stop",
+        _ => "circle-check"
+    };
+
+    private static string Trigger(string trigger) => trigger switch
+    {
+        "manual" => "started by hand",
+        "schedule" => "on schedule",
+        "idle" => "project was idle",
+        nameof(RoutineTriggerKind.OnTurnComplete) => "after a reply",
+        nameof(RoutineTriggerKind.OnWorkerComplete) => "an agent finished",
+        _ => trigger
+    };
+
+    private static string Took(TimeSpan time) => time.TotalMinutes < 1 ? $"{Math.Max(1, (int)time.TotalSeconds)} s" : time.TotalHours < 1 ? $"{(int)time.TotalMinutes} min" : $"{(int)time.TotalHours} h {time.Minutes} min";
+}

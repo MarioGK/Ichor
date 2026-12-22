@@ -45,16 +45,6 @@ public sealed partial class NoeToolCatalog
                     new(Text(args, "slug")!, Text(args, "name")!, Text(args, "description")!, Text(args, "content")!), ct);
                 return new { skill.Slug, skill.Name, skill.Description, skill.Revision, skill.Enabled };
             });
-
-        yield return new("routines.run", "Run an existing routine in the current project once.",
-            """
-            {"type":"object","properties":{"routineId":{"type":"string","minLength":1,"maxLength":256}},"required":["routineId"]}
-            """, true, HasBotIntelligence,
-            static async (sp, context, viewer, args, ct) =>
-            {
-                RequireWorkflowOwner(viewer);
-                return await sp.GetRequiredService<INoeBotIntelligenceService>().RunRoutineNowAsync(viewer, context.Project, Text(args, "routineId")!, ct);
-            });
     }
 
     private static void RequireWorkflowOwner(ViewerContext viewer)

@@ -130,7 +130,8 @@
 
     internal static string Explain(Exception error) => (error as BotIntelligenceException)?.Code switch
     {
-        "invalid_schedule" => "Enter a valid cron schedule, for example 0 9 * * 1-5 for weekdays at 09:00.",
+        "invalid_schedule" => $"Enter a valid schedule, for example 0 9 * * 1-5 for weekdays at 09:00. The shortest interval is {LiveRoutineStore.MinIntervalMinutes} minutes.",
+        "schedule_in_the_past" => "Choose a time in the future.",
         "invalid_trigger_kind" => "Choose when the routine should run.",
         "invalid_routine_name" or "invalid_skill_name" => "Enter a shorter name without special characters.",
         "forbidden" or "unauthenticated" => "Your role can view this bot but not change it.",

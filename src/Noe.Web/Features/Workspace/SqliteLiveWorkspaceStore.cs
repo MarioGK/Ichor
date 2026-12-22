@@ -472,6 +472,14 @@ public sealed class SqliteLiveWorkspaceStore : IDisposable
           worker_id TEXT
         ) STRICT;
         CREATE INDEX IF NOT EXISTS app_worker_resumes_pending ON app_worker_resumes(report_id) WHERE claimed<2;
+        CREATE TABLE IF NOT EXISTS app_bot_routine_runs(
+          run_id TEXT PRIMARY KEY, routine_id TEXT NOT NULL, workspace_id TEXT NOT NULL, project_id TEXT NOT NULL, thread_id TEXT,
+          trigger TEXT NOT NULL, news TEXT, state TEXT NOT NULL, outcome TEXT,
+          created_at_ms INTEGER NOT NULL, started_at_ms INTEGER, finished_at_ms INTEGER
+        ) STRICT;
+        CREATE INDEX IF NOT EXISTS app_bot_routine_runs_routine ON app_bot_routine_runs(routine_id,created_at_ms DESC);
+        CREATE INDEX IF NOT EXISTS app_bot_routine_runs_thread ON app_bot_routine_runs(thread_id,started_at_ms);
+        CREATE INDEX IF NOT EXISTS app_bot_routine_runs_open ON app_bot_routine_runs(created_at_ms) WHERE state='queued';
         CREATE TABLE IF NOT EXISTS app_bot_exchanges(
           exchange_id TEXT PRIMARY KEY, workspace_id TEXT NOT NULL, conversation_id TEXT NOT NULL,
           source_thread_id TEXT NOT NULL REFERENCES app_threads(thread_id) ON DELETE CASCADE,

@@ -15,7 +15,9 @@ public enum RoutineTriggerKind
     Cron,
     OnTurnComplete,
     OnWorkerComplete,
-    Idle
+    Idle,
+    Interval,
+    Once
 }
 
 /// <summary>
@@ -55,7 +57,22 @@ public sealed record BotRoutineSummary(
     string? LastOutcome,
     long Revision,
     DateTimeOffset CreatedAt,
-    DateTimeOffset UpdatedAt);
+    DateTimeOffset UpdatedAt,
+    bool Builtin = false,
+    bool InAgent = false,
+    DateTimeOffset? NextRunAt = null);
+
+/// <param name="State">queued, running, done, failed or stopped.</param>
+/// <param name="ThreadId">Where it ran: the bot's chat or an agent of its own.</param>
+public sealed record BotRoutineRun(
+    string RunId,
+    string RoutineId,
+    string Trigger,
+    string State,
+    DateTimeOffset CreatedAt,
+    DateTimeOffset? FinishedAt,
+    string? Outcome,
+    ThreadId? ThreadId);
 
 public sealed record LearnedSkillSummary(
     string SkillId,
@@ -73,11 +90,10 @@ public sealed record LearnedSkillSummary(
 
 public sealed record AutoCaptureResult(
     IReadOnlyList<BotSoulRule> CapturedRules,
-    IReadOnlyList<LearnedSkillSummary> CreatedSkills,
-    IReadOnlyList<BotRoutineSummary> CreatedRoutines)
+    IReadOnlyList<LearnedSkillSummary> CreatedSkills)
 {
-    public static readonly AutoCaptureResult Empty = new([], [], []);
-    public bool HasCaptures => CapturedRules.Count > 0 || CreatedSkills.Count > 0 || CreatedRoutines.Count > 0;
+    public static readonly AutoCaptureResult Empty = new([], []);
+    public bool HasCaptures => CapturedRules.Count > 0 || CreatedSkills.Count > 0;
 }
 
 public sealed record UpdateBotSoulRequest(
@@ -97,7 +113,8 @@ public sealed record CreateRoutineRequest(
     string? ScheduleExpression,
     string InstructionMarkdown,
     bool AutoLearnSkills = true,
-    bool Enabled = true);
+    bool Enabled = true,
+    bool InAgent = false);
 
 public sealed record SaveLearnedSkillRequest(
     string Slug,

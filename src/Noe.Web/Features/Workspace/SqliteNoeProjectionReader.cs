@@ -130,7 +130,7 @@ public sealed partial class SqliteNoeProjectionReader(SqliteLiveWorkspaceStore s
             int count = Math.Clamp(limit, 1, 500);
             long revision = db.Revision(t.Workspace);
             var rows = db.Query("""
-                SELECT message_id,seq,CASE WHEN kind IN ('bot_message','bot_reply','bot_note') THEN 'peer'
+                SELECT message_id,seq,CASE WHEN kind IN ('bot_message','bot_reply','bot_note','routine') THEN 'peer'
                     WHEN role='system' AND kind IN ('tool','command','error') THEN kind ELSE role END,
                   author_name,markdown,status,kind,created_at_ms,audio_url,voice_tier FROM app_messages
                 WHERE thread_id=$0 AND seq<$1 AND status IN ('complete','streaming','failed')
