@@ -330,6 +330,29 @@ public sealed partial class ServerWorkTests : IAsyncDisposable
     }
 
     [Fact]
+    public async Task FilesGitStoresDifferentlyCanBeEdited()
+    {
+        var repo = await RepoAsync((".gitattributes", "*.cmd eol=crlf\n"), ("run.cmd", "one\r\ntwo\r\n"));
+        await WorkerAsync("gamma");
+        var result = await new NoeAgentTools(UnconfiguredSecretRedactor.Instance, null, new ServerFileTools(_pool)).ExecuteAsync(
+            new(repo, true, _ => Task.CompletedTask, []) { Workspace = Team }, "edit_file",
+            JsonSerializer.Serialize(new { path = "run.cmd", old_text = "two", new_text = "three" }), Ct);
+        Assert.False(result.IsError, result.Content);
+        Assert.Equal("one\r\nthree\r\n", await File.ReadAllTextAsync(Path.Combine(repo, "run.cmd"), Ct));
+    }
+
+    [Fact]
+    public async Task AFileChangedAfterTheSnapshotIsNotSentUnderItsOldId()
+    {
+        var repo = await RepoAsync(("a.txt", "old"));
+        var snapshot = await ProjectSnapshot.CaptureAsync(repo, Ct);
+        await File.WriteAllTextAsync(Path.Combine(repo, "a.txt"), "newer", Ct);
+        Assert.Null(await snapshot.ReadAsync(ServerProtocol.Hash("old"u8), Ct));
+        Assert.True(snapshot.Outdated);
+        Assert.NotEqual(snapshot.Id, (await ProjectSnapshot.CaptureAsync(repo, Ct)).Id);
+    }
+
+    [Fact]
     public async Task AnEditMadeOnAnOldCopyIsDoneAgain()
     {
         var repo = await RepoAsync(("a.txt", "one\ntwo\n"));

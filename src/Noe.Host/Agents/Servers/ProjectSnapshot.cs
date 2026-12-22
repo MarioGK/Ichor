@@ -1,6 +1,5 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
-using System.Security.Cryptography;
 using System.Text;
 
 namespace Noe.Host.Agents.Servers;
@@ -11,7 +10,7 @@ namespace Noe.Host.Agents.Servers;
 /// </summary>
 internal sealed class ProjectSnapshot
 {
-    private const int MaxCachedIds = 50_000;
+    private const int MaxCachedIds = 200_000;
     private static readonly ConcurrentDictionary<string, (long Length, DateTime Written, string Id)> s_ids = new(StringComparer.Ordinal);
 
     /// <summary>Files written through the tools. An ignored file the agent created stays visible to it.</summary>
@@ -25,6 +24,9 @@ internal sealed class ProjectSnapshot
     public byte[] Manifest { get; private set; } = [];
     public string Id { get; private set; } = "";
 
+    /// <summary>A file was edited or deleted after the capture and before a server asked for it.</summary>
+    public bool Outdated { get; private set; }
+
     public static async Task<ProjectSnapshot> CaptureAsync(string root, CancellationToken ct)
     {
         root = Path.TrimEndingDirectorySeparator(Path.GetFullPath(root));
@@ -32,9 +34,9 @@ internal sealed class ProjectSnapshot
         var files = new SortedDictionary<string, FileEntry>(StringComparer.Ordinal);
         if (InsideGit(root)) await snapshot.AddGitFilesAsync(files, ct);
         if (files.Count == 0)
-            foreach (var path in Walk(root, ct)) snapshot.Add(files, path, null);
+            foreach (var path in Walk(root, ct)) snapshot.Add(files, path);
         if (s_written.TryGetValue(root, out var written))
-            foreach (var path in written.Keys) snapshot.Add(files, path, null);
+            foreach (var path in written.Keys) snapshot.Add(files, path);
         snapshot.Manifest = new FileManifest([.. files.Values]).ToBytes();
         snapshot.Id = ServerProtocol.Hash(snapshot.Manifest);
         return snapshot;
@@ -52,8 +54,14 @@ internal sealed class ProjectSnapshot
     {
         if (id == Id) return Manifest;
         if (!_paths.TryGetValue(id, out var relative)) return null;
-        try { return await File.ReadAllBytesAsync(Path.Combine(_root, relative), ct); }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return null; }
+        try
+        {
+            var content = await File.ReadAllBytesAsync(Path.Combine(_root, relative), ct);
+            if (ServerProtocol.Hash(content) == id) return content;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+        Outdated = true;
+        return null;
     }
 
     /// <summary>The file still has the content a server saw. A file too large to send is compared by its size.</summary>
@@ -68,22 +76,13 @@ internal sealed class ProjectSnapshot
         var info = new FileInfo(full);
         if (!info.Exists || info.LinkTarget is not null) return null;
         if (s_ids.TryGetValue(full, out var known) && known.Length == info.Length && known.Written == info.LastWriteTimeUtc) return known.Id;
-        var id = BlobId(File.ReadAllBytes(full));
+        var id = ServerProtocol.Hash(File.ReadAllBytes(full));
         if (s_ids.Count > MaxCachedIds) s_ids.Clear();
         s_ids[full] = (info.Length, info.LastWriteTimeUtc, id);
         return id;
     }
 
-    /// <summary>Git's own object id, so an unchanged tracked file never has to be read to be named.</summary>
-    internal static string BlobId(ReadOnlySpan<byte> content)
-    {
-        using var sha = IncrementalHash.CreateHash(HashAlgorithmName.SHA1);
-        sha.AppendData(Encoding.ASCII.GetBytes($"blob {content.Length}\0"));
-        sha.AppendData(content);
-        return Convert.ToHexStringLower(sha.GetHashAndReset());
-    }
-
-    private void Add(SortedDictionary<string, FileEntry> files, string relative, string? trackedId)
+    private void Add(SortedDictionary<string, FileEntry> files, string relative)
     {
         try
         {
@@ -99,8 +98,7 @@ internal sealed class ProjectSnapshot
                 files[relative] = new(relative, null, info.Length);
                 return;
             }
-            var id = trackedId ?? IdOf(full);
-            if (id is null) return;
+            if (IdOf(full) is not { } id) return;
             files[relative] = new(relative, id);
             _paths[id] = relative;
         }
@@ -110,18 +108,17 @@ internal sealed class ProjectSnapshot
     private async Task AddGitFilesAsync(SortedDictionary<string, FileEntry> files, CancellationToken ct)
     {
         var tracked = GitAsync(["ls-files", "-s", "-z"], ct);
-        // Modified, deleted and new files relative to the index. Git compares timestamps first, so this is fast.
-        var changed = GitAsync(["ls-files", "-m", "-d", "-o", "--exclude-standard", "-z"], ct);
+        var untracked = GitAsync(["ls-files", "-o", "--exclude-standard", "-z"], ct);
         foreach (var row in (await tracked).Split('\0', StringSplitOptions.RemoveEmptyEntries))
         {
             // <mode> <id> <stage>\t<path>. Links (120000) and submodules (160000) are left out.
             var tab = row.IndexOf('\t');
             var fields = row[..Math.Max(tab, 0)].Split(' ');
             if (tab < 0 || fields.Length != 3 || !fields[0].StartsWith("100", StringComparison.Ordinal)) continue;
-            Add(files, row[(tab + 1)..], fields[1].Length == 40 ? fields[1] : null);
+            Add(files, row[(tab + 1)..]);
         }
-        foreach (var path in (await changed).Split('\0', StringSplitOptions.RemoveEmptyEntries))
-            Add(files, path, null);
+        foreach (var path in (await untracked).Split('\0', StringSplitOptions.RemoveEmptyEntries))
+            Add(files, path);
     }
 
     private static bool InsideGit(string root)

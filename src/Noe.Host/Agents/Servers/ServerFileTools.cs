@@ -48,7 +48,7 @@ internal sealed class ServerFileTools(ServerPool pool) : IProjectFileRunner
                     throw new NoeModelException(NoeModelErrorKind.Transient, "The servers running this work kept disconnecting.", inner: gone);
                 }
             }
-            if (result is null) continue;
+            if (result is null || snapshot.Outdated && attempt < MaxAttempts) continue;
             if (!result.Wrote || !writes) return new(result.Content, result.IsError);
 
             // The server only proposes a change. Every rule is checked again on the original before it is stored.

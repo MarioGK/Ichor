@@ -46,7 +46,7 @@ internal static class ServerProtocol
     public static string Hash(ReadOnlySpan<byte> content) => Convert.ToHexStringLower(SHA256.HashData(content));
 
     public static bool IsHash(string? value) =>
-        value is { Length: 40 or 64 } && value.All(c => c is >= '0' and <= '9' or >= 'a' and <= 'f');
+        value is { Length: 64 } && value.All(c => c is >= '0' and <= '9' or >= 'a' and <= 'f');
 
     private static void Polymorphic(JsonTypeInfo type)
     {

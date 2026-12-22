@@ -51,8 +51,9 @@ internal sealed class WorkerFiles
     /// <summary>Stores content the coordinator sent. <paramref name="missing"/> means it no longer exists there.</summary>
     public void Receive(BlobHeader header, ReadOnlyMemory<byte> content)
     {
-        if (!header.Missing) Store(header.Id, content.Span);
-        if (_expected.TryRemove(header.Id, out var waiter)) waiter.TrySetResult(!header.Missing);
+        var valid = !header.Missing && ServerProtocol.Hash(content.Span) == header.Id;
+        if (valid) Store(header.Id, content.Span);
+        if (_expected.TryRemove(header.Id, out var waiter)) waiter.TrySetResult(valid);
     }
 
     private void Store(string id, ReadOnlySpan<byte> content)
@@ -134,7 +135,7 @@ internal sealed class WorkerFiles
                 return (new(result.Content, false, true, replaced), null);
             }
             var content = await File.ReadAllBytesAsync(full, ct);
-            var id = ProjectSnapshot.BlobId(content);
+            var id = ServerProtocol.Hash(content);
             Store(id, content);
             tree.Files[relative] = id;
             return (new(result.Content, false, true, replaced), content);
