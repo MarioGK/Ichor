@@ -495,7 +495,8 @@ public sealed class RealNoeHostHarness : IAsyncDisposable
             $"Timed out waiting for project '{project.Slug}' to reach >= {minAssistantMessages} completed assistant replies. Latest:\n{dump}");
     }
 
-    public async Task WaitUntilAsync(Func<Task<bool>> condition, string description, TimeSpan? timeout = null, CancellationToken ct = default)
+    public async Task WaitUntilAsync(Func<Task<bool>> condition, string description, TimeSpan? timeout = null,
+        CancellationToken ct = default, Func<Task<string>>? diagnose = null)
     {
         var deadline = DateTimeOffset.UtcNow + (timeout ?? TimeSpan.FromMinutes(4));
         while (DateTimeOffset.UtcNow < deadline)
@@ -506,7 +507,18 @@ public sealed class RealNoeHostHarness : IAsyncDisposable
             await Task.Delay(250, ct);
         }
 
-        throw new TimeoutException($"Timed out waiting for: {description}");
+        string state = diagnose is null ? "" : "\n" + await diagnose();
+        throw new TimeoutException($"Timed out waiting for: {description}{state}");
+    }
+
+    /// <summary>The bot's status and whole chat as text, for failure messages.</summary>
+    public async Task<string> DescribeBotChatAsync(CreatedProjectHandle project)
+    {
+        var page = await Services.GetRequiredService<INoeProjectionReader>().GetChatPageAsync(project.ProjectId, project.BotThreadId);
+        return page is null
+            ? $"{project.Slug}: (no chat page)"
+            : $"{project.Slug}: status={page.Status}\n" + string.Join("\n---\n",
+                page.Blocks.Select(b => $"[{b.AuthorRole} streaming={b.IsStreaming}] {b.ContentMarkdown}"));
     }
 
     public object? QueryMainDbScalar(string sql)
