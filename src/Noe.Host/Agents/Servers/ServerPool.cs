@@ -21,8 +21,11 @@ internal sealed record ServerPoolOptions
     /// <summary>Processor share of one CLI model process. It mostly waits for the provider.</summary>
     public double CallCores { get; init; } = 0.25;
 
-    /// <summary>How long work waits for room before it goes to the least loaded server that still has memory.</summary>
-    public TimeSpan SaturatedWait { get; init; } = TimeSpan.FromSeconds(60);
+    /// <summary>
+    /// How long work waits for a free processor before it goes to the least loaded server anyway. Short, because every step
+    /// of a thread would wait again, and a model call needs little processor time. Work without free memory keeps waiting.
+    /// </summary>
+    public TimeSpan SaturatedWait { get; init; } = TimeSpan.FromSeconds(4);
 
     /// <summary>How long work waits while no server is connected. A coordinator restart takes a few seconds.</summary>
     public TimeSpan NoServerWait { get; init; } = TimeSpan.FromMinutes(2);
@@ -93,6 +96,9 @@ internal sealed class ServerPool(ServerPoolOptions? options = null, TimeProvider
         public DateTimeOffset StartedAt { get; } = startedAt;
         public Channel<ServerFrame> Frames { get; } = Channel.CreateUnbounded<ServerFrame>(new() { SingleReader = true });
         public Func<string, CancellationToken, ValueTask<ReadOnlyMemory<byte>?>>? Blobs;
+
+        /// <summary>Set for a call that got no room of its own. It still counts as demand for another server.</summary>
+        public (WorkspaceId Workspace, NativeCliKind? Cli, DateTimeOffset Since)? Squeezed;
     }
 
     /// <summary>Serves one connected server until it goes away. Returns the reason to report when it is refused.</summary>
@@ -216,6 +222,7 @@ internal sealed class ServerPool(ServerPoolOptions? options = null, TimeProvider
                     {
                         var id = ++_callIds;
                         var call = new Call(weight, thread, _time.GetUtcNow());
+                        if (weight == CallWeight.Process && Room(server) < 1) call.Squeezed = (workspace, cli, started);
                         server.Calls.Add(id, call);
                         if (thread is { } t) _lastServer[t.Value] = server.Identity.Id;
                         return new(this, server, call, id);
@@ -320,13 +327,16 @@ internal sealed class ServerPool(ServerPoolOptions? options = null, TimeProvider
         return servers.Select(s => Status(s, true)).ToArray();
     }
 
-    /// <summary>Work that is waiting for room, per workspace. Only counts work a server with <paramref name="clis"/> can do.</summary>
+    /// <summary>Work that is waiting for room or runs without enough of it, per workspace. Only counts work a server with <paramref name="clis"/> can do.</summary>
     public IReadOnlyList<ServerDemand> Demand(IReadOnlyCollection<NativeCliKind> clis)
     {
         var now = _time.GetUtcNow();
         lock (_gate)
-            return _waiting.Values.Where(w => w.Cli is not { } cli || clis.Contains(cli)).GroupBy(w => w.Workspace)
+        {
+            var squeezed = _servers.SelectMany(s => s.Calls.Values).Where(c => c.Squeezed is not null).Select(c => c.Squeezed!.Value);
+            return _waiting.Values.Concat(squeezed).Where(w => w.Cli is not { } cli || clis.Contains(cli)).GroupBy(w => w.Workspace)
                 .Select(g => new ServerDemand(g.Key, g.Count(), g.Max(w => now - w.Since))).ToArray();
+        }
     }
 
     /// <summary>While a server is starting, work without any server waits longer instead of failing.</summary>

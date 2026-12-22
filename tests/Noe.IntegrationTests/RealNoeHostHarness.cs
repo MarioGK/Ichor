@@ -52,7 +52,11 @@ public sealed class RealNoeHostHarness : IAsyncDisposable
     private readonly List<CreatedProjectHandle> _projects = [];
     private readonly Dictionary<string, WorkerServer> _servers = new(StringComparer.Ordinal);
 
-    private sealed record WorkerServer(string Folder) { public Process? Process { get; set; } }
+    private sealed record WorkerServer(string Folder) 
+    {
+        public Process? Process { get; set; }
+        public StringBuilder Output { get; } = new();
+    }
 
     private RealNoeHostHarness(DirectoryInfo root)
     {
@@ -253,21 +257,14 @@ public sealed class RealNoeHostHarness : IAsyncDisposable
             "--key-file", Path.Combine(server.Folder, "key"), "--state", Path.Combine(server.Folder, "state"),
         })
             start.ArgumentList.Add(argument);
-        var output = new StringBuilder();
+        var output = server.Output;
         server.Process = Process.Start(start) ?? throw new InvalidOperationException("Could not start the worker.");
         server.Process.OutputDataReceived += (_, line) => { lock (output) output.AppendLine(line.Data); };
         server.Process.ErrorDataReceived += (_, line) => { lock (output) output.AppendLine(line.Data); };
         server.Process.BeginOutputReadLine();
         server.Process.BeginErrorReadLine();
-        try
-        {
-            await WaitUntilAsync(() => Task.FromResult(ConnectedServers().Any(s => s.Hostname == name)), $"server '{name}' to connect",
-                TimeSpan.FromSeconds(60), ct);
-        }
-        catch (TimeoutException ex)
-        {
-            lock (output) throw new TimeoutException($"{ex.Message}\n{output}", ex);
-        }
+        await WaitUntilAsync(() => Task.FromResult(ConnectedServers().Any(s => s.Hostname == name)), $"server '{name}' to connect",
+            TimeSpan.FromSeconds(60), ct);
     }
 
     /// <summary>Ends the worker without warning, like a server that lost power.</summary>
@@ -563,10 +560,7 @@ public sealed class RealNoeHostHarness : IAsyncDisposable
             await Task.Delay(250, ct);
         }
 
-        string dump = latest is null
-            ? "(no chat page)"
-            : $"status={latest.Status}, blocks=\n" + string.Join("\n---\n",
-                latest.Blocks.Select(b => $"[{b.AuthorRole} streaming={b.IsStreaming}] {b.ContentMarkdown}"));
+        string dump = await DescribeChatsAsync();
         throw new TimeoutException(
             $"Timed out waiting for project '{project.Slug}' to reach >= {minAssistantMessages} completed assistant replies. Latest:\n{dump}");
     }
@@ -597,6 +591,12 @@ public sealed class RealNoeHostHarness : IAsyncDisposable
             foreach (var block in page?.Blocks ?? [])
                 text.AppendLine($"[{block.AuthorRole} streaming={block.IsStreaming}] {block.ContentMarkdown}");
         }
+        foreach (var (name, server) in _servers)
+        {
+            text.AppendLine($"== {name}: {(server.Process is null ? "stopped" : "running")}");
+            lock (server.Output) text.Append(server.Output);
+        }
+        foreach (var server in ConnectedServers()) text.AppendLine(server.ToString());
         return text.ToString();
     }
 
