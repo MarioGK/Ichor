@@ -75,6 +75,18 @@ Pipeline: **`images/noe-brain/build.py` → Harbor digest → `tofu-on-alpha.py`
 4. **Instant client auto-refresh**:
    Connected browser / PWA clients poll or observe `/_noe/version` on reconnect and automatically refresh when the server's `NOE_BUILD_VERSION` changes—no manual cache clearing required.
 
+## Public address
+
+`https://noe.mariogk.com` goes through a proxy on `alpha` that forwards only the paths on its list, [`ops/caddy-edge/Caddyfile`](https://github.com/MarioGK/HomeLab/blob/main/ops/caddy-edge/Caddyfile) in HomeLab, and answers 404 for all others. A page whose scripts are not on the list looks normal but ignores every click. The tailnet address has no list.
+
+[`scripts/check-public-paths.py`](../scripts/check-public-paths.py) runs in the `checks` job of CI. It reads the pages, asset folders and requests of the web app from the source and asks the public address about each. If the proxy blocks one, `checks` fails and the commit is not deployed. Then:
+
+1. Add the path to the `@noe` list in HomeLab and push it.
+2. Install the file on `alpha` with `ops/caddy-edge/install.py`. A commit alone changes nothing.
+3. Run the failed job again.
+
+If a path must stay private, add it to `PRIVATE` in the script. If the public address does not answer, the check only warns. Between deployments, Gatus alerts when the public address stops serving the scripts (**Home / Noe Scripts**).
+
 ## Runtime Environment & Voice STT Configuration
 
 Configure these variables on the `noe-brain` Incus OCI instance in HomeLab:

@@ -61,7 +61,7 @@ jobs:
           node-version: "24"
 
       - name: Validate Python scripts
-        run: python3 -m py_compile scripts/check-licenses.py scripts/check-owners.py scripts/generate-notices.py scripts/report-test-failures.py scripts/build-cache.py scripts/noe-worker.py
+        run: python3 -m py_compile scripts/check-licenses.py scripts/check-owners.py scripts/generate-notices.py scripts/report-test-failures.py scripts/build-cache.py scripts/noe-worker.py scripts/check-public-paths.py
 
       - name: Validate OWNERS.toml registry
         run: python3 scripts/check-owners.py --validate-only
@@ -136,6 +136,9 @@ jobs:
           node scripts/check-pwa-inbox.mjs
           node scripts/check-pwa-recovery.mjs
           node scripts/check-pwa-install.mjs
+
+      - name: Check that the public address serves every path the web app needs
+        run: python3 scripts/check-public-paths.py
 
       - name: Check THIRD_PARTY_NOTICES.md freshness
         shell: bash
