@@ -80,5 +80,13 @@ export async function readServers({ fresh = false } = {}) {
 /** The state of each workspace on one server, by workspace id. */
 export async function readWorkspaces(id) {
   const { worktrees } = await orcaCli(['worktree', 'ps', '--limit', '500'], { server: id === LOCAL ? undefined : id })
-  return new Map(worktrees.map((worktree) => [worktree.worktreeId, worktree.status]))
+  return new Map(worktrees.map((worktree) => [worktree.worktreeId, threadState(worktree)]))
+}
+
+/** Orca calls a workspace "active" while its terminal is open, also after the agent has finished, so the agents decide. */
+function threadState({ status, agents }) {
+  const states = (agents ?? []).map((agent) => agent.state)
+  if (states.some((state) => state === 'blocked' || state === 'waiting')) return 'permission'
+  if (states.includes('working')) return 'working'
+  return states.includes('done') ? 'done' : status
 }

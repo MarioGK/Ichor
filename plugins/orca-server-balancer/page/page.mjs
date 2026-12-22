@@ -173,8 +173,7 @@ const STATES = {
   permission: 'Waiting for you',
   done: 'Finished',
   active: 'Open',
-  inactive: 'Idle',
-  removed: 'Removed'
+  inactive: 'Idle'
 }
 
 function drawRecent() {

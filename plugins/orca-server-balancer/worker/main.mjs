@@ -80,10 +80,10 @@ export default async function activate(orca) {
       const rows = await readWorkspaces(server.id).catch(() => null)
       if (rows) states.set(server.id, rows)
     }))
-    return recent.map((thread) => {
-      const rows = states.get(thread.serverId)
-      return { ...thread, state: rows ? rows.get(thread.id) ?? 'removed' : null }
-    })
+    // A server that answered without the thread no longer has it. One that did not answer says nothing about it.
+    return recent
+      .filter((thread) => states.get(thread.serverId)?.has(thread.id) ?? true)
+      .map((thread) => ({ ...thread, state: states.get(thread.serverId)?.get(thread.id) ?? null }))
   }
 
   orca.panels.handle('overview', async (input) => {
