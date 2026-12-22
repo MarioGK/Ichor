@@ -98,10 +98,8 @@ public sealed class NoeAgentEngine(
 
     public NoeAgentSessionStore Store => store;
 
-    /// <summary>
-    /// Repository work must never run inside this server, so self-publishing stays off here. Only tests turn it on.
-    /// </summary>
-    internal bool PublishFromThisProcess { get; init; }
+    /// <summary>The connected servers. They hold the repository of a project that publishes itself.</summary>
+    internal Servers.ServerPool? Servers { get; init; }
 
     private sealed class ThreadSlot
     {
@@ -244,8 +242,8 @@ public sealed class NoeAgentEngine(
     private static string? WithoutSecrets(string? text, string[] secrets) =>
         secrets.Where(s => s.Length > 0).Aggregate(text, (current, secret) => current?.Replace(secret, "[redacted]", StringComparison.Ordinal));
 
-    /// <summary>The machine for repository work is configured but cannot be used.</summary>
-    public const string RunnerUnavailable = "runner_unavailable";
+    /// <summary>The project publishes itself, but no connected server can open its repository.</summary>
+    public const string RepositoryUnavailable = "repository_unavailable";
 
     /// <summary>Run one turn to completion. Busy when the thread already has a run.</summary>
     public async Task<NoeRunResult> RunAsync(NoeRunRequest request, CancellationToken ct)
@@ -325,23 +323,19 @@ public sealed class NoeAgentEngine(
                 Path.GetDirectoryName(store.Root)!, request.Workspace, project) : null;
             using var starting = CancellationTokenSource.CreateLinkedTokenSource(run.Cancel.Token, _suspend.Token);
             var secrets = providers.Select(p => p.Credential.Value).OfType<string>().ToArray();
-            var (remote, deployment) = await OpenWorkAsync(request, secrets, resumed, starting.Token);
-            await using var closeRemote = remote;
-            await using var closeDeployment = deployment;
+            await using var remote = await OpenRepositoryAsync(request, secrets, starting.Token);
             if (remote is not null) remote.HasSteering = () => !unread.IsEmpty;
-            if (deployment is not null) deployment.HasSteering = () => !unread.IsEmpty;
             // The session stays bound to the project checkout. Only this turn's files live in the thread's worktree.
-            var directory = remote?.Directory ?? deployment?.WorkDirectory ?? request.WorkingDirectory;
-            bool? publishes = remote is { TracksRepository: true } ? remote.CanPublish : deployment?.CanPublish;
+            var directory = remote?.Directory ?? request.WorkingDirectory;
             var authority = new NoeToolAuthority(directory, request.AllowWrites,
                 request.RequireWriteAsync ?? (static _ => Task.CompletedTask),
                 secrets, request.WriteScope, request.Delegation, request.ToolContext, botRoot) {
-                    Deployment = deployment, Remote = remote, Thread = request.Thread, Workspace = request.Workspace
+                    Remote = remote, Thread = request.Thread, Workspace = request.Workspace
                 };
             var accountPool = Providers.NoeAccountLoadBalancer.ResolvePool(providers, provider, chosen!);
             var context = new NoeRunContext(session, provider.Endpoint(chosen!), provider.Credential,
                 SystemPrompt(directory, request.AllowWrites, request.ToolContext is not null, botRoot is not null)
-                    + (publishes is { } canPublish ? "\n" + PublishingPrompt(canPublish) : ""), authority,
+                    + (remote is not null ? "\n" + PublishingPrompt(remote.CanPublish) : ""), authority,
                 request.Observer ?? NullAgentObserver.Instance, request.Limits ?? new(), run.Steering, request.PinnedMemory,
                 request.ReasoningEffort, () => AdoptReadyCompaction(slot, session),
                 accountPool, provider.LoadBalanceStrategy, resumed, _suspend.Token);
@@ -349,8 +343,8 @@ public sealed class NoeAgentEngine(
             var outcome = await loop.RunAsync(context, [], run.Cancel.Token);
             if (outcome.Status == NoeRunStatus.Suspended)
                 return new(NoeRunAdmission.Suspended, request.RunId, session.SessionId, "suspended", outcome, provider.ProviderKey, chosen);
-            if (outcome.Status == NoeRunStatus.Completed && publishes == true &&
-                await (remote?.PublishRemainingAsync(run.Cancel.Token) ?? deployment!.PublishRemainingAsync(secrets, run.Cancel.Token)) is { } status)
+            if (outcome.Status == NoeRunStatus.Completed && remote is not null &&
+                await remote.PublishRemainingAsync(run.Cancel.Token) is { } status)
             {
                 await context.Observer.OnTextDeltaAsync("\n\n" + status, run.Cancel.Token);
                 outcome = outcome with { Output = outcome.Output + "\n\n" + status };
@@ -372,13 +366,13 @@ public sealed class NoeAgentEngine(
         {
             return new(NoeRunAdmission.Failed, request.RunId, null, "journal_corrupt");
         }
-        catch (AgentRunnerUnavailableException ex)
+        catch (Agents.Servers.RepositoryUnavailableException ex)
         {
             // Stopping this host can end the connection before the run hears about it.
             if (_suspend.IsCancellationRequested)
                 return new(NoeRunAdmission.Suspended, request.RunId, slot.Session?.SessionId, "suspended");
-            _logger.LogWarning(ex, "Native agent run {RunId} could not use the work machine", request.RunId);
-            return new(NoeRunAdmission.Failed, request.RunId, slot.Session?.SessionId, RunnerUnavailable);
+            _logger.LogWarning(ex, "Native agent run {RunId} could not open its repository", request.RunId);
+            return new(NoeRunAdmission.Failed, request.RunId, slot.Session?.SessionId, RepositoryUnavailable);
         }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested)
         {
@@ -434,26 +428,13 @@ public sealed class NoeAgentEngine(
     }
 
     /// <summary>
-    /// Open the place where this run's repository work happens. A turn that continues after a restart gives the work
-    /// machine a moment to come back.
+    /// Open the repository of a project that publishes itself. Null for every other project. The pool gives a server
+    /// time to connect again, which a turn that continues after a restart needs.
     /// </summary>
-    private async Task<(RemoteWorkspace? Remote, BotAutoDeploy? Deployment)> OpenWorkAsync(NoeRunRequest request, string[] secrets,
-        bool resumed, CancellationToken ct)
-    {
-        var data = Path.GetDirectoryName(store.Root)!;
-        var tools = request.ToolContext?.Workspace == request.Workspace ? request.ToolContext : null;
-        if (!RemoteWorkspace.IsConfigured(data))
-            return (null, PublishFromThisProcess && tools is not null
-                ? await BotAutoDeploy.BeginAsync(data, tools, request.WorkingDirectory, ct) : null);
-        for (var failures = 0; ; failures++)
-        {
-            try { return (await RemoteWorkspace.StartAsync(data, tools, request.WriteScope, secrets, ct), null); }
-            catch (AgentRunnerUnavailableException) when (resumed && tools is not null && failures < Math.Min(3, loop.RetryDelays.Count))
-            {
-                await Task.Delay(loop.RetryDelays[failures], ct);
-            }
-        }
-    }
+    private async Task<Servers.ServerRepository?> OpenRepositoryAsync(NoeRunRequest request, string[] secrets, CancellationToken ct) =>
+        Servers is { } pool && request.ToolContext is { } tools && tools.Workspace == request.Workspace
+            ? await Agents.Servers.ServerRepository.OpenAsync(pool, Path.GetDirectoryName(store.Root)!, tools, request.WriteScope, secrets, ct)
+            : null;
 
     /// <summary>
     /// The answer is journaled before the remaining edits are published. Publish them if a restart came in between.
@@ -461,20 +442,18 @@ public sealed class NoeAgentEngine(
     /// </summary>
     private async Task<string?> FinishPublishAsync(NoeRunRequest request, CancellationToken ct)
     {
-        if (!request.AllowWrites || !PublishFromThisProcess && !RemoteWorkspace.IsConfigured(Path.GetDirectoryName(store.Root)!)) return null;
+        if (!request.AllowWrites) return null;
         using var live = CancellationTokenSource.CreateLinkedTokenSource(ct, _suspend.Token);
         try
         {
             var secrets = (await ResolveProvidersAsync(request.Workspace, live.Token)).Select(p => p.Credential.Value).OfType<string>().ToArray();
-            var (remote, deployment) = await OpenWorkAsync(request, secrets, resumed: true, live.Token);
-            await using var closeRemote = remote;
-            await using var closeDeployment = deployment;
-            var status = remote is not null ? await remote.PublishRemainingAsync(live.Token)
-                : deployment is not null ? await deployment.PublishRemainingAsync(secrets, live.Token) : null;
+            await using var remote = await OpenRepositoryAsync(request, secrets, live.Token);
+            if (remote is null) return null;
+            var status = await remote.PublishRemainingAsync(live.Token);
             if (status is not null && request.Observer is { } observer) await observer.OnTextDeltaAsync("\n\n" + status, ct);
             return status;
         }
-        catch (Exception ex) when (ex is AgentRunnerUnavailableException or InvalidOperationException)
+        catch (Exception ex) when (ex is Agents.Servers.RepositoryUnavailableException or InvalidOperationException)
         {
             _logger.LogWarning(ex, "Run {RunId} finished, but its remaining edits could not be published", request.RunId);
             return null;

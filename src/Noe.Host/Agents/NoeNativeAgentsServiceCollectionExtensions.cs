@@ -83,7 +83,10 @@ public static class NoeNativeAgentsServiceCollectionExtensions
         services.TryAddSingleton<NoeAgentTools>();
         services.TryAddSingleton<NoeAgentCompactor>();
         services.TryAddSingleton<NoeAgentLoop>();
-        services.TryAddSingleton<NoeAgentEngine>();
+        services.TryAddSingleton(sp => new NoeAgentEngine(sp.GetRequiredService<INoeTeamSubscriptionService>(),
+            sp.GetRequiredService<INoeModelClient>(), sp.GetRequiredService<NoeAgentSessionStore>(), sp.GetRequiredService<NoeAgentLoop>(),
+            sp.GetRequiredService<NoeAgentCompactor>(), sp.GetService<ILogger<NoeAgentEngine>>(),
+            sp.GetService<Providers.NoeAccountLoadBalancer>()) { Servers = sp.GetService<Servers.ServerPool>() });
         services.TryAddEnumerable(ServiceDescriptor.Singleton<INoeShutdownHook, NoeAgentSuspendHook>());
         services.TryAddSingleton<INoeAgentThreadDirectory, LiveAgentThreadDirectory>();
         services.TryAddSingleton<INoeAgentProjectDirectory, LiveAgentProjectDirectory>();

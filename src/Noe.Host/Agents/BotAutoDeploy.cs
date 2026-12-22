@@ -1,4 +1,3 @@
-using System.Text.Json;
 using System.Text.RegularExpressions;
 using Noe.Contracts.Ui;
 using Noe.Policy.Engine;
@@ -11,9 +10,12 @@ namespace Noe.Host.Agents;
 /// <summary>What a publish attempt did. <see cref="Revision"/> is set when the work is on main.</summary>
 internal sealed record BotPublication(string Message, string? Revision = null, bool IsError = false, bool Changed = true);
 
+/// <summary>A project that this machine clones and publishes.</summary>
+internal sealed record PublishedProject(string Workspace, string Project, string Origin);
+
 /// <summary>
-/// The self-publishing project of an installation, opted in through <c>auto-deploy.json</c>. Each thread edits a
-/// private Git worktree based on the latest main, so parallel turns never see each other's unfinished files. Only an
+/// One turn in a project that publishes itself. It runs on a connected server, never on the coordinator. Each thread edits
+/// a private Git worktree based on the latest main, so parallel turns never see each other's unfinished files. Only an
 /// owner's build turn can publish: it commits the worktree, applies it on top of newer changes and pushes to main
 /// without ever forcing. A worktree is kept only while it holds unpublished work.
 /// </summary>
@@ -23,24 +25,24 @@ internal sealed partial class BotAutoDeploy : IAsyncDisposable
     private const string Paused = "Publishing is paused. Check the project checkout, its remote and the publish access. Local edits were kept.";
     private static readonly TimeSpan LocalTimeout = TimeSpan.FromMinutes(2);
     private static readonly TimeSpan NetworkTimeout = TimeSpan.FromMinutes(3);
+    private static readonly TimeSpan CloneTimeout = TimeSpan.FromMinutes(4);
 
     // Worktrees share one object store and its refs. Hold this only for the Git commands, never for a whole turn.
     private static readonly SemaphoreSlim Gate = new(1, 1);
 
-    private sealed record Target(string Workspace, string Project, string Checkout, string Origin, string? PushOrigin = null);
-
     private readonly NoeToolContext _context;
-    private readonly Target _target;
+    private readonly PublishedProject _target;
+    private readonly string _checkout;
     private readonly RepositoryChecks _checks;
     private readonly string _worktree;
     private readonly CancellationToken _turn;
     private bool _ready;
     private bool _wrote;
 
-    private BotAutoDeploy(Target target, NoeToolContext context, bool canPublish, string worktree, RepositoryChecks checks,
-        CancellationToken turn)
+    private BotAutoDeploy(PublishedProject target, string checkout, NoeToolContext context, bool canPublish, string worktree,
+        RepositoryChecks checks, CancellationToken turn)
     {
-        (_target, _context, _worktree, _checks, _turn) = (target, context, worktree, checks, turn);
+        (_target, _checkout, _context, _worktree, _checks, _turn) = (target, checkout, context, worktree, checks, turn);
         CanPublish = canPublish;
     }
 
@@ -48,43 +50,39 @@ internal sealed partial class BotAutoDeploy : IAsyncDisposable
     public bool CanPublish { get; }
 
     /// <summary>Where this turn reads and writes the repository.</summary>
-    public string WorkDirectory => _ready ? _worktree : _target.Checkout;
+    public string WorkDirectory => _worktree;
+
+    /// <summary>The worktree is based on a main that was fetched for this turn, or holds unfinished work.</summary>
+    internal bool IsReady => _ready;
+
+    /// <summary>The thread's worktree still exists. It is removed once its work is on main.</summary>
+    internal bool HoldsWork => Directory.Exists(_worktree);
 
     /// <summary>Lets a long wait end when the user steers the turn.</summary>
     internal Func<bool> HasSteering { get; set; } = static () => false;
 
-    /// <summary>Asks the server whether a text contains a workspace credential. The work machine never gets the list.</summary>
+    /// <summary>Asks the server whether a text contains a workspace credential. The server running this never gets the list.</summary>
     internal Func<string, CancellationToken, Task<bool>> HoldsCredential { get; set; } = static (_, _) => Task.FromResult(false);
 
     internal TimeSpan PollInterval { get; init; } = TimeSpan.FromMinutes(1);
 
-    internal static async Task<BotAutoDeploy?> BeginAsync(string dataDir, NoeToolContext context, string directory,
+    /// <summary>Null when the viewer may not work in this repository.</summary>
+    internal static async Task<BotAutoDeploy?> BeginAsync(string folder, PublishedProject target, NoeToolContext context,
         CancellationToken ct, RepositoryChecks? checks = null)
     {
-        var config = Path.Combine(dataDir, "auto-deploy.json");
-        if (!File.Exists(config)) return null;
-        try
-        {
-            var target = JsonSerializer.Deserialize<Target>(await File.ReadAllTextAsync(config, ct), JsonSerializerOptions.Web);
-            if (target is null || target.Workspace != context.Workspace.Value || target.Project != context.Project.Value ||
-                target.Checkout != Path.GetFullPath(directory) || string.IsNullOrWhiteSpace(target.Origin) ||
-                !Directory.Exists(Path.Combine(directory, ".git")) || !ThreadName().IsMatch(context.Thread.Value) ||
-                await context.AuthorizeAsync(ct) is not { } viewer || viewer.WorkspaceId != context.Workspace)
-                return null;
-            // Anything in the worktree is published by the owner's next turn, so nobody else may write there.
-            var owner = viewer.Role == WorkspaceRole.Owner;
-            if (context.AllowWrites && !owner) return null;
-
-            var run = new BotAutoDeploy(target, context, context.AllowWrites && owner,
-                Path.Combine(Path.GetFullPath(dataDir), "worktrees", "agents", context.Thread.Value),
-                checks ?? RepositoryChecks.Shared, ct);
-            await run.PrepareAsync(ct);
-            return run;
-        }
-        catch (Exception ex) when (ex is JsonException || IsGitFailure(ex))
-        {
+        folder = Path.GetFullPath(folder);
+        if (string.IsNullOrWhiteSpace(target.Origin) || !SafeName().IsMatch(target.Project) || !SafeName().IsMatch(context.Thread.Value) ||
+            await context.AuthorizeAsync(ct) is not { } viewer || viewer.WorkspaceId != context.Workspace)
             return null;
-        }
+        // Anything in the worktree is published by the owner's next turn, so nobody else may write there.
+        var owner = viewer.Role == WorkspaceRole.Owner;
+        if (context.AllowWrites && !owner) return null;
+
+        var run = new BotAutoDeploy(target, Path.Combine(folder, "repos", target.Project), context, context.AllowWrites && owner,
+            Path.Combine(folder, "worktrees", context.Thread.Value), checks ?? RepositoryChecks.Shared, ct);
+        try { await run.PrepareAsync(ct); }
+        catch (Exception ex) when (IsGitFailure(ex)) { }
+        return run;
     }
 
     private async Task PrepareAsync(CancellationToken ct)
@@ -92,9 +90,17 @@ internal sealed partial class BotAutoDeploy : IAsyncDisposable
         await Gate.WaitAsync(ct);
         try
         {
+            if (!Directory.Exists(_checkout))
+            {
+                // Cloned next to its place first, so an interrupted clone is never mistaken for a repository.
+                var repos = Directory.CreateDirectory(Path.GetDirectoryName(_checkout)!).FullName;
+                var partial = Path.Combine(repos, "clone-" + Guid.NewGuid().ToString("N"));
+                if (!(await RunAsync(repos, CloneTimeout, ct, "clone", "--quiet", "--no-tags", "--", _target.Origin, partial)).Ok) return;
+                Directory.Move(partial, _checkout);
+            }
             if (!await ValidTargetAsync(ct)) return;
             if (CanPublish) await _context.RequireWriteAsync(ct);
-            var remote = await FetchAsync(_target.Checkout, ct);
+            var remote = await FetchAsync(_checkout, ct);
             if (await IsWorktreeAsync(ct))
             {
                 _ready = true;
@@ -108,8 +114,8 @@ internal sealed partial class BotAutoDeploy : IAsyncDisposable
             }
             if (remote is null) return;
             Directory.CreateDirectory(Path.GetDirectoryName(_worktree)!);
-            await GitAsync(_target.Checkout, ct, "worktree", "prune");
-            _ready = await GitAsync(_target.Checkout, ct, "worktree", "add", "--quiet", "--detach", "--", _worktree, remote) is not null;
+            await GitAsync(_checkout, ct, "worktree", "prune");
+            _ready = await GitAsync(_checkout, ct, "worktree", "add", "--quiet", "--detach", "--", _worktree, remote) is not null;
         }
         finally { Gate.Release(); }
     }
@@ -269,15 +275,15 @@ internal sealed partial class BotAutoDeploy : IAsyncDisposable
         {
             var ct = CancellationToken.None;
             if (await IsCleanAsync(ct) && await IsAncestorAsync("HEAD", "refs/remotes/origin/main", ct))
-                await GitAsync(_target.Checkout, ct, "worktree", "remove", "--", _worktree);
+                await GitAsync(_checkout, ct, "worktree", "remove", "--", _worktree);
         }
         catch (Exception ex) when (IsGitFailure(ex)) { }
         finally { Gate.Release(); }
     }
 
     private async Task<bool> ValidTargetAsync(CancellationToken ct) =>
-        await GitAsync(_target.Checkout, ct, "remote", "get-url", "origin") == _target.Origin &&
-        await GitAsync(_target.Checkout, ct, "remote", "get-url", "--push", "--all", "origin") == (_target.PushOrigin ?? _target.Origin);
+        await GitAsync(_checkout, ct, "remote", "get-url", "origin") == _target.Origin &&
+        await GitAsync(_checkout, ct, "remote", "get-url", "--push", "--all", "origin") == _target.Origin;
 
     private async Task<string?> FetchAsync(string directory, CancellationToken ct) =>
         (await RunAsync(directory, NetworkTimeout, ct, "fetch", "--quiet", "--no-tags", "origin",
@@ -287,7 +293,7 @@ internal sealed partial class BotAutoDeploy : IAsyncDisposable
     private async Task<bool> IsWorktreeAsync(CancellationToken ct) =>
         File.Exists(Path.Combine(_worktree, ".git")) &&
         await GitAsync(_worktree, ct, "rev-parse", "--path-format=absolute", "--git-common-dir") is { } common &&
-        Path.GetFullPath(common) == Path.Combine(_target.Checkout, ".git");
+        Path.GetFullPath(common) == Path.Combine(_checkout, ".git");
 
     private async Task<bool> IsCleanAsync(CancellationToken ct) =>
         await GitAsync(_worktree, ct, "status", "--porcelain", "--untracked-files=normal") == "";
@@ -317,7 +323,7 @@ internal sealed partial class BotAutoDeploy : IAsyncDisposable
         ex is IOException or InvalidOperationException or UnauthorizedAccessException or System.ComponentModel.Win32Exception;
 
     [GeneratedRegex(@"\A[A-Za-z0-9][A-Za-z0-9_-]{0,127}\z")]
-    private static partial Regex ThreadName();
+    private static partial Regex SafeName();
 
     [GeneratedRegex(@"\A(?:[0-9a-f]{40}|[0-9a-f]{64})\z")]
     private static partial Regex Revision();

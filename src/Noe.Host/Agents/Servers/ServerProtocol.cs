@@ -25,7 +25,10 @@ internal static class ServerProtocol
         Fail = "fail", Draining = "draining";
 
     // Coordinator to server.
-    public const string Model = "model", File = "file", Blob = "blob", Cancel = "cancel";
+    public const string Model = "model", File = "file", Repository = "repository", Blob = "blob", Cancel = "cancel";
+
+    // Both ways, inside a repository call.
+    public const string Pipe = "pipe";
 
     public const int MaxFrameBytes = 96 * 1024 * 1024;
 
@@ -90,7 +93,11 @@ internal readonly record struct ServerFrame(string Type, long Call, JsonElement 
     public T Read<T>() => Body.Deserialize<T>(ServerProtocol.Json) ?? throw new InvalidDataException($"Empty {Type} message.");
 }
 
-internal sealed record WorkerHello(int Protocol, string Version, string Os, string Arch, int Cores, IReadOnlyList<NativeCliKind> Clis);
+internal sealed record WorkerHello(int Protocol, string Version, string Os, string Arch, int Cores, IReadOnlyList<NativeCliKind> Clis,
+    IReadOnlyList<HostedProject>? Projects = null);
+
+/// <summary>A project whose repository this server clones and publishes.</summary>
+internal sealed record HostedProject(string Workspace, string Project);
 
 internal sealed record WorkerStats(double CpuPercent, double Load1m, long MemoryTotalMb, long MemoryAvailableMb,
     double DiskUsedGb, double DiskTotalGb, long UptimeSeconds);

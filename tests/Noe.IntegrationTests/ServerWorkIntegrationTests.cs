@@ -86,4 +86,53 @@ public sealed class ServerWorkIntegrationTests
         Assert.DoesNotContain(Directory.EnumerateFiles(host.ServerFolder("server-1"), "*", SearchOption.AllDirectories),
             f => Path.GetFileName(f) is "auth.json" or ".credentials.json");
     }
+
+    /// <summary>
+    /// A project that publishes itself. One server holds its clone, and the bot edits, commits and pushes there. The host's
+    /// own checkout never changes.
+    /// </summary>
+    [LiveDualModelFact]
+    public async Task BotPublishesFromTheServerThatHoldsTheRepository()
+    {
+        string haiku = LiveDualModelFactAttribute.ValidateApprovedModel(RealNoeHostHarness.RepoRoot, "claude", RealNoeHostHarness.HaikuModel);
+        string luna = LiveDualModelFactAttribute.ValidateApprovedModel(RealNoeHostHarness.RepoRoot, "codex", RealNoeHostHarness.LunaModel);
+        await using var host = await RealNoeHostHarness.StartAsync();
+        await host.OnboardOwnerAsync();
+        await host.ConfigureHaikuAndLunaSubscriptionsAsync(haiku, luna);
+        host.SeedIsolatedWorkspaceCliCredentials();
+        var project = await host.CreateGitProjectAsync("TestA", "testa", new Dictionary<string, string> { ["README.md"] = "# TestA\n" });
+        await host.PinProjectBotModelAsync(project.Slug, RealNoeHostHarness.ClaudeProviderKey, haiku);
+
+        string origin = Path.Combine(host.ReposDir, "origin.git");
+        await RealNoeHostHarness.RunGitAsync(host.ReposDir, ["clone", "--quiet", "--bare", project.RepoPath, origin]);
+        await WriteJsonAsync(Path.Combine(host.DataDir, "auto-deploy.json"), new { workspace = host.WorkspaceId.Value, project = project.ProjectId.Value });
+
+        // A server says which projects it publishes when it connects. server-1 publishes none.
+        await host.StartServerAsync("server-2");
+        await host.KillServerAsync("server-2");
+        string folder = host.ServerFolder("server-2");
+        await WriteJsonAsync(Path.Combine(folder, "projects.json"),
+            new[] { new { workspace = host.WorkspaceId.Value, project = project.ProjectId.Value, origin } });
+        await host.WaitUntilAsync(() => Task.FromResult(host.ConnectedServers().Count == 1), "the stopped server to disappear", TimeSpan.FromSeconds(60));
+        await host.StartServerAsync("server-2");
+
+        string token = "PUBLISHED_" + Guid.NewGuid().ToString("N")[..8].ToUpperInvariant();
+        await host.SendThreadMessageAsync(project.BotThreadId,
+            $"First call write_file to create published.txt containing '{token}'. When it has succeeded, call repo_publish with the " +
+            "message 'Add published.txt'. Do not return mode=\"text\" until repo_publish has succeeded; then reply with DONE.");
+        var page = await host.WaitForBotIdleWithAssistantReplyAsync(project, minAssistantMessages: 1);
+        string transcript = string.Join("\n---\n", page.Blocks.Select(b => $"[{b.AuthorRole}] {b.ContentMarkdown}"));
+
+        Assert.True((await RealNoeHostHarness.RunGitAsync(origin, ["ls-tree", "--name-only", "main"])).Contains("published.txt", StringComparison.Ordinal),
+            "Nothing was pushed:\n" + transcript);
+        Assert.Contains(token, await RealNoeHostHarness.RunGitAsync(origin, ["show", "main:published.txt"]), StringComparison.Ordinal);
+        Assert.False(File.Exists(Path.Combine(project.RepoPath, "published.txt")), "The host's own checkout was edited.");
+
+        // Everything is on main, so no worktree remains and the next turn may use any server.
+        Assert.False(Directory.Exists(Path.Combine(folder, "worktrees", project.BotThreadId.Value)));
+        Assert.False(File.Exists(Path.Combine(host.DataDir, "agent-repositories", project.BotThreadId.Value)));
+    }
+
+    private static Task WriteJsonAsync(string path, object value) =>
+        File.WriteAllTextAsync(path, System.Text.Json.JsonSerializer.Serialize(value));
 }

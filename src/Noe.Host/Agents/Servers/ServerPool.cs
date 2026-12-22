@@ -252,6 +252,35 @@ internal sealed class ServerPool(ServerPoolOptions? options = null, TimeProvider
         finally { lock (_gate) _waiting.Remove(ticket); }
     }
 
+    /// <summary>Waits for a server that publishes the project. Unpublished work of the thread is only on <paramref name="home"/>.</summary>
+    /// <exception cref="RepositoryUnavailableException">None connected in time.</exception>
+    public async Task<ServerLease> AcquireRepositoryAsync(WorkspaceId workspace, ProjectId project, ThreadId thread, string? home, CancellationToken ct)
+    {
+        var hosted = new HostedProject(workspace.Value, project.Value);
+        var started = _time.GetUtcNow();
+        while (true)
+        {
+            Task changed;
+            lock (_gate)
+            {
+                if (_servers.Where(s => Usable(s, workspace, null) && s.Hello.Projects?.Contains(hosted) == true &&
+                    (home is null || s.Identity.Id == home)).MaxBy(Room) is { } server)
+                {
+                    var id = ++_callIds;
+                    var call = new Call(CallWeight.Light, thread, _time.GetUtcNow());
+                    server.Calls.Add(id, call);
+                    return new(this, server, call, id);
+                }
+                changed = _changed.Task;
+            }
+            if (_time.GetUtcNow() - started >= _options.NoServerWait)
+                throw new RepositoryUnavailableException(home is null ? "No connected server publishes this project."
+                    : "The server that holds this thread's unpublished work is not connected.");
+            await Task.WhenAny(changed, Task.Delay(_options.Recheck, _time, ct));
+            ct.ThrowIfCancellationRequested();
+        }
+    }
+
     private static string Name(NativeCliKind kind) => kind switch
     {
         NativeCliKind.ClaudeCode => "Claude Code",
@@ -450,6 +479,17 @@ internal sealed class ServerLease(ServerPool pool, ServerPool.Server server, Ser
     public IAsyncEnumerable<ServerFrame> RunAsync(string type, object body,
         Func<string, CancellationToken, ValueTask<ReadOnlyMemory<byte>?>> blobs, CancellationToken ct) =>
         pool.RunCallAsync(server, call, id, type, body, blobs, ct);
+
+    /// <summary>Sends a message into the running call.</summary>
+    /// <exception cref="IOException">The server went away.</exception>
+    public async Task SendAsync(string type, object body, CancellationToken ct)
+    {
+        try { await server.Link.SendAsync(type, id, body, ct: ct); }
+        catch (Exception ex) when (ex is WebSocketException || ex is OperationCanceledException && !ct.IsCancellationRequested)
+        {
+            throw new IOException("Disconnected.", ex);
+        }
+    }
 
     public void Dispose()
     {

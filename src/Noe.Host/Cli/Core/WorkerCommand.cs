@@ -18,7 +18,7 @@ internal static class WorkerCommandBuilder
 
     public static Command Build(NoeCliContext context, CancellationToken cancellationToken)
     {
-        string? url = null, keyFile = null, state = null, listen = null;
+        string? url = null, keyFile = null, state = null, listen = null, repositories = null;
         return new Command("worker", "Run work for a Noe coordinator on this machine.")
         {
             new CommandUsage(),
@@ -28,14 +28,18 @@ internal static class WorkerCommandBuilder
             { "key-file=", "{FILE} with this server's pairing key.", v => keyFile = v },
             { "listen=", $"Wait for the coordinator on this {{PORT}} instead. Needs {TokenVariable}.", v => listen = v },
             { "state=", "{DIR} for project copies. Safe to delete while stopped.", v => state = v },
+            { "repositories=", "{DIR} with projects.json and the clones of the projects this server publishes. Can hold unpublished work.", v => repositories = v },
             new HelpOption(),
             async (run, _) =>
             {
+                var home = context.UserHome ?? Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+                repositories ??= Path.Combine(context.GetEnvironmentVariable("XDG_DATA_HOME") is { Length: > 0 } data ? data
+                    : Path.Combine(home, ".local", "share"), "noe-worker");
                 state ??= Path.Combine(context.GetEnvironmentVariable("XDG_STATE_HOME") is { Length: > 0 } root ? root
-                    : Path.Combine(context.UserHome ?? Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".local", "state"), "noe-worker");
+                    : Path.Combine(home, ".local", "state"), "noe-worker");
                 using var logs = LoggerFactory.Create(b => b.AddSimpleConsole(o => o.SingleLine = true).SetMinimumLevel(LogLevel.Information));
                 var logger = logs.CreateLogger("noe-worker");
-                var worker = new WorkerRuntime(state, version: NoeBuildVersion.Current, logger: logger);
+                var worker = new WorkerRuntime(state, repositories, version: NoeBuildVersion.Current, logger: logger);
                 using var stop = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
                 using var term = PosixSignalRegistration.Create(PosixSignal.SIGTERM, signal =>
                 {

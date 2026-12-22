@@ -261,6 +261,7 @@ public sealed class RealNoeHostHarness : IAsyncDisposable
         {
             Path.Combine(AppContext.BaseDirectory, "noe.dll"), "worker", "--url", BaseUrl,
             "--key-file", Path.Combine(server.Folder, "key"), "--state", Path.Combine(server.Folder, "state"),
+            "--repositories", server.Folder,
         })
             start.ArgumentList.Add(argument);
         var output = server.Output;

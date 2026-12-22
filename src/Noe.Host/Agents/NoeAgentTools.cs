@@ -31,8 +31,8 @@ public sealed record NoeToolAuthority(
     /// <summary>The workspace whose servers may run this run's file tools.</summary>
     public Primitives.WorkspaceId? Workspace { get; init; }
 
-    /// <summary>Another machine that holds the repository. File and repository tools then never touch this one.</summary>
-    internal RemoteWorkspace? Remote { get; init; }
+    /// <summary>The server that holds the repository of a project that publishes itself.</summary>
+    internal Servers.ServerRepository? Remote { get; init; }
 
     public static NoeToolAuthority ReadOnly(string root) =>
         new(root, false, static _ => Task.CompletedTask, []);
@@ -124,7 +124,7 @@ public sealed class NoeAgentTools(ISecretRedactor redactor, NoeToolCatalog? cata
     internal static IReadOnlyList<NoeToolSpec> ForAuthority(NoeToolAuthority authority)
     {
         List<NoeToolSpec> tools = [.. authority.AllowWrites ? Specs : ReadOnlySpecs];
-        if (authority.Deployment is not null || authority.Remote is { TracksRepository: true }) tools.Add(RepositoryStatusSpec);
+        if (authority.Deployment is not null || authority.Remote is not null) tools.Add(RepositoryStatusSpec);
         if (authority.Deployment is { CanPublish: true } || authority.Remote is { CanPublish: true }) tools.Add(RepositoryPublishSpec);
         if (authority.ToolContext is not null) tools.AddRange(CatalogSpecs);
         return tools;
@@ -159,7 +159,7 @@ public sealed class NoeAgentTools(ISecretRedactor redactor, NoeToolCatalog? cata
                         return new(name == "search" ? "No matches." : "(empty)", false);
                 }
             }
-            result = authority.Remote is { } remote && RemoteWorkspace.Handles(name) ? await remote.CallAsync(name, a.GetRawText(), ct)
+            result = authority.Remote is { } remote && Servers.ServerRepository.Handles(name) ? await remote.CallAsync(name, a.GetRawText(), ct)
                 : path is not null && servers is not null && authority.Root != authority.BotRoot
                 ? await servers.RunAsync(authority, name, a, path, ct)
                 : name switch

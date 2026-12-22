@@ -186,9 +186,9 @@ jobs:
             !artifacts/bin/Noe.Host
             !artifacts/bin/Noe.IntegrationTests
             !artifacts/bin/Noe.JourneyTests
-          key: test-${{ steps.week.outputs.week }}-${{ hashFiles('global.json', 'Directory.Build.props', 'src/upstream/codealta/Directory.Build.*', 'scripts/build-cache.py', '.github/workflows/ci.yml') }}-${{ github.sha }}
+          key: test-${{ steps.week.outputs.week }}-${{ hashFiles('global.json', 'Directory.Build.props', 'src/upstream/codealta/Directory.Build.*', 'scripts/build-cache.py') }}-${{ github.sha }}
           restore-keys: |
-            test-${{ steps.week.outputs.week }}-${{ hashFiles('global.json', 'Directory.Build.props', 'src/upstream/codealta/Directory.Build.*', 'scripts/build-cache.py', '.github/workflows/ci.yml') }}-
+            test-${{ steps.week.outputs.week }}-${{ hashFiles('global.json', 'Directory.Build.props', 'src/upstream/codealta/Directory.Build.*', 'scripts/build-cache.py') }}-
 
       - name: Keep the output of unchanged projects
         run: python3 scripts/build-cache.py prepare
@@ -256,9 +256,9 @@ jobs:
         with:
           path: |
             artifacts
-          key: image-${{ steps.week.outputs.week }}-${{ hashFiles('global.json', 'Directory.Build.props', 'src/upstream/codealta/Directory.Build.*', 'scripts/build-cache.py', '.github/workflows/ci.yml') }}-${{ github.sha }}
+          key: image-${{ steps.week.outputs.week }}-${{ hashFiles('global.json', 'Directory.Build.props', 'src/upstream/codealta/Directory.Build.*', 'scripts/build-cache.py') }}-${{ github.sha }}
           restore-keys: |
-            image-${{ steps.week.outputs.week }}-${{ hashFiles('global.json', 'Directory.Build.props', 'src/upstream/codealta/Directory.Build.*', 'scripts/build-cache.py', '.github/workflows/ci.yml') }}-
+            image-${{ steps.week.outputs.week }}-${{ hashFiles('global.json', 'Directory.Build.props', 'src/upstream/codealta/Directory.Build.*', 'scripts/build-cache.py') }}-
 
       - name: Keep the output of unchanged projects
         run: python3 scripts/build-cache.py prepare

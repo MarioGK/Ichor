@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.Net.WebSockets;
 using System.Text.Json;
+using System.Threading.Channels;
 using Noe.Host.Agents.Providers;
 
 namespace Noe.Host.Agents.Servers;
@@ -17,13 +18,14 @@ internal sealed class WorkerRuntime
     private readonly ILogger? _logger;
     private readonly TimeSpan _statsInterval;
     private readonly WorkerFiles _files;
+    private readonly WorkerRepositories _repositories;
     private readonly WorkerMachine _machine = new();
     private readonly NativeHttpModelProvider _http = new();
     private readonly GeminiModelClient _gemini = new();
     private readonly CancellationTokenSource _drain = new();
     private int _calls;
 
-    public WorkerRuntime(string state, NativeCliOptions? options = null, string version = "dev", ILogger? logger = null, TimeSpan? statsInterval = null)
+    public WorkerRuntime(string state, string? repositories = null, NativeCliOptions? options = null, string version = "dev", ILogger? logger = null, TimeSpan? statsInterval = null)
     {
         _state = Path.GetFullPath(state);
         _options = options ?? NativeCliOptions.FromEnvironment();
@@ -36,6 +38,7 @@ internal sealed class WorkerRuntime
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
         WorkerFiles.CreatePrivate(CallsRoot);
         _files = new(_state);
+        _repositories = new(repositories);
     }
 
     private string CallsRoot => Path.Combine(_state, "calls");
@@ -50,7 +53,7 @@ internal sealed class WorkerRuntime
     public WorkerHello Hello() => new(ServerProtocol.Version, _version,
         OperatingSystem.IsMacOS() ? "macos" : OperatingSystem.IsWindows() ? "windows" : "linux",
         System.Runtime.InteropServices.RuntimeInformation.OSArchitecture.ToString().ToLowerInvariant(),
-        Environment.ProcessorCount, InstalledClis());
+        Environment.ProcessorCount, InstalledClis(), _repositories.Projects().Select(p => new HostedProject(p.Workspace, p.Project)).ToArray());
 
     private NativeCliKind[] InstalledClis()
     {
@@ -66,6 +69,7 @@ internal sealed class WorkerRuntime
         using var life = CancellationTokenSource.CreateLinkedTokenSource(ct, link.Closed);
         var calls = new ConcurrentDictionary<long, CancellationTokenSource>();
         var running = new ConcurrentDictionary<long, Task>();
+        var pipes = new ConcurrentDictionary<long, Channel<RepositoryMessage>>();
         await link.SendAsync(ServerProtocol.Hello, 0, Hello(), ct: ct);
         var report = ReportAsync(link, running, life.Token);
         try
@@ -80,18 +84,23 @@ internal sealed class WorkerRuntime
                     case ServerProtocol.Cancel:
                         if (calls.TryGetValue(frame.Call, out var stop)) Cancel(stop);
                         break;
-                    case ServerProtocol.Model or ServerProtocol.File:
+                    case ServerProtocol.Pipe:
+                        if (pipes.TryGetValue(frame.Call, out var pipe)) pipe.Writer.TryWrite(frame.Read<RepositoryMessage>());
+                        break;
+                    case ServerProtocol.Model or ServerProtocol.File or ServerProtocol.Repository:
+                        if (frame.Type == ServerProtocol.Repository) pipes[frame.Call] = Channel.CreateUnbounded<RepositoryMessage>();
                         var cancel = CancellationTokenSource.CreateLinkedTokenSource(life.Token);
                         calls[frame.Call] = cancel;
                         running[frame.Call] = Task.Run(async () =>
                         {
                             Interlocked.Increment(ref _calls);
-                            try { await RunAsync(link, frame, cancel.Token); }
+                            try { await RunAsync(link, frame, pipes.GetValueOrDefault(frame.Call), cancel.Token); }
                             finally
                             {
                                 Interlocked.Decrement(ref _calls);
                                 calls.TryRemove(frame.Call, out _);
                                 running.TryRemove(frame.Call, out _);
+                                pipes.TryRemove(frame.Call, out _);
                                 cancel.Dispose();
                             }
                         }, CancellationToken.None);
@@ -144,12 +153,18 @@ internal sealed class WorkerRuntime
         catch (Exception ex) when (ex is WebSocketException or OperationCanceledException or IOException) { }
     }
 
-    private async Task RunAsync(ServerLink link, ServerFrame frame, CancellationToken ct)
+    private async Task RunAsync(ServerLink link, ServerFrame frame, Channel<RepositoryMessage>? pipe, CancellationToken ct)
     {
         CallFailure failure;
         try
         {
-            if (frame.Type == ServerProtocol.File) await FileAsync(link, frame, ct);
+            if (pipe is not null)
+            {
+                await _repositories.ServeAsync(frame.Read<RepositoryMessage>(), pipe.Reader,
+                    (message, token) => link.SendAsync(ServerProtocol.Pipe, frame.Call, message, ct: token), ct);
+                await link.SendAsync(ServerProtocol.Done, frame.Call, ct: ct);
+            }
+            else if (frame.Type == ServerProtocol.File) await FileAsync(link, frame, ct);
             else await ModelAsync(link, frame, ct);
             return;
         }

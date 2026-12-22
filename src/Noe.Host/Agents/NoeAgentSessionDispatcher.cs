@@ -238,7 +238,7 @@ public sealed class NoeAgentSessionDispatcher(
             "The selected model is not available for this workspace. Check Settings → Models.",
         "no_model_configured" => "Add a model provider under Settings → Models.",
         "workspace_missing" or "thread_workspace_mismatch" => "The workspace for this thread is unavailable.",
-        NoeAgentEngine.RunnerUnavailable => "The machine that runs this project's work is unavailable, so nothing was changed. Check its connection, then try again.",
+        NoeAgentEngine.RepositoryUnavailable => "The server that holds this project's repository is unavailable, so nothing was changed. Check it on the Fleet page, then try again.",
         "invalid_audio_attachment" or "invalid_attachment" => "An attachment could not be read.",
         nameof(NoeModelErrorKind.Transient) =>
             "The connection to the model was lost and trying again did not help. Send a message to continue from here.",
