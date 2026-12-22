@@ -48,6 +48,7 @@ public sealed class NoeStylesheetBundle
         "/css/app-shell.css",
         "/css/side-pane.css",
         "/css/agents.css",
+        "/css/code-workspace.css",
         "/css/fleet-ops.css",
     ];
 

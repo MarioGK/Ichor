@@ -33,19 +33,8 @@
                 <MissionChecklistDrawer Snapshot="@Board" Clock="@SampleTime" Expanded="true" Docked="true" Showcase="true" />
                 break;
             case "Code":
-                <h2 class="noe-showcase-panel__title"><NoeIcon Name="folder" Size="NoeSize.Sm" />Project files</h2>
-                <ul class="noe-showcase-panel__files" aria-label="Sample files">
-                    @foreach (var file in Files)
-                    {
-                        <li>
-                            <BbButton Variant="ButtonVariant.Ghost" Size="ButtonSize.Small" Class="noe-showcase-panel__file"
-                                      aria-pressed="@(_file == file.Key ? "true" : "false")" OnClick="() => _file = file.Key">
-                                <NoeIcon Name="file-code" Size="NoeSize.Xs" /><span>@file.Key</span>
-                            </BbButton>
-                        </li>
-                    }
-                </ul>
-                @CodeBlock("noe-showcase-file", Files[_file], "Copy file contents")
+                <CodeWorkspace Files="FileNames" Documents="_open" Active="_document" Changed="@([SearchFile])" DraftPrefix="demo|" ReadOnlyNote="@(static _ => "Read-only demo")"
+                               OnOpen="@((string path) => Open(path))" OnClose="@((string path) => Close(path))" />
                 break;
             case "Diffs":
                 <div class="noe-showcase-panel__head">
@@ -140,14 +129,138 @@ Keep the fallback while reviewing launch.</code></pre>
         ];
     }
 
-    /// <summary>A read-only code block with a working copy button (the only live action in the Demo pane).</summary>
-    private static RenderFragment CodeBlock(string id, string source, string copyLabel) => __builder =>
+    private static readonly IReadOnlyDictionary<string, string> Files = new Dictionary<string, string>(StringComparer.Ordinal)
     {
-        <div class="noe-showcase-panel__codewrap">
-            <pre id="@id" class="noe-showcase-panel__code" tabindex="0"><code>@source</code></pre>
-            <NoeCopyButton Label="@copyLabel" Target="@id" IconOnly="true" Class="noe-showcase-panel__copy" />
-        </div>
+        [SearchFile] = """
+            using System.Collections.Frozen;
+
+            namespace Demo.Search;
+
+            /// <summary>Finds documents by the first letters of any word, best match first.</summary>
+            public sealed class SearchIndex
+            {
+                private const int MinPrefix = 2;
+                private readonly FrozenDictionary<string, Posting[]> _prefixes;
+
+                public SearchIndex(IEnumerable<Document> documents)
+                {
+                    _prefixes = documents
+                        .SelectMany(d => Tokenizer.Words(d.Title).Select(word => (word, d)))
+                        .SelectMany(p => Tokenizer.Prefixes(p.word, MinPrefix), (p, prefix) => (prefix, p.d))
+                        .GroupBy(p => p.prefix, p => new Posting(p.d.Id, p.d.Rank))
+                        .ToFrozenDictionary(g => g.Key, g => g.OrderByDescending(p => p.Rank).ToArray());
+                }
+
+                public IReadOnlyList<Posting> Find(string query, int limit = 20)
+                {
+                    var words = Tokenizer.Words(query);
+                    if (words.Length == 0)
+                        return [];
+
+                    // The last word is still being typed, so it may match any longer word.
+                    IEnumerable<Posting> hits = Lookup(words[^1]);
+                    foreach (var word in words[..^1])
+                        hits = hits.IntersectBy(Lookup(word).Select(p => p.Id), p => p.Id);
+
+                    return [.. hits.Take(limit)];
+                }
+
+                private Posting[] Lookup(string word) => _prefixes.GetValueOrDefault(word, []);
+            }
+
+            public readonly record struct Posting(string Id, double Rank);
+            """,
+        ["src/Tokenizer.cs"] = """
+            namespace Demo.Search;
+
+            internal static class Tokenizer
+            {
+                public static string[] Words(string text) =>
+                    text.ToLowerInvariant().Split([' ', '-', '_', '/', '.'], StringSplitOptions.RemoveEmptyEntries);
+
+                public static IEnumerable<string> Prefixes(string word, int min)
+                {
+                    for (var length = Math.Min(min, word.Length); length <= word.Length; length++)
+                        yield return word[..length];
+                }
+            }
+            """,
+        ["src/web/search-box.ts"] = """
+            const input = document.querySelector<HTMLInputElement>("#search")!;
+            let pending: AbortController | undefined;
+
+            input.addEventListener("input", async () => {
+              pending?.abort();
+              pending = new AbortController();
+              const response = await fetch(`/api/search?q=${encodeURIComponent(input.value)}`, { signal: pending.signal });
+              render(await response.json());
+            });
+
+            function render(results: { id: string; title: string }[]) {
+              document.querySelector("#results")!.replaceChildren(
+                ...results.map(({ id, title }) => Object.assign(document.createElement("a"), { href: `/docs/${id}`, textContent: title })),
+              );
+            }
+            """,
+        ["tests/SearchTests.cs"] = """
+            using Demo.Search;
+
+            public class SearchTests
+            {
+                private readonly SearchIndex _index = new([new("1", "Noe release notes", 0.9), new("2", "Search ranking", 0.7)]);
+
+                [Theory]
+                [InlineData("no")]
+                [InlineData("notes re")]
+                public void FindsPrefixMatches(string query) =>
+                    Assert.Equal("1", Assert.Single(_index.Find(query)).Id);
+
+                [Fact]
+                public void EmptyQueryFindsNothing() => Assert.Empty(_index.Find("  "));
+            }
+            """,
+        ["search.json"] = """
+            {
+              "minPrefix": 2,
+              "limit": 20,
+              "latencyBudgetMs": { "warm": 50, "cold": 180 }
+            }
+            """,
+        ["@bot/plans/search-release.md"] = """
+            # Instant search release
+
+            - [x] Build the prefix index
+            - [x] Compare ranking and latency
+            - [ ] Review the rollout plan
+            """
     };
+
+    private static readonly string[] FileNames = [.. Files.Keys.Order(StringComparer.Ordinal)];
+    private List<NoeEditorDocument> _open = [Document(SearchFile), Document("tests/SearchTests.cs")];
+    private NoeEditorDocument? _document;
+
+    protected override void OnInitialized()
+    {
+        base.OnInitialized();
+        _document = _open[0];
+    }
+
+    private static NoeEditorDocument Document(string path) => new(path, NoeLanguages.FromPath(path), Files[path]);
+
+    private void Open(string path)
+    {
+        _document = _open.Find(d => d.Path == path);
+        if (_document is null)
+            _open.Add(_document = Document(path));
+    }
+
+    private void Close(string path)
+    {
+        var at = _open.FindIndex(d => d.Path == path);
+        _open.RemoveAt(at);
+        if (_document?.Path == path)
+            _document = _open.Count == 0 ? null : _open[Math.Min(at, _open.Count - 1)];
+    }
 
     private const string SearchFile = "src/SearchIndex.cs";
     private const string SampleOutput =
@@ -166,7 +279,6 @@ Keep the fallback while reviewing launch.</code></pre>
 
     private bool _full;
     private string _view = "Checklist";
-    private string _file = SearchFile;
     private bool _instructions;
 
     private static readonly (string Label, string Icon)[] Tabs =
@@ -177,12 +289,6 @@ Keep the fallback while reviewing launch.</code></pre>
         ("Routines", SidePane.TabIcon(NoeSidePaneTab.Routines))
     ];
 
-    private static readonly IReadOnlyDictionary<string, string> Files = new Dictionary<string, string>(StringComparer.Ordinal)
-    {
-        [SearchFile] = "public SearchResult[] Find(string query)\n{\n    return index.Find(query, limit: 20);\n}",
-        ["tests/SearchTests.cs"] = "[Fact]\npublic void FindsPrefixMatches()\n{\n    Assert.NotEmpty(Search.Find(\"noe\"));\n}",
-        ["@bot/plans/search-release.md"] = "# Instant search release\n\n- Build the prefix index\n- Compare ranking and latency\n- Review the rollout plan"
-    };
 
     private static readonly ProjectId DemoProject = new("showcase-instant-search");
     private static readonly DateTimeOffset SampleTime = new(2026, 12, 20, 12, 0, 0, TimeSpan.Zero);

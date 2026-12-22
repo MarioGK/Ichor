@@ -1737,21 +1737,6 @@ main[tabindex="-1"]:focus:not(:focus-visible) {
   box-shadow: none;
 }
 
-.noe-drive {
-  display: grid;
-  grid-template-columns: clamp(140px, 30%, 200px) minmax(0, 1fr);
-  gap: var(--noe-space-3);
-  min-height: 0;
-}
-
-.noe-drive__tree {
-  display: flex;
-  flex-direction: column;
-  gap: var(--noe-space-1-5);
-  min-width: 0;
-}
-
-.noe-drive__tree ul,
 .noe-diffs__files {
   display: flex;
   flex-direction: column;
@@ -1759,51 +1744,6 @@ main[tabindex="-1"]:focus:not(:focus-visible) {
   margin: 0;
   padding: 0;
   list-style: none;
-}
-
-.noe-drive__treehead {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-}
-
-.noe-drive__new {
-  display: flex;
-  flex-direction: column;
-  gap: var(--noe-space-1);
-}
-
-.noe-drive__file {
-  display: block;
-  width: 100%;
-  min-height: 28px;
-  padding: 0 var(--noe-space-2);
-  overflow: hidden;
-  border-radius: var(--noe-radius-xs);
-  color: var(--noe-text-muted);
-  font-size: 12px;
-  text-align: left;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-}
-
-.noe-drive__file:hover,
-.noe-drive__file.is-active {
-  background: var(--noe-surface-3);
-  color: var(--noe-text);
-}
-
-.noe-drive__editor {
-  min-width: 0;
-  container-type: inline-size;
-}
-
-@container (max-width: 540px) {
-  .noe-drive__editor .noe-monaco__path { flex: 1 1 65%; white-space: normal; overflow-wrap: anywhere; }
-  .noe-drive__editor .noe-monaco__spacer { flex-basis: 100%; height: 0; }
-  .noe-drive__editor .noe-monaco__langpick { margin-right: auto; }
-  .noe-drive__editor .noe-monaco__kbd { display: none; }
-  .noe-drive__editor .noe-monaco__toolbar .noe-btn[aria-pressed="true"] { background: var(--noe-surface-3); }
 }
 
 .noe-diffs {
@@ -2213,9 +2153,6 @@ main[tabindex="-1"]:focus:not(:focus-visible) {
     padding: var(--noe-space-4) var(--noe-space-3) var(--noe-space-10);
   }
 
-  .noe-drive {
-    grid-template-columns: minmax(0, 1fr);
-  }
 }
 
 @media (max-width: 600px) {
@@ -2229,16 +2166,14 @@ main[tabindex="-1"]:focus:not(:focus-visible) {
   }
 }
 
-
 /* 44px touch targets on touch screens and narrow viewports. */
 @media (pointer: coarse), (max-width: 900px) {
   .noe-blz-touch,
-  .noe-blz-touch.noe-btn,
-  .noe-sidepane__tab,
-  .noe-settings__tab,
-  .noe-drive__file,
-  .noe-palette__item,
-  .noe-mstep__jump {
+.noe-blz-touch.noe-btn,
+.noe-sidepane__tab,
+.noe-settings__tab,
+.noe-palette__item,
+.noe-mstep__jump {
     min-height: 44px;
   }
 
@@ -2298,5 +2233,4 @@ main[tabindex="-1"]:focus:not(:focus-visible) {
     flex: 0 0 1rem;
     border-radius: 3px;
 }
-
 

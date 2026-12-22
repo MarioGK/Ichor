@@ -1,51 +1,39 @@
 @using Noe.Web.Blazor.Adapters
 
-@* Code / Drive: full-text search across the project's files (live hosts only). Hits lead with their file-type icon, show the
-   path and line, and highlight the searched text. side-pane.css *@
-<details class="noe-csearch">
-    <summary class="noe-csearch__summary noe-blz-touch">
-        <NoeIcon Name="chevron-right" Size="NoeSize.Xs" Class="noe-csearch__chevron" />
-        <NoeIcon Name="text-search" Size="NoeSize.Xs" />Search file contents
-    </summary>
+@* The code editor's Search view: full-text search across the project's files (live hosts only). Hits are grouped by file,
+   highlight the searched text and open at their line. code-workspace.css *@
+<div class="noe-csearch">
     <form class="noe-csearch__form" @onsubmit="SearchAsync" @onsubmit:preventDefault>
-        <BbInputGroup Class="noe-csearch__field">
-            <BbInputGroupAddon><NoeIcon Name="search" Size="NoeSize.Xs" /></BbInputGroupAddon>
-            <BbInputGroupInput Type="InputType.Search" AriaLabel="Text to find in project files" Placeholder="Find text" maxlength="120"
-                               Required="true" autocomplete="off" spellcheck="false" UpdateTiming="UpdateTiming.Immediate" @bind-Value="_query" />
-        </BbInputGroup>
-        <BbButton Type="ButtonType.Submit" Variant="ButtonVariant.Outline" Size="ButtonSize.Small" Class="noe-blz-touch"
+        <BbInput Type="InputType.Search" Class="noe-ide__input" AriaLabel="Text to find in project files" Placeholder="Search in files" maxlength="120"
+                 Required="true" autocomplete="off" spellcheck="false" UpdateTiming="UpdateTiming.Immediate" @bind-Value="_query" />
+        <BbButton Type="ButtonType.Submit" Variant="ButtonVariant.Outline" Size="ButtonSize.Small" Class="noe-dt-btn"
                   Loading="_searching" Disabled="@string.IsNullOrWhiteSpace(_query)">Search</BbButton>
     </form>
-    <div class="noe-csearch__status" role="status">
-        @if (_searching)
-        {
-            <span><BbSpinner Size="SpinnerSize.Small" />Searching files…</span>
-        }
-        else if (_matches is { Count: 0 })
-        {
-            <span><NoeIcon Name="search-x" Size="NoeSize.Xs" />No matches in the files searched.</span>
-        }
-        else if (_matches is { } matches)
-        {
-            <span><NoeIcon Name="circle-check" Size="NoeSize.Xs" />@matches.Count @(matches.Count == 1 ? "match" : "matches")</span>
-        }
-    </div>
-    @if (_matches is { Count: > 0 })
+    <div class="noe-csearch__status" role="status">@(_searching ? "Searching…" : _matches switch
+    {
+        null => null,
+        [] => "No matches",
+        [_] => "1 match",
+        var found => $"{found.Count} matches"
+    })</div>
+    @if (_matches is { Count: > 0 } matches)
     {
         <ul class="noe-csearch__results" role="list">
-            @foreach (var item in _matches)
+            @foreach (var file in matches.GroupBy(static m => m.Path))
             {
+                var slash = file.Key.LastIndexOf('/');
                 <li>
-                    <button type="button" class="noe-csearch__hit" @onclick="() => OpenFile.InvokeAsync(item.Path)" title="@($"{item.Path}:{item.Line}")">
-                        <NoeIcon Name="@SidePane.FileIcon(item.Path)" Size="NoeSize.Xs" Class="noe-csearch__fileicon" />
-                        <span class="noe-csearch__body">
-                            <span class="noe-csearch__pathrow">
-                                <span class="noe-csearch__path noe-blz-mono">@item.Path</span>
-                                <span class="noe-csearch__line noe-blz-mono noe-num">:@item.Line</span>
-                            </span>
-                            <span class="noe-csearch__text">@foreach (var (text, hit) in Highlight(item.Text, _searched))
+                    <div class="noe-csearch__file" title="@file.Key">
+                        <NoeIcon Name="@SidePane.FileIcon(file.Key)" Size="NoeSize.Xs" Class="noe-dt-filetype" data-ext="@DevtoolsIcons.Extension(file.Key)" />
+                        <span class="noe-ide__name">@file.Key[(slash + 1)..]</span>
+                        <span class="noe-ide__dir">@(slash > 0 ? file.Key[..slash] : null)</span>
+                    </div>
+                    @foreach (var hit in file)
+                    {
+                        <button type="button" class="noe-csearch__hit" title="@($"{hit.Path}:{hit.Line}")" @onclick="() => OpenHit.InvokeAsync(hit)">
+                            @foreach (var (text, match) in Highlight(hit.Text.TrimStart(), _searched))
                             {
-                                if (hit)
+                                if (match)
                                 {
                                     <mark class="noe-csearch__mark">@text</mark>
                                 }
@@ -53,17 +41,17 @@
                                 {
                                     <text>@text</text>
                                 }
-                            }</span>
-                        </span>
-                    </button>
+                            }
+                        </button>
+                    }
                 </li>
             }
         </ul>
     }
-</details>
+</div>
 
 @code {
-    [Parameter] public EventCallback<string> OpenFile { get; set; }
+    [Parameter] public EventCallback<ProjectContentMatch> OpenHit { get; set; }
     private readonly CancellationTokenSource _lifetime = new();
     private IReadOnlyList<ProjectContentMatch>? _matches;
     private string _query = "";

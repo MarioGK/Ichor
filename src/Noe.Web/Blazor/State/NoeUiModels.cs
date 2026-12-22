@@ -67,7 +67,7 @@ public enum NoeSidePaneTab
 }
 
 /// <summary>A document opened in the Code / Drive Monaco editor ("Open in Monaco", "Edit in Monaco", New File).</summary>
-public sealed record NoeEditorDocument(string Path, string Language, string Content, string? Origin = null, int?[]? SourceLines = null);
+public sealed record NoeEditorDocument(string Path, string Language, string Content, string? Origin = null, int?[]? SourceLines = null, int? Line = null);
 
 public sealed record NoeRepoDraft(string Alias, string LocalPath, string Branch = "main");
 
@@ -145,6 +145,27 @@ public static class NoeLanguages
         ("dockerfile", "Dockerfile"),
         ("css", "CSS"),
         ("html", "HTML"),
+        ("xml", "XML"),
+        ("scss", "SCSS"),
+        ("less", "Less"),
+        ("python", "Python"),
+        ("go", "Go"),
+        ("rust", "Rust"),
+        ("java", "Java"),
+        ("kotlin", "Kotlin"),
+        ("swift", "Swift"),
+        ("dart", "Dart"),
+        ("scala", "Scala"),
+        ("cpp", "C / C++"),
+        ("php", "PHP"),
+        ("ruby", "Ruby"),
+        ("lua", "Lua"),
+        ("powershell", "PowerShell"),
+        ("bat", "Batch"),
+        ("graphql", "GraphQL"),
+        ("protobuf", "Protocol Buffers"),
+        ("hcl", "Terraform / HCL"),
+        ("ini", "TOML / INI"),
         ("plaintext", "Plain text")
     ];
 
@@ -164,7 +185,28 @@ public static class NoeLanguages
             "sh" or "bash" or "zsh" or "fish" or "shell" or "console" => "shell",
             "dockerfile" or "docker" => "dockerfile",
             "css" => "css",
-            "html" or "xml" or "svg" => "html",
+            "html" => "html",
+            "xml" or "svg" => "xml",
+            "py" or "python" => "python",
+            "go" or "golang" => "go",
+            "rs" or "rust" => "rust",
+            "java" => "java",
+            "kt" or "kotlin" => "kotlin",
+            "swift" => "swift",
+            "dart" => "dart",
+            "scala" => "scala",
+            "c" or "h" or "cpp" or "c++" or "cc" or "hpp" => "cpp",
+            "php" => "php",
+            "rb" or "ruby" => "ruby",
+            "lua" => "lua",
+            "ps1" or "pwsh" or "powershell" => "powershell",
+            "bat" or "cmd" => "bat",
+            "graphql" or "gql" => "graphql",
+            "proto" or "protobuf" => "protobuf",
+            "tf" or "hcl" or "terraform" => "hcl",
+            "toml" or "ini" => "ini",
+            "scss" => "scss",
+            "less" => "less",
             _ => "plaintext"
         };
     }
@@ -186,7 +228,15 @@ public static class NoeLanguages
             ".sql" => "sql",
             ".sh" or ".bash" or ".zsh" or ".fish" => "shell",
             ".css" => "css",
-            ".html" or ".htm" or ".xml" or ".svg" or ".csproj" or ".props" or ".targets" or ".slnx" => "html",
+            ".html" or ".htm" => "html",
+            ".xml" or ".svg" or ".csproj" or ".fsproj" or ".props" or ".targets" or ".slnx" or ".resx" or ".xaml" or ".axaml" => "xml",
+            ".toml" or ".ini" or ".editorconfig" or ".conf" or ".env" => "ini",
+            ".c" or ".h" or ".cc" or ".cpp" or ".hpp" => "cpp",
+            ".ps1" or ".psm1" => "powershell",
+            ".cmd" => "bat",
+            ".tf" or ".tfvars" => "hcl",
+            ".gql" => "graphql",
+            { Length: > 1 } other => FromFenceInfo(other[1..]),
             _ => "plaintext"
         };
     }

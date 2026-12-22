@@ -10,7 +10,13 @@ const FONT_FAMILY = '"JetBrains Mono", ui-monospace, "Cascadia Code", Menlo, Con
 const VALUE_CHUNK_SIZE = 20000;
 const LANGUAGES = new Set([
   "csharp", "markdown", "razor", "json", "yaml", "typescript", "javascript", "sql", "shell", "dockerfile", "css", "html", "plaintext",
+  "bat", "cpp", "dart", "go", "graphql", "hcl", "ini", "java", "kotlin", "less", "lua", "php", "powershell", "protobuf", "python",
+  "ruby", "rust", "scala", "scss", "swift", "xml",
 ]);
+/** An editor at least this wide shows the minimap. */
+const MINIMAP_WIDTH = 860;
+/** A code workspace narrower than this shows either its files or the editor. */
+const NARROW_WORKBENCH = 600;
 
 let monacoPromise = null;
 let themesDefined = false;
@@ -37,6 +43,9 @@ if (typeof document !== "undefined") {
 const valueReads = new Map();
 const colorized = new WeakMap();
 const drafts = new Map();
+/** Cursor, selection and scroll position per draft key, so switching between open files returns to the same place. */
+const viewStates = new Map();
+const workbenches = new Map();
 const DRAFT_STORAGE_PREFIX = "noe-draft:";
 const DRAFT_PERSIST_DELAY = 500;
 
@@ -336,7 +345,38 @@ function baseOptions(opts) {
     hideCursorInOverviewRuler: true,
     renderLineHighlightOnlyWhenFocus: true,
     scrollbar: { verticalScrollbarSize: 10, horizontalScrollbarSize: 10, useShadows: false, alwaysConsumeMouseWheel: false },
+    ...(opts.workbench ? {
+      stickyScroll: { enabled: true, maxLineCount: 3 },
+      guides: { bracketPairs: "active", indentation: true },
+      cursorSmoothCaretAnimation: "on",
+      occurrencesHighlight: "singleFile",
+      mouseWheelZoom: true,
+      padding: { top: 6, bottom: 6 },
+    } : null),
   };
+}
+
+/** Fills the status bar's "Ln 3, Col 5 (12 selected)". It changes on every key press, so it never goes through the server. */
+function trackPosition(host, editor, sourceLines) {
+  const label = host.closest(".noe-monaco")?.querySelector("[data-editor-position]");
+  if (!label) return null;
+  const update = () => {
+    const selection = editor.getSelection();
+    const at = editor.getPosition();
+    if (!at) return;
+    const selected = selection && !selection.isEmpty() ? editor.getModel()?.getValueLengthInRange(selection) ?? 0 : 0;
+    label.textContent = `Ln ${sourceLines?.[at.lineNumber - 1] ?? at.lineNumber}, Col ${at.column}${selected ? ` (${selected} selected)` : ""}`;
+  };
+  update();
+  return editor.onDidChangeCursorSelection(update);
+}
+
+export function goToLine(id, line) {
+  const editor = editors.get(id)?.editor;
+  if (!editor || !(line > 0)) return;
+  editor.setPosition({ lineNumber: line, column: 1 });
+  editor.revealLineInCenter(line);
+  editor.focus();
 }
 
 function observeSize(host, layout) {
@@ -383,7 +423,16 @@ export async function createEditor(host, dotnetRef, options) {
     draftTimer: 0,
     pendingConflict: false,
   };
-  entry.resize = observeSize(host, () => editor.layout());
+  const layout = () => {
+    editor.layout();
+    const minimap = Boolean(opts.workbench) && host.clientWidth >= MINIMAP_WIDTH;
+    if (minimap !== entry.minimap) {
+      entry.minimap = minimap;
+      editor.updateOptions({ minimap: { enabled: minimap, renderCharacters: false, maxColumn: 90 } });
+    }
+  };
+  entry.resize = observeSize(host, layout);
+  entry.position = trackPosition(host, editor, opts.sourceLines);
   entry.change = model.onDidChangeContent(() => {
     const dirty = model.getAlternativeVersionId() !== entry.savedVersion;
     if (dirty !== entry.dirty) {
@@ -417,20 +466,25 @@ export async function createEditor(host, dotnetRef, options) {
   entry.copyTarget = host.parentElement?.querySelector(".noe-monaco__fallback code");
   if (entry.copyTarget) entry.copyTarget.noeCopyValue = () => entry.model.getValue();
   editors.set(id, entry);
-  editor.layout();
+  layout();
 
   // Bring back unsaved typing from an earlier editor for the same draft key.
+  // Coming back to an open tab needs no notice; typing recovered after a reload does.
+  const sameVisit = drafts.has(entry.draftKey);
   const draft = readDraft(entry.draftKey);
   if (draft && !opts.readOnly) {
     if (draft.text === initial) clearDraft(entry.draftKey);
     else if (draft.base === initial) {
       replaceModelText(entry, draft.text, "noe-draft");
-      dotnetRef?.invokeMethodAsync("OnMonacoDraft", "restored").catch(() => {});
+      if (!sameVisit) dotnetRef?.invokeMethodAsync("OnMonacoDraft", "restored").catch(() => {});
     } else {
       entry.pendingConflict = true;
       dotnetRef?.invokeMethodAsync("OnMonacoDraft", "conflict").catch(() => {});
     }
   }
+  if (opts.focus) editor.focus();
+  if (opts.line) goToLine(id, opts.line);
+  else if (viewStates.has(entry.draftKey)) editor.restoreViewState(viewStates.get(entry.draftKey));
   return id;
 }
 
@@ -452,11 +506,6 @@ export function runAction(id, actionId) {
   if (!action) return false;
   action.run().catch(() => {});
   return true;
-}
-
-/** Rendered width of an element in CSS pixels (0 when absent). */
-export function elementWidth(element) {
-  return element?.getBoundingClientRect?.().width ?? 0;
 }
 
 export function getValue(id) {
@@ -567,11 +616,85 @@ export function dispose(id) {
   editors.delete(id);
   if (entry.copyTarget) delete entry.copyTarget.noeCopyValue;
   flushDraft(entry);
+  if (entry.draftKey) viewStates.set(entry.draftKey, entry.editor.saveViewState());
   entry.resize?.disconnect();
+  entry.position?.dispose();
   entry.change?.dispose();
   entry.contentSize?.dispose();
   entry.editor.dispose();
   entry.model.dispose();
+}
+
+// ---------------------------------------------------------------------------- code workspace (CodeWorkspace.razor)
+
+function workbenchCommand(event) {
+  if (!(event.ctrlKey || event.metaKey) || event.altKey) return null;
+  const key = event.key.toLowerCase();
+  if (key === "p" && !event.shiftKey) return "files";
+  if (key === "b" && !event.shiftKey) return "explorer";
+  return key === "f" && event.shiftKey ? "search" : null;
+}
+
+/** Arrow keys in the file tree: up and down move, right opens a folder, left closes it. */
+function moveInTree(root, event) {
+  const from = event.target;
+  const filter = from.closest?.(".noe-ide__filter");
+  if (!filter && !from.matches?.(".noe-ide__row")) return false;
+  const rows = [...root.querySelectorAll(".noe-ide__row")];
+  const at = rows.indexOf(from);
+  if (event.key === "ArrowDown") rows[at + 1]?.focus();
+  else if (event.key === "ArrowUp" && !filter) (rows[at - 1] ?? root.querySelector(".noe-ide__filter input"))?.focus();
+  else if (from.ariaExpanded === "false" && event.key === "ArrowRight") from.click();
+  else if (from.ariaExpanded === "true" && event.key === "ArrowLeft") from.click();
+  else return false;
+  return true;
+}
+
+/** Wires the workspace's keyboard shortcuts and tells the component when it gets narrow or wide. */
+export function attachWorkbench(root, dotnetRef) {
+  if (!root) return null;
+  const id = `noe-wb-${nextId++}`;
+  const listening = new AbortController();
+  root.addEventListener("keydown", (event) => {
+    const command = workbenchCommand(event);
+    if (command) dotnetRef.invokeMethodAsync("OnWorkbenchCommand", command).catch(() => {});
+    else if (!moveInTree(root, event)) return;
+    event.preventDefault();
+    event.stopPropagation();
+  }, { capture: true, signal: listening.signal });
+  // Middle-click closes a tab; without this the browser starts auto-scrolling instead.
+  root.addEventListener("mousedown", (event) => {
+    if (event.button === 1 && event.target.closest?.(".noe-ide__tab")) event.preventDefault();
+  }, { signal: listening.signal });
+  let narrow = null;
+  const measure = () => {
+    const width = root.clientWidth;
+    if (!width || narrow === width < NARROW_WORKBENCH) return;
+    narrow = width < NARROW_WORKBENCH;
+    dotnetRef.invokeMethodAsync("OnWorkbenchNarrow", narrow).catch(() => {});
+  };
+  const resize = observeSize(root, measure);
+  measure();
+  workbenches.set(id, { root, detach: () => { listening.abort(); resize?.disconnect(); } });
+  return id;
+}
+
+export function detachWorkbench(id) {
+  workbenches.get(id)?.detach();
+  workbenches.delete(id);
+}
+
+export function focusIn(id, selector) {
+  const element = workbenches.get(id)?.root.querySelector(selector);
+  element?.focus();
+  element?.select?.();
+}
+
+/** Scrolls the open file into view in the tree and in the tabs. */
+export function revealCurrent(id) {
+  for (const element of workbenches.get(id)?.root.querySelectorAll('[aria-current="true"]') ?? []) {
+    element.scrollIntoView({ block: "nearest", inline: "nearest" });
+  }
 }
 
 // ---------------------------------------------------------------------------- diff editor

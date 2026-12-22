@@ -1,5 +1,6 @@
 import { initPreferences } from "./noe-preferences.js";
 import "./noe-pwa.js";
+import { initSashes } from "./noe-sash.js";
 // Noe Blazor UI helpers (ES module, Blazor interop only): Ctrl+K palette shortcut,
 // sticky stream scroll, clipboard copy, mobile nav focus trap, composer Enter-to-send + draft persistence,
 // Blazor reconnect modal wiring, auto-refresh on new server build, service worker registration and the
@@ -60,6 +61,7 @@ function onGlobalKeyDown(event) {
 /** Called by MainLayout after first render. */
 export function init(dotnetRef) {
   initPreferences();
+  initSashes();
   paletteRef = dotnetRef ?? null;
   document.body.removeAttribute("data-enhance-nav");
   if (!copyHandlerInstalled) {

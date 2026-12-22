@@ -29,6 +29,7 @@ public sealed partial class NoeAppState : IAsyncDisposable
 {
     public const int MaxStreamEntries = 400;
     public const int MaxToasts = 4;
+    private const int MaxOpenDocuments = 12;
 
     private readonly IServiceProvider _services;
     private readonly ILogger _logger;
@@ -101,6 +102,9 @@ public sealed partial class NoeAppState : IAsyncDisposable
     public NoeSidePaneTab SidePaneTab { get; private set; } = NoeSidePaneTab.Checklist;
     public bool IsSidePaneOpen { get; private set; }
     public NoeEditorDocument? ActiveDocument { get; private set; }
+
+    /// <summary>The code editor's open files, in tab order. Instructions opened from a chat live in the Soul editor instead.</summary>
+    public IReadOnlyList<NoeEditorDocument> OpenDocuments { get; private set; } = [];
 
     public ProjectBotDigest? DigestFor(ProjectId projectId)
     {
@@ -327,6 +331,7 @@ public sealed partial class NoeAppState : IAsyncDisposable
         FocusedProject = null;
         BotModel = null;
         ActiveDocument = null;
+        OpenDocuments = [];
         IsSidePaneOpen = false;
         SidePaneTab = NoeSidePaneTab.Checklist;
         Volatile.Write(ref _stream, []);
@@ -1329,7 +1334,38 @@ public sealed partial class NoeAppState : IAsyncDisposable
     {
         ArgumentNullException.ThrowIfNull(document);
         ActiveDocument = document;
-        OpenSidePane(document.Language == "markdown" && document.Origin == "soul" ? NoeSidePaneTab.Soul : NoeSidePaneTab.Code);
+        if (document.Origin == "soul")
+        {
+            OpenSidePane(NoeSidePaneTab.Soul);
+            return;
+        }
+
+        var open = OpenDocuments.ToList();
+        var at = open.FindIndex(d => d.Path == document.Path);
+        if (at >= 0)
+            open[at] = document;
+        else
+            open.Add(document);
+        if (open.Count > MaxOpenDocuments)
+            open.RemoveAt(0);
+        OpenDocuments = open;
+        OpenSidePane(NoeSidePaneTab.Code);
+    }
+
+    /// <summary>Closes a file's tab. When it was the open one, returns the neighbour to show instead (null when none is left).</summary>
+    public NoeEditorDocument? CloseDocument(string path)
+    {
+        var open = OpenDocuments.ToList();
+        var at = open.FindIndex(d => d.Path == path);
+        if (at < 0)
+            return null;
+        open.RemoveAt(at);
+        OpenDocuments = open;
+        NoeEditorDocument? next = null;
+        if (ActiveDocument?.Path == path)
+            ActiveDocument = next = open.Count == 0 ? null : open[Math.Min(at, open.Count - 1)];
+        Notify(NoeStateArea.Editor);
+        return next;
     }
 
     public void ShowToast(string kind, string title, string? body, Func<Task>? undo = null)
