@@ -190,6 +190,57 @@ function wireBotPicker(form, signal) {
 
 const composers = new WeakMap();
 
+// The server-rendered box is replaced when the page becomes interactive. Remember what was typed into it until then.
+let early = null;
+function rememberEarly(area) {
+  if (!composers.has(area)) early = { path: location.pathname, value: area.value, caret: area.selectionStart };
+}
+document.querySelectorAll("[data-noe-composer] textarea").forEach(area => {
+  if (area.value !== area.defaultValue) rememberEarly(area);
+});
+document.addEventListener("input", event => {
+  if (event.target.matches?.("[data-noe-composer] textarea")) rememberEarly(event.target);
+}, true);
+
+const editable = element => element?.matches("input, textarea, select, [contenteditable]") === true;
+
+// Between the two boxes the page has focus. These keys are still the message, not page shortcuts.
+document.addEventListener("keydown", event => {
+  if (!early || early.path !== location.pathname || editable(event.target) || event.ctrlKey || event.metaKey || event.altKey) return;
+  if (event.key.length !== 1 && event.key !== "Backspace") return;
+  event.preventDefault();
+  event.stopImmediatePropagation();
+  const typed = event.key.length === 1 ? event.key : "";
+  const before = early.value.slice(0, typed ? early.caret : Math.max(0, early.caret - 1));
+  early.value = before + typed + early.value.slice(early.caret);
+  early.caret = before.length + typed.length;
+}, true);
+
+/** Puts the remembered text into the interactive box and reports it like any other edit. */
+function replayEarly(area) {
+  const typed = early;
+  early = null;
+  if (!typed || typed.path !== location.pathname) return false;
+  area.value = typed.value;
+  area.setSelectionRange(typed.caret, typed.caret);
+  if (!editable(document.activeElement)) {
+    area.focus({ preventScroll: true });
+    // The router focuses the page heading once the page is ready. The writer keeps the box.
+    document.addEventListener("focusin", event => {
+      if (event.target.matches("h1")) area.focus({ preventScroll: true });
+    }, { signal: AbortSignal.timeout(1500) });
+  }
+  // BbTextarea listens a little later than this; it then defines its own value property (text-input.js).
+  const deadline = performance.now() + 3000;
+  const report = () => {
+    if (!area.isConnected) return;
+    if (Object.hasOwn(area, "value") || performance.now() > deadline) area.dispatchEvent(new Event("input", { bubbles: true }));
+    else requestAnimationFrame(report);
+  };
+  report();
+  return true;
+}
+
 function draftKey(scope) {
   return DRAFT_PREFIX + (scope || location.pathname);
 }
@@ -252,6 +303,7 @@ export function bindComposer(area, dotnetRef, scope) {
   area.addEventListener("input", onInput);
   composers.set(area, entry);
   area.dataset.composerReady = "true";
+  if (replayEarly(area)) return null;
   let draft = null;
   try {
     draft = sessionStorage.getItem(key);
