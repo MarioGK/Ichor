@@ -14,14 +14,7 @@
             .OrderByDescending(entry => entry.OccurredAt)
             .GroupBy(entry => LocalTime.Date(entry.OccurredAt)).ToArray();
         <div class="audit-filters">
-            <BbField>
-                <BbFieldLabel For="noe-audit-search">Search audit log</BbFieldLabel>
-                <div class="noe-settings__searchfield">
-                    <NoeIcon Name="search" Size="NoeSize.Sm" />
-                    <BbInput Id="noe-audit-search" Type="InputType.Search" Placeholder="Action, target, or actor" maxlength="160"
-                             UpdateTiming="UpdateTiming.Immediate" @bind-Value="_query" />
-                </div>
-            </BbField>
+            <SettingsSearch Id="noe-audit-search" Label="Search audit log" Placeholder="Action, target, or actor" @bind-Value="_query" />
             <BbField>
                 <BbFieldLabel For="noe-audit-outcome" Class="noe-settings__iconlabel"><NoeIcon Name="filter" Size="NoeSize.Xs" />Outcome</BbFieldLabel>
                 <BbNativeSelect TValue="string" Id="noe-audit-outcome" Value="@_outcome" ValueChanged="@(value => _outcome = value ?? string.Empty)">

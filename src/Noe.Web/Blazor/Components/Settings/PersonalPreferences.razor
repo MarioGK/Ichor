@@ -1,64 +1,48 @@
 @* Browser-local preferences. noe-preferences.js owns the values: it fills every [data-preference] select and saves changes. *@
-<BbCard Class="noe-bbcard noe-settings-card noe-settings-card--half" role="region" aria-label="Personal preferences" data-settings-card="chat">
-    <BbCardHeader Class="noe-settings-card__header">
-        <span class="noe-settings-card__icon" aria-hidden="true"><NoeIcon Name="message-square" Size="NoeSize.Sm" /></span>
-        <div class="noe-settings-card__heading">
-            <BbCardTitle As="h2" Class="noe-settings-card__title">Chat and editor</BbCardTitle>
-            <BbCardDescription Class="noe-settings-card__description">Adjust how you read and write in Noe.</BbCardDescription>
-        </div>
-    </BbCardHeader>
-    <BbCardContent Class="noe-settings-card__content">
-        <div class="noe-settings__fields" @ref="_panel">
-            @foreach (var (name, label, icon, options) in ChatFields)
-            {
-                <BbField>
-                    <BbFieldLabel For="@($"noe-pref-{name}")" Class="noe-settings__iconlabel"><NoeIcon Name="@icon" Size="NoeSize.Xs" />@label</BbFieldLabel>
-                    <BbNativeSelect TValue="string" Id="@($"noe-pref-{name}")" data-preference="@name">
-                        @foreach (var (value, text) in options)
-                        {
-                            <option value="@value">@text</option>
-                        }
-                    </BbNativeSelect>
-                </BbField>
-            }
+<SettingsCard Icon="message-square" Title="Chat and editor" Half="true" role="region" aria-label="Personal preferences" Key="chat"
+              Description="Adjust how you read and write in Noe.">
+    <div class="noe-settings__fields" @ref="_panel">
+        @foreach (var (name, label, icon, options) in ChatFields)
+        {
             <BbField>
-                <BbFieldLabel For="noe-pref-fontSize" Class="noe-settings__iconlabel"><NoeIcon Name="type" Size="NoeSize.Xs" />Editor text size</BbFieldLabel>
-                <BbNativeSelect TValue="string" Id="noe-pref-fontSize" data-preference="fontSize">
-                    @foreach (var size in new[] { 12, 13, 14, 16, 18, 20 })
+                <BbFieldLabel For="@($"noe-pref-{name}")" Class="noe-settings__iconlabel"><NoeIcon Name="@icon" Size="NoeSize.Xs" />@label</BbFieldLabel>
+                <BbNativeSelect TValue="string" Id="@($"noe-pref-{name}")" data-preference="@name">
+                    @foreach (var (value, text) in options)
                     {
-                        <option value="@size" selected="@(size == 13)">@size px</option>
+                        <option value="@value">@text</option>
                     }
                 </BbNativeSelect>
             </BbField>
-        </div>
-    </BbCardContent>
-</BbCard>
+        }
+        <BbField>
+            <BbFieldLabel For="noe-pref-fontSize" Class="noe-settings__iconlabel"><NoeIcon Name="type" Size="NoeSize.Xs" />Editor text size</BbFieldLabel>
+            <BbNativeSelect TValue="string" Id="noe-pref-fontSize" data-preference="fontSize">
+                @foreach (var size in new[] { 12, 13, 14, 16, 18, 20 })
+                {
+                    <option value="@size" selected="@(size == 13)">@size px</option>
+                }
+            </BbNativeSelect>
+        </BbField>
+    </div>
+</SettingsCard>
 
-<BbCard Class="noe-bbcard noe-settings-card noe-settings-card--half" role="region" aria-label="Diff preferences" data-settings-card="diffs">
-    <BbCardHeader Class="noe-settings-card__header">
-        <span class="noe-settings-card__icon" aria-hidden="true"><NoeIcon Name="file-diff" Size="NoeSize.Sm" /></span>
-        <div class="noe-settings-card__heading">
-            <BbCardTitle As="h2" Class="noe-settings-card__title">Diffs</BbCardTitle>
-            <BbCardDescription Class="noe-settings-card__description">How changes appear in reviews and the editor.</BbCardDescription>
-        </div>
-    </BbCardHeader>
-    <BbCardContent Class="noe-settings-card__content">
-        <div class="noe-settings__fields" @ref="_diffPanel">
-            @foreach (var (name, label, icon, options) in DiffFields)
-            {
-                <BbField>
-                    <BbFieldLabel For="@($"noe-pref-{name}")" Class="noe-settings__iconlabel"><NoeIcon Name="@icon" Size="NoeSize.Xs" />@label</BbFieldLabel>
-                    <BbNativeSelect TValue="string" Id="@($"noe-pref-{name}")" data-preference="@name">
-                        @foreach (var (value, text) in options)
-                        {
-                            <option value="@value">@text</option>
-                        }
-                    </BbNativeSelect>
-                </BbField>
-            }
-        </div>
-    </BbCardContent>
-</BbCard>
+<SettingsCard Icon="file-diff" Title="Diffs" Half="true" role="region" aria-label="Diff preferences" Key="diffs"
+              Description="How changes appear in reviews and the editor.">
+    <div class="noe-settings__fields" @ref="_diffPanel">
+        @foreach (var (name, label, icon, options) in DiffFields)
+        {
+            <BbField>
+                <BbFieldLabel For="@($"noe-pref-{name}")" Class="noe-settings__iconlabel"><NoeIcon Name="@icon" Size="NoeSize.Xs" />@label</BbFieldLabel>
+                <BbNativeSelect TValue="string" Id="@($"noe-pref-{name}")" data-preference="@name">
+                    @foreach (var (value, text) in options)
+                    {
+                        <option value="@value">@text</option>
+                    }
+                </BbNativeSelect>
+            </BbField>
+        }
+    </div>
+</SettingsCard>
 
 @code {
     private ElementReference _panel;

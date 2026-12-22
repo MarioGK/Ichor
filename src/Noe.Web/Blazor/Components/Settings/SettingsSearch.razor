@@ -1,0 +1,19 @@
+@namespace Noe.Web.Blazor.Components.Settings
+@inherits ComponentBase
+@* A labelled search field with a leading search icon. *@
+<BbField>
+    <BbFieldLabel For="@Id">@Label</BbFieldLabel>
+    <BbInputGroup>
+        <BbInputGroupAddon><NoeIcon Name="search" Size="NoeSize.Sm" /></BbInputGroupAddon>
+        <BbInputGroupInput Id="@Id" Type="InputType.Search" Placeholder="@Placeholder" maxlength="160" UpdateTiming="UpdateTiming.Immediate"
+                           Value="@Value" ValueChanged="ValueChanged" />
+    </BbInputGroup>
+</BbField>
+
+@code {
+    [Parameter, EditorRequired] public string Id { get; set; } = string.Empty;
+    [Parameter, EditorRequired] public string Label { get; set; } = string.Empty;
+    [Parameter] public string? Placeholder { get; set; }
+    [Parameter] public string? Value { get; set; }
+    [Parameter] public EventCallback<string?> ValueChanged { get; set; }
+}

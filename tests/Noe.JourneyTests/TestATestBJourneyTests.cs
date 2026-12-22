@@ -35,7 +35,7 @@ public sealed class TestATestBJourneyTests
         Assert.True(doctor.GetProperty("chatConfigured").GetBoolean(), $"Host doctor chat not configured: {doctor}");
 
         // Stage 2: Create TestA (Haiku) and TestB (Luna) backed by real Git repositories.
-        string contractCode = "CONTRACT-" + Guid.NewGuid().ToString("N")[..10].ToUpperInvariant();
+        string contractNumber = "CONTRACT-" + Guid.NewGuid().ToString("N")[..10].ToUpperInvariant();
         string serviceAMarker = "SERVICE-A-" + Guid.NewGuid().ToString("N")[..8].ToUpperInvariant();
         string serviceBMarker = "SERVICE-B-" + Guid.NewGuid().ToString("N")[..8].ToUpperInvariant();
         string workerMarker = "WORKER-" + Guid.NewGuid().ToString("N")[..8].ToUpperInvariant();
@@ -48,7 +48,7 @@ public sealed class TestATestBJourneyTests
         var testB = await host.CreateGitProjectAsync("TestB", "testb", new Dictionary<string, string>
         {
             ["README.md"] = "# TestB\nBackend contract service.\n",
-            ["contract.txt"] = $"CONTRACT_CODE={contractCode}\n",
+            ["contract.txt"] = $"CONTRACT_NUMBER={contractNumber}\n",
         });
 
         await host.PinProjectBotModelAsync(testA.Slug, RealNoeHostHarness.ClaudeProviderKey, haiku, effort: "low");
@@ -100,8 +100,8 @@ public sealed class TestATestBJourneyTests
         await host.SendThreadMessageAsync(
             testB.BotThreadId,
             $"First call read_file on contract.txt. Next, call write_file to create service-b.txt containing both " +
-            $"'{serviceBMarker}' and the exact CONTRACT_CODE you read from contract.txt. " +
-            $"Do not return mode=\"text\" until write_file has succeeded; then reply with the exact CONTRACT_CODE.",
+            $"'{serviceBMarker}' and the exact CONTRACT_NUMBER you read from contract.txt. " +
+            $"Do not return mode=\"text\" until write_file has succeeded; then reply with the exact CONTRACT_NUMBER.",
             interactionMode: "build",
             reasoningEffort: "medium");
 
@@ -111,16 +111,16 @@ public sealed class TestATestBJourneyTests
         Assert.True(File.Exists(serviceBPath), $"Expected TestB (Luna) to create service-b.txt. Reply:\n{replyB}");
         string serviceBContent = await File.ReadAllTextAsync(serviceBPath);
         Assert.Contains(serviceBMarker, serviceBContent, StringComparison.Ordinal);
-        Assert.Contains(contractCode, serviceBContent, StringComparison.Ordinal);
-        Assert.Contains(contractCode, replyB, StringComparison.Ordinal);
+        Assert.Contains(contractNumber, serviceBContent, StringComparison.Ordinal);
+        Assert.Contains(contractNumber, replyB, StringComparison.Ordinal);
 
         // Stage 6: Cross-project peer bot collaboration: TestA (Haiku) asks TestB (Luna) for contract.txt!
         int aRepliesBeforePeer = CountAssistantMessages(afterBuildA);
         await host.SendThreadMessageAsync(
             testA.BotThreadId,
             "You do not have TestB's files. Use execute_tool with name 'bots.send' and arguments " +
-            "{\"project\":\"testb\",\"kind\":\"message\",\"text\":\"Please read contract.txt in TestB and reply with the exact CONTRACT_CODE value.\"} " +
-            "to ask project testb's bot for its CONTRACT_CODE. Then end your turn so its reply wakes you up, and once you receive its answer, include the exact CONTRACT_CODE in your reply.",
+            "{\"project\":\"testb\",\"kind\":\"message\",\"text\":\"Please read contract.txt in TestB and reply with the exact CONTRACT_NUMBER value.\"} " +
+            "to ask project testb's bot for its CONTRACT_NUMBER. Then end your turn so its reply wakes you up, and once you receive its answer, include the exact CONTRACT_NUMBER in your reply.",
             interactionMode: "build",
             reasoningEffort: "low");
 
@@ -140,11 +140,13 @@ public sealed class TestATestBJourneyTests
             string allA = string.Join("\n", page.Blocks
                 .Where(b => b.AuthorRole == "assistant" && !b.IsStreaming)
                 .Select(b => b.ContentMarkdown));
-            return allA.Contains(contractCode, StringComparison.Ordinal);
-        }, $"peer bot exchange TestA (Haiku) <-> TestB (Luna) delivering '{contractCode}'", TimeSpan.FromMinutes(5));
+            return allA.Contains(contractNumber, StringComparison.Ordinal);
+        }, $"peer bot exchange TestA (Haiku) <-> TestB (Luna) delivering '{contractNumber}'", TimeSpan.FromMinutes(5),
+            diagnose: async () => $"exchanges: {host.QueryMainDbScalar("SELECT group_concat(state) FROM app_bot_exchanges")}\n" +
+                $"{await host.DescribeBotChatAsync(testA)}\n{await host.DescribeBotChatAsync(testB)}");
 
         var afterPeerA = await host.WaitForBotIdleWithAssistantReplyAsync(testA, minAssistantMessages: aRepliesBeforePeer + 1);
-        Assert.Contains(contractCode,
+        Assert.Contains(contractNumber,
             string.Join("\n", afterPeerA.Blocks.Where(b => b.AuthorRole == "assistant").Select(b => b.ContentMarkdown)),
             StringComparison.Ordinal);
         Assert.True(Convert.ToInt64(host.QueryMainDbScalar(
@@ -200,10 +202,10 @@ public sealed class TestATestBJourneyTests
         var persistedB = await persistedReader.GetChatPageAsync(testB.ProjectId, testB.BotThreadId);
         Assert.NotNull(persistedA);
         Assert.NotNull(persistedB);
-        Assert.Contains(contractCode,
+        Assert.Contains(contractNumber,
             string.Join("\n", persistedA!.Blocks.Where(b => b.AuthorRole == "assistant").Select(b => b.ContentMarkdown)),
             StringComparison.Ordinal);
-        Assert.Contains(contractCode,
+        Assert.Contains(contractNumber,
             string.Join("\n", persistedB!.Blocks.Where(b => b.AuthorRole == "assistant").Select(b => b.ContentMarkdown)),
             StringComparison.Ordinal);
 

@@ -29,15 +29,17 @@ function notificationRegistration() {
   return navigator.serviceWorker?.getRegistration("/");
 }
 
-export function bindPreferences(button, status) {
-  if (initialized.has(button)) return;
+export function bindPreferences(host, status) {
+  const button = host?.querySelector("button");
+  const label = button?.querySelector("[data-label]") ?? button;
+  if (!button || initialized.has(button)) return;
   initialized.add(button);
   const sync = () => {
     const enabled = optedIn();
     const supported = notificationSupported();
     const blocked = supported && Notification.permission === "denied";
     button.disabled = !enabled && (!supported || blocked);
-    button.textContent = enabled ? "Turn off alerts" : "Enable alerts";
+    label.textContent = enabled ? "Turn off alerts" : "Enable alerts";
     status.textContent = !supported ? "This browser does not support Noe alerts."
       : blocked ? "Notifications are blocked in your browser settings."
       : enabled && Notification.permission === "granted" ? "Alerts are on for this device."

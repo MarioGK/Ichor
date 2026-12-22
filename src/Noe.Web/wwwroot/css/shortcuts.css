@@ -522,7 +522,7 @@
   }
 
   .noe-shortcuts-dialog__row {
-    grid-template-columns: minmax(0, 1fr) minmax(8.5rem, 42%);
+    grid-template-columns: minmax(0, 1fr) minmax(10.5rem, 46%);
     gap: var(--noe-space-2);
     padding-inline: 0;
   }

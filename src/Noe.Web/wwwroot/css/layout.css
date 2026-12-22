@@ -123,7 +123,7 @@
 
 .noe-grid-auto {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(min(100%, 16rem), 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, var(--noe-grid-min, 16rem)), 1fr));
   gap: var(--noe-space-3);
   min-width: 0;
 }
@@ -144,7 +144,7 @@
 .noe-bbcard { min-width: 0; }
 .noe-bbcard > :where(div) { padding: var(--noe-card-py) var(--noe-card-px); }
 .noe-bbcard > :where(div + div) { padding-top: 0; }
-.noe-bbcard :where(h3) { font-size: var(--noe-text-lg); font-weight: 600; letter-spacing: 0; line-height: var(--noe-leading-tight); }
+.noe-bbcard :where(h2, h3) { font-size: var(--noe-text-lg); font-weight: 600; letter-spacing: 0; line-height: var(--noe-leading-tight); }
 
 /* Phones: action rows become full-width, buttons share the row evenly. */
 @media (max-width: 767px) {

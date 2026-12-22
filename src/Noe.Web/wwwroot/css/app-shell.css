@@ -1,4 +1,4 @@
-/* App shell (MainLayout, InboxProject, TeamSwitcher, NewProjectModal, NoeToastRegion, NotFoundPage).
+/* App shell (MainLayout, InboxProject, TeamSwitcher, NewProjectModal, NewWorkspaceModal, NoeToastRegion, NotFoundPage).
    Loads after the feature sheets, so these rules are the shell's single source of truth.
 
    Layout contract
@@ -100,8 +100,7 @@
   color: var(--noe-text);
 }
 
-.noe-rail-row:focus-visible,
-.noe-rail-gear:focus-visible {
+.noe-rail-row:focus-visible {
   outline: 2px solid var(--noe-focus-ring);
   outline-offset: -2px;
 }
@@ -403,34 +402,13 @@
   border-top: 1px solid var(--noe-border);
 }
 
-.noe-app__footer .noe-team {
+.noe-rail__top .noe-team {
   flex: 1 1 auto;
   min-width: 0;
 }
 
-.noe-rail-gearwrap,
-.noe-rail-gearwrap > span {
-  display: inline-flex;
-  flex: none;
-}
-
-.noe-rail-gear {
-  display: inline-grid;
-  place-items: center;
-  width: 36px;
-  height: 36px;
-  border-radius: var(--noe-radius-sm);
-  color: var(--noe-text-muted);
-}
-
-.noe-rail-gear:hover {
-  background: var(--noe-surface-hover);
-  color: var(--noe-text);
-}
-
-.noe-rail-gear.is-active {
-  background: var(--noe-surface-3);
-  color: var(--noe-text);
+.noe-rail-settings {
+  flex: 1 1 auto;
 }
 
 /* ----------------------------------------------------------------------------------------------- team switcher */
@@ -590,16 +568,6 @@
   margin: 0;
 }
 
-.noe-team__create {
-  display: flex;
-  gap: var(--noe-space-2);
-}
-
-.noe-team__input {
-  flex: 1 1 auto;
-  min-width: 0;
-}
-
 /* Account rows under the team list: settings and sign-out, icon-led like menu items. */
 .noe-team__menu {
   display: flex;
@@ -654,6 +622,14 @@
   min-width: 0;
 }
 
+.noe-team__new {
+  color: var(--noe-text);
+}
+
+.noe-team__new > .noe-icon {
+  color: var(--noe-action);
+}
+
 .noe-team__signout:hover > .noe-icon {
   color: var(--noe-status-failed);
 }
@@ -672,6 +648,10 @@
   border-color: var(--noe-border-strong);
   border-radius: var(--noe-radius-lg);
   background: var(--noe-surface-3);
+}
+
+.noe-newspace {
+  max-width: 28rem;
 }
 
 .noe-newproj__header {
@@ -1170,7 +1150,6 @@
   }
 
   .noe-project-toggle,
-  .noe-rail-gear,
   .noe-blz-toast__close {
     width: 44px;
     height: 44px;
@@ -1318,8 +1297,7 @@
     font-size: var(--noe-text-body);
   }
 
-  .noe-project-toggle,
-  .noe-rail-gear {
+  .noe-project-toggle {
     width: 44px;
     height: 44px;
     min-height: 44px;

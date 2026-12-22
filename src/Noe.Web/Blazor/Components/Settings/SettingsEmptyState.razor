@@ -1,12 +1,12 @@
 @namespace Noe.Web.Blazor.Components.Settings
 @inherits ComponentBase
 @* A quiet, actionable empty state for a settings card: what is missing, why it matters and the next step. *@
-<BbEmpty Title="@Title" Description="@Body" Size="EmptySize.Small" Class="noe-settings__empty" role="note" data-empty="@Kind">
-    <Icon><span class="noe-settings__emptyicon" aria-hidden="true"><NoeIcon Name="@Icon" Size="NoeSize.Sm" /></span></Icon>
+<BbEmpty Title="@Title" Description="@Body" Size="EmptySize.Small" role="note" data-empty="@Kind">
+    <Icon><NoeIcon Name="@Icon" Size="NoeSize.Lg" /></Icon>
     <ChildContent>
         @if (ChildContent is not null)
         {
-            <div class="noe-settings__emptyactions">@ChildContent</div>
+            <div class="noe-cluster">@ChildContent</div>
         }
     </ChildContent>
 </BbEmpty>

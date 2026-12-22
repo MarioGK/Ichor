@@ -3,24 +3,18 @@
 
 @if (_viewer is not null)
 {
-    <BbCard Class="noe-bbcard noe-settings-card noe-fleet__enrollment" role="region" aria-label="Server setup">
-        <BbCardHeader Class="noe-settings-card__header">
-            <span class="noe-settings-card__icon" aria-hidden="true"><NoeIcon Name="server" Size="NoeSize.Sm" /></span>
-            <div class="noe-settings-card__heading">
-                <BbCardTitle As="h2" Class="noe-settings-card__title">Server setup</BbCardTitle>
-                <BbCardDescription Class="noe-settings-card__description">Noe runs all work on connected servers and spreads it by free memory and CPU. Register a server, pair it, then start the worker on it.</BbCardDescription>
-            </div>
+    <SettingsCard Icon="server" Title="Server setup" Class="noe-fleet__enrollment" role="region" aria-label="Server setup"
+                  Description="Noe runs all work on connected servers and spreads it by free memory and CPU. Register a server, pair it, then start the worker on it.">
+        <Actions>
             @if (_viewer.Role == WorkspaceRole.Owner && !_adding && _servers.Count > 0)
             {
-                <BbCardAction Class="noe-settings-card__actions">
-                    <BbButton Class="noe-blz-touch" OnClick="() => _adding = true"><NoeIcon Name="plus" Size="NoeSize.Sm" />Add server</BbButton>
-                </BbCardAction>
+                <BbButton Class="noe-blz-touch" OnClick="() => _adding = true"><NoeIcon Name="plus" Size="NoeSize.Sm" />Add server</BbButton>
             }
-        </BbCardHeader>
-        <BbCardContent Class="noe-settings-card__content">
+        </Actions>
+        <ChildContent>
             @if (_error is not null)
             {
-                <BbAlert Variant="AlertVariant.Danger" Class="noe-settings__alert" role="alert">
+                <BbAlert Variant="AlertVariant.Danger" role="alert">
                     <Icon><NoeIcon Name="circle-alert" Size="NoeSize.Sm" /></Icon>
                     <ChildContent><BbAlertDescription>@_error</BbAlertDescription></ChildContent>
                 </BbAlert>
@@ -31,8 +25,8 @@
             }
             @if (_adding)
             {
-                <form class="noe-settings__form" @onsubmit="AddAsync" @onsubmit:preventDefault>
-                    <div class="noe-fleet__setupfields">
+                <form class="noe-settings__form noe-stack" @onsubmit="AddAsync" @onsubmit:preventDefault>
+                    <div class="noe-settings__fields">
                         <BbField>
                             <BbFieldLabel For="noe-fleet-kind">Connection</BbFieldLabel>
                             <BbNativeSelect TValue="FleetConnectionKind" Id="noe-fleet-kind" @bind-Value="_kind">
@@ -76,24 +70,24 @@
                     }
                 </SettingsEmptyState>
             }
+            @if (_servers.Count > 0)
+            {
+            <BbAccordion Type="AccordionType.Multiple" @bind-Value="_open">
             @foreach (var server in _servers)
             {
-                <details class="noe-fleet__setupserver" @key="server.Id" open="@(server.Id == _newId)">
-                    <summary>
-                        <span class="noe-settings__rowicon" aria-hidden="true"><NoeIcon Name="server" Size="NoeSize.Sm" /></span>
-                        <span class="noe-fleet__setupname">
-                            <strong>@server.Name</strong>
-                            <span class="noe-settings__meta">
-                                <span class="noe-settings__metaitem"><NoeIcon Name="@MethodIcon(server.Kind)" Size="NoeSize.Xs" />@MethodName(server.Kind)</span>
-                                <span class="noe-blz-mono noe-settings__truncate" title="@server.Host">@server.Host</span>
-                            </span>
+                <BbAccordionItem Value="@server.Id" @key="server.Id">
+                    <BbAccordionTrigger>
+                        <span class="noe-settings__iconlabel"><NoeIcon Name="server" Size="NoeSize.Sm" />@server.Name</span>
+                        <span class="noe-settings__meta">
+                            <span class="noe-settings__metaitem"><NoeIcon Name="@MethodIcon(server.Kind)" Size="NoeSize.Xs" />@MethodName(server.Kind)</span>
+                            <span class="noe-blz-mono noe-settings__truncate" title="@server.Host">@server.Host</span>
                         </span>
                         <SettingsStatusBadge Tone="@(Works(server) ? "success" : "pending")">@(Works(server) ? "Runs work" : server.Paired ? "Paired, no worker" : "Registered")</SettingsStatusBadge>
-                        <NoeIcon Name="chevron-down" Size="NoeSize.Xs" Class="noe-fleet__setupchevron" />
-                    </summary>
-                    <div class="noe-fleet__setupbody">
+                    </BbAccordionTrigger>
+                    <BbAccordionContent ForceMount="false">
+                    <div class="noe-stack">
                         <p class="noe-help">@MethodHelp(server.Kind)</p>
-                        <div class="noe-fleet__setupcmd">
+                        <div class="noe-settings__cmd">
                             <code>@SshCommand(server)</code><NoeCopyButton Label="Copy SSH command" />
                         </div>
                         @if (server.Paired)
@@ -105,7 +99,7 @@
                             @if (!server.Paired)
                             {
                                 <p>On the server, use the <a href="https://github.com/MarioGK/Noe/blob/main/scripts/noe-fleet-report.py" target="_blank" rel="noopener noreferrer">Noe reporter</a> to create this server's key.</p>
-                                <div class="noe-fleet__setupcmd">
+                                <div class="noe-settings__cmd">
                                     <code>python3 noe-fleet-report.py --init --key-file ~/.config/noe/monitor.key</code><NoeCopyButton Label="Copy setup command" />
                                 </div>
                                 <form class="noe-fleet__pair" @onsubmit="() => PairAsync(server.Id)" @onsubmit:preventDefault>
@@ -119,29 +113,32 @@
                                 </form>
                             }
                             <p>Install the <a href="https://github.com/MarioGK/Noe/blob/main/scripts/noe-worker.py" target="_blank" rel="noopener noreferrer">Noe worker</a> with your private Noe HTTPS address. It starts at boot, updates itself with Noe, and needs the ASP.NET Core 11 runtime plus the Claude Code or Codex CLI. The server receives project files and short-lived sign-ins, so only pair machines you trust.</p>
-                            <div class="noe-fleet__setupcmd">
+                            <div class="noe-settings__cmd">
                                 <code>python3 noe-worker.py install --key-file ~/.config/noe/monitor.key --url https://YOUR_PRIVATE_NOE_HOST</code><NoeCopyButton Label="Copy worker command" />
                             </div>
                             <p>To only monitor it, run the reporter instead.</p>
-                            <div class="noe-fleet__setupcmd">
+                            <div class="noe-settings__cmd">
                                 <code>python3 noe-fleet-report.py --key-file ~/.config/noe/monitor.key --url https://YOUR_PRIVATE_NOE_HOST --loop</code><NoeCopyButton Label="Copy monitoring command" />
                             </div>
-                            <div class="noe-settings__formactions noe-settings__formactions--start">
-                                <BbButton Variant="ButtonVariant.Ghost" Class="noe-blz-touch noe-settings__danger" OnClick="() => _removeId = server.Id">
+                            <div class="noe-cluster">
+                                <BbButton Variant="ButtonVariant.Ghost" Class="noe-blz-touch" OnClick="() => _removeId = server.Id">
                                     <NoeIcon Name="trash-2" Size="NoeSize.Xs" />Remove…
                                 </BbButton>
                             </div>
                         }
                     </div>
-                </details>
+                    </BbAccordionContent>
+                </BbAccordionItem>
             }
-        </BbCardContent>
-    </BbCard>
+            </BbAccordion>
+            }
+        </ChildContent>
+    </SettingsCard>
 
     <BbAlertDialog Open="@(_removeId is not null)" OpenChanged="@(open => { if (!open && !_busy) _removeId = null; })">
-        <BbAlertDialogContent Class="noe-settings-confirm">
+        <BbAlertDialogContent>
             <BbAlertDialogHeader>
-                <BbAlertDialogTitle Class="noe-settings-confirm__title"><span class="noe-settings-confirm__icon" aria-hidden="true"><NoeIcon Name="triangle-alert" Size="NoeSize.Sm" /></span>Remove this server?</BbAlertDialogTitle>
+                <BbAlertDialogTitle>Remove this server?</BbAlertDialogTitle>
                 <BbAlertDialogDescription>Remove this registration and revoke its key? The server stops running work for Noe. Its programs stay installed.</BbAlertDialogDescription>
             </BbAlertDialogHeader>
             <BbAlertDialogFooter>
@@ -161,7 +158,8 @@
     private FleetConnectionKind _kind;
     private string _name = "", _host = "", _user = "";
     private int _port = 22;
-    private string? _newId, _removeId, _error;
+    private HashSet<string> _open = [];
+    private string? _removeId, _error;
     private bool _adding, _busy;
 
     protected override async Task OnInitializedAsync()
@@ -199,7 +197,7 @@
     private Task AddAsync() => ChangeAsync(async (service, viewer) =>
     {
         var server = await service.AddAsync(viewer, _name, _kind, _host, _user, _port);
-        _newId = server.Id;
+        _open = [server.Id];
         Cancel();
     });
 
@@ -209,7 +207,7 @@
     {
         await service.PairAsync(viewer, id, _fingerprints.GetValueOrDefault(id, ""));
         _fingerprints.Remove(id);
-        _newId = id;
+        _open = [id];
     });
 
     private async Task RemoveConfirmedAsync()

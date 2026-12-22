@@ -139,7 +139,7 @@ Production chat now runs on the **native agent engine** (`src/Noe.Host/Agents/*`
 |---|---|---|---|---|
 | 4.1 | Command palette | `CommandPalette*.tsx` | 🟡 | `CommandPalette.razor` + `CommandPaletteCatalog.cs`: projects, threads (Mod+E), settings search (Mod+,), recents, server search. Missing: per-thread actions, themes, port forwards. |
 | 4.2 | Palette shortcut Ctrl/Cmd+K | `commandPalette.toggle` | ✅ | `wwwroot/js/noe-ui.js`. |
-| 4.3 | Chord shortcuts | — | ✅ | `g h/n/s/p` + `g <letter>` per settings section, 1.2 s chord window (`wwwroot/js/noe-shortcuts.js`, bindings from `CommandPaletteCatalog.KeyBindings`). |
+| 4.3 | Chord shortcuts | — | ✅ | `g h/n/s/p` + `g <letter>` per settings section, `g 1–9` to switch workspace, `g c` for a new workspace, 1.2 s chord window (`wwwroot/js/noe-shortcuts.js`, bindings from `CommandPaletteCatalog.KeyBindings`). |
 | 4.4 | User-configurable keybindings + settings page | `keybindings.ts`, `_chat.settings.keybindings.tsx` | 🟡 | Preferences includes searchable shortcut overrides with reset. Stored for the current viewer in this browser. The command palette opener retains its fixed shortcut. Cross-device sync and T3’s conditional keybindings remain open. |
 | 4.5 | Thread jump 1–9, next/prev, recent | `thread.jump.*`, `thread.recent.*` | ✅ | Alt+Shift+1–9 jumps to a visible worker in sidebar order. Alt+J/K cycles through those workers. Alt+1–9 and Alt+Up/Down navigate projects. Alt+Backquote returns to the last visited thread or project. |
 | 4.6 | Sidebar toggle, right-panel toggle/maximize | `sidebar.toggle`, `rightPanel.*` | ✅ | Mod+B toggles the sidebar. Alt+B toggles the project panel. Alt+M expands or restores an open panel. Ctrl/Cmd+Shift+M opens the bot model picker while drafting. |

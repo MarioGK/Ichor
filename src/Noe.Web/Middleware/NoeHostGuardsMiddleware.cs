@@ -337,7 +337,12 @@ public static class NoeHostGuards
         if (context.Request.Cookies.ContainsKey(LegacyWorkspaceCookie(context)))
             context.Response.Cookies.Delete(LegacyWorkspaceCookie(context), options);
         if (workspace is { } id)
+        {
+            // Outlives the browser session like the session cookie does, so a restart reopens the same workspace instead of
+            // the picker. It grants nothing: membership is checked on every request.
+            options.MaxAge = TimeSpan.FromDays(365);
             context.Response.Cookies.Append(WorkspaceCookie(context), id.Value, options);
+        }
         else if (context.Request.Cookies.ContainsKey(WorkspaceCookie(context)))
             context.Response.Cookies.Delete(WorkspaceCookie(context), options);
     }

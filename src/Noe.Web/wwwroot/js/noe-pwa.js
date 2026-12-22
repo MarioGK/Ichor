@@ -113,7 +113,9 @@ export async function promptInstall() {
   }
 }
 
-export function bindInstallCard(button, status) {
+export function bindInstallCard(host, status) {
+  const button = host?.querySelector("button");
+  const label = button?.querySelector("[data-label]") ?? button;
   initPwaInstall();
   if (!button || !status || boundCards.has(button)) return;
   boundCards.add(button);
@@ -122,7 +124,7 @@ export function bindInstallCard(button, status) {
     const state = getInstallState();
     if (state.installed) {
       status.textContent = "Noe is installed on this device.";
-      button.textContent = "Installed";
+      label.textContent = "Installed";
       button.disabled = true;
       button.hidden = false;
       return;
@@ -130,7 +132,7 @@ export function bindInstallCard(button, status) {
 
     if (state.canPrompt) {
       status.textContent = "Ready to install on this device.";
-      button.textContent = "Install Noe";
+      label.textContent = "Install Noe";
       button.disabled = false;
       button.hidden = false;
       return;
@@ -144,7 +146,7 @@ export function bindInstallCard(button, status) {
     }
 
     status.textContent = "Use your browser’s install icon or app menu (Install app / Add to Dock) to install Noe.";
-    button.textContent = "Install Noe";
+    label.textContent = "Install Noe";
     button.disabled = true;
     button.hidden = false;
   };

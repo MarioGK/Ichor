@@ -1876,6 +1876,32 @@
   }
 }
 
+/* Small phones: tighter mode button, so a short model name still fits beside it. */
+@media (max-width: 380px) {
+  .noe-vcomposer__modebtn {
+    padding: 0 var(--noe-space-1);
+  }
+}
+
+/* The narrowest phones: the name takes both lines; effort stays in the model picker. */
+@media (max-width: 350px) {
+  .noe-vcomposer__modelbtn {
+    padding: 0 var(--noe-space-1);
+  }
+
+  .noe-vcomposer__modelname {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+    white-space: normal;
+  }
+
+  .noe-vcomposer__effort {
+    display: none;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .noe-vcomposer__popover,
   .noe-vcomposer .noe-vcomposer__popover--model,

@@ -92,13 +92,20 @@ internal sealed class LiveDispatch(SqliteLiveWorkspaceStore store, IServiceProvi
         // Plan mode is enforced by an engine that reads payload.interactionMode; this instruction keeps
         // engines that don't (the legacy bridge) from mutating anything. The prompt is persisted, so retries match.
         if (options.InteractionMode == "plan" && !workerResume)
+        {
+            // Another bot's question is read-only too, but that bot needs the answer, not a plan for finding it.
+            string goal = request.Mode == LivePeerBots.RequestKind
+                ? "Read-only turn: look up what the message asks for with your tools and reply with the answer itself, not a plan."
+                : "Plan mode: investigate and reply with a concrete, numbered plan.";
             prompt = $"""
                 <interaction_mode>plan</interaction_mode>
-                Plan mode: investigate and reply with a concrete, numbered plan. Do not edit files, run mutating
+                {goal} Do not edit files, run mutating
                 commands, commit, push or deploy in this turn.
 
                 {prompt}
                 """;
+        }
+
         return options with { PreparedPrompt = prompt };
     }
 

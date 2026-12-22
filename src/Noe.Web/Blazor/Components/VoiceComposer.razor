@@ -1031,8 +1031,7 @@
                 // A dispatch can finish after the user has started the next draft.
                 if (Text == text)
                 {
-                    Text = string.Empty;
-                    await InvokeModuleVoidAsync("/js/noe-ui.js", "clearDraft", _scope, text);
+                    await ClearDraftAsync(text);
                 }
                 foreach (var attachment in attachments) _attachments.Remove(attachment);
                 _transcribedBy = null;
@@ -1046,14 +1045,27 @@
         }
     }
 
+    /// <summary>
+    /// Empties the composer once its text was used. Both saved copies go before the box looks empty: the server's now
+    /// rather than at its next coalesced write, so a reload right after sending can't bring the message back.
+    /// </summary>
+    private async Task ClearDraftAsync(string? submitted = null)
+    {
+        Text = string.Empty;
+        await State.FlushUiStateAsync();
+        if (submitted is null)
+            await InvokeModuleVoidAsync("/js/noe-ui.js", "clearDraft", _scope);
+        else
+            await InvokeModuleVoidAsync("/js/noe-ui.js", "clearDraft", _scope, submitted);
+    }
+
     private async Task<bool> TryExecuteQuickCommandAsync(string trimmed)
     {
         if (string.Equals(trimmed, "/compact", StringComparison.OrdinalIgnoreCase))
         {
             if (await State.ControlAsync("compact"))
             {
-                Text = string.Empty;
-                await InvokeModuleVoidAsync("/js/noe-ui.js", "clearDraft", _scope);
+                await ClearDraftAsync();
             }
 
             return true;
@@ -1061,24 +1073,21 @@
 
         if (string.Equals(trimmed, "/fleet", StringComparison.OrdinalIgnoreCase) && Nav is not null)
         {
-            Text = string.Empty;
-            await InvokeModuleVoidAsync("/js/noe-ui.js", "clearDraft", _scope);
+            await ClearDraftAsync();
             Nav.NavigateTo("/settings/fleet");
             return true;
         }
 
         if (string.Equals(trimmed, "/soul", StringComparison.OrdinalIgnoreCase) && State.FocusedProject is not null)
         {
-            Text = string.Empty;
-            await InvokeModuleVoidAsync("/js/noe-ui.js", "clearDraft", _scope);
+            await ClearDraftAsync();
             State.OpenSidePane(NoeSidePaneTab.Soul);
             return true;
         }
 
         if (string.Equals(trimmed, "/mission", StringComparison.OrdinalIgnoreCase) && State.FocusedProject is not null)
         {
-            Text = string.Empty;
-            await InvokeModuleVoidAsync("/js/noe-ui.js", "clearDraft", _scope);
+            await ClearDraftAsync();
             State.OpenSidePane(NoeSidePaneTab.Checklist);
             return true;
         }
@@ -1095,8 +1104,7 @@
         var text = Text;
         if (await State.ControlAsync("steer", text.Trim()) && Text == text)
         {
-            Text = string.Empty;
-            await InvokeModuleVoidAsync("/js/noe-ui.js", "clearDraft", _scope, text);
+            await ClearDraftAsync(text);
         }
     }
 

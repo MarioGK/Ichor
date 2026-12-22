@@ -1,0 +1,54 @@
+@namespace Noe.Web.Blazor.Components.Settings
+@inherits ComponentBase
+@* One settings card: icon + title, description, optional actions, body. Built only from library parts; the page grid
+   (full or half width) comes from settings-polish.css. *@
+<BbCard Class="@CardClass" hidden="@(!Show)" data-settings-card="@Key" @attributes="AdditionalAttributes">
+    <BbCardHeader>
+        <div class="noe-settings-card__head">
+            <BbCardTitle As="h2" id="@TitleId"><span class="noe-settings__iconlabel" tabindex="-1" @ref="_title"><NoeIcon Name="@Icon" Size="NoeSize.Sm" />@Title</span></BbCardTitle>
+            @if (Actions is not null)
+            {
+                <BbCardAction>@Actions</BbCardAction>
+            }
+        </div>
+        @if (Description is not null)
+        {
+            <BbCardDescription>@Description</BbCardDescription>
+        }
+    </BbCardHeader>
+    @if (ChildContent is not null)
+    {
+        <BbCardContent><div class="noe-stack">@ChildContent</div></BbCardContent>
+    }
+</BbCard>
+
+@code {
+    private ElementReference _title;
+
+    [Parameter, EditorRequired] public string Icon { get; set; } = "settings";
+    [Parameter, EditorRequired] public string Title { get; set; } = string.Empty;
+    [Parameter] public string? Description { get; set; }
+    [Parameter] public string? TitleId { get; set; }
+
+    /// <summary>Stable hook for tests (<c>data-settings-card</c>).</summary>
+    [Parameter] public string? Key { get; set; }
+
+    /// <summary>Sits beside another half card on wide screens.</summary>
+    [Parameter] public bool Half { get; set; }
+
+    [Parameter] public bool Show { get; set; } = true;
+
+    /// <summary>Marks the card as a match for the settings search.</summary>
+    [Parameter] public bool Hit { get; set; }
+
+    [Parameter] public string? Class { get; set; }
+    [Parameter] public RenderFragment? Actions { get; set; }
+    [Parameter] public RenderFragment? ChildContent { get; set; }
+    [Parameter(CaptureUnmatchedValues = true)] public IReadOnlyDictionary<string, object>? AdditionalAttributes { get; set; }
+
+    /// <summary>The title, so a link elsewhere on the page can move focus to this card.</summary>
+    public ElementReference TitleElement => _title;
+
+    private string CardClass =>
+        $"noe-bbcard{(Half ? " noe-settings-card--half" : null)}{(Hit && Show ? " noe-search-hit" : null)}{(Class is null ? null : " " + Class)}";
+}

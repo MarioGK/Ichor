@@ -354,4 +354,78 @@ public sealed class RealHostIntegrationTests
         Assert.NotNull(glm1);
         Assert.NotNull(glm2);
     }
+
+    [Fact]
+    public async Task Workspaces_AreCreatedSwitchedAndRememberedAfterABrowserRestart()
+    {
+        await using var host = await RealNoeHostHarness.StartAsync();
+        await host.OnboardOwnerAsync();
+        var first = host.WorkspaceId;
+        var testA = await host.CreateGitProjectAsync("TestA", "testa", new Dictionary<string, string> { ["README.md"] = "# TestA\n" });
+
+        var created = await host.PostJsonAsync("/api/teams", new { name = "Side projects" });
+        var second = created.GetProperty("teamId").GetString()!;
+        Assert.NotEqual(first.Value, second);
+
+        using (var switched = await host.PostJsonRawAsync("/auth/workspace", new { workspaceId = second }))
+        {
+            Assert.Equal(HttpStatusCode.Redirect, switched.StatusCode);
+            // A session cookie would drop the choice when the browser closes and show the workspace picker again.
+            var cookie = Assert.Single(switched.Headers.GetValues("Set-Cookie"), c => c.StartsWith("noe_ws=", StringComparison.Ordinal));
+            Assert.Contains("max-age=31536000", cookie, StringComparison.OrdinalIgnoreCase);
+        }
+
+        await host.RefreshViewerAsync();
+        Assert.Equal(second, host.WorkspaceId.Value);
+        string home = WebUtility.HtmlDecode(await host.Client.GetStringAsync("/"));
+        Assert.Contains("Workspace: Side projects. Switch workspace", home, StringComparison.Ordinal);
+        Assert.DoesNotContain($"/p/{testA.Slug}\"", home, StringComparison.Ordinal);
+
+        using (var back = await host.PostJsonRawAsync("/auth/workspace", new { workspaceId = first.Value }))
+            Assert.Equal(HttpStatusCode.Redirect, back.StatusCode);
+        home = WebUtility.HtmlDecode(await host.Client.GetStringAsync("/"));
+        Assert.Contains($"Workspace: {RealNoeHostHarness.WorkspaceName}. Switch workspace", home, StringComparison.Ordinal);
+        Assert.Contains($"/p/{testA.Slug}\"", home, StringComparison.Ordinal);
+
+        using var unknown = await host.PostJsonRawAsync("/auth/workspace", new { workspaceId = "ws-not-a-member" });
+        Assert.Equal(HttpStatusCode.Forbidden, unknown.StatusCode);
+    }
+
+    [Fact]
+    public async Task SentDraft_DoesNotComeBackInTheNextCircuit()
+    {
+        await using var host = await RealNoeHostHarness.StartAsync();
+        await host.OnboardOwnerAsync();
+        var testA = await host.CreateGitProjectAsync("TestA", "testa", new Dictionary<string, string> { ["README.md"] = "# TestA\n" });
+
+        await using var state = host.CreateAppState(out var scope);
+        await using var _ = scope;
+        await state.EnsureInitializedAsync();
+        Assert.True(await state.FocusProjectAsync(testA.Slug));
+
+        for (var i = 0; i < 25; i++)
+        {
+            state.UpdateDraft(state.ProjectScope, $"Always run check {i}");
+            var saving = state.FlushUiStateAsync();
+            Assert.Equal($"Always run check {i}", state.DraftFor(state.ProjectScope));
+            // Clearing while the previous save is still running must win.
+            state.UpdateDraft(state.ProjectScope, "");
+            await state.FlushUiStateAsync();
+
+            await using var next = host.CreateAppState(out var nextScope);
+            await using var __ = nextScope;
+            await next.EnsureInitializedAsync();
+            Assert.True(await next.FocusProjectAsync(testA.Slug));
+            Assert.Null(next.DraftFor(next.ProjectScope));
+            await saving;
+        }
+
+        state.UpdateDraft(state.ProjectScope, "Unsent text");
+        await state.FlushUiStateAsync();
+        await using var restored = host.CreateAppState(out var restoredScope);
+        await using var ___ = restoredScope;
+        await restored.EnsureInitializedAsync();
+        Assert.True(await restored.FocusProjectAsync(testA.Slug));
+        Assert.Equal("Unsent text", restored.DraftFor(restored.ProjectScope));
+    }
 }

@@ -103,6 +103,8 @@ public sealed partial class NoeAppState : IAsyncDisposable
     public bool IsNavOpen { get; private set; }
     public bool IsPaletteOpen { get; private set; }
     public bool IsNewProjectOpen { get; private set; }
+
+    public bool IsNewWorkspaceOpen { get; private set; }
     public NoeSidePaneTab SidePaneTab { get; private set; } = NoeSidePaneTab.Checklist;
     public bool IsSidePaneOpen { get; private set; }
     public NoeEditorDocument? ActiveDocument { get; private set; }
@@ -1247,7 +1249,7 @@ public sealed partial class NoeAppState : IAsyncDisposable
                     persisted = await ui.InvokeAsync<bool>("switchWorkspace", ct, teamId.Value);
                     if (!persisted)
                     {
-                        ShowToast("error", "Team switch failed", "Could not save the selected workspace.");
+                        ShowToast("error", "Workspace not switched", "Could not save the selected workspace.");
                         return;
                     }
                 }
@@ -1258,7 +1260,7 @@ public sealed partial class NoeAppState : IAsyncDisposable
                     var validated = await accessor.SwitchWorkspaceAsync(teamId, ct);
                     if (validated is null || validated.WorkspaceId != teamId)
                     {
-                        ShowToast("error", "Team switch failed", "The workspace could not be verified.");
+                        ShowToast("error", "Workspace not switched", "The workspace could not be verified.");
                         return;
                     }
                     next = validated;
@@ -1287,13 +1289,13 @@ public sealed partial class NoeAppState : IAsyncDisposable
             await LoadShellAsync(ct);
             await ReloadAgentsAsync(ct);
             StartRealtime();
-            ShowToast("success", "Switched team", team.Name);
+            ShowToast("success", "Switched workspace", team.Name);
             Notify(NoeStateArea.Teams);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
             _logger.LogWarning(ex, "Switching teams failed.");
-            ShowToast("error", "Team switch failed", "Check your connection and try again.");
+            ShowToast("error", "Workspace not switched", "Check your connection and try again.");
         }
         finally
         {
@@ -1303,6 +1305,7 @@ public sealed partial class NoeAppState : IAsyncDisposable
         }
     }
 
+    /// <summary>Creates a workspace and switches to it; <see langword="null"/> when it could not be created.</summary>
     public async Task<TeamSummaryDto?> CreateTeamAsync(string name, CancellationToken ct = default)
     {
         if (Viewer is null || string.IsNullOrWhiteSpace(name) || Svc<INoeTeamSubscriptionService>() is not { } teams)
@@ -1316,12 +1319,13 @@ public sealed partial class NoeAppState : IAsyncDisposable
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
             _logger.LogWarning(ex, "Creating a team failed.");
-            ShowToast("error", "Team not created", "Try again, or choose a different name.");
             return null;
         }
 
         Teams = [.. Teams, team];
+        IsNewWorkspaceOpen = false;
         Notify(NoeStateArea.Teams);
+        Notify(NoeStateArea.Shell);
         await SwitchTeamAsync(team.TeamId, ct).ConfigureAwait(false);
         return team;
     }
@@ -1345,6 +1349,12 @@ public sealed partial class NoeAppState : IAsyncDisposable
     {
         IsPaletteOpen = open;
         Notify(NoeStateArea.Palette);
+    }
+
+    public void SetNewWorkspaceOpen(bool open)
+    {
+        IsNewWorkspaceOpen = open;
+        Notify(NoeStateArea.Shell);
     }
 
     public void SetNewProjectOpen(bool open)
@@ -1949,7 +1959,6 @@ public sealed partial class NoeAppState : IAsyncDisposable
 
         _disposed = true;
         Changed = null;
-        Interlocked.Exchange(ref _uiSaveTimer, null)?.Dispose();
         try
         {
             // Circuit gone (tab closed, reload, eviction, shutdown): keep the latest draft and pane for the next one.
