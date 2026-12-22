@@ -62,8 +62,9 @@ public sealed class ServerWorkIntegrationTests
 
         foreach (var project in projects)
             await host.SendThreadMessageAsync(project.BotThreadId,
-                "Do these steps in order with the file tools. 1: read_file value.txt. 2: edit_file value.txt and replace 'STATE=old' with 'STATE=new'. " +
-                "3: delete_file remove-me.txt. 4: reply with the exact VALUE from value.txt.");
+                "First call read_file on value.txt. Next, call edit_file on value.txt to replace 'STATE=old' with 'STATE=new'. " +
+                "Next, call delete_file on remove-me.txt. Do not return mode=\"text\" until delete_file has succeeded; " +
+                "then reply with the exact VALUE from value.txt.");
 
         var servers = host.Services.GetRequiredService<IThreadServers>();
         string[] Used() => [.. projects.Select(p => servers.ServerOf(p.BotThreadId)).OfType<string>().Distinct().Order()];
