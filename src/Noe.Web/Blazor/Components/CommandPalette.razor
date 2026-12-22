@@ -450,6 +450,9 @@
         yield return new("needs", "Needs You queue", "Go to", PaletteScope.Commands, "/#needs-you", Key("go:/#needs-you"),
             State.NeedsYouCount > 0 ? $"{State.NeedsYouCount} open" : null, "Go to");
 
+        yield return new("agents", "Agents", "Go to", PaletteScope.Commands, "/agents", Key("go:/agents"),
+            State.WorkingAgentCount > 0 ? $"{State.WorkingAgentCount} working" : null, "Go to");
+
         var index = 0;
         foreach (var project in State.Projects)
         {

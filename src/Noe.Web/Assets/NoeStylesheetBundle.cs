@@ -18,7 +18,7 @@ public sealed class NoeStylesheetBundle
     public static IReadOnlyList<string> Files { get; } =
     [
         "/_content/BlazorBlueprint.Components/blazorblueprint.css",
-        "/css/xterm.css",
+        "/css/wterm.css",
         "/css/tokens.css",
         "/css/blueprint-theme.css",
         "/css/layout.css",
@@ -47,6 +47,8 @@ public sealed class NoeStylesheetBundle
         "/css/showcase-settings.css",
         "/css/app-shell.css",
         "/css/side-pane.css",
+        "/css/agents.css",
+        "/css/code-workspace.css",
         "/css/fleet-ops.css",
     ];
 

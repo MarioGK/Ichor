@@ -1,4 +1,8 @@
 (() => {
+    if ("serviceWorker" in navigator && window.isSecureContext) {
+        navigator.serviceWorker.register("/sw.js", { scope: "/" }).catch(() => {});
+    }
+
     const toggle = document.querySelector("[data-password-toggle]");
     const password = document.getElementById("auth-passphrase");
     if (!toggle || !password) return;

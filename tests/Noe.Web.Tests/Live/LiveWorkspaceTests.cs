@@ -578,13 +578,28 @@ public sealed class LiveWorkspaceTests : IDisposable
         Assert.False((await tickets.TryRedeemAsync(Str(ticket, "ticket"), "local", id)).Succeeded);
         var bridge = host.Services.GetRequiredService<IPtySessionBridge>();
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(8));
-        await using var session = await bridge.AttachAsync(new(_user, _workspace, "local", id, false), timeout.Token);
-        await session.ResizeAsync(101, 30, timeout.Token);
-        await session.WriteInputAsync("pwd; stty size; exit\n"u8.ToArray(), timeout.Token);
+        await using var session = await bridge.AttachAsync(new(_user, _workspace, "local", id, false, InitialCols: 110, InitialRows: 34), timeout.Token);
+        await session.WriteInputAsync("stty size; printf 'line1\\nline2\\n'\n"u8.ToArray(), timeout.Token);
         StringBuilder output = new();
-        await foreach (var bytes in session.Output.WithCancellation(timeout.Token)) output.Append(Encoding.UTF8.GetString(bytes.Span));
-        Assert.Contains(repo, output.ToString());
-        if (Directory.Exists("/dev/pts") && !output.ToString().Contains("Inappropriate ioctl")) Assert.Contains("30 101", output.ToString());
+        bool resized = false;
+        await foreach (var bytes in session.Output.WithCancellation(timeout.Token))
+        {
+            output.Append(Encoding.UTF8.GetString(bytes.Span));
+            if (!resized && output.ToString().Contains("line1\r\nline2\r\n", StringComparison.Ordinal))
+            {
+                resized = true;
+                await session.ResizeAsync(101, 30, timeout.Token);
+                await session.WriteInputAsync("pwd; stty size; exit\n"u8.ToArray(), timeout.Token);
+            }
+        }
+        string text = output.ToString();
+        Assert.Contains(repo, text);
+        Assert.Contains("line1\r\nline2\r\n", text);
+        if (Directory.Exists("/dev/pts") && !text.Contains("Inappropriate ioctl"))
+        {
+            Assert.Contains("34 110", text);
+            Assert.Contains("30 101", text);
+        }
         await using var ro = await bridge.AttachAsync(new(_user, _workspace, "local", id, true), timeout.Token);
         await Assert.ThrowsAsync<UnauthorizedAccessException>(() => ro.WriteInputAsync("exit\n"u8.ToArray()).AsTask());
         await Assert.ThrowsAsync<UnauthorizedAccessException>(() => bridge.AttachAsync(new(_user, new("other"), "local", id, false)).AsTask());

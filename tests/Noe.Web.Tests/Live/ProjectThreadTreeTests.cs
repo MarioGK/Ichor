@@ -213,6 +213,105 @@ public sealed partial class ProjectThreadTreeTests : IDisposable
     }
 
     [Fact]
+    public async Task AgentsOverview_ListsEveryAgentWithItsLastWords_AndNeverAnotherWorkspace()
+    {
+        var agent = await _service.SpawnChildThreadAsync(_ownerA, _projectA, new SpawnProjectThreadRequest("Login audit", InitialPrompt: "Check the login flow."));
+        Assert.NotNull(agent);
+        var child = await _service.SpawnChildThreadAsync(_ownerA, _projectA, new SpawnProjectThreadRequest("Passkeys", agent.ThreadId));
+        Assert.NotNull(child);
+        Sql($"""
+            INSERT INTO app_messages(message_id,thread_id,workspace_id,role,author_id,author_name,markdown,kind,status,created_at_ms,updated_at_ms)
+            VALUES ('blk-a1','{agent.ThreadId.Value}','ws-a','assistant',NULL,'Login audit','## Result
+
+            Two **bugs** in `login.cs`','assistant','complete',2000,2000);
+            UPDATE app_threads SET status='Idle' WHERE thread_id='{agent.ThreadId.Value}';
+            """);
+        var project = new ProjectBotSummary(_projectA, "noe", "Noe", "#3d9cff", _botA, ThreadStatus.Idle, 0, 0, 0, false, 1, DateTimeOffset.UnixEpoch);
+
+        var rows = _service.GetAgents(_ownerA);
+
+        Assert.Equal(2, rows.Count);
+        var done = NoeAgent.From(Assert.Single(rows, r => r.ThreadId == agent.ThreadId), project, null);
+        Assert.Equal(NoeAgentState.Finished, done.State);
+        Assert.Equal("Result", done.Activity);
+        var idle = NoeAgent.From(Assert.Single(rows, r => r.ThreadId == child.ThreadId), project, "Login audit");
+        Assert.Equal(NoeAgentState.Ready, idle.State);
+        Assert.Equal(agent.ThreadId, idle.ParentThreadId);
+        Assert.Empty(_service.GetAgents(_ownerB));
+    }
+
+    [Theory]
+    [InlineData(ThreadStatus.Working, "Done", true, NoeAgentState.Working)] // resumed after it finished once
+    [InlineData(ThreadStatus.Waiting, null, true, NoeAgentState.NeedsYou)]
+    [InlineData(ThreadStatus.Idle, "NeedsYou", true, NoeAgentState.NeedsYou)]
+    [InlineData(ThreadStatus.Failed, "Running", false, NoeAgentState.Failed)]
+    [InlineData(ThreadStatus.Idle, "Queued", false, NoeAgentState.Ready)]
+    [InlineData(ThreadStatus.Idle, "Done", true, NoeAgentState.Finished)]
+    [InlineData(ThreadStatus.Idle, null, false, NoeAgentState.Ready)]
+    public void AgentState_FollowsTheThreadFirstThenItsTask(ThreadStatus thread, string? work, bool hasText, NoeAgentState expected) =>
+        Assert.Equal(expected, NoeAgent.StateOf(thread, work, hasText));
+
+    [Fact]
+    public async Task AgentConversation_HidesTheParentChatAndFollowsLiveReplies()
+    {
+        var spawned = await _service.SpawnChildThreadAsync(_ownerA, _projectA, new SpawnProjectThreadRequest("Login audit", InitialPrompt: "Check the login flow.\nThen report."));
+        Assert.NotNull(spawned);
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddNoeLiveProjections(DbPath);
+        await using var provider = services.BuildServiceProvider();
+        var project = new ProjectBotSummary(_projectA, "noe", "Noe", "#3d9cff", _botA, ThreadStatus.Idle, 0, 0, 0, false, 1, DateTimeOffset.UnixEpoch);
+        var agent = NoeAgent.From(_service.GetAgents(_ownerA).Single(), project, null);
+        await using var feed = new NoeThreadFeed(provider.GetRequiredService<INoeProjectionReader>(), null, _ownerA, agent, provider.GetRequiredService<ILogger<NoeThreadFeed>>());
+
+        await feed.StartAsync();
+
+        Assert.False(feed.IsLoading);
+        Assert.Equal("Check the login flow.\nThen report.", Assert.Single(feed.Entries).ContentMarkdown);
+
+        NoeRealtimeEvent Event(string name, string json, ThreadId? thread = null) =>
+            new(1, name, _ownerA.WorkspaceId, _projectA, thread ?? agent.ThreadId, json, DateTimeOffset.UnixEpoch);
+        Assert.True(feed.Apply(Event("token.delta", """{"blockId":"b1","delta":"Two "}""")));
+        Assert.True(feed.Apply(Event("token.delta", """{"blockId":"b1","delta":"bugs"}""")));
+        Assert.False(feed.Apply(Event("token.delta", """{"blockId":"b1","delta":"!"}""", _botA)));
+        Assert.True(feed.Entries[^1] is { IsStreaming: true, ContentMarkdown: "Two bugs" });
+        Assert.True(feed.Apply(Event("block.final", """{"blockId":"b1","contentMarkdown":"Two bugs found."}""")));
+        Assert.True(feed.Entries[^1] is { IsStreaming: false, ContentMarkdown: "Two bugs found." });
+        Assert.Equal(2, feed.Entries.Count);
+    }
+
+    [Fact]
+    public async Task MessageToAnAgent_IsStoredInItsThreadAndDispatched_AndViewersCannotSend()
+    {
+        var spawned = await _service.SpawnChildThreadAsync(_ownerA, _projectA, new SpawnProjectThreadRequest("Login audit"));
+        Assert.NotNull(spawned);
+        var dispatcher = Substitute.For<INoeLiveChatDispatcher>();
+        dispatcher.IsConfigured.Returns(true);
+        dispatcher.DispatchUserMessageAsync(Arg.Any<LiveChatTurnRequest>(), Arg.Any<CancellationToken>()).Returns(new LiveChatDispatchResult(true));
+        foreach (var (viewer, allowed) in new[] { (_viewerA, false), (_ownerA, true) })
+        {
+            var services = new ServiceCollection();
+            services.AddLogging();
+            services.AddNoeLiveProjections(DbPath);
+            services.AddSingleton<INoeProjectThreadTreeService>(_service);
+            services.AddSingleton(dispatcher);
+            services.AddSingleton<INoeBlazorViewerAccessor>(new FixedViewer(viewer));
+            services.AddNoeBlazorUi();
+            await using var provider = services.BuildServiceProvider();
+            var state = provider.GetRequiredService<NoeAppState>();
+            await state.EnsureInitializedAsync();
+            var agent = Assert.Single(state.Agents);
+
+            var error = await state.SendToAgentAsync(agent, "Also check passkeys");
+
+            Assert.Equal(allowed, error is null);
+            Assert.Equal(allowed ? 1L : 0L, Sql($"SELECT count(*) FROM app_messages WHERE thread_id='{agent.ThreadId.Value}' AND role='user' AND markdown='Also check passkeys'"));
+        }
+
+        await dispatcher.Received(1).DispatchUserMessageAsync(Arg.Is<LiveChatTurnRequest>(r => r.ThreadId == spawned.ThreadId.Value && r.Text.Contains("Also check passkeys")), Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
     public async Task CrossWorkspaceAndRoleIsolation_EnforcedStrictly()
     {
         var agentA = await _service.SpawnChildThreadAsync(_ownerA, _projectA,
@@ -360,7 +459,7 @@ public sealed partial class ProjectThreadTreeTests : IDisposable
     }
 
     [Fact]
-    public async Task BlazorSidePaneAndProjectBot_RenderNestedTreeAndInlineInspectorTranscript_ZeroDatastarZeroViolet()
+    public async Task BlazorSidePaneAndProjectBot_RenderAgentsAndTheOpenConversation_ZeroDatastarZeroViolet()
     {
         var agent = await _service.SpawnChildThreadAsync(_ownerA, _projectA,
             new SpawnProjectThreadRequest("Auth Refactor Agent", InitialPrompt: "Split passkey routes into dedicated handler."));
@@ -394,28 +493,17 @@ public sealed partial class ProjectThreadTreeTests : IDisposable
         foreach (Match match in HexColorPattern().Matches(sidePaneHtml))
             Assert.False(NoeUiFormat.IsBannedViolet(match.Groups[1].Value), $"Violet color #{match.Groups[1].Value} is banned.");
 
-        // Tree hierarchy: Bot -> Agent -> Child Thread
-        Assert.Contains("data-noe-thread-tree=\"true\"", sidePaneHtml, StringComparison.Ordinal);
-        Assert.Contains("Coordinator", sideText, StringComparison.Ordinal);
-        Assert.Contains("Noe Bot", sideText, StringComparison.Ordinal);
+        // Both agents are listed, the child says who it works under, and the open one shows its conversation.
+        Assert.Contains("data-noe-agents=\"true\"", sidePaneHtml, StringComparison.Ordinal);
         Assert.Contains("Auth Refactor Agent", sideText, StringComparison.Ordinal);
         Assert.Contains("CSRF Header Audit", sideText, StringComparison.Ordinal);
-        Assert.Contains("noe-ttree__branch", sidePaneHtml, StringComparison.Ordinal);
-        Assert.Contains(">Thread</span>", sidePaneHtml, StringComparison.Ordinal);
-        Assert.Contains(">Sub-thread</span>", sidePaneHtml, StringComparison.Ordinal);
-        Assert.Contains("aria-label=\"Spawn child thread under Auth Refactor Agent\"", sidePaneHtml, StringComparison.Ordinal);
-        Assert.Contains("1 agent", sideText, StringComparison.Ordinal);
-        Assert.Contains("2 threads", sideText, StringComparison.Ordinal);
-
-        // Inline Thread Inspector: breadcrumb, JetBrains Mono thread ID, live transcript, actions
-        Assert.Contains("noe-ttree__inspector", sidePaneHtml, StringComparison.Ordinal);
-        Assert.Contains("noe-ttree__crumb", sidePaneHtml, StringComparison.Ordinal);
-        Assert.Contains(child.ThreadId.Value, sidePaneHtml, StringComparison.Ordinal);
+        Assert.Contains("2 working", sideText, StringComparison.Ordinal);
+        Assert.Contains($"class=\"noe-agent\" aria-label=\"Agent: CSRF Header Audit\" data-thread-id=\"{child.ThreadId.Value}\"", sidePaneHtml, StringComparison.Ordinal);
+        Assert.Contains($"href=\"/p/noe/t/{agent.ThreadId.Value}\"", sidePaneHtml, StringComparison.Ordinal);
         Assert.Contains("Verify X-Noe-Csrf on every POST endpoint.", sideText, StringComparison.Ordinal);
-        Assert.Contains("Ask Bot about this thread", sideText, StringComparison.Ordinal);
-        Assert.Contains("Spawn child thread", sideText, StringComparison.Ordinal);
+        Assert.Contains("aria-label=\"Message CSRF Header Audit\"", sidePaneHtml, StringComparison.Ordinal);
 
-        // ProjectBot header tool button uses "Threads" label + count badge, while keeping Bot stream primary
+        // ProjectBot header tool button uses "Agents" label + count badge, while keeping Bot stream primary
         var botPageHtml = await RenderAsync<ProjectBot>(provider, new Dictionary<string, object?>
         {
             ["Slug"] = "noe",
@@ -424,7 +512,7 @@ public sealed partial class ProjectThreadTreeTests : IDisposable
         var botText = WebUtility.HtmlDecode(botPageHtml);
         Assert.DoesNotMatch(DatastarPattern(), botPageHtml);
         Assert.Contains("Noe Bot</h1>", botPageHtml, StringComparison.Ordinal);
-        Assert.Contains(">Threads</span>", botPageHtml, StringComparison.Ordinal);
+        Assert.Contains(">Agents</span>", botPageHtml, StringComparison.Ordinal);
         Assert.Contains("noe-botpage__toolbadge", botPageHtml, StringComparison.Ordinal);
         Assert.Contains("Verify X-Noe-Csrf on every POST endpoint.", botText, StringComparison.Ordinal);
     }

@@ -449,15 +449,21 @@
             login.Token.ThrowIfCancellationRequested();
             CheckCli();
             success = _cliStatus is { SignedIn: true };
+            if (!success && choice.Kind == TeamSubscriptionKind.AntigravityCli)
+                _error = "Google approval finished, but Noe couldn’t verify the Antigravity account. Reopen the connection to check its status before signing in again.";
         }
         catch (OperationCanceledException) when (login.IsCancellationRequested) { }
         catch (OperationCanceledException) { _error = "Sign-in expired. Start again for a fresh code."; }
         catch (UnauthorizedAccessException) { _error = "Sign in to Noe again as a workspace owner."; }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
-            _error = choice.Kind == TeamSubscriptionKind.CodexCli
-                ? "Couldn’t finish. Check that device sign-in is enabled in ChatGPT security settings, then retry."
-                : "Couldn’t finish. Start a new sign-in and use the latest code from the provider.";
+            _error = choice.Kind switch
+            {
+                TeamSubscriptionKind.CodexCli => "Couldn’t finish. Check that device sign-in is enabled in ChatGPT security settings, then retry.",
+                TeamSubscriptionKind.AntigravityCli when _prompt is null => "Antigravity couldn’t start Google sign-in. Retry or ask the operator to check the CLI installation and network access.",
+                TeamSubscriptionKind.AntigravityCli => "Antigravity couldn’t verify sign-in. Check the connection status, then start again and paste the latest Google authorization code.",
+                _ => "Couldn’t finish. Start a new sign-in and use the latest code from the provider."
+            };
         }
         finally { _code = ""; _prompt = null; _answer = null; _login = null; }
         if (!success) return;

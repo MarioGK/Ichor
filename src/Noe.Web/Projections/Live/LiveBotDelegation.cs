@@ -67,6 +67,7 @@ public sealed partial class WorkboardOrchestrationService
                     UPDATE app_worker_resumes SET claimed=2 WHERE worker_id=$1 AND claimed=0
                       AND report_id IN (SELECT message_id FROM app_messages WHERE thread_id=$0)
                     """, thread.Value, worker.Value))),
+            board.Delegations(workspace, thread, message.Value),
             async (title, steps, token) =>
             {
                 var viewer = await live.ResolveControlActorAsync(source.Actor, thread, token)
@@ -119,9 +120,15 @@ public sealed class LiveBotDelegation
     internal LiveBotDelegation(Func<int, string, string, CancellationToken, Task<WorkItemSummary>> start,
         Func<string, CancellationToken, Task<WorkItemSummary?>> status,
         Func<ThreadId, CancellationToken, Task<bool>> cancel, LiveBotWait? wait = null,
+        IReadOnlyList<(int Slot, string Id)>? started = null,
         Func<string, IReadOnlyList<PlannedStep>, CancellationToken, Task<IReadOnlyList<WorkItemSummary>>>? plan = null)
     {
         _plan = plan;
+        foreach (var (slot, id) in started ?? [])
+        {
+            _started.Add(id);
+            _attempts = Math.Max(_attempts, slot);
+        }
         _start = start;
         _status = status;
         _cancel = cancel;

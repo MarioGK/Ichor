@@ -80,6 +80,19 @@ public sealed class LiveWorkboardStore
         return id is null ? null : db.Query(Select + " AND work_item_id=$1", Read, worker.Workspace.Value, id).SingleOrDefault();
     }
 
+    /// <summary>The workers that one bot turn has started, by their slot. A turn that continues after a restart counts on.</summary>
+    internal IReadOnlyList<(int Slot, string Id)> Delegations(WorkspaceId workspace, ThreadId bot, string message)
+    {
+        string prefix = $"delegation-{message}-";
+        using var db = _store.Open();
+        return db.Query("""
+            SELECT work_item_id FROM app_work_items
+            WHERE workspace_id=$0 AND bot_thread_id=$1 AND substr(work_item_id,1,length($2))=$2
+            """, r => r.GetString(0), workspace.Value, bot.Value, prefix)
+            .Select(id => (Slot: int.TryParse(id.AsSpan(prefix.Length), out var slot) ? slot : 0, Id: id))
+            .Where(d => d.Slot > 0).OrderBy(d => d.Slot).ToArray();
+    }
+
     // Sidebar digests do not use the compaction timestamp. Read their data in one
     // snapshot, without repeating the audit-log scan or opening a connection per bot.
     internal List<WorkboardSnapshot> SidebarBoards(WorkspaceId ws, IEnumerable<ProjectId> projects, CancellationToken ct)

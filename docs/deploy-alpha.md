@@ -96,23 +96,62 @@ buildah bud --layers \
 
 ## Publishing changes from the Noe project
 
-In the Noe project, ask the project bot for a change in **Build** mode. The bot can keep plans in `@bot/plans/` outside the Git checkout. When the owner’s turn succeeds, Noe commits the repository files it wrote, pushes the commit to `main`, and reports the revision. The usual CI checks gate the Alpha rollout. A published revision is live when `/_noe/version` matches its first 12 characters and `/_noe/readyz` returns 200.
+Repository work must never run inside the Noe coordination server. The server never publishes. It hands each turn's file, Git and publishing work to `noe runner` on a separate machine. Set that machine up first, see [the work machine](#the-work-machine). Until then the bot's file tools run on [the connected servers](#servers-that-run-the-work), its edits are stored in the checkout on `noe-brain`, and a person commits and pushes them.
 
-The installation opts in through `/data/auto-deploy.json`. The service account must own this file and have read access. Keep credentials out of this file and use a repository-specific deploy key with a pinned SSH host.
+In an owner's turn the bot publishes by itself, on the work machine:
+
+1. Each thread, including every worker, edits its own Git worktree under `<runner data>/worktrees/agents/<thread ID>` on the work machine. It starts from the latest `main`, so threads work at the same time and never see each other's unfinished files.
+2. `repo_publish` commits all edits of the thread with the bot's message, applies them on top of the latest `main` and pushes. If someone else pushed first, it fetches and tries again. It never force-pushes. Edits that remain when the turn succeeds are published too.
+3. If `main` changed the same lines, the edits move onto the latest `main` with conflict markers. The bot resolves them and publishes again.
+4. `repo_status` shows unpublished edits, the CI result with compiler errors and failed tests, and the `deploy/alpha` status. With `wait` it returns after CI and the deployment have finished. CI results come from the public GitHub API, without a token.
+
+A deployment restarts Noe. A turn that was running goes back to the queue and continues from its journal in the new process. A published revision is live when `/_noe/version` matches its first 12 characters and `/_noe/readyz` returns 200.
+
+The bot has no build or test tool. CI is the check, and only a commit that passes CI is deployed. A commit that fails CI stays on `main` until the bot or a person fixes it.
+
+The work machine opts in through `auto-deploy.json` in the runner's data folder. A copy in the server's `/data` has no effect. The runner's account must own this file and have read access. Keep credentials out of this file and use a repository-specific deploy key with a pinned SSH host.
 
 ```json
 {
   "workspace": "<workspace ID>",
   "project": "<project ID>",
-  "checkout": "/data/repos/Noe",
+  "checkout": "/srv/noe-runner/repos/Noe",
   "origin": "<exact origin fetch URL>",
   "pushOrigin": "<exact origin push URL>"
 }
 ```
 
-Every publishing turn edits its own Git worktree under `/data/worktrees/bot-turns/`, so the bot and its workers run at the same time. Noe orders only the short fetch and publish steps. When another worker published first, Noe replays the turn’s commit on top of the new `main`. If the two edits conflict, nothing is pushed and the reply names the worktree that keeps the commit. Noe removes a worktree once its edits are published. A later turn in the same thread finds the edits of an interrupted turn there.
+Noe checks the workspace, project, actor and remotes before each publication. Plan turns, failed turns and collaborators never publish. Protected paths, such as `.github/workflows/**` and `docker/**`, and edits that contain a workspace credential are refused. The state of the shared checkout does not matter.
 
-The checkout must be clean, on `main`, and able to fast-forward to the remote. Otherwise turns edit the checkout directly and publication pauses. Noe checks the configured workspace, project, actor, remote and file contents before publishing. Plan mode and failed turns never publish. A paused publication keeps local work. If a push fails, the bot reports the saved commit so the operator can compare it with `origin/main` and resolve the difference without force-pushing. Remove the configuration file to disable publication for future runs.
+A worktree is removed after its work is on `main`. Unpublished work stays there, and the thread's next turn continues with it. Remove the configuration file to disable publication for future runs.
+
+## The work machine
+
+The server starts one command for each turn, normally `ssh`, and `noe runner` serves that turn on the other side. The runner holds the checkouts and the push key. Sign-ins, permission checks and the credential list stay on the server, which answers the runner's questions about them. The machine needs Git, SSH and the `noe` program from the same release as the server.
+
+1. On the work machine, create an account without administrator rights and a data folder, for example `/srv/noe-runner`. Clone each project there.
+2. List the projects in `/srv/noe-runner/runner-projects.json`:
+
+   ```json
+   [{ "workspace": "<workspace ID>", "project": "<project ID>", "directory": "/srv/noe-runner/repos/Noe" }]
+   ```
+
+3. For a project that publishes itself, add `/srv/noe-runner/auto-deploy.json` as shown above, and give this account the repository's deploy key.
+4. Allow the server's own SSH key to run only the runner, in `~/.ssh/authorized_keys` of that account:
+
+   ```text
+   restrict,command="noe runner --data-dir /srv/noe-runner" ssh-ed25519 <server public key>
+   ```
+
+5. On the server, pin the machine's host key in `/data/.ssh/known_hosts`, then add `/data/agent-runner.json`:
+
+   ```json
+   { "command": ["ssh", "-T", "-o", "BatchMode=yes", "-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=4", "noe-runner"] }
+   ```
+
+The next turn uses the work machine. From then on file and repository work never falls back to the server: if the machine is unreachable or a project is not listed, the turn fails with a message that says so. Branch runs cannot use the work machine yet and fail too.
+
+Requests to the models still go to [the connected servers](#servers-that-run-the-work). The bot's own `@bot/` notes and the Files, Git and Terminal panels stay on `noe-brain`. The panels show the checkout there, not the bot's worktree.
 
 ## Parallel workers
 
@@ -120,14 +159,14 @@ A project bot can start any number of workers per turn. Steps of a mission witho
 
 ## Servers that run the work
 
-The `noe-brain` container never runs work. It keeps the queue, journals, database and Git checkouts. Every model call and every project file tool runs on a connected server. Without a connected server, work waits two minutes and then fails with a message that says so.
+The `noe-brain` container never runs work. It keeps the queue, journals, database and Git checkouts. Every model call and every project file tool runs on a connected server. If [the work machine](#the-work-machine) is set up, it runs the file and Git tools instead, and the connected servers run the model calls. Without a connected server, work waits two minutes and then fails with a message that says so.
 
 Noe places each call on the server with the most free memory and CPU. A server takes calls until its memory or processor is full. A thread keeps its server while there is room, and moves between two steps when another server has clearly more room. When a server disconnects, its running calls start again on another one. Files that a step changed are stored on `noe-brain` after every tool call, so a move loses nothing.
 
 ### Add a server
 
 1. Register and pair the server on the Fleet page. See `scripts/noe-fleet-report.py --init`.
-2. Install the ASP.NET Core 11 runtime and sign-in-free copies of the CLIs you use, `claude` or `codex`. Linux and macOS work.
+2. Install the ASP.NET Core 11 runtime and the CLIs you use, `claude` or `codex`. They do not need a sign-in there. Linux and macOS work.
 3. Copy `scripts/noe-worker.py` to the server and run:
    ```bash
    python3 noe-worker.py install --url https://alpha.tail057f.ts.net:18410 --key-file ~/.config/noe/monitor.key

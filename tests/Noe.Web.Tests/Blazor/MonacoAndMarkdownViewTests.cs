@@ -28,6 +28,10 @@ public sealed class MonacoAndMarkdownViewTests
     [InlineData("Pages/Index.razor", "cshtml", "razor")]
     [InlineData("settings.json", "JSONC", "json")]
     [InlineData("deploy/config.yml", "yml", "yaml")]
+    [InlineData("tools/build.py", "python", "python")]
+    [InlineData("Noe.Web.csproj", "xml", "xml")]
+    [InlineData("Cargo.toml", "toml", "ini")]
+    [InlineData("infra/main.tf", "terraform", "hcl")]
     [InlineData("unknown.xyz", "unknown", "plaintext")]
     [InlineData(null, null, "plaintext")]
     public void Languages_MapPathsAndFenceAliasesToMonacoIds(string? path, string? info, string expected)

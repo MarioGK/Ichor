@@ -27,6 +27,8 @@ public sealed class CodexCliModelClient(NativeCliAccountHomes homes, NativeCliOp
 
     protected override bool IncludeSystemPromptInInput => true;
 
+    protected override bool SupportsImages => true;
+
     protected override IReadOnlyList<string> BuildArguments(NoeModelRequest request, string runDirectory)
     {
         List<string> args =
@@ -50,6 +52,9 @@ public sealed class CodexCliModelClient(NativeCliAccountHomes homes, NativeCliOp
             args.Add("-c");
             args.Add($"model_reasoning_effort=\"{effort}\"");
         }
+
+        // The attached form takes exactly one value, so an image can never swallow the next argument.
+        args.AddRange(NativeCliPrompt.ImagesOf(request).Select(image => "--image=" + image.Path));
 
         args.Add("-"); // The prompt comes from stdin, never from argv.
         return args;

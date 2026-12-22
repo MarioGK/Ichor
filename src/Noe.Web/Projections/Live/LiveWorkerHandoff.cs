@@ -13,6 +13,26 @@ internal static class LiveWorkerHandoff
     private const int ResultChars = 4_000;
     internal const string ResultKind = "worker_result";
 
+    private const string ParentContextStart = "Recent conversation from parent thread ";
+
+    /// <summary>What a person asked for, without the parent conversation that <see cref="WithParentContext"/> put before it.</summary>
+    internal static string TaskOnly(string prompt)
+    {
+        if (!prompt.StartsWith(ParentContextStart, StringComparison.Ordinal))
+            return prompt;
+        // One header line, the history as one line of JSON, an empty line, then the task.
+        var rest = prompt.AsSpan();
+        for (var line = 0; line < 3; line++)
+        {
+            var end = rest.IndexOf('\n');
+            if (end < 0)
+                return prompt;
+            rest = rest[(end + 1)..];
+        }
+
+        return rest.ToString();
+    }
+
     internal static string WithParentContext(Unit db, WorkspaceId workspace, ProjectId project, ThreadId parent, string task)
     {
         var history = db.Query("""
@@ -27,7 +47,7 @@ internal static class LiveWorkerHandoff
         if (history.Count == 0) return task;
         history.Reverse();
         return $"""
-            Recent conversation from parent thread {parent.Value}. Use it as background for the assignment below.
+            {ParentContextStart}{parent.Value}. Use it as background for the assignment below.
             {JsonSerializer.Serialize(history)}
 
             {task}

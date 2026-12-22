@@ -31,6 +31,9 @@ public sealed record NoeToolAuthority(
     /// <summary>The workspace whose servers may run this run's file tools.</summary>
     public Primitives.WorkspaceId? Workspace { get; init; }
 
+    /// <summary>Another machine that holds the repository. File and repository tools then never touch this one.</summary>
+    internal RemoteWorkspace? Remote { get; init; }
+
     public static NoeToolAuthority ReadOnly(string root) =>
         new(root, false, static _ => Task.CompletedTask, []);
 }
@@ -59,6 +62,7 @@ public sealed class NoeAgentTools(ISecretRedactor redactor, NoeToolCatalog? cata
     public const int MaxListEntries = 500;
     public const int MaxSearchMatches = 200;
     public const int MaxOutputChars = 64 * 1024;
+    private static readonly TimeSpan MaxSearchTime = TimeSpan.FromSeconds(20);
     internal static readonly string[] SkippedDirectories = [".git", "node_modules", "bin", "obj", "artifacts", ".vs"];
 
     public static IReadOnlyList<NoeToolSpec> Specs { get; } =
@@ -71,8 +75,10 @@ public sealed class NoeAgentTools(ISecretRedactor redactor, NoeToolCatalog? cata
             """{"type":"object","properties":{"pattern":{"type":"string"},"path":{"type":"string"}},"required":["pattern"]}"""),
         Spec("write_file", "Create or overwrite a UTF-8 text file in the working directory.",
             """{"type":"object","properties":{"path":{"type":"string"},"content":{"type":"string"}},"required":["path","content"]}"""),
-        Spec("edit_file", "Replace exactly one occurrence of old_text with new_text in a file.",
-            """{"type":"object","properties":{"path":{"type":"string"},"old_text":{"type":"string"},"new_text":{"type":"string"}},"required":["path","old_text","new_text"]}"""),
+        Spec("edit_file", "Replace exactly one occurrence of old_text with new_text in a file. Use edits for several replacements in the same file: they apply in order, all or none.",
+            """{"type":"object","properties":{"path":{"type":"string"},"old_text":{"type":"string"},"new_text":{"type":"string"},"edits":{"type":"array","maxItems":50,"items":{"type":"object","properties":{"old_text":{"type":"string"},"new_text":{"type":"string"}},"required":["old_text","new_text"]}}},"required":["path"]}"""),
+        Spec("delete_file", "Delete one file in the working directory.",
+            """{"type":"object","properties":{"path":{"type":"string"}},"required":["path"]}"""),
     ];
 
     public static IReadOnlyList<NoeToolSpec> ReadOnlySpecs { get; } =
@@ -88,10 +94,21 @@ public sealed class NoeAgentTools(ISecretRedactor redactor, NoeToolCatalog? cata
             """{"type":"object","properties":{"name":{"type":"string"},"arguments":{"type":"object"}},"required":["name","arguments"],"additionalProperties":false}"""),
     ];
 
+    private static NoeToolSpec RepositoryStatusSpec { get; } =
+        Spec("repo_status", "Show unpublished edits, CI results with their errors, and the deployment of a commit. Reads the commit your files are based on unless revision names another. With wait, returns when CI and the deployment have finished.",
+            """{"type":"object","properties":{"revision":{"type":"string"},"diff":{"type":"boolean"},"wait":{"type":"boolean"}},"additionalProperties":false}""");
+
+    private static NoeToolSpec RepositoryPublishSpec { get; } =
+        Spec("repo_publish", "Commit all edits on top of the latest main and push them. CI tests the commit and a passing commit deploys. Without edits it only updates your files to the latest main.",
+            """{"type":"object","properties":{"message":{"type":"string"}},"required":["message"],"additionalProperties":false}""");
+
     internal static IReadOnlyList<NoeToolSpec> ForAuthority(NoeToolAuthority authority)
     {
-        var files = authority.AllowWrites ? Specs : ReadOnlySpecs;
-        return authority.ToolContext is null ? files : [.. files, .. CatalogSpecs];
+        List<NoeToolSpec> tools = [.. authority.AllowWrites ? Specs : ReadOnlySpecs];
+        if (authority.Deployment is not null || authority.Remote is { TracksRepository: true }) tools.Add(RepositoryStatusSpec);
+        if (authority.Deployment is { CanPublish: true } || authority.Remote is { CanPublish: true }) tools.Add(RepositoryPublishSpec);
+        if (authority.ToolContext is not null) tools.AddRange(CatalogSpecs);
+        return tools;
     }
 
     private static NoeToolSpec Spec(string name, string description, string schema) =>
@@ -108,7 +125,7 @@ public sealed class NoeAgentTools(ISecretRedactor redactor, NoeToolCatalog? cata
             var a = args.RootElement;
             if (a.ValueKind != JsonValueKind.Object) throw new ToolRefused("Arguments must be a JSON object.");
             string? path = null;
-            if (name is "read_file" or "list_files" or "search" or "write_file" or "edit_file")
+            if (name is "read_file" or "list_files" or "search" or "write_file" or "edit_file" or "delete_file")
             {
                 path = name is "list_files" or "search" ? Opt(a, "path") ?? "." : Str(a, "path");
                 if (path == "@bot" || path.StartsWith("@bot/", StringComparison.Ordinal))
@@ -118,12 +135,13 @@ public sealed class NoeAgentTools(ISecretRedactor redactor, NoeToolCatalog? cata
                     path = path.Length > 5 ? path[5..] : ".";
                     if (Path.IsPathRooted(path) || path.Contains('\\') || path.Split('/').Contains(".."))
                         throw new ToolRefused("Paths must stay inside bot storage.");
-                    authority = authority with { Root = root, BotRoot = root, WriteScope = null };
+                    authority = authority with { Root = root, BotRoot = root, WriteScope = null, Remote = null };
                     if (path == "." && !Directory.Exists(root) && (name is "list_files" or "search"))
                         return new(name == "search" ? "No matches." : "(empty)", false);
                 }
             }
-            result = path is not null && servers is not null && authority.Root != authority.BotRoot
+            result = authority.Remote is { } remote && RemoteWorkspace.Handles(name) ? await remote.CallAsync(name, a.GetRawText(), ct)
+                : path is not null && servers is not null && authority.Root != authority.BotRoot
                 ? await servers.RunAsync(authority, name, a, path, ct)
                 : name switch
             {
@@ -132,7 +150,10 @@ public sealed class NoeAgentTools(ISecretRedactor redactor, NoeToolCatalog? cata
                 "list_files" => List(authority, path!, Bool(a, "recursive") ?? true, ct),
                 "search" => Search(authority, Str(a, "pattern"), path!, ct),
                 "write_file" => await WriteAsync(authority, path!, Str(a, "content"), ct),
-                "edit_file" => await EditAsync(authority, path!, Str(a, "old_text"), Str(a, "new_text"), ct),
+                "edit_file" => await EditAsync(authority, path!, Edits(a), ct),
+                "delete_file" => await DeleteAsync(authority, path!, ct),
+                "repo_status" => await RepositoryStatusAsync(authority, a, ct),
+                "repo_publish" => await PublishAsync(authority, Str(a, "message"), ct),
                 "delegate_task" => await DelegateAsync(authority, Str(a, "title"), Str(a, "task"), ct),
                 "task_status" or "task_cancel" => await TaskControlAsync(authority, Str(a, "taskId"), name == "task_cancel", ct),
                 _ => new($"Unknown tool '{name}'.", true),
@@ -145,7 +166,6 @@ public sealed class NoeAgentTools(ISecretRedactor redactor, NoeToolCatalog? cata
             result = new("The file system refused the operation.", true);
         }
         catch (RegexParseException) { result = new("The search pattern is not a valid regular expression.", true); }
-        catch (RegexMatchTimeoutException) { result = new("The search pattern took too long.", true); }
         return result with { Content = await RedactAsync(authority, Cap(result.Content), ct) };
     }
 
@@ -272,7 +292,9 @@ public sealed class NoeAgentTools(ISecretRedactor redactor, NoeToolCatalog? cata
 
     private static NoeToolResult Search(NoeToolAuthority authority, string pattern, string path, CancellationToken ct)
     {
-        var regex = new Regex(pattern, RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(200));
+        var regex = SearchPattern(pattern);
+        var deadline = Environment.TickCount64 + (long)MaxSearchTime.TotalMilliseconds;
+        var skipped = 0;
         var full = Resolve(authority, path, mustExist: true);
         IEnumerable<(string Path, bool IsDirectory)> files = File.Exists(full)
             ? [(full, false)] : Walk(full, true, ct).Where(e => !e.IsDirectory);
@@ -281,6 +303,8 @@ public sealed class NoeAgentTools(ISecretRedactor redactor, NoeToolCatalog? cata
         foreach (var (file, _) in files)
         {
             ct.ThrowIfCancellationRequested();
+            if (Environment.TickCount64 > deadline)
+                return new(output + "[search stopped after 20 seconds; search a smaller folder]\n", false);
             if (new FileInfo(file).Length > MaxReadBytes * 4) continue;
             var number = 0;
             try
@@ -296,8 +320,18 @@ public sealed class NoeAgentTools(ISecretRedactor redactor, NoeToolCatalog? cata
                 }
             }
             catch (DecoderFallbackException) { }
+            catch (RegexMatchTimeoutException) { skipped++; }
         }
-        return new(matches == 0 ? "No matches." : output.ToString(), false);
+        var note = skipped == 0 ? "" : $"[{skipped} files were skipped because the pattern is too slow for them]\n";
+        return new(matches == 0 ? "No matches." + (note.Length == 0 ? "" : "\n" + note) : output + note, false);
+    }
+
+    /// <summary>Linear-time matching when the pattern allows it. Only backreferences and lookarounds need backtracking.</summary>
+    private static Regex SearchPattern(string pattern)
+    {
+        var timeout = TimeSpan.FromMilliseconds(200);
+        try { return new(pattern, RegexOptions.CultureInvariant | RegexOptions.NonBacktracking, timeout); }
+        catch (NotSupportedException) { return new(pattern, RegexOptions.CultureInvariant, timeout); }
     }
 
     private static async Task<NoeToolResult> WriteAsync(NoeToolAuthority authority, string path, string content, CancellationToken ct)
@@ -312,21 +346,77 @@ public sealed class NoeAgentTools(ISecretRedactor redactor, NoeToolCatalog? cata
         return new($"{(existed ? "Updated" : "Created")} {Relative(authority, full)}.", false);
     }
 
-    private static async Task<NoeToolResult> EditAsync(NoeToolAuthority authority, string path, string oldText, string newText,
-        CancellationToken ct)
+    private static List<(string Old, string New)> Edits(JsonElement a)
     {
-        if (oldText.Length == 0) throw new ToolRefused("old_text must not be empty.");
+        if (!a.TryGetProperty("edits", out var edits) || edits.ValueKind != JsonValueKind.Array)
+            return [(Str(a, "old_text"), Str(a, "new_text"))];
+        if (a.TryGetProperty("old_text", out _) || a.TryGetProperty("new_text", out _))
+            throw new ToolRefused("Use either old_text and new_text, or edits.");
+        if (edits.GetArrayLength() is 0 or > 50 || edits.EnumerateArray().Any(e => e.ValueKind != JsonValueKind.Object))
+            throw new ToolRefused("edits must hold 1 to 50 replacements.");
+        return edits.EnumerateArray().Select(e => (Str(e, "old_text"), Str(e, "new_text"))).ToList();
+    }
+
+    private static async Task<NoeToolResult> DeleteAsync(NoeToolAuthority authority, string path, CancellationToken ct)
+    {
+        var full = await AuthorizeWriteAsync(authority, path, ct);
+        if (!File.Exists(full)) throw new ToolRefused("Not a file.");
+        Delete(authority, full);
+        return new($"Deleted {Relative(authority, full)}.", false);
+    }
+
+    internal static void Delete(NoeToolAuthority authority, string full)
+    {
+        File.Delete(full);
+        if (authority.Root != authority.BotRoot) authority.Deployment?.Track();
+    }
+
+    private static async Task<NoeToolResult> RepositoryStatusAsync(NoeToolAuthority authority, JsonElement a, CancellationToken ct)
+    {
+        if (authority.Deployment is not { } deployment) throw new ToolRefused("Repository status is unavailable for this run.");
+        return new(JsonSerializer.Serialize(await deployment.StatusAsync(Opt(a, "revision"), Bool(a, "diff") ?? false,
+            Bool(a, "wait") ?? false, ct), RepositoryJson), false);
+    }
+
+    private static async Task<NoeToolResult> PublishAsync(NoeToolAuthority authority, string message, CancellationToken ct)
+    {
+        if (!authority.AllowWrites || authority.Deployment is not { CanPublish: true } deployment)
+            throw new ToolRefused("Publishing is unavailable for this run.");
+        if (string.IsNullOrWhiteSpace(message) || message.Length > 4000 || message.Contains('\0'))
+            throw new ToolRefused("A commit message of up to 4,000 characters is required.");
+        if (authority.Secrets.Any(s => s.Length >= 6 && message.Contains(s, StringComparison.Ordinal)))
+            throw new ToolRefused("The commit message contains a credential.");
+        var result = await deployment.PublishAsync(message, authority.Secrets, ct);
+        return new(result.Message, result.IsError);
+    }
+
+    // Diffs and compiler messages stay readable. The result goes to a model, never into a page.
+    private static readonly JsonSerializerOptions RepositoryJson = new(JsonSerializerDefaults.Web)
+    {
+        Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
+        DefaultIgnoreCondition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull,
+    };
+
+    private static async Task<NoeToolResult> EditAsync(NoeToolAuthority authority, string path,
+        IReadOnlyList<(string Old, string New)> edits, CancellationToken ct)
+    {
+        if (edits.Any(e => e.Old.Length == 0)) throw new ToolRefused("old_text must not be empty.");
         var full = await AuthorizeWriteAsync(authority, path, ct);
         if (!File.Exists(full)) throw new ToolRefused("Not a file.");
         if (new FileInfo(full).Length > MaxWriteBytes) throw new ToolRefused("File is too large to edit.");
         var text = await File.ReadAllTextAsync(full, new UTF8Encoding(false, true), ct);
-        var first = text.IndexOf(oldText, StringComparison.Ordinal);
-        if (first < 0) throw new ToolRefused("old_text was not found.");
-        if (text.IndexOf(oldText, first + 1, StringComparison.Ordinal) >= 0)
-            throw new ToolRefused("old_text matches more than once. Include more context.");
-        var updated = string.Concat(text.AsSpan(0, first), newText, text.AsSpan(first + oldText.Length));
-        if (Encoding.UTF8.GetByteCount(updated) > MaxWriteBytes) throw new ToolRefused("Content is too large.");
-        await SaveAsync(authority, full, updated, ct);
+        for (var i = 0; i < edits.Count; i++)
+        {
+            var (oldText, newText) = edits[i];
+            var which = edits.Count == 1 ? "" : $" in edit {i + 1}. Nothing was changed";
+            var first = text.IndexOf(oldText, StringComparison.Ordinal);
+            if (first < 0) throw new ToolRefused($"old_text was not found{which}.");
+            if (text.IndexOf(oldText, first + 1, StringComparison.Ordinal) >= 0)
+                throw new ToolRefused($"old_text matches more than once{which}. Include more context.");
+            text = string.Concat(text.AsSpan(0, first), newText, text.AsSpan(first + oldText.Length));
+        }
+        if (Encoding.UTF8.GetByteCount(text) > MaxWriteBytes) throw new ToolRefused("Content is too large.");
+        await SaveAsync(authority, full, text, ct);
         return new($"Edited {Relative(authority, full)}.", false);
     }
 
@@ -335,7 +425,7 @@ public sealed class NoeAgentTools(ISecretRedactor redactor, NoeToolCatalog? cata
         if (authority.Root != authority.BotRoot)
         {
             await File.WriteAllTextAsync(full, content, new UTF8Encoding(false), ct);
-            authority.Deployment?.Track(Relative(authority, full), content);
+            authority.Deployment?.Track();
             return;
         }
 
@@ -424,7 +514,8 @@ public sealed class NoeAgentTools(ISecretRedactor redactor, NoeToolCatalog? cata
             {
                 if (entry.LinkTarget is not null || entry.Name.StartsWith(".noe-write-", StringComparison.Ordinal)) continue;
                 var isDirectory = entry is DirectoryInfo;
-                if (isDirectory && SkippedDirectories.Contains(entry.Name, StringComparer.OrdinalIgnoreCase)) continue;
+                // A linked worktree has a .git file instead of a folder.
+                if ((isDirectory || entry.Name == ".git") && SkippedDirectories.Contains(entry.Name, StringComparer.OrdinalIgnoreCase)) continue;
                 yield return (entry.FullName, isDirectory);
                 if (isDirectory && recursive) subdirectories.Add(entry.FullName);
             }

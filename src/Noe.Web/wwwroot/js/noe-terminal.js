@@ -1,11 +1,13 @@
-// Noe PTY terminal for Blazor (ES module). xterm.js draws the screen; this module requests a single-use ticket from
-// POST /cmd/pty/tickets, streams the PTY over the authenticated /ws/pty/{sandboxId}/{ptyId}?ticket=... WebSocket,
-// reports resizes ({type:"resize",cols,rows}) and tears everything down cleanly. Owns only the empty host element Blazor
-// gives it. xterm.js is vendored in /js/xterm and loads with the first terminal, so other pages do not pay for it.
+// Noe PTY terminal for Blazor (ES module), powered by Vercel's @wterm/dom + Zig WASM core.
+// Requests a single-use ticket from POST /cmd/pty/tickets in parallel with loading wterm, connects immediately
+// to /ws/pty/{sandboxId}/{ptyId}?ticket=...&cols=C&rows=R, renders with wterm's hybrid WebGL2 + DOM engine
+// (GPU speed during bursts, native DOM selection/search/accessibility), and tears everything down cleanly.
 
 import { readPreferences } from "./noe-preferences.js";
 
-const RUNTIME = "/js/xterm/";
+const WTERM_VERSION = "0.6.1";
+const WTERM_JS = `/js/wterm/wterm.js?v=${WTERM_VERSION}`;
+const WTERM_WASM = `/js/wterm/wterm.wasm?v=${WTERM_VERSION}`;
 const TICKET_ENDPOINT = "/cmd/pty/tickets";
 const AUTH_CLOSE_CODES = new Set([1008, 4401, 4403]);
 const SCROLLBACK = 10_000;
@@ -15,88 +17,74 @@ const MAX_COLS = 400;
 const MIN_ROWS = 5;
 const MAX_ROWS = 200;
 
-const ANSI = [
-  "#3b3b42", "#ff6370", "#35d99a", "#f5b14c", "#57a8ff", "#2fc7dd", "#38d3e6", "#d6d6db",
-  "#7d7d88", "#ff8a94", "#6cecb8", "#ffcb7d", "#8ac4ff", "#7be0ef", "#86ecf5", "#ffffff",
-];
-const ANSI_NAMES = [
-  "black", "red", "green", "yellow", "blue", "magenta", "cyan", "white",
-  "brightBlack", "brightRed", "brightGreen", "brightYellow", "brightBlue", "brightMagenta", "brightCyan", "brightWhite",
-];
+const KEYS = {
+  Escape: "\u001b",
+  Tab: "\t",
+  ArrowUp: "\u001b[A",
+  ArrowDown: "\u001b[B",
+  ArrowRight: "\u001b[C",
+  ArrowLeft: "\u001b[D",
+};
 
 let nextId = 1;
-let runtime;
+let runtimePromise;
+let wasmPreloadStarted = false;
 const terminals = new Map();
 
 function loadRuntime() {
-  runtime ??= Promise.all(["xterm", "addon-fit", "addon-search", "addon-web-links", "addon-unicode11"].map((name) => import(`${RUNTIME}${name}.js`)))
-    .then((modules) => Object.assign({}, ...modules))
-    .catch((error) => {
-      runtime = undefined;
-      throw error;
-    });
-  return runtime;
+  runtimePromise ??= import(WTERM_JS).catch((error) => {
+    runtimePromise = undefined;
+    throw error;
+  });
+  return runtimePromise;
 }
 
-const hex = (r, g, b) => `#${[r, g, b].map((v) => v.toString(16).padStart(2, "0")).join("")}`;
-
-// Convert sRGB to the two chromatic Oklab axes, and move violet hues of the 256-color cube to the product blue.
-function cubeColor(r, g, b) {
-  if (r === g && g === b) return hex(r, g, b);
-  const linear = (v) => (v <= 10 ? v / 3294.6 : ((v / 255 + 0.055) / 1.055) ** 2.4);
-  const red = linear(r), green = linear(g), blue = linear(b);
-  const l = Math.cbrt(0.4122214708 * red + 0.5363325363 * green + 0.0514459929 * blue);
-  const m = Math.cbrt(0.2119034982 * red + 0.6806995451 * green + 0.1073969566 * blue);
-  const s = Math.cbrt(0.0883024619 * red + 0.2817188376 * green + 0.6299787005 * blue);
-  const a = 1.9779984951 * l - 2.4285922050 * m + 0.4505937099 * s;
-  const axisB = 0.0259040371 * l + 0.7827717662 * m - 0.8086757660 * s;
-  const hue = ((Math.atan2(axisB, a) * 180) / Math.PI + 360) % 360;
-  return hue >= 270 && hue <= 330 ? "#57a8ff" : hex(r, g, b);
+/** Preloads wterm.js and begins fetching wterm.wasm so opening the Terminal tab is instant. */
+export function warm() {
+  loadRuntime().catch(() => {});
+  if (!wasmPreloadStarted && typeof document !== "undefined") {
+    wasmPreloadStarted = true;
+    const link = document.createElement("link");
+    link.rel = "preload";
+    link.as = "fetch";
+    link.href = WTERM_WASM;
+    link.crossOrigin = "anonymous";
+    document.head?.appendChild(link);
+  }
 }
 
-function extendedAnsi() {
-  const scale = [0, 95, 135, 175, 215, 255];
-  const colors = [];
-  for (const r of scale) for (const g of scale) for (const b of scale) colors.push(cubeColor(r, g, b));
-  for (let i = 0; i < 24; i++) colors.push(hex(8 + i * 10, 8 + i * 10, 8 + i * 10));
-  return colors;
+const fontSize = () => Number(readPreferences().fontSize) || 13;
+
+function clampCols(n) {
+  return Math.max(MIN_COLS, Math.min(MAX_COLS, Math.floor(n || 80)));
 }
 
-function theme(host) {
-  const css = getComputedStyle(host);
-  const token = (name, fallback) => css.getPropertyValue(name).trim() || fallback;
-  const background = token("--noe-rail", "#0c0c0e");
-  const accent = token("--noe-action", "#3d9cff");
+function clampRows(n) {
+  return Math.max(MIN_ROWS, Math.min(MAX_ROWS, Math.floor(n || 24)));
+}
+
+function estimateGrid(host, sizePx) {
+  const width = Math.max(0, (host?.clientWidth || 0) - 24);
+  const height = Math.max(0, (host?.clientHeight || 0) - 16);
+  if (!width || !height) return { cols: 80, rows: 24 };
+  const charWidth = sizePx * 0.602;
+  const rowHeight = Math.max(12, Math.ceil(sizePx * 1.28));
   return {
-    background,
-    foreground: token("--noe-text", "#f4f4f6"),
-    cursor: accent,
-    cursorAccent: background,
-    selectionBackground: `${accent}55`,
-    selectionInactiveBackground: `${accent}33`,
-    scrollbarSliderBackground: "#ffffff1f",
-    scrollbarSliderHoverBackground: "#ffffff38",
-    scrollbarSliderActiveBackground: "#ffffff4d",
-    overviewRulerBorder: "#00000000",
-    ...Object.fromEntries(ANSI_NAMES.map((name, i) => [name, ANSI[i]])),
-    extendedAnsi: extendedAnsi(),
+    cols: clampCols(width / charWidth),
+    rows: clampRows(height / rowHeight),
   };
 }
 
-const FIND_COLORS = {
-  decorations: {
-    matchBackground: "#5c4a1f",
-    matchOverviewRuler: "#f5b14c",
-    activeMatchBackground: "#a87412",
-    activeMatchColorOverviewRuler: "#ffcb7d",
-  },
-};
-
-const KEYS = {
-  Escape: "\u001b", Tab: "\t", ArrowUp: "\u001b[A", ArrowDown: "\u001b[B", ArrowRight: "\u001b[C", ArrowLeft: "\u001b[D",
-};
-
-const fontSize = () => Number(readPreferences().fontSize) || 13;
+function parseOsc7Directory(uri) {
+  if (!uri) return "";
+  try {
+    const parsed = new URL(uri);
+    if (parsed.protocol === "file:") return decodeURIComponent(parsed.pathname);
+  } catch {
+    // Ignore malformed OSC 7 URIs.
+  }
+  return "";
+}
 
 document.addEventListener("noe-editor-font-size", ({ detail }) => {
   for (const terminal of terminals.values()) terminal.setFontSize(detail);
@@ -107,67 +95,123 @@ class NoeTerminal {
     this.host = host;
     this.dotnetRef = dotnetRef;
     this.opts = opts;
+    this.term = null;
+    this.surface = null;
     this.ws = null;
     this.attempts = 0;
     this.closed = false;
+    this.active = opts.active !== false;
+    this.hasOutput = false;
     this.lastSize = "";
     this.ctrl = false;
-    this.pending = "";
+    this.earlyChunks = [];
     this.listeners = new AbortController();
   }
 
   async open() {
-    const [lib] = await Promise.all([loadRuntime(), document.fonts?.load(`${fontSize()}px "JetBrains Mono"`).catch(() => {})]);
+    const size = fontSize();
+    const initial = estimateGrid(this.host, size);
+    const isLive = !this.opts.sample && Boolean(this.opts.sandboxId && this.opts.ptyId);
+
+    // Start ticket + WebSocket handshake IMMEDIATELY in parallel with loading wterm.js + WASM.
+    if (isLive) {
+      this.connect(initial.cols, initial.rows);
+    }
+
+    const { WTerm } = await loadRuntime();
     if (this.closed) return;
-    const term = new lib.Terminal({
-      allowProposedApi: true,
+
+    const surface = document.createElement("div");
+    surface.className = "noe-term__surface";
+    surface.style.setProperty("--term-font-size", `${size}px`);
+    this.host.replaceChildren(surface);
+    this.surface = surface;
+
+    const term = new WTerm(surface, {
+      cols: initial.cols,
+      rows: initial.rows,
+      wasmUrl: WTERM_WASM,
+      scrollbackLines: SCROLLBACK,
+      autoResize: true,
+      renderer: "webgl",
       cursorBlink: !this.opts.readOnly && !matchMedia("(prefers-reduced-motion: reduce)").matches,
-      cursorStyle: "bar",
-      cursorWidth: 2,
-      cursorInactiveStyle: this.opts.readOnly ? "none" : "outline",
-      disableStdin: Boolean(this.opts.readOnly),
-      drawBoldTextInBrightColors: false,
-      fontFamily: getComputedStyle(this.host).getPropertyValue("--noe-font-mono") || "monospace",
-      fontSize: fontSize(),
-      fontWeightBold: "600",
-      lineHeight: 1.25,
-      macOptionIsMeta: true,
-      minimumContrastRatio: 4.5,
-      overviewRuler: { width: 10 },
-      rightClickSelectsWord: true,
-      scrollback: SCROLLBACK,
-      theme: theme(this.host),
+      renderingPaused: !this.active,
+      onData: (data) => this.input(data),
+      onBinary: (bytes) => this.sendBytes(bytes),
+      onResize: (cols, rows) => this.reportSize(cols, rows),
+      onTitle: (title) => {
+        if (title) this.notify("OnTerminalTitle", title);
+      },
+      onWorkingDirectory: (uri) => {
+        const path = parseOsc7Directory(uri);
+        if (path) this.notify("OnWorkingDirectory", path);
+      },
+      onSearchChange: (state) => this.notify("OnFindResults", state.activeIndex, state.count),
     });
+
+    await term.init();
+    if (this.closed) {
+      term.destroy();
+      return;
+    }
+
     this.term = term;
-    this.fit = new lib.FitAddon();
-    this.search = new lib.SearchAddon();
-    term.loadAddon(this.fit);
-    term.loadAddon(this.search);
-    term.loadAddon(new lib.Unicode11Addon());
-    term.unicode.activeVersion = "11";
-    term.loadAddon(new lib.WebLinksAddon((_, uri) => window.open(uri, "_blank", "noopener,noreferrer")));
-    this.host.replaceChildren();
-    term.open(this.host);
-    term.textarea?.setAttribute("aria-label", this.opts.readOnly ? "Terminal output" : "Terminal input");
+    const textarea = surface.querySelector("textarea");
+    if (textarea) {
+      textarea.setAttribute("aria-label", this.opts.readOnly ? "Terminal output" : "Terminal input");
+      if (this.opts.readOnly) textarea.readOnly = true;
+    }
 
-    term.onData((data) => this.input(data));
-    term.onBinary((data) => this.sendBytes(Uint8Array.from(data, (ch) => ch.charCodeAt(0))));
-    term.onResize(() => this.reportSize());
-    term.attachCustomKeyEventHandler((event) => this.handleKey(event));
-    this.search.onDidChangeResults(({ resultIndex, resultCount }) => this.notify("OnFindResults", resultIndex, resultCount));
-
-    this.host.noeCopyValue = () => term.getSelection() || this.allText();
-    this.resizeObserver = new ResizeObserver(() => this.scheduleFit());
-    this.resizeObserver.observe(this.host);
+    const { signal } = this.listeners;
+    surface.addEventListener("keydown", (event) => this.handleKey(event), { capture: true, signal });
     this.wireTouchKeys();
-    this.refit();
+
+    this.host.noeCopyValue = async () => {
+      const selected = term.getSelectionText();
+      if (selected) return selected;
+      try {
+        return (await term.readText()).trimEnd();
+      } catch {
+        return "";
+      }
+    };
+
+    // Flush any PTY bytes that arrived while wterm was initializing.
+    if (this.earlyChunks.length > 0) {
+      for (const chunk of this.earlyChunks) this.writeChunk(chunk);
+      this.earlyChunks.length = 0;
+    }
+
+    term.fit();
+    this.reportSize(term.cols, term.rows);
+
+    // Re-measure once web fonts settle without delaying initial terminal render.
+    document.fonts?.ready?.then(() => {
+      if (!this.closed && this.term && this.active) {
+        this.term.fit();
+        this.reportSize(this.term.cols, this.term.rows);
+      }
+    }).catch(() => {});
 
     if (this.opts.sample) {
-      term.write(this.opts.sample);
+      this.writeChunk(this.opts.sample);
       this.status("sample");
-    } else if (this.opts.sandboxId && this.opts.ptyId) {
-      this.connect();
+    } else if (this.active && !this.opts.readOnly) {
+      term.focus();
     }
+  }
+
+  writeChunk(chunk) {
+    if (!this.term) {
+      this.earlyChunks.push(chunk);
+      return;
+    }
+    if (!this.hasOutput) {
+      this.hasOutput = true;
+      this.host.dataset.ready = "true";
+      this.notify("OnTerminalReady");
+    }
+    this.term.write(chunk);
   }
 
   // Esc, Tab, Ctrl and the arrows for phones and tablets, whose keyboards lack them (TerminalPane.razor).
@@ -176,16 +220,17 @@ class NoeTerminal {
     if (!bar) return;
     const { signal } = this.listeners;
     this.ctrlKey = bar.querySelector('[data-key="Control"]');
-    bar.addEventListener("pointerdown", (event) => event.preventDefault(), { signal }); // Keep the on-screen keyboard open.
+    bar.addEventListener("pointerdown", (event) => event.preventDefault(), { signal });
     bar.addEventListener("click", (event) => {
       const key = event.target.closest("[data-key]")?.dataset.key;
       if (!key) return;
       if (key === "Control") this.setCtrl(!this.ctrl);
       else {
-        const arrow = key.startsWith("Arrow") && this.term.modes.applicationCursorKeysMode;
+        const appKeys = Boolean(this.term?.bridge?.cursorKeysApp?.());
+        const arrow = key.startsWith("Arrow") && appKeys;
         this.input(arrow ? KEYS[key].replace("[", "O") : (KEYS[key] ?? key));
       }
-      this.term.focus();
+      this.term?.focus();
     }, { signal });
   }
 
@@ -195,23 +240,28 @@ class NoeTerminal {
   }
 
   handleKey(event) {
-    if (event.type !== "keydown") return true;
     const mod = event.ctrlKey || event.metaKey;
     const key = event.key.toLowerCase();
     if (mod && key === "f" && (event.shiftKey || event.metaKey)) {
       event.preventDefault();
+      event.stopPropagation();
       this.notify("OnFindRequested");
-      return false;
+      return;
     }
-    if (mod && key === "c" && (event.shiftKey || this.term.hasSelection())) {
+    if (mod && key === "c" && (event.shiftKey || Boolean(this.term?.getSelectionText()))) {
+      const text = this.term?.getSelectionText();
+      if (text) {
+        event.preventDefault();
+        event.stopPropagation();
+        navigator.clipboard?.writeText(text).catch(() => {});
+      }
+      return;
+    }
+    if (event.metaKey && !event.ctrlKey && !event.altKey && key === "k") {
       event.preventDefault();
-      const text = this.term.getSelection();
-      if (text) navigator.clipboard?.writeText(text).catch(() => {});
-      return false;
+      event.stopPropagation();
+      this.clear();
     }
-    // Let the browser raise its paste event: xterm.js handles it, with bracketed paste.
-    if (mod && key === "v") return false;
-    return true;
   }
 
   notify(method, ...args) {
@@ -222,26 +272,31 @@ class NoeTerminal {
     this.notify("OnTerminalStatus", value);
   }
 
-  scheduleFit() {
-    if (this.raf) return;
-    this.raf = requestAnimationFrame(() => {
-      this.raf = 0;
-      this.refit();
-    });
+  setActive(active) {
+    this.active = Boolean(active);
+    if (!this.term) return;
+    this.term.setRenderingPaused(!this.active);
+    if (this.active) {
+      requestAnimationFrame(() => {
+        if (this.closed || !this.term || !this.active) return;
+        this.term.fit();
+        this.reportSize(this.term.cols, this.term.rows);
+        if (!this.opts.readOnly) this.term.focus();
+      });
+    }
   }
 
-  refit() {
-    if (!this.term || !this.host.clientWidth || !this.host.clientHeight) return;
-    const size = this.fit.proposeDimensions();
-    if (!size || Number.isNaN(size.cols) || Number.isNaN(size.rows)) return;
-    const cols = Math.max(MIN_COLS, Math.min(MAX_COLS, size.cols));
-    const rows = Math.max(MIN_ROWS, Math.min(MAX_ROWS, size.rows));
-    if (cols !== this.term.cols || rows !== this.term.rows) this.term.resize(cols, rows);
-    this.reportSize();
+  focus() {
+    if (!this.closed && this.term && !this.opts.readOnly) {
+      this.term.fit();
+      this.term.focus();
+    }
   }
 
-  reportSize() {
-    const { cols, rows } = this.term;
+  reportSize(rawCols, rawRows) {
+    if (!this.term) return;
+    const cols = clampCols(rawCols ?? this.term.cols);
+    const rows = clampRows(rawRows ?? this.term.rows);
     const size = `${cols}x${rows}`;
     if (size === this.lastSize || this.opts.readOnly || this.ws?.readyState !== WebSocket.OPEN) return;
     this.lastSize = size;
@@ -249,22 +304,19 @@ class NoeTerminal {
   }
 
   setFontSize(size) {
+    if (!this.surface || !this.term) return;
+    this.surface.style.setProperty("--term-font-size", `${Number(size) || 13}px`);
+    this.term.fit();
+    this.reportSize(this.term.cols, this.term.rows);
+  }
+
+  clear() {
     if (!this.term) return;
-    this.term.options.fontSize = size;
-    this.refit();
+    this.term.write("\x1b[3J\x1b[2J\x1b[H");
+    if (!this.opts.readOnly) this.term.focus();
   }
 
-  allText() {
-    const buffer = this.term.buffer.active;
-    let text = "";
-    for (let i = 0; i < buffer.length; i++) {
-      const line = buffer.getLine(i);
-      text += (i && !line.isWrapped ? "\n" : "") + line.translateToString(!buffer.getLine(i + 1)?.isWrapped);
-    }
-    return text.trimEnd();
-  }
-
-  async connect() {
+  async connect(initialCols, initialRows) {
     this.status("connecting");
     let ticket;
     try {
@@ -272,7 +324,11 @@ class NoeTerminal {
         method: "POST",
         credentials: "same-origin",
         headers: { "Content-Type": "application/json", "X-Noe-Csrf": "1" },
-        body: JSON.stringify({ sandboxId: this.opts.sandboxId, ptyId: this.opts.ptyId, readOnly: Boolean(this.opts.readOnly) }),
+        body: JSON.stringify({
+          sandboxId: this.opts.sandboxId,
+          ptyId: this.opts.ptyId,
+          readOnly: Boolean(this.opts.readOnly),
+        }),
       });
       if (!response.ok) throw new Error(`ticket ${response.status}`);
       ticket = await response.json();
@@ -282,9 +338,14 @@ class NoeTerminal {
       return;
     }
     if (this.closed) return;
+
+    const cols = clampCols(this.term?.cols ?? initialCols);
+    const rows = clampRows(this.term?.rows ?? initialRows);
     const path = ticket.wsPath || `/ws/pty/${encodeURIComponent(this.opts.sandboxId)}/${encodeURIComponent(this.opts.ptyId)}`;
     const scheme = location.protocol === "https:" ? "wss:" : "ws:";
-    const url = `${scheme}//${location.host}${path}${path.includes("?") ? "&" : "?"}ticket=${encodeURIComponent(ticket.ticket)}`;
+    const sep = path.includes("?") ? "&" : "?";
+    const url = `${scheme}//${location.host}${path}${sep}ticket=${encodeURIComponent(ticket.ticket)}&cols=${cols}&rows=${rows}`;
+
     let ws;
     try {
       ws = new WebSocket(url);
@@ -293,15 +354,27 @@ class NoeTerminal {
       this.scheduleReconnect();
       return;
     }
+
     ws.binaryType = "arraybuffer";
     this.ws = ws;
+    this.lastSize = `${cols}x${rows}`;
+
     ws.addEventListener("open", () => {
+      if (this.ws !== ws) return;
       this.attempts = 0;
-      this.lastSize = "";
       this.status("open");
-      this.refit();
+      if (this.term) {
+        this.term.fit();
+        this.reportSize(this.term.cols, this.term.rows);
+        if (this.active && !this.opts.readOnly) this.term.focus();
+      }
     });
-    ws.addEventListener("message", ({ data }) => this.term?.write(typeof data === "string" ? data : new Uint8Array(data)));
+
+    ws.addEventListener("message", ({ data }) => {
+      if (this.ws !== ws) return;
+      this.writeChunk(typeof data === "string" ? data : new Uint8Array(data));
+    });
+
     ws.addEventListener("close", (event) => {
       if (this.ws !== ws) return;
       this.ws = null;
@@ -311,7 +384,7 @@ class NoeTerminal {
         return;
       }
       this.status("closed");
-      this.scheduleReconnect();
+      if (event.code !== 1000) this.scheduleReconnect();
     });
   }
 
@@ -332,10 +405,13 @@ class NoeTerminal {
     } catch {
       // Already closing.
     }
+    this.hasOutput = false;
+    delete this.host.dataset.ready;
     this.connect();
   }
 
   input(data) {
+    if (this.opts.readOnly) return false;
     if (this.ctrl && data.length === 1) {
       const code = data.toUpperCase().charCodeAt(0);
       if (code >= 64 && code <= 95) data = String.fromCharCode(code - 64);
@@ -357,8 +433,6 @@ class NoeTerminal {
   close() {
     this.closed = true;
     clearTimeout(this.retryTimer);
-    if (this.raf) cancelAnimationFrame(this.raf);
-    this.resizeObserver?.disconnect();
     this.listeners.abort();
     const ws = this.ws;
     this.ws = null;
@@ -370,7 +444,10 @@ class NoeTerminal {
       }
     }
     delete this.host.noeCopyValue;
-    this.term?.dispose();
+    delete this.host.dataset.ready;
+    this.term?.destroy();
+    this.term = null;
+    this.surface = null;
     this.host.replaceChildren();
   }
 }
@@ -379,7 +456,14 @@ class NoeTerminal {
 export async function connect(host, dotnetRef, options) {
   if (!host) return null;
   const id = `noe-term-${nextId++}`;
-  const terminal = new NoeTerminal(host, dotnetRef, { sandboxId: "", ptyId: "", readOnly: false, sample: null, ...(options ?? {}) });
+  const terminal = new NoeTerminal(host, dotnetRef, {
+    sandboxId: "",
+    ptyId: "",
+    readOnly: false,
+    sample: null,
+    active: true,
+    ...(options ?? {}),
+  });
   terminals.set(id, terminal);
   try {
     await terminal.open();
@@ -391,12 +475,11 @@ export async function connect(host, dotnetRef, options) {
 }
 
 export function reconnect(id) {
-  const terminal = terminals.get(id);
-  if (terminal?.term) terminal.reconnect();
+  terminals.get(id)?.reconnect();
 }
 
 export function write(id, text) {
-  terminals.get(id)?.term?.write(String(text ?? ""));
+  terminals.get(id)?.writeChunk(String(text ?? ""));
 }
 
 export function sendInput(id, text) {
@@ -404,24 +487,38 @@ export function sendInput(id, text) {
 }
 
 export function clear(id) {
-  const terminal = terminals.get(id);
-  terminal?.term?.clear();
-  terminal?.term?.focus();
+  terminals.get(id)?.clear();
+}
+
+export function focus(id) {
+  terminals.get(id)?.focus();
+}
+
+export function setActive(id, active) {
+  terminals.get(id)?.setActive(active);
 }
 
 /** Finds text. `direction` is 1 for the next match, -1 for the previous one and 0 while typing. */
 export function find(id, text, direction) {
-  const search = terminals.get(id)?.search;
-  if (!search) return;
-  if (!text) search.clearDecorations();
-  else if (direction < 0) search.findPrevious(text, FIND_COLORS);
-  else search.findNext(text, { ...FIND_COLORS, incremental: !direction });
+  const term = terminals.get(id)?.term;
+  if (!term) return;
+  if (!text) {
+    term.clearSearch();
+    return;
+  }
+  if (direction === 0) {
+    term.search(text);
+  } else if (direction < 0) {
+    term.findPrevious();
+  } else {
+    term.findNext();
+  }
 }
 
 export function endFind(id) {
   const terminal = terminals.get(id);
-  terminal?.search?.clearDecorations();
-  terminal?.term?.focus();
+  terminal?.term?.clearSearch();
+  if (terminal && !terminal.opts.readOnly) terminal.term?.focus();
 }
 
 export function disconnect(id) {

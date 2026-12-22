@@ -61,10 +61,10 @@ else
             }
         </a>
         <BbButton Variant="ButtonVariant.Ghost" Size="ButtonSize.Icon" Class="noe-app__threads"
-                  aria-label="@($"Open Threads ({threads})")" title="Threads"
+                  aria-label="@($"Open Agents ({threads})")" title="Agents"
                   aria-expanded="@(PaneOpen && State.SidePaneTab == NoeSidePaneTab.Workers ? "true" : "false")"
                   OnClick="() => TogglePane(NoeSidePaneTab.Workers)">
-            <NoeIcon Name="git-branch" />
+            <NoeIcon Name="@SidePane.TabIcon(NoeSidePaneTab.Workers)" />
             @if (threads > 0)
             {
                 <span class="noe-app__threadcount" aria-hidden="true">@threadLabel</span>
@@ -179,7 +179,7 @@ else
                                                 <NoeIcon Name="panel-right" Size="NoeSize.Sm" /><span class="noe-botpage__actionlabel">Panels</span>
                                                 @if (threads > 0)
                                                 {
-                                                    <span class="noe-botpage__toolbadge noe-num" aria-label="@($"{threads} threads")">@threadLabel</span>
+                                                    <span class="noe-botpage__toolbadge noe-num" aria-label="@($"{threads} agents")">@threadLabel</span>
                                                 }
                                                 <NoeIcon Name="chevron-down" Size="NoeSize.Xs" Class="noe-botpage__caret" />
                                             </BbButton>
@@ -218,6 +218,7 @@ else
             </BotStream>
 
             <div class="noe-botpage__composer">
+                <AgentStrip />
                 <QueuedDrafts @key="Project.BotThreadId" Thread="Project.BotThreadId" />
                 @if (_decision is { } decision && decision.ProjectId == Project.ProjectId)
                 {
@@ -243,7 +244,7 @@ else
         // Icons come from SidePane.TabIcon so the menu, the phone sheet and the pane tab strip always match.
         (NoeSidePaneTab.Code, "Code", SidePane.TabIcon(NoeSidePaneTab.Code)),
         (NoeSidePaneTab.Diffs, "Diffs", SidePane.TabIcon(NoeSidePaneTab.Diffs)),
-        (NoeSidePaneTab.Workers, "Threads", SidePane.TabIcon(NoeSidePaneTab.Workers)),
+        (NoeSidePaneTab.Workers, "Agents", SidePane.TabIcon(NoeSidePaneTab.Workers)),
         (NoeSidePaneTab.Terminal, "Terminal", SidePane.TabIcon(NoeSidePaneTab.Terminal)),
         (NoeSidePaneTab.Soul, "Soul", SidePane.TabIcon(NoeSidePaneTab.Soul)),
         (NoeSidePaneTab.Routines, "Routines", SidePane.TabIcon(NoeSidePaneTab.Routines))

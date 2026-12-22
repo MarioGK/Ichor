@@ -32,14 +32,15 @@ public sealed partial class NoeToolCatalog
                     new(Text(args, "rule")!, Text(args, "trigger")), ct);
             });
 
-        yield return new("skills.save", "Create or update a skill in the current project using its slug.",
+        yield return new("skills.save", "Create a skill in the current project, or replace the one with this slug. To improve a skill, read it with skills.read first and send the complete new text.",
             """
-            {"type":"object","properties":{"slug":{"type":"string","minLength":1,"maxLength":64},"name":{"type":"string","minLength":1,"maxLength":120},"description":{"type":"string","maxLength":1000},"content":{"type":"string","minLength":1,"maxLength":8000}},"required":["slug","name","description","content"]}
+            {"type":"object","properties":{"slug":{"type":"string","minLength":1,"maxLength":64},"name":{"type":"string","minLength":1,"maxLength":120},"description":{"type":"string","maxLength":1000},"content":{"type":"string","minLength":1,"maxLength":32000}},"required":["slug","name","description","content"]}
             """, true, async (viewer, args, ct) =>
             {
                 RequireWorkflowOwner(viewer);
-                return await bot.SaveSkillAsync(viewer, context.Project,
+                var skill = await bot.SaveSkillAsync(viewer, context.Project,
                     new(Text(args, "slug")!, Text(args, "name")!, Text(args, "description")!, Text(args, "content")!), ct);
+                return new { skill.Slug, skill.Name, skill.Description, skill.Revision, skill.Enabled };
             });
 
         yield return new("routines.run", "Run an existing routine in the current project once.",

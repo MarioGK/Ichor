@@ -107,17 +107,27 @@ public sealed class AuditRegressionBlazorTests
         var capturedRule = Assert.Single(result.Captures.CapturedRules);
         Assert.Equal("always", capturedRule.TriggerPhrase);
 
-        await botTurnDispatched.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        var botTurn = await botTurnDispatched.Task.WaitAsync(TimeSpan.FromSeconds(5));
 
         // H2a: The captured Bot Soul rule MUST already exist in SQLite when the bot turn is dispatched.
         Assert.NotNull(soulRulesAtDispatch);
         Assert.Contains(soulRulesAtDispatch!, r => r.RuleId == capturedRule.RuleId);
 
-        // H2b: Multi-step prompt automatically triggered TriageBrainDumpAsync and spawned workers.
+        // H2b: Automatic triage and subsequent bot planning share one durable mission.
         Assert.Equal(2, workItemsAtDispatch);
         Assert.NotNull(state.Workboard);
-        Assert.Equal(2, state.Workboard!.Items.Count);
+        var planned = state.Workboard!.Items.OrderBy(item => item.StepOrder).ToArray();
+        Assert.Equal(2, planned.Length);
+        Assert.Equal([1, 2], planned.Select(item => item.StepOrder));
+        Assert.All(planned, item => Assert.Equal("mission-chat-" + botTurn.MessageId, item.MissionId));
         Assert.Equal(2, state.Checklist.ActiveWorkers);
+        Assert.All(planned, item => Assert.NotNull(item.WorkerThreadId));
+        Assert.NotEqual(planned[0].WorkerThreadId, planned[1].WorkerThreadId);
+
+        var retry = await workboard.EnsureChatMissionAsync(Owner, Project, BotThread,
+            botTurn.MessageId, "Ship passkey login:\n1. Build WebAuthn challenge endpoint\n2. Add passkey login tests", default);
+        Assert.Equal(planned.Select(item => item.WorkItemId), retry.Select(item => item.WorkItemId));
+        Assert.Equal(2, events.Count(entry => entry.StartsWith("dispatch:worker:", StringComparison.Ordinal)));
         Assert.Contains(state.Stream, e => e.Kind == NoeStreamEntryKind.SoulCapture && e.Rule?.RuleId == capturedRule.RuleId);
         // No duplicate rule rows from double capture.
         Assert.Single((await intel.GetSoulAsync(Owner, Project)).Rules);

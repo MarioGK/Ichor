@@ -213,7 +213,9 @@ public sealed class TerminalWorkspaceTests
         Assert.Matches(@"aria-label=""Reconnect terminal""[^>]*>\s*<svg[^>]*><use href=""[^""]*#icon-plug""", html);
         Assert.Contains("data-pane-id=\"tp-1\"", html);
         Assert.Equal(1, Count(html, "class=\"noe-term\""));
+        Assert.Contains("noe · bash", WebUtility.HtmlDecode(html));
         Assert.Contains("#1 · Local host · /bin/bash · /srv/git/noe", WebUtility.HtmlDecode(html));
+        Assert.Contains("class=\"noe-term__dot\"", html);
         Assert.Contains("No sandbox previews are published for this project yet.", html);
         Assert.DoesNotContain("<iframe", html);
         // The view switch hides the preview panel until the viewer picks it.
@@ -266,7 +268,11 @@ public sealed class TerminalWorkspaceTests
         Assert.Contains("<TerminalWorkspace", sidePane);
         Assert.DoesNotContain("<TerminalPane", sidePane);
         Assert.Contains("/css/terminal-tabs.css", Noe.Web.Assets.NoeStylesheetBundle.Files);
+        Assert.Contains("/css/wterm.css", Noe.Web.Assets.NoeStylesheetBundle.Files);
         Assert.True(File.Exists(Path.Combine(root, "src", "Noe.Web", "wwwroot", "css", "terminal-tabs.css")));
+        Assert.True(File.Exists(Path.Combine(root, "src", "Noe.Web", "wwwroot", "css", "wterm.css")));
+        Assert.True(File.Exists(Path.Combine(root, "src", "Noe.Web", "wwwroot", "js", "wterm", "wterm.js")));
+        Assert.True(File.Exists(Path.Combine(root, "src", "Noe.Web", "wwwroot", "js", "wterm", "wterm.wasm")));
     }
 
     private static int Count(string haystack, string needle)

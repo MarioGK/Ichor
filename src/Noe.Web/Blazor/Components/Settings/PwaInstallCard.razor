@@ -1,0 +1,28 @@
+@namespace Noe.Web.Blazor.Components.Settings
+@* noe-pwa.js owns the install button and live status (beforeinstallprompt, appinstalled, standalone and iOS Safari guidance). *@
+<BbCard Class="noe-bbcard noe-settings-card noe-settings-card--half" role="region" aria-label="Install app" data-settings-card="install">
+    <BbCardHeader Class="noe-settings-card__header">
+        <span class="noe-settings-card__icon" aria-hidden="true"><NoeIcon Name="download" Size="NoeSize.Sm" /></span>
+        <div class="noe-settings-card__heading">
+            <BbCardTitle As="h2" Class="noe-settings-card__title">Install app</BbCardTitle>
+            <BbCardDescription Class="noe-settings-card__description">Install Noe on this device for a dedicated app window, quick launch, and badge alerts.</BbCardDescription>
+        </div>
+    </BbCardHeader>
+    <BbCardContent Class="noe-settings-card__content noe-settings__alerts">
+        <p role="status" class="noe-help" @ref="_status">Checking install support…</p>
+        <button type="button" class="noe-settings__jsbutton noe-settings__jsbutton--install noe-blz-touch" disabled @ref="_button">Install Noe</button>
+    </BbCardContent>
+</BbCard>
+
+@code {
+    protected override IReadOnlySet<NoeStateArea> ObservedAreas { get; } = new HashSet<NoeStateArea>();
+
+    private ElementReference _button;
+    private ElementReference _status;
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (firstRender)
+            await InvokeModuleVoidAsync("/js/noe-pwa.js", "bindInstallCard", _button, _status);
+    }
+}

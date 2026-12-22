@@ -1,0 +1,201 @@
+@using System.Threading
+@using Microsoft.Extensions.Logging
+@using Microsoft.Extensions.Logging.Abstractions
+@* One agent's conversation: what it was asked, what it is doing, its live transcript, and a box to answer or redirect
+   it. The transcript is BotStream, so tool steps, code and copy actions match the bot chat. agents.css *@
+@{ var look = NoeAgentLook.Of(Agent.State); }
+<section class="noe-agent" aria-label="@($"Agent: {Agent.Title}")" data-thread-id="@Agent.ThreadId.Value" data-state="@look.Token">
+    <BotStream Items="Entries" Label="@($"{Agent.Title} conversation")" ConversationHref="@Href(Agent)">
+        <Header>
+            <header class="noe-agent__head">
+                <a class="noe-agent__back" href="@BackHref" aria-label="All agents" title="All agents" @onclick="() => OnBack.InvokeAsync()" @onclick:preventDefault="@(OnBack.HasDelegate)">
+                    <NoeIcon Name="arrow-left" Size="NoeSize.Sm" />
+                </a>
+                <div class="noe-agent__titles">
+                    <h2 class="noe-agent__title">@Agent.Title</h2>
+                    <p class="noe-agent__meta">
+                        <span class="noe-agent__status" data-state="@look.Token"><NoeIcon Name="@look.Icon" Size="NoeSize.Xs" Class="@(Agent.State == NoeAgentState.Working ? "noe-chat-spin" : null)" />@look.Label</span>
+                        @if (ShowProject)
+                        {
+                            <a href="@($"/p/{Agent.ProjectSlug}")"><NoeIcon Name="folder" Size="NoeSize.Xs" />@Agent.ProjectName</a>
+                        }
+                        @if (Agent.ParentTitle is { } parent && Agent.ParentThreadId is { } parentId)
+                        {
+                            <a href="@Href(Agent with { ThreadId = parentId })"><NoeIcon Name="corner-left-up" Size="NoeSize.Xs" />@parent</a>
+                        }
+                        <span>started @NoeUiFormat.Relative(Agent.StartedAt, DateTimeOffset.UtcNow)</span>
+                    </p>
+                </div>
+                <div class="noe-agent__actions">
+                    @if (Agent.State == NoeAgentState.Working && Sample is null && State.CanRunAgents)
+                    {
+                        <BbButton Variant="ButtonVariant.Outline" Size="ButtonSize.Small" Class="noe-blz-touch" Loading="_stopping" OnClick="StopAsync">
+                            <NoeIcon Name="square" Size="NoeSize.Xs" />Stop
+                        </BbButton>
+                    }
+                    @if (OnStartChild.HasDelegate)
+                    {
+                        <BbButton Variant="ButtonVariant.Ghost" Size="ButtonSize.Small" Class="noe-blz-touch" title="Start an agent that works under this one" AriaLabel="Start a sub-agent" OnClick="() => OnStartChild.InvokeAsync(Agent)">
+                            <NoeIcon Name="plus" Size="NoeSize.Xs" /><span class="noe-agent__sublabel">Sub-agent</span>
+                        </BbButton>
+                    }
+                </div>
+            </header>
+        </Header>
+        <Banner>
+            @if (Agent.Goal is { Length: > 0 } goal)
+            {
+                <details class="noe-agent__goal">
+                    <summary><NoeIcon Name="target" Size="NoeSize.Xs" /><strong>Task</strong><span>@(NoeAgent.Line(goal))</span></summary>
+                    <NoeMarkdownCodeView Markdown="@goal" />
+                </details>
+            }
+            @if (Children.Count > 0)
+            {
+                <nav class="noe-agent__children" aria-label="Sub-agents">
+                    @foreach (var child in Children)
+                    {
+                        var childLook = NoeAgentLook.Of(child.State);
+                        <a class="noe-agent__chip" href="@Href(child)" data-state="@childLook.Token">
+                            <NoeIcon Name="@childLook.Icon" Size="NoeSize.Xs" Class="@(child.State == NoeAgentState.Working ? "noe-chat-spin" : null)" AriaLabel="@childLook.Label" />@child.Title
+                        </a>
+                    }
+                </nav>
+            }
+        </Banner>
+        <Empty>
+            @if (_feed is { HasFailed: true })
+            {
+                <p role="alert">The conversation could not load.</p>
+                <BbButton Variant="ButtonVariant.Outline" Size="ButtonSize.Small" OnClick="() => _feed.LoadAsync()"><NoeIcon Name="refresh-cw" Size="NoeSize.Xs" />Try again</BbButton>
+            }
+            else if (_feed is { IsLoading: true } || _feed is null && Sample is null && State.Viewer is not null)
+            {
+                <div class="noe-agent__loading" role="status" aria-label="Loading the conversation">
+                    <BbSkeleton Width="40%" Height="14px" />
+                    <BbSkeleton Width="90%" Height="14px" />
+                    <BbSkeleton Width="70%" Height="14px" />
+                </div>
+            }
+            else
+            {
+                <p>@(Agent.State == NoeAgentState.Working ? "The agent is getting started. Its first words show up here." : "No messages yet. Tell this agent what to do.")</p>
+            }
+        </Empty>
+    </BotStream>
+
+    @if (Agent.State == NoeAgentState.Working && Agent.Activity is { } activity && !Entries.Any(static e => e.IsStreaming))
+    {
+        <p class="noe-agent__now" role="status"><NoeIcon Name="loader-circle" Size="NoeSize.Xs" Class="noe-chat-spin" />@activity</p>
+    }
+    @if (Sample is null && State.CanRunAgents)
+    {
+        <form class="noe-agent__reply" @onsubmit="SendAsync" @onsubmit:preventDefault aria-label="@($"Message {Agent.Title}")">
+            <textarea class="noe-agent__input" rows="1" maxlength="100000" placeholder="@Placeholder" aria-label="@($"Message {Agent.Title}")" data-enter-submits
+                      @bind="_draft" @bind:event="oninput" disabled="@_sending"></textarea>
+            <BbButton Type="ButtonType.Submit" Size="ButtonSize.Icon" Class="noe-agent__send" Loading="_sending" Disabled="@(_sending || string.IsNullOrWhiteSpace(_draft))" AriaLabel="Send to agent">
+                <NoeIcon Name="arrow-up" Size="NoeSize.Sm" />
+            </BbButton>
+            @if (_sendError is { } error)
+            {
+                <p class="noe-agents__error" role="alert"><NoeIcon Name="circle-x" Size="NoeSize.Xs" />@error</p>
+            }
+        </form>
+    }
+</section>
+
+@code {
+    /// <summary>Deltas arrive many times a second; the view paints them in steps.</summary>
+    private static readonly TimeSpan PaintInterval = TimeSpan.FromMilliseconds(80);
+    private static readonly IReadOnlySet<NoeStateArea> Areas = new HashSet<NoeStateArea>();
+
+    private NoeThreadFeed? _feed;
+    private ThreadId? _feedFor;
+    private bool _disposed;
+    private int _painting;
+    private bool _stopping;
+    private bool _sending;
+    private string _draft = string.Empty;
+    private string? _sendError;
+
+    [Parameter, EditorRequired] public NoeAgent Agent { get; set; } = default!;
+    [Parameter, EditorRequired] public Func<NoeAgent, string> Href { get; set; } = default!;
+    [Parameter] public IReadOnlyList<NoeAgent> Children { get; set; } = [];
+    [Parameter] public string BackHref { get; set; } = "/agents";
+    [Parameter] public EventCallback OnBack { get; set; }
+    [Parameter] public EventCallback<NoeAgent> OnStartChild { get; set; }
+    [Parameter] public bool ShowProject { get; set; }
+    [Parameter] public IReadOnlyList<NoeStreamEntry>? Sample { get; set; }
+
+    protected override IReadOnlySet<NoeStateArea>? ObservedAreas => Areas;
+
+    private IReadOnlyList<NoeStreamEntry> Entries => Sample ?? _feed?.Entries ?? [];
+
+    private string Placeholder => Agent.State switch
+    {
+        NoeAgentState.Working => "Tell the agent something while it works",
+        NoeAgentState.NeedsYou => "Answer the agent",
+        NoeAgentState.Failed => "Tell the agent how to continue",
+        _ => "Give the agent more to do"
+    };
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (Sample is not null || _feedFor == Agent.ThreadId)
+            return;
+        _feedFor = Agent.ThreadId;
+        if (State.Viewer is not { } viewer || Optional<INoeProjectionReader>() is not { } reader)
+            return;
+        if (_feed is { } old)
+            await old.DisposeAsync();
+        var feed = new NoeThreadFeed(reader, Optional<INoeRealtimeBroker>(), viewer, Agent,
+            Optional<ILoggerFactory>()?.CreateLogger<NoeThreadFeed>() ?? (ILogger)NullLogger.Instance);
+        feed.Changed += QueuePaint;
+        _feed = feed;
+        await feed.StartAsync();
+        if (_disposed)
+            await feed.DisposeAsync();
+    }
+
+    private void QueuePaint()
+    {
+        if (_disposed || Interlocked.Exchange(ref _painting, 1) != 0)
+            return;
+        _ = InvokeAsync(async () =>
+        {
+            await Task.Delay(PaintInterval);
+            Volatile.Write(ref _painting, 0);
+            if (!_disposed)
+                StateHasChanged();
+        });
+    }
+
+    private async Task SendAsync()
+    {
+        if (_sending || string.IsNullOrWhiteSpace(_draft))
+            return;
+        _sending = true;
+        _sendError = null;
+        try
+        {
+            _sendError = await State.SendToAgentAsync(Agent, _draft);
+            if (_sendError is null)
+                _draft = string.Empty;
+        }
+        finally { _sending = false; }
+    }
+
+    private async Task StopAsync()
+    {
+        _stopping = true;
+        try { await State.StopAgentAsync(Agent); }
+        finally { _stopping = false; }
+    }
+
+    protected override async ValueTask DisposeCoreAsync()
+    {
+        _disposed = true;
+        if (_feed is { } feed)
+            await feed.DisposeAsync();
+    }
+}

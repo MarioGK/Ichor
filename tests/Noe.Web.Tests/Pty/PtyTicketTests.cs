@@ -838,6 +838,59 @@ public sealed class PtyTicketTests
     }
 
     [Fact]
+    public async Task WebSocketEndpoint_ForwardsInitialColsAndRowsFromQuery()
+    {
+        PtyAttachRequest? captured = null;
+        var fakeBridge = new FakePtySessionBridge(req =>
+        {
+            captured = req;
+            return new FakePtySession();
+        });
+        await using var host = await PtyLoopbackHost.StartAsync(fakeBridge);
+
+        PtyTicketIssueResponse issued = await host.IssueTicketAsync("user-collab", "ws-1", "Collaborator", "sb-size", "pty-size", readOnly: false);
+        var sizedUri = new Uri($"{host.BuildWsUri("sb-size", "pty-size", issued.Ticket)}&cols=132&rows=42");
+
+        using (var ws = new ClientWebSocket())
+        {
+            ws.Options.SetRequestHeader("Origin", host.Origin);
+            await ws.ConnectAsync(sizedUri, CancellationToken.None);
+            await ws.CloseAsync(WebSocketCloseStatus.NormalClosure, "done", CancellationToken.None);
+        }
+
+        Assert.NotNull(captured);
+        Assert.Equal(132, captured!.InitialCols);
+        Assert.Equal(42, captured.InitialRows);
+
+        // Out-of-range query values fall back to default 80x24.
+        PtyTicketIssueResponse issued2 = await host.IssueTicketAsync("user-collab", "ws-1", "Collaborator", "sb-size", "pty-size", readOnly: false);
+        var invalidUri = new Uri($"{host.BuildWsUri("sb-size", "pty-size", issued2.Ticket)}&cols=9999&rows=1");
+
+        using (var ws2 = new ClientWebSocket())
+        {
+            ws2.Options.SetRequestHeader("Origin", host.Origin);
+            await ws2.ConnectAsync(invalidUri, CancellationToken.None);
+            await ws2.CloseAsync(WebSocketCloseStatus.NormalClosure, "done", CancellationToken.None);
+        }
+
+        Assert.Equal(80, captured.InitialCols);
+        Assert.Equal(24, captured.InitialRows);
+    }
+
+    [Fact]
+    public void LocalHostPty_NormalizeLineEndings_ConvertsBareLfWithoutDoublingCrLf()
+    {
+        bool prevCr = false;
+        byte[] chunk1 = LocalHostPtySessionBridge.NormalizeLineEndings("alpha\nbeta\r\ngamma\r"u8, ref prevCr);
+        Assert.Equal("alpha\r\nbeta\r\ngamma\r", Encoding.UTF8.GetString(chunk1));
+        Assert.True(prevCr);
+
+        byte[] chunk2 = LocalHostPtySessionBridge.NormalizeLineEndings("\ndelta\n"u8, ref prevCr);
+        Assert.Equal("\ndelta\r\n", Encoding.UTF8.GetString(chunk2));
+        Assert.False(prevCr);
+    }
+
+    [Fact]
     public async Task WebSocketEndpoint_BlocksWriteInputAndResizeWhenReadOnly()
     {
         var fakeSession = new FakePtySession();

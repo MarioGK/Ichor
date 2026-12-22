@@ -1032,12 +1032,28 @@ public sealed partial class NoeServerRunner : INoeServerRunner
         contentTypes.Mappings[".css"] = "text/css";
         contentTypes.Mappings[".ttf"] = "font/ttf";
         contentTypes.Mappings[".ts"] = "text/plain";
+        contentTypes.Mappings[".wasm"] = "application/wasm";
+        contentTypes.Mappings[".webmanifest"] = "application/manifest+json";
         var aliases = new RootAliasFileProvider(app.Environment.WebRootFileProvider, WebStaticAssetsBase, RootStaticAssetPrefixes);
         app.UseStaticFiles(new StaticFileOptions
         {
             ContentTypeProvider = contentTypes,
             FileProvider = aliases,
-            OnPrepareResponse = static file => file.Context.Response.Headers.CacheControl = StaticCacheControl(file.Context.Request.Path),
+            OnPrepareResponse = static file =>
+            {
+                var path = file.Context.Request.Path;
+                var headers = file.Context.Response.Headers;
+                headers.CacheControl = StaticCacheControl(path);
+                if (path.Equals("/sw.js", StringComparison.Ordinal))
+                {
+                    headers["Service-Worker-Allowed"] = "/";
+                    headers["X-Content-Type-Options"] = "nosniff";
+                }
+                else if (path.Equals("/manifest.webmanifest", StringComparison.Ordinal))
+                {
+                    headers["X-Content-Type-Options"] = "nosniff";
+                }
+            },
         });
 
         // Development links each sheet, so an edit shows on the next reload.
@@ -1071,6 +1087,7 @@ public sealed partial class NoeServerRunner : INoeServerRunner
     internal static string StaticCacheControl(PathString path) =>
         path.StartsWithSegments("/fonts") ? "public, max-age=2592000"
         : path.StartsWithSegments("/icons") ? "public, max-age=86400"
+        : path.StartsWithSegments("/js/wterm") ? "public, max-age=86400"
         : path.StartsWithSegments("/vendor") ? "public, max-age=3600"
         : "no-cache";
 

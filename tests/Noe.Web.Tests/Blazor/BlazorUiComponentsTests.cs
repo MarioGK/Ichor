@@ -356,14 +356,16 @@ public sealed partial class BlazorUiComponentsTests
         var html = await RenderAsync<ProjectBot>(h.Provider, new Dictionary<string, object?>
         {
             ["Slug"] = "noe",
-            ["WorkerThreadId"] = "thr-worker-2"
+            ["WorkerThreadId"] = "agt-02"
         });
 
         AssertBlazorClean(html);
         Assert.Contains("data-tab=\"workers\"", html, StringComparison.Ordinal);
-        Assert.Contains("Implement passkey endpoints", Text(html), StringComparison.Ordinal);
-        Assert.Contains("thr-worker-2", html, StringComparison.Ordinal);
-        Assert.Contains("Open worker thread", Text(html), StringComparison.Ordinal);
+        // The open agent with its transcript and reply box, plus the running agents above the bot's composer.
+        Assert.Contains("aria-label=\"Agent: CursorRetentionPruner\" data-thread-id=\"agt-02\" data-state=\"running\"", html, StringComparison.Ordinal);
+        Assert.Contains("Adding expiry boundary assertions.", Text(html), StringComparison.Ordinal);
+        Assert.Contains("aria-label=\"Message CursorRetentionPruner\"", html, StringComparison.Ordinal);
+        Assert.Contains("class=\"noe-agentstrip\"", html, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -377,8 +379,8 @@ public sealed partial class BlazorUiComponentsTests
         });
 
         AssertBlazorClean(html);
-        Assert.Contains("This thread is unavailable in this project.", Text(html), StringComparison.Ordinal);
-        Assert.DoesNotContain("Thread transcript", html, StringComparison.Ordinal);
+        Assert.Contains("This agent is no longer available", Text(html), StringComparison.Ordinal);
+        Assert.DoesNotContain("class=\"noe-agent\"", html, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -1080,7 +1082,9 @@ public sealed partial class BlazorUiComponentsTests
         Assert.Contains("jetbrains-mono-latin-wght-normal.woff2\" as=\"font\"", app, StringComparison.Ordinal);
         Assert.Contains("<Noe.Web.Assets.NoeStylesheets />", app, StringComparison.Ordinal);
         Assert.Contains("<link rel=\"manifest\" href=\"/manifest.webmanifest\" />", app, StringComparison.Ordinal);
-        Assert.Contains("<link rel=\"apple-touch-icon\" href=\"/icons/icon-192.png\" />", app, StringComparison.Ordinal);
+        Assert.Contains("<link rel=\"apple-touch-icon\" sizes=\"180x180\" href=\"/icons/apple-touch-icon.png\" />", app, StringComparison.Ordinal);
+        Assert.Contains("<meta name=\"apple-mobile-web-app-capable\" content=\"yes\" />", app, StringComparison.Ordinal);
+        Assert.Contains("<meta name=\"mobile-web-app-capable\" content=\"yes\" />", app, StringComparison.Ordinal);
         Assert.Contains("href=\"/favicon.ico\"", app, StringComparison.Ordinal);
         Assert.Contains("<meta name=\"noe-build-version\" content=\"@BuildVersion\" />", app, StringComparison.Ordinal);
         Assert.Contains("<script src=\"_framework/blazor.web.js\" autostart=\"false\"></script>", app, StringComparison.Ordinal);

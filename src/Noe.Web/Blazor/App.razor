@@ -10,6 +10,11 @@
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <meta name="color-scheme" content="dark" />
     <meta name="theme-color" content="#111113" />
+    <meta name="application-name" content="Noe" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-title" content="Noe" />
     <meta name="noe-build-version" content="@BuildVersion" />
     <base href="/" />
     <title>Noe</title>
@@ -18,7 +23,9 @@
     <Noe.Web.Assets.NoeStylesheets />
     <link rel="manifest" href="/manifest.webmanifest" />
     <link rel="icon" href="/favicon.ico" />
-    <link rel="apple-touch-icon" href="/icons/icon-192.png" />
+    <link rel="icon" type="image/svg+xml" href="/icons/icon.svg" />
+    <link rel="icon" type="image/png" sizes="192x192" href="/icons/icon-192.png" />
+    <link rel="apple-touch-icon" sizes="180x180" href="/icons/apple-touch-icon.png" />
     <HeadOutlet @rendermode="InteractiveServer" />
 </head>
 @* Use normal navigation until the interactive router is ready. An enhanced navigation during

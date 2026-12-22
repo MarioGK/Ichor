@@ -1,5 +1,6 @@
 using System.Diagnostics;
-using System.Text;
+using System.Runtime.CompilerServices;
+using System.Runtime.Versioning;
 using System.Threading.Channels;
 using Noe.Primitives;
 using Noe.Web.Middleware;
@@ -28,41 +29,63 @@ public sealed class LocalHostPtySessionBridge(SqliteLiveWorkspaceStore store) : 
 {
     private readonly SemaphoreSlim _slots = new(16, 16);
     internal static string Shell => File.Exists("/bin/bash") ? "/bin/bash" : "/bin/sh";
-    private const string SafePath = "/usr/bin:/bin:/run/current-system/sw/bin";
-    private static string? Find(string name) => SafePath.Split(':').Select(dir => Path.Combine(dir, name)).FirstOrDefault(File.Exists);
+    private const string SafePath = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/run/current-system/sw/bin";
 
-    public async ValueTask<IPtySession> AttachAsync(PtyAttachRequest request, CancellationToken ct = default)
+    public ValueTask<IPtySession> AttachAsync(PtyAttachRequest request, CancellationToken ct = default)
     {
         ArgumentNullException.ThrowIfNull(request);
         ct.ThrowIfCancellationRequested();
         PtyTerminalLimits.ThrowIfInvalid(request.InitialCols, request.InitialRows);
         using var db = store.Open();
         if (request.SandboxId != "local" || !PtyIdentifierValidator.IsValidPtyId(request.PtyId) ||
-            db.Thread(request.PtyId, request.WorkspaceId) is not { } thread) throw new UnauthorizedAccessException();
+            db.Thread(request.PtyId, request.WorkspaceId) is not { } thread)
+            throw new UnauthorizedAccessException();
+
         string directory = thread.Repo ?? store.DataDirectory;
         if (!Directory.Exists(directory) || !File.Exists(Shell) || !_slots.Wait(0))
             throw new PtySessionUnavailableException("Local terminal unavailable.");
+
         try
         {
-            string? script = OperatingSystem.IsLinux() && Directory.Exists("/dev/pts") ? Find("script") : null;
-            if (script is not null)
+            var env = BuildEnvironment(store.DataDirectory);
+            if (OperatingSystem.IsLinux() || OperatingSystem.IsMacOS())
             {
-                try { return await StartAsync(script, directory, request, ct); }
-                catch (Exception ex) when (!ct.IsCancellationRequested &&
-                    ex is PtySessionUnavailableException or OperationCanceledException or IOException or System.ComponentModel.Win32Exception)
+                try
                 {
-                    // Some hosts ship util-linux but have no available PTY pair.
+                    var pty = UnixPtyProcess.Launch(Shell, ["-i"], directory, env, request.InitialCols, request.InitialRows);
+                    return ValueTask.FromResult<IPtySession>(new NativePtySession(pty, request.ReadOnly, _slots, ct));
+                }
+                catch (Exception ex) when (!ct.IsCancellationRequested &&
+                    ex is PtySessionUnavailableException or PlatformNotSupportedException or IOException)
+                {
+                    // Fall back to pipes only when the host container has no usable /dev/ptmx or /dev/pts.
                 }
             }
-            return await StartAsync(null, directory, request, ct);
+
+            return ValueTask.FromResult<IPtySession>(StartPipeFallback(directory, env, request.ReadOnly, ct));
         }
-        catch { _slots.Release(); throw; }
+        catch
+        {
+            _slots.Release();
+            throw;
+        }
     }
 
-    private async ValueTask<IPtySession> StartAsync(string? script, string directory, PtyAttachRequest request, CancellationToken ct)
+    private static Dictionary<string, string> BuildEnvironment(string homeDirectory) => new(StringComparer.Ordinal)
+    {
+        ["PATH"] = SafePath,
+        ["TERM"] = "xterm-256color",
+        ["COLORTERM"] = "truecolor",
+        ["LANG"] = "C.UTF-8",
+        ["HOME"] = homeDirectory,
+        ["SHELL"] = Shell,
+        ["HISTFILE"] = "/dev/null",
+    };
+
+    private IPtySession StartPipeFallback(string directory, Dictionary<string, string> env, bool readOnly, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
-        var info = new ProcessStartInfo(script ?? Shell)
+        var info = new ProcessStartInfo(Shell)
         {
             UseShellExecute = false,
             WorkingDirectory = directory,
@@ -71,44 +94,12 @@ public sealed class LocalHostPtySessionBridge(SqliteLiveWorkspaceStore store) : 
             RedirectStandardError = true
         };
         info.Environment.Clear();
-        info.Environment["PATH"] = SafePath;
-        info.Environment["TERM"] = "xterm-256color";
-        info.Environment["LANG"] = "C.UTF-8";
-        info.Environment["SHELL"] = Shell;
-        info.Environment["HISTFILE"] = "/dev/null";
-        if (script is not null)
-        {
-            info.ArgumentList.Add("-qefc");
-            // Publishing the device path signals readiness. Set the initial size first so a
-            // resize immediately after attach cannot be overwritten by startup.
-            info.ArgumentList.Add($"stty cols {request.InitialCols} rows {request.InitialRows}; tty; exec {Shell} -i");
-            info.ArgumentList.Add("/dev/null");
-        }
-        else info.ArgumentList.Add("-i");
+        foreach (var (key, value) in env)
+            info.Environment[key] = value;
+        info.ArgumentList.Add("-i");
+
         Process process = Process.Start(info) ?? throw new PtySessionUnavailableException("Shell startup failed.");
-        try
-        {
-            string? tty = null;
-            if (script is not null)
-            {
-                using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
-                timeout.CancelAfter(TimeSpan.FromSeconds(3));
-                byte[] header = new byte[64];
-                int n = 0;
-                while (n < header.Length && await process.StandardOutput.BaseStream.ReadAsync(header.AsMemory(n, 1), timeout.Token) != 0)
-                    if (header[n++] == '\n') break;
-                tty = Encoding.ASCII.GetString(header, 0, n).Trim();
-                if (!tty.StartsWith("/dev/pts/", StringComparison.Ordinal) || tty.Length == 9 || !tty[9..].All(char.IsAsciiDigit))
-                    throw new PtySessionUnavailableException("No terminal device.");
-            }
-            return new Session(process, request.ReadOnly, tty, _slots, ct);
-        }
-        catch
-        {
-            Stop(process);
-            process.Dispose();
-            throw;
-        }
+        return new PipeFallbackSession(process, readOnly, _slots, ct);
     }
 
     private static void Stop(Process process)
@@ -117,11 +108,166 @@ public sealed class LocalHostPtySessionBridge(SqliteLiveWorkspaceStore store) : 
         catch (InvalidOperationException) { }
     }
 
-    private sealed class Session : IPtySession
+    /// <summary>Normalizes bare LF to CRLF when running without a PTY line discipline so output never staircases.</summary>
+    internal static byte[] NormalizeLineEndings(ReadOnlySpan<byte> input, ref bool previousWasCr)
+    {
+        int bareLineFeeds = 0;
+        bool prevCr = previousWasCr;
+        for (int i = 0; i < input.Length; i++)
+        {
+            byte b = input[i];
+            if (b == (byte)'\n' && !prevCr)
+                bareLineFeeds++;
+            prevCr = b == (byte)'\r';
+        }
+
+        if (bareLineFeeds == 0)
+        {
+            previousWasCr = prevCr;
+            return input.ToArray();
+        }
+
+        byte[] normalized = new byte[input.Length + bareLineFeeds];
+        int dst = 0;
+        prevCr = previousWasCr;
+        for (int i = 0; i < input.Length; i++)
+        {
+            byte b = input[i];
+            if (b == (byte)'\n' && !prevCr)
+                normalized[dst++] = (byte)'\r';
+            normalized[dst++] = b;
+            prevCr = b == (byte)'\r';
+        }
+
+        previousWasCr = prevCr;
+        return normalized;
+    }
+
+    [UnsupportedOSPlatform("windows")]
+    private sealed class NativePtySession : IPtySession
+    {
+        private static readonly TimeSpan Idle = TimeSpan.FromMinutes(15);
+        private readonly UnixPtyProcess _pty;
+        private readonly bool _readOnly;
+        private readonly SemaphoreSlim _slots;
+        private readonly CancellationTokenSource _lifetime;
+        private readonly CancellationTokenRegistration _shutdown;
+        private readonly Channel<ReadOnlyMemory<byte>> _output = Channel.CreateBounded<ReadOnlyMemory<byte>>(
+            new BoundedChannelOptions(128) { SingleReader = true, SingleWriter = true });
+        private readonly Task _pump;
+        private int _closed;
+
+        internal NativePtySession(UnixPtyProcess pty, bool readOnly, SemaphoreSlim slots, CancellationToken ct)
+        {
+            _pty = pty;
+            _readOnly = readOnly;
+            _slots = slots;
+            _lifetime = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            _shutdown = _lifetime.Token.Register(pty.Dispose);
+            _lifetime.CancelAfter(Idle);
+            _pump = Task.Factory.StartNew(PumpLoop, TaskCreationOptions.LongRunning);
+        }
+
+        public IAsyncEnumerable<ReadOnlyMemory<byte>> Output => ReadCoalescedAsync(CancellationToken.None);
+
+        private async IAsyncEnumerable<ReadOnlyMemory<byte>> ReadCoalescedAsync([EnumeratorCancellation] CancellationToken ct)
+        {
+            const int maxCoalescedBytes = 65536;
+            while (await _output.Reader.WaitToReadAsync(ct).ConfigureAwait(false))
+            {
+                if (!_output.Reader.TryRead(out ReadOnlyMemory<byte> first))
+                    continue;
+
+                if (first.Length >= maxCoalescedBytes || !_output.Reader.TryPeek(out _))
+                {
+                    yield return first;
+                    continue;
+                }
+
+                // Coalesce already-queued burst chunks into one frame with zero added latency.
+                using var batch = new MemoryStream(Math.Min(maxCoalescedBytes, first.Length * 2));
+                batch.Write(first.Span);
+                while (batch.Length < maxCoalescedBytes
+                    && _output.Reader.TryPeek(out ReadOnlyMemory<byte> next)
+                    && batch.Length + next.Length <= maxCoalescedBytes
+                    && _output.Reader.TryRead(out next))
+                {
+                    batch.Write(next.Span);
+                }
+
+                yield return batch.TryGetBuffer(out ArraySegment<byte> seg) ? seg.AsMemory() : batch.ToArray();
+            }
+        }
+
+        private void PumpLoop()
+        {
+            byte[] buffer = new byte[16384];
+            try
+            {
+                while (!_lifetime.IsCancellationRequested)
+                {
+                    int n = _pty.Read(buffer);
+                    if (n <= 0)
+                        break;
+
+                    byte[] copy = GC.AllocateUninitializedArray<byte>(n);
+                    buffer.AsSpan(0, n).CopyTo(copy);
+                    if (!_output.Writer.TryWrite(copy))
+                        _output.Writer.WriteAsync(copy, _lifetime.Token).AsTask().GetAwaiter().GetResult();
+                }
+            }
+            catch (Exception ex) when (ex is IOException or OperationCanceledException)
+            {
+            }
+            finally
+            {
+                _output.Writer.TryComplete();
+            }
+        }
+
+        public ValueTask WriteInputAsync(ReadOnlyMemory<byte> data, CancellationToken ct = default)
+        {
+            if (_readOnly) throw new UnauthorizedAccessException("Read-only terminal.");
+            if (data.Length > PtyTicketOptions.DefaultMaxInboundMessageBytes) throw new ArgumentOutOfRangeException(nameof(data));
+            ct.ThrowIfCancellationRequested();
+            _lifetime.Token.ThrowIfCancellationRequested();
+            _lifetime.CancelAfter(Idle);
+            _pty.Write(data.Span);
+            return ValueTask.CompletedTask;
+        }
+
+        public ValueTask ResizeAsync(int cols, int rows, CancellationToken ct = default)
+        {
+            PtyTerminalLimits.ThrowIfInvalid(cols, rows);
+            ct.ThrowIfCancellationRequested();
+            if (_readOnly || _pty.HasExited) return ValueTask.CompletedTask;
+            _lifetime.CancelAfter(Idle);
+            _pty.Resize(cols, rows);
+            return ValueTask.CompletedTask;
+        }
+
+        public async ValueTask DisposeAsync()
+        {
+            if (Interlocked.Exchange(ref _closed, 1) != 0) return;
+            try
+            {
+                await _lifetime.CancelAsync().ConfigureAwait(false);
+                _pty.Dispose();
+                await _pump.ConfigureAwait(false);
+            }
+            finally
+            {
+                _shutdown.Dispose();
+                _lifetime.Dispose();
+                _slots.Release();
+            }
+        }
+    }
+
+    private sealed class PipeFallbackSession : IPtySession
     {
         private static readonly TimeSpan Idle = TimeSpan.FromMinutes(15);
         private readonly Process _process;
-        private readonly string? _tty;
         private readonly bool _readOnly;
         private readonly SemaphoreSlim _slots;
         private readonly CancellationTokenSource _lifetime;
@@ -130,11 +276,10 @@ public sealed class LocalHostPtySessionBridge(SqliteLiveWorkspaceStore store) : 
         private readonly Task _pump;
         private int _closed;
 
-        internal Session(Process process, bool readOnly, string? tty, SemaphoreSlim slots, CancellationToken ct)
+        internal PipeFallbackSession(Process process, bool readOnly, SemaphoreSlim slots, CancellationToken ct)
         {
             _process = process;
             _readOnly = readOnly;
-            _tty = tty;
             _slots = slots;
             _lifetime = CancellationTokenSource.CreateLinkedTokenSource(ct);
             _shutdown = _lifetime.Token.Register(() => Stop(process));
@@ -142,7 +287,36 @@ public sealed class LocalHostPtySessionBridge(SqliteLiveWorkspaceStore store) : 
             _pump = PumpAsync();
         }
 
-        public IAsyncEnumerable<ReadOnlyMemory<byte>> Output => _output.Reader.ReadAllAsync();
+        public IAsyncEnumerable<ReadOnlyMemory<byte>> Output => ReadCoalescedAsync(CancellationToken.None);
+
+        private async IAsyncEnumerable<ReadOnlyMemory<byte>> ReadCoalescedAsync([EnumeratorCancellation] CancellationToken ct)
+        {
+            const int maxCoalescedBytes = 65536;
+            while (await _output.Reader.WaitToReadAsync(ct).ConfigureAwait(false))
+            {
+                if (!_output.Reader.TryRead(out ReadOnlyMemory<byte> first))
+                    continue;
+
+                if (first.Length >= maxCoalescedBytes || !_output.Reader.TryPeek(out _))
+                {
+                    yield return first;
+                    continue;
+                }
+
+                // Coalesce already-queued burst chunks into one frame with zero added latency.
+                using var batch = new MemoryStream(Math.Min(maxCoalescedBytes, first.Length * 2));
+                batch.Write(first.Span);
+                while (batch.Length < maxCoalescedBytes
+                    && _output.Reader.TryPeek(out ReadOnlyMemory<byte> next)
+                    && batch.Length + next.Length <= maxCoalescedBytes
+                    && _output.Reader.TryRead(out next))
+                {
+                    batch.Write(next.Span);
+                }
+
+                yield return batch.TryGetBuffer(out ArraySegment<byte> seg) ? seg.AsMemory() : batch.ToArray();
+            }
+        }
 
         private async Task PumpAsync()
         {
@@ -153,9 +327,10 @@ public sealed class LocalHostPtySessionBridge(SqliteLiveWorkspaceStore store) : 
 
         private async Task CopyAsync(Stream source)
         {
-            byte[] buffer = new byte[8192];
+            byte[] buffer = new byte[16384];
+            bool prevCr = false;
             while (await source.ReadAsync(buffer, _lifetime.Token) is > 0 and var n)
-                await _output.Writer.WriteAsync(buffer.AsMemory(0, n).ToArray(), _lifetime.Token);
+                await _output.Writer.WriteAsync(NormalizeLineEndings(buffer.AsSpan(0, n), ref prevCr), _lifetime.Token);
         }
 
         public async ValueTask WriteInputAsync(ReadOnlyMemory<byte> data, CancellationToken ct = default)
@@ -167,18 +342,11 @@ public sealed class LocalHostPtySessionBridge(SqliteLiveWorkspaceStore store) : 
             await _process.StandardInput.BaseStream.WriteAsync(data, ct);
         }
 
-        public async ValueTask ResizeAsync(int cols, int rows, CancellationToken ct = default)
+        public ValueTask ResizeAsync(int cols, int rows, CancellationToken ct = default)
         {
             PtyTerminalLimits.ThrowIfInvalid(cols, rows);
             ct.ThrowIfCancellationRequested();
-            if (_readOnly || _tty is null || _process.HasExited || Find("stty") is not { } stty) return;
-            _lifetime.CancelAfter(Idle);
-            using var resize = Process.Start(new ProcessStartInfo(stty)
-            {
-                UseShellExecute = false,
-                ArgumentList = { "-F", _tty, "cols", cols.ToString(), "rows", rows.ToString() }
-            });
-            if (resize is not null) await resize.WaitForExitAsync(ct);
+            return ValueTask.CompletedTask;
         }
 
         public async ValueTask DisposeAsync()

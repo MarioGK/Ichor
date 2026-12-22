@@ -24,6 +24,9 @@ public abstract class NoeComponentBase : ComponentBase, IAsyncDisposable
     [Parameter] public NoeAppState? AppState { get; set; }
 
     [CascadingParameter] private NoeAppState? CascadedState { get; set; }
+    [CascadingParameter] private BrowserTime? CascadedTime { get; set; }
+
+    protected BrowserTime LocalTime => CascadedTime ?? BrowserTime.Fallback;
 
     protected NoeAppState State => AppState ?? CascadedState
         ?? (_state ??= Services.GetService<NoeAppState>() ?? (_ownedState = new NoeAppState(Services)));

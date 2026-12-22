@@ -50,6 +50,11 @@ public sealed partial class NoeToolCatalog(IServiceProvider services)
         {
             return Error("forbidden");
         }
+        // These carry a fixed reason code. Any other message could hold internal detail.
+        catch (Exception ex) when (ex is LiveCommandException or BotIntelligenceException)
+        {
+            return Error(ex.Message);
+        }
         catch (Exception ex) when (ex is not OutOfMemoryException &&
             (ex is not OperationCanceledException || !ct.IsCancellationRequested))
         {

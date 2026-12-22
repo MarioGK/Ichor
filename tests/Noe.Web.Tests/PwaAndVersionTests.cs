@@ -98,6 +98,8 @@ public sealed class PwaAndVersionTests
         Assert.Equal("standalone", root.GetProperty("display").GetString());
         Assert.Equal("#111113", root.GetProperty("background_color").GetString());
         Assert.Equal("#111113", root.GetProperty("theme_color").GetString());
+        Assert.False(root.GetProperty("prefer_related_applications").GetBoolean());
+        Assert.Equal("focus-existing", root.GetProperty("launch_handler").GetProperty("client_mode").GetString());
 
         string[] displayOverride = root.GetProperty("display_override")
             .EnumerateArray()
@@ -106,10 +108,11 @@ public sealed class PwaAndVersionTests
         Assert.Equal(["window-controls-overlay", "standalone"], displayOverride);
 
         var icons = root.GetProperty("icons").EnumerateArray().ToList();
-        Assert.True(icons.Count >= 4, "Expected at least 4 manifest icon entries.");
+        Assert.True(icons.Count >= 5, "Expected at least 5 manifest icon entries.");
 
         AssertPngIconEntry(icons, wwwroot, "/icons/icon-192.png", "192x192", "any", 192, 192);
         AssertPngIconEntry(icons, wwwroot, "/icons/icon-512.png", "512x512", "any", 512, 512);
+        AssertPngIconEntry(icons, wwwroot, "/icons/icon-maskable-192.png", "192x192", "maskable", 192, 192);
         AssertPngIconEntry(icons, wwwroot, "/icons/icon-maskable-512.png", "512x512", "maskable", 512, 512);
 
         JsonElement svgIcon = Assert.Single(icons, i => i.GetProperty("src").GetString() == "/icons/icon.svg");
@@ -117,6 +120,14 @@ public sealed class PwaAndVersionTests
         Assert.Equal("image/svg+xml", svgIcon.GetProperty("type").GetString());
         Assert.Equal("any", svgIcon.GetProperty("purpose").GetString());
         Assert.True(File.Exists(Path.Combine(wwwroot, "icons", "icon.svg")));
+
+        // Verify opaque 180x180 Apple touch icon exists on disk.
+        AssertPngFileDimensions(wwwroot, "/icons/apple-touch-icon.png", 180, 180);
+
+        // Verify Richer PWA Install UI screenshots (wide desktop + narrow mobile).
+        var screenshots = root.GetProperty("screenshots").EnumerateArray().ToList();
+        AssertScreenshotEntry(screenshots, wwwroot, "/icons/screenshot-wide.png", "1280x720", "wide", 1280, 720);
+        AssertScreenshotEntry(screenshots, wwwroot, "/icons/screenshot-narrow.png", "540x960", "narrow", 540, 960);
     }
 
     [Fact]
@@ -165,12 +176,34 @@ public sealed class PwaAndVersionTests
         Assert.Equal("image/png", entry.GetProperty("type").GetString());
         Assert.Equal(expectedPurpose, entry.GetProperty("purpose").GetString());
 
-        string relativePath = expectedSrc.TrimStart('/').Replace('/', Path.DirectorySeparatorChar);
+        AssertPngFileDimensions(wwwroot, expectedSrc, expectedWidth, expectedHeight);
+    }
+
+    private static void AssertScreenshotEntry(
+        List<JsonElement> screenshots,
+        string wwwroot,
+        string expectedSrc,
+        string expectedSizes,
+        string expectedFormFactor,
+        uint expectedWidth,
+        uint expectedHeight)
+    {
+        JsonElement entry = Assert.Single(screenshots, s => s.GetProperty("src").GetString() == expectedSrc);
+        Assert.Equal(expectedSizes, entry.GetProperty("sizes").GetString());
+        Assert.Equal("image/png", entry.GetProperty("type").GetString());
+        Assert.Equal(expectedFormFactor, entry.GetProperty("form_factor").GetString());
+        Assert.False(string.IsNullOrWhiteSpace(entry.GetProperty("label").GetString()));
+        AssertPngFileDimensions(wwwroot, expectedSrc, expectedWidth, expectedHeight);
+    }
+
+    private static void AssertPngFileDimensions(string wwwroot, string src, uint expectedWidth, uint expectedHeight)
+    {
+        string relativePath = src.TrimStart('/').Replace('/', Path.DirectorySeparatorChar);
         string fullPath = Path.Combine(wwwroot, relativePath);
-        Assert.True(File.Exists(fullPath), $"Missing PNG icon at {fullPath}");
+        Assert.True(File.Exists(fullPath), $"Missing PNG asset at {fullPath}");
 
         byte[] bytes = File.ReadAllBytes(fullPath);
-        Assert.True(bytes.Length >= 24, $"PNG icon '{expectedSrc}' is too short ({bytes.Length} bytes).");
+        Assert.True(bytes.Length >= 24, $"PNG asset '{src}' is too short ({bytes.Length} bytes).");
         Assert.Equal(PngSignature, bytes[..8]);
         Assert.Equal("IHDR"u8.ToArray(), bytes[12..16]);
 

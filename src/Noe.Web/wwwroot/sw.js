@@ -22,7 +22,7 @@ const OFFLINE_HTML = `<!doctype html>
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <meta name="theme-color" content="#000000" />
+  <meta name="theme-color" content="#111113" />
   <title>Noe — Connection Required</title>
   <style>
     :root { color-scheme: dark; }
@@ -33,21 +33,21 @@ const OFFLINE_HTML = `<!doctype html>
       display: grid;
       place-items: center;
       padding: 24px;
-      background: #000000;
-      color: #ededed;
+      background: #111113;
+      color: #eeeef0;
       font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
     }
     main {
       max-width: 360px;
       width: 100%;
       padding: 24px;
-      border: 1px solid #1f1f1f;
+      border: 1px solid #2c2c31;
       border-radius: 12px;
-      background: #080808;
+      background: #18181b;
       text-align: center;
     }
     h1 { margin: 0 0 8px; font-size: 1.125rem; font-weight: 600; }
-    p { margin: 0 0 20px; color: #9a9a9a; font-size: 0.9375rem; line-height: 1.45; }
+    p { margin: 0 0 20px; color: #b1b1bb; font-size: 0.9375rem; line-height: 1.45; }
     button {
       appearance: none;
       border: 0;
@@ -170,8 +170,8 @@ self.addEventListener('fetch', (event) => {
   // Recover only safe navigations. Never replay form submissions or cache user data.
   if (request.mode === 'navigate') {
     const recovery = () => new Response(OFFLINE_HTML, {
-      status: 503,
-      statusText: 'Service Unavailable',
+      status: 200,
+      statusText: 'OK',
       headers: {
         'Content-Type': 'text/html; charset=utf-8',
         'Cache-Control': 'no-store',

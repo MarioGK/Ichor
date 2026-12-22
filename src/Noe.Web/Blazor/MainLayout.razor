@@ -64,6 +64,13 @@
                         <BbBadge Class="noe-inbox-count" title="@NeedsYouLabel"><span aria-hidden="true">@State.NeedsYouCount</span><span class="noe-sr-only">, @NeedsYouLabel</span></BbBadge>
                     }
                 </NavLink>
+                <NavLink class="noe-rail-row noe-rail-agents" href="/agents" ActiveClass="is-active" @onclick="CloseNav">
+                    <NoeIcon Name="cpu" Size="NoeSize.Sm" /><span class="noe-rail-title">Agents</span>
+                    @if (State.WorkingAgentCount is > 0 and var running)
+                    {
+                        <span class="noe-rail-running" title="@($"{running} working")"><NoeIcon Name="loader-circle" Size="NoeSize.Xs" Class="noe-rail-spin" /><span class="noe-num">@running</span><span class="noe-sr-only"> working</span></span>
+                    }
+                </NavLink>
             </div>
 
             <BbSeparator Class="noe-rail-sep" />

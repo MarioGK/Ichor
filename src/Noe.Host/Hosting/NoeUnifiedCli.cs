@@ -10,7 +10,7 @@ namespace Noe.Host.Hosting;
 
 /// <summary>
 /// The single <c>noe</c> command line: core lifecycle commands (<c>auth</c>, <c>init</c>, <c>join</c>, <c>up</c>, <c>down</c>,
-/// <c>status</c>, <c>authority</c>, <c>peer</c>), the domain commands (<c>project</c>, <c>secret</c>, <c>mcp</c>,
+/// <c>status</c>, <c>authority</c>, <c>peer</c>, <c>runner</c>), the domain commands (<c>project</c>, <c>secret</c>, <c>mcp</c>,
 /// <c>skill</c>, <c>sandbox</c>, <c>image</c>, <c>events</c>, <c>ledger</c>, <c>workspace</c>, <c>share</c>) and the
 /// diagnostics commands (<c>doctor</c>, <c>backup</c>, <c>restore</c>, <c>drill</c>).
 /// </summary>

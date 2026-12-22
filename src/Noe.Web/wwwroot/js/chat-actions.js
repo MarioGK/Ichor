@@ -8,7 +8,7 @@
 // .noe-chat root and on the action buttons only (attributes Blazor does not render, or renders once).
 
 const EDITABLE = 'input, textarea, select, [contenteditable=""], [contenteditable="true"], [contenteditable="plaintext-only"]';
-const CODE_SURFACE = ".monaco-editor, .xterm, .noe-term";
+const CODE_SURFACE = ".monaco-editor, .wterm, .noe-term";
 const HIGHLIGHT_ALL = "noe-chat-find";
 const HIGHLIGHT_ACTIVE = "noe-chat-find-active";
 const MAX_MATCHES = 2000;

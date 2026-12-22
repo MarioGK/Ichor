@@ -80,6 +80,9 @@ public sealed class AuthEndpointsTests
         // The sign-in card uses its own static stylesheet (no Blazor or /_content assets before a session exists).
         Assert.Contains("href=\"/css/login.css\"", html, StringComparison.Ordinal);
         Assert.Contains("<main class=\"noe-auth__card\">", html, StringComparison.Ordinal);
+        Assert.Contains("<link rel=\"manifest\" href=\"/manifest.webmanifest\">", html, StringComparison.Ordinal);
+        Assert.Contains("<link rel=\"apple-touch-icon\" sizes=\"180x180\" href=\"/icons/apple-touch-icon.png\">", html, StringComparison.Ordinal);
+        Assert.Contains("<meta name=\"apple-mobile-web-app-capable\" content=\"yes\">", html, StringComparison.Ordinal);
         // Icon-led fields and an icon-only show/hide toggle; icons render inline or from the anonymous /icons/ sprite.
         Assert.Contains("data-icon=\"at-sign\"", html, StringComparison.Ordinal);
         Assert.Contains("data-icon=\"lock-keyhole\"", html, StringComparison.Ordinal);

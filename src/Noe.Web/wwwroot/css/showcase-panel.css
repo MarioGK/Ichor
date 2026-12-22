@@ -33,11 +33,11 @@
 .noe-showcase-panel__bar > :last-child { flex: none; }
 
 /* Full window and the terminal: the panel has a fixed height and its content scrolls or fills it. */
-.noe-showcase-panel:is([data-full="true"], [data-tab="terminal"]) { height: 100%; }
-.noe-showcase-panel:is([data-full="true"], [data-tab="terminal"]) .noe-showcase-panel__tabs-root { min-height: 0; }
+.noe-showcase-panel:is([data-full="true"], [data-tab="terminal"], [data-tab="agents"], [data-tab="code"]) { height: 100%; }
+.noe-showcase-panel:is([data-full="true"], [data-tab="terminal"], [data-tab="agents"], [data-tab="code"]) .noe-showcase-panel__tabs-root { min-height: 0; }
 .noe-showcase-panel[data-full="true"] .noe-showcase-panel__content { overflow-y: auto; }
 
-.noe-showcase-panel[data-tab="terminal"] .noe-showcase-panel__content {
+.noe-showcase-panel:is([data-tab="terminal"], [data-tab="agents"], [data-tab="code"]) .noe-showcase-panel__content {
   display: flex;
   flex-direction: column;
   min-height: 0;
@@ -164,37 +164,6 @@
   font-size: var(--noe-text-xs);
 }
 
-.noe-showcase-panel__files {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  margin: 0 0 var(--noe-space-3);
-  padding: 0;
-  list-style: none;
-}
-
-.noe-showcase-panel__file {
-  justify-content: flex-start;
-  gap: var(--noe-space-2);
-  width: 100%;
-  min-height: 40px;
-  color: var(--noe-text-muted);
-  font-family: var(--noe-font-mono);
-  font-size: var(--noe-text-xs);
-  font-weight: 400;
-}
-
-.noe-showcase-panel__file > span {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.noe-showcase-panel__file[aria-pressed="true"] {
-  background: var(--noe-action-soft);
-  color: var(--noe-action);
-}
-
 .noe-showcase-panel__code {
   margin: 0;
   padding: var(--noe-space-3);
@@ -207,21 +176,6 @@
   line-height: var(--noe-leading-relaxed);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
-}
-
-.noe-showcase-panel__codewrap {
-  position: relative;
-}
-
-.noe-showcase-panel__codewrap > .noe-showcase-panel__code {
-  padding-inline-end: calc(var(--noe-space-3) + 32px);
-}
-
-.noe-showcase-panel__copy {
-  position: absolute;
-  top: var(--noe-space-1);
-  right: var(--noe-space-1);
-  color: var(--noe-text-muted);
 }
 
 .noe-showcase-panel__code:focus-visible {
@@ -333,7 +287,4 @@
     min-height: 44px;
   }
 
-  .noe-showcase-panel__file {
-    min-height: 44px;
-  }
 }

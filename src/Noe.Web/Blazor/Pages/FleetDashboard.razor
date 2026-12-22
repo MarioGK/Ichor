@@ -38,7 +38,7 @@
                     <span class="noe-fleet__livedot" aria-hidden="true"></span>@(_realtimeConnected ? "Live stream" : "Snapshot")
                 </BbBadge>
                 <time class="noe-fleet__updated noe-blz-mono noe-num" datetime="@_snapshot.CapturedAt.ToString("O", CultureInfo.InvariantCulture)">
-                    <NoeIcon Name="clock" Size="NoeSize.Xs" />Updated @_snapshot.CapturedAt.ToString("HH:mm:ss", CultureInfo.InvariantCulture) UTC
+                    <NoeIcon Name="clock" Size="NoeSize.Xs" />Updated @LocalTime.Format(_snapshot.CapturedAt, "HH:mm:ss")
                 </time>
             </div>
         </div>
@@ -205,7 +205,7 @@
             <BbCard Class="noe-bbcard noe-fleet__trendcard">
                 <figure class="noe-fleet__trend" data-fleet-trend>
                     <figcaption class="noe-fleet__trendhead">
-                        <span class="noe-fleet__trendtitle"><NoeIcon Name="chart-line" Size="NoeSize.Sm" />Daily spend · last 30 days (UTC)</span>
+                        <span class="noe-fleet__trendtitle"><NoeIcon Name="chart-line" Size="NoeSize.Sm" />Daily spend · last 30 days</span>
                         <span class="noe-blz-mono noe-num">Peak @Usd(peak)</span>
                     </figcaption>
                     <svg width="100%" height="96" viewBox="0 0 @(trend.Count * 10) 50" preserveAspectRatio="none"
@@ -478,8 +478,19 @@
             ? 0.0
             : _snapshot.Servers.Average(static s => ClampPercent(s.CpuPercent));
 
+    private BrowserTime _snapshotCalendar = BrowserTime.Fallback;
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (ReferenceEquals(_snapshotCalendar, LocalTime)) return;
+        _snapshotCalendar = LocalTime;
+        if (_telemetry is not null && InitialSnapshot is null)
+            await RefreshAsync();
+    }
+
     protected override async Task OnInitializedAsync()
     {
+        _snapshotCalendar = LocalTime;
         if (!Embedded && Nav is { } navigation && new Uri(navigation.Uri).AbsolutePath.TrimEnd('/') == "/fleet")
         {
             navigation.NavigateTo("/settings/fleet", replace: true);
@@ -544,7 +555,7 @@
 
         try
         {
-            _snapshot = FromSnapshot(await _telemetry.GetSnapshotAsync(viewer.WorkspaceId, _cts.Token));
+            _snapshot = FromSnapshot(await _telemetry.GetSnapshotForCalendarAsync(viewer.WorkspaceId, LocalTime, _cts.Token));
             _mode = FleetMode.Live;
             _loadError = null;
             StartRealtime(viewer);

@@ -238,6 +238,30 @@ public sealed partial class ServerWorkTests : IAsyncDisposable
         Assert.Contains("<file name=\"notes.txt\">\nattached words\n</file>", await File.ReadAllTextAsync(log, Ct));
     }
 
+    [Fact]
+    public async Task ImagesReachTheCliOnTheServer()
+    {
+        var log = Path.Combine(_root, "stdin.log");
+        await WorkerAsync("delta", new()
+        {
+            ClaudeExecutable = Script("claude", $$$"""
+                cat > {{{log}}}
+                echo '{"type":"result","subtype":"success"}'
+                """)
+        });
+        var image = Path.Combine(_root, "shot.png");
+        byte[] pixels = [0x89, 0x50, 0x4E, 0x47, 1, 2, 3];
+        await File.WriteAllBytesAsync(image, pixels, Ct);
+        await EventsAsync(Client(), Request("thread") with
+        {
+            Credential = new("workspace-secret"),
+            Messages = [new(NoeChatRole.User, [new NoeContentPart.Text("see"), new NoeContentPart.File(image, "image/png", "shot.png")])],
+        }, Ct);
+        var sent = await File.ReadAllTextAsync(log, Ct);
+        Assert.Contains(Convert.ToBase64String(pixels), sent);
+        Assert.Contains("image/png", sent);
+    }
+
     // ---- Project files ----
 
     [Fact]
@@ -276,6 +300,51 @@ public sealed partial class ServerWorkTests : IAsyncDisposable
         Assert.Equal("1\tmade here\n", (await Run("read_file", new { path = "out/new.txt" })).Content);
         File.Delete(Path.Combine(repo, "src/deep/b.txt"));
         Assert.Equal("No matches.", (await Run("search", new { pattern = "needle" })).Content);
+    }
+
+    [Fact]
+    public async Task FilesAreDeletedAndSeveralEditsApplyAtOnce()
+    {
+        var repo = await RepoAsync(("a.txt", "one\ntwo\n"), ("gone/b.txt", "b"), ("keep.txt", "keep"));
+        var large = Path.Combine(repo, "large.bin");
+        await using (var file = File.Create(large)) file.SetLength(ServerProtocol.MaxSyncedFileBytes + 1);
+        await WorkerAsync("gamma");
+        var tools = new NoeAgentTools(UnconfiguredSecretRedactor.Instance, null, new ServerFileTools(_pool));
+        var authority = new NoeToolAuthority(repo, true, _ => Task.CompletedTask, []) { Workspace = Team, Thread = new("thread") };
+        async Task<NoeToolResult> Run(string name, object arguments) => await tools.ExecuteAsync(authority, name, JsonSerializer.Serialize(arguments), Ct);
+
+        var edited = await Run("edit_file", new
+        {
+            path = "a.txt", edits = new[] { new { old_text = "one", new_text = "1" }, new { old_text = "two", new_text = "2" } }
+        });
+        Assert.False(edited.IsError, edited.Content);
+        Assert.Equal("1\n2\n", await File.ReadAllTextAsync(Path.Combine(repo, "a.txt"), Ct));
+
+        Assert.All(new[] { await Run("delete_file", new { path = "gone/b.txt" }), await Run("delete_file", new { path = "large.bin" }) },
+            r => Assert.False(r.IsError, r.Content));
+        Assert.False(File.Exists(Path.Combine(repo, "gone/b.txt")));
+        Assert.False(File.Exists(large));
+        Assert.True((await Run("delete_file", new { path = "gone/b.txt" })).IsError);
+        Assert.True((await Run("read_file", new { path = "gone/b.txt" })).IsError);
+        Assert.Equal("1\tkeep\n", (await Run("read_file", new { path = "keep.txt" })).Content);
+    }
+
+    [Fact]
+    public async Task AnEditMadeOnAnOldCopyIsDoneAgain()
+    {
+        var repo = await RepoAsync(("a.txt", "one\ntwo\n"));
+        var path = Path.Combine(repo, "a.txt");
+        await WorkerAsync("gamma");
+        var checks = 0;
+        // The second check runs after the server made its change and before it is stored.
+        var authority = new NoeToolAuthority(repo, true, async ct =>
+        {
+            if (++checks == 2) await File.WriteAllTextAsync(path, "zero\none\ntwo\n", ct);
+        }, []) { Workspace = Team, Thread = new("thread") };
+        var result = await new NoeAgentTools(UnconfiguredSecretRedactor.Instance, null, new ServerFileTools(_pool)).ExecuteAsync(authority,
+            "edit_file", JsonSerializer.Serialize(new { path = "a.txt", old_text = "two", new_text = "three" }), Ct);
+        Assert.False(result.IsError, result.Content);
+        Assert.Equal("zero\none\nthree\n", await File.ReadAllTextAsync(path, Ct));
     }
 
     [Theory]

@@ -56,6 +56,12 @@ internal sealed class ProjectSnapshot
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return null; }
     }
 
+    /// <summary>The file still has the content a server saw. A file too large to send is compared by its size.</summary>
+    public static bool Matches(string full, string? seen) => (new FileInfo(full) is { Exists: true, Length: > ServerProtocol.MaxSyncedFileBytes } large
+        ? SizeKey(large.Length) : IdOf(full)) == seen;
+
+    public static string SizeKey(long size) => "size:" + size;
+
     /// <summary>The current id of a file, or <see langword="null"/> when it does not exist.</summary>
     public static string? IdOf(string full)
     {

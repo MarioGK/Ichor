@@ -35,8 +35,10 @@ public sealed class NativeAgentEngineTests : IDisposable
     private readonly NoeAgentEngine _engine;
     private readonly string _repo;
 
-    [Fact]
-    public async Task SuccessfulOwnerTurnPublishesItsEditAndKeepsItsPlanOutsideGit()
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task OwnerTurnPublishesOnlyWhereRepositoryWorkIsAllowed(bool allowed)
     {
         using var fixture = new BotAutoDeployTests.GitFixture();
         await fixture.InitializeAsync();
@@ -52,15 +54,47 @@ public sealed class NativeAgentEngineTests : IDisposable
             new NoeModelEvent.Completed(NoeStopReason.ToolUse)));
         _model.Script(ScriptedModel.Events(new NoeModelEvent.TextDelta("Updated"),
             new NoeModelEvent.Completed(NoeStopReason.EndTurn)));
-        var result = await _engine.RunAsync(Request("Update the project") with
+        var before = await fixture.GitAsync(fixture.Origin, "rev-parse", "main");
+        var engine = new NoeAgentEngine(_teams, _model, _store, _loop, _compactor) { PublishFromThisProcess = allowed };
+        var result = await engine.RunAsync(Request("Update the project") with
             { WorkingDirectory = fixture.Checkout, ToolContext = context }, Ct);
 
         Assert.True(result.Succeeded);
+        if (!allowed)
+        {
+            Assert.DoesNotContain("Published ", result.Outcome!.Output);
+            Assert.Equal(before, await fixture.GitAsync(fixture.Origin, "rev-parse", "main"));
+            Assert.False(Directory.Exists(Path.Combine(_root.FullName, "worktrees")));
+            return;
+        }
         Assert.Contains("Published ", result.Outcome!.Output);
         Assert.Equal("new content", await fixture.GitAsync(fixture.Origin, "show", "main:requested.txt"));
         Assert.Equal("requested.txt", (await fixture.GitAsync(fixture.Origin, "diff", "--name-only", "main^", "main")).Trim());
         var root = BotFilePaths.Resolve(_root.FullName, TeamA, new("project"));
         Assert.Equal("plan", await File.ReadAllTextAsync(Path.Combine(root, "plans", "next.md")));
+    }
+
+    [Theory]
+    [InlineData("""{"command":["/nonexistent/ssh","runner"]}""")]
+    [InlineData("""{"command":["false"]}""")]
+    [InlineData("""{"command":[]}""")]
+    [InlineData("not json")]
+    public async Task AnUnavailableWorkMachineNeverFallsBackToTheServer(string config)
+    {
+        await File.WriteAllTextAsync(Path.Combine(_root.FullName, "agent-runner.json"), config);
+        _model.Script(ScriptedModel.Events(
+            new NoeModelEvent.ToolCall("c1", "write_file", """{"path":"a.txt","content":"changed"}"""),
+            new NoeModelEvent.Completed(NoeStopReason.ToolUse)));
+        var context = new NoeToolContext(TeamA, new("project"), new("thr-1"), true,
+            _ => Task.FromResult<ViewerContext?>(null), _ => Task.CompletedTask);
+
+        foreach (var tools in new[] { context, null })
+        {
+            var result = await _engine.RunAsync(Request("Edit", run: tools is null ? "run-2" : "run-1") with { ToolContext = tools }, Ct);
+            Assert.False(result.Succeeded);
+            Assert.Equal(NoeAgentEngine.RunnerUnavailable, result.Code);
+        }
+        Assert.Equal("alpha\nbeta\n", await File.ReadAllTextAsync(Path.Combine(_repo, "a.txt")));
     }
 
     [Fact]
@@ -139,7 +173,7 @@ public sealed class NativeAgentEngineTests : IDisposable
     }
 
     [Theory]
-    [InlineData(true, 8)]
+    [InlineData(true, 9)]
     [InlineData(false, 6)]
     public async Task NativeRunAdvertisesCatalogAndOnlyPermittedFileTools(bool writes, int expectedCount)
     {
@@ -159,6 +193,7 @@ public sealed class NativeAgentEngineTests : IDisposable
         Assert.DoesNotContain("delegate_task", names);
         Assert.Equal(writes, names.Contains("write_file"));
         Assert.Equal(writes, names.Contains("edit_file"));
+        Assert.DoesNotContain("repo_publish", names);
     }
 
     [Fact]
@@ -690,7 +725,106 @@ public sealed class NativeAgentEngineTests : IDisposable
         finally { release.TrySetResult(); }
     }
 
-    private (NoeAgentSessionDispatcher, INoeLiveTranscriptRecorder, Fence) Dispatcher()
+    [Fact]
+    public async Task LostModelConnectionIsRetriedAndOnlyThenReported()
+    {
+        var loop = new NoeAgentLoop(_model, _tools, _store, _compactor) { RetryDelays = [TimeSpan.Zero, TimeSpan.Zero] };
+        var engine = new NoeAgentEngine(_teams, _model, _store, loop, _compactor);
+        static async IAsyncEnumerable<NoeModelEvent> Cut()
+        {
+            await Task.Yield();
+            yield return new NoeModelEvent.TextDelta("half an ans");
+            throw new NoeModelException(NoeModelErrorKind.Transient, "exited with code 143");
+        }
+
+        _model.Script(Cut());
+        _model.Script(ScriptedModel.Events(new NoeModelEvent.TextDelta("whole answer"), new NoeModelEvent.Completed(NoeStopReason.EndTurn)));
+        var recovered = await engine.RunAsync(Request("hi"), Ct);
+        Assert.Equal((NoeRunStatus.Completed, "whole answer"), (recovered.Outcome!.Status, recovered.Outcome.Output));
+        Assert.Single(_model.Requests[1].Messages); // The cut answer never reaches the model again.
+
+        for (var i = 0; i < 3; i++) _model.Script(Cut());
+        var failed = await engine.RunAsync(Request("again", "run-2"), Ct);
+        Assert.Equal((NoeRunStatus.Failed, NoeModelErrorKind.Transient), (failed.Outcome!.Status, failed.Outcome.Error));
+        Assert.Equal(5, _model.Calls);
+        Assert.DoesNotContain("credentials", NoeAgentSessionDispatcher.FailureMessage("Transient"));
+
+        _model.Script((_, _) => throw new NoeModelException(NoeModelErrorKind.Auth, "no"));
+        await engine.RunAsync(Request("third", "run-3"), Ct);
+        Assert.Equal(6, _model.Calls);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task HostShutdownRequeuesTheTurnAndTheNextProcessFinishesIt(bool cliDiesFirst)
+    {
+        using var stopping = new CancellationTokenSource();
+        var (dispatcher, transcript, _) = Dispatcher(stopping.Token);
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _model.Script(ScriptedModel.Events(new NoeModelEvent.ToolCall("c1", "read_file", """{"path":"a.txt"}"""),
+            new NoeModelEvent.Completed(NoeStopReason.ToolUse)));
+        _model.Script((_, ct) => Hang(ct));
+        async IAsyncEnumerable<NoeModelEvent> Hang([System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct)
+        {
+            yield return new NoeModelEvent.TextDelta("I will ");
+            started.TrySetResult();
+            // A container stop signals every process, so the CLI can end just before this host hears about it.
+            if (cliDiesFirst) throw new NoeModelException(NoeModelErrorKind.Transient, "exited with code 143");
+            await Task.Delay(Timeout.Infinite, ct);
+        }
+
+        var command = Admitted("cmd-1", new NoeAgentCommandPayload(Prompt: "do it"));
+        var turn = dispatcher.SubmitAsync(command, Ct);
+        await started.Task.WaitAsync(Ct);
+        await stopping.CancelAsync();
+
+        Assert.Equal(SessionBridgeStatus.Busy, (await turn).Status);
+        await transcript.DidNotReceiveWithAnyArgs().RecordTurnErrorAsync(default!, default!, default!, default);
+        await transcript.DidNotReceiveWithAnyArgs().RecordCancellationAsync(default!, default!, default);
+
+        _model.Script(ScriptedModel.Events(new NoeModelEvent.TextDelta("done"), new NoeModelEvent.Completed(NoeStopReason.EndTurn)));
+        var next = new NoeAgentEngine(_teams, _model, _store, _loop, _compactor);
+        var threads = Substitute.For<INoeAgentThreadDirectory>();
+        threads.GetWorkspace(Arg.Any<ThreadId>()).Returns(TeamA);
+        threads.TryGetRepository(Arg.Any<ThreadId>(), out Arg.Any<string?>()).Returns(call => { call[1] = _repo; return true; });
+        var result = await new NoeAgentSessionDispatcher(next, threads, new Fence(), transcript).SubmitAsync(command, Ct);
+
+        Assert.Equal(SessionBridgeStatus.Accepted, result.Status);
+        var history = _model.Requests[^1].Messages;
+        Assert.Single(history, m => m.Parts.Any(p => p is NoeContentPart.Text { Value: "do it" }));
+        Assert.Single(history, m => m.Role == NoeChatRole.Tool); // The finished step is not repeated.
+        Assert.NotEqual(NoeChatRole.Assistant, history[^1].Role);
+    }
+
+    [Fact]
+    public async Task FileToolsApplySeveralEditsAtOnceDeleteFilesAndSurviveSlowPatterns()
+    {
+        var authority = new NoeToolAuthority(_repo, true, _ => Task.CompletedTask, []);
+        Task<NoeToolResult> Run(string tool, string args) => _tools.ExecuteAsync(authority, tool, args, Ct);
+
+        var half = await Run("edit_file", """{"path":"a.txt","edits":[{"old_text":"alpha","new_text":"one"},{"old_text":"missing","new_text":"x"}]}""");
+        Assert.True(half.IsError);
+        Assert.Contains("edit 2", half.Content);
+        Assert.Equal("alpha\nbeta\n", File.ReadAllText(Path.Combine(_repo, "a.txt")));
+        Assert.False((await Run("edit_file", """{"path":"a.txt","edits":[{"old_text":"alpha","new_text":"one"},{"old_text":"beta","new_text":"two"}]}""")).IsError);
+        Assert.Equal("one\ntwo\n", File.ReadAllText(Path.Combine(_repo, "a.txt")));
+
+        File.WriteAllText(Path.Combine(_repo, "slow.txt"), new string('a', 50_000) + "!\n");
+        File.WriteAllText(Path.Combine(_repo, "z.txt"), "needle\n");
+        // The lookahead forces the backtracking engine, which gives up on slow.txt.
+        var search = await Run("search", """{"pattern":"(?=n)needle|^(a+)+$"}""");
+        Assert.False(search.IsError, search.Content);
+        Assert.Contains("z.txt:1: needle", search.Content);
+        Assert.Contains("1 files were skipped", search.Content);
+
+        Assert.False((await Run("delete_file", """{"path":"z.txt"}""")).IsError);
+        Assert.False(File.Exists(Path.Combine(_repo, "z.txt")));
+        Assert.True((await Run("delete_file", """{"path":"docker/x"}""")).IsError);
+        Assert.Contains("unavailable", (await Run("repo_publish", """{"message":"x"}""")).Content);
+    }
+
+    private (NoeAgentSessionDispatcher, INoeLiveTranscriptRecorder, Fence) Dispatcher(CancellationToken hostStopping = default)
     {
         var threads = Substitute.For<INoeAgentThreadDirectory>();
         threads.GetWorkspace(Arg.Any<ThreadId>()).Returns(TeamA);
@@ -698,7 +832,7 @@ public sealed class NativeAgentEngineTests : IDisposable
             .Returns(call => { call[1] = _repo; return true; });
         var transcript = Substitute.For<INoeLiveTranscriptRecorder>();
         var fence = new Fence();
-        return (new(_engine, threads, fence, transcript), transcript, fence);
+        return (new(_engine, threads, fence, transcript, hostStopping: hostStopping), transcript, fence);
     }
 
     private static AdmittedCommand Admitted(string id, NoeAgentCommandPayload payload, ThreadCommandKind kind = ThreadCommandKind.Turn)

@@ -822,3 +822,13 @@
   color: var(--noe-action);
   transform: translate(1px, -1px);
 }
+
+/* One quiet line while the bot works without writing. Its single steps are listed in the Threads pane. */
+.noe-stream__activity {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  color: var(--noe-text-muted, var(--noe-faint));
+  font-size: 0.8125rem;
+}

@@ -1,22 +1,36 @@
-@* Interactive PTY terminal (xterm.js, JetBrains Mono) over /cmd/pty/tickets + /ws/pty via noe-terminal.js. With Sample it only
-   shows that text and never connects. terminal-tabs.css *@
-<div class="noe-term" data-status="@_status">
+@* Interactive PTY terminal (Vercel @wterm/dom + Zig WASM, JetBrains Mono) over /cmd/pty/tickets + /ws/pty via noe-terminal.js.
+   With Sample it only shows that text and never connects. terminal-tabs.css *@
+<div class="noe-term" data-status="@_status" data-ready="@(_ready ? "true" : "false")" data-focused="@(Focused ? "true" : "false")">
     <div class="noe-term__bar">
-        <span class="noe-term__title noe-blz-mono" title="@(Title ?? $"{SandboxId} · {PtyId}")"><NoeIcon Name="terminal" Size="NoeSize.Xs" Class="noe-term__titleicon" /><span class="noe-term__titletext">@(Title ?? $"{SandboxId} · {PtyId}")</span></span>
+        <span class="noe-term__dot" data-status="@_status" aria-hidden="true"></span>
+        <span class="noe-term__title noe-blz-mono" title="@FullTitle">
+            @if (PaneNumber is > 0 && ShowIndex)
+            {
+                <span class="noe-term__index">#@PaneNumber</span>
+            }
+            <span class="noe-term__titletext">@DisplayTitle</span>
+        </span>
         <div class="noe-term__meta">
             @if (ReadOnly && Sample is null)
             {
                 <BbBadge Variant="BadgeVariant.SoftWarning" Class="noe-dt-badge noe-term__ro"><NoeIcon Name="lock" Size="NoeSize.Xs" />read-only</BbBadge>
             }
             <span class="noe-term__status" aria-live="polite" data-status="@_status">
-                <NoeIcon Name="@DevtoolsIcons.ForTerminal(_status)" Size="NoeSize.Xs" Class="@(_status == "connecting" ? "noe-term__statusicon noe-dt-spin" : "noe-term__statusicon")" />@StatusText
+                @if (_status == "open")
+                {
+                    <span class="noe-sr-only">@StatusText</span>
+                }
+                else
+                {
+                    <NoeIcon Name="@DevtoolsIcons.ForTerminal(_status)" Size="NoeSize.Xs" Class="@(_status == "connecting" ? "noe-term__statusicon noe-dt-spin" : "noe-term__statusicon")" />@StatusText
+                }
             </span>
         </div>
         <div class="noe-term__tools">
             <DevtoolsIconButton Icon="search" Label="Find in terminal" Tooltip="Find (Ctrl Shift F)" Placement="PopoverPlacement.Bottom"
                                 aria-expanded="@(_finding ? "true" : "false")" OnClick="ToggleFindAsync" />
             <NoeCopyButton Label="Copy terminal selection or output" Target="@_copyId" IconOnly="true" />
-            <DevtoolsIconButton Icon="eraser" Label="Clear terminal" Placement="PopoverPlacement.Bottom" OnClick="ClearAsync" />
+            <DevtoolsIconButton Icon="eraser" Label="Clear terminal" Tooltip="Clear" Placement="PopoverPlacement.Bottom" OnClick="ClearAsync" />
             @if (Sample is null)
             {
                 <BbTooltip DelayDuration="400" Placement="PopoverPlacement.Bottom">
@@ -32,6 +46,10 @@
         </div>
     </div>
     <div class="noe-term__stage">
+        @if (!_ready && _status == "connecting")
+        {
+            <div class="noe-term__progress" aria-hidden="true"></div>
+        }
         @if (_finding)
         {
             <form class="noe-term__find" role="search" aria-label="Find in terminal" @onsubmit="() => FindAsync(_findBack ? -1 : 1)" @onsubmit:preventDefault
@@ -45,6 +63,18 @@
             </form>
         }
         <div id="@_copyId" class="noe-term__host" @ref="_host"></div>
+        @if (Sample is null && _status is "closed" or "error")
+        {
+            <div class="noe-term__banner" role="status">
+                <span class="noe-term__bannertext">
+                    <NoeIcon Name="@DevtoolsIcons.ForTerminal(_status)" Size="NoeSize.Xs" />
+                    @(_status == "error" ? "Terminal connection failed" : "Session ended")
+                </span>
+                <BbButton Variant="ButtonVariant.Default" Size="ButtonSize.Small" Class="noe-dt-btn noe-blz-touch noe-term__bannerbtn" OnClick="ReconnectAsync">
+                    <NoeIcon Name="rotate-cw" Size="NoeSize.Xs" />Reconnect
+                </BbButton>
+            </div>
+        }
     </div>
     @if (!ReadOnly)
     {
@@ -71,6 +101,11 @@
     private string? _terminalId;
     private Task<string?>? _connecting;
     private string _status = "idle";
+    private bool _ready;
+    private bool _lastActive = true;
+    private bool _lastFocused = true;
+    private string? _liveTitle;
+    private string? _liveCwd;
     private BbInput? _findInput;
     private bool _finding;
     private bool _focusFind;
@@ -83,20 +118,41 @@
     [Parameter, EditorRequired] public string PtyId { get; set; } = string.Empty;
     [Parameter] public bool ReadOnly { get; set; }
     [Parameter] public string? Title { get; set; }
+    [Parameter] public string? ShortLabel { get; set; }
+    [Parameter] public int? PaneNumber { get; set; }
+    [Parameter] public bool ShowIndex { get; set; }
+    [Parameter] public bool Active { get; set; } = true;
+    [Parameter] public bool Focused { get; set; } = true;
 
     /// <summary>Terminal output (with ANSI codes) to show instead of a live PTY, for the Demo project.</summary>
     [Parameter] public string? Sample { get; set; }
 
     protected override IReadOnlySet<NoeStateArea>? ObservedAreas => NoAreas;
 
+    private string FullTitle => Title ?? $"{SandboxId} · {PtyId}";
+
+    private string DisplayTitle
+    {
+        get
+        {
+            if (!string.IsNullOrWhiteSpace(_liveCwd))
+                return ShortenPath(_liveCwd);
+            if (!string.IsNullOrWhiteSpace(_liveTitle))
+                return _liveTitle;
+            if (!string.IsNullOrWhiteSpace(ShortLabel))
+                return ShortLabel;
+            return FullTitle;
+        }
+    }
+
     private string StatusText => _status switch
     {
         "open" => "Connected",
         "connecting" => "Connecting…",
         "closed" => "Disconnected",
-        "error" => "Connection failed",
-        "sample" => "Sample output",
-        _ => "Not connected"
+        "error" => "Failed",
+        "sample" => "Sample",
+        _ => "Idle"
     };
 
     private string FindStatus => _query.Length == 0 ? string.Empty : _matches == 0 ? "No results" : $"{_match + 1} of {_matches}";
@@ -109,19 +165,67 @@
             await InvokeModuleVoidAsync("/js/noe-ui.js", "focusElement", _findInput.Element);
         }
 
-        if (!firstRender || (Sample is null && (string.IsNullOrEmpty(SandboxId) || string.IsNullOrEmpty(PtyId))))
-            return;
+        if (firstRender)
+        {
+            _lastActive = Active;
+            _lastFocused = Focused;
+            if (Sample is null && (string.IsNullOrEmpty(SandboxId) || string.IsNullOrEmpty(PtyId)))
+                return;
 
-        _self = DotNetObjectReference.Create(this);
-        _connecting = InvokeModuleAsync<string>("/js/noe-terminal.js", "connect", _host, _self,
-            new { sandboxId = SandboxId, ptyId = PtyId, readOnly = ReadOnly, sample = Sample });
-        _terminalId = await _connecting;
+            _self = DotNetObjectReference.Create(this);
+            _connecting = InvokeModuleAsync<string>("/js/noe-terminal.js", "connect", _host, _self,
+                new { sandboxId = SandboxId, ptyId = PtyId, readOnly = ReadOnly, sample = Sample, active = Active });
+            _terminalId = await _connecting;
+            return;
+        }
+
+        if (_terminalId is not null)
+        {
+            if (Active != _lastActive)
+            {
+                _lastActive = Active;
+                await InvokeModuleVoidAsync("/js/noe-terminal.js", "setActive", _terminalId, Active);
+            }
+            else if (Active && Focused && !_lastFocused)
+            {
+                await InvokeModuleVoidAsync("/js/noe-terminal.js", "focus", _terminalId);
+            }
+            _lastFocused = Focused;
+        }
     }
 
     [JSInvokable]
     public Task OnTerminalStatus(string status)
     {
         _status = status;
+        if (status is "sample")
+            _ready = true;
+        return InvokeAsync(StateHasChanged);
+    }
+
+    [JSInvokable]
+    public Task OnTerminalReady()
+    {
+        if (_ready) return Task.CompletedTask;
+        _ready = true;
+        return InvokeAsync(StateHasChanged);
+    }
+
+    [JSInvokable]
+    public Task OnTerminalTitle(string title)
+    {
+        if (string.Equals(_liveTitle, title, StringComparison.Ordinal))
+            return Task.CompletedTask;
+        _liveTitle = title;
+        return InvokeAsync(StateHasChanged);
+    }
+
+    [JSInvokable]
+    public Task OnWorkingDirectory(string path)
+    {
+        if (string.Equals(_liveCwd, path, StringComparison.Ordinal))
+            return Task.CompletedTask;
+        _liveCwd = path;
         return InvokeAsync(StateHasChanged);
     }
 
@@ -161,7 +265,7 @@
         if (e.Key == "Escape")
             await CloseFindAsync();
         else if (e.Key == "Enter")
-            _findBack = e.ShiftKey; // The form submits next.
+            _findBack = e.ShiftKey;
     }
 
     private async Task FindAsync(int direction)
@@ -180,16 +284,24 @@
 
     private async Task ReconnectAsync()
     {
+        _ready = false;
         if (_terminalId is not null)
             await InvokeModuleVoidAsync("/js/noe-terminal.js", "reconnect", _terminalId);
     }
 
     protected override async ValueTask DisposeCoreAsync()
     {
-        // Closed while still connecting: wait for the id, or the socket would stay open with nothing left to close it.
         var terminalId = _terminalId ?? (_connecting is null ? null : await _connecting);
         if (terminalId is not null)
             await InvokeModuleVoidAsync("/js/noe-terminal.js", "disconnect", terminalId);
         _self?.Dispose();
+    }
+
+    private static string ShortenPath(string path)
+    {
+        var trimmed = path.TrimEnd('/');
+        if (trimmed.Length == 0) return "/";
+        var slash = trimmed.LastIndexOf('/');
+        return slash >= 0 ? trimmed[(slash + 1)..] : trimmed;
     }
 }

@@ -107,12 +107,20 @@ public sealed class NativeCliAccountHomes
             start.ArgumentList.Add("--status");
             using var process = Process.Start(start);
             if (process is null) return false;
-            if (process.WaitForExit(1500)) return process.ExitCode == 0;
+            // The on-demand wrapper verifies the binary before starting AGY. Drain both
+            // pipes concurrently so CLI diagnostics cannot stall the status check.
+            var stdout = process.StandardOutput.BaseStream.CopyToAsync(Stream.Null);
+            var stderr = process.StandardError.BaseStream.CopyToAsync(Stream.Null);
+            if (process.WaitForExit(10_000))
+            {
+                Task.WhenAll(stdout, stderr).WaitAsync(TimeSpan.FromSeconds(2)).GetAwaiter().GetResult();
+                return process.ExitCode == 0;
+            }
             try { process.Kill(entireProcessTree: true); }
             catch (InvalidOperationException) { }
             return false;
         }
-        catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or IOException or NoeModelException)
+        catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or IOException or TimeoutException or NoeModelException)
         {
             return false;
         }

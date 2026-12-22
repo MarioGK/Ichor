@@ -50,7 +50,8 @@ public static class NoeNativeAgentsServiceCollectionExtensions
         services.TryAddSingleton(sp => new NoeAgentSessionDispatcher(sp.GetRequiredService<NoeAgentEngine>(),
             sp.GetRequiredService<INoeAgentThreadDirectory>(), sp.GetRequiredService<INoeAgentOwnershipFence>(),
             sp.GetService<INoeLiveTranscriptRecorder>(), sp.GetService<WorkboardOrchestrationService>(),
-            sp.GetService<LiveToolContextFactory>()));
+            sp.GetService<LiveToolContextFactory>(),
+            sp.GetService<IHostApplicationLifetime>()?.ApplicationStopping ?? CancellationToken.None));
         services.AddSingleton<ISessionBridgeDispatcher>(sp => sp.GetRequiredService<NoeAgentSessionDispatcher>());
         services.TryAddSingleton<NoeAgentBranchRunner>();
         services.AddSingleton<IBranchRunner>(sp => sp.GetRequiredService<NoeAgentBranchRunner>());

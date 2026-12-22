@@ -210,7 +210,7 @@
                 <div class="noe-quota__teaser">
                     <span data-tone="under"><NoeIcon Name="timer-reset" Size="NoeSize.Xs" Class="noe-quota__tone-icon" />Next reset:
                         <strong>@next.Account.ShortName (@QuotaSchedule.ShortLabel(next.Window))</strong>
-                        @QuotaPacing.Countdown(next.Window.ResetsAt!.Value, now) · @QuotaSchedule.FullDateTime(next.Window.ResetsAt!.Value)</span>
+                        @QuotaPacing.Countdown(next.Window.ResetsAt!.Value, now) · @LocalTime.ShortDateTime(next.Window.ResetsAt!.Value)</span>
                     <BbButton Variant="ButtonVariant.Outline" Size="ButtonSize.Small" OnClick="() => SetViewAsync(true)">
                         <NoeIcon Name="calendar-clock" Size="NoeSize.Sm" />Open reset schedule<NoeIcon Name="arrow-right" Size="NoeSize.Sm" />
                     </BbButton>
@@ -310,7 +310,7 @@
     private DateTimeOffset Now => Clock.GetUtcNow();
 
     private string UpdatedText => _lastRefreshed is { } at
-        ? "Updated " + at.ToUniversalTime().ToString("HH:mm:ss 'UTC'", CultureInfo.InvariantCulture)
+        ? "Updated " + LocalTime.Format(at, "HH:mm:ss")
         : _loading ? "Refreshing…" : "Not refreshed yet";
 
     protected override void OnInitialized()
@@ -524,7 +524,7 @@
                 {
                     <span class="noe-quota__meter-reset">
                         @(resetPassed ? "reset passed" : QuotaPacing.Countdown(reset, now))
-                        <time datetime="@reset.ToString("O")">@(window.Period <= QuotaPacing.SessionPeriod ? QuotaSchedule.Clock(reset) : QuotaSchedule.MonthDay(reset))</time>
+                        <time datetime="@reset.ToString("O")">@(window.Period <= QuotaPacing.SessionPeriod ? LocalTime.Clock(reset) : LocalTime.MonthDay(reset))</time>
                     </span>
                 }
             </div>
@@ -569,8 +569,8 @@
         {
             var left = Pct(QuotaPacing.Round(100 - w.UsedPercent)) + " left";
             var reset = w.ResetsAt is { } r
-                ? r <= now ? " · reported reset passed " + QuotaSchedule.FullDateTime(r)
-                    : $" · resets {QuotaSchedule.FullDateTime(r)} ({QuotaPacing.Countdown(r, now)})"
+                ? r <= now ? " · reported reset passed " + LocalTime.ShortDateTime(r)
+                    : $" · resets {LocalTime.ShortDateTime(r)} ({QuotaPacing.Countdown(r, now)})"
                 : " · reset time unavailable";
             return (w.Window, left + reset);
         }).ToArray();
@@ -629,7 +629,7 @@
                     {
                         <div><dt>Plan</dt><dd>@detailPlan</dd></div>
                     }
-                    <div><dt>Checked</dt><dd><time datetime="@account.ObservedAt.ToString("O")">@QuotaSchedule.FullDateTime(account.ObservedAt)</time></dd></div>
+                    <div><dt>Checked</dt><dd><time datetime="@account.ObservedAt.ToString("O")">@LocalTime.ShortDateTime(account.ObservedAt)</time></dd></div>
                 </dl>
             </div>
         </div>;
@@ -640,13 +640,13 @@
     private RenderFragment Schedule(IReadOnlyList<QuotaAccount> accounts, DateTimeOffset now)
     {
         var session = _mode == QuotaPaceMode.Session;
-        var span = QuotaSchedule.Span(_mode, _offset, now);
-        var columns = QuotaSchedule.Columns(_mode, span, now);
+        var span = QuotaSchedule.Span(_mode, _offset, now, LocalTime);
+        var columns = QuotaSchedule.Columns(_mode, span, now, LocalTime);
         var lanes = QuotaSchedule.Lanes(accounts, _mode);
         double? nowPct = now >= span.Start && now < span.End ? (now - span.Start) / (span.End - span.Start) * 100 : null;
         var template = string.Join(' ', columns.Select(c => $"minmax(0, {Num(c.Duration.TotalHours)}fr)"));
-        var range = $"{QuotaSchedule.MonthDay(span.Start)} to {QuotaSchedule.MonthDay(span.End.AddTicks(-1))} · " +
-            (session ? "three days" : "two weeks") + (_offset == 0 ? " · current" : "") + " · UTC";
+        var range = $"{LocalTime.MonthDay(span.Start)} to {LocalTime.MonthDay(span.End.AddTicks(-1))} · " +
+            (session ? "three days" : "two weeks") + (_offset == 0 ? " · current" : "");
         string? lastProvider = null;
 
         return @<section class="noe-quota__schedule" aria-labelledby="noe-quota-schedule-title">
@@ -669,7 +669,7 @@
                             <NoeIcon Name="chevron-left" Size="NoeSize.Sm" />
                         </BbButton>
                         <BbButton Variant="ButtonVariant.Outline" Size="ButtonSize.Small" AriaLabel="Jump to current period" Disabled="@(_offset == 0)" OnClick="() => _offset = 0">
-                            <NoeIcon Name="calendar-check" Size="NoeSize.Sm" />@(_offset == 0 ? "Today" : QuotaSchedule.MonthDay(span.Start))
+                            <NoeIcon Name="calendar-check" Size="NoeSize.Sm" />@(_offset == 0 ? "Today" : LocalTime.MonthDay(span.Start))
                         </BbButton>
                         <BbButton Variant="ButtonVariant.Outline" Size="ButtonSize.IconSmall" AriaLabel="Next period" title="Next period" OnClick="() => _offset++">
                             <NoeIcon Name="chevron-right" Size="NoeSize.Sm" />
@@ -751,9 +751,9 @@
                                 }
                                 @foreach (var bar in bars)
                                 {
-                                    var end = session ? QuotaSchedule.Clock(bar.End) : QuotaSchedule.ShortDateTime(bar.End);
+                                    var end = session ? LocalTime.Clock(bar.End) : LocalTime.ShortDateTime(bar.End);
                                     var text = bar.Remaining is { } rem ? $"{Pct(rem)} left · resets {end}" : end;
-                                    var tip = $"{lane.Account.DisplayName}\n{QuotaSchedule.ShortDateTime(bar.Start)} to {QuotaSchedule.ShortDateTime(bar.End)} UTC\n" +
+                                    var tip = $"{lane.Account.DisplayName}\n{LocalTime.ShortDateTime(bar.Start)} to {LocalTime.ShortDateTime(bar.End)}\n" +
                                         (bar.Remaining is { } r ? $"{Pct(r)} remaining ({Pct(100 - r)} used)" : bar.State == QuotaBarState.Past ? "Elapsed window" : "Upcoming window") +
                                         (bar.State == QuotaBarState.Live && pacing is { } p
                                             ? $"\nPace: {p.StatusLabel} · {p.SafeBudgetText} ({p.TargetRateText})" + (p.ProjectionText.Length > 0 ? " · " + p.ProjectionText : "")
@@ -773,11 +773,11 @@
                                 }
                                 @if (exhaust is not null)
                                 {
-                                    var exTime = session ? QuotaSchedule.Clock(exhaust.ExhaustsAt) : QuotaSchedule.ShortDateTime(exhaust.ExhaustsAt);
-                                    var pill = "Runs out " + (session ? QuotaSchedule.Clock(exhaust.ExhaustsAt) : QuotaSchedule.MonthDay(exhaust.ExhaustsAt));
+                                    var exTime = session ? LocalTime.Clock(exhaust.ExhaustsAt) : LocalTime.ShortDateTime(exhaust.ExhaustsAt);
+                                    var pill = "Runs out " + (session ? LocalTime.Clock(exhaust.ExhaustsAt) : LocalTime.MonthDay(exhaust.ExhaustsAt));
                                     <span class="noe-quota__exhaust" data-align="@(exhaust.LeftPercent > 78 ? "left" : "right")" style="left:@Num(exhaust.LeftPercent)%"
-                                          role="img" aria-label="@($"Projected 100% exhaustion at {exTime} UTC, {exhaust.EarlyLabel} early")"
-                                          title="@($"Projected 100% exhaustion ({lane.Account.DisplayName})\nEstimated run-out: {exTime} UTC ({exhaust.EarlyLabel} early)\nWindow resets: {QuotaSchedule.ShortDateTime(exhaust.ResetsAt)} UTC")">
+                                          role="img" aria-label="@($"Projected 100% exhaustion at {exTime}, {exhaust.EarlyLabel} early")"
+                                          title="@($"Projected 100% exhaustion ({lane.Account.DisplayName})\nEstimated run-out: {exTime} ({exhaust.EarlyLabel} early)\nWindow resets: {LocalTime.ShortDateTime(exhaust.ResetsAt)}")">
                                         <span class="noe-quota__exhaust-pill">@pill</span>
                                     </span>
                                 }
@@ -804,11 +804,11 @@
                             }
                             else
                             {
-                                <div class="noe-quota__agenda-meta"><NoeIcon Name="timer-reset" Size="NoeSize.Xs" />Resets @QuotaPacing.Countdown(lane.Anchor, now) · @QuotaSchedule.FullDateTime(lane.Anchor)</div>
+                                <div class="noe-quota__agenda-meta"><NoeIcon Name="timer-reset" Size="NoeSize.Xs" />Resets @QuotaPacing.Countdown(lane.Anchor, now) · @LocalTime.ShortDateTime(lane.Anchor)</div>
                             }
                             @if (exhaust is not null)
                             {
-                                <span class="noe-quota__agenda-alert"><NoeIcon Name="triangle-alert" Size="NoeSize.Xs" />Runs out @(session ? QuotaSchedule.Clock(exhaust.ExhaustsAt) : QuotaSchedule.MonthDay(exhaust.ExhaustsAt)) (@exhaust.EarlyLabel early)</span>
+                                <span class="noe-quota__agenda-alert"><NoeIcon Name="triangle-alert" Size="NoeSize.Xs" />Runs out @(session ? LocalTime.Clock(exhaust.ExhaustsAt) : LocalTime.MonthDay(exhaust.ExhaustsAt)) (@exhaust.EarlyLabel early)</span>
                             }
                         </li>
                     }
@@ -851,13 +851,13 @@
         ];
     }
 
-    private static IReadOnlyList<WorkspaceQuotaNote> DemoNotes(DateTimeOffset now) =>
+    private IReadOnlyList<WorkspaceQuotaNote> DemoNotes(DateTimeOffset now) =>
     [
         new("claude", "All models", "reset", "1 reset grant", "Weekly reset: 1 of 2 left", now.AddDays(11)),
-        new("codex", "codex", "reset", $"2 reset credits · exp {now.AddDays(9):MMM d}",
-            $"Credit 1 expires {now.AddDays(9):MMM d, HH:mm} UTC; Credit 2 expires {now.AddDays(20):MMM d, HH:mm} UTC", now.AddDays(9)),
-        new("codex", "codex", "renewal", $"Renews {now.AddDays(22):MMM d}",
-            $"Subscription active until {now.AddDays(22):MMM d, yyyy, HH:mm} UTC", now.AddDays(22)),
+        new("codex", "codex", "reset", $"2 reset credits · exp {LocalTime.Local(now.AddDays(9)):MMM d}",
+            $"Credit 1 expires {LocalTime.Local(now.AddDays(9)):MMM d, HH:mm} · Credit 2 expires {LocalTime.Local(now.AddDays(20)):MMM d, HH:mm}", now.AddDays(9)),
+        new("codex", "codex", "renewal", $"Renews {LocalTime.Local(now.AddDays(22)):MMM d}",
+            $"Subscription active until {LocalTime.Local(now.AddDays(22)):MMM d, yyyy, HH:mm}", now.AddDays(22)),
     ];
 
     private static string ToneOf(double? remaining) => QuotaPacing.ToneName(QuotaPacing.Tone(remaining));

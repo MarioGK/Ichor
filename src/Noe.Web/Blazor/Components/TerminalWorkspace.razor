@@ -1,6 +1,6 @@
 @* T3-style terminal workspace for the side pane: tabs of split PTY terminals plus the project preview. Every pane is its
    own TerminalPane, so it attaches through the existing /cmd/pty/tickets + /ws/pty authorization with a fresh
-   single-use ticket. Inactive tabs stay mounted (visibility only) so their shells keep running. terminal-tabs.css *@
+   single-use ticket. Inactive tabs stay mounted (visibility + paused rendering) so their shells keep running. terminal-tabs.css *@
 @using Noe.Web.Projections
 
 <section class="noe-termtabs" data-view="@(_view == View.Preview ? "preview" : "terminals")" aria-label="Terminals and preview">
@@ -88,15 +88,20 @@
                 @foreach (var group in _layout.Groups)
                 {
                     var active = group.Id == _layout.ActiveGroupId;
+                    var isSplit = group.Panes.Count > 1;
                     <div @key="group.Id" id="@($"{_uid}-{group.Id}")" class="noe-termtabs__group" role="tabpanel"
                          data-active="@(active ? "true" : "false")" data-split="@(group.Split == NoeTerminalSplit.Down ? "down" : "right")"
                          aria-hidden="@(active ? null : "true")" inert="@(!active)">
                         @foreach (var pane in group.Panes)
                         {
+                            var focused = pane.Id == _layout.ActivePaneId;
                             <div @key="pane.Id" class="noe-termtabs__pane" data-pane-id="@pane.Id"
-                                 data-focused="@(pane.Id == _layout.ActivePaneId ? "true" : "false")"
+                                 data-focused="@(focused ? "true" : "false")"
                                  @onfocusin="() => _layout.FocusPane(pane.Id)" @onclick="() => _layout.FocusPane(pane.Id)">
                                 <TerminalPane SandboxId="@term.SandboxId.Value" PtyId="@term.PtyId" ReadOnly="term.ReadOnly"
+                                              PaneNumber="pane.Number" ShowIndex="isSplit"
+                                              Active="@(Active && _view == View.Terminals && active)" Focused="focused"
+                                              ShortLabel="@ShortLabel(term)"
                                               Title="@($"#{pane.Number} · {term.SandboxName} · {term.Shell} · {term.WorkingDirectory}")" />
                             </div>
                         }
@@ -133,6 +138,9 @@
     /// <summary>Start on the preview view (tests and deep links).</summary>
     [Parameter] public bool StartOnPreview { get; set; }
 
+    /// <summary>Whether this workspace is currently visible in the side pane.</summary>
+    [Parameter] public bool Active { get; set; } = true;
+
     protected override IReadOnlySet<NoeStateArea>? ObservedAreas => NoAreas;
 
     protected override void OnInitialized()
@@ -158,5 +166,21 @@
                 _layout.Cycle(-1);
                 break;
         }
+    }
+
+    private static string ShortLabel(SeededTerminalSession term)
+    {
+        var dir = LastSegment(term.WorkingDirectory);
+        var shell = LastSegment(term.Shell);
+        return string.IsNullOrEmpty(dir) ? shell : $"{dir} · {shell}";
+    }
+
+    private static string LastSegment(string? path)
+    {
+        if (string.IsNullOrWhiteSpace(path)) return string.Empty;
+        var trimmed = path.TrimEnd('/');
+        if (trimmed.Length == 0) return "/";
+        var slash = trimmed.LastIndexOf('/');
+        return slash >= 0 ? trimmed[(slash + 1)..] : trimmed;
     }
 }

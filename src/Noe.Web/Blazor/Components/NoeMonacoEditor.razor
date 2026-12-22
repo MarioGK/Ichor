@@ -1,7 +1,7 @@
 @* Self-hosted Monaco Editor 0.58.0 (/vendor/monaco/vs, zero CDN) with JetBrains Mono, the OLED theme, a truncating
    path breadcrumb, language switcher, find, word wrap, dirty indicator, Ctrl+S save and crash-safe unsaved drafts. *@
 <div class="noe-monaco @Class" data-noe-monaco="editor" data-language="@_language" data-dirty="@(_dirty ? "true" : "false")"
-     data-autoheight="@(AutoHeight ? "true" : null)" data-compact="@(!ShowLanguagePicker && !ShowWrapToggle ? "true" : null)">
+     data-autoheight="@(AutoHeight ? "true" : null)" data-compact="@(StatusBar || (!ShowLanguagePicker && !ShowWrapToggle) ? "true" : null)">
     @if (ShowToolbar)
     {
         <div class="noe-monaco__toolbar" role="group" aria-label="@($"{FileName} editor")">
@@ -18,20 +18,17 @@
                 }
                 <span class="noe-monaco__crumbfile">@FileName</span>
             </div>
+            @if (!StatusBar)
+            {
             <span class="noe-monaco__dirty" hidden="@(!_dirty)" aria-live="polite" title="Unsaved changes">
                 <span class="noe-monaco__dirtydot" aria-hidden="true"></span><span class="noe-monaco__dirtylabel">Unsaved</span>
             </span>
+            }
             <div class="noe-monaco__actions">
                 <NoeCopyButton Label="Copy file contents" Target="@_copyId" IconOnly="true" Class="noe-monaco__tool" />
-                @if (ShowLanguagePicker)
+                @if (ShowLanguagePicker && !StatusBar)
                 {
-                    <BbNativeSelect TValue="string" Value="@_language" ValueChanged="ChangeLanguageAsync" Size="NativeSelectSize.Small"
-                                    AriaLabel="Editor language" Class="noe-dt-select noe-monaco__lang noe-monaco__langpick">
-                        @foreach (var (id, label) in NoeLanguages.All)
-                        {
-                            <option value="@id">@label</option>
-                        }
-                    </BbNativeSelect>
+                    @LanguagePicker
                 }
                 @if (ShowFind)
                 {
@@ -43,7 +40,7 @@
                     <DevtoolsIconButton Icon="@(_copied ? "check" : "link")" Label="@($"Copy path {Path}")" Tooltip="@(_copied ? "Copied" : "Copy path")"
                                         Class="noe-monaco__tool" Placement="PopoverPlacement.Bottom" OnClick="CopyPathAsync" data-copied="@(_copied ? "true" : "false")" />
                 }
-                @if (ShowWrapToggle)
+                @if (ShowWrapToggle && !StatusBar)
                 {
                     <BbButton Variant="ButtonVariant.Ghost" Size="ButtonSize.Small" Class="noe-dt-btn noe-monaco__tool noe-monaco__wrap" aria-pressed="@(_wordWrap ? "true" : "false")"
                               OnClick="ToggleWrapAsync" title="Toggle word wrap (Alt+Z)" aria-keyshortcuts="Alt+Z" AriaLabel="Wrap">
@@ -101,6 +98,36 @@
         <div class="noe-monaco__host" @ref="_host" role="presentation"></div>
         <pre class="noe-monaco__fallback" aria-label="@(AriaLabel ?? "Code")"><code id="@_copyId" class="@($"language-{_language}")">@Value</code></pre>
     </div>
+    @if (StatusBar)
+    {
+        <footer class="noe-monaco__status">
+            @* noe-monaco.js writes the position; Blazor never changes this text again. *@
+            <button type="button" class="noe-monaco__statusitem noe-num" data-editor-position title="Go to line (Ctrl+G)" @onclick="GoToLineAsync">Ln 1, Col 1</button>
+            @if (ReadOnly)
+            {
+                <span class="noe-monaco__statusitem" title="This file cannot be edited here"><NoeIcon Name="lock" Size="NoeSize.Xs" />@(ReadOnlyNote ?? "Read-only")</span>
+            }
+            else
+            {
+                <span class="noe-monaco__statusitem" role="status" data-unsaved="@(_dirty ? "true" : null)">@(_saving ? "Saving…" : _dirty ? "Unsaved changes" : null)</span>
+            }
+            @StatusEnd
+            <span class="noe-monaco__statusend">
+                @if (ShowWrapToggle)
+                {
+                    <button type="button" class="noe-monaco__statusitem" aria-pressed="@(_wordWrap ? "true" : "false")" title="Wrap long lines (Alt+Z)" @onclick="ToggleWrapAsync">Wrap @(_wordWrap ? "on" : "off")</button>
+                }
+                @if (ShowLanguagePicker)
+                {
+                    @LanguagePicker
+                }
+                else
+                {
+                    <span class="noe-monaco__statusitem">@NoeLanguages.Label(_language)</span>
+                }
+            </span>
+        </footer>
+    }
 </div>
 
 @code {
@@ -113,6 +140,7 @@
     private string _language = "csharp";
     private string? _appliedValue;
     private string? _appliedLanguage;
+    private int? _appliedLine;
     private bool _wordWrap;
     private bool _dirty;
     private bool _saving;
@@ -125,6 +153,16 @@
     [Parameter] public string? Path { get; set; }
     [Parameter] public int?[]? SourceLines { get; set; }
     [Parameter] public bool ReadOnly { get; set; }
+    /// <summary>Why the file is read-only, shown in the status bar.</summary>
+    [Parameter] public string? ReadOnlyNote { get; set; }
+    /// <summary>Full editor: a status bar (position, state, wrap, language), minimap when wide, sticky scroll and bracket guides.</summary>
+    [Parameter] public bool StatusBar { get; set; }
+    /// <summary>Extra status bar content.</summary>
+    [Parameter] public RenderFragment? StatusEnd { get; set; }
+    /// <summary>Put the cursor in the editor once it has loaded.</summary>
+    [Parameter] public bool AutoFocus { get; set; }
+    /// <summary>Line to show first, for example a search hit.</summary>
+    [Parameter] public int? Line { get; set; }
     [Parameter] public string? Placeholder { get; set; }
     [Parameter] public bool WordWrap { get; set; }
     [Parameter] public bool ShowToolbar { get; set; } = true;
@@ -150,6 +188,17 @@
     [Parameter] public RenderFragment? ToolbarStart { get; set; }
     /// <summary>Extra toolbar actions rendered before Save.</summary>
     [Parameter] public RenderFragment? ToolbarEnd { get; set; }
+
+    private RenderFragment LanguagePicker => __builder =>
+    {
+        <BbNativeSelect TValue="string" Value="@_language" ValueChanged="ChangeLanguageAsync" Size="NativeSelectSize.Small"
+                        AriaLabel="Editor language" Class="noe-dt-select noe-monaco__lang noe-monaco__langpick">
+            @foreach (var (id, label) in NoeLanguages.All)
+            {
+                <option value="@id">@label</option>
+            }
+        </BbNativeSelect>
+    };
 
     private string FileName
     {
@@ -212,6 +261,13 @@
             _appliedLanguage = Language;
             await InvokeModuleVoidAsync("/js/noe-monaco.js", "setLanguage", _editorId, _language);
         }
+
+        if (_appliedLine != Line)
+        {
+            _appliedLine = Line;
+            if (Line is { } line)
+                await InvokeModuleVoidAsync("/js/noe-monaco.js", "goToLine", _editorId, line);
+        }
     }
 
     private async Task CreateAsync()
@@ -227,6 +283,9 @@
             placeholder = Placeholder,
             ariaLabel = AriaLabel ?? Path ?? "Code editor",
             draftKey = ReadOnly ? null : DraftKey,
+            workbench = StatusBar,
+            line = Line,
+            focus = AutoFocus,
             autoHeight = AutoHeight ? new { min = MinHeight, max = MaxHeight } : null
         });
         if (_disposed)
@@ -238,6 +297,7 @@
         }
         _appliedValue = Value;
         _appliedLanguage = Language;
+        _appliedLine = Line;
     }
 
     public const int MaxChunkChars = 20_000;
@@ -307,10 +367,13 @@
 
     private Task SaveAsync() => NotifySaveRequested();
 
-    private async Task FindAsync()
+    private Task FindAsync() => RunActionAsync("actions.find");
+    private Task GoToLineAsync() => RunActionAsync("editor.action.gotoLine");
+
+    private async Task RunActionAsync(string action)
     {
         if (_editorId is not null)
-            await InvokeModuleAsync<bool>("/js/noe-monaco.js", "runAction", _editorId, "actions.find");
+            await InvokeModuleAsync<bool>("/js/noe-monaco.js", "runAction", _editorId, action);
     }
 
     private async Task CopyPathAsync()

@@ -17,4 +17,8 @@
     <PackageReference Include="xunit.runner.visualstudio" PrivateAssets="all" />
     <PackageReference Include="NSubstitute" />
   </ItemGroup>
+  <ItemGroup>
+    <Compile Include="../Shared/TestScript.cs" Link="TestScript.cs" />
+  </ItemGroup>
+
 </Project>

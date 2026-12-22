@@ -1,6 +1,6 @@
 /* Terminal workspace (TerminalWorkspace.razor, TerminalPane.razor) and the project preview (ProjectPreviewPane.razor).
-   The workspace fills its tool panel edge to edge: one toolbar (terminal tabs, actions, Terminals | Preview), then the
-   xterm.js screens. Tokens only; responsive through a container query on the pane width. */
+   The workspace fills its tool panel edge to edge: one sleek 34px tab bar, one quiet 28px terminal sub-bar, then the
+   Vercel wterm (WebGL2 + DOM) screen. Tokens only; responsive through container queries on the pane width. */
 
 /* The terminal owns its panel: no gutters, no second scrollbar (side-pane.css sets the defaults). */
 .noe-sidepane[data-tab="terminal"] .noe-sidepane__panel {
@@ -10,6 +10,18 @@
   overflow: hidden;
 }
 
+.noe-sidepane__termkeep {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
+.noe-sidepane__termkeep[hidden] {
+  display: none;
+}
+
 .noe-termtabs {
   display: flex;
   flex: 1 1 auto;
@@ -17,15 +29,18 @@
   width: 100%;
   min-width: 0;
   min-height: 0;
+  background: var(--noe-rail);
   container: noe-termtabs / inline-size;
 }
 
+/* Top workspace bar: tabs on left, split/new actions, Terminals | Preview pill on right. */
 .noe-termtabs__bar {
   display: flex;
   flex: none;
   align-items: stretch;
+  gap: var(--noe-space-1);
   min-width: 0;
-  min-height: 36px;
+  height: 34px;
   border-bottom: 1px solid var(--noe-border);
   background: var(--noe-surface-1);
 }
@@ -39,17 +54,25 @@
   scrollbar-width: none;
 }
 
-/* Editor-style tabs: flat, separated by hairlines; the open one joins the screen below it. */
+.noe-termtabs__tabs::-webkit-scrollbar {
+  display: none;
+}
+
+/* Flat IDE-style tabs: active tab merges into the terminal rail with a crisp 2px top accent hairline. */
 .noe-termtabs__tab {
+  position: relative;
   display: inline-flex;
   flex: none;
   align-items: center;
   border-inline-end: 1px solid var(--noe-border);
   color: var(--noe-text-muted);
-  transition: background-color var(--noe-dur-fast) var(--noe-ease);
+  transition: background-color var(--noe-dur-fast) var(--noe-ease), color var(--noe-dur-fast) var(--noe-ease);
 }
 
-.noe-termtabs__tab:hover { background: var(--noe-surface-2); }
+.noe-termtabs__tab:hover {
+  background: var(--noe-surface-2);
+  color: var(--noe-text);
+}
 
 .noe-termtabs__tab[data-active="true"] {
   background: var(--noe-rail);
@@ -57,23 +80,37 @@
   color: var(--noe-text);
 }
 
+.noe-termtabs__tab[data-active="true"]::before {
+  content: "";
+  position: absolute;
+  inset-inline: 0;
+  top: 0;
+  height: 2px;
+  background: var(--noe-action);
+}
+
 .noe-termtabs__tabbtn {
   display: inline-flex;
   align-items: center;
   align-self: stretch;
   gap: var(--noe-space-1-5);
-  padding: 0 var(--noe-space-1) 0 var(--noe-space-3);
+  padding: 0 var(--noe-space-1) 0 var(--noe-space-2-5, 10px);
   border: 0;
   background: transparent;
   color: inherit;
   font-size: var(--noe-text-xs);
+  font-weight: 500;
   white-space: nowrap;
   cursor: pointer;
 }
 
-.noe-termtabs__tabicon { color: var(--noe-text-faint); }
+.noe-termtabs__tabicon {
+  color: var(--noe-text-faint);
+}
 
-.noe-termtabs__tab[data-active="true"] .noe-termtabs__tabicon { color: var(--noe-action); }
+.noe-termtabs__tab[data-active="true"] .noe-termtabs__tabicon {
+  color: var(--noe-action);
+}
 
 .noe-termtabs__tabbtn:focus-visible {
   outline: var(--noe-focus-width) solid var(--noe-focus-ring);
@@ -81,42 +118,56 @@
 }
 
 .noe-termtabs__tabclose {
-  width: 24px;
-  height: 24px;
+  width: 22px;
+  height: 22px;
   margin-inline-end: var(--noe-space-1);
   color: var(--noe-text-faint);
+  opacity: 0.55;
+  transition: opacity var(--noe-dur-fast) var(--noe-ease), color var(--noe-dur-fast) var(--noe-ease);
 }
 
-.noe-termtabs__tabclose:hover { color: var(--noe-text); }
+.noe-termtabs__tab:hover .noe-termtabs__tabclose,
+.noe-termtabs__tab[data-active="true"] .noe-termtabs__tabclose,
+.noe-termtabs__tabclose:focus-visible {
+  opacity: 1;
+}
+
+.noe-termtabs__tabclose:hover {
+  color: var(--noe-text);
+}
 
 .noe-termtabs__actions {
   display: flex;
   flex: none;
   align-items: center;
+  gap: 1px;
   padding-inline: var(--noe-space-1);
 }
 
 .noe-termtabs__actions .noe-dt-btn {
-  width: 28px;
-  height: 28px;
+  width: 26px;
+  height: 26px;
   color: var(--noe-text-muted);
 }
 
-.noe-termtabs__actions .noe-dt-btn:hover { color: var(--noe-text); }
+.noe-termtabs__actions .noe-dt-btn:hover {
+  color: var(--noe-text);
+}
 
-/* View switch (Terminals | Preview), pinned to the end of the bar. */
+/* Segmented view switch (Terminals | Preview), pinned to the end of the bar. */
 .noe-termtabs__views {
   display: flex;
   flex: none;
   align-items: center;
   gap: 2px;
   margin-inline-start: auto;
-  padding-inline: var(--noe-space-1);
+  padding-inline: var(--noe-space-1-5);
 }
 
 .noe-termtabs__views .noe-termtabs__view {
-  height: 28px;
+  height: 24px;
   padding-inline: var(--noe-space-2);
+  border-radius: var(--noe-radius-sm);
   color: var(--noe-text-muted);
 }
 
@@ -125,16 +176,17 @@
   color: var(--noe-text);
 }
 
-/* Terminal count (BbBadge). */
 .noe-termtabs__count {
   justify-content: center;
-  min-width: 18px;
+  min-width: 16px;
   padding-inline: var(--noe-space-1);
-  line-height: 16px;
+  line-height: 15px;
   font-variant-numeric: tabular-nums;
 }
 
-.noe-termtabs__panel[hidden] { display: none; }
+.noe-termtabs__panel[hidden] {
+  display: none;
+}
 
 .noe-termtabs__panel:not([hidden]) {
   display: flex;
@@ -144,14 +196,16 @@
   min-height: 0;
 }
 
-.noe-termtabs__panel > .noe-dt-empty { margin: var(--noe-space-4); }
+.noe-termtabs__panel > .noe-dt-empty {
+  margin: var(--noe-space-4);
+}
 
 .noe-termtabs[data-view="preview"] .noe-termtabs__panel {
   padding: var(--noe-space-3) var(--noe-space-4);
   overflow-y: auto;
 }
 
-/* Every tab stays mounted and full-size so hidden shells keep their geometry; only the active one is visible. */
+/* Every tab stays mounted and full-size so hidden shells keep their geometry; only the active one paints. */
 .noe-termtabs__stage {
   position: relative;
   flex: 1 1 auto;
@@ -163,7 +217,7 @@
   inset: 0;
   display: flex;
   gap: 1px;
-  background: var(--noe-border-strong); /* Shows through the gap as the split line. */
+  background: var(--noe-border-strong);
   visibility: hidden;
   pointer-events: none;
 }
@@ -173,7 +227,9 @@
   pointer-events: auto;
 }
 
-.noe-termtabs__group[data-split="down"] { flex-direction: column; }
+.noe-termtabs__group[data-split="down"] {
+  flex-direction: column;
+}
 
 .noe-termtabs__pane {
   flex: 1 1 0;
@@ -181,9 +237,18 @@
   min-height: 0;
 }
 
-/* In a split, the shell that receives typing keeps full contrast. */
-.noe-termtabs__group:has(> .noe-termtabs__pane + .noe-termtabs__pane) .noe-termtabs__pane[data-focused="false"] .noe-term__host { opacity: 0.6; }
-.noe-termtabs__group:has(> .noe-termtabs__pane + .noe-termtabs__pane) .noe-termtabs__pane[data-focused="true"] .noe-term__title { color: var(--noe-text); }
+/* In a split, subtly dim unfocused panes and accent the focused pane header. */
+.noe-termtabs__group:has(> .noe-termtabs__pane + .noe-termtabs__pane) .noe-termtabs__pane[data-focused="false"] .noe-term__host {
+  opacity: 0.78;
+}
+
+.noe-termtabs__group:has(> .noe-termtabs__pane + .noe-termtabs__pane) .noe-termtabs__pane[data-focused="true"] .noe-term__bar {
+  box-shadow: inset 0 1px 0 var(--noe-action);
+}
+
+.noe-termtabs__group:has(> .noe-termtabs__pane + .noe-termtabs__pane) .noe-termtabs__pane[data-focused="true"] .noe-term__title {
+  color: var(--noe-text);
+}
 
 /* ------------------------------------------------------------------ one terminal */
 
@@ -198,16 +263,51 @@
   container: noe-term / inline-size;
 }
 
+/* Quiet 28px micro-bar: status dot, concise path/shell, hover-brightened utility icons. */
 .noe-term__bar {
   display: flex;
   flex: none;
   align-items: center;
-  gap: var(--noe-space-3);
-  min-height: 32px;
+  gap: var(--noe-space-2);
+  height: 28px;
   padding: 0 var(--noe-space-1) 0 var(--noe-space-3);
+  border-bottom: 1px solid color-mix(in oklab, var(--noe-border) 60%, transparent);
+  background: color-mix(in oklab, var(--noe-rail) 88%, var(--noe-surface-1));
   color: var(--noe-text-muted);
   font-family: var(--noe-font-sans);
   font-size: var(--noe-text-xs);
+}
+
+.noe-term__dot {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--noe-text-faint);
+  transition: background-color var(--noe-dur-fast) var(--noe-ease);
+}
+
+.noe-term__dot[data-status="open"] {
+  background: var(--noe-verified);
+  box-shadow: 0 0 0 2px color-mix(in oklab, var(--noe-verified) 20%, transparent);
+}
+
+.noe-term__dot[data-status="connecting"] {
+  background: var(--noe-status-waiting);
+  animation: noe-term-pulse 1.2s ease-in-out infinite;
+}
+
+.noe-term__dot[data-status="error"] {
+  background: var(--noe-status-failed);
+}
+
+.noe-term__dot[data-status="sample"] {
+  background: var(--noe-action);
+}
+
+@keyframes noe-term-pulse {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: 0.45; transform: scale(0.85); }
 }
 
 .noe-term__title {
@@ -216,9 +316,20 @@
   align-items: center;
   gap: var(--noe-space-1-5);
   min-width: 0;
+  color: var(--noe-text-muted);
+  font-size: var(--noe-text-xs);
 }
 
-.noe-term__titleicon { flex: none; color: var(--noe-text-faint); }
+.noe-term__index {
+  flex: none;
+  padding: 0 5px;
+  border-radius: var(--noe-radius-xs);
+  background: var(--noe-surface-2);
+  color: var(--noe-text);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 16px;
+}
 
 .noe-term__titletext {
   min-width: 0;
@@ -232,12 +343,20 @@
   display: flex;
   flex: none;
   align-items: center;
-  gap: var(--noe-space-2);
+  gap: var(--noe-space-1-5);
 }
 
 .noe-term__tools {
   gap: 0;
   margin-inline-start: auto;
+  opacity: 0.72;
+  transition: opacity var(--noe-dur-fast) var(--noe-ease);
+}
+
+.noe-term:hover .noe-term__tools,
+.noe-term:focus-within .noe-term__tools,
+.noe-term:is([data-status="closed"], [data-status="error"]) .noe-term__tools {
+  opacity: 1;
 }
 
 .noe-term__status {
@@ -245,54 +364,171 @@
   align-items: center;
   gap: var(--noe-space-1);
   color: var(--noe-text-faint);
+  font-size: 11px;
 }
 
-.noe-term[data-status="open"] .noe-term__status { color: var(--noe-verified); }
 .noe-term[data-status="connecting"] .noe-term__status { color: var(--noe-status-waiting); }
 .noe-term[data-status="error"] .noe-term__status { color: var(--noe-status-failed); }
 
 .noe-term__bar .noe-dt-btn,
 .noe-term__bar .noe-copy {
-  height: 28px;
+  height: 24px;
   color: var(--noe-text-muted);
 }
 
-.noe-term__bar .noe-dt-btn--icon { width: 28px; }
+.noe-term__bar .noe-dt-btn--icon { width: 24px; }
 .noe-term__bar .noe-dt-btn:hover { color: var(--noe-text); }
 
-/* Reconnect asks for attention only when the shell is gone. */
-.noe-term[data-status="open"] .noe-term__label { display: none; }
-.noe-term[data-status="open"] .noe-term__reconnect { width: 28px; padding: 0; }
-.noe-term:is([data-status="closed"], [data-status="error"]) .noe-term__bar .noe-term__reconnect { background: var(--noe-action-soft); color: var(--noe-action); }
+/* Reconnect stays a quiet icon while connected and turns into an accent action when dropped. */
+.noe-term[data-status="open"] .noe-term__label,
+.noe-term[data-status="connecting"] .noe-term__label { display: none; }
+.noe-term[data-status="open"] .noe-term__reconnect,
+.noe-term[data-status="connecting"] .noe-term__reconnect { width: 24px; padding: 0; }
+.noe-term:is([data-status="closed"], [data-status="error"]) .noe-term__bar .noe-term__reconnect {
+  background: var(--noe-action-soft);
+  color: var(--noe-action);
+}
 
 .noe-term__stage {
   position: relative;
   flex: 1 1 auto;
   min-height: 0;
+  background: var(--noe-rail);
+}
+
+/* Subtle top hairline shimmer while connecting before the first prompt byte arrives. */
+.noe-term__progress {
+  position: absolute;
+  inset-inline: 0;
+  top: 0;
+  z-index: 6;
+  height: 2px;
+  overflow: hidden;
+  background: color-mix(in oklab, var(--noe-action) 16%, transparent);
+  pointer-events: none;
+}
+
+.noe-term__progress::after {
+  content: "";
+  position: absolute;
+  inset-block: 0;
+  width: 36%;
+  background: linear-gradient(90deg, transparent, var(--noe-action), transparent);
+  animation: noe-term-progress 1.1s ease-in-out infinite;
+}
+
+@keyframes noe-term-progress {
+  0% { transform: translateX(-110%); }
+  100% { transform: translateX(310%); }
 }
 
 .noe-term__host {
   position: absolute;
   inset: 0;
+  overflow: hidden;
 }
 
-.noe-term__host .xterm {
+/* Vercel wterm surface styled to match Noe's OLED dark rail with crisp JetBrains Mono typography. */
+.noe-term__host .noe-term__surface,
+.noe-term__host .wterm {
+  box-sizing: border-box;
+  width: 100%;
   height: 100%;
-  padding: var(--noe-space-1) 0 var(--noe-space-2) var(--noe-space-3);
+  padding: 8px 10px 10px 14px;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  outline: none;
+  --term-bg: var(--noe-rail, #0c0c0e);
+  --term-fg: var(--noe-text, #f4f4f6);
+  --term-cursor: var(--noe-action, #3d9cff);
+  --term-color-0: #3b3b42;
+  --term-color-1: #ff6370;
+  --term-color-2: #35d99a;
+  --term-color-3: #f5b14c;
+  --term-color-4: #57a8ff;
+  --term-color-5: #5ac8fa;
+  --term-color-6: #38d3e6;
+  --term-color-7: #d6d6db;
+  --term-color-8: #7d7d88;
+  --term-color-9: #ff8a94;
+  --term-color-10: #6cecb8;
+  --term-color-11: #ffcb7d;
+  --term-color-12: #8ac4ff;
+  --term-color-13: #8be0ff;
+  --term-color-14: #86ecf5;
+  --term-color-15: #ffffff;
+  --term-font-family: var(--noe-font-mono, "JetBrains Mono", ui-monospace, monospace);
+  --term-line-height: 1.28;
+  --term-selection-bg: color-mix(in oklab, var(--noe-action, #3d9cff) 32%, transparent);
+  --term-search-match: color-mix(in oklab, #f5b14c 30%, transparent);
+  --term-search-active: color-mix(in oklab, #f5b14c 55%, transparent);
+  --term-search-border: #ffcb7d;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.16) transparent;
 }
 
-.noe-term__host .xterm .xterm-viewport { background-color: transparent; }
-.noe-term__host .xterm .xterm-scrollable-element > .scrollbar > .slider { border-radius: var(--noe-radius-pill); }
+.noe-term__host .wterm ::selection {
+  background: color-mix(in oklab, var(--noe-action, #3d9cff) 35%, transparent);
+}
+
+.noe-term__host .wterm::-webkit-scrollbar {
+  width: 8px;
+}
+
+.noe-term__host .wterm::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.noe-term__host .wterm::-webkit-scrollbar-thumb {
+  border-radius: var(--noe-radius-pill);
+  background: rgba(255, 255, 255, 0.16);
+}
+
+.noe-term__host .wterm::-webkit-scrollbar-thumb:hover {
+  background: rgba(255, 255, 255, 0.28);
+}
+
+/* Inline reconnect pill shown when a shell exits or disconnects. */
+.noe-term__banner {
+  position: absolute;
+  inset-inline: var(--noe-space-3);
+  bottom: var(--noe-space-3);
+  z-index: 8;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--noe-space-3);
+  padding: var(--noe-space-2) var(--noe-space-3);
+  border: 1px solid var(--noe-border-strong);
+  border-radius: var(--noe-radius-md);
+  background: color-mix(in oklab, var(--noe-surface-2) 94%, transparent);
+  backdrop-filter: blur(8px);
+  box-shadow: var(--noe-shadow-overlay);
+}
+
+.noe-term__bannertext {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--noe-space-1-5);
+  color: var(--noe-text);
+  font-size: var(--noe-text-xs);
+  font-weight: 500;
+}
+
+.noe-term__bannerbtn {
+  height: 26px;
+}
 
 /* Find bar: floats over the top right of the screen, like an editor. */
 .noe-term__find {
   position: absolute;
-  top: var(--noe-space-1);
-  right: var(--noe-space-4);
+  top: var(--noe-space-2);
+  right: var(--noe-space-3);
   z-index: 10;
   display: flex;
   align-items: center;
-  max-width: calc(100% - 2 * var(--noe-space-4));
+  max-width: calc(100% - 2 * var(--noe-space-3));
   padding: var(--noe-space-1);
   border: 1px solid var(--noe-border-strong);
   border-radius: var(--noe-radius-md);
@@ -304,15 +540,15 @@
   flex: 1 1 12rem;
   width: 12rem;
   min-width: 0;
-  height: 28px;
+  height: 26px;
   font-size: var(--noe-text-xs);
 }
 
-.noe-term__find .noe-dt-btn { width: 28px; height: 28px; }
+.noe-term__find .noe-dt-btn { width: 26px; height: 26px; }
 
 .noe-term__findcount {
   flex: none;
-  min-width: 5rem;
+  min-width: 4.5rem;
   color: var(--noe-text-muted);
   font-size: var(--noe-text-xs);
   text-align: center;
@@ -347,7 +583,7 @@
 
 @container noe-term (max-width: 480px) {
   .noe-term__label { display: none; }
-  .noe-term__bar .noe-term__reconnect { width: 28px; padding: 0; }
+  .noe-term__bar .noe-term__reconnect { width: 24px; padding: 0; }
 }
 
 @container noe-termtabs (max-width: 620px) {
@@ -365,19 +601,25 @@
 }
 
 @media (pointer: coarse), (max-width: 860px) {
-  .noe-termtabs__bar { min-height: 44px; }
-  .noe-termtabs__tabclose { width: 36px; height: 44px; }
+  .noe-termtabs__bar { height: auto; min-height: 44px; }
+  .noe-termtabs__tabclose { width: 36px; height: 44px; opacity: 1; }
   .noe-termtabs__actions .noe-dt-btn,
-  .noe-termtabs__views .noe-termtabs__view { width: auto; min-width: 40px; height: 44px; min-height: 44px; }
+  .noe-termtabs__views .noe-termtabs__view { width: auto; min-width: 40px; height: 40px; min-height: 40px; }
 
   /* Tabs already carry a close button, and a phone has no room to split downwards. */
   .noe-termtabs__actions > :nth-child(n + 3) { display: none; }
-  .noe-term__bar { min-height: 40px; }
-  .noe-term__bar .noe-dt-btn { min-width: 40px; min-height: 40px; }
+  .noe-term__bar { height: auto; min-height: 36px; }
+  .noe-term__tools { opacity: 1; }
+  .noe-term__bar .noe-dt-btn { min-width: 36px; min-height: 36px; }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .noe-termtabs__tab { transition: none; }
+  .noe-termtabs__tab,
+  .noe-termtabs__tabclose,
+  .noe-term__dot,
+  .noe-term__tools { transition: none; }
+  .noe-term__dot[data-status="connecting"],
+  .noe-term__progress::after { animation: none; }
 }
 
 /* ------------------------------------------------------------------ project preview */

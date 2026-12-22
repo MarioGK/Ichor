@@ -1,8 +1,32 @@
 @inherits ComponentBase
+@inject IJSRuntime JS
 @* Router for the Blazor Interactive Server app. Every page renders inside MainLayout (project rail + team switcher). *@
-<Router AppAssembly="typeof(App).Assembly" NotFoundPage="typeof(Pages.NotFoundPage)">
-    <Found Context="routeData">
-        <RouteView RouteData="routeData" DefaultLayout="typeof(MainLayout)" />
-        <FocusOnNavigate RouteData="routeData" Selector="h1" />
-    </Found>
-</Router>
+<CascadingValue Value="_browserTime">
+    <Router AppAssembly="typeof(App).Assembly" NotFoundPage="typeof(Pages.NotFoundPage)">
+        <Found Context="routeData">
+            <RouteView RouteData="routeData" DefaultLayout="typeof(MainLayout)" />
+            <FocusOnNavigate RouteData="routeData" Selector="h1" />
+        </Found>
+    </Router>
+</CascadingValue>
+
+@code {
+    private BrowserTime _browserTime = BrowserTime.Fallback;
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!firstRender) return;
+
+        try
+        {
+            await using var module = await JS.InvokeAsync<IJSObjectReference>("import", "/js/noe-browser-time.js");
+            var id = await module.InvokeAsync<string?>("getTimeZone");
+            _browserTime = BrowserTime.FromId(id);
+            StateHasChanged();
+        }
+        catch (Exception ex) when (ex is JSException or InvalidOperationException or TaskCanceledException or ObjectDisposedException)
+        {
+            // Retain the deterministic fallback when browser interop is unavailable.
+        }
+    }
+}

@@ -12,7 +12,7 @@
         var terms = _query.Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
         var groups = Entries.Where(entry => Matches(entry, terms))
             .OrderByDescending(entry => entry.OccurredAt)
-            .GroupBy(entry => entry.OccurredAt.UtcDateTime.Date).ToArray();
+            .GroupBy(entry => LocalTime.Date(entry.OccurredAt)).ToArray();
         <div class="audit-filters">
             <BbField>
                 <BbFieldLabel For="noe-audit-search">Search audit log</BbFieldLabel>
@@ -35,7 +35,7 @@
         </div>
         <p class="noe-muted audit-count" role="status">
             <NoeIcon Name="list-filter" Size="NoeSize.Xs" />
-            <span>Showing <BbBadge Variant="BadgeVariant.Secondary" Class="audit-countbadge noe-num">@groups.Sum(group => group.Count())</BbBadge> of <span class="noe-num">@Entries.Count</span> recent entries · UTC</span>
+            <span>Showing <BbBadge Variant="BadgeVariant.Secondary" Class="audit-countbadge noe-num">@groups.Sum(group => group.Count())</BbBadge> of <span class="noe-num">@Entries.Count</span> recent entries</span>
         </p>
         @if (groups.Length == 0)
         {
@@ -70,7 +70,7 @@
                                         </span>
                                     </span>
                                     <SettingsStatusBadge Tone="@Tone(entry.Outcome)" Class="audit-outcome">@entry.Outcome</SettingsStatusBadge>
-                                    <time class="noe-muted" datetime="@entry.OccurredAt.ToString("O", CultureInfo.InvariantCulture)">@entry.OccurredAt.UtcDateTime.ToString("HH:mm:ss", CultureInfo.InvariantCulture)</time>
+                                    <time class="noe-muted" datetime="@entry.OccurredAt.ToString("O", CultureInfo.InvariantCulture)">@LocalTime.Format(entry.OccurredAt, "HH:mm:ss")</time>
                                     <NoeIcon Name="chevron-down" Size="NoeSize.Xs" Class="audit-chevron" />
                                 </summary>
                                 <dl class="audit-details">

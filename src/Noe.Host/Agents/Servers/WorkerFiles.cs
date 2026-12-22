@@ -120,18 +120,23 @@ internal sealed class WorkerFiles
             await SyncAsync(tree, root, call.Manifest, request, ct);
             var authority = new NoeToolAuthority(root, call.AllowWrites, static _ => Task.CompletedTask, [], call.WriteScope);
             var result = await _tools.ExecuteAsync(authority, call.Tool, call.Arguments, ct);
-            if (result.IsError || call.Tool is not ("write_file" or "edit_file")) return (new(result.Content, result.IsError), null);
+            if (result.IsError || !ServerProtocol.Writes(call.Tool)) return (new(result.Content, result.IsError), null);
 
             using var arguments = JsonDocument.Parse(call.Arguments);
-            var full = NoeAgentTools.Resolve(authority, arguments.RootElement.GetProperty("path").GetString()!, mustExist: true);
+            var full = NoeAgentTools.Resolve(authority, arguments.RootElement.GetProperty("path").GetString()!, mustExist: call.Tool != "delete_file");
             var relative = NoeAgentTools.Relative(authority, full);
-            var content = await File.ReadAllBytesAsync(full, ct);
             var replaced = tree.Files.GetValueOrDefault(relative);
             // The coordinator decides whether to keep the change. If it does not, the next snapshot puts the old content back.
+            tree.Manifest = null;
+            if (call.Tool == "delete_file")
+            {
+                tree.Files.Remove(relative);
+                return (new(result.Content, false, true, replaced), null);
+            }
+            var content = await File.ReadAllBytesAsync(full, ct);
             var id = ProjectSnapshot.BlobId(content);
             Store(id, content);
             tree.Files[relative] = id;
-            tree.Manifest = null;
             return (new(result.Content, false, true, replaced), content);
         }
         finally
@@ -185,7 +190,7 @@ internal sealed class WorkerFiles
         if (gone.Count == 0) tree.Manifest = manifestId;
     }
 
-    private static string Key(FileEntry entry) => entry.H ?? "size:" + entry.S;
+    private static string Key(FileEntry entry) => entry.H ?? ProjectSnapshot.SizeKey(entry.S);
 
     private static bool IsSafe(string path) => path.Length > 0 && !Path.IsPathRooted(path) && !path.Contains('\0') &&
         !path.Split('/', '\\').Any(s => s is "" or "." or "..");

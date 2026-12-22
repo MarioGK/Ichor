@@ -4,6 +4,7 @@ using Noe.Abstractions.Ui;
 using Noe.Contracts.Ui;
 using Noe.Primitives;
 using Noe.Primitives.Serialization;
+using Noe.Web.Blazor.State;
 using Noe.Web.Projections.Live;
 
 namespace Noe.Web.Fleet;
@@ -121,12 +122,16 @@ public sealed class FleetTelemetryService
     private ValueTask PublishAsync(WorkspaceId workspace, DateTimeOffset now) =>
         _broker?.PublishLocalAsync(new(0, "fleet.updated", workspace, null, null, "{}", now)) ?? ValueTask.CompletedTask;
 
-    public async Task<FleetSnapshotDto> GetSnapshotAsync(WorkspaceId workspaceId, CancellationToken ct = default)
+    public Task<FleetSnapshotDto> GetSnapshotAsync(WorkspaceId workspaceId, CancellationToken ct = default) =>
+        GetSnapshotForCalendarAsync(workspaceId, BrowserTime.Fallback, ct);
+
+    internal async Task<FleetSnapshotDto> GetSnapshotForCalendarAsync(WorkspaceId workspaceId, BrowserTime calendar,
+        CancellationToken ct = default)
     {
         ct.ThrowIfCancellationRequested();
         var cpu = SampleCpuAsync(ct);
         var now = Now;
-        var (running, queued, nodes, spend) = ReadTelemetry(workspaceId, now, ct);
+        var (running, queued, nodes, spend) = ReadTelemetry(workspaceId, now, calendar, ct);
         // The coordinator only queues work. Connected servers run it and report how much each has right now.
         foreach (var server in _servers?.Connected(workspaceId) ?? [])
         {
@@ -136,7 +141,7 @@ public sealed class FleetTelemetryService
         }
         nodes.Insert(0, SampleHost(await cpu, _servers is null ? running : 0, queued, now));
 
-        DateOnly today = DateOnly.FromDateTime(now.UtcDateTime);
+        DateOnly today = calendar.Date(now);
         var sources = Breakdown(spend.GroupBy(s => s.Source), today);
         var providers = Breakdown(spend.GroupBy(s => s.Provider), today);
         var daily = new decimal[30];
@@ -151,7 +156,7 @@ public sealed class FleetTelemetryService
     }
 
     private (int, int, List<FleetNodeUtilizationDto>, List<Spend>) ReadTelemetry(
-        WorkspaceId workspaceId, DateTimeOffset now, CancellationToken ct)
+        WorkspaceId workspaceId, DateTimeOffset now, BrowserTime calendar, CancellationToken ct)
     {
         using var db = _store.OpenRead();
         using var transaction = db.ReadTransaction();
@@ -167,8 +172,11 @@ public sealed class FleetTelemetryService
                 var node = JsonSerializer.Deserialize<FleetNodeUtilizationDto>(r.GetString(0), NoeJsonConventions.Options)!;
                 return node with { Online = node.Online && now - node.LastHeartbeatUtc <= HeartbeatTimeout };
             }, workspaceId.Value);
-        var today = now.UtcDateTime.Date;
-        var windowStart = today.AddDays(-Math.Max(29, today.Day - 1));
+        var today = calendar.Date(now);
+        var windowStart = calendar.Boundary(today.AddDays(-Math.Max(29, today.Day - 1)));
+        transaction.Connection!.CreateFunction<long, int>("fleet_calendar_day",
+            milliseconds => calendar.Date(DateTimeOffset.FromUnixTimeMilliseconds(milliseconds)).DayNumber,
+            isDeterministic: true);
         // Historical groups end before both reporting windows. Their latest timestamp
         // can therefore be used for LastSeen without ever contributing to a daily bin.
         var spend = db.Query("""
@@ -179,7 +187,7 @@ public sealed class FleetTelemetryService
             SELECT 'noe',NULL,model,sum(cost),sum(input),sum(output),max(created_at_ms),count(*)
               FROM app_usage INDEXED BY app_usage_workspace_time
              WHERE workspace_id=$0 AND created_at_ms >= $1 AND created_at_ms <= $2
-             GROUP BY model,created_at_ms/86400000
+             GROUP BY model,fleet_calendar_day(created_at_ms)
             UNION ALL
             SELECT source,provider,model,fleet_sum(cost_usd,requests),sum(inputs),sum(outputs),max(last_ms),sum(requests)
               FROM (
@@ -192,24 +200,22 @@ public sealed class FleetTelemetryService
             SELECT source,provider,model,fleet_sum(cost_usd,1),sum(input_tokens),sum(output_tokens),max(occurred_at_ms),count(*)
               FROM app_fleet_spend INDEXED BY app_fleet_spend_window
              WHERE workspace_id=$0 AND occurred_at_ms >= $1 AND occurred_at_ms <= $2
-             GROUP BY source,provider,model,occurred_at_ms/86400000
+             GROUP BY source,provider,model,fleet_calendar_day(occurred_at_ms)
             """, r =>
             {
                 ct.ThrowIfCancellationRequested();
                 string model = r.GetString(2);
                 int separator = model.IndexOf('/');
                 string provider = r.Optional(1) ?? (separator > 0 ? model[..separator].ToLowerInvariant() : "unknown");
+                var at = r.Date(6);
                 return new Spend(r.GetString(0), provider, model, r.GetDecimal(3), r.GetInt64(4), r.GetInt64(5),
-                    r.Date(6), r.GetInt64(7));
-            }, workspaceId.Value, new DateTimeOffset(windowStart).ToUnixTimeMilliseconds(), now.ToUnixTimeMilliseconds());
+                    at, r.GetInt64(7), calendar.Date(at));
+            }, workspaceId.Value, windowStart.ToUnixTimeMilliseconds(), now.ToUnixTimeMilliseconds());
         return (running, queued, nodes, spend);
     }
 
     private readonly record struct Spend(string Source, string Provider, string Model, decimal Cost,
-        long Input, long Output, DateTimeOffset At, long Requests)
-    {
-        public DateOnly Day => DateOnly.FromDateTime(At.UtcDateTime);
-    }
+        long Input, long Output, DateTimeOffset At, long Requests, DateOnly Day);
 
     private static SpendBreakdownItemDto[] Breakdown(IEnumerable<IGrouping<string, Spend>> groups, DateOnly today)
     {

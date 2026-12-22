@@ -88,7 +88,7 @@
                         <strong class="noe-blz-mono noe-settings__truncate" title="@secret.Name">@secret.Name</strong>
                         <span class="noe-settings__meta">
                             <span class="noe-blz-mono">v@(secret.Version)</span>
-                            <span class="noe-settings__metaitem"><NoeIcon Name="history" Size="NoeSize.Xs" />Updated <time class="noe-num" datetime="@secret.UpdatedAt.ToString("O", CultureInfo.InvariantCulture)">@secret.UpdatedAt.ToLocalTime().ToString("d", CultureInfo.CurrentCulture)</time></span>
+                            <span class="noe-settings__metaitem"><NoeIcon Name="history" Size="NoeSize.Xs" />Updated <time class="noe-num" datetime="@secret.UpdatedAt.ToString("O", CultureInfo.InvariantCulture)">@LocalTime.Format(secret.UpdatedAt, "d", CultureInfo.CurrentCulture)</time></span>
                         </span>
                     </span>
                     <span class="noe-settings__rowactions">

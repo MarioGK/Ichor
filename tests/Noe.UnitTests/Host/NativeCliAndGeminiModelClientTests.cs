@@ -132,7 +132,7 @@ public sealed class NativeCliAndGeminiModelClientTests : IDisposable
             cat '{dir}/out.jsonl'
             {tail}
             """.Replace("\r\n", "\n"));
-        if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(script, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        Noe.TestSupport.TestScript.MakeExecutable(script);
         return script;
     }
 
@@ -182,7 +182,7 @@ public sealed class NativeCliAndGeminiModelClientTests : IDisposable
             case "$second" in *'"cursor":"second-page"'*) ;; *) exit 1;; esac
             printf '%s\n' '{"id":3,"result":{"data":[{"model":"later","isDefault":true},{"model":"first"}],"nextCursor":null}}'
             """.Replace("\r\n", "\n"));
-        File.SetUnixFileMode(executable, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        Noe.TestSupport.TestScript.MakeExecutable(executable);
         var discovery = new CodexModelDiscovery(homes, Options(executable));
 
         Assert.Equal(new[] { "later", "first" }, await discovery.DiscoverAsync(s_teamA, default));
@@ -214,7 +214,7 @@ public sealed class NativeCliAndGeminiModelClientTests : IDisposable
             case "$query" in *'"method":"account/rateLimits/read"'*) ;; *) exit 1;; esac
             printf '%s\n' '{"id":2,"result":{"rateLimitsByLimitId":{"codex":{"limitId":"codex","primary":{"usedPercent":25,"windowDurationMins":300,"resetsAt":4102444800},"secondary":{"usedPercent":70,"windowDurationMins":10080}},"spark":{"primary":{"usedPercent":1}}},"rateLimits":{"limitId":"codex","primary":{"usedPercent":25}}}}'
             """.Replace("\r\n", "\n"));
-        File.SetUnixFileMode(executable, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        Noe.TestSupport.TestScript.MakeExecutable(executable);
         var limits = new CodexWorkspaceRateLimits(homes, new(homes, Options(executable)));
 
         var reads = await Task.WhenAll(Enumerable.Range(0, 6)
@@ -304,6 +304,44 @@ public sealed class NativeCliAndGeminiModelClientTests : IDisposable
         Assert.Contains(NativeCliModelClient.ToolFreeNoticeText, stdin);
         Assert.Contains("contents of a", stdin);
         Assert.Contains("summarize", stdin);
+    }
+
+    [Fact]
+    public async Task PastedImagesReachCodexAndClaude()
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        var image = Path.Combine(_root, "0123abcd");
+        await File.WriteAllBytesAsync(image, [137, 80, 78, 71]);
+        NoeChatMessage[] messages = [new(NoeChatRole.User, [new NoeContentPart.Text("what is this?"),
+            new NoeContentPart.File(image, "image/png", "shot.png")])];
+
+        var codex = FakeCli("codex", """
+            {"type":"item.completed","item":{"id":"i1","type":"agent_message","text":"a cat"}}
+            {"type":"turn.completed","usage":{"input_tokens":1,"output_tokens":1}}
+
+            """);
+        using var codexClient = new CodexCliModelClient(Homes(), Options(codex: codex));
+        await Collect(codexClient, Request("codex-cli", TeamSubscriptionKind.CodexCli, s_teamA, "key", messages));
+        Assert.Equal("--image=" + image, Args(codex)[^2]);
+        Assert.Contains("[attached image 1: 'shot.png']", Fixture(codex, "stdin"));
+
+        var claude = FakeCli("claude", """
+            {"type":"system","subtype":"init","tools":[],"mcp_servers":[],"model":"test-model"}
+            {"type":"result","subtype":"success","is_error":false,"result":"a cat","usage":{"input_tokens":1,"output_tokens":1}}
+
+            """);
+        using var claudeClient = new ClaudeCodeCliModelClient(Homes(), Options(claude: claude));
+        await Collect(claudeClient, Request("claude-code", TeamSubscriptionKind.ClaudeCodeCli, s_teamA, "sk-ant-oat01-a", messages));
+        var args = Args(claude);
+        Assert.Equal("stream-json", args[Array.IndexOf(args, "--input-format") + 1]);
+        using var line = JsonDocument.Parse(Fixture(claude, "stdin"));
+        var content = line.RootElement.GetProperty("message").GetProperty("content");
+        Assert.Equal("iVBORw==", content[0].GetProperty("source").GetProperty("data").GetString());
+        Assert.Contains("what is this?", content[1].GetProperty("text").GetString());
     }
 
     [Theory]

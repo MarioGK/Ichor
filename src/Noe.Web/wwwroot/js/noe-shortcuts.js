@@ -7,7 +7,7 @@
 const CHORD_TIMEOUT_MS = 1200;
 const RECENTS_PREFIX = "noe-palette-recents:";
 const EDITABLE = 'input, textarea, select, [contenteditable=""], [contenteditable="true"], [contenteditable="plaintext-only"]';
-const CODE_SURFACE = ".monaco-editor, .xterm, .noe-term";
+const CODE_SURFACE = ".monaco-editor, .wterm, .noe-term";
 const SYMBOL_CODES = {
   "[": "BracketLeft",
   "]": "BracketRight",

@@ -1,6 +1,8 @@
 using System.Net;
 using System.Net.Http.Json;
 using System.Reflection;
+using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
 using CodeAlta.Agent;
 using CodeAlta.Agent.Runtime;
@@ -9,6 +11,7 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.SignalR;
 using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Noe.Abstractions.Providers;
 using Noe.Abstractions.Ui;
@@ -17,6 +20,8 @@ using Noe.Compaction.Background;
 using Noe.Contracts.Policy;
 using Noe.Contracts.Providers;
 using Noe.Contracts.Ui;
+using Noe.Host.Agents.Servers;
+using Noe.Host.Cli.Core;
 using Noe.Host.Config;
 using Noe.Host.Hosting;
 using Noe.Identity.Sessions;
@@ -220,6 +225,7 @@ public sealed class AuditRegressionBackendTests : IDisposable
         await using var app = await NoeServerRunner.CreateProductionApplicationAsync(Config, _ => null);
         var (client, owner) = await StartAsync(app);
         using var http = client;
+        using var stopWorker = new CancellationTokenSource();
         try
         {
             var services = app.Services;
@@ -235,6 +241,14 @@ public sealed class AuditRegressionBackendTests : IDisposable
                     ApiBaseUrl: Assert.Single(model.Urls) + "/v1", DefaultModelId: "other", EnabledModelIds: ["other", "fixture"]));
             Assert.True(await chat.IsConfiguredAsync(owner.WorkspaceId, default));
             Assert.False(await chat.IsConfiguredAsync(new("other-team"), default));
+
+            // The coordinator only queues. A paired server runs the model.
+            var fleet = services.GetRequiredService<WorkspaceFleetServers>();
+            var delta = await fleet.AddAsync(owner, "delta", FleetConnectionKind.Tailscale, "delta.example.net", null, 22, default);
+            var key = Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(32));
+            await fleet.PairAsync(owner, delta.Id, Convert.ToHexStringLower(SHA256.HashData(Encoding.ASCII.GetBytes(key))), default);
+            var working = WorkerCommandBuilder.DialAsync(new WorkerRuntime(Path.Combine(_root.FullName, "delta")), new(Assert.Single(app.Urls)), key,
+                NullLogger.Instance, stopWorker.Token);
 
             var (project, bot) = await Create(http);
             await Post(http, $"/cmd/threads/{bot.Value}/messages", new { text = "Hi", autoTriage = false, providerId = "local", modelId = "fixture", interactionMode = "plan" });
@@ -257,8 +271,14 @@ public sealed class AuditRegressionBackendTests : IDisposable
             var otherUsage = await reader.GetAnalyticsPageAsync(new("other-team"), now.AddHours(-1), now);
             Assert.Equal(0, otherUsage.TotalRuns);
             Assert.Empty(otherUsage.ModelUsage);
+            await stopWorker.CancelAsync();
+            await working;
         }
-        finally { await app.StopAsync(); }
+        finally
+        {
+            await stopWorker.CancelAsync();
+            await app.StopAsync();
+        }
     }
 
     private sealed class OfflineModel : IModelProviderTurnExecutor, IModelProviderModelCatalog

@@ -1,4 +1,6 @@
 import { initPreferences } from "./noe-preferences.js";
+import "./noe-pwa.js";
+import { initSashes } from "./noe-sash.js";
 // Noe Blazor UI helpers (ES module, Blazor interop only): Ctrl+K palette shortcut,
 // sticky stream scroll, clipboard copy, mobile nav focus trap, composer Enter-to-send + draft persistence,
 // Blazor reconnect modal wiring, auto-refresh on new server build, service worker registration and the
@@ -59,6 +61,7 @@ function onGlobalKeyDown(event) {
 /** Called by MainLayout after first render. */
 export function init(dotnetRef) {
   initPreferences();
+  initSashes();
   paletteRef = dotnetRef ?? null;
   document.body.removeAttribute("data-enhance-nav");
   if (!copyHandlerInstalled) {
@@ -158,7 +161,7 @@ function installCopyButtons() {
     const target = markdownCopyTargets.get(button) ??
       (id ? document.getElementById(id) : button.previousElementSibling);
     if (!target || target.closest("[hidden], [aria-hidden=true], input[type=password]")) return;
-    const value = typeof target.noeCopyValue === "function" ? target.noeCopyValue()
+    const value = typeof target.noeCopyValue === "function" ? await target.noeCopyValue()
       : target.hasAttribute("data-noe-git-patch") ? [...target.children].map(line => line.textContent).join("\n")
         : target.textContent;
     const copied = value != null && await copyText(value);
@@ -247,16 +250,6 @@ function wireDrawer(container, signal) {
   container.addEventListener("click", (event) => {
     if (event.target.closest("a[href]")) close();
   }, { signal });
-}
-
-// Reveal a newly selected inspector once. Subsequent transcript updates must
-// leave the reader's scroll position alone.
-export function revealWorker(id) {
-  const inspector = document.querySelector(".noe-sidepane .noe-ttree__inspector");
-  if (inspector?.dataset.threadId !== id) return false;
-  inspector.scrollIntoView({ block: "start", inline: "nearest" });
-  document.querySelector('.noe-thread-row a[aria-current="page"]')?.scrollIntoView({ block: "nearest", inline: "nearest" });
-  return true;
 }
 
 export function syncSidePane() {
@@ -505,6 +498,17 @@ function wireBotPicker(form, signal) {
     }
   }, { signal });
 }
+
+// Plain message boxes. Enter sends and Shift+Enter adds a line; with "ctrl" only Ctrl/Cmd+Enter sends. On touch
+// keyboards Enter adds a line, because the send button is right there.
+globalThis.document?.addEventListener("keydown", (event) => {
+  const area = event.target;
+  if (event.key !== "Enter" || event.shiftKey || event.altKey || event.isComposing || !area.matches?.("textarea[data-enter-submits]")) return;
+  const chord = event.ctrlKey || event.metaKey;
+  if (!chord && (area.dataset.enterSubmits === "ctrl" || matchMedia("(pointer: coarse)").matches)) return;
+  event.preventDefault();
+  if (!event.repeat && area.value.trim()) area.form?.requestSubmit();
+});
 
 const composers = new WeakMap();
 

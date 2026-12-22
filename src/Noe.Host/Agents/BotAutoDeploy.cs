@@ -1,231 +1,327 @@
-using System.Security.Cryptography;
-using System.Text;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using Noe.Contracts.Ui;
+using Noe.Policy.Engine;
 using Noe.Primitives;
 using Noe.Web.Blazor.Adapters;
 using Noe.Web.Projections.Live;
 
 namespace Noe.Host.Agents;
 
+/// <summary>What a publish attempt did. <see cref="Revision"/> is set when the work is on main.</summary>
+internal sealed record BotPublication(string Message, string? Revision = null, bool IsError = false, bool Changed = true);
+
 /// <summary>
-/// Opt-in per installation. Only an owner's successful build turn can publish its own edits. Every turn edits its own
-/// Git worktree, so the bot and its workers run at the same time. Only Git bookkeeping on the shared checkout is ordered.
+/// The self-publishing project of an installation, opted in through <c>auto-deploy.json</c>. Each thread edits a
+/// private Git worktree based on the latest main, so parallel turns never see each other's unfinished files. Only an
+/// owner's build turn can publish: it commits the worktree, applies it on top of newer changes and pushes to main
+/// without ever forcing. A worktree is kept only while it holds unpublished work.
 /// </summary>
-internal sealed class BotAutoDeploy : IAsyncDisposable
+internal sealed partial class BotAutoDeploy : IAsyncDisposable
 {
-    // One configured checkout per host. Held for fetch, worktree and publish commands, never for a whole turn.
-    private static readonly SemaphoreSlim CheckoutGate = new(1, 1);
-    private const int PushAttempts = 3;
-    private int _disposed;
+    private const int MaxPushAttempts = 4;
+    private const string Paused = "Publishing is paused. Check the project checkout, its remote and the publish access. Local edits were kept.";
+    private static readonly TimeSpan LocalTimeout = TimeSpan.FromMinutes(2);
+    private static readonly TimeSpan NetworkTimeout = TimeSpan.FromMinutes(3);
+
+    // Worktrees share one object store and its refs. Hold this only for the Git commands, never for a whole turn.
+    private static readonly SemaphoreSlim Gate = new(1, 1);
 
     private sealed record Target(string Workspace, string Project, string Checkout, string Origin, string? PushOrigin = null);
-    private readonly Dictionary<string, byte[]> _writes = new(StringComparer.Ordinal);
+
     private readonly NoeToolContext _context;
     private readonly Target _target;
-    private string? _base;
-    private bool _retain;
+    private readonly RepositoryChecks _checks;
+    private readonly string _worktree;
+    private readonly CancellationToken _turn;
+    private bool _ready;
+    private bool _wrote;
 
-    private BotAutoDeploy(Target target, NoeToolContext context) =>
-        (_target, _context, Root) = (target, context, target.Checkout);
+    private BotAutoDeploy(Target target, NoeToolContext context, bool canPublish, string worktree, RepositoryChecks checks,
+        CancellationToken turn)
+    {
+        (_target, _context, _worktree, _checks, _turn) = (target, context, worktree, checks, turn);
+        CanPublish = canPublish;
+    }
 
-    /// <summary>Where this turn reads and writes: its own worktree, or the checkout when publication is paused.</summary>
-    internal string Root { get; private set; }
+    /// <summary>True in an owner's build turn.</summary>
+    public bool CanPublish { get; }
 
-    private bool Isolated => Root != _target.Checkout;
+    /// <summary>Where this turn reads and writes the repository.</summary>
+    public string WorkDirectory => _ready ? _worktree : _target.Checkout;
 
-    private string Skipped => "Automatic deployment paused. Check the project checkout, branch and publish access. " +
-        (Isolated ? $"Local edits were retained in {Root}." : "Local edits were retained.");
+    /// <summary>Lets a long wait end when the user steers the turn.</summary>
+    internal Func<bool> HasSteering { get; set; } = static () => false;
 
-    internal static async Task<BotAutoDeploy?> BeginAsync(string dataDir, NoeToolContext context, string directory, CancellationToken ct)
+    /// <summary>Asks the server whether a text contains a workspace credential. The work machine never gets the list.</summary>
+    internal Func<string, CancellationToken, Task<bool>> HoldsCredential { get; set; } = static (_, _) => Task.FromResult(false);
+
+    internal TimeSpan PollInterval { get; init; } = TimeSpan.FromMinutes(1);
+
+    internal static async Task<BotAutoDeploy?> BeginAsync(string dataDir, NoeToolContext context, string directory,
+        CancellationToken ct, RepositoryChecks? checks = null)
     {
         var config = Path.Combine(dataDir, "auto-deploy.json");
-        if (!context.AllowWrites || !File.Exists(config)) return null;
+        if (!File.Exists(config)) return null;
         try
         {
             var target = JsonSerializer.Deserialize<Target>(await File.ReadAllTextAsync(config, ct), JsonSerializerOptions.Web);
             if (target is null || target.Workspace != context.Workspace.Value || target.Project != context.Project.Value ||
                 target.Checkout != Path.GetFullPath(directory) || string.IsNullOrWhiteSpace(target.Origin) ||
-                !Directory.Exists(Path.Combine(directory, ".git")) ||
-                (await context.AuthorizeAsync(ct)) is not { Role: WorkspaceRole.Owner } owner || owner.WorkspaceId != context.Workspace)
+                !Directory.Exists(Path.Combine(directory, ".git")) || !ThreadName().IsMatch(context.Thread.Value) ||
+                await context.AuthorizeAsync(ct) is not { } viewer || viewer.WorkspaceId != context.Workspace)
                 return null;
+            // Anything in the worktree is published by the owner's next turn, so nobody else may write there.
+            var owner = viewer.Role == WorkspaceRole.Owner;
+            if (context.AllowWrites && !owner) return null;
 
-            var run = new BotAutoDeploy(target, context);
-            await CheckoutGate.WaitAsync(ct);
-            try { await run.PrepareAsync(dataDir, ct); }
-            finally { CheckoutGate.Release(); }
+            var run = new BotAutoDeploy(target, context, context.AllowWrites && owner,
+                Path.Combine(Path.GetFullPath(dataDir), "worktrees", "agents", context.Thread.Value),
+                checks ?? RepositoryChecks.Shared, ct);
+            await run.PrepareAsync(ct);
             return run;
         }
-        catch (Exception ex) when (ex is IOException or JsonException or InvalidOperationException or UnauthorizedAccessException or System.ComponentModel.Win32Exception)
+        catch (Exception ex) when (ex is JsonException || IsGitFailure(ex))
         {
             return null;
         }
     }
 
-    private async Task PrepareAsync(string dataDir, CancellationToken ct)
+    private async Task PrepareAsync(CancellationToken ct)
     {
-        if (!await ValidTargetAsync(ct) || await GitAsync(ct, "status", "--porcelain", "--untracked-files=normal") != "")
-            return;
-        await _context.RequireWriteAsync(ct);
-        // Keep a dedicated checkout current, without rebasing or discarding local work.
-        if (await FetchMainAsync(ct) is not { } remote) return;
-        if (await GitAsync(ct, "rev-parse", "HEAD") != remote &&
-            await GitAsync(ct, "merge", "--ff-only", remote) is null) return;
-        if (await GitAsync(ct, "rev-parse", "HEAD") != remote) return;
-
-        // One worktree per thread: a later turn finds the edits an interrupted or unpublished turn left behind.
-        var key = Sha256Digest.Compute($"{_target.Workspace}\n{_target.Project}\n{_context.Thread.Value}").Value;
-        var path = Path.Combine(Path.GetFullPath(dataDir), "worktrees", "bot-turns", key[..24]);
-        if (Directory.Exists(path))
-        {
-            if (!File.Exists(Path.Combine(path, ".git"))) return;
-            Root = path;
-            if (await TreeAsync(ct, "status", "--porcelain", "--untracked-files=normal") != "" ||
-                await TreeAsync(ct, "merge-base", "--is-ancestor", "HEAD", remote) is null ||
-                await TreeAsync(ct, "checkout", "--detach", remote) is null)
-            {
-                _retain = true;
-                return;
-            }
-        }
-        else
-        {
-            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-            await GitAsync(ct, "worktree", "prune");
-            if (await GitAsync(ct, "worktree", "add", "--detach", path, remote) is null) return;
-            Root = path;
-        }
-        _base = remote;
-    }
-
-    /// <summary>Drop the worktree unless it still holds edits that were never published.</summary>
-    public async ValueTask DisposeAsync()
-    {
-        if (Interlocked.Exchange(ref _disposed, 1) != 0 || !Isolated || _retain) return;
-        await CheckoutGate.WaitAsync();
+        await Gate.WaitAsync(ct);
         try
         {
-            // Without --force, Git refuses to remove a worktree with modified or untracked files.
-            await GitAsync(CancellationToken.None, "worktree", "remove", Root);
+            if (!await ValidTargetAsync(ct)) return;
+            if (CanPublish) await _context.RequireWriteAsync(ct);
+            var remote = await FetchAsync(_target.Checkout, ct);
+            if (await IsWorktreeAsync(ct))
+            {
+                _ready = true;
+                // A restart can kill Git in the middle of a write. No other process uses this index, so the lock is stale.
+                if (await GitAsync(_worktree, ct, "rev-parse", "--path-format=absolute", "--git-path", "index.lock") is { } stale)
+                    File.Delete(stale);
+                // Keep unfinished work from an earlier turn. Otherwise start from the latest main.
+                if (remote is not null && await IsCleanAsync(ct) && await IsAncestorAsync("HEAD", remote, ct))
+                    await GitAsync(_worktree, ct, "checkout", "--quiet", "--detach", remote);
+                return;
+            }
+            if (remote is null) return;
+            Directory.CreateDirectory(Path.GetDirectoryName(_worktree)!);
+            await GitAsync(_target.Checkout, ct, "worktree", "prune");
+            _ready = await GitAsync(_target.Checkout, ct, "worktree", "add", "--quiet", "--detach", "--", _worktree, remote) is not null;
         }
-        catch (Exception ex) when (ex is IOException or InvalidOperationException or System.ComponentModel.Win32Exception) { }
-        finally { CheckoutGate.Release(); }
+        finally { Gate.Release(); }
     }
 
-    internal void Track(string relativePath, string content)
+    internal void Track() => _wrote = true;
+
+    /// <summary>Publish what a successful turn left behind. Null when there is nothing to report.</summary>
+    public async Task<string?> PublishRemainingAsync(IReadOnlyCollection<string> secrets, CancellationToken ct)
     {
-        _writes[relativePath] = SHA256.HashData(Encoding.UTF8.GetBytes(content));
-        _retain = true; // Until a publication settles this edit.
+        if (!CanPublish || !_ready && !_wrote) return null;
+        var result = await PublishAsync(null, secrets, ct);
+        return result.IsError || result is { Changed: true, Revision: not null } ? result.Message : null;
+    }
+
+    /// <summary>
+    /// Commit everything in the worktree on top of the latest main and push it. Without local edits this only brings
+    /// the worktree up to date. On a conflict the edits stay in the worktree with conflict markers.
+    /// </summary>
+    public async Task<BotPublication> PublishAsync(string? message, IReadOnlyCollection<string> secrets, CancellationToken ct)
+    {
+        if (!CanPublish) return new("Only a workspace owner's build turn can publish.", IsError: true);
+        if (!_ready) return new(Paused, IsError: true);
+        await Gate.WaitAsync(ct);
+        try
+        {
+            if (!await ValidTargetAsync(ct) ||
+                await _context.AuthorizeAsync(ct) is not { Role: WorkspaceRole.Owner } owner || owner.WorkspaceId != _context.Workspace)
+                return new(Paused, IsError: true);
+            await _context.RequireWriteAsync(ct);
+
+            string? previous = null, refusal = null;
+            for (var attempt = 0; attempt < MaxPushAttempts; attempt++)
+            {
+                if (await FetchAsync(_worktree, ct) is not { } remote)
+                    return new("The latest main could not be read. Your edits are kept. Try again later.", IsError: true);
+                // The push was refused although nobody else pushed. Trying again cannot help.
+                if (remote == previous)
+                    return new($"Git refused the push: {refusal} Your edits are kept.", IsError: true);
+                previous = remote;
+
+                var (commit, stop) = await CommitAsync(remote, message, secrets, ct);
+                if (stop is not null) return stop;
+                await _context.RequireWriteAsync(ct);
+                var push = await RunAsync(_worktree, NetworkTimeout, ct, "push", "--quiet", "origin", commit + ":refs/heads/main");
+                if (push.Ok)
+                    return new($"Published {commit![..12]} to main. It goes live after CI passes.", commit);
+                refusal = Credentials().Replace(NoeGitCli.Summarize(push), "//");
+            }
+            return new("Main keeps changing. Your edits are kept. Publish again in a moment.", IsError: true);
+        }
+        catch (Exception ex) when (IsGitFailure(ex))
+        {
+            return new(Paused, IsError: true);
+        }
+        finally { Gate.Release(); }
+    }
+
+    /// <summary>Turn all local work into one commit on <paramref name="remote"/>, or explain why it cannot be one.</summary>
+    private async Task<(string? Commit, BotPublication? Stop)> CommitAsync(string remote, string? message,
+        IReadOnlyCollection<string> secrets, CancellationToken ct)
+    {
+        (string?, BotPublication?) Stop(string text) => (null, new(text, IsError: true));
+
+        if (await GitAsync(_worktree, ct, "rev-parse", "HEAD") is not { } head ||
+            await GitAsync(_worktree, ct, "merge-base", head, remote) is not { } start)
+            return Stop(Paused);
+        // An earlier push may have failed after its commit. Fold it into this one.
+        if (head != start && await GitAsync(_worktree, ct, "reset", "--quiet", "--soft", start) is null ||
+            await GitAsync(_worktree, ct, "add", "--all") is null ||
+            await GitAsync(_worktree, ct, "diff", "--cached", "--name-only", "--no-renames", "-z", start) is not { } names)
+            return Stop(Paused);
+
+        var files = names.Split('\0', StringSplitOptions.RemoveEmptyEntries);
+        if (files.Length == 0)
+        {
+            if (start != remote && await GitAsync(_worktree, ct, "checkout", "--quiet", "--detach", remote) is null)
+                return Stop(Paused);
+            return (null, new($"There are no local edits to publish. Your files match main at {remote[..12]}.", remote, Changed: false));
+        }
+
+        var policy = ProtectedPathEvaluator.Default.Evaluate(files);
+        if (policy.RequiresOwnerApproval || policy.HasTraversalEscape)
+            return Stop("The edits include a protected path. Ask the owner to change it.");
+        var check = await RunAsync(_worktree, LocalTimeout, ct, "diff", "--cached", "--check", start);
+        var marked = check.Stdout.Split('\n').Where(line => line.EndsWith("leftover conflict marker", StringComparison.Ordinal))
+            .Take(10).ToArray();
+        if (marked.Length > 0) return Stop("Resolve these conflict markers first:\n" + string.Join('\n', marked));
+        var patch = await RunAsync(_worktree, LocalTimeout, ct, "diff", "--cached", "--no-ext-diff", "--no-textconv", "--text", start);
+        if (!patch.Ok) return Stop("The edits are too large to publish as one commit.");
+        if (secrets.Any(secret => secret.Length >= 6 && patch.Stdout.Contains(secret, StringComparison.Ordinal)) ||
+            await HoldsCredential(message + "\n" + patch.Stdout, ct))
+            return Stop("The edits contain a workspace credential. Remove it before publishing.");
+
+        if (await GitAsync(_worktree, ct, "commit", "--quiet", "-m", Subject(message, files)) is null ||
+            await GitAsync(_worktree, ct, "rev-parse", "HEAD") is not { } commit)
+            return Stop(Paused);
+        if (start == remote) return (commit, null);
+
+        if (await GitAsync(_worktree, ct, "checkout", "--quiet", "--detach", remote) is null) return Stop(Paused);
+        if (await GitAsync(_worktree, ct, "cherry-pick", commit) is not null)
+            return (await GitAsync(_worktree, ct, "rev-parse", "HEAD"), null);
+
+        var conflicts = (await GitAsync(_worktree, ct, "diff", "--name-only", "--diff-filter=U", "-z"))
+            ?.Split('\0', StringSplitOptions.RemoveEmptyEntries) ?? [];
+        if (conflicts.Length > 0)
+        {
+            // Leave the merged files on the latest main, so the next publish continues from there.
+            await GitAsync(_worktree, ct, "cherry-pick", "--quit");
+            await GitAsync(_worktree, ct, "reset", "--quiet");
+            return Stop("Main changed the same lines. Your edits are now on the latest main. " +
+                "Resolve the conflicts in these files, remove any markers and publish again:\n" + string.Join('\n', conflicts.Take(50)));
+        }
+        if ((await RunAsync(_worktree, LocalTimeout, ct, "diff", "--cached", "--quiet")).ExitCode == 0)
+        {
+            await GitAsync(_worktree, ct, "cherry-pick", "--quit");
+            return (null, new($"Main at {remote[..12]} already contains these edits.", remote, Changed: false));
+        }
+        await GitAsync(_worktree, ct, "cherry-pick", "--abort");
+        await GitAsync(_worktree, ct, "checkout", "--quiet", "--detach", commit);
+        return Stop(Paused);
+    }
+
+    /// <summary>Local edits, CI results and the deployment of a published commit.</summary>
+    public async Task<object> StatusAsync(string? revision, bool includeDiff, bool wait, CancellationToken ct)
+    {
+        string? start, stat = null, diff = null;
+        await Gate.WaitAsync(ct);
+        try
+        {
+            var remote = await GitAsync(WorkDirectory, ct, "rev-parse", "refs/remotes/origin/main");
+            start = remote is null ? null : await GitAsync(WorkDirectory, ct, "merge-base", "HEAD", remote);
+            if (_ready && start is not null)
+            {
+                // The index of this worktree is private. Staging makes new files visible to diff.
+                await GitAsync(_worktree, ct, "add", "--all");
+                stat = await GitAsync(_worktree, ct, "diff", "--cached", "--no-ext-diff", "--stat", start);
+                if (includeDiff)
+                    diff = (await RunAsync(_worktree, LocalTimeout, ct, "diff", "--cached", "--no-ext-diff", "--no-textconv", start)).Stdout;
+            }
+        }
+        finally { Gate.Release(); }
+
+        if (revision is not null && !Revision().IsMatch(revision))
+            return new { error = "revision must be a full commit ID." };
+        object ci = (revision ?? start) is { } commit
+            ? await _checks.WaitAsync(_target.Origin, commit, wait, PollInterval, () => HasSteering(), ct)
+            : "unavailable";
+        return new { localEdits = string.IsNullOrEmpty(stat) ? "none" : stat, ci, diff };
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        // During a shutdown there is no time to tidy up. The next turn reuses the worktree.
+        if (!_ready || _turn.IsCancellationRequested) return;
+        await Gate.WaitAsync();
+        try
+        {
+            var ct = CancellationToken.None;
+            if (await IsCleanAsync(ct) && await IsAncestorAsync("HEAD", "refs/remotes/origin/main", ct))
+                await GitAsync(_target.Checkout, ct, "worktree", "remove", "--", _worktree);
+        }
+        catch (Exception ex) when (IsGitFailure(ex)) { }
+        finally { Gate.Release(); }
     }
 
     private async Task<bool> ValidTargetAsync(CancellationToken ct) =>
-        await GitAsync(ct, "symbolic-ref", "--short", "HEAD") == "main" &&
-        await GitAsync(ct, "remote", "get-url", "origin") == _target.Origin &&
-        await GitAsync(ct, "remote", "get-url", "--push", "--all", "origin") == (_target.PushOrigin ?? _target.Origin);
+        await GitAsync(_target.Checkout, ct, "remote", "get-url", "origin") == _target.Origin &&
+        await GitAsync(_target.Checkout, ct, "remote", "get-url", "--push", "--all", "origin") == (_target.PushOrigin ?? _target.Origin);
 
-    private async Task<string?> FetchMainAsync(CancellationToken ct) =>
-        await GitAsync(ct, "fetch", "--no-tags", "origin", "refs/heads/main") is not null &&
-        await GitAsync(ct, "rev-parse", "FETCH_HEAD") is { Length: 40 or 64 } remote ? remote : null;
+    private async Task<string?> FetchAsync(string directory, CancellationToken ct) =>
+        (await RunAsync(directory, NetworkTimeout, ct, "fetch", "--quiet", "--no-tags", "origin",
+            "+refs/heads/main:refs/remotes/origin/main")).Ok &&
+        await GitAsync(directory, ct, "rev-parse", "refs/remotes/origin/main") is { Length: 40 or 64 } remote ? remote : null;
 
-    private Task<string?> GitAsync(CancellationToken ct, params string[] args) => RunAsync(_target.Checkout, args, ct);
+    private async Task<bool> IsWorktreeAsync(CancellationToken ct) =>
+        File.Exists(Path.Combine(_worktree, ".git")) &&
+        await GitAsync(_worktree, ct, "rev-parse", "--path-format=absolute", "--git-common-dir") is { } common &&
+        Path.GetFullPath(common) == Path.Combine(_target.Checkout, ".git");
 
-    private Task<string?> TreeAsync(CancellationToken ct, params string[] args) => RunAsync(Root, args, ct);
+    private async Task<bool> IsCleanAsync(CancellationToken ct) =>
+        await GitAsync(_worktree, ct, "status", "--porcelain", "--untracked-files=normal") == "";
 
-    private static async Task<string?> RunAsync(string directory, string[] args, CancellationToken ct)
+    private async Task<bool> IsAncestorAsync(string commit, string of, CancellationToken ct) =>
+        await GitAsync(_worktree, ct, "merge-base", "--is-ancestor", commit, of) is not null;
+
+    private static async Task<string?> GitAsync(string directory, CancellationToken ct, params string[] args)
     {
-        var result = await NoeGitCli.RunAsync(directory,
-            ["-c", "core.hooksPath=/dev/null", "-c", "user.name=Noe", "-c", "user.email=noe@users.noreply.github.com", ..args],
-            TimeSpan.FromSeconds(args[0] == "worktree" ? 120 : 30), ct);
+        var result = await RunAsync(directory, LocalTimeout, ct, args);
         return result.Ok ? result.Stdout.Trim() : null;
     }
 
-    public async Task<string?> PublishAsync(CancellationToken ct)
+    private static Task<NoeGitProcessResult> RunAsync(string directory, TimeSpan timeout, CancellationToken ct, params string[] args) =>
+        NoeGitCli.RunAsync(directory,
+            ["-c", "core.hooksPath=/dev/null", "-c", "commit.gpgSign=false", "-c", "user.name=Noe",
+             "-c", "user.email=noe@users.noreply.github.com", .. args], timeout, ct);
+
+    private static string Subject(string? message, string[] files)
     {
-        if (_writes.Count == 0) return null;
-        if (_base is null || !Isolated) return Skipped;
-        await CheckoutGate.WaitAsync(ct);
-        try
-        {
-            return await PublishLockedAsync(ct);
-        }
-        catch (Exception ex) when (ex is IOException or InvalidOperationException or UnauthorizedAccessException or System.ComponentModel.Win32Exception)
-        {
-            return Skipped;
-        }
-        finally { CheckoutGate.Release(); }
+        if (message?.Trim() is { Length: > 0 } text) return text;
+        var name = Path.GetFileName(files[0]);
+        return files.Length == 1 ? $"Update {name}" : $"Update {name} and {files.Length - 1} more files";
     }
 
-    private async Task<string?> PublishLockedAsync(CancellationToken ct)
-    {
-        if (!await ValidTargetAsync(ct) || await TreeAsync(ct, "rev-parse", "HEAD") != _base ||
-            (await _context.AuthorizeAsync(ct)) is not { Role: WorkspaceRole.Owner } owner ||
-            owner.WorkspaceId != _context.Workspace)
-            return Skipped;
-        await _context.RequireWriteAsync(ct);
-        foreach (var (path, hash) in _writes)
-        {
-            var file = new FileInfo(Path.Combine(Root, path));
-            if (!file.Exists || file.LinkTarget is not null || file.Length > NoeAgentTools.MaxWriteBytes ||
-                !SHA256.HashData(await File.ReadAllBytesAsync(file.FullName, ct)).AsSpan().SequenceEqual(hash))
-                return Skipped;
-        }
+    private static bool IsGitFailure(Exception ex) =>
+        ex is IOException or InvalidOperationException or UnauthorizedAccessException or System.ComponentModel.Win32Exception;
 
-        string[] paths = [.._writes.Keys];
-        if (await TreeAsync(ct, ["diff", "--check", "--", ..paths]) is null ||
-            await TreeAsync(ct, ["add", "--", ..paths]) is null) return Skipped;
-        if (await TreeAsync(ct, ["diff", "--cached", "--name-only", "--", ..paths]) == "")
-        {
-            _retain = false;
-            return null;
-        }
-        if (await TreeAsync(ct, ["diff", "--cached", "--check", "--", ..paths]) is null ||
-            await TreeAsync(ct, ["commit", "--only", "-m", "Apply requested Noe project changes", "--", ..paths]) is null)
-            return Skipped;
+    [GeneratedRegex(@"\A[A-Za-z0-9][A-Za-z0-9_-]{0,127}\z")]
+    private static partial Regex ThreadName();
 
-        var revision = await TreeAsync(ct, "rev-parse", "HEAD");
-        if (revision is not { Length: 40 or 64 } || await TreeAsync(ct, "rev-parse", "HEAD^") != _base)
-            return Skipped;
-        // Git commit --only reads the worktree. Recheck the immutable blobs before pushing
-        // in case an editor or other process changed a file while the commit was being made.
-        foreach (var (path, hash) in _writes)
-        {
-            var blob = await NoeGitCli.RunAsync(Root, ["cat-file", "blob", revision + ":" + path],
-                TimeSpan.FromSeconds(10), ct, readOnly: true);
-            if (!blob.Ok || !SHA256.HashData(Encoding.UTF8.GetBytes(blob.Stdout)).AsSpan().SequenceEqual(hash))
-                return Skipped;
-        }
+    [GeneratedRegex(@"\A(?:[0-9a-f]{40}|[0-9a-f]{64})\z")]
+    private static partial Regex Revision();
 
-        for (var attempt = 0; attempt < PushAttempts; attempt++)
-        {
-            // Other workers may have published since this turn started. Replay this commit on top of theirs.
-            if (!await ValidTargetAsync(ct) || await FetchMainAsync(ct) is not { } remote) break;
-            if (await TreeAsync(ct, "rev-parse", "HEAD^") != remote)
-            {
-                if (await TreeAsync(ct, "rebase", remote) is null)
-                {
-                    await TreeAsync(CancellationToken.None, "rebase", "--abort");
-                    return $"Saved {revision[..12]} locally in {Root}. It conflicts with newer changes on main and was not published.";
-                }
-                if (await TreeAsync(ct, "rev-parse", "HEAD") is not { Length: 40 or 64 } moved) return Skipped;
-                revision = moved;
-                // An identical change is already on main, so the replay left nothing to publish.
-                if (revision == remote)
-                {
-                    _retain = false;
-                    return null;
-                }
-                var touched = await TreeAsync(ct, "diff", "--name-only", remote, revision);
-                if (await TreeAsync(ct, "rev-parse", "HEAD^") != remote || touched is null ||
-                    touched.Split('\n', StringSplitOptions.RemoveEmptyEntries).Except(paths, StringComparer.Ordinal).Any())
-                    return Skipped;
-            }
-            await _context.RequireWriteAsync(ct);
-            if (await TreeAsync(ct, "push", "origin", revision + ":refs/heads/main") is null) continue;
-            _retain = false;
-            // Read-only turns and file views use the checkout. Git keeps any local edit a fast-forward would overwrite.
-            await GitAsync(CancellationToken.None, "merge", "--ff-only", revision);
-            return $"Published {revision[..12]} to main. Deployment follows successful CI.";
-        }
-        return $"Saved {revision[..12]} locally in {Root}. Push failed. Check origin/main and publish access before retrying.";
-    }
+    [GeneratedRegex(@"//[^/@\s]+@")]
+    private static partial Regex Credentials();
 }

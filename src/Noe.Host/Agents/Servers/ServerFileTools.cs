@@ -18,7 +18,7 @@ internal sealed class ServerFileTools(ServerPool pool) : IProjectFileRunner
         if (authority.Workspace is not { } workspace)
             return new("Project files are unavailable for this run.", true);
         var root = Path.TrimEndingDirectorySeparator(Path.GetFullPath(authority.Root));
-        var writes = name is "write_file" or "edit_file";
+        var writes = ServerProtocol.Writes(name);
         // Refuse before any content is sent or changed.
         if (writes) await NoeAgentTools.AuthorizeWriteAsync(authority, path, ct);
         else NoeAgentTools.Resolve(authority, path, mustExist: false);
@@ -53,10 +53,15 @@ internal sealed class ServerFileTools(ServerPool pool) : IProjectFileRunner
 
             // The server only proposes a change. Every rule is checked again on the original before it is stored.
             var full = await NoeAgentTools.AuthorizeWriteAsync(authority, path, ct);
-            if (name == "edit_file" && ProjectSnapshot.IdOf(full) != result.ReplacedId)
+            if (name != "write_file" && !ProjectSnapshot.Matches(full, result.ReplacedId))
             {
-                if (attempt >= MaxAttempts) return new("Another worker keeps changing this file. Read it again before editing.", true);
+                if (attempt >= MaxAttempts) return new("Another worker keeps changing this file. Read it again first.", true);
                 continue;
+            }
+            if (name == "delete_file")
+            {
+                NoeAgentTools.Delete(authority, full);
+                return new(result.Content, false);
             }
             Directory.CreateDirectory(Path.GetDirectoryName(full)!);
             NoeAgentTools.Resolve(authority, full, mustExist: false);

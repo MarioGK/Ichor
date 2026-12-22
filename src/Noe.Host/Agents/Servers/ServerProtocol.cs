@@ -39,6 +39,9 @@ internal static class ServerProtocol
         TypeInfoResolver = new DefaultJsonTypeInfoResolver { Modifiers = { Polymorphic } },
     };
 
+    /// <summary>The file tools that change a file.</summary>
+    public static bool Writes(string tool) => tool is "write_file" or "edit_file" or "delete_file";
+
     /// <summary>Content id. The same bytes have the same id on every server.</summary>
     public static string Hash(ReadOnlySpan<byte> content) => Convert.ToHexStringLower(SHA256.HashData(content));
 

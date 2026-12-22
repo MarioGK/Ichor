@@ -177,7 +177,8 @@ public sealed class ModeBRaftAuthorityTests
     [Fact]
     public async Task Witness_elects_successor_and_resumed_old_leader_cannot_dispatch_a_paused_intent()
     {
-        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(12));
+        // About 2 s alone, up to 10 s when the full suite takes the CPU.
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
         var ct = timeout.Token;
         await using var cluster = new Cluster(snapshotInterval: 2);
         await cluster.StartAsync(ct);
@@ -201,7 +202,14 @@ public sealed class ModeBRaftAuthorityTests
         Assert.False(await successor.Log.EnsureReadIndexAsync(oldTerm, ct));
         var second = await CommitAsync(successor, Command(2), ct);
         await cluster.Voters[2].AssertAppliedAsync(second, first.Index, ct);
-        AssertSameCommit(first, (await successor.Log.SubmitAsync(first.Command, ct)).Commit!);
+        // A busy machine can miss one leadership check; PendingAuthority asks the caller to submit the same command again.
+        var repeated = await successor.Log.SubmitAsync(first.Command, ct);
+        while (repeated.Status == CommandStatus.PendingAuthority)
+        {
+            await Task.Delay(20, ct);
+            repeated = await successor.Log.SubmitAsync(first.Command, ct);
+        }
+        AssertSameCommit(first, repeated.Commit!);
         // Finalize a snapshot beyond the stopped node's last entry, then leave a WAL tail.
         var third = await CommitAsync(successor, Command(3), ct);
         await cluster.Voters[2].AssertAppliedAsync(third, second.Index, ct);

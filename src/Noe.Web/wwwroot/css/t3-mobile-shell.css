@@ -7,7 +7,7 @@
 /* Reserve room for all six tools when a desktop workspace is split. */
 @media (width > 1180px) {
   .noe-botpage[data-pane-open="true"] {
-    grid-template-columns: minmax(0, 1fr) clamp(360px, 100% - 590px, var(--noe-pane-width));
+    grid-template-columns: minmax(0, 1fr) clamp(360px, 100% - 480px, var(--noe-pane-width));
   }
 }
 
@@ -96,8 +96,7 @@
     overscroll-behavior: none;
   }
 
-  .noe-app__nav :is(a, button),
-  .noe-sidepane :is(.noe-btn, .noe-drive__file, .noe-ttree__toggle, .noe-ttree__select, .noe-ttree__crumbbtn) {
+  .noe-app__nav :is(a, button) {
     min-height: 44px;
     min-width: 44px;
   }
