@@ -18,7 +18,7 @@ public sealed class ParallelMissionTests : IDisposable
     private readonly DirectoryInfo _dir = Directory.CreateTempSubdirectory("parallel-");
     private readonly ViewerContext _ada = new(new("user"), "Ada", "ada", Workspace, WorkspaceRole.Collaborator);
     private readonly InMemoryIdentityStore _identity = new();
-    private readonly INoeLiveChatDispatcher _dispatcher = Substitute.For<INoeLiveChatDispatcher>();
+    private readonly IReadOnlyWorkerResumeDispatcher _dispatcher = Substitute.For<IReadOnlyWorkerResumeDispatcher>();
     private readonly INoeRealtimeBroker _broker = Substitute.For<INoeRealtimeBroker>();
     private readonly System.Collections.Concurrent.ConcurrentQueue<string> _started = [];
     private readonly ServiceProvider _provider;
@@ -43,7 +43,7 @@ public sealed class ParallelMissionTests : IDisposable
         services.AddLogging();
         services.AddSingleton<IIdentityStore>(_identity);
         services.AddNoeLiveProjections(DbPath);
-        services.AddSingleton(_dispatcher);
+        services.AddSingleton<INoeLiveChatDispatcher>(_dispatcher);
         services.AddSingleton(_broker);
         _provider = services.BuildServiceProvider();
         _provider.GetRequiredService<SqliteLiveWorkspaceStore>();
@@ -89,6 +89,17 @@ public sealed class ParallelMissionTests : IDisposable
     private Task FinishAsync(WorkItemSummary step) =>
         Recorder.CompleteAssistantMessageAsync(step.WorkerThreadId!.Value.Value, "answer-" + step.StepOrder, step.Title + " finished.");
 
+    /// <summary>The bot's own turn ends, then one pass of the resume service, which this provider does not host.</summary>
+    private async Task WakeAsync()
+    {
+        Sql("UPDATE app_threads SET status='Idle' WHERE thread_id='web-bot'");
+        var reports = _provider.GetRequiredService<SqliteLiveWorkspaceStore>().Read(db => db.Query("""
+            SELECT r.report_id FROM app_worker_resumes r JOIN app_messages m ON m.message_id=r.report_id WHERE r.claimed<2 ORDER BY m.seq
+            """, r => r.GetString(0)));
+        foreach (var report in reports)
+            await _provider.GetRequiredService<LiveDispatch>().ResumeWorkerAsync(Bot.Value, report, default);
+    }
+
     private const string Plan = """
         {"title":"Improve the app","steps":[
           {"title":"Paste images"},{"title":"Local dates","goal":"Show local dates everywhere"},{"title":"Fix sign-in"},
@@ -113,16 +124,39 @@ public sealed class ParallelMissionTests : IDisposable
 
         await FinishAsync(steps[0]);
         await FinishAsync(steps[1]);
+        await WakeAsync();
         Assert.Equal(3, _started.Count);
-        Assert.Equal(0L, Sql("SELECT count(*) FROM app_worker_resumes"));
         await FinishAsync(steps[2]);
+        await WakeAsync();
 
         steps = await StepsAsync();
         Assert.Equal(WorkItemStatus.Running, steps[3].Status);
         Assert.Equal(4, _started.Count);
         await FinishAsync(steps[3]);
-        Assert.Equal(4L, Sql("SELECT count(*) FROM app_worker_resumes"));
-        Assert.Equal("origin", Sql("SELECT source_id FROM app_worker_resumes"));
+        await WakeAsync();
+        Assert.Equal(5, _started.Count);
+        Assert.Equal(Bot.Value, _started.Last());
+    }
+
+    [Fact]
+    public async Task AFailedStepWakesTheBotAndAWaitForTheStepsBehindItEnds()
+    {
+        await CallAsync(await DelegationAsync(), "mission.plan", """
+            {"title":"Release","steps":[{"title":"Build"},{"title":"Deploy","after":[1]}]}
+            """);
+        var steps = await StepsAsync();
+        var wait = CallAsync(await DelegationAsync(), "task_wait", $$"""{"taskIds":["{{steps[1].WorkItemId}}"]}""");
+        await Task.Delay(100);
+        Assert.False(wait.IsCompleted);
+
+        await Recorder.RecordTurnErrorAsync(steps[0].WorkerThreadId!.Value.Value, "answer-1", "The build broke.");
+        var result = (await wait.WaitAsync(TimeSpan.FromSeconds(20))).GetProperty("result");
+        Assert.Equal("blocked", result.GetProperty("outcome").GetString());
+        Assert.Equal([WorkItemStatus.Failed, WorkItemStatus.Queued], (await StepsAsync()).Select(step => step.Status));
+        Assert.Single(_started);
+        // The step behind it can never settle by itself, so the failure alone wakes the bot.
+        await WakeAsync();
+        Assert.Equal(Bot.Value, _started.Last());
     }
 
     [Fact]
@@ -134,8 +168,9 @@ public sealed class ParallelMissionTests : IDisposable
         Assert.Equal(39, _started.Count);
 
         var last = await CallAsync(delegation, "delegate_task", """{"title":"One more","task":"Do the last part"}""");
-        Assert.Equal("Big change", last.GetProperty("result").GetProperty("missionTitle").GetString());
-        Assert.Equal(40, last.GetProperty("result").GetProperty("stepOrder").GetInt32());
+        Assert.Equal("One more", last.GetProperty("result").GetProperty("title").GetString());
+        var added = (await StepsAsync()).Last();
+        Assert.Equal(("One more", "Big change", 40), (added.Title, added.MissionTitle, added.StepOrder));
         Assert.Equal(40, _started.Count);
 
         // Two-digit slots must still lead back to the turn that delegated them.

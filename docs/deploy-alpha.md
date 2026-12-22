@@ -11,7 +11,7 @@ Fast, layer-cached OCI builds and incremental deploys for `noe-brain` on HomeLab
    dotnet restore src/Noe.Host/Noe.Host.csproj -r linux-x64
    ```
    Code-only edits (`*.cs`, `*.razor`, `*.css`, `*.js`) hit this cached layer and skip NuGet restore completely.
-2. **Layer 2 (ReadyToRun publish):** Copies `src/` and runs `dotnet publish src/Noe.Host/Noe.Host.csproj -c Release -r linux-x64 --no-restore --no-self-contained -p:PublishReadyToRun=true -p:InformationalVersion="${NOE_BUILD_VERSION}" -o /app/publish`.
+2. **Layer 2 (ReadyToRun publish):** Copies `src/`. One stage publishes the portable worker package for connected servers to `/app/worker/noe-worker.tar.gz`. The other runs `dotnet publish src/Noe.Host/Noe.Host.csproj -c Release -r linux-x64 --no-restore --no-self-contained -p:PublishReadyToRun=true -p:InformationalVersion="${NOE_BUILD_VERSION}" -o /app/publish`.
 3. **Provider CLIs.** A separate build stage fetches and verifies the official Codex executable. The public image omits the Claude Code binary. If no host executable is mounted, **Sign in with Claude** downloads the pinned official release into the private server volume and checks its SHA-256 before installation. The initial sign-in needs HTTPS access to Anthropic and enough disk space for the binary. The image contains no provider accounts. See [workspace setup](quickstart-homelab.md#connect-a-workspace-model).
 4. **Runtime stage:** Lean `aspnet:11.0.0-resolute` image with `git`, `ca-certificates`, and `curl`, running as non-root `noe` (`UID=1654`, `GID=1654` to match the HomeLab Incus idmap convention). Probes `http://127.0.0.1:8080/_noe/livez` and launches:
    ```bash
@@ -116,7 +116,36 @@ The checkout must be clean, on `main`, and able to fast-forward to the remote. O
 
 ## Parallel workers
 
-A project bot can start up to 16 workers per turn. Steps of a mission without prerequisites start together, and a step with prerequisites starts by itself once they are done. Each subscription CLI runs up to 16 processes at once on the host. Set `NOE_CLI_MAX_PROCESSES` to lower this on a small machine or raise it on a large one. Further model calls wait for a free process.
+A project bot can start any number of workers per turn. Steps of a mission without prerequisites start together, and a step with prerequisites starts by itself once they are done. There is no worker, step or process limit to configure.
+
+## Servers that run the work
+
+The `noe-brain` container never runs work. It keeps the queue, journals, database and Git checkouts. Every model call and every project file tool runs on a connected server. Without a connected server, work waits two minutes and then fails with a message that says so.
+
+Noe places each call on the server with the most free memory and CPU. A server takes calls until its memory or processor is full. A thread keeps its server while there is room, and moves between two steps when another server has clearly more room. When a server disconnects, its running calls start again on another one. Files that a step changed are stored on `noe-brain` after every tool call, so a move loses nothing.
+
+### Add a server
+
+1. Register and pair the server on the Fleet page. See `scripts/noe-fleet-report.py --init`.
+2. Install the ASP.NET Core 11 runtime and sign-in-free copies of the CLIs you use, `claude` or `codex`. Linux and macOS work.
+3. Copy `scripts/noe-worker.py` to the server and run:
+   ```bash
+   python3 noe-worker.py install --url https://alpha.tail057f.ts.net:18410 --key-file ~/.config/noe/monitor.key
+   ```
+
+The program starts at boot as a systemd user service or a launchd agent. It downloads the worker that matches the deployed Noe version from `/api/fleet/worker/package`. After a Noe update it starts the new version first, and the old one finishes its running calls for up to 30 minutes.
+
+Logs are in `journalctl --user -u noe-worker` or `~/Library/Logs/noe-worker.log`. Project copies are in `~/.local/share/noe-worker/state` and can be deleted while the worker is stopped.
+
+**What a server receives.** A pairing key lets its machine run work for the workspace. The server gets the project files that Git does not ignore, the conversation of the call, and an API key or a short-lived access token. Refresh tokens stay on `noe-brain`. Pair only machines you trust.
+
+**Limits.** Ignored files such as `.env` or `node_modules` are not copied, so agents cannot read them. A file over 4 MB is listed but not copied. A provider URL such as `http://localhost:11434` points to the server that runs the call. Antigravity sign-ins cannot be shared as a short-lived token, so models that use one do not run.
+
+### Extra servers from Agent 37
+
+When work waits 15 seconds for room, Noe starts servers on Agent 37 with 4 cores and 16 GB each. It starts as many as the waiting work needs, at the same time. A server sleeps after 10 idle minutes and is deleted after 24 hours of sleep. Waiting work wakes sleeping servers first.
+
+Add the Agent 37 API key in **Settings**. The first use builds a private image from `/app/worker`, which takes a few minutes. `sandboxes.agent37.monthly_budget_usd` stops further starts when the month's budget is used up. The Fleet page shows why no server can be started.
 
 ## Rollback
 
