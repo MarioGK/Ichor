@@ -301,7 +301,10 @@ public sealed partial class LiveWorkspaceMutator
         if (options != new LiveTurnOptions()) SaveOptions(db, block, options);
         bool pending = !queue && !aside && t.Holder is null && configured;
         if (pending)
+        {
+            if (t.Status == ThreadStatus.Failed) DropFailedStarts(db, threadId);
             db.Execute("INSERT INTO app_pending_dispatches(message_id) VALUES($0)", block);
+        }
         if (!queue)
         {
             db.Execute("""
@@ -314,6 +317,14 @@ public sealed partial class LiveWorkspaceMutator
         db.Audit(actor, queue ? "message.queued" : "message.sent", threadId, now);
         return new Posted(t, block, seq, text, aside, true, DateTimeOffset.FromUnixTimeMilliseconds(now), prompt, options.AutoTriage);
     });
+
+    /// <summary>
+    /// A failed thread keeps a message that could not start for one more try after a restart. A newer turn replaces it.
+    /// Otherwise the old message would run after the new one.
+    /// </summary>
+    internal static void DropFailedStarts(Unit db, string thread) => db.Execute("""
+        DELETE FROM app_pending_dispatches WHERE message_id IN (SELECT message_id FROM app_messages WHERE thread_id=$0)
+        """, thread);
 
     internal bool Discard(ViewerContext actor, string threadId, string message) => store.Write(db =>
     {

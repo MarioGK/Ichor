@@ -201,7 +201,7 @@ internal sealed class LivePeerBots(SqliteLiveWorkspaceStore store, LiveWorkspace
         var delivered = store.Write<(long Seq, long Now)?>(db =>
         {
             if (db.Thread(to.Id.Value, to.Workspace) is not { } current || !IsFree(current) ||
-                db.Number("""
+                current.Status != ThreadStatus.Failed && db.Number("""
                     SELECT count(*) FROM app_pending_dispatches JOIN app_messages USING(message_id) WHERE thread_id=$0
                     """, to.Id.Value) > 0) return null;
             long now = store.Now;
@@ -212,6 +212,7 @@ internal sealed class LivePeerBots(SqliteLiveWorkspaceStore store, LiveWorkspace
                 VALUES($0,$1,$2,'user',$3,$4,$5,$6,'complete',$7,$7)
                 """, block, to.Id.Value, to.Workspace.Value, exchange.Author, author, text, reply ? ReplyKind : RequestKind, now);
             long seq = db.Number("SELECT last_insert_rowid()");
+            if (current.Status == ThreadStatus.Failed) LiveWorkspaceMutator.DropFailedStarts(db, to.Id.Value);
             // Only a command may change the other project. A reply continues the build turn that asked.
             LiveWorkspaceMutator.SaveOptions(db, block, LiveWorkspaceMutator.ApplyBotModel(db, current,
                 new LiveTurnOptions(InteractionMode: reply || exchange.Command ? "build" : "plan")));
