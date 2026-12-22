@@ -24,10 +24,10 @@ public sealed class UiStabilityTests
     [Fact]
     public void RoutineErrors_AreExplained_WithoutRawCodesOrExceptionText()
     {
-        Assert.Contains("cron schedule", SoulRoutinesPanel.Explain(new BotIntelligenceException("invalid_schedule")), StringComparison.Ordinal);
-        Assert.Contains("role", SoulRoutinesPanel.Explain(new BotIntelligenceException("forbidden", 403)), StringComparison.Ordinal);
-        Assert.Contains("too long", SoulRoutinesPanel.Explain(new BotIntelligenceException("rule_text_too_long")), StringComparison.Ordinal);
-        Assert.DoesNotContain("secret detail", SoulRoutinesPanel.Explain(new InvalidOperationException("secret detail")), StringComparison.Ordinal);
+        Assert.Contains("cron schedule", BotGuidanceBase.Explain(new BotIntelligenceException("invalid_schedule")), StringComparison.Ordinal);
+        Assert.Contains("role", BotGuidanceBase.Explain(new BotIntelligenceException("forbidden", 403)), StringComparison.Ordinal);
+        Assert.Contains("too long", BotGuidanceBase.Explain(new BotIntelligenceException("rule_text_too_long")), StringComparison.Ordinal);
+        Assert.DoesNotContain("secret detail", BotGuidanceBase.Explain(new InvalidOperationException("secret detail")), StringComparison.Ordinal);
     }
 
     [Fact]

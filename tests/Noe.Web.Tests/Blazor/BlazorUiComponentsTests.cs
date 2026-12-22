@@ -664,12 +664,11 @@ public sealed partial class BlazorUiComponentsTests
     }
 
     [Fact]
-    public async Task SoulRoutinesPanel_SoulSection_RendersMonacoMarkdownEditorsAndCapturedRulePills()
+    public async Task SoulEditor_RendersMonacoMarkdownEditorsAndCapturedRulePills()
     {
-        var html = await RenderIsolatedBlueprintAsync<SoulRoutinesPanel>(new Dictionary<string, object?>
+        var html = await RenderIsolatedBlueprintAsync<SoulEditor>(new Dictionary<string, object?>
         {
-            ["Section"] = "soul",
-            ["SoulSnapshot"] = Soul()
+            ["Snapshot"] = Soul()
         });
         var text = Text(html);
 
@@ -694,11 +693,10 @@ public sealed partial class BlazorUiComponentsTests
     }
 
     [Fact]
-    public async Task SoulRoutinesPanel_RoutinesSection_RendersRunNowScheduleAndLearnedSkills()
+    public async Task RoutinesWorkspace_ListsRoutinesWithTheirScheduleInWords()
     {
-        var html = await RenderIsolatedBlueprintAsync<SoulRoutinesPanel>(new Dictionary<string, object?>
+        var html = await RenderIsolatedBlueprintAsync<RoutinesWorkspace>(new Dictionary<string, object?>
         {
-            ["Section"] = "routines",
             ["RoutineItems"] = Routines(),
             ["SkillItems"] = Skills()
         });
@@ -706,12 +704,10 @@ public sealed partial class BlazorUiComponentsTests
 
         AssertBlazorClean(html);
         Assert.Contains("Nightly dependency audit", text, StringComparison.Ordinal);
-        Assert.Matches("""<code\b[^>]*\bclass="noe-blz-mono"[^>]*>0 3 \* \* \*</code>""", html);
-        Assert.Contains("Run now", text, StringComparison.Ordinal);
-        Assert.Contains("learns skills", text, StringComparison.Ordinal);
-        Assert.Contains("flaky-test-triage", text, StringComparison.Ordinal);
-        Assert.Contains("auto-learned", text, StringComparison.Ordinal);
-        Assert.Contains("Edit SKILL.md", text, StringComparison.Ordinal);
+        Assert.Contains("Every day at 03:00 UTC · next in ", text, StringComparison.Ordinal);
+        Assert.Contains("2 advisories", text, StringComparison.Ordinal);
+        Assert.Contains("New routine", text, StringComparison.Ordinal);
+        Assert.Matches("""role="switch" aria-checked="true"[^>]*aria-label="Enable routine Nightly dependency audit""", html);
     }
 
     // ------------------------------------------------------------------ teams & settings

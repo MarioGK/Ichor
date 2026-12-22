@@ -228,82 +228,8 @@
   }
 }
 
-/* ---------------------------------------------------------------- Soul & Rules */
-
-.noe-soulcard {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  min-width: 0;
-}
-
-.noe-soulpanel__headtext {
-  display: flex;
-  flex: 1;
-  flex-direction: column;
-  gap: 2px;
-  min-width: 0;
-}
-
-.noe-soulcard[data-empty="true"] .noe-monaco {
-  border-style: dashed;
-  border-color: var(--noe-border-strong);
-}
-
-.noe-soulcard .noe-rules__add .noe-input {
-  flex: 1;
-  min-width: 0;
-}
-
-.noe-rules__starter {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-
-.noe-rules__starter .noe-soulpanel__empty {
-  margin: 0;
-  line-height: 1.5;
-}
-
-.noe-rules__chips {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-}
-
-.noe-rules__chip {
-  height: 28px;
-  padding: 0 12px;
-  border: 1px dashed var(--noe-border-strong);
-  border-radius: var(--noe-radius-pill);
-  background: transparent;
-  color: var(--noe-text-muted);
-  font-family: var(--noe-font-mono);
-  font-size: var(--noe-text-xs);
-  cursor: pointer;
-  transition: border-color var(--noe-dur-fast) var(--noe-ease), color var(--noe-dur-fast) var(--noe-ease);
-}
-
-.noe-rules__chip:hover {
-  border-color: var(--noe-action);
-  color: var(--noe-text);
-}
-
-.noe-rules__chip:focus-visible {
-  outline: 2px solid var(--noe-action);
-  outline-offset: 2px;
-}
-
-@media (pointer: coarse), (max-width: 900px) {
-  .noe-rules__chip {
-    min-height: 44px;
-  }
-}
-
 @media (prefers-reduced-motion: reduce) {
-  .noe-monaco[data-autoheight="true"] .noe-monaco__surface,
-.noe-rules__chip {
+  .noe-monaco[data-autoheight="true"] .noe-monaco__surface {
     transition: none;
   }
 }

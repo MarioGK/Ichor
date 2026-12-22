@@ -1269,7 +1269,6 @@
   gap: var(--noe-space-2);
 }
 
-.noe-rules__add,
 .noe-settings__inline {
   display: flex;
   gap: var(--noe-space-2);
@@ -1812,19 +1811,6 @@ main[tabindex="-1"]:focus:not(:focus-visible) {
   overflow-wrap: anywhere;
 }
 
-/* Soul, rules, routines, skills */
-.noe-soulpanel {
-  display: flex;
-  flex-direction: column;
-  gap: var(--noe-space-3);
-}
-
-.noe-soulpanel__empty {
-  color: var(--noe-text-muted);
-  font-size: var(--noe-text-sm);
-}
-
-.noe-soulpanel__editor,
 .noe-settings__form {
   display: flex;
   flex-direction: column;
@@ -1833,94 +1819,6 @@ main[tabindex="-1"]:focus:not(:focus-visible) {
   border: 1px solid var(--noe-border-strong);
   border-radius: var(--noe-radius-md);
   background: var(--noe-surface-2);
-}
-
-.noe-soulpanel__formactions {
-  display: flex;
-  justify-content: flex-end;
-  gap: var(--noe-space-2);
-}
-
-.noe-rules,
-.noe-routines {
-  display: flex;
-  flex-direction: column;
-  gap: var(--noe-space-1-5);
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-.noe-rule,
-.noe-routine {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--noe-space-2);
-  padding: var(--noe-space-2) var(--noe-space-3);
-  border: 1px solid var(--noe-border);
-  border-radius: var(--noe-radius-md);
-  background: var(--noe-bg);
-}
-
-.noe-rule[data-pinned="true"] {
-  border-color: var(--noe-action-border);
-}
-
-.noe-rule[data-enabled="false"],
-.noe-routine[data-enabled="false"] {
-  opacity: 0.6;
-}
-
-.noe-rule__main,
-.noe-routine__main {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--noe-space-1-5);
-  flex: 1 1 240px;
-  min-width: 0;
-}
-
-.noe-routine__main {
-  flex-direction: column;
-  align-items: flex-start;
-}
-
-.noe-rule__text {
-  overflow-wrap: anywhere;
-  font-size: var(--noe-text-sm);
-}
-
-.noe-rule__source,
-.noe-routine__meta,
-.noe-routine__desc,
-.noe-routine__trigger {
-  color: var(--noe-text-faint);
-  font-size: var(--noe-text-xs);
-}
-
-.noe-routine__trigger code {
-  margin-left: var(--noe-space-1);
-  color: var(--noe-text-muted);
-}
-
-.noe-routine__name {
-  font-size: var(--noe-text-sm);
-  font-weight: 600;
-}
-
-.noe-routine__meta {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--noe-space-2);
-}
-
-.noe-rule__actions,
-.noe-routine__actions {
-  display: flex;
-  align-items: center;
-  gap: var(--noe-space-1);
 }
 
 /* ============================================================================

@@ -1,0 +1,263 @@
+@inherits BotGuidanceBase
+@using Noe.Web.Projections.Live
+@* SOUL.md, INSTRUCTIONS.md and the standing rules, each full height in its own tab. Both files stay mounted so unsaved text and
+   the cursor survive a tab change. Used by the project's Soul tool and the Demo project. guidance.css *@
+<section class="noe-guide noe-soul" aria-label="Bot soul, instructions and rules">
+    <BbTabs Value="@Tab" ValueChanged="@((string? tab) => { _tab = tab; _preview = null; })" Class="noe-soul__tabs">
+        <div class="noe-guide__bar">
+            <BbTabsList Class="noe-guide__tablist" aria-label="Bot guidance">
+                <BbTabsTrigger Value="soul" id="noe-soul-tab" aria-controls="noe-soul-content" Class="noe-guide__tab"><NoeIcon Name="brain" Size="NoeSize.Xs" />Soul@(_soulDirty ? UnsavedDot : null)</BbTabsTrigger>
+                <BbTabsTrigger Value="instructions" id="noe-instructions-tab" aria-controls="noe-instructions-content" Class="noe-guide__tab"><NoeIcon Name="file-text" Size="NoeSize.Xs" />Instructions@(_instructionsDirty ? UnsavedDot : null)</BbTabsTrigger>
+                <BbTabsTrigger Value="rules" id="noe-rules-tab" aria-controls="noe-rules-content" Class="noe-guide__tab">
+                    <NoeIcon Name="scroll-text" Size="NoeSize.Xs" />Rules
+                    @if (Rules.Count > 0)
+                    {
+                        <span class="noe-guide__count noe-num">@Rules.Count</span>
+                    }
+                </BbTabsTrigger>
+            </BbTabsList>
+            @if (Tab != "rules")
+            {
+                <div class="noe-guide__baractions">
+                    <BbButton Variant="ButtonVariant.Ghost" Size="ButtonSize.Small" Class="noe-blz-touch" aria-pressed="@(_preview is null ? "false" : "true")" OnClick="TogglePreviewAsync">
+                        <NoeIcon Name="@(_preview is null ? "eye" : "pencil")" Size="NoeSize.Xs" />@(_preview is null ? "Preview" : "Edit")
+                    </BbButton>
+                </div>
+            }
+        </div>
+        <BbTabsContent Value="soul" ForceMount="true" id="noe-soul-content" aria-labelledby="noe-soul-tab" Class="noe-soul__file" data-preview="@(_preview is null ? null : "true")">
+            @if (Tab == "soul")
+            {
+                @Preview
+            }
+            @if (!ReadOnly && !_soulDirty && string.IsNullOrWhiteSpace(Soul?.SoulMarkdown))
+            {
+                @Starter("Tell the bot who it is: its role, its voice and what it must ask about first.", () => ApplyTemplateAsync(_soulEditor, SoulTemplate))
+            }
+            <NoeMonacoEditor @ref="_soulEditor" Value="@(Soul?.SoulMarkdown ?? string.Empty)" Language="markdown" Path="SOUL.md" Placeholder="Describe the bot’s role in this project…"
+                             WordWrap="true" StatusBar="true" ShowLanguagePicker="false" Height="100%" ReadOnly="ReadOnly" ReadOnlyNote="@ReadOnlyNote"
+                             DraftKey="@($"{State.ProjectScope}|soul:SOUL.md")" OnDirtyChanged="(bool d) => { _soulDirty = d; }"
+                             OnSave="@(v => SaveSoulAsync(v, null))" AriaLabel="Soul markdown" StatusEnd="@Reads(Soul?.SoulMarkdown, BotIntelligenceService.MaxSoulPromptChars)" />
+        </BbTabsContent>
+        <BbTabsContent Value="instructions" ForceMount="true" id="noe-instructions-content" aria-labelledby="noe-instructions-tab" Class="noe-soul__file" data-preview="@(_preview is null ? null : "true")">
+            @if (Tab == "instructions")
+            {
+                @Preview
+            }
+            @if (!ReadOnly && !_instructionsDirty && string.IsNullOrWhiteSpace(Instructions))
+            {
+                @Starter("Give the bot the commands and conventions of this project.", () => ApplyTemplateAsync(_instructionsEditor, InstructionsTemplate))
+            }
+            <NoeMonacoEditor @ref="_instructionsEditor" Value="@Instructions" Language="markdown" Path="INSTRUCTIONS.md" Placeholder="Add project rules, commands or conventions…"
+                             WordWrap="true" StatusBar="true" ShowLanguagePicker="false" Height="100%" ReadOnly="ReadOnly" ReadOnlyNote="@ReadOnlyNote"
+                             DraftKey="@($"{State.ProjectScope}|soul:INSTRUCTIONS.md")" OnDirtyChanged="(bool d) => { _instructionsDirty = d; }"
+                             OnSave="@(v => SaveSoulAsync(null, v))" AriaLabel="Instructions markdown" StatusEnd="@Reads(LiveBotSoulStore.WithoutLearnedSection(Instructions), BotIntelligenceService.MaxInstructionsPromptChars)" />
+        </BbTabsContent>
+        <BbTabsContent Value="rules" ForceMount="true" id="noe-rules-content" aria-labelledby="noe-rules-tab" Class="noe-soul__rules">
+            <form class="noe-soul__addrule" @onsubmit="AddRuleAsync" @onsubmit:preventDefault>
+                <label class="noe-sr-only" for="noe-rule-new">New rule</label>
+                <BbInput @ref="_ruleInput" Id="noe-rule-new" Placeholder="Always … / When … / Never …" maxlength="300" autocomplete="off" Disabled="ReadOnly"
+                         AriaDescribedBy="noe-rule-hint" UpdateTiming="UpdateTiming.Immediate" @bind-Value="_newRule" />
+                <BbButton Type="ButtonType.Submit" Class="noe-blz-touch" Loading="_addingRule" Disabled="ReadOnly"><NoeIcon Name="plus" Size="NoeSize.Xs" />Add rule</BbButton>
+            </form>
+            <p id="noe-rule-hint" class="noe-soul__hint">The bot follows these in every reply. Say “always run the tests before a PR” in the chat and it adds the rule itself.</p>
+            @if (Rules.Count == 0)
+            {
+                <div class="noe-guide__chips" role="group" aria-label="Rule starters">
+                    @foreach (var starter in RuleStarters)
+                    {
+                        <BbButton Variant="ButtonVariant.Outline" Size="ButtonSize.Small" Class="noe-blz-touch" Disabled="ReadOnly" OnClick="() => StartRuleAsync(starter)"><NoeIcon Name="plus" Size="NoeSize.Xs" />@starter…</BbButton>
+                    }
+                </div>
+            }
+            <ul class="noe-soul__rulelist">
+                @foreach (var rule in Rules)
+                {
+                    var busy = IsBusy(rule.RuleId) || IsToggling(rule.RuleId);
+                    var enabled = Shown(rule.RuleId, rule.Enabled);
+                    <li data-enabled="@(enabled ? "true" : "false")" data-pinned="@(rule.Pinned ? "true" : null)" aria-busy="@(busy ? "true" : null)" @key="rule.RuleId">
+                        <BbSwitch Checked="enabled" CheckedChanged="@((bool _) => ToggleRuleAsync(rule))" Class="noe-guide__switch"
+                                  AriaLabel="@($"Enable rule: {rule.RuleText}")" Disabled="@(ReadOnly || busy || Optional<INoeBotRuleEditor>() is null)" />
+                        <div class="noe-soul__rule">
+                            <span class="noe-soul__ruletext">@rule.RuleText</span>
+                            <span class="noe-soul__rulemeta">
+                                @if (!string.IsNullOrWhiteSpace(rule.TriggerPhrase))
+                                {
+                                    <span class="noe-soulpill" data-trigger="@rule.TriggerPhrase.ToLowerInvariant()">@rule.TriggerPhrase</span>
+                                }
+                                <span>@SourceLabel(rule.Source)</span>
+                            </span>
+                        </div>
+                        <DevtoolsIconButton Icon="@(rule.Pinned ? "bookmark-check" : "bookmark")" Label="@(rule.Pinned ? $"Unpin rule: {rule.RuleText}" : $"Pin rule: {rule.RuleText}")"
+                                            Tooltip="@(rule.Pinned ? "Pinned: wins over other rules" : "Pin: wins over other rules")" Class="noe-soul__pin" aria-pressed="@(rule.Pinned ? "true" : "false")"
+                                            Disabled="@(ReadOnly || busy)" OnClick="() => PinAsync(rule)" />
+                        <DevtoolsIconButton Icon="trash-2" Label="@($"Delete rule: {rule.RuleText}")" Tooltip="Delete rule" Class="noe-guide__delete" Disabled="@(ReadOnly || busy)"
+                                            OnClick="@(() => ConfirmDelete("rule", rule.RuleText, () => DeleteRuleAsync(rule)))" />
+                    </li>
+                }
+            </ul>
+        </BbTabsContent>
+    </BbTabs>
+    @DeleteDialog
+</section>
+
+@code {
+    private static readonly string[] RuleStarters = ["Always", "When", "Never"];
+
+    private const string SoulTemplate =
+        "# Soul\n\n" +
+        "## Role\n" +
+        "You are the Project Bot for this project. Plan the work, delegate to worker threads and keep the team informed.\n\n" +
+        "## Voice\n" +
+        "- Concise and direct: lead with the answer.\n" +
+        "- Explain trade-offs when a decision is needed.\n\n" +
+        "## Boundaries\n" +
+        "- Ask before merging, deploying or deleting anything.\n" +
+        "- Never commit secrets or credentials.\n";
+
+    private const string InstructionsTemplate =
+        "# Instructions\n\n" +
+        "## Build & test\n" +
+        "- Build: `<build command>`\n" +
+        "- Test: `<test command>`, before every pull request.\n\n" +
+        "## Conventions\n" +
+        "- Keep changes small, reviewed and covered by tests.\n\n" +
+        "## Never\n" +
+        "- Push directly to the default branch.\n";
+
+    private string? _tab;
+    private string? _preview;
+    private string _newRule = string.Empty;
+    private bool _soulDirty;
+    private bool _instructionsDirty;
+    private bool _addingRule;
+    private NoeMonacoEditor? _soulEditor;
+    private NoeMonacoEditor? _instructionsEditor;
+    private BbInput? _ruleInput;
+
+    /// <summary>Fixed content instead of the project's (Demo project, tests).</summary>
+    [Parameter] public BotSoulSnapshot? Snapshot { get; set; }
+
+    private BotSoulSnapshot? Soul => Snapshot ?? State.Soul;
+    private IReadOnlyList<BotSoulRule> Rules => [.. (Soul?.Rules ?? []).OrderByDescending(static r => r.Pinned).ThenByDescending(static r => r.UpdatedAt)];
+    private string Tab => _tab ?? (!ReadOnly && State.ActiveDocument is { Origin: "soul" } ? "instructions" : "soul");
+    private string Instructions => !ReadOnly && State.ActiveDocument is { Origin: "soul" } document ? document.Content : Soul?.InstructionsMarkdown ?? string.Empty;
+    private string? ReadOnlyNote => ReadOnly ? "Read-only demo" : null;
+
+    private RenderFragment? Preview => _preview is not { } markdown ? null : __builder =>
+    {
+        <div class="noe-guide__preview" tabindex="0" role="region" aria-label="Preview"><NoeMarkdownCodeView Markdown="@(markdown.Length > 0 ? markdown : "Nothing to preview yet.")" /></div>
+    };
+
+    private RenderFragment Starter(string text, Func<Task> apply) => __builder =>
+    {
+        <div class="noe-guide__starter">
+            <span>@text</span>
+            <BbButton Variant="ButtonVariant.Outline" Size="ButtonSize.Small" Class="noe-blz-touch" OnClick="apply"><NoeIcon Name="layout-template" Size="NoeSize.Xs" />Start from template</BbButton>
+        </div>
+    };
+
+    /// <summary>Prompts carry a fixed amount of each file, so say when the saved text is longer than that.</summary>
+    private static RenderFragment Reads(string? text, int limit) => __builder =>
+    {
+        var over = (text?.Length ?? 0) > limit;
+        <span class="noe-monaco__statusitem noe-guide__reads" data-over="@(over ? "true" : null)" title="Every message carries this part of the file">
+            @if (over)
+            {
+                <NoeIcon Name="triangle-alert" Size="NoeSize.Xs" />
+            }
+            <span>@(over ? $"Too long: the bot reads only the first {limit:N0} characters" : $"Bot reads up to {limit:N0} characters")</span>
+        </span>
+    };
+
+    private async Task TogglePreviewAsync()
+    {
+        if (_preview is not null)
+        {
+            _preview = null;
+            return;
+        }
+        var editor = Tab == "soul" ? _soulEditor : _instructionsEditor;
+        _preview = editor is null ? string.Empty : await editor.GetValueAsync();
+    }
+
+    private async Task ApplyTemplateAsync(NoeMonacoEditor? editor, string template)
+    {
+        if (editor is null || !await editor.ReplaceContentAsync(template))
+            State.ShowToast("info", "Editor still loading", "Try again in a moment.");
+    }
+
+    private async Task<bool> SaveSoulAsync(string? soul, string? instructions)
+    {
+        if (!TryContext(out var viewer, out var project, out var intel)
+            || !await TryAsync(() => intel.UpdateSoulAsync(viewer, project, new UpdateBotSoulRequest(soul, instructions))))
+            return false;
+        State.ShowToast("success", soul is null ? "Instructions saved" : "Soul saved", null);
+        await State.ReloadSoulAsync();
+        return true;
+    }
+
+    private async Task AddRuleAsync()
+    {
+        if (_addingRule || string.IsNullOrWhiteSpace(_newRule) || !TryContext(out var viewer, out var project, out var intel))
+            return;
+        var text = _newRule.Trim();
+        _newRule = string.Empty;
+        _addingRule = true;
+        try
+        {
+            if (await TryAsync(() => intel.AddRuleAsync(viewer, project, new CreateBotRuleRequest(text, NoeSoulTriggers.Detect(text)))))
+                await State.ReloadSoulAsync();
+            else if (string.IsNullOrEmpty(_newRule))
+                _newRule = text;
+        }
+        finally
+        {
+            _addingRule = false;
+        }
+    }
+
+    private async Task StartRuleAsync(string starter)
+    {
+        _newRule = starter + " ";
+        StateHasChanged();
+        await Task.Yield();
+        try
+        {
+            if (_ruleInput is not null)
+                await InvokeModuleVoidAsync("/js/noe-monaco.js", "focusEnd", _ruleInput.Element);
+        }
+        catch (Exception ex) when (IsInteropUnavailable(ex))
+        {
+        }
+    }
+
+    private Task PinAsync(BotSoulRule rule) => WithBusyAsync(rule.RuleId, async () =>
+    {
+        if (!TryContext(out var viewer, out var project, out var intel))
+            return;
+        if (Optional<INoeBotRuleEditor>() is { } editor)
+            await editor.UpdateRuleAsync(viewer, project, rule.RuleId, !rule.Pinned, null);
+        else if (await intel.DeleteRuleAsync(viewer, project, rule.RuleId))
+            await intel.AddRuleAsync(viewer, project, new CreateBotRuleRequest(rule.RuleText, rule.TriggerPhrase, rule.Source, !rule.Pinned));
+    });
+
+    private Task ToggleRuleAsync(BotSoulRule rule) => ToggleAsync(rule.RuleId, !rule.Enabled, async () =>
+    {
+        if (TryContext(out var viewer, out var project, out _) && Optional<INoeBotRuleEditor>() is { } editor)
+            await editor.UpdateRuleAsync(viewer, project, rule.RuleId, null, !rule.Enabled);
+    });
+
+    private async Task DeleteRuleAsync(BotSoulRule rule)
+    {
+        if (TryContext(out var viewer, out var project, out var intel))
+            await intel.DeleteRuleAsync(viewer, project, rule.RuleId);
+    }
+
+    private static string SourceLabel(BotRuleSource source) => source switch
+    {
+        BotRuleSource.AutoCaptured => "auto-captured",
+        BotRuleSource.RoutineLearned => "learned",
+        _ => "added by hand"
+    };
+}

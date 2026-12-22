@@ -33,11 +33,11 @@
 .noe-showcase-panel__bar > :last-child { flex: none; }
 
 /* Full window and the terminal: the panel has a fixed height and its content scrolls or fills it. */
-.noe-showcase-panel:is([data-full="true"], [data-tab="terminal"], [data-tab="agents"], [data-tab="code"]) { height: 100%; }
-.noe-showcase-panel:is([data-full="true"], [data-tab="terminal"], [data-tab="agents"], [data-tab="code"]) .noe-showcase-panel__tabs-root { min-height: 0; }
+.noe-showcase-panel:is([data-full="true"], [data-tab="terminal"], [data-tab="agents"], [data-tab="code"], [data-tab="soul"], [data-tab="routines"]) { height: 100%; }
+.noe-showcase-panel:is([data-full="true"], [data-tab="terminal"], [data-tab="agents"], [data-tab="code"], [data-tab="soul"], [data-tab="routines"]) .noe-showcase-panel__tabs-root { min-height: 0; }
 .noe-showcase-panel[data-full="true"] .noe-showcase-panel__content { overflow-y: auto; }
 
-.noe-showcase-panel:is([data-tab="terminal"], [data-tab="agents"], [data-tab="code"]) .noe-showcase-panel__content {
+.noe-showcase-panel:is([data-tab="terminal"], [data-tab="agents"], [data-tab="code"], [data-tab="soul"], [data-tab="routines"]) .noe-showcase-panel__content {
   display: flex;
   flex-direction: column;
   min-height: 0;
@@ -247,26 +247,6 @@
 
 .noe-showcase-panel__rows .noe-showcase-panel__meta {
   margin: 0;
-}
-
-.noe-showcase-panel__guidance-root {
-  display: flex;
-  flex-direction: column;
-  gap: var(--noe-space-3);
-}
-
-.noe-showcase-panel__guidance .noe-showcase-panel__tab {
-  gap: var(--noe-space-1-5);
-}
-
-.noe-showcase-panel__guidance {
-  align-self: flex-start;
-  height: auto;
-  gap: 2px;
-  padding: 3px;
-  border: 1px solid var(--noe-border);
-  border-radius: var(--noe-radius-md);
-  background: var(--noe-bg);
 }
 
 .noe-showcase-panel__subcontent {

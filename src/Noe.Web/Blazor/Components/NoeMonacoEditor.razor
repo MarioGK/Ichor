@@ -90,7 +90,7 @@
             </span>
         </div>
     }
-    @if (!ShowToolbar)
+    @if (!ShowToolbar && !StatusBar)
     {
         <NoeCopyButton Label="Copy file contents" Target="@_copyId" IconOnly="true" Class="noe-monaco__tool" />
     }
@@ -113,6 +113,10 @@
             }
             @StatusEnd
             <span class="noe-monaco__statusend">
+                @if (!ShowToolbar)
+                {
+                    <NoeCopyButton Label="Copy file contents" Target="@_copyId" IconOnly="true" Class="noe-monaco__statuscopy" />
+                }
                 @if (ShowWrapToggle)
                 {
                     <button type="button" class="noe-monaco__statusitem" aria-pressed="@(_wordWrap ? "true" : "false")" title="Wrap long lines (Alt+Z)" @onclick="ToggleWrapAsync">Wrap @(_wordWrap ? "on" : "off")</button>

@@ -318,7 +318,6 @@
 
 /* BbEmpty inside the pane: compact, full panel width, icon in a soft tile. */
 .noe-sidepane .noe-sp-empty,
-.noe-soulpanel .noe-sp-empty,
 .noe-preview .noe-sp-empty,
 .noe-checklist .noe-sp-empty {
   width: 100%;
@@ -399,7 +398,6 @@
 .noe-checklist__chip .noe-icon,
 .noe-mission__status .noe-icon,
 .noe-finding__sev .noe-icon,
-.noe-routine__learn .noe-icon,
 .noe-preview__blocked .noe-icon { flex: none; width: 12px; height: 12px; }
 
 .noe-checklist__chips {
@@ -461,8 +459,7 @@
 .noe-mstep__status,
 .noe-mission__status,
 .noe-checklist__chip,
-.noe-finding .noe-finding__sev,
-.noe-soulpanel .noe-routine__learn {
+.noe-finding .noe-finding__sev {
   --noe-badge-tone: var(--noe-text-muted);
   gap: var(--noe-space-1);
   padding: 1px var(--noe-space-2);
@@ -485,7 +482,6 @@
 .noe-finding:is([data-severity="critical"], [data-severity="high"]) .noe-finding__sev { --noe-badge-tone: var(--noe-status-failed); }
 .noe-finding[data-severity="medium"] .noe-finding__sev { --noe-badge-tone: var(--noe-status-waiting); }
 .noe-finding:is([data-severity="low"], [data-severity="info"]) .noe-finding__sev { --noe-badge-tone: var(--noe-status-working); }
-.noe-soulpanel .noe-routine__learn { --noe-badge-tone: var(--noe-accent-mint); }
 
 :is(.noe-mstep__status, .noe-mission__status):is([data-state="todo"], [data-state="archived"]) {
   border-color: var(--noe-border-strong);
@@ -558,287 +554,6 @@
   .noe-mstep .noe-mstep__status { grid-column: 2; grid-row: 2; justify-self: start; margin-top: var(--noe-space-1-5); }
   .noe-mstep .noe-mstep__jump { grid-column: 3; grid-row: 1; }
 }
-
-/* ------------------------------------------------------------------ Soul & Rules · Routines & Skills */
-
-.noe-soulpanel { gap: var(--noe-space-4); }
-.noe-soulpanel[data-section="soul"] { gap: var(--noe-space-4); }
-
-.noe-soulpanel__tabsroot {
-  display: flex;
-  flex-direction: column;
-  gap: var(--noe-space-4);
-  min-width: 0;
-}
-
-/* BbTabsList: a segmented control. */
-.noe-soulpanel .noe-soulpanel__tabs {
-  align-self: flex-start;
-  gap: var(--noe-space-1);
-  height: auto;
-  padding: var(--noe-space-1);
-  border: 1px solid var(--noe-border);
-  border-radius: var(--noe-radius-md);
-  background: var(--noe-surface-1);
-}
-
-.noe-soulpanel .noe-soulpanel__tabs .noe-soulpanel__tab {
-  gap: var(--noe-space-1-5);
-  height: 32px;
-  padding: 0 var(--noe-space-3);
-  border-radius: var(--noe-radius-sm);
-  box-shadow: none;
-  color: var(--noe-text-muted);
-  font-weight: 500;
-}
-
-.noe-soulpanel .noe-soulpanel__tabs .noe-soulpanel__tab[aria-selected="true"] {
-  background: var(--noe-surface-3);
-  box-shadow: inset 0 0 0 1px var(--noe-border-strong);
-  color: var(--noe-text);
-  font-weight: 600;
-}
-
-.noe-soulpanel__tabcount {
-  color: var(--noe-text-faint);
-  font-size: var(--noe-text-2xs);
-}
-
-.noe-soulpanel .noe-soulpanel__body { margin: 0; }
-.noe-soulpanel .noe-soulpanel__body[hidden] { display: none; }
-
-.noe-soulpanel .noe-soulpanel__body:not([hidden]) {
-  display: flex;
-  flex-direction: column;
-  gap: var(--noe-space-4);
-  min-width: 0;
-}
-
-/* BbCard sections on the pane's card scale. */
-.noe-sidepane .noe-soulcard,
-.noe-soulpanel .noe-soulcard {
-  --noe-card-px: var(--noe-space-4);
-  --noe-card-py: var(--noe-space-4);
-  gap: 0;
-  border-color: var(--noe-border);
-  border-radius: var(--noe-radius-md);
-  background: var(--noe-surface-1);
-  box-shadow: none;
-}
-
-.noe-soulpanel .noe-soulpanel__cardhead {
-  flex-direction: row;
-  flex-wrap: wrap;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: var(--noe-space-2) var(--noe-space-3);
-}
-
-.noe-soulpanel .noe-soulpanel__cardhead > * { margin: 0; }
-
-.noe-soulpanel .noe-soulpanel__headtext {
-  flex: 1 1 12rem;
-  gap: 2px;
-}
-
-.noe-soulpanel .noe-soulpanel__title {
-  display: flex;
-  align-items: center;
-  gap: var(--noe-space-2);
-  margin: 0;
-  font-size: var(--noe-text-sm);
-  font-weight: 600;
-  line-height: 1.4;
-}
-
-.noe-soulpanel .noe-soulpanel__headtext p {
-  margin: 0;
-  color: var(--noe-text-faint);
-  font-size: var(--noe-text-xs);
-}
-
-.noe-soulpanel .noe-soulpanel__count {
-  padding: 0 var(--noe-space-1-5);
-  border: 0;
-  border-radius: var(--noe-radius-pill);
-  background: var(--noe-surface-3);
-  color: var(--noe-text-muted);
-  font-size: 12px;
-  font-weight: 500;
-  line-height: 18px;
-}
-
-.noe-soulpanel__cardbody {
-  display: flex;
-  flex-direction: column;
-  gap: var(--noe-space-3);
-  min-width: 0;
-}
-
-.noe-soulpanel .noe-soulpanel__titleicon { flex: none; color: var(--noe-text-faint); }
-.noe-soulpanel .noe-soulpanel__tabs .noe-soulpanel__tab .noe-icon { flex: none; }
-
-.noe-soulpanel .noe-soulpanel__template { flex: none; color: var(--noe-action); }
-
-/* Row icon tile (routines by trigger, skills): the provider-card pattern in a compact size. */
-.noe-soulpanel__tile {
-  display: grid;
-  flex: none;
-  place-items: center;
-  width: 32px;
-  height: 32px;
-  align-self: flex-start;
-  border: 1px solid var(--noe-border);
-  border-radius: var(--noe-radius-sm);
-  background: var(--noe-surface-2);
-  color: var(--noe-text-muted);
-}
-
-.noe-routine[data-enabled="true"] .noe-soulpanel__tile { color: var(--noe-action); }
-.noe-soulpanel .noe-routine__lastrun { display: inline-flex; align-items: center; gap: var(--noe-space-1); }
-.noe-soulpanel .noe-rule__source { display: inline-flex; align-items: center; gap: var(--noe-space-1); }
-.noe-soulpanel .noe-rule__source .noe-icon { width: 12px; height: 12px; }
-
-.noe-soulpanel .noe-soulpanel__iconbtn { color: var(--noe-text-muted); }
-.noe-soulpanel .noe-soulpanel__iconbtn:hover { color: var(--noe-text); }
-.noe-soulpanel .noe-soulpanel__iconbtn[aria-pressed="true"] { background: var(--noe-action-soft); color: var(--noe-action); }
-
-.noe-soulpanel .noe-routine__run { gap: var(--noe-space-1-5); }
-.noe-soulpanel :is(.noe-rule__switch, .noe-routine__switch) { margin-left: var(--noe-space-1); }
-
-.noe-soulpanel__formtitle {
-  display: flex;
-  align-items: center;
-  gap: var(--noe-space-1-5);
-  margin: 0;
-  font-size: var(--noe-text-sm);
-  font-weight: 600;
-}
-
-.noe-soulpanel__formtitle .noe-icon { color: var(--noe-text-faint); }
-
-.noe-soulpanel__confirmtitle { display: flex; align-items: center; gap: var(--noe-space-2); }
-.noe-soulpanel__confirmtitle .noe-icon { color: var(--noe-status-failed); }
-
-.noe-soulpanel .noe-soulpanel__empty { margin: 0; line-height: 1.5; }
-
-.noe-rules__add {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--noe-space-2);
-}
-
-.noe-rules__add > input { flex: 1 1 14rem; min-width: 0; }
-.noe-rules__add > button { flex: none; }
-
-.noe-soulpanel .noe-rules__chip {
-  height: 32px;
-  border-style: dashed;
-  border-radius: var(--noe-radius-pill);
-  font-family: var(--noe-font-mono);
-  font-size: var(--noe-text-xs);
-}
-
-/* Rule / routine / skill rows. */
-.noe-soulpanel :is(.noe-rule, .noe-routine) {
-  gap: var(--noe-space-2) var(--noe-space-3);
-  padding: var(--noe-space-3);
-  border-color: var(--noe-border);
-  background: var(--noe-bg);
-}
-
-.noe-soulpanel .noe-rule[aria-busy="true"] { opacity: 0.7; }
-
-.noe-soulpanel :is(.noe-rule__actions, .noe-routine__actions) {
-  flex-wrap: wrap;
-  gap: var(--noe-space-2);
-  margin-left: auto;
-}
-
-.noe-soulpanel :is(.noe-rule__switch, .noe-routine__switch) { flex: none; }
-
-.noe-soulpanel .noe-routine__main { gap: var(--noe-space-1); }
-
-.noe-soulpanel .noe-routine__meta { align-items: center; }
-
-.noe-soulpanel .noe-routine__learn {
-  padding: 0 var(--noe-space-1-5);
-  font-size: 12px;
-  line-height: 18px;
-}
-
-.noe-soulpanel .noe-soulpanel__delete { color: var(--noe-text-faint); }
-
-.noe-soulpanel .noe-soulpanel__delete:hover {
-  background: color-mix(in oklab, var(--noe-status-failed) 12%, transparent);
-  color: var(--noe-status-failed);
-}
-
-/* Routine editor form. */
-.noe-soulpanel .noe-soulpanel__editor {
-  gap: var(--noe-space-4);
-  padding: var(--noe-space-4);
-  border-color: var(--noe-border-strong);
-  background: var(--noe-surface-2);
-}
-
-.noe-soulpanel .noe-soulpanel__editor--skill {
-  padding: 0;
-  border: 0;
-  background: transparent;
-}
-
-.noe-soulpanel__fields {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr));
-  gap: var(--noe-space-3);
-}
-
-.noe-soulpanel__field {
-  display: flex;
-  flex-direction: column;
-  gap: var(--noe-space-1-5);
-  min-width: 0;
-}
-
-.noe-soulpanel .noe-soulpanel__check {
-  display: flex;
-  align-items: center;
-  gap: var(--noe-space-3);
-}
-
-.noe-soulpanel .noe-soulpanel__formactions { flex-wrap: wrap; }
-
-@media (max-width: 600px) {
-  .noe-soulpanel :is(.noe-rule__actions, .noe-routine__actions) { width: 100%; margin-left: 0; }
-  .noe-soulpanel .noe-routine__actions > .noe-routine__run { flex: 1 1 auto; }
-  .noe-soulpanel :is(.noe-rule__actions, .noe-routine__actions) :is(.noe-rule__switch, .noe-routine__switch) { margin-left: auto; }
-  .noe-soulpanel .noe-soulpanel__formactions > button { flex: 1 1 auto; }
-  .noe-rules__add > button { flex: 1 1 100%; }
-}
-
-@media (pointer: coarse), (max-width: 900px) {
-  .noe-soulpanel .noe-rules__chip,
-  .noe-soulpanel .noe-soulpanel__tabs .noe-soulpanel__tab { min-height: 44px; }
-}
-
-/* BbSwitch keeps its 44×24 track on touch screens (noe.css gives every button a 44px minimum); an invisible
-   halo carries the 44px tap target instead. */
-.noe-soulpanel .noe-sp-switch {
-  position: relative;
-  flex: none;
-  min-width: 0;
-  min-height: 0;
-}
-
-.noe-soulpanel .noe-sp-switch::after {
-  content: "";
-  position: absolute;
-  inset: -10px -2px;
-}
-
-/* Delete confirmation (BbAlertDialog). */
-.noe-soulpanel__confirm { max-width: min(28rem, calc(100vw - 2 * var(--noe-space-4))); }
 
 /* ------------------------------------------------------------------ Diffs: file list and review findings */
 

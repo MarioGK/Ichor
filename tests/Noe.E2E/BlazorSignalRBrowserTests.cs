@@ -332,6 +332,14 @@ public sealed class BlazorSignalRBrowserTests
             await Assertions.Expect(soulTab).ToBeFocusedAsync();
             await CaptureScreenshotIfEnabledAsync(page, "monaco-soul-editor-oled.png");
 
+            // Both files stay mounted: a shortcut must act on the focused editor, not on the last one created.
+            var wrap = page.Locator("#noe-soul-content .noe-monaco__statusitem[aria-pressed]");
+            await page.Locator("#noe-soul-content .monaco-editor").ClickAsync();
+            await page.Keyboard.PressAsync("Alt+z");
+            await Assertions.Expect(wrap).ToHaveAttributeAsync("aria-pressed", "false");
+            await page.Keyboard.PressAsync("Alt+z");
+            await Assertions.Expect(wrap).ToHaveAttributeAsync("aria-pressed", "true");
+
             const string unsaved = "# Unsaved copy test\n\n  Preserve indentation.";
             var copy = page.GetByRole(AriaRole.Button, new() { Name = "Copy file contents", Exact = true }).First;
             await Assertions.Expect(copy).ToBeVisibleAsync();
