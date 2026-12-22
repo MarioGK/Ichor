@@ -108,6 +108,25 @@ public sealed class NoeAppStateRealtimeTests
     }
 
     [Fact]
+    public async Task ToolSteps_BecomeOneActivityLineInsteadOfConversationRows()
+    {
+        await using var h = await RealtimeHarness.CreateAsync();
+        await using var scope = h.CreateCircuitScope();
+        var state = scope.State;
+        await InitializeAndFocusAsync(state, "alpha");
+        Task Publish(string payload) => h.Broker.PublishLocalAsync(new NoeRealtimeEvent(0, NoeStreamKinds.MessageCreated,
+            h.TeamA, h.ProjectAlpha, h.ThreadAlphaBot, payload, DateTimeOffset.UtcNow)).AsTask();
+
+        await Publish("""{"blockId":"t-1","authorRole":"tool","authorLabel":"search","contentMarkdown":"Started"}""");
+        await WaitUntilAsync(state, () => state.BotActivity == "Using search");
+        await Publish("""{"blockId":"s-1","authorRole":"system","authorLabel":"Noe","contentMarkdown":"Worker Docs failed."}""");
+        await WaitUntilAsync(state, () => state.Stream.Any(e => e.EntryId == "s-1"));
+
+        Assert.Null(state.BotActivity);
+        Assert.DoesNotContain(state.Stream, e => e.EntryId == "t-1");
+    }
+
+    [Fact]
     public async Task TokenDelta_ForOtherThreadOrWorkspace_DoesNotLeakIntoFocusedState()
     {
         await using var h = await RealtimeHarness.CreateAsync();

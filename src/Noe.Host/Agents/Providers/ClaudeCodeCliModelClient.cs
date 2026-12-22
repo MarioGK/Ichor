@@ -28,6 +28,24 @@ public sealed class ClaudeCodeCliModelClient(NativeCliAccountHomes homes, Native
 
     protected override bool IncludeSystemPromptInInput => false;
 
+    protected override bool SupportsImages => true;
+
+    /// <summary>Images travel as content blocks of one stream-json user message. Plain prompts stay plain text.</summary>
+    protected override string EncodePrompt(string prompt, IReadOnlyList<NoeContentPart.File> images) =>
+        images.Count == 0 ? prompt : JsonSerializer.Serialize(new
+        {
+            type = "user",
+            message = new
+            {
+                role = "user",
+                content = images.Select(object (image) => new
+                {
+                    type = "image",
+                    source = new { type = "base64", media_type = image.MediaType, data = Convert.ToBase64String(File.ReadAllBytes(image.Path)) },
+                }).Append(new { type = "text", text = prompt }),
+            },
+        }) + "\n";
+
     protected override IReadOnlyList<string> BuildArguments(NoeModelRequest request, string runDirectory)
     {
         // The system prompt goes through a file in the private run directory: argv is world-readable and bounded.
@@ -35,7 +53,8 @@ public sealed class ClaudeCodeCliModelClient(NativeCliAccountHomes homes, Native
         File.WriteAllText(systemFile, SystemPromptOf(request));
         List<string> args =
         [
-            "-p", "--output-format", "stream-json", "--verbose", "--include-partial-messages", "--input-format", "text",
+            "-p", "--output-format", "stream-json", "--verbose", "--include-partial-messages",
+            "--input-format", NativeCliPrompt.ImagesOf(request).Count == 0 ? "text" : "stream-json",
             "--system-prompt-file", systemFile,
             "--tools", "",
             "--strict-mcp-config", "--mcp-config", """{"mcpServers":{}}""",

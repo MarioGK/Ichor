@@ -59,11 +59,20 @@ public sealed class WorkspaceAntigravityLoginTests
                 #!/bin/sh
                 test "$1" = login || exit 2
                 case "$2" in
-                    --status) test -f "$HOME/agy-test-session" ;;
+                    --status)
+                        # A slow wrapper or verbose CLI must not turn a valid session into a failed login.
+                        if test -f "$HOME/slow-status"; then
+                            sleep 2
+                            head -c 262144 /dev/zero >&2
+                            head -c 262144 /dev/zero
+                        fi
+                        test -f "$HOME/agy-test-session"
+                        ;;
                     --no-browser)
                         printf '\n  https://accounts.google.com/o/oauth2/v2/auth?state=test\n\n'
                         IFS= read -r code || exit 3
                         test "$code" = accepted || exit 4
+                        touch "$HOME/slow-status"
                         printf 'signed in\n' > "$HOME/agy-test-session"
                         ;;
                     *) exit 5 ;;

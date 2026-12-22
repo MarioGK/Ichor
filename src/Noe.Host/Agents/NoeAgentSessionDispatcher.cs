@@ -79,7 +79,8 @@ public sealed class NoeAgentSessionDispatcher(
     INoeAgentOwnershipFence fence,
     INoeLiveTranscriptRecorder? transcript = null,
     WorkboardOrchestrationService? workboard = null,
-    LiveToolContextFactory? toolContexts = null) : ISessionBridgeDispatcher
+    LiveToolContextFactory? toolContexts = null,
+    CancellationToken hostStopping = default) : ISessionBridgeDispatcher
 {
     public const long MaxFileBytes = 25 * 1024 * 1024;
     private const string VoicePrompt = "Respond to the attached voice message.";
@@ -182,14 +183,25 @@ public sealed class NoeAgentSessionDispatcher(
             : null;
         Task RequireWriteAsync(CancellationToken token) => fence.RequireAsync(thread, epoch, token);
         var toolContext = toolContexts?.Open(workspace, thread, input.CommandId, !payload.IsPlan, RequireWriteAsync, delegation);
-        var result = await engine.RunAsync(new(workspace, thread, runId, [new NoeChatMessage(NoeChatRole.User, parts)],
-            directory, payload.ProviderId, payload.ModelId, AllowWrites: !payload.IsPlan,
-            RequireWriteAsync: RequireWriteAsync,
-            Observer: observer, ReasoningEffort: payload.Effort, Delegation: delegation, ToolContext: toolContext), CancellationToken.None);
+        NoeRunResult result;
+        try
+        {
+            result = await engine.RunAsync(new(workspace, thread, runId, [new NoeChatMessage(NoeChatRole.User, parts)],
+                directory, payload.ProviderId, payload.ModelId, AllowWrites: !payload.IsPlan,
+                RequireWriteAsync: RequireWriteAsync,
+                Observer: observer, ReasoningEffort: payload.Effort, Delegation: delegation, ToolContext: toolContext), hostStopping);
+        }
+        catch (OperationCanceledException) when (hostStopping.IsCancellationRequested)
+        {
+            return Result(SessionBridgeStatus.Busy, NoeAgentEngine.HostStopping);
+        }
 
         switch (result.Admission)
         {
             case NoeRunAdmission.Busy:
+                return Result(SessionBridgeStatus.Busy, result.Code, result.SessionId);
+            // Busy puts the turn back in the queue. The next process continues it from the journal.
+            case NoeRunAdmission.Accepted when result.Code == NoeAgentEngine.HostStopping:
                 return Result(SessionBridgeStatus.Busy, result.Code, result.SessionId);
             case NoeRunAdmission.Accepted when result.Outcome!.Status == NoeRunStatus.Cancelled:
                 if (transcript is not null) await SafeAsync(() => transcript.RecordCancellationAsync(thread.Value, runId, ct));
@@ -228,7 +240,11 @@ public sealed class NoeAgentSessionDispatcher(
         "no_model_configured" => "Add a model provider under Settings → Models.",
         "workspace_missing" or "thread_workspace_mismatch" => "The workspace for this thread is unavailable.",
         "invalid_audio_attachment" or "invalid_attachment" => "An attachment could not be read.",
-        _ => "The agent could not complete this turn. Check the provider credentials and model, then try again.",
+        nameof(NoeModelErrorKind.Transient) =>
+            "The connection to the model was lost and trying again did not help. Send a message to continue from here.",
+        nameof(NoeModelErrorKind.InvalidRequest) => "The model did not accept this request. Try again without attachments or with another model.",
+        "budget_exceeded" => "This turn reached its budget. Send a message to continue from here.",
+        _ => "The agent could not complete this turn. Try again. If it keeps failing, choose another model.",
     };
 
     public static string? AudioMediaType(string path) => Path.GetExtension(path).ToLowerInvariant() switch

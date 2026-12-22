@@ -226,7 +226,8 @@ public sealed partial class FleetDashboardTests
         {
             [nameof(FleetDashboard.InitialSnapshot)] = FleetDashboard.FromSnapshot(snapshot)
         }));
-        Assert.Contains("Updated 15:30:00 UTC", html);
+        Assert.Contains("Updated 15:30:00", html);
+        Assert.DoesNotContain(" UTC", html);
         Assert.Contains("1 online · 7 active threads", html);
         Assert.Contains("data-server=\"omega\"", html);
         Assert.Contains("Spend this month", html);

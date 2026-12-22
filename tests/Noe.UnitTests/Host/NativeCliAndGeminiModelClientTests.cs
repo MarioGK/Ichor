@@ -306,6 +306,44 @@ public sealed class NativeCliAndGeminiModelClientTests : IDisposable
         Assert.Contains("summarize", stdin);
     }
 
+    [Fact]
+    public async Task PastedImagesReachCodexAndClaude()
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        var image = Path.Combine(_root, "0123abcd");
+        await File.WriteAllBytesAsync(image, [137, 80, 78, 71]);
+        NoeChatMessage[] messages = [new(NoeChatRole.User, [new NoeContentPart.Text("what is this?"),
+            new NoeContentPart.File(image, "image/png", "shot.png")])];
+
+        var codex = FakeCli("codex", """
+            {"type":"item.completed","item":{"id":"i1","type":"agent_message","text":"a cat"}}
+            {"type":"turn.completed","usage":{"input_tokens":1,"output_tokens":1}}
+
+            """);
+        using var codexClient = new CodexCliModelClient(Homes(), Options(codex: codex));
+        await Collect(codexClient, Request("codex-cli", TeamSubscriptionKind.CodexCli, s_teamA, "key", messages));
+        Assert.Equal("--image=" + image, Args(codex)[^2]);
+        Assert.Contains("[attached image 1: 'shot.png']", Fixture(codex, "stdin"));
+
+        var claude = FakeCli("claude", """
+            {"type":"system","subtype":"init","tools":[],"mcp_servers":[],"model":"test-model"}
+            {"type":"result","subtype":"success","is_error":false,"result":"a cat","usage":{"input_tokens":1,"output_tokens":1}}
+
+            """);
+        using var claudeClient = new ClaudeCodeCliModelClient(Homes(), Options(claude: claude));
+        await Collect(claudeClient, Request("claude-code", TeamSubscriptionKind.ClaudeCodeCli, s_teamA, "sk-ant-oat01-a", messages));
+        var args = Args(claude);
+        Assert.Equal("stream-json", args[Array.IndexOf(args, "--input-format") + 1]);
+        using var line = JsonDocument.Parse(Fixture(claude, "stdin"));
+        var content = line.RootElement.GetProperty("message").GetProperty("content");
+        Assert.Equal("iVBORw==", content[0].GetProperty("source").GetProperty("data").GetString());
+        Assert.Contains("what is this?", content[1].GetProperty("text").GetString());
+    }
+
     [Theory]
     [InlineData("{\"noe_tool\":\"search_tool\",\"arguments\":{\"query\":\"audit\"}}", true)]
     [InlineData("{\"noe_tool\":\"execute_tool\",\"arguments\":{}}", false)]

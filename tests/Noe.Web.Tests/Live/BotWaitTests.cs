@@ -53,6 +53,44 @@ public sealed class BotWaitTests : IDisposable
     }
 
     [Fact]
+    public async Task TheBotConversationShowsResultsAndErrorsButNoToolRows()
+    {
+        var context = await OpenAsync();
+        var docs = await DelegateAsync(context, "Docs");
+        for (var i = 0; i < 120; i++) await Recorder.RecordToolAsync("bot", "search", "Completed");
+        await Recorder.RecordToolAsync(docs.Worker, "search", "Completed");
+        await Recorder.RecordTurnErrorAsync(docs.Worker, "run-docs", "Provider quota reached.");
+        await Recorder.RecordTurnErrorAsync("bot", "origin", "The connection was lost.");
+
+        using var scope = _provider.CreateScope();
+        var reader = scope.ServiceProvider.GetRequiredService<Noe.Abstractions.Ui.INoeProjectionReader>();
+        var bot = (await reader.GetChatPageAsync(new("project"), new("bot"), limit: 100))!.Blocks;
+        Assert.Contains(bot, b => b.ContentMarkdown == "Review everything");
+        Assert.Contains(bot, b => b.AuthorRole == "system" && b.ContentMarkdown.Contains("Provider quota reached."));
+        Assert.Contains(bot, b => b.AuthorRole == "error" && b.ContentMarkdown == "The connection was lost.");
+        Assert.DoesNotContain(bot, b => b.AuthorRole == "tool" || b.AuthorLabel == "search");
+        var worker = (await reader.GetChatPageAsync(new("project"), new(docs.Worker), limit: 100))!.Blocks;
+        Assert.Contains(worker, b => b.AuthorRole == "tool" && b.AuthorLabel == "search");
+    }
+
+    [Fact]
+    public async Task ATurnThatContinuesAfterARestartKeepsItsWorkersAndStartsNewOnes()
+    {
+        var docs = await DelegateAsync(await OpenAsync(), "Docs");
+
+        var continued = await OpenAsync(); // Same message, new process.
+        var tests = await DelegateAsync(continued, "Tests");
+        Assert.NotEqual(docs.Worker, tests.Worker);
+
+        var wait = RunAsync(continued, "task_wait", new { });
+        await Recorder.CompleteAssistantMessageAsync(tests.Worker, "run-tests", "Tests pass.");
+        await Task.Delay(100);
+        Assert.False(wait.IsCompleted);
+        await Recorder.CompleteAssistantMessageAsync(docs.Worker, "run-docs", "Docs are fine.");
+        Assert.Equal(2, (await wait.WaitAsync(Limit)).GetProperty("tasks").GetArrayLength());
+    }
+
+    [Fact]
     public async Task OneWaitReturnsEveryResultAndNoneOfThemStartsAnotherTurn()
     {
         var context = await OpenAsync();

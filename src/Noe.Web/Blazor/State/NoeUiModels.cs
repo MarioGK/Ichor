@@ -79,7 +79,7 @@ public sealed record NoeCreateProjectRequest(
 
 public sealed record NoeSendResult(bool Accepted, string? Error = null, AutoCaptureResult? Captures = null);
 
-/// <summary>A composer attachment (file/code snippet or Tier 1 voice snippet).</summary>
+/// <summary>A composer attachment containing a text snippet, voice snippet or uploaded image.</summary>
 public sealed record NoeComposerAttachment(
     string Id,
     string Name,
@@ -88,7 +88,12 @@ public sealed record NoeComposerAttachment(
     string? PlaybackUrl = null,
     string? MediaType = null,
     long SizeBytes = 0,
-    double? DurationSeconds = null);
+    double? DurationSeconds = null,
+    string? UploadId = null,
+    string? Preview = null);
+
+/// <summary>Browser upload receipt and small thumbnail. The original image stays in attachment storage.</summary>
+public sealed record NoePastedImage(string Id, string Name, string MediaType, long SizeBytes, string Preview);
 
 /// <summary>Normalized result of a stopped voice recording, produced by <c>noe-ui.js</c> from <c>noe-voice.js</c>.</summary>
 public sealed record NoeVoiceResult(

@@ -177,7 +177,7 @@ public static class ProjectionViewModelMapper
             : block.AuthorRole.ToLowerInvariant() switch
             {
                 "user" => NoeMessageKind.User,
-                "system" => NoeMessageKind.System,
+                "system" or "tool" or "error" => NoeMessageKind.System,
                 _ => NoeMessageKind.Bot
             };
 

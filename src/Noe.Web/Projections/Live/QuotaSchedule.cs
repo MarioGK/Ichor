@@ -1,4 +1,5 @@
 using System.Globalization;
+using Noe.Web.Blazor.State;
 
 namespace Noe.Web.Projections.Live;
 
@@ -38,29 +39,36 @@ public static class QuotaSchedule
     }
 
     /// <summary>Weekly: two weeks from Sunday, moved a week per step. Session: three days from today, a day per step.</summary>
-    public static QuotaSpan Span(QuotaPaceMode mode, int offset, DateTimeOffset now)
+    public static QuotaSpan Span(QuotaPaceMode mode, int offset, DateTimeOffset now, BrowserTime? browserTime = null)
     {
+        var time = browserTime ?? BrowserTime.Fallback;
         var days = SpanDays(mode);
-        var today = StartOfDay(now);
+        var today = time.Date(now);
         var start = mode == QuotaPaceMode.Weekly
             ? today.AddDays(-(int)today.DayOfWeek + offset * 7)
             : today.AddDays(offset);
-        return new(start, start.AddDays(days), days);
+        return new(time.Boundary(start), time.Boundary(start.AddDays(days)), days);
     }
 
-    public static IReadOnlyList<QuotaColumn> Columns(QuotaPaceMode mode, QuotaSpan span, DateTimeOffset now)
+    public static IReadOnlyList<QuotaColumn> Columns(QuotaPaceMode mode, QuotaSpan span, DateTimeOffset now,
+        BrowserTime? browserTime = null)
     {
+        var time = browserTime ?? BrowserTime.Fallback;
         var slotsPerDay = mode == QuotaPaceMode.Session ? 4 : 1;
         var slotHours = 24 / slotsPerDay;
-        var today = StartOfDay(now);
+        var today = time.Date(now);
+        var first = time.Date(span.Start);
         var columns = new List<QuotaColumn>(span.Days * slotsPerDay);
+        var at = span.Start;
         for (var i = 0; i < span.Days * slotsPerDay; i++)
         {
-            var at = span.Start.AddHours(i * slotHours);
-            var isDayStart = mode != QuotaPaceMode.Session || i % slotsPerDay == 0;
-            columns.Add(new(at, TimeSpan.FromHours(slotHours), isDayStart, StartOfDay(at) == today,
-                at.DayOfWeek is DayOfWeek.Saturday or DayOfWeek.Sunday, Weekdays[(int)at.DayOfWeek],
-                isDayStart ? MonthDay(at) : at.ToString("HH':00'", CultureInfo.InvariantCulture)));
+            var date = first.AddDays(i / slotsPerDay);
+            var isDayStart = i % slotsPerDay == 0;
+            var next = time.Boundary(first.AddDays((i + 1) / slotsPerDay), (i + 1) % slotsPerDay * slotHours);
+            columns.Add(new(at, next - at, isDayStart, date == today,
+                date.DayOfWeek is DayOfWeek.Saturday or DayOfWeek.Sunday, Weekdays[(int)date.DayOfWeek],
+                isDayStart ? time.MonthDay(at) : time.Clock(at)));
+            at = next;
         }
         return columns;
     }
@@ -186,5 +194,4 @@ public static class QuotaSchedule
     public static string MonthDay(DateTimeOffset at) => at.ToUniversalTime().ToString("MMM d", CultureInfo.InvariantCulture);
     public static string Clock(DateTimeOffset at) => at.ToUniversalTime().ToString("HH:mm", CultureInfo.InvariantCulture);
     public static string ShortDateTime(DateTimeOffset at) => at.ToUniversalTime().ToString("MMM d, HH:mm", CultureInfo.InvariantCulture);
-    public static string FullDateTime(DateTimeOffset at) => at.ToUniversalTime().ToString("MMM d, HH:mm 'UTC'", CultureInfo.InvariantCulture);
 }

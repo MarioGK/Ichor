@@ -2,6 +2,7 @@ using System.Text.Json;
 using Microsoft.Extensions.DependencyInjection;
 using Noe.Abstractions.Ui;
 using Noe.Contracts.Ui;
+using Noe.Primitives;
 
 namespace Noe.Web.Projections.Live;
 
@@ -48,7 +49,8 @@ public sealed partial class NoeToolCatalog
                     new CreateWorkItemRequest(ProjectText(args, "title", 200), ProjectText(args, "goal", 4000), AutoSpawn: false), ct));
         if (services.GetService<INoeWorkboardService>() is WorkboardOrchestrationService workboard)
         {
-            if (context.Command is { } command)
+            // Only the bot plans a mission. Its workers report on the steps they were given.
+            if (context.Command is { } command && IsBot(context))
                 yield return new("mission.plan", "Create this request's numbered mission from a heading and newline-separated steps. Returns the existing mission on retries. Use workboard.list first.",
                     """
                     {"type":"object","properties":{"plan":{"type":"string","minLength":1,"maxLength":4000}},"required":["plan"],"additionalProperties":false}
@@ -88,6 +90,22 @@ public sealed partial class NoeToolCatalog
                 {
                     skill.SkillId, skill.Slug, skill.Name, skill.Description, skill.Enabled
                 }));
+        yield return new("skills.read", "Read the full text of a project skill by its slug. Long skills come in parts: pass nextOffset as offset.", """
+            {"type":"object","properties":{"slug":{"type":"string","minLength":1,"maxLength":64},"offset":{"type":"integer","minimum":0}},"required":["slug"]}
+            """, false, async (viewer, args, ct) =>
+            {
+                const int part = 20_000;
+                var slug = ProjectText(args, "slug", 64);
+                var skill = (await services.GetRequiredService<INoeBotIntelligenceService>().ListSkillsAsync(viewer, context.Project, ct))
+                    .FirstOrDefault(s => s.Slug == slug) ?? throw new LiveCommandException("skill_not_found", 404);
+                var offset = args.TryGetProperty("offset", out var from) ? (int)Math.Min(from.GetInt64(), skill.ContentMarkdown.Length) : 0;
+                var end = Math.Min(offset + part, skill.ContentMarkdown.Length);
+                return new
+                {
+                    skill.Slug, skill.Name, skill.Description, skill.Enabled, skill.Revision,
+                    content = skill.ContentMarkdown[offset..end], nextOffset = end < skill.ContentMarkdown.Length ? end : (int?)null
+                };
+            });
         yield return new("decisions.list", "List open decisions and approvals in the current project.", empty, false,
             (viewer, _, ct) =>
             {
@@ -103,6 +121,9 @@ public sealed partial class NoeToolCatalog
                     }, viewer.WorkspaceId.Value, context.Project.Value)));
             });
     }
+
+    private bool IsBot(NoeToolContext context) => services.GetRequiredService<SqliteLiveWorkspaceStore>()
+        .Read(db => db.Thread(context.Thread.Value, context.Workspace)?.Kind == ThreadKind.Bot);
 
     private static string ProjectText(JsonElement arguments, string key, int maximumLength) =>
         arguments.TryGetProperty(key, out var property) && property.ValueKind == JsonValueKind.String &&

@@ -94,6 +94,10 @@ public sealed partial class NoeAppState : IAsyncDisposable
     public IReadOnlyList<string> ChangedFiles { get; private set; } = [];
 
     public IReadOnlyList<NoeStreamEntry> Stream => Volatile.Read(ref _stream);
+
+    /// <summary>The bot's latest step, for example "Using search". Its tool rows are not part of the conversation.</summary>
+    public string? BotActivity { get; private set; }
+
     public IReadOnlyList<NoeToastNotice> Toasts => Volatile.Read(ref _toasts);
 
     public bool IsNavOpen { get; private set; }
@@ -505,8 +509,9 @@ public sealed partial class NoeAppState : IAsyncDisposable
         var body = ComposeBody(text, attachments);
         var audio = attachments?.Where(static a => a.Kind == "audio").ToArray() ?? [];
         var audioUrl = audio.FirstOrDefault()?.PlaybackUrl;
-        if (queuedBlockId is null && string.IsNullOrWhiteSpace(body) && audio.Length == 0)
-            return new NoeSendResult(false, "Type a message or attach a snippet first.");
+        var images = attachments?.Where(static a => a.Kind == "image").ToArray() ?? [];
+        if (queuedBlockId is null && string.IsNullOrWhiteSpace(body) && audio.Length == 0 && images.Length == 0)
+            return new NoeSendResult(false, "Type a message or attach a file first.");
         if (Viewer is not { } viewer || FocusedProject is not { } project)
             return new NoeSendResult(false, "Open a Project Bot first.");
 
@@ -537,11 +542,14 @@ public sealed partial class NoeAppState : IAsyncDisposable
                     // The same durable path as /cmd/threads/{threadId}/messages. SubmitAsync reads the
                     // current primary repo_path and resolves workspace-owned snippets for admission.
                     var voiceSnippetIds = audio.Length == 0 ? null : audio.Select(static a => a.Id).ToArray();
+                    var files = await ResolveComposerImagesAsync(viewer.WorkspaceId, viewer.UserId, project.BotThreadId, images, token).ConfigureAwait(false);
+                    if (files is null)
+                        return SendFailed("An image could not be verified. Remove it and paste it again.");
                     var posted = live.Post(viewer, project.BotThreadId.Value, messageId, messageId, mode, body,
-                        isAside, queuedBlockId, [], true, options with { VoiceSnippetIds = voiceSnippetIds, VoiceTier = voiceTier });
+                        isAside, queuedBlockId, files, true, options with { VoiceSnippetIds = voiceSnippetIds, VoiceTier = voiceTier });
+                    body = posted.Text;
                     if (queuedBlockId is not null)
                     {
-                        body = posted.Text;
                         isAside = posted.Aside;
                         (audioUrl, voiceTier) = live.PostedAudio(viewer, project.BotThreadId, posted.BlockId);
                     }
@@ -576,6 +584,8 @@ public sealed partial class NoeAppState : IAsyncDisposable
                 {
                     if (isQueue || queuedBlockId is not null)
                         return SendFailed("Queued drafts require the live message store.");
+                    if (images.Length > 0)
+                        return SendFailed("This host cannot deliver image attachments. Your draft is still in the composer.");
                     if (audio.Length > 0)
                         return SendFailed("This host cannot deliver voice snippets.");
                     if (!isQueue && !isAside)
@@ -593,6 +603,8 @@ public sealed partial class NoeAppState : IAsyncDisposable
             }
             else if (!isQueue && queuedBlockId is null && Svc<ISeededDemoMutator>() is { } demo)
             {
+                if (images.Length > 0)
+                    return SendFailed("Image attachments require a live chat provider. Your draft is still in the composer.");
                 if (audio.Length > 0)
                     return SendFailed("Voice snippets require a live chat provider.");
                 var block = demo.AppendMessage(project.ProjectId, project.BotThreadId, "user", viewer.DisplayName, body, isAside);
@@ -828,7 +840,11 @@ public sealed partial class NoeAppState : IAsyncDisposable
 
         try
         {
-            await workboard.TriageBrainDumpAsync(viewer, project.ProjectId, missionPrompt, ct).ConfigureAwait(false);
+            if (workboard is WorkboardOrchestrationService orchestration && Svc<LiveWorkspaceMutator>() is not null)
+                await orchestration.EnsureChatMissionAsync(viewer, project.ProjectId, project.BotThreadId,
+                    entryId, missionPrompt, ct, autoSpawn: true).ConfigureAwait(false);
+            else
+                await workboard.TriageBrainDumpAsync(viewer, project.ProjectId, missionPrompt, ct).ConfigureAwait(false);
             await ReloadWorkboardAsync(ct).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
@@ -1592,6 +1608,14 @@ public sealed partial class NoeAppState : IAsyncDisposable
         var voiceTier = Str(payload, "voiceTier");
         var audioUrl = Str(payload, "audioUrl");
         var streaming = !completed && payload.TryGetProperty("isStreaming", out var s) && s.ValueKind == JsonValueKind.True;
+        if (Str(payload, "authorRole") == "tool")
+        {
+            BotActivity = content == "Thinking" || Str(payload, "authorLabel") is not { Length: > 0 } tool ? "Thinking" : "Using " + tool;
+            Notify(NoeStateArea.Stream, id);
+            return;
+        }
+
+        BotActivity = null;
         lock (_gate)
         {
             var index = Array.FindIndex(_stream, e => e.EntryId == id);

@@ -155,7 +155,7 @@
                                     @onclick="() => RestoreAsync(entry.Id)">
                                 <span class="noe-ctx__icon" aria-hidden="true"><NoeIcon Name="clock" Size="NoeSize.Xs" /></span>
                                 <span class="noe-ctx__snippet">@NoeComposerContext.Snippet(entry.Prompt)</span>
-                                <span class="noe-ctx__time noe-faint noe-num">@entry.CreatedAt.ToLocalTime().ToString("HH:mm")</span>
+                                <span class="noe-ctx__time noe-faint noe-num">@LocalTime.Clock(entry.CreatedAt)</span>
                                 @if (selected)
                                 {
                                     <BbKbd Size="KbdSize.Small" Class="noe-ctx__enter" aria-hidden="true">↵</BbKbd>

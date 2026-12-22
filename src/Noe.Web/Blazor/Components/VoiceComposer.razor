@@ -47,9 +47,16 @@
             @foreach (var attachment in _attachments)
             {
                 <BbBadge @key="attachment.Id" Variant="BadgeVariant.Outline" Class="noe-vcomposer__chip noe-motion-rise" data-kind="@attachment.Kind" role="listitem">
-                    <span class="noe-vcomposer__chipicon" aria-hidden="true">
-                        <NoeIcon Name="@NoeComposerContext.ContextIcon(attachment.Name, attachment.Kind)" Size="NoeSize.Xs" />
-                    </span>
+                    @if (attachment.Kind == "image" && attachment.Preview is { } preview)
+                    {
+                        <img src="@preview" alt="@attachment.Name" width="40" height="40" style="object-fit:contain;border-radius:4px" />
+                    }
+                    else
+                    {
+                        <span class="noe-vcomposer__chipicon" aria-hidden="true">
+                            <NoeIcon Name="@NoeComposerContext.ContextIcon(attachment.Name, attachment.Kind)" Size="NoeSize.Xs" />
+                        </span>
+                    }
                     @if (attachment.Kind == "audio")
                     {
                         <span class="noe-voice__snippetlabel">Voice snippet@(attachment.DurationSeconds is { } d ? $" · {d:0.#}s" : null)</span>
@@ -708,7 +715,8 @@
 
     protected override IReadOnlySet<NoeStateArea>? ObservedAreas => Areas;
 
-    private bool CanSend => !_savingModel && !_sending && !_recording && (!string.IsNullOrWhiteSpace(Text) || _attachments.Count > 0);
+    private bool _pastingImages;
+    private bool CanSend => !_pastingImages && !_savingModel && !_sending && !_recording && (!string.IsNullOrWhiteSpace(Text) || _attachments.Count > 0);
 
     private bool IsBotStreaming => IsStreamingOverride ?? (State.BotHasActiveRun || State.Stream.Any(static e => e.IsStreaming));
 
@@ -907,6 +915,8 @@
 
         _self = DotNetObjectReference.Create(this);
         var draft = await InvokeModuleAsync<string?>("/js/noe-ui.js", "bindComposer", TextareaElement, _self, _scope);
+        if (IsCurrent && State.FocusedProject is { } project)
+            await InvokeModuleVoidAsync("/js/composer-images.js", "bindImagePaste", TextareaElement, _self, project.BotThreadId.Value, State.MaxImageBytes);
         if (PickerInitiallyOpen)
             await InvokeModuleVoidAsync("/js/noe-ui.js", "openBotPicker", _pickerId);
         var probe = await InvokeModuleAsync<VoiceProbe?>("/js/noe-ui.js", "voiceProbe");
@@ -1284,6 +1294,69 @@
 
     private const int MaxAttachments = 8;
 
+    [JSInvokable]
+    public int BeginImagePaste(int count)
+    {
+        if (!IsCurrent || _recording || _sending || count <= 0)
+            return 0;
+        if (_pastingImages)
+        {
+            State.ShowToast("info", "Uploading images", "Wait for the current upload to finish before pasting again.");
+            return 0;
+        }
+
+        var slots = Math.Max(0, MaxAttachments - _attachments.Count);
+        if (count > slots)
+            State.ShowToast("warning", "Too many files", $"A message can hold {MaxAttachments} attachments. The extra images were left out.");
+        if (slots == 0)
+            return 0;
+
+        _pastingImages = true;
+        StateHasChanged();
+        return Math.Min(slots, count);
+    }
+
+    [JSInvokable]
+    public void AddPastedImage(NoePastedImage image)
+    {
+        if (!IsCurrent || !_pastingImages)
+            return;
+        if (_attachments.Count >= MaxAttachments)
+        {
+            State.ShowToast("warning", "Too many files", $"A message can hold {MaxAttachments} attachments.");
+            return;
+        }
+        if (string.IsNullOrWhiteSpace(image.Id) || string.IsNullOrWhiteSpace(image.Name)
+            || image.Name.Length > 255 || !NoeAppState.SupportedImageType(image.MediaType)
+            || image.SizeBytes < 12 || image.SizeBytes > State.MaxImageBytes
+            || image.Preview is not { Length: > 0 and <= 24576 }
+            || !image.Preview.StartsWith("data:image/jpeg;base64,", StringComparison.Ordinal))
+        {
+            State.ShowToast("error", "Image not attached", "The uploaded image or preview is invalid. Try pasting it again.");
+            return;
+        }
+
+        _attachments.Add(new NoeComposerAttachment("att-" + Guid.NewGuid().ToString("N")[..10],
+            image.Name, "image", MediaType: image.MediaType, SizeBytes: image.SizeBytes,
+            UploadId: image.Id, Preview: image.Preview));
+        StateHasChanged();
+    }
+
+    [JSInvokable]
+    public void ImagePasteFailed(string message)
+    {
+        if (IsCurrent && _pastingImages)
+            State.ShowToast("error", "Image not attached", message);
+    }
+
+    [JSInvokable]
+    public void EndImagePaste()
+    {
+        _pastingImages = false;
+        if (IsCurrent)
+            StateHasChanged();
+    }
+
     private async Task AttachFilesAsync(InputFileChangeEventArgs e)
     {
         // GetMultipleFiles throws when the picker returned more files than its limit.
@@ -1480,6 +1553,7 @@
         _attachments.Clear();
         Text = string.Empty;
         // First: once the textarea leaves the DOM its reference resolves to null and its window listeners would leak.
+        await InvokeModuleVoidAsync("/js/composer-images.js", "unbindImagePaste", TextareaElement);
         await InvokeModuleVoidAsync("/js/noe-ui.js", "unbindComposer", TextareaElement);
         if (State.ProjectScope != _scope)
             await InvokeModuleVoidAsync("/js/noe-ui.js", "clearDraft", _scope);

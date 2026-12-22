@@ -146,7 +146,7 @@ public sealed partial class BotIntelligenceService(
                     continue;
                 bool learns = LearnIntent().IsMatch(detected.Instruction);
                 string description = (detected.Explicit ? "Captured from chat." : "Draft captured from chat; enable it to run.")
-                    + (detected.TriggerKind == RoutineTriggerKind.Cron ? $" Schedule: {detected.ScheduleExpression} (UTC)." : "");
+                    + (detected.TriggerKind == RoutineTriggerKind.Cron ? $" Schedule: {detected.ScheduleExpression}." : "");
                 var saved = routines.Save(ws, projectId, new CreateRoutineRequest(detected.Name, description, detected.TriggerKind,
                     detected.ScheduleExpression, detected.Instruction, AutoLearnSkills: learns, Enabled: detected.Explicit), routineId: null);
                 if (saved is not null) createdRoutines.Add(saved);
@@ -364,7 +364,7 @@ public sealed partial class BotIntelligenceService(
 
         if (enabledSkills.Count > 0)
         {
-            StringBuilder index = new("Project skills. When a task matches a description, load that skill's SKILL.md and follow it.\n");
+            StringBuilder index = new("Project skills. When a task matches a description, read that skill with the skills.read operation and follow it.\n");
             int shown = 0;
             foreach (var skill in enabledSkills)
             {

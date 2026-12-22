@@ -117,7 +117,8 @@ internal sealed class LiveTranscriptRecorder(SqliteLiveWorkspaceStore store, ISe
                 foreach (var interrupted in result.interrupted)
                     await stream.FinalizeBlockAsync(thread.Workspace, thread.Project, thread.Id, interrupted.Id, interrupted.Text, shutdown);
                 if (result.fresh)
-                    await PublishMessageAsync(stream, thread, new(threadId, block, result.seq, role, author, result.full,
+                    await PublishMessageAsync(stream, thread, new(threadId, block, result.seq,
+                        role == "system" && kind is "tool" or "error" ? kind : role, author, result.full,
                         DateTimeOffset.FromUnixTimeMilliseconds(result.now), thread.Slug, IsStreaming: !final, AccentHex: thread.Accent), shutdown);
                 if (!final)
                     await stream.AppendDeltaAsync(thread.Workspace, thread.Project, thread.Id, block, content!, shutdown);

@@ -52,7 +52,7 @@
                         <span class="noe-snapshot-banner__meta">
                             @if (Snapshot.ExpiresAt is { } expires)
                             {
-                                <NoeIcon Name="timer" Size="NoeSize.Xs" /><text>expires @expires.ToString("yyyy-MM-dd HH:mm 'UTC'", CultureInfo.InvariantCulture)</text>
+                                <NoeIcon Name="timer" Size="NoeSize.Xs" /><text>expires @expires.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)</text>
                             }
                             else
                             {
@@ -210,7 +210,8 @@
         $"{NoeDisplayHelpers.BuildAccentStyle(AccentHex ?? "#3d9cff")};display:flex;flex-direction:column;height:100%;min-height:100dvh;background:var(--noe-bg);color:var(--noe-text);";
 
     private string FrozenIso => Snapshot?.CreatedAt.ToString("O", CultureInfo.InvariantCulture) ?? string.Empty;
-    private string FrozenDisplay => Snapshot?.CreatedAt.ToString("yyyy-MM-dd HH:mm 'UTC'", CultureInfo.InvariantCulture) ?? string.Empty;
+    // This page runs no scripts, so it cannot know the reader's time zone. The date alone does not mislead.
+    private string FrozenDisplay => Snapshot?.CreatedAt.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) ?? string.Empty;
 
     // Defense in depth: always exclude aside blocks even if a caller passes unfiltered data.
     private IReadOnlyList<MessageBlockProjection> PublicBlocks => Snapshot is null

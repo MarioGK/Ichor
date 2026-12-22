@@ -58,6 +58,21 @@ public sealed record NoeRunContext(
 public sealed class NoeAgentLoop(INoeModelClient model, NoeAgentTools tools, NoeAgentSessionStore store,
     NoeAgentCompactor compactor)
 {
+    /// <summary>
+    /// Pauses before a failed model call is repeated. Nothing has run yet at that point, so repeating is safe. The first
+    /// pause also outlasts the moment in which a host restart has already stopped a provider CLI but not this process.
+    /// </summary>
+    internal IReadOnlyList<TimeSpan> RetryDelays { get; init; } =
+        [TimeSpan.FromSeconds(3), TimeSpan.FromSeconds(10), TimeSpan.FromSeconds(30)];
+
+    private bool CanRetry(NoeModelException e, int failures) => e.Kind switch
+    {
+        NoeModelErrorKind.Transient => failures < RetryDelays.Count,
+        // Unclassified, for example a CLI that tried its own tools. One more sample is usually enough.
+        NoeModelErrorKind.Other => failures < Math.Min(1, RetryDelays.Count),
+        _ => false,
+    };
+
     public async Task<NoeRunOutcome> RunAsync(NoeRunContext run, IReadOnlyList<NoeChatMessage> input, CancellationToken ct)
     {
         var session = run.Session;
@@ -66,6 +81,7 @@ public sealed class NoeAgentLoop(INoeModelClient model, NoeAgentTools tools, Noe
         var total = default(NoeAgentUsage);
         var calls = 0;
         var overflowRetried = false;
+        var failures = 0;
         var lastText = new StringBuilder();
         try
         {
@@ -75,7 +91,17 @@ public sealed class NoeAgentLoop(INoeModelClient model, NoeAgentTools tools, Noe
                 DrainSteering(run, session);
                 run.AdoptReadyCompaction?.Invoke();
 
-                var step = await StepAsync(run, specs, ct);
+                Step step;
+                try { step = await StepAsync(run, specs, failures, ct); }
+                catch (NoeModelException e) when (CanRetry(e, failures))
+                {
+                    calls++;
+                    var delay = RetryDelays[failures++];
+                    if (e.RetryAfter is { } wanted && wanted > delay) delay = wanted < TimeSpan.FromMinutes(1) ? wanted : TimeSpan.FromMinutes(1);
+                    await Task.Delay(delay, ct);
+                    continue;
+                }
+                failures = 0;
                 calls++;
                 total += step.Usage;
                 if (step.Overflow)
@@ -168,7 +194,7 @@ public sealed class NoeAgentLoop(INoeModelClient model, NoeAgentTools tools, Noe
 
     private sealed record Step(string Text, List<NoeModelEvent.ToolCall> Calls, NoeAgentUsage Usage, bool Overflow);
 
-    private async Task<Step> StepAsync(NoeRunContext run, IReadOnlyList<NoeToolSpec> specs, CancellationToken ct)
+    private async Task<Step> StepAsync(NoeRunContext run, IReadOnlyList<NoeToolSpec> specs, int failures, CancellationToken ct)
     {
         var request = new NoeModelRequest(run.Endpoint, run.Credential, compactor.SystemPrompt(run),
             run.Session.Messages.ToArray(), specs, run.Limits.MaxOutputTokensPerCall,
@@ -213,9 +239,12 @@ public sealed class NoeAgentLoop(INoeModelClient model, NoeAgentTools tools, Noe
             if (text.Length > 0) store.Append(run.Session, NoeChatMessage.AssistantText(text + "\n\n[interrupted]"));
             throw;
         }
-        catch (NoeModelException)
+        catch (NoeModelException e)
         {
-            if (text.Length > 0) store.Append(run.Session, NoeChatMessage.AssistantText(text + "\n\n[response interrupted]"));
+            if (text.Length > 0 && CanRetry(e, failures))
+                await run.Observer.OnTextDeltaAsync("\n\n[The connection was lost. Trying again.]\n\n", ct);
+            else if (text.Length > 0)
+                store.Append(run.Session, NoeChatMessage.AssistantText(text + "\n\n[response interrupted]"));
             throw;
         }
         finally

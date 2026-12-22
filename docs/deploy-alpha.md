@@ -96,7 +96,18 @@ buildah bud --layers \
 
 ## Publishing changes from the Noe project
 
-In the Noe project, ask the project bot for a change in **Build** mode. The bot can keep plans in `@bot/plans/` outside the Git checkout. When the owner’s turn succeeds, Noe commits the repository files it wrote, pushes the commit to `main`, and reports the revision. The usual CI checks gate the Alpha rollout. A published revision is live when `/_noe/version` matches its first 12 characters and `/_noe/readyz` returns 200.
+**Publishing is off in the server.** Repository work must never run inside the Noe coordination server, and the bot has no other machine to work on yet. `/data/auto-deploy.json` has no effect until that exists. A person commits and pushes the bot's edits.
+
+The rest of this section describes the publishing code for when it runs on a separate machine. In an owner's **Build** turn the bot publishes by itself:
+
+1. Each thread, including every worker, edits its own Git worktree under `/data/worktrees/agents/<thread ID>`. It starts from the latest `main`, so threads work at the same time and never see each other's unfinished files.
+2. `repo_publish` commits all edits of the thread with the bot's message, applies them on top of the latest `main` and pushes. If someone else pushed first, it fetches and tries again. It never force-pushes. Edits that remain when the turn succeeds are published too.
+3. If `main` changed the same lines, the edits move onto the latest `main` with conflict markers. The bot resolves them and publishes again.
+4. `repo_status` shows unpublished edits, the CI result with compiler errors and failed tests, and the `deploy/alpha` status. With `wait` it returns after CI and the deployment have finished. CI results come from the public GitHub API, without a token.
+
+A deployment restarts Noe. A turn that was running goes back to the queue and continues from its journal in the new process. A published revision is live when `/_noe/version` matches its first 12 characters and `/_noe/readyz` returns 200.
+
+The bot has no build or test tool. CI is the check, and only a commit that passes CI is deployed. A commit that fails CI stays on `main` until the bot or a person fixes it.
 
 The installation opts in through `/data/auto-deploy.json`. The service account must own this file and have read access. Keep credentials out of this file and use a repository-specific deploy key with a pinned SSH host.
 
@@ -110,7 +121,9 @@ The installation opts in through `/data/auto-deploy.json`. The service account m
 }
 ```
 
-The checkout must be clean, on `main`, and able to fast-forward to the remote. Noe checks the configured workspace, project, actor, remote and file contents before publishing. Plan mode and failed turns never publish. A paused publication keeps local work. If a push fails, the bot reports the saved commit so the operator can compare it with `origin/main` and resolve the difference without force-pushing. Remove the configuration file to disable publication for future runs.
+Noe checks the workspace, project, actor and remotes before each publication. Plan turns, failed turns and collaborators never publish. Protected paths, such as `.github/workflows/**` and `docker/**`, and edits that contain a workspace credential are refused. The state of the shared checkout does not matter.
+
+A worktree is removed after its work is on `main`. Unpublished work stays there, and the thread's next turn continues with it. Remove the configuration file to disable publication for future runs.
 
 ## Rollback
 

@@ -61,7 +61,8 @@ public sealed partial class WorkboardOrchestrationService
                 worker => store.Write(db => db.Execute("""
                     UPDATE app_worker_resumes SET claimed=2 WHERE worker_id=$1 AND claimed=0
                       AND report_id IN (SELECT message_id FROM app_messages WHERE thread_id=$0)
-                    """, thread.Value, worker.Value))));
+                    """, thread.Value, worker.Value))),
+            board.Delegations(workspace, thread, message.Value));
     }
 
     private sealed record DelegationSource(ProjectId Project, LiveControlActor Actor);
@@ -91,8 +92,14 @@ public sealed class LiveBotDelegation
 
     internal LiveBotDelegation(Func<int, string, string, CancellationToken, Task<WorkItemSummary>> start,
         Func<string, CancellationToken, Task<WorkItemSummary?>> status,
-        Func<ThreadId, CancellationToken, Task<bool>> cancel, LiveBotWait? wait = null)
+        Func<ThreadId, CancellationToken, Task<bool>> cancel, LiveBotWait? wait = null,
+        IReadOnlyList<(int Slot, string Id)>? started = null)
     {
+        foreach (var (slot, id) in started ?? [])
+        {
+            _started.Add(id);
+            _attempts = Math.Max(_attempts, slot);
+        }
         _start = start;
         _status = status;
         _cancel = cancel;

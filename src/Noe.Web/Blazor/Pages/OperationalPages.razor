@@ -302,7 +302,7 @@
                                             <span class="noe-ops__rowicon" data-routing="@e.Routing.ToString().ToLowerInvariant()" aria-hidden="true"><NoeIcon Name="zap" Size="NoeSize.Sm" /></span>
                                             <span class="noe-ops__rowmain"><strong class="noe-blz-mono">@e.EventType</strong><span class="noe-ops__hint">@e.Source · @e.Summary</span></span>
                                             <span class="noe-ops__rowmeta">
-                                                <time class="noe-ops__time noe-blz-mono" datetime="@e.OccurredAt.UtcDateTime.ToString("O", CultureInfo.InvariantCulture)">@e.OccurredAt.UtcDateTime.ToString("MMM d, HH:mm", CultureInfo.InvariantCulture) UTC</time>
+                                                <time class="noe-ops__time noe-blz-mono" datetime="@e.OccurredAt.UtcDateTime.ToString("O", CultureInfo.InvariantCulture)">@LocalTime.ShortDateTime(e.OccurredAt)</time>
                                                 <span id="@eventDomId" class="noe-sr-only">@e.EventId.Value</span>
                                                 <NoeCopyButton Label="@($"Copy event ID {e.EventId.Value}")" Target="@eventDomId" IconOnly="true" Class="noe-ops__copy" />
                                             </span>
@@ -727,11 +727,11 @@
                 s.ActiveThreadCount.ToString(CultureInfo.InvariantCulture)
             })), "noe-sandboxes.csv", "Download the sandbox inventory as CSV"),
         "events" when _events is { RecentEvents.Count: > 0 } ev => (Csv(
-            ["Event ID", "Type", "Source", "Routing", "Summary", "Occurred (UTC)"],
+            ["Event ID", "Type", "Source", "Routing", "Summary", "Occurred"],
             ev.RecentEvents.Select(e => new[]
             {
                 e.EventId.Value, e.EventType, e.Source, e.Routing.ToString(), e.Summary,
-                e.OccurredAt.UtcDateTime.ToString("O", CultureInfo.InvariantCulture)
+                LocalTime.Format(e.OccurredAt, "yyyy-MM-dd HH:mm:ss.fffffff")
             })), "noe-recent-events.csv", "Download recent events as CSV"),
         "analytics" when _analytics is { ModelUsage.Count: > 0 } an => (Csv(
             ["Model", "Usage records", "Input tokens", "Cached input", "Output tokens", "Estimated cost USD"],

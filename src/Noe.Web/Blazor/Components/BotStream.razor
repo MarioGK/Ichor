@@ -136,7 +136,7 @@
                                     }
                                     <span class="noe-tool-group__pill noe-blz-mono">@FormatGroupMeta(group)</span>
                                     <time class="noe-tool-group__time noe-blz-mono" datetime="@group[^1].At.ToString("O", CultureInfo.InvariantCulture)">
-                                        @group[^1].At.UtcDateTime.ToString("HH:mm", CultureInfo.InvariantCulture) UTC
+                                        @LocalTime.Local(group[^1].At).ToString("HH:mm", CultureInfo.InvariantCulture)
                                     </time>
                                 </BbButton>
                             </BbCollapsibleTrigger>
@@ -165,7 +165,7 @@
                                                 <span class="noe-bmsg__avatar" data-author="tool" aria-hidden="true"><NoeIcon Name="@NoeChatIcons.Tool(stepTool)" Size="NoeSize.Xs" /></span>
                                                 <span class="noe-bmsg__author">@step.AuthorLabel</span>
                                                 <span class="noe-tool-group__stepbadge noe-blz-mono" data-tool="@stepTool">@stepTool</span>
-                                                <time class="noe-bmsg__time" datetime="@step.At.ToString("O", CultureInfo.InvariantCulture)">@step.At.UtcDateTime.ToString("HH:mm", CultureInfo.InvariantCulture) UTC</time>
+                                                <time class="noe-bmsg__time" datetime="@step.At.ToString("O", CultureInfo.InvariantCulture)">@LocalTime.Local(step.At).ToString("HH:mm", CultureInfo.InvariantCulture)</time>
                                             </header>
                                             <NoeMarkdownCodeView Markdown="@step.ContentMarkdown" Streaming="false" />
                                         </article>
@@ -209,7 +209,7 @@
                                         {
                                             <span class="noe-bmsg__role" data-author="@author.Kind">@roleLabel</span>
                                         }
-                                        <time class="noe-bmsg__time" datetime="@entry.At.ToString("O", CultureInfo.InvariantCulture)">@entry.At.UtcDateTime.ToString("HH:mm", CultureInfo.InvariantCulture) UTC</time>
+                                        <time class="noe-bmsg__time" datetime="@entry.At.ToString("O", CultureInfo.InvariantCulture)">@LocalTime.Local(entry.At).ToString("HH:mm", CultureInfo.InvariantCulture)</time>
                                         @if (entry.VoiceTier is { } tier)
                                         {
                                             <span class="noe-bmsg__voice">via @tier</span>
@@ -274,6 +274,12 @@
                                 break;
                         }
                     }
+                }
+                @if (Activity is { } activity)
+                {
+                    <p class="noe-stream__activity" role="status">
+                        <NoeIcon Name="loader-circle" Size="NoeSize.Xs" Class="noe-chat-spin" /><span>@activity…</span>
+                    </p>
                 }
             </div>
 
@@ -410,7 +416,25 @@
 
     protected override IReadOnlySet<NoeStateArea>? ObservedAreas => Areas;
 
-    private IReadOnlyList<NoeStreamEntry> Entries => Items ?? State.Stream;
+    // Workers report their result as a message, so their status pulses would only repeat it here.
+    private IReadOnlyList<NoeStreamEntry> Entries
+    {
+        get
+        {
+            if (Items is not null)
+                return Items;
+            var stream = State.Stream;
+            if (!ReferenceEquals(stream, _source))
+                (_source, _entries) = (stream, [.. stream.Where(static e => e.Kind != NoeStreamEntryKind.WorkerPulse)]);
+            return _entries;
+        }
+    }
+
+    private IReadOnlyList<NoeStreamEntry>? _source;
+    private IReadOnlyList<NoeStreamEntry> _entries = [];
+
+    /// <summary>What the bot does while it writes nothing. Null when it is idle or its answer is streaming.</summary>
+    private string? Activity => Items is null && !HasStreamingEntry && State.BotHasActiveRun ? State.BotActivity ?? "Working" : null;
 
     private bool HasStreamingEntry => Entries.Any(static e => e.IsStreaming);
 

@@ -19,7 +19,7 @@ public sealed class AntigravityCliModelClient(NativeCliAccountHomes homes, Nativ
     protected override string ExecutableSetting => Options.AntigravityExecutable;
     protected override bool IncludeSystemPromptInInput => true;
 
-    protected override string EncodePrompt(string prompt) =>
+    protected override string EncodePrompt(string prompt, IReadOnlyList<NoeContentPart.File> images) =>
         JsonSerializer.Serialize(new { @event = "user", message = new { content = prompt } }) + "\n";
 
     protected override bool IsSupportedModelId(string model) =>

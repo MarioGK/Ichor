@@ -155,7 +155,7 @@ public sealed class NoeAgentSessionStore(string root)
             {
                 if (answered.Contains(call.Id)) continue;
                 var result = new NoeChatMessage(NoeChatRole.Tool,
-                    [new NoeContentPart.ToolResult(call.Id, "Interrupted before this tool ran.", true)]);
+                    [new NoeContentPart.ToolResult(call.Id, "Interrupted by a restart. The tool may have run. Check its effect before you repeat it.", true)]);
                 messages.Insert(j++, result);
                 added.Add(result);
             }

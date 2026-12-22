@@ -159,7 +159,8 @@ public abstract class NativeCliModelClient : INoeModelClient, IDisposable
 
         var home = Homes.EnsureHome(workspace, Cli);
         var observeFrame = ObserveFrames(workspace, secret);
-        var prompt = await NativeCliPrompt.RenderAsync(request, IncludeSystemPromptInInput, ct).ConfigureAwait(false);
+        var images = SupportsImages ? NativeCliPrompt.ImagesOf(request) : [];
+        var prompt = await NativeCliPrompt.RenderAsync(request, IncludeSystemPromptInInput, images, ct).ConfigureAwait(false);
 
         await _gate.WaitAsync(ct).ConfigureAwait(false);
         string? runDir = null;
@@ -198,7 +199,7 @@ public abstract class NativeCliModelClient : INoeModelClient, IDisposable
             stderr = ReadBoundedAsync(process.StandardError, Options.MaxStderrBytes);
             try
             {
-                await process.StandardInput.WriteAsync(EncodePrompt(prompt).AsMemory(), ct).ConfigureAwait(false);
+                await process.StandardInput.WriteAsync(EncodePrompt(prompt, images).AsMemory(), ct).ConfigureAwait(false);
                 await process.StandardInput.FlushAsync(ct).ConfigureAwait(false);
                 process.StandardInput.Close();
             }
@@ -426,7 +427,10 @@ public abstract class NativeCliModelClient : INoeModelClient, IDisposable
             ? secret is null && Homes.AntigravitySignedIn(executable, workspace)
             : secret is not null || Homes.HasLogin(workspace, Cli);
 
-    protected virtual string EncodePrompt(string prompt) => prompt;
+    protected virtual string EncodePrompt(string prompt, IReadOnlyList<NoeContentPart.File> images) => prompt;
+
+    /// <summary>True when this client hands the images of <see cref="NativeCliPrompt.ImagesOf"/> to its CLI.</summary>
+    protected virtual bool SupportsImages => false;
 
     protected virtual bool IsSupportedModelId(string model) => IsModelId(model);
 
@@ -436,7 +440,8 @@ public abstract class NativeCliModelClient : INoeModelClient, IDisposable
 
     private static bool IsNoeTool(string name) => name is
         "search_tool" or "explain_tool" or "execute_tool" or
-        "read_file" or "list_files" or "search" or "write_file" or "edit_file";
+        "read_file" or "list_files" or "search" or "write_file" or "edit_file" or "delete_file" or
+        "repo_status" or "repo_publish";
 
     private static NoeToolSpec[] NoeToolOffers(NoeModelRequest request) =>
         request.Tools.Where(t => IsNoeTool(t.Name)).ToArray();
@@ -670,7 +675,16 @@ internal static class NativeCliErrors
 /// <summary>Renders the provider-neutral history as one text prompt for a CLI.</summary>
 internal static class NativeCliPrompt
 {
-    public static async Task<string> RenderAsync(NoeModelRequest request, bool includeSystem, CancellationToken ct)
+    private const int MaxImages = 8;
+
+    /// <summary>The newest images of the conversation in reading order. Older ones are only named.</summary>
+    public static IReadOnlyList<NoeContentPart.File> ImagesOf(NoeModelRequest request) =>
+        request.Messages.SelectMany(m => m.Parts).OfType<NoeContentPart.File>()
+            .Where(f => NativeMedia.IsImage(f) && new FileInfo(f.Path) is { Exists: true, Length: > 0 and <= NativeMedia.MaxFileBytes })
+            .TakeLast(MaxImages).ToArray();
+
+    public static async Task<string> RenderAsync(NoeModelRequest request, bool includeSystem,
+        IReadOnlyList<NoeContentPart.File> images, CancellationToken ct)
     {
         var sb = new StringBuilder();
         if (includeSystem)
@@ -711,7 +725,9 @@ internal static class NativeCliPrompt
                             .Append(result.Content).Append('\n');
                         break;
                     case NoeContentPart.File file:
-                        sb.Append(await FileTextAsync(file, ct).ConfigureAwait(false)).Append('\n');
+                        var image = images.TakeWhile(i => !ReferenceEquals(i, file)).Count();
+                        sb.Append(image < images.Count ? $"[attached image {image + 1}: '{file.Name}']"
+                            : await FileTextAsync(file, ct).ConfigureAwait(false)).Append('\n');
                         break;
                 }
             }

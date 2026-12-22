@@ -21,6 +21,13 @@ A project bot starts up to 10 workers with `delegate_task` in a build turn. It n
 
 A turn has no step limit. It ends when the bot stops calling tools or someone stops it. Long turns summarize their own older steps when the model's context window fills.
 
+## Skills
+
+A skill is a saved procedure of one project. Every bot turn lists the names and descriptions of the enabled skills.
+
+- `skills.list` lists all skills. `skills.read` returns the text of one by its `slug`. A long skill comes in parts: pass `nextOffset` as `offset`.
+- `skills.save` creates a skill or replaces the one with the same `slug`. To improve a skill, read it first and send the complete new text, up to 32,000 characters. Only a workspace owner's build turn can save.
+
 ## Working with other projects
 
 A project bot can bring in the bots of other projects in the same workspace.
@@ -39,4 +46,4 @@ Limits:
 - Stopping the sender's turn, or taking over or settling its thread, drops the answers it is waiting for. The other bot finishes the work it already started.
 - A bot that a person has taken over accepts no new requests. Requests already waiting are delivered after handback.
 - The answer is the bot's final reply for that turn. If it delegated to workers and did not use `task_wait`, the reply can arrive before they finish.
-- If automatic deployment is configured for the receiving project, edits made by a `command` from an owner's conversation are published like any other build turn.
+- Edits made by a `command` are not published. Publishing is off in the server, see [deploying to Alpha](deploy-alpha.md).

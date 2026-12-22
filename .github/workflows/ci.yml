@@ -54,7 +54,7 @@ jobs:
           node-version: "24"
 
       - name: Validate Python scripts
-        run: python3 -m py_compile scripts/check-licenses.py scripts/check-owners.py scripts/check-closure.py scripts/generate-notices.py
+        run: python3 -m py_compile scripts/check-licenses.py scripts/check-owners.py scripts/check-closure.py scripts/generate-notices.py scripts/report-test-failures.py
 
       - name: Validate OWNERS.toml registry
         run: python3 scripts/check-owners.py --validate-only
@@ -178,6 +178,10 @@ jobs:
 
       - name: Run Integration tests
         run: dotnet test tests/Noe.IntegrationTests/Noe.IntegrationTests.csproj --configuration Release --no-build --logger "trx;LogFileName=integration-tests.trx"
+
+      - name: Annotate failed tests
+        if: failure()
+        run: python3 scripts/report-test-failures.py
 
   build:
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
