@@ -18,9 +18,9 @@
 
 Switch or create workspaces from the menu at the top of the sidebar (or `g 1`–`g 9` and `g c`). Open **Settings → Models** at the bottom of the sidebar. An owner can connect a provider and select defaults for the current workspace. A new workspace starts without a provider. See the [homelab guide](docs/quickstart-homelab.md) for CLI account setup.
 
-The native runtime streams model replies and can list, search, read and edit project files. Plan mode does not change project files. In a project that publishes itself, an owner's bot also has a full shell on the connected servers, for example to build and test. See [shell commands](docs/deploy-alpha.md#shell-commands). See the [T3 Code feature inventory](docs/t3-feature-parity.md) for supported features and remaining gaps.
+The native runtime streams model replies and can list, search, read and edit project files. An owner's bot also has a full shell on the connected servers, for example to build and test. See [shell commands](docs/deploy-alpha.md#shell-commands). Project files, Git and terminals live on those servers too. The Noe host itself only keeps the state and a copy of the files. See [where project files live](docs/architecture.md#where-project-files-live). See the [T3 Code feature inventory](docs/t3-feature-parity.md) for supported features and remaining gaps.
 
-**Reconnect and restore.** The live host keeps personal drafts, the selected pane and up to 60 recent completed messages in `ui-state.db`, scoped to the workspace, user and project. It coalesces edits over 750 ms. A sudden disconnect can lose the last edits. It skips sensitive draft content and never reopens a terminal automatically. Sidebar preferences live in `thread-prefs.db`. The transcript cache is replaced by the authoritative conversation after reconnecting.
+**Reconnect and restore.** The live host keeps personal drafts, the selected pane and up to 60 recent completed messages in `ui-state.db`, scoped to the workspace, user and project. It coalesces edits over 750 ms. A sudden disconnect can lose the last edits. It skips sensitive draft content. Terminals stay open on their server, and the page shows them again. Sidebar preferences live in `thread-prefs.db`. The transcript cache is replaced by the authoritative conversation after reconnecting.
 
 ## Five Foundations
 

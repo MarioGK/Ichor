@@ -75,6 +75,7 @@
             if (!_lifetime.IsCancellationRequested) _matches = results;
         }
         catch (OperationCanceledException) when (_lifetime.IsCancellationRequested) { }
+        catch (ProjectUnavailableException ex) { State.ShowToast("warning", "Search is not available", ex.Message); }
         finally { _searching = false; }
     }
 

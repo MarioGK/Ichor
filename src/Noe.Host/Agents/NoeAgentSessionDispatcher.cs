@@ -41,15 +41,11 @@ public sealed record NoeAgentCommandPayload(
 public interface INoeAgentThreadDirectory
 {
     WorkspaceId? GetWorkspace(ThreadId thread);
-
-    /// <summary>The thread's repository, or null when it has none. False when the thread does not exist.</summary>
-    bool TryGetRepository(ThreadId thread, out string? repository);
 }
 
-public sealed class LiveAgentThreadDirectory(LiveWorkspaceMutator live, SqliteLiveWorkspaceStore store) : INoeAgentThreadDirectory
+public sealed class LiveAgentThreadDirectory(LiveWorkspaceMutator live) : INoeAgentThreadDirectory
 {
     public WorkspaceId? GetWorkspace(ThreadId thread) => live.ThreadWorkspace(thread);
-    public bool TryGetRepository(ThreadId thread, out string? repository) => store.TryGetThreadRepository(thread, out repository);
 }
 
 /// <summary>Checks, inside the writer, that this node still owns the thread at the admitted epoch.</summary>
@@ -182,9 +178,6 @@ public sealed class NoeAgentSessionDispatcher(
             if (files.Count == 0) return Result(SessionBridgeStatus.Failed, "prompt_required");
             text = VoicePrompt;
         }
-        if (!threads.TryGetRepository(thread, out var repository)) return await RejectAsync("workspace_missing");
-        var directory = repository ?? engine.Store.ScratchDirectory(workspace);
-        if (repository is null) Directory.CreateDirectory(directory);
 
         List<NoeContentPart> parts = [new NoeContentPart.Text(text), .. files];
         var observer = transcript is null ? null : new TranscriptObserver(transcript, thread.Value, runId);
@@ -195,7 +188,7 @@ public sealed class NoeAgentSessionDispatcher(
         Task RequireWriteAsync(CancellationToken token) => fence.RequireAsync(thread, epoch, token);
         var toolContext = toolContexts?.Open(workspace, thread, input.CommandId, !payload.IsPlan, RequireWriteAsync, delegation);
         var result = await engine.RunAsync(new(workspace, thread, runId, [new NoeChatMessage(NoeChatRole.User, parts)],
-            directory, payload.ProviderId, payload.ModelId, AllowWrites: !payload.IsPlan,
+            payload.ProviderId, payload.ModelId, AllowWrites: !payload.IsPlan,
             RequireWriteAsync: RequireWriteAsync,
             Observer: observer, ReasoningEffort: payload.Effort, Delegation: delegation, ToolContext: toolContext), CancellationToken.None);
 
@@ -260,9 +253,9 @@ public sealed class NoeAgentSessionDispatcher(
                 $"The model {(model is null ? "" : model + " ")}is not available from {provider}. Choose another model or check Settings → Models.",
             "provider_not_configured" => "The provider chosen for this turn is no longer connected. Choose another model or check Settings → Models.",
             "no_model_configured" => "Add a model provider under Settings → Models.",
-            "workspace_missing" or "thread_workspace_mismatch" => "The workspace for this thread is unavailable.",
+            "workspace_missing" => "The workspace for this thread is unavailable.",
             "journal_corrupt" => $"The saved history of this thread cannot be read. Start a new thread. {SeeLogs}",
-            NoeAgentEngine.RepositoryUnavailable => "The server that holds this project's repository is unavailable, so nothing was changed. Check it on the Fleet page, then try again.",
+            NoeAgentEngine.RepositoryUnavailable => "The project files could not be opened on a server, so nothing was changed. Check the servers on the Fleet page, then try again.",
             "invalid_audio_attachment" or "invalid_attachment" => "An attachment could not be read.",
             nameof(NoeModelErrorKind.Transient) =>
                 "The connection to the model was lost and trying again did not help. Send a message to continue from here.",

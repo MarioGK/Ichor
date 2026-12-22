@@ -6,8 +6,10 @@ using Noe.Host.Hosting;
 using Noe.Primitives;
 using Noe.Sandboxes.Agent37;
 using Noe.Web.Endpoints;
+using Noe.Web.Features.Projects;
 using Noe.Web.Fleet;
 using Noe.Web.Projections.Live;
+using Noe.Web.Pty;
 
 namespace Noe.Host.Agents.Servers;
 
@@ -17,16 +19,20 @@ public static class ServerEndpoints
     internal static string PackageFile => Path.Combine(AppContext.BaseDirectory, "worker", "noe-worker.tar.gz");
 
     /// <summary>
-    /// Places every model call and project file tool on connected servers. A model client that is already registered
-    /// (tests) is kept.
+    /// Places every model call on connected servers. A model client that is already registered (tests) is kept.
     /// </summary>
-    public static IServiceCollection AddNoeServers(this IServiceCollection services)
+    public static IServiceCollection AddNoeServers(this IServiceCollection services, string dataFolder, TimeSpan patience)
     {
         services.TryAddSingleton(_ => NativeCliOptions.FromEnvironment());
         services.TryAddSingleton(sp => new ServerPool(null, sp.GetService<TimeProvider>(), sp.GetService<ILogger<ServerPool>>()));
+        services.TryAddSingleton(sp => new ProjectCheckouts(sp.GetRequiredService<ServerPool>(), dataFolder,
+            sp.GetRequiredService<LiveProjectRepoStore>().Find, patience, sp.GetService<ILogger<ProjectCheckouts>>()));
+        services.TryAddSingleton(sp => new ServerProjects(sp.GetRequiredService<ServerPool>(), sp.GetRequiredService<ProjectCheckouts>(), dataFolder,
+            sp.GetRequiredService<LiveProjectRepoStore>().Find, sp.GetService<ILogger<ServerProjects>>()));
+        services.TryAddSingleton<IProjectServer>(sp => sp.GetRequiredService<ServerProjects>());
+        services.TryAddSingleton<IProjectTerminals>(sp => sp.GetRequiredService<ServerProjects>());
         services.TryAddEnumerable(ServiceDescriptor.Singleton<INoeShutdownHook, CloseServersHook>());
         services.TryAddSingleton<IThreadServers>(sp => sp.GetRequiredService<ServerPool>());
-        services.TryAddSingleton<IProjectFileRunner>(sp => new ServerFileTools(sp.GetRequiredService<ServerPool>()));
         services.TryAddSingleton(sp =>
         {
             var homes = sp.GetRequiredService<NativeCliAccountHomes>();

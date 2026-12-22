@@ -79,7 +79,7 @@ public sealed class TokenUseIntegrationTests(ITestOutputHelper output)
         output.WriteLine(await host.DescribeBotChatAsync(project));
         foreach (string journal in Directory.EnumerateFiles(host.DataDir, project.BotThreadId.Value + ".jsonl", SearchOption.AllDirectories))
             output.WriteLine($"refused repeats: {Regex.Count(await File.ReadAllTextAsync(journal), "This is the same result as before")}");
-        Assert.True(File.Exists(Path.Combine(project.RepoPath, "result.txt")), "The turn ended before its work was done.");
+        Assert.True(File.Exists(Path.Combine(host.ProjectFolder(project), "result.txt")), "The turn ended before its work was done.");
     }
 
     private async Task PrintAsync(RealNoeHostHarness host, CreatedProjectHandle project)

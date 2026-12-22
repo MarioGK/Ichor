@@ -139,10 +139,11 @@ public sealed class RealHostIntegrationTests
             var git = scope.ServiceProvider.GetRequiredService<INoeProjectGitService>();
 
             var listA = await files.ListFilesAsync(host.Viewer, testA.ProjectId);
-            Assert.Contains(listA, f => f.EndsWith("README.md", StringComparison.Ordinal));
-            Assert.Contains("Primary service A.", await files.ReadFileAsync(host.Viewer, testA.ProjectId, "testa/README.md") ?? "");
+            Assert.True(listA.Problem is null, listA.Problem);
+            Assert.Contains(listA.Paths, f => f.EndsWith("README.md", StringComparison.Ordinal));
+            Assert.Contains("Primary service A.", await files.ReadFileAsync(host.Viewer, testA.ProjectId, "primary/README.md") ?? "");
 
-            Assert.True(await files.WriteFileAsync(host.Viewer, testA.ProjectId, "testa/integration-note.txt", "written-via-file-service\n"));
+            Assert.True(await files.WriteFileAsync(host.Viewer, testA.ProjectId, "primary/integration-note.txt", "written-via-file-service\n"));
             var reposA = await git.ListRepositoriesAsync(host.Viewer, testA.ProjectId);
             var primaryA = Assert.Single(reposA, r => r.IsPrimary);
             Assert.True(primaryA.Available);

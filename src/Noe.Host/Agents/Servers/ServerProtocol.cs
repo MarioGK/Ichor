@@ -25,15 +25,12 @@ internal static class ServerProtocol
         Fail = "fail", Draining = "draining";
 
     // Coordinator to server.
-    public const string Model = "model", File = "file", Repository = "repository", Shell = "shell", Blob = "blob", Cancel = "cancel";
+    public const string Model = "model", Repository = "repository", Shell = "shell", Blob = "blob", Cancel = "cancel";
 
     // Both ways, inside a repository call.
     public const string Pipe = "pipe";
 
     public const int MaxFrameBytes = 96 * 1024 * 1024;
-
-    /// <summary>Larger files are listed but not sent. The file tools refuse to read them anyway.</summary>
-    public const long MaxSyncedFileBytes = 4 * 1024 * 1024;
 
     public static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web)
     {
@@ -94,8 +91,9 @@ internal readonly record struct ServerFrame(string Type, long Call, JsonElement 
 }
 
 /// <param name="Shell">Missing on a server that cannot run commands. It would ignore a <see cref="ServerProtocol.Shell"/> message.</param>
+/// <param name="Checkouts">It can hold the files of projects. That needs Git.</param>
 internal sealed record WorkerHello(int Protocol, string Version, string Os, string Arch, int Cores, IReadOnlyList<NativeCliKind> Clis,
-    IReadOnlyList<HostedProject>? Projects = null, WorkerShellInfo? Shell = null);
+    IReadOnlyList<HostedProject>? Projects = null, WorkerShellInfo? Shell = null, bool Checkouts = false);
 
 /// <summary>A project whose repository this server clones and publishes.</summary>
 internal sealed record HostedProject(string Workspace, string Project);
@@ -123,23 +121,3 @@ internal sealed record ModelCall(NoeModelEndpoint Endpoint, string SystemPrompt,
 
 /// <summary>A sign-in file written into the call's own private home, relative to that home.</summary>
 internal sealed record CallLogin(NativeCliKind Cli, string Path, string Content);
-
-/// <summary>
-/// One file tool on a copy of the project. <paramref name="Manifest"/> is the id of a <see cref="FileManifest"/> blob, so
-/// the server only asks for files it does not have yet.
-/// </summary>
-internal sealed record FileCall(string Tree, string Manifest, string Tool, string Arguments, bool AllowWrites,
-    IReadOnlyList<string>? WriteScope);
-
-/// <summary>The result of a file tool. A write returns the new content as payload, and the coordinator stores it.</summary>
-internal sealed record FileCallResult(string Content, bool IsError, bool Wrote = false, string? ReplacedId = null);
-
-internal sealed record FileManifest(IReadOnlyList<FileEntry> Files)
-{
-    public byte[] ToBytes() => JsonSerializer.SerializeToUtf8Bytes(this, ServerProtocol.Json);
-}
-
-/// <param name="P">Path relative to the root, with forward slashes.</param>
-/// <param name="H">Content id, or <see langword="null"/> for a file that is too large to send.</param>
-/// <param name="S">Size in bytes. Only set without an id.</param>
-internal sealed record FileEntry(string P, string? H, long S = 0);

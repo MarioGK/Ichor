@@ -45,7 +45,6 @@ public sealed record NoeRunRequest(
     ThreadId Thread,
     string RunId,
     IReadOnlyList<NoeChatMessage> Input,
-    string WorkingDirectory,
     string? ProviderKey = null,
     string? ModelId = null,
     bool AllowWrites = false,
@@ -101,8 +100,11 @@ public sealed class NoeAgentEngine(
 
     public NoeAgentSessionStore Store => store;
 
-    /// <summary>The connected servers. They hold the repository of a project that publishes itself.</summary>
+    /// <summary>The connected servers.</summary>
     internal Servers.ServerPool? Servers { get; init; }
+
+    /// <summary>Finds the project files on them.</summary>
+    internal Servers.ProjectCheckouts? Checkouts { get; init; }
 
     private sealed class ThreadSlot
     {
@@ -244,6 +246,13 @@ public sealed class NoeAgentEngine(
         Never print secrets, tokens or credentials. Be concise and say what you changed.
         """;
 
+    /// <summary>Shown for a run without project files.</summary>
+    private const string NoDirectory = "none";
+
+    private static string FilesPrompt(Agents.Servers.ServerRepository files) =>
+        $"The project files are on {files.Server.Name}. All threads of this project work in the same folder, so files can change while you work and existing changes may not be yours." +
+        (files.Siblings.Count == 0 ? "" : $" The project's other repositories are next to it: {string.Join(", ", files.Siblings)}.");
+
     private static string PublishingPrompt(bool canPublish, bool hasShell) => """
         This project publishes itself. You work in a private checkout of the latest main, so other threads do not see your edits until they are on main.
         Follow AGENTS.md in the project root where it applies to you.
@@ -258,7 +267,7 @@ public sealed class NoeAgentEngine(
     private static string? WithoutSecrets(string? text, string[] secrets) =>
         secrets.Where(s => s.Length > 0).Aggregate(text, (current, secret) => current?.Replace(secret, "[redacted]", StringComparison.Ordinal));
 
-    /// <summary>The project publishes itself, but no connected server can open its repository.</summary>
+    /// <summary>No connected server can open the project files.</summary>
     public const string RepositoryUnavailable = "repository_unavailable";
 
     /// <summary>Run one turn to completion. Busy when the thread already has a run.</summary>
@@ -301,11 +310,8 @@ public sealed class NoeAgentEngine(
                 new(admission, request.RunId, slot.Session?.SessionId, code);
 
             if (_suspend.IsCancellationRequested) return Fail("suspended", NoeRunAdmission.Suspended);
-            if (!Directory.Exists(request.WorkingDirectory)) return Fail("workspace_missing");
             var session = slot.Session is { } cached && cached.Workspace == request.Workspace
                 ? cached : store.Load(request.Workspace, request.Thread);
-            if (session is not null && !SamePath(session.WorkingDirectory, request.WorkingDirectory))
-                return Fail("thread_workspace_mismatch");
 
             // A completed journal receipt stays valid even if its subscription has since changed.
             if (session is not null && session.LastRunId == request.RunId)
@@ -334,7 +340,7 @@ public sealed class NoeAgentEngine(
             var (provider, chosen, error) = Select(providers, request.ProviderKey, request.ModelId, session);
             if (error is not null) return Fail(error) with { ProviderKey = provider?.ProviderKey, ProviderName = provider?.DisplayName };
 
-            session ??= store.Create(request.Workspace, request.Thread, provider!.ProviderKey, chosen!, request.WorkingDirectory);
+            session ??= store.Create(request.Workspace, request.Thread, provider!.ProviderKey, chosen!);
             SetSlotSession(slot, session);
             AdoptReadyCompaction(slot, session);
             // The outbox redelivers a run that a restart cut short. Continue it from the last journaled step.
@@ -370,23 +376,22 @@ public sealed class NoeAgentEngine(
                 Path.GetDirectoryName(store.Root)!, request.Workspace, project) : null;
             using var starting = CancellationTokenSource.CreateLinkedTokenSource(run.Cancel.Token, _suspend.Token);
             var secrets = providers.Select(p => p.Credential.Value).OfType<string>().ToArray();
-            await using var remote = await OpenRepositoryAsync(request, secrets, starting.Token).ConfigureAwait(false);
+            await using var remote = await OpenRepositoryAsync(request, secrets, publishing: false, starting.Token).ConfigureAwait(false);
             if (remote is not null) remote.HasSteering = () => !unread.IsEmpty;
-            // The session stays bound to the project checkout. Only this turn's files live in the thread's worktree.
-            var directory = remote?.Directory ?? request.WorkingDirectory;
+            var directory = remote?.Directory ?? NoDirectory;
             // The shell checks this again before each command.
             var owner = remote is not null && await request.ToolContext!.AuthorizeAsync(starting.Token).ConfigureAwait(false) is { Role: WorkspaceRole.Owner };
             var shell = !owner || remote is null || Servers is null ? null
-                : new Servers.ServerShell(Servers, request.ToolContext!, remote.Server, directory, request.RunId) { HasSteering = () => !unread.IsEmpty, Used = resumed };
+                : new Servers.ServerShell(Servers, request.ToolContext!, remote, request.RunId) { HasSteering = () => !unread.IsEmpty, Used = resumed };
             var authority = new NoeToolAuthority(directory, request.AllowWrites,
                 request.RequireWriteAsync ?? (static _ => Task.CompletedTask),
                 secrets, request.WriteScope, request.Delegation, request.ToolContext, botRoot) {
-                    Remote = remote, Shell = shell, Thread = request.Thread, Workspace = request.Workspace
+                    Remote = remote, Shell = shell
                 };
             var accountPool = Providers.NoeAccountLoadBalancer.ResolvePool(providers, provider, chosen!);
             var context = new NoeRunContext(session, provider.Endpoint(chosen!), provider.Credential,
                 SystemPrompt(directory, request.AllowWrites, request.ToolContext is not null, botRoot is not null, request.Delegation is not null, shell?.Prompt())
-                    + (remote is not null ? "\n" + PublishingPrompt(remote.CanPublish, shell is not null) : ""), authority,
+                    + (remote is null ? "" : "\n" + (remote.Publishes ? PublishingPrompt(remote.CanPublish, shell is not null) : FilesPrompt(remote))), authority,
                 request.Observer ?? NullAgentObserver.Instance, request.Limits ?? DefaultLimits, run.Steering, request.PinnedMemory,
                 request.ReasoningEffort, () => AdoptReadyCompaction(slot, session),
                 accountPool, provider.LoadBalanceStrategy, resumed, _suspend.Token);
@@ -503,12 +508,13 @@ public sealed class NoeAgentEngine(
     }
 
     /// <summary>
-    /// Open the repository of a project that publishes itself. Null for every other project. The pool gives a server
-    /// time to connect again, which a turn that continues after a restart needs.
+    /// Open the project files on a server. Null for a run without a project. The pool gives a server time to connect again,
+    /// which a turn that continues after a restart needs.
     /// </summary>
-    private async Task<Servers.ServerRepository?> OpenRepositoryAsync(NoeRunRequest request, string[] secrets, CancellationToken ct) =>
+    /// <param name="publishing">Only for a project that publishes itself.</param>
+    private async Task<Servers.ServerRepository?> OpenRepositoryAsync(NoeRunRequest request, string[] secrets, bool publishing, CancellationToken ct) =>
         Servers is { } pool && request.ToolContext is { } tools && tools.Workspace == request.Workspace
-            ? await Agents.Servers.ServerRepository.OpenAsync(pool, Path.GetDirectoryName(store.Root)!, tools, request.WriteScope, secrets, ct).ConfigureAwait(false)
+            ? await Agents.Servers.ServerRepository.OpenAsync(pool, publishing ? null : Checkouts, Path.GetDirectoryName(store.Root)!, tools, request.WriteScope, secrets, ct).ConfigureAwait(false)
             : null;
 
     /// <summary>
@@ -522,7 +528,7 @@ public sealed class NoeAgentEngine(
         try
         {
             var secrets = (await ResolveProvidersAsync(request.Workspace, live.Token).ConfigureAwait(false)).Select(p => p.Credential.Value).OfType<string>().ToArray();
-            await using var remote = await OpenRepositoryAsync(request, secrets, live.Token).ConfigureAwait(false);
+            await using var remote = await OpenRepositoryAsync(request, secrets, publishing: true, live.Token).ConfigureAwait(false);
             if (remote is null) return null;
             var status = await remote.PublishRemainingAsync(live.Token).ConfigureAwait(false);
             if (status is not null && request.Observer is { } observer) await observer.OnTextDeltaAsync("\n\n" + status, ct).ConfigureAwait(false);
@@ -534,10 +540,6 @@ public sealed class NoeAgentEngine(
             return null;
         }
     }
-
-    private static bool SamePath(string a, string b) =>
-        string.Equals(Path.TrimEndingDirectorySeparator(Path.GetFullPath(a)),
-            Path.TrimEndingDirectorySeparator(Path.GetFullPath(b)), StringComparison.Ordinal);
 
     // UI checks must work before the first token and between tool calls without loading the journal.
     public bool HasActiveRun(WorkspaceId workspace, ThreadId thread) =>
@@ -650,7 +652,7 @@ public sealed class NoeAgentEngine(
                 if (error is not null) return false;
                 var accountPool = Providers.NoeAccountLoadBalancer.ResolvePool(providers, provider!, chosen!);
                 context = new(session, provider!.Endpoint(chosen!), provider.Credential,
-                    SystemPrompt(session.WorkingDirectory, false), NoeToolAuthority.ReadOnly(session.WorkingDirectory),
+                    SystemPrompt(NoDirectory, false), NoeToolAuthority.ReadOnly(NoDirectory),
                     NullAgentObserver.Instance, new(), PinnedMemory: pinnedMemory,
                     AccountPool: accountPool, LoadBalanceStrategy: provider.LoadBalanceStrategy);
                 snapshot = compactor.Capture(context);

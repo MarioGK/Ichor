@@ -30,13 +30,13 @@ public static class NoeWebPtyServiceCollectionExtensions
         return services;
     }
 
-    /// <summary>Opt in to a host process. Writable host access requires a verified instance administrator.</summary>
-    public static IServiceCollection AddNoeLocalWebPty(this IServiceCollection services, Action<PtyTicketOptions>? configure = null)
+    /// <summary>Terminals on the servers of projects. The host registers an <see cref="IProjectTerminals"/>.</summary>
+    public static IServiceCollection AddNoeProjectWebPty(this IServiceCollection services, Action<PtyTicketOptions>? configure = null)
     {
         services.AddNoeWebPty(configure);
         services.TryAddSingleton<DefaultPtyAccessAuthorizer>();
-        services.Replace(ServiceDescriptor.Singleton<IPtyAccessAuthorizer, LocalPtyAccessAuthorizer>());
-        services.Replace(ServiceDescriptor.Singleton<IPtySessionBridge, LocalHostPtySessionBridge>());
+        services.Replace(ServiceDescriptor.Singleton<IPtyAccessAuthorizer, ProjectTerminalAuthorizer>());
+        services.Replace(ServiceDescriptor.Singleton<IPtySessionBridge, ProjectPtySessionBridge>());
         return services;
     }
 

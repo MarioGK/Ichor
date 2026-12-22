@@ -41,7 +41,7 @@ public sealed class ServerWorkIntegrationTests
     {
         string haiku = LiveDualModelFactAttribute.ValidateApprovedModel(RealNoeHostHarness.RepoRoot, "claude", RealNoeHostHarness.HaikuModel);
         string luna = LiveDualModelFactAttribute.ValidateApprovedModel(RealNoeHostHarness.RepoRoot, "codex", RealNoeHostHarness.LunaModel);
-        await using var host = await RealNoeHostHarness.StartAsync();
+        await using var host = await RealNoeHostHarness.StartAsync(serverPatienceSeconds: 15);
         await host.OnboardOwnerAsync();
         await host.ConfigureHaikuAndLunaSubscriptionsAsync(haiku, luna);
         host.SeedIsolatedWorkspaceCliCredentials();
@@ -83,8 +83,8 @@ public sealed class ServerWorkIntegrationTests
             var page = await host.WaitForBotIdleWithAssistantReplyAsync(projects[i], minAssistantMessages: 1);
             Assert.Contains(((i + 1) * 1111).ToString(System.Globalization.CultureInfo.InvariantCulture),
                 string.Join("\n", page.Blocks.Where(b => b.AuthorRole == "assistant").Select(b => b.ContentMarkdown)), StringComparison.Ordinal);
-            Assert.Contains("STATE=new", await File.ReadAllTextAsync(Path.Combine(projects[i].RepoPath, "value.txt")), StringComparison.Ordinal);
-            Assert.False(File.Exists(Path.Combine(projects[i].RepoPath, "remove-me.txt")),
+            Assert.Contains("STATE=new", await File.ReadAllTextAsync(Path.Combine(host.ProjectFolder(projects[i]), "value.txt")), StringComparison.Ordinal);
+            Assert.False(File.Exists(Path.Combine(host.ProjectFolder(projects[i]), "remove-me.txt")),
                 "remove-me.txt is still there:\n" + string.Join("\n---\n", page.Blocks.Select(b => $"[{b.AuthorRole}] {b.ContentMarkdown}")));
         }
 
@@ -110,7 +110,7 @@ public sealed class ServerWorkIntegrationTests
         await host.PinProjectBotModelAsync(project.Slug, RealNoeHostHarness.ClaudeProviderKey, haiku);
 
         string origin = Path.Combine(host.ReposDir, "origin.git");
-        await RealNoeHostHarness.RunGitAsync(host.ReposDir, ["clone", "--quiet", "--bare", project.RepoPath, origin]);
+        await RealNoeHostHarness.RunGitAsync(host.ReposDir, ["clone", "--quiet", "--bare", project.SourcePath, origin]);
         await WriteJsonAsync(Path.Combine(host.DataDir, "auto-deploy.json"), new { workspace = host.WorkspaceId.Value, project = project.ProjectId.Value });
 
         // A server says which projects it publishes when it connects. server-1 publishes none.
@@ -132,7 +132,7 @@ public sealed class ServerWorkIntegrationTests
         Assert.True((await RealNoeHostHarness.RunGitAsync(origin, ["ls-tree", "--name-only", "main"])).Contains("published.txt", StringComparison.Ordinal),
             "Nothing was pushed:\n" + transcript);
         Assert.Contains(token, await RealNoeHostHarness.RunGitAsync(origin, ["show", "main:published.txt"]), StringComparison.Ordinal);
-        Assert.False(File.Exists(Path.Combine(project.RepoPath, "published.txt")), "The host's own checkout was edited.");
+        Assert.False(File.Exists(Path.Combine(project.SourcePath, "published.txt")), "The host's own checkout was edited.");
 
         // Everything is on main, so no worktree remains and the next turn may use any server.
         Assert.False(Directory.Exists(Path.Combine(folder, "worktrees", project.BotThreadId.Value)));

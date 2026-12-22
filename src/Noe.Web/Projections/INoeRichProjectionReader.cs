@@ -12,7 +12,7 @@ public interface INoeRichProjectionReader : INoeProjectionReader
     SeededChatEnrichment? GetChatEnrichment(ThreadId threadId);
     SeededNeedsYouMeta? GetNeedsYouMeta(RequestId requestId);
     IReadOnlyList<SeededThreadNavProjection> GetThreadNavItems(ProjectId? projectId = null);
-    SeededSidePaneDetail GetSidePaneDetail(ThreadId threadId);
+    Task<SeededSidePaneDetail> GetSidePaneDetailAsync(ThreadId threadId, CancellationToken ct = default);
     IReadOnlyList<SeededMeshPeer> GetMeshPeers();
     SeededSandboxCostBreakdown GetSandboxCostBreakdown();
     IReadOnlyList<SeededWebhookDelivery> GetWebhookDeliveries();

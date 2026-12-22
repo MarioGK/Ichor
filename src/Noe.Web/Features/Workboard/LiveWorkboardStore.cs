@@ -324,7 +324,7 @@ public sealed class LiveWorkboardStore
     {
         var aliases = Targets(item.TargetRepoAliases, repos);
         var scope = repos.Where(r => aliases.Length == 0 ? r.IsPrimary : aliases.Contains(r.Alias))
-            .Select(r => new { r.Alias, r.LocalPath, r.DefaultBranch });
+            .Select(r => new { r.Alias, Folder = LiveProjectRepoStore.FolderOf(r), r.DefaultBranch });
         string? folder = aliases.Length > 1 ? Id("task") : null;
         var thread = Id("thr");
         var block = Id("blk");

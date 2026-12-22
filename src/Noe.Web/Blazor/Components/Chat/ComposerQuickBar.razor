@@ -35,7 +35,7 @@
             {
                 var token = "@" + repo.Alias;
                 <BbButton @key="repo.RepoId" Variant="ButtonVariant.Ghost" Size="ButtonSize.Small" Class="noe-blz-touch noe-vcomposer__qchip"
-                          title="@repo.LocalPath" OnClick="() => OnInsertToken.InvokeAsync(token)">
+                          title="@repo.Source" OnClick="() => OnInsertToken.InvokeAsync(token)">
                     <NoeIcon Name="folder-git-2" Size="NoeSize.Xs" />
                     <span class="noe-blz-mono">@token</span>
                     <span class="noe-faint noe-vcomposer__qbranch"><NoeIcon Name="git-branch" Size="NoeSize.Xs" />@repo.DefaultBranch</span>

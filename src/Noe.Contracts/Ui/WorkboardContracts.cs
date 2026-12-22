@@ -17,6 +17,7 @@ public enum WorkItemStatus
 /// A Git repository attached to a multi-repo Project.
 /// Each Project may own 0..N attached repositories while keeping exactly 1 Project Bot.
 /// </summary>
+/// <param name="LocalPath">A folder of this host that was imported. Empty when servers clone <paramref name="RemoteUrl"/>.</param>
 public sealed record ProjectRepoSummary(
     string RepoId,
     ProjectId ProjectId,
@@ -25,7 +26,11 @@ public sealed record ProjectRepoSummary(
     string? RemoteUrl,
     string DefaultBranch,
     bool IsPrimary,
-    DateTimeOffset CreatedAt);
+    DateTimeOffset CreatedAt)
+{
+    /// <summary>Where the repository came from, for people.</summary>
+    public string Source => RemoteUrl ?? LocalPath;
+}
 
 /// <summary>
 /// Durable checklist item managed by a Project Bot (Live Mission Checklist — zero Kanban).
@@ -73,6 +78,7 @@ public sealed record ProjectBotDigest(
     int NeedsYouCount,
     long Revision);
 
+/// <param name="LocalPath">A Git address that servers clone, or a folder on this host that is imported once.</param>
 public sealed record AttachProjectRepoRequest(
     string Alias,
     string LocalPath,

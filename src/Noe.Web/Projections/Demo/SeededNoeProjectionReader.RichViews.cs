@@ -69,8 +69,8 @@ public sealed partial class SeededNoeProjectionReader
                 MessageCount: 0, project.UpdatedAt, Children: [])).ToArray();
     }
 
-    public SeededSidePaneDetail GetSidePaneDetail(ThreadId threadId) =>
-        GetSidePaneDetailCore(projectId: null, threadId);
+    public Task<SeededSidePaneDetail> GetSidePaneDetailAsync(ThreadId threadId, CancellationToken ct = default) =>
+        Task.FromResult(GetSidePaneDetailCore(projectId: null, threadId));
 
     /// <summary>Returns side-pane detail strictly scoped to <c>(projectId, threadId)</c>, excluding aside excerpts.</summary>
     public SeededSidePaneDetail GetSidePaneDetail(ProjectId projectId, ThreadId threadId) =>

@@ -29,9 +29,6 @@ internal sealed partial class BotAutoDeploy : IAsyncDisposable
 
     private static readonly TimeSpan LockTimeout = TimeSpan.FromMinutes(5);
 
-    // Worktrees share one object store and its refs. LockAsync holds this only for the Git commands, never for a whole turn.
-    private static readonly SemaphoreSlim Gate = new(1, 1);
-
     private readonly NoeToolContext _context;
     private readonly PublishedProject _target;
     private readonly string _checkout;
@@ -97,13 +94,10 @@ internal sealed partial class BotAutoDeploy : IAsyncDisposable
     {
         using (await LockAsync(ct))
         {
-            if (!Directory.Exists(_checkout))
+            if (await CloneAsync(_checkout, _target.Origin, ct) is { Ok: false } failed)
             {
-                // Cloned next to its place first, so an interrupted clone is never mistaken for a repository.
-                var repos = Directory.CreateDirectory(Path.GetDirectoryName(_checkout)!).FullName;
-                var partial = Path.Combine(repos, "clone-" + Guid.NewGuid().ToString("N"));
-                if (!Succeeded(await RunAsync(repos, CloneTimeout, ct, "clone", "--quiet", "--no-tags", "--", _target.Origin, partial))) return;
-                Directory.Move(partial, _checkout);
+                Succeeded(failed);
+                return;
             }
             if (!await ValidTargetAsync(ct))
             {
@@ -112,6 +106,9 @@ internal sealed partial class BotAutoDeploy : IAsyncDisposable
             }
             if (CanPublish) await _context.RequireWriteAsync(ct);
             var remote = await FetchAsync(_checkout, ct);
+            // The panels show the clone while a thread has no worktree. Local changes of a person stay.
+            if (remote is not null && await GitAsync(_checkout, ct, "symbolic-ref", "--quiet", "HEAD") == "refs/heads/main")
+                await GitAsync(_checkout, ct, "merge", "--quiet", "--ff-only", remote);
             if (await IsWorktreeAsync(ct) && await IsHalfMadeAsync(ct))
                 await GitAsync(_checkout, ct, "worktree", "remove", "--force", "--force", "--", _worktree);
             if (await IsWorktreeAsync(ct))
@@ -131,6 +128,34 @@ internal sealed partial class BotAutoDeploy : IAsyncDisposable
             _ready = Succeeded(await RunAsync(_checkout, LocalTimeout, ct, "worktree", "add", "--quiet", "--detach", "--", _worktree, remote));
         }
     }
+
+    /// <summary>Null when the clone is already there.</summary>
+    private static async Task<NoeGitProcessResult?> CloneAsync(string checkout, string origin, CancellationToken ct)
+    {
+        if (Directory.Exists(checkout)) return null;
+        // Cloned next to its place first, so an interrupted clone is never mistaken for a repository.
+        var repos = Directory.CreateDirectory(Path.GetDirectoryName(checkout)!).FullName;
+        var partial = Path.Combine(repos, "clone-" + Guid.NewGuid().ToString("N"));
+        var result = await RunAsync(repos, CloneTimeout, ct, "clone", "--quiet", "--no-tags", "--", origin, partial);
+        if (result.Ok) Directory.Move(partial, checkout);
+        return result;
+    }
+
+    /// <summary>The clone, for the panels of a person.</summary>
+    /// <exception cref="IOException">It could not be made.</exception>
+    internal static async Task<string> OpenCloneAsync(string folder, PublishedProject target, CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(target.Origin) || !SafeName().IsMatch(target.Project)) throw new IOException("The project is not set up on this server.");
+        var checkout = Path.Combine(Path.GetFullPath(folder), "repos", target.Project);
+        if (Directory.Exists(checkout)) return checkout;
+        using var held = await LockCloneAsync(checkout, LockTimeout, ct);
+        if (await CloneAsync(checkout, target.Origin, ct) is { Ok: false } failed) throw new IOException(Credentials().Replace(NoeGitCli.Summarize(failed), "//"));
+        return checkout;
+    }
+
+    /// <summary>The worktree of a thread, if it has one.</summary>
+    internal static string? FindWorktree(string folder, string thread) =>
+        SafeName().IsMatch(thread) && Path.Combine(Path.GetFullPath(folder), "worktrees", thread) is var path && Directory.Exists(path) ? path : null;
 
     internal void Track() => _wrote = true;
 
@@ -292,37 +317,11 @@ internal sealed partial class BotAutoDeploy : IAsyncDisposable
         catch (Exception ex) when (IsGitFailure(ex)) { }
     }
 
-    /// <summary>
-    /// The Git commands of one turn at a time. After an update the old worker finishes its turns next to the new one, so the
-    /// lock is also a file that both open. The system frees it when a process dies.
-    /// </summary>
-    private async Task<IDisposable> LockAsync(CancellationToken ct)
-    {
-        await Gate.WaitAsync(ct);
-        try
-        {
-            Directory.CreateDirectory(Path.GetDirectoryName(_checkout)!);
-            for (var started = TimeProvider.System.GetTimestamp(); ;)
-            {
-                try { return new Lock(new FileStream(_checkout + ".lock", FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None)); }
-                catch (IOException) when (TimeProvider.System.GetElapsedTime(started) < LockTimeout) { await Task.Delay(100, ct); }
-            }
-        }
-        catch
-        {
-            Gate.Release();
-            throw;
-        }
-    }
+    /// <summary>The Git commands of one turn at a time. Worktrees share one object store and its refs.</summary>
+    private Task<IDisposable> LockAsync(CancellationToken ct) => LockCloneAsync(_checkout, LockTimeout, ct);
 
-    private sealed class Lock(FileStream file) : IDisposable
-    {
-        public void Dispose()
-        {
-            file.Dispose();
-            Gate.Release();
-        }
-    }
+    internal static Task<IDisposable> LockCloneAsync(string checkout, TimeSpan patience, CancellationToken ct) =>
+        Servers.MachineLock.AcquireAsync(checkout + ".lock", patience, ct);
 
     private async Task<bool> ValidTargetAsync(CancellationToken ct) =>
         await GitAsync(_checkout, ct, "remote", "get-url", "origin") == _target.Origin &&

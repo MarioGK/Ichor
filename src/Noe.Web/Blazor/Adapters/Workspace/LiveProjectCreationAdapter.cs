@@ -131,7 +131,7 @@ public sealed partial class LiveProjectCreationAdapter(
                         summary.ProjectId,
                         new AttachProjectRepoRequest(
                             Alias: repo.Alias,
-                            LocalPath: repo.LocalPath,
+                            LocalPath: repo.Source,
                             RemoteUrl: null,
                             DefaultBranch: repo.Branch,
                             IsPrimary: i == 0),
@@ -353,15 +353,15 @@ public sealed partial class LiveProjectCreationAdapter(
             if (!seenAliases.Add(alias))
                 throw new ArgumentException($"Duplicate repository alias '{alias}'.", nameof(repositories));
 
-            var localPath = (draft.LocalPath ?? string.Empty).Trim();
-            if (localPath.Length is 0 or > MaxPathLength || HasControlChar(localPath) || localPath.Contains("..", StringComparison.Ordinal))
-                throw new ArgumentException($"Invalid repository local path for alias '{alias}'.", nameof(repositories));
+            var source = (draft.Source ?? string.Empty).Trim();
+            if (source.Length is 0 or > MaxPathLength || HasControlChar(source) || source.Contains("..", StringComparison.Ordinal))
+                throw new ArgumentException($"Invalid Git address or folder for alias '{alias}'.", nameof(repositories));
 
             var branch = string.IsNullOrWhiteSpace(draft.Branch) ? "main" : draft.Branch.Trim();
             if (branch.Length > MaxBranchLength || HasControlChar(branch))
                 throw new ArgumentException($"Invalid repository branch for alias '{alias}'.", nameof(repositories));
 
-            result.Add(new NormalizedRepo(alias, localPath, branch));
+            result.Add(new NormalizedRepo(alias, source, branch));
         }
 
         return result;
@@ -378,7 +378,7 @@ public sealed partial class LiveProjectCreationAdapter(
         return false;
     }
 
-    private sealed record NormalizedRepo(string Alias, string LocalPath, string Branch);
+    private sealed record NormalizedRepo(string Alias, string Source, string Branch);
 
     private sealed record ProjectCreatedPayload(
         string ProjectId,

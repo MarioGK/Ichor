@@ -42,6 +42,7 @@ public sealed class RestartJourneyTests
 
         // Luna sometimes gives up on a chain of tool calls, also without a restart. Only Haiku sets the pace.
         await WaitForHaikuStepsAsync(1);
+        Assert.Empty(host.ProgramsOfHost());
         await host.CrashAsync();
 
         // Nobody touches the threads from here on.
@@ -55,7 +56,7 @@ public sealed class RestartJourneyTests
             var answer = Assert.Single(page.Blocks, b => b.AuthorRole == "assistant" && !string.IsNullOrWhiteSpace(b.ContentMarkdown));
             if (project == testB) continue;
             Assert.True(answer.ContentMarkdown.Contains(code, StringComparison.Ordinal), $"{project.Name} answered: {answer.ContentMarkdown}");
-            Assert.Equal(code, (await File.ReadAllTextAsync(Path.Combine(project.RepoPath, "result.txt"))).Trim());
+            Assert.Equal(code, (await File.ReadAllTextAsync(Path.Combine(host.ProjectFolder(project), "result.txt"))).Trim());
         }
 
         // Only the crash used up a delivery attempt.

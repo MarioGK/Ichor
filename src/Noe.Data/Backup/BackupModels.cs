@@ -18,7 +18,8 @@ public enum BackupArtifactKind
     AttachmentCas,
     UpstreamStore,
     GitBundle,
-    VaultMetadata
+    VaultMetadata,
+    ProjectCopy
 }
 
 /// <summary>

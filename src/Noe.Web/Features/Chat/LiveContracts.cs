@@ -7,7 +7,7 @@ public sealed record LiveChatAttachment(string Name, string ContentType, long Si
 
 public sealed record LiveChatTurnRequest(
     string WorkspaceId, string ProjectId, string ProjectSlug, string ThreadId, string UserId,
-    string UserName, string Text, string MessageId, string? ClientCommandId, string? RepoPath, string Mode = "send",
+    string UserName, string Text, string MessageId, string? ClientCommandId, string Mode = "send",
     IReadOnlyList<LiveChatAttachment>? Attachments = null,
     string? ProviderId = null, string? ModelId = null, string? ReasoningEffort = null,
     string? InteractionMode = null, IReadOnlyList<string>? AudioFilePaths = null);

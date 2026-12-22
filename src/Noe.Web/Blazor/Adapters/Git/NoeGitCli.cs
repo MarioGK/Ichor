@@ -26,8 +26,12 @@ public static class NoeGitCli
         "GIT_EXTERNAL_DIFF", "GIT_PAGER", "GIT_EDITOR"
     ];
 
+    /// <param name="environment">Set after the redirecting variables are cleared.</param>
+    /// <param name="input">Standard input. Empty by default.</param>
+    /// <param name="output">Receives the whole standard output instead of the result.</param>
     public static async Task<NoeGitProcessResult> RunAsync(string workingDirectory, IReadOnlyList<string> arguments,
-        TimeSpan timeout, CancellationToken ct, bool readOnly = false)
+        TimeSpan timeout, CancellationToken ct, bool readOnly = false, IReadOnlyDictionary<string, string>? environment = null,
+        Stream? input = null, Stream? output = null, int maxOutputBytes = MaxOutputBytes)
     {
         ct.ThrowIfCancellationRequested();
         var start = new ProcessStartInfo("git")
@@ -60,14 +64,17 @@ public static class NoeGitCli
             start.Environment["GIT_SSH_COMMAND"] = "ssh -o BatchMode=yes";
         if (readOnly)
             start.Environment["GIT_OPTIONAL_LOCKS"] = "0";
+        foreach (var (name, value) in environment ?? new Dictionary<string, string>())
+            start.Environment[name] = value;
 
         using var deadline = new CancellationTokenSource(timeout);
         using var stop = CancellationTokenSource.CreateLinkedTokenSource(ct, deadline.Token);
         using var process = Process.Start(start) ?? throw new InvalidOperationException("Cannot start git.");
-        process.StandardInput.Close();
-        var stdout = DrainAsync(process.StandardOutput.BaseStream, stop.Token);
-        var stderr = DrainAsync(process.StandardError.BaseStream, stop.Token);
-        var completion = Task.WhenAll(stdout, stderr, process.WaitForExitAsync());
+        var stdin = FeedAsync(process.StandardInput, input, stop.Token);
+        var stdout = output is null ? DrainAsync(process.StandardOutput.BaseStream, maxOutputBytes, stop.Token)
+            : CopyAsync(process.StandardOutput.BaseStream, output, stop.Token);
+        var stderr = DrainAsync(process.StandardError.BaseStream, MaxOutputBytes, stop.Token);
+        var completion = Task.WhenAll(stdin, stdout, stderr, process.WaitForExitAsync());
         int code;
         try
         {
@@ -84,12 +91,30 @@ public static class NoeGitCli
             code = 124;
         }
 
-        var (output, outTruncated) = await stdout;
+        var (text, truncated) = await stdout;
         var (error, _) = await stderr;
-        return new NoeGitProcessResult(code, output, error, outTruncated);
+        return new NoeGitProcessResult(code, text, error, truncated);
     }
 
-    private static async Task<(string Text, bool Truncated)> DrainAsync(Stream stream, CancellationToken token)
+    private static async Task FeedAsync(StreamWriter stdin, Stream? input, CancellationToken token)
+    {
+        try
+        {
+            if (input is not null) await input.CopyToAsync(stdin.BaseStream, token);
+            stdin.Close();
+        }
+        // Git may exit before it has read everything. Its exit code says whether that is a problem.
+        catch (Exception ex) when (ex is IOException || ex is OperationCanceledException && token.IsCancellationRequested) { }
+    }
+
+    private static async Task<(string Text, bool Truncated)> CopyAsync(Stream stream, Stream output, CancellationToken token)
+    {
+        try { await stream.CopyToAsync(output, token); }
+        catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+        return ("", false);
+    }
+
+    private static async Task<(string Text, bool Truncated)> DrainAsync(Stream stream, int limit, CancellationToken token)
     {
         using var captured = new MemoryStream();
         var buffer = new byte[8192];
@@ -99,7 +124,7 @@ public static class NoeGitCli
             int count;
             while ((count = await stream.ReadAsync(buffer, token)) > 0)
             {
-                var keep = Math.Min(count, MaxOutputBytes - (int)captured.Length);
+                var keep = Math.Min(count, limit - (int)captured.Length);
                 captured.Write(buffer, 0, keep);
                 truncated |= keep < count;
             }

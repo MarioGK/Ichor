@@ -1,16 +1,11 @@
-using System.Runtime.CompilerServices;
 using System.Text.RegularExpressions;
 using System.Xml;
 using System.Xml.Linq;
-using Microsoft.Extensions.Caching.Memory;
-using Noe.Contracts.Ui;
 using Noe.Policy.Engine;
-using Noe.Primitives;
-using Noe.Web.Projections.Live;
 
-namespace Noe.Web.Blazor.Adapters;
+namespace Noe.Web.Features.Projects;
 
-public sealed partial class LiveProjectFileService
+public sealed partial class ProjectWork
 {
     private const int IconBytes = 128 * 1024;
     private static readonly string[] ConventionalIcons =
@@ -25,9 +20,6 @@ public sealed partial class LiveProjectFileService
     private static readonly string[] FallbackIcons =
         ["web/favicon.png", "static/favicon.svg", "static/favicon.ico", "static/favicon.png", "src/lib/assets/favicon.svg"];
     private static readonly string[] IconSources = ["index.html", "public/index.html", "src/index.html", "web/index.html"];
-    // Attached to the singleton store: this service is scoped, and every page load is a new scope.
-    private static readonly ConditionalWeakTable<SqliteLiveWorkspaceStore, MemoryCache> IconCaches = new();
-    private MemoryCache ProjectIcons => IconCaches.GetValue(store, static _ => new(new MemoryCacheOptions { SizeLimit = 128 }));
     private static readonly Regex HtmlLink = new("""<!--.*?(?:-->|\z)|<link\b(?:[^"'<>]|"[^"]*"|'[^']*')*>""",
         RegexOptions.IgnoreCase | RegexOptions.Singleline, TimeSpan.FromMilliseconds(100));
     private static readonly Regex HtmlAttribute = new("""\s+(rel|href)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))""",
@@ -35,38 +27,27 @@ public sealed partial class LiveProjectFileService
     private static readonly Regex SafeLocalUrl = new("""^url\(\s*#[A-Za-z_][A-Za-z0-9_.-]*\s*\)$""",
         RegexOptions.IgnoreCase, TimeSpan.FromMilliseconds(100));
 
-    public Task<string?> ReadProjectIconAsync(ViewerContext viewer, ProjectId project, CancellationToken ct = default) =>
-        Task.Run(() => ReadProjectIcon(viewer, project, ct), ct);
-
-    private string? ReadProjectIcon(ViewerContext viewer, ProjectId project, CancellationToken ct)
+    /// <summary>The project's own icon as a data address, or null.</summary>
+    private string? ReadIcon(CancellationToken ct)
     {
-        var key = (viewer.WorkspaceId, project);
-        if (ProjectIcons.TryGetValue(key, out string? cached)) return cached;
-        var repos = Repositories(viewer, project).Where(r => r.Alias != "drive").OrderByDescending(r => r.IsPrimary).Take(4);
-        foreach (var repo in repos)
+        foreach (var folder in _folders.OrderByDescending(f => f.IsPrimary).Take(4))
         {
-            foreach (var path in ConventionalIcons.Concat(DeclaredIcons(repo)).Concat(FallbackIcons))
+            foreach (var path in ConventionalIcons.Concat(DeclaredIcons(folder)).Concat(FallbackIcons))
             {
                 ct.ThrowIfCancellationRequested();
                 if (!ValidPath(path) || ProtectedPathEvaluator.Default.IsProtected(path, out _)) continue;
-                var bytes = ReadIconCandidate(repo, path);
-                if (bytes is null || Mime(path, bytes) is not { } mime) continue;
-                var icon = $"data:{mime};base64,{Convert.ToBase64String(bytes)}";
-                ProjectIcons.Set(key, icon, new MemoryCacheEntryOptions
-                    { Size = 1, AbsoluteExpirationRelativeToNow = TimeSpan.FromMinutes(10) });
-                return icon;
+                var bytes = ReadIconCandidate(folder, path);
+                if (bytes is not null && Mime(path, bytes) is { } mime) return $"data:{mime};base64,{Convert.ToBase64String(bytes)}";
             }
         }
-        ProjectIcons.Set<string?>(key, null, new MemoryCacheEntryOptions
-            { Size = 1, AbsoluteExpirationRelativeToNow = TimeSpan.FromMinutes(1) });
         return null;
     }
 
-    private static byte[]? ReadIconCandidate(ProjectRepoSummary repo, string path)
+    private static byte[]? ReadIconCandidate(ProjectFolder folder, string path)
     {
         try
         {
-            if (Resolve(repo, path) is not { } file || !File.Exists(file)) return null;
+            if (Resolve(folder, path) is not { } file || !File.Exists(file)) return null;
             var info = new FileInfo(file);
             if (info.Length is < 1 or > IconBytes) return null;
             using var stream = File.OpenRead(file);
@@ -81,11 +62,11 @@ public sealed partial class LiveProjectFileService
         }
     }
 
-    private static IEnumerable<string> DeclaredIcons(ProjectRepoSummary repo)
+    private static IEnumerable<string> DeclaredIcons(ProjectFolder folder)
     {
         foreach (var path in IconSources)
         {
-            var bytes = ReadIconCandidate(repo, path);
+            var bytes = ReadIconCandidate(folder, path);
             if (bytes is null) continue;
             foreach (var href in ParseIconLinks(bytes))
             {

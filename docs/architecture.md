@@ -174,7 +174,16 @@ A restart, planned or not, does not end agent work. The next process continues i
 
 `LiveWorkRecoveryService` covers what the outbox cannot see. It submits messages whose turn never started, at startup and every 30 seconds, wakes stalled worker reports, and ends turns that can no longer continue. Transient model failures and rate limits are retried inside the turn with growing delays (five times, or after the provider's requested pause of up to five minutes). Authentication, quota and context errors are reported at once.
 
-Terminals that a person opens are child processes and do not survive a restart.
+Terminals that a person opens run on the server that has the project's files. A small program of their own keeps each one open, so they survive a restart of Noe, an update of the worker and a closed page. They end when somebody closes them, after 14 days without a viewer, or when the server restarts.
+
+### Where Project Files Live
+
+The coordinator has no project files and starts no Git, shell or build. Agents, workers and the Files, Git, Search and Terminal panels all use the checkout on a connected server:
+
+- **One checkout per project.** It is in `projects/<project>/<alias>` in the worker's folder, with one folder for each attached repository. The primary repository is the working directory. All threads of the project share it. A project that [publishes itself](deploy-alpha.md#publishing-changes-from-the-noe-project) is different: its server has a clone and one worktree for each thread.
+- **A copy on the coordinator.** After each step that changes files, the server sends the new objects as a Git pack to `<data>/project-copies/<project>`. The copy has every branch and tag, the staged state, uncommitted and new files, and small ignored files such as `.env`. `copy.json` names the server and the packs.
+- **Moving.** If the server is away for longer than `node.server_patience_seconds` (120), the next step of an agent continues on another server from the copy. The project gets a new epoch then, so the old server can no longer change the copy. When it comes back, its old checkout is moved to `projects/older` and never deleted. Panels never move a project: they say that the server is not connected.
+- **What does not move:** contents of submodules and of repositories inside a repository, new files over 64 MB, ignored files over 256 KB (or more than 500 of them), a merge or rebase in progress, reflogs, hooks and worktrees that a person made in the Git panel. Changes that a background command makes after the last step are copied with the next step.
 
 ---
 

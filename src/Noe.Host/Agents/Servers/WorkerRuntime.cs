@@ -7,7 +7,7 @@ using Noe.Host.Agents.Providers;
 namespace Noe.Host.Agents.Servers;
 
 /// <summary>
-/// Runs work on this machine for a coordinator: model calls, project file tools and shell commands. It keeps no account, no history and
+/// Runs work on this machine for a coordinator: model calls, project files, shell commands and terminals. It keeps no account, no history and
 /// no queue. A credential exists only inside the private folder of the call that uses it.
 /// </summary>
 internal sealed class WorkerRuntime
@@ -20,6 +20,8 @@ internal sealed class WorkerRuntime
     private readonly WorkerFiles _files;
     private readonly WorkerRepositories _repositories;
     private readonly WorkerShell _shell;
+    private readonly WorkerCheckouts _checkouts;
+    private readonly WorkerTerminals _terminals;
     private readonly WorkerMachine _machine = new();
     private readonly NativeHttpModelProvider _http = new();
     private readonly GeminiModelClient _gemini = new();
@@ -41,7 +43,10 @@ internal sealed class WorkerRuntime
         _files = new(_state);
         // Commands outlive this process, so they are kept where the next version of the worker finds them.
         _shell = new(repositories ?? _state, logger);
-        _repositories = new(repositories, _shell);
+        // So are the project files.
+        _checkouts = new(Path.GetFullPath(repositories ?? _state), logger);
+        _terminals = new(repositories ?? _state, logger);
+        _repositories = new(repositories, _shell, _checkouts, _terminals, _drain.Token, logger);
     }
 
     private string CallsRoot => Path.Combine(_state, "calls");
@@ -57,7 +62,7 @@ internal sealed class WorkerRuntime
         OperatingSystem.IsMacOS() ? "macos" : OperatingSystem.IsWindows() ? "windows" : "linux",
         System.Runtime.InteropServices.RuntimeInformation.OSArchitecture.ToString().ToLowerInvariant(),
         Environment.ProcessorCount, InstalledClis(), _repositories.Projects().Select(p => new HostedProject(p.Workspace, p.Project)).ToArray(),
-        _shell.Info);
+        _shell.Info, WorkerCheckouts.Available);
 
     private NativeCliKind[] InstalledClis()
     {
@@ -90,9 +95,9 @@ internal sealed class WorkerRuntime
                         if (calls.TryGetValue(frame.Call, out var stop)) Cancel(stop);
                         break;
                     case ServerProtocol.Pipe:
-                        if (pipes.TryGetValue(frame.Call, out var pipe)) pipe.Writer.TryWrite(frame.Read<RepositoryMessage>());
+                        if (pipes.TryGetValue(frame.Call, out var pipe)) pipe.Writer.TryWrite(frame.Read<RepositoryMessage>() with { Payload = frame.Payload });
                         break;
-                    case ServerProtocol.Model or ServerProtocol.File or ServerProtocol.Repository or ServerProtocol.Shell:
+                    case ServerProtocol.Model or ServerProtocol.Repository or ServerProtocol.Shell:
                         if (frame.Type == ServerProtocol.Repository) pipes[frame.Call] = Channel.CreateUnbounded<RepositoryMessage>();
                         var cancel = CancellationTokenSource.CreateLinkedTokenSource(life.Token);
                         calls[frame.Call] = cancel;
@@ -167,10 +172,9 @@ internal sealed class WorkerRuntime
             if (pipe is not null)
             {
                 await _repositories.ServeAsync(frame.Read<RepositoryMessage>(), pipe.Reader,
-                    (message, token) => link.SendAsync(ServerProtocol.Pipe, frame.Call, message, ct: token), ct);
+                    (message, token) => link.SendAsync(ServerProtocol.Pipe, frame.Call, message, message.Payload, token), ct);
                 await link.SendAsync(ServerProtocol.Done, frame.Call, ct: ct);
             }
-            else if (frame.Type == ServerProtocol.File) await FileAsync(link, frame, ct);
             else if (frame.Type == ServerProtocol.Shell)
                 await link.SendAsync(ServerProtocol.Done, frame.Call, await _shell.RunAsync(frame.Read<ShellCall>(), ct), ct: ct);
             else await ModelAsync(link, frame, ct);
@@ -194,14 +198,6 @@ internal sealed class WorkerRuntime
 
     private RequestBlobs Requests(ServerLink link, long call) =>
         (ids, ct) => link.SendAsync(ServerProtocol.Need, call, new NeedBlobs(ids), ct: ct);
-
-    private async Task FileAsync(ServerLink link, ServerFrame frame, CancellationToken ct)
-    {
-        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        deadline.CancelAfter(TimeSpan.FromMinutes(10));
-        var (result, written) = await _files.RunAsync(frame.Read<FileCall>(), Requests(link, frame.Call), deadline.Token);
-        await link.SendAsync(ServerProtocol.Done, frame.Call, result, written, ct);
-    }
 
     private async Task ModelAsync(ServerLink link, ServerFrame frame, CancellationToken ct)
     {
@@ -272,7 +268,7 @@ internal sealed class WorkerRuntime
         catch (Exception ex) when (ex is WebSocketException or OperationCanceledException or IOException) { }
     }
 
-    /// <summary>Deletes unused project copies, content and command output every half hour, and watches running commands.</summary>
+    /// <summary>Deletes unused attachments and command output every half hour, and watches running commands.</summary>
     public async Task CleanLoopAsync(CancellationToken ct)
     {
         var watch = _shell.WatchAsync(ct);
@@ -281,8 +277,10 @@ internal sealed class WorkerRuntime
             while (true)
             {
                 await Task.Delay(TimeSpan.FromMinutes(30), ct);
-                await _files.CleanAsync(ct);
+                _files.Clean();
                 _shell.Clean();
+                _checkouts.Clean();
+                await _terminals.CleanAsync(ct);
             }
         }
         catch (OperationCanceledException) { }

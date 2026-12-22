@@ -8,6 +8,7 @@ using System.Text.Json;
 using Noe.Contracts.Ui;
 using Noe.Primitives;
 using Noe.Web.Blazor.State;
+using Noe.Web.Features.Projects;
 using Noe.Web.Projections.Live;
 
 namespace Noe.Web.Blazor.Adapters;
@@ -50,7 +51,6 @@ public sealed class LiveProjectReviewService : INoeProjectReviewService
     public const string ApiVersion = "2022-11-28";
     private const int PageSize = 50;
     private const int MaxCacheEntries = 512;
-    private static readonly TimeSpan GitTimeout = TimeSpan.FromSeconds(10);
 
     // One shared handler that never follows redirects, so the token is never replayed to another host.
     private static readonly Lazy<HttpMessageHandler> SharedHandler = new(static () => new SocketsHttpHandler
@@ -63,6 +63,7 @@ public sealed class LiveProjectReviewService : INoeProjectReviewService
 
     private readonly SqliteLiveWorkspaceStore _store;
     private readonly LiveProjectRepoStore _repos;
+    private readonly IProjectServer? _server;
     private readonly INoeReviewCredentialStore _credentials;
     private readonly NoeReviewOptions _options;
     private readonly TimeProvider _time;
@@ -70,12 +71,15 @@ public sealed class LiveProjectReviewService : INoeProjectReviewService
     private readonly INoeReviewGitHubCli? _githubCli;
     private readonly string _apiBase;
     private readonly ConcurrentDictionary<string, CacheEntry> _cache = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, string> _origins = new(StringComparer.Ordinal);
 
     public LiveProjectReviewService(SqliteLiveWorkspaceStore store, LiveProjectRepoStore repos, INoeReviewCredentialStore credentials,
-        NoeReviewOptions? options = null, TimeProvider? time = null, HttpMessageHandler? handler = null, INoeReviewGitHubCli? githubCli = null)
+        NoeReviewOptions? options = null, TimeProvider? time = null, HttpMessageHandler? handler = null, INoeReviewGitHubCli? githubCli = null,
+        IProjectServer? server = null)
     {
         _store = store;
         _repos = repos;
+        _server = server;
         _credentials = credentials;
         _githubCli = githubCli;
         _options = options ?? new NoeReviewOptions();
@@ -93,7 +97,7 @@ public sealed class LiveProjectReviewService : INoeProjectReviewService
         if (!NoeReviewPolicy.CanRead(viewer) || !ProjectInWorkspace(viewer, projectId)) return null;
         var repos = new List<NoeReviewRepository>();
         foreach (var repo in Attached(viewer, projectId))
-            repos.Add(await DescribeAsync(repo, ct));
+            repos.Add(await DescribeAsync(viewer.WorkspaceId, repo, ct));
         bool available = _githubCli?.IsAvailable ?? _credentials.IsAvailable;
         bool configured = available && (_githubCli is { } cli
             ? await cli.HasAsync(viewer.WorkspaceId, ct)
@@ -102,12 +106,12 @@ public sealed class LiveProjectReviewService : INoeProjectReviewService
             _options.WebHost) { GitHubCli = _githubCli is not null };
     }
 
-    private async Task<NoeReviewRepository> DescribeAsync(ProjectRepoSummary repo, CancellationToken ct)
+    private async Task<NoeReviewRepository> DescribeAsync(WorkspaceId workspace, ProjectRepoSummary repo, CancellationToken ct)
     {
         var remote = repo.RemoteUrl;
         if (string.IsNullOrWhiteSpace(remote))
         {
-            remote = await OriginAsync(repo.LocalPath, ct);
+            remote = await OriginAsync(workspace, repo, ct);
             if (remote is null)
                 return new NoeReviewRepository(repo.Alias, repo.IsPrimary, null, null, null, NoeReviewRepoProblem.NoRemote);
         }
@@ -117,19 +121,17 @@ public sealed class LiveProjectReviewService : INoeProjectReviewService
             NoeReviewRepoProblem.None);
     }
 
-    private static async Task<string?> OriginAsync(string localPath, CancellationToken ct)
+    /// <summary>The repository's remote as its server knows it. The last answer is used while the server is away.</summary>
+    private async Task<string?> OriginAsync(WorkspaceId workspace, ProjectRepoSummary repo, CancellationToken ct)
     {
-        if (!Path.IsPathFullyQualified(localPath) || !Directory.Exists(localPath)) return null;
         try
         {
-            var result = await NoeGitCli.RunAsync(localPath, ["remote", "get-url", "origin"], GitTimeout, ct, readOnly: true);
-            return result.Ok && result.Stdout.Trim() is { Length: > 0 } url ? url : null;
+            var origin = _server is null ? null
+                : await _server.CallAsync<string>(workspace, repo.ProjectId, new(ProjectOperation.Origin, repo.Alias), ct);
+            if (origin is null) return null;
+            return _origins[repo.RepoId] = origin;
         }
-        catch (Exception e) when (e is System.ComponentModel.Win32Exception or InvalidOperationException or IOException
-                                      or UnauthorizedAccessException)
-        {
-            return null;
-        }
+        catch (ProjectUnavailableException) { return _origins.GetValueOrDefault(repo.RepoId); }
     }
 
     // ------------------------------------------------------------------ reads
@@ -240,7 +242,7 @@ public sealed class LiveProjectReviewService : INoeProjectReviewService
             return NoeReviewResult<T>.Fail(new("forbidden", "You don't have access to this workspace's reviews."));
         if (!ProjectInWorkspace(viewer, projectId) || Attached(viewer, projectId).Find(r => r.Alias == alias) is not { } attached)
             return NoeReviewResult<T>.Fail(new("unknown_repo", "That repository isn't attached to this project."));
-        var scope = await DescribeAsync(attached, ct);
+        var scope = await DescribeAsync(viewer.WorkspaceId, attached, ct);
         if (!scope.IsGitHub)
             return NoeReviewResult<T>.Fail(new("not_github", $"“{alias}” has no {_options.WebHost} remote.",
                 "Attach the repository with its GitHub URL as the remote, or add an \"origin\" remote that points at GitHub."));

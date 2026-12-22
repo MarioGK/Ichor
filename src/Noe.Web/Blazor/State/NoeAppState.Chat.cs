@@ -188,8 +188,8 @@ public sealed partial class NoeAppState
                     var (options, invalid) = await ValidateTurnAsync(viewer, turn, token).ConfigureAwait(false);
                     if (invalid is not null)
                         return SendFailed(invalid);
-                    // The same durable path as /cmd/threads/{threadId}/messages. SubmitAsync reads the
-                    // current primary repo_path and resolves workspace-owned snippets for admission.
+                    // The same durable path as /cmd/threads/{threadId}/messages. SubmitAsync resolves workspace-owned
+                    // snippets for admission.
                     var voiceSnippetIds = audio.Length == 0 ? null : audio.Select(static a => a.Id).ToArray();
                     var files = await ResolveComposerImagesAsync(viewer.WorkspaceId, viewer.UserId, project.BotThreadId, images, token).ConfigureAwait(false);
                     if (files is null)
@@ -242,10 +242,9 @@ public sealed partial class NoeAppState
                         captures = await InspectBotSoulAsync(viewer, project, text, messageId, live: null, token).ConfigureAwait(false);
                         await TriageMissionIfDetectedAsync(viewer, project, body, autoTriage: null, messageId, token).ConfigureAwait(false);
                     }
-                    var repoPath = Workboard?.Repositories.FirstOrDefault(static r => r.IsPrimary)?.LocalPath;
                     var result = await dispatcher.DispatchUserMessageAsync(new LiveChatTurnRequest(
                         viewer.WorkspaceId.Value, project.ProjectId.Value, project.Slug, project.BotThreadId.Value,
-                        viewer.UserId.Value, viewer.DisplayName, body, messageId, messageId, repoPath, mode), token).ConfigureAwait(false);
+                        viewer.UserId.Value, viewer.DisplayName, body, messageId, messageId, mode), token).ConfigureAwait(false);
                     if (!result.Accepted)
                         return SendFailed(result.Error ?? "The Project Bot didn't accept the message.");
                 }

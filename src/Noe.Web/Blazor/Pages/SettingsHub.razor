@@ -25,7 +25,7 @@
     var models = FilterRows(State.Catalog?.EnabledModels, "Models enabled models & defaults bot coding compaction",
         m => $"{m.DisplayName} {m.ProviderKey} {m.ModelId} {(m.SupportsAudioInput ? "audio input" : "")}");
     var repos = FilterRows(State.Workboard?.Repositories, "Project repositories",
-        r => $"{r.Alias} {r.LocalPath} {r.DefaultBranch}");
+        r => $"{r.Alias} {r.Source} {r.DefaultBranch}");
     var secrets = FilterRows(Workspace?.Secrets, "Vault secrets scope version rotated last used by",
         s => $"{s.Name} {s.Scope} {s.LastUsedBy}");
     var skills = FilterRows(Workspace?.Skills, "Installed skills",
@@ -502,7 +502,7 @@
 
                     case "repositories":
                         <SettingsCard Icon="folder-git-2" Title="Project repositories" Hit="Filtering" Key="repositories"
-                                      Description="Source checkouts on the server that this project’s bots work in.">
+                                      Description="A connected server keeps a checkout of each one, and this project’s bots work there.">
                             <Actions>
                                 <BbNativeSelect TValue="string" Class="noe-settings__projectselect" AriaLabel="Project" Disabled="_saving"
                                                 Value="@(_repoProject ?? State.FocusedProject?.Slug)" ValueChanged="SelectRepoProjectAsync">
@@ -535,7 +535,7 @@
                                         {
                                             <SettingsItem Icon="folder-git-2" Title="@repo.Alias" Mono="true" @key="repo.RepoId">
                                                 <ChildContent>
-                                                    <span class="noe-meta__item noe-blz-mono"><NoeIcon Name="hard-drive" Size="NoeSize.Xs" /><span class="noe-truncate" title="@repo.LocalPath">@repo.LocalPath</span></span>
+                                                    <span class="noe-meta__item noe-blz-mono"><NoeIcon Name="hard-drive" Size="NoeSize.Xs" /><span class="noe-truncate" title="@repo.Source">@repo.Source</span></span>
                                                     <span class="noe-meta__item noe-blz-mono"><NoeIcon Name="git-branch" Size="NoeSize.Xs" />@repo.DefaultBranch</span>
                                                 </ChildContent>
                                                 <Actions>
@@ -562,8 +562,9 @@
                                                     <BbInput Id="noe-repo-branch" maxlength="256" Placeholder="main" @bind-Value="_repoBranch" />
                                                 </BbField>
                                                 <BbField Class="noe-settings__fieldwide">
-                                                    <BbFieldLabel For="noe-repo-path">Path on server</BbFieldLabel>
-                                                    <BbInput Id="noe-repo-path" Class="noe-blz-mono" Required="true" maxlength="4096" Placeholder="/data/repos/search-api" @bind-Value="_repoPath" />
+                                                    <BbFieldLabel For="noe-repo-path">Git address</BbFieldLabel>
+                                                    <BbInput Id="noe-repo-path" Class="noe-blz-mono" Required="true" maxlength="4096" Placeholder="https://github.com/acme/search-api.git" aria-describedby="noe-repo-path-hint" @bind-Value="_repoPath" />
+                                                    <span id="noe-repo-path-hint" class="noe-faint">Your servers clone it with their own Git sign-in. A folder on this host also works and is copied once.</span>
                                                 </BbField>
                                             </div>
                                             <div class="noe-settings__formactions">

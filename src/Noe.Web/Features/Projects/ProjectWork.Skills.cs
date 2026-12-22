@@ -2,20 +2,30 @@ using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
 using Noe.Primitives;
+using Noe.Web.Projections.Live;
 
-namespace Noe.Web.Projections.Live;
+namespace Noe.Web.Features.Projects;
+
+/// <summary>Digest of a skill folder in a project, or why it cannot be installed.</summary>
+public sealed record SkillDigestResult(string? Digest, string? Problem = null);
 
 /// <summary>Bounded local imports use the same directory digest as Noe.Registry's SkillBundleHasher.
 /// Reject links, parent traversal and oversized trees before publishing a manifest.</summary>
-internal static class LiveSkillBundle
+public sealed partial class ProjectWork
 {
-    private static readonly HashSet<string> Excluded = new(StringComparer.OrdinalIgnoreCase)
+    private static readonly HashSet<string> NotInSkills = new(StringComparer.OrdinalIgnoreCase)
     {
         ".git","__MACOSX",".Spotlight-V100",".Trashes",".fseventsd",".TemporaryItems",
         ".DS_Store","Thumbs.db","desktop.ini",".localized"
     };
 
-    internal static async Task<Sha256Digest> DigestAsync(string root, string reference, CancellationToken ct)
+    private static async Task<SkillDigestResult> SkillDigestAsync(string root, string reference, CancellationToken ct)
+    {
+        try { return new((await DigestAsync(root, reference, ct)).Value); }
+        catch (LiveCommandException ex) { return new(null, ex.Message); }
+    }
+
+    private static async Task<Sha256Digest> DigestAsync(string root, string reference, CancellationToken ct)
     {
         if (Path.IsPathRooted(reference) || reference.Contains('\\'))
             throw new LiveCommandException("invalid_skill_path");
@@ -24,7 +34,7 @@ internal static class LiveSkillBundle
             string directory = root;
             foreach (var part in reference.Split('/'))
             {
-                if (part is "" or ".." or "." || Excluded.Contains(part)) throw new LiveCommandException("invalid_skill_path");
+                if (part is "" or ".." or "." || NotInSkills.Contains(part)) throw new LiveCommandException("invalid_skill_path");
                 directory = Path.Combine(directory, part);
                 if (!Directory.Exists(directory) || File.GetAttributes(directory).HasFlag(FileAttributes.ReparsePoint))
                     throw new LiveCommandException("invalid_skill_path");
@@ -40,7 +50,7 @@ internal static class LiveSkillBundle
                 {
                     ct.ThrowIfCancellationRequested();
                     if (++count > 1000) throw new LiveCommandException("skill_too_large");
-                    if (Excluded.Contains(Path.GetFileName(entry))) continue;
+                    if (NotInSkills.Contains(Path.GetFileName(entry))) continue;
                     var attributes = File.GetAttributes(entry);
                     if (attributes.HasFlag(FileAttributes.ReparsePoint)) throw new LiveCommandException("invalid_skill_path");
                     if (attributes.HasFlag(FileAttributes.Directory)) Visit(entry, depth + 1);

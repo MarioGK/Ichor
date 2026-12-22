@@ -263,8 +263,10 @@ internal sealed class ServerPool(ServerPoolOptions? options = null, TimeProvider
     }
 
     /// <summary>Waits for a server that publishes the project. Unpublished work of the thread is only on <paramref name="home"/>.</summary>
+    /// <param name="thread">Null for a person, who sees the same server each time.</param>
     /// <exception cref="RepositoryUnavailableException">None connected in time.</exception>
-    public async Task<ServerLease> AcquireRepositoryAsync(WorkspaceId workspace, ProjectId project, ThreadId thread, string? home, CancellationToken ct)
+    public async Task<ServerLease> AcquireRepositoryAsync(WorkspaceId workspace, ProjectId project, ThreadId? thread, string? home, CancellationToken ct,
+        TimeSpan? patience = null)
     {
         var hosted = new HostedProject(workspace.Value, project.Value);
         var started = _time.GetUtcNow();
@@ -273,20 +275,59 @@ internal sealed class ServerPool(ServerPoolOptions? options = null, TimeProvider
             Task changed;
             lock (_gate)
             {
-                if (_servers.Where(s => Usable(s, workspace, null) && s.Hello.Projects?.Contains(hosted) == true &&
-                    (home is null || s.Identity.Id == home)).MaxBy(Room) is { } server)
+                var able = _servers.Where(s => Usable(s, workspace, null) && s.Hello.Projects?.Contains(hosted) == true && (home is null || s.Identity.Id == home));
+                // During an update both programs of a server are connected. The newer one stays.
+                if ((thread is null ? able.OrderBy(s => s.Identity.Name, StringComparer.Ordinal).ThenBy(s => s.Hello.Checkouts ? 0 : 1).FirstOrDefault() : able.MaxBy(Room)) is { } server)
                 {
                     var id = ++_callIds;
                     var call = new Call(CallWeight.Light, thread, _time.GetUtcNow());
                     server.Calls.Add(id, call);
-                    _lastServer.TryAdd(thread.Value, server.Identity.Id);
+                    if (thread is { } t) _lastServer.TryAdd(t.Value, server.Identity.Id);
                     return new(this, server, call, id);
                 }
                 changed = _changed.Task;
             }
-            if (_time.GetUtcNow() - started >= _options.NoServerWait)
+            if (_time.GetUtcNow() - started >= (patience ?? _options.NoServerWait))
                 throw new RepositoryUnavailableException(home is null ? "No connected server publishes this project."
                     : "The server that holds this thread's unpublished work is not connected.");
+            await Task.WhenAny(changed, Task.Delay(_options.Recheck, _time, ct));
+            ct.ThrowIfCancellationRequested();
+        }
+    }
+
+    /// <summary>
+    /// Waits for the server that has a project's files. Another one is chosen when there is none yet, or when
+    /// <paramref name="home"/> stayed away for <paramref name="patience"/> and the files may move.
+    /// </summary>
+    /// <exception cref="RepositoryUnavailableException">None connected in time.</exception>
+    public async Task<ServerLease> AcquireCheckoutAsync(WorkspaceId workspace, ThreadId? thread, string? home, TimeSpan patience, bool mayMove, CancellationToken ct)
+    {
+        var started = _time.GetUtcNow();
+        while (true)
+        {
+            Task changed;
+            lock (_gate)
+            {
+                var waited = _time.GetUtcNow() - started;
+                var able = _servers.Where(s => Usable(s, workspace, null) && s.Hello.Checkouts).ToArray();
+                // During an update both programs of a server are connected. The newer one stays.
+                var server = home is null ? null : able.LastOrDefault(s => s.Identity.Id == home);
+                // A server that Noe started stops when it is idle, so the files are better somewhere else.
+                if (server is null && (home is null || mayMove && waited >= patience))
+                    server = able.OrderBy(s => s.Identity.Managed).ThenByDescending(s => Room(s) - Turns(s)).FirstOrDefault();
+                if (server is not null)
+                {
+                    var id = ++_callIds;
+                    var call = new Call(CallWeight.Light, thread, _time.GetUtcNow());
+                    server.Calls.Add(id, call);
+                    if (thread is { } t) _lastServer.TryAdd(t.Value, server.Identity.Id);
+                    return new(this, server, call, id);
+                }
+                if (waited >= patience && (!mayMove || waited >= (_starting.Contains(workspace) ? _options.StartingServerWait : _options.NoServerWait)))
+                    throw new RepositoryUnavailableException(home is null || mayMove ? "No connected server can open the project files."
+                        : "The server that has the project files is not connected.");
+                changed = _changed.Task;
+            }
             await Task.WhenAny(changed, Task.Delay(_options.Recheck, _time, ct));
             ct.ThrowIfCancellationRequested();
         }
@@ -368,6 +409,9 @@ internal sealed class ServerPool(ServerPoolOptions? options = null, TimeProvider
         var cores = server.Hello.Cores * (0.95 - stats.CpuPercent / 100) - Unreported(server) * _options.CallCores;
         return Math.Min(FreeMemory(server) / _options.CallMemoryMb, cores / _options.CallCores);
     }
+
+    /// <summary>Turns that hold their files there and are between two steps. Each one needs room for its next step.</summary>
+    private static int Turns(Server server) => server.Calls.Values.Count(c => c.Weight == CallWeight.Light && c.Thread is not null);
 
     private double FreeMemory(Server server) =>
         server.Stats!.MemoryAvailableMb - Math.Max(1024, server.Stats.MemoryTotalMb * 0.08) - Unreported(server) * _options.CallMemoryMb;
@@ -551,9 +595,9 @@ internal sealed class ServerLease(ServerPool pool, ServerPool.Server server, Ser
 
     /// <summary>Sends a message into the running call.</summary>
     /// <exception cref="IOException">The server went away.</exception>
-    public async Task SendAsync(string type, object body, CancellationToken ct)
+    public async Task SendAsync(string type, object body, CancellationToken ct, ReadOnlyMemory<byte> payload = default)
     {
-        try { await server.Link.SendAsync(type, id, body, ct: ct); }
+        try { await server.Link.SendAsync(type, id, body, payload, ct); }
         catch (Exception ex) when (ex is WebSocketException || ex is OperationCanceledException && !ct.IsCancellationRequested)
         {
             throw new IOException("Disconnected.", ex);

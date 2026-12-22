@@ -12,15 +12,13 @@ public readonly record struct NoeSteering(string Text, string? Message = null);
 /// <summary>The durable state of one agent thread. Messages start after the last compaction summary.</summary>
 public sealed class NoeAgentSession
 {
-    internal NoeAgentSession(WorkspaceId workspace, ThreadId thread, string sessionId, string providerKey, string modelId,
-        string workingDirectory)
+    internal NoeAgentSession(WorkspaceId workspace, ThreadId thread, string sessionId, string providerKey, string modelId)
     {
         Workspace = workspace;
         Thread = thread;
         SessionId = sessionId;
         ProviderKey = providerKey;
         ModelId = modelId;
-        WorkingDirectory = workingDirectory;
     }
 
     public WorkspaceId Workspace { get; }
@@ -28,7 +26,6 @@ public sealed class NoeAgentSession
     public string SessionId { get; }
     public string ProviderKey { get; internal set; }
     public string ModelId { get; internal set; }
-    public string WorkingDirectory { get; }
     public string? Summary { get; internal set; }
     public int Compactions { get; internal set; }
     public string? LastRunId { get; internal set; }
@@ -88,18 +85,14 @@ public sealed class NoeAgentSessionStore(string root)
 
     public string WorkspaceRoot(WorkspaceId workspace) => Path.Combine(Root, Folder(workspace.Value));
 
-    /// <summary>The default working directory for threads that have no repository.</summary>
-    public string ScratchDirectory(WorkspaceId workspace) => Path.Combine(WorkspaceRoot(workspace), "workspace");
-
     private string FilePath(WorkspaceId workspace, ThreadId thread) =>
         Path.Combine(WorkspaceRoot(workspace), "threads", Folder(thread.Value) + ".jsonl");
 
     public bool Exists(WorkspaceId workspace, ThreadId thread) => File.Exists(FilePath(workspace, thread));
 
-    public NoeAgentSession Create(WorkspaceId workspace, ThreadId thread, string providerKey, string modelId, string workingDirectory)
+    public NoeAgentSession Create(WorkspaceId workspace, ThreadId thread, string providerKey, string modelId)
     {
-        var session = new NoeAgentSession(workspace, thread, Guid.CreateVersion7().ToString("D"), providerKey, modelId,
-            Path.GetFullPath(workingDirectory));
+        var session = new NoeAgentSession(workspace, thread, Guid.CreateVersion7().ToString("D"), providerKey, modelId);
         var path = FilePath(workspace, thread);
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         using var stream = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.Read);
@@ -125,7 +118,7 @@ public sealed class NoeAgentSessionStore(string root)
                 case "h" when session is null:
                     if (entry.Workspace != workspace.Value || entry.Thread != thread.Value)
                         throw new InvalidDataException("Agent journal belongs to another thread.");
-                    session = new(workspace, thread, entry.Session!, entry.Provider!, entry.Model!, entry.Cwd!);
+                    session = new(workspace, thread, entry.Session!, entry.Provider!, entry.Model!);
                     break;
                 case "m" when session is not null && entry.Message is { } message:
                     session.Add(message.ToMessage());
@@ -372,7 +365,7 @@ public sealed class NoeAgentSessionStore(string root)
     private static AgentJournalEntry Header(NoeAgentSession session) => new()
     {
         T = "h", V = 1, Workspace = session.Workspace.Value, Thread = session.Thread.Value, Session = session.SessionId,
-        Provider = session.ProviderKey, Model = session.ModelId, Cwd = session.WorkingDirectory,
+        Provider = session.ProviderKey, Model = session.ModelId,
     };
 
     private static void WriteLine(Stream stream, AgentJournalEntry entry)
@@ -392,7 +385,6 @@ internal sealed class AgentJournalEntry
     public string? Session { get; set; }
     public string? Provider { get; set; }
     public string? Model { get; set; }
-    public string? Cwd { get; set; }
     public string? Text { get; set; }
     public string? Steer { get; set; }
     public int? Count { get; set; }

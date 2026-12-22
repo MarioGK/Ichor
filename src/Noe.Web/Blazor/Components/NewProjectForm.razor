@@ -1,5 +1,5 @@
 @* Body of the New Multi-Repo Project dialog (NewProjectModal): one Project, one eternal Project Bot,
-   1..N attached repositories (alias + path + branch). Kept separate so the form renders and tests without an overlay. *@
+   1..N attached repositories (alias + Git address + branch). Kept separate so the form renders and tests without an overlay. *@
 <form class="noe-newproj__form" @onsubmit="SubmitAsync" @onsubmit:preventDefault>
     <div class="noe-newproj__body">
         <div class="noe-newproj__grid">
@@ -22,12 +22,12 @@
                 <BbBadge Variant="BadgeVariant.Secondary" Class="noe-newproj__count">@_repos.Count</BbBadge>
             </legend>
             <div class="noe-newproj__sources" role="group" aria-label="Repository source">
-                <button type="button" class="noe-newproj__source" aria-pressed="@(_source == RepoSource.Local ? "true" : "false")"
-                        @onclick="() => _source = RepoSource.Local">
-                    <span class="noe-newproj__tile" aria-hidden="true"><NoeIcon Name="hard-drive" Size="NoeSize.Sm" /></span>
+                <button type="button" class="noe-newproj__source" aria-pressed="@(_source == RepoSource.Address ? "true" : "false")"
+                        @onclick="() => _source = RepoSource.Address">
+                    <span class="noe-newproj__tile" aria-hidden="true"><NoeIcon Name="git-branch" Size="NoeSize.Sm" /></span>
                     <span class="noe-newproj__sourcetext">
-                        <strong>Local path</strong>
-                        <span>Point at a Git checkout on this host.</span>
+                        <strong>Git address</strong>
+                        <span>A server clones it. A folder on this host works too.</span>
                     </span>
                     <NoeIcon Name="circle-check" Size="NoeSize.Sm" Class="noe-newproj__sourcecheck" />
                 </button>
@@ -53,7 +53,7 @@
                                 <span class="noe-newproj__tile" aria-hidden="true"><NoeIcon Name="folder-git-2" Size="NoeSize.Sm" /></span>
                                 <span class="noe-newproj__knowntext">
                                     <strong class="noe-blz-mono">@known.Alias</strong>
-                                    <span class="noe-blz-mono" title="@known.LocalPath">@known.LocalPath</span>
+                                    <span class="noe-blz-mono" title="@known.Source">@known.Source</span>
                                 </span>
                                 <span class="noe-newproj__branchtag"><NoeIcon Name="git-branch" Size="NoeSize.Xs" />@known.DefaultBranch</span>
                                 <NoeIcon Name="@(added ? "check" : "plus")" Size="NoeSize.Sm" Class="noe-newproj__knownstate" AriaLabel="@(added ? "Added" : $"Add {known.Alias}")" />
@@ -92,10 +92,10 @@
                                      Value="@repo.Draft.Alias" ValueChanged="v => Update(index, 'a', v)" UpdateTiming="UpdateTiming.OnChange" />
                         </div>
                         <div class="noe-field noe-newproj__path">
-                            <BbLabel For="@($"noe-newproj-path-{index}")" Class="noe-label">Local path</BbLabel>
-                            <BbInput Id="@($"noe-newproj-path-{index}")" Class="noe-blz-mono" Required="true" placeholder="/srv/git/api"
+                            <BbLabel For="@($"noe-newproj-path-{index}")" Class="noe-label">Git address</BbLabel>
+                            <BbInput Id="@($"noe-newproj-path-{index}")" Class="noe-blz-mono" Required="true" placeholder="https://github.com/acme/api.git"
                                      autocapitalize="none" spellcheck="false"
-                                     Value="@repo.Draft.LocalPath" ValueChanged="v => Update(index, 'p', v)" UpdateTiming="UpdateTiming.OnChange" />
+                                     Value="@repo.Draft.Source" ValueChanged="v => Update(index, 'p', v)" UpdateTiming="UpdateTiming.OnChange" />
                         </div>
                         <div class="noe-field noe-newproj__branch">
                             <BbLabel For="@($"noe-newproj-branch-{index}")" Class="noe-label">Branch</BbLabel>
@@ -132,10 +132,10 @@
 
     private int _nextKey;
 
-    /// <summary>Where a new repository row comes from: a typed local path, or one already attached to the open project.</summary>
-    private enum RepoSource { Local, Project }
+    /// <summary>Where a new repository row comes from: a typed address, or one already attached to the open project.</summary>
+    private enum RepoSource { Address, Project }
 
-    private RepoSource _source = RepoSource.Local;
+    private RepoSource _source = RepoSource.Address;
 
     /// <summary>The open project whose attached repositories can be reused (only ever the viewer's own workboard).</summary>
     private ProjectBotSummary? SourceProject =>
@@ -152,14 +152,14 @@
         : "Open a project first to reuse its repositories.";
 
     private bool IsAdded(ProjectRepoSummary known) =>
-        _repos.Any(r => string.Equals(r.Draft.LocalPath.TrimEnd('/', '\\'), known.LocalPath.TrimEnd('/', '\\'), StringComparison.Ordinal));
+        _repos.Any(r => string.Equals(r.Draft.Source.TrimEnd('/', '\\'), known.Source.TrimEnd('/', '\\'), StringComparison.Ordinal));
 
     private void AddKnown(ProjectRepoSummary known)
     {
         if (IsAdded(known))
             return;
-        var draft = new NoeRepoDraft(known.Alias, known.LocalPath, string.IsNullOrWhiteSpace(known.DefaultBranch) ? "main" : known.DefaultBranch);
-        var empty = _repos.FindIndex(static r => r.Draft.Alias.Length == 0 && r.Draft.LocalPath.Length == 0);
+        var draft = new NoeRepoDraft(known.Alias, known.Source, string.IsNullOrWhiteSpace(known.DefaultBranch) ? "main" : known.DefaultBranch);
+        var empty = _repos.FindIndex(static r => r.Draft.Alias.Length == 0 && r.Draft.Source.Length == 0);
         if (empty >= 0)
             _repos[empty] = _repos[empty] with { Draft = draft };
         else
@@ -211,11 +211,11 @@
         var repo = field switch
         {
             'a' => current with { Alias = value },
-            'p' => current with { LocalPath = value },
+            'p' => current with { Source = value },
             _ => current with { Branch = value.Length == 0 ? "main" : value }
         };
-        if (repo.Alias.Length == 0 && repo.LocalPath.Length > 0)
-            repo = repo with { Alias = System.IO.Path.GetFileName(repo.LocalPath.TrimEnd('/', '\\')) };
+        if (repo.Alias.Length == 0 && repo.Source.Length > 0)
+            repo = repo with { Alias = Noe.Web.Projections.Live.LiveProjectRepoStore.AliasOf(repo.Source) };
         _repos[index] = _repos[index] with { Draft = repo };
     }
 

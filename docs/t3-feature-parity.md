@@ -49,7 +49,7 @@ Status counts use the first mark in each row's status cell (`✅ ⭐` counts as 
 
 Noe uses one project bot across multiple repositories. The sidebar and project header use locally discovered favicons and fall back to a folder or initials. Custom overrides and TSX declarations remain open. The native runtime handles production chat,
 worker threads, tool calls and compaction. Its file tools can inspect and edit code. The runtime still
-needs a trusted sandbox build and test service, configured upstream MCP server access, and interactive requests for user input.
+needs configured upstream MCP server access and interactive requests for user input.
 
 ---
 
@@ -146,17 +146,17 @@ Production chat now runs on the **native agent engine** (`src/Noe.Host/Agents/*`
 | 4.7 | Back/forward history, swipe navigation | `navigation.back/forward` | 🟡 | Mod+[ / Mod+]. Missing: swipe. |
 | 4.8 | Reopen closed view | | 🟡 | The Views menu reopens the last closed worker thread. General closed-view history is missing. |
 | 4.9 | Saved views | `SavedViewsMenu.tsx` | 🟡 | The Views menu saves or removes project and worker routes in browser storage. Custom view layouts and cross-device sync remain open. |
-| 4.10 | Project search (`projects.searchContents`) | | ✅ | `ProjectContentSearch.razor` and `LiveProjectFileService.Search.cs` search authorized attached repositories with bounded text matching and provide file and line results. |
+| 4.10 | Project search (`projects.searchContents`) | | ✅ | `ProjectContentSearch.razor` and `ProjectWork.Files.cs` search the attached repositories on the project's server with bounded text matching and provide file and line results. |
 
 ## 5. Git, VCS, worktrees, pull requests, review
 
 | # | T3 feature | T3 source | Noe | Evidence / exact gap |
 |---|---|---|---|---|
-| 5.1 | Branch status subscription | `apps/server/src/vcs` | 🟡 | Git side-pane tab (`ProjectGitPanel.razor`, `LiveProjectGitService.cs`) shows branch, ahead/behind, changes on load and manual refresh. Missing: live push stream. |
+| 5.1 | Branch status subscription | `apps/server/src/vcs` | 🟡 | Git side-pane tab (`ProjectGitPanel.razor`, `ProjectWork.Git.cs` on the project's server) shows branch, ahead/behind, changes on load and manual refresh. Missing: live push stream. |
 | 5.2 | Branch picker / switch / create ref | `BranchPicker.tsx` | ✅ | `ListBranchesAsync`, `Checkout`, `CreateBranch` (`NoeGitModels.cs`). |
 | 5.3 | Pull, auto-fetch interval, auto-pull | `automaticGitFetchInterval`, `defaultAutoPull` | 🟡 | Manual `Fetch` / `Pull`. Missing: auto-fetch, auto-pull. |
 | 5.4 | Git actions: commit / push / open PR (stacked) | `GitActionsControl.tsx` | 🟡 | Stage/unstage (all), commit, push, default-branch confirmation. Missing: open PR from the panel; `StackedPrService` still has no UI. |
-| 5.5 | Worktree create/remove, base branch picker | `vcs.createWorktree/removeWorktree` | 🟡 | `CreateWorktree` (with base branch) + `ListWorktreesAsync`, rooted at `<data>/worktrees/git-panel`. Missing: remove. |
+| 5.5 | Worktree create/remove, base branch picker | `vcs.createWorktree/removeWorktree` | 🟡 | `CreateWorktree` (with base branch) + `ListWorktreesAsync`, in the project's folder on its server. Missing: remove. |
 | 5.6 | Worktree cleanup policy | `worktreeCleanup`, `worktreeOnMerge` | ❌ | — |
 | 5.7 | Worktree setup scripts + approval | `WorktreeLayoutApprovalDialogHost.tsx` | ❌ | — |
 | 5.8 | Project scripts (run buttons) | `ProjectScriptsControl.tsx` | ❌ | — |
@@ -166,7 +166,7 @@ Production chat now runs on the **native agent engine** (`src/Noe.Host/Agents/*`
 | 5.12 | PR actions: merge, update branch, revert, labels, reviewers | `pullRequests.runAction/...` | 🟡 | Server-side merge executor + `VerificationRound`. UI routes `prs/{n}/merge|update-branch|revert` remain unhandled (`IsUnconfiguredCommand`). |
 | 5.13 | AI review guide for PRs | `pullRequestReviewGuide.ts` | ❌ | — |
 | 5.14 | Source-control providers (GitHub, GitLab, Bitbucket, Azure DevOps, Forgejo) | `packages/source-control-*` | 🟡 | GitHub (App + Enterprise API base for reviews) only. |
-| 5.15 | Clone / publish repository | | 🟡 | Attach repo to project. No clone-with-progress or publish. |
+| 5.15 | Clone / publish repository | | 🟡 | Attach a repository by its Git address; a server clones it. Missing: clone progress and publishing a new repository. |
 | 5.16 | ⭐ Auto-merge with evidence + trusted policy | — | ⭐ | `VerificationRound`, `evidence_records`, policy from trusted base. |
 
 ## 6. Providers, models, accounts
@@ -228,8 +228,8 @@ The file tools in `NoeAgentTools.cs` read, list, search, write and edit within t
 
 | # | T3 feature | T3 source | Noe | Evidence / exact gap |
 |---|---|---|---|---|
-| 9.1 | Terminal: open / attach / resize / write / clear / close | `terminal/Manager.ts` | ✅ | `TerminalPane.razor` + `wwwroot/js/noe-terminal.js` + PTY tickets (`Noe.Web/Pty/*`). Attaches to sandbox PTYs. |
-| 9.2 | Multiple terminals, split h/v, next/prev, persistent per thread | `terminal.split*`, `PersistentThreadTerminals.tsx` | 🟡 | `TerminalWorkspace.razor` + `NoeTerminalLayout`: up to 8 tabs, ≤4 right/down splits per tab, ←/→ tab cycling; each pane has its own PTY ticket and inactive tabs stay mounted. Missing: persistence across side-pane tab switches / threads (the persisted side-pane state skips the Terminal tab), global keybindings. |
+| 9.1 | Terminal: open / attach / resize / write / clear / close | `terminal/Manager.ts` | ✅ | `TerminalPane.razor` + `wwwroot/js/noe-terminal.js` + PTY tickets (`Noe.Web/Pty/*`). Runs on the project's server (`WorkerTerminals.cs`). Owners type, other members watch. |
+| 9.2 | Multiple terminals, split h/v, next/prev, persistent per thread | `terminal.split*`, `PersistentThreadTerminals.tsx` | 🟡 | `TerminalWorkspace.razor` + `NoeTerminalLayout`: up to 8 tabs, ≤4 right/down splits per tab, ←/→ tab cycling; each pane has its own PTY ticket and inactive tabs stay mounted. Terminals belong to their thread and stay open on the server during a reload, a restart of Noe and an update of the worker (`noe-terminal.py`). Missing: global keybindings. |
 | 9.3 | Terminal metadata (cwd, running command) | `subscribeTerminalMetadata` | ❌ | — |
 | 9.4 | Ghostty terminal renderer | `packages/terminal-ghostty` | ➖ | — |
 | 9.5 | In-app browser preview with URL bar, zoom, find, profiles | `preview.*` | 🟡 | `ProjectPreviewPane.razor` (Terminal tab): published sandbox previews or a typed URL in a sandboxed iframe after an explicit click, gated by `NoePreviewUrlPolicy` (https only, no credentials, no Noe origin, no loopback/private literals). Missing: zoom, find, profiles; live projections publish no previews yet. |
@@ -294,13 +294,11 @@ MCP, Members & Shares, Fleet & Spend, Sandboxes, Events, Analytics, Audit, Recov
 
 Ranked by impact. Each can be acted on independently of the parity rows.
 
-### R1 (runtime, highest): agents have a shell only in a project that publishes itself
-- Native agents have scoped file tools. Project bots can also delegate work and read task status.
-- `run_command`, `command_status` and `command_stop` run on a connected server without a sandbox (`WorkerShell`). Other
-  projects and fan-out workers (`NoeAgentBranchRunner`) do not have them yet, because their checkout is on the coordinator.
+### R1 (runtime): MCP tools and questions for native agents
+- Agents of every project have file tools and a full shell on the server that has the project's files (`WorkerShell`,
+  `WorkerCheckouts`). Project bots can also delegate work and read task status.
 - Configured MCP servers, interactive `request_user_input`, and remote orchestration remain open (7.1, 2.20, 7.3).
-- Fix: move the checkout of every project to a server and offer the shell there, then MCP tool exposure, then a
-  Needs-You-backed `request_user_input`. Effort: L for the checkouts; M for MCP.
+- Fix: MCP tool exposure, then a Needs-You-backed `request_user_input`. Effort: M.
 
 ### R2. Provider setup
 
@@ -367,18 +365,17 @@ Codex can refresh account limits without a model turn. Claude reports limits dur
 
 ## 13. Remaining gaps, prioritized
 
-1. **Agent shell in every project** (R1). Today only a project that publishes itself has one. Elsewhere agents cannot verify their work.
+1. **MCP tools + `request_user_input` for native agents** (7.1, 2.20).
 2. **Provider setup**: ongoing account health checks and provider updates (R2, 6.1–6.3).
-3. **MCP tools + `request_user_input` for native agents** (7.1, 2.20).
-4. **Review detail**: activity, artifacts and in-app diffs (5.9–5.10, 10.12).
-5. **PR actions**: open PR from the git panel; merge / update-branch / revert handlers (5.4, 5.12).
-6. **Shared authorization and audit for in-process actions** (S4, 1.6).
-7. **Queued message edit + reorder** (2.3); unsettle / auto-settle (2.7); per-turn undo (2.15).
-8. **Advanced keybindings** for conditional bindings and cross-device sync, plus palette thread actions (4.1, 4.4).
-9. Terminal persistence across tabs/threads + metadata (9.2, 9.3); preview publishing from live sandboxes (9.5, 9.6).
-10. **Orchestrator MCP** for agents (7.3); issue trackers (8.4); scheduled-task interval/one-shot/history (8.1).
-11. Wire **backup create/drill** and **webhooks reconcile** live handlers (10.20, 8.2).
-12. Lower priority: fork, tags/groups, math, citations, advanced saved views, worktree cleanup/setup/scripts, OTLP,
+3. **Review detail**: activity, artifacts and in-app diffs (5.9–5.10, 10.12).
+4. **PR actions**: open PR from the git panel; merge / update-branch / revert handlers (5.4, 5.12).
+5. **Shared authorization and audit for in-process actions** (S4, 1.6).
+6. **Queued message edit + reorder** (2.3); unsettle / auto-settle (2.7); per-turn undo (2.15).
+7. **Advanced keybindings** for conditional bindings and cross-device sync, plus palette thread actions (4.1, 4.4).
+8. Terminal metadata and keybindings (9.2, 9.3); preview publishing from live sandboxes (9.5, 9.6).
+9. **Orchestrator MCP** for agents (7.3); issue trackers (8.4); scheduled-task interval/one-shot/history (8.1).
+10. Wire **backup create/drill** and **webhooks reconcile** live handlers (10.20, 8.2).
+11. Lower priority: fork, tags/groups, math, citations, advanced saved views, worktree cleanup/setup/scripts, OTLP,
     storage cleanup, more source-control hosts and providers (2.12, 2.14, 3.2, 4.9, 5.6–5.8, 11.3–11.6, 5.14, 6.7–6.9).
 
 ## 14. Platform surfaces beyond browser Settings

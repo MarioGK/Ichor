@@ -100,7 +100,7 @@ public static partial class TeamsAndWorkboardCommands
                     foreach (var repo in dto.Repositories)
                     {
                         var primaryTag = repo.IsPrimary ? " (primary)" : string.Empty;
-                        stdout.WriteLine($"  {repo.Alias}{primaryTag}\t{repo.LocalPath}\tbranch={repo.DefaultBranch}\tid={repo.RepoId}");
+                        stdout.WriteLine($"  {repo.Alias}{primaryTag}\t{repo.RemoteUrl ?? repo.LocalPath}\tbranch={repo.DefaultBranch}\tid={repo.RepoId}");
                     }
                 }
 

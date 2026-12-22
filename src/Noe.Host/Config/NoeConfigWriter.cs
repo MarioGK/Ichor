@@ -20,7 +20,8 @@ public static class NoeConfigWriter
             ("name", config.Node.Name),
             ("data_dir", config.Node.DataDir),
             ("shutdown_timeout_seconds", (long)config.Node.ShutdownTimeoutSeconds),
-            ("recovery_interval_seconds", (long)config.Node.RecoveryIntervalSeconds));
+            ("recovery_interval_seconds", (long)config.Node.RecoveryIntervalSeconds),
+            ("server_patience_seconds", (long)config.Node.ServerPatienceSeconds));
 
         root["authority"] = Table(
             ("mode", NoeTomlNames.AuthorityMode.Name(config.Authority.Mode)),

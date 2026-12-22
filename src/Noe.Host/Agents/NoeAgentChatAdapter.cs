@@ -61,9 +61,7 @@ public sealed class NoeAgentChatAdapter(
     public async Task<LiveChatDispatchResult> DispatchUserMessageAsync(LiveChatTurnRequest request, CancellationToken ct)
     {
         var thread = new ThreadId(request.ThreadId);
-        if (threads.GetWorkspace(thread) is not { } workspace || workspace.Value != request.WorkspaceId ||
-            !threads.TryGetRepository(thread, out var repo) || repo != request.RepoPath ||
-            repo is not null && !Directory.Exists(repo))
+        if (threads.GetWorkspace(thread) is not { } workspace || workspace.Value != request.WorkspaceId)
             return new(false, "Thread workspace unavailable.");
         var ready = await engine.GetReadinessAsync(workspace, ct).ConfigureAwait(false);
         if (!ready.ChatReady) return new(false, Summary(ready));

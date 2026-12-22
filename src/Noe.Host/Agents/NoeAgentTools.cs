@@ -26,13 +26,7 @@ public sealed record NoeToolAuthority(
 {
     internal BotAutoDeploy? Deployment { get; init; }
 
-    /// <summary>The thread this run belongs to. Placement keeps its file tools on one server.</summary>
-    public Primitives.ThreadId? Thread { get; init; }
-
-    /// <summary>The workspace whose servers may run this run's file tools.</summary>
-    public Primitives.WorkspaceId? Workspace { get; init; }
-
-    /// <summary>The server that holds the repository of a project that publishes itself.</summary>
+    /// <summary>The project files, on their server. Null when this run has none.</summary>
     internal Servers.ServerRepository? Remote { get; init; }
 
     /// <summary>Runs commands on the servers. Null when this run has no shell.</summary>
@@ -45,12 +39,6 @@ public sealed record NoeToolAuthority(
 /// <param name="Note">One line about the outcome for the people who watch the thread.</param>
 public sealed record NoeToolResult(string Content, bool IsError, string? Note = null);
 
-/// <summary>Runs a project file tool somewhere else and stores what it wrote.</summary>
-public interface IProjectFileRunner
-{
-    Task<NoeToolResult> RunAsync(NoeToolAuthority authority, string name, JsonElement arguments, string path, CancellationToken ct);
-}
-
 /// <summary>
 /// The native tool set. Every path resolves inside the run root, symlinks and traversal are refused,
 /// writes pass the protected-path policy and the run's authority fence, and output is size capped and
@@ -58,10 +46,11 @@ public interface IProjectFileRunner
 /// <see cref="NoeToolAuthority.Shell"/>, with all rights of the account there, so none of these limits holds for them.
 /// </summary>
 /// <remarks>
-/// With <paramref name="servers"/> the project file tools run on a connected server and only the result is stored here.
-/// Bot plans and notes are the coordinator's own records, so <c>@bot/</c> paths stay local.
+/// Project files are only used where <paramref name="projectFiles"/> is set, which is on a server. The coordinator sends
+/// those calls to <see cref="NoeToolAuthority.Remote"/> and refuses them without one. Bot plans and notes are its own
+/// records, so <c>@bot/</c> paths stay there.
 /// </remarks>
-public sealed class NoeAgentTools(ISecretRedactor redactor, NoeToolCatalog? catalog = null, IProjectFileRunner? servers = null)
+public sealed class NoeAgentTools(ISecretRedactor redactor, NoeToolCatalog? catalog = null, bool projectFiles = false)
 {
     public const int MaxReadBytes = 256 * 1024;
     public const int MaxWriteBytes = 1024 * 1024;
@@ -134,7 +123,7 @@ public sealed class NoeAgentTools(ISecretRedactor redactor, NoeToolCatalog? cata
     internal static IReadOnlyList<NoeToolSpec> ForAuthority(NoeToolAuthority authority)
     {
         List<NoeToolSpec> tools = [.. authority.AllowWrites ? Specs : ReadOnlySpecs];
-        if (authority.Deployment is not null || authority.Remote is not null) tools.Add(RepositoryStatusSpec);
+        if (authority.Deployment is not null || authority.Remote is { Publishes: true }) tools.Add(RepositoryStatusSpec);
         if (authority.Deployment is { CanPublish: true } || authority.Remote is { CanPublish: true }) tools.Add(RepositoryPublishSpec);
         if (authority.Shell is not null) tools.AddRange(Servers.ServerShell.Specs);
         if (authority.ToolContext is not null) tools.AddRange(CatalogSpecs);
@@ -187,8 +176,8 @@ public sealed class NoeAgentTools(ISecretRedactor redactor, NoeToolCatalog? cata
             result = Servers.ServerShell.Handles(name) ? authority.Shell is { } shell ? await shell.CallAsync(name, a, callId, ct)
                     : throw new ToolRefused("This run has no shell.")
                 : authority.Remote is { } remote && Servers.ServerRepository.Handles(name) ? await remote.CallAsync(name, a.GetRawText(), ct)
-                : path is not null && servers is not null && authority.Root != authority.BotRoot
-                ? await servers.RunAsync(authority, name, a, path, ct)
+                : path is not null && !projectFiles && authority.Root != authority.BotRoot
+                ? throw new ToolRefused("Project files are unavailable for this run.")
                 : name switch
             {
                 "search_tool" or "explain_tool" or "execute_tool" => await RunCatalogAsync(authority, name, a, ct),

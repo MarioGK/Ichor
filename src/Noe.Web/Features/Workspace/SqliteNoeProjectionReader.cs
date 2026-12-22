@@ -11,6 +11,7 @@ using Noe.Identity.Sessions;
 using Noe.Identity.Shares;
 using Noe.Primitives;
 using Noe.Web.Components.Models;
+using Noe.Web.Features.Projects;
 using Noe.Web.Middleware;
 using Noe.Web.Pty;
 using Noe.Web.Streaming;
@@ -93,7 +94,7 @@ public sealed partial class SqliteNoeProjectionReader(SqliteLiveWorkspaceStore s
                    coalesce(sum(CASE WHEN status='Failed' THEN 1 ELSE 0 END),0)
             FROM app_threads WHERE workspace_id=$0 AND status IN ('Working','Failed')
             """, static r => (r.GetInt32(0), r.GetInt32(1)), workspaceId.Value).Single();
-        return ValueTask.FromResult(new SidebarProjection(projects, requests, working, failed, LocalAvailable ? 1 : 0, 0, rev));
+        return ValueTask.FromResult(new SidebarProjection(projects, requests, working, failed, services.GetService<IThreadServers>()?.Connected(workspaceId).Count ?? 0, 0, rev));
     }
 
     public async ValueTask<ShellProjection> GetShellAsync(WorkspaceId workspaceId, CancellationToken ct = default)
@@ -198,9 +199,9 @@ public sealed partial class SqliteNoeProjectionReader(SqliteLiveWorkspaceStore s
             scope is null ? [projectId!.Value.Value] : projectId is null ? [scope.Value.Value] : [scope.Value.Value, projectId.Value.Value]);
     }
 
-    public SeededSidePaneDetail GetSidePaneDetail(ThreadId threadId)
+    public async Task<SeededSidePaneDetail> GetSidePaneDetailAsync(ThreadId threadId, CancellationToken ct = default)
     {
-        // Release the SQLite read handle before spawning git subprocesses in LiveGit.ReadWorkingTree.
+        // Release the SQLite read handle before asking the server that has the files.
         var snapshot = store.Read(db =>
         {
             var t = db.Thread(threadId.Value, Scope) ?? throw new KeyNotFoundException();
@@ -226,14 +227,26 @@ public sealed partial class SqliteNoeProjectionReader(SqliteLiveWorkspaceStore s
                 SELECT thread_id,title,status FROM app_threads WHERE project_id=$0 AND kind='Subagent'
                 """, r => new SeededSubagentDetail(r.GetString(0), r.GetString(1), NoeSpecialistRole.Coding, "", Enum.Parse<ThreadStatus>(r.GetString(2)),
                     0, 0, r.GetString(1)), t.Project.Value);
-            var findings = LiveGit.ReadFindings(db, t.Project);
+            var findings = LiveFindings.Read(db, t.Project);
             var pullRequests = ReadPullRequests(db, t);
             return (Thread: t, Logs: logs, Docs: docs, Pages: pages, Agents: agents, Findings: findings, PullRequests: pullRequests);
         });
 
-        var terminal = new SeededTerminalSession(threadId.Value, new("local"), "Local host", LocalHostPtySessionBridge.Shell,
-            snapshot.Thread.Repo ?? store.DataDirectory, Actor is not { IsInstanceAdmin: true, WorkspaceRole: WorkspaceRole.Owner, SessionId: not null }, "");
-        return new(threadId, snapshot.Logs, snapshot.Agents, LiveGit.ReadWorkingTree(snapshot.Thread, snapshot.Findings),
+        IReadOnlyList<SeededDiffFile> changes = [];
+        var (workspace, project) = (snapshot.Thread.Workspace, snapshot.Thread.Project);
+        try
+        {
+            if (services.GetService<IProjectServer>() is { } server && server.HasFiles(workspace, project))
+                changes = await server.CallAsync<SeededDiffFile[]>(workspace, project, new(ProjectOperation.Changes) { Thread = threadId }, ct) ?? [];
+        }
+        catch (ProjectUnavailableException)
+        {
+            // The Files and Git panels say why. Everything else on this page is data of this host.
+        }
+        var terminal = services.GetService<IProjectTerminals>() is { } terminals
+            ? new SeededTerminalSession(threadId.Value, new(ProjectTerminalId.Sandbox), "Server", "", "",
+                Actor is not { WorkspaceRole: WorkspaceRole.Owner, SessionId: not null }, "") : null;
+        return new(threadId, snapshot.Logs, snapshot.Agents, LiveFindings.AddTo(changes, snapshot.Findings),
             terminal, snapshot.Docs, snapshot.Pages, snapshot.PullRequests, []);
     }
 

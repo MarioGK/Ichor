@@ -179,15 +179,15 @@ Both sides must agree, so neither a server nor `noe-brain` can start publishing 
 
 3. Restart the worker there, because it reports its projects when it connects. The first turn clones the repository to `~/.local/share/noe-worker/repos`.
 
-The server pushes with the Git sign-in of its own account, and only to `origin`. While no server publishes the project, its turns fail instead of changing the checkout on `noe-brain`. The Files, Git and Terminal panels show the checkout there, not the bot's worktree.
+The server pushes with the Git sign-in of its own account, and only to `origin`. While no server publishes the project, its turns fail instead of changing the checkout on `noe-brain`. The Files and Git panels show the server's clone of `main`. The side pane of a thread shows the changes in that thread's worktree, and its terminals start there.
 
 ### Shell commands
 
-In a project that publishes itself, the bot and its workers can run any command with `bash` on a connected server. There is no sandbox. Commands have all rights of the account that runs the worker, and root if that account can use `sudo` without a password.
+The bots of all projects and their workers can run any command with `bash` on a connected server. There is no sandbox. Commands have all rights of the account that runs the worker, and root if that account can use `sudo` without a password.
 
 - **Who:** turns of a workspace owner, in build and in plan mode. This includes turns that a bot, a worker report or another project's bot starts for an owner. Turns of collaborators have no shell. Noe checks this again before each command.
-- **Where:** in the thread's worktree on the server that holds it. The bot can name another connected server.
-- **How long:** there is no time limit. The bot waits up to 10 minutes at a time, and the command goes on afterwards. It also goes on while Noe or the worker is updated, and runs only once. Restarting the worker service or the server ends it. Stopping a turn ends the commands that the turn started.
+- **Where:** in the project's checkout on the server that has it, or in the thread's worktree if the project publishes itself. The bot can name another connected server.
+- **How long:** there is no time limit. The bot waits up to 10 minutes at a time, and the command goes on afterwards. It also goes on while Noe or the worker is updated, and runs only once. Restarting the worker service or the server ends it. Stopping a turn ends the commands that the turn started. On a Mac, a process that started its own session (`setsid`) stays.
 - **What is kept:** agent threads and the audit log show each command and its outcome. The bot's own chat leaves them out. The whole output is in `~/.local/share/noe-worker/commands/<command ID>` on the server. It is deleted three days after the command ended. A command with more than 1 GB of output is ended.
 
 The checks of `repo_publish` do not apply to commands. A command can read everything that the account can read, including its Git sign-in and the key of the worker, and it can change other programs on the server. Use an account of its own if that is too much.
@@ -200,14 +200,18 @@ A project bot can start any number of workers per turn. Steps of a mission witho
 
 ## Servers that run the work
 
-The `noe-brain` container never runs work. It keeps the queue, journals, database and Git checkouts. Every model call and every project file tool runs on a connected server. A project that [publishes itself](#publishing-changes-from-the-noe-project) also has its Git clone on a server. Without a connected server, work waits two minutes and then fails with a message that says so.
+The `noe-brain` container never runs work. It keeps the queue, journals and database, and a copy of the project files as data. Every model call, every file tool and command, and the Files, Git, Search and Terminal panels run on a connected server. See [where project files live](architecture.md#where-project-files-live). Without a connected server, work waits two minutes and then fails with a message that says so.
 
-Noe places each call on the server with the most free memory and CPU. A server takes calls until its memory or processor is full. A thread keeps its server while there is room, and moves between two steps when another server has clearly more room. When a server disconnects, its running calls start again on another one. Files that a step changed are stored on `noe-brain` after every tool call, so a move loses nothing.
+Noe places each call on the server with the most free memory and CPU. A server takes calls until its memory or processor is full. A thread keeps its server while there is room, and moves between two steps when another server has clearly more room. When a server disconnects, its running calls start again on another one. A project's files stay on one server. If that server is away for more than two minutes (`node.server_patience_seconds`), the project continues on another one from the copy on `noe-brain`, which is updated after every step that changes files.
+
+### Attach a repository
+
+Attach a repository in **Settings → Repositories** or with `noe repo attach <project> <alias> <address>`. Use its Git address. The first server that needs it clones it with the Git sign-in of its own account, so sign Git in on every server. A folder on `noe-brain` also works: it is copied to a server once, with uncommitted files, and never read or changed again. A new repository of an existing project is brought to the server at the next step.
 
 ### Add a server
 
 1. Register and pair the server on the Fleet page. See `scripts/noe-fleet-report.py --init`.
-2. Install the ASP.NET Core 11 runtime and the CLIs you use, `claude`, `codex` or `agy`. They do not need a sign-in there. Linux and macOS work.
+2. Install Git, Python 3, the ASP.NET Core 11 runtime and the CLIs you use, `claude`, `codex` or `agy`. The CLIs do not need a sign-in there. Linux and macOS work.
 3. Copy `scripts/noe-worker.py` to the server and run:
    ```bash
    python3 noe-worker.py install --url https://alpha.tail057f.ts.net:18410 --key-file ~/.config/noe/monitor.key
@@ -217,11 +221,11 @@ On Linux the program starts at boot as a systemd user service. On macOS it is a 
 
 The program downloads the worker that matches the deployed Noe version from `/api/fleet/worker/package`. After a Noe update it starts the new version first, and the old one finishes its running calls for up to 30 minutes. While Noe restarts, a worker tries to connect about every two seconds. The program keeps the files of the two newest versions and of every version that still finishes a call.
 
-Logs are in `journalctl --user -u noe-worker` or `~/Library/Logs/noe-worker.log`. Project copies are in `~/.local/share/noe-worker/state` and can be deleted while the worker is stopped. Keep `worktrees` next to it, which can hold unpublished work.
+Logs are in `journalctl --user -u noe-worker` or `~/Library/Logs/noe-worker.log`. Keep `projects`, `repos` and `worktrees` in `~/.local/share/noe-worker`: they hold the project files, also unpublished work. `projects/older` holds checkouts from before a project moved. Delete those by hand when you do not need them. `state` can be deleted while the worker is stopped.
 
-**What a server receives.** A pairing key lets its machine run work for the workspace. The server gets the project files that Git does not ignore, the conversation of the call, and an API key or a short-lived access token. Refresh tokens stay on `noe-brain`. Pair only machines you trust.
+**What a server receives.** A pairing key lets its machine run work for the workspace. The server gets all files of the projects that it works on, the conversation of the call, and an API key or a short-lived access token. Refresh tokens stay on `noe-brain`. Pair only machines you trust.
 
-**Limits.** Ignored files such as `.env` or `node_modules` are not copied, so agents cannot read them. A file over 4 MB is listed but not copied. A provider URL such as `http://localhost:11434` points to the server that runs the call.
+**Limits.** Large ignored files such as `node_modules` stay behind when a project moves to another server. A provider URL such as `http://localhost:11434` points to the server that runs the call.
 
 ### Extra servers from Agent 37
 

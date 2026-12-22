@@ -69,9 +69,21 @@
 
                 case NoeSidePaneTab.Code:
                     var live = Optional<INoeProjectFileService>() is Noe.Web.Blazor.Adapters.LiveProjectFileService;
+                    @if (_filesProblem is { } problem)
+                    {
+                        <BbAlert Variant="AlertVariant.Warning" Class="noe-dt-alert" role="status">
+                            <Icon><NoeIcon Name="triangle-alert" Size="NoeSize.Sm" /></Icon>
+                            <ChildContent>
+                                <BbAlertDescription>
+                                    The files of the repositories are not shown. @problem
+                                    <BbButton Variant="ButtonVariant.Link" Size="ButtonSize.Small" Class="noe-dt-btn" Loading="_refreshingFiles" OnClick="RefreshFilesAsync">Try again</BbButton>
+                                </BbAlertDescription>
+                            </ChildContent>
+                        </BbAlert>
+                    }
                     <CodeWorkspace Files="Files" Documents="State.OpenDocuments" Active="CodeDocument" Changed="State.ChangedFiles" DraftPrefix="@($"{State.ProjectScope}|")"
                                    OnOpen="OpenTabAsync" OnClose="CloseFileAsync" OnCreate="CreateFile" OnSave="SaveFileAsync" ReadOnlyNote="ReadOnlyNote"
-                                   OnRefresh="@(live ? EventCallback.Factory.Create(this, RefreshFilesAsync) : default)" Refreshing="_refreshingFiles"
+                                   OnRefresh="@(live ? EventCallback.Factory.Create(this, RefreshFilesAsync) : default)" Refreshing="_refreshingFiles" Loading="_loadingFiles" Unavailable="_filesProblem is not null"
                                    Search="@(live ? SearchView : null)" />
                     break;
 

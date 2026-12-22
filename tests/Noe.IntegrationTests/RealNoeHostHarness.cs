@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Net;
 using System.Net.Http.Json;
 using System.Net.Sockets;
+using System.Net.WebSockets;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -21,12 +22,13 @@ using Noe.Web.Projections.Live;
 
 namespace Noe.IntegrationTests;
 
+/// <param name="SourcePath">The folder on the host that the project started from. The work goes on in <see cref="RealNoeHostHarness.ProjectFolder"/>.</param>
 public sealed record CreatedProjectHandle(
     ProjectId ProjectId,
     string Name,
     string Slug,
     ThreadId BotThreadId,
-    string RepoPath);
+    string SourcePath);
 
 /// <summary>
 /// Boots the real production Noe server (<see cref="NoeServerRunner.CreateProductionApplicationAsync"/>) on an
@@ -43,6 +45,8 @@ public sealed class RealNoeHostHarness : IAsyncDisposable
     public const string CodexProviderKey = "codex";
     public const string HaikuModel = LiveDualModelFactAttribute.ClaudeModel;
     public const string LunaModel = LiveDualModelFactAttribute.CodexModel;
+
+    private const string UserAgent = "NoeIntegrationHarness/1.0";
 
     private readonly DirectoryInfo _root;
     private readonly CookieContainer _cookies = new();
@@ -68,11 +72,15 @@ public sealed class RealNoeHostHarness : IAsyncDisposable
         ReposDir = Path.Combine(root.FullName, "repos");
         Directory.CreateDirectory(DataDir);
         Directory.CreateDirectory(ReposDir);
+        File.WriteAllText(VaultKeyFile, Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(32)));
     }
 
     public string RootDir => _root.FullName;
     public string DataDir { get; }
     public string ReposDir { get; }
+
+    /// <summary>Outside <see cref="DataDir"/>, as on a real installation: a backup refuses a data folder that holds the plain key.</summary>
+    private string VaultKeyFile => Path.Combine(_root.FullName, "vault.key");
     public string BaseUrl => $"http://127.0.0.1:{_port}";
     public WebApplication App => _app ?? throw new InvalidOperationException("Host is not started.");
     public IServiceProvider Services => App.Services;
@@ -99,10 +107,13 @@ public sealed class RealNoeHostHarness : IAsyncDisposable
     /// <summary>How often this host looks for work that nobody runs any more.</summary>
     private int RecoveryIntervalSeconds { get; init; }
 
-    public static async Task<RealNoeHostHarness> StartAsync(CancellationToken ct = default, int recoveryIntervalSeconds = 30)
+    /// <summary>How long an agent waits for the project's server before the project moves.</summary>
+    private int ServerPatienceSeconds { get; init; }
+
+    public static async Task<RealNoeHostHarness> StartAsync(CancellationToken ct = default, int recoveryIntervalSeconds = 30, int serverPatienceSeconds = 120)
     {
         var root = Directory.CreateTempSubdirectory("noe-real-host-");
-        var harness = new RealNoeHostHarness(root) { RecoveryIntervalSeconds = recoveryIntervalSeconds };
+        var harness = new RealNoeHostHarness(root) { RecoveryIntervalSeconds = recoveryIntervalSeconds, ServerPatienceSeconds = serverPatienceSeconds };
         try
         {
             await harness.StartHostAsync(ct);
@@ -186,6 +197,7 @@ public sealed class RealNoeHostHarness : IAsyncDisposable
                 DataDir = DataDir,
                 ShutdownTimeoutSeconds = 10,
                 RecoveryIntervalSeconds = RecoveryIntervalSeconds,
+                ServerPatienceSeconds = ServerPatienceSeconds,
             },
             Web = new NoeWebConfig
             {
@@ -199,7 +211,7 @@ public sealed class RealNoeHostHarness : IAsyncDisposable
 
         string? EnvLookup(string name) => name switch
         {
-            "NOE_VAULT_AUTO_KEY" => "1",
+            "NOE_VAULT_KEY_FILE" => VaultKeyFile,
             _ => Environment.GetEnvironmentVariable(name),
         };
 
@@ -221,7 +233,7 @@ public sealed class RealNoeHostHarness : IAsyncDisposable
             BaseAddress = new Uri(BaseUrl),
             Timeout = TimeSpan.FromMinutes(3),
         };
-        _client.DefaultRequestHeaders.UserAgent.ParseAdd("NoeIntegrationHarness/1.0");
+        _client.DefaultRequestHeaders.UserAgent.ParseAdd(UserAgent);
         _client.DefaultRequestHeaders.Add("Origin", BaseUrl);
         _client.DefaultRequestHeaders.Add("X-Noe-Csrf", "1");
     }
@@ -467,13 +479,27 @@ public sealed class RealNoeHostHarness : IAsyncDisposable
             repoPath);
 
         _projects.Add(handle);
-
-        // Also register the primary repository in the workboard repository map so file/git services can inspect it.
-        var workboard = Services.GetRequiredService<INoeWorkboardService>();
-        await workboard.AttachRepositoryAsync(Viewer, handle.ProjectId, new AttachProjectRepoRequest(slug, repoPath, "main"), ct);
-
         return handle;
     }
+
+    /// <summary>The name of the repository that a project is created with.</summary>
+    public const string PrimaryRepository = "primary";
+
+    /// <summary>The project's files on the server that has them now. Null when no server has opened the project yet.</summary>
+    public string? FindProjectFolder(CreatedProjectHandle project)
+    {
+        string copy = Path.Combine(DataDir, "project-copies", project.ProjectId.Value, "copy.json");
+        if (!File.Exists(copy)) return null;
+        string epoch = Epoch(copy);
+        string root = _servers.Values.Select(s => Path.Combine(s.Folder, "projects", project.ProjectId.Value))
+            .Single(folder => File.Exists(Path.Combine(folder, "checkout.json")) && Epoch(Path.Combine(folder, "checkout.json")) == epoch);
+        return Path.Combine(root, PrimaryRepository);
+
+        static string Epoch(string file) => JsonNode.Parse(File.ReadAllText(file))!["epoch"]!.GetValue<string>();
+    }
+
+    public string ProjectFolder(CreatedProjectHandle project) =>
+        FindProjectFolder(project) ?? throw new InvalidOperationException($"No server has the files of {project.Name}.");
 
     public async Task PinProjectBotModelAsync(
         string projectSlug,
@@ -689,7 +715,8 @@ public sealed class RealNoeHostHarness : IAsyncDisposable
         var start = new ProcessStartInfo("dotnet") { WorkingDirectory = RootDir, UseShellExecute = false };
         foreach (string argument in new[] { Path.Combine(AppContext.BaseDirectory, "noe.dll"), "up", "--foreground", "--data-dir=" + DataDir })
             start.ArgumentList.Add(argument);
-        start.Environment["NOE_VAULT_AUTO_KEY"] = "1";
+        start.Environment["NOE_VAULT_KEY_FILE"] = VaultKeyFile;
+        start.Environment["PATH"] = await WatchProgramsAsync(ct) + Path.PathSeparator + Environment.GetEnvironmentVariable("PATH");
         start.Environment["NOE_PRIVATE_LISTEN"] = BaseUrl;
         start.Environment["NOE_PUBLIC_LISTEN"] = $"http://127.0.0.1:{ReserveFreeLoopbackPort()}";
         _server = Process.Start(start) ?? throw new InvalidOperationException("Could not start noe.");
@@ -706,6 +733,26 @@ public sealed class RealNoeHostHarness : IAsyncDisposable
         }, "the noe process to become ready", TimeSpan.FromMinutes(1), ct);
         using var login = await PostJsonRawAsync("/auth/login", new { handle = OwnerHandle, passphrase = OwnerPassphrase }, ct);
         Assert.True(login.StatusCode is HttpStatusCode.Found or HttpStatusCode.OK, $"Login failed: {(int)login.StatusCode}");
+    }
+
+    /// <summary>The Git commands and shells that the host process from <see cref="MoveToServerProcessAsync"/> started. It must not start any.</summary>
+    public string[] ProgramsOfHost() => File.Exists(HostProgramLog) ? File.ReadAllLines(HostProgramLog) : [];
+
+    private string HostProgramLog => Path.Combine(RootDir, "host-programs.log");
+
+    /// <summary>Programs that write down their call and then run the real one.</summary>
+    private async Task<string> WatchProgramsAsync(CancellationToken ct)
+    {
+        string folder = Directory.CreateDirectory(Path.Combine(RootDir, "watched")).FullName;
+        foreach (string name in new[] { "git", "sh", "bash", "python3" })
+        {
+            string? real = (Environment.GetEnvironmentVariable("PATH") ?? "").Split(Path.PathSeparator).Select(p => Path.Combine(p, name)).FirstOrDefault(File.Exists);
+            if (real is null) continue;
+            string file = Path.Combine(folder, name);
+            await File.WriteAllTextAsync(file, $"#!/bin/sh\necho \"{name} in $PWD: $*\" >> '{HostProgramLog}'\nexec '{real}' \"$@\"\n", ct);
+            if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(file, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        }
+        return folder;
     }
 
     /// <summary>Kill the server process without any warning, as a power loss would, and start Noe again on its data.</summary>
@@ -761,6 +808,43 @@ public sealed class RealNoeHostHarness : IAsyncDisposable
         string text = await response.Content.ReadAsStringAsync(ct);
         Assert.True(response.IsSuccessStatusCode, $"GET {path} failed with {(int)response.StatusCode}: {text}");
         return JsonDocument.Parse(text).RootElement.Clone();
+    }
+
+    /// <summary>Connects to a terminal of a project like the page does: with a ticket, over the WebSocket.</summary>
+    /// <param name="viewer">Another signed-in person. The owner when null.</param>
+    public async Task<TerminalPage> OpenTerminalAsync(ThreadId thread, string name, SignedInPerson? viewer = null, CancellationToken ct = default)
+    {
+        using var issued = await (viewer?.Client ?? Client).PostAsync("/cmd/pty/tickets", new StringContent(
+            JsonSerializer.Serialize(new { sandboxId = "server", ptyId = $"{thread.Value}.{name}" }), Encoding.UTF8, "application/json"), ct);
+        string body = await issued.Content.ReadAsStringAsync(ct);
+        Assert.True(issued.IsSuccessStatusCode, $"No ticket ({(int)issued.StatusCode}): {body}");
+        var ticket = JsonDocument.Parse(body).RootElement;
+        var socket = new ClientWebSocket();
+        socket.Options.SetRequestHeader("Cookie", (viewer?.Cookies ?? _cookies).GetCookieHeader(new(BaseUrl)));
+        socket.Options.SetRequestHeader("Origin", BaseUrl);
+        // A session belongs to one browser.
+        socket.Options.SetRequestHeader("User-Agent", UserAgent);
+        await socket.ConnectAsync(new($"{BaseUrl.Replace("http", "ws", StringComparison.Ordinal)}{ticket.GetProperty("wsPath").GetString()}" +
+            $"?ticket={Uri.EscapeDataString(ticket.GetProperty("ticket").GetString()!)}&cols=120&rows=30"), ct);
+        return new(socket, ticket.GetProperty("readOnly").GetBoolean());
+    }
+
+    /// <summary>Invites a person, who then signs in with a browser of their own.</summary>
+    public async Task<SignedInPerson> InviteAsync(string handle, string role, CancellationToken ct = default)
+    {
+        var invite = await PostJsonAsync("/cmd/workspace/invite", new { role, target = handle }, ct);
+        var cookies = new CookieContainer();
+        var client = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false, CookieContainer = cookies }) { BaseAddress = new(BaseUrl) };
+        client.DefaultRequestHeaders.UserAgent.ParseAdd(UserAgent);
+        client.DefaultRequestHeaders.Add("Origin", BaseUrl);
+        client.DefaultRequestHeaders.Add("X-Noe-Csrf", "1");
+        using var joined = await client.PostAsync("/auth/invite", new StringContent(JsonSerializer.Serialize(new
+        {
+            token = invite.GetProperty("token").GetString(), handle, displayName = handle, passphrase = "correct-horse-battery-staple-9",
+        }), Encoding.UTF8, "application/json"), ct);
+        Assert.True(joined.StatusCode is HttpStatusCode.Found or HttpStatusCode.Redirect or HttpStatusCode.OK,
+            $"{joined.StatusCode}: {await joined.Content.ReadAsStringAsync(ct)}");
+        return new(client, cookies);
     }
 
     public static async Task<string> RunGitAsync(string workingDirectory, IReadOnlyList<string> args, CancellationToken ct = default)
@@ -833,5 +917,70 @@ public sealed class RealNoeHostHarness : IAsyncDisposable
         catch (UnauthorizedAccessException)
         {
         }
+    }
+}
+
+public sealed record SignedInPerson(HttpClient Client, CookieContainer Cookies) : IDisposable
+{
+    public void Dispose() => Client.Dispose();
+}
+
+/// <summary>A terminal as a page shows it.</summary>
+public sealed class TerminalPage(ClientWebSocket socket, bool readOnly) : IAsyncDisposable
+{
+    private readonly StringBuilder _text = new();
+
+    public bool ReadOnly => readOnly;
+
+    /// <summary>Everything that the page received.</summary>
+    public string Text => _text.ToString();
+
+    public Task TypeAsync(string line) => SendAsync(line + "\r");
+
+    /// <summary>Starts a plain shell, because the login shell differs between machines.</summary>
+    public async Task StartBashAsync()
+    {
+        await TypeAsync("exec env PS1='ready''> ' bash --norc --noprofile");
+        await WaitForAsync("ready> ");
+    }
+
+    private Task SendAsync(string text) =>
+        socket.SendAsync(Encoding.UTF8.GetBytes(text), WebSocketMessageType.Binary, endOfMessage: true, CancellationToken.None);
+
+    public async Task WaitForAsync(string text, int seconds = 30)
+    {
+        while (!Text.Contains(text, StringComparison.Ordinal))
+            Assert.True(await ReadAsync(seconds), $"The terminal ended ({socket.CloseStatus}) or stayed silent before '{text}':\n{Text}");
+    }
+
+    /// <summary>Reads until the server closes the connection.</summary>
+    public async Task<WebSocketCloseStatus?> WaitForCloseAsync(int seconds = 30)
+    {
+        while (await ReadAsync(seconds)) { }
+        return socket.CloseStatus;
+    }
+
+    private async Task<bool> ReadAsync(int seconds)
+    {
+        using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(seconds));
+        var buffer = new byte[65536];
+        try
+        {
+            var result = await socket.ReceiveAsync(buffer.AsMemory(), limit.Token);
+            if (result.MessageType == WebSocketMessageType.Close) return false;
+            string text = Encoding.UTF8.GetString(buffer, 0, result.Count);
+            _text.Append(text);
+            // Some shells ask what the terminal can do and wait for the answer.
+            if (text.Contains("\e[c", StringComparison.Ordinal) || text.Contains("\e[0c", StringComparison.Ordinal)) await SendAsync("\e[?62;22c");
+            return true;
+        }
+        catch (OperationCanceledException) { return false; }
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        try { await socket.CloseOutputAsync(WebSocketCloseStatus.NormalClosure, null, CancellationToken.None); }
+        catch (WebSocketException) { }
+        socket.Dispose();
     }
 }

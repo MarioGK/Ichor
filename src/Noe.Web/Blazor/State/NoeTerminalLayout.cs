@@ -1,3 +1,5 @@
+using System.Globalization;
+
 namespace Noe.Web.Blazor.State;
 
 /// <summary>Direction a terminal group lays out its panes: side by side (right) or stacked (down).</summary>
@@ -8,7 +10,8 @@ public enum NoeTerminalSplit
 }
 
 /// <summary>One terminal pane: a separate PTY attach (its own single-use ticket and shell) inside a group.</summary>
-public sealed record NoeTerminalPaneSlot(string Id, int Number);
+/// <param name="Name">The number of the tab and of the pane, such as <c>2-3</c>. The server keeps the terminal under this name.</param>
+public sealed record NoeTerminalPaneSlot(string Id, int Number, string Name);
 
 /// <summary>One terminal tab: one or more split panes sharing a direction.</summary>
 public sealed record NoeTerminalGroup(string Id, NoeTerminalSplit Split, IReadOnlyList<NoeTerminalPaneSlot> Panes);
@@ -16,11 +19,11 @@ public sealed record NoeTerminalGroup(string Id, NoeTerminalSplit Split, IReadOn
 /// <summary>
 /// Pure, UI-independent state for T3-style terminal tabs and splits (<c>terminal.new</c>, <c>terminal.split</c>,
 /// <c>terminal.close</c>, <c>terminal.next</c>/<c>previous</c>). Every pane is its own PTY attach, so the totals are
-/// capped below the host bridge's concurrent shell slots and the per-tab splits stay legible on a side pane.
+/// capped and the per-tab splits stay legible on a side pane.
 /// </summary>
 public sealed class NoeTerminalLayout
 {
-    /// <summary>Most terminals one side pane may hold at once (the local host bridge allows 16 shells per server).</summary>
+    /// <summary>Most terminals one side pane may hold at once.</summary>
     public const int MaxTerminals = 8;
 
     /// <summary>Most split panes inside one tab.</summary>
@@ -30,9 +33,18 @@ public sealed class NoeTerminalLayout
     private int _nextPane;
     private int _nextGroup;
 
-    public NoeTerminalLayout()
+    /// <param name="open">Names of terminals that are already open. They come back in their tabs.</param>
+    /// <param name="start">Open a first terminal when there is none.</param>
+    public NoeTerminalLayout(IEnumerable<string>? open = null, bool start = true)
     {
-        NewTerminal();
+        var panes = (open ?? []).Select(static name => (Name: name, Parts: name.Split('-')))
+            .Where(static t => t.Parts.Length == 2).Select(static t => (t.Name, Group: int.Parse(t.Parts[0], CultureInfo.InvariantCulture),
+                Pane: int.Parse(t.Parts[1], CultureInfo.InvariantCulture))).OrderBy(static t => t.Pane).ToArray();
+        foreach (var group in panes.GroupBy(static t => t.Group).OrderBy(static g => g.Key))
+            _groups.Add(new($"tg-{group.Key}", NoeTerminalSplit.Right, [.. group.Select(static t => new NoeTerminalPaneSlot($"tp-{t.Pane}", t.Pane, t.Name))]));
+        (_nextGroup, _nextPane) = (panes.Select(static t => t.Group).DefaultIfEmpty().Max(), panes.Select(static t => t.Pane).DefaultIfEmpty().Max());
+        if (_groups.Count > 0) ActivateGroup(_groups[0].Id);
+        else if (start) NewTerminal();
     }
 
     public IReadOnlyList<NoeTerminalGroup> Groups => _groups;
@@ -55,8 +67,8 @@ public sealed class NoeTerminalLayout
         if (!CanAddTerminal)
             return false;
 
-        var pane = NextPane();
-        var group = new NoeTerminalGroup($"tg-{++_nextGroup}", NoeTerminalSplit.Right, [pane]);
+        var pane = NextPane(++_nextGroup);
+        var group = new NoeTerminalGroup($"tg-{_nextGroup}", NoeTerminalSplit.Right, [pane]);
         _groups.Add(group);
         ActiveGroupId = group.Id;
         ActivePaneId = pane.Id;
@@ -69,7 +81,7 @@ public sealed class NoeTerminalLayout
         if (!CanSplit || ActiveGroup is not { } group)
             return false;
 
-        var pane = NextPane();
+        var pane = NextPane(int.Parse(group.Id.AsSpan(3), CultureInfo.InvariantCulture));
         int index = group.Panes.ToList().FindIndex(p => p.Id == ActivePaneId);
         var panes = group.Panes.ToList();
         panes.Insert(index < 0 ? panes.Count : index + 1, pane);
@@ -158,10 +170,10 @@ public sealed class NoeTerminalLayout
             ? $"Terminal {group.Panes[0].Number}"
             : $"Terminal {group.Panes[0].Number} +{group.Panes.Count - 1}";
 
-    private NoeTerminalPaneSlot NextPane()
+    private NoeTerminalPaneSlot NextPane(int group)
     {
         int number = ++_nextPane;
-        return new NoeTerminalPaneSlot($"tp-{number}", number);
+        return new NoeTerminalPaneSlot($"tp-{number}", number, $"{group}-{number}");
     }
 
     private void Replace(NoeTerminalGroup old, NoeTerminalGroup updated) => _groups[_groups.IndexOf(old)] = updated;

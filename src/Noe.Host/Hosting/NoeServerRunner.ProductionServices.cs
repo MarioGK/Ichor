@@ -146,7 +146,7 @@ public sealed partial class NoeServerRunner
         }
 
         // The coordinator never runs work itself. Model calls and project file tools go to connected servers.
-        services.AddNoeServers();
+        services.AddNoeServers(root, TimeSpan.FromSeconds(config.Node.ServerPatienceSeconds));
         services.AddNoeNativeAgents(root);
         services.AddNoeLiveProjections(paths.MainDatabase);
         services.AddNoeProductionShareSnapshots(root);
@@ -285,7 +285,6 @@ public sealed partial class NoeServerRunner
         services.AddScoped<INoeProjectCreationService, LiveProjectCreationAdapter>();
         services.AddScoped<INoeNeedsYouResponder, LiveNeedsYouResponderAdapter>();
         services.AddScoped<INoeProjectFileService, LiveProjectFileService>();
-        services.TryAddSingleton(new NoeGitPanelOptions { WorktreeRoot = Path.Combine(root, "worktrees", "git-panel") });
         services.AddScoped<INoeProjectGitService, LiveProjectGitService>();
         services.TryAddSingleton(NoeReviewOptions.FromApiBase(config.GitHub.ApiBase));
         services.TryAddSingleton<INoeReviewCredentialStore, VaultReviewCredentialStore>();
@@ -298,7 +297,7 @@ public sealed partial class NoeServerRunner
             sp.GetService<TimeProvider>(), sp.GetRequiredService<TopicConnectionManagerOptions>()));
         services.TryAddSingleton<ITopicConnectionManager>(sp => sp.GetRequiredService<TopicConnectionManager>());
         services.AddNoeWebPush();
-        services.AddNoeLocalWebPty();
+        services.AddNoeProjectWebPty();
         services.AddNoeDiagnostics(o => o.AllowAnonymousLocalAdmin = false);
     }
 

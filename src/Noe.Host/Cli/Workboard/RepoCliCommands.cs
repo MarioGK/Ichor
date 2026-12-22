@@ -68,7 +68,7 @@ public static partial class TeamsAndWorkboardCommands
                 foreach (var repo in items)
                 {
                     var primaryTag = repo.IsPrimary ? " [primary]" : string.Empty;
-                    stdout.WriteLine($"{repo.Alias}{primaryTag}\t{repo.LocalPath}\tbranch={repo.DefaultBranch}\tid={repo.RepoId}");
+                    stdout.WriteLine($"{repo.Alias}{primaryTag}\t{repo.RemoteUrl ?? repo.LocalPath}\tbranch={repo.DefaultBranch}\tid={repo.RepoId}");
                 }
 
                 return NoeCliExitCodes.Success;
@@ -102,7 +102,7 @@ public static partial class TeamsAndWorkboardCommands
         var cmd = Leaf("attach", "Attach a repository to a multi-repo project.");
         cmd.Add("<project-slug>", "Project slug.", v => projectSlug = v);
         cmd.Add("<alias>", "Short repo alias (lowercase alphanumeric, '.', '_', '-').", v => alias = v);
-        cmd.Add("<local-path>", "Local repository path.", v => localPath = v);
+        cmd.Add("<source>", "Git address that servers clone, or a folder on this host that is imported once.", v => localPath = v);
         cmd.Add("remote=", "Optional remote Git URL.", v => remoteUrl = v);
         cmd.Add("branch=", "Default branch (default: main).", v => branch = v);
         cmd.Add("primary", "Mark this repository as the project's primary repo.", v => primary = v is not null);
@@ -121,7 +121,7 @@ public static partial class TeamsAndWorkboardCommands
                 if (string.IsNullOrWhiteSpace(alias))
                     return WriteError(stderr, "repo.alias_required", "Argument <alias> is required.", NoeCliExitCodes.UsageOrValidation, json);
                 if (string.IsNullOrWhiteSpace(localPath))
-                    return WriteError(stderr, "repo.path_required", "Argument <local-path> is required.", NoeCliExitCodes.UsageOrValidation, json);
+                    return WriteError(stderr, "repo.path_required", "Argument <source> is required.", NoeCliExitCodes.UsageOrValidation, json);
 
                 var paths = ResolvePaths(effectiveContext, dataDir);
                 var resolved = await ResolveProjectAsync(paths, projectSlug.Trim(), teamFilter, ct).ConfigureAwait(false);
@@ -148,7 +148,7 @@ public static partial class TeamsAndWorkboardCommands
                 if (json)
                     return WriteJson(stdout, dto, TeamsAndWorkboardCliJsonContext.Default.ProjectRepoCliOutput);
 
-                stdout.WriteLine($"Attached repo '{dto.Alias}' ({dto.RepoId}) -> {dto.LocalPath} [branch={dto.DefaultBranch}]");
+                stdout.WriteLine($"Attached repo '{dto.Alias}' ({dto.RepoId}) -> {dto.RemoteUrl ?? dto.LocalPath} [branch={dto.DefaultBranch}]");
                 return NoeCliExitCodes.Success;
             }
             catch (Exception ex) when (ex is not OperationCanceledException)

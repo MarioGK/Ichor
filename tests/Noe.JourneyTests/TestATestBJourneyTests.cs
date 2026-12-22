@@ -79,7 +79,7 @@ public sealed class TestATestBJourneyTests
             string.Join("\n", planPage.Blocks.Where(b => b.AuthorRole == "assistant").Select(b => b.ContentMarkdown)),
             StringComparison.OrdinalIgnoreCase);
 
-        string statusAfterPlan = await RealNoeHostHarness.RunGitAsync(testA.RepoPath, ["status", "--porcelain"]);
+        string statusAfterPlan = await RealNoeHostHarness.RunGitAsync(host.ProjectFolder(testA), ["status", "--porcelain"]);
         Assert.True(string.IsNullOrWhiteSpace(statusAfterPlan),
             $"Plan mode must be read-only, but git status was:\n{statusAfterPlan}");
 
@@ -92,7 +92,7 @@ public sealed class TestATestBJourneyTests
             reasoningEffort: "low");
 
         var afterBuildA = await host.WaitForBotIdleWithAssistantReplyAsync(testA, minAssistantMessages: aRepliesBeforeBuild + 1);
-        string serviceAPath = Path.Combine(testA.RepoPath, "service-a.txt");
+        string serviceAPath = Path.Combine(host.ProjectFolder(testA), "service-a.txt");
         Assert.True(File.Exists(serviceAPath), "Expected TestA (Haiku) to create service-a.txt.");
         Assert.Contains(serviceAMarker, await File.ReadAllTextAsync(serviceAPath), StringComparison.Ordinal);
 
@@ -107,7 +107,7 @@ public sealed class TestATestBJourneyTests
 
         var afterBuildB = await host.WaitForBotIdleWithAssistantReplyAsync(testB, minAssistantMessages: 1);
         string replyB = string.Join("\n", afterBuildB.Blocks.Where(b => b.AuthorRole == "assistant").Select(b => b.ContentMarkdown));
-        string serviceBPath = Path.Combine(testB.RepoPath, "service-b.txt");
+        string serviceBPath = Path.Combine(host.ProjectFolder(testB), "service-b.txt");
         Assert.True(File.Exists(serviceBPath), $"Expected TestB (Luna) to create service-b.txt. Reply:\n{replyB}");
         string serviceBContent = await File.ReadAllTextAsync(serviceBPath);
         Assert.Contains(serviceBMarker, serviceBContent, StringComparison.Ordinal);
@@ -193,7 +193,7 @@ public sealed class TestATestBJourneyTests
             interactionMode: "build",
             reasoningEffort: "medium");
 
-        string workerFilePath = Path.Combine(testA.RepoPath, "worker-output.txt");
+        string workerFilePath = Path.Combine(host.ProjectFolder(testA), "worker-output.txt");
         await host.WaitUntilAsync(async () =>
         {
             var board = await host.GetJsonAsync($"/api/projects/{testA.ProjectId.Value}/workboard");
@@ -250,8 +250,8 @@ public sealed class TestATestBJourneyTests
             Assert.Equal(luna, state.ActiveModel?.ModelId);
 
             var git = scope.ServiceProvider.GetRequiredService<INoeProjectGitService>();
-            var gitA = await git.GetStatusAsync(host.Viewer, testA.ProjectId, new NoeGitTarget(testA.Slug));
-            var gitB = await git.GetStatusAsync(host.Viewer, testB.ProjectId, new NoeGitTarget(testB.Slug));
+            var gitA = await git.GetStatusAsync(host.Viewer, testA.ProjectId, new NoeGitTarget(RealNoeHostHarness.PrimaryRepository));
+            var gitB = await git.GetStatusAsync(host.Viewer, testB.ProjectId, new NoeGitTarget(RealNoeHostHarness.PrimaryRepository));
             Assert.Contains(gitA!.Changes, c => c.Path == "service-a.txt");
             Assert.Contains(gitA.Changes, c => c.Path == "worker-output.txt");
             Assert.Contains(gitB!.Changes, c => c.Path == "service-b.txt");

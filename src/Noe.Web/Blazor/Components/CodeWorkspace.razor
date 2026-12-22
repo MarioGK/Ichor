@@ -57,7 +57,7 @@
             <div class="noe-ide__tree">
                 @if (Files.Count == 0)
                 {
-                    <p class="noe-ide__hint">No files yet. Create one, or open a code block from the chat.</p>
+                    <p class="noe-ide__hint" role="status">@(Loading ? "Loading files…" : Unavailable ? "No files to show." : "No files yet. Create one, or open a code block from the chat.")</p>
                 }
                 else if (_filter?.Trim() is { Length: > 0 })
                 {
@@ -153,6 +153,10 @@
     [Parameter] public EventCallback<string> OnCreate { get; set; }
     [Parameter] public EventCallback OnRefresh { get; set; }
     [Parameter] public bool Refreshing { get; set; }
+    [Parameter] public bool Loading { get; set; }
+
+    /// <summary>The page around it says why the files are missing.</summary>
+    [Parameter] public bool Unavailable { get; set; }
     [Parameter] public Func<string, Task<bool>>? OnSave { get; set; }
     /// <summary>Why a document cannot be edited, or null when it can.</summary>
     [Parameter] public Func<NoeEditorDocument, string?>? ReadOnlyNote { get; set; }

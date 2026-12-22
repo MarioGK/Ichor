@@ -10,13 +10,12 @@ namespace Noe.Host.Agents.Servers;
 
 /// <summary>
 /// The shell of one turn. Its commands run on a connected server, never here. By default that is the server with the
-/// thread's worktree. Commands go on when a wait for them ends, also while this host restarts, and can be picked up again
+/// project files. Commands go on when a wait for them ends, also while this host restarts, and can be picked up again
 /// by their id. Only a workspace owner's turns have one, because commands run with the full rights of the server's account.
 /// </summary>
-/// <param name="home">The server that runs commands unless one is named.</param>
-/// <param name="directory">The folder on <paramref name="home"/> in which commands start.</param>
+/// <param name="files">Its server runs commands unless another one is named. They start in its folder.</param>
 /// <param name="run">The id of the turn.</param>
-internal sealed class ServerShell(ServerPool pool, NoeToolContext context, ServerIdentity home, string directory, string run)
+internal sealed class ServerShell(ServerPool pool, NoeToolContext context, ServerRepository files, string run)
 {
     private const int DefaultWaitSeconds = 120, MaxWaitSeconds = 600, MaxCommandChars = 100_000;
 
@@ -44,6 +43,7 @@ internal sealed class ServerShell(ServerPool pool, NoeToolContext context, Serve
 
     public string Prompt()
     {
+        var home = files.Server;
         var shell = pool.Shells(context.Workspace);
         string About(ServerIdentity server) => shell.FirstOrDefault(s => s.Server.Id == server.Id) is { Hello: { } hello }
             ? $"{server.Name} ({hello.Os} {hello.Arch}, {hello.Cores} cores, user {hello.Shell!.User}{(hello.Shell.Root ? " with sudo and no password" : "")})" : server.Name;
@@ -59,6 +59,12 @@ internal sealed class ServerShell(ServerPool pool, NoeToolContext context, Serve
     /// <param name="callId">The model's call. The command's id comes from it, so a call that a restart cut short finds its command again.</param>
     public async Task<NoeToolResult> CallAsync(string name, JsonElement arguments, string? callId, CancellationToken ct)
     {
+        var result = await RunAsync(name, arguments, callId, ct);
+        return await files.SaveAsync(ct) is { } news ? result with { Content = result.Content + "\n\n" + news } : result;
+    }
+
+    private async Task<NoeToolResult> RunAsync(string name, JsonElement arguments, string? callId, CancellationToken ct)
+    {
         if (await context.AuthorizeAsync(ct) is not { Role: WorkspaceRole.Owner } viewer || viewer.WorkspaceId != context.Workspace)
             return new("Only turns of a workspace owner can run commands.", true);
         try { await context.RequireWriteAsync(ct); }
@@ -69,6 +75,7 @@ internal sealed class ServerShell(ServerPool pool, NoeToolContext context, Serve
         var wait = TimeSpan.FromSeconds(Math.Clamp(arguments.TryGetProperty("wait_seconds", out var w) && w.ValueKind == JsonValueKind.Number && w.TryGetInt32(out var seconds)
             ? seconds : DefaultWaitSeconds, 0, MaxWaitSeconds));
 
+        var home = files.Server;
         var target = home;
         if (Text("server") is { } wanted && !Same(home, wanted))
         {
@@ -96,13 +103,14 @@ internal sealed class ServerShell(ServerPool pool, NoeToolContext context, Serve
             server.Name.Equals(name, StringComparison.OrdinalIgnoreCase) || server.Id == name;
     }
 
-    private string? Folder(ServerIdentity target, string? wanted) => target.Id != home.Id ? wanted
-        : wanted is null ? directory
-        : wanted[0] is '/' or '~' ? wanted : directory + "/" + wanted;
+    private string? Folder(ServerIdentity target, string? wanted) => target.Id != files.Server.Id ? wanted
+        : wanted is null ? files.Directory
+        : wanted[0] is '/' or '~' ? wanted : files.Directory + "/" + wanted;
 
     /// <summary>Repeats the call until the command ends or the wait is over. When its server is lost, the command goes on there.</summary>
     private async Task<NoeToolResult> FollowAsync(ServerIdentity server, ShellCall call, TimeSpan wait, CancellationToken ct)
     {
+        var first = server.Id;
         var deadline = Environment.TickCount64 + (long)wait.TotalMilliseconds;
         var elsewhere = call.Op != ShellOp.Run;
         while (true)
@@ -128,7 +136,7 @@ internal sealed class ServerShell(ServerPool pool, NoeToolContext context, Serve
                         server = other;
                         break;
                     }
-                if (server.Id != home.Id) continue;
+                if (server.Id != first) continue;
             }
             var steered = HasSteering();
             if (!state.Running || left == 0 || steered) return Describe(server, state, steered);

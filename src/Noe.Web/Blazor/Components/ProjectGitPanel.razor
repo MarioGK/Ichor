@@ -12,6 +12,17 @@
             <span class="noe-sr-only">Loading repository status…</span>
         </div>
     }
+    else if (_serverProblem is { } serverProblem)
+    {
+        <BbEmpty Size="EmptySize.Small" Class="noe-dt-empty" Title="Git is not available" Description="@serverProblem">
+            <Icon><span class="noe-dt-empty__icon" aria-hidden="true"><NoeIcon Name="folder-git-2" Size="NoeSize.Sm" /></span></Icon>
+            <ChildContent>
+                <BbButton Variant="ButtonVariant.Default" Size="ButtonSize.Small" Class="noe-dt-btn noe-blz-touch" OnClick="LoadAllAsync">
+                    <NoeIcon Name="rotate-cw" Size="NoeSize.Xs" />Try again
+                </BbButton>
+            </ChildContent>
+        </BbEmpty>
+    }
     else if (_repos.Count == 0 || _repos.All(static r => !r.Available))
     {
         <BbEmpty Size="EmptySize.Small" Class="noe-dt-empty" Title="No Git repository" data-noe-git-empty
@@ -411,6 +422,7 @@
     private string? _selectedPath;
     private string? _scope;
     private string? _loadError;
+    private string? _serverProblem;
     private string _commitMessage = string.Empty;
     private string _newBranch = string.Empty;
     private string _newBranchBase = string.Empty;
@@ -453,6 +465,7 @@
         _selectedPath = null;
         _diff = null;
         _status = null;
+        _serverProblem = null;
         if (Git is not { } git || Viewer is not { } viewer || State.FocusedProject is not { } project)
         {
             _repos = [];
@@ -469,7 +482,8 @@
         }
         catch (Exception ex) when (ex is InvalidOperationException or IOException or UnauthorizedAccessException)
         {
-            _repos = [];
+            if (_disposed || load != _load) return;
+            (_repos, _serverProblem) = ([], (ex as ProjectUnavailableException)?.Message);
             return;
         }
 
@@ -496,7 +510,7 @@
         }
         catch (Exception ex) when (ex is InvalidOperationException or IOException or UnauthorizedAccessException)
         {
-            if (load == _load) _loadError = "Git status is unavailable for this repository.";
+            if (load == _load) _loadError = ex is ProjectUnavailableException ? ex.Message : "Git status is unavailable for this repository.";
             return;
         }
 
@@ -570,7 +584,7 @@
         }
         catch (Exception ex) when (ex is InvalidOperationException or IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception)
         {
-            result = NoeGitActionResult.Fail("git_unavailable", "Git isn't available on this host.");
+            result = NoeGitActionResult.Fail("git_unavailable", "Git isn't available on the server.");
         }
         finally
         {

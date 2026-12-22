@@ -197,14 +197,6 @@ public sealed class SqliteLiveWorkspaceStore : IDisposable
         cmd.ExecuteNonQuery();
     }
 
-    public bool TryGetThreadRepository(ThreadId thread, out string? repoPath)
-    {
-        using var db = OpenRead();
-        var row = db.Thread(thread.Value);
-        repoPath = row?.Repo;
-        return row is not null;
-    }
-
     public bool IsReady()
     {
         try

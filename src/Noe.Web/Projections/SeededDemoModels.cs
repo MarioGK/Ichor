@@ -264,7 +264,7 @@ public sealed record SeededSidePaneDetail(
     IReadOnlyList<SeededThreadLogEntry> Logs,
     IReadOnlyList<SeededSubagentDetail> Subagents,
     IReadOnlyList<SeededDiffFile> DiffFiles,
-    SeededTerminalSession Terminal,
+    SeededTerminalSession? Terminal,
     IReadOnlyList<SeededDriveDocument> DriveDocs,
     IReadOnlyList<SeededLibraryPage> LibraryPages,
     IReadOnlyList<SeededPullRequestItem> PullRequests,

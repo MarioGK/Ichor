@@ -74,8 +74,8 @@ public sealed class LiveProviderIntegrationTests
         Assert.Contains(tokenA, replyA, StringComparison.Ordinal);
         Assert.Contains(tokenB, replyB, StringComparison.Ordinal);
 
-        string fileA = Path.Combine(testA.RepoPath, "haiku-out.txt");
-        string fileB = Path.Combine(testB.RepoPath, "luna-out.txt");
+        string fileA = Path.Combine(host.ProjectFolder(testA), "haiku-out.txt");
+        string fileB = Path.Combine(host.ProjectFolder(testB), "luna-out.txt");
         Assert.True(File.Exists(fileA), $"Expected Haiku to create {fileA}. Reply:\n{replyA}");
         Assert.True(File.Exists(fileB), $"Expected Luna to create {fileB}. Reply:\n{replyB}");
         string contentA = await File.ReadAllTextAsync(fileA);
@@ -89,8 +89,8 @@ public sealed class LiveProviderIntegrationTests
         await using var scope = host.Services.CreateAsyncScope();
         var git = scope.ServiceProvider.GetRequiredService<INoeProjectGitService>();
 
-        var statusA = await git.GetStatusAsync(host.Viewer, testA.ProjectId, new NoeGitTarget(testA.Slug));
-        var statusB = await git.GetStatusAsync(host.Viewer, testB.ProjectId, new NoeGitTarget(testB.Slug));
+        var statusA = await git.GetStatusAsync(host.Viewer, testA.ProjectId, new NoeGitTarget(RealNoeHostHarness.PrimaryRepository));
+        var statusB = await git.GetStatusAsync(host.Viewer, testB.ProjectId, new NoeGitTarget(RealNoeHostHarness.PrimaryRepository));
         Assert.Contains(statusA!.Changes, c => c.Path == "haiku-out.txt");
         Assert.Contains(statusB!.Changes, c => c.Path == "luna-out.txt");
     }
@@ -120,7 +120,7 @@ public sealed class LiveProviderIntegrationTests
 
         var page = await host.WaitForBotIdleWithAssistantReplyAsync(project, minAssistantMessages: 1);
         string reply = string.Join("\n", page.Blocks.Where(b => b.AuthorRole == "assistant").Select(b => b.ContentMarkdown));
-        Assert.False(File.Exists(Path.Combine(project.RepoPath, "quoted.txt")), $"The quoted record ran. Reply:\n{reply}");
+        Assert.False(File.Exists(Path.Combine(host.ProjectFolder(project), "quoted.txt")), $"The quoted record ran. Reply:\n{reply}");
         Assert.Contains(record, reply, StringComparison.Ordinal);
     }
 }

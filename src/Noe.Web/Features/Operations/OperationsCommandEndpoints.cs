@@ -15,6 +15,7 @@ using Noe.Contracts.Mesh;
 using Noe.Contracts.Policy;
 using Noe.Contracts.Ui;
 using Noe.Primitives;
+using Noe.Web.Features.Projects;
 using Noe.Web.Projections;
 using Noe.Web.Projections.Live;
 
@@ -159,7 +160,6 @@ public static partial class NoeAppEndpoints
 
         if (c.Live is not null && target is not null)
         {
-            if (sandboxId.Value == "local") return CommandReply.Error(409, "local_host");
             if (c.Services.GetService<ISandboxLifecycleArbiter>() is not { } lifecycle
                 || c.Services.GetService<IAuthorityLog>() is not { IsAuthority: true } authority)
                 return CommandReply.Unavailable;
@@ -498,10 +498,15 @@ public static partial class NoeAppEndpoints
         {
             if (repo || c.Input.Get("digest") is not null) return CommandReply.Error(400, "digest_required");
             if (project is null) return CommandReply.Error(400, "project_required");
-            using var db = c.Store.OpenRead();
-            if (db.Thread(project.BotThreadId.Value, c.WorkspaceId)?.Repo is not { } root)
-                return CommandReply.Error(400, "repo_required");
-            digest = await LiveSkillBundle.DigestAsync(root, reference, c.Ct).ConfigureAwait(false);
+            var server = c.Services.GetRequiredService<IProjectServer>();
+            if (!server.HasFiles(c.WorkspaceId, project.ProjectId)) return CommandReply.Error(400, "repo_required");
+            try
+            {
+                var found = await server.CallAsync<SkillDigestResult>(c.WorkspaceId, project.ProjectId,
+                    new(ProjectOperation.SkillDigest, reference), c.Ct).ConfigureAwait(false);
+                if (!Sha256Digest.TryParse(found?.Digest, out digest)) return CommandReply.Error(400, found?.Problem ?? "repo_required");
+            }
+            catch (ProjectUnavailableException) { return CommandReply.Error(503, "server_unavailable"); }
         }
         var registration = new SkillManifest(SkillId.New(), name, repo ? SkillOrigin.Repository : SkillOrigin.Global, digest,
             permissions.ToImmutableArray(), repo ? project?.ProjectId : null, revision);

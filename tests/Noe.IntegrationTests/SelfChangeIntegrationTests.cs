@@ -92,7 +92,7 @@ public abstract class SelfChangeScenario(ITestOutputHelper output)
     {
         Assert.False(Directory.Exists(Worktree(thread)), "The worktree is still there.");
         Assert.False(File.Exists(Path.Combine(Host.DataDir, "agent-repositories", thread.BotThreadId.Value)), "The host still pins the thread.");
-        Assert.Equal(["README.md"], Directory.EnumerateFiles(Project.RepoPath).Select(Path.GetFileName));
+        Assert.Equal(["README.md"], Directory.EnumerateFiles(Project.SourcePath).Select(Path.GetFileName));
     }
 
     // Workers have their own worktrees, so files from several of them never end up in one commit.

@@ -70,7 +70,7 @@ public enum NoeSidePaneTab
 /// <summary>A document opened in the Code / Drive Monaco editor ("Open in Monaco", "Edit in Monaco", New File).</summary>
 public sealed record NoeEditorDocument(string Path, string Language, string Content, string? Origin = null, int?[]? SourceLines = null, int? Line = null);
 
-public sealed record NoeRepoDraft(string Alias, string LocalPath, string Branch = "main");
+public sealed record NoeRepoDraft(string Alias, string Source, string Branch = "main");
 
 public sealed record NoeCreateProjectRequest(
     string Name,
@@ -124,10 +124,16 @@ public interface INoeNeedsYouResponder
     Task<bool> AnswerAsync(ViewerContext viewer, RequestId requestId, string answer, CancellationToken ct = default);
 }
 
-/// <summary>Optional seam that lists files of a Project's attached repositories for the Code / Drive tab.</summary>
+/// <param name="Problem">Why the files of the repositories are missing, when their server cannot be reached.</param>
+public sealed record NoeProjectFiles(IReadOnlyList<string> Paths, string? Problem = null);
+
+/// <summary>
+/// Optional seam that lists files of a Project's attached repositories for the Code / Drive tab. Reading and writing throws
+/// <see cref="Features.Projects.ProjectUnavailableException"/> while no server can be reached.
+/// </summary>
 public interface INoeProjectFileService
 {
-    Task<IReadOnlyList<string>> ListFilesAsync(ViewerContext viewer, ProjectId projectId, CancellationToken ct = default);
+    Task<NoeProjectFiles> ListFilesAsync(ViewerContext viewer, ProjectId projectId, CancellationToken ct = default);
 
     Task<string?> ReadFileAsync(ViewerContext viewer, ProjectId projectId, string path, CancellationToken ct = default);
 

@@ -35,6 +35,9 @@
     <ProjectReference Include="../Noe.Web/Noe.Web.csproj" />
   </ItemGroup>
   <ItemGroup>
+    <EmbeddedResource Include="Agents/Servers/noe-terminal.py" LogicalName="noe-terminal.py" />
+  </ItemGroup>
+  <ItemGroup>
     <PackageReference Include="Tomlyn" />
     <PackageReference Include="XenoAtom.CommandLine" />
     <PackageReference Include="XenoAtom.Glob" />

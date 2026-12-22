@@ -2,6 +2,7 @@ using Microsoft.AspNetCore.Components;
 using Noe.Abstractions.Ui;
 using Noe.Contracts.Ui;
 using Noe.Primitives;
+using Noe.Web.Features.Projects;
 using Noe.Web.Blazor.Adapters;
 using Noe.Web.Blazor.State;
 using Noe.Web.Projections;
@@ -80,11 +81,13 @@ public partial class SidePane
     private bool _disposed;
     private ThreadId? _detailFor;
     private IReadOnlyList<string>? _files;
+    private string? _filesProblem;
     private bool _expanded;
     private bool _full;
     private bool _terminalMounted;
     private bool _terminalWarmed;
     private bool _refreshingFiles;
+    private bool _loadingFiles;
     /// <summary>Project whose first file was opened automatically; closing every tab afterwards leaves the editor empty.</summary>
     private string? _firstFileFor;
 
@@ -195,13 +198,19 @@ public partial class SidePane
 
         _detailFor = project.BotThreadId;
         _terminalMounted = Tab == NoeSidePaneTab.Terminal;
-        _files = null;
+        (_files, _filesProblem) = (null, null);
+        // Both ask the project's server, which may take a while to answer.
+        await Task.WhenAll(LoadPaneAsync(project), LoadFilesAsync(project));
+    }
+
+    private async Task LoadPaneAsync(ProjectBotSummary project)
+    {
         if (Optional<INoeRichProjectionReader>() is { } rich)
         {
             try
             {
-                // The live reader runs git and loads whole documents, so keep it off the circuit's dispatcher.
-                var detail = await Task.Run(() => rich.GetSidePaneDetail(project.BotThreadId));
+                // The live reader loads whole documents, so keep it off the circuit's dispatcher.
+                var detail = await Task.Run(() => rich.GetSidePaneDetailAsync(project.BotThreadId));
                 if (_disposed || _detailFor != project.BotThreadId)
                     return;
                 _detail = detail;
@@ -212,21 +221,30 @@ public partial class SidePane
                     return;
                 _detail = null;
             }
+            StateHasChanged();
         }
+    }
 
+    private async Task LoadFilesAsync(ProjectBotSummary project)
+    {
         if (State.Viewer is { } viewer && Optional<INoeProjectFileService>() is { } files)
         {
+            _loadingFiles = true;
             try
             {
                 var paths = await files.ListFilesAsync(viewer, project.ProjectId);
                 if (!_disposed && _detailFor == project.BotThreadId)
-                    _files = paths;
+                    (_files, _filesProblem) = (paths.Paths, paths.Problem);
             }
             catch (Exception ex) when (ex is InvalidOperationException or IOException or UnauthorizedAccessException or System.Data.Common.DbException)
             {
                 if (_detailFor == project.BotThreadId)
-                    _files = null;
+                    (_files, _filesProblem) = (null, null);
             }
+            if (_disposed || _detailFor != project.BotThreadId)
+                return;
+            _loadingFiles = false;
+            StateHasChanged();
         }
     }
 
@@ -252,7 +270,15 @@ public partial class SidePane
         var scope = State.ProjectScope;
         string? content = null;
         if (State.Viewer is { } viewer && State.FocusedProject is { } project && Optional<INoeProjectFileService>() is { } files)
-            content = await files.ReadFileAsync(viewer, project.ProjectId, path);
+        {
+            try { content = await files.ReadFileAsync(viewer, project.ProjectId, path); }
+            catch (ProjectUnavailableException ex)
+            {
+                // An empty editor would look like an empty file, and saving it would replace the real one.
+                if (!_disposed && load == _fileLoad) State.ShowToast("warning", "File unavailable", ex.Message);
+                return;
+            }
+        }
         if (_disposed || load != _fileLoad || scope != State.ProjectScope)
             return;
         if (content is null && IsBotFile(path))
@@ -293,7 +319,13 @@ public partial class SidePane
             return false;
         }
 
-        var ok = await files.WriteFileAsync(viewer, project.ProjectId, doc.Path, content);
+        bool ok;
+        try { ok = await files.WriteFileAsync(viewer, project.ProjectId, doc.Path, content); }
+        catch (ProjectUnavailableException ex)
+        {
+            State.ShowToast("error", "File not saved", ex.Message);
+            return false;
+        }
         if (_disposed || !ReferenceEquals(CodeDocument, doc))
             return false;
         State.ShowToast(ok ? "success" : "error", ok ? "Saved" : "Save failed", doc.Path);

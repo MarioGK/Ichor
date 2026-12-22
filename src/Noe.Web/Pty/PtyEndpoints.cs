@@ -316,6 +316,12 @@ public static class PtyEndpoints
                 "PTY exited",
                 CancellationToken.None).ConfigureAwait(false);
         }
+        catch (PtySessionUnavailableException)
+        {
+            // The terminal is still open on its server. The page connects again.
+            await SafeCloseWithGateAsync(webSocket, sendGate, PtyWebSocketCloseCodes.EndpointUnavailable,
+                "The server is not connected.", CancellationToken.None).ConfigureAwait(false);
+        }
         catch (OperationCanceledException)
         {
             // Expected on shutdown.

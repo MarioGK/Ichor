@@ -1,49 +1,33 @@
 using System.Text.Json;
 using System.Text.RegularExpressions;
-using System.Threading.Channels;
 using Noe.Contracts.Ui;
-using Noe.Identity.Shares;
 using Noe.Primitives;
 using Noe.Web.Projections.Live;
 
 namespace Noe.Host.Agents.Servers;
 
-/// <summary>No server can hold the repository of this turn. Nothing was changed.</summary>
-internal sealed class RepositoryUnavailableException(string message, Exception? inner = null) : Exception(message, inner)
-{
-    /// <summary>A server was there but did not open it this time. A worker update or a busy machine can cause that.</summary>
-    public bool Retry { get; init; }
-}
-
-/// <summary>One message about a turn's repository. It travels in both directions while the call runs.</summary>
-internal sealed record RepositoryMessage(string Op)
-{
-    public string? Name { get; init; }
-    public string? Text { get; init; }
-    public bool Flag { get; init; }
-    public WorkspaceRole? Role { get; init; }
-    public string? Workspace { get; init; }
-    public string? Project { get; init; }
-    public string? Thread { get; init; }
-    public string[]? Scope { get; init; }
-}
-
 /// <summary>
-/// The coordinator's end of one turn in a project that publishes itself. The thread's worktree, Git and the push live on a
-/// connected server. Sign-ins, permission checks and the credential list stay here, and the server asks about them.
-/// A project opts in through <c>auto-deploy.json</c>. Its files are then never changed on the coordinator.
-/// A thread stays on one server for as long as that server holds unpublished work of it. When the connection to it is lost,
-/// the turn waits for it to come back and goes on with the same worktree.
+/// The coordinator's end of one turn's files. They live on a connected server, with Git and every file tool. Sign-ins,
+/// permission checks and the credential list stay here, and the server asks about them.
+/// <para>A project that publishes itself opts in through <c>auto-deploy.json</c>. Each thread has its own worktree there and
+/// stays on that server for as long as it holds unpublished work. When the connection is lost, the turn waits for it.</para>
+/// <para>In every other project all threads share one checkout. After each step this host has a copy of it, see
+/// <see cref="ProjectCheckouts"/>. When the server stays away, the turn goes on with that copy on another one.</para>
 /// </summary>
 internal sealed partial class ServerRepository : IAsyncDisposable
 {
     private const string Lost = "The server disconnected and did not come back. File and repository tools are unavailable for the rest of this turn. " +
         "Your edits are kept there for the next turn.";
+    private const string LostFiles = "The server disconnected and no other server could take over. File tools are unavailable for the rest of this turn. " +
+        "Noe has the project files as they were after your last completed step.";
     private const string Unknown = "The server disconnected during this call and is connected again. The change may or may not have been made. " +
         "Read the file, then continue.";
     private const int MaxReconnects = 3;
     private const int MaxOpens = 3;
     private static readonly TimeSpan OpenTimeout = TimeSpan.FromMinutes(5);
+
+    /// <summary>The first time all files have to be sent.</summary>
+    private static readonly TimeSpan CheckoutTimeout = TimeSpan.FromMinutes(30);
     private static readonly TimeSpan CloseTimeout = TimeSpan.FromSeconds(30);
 
     private sealed record OptIn(string? Workspace, string? Project);
@@ -53,63 +37,27 @@ internal sealed partial class ServerRepository : IAsyncDisposable
     private readonly NoeToolContext _context;
     private readonly IReadOnlyCollection<string> _secrets;
     private readonly string _note;
+    private readonly ProjectCheckouts? _checkouts;
     private readonly SemaphoreSlim _gate = new(1, 1);
-    private Connection _connection = null!;
+    private RepositoryConnection _connection = null!;
     private bool _broken;
 
-    private ServerRepository(ServerPool pool, RepositoryMessage begin, NoeToolContext context, IReadOnlyCollection<string> secrets, string note) =>
-        (_pool, _begin, _context, _secrets, _note) = (pool, begin, context, secrets, note);
+    /// <summary>What the model has to know since the files are on another server.</summary>
+    private string? _moved;
 
-    /// <summary>The call that keeps the repository open on one server.</summary>
-    private sealed class Connection : IAsyncDisposable
-    {
-        private readonly CancellationTokenSource _life = new();
-        private readonly Channel<RepositoryMessage> _incoming = Channel.CreateUnbounded<RepositoryMessage>(new() { SingleReader = true });
-        private readonly ServerLease _lease;
-        private readonly Task _pump;
-        private int _disposed;
-
-        public Connection(ServerLease lease, RepositoryMessage begin)
-        {
-            _lease = lease;
-            _pump = PumpAsync(begin);
-        }
-
-        public ServerIdentity Server => _lease.Server;
-
-        public ChannelReader<RepositoryMessage> Incoming => _incoming.Reader;
-
-        public Task SendAsync(RepositoryMessage message, CancellationToken ct) => _lease.SendAsync(ServerProtocol.Pipe, message, ct);
-
-        private async Task PumpAsync(RepositoryMessage begin)
-        {
-            Exception? error = null;
-            try
-            {
-                await foreach (var frame in _lease.RunAsync(ServerProtocol.Repository, begin, static (_, _) => default, _life.Token))
-                    if (frame.Type == ServerProtocol.Pipe) _incoming.Writer.TryWrite(frame.Read<RepositoryMessage>());
-            }
-            catch (Exception ex) when (ex is ServerLostException or NoeModelException or OperationCanceledException or JsonException or InvalidDataException)
-            {
-                error = ex;
-            }
-            _incoming.Writer.TryComplete(error);
-        }
-
-        public async ValueTask DisposeAsync()
-        {
-            if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
-            await _life.CancelAsync();
-            await _pump;
-            _lease.Dispose();
-            _life.Dispose();
-        }
-    }
+    private ServerRepository(ServerPool pool, RepositoryMessage begin, NoeToolContext context, IReadOnlyCollection<string> secrets, string note, ProjectCheckouts? checkouts) =>
+        (_pool, _begin, _context, _secrets, _note, _checkouts) = (pool, begin, context, secrets, note, checkouts);
 
     public string Directory { get; private set; } = "";
 
-    /// <summary>The server that holds the worktree.</summary>
+    /// <summary>The server that holds the files.</summary>
     public ServerIdentity Server => _connection.Server;
+
+    /// <summary>The thread has its own worktree, and its work goes to main from there.</summary>
+    public bool Publishes => _checkouts is null;
+
+    /// <summary>The other repositories of the project, relative to the working directory.</summary>
+    public IReadOnlyList<string> Siblings { get; private set; } = [];
 
     public bool CanPublish { get; private set; }
 
@@ -118,24 +66,31 @@ internal sealed partial class ServerRepository : IAsyncDisposable
     internal static bool Handles(string tool) => tool is "read_file" or "list_files" or "search" or "write_file" or
         "edit_file" or "delete_file" or "repo_status" or "repo_publish";
 
-    /// <summary>Opens the project on a server. Null when it does not publish itself, or not for this viewer.</summary>
-    internal static async Task<ServerRepository?> OpenAsync(ServerPool pool, string dataDir, NoeToolContext context,
+    /// <summary>Opens the files of the thread's project on a server.</summary>
+    /// <param name="checkouts">Null opens only a project that publishes itself.</param>
+    /// <returns>Null when there is nothing that this viewer may open.</returns>
+    internal static async Task<ServerRepository?> OpenAsync(ServerPool pool, ProjectCheckouts? checkouts, string dataDir, NoeToolContext context,
         IReadOnlyList<string>? scope, IReadOnlyCollection<string> secrets, CancellationToken ct)
     {
-        if (!await PublishesAsync(dataDir, context, ct)) return null;
         if (!SafeName().IsMatch(context.Thread.Value)) throw new RepositoryUnavailableException("The thread cannot have a worktree.");
-        var note = Path.Combine(dataDir, "agent-repositories", context.Thread.Value);
-        var home = File.Exists(note) ? (await File.ReadAllTextAsync(note, ct)).Trim() : null;
-        var repository = new ServerRepository(pool, new("begin")
+        // Only an owner may leave edits in a worktree that is published. Everybody else works in the shared checkout.
+        return (await PublishesAsync(dataDir, context.Workspace, context.Project, ct) ? await OpenAsync(null) : null) ?? (checkouts is null ? null : await OpenAsync(checkouts));
+
+        async Task<ServerRepository?> OpenAsync(ProjectCheckouts? shared)
         {
-            Workspace = context.Workspace.Value, Project = context.Project.Value, Thread = context.Thread.Value,
-            Flag = context.AllowWrites, Scope = scope?.ToArray(),
-        }, context, secrets, note);
-        for (var attempt = 1; ; attempt++)
-        {
-            try { return await repository.ConnectAsync(home, ct) ? repository : null; }
-            // Nothing ran yet, so opening it again is safe.
-            catch (RepositoryUnavailableException ex) when (ex.Retry && attempt < MaxOpens) { await Task.Delay(TimeSpan.FromSeconds(2 * attempt), ct); }
+            var note = Path.Combine(dataDir, "agent-repositories", context.Thread.Value);
+            var home = File.Exists(note) ? (await File.ReadAllTextAsync(note, ct)).Trim() : null;
+            var repository = new ServerRepository(pool, new("begin")
+            {
+                Workspace = context.Workspace.Value, Project = context.Project.Value, Thread = context.Thread.Value,
+                Flag = context.AllowWrites, Scope = scope?.ToArray(),
+            }, context, secrets, note, shared);
+            for (var attempt = 1; ; attempt++)
+            {
+                try { return await repository.ConnectAsync(home, ct) ? repository : null; }
+                // Nothing ran yet, so opening it again is safe.
+                catch (RepositoryUnavailableException ex) when (ex.Retry && attempt < MaxOpens) { await Task.Delay(TimeSpan.FromSeconds(2 * attempt), ct); }
+            }
         }
     }
 
@@ -143,11 +98,13 @@ internal sealed partial class ServerRepository : IAsyncDisposable
     /// <exception cref="RepositoryUnavailableException">The server did not connect or could not open it.</exception>
     private async Task<bool> ConnectAsync(string? home, CancellationToken ct)
     {
-        var connection = new Connection(await _pool.AcquireRepositoryAsync(_context.Workspace, _context.Project, _context.Thread, home, ct), _begin);
+        var files = _checkouts is null ? null : await _checkouts.PlaceAsync(_context.Workspace, _context.Project, _context.Thread, ct);
+        var connection = new RepositoryConnection(files?.Lease ?? await _pool.AcquireRepositoryAsync(_context.Workspace, _context.Project, _context.Thread, home, ct),
+            _begin with { Checkout = files?.Request }, files);
         try
         {
             using var limit = CancellationTokenSource.CreateLinkedTokenSource(ct);
-            limit.CancelAfter(OpenTimeout);
+            limit.CancelAfter(files is null ? OpenTimeout : CheckoutTimeout);
             var ready = await ReceiveAsync(connection, limit.Token);
             if (ready is { Op: "refused", Flag: true })
             {
@@ -156,8 +113,16 @@ internal sealed partial class ServerRepository : IAsyncDisposable
             }
             if (ready is not { Op: "ready", Text: { Length: > 0 } directory })
                 throw new RepositoryUnavailableException(ready.Text ?? "The server gave an unexpected answer.") { Retry = true };
-            System.IO.Directory.CreateDirectory(Path.GetDirectoryName(_note)!);
-            await File.WriteAllTextAsync(_note, connection.Server.Id, CancellationToken.None);
+            if (files is not null)
+            {
+                await files.ReadyAsync();
+                Siblings = files.Request.Repositories.Skip(1).Select(r => "../" + r.Folder).ToArray();
+            }
+            else
+            {
+                System.IO.Directory.CreateDirectory(Path.GetDirectoryName(_note)!);
+                await File.WriteAllTextAsync(_note, connection.Server.Id, CancellationToken.None);
+            }
             (_connection, Directory, CanPublish) = (connection, directory, ready.Flag);
             return true;
         }
@@ -170,14 +135,15 @@ internal sealed partial class ServerRepository : IAsyncDisposable
         }
     }
 
-    private static async Task<bool> PublishesAsync(string dataDir, NoeToolContext context, CancellationToken ct)
+    /// <summary>The project publishes itself, so each thread has a worktree of its own.</summary>
+    internal static async Task<bool> PublishesAsync(string dataDir, WorkspaceId workspace, ProjectId project, CancellationToken ct)
     {
         var path = Path.Combine(dataDir, "auto-deploy.json");
         if (!File.Exists(path)) return false;
         try
         {
-            var project = JsonSerializer.Deserialize<OptIn>(await File.ReadAllTextAsync(path, ct), JsonSerializerOptions.Web);
-            return project?.Workspace == context.Workspace.Value && project.Project == context.Project.Value;
+            var target = JsonSerializer.Deserialize<OptIn>(await File.ReadAllTextAsync(path, ct), JsonSerializerOptions.Web);
+            return target?.Workspace == workspace.Value && target.Project == project.Value;
         }
         catch (Exception ex) when (ex is IOException or JsonException or UnauthorizedAccessException)
         {
@@ -195,15 +161,29 @@ internal sealed partial class ServerRepository : IAsyncDisposable
             var result = await ExchangeAsync(new("tool") { Name = name, Text = arguments }, ct, repeat: name is not ("edit_file" or "delete_file"));
             return result switch
             {
-                null => new(Unknown, true),
-                { Op: "result" } => new(result.Text ?? "", result.Flag),
+                null => new(Moved(Unknown), true),
+                { Op: "result" } => new(Moved(result.Text ?? ""), result.Flag),
                 _ => throw new IOException("Unexpected answer."),
             };
         }
         catch (IOException)
         {
             _broken = true;
-            return new(Lost, true);
+            return new(Publishes ? Lost : LostFiles, true);
+        }
+    }
+
+    private string Moved(string text) => Interlocked.Exchange(ref _moved, null) is { } moved ? moved + "\n\n" + text : text;
+
+    /// <summary>Copies what a command changed. Null, or what the model has to know.</summary>
+    public async Task<string?> SaveAsync(CancellationToken ct)
+    {
+        if (Publishes) return null;
+        try { return Moved((await ExchangeAsync(new("save"), ct))!.Text ?? "") is { Length: > 0 } text ? text.Trim() : null; }
+        catch (IOException)
+        {
+            _broken = true;
+            return LostFiles;
         }
     }
 
@@ -236,10 +216,11 @@ internal sealed partial class ServerRepository : IAsyncDisposable
                 var sent = false;
                 try
                 {
-                    if (_connection.Incoming.Completion.IsCompleted) throw new IOException("Disconnected.");
+                    if (_connection.IsLost) throw new IOException("Disconnected.");
                     sent = true;
                     await _connection.SendAsync(request, ct);
-                    return await ReceiveAsync(_connection, ct, steerable: request.Name == "repo_status");
+                    var answer = await ReceiveAsync(_connection, ct, steerable: request.Name == "repo_status");
+                    return answer.Op == "moved" ? throw new IOException("The project is on another server now.") : answer;
                 }
                 catch (IOException) when (attempt < MaxReconnects)
                 {
@@ -257,40 +238,33 @@ internal sealed partial class ServerRepository : IAsyncDisposable
         finally { _gate.Release(); }
     }
 
-    /// <summary>Only this server has the thread's edits.</summary>
+    /// <summary>Only its server has the edits of a thread with a worktree. Shared files can move.</summary>
     private async Task ReconnectAsync(CancellationToken ct)
     {
-        var home = _connection.Server.Id;
+        var (home, name) = (_connection.Server.Id, _connection.Server.Name);
         await _connection.DisposeAsync();
         using var open = CancellationTokenSource.CreateLinkedTokenSource(ct, _pool.Closing);
         try
         {
             if (!await ConnectAsync(home, open.Token)) throw new IOException("The run lost its access.");
+            if (_connection.Server.Id != home)
+                _moved = $"{name} disconnected and did not come back. The project files are now on {_connection.Server.Name} in {Directory}, as they were after the last completed step. " +
+                    $"Commands that ran on {name} are lost, and so are changes that were not saved yet. Check the files before you continue.";
         }
         catch (RepositoryUnavailableException ex) { throw new IOException("Disconnected.", ex); }
     }
 
-    private async Task<RepositoryMessage> ReceiveAsync(Connection connection, CancellationToken ct, bool steerable = false)
+    private async Task<RepositoryMessage> ReceiveAsync(RepositoryConnection connection, CancellationToken ct, bool steerable = false)
     {
-        try
+        var receiving = connection.ReceiveAsync(ct, AnswerAsync);
+        // Only a wait for CI lasts long. A message from the user ends it.
+        while (steerable && await Task.WhenAny(receiving, Task.Delay(500, ct)) != receiving)
         {
-            while (true)
-            {
-                var reading = connection.Incoming.ReadAsync(ct).AsTask();
-                // Only a wait for CI lasts long. A message from the user ends it.
-                while (steerable && !reading.IsCompleted)
-                {
-                    await Task.WhenAny(reading, Task.Delay(500, ct));
-                    if (reading.IsCompleted || !HasSteering()) continue;
-                    steerable = false;
-                    await connection.SendAsync(new("steer"), ct);
-                }
-                var message = await reading;
-                if (message.Op != "ask") return message;
-                await connection.SendAsync(await AnswerAsync(message, ct), ct);
-            }
+            if (!HasSteering()) continue;
+            steerable = false;
+            await connection.SendAsync(new("steer"), ct);
         }
-        catch (ChannelClosedException ex) { throw new IOException("Disconnected.", ex); }
+        return await receiving;
     }
 
     private async Task<RepositoryMessage> AnswerAsync(RepositoryMessage question, CancellationToken ct)
@@ -326,7 +300,7 @@ internal sealed partial class ServerRepository : IAsyncDisposable
         try
         {
             // Nothing is left to do that is worth waiting for a lost server.
-            if (_broken || _connection.Incoming.Completion.IsCompleted) return;
+            if (_broken || _connection.IsLost) return;
             using var limit = new CancellationTokenSource(CloseTimeout);
             await _connection.SendAsync(new("end"), limit.Token);
             // The flag says that the server still holds work of this thread.
@@ -339,131 +313,4 @@ internal sealed partial class ServerRepository : IAsyncDisposable
     // A thread's name becomes a file name.
     [GeneratedRegex(@"\A[A-Za-z0-9][A-Za-z0-9_-]{0,127}\z")]
     private static partial Regex SafeName();
-}
-
-/// <summary>
-/// The server's end. The machine decides by itself which projects it publishes, through <c>projects.json</c> in
-/// <paramref name="folder"/>. It keeps their clones there and pushes with its own Git sign-in.
-/// </summary>
-internal sealed class WorkerRepositories(string? folder, WorkerShell shell)
-{
-    /// <summary>The projects this machine may publish. Read again for each connection and each turn.</summary>
-    public IReadOnlyList<PublishedProject> Projects()
-    {
-        if (folder is null) return [];
-        try
-        {
-            return JsonSerializer.Deserialize<PublishedProject[]>(File.ReadAllText(Path.Combine(folder, "projects.json")), JsonSerializerOptions.Web) ?? [];
-        }
-        catch (Exception ex) when (ex is IOException or JsonException or UnauthorizedAccessException) { return []; }
-    }
-
-    /// <summary>Serves one turn until the coordinator ends it.</summary>
-    public async Task ServeAsync(RepositoryMessage begin, ChannelReader<RepositoryMessage> input,
-        Func<RepositoryMessage, CancellationToken, Task> send, CancellationToken ct)
-    {
-        using var turn = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        var link = new Link(send);
-        var requests = Channel.CreateUnbounded<RepositoryMessage>();
-        var pump = PumpAsync();
-        BotAutoDeploy? deployment = null;
-        try
-        {
-            if (folder is null || begin is not { Workspace: { } workspace, Project: { } project, Thread: { } thread } ||
-                Projects().FirstOrDefault(p => p.Workspace == workspace && p.Project == project) is not { } target)
-            {
-                await send(new("refused") { Text = "This server does not publish the project." }, turn.Token);
-                return;
-            }
-
-            async Task RequireWriteAsync(CancellationToken token)
-            {
-                if (!(await link.AskAsync("write", null, token)).Flag) throw new InvalidOperationException("The run lost its write authority.");
-            }
-            var context = new NoeToolContext(new(workspace), new(project), new(thread), begin.Flag,
-                async token => await link.AskAsync("viewer", null, token) is { Flag: true, Role: { } role }
-                    ? new ViewerContext(new("server"), "Server", "server", new(workspace), role) : null,
-                RequireWriteAsync);
-            deployment = await BotAutoDeploy.BeginAsync(folder, target, context, turn.Token);
-            if (deployment is not { IsReady: true })
-            {
-                // Without an owner there is no worktree, and the coordinator handles the turn like any other project's.
-                await send(new("refused") { Flag = deployment is null, Text = $"The repository could not be opened on this server. {deployment?.Problem}" }, turn.Token);
-                return;
-            }
-            deployment.HasSteering = () => link.Steered;
-            deployment.IsBusy = () => shell.IsBusy(thread);
-            deployment.HoldsCredential = async (text, token) => (await link.AskAsync("credential", text, token)).Flag;
-
-            var tools = new NoeAgentTools(NoOpSecretRedactor.Instance);
-            var authority = new NoeToolAuthority(deployment.WorkDirectory, begin.Flag, RequireWriteAsync, [], begin.Scope)
-                { Deployment = deployment };
-            await send(new("ready") { Text = authority.Root, Flag = deployment.CanPublish }, turn.Token);
-
-            await foreach (var request in requests.Reader.ReadAllAsync(turn.Token))
-            {
-                switch (request)
-                {
-                    case { Op: "tool", Name: { } name } when ServerRepository.Handles(name):
-                        var result = await tools.ExecuteAsync(authority, name, request.Text ?? "{}", turn.Token);
-                        await send(new("result") { Text = result.Content, Flag = result.IsError }, turn.Token);
-                        break;
-                    case { Op: "publish-remaining" }:
-                        await send(new("result") { Text = await deployment.PublishRemainingAsync([], turn.Token) }, turn.Token);
-                        break;
-                    case { Op: "end" }:
-                        await deployment.DisposeAsync();
-                        var holds = deployment.HoldsWork;
-                        deployment = null;
-                        await send(new("result") { Flag = holds }, turn.Token);
-                        return;
-                    default:
-                        await send(new("result") { Text = "Unknown request.", Flag = true }, turn.Token);
-                        break;
-                }
-            }
-        }
-        finally
-        {
-            if (deployment is not null) await deployment.DisposeAsync();
-            await turn.CancelAsync();
-            await pump;
-        }
-
-        async Task PumpAsync()
-        {
-            try
-            {
-                await foreach (var message in input.ReadAllAsync(turn.Token))
-                {
-                    if (message.Op == "answer") link.Answer(message);
-                    else if (message.Op == "steer") link.Steered = true;
-                    else
-                    {
-                        link.Steered = false;
-                        requests.Writer.TryWrite(message);
-                    }
-                }
-            }
-            catch (OperationCanceledException) { }
-        }
-    }
-
-    /// <summary>Questions go out one at a time, inside a request of the coordinator.</summary>
-    private sealed class Link(Func<RepositoryMessage, CancellationToken, Task> send)
-    {
-        private TaskCompletionSource<RepositoryMessage>? _question;
-
-        public volatile bool Steered;
-
-        public async Task<RepositoryMessage> AskAsync(string name, string? text, CancellationToken ct)
-        {
-            var question = new TaskCompletionSource<RepositoryMessage>(TaskCreationOptions.RunContinuationsAsynchronously);
-            Volatile.Write(ref _question, question);
-            await send(new("ask") { Name = name, Text = text }, ct);
-            return await question.Task.WaitAsync(ct);
-        }
-
-        public void Answer(RepositoryMessage message) => Interlocked.Exchange(ref _question, null)?.TrySetResult(message);
-    }
 }

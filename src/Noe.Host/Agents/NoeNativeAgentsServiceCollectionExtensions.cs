@@ -12,8 +12,7 @@ namespace Noe.Host.Agents;
 public static class NoeNativeAgentsServiceCollectionExtensions
 {
     /// <summary>
-    /// Register the native agent engine as the live chat dispatcher, the outbox session bridge, the fan-out
-    /// branch runner and the bot compaction hook. Register a model client first (<c>AddNoeModelClients</c>);
+    /// Register the native agent engine as the live chat dispatcher, the outbox session bridge and the bot compaction hook. Register a model client first (<c>AddNoeModelClients</c>);
     /// without one every endpoint is unsupported and chat reports that no provider is usable.
     /// </summary>
     public static IServiceCollection AddNoeNativeAgents(this IServiceCollection services, string dataDirectory)
@@ -86,18 +85,18 @@ public static class NoeNativeAgentsServiceCollectionExtensions
         services.TryAddSingleton(sp => new NoeAgentEngine(sp.GetRequiredService<INoeTeamSubscriptionService>(),
             sp.GetRequiredService<INoeModelClient>(), sp.GetRequiredService<NoeAgentSessionStore>(), sp.GetRequiredService<NoeAgentLoop>(),
             sp.GetRequiredService<NoeAgentCompactor>(), sp.GetService<ILogger<NoeAgentEngine>>(),
-            sp.GetService<Providers.NoeAccountLoadBalancer>()) { Servers = sp.GetService<Servers.ServerPool>() });
+            sp.GetService<Providers.NoeAccountLoadBalancer>()) 
+            {
+                Servers = sp.GetService<Servers.ServerPool>(), Checkouts = sp.GetService<Servers.ProjectCheckouts>(),
+            });
         services.TryAddEnumerable(ServiceDescriptor.Singleton<INoeShutdownHook, NoeAgentSuspendHook>());
         services.TryAddSingleton<INoeAgentThreadDirectory, LiveAgentThreadDirectory>();
-        services.TryAddSingleton<INoeAgentProjectDirectory, LiveAgentProjectDirectory>();
         services.TryAddSingleton<INoeAgentOwnershipFence, SqliteAgentOwnershipFence>();
         services.TryAddSingleton(sp => new NoeAgentSessionDispatcher(sp.GetRequiredService<NoeAgentEngine>(),
             sp.GetRequiredService<INoeAgentThreadDirectory>(), sp.GetRequiredService<INoeAgentOwnershipFence>(),
             sp.GetService<INoeLiveTranscriptRecorder>(), sp.GetService<WorkboardOrchestrationService>(),
             sp.GetService<LiveToolContextFactory>(), sp.GetService<ILogger<NoeAgentSessionDispatcher>>()));
         services.AddSingleton<ISessionBridgeDispatcher>(sp => sp.GetRequiredService<NoeAgentSessionDispatcher>());
-        services.TryAddSingleton<NoeAgentBranchRunner>();
-        services.AddSingleton<IBranchRunner>(sp => sp.GetRequiredService<NoeAgentBranchRunner>());
 
         services.TryAddSingleton<NoeAgentChatAdapter>();
         services.AddSingleton<INoeLiveChatDispatcher>(sp => sp.GetRequiredService<NoeAgentChatAdapter>());

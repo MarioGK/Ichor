@@ -173,6 +173,9 @@ public sealed class BackupService
                     // Step 6: Include optional Git bundles (refs/noe/* & evacuation bundles).
                     await BackupArtifactCopier.CopyGitBundlesAsync(sourceDataDir, stagingDir, generationId, gitExporter, entries, innerCt).ConfigureAwait(false);
 
+                    // Step 6b: The project files as the servers last sent them.
+                    await BackupArtifactCopier.CopyProjectCopiesAsync(sourceDataDir, stagingDir, entries, innerCt).ConfigureAwait(false);
+
                     // Step 7: Include wrapped vault key metadata — forbid/refuse plaintext master keys.
                     BackupArtifactCopier.ScanTopLevelForForbiddenPlaintextKeys(sourceDataDir, innerCt);
                     await BackupArtifactCopier.CopyWrappedVaultMetadataAsync(sourceDataDir, stagingDir, entries, innerCt).ConfigureAwait(false);

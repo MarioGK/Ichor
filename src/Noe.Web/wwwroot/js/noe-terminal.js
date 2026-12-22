@@ -11,7 +11,7 @@ const WTERM_WASM = `/js/wterm/wterm.wasm?v=${WTERM_VERSION}`;
 const TICKET_ENDPOINT = "/cmd/pty/tickets";
 const AUTH_CLOSE_CODES = new Set([1008, 4401, 4403]);
 const SCROLLBACK = 10_000;
-const MAX_RECONNECTS = 5;
+const MAX_RECONNECTS = 9;
 const MIN_COLS = 20;
 const MAX_COLS = 400;
 const MIN_ROWS = 5;
@@ -361,7 +361,6 @@ class NoeTerminal {
 
     ws.addEventListener("open", () => {
       if (this.ws !== ws) return;
-      this.attempts = 0;
       this.status("open");
       if (this.term) {
         this.term.fit();
@@ -370,8 +369,16 @@ class NoeTerminal {
       }
     });
 
+    let first = true;
     ws.addEventListener("message", ({ data }) => {
       if (this.ws !== ws) return;
+      if (first) {
+        first = false;
+        this.attempts = 0;
+        // The server sends what the terminal wrote before, so an old copy of it has to go.
+        this.earlyChunks.length = 0;
+        if (this.hasOutput) this.writeChunk("\x1bc");
+      }
       this.writeChunk(typeof data === "string" ? data : new Uint8Array(data));
     });
 

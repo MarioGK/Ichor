@@ -3,13 +3,14 @@ using Microsoft.Extensions.DependencyInjection.Extensions;
 using Noe.Policy.Parsing;
 using Noe.Policy.Service;
 using Noe.Primitives;
+using Noe.Web.Features.Projects;
 
 namespace Noe.Web.Projections.Live;
 
 /// <summary>Apply workspace policy at the policy engine's read boundary, including to projects
 /// created after a freeze. A workspace unfreeze cannot lift a separate project freeze.</summary>
-internal sealed class LivePolicy(SqliteLiveWorkspaceStore store, InMemoryAdminPolicyStore projects)
-    : IAdminPolicyStore, IProjectRepositoryLocator
+internal sealed class LivePolicy(SqliteLiveWorkspaceStore store, InMemoryAdminPolicyStore projects, IServiceProvider services)
+    : IAdminPolicyStore, ITrustedPolicySource
 {
     internal static void Register(IServiceCollection services)
     {
@@ -19,17 +20,25 @@ internal sealed class LivePolicy(SqliteLiveWorkspaceStore store, InMemoryAdminPo
         if (services.LastOrDefault(d => !d.IsKeyedService && d.ServiceType == typeof(IAdminPolicyStore))?.ImplementationType
             == typeof(InMemoryAdminPolicyStore))
             services.RemoveAll<IAdminPolicyStore>();
-        if (services.LastOrDefault(d => !d.IsKeyedService && d.ServiceType == typeof(IProjectRepositoryLocator))?.ImplementationType
-            == typeof(InMemoryProjectRepositoryLocator))
-            services.RemoveAll<IProjectRepositoryLocator>();
+        if (services.LastOrDefault(d => !d.IsKeyedService && d.ServiceType == typeof(ITrustedPolicySource))?.ImplementationType
+            == typeof(GitTrustedPolicySource))
+            services.RemoveAll<ITrustedPolicySource>();
         services.TryAddSingleton<IAdminPolicyStore>(sp => sp.GetRequiredService<LivePolicy>());
-        services.TryAddSingleton<IProjectRepositoryLocator>(sp => sp.GetRequiredService<LivePolicy>());
+        services.TryAddSingleton<ITrustedPolicySource>(sp => sp.GetRequiredService<LivePolicy>());
     }
 
-    public string? GetRepositoryPath(ProjectId project)
+    /// <summary>This host has no project files, so the project's server reads the policy of the commit.</summary>
+    /// <exception cref="ProjectUnavailableException">No server can read it now. Nothing is allowed then.</exception>
+    public async ValueTask<string?> ReadPolicyTomlAsync(ProjectId project, GitRevision trustedBase, CancellationToken ct)
     {
-        using var db = store.OpenRead();
-        return db.Text("SELECT repo_path FROM app_projects WHERE project_id=$0", project.Value);
+        WorkspaceId workspace;
+        using (var db = store.OpenRead())
+        {
+            if (db.Text("SELECT workspace_id FROM app_projects WHERE project_id=$0", project.Value) is not { } id) return null;
+            workspace = new(id);
+        }
+        return services.GetService<IProjectServer>() is { } server && server.HasFiles(workspace, project)
+            ? await server.CallAsync<string>(workspace, project, new(ProjectOperation.Policy, Text: trustedBase.Value), ct) : null;
     }
 
     public async ValueTask<AdminPolicyOverride> GetOverrideAsync(ProjectId project, CancellationToken ct)

@@ -191,7 +191,10 @@ public partial class SettingsHub
             {
                 "invalid_alias" => "Use lowercase letters, numbers, dots, underscores or hyphens. Start with a letter or number.",
                 "alias_taken" => "This project already uses that repository alias.",
-                "invalid_local_path" => "Enter the path to a checkout on the server.",
+                "alias_reserved" => "Noe uses that alias itself. Choose another one.",
+                "invalid_local_path" or "local_path_required" or "invalid_address" => "Enter a Git address such as https://github.com/acme/api.git, or a folder on this host.",
+                "address_with_password" => "Leave the password out of the address. Servers use their own Git sign-in.",
+                "repository_attached" => "This project already has that repository.",
                 "duplicate_provider_key" => "That provider key is already in use in this workspace.",
                 "invalid_provider_type" => "Select a supported provider type.",
                 "provider_credential_required" or "new_credential_required" => "Enter an API key for this provider.",

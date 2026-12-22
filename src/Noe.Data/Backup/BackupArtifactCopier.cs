@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Microsoft.Data.Sqlite;
 using Noe.Data.Internal;
 using Noe.Data.Journals;
@@ -329,6 +330,55 @@ internal static class BackupArtifactCopier
         if (Directory.Exists(stagingGitDir) && !Directory.EnumerateFileSystemEntries(stagingGitDir).Any())
         {
             Directory.Delete(stagingGitDir);
+        }
+    }
+
+    /// <summary>
+    /// Copies <c>project-copies</c>. Servers may send changes meanwhile: a pack never changes, but a note can stop using one,
+    /// and it is deleted then. So the packs of a note are copied first, and the note is read again when one is missing.
+    /// </summary>
+    public static async ValueTask CopyProjectCopiesAsync(
+        string sourceDataDir,
+        string stagingDir,
+        List<BackupManifestEntry> entries,
+        CancellationToken ct)
+    {
+        var root = Path.Combine(sourceDataDir, "project-copies");
+        if (!Directory.Exists(root) || BackupPathGuard.IsLink(root))
+            return;
+
+        var copied = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var folder in Directory.EnumerateDirectories(root).OrderBy(static p => p, StringComparer.Ordinal))
+        {
+            var notePath = Path.Combine(folder, "copy.json");
+            if (BackupPathGuard.IsLink(folder) || !File.Exists(notePath))
+                continue;
+
+            for (var attempt = 1; ; attempt++)
+            {
+                var note = await File.ReadAllBytesAsync(notePath, ct).ConfigureAwait(false);
+                try
+                {
+                    using var parsed = JsonDocument.Parse(note);
+                    foreach (var repository in parsed.RootElement.GetProperty("repositories").EnumerateObject())
+                        foreach (var pack in repository.Value.GetProperty("packs").EnumerateArray())
+                            await CopySingleArtifactAsync(sourceDataDir, stagingDir, Path.Combine(folder, pack.GetString() + ".pack"),
+                                BackupArtifactKind.ProjectCopy, copied, entries, ct).ConfigureAwait(false);
+                }
+                catch (FileNotFoundException) when (attempt < 5)
+                {
+                    copied.IntersectWith(entries.Select(static e => e.RelativePath));
+                    continue;
+                }
+
+                var relativePath = BackupPathGuard.NormalizeRelativePath(sourceDataDir, notePath);
+                var staged = BackupPathGuard.ResolveSafeChildPath(stagingDir, relativePath);
+                BackupPathGuard.EnsurePrivateDirectory(stagingDir, Path.GetDirectoryName(staged)!);
+                await File.WriteAllBytesAsync(staged, note, ct).ConfigureAwait(false);
+                var (size, digest) = await BackupPathGuard.ComputeFileDigestAsync(staged, ct: ct).ConfigureAwait(false);
+                entries.Add(new BackupManifestEntry(relativePath, BackupArtifactKind.ProjectCopy, size, digest));
+                break;
+            }
         }
     }
 

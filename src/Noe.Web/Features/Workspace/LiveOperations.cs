@@ -18,8 +18,6 @@ namespace Noe.Web.Projections.Live;
 
 public sealed partial class SqliteNoeProjectionReader
 {
-    private bool LocalAvailable => services.GetService<IPtySessionBridge>() is LocalHostPtySessionBridge && File.Exists(LocalHostPtySessionBridge.Shell);
-
     private static IReadOnlyList<SeededPullRequestItem> ReadPullRequests(Unit db, LiveThread t)
     {
         if (!db.Has("verification_rounds") || !db.Has("repositories")) return [];
@@ -108,15 +106,7 @@ public sealed partial class SqliteNoeProjectionReader
         var fleetSnapshot = services.GetService<FleetTelemetryService>() is { } fleet
             ? await fleet.GetSnapshotAsync(workspaceId, ct).ConfigureAwait(false)
             : null;
-        var localNode = fleetSnapshot?.Nodes.FirstOrDefault(static n => n.NodeId == "local");
-        int localThreads = localNode?.RunningThreads ?? fleetSnapshot?.TotalRunningThreads ?? 0;
         List<SandboxSummaryProjection> rows = [];
-        if (LocalAvailable)
-            rows.Add(new(new("local"), new("local"), "Local host", SandboxPoolType.Default, SandboxState.Running,
-                GuestReadinessStage.ProcessAlive, Environment.ProcessorCount,
-                localNode is not null ? (int)Math.Round(localNode.MemoryTotalMb / 1024.0) : 0,
-                localNode is not null ? (int)Math.Round(localNode.DiskTotalGb) : 0,
-                "local", localThreads, false, null, Now));
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
         timeout.CancelAfter(TimeSpan.FromSeconds(4));
         foreach (var provider in services.GetServices<ISandboxProvider>())

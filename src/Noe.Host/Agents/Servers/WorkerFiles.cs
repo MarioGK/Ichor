@@ -1,42 +1,24 @@
 using System.Collections.Concurrent;
-using System.Text.Json;
-using Noe.Host.Hosting;
 
 namespace Noe.Host.Agents.Servers;
 
 /// <summary>Fetches content by id from the coordinator.</summary>
 internal delegate Task RequestBlobs(IReadOnlyList<string> ids, CancellationToken ct);
 
-/// <summary>
-/// Project copies on a server. Content is stored once by id and shared by all copies, so a second thread on the same
-/// project, or the next step of the same one, only transfers what changed.
-/// </summary>
+/// <summary>Attachments of model calls on a server, stored once by content id. A second call that uses one transfers nothing.</summary>
 internal sealed class WorkerFiles
 {
-    private static readonly TimeSpan TreeLife = TimeSpan.FromHours(2), BlobLife = TimeSpan.FromDays(3);
-    private static readonly TimeSpan BlobWait = TimeSpan.FromMinutes(5);
-    private readonly string _blobs, _trees;
-    private readonly ConcurrentDictionary<string, Tree> _open = new(StringComparer.Ordinal);
+    private static readonly TimeSpan BlobLife = TimeSpan.FromDays(3), BlobWait = TimeSpan.FromMinutes(5);
+    private readonly string _blobs;
     private readonly ConcurrentDictionary<string, TaskCompletionSource<bool>> _expected = new(StringComparer.Ordinal);
-    private readonly NoeAgentTools _tools = new(UnconfiguredSecretRedactor.Instance);
-
-    private sealed class Tree
-    {
-        public SemaphoreSlim Gate { get; } = new(1, 1);
-        public Dictionary<string, string> Files { get; } = new(StringComparer.Ordinal);
-        public string? Manifest;
-        public DateTime LastUsed = DateTime.UtcNow;
-    }
 
     public WorkerFiles(string state)
     {
         _blobs = Path.Combine(state, "blobs");
-        _trees = Path.Combine(state, "trees");
-        // Copies are rebuilt from stored content, so nothing about them has to survive a restart.
-        try { if (Directory.Exists(_trees)) Directory.Delete(_trees, recursive: true); }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
         CreatePrivate(_blobs);
-        CreatePrivate(_trees);
+        // Older versions kept copies of the projects here.
+        try { if (Directory.Exists(Path.Combine(state, "trees"))) Directory.Delete(Path.Combine(state, "trees"), recursive: true); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
     }
 
     internal static void CreatePrivate(string path)
@@ -109,124 +91,11 @@ internal sealed class WorkerFiles
     /// <summary>Writes attachments where a model client can read them.</summary>
     public string Attachment(string id) => BlobPath(id);
 
-    public async Task<(FileCallResult Result, byte[]? Written)> RunAsync(FileCall call, RequestBlobs request, CancellationToken ct)
+    /// <summary>Deletes content that nothing used for a while.</summary>
+    public void Clean()
     {
-        if (!ServerProtocol.IsHash(call.Tree)) throw new InvalidDataException("Bad project id.");
-        var tree = _open.GetOrAdd(call.Tree, _ => new());
-        await tree.Gate.WaitAsync(ct);
-        try
-        {
-            var root = Path.Combine(_trees, call.Tree);
-            CreatePrivate(root);
-            await SyncAsync(tree, root, call.Manifest, request, ct);
-            var authority = new NoeToolAuthority(root, call.AllowWrites, static _ => Task.CompletedTask, [], call.WriteScope);
-            var result = await _tools.ExecuteAsync(authority, call.Tool, call.Arguments, ct);
-            if (result.IsError || !ServerProtocol.Writes(call.Tool)) return (new(result.Content, result.IsError), null);
-
-            using var arguments = JsonDocument.Parse(call.Arguments);
-            var full = NoeAgentTools.Resolve(authority, arguments.RootElement.GetProperty("path").GetString()!, mustExist: call.Tool != "delete_file");
-            var relative = NoeAgentTools.Relative(authority, full);
-            var replaced = tree.Files.GetValueOrDefault(relative);
-            // The coordinator decides whether to keep the change. If it does not, the next snapshot puts the old content back.
-            tree.Manifest = null;
-            if (call.Tool == "delete_file")
-            {
-                tree.Files.Remove(relative);
-                return (new(result.Content, false, true, replaced), null);
-            }
-            var content = await File.ReadAllBytesAsync(full, ct);
-            var id = ServerProtocol.Hash(content);
-            Store(id, content);
-            tree.Files[relative] = id;
-            return (new(result.Content, false, true, replaced), content);
-        }
-        finally
-        {
-            tree.LastUsed = DateTime.UtcNow;
-            tree.Gate.Release();
-        }
-    }
-
-    private async Task SyncAsync(Tree tree, string root, string manifestId, RequestBlobs request, CancellationToken ct)
-    {
-        if (tree.Manifest == manifestId) return;
-        if ((await FetchAsync([manifestId], request, ct)).Count > 0) throw new IOException("The project listing is gone.");
-        var manifest = JsonSerializer.Deserialize<FileManifest>(await File.ReadAllBytesAsync(BlobPath(manifestId), ct), ServerProtocol.Json)
-            ?? throw new InvalidDataException("Empty project listing.");
-        tree.Manifest = null;
-        var wanted = new Dictionary<string, FileEntry>(StringComparer.Ordinal);
-        foreach (var entry in manifest.Files)
-        {
-            if (!IsSafe(entry.P)) throw new InvalidDataException("Unsafe path in the project listing.");
-            wanted[entry.P] = entry;
-        }
-
-        foreach (var path in tree.Files.Keys.Where(p => !wanted.ContainsKey(p)).ToArray())
-        {
-            File.Delete(Path.Combine(root, path));
-            RemoveEmptyParents(root, path);
-            tree.Files.Remove(path);
-        }
-        var changed = wanted.Values.Where(e => tree.Files.GetValueOrDefault(e.P) != Key(e)).ToArray();
-        var gone = await FetchAsync(changed.Select(e => e.H).OfType<string>(), request, ct);
-        foreach (var entry in changed)
-        {
-            ct.ThrowIfCancellationRequested();
-            var full = Path.Combine(root, entry.P);
-            // A file can become a folder and the other way round between two snapshots.
-            if (Directory.Exists(full)) Directory.Delete(full, recursive: true);
-            if (entry.H is { } deleted && gone.Contains(deleted))
-            {
-                File.Delete(full);
-                tree.Files.Remove(entry.P);
-                continue;
-            }
-            Directory.CreateDirectory(Path.GetDirectoryName(full)!);
-            if (entry.H is { } id) File.Copy(BlobPath(id), full, overwrite: true);
-            else
-                // Shown in listings with its real size. The file tools refuse to open files this large.
-                using (var placeholder = new FileStream(full, FileMode.Create, FileAccess.Write)) placeholder.SetLength(entry.S);
-            tree.Files[entry.P] = Key(entry);
-        }
-        if (gone.Count == 0) tree.Manifest = manifestId;
-    }
-
-    private static string Key(FileEntry entry) => entry.H ?? ProjectSnapshot.SizeKey(entry.S);
-
-    private static bool IsSafe(string path) => path.Length > 0 && !Path.IsPathRooted(path) && !path.Contains('\0') &&
-        !path.Split('/', '\\').Any(s => s is "" or "." or "..");
-
-    private static void RemoveEmptyParents(string root, string path)
-    {
-        for (var at = Path.GetDirectoryName(path); !string.IsNullOrEmpty(at); at = Path.GetDirectoryName(at))
-        {
-            var full = Path.Combine(root, at);
-            if (!Directory.Exists(full) || Directory.EnumerateFileSystemEntries(full).Any()) return;
-            Directory.Delete(full);
-        }
-    }
-
-    /// <summary>Deletes copies and content nothing used for a while.</summary>
-    public async Task CleanAsync(CancellationToken ct)
-    {
-        foreach (var (id, tree) in _open)
-        {
-            if (DateTime.UtcNow - tree.LastUsed < TreeLife || !await tree.Gate.WaitAsync(0, ct)) continue;
-            try
-            {
-                if (DateTime.UtcNow - tree.LastUsed < TreeLife) continue;
-                var root = Path.Combine(_trees, id);
-                if (Directory.Exists(root)) Directory.Delete(root, recursive: true);
-                // A call that already holds this object finds it empty and fills it again.
-                tree.Files.Clear();
-                tree.Manifest = null;
-            }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
-            finally { tree.Gate.Release(); }
-        }
         foreach (var file in Directory.EnumerateFiles(_blobs, "*", SearchOption.AllDirectories))
         {
-            ct.ThrowIfCancellationRequested();
             try { if (DateTime.UtcNow - File.GetLastWriteTimeUtc(file) > BlobLife) File.Delete(file); }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
         }

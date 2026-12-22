@@ -222,7 +222,7 @@ public sealed partial class WorkboardOrchestrationService(
         var text = new StringBuilder("# Live Mission Checklist & Repo Map Digest\n");
         text.AppendLine("## Repositories");
         foreach (var repo in snapshot.Repositories)
-            text.AppendLine($"- {repo.Alias}{(repo.IsPrimary ? " (primary)" : "")}: {repo.LocalPath} [{repo.DefaultBranch}]");
+            text.AppendLine($"- {repo.Alias}{(repo.IsPrimary ? " (primary)" : "")}: {LiveProjectRepoStore.FolderOf(repo)} [{repo.DefaultBranch}]");
 
         int active = 0, running = 0, needsYou = 0;
         foreach (var group in snapshot.Items.Where(i => i.Status != WorkItemStatus.Archived).GroupBy(i => i.MissionId))

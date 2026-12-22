@@ -53,6 +53,9 @@ public sealed class NoeNodeConfig
     /// <summary>How often the running host looks for work that nobody runs any more.</summary>
     public int RecoveryIntervalSeconds { get; set; } = 30;
 
+    /// <summary>How long an agent waits for the server with the project's files before another server continues from the copy.</summary>
+    public int ServerPatienceSeconds { get; set; } = 120;
+
     internal static string DefaultNodeName()
     {
         var chars = Environment.MachineName.ToLowerInvariant()

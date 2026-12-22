@@ -366,8 +366,8 @@
             var files = await service.ListFilesAsync(viewer, project.ProjectId);
             if (scope != _scope)
                 return;
-            _files = files;
-            _approved = new HashSet<string>(files, StringComparer.Ordinal);
+            _files = files.Paths;
+            _approved = new HashSet<string>(files.Paths, StringComparer.Ordinal);
             _filesScope = scope;
             _filesLoadedAt = DateTimeOffset.UtcNow;
         }
