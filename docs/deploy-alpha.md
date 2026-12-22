@@ -92,6 +92,12 @@ Configure these variables on the `noe-brain` Incus OCI instance in HomeLab:
 | `NOE_STT_PROXY_TOKEN` | *(secret from HomeLab vault)* | Bearer token for `stt-proxy.incus` |
 | `NOE_STT_PROXY_MODEL` | `whisper-large-v3-turbo` *(optional default)* | Override only if targeting a different STT model |
 
+### Logs
+
+- `/data/logs/noe-*.log` holds warnings, errors and the lifecycle of the host, turns and servers as JSON lines. It survives a deploy. Read it under **Settings → Logs** (instance administrator only), or with `GET /api/diagnostics/logs?all=true`, which also returns lifecycle entries.
+- The folder holds at most 20 MB and 14 days. Change this with `Logging__File__MaxMegabytes` and `Logging__File__RetentionDays`.
+- Request logging of ASP.NET is off. Turn it on with `Logging__LogLevel__Microsoft=Information`.
+
 ## Local Build Smoke Test
 
 To test a local incremental Buildah or Docker build directly from the Noe repo root:

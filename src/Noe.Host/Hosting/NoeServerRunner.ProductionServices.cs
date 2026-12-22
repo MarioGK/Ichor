@@ -101,6 +101,9 @@ public sealed partial class NoeServerRunner
         }.ToString();
 
         services.AddSingleton(TimeProvider.System);
+        services.AddSingleton(sp => new NoeFileLog(paths.Logs, sp.GetRequiredService<IConfiguration>()));
+        services.AddSingleton<ILoggerProvider>(sp => sp.GetRequiredService<NoeFileLog>());
+        services.AddSingleton<INoeLogReader, NoeLogReader>();
         services.AddSingleton(identity);
         services.TryAddSingleton<CloneLockRegistry>();
 

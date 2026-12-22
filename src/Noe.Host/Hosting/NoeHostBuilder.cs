@@ -100,6 +100,9 @@ public static class NoeHostBuilder
             WebRootPath = ResolveWebRootPath(),
         });
 
+        ((IConfigurationBuilder)builder.Configuration).Sources.Insert(0,
+            new Microsoft.Extensions.Configuration.Memory.MemoryConfigurationSource { InitialData = NoeLogDefaults.Values });
+
         // Noe's listeners come only from noe.toml (see ConfigureKestrel). Hosting URLs (ASPNETCORE_URLS, --urls,
         // HTTP_PORTS/HTTPS_PORTS) must never replace them, even with preferHostingUrls set in the environment.
         builder.WebHost.UseSetting(WebHostDefaults.PreferHostingUrlsKey, "false");

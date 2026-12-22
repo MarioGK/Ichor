@@ -6,8 +6,10 @@ using Noe.GitHub.Ingress;
 using Noe.Host.Cli.Core;
 using Noe.Host.Config;
 using Noe.Identity.Sessions;
+using Noe.Identity.Shares;
 using Noe.Primitives;
 using Noe.Sandboxes.Agent37;
+using Noe.Web.Endpoints;
 using Noe.Web.Streaming;
 
 namespace Noe.Host.Hosting;
@@ -156,6 +158,10 @@ public sealed partial class NoeServerRunner : INoeServerRunner
         if (string.IsNullOrWhiteSpace(agent37ApiKey) && app.Services.GetService<Agent37ClientOptions>() is { } agent37)
             agent37.ApiKeyProvider = app.Services.GetRequiredService<VaultIntegrationSecrets>().GetAgent37Key;
 
+        app.Services.GetRequiredService<NoeFileLog>().Redact = text =>
+            app.Services.GetRequiredService<ISecretRedactor>() is { IsConfigured: true } vault
+                ? vault.RedactAsync(text, CancellationToken.None).AsTask().GetAwaiter().GetResult() : text;
+
         foreach (var warning in GetHostAllowListWarnings(config, listeners))
         {
             LogHostAllowListWarning(app.Logger, warning);
@@ -245,6 +251,8 @@ public sealed partial class NoeServerRunner : INoeServerRunner
                                        or UnauthorizedAccessException or ArgumentException or NotSupportedException)
         {
             error.WriteLine($"noe up failed before start: {ex.Message}");
+            using (var log = new NoeFileLog(paths.Logs))
+                log.CreateLogger(typeof(NoeServerRunner).FullName!).LogCritical(ex, "Noe {Version} failed before start", NoeBuildVersion.Current);
             return NoeCliExitCodes.Error;
         }
 

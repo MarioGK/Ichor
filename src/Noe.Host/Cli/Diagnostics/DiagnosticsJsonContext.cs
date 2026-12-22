@@ -27,4 +27,5 @@ namespace Noe.Host.Cli.Diagnostics;
 [JsonSerializable(typeof(DrillCliOutput))]
 [JsonSerializable(typeof(DrillCheckCliOutput))]
 [JsonSerializable(typeof(CliErrorOutput))]
+[JsonSerializable(typeof(IReadOnlyList<Noe.Web.Projections.NoeLogEntry>))]
 public sealed partial class DiagnosticsJsonContext : JsonSerializerContext;

@@ -82,7 +82,7 @@ internal sealed partial class NoeLifecycleService(
     public Task StartedAsync(CancellationToken cancellationToken)
     {
         readiness.Set(NoeLifecycleStage.Ready);
-        LogReady(paths.Root);
+        LogReady(Noe.Web.Endpoints.NoeBuildVersion.Current, paths.Root);
         return Task.CompletedTask;
     }
 
@@ -126,8 +126,8 @@ internal sealed partial class NoeLifecycleService(
         _lock = null;
     }
 
-    [LoggerMessage(EventId = 1, Level = LogLevel.Information, Message = "Noe is ready (home {Root}).")]
-    private partial void LogReady(string root);
+    [LoggerMessage(EventId = 1, Level = LogLevel.Information, Message = "Noe {Version} is ready (home {Root}).")]
+    private partial void LogReady(string version, string root);
 
     [LoggerMessage(EventId = 2, Level = LogLevel.Information, Message = "Noe is draining: readiness is now failing and shutdown hooks are running.")]
     private partial void LogDraining();

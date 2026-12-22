@@ -51,6 +51,7 @@ public sealed partial class NoeServerRunner
                                        or UnauthorizedAccessException)
         {
             _context.Error.WriteLine($"{label} failed to start: {ex.Message}");
+            app.Logger.LogCritical(ex, "Noe failed to start");
             return NoeCliExitCodes.Error;
         }
 

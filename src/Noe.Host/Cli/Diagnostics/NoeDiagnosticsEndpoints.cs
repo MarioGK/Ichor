@@ -6,9 +6,11 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.DependencyInjection;
 using Noe.Contracts.Policy;
+using Noe.Contracts.Ui;
 using Noe.Host.Hosting;
 using Noe.Primitives;
 using Noe.Web.Middleware;
+using Noe.Web.Projections;
 
 namespace Noe.Host.Cli.Diagnostics;
 
@@ -29,6 +31,7 @@ public static class NoeDiagnosticsEndpoints
 {
     public const string RecoverabilityPath = "/api/diagnostics/recoverability";
     public const string DoctorPath = "/api/diagnostics/doctor";
+    public const string LogsPath = "/api/diagnostics/logs";
 
     private const string JsonContentType = "application/json; charset=utf-8";
 
@@ -67,6 +70,19 @@ public static class NoeDiagnosticsEndpoints
             var bytes = JsonSerializer.SerializeToUtf8Bytes(report, DiagnosticsJsonContext.Default.DoctorReport);
             httpContext.Response.Headers.CacheControl = "no-store";
             return Results.Bytes(bytes, JsonContentType);
+        });
+
+        // Recent warnings and errors. ?all=true adds the lifecycle of turns, servers and deployments.
+        endpoints.MapGet(LogsPath, async (HttpContext httpContext, bool? all, int? limit, CancellationToken ct) =>
+        {
+            if (httpContext.GetNoePrincipal() is not { Kind: PrincipalKind.User, UserId: { } user } principal)
+                return Deny(httpContext, StatusCodes.Status401Unauthorized);
+            if (httpContext.RequestServices.GetService<INoeLogReader>() is not { } logs) return Results.NotFound();
+            var viewer = new ViewerContext(user, "", "", principal.WorkspaceId ?? default, principal.WorkspaceRole ?? WorkspaceRole.Viewer);
+            if (await logs.ReadAsync(viewer, all == true, limit ?? 200, ct).ConfigureAwait(false) is not { } entries)
+                return Deny(httpContext, StatusCodes.Status403Forbidden);
+            httpContext.Response.Headers.CacheControl = "no-store";
+            return Results.Bytes(JsonSerializer.SerializeToUtf8Bytes(entries, DiagnosticsJsonContext.Default.IReadOnlyListNoeLogEntry), JsonContentType);
         });
 
         return endpoints;
