@@ -195,8 +195,35 @@ public sealed class QuotaProviderReadersTests : IDisposable
             """);
         var limits = new AntigravityWorkspaceRateLimits(_homes, new NativeCliOptions { AntigravityExecutable = agy });
         var started = DateTime.UtcNow;
-        Assert.Empty(await limits.ReadAsync(s_teamA, true, default));
+        var report = await limits.ReadReportAsync(s_teamA, true, default);
+        Assert.Empty(report.Windows);
+        Assert.Equal(("antigravity", true), (report.Issue!.ProviderKey, report.Issue.NeedsSignIn));
         Assert.True(DateTime.UtcNow - started < TimeSpan.FromSeconds(15));
+        Assert.True((await limits.ReadReportAsync(s_teamB, true, default)).Issue!.NeedsSignIn);
+    }
+
+    [Fact]
+    public async Task Antigravity_SaysWhenTheLauncherNeedsASignInToInstallTheCli()
+    {
+        if (OperatingSystem.IsWindows()) return;
+        _homes.EnsureHome(s_teamA, NativeCliKind.Antigravity);
+        var limits = new AntigravityWorkspaceRateLimits(_homes, new NativeCliOptions { AntigravityExecutable = Script("agy-missing", "#!/bin/sh\nexit 1\n") });
+        Assert.True((await limits.ReadReportAsync(s_teamA, true, default)).Issue!.NeedsSignIn);
+        limits = new AntigravityWorkspaceRateLimits(_homes, new NativeCliOptions { AntigravityExecutable = Script("agy-broken", "#!/bin/sh\necho boom >&2\nexit 2\n") });
+        Assert.False((await limits.ReadReportAsync(s_teamA, true, default)).Issue!.NeedsSignIn);
+    }
+
+    [Fact]
+    public async Task Claude_RenewalRunsTheLocalUsageCommandInTheWorkspaceHome()
+    {
+        if (OperatingSystem.IsWindows()) return;
+        var home = _homes.EnsureHome(s_teamA, NativeCliKind.ClaudeCode);
+        var claude = Script("claude", """
+            #!/bin/sh
+            printf '%s %s %s' "$1" "$2" "$CLAUDE_CONFIG_DIR" > "$HOME/call"
+            """);
+        await new ClaudeSignInRenewal(_homes, new NativeCliOptions { ClaudeExecutable = claude }).RenewAsync(s_teamA, default);
+        Assert.Equal($"-p /usage {home}", File.ReadAllText(Path.Combine(home, "call")));
     }
 
     // -------------------------------------------------------------------- GLM

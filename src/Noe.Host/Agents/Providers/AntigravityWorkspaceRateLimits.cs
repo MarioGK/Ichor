@@ -13,12 +13,13 @@ namespace Noe.Host.Agents.Providers;
 /// in the workspace's Antigravity home. No model is called and Noe never reads the CLI's credentials.
 /// Each model group (Gemini, Claude and GPT) is a pool with a 5-hour and a weekly window.
 /// </summary>
-internal sealed class AntigravityWorkspaceRateLimits(NativeCliAccountHomes homes, NativeCliOptions? options = null)
+internal sealed class AntigravityWorkspaceRateLimits(NativeCliAccountHomes homes, NativeCliOptions? options = null,
+    ILogger<AntigravityWorkspaceRateLimits>? logger = null)
     : IWorkspaceRateLimits
 {
     private static readonly TimeSpan CacheFor = TimeSpan.FromMinutes(1);
     private static readonly TimeSpan KeepLastGoodFor = TimeSpan.FromMinutes(30);
-    private static readonly TimeSpan Deadline = TimeSpan.FromSeconds(20);
+    private static readonly TimeSpan Deadline = TimeSpan.FromSeconds(60); // A small server needs far longer than a laptop's 3 s.
     private const int MaxOutputChars = 512 * 1024;
     private const int MaxPools = 8;
 
@@ -34,7 +35,10 @@ internal sealed class AntigravityWorkspaceRateLimits(NativeCliAccountHomes homes
 
     internal TimeProvider Clock { get; init; } = TimeProvider.System;
 
-    public async Task<IReadOnlyList<WorkspaceRateWindow>> ReadAsync(WorkspaceId workspace, bool refresh, CancellationToken ct)
+    public async Task<IReadOnlyList<WorkspaceRateWindow>> ReadAsync(WorkspaceId workspace, bool refresh, CancellationToken ct) =>
+        (await ReadReportAsync(workspace, refresh, ct)).Windows;
+
+    public async Task<WorkspaceQuotaReport> ReadReportAsync(WorkspaceId workspace, bool refresh, CancellationToken ct)
     {
         var requested = Clock.GetUtcNow();
         var account = _accounts.GetOrAdd(workspace, static _ => new());
@@ -46,34 +50,45 @@ internal sealed class AntigravityWorkspaceRateLimits(NativeCliAccountHomes homes
             if (!dir.Exists || (dir.Attributes & FileAttributes.ReparsePoint) != 0)
             {
                 account.Last = null;
-                return [];
+                return Missing("Not signed in", needsSignIn: true);
             }
 
             var now = Clock.GetUtcNow();
             if (account.Last is { } cached && now - cached.FetchedAt < CacheFor && (!refresh || cached.FetchedAt >= requested) &&
                 !cached.Windows.Any(w => w.ResetsAt <= now))
-                return cached.Windows;
+                return new(cached.Windows, []);
 
             using var client = new AntigravityCliModelClient(homes, options);
-            if (client.ResolveExecutable() is not { } executable) return LastGood(account, now);
+            if (client.ResolveExecutable() is not { } executable)
+                return LastGood(account, now, "The Antigravity CLI is not installed on this server");
 
             var run = await RunAsync(executable, home, ct);
-            if (run is null) return LastGood(account, now);
             var observedAt = Clock.GetUtcNow();
-            var windows = Parse(run.Value.Output, observedAt);
+            var windows = Parse(run.Output, observedAt);
             if (windows is null)
             {
-                if (!run.Value.SignedOut) return LastGood(account, now);
-                account.Last = null;
-                return [];
+                logger?.LogWarning("Antigravity usage check failed: exit {ExitCode}, {OutputLength} chars, signed out {SignedOut}, after {Seconds:0.0} s. Last error line: {Error}",
+                    run.ExitCode, run.Output.Length, run.SignedOut, (observedAt - now).TotalSeconds, run.LastError);
+                if (run.SignedOut)
+                {
+                    account.Last = null;
+                    return Missing("The Antigravity sign-in expired", needsSignIn: true);
+                }
+                return run.ExitCode is null
+                    ? LastGood(account, now, "Antigravity did not answer the usage check in time")
+                    // The on-demand launcher exits without a word when a new Noe version needs a newer CLI: a sign-in installs it.
+                    : run is { ExitCode: not 0, LastError: null }
+                        ? LastGood(account, now, "The Antigravity CLI was updated and needs a new sign-in", needsSignIn: true)
+                        : LastGood(account, now, "Antigravity could not read its limits");
             }
 
             account.Last = new(observedAt, windows);
-            return windows;
+            return new(windows, []);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception)
         {
-            return [];
+            logger?.LogWarning(ex, "Antigravity usage check could not start");
+            return Missing("The Antigravity CLI could not start");
         }
         finally
         {
@@ -81,10 +96,16 @@ internal sealed class AntigravityWorkspaceRateLimits(NativeCliAccountHomes homes
         }
     }
 
-    private static IReadOnlyList<WorkspaceRateWindow> LastGood(Account account, DateTimeOffset now) =>
-        account.Last is { } last && now - last.FetchedAt < KeepLastGoodFor ? last.Windows : [];
+    private static WorkspaceQuotaReport Missing(string text, bool needsSignIn = false) =>
+        WorkspaceQuotaReport.Missing("antigravity", text, needsSignIn);
 
-    private static async Task<(string Output, bool SignedOut)?> RunAsync(string executable, string home, CancellationToken ct)
+    private static WorkspaceQuotaReport LastGood(Account account, DateTimeOffset now, string issue, bool needsSignIn = false) =>
+        account.Last is { } last && now - last.FetchedAt < KeepLastGoodFor ? new(last.Windows, []) : Missing(issue, needsSignIn);
+
+    /// <param name="ExitCode"><see langword="null"/> when the CLI had to be stopped.</param>
+    private sealed record Run(string Output, bool SignedOut, int? ExitCode, string? LastError);
+
+    private static async Task<Run> RunAsync(string executable, string home, CancellationToken ct)
     {
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
         deadline.CancelAfter(Deadline);
@@ -100,14 +121,16 @@ internal sealed class AntigravityWorkspaceRateLimits(NativeCliAccountHomes homes
             start.ArgumentList.Add(argument);
 
         using var process = Process.Start(start);
-        if (process is null) return null;
+        if (process is null) return new("", false, null, null);
         process.StandardInput.Close();
         var signedOut = false;
+        string? lastError = null;
         var errors = Task.Run(async () =>
         {
             // A signed-out CLI asks for a sign-in nobody answers, so stop it as soon as it says so.
             while (await process.StandardError.ReadLineAsync(deadline.Token) is { } line)
             {
+                if (!string.IsNullOrWhiteSpace(line)) lastError = line.Length > 300 ? line[..300] : line;
                 if (!LooksSignedOut(line)) continue;
                 signedOut = true;
                 Kill(process);
@@ -124,19 +147,19 @@ internal sealed class AntigravityWorkspaceRateLimits(NativeCliAccountHomes homes
                 if (output.Length + read > MaxOutputChars)
                 {
                     Kill(process);
-                    return null;
+                    return new("", false, null, lastError);
                 }
                 output.Append(buffer, 0, read);
             }
             await process.WaitForExitAsync(deadline.Token);
             try { await errors; }
             catch (Exception ex) when (ex is OperationCanceledException or IOException or ObjectDisposedException) { }
-            return (output.ToString(), signedOut);
+            return new(output.ToString(), signedOut, process.ExitCode, lastError);
         }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested)
         {
             Kill(process);
-            return signedOut ? (string.Empty, true) : null;
+            return new("", signedOut, null, lastError);
         }
         catch
         {

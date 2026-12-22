@@ -32,7 +32,7 @@ internal sealed class CodexWorkspaceRateLimits(NativeCliAccountHomes homes, Code
             if (!homes.HasLogin(workspace, NativeCliKind.Codex))
             {
                 account.Snapshot = null;
-                return WorkspaceQuotaReport.Empty;
+                return WorkspaceQuotaReport.Missing("codex", "Not signed in", needsSignIn: true);
             }
 
             var login = Path.Combine(homes.Home(workspace, NativeCliKind.Codex),
@@ -55,7 +55,7 @@ internal sealed class CodexWorkspaceRateLimits(NativeCliAccountHomes homes, Code
         }
         catch (InvalidOperationException) when (!ct.IsCancellationRequested)
         {
-            return WorkspaceQuotaReport.Empty;
+            return WorkspaceQuotaReport.Missing("codex", "Codex did not answer the usage check");
         }
         finally
         {

@@ -16,9 +16,19 @@ public sealed record WorkspaceRateWindow(string ProviderKey, string Pool, string
 public sealed record WorkspaceQuotaNote(string ProviderKey, string Pool, string Kind, string Text,
     string? Detail = null, DateTimeOffset? At = null);
 
-public sealed record WorkspaceQuotaReport(IReadOnlyList<WorkspaceRateWindow> Windows, IReadOnlyList<WorkspaceQuotaNote> Notes)
+/// <summary>Why a provider has no limits to show, so a missing row is never a silent gap.</summary>
+/// <param name="Text">Short sentence for the page. Never contains account data or CLI output.</param>
+/// <param name="NeedsSignIn">Signing in again fixes it.</param>
+public sealed record WorkspaceQuotaIssue(string ProviderKey, string Text, bool NeedsSignIn);
+
+/// <param name="Issue">Set only when <paramref name="Windows"/> is empty.</param>
+public sealed record WorkspaceQuotaReport(IReadOnlyList<WorkspaceRateWindow> Windows, IReadOnlyList<WorkspaceQuotaNote> Notes,
+    WorkspaceQuotaIssue? Issue = null)
 {
     public static readonly WorkspaceQuotaReport Empty = new([], []);
+
+    public static WorkspaceQuotaReport Missing(string providerKey, string text, bool needsSignIn = false) =>
+        new([], [], new(providerKey, text, needsSignIn));
 }
 
 public interface IWorkspaceRateLimits

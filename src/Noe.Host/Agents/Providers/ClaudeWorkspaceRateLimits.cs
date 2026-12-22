@@ -46,7 +46,9 @@ public sealed class ClaudeWorkspaceRateLimits(NativeCliAccountHomes homes, TimeP
             .OrderBy(window => window.Pool, StringComparer.Ordinal)
             .ThenBy(window => window.Window, StringComparer.Ordinal)
             .ToArray();
-        return new(windows, windows.Length == 0 ? [] : probed.Notes.Where(n => n.At is null || n.At > now).ToArray());
+        return windows.Length == 0
+            ? new([], [], probed.Issue)
+            : new(windows, probed.Notes.Where(n => n.At is null || n.At > now).ToArray());
     }
 
     internal Action<JsonElement>? Observe(WorkspaceId workspace)

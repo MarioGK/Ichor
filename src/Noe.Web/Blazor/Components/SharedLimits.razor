@@ -223,12 +223,32 @@
         }
     }
 
-    @if (_accounts.Count == 0 && !_loading)
+    @if (_issues.Count > 0)
+    {
+        <ul class="noe-quota__issues" aria-label="Providers without limits">
+            @foreach (var issue in _issues)
+            {
+                <li data-provider="@issue.ProviderKey">
+                    <ProviderBrand Provider="@issue.ProviderKey" Compact="true" />
+                    <strong>@QuotaAdvice.ProviderLabel(issue.ProviderKey)</strong>
+                    <span>@issue.Text</span>
+                    @if (issue.NeedsSignIn)
+                    {
+                        <BbButton Variant="ButtonVariant.Outline" Size="ButtonSize.Small" Href="/settings/models#noe-settings-providers">
+                            <NoeIcon Name="log-in" Size="NoeSize.Sm" />Sign in
+                        </BbButton>
+                    }
+                </li>
+            }
+        </ul>
+    }
+
+    @if (_accounts.Count == 0 && _issues.Count == 0 && !_loading)
     {
         <SettingsEmptyState Kind="limits" Icon="gauge" Title="Limit data unavailable"
-                            Body="Claude, Codex and Antigravity report limits after sign-in, and GLM after a z.ai endpoint is added. If the Claude sign-in has expired, its limits return after its next run." />
+                            Body="Claude, Codex and Antigravity report limits after sign-in, and GLM after a z.ai endpoint is added." />
     }
-    else if (_accounts.Count == 0)
+    else if (_accounts.Count == 0 && _loading)
     {
         <div class="noe-quota__skeleton" aria-hidden="true">
             <BbSkeleton Height="44px" />
@@ -273,6 +293,7 @@
     private IReadOnlyList<WorkspaceRateWindow> _windows = [];
     private IReadOnlyList<QuotaAccount> _accounts = [];
     private IReadOnlyList<WorkspaceQuotaNote> _notes = [];
+    private IReadOnlyList<WorkspaceQuotaIssue> _issues = [];
     private bool _loading;
     private bool _schedule;
     private bool _autoRefresh = true;
@@ -325,23 +346,38 @@
         try
         {
             var providers = Services.GetServices<IWorkspaceRateLimits>();
-            var results = await Task.WhenAll(providers.Select(p => ReadAsync(p, workspace, refresh, ct)));
-            if (!ct.IsCancellationRequested && State.Viewer?.WorkspaceId == workspace && Workspace == workspace)
+            // Show each provider when it answers. A slow CLI must not hold back the others, and a refresh keeps the previous
+            // numbers until every provider has answered.
+            var results = new List<WorkspaceQuotaReport>();
+            var firstLoad = _accounts.Count == 0;
+            await foreach (var done in Task.WhenEach(providers.Select(p => ReadAsync(p, workspace, refresh, ct))))
             {
-                _notes = results.SelectMany(r => r.Notes).ToArray();
-                _windows = results.SelectMany(r => r.Windows)
-                    .Where(w => double.IsFinite(w.UsedPercent) && w.UsedPercent is >= 0 and <= 100)
-                    .OrderBy(w => w.ProviderKey, StringComparer.OrdinalIgnoreCase)
-                    .ToArray();
-                _accounts = QuotaAdvice.Accounts(_windows);
-                _lastRefreshed = Now;
+                if (ct.IsCancellationRequested || State.Viewer?.WorkspaceId != workspace || Workspace != workspace) return;
+                results.Add(await done);
+                if (!firstLoad) continue;
+                Show(results);
+                StateHasChanged();
             }
+            Show(results);
+            _lastRefreshed = Now;
         }
         finally
         {
             _loading = false;
             if (!ct.IsCancellationRequested) StateHasChanged();
         }
+    }
+
+    private void Show(List<WorkspaceQuotaReport> results)
+    {
+        _notes = results.SelectMany(r => r.Notes).ToArray();
+        _windows = results.SelectMany(r => r.Windows)
+            .Where(w => double.IsFinite(w.UsedPercent) && w.UsedPercent is >= 0 and <= 100)
+            .OrderBy(w => w.ProviderKey, StringComparer.OrdinalIgnoreCase)
+            .ToArray();
+        _accounts = QuotaAdvice.Accounts(_windows);
+        _issues = results.Where(r => r.Windows.Count == 0 && r.Issue is not null).Select(r => r.Issue!)
+            .OrderBy(i => i.ProviderKey, StringComparer.Ordinal).ToArray();
     }
 
     private static async Task<WorkspaceQuotaReport> ReadAsync(
