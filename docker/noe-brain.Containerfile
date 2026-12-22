@@ -12,7 +12,9 @@
 #        - Claude Code CLI (proprietary): opt-in with INSTALL_CLAUDE_CODE=1, for private
 #          images only. Never enable it for an image pushed to a shared/public registry;
 #          mount a host binary or let an owner install it privately on first sign-in.
-#   4. Runtime stage: lean ASP.NET runtime running as non-root noe (1654:1654,
+#   4. Worker stage: the portable program that connected servers download and run
+#      (scripts/noe-worker.py, docker/noe-worker.Containerfile).
+#   5. Runtime stage: lean ASP.NET runtime running as non-root noe (1654:1654,
 #      matching the HomeLab Incus idmap convention).
 #
 # Signing in (per workspace, no secrets baked in), e.g. inside the running container:
@@ -39,7 +41,7 @@ ARG CLAUDE_CODE_SHA256=8bc94a846d365351c589c3e249b3c15de0f4fa7b17e32b903ad137d9c
 # ---------------------------------------------------------------------------
 # Stage 1: Layer-cached restore + ReadyToRun publish (linux-x64)
 # ---------------------------------------------------------------------------
-FROM ${SDK_IMAGE} AS build
+FROM ${SDK_IMAGE} AS sources
 
 ARG NOE_BUILD_VERSION=dev
 
@@ -116,9 +118,40 @@ COPY src/upstream/codealta/CodeAlta.Search/CodeAlta.Search.csproj src/upstream/c
 
 RUN dotnet restore src/Noe.Host/Noe.Host.csproj -r linux-x64
 
-# Layer 2: Application sources and ReadyToRun publish (skips restore on code-only changes).
+# Layer 2: Application sources (skips restore on code-only changes).
 COPY src/ ./src/
 
+# The program that runs work on other servers. Portable, because the servers are Linux and macOS and precompiled
+# Linux files do not load on macOS. Without the dependency manifest the runtime uses the files that are present.
+FROM sources AS worker
+ARG NOE_BUILD_VERSION=dev
+ARG CODEX_VERSION
+ARG CODEX_SHA256
+ARG CLAUDE_CODE_VERSION
+ARG CLAUDE_CODE_SHA256
+RUN set -eux; \
+    dotnet publish src/Noe.Host/Noe.Host.csproj \
+        -c Release \
+        --no-restore \
+        --no-self-contained \
+        -p:UseAppHost=false \
+        -p:PublishReadyToRun=false \
+        -p:CompressionEnabled=false \
+        -p:InformationalVersion="${NOE_BUILD_VERSION}" \
+        -p:DebugType=None \
+        -p:DebugSymbols=false \
+        -o /worker/publish; \
+    mkdir -p /worker/package; \
+    cd /worker/publish; \
+    find . -maxdepth 1 -type f \( -name '*.dll' -o -name '*.runtimeconfig.json' \) -print0 \
+        | sort -z | tar --null --owner=0 --group=0 -T - -czf /worker/package/noe-worker.tar.gz; \
+    printf '%s\n' \
+        "CODEX_VERSION=${CODEX_VERSION}" "CODEX_SHA256=${CODEX_SHA256}" INSTALL_CLAUDE_CODE=1 \
+        "CLAUDE_CODE_VERSION=${CLAUDE_CODE_VERSION}" "CLAUDE_CODE_SHA256=${CLAUDE_CODE_SHA256}" \
+        > /worker/package/provider-clis.env
+
+FROM sources AS build
+ARG NOE_BUILD_VERSION=dev
 RUN set -eux; \
     dotnet publish src/Noe.Host/Noe.Host.csproj \
         -c Release \
@@ -211,6 +244,9 @@ RUN set -eux; \
 COPY --from=provider-clis --chown=0:0 /opt/noe/provider-clis/ /opt/noe/provider-clis/
 
 COPY --from=build --chown=1654:1654 /app/publish/ /app/
+COPY --from=worker --chown=0:0 /worker/package/ /app/worker/
+COPY --chown=0:0 docker/install-provider-clis.sh /app/worker/
+COPY --chown=0:0 docker/noe-worker.Containerfile /app/worker/Dockerfile
 
 ENV NOE_BUILD_VERSION=${NOE_BUILD_VERSION}
 ENV ASPNETCORE_URLS=http://0.0.0.0:8080

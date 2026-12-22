@@ -27,11 +27,7 @@ internal static class FleetReporterEndpoint
             request.Headers.ContainsKey("Cookie"))
             return Results.StatusCode(StatusCodes.Status403Forbidden);
 
-        if (!TryHashAuthorization(request.Headers.Authorization.ToString(), out var hash))
-            return Results.Unauthorized();
-
-        var identity = http.RequestServices.GetService<WorkspaceFleetServers>()?.ResolveReporter(hash);
-        if (identity is null)
+        if (FleetMachine.Authenticate(http) is not { } identity)
             return Results.Unauthorized();
 
         if (!request.HasJsonContentType())
@@ -60,13 +56,33 @@ internal static class FleetReporterEndpoint
 
             // The telemetry service supplies the server time and validates the metric ranges.
             await telemetry.RecordNodeHeartbeatAsync(identity.WorkspaceId,
-                new("reporter-" + identity.Id, identity.Name, "monitor", true, cpu, memoryUsed, memoryTotal,
+                new(IThreadServers.PairedNode(identity.Id), identity.Name, "monitor", true, cpu, memoryUsed, memoryTotal,
                     diskUsed, diskTotal, load, 0, 0, 0, uptime, default), ct);
             return Results.NoContent();
         }
         catch (JsonException) { return Results.BadRequest(); }
         catch (LiveCommandException ex) when (ex.Message == "invalid_heartbeat") { return Results.BadRequest(); }
     }
+
+    private static bool MatchesSchema(JsonElement payload)
+    {
+        if (payload.ValueKind != JsonValueKind.Object)
+            return false;
+
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var property in payload.EnumerateObject())
+            if (property.Value.ValueKind != JsonValueKind.Number || !Fields.Contains(property.Name) || !seen.Add(property.Name))
+                return false;
+        return seen.Count == Fields.Length;
+    }
+}
+
+/// <summary>Identifies a paired server by the bearer key it holds.</summary>
+public static class FleetMachine
+{
+    public static FleetReporterIdentity? Authenticate(HttpContext http) =>
+        TryHashAuthorization(http.Request.Headers.Authorization.ToString(), out var hash)
+            ? http.RequestServices.GetService<WorkspaceFleetServers>()?.ResolveReporter(hash) : null;
 
     private static bool TryHashAuthorization(string authorization, out string hash)
     {
@@ -85,17 +101,5 @@ internal static class FleetReporterEndpoint
         hash = Convert.ToHexStringLower(SHA256.HashData(bytes));
         CryptographicOperations.ZeroMemory(bytes);
         return true;
-    }
-
-    private static bool MatchesSchema(JsonElement payload)
-    {
-        if (payload.ValueKind != JsonValueKind.Object)
-            return false;
-
-        var seen = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var property in payload.EnumerateObject())
-            if (property.Value.ValueKind != JsonValueKind.Number || !Fields.Contains(property.Name) || !seen.Add(property.Name))
-                return false;
-        return seen.Count == Fields.Length;
     }
 }

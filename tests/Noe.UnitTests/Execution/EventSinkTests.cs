@@ -339,7 +339,7 @@ public sealed class EventSinkTests
         var threadId = ThreadId.New();
         var runId = RunId.New();
 
-        Assert.Equal(64, o.Outbox.Options.Turns.HardCap);
+        Assert.Equal(FourLaneOutboxOptions.UnlimitedTurns, o.Outbox.Options.Turns.HardCap);
         Assert.Equal(1, o.Outbox.Options.Turns.ReservedForeground);
 
         foreach (var lane in FourLaneOutbox.Lanes)

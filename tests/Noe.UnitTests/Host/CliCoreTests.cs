@@ -792,7 +792,7 @@ public sealed class CliCoreTests : IDisposable
         var customRoot = new CommandApp("custom-noe");
         CoreCliCommandGroup.RegisterAll(customRoot, harness.Services);
         var names = CommandOutputHelper.GetVisibleSubCommands(customRoot).Select(c => c.Name).ToHashSet(StringComparer.Ordinal);
-        Assert.Equal(["auth", "init", "join", "up", "down", "status", "authority", "peer"], names);
+        Assert.Equal(["auth", "init", "join", "up", "worker", "down", "status", "authority", "peer"], names);
     }
 
     [Fact]

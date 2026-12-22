@@ -37,6 +37,7 @@ using Noe.GitHub.Merge;
 using Noe.GitHub.Verification;
 using Noe.Host.Agents;
 using Noe.Host.Agents.Providers;
+using Noe.Host.Agents.Servers;
 using Noe.Host.Cli.Core;
 using Noe.Host.Cli.Diagnostics;
 using Noe.Host.Config;
@@ -518,7 +519,8 @@ public sealed partial class NoeServerRunner : INoeServerRunner
         }
         else
         {
-            services.AddNoeModelClients();
+            // The coordinator never runs work itself. Model calls and project file tools go to connected servers.
+            services.AddNoeServers();
             services.AddNoeNativeAgents(root);
         }
         services.AddNoeLiveProjections(paths.MainDatabase);
@@ -605,6 +607,7 @@ public sealed partial class NoeServerRunner : INoeServerRunner
                 // A vault-backed delegate is bound to the application service provider after Build.
                 o.ApiKeyProvider = () => agent37ApiKey ?? string.Empty;
             });
+            if (!legacyCodeAlta) services.AddNoeAgent37Servers(root, identity.PeerId.Value);
         }
 
         // Registry and agents.
@@ -977,7 +980,10 @@ public sealed partial class NoeServerRunner : INoeServerRunner
         else
             app.MapMethods("/api/teams/{**path}", ["GET", "POST", "PUT", "DELETE"], () => Results.Unauthorized());
         if (app.Services.GetRequiredService<IServiceProviderIsService>().IsService(typeof(FleetTelemetryService)))
+        {
             app.MapNoeFleetEndpoints();
+            app.MapNoeServerEndpoints();
+        }
         else
             app.MapMethods("/api/fleet/{**path}", ["GET", "POST"], () => Results.Unauthorized());
         app.MapNoeVoiceEndpoints();

@@ -57,7 +57,11 @@ public sealed record NoeModelRequest(
     IReadOnlyList<NoeToolSpec> Tools,
     int? MaxOutputTokens = null,
     string? CacheKey = null,
-    string? ReasoningEffort = null); // low | medium | high | xhigh; null = model default. Map or ignore per provider.
+    string? ReasoningEffort = null) // low | medium | high | xhigh; null = model default. Map or ignore per provider.
+{
+    /// <summary>The thread this call works for. Placement keeps its steps on one server while that server has room.</summary>
+    public Noe.Primitives.ThreadId? Thread { get; init; }
+}
 
 public abstract record NoeModelEvent
 {

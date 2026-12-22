@@ -172,7 +172,8 @@ public sealed class NoeAgentLoop(INoeModelClient model, NoeAgentTools tools, Noe
     {
         var request = new NoeModelRequest(run.Endpoint, run.Credential, compactor.SystemPrompt(run),
             run.Session.Messages.ToArray(), specs, run.Limits.MaxOutputTokensPerCall,
-            CacheKey: $"{run.Session.SessionId}:{run.Endpoint.ProviderKey}:{run.Endpoint.ModelId}", ReasoningEffort: run.ReasoningEffort);
+            CacheKey: $"{run.Session.SessionId}:{run.Endpoint.ProviderKey}:{run.Endpoint.ModelId}", ReasoningEffort: run.ReasoningEffort)
+        { Thread = run.Session.Thread };
         var text = new StringBuilder();
         var calls = new List<NoeModelEvent.ToolCall>();
         NoeAgentUsage usage = default;

@@ -190,6 +190,24 @@ public sealed class HostOriginCsrfGuard
 
     public const string FleetReportPath = "/api/fleet/report";
 
+    /// <summary>A server that runs work connects here with a WebSocket.</summary>
+    public const string FleetWorkerPath = "/api/fleet/worker";
+
+    /// <summary>The worker program that matches this version.</summary>
+    public const string FleetWorkerPackagePath = "/api/fleet/worker/package";
+
+    /// <summary>Machine requests carry their own bearer key. A browser always sends one of these headers across origins.</summary>
+    private static bool IsFleetMachine(in HostGuardRequest request, bool clean) =>
+        clean && string.IsNullOrEmpty(request.Origin) && string.IsNullOrEmpty(request.SecFetchSite) && request.Path switch
+        {
+            FleetReportPath => !request.IsWebSocketUpgrade && request.Method.Equals("POST", StringComparison.OrdinalIgnoreCase),
+            FleetWorkerPath => request.IsWebSocketUpgrade && (request.Method.Equals("GET", StringComparison.OrdinalIgnoreCase) ||
+                request.Method.Equals("CONNECT", StringComparison.OrdinalIgnoreCase)),
+            FleetWorkerPackagePath => !request.IsWebSocketUpgrade && (request.Method.Equals("GET", StringComparison.OrdinalIgnoreCase) ||
+                request.Method.Equals("HEAD", StringComparison.OrdinalIgnoreCase)),
+            _ => false,
+        };
+
     public HostGuardDecision Evaluate(HostGuardRequest request)
     {
         ArgumentNullException.ThrowIfNull(request);
@@ -218,11 +236,8 @@ public sealed class HostOriginCsrfGuard
         if (!Matches(_allowedHosts, host, effectivePort))
             return Deny(HostGuardVerdict.UnknownHost);
 
-        // The reporting endpoint authenticates its own scoped bearer credential.
-        if (clean && !request.IsWebSocketUpgrade &&
-            request.Method.Equals("POST", StringComparison.OrdinalIgnoreCase) &&
-            request.Path.Equals(FleetReportPath, StringComparison.Ordinal) &&
-            string.IsNullOrEmpty(request.Origin) && string.IsNullOrEmpty(request.SecFetchSite))
+        // These endpoints authenticate their own scoped bearer credential.
+        if (IsFleetMachine(request, clean))
             return new HostGuardDecision(HostGuardVerdict.Allow, SessionRequirement.None);
 
         if (!safe || request.IsWebSocketUpgrade)

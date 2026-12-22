@@ -87,8 +87,14 @@ public sealed class FourLaneOutboxOptions
     /// <summary><c>control</c>: interrupt, steer, respond, detach, cancel, drain, takeover and lifecycle.</summary>
     public OutboxLaneLimits Control { get; set; } = new(8, 16, TimeSpan.FromSeconds(30));
 
+    /// <summary>
+    /// A turn only waits here while a server does its work, so the lane has no practical limit. The servers' free
+    /// memory and processors decide how many turns make progress.
+    /// </summary>
+    public const int UnlimitedTurns = 100_000;
+
     /// <summary><c>turns</c>: model turns and tool execution; the last hard permit is reserved for foreground human turns.</summary>
-    public OutboxLaneLimits Turns { get; set; } = new(20, 64, TimeSpan.FromSeconds(10), ReservedForeground: 1);
+    public OutboxLaneLimits Turns { get; set; } = new(64, UnlimitedTurns, TimeSpan.FromSeconds(10), ReservedForeground: 1);
 
     /// <summary><c>titles</c>: titles and digests.</summary>
     public OutboxLaneLimits Titles { get; set; } = new(3, 3, TimeSpan.FromSeconds(30));

@@ -25,25 +25,41 @@ public sealed record NoeToolAuthority(
 {
     internal BotAutoDeploy? Deployment { get; init; }
 
+    /// <summary>The thread this run belongs to. Placement keeps its file tools on one server.</summary>
+    public Primitives.ThreadId? Thread { get; init; }
+
+    /// <summary>The workspace whose servers may run this run's file tools.</summary>
+    public Primitives.WorkspaceId? Workspace { get; init; }
+
     public static NoeToolAuthority ReadOnly(string root) =>
         new(root, false, static _ => Task.CompletedTask, []);
 }
 
 public sealed record NoeToolResult(string Content, bool IsError);
 
+/// <summary>Runs a project file tool somewhere else and stores what it wrote.</summary>
+public interface IProjectFileRunner
+{
+    Task<NoeToolResult> RunAsync(NoeToolAuthority authority, string name, JsonElement arguments, string path, CancellationToken ct);
+}
+
 /// <summary>
 /// The native tool set. Every path resolves inside the run root, symlinks and traversal are refused,
 /// writes pass the protected-path policy and the run's authority fence, and output is size capped and
 /// redacted before the model or transcript sees it. There is deliberately no shell: commands need a sandbox.
 /// </summary>
-public sealed class NoeAgentTools(ISecretRedactor redactor, NoeToolCatalog? catalog = null)
+/// <remarks>
+/// With <paramref name="servers"/> the project file tools run on a connected server and only the result is stored here.
+/// Bot plans and notes are the coordinator's own records, so <c>@bot/</c> paths stay local.
+/// </remarks>
+public sealed class NoeAgentTools(ISecretRedactor redactor, NoeToolCatalog? catalog = null, IProjectFileRunner? servers = null)
 {
     public const int MaxReadBytes = 256 * 1024;
     public const int MaxWriteBytes = 1024 * 1024;
     public const int MaxListEntries = 500;
     public const int MaxSearchMatches = 200;
     public const int MaxOutputChars = 64 * 1024;
-    private static readonly string[] SkippedDirectories = [".git", "node_modules", "bin", "obj", "artifacts", ".vs"];
+    internal static readonly string[] SkippedDirectories = [".git", "node_modules", "bin", "obj", "artifacts", ".vs"];
 
     public static IReadOnlyList<NoeToolSpec> Specs { get; } =
     [
@@ -107,7 +123,9 @@ public sealed class NoeAgentTools(ISecretRedactor redactor, NoeToolCatalog? cata
                         return new(name == "search" ? "No matches." : "(empty)", false);
                 }
             }
-            result = name switch
+            result = path is not null && servers is not null && authority.Root != authority.BotRoot
+                ? await servers.RunAsync(authority, name, a, path, ct)
+                : name switch
             {
                 "search_tool" or "explain_tool" or "execute_tool" => await RunCatalogAsync(authority, name, a, ct),
                 "read_file" => Read(authority, path!, Int(a, "offset"), Int(a, "limit")),
@@ -312,7 +330,7 @@ public sealed class NoeAgentTools(ISecretRedactor redactor, NoeToolCatalog? cata
         return new($"Edited {Relative(authority, full)}.", false);
     }
 
-    private static async Task SaveAsync(NoeToolAuthority authority, string full, string content, CancellationToken ct)
+    internal static async Task SaveAsync(NoeToolAuthority authority, string full, string content, CancellationToken ct)
     {
         if (authority.Root != authority.BotRoot)
         {
@@ -336,7 +354,7 @@ public sealed class NoeAgentTools(ISecretRedactor redactor, NoeToolCatalog? cata
         finally { File.Delete(temporary); }
     }
 
-    private static async Task<string> AuthorizeWriteAsync(NoeToolAuthority authority, string path, CancellationToken ct)
+    internal static async Task<string> AuthorizeWriteAsync(NoeToolAuthority authority, string path, CancellationToken ct)
     {
         if (!authority.AllowWrites) throw new ToolRefused("This run is read-only.");
         var full = Resolve(authority, path, mustExist: false);
@@ -382,7 +400,7 @@ public sealed class NoeAgentTools(ISecretRedactor redactor, NoeToolCatalog? cata
         return full;
     }
 
-    private static string Relative(NoeToolAuthority authority, string full)
+    internal static string Relative(NoeToolAuthority authority, string full)
     {
         var relative = Path.GetRelativePath(Path.GetFullPath(authority.Root), full).Replace('\\', '/');
         if (authority.BotRoot == authority.Root)
@@ -426,5 +444,5 @@ public sealed class NoeAgentTools(ISecretRedactor redactor, NoeToolCatalog? cata
     private static bool? Bool(JsonElement a, string name) =>
         a.TryGetProperty(name, out var v) && v.ValueKind is JsonValueKind.True or JsonValueKind.False ? v.GetBoolean() : null;
 
-    private sealed class ToolRefused(string message) : Exception(message);
+    internal sealed class ToolRefused(string message) : Exception(message);
 }

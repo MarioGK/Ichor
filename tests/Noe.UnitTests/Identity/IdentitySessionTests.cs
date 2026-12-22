@@ -958,6 +958,24 @@ public sealed class IdentitySessionTests
         Assert.Equal(SessionRequirement.Required, guard.Evaluate(Req("GET", path)).Session);
     }
 
+    [Fact]
+    public void FleetWorkerGuardExemptsOnlyMachineConnections()
+    {
+        var guard = Guard();
+        const string socket = HostOriginCsrfGuard.FleetWorkerPath, package = HostOriginCsrfGuard.FleetWorkerPackagePath;
+        Assert.Equal(SessionRequirement.None, guard.Evaluate(Req("GET", socket, webSocket: true)).Session);
+        Assert.Equal(SessionRequirement.None, guard.Evaluate(Req("GET", package)).Session);
+        Assert.Equal(SessionRequirement.None, guard.Evaluate(Req("HEAD", package)).Session);
+        Assert.Equal(HostGuardVerdict.UnknownHost, guard.Evaluate(Req("GET", socket, host: "other.example", webSocket: true)).Verdict);
+        Assert.Equal(HostGuardVerdict.NotFound, guard.Evaluate(Req("GET", socket, host: "hooks.example.com",
+            surface: NoeRequestSurface.Public, webSocket: true)).Verdict);
+        Assert.Equal(HostGuardVerdict.CrossOrigin, guard.Evaluate(Req("GET", socket, origin: "https://other.example", webSocket: true)).Verdict);
+        Assert.Equal(SessionRequirement.Required, guard.Evaluate(Req("GET", socket)).Session);
+        Assert.Equal(SessionRequirement.Required, guard.Evaluate(Req("GET", package, secFetchSite: "same-origin")).Session);
+        Assert.Equal(HostGuardVerdict.CrossOrigin, guard.Evaluate(Req("POST", package)).Verdict);
+        Assert.Equal(HostGuardVerdict.CrossOrigin, guard.Evaluate(Req("GET", socket + "/other", webSocket: true)).Verdict);
+    }
+
     [Theory]
     [InlineData("noe.mesh.example:8443")]
     [InlineData("NOE.Mesh.Example:8443")]

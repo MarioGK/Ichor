@@ -20,13 +20,15 @@ public sealed class FleetTelemetryService
     private static bool _hasCpuBaseline;
     private readonly SqliteLiveWorkspaceStore _store;
     private readonly INoeRealtimeBroker? _broker;
+    private readonly IThreadServers? _servers;
     private readonly Dictionary<WorkspaceId, DateTimeOffset> _lastHeartbeatPublish = new();
     private DateTimeOffset Now => DateTimeOffset.FromUnixTimeMilliseconds(_store.Now);
 
-    public FleetTelemetryService(SqliteLiveWorkspaceStore store, INoeRealtimeBroker? broker = null)
+    public FleetTelemetryService(SqliteLiveWorkspaceStore store, INoeRealtimeBroker? broker = null, IThreadServers? servers = null)
     {
         _store = store;
         _broker = broker;
+        _servers = servers;
         store.Write(db => db.Execute("""
             CREATE TABLE IF NOT EXISTS app_fleet_nodes(
                 workspace_id TEXT NOT NULL, node_id TEXT NOT NULL COLLATE NOCASE,
@@ -125,7 +127,14 @@ public sealed class FleetTelemetryService
         var cpu = SampleCpuAsync(ct);
         var now = Now;
         var (running, queued, nodes, spend) = ReadTelemetry(workspaceId, now, ct);
-        nodes.Insert(0, SampleHost(await cpu, running, queued, now));
+        // The coordinator only queues work. Connected servers run it and report how much each has right now.
+        foreach (var server in _servers?.Connected(workspaceId) ?? [])
+        {
+            int known = nodes.FindIndex(n => n.NodeId.Equals(server.NodeId, StringComparison.OrdinalIgnoreCase));
+            if (known >= 0) nodes[known] = server;
+            else nodes.Add(server);
+        }
+        nodes.Insert(0, SampleHost(await cpu, _servers is null ? running : 0, queued, now));
 
         DateOnly today = DateOnly.FromDateTime(now.UtcDateTime);
         var sources = Breakdown(spend.GroupBy(s => s.Source), today);
@@ -136,7 +145,7 @@ public sealed class FleetTelemetryService
             int index = daily.Length - 1 - (today.DayNumber - item.Day.DayNumber);
             if (index >= 0) daily[index] += item.Cost;
         }
-        return new(workspaceId, now, nodes.Where(n => n.Online).Sum(n => n.RunningThreads), nodes.Count(n => n.Online),
+        return new(workspaceId, now, _servers is null ? nodes.Where(n => n.Online).Sum(n => n.RunningThreads) : running, nodes.Count(n => n.Online),
             sources.Sum(s => s.TodayUsd), sources.Sum(s => s.MonthUsd), nodes, sources, providers,
             daily.Select((cost, i) => new DailySpendPointDto(today.AddDays(i + 1 - daily.Length), cost)).ToArray());
     }

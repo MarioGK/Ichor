@@ -7,7 +7,10 @@ using Microsoft.AspNetCore.Builder;
 using Microsoft.Extensions.DependencyInjection;
 using Noe.Abstractions.Ui;
 using Noe.Contracts.Ui;
+using Microsoft.Extensions.Logging.Abstractions;
 using Noe.Host.Agents;
+using Noe.Host.Agents.Servers;
+using Noe.Host.Cli.Core;
 using Noe.Host.Config;
 using Noe.Host.Hosting;
 using Noe.Identity.Sessions;
@@ -61,6 +64,21 @@ public sealed class NativeAgentProductionTests : IDisposable
                     ApiBaseUrl: server.BaseUrl, DefaultModelId: "fixture", EnabledModelIds: ["fixture"]), ct: Ct);
             Assert.True(await chat.IsConfiguredAsync(owner.WorkspaceId, Ct));
 
+            // The coordinator only queues. A paired server connects like a real one and runs the turn.
+            var fleet = services.GetRequiredService<WorkspaceFleetServers>();
+            var delta = await fleet.AddAsync(owner, "delta", FleetConnectionKind.Tailscale, "delta.example.net", null, 22, Ct);
+            var key = Convert.ToHexStringLower(System.Security.Cryptography.RandomNumberGenerator.GetBytes(32));
+            using (var stranger = new HttpRequestMessage(HttpMethod.Get, app.Urls.Single() + "/api/fleet/worker/package"))
+            {
+                stranger.Headers.Add("Authorization", "Bearer " + key);
+                using var machine = new HttpClient();
+                Assert.Equal(HttpStatusCode.Unauthorized, (await machine.SendAsync(stranger, Ct)).StatusCode);
+            }
+            await fleet.PairAsync(owner, delta.Id, Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(Encoding.ASCII.GetBytes(key))), Ct);
+            using var stopWorker = CancellationTokenSource.CreateLinkedTokenSource(Ct);
+            var worker = new WorkerRuntime(Path.Combine(_root.FullName, "delta"));
+            var working = WorkerCommandBuilder.DialAsync(worker, new(app.Urls.Single()), key, NullLogger.Instance, stopWorker.Token);
+
             var project = await PostAsync(client, "/cmd/projects", new { name = "Native" });
             var projectId = new ProjectId(project.GetProperty("projectId").GetString()!);
             var bot = new ThreadId(project.GetProperty("threadId").GetString()!);
@@ -82,6 +100,10 @@ public sealed class NativeAgentProductionTests : IDisposable
             Assert.Contains("list_files", server.Requests[0].Body);
             Assert.Contains("\"role\":\"tool\"", server.Requests[1].Body);
             Assert.Contains("Say hello", server.Requests[1].Body);
+
+            Assert.Equal("delta", services.GetRequiredService<IThreadServers>().ServerOf(bot));
+            await stopWorker.CancelAsync();
+            await working;
 
             // The session is journaled under the workspace and replays with its full history.
             var store = services.GetRequiredService<NoeAgentSessionStore>();

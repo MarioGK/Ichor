@@ -8,7 +8,7 @@
             <span class="noe-settings-card__icon" aria-hidden="true"><NoeIcon Name="server" Size="NoeSize.Sm" /></span>
             <div class="noe-settings-card__heading">
                 <BbCardTitle As="h2" Class="noe-settings-card__title">Server setup</BbCardTitle>
-                <BbCardDescription Class="noe-settings-card__description">Register servers over Tailscale, NetBird, or SSH, then pair the Noe reporter to monitor them.</BbCardDescription>
+                <BbCardDescription Class="noe-settings-card__description">Noe runs all work on connected servers and spreads it by free memory and CPU. Register a server, pair it, then start the worker on it.</BbCardDescription>
             </div>
             @if (_viewer.Role == WorkspaceRole.Owner && !_adding && _servers.Count > 0)
             {
@@ -24,6 +24,10 @@
                     <Icon><NoeIcon Name="circle-alert" Size="NoeSize.Sm" /></Icon>
                     <ChildContent><BbAlertDescription>@_error</BbAlertDescription></ChildContent>
                 </BbAlert>
+            }
+            @if (_threads?.Notice is { } notice)
+            {
+                <p class="noe-help noe-settings__helpicon" data-fleet-notice><NoeIcon Name="info" Size="NoeSize.Xs" />@notice</p>
             }
             @if (_adding)
             {
@@ -65,7 +69,7 @@
             else if (_servers.Count == 0)
             {
                 <SettingsEmptyState Kind="fleet-servers" Icon="server" Title="No servers registered"
-                                    Body="Register a server using its Tailscale, NetBird, or SSH address, then pair the reporter to see its usage.">
+                                    Body="Register a server using its Tailscale, NetBird, or SSH address, then pair it and start the worker so it can run threads.">
                     @if (_viewer.Role == WorkspaceRole.Owner)
                     {
                         <BbButton Class="noe-blz-touch" OnClick="() => _adding = true"><NoeIcon Name="plus" Size="NoeSize.Sm" />Add server</BbButton>
@@ -84,7 +88,7 @@
                                 <span class="noe-blz-mono noe-settings__truncate" title="@server.Host">@server.Host</span>
                             </span>
                         </span>
-                        <SettingsStatusBadge Tone="@(server.Paired ? "success" : "pending")">@(server.Paired ? "Monitor paired" : "Registered")</SettingsStatusBadge>
+                        <SettingsStatusBadge Tone="@(Works(server) ? "success" : "pending")">@(Works(server) ? "Runs work" : server.Paired ? "Paired, no worker" : "Registered")</SettingsStatusBadge>
                         <NoeIcon Name="chevron-down" Size="NoeSize.Xs" Class="noe-fleet__setupchevron" />
                     </summary>
                     <div class="noe-fleet__setupbody">
@@ -94,13 +98,13 @@
                         </div>
                         @if (server.Paired)
                         {
-                            <p>CPU, memory and disk reports appear under Server Utilization. Monitoring does not enable job execution.</p>
+                            <p>@(Works(server) ? "This server runs threads. Its load and running threads appear under Server Utilization." : "This server is paired but does not run work yet. Start the worker below.")</p>
                         }
                         @if (_viewer.Role == WorkspaceRole.Owner)
                         {
                             @if (!server.Paired)
                             {
-                                <p>On the server, use the <a href="https://github.com/MarioGK/Noe/blob/main/scripts/noe-fleet-report.py" target="_blank" rel="noopener noreferrer">Noe reporter</a> to create a monitoring key.</p>
+                                <p>On the server, use the <a href="https://github.com/MarioGK/Noe/blob/main/scripts/noe-fleet-report.py" target="_blank" rel="noopener noreferrer">Noe reporter</a> to create this server's key.</p>
                                 <div class="noe-fleet__setupcmd">
                                     <code>python3 noe-fleet-report.py --init --key-file ~/.config/noe/monitor.key</code><NoeCopyButton Label="Copy setup command" />
                                 </div>
@@ -111,10 +115,14 @@
                                                  Placeholder="Paste the fingerprint printed during setup"
                                                  Value="@_fingerprints.GetValueOrDefault(server.Id, "")" ValueChanged="@(value => _fingerprints[server.Id] = value ?? string.Empty)" />
                                     </BbField>
-                                    <BbButton Type="ButtonType.Submit" Variant="ButtonVariant.Outline" Class="noe-blz-touch" Loading="_busy"><NoeIcon Name="link" Size="NoeSize.Sm" />Pair monitor</BbButton>
+                                    <BbButton Type="ButtonType.Submit" Variant="ButtonVariant.Outline" Class="noe-blz-touch" Loading="_busy"><NoeIcon Name="link" Size="NoeSize.Sm" />Pair server</BbButton>
                                 </form>
                             }
-                            <p>Start monitoring with your private Noe HTTPS address.</p>
+                            <p>Install the <a href="https://github.com/MarioGK/Noe/blob/main/scripts/noe-worker.py" target="_blank" rel="noopener noreferrer">Noe worker</a> with your private Noe HTTPS address. It starts at boot, updates itself with Noe, and needs the ASP.NET Core 11 runtime plus the Claude Code or Codex CLI. The server receives project files and short-lived sign-ins, so only pair machines you trust.</p>
+                            <div class="noe-fleet__setupcmd">
+                                <code>python3 noe-worker.py install --key-file ~/.config/noe/monitor.key --url https://YOUR_PRIVATE_NOE_HOST</code><NoeCopyButton Label="Copy worker command" />
+                            </div>
+                            <p>To only monitor it, run the reporter instead.</p>
                             <div class="noe-fleet__setupcmd">
                                 <code>python3 noe-fleet-report.py --key-file ~/.config/noe/monitor.key --url https://YOUR_PRIVATE_NOE_HOST --loop</code><NoeCopyButton Label="Copy monitoring command" />
                             </div>
@@ -134,7 +142,7 @@
         <BbAlertDialogContent Class="noe-settings-confirm">
             <BbAlertDialogHeader>
                 <BbAlertDialogTitle Class="noe-settings-confirm__title"><span class="noe-settings-confirm__icon" aria-hidden="true"><NoeIcon Name="triangle-alert" Size="NoeSize.Sm" /></span>Remove this server?</BbAlertDialogTitle>
-                <BbAlertDialogDescription>Remove this registration and revoke its reporting key? The remote process will keep running.</BbAlertDialogDescription>
+                <BbAlertDialogDescription>Remove this registration and revoke its key? The server stops running work for Noe. Its programs stay installed.</BbAlertDialogDescription>
             </BbAlertDialogHeader>
             <BbAlertDialogFooter>
                 <BbButton Variant="ButtonVariant.Outline" Disabled="_busy" OnClick="() => _removeId = null">Keep server</BbButton>
@@ -147,6 +155,7 @@
 @code {
     private NoeCircuitContext? _circuit;
     private WorkspaceFleetServers? _service;
+    private IThreadServers? _threads;
     private ViewerContext? _viewer;
     private IReadOnlyList<FleetServerRegistration> _servers = [];
     private FleetConnectionKind _kind;
@@ -158,6 +167,7 @@
     protected override async Task OnInitializedAsync()
     {
         _service = Optional<WorkspaceFleetServers>();
+        _threads = Optional<IThreadServers>();
         _circuit = Optional<NoeCircuitContext>();
         if (_service is null || _circuit is null || _circuit.IsDemo) return;
         try
@@ -248,6 +258,9 @@
         }
         finally { _busy = false; }
     }
+
+    private bool Works(FleetServerRegistration server) => _viewer is { } viewer &&
+        _threads?.Connected(viewer.WorkspaceId).Any(n => n.NodeId == IThreadServers.PairedNode(server.Id)) == true;
 
     private static string MethodName(FleetConnectionKind kind) => kind == FleetConnectionKind.Ssh ? "SSH" : kind.ToString();
 

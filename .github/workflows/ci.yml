@@ -54,7 +54,7 @@ jobs:
           node-version: "24"
 
       - name: Validate Python scripts
-        run: python3 -m py_compile scripts/check-licenses.py scripts/check-owners.py scripts/check-closure.py scripts/generate-notices.py
+        run: python3 -m py_compile scripts/check-licenses.py scripts/check-owners.py scripts/check-closure.py scripts/generate-notices.py scripts/noe-worker.py
 
       - name: Validate OWNERS.toml registry
         run: python3 scripts/check-owners.py --validate-only

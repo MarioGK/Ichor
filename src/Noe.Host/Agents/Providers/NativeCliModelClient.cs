@@ -30,13 +30,20 @@ public sealed record NativeCliOptions
 
     public int MaxStderrBytes { get; init; } = 16 * 1024;
 
-    public const int DefaultMaxConcurrentProcesses = 16;
+    /// <summary>Receives raw output frames of a call. A worker uses it to report plan limits to the coordinator.</summary>
+    public Action<JsonElement>? FrameObserver { get; init; }
 
-    /// <summary>
-    /// Processes of one CLI running at once across all workspaces. Further calls wait. Zero removes the limit.
-    /// Each running bot or worker turn needs one while its model answers.
-    /// </summary>
-    public int MaxConcurrentProcesses { get; init; } = DefaultMaxConcurrentProcesses;
+    /// <summary>Executable names from the environment, or the defaults on <c>PATH</c>.</summary>
+    public static NativeCliOptions FromEnvironment() => new()
+    {
+        OpenCodeExecutable = Setting("NOE_OPENCODE_EXECUTABLE", "opencode"),
+        AntigravityExecutable = Setting("NOE_ANTIGRAVITY_EXECUTABLE", "agy"),
+        CodexExecutable = Setting("NOE_CODEX_EXECUTABLE", "codex"),
+        ClaudeExecutable = Setting("NOE_CLAUDE_EXECUTABLE", "claude"),
+    };
+
+    private static string Setting(string name, string fallback) =>
+        Environment.GetEnvironmentVariable(name) is { Length: > 0 } value ? value : fallback;
 
     /// <summary>Codex features turned off for every call (all tool surfaces). Unknown names are a CLI error.</summary>
     public IReadOnlyList<string> CodexDisabledFeatures { get; init; } =
@@ -70,16 +77,11 @@ public abstract class NativeCliModelClient : INoeModelClient, IDisposable
     internal const string ToolFreeNotice =
         "No tools are available in this session. Do not attempt tool calls, commands or file access; answer in text only.";
 
-    private static readonly SemaphoreSlim s_unboundedGate = new(int.MaxValue);
-
-    private readonly SemaphoreSlim _gate;
-
     protected NativeCliModelClient(NativeCliAccountHomes homes, NativeCliOptions? options)
     {
         ArgumentNullException.ThrowIfNull(homes);
         Homes = homes;
         Options = options ?? new NativeCliOptions();
-        _gate = Options.MaxConcurrentProcesses > 0 ? new SemaphoreSlim(Options.MaxConcurrentProcesses) : s_unboundedGate;
     }
 
     protected NativeCliAccountHomes Homes { get; }
@@ -163,10 +165,9 @@ public abstract class NativeCliModelClient : INoeModelClient, IDisposable
         }
 
         var home = Homes.EnsureHome(workspace, Cli);
-        var observeFrame = ObserveFrames(workspace, secret);
+        var observeFrame = Options.FrameObserver ?? ObserveFrames(workspace, secret);
         var prompt = await NativeCliPrompt.RenderAsync(request, IncludeSystemPromptInInput, ct).ConfigureAwait(false);
 
-        await _gate.WaitAsync(ct).ConfigureAwait(false);
         string? runDir = null;
         Process? process = null;
         Task<string>? stderr = null;
@@ -274,7 +275,6 @@ public abstract class NativeCliModelClient : INoeModelClient, IDisposable
                 }
             }
 
-            _gate.Release();
             if (runDir is not null)
             {
                 try
@@ -516,15 +516,7 @@ public abstract class NativeCliModelClient : INoeModelClient, IDisposable
         return text.ToString();
     }
 
-    public void Dispose()
-    {
-        if (!ReferenceEquals(_gate, s_unboundedGate))
-        {
-            _gate.Dispose();
-        }
-
-        GC.SuppressFinalize(this);
-    }
+    public void Dispose() => GC.SuppressFinalize(this);
 
     /// <summary>Counts stdout bytes and fails closed past the cap.</summary>
     private sealed class CountingReader(Stream inner, long maxBytes, string name) : Stream

@@ -266,7 +266,8 @@ public sealed class NoeAgentEngine(
             var root = deployment?.Root ?? request.WorkingDirectory;
             var authority = new NoeToolAuthority(root, request.AllowWrites,
                 request.RequireWriteAsync ?? (static _ => Task.CompletedTask),
-                providers.Select(p => p.Credential.Value).OfType<string>().ToArray(), request.WriteScope, request.Delegation, request.ToolContext, botRoot) { Deployment = deployment };
+                providers.Select(p => p.Credential.Value).OfType<string>().ToArray(), request.WriteScope, request.Delegation, request.ToolContext, botRoot)
+                { Deployment = deployment, Thread = request.Thread, Workspace = request.Workspace };
             var context = new NoeRunContext(session, provider.Endpoint(chosen!), provider.Credential,
                 SystemPrompt(root, request.AllowWrites, request.ToolContext is not null, botRoot is not null)
                     + (deployment is null ? "" : "\nNoe will publish this turn’s successful repository edits to main for CI and deployment. Use @bot/ for plans. Do not claim deployment before verification."), authority,

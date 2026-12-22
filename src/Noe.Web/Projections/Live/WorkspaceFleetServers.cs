@@ -112,7 +112,7 @@ public sealed class WorkspaceFleetServers
         {
             db.Execute("DELETE FROM app_fleet_reporters WHERE workspace_id=$0 AND server_id=$1", viewer.WorkspaceId.Value, id);
             if (db.Query("SELECT 1 FROM sqlite_master WHERE type='table' AND name='app_fleet_nodes'", r => r.GetInt32(0)).Count != 0)
-                db.Execute("DELETE FROM app_fleet_nodes WHERE workspace_id=$0 AND node_id=$1", viewer.WorkspaceId.Value, "reporter-" + id);
+                db.Execute("DELETE FROM app_fleet_nodes WHERE workspace_id=$0 AND node_id=$1", viewer.WorkspaceId.Value, IThreadServers.PairedNode(id));
             return db.Execute("DELETE FROM app_fleet_registrations WHERE workspace_id=$0 AND id=$1",
                 viewer.WorkspaceId.Value, id) != 0;
         });

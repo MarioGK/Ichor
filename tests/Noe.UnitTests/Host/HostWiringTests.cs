@@ -56,7 +56,7 @@ public sealed partial class HostWiringTests : IDisposable
 
     private static readonly string[] CommandNames =
     [
-        "auth", "init", "join", "up", "down", "status", "authority", "peer",
+        "auth", "init", "join", "up", "worker", "down", "status", "authority", "peer",
         "project", "secret", "mcp", "skill", "sandbox", "image", "events", "ledger", "workspace", "share",
         "team", "mission", "repo", "soul", "routine", "voice",
         "doctor", "backup", "restore", "drill",
@@ -504,10 +504,9 @@ public sealed partial class HostWiringTests : IDisposable
             var chat = Assert.IsType<NoeAgentChatAdapter>(services.GetRequiredService<INoeLiveChatDispatcher>());
             Assert.Same(chat, services.GetRequiredService<INoeRuntimeReadinessProvider>());
             Assert.False(chat.IsConfigured);
-            var models = Assert.IsType<Noe.Host.Agents.Providers.NoeCompositeModelClient>(services.GetRequiredService<INoeModelClient>());
-            Assert.Contains(models.Clients, c => c is Noe.Host.Agents.Providers.NativeHttpModelProvider);
-            Assert.Contains(models.Clients, c => c is Noe.Host.Agents.Providers.CodexCliModelClient);
-            Assert.Contains(models.Clients, c => c is Noe.Host.Agents.Providers.ClaudeCodeCliModelClient);
+            // Work never runs in the coordinator: models and project files only have the remote implementations.
+            Assert.IsType<Noe.Host.Agents.Servers.ServerModelClient>(Assert.Single(services.GetServices<INoeModelClient>()));
+            Assert.IsType<Noe.Host.Agents.Servers.ServerFileTools>(Assert.Single(services.GetServices<IProjectFileRunner>()));
             Assert.Equal(Path.Combine(paths.Root, "agents"), services.GetRequiredService<NoeAgentSessionStore>().Root);
             Assert.Null(services.GetService<ILiveSessionEventObserver>());
             Assert.Null(services.GetService<CodeAltaBridgeOptions>());

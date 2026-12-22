@@ -82,6 +82,7 @@ public static class CoreCliCommandGroup
         root.Add(BuildInitCommand(services, cancellationToken));
         root.Add(BuildJoinCommand(services, cancellationToken));
         root.Add(BuildUpCommand(services, cancellationToken));
+        root.Add(WorkerCommandBuilder.Build(services.Context, cancellationToken));
         root.Add(BuildDownCommand(services, cancellationToken));
         root.Add(BuildStatusCommand(services, cancellationToken));
         root.Add(BuildAuthorityCommand(services, cancellationToken));

@@ -59,6 +59,9 @@ internal sealed class LiveTranscriptRecorder(SqliteLiveWorkspaceStore store, ISe
         _ => $"Running {tool}"
     };
 
+    private string OnServer(string activity, ThreadId thread) =>
+        services.GetService<IThreadServers>()?.ServerOf(thread) is { } server ? $"{activity} on {server}" : activity;
+
     private async Task<CommittedWorker?> RecordAsync(string threadId, string messageId, string? content, string kind, string author, bool final, CancellationToken ct,
         string? turn = null)
     {
@@ -119,7 +122,7 @@ internal sealed class LiveTranscriptRecorder(SqliteLiveWorkspaceStore store, ISe
                 }
                 else if (changed && kind == "tool" && (t.Kind is ThreadKind.Specialist or ThreadKind.Subagent) &&
                     Activity(author, content) is { } activity &&
-                    LiveWorkboardStore.RecordActivity(db, t, activity, now) is { } active)
+                    LiveWorkboardStore.RecordActivity(db, t, OnServer(activity, t.Id), now) is { } active)
                     committedWorker = new(t.Workspace, [new(active)]);
                 return (t, now, seq, full, status, fresh, changed, interrupted, workerResult, committedWorker);
             });
