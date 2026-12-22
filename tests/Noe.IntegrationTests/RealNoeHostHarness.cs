@@ -622,9 +622,11 @@ public sealed class RealNoeHostHarness : IAsyncDisposable
         return cmd.ExecuteScalar();
     }
 
-    public async Task RestartAsync(CancellationToken ct = default)
+    /// <param name="whileStopped">Runs between the two hosts, for example to change the stored rows.</param>
+    public async Task RestartAsync(CancellationToken ct = default, Action? whileStopped = null)
     {
         await StopHostAsync(ct);
+        whileStopped?.Invoke();
         await StartAgainAsync(ct);
     }
 
