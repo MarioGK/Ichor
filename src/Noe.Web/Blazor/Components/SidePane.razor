@@ -4,7 +4,7 @@
    underlined) + one full-width tab panel; on phones the pane is a bottom sheet (t3-mobile-shell.css,
    noe-ui.js syncSidePane). side-pane.css *@
 <aside class="noe-sidepane" data-open="@(Open ? "true" : "false")" data-tab="@Tab.ToString().ToLowerInvariant()"
-       data-expanded="@(_expanded ? "true" : "false")" aria-label="Project side pane">
+       data-expanded="@(_expanded ? "true" : "false")" data-full="@(_full ? "true" : null)" aria-label="Project side pane">
     <BbTabs Value="@TabKey(Tab)" ValueChanged="SelectTab" Class="noe-sidepane__root">
     <div class="noe-sidepane__bar">
         <BbTabsList Class="noe-sidepane__tabs" aria-label="Side pane">
@@ -32,6 +32,9 @@
             }
         </BbTabsList>
         <div class="noe-sidepane__baractions">
+            <PaneFullButton @bind-Full="_full" />
+            @if (!_full)
+            {
             <BbTooltip DelayDuration="400" Placement="PopoverPlacement.Bottom">
                 <BbTooltipTrigger AsChild>
                     <BbButton Variant="ButtonVariant.Ghost" Size="ButtonSize.IconSmall" Class="noe-sidepane__expand noe-blz-touch"
@@ -42,6 +45,7 @@
                 </BbTooltipTrigger>
                 <BbTooltipContent Class="noe-sidepane__tip">@(_expanded ? "Restore width" : "Expand pane")</BbTooltipContent>
             </BbTooltip>
+            }
             <BbTooltip DelayDuration="400" Placement="PopoverPlacement.Bottom">
                 <BbTooltipTrigger AsChild>
                     <BbButton Variant="ButtonVariant.Ghost" Size="ButtonSize.IconSmall" Class="noe-sidepane__close noe-blz-touch" AriaLabel="Close side pane"
@@ -614,6 +618,7 @@
     private bool _focusNewFile;
     private string _newFilePath = string.Empty;
     private bool _expanded;
+    private bool _full;
     private bool? _treeOpen;
     private bool _driveNarrow;
     private bool _driveMeasured;

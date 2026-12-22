@@ -1,8 +1,9 @@
 @* Read-only replica of the project side pane for /p/demo/showcase: checklist, code, diffs, threads, terminal, soul and routines.
    Tabs use SidePane.TabIcon (list-checks, file-code, file-diff, git-branch, terminal, brain, calendar-clock); thread
    statuses carry their status icon and code blocks have a working copy button. *@
-<aside class="noe-showcase-panel" aria-label="Demo project details">
+<aside class="noe-showcase-panel" data-tab="@_view.ToLowerInvariant()" data-full="@(_full ? "true" : null)" aria-label="Demo project details">
     <BbTabs Value="@_view" ValueChanged="@((string? view) => _view = view ?? "Checklist")" Class="noe-showcase-panel__tabs-root">
+        <div class="noe-showcase-panel__bar">
         <BbTabsList Class="noe-showcase-panel__tabs" aria-label="Project views">
             @foreach (var (label, icon) in Tabs)
             {
@@ -12,6 +13,8 @@
                 </BbTabsTrigger>
             }
         </BbTabsList>
+        <PaneFullButton @bind-Full="_full" />
+        </div>
         @foreach (var (label, _) in Tabs)
         {
             <BbTabsContent Value="@label" Class="noe-showcase-panel__content">
@@ -71,12 +74,7 @@
                 </BbCard>
                 break;
             case "Terminal":
-                <h2 class="noe-showcase-panel__title"><NoeIcon Name="terminal" Size="NoeSize.Sm" />Search QA · Sample output</h2>
-                <pre class="noe-showcase-panel__code noe-showcase-panel__terminal" tabindex="0"><code>$ dotnet test --filter Search
-<span class="noe-showcase-panel__added">Passed 48 search tests</span>
-$ ./benchmark-search
-p50 18 ms · p95 42 ms
-$</code></pre>
+                <TerminalPane SandboxId="" PtyId="" Title="Search QA" ReadOnly="true" Sample="@SampleOutput" />
                 break;
             case "Soul":
                 <BbTabs Value="@(_instructions ? "instructions" : "soul")" ValueChanged="@((string? v) => _instructions = v == "instructions")"
@@ -144,6 +142,21 @@ Keep the fallback while reviewing launch.</code></pre>
     };
 
     private const string SearchFile = "src/SearchIndex.cs";
+    private const string SampleOutput =
+        "\x1b[1;32mdemo\x1b[0m:\x1b[1;34m~/instant-search\x1b[0m$ dotnet test --filter Search\r\n" +
+        "  Restore complete (0.4s)\r\n" +
+        "  Search \x1b[32msucceeded\x1b[0m (1.8s) → bin/Release/net11.0/Search.dll\r\n" +
+        "  Search.Tests \x1b[32mpassed\x1b[0m (2.1s)\r\n\r\n" +
+        "\x1b[1;32mPassed!\x1b[0m  Failed: 0, Passed: \x1b[1m48\x1b[0m, Skipped: 0, Total: 48\r\n\r\n" +
+        "\x1b[1;32mdemo\x1b[0m:\x1b[1;34m~/instant-search\x1b[0m$ ./benchmark-search --warm --cold\r\n" +
+        "\x1b[2mrun     p50      p95      budget\x1b[0m\r\n" +
+        "warm    18 ms    \x1b[32m42 ms\x1b[0m    50 ms   \x1b[32m✔\x1b[0m\r\n" +
+        "cold    96 ms    \x1b[33m212 ms\x1b[0m   180 ms  \x1b[31m✘ over budget\x1b[0m\r\n\r\n" +
+        "\x1b[1;32mdemo\x1b[0m:\x1b[1;34m~/instant-search\x1b[0m$ git status --short\r\n" +
+        " \x1b[31mM\x1b[0m src/SearchIndex.cs\r\n" +
+        "\x1b[1;32mdemo\x1b[0m:\x1b[1;34m~/instant-search\x1b[0m$ ";
+
+    private bool _full;
     private string _view = "Checklist";
     private string _file = SearchFile;
     private bool _instructions;

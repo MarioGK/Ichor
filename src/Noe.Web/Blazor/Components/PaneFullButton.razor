@@ -1,0 +1,16 @@
+@* Full window on/off for the tool panes (SidePane, the Demo project's ShowcasePanel). The pane sets data-full itself;
+   side-pane.css covers the app with it. *@
+<BbTooltip DelayDuration="400" Placement="PopoverPlacement.Bottom">
+    <BbTooltipTrigger AsChild>
+        <BbButton Variant="ButtonVariant.Ghost" Size="ButtonSize.IconSmall" Class="noe-panefull noe-blz-touch"
+                  aria-pressed="@(Full ? "true" : "false")" AriaLabel="Full window" OnClick="() => FullChanged.InvokeAsync(!Full)">
+            <NoeIcon Name="@(Full ? "minimize" : "maximize")" Size="NoeSize.Sm" />
+        </BbButton>
+    </BbTooltipTrigger>
+    <BbTooltipContent Class="noe-sidepane__tip">@(Full ? "Exit full window" : "Full window")</BbTooltipContent>
+</BbTooltip>
+
+@code {
+    [Parameter] public bool Full { get; set; }
+    [Parameter] public EventCallback<bool> FullChanged { get; set; }
+}

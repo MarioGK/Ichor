@@ -16,7 +16,7 @@
 }
 
 @media (min-width: 1200px) {
-  .noe-sidepane { --noe-sp-px: var(--noe-space-5); }
+  .noe-sidepane { --noe-sp-px: var(--noe-space-4); }
 }
 
 /* ------------------------------------------------------------------ shell: tab bar + one scrolling panel */
@@ -138,6 +138,8 @@
 
 /* A wide (expanded) pane puts the name beside the icon. */
 @container noe-sptabs (min-width: 720px) {
+  .noe-sidepane__tipwrap { flex: none; }
+
   .noe-sidepane .noe-sidepane__tabs .noe-sidepane__tab {
     flex-direction: row;
     gap: var(--noe-space-1-5);
@@ -181,7 +183,7 @@
   border-left: 1px solid var(--noe-border);
 }
 
-.noe-sidepane .noe-sidepane__baractions :is(.noe-sidepane__expand, .noe-sidepane__close) {
+.noe-sidepane .noe-sidepane__baractions :is(.noe-panefull, .noe-sidepane__expand, .noe-sidepane__close) {
   position: static;
   width: var(--noe-sp-tab);
   height: var(--noe-sp-tab);
@@ -191,12 +193,12 @@
   color: var(--noe-text-muted);
 }
 
-.noe-sidepane .noe-sidepane__baractions :is(.noe-sidepane__expand, .noe-sidepane__close):hover {
+.noe-sidepane .noe-sidepane__baractions :is(.noe-panefull, .noe-sidepane__expand, .noe-sidepane__close):hover {
   background: var(--noe-surface-2);
   color: var(--noe-text);
 }
 
-.noe-sidepane .noe-sidepane__baractions .noe-sidepane__expand[aria-pressed="true"] { color: var(--noe-action); }
+.noe-sidepane .noe-sidepane__baractions :is(.noe-panefull, .noe-sidepane__expand)[aria-pressed="true"] { color: var(--noe-action); }
 
 .noe-sidepane .noe-sidepane__panel {
   flex: 1 1 auto;
@@ -250,6 +252,23 @@
     width: min(1120px, calc(100vw - 96px));
   }
 }
+
+/* Full window: the tool covers the app. The rest stays laid out underneath (no reflow, chat keeps its scroll position)
+   but is hidden, so the keyboard and screen readers cannot reach it. Also used by the Demo project's pane. */
+:is(.noe-botpage[data-pane-open="true"] .noe-sidepane, .noe-showcase-panel)[data-full="true"] {
+  position: fixed;
+  inset: 0;
+  z-index: var(--noe-z-drawer);
+  width: auto;
+  height: 100dvh;
+  min-height: 0;
+  border: 0;
+  border-radius: 0;
+  animation: none;
+  visibility: visible;
+}
+
+.noe-app:has([data-full="true"]) { visibility: hidden; }
 
 /* ------------------------------------------------------------------ shared pane parts: icons, counts, empty states */
 
