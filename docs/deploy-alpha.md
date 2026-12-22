@@ -118,11 +118,13 @@ In an owner's turn the bot publishes by itself, on one of those servers:
 1. Each thread, including every worker, edits its own Git worktree under `~/.local/share/noe-worker/worktrees/<thread ID>` on the server. It starts from the latest `main`, so threads work at the same time and never see each other's unfinished files.
 2. `repo_publish` commits all edits of the thread with the bot's message, applies them on top of the latest `main` and pushes. If someone else pushed first, it fetches and tries again. It never force-pushes. Edits that remain when the turn succeeds are published too.
 3. If `main` changed the same lines, the edits move onto the latest `main` with conflict markers. The bot resolves them and publishes again.
-4. `repo_status` shows unpublished edits, the CI result with compiler errors and failed tests, and the `deploy/alpha` status. With `wait` it returns after CI and the deployment have finished. CI results come from the public GitHub API, without a token.
+4. `repo_status` shows unpublished edits, the CI result with compiler errors and failed tests, and the `deploy/alpha` status. With `wait` it returns after CI and the deployment have finished. CI results come from the public GitHub API, without a token. GitHub allows 60 such reads an hour for all programs behind one address, so a wait reads less often when few are left and continues after the reset if that is less than 30 minutes away.
 
 A deployment restarts Noe. A turn that was running goes back to the queue and continues from its journal in the new process. A published revision is live when `/_noe/version` matches its first 12 characters and `/_noe/readyz` returns 200.
 
 The bot has no build or test tool. CI is the check, and only a commit that passes CI is deployed. A commit that fails CI stays on `main` until the bot or a person fixes it.
+
+If the connection to the server is lost during a turn, the turn waits up to two minutes for the same server and continues with the same worktree. If the server stays away, the bot says so and the edits wait there for the next turn.
 
 A thread with unpublished work stays on the server that holds it. If that server is not connected, the turn waits two minutes and then fails with a message that says so. Any other thread goes to the server with the most room. `noe-brain` remembers the server of each thread in `/data/agent-repositories`.
 

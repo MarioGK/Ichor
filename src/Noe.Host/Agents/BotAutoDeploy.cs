@@ -27,7 +27,9 @@ internal sealed partial class BotAutoDeploy : IAsyncDisposable
     private static readonly TimeSpan NetworkTimeout = TimeSpan.FromMinutes(3);
     private static readonly TimeSpan CloneTimeout = TimeSpan.FromMinutes(4);
 
-    // Worktrees share one object store and its refs. Hold this only for the Git commands, never for a whole turn.
+    private static readonly TimeSpan LockTimeout = TimeSpan.FromMinutes(5);
+
+    // Worktrees share one object store and its refs. LockAsync holds this only for the Git commands, never for a whole turn.
     private static readonly SemaphoreSlim Gate = new(1, 1);
 
     private readonly NoeToolContext _context;
@@ -87,8 +89,7 @@ internal sealed partial class BotAutoDeploy : IAsyncDisposable
 
     private async Task PrepareAsync(CancellationToken ct)
     {
-        await Gate.WaitAsync(ct);
-        try
+        using (await LockAsync(ct))
         {
             if (!Directory.Exists(_checkout))
             {
@@ -117,7 +118,6 @@ internal sealed partial class BotAutoDeploy : IAsyncDisposable
             await GitAsync(_checkout, ct, "worktree", "prune");
             _ready = await GitAsync(_checkout, ct, "worktree", "add", "--quiet", "--detach", "--", _worktree, remote) is not null;
         }
-        finally { Gate.Release(); }
     }
 
     internal void Track() => _wrote = true;
@@ -127,7 +127,10 @@ internal sealed partial class BotAutoDeploy : IAsyncDisposable
     {
         if (!CanPublish || !_ready && !_wrote) return null;
         var result = await PublishAsync(null, secrets, ct);
-        return result.IsError || result is { Changed: true, Revision: not null } ? result.Message : null;
+        // The answer above this line was written before, and may say that nothing is published yet.
+        return result.IsError ? "The remaining edits of this turn are not published. " + result.Message
+            : result is { Changed: true, Revision: { } revision }
+            ? $"Noe published the remaining edits of this turn as {revision[..12]} on main. They go live after CI passes." : null;
     }
 
     /// <summary>
@@ -138,9 +141,9 @@ internal sealed partial class BotAutoDeploy : IAsyncDisposable
     {
         if (!CanPublish) return new("Only a workspace owner's build turn can publish.", IsError: true);
         if (!_ready) return new(Paused, IsError: true);
-        await Gate.WaitAsync(ct);
         try
         {
+            using var held = await LockAsync(ct);
             if (!await ValidTargetAsync(ct) ||
                 await _context.AuthorizeAsync(ct) is not { Role: WorkspaceRole.Owner } owner || owner.WorkspaceId != _context.Workspace)
                 return new(Paused, IsError: true);
@@ -170,7 +173,6 @@ internal sealed partial class BotAutoDeploy : IAsyncDisposable
         {
             return new(Paused, IsError: true);
         }
-        finally { Gate.Release(); }
     }
 
     /// <summary>Turn all local work into one commit on <paramref name="remote"/>, or explain why it cannot be one.</summary>
@@ -242,8 +244,7 @@ internal sealed partial class BotAutoDeploy : IAsyncDisposable
     public async Task<object> StatusAsync(string? revision, bool includeDiff, bool wait, CancellationToken ct)
     {
         string? start, stat = null, diff = null;
-        await Gate.WaitAsync(ct);
-        try
+        using (await LockAsync(ct))
         {
             var remote = await GitAsync(WorkDirectory, ct, "rev-parse", "refs/remotes/origin/main");
             start = remote is null ? null : await GitAsync(WorkDirectory, ct, "merge-base", "HEAD", remote);
@@ -256,7 +257,6 @@ internal sealed partial class BotAutoDeploy : IAsyncDisposable
                     diff = (await RunAsync(_worktree, LocalTimeout, ct, "diff", "--cached", "--no-ext-diff", "--no-textconv", start)).Stdout;
             }
         }
-        finally { Gate.Release(); }
 
         if (revision is not null && !Revision().IsMatch(revision))
             return new { error = "revision must be a full commit ID." };
@@ -270,15 +270,46 @@ internal sealed partial class BotAutoDeploy : IAsyncDisposable
     {
         // During a shutdown there is no time to tidy up. The next turn reuses the worktree.
         if (!_ready || _turn.IsCancellationRequested) return;
-        await Gate.WaitAsync();
         try
         {
             var ct = CancellationToken.None;
+            using var held = await LockAsync(ct);
             if (await IsCleanAsync(ct) && await IsAncestorAsync("HEAD", "refs/remotes/origin/main", ct))
                 await GitAsync(_checkout, ct, "worktree", "remove", "--", _worktree);
         }
         catch (Exception ex) when (IsGitFailure(ex)) { }
-        finally { Gate.Release(); }
+    }
+
+    /// <summary>
+    /// The Git commands of one turn at a time. After an update the old worker finishes its turns next to the new one, so the
+    /// lock is also a file that both open. The system frees it when a process dies.
+    /// </summary>
+    private async Task<IDisposable> LockAsync(CancellationToken ct)
+    {
+        await Gate.WaitAsync(ct);
+        try
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(_checkout)!);
+            for (var started = TimeProvider.System.GetTimestamp(); ;)
+            {
+                try { return new Lock(new FileStream(_checkout + ".lock", FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None)); }
+                catch (IOException) when (TimeProvider.System.GetElapsedTime(started) < LockTimeout) { await Task.Delay(100, ct); }
+            }
+        }
+        catch
+        {
+            Gate.Release();
+            throw;
+        }
+    }
+
+    private sealed class Lock(FileStream file) : IDisposable
+    {
+        public void Dispose()
+        {
+            file.Dispose();
+            Gate.Release();
+        }
     }
 
     private async Task<bool> ValidTargetAsync(CancellationToken ct) =>

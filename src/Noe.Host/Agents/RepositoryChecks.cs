@@ -1,3 +1,5 @@
+using System.Globalization;
+using System.Net;
 using System.Net.Http.Headers;
 using System.Text.Json;
 using System.Text.RegularExpressions;
@@ -11,7 +13,16 @@ internal sealed partial class RepositoryChecks
 
     private const int MaxErrorsPerCheck = 15;
     private const int MaxErrorChars = 600;
+    private const int ScarceReads = 30;
     private static readonly TimeSpan MaxWait = TimeSpan.FromMinutes(30);
+
+    /// <summary>GitHub does not know a commit in the first moments after a push.</summary>
+    private static readonly TimeSpan UnknownCommitWait = TimeSpan.FromMinutes(2);
+
+    /// <summary>What GitHub said about its limit last. Every program behind one address shares it.</summary>
+    private volatile Allowance? _allowance;
+
+    private sealed record Allowance(int Remaining, DateTimeOffset Reset);
     private readonly HttpClient _http;
 
     internal RepositoryChecks(HttpMessageHandler handler)
@@ -28,7 +39,12 @@ internal sealed partial class RepositoryChecks
     internal sealed record Report(string Revision, string State, string? Deployment = null,
         IReadOnlyList<Check>? Checks = null, string? Next = null)
     {
-        internal bool IsFinal => State is not "running" && (State != "passed" || Deployment is "success" or "failure" or "error");
+        internal bool IsFinal => !Retry && State is not "running" && (State != "passed" || Deployment is "success" or "failure" or "error");
+
+        /// <summary>GitHub did not answer this time. A later reading can succeed.</summary>
+        internal bool Retry { get; init; }
+
+        internal bool UnknownCommit { get; init; }
     }
 
     /// <summary>One reading, or with <paramref name="wait"/> readings until CI and the deployment have finished.</summary>
@@ -39,13 +55,29 @@ internal sealed partial class RepositoryChecks
         while (true)
         {
             var report = await ReadAsync(origin, revision, ct);
-            if (!wait || report.IsFinal) return report;
+            var elapsed = TimeProvider.System.GetElapsedTime(started);
+            if (!wait || report.IsFinal || report.UnknownCommit && elapsed >= UnknownCommitWait) return report;
             if (interrupted()) return report with { Next = "The user sent a message. Handle it, then wait again if you still need the result." };
-            if (TimeProvider.System.GetElapsedTime(started) >= MaxWait) return report with { Next = "Still not finished. Wait again or report this to the user." };
-            // Look for a steer more often than for a new result. Anonymous reads are limited to 60 an hour.
-            for (var left = interval; left > TimeSpan.Zero && !interrupted(); left -= TimeSpan.FromSeconds(2))
+            var pause = Pause(interval);
+            if (elapsed >= MaxWait || report.Retry && elapsed + pause >= MaxWait)
+                return report.Retry ? report : report with { Next = "Still not finished. Wait again or report this to the user." };
+            // Look for a steer more often than for a new result.
+            for (var left = pause; left > TimeSpan.Zero && !interrupted(); left -= TimeSpan.FromSeconds(2))
                 await Task.Delay(left < TimeSpan.FromSeconds(2) ? left : TimeSpan.FromSeconds(2), ct);
         }
+    }
+
+    /// <summary>
+    /// Anonymous reads are limited to 60 an hour for the whole address. Read less often when few are left, so that several
+    /// waiting threads and servers get through the hour, and wait for the reset when none is.
+    /// </summary>
+    private TimeSpan Pause(TimeSpan interval)
+    {
+        if (_allowance is not { Remaining: < ScarceReads } allowance) return interval;
+        var reset = allowance.Reset - TimeProvider.System.GetUtcNow() + TimeSpan.FromSeconds(5);
+        // One reading takes about two requests.
+        var pause = allowance.Remaining < 2 ? reset : reset / (allowance.Remaining / 2);
+        return pause > interval ? pause : interval;
     }
 
     internal async Task<Report> ReadAsync(string origin, string revision, CancellationToken ct)
@@ -82,16 +114,32 @@ internal sealed partial class RepositoryChecks
                 _ => "CI passed. The deployment follows and restarts Noe.",
             });
         }
+        catch (HttpRequestException ex) when (ex.StatusCode is HttpStatusCode.NotFound or HttpStatusCode.UnprocessableEntity)
+        {
+            return new(revision, "unavailable", Next: "GitHub does not know this commit.") { Retry = true, UnknownCommit = true };
+        }
+        catch (HttpRequestException ex) when (ex.StatusCode is HttpStatusCode.Forbidden or HttpStatusCode.TooManyRequests && _allowance is { Remaining: 0 } empty)
+        {
+            return new(revision, "unavailable", Next: $"GitHub limits how often this server may read CI results. Reading works again at {empty.Reset:HH:mm} UTC. " +
+                "Until then the result of this commit is unknown. Say so instead of asking again.") { Retry = true };
+        }
         catch (Exception ex) when (ex is HttpRequestException or JsonException or KeyNotFoundException or InvalidOperationException ||
             ex is OperationCanceledException && !ct.IsCancellationRequested)
         {
-            return new(revision, "unavailable", Next: "GitHub did not return the CI results. Try again later.");
+            return new(revision, "unavailable", Next: "GitHub did not return the CI results. Try again later.") { Retry = true };
         }
     }
 
     private async Task<IReadOnlyList<string>> ErrorsAsync(string path, CancellationToken ct)
     {
-        using var annotations = await GetAsync(path, ct);
+        JsonDocument annotations;
+        try { annotations = await GetAsync(path, ct); }
+        catch (Exception ex) when (ex is HttpRequestException or JsonException || ex is OperationCanceledException && !ct.IsCancellationRequested)
+        {
+            // The check failed, whether or not its errors can be read.
+            return ["GitHub did not return the errors of this check. Read the status again later."];
+        }
+        using var _ = annotations;
         return annotations.RootElement.EnumerateArray().Where(a => Text(a, "annotation_level") == "failure").Select(a =>
         {
             var message = Text(a, "message") ?? "";
@@ -103,8 +151,13 @@ internal sealed partial class RepositoryChecks
     private async Task<JsonDocument> GetAsync(string path, CancellationToken ct)
     {
         using var response = await _http.GetAsync(path, ct);
+        if (Header("x-ratelimit-remaining") is { } remaining && Header("x-ratelimit-reset") is { } reset)
+            _allowance = new((int)remaining, DateTimeOffset.FromUnixTimeSeconds(reset));
         response.EnsureSuccessStatusCode();
         return await JsonDocument.ParseAsync(await response.Content.ReadAsStreamAsync(ct), cancellationToken: ct);
+
+        long? Header(string name) => response.Headers.TryGetValues(name, out var values) &&
+            long.TryParse(values.First(), NumberStyles.None, CultureInfo.InvariantCulture, out var number) ? number : null;
     }
 
     private static string? Text(JsonElement element, string name) =>

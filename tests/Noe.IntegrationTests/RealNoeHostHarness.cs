@@ -53,6 +53,8 @@ public sealed class RealNoeHostHarness : IAsyncDisposable
     private readonly List<CreatedProjectHandle> _projects = [];
     private readonly Dictionary<string, WorkerServer> _servers = new(StringComparer.Ordinal);
 
+    private readonly List<Process> _finishing = [];
+
     private sealed record WorkerServer(string Folder) 
     {
         public Process? Process { get; set; }
@@ -238,8 +240,12 @@ public sealed class RealNoeHostHarness : IAsyncDisposable
         await StartServerAsync("server-1", ct);
     }
 
-    /// <summary>Pairs a server like the Fleet page does and starts the real worker process for it.</summary>
-    public async Task StartServerAsync(string name, CancellationToken ct = default)
+    /// <summary>
+    /// Pairs a server like the Fleet page does and starts the real worker process for it. <paramref name="prepare"/> can put
+    /// files such as <c>projects.json</c> into the server's folder first.
+    /// </summary>
+    public async Task StartServerAsync(string name, CancellationToken ct = default, Func<string, Task>? prepare = null,
+        IReadOnlyDictionary<string, string>? environment = null)
     {
         if (!_servers.TryGetValue(name, out var server))
         {
@@ -251,6 +257,7 @@ public sealed class RealNoeHostHarness : IAsyncDisposable
             await fleet.PairAsync(Viewer, registration.Id, Convert.ToHexStringLower(SHA256.HashData(Encoding.ASCII.GetBytes(key))), ct);
         }
 
+        if (prepare is not null) await prepare(server.Folder);
         var start = new ProcessStartInfo(Environment.ProcessPath is { } path && Path.GetFileNameWithoutExtension(path) == "dotnet" ? path : "dotnet")
         {
             UseShellExecute = false,
@@ -264,6 +271,7 @@ public sealed class RealNoeHostHarness : IAsyncDisposable
             "--repositories", server.Folder,
         })
             start.ArgumentList.Add(argument);
+        foreach (var (key, value) in environment ?? new Dictionary<string, string>()) start.Environment[key] = value;
         var output = server.Output;
         server.Process = Process.Start(start) ?? throw new InvalidOperationException("Could not start the worker.");
         server.Process.OutputDataReceived += (_, line) => { lock (output) output.AppendLine(line.Data); };
@@ -282,6 +290,20 @@ public sealed class RealNoeHostHarness : IAsyncDisposable
         process.Kill(entireProcessTree: true);
         await process.WaitForExitAsync();
         process.Dispose();
+    }
+
+    /// <summary>
+    /// Updates the worker like <c>noe-worker.py</c> does after a deployment: a new process starts first, and the old one
+    /// finishes its running calls next to it.
+    /// </summary>
+    public async Task UpdateServerAsync(string name)
+    {
+        var old = _servers[name].Process ?? throw new InvalidOperationException("The server is not running.");
+        _finishing.Add(old);
+        await StartServerAsync(name);
+        await Task.Delay(TimeSpan.FromSeconds(3));
+        using var term = Process.Start("kill", ["-TERM", old.Id.ToString(System.Globalization.CultureInfo.InvariantCulture)]);
+        await term.WaitForExitAsync();
     }
 
     public IReadOnlyList<FleetNodeUtilizationDto> ConnectedServers() =>
@@ -768,6 +790,11 @@ public sealed class RealNoeHostHarness : IAsyncDisposable
     public async ValueTask DisposeAsync()
     {
         foreach (string name in _servers.Keys) await KillServerAsync(name);
+        foreach (var process in _finishing)
+        {
+            if (!process.HasExited) process.Kill(entireProcessTree: true);
+            process.Dispose();
+        }
         KillServerProcess();
         if (_client is not null)
         {
