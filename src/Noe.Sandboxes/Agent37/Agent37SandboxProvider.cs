@@ -36,6 +36,7 @@ public static class Agent37MetadataKeys
 public sealed class Agent37SandboxProvider : ISandboxProvider, IAttemptBoundSandboxDeleter
 {
     public const string ProviderName = "agent37";
+    private const int MaxStandaloneCreates = 4096;
 
     private readonly Agent37ManagementClient _managementClient;
     private readonly Agent37GuestClient _guestClient;
@@ -252,7 +253,11 @@ public sealed class Agent37SandboxProvider : ISandboxProvider, IAttemptBoundSand
         ct.ThrowIfCancellationRequested();
         var now = _timeProvider.GetUtcNow();
         if (_writer?.Invoke() is not { } writer)
-            return _standaloneCreates.GetOrAdd(intentId, new CreateDispatch(now, digest));
+        {
+            CreateDispatch standalone = _standaloneCreates.GetOrAdd(intentId, new CreateDispatch(now, digest));
+            PruneStandaloneCreates(now, keepIntentId: intentId);
+            return standalone;
+        }
 
         bool ranDdl = false;
         CreateDispatch dispatch = await writer.ExecuteAsync((unit, token) =>
@@ -289,6 +294,35 @@ public sealed class Agent37SandboxProvider : ISandboxProvider, IAttemptBoundSand
             _createIntentsSchemaReady = true;
 
         return dispatch;
+    }
+
+    private void PruneStandaloneCreates(DateTimeOffset nowUtc, string keepIntentId)
+    {
+        foreach (KeyValuePair<string, CreateDispatch> entry in _standaloneCreates)
+        {
+            if (string.Equals(entry.Key, keepIntentId, StringComparison.Ordinal))
+                continue;
+
+            TimeSpan age = nowUtc - entry.Value.FirstDispatchedAt;
+            if (age > SandboxDefaults.IdempotencyWindow)
+                _standaloneCreates.TryRemove(entry);
+        }
+
+        if (_standaloneCreates.Count <= MaxStandaloneCreates)
+            return;
+
+        int toEvict = _standaloneCreates.Count - MaxStandaloneCreates;
+        foreach (KeyValuePair<string, CreateDispatch> entry in _standaloneCreates.OrderBy(static kvp => kvp.Value.FirstDispatchedAt))
+        {
+            if (toEvict <= 0)
+                break;
+
+            if (string.Equals(entry.Key, keepIntentId, StringComparison.Ordinal))
+                continue;
+
+            if (_standaloneCreates.TryRemove(entry))
+                toEvict--;
+        }
     }
 
     public async Task<SandboxInfo?> GetAsync(SandboxExternalId id, CancellationToken ct)

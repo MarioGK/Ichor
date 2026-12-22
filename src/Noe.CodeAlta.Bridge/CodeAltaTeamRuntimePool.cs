@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Collections.Concurrent;
 using System.Security.Cryptography;
 using System.Text;
@@ -65,8 +66,35 @@ public sealed class CodeAltaTeamRuntimePool(CodeAltaBridgeOptions baseOptions, I
         var id = team.Value;
         ArgumentException.ThrowIfNullOrEmpty(id);
         var folder = id.Length <= 100 && id.All(c => char.IsAsciiLetterLower(c) || char.IsAsciiDigit(c) || c is '-' or '_')
-            ? id : "~" + Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(id)));
+            ? id : HashTeamFolder(id);
         return Path.Combine(baseOptions.Root, "teams", folder);
+    }
+
+    private static string HashTeamFolder(string id)
+    {
+        Span<byte> hash = stackalloc byte[SHA256.HashSizeInBytes];
+        int byteCount = Encoding.UTF8.GetByteCount(id);
+        if (byteCount <= 256)
+        {
+            Span<byte> utf8 = stackalloc byte[byteCount];
+            Encoding.UTF8.GetBytes(id, utf8);
+            SHA256.HashData(utf8, hash);
+        }
+        else
+        {
+            byte[] rented = ArrayPool<byte>.Shared.Rent(byteCount);
+            try
+            {
+                int written = Encoding.UTF8.GetBytes(id, rented);
+                SHA256.HashData(rented.AsSpan(0, written), hash);
+            }
+            finally
+            {
+                ArrayPool<byte>.Shared.Return(rented);
+            }
+        }
+
+        return "~" + Convert.ToHexStringLower(hash);
     }
 
     public async Task<TeamHostLease> GetHostAsync(WorkspaceId teamId, CancellationToken ct = default) =>

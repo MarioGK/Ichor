@@ -49,6 +49,7 @@ public sealed partial class NoeRealtimeHub(
             throw new HubException(UnauthorizedMessage);
         }
 
+        circuit.DetachFromScope();
         Context.Items[StateKey] = new ConnectionState(circuit);
         await base.OnConnectedAsync().ConfigureAwait(false);
     }
@@ -60,6 +61,7 @@ public sealed partial class NoeRealtimeHub(
             Context.Items.Remove(StateKey);
             if (state.Close() is { } subscription)
                 await subscription.DisposeAsync().ConfigureAwait(false);
+            state.Circuit.DisposeDetached();
         }
 
         await base.OnDisconnectedAsync(exception).ConfigureAwait(false);
@@ -72,8 +74,8 @@ public sealed partial class NoeRealtimeHub(
         await RequireViewerAsync(state, Context.ConnectionAborted).ConfigureAwait(false);
         ProjectId? project = ParseProject(projectId);
         ThreadId? thread = ParseThread(threadId);
-        if (state.SetFocus(project, thread) is { } subscription)
-            await subscription.UpdateFocusAsync(project, thread, Context.ConnectionAborted).ConfigureAwait(false);
+        if (state.SetFocus(project, thread, out long version) is { } subscription)
+            await SyncFocusAsync(state, subscription, version, project, thread, Context.ConnectionAborted).ConfigureAwait(false);
     }
 
     /// <summary>Server clock and stream head, for liveness and drift checks.</summary>
@@ -100,13 +102,22 @@ public sealed partial class NoeRealtimeHub(
         ViewerContext viewer = await RequireViewerAsync(state, cancellationToken).ConfigureAwait(false);
         ProjectId? project = ParseProject(projectId);
         ThreadId? thread = ParseThread(threadId);
-        state.SetFocus(project, thread);
+        state.SetFocus(project, thread, out long focusVersion);
 
         INoeRealtimeSubscription subscription = await broker.SubscribeAsync(
             new NoeRealtimeSubscriptionFilter(viewer.WorkspaceId, viewer.UserId, project, thread, fromSequence),
             cancellationToken).ConfigureAwait(false);
-        if (state.Attach(subscription) is { } previous)
+        if (!state.TryAttach(subscription, focusVersion, out INoeRealtimeSubscription? previous, out long latestVersion, out ProjectId? latestProject, out ThreadId? latestThread))
+        {
+            await subscription.DisposeAsync().ConfigureAwait(false);
+            yield break;
+        }
+
+        if (previous is not null)
             await previous.DisposeAsync().ConfigureAwait(false);
+
+        if (latestVersion != focusVersion)
+            await SyncFocusAsync(state, subscription, latestVersion, latestProject, latestThread, cancellationToken).ConfigureAwait(false);
 
         using var stream = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         HubCallerContext connection = Context;
@@ -156,6 +167,25 @@ public sealed partial class NoeRealtimeHub(
         catch (OperationCanceledException)
         {
             // The stream ended.
+        }
+    }
+
+    private static async Task SyncFocusAsync(
+        ConnectionState state,
+        INoeRealtimeSubscription subscription,
+        long version,
+        ProjectId? project,
+        ThreadId? thread,
+        CancellationToken ct)
+    {
+        long applied = version;
+        ProjectId? targetProject = project;
+        ThreadId? targetThread = thread;
+        while (true)
+        {
+            await subscription.UpdateFocusAsync(targetProject, targetThread, ct).ConfigureAwait(false);
+            if (!state.TryGetNewerFocus(subscription, applied, out applied, out targetProject, out targetThread))
+                return;
         }
     }
 
@@ -209,13 +239,30 @@ public sealed partial class NoeRealtimeHub(
     {
         private readonly Lock _lock = new();
         private INoeRealtimeSubscription? _subscription;
+        private ProjectId? _focusedProject;
+        private ThreadId? _focusedThread;
+        private long _focusVersion;
         private bool _closed;
 
         public NoeCircuitContext Circuit { get; } = circuit;
 
-        public ProjectId? FocusedProjectId { get; private set; }
+        public ProjectId? FocusedProjectId
+        {
+            get
+            {
+                lock (_lock)
+                    return _focusedProject;
+            }
+        }
 
-        public ThreadId? FocusedThreadId { get; private set; }
+        public ThreadId? FocusedThreadId
+        {
+            get
+            {
+                lock (_lock)
+                    return _focusedThread;
+            }
+        }
 
         public INoeRealtimeSubscription? Subscription
         {
@@ -226,26 +273,71 @@ public sealed partial class NoeRealtimeHub(
             }
         }
 
-        public INoeRealtimeSubscription? SetFocus(ProjectId? project, ThreadId? thread)
+        public INoeRealtimeSubscription? SetFocus(ProjectId? project, ThreadId? thread, out long version)
         {
             lock (_lock)
             {
-                FocusedProjectId = project;
-                FocusedThreadId = thread;
+                _focusedProject = project;
+                _focusedThread = thread;
+                version = ++_focusVersion;
                 return _subscription;
             }
         }
 
-        /// <summary>Installs the connection's live stream; returns the one it replaces (or the new one if closed).</summary>
-        public INoeRealtimeSubscription? Attach(INoeRealtimeSubscription subscription)
+        public bool TryGetNewerFocus(
+            INoeRealtimeSubscription subscription,
+            long appliedVersion,
+            out long latestVersion,
+            out ProjectId? project,
+            out ThreadId? thread)
+        {
+            lock (_lock)
+            {
+                if (_closed || !ReferenceEquals(_subscription, subscription) || _focusVersion == appliedVersion)
+                {
+                    latestVersion = appliedVersion;
+                    project = null;
+                    thread = null;
+                    return false;
+                }
+
+                latestVersion = _focusVersion;
+                project = _focusedProject;
+                thread = _focusedThread;
+                return true;
+            }
+        }
+
+        /// <summary>
+        /// Installs the connection's live stream; returns <see langword="false"/> if the connection is already closed.
+        /// Reports the replaced subscription (if any) and the latest focus version so concurrent <see cref="SetFocus"/>
+        /// calls during subscribe are never lost.
+        /// </summary>
+        public bool TryAttach(
+            INoeRealtimeSubscription subscription,
+            long expectedFocusVersion,
+            out INoeRealtimeSubscription? previous,
+            out long latestVersion,
+            out ProjectId? latestProject,
+            out ThreadId? latestThread)
         {
             lock (_lock)
             {
                 if (_closed)
-                    return subscription;
-                INoeRealtimeSubscription? previous = _subscription;
+                {
+                    previous = null;
+                    latestVersion = expectedFocusVersion;
+                    latestProject = null;
+                    latestThread = null;
+                    return false;
+                }
+
+                previous = _subscription;
                 _subscription = subscription;
-                return previous;
+                latestVersion = _focusVersion;
+                latestProject = _focusedProject;
+                latestThread = _focusedThread;
+                return true;
             }
         }
 

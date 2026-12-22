@@ -1,0 +1,426 @@
+using System.Runtime.CompilerServices;
+using Noe.Abstractions.Queues;
+using Noe.Abstractions.Sandboxes;
+using Noe.Abstractions.Ui;
+using Noe.Agents.Orchestration;
+using Noe.Compaction.Background;
+using Noe.Compaction.Transfer;
+using Noe.Contracts.Events;
+using Noe.Contracts.Mesh;
+using Noe.Contracts.Providers;
+using Noe.Contracts.Queues;
+using Noe.Contracts.Sandboxes;
+using Noe.Contracts.Ui;
+using Noe.Execution.Admission;
+using Noe.GitHub.Merge;
+using Noe.Identity.Shares;
+using Noe.Mesh.Oplog;
+using Noe.Mesh.Transport;
+using Noe.Primitives;
+using Noe.Sandboxes.Lifecycle;
+using Noe.Secrets.Service;
+
+namespace Noe.Host.Hosting;
+
+/// <summary>
+/// The share-snapshot redactor of a node without a vault. It is not <see cref="ISecretRedactor.IsConfigured"/>, so
+/// <see cref="ShareSnapshotFreezer"/> refuses to freeze, and it throws if anything calls it anyway: content is never
+/// published unredacted (unlike <see cref="NoOpSecretRedactor"/>, which returns its input).
+/// </summary>
+public sealed class UnconfiguredSecretRedactor : ISecretRedactor
+{
+    public const string Message = "Vault is not configured; refusing to freeze unredacted share snapshot.";
+
+    public static UnconfiguredSecretRedactor Instance { get; } = new();
+
+    public bool IsConfigured => false;
+
+    public ValueTask<string> RedactAsync(string input, CancellationToken ct) => throw new InvalidOperationException(Message);
+}
+
+internal sealed class UnconfiguredVaultHealthProbe : IVaultHealthProbe
+{
+    public bool IsReady => false;
+}
+
+/// <summary>
+/// Emergency-freeze reads for auto-merge. No freeze store is wired into the host yet, so both reads report
+/// "frozen": the merge executor then blocks every merge instead of acting on an unknown freeze state.
+/// </summary>
+public sealed class HostFreezeStateProvider : IFreezeStateProvider
+{
+    public ValueTask<bool> IsLocallyFrozenAsync(ProjectId project, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        return ValueTask.FromResult(true);
+    }
+
+    public ValueTask<bool> IsAuthoritativelyFrozenAsync(ProjectId project, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        return ValueTask.FromResult(true);
+    }
+}
+
+/// <summary>
+/// Merge context without a project binding: no workspace (the executor refuses a missing binding), an unknown
+/// App-bypass decision (denies direct merge), no Noe-owned branch, no contributor authorization, no owning threads and
+/// no local repository path.
+/// </summary>
+public sealed class HostMergeContextProvider : IMergeContextProvider
+{
+    public ValueTask<MergeContext> GetAsync(ProjectId project, GitHubPullRequestState pullRequest,
+        string? headRepository, string headRef, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        return ValueTask.FromResult(new MergeContext(
+            WorkspaceId: default,
+            AppBypassesProtection: null,
+            NoeOwnedBranch: false,
+            ContributorAuthorizedUpdate: false,
+            OwningThreads: [],
+            LocalRepositoryPath: null));
+    }
+}
+
+/// <summary>Owner-side compaction session lookup with no live sessions: nothing is current, and unknown means unused = false.</summary>
+public sealed class HostCompactionSessionSource : ICompactionSessionSource
+{
+    public ValueTask<CompactionContext?> GetCurrentAsync(ThreadId threadId, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        return ValueTask.FromResult<CompactionContext?>(null);
+    }
+
+    public ValueTask<bool> IsUnusedAsync(PreparedCompactionHandle copy, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        return ValueTask.FromResult(false);
+    }
+}
+
+/// <summary>
+/// Read-only projections for a production node until the durable projection readers land: an empty workspace with
+/// no projects, threads, sandboxes, events or audit entries. Pages render their empty states; nothing is invented.
+/// </summary>
+public sealed class EmptyNoeProjectionReader(string workspaceName = "Noe") : INoeProjectionReader
+{
+    private readonly string _workspaceName = string.IsNullOrWhiteSpace(workspaceName) ? "Noe" : workspaceName;
+
+    public ValueTask<ShellProjection> GetShellAsync(WorkspaceId workspaceId, CancellationToken ct = default)
+    {
+        ct.ThrowIfCancellationRequested();
+        return ValueTask.FromResult(new ShellProjection(
+            workspaceId,
+            _workspaceName,
+            Revision: 0,
+            EmptySidebar,
+            OpenNeedsYouCount: 0,
+            AuthorityHealthy: false,
+            AuthorityMode.AnchorAuthoritative,
+            OnlineMembers: []));
+    }
+
+    public ValueTask<SidebarProjection> GetSidebarAsync(WorkspaceId workspaceId, CancellationToken ct = default)
+    {
+        ct.ThrowIfCancellationRequested();
+        return ValueTask.FromResult(EmptySidebar);
+    }
+
+    public ValueTask<ChatPageProjection?> GetChatPageAsync(ProjectId projectId, ThreadId threadId, long? beforeSeq = null,
+        int limit = 100, CancellationToken ct = default)
+    {
+        ct.ThrowIfCancellationRequested();
+        return ValueTask.FromResult<ChatPageProjection?>(null);
+    }
+
+    public ValueTask<SandboxesPageProjection> GetSandboxesPageAsync(WorkspaceId workspaceId, CancellationToken ct = default)
+    {
+        ct.ThrowIfCancellationRequested();
+        return ValueTask.FromResult(new SandboxesPageProjection([], 0m, 0m, 0, 0, Revision: 0));
+    }
+
+    public ValueTask<IReadOnlyList<RecoverabilityTileProjection>> GetRecoverabilityTilesAsync(WorkspaceId workspaceId,
+        CancellationToken ct = default)
+    {
+        ct.ThrowIfCancellationRequested();
+        return ValueTask.FromResult<IReadOnlyList<RecoverabilityTileProjection>>([]);
+    }
+
+    public ValueTask<EventsPageProjection> GetEventsPageAsync(WorkspaceId workspaceId, ProjectId? projectId = null,
+        CancellationToken ct = default)
+    {
+        ct.ThrowIfCancellationRequested();
+        return ValueTask.FromResult(new EventsPageProjection(projectId, [], [], 0, 0, Revision: 0));
+    }
+
+    public ValueTask<SettingsPageProjection> GetSettingsPageAsync(WorkspaceId workspaceId, CancellationToken ct = default)
+    {
+        ct.ThrowIfCancellationRequested();
+        return ValueTask.FromResult(new SettingsPageProjection(
+            workspaceId,
+            _workspaceName,
+            AuthorityMode.AnchorAuthoritative,
+            AutoMergeEnabled: false,
+            AutoMergeFrozen: true,
+            DefaultProtectedPaths: [],
+            DefaultTheme: "oled",
+            ConnectedPeerCount: 0,
+            ConfiguredProviderCount: 0,
+            InstalledSkillCount: 0,
+            ConfiguredMcpCount: 0,
+            Revision: 0));
+    }
+
+    public ValueTask<AnalyticsPageProjection> GetAnalyticsPageAsync(WorkspaceId workspaceId, DateTimeOffset windowStart,
+        DateTimeOffset windowEnd, CancellationToken ct = default)
+    {
+        ct.ThrowIfCancellationRequested();
+        return ValueTask.FromResult(new AnalyticsPageProjection(windowStart, windowEnd, 0, 0, 0, 0, 0, 0m, 0, [], Revision: 0));
+    }
+
+    public ValueTask<IReadOnlyList<AuditEntryProjection>> GetAuditEntriesAsync(WorkspaceId workspaceId, int limit = 100,
+        CancellationToken ct = default)
+    {
+        ct.ThrowIfCancellationRequested();
+        return ValueTask.FromResult<IReadOnlyList<AuditEntryProjection>>([]);
+    }
+
+    public ValueTask<ShareSnapshotProjection?> GetShareSnapshotAsync(ShareSnapshotId snapshotId, CancellationToken ct = default)
+    {
+        ct.ThrowIfCancellationRequested();
+        return ValueTask.FromResult<ShareSnapshotProjection?>(null);
+    }
+
+    public ValueTask<IReadOnlyList<CommandPaletteItem>> SearchCommandPaletteAsync(WorkspaceId workspaceId, string query,
+        int limit = 20, CancellationToken ct = default)
+    {
+        ct.ThrowIfCancellationRequested();
+        return ValueTask.FromResult<IReadOnlyList<CommandPaletteItem>>([]);
+    }
+
+    public ValueTask<IReadOnlyList<PresenceMember>> GetPresenceAsync(WorkspaceId workspaceId, ProjectId? projectId = null,
+        CancellationToken ct = default)
+    {
+        ct.ThrowIfCancellationRequested();
+        return ValueTask.FromResult<IReadOnlyList<PresenceMember>>([]);
+    }
+
+    private static SidebarProjection EmptySidebar => new([], [], 0, 0, 0, 0, Revision: 0);
+}
+
+/// <summary>
+/// Oplog delta replay for a node without a domain state applier: every replicated delta fails (operational failure,
+/// so the whole replication transaction rolls back) instead of being acknowledged without being applied.
+/// </summary>
+public sealed class UnconfiguredOplogDeltaReplayer : IOplogDeltaReplayer, ISnapshotStateApplier
+{
+    public ValueTask<bool> ReplayAsync(IWriteUnit unit, OplogEntry entry, CancellationToken ct) =>
+        throw new InvalidOperationException("No oplog domain replayer is configured on this node; replication is disabled.");
+
+    public ValueTask ApplyAsync(IWriteUnit unit, ReadOnlyMemory<byte> statePayload, CancellationToken ct) =>
+        throw new InvalidOperationException("No oplog snapshot state applier is configured on this node; snapshot install is disabled.");
+}
+
+/// <summary>Peer wire dialer for a node without a mesh transport: every dial fails, so no peer is ever reached.</summary>
+public sealed class UnconfiguredPeerWireDialer : IPeerWireDialer
+{
+    public ValueTask<IPeerWireChannel> DialAsync(PeerIncarnation local, PeerId remotePeerId, long connectionGeneration,
+        CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        throw new InvalidOperationException("No peer wire transport is configured on this node.");
+    }
+}
+
+/// <summary>
+/// Session bridge for a node without a live provider session actor: admitted commands are refused with
+/// <see cref="SessionBridgeStatus.Failed"/> and nothing is ever submitted to a provider.
+/// </summary>
+public sealed class UnconfiguredSessionBridgeDispatcher : ISessionBridgeDispatcher
+{
+    public const string NotConfiguredCode = "session_bridge.not_configured";
+
+    public Task<SessionBridgeResult> SubmitAsync(AdmittedCommand command, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(command);
+        ct.ThrowIfCancellationRequested();
+        return Task.FromResult(new SessionBridgeResult(
+            command.Command.CommandId.Value,
+            SessionId: string.Empty,
+            command.OwnerEpoch.Value,
+            SessionBridgeStatus.Failed,
+            NotConfiguredCode));
+    }
+
+    public Task<IReadOnlyList<UpstreamResumeRecord>> ExportPendingResumesAsync(CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        return Task.FromResult<IReadOnlyList<UpstreamResumeRecord>>([]);
+    }
+}
+
+/// <summary>
+/// Sandbox drain for a node without a live journal/connection drain: every drain fails, so the lifecycle arbiter never
+/// sleeps, evacuates or deletes a sandbox on the assumption that its journals were flushed.
+/// </summary>
+public sealed class UnconfiguredSandboxDrainHook : ISandboxDrainHook
+{
+    public ValueTask<JournalGeneration> FlushAndCloseConnectionsAsync(SandboxId sandboxId, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        throw new InvalidOperationException("No sandbox drain hook is configured on this node; sandbox drains are refused.");
+    }
+}
+
+/// <summary>Specialist branch runner for a node without a live provider session: every branch fails without running.</summary>
+public sealed class UnconfiguredBranchRunner : IBranchRunner
+{
+    public const string NotConfiguredMessage = "No branch runner is configured on this node; specialist branches do not run.";
+
+    public Task<BranchRunResult> RunAsync(BranchRunContext context, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        return Task.FromResult(new BranchRunResult(string.Empty, Succeeded: false, Summary: NotConfiguredMessage,
+            ErrorMessage: NotConfiguredMessage));
+    }
+}
+
+/// <summary>
+/// Transfer source for a node without a workspace runtime: admission is never frozen (the transfer is refused before
+/// anything moves), and an unfreeze of a freeze that never happened is a no-op.
+/// </summary>
+public sealed class UnconfiguredTransferSourceRuntime : ITransferSourceRuntime
+{
+    private const string Message = "No thread-transfer source runtime is configured on this node.";
+
+    public ValueTask<NoeResult<bool>> FreezeAdmissionAsync(TransferFence fence, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        return ValueTask.FromResult(NoeResult<bool>.Failure(NoeErrorCode.CapabilityNotSupported, Message));
+    }
+
+    public ValueTask CancelCompactionAsync(TransferFence fence, CancellationToken ct) => throw new InvalidOperationException(Message);
+
+    public ValueTask DrainAsync(TransferFence fence, CancellationToken ct) => throw new InvalidOperationException(Message);
+
+    public ValueTask<FrozenWorkspace> SnapshotAsync(TransferRequest request, CancellationToken ct) => throw new InvalidOperationException(Message);
+
+    public ValueTask UnfreezeAsync(TransferFence fence, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        return ValueTask.CompletedTask;
+    }
+
+    public ValueTask RetireAsync(TransferFence fence, CancellationToken ct) => throw new InvalidOperationException(Message);
+}
+
+/// <summary>
+/// Transfer destination for a node without a workspace runtime: it never wakes, never reports an activation and refuses
+/// every activation before delivery.
+/// </summary>
+public sealed class UnconfiguredTransferDestinationRuntime : ITransferDestinationRuntime
+{
+    public ValueTask<GuestReadiness> EnsureAwakeAsync(TransferFence fence, CancellationToken ct) =>
+        throw new InvalidOperationException("No thread-transfer destination runtime is configured on this node.");
+
+    public ValueTask<bool> IsActivatedAsync(TransferId id, OwnerEpoch epoch, Sha256Digest packageDigest, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        return ValueTask.FromResult(false);
+    }
+
+    public ValueTask<bool> ActivateAsync(TransferActivation activation, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        return ValueTask.FromResult(false);
+    }
+}
+
+/// <summary>
+/// Queue for the in-memory demo node, which has no durable queue: enqueues are refused (nothing is silently dropped),
+/// nothing is ever leased, and lease operations report a lost lease.
+/// </summary>
+public sealed class DemoUnavailableNoeQueue : INoeQueue
+{
+    private const string Message = "The demo node has no durable queue; queued work is disabled.";
+
+    public ValueTask<EnqueueResult> EnqueueAsync(QueueName queue, EnqueueRequest request, CancellationToken ct) =>
+        throw new InvalidOperationException(Message);
+
+    public ValueTask<IReadOnlyList<EnqueueResult>> EnqueueBatchAsync(QueueName queue, IReadOnlyList<EnqueueRequest> batch,
+        CancellationToken ct) => throw new InvalidOperationException(Message);
+
+    public void Enqueue(IWriteUnit unit, QueueName queue, EnqueueRequest request) => throw new InvalidOperationException(Message);
+
+    public ValueTask<IReadOnlyList<QueueLease>> DequeueAsync(QueueName queue, QueueLane lane, int max, TimeSpan visibility,
+        CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        return ValueTask.FromResult<IReadOnlyList<QueueLease>>([]);
+    }
+
+    public async IAsyncEnumerable<QueueLease> ConsumeAsync(QueueName queue, QueueLane lane, ConsumeOptions options,
+        [EnumeratorCancellation] CancellationToken ct)
+    {
+        await Task.Delay(Timeout.Infinite, ct).ConfigureAwait(false);
+        yield break;
+    }
+
+    public ValueTask<bool> AckAsync(QueueLease lease, CancellationToken ct) => ValueTask.FromResult(false);
+
+    public ValueTask<NackOutcome> NackAsync(QueueLease lease, QueueFailure failure, CancellationToken ct) =>
+        ValueTask.FromResult(NackOutcome.LeaseLost);
+
+    public ValueTask<bool> ExtendAsync(QueueLease lease, TimeSpan visibility, CancellationToken ct) => ValueTask.FromResult(false);
+
+    public ValueTask<bool> CancelByKeyAsync(QueueName queue, string idempotencyKey, CancellationToken ct) => ValueTask.FromResult(false);
+}
+
+/// <summary>
+/// Guest heartbeat for a node without the Agent 37 provider (no <c>AGENT37_API_KEY</c>): no guest is reachable, so every
+/// heartbeat reports failure and nothing is kept awake on the assumption that it answered.
+/// </summary>
+public sealed class UnconfiguredSandboxHeartbeat : ISandboxHeartbeat
+{
+    public Task<bool> SendAsync(SandboxExternalId id, int port, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        return Task.FromResult(false);
+    }
+}
+
+/// <summary>
+/// The <c>managed</c> sandbox provider of a node without Agent 37 (no <c>AGENT37_API_KEY</c>). Every call, reads included,
+/// throws: a missing sandbox must never be read as "deleted" or "asleep" by a reconciler or the lifecycle arbiter.
+/// </summary>
+public sealed class UnconfiguredSandboxProvider : ISandboxProvider
+{
+    private const string Message = "No managed sandbox provider is configured on this node (set AGENT37_API_KEY).";
+
+    public string Name => "unconfigured";
+
+    public SandboxProviderCapabilities Capabilities => SandboxProviderCapabilities.None;
+
+    public Task<SandboxCreateOutcome> CreateAsync(SandboxCreateRequest request, string idempotencyKey, CancellationToken ct) => Refuse<SandboxCreateOutcome>();
+
+    public Task<SandboxInfo?> GetAsync(SandboxExternalId id, CancellationToken ct) => Refuse<SandboxInfo?>();
+
+    public Task<IReadOnlyList<SandboxInfo>> ListByMetadataAsync(IReadOnlyDictionary<string, string> metadata, CancellationToken ct) =>
+        Refuse<IReadOnlyList<SandboxInfo>>();
+
+    public Task<WakeOutcome> StartAsync(SandboxExternalId id, CancellationToken ct) => Refuse<WakeOutcome>();
+
+    public Task SleepAsync(SandboxExternalId id, CancellationToken ct) => Refuse<bool>();
+
+    public Task DeleteAsync(SandboxExternalId id, DeletionReceiptId receipt, CancellationToken ct) => Refuse<bool>();
+
+    public Task<SnapshotOutcome> SnapshotAsync(SandboxExternalId id, SnapshotMode mode, CancellationToken ct) => Refuse<SnapshotOutcome>();
+
+    public Task<ExecOutcome> RunFixedRecoveryAsync(SandboxExternalId id, FixedRecoveryAction action, CancellationToken ct) =>
+        Refuse<ExecOutcome>();
+
+    public Task<GuestReadiness> GetReadinessAsync(SandboxExternalId id, CancellationToken ct) => Refuse<GuestReadiness>();
+
+    private static Task<T> Refuse<T>() => Task.FromException<T>(new InvalidOperationException(Message));
+}

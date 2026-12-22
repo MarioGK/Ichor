@@ -34,8 +34,9 @@ public interface ICodeAltaWorkspaceResolver
 public sealed class CodeAltaSessionDispatcher(CodeAltaBridgeOptions options, CodeAltaRuntimeHostedService runtime,
     CodeAltaThreadSessionStore store, CodeAltaSessionEventPump pump, CodeAltaCompactionSessionSource compaction,
     ICommandAdmissionService? admission = null, ICodeAltaWorkspaceResolver? workspaces = null,
-    CodeAltaTeamRuntimePool? teams = null) : ISessionBridgeDispatcher
+    CodeAltaTeamRuntimePool? teams = null, TimeProvider? timeProvider = null) : ISessionBridgeDispatcher
 {
+    private readonly TimeProvider _time = timeProvider ?? TimeProvider.System;
     private readonly ConcurrentDictionary<ThreadId, CommandId> _inFlight = new();
     private readonly SemaphoreSlim _projects = new(1);
 
@@ -48,7 +49,7 @@ public sealed class CodeAltaSessionDispatcher(CodeAltaBridgeOptions options, Cod
             AudioFilePaths: request.AudioFilePaths is { Count: > 0 } ? request.AudioFilePaths : null);
         var command = ThreadCommand.Create(request.CommandId ?? CommandId.New(), request.ThreadId, request.OwnerEpoch,
             ThreadCommandKind.Turn, DeliveryMode.Queue, request.Foreground,
-            JsonSerializer.Serialize(payload, NoeJsonConventions.Options), DateTimeOffset.UtcNow);
+            JsonSerializer.Serialize(payload, NoeJsonConventions.Options), _time.GetUtcNow());
         return await admission.AdmitAsync(command, ct);
     }
 
@@ -233,7 +234,7 @@ public sealed class CodeAltaSessionDispatcher(CodeAltaBridgeOptions options, Cod
                 (lease is null ? options.Workspace : Path.Combine(host.CatalogOptions.GlobalRoot, "workspace"));
             if (stored is not null && stored.WorkingDirectory != directory) return await FailAsync("thread_workspace_mismatch");
             if (!Directory.Exists(directory)) return await FailAsync("workspace_missing");
-            var row = new CodeAltaThreadSession(thread, sessionId, directory, key, model, stored?.LastRunId, DateTimeOffset.UtcNow);
+            var row = new CodeAltaThreadSession(thread, sessionId, directory, key, model, stored?.LastRunId, _time.GetUtcNow());
 
             void Attach(NoeSessionTarget target)
             {
@@ -307,7 +308,7 @@ public sealed class CodeAltaSessionDispatcher(CodeAltaBridgeOptions options, Cod
 
             var pumped = await pump.RunAsync(bridge, session, id, ExecuteAsync, ct, model, request.Foreground, budget);
             if (pumped.Receipt.RunId is { } run)
-                await store.SaveAsync(row with { LastRunId = run, UpdatedAt = DateTimeOffset.UtcNow });
+                await store.SaveAsync(row with { LastRunId = run, UpdatedAt = _time.GetUtcNow() });
             // Completion can start another worker on this team. Drain the reader and release the
             // lease first so a concurrent credential rotation can finish before that worker starts.
             if (!isolated && pumped.Receipt.Status == Accepted)
@@ -385,11 +386,11 @@ public sealed class CodeAltaSessionDispatcher(CodeAltaBridgeOptions options, Cod
         catch (Exception e) when (e is not OutOfMemoryException) { return Result(Failed, "command_failed"); }
     }
 
-    private static ProviderSession Session(ThreadId thread, string provider, string sessionId, OwnerEpoch epoch)
+    private ProviderSession Session(ThreadId thread, string provider, string sessionId, OwnerEpoch epoch)
     {
         var version = typeof(CodeAltaHost).Assembly.GetName().Version!.ToString();
         var generation = provider == "codex-cli" ? ProviderGeneration.Codex(CodexPinnedRelease.Version) : ProviderGeneration.DirectApi(version);
-        return new(new(provider), generation, thread, epoch, new(sessionId), null, DateTimeOffset.UtcNow);
+        return new(new(provider), generation, thread, epoch, new(sessionId), null, _time.GetUtcNow());
     }
 
     private static SessionBridgeResult Convert(NoeSessionCommandResult result) =>

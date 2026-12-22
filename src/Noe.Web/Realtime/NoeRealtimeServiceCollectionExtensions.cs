@@ -40,6 +40,9 @@ public sealed class NoeRealtimeOptions
     /// <summary>Upper bound of one reconnect replay; a replay that takes longer ends with <c>stream.resync</c>.</summary>
     public TimeSpan ReplayTimeout { get; set; } = TimeSpan.FromSeconds(30);
 
+    /// <summary>Maximum number of reconnect catch-up replays executing concurrently across all workspaces.</summary>
+    public int MaxConcurrentReplays { get; set; } = 32;
+
     /// <summary>How long <see cref="NoeRealtimeBroker.StopAsync"/> waits for pumps and replays.</summary>
     public TimeSpan ShutdownTimeout { get; set; } = TimeSpan.FromSeconds(5);
 
@@ -64,6 +67,7 @@ public sealed class NoeRealtimeOptions
         ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(PollInterval, TimeSpan.Zero);
         ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(ReplaySettle, TimeSpan.Zero);
         ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(ReplayTimeout, TimeSpan.Zero);
+        ArgumentOutOfRangeException.ThrowIfLessThan(MaxConcurrentReplays, 1);
         ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(ShutdownTimeout, TimeSpan.Zero);
         ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(RevalidateInterval, TimeSpan.Zero);
         ArgumentException.ThrowIfNullOrWhiteSpace(DemoWorkspaceId);

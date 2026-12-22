@@ -105,44 +105,8 @@ public abstract class NativeCliModelClient : INoeModelClient, IDisposable
         IsSupportedModelId(endpoint.ModelId) && ResolveExecutable() is not null;
 
     /// <summary>The executable that would run, or <see langword="null"/> when it cannot be found.</summary>
-    public string? ResolveExecutable()
-    {
-        var name = ExecutableSetting;
-        if (string.IsNullOrWhiteSpace(name))
-        {
-            return null;
-        }
-
-        if (Path.IsPathRooted(name))
-        {
-            return File.Exists(name) ? name : null;
-        }
-
-        if (name.Contains(Path.DirectorySeparatorChar) || name.Contains(Path.AltDirectorySeparatorChar))
-        {
-            return null; // Relative paths would depend on the host's working directory.
-        }
-
-        string[] suffixes = OperatingSystem.IsWindows() ? [".exe", ".cmd", ".bat", ""] : [""];
-        foreach (var dir in (Options.EnvironmentLookup("PATH") ?? "").Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries))
-        {
-            if (!Path.IsPathRooted(dir))
-            {
-                continue;
-            }
-
-            foreach (var suffix in suffixes)
-            {
-                var candidate = Path.Combine(dir, name + suffix);
-                if (File.Exists(candidate))
-                {
-                    return candidate;
-                }
-            }
-        }
-
-        return null;
-    }
+    public string? ResolveExecutable() =>
+        NativeCliExecutableResolver.Resolve(ExecutableSetting, Options.EnvironmentLookup);
 
     public async IAsyncEnumerable<NoeModelEvent> StreamAsync(NoeModelRequest request, [EnumeratorCancellation] CancellationToken ct)
     {
@@ -185,9 +149,9 @@ public abstract class NativeCliModelClient : INoeModelClient, IDisposable
                 UseShellExecute = false,
                 CreateNoWindow = true,
                 WorkingDirectory = runDir,
-                StandardOutputEncoding = new UTF8Encoding(false),
-                StandardErrorEncoding = new UTF8Encoding(false),
-                StandardInputEncoding = new UTF8Encoding(false),
+                StandardOutputEncoding = NativeCliProcessRunner.Utf8NoBom,
+                StandardErrorEncoding = NativeCliProcessRunner.Utf8NoBom,
+                StandardInputEncoding = NativeCliProcessRunner.Utf8NoBom,
             };
             foreach (var arg in BuildArguments(request, runDir))
             {
@@ -204,7 +168,7 @@ public abstract class NativeCliModelClient : INoeModelClient, IDisposable
                 throw new NoeModelException(NoeModelErrorKind.ModelUnavailable, $"{DisplayName} could not be started.", inner: ex);
             }
 
-            stderr = ReadBoundedAsync(process.StandardError, Options.MaxStderrBytes);
+            stderr = NativeCliProcessRunner.ReadTailAsync(process.StandardError, Options.MaxStderrBytes);
             try
             {
                 await process.StandardInput.WriteAsync(EncodePrompt(prompt, images).AsMemory(), ct).ConfigureAwait(false);
@@ -264,7 +228,7 @@ public abstract class NativeCliModelClient : INoeModelClient, IDisposable
         {
             if (process is not null)
             {
-                Kill(process);
+                NativeCliProcessRunner.Kill(process);
                 process.Dispose();
             }
 
@@ -282,16 +246,7 @@ public abstract class NativeCliModelClient : INoeModelClient, IDisposable
 
             if (runDir is not null)
             {
-                try
-                {
-                    Directory.Delete(runDir, recursive: true);
-                }
-                catch (IOException)
-                {
-                }
-                catch (UnauthorizedAccessException)
-                {
-                }
+                NativeCliProcessRunner.TryDeleteDirectory(runDir);
             }
         }
     }
@@ -300,8 +255,9 @@ public abstract class NativeCliModelClient : INoeModelClient, IDisposable
         Task<string> stderr, string? secret, Action<JsonElement>? observeFrame, [EnumeratorCancellation] CancellationToken ct)
     {
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        var counted = new CountingReader(process.StandardOutput.BaseStream, Options.MaxResponseBytes, DisplayName);
-        using var reader = new StreamReader(counted, new UTF8Encoding(false), false, 16 * 1024, leaveOpen: true);
+        var limitMessage = $"{DisplayName} output exceeded {Options.MaxResponseBytes / (1024 * 1024)} MB.";
+        using var counted = new BoundedReadStream(process.StandardOutput.BaseStream, Options.MaxResponseBytes, limitMessage, leaveOpen: true);
+        using var reader = new StreamReader(counted, NativeCliProcessRunner.Utf8NoBom, false, 16 * 1024, leaveOpen: true);
         var pending = new List<NoeModelEvent>(4);
         while (!decoder.IsComplete)
         {
@@ -359,7 +315,7 @@ public abstract class NativeCliModelClient : INoeModelClient, IDisposable
             pending.Clear();
         }
 
-        var exitCode = await WaitForExitAsync(process, ct).ConfigureAwait(false);
+        var exitCode = await NativeCliProcessRunner.WaitForExitAsync(process, Options.ExitTimeout, ct).ConfigureAwait(false);
         string errorText;
         try
         {
@@ -377,45 +333,10 @@ public abstract class NativeCliModelClient : INoeModelClient, IDisposable
         }
     }
 
-    private async Task<int?> WaitForExitAsync(Process process, CancellationToken ct)
-    {
-        using var wait = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        wait.CancelAfter(Options.ExitTimeout);
-        try
-        {
-            await process.WaitForExitAsync(wait.Token).ConfigureAwait(false);
-            return process.ExitCode;
-        }
-        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
-        {
-            Kill(process);
-            return null;
-        }
-    }
-
     /// <summary>Clears the inherited environment and sets only the allowlist, the auth home and the workspace secret.</summary>
     internal void BuildEnvironment(IDictionary<string, string?> env, string home, string runDir, string? secret)
     {
-        env.Clear();
-        foreach (var name in Options.InheritedEnvironment)
-        {
-            if (Options.EnvironmentLookup(name) is { Length: > 0 } value)
-            {
-                env[name] = value;
-            }
-        }
-
-        env["HOME"] = home;
-        env["USERPROFILE"] = home;
-        env["XDG_CONFIG_HOME"] = Path.Combine(home, ".config");
-        env["XDG_DATA_HOME"] = Path.Combine(home, ".local", "share");
-        env["XDG_STATE_HOME"] = Path.Combine(home, ".local", "state");
-        env["XDG_CACHE_HOME"] = Path.Combine(home, ".cache");
-        env["TMPDIR"] = runDir;
-        env["TMP"] = runDir;
-        env["TEMP"] = runDir;
-        env["NO_COLOR"] = "1";
-        env["CI"] = "1";
+        NativeCliExecutableResolver.BuildEnvironment(env, Options, Cli, home, runDir, secret);
         ConfigureEnvironment(env, home, secret);
     }
 
@@ -429,10 +350,10 @@ public abstract class NativeCliModelClient : INoeModelClient, IDisposable
     /// <summary>Points the CLI at <paramref name="home"/> and passes the workspace secret, if any.</summary>
     protected abstract void ConfigureEnvironment(IDictionary<string, string?> env, string home, string? secret);
 
-    protected virtual Action<JsonElement>? ObserveFrames(Noe.Primitives.WorkspaceId workspace, string? accountId, string? secret) =>
+    protected virtual Action<JsonElement>? ObserveFrames(WorkspaceId workspace, string? accountId, string? secret) =>
         ObserveFrames(workspace, secret);
 
-    protected virtual Action<JsonElement>? ObserveFrames(Noe.Primitives.WorkspaceId workspace, string? secret) => null;
+    protected virtual Action<JsonElement>? ObserveFrames(WorkspaceId workspace, string? secret) => null;
 
     private protected virtual NativeCliDecoder CreateDecoder(NoeModelRequest request, string? secret) => CreateDecoder(secret);
 
@@ -442,12 +363,12 @@ public abstract class NativeCliModelClient : INoeModelClient, IDisposable
         accountId is null
             ? CanAuthenticate(executable, workspace, secret)
             : Cli == NativeCliKind.Antigravity
-                ? secret is null && Homes.AntigravitySignedIn(executable, workspace, accountId)
+                ? secret is null && Homes.AntigravitySignedIn(executable, workspace, accountId, Options)
                 : secret is not null || Homes.HasLogin(workspace, Cli, accountId);
 
     protected virtual bool CanAuthenticate(string executable, WorkspaceId workspace, string? secret) =>
         Cli == NativeCliKind.Antigravity
-            ? secret is null && Homes.AntigravitySignedIn(executable, workspace)
+            ? secret is null && Homes.AntigravitySignedIn(executable, workspace, options: Options)
             : secret is not null || Homes.HasLogin(workspace, Cli);
 
     protected virtual string EncodePrompt(string prompt, IReadOnlyList<NoeContentPart.File> images) => prompt;
@@ -647,78 +568,7 @@ public abstract class NativeCliModelClient : INoeModelClient, IDisposable
         return string.IsNullOrWhiteSpace(request.SystemPrompt) ? instruction : request.SystemPrompt.TrimEnd() + "\n\n" + instruction;
     }
 
-    private static void Kill(Process process)
-    {
-        try
-        {
-            if (!process.HasExited)
-            {
-                process.Kill(entireProcessTree: true);
-            }
-        }
-        catch (InvalidOperationException)
-        {
-        }
-        catch (System.ComponentModel.Win32Exception)
-        {
-        }
-    }
-
-    private static async Task<string> ReadBoundedAsync(StreamReader reader, int maxChars)
-    {
-        var text = new StringBuilder();
-        var buffer = new char[4096];
-        int n;
-        while ((n = await reader.ReadAsync(buffer).ConfigureAwait(false)) > 0)
-        {
-            // Keep the tail: errors are usually printed last.
-            text.Append(buffer, 0, n);
-            if (text.Length > maxChars)
-            {
-                text.Remove(0, text.Length - maxChars);
-            }
-        }
-
-        return text.ToString();
-    }
-
     public void Dispose() => GC.SuppressFinalize(this);
-
-    /// <summary>Counts stdout bytes and fails closed past the cap.</summary>
-    private sealed class CountingReader(Stream inner, long maxBytes, string name) : Stream
-    {
-        private long _read;
-
-        public override bool CanRead => true;
-        public override bool CanSeek => false;
-        public override bool CanWrite => false;
-        public override long Length => throw new NotSupportedException();
-        public override long Position { get => _read; set => throw new NotSupportedException(); }
-
-        public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default) =>
-            Count(await inner.ReadAsync(buffer, cancellationToken).ConfigureAwait(false));
-
-        public override Task<int> ReadAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken) =>
-            ReadAsync(buffer.AsMemory(offset, count), cancellationToken).AsTask();
-
-        public override int Read(byte[] buffer, int offset, int count) => Count(inner.Read(buffer, offset, count));
-
-        public override void Flush()
-        {
-        }
-
-        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
-        public override void SetLength(long value) => throw new NotSupportedException();
-        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
-
-        private int Count(int n)
-        {
-            _read += n;
-            return _read > maxBytes
-                ? throw new NoeModelException(NoeModelErrorKind.Other, $"{name} output exceeded {maxBytes / (1024 * 1024)} MB.")
-                : n;
-        }
-    }
 }
 
 /// <summary>Turns one CLI's JSON lines into model events. Throws <see cref="NoeModelException"/> to end the call.</summary>
@@ -748,17 +598,11 @@ internal abstract class NativeCliDecoder(string displayName, string? secret)
                     ? $"{DisplayName} exited with code {code} before finishing."
                     : $"{DisplayName} did not exit after its output ended.");
 
-    protected static string? Str(JsonElement obj, string name) =>
-        obj.ValueKind == JsonValueKind.Object && obj.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String
-            ? v.GetString()
-            : null;
+    protected static string? Str(JsonElement obj, string name) => ProviderJson.Str(obj, name);
 
-    protected static JsonElement Obj(JsonElement obj, string name) =>
-        obj.ValueKind == JsonValueKind.Object && obj.TryGetProperty(name, out var v) ? v : default;
+    protected static JsonElement Obj(JsonElement obj, string name) => ProviderJson.Prop(obj, name);
 
-    protected static long Num(JsonElement obj, string name) =>
-        obj.ValueKind == JsonValueKind.Object && obj.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.Number &&
-        v.TryGetInt64(out var n) ? n : 0;
+    protected static long Num(JsonElement obj, string name) => ProviderJson.Num(obj, name);
 }
 
 internal static class NativeCliErrors

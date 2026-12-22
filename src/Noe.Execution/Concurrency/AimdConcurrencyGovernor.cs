@@ -49,7 +49,7 @@ public sealed class AimdConcurrencyGovernor
         lock (state.Gate)
         {
             var now = _timeProvider.GetUtcNow();
-            if (state.HasWaiters)
+            if (state.Waiters.HasWaiters)
             {
                 retryAfter = DrainWaitersLocked(state, now, ref firstGranted, ref extraGranted);
             }
@@ -58,8 +58,8 @@ public sealed class AimdConcurrencyGovernor
                 retryAfter = null;
             }
 
-            if (!state.HasWaiters
-                && TryAcquireCore(state, now, out acquiredAt, out generation, out retryAfter))
+            if (!state.Waiters.HasWaiters
+                && state.Machine.TryAcquire(now, out acquiredAt, out generation, out retryAfter))
             {
                 acquired = true;
             }
@@ -115,29 +115,20 @@ public sealed class AimdConcurrencyGovernor
         {
             var now = _timeProvider.GetUtcNow();
             TimeSpan? waitDelay = null;
-            if (state.HasWaiters)
+            if (state.Waiters.HasWaiters)
             {
                 waitDelay = DrainWaitersLocked(state, now, ref firstGranted, ref extraGranted);
             }
 
-            if (CanAcquireBypassingQueueLocked(state, priority))
+            if (state.Waiters.CanBypass(priority)
+                && state.Machine.TryAcquire(now, out acquiredAt, out generation, out waitDelay))
             {
-                if (TryAcquireCore(state, now, out acquiredAt, out generation, out waitDelay))
-                {
-                    acquired = true;
-                }
-                else
-                {
-                    waiter = EnqueueWaiterLocked(state, priority, ct);
-                    if (waitDelay is { } delay && delay > TimeSpan.Zero)
-                    {
-                        EnsureWakeTimerLocked(state, now, delay);
-                    }
-                }
+                acquired = true;
             }
             else
             {
-                waiter = EnqueueWaiterLocked(state, priority, ct);
+                waiter = new Waiter(state, priority, ct);
+                state.Waiters.Enqueue(waiter, priority);
                 if (waitDelay is { } delay && delay > TimeSpan.Zero)
                 {
                     EnsureWakeTimerLocked(state, now, delay);
@@ -209,17 +200,7 @@ public sealed class AimdConcurrencyGovernor
         var state = GetOrCreate(providerInstanceId);
         lock (state.Gate)
         {
-            var now = _timeProvider.GetUtcNow();
-            PruneAndCheckIdleReset(state, now);
-
-            if (state.Phase == AimdPressurePhase.Healthy)
-            {
-                state.Phase = AimdPressurePhase.Probing;
-                state.Limit = 1;
-                state.ReducedAt = now;
-                state.BlockedUntil = now;
-                state.NextAllowedAt = now;
-            }
+            state.Machine.EnterProbing(_timeProvider.GetUtcNow());
         }
     }
 
@@ -243,22 +224,9 @@ public sealed class AimdConcurrencyGovernor
         lock (state.Gate)
         {
             var now = _timeProvider.GetUtcNow();
-            if (state.Phase == AimdPressurePhase.Probing)
+            if (state.Machine.SignalQuotaOpened(now) && state.Waiters.HasWaiters)
             {
-                TransitionToHealthy(state);
-                if (state.HasWaiters)
-                {
-                    DrainWaitersLocked(state, now, ref firstGranted, ref extraGranted);
-                }
-            }
-            else if (state.Phase == AimdPressurePhase.Recovering)
-            {
-                state.BlockedUntil = now;
-                state.NextAllowedAt = now;
-                if (state.HasWaiters)
-                {
-                    DrainWaitersLocked(state, now, ref firstGranted, ref extraGranted);
-                }
+                DrainWaitersLocked(state, now, ref firstGranted, ref extraGranted);
             }
         }
 
@@ -281,14 +249,10 @@ public sealed class AimdConcurrencyGovernor
 
         lock (state.Gate)
         {
-            state.Generation++;
-            state.ActivePermits = 0;
-            state.RecentStartTimestamps.Clear();
-            TransitionToHealthy(state);
-            if (state.HasWaiters)
+            state.Machine.Reset();
+            if (state.Waiters.HasWaiters)
             {
-                var now = _timeProvider.GetUtcNow();
-                DrainWaitersLocked(state, now, ref firstGranted, ref extraGranted);
+                DrainWaitersLocked(state, _timeProvider.GetUtcNow(), ref firstGranted, ref extraGranted);
             }
         }
 
@@ -318,19 +282,7 @@ public sealed class AimdConcurrencyGovernor
 
         lock (state.Gate)
         {
-            var now = _timeProvider.GetUtcNow();
-            PruneAndCheckIdleReset(state, now);
-
-            return new AimdInstanceState(
-                ProviderInstanceId: providerInstanceId,
-                Phase: state.Phase,
-                Limit: state.Limit,
-                ActivePermits: state.ActivePermits,
-                RecentStarts: state.RecentStartTimestamps.Count,
-                BlockedUntil: state.BlockedUntil,
-                NextAllowedAt: state.NextAllowedAt,
-                ReducedAt: state.ReducedAt,
-                Generation: state.Generation);
+            return state.Machine.ToSnapshot(_timeProvider.GetUtcNow());
         }
     }
 
@@ -346,20 +298,9 @@ public sealed class AimdConcurrencyGovernor
 
         lock (state.Gate)
         {
-            if (state.Generation != leaseGeneration)
+            if (state.Machine.ReleasePermit(leaseGeneration) && state.Waiters.HasWaiters)
             {
-                // Stale lease from before ResetInstance(); do not decrement new generation's active count.
-                return;
-            }
-
-            if (state.ActivePermits > 0)
-            {
-                state.ActivePermits--;
-                if (state.HasWaiters)
-                {
-                    var now = _timeProvider.GetUtcNow();
-                    DrainWaitersLocked(state, now, ref firstGranted, ref extraGranted);
-                }
+                DrainWaitersLocked(state, _timeProvider.GetUtcNow(), ref firstGranted, ref extraGranted);
             }
         }
 
@@ -377,290 +318,33 @@ public sealed class AimdConcurrencyGovernor
 
         lock (state.Gate)
         {
-            if (expectedGeneration is { } expected && state.Generation != expected)
+            if (expectedGeneration is { } expected && state.Machine.Generation != expected)
             {
                 // Stale outcome from before credential/login rotation.
                 return;
             }
 
             var now = _timeProvider.GetUtcNow();
-            PruneAndCheckIdleReset(state, now);
+            state.Machine.PruneAndCheckIdleReset(now);
 
             if (signal.IsPressure)
             {
-                ApplyPressureSignal(state, now, signal);
+                state.Machine.ApplyPressureSignal(now, signal);
             }
-            else
+            else if (state.Machine.ApplySuccessSignal(now, signal.LaunchedAt) && state.Waiters.HasWaiters)
             {
-                if (ApplySuccessSignal(state, now, signal.LaunchedAt) && state.HasWaiters)
-                {
-                    DrainWaitersLocked(state, now, ref firstGranted, ref extraGranted);
-                }
+                DrainWaitersLocked(state, now, ref firstGranted, ref extraGranted);
             }
         }
 
         CompleteGrantedWaiters(firstGranted, extraGranted);
     }
 
-    private bool TryAcquireCore(
-        InstanceState state,
-        DateTimeOffset now,
-        out DateTimeOffset acquiredAt,
-        out long generation,
-        out TimeSpan? retryAfter)
-    {
-        PruneAndCheckIdleReset(state, now);
-
-        switch (state.Phase)
-        {
-            case AimdPressurePhase.Healthy:
-            {
-                if (_options.DefaultMaxConcurrency is { } cap && state.ActivePermits >= cap)
-                {
-                    acquiredAt = default;
-                    generation = 0;
-                    retryAfter = null;
-                    return false;
-                }
-
-                state.ActivePermits++;
-                state.RecentStartTimestamps.Enqueue(now);
-                acquiredAt = now;
-                generation = state.Generation;
-                retryAfter = null;
-                return true;
-            }
-
-            case AimdPressurePhase.Probing:
-            {
-                if (state.BlockedUntil is { } blockedUntil && now < blockedUntil)
-                {
-                    acquiredAt = default;
-                    generation = 0;
-                    retryAfter = blockedUntil - now;
-                    return false;
-                }
-
-                if (state.ActivePermits >= 1)
-                {
-                    acquiredAt = default;
-                    generation = 0;
-                    retryAfter = null;
-                    return false;
-                }
-
-                if (state.NextAllowedAt is { } nextAllowedAt && now < nextAllowedAt)
-                {
-                    acquiredAt = default;
-                    generation = 0;
-                    retryAfter = nextAllowedAt - now;
-                    return false;
-                }
-
-                // Admit exactly one probe request; pace subsequent probe retries if this one exits without Success.
-                state.ActivePermits++;
-                state.RecentStartTimestamps.Enqueue(now);
-                state.NextAllowedAt = now + _options.BackoffBase;
-                acquiredAt = now;
-                generation = state.Generation;
-                retryAfter = null;
-                return true;
-            }
-
-            case AimdPressurePhase.Recovering:
-            {
-                if (state.BlockedUntil is { } blockedUntil && now < blockedUntil)
-                {
-                    acquiredAt = default;
-                    generation = 0;
-                    retryAfter = blockedUntil - now;
-                    return false;
-                }
-
-                var effectiveLimit = _options.DefaultMaxConcurrency is { } cap
-                    ? Math.Min(state.Limit, cap)
-                    : state.Limit;
-
-                if (state.ActivePermits >= effectiveLimit)
-                {
-                    acquiredAt = default;
-                    generation = 0;
-                    retryAfter = null;
-                    return false;
-                }
-
-                if (state.NextAllowedAt is { } nextAllowedAt && now < nextAllowedAt)
-                {
-                    acquiredAt = default;
-                    generation = 0;
-                    retryAfter = nextAllowedAt - now;
-                    return false;
-                }
-
-                state.ActivePermits++;
-                state.RecentStartTimestamps.Enqueue(now);
-                state.NextAllowedAt = now + ComputePacingInterval(state.Limit);
-                acquiredAt = now;
-                generation = state.Generation;
-                retryAfter = null;
-                return true;
-            }
-
-            default:
-                throw new InvalidOperationException($"Unsupported pressure phase '{state.Phase}'.");
-        }
-    }
-
-    private void ApplyPressureSignal(InstanceState state, DateTimeOffset now, AimdSignal signal)
-    {
-        DateTimeOffset signalUntil;
-        if (signal.RetryAfter is { } retryAfter && retryAfter > TimeSpan.Zero)
-        {
-            signalUntil = now + retryAfter;
-        }
-        else if (signal.ResetAt is { } resetAt && resetAt > now)
-        {
-            signalUntil = resetAt;
-        }
-        else
-        {
-            signalUntil = now + _options.BackoffBase;
-        }
-
-        var blockedUntil = state.BlockedUntil is { } prevBlocked && prevBlocked > signalUntil
-            ? prevBlocked
-            : signalUntil;
-
-        var nextAllowedAt = state.NextAllowedAt is { } prevNext && prevNext > blockedUntil
-            ? prevNext
-            : blockedUntil;
-
-        // Concurrent pressure reports within the same ObservationWindow only extend the backoff deadline
-        // rather than repeatedly slashing the recovery limit.
-        var shouldReduce = state.Phase == AimdPressurePhase.Healthy
-            || state.ReducedAt is null
-            || (now - state.ReducedAt.Value) >= _options.ObservationWindow;
-
-        if (shouldReduce)
-        {
-            var previousLimit = state.Phase == AimdPressurePhase.Healthy
-                ? _options.MaxRecoveryWindow
-                : state.Limit;
-            var recent = Math.Max(state.ActivePermits, state.RecentStartTimestamps.Count);
-            // Multiplicative decrease bounded by recent starts minus 2 (discounting refused start + reserving foreground).
-            var reduced = Math.Max(1, Math.Min(previousLimit / 2, recent - 2));
-            state.Limit = reduced;
-            state.ReducedAt = now;
-        }
-
-        state.Phase = AimdPressurePhase.Probing;
-        state.BlockedUntil = blockedUntil;
-        state.NextAllowedAt = nextAllowedAt;
-    }
-
-    private bool ApplySuccessSignal(InstanceState state, DateTimeOffset now, DateTimeOffset? launchedAt)
-    {
-        if (state.Phase == AimdPressurePhase.Healthy)
-        {
-            return false;
-        }
-
-        var effectiveLaunchedAt = launchedAt ?? now;
-        if (state.BlockedUntil is { } blockedUntil && effectiveLaunchedAt < blockedUntil)
-        {
-            // A launch started before the backoff deadline cannot prove the provider recovered.
-            return false;
-        }
-
-        if (state.Phase == AimdPressurePhase.Probing)
-        {
-            if (state.Limit >= _options.MaxRecoveryWindow - 1)
-            {
-                TransitionToHealthy(state);
-            }
-            else
-            {
-                state.Phase = AimdPressurePhase.Recovering;
-                state.Limit++;
-                // Probe succeeded: allow immediate entry into Recovering launches.
-                state.NextAllowedAt = now;
-            }
-
-            return true;
-        }
-
-        // Recovering: additive increase (+1 per confirmed post-backoff success) until MaxRecoveryWindow -> Healthy.
-        if (state.Limit >= _options.MaxRecoveryWindow - 1)
-        {
-            TransitionToHealthy(state);
-        }
-        else
-        {
-            state.Limit++;
-        }
-
-        return true;
-    }
-
-    private void PruneAndCheckIdleReset(InstanceState state, DateTimeOffset now)
-    {
-        var cutoff = now - _options.ObservationWindow;
-        while (state.RecentStartTimestamps.Count > 0 && state.RecentStartTimestamps.Peek() <= cutoff)
-        {
-            state.RecentStartTimestamps.Dequeue();
-        }
-
-        if (state.Phase != AimdPressurePhase.Healthy
-            && state.ActivePermits == 0
-            && state.RecentStartTimestamps.Count == 0
-            && state.BlockedUntil is { } blockedUntil
-            && now >= blockedUntil + _options.IdleResetWindow)
-        {
-            TransitionToHealthy(state);
-        }
-    }
-
-    private void TransitionToHealthy(InstanceState state)
-    {
-        state.Phase = AimdPressurePhase.Healthy;
-        state.Limit = _options.MaxRecoveryWindow;
-        state.BlockedUntil = null;
-        state.NextAllowedAt = null;
-        state.ReducedAt = null;
-    }
-
-    private TimeSpan ComputePacingInterval(int limit)
-    {
-        var effectiveLimit = Math.Max(1, limit);
-        var pacingMs = Math.Ceiling(_options.BackoffBase.TotalMilliseconds / effectiveLimit);
-        return TimeSpan.FromMilliseconds(Math.Max(1, pacingMs));
-    }
-
     private InstanceState GetOrCreate(string providerInstanceId) =>
         _instances.GetOrAdd(
             providerInstanceId,
-            static (id, arg) => new InstanceState(arg.Governor, id, arg.Limit),
-            (Governor: this, Limit: _options.MaxRecoveryWindow));
-
-    private static bool CanAcquireBypassingQueueLocked(InstanceState state, TurnPriority priority) =>
-        priority == TurnPriority.Foreground
-            ? state.ForegroundWaiters.Count == 0
-            : state.ForegroundWaiters.Count == 0 && state.BackgroundWaiters.Count == 0;
-
-    private static Waiter EnqueueWaiterLocked(InstanceState state, TurnPriority priority, CancellationToken ct)
-    {
-        var waiter = new Waiter(state, priority, ct);
-        if (priority == TurnPriority.Foreground)
-        {
-            state.ForegroundWaiters.Enqueue(waiter);
-        }
-        else
-        {
-            state.BackgroundWaiters.Enqueue(waiter);
-        }
-
-        return waiter;
-    }
+            static (id, arg) => new InstanceState(arg.Governor, id, arg.Options),
+            (Governor: this, Options: _options));
 
     private TimeSpan? DrainWaitersLocked(
         InstanceState state,
@@ -670,23 +354,18 @@ public sealed class AimdConcurrencyGovernor
     {
         TimeSpan? nextDelay = null;
 
-        while (state.HasWaiters)
+        while (state.Waiters.HasWaiters)
         {
-            // Foreground waiters always wake ahead of background waiters; FIFO within each priority class.
-            ref WaiterQueue queue = ref (state.ForegroundWaiters.Count > 0
-                ? ref state.ForegroundWaiters
-                : ref state.BackgroundWaiters);
-
-            var candidate = queue.Peek()!;
+            var candidate = state.Waiters.PeekNext()!;
             if (candidate.Cancelled)
             {
-                queue.Dequeue();
+                state.Waiters.DequeueNext();
                 continue;
             }
 
-            if (TryAcquireCore(state, now, out var acquiredAt, out var generation, out var retryAfter))
+            if (state.Machine.TryAcquire(now, out var acquiredAt, out var generation, out var retryAfter))
             {
-                queue.Dequeue();
+                state.Waiters.DequeueNext();
                 candidate.Dequeued = true;
                 var granted = new GrantedWaiter(candidate, new RawPermit(acquiredAt, generation));
                 if (firstGranted.Waiter is null)
@@ -706,7 +385,7 @@ public sealed class AimdConcurrencyGovernor
             break;
         }
 
-        if (!state.HasWaiters)
+        if (!state.Waiters.HasWaiters)
         {
             DisposeWakeTimerLocked(state);
         }
@@ -778,14 +457,13 @@ public sealed class AimdConcurrencyGovernor
         lock (state.Gate)
         {
             state.WakeTimerDueAt = null;
-            if (!state.HasWaiters)
+            if (!state.Waiters.HasWaiters)
             {
                 DisposeWakeTimerLocked(state);
                 return;
             }
 
-            var now = _timeProvider.GetUtcNow();
-            DrainWaitersLocked(state, now, ref firstGranted, ref extraGranted);
+            DrainWaitersLocked(state, _timeProvider.GetUtcNow(), ref firstGranted, ref extraGranted);
         }
 
         CompleteGrantedWaiters(firstGranted, extraGranted);
@@ -804,14 +482,11 @@ public sealed class AimdConcurrencyGovernor
             }
             else
             {
-                ref WaiterQueue queue = ref (waiter.Priority == TurnPriority.Foreground
-                    ? ref state.ForegroundWaiters
-                    : ref state.BackgroundWaiters);
-                queue.Remove(waiter);
+                state.Waiters.Remove(waiter, waiter.Priority);
                 waiter.Cancelled = true;
                 shouldCancel = true;
 
-                if (!state.HasWaiters)
+                if (!state.Waiters.HasWaiters)
                 {
                     DisposeWakeTimerLocked(state);
                 }
@@ -876,7 +551,7 @@ public sealed class AimdConcurrencyGovernor
 
     private readonly record struct GrantedWaiter(Waiter Waiter, RawPermit Permit);
 
-    private sealed class Waiter : TaskCompletionSource<PermitLease>
+    private sealed class Waiter : TaskCompletionSource<PermitLease>, IIntrusiveWaiterNode<Waiter>
     {
         public Waiter(InstanceState state, TurnPriority priority, CancellationToken token)
             : base(TaskCreationOptions.RunContinuationsAsynchronously)
@@ -889,96 +564,21 @@ public sealed class AimdConcurrencyGovernor
         public InstanceState State { get; }
         public TurnPriority Priority { get; }
         public CancellationToken Token { get; }
-        public Waiter? Prev;
-        public Waiter? Next;
-        public bool InQueue;
-        public bool Dequeued;
-        public bool Cancelled;
+        public Waiter? Prev { get; set; }
+        public Waiter? Next { get; set; }
+        public bool InQueue { get; set; }
+        public bool Dequeued { get; set; }
+        public bool Cancelled { get; set; }
     }
 
-    private struct WaiterQueue
-    {
-        public Waiter? Head;
-        public Waiter? Tail;
-        public int Count;
-
-        public void Enqueue(Waiter waiter)
-        {
-            waiter.Prev = Tail;
-            waiter.Next = null;
-            waiter.InQueue = true;
-            if (Tail is not null)
-            {
-                Tail.Next = waiter;
-            }
-            else
-            {
-                Head = waiter;
-            }
-
-            Tail = waiter;
-            Count++;
-        }
-
-        public readonly Waiter? Peek() => Head;
-
-        public Waiter Dequeue()
-        {
-            var waiter = Head!;
-            Remove(waiter);
-            return waiter;
-        }
-
-        public void Remove(Waiter waiter)
-        {
-            if (!waiter.InQueue)
-            {
-                return;
-            }
-
-            if (waiter.Prev is not null)
-            {
-                waiter.Prev.Next = waiter.Next;
-            }
-            else
-            {
-                Head = waiter.Next;
-            }
-
-            if (waiter.Next is not null)
-            {
-                waiter.Next.Prev = waiter.Prev;
-            }
-            else
-            {
-                Tail = waiter.Prev;
-            }
-
-            waiter.Prev = null;
-            waiter.Next = null;
-            waiter.InQueue = false;
-            Count--;
-        }
-    }
-
-    private sealed class InstanceState(AimdConcurrencyGovernor governor, string providerInstanceId, int initialLimit)
+    private sealed class InstanceState(AimdConcurrencyGovernor governor, string providerInstanceId, AimdGovernorOptions options)
     {
         public AimdConcurrencyGovernor Governor { get; } = governor;
         public string ProviderInstanceId { get; } = providerInstanceId;
         public Lock Gate { get; } = new();
-        public AimdPressurePhase Phase { get; set; } = AimdPressurePhase.Healthy;
-        public int Limit { get; set; } = initialLimit;
-        public int ActivePermits { get; set; }
-        public DateTimeOffset? BlockedUntil { get; set; }
-        public DateTimeOffset? NextAllowedAt { get; set; }
-        public DateTimeOffset? ReducedAt { get; set; }
-        public long Generation { get; set; }
-        public Queue<DateTimeOffset> RecentStartTimestamps { get; } = new();
-        public WaiterQueue ForegroundWaiters;
-        public WaiterQueue BackgroundWaiters;
+        public AimdStateMachine Machine { get; } = new(providerInstanceId, options);
+        public PriorityWaiterQueue<Waiter> Waiters;
         public ITimer? WakeTimer { get; set; }
         public DateTimeOffset? WakeTimerDueAt { get; set; }
-
-        public bool HasWaiters => ForegroundWaiters.Count > 0 || BackgroundWaiters.Count > 0;
     }
 }

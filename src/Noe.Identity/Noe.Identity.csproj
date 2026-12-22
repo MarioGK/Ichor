@@ -4,11 +4,6 @@
     <ProjectReference Include="../Noe.Contracts/Noe.Contracts.csproj" />
     <ProjectReference Include="../Noe.Abstractions/Noe.Abstractions.csproj" />
     <ProjectReference Include="../Noe.Data/Noe.Data.csproj" />
-    <ProjectReference Include="../Noe.Queues/Noe.Queues.csproj" />
-    <ProjectReference Include="../Noe.Policy/Noe.Policy.csproj" />
     <ProjectReference Include="../Noe.Secrets/Noe.Secrets.csproj" />
-  </ItemGroup>
-  <ItemGroup>
-    <PackageReference Include="Microsoft.Extensions.Hosting" />
   </ItemGroup>
 </Project>

@@ -1,5 +1,8 @@
 @* Chat Markdown with Monaco-colorized fenced code blocks (C#, Markdown, …), 1-click Copy and Open in Monaco.
    Prose spacing under Bb's preflight comes from blueprint-theme.css (.noe-mdcode__text) and blazor-app.css. *@
+@{
+    RecordRender();
+}
 <div class="noe-mdcode md @Class" @ref="_root" data-streaming="@(Streaming ? "true" : null)">
     @for (var i = 0; i < _segments.Count; i++)
     {
@@ -33,6 +36,10 @@
     private string? _rendered;
     private ElementReference _root;
     private bool _needsColorize;
+    private bool _hasRendered;
+    private string? _lastMarkdown;
+    private bool _lastStreaming;
+    private string? _lastClass;
 
     [Parameter] public string? Markdown { get; set; }
     [Parameter] public bool Streaming { get; set; }
@@ -44,6 +51,20 @@
     protected override IReadOnlySet<NoeStateArea>? ObservedAreas => NoAreas;
 
     private static readonly IReadOnlySet<NoeStateArea> NoAreas = new HashSet<NoeStateArea>();
+
+    protected override bool ShouldRender() =>
+        !_hasRendered
+        || !string.Equals(_lastMarkdown, Markdown, StringComparison.Ordinal)
+        || _lastStreaming != Streaming
+        || !string.Equals(_lastClass, Class, StringComparison.Ordinal);
+
+    private void RecordRender()
+    {
+        _hasRendered = true;
+        _lastMarkdown = Markdown;
+        _lastStreaming = Streaming;
+        _lastClass = Class;
+    }
 
     protected override void OnParametersSet()
     {

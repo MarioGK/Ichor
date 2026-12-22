@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Security.Cryptography;
 using System.Text;
 using Noe.Contracts.Policy;
@@ -86,7 +87,9 @@ public sealed partial class VaultService
             if (!ReferenceEquals(_requests.GetValueOrDefault(request), pending) || target.ExpiresAt <= _clock.GetUtcNow())
                 return Missing<SecretRequestBinding>();
 
-            var reference = Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(32));
+            Span<byte> randomBytes = stackalloc byte[32];
+            RandomNumberGenerator.Fill(randomBytes);
+            var reference = Convert.ToHexStringLower(randomBytes);
             var hash = ReferenceHash(reference);
             var identity = AnswerIdentity(hash);
             var envelope = VaultCipher.Encrypt(_keys, value.Span, identity);
@@ -98,8 +101,32 @@ public sealed partial class VaultService
     }
 
     private static string AnswerIdentity(string hash) => $"request_secret:{hash}";
-    private static string ReferenceHash(string reference) =>
-        Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(reference)));
+    private static string ReferenceHash(string reference)
+    {
+        Span<byte> hash = stackalloc byte[SHA256.HashSizeInBytes];
+        int byteCount = Encoding.UTF8.GetByteCount(reference);
+        if (byteCount <= 256)
+        {
+            Span<byte> utf8 = stackalloc byte[byteCount];
+            Encoding.UTF8.GetBytes(reference, utf8);
+            SHA256.HashData(utf8, hash);
+        }
+        else
+        {
+            byte[] rented = ArrayPool<byte>.Shared.Rent(byteCount);
+            try
+            {
+                int written = Encoding.UTF8.GetBytes(reference, rented);
+                SHA256.HashData(rented.AsSpan(0, written), hash);
+            }
+            finally
+            {
+                ArrayPool<byte>.Shared.Return(rented);
+            }
+        }
+
+        return Convert.ToHexStringLower(hash);
+    }
 
     public ValueTask<NoeResult<bool>> ConsumeSecretRequestAsync(
         Principal consumer, SecretRequestBinding binding, Action<ReadOnlySpan<byte>> consume, CancellationToken ct) =>

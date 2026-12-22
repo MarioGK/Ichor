@@ -2,6 +2,11 @@
    number + title, a heartbeat row (cpu for a worker, bot for a step the bot runs itself), what a waiting step waits for (clock),
    an evidence row (shield-check), a status badge, and per-step actions (approve a Needs You gate, start or retry a worker, jump
    to the worker thread). side-pane.css *@
+@{
+    var relativeHeartbeat = RelativeHeartbeat;
+    var isQuiet = IsQuiet;
+    RecordRender(relativeHeartbeat, isQuiet);
+}
 <li class="noe-mstep" data-state="@StateToken" data-work-item-id="@Item.WorkItemId"
     aria-current="@(IsCurrent ? "step" : null)">
     <span class="noe-mstep__icon" data-state="@StateToken" aria-hidden="true">
@@ -17,12 +22,12 @@
         </div>
         @if (Item.Status == WorkItemStatus.Running)
         {
-            <div class="noe-mstep__heartbeat" data-noe-heartbeat data-stale="@(IsQuiet ? "true" : null)">
+            <div class="noe-mstep__heartbeat" data-noe-heartbeat data-stale="@(isQuiet ? "true" : null)">
                 <NoeIcon Name="@(Item.WorkerThreadId is null ? "bot" : "cpu")" Size="NoeSize.Xs" Class="noe-mstep__rowicon" />
                 <span class="noe-mstep__heartbeattext">@(Item.LiveStatusLine ?? (Item.WorkerThreadId is null ? "The project bot is on this step" : "Worker starting…"))</span>
-                @if (Item.LastHeartbeatAt is { } beat)
+                @if (relativeHeartbeat is not null)
                 {
-                    <span class="noe-mstep__ago noe-num">@NoeUiFormat.Relative(beat, Now)</span>
+                    <span class="noe-mstep__ago noe-num">@relativeHeartbeat</span>
                 }
             </div>
         }
@@ -90,6 +95,24 @@
     private static readonly TimeSpan QuietAfter = TimeSpan.FromMinutes(10);
     private bool _approving;
     private bool _starting;
+    private bool _hasRendered;
+    private string? _lastWorkItemId;
+    private string? _lastTitle;
+    private WorkItemStatus _lastStatus;
+    private string? _lastLiveStatusLine;
+    private string? _lastApprovalReason;
+    private string? _lastProofSummary;
+    private ThreadId? _lastWorkerThreadId;
+    private string? _lastRelativeHeartbeat;
+    private bool _lastIsQuiet;
+    private int? _lastNumber;
+    private string? _lastProjectSlug;
+    private bool _lastHasOnApprove;
+    private bool _lastHasOnStart;
+    private string? _lastWaitingFor;
+    private bool _lastIsCurrent;
+    private bool _lastApproving;
+    private bool _lastStarting;
 
     [Parameter, EditorRequired] public WorkItemSummary Item { get; set; } = default!;
     [Parameter] public int? Number { get; set; }
@@ -103,9 +126,56 @@
 
     protected override IReadOnlySet<NoeStateArea>? ObservedAreas => NoAreas;
 
+    private string? RelativeHeartbeat =>
+        Item.Status == WorkItemStatus.Running && Item.LastHeartbeatAt is { } beat
+            ? NoeUiFormat.Relative(beat, Now)
+            : null;
+
+    protected override bool ShouldRender() =>
+        !_hasRendered
+        || !string.Equals(_lastWorkItemId, Item.WorkItemId, StringComparison.Ordinal)
+        || !string.Equals(_lastTitle, Item.Title, StringComparison.Ordinal)
+        || _lastStatus != Item.Status
+        || !string.Equals(_lastLiveStatusLine, Item.LiveStatusLine, StringComparison.Ordinal)
+        || !string.Equals(_lastApprovalReason, Item.ApprovalReason, StringComparison.Ordinal)
+        || !string.Equals(_lastProofSummary, Item.ProofSummary, StringComparison.Ordinal)
+        || _lastWorkerThreadId != Item.WorkerThreadId
+        || !string.Equals(_lastRelativeHeartbeat, RelativeHeartbeat, StringComparison.Ordinal)
+        || _lastIsQuiet != IsQuiet
+        || _lastNumber != Number
+        || !string.Equals(_lastProjectSlug, ProjectSlug, StringComparison.Ordinal)
+        || _lastHasOnApprove != OnApprove.HasDelegate
+        || _lastHasOnStart != OnStart.HasDelegate
+        || !string.Equals(_lastWaitingFor, WaitingFor, StringComparison.Ordinal)
+        || _lastIsCurrent != IsCurrent
+        || _lastApproving != _approving
+        || _lastStarting != _starting;
+
+    private void RecordRender(string? relativeHeartbeat, bool isQuiet)
+    {
+        _hasRendered = true;
+        _lastWorkItemId = Item.WorkItemId;
+        _lastTitle = Item.Title;
+        _lastStatus = Item.Status;
+        _lastLiveStatusLine = Item.LiveStatusLine;
+        _lastApprovalReason = Item.ApprovalReason;
+        _lastProofSummary = Item.ProofSummary;
+        _lastWorkerThreadId = Item.WorkerThreadId;
+        _lastRelativeHeartbeat = relativeHeartbeat;
+        _lastIsQuiet = isQuiet;
+        _lastNumber = Number;
+        _lastProjectSlug = ProjectSlug;
+        _lastHasOnApprove = OnApprove.HasDelegate;
+        _lastHasOnStart = OnStart.HasDelegate;
+        _lastWaitingFor = WaitingFor;
+        _lastIsCurrent = IsCurrent;
+        _lastApproving = _approving;
+        _lastStarting = _starting;
+    }
+
     private string StateToken => NoeMissionChecklist.StateToken(Item.Status);
 
-    private bool IsQuiet => Item.LastHeartbeatAt is { } beat && Now - beat > QuietAfter;
+    private bool IsQuiet => Item.Status == WorkItemStatus.Running && Item.LastHeartbeatAt is { } beat && Now - beat > QuietAfter;
 
     private bool CanStart => OnStart.HasDelegate && WaitingFor is null && Item.Status is (WorkItemStatus.Inbox or WorkItemStatus.Queued);
 

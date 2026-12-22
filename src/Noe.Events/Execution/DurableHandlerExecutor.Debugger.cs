@@ -201,9 +201,10 @@ public sealed partial class DurableHandlerExecutor
         }
 
         var policyDigest = await _policyDigests.GetPolicyDigestAsync(version, ct).ConfigureAwait(false);
+        var manifestDigest = ExecutionScripts.ManifestDigest(script);
         var recorded = await reader.ListByRunAsync(run.RunId, ct).ConfigureAwait(false);
         var steps = new ReplaySteps();
-        var store = new ReplayCallStore(run.RunId, recorded, ExecutionScripts.ManifestDigest(script.Meta), policyDigest, crossVersion, _waits, steps);
+        var store = new ReplayCallStore(run.RunId, recorded, manifestDigest, policyDigest, crossVersion, _waits, steps);
         var status = EventHandlerRunStatus.Skipped;
         string? code = "NoMatchingRegistration";
         string? message = $"Version '{versionId.Value}' has no registration for '{evt.Type}'.";
@@ -219,7 +220,7 @@ public sealed partial class DurableHandlerExecutor
                 Attempt = run.Attempt + 1,
                 Clock = DateTimeOffset.FromUnixTimeMilliseconds(run.ClockMs),
                 HandlerVersion = versionId.Value,
-                ManifestDigest = ExecutionScripts.ManifestDigest(script.Meta).Value,
+                ManifestDigest = manifestDigest.Value,
                 PolicyDigest = policyDigest.Value,
             }, ct).ConfigureAwait(false);
             usage = result.Usage;

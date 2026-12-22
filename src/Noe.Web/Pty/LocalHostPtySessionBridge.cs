@@ -14,7 +14,7 @@ internal sealed class LocalPtyAccessAuthorizer(DefaultPtyAccessAuthorizer standa
     {
         var result = await standard.AuthorizeAsync(request, ct);
         if (!result.Allowed) return result;
-        using var db = store.Open();
+        using var db = store.OpenRead();
         if (request.HttpContext.IsNoeAnonymousDemo() || request.SandboxId != "local" || db.Thread(request.PtyId, result.WorkspaceId) is null)
             return PtyAccessDecision.Deny(403, "Local terminal unavailable.");
         // A local process runs as the service user. Neither role claims nor sandbox leases grant host access.
@@ -36,7 +36,7 @@ public sealed class LocalHostPtySessionBridge(SqliteLiveWorkspaceStore store) : 
         ArgumentNullException.ThrowIfNull(request);
         ct.ThrowIfCancellationRequested();
         PtyTerminalLimits.ThrowIfInvalid(request.InitialCols, request.InitialRows);
-        using var db = store.Open();
+        using var db = store.OpenRead();
         if (request.SandboxId != "local" || !PtyIdentifierValidator.IsValidPtyId(request.PtyId) ||
             db.Thread(request.PtyId, request.WorkspaceId) is not { } thread)
             throw new UnauthorizedAccessException();

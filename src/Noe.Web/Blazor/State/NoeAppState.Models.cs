@@ -44,7 +44,7 @@ public sealed partial class NoeAppState
             {
                 if (viewer != Viewer || _disposed) return false;
                 if (Catalog is null || Catalog.TeamId != catalog.TeamId || Catalog.Revision <= catalog.Revision)
-                    Catalog = catalog;
+                    SetCatalogLocked(catalog);
             }
             Notify(NoeStateArea.Teams);
             return true;
@@ -102,7 +102,7 @@ public sealed partial class NoeAppState
                     choice = choice with { Revision = (BotModel?.Revision ?? 0) + 1 };
                     _demoModels[(viewer.WorkspaceId, project.BotThreadId)] = choice;
                 }
-                Catalog = catalog;
+                SetCatalogLocked(catalog);
                 BotModel = choice;
             }
             Notify(NoeStateArea.Teams);

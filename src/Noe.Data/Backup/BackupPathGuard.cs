@@ -1,20 +1,18 @@
 using System.Buffers;
-using System.ComponentModel;
-using System.Runtime.InteropServices;
 using System.Security.Cryptography;
+using Noe.Data.Internal;
 using Noe.Primitives;
 
 namespace Noe.Data.Backup;
 
 internal static class BackupPathGuard
 {
-    private const int BufferSize = 81_920;
+    private const int BufferSize = StorageFileSystem.DefaultCopyBufferSize;
 
-    private const UnixFileMode OwnerOnlyDirectory =
-        UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute;
+    public const UnixFileMode OwnerOnlyFile = StorageFileSystem.OwnerOnlyFile;
 
-    public const UnixFileMode OwnerOnlyFile =
-        UnixFileMode.UserRead | UnixFileMode.UserWrite;
+    private static readonly Func<string, string, Exception> CreateSecurityException =
+        static (message, path) => new BackupSecurityException(message, path);
 
     private static readonly string[] ForbiddenExactNames =
     [
@@ -176,19 +174,13 @@ internal static class BackupPathGuard
 
     /// <summary>
     /// True when <paramref name="path"/> itself is a symlink, junction or other reparse point. Never follows the link, so a
-    /// dangling symlink (whose target does not exist) is detected too: <see cref="FileSystemInfo.LinkTarget"/> reads the
-    /// link itself (<c>readlink(2)</c>), independent of whether its target exists, and returns <see langword="null"/>
-    /// (never throws) for a path that does not exist at all.
+    /// dangling symlink (whose target does not exist) is detected too.
     /// </summary>
-    public static bool IsLink(string path)
-    {
-        FileSystemInfo entry = Directory.Exists(path) ? new DirectoryInfo(path) : new FileInfo(path);
-        return entry.LinkTarget is not null || (entry.Exists && entry.Attributes.HasFlag(FileAttributes.ReparsePoint));
-    }
+    public static bool IsLink(string path) => StorageFileSystem.IsLink(path);
 
     public static void RejectLink(string path)
     {
-        if (IsLink(path))
+        if (StorageFileSystem.IsLink(path))
         {
             throw new BackupSecurityException($"Refusing to follow symlink or reparse point at '{path}'.", path);
         }
@@ -317,101 +309,21 @@ internal static class BackupPathGuard
             ? StringComparison.OrdinalIgnoreCase
             : StringComparison.Ordinal;
 
-    public static void EnsureNoEscapingSymlinks(string root, string targetPath)
-    {
-        ArgumentException.ThrowIfNullOrWhiteSpace(root);
-        ArgumentException.ThrowIfNullOrWhiteSpace(targetPath);
+    public static void EnsureNoEscapingSymlinks(string root, string targetPath) =>
+        StorageFileSystem.EnsureNoEscapingSymlinks(root, targetPath, CreateSecurityException);
 
-        if (targetPath.Contains('\0'))
-            throw new BackupSecurityException("Null byte in path is not allowed.", targetPath);
+    public static void EnsurePrivateDirectory(string root, string targetDirectory) =>
+        StorageFileSystem.EnsurePrivateDirectory(root, targetDirectory, CreateSecurityException);
 
-        var normalizedRoot = Path.TrimEndingDirectorySeparator(Path.GetFullPath(root));
-        var normalizedTarget = Path.TrimEndingDirectorySeparator(Path.GetFullPath(targetPath));
-
-        var relative = Path.GetRelativePath(normalizedRoot, normalizedTarget);
-        if (Path.IsPathRooted(relative) ||
-            relative == ".." ||
-            relative.StartsWith(".." + Path.DirectorySeparatorChar, StringComparison.Ordinal) ||
-            relative.StartsWith(".." + Path.AltDirectorySeparatorChar, StringComparison.Ordinal))
-        {
-            throw new BackupSecurityException($"Path '{targetPath}' escapes storage root '{normalizedRoot}'.", targetPath);
-        }
-
-        RejectLink(normalizedRoot);
-
-        if (relative == ".")
-            return;
-
-        var current = normalizedRoot;
-        foreach (var part in relative.Split([Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar], StringSplitOptions.RemoveEmptyEntries))
-        {
-            if (part is "." or "..")
-                throw new BackupSecurityException("Path traversal segment is not allowed.", targetPath);
-
-            current = Path.Combine(current, part);
-            RejectLink(current);
-        }
-    }
-
-    public static void EnsurePrivateDirectory(string root, string targetDirectory)
-    {
-        var normalizedRoot = Path.TrimEndingDirectorySeparator(Path.GetFullPath(root));
-        var normalizedTarget = Path.TrimEndingDirectorySeparator(Path.GetFullPath(targetDirectory));
-
-        EnsureNoEscapingSymlinks(normalizedRoot, normalizedTarget);
-        CreatePrivateDirectoryCore(normalizedRoot);
-
-        var relative = Path.GetRelativePath(normalizedRoot, normalizedTarget);
-        if (relative == ".")
-            return;
-
-        var current = normalizedRoot;
-        foreach (var part in relative.Split([Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar], StringSplitOptions.RemoveEmptyEntries))
-        {
-            current = Path.Combine(current, part);
-            RejectLink(current);
-            CreatePrivateDirectoryCore(current);
-            RejectLink(current);
-        }
-    }
-
-    public static void CreatePrivateDirectoryCore(string path)
-    {
-        if (OperatingSystem.IsWindows())
-        {
-            Directory.CreateDirectory(path);
-            return;
-        }
-
-        Directory.CreateDirectory(path, OwnerOnlyDirectory);
-        if (File.GetUnixFileMode(path) != OwnerOnlyDirectory)
-        {
-            File.SetUnixFileMode(path, OwnerOnlyDirectory);
-        }
-    }
+    public static void CreatePrivateDirectoryCore(string path) =>
+        StorageFileSystem.CreatePrivateDirectory(path);
 
     public static FileStreamOptions CreateFileStreamOptions(
         FileMode mode,
         FileAccess access,
         FileShare share,
-        FileOptions options = FileOptions.None)
-    {
-        var streamOptions = new FileStreamOptions
-        {
-            Mode = mode,
-            Access = access,
-            Share = share,
-            Options = options
-        };
-
-        if (!OperatingSystem.IsWindows() &&
-            mode is FileMode.CreateNew or FileMode.Create or FileMode.OpenOrCreate or FileMode.Append)
-        {
-            streamOptions.UnixCreateMode = OwnerOnlyFile;
-        }
-
-        return streamOptions;
-    }
+        FileOptions options = FileOptions.None) =>
+        StorageFileSystem.CreateFileStreamOptions(mode, access, share, options);
 
     public static async ValueTask<(long SizeBytes, Sha256Digest Digest)> ComputeFileDigestAsync(
         string filePath,
@@ -522,91 +434,19 @@ internal static class BackupPathGuard
         }
     }
 
-    /// <summary>
-    /// fsyncs <paramref name="directory"/> so the entries created, renamed or removed in it are durable: a flushed file or a
-    /// completed <c>rename(2)</c> is not durable until its containing directory is synced. POSIX only (Linux, macOS,
-    /// FreeBSD), mirroring <c>Noe.Compaction.Transfer.DirectorySync</c>; a no-op elsewhere.
-    /// </summary>
-    /// <exception cref="IOException">The directory could not be opened or synced.</exception>
-    public static void FlushDirectory(string directory)
-    {
-        if (!(OperatingSystem.IsLinux() || OperatingSystem.IsMacOS() || OperatingSystem.IsFreeBSD()))
-            return;
+    public static void FlushDirectory(string directory) => StorageFileSystem.FlushDirectory(directory);
 
-        int fd = PosixOpen(directory, 0); // O_RDONLY
-        if (fd < 0)
-            throw DirectorySyncFailure(directory);
-        try
-        {
-            if (PosixFsync(fd) != 0)
-                throw DirectorySyncFailure(directory);
-        }
-        finally
-        {
-            _ = PosixClose(fd);
-        }
-    }
+    public static void FlushDirectoryTree(string root) => StorageFileSystem.FlushDirectoryTree(root);
 
-    /// <summary>
-    /// <see cref="FlushDirectory"/> on every directory below <paramref name="root"/>, deepest first, then on
-    /// <paramref name="root"/> itself. Symlinks are never followed.
-    /// </summary>
-    public static void FlushDirectoryTree(string root)
-    {
-        foreach (var directory in Directory.EnumerateDirectories(root))
-        {
-            if (!IsLink(directory))
-                FlushDirectoryTree(directory);
-        }
+    public static void CopyFileDurable(string sourceFile, string destinationFile) =>
+        StorageFileSystem.CopyFileDurable(sourceFile, destinationFile);
 
-        FlushDirectory(root);
-    }
+    public static void FlushFile(string path) => StorageFileSystem.FlushFile(path);
 
-    /// <summary>
-    /// Copies <paramref name="sourceFile"/> to the new file <paramref name="destinationFile"/> (owner-only on Unix) and
-    /// flushes it to disk before returning, unlike <see cref="File.Copy(string, string)"/>.
-    /// </summary>
-    public static void CopyFileDurable(string sourceFile, string destinationFile)
-    {
-        using var source = new FileStream(sourceFile, CreateFileStreamOptions(FileMode.Open, FileAccess.Read, FileShare.Read, FileOptions.SequentialScan));
-        using var destination = new FileStream(destinationFile, CreateFileStreamOptions(FileMode.CreateNew, FileAccess.Write, FileShare.None, FileOptions.SequentialScan));
-        source.CopyTo(destination, BufferSize);
-        destination.Flush(flushToDisk: true);
-    }
-
-    /// <summary>Flushes the existing file <paramref name="path"/> to disk (<c>fsync</c>) without changing its contents.</summary>
-    public static void FlushFile(string path)
-    {
-        using var stream = new FileStream(path, CreateFileStreamOptions(FileMode.Open, FileAccess.Write, FileShare.ReadWrite));
-        stream.Flush(flushToDisk: true);
-    }
-
-    private static IOException DirectorySyncFailure(string directory) =>
-        new($"Cannot fsync directory '{directory}'.", new Win32Exception(Marshal.GetLastPInvokeError()));
-
-    [DllImport("libc", EntryPoint = "open", SetLastError = true)]
-    private static extern int PosixOpen([MarshalAs(UnmanagedType.LPUTF8Str)] string path, int flags);
-
-    [DllImport("libc", EntryPoint = "fsync", SetLastError = true)]
-    private static extern int PosixFsync(int fd);
-
-    [DllImport("libc", EntryPoint = "close")]
-    private static extern int PosixClose(int fd);
-
-    public static async ValueTask WriteAllBytesDurableAsync(
+    public static ValueTask WriteAllBytesDurableAsync(
         string filePath,
         ReadOnlyMemory<byte> content,
         bool overwrite = false,
-        CancellationToken ct = default)
-    {
-        var writeOptions = CreateFileStreamOptions(
-            overwrite ? FileMode.Create : FileMode.CreateNew,
-            FileAccess.Write,
-            FileShare.None,
-            FileOptions.Asynchronous);
-
-        await using var stream = new FileStream(filePath, writeOptions);
-        await stream.WriteAsync(content, ct).ConfigureAwait(false);
-        stream.Flush(flushToDisk: true);
-    }
+        CancellationToken ct = default) =>
+        StorageFileSystem.WriteAllBytesDurableAsync(filePath, content, overwrite, ct);
 }

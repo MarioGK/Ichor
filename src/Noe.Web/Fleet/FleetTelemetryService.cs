@@ -1,5 +1,7 @@
 using System.Globalization;
+using System.Runtime.CompilerServices;
 using System.Text.Json;
+using Microsoft.Data.Sqlite;
 using Noe.Abstractions.Ui;
 using Noe.Contracts.Ui;
 using Noe.Primitives;
@@ -12,18 +14,52 @@ namespace Noe.Web.Fleet;
 public sealed class FleetTelemetryService
 {
     private const string LocalId = "local";
+    private const long HostStatsTtlMs = 2_000;
     private static readonly TimeSpan HeartbeatTimeout = TimeSpan.FromMinutes(2);
+    private static readonly ConditionalWeakTable<SQLitePCL.sqlite3, object> FleetSumHandles = new();
+    private static readonly object FleetSumSentinel = new();
+
     private static readonly Lock CpuLock = new();
     private static long _lastCpuTotal;
     private static long _lastCpuIdle;
     private static long _lastCpuSampleMs;
     private static double _lastCpuPercent;
     private static bool _hasCpuBaseline;
+
+    private static readonly Lock HostStatsLock = new();
+    private static long _lastHostStatsSampleMs;
+    private static HostHardwareSample _cachedHostStats;
+    private static bool _hasHostStats;
+
     private readonly SqliteLiveWorkspaceStore _store;
     private readonly INoeRealtimeBroker? _broker;
     private readonly IThreadServers? _servers;
     private readonly Dictionary<WorkspaceId, DateTimeOffset> _lastHeartbeatPublish = new();
     private DateTimeOffset Now => DateTimeOffset.FromUnixTimeMilliseconds(_store.Now);
+
+    internal readonly record struct NormalizedSpend(
+        string Source,
+        string Provider,
+        string Model,
+        string CostUsd,
+        long InputTokens,
+        long OutputTokens,
+        string? ProjectSlug,
+        string? ThreadRef,
+        long OccurredAtMs);
+
+    private readonly record struct HostHardwareSample(
+        long MemoryUsedMb,
+        long MemoryTotalMb,
+        double DiskUsedGb,
+        double DiskTotalGb,
+        double Load1m,
+        long UptimeSeconds);
+
+    private sealed class FleetSumState
+    {
+        public decimal Sum;
+    }
 
     public FleetTelemetryService(SqliteLiveWorkspaceStore store, INoeRealtimeBroker? broker = null, IThreadServers? servers = null)
     {
@@ -86,20 +122,20 @@ public sealed class FleetTelemetryService
                 return;
             _lastHeartbeatPublish[workspaceId] = now;
         }
-        await PublishAsync(workspaceId, now);
+        await PublishAsync(workspaceId, now).ConfigureAwait(false);
     }
 
-    public async Task RecordSpendAsync(WorkspaceId workspaceId, RecordExternalSpendRequest entry,
-        CancellationToken ct = default)
+    internal NormalizedSpend NormalizeSpend(RecordExternalSpendRequest entry) =>
+        NormalizeSpend(entry, Now);
+
+    private static NormalizedSpend NormalizeSpend(RecordExternalSpendRequest entry, DateTimeOffset now)
     {
-        ct.ThrowIfCancellationRequested();
         if (InvalidLabel(entry.Source) || InvalidLabel(entry.Provider) || InvalidLabel(entry.Model)
             || entry.ProjectSlug?.Length > 256 || entry.ThreadRef?.Length > 512
             || entry.CostUsd is < 0 or > 1_000_000_000m || entry.InputTokens is < 0 or > 1_000_000_000_000
             || entry.OutputTokens is < 0 or > 1_000_000_000_000)
             throw new LiveCommandException("invalid_spend");
 
-        var now = Now;
         var source = entry.Source.Trim().ToLowerInvariant() switch
         {
             "t3 code" or "t3code" => "t3-code",
@@ -107,15 +143,70 @@ public sealed class FleetTelemetryService
             "open code" => "opencode",
             var other => other
         };
+        return new(
+            source,
+            entry.Provider.Trim().ToLowerInvariant(),
+            entry.Model.Trim(),
+            entry.CostUsd.ToString(CultureInfo.InvariantCulture),
+            entry.InputTokens,
+            entry.OutputTokens,
+            entry.ProjectSlug,
+            entry.ThreadRef,
+            (entry.OccurredAtUtc ?? now).ToUnixTimeMilliseconds());
+    }
+
+    public async Task RecordSpendAsync(WorkspaceId workspaceId, RecordExternalSpendRequest entry,
+        CancellationToken ct = default)
+    {
+        ct.ThrowIfCancellationRequested();
+        var now = Now;
+        var normalized = NormalizeSpend(entry, now);
         _store.Write(db => db.Execute("""
             INSERT INTO app_fleet_spend(workspace_id,source,provider,model,cost_usd,input_tokens,
                 output_tokens,project_slug,thread_ref,occurred_at_ms)
             VALUES($0,$1,$2,$3,$4,$5,$6,$7,$8,$9)
-            """, workspaceId.Value, source, entry.Provider.Trim().ToLowerInvariant(), entry.Model.Trim(),
-            entry.CostUsd.ToString(CultureInfo.InvariantCulture), entry.InputTokens, entry.OutputTokens,
-            entry.ProjectSlug, entry.ThreadRef, (entry.OccurredAtUtc ?? now).ToUnixTimeMilliseconds()));
-        await PublishAsync(workspaceId, now);
+            """, workspaceId.Value, normalized.Source, normalized.Provider, normalized.Model,
+            normalized.CostUsd, normalized.InputTokens, normalized.OutputTokens,
+            normalized.ProjectSlug, normalized.ThreadRef, normalized.OccurredAtMs));
+        await PublishAsync(workspaceId, now).ConfigureAwait(false);
     }
+
+    internal int RecordImportedSpendChunk(
+        WorkspaceId workspaceId,
+        IReadOnlyList<NormalizedSpend> entries,
+        (string Path, long Offset, string Tail)? bookmark = null)
+    {
+        if (entries.Count == 0 && bookmark is null)
+            return 0;
+
+        return _store.Write(db =>
+        {
+            int inserted = 0;
+            foreach (var entry in entries)
+            {
+                inserted += db.Execute("""
+                    INSERT OR IGNORE INTO app_fleet_spend(workspace_id,source,provider,model,cost_usd,input_tokens,
+                        output_tokens,project_slug,thread_ref,occurred_at_ms)
+                    VALUES($0,$1,$2,$3,$4,$5,$6,$7,$8,$9)
+                    """, workspaceId.Value, entry.Source, entry.Provider, entry.Model,
+                    entry.CostUsd, entry.InputTokens, entry.OutputTokens,
+                    entry.ProjectSlug, entry.ThreadRef, entry.OccurredAtMs);
+            }
+
+            if (bookmark is { } b)
+            {
+                db.Execute("""
+                    INSERT INTO app_fleet_feed_offsets VALUES($0,$1,$2,$3)
+                    ON CONFLICT(workspace_id,path) DO UPDATE SET offset_bytes=excluded.offset_bytes,tail=excluded.tail
+                    """, workspaceId.Value, b.Path, b.Offset, b.Tail);
+            }
+
+            return inserted;
+        });
+    }
+
+    internal ValueTask PublishUpdatedAsync(WorkspaceId workspaceId) =>
+        PublishAsync(workspaceId, Now);
 
     private static bool InvalidLabel(string? value) => string.IsNullOrWhiteSpace(value) || value.Length > 256;
 
@@ -139,7 +230,7 @@ public sealed class FleetTelemetryService
             if (known >= 0) nodes[known] = server;
             else nodes.Add(server);
         }
-        nodes.Insert(0, SampleHost(await cpu, _servers is null ? running : 0, queued, now));
+        nodes.Insert(0, SampleHost(await cpu.ConfigureAwait(false), _servers is null ? running : 0, queued, now));
 
         DateOnly today = calendar.Date(now);
         var sources = Breakdown(spend.GroupBy(s => s.Source), today);
@@ -155,6 +246,50 @@ public sealed class FleetTelemetryService
             daily.Select((cost, i) => new DailySpendPointDto(today.AddDays(i + 1 - daily.Length), cost)).ToArray());
     }
 
+    private static void EnsureFleetSum(SqliteConnection connection)
+    {
+        // Register once per physical pooled SQLite handle via SQLitePCL.raw so SqliteConnection.Close()
+        // does not tear down the aggregate when returning the handle to the pool.
+        if (connection.Handle is { IsInvalid: false, IsClosed: false } handle)
+        {
+            if (FleetSumHandles.TryGetValue(handle, out _))
+                return;
+
+            int rc = SQLitePCL.raw.sqlite3_create_function(
+                handle,
+                "fleet_sum",
+                2,
+                SQLitePCL.raw.SQLITE_UTF8 | SQLitePCL.raw.SQLITE_DETERMINISTIC,
+                null,
+                static (ctx, _, args) =>
+                {
+                    if (ctx.state is not FleetSumState state)
+                    {
+                        state = new FleetSumState();
+                        ctx.state = state;
+                    }
+                    string? rawPrice = SQLitePCL.raw.sqlite3_value_text(args[0]).utf8_to_string();
+                    if (!string.IsNullOrEmpty(rawPrice)
+                        && decimal.TryParse(rawPrice, NumberStyles.Float, CultureInfo.InvariantCulture, out decimal price))
+                    {
+                        state.Sum += price * SQLitePCL.raw.sqlite3_value_int64(args[1]);
+                    }
+                },
+                static (ctx, _) =>
+                {
+                    decimal sum = ctx.state is FleetSumState state ? state.Sum : 0m;
+                    SQLitePCL.raw.sqlite3_result_text(ctx, sum.ToString(CultureInfo.InvariantCulture));
+                });
+            if (rc != SQLitePCL.raw.SQLITE_OK)
+                SqliteException.ThrowExceptionForRC(rc, handle);
+            FleetSumHandles.AddOrUpdate(handle, FleetSumSentinel);
+            return;
+        }
+
+        connection.CreateAggregate<decimal, long, decimal>("fleet_sum", 0m,
+            static (sum, price, count) => sum + price * count);
+    }
+
     private (int, int, List<FleetNodeUtilizationDto>, List<Spend>) ReadTelemetry(
         WorkspaceId workspaceId, DateTimeOffset now, BrowserTime calendar, CancellationToken ct)
     {
@@ -162,8 +297,7 @@ public sealed class FleetTelemetryService
         using var transaction = db.ReadTransaction();
         // External prices are decimal text. Combine repeated historical prices in
         // SQLite before adding them, without converting through binary floating point.
-        transaction.Connection!.CreateAggregate<decimal, long, decimal>("fleet_sum", 0m,
-            static (sum, price, count) => sum + price * count);
+        EnsureFleetSum(transaction.Connection!);
         var (running, queued) = ThreadCounts(db, workspaceId);
         var nodes = db.Query("""
             SELECT snapshot_json FROM app_fleet_nodes WHERE workspace_id=$0 ORDER BY node_id
@@ -236,16 +370,17 @@ public sealed class FleetTelemetryService
     private static (int Running, int Queued) ThreadCounts(SqliteLiveWorkspaceStore.Unit db, WorkspaceId workspace)
     {
         // The workboard is initialized lazily. A worker can appear in both tables.
+        // Match exact stored casings instead of lower(status) so SQLite uses app_threads_workspace_status.
         bool workboard = db.Has("app_work_items");
         const string workers = """
             UNION ALL
-            SELECT coalesce('thread:' || worker_thread_id,'item:' || work_item_id),lower(status)='running'
-            FROM app_work_items WHERE workspace_id=$0 AND lower(status) IN ('running','queued')
+            SELECT coalesce('thread:' || worker_thread_id,'item:' || work_item_id),status IN ('Running','running')
+            FROM app_work_items WHERE workspace_id=$0 AND status IN ('Running','running','Queued','queued')
             """;
         return db.Query($"""
             WITH activity(id,running) AS (
-                SELECT 'thread:' || thread_id,lower(status)!='queued' FROM app_threads
-                WHERE workspace_id=$0 AND lower(status) IN ('working','running','queued')
+                SELECT 'thread:' || thread_id,status NOT IN ('Queued','queued') FROM app_threads
+                WHERE workspace_id=$0 AND status IN ('Working','working','Running','running','Queued','queued')
                 {(workboard ? workers : "")}
             ), distinct_workers AS (SELECT max(running) AS active FROM activity GROUP BY id)
             SELECT count(*) FILTER (WHERE active=1),count(*) FILTER (WHERE active=0) FROM distinct_workers
@@ -254,15 +389,56 @@ public sealed class FleetTelemetryService
 
     private static FleetNodeUtilizationDto SampleHost(double cpu, int running, int queued, DateTimeOffset now)
     {
+        HostHardwareSample stats = GetCachedHostHardwareStats();
+        return new(LocalId, Environment.MachineName, "local", true, cpu, stats.MemoryUsedMb,
+            stats.MemoryTotalMb, stats.DiskUsedGb, stats.DiskTotalGb, stats.Load1m, running, queued, 0, stats.UptimeSeconds, now);
+    }
+
+    private static HostHardwareSample GetCachedHostHardwareStats()
+    {
+        long nowMs = Environment.TickCount64;
+        lock (HostStatsLock)
+        {
+            if (_hasHostStats && nowMs - _lastHostStatsSampleMs < HostStatsTtlMs)
+                return _cachedHostStats;
+        }
+
+        HostHardwareSample fresh = ReadHostHardwareStats();
+        lock (HostStatsLock)
+        {
+            _cachedHostStats = fresh;
+            _lastHostStatsSampleMs = Environment.TickCount64;
+            _hasHostStats = true;
+            return fresh;
+        }
+    }
+
+    private static HostHardwareSample ReadHostHardwareStats()
+    {
         long total = 0, available = 0, uptime = Environment.TickCount64 / 1000;
         double load = 0, diskTotal = 0, diskUsed = 0;
         if (OperatingSystem.IsLinux())
         {
-            foreach (string line in ProcLines("/proc/meminfo"))
+            try
             {
-                if (line.StartsWith("MemTotal:", StringComparison.Ordinal)) total = Kilobytes(line);
-                if (line.StartsWith("MemAvailable:", StringComparison.Ordinal)) available = Kilobytes(line);
+                bool gotTotal = false, gotAvailable = false;
+                foreach (string line in File.ReadLines("/proc/meminfo"))
+                {
+                    if (!gotTotal && line.StartsWith("MemTotal:", StringComparison.Ordinal))
+                    {
+                        total = Kilobytes(line);
+                        gotTotal = true;
+                    }
+                    else if (!gotAvailable && line.StartsWith("MemAvailable:", StringComparison.Ordinal))
+                    {
+                        available = Kilobytes(line);
+                        gotAvailable = true;
+                    }
+                    if (gotTotal && gotAvailable) break;
+                }
             }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+
             double.TryParse(FirstLine("/proc/loadavg")?.Split(' ')[0], NumberStyles.Float, CultureInfo.InvariantCulture, out load);
             if (long.TryParse(FirstLine("/proc/uptime")?.Split('.')[0], out long seconds)) uptime = seconds;
         }
@@ -275,8 +451,7 @@ public sealed class FleetTelemetryService
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
 
-        return new(LocalId, Environment.MachineName, "local", true, cpu, Math.Max(0, total - available) / 1024,
-            total / 1024, diskUsed, diskTotal, load, running, queued, 0, uptime, now);
+        return new(Math.Max(0, total - available) / 1024, total / 1024, diskUsed, diskTotal, load, uptime);
 
         static long Kilobytes(string line) =>
             long.TryParse(line.Split(' ', StringSplitOptions.RemoveEmptyEntries)[1], out var value) ? value : 0;
@@ -311,7 +486,7 @@ public sealed class FleetTelemetryService
         }
 
         // Cold first sample only: brief 25 ms delta so the first snapshot is immediately meaningful.
-        await Task.Delay(25, ct);
+        await Task.Delay(25, ct).ConfigureAwait(false);
         var end = ReadCpu();
         lock (CpuLock)
         {
@@ -351,11 +526,5 @@ public sealed class FleetTelemetryService
     {
         try { return File.ReadLines(path).FirstOrDefault(); }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return null; }
-    }
-
-    private static string[] ProcLines(string path)
-    {
-        try { return File.ReadAllLines(path); }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return []; }
     }
 }

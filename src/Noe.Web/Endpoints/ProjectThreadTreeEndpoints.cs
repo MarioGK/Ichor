@@ -1,7 +1,5 @@
-using System.Text.Json;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
-using Microsoft.AspNetCore.Http.Features;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.DependencyInjection;
 using Noe.Abstractions.Ui;
@@ -18,7 +16,7 @@ namespace Noe.Web.Endpoints;
 /// </summary>
 public static class ProjectThreadTreeEndpoints
 {
-    private const long MaxSpawnBodyBytes = 64 * 1024;
+    private const long MaxSpawnBodyBytes = NoeEndpointGuards.SmallJsonBodyLimit;
 
     public static IEndpointRouteBuilder MapNoeProjectThreadTreeEndpoints(this IEndpointRouteBuilder app)
     {
@@ -34,21 +32,21 @@ public static class ProjectThreadTreeEndpoints
 
     private static async Task<IResult> GetTreeAsync(HttpContext http, string slug)
     {
-        if (await NoeAppEndpoints.ResolveAccessAsync(http).ConfigureAwait(false) is not { } access)
-            return Results.Empty;
-        if (access.Demo)
-            return Results.Unauthorized();
+        var guard = await NoeEndpointGuards.AuthorizeAsync(http).ConfigureAwait(false);
+        if (guard.Denied is not null)
+            return guard.Denied;
 
         CancellationToken ct = http.RequestAborted;
         if (http.RequestServices.GetService<INoeProjectThreadTreeService>() is not { } service)
             return Error(StatusCodes.Status503ServiceUnavailable, "unavailable");
 
-        if (await ResolveProjectIdAsync(http.RequestServices, access.Viewer.WorkspaceId, slug, ct).ConfigureAwait(false) is not { } projectId)
+        ViewerContext viewer = guard.Access!.Viewer;
+        if (await ResolveProjectIdAsync(http.RequestServices, viewer.WorkspaceId, slug, ct).ConfigureAwait(false) is not { } projectId)
             return Error(StatusCodes.Status404NotFound, "project_not_found");
 
         try
         {
-            var tree = await service.GetTreeAsync(access.Viewer, projectId, ct).ConfigureAwait(false);
+            var tree = await service.GetTreeAsync(viewer, projectId, ct).ConfigureAwait(false);
             return tree is null
                 ? Error(StatusCodes.Status404NotFound, "project_not_found")
                 : Results.Json(tree, NoeJsonConventions.Options);
@@ -61,50 +59,26 @@ public static class ProjectThreadTreeEndpoints
 
     private static async Task<IResult> SpawnThreadAsync(HttpContext http, string slug)
     {
-        if (await NoeAppEndpoints.ResolveAccessAsync(http).ConfigureAwait(false) is not { } access)
-            return Results.Empty;
-        if (access.Demo)
-            return Results.Unauthorized();
-
-        var viewer = access.Viewer;
-        if (viewer.Role is not (WorkspaceRole.Owner or WorkspaceRole.Collaborator)
-            || !NoeAppEndpoints.HasAntiForgeryHeader(http.Request))
-            return Error(StatusCodes.Status403Forbidden, "forbidden");
-
-        if (http.Request.ContentLength > MaxSpawnBodyBytes)
-            return Error(StatusCodes.Status413PayloadTooLarge, "body_too_large");
-        if (http.Features.Get<IHttpMaxRequestBodySizeFeature>() is { IsReadOnly: false } limit)
-            limit.MaxRequestBodySize = MaxSpawnBodyBytes;
-        if (!http.Request.HasJsonContentType())
-            return Error(StatusCodes.Status415UnsupportedMediaType, "json_required");
+        var guard = await NoeEndpointGuards.AuthorizeAsync(http, requireWriteRole: true, requireCsrfOnMutation: true).ConfigureAwait(false);
+        if (guard.Denied is not null)
+            return guard.Denied;
 
         CancellationToken ct = http.RequestAborted;
-        SpawnProjectThreadRequest? body;
-        try
-        {
-            body = await http.Request.ReadFromJsonAsync<SpawnProjectThreadRequest>(NoeJsonConventions.Options, ct).ConfigureAwait(false);
-        }
-        catch (JsonException)
-        {
-            return Error(StatusCodes.Status400BadRequest, "invalid_json");
-        }
-        catch (BadHttpRequestException ex) when (ex.StatusCode == StatusCodes.Status413PayloadTooLarge)
-        {
-            return Error(StatusCodes.Status413PayloadTooLarge, "body_too_large");
-        }
-
-        if (body is null)
-            return Error(StatusCodes.Status400BadRequest, "invalid_json");
+        var (body, bodyError) = await NoeEndpointGuards.ReadJsonBodyAsync<SpawnProjectThreadRequest>(
+            http, MaxSpawnBodyBytes, NoeJsonConventions.Options, ct).ConfigureAwait(false);
+        if (bodyError is not null)
+            return bodyError;
 
         if (http.RequestServices.GetService<INoeProjectThreadTreeService>() is not { } service)
             return Error(StatusCodes.Status503ServiceUnavailable, "unavailable");
 
+        ViewerContext viewer = guard.Access!.Viewer;
         if (await ResolveProjectIdAsync(http.RequestServices, viewer.WorkspaceId, slug, ct).ConfigureAwait(false) is not { } projectId)
             return Error(StatusCodes.Status404NotFound, "project_not_found");
 
         try
         {
-            var created = await service.SpawnChildThreadAsync(viewer, projectId, body, ct).ConfigureAwait(false);
+            var created = await service.SpawnChildThreadAsync(viewer, projectId, body!, ct).ConfigureAwait(false);
             if (created is null)
                 return Error(StatusCodes.Status404NotFound, "project_not_found");
 
@@ -140,5 +114,5 @@ public static class ProjectThreadTreeEndpoints
     }
 
     private static IResult Error(int statusCode, string code) =>
-        Results.Json(new { error = code }, NoeJsonConventions.Options, statusCode: statusCode);
+        NoeEndpointGuards.JsonError(statusCode, code);
 }

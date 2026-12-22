@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using Microsoft.Data.Sqlite;
 
 namespace Noe.Data.Writers;
@@ -5,6 +6,33 @@ namespace Noe.Data.Writers;
 public sealed class SqlitePragmaConfigurator
 {
     private const string ReaderQueryOnlySql = "PRAGMA query_only=ON;";
+
+    private sealed class ReaderHandleState
+    {
+        public volatile string? AppliedSql;
+        public volatile bool Configuring;
+        public volatile bool Dirty;
+        public volatile bool AuthorizerInstalled;
+    }
+
+    // Track configured native sqlite3 handles by object identity so closed/reopened handles
+    // always receive full reader PRAGMA configuration without leaking pooled handle references.
+    private static readonly ConditionalWeakTable<SQLitePCL.sqlite3, object> ConfiguredReaderHandles = new();
+
+    // Detects any PRAGMA execution outside ConfigureReader so pooled leases that mutate PRAGMAs
+    // still get restored on the next checkout, while normal read queries stay zero-overhead.
+    private static readonly SQLitePCL.delegate_authorizer ReaderPragmaAuthorizer =
+        static (userData, actionCode, _, _, _, _) =>
+        {
+            if (actionCode == SQLitePCL.raw.SQLITE_PRAGMA &&
+                userData is ReaderHandleState state &&
+                !state.Configuring)
+            {
+                state.Dirty = true;
+            }
+
+            return SQLitePCL.raw.SQLITE_OK;
+        };
 
     private readonly string _readerSql;
     private readonly string _writerMainSql;
@@ -87,6 +115,13 @@ public sealed class SqlitePragmaConfigurator
     {
         // Bound the provider's own retry loop as well as SQLite's busy handler.
         connection.DefaultTimeout = 5;
+        if (connection.Handle is { IsInvalid: false, IsClosed: false } handle &&
+            ConfiguredReaderHandles.TryGetValue(handle, out var cached) &&
+            cached is ReaderHandleState state)
+        {
+            state.Dirty = true;
+        }
+
         string sql = (stream, migration) switch
         {
             (false, false) => _writerMainSql,
@@ -99,16 +134,68 @@ public sealed class SqlitePragmaConfigurator
 
     public void ConfigureReader(SqliteConnection connection)
     {
-        connection.DefaultTimeout = 5;
+        ArgumentNullException.ThrowIfNull(connection);
+        if (connection.Handle is { IsInvalid: false, IsClosed: false } handle)
+        {
+            ConfigureReader(connection, handle);
+            return;
+        }
+
+        if (connection.DefaultTimeout != 5)
+            connection.DefaultTimeout = 5;
         Execute(connection, _readerSql);
     }
 
     internal void ConfigureReader(SqliteConnection connection, SQLitePCL.sqlite3 handle)
     {
-        connection.DefaultTimeout = 5;
-        int rc = SQLitePCL.raw.sqlite3_exec(handle, _readerSql);
-        if (rc != SQLitePCL.raw.SQLITE_OK)
-            SqliteException.ThrowExceptionForRC(rc, handle);
+        if (connection.DefaultTimeout != 5)
+            connection.DefaultTimeout = 5;
+
+        ReaderHandleState? state = null;
+        if (ConfiguredReaderHandles.TryGetValue(handle, out var cached) && cached is ReaderHandleState existing)
+        {
+            if (existing.AuthorizerInstalled &&
+                !existing.Dirty &&
+                string.Equals(existing.AppliedSql, _readerSql, StringComparison.Ordinal))
+            {
+                return;
+            }
+
+            state = existing;
+        }
+
+        if (state is null)
+        {
+            state = new ReaderHandleState();
+            ConfiguredReaderHandles.AddOrUpdate(handle, state);
+        }
+
+        state.Configuring = true;
+        try
+        {
+            int rc = SQLitePCL.raw.sqlite3_exec(handle, _readerSql);
+            if (rc != SQLitePCL.raw.SQLITE_OK)
+                SqliteException.ThrowExceptionForRC(rc, handle);
+
+            if (!state.AuthorizerInstalled)
+            {
+                int authRc = SQLitePCL.raw.sqlite3_set_authorizer(handle, ReaderPragmaAuthorizer, state);
+                if (authRc == SQLitePCL.raw.SQLITE_OK)
+                    state.AuthorizerInstalled = true;
+            }
+
+            state.AppliedSql = _readerSql;
+            state.Dirty = false;
+        }
+        catch
+        {
+            state.Dirty = true;
+            throw;
+        }
+        finally
+        {
+            state.Configuring = false;
+        }
     }
 
     public static void Optimize(SqliteConnection connection) => Execute(connection, "PRAGMA optimize;");

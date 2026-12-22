@@ -1,19 +1,14 @@
-using Noe.Host.Hosting;
 using System.Text.Json;
 using Noe.Abstractions.Mesh;
 using Noe.Abstractions.Providers;
-using Noe.Abstractions.Queues;
-using Noe.Abstractions.Sandboxes;
 using Noe.Compaction.Transfer;
 using Noe.Contracts.Providers;
 using Noe.Execution.Admission;
-using Noe.GitHub.Ingress;
+using Noe.Host.Hosting;
 using Noe.Primitives;
 using Noe.Primitives.Serialization;
-using Noe.Sandboxes.Agent37;
 using Noe.Secrets.Service;
 using Noe.Web.Middleware;
-using Noe.Web.Pages.Onboarding;
 using Noe.Web.Projections.Live;
 
 namespace Noe.Host.Agents;
@@ -61,7 +56,7 @@ public sealed class NoeAgentChatAdapter(
     public string StatusSummary => Status().Summary;
 
     public async Task<bool> IsConfiguredAsync(WorkspaceId workspace, CancellationToken ct) =>
-        (await engine.GetReadinessAsync(workspace, ct)).ChatReady;
+        (await engine.GetReadinessAsync(workspace, ct).ConfigureAwait(false)).ChatReady;
 
     public async Task<LiveChatDispatchResult> DispatchUserMessageAsync(LiveChatTurnRequest request, CancellationToken ct)
     {
@@ -70,13 +65,13 @@ public sealed class NoeAgentChatAdapter(
             !threads.TryGetRepository(thread, out var repo) || repo != request.RepoPath ||
             repo is not null && !Directory.Exists(repo))
             return new(false, "Thread workspace unavailable.");
-        var ready = await engine.GetReadinessAsync(workspace, ct);
+        var ready = await engine.GetReadinessAsync(workspace, ct).ConfigureAwait(false);
         if (!ready.ChatReady) return new(false, Summary(ready));
 
         // Only bootstrap a persisted local UI thread. The transfer store never replaces ownership history.
         await transfers.BootstrapOwnershipAsync(new(thread, node.PeerId, OwnerEpoch.New()), authority.CurrentTerm,
-            DateTimeOffset.UtcNow, ct);
-        var epoch = await CurrentEpochAsync(thread, ct);
+            DateTimeOffset.UtcNow, ct).ConfigureAwait(false);
+        var epoch = await RuntimeControlHelpers.CurrentEpochAsync(services, ownership, thread, ct).ConfigureAwait(false);
         var files = request.Attachments is { Count: > 0 } attachments
             ? attachments.Select(a => new NoeAgentFile(a.Path, a.ContentType, a.Name)).ToArray()
             : null;
@@ -85,95 +80,33 @@ public sealed class NoeAgentChatAdapter(
             ReasoningEffort: request.ReasoningEffort, InteractionMode: request.InteractionMode);
         var command = ThreadCommand.Create(new CommandId(request.MessageId), thread, epoch, ThreadCommandKind.Turn,
             DeliveryMode.Queue, true, JsonSerializer.Serialize(payload, NoeJsonConventions.Options), DateTimeOffset.UtcNow);
-        var decision = await services.GetRequiredService<ICommandAdmissionService>().AdmitAsync(command, ct);
+        var decision = await services.GetRequiredService<ICommandAdmissionService>().AdmitAsync(command, ct).ConfigureAwait(false);
         return new(decision.Accepted, decision.Reason, decision.CommandId.Value);
     }
 
-    private ValueTask<OwnerEpoch> CurrentEpochAsync(ThreadId thread, CancellationToken ct) =>
-        services.GetRequiredService<ISqliteWriteExecutor>().ExecuteAsync((unit, _) =>
-            ValueTask.FromResult(ownership.GetOwnership(unit, thread).OwnerEpoch), ct);
+    public Task<bool> ControlThreadAsync(LiveControlActor actor, string threadId, string action, string? text, CancellationToken ct) =>
+        RuntimeControlHelpers.ControlThreadAsync(
+            services,
+            live,
+            ownership,
+            actor,
+            threadId,
+            action,
+            text,
+            getTargetAsync: (thread, _) => Task.FromResult(dispatcher.GetState(thread)?.Target),
+            getRunId: static target => target.RunId,
+            serializePayload: static (target, steerText) =>
+                JsonSerializer.Serialize(new NoeAgentCommandPayload(Text: steerText, Target: target), NoeJsonConventions.Options),
+            isIdleAsync: (thread, _) => Task.FromResult(dispatcher.GetState(thread) is { Target.RunId: null }),
+            ct);
 
-    public async Task<bool> ControlThreadAsync(LiveControlActor actor, string threadId, string action, string? text, CancellationToken ct)
-    {
-        var thread = new ThreadId(threadId);
-        var viewer = await live.ResolveControlActorAsync(actor, thread, ct);
-        if (viewer is null) return false;
-        var kind = action switch
-        {
-            "steer" when !string.IsNullOrWhiteSpace(text) => ThreadCommandKind.Steer,
-            "interrupt" or "cancel" => ThreadCommandKind.Interrupt,
-            "compact" => ThreadCommandKind.Compact,
-            _ => (ThreadCommandKind?)null,
-        };
-        if (kind is null || dispatcher.GetState(thread)?.Target is not { } target) return false;
-        if ((kind == ThreadCommandKind.Compact) != (target.RunId is null)) return false;
-
-        var delivery = kind switch
-        {
-            ThreadCommandKind.Steer => DeliveryMode.Steer,
-            ThreadCommandKind.Interrupt => DeliveryMode.Interrupt,
-            _ => DeliveryMode.Queue,
-        };
-        var payload = new NoeAgentCommandPayload(Text: text, Target: target);
-        var command = ThreadCommand.Create(CommandId.New(), thread, await CurrentEpochAsync(thread, ct), kind.Value,
-            delivery, true, JsonSerializer.Serialize(payload, NoeJsonConventions.Options), DateTimeOffset.UtcNow);
-        var admission = services.GetRequiredService<ICommandAdmissionService>();
-        var decision = await admission.AdmitAsync(command, ct);
-        if (!decision.Accepted) return false;
-        live.AuditControl(viewer, thread, action);
-        if (kind != ThreadCommandKind.Interrupt) return true;
-
-        // Takeover waits for this exact command's settled receipt and an idle thread.
-        using var wait = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        wait.CancelAfter(TimeSpan.FromSeconds(15));
-        try
-        {
-            while (true)
-            {
-                var receipt = await admission.GetReceiptAsync(command.CommandId, wait.Token);
-                if (receipt?.ResultJson is { } json)
-                {
-                    var result = JsonSerializer.Deserialize<SessionBridgeResult>(json, NoeJsonConventions.Options);
-                    return result is { Status: SessionBridgeStatus.Accepted } && result.RunId == target.RunId &&
-                        dispatcher.GetState(thread) is { Target.RunId: null };
-                }
-                await Task.Delay(50, wait.Token);
-            }
-        }
-        catch (OperationCanceledException) when (!ct.IsCancellationRequested) { return false; }
-    }
-
-    public async Task<LiveRuntimeReadiness> CheckAsync(CancellationToken ct = default)
-    {
-        ct.ThrowIfCancellationRequested();
-        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        timeout.CancelAfter(TimeSpan.FromSeconds(4));
-        async Task<bool> Probe(Func<CancellationToken, Task<bool>> check)
-        {
-            try { return await check(timeout.Token).WaitAsync(timeout.Token); }
-            catch (Exception ex) when (ex is not OutOfMemoryException && !ct.IsCancellationRequested) { return false; }
-        }
-
-        var mesh = services.GetRequiredService<IMeshProvider>();
-        var netBird = Probe(async token => mesh.Name == "netbird" && (await mesh.GetStatusAsync(token)).Connected);
-        var image = Probe(async token => services.GetService<ISandboxSnapshotPipeline>() is { } pipeline
-            && (await pipeline.ListSnapshotsAsync(null, token)).Any(s => s.CredentialFreeVerified));
-        var agentConfigured = services.GetService<Agent37ClientOptions>() is { } agentOptions &&
-            await Probe(_ => Task.FromResult(!string.IsNullOrWhiteSpace(agentOptions.ApiKeyProvider?.Invoke())));
-        var agent = Probe(async token => agentConfigured &&
-            await services.GetRequiredService<Agent37ManagementClient>().ListInstancesAsync(token) is not null);
-        var gitHubConfigured = services.GetService<GitHubAppClientOptions>()?.AppId is { Length: > 0 } &&
-            await Probe(async token => !string.IsNullOrWhiteSpace(
-                await services.GetRequiredService<IGitHubAppPrivateKeySource>().GetPrivateKeyPemAsync(token)));
-        var github = Probe(async token => gitHubConfigured &&
-            await services.GetRequiredService<IGitHubHookDeliveryApi>().ListHookDeliveriesAsync(null, 1, token) is not null);
-
-        static string State(bool configured, bool verified) =>
-            verified ? "verified" : configured ? "configured (verification failed)" : "not configured";
-
-        var checks = new OnboardingReadiness(NetBird: await netBird, Vault: services.GetRequiredService<IVaultHealthProbe>().IsReady,
-            Agent37: await agent, GitHub: await github, Sqlite: store.IsReady(), GoldenImage: await image);
-        return new(checks, IsConfigured, $"{StatusSummary} Agent 37 inventory {State(agentConfigured, checks.Agent37)}. " +
-            $"GitHub delivery API {State(gitHubConfigured, checks.GitHub)}.");
-    }
+    public Task<LiveRuntimeReadiness> CheckAsync(CancellationToken ct = default) =>
+        RuntimeControlHelpers.CheckReadinessAsync(
+            services,
+            services.GetRequiredService<IMeshProvider>(),
+            services.GetRequiredService<IVaultHealthProbe>(),
+            store,
+            IsConfigured,
+            StatusSummary,
+            ct);
 }

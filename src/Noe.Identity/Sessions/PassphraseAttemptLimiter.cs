@@ -5,19 +5,26 @@ namespace Noe.Identity.Sessions;
 /// (reset by a success), and a process-wide slot pool caps concurrent PBKDF2 work so a flood of sign-ins cannot pin
 /// every core. Unknown accounts are tracked by the same rules, so lockout never reveals whether a handle exists.
 /// </summary>
-internal sealed class PassphraseAttemptLimiter
+internal sealed class PassphraseAttemptLimiter : IDisposable
 {
     private readonly Lock _gate = new();
     private readonly Dictionary<string, Entry> _entries = new(StringComparer.Ordinal);
     private readonly SemaphoreSlim _hashSlots;
     private readonly TimeProvider _time;
     private readonly IdentitySessionOptions _options;
+    private int _disposed;
 
     public PassphraseAttemptLimiter(IdentitySessionOptions options, TimeProvider time)
     {
         _options = options;
         _time = time;
         _hashSlots = new SemaphoreSlim(options.MaxConcurrentPassphraseHashes, options.MaxConcurrentPassphraseHashes);
+    }
+
+    public void Dispose()
+    {
+        if (Interlocked.Exchange(ref _disposed, 1) == 0)
+            _hashSlots.Dispose();
     }
 
     private sealed class Entry
@@ -138,7 +145,15 @@ internal sealed class PassphraseAttemptLimiter
         public void Dispose()
         {
             if (Interlocked.Exchange(ref _released, 1) == 0)
-                slots.Release();
+            {
+                try
+                {
+                    slots.Release();
+                }
+                catch (ObjectDisposedException)
+                {
+                }
+            }
         }
     }
 }

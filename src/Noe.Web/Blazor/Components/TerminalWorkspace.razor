@@ -11,7 +11,7 @@
                 @foreach (var group in _layout.Groups)
                 {
                     var active = group.Id == _layout.ActiveGroupId;
-                    <span class="noe-termtabs__tab" data-active="@(active ? "true" : "false")">
+                    <span @key="group.Id" class="noe-termtabs__tab" data-active="@(active ? "true" : "false")">
                         <button type="button" role="tab" class="noe-termtabs__tabbtn noe-blz-mono"
                                 aria-selected="@(active ? "true" : "false")" tabindex="@(active ? 0 : -1)"
                                 aria-controls="@($"{_uid}-{group.Id}")" @onclick="() => _layout.ActivateGroup(group.Id)">

@@ -299,7 +299,30 @@ public static partial class EventTypeGuards
         }
 
         var trimmed = value.Trim();
-        return CronDescriptorRegex().IsMatch(trimmed) || FiveOrSixFieldCronRegex().IsMatch(trimmed);
+        if (trimmed[0] == '@' && CronDescriptorRegex().IsMatch(trimmed))
+        {
+            return true;
+        }
+
+        if (trimmed.Length >= 9 && ContainsWhitespace(trimmed) && FiveOrSixFieldCronRegex().IsMatch(trimmed))
+        {
+            return true;
+        }
+
+        return false;
+    }
+
+    private static bool ContainsWhitespace(ReadOnlySpan<char> text)
+    {
+        for (var i = 0; i < text.Length; i++)
+        {
+            if (char.IsWhiteSpace(text[i]))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     [GeneratedRegex(@"^@(yearly|annually|monthly|weekly|daily|midnight|hourly|reboot|every\b)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]

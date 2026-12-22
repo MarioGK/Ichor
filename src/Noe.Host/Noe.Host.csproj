@@ -10,7 +10,6 @@
     <ProjectReference Include="../Noe.Primitives/Noe.Primitives.csproj" />
     <ProjectReference Include="../Noe.Contracts/Noe.Contracts.csproj" />
     <ProjectReference Include="../Noe.Abstractions/Noe.Abstractions.csproj" />
-    <ProjectReference Include="../Noe.Upstream.Extract/Noe.Upstream.Extract.csproj" />
     <ProjectReference Include="../Noe.Data/Noe.Data.csproj" />
     <ProjectReference Include="../Noe.Queues/Noe.Queues.csproj" />
     <ProjectReference Include="../Noe.Ledger/Noe.Ledger.csproj" />
@@ -35,12 +34,9 @@
     <ProjectReference Include="../Noe.Web/Noe.Web.csproj" />
   </ItemGroup>
   <ItemGroup>
-    <PackageReference Include="Microsoft.AspNetCore.OpenApi" />
     <PackageReference Include="Tomlyn" />
     <PackageReference Include="XenoAtom.CommandLine" />
-    <PackageReference Include="XenoAtom.CommandLine.Terminal" />
-    <PackageReference Include="XenoAtom.Logging" />
-    <PackageReference Include="XenoAtom.Logging.Terminal" />
+    <PackageReference Include="XenoAtom.Glob" />
     <PackageReference Include="OpenTelemetry.Extensions.Hosting" />
     <PackageReference Include="OpenTelemetry.Exporter.OpenTelemetryProtocol" />
     <PackageReference Include="OpenTelemetry.Instrumentation.AspNetCore" />

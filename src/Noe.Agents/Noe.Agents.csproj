@@ -3,22 +3,12 @@
     <ProjectReference Include="../Noe.Primitives/Noe.Primitives.csproj" />
     <ProjectReference Include="../Noe.Contracts/Noe.Contracts.csproj" />
     <ProjectReference Include="../Noe.Abstractions/Noe.Abstractions.csproj" />
-    <ProjectReference Include="../Noe.Data/Noe.Data.csproj" />
-    <ProjectReference Include="../Noe.Queues/Noe.Queues.csproj" />
-    <ProjectReference Include="../Noe.Ledger/Noe.Ledger.csproj" />
-    <ProjectReference Include="../Noe.Policy/Noe.Policy.csproj" />
-    <ProjectReference Include="../Noe.Identity/Noe.Identity.csproj" />
     <ProjectReference Include="../Noe.Git/Noe.Git.csproj" />
-    <ProjectReference Include="../Noe.Sandboxes/Noe.Sandboxes.csproj" />
     <ProjectReference Include="../Noe.Execution/Noe.Execution.csproj" />
     <ProjectReference Include="../Noe.Providers/Noe.Providers.csproj" />
-    <ProjectReference Include="../Noe.Compaction/Noe.Compaction.csproj" />
-    <ProjectReference Include="../Noe.Registry/Noe.Registry.csproj" />
-    <ProjectReference Include="../Noe.Secrets/Noe.Secrets.csproj" />
   </ItemGroup>
   <ItemGroup>
+    <PackageReference Include="Microsoft.Data.Sqlite" />
     <PackageReference Include="SharpYaml" />
-    <PackageReference Include="JsonSchema.Net" />
-    <PackageReference Include="Microsoft.Extensions.Hosting" />
   </ItemGroup>
 </Project>

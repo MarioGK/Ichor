@@ -135,7 +135,8 @@ public static class Agent37ErrorMapper
     public static async Task<Agent37ApiException> CreateExceptionAsync(
         HttpResponseMessage response,
         Agent37ErrorPlane plane,
-        CancellationToken ct)
+        CancellationToken ct,
+        TimeProvider? timeProvider = null)
     {
         ArgumentNullException.ThrowIfNull(response);
 
@@ -145,7 +146,7 @@ public static class Agent37ErrorMapper
             body = await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
         }
 
-        TimeSpan? retryAfter = ParseRetryAfter(response.Headers.RetryAfter);
+        TimeSpan? retryAfter = ParseRetryAfter(response.Headers.RetryAfter, timeProvider);
         string? redirectLocation = response.Headers.Location?.ToString();
 
         Agent37Error error = MapResponse(response.StatusCode, body, plane, retryAfter, redirectLocation);
@@ -361,7 +362,7 @@ public static class Agent37ErrorMapper
             _ => string.Create(CultureInfo.InvariantCulture, $"http_{(int)statusCode}")
         };
 
-    private static TimeSpan? ParseRetryAfter(RetryConditionHeaderValue? retryAfter)
+    private static TimeSpan? ParseRetryAfter(RetryConditionHeaderValue? retryAfter, TimeProvider? timeProvider = null)
     {
         if (retryAfter is null)
             return null;
@@ -371,7 +372,7 @@ public static class Agent37ErrorMapper
 
         if (retryAfter.Date is { } date)
         {
-            TimeSpan remaining = date - DateTimeOffset.UtcNow;
+            TimeSpan remaining = date - (timeProvider ?? TimeProvider.System).GetUtcNow();
             return remaining < TimeSpan.Zero ? TimeSpan.Zero : remaining;
         }
 

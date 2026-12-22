@@ -81,6 +81,7 @@ public abstract class SqliteWriterActor : IAsyncDisposable
     private readonly List<TopicKey> _batchTopics = [];
     private readonly HashSet<TopicKey> _batchTopicSet = [];
     private TimeSpan _delay = SqliteWriterOptions.InitialDelay;
+    private int _lastBatchSize;
 
     public string DatabasePath { get; }
     public WriterMetrics Metrics => _diagnostics.Snapshot;
@@ -177,8 +178,10 @@ public abstract class SqliteWriterActor : IAsyncDisposable
 
     private async Task RunAsync(SqliteDatabaseLockFile owner, SqliteConnection connection)
     {
+        // Reverse disposal order: finalize prepared savepoint statements before closing SQLite and releasing the lock file.
         using var ownership = owner;
         using var database = connection;
+        using var savepoints = new SavepointStatements();
         var reader = _channel.Reader;
         using var waiter = new ChannelWaiter(reader);
         var batch = new List<IWriteItem>(_options.MaxBatchSize);
@@ -195,10 +198,13 @@ public abstract class SqliteWriterActor : IAsyncDisposable
                     }
 
                     batch.Add((IWriteItem)item);
-                    await FillAsync(batch, waiter).ConfigureAwait(false);
+                    var fillTask = FillAsync(batch, waiter);
+                    if (!fillTask.IsCompletedSuccessfully)
+                        await fillTask.ConfigureAwait(false);
+
                     while (batch.Count > 0)
                     {
-                        int processed = await CommitAsync(connection, batch).ConfigureAwait(false);
+                        int processed = await CommitAsync(connection, savepoints, batch).ConfigureAwait(false);
                         if (processed == batch.Count)
                             batch.Clear();
                         else
@@ -224,11 +230,10 @@ public abstract class SqliteWriterActor : IAsyncDisposable
         }
     }
 
-    private async ValueTask FillAsync(List<IWriteItem> batch, ChannelWaiter waiter)
+    private ValueTask FillAsync(List<IWriteItem> batch, ChannelWaiter waiter)
     {
         var reader = _channel.Reader;
         int bytes = batch[0].Bytes;
-        bool waited = false;
         while (batch.Count < _options.MaxBatchSize && bytes < _options.MaxBatchBytes)
         {
             if (reader.TryPeek(out var next))
@@ -242,28 +247,58 @@ public abstract class SqliteWriterActor : IAsyncDisposable
                 continue;
             }
 
-            if (waited || _options.MaxBatchDelay == TimeSpan.Zero || reader.Completion.IsCompleted)
+            // Avoid Task.Yield() / timer overhead on idle single-item writes; only coalesce when the previous
+            // batch saw concurrent arrival pressure (> 1 item) and coalescing is enabled.
+            if (_lastBatchSize <= 1 || _options.MaxBatchDelay == TimeSpan.Zero || reader.Completion.IsCompleted)
                 break;
 
-            waited = true;
-            if (_delay < TimeSpan.FromMilliseconds(1))
-            {
-                // Avoid rounding a sub-millisecond delay up to a full timer tick or spinning.
-                await Task.Yield();
-            }
-            else if (!await waiter.WaitToReadOrDelayAsync(_delay).ConfigureAwait(false))
-            {
+            return FillSlowAsync(batch, bytes, waiter);
+        }
+
+        // Synchronous drain (waited == false): never escalate _delay when items were already queued.
+        if (batch.Count == 1)
+            _delay = SqliteWriterOptions.InitialDelay;
+        _lastBatchSize = batch.Count;
+        return ValueTask.CompletedTask;
+    }
+
+    private async ValueTask FillSlowAsync(List<IWriteItem> batch, int bytes, ChannelWaiter waiter)
+    {
+        var reader = _channel.Reader;
+        if (_delay < TimeSpan.FromMilliseconds(1))
+        {
+            // Avoid rounding a sub-millisecond delay up to a full timer tick or spinning.
+            await Task.Yield();
+        }
+        else if (!await waiter.WaitToReadOrDelayAsync(_delay).ConfigureAwait(false))
+        {
+            if (batch.Count == 1)
+                _delay = SqliteWriterOptions.InitialDelay;
+            _lastBatchSize = batch.Count;
+            return;
+        }
+
+        while (batch.Count < _options.MaxBatchSize && bytes < _options.MaxBatchBytes)
+        {
+            if (!reader.TryPeek(out var next) || next is not IWriteItem write || bytes + write.Bytes > _options.MaxBatchBytes)
                 break;
-            }
+
+            reader.TryRead(out _); // This loop owns the only reader.
+            batch.Add(write);
+            bytes += write.Bytes;
         }
 
         if (batch.Count == 1)
             _delay = SqliteWriterOptions.InitialDelay;
         else if (batch.Count == _options.MaxBatchSize)
             _delay = TimeSpan.FromTicks(Math.Min(_options.MaxBatchDelay.Ticks, _delay.Ticks * 2));
+        _lastBatchSize = batch.Count;
     }
 
-    private async ValueTask<int> CommitAsync(SqliteConnection connection, List<IWriteItem> batch)
+    private async ValueTask<int> CommitAsync(
+        SqliteConnection connection,
+        SavepointStatements savepoints,
+        List<IWriteItem> batch)
     {
         int count = batch.Count;
         bool useSavepoint = count > 1;
@@ -295,7 +330,7 @@ public abstract class SqliteWriterActor : IAsyncDisposable
                 // isolation was lost, so the outer transaction must fail as a whole.
                 // When count == 1, outer transaction rollback provides identical isolation.
                 if (useSavepoint)
-                    SavepointSave(connection, transaction);
+                    savepoints.Save(connection, transaction);
                 try
                 {
                     write.Token.ThrowIfCancellationRequested();
@@ -306,15 +341,15 @@ public abstract class SqliteWriterActor : IAsyncDisposable
                 catch (Exception error)
                 {
                     if (useSavepoint)
-                        SavepointRollback(connection, transaction);
+                        savepoints.Rollback(connection, transaction);
                     write.Error = error;
                 }
                 finally
                 {
-                    write.DetachTopics();
+                    write.Detach();
                 }
                 if (useSavepoint)
-                    SavepointRelease(connection, transaction);
+                    savepoints.Release(connection, transaction);
 
                 if (write.Error is null)
                 {
@@ -450,42 +485,6 @@ public abstract class SqliteWriterActor : IAsyncDisposable
             _batchTopicSet.Clear();
     }
 
-    private static void SavepointSave(SqliteConnection connection, SqliteTransaction transaction)
-    {
-        if (transaction.Connection == connection && connection.Handle is { IsInvalid: false, IsClosed: false } handle)
-        {
-            int rc = SQLitePCL.raw.sqlite3_exec(handle, "SAVEPOINT noe_item;");
-            if (rc != SQLitePCL.raw.SQLITE_OK)
-                SqliteException.ThrowExceptionForRC(rc, handle);
-            return;
-        }
-        transaction.Save("noe_item");
-    }
-
-    private static void SavepointRollback(SqliteConnection connection, SqliteTransaction transaction)
-    {
-        if (transaction.Connection == connection && connection.Handle is { IsInvalid: false, IsClosed: false } handle)
-        {
-            int rc = SQLitePCL.raw.sqlite3_exec(handle, "ROLLBACK TO SAVEPOINT noe_item;");
-            if (rc != SQLitePCL.raw.SQLITE_OK)
-                SqliteException.ThrowExceptionForRC(rc, handle);
-            return;
-        }
-        transaction.Rollback("noe_item");
-    }
-
-    private static void SavepointRelease(SqliteConnection connection, SqliteTransaction transaction)
-    {
-        if (transaction.Connection == connection && connection.Handle is { IsInvalid: false, IsClosed: false } handle)
-        {
-            int rc = SQLitePCL.raw.sqlite3_exec(handle, "RELEASE SAVEPOINT noe_item;");
-            if (rc != SQLitePCL.raw.SQLITE_OK)
-                SqliteException.ThrowExceptionForRC(rc, handle);
-            return;
-        }
-        transaction.Release("noe_item");
-    }
-
     private void RecordBatch(int count)
     {
         try { _diagnostics.Batch(count); }
@@ -516,8 +515,17 @@ public abstract class SqliteWriterActor : IAsyncDisposable
         }
         catch (SqliteException error) when (error.SqliteErrorCode is 5 or 6)
         {
-            return RetryBusyCommitSlowAsync(transaction);
+            return RetryBusyCommitAsync(transaction);
         }
+    }
+
+    private async ValueTask RetryBusyCommitAsync(SqliteTransaction transaction)
+    {
+        await RetryBusySlowAsync(transaction, static tx =>
+        {
+            tx.Commit();
+            return 0;
+        }).ConfigureAwait(false);
     }
 
     // Retry transaction boundaries only. Re-running a caller's callback could repeat side effects.
@@ -525,7 +533,8 @@ public abstract class SqliteWriterActor : IAsyncDisposable
     {
         _diagnostics.Busy();
         _diagnostics.Retried();
-        await Task.Delay(Random.Shared.Next(1, (2 << 0) + 1)).ConfigureAwait(false);
+        await Task.Delay(TimeSpan.FromMilliseconds(Random.Shared.Next(1, (2 << 0) + 1)), _options.TimeProvider)
+            .ConfigureAwait(false);
         for (int retry = 1; ; retry++)
         {
             try
@@ -539,33 +548,113 @@ public abstract class SqliteWriterActor : IAsyncDisposable
                     throw;
 
                 _diagnostics.Retried();
-                await Task.Delay(Random.Shared.Next(1, (2 << retry) + 1)).ConfigureAwait(false);
+                await Task.Delay(TimeSpan.FromMilliseconds(Random.Shared.Next(1, (2 << retry) + 1)), _options.TimeProvider)
+                    .ConfigureAwait(false);
             }
         }
     }
 
-    private async ValueTask RetryBusyCommitSlowAsync(SqliteTransaction transaction)
+    /// <summary>
+    /// Reusable prepared SQLite statements for per-item savepoint isolation on the actor's single connection.
+    /// Finalized cleanly before the connection is closed.
+    /// </summary>
+    private sealed class SavepointStatements : IDisposable
     {
-        _diagnostics.Busy();
-        _diagnostics.Retried();
-        await Task.Delay(Random.Shared.Next(1, (2 << 0) + 1)).ConfigureAwait(false);
-        for (int retry = 1; ; retry++)
-        {
-            try
-            {
-                transaction.Commit();
-                return;
-            }
-            catch (SqliteException error) when (error.SqliteErrorCode is 5 or 6)
-            {
-                _diagnostics.Busy();
-                if (retry == 5)
-                    throw;
+        private SQLitePCL.sqlite3? _handle;
+        private SQLitePCL.sqlite3_stmt? _save;
+        private SQLitePCL.sqlite3_stmt? _rollback;
+        private SQLitePCL.sqlite3_stmt? _release;
 
-                _diagnostics.Retried();
-                await Task.Delay(Random.Shared.Next(1, (2 << retry) + 1)).ConfigureAwait(false);
-            }
+        public void Save(SqliteConnection connection, SqliteTransaction transaction)
+        {
+            if (TryGetStatement(connection, transaction, ref _save, "SAVEPOINT noe_item;", out var handle, out var stmt))
+                ExecuteStatement(handle, stmt);
+            else
+                transaction.Save("noe_item");
         }
+
+        public void Rollback(SqliteConnection connection, SqliteTransaction transaction)
+        {
+            if (TryGetStatement(connection, transaction, ref _rollback, "ROLLBACK TO SAVEPOINT noe_item;", out var handle, out var stmt))
+                ExecuteStatement(handle, stmt);
+            else
+                transaction.Rollback("noe_item");
+        }
+
+        public void Release(SqliteConnection connection, SqliteTransaction transaction)
+        {
+            if (TryGetStatement(connection, transaction, ref _release, "RELEASE SAVEPOINT noe_item;", out var handle, out var stmt))
+                ExecuteStatement(handle, stmt);
+            else
+                transaction.Release("noe_item");
+        }
+
+        private bool TryGetStatement(
+            SqliteConnection connection,
+            SqliteTransaction transaction,
+            ref SQLitePCL.sqlite3_stmt? stmt,
+            string sql,
+            out SQLitePCL.sqlite3 handle,
+            out SQLitePCL.sqlite3_stmt prepared)
+        {
+            if (transaction.Connection == connection && connection.Handle is { IsInvalid: false, IsClosed: false } activeHandle)
+            {
+                if (!ReferenceEquals(_handle, activeHandle))
+                {
+                    FinalizeAll();
+                    _handle = activeHandle;
+                }
+
+                if (stmt is null || stmt.IsInvalid || stmt.IsClosed)
+                {
+                    int rc = SQLitePCL.raw.sqlite3_prepare_v2(activeHandle, sql, out var nextStmt);
+                    if (rc != SQLitePCL.raw.SQLITE_OK)
+                    {
+                        nextStmt?.Dispose();
+                        SqliteException.ThrowExceptionForRC(rc, activeHandle);
+                    }
+
+                    stmt = nextStmt;
+                }
+
+                handle = activeHandle;
+                prepared = stmt!;
+                return true;
+            }
+
+            handle = null!;
+            prepared = null!;
+            return false;
+        }
+
+        private static void ExecuteStatement(SQLitePCL.sqlite3 handle, SQLitePCL.sqlite3_stmt stmt)
+        {
+            int stepRc = SQLitePCL.raw.sqlite3_step(stmt);
+            int resetRc = SQLitePCL.raw.sqlite3_reset(stmt);
+            if (stepRc != SQLitePCL.raw.SQLITE_DONE && stepRc != SQLitePCL.raw.SQLITE_OK)
+                SqliteException.ThrowExceptionForRC(stepRc, handle);
+            if (resetRc != SQLitePCL.raw.SQLITE_OK)
+                SqliteException.ThrowExceptionForRC(resetRc, handle);
+        }
+
+        private void FinalizeAll()
+        {
+            FinalizeStmt(ref _save);
+            FinalizeStmt(ref _rollback);
+            FinalizeStmt(ref _release);
+            _handle = null;
+        }
+
+        private static void FinalizeStmt(ref SQLitePCL.sqlite3_stmt? stmt)
+        {
+            var current = stmt;
+            stmt = null;
+            if (current is not null && !current.IsInvalid && !current.IsClosed)
+                _ = SQLitePCL.raw.sqlite3_finalize(current);
+            current?.Dispose();
+        }
+
+        public void Dispose() => FinalizeAll();
     }
 
     /// <summary>
@@ -758,7 +847,7 @@ public abstract class SqliteWriterActor : IAsyncDisposable
         int Bytes { get; }
         Exception? Error { get; set; }
         void Bind(SqliteConnection connection, SqliteTransaction transaction, List<TopicKey> activeTopics);
-        void DetachTopics();
+        void Detach();
         ValueTask ApplyAsync();
         void Succeed(long commitSeq);
     }
@@ -816,7 +905,15 @@ public abstract class SqliteWriterActor : IAsyncDisposable
             _activeTopics = activeTopics;
         }
 
-        public void DetachTopics() => _activeTopics = null;
+        public void Detach()
+        {
+            _activeTopics = null;
+            _connection = null;
+            // Clear transaction reference for every normal caller; retain only when the callback
+            // explicitly returned this write unit itself (e.g. transaction-identity assertions in tests).
+            if (!ReferenceEquals(_result, this))
+                _transaction = null;
+        }
 
         public void RegisterPostCommitTopic(TopicKey topic) => _activeTopics?.Add(topic);
 
@@ -849,6 +946,9 @@ public abstract class SqliteWriterActor : IAsyncDisposable
         {
             _operation = null;
             _result = default!;
+            _activeTopics = null;
+            _connection = null;
+            _transaction = null;
             if (error is OperationCanceledException canceled)
                 TrySetCanceled(canceled.CancellationToken);
             else

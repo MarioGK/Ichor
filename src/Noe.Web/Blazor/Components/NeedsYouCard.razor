@@ -1,4 +1,8 @@
 @* Inline Needs You approval / answer card (Bot stream, Home queue, project panel). *@
+@{
+    var conversationHref = ShowProject ? ConversationHref : null;
+    RecordRender(conversationHref);
+}
 <BbCard Class="noe-bbcard noe-needscard" role="article" data-kind="@Request.Kind.ToString().ToLowerInvariant()" data-urgent="@(Request.Urgent ? "true" : "false")"
         aria-labelledby="@($"ny-{_id}")" aria-busy="@(_busy ? "true" : null)">
     <BbCardHeader>
@@ -10,7 +14,7 @@
             }
             @if (ShowProject)
             {
-                <BbButton Variant="ButtonVariant.Ghost" Size="ButtonSize.Small" Class="noe-blz-touch noe-needscard__project" Href="@ConversationHref" AriaLabel="@($"Open conversation in {Request.ProjectSlug}")">
+                <BbButton Variant="ButtonVariant.Ghost" Size="ButtonSize.Small" Class="noe-blz-touch noe-needscard__project" Href="@conversationHref" AriaLabel="@($"Open conversation in {Request.ProjectSlug}")">
                     <span class="noe-truncate">@Request.ProjectSlug</span><NoeIcon Name="arrow-up-right" Size="NoeSize.Xs" />
                 </BbButton>
             }
@@ -80,12 +84,48 @@
     private bool _replyOpen;
     private bool _focusReply;
     private BbTextarea? _input;
+    private bool _hasRendered;
+    private NeedsYouSummary? _lastRequest;
+    private bool _lastHasOnReply;
+    private bool _lastShowProject;
+    private UserId? _lastViewerUserId;
+    private string? _lastConversationHref;
+    private string? _lastAnswer;
+    private bool _lastBusy;
+    private string? _lastPending;
+    private bool _lastReplyOpen;
 
     [Parameter, EditorRequired] public NeedsYouSummary Request { get; set; } = default!;
     [Parameter] public EventCallback<NeedsYouSummary> OnReply { get; set; }
     [Parameter] public bool ShowProject { get; set; }
 
     protected override IReadOnlySet<NoeStateArea>? ObservedAreas => NoAreas;
+
+    protected override bool ShouldRender() =>
+        !_hasRendered
+        || _lastRequest != Request
+        || _lastHasOnReply != OnReply.HasDelegate
+        || _lastShowProject != ShowProject
+        || _lastViewerUserId != State.Viewer?.UserId
+        || !string.Equals(_lastConversationHref, ShowProject ? ConversationHref : null, StringComparison.Ordinal)
+        || !string.Equals(_lastAnswer, _answer, StringComparison.Ordinal)
+        || _lastBusy != _busy
+        || !string.Equals(_lastPending, _pending, StringComparison.Ordinal)
+        || _lastReplyOpen != _replyOpen;
+
+    private void RecordRender(string? conversationHref)
+    {
+        _hasRendered = true;
+        _lastRequest = Request;
+        _lastHasOnReply = OnReply.HasDelegate;
+        _lastShowProject = ShowProject;
+        _lastViewerUserId = State.Viewer?.UserId;
+        _lastConversationHref = conversationHref;
+        _lastAnswer = _answer;
+        _lastBusy = _busy;
+        _lastPending = _pending;
+        _lastReplyOpen = _replyOpen;
+    }
 
     private string ConversationHref
     {

@@ -32,6 +32,7 @@ public sealed class CompiledEventScript
         Source = source;
         JavaScript = javaScript;
         ScriptSha256 = scriptSha256;
+        ManifestDigest = Hashing.CanonicalSha256Hex(meta.Raw);
         Meta = meta;
         Imports = imports;
         Prepared = prepared;
@@ -45,6 +46,9 @@ public sealed class CompiledEventScript
 
     /// <summary>sha256 (lowercase hex) of <see cref="Source"/>: the immutable <c>ScriptDigest</c> of the handler version.</summary>
     public string ScriptSha256 { get; }
+
+    /// <summary>sha256 (lowercase hex) of the canonical <c>meta</c> object captured at compile time.</summary>
+    public string ManifestDigest { get; }
 
     public HandlerMeta Meta { get; }
 
@@ -65,6 +69,7 @@ public sealed class CompiledEventScript
 public static class EventScriptCompiler
 {
     private const int MaxSourceLength = 256 * 1024;
+    private const int MaxTranspileCacheEntries = 512;
     private static readonly Lock TranspilerGate = new();
     private static readonly ConcurrentDictionary<string, string> TranspileCache = new(StringComparer.Ordinal);
     private static TsTranspiler? _transpiler;
@@ -83,7 +88,16 @@ public static class EventScriptCompiler
         // every import in the source must be allowed, not only the ones that survive transpiling.
         ScanSourceModuleSyntax(source);
         var sha = Hashing.Sha256Hex(source);
-        var js = TranspileCache.GetOrAdd(sha, static (_, ts) => Transpile(ts), source);
+        if (!TranspileCache.TryGetValue(sha, out var js))
+        {
+            js = Transpile(source);
+            if (TranspileCache.Count >= MaxTranspileCacheEntries)
+            {
+                TranspileCache.Clear();
+            }
+
+            js = TranspileCache.GetOrAdd(sha, js);
+        }
 
         Acornima.Ast.Module module;
         try

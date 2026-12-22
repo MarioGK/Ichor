@@ -23,11 +23,13 @@ public sealed record TopicConnectionRegistration(
 /// </summary>
 public sealed class TopicConnectionManager : ITopicConnectionManager, IDisposable
 {
+    private static readonly TimeSpan AutoPruneInterval = TimeSpan.FromSeconds(30);
     private readonly ConcurrentDictionary<string, ConnectionEntry> _active = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, RetainedCursor> _cursors = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, PresenceEntry> _presence = new(StringComparer.Ordinal);
     private readonly TimeProvider _timeProvider;
     private readonly TimeSpan _cursorRetention;
+    private long _lastPruneUtcTicks;
     private int _disposed;
 
     public TopicConnectionManager(TimeProvider? timeProvider = null, TopicConnectionManagerOptions? options = null)
@@ -71,9 +73,8 @@ public sealed class TopicConnectionManager : ITopicConnectionManager, IDisposabl
         ArgumentNullException.ThrowIfNull(initialTopics);
         ArgumentOutOfRangeException.ThrowIfNegative(initialCursorSeq);
 
-        PruneExpiredCursors();
-
         var now = _timeProvider.GetUtcNow();
+        PruneExpiredCursorsIfDue(now);
         var effectiveCursor = initialCursorSeq;
         if (effectiveCursor == 0 && TryGetCursor(connectionId, out var retainedSeq))
         {
@@ -262,6 +263,32 @@ public sealed class TopicConnectionManager : ITopicConnectionManager, IDisposabl
     public int PruneExpiredCursors()
     {
         var now = _timeProvider.GetUtcNow();
+        Volatile.Write(ref _lastPruneUtcTicks, now.UtcTicks);
+        return PruneExpiredCursorsCore(now);
+    }
+
+    private void PruneExpiredCursorsIfDue(DateTimeOffset now)
+    {
+        if (_cursors.IsEmpty)
+        {
+            return;
+        }
+
+        long nowTicks = now.UtcTicks;
+        long lastTicks = Volatile.Read(ref _lastPruneUtcTicks);
+        if (lastTicks != 0 && nowTicks - lastTicks < AutoPruneInterval.Ticks)
+        {
+            return;
+        }
+
+        if (Interlocked.CompareExchange(ref _lastPruneUtcTicks, nowTicks, lastTicks) == lastTicks)
+        {
+            PruneExpiredCursorsCore(now);
+        }
+    }
+
+    private int PruneExpiredCursorsCore(DateTimeOffset now)
+    {
         var pruned = 0;
         foreach (var pair in _cursors)
         {
@@ -506,7 +533,7 @@ public sealed class TopicConnectionManager : ITopicConnectionManager, IDisposabl
         {
             lock (_gate)
             {
-                return _topicsChangedCts.Token;
+                return _closed ? new CancellationToken(canceled: true) : _topicsChangedCts.Token;
             }
         }
 
@@ -618,8 +645,16 @@ public sealed class TopicConnectionManager : ITopicConnectionManager, IDisposabl
             }
 
             cursors[snapshot.ConnectionId] = new RetainedCursor(snapshot.CursorSeq, snapshot.WorkspaceId, now);
-            _connectionCts.Cancel();
-            topicsCts.Cancel();
+            // Timerless, unlinked CTS instances handed out externally must not be disposed on cancel,
+            // so callers inspecting CancellationToken.WaitHandle never hit ObjectDisposedException.
+            try
+            {
+                _connectionCts.Cancel();
+            }
+            finally
+            {
+                topicsCts.Cancel();
+            }
         }
     }
 }

@@ -10,7 +10,7 @@ public partial class BotStream
     [GeneratedRegex(
         @"(?<![\w/.-])(?:[\w.-]+/)*[\w.-]+\.(?:cs|razor|cshtml|ts|tsx|js|jsx|mjs|css|html|json|yml|yaml|md|sql|sh|csproj|slnx|py|go|rs|toml|xml|txt)(?![\w.-])",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, 250)]
-    private static partial Regex FileRefRegex();
+    internal static partial Regex FileRefRegex();
 }
 
 /// <summary>

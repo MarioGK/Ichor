@@ -9,12 +9,15 @@ public abstract class DomainCliBackend
 {
     internal NoeLocalCliBackendFactory? Local { get; set; }
 
-    internal DomainCliBackend ForDirectory(string directory)
+    internal DomainCliBackend WithLocal(NoeLocalCliBackendFactory local)
     {
         var copy = (DomainCliBackend)MemberwiseClone();
-        copy.Local = new NoeLocalCliBackendFactory(Local?.Context ?? NoeCliContext.CreateDefault(), directory);
+        copy.Local = local;
         return copy;
     }
+
+    internal DomainCliBackend ForDirectory(string directory) =>
+        WithLocal(new NoeLocalCliBackendFactory(Local?.Context ?? NoeCliContext.CreateDefault(), directory));
 }
 
 public interface IProjectCliBackend

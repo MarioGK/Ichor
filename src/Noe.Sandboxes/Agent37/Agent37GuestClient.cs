@@ -79,7 +79,7 @@ public sealed class Agent37GuestClient
         using var response = await SendGuestAsync(request, ct).ConfigureAwait(false);
 
         if (!response.IsSuccessStatusCode)
-            throw await Agent37ErrorMapper.CreateExceptionAsync(response, Agent37ErrorPlane.GuestTransport, ct).ConfigureAwait(false);
+            throw await Agent37ErrorMapper.CreateExceptionAsync(response, Agent37ErrorPlane.GuestTransport, ct, _timeProvider).ConfigureAwait(false);
 
         return true;
     }
@@ -103,7 +103,7 @@ public sealed class Agent37GuestClient
         using var readyzResponse = await SendGuestAsync(readyzRequest, ct).ConfigureAwait(false);
 
         if (readyzResponse.StatusCode is not (HttpStatusCode.OK or HttpStatusCode.ServiceUnavailable))
-            throw await Agent37ErrorMapper.CreateExceptionAsync(readyzResponse, Agent37ErrorPlane.GuestTransport, ct).ConfigureAwait(false);
+            throw await Agent37ErrorMapper.CreateExceptionAsync(readyzResponse, Agent37ErrorPlane.GuestTransport, ct, _timeProvider).ConfigureAwait(false);
 
         string body = await readyzResponse.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
         (GuestReadinessStage stage, string? blockingReason) = ParseReadyzPayload(body, readyzResponse.StatusCode);
@@ -158,7 +158,7 @@ public sealed class Agent37GuestClient
 
         using var response = await SendGuestAsync(request, ct).ConfigureAwait(false);
         if (!response.IsSuccessStatusCode)
-            throw await Agent37ErrorMapper.CreateExceptionAsync(response, Agent37ErrorPlane.GuestTransport, ct).ConfigureAwait(false);
+            throw await Agent37ErrorMapper.CreateExceptionAsync(response, Agent37ErrorPlane.GuestTransport, ct, _timeProvider).ConfigureAwait(false);
 
         return await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
     }
@@ -188,7 +188,7 @@ public sealed class Agent37GuestClient
 
         using var response = await SendGuestAsync(request, ct).ConfigureAwait(false);
         if (!response.IsSuccessStatusCode)
-            throw await Agent37ErrorMapper.CreateExceptionAsync(response, Agent37ErrorPlane.GuestTransport, ct).ConfigureAwait(false);
+            throw await Agent37ErrorMapper.CreateExceptionAsync(response, Agent37ErrorPlane.GuestTransport, ct, _timeProvider).ConfigureAwait(false);
 
         string body = await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
         Agent37ExecResponse? exec = JsonSerializer.Deserialize<Agent37ExecResponse>(body, Agent37Json.Options);
@@ -213,7 +213,7 @@ public sealed class Agent37GuestClient
         using var request = CreateSandboxEdgeRequest(HttpMethod.Get, uri);
         using var response = await SendGuestAsync(request, ct).ConfigureAwait(false);
         if (!response.IsSuccessStatusCode)
-            throw await Agent37ErrorMapper.CreateExceptionAsync(response, Agent37ErrorPlane.GuestTransport, ct).ConfigureAwait(false);
+            throw await Agent37ErrorMapper.CreateExceptionAsync(response, Agent37ErrorPlane.GuestTransport, ct, _timeProvider).ConfigureAwait(false);
 
         string body = await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
         Agent37LogsResponse? logs = JsonSerializer.Deserialize<Agent37LogsResponse>(body, Agent37Json.Options);
@@ -255,7 +255,7 @@ public sealed class Agent37GuestClient
         {
             using (response)
             {
-                throw await Agent37ErrorMapper.CreateExceptionAsync(response, Agent37ErrorPlane.GuestTransport, ct).ConfigureAwait(false);
+                throw await Agent37ErrorMapper.CreateExceptionAsync(response, Agent37ErrorPlane.GuestTransport, ct, _timeProvider).ConfigureAwait(false);
             }
         }
 

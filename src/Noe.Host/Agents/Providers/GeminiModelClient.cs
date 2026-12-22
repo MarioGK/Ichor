@@ -23,17 +23,6 @@ public sealed class GeminiModelClient : INoeModelClient, IDisposable
     // documented placeholder tells the API to skip the check for history it did not sign.
     public const string SkipThoughtSignature = "skip_thought_signature_validator";
 
-    private static readonly Lazy<SocketsHttpHandler> s_sharedHandler = new(() => new SocketsHttpHandler
-    {
-        AllowAutoRedirect = false,
-        UseCookies = false,
-        EnableMultipleHttp2Connections = true,
-        PooledConnectionLifetime = TimeSpan.FromMinutes(10),
-        PooledConnectionIdleTimeout = TimeSpan.FromMinutes(2),
-        ConnectTimeout = TimeSpan.FromSeconds(15),
-        AutomaticDecompression = DecompressionMethods.All,
-    });
-
     private readonly HttpMessageInvoker _invoker;
     private readonly NativeProviderOptions _options;
     private readonly TimeProvider _time;
@@ -46,7 +35,7 @@ public sealed class GeminiModelClient : INoeModelClient, IDisposable
     public GeminiModelClient(NativeProviderOptions? options, HttpMessageHandler? handler = null, TimeProvider? timeProvider = null)
     {
         _options = options ?? new NativeProviderOptions();
-        _invoker = new HttpMessageInvoker(handler ?? s_sharedHandler.Value, disposeHandler: false);
+        _invoker = new HttpMessageInvoker(handler ?? NativeProviderHttpPool.Shared, disposeHandler: false);
         _time = timeProvider ?? TimeProvider.System;
     }
 
@@ -95,8 +84,17 @@ public sealed class GeminiModelClient : INoeModelClient, IDisposable
             throw new NoeModelException(NoeModelErrorKind.Auth, "No Gemini API key is configured for this workspace.");
         }
 
-        var body = await GeminiWire.WriteAsync(request, ct).ConfigureAwait(false);
-        var (response, timeout) = await SendWithRetryAsync(uri, key.Trim(), body, request.FailFastOnRateLimit, ct).ConfigureAwait(false);
+        var trimmedKey = key.Trim();
+        var files = await NativeProviderHttp.ReadAttachmentFilesAsync(request, ct).ConfigureAwait(false);
+        var body = GeminiWire.Write(request, files);
+        var (response, timeout) = await NativeProviderHttp.SendWithRetryAsync(
+            _invoker,
+            _options,
+            _time,
+            () => CreateRequest(uri, trimmedKey, body),
+            (resp, token) => ReadFailureAsync(resp, trimmedKey, token),
+            ct,
+            request.FailFastOnRateLimit).ConfigureAwait(false);
         using var responseScope = response;
         using var timeoutScope = timeout;
 
@@ -108,14 +106,13 @@ public sealed class GeminiModelClient : INoeModelClient, IDisposable
         }
         catch (Exception ex) when (ex is not NoeModelException)
         {
-            throw MapStreamFailure(ex, ct);
+            throw NativeProviderHttp.MapStreamFailure(ex, _options.IdleTimeout, ct);
         }
 
         var decoder = new GeminiDecoder();
-        await using var stream = raw;
-        await using var items = SseParser.Create(stream, Parse).EnumerateAsync(timeout.Token).GetAsyncEnumerator(timeout.Token);
+        await using var bounded = new BoundedReadStream(raw, _options.MaxResponseBytes);
+        await using var items = SseParser.Create(bounded, Parse).EnumerateAsync(timeout.Token).GetAsyncEnumerator(timeout.Token);
         var pending = new List<NoeModelEvent>(4);
-        long bytes = 0;
         while (true)
         {
             bool more;
@@ -125,7 +122,7 @@ public sealed class GeminiModelClient : INoeModelClient, IDisposable
             }
             catch (Exception ex) when (ex is not NoeModelException)
             {
-                throw MapStreamFailure(ex, ct);
+                throw NativeProviderHttp.MapStreamFailure(ex, _options.IdleTimeout, ct);
             }
 
             if (!more)
@@ -139,13 +136,6 @@ public sealed class GeminiModelClient : INoeModelClient, IDisposable
                 if (data is null)
                 {
                     continue;
-                }
-
-                bytes += data.RootElement.GetRawText().Length;
-                if (bytes > _options.MaxResponseBytes)
-                {
-                    throw new NoeModelException(NoeModelErrorKind.Other,
-                        $"The model stream exceeded {_options.MaxResponseBytes / (1024 * 1024)} MB.");
                 }
 
                 decoder.Decode(data.RootElement, pending);
@@ -177,115 +167,30 @@ public sealed class GeminiModelClient : INoeModelClient, IDisposable
         return JsonDocument.ParseValue(ref reader);
     }
 
-    private async Task<(HttpResponseMessage, CancellationTokenSource)> SendWithRetryAsync(Uri uri, string key,
-        ReadOnlyMemory<byte> body, bool failFastOnRateLimit, CancellationToken ct)
+    private static HttpRequestMessage CreateRequest(Uri uri, string key, ReadOnlyMemory<byte> body)
     {
-        var attempts = Math.Max(1, _options.MaxAttempts);
-        for (var attempt = 1; ; attempt++)
+        var message = new HttpRequestMessage(HttpMethod.Post, uri)
         {
-            NoeModelException failure;
-            var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
-            timeout.CancelAfter(_options.IdleTimeout);
-            var keep = false;
-            try
-            {
-                using var message = new HttpRequestMessage(HttpMethod.Post, uri)
-                {
-                    Version = HttpVersion.Version20,
-                    VersionPolicy = HttpVersionPolicy.RequestVersionOrLower,
-                    Content = new ReadOnlyMemoryContent(body),
-                };
-                message.Content.Headers.ContentType = new MediaTypeHeaderValue("application/json") { CharSet = "utf-8" };
-                message.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("text/event-stream"));
-                message.Headers.TryAddWithoutValidation("x-goog-api-key", key);
-                var response = await _invoker.SendAsync(message, timeout.Token).ConfigureAwait(false);
-                if (response.IsSuccessStatusCode)
-                {
-                    keep = true;
-                    return (response, timeout);
-                }
-
-                using (response)
-                {
-                    failure = await ReadFailureAsync(response, key, timeout.Token).ConfigureAwait(false);
-                }
-            }
-            catch (OperationCanceledException) when (ct.IsCancellationRequested)
-            {
-                throw;
-            }
-            catch (OperationCanceledException ex)
-            {
-                failure = new NoeModelException(NoeModelErrorKind.Transient,
-                    $"The model provider did not respond within {_options.IdleTimeout.TotalSeconds:0.#}s.", inner: ex);
-            }
-            catch (HttpRequestException ex)
-            {
-                failure = new NoeModelException(NoeModelErrorKind.Transient,
-                    $"Could not reach the model provider ({ex.HttpRequestError}).", inner: ex);
-            }
-            finally
-            {
-                if (!keep)
-                {
-                    timeout.Dispose();
-                }
-            }
-
-            if ((failFastOnRateLimit && failure.Kind == NoeModelErrorKind.RateLimited) ||
-                failure.Kind is not (NoeModelErrorKind.Transient or NoeModelErrorKind.RateLimited) || attempt >= attempts)
-            {
-                throw failure;
-            }
-
-            var backoff = failure.RetryAfter is { } wait && wait > TimeSpan.Zero
-                ? wait
-                : _options.BaseRetryDelay * Math.Pow(2, attempt - 1);
-            if (backoff > _options.MaxRetryDelay)
-            {
-                if (failure.RetryAfter is not null)
-                {
-                    throw failure;
-                }
-
-                backoff = _options.MaxRetryDelay;
-            }
-
-            await Task.Delay(backoff, _time, ct).ConfigureAwait(false);
-        }
+            Version = HttpVersion.Version20,
+            VersionPolicy = HttpVersionPolicy.RequestVersionOrLower,
+            Content = new ReadOnlyMemoryContent(body),
+        };
+        message.Content.Headers.ContentType = new MediaTypeHeaderValue("application/json") { CharSet = "utf-8" };
+        message.Headers.Accept.Add(NativeProviderHttp.EventStreamMediaType);
+        message.Headers.TryAddWithoutValidation("x-goog-api-key", key);
+        return message;
     }
 
     private async Task<NoeModelException> ReadFailureAsync(HttpResponseMessage response, string key, CancellationToken ct)
     {
-        var retryAfter = response.Headers.RetryAfter is { } ra
-            ? ra.Delta ?? (ra.Date is { } d ? d - _time.GetUtcNow() : null)
-            : null;
-        string status = "", message = response.ReasonPhrase ?? "";
-        try
-        {
-            await using var stream = await response.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
-            var buffer = new byte[_options.MaxErrorBodyBytes];
-            int read = 0, n;
-            while (read < buffer.Length && (n = await stream.ReadAsync(buffer.AsMemory(read), ct).ConfigureAwait(false)) > 0)
-            {
-                read += n;
-            }
-
-            using var doc = JsonDocument.Parse(buffer.AsMemory(0, read));
-            var root = doc.RootElement.ValueKind == JsonValueKind.Array && doc.RootElement.GetArrayLength() > 0
-                ? doc.RootElement[0] : doc.RootElement;
-            if (root.ValueKind == JsonValueKind.Object && root.TryGetProperty("error", out var error) &&
-                error.ValueKind == JsonValueKind.Object)
-            {
-                status = error.TryGetProperty("status", out var s) && s.ValueKind == JsonValueKind.String ? s.GetString() ?? "" : "";
-                message = error.TryGetProperty("message", out var m) && m.ValueKind == JsonValueKind.String
-                    ? m.GetString() ?? message : message;
-            }
-        }
-        catch (Exception ex) when (ex is IOException or HttpRequestException or JsonException)
-        {
-            // The status alone classifies the failure.
-        }
+        var retryAfter = NativeProviderHttp.GetRetryAfter(response, _time);
+        var fallback = response.ReasonPhrase ?? "";
+        var (status, message) = await NativeProviderHttp.ReadFailureAsync(
+            response,
+            _options.MaxErrorBodyBytes,
+            body => ParseGeminiError(body, fallback),
+            ("", fallback),
+            ct).ConfigureAwait(false);
 
         var type = status switch
         {
@@ -298,20 +203,25 @@ public sealed class GeminiModelClient : INoeModelClient, IDisposable
         return NativeProviderErrors.Create((int)response.StatusCode, type, NativeCliErrors.Redact(message, key), retryAfter);
     }
 
-    private NoeModelException MapStreamFailure(Exception ex, CancellationToken ct) => ex switch
+    private static (string Status, string Message) ParseGeminiError(ReadOnlyMemory<byte> body, string fallback)
     {
-        OperationCanceledException when ct.IsCancellationRequested => throw new OperationCanceledException(ct),
-        OperationCanceledException => new NoeModelException(NoeModelErrorKind.Transient,
-            $"The model stream was idle for more than {_options.IdleTimeout.TotalSeconds:0.#}s.", inner: ex),
-        JsonException => new NoeModelException(NoeModelErrorKind.Other, "The model stream sent a malformed event.", inner: ex),
-        _ => new NoeModelException(NoeModelErrorKind.Transient, "The model stream was interrupted.", inner: ex),
-    };
+        using var doc = JsonDocument.Parse(body);
+        var root = doc.RootElement.ValueKind == JsonValueKind.Array && doc.RootElement.GetArrayLength() > 0
+            ? doc.RootElement[0] : doc.RootElement;
+        var error = ProviderJson.Obj(root, "error");
+        if (error.ValueKind != JsonValueKind.Object)
+        {
+            return ("", fallback);
+        }
+
+        return (ProviderJson.Str(error, "status") ?? "", ProviderJson.Str(error, "message") ?? fallback);
+    }
 }
 
 /// <summary>Serializes a <see cref="NoeModelRequest"/> as a Gemini <c>GenerateContentRequest</c>.</summary>
 internal static class GeminiWire
 {
-    public static async Task<ReadOnlyMemory<byte>> WriteAsync(NoeModelRequest request, CancellationToken ct)
+    public static ReadOnlyMemory<byte> Write(NoeModelRequest request, IReadOnlyDictionary<NoeContentPart.File, byte[]> files)
     {
         var names = new Dictionary<string, string>(StringComparer.Ordinal);
         foreach (var message in request.Messages)
@@ -326,7 +236,7 @@ internal static class GeminiWire
         }
 
         var buffer = new ArrayBufferWriter<byte>(4096);
-        await using (var w = new Utf8JsonWriter(buffer))
+        using (var w = new Utf8JsonWriter(buffer))
         {
             w.WriteStartObject();
             if (!string.IsNullOrWhiteSpace(request.SystemPrompt))
@@ -353,7 +263,7 @@ internal static class GeminiWire
                 w.WriteStartArray("parts");
                 foreach (var part in message.Parts)
                 {
-                    await WritePartAsync(w, part, names, ct).ConfigureAwait(false);
+                    WritePart(w, part, names, files);
                 }
 
                 w.WriteEndArray();
@@ -404,7 +314,8 @@ internal static class GeminiWire
         return buffer.WrittenMemory;
     }
 
-    private static async Task WritePartAsync(Utf8JsonWriter w, NoeContentPart part, Dictionary<string, string> names, CancellationToken ct)
+    private static void WritePart(Utf8JsonWriter w, NoeContentPart part, Dictionary<string, string> names,
+        IReadOnlyDictionary<NoeContentPart.File, byte[]> files)
     {
         switch (part)
         {
@@ -436,7 +347,7 @@ internal static class GeminiWire
                 w.WriteEndObject();
                 break;
             case NoeContentPart.File file:
-                var bytes = await ReadAsync(file, ct).ConfigureAwait(false);
+                var bytes = files[file];
                 w.WriteStartObject();
                 if (NativeMedia.IsText(file))
                 {
@@ -460,24 +371,6 @@ internal static class GeminiWire
                 break;
         }
     }
-
-    private static async Task<byte[]> ReadAsync(NoeContentPart.File file, CancellationToken ct)
-    {
-        try
-        {
-            if (new FileInfo(file.Path).Length > NativeMedia.MaxFileBytes)
-            {
-                throw new NoeModelException(NoeModelErrorKind.InvalidRequest,
-                    $"'{file.Name}' is larger than {NativeMedia.MaxFileBytes / (1024 * 1024)} MB.");
-            }
-
-            return await File.ReadAllBytesAsync(file.Path, ct).ConfigureAwait(false);
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        {
-            throw new NoeModelException(NoeModelErrorKind.InvalidRequest, $"'{file.Name}' could not be read.", inner: ex);
-        }
-    }
 }
 
 /// <summary>Decodes <c>GenerateContentResponse</c> chunks.</summary>
@@ -496,25 +389,27 @@ internal sealed class GeminiDecoder
             return;
         }
 
-        if (root.TryGetProperty("error", out var error) && error.ValueKind == JsonValueKind.Object)
+        if (ProviderJson.Obj(root, "error") is { ValueKind: JsonValueKind.Object } error)
         {
-            var message = error.TryGetProperty("message", out var m) && m.ValueKind == JsonValueKind.String ? m.GetString() ?? "" : "";
+            var message = ProviderJson.Str(error, "message") ?? "";
             var code = error.TryGetProperty("code", out var c) && c.ValueKind == JsonValueKind.Number ? c.GetInt32() : (int?)null;
             throw NativeProviderErrors.Create(code, "", message, null);
         }
 
         _any = true;
-        if (root.TryGetProperty("promptFeedback", out var feedback) && feedback.ValueKind == JsonValueKind.Object &&
-            feedback.TryGetProperty("blockReason", out var block) && block.ValueKind == JsonValueKind.String)
+        if (ProviderJson.Str(ProviderJson.Obj(root, "promptFeedback"), "blockReason") is not null)
         {
             _finish = "SAFETY";
         }
 
-        if (root.TryGetProperty("usageMetadata", out var usage) && usage.ValueKind == JsonValueKind.Object)
+        if (ProviderJson.Obj(root, "usageMetadata") is { ValueKind: JsonValueKind.Object } usage)
         {
-            var cached = Num(usage, "cachedContentTokenCount");
-            _usage = new NoeModelEvent.Usage(Num(usage, "promptTokenCount") + Num(usage, "toolUsePromptTokenCount"),
-                Num(usage, "candidatesTokenCount") + Num(usage, "thoughtsTokenCount"), cached, 0);
+            var cached = ProviderJson.Num(usage, "cachedContentTokenCount");
+            _usage = new NoeModelEvent.Usage(
+                ProviderJson.Num(usage, "promptTokenCount") + ProviderJson.Num(usage, "toolUsePromptTokenCount"),
+                ProviderJson.Num(usage, "candidatesTokenCount") + ProviderJson.Num(usage, "thoughtsTokenCount"),
+                cached,
+                0);
         }
 
         if (!root.TryGetProperty("candidates", out var candidates) || candidates.ValueKind != JsonValueKind.Array ||
@@ -524,9 +419,9 @@ internal sealed class GeminiDecoder
         }
 
         var candidate = candidates[0];
-        if (candidate.TryGetProperty("finishReason", out var finish) && finish.ValueKind == JsonValueKind.String)
+        if (ProviderJson.Str(candidate, "finishReason") is { } finish)
         {
-            _finish = finish.GetString();
+            _finish = finish;
         }
 
         if (!candidate.TryGetProperty("content", out var content) || !content.TryGetProperty("parts", out var parts) ||
@@ -537,17 +432,16 @@ internal sealed class GeminiDecoder
 
         foreach (var part in parts.EnumerateArray())
         {
-            if (part.TryGetProperty("functionCall", out var call) && call.ValueKind == JsonValueKind.Object)
+            if (ProviderJson.Obj(part, "functionCall") is { ValueKind: JsonValueKind.Object } call)
             {
-                var name = call.TryGetProperty("name", out var n) && n.ValueKind == JsonValueKind.String ? n.GetString() ?? "" : "";
-                var id = call.TryGetProperty("id", out var i) && i.ValueKind == JsonValueKind.String && i.GetString() is { Length: > 0 } given
+                var name = ProviderJson.Str(call, "name") ?? "";
+                var id = ProviderJson.Str(call, "id") is { Length: > 0 } given
                     ? given : $"call_{_nextCall++}_{Guid.NewGuid():N}";
                 var args = call.TryGetProperty("args", out var a) && a.ValueKind == JsonValueKind.Object ? a.GetRawText() : "{}";
                 _toolCalls = true;
                 output.Add(new NoeModelEvent.ToolCall(id, name, args));
             }
-            else if (part.TryGetProperty("text", out var text) && text.ValueKind == JsonValueKind.String &&
-                     text.GetString() is { Length: > 0 } value)
+            else if (ProviderJson.Str(part, "text") is { Length: > 0 } value)
             {
                 var thought = part.TryGetProperty("thought", out var t) && t.ValueKind == JsonValueKind.True;
                 output.Add(thought ? new NoeModelEvent.ReasoningDelta(value) : new NoeModelEvent.TextDelta(value));
@@ -576,7 +470,4 @@ internal sealed class GeminiDecoder
             _ => NoeStopReason.Other,
         }));
     }
-
-    private static long Num(JsonElement e, string name) =>
-        e.TryGetProperty(name, out var p) && p.ValueKind == JsonValueKind.Number && p.TryGetInt64(out var v) ? v : 0;
 }

@@ -66,19 +66,30 @@ public static class NoeHostBuilder
     /// <param name="config">A configuration from <see cref="NoeConfigLoader"/>; it is validated again here.</param>
     /// <param name="configure">Registers module services (<c>AddNoe*()</c>) before the container is built.</param>
     /// <exception cref="NoeConfigException"><paramref name="config"/> is invalid.</exception>
-    public static WebApplication CreateWebApplication(string[] args, NoeConfig config, Action<IServiceCollection>? configure = null)
+    public static WebApplication CreateWebApplication(string[] args, NoeConfig config, Action<IServiceCollection>? configure = null) =>
+        CreateWebApplication(args, config, configure, alreadyValidated: false, listeners: null);
+
+    internal static WebApplication CreateWebApplication(
+        string[] args,
+        NoeConfig config,
+        Action<IServiceCollection>? configure,
+        bool alreadyValidated,
+        IReadOnlyList<NoeListenerDescriptor>? listeners = null)
     {
         ArgumentNullException.ThrowIfNull(args);
         ArgumentNullException.ThrowIfNull(config);
 
-        var errors = NoeConfigValidator.Validate(config);
-        if (errors.Count > 0)
+        if (!alreadyValidated)
         {
-            throw new NoeConfigException(errors);
+            var errors = NoeConfigValidator.Validate(config);
+            if (errors.Count > 0)
+            {
+                throw new NoeConfigException(errors);
+            }
         }
 
         var paths = NoePaths.FromConfig(config);
-        var listeners = NoeListeners.Describe(config);
+        listeners ??= NoeListeners.Describe(config);
 
         var builder = WebApplication.CreateBuilder(new WebApplicationOptions
         {
@@ -187,9 +198,56 @@ public static class NoeHostBuilder
             return Environments.Production;
         }
 
-        var requested = new ConfigurationBuilder().AddCommandLine([.. args]).Build()[HostDefaults.EnvironmentKey];
+        var key = HostDefaults.EnvironmentKey;
+        string? requested = null;
+        for (var i = 0; i < args.Count; i++)
+        {
+            var arg = args[i];
+            if (string.IsNullOrEmpty(arg))
+            {
+                continue;
+            }
+
+            var span = arg.AsSpan();
+            var hasPrefix = false;
+            if (span.StartsWith("--", StringComparison.Ordinal))
+            {
+                span = span[2..];
+                hasPrefix = true;
+            }
+            else if (span[0] == '/')
+            {
+                span = span[1..];
+                hasPrefix = true;
+            }
+
+            var eq = span.IndexOf('=');
+            if (eq >= 0)
+            {
+                if (span[..eq].Equals(key, StringComparison.OrdinalIgnoreCase))
+                {
+                    requested = arg[(arg.Length - span.Length + eq + 1)..];
+                }
+            }
+            else if (hasPrefix && span.Length > 0 && i + 1 < args.Count)
+            {
+                if (span.Equals(key, StringComparison.OrdinalIgnoreCase))
+                {
+                    requested = args[++i];
+                }
+                else if (!IsSwitchToken(args[i + 1]))
+                {
+                    i++;
+                }
+            }
+        }
+
         return string.IsNullOrWhiteSpace(requested) ? Environments.Production : requested.Trim();
     }
+
+    private static bool IsSwitchToken(string? token) =>
+        !string.IsNullOrEmpty(token) &&
+        (token.StartsWith("--", StringComparison.Ordinal) || token[0] == '/');
 
     /// <summary>
     /// The published <c>wwwroot</c> next to the executable, or <see langword="null"/> in a build output, where the static

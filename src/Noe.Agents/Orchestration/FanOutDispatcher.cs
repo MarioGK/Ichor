@@ -1,5 +1,4 @@
 using System.Collections.Concurrent;
-using System.Collections.Immutable;
 using Noe.Abstractions.Agents;
 using Noe.Agents.Presets;
 using Noe.Contracts.Agents;
@@ -23,15 +22,12 @@ public sealed class FanOutDispatcher : IFanOutDispatcher
 {
     private readonly ISpecialistRegistry _specialists;
     private readonly FlashRouter _flashRouter;
-    private readonly WorktreeMutationLeaseManager _leaseManager;
-    private readonly IBranchRunner _runner;
     private readonly FanOutDispatcherOptions _options;
     private readonly ContextScopingBudget _contextBudget;
-    private readonly ForegroundReservedSemaphore? _turnSemaphore;
-    private readonly AimdConcurrencyGovernor? _aimdGovernor;
     private readonly WorktreeMutationLeaseAdapter? _leaseAdapter;
     private readonly TimeProvider _time;
-    private readonly ConcurrentDictionary<RequestId, BatchState> _batches = new();
+    private readonly FanOutBranchExecutor _branchExecutor;
+    private readonly ConcurrentDictionary<RequestId, FanOutBatchState> _batches = new();
 
     public FanOutDispatcher(
         ISpecialistRegistry specialists,
@@ -51,14 +47,18 @@ public sealed class FanOutDispatcher : IFanOutDispatcher
 
         _specialists = specialists;
         _flashRouter = flashRouter;
-        _leaseManager = leaseManager;
-        _runner = runner;
         _options = options ?? new FanOutDispatcherOptions();
         _contextBudget = new ContextScopingBudget(_options.FieldContextLimitBytes, _options.TotalContextLimitBytes);
-        _turnSemaphore = turnSemaphore;
-        _aimdGovernor = aimdGovernor;
         _leaseAdapter = leaseAdapter;
         _time = timeProvider ?? TimeProvider.System;
+        _branchExecutor = new FanOutBranchExecutor(
+            specialists,
+            leaseManager,
+            runner,
+            _options,
+            turnSemaphore,
+            aimdGovernor,
+            _time);
     }
 
     public FanOutDispatcherOptions Options => _options;
@@ -156,7 +156,7 @@ public sealed class FanOutDispatcher : IFanOutDispatcher
                 "fan_out request must contain at least one branch.");
         }
 
-        var seenBranchKeys = new HashSet<string>(StringComparer.Ordinal);
+        var seenBranchKeys = new HashSet<string>(request.Branches.Count, StringComparer.Ordinal);
         foreach (var branch in request.Branches)
         {
             if (!seenBranchKeys.Add(branch.BranchKey))
@@ -169,10 +169,8 @@ public sealed class FanOutDispatcher : IFanOutDispatcher
 
         // Validate and register batch state BEFORE releasing parent permits so invalid inputs,
         // duplicate request IDs, or disposed cancellation tokens can never leak parent permits.
-        PruneCompletedBatches(_time.GetUtcNow());
-
         using var batchCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        var batch = new BatchState(request, exec, maxCostUsd, batchCts, _time);
+        var batch = new FanOutBatchState(request, exec, maxCostUsd, batchCts, _time);
         if (!_batches.TryAdd(request.RequestId, batch))
         {
             return NoeResult<FanOutBatchSnapshot>.Failure(
@@ -192,14 +190,14 @@ public sealed class FanOutDispatcher : IFanOutDispatcher
             // Check adaptive DeepSeek prefix priming across the batch.
             var firstPlan = branchPlans[0];
             var priming = firstPlan.Routing.Priming;
-            if (priming.Prime && priming.LaunchSiblingsAfterWarmUpCompletes && branchPlans.Count > 1)
+            if (priming.Prime && priming.LaunchSiblingsAfterWarmUpCompletes && branchPlans.Length > 1)
             {
                 batch.SetPriming(triggered: true, priming.Reason);
                 batch.NotifyProgress();
 
                 // Execute the 1 warm-up sibling first before dispatching the remaining siblings.
                 var warmUpPlan = branchPlans[0];
-                var warmUpOutcome = await ExecuteBranchAsync(
+                var warmUpOutcome = await _branchExecutor.ExecuteBranchAsync(
                     batch,
                     warmUpPlan,
                     scopedContext,
@@ -207,33 +205,52 @@ public sealed class FanOutDispatcher : IFanOutDispatcher
                     isWarmUp: true,
                     batchCts.Token).ConfigureAwait(false);
 
-                var remaining = branchPlans.Skip(1).ToArray();
-                var siblingOutcomes = new List<BranchRunResult?> { warmUpOutcome.Result };
+                var remainingCount = branchPlans.Length - 1;
+                var siblingResults = new List<BranchRunResult?>(remainingCount);
 
                 // If fail-fast or budget exceeded during warm-up, cancel siblings.
-                if (ShouldShortCircuit(batch, request, exec))
+                if (FanOutBranchExecutor.ShouldShortCircuit(batch, request, exec))
                 {
-                    batch.CancelRemaining(remaining.Select(p => p.Branch.BranchKey));
+                    batch.CancelRemaining(branchPlans.AsSpan(1));
                 }
                 else
                 {
-                    var tasks = remaining
-                        .Select(plan => ExecuteBranchAsync(batch, plan, scopedContext, childDepth, isWarmUp: false, batchCts.Token))
-                        .ToArray();
+                    var tasks = new Task<FanOutBranchExecutionRecord>[remainingCount];
+                    for (var i = 0; i < remainingCount; i++)
+                    {
+                        tasks[i] = _branchExecutor.ExecuteBranchAsync(
+                            batch,
+                            branchPlans[i + 1],
+                            scopedContext,
+                            childDepth,
+                            isWarmUp: false,
+                            batchCts.Token);
+                    }
+
                     var completed = await Task.WhenAll(tasks).ConfigureAwait(false);
-                    siblingOutcomes.AddRange(completed.Select(c => c.Result));
+                    for (var i = 0; i < completed.Length; i++)
+                        siblingResults.Add(completed[i].Result);
                 }
 
-                RecordPrimingObservation(firstPlan.Routing, exec.FrozenPrefixHash, warmUpOutcome.Result, siblingOutcomes.Skip(1));
+                RecordPrimingObservation(firstPlan.Routing, exec.FrozenPrefixHash, warmUpOutcome.Result, siblingResults);
             }
             else
             {
                 batch.SetPriming(triggered: false, priming.Reason);
                 batch.NotifyProgress();
 
-                var tasks = branchPlans
-                    .Select(plan => ExecuteBranchAsync(batch, plan, scopedContext, childDepth, isWarmUp: false, batchCts.Token))
-                    .ToArray();
+                var tasks = new Task<FanOutBranchExecutionRecord>[branchPlans.Length];
+                for (var i = 0; i < branchPlans.Length; i++)
+                {
+                    tasks[i] = _branchExecutor.ExecuteBranchAsync(
+                        batch,
+                        branchPlans[i],
+                        scopedContext,
+                        childDepth,
+                        isWarmUp: false,
+                        batchCts.Token);
+                }
+
                 var completed = await Task.WhenAll(tasks).ConfigureAwait(false);
 
                 if (!string.IsNullOrWhiteSpace(exec.FrozenPrefixHash) && firstPlan.Routing.Model.IsDeepSeek)
@@ -242,14 +259,12 @@ public sealed class FanOutDispatcher : IFanOutDispatcher
                         firstPlan.Routing,
                         exec.FrozenPrefixHash,
                         primerResult: null,
-                        completed.Select(c => c.Result));
+                        completed.Select(static c => c.Result));
                 }
             }
 
             var finalSnapshot = batch.FinalizeAndBuildSnapshot();
             batch.NotifyProgress(finalSnapshot);
-            batch.DetachOnProgress();
-            PruneCompletedBatches(_time.GetUtcNow());
 
             if (finalSnapshot.BudgetExceeded)
             {
@@ -270,11 +285,13 @@ public sealed class FanOutDispatcher : IFanOutDispatcher
         }
     }
 
-    private List<BranchPlan> BuildBranchPlans(FanOutRequest request, FanOutExecutionOptions exec)
+    private FanOutBranchPlan[] BuildBranchPlans(FanOutRequest request, FanOutExecutionOptions exec)
     {
-        var plans = new List<BranchPlan>(request.Branches.Count);
-        foreach (var branch in request.Branches)
+        var count = request.Branches.Count;
+        var plans = new FanOutBranchPlan[count];
+        for (var i = 0; i < count; i++)
         {
+            var branch = request.Branches[i];
             var specialist = ResolveSpecialistContract(branch);
             var canEditRepo = specialist.RequiresWorktreeLease || branch.WritePaths.Count > 0;
             var worktreeId = ResolveBranchWorktreeId(request, exec, branch, canEditRepo);
@@ -284,13 +301,13 @@ public sealed class FanOutDispatcher : IFanOutDispatcher
             {
                 Role = RoleMapping.ToProviderRole(branch.Role),
                 Profile = branch.ProfileRef,
-                FanOutSiblings = request.Branches.Count,
+                FanOutSiblings = count,
                 FrozenPrefixHash = exec.FrozenPrefixHash,
                 WorkspaceId = exec.WorkspaceId,
                 OwnerUserId = exec.OwnerUserId,
             });
 
-            plans.Add(new BranchPlan(branch, specialist, canEditRepo, worktreeId, canonicalPath, childThreadId, routing));
+            plans[i] = new FanOutBranchPlan(i, branch, specialist, canEditRepo, worktreeId, canonicalPath, childThreadId, routing);
         }
 
         return plans;
@@ -349,331 +366,6 @@ public sealed class FanOutDispatcher : IFanOutDispatcher
         return WorktreePath.Canonicalize(Path.Combine(Path.GetTempPath(), "noe-worktree-leases", safeSegment));
     }
 
-    private async Task<BranchExecutionRecord> ExecuteBranchAsync(
-        BatchState batch,
-        BranchPlan plan,
-        ScopedContext scopedContext,
-        int depth,
-        bool isWarmUp,
-        CancellationToken batchCt)
-    {
-        var branchKey = plan.Branch.BranchKey;
-        if (batchCt.IsCancellationRequested || batch.IsShortCircuited)
-        {
-            batch.MarkCancelled(branchKey, plan.ChildThreadId, "Cancelled before start.");
-            batch.NotifyProgress();
-            return new BranchExecutionRecord(null);
-        }
-
-        SemaphoreLease? semLease = null;
-        PermitLease? aimdLease = null;
-        WorktreeMutationLease? wtLease = null;
-        using var expiry = new CancellationTokenSource(Timeout.InfiniteTimeSpan, _time);
-        using var branch = CancellationTokenSource.CreateLinkedTokenSource(batchCt, expiry.Token);
-        var renewal = Task.CompletedTask;
-
-        try
-        {
-            // Acquire concurrency permits (turn semaphore + AIMD provider governor).
-            if (_turnSemaphore is not null)
-            {
-                semLease = await _turnSemaphore.AcquireAsync(TurnPriority.Background, batchCt).ConfigureAwait(false);
-            }
-
-            if (_aimdGovernor is not null)
-            {
-                try
-                {
-                    aimdLease = await _aimdGovernor.AcquireAsync(plan.Routing.Wire.Endpoint, batchCt).ConfigureAwait(false);
-                }
-                catch
-                {
-                    semLease?.Dispose();
-                    semLease = null;
-                    throw;
-                }
-            }
-
-            // Acquire worktree lease: exclusive Write for canEditRepo, shared Read for read-only branches.
-            var leaseMode = plan.CanEditRepo ? LeaseMode.Write : LeaseMode.Read;
-            var leaseRequest = new WorktreeLeaseRequest(
-                WorktreePath: plan.CanonicalWorktreePath,
-                ThreadId: plan.ChildThreadId,
-                OwnerEpoch: batch.Request.ParentOwnerEpoch.Value,
-                Reason: $"fan_out:{batch.Request.RequestId.Value}:{branchKey}")
-            {
-                Mode = leaseMode,
-                Ttl = _options.DefaultLeaseTtl,
-            };
-
-            wtLease = await _leaseManager.AcquireAsync(
-                leaseRequest,
-                _options.WorktreeLeaseWaitTimeout,
-                batchCt).ConfigureAwait(false);
-
-            // Re-check cancellation/budget after waiting on lease.
-            if (batchCt.IsCancellationRequested || batch.IsShortCircuited)
-            {
-                batch.MarkCancelled(branchKey, plan.ChildThreadId, "Cancelled while awaiting lease.");
-                batch.NotifyProgress();
-                return new BranchExecutionRecord(null);
-            }
-
-            if (_options.DefaultBranchTimeout is { } timeout)
-                branch.CancelAfter(timeout);
-            var runToken = branch.Token;
-            renewal = RenewBranchLeaseAsync(wtLease, expiry, branch);
-
-            batch.MarkRunning(branchKey, plan.ChildThreadId);
-            batch.NotifyProgress();
-
-            BranchRunResult? lastResult = null;
-            string? retryHint = null;
-            var maxAttempts = 1 + Math.Max(0, _options.MaxMalformedPortRetries);
-            var allowedOutputs = ResolveAllowedOutputs(plan.Branch.Role, plan.Specialist);
-            var totalCost = 0m;
-            long totalIn = 0, totalOut = 0, totalCacheHit = 0, totalCacheMiss = 0;
-
-            for (var attempt = 1; attempt <= maxAttempts; attempt++)
-            {
-                var prompt = retryHint is null
-                    ? plan.Branch.Prompt
-                    : $"{plan.Branch.Prompt}\n\n[Format correction required: {retryHint}]";
-
-                // Each attempt can mutate the worktree. Fence it against expiry and takeover.
-                runToken.ThrowIfCancellationRequested();
-                wtLease = await _leaseManager.RequireValidLeaseAsync(
-                    wtLease, plan.CanonicalWorktreePath, leaseMode, runToken).ConfigureAwait(false);
-                var context = new BranchRunContext(
-                    RequestId: batch.Request.RequestId,
-                    WorkItemId: batch.Request.WorkItemId,
-                    ProjectId: batch.Request.ProjectId,
-                    Branch: plan.Branch,
-                    ThreadId: plan.ChildThreadId,
-                    WorktreeId: plan.WorktreeId,
-                    Lease: wtLease,
-                    RoutingDecision: plan.Routing,
-                    ScopedContext: scopedContext,
-                    Prompt: prompt,
-                    IsWarmUp: isWarmUp,
-                    Depth: depth,
-                    CausationDepth: batch.Request.CausationDepth,
-                    OwnerEpoch: batch.Request.ParentOwnerEpoch,
-                    Attempt: attempt,
-                    RetryHint: retryHint)
-                {
-                    LeaseManager = _leaseManager
-                };
-
-                lastResult = await _runner.RunAsync(context, runToken).ConfigureAwait(false);
-                if (lastResult is null)
-                {
-                    runToken.ThrowIfCancellationRequested();
-                    break;
-                }
-
-                totalCost += lastResult.CostUsd;
-                totalIn += lastResult.InputTokens;
-                totalOut += lastResult.OutputTokens;
-                totalCacheHit += lastResult.CacheHitTokens;
-                totalCacheMiss += lastResult.CacheMissTokens;
-
-                batch.AddUsage(
-                    lastResult.InputTokens,
-                    lastResult.OutputTokens,
-                    lastResult.CacheHitTokens,
-                    lastResult.CacheMissTokens,
-                    lastResult.CostUsd);
-
-                // A cancelled attempt can still return billable usage and exceed the cap.
-                if (batch.CheckAndTripBudget())
-                {
-                    batch.Cancel($"maxTotalCostUsd exceeded ({batch.TotalCostUsd:0.######} > {batch.MaxTotalCostUsd:0.######}).");
-                }
-                runToken.ThrowIfCancellationRequested();
-
-                if (!lastResult.Succeeded || !string.IsNullOrWhiteSpace(lastResult.ErrorMessage))
-                {
-                    break;
-                }
-
-                // Parse structured output port when OutputText is supplied without an explicit OutputPort.
-                if (lastResult.OutputPort is null && !string.IsNullOrEmpty(lastResult.OutputText))
-                {
-                    var parsed = StructuredPortParser.Parse(
-                        lastResult.OutputText,
-                        plan.Specialist.OutputPorts,
-                        allowedOutputs);
-
-                    if (parsed.Outcome == PortOutcome.MalformedPort && attempt < maxAttempts)
-                    {
-                        retryHint = parsed.Hint;
-                        continue;
-                    }
-
-                    lastResult = lastResult with
-                    {
-                        OutputPort = parsed.Outcome switch
-                        {
-                            PortOutcome.Port => parsed.Port,
-                            PortOutcome.AskingHuman => "needs_input",
-                            _ => "malformed_port",
-                        },
-                        FaultKind = lastResult.FaultKind ?? MapFault(parsed.Fault),
-                        Summary = lastResult.Summary ?? (parsed.Outcome == PortOutcome.MalformedPort ? parsed.Hint : parsed.Prose),
-                    };
-                }
-
-                break;
-            }
-
-            if (lastResult is null)
-            {
-                batch.MarkFailed(branchKey, plan.ChildThreadId, null, FaultKind.Environment, "Branch returned no result.");
-                aimdLease?.ReportOutcome(new AimdSignal(AimdSignalKind.ServerOverloaded));
-                CheckShortCircuit(batch);
-                batch.NotifyProgress();
-                return new BranchExecutionRecord(null);
-            }
-
-            var aggregated = lastResult with
-            {
-                InputTokens = totalIn,
-                OutputTokens = totalOut,
-                CacheHitTokens = totalCacheHit,
-                CacheMissTokens = totalCacheMiss,
-                CostUsd = totalCost,
-            };
-
-            await _leaseManager.RequireValidLeaseAsync(
-                wtLease, plan.CanonicalWorktreePath, leaseMode, runToken).ConfigureAwait(false);
-            runToken.ThrowIfCancellationRequested();
-            var validPort = plan.Branch.Role is not (ContractRole.Qa or ContractRole.Review)
-                || (aggregated.OutputPort is { } port && plan.Specialist.OutputPorts.Contains(port, StringComparer.Ordinal));
-            if (aggregated.Succeeded && string.IsNullOrWhiteSpace(aggregated.ErrorMessage) && validPort
-                && (aggregated.OutputPort != "pass" || aggregated.FaultKind is null))
-            {
-                aimdLease?.ReportSuccess();
-                batch.MarkCompleted(
-                    branchKey,
-                    plan.ChildThreadId,
-                    aggregated.RunId,
-                    aggregated.OutputPort,
-                    aggregated.HeadSha,
-                    aggregated.FaultKind,
-                    aggregated.Summary);
-
-                // First completion mode cancels remaining siblings immediately.
-                if (batch.Request.CompletionMode == FanOutCompletionMode.First)
-                {
-                    batch.Cancel($"First-completion branch '{branchKey}' succeeded.");
-                }
-            }
-            else
-            {
-                batch.MarkFailed(
-                    branchKey,
-                    plan.ChildThreadId,
-                    aggregated.RunId,
-                    aggregated.FaultKind ?? FaultKind.Work,
-                    aggregated.ErrorMessage ?? aggregated.Summary);
-                CheckShortCircuit(batch);
-            }
-
-            batch.NotifyProgress();
-            return new BranchExecutionRecord(aggregated);
-        }
-        catch (OperationCanceledException)
-        {
-            batch.MarkCancelled(branchKey, plan.ChildThreadId, "Branch was cancelled.");
-            batch.NotifyProgress();
-            return new BranchExecutionRecord(null);
-        }
-        catch (Exception ex)
-        {
-            batch.MarkFailed(branchKey, plan.ChildThreadId, null, FaultKind.Environment, ex.Message);
-            CheckShortCircuit(batch);
-            batch.NotifyProgress();
-            return new BranchExecutionRecord(null);
-        }
-        finally
-        {
-            try
-            {
-                await branch.CancelAsync().ConfigureAwait(false);
-                await renewal.ConfigureAwait(false);
-            }
-            finally
-            {
-                aimdLease?.Dispose();
-                semLease?.Dispose();
-                if (wtLease is not null)
-                    await _leaseManager.ReleaseAsync(wtLease, CancellationToken.None).ConfigureAwait(false);
-            }
-        }
-    }
-
-    private async Task RenewBranchLeaseAsync(
-        WorktreeMutationLease lease, CancellationTokenSource expiry, CancellationTokenSource branch)
-    {
-        try
-        {
-            while (!branch.IsCancellationRequested)
-            {
-                // A separate deadline also fences a renewal whose storage call stalls.
-                var remaining = lease.ExpiresAt - _time.GetUtcNow();
-                if (remaining <= TimeSpan.Zero)
-                {
-                    await branch.CancelAsync().ConfigureAwait(false);
-                    return;
-                }
-                expiry.CancelAfter(remaining);
-                var delay = TimeSpan.FromTicks(Math.Max(TimeSpan.TicksPerMillisecond, remaining.Ticks / 3));
-                await Task.Delay(delay, _time, branch.Token).ConfigureAwait(false);
-                lease = await _leaseManager.RenewAsync(lease, lease.OwnerEpoch,
-                    cancellationToken: branch.Token).ConfigureAwait(false);
-            }
-        }
-        catch (OperationCanceledException) when (branch.IsCancellationRequested)
-        {
-            // The branch ended or its deadline elapsed.
-        }
-        catch (Exception)
-        {
-            // A revoked lease or a failed renewal must stop the runner immediately.
-            await branch.CancelAsync().ConfigureAwait(false);
-        }
-    }
-
-    private void CheckShortCircuit(BatchState batch)
-    {
-        if (ShouldShortCircuit(batch, batch.Request, batch.ExecutionOptions))
-        {
-            batch.Cancel("FailFast triggered after branch failure.");
-        }
-    }
-
-    private static bool ShouldShortCircuit(BatchState batch, FanOutRequest request, FanOutExecutionOptions exec)
-    {
-        if (batch.BudgetExceeded)
-            return true;
-
-        if (!exec.FailFast || exec.BestEffort)
-            return false;
-
-        var failed = batch.FailedCount;
-        if (failed == 0)
-            return false;
-
-        return request.CompletionMode switch
-        {
-            FanOutCompletionMode.All => true,
-            FanOutCompletionMode.Quorum => (request.Branches.Count - failed) < (request.QuorumCount ?? request.Branches.Count),
-            FanOutCompletionMode.First => (request.Branches.Count - failed) == 0,
-            _ => true,
-        };
-    }
-
     private void RecordPrimingObservation(
         RoutingDecision routing,
         string? prefixHash,
@@ -705,33 +397,6 @@ public sealed class FanOutDispatcher : IFanOutDispatcher
             });
     }
 
-    private IReadOnlyCollection<string> ResolveAllowedOutputs(ContractRole role, SpecialistContract specialist)
-    {
-        var preset = _specialists is SpecialistRegistryService registryService
-            ? registryService.GetPreset(specialist.SpecialistKey)
-            : null;
-        if (preset is not null && preset.Outputs.Count > 0)
-            return preset.Outputs;
-
-        return role switch
-        {
-            ContractRole.Pm => ["plan", "questions", "slices"],
-            ContractRole.Coding => ["changedFiles", "testsRun"],
-            ContractRole.Qa => ["findings", "proposedTests"],
-            ContractRole.Review => ["findings"],
-            _ => [],
-        };
-    }
-
-    private static FaultKind? MapFault(BackEdgeFault? fault) => fault switch
-    {
-        BackEdgeFault.Work => FaultKind.Work,
-        BackEdgeFault.Check => FaultKind.Check,
-        BackEdgeFault.Environment => FaultKind.Environment,
-        null => null,
-        _ => null,
-    };
-
     private static async Task ReacquireParentPermitsAsync(
         SemaphoreLease? parentSemaphoreLease,
         PermitLease? parentPermitLease,
@@ -752,17 +417,6 @@ public sealed class FanOutDispatcher : IFanOutDispatcher
             throw;
         }
     }
-
-    private sealed record BranchPlan(
-        FanOutBranchSpec Branch,
-        SpecialistContract Specialist,
-        bool CanEditRepo,
-        string WorktreeId,
-        string CanonicalWorktreePath,
-        ThreadId ChildThreadId,
-        RoutingDecision Routing);
-
-    private sealed record BranchExecutionRecord(BranchRunResult? Result);
 
     private void PruneCompletedBatches(DateTimeOffset nowUtc)
     {
@@ -799,301 +453,6 @@ public sealed class FanOutDispatcher : IFanOutDispatcher
         for (var i = 0; i < toRemove; i++)
         {
             _batches.TryRemove(surviving[i].Id, out _);
-        }
-    }
-
-    private sealed class BatchState
-    {
-        private readonly Lock _gate = new();
-        private readonly CancellationTokenSource _cts;
-        private readonly TimeProvider _time;
-        private readonly Dictionary<string, FanOutBranchOutcome> _outcomes;
-        private Action<FanOutBatchSnapshot>? _onProgress;
-        private long _inputTokens;
-        private long _outputTokens;
-        private long _cacheHitTokens;
-        private long _cacheMissTokens;
-        private decimal _costUsd;
-        private bool _primingTriggered;
-        private string? _primingReason;
-        private bool _budgetExceeded;
-        private bool _shortCircuited;
-        private bool _isComplete;
-        private DateTimeOffset? _completedAtUtc;
-
-        public BatchState(
-            FanOutRequest request,
-            FanOutExecutionOptions executionOptions,
-            decimal maxTotalCostUsd,
-            CancellationTokenSource cts,
-            TimeProvider time)
-        {
-            Request = request;
-            _onProgress = executionOptions.OnProgress;
-            ExecutionOptions = executionOptions with { OnProgress = null };
-            MaxTotalCostUsd = maxTotalCostUsd;
-            _cts = cts;
-            _time = time;
-            _outcomes = request.Branches.ToDictionary(
-                b => b.BranchKey,
-                b => new FanOutBranchOutcome(
-                    b.BranchKey,
-                    new ThreadId($"{request.ParentThreadId.Value}:{b.BranchKey}"),
-                    null,
-                    FanOutBranchStatus.Pending,
-                    null,
-                    null,
-                    null,
-                    null),
-                StringComparer.Ordinal);
-        }
-
-        public FanOutRequest Request { get; }
-        public FanOutExecutionOptions ExecutionOptions { get; }
-        public decimal MaxTotalCostUsd { get; }
-
-        public bool IsShortCircuited { get { lock (_gate) return _shortCircuited; } }
-        public bool BudgetExceeded { get { lock (_gate) return _budgetExceeded; } }
-        public decimal TotalCostUsd { get { lock (_gate) return _costUsd; } }
-        public int FailedCount { get { lock (_gate) return _outcomes.Values.Count(o => o.Status == FanOutBranchStatus.Failed); } }
-        public DateTimeOffset? CompletedAtUtc { get { lock (_gate) return _completedAtUtc; } }
-
-        public void SetPriming(bool triggered, string? reason)
-        {
-            lock (_gate)
-            {
-                _primingTriggered = triggered;
-                _primingReason = reason;
-            }
-        }
-
-        public void MarkRunning(string branchKey, ThreadId threadId)
-        {
-            lock (_gate)
-            {
-                _outcomes[branchKey] = _outcomes[branchKey] with
-                {
-                    ThreadId = threadId,
-                    Status = FanOutBranchStatus.Running,
-                };
-            }
-        }
-
-        public void MarkCompleted(
-            string branchKey,
-            ThreadId threadId,
-            RunId? runId,
-            string? outputPort,
-            GitRevision? headSha,
-            FaultKind? faultKind,
-            string? summary)
-        {
-            lock (_gate)
-            {
-                _outcomes[branchKey] = new FanOutBranchOutcome(
-                    branchKey, threadId, runId, FanOutBranchStatus.Completed, outputPort, headSha, faultKind, summary);
-            }
-        }
-
-        public void MarkFailed(
-            string branchKey,
-            ThreadId threadId,
-            RunId? runId,
-            FaultKind? faultKind,
-            string? summary)
-        {
-            lock (_gate)
-            {
-                _outcomes[branchKey] = new FanOutBranchOutcome(
-                    branchKey, threadId, runId, FanOutBranchStatus.Failed, null, null, faultKind, summary);
-            }
-        }
-
-        public void MarkCancelled(string branchKey, ThreadId threadId, string? summary)
-        {
-            lock (_gate)
-            {
-                if (_outcomes[branchKey].Status is FanOutBranchStatus.Completed or FanOutBranchStatus.Failed)
-                    return;
-
-                _outcomes[branchKey] = new FanOutBranchOutcome(
-                    branchKey, threadId, null, FanOutBranchStatus.Cancelled, null, null, null, summary);
-            }
-        }
-
-        public void CancelRemaining(IEnumerable<string> branchKeys)
-        {
-            lock (_gate)
-            {
-                foreach (var key in branchKeys)
-                {
-                    if (_outcomes.TryGetValue(key, out var existing) &&
-                        existing.Status is FanOutBranchStatus.Pending or FanOutBranchStatus.Running)
-                    {
-                        _outcomes[key] = existing with { Status = FanOutBranchStatus.Cancelled, Summary = "Cancelled." };
-                    }
-                }
-            }
-        }
-
-        public void AddUsage(long inputTokens, long outputTokens, long cacheHitTokens, long cacheMissTokens, decimal costUsd)
-        {
-            lock (_gate)
-            {
-                _inputTokens += Math.Max(0, inputTokens);
-                _outputTokens += Math.Max(0, outputTokens);
-                _cacheHitTokens += Math.Max(0, cacheHitTokens);
-                _cacheMissTokens += Math.Max(0, cacheMissTokens);
-                _costUsd += Math.Max(0m, costUsd);
-            }
-        }
-
-        public bool CheckAndTripBudget()
-        {
-            lock (_gate)
-            {
-                if (_costUsd > MaxTotalCostUsd)
-                {
-                    _budgetExceeded = true;
-                    _shortCircuited = true;
-                    return true;
-                }
-
-                return false;
-            }
-        }
-
-        public void Cancel(string reason)
-        {
-            lock (_gate)
-            {
-                _shortCircuited = true;
-                foreach (var (key, outcome) in _outcomes.ToArray())
-                {
-                    if (outcome.Status == FanOutBranchStatus.Pending)
-                    {
-                        _outcomes[key] = outcome with { Status = FanOutBranchStatus.Cancelled, Summary = reason };
-                    }
-                }
-            }
-
-            try
-            {
-                _cts.Cancel();
-            }
-            catch (ObjectDisposedException)
-            {
-                // Batch already completed.
-            }
-        }
-
-        public FanOutBatchSnapshot FinalizeAndBuildSnapshot()
-        {
-            lock (_gate)
-            {
-                _isComplete = true;
-                _completedAtUtc ??= _time.GetUtcNow();
-                return BuildSnapshotLocked();
-            }
-        }
-
-        public void FinalizeIfPending()
-        {
-            lock (_gate)
-            {
-                if (_isComplete)
-                    return;
-
-                _isComplete = true;
-                _completedAtUtc ??= _time.GetUtcNow();
-            }
-        }
-
-        public void DetachOnProgress()
-        {
-            lock (_gate)
-            {
-                _onProgress = null;
-            }
-        }
-
-        public FanOutBatchSnapshot BuildSnapshot()
-        {
-            lock (_gate)
-            {
-                return BuildSnapshotLocked();
-            }
-        }
-
-        public void NotifyProgress(FanOutBatchSnapshot? snapshot = null)
-        {
-            Action<FanOutBatchSnapshot>? callback;
-            FanOutBatchSnapshot? payload = snapshot;
-            lock (_gate)
-            {
-                callback = _onProgress;
-                if (callback is not null && payload is null)
-                    payload = BuildSnapshotLocked();
-            }
-
-            if (callback is not null && payload is not null)
-            {
-                callback(payload);
-            }
-        }
-
-        private FanOutBatchSnapshot BuildSnapshotLocked()
-        {
-            var outcomes = Request.Branches
-                .Select(b => _outcomes[b.BranchKey])
-                .ToImmutableArray();
-
-            var done = outcomes.Count(o => o.Status == FanOutBranchStatus.Completed);
-            var running = outcomes.Count(o => o.Status == FanOutBranchStatus.Running);
-            var queued = outcomes.Count(o => o.Status == FanOutBranchStatus.Pending);
-            var failed = outcomes.Count(o => o.Status == FanOutBranchStatus.Failed);
-            var cancelled = outcomes.Count(o => o.Status == FanOutBranchStatus.Cancelled);
-
-            var succeeded = !_budgetExceeded && (
-                ExecutionOptions.BestEffort
-                    ? (done + failed + cancelled == outcomes.Length)
-                    : Request.CompletionMode switch
-                    {
-                        FanOutCompletionMode.All => done == outcomes.Length && failed == 0,
-                        FanOutCompletionMode.Quorum => done >= (Request.QuorumCount ?? outcomes.Length),
-                        FanOutCompletionMode.First => done >= 1,
-                        _ => false,
-                    });
-
-            var status = new FanOutBatchStatus(
-                RequestId: Request.RequestId,
-                WorkItemId: Request.WorkItemId,
-                CompletionMode: Request.CompletionMode,
-                TotalBranches: outcomes.Length,
-                CompletedBranches: done,
-                FailedBranches: failed,
-                IsComplete: _isComplete,
-                Succeeded: succeeded,
-                Branches: outcomes,
-                UpdatedAtUtc: _time.GetUtcNow());
-
-            return new FanOutBatchSnapshot(
-                RequestId: Request.RequestId,
-                WorkItemId: Request.WorkItemId,
-                Done: done,
-                Running: running,
-                Queued: queued,
-                Failed: failed,
-                Cancelled: cancelled,
-                InputTokens: _inputTokens,
-                OutputTokens: _outputTokens,
-                CacheHitTokens: _cacheHitTokens,
-                CacheMissTokens: _cacheMissTokens,
-                CostUsd: _costUsd,
-                PrimingTriggered: _primingTriggered,
-                PrimingReason: _primingReason,
-                BudgetExceeded: _budgetExceeded,
-                Status: status);
         }
     }
 }

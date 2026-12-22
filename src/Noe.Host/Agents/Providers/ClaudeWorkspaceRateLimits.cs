@@ -25,18 +25,18 @@ public sealed class ClaudeWorkspaceRateLimits(
     private sealed record AccountLimits(DateTime Stamp, Dictionary<string, WorkspaceRateWindow> Windows);
 
     public async Task<IReadOnlyList<WorkspaceRateWindow>> ReadAsync(WorkspaceId workspace, bool refresh, CancellationToken ct) =>
-        (await ReadReportAsync(workspace, refresh, ct)).Windows;
+        (await ReadReportAsync(workspace, refresh, ct).ConfigureAwait(false)).Windows;
 
     public async Task<WorkspaceQuotaReport> ReadReportAsync(WorkspaceId workspace, bool refresh, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
-        var targets = await ResolveAccountsAsync(workspace, ct);
+        var targets = await ResolveAccountsAsync(workspace, ct).ConfigureAwait(false);
         if (targets.Count == 0)
-            return await ReadAccountAsync(workspace, null, null, null, null, refresh, ct);
+            return await ReadAccountAsync(workspace, null, null, null, null, refresh, ct).ConfigureAwait(false);
 
         var multi = targets.Count > 1;
         var reports = await Task.WhenAll(targets.Select(t =>
-            ReadAccountAsync(workspace, t.AccountId, t.SubscriptionId, t.ProviderKey, multi ? t.Label : null, refresh, ct)));
+            ReadAccountAsync(workspace, t.AccountId, t.SubscriptionId, t.ProviderKey, multi ? t.Label : null, refresh, ct))).ConfigureAwait(false);
         var windows = reports.SelectMany(r => r.Windows).ToArray();
         var notes = reports.SelectMany(r => r.Notes).ToArray();
         var issues = reports.SelectMany(r => r.AllIssues).ToArray();
@@ -49,7 +49,7 @@ public sealed class ClaudeWorkspaceRateLimits(
         if (teams is null) return [];
         try
         {
-            var providers = await teams.ResolveTeamProvidersAsync(workspace, ct);
+            var providers = await teams.ResolveTeamProvidersAsync(workspace, ct).ConfigureAwait(false);
             return providers
                 .Where(p => p.Kind == TeamSubscriptionKind.ClaudeCodeCli && string.IsNullOrWhiteSpace(p.DecryptedSecret))
                 .Select(p => (p.SubscriptionId, p.ProviderKey, p.AccountId, p.DisplayName ?? p.ProviderKey))
@@ -64,7 +64,7 @@ public sealed class ClaudeWorkspaceRateLimits(
     private async Task<WorkspaceQuotaReport> ReadAccountAsync(WorkspaceId workspace, string? accountId,
         string? subscriptionId, string? providerKey, string? label, bool refresh, CancellationToken ct)
     {
-        var probed = probe is null ? ClaudeUsageReport.Empty : await probe.ReadAsync(workspace, refresh, ct, accountId);
+        var probed = probe is null ? ClaudeUsageReport.Empty : await probe.ReadAsync(workspace, refresh, ct, accountId).ConfigureAwait(false);
         var merged = new Dictionary<string, WorkspaceRateWindow>(probed.Windows, StringComparer.Ordinal);
         var plan = merged.Values.Select(w => w.Plan).FirstOrDefault(p => p is not null);
         var key = (workspace, accountId ?? "");
@@ -111,10 +111,10 @@ public sealed class ClaudeWorkspaceRateLimits(
         var key = (workspace, accountId ?? "");
         return frame =>
         {
-            if (GetString(frame, "type") != "rate_limit_event" ||
+            if (ProviderJson.Str(frame, "type") != "rate_limit_event" ||
                 !frame.TryGetProperty("rate_limit_info", out var info) ||
-                GetString(info, "rateLimitType") is not { } type ||
-                Label(type) is not { } label)
+                ProviderJson.Str(info, "rateLimitType") is not { } type ||
+                ClaudeUsageProbe.TryGetWindow(type) is not { } label)
                 return;
 
             var now = _clock.GetUtcNow();
@@ -129,8 +129,7 @@ public sealed class ClaudeWorkspaceRateLimits(
                 if (!_accounts.TryGetValue(key, out var account) || account.Stamp != stamp)
                     _accounts[key] = account = new(stamp, []);
 
-                if (info.TryGetProperty("utilization", out var utilization) &&
-                    utilization.ValueKind == JsonValueKind.Number && utilization.TryGetDouble(out var fraction) &&
+                if (ProviderJson.Double(info, "utilization") is { } fraction &&
                     fraction is >= 0 and <= 1 && (resetsAt is null || resetsAt > now))
                     account.Windows[type] = new("claude", label.Pool, label.Window, fraction * 100, resetsAt, now, label.Period);
                 else
@@ -153,22 +152,4 @@ public sealed class ClaudeWorkspaceRateLimits(
             return null;
         }
     }
-
-    private static string? GetString(JsonElement row, string key) =>
-        row.ValueKind == JsonValueKind.Object && row.TryGetProperty(key, out var value) &&
-        value.ValueKind == JsonValueKind.String ? value.GetString() : null;
-
-    private static readonly TimeSpan FiveHours = TimeSpan.FromHours(5);
-    private static readonly TimeSpan SevenDays = TimeSpan.FromDays(7);
-
-    private static (string Pool, string Window, TimeSpan? Period)? Label(string type) => type switch
-    {
-        "five_hour" => ("All models", "5-hour", FiveHours),
-        "seven_day" => ("All models", "7-day", SevenDays),
-        "seven_day_opus" => ("Opus", "7-day", SevenDays),
-        "seven_day_sonnet" => ("Sonnet", "7-day", SevenDays),
-        "seven_day_overage_included" => ("Plan models", "7-day", SevenDays),
-        "overage" => ("Extra usage", "Overage", null),
-        _ => null
-    };
 }

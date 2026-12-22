@@ -92,11 +92,15 @@
 </div>
 
 @code {
+    private static readonly IReadOnlySet<NoeStateArea> NoAreas = new HashSet<NoeStateArea>();
+
     private IReadOnlyList<SecretMetadata> _rows = [];
     private SecretId? _replacement;
     private string _name = "", _value = "", _filter = "";
     private string? _error;
     private bool _editorOpen, _loading = true, _saving;
+
+    protected override IReadOnlySet<NoeStateArea>? ObservedAreas => NoAreas;
 
     /// <summary>The empty state shows its own Add secret action, so the toolbar keeps one primary action at a time.</summary>
     private bool IsEmpty => !_loading && _rows.Count == 0 && _error is null;

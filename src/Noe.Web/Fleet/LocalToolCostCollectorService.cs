@@ -1,8 +1,8 @@
+using System.Buffers;
 using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
-using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Noe.Contracts.Ui;
@@ -24,6 +24,9 @@ public sealed class LocalToolCostCollectorService(
 {
     private const int MaxLineBytes = 1024 * 1024;
     private const int MaxDocumentBytes = 16 * MaxLineBytes;
+    private const int WriteBatchSize = 512;
+
+    private volatile bool _initialized;
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
@@ -34,13 +37,13 @@ public sealed class LocalToolCostCollectorService(
             {
                 var workspace = Environment.GetEnvironmentVariable("NOE_FLEET_SPEND_WORKSPACE");
                 await CollectOnceAsync(string.IsNullOrWhiteSpace(workspace) ? SeededIds.Workspace : new WorkspaceId(workspace),
-                    Environment.GetEnvironmentVariable("NOE_FLEET_SPEND_FEEDS"), stoppingToken);
+                    Environment.GetEnvironmentVariable("NOE_FLEET_SPEND_FEEDS"), stoppingToken).ConfigureAwait(false);
             }
             catch (Exception ex) when (!stoppingToken.IsCancellationRequested)
             {
                 logger.LogWarning("Fleet spend collection failed ({Reason}), retrying next interval", ex.GetType().Name);
             }
-        } while (await timer.WaitForNextTickAsync(stoppingToken));
+        } while (await timer.WaitForNextTickAsync(stoppingToken).ConfigureAwait(false));
     }
 
     public async Task<int> CollectOnceAsync(WorkspaceId workspace, string? feeds = null, CancellationToken ct = default)
@@ -49,7 +52,6 @@ public sealed class LocalToolCostCollectorService(
             ? [Path.Combine(store.DataDirectory, "fleet-feeds")]
             : feeds.Split([Path.PathSeparator, ';', ','], StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
         int count = 0;
-        bool initialized = false;
         foreach (var path in paths)
         {
             try
@@ -61,21 +63,8 @@ public sealed class LocalToolCostCollectorService(
                     if (Path.GetExtension(file).ToLowerInvariant() is not (".jsonl" or ".ndjson" or ".json")) continue;
                     try
                     {
-                        if (!initialized)
-                        {
-                            // RecordSpendAsync commits before it publishes. A unique import reference closes
-                            // the crash window before checkpointing, including failures in event delivery.
-                            store.Write(db => db.Execute("""
-                                CREATE TABLE IF NOT EXISTS app_fleet_feed_offsets(
-                                    workspace_id TEXT NOT NULL, path TEXT NOT NULL, offset_bytes INTEGER NOT NULL,
-                                    tail TEXT NOT NULL, PRIMARY KEY(workspace_id,path)
-                                ) STRICT;
-                                CREATE UNIQUE INDEX IF NOT EXISTS app_fleet_import_ref ON app_fleet_spend(workspace_id,thread_ref)
-                                    WHERE thread_ref GLOB 'noe-feed:v1:*';
-                                """));
-                            initialized = true;
-                        }
-                        count += await ImportAsync(workspace, Path.GetFullPath(file), ct);
+                        EnsureInitialized();
+                        count += await ImportAsync(workspace, Path.GetFullPath(file), ct).ConfigureAwait(false);
                     }
                     catch (Exception ex) when (!ct.IsCancellationRequested)
                     {
@@ -91,6 +80,22 @@ public sealed class LocalToolCostCollectorService(
         return count;
     }
 
+    private void EnsureInitialized()
+    {
+        if (_initialized) return;
+        // A unique import reference closes the crash window before checkpointing,
+        // including failures in event delivery.
+        store.Write(db => db.Execute("""
+            CREATE TABLE IF NOT EXISTS app_fleet_feed_offsets(
+                workspace_id TEXT NOT NULL, path TEXT NOT NULL, offset_bytes INTEGER NOT NULL,
+                tail TEXT NOT NULL, PRIMARY KEY(workspace_id,path)
+            ) STRICT;
+            CREATE UNIQUE INDEX IF NOT EXISTS app_fleet_import_ref ON app_fleet_spend(workspace_id,thread_ref)
+                WHERE thread_ref GLOB 'noe-feed:v1:*';
+            """));
+        _initialized = true;
+    }
+
     private async Task<int> ImportAsync(WorkspaceId workspace, string path, CancellationToken ct)
     {
         await using var stream = new FileStream(path, FileMode.Open, FileAccess.Read,
@@ -99,17 +104,20 @@ public sealed class LocalToolCostCollectorService(
             SELECT offset_bytes,tail FROM app_fleet_feed_offsets WHERE workspace_id=$0 AND path=$1
             """, r => (Offset: r.GetInt64(0), Tail: r.GetString(1)), workspace.Value, path).SingleOrDefault());
         long end = stream.Length;
-        long offset = bookmark.Offset <= end && bookmark.Tail == Tail(stream, bookmark.Offset) ? bookmark.Offset : 0;
+        long offset = bookmark.Tail is not null && bookmark.Offset <= end
+            && bookmark.Tail == await TailAsync(stream, bookmark.Offset, ct).ConfigureAwait(false)
+            ? bookmark.Offset : 0;
         if (offset == end) return 0;
 
         int imported = 0;
+        var batch = new List<FleetTelemetryService.NormalizedSpend>(64);
         if (Path.GetExtension(path).Equals(".json", StringComparison.OrdinalIgnoreCase))
         {
             if (end > MaxDocumentBytes) throw new InvalidDataException();
             var bytes = new byte[(int)end];
             stream.Position = 0;
-            await stream.ReadExactlyAsync(bytes, ct);
-            imported = await ImportDocumentAsync(workspace, path, 0, bytes, ct);
+            await stream.ReadExactlyAsync(bytes, ct).ConfigureAwait(false);
+            imported += ParseDocumentIntoBatch(workspace, path, 0, bytes, batch, ct);
             offset = end;
         }
         else
@@ -120,7 +128,7 @@ public sealed class LocalToolCostCollectorService(
             long cursor = offset;
             while (cursor < end)
             {
-                int read = await stream.ReadAsync(buffer.AsMemory(0, (int)Math.Min(buffer.Length, end - cursor)), ct);
+                int read = await stream.ReadAsync(buffer.AsMemory(0, (int)Math.Min(buffer.Length, end - cursor)), ct).ConfigureAwait(false);
                 if (read == 0) break;
                 for (int start = 0; start < read;)
                 {
@@ -134,7 +142,7 @@ public sealed class LocalToolCostCollectorService(
                     {
                         if (line.Length > MaxLineBytes) throw new InvalidDataException();
                         if (line.Length != 0)
-                            imported += await ImportDocumentAsync(workspace, path, offset, line.GetBuffer().AsMemory(0, (int)line.Length), ct);
+                            imported += ParseDocumentIntoBatch(workspace, path, offset, line.GetBuffer().AsMemory(0, (int)line.Length), batch, ct);
                     }
                     catch (Exception ex) when (ex is JsonException or InvalidDataException)
                     {
@@ -149,30 +157,42 @@ public sealed class LocalToolCostCollectorService(
             }
         }
 
-        var tail = Tail(stream, offset);
-        store.Write(db => db.Execute("""
-            INSERT INTO app_fleet_feed_offsets VALUES($0,$1,$2,$3)
-            ON CONFLICT(workspace_id,path) DO UPDATE SET offset_bytes=excluded.offset_bytes,tail=excluded.tail
-            """, workspace.Value, path, offset, tail));
+        var tail = await TailAsync(stream, offset, ct).ConfigureAwait(false);
+        imported += telemetry.RecordImportedSpendChunk(workspace, batch, (path, offset, tail));
+        batch.Clear();
+        if (imported > 0)
+            await telemetry.PublishUpdatedAsync(workspace).ConfigureAwait(false);
         return imported;
     }
 
-    private static string Tail(FileStream stream, long offset)
+    private static async ValueTask<string> TailAsync(FileStream stream, long offset, CancellationToken ct)
     {
-        Span<byte> bytes = stackalloc byte[(int)Math.Min(offset, 256)];
-        stream.Position = offset - bytes.Length;
-        stream.ReadExactly(bytes);
-        return Convert.ToHexString(SHA256.HashData(bytes));
+        int length = (int)Math.Min(offset, 256);
+        if (length == 0)
+            return Convert.ToHexString(SHA256.HashData(ReadOnlySpan<byte>.Empty));
+
+        byte[] rented = ArrayPool<byte>.Shared.Rent(length);
+        try
+        {
+            Memory<byte> slice = rented.AsMemory(0, length);
+            stream.Position = offset - length;
+            await stream.ReadExactlyAsync(slice, ct).ConfigureAwait(false);
+            return Convert.ToHexString(SHA256.HashData(slice.Span));
+        }
+        finally
+        {
+            ArrayPool<byte>.Shared.Return(rented);
+        }
     }
 
-    private async Task<int> ImportDocumentAsync(WorkspaceId workspace, string path, long offset,
-        ReadOnlyMemory<byte> bytes, CancellationToken ct)
+    private int ParseDocumentIntoBatch(WorkspaceId workspace, string path, long offset,
+        ReadOnlyMemory<byte> bytes, List<FleetTelemetryService.NormalizedSpend> batch, CancellationToken ct)
     {
         if (bytes.Span.StartsWith(Encoding.UTF8.Preamble)) bytes = bytes[Encoding.UTF8.Preamble.Length..];
         using var document = JsonDocument.Parse(bytes);
         var root = document.RootElement;
         IEnumerable<JsonElement> items = root.ValueKind == JsonValueKind.Array ? root.EnumerateArray() : [root];
-        int index = 0, count = 0;
+        int index = 0, flushed = 0;
         foreach (var item in items)
         {
             ct.ThrowIfCancellationRequested();
@@ -185,16 +205,19 @@ public sealed class LocalToolCostCollectorService(
                 var identity = FormattableString.Invariant($"{path}\n{offset}\n{ordinal}\n{item.GetRawText()}");
                 var reference = "noe-feed:v1:" + Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(identity)));
                 if (request.ThreadRef is { Length: > 0 } thread) reference += ":" + thread;
-                await telemetry.RecordSpendAsync(workspace, request with { ThreadRef = reference }, ct);
-                count++;
+                batch.Add(telemetry.NormalizeSpend(request with { ThreadRef = reference }));
+                if (batch.Count >= WriteBatchSize)
+                {
+                    flushed += telemetry.RecordImportedSpendChunk(workspace, batch);
+                    batch.Clear();
+                }
             }
-            catch (SqliteException ex) when (ex.SqliteExtendedErrorCode == 2067) { } // Already committed.
             catch (Exception ex) when (ex is JsonException or LiveCommandException or FormatException or OverflowException)
             {
                 logger.LogWarning("Skipping invalid fleet spend at byte {Offset}, item {Item} in {File}", offset, ordinal, Path.GetFileName(path));
             }
         }
-        return count;
+        return flushed;
     }
 
     private static RecordExternalSpendRequest Parse(JsonElement item)

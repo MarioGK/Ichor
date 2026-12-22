@@ -114,6 +114,14 @@ public sealed class CommitNotifier : ICommitNotifier, ICommitSequenceSource
         }
     }
 
+    private sealed class TopicEntry
+    {
+        public TopicKey Key;
+        public long LatestSeq;
+        public TopicEntry? Prev; // closer to MRU head
+        public TopicEntry? Next; // closer to LRU tail
+    }
+
     private struct WaiterBucket
     {
         public Waiter? Single;
@@ -240,6 +248,15 @@ public sealed class CommitNotifier : ICommitNotifier, ICommitSequenceSource
     private sealed class Waiter(CommitNotifier owner, CompiledTopicSet topics, long afterSeq)
         : TaskCompletionSource<long>(TaskCreationOptions.RunContinuationsAsynchronously)
     {
+        // Lock-free 4-state handoff for CancellationTokenRegistration between WaitAsync and completion:
+        // 0 = Initial, 1 = Writing, 2 = Stored, 3 = Done, 4 = DoneWhileWriting.
+        // Eliminates the second lock(_gate) on every cancelable WaitAsync call.
+        private const int RegInitial = 0;
+        private const int RegWriting = 1;
+        private const int RegStored = 2;
+        private const int RegDone = 3;
+        private const int RegDoneWhileWriting = 4;
+
         public readonly CommitNotifier Owner = owner;
         public readonly CompiledTopicSet Topics = topics;
         public readonly long AfterSeq = afterSeq;
@@ -249,17 +266,75 @@ public sealed class CommitNotifier : ICommitNotifier, ICommitSequenceSource
         public Waiter? NextToNotify;
         public bool IsDetached;
 
+        private int _regState;
         private CancellationTokenRegistration _registration;
 
-        public void SetRegistration(CancellationTokenRegistration registration) => _registration = registration;
+        public bool IsDone => Volatile.Read(ref _regState) >= RegDone;
 
-        public void ClearRegistration() => _registration = default;
+        public bool IsCompleted => Task.IsCompleted;
+
+        public void AttachRegistration(CancellationTokenRegistration registration)
+        {
+            if (Interlocked.CompareExchange(ref _regState, RegWriting, RegInitial) != RegInitial)
+            {
+                registration.Unregister();
+                return;
+            }
+
+            _registration = registration;
+
+            if (Interlocked.CompareExchange(ref _regState, RegStored, RegWriting) != RegWriting)
+            {
+                // Completion arrived while we were storing _registration and handed cleanup back to us.
+                _registration = default;
+                registration.Unregister();
+            }
+        }
 
         public void CompleteSuccess(long commitSeq)
         {
-            _registration.Unregister();
-            _registration = default;
+            ReleaseRegistration();
             TrySetResult(commitSeq);
+        }
+
+        public void CompleteCanceled(CancellationToken token)
+        {
+            ReleaseRegistration();
+            TrySetCanceled(token);
+        }
+
+        private void ReleaseRegistration()
+        {
+            int state = Volatile.Read(ref _regState);
+            while (true)
+            {
+                if (state == RegInitial)
+                {
+                    if (Interlocked.CompareExchange(ref _regState, RegDone, RegInitial) == RegInitial)
+                        return;
+                }
+                else if (state == RegWriting)
+                {
+                    if (Interlocked.CompareExchange(ref _regState, RegDoneWhileWriting, RegWriting) == RegWriting)
+                        return;
+                }
+                else if (state == RegStored)
+                {
+                    if (Interlocked.CompareExchange(ref _regState, RegDone, RegStored) == RegStored)
+                    {
+                        var reg = _registration;
+                        _registration = default;
+                        reg.Unregister();
+                        return;
+                    }
+                }
+                else
+                {
+                    return;
+                }
+
+                state = Volatile.Read(ref _regState);
+            }
         }
     }
 
@@ -267,8 +342,9 @@ public sealed class CommitNotifier : ICommitNotifier, ICommitSequenceSource
     // evicting a topic cannot detach a waiter or wake it for an unrelated publication.
     private const int HistoryLimit = 4096;
     private readonly Lock _gate = new();
-    private readonly Dictionary<TopicKey, long> _topics = [];
-    private readonly Queue<TopicKey> _order = new();
+    private readonly Dictionary<TopicKey, TopicEntry> _topics = [];
+    private TopicEntry? _lruHead;
+    private TopicEntry? _lruTail;
     private readonly Dictionary<TopicKey, WaiterBucket> _exact = [];
     private readonly Dictionary<string, PrefixNode> _prefixNodes = new(StringComparer.Ordinal);
     private readonly Queue<string> _prefixEvictionQueue = new();
@@ -304,30 +380,13 @@ public sealed class CommitNotifier : ICommitNotifier, ICommitSequenceSource
         {
             ObserveSequence(commitSeq);
             if (commitSeq > _latestPublished)
-                _latestPublished = commitSeq;
+                Volatile.Write(ref _latestPublished, commitSeq);
 
             bool hasPrefixes = _prefixNodes.Count > 0;
 
             foreach (var topic in topics)
             {
-                ref long existingSeq = ref CollectionsMarshal.GetValueRefOrNullRef(_topics, topic);
-                if (!Unsafe.IsNullRef(ref existingSeq))
-                {
-                    if (commitSeq > existingSeq)
-                        existingSeq = commitSeq;
-                }
-                else
-                {
-                    if (_order.Count == HistoryLimit)
-                    {
-                        _topics.Remove(_order.Dequeue(), out long evicted);
-                        if (evicted > _evictedThrough)
-                            _evictedThrough = evicted;
-                    }
-
-                    _topics.Add(topic, commitSeq);
-                    _order.Enqueue(topic);
-                }
+                RecordTopicPublishUnlocked(topic, commitSeq);
 
                 ref var exactBucket = ref CollectionsMarshal.GetValueRefOrNullRef(_exact, topic);
                 if (!Unsafe.IsNullRef(ref exactBucket))
@@ -363,6 +422,68 @@ public sealed class CommitNotifier : ICommitNotifier, ICommitSequenceSource
         }
     }
 
+    private void RecordTopicPublishUnlocked(TopicKey topic, long commitSeq)
+    {
+        if (_topics.TryGetValue(topic, out var existing))
+        {
+            if (commitSeq > existing.LatestSeq)
+                existing.LatestSeq = commitSeq;
+            MoveToHeadUnlocked(existing);
+            return;
+        }
+
+        if (_topics.Count == HistoryLimit)
+        {
+            // Evict least-recently-published topic (LRU tail) rather than FIFO, preventing hot topics
+            // from jumping _evictedThrough and triggering spurious wakeups for unrelated subscribers.
+            var evicted = _lruTail!;
+            _topics.Remove(evicted.Key);
+            if (evicted.LatestSeq > _evictedThrough)
+                _evictedThrough = evicted.LatestSeq;
+
+            evicted.Key = topic;
+            evicted.LatestSeq = commitSeq;
+            MoveToHeadUnlocked(evicted);
+            _topics.Add(topic, evicted);
+            return;
+        }
+
+        var entry = new TopicEntry { Key = topic, LatestSeq = commitSeq };
+        AddAtHeadUnlocked(entry);
+        _topics.Add(topic, entry);
+    }
+
+    private void AddAtHeadUnlocked(TopicEntry entry)
+    {
+        entry.Prev = null;
+        entry.Next = _lruHead;
+        if (_lruHead is not null)
+            _lruHead.Prev = entry;
+        else
+            _lruTail = entry;
+        _lruHead = entry;
+    }
+
+    private void MoveToHeadUnlocked(TopicEntry entry)
+    {
+        if (ReferenceEquals(entry, _lruHead))
+            return;
+
+        var prev = entry.Prev;
+        var next = entry.Next;
+        if (prev is not null)
+            prev.Next = next;
+        if (next is not null)
+            next.Prev = prev;
+        else
+            _lruTail = prev;
+
+        entry.Prev = null;
+        entry.Next = _lruHead;
+        _lruHead!.Prev = entry;
+        _lruHead = entry;
+    }
+
     private void ObserveSequence(long seq)
     {
         while (true)
@@ -389,8 +510,8 @@ public sealed class CommitNotifier : ICommitNotifier, ICommitSequenceSource
         var exactKeys = compiled.ExactKeys;
         for (int i = 0; i < exactKeys.Length; i++)
         {
-            if (_topics.TryGetValue(exactKeys[i], out long seq) && seq > latest)
-                latest = seq;
+            if (_topics.TryGetValue(exactKeys[i], out var entry) && entry.LatestSeq > latest)
+                latest = entry.LatestSeq;
         }
 
         var prefixes = compiled.Prefixes;
@@ -428,8 +549,8 @@ public sealed class CommitNotifier : ICommitNotifier, ICommitSequenceSource
         long latest = long.MinValue;
         foreach (var pair in _topics)
         {
-            if (pair.Key.Value.StartsWith(prefix, StringComparison.Ordinal) && pair.Value > latest)
-                latest = pair.Value;
+            if (pair.Key.Value.StartsWith(prefix, StringComparison.Ordinal) && pair.Value.LatestSeq > latest)
+                latest = pair.Value.LatestSeq;
         }
 
         current.IsRegistered = true;
@@ -620,20 +741,23 @@ public sealed class CommitNotifier : ICommitNotifier, ICommitSequenceSource
 
     private void CancelWaiter(Waiter waiter, CancellationToken token)
     {
+        if (waiter.IsCompleted)
+            return;
+
         bool shouldCancel = false;
         lock (_gate)
         {
             if (!waiter.IsDetached)
             {
                 DetachUnlocked(waiter);
-                waiter.ClearRegistration();
-                EvictExcessInactivePrefixesUnlocked();
+                if (_prefixNodes.Count > HistoryLimit && _prefixEvictionQueue.Count > 0)
+                    EvictExcessInactivePrefixesUnlocked();
                 shouldCancel = true;
             }
         }
 
         if (shouldCancel)
-            waiter.TrySetCanceled(token);
+            waiter.CompleteCanceled(token);
     }
 
     private static CompiledTopicSet GetCompiledTopicSet(TopicSet topics) =>
@@ -657,6 +781,15 @@ public sealed class CommitNotifier : ICommitNotifier, ICommitSequenceSource
             return ValueTask.FromCanceled<long>(ct);
 
         CompiledTopicSet compiled = GetCompiledTopicSet(topics);
+
+        // Lock-free fast path for TopicSet.All / "*" when a newer sequence has already been published.
+        if (compiled.MatchAll)
+        {
+            long published = Volatile.Read(ref _latestPublished);
+            if (published > afterSeq)
+                return ValueTask.FromResult(published);
+        }
+
         Waiter waiter;
 
         // Check history and register atomically with respect to publication and eviction.
@@ -668,28 +801,21 @@ public sealed class CommitNotifier : ICommitNotifier, ICommitSequenceSource
             long latest = LatestUnlocked(compiled, out var singlePrefixNode);
             if (latest > afterSeq)
             {
-                EvictExcessInactivePrefixesUnlocked();
+                if (_prefixNodes.Count > HistoryLimit && _prefixEvictionQueue.Count > 0)
+                    EvictExcessInactivePrefixesUnlocked();
                 return ValueTask.FromResult(latest);
             }
 
             waiter = new(this, compiled, afterSeq);
             AttachUnlocked(waiter, singlePrefixNode);
-            EvictExcessInactivePrefixesUnlocked();
+            if (_prefixNodes.Count > HistoryLimit && _prefixEvictionQueue.Count > 0)
+                EvictExcessInactivePrefixesUnlocked();
         }
 
-        if (ct.CanBeCanceled)
+        if (ct.CanBeCanceled && !waiter.IsDone)
         {
             var registration = ct.UnsafeRegister(CancellationCallback, waiter);
-            bool alreadyDetached;
-            lock (_gate)
-            {
-                alreadyDetached = waiter.IsDetached;
-                if (!alreadyDetached)
-                    waiter.SetRegistration(registration);
-            }
-
-            if (alreadyDetached)
-                registration.Unregister();
+            waiter.AttachRegistration(registration);
         }
 
         return new ValueTask<long>(waiter.Task);

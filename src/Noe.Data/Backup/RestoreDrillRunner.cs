@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Text.Json;
 using Microsoft.Data.Sqlite;
+using Noe.Data.Internal;
 using Noe.Data.Journals;
 using Noe.Primitives;
 using Noe.Primitives.Serialization;
@@ -50,7 +51,7 @@ public sealed class RestoreDrillRunner
         var tempRoot = string.IsNullOrWhiteSpace(request.TempRoot)
             ? Path.GetTempPath()
             : Path.GetFullPath(request.TempRoot);
-        BackupPathGuard.CreatePrivateDirectoryCore(tempRoot);
+        StorageFileSystem.CreatePrivateDirectory(tempRoot);
 
         var isolatedDir = Path.Combine(tempRoot, $"noe-restore-drill-{drillId}");
         var checks = new List<RestoreDrillCheck>();
@@ -172,7 +173,7 @@ public sealed class RestoreDrillRunner
         }
         finally
         {
-            TryDeleteTempDirectory(isolatedDir);
+            StorageFileSystem.TryDeleteDirectory(isolatedDir);
         }
     }
 
@@ -231,18 +232,11 @@ public sealed class RestoreDrillRunner
         }
 
         var mainDbPath = BackupPathGuard.ResolveSafeChildPath(restoredDir, BackupService.MainDatabaseFileName);
-        using var conn = new SqliteConnection(new SqliteConnectionStringBuilder
-        {
-            DataSource = mainDbPath,
-            Mode = SqliteOpenMode.ReadOnly,
-            Pooling = false,
-            DefaultTimeout = 5
-        }.ToString());
-        conn.Open();
+        using var conn = SqliteMaintenanceHelpers.OpenUnpooled(mainDbPath, SqliteOpenMode.ReadOnly);
 
-        if (BackupService.TableExists(conn, "effects"))
+        if (SqliteMaintenanceHelpers.TableExists(conn, "effects"))
         {
-            var cols = BackupService.GetTableColumns(conn, "effects");
+            var cols = SqliteMaintenanceHelpers.GetTableColumns(conn, "effects");
             string? stateCol = cols.Contains("effect_state") ? "effect_state" : cols.Contains("state") ? "state" : null;
             if (stateCol is not null)
             {
@@ -260,9 +254,9 @@ public sealed class RestoreDrillRunner
             }
         }
 
-        if (BackupService.TableExists(conn, "authority_local_state"))
+        if (SqliteMaintenanceHelpers.TableExists(conn, "authority_local_state"))
         {
-            var cols = BackupService.GetTableColumns(conn, "authority_local_state");
+            var cols = SqliteMaintenanceHelpers.GetTableColumns(conn, "authority_local_state");
             string? quarantinedVal = null;
             if (cols.Contains("quarantined"))
             {
@@ -498,22 +492,5 @@ public sealed class RestoreDrillRunner
                 : string.Join("; ", failures)));
 
         return verified;
-    }
-
-    private static void TryDeleteTempDirectory(string path)
-    {
-        try
-        {
-            if (Directory.Exists(path))
-                Directory.Delete(path, recursive: true);
-        }
-        catch (IOException)
-        {
-            // Best-effort cleanup of isolated drill directory.
-        }
-        catch (UnauthorizedAccessException)
-        {
-            // Best-effort cleanup of isolated drill directory.
-        }
     }
 }

@@ -1,5 +1,7 @@
+using System.Data.Common;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Logging;
@@ -34,11 +36,12 @@ public sealed record NoeDataPaths
 public static class NoeDataServiceCollectionExtensions
 {
     /// <summary>
-    /// Registers <see cref="NoeDataPaths"/>, <see cref="NoeDbInitializer"/> and a read-only
+    /// Registers <see cref="NoeDataPaths"/>, <see cref="NoeDbInitializer"/> and a pooled, read-only
     /// <see cref="IDbContextFactory{NoeDbContext}"/> for <c>noe.db</c>.
     /// </summary>
     /// <remarks>
-    /// Factory contexts open <c>Mode=ReadOnly</c> connections and do not track entities (§5.3: reads never block the
+    /// Factory contexts open <c>Mode=ReadOnly</c> connections configured with reader PRAGMAs via a
+    /// <see cref="DbConnectionInterceptor"/> and do not track entities (§5.3: reads never block the
     /// single writer). Writes go through the D04 writer actor, which builds a context on its own connection with
     /// <see cref="NoeDbContext.CreateOptions(SqliteConnection)"/>. Call
     /// <see cref="InitializeNoeDatabaseAsync"/> at startup before anything resolves the writers.
@@ -59,10 +62,18 @@ public static class NoeDataServiceCollectionExtensions
             DataSource = paths.DatabasePath,
             Mode = SqliteOpenMode.ReadOnly,
             DefaultTimeout = 5,
+            Pooling = true,
         }.ToString();
-        services.AddDbContextFactory<NoeDbContext>(options => options
-            .UseSqlite(readOnly)
-            .UseQueryTrackingBehavior(QueryTrackingBehavior.NoTracking));
+
+        services.AddPooledDbContextFactory<NoeDbContext>((sp, options) =>
+        {
+            var pragmas = sp.GetService<SqlitePragmaConfigurator>()
+                ?? new SqlitePragmaConfigurator(sp.GetService<SqliteWriterOptions>());
+            options
+                .UseSqlite(readOnly)
+                .UseQueryTrackingBehavior(QueryTrackingBehavior.NoTracking)
+                .AddInterceptors(new SqliteReaderPragmaInterceptor(pragmas));
+        });
         return services;
     }
 
@@ -76,5 +87,24 @@ public static class NoeDataServiceCollectionExtensions
         ArgumentNullException.ThrowIfNull(services);
         var paths = services.GetRequiredService<NoeDataPaths>();
         return services.GetRequiredService<NoeDbInitializer>().InitializeAsync(paths.DatabasePath, paths.BackupDirectory, ct);
+    }
+
+    private sealed class SqliteReaderPragmaInterceptor(SqlitePragmaConfigurator pragmas) : DbConnectionInterceptor
+    {
+        public override void ConnectionOpened(DbConnection connection, ConnectionEndEventData eventData)
+        {
+            if (connection is SqliteConnection sqlite)
+                pragmas.ConfigureReader(sqlite);
+        }
+
+        public override Task ConnectionOpenedAsync(
+            DbConnection connection,
+            ConnectionEndEventData eventData,
+            CancellationToken cancellationToken = default)
+        {
+            if (connection is SqliteConnection sqlite)
+                pragmas.ConfigureReader(sqlite);
+            return Task.CompletedTask;
+        }
     }
 }

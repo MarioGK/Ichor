@@ -187,13 +187,13 @@ public sealed partial class NoeAppState
         bool hydrated = false;
         if (_stream.Length == 0 && state.Transcript is { Count: > 0 } cached)
         {
-            _stream = [.. cached
+            SetStreamLocked([.. cached
                 .Where(static e => !string.IsNullOrEmpty(e.Id) && !string.IsNullOrEmpty(e.Md))
                 .DistinctBy(static e => e.Id)
                 .OrderBy(static e => e.At)
                 .TakeLast(Math.Clamp(UiOptions.TranscriptEntries, 0, MaxStreamEntries))
                 .Select(static e => new NoeStreamEntry(e.Id, NoeStreamEntryKind.Message, e.At, e.Role ?? "bot", e.Label ?? "Project Bot",
-                    e.Md, IsStreaming: false, IsAside: e.Aside, VoiceTier: e.Voice))];
+                    e.Md, IsStreaming: false, IsAside: e.Aside, VoiceTier: e.Voice))]);
             hydrated = IsTranscriptFromCache = _stream.Length > 0;
         }
 
@@ -259,7 +259,7 @@ public sealed partial class NoeAppState
         {
             var take = Math.Clamp(UiOptions.TranscriptEntries, 0, MaxStreamEntries);
             transcript = [.. _stream
-                .Where(static e => e.Kind == NoeStreamEntryKind.Message && !e.IsStreaming && e.ContentMarkdown.Length > 0)
+                .Where((e, i) => i != _streamingIndex && e.Kind == NoeStreamEntryKind.Message && !e.IsStreaming && e.ContentMarkdown.Length > 0)
                 .TakeLast(take)
                 .Select(static e => new NoeUiCachedEntry(e.EntryId, e.At, e.AuthorRole, e.AuthorLabel,
                     e.ContentMarkdown.Length > MaxCachedEntryChars ? e.ContentMarkdown[..MaxCachedEntryChars] + "…" : e.ContentMarkdown,

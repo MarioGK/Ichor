@@ -1,6 +1,13 @@
 @code {
+    private static readonly IReadOnlySet<NoeStateArea> Areas = new HashSet<NoeStateArea>
+    {
+        NoeStateArea.Shell, NoeStateArea.NeedsYou, NoeStateArea.Teams
+    };
+
     private string? _scope;
     private string[] _ids = [];
+
+    protected override IReadOnlySet<NoeStateArea>? ObservedAreas => Areas;
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {

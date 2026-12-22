@@ -1,4 +1,5 @@
 using System.Globalization;
+using Noe.Data.Internal;
 using Noe.Primitives;
 
 namespace Noe.Data.Journals;
@@ -7,11 +8,10 @@ internal static class JournalPathGuard
 {
     private const int MaxThreadIdLength = 128;
 
-    private const UnixFileMode OwnerOnlyDirectory =
-        UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute;
+    public const UnixFileMode OwnerOnlyFile = StorageFileSystem.OwnerOnlyFile;
 
-    public const UnixFileMode OwnerOnlyFile =
-        UnixFileMode.UserRead | UnixFileMode.UserWrite;
+    private static readonly Func<string, string, Exception> CreateAccessException =
+        static (message, _) => new UnauthorizedAccessException(message);
 
     public static string ValidateThreadId(ThreadId threadId, string paramName = "threadId")
         => ValidateThreadId(threadId.Value, paramName);
@@ -131,108 +131,16 @@ internal static class JournalPathGuard
         return current;
     }
 
-    public static void EnsureNoEscapingSymlinks(string root, string targetPath)
-    {
-        ArgumentException.ThrowIfNullOrWhiteSpace(root);
-        ArgumentException.ThrowIfNullOrWhiteSpace(targetPath);
+    public static void EnsureNoEscapingSymlinks(string root, string targetPath) =>
+        StorageFileSystem.EnsureNoEscapingSymlinks(root, targetPath, CreateAccessException);
 
-        if (targetPath.Contains('\0'))
-            throw new UnauthorizedAccessException("Null byte in path is not allowed.");
-
-        var normalizedRoot = Path.TrimEndingDirectorySeparator(Path.GetFullPath(root));
-        var normalizedTarget = Path.TrimEndingDirectorySeparator(Path.GetFullPath(targetPath));
-
-        var relative = Path.GetRelativePath(normalizedRoot, normalizedTarget);
-        if (Path.IsPathRooted(relative) ||
-            relative == ".." ||
-            relative.StartsWith(".." + Path.DirectorySeparatorChar, StringComparison.Ordinal) ||
-            relative.StartsWith(".." + Path.AltDirectorySeparatorChar, StringComparison.Ordinal))
-        {
-            throw new UnauthorizedAccessException($"Path '{targetPath}' escapes storage root '{normalizedRoot}'.");
-        }
-
-        RejectLink(normalizedRoot);
-
-        if (relative == ".")
-            return;
-
-        var current = normalizedRoot;
-        foreach (var part in relative.Split([Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar], StringSplitOptions.RemoveEmptyEntries))
-        {
-            if (part is "." or "..")
-                throw new UnauthorizedAccessException("Path traversal segment is not allowed.");
-
-            current = Path.Combine(current, part);
-            RejectLink(current);
-        }
-    }
-
-    public static void EnsurePrivateDirectory(string root, string targetDirectory)
-    {
-        var normalizedRoot = Path.TrimEndingDirectorySeparator(Path.GetFullPath(root));
-        var normalizedTarget = Path.TrimEndingDirectorySeparator(Path.GetFullPath(targetDirectory));
-
-        EnsureNoEscapingSymlinks(normalizedRoot, normalizedTarget);
-        CreatePrivateDirectoryCore(normalizedRoot);
-
-        var relative = Path.GetRelativePath(normalizedRoot, normalizedTarget);
-        if (relative == ".")
-            return;
-
-        var current = normalizedRoot;
-        foreach (var part in relative.Split([Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar], StringSplitOptions.RemoveEmptyEntries))
-        {
-            current = Path.Combine(current, part);
-            RejectLink(current);
-            CreatePrivateDirectoryCore(current);
-            RejectLink(current);
-        }
-    }
+    public static void EnsurePrivateDirectory(string root, string targetDirectory) =>
+        StorageFileSystem.EnsurePrivateDirectory(root, targetDirectory, CreateAccessException);
 
     public static FileStreamOptions CreateFileStreamOptions(
         FileMode mode,
         FileAccess access,
         FileShare share,
-        FileOptions options = FileOptions.None)
-    {
-        var streamOptions = new FileStreamOptions
-        {
-            Mode = mode,
-            Access = access,
-            Share = share,
-            Options = options
-        };
-
-        if (!OperatingSystem.IsWindows() &&
-            mode is FileMode.CreateNew or FileMode.Create or FileMode.OpenOrCreate or FileMode.Append)
-        {
-            streamOptions.UnixCreateMode = OwnerOnlyFile;
-        }
-
-        return streamOptions;
-    }
-
-    private static void CreatePrivateDirectoryCore(string path)
-    {
-        if (OperatingSystem.IsWindows())
-        {
-            Directory.CreateDirectory(path);
-            return;
-        }
-
-        Directory.CreateDirectory(path, OwnerOnlyDirectory);
-        if (File.GetUnixFileMode(path) != OwnerOnlyDirectory)
-        {
-            File.SetUnixFileMode(path, OwnerOnlyDirectory);
-        }
-    }
-
-    private static void RejectLink(string path)
-    {
-        FileSystemInfo entry = Directory.Exists(path) ? new DirectoryInfo(path) : new FileInfo(path);
-        if (entry.LinkTarget is not null || (entry.Exists && entry.Attributes.HasFlag(FileAttributes.ReparsePoint)))
-        {
-            throw new UnauthorizedAccessException($"Refusing to follow symlink or reparse point at '{path}'.");
-        }
-    }
+        FileOptions options = FileOptions.None) =>
+        StorageFileSystem.CreateFileStreamOptions(mode, access, share, options);
 }

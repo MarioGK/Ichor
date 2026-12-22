@@ -10,9 +10,6 @@ public sealed class NoeWebStreamingOptions
     /// <summary>Hot-token tail coalescing window, 30–60 ms (plan §18.6).</summary>
     public TimeSpan TailWindow { get; set; } = TailDeltaCoalescer.DefaultWindow;
 
-    /// <summary>Background swarm badge coalescing window, 250–1000 ms (plan §18.6).</summary>
-    public TimeSpan BadgeWindow { get; set; } = BadgeSignalCoalescer.DefaultWindow;
-
     public int FrameCacheMaxEntries { get; set; } = 512;
     public long FrameCacheMaxBytes { get; set; } = 4L * 1024 * 1024;
 
@@ -60,8 +57,6 @@ public sealed class NoeWebStreamingOptions
     {
         if (TailWindow < TailDeltaCoalescer.MinWindow || TailWindow > TailDeltaCoalescer.MaxWindow)
             throw new ArgumentOutOfRangeException(nameof(TailWindow), TailWindow, "Must be 30–60 ms.");
-        if (BadgeWindow < BadgeSignalCoalescer.MinWindow || BadgeWindow > BadgeSignalCoalescer.MaxWindow)
-            throw new ArgumentOutOfRangeException(nameof(BadgeWindow), BadgeWindow, "Must be 250–1000 ms.");
         if (FrameCacheMaxEntries <= 0 || FrameCacheMaxBytes <= 0)
             throw new ArgumentOutOfRangeException(nameof(FrameCacheMaxEntries), "Frame cache limits must be positive.");
         if (MaxTrackedTabs <= 0 || TabRouteTtl <= TimeSpan.Zero)

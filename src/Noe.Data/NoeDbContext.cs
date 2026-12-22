@@ -155,6 +155,18 @@ public sealed class NoeDbContext(DbContextOptions<NoeDbContext> options) : DbCon
         return new DbContextOptionsBuilder<NoeDbContext>().UseSqlite(connection).Options;
     }
 
+    /// <summary>
+    /// Options for a read-only context that uses an open connection the caller owns without tracking materialized entities.
+    /// </summary>
+    public static DbContextOptions<NoeDbContext> CreateNoTrackingOptions(SqliteConnection connection)
+    {
+        ArgumentNullException.ThrowIfNull(connection);
+        return new DbContextOptionsBuilder<NoeDbContext>()
+            .UseSqlite(connection)
+            .UseQueryTrackingBehavior(QueryTrackingBehavior.NoTracking)
+            .Options;
+    }
+
     /// <summary>Options for a context that opens its own connections from <paramref name="connectionString"/>.</summary>
     public static DbContextOptions<NoeDbContext> CreateOptions(string connectionString)
     {

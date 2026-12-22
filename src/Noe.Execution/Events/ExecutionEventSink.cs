@@ -1,8 +1,4 @@
 using System.Collections.Concurrent;
-using System.Globalization;
-using System.Security.Cryptography;
-using System.Text;
-using System.Text.Json;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Noe.Abstractions.Providers;
@@ -42,7 +38,7 @@ public sealed record ExecutionEventSinkCounters(
 /// </list>
 /// Events of one thread are processed serially; threads are processed in parallel.
 /// </summary>
-public sealed class ExecutionEventSink : IExecutionEventSink, IAsyncDisposable, IDisposable
+public sealed partial class ExecutionEventSink : IExecutionEventSink, IAsyncDisposable, IDisposable
 {
     private const string UnknownModel = "unknown";
 
@@ -62,8 +58,13 @@ public sealed class ExecutionEventSink : IExecutionEventSink, IAsyncDisposable, 
     private readonly ConcurrentDictionary<ThreadId, ThreadState> _threads = new();
     private readonly ConcurrentDictionary<RunId, RunDescriptor> _descriptors = new();
     private readonly SemaphoreSlim _flushGate = new(1, 1);
+    private readonly Lock _disposeLock = new();
     private readonly ITimer? _flushTimer;
+    private Task _activeTimerFlush = Task.CompletedTask;
+    private int _activeFlushCount;
     private long _ingestSeq;
+    private bool _disposed;
+    private int _flushGateDisposed;
 
     private long _ingested, _staleRejected, _duplicatesRejected, _invalidRejected, _lateIgnored;
     private long _deltasPublished, _deltasSuppressed, _statusPublished, _blocksFinalized, _journalWrites, _journalFrames, _streamFailures;
@@ -216,7 +217,7 @@ public sealed class ExecutionEventSink : IExecutionEventSink, IAsyncDisposable, 
         }
         finally
         {
-            state.Gate.Release();
+            ReleaseThread(state);
         }
     }
 
@@ -267,9 +268,10 @@ public sealed class ExecutionEventSink : IExecutionEventSink, IAsyncDisposable, 
             {
                 // The kernel ended the attempt (cancel, interrupt): close buffered blocks and record the fact.
                 var now = _time.GetUtcNow();
-                var frames = new List<JournalFrameDraft>();
-                var appends = new List<StreamAppend>();
-                CloseBlocks(state, run, attempt.ThreadId, attempt.OwnerEpoch, frames, appends, now);
+                List<JournalFrameDraft>? frames = null;
+                StreamAppend? singleAppend = null;
+                List<StreamAppend>? extraAppends = null;
+                CloseBlocks(state, run, attempt.ThreadId, attempt.OwnerEpoch, ref frames, ref singleAppend, ref extraAppends, now);
                 run.Attempt = record with
                 {
                     ToolCallCount = Math.Max(record.ToolCallCount, run.ToolCalls),
@@ -277,7 +279,7 @@ public sealed class ExecutionEventSink : IExecutionEventSink, IAsyncDisposable, 
                 };
                 await RecordRunFactAsync(run, attempt.ThreadId, attempt.Generation, now, ct).ConfigureAwait(false);
                 await WriteFramesAsync(run, frames, ct).ConfigureAwait(false);
-                await PublishAsync(appends, ct).ConfigureAwait(false);
+                await PublishCollectedAsync(singleAppend, extraAppends, ct).ConfigureAwait(false);
                 run.Terminal = true;
                 run.LastActivityAt = now;
                 await PersistRunStateAsync(run, ct).ConfigureAwait(false);
@@ -285,7 +287,7 @@ public sealed class ExecutionEventSink : IExecutionEventSink, IAsyncDisposable, 
         }
         finally
         {
-            state.Gate.Release();
+            ReleaseThread(state);
         }
     }
 
@@ -302,729 +304,126 @@ public sealed class ExecutionEventSink : IExecutionEventSink, IAsyncDisposable, 
     /// </summary>
     public async ValueTask<int> FlushDueAsync(CancellationToken ct = default)
     {
-        await _flushGate.WaitAsync(ct).ConfigureAwait(false);
+        lock (_disposeLock)
+        {
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            _activeFlushCount++;
+        }
+
+        bool gateAcquired = false;
         try
         {
+            await _flushGate.WaitAsync(ct).ConfigureAwait(false);
+            gateAcquired = true;
             return await FlushDueCoreAsync(ct).ConfigureAwait(false);
         }
         finally
         {
-            _flushGate.Release();
+            if (gateAcquired)
+                _flushGate.Release();
+
+            ReleaseFlushUser();
         }
     }
 
     public async ValueTask DisposeAsync()
     {
+        Task activeFlush;
+        lock (_disposeLock)
+        {
+            if (_disposed)
+                return;
+            _disposed = true;
+            activeFlush = _activeTimerFlush;
+        }
+
         if (_flushTimer is not null)
             await _flushTimer.DisposeAsync().ConfigureAwait(false);
-    }
 
-    public void Dispose() => _flushTimer?.Dispose();
-
-    private async ValueTask<NoeError?> ProcessAsync(ThreadState state, RunState run, ProviderSession session, ProviderEvent e, CancellationToken ct)
-    {
-        var now = _time.GetUtcNow();
-        var threadId = session.ThreadId;
-        var epoch = session.OwnerEpoch;
-        var frames = new List<JournalFrameDraft>();
-        var appends = new List<StreamAppend>();
-        (RunStatus Status, FaultKind? Fault, ProviderFailureKind? Failure)? terminal = null;
-
-        await EnsureAttemptAsync(run, session, now, ct).ConfigureAwait(false);
-
-        switch (e)
-        {
-            case ProviderEvent.TextDelta text:
-                OnDelta(state, run, session, e, BlockChannel.Text, text.Text, frames, appends, now);
-                break;
-
-            case ProviderEvent.ReasoningDelta reasoning:
-                OnDelta(state, run, session, e, BlockChannel.Reasoning, reasoning.Text, frames, appends, now);
-                break;
-
-            case ProviderEvent.ToolCallStarted started:
-                CloseBlocks(state, run, threadId, epoch, frames, appends, now);
-                run.ToolCalls++;
-                frames.Add(Frame(run, threadId, epoch, JournalFrameKind.ToolCallStarted, now, started, static (w, s) =>
-                {
-                    w.WriteString("toolCallId", s.ToolCallId);
-                    w.WriteString("toolName", s.ToolName);
-                    WriteOptional(w, "parentToolCallId", s.ParentToolCallId);
-                    WriteOptional(w, "argumentsJson", s.ArgumentsJson);
-                }));
-                appends.Add(Append(state, ExecutionStreamKinds.ToolStarted, now, (run.RunId, started), static (w, s) =>
-                {
-                    w.WriteString("runId", s.RunId.Value);
-                    w.WriteString("toolCallId", s.started.ToolCallId);
-                    w.WriteString("toolName", s.started.ToolName);
-                    WriteOptional(w, "parentToolCallId", s.started.ParentToolCallId);
-                }));
-                break;
-
-            case ProviderEvent.ToolCallCompleted completed:
-                CloseBlocks(state, run, threadId, epoch, frames, appends, now);
-                frames.Add(Frame(run, threadId, epoch, JournalFrameKind.ToolCallCompleted, now, completed, static (w, s) =>
-                {
-                    w.WriteString("toolCallId", s.ToolCallId);
-                    w.WriteString("outcome", s.Outcome.ToString());
-                    WriteOptional(w, "resultSummary", s.ResultSummary);
-                }));
-                appends.Add(Append(state, ExecutionStreamKinds.ToolCompleted, now, (run.RunId, completed), static (w, s) =>
-                {
-                    w.WriteString("runId", s.RunId.Value);
-                    w.WriteString("toolCallId", s.completed.ToolCallId);
-                    w.WriteString("outcome", s.completed.Outcome.ToString());
-                }));
-                break;
-
-            case ProviderEvent.UsageUpdated usage:
-                run.Usage = usage.Usage;
-                await UpdateAttemptAsync(run, ct).ConfigureAwait(false);
-                break;
-
-            case ProviderEvent.CompactionTriggered compaction:
-                FlushPartial(run, threadId, epoch, frames, now);
-                run.Compactions++;
-                frames.Add(Frame(run, threadId, epoch, JournalFrameKind.CompactionTriggered, now, compaction, static (w, s) => WriteCompaction(w, s)));
-                appends.Add(Append(state, ExecutionStreamKinds.CompactionTriggered, now, (run.RunId, compaction), static (w, s) =>
-                {
-                    w.WriteString("runId", s.RunId.Value);
-                    WriteCompaction(w, s.compaction);
-                }));
-                break;
-
-            case ProviderEvent.SubagentSpawned spawned:
-                FlushPartial(run, threadId, epoch, frames, now);
-                frames.Add(Frame(run, threadId, epoch, JournalFrameKind.SubagentSpawned, now, spawned, static (w, s) => WriteSubagent(w, s)));
-                appends.Add(Append(state, ExecutionStreamKinds.SubagentSpawned, now, (run.RunId, spawned), static (w, s) =>
-                {
-                    w.WriteString("runId", s.RunId.Value);
-                    WriteSubagent(w, s.spawned);
-                }));
-                break;
-
-            case ProviderEvent.TurnCompleted completed:
-            {
-                CloseBlocks(state, run, threadId, epoch, frames, appends, now);
-                run.Usage = completed.Usage;
-                frames.Add(Frame(run, threadId, epoch, JournalFrameKind.TurnCompleted, now, completed, static (w, s) =>
-                {
-                    w.WriteString("stopReason", s.StopReason.ToString());
-                    WriteUsage(w, s.Usage);
-                }));
-                appends.Add(Append(state, ExecutionStreamKinds.TurnCompleted, now, (run.RunId, completed), static (w, s) =>
-                {
-                    w.WriteString("runId", s.RunId.Value);
-                    w.WriteString("stopReason", s.completed.StopReason.ToString());
-                    WriteUsage(w, s.completed.Usage);
-                }));
-                terminal = (RunAttemptLifecycle.StatusOf(completed), null, null);
-                break;
-            }
-
-            case ProviderEvent.TurnFailed failed:
-            {
-                CloseBlocks(state, run, threadId, epoch, frames, appends, now);
-                frames.Add(Frame(run, threadId, epoch, JournalFrameKind.TurnFailed, now, failed, static (w, s) =>
-                {
-                    w.WriteString("failure", s.Failure.ToString());
-                    w.WriteBoolean("retryable", s.Retryable);
-                    w.WriteString("message", s.Message);
-                }));
-                string message = Truncate(failed.Message, _options.MaxStreamFailureMessageChars);
-                appends.Add(Append(state, ExecutionStreamKinds.TurnFailed, now, (run.RunId, failed, message), static (w, s) =>
-                {
-                    w.WriteString("runId", s.RunId.Value);
-                    w.WriteString("failure", s.failed.Failure.ToString());
-                    w.WriteBoolean("retryable", s.failed.Retryable);
-                    w.WriteString("message", s.message);
-                }));
-                var status = failed.Failure == ProviderFailureKind.Cancelled ? RunStatus.Cancelled : RunStatus.Failed;
-                terminal = (status, RunAttemptLifecycle.FaultOf(failed.Failure), failed.Failure);
-                break;
-            }
-
-            default:
-                // Heartbeat and RawDiagnostic: liveness only, never journaled, rendered or used for decisions.
-                break;
-        }
-
-        FlushAged(run, threadId, epoch, frames, now);
-
-        if (frames.Count > 0)
-            run.Unwritten.AddRange(frames);
-
-        ExecutionPendingTerminalState? terminalState = terminal is { } end
-            ? new ExecutionPendingTerminalState(end.Status, end.Fault, end.Failure, run.Usage, run.ToolCalls, run.Compactions, session.Generation)
-            : null;
-
-        // Establish and persist retryable pending state BEFORE running fallible attempt finish,
-        // fact recording, effect planning, journal append, or effect enqueue. Terminal is only
-        // marked true after the pending terminal event is fully persisted and drained.
-        var pending = new PendingEvent(
-            run.Attempt?.Attempt.AttemptId,
-            e.Sequence,
-            Interlocked.Increment(ref _ingestSeq),
-            now,
-            terminalState,
-            appends,
-            [])
-        {
-            Completed = ProcessingStages.Built,
-            Session = session,
-            Event = e,
-        };
-        run.Pending = pending;
-        await PersistRunStateAsync(run, ct).ConfigureAwait(false);
-
-        return await CompletePendingAsync(run, pending, session, e, ct).ConfigureAwait(false);
-    }
-
-    private async ValueTask<NoeError?> CompletePendingAsync(
-        RunState run,
-        PendingEvent pending,
-        ProviderSession? session,
-        ProviderEvent? providerEvent,
-        CancellationToken ct)
-    {
-        if (_planner is not null
-            && !pending.Completed.HasFlag(ProcessingStages.EffectsPrepared)
-            && (session is null || providerEvent is null))
-        {
-            return new NoeError(
-                NoeErrorCode.Conflict,
-                $"Pending event sequence {pending.Sequence} for run {run.RunId} requires redelivery before effects can be planned.");
-        }
-
-        if (!pending.Completed.HasFlag(ProcessingStages.AttemptFinished))
-        {
-            if (pending.Terminal is { } term)
-            {
-                run.Usage = term.Usage;
-                run.ToolCalls = Math.Max(run.ToolCalls, term.ToolCallCount);
-                run.Compactions = Math.Max(run.Compactions, term.CompactionCount);
-                await FinishAttemptAsync(run, term.Status, term.Fault, term.FailureKind, pending.OccurredAt, ct).ConfigureAwait(false);
-            }
-            pending.Completed |= ProcessingStages.AttemptFinished;
-            await PersistRunStateAsync(run, ct).ConfigureAwait(false);
-        }
-
-        if (!pending.Completed.HasFlag(ProcessingStages.FactRecorded))
-        {
-            if (pending.Terminal is { } term)
-                await RecordRunFactAsync(run, run.ThreadId, term.Generation, pending.OccurredAt, ct).ConfigureAwait(false);
-            pending.Completed |= ProcessingStages.FactRecorded;
-            await PersistRunStateAsync(run, ct).ConfigureAwait(false);
-        }
-
-        if (!pending.Completed.HasFlag(ProcessingStages.EffectsPrepared))
-        {
-            if (_planner is not null && session is not null && providerEvent is not null)
-            {
-                pending.PlannedEffects = PreparePlannedEffects(
-                    _planner.Plan(session, providerEvent),
-                    pending.AttemptId ?? run.Attempt?.Attempt.AttemptId,
-                    run.RunId,
-                    run.OwnerEpoch,
-                    pending.Sequence);
-            }
-            pending.Completed |= ProcessingStages.EffectsPrepared;
-            await PersistRunStateAsync(run, ct).ConfigureAwait(false);
-        }
-
-        if (!pending.Completed.HasFlag(ProcessingStages.Journaled))
-        {
-            await WriteFramesAsync(run, [], ct).ConfigureAwait(false);
-            pending.Completed |= ProcessingStages.Journaled;
-            await PersistRunStateAsync(run, ct).ConfigureAwait(false);
-        }
-
-        if (!pending.Completed.HasFlag(ProcessingStages.Published))
-        {
-            await PublishPendingAsync(pending, ct).ConfigureAwait(false);
-            pending.Completed |= ProcessingStages.Published;
-            await PersistRunStateAsync(run, ct).ConfigureAwait(false);
-        }
-
-        if (!pending.Completed.HasFlag(ProcessingStages.EffectsPlanned))
-        {
-            var enqueueError = await EnqueuePendingEffectsAsync(run, pending, ct).ConfigureAwait(false);
-            if (enqueueError is not null)
-                return enqueueError;
-            pending.Completed |= ProcessingStages.EffectsPlanned;
-        }
-
-        run.LastSequence = pending.Sequence;
-        run.LastIngestSeq = pending.IngestSeq;
-        if (pending.Terminal is not null)
-            run.Terminal = true;
-        run.Pending = null;
-        await PersistRunStateAsync(run, ct).ConfigureAwait(false);
-        return null;
-    }
-
-    private void OnDelta(ThreadState state, RunState run, ProviderSession session, ProviderEvent e, BlockChannel channel, string text,
-        List<JournalFrameDraft> frames, List<StreamAppend> appends, DateTimeOffset now)
-    {
-        var block = run.Channel(channel);
-        block.OpenIndex ??= state.NextBlockIndex++;
-        long deltaBlock = block.OpenIndex.Value;
-
-        var completed = run.Scratch;
-        completed.Clear();
-        block.Splitter.Append(text, completed);
-        if (channel == BlockChannel.Text)
-            run.TextChars += text.Length;
-        else
-            run.ReasoningChars += text.Length;
-
-        if (_focus.HasFocusedViewer(session.ThreadId))
-        {
-            Interlocked.Increment(ref _deltasPublished);
-            appends.Add(Append(state, ExecutionStreamKinds.TokenDelta, now, (run.RunId, e.Sequence, channel, deltaBlock, text), static (w, s) =>
-            {
-                w.WriteString("runId", s.RunId.Value);
-                w.WriteNumber("seq", s.Sequence);
-                w.WriteString("channel", ChannelName(s.channel));
-                w.WriteNumber("block", s.deltaBlock);
-                w.WriteString("text", s.text);
-            }));
-        }
-        else
-        {
-            Interlocked.Increment(ref _deltasSuppressed);
-            ExecutionEventsTelemetry.TokenDeltasSuppressed.Add(1);
-            if (state.LastStatusAt is not { } last || now - last >= _options.EffectiveStatusInterval)
-            {
-                state.LastStatusAt = now;
-                Interlocked.Increment(ref _statusPublished);
-                appends.Add(Append(state, ExecutionStreamKinds.Status, now, run, static (w, r) =>
-                {
-                    w.WriteString("runId", r.RunId.Value);
-                    w.WriteString("state", "streaming");
-                    w.WriteNumber("textChars", r.TextChars);
-                    w.WriteNumber("reasoningChars", r.ReasoningChars);
-                    w.WriteNumber("toolCalls", r.ToolCalls);
-                    w.WriteNumber("tokens", r.Usage.Total);
-                }));
-            }
-        }
-
-        foreach (var done in completed)
-            EmitFinalBlock(state, run, session.ThreadId, session.OwnerEpoch, channel, done, frames, appends, now);
-
-        if (completed.Count > 0)
-            block.BufferedSince = block.Splitter.UnjournaledLength > 0 ? now : null;
-        else if (block.BufferedSince is null && block.Splitter.UnjournaledLength > 0)
-            block.BufferedSince = now;
-        if (block.Splitter.HasPending)
-            block.OpenIndex ??= state.NextBlockIndex++;
-    }
-
-    private void EmitFinalBlock(ThreadState state, RunState run, ThreadId threadId, OwnerEpoch epoch, BlockChannel channel, CompletedBlock done,
-        List<JournalFrameDraft> frames, List<StreamAppend> appends, DateTimeOffset now)
-    {
-        var block = run.Channel(channel);
-        long index = block.OpenIndex ?? state.NextBlockIndex++;
-        block.OpenIndex = null;
-        Interlocked.Increment(ref _blocksFinalized);
-        frames.Add(BlockFrame(run, threadId, epoch, channel, index, done.UnjournaledText, final: true, done.IsContinuation, now));
-        appends.Add(Append(state, ExecutionStreamKinds.BlockFinal, now, (run.RunId, channel, index, done.Text), static (w, s) =>
-        {
-            w.WriteString("runId", s.RunId.Value);
-            w.WriteString("channel", ChannelName(s.channel));
-            w.WriteNumber("block", s.index);
-            w.WriteString("text", s.Text);
-        }));
-    }
-
-    private void CloseBlocks(ThreadState state, RunState run, ThreadId threadId, OwnerEpoch epoch, List<JournalFrameDraft> frames,
-        List<StreamAppend> appends, DateTimeOffset now)
-    {
-        foreach (var channel in BlockChannels)
-        {
-            var block = run.Channel(channel);
-            if (block.Splitter.Close() is { } done)
-                EmitFinalBlock(state, run, threadId, epoch, channel, done, frames, appends, now);
-            block.OpenIndex = null;
-            block.BufferedSince = null;
-        }
-    }
-
-    /// <summary>Journals open blocks as partial frames (keeps journal order ahead of a structural frame).</summary>
-    private static void FlushPartial(RunState run, ThreadId threadId, OwnerEpoch epoch, List<JournalFrameDraft> frames, DateTimeOffset now)
-    {
-        foreach (var channel in BlockChannels)
-        {
-            var block = run.Channel(channel);
-            string text = block.Splitter.TakeUnjournaled();
-            block.BufferedSince = null;
-            if (text.Length > 0)
-                frames.Add(BlockFrame(run, threadId, epoch, channel, block.OpenIndex ?? -1, text, final: false, continuation: true, now));
-        }
-    }
-
-    private void FlushAged(RunState run, ThreadId threadId, OwnerEpoch epoch, List<JournalFrameDraft> frames, DateTimeOffset now)
-    {
-        foreach (var channel in BlockChannels)
-        {
-            var block = run.Channel(channel);
-            if (block.BufferedSince is not { } since || now - since < _options.JournalMaxBlockAge)
-                continue;
-            string text = block.Splitter.TakeUnjournaled();
-            block.BufferedSince = null;
-            if (text.Length > 0)
-                frames.Add(BlockFrame(run, threadId, epoch, channel, block.OpenIndex ?? -1, text, final: false, continuation: true, now));
-        }
-    }
-
-    private async ValueTask EnsureAttemptAsync(RunState run, ProviderSession session, DateTimeOffset now, CancellationToken ct)
-    {
-        if (run.Attempt is { } known)
-        {
-            if (known.Attempt.Status == RunStatus.Queued)
-            {
-                run.Attempt = known with { Attempt = known.Attempt with { Status = RunStatus.Running, StartedAt = now } };
-                await UpsertAttemptAsync(run.Attempt, ct).ConfigureAwait(false);
-            }
-            return;
-        }
-
-        var latest = await _attempts.GetLatestAsync(run.RunId, ct).ConfigureAwait(false);
-        if (latest is { IsTerminal: false } && latest.Attempt.ThreadId == session.ThreadId && latest.Attempt.OwnerEpoch == session.OwnerEpoch)
-        {
-            run.Attempt = latest.Attempt.Status == RunStatus.Queued
-                ? latest with { Attempt = latest.Attempt with { Status = RunStatus.Running, StartedAt = now } }
-                : latest;
-            if (!ReferenceEquals(run.Attempt, latest))
-                await UpsertAttemptAsync(run.Attempt, ct).ConfigureAwait(false);
-            run.Usage = run.Attempt.Attempt.Usage;
-            return;
-        }
-
-        if (latest is { IsTerminal: false })
-        {
-            // The previous attempt belongs to a superseded owner: close it before opening ours.
-            await UpsertAttemptAsync(latest with
-            {
-                Attempt = latest.Attempt with { Status = RunStatus.Cancelled, EndedAt = now, EndReason = RunAttemptEndReason.StaleEpoch },
-            }, ct).ConfigureAwait(false);
-        }
-
-        var attempt = new RunAttempt(RunAttemptId.New(), run.RunId, session.ThreadId, session.OwnerEpoch,
-            (latest?.Attempt.AttemptNumber ?? 0) + 1, session.InstanceId, session.Generation, RunStatus.Running,
-            IsGatedContinuation: false, TokenUsage.Zero, now, null, null);
-        run.Attempt = new RunAttemptRecord(attempt);
-        await UpsertAttemptAsync(run.Attempt, ct).ConfigureAwait(false);
-    }
-
-    private async ValueTask UpdateAttemptAsync(RunState run, CancellationToken ct)
-    {
-        if (run.Attempt is not { IsTerminal: false } current)
-            return;
-        run.Attempt = current with
-        {
-            Attempt = current.Attempt with { Usage = run.Usage },
-            ToolCallCount = run.ToolCalls,
-            CompactionCount = run.Compactions,
-        };
-        await UpsertAttemptAsync(run.Attempt, ct).ConfigureAwait(false);
-    }
-
-    private async ValueTask FinishAttemptAsync(RunState run, RunStatus status, FaultKind? fault, ProviderFailureKind? failure, DateTimeOffset now,
-        CancellationToken ct)
-    {
-        if (run.Attempt is not { IsTerminal: false } current)
-            return;
-        run.Attempt = current with
-        {
-            Attempt = current.Attempt with
-            {
-                Status = status,
-                Usage = run.Usage,
-                EndedAt = now,
-                EndReason = RunAttemptLifecycle.EndReasonOf(status),
-            },
-            Fault = fault,
-            FailureKind = failure,
-            ToolCallCount = run.ToolCalls,
-            CompactionCount = run.Compactions,
-        };
-        await UpsertAttemptAsync(run.Attempt, ct).ConfigureAwait(false);
-    }
-
-    private async ValueTask UpsertAttemptAsync(RunAttemptRecord record, CancellationToken ct)
-    {
-        var outcome = await _attempts.UpsertAsync(record, ct).ConfigureAwait(false);
-        if (outcome is RunAttemptUpsertOutcome.RejectedConflict or RunAttemptUpsertOutcome.RejectedInvalidTransition or RunAttemptUpsertOutcome.RejectedStaleEpoch)
-            _logger.LogWarning("Run attempt {AttemptId} update was {Outcome}.", record.Attempt.AttemptId.Value, outcome);
-    }
-
-    private async ValueTask RecordRunFactAsync(RunState run, ThreadId threadId, ProviderGeneration generation, DateTimeOffset now, CancellationToken ct)
-    {
-        if (run.Attempt is not { } record)
-            return;
-        var attempt = record.Attempt;
-        var descriptor = _descriptors.GetValueOrDefault(run.RunId);
-        long durationMs = Math.Max(0, (long)((attempt.EndedAt ?? now) - attempt.StartedAt).TotalMilliseconds);
-        var fact = new RunFact(run.RunId, attempt.AttemptId, generation.Kind, generation.Parity, generation.Version,
-            descriptor?.ModelId ?? UnknownModel, descriptor?.Tier ?? ModelTier.Standard, attempt.Status, attempt.Usage, durationMs,
-            record.ToolCallCount, record.CompactionCount, descriptor?.Foreground ?? false, now);
-        var factRecord = new RunFactRecord(fact, threadId, _scopes?.Resolve(threadId)?.ProjectId, descriptor?.Profile?.ProfileId,
-            descriptor?.Profile?.Version, descriptor?.Specialist, record.Fault, record.FailureKind);
         try
         {
-            await _facts.RecordAsync(factRecord, ct).ConfigureAwait(false);
+            await activeFlush.ConfigureAwait(false);
         }
-        catch (Exception ex) when (ex is not OperationCanceledException)
+        catch (Exception ex) when (ex is not OutOfMemoryException)
         {
-            // Telemetry never fails ingestion.
-            _logger.LogWarning(ex, "Could not record the run fact of attempt {AttemptId}.", attempt.AttemptId.Value);
+            // Background timer flush already logs non-fatal errors.
         }
+
+        bool canDisposeGateNow;
+        lock (_disposeLock)
+        {
+            canDisposeGateNow = _activeFlushCount == 0;
+        }
+
+        if (canDisposeGateNow)
+            DisposeFlushGateOnce();
+
+        DisposeThreadStates();
     }
 
-    private async ValueTask WriteFramesAsync(RunState run, List<JournalFrameDraft> frames, CancellationToken ct)
+    public void Dispose()
     {
-        if (_journal is null)
-            return;
-        run.Unwritten.AddRange(frames);
-        if (run.Unwritten.Count == 0)
-            return;
-
-        JournalFrameDraft[] batch = [.. run.Unwritten];
-        await _journal.AppendAsync(batch, ct).ConfigureAwait(false);
-        run.Unwritten.Clear();
-        Interlocked.Increment(ref _journalWrites);
-        Interlocked.Add(ref _journalFrames, batch.Length);
-        ExecutionEventsTelemetry.JournalWrites.Add(1);
-    }
-
-    private async ValueTask PublishAsync(List<StreamAppend> appends, CancellationToken ct)
-    {
-        if (_stream is null || appends.Count == 0)
-            return;
-        foreach (var append in appends)
+        bool canDisposeGateNow;
+        lock (_disposeLock)
         {
-            try
-            {
-                await _stream.AppendAsync(append, ct).ConfigureAwait(false);
-                ExecutionEventsTelemetry.StreamRows.Add(1, ExecutionEventsTelemetry.Of("kind", append.Kind));
-            }
-            catch (Exception ex) when (ex is not OperationCanceledException)
-            {
-                // The stream tier is transient: the UI resyncs with a fat morph. Never fail ingestion for it.
-                Interlocked.Increment(ref _streamFailures);
-                _logger.LogDebug(ex, "Stream append of {Kind} failed.", append.Kind);
-            }
-        }
-    }
-
-    private async ValueTask PublishPendingAsync(PendingEvent pending, CancellationToken ct)
-    {
-        if (_stream is null)
-        {
-            pending.NextAppendIndex = pending.PendingAppends.Count;
-            return;
-        }
-
-        while (pending.NextAppendIndex < pending.PendingAppends.Count)
-        {
-            var append = pending.PendingAppends[pending.NextAppendIndex];
-            try
-            {
-                await _stream.AppendAsync(append, ct).ConfigureAwait(false);
-                ExecutionEventsTelemetry.StreamRows.Add(1, ExecutionEventsTelemetry.Of("kind", append.Kind));
-            }
-            catch (Exception ex) when (ex is not OperationCanceledException)
-            {
-                // The stream tier is transient: the UI resyncs with a fat morph. Never fail ingestion for it.
-                Interlocked.Increment(ref _streamFailures);
-                _logger.LogDebug(ex, "Stream append of {Kind} failed.", append.Kind);
-            }
-            pending.NextAppendIndex++;
-        }
-    }
-
-    public static EffectId DeriveDeterministicEffectId(
-        RunAttemptId? attemptId, RunId runId, OwnerEpoch ownerEpoch, long eventSequence, int effectIndex)
-    {
-        string key = attemptId is { } aid
-            ? string.Create(CultureInfo.InvariantCulture, $"noe:exec-effect:v1:{aid.Value}:{eventSequence}:{effectIndex}")
-            : string.Create(CultureInfo.InvariantCulture, $"noe:exec-effect:v1:run:{runId.Value}:{ownerEpoch.Value}:{eventSequence}:{effectIndex}");
-        Span<byte> hash = stackalloc byte[32];
-        SHA256.HashData(Encoding.UTF8.GetBytes(key), hash);
-        Span<byte> guidBytes = stackalloc byte[16];
-        hash[..16].CopyTo(guidBytes);
-        guidBytes[6] = (byte)((guidBytes[6] & 0x0F) | 0x50);
-        guidBytes[8] = (byte)((guidBytes[8] & 0x3F) | 0x80);
-        return new EffectId(new Guid(guidBytes, bigEndian: true).ToString("D"));
-    }
-
-    private static IReadOnlyList<OutboxEffectRequest> PreparePlannedEffects(
-        IReadOnlyList<OutboxEffectRequest> planned,
-        RunAttemptId? attemptId,
-        RunId runId,
-        OwnerEpoch ownerEpoch,
-        long eventSequence)
-    {
-        if (planned.Count == 0)
-            return [];
-
-        var stabilized = new OutboxEffectRequest[planned.Count];
-        for (int i = 0; i < planned.Count; i++)
-        {
-            var request = planned[i];
-            var effectId = request.EffectId ?? DeriveDeterministicEffectId(attemptId, runId, ownerEpoch, eventSequence, i);
-            var boundAttemptId = request.AttemptId ?? attemptId;
-            stabilized[i] = request with { EffectId = effectId, AttemptId = boundAttemptId };
-        }
-        return stabilized;
-    }
-
-    private async ValueTask<NoeError?> EnqueuePendingEffectsAsync(RunState run, PendingEvent pending, CancellationToken ct)
-    {
-        if (pending.PlannedEffects.Count == 0)
-            return null;
-        if (_enqueuer is null)
-        {
-            _logger.LogWarning("Outbox effects were planned but no outbox is registered; {Count} effects dropped.",
-                pending.PlannedEffects.Count - pending.NextEffectIndex);
-            pending.NextEffectIndex = pending.PlannedEffects.Count;
-            return null;
-        }
-
-        while (pending.NextEffectIndex < pending.PlannedEffects.Count)
-        {
-            var request = pending.PlannedEffects[pending.NextEffectIndex];
-            var result = await _enqueuer.EnqueueAsync(request, ct).ConfigureAwait(false);
-            if (!result.IsSuccess)
-            {
-                _logger.LogWarning("Planned effect {EffectType} was not enqueued: {Code}. Retaining pending event at index {Index} for retry.",
-                    request.EffectType, result.Error.Code, pending.NextEffectIndex);
-                await PersistRunStateAsync(run, ct).ConfigureAwait(false);
-                return result.Error;
-            }
-
-            if (result.Value.Queue is { Status: EnqueueStatus.IdempotencyConflict })
-            {
-                var conflict = new NoeError(NoeErrorCode.IdempotencyConflict,
-                    $"Planned effect '{request.EffectType}' encountered an idempotency conflict.");
-                _logger.LogWarning("Planned effect {EffectType} hit idempotency conflict; retaining pending event at index {Index}.",
-                    request.EffectType, pending.NextEffectIndex);
-                await PersistRunStateAsync(run, ct).ConfigureAwait(false);
-                return conflict;
-            }
-
-            pending.NextEffectIndex++;
-            await PersistRunStateAsync(run, ct).ConfigureAwait(false);
-        }
-
-        return null;
-    }
-
-    private async ValueTask<RunState?> TryRestoreRunAsync(ThreadState state, ThreadId threadId, RunId runId, CancellationToken ct)
-    {
-        if (_pendingStore is null)
-            return null;
-
-        var snapshot = await _pendingStore.GetAsync(threadId, runId, ct).ConfigureAwait(false);
-        if (snapshot is null)
-            return null;
-
-        AdvanceIngestSeqFloor(Math.Max(snapshot.LastIngestSeq, snapshot.Pending?.IngestSeq ?? 0));
-        var run = state.AddRun(runId, snapshot.OwnerEpoch);
-        run.LastSequence = snapshot.LastSequence;
-        run.LastIngestSeq = snapshot.LastIngestSeq;
-        run.Terminal = snapshot.IsTerminal;
-        run.LastActivityAt = snapshot.UpdatedAt;
-
-        if (snapshot.AttemptId is { } attemptId)
-        {
-            run.Attempt = await _attempts.GetAsync(attemptId, ct).ConfigureAwait(false);
-            if (run.Attempt is { } attemptRecord)
-            {
-                run.Usage = attemptRecord.Attempt.Usage;
-                run.ToolCalls = attemptRecord.ToolCallCount;
-                run.Compactions = attemptRecord.CompactionCount;
-            }
-        }
-
-        if (snapshot.Pending is { } pendingSnap)
-        {
-            if (pendingSnap.UnwrittenFrames.Count > 0)
-                run.Unwritten.AddRange(pendingSnap.UnwrittenFrames);
-
-            run.Pending = new PendingEvent(
-                pendingSnap.AttemptId,
-                pendingSnap.Sequence,
-                pendingSnap.IngestSeq,
-                pendingSnap.OccurredAt,
-                pendingSnap.Terminal,
-                [.. pendingSnap.PendingAppends],
-                pendingSnap.PlannedEffects)
-            {
-                Completed = (ProcessingStages)pendingSnap.CompletedStages,
-                NextAppendIndex = pendingSnap.NextAppendIndex,
-                NextEffectIndex = pendingSnap.NextEffectIndex,
-            };
-        }
-
-        return run;
-    }
-
-    private ValueTask PersistRunStateAsync(RunState run, CancellationToken ct)
-    {
-        if (_pendingStore is null)
-            return ValueTask.CompletedTask;
-
-        ExecutionPendingEventSnapshot? pendingSnap = null;
-        if (run.Pending is { } pending)
-        {
-            pendingSnap = new ExecutionPendingEventSnapshot(
-                pending.AttemptId,
-                pending.Sequence,
-                pending.IngestSeq,
-                pending.OccurredAt,
-                (int)pending.Completed,
-                pending.Terminal,
-                [.. run.Unwritten],
-                [.. pending.PendingAppends],
-                pending.NextAppendIndex,
-                pending.PlannedEffects,
-                pending.NextEffectIndex);
-        }
-
-        var snapshot = new ExecutionRunStateSnapshot(
-            run.ThreadId,
-            run.RunId,
-            run.OwnerEpoch,
-            run.Attempt?.Attempt.AttemptId ?? run.Pending?.AttemptId,
-            run.LastSequence,
-            run.LastIngestSeq,
-            run.Terminal,
-            pendingSnap,
-            _time.GetUtcNow());
-
-        return _pendingStore.SaveAsync(snapshot, ct);
-    }
-
-    private void AdvanceIngestSeqFloor(long floor)
-    {
-        while (true)
-        {
-            long current = Interlocked.Read(ref _ingestSeq);
-            if (current >= floor)
+            if (_disposed)
                 return;
-            if (Interlocked.CompareExchange(ref _ingestSeq, floor, current) == current)
-                return;
+            _disposed = true;
+            canDisposeGateNow = _activeFlushCount == 0;
+        }
+
+        _flushTimer?.Dispose();
+
+        // Only dispose _flushGate immediately if no flush (manual or timer) currently holds or awaits it;
+        // otherwise the last active flush disposes it in finally after releasing the gate.
+        if (canDisposeGateNow)
+            DisposeFlushGateOnce();
+
+        DisposeThreadStates();
+    }
+
+    private void ReleaseFlushUser()
+    {
+        bool shouldDisposeGate;
+        lock (_disposeLock)
+        {
+            _activeFlushCount--;
+            shouldDisposeGate = _disposed && _activeFlushCount == 0;
+        }
+
+        if (shouldDisposeGate)
+            DisposeFlushGateOnce();
+    }
+
+    private void DisposeFlushGateOnce()
+    {
+        if (Interlocked.Exchange(ref _flushGateDisposed, 1) == 0)
+            _flushGate.Dispose();
+    }
+
+    private void DisposeThreadStates()
+    {
+        foreach (var (threadId, state) in _threads)
+        {
+            if (_threads.TryRemove(new KeyValuePair<ThreadId, ThreadState>(threadId, state)))
+            {
+                state.Removed = true;
+                state.ReleaseRef();
+            }
         }
     }
 
     private void OnFlushTimer()
     {
-        if (!_flushGate.Wait(0))
-            return;
-        _ = RunTimerFlushAsync();
+        lock (_disposeLock)
+        {
+            if (_disposed)
+                return;
+            if (!_flushGate.Wait(0))
+                return;
+            _activeFlushCount++;
+            _activeTimerFlush = RunTimerFlushAsync();
+        }
     }
 
     private async Task RunTimerFlushAsync()
@@ -1040,6 +439,7 @@ public sealed class ExecutionEventSink : IExecutionEventSink, IAsyncDisposable, 
         finally
         {
             _flushGate.Release();
+            ReleaseFlushUser();
         }
     }
 
@@ -1048,41 +448,53 @@ public sealed class ExecutionEventSink : IExecutionEventSink, IAsyncDisposable, 
         int written = 0;
         foreach (var (threadId, state) in _threads)
         {
-            await state.Gate.WaitAsync(ct).ConfigureAwait(false);
+            if (!state.TryAddRef())
+                continue;
+
             try
             {
-                if (state.Removed)
-                    continue;
-                var now = _time.GetUtcNow();
-                foreach (var run in state.Runs.Values)
+                await state.Gate.WaitAsync(ct).ConfigureAwait(false);
+                bool evicted = false;
+                try
                 {
-                    if (run.Terminal && run.Unwritten.Count == 0)
+                    if (state.Removed)
                         continue;
-                    var frames = new List<JournalFrameDraft>();
-                    if (!run.Terminal)
-                        FlushAged(run, threadId, run.OwnerEpoch, frames, now);
-                    int pending = frames.Count + run.Unwritten.Count;
-                    if (pending == 0)
-                        continue;
-                    await WriteFramesAsync(run, frames, ct).ConfigureAwait(false);
-                    if (run.Pending is { } pendingEvent && !pendingEvent.Completed.HasFlag(ProcessingStages.Journaled))
+                    var now = _time.GetUtcNow();
+                    foreach (var run in state.Runs.Values)
                     {
-                        pendingEvent.Completed |= ProcessingStages.Journaled;
+                        if (run.Terminal && run.Unwritten.Count == 0)
+                            continue;
+                        List<JournalFrameDraft>? frames = null;
+                        if (!run.Terminal)
+                            FlushAged(run, threadId, run.OwnerEpoch, ref frames, now);
+                        int pending = (frames?.Count ?? 0) + run.Unwritten.Count;
+                        if (pending == 0)
+                            continue;
+                        await WriteFramesAsync(run, frames, ct).ConfigureAwait(false);
+                        if (run.Pending is { } pendingEvent && !pendingEvent.Completed.HasFlag(ProcessingStages.Journaled))
+                            pendingEvent.Completed |= ProcessingStages.Journaled;
                         await PersistRunStateAsync(run, ct).ConfigureAwait(false);
+                        written += _journal is null ? 0 : pending;
                     }
-                    written += _journal is null ? 0 : pending;
+
+                    Evict(state, now);
+                    if (state.Runs.Count == 0)
+                    {
+                        state.Removed = true;
+                        evicted = _threads.TryRemove(new KeyValuePair<ThreadId, ThreadState>(threadId, state));
+                    }
+                }
+                finally
+                {
+                    state.Gate.Release();
                 }
 
-                Evict(state, now);
-                if (state.Runs.Count == 0)
-                {
-                    state.Removed = true;
-                    _threads.TryRemove(new KeyValuePair<ThreadId, ThreadState>(threadId, state));
-                }
+                if (evicted)
+                    state.ReleaseRef();
             }
             finally
             {
-                state.Gate.Release();
+                state.ReleaseRef();
             }
         }
         return written;
@@ -1090,10 +502,22 @@ public sealed class ExecutionEventSink : IExecutionEventSink, IAsyncDisposable, 
 
     private void Evict(ThreadState state, DateTimeOffset now)
     {
-        var finished = state.Runs.Values
-            .Where(static r => r.Terminal && r.Unwritten.Count == 0 && r.Pending is null)
-            .OrderByDescending(static r => r.LastActivityAt)
-            .ToList();
+        List<RunState>? finished = null;
+        foreach (var run in state.Runs.Values)
+        {
+            if (run.Terminal && run.Unwritten.Count == 0 && run.Pending is null)
+            {
+                finished ??= [];
+                finished.Add(run);
+            }
+        }
+
+        if (finished is null)
+            return;
+
+        if (finished.Count > 1)
+            finished.Sort(static (left, right) => right.LastActivityAt.CompareTo(left.LastActivityAt));
+
         for (int i = 0; i < finished.Count; i++)
         {
             var run = finished[i];
@@ -1110,174 +534,33 @@ public sealed class ExecutionEventSink : IExecutionEventSink, IAsyncDisposable, 
         while (true)
         {
             var state = _threads.GetOrAdd(threadId, static id => new ThreadState(id));
-            await state.Gate.WaitAsync(ct).ConfigureAwait(false);
+            if (!state.TryAddRef())
+            {
+                _threads.TryRemove(new KeyValuePair<ThreadId, ThreadState>(threadId, state));
+                continue;
+            }
+
+            try
+            {
+                await state.Gate.WaitAsync(ct).ConfigureAwait(false);
+            }
+            catch
+            {
+                state.ReleaseRef();
+                throw;
+            }
+
             if (!state.Removed)
                 return state;
+
             state.Gate.Release();
+            state.ReleaseRef();
         }
     }
 
-    private StreamAppend Append<TState>(ThreadState state, string kind, DateTimeOffset now, TState payloadState, Action<Utf8JsonWriter, TState> write)
+    private static void ReleaseThread(ThreadState state)
     {
-        var scope = _scopes?.Resolve(state.ThreadId);
-        return new StreamAppend(state.Topic, scope?.WorkspaceId ?? _options.EffectiveFallbackWorkspace, kind,
-            JsonBuffer.Build(payloadState, write), now, scope?.ProjectId, state.ThreadId);
-    }
-
-    private static JournalFrameDraft Frame<TState>(RunState run, ThreadId threadId, OwnerEpoch epoch, JournalFrameKind kind, DateTimeOffset now,
-        TState state, Action<Utf8JsonWriter, TState> write) =>
-        new(threadId, epoch, run.RunId, run.Attempt?.Attempt.AttemptId, kind, JsonBuffer.Build(state, write), now);
-
-    private static JournalFrameDraft BlockFrame(RunState run, ThreadId threadId, OwnerEpoch epoch, BlockChannel channel, long index, string text,
-        bool final, bool continuation, DateTimeOffset now) =>
-        Frame(run, threadId, epoch, channel == BlockChannel.Text ? JournalFrameKind.TextBlock : JournalFrameKind.ReasoningBlock, now,
-            (channel, index, text, final, continuation), static (w, s) =>
-            {
-                w.WriteString("channel", ChannelName(s.channel));
-                w.WriteNumber("block", s.index);
-                w.WriteBoolean("final", s.final);
-                w.WriteBoolean("continuation", s.continuation);
-                w.WriteString("text", s.text);
-            });
-
-    private NoeResult<long> StaleOwner(ThreadId threadId, OwnerEpoch epoch) =>
-        Reject(ref _staleRejected, NoeErrorCode.StaleEpoch,
-            $"Thread {threadId} is owned at epoch {_epochs.GetCurrent(threadId)}; events from epoch {epoch} are stale.");
-
-    private static NoeResult<long> Reject(ref long counter, NoeErrorCode code, string message)
-    {
-        Interlocked.Increment(ref counter);
-        ExecutionEventsTelemetry.EventsRejected.Add(1, ExecutionEventsTelemetry.Of("code", code.ToString()));
-        return NoeResult<long>.Failure(code, message);
-    }
-
-    private static void WriteOptional(Utf8JsonWriter writer, string name, string? value)
-    {
-        if (value is not null)
-            writer.WriteString(name, value);
-    }
-
-    private static void WriteUsage(Utf8JsonWriter writer, TokenUsage usage)
-    {
-        writer.WriteStartObject("usage");
-        writer.WriteNumber("input", usage.Input);
-        writer.WriteNumber("output", usage.Output);
-        writer.WriteNumber("cacheRead", usage.CacheRead);
-        writer.WriteNumber("cacheWrite", usage.CacheWrite);
-        writer.WriteNumber("reasoning", usage.Reasoning);
-        writer.WriteNumber("costUsd", usage.CostUsd);
-        writer.WriteEndObject();
-    }
-
-    private static void WriteCompaction(Utf8JsonWriter writer, ProviderEvent.CompactionTriggered compaction)
-    {
-        writer.WriteString("mode", compaction.Mode.ToString());
-        writer.WriteString("trigger", compaction.Trigger.ToString());
-        if (compaction.TokensBefore is { } tokens)
-            writer.WriteNumber("tokensBefore", tokens);
-    }
-
-    private static void WriteSubagent(Utf8JsonWriter writer, ProviderEvent.SubagentSpawned spawned)
-    {
-        writer.WriteString("childSessionId", spawned.ChildSessionId.Value);
-        if (spawned.ChildThreadId is { } child)
-            writer.WriteString("childThreadId", child.Value);
-        WriteOptional(writer, "name", spawned.Name);
-    }
-
-    private static string Truncate(string value, int max) => value.Length <= max ? value : value[..Math.Max(0, max)];
-
-    private static string ChannelName(BlockChannel channel) => channel == BlockChannel.Text ? "text" : "reasoning";
-
-    private static readonly BlockChannel[] BlockChannels = [BlockChannel.Reasoning, BlockChannel.Text];
-
-    private enum BlockChannel { Text, Reasoning }
-
-    private sealed class ThreadState(ThreadId threadId)
-    {
-        public ThreadId ThreadId { get; } = threadId;
-        public TopicKey Topic { get; } = ExecutionStreamKinds.ThreadTopic(threadId);
-        public SemaphoreSlim Gate { get; } = new(1, 1);
-        public Dictionary<RunId, RunState> Runs { get; } = [];
-        public DateTimeOffset? LastStatusAt { get; set; }
-        public long NextBlockIndex { get; set; }
-        public bool Removed { get; set; }
-
-        public RunState? GetRun(RunId runId) => Runs.GetValueOrDefault(runId);
-
-        public RunState AddRun(RunId runId, OwnerEpoch epoch)
-        {
-            var run = new RunState(ThreadId, runId, epoch);
-            Runs[runId] = run;
-            return run;
-        }
-    }
-
-    private sealed class BlockState
-    {
-        public MarkdownBlockSplitter Splitter { get; } = new();
-        public long? OpenIndex { get; set; }
-        public DateTimeOffset? BufferedSince { get; set; }
-    }
-
-    [Flags]
-    private enum ProcessingStages
-    {
-        None = 0,
-        Built = 1 << 0,
-        AttemptFinished = 1 << 1,
-        FactRecorded = 1 << 2,
-        EffectsPrepared = 1 << 3,
-        Journaled = 1 << 4,
-        Published = 1 << 5,
-        EffectsPlanned = 1 << 6,
-    }
-
-    private sealed class PendingEvent(
-        RunAttemptId? attemptId,
-        long sequence,
-        long ingestSeq,
-        DateTimeOffset occurredAt,
-        ExecutionPendingTerminalState? terminal,
-        List<StreamAppend> pendingAppends,
-        IReadOnlyList<OutboxEffectRequest> plannedEffects)
-    {
-        public RunAttemptId? AttemptId { get; } = attemptId;
-        public long Sequence { get; } = sequence;
-        public long IngestSeq { get; } = ingestSeq;
-        public DateTimeOffset OccurredAt { get; } = occurredAt;
-        public ExecutionPendingTerminalState? Terminal { get; } = terminal;
-        public ProcessingStages Completed { get; set; }
-        public List<StreamAppend> PendingAppends { get; } = pendingAppends;
-        public int NextAppendIndex { get; set; }
-        public IReadOnlyList<OutboxEffectRequest> PlannedEffects { get; set; } = plannedEffects;
-        public int NextEffectIndex { get; set; }
-        public ProviderSession? Session { get; set; }
-        public ProviderEvent? Event { get; set; }
-    }
-
-    private sealed class RunState(ThreadId threadId, RunId runId, OwnerEpoch ownerEpoch)
-    {
-        private readonly BlockState _text = new();
-        private readonly BlockState _reasoning = new();
-
-        public ThreadId ThreadId { get; } = threadId;
-        public RunId RunId { get; } = runId;
-        public OwnerEpoch OwnerEpoch { get; } = ownerEpoch;
-        public long LastSequence { get; set; } = -1;
-        public long LastIngestSeq { get; set; }
-        public DateTimeOffset LastActivityAt { get; set; }
-        public RunAttemptRecord? Attempt { get; set; }
-        public PendingEvent? Pending { get; set; }
-        public bool Terminal { get; set; }
-        public TokenUsage Usage { get; set; }
-        public int ToolCalls { get; set; }
-        public int Compactions { get; set; }
-        public long TextChars { get; set; }
-        public long ReasoningChars { get; set; }
-        public List<CompletedBlock> Scratch { get; } = [];
-        public List<JournalFrameDraft> Unwritten { get; } = [];
-
-        public BlockState Channel(BlockChannel channel) => channel == BlockChannel.Text ? _text : _reasoning;
+        state.Gate.Release();
+        state.ReleaseRef();
     }
 }

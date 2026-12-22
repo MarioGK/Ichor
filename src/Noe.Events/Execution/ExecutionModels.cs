@@ -1,5 +1,7 @@
 using System.Buffers.Binary;
 using System.Collections.Concurrent;
+using System.Collections.Frozen;
+using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -109,7 +111,7 @@ public sealed record HandlerVersionRecord
             Status = status,
             ScriptSource = scriptSource,
             ScriptDigest = ExecutionScripts.ScriptDigest(script),
-            ManifestDigest = ExecutionScripts.ManifestDigest(script.Meta),
+            ManifestDigest = ExecutionScripts.ManifestDigest(script),
             Capabilities = [.. script.Meta.Capabilities],
             SubscribedEventTypes = [.. registrations.Registrations.Select(static r => r.Type).Distinct(StringComparer.Ordinal)],
             Filters = filters,
@@ -691,11 +693,70 @@ public sealed class WaitResultRejectedException(string stepKey, string? itemKey,
     public string? ItemKey { get; } = itemKey;
 }
 
+/// <summary>Cached registration set, type index and pre-compiled scalar filters for one <c>(ScriptSha256, limits)</c> pair.</summary>
+internal sealed class CachedRegistrations
+{
+    private readonly FrozenDictionary<string, int[]> _indicesByType;
+
+    public CachedRegistrations(HandlerRegistrationSet set)
+    {
+        Set = set;
+        var registrations = set.Registrations;
+        var count = registrations.Count;
+        var compiledFilters = new CompiledFilterSet?[count];
+        var filterErrors = new string?[count];
+        Dictionary<string, List<int>>? byType = null;
+
+        for (var i = 0; i < count; i++)
+        {
+            var registration = registrations[i];
+            if (registration.Filter is { Count: > 0 } filter)
+            {
+                var id = "registration-" + registration.Index.ToString(CultureInfo.InvariantCulture);
+                if (EventDocuments.TryCompileFilter(filter, id, out var compiled, out var error))
+                {
+                    compiledFilters[i] = compiled;
+                }
+                else
+                {
+                    filterErrors[i] = error;
+                }
+            }
+
+            byType ??= new Dictionary<string, List<int>>(StringComparer.Ordinal);
+            if (!byType.TryGetValue(registration.Type, out var indices))
+            {
+                indices = [];
+                byType[registration.Type] = indices;
+            }
+
+            indices.Add(i);
+        }
+
+        CompiledFilters = compiledFilters;
+        FilterErrors = filterErrors;
+        _indicesByType = byType is null
+            ? FrozenDictionary<string, int[]>.Empty
+            : byType.ToFrozenDictionary(static pair => pair.Key, static pair => pair.Value.ToArray(), StringComparer.Ordinal);
+    }
+
+    public HandlerRegistrationSet Set { get; }
+
+    public CompiledFilterSet?[] CompiledFilters { get; }
+
+    public string?[] FilterErrors { get; }
+
+    public ReadOnlySpan<int> IndicesFor(string eventType) =>
+        _indicesByType.TryGetValue(eventType, out var indices) ? indices : ReadOnlySpan<int>.Empty;
+}
+
 /// <summary>Compiled-script cache, registration collector and digests shared by the executor and the debugger.</summary>
 internal static class ExecutionScripts
 {
     private const int MaxCachedScripts = 256;
+    private const int MaxCachedRegistrations = 256;
     private static readonly ConcurrentDictionary<string, CompiledEventScript> Cache = new(StringComparer.Ordinal);
+    private static readonly ConcurrentDictionary<RegistrationCacheKey, CachedRegistrations> RegistrationCache = new();
     private static readonly RegistrationOnlyBridge RegistrationBridge = new();
 
     // Registration makes no host call and opens no ledger session: one ledger serves every registrar.
@@ -722,21 +783,51 @@ internal static class ExecutionScripts
     }
 
     /// <summary>
-    /// Collect registrations without any host call, bounded like a run by <paramref name="limits"/> (the executor's
+    /// Collect registrations and pre-compiled scalar filters without any host call, cached per
+    /// <c>(ScriptSha256, limits)</c> and bounded like a run by <paramref name="limits"/> (the executor's
     /// configured <see cref="DurableEventsOptions.Limits"/>; <see cref="EventRuntimeLimits.Default"/> when null): slices,
     /// statements, memory, CPU, <see cref="EventRuntimeLimits.MaxRegistrationTime"/> and cancellation (FX-EVSEC4 L1).
     /// </summary>
+    public static CachedRegistrations GetRegistrations(CompiledEventScript script, EventRuntimeLimits? limits, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(script);
+        cancellationToken.ThrowIfCancellationRequested();
+
+        var effectiveLimits = limits ?? EventRuntimeLimits.Default;
+        var key = new RegistrationCacheKey(script.ScriptSha256, effectiveLimits);
+        if (RegistrationCache.TryGetValue(key, out var cached))
+        {
+            return cached;
+        }
+
+        var registrar = ReferenceEquals(effectiveLimits, EventRuntimeLimits.Default) || effectiveLimits == EventRuntimeLimits.Default
+            ? DefaultRegistrar
+            : new NoeEventRuntime(RegistrationBridge, RegistrationLedger, effectiveLimits);
+        var registrations = registrar.Register(script, cancellationToken);
+        var entry = new CachedRegistrations(registrations);
+        if (RegistrationCache.Count >= MaxCachedRegistrations)
+        {
+            RegistrationCache.Clear();
+        }
+
+        return RegistrationCache.GetOrAdd(key, entry);
+    }
+
+    /// <inheritdoc cref="GetRegistrations"/>
     public static HandlerRegistrationSet Register(CompiledEventScript script, EventRuntimeLimits? limits, CancellationToken cancellationToken = default) =>
-        (limits is null || ReferenceEquals(limits, EventRuntimeLimits.Default) ? DefaultRegistrar : new NoeEventRuntime(RegistrationBridge, RegistrationLedger, limits))
-            .Register(script, cancellationToken);
+        GetRegistrations(script, limits, cancellationToken).Set;
 
     public static Sha256Digest ScriptDigest(CompiledEventScript script) => new(script.ScriptSha256);
 
-    public static Sha256Digest ManifestDigest(HandlerMeta meta) => new(Hashing.Sha256Hex(Hashing.CanonicalJson(meta.Raw)));
+    public static Sha256Digest ManifestDigest(CompiledEventScript script) => new(script.ManifestDigest);
+
+    public static Sha256Digest ManifestDigest(HandlerMeta meta) => new(Hashing.CanonicalSha256Hex(meta.Raw));
 
     /// <summary>The seed V02 derives <c>Math.random</c> from (recorded on the run row for transparency).</summary>
     public static long Seed(HandlerRunId runId) =>
         BinaryPrimitives.ReadUInt32BigEndian(SHA256.HashData(Encoding.UTF8.GetBytes("noe-events-seed\0" + runId.Value)));
+
+    private readonly record struct RegistrationCacheKey(string ScriptSha256, EventRuntimeLimits Limits);
 
     private sealed class RegistrationOnlyBridge : IEventHostBridge
     {
@@ -772,7 +863,51 @@ internal static class EventDocuments
         ["payload"] = envelope.Payload.DeepClone(),
     };
 
-    public static string Serialize(EventEnvelope envelope) => Hashing.CanonicalJson(ToJson(envelope));
+    public static string Serialize(EventEnvelope envelope)
+    {
+        using var buffer = new PooledByteBufferWriter(512);
+        using (var writer = new Utf8JsonWriter(buffer))
+        {
+            WriteCanonicalEnvelope(writer, envelope);
+        }
+
+        return Encoding.UTF8.GetString(buffer.WrittenSpan);
+    }
+
+    /// <summary>Canonical JSON for a matched <c>events.waitFor</c> result (<c>{"event":…,"timedOut":false}</c>) without cloning the payload.</summary>
+    public static string SerializeMatchedWaitResult(EventEnvelope envelope)
+    {
+        using var buffer = new PooledByteBufferWriter(512);
+        using (var writer = new Utf8JsonWriter(buffer))
+        {
+            writer.WriteStartObject();
+            writer.WritePropertyName("event"u8);
+            WriteCanonicalEnvelope(writer, envelope);
+            writer.WriteBoolean("timedOut"u8, false);
+            writer.WriteEndObject();
+        }
+
+        return Encoding.UTF8.GetString(buffer.WrittenSpan);
+    }
+
+    /// <summary>Materializes a <see cref="JsonDocument"/> for filter evaluation without cloning <see cref="EventEnvelope.Payload"/> or allocating an intermediate JSON string.</summary>
+    public static JsonDocument ParseDocument(EventEnvelope envelope)
+    {
+        using var buffer = new PooledByteBufferWriter(512);
+        using (var writer = new Utf8JsonWriter(buffer))
+        {
+            writer.WriteStartObject();
+            writer.WriteString("id"u8, envelope.Id);
+            writer.WriteString("type"u8, envelope.Type);
+            writer.WriteNumber("occurredAtMs"u8, envelope.OccurredAtMs);
+            writer.WritePropertyName("payload"u8);
+            envelope.Payload.WriteTo(writer);
+            writer.WriteEndObject();
+        }
+
+        var reader = new Utf8JsonReader(buffer.WrittenSpan);
+        return JsonDocument.ParseValue(ref reader);
+    }
 
     public static EventEnvelope Deserialize(string json)
     {
@@ -789,7 +924,7 @@ internal static class EventDocuments
     {
         if (envelope.Payload["prNumber"] is JsonValue pr && pr.TryGetValue<double>(out var number))
         {
-            return string.Create(System.Globalization.CultureInfo.InvariantCulture, $"pr:{number}");
+            return string.Create(CultureInfo.InvariantCulture, $"pr:{number}");
         }
 
         if (envelope.Payload["branch"] is JsonValue branch && branch.TryGetValue<string>(out var name) && name.Length > 0)
@@ -800,6 +935,53 @@ internal static class EventDocuments
         return "event:" + envelope.Id;
     }
 
+    public static bool TryCompileFilter(JsonObject filter, string id, out CompiledFilterSet? compiled, out string? error)
+    {
+        using var buffer = new PooledByteBufferWriter(256);
+        using (var writer = new Utf8JsonWriter(buffer))
+        {
+            filter.WriteTo(writer);
+        }
+
+        var reader = new Utf8JsonReader(buffer.WrittenSpan);
+        using var filterDocument = JsonDocument.ParseValue(ref reader);
+        try
+        {
+            compiled = JsonPointerFilterEngine.CompileFromJsonObject(id, filterDocument.RootElement);
+            error = null;
+            return true;
+        }
+        catch (Exception ex) when (ex is ArgumentException or FormatException or JsonException or InvalidOperationException)
+        {
+            compiled = null;
+            error = ex.Message;
+            return false;
+        }
+    }
+
+    /// <summary>Fast-path filter evaluation when per-rule diagnostics are not needed.</summary>
+    public static bool EvaluateMatched(JsonObject? filter, JsonElement documentRoot, string id)
+    {
+        if (filter is null || filter.Count == 0)
+        {
+            return true;
+        }
+
+        return TryCompileFilter(filter, id, out var compiled, out _) && compiled!.Matches(documentRoot);
+    }
+
+    /// <summary>Fast-path filter evaluation when per-rule diagnostics are not needed.</summary>
+    public static bool EvaluateMatched(JsonObject? filter, EventEnvelope envelope, string id)
+    {
+        if (filter is null || filter.Count == 0)
+        {
+            return true;
+        }
+
+        using var document = ParseDocument(envelope);
+        return EvaluateMatched(filter, document.RootElement, id);
+    }
+
     /// <summary>Evaluate a JSON-Pointer scalar filter (the V01 engine) against an event document, rule by rule.</summary>
     public static (bool Matched, IReadOnlyList<(string Pointer, bool Matched, string? Actual)> Rules) Evaluate(JsonObject? filter, EventEnvelope envelope, string id)
     {
@@ -808,19 +990,13 @@ internal static class EventDocuments
             return (true, []);
         }
 
-        using var document = JsonDocument.Parse(ToJson(envelope).ToJsonString());
-        using var filterDocument = JsonDocument.Parse(filter.ToJsonString());
-        CompiledFilterSet compiled;
-        try
+        if (!TryCompileFilter(filter, id, out var compiled, out var error))
         {
-            compiled = JsonPointerFilterEngine.CompileFromJsonObject(id, filterDocument.RootElement);
-        }
-        catch (Exception ex) when (ex is ArgumentException or FormatException or JsonException or InvalidOperationException)
-        {
-            return (false, [(string.Empty, false, ex.Message)]);
+            return (false, [(string.Empty, false, error)]);
         }
 
-        var rules = new List<(string, bool, string?)>(compiled.Count);
+        using var document = ParseDocument(envelope);
+        var rules = new List<(string, bool, string?)>(compiled!.Count);
         var all = true;
         foreach (var rule in compiled.Rules)
         {
@@ -831,5 +1007,16 @@ internal static class EventDocuments
         }
 
         return (all, rules);
+    }
+
+    private static void WriteCanonicalEnvelope(Utf8JsonWriter writer, EventEnvelope envelope)
+    {
+        writer.WriteStartObject();
+        writer.WriteString("id"u8, envelope.Id);
+        writer.WriteNumber("occurredAtMs"u8, envelope.OccurredAtMs);
+        writer.WritePropertyName("payload"u8);
+        Hashing.WriteCanonical(writer, envelope.Payload);
+        writer.WriteString("type"u8, envelope.Type);
+        writer.WriteEndObject();
     }
 }

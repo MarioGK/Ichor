@@ -220,23 +220,69 @@ public sealed partial class GitHubDeliveryReconciler
 public sealed partial class GitHubStartupReconciliation(
     GitHubDeliveryReconciler reconciler,
     GitHubIngressOptions options,
-    ILogger<GitHubStartupReconciliation>? logger = null) : IHostedService
+    ILogger<GitHubStartupReconciliation>? logger = null) : IHostedService, IDisposable
 {
+    private readonly Lock _lifecycleGate = new();
     private readonly CancellationTokenSource _stopping = new();
     private Task? _pass;
+    private bool _disposed;
 
     public Task StartAsync(CancellationToken cancellationToken)
     {
-        if (options.ReconcileOnStartup)
-            _pass = RunOnceAsync(_stopping.Token);
+        lock (_lifecycleGate)
+        {
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            if (options.ReconcileOnStartup)
+                _pass = RunOnceAsync(_stopping.Token);
+        }
+
         return Task.CompletedTask;
     }
 
     public async Task StopAsync(CancellationToken cancellationToken)
     {
-        await _stopping.CancelAsync().ConfigureAwait(false);
-        if (_pass is { } pass)
+        Task? pass;
+        bool shouldCancel;
+        lock (_lifecycleGate)
+        {
+            pass = _pass;
+            shouldCancel = !_disposed;
+        }
+
+        if (shouldCancel)
+        {
+            try
+            {
+                await _stopping.CancelAsync().ConfigureAwait(false);
+            }
+            catch (ObjectDisposedException)
+            {
+            }
+        }
+
+        if (pass is not null)
             await pass.WaitAsync(cancellationToken).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+    }
+
+    public void Dispose()
+    {
+        lock (_lifecycleGate)
+        {
+            if (_disposed)
+                return;
+            _disposed = true;
+            try
+            {
+                _stopping.Cancel();
+            }
+            catch (ObjectDisposedException)
+            {
+            }
+            finally
+            {
+                _stopping.Dispose();
+            }
+        }
     }
 
     private async Task RunOnceAsync(CancellationToken ct)

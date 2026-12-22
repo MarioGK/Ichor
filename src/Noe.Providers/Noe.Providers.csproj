@@ -3,18 +3,6 @@
     <ProjectReference Include="../Noe.Primitives/Noe.Primitives.csproj" />
     <ProjectReference Include="../Noe.Contracts/Noe.Contracts.csproj" />
     <ProjectReference Include="../Noe.Abstractions/Noe.Abstractions.csproj" />
-    <ProjectReference Include="../Noe.Secrets/Noe.Secrets.csproj" />
-    <ProjectReference Include="../Noe.Policy/Noe.Policy.csproj" />
     <ProjectReference Include="../Noe.Execution/Noe.Execution.csproj" />
-    <ProjectReference Include="../Noe.Provider.OpenCode/Noe.Provider.OpenCode.csproj" />
-    <ProjectReference Include="../Noe.Provider.Pi/Noe.Provider.Pi.csproj" />
-  </ItemGroup>
-  <ItemGroup>
-    <PackageReference Include="Anthropic" />
-    <PackageReference Include="OpenAI" />
-    <PackageReference Include="Google.GenAI" />
-    <PackageReference Include="Microsoft.Extensions.AI.Abstractions" />
-    <PackageReference Include="Microsoft.Extensions.Http.Resilience" />
-    <PackageReference Include="Microsoft.Extensions.Hosting" />
   </ItemGroup>
 </Project>

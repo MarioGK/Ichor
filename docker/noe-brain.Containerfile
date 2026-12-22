@@ -56,7 +56,7 @@ ENV DOTNET_NOLOGO=1 \
     DOTNET_CLI_TELEMETRY_OPTOUT=1
 
 # Layer 1: Root build descriptors and project graph only (cache-friendly restore).
-COPY global.json Directory.Build.props Directory.Packages.props Noe.slnx ./
+COPY global.json Directory.Build.props Directory.Build.targets Directory.Packages.props Noe.slnx ./
 COPY src/upstream/codealta/Directory.Build.props src/upstream/codealta/Directory.Build.targets src/upstream/codealta/
 
 # Noe projects (src/Noe.*)

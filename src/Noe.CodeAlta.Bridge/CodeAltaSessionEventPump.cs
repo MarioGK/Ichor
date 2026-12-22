@@ -23,8 +23,11 @@ public interface ILiveSessionEventObserver
 
 internal sealed record PumpResult(NoeSessionCommandResult Receipt, string Output, TokenUsage Usage);
 
-public sealed class CodeAltaSessionEventPump(IExecutionEventSink sink, IEnumerable<ILiveSessionEventObserver> observers)
+public sealed class CodeAltaSessionEventPump(IExecutionEventSink sink, IEnumerable<ILiveSessionEventObserver> observers,
+    TimeProvider? timeProvider = null)
 {
+    private readonly TimeProvider _time = timeProvider ?? TimeProvider.System;
+
     internal async ValueTask ReportSettledAsync(ProviderSession session, CommandId commandId, CancellationToken ct)
     {
         foreach (var observer in observers)
@@ -34,7 +37,7 @@ public sealed class CodeAltaSessionEventPump(IExecutionEventSink sink, IEnumerab
     // Some command failures precede the first run. Deliver those to the live transcript only.
     internal async ValueTask ReportFailureAsync(ProviderSession session, CommandId commandId, string? code, CancellationToken ct)
     {
-        var error = new NoeSessionEvent(default, session.NativeSessionId.Value, DateTimeOffset.UtcNow,
+        var error = new NoeSessionEvent(default, session.NativeSessionId.Value, _time.GetUtcNow(),
             "error", Detail: code ?? "command_failed");
         foreach (var observer in observers)
             await observer.OnEventAsync(new(session, commandId, error, null), ct);

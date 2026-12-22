@@ -1,7 +1,5 @@
 using System.Net;
-using System.Net.Http.Headers;
 using System.Text.Json;
-using Noe.Provider.OpenCode.Probe;
 
 namespace Noe.Provider.OpenCode.V2;
 
@@ -39,30 +37,17 @@ internal sealed record OpenCodeV2CompactResponse(
 /// Validates session/message path segments against traversal, enforces <c>application/json</c>
 /// (rejecting HTML 200 SPA traps and redirects), and handles v2 <c>409 Conflict</c> compaction races cleanly.
 /// </summary>
-internal sealed class OpenCodeV2HttpClient
+internal sealed class OpenCodeV2HttpClient(
+    HttpClient httpClient,
+    Uri baseUri,
+    string? serverPassword,
+    TimeSpan requestTimeout,
+    TimeProvider timeProvider)
+    : OpenCodeJsonHttpClientBase(httpClient, baseUri, serverPassword, requestTimeout, timeProvider)
 {
     public const string EventStreamPath = "/api/event";
 
-    private readonly HttpClient _httpClient;
-    private readonly Uri _baseUri;
-    private readonly AuthenticationHeaderValue? _authorization;
-    private readonly OpenCodeJsonContent _json = new();
-    private readonly TimeSpan _requestTimeout;
-    private readonly TimeProvider _timeProvider;
-
-    public OpenCodeV2HttpClient(
-        HttpClient httpClient,
-        Uri baseUri,
-        string? serverPassword,
-        TimeSpan requestTimeout,
-        TimeProvider timeProvider)
-    {
-        _httpClient = httpClient;
-        _baseUri = baseUri;
-        _authorization = string.IsNullOrEmpty(serverPassword) ? null : OpenCodeVersionProbe.CreateBasicAuthHeader(serverPassword);
-        _requestTimeout = requestTimeout > TimeSpan.Zero ? requestTimeout : TimeSpan.FromSeconds(30);
-        _timeProvider = timeProvider;
-    }
+    protected override string ApiVersionLabel => "v2";
 
     public Uri BuildEventStreamUri() => OpenCodeHttpHelpers.BuildUri(_baseUri, EventStreamPath);
 
@@ -106,7 +91,7 @@ internal sealed class OpenCodeV2HttpClient
         }
 
         var dataEl = UnwrapDataObject(doc.RootElement);
-        return OpenCodeHttpHelpers.ReadString(dataEl, "id");
+        return OpenCodeHttpHelpers.ReadString(dataEl, "id"u8);
     }
 
     public async Task AbortAsync(string sessionId, CancellationToken ct)
@@ -171,8 +156,8 @@ internal sealed class OpenCodeV2HttpClient
                     try
                     {
                         using var conflictDoc = JsonDocument.Parse(body);
-                        tag = OpenCodeHttpHelpers.ReadString(conflictDoc.RootElement, "_tag");
-                        msg = OpenCodeHttpHelpers.ReadString(conflictDoc.RootElement, "message");
+                        tag = OpenCodeHttpHelpers.ReadString(conflictDoc.RootElement, "_tag"u8);
+                        msg = OpenCodeHttpHelpers.ReadString(conflictDoc.RootElement, "message"u8);
                     }
                     catch (JsonException)
                     {
@@ -199,7 +184,7 @@ internal sealed class OpenCodeV2HttpClient
             if (doc is not null)
             {
                 var dataEl = UnwrapDataObject(doc.RootElement);
-                messageId = OpenCodeHttpHelpers.ReadString(dataEl, "id");
+                messageId = OpenCodeHttpHelpers.ReadString(dataEl, "id"u8);
             }
 
             return new OpenCodeV2CompactResponse(
@@ -239,7 +224,7 @@ internal sealed class OpenCodeV2HttpClient
         var root = doc!.RootElement;
         JsonElement itemsElement;
         if (root.ValueKind == JsonValueKind.Object &&
-            root.TryGetProperty("data", out var dataProp) &&
+            root.TryGetProperty("data"u8, out var dataProp) &&
             dataProp.ValueKind == JsonValueKind.Array)
         {
             itemsElement = dataProp;
@@ -265,46 +250,10 @@ internal sealed class OpenCodeV2HttpClient
         return list;
     }
 
-    private async Task<JsonDocument?> SendJsonAsync(
-        HttpMethod method,
-        Uri uri,
-        object? payload,
-        string operation,
-        bool allowEmpty,
-        CancellationToken ct,
-        int maxResponseBytes = OpenCodeHttpHelpers.MaxControlBodyBytes)
-    {
-        using var body = payload is null ? null : _json.Serialize(payload);
-        using var request = new HttpRequestMessage(method, uri) { Content = body?.CreateContent() };
-        OpenCodeHttpHelpers.ApplyStandardHeaders(request, _authorization);
-
-        using var timeoutCts = new CancellationTokenSource(_requestTimeout, _timeProvider);
-        using var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(ct, timeoutCts.Token);
-
-        try
-        {
-            using var response = await _httpClient
-                .SendAsync(request, HttpCompletionOption.ResponseHeadersRead, linkedCts.Token)
-                .ConfigureAwait(false);
-
-            return await OpenCodeHttpHelpers.ReadValidatedJsonAsync(
-                    response,
-                    operation,
-                    allowEmpty,
-                    linkedCts.Token,
-                    maxResponseBytes)
-                .ConfigureAwait(false);
-        }
-        catch (OperationCanceledException) when (!ct.IsCancellationRequested && timeoutCts.IsCancellationRequested)
-        {
-            throw new TimeoutException($"OpenCode v2 operation '{operation}' timed out after {_requestTimeout.TotalSeconds:F1}s.");
-        }
-    }
-
     private static JsonElement UnwrapDataObject(JsonElement root)
     {
         if (root.ValueKind == JsonValueKind.Object &&
-            root.TryGetProperty("data", out var dataEl) &&
+            root.TryGetProperty("data"u8, out var dataEl) &&
             dataEl.ValueKind == JsonValueKind.Object)
         {
             return dataEl;
@@ -321,7 +270,7 @@ internal sealed class OpenCodeV2HttpClient
             throw new OpenCodeProtocolException($"OpenCode {operation} returned non-object JSON payload.");
         }
 
-        var id = OpenCodeHttpHelpers.ReadString(data, "id");
+        var id = OpenCodeHttpHelpers.ReadString(data, "id"u8);
         if (string.IsNullOrWhiteSpace(id))
         {
             throw new OpenCodeProtocolException($"OpenCode {operation} response is missing session id.");
@@ -330,16 +279,16 @@ internal sealed class OpenCodeV2HttpClient
         var safeId = OpenCodeHttpHelpers.ValidatePathSegment(id, "sessionId");
         string? modelId = null;
         string? providerId = null;
-        if (data.TryGetProperty("model", out var modelEl) && modelEl.ValueKind == JsonValueKind.Object)
+        if (data.TryGetProperty("model"u8, out var modelEl) && modelEl.ValueKind == JsonValueKind.Object)
         {
-            modelId = OpenCodeHttpHelpers.ReadString(modelEl, "id");
-            providerId = OpenCodeHttpHelpers.ReadString(modelEl, "providerID");
+            modelId = OpenCodeHttpHelpers.ReadString(modelEl, "id"u8);
+            providerId = OpenCodeHttpHelpers.ReadString(modelEl, "providerID"u8);
         }
 
         return new OpenCodeV2SessionInfo(
             Id: safeId,
-            ProjectId: OpenCodeHttpHelpers.ReadString(data, "projectID"),
-            Title: OpenCodeHttpHelpers.ReadString(data, "title"),
+            ProjectId: OpenCodeHttpHelpers.ReadString(data, "projectID"u8),
+            Title: OpenCodeHttpHelpers.ReadString(data, "title"u8),
             ModelId: modelId,
             ProviderId: providerId);
     }
@@ -352,30 +301,30 @@ internal sealed class OpenCodeV2HttpClient
             return false;
         }
 
-        var id = OpenCodeHttpHelpers.ReadString(element, "id");
-        var type = OpenCodeHttpHelpers.ReadString(element, "type");
+        var id = OpenCodeHttpHelpers.ReadString(element, "id"u8);
+        var type = OpenCodeHttpHelpers.ReadString(element, "type"u8);
         if (string.IsNullOrWhiteSpace(id) || string.IsNullOrWhiteSpace(type))
         {
             return false;
         }
 
         // OpenCode v2.1+ omits 'recent' on compaction messages; treat as strictly optional.
-        var text = OpenCodeHttpHelpers.ReadString(element, "text");
-        var summary = OpenCodeHttpHelpers.ReadString(element, "summary");
-        var status = OpenCodeHttpHelpers.ReadString(element, "status");
-        var reason = OpenCodeHttpHelpers.ReadString(element, "reason");
-        var recent = OpenCodeHttpHelpers.ReadString(element, "recent");
+        var text = OpenCodeHttpHelpers.ReadString(element, "text"u8);
+        var summary = OpenCodeHttpHelpers.ReadString(element, "summary"u8);
+        var status = OpenCodeHttpHelpers.ReadString(element, "status"u8);
+        var reason = OpenCodeHttpHelpers.ReadString(element, "reason"u8);
+        var recent = OpenCodeHttpHelpers.ReadString(element, "recent"u8);
 
         string? keepId = null;
-        if (element.TryGetProperty("metadata", out var metaEl) && metaEl.ValueKind == JsonValueKind.Object)
+        if (element.TryGetProperty("metadata"u8, out var metaEl) && metaEl.ValueKind == JsonValueKind.Object)
         {
-            keepId = OpenCodeHttpHelpers.ReadString(metaEl, "keepID");
+            keepId = OpenCodeHttpHelpers.ReadString(metaEl, "keepID"u8);
         }
 
         long? createdMs = null;
-        if (element.TryGetProperty("time", out var timeEl) && timeEl.ValueKind == JsonValueKind.Object)
+        if (element.TryGetProperty("time"u8, out var timeEl) && timeEl.ValueKind == JsonValueKind.Object)
         {
-            var created = OpenCodeHttpHelpers.ReadInt64(timeEl, "created");
+            var created = OpenCodeHttpHelpers.ReadInt64(timeEl, "created"u8);
             if (created > 0)
             {
                 createdMs = created;

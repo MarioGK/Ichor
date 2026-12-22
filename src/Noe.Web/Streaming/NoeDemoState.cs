@@ -1,43 +1,7 @@
-using System.Collections.Concurrent;
 using System.Security.Cryptography;
-using System.Text;
-using System.Text.Json;
 using Noe.Primitives;
 
 namespace Noe.Web.Streaming;
-
-/// <summary>Optional: an <see cref="Noe.Abstractions.Queues.IEventStream"/> that can report its head sequence.</summary>
-public interface INoeStreamPosition
-{
-    /// <summary>The highest committed <c>stream_seq</c> (0 when empty). Pages render it as their <c>rev</c>.</summary>
-    long HeadSeq { get; }
-}
-
-/// <summary>Resolves the committed head of the registered event stream, or <see langword="null"/> when it is unknown.</summary>
-public static class NoeStreamHeads
-{
-    /// <summary>
-    /// The committed head, from (in order) a registered <see cref="INoeStreamPosition"/> adapter, a stream that reports
-    /// its own position, or the SQLite stream engine. <see langword="null"/> means "unknown": callers must never
-    /// substitute 0, which is a real position that replays everything after it.
-    /// </summary>
-    public static long? TryGet(Noe.Abstractions.Queues.IEventStream? events, INoeStreamPosition? position = null) =>
-        position?.HeadSeq ?? events switch
-        {
-            INoeStreamPosition own => own.HeadSeq,
-            Noe.Queues.Stream.SqliteEventStream sqlite => sqlite.HeadSeq,
-            _ => null,
-        };
-
-    /// <summary><see cref="TryGet(Noe.Abstractions.Queues.IEventStream?, INoeStreamPosition?)"/> over a service provider.</summary>
-    public static long? TryGet(IServiceProvider services)
-    {
-        ArgumentNullException.ThrowIfNull(services);
-        return TryGet(
-            services.GetService(typeof(Noe.Abstractions.Queues.IEventStream)) as Noe.Abstractions.Queues.IEventStream,
-            services.GetService(typeof(INoeStreamPosition)) as INoeStreamPosition);
-    }
-}
 
 /// <summary>
 /// Small in-process state the seeded projections do not model: human takeovers, queued composer drafts, upload
@@ -45,7 +9,7 @@ public static class NoeStreamHeads
 /// Upload receipts are also persisted next to the attachment CAS when one is configured, so a restart or an eviction
 /// from the in-memory cache never orphans an uploaded blob.
 /// </summary>
-public sealed class NoeDemoState(TimeProvider? timeProvider = null)
+public sealed class NoeDemoState(TimeProvider? timeProvider = null) : IDisposable
 {
     public const int MaxRememberedCommands = 4096;
 
@@ -61,24 +25,38 @@ public sealed class NoeDemoState(TimeProvider? timeProvider = null)
     /// <summary>Queued drafts across every workspace on this host.</summary>
     public const int MaxQueuedDrafts = 1024;
 
-    private const string ReceiptDirectoryName = ".receipts";
-    private const UnixFileMode OwnerOnlyFile = UnixFileMode.UserRead | UnixFileMode.UserWrite;
-    private const UnixFileMode OwnerOnlyDirectory = UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute;
+    /// <summary>Maximum thread takeovers remembered in process (oldest evicted first).</summary>
+    public const int MaxTakeovers = 4096;
 
-    private readonly TimeProvider _time = timeProvider ?? TimeProvider.System;
-    private readonly ConcurrentDictionary<ThreadId, UserId> _takeovers = new();
-    private readonly Dictionary<string, CommandEntry> _commands = new(StringComparer.Ordinal);
-    private readonly Queue<string> _completed = new();
-    private readonly Lock _gate = new();
-    private readonly SemaphoreSlim[] _sandboxGates = Enumerable.Range(0, 64).Select(_ => new SemaphoreSlim(1, 1)).ToArray();
-    private readonly SemaphoreSlim[] _requestGates = Enumerable.Range(0, 64).Select(_ => new SemaphoreSlim(1, 1)).ToArray();
-    private readonly Dictionary<DraftKey, Draft> _drafts = [];
-    private readonly Dictionary<ReceiptKey, Attachment> _uploads = [];
-    private readonly Queue<ReceiptKey> _receiptOrder = [];
-    private readonly Dictionary<string, byte[]> _demoContent = new(StringComparer.Ordinal);
-    private int _storedBytes;
+    /// <summary>Maximum concurrent in-flight demo replies tracked (oldest interrupted &amp; evicted first).</summary>
+    public const int MaxActiveReplies = 1024;
+
+    /// <summary>Secret bindings waiting for their Needs-you answer to be retried.</summary>
+    public const int MaxPendingSecretAnswers = 256;
 
     internal const int MaxStoredBytes = 16 * 1024 * 1024;
+
+    private readonly TimeProvider _time = timeProvider ?? TimeProvider.System;
+    private readonly CommandIdempotencyStore _commands = new();
+    private readonly UploadReceiptStore _uploads = new();
+    private readonly SemaphoreSlim[] _sandboxGates = Enumerable.Range(0, 64).Select(_ => new SemaphoreSlim(1, 1)).ToArray();
+    private readonly SemaphoreSlim[] _requestGates = Enumerable.Range(0, 64).Select(_ => new SemaphoreSlim(1, 1)).ToArray();
+
+    private readonly Lock _takeoversLock = new();
+    private readonly Dictionary<ThreadId, (UserId Holder, LinkedListNode<ThreadId> Node)> _takeovers = [];
+    private readonly LinkedList<ThreadId> _takeoverOrder = [];
+
+    private readonly Lock _repliesLock = new();
+    private readonly Dictionary<(WorkspaceId Workspace, ThreadId Thread), (CancellationTokenSource Cts, LinkedListNode<(WorkspaceId Workspace, ThreadId Thread)> Node)> _replies = [];
+    private readonly LinkedList<(WorkspaceId Workspace, ThreadId Thread)> _replyOrder = [];
+
+    private readonly Lock _pendingAnswersLock = new();
+    private readonly Dictionary<(WorkspaceId Workspace, UserId User, RequestId Request), PendingSecretAnswer> _pendingAnswers = [];
+
+    private readonly Lock _draftsLock = new();
+    private readonly Dictionary<DraftKey, Draft> _drafts = [];
+
+    private int _disposed;
 
     internal sealed record Attachment(string Digest, string Name, long Size, string ContentType)
     {
@@ -92,11 +70,37 @@ public sealed class NoeDemoState(TimeProvider? timeProvider = null)
 
     internal enum QueueResult { Queued, Duplicate, ThreadQuotaExceeded, WorkspaceQuotaExceeded, HostQuotaExceeded }
 
+    internal enum PendingAnswerMatch { None, Match, Mismatch }
+
+    /// <summary>
+    /// The cached outcome of an already-applied command (replayed instead of re-applied). Besides the JSON reply it keeps
+    /// what a retry needs to get the same outcome and theme cookie.
+    /// </summary>
+    public sealed record CommandOutcome(int StatusCode, string? BodyJson)
+    {
+        /// <summary>Theme the command selected; the <c>noe_theme</c> cookie is re-issued on replay.</summary>
+        public string? ThemeCookie { get; init; }
+    }
+
+    /// <summary>The result of reserving an idempotency key.</summary>
+    internal enum ReserveStatus
+    {
+        /// <summary>New: run the command, then <see cref="Complete"/> the entry.</summary>
+        Reserved,
+
+        /// <summary>The same request was (or is being) applied: await the entry and replay its outcome.</summary>
+        Existing,
+
+        /// <summary>The key was used for a different request (method, path, query or body): reject with 409.</summary>
+        Conflict,
+
+        /// <summary>Too many commands in flight to remember another.</summary>
+        Full,
+    }
+
     private readonly record struct DraftKey(WorkspaceId Workspace, UserId User, ThreadId Thread, string Id);
 
-    private readonly record struct ReceiptKey(WorkspaceId Workspace, UserId User, ThreadId? Thread, string Id, string Name);
-
-    private sealed record CommandEntry(TaskCompletionSource<CommandOutcome> Outcome, string? Fingerprint);
+    private sealed record PendingSecretAnswer(string Reference, long Version, byte[] Salt, byte[] ValueMac, DateTimeOffset ExpiresAt);
 
     // A bounded stripe table prevents untrusted sandbox ids from allocating unbounded semaphores.
     internal SemaphoreSlim SandboxGate(SandboxId id) => _sandboxGates[(uint)id.GetHashCode() % _sandboxGates.Length];
@@ -106,38 +110,62 @@ public sealed class NoeDemoState(TimeProvider? timeProvider = null)
 
     // ---- in-flight demo replies (interrupt) ----------------------------------------------------------------------
 
-    private readonly Dictionary<(WorkspaceId Workspace, ThreadId Thread), CancellationTokenSource> _replies = [];
-
     /// <summary>Registers a running demo reply; an earlier one on the same thread is interrupted.</summary>
     internal CancellationTokenSource BeginReply(WorkspaceId workspace, ThreadId thread, CancellationToken shutdown)
     {
         var cts = CancellationTokenSource.CreateLinkedTokenSource(shutdown);
-        CancellationTokenSource? previous;
-        lock (_gate)
+        CancellationTokenSource? previous = null;
+        CancellationTokenSource? evicted = null;
+        var key = (workspace, thread);
+        lock (_repliesLock)
         {
-            _replies.Remove((workspace, thread), out previous);
-            _replies[(workspace, thread)] = cts;
+            if (_replies.Remove(key, out var existing))
+            {
+                previous = existing.Cts;
+                _replyOrder.Remove(existing.Node);
+            }
+            else if (_replies.Count >= MaxActiveReplies && _replyOrder.First is { } oldest)
+            {
+                _replyOrder.RemoveFirst();
+                if (_replies.Remove(oldest.Value, out var dropped))
+                    evicted = dropped.Cts;
+            }
+
+            LinkedListNode<(WorkspaceId Workspace, ThreadId Thread)> node = _replyOrder.AddLast(key);
+            _replies[key] = (cts, node);
         }
 
         CancelQuietly(previous);
+        CancelQuietly(evicted);
         return cts;
     }
 
     /// <summary>Interrupts the running demo reply of a thread; <see langword="false"/> when none was running.</summary>
     internal bool InterruptReply(WorkspaceId workspace, ThreadId thread)
     {
-        CancellationTokenSource? running;
-        lock (_gate)
-            _replies.Remove((workspace, thread), out running);
+        CancellationTokenSource? running = null;
+        lock (_repliesLock)
+        {
+            if (_replies.Remove((workspace, thread), out var existing))
+            {
+                running = existing.Cts;
+                _replyOrder.Remove(existing.Node);
+            }
+        }
+
         return CancelQuietly(running);
     }
 
     internal void EndReply(WorkspaceId workspace, ThreadId thread, CancellationTokenSource cts)
     {
-        lock (_gate)
+        lock (_repliesLock)
         {
-            if (_replies.TryGetValue((workspace, thread), out var current) && ReferenceEquals(current, cts))
-                _replies.Remove((workspace, thread));
+            var key = (workspace, thread);
+            if (_replies.TryGetValue(key, out var current) && ReferenceEquals(current.Cts, cts))
+            {
+                _replies.Remove(key);
+                _replyOrder.Remove(current.Node);
+            }
         }
 
         cts.Dispose();
@@ -160,15 +188,6 @@ public sealed class NoeDemoState(TimeProvider? timeProvider = null)
 
     // ---- bound but unanswered secret requests ----------------------------------------------------------------------
 
-    /// <summary>Secret bindings waiting for their Needs-you answer to be retried.</summary>
-    public const int MaxPendingSecretAnswers = 256;
-
-    internal enum PendingAnswerMatch { None, Match, Mismatch }
-
-    private sealed record PendingSecretAnswer(string Reference, long Version, byte[] Salt, byte[] ValueMac, DateTimeOffset ExpiresAt);
-
-    private readonly Dictionary<(WorkspaceId Workspace, UserId User, RequestId Request), PendingSecretAnswer> _pendingAnswers = [];
-
     /// <summary>
     /// Keeps the one-use reference of a secret that was bound to a request whose answer then failed, so a retry with the
     /// same value answers with it instead of failing on the vault's single-binding rule. The value itself is not kept:
@@ -180,7 +199,7 @@ public sealed class NoeDemoState(TimeProvider? timeProvider = null)
         byte[] salt = RandomNumberGenerator.GetBytes(32);
         var pending = new PendingSecretAnswer(reference, version, salt, HMACSHA256.HashData(salt, value), expiresAt);
         DateTimeOffset now = _time.GetUtcNow();
-        lock (_gate)
+        lock (_pendingAnswersLock)
         {
             foreach (var key in _pendingAnswers.Where(p => p.Value.ExpiresAt <= now).Select(p => p.Key).ToArray())
                 _pendingAnswers.Remove(key);
@@ -195,7 +214,7 @@ public sealed class NoeDemoState(TimeProvider? timeProvider = null)
     {
         reference = null;
         PendingSecretAnswer? pending;
-        lock (_gate)
+        lock (_pendingAnswersLock)
         {
             if (!_pendingAnswers.TryGetValue((workspace, user, request), out pending))
                 return PendingAnswerMatch.None;
@@ -215,7 +234,7 @@ public sealed class NoeDemoState(TimeProvider? timeProvider = null)
 
     internal void ForgetPendingAnswer(WorkspaceId workspace, UserId user, RequestId request)
     {
-        lock (_gate)
+        lock (_pendingAnswersLock)
             _pendingAnswers.Remove((workspace, user, request));
     }
 
@@ -224,7 +243,7 @@ public sealed class NoeDemoState(TimeProvider? timeProvider = null)
     internal QueueResult TryQueue(WorkspaceId workspace, UserId user, ThreadId thread, string id, Draft draft)
     {
         DateTimeOffset now = _time.GetUtcNow();
-        lock (_gate)
+        lock (_draftsLock)
         {
             PurgeExpiredDraftsUnsafe(now);
             var key = new DraftKey(workspace, user, thread, id);
@@ -257,7 +276,7 @@ public sealed class NoeDemoState(TimeProvider? timeProvider = null)
     internal Draft? TakeQueued(WorkspaceId workspace, UserId user, ThreadId thread, string id)
     {
         DateTimeOffset now = _time.GetUtcNow();
-        lock (_gate)
+        lock (_draftsLock)
         {
             if (!_drafts.Remove(new DraftKey(workspace, user, thread, id), out Draft? draft))
                 return null;
@@ -272,7 +291,7 @@ public sealed class NoeDemoState(TimeProvider? timeProvider = null)
     internal int QueuedCount(WorkspaceId workspace, UserId user, ThreadId thread)
     {
         DateTimeOffset now = _time.GetUtcNow();
-        lock (_gate)
+        lock (_draftsLock)
         {
             PurgeExpiredDraftsUnsafe(now);
             return _drafts.Keys.Count(k => k.Workspace == workspace && k.User == user && k.Thread == thread);
@@ -298,298 +317,98 @@ public sealed class NoeDemoState(TimeProvider? timeProvider = null)
 
     // ---- upload receipts ----------------------------------------------------------------------------------------
 
-    /// <summary>
-    /// Records an upload receipt scoped to (workspace, user, thread). With <paramref name="casRoot"/> the receipt is also
-    /// written to <c>&lt;casRoot&gt;/.receipts/</c> (owner-only files, atomic replace); without it, <paramref name="bytes"/>
-    /// are kept as bounded demo content.
-    /// </summary>
-    internal bool StoreUpload(WorkspaceId workspace, UserId user, ThreadId? thread, Attachment upload, byte[]? bytes, string? casRoot = null)
-    {
-        var key = new ReceiptKey(workspace, user, thread, upload.Id, upload.Name);
-        lock (_gate)
-        {
-            if (_uploads.TryGetValue(key, out var existing))
-                return existing.Digest == upload.Digest;
-            if (bytes is not null && !_demoContent.ContainsKey(upload.Digest))
-            {
-                if (bytes.Length > MaxStoredBytes - _storedBytes || _demoContent.Count >= MaxRememberedCommands)
-                    return false;
-                _demoContent.Add(upload.Digest, bytes);
-                _storedBytes += bytes.Length;
-            }
-        }
+    internal bool StoreUpload(WorkspaceId workspace, UserId user, ThreadId? thread, Attachment upload, byte[]? bytes, string? casRoot = null) =>
+        _uploads.StoreUpload(workspace, user, thread, upload, bytes, casRoot);
 
-        if (casRoot is not null)
-        {
-            if (ReadReceipt(casRoot, key) is { } persisted)
-            {
-                if (persisted.Digest != upload.Digest)
-                    return false;
-            }
-            else
-            {
-                WriteReceipt(casRoot, key, upload);
-            }
-        }
+    internal bool HasDemoContent(string digest) => _uploads.HasDemoContent(digest);
 
-        lock (_gate)
-            RememberReceiptUnsafe(key, upload);
-        return true;
-    }
-
-    internal bool HasDemoContent(string digest)
-    {
-        lock (_gate)
-            return _demoContent.ContainsKey(digest);
-    }
-
-    /// <summary>A receipt for this exact (workspace, user, thread or unthreaded, id, name), from memory or the persisted receipts.</summary>
-    internal Attachment? FindUpload(WorkspaceId workspace, UserId user, ThreadId thread, string id, string name, string? casRoot = null)
-    {
-        ReceiptKey threaded = new(workspace, user, thread, id, name);
-        ReceiptKey unthreaded = new(workspace, user, null, id, name);
-        lock (_gate)
-        {
-            if ((_uploads.GetValueOrDefault(threaded) ?? _uploads.GetValueOrDefault(unthreaded)) is { } cached)
-                return cached;
-        }
-
-        if (casRoot is null)
-            return null;
-
-        foreach (ReceiptKey key in (ReadOnlySpan<ReceiptKey>)[threaded, unthreaded])
-        {
-            if (ReadReceipt(casRoot, key) is { } persisted)
-            {
-                lock (_gate)
-                    RememberReceiptUnsafe(key, persisted);
-                return persisted;
-            }
-        }
-
-        return null;
-    }
-
-    // Keep only recent receipts in memory. Evicting a cached receipt never deletes the persisted receipt or CAS data.
-    private void RememberReceiptUnsafe(ReceiptKey key, Attachment upload)
-    {
-        if (_uploads.ContainsKey(key))
-            return;
-        if (_uploads.Count >= MaxRememberedCommands && _receiptOrder.TryDequeue(out ReceiptKey oldest))
-            _uploads.Remove(oldest);
-        _uploads.Add(key, upload);
-        _receiptOrder.Enqueue(key);
-    }
-
-    private static string ReceiptPath(string casRoot, ReceiptKey key)
-    {
-        // The file name is a digest of the full scope: untrusted ids and names never become path segments.
-        string scope = string.Join('\n', key.Workspace.Value, key.User.Value, key.Thread?.Value ?? string.Empty, key.Id, key.Name);
-        string name = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(scope))) + ".json";
-        return Path.Combine(Path.GetFullPath(casRoot), ReceiptDirectoryName, name);
-    }
-
-    private static Attachment? ReadReceipt(string casRoot, ReceiptKey key)
-    {
-        string path = ReceiptPath(casRoot, key);
-        if (!File.Exists(path) || (File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0)
-            return null;
-
-        try
-        {
-            byte[] bytes = File.ReadAllBytes(path);
-            if (bytes.Length > 4096)
-                return null;
-            using JsonDocument document = JsonDocument.Parse(bytes);
-            JsonElement root = document.RootElement;
-            string? Field(string name) => root.ValueKind == JsonValueKind.Object
-                && root.TryGetProperty(name, out JsonElement value) && value.ValueKind == JsonValueKind.String ? value.GetString() : null;
-
-            // The file name is only a lookup key: the stored scope must match exactly.
-            string? digest = Field("digest");
-            if (Field("workspace") != key.Workspace.Value || Field("user") != key.User.Value
-                || Field("thread") != key.Thread?.Value || Field("id") != key.Id || Field("name") != key.Name
-                || !Sha256Digest.TryParse(digest, out _)
-                || !root.TryGetProperty("size", out JsonElement size) || !size.TryGetInt64(out long length) || length < 0
-                || Field("contentType") is not { Length: > 0 } contentType)
-                return null;
-            var receipt = new Attachment(digest!, key.Name, length, contentType);
-            return receipt.Id == key.Id ? receipt : null;
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
-        {
-            return null;
-        }
-    }
-
-    private static void WriteReceipt(string casRoot, ReceiptKey key, Attachment upload)
-    {
-        string path = ReceiptPath(casRoot, key);
-        string directory = Path.GetDirectoryName(path)!;
-        if (OperatingSystem.IsWindows())
-        {
-            Directory.CreateDirectory(directory);
-        }
-        else
-        {
-            Directory.CreateDirectory(directory, OwnerOnlyDirectory);
-            File.SetUnixFileMode(directory, OwnerOnlyDirectory);
-        }
-
-        string temp = Path.Combine(directory, $".{Guid.NewGuid():N}.tmp");
-        try
-        {
-            var options = new FileStreamOptions { Mode = FileMode.CreateNew, Access = FileAccess.Write, Share = FileShare.None };
-            if (!OperatingSystem.IsWindows())
-                options.UnixCreateMode = OwnerOnlyFile;
-            using (var stream = new FileStream(temp, options))
-            {
-                using (var writer = new Utf8JsonWriter(stream))
-                {
-                    writer.WriteStartObject();
-                    writer.WriteString("workspace", key.Workspace.Value);
-                    writer.WriteString("user", key.User.Value);
-                    if (key.Thread is { } thread)
-                        writer.WriteString("thread", thread.Value);
-                    writer.WriteString("id", key.Id);
-                    writer.WriteString("name", key.Name);
-                    writer.WriteString("digest", upload.Digest);
-                    writer.WriteNumber("size", upload.Size);
-                    writer.WriteString("contentType", upload.ContentType);
-                    writer.WriteEndObject();
-                }
-
-                stream.Flush(flushToDisk: true);
-            }
-
-            File.Move(temp, path, overwrite: true);
-        }
-        finally
-        {
-            if (File.Exists(temp))
-                File.Delete(temp);
-        }
-    }
+    internal Attachment? FindUpload(WorkspaceId workspace, UserId user, ThreadId thread, string id, string name, string? casRoot = null) =>
+        _uploads.FindUpload(workspace, user, thread, id, name, casRoot);
 
     // ---- takeovers ----------------------------------------------------------------------------------------------
 
-    public bool IsTakenOver(ThreadId threadId, out UserId holder) => _takeovers.TryGetValue(threadId, out holder);
-
-    public void SetTakeover(ThreadId threadId, UserId user, bool takenOver)
+    public bool IsTakenOver(ThreadId threadId, out UserId holder)
     {
-        if (takenOver)
-            _takeovers[threadId] = user;
-        else
-            _takeovers.TryRemove(threadId, out _);
-    }
-
-    // ---- command idempotency ------------------------------------------------------------------------------------
-
-    /// <summary>
-    /// The cached outcome of an already-applied command (replayed instead of re-applied). Besides the JSON reply it keeps
-    /// what a retry needs to get the same outcome and theme cookie.
-    /// </summary>
-    public sealed record CommandOutcome(int StatusCode, string? BodyJson)
-    {
-        public bool Refresh { get; init; }
-
-        /// <summary>Canonical path and query of the route a command reply navigates to.</summary>
-        public string? NavigatePathAndQuery { get; init; }
-
-        public string? SignalsJson { get; init; }
-
-        public string? Script { get; init; }
-
-        /// <summary>Theme the command selected; the <c>noe_theme</c> cookie is re-issued on replay.</summary>
-        public string? ThemeCookie { get; init; }
-    }
-
-    /// <summary>The result of reserving an idempotency key.</summary>
-    internal enum ReserveStatus
-    {
-        /// <summary>New: run the command, then <see cref="Complete"/> the entry.</summary>
-        Reserved,
-
-        /// <summary>The same request was (or is being) applied: await the entry and replay its outcome.</summary>
-        Existing,
-
-        /// <summary>The key was used for a different request (method, path, query or body): reject with 409.</summary>
-        Conflict,
-
-        /// <summary>Too many commands in flight to remember another.</summary>
-        Full,
-    }
-
-    public bool TryGetCommand(string? clientCommandId, out CommandOutcome outcome)
-    {
-        lock (_gate)
+        lock (_takeoversLock)
         {
-            if (!string.IsNullOrEmpty(clientCommandId) && _commands.TryGetValue(clientCommandId, out var entry)
-                && entry.Outcome.Task.IsCompletedSuccessfully)
+            if (_takeovers.TryGetValue(threadId, out var entry))
             {
-                outcome = entry.Outcome.Task.Result;
+                holder = entry.Holder;
                 return true;
             }
         }
 
-        outcome = null!;
+        holder = default;
         return false;
     }
 
-    public void RememberCommand(string? clientCommandId, CommandOutcome outcome)
+    public void SetTakeover(ThreadId threadId, UserId user, bool takenOver)
     {
-        if (clientCommandId is { Length: > 0 and <= 128 } && Reserve(clientCommandId, out var entry) && entry is not null)
-            Complete(clientCommandId, entry, outcome);
-    }
-
-    internal bool Reserve(string key, out TaskCompletionSource<CommandOutcome>? entry) =>
-        Reserve(key, fingerprint: null, out entry) == ReserveStatus.Reserved;
-
-    // Reserve and evict under one gate. Only completed commands enter the eviction queue.
-    internal ReserveStatus Reserve(string key, string? fingerprint, out TaskCompletionSource<CommandOutcome>? entry)
-    {
-        lock (_gate)
+        lock (_takeoversLock)
         {
-            if (_commands.TryGetValue(key, out var existing))
+            if (takenOver)
             {
-                entry = existing.Outcome;
-                return fingerprint is not null && existing.Fingerprint is not null
-                    && !string.Equals(existing.Fingerprint, fingerprint, StringComparison.Ordinal)
-                        ? ReserveStatus.Conflict
-                        : ReserveStatus.Existing;
-            }
-
-            if (_commands.Count >= MaxRememberedCommands)
-            {
-                if (!_completed.TryDequeue(out string? oldest))
+                if (_takeovers.TryGetValue(threadId, out var existing))
                 {
-                    entry = null;
-                    return ReserveStatus.Full;
+                    _takeoverOrder.Remove(existing.Node);
+                    _takeoverOrder.AddLast(existing.Node);
+                    _takeovers[threadId] = (user, existing.Node);
+                    return;
                 }
 
-                _commands.Remove(oldest);
-            }
+                if (_takeovers.Count >= MaxTakeovers && _takeoverOrder.First is { } oldest)
+                {
+                    _takeoverOrder.RemoveFirst();
+                    _takeovers.Remove(oldest.Value);
+                }
 
-            entry = new(TaskCreationOptions.RunContinuationsAsynchronously);
-            _commands[key] = new CommandEntry(entry, fingerprint);
-            return ReserveStatus.Reserved;
+                LinkedListNode<ThreadId> node = _takeoverOrder.AddLast(threadId);
+                _takeovers[threadId] = (user, node);
+            }
+            else if (_takeovers.Remove(threadId, out var removed))
+            {
+                _takeoverOrder.Remove(removed.Node);
+            }
         }
     }
 
-    /// <summary>
-    /// Completes a reserved entry. A successful outcome is remembered (retries replay it); a failure releases the key so a
-    /// retry runs again. Completing an entry twice keeps the first outcome.
-    /// </summary>
-    internal void Complete(string key, TaskCompletionSource<CommandOutcome> entry, CommandOutcome outcome)
+    // ---- command idempotency ------------------------------------------------------------------------------------
+
+    public bool TryGetCommand(string? clientCommandId, out CommandOutcome outcome) =>
+        _commands.TryGetCommand(clientCommandId, out outcome);
+
+    public void RememberCommand(string? clientCommandId, CommandOutcome outcome) =>
+        _commands.RememberCommand(clientCommandId, outcome);
+
+    internal bool Reserve(string key, out TaskCompletionSource<CommandOutcome>? entry) =>
+        _commands.Reserve(key, out entry);
+
+    internal ReserveStatus Reserve(string key, string? fingerprint, out TaskCompletionSource<CommandOutcome>? entry) =>
+        _commands.Reserve(key, fingerprint, out entry);
+
+    internal void Complete(string key, TaskCompletionSource<CommandOutcome> entry, CommandOutcome outcome) =>
+        _commands.Complete(key, entry, outcome);
+
+    public void Dispose()
     {
-        lock (_gate)
+        if (Interlocked.Exchange(ref _disposed, 1) != 0)
+            return;
+
+        CancellationTokenSource[] activeReplies;
+        lock (_repliesLock)
         {
-            if (!entry.TrySetResult(outcome))
-                return;
-            if (outcome.StatusCode is >= 200 and < 300)
-                _completed.Enqueue(key);
-            else if (_commands.TryGetValue(key, out var current) && ReferenceEquals(current.Outcome, entry))
-                _commands.Remove(key);
+            activeReplies = [.. _replies.Values.Select(static v => v.Cts)];
+            _replies.Clear();
+            _replyOrder.Clear();
         }
+
+        foreach (CancellationTokenSource cts in activeReplies)
+            CancelQuietly(cts);
+
+        foreach (SemaphoreSlim gate in _sandboxGates)
+            gate.Dispose();
+
+        foreach (SemaphoreSlim gate in _requestGates)
+            gate.Dispose();
     }
 }

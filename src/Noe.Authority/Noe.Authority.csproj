@@ -8,7 +8,5 @@
   </ItemGroup>
   <ItemGroup>
     <PackageReference Include="DotNext.Net.Cluster" />
-    <PackageReference Include="DotNext.AspNetCore.Cluster" />
-    <PackageReference Include="Microsoft.Extensions.Hosting" />
   </ItemGroup>
 </Project>

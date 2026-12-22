@@ -9,7 +9,6 @@
 @using Noe.Web.Projections
 @using Noe.Web.Projections.Live
 @using Noe.Web.Pages.Onboarding
-@using Noe.Web.Pages.Events
 @using Noe.Web.Blazor.Components.Settings
 @* Operational pages: Sandboxes, Recoverability, Events, Analytics, Audit and Onboarding, standalone or inside Settings. *@
 @if (Section is null)
@@ -46,7 +45,7 @@
                                    ValueChanged="ChangeUsagePeriodAsync" Disabled="@_loading" AriaLabel="Usage period">
                         @foreach (var (days, label, name) in UsagePeriods)
                         {
-                            <BbToggleGroupItem TValue="int" Value="@days" title="@name" aria-label="@name">@label</BbToggleGroupItem>
+                            <BbToggleGroupItem TValue="int" Value="@days" @key="days" title="@name" aria-label="@name">@label</BbToggleGroupItem>
                         }
                     </BbToggleGroup>
                 }
@@ -222,7 +221,7 @@
                                             <tr role="row" @key="h.HandlerId">
                                                 <td role="cell"><span class="noe-iconlabel"><NoeIcon Name="file-code" Size="NoeSize.Sm" /><span class="is-mono noe-truncate" title="@h.Name">@h.Name</span></span></td>
                                                 <td role="cell" data-label="Version" class="is-num">v@(h.Version)</td>
-                                                <td role="cell" data-label="Status">@StatusBadge(active ? BadgeVariant.SoftSuccess : BadgeVariant.SoftWarning, HandlerIcon(h.Status), EventsDisplayHelpers.HandlerStatusLabel(h.Status))</td>
+                                                <td role="cell" data-label="Status">@StatusBadge(active ? BadgeVariant.SoftSuccess : BadgeVariant.SoftWarning, HandlerIcon(h.Status), HandlerStatusLabel(h.Status))</td>
                                                 <td role="cell" data-label="Runs / h" class="is-num">@h.RunsLastHour</td>
                                                 <td role="cell" data-label="Failures" class="is-num">
                                                     @if (h.ConsecutiveFailures > 0)
@@ -435,6 +434,17 @@
         Noe.Contracts.Events.EventHandlerStatus.AutoDisabled => "triangle-alert",
         Noe.Contracts.Events.EventHandlerStatus.Disabled => "circle-pause",
         _ => "circle-dashed"
+    };
+
+    private static string HandlerStatusLabel(Noe.Contracts.Events.EventHandlerStatus status) => status switch
+    {
+        Noe.Contracts.Events.EventHandlerStatus.Active => "Active",
+        Noe.Contracts.Events.EventHandlerStatus.ApprovalRequired => "Inactive · needs approval",
+        Noe.Contracts.Events.EventHandlerStatus.AutoDisabled => "Auto-disabled",
+        Noe.Contracts.Events.EventHandlerStatus.Disabled => "Disabled",
+        Noe.Contracts.Events.EventHandlerStatus.Draft => "Draft",
+        Noe.Contracts.Events.EventHandlerStatus.TranspiledNotTypeChecked => "Transpiled (not type-checked)",
+        _ => "Draft"
     };
 
     private static (string Tone, BadgeVariant Variant, string Icon, string Label) Health(TileHealth health) => health switch

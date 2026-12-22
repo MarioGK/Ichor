@@ -22,7 +22,7 @@ ARG TARGETARCH
 WORKDIR /src
 
 # Copy root build descriptors first for clearer layer structure.
-COPY global.json Directory.Build.props Directory.Packages.props Noe.slnx ./
+COPY global.json Directory.Build.props Directory.Build.targets Directory.Packages.props Noe.slnx ./
 COPY src/ ./src/
 
 RUN set -eux; \

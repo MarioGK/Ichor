@@ -8,7 +8,7 @@ namespace Noe.Execution.Events;
 
 /// <summary>
 /// Consumer of one <c>effects</c> lane. It holds at most <c>HardCap + MaxWaitingLeasesPerLane</c> leases at once,
-/// dispatches each through <see cref="FourLaneOutbox.ProcessLeaseAsync"/> (which enforces the lane's permits), and
+/// dispatches each through <see cref="FourLaneOutbox.ProcessDequeuedLeaseAsync"/> (which enforces the lane's permits), and
 /// relies on the queue engine's "one in flight per ordering key" rule for per-thread FIFO.
 /// </summary>
 public sealed class OutboxLaneWorker
@@ -76,85 +76,96 @@ public sealed class OutboxLaneWorker
     private async Task ConsumeAsync(SemaphoreSlim intake, ConsumeOptions singleConsume, CancellationToken ct)
     {
         int syncDispatches = 0;
+        // Keep the single-item (MaxBatch=1) consumer enumerator across idle wakes so its
+        // tracked commitSeq is preserved instead of resetting to 0 on every idle period.
+        IAsyncEnumerator<QueueLease>? idleConsumer = null;
 
-        while (!ct.IsCancellationRequested)
+        try
         {
-            await intake.WaitAsync(ct).ConfigureAwait(false);
-            int reserved = 1;
-            try
+            while (!ct.IsCancellationRequested)
             {
-                // Bound batch acquisition by currently available intake capacity (drops to 1 when near saturation)
-                // so no leased item ever sits buffered behind a full intake gate without a lease keeper.
-                while (reserved < _limits.Soft && intake.Wait(0))
-                    reserved++;
-
-                var batch = await _outbox.Queue.DequeueAsync(
-                        FourLaneOutbox.QueueName, Lane, reserved, _outbox.Options.VisibilityTimeout, ct)
-                    .ConfigureAwait(false);
-
-                if (batch.Count > 0)
+                await intake.WaitAsync(ct).ConfigureAwait(false);
+                int reserved = 1;
+                try
                 {
-                    int unused = reserved - batch.Count;
-                    if (unused > 0)
-                        intake.Release(unused);
-                    reserved = Math.Min(reserved, batch.Count);
+                    // Bound batch acquisition by currently available intake capacity (drops to 1 when near saturation)
+                    // so no leased item ever sits buffered behind a full intake gate without a lease keeper.
+                    while (reserved < _limits.Soft && intake.Wait(0))
+                        reserved++;
 
-                    for (int i = 0; i < batch.Count; i++)
+                    var batch = await _outbox.Queue.DequeueAsync(
+                            FourLaneOutbox.QueueName, Lane, reserved, _outbox.Options.VisibilityTimeout, ct)
+                        .ConfigureAwait(false);
+
+                    if (batch.Count > 0)
                     {
-                        if (reserved > 0)
-                            reserved--;
-                        else
-                            await intake.WaitAsync(ct).ConfigureAwait(false);
+                        int unused = reserved - batch.Count;
+                        if (unused > 0)
+                            intake.Release(unused);
+                        reserved = Math.Min(reserved, batch.Count);
 
-                        var dispatchTask = DispatchAsync(batch[i], intake, ct);
-                        if (dispatchTask.IsCompleted)
+                        for (int i = 0; i < batch.Count; i++)
                         {
-                            if ((++syncDispatches & 15) == 0)
-                                await Task.CompletedTask.ConfigureAwait(ConfigureAwaitOptions.ForceYielding);
+                            if (reserved > 0)
+                                reserved--;
+                            else
+                                await intake.WaitAsync(ct).ConfigureAwait(false);
+
+                            var dispatchTask = DispatchAsync(batch[i], intake, ct);
+                            if (dispatchTask.IsCompleted)
+                            {
+                                if ((++syncDispatches & 15) == 0)
+                                    await Task.CompletedTask.ConfigureAwait(ConfigureAwaitOptions.ForceYielding);
+                            }
+                            else
+                            {
+                                syncDispatches = 0;
+                            }
                         }
-                        else
-                        {
-                            syncDispatches = 0;
-                        }
+                        continue;
                     }
-                    continue;
-                }
 
-                // Queue is currently idle: release extra permits and wait on a single-item consumer so we never buffer.
-                if (reserved > 1)
-                {
-                    intake.Release(reserved - 1);
-                    reserved = 1;
-                }
+                    // Queue is currently idle: release extra permits and wait on the single-item consumer so we never buffer.
+                    if (reserved > 1)
+                    {
+                        intake.Release(reserved - 1);
+                        reserved = 1;
+                    }
 
-                await using var leases = _outbox.Queue.ConsumeAsync(FourLaneOutbox.QueueName, Lane, singleConsume, ct)
-                    .GetAsyncEnumerator(ct);
-                if (!await leases.MoveNextAsync().ConfigureAwait(false))
-                {
-                    intake.Release();
+                    idleConsumer ??= _outbox.Queue.ConsumeAsync(FourLaneOutbox.QueueName, Lane, singleConsume, ct)
+                        .GetAsyncEnumerator(ct);
+                    if (!await idleConsumer.MoveNextAsync().ConfigureAwait(false))
+                    {
+                        intake.Release();
+                        reserved = 0;
+                        return;
+                    }
+
+                    var lease = idleConsumer.Current;
                     reserved = 0;
-                    return;
+                    var singleDispatchTask = DispatchAsync(lease, intake, ct);
+                    if (singleDispatchTask.IsCompleted)
+                    {
+                        if ((++syncDispatches & 15) == 0)
+                            await Task.CompletedTask.ConfigureAwait(ConfigureAwaitOptions.ForceYielding);
+                    }
+                    else
+                    {
+                        syncDispatches = 0;
+                    }
                 }
-
-                var lease = leases.Current;
-                reserved = 0;
-                var singleDispatchTask = DispatchAsync(lease, intake, ct);
-                if (singleDispatchTask.IsCompleted)
+                catch
                 {
-                    if ((++syncDispatches & 15) == 0)
-                        await Task.CompletedTask.ConfigureAwait(ConfigureAwaitOptions.ForceYielding);
-                }
-                else
-                {
-                    syncDispatches = 0;
+                    if (reserved > 0)
+                        intake.Release(reserved);
+                    throw;
                 }
             }
-            catch
-            {
-                if (reserved > 0)
-                    intake.Release(reserved);
-                throw;
-            }
+        }
+        finally
+        {
+            if (idleConsumer is not null)
+                await idleConsumer.DisposeAsync().ConfigureAwait(false);
         }
     }
 
@@ -162,7 +173,7 @@ public sealed class OutboxLaneWorker
     {
         try
         {
-            await _outbox.ProcessLeaseAsync(lease, ct).ConfigureAwait(false);
+            await _outbox.ProcessDequeuedLeaseAsync(lease, ct).ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {

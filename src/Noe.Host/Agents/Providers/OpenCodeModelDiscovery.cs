@@ -13,8 +13,7 @@ public sealed class OpenCodeModelDiscovery(NativeCliAccountHomes homes, NativeCl
 
     public async Task<IReadOnlyList<string>> DiscoverAsync(WorkspaceId workspace, string? accountId, CancellationToken ct)
     {
-        using var client = new OpenCodeCliModelClient(homes, options);
-        var executable = client.ResolveExecutable() ?? throw Unavailable();
+        var executable = NativeCliExecutableResolver.Resolve(options, NativeCliKind.OpenCode) ?? throw Unavailable();
         var home = homes.EnsureHome(workspace, NativeCliKind.OpenCode, accountId);
         var directory = homes.CreateRunDirectory(workspace);
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
@@ -32,7 +31,7 @@ public sealed class OpenCodeModelDiscovery(NativeCliAccountHomes homes, NativeCl
             };
             start.ArgumentList.Add("--standalone");
             start.ArgumentList.Add("models");
-            client.BuildEnvironment(start.Environment, home, directory, null);
+            NativeCliExecutableResolver.BuildEnvironment(start.Environment, options, NativeCliKind.OpenCode, home, directory);
             using var process = Process.Start(start) ?? throw Unavailable();
             var stderr = process.StandardError.BaseStream.CopyToAsync(Stream.Null, token);
             try
@@ -40,23 +39,22 @@ public sealed class OpenCodeModelDiscovery(NativeCliAccountHomes homes, NativeCl
                 var models = new HashSet<string>(StringComparer.Ordinal);
                 for (var i = 0; ; i++)
                 {
-                    var line = await process.StandardOutput.ReadLineAsync(token);
+                    var line = await process.StandardOutput.ReadLineAsync(token).ConfigureAwait(false);
                     if (line is null) break;
                     if (i >= 20_000 || line.Length > 4096) throw Unavailable();
                     if (OpenCodeCliModelClient.IsOpenCodeModel(line))
                         models.Add(line);
                 }
 
-                await process.WaitForExitAsync(token);
+                await process.WaitForExitAsync(token).ConfigureAwait(false);
                 if (process.ExitCode != 0) throw Unavailable();
                 return models.Order(StringComparer.Ordinal).ToArray();
             }
             finally
             {
-                try { if (!process.HasExited) process.Kill(entireProcessTree: true); }
-                catch (InvalidOperationException) { }
-                await process.WaitForExitAsync(CancellationToken.None);
-                try { await stderr; }
+                NativeCliProcessRunner.Kill(process);
+                await process.WaitForExitAsync(CancellationToken.None).ConfigureAwait(false);
+                try { await stderr.ConfigureAwait(false); }
                 catch (OperationCanceledException) when (token.IsCancellationRequested) { }
             }
         }
@@ -67,8 +65,7 @@ public sealed class OpenCodeModelDiscovery(NativeCliAccountHomes homes, NativeCl
         }
         finally
         {
-            try { Directory.Delete(directory, recursive: true); }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+            NativeCliProcessRunner.TryDeleteDirectory(directory);
         }
     }
 

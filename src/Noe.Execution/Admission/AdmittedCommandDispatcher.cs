@@ -19,6 +19,8 @@ public enum CommandDispatchOutcome { Completed, Requeued, DeadLettered, LeaseLos
 /// </summary>
 public sealed class AdmittedCommandDispatcher
 {
+    private const string CommandCorrelationPrefix = "command:";
+
     private readonly DurableCommandAdmissionService _admission;
     private readonly Lazy<INoeQueue> _queue;
     private readonly ISessionBridgeDispatcher _bridge;
@@ -70,8 +72,14 @@ public sealed class AdmittedCommandDispatcher
     }
 
     public static bool CanDispatch(QueueLease lease) =>
-        lease.Queue == DurableCommandAdmissionService.Effects && lease.IdempotencyKey is not null &&
-        lease.CorrelationId == $"command:{lease.IdempotencyKey}";
+        lease.Queue == DurableCommandAdmissionService.Effects
+        && lease.IdempotencyKey is { } key
+        && lease.CorrelationId is { } corr
+        && corr.Length == CommandCorrelationPrefix.Length + key.Length
+        && corr.StartsWith(CommandCorrelationPrefix, StringComparison.Ordinal)
+        && corr.AsSpan(CommandCorrelationPrefix.Length).SequenceEqual(key.AsSpan());
+
+    internal static AdmittedCommand? TryDecode(QueueLease lease) => Decode(lease);
 
     internal static TurnPriority PriorityOf(QueueLease lease)
     {
@@ -80,21 +88,42 @@ public sealed class AdmittedCommandDispatcher
     }
 
     public ValueTask<CommandDispatchOutcome> DispatchAsync(QueueLease lease, CancellationToken ct = default) =>
-        DispatchCoreAsync(lease, permitAlreadyHeld: false, ct);
+        DispatchCoreAsync(lease, permitAlreadyHeld: false, hasPredecoded: false, predecoded: null, ct);
 
     /// <summary>
     /// Invoked by <see cref="FourLaneOutbox"/> after it has already acquired the shared lane concurrency permit,
     /// ensuring the permit semaphore is applied exactly once across effects and admitted commands.
     /// </summary>
     internal ValueTask<CommandDispatchOutcome> DispatchWithHeldPermitAsync(QueueLease lease, CancellationToken ct = default) =>
-        DispatchCoreAsync(lease, permitAlreadyHeld: true, ct);
+        DispatchCoreAsync(lease, permitAlreadyHeld: true, hasPredecoded: false, predecoded: null, ct);
 
-    private async ValueTask<CommandDispatchOutcome> DispatchCoreAsync(QueueLease lease, bool permitAlreadyHeld, CancellationToken ct)
+    /// <summary>
+    /// Invoked by <see cref="FourLaneOutbox"/> with a pre-decoded <see cref="AdmittedCommand"/> to avoid
+    /// hashing and deserializing the lease payload twice.
+    /// </summary>
+    internal ValueTask<CommandDispatchOutcome> DispatchWithHeldPermitAsync(
+        QueueLease lease,
+        AdmittedCommand? predecoded,
+        CancellationToken ct = default) =>
+        DispatchCoreAsync(lease, permitAlreadyHeld: true, hasPredecoded: true, predecoded, ct);
+
+    internal ValueTask<CommandDispatchOutcome> DispatchPredecodedAsync(
+        QueueLease lease,
+        AdmittedCommand? predecoded,
+        CancellationToken ct = default) =>
+        DispatchCoreAsync(lease, permitAlreadyHeld: false, hasPredecoded: true, predecoded, ct);
+
+    private async ValueTask<CommandDispatchOutcome> DispatchCoreAsync(
+        QueueLease lease,
+        bool permitAlreadyHeld,
+        bool hasPredecoded,
+        AdmittedCommand? predecoded,
+        CancellationToken ct)
     {
         if (!CanDispatch(lease))
             throw new ArgumentException("Expected an admitted command lease.", nameof(lease));
 
-        var admitted = Decode(lease);
+        var admitted = hasPredecoded ? predecoded : Decode(lease);
         if (admitted is null) return await FailAsync(lease, "InvalidCommand", true, ct);
         var command = admitted.Command;
 

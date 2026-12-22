@@ -36,6 +36,8 @@ public sealed class QuorumAuthorityLog : IAuthorityLog, IHostedService, IAsyncDi
     private volatile bool _quarantined;
     private volatile bool _databaseQuarantined;
     private long _lastTerm;
+    private int _disposeStarted;
+    private int _disposed;
 
     public QuorumAuthorityLog(QuorumAuthorityOptions options, ICommitNotifier? notifier = null, TimeProvider? time = null,
         ISqliteWriteExecutor? writer = null, NoeDataPaths? paths = null, IAuthorityEntryProjectionHook? projection = null)
@@ -116,6 +118,7 @@ public sealed class QuorumAuthorityLog : IAuthorityLog, IHostedService, IAsyncDi
 
     public async Task StartAsync(CancellationToken cancellationToken = default)
     {
+        ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0 || _stopping.IsCancellationRequested, this);
         await _lifecycle.WaitAsync(cancellationToken);
         try
         {
@@ -266,6 +269,8 @@ public sealed class QuorumAuthorityLog : IAuthorityLog, IHostedService, IAsyncDi
 
     public async Task StopAsync(CancellationToken cancellationToken = default)
     {
+        if (Volatile.Read(ref _disposed) != 0)
+            return;
         await _lifecycle.WaitAsync(cancellationToken);
         try
         {
@@ -299,7 +304,14 @@ public sealed class QuorumAuthorityLog : IAuthorityLog, IHostedService, IAsyncDi
 
     public async ValueTask DisposeAsync()
     {
+        if (Interlocked.Exchange(ref _disposeStarted, 1) != 0)
+            return;
         await StopAsync();
+        await _submit.WaitAsync();
+        _submit.Release();
+        Volatile.Write(ref _disposed, 1);
         _shutdown.Dispose();
+        _submit.Dispose();
+        _lifecycle.Dispose();
     }
 }

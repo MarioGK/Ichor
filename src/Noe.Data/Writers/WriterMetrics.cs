@@ -19,7 +19,12 @@ internal sealed class WriterDiagnostics(string database)
         Interlocked.Read(ref _batches), Interlocked.Read(ref _items), Interlocked.Read(ref _retries),
         Interlocked.Read(ref _busy), Interlocked.Read(ref _rollbacks), Interlocked.Read(ref _lastCommitSeq));
 
-    public void Dequeued(long queuedAt) => QueueTime.Record(Stopwatch.GetElapsedTime(queuedAt).TotalMilliseconds, _tag);
+    public void Dequeued(long queuedAt)
+    {
+        if (QueueTime.Enabled)
+            QueueTime.Record(Stopwatch.GetElapsedTime(queuedAt).TotalMilliseconds, _tag);
+    }
+
     public void Busy() => Interlocked.Increment(ref _busy);
     public void Retried() => Interlocked.Increment(ref _retries);
     public void RolledBack() => Interlocked.Increment(ref _rollbacks);
@@ -27,13 +32,15 @@ internal sealed class WriterDiagnostics(string database)
     public void Committed(long seq, long startedAt)
     {
         Interlocked.Exchange(ref _lastCommitSeq, seq);
-        CommitTime.Record(Stopwatch.GetElapsedTime(startedAt).TotalMilliseconds, _tag);
+        if (CommitTime.Enabled)
+            CommitTime.Record(Stopwatch.GetElapsedTime(startedAt).TotalMilliseconds, _tag);
     }
 
     public void Batch(int count)
     {
         Interlocked.Increment(ref _batches);
         Interlocked.Add(ref _items, count);
-        BatchSize.Record(count, _tag);
+        if (BatchSize.Enabled)
+            BatchSize.Record(count, _tag);
     }
 }

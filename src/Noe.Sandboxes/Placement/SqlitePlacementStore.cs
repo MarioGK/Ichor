@@ -1,9 +1,9 @@
 using System.Data.Common;
 using System.Globalization;
-using Microsoft.Data.Sqlite;
 using Noe.Abstractions.Queues;
 using Noe.Contracts.Sandboxes;
 using Noe.Primitives;
+using static Noe.Sandboxes.SqliteSandboxStoreBase;
 
 namespace Noe.Sandboxes.Placement;
 
@@ -88,19 +88,16 @@ public sealed class SqlitePlacementStore : IPlacementStore, IAsyncDisposable, ID
                ON m.reservation_id = r.reservation_id
         """;
 
-    private readonly ISqliteWriteExecutor? _writeExecutor;
-    private readonly SqliteConnection? _ownedConnection;
+    private readonly SqliteSandboxStoreBase _db;
     private readonly SemaphoreSlim _atomicGate = new(1, 1);
-    private readonly SemaphoreSlim _standaloneGate = new(1, 1);
-    private bool _schemaInitialized;
-    private bool _disposed;
+    private int _disposed;
 
     /// <summary>
     /// Creates a SQLite placement store integrated with <c>noe.db</c>'s <see cref="ISqliteWriteExecutor"/>.
     /// </summary>
     public SqlitePlacementStore(ISqliteWriteExecutor writeExecutor)
     {
-        _writeExecutor = writeExecutor ?? throw new ArgumentNullException(nameof(writeExecutor));
+        _db = new SqliteSandboxStoreBase(writeExecutor, SchemaSql);
     }
 
     /// <summary>
@@ -108,38 +105,18 @@ public sealed class SqlitePlacementStore : IPlacementStore, IAsyncDisposable, ID
     /// </summary>
     public SqlitePlacementStore(string databasePath)
     {
-        ArgumentException.ThrowIfNullOrWhiteSpace(databasePath);
-
-        string fullPath = Path.GetFullPath(databasePath);
-        string? directory = Path.GetDirectoryName(fullPath);
-        if (!string.IsNullOrEmpty(directory))
-            Directory.CreateDirectory(directory);
-
-        var connection = new SqliteConnection(new SqliteConnectionStringBuilder
-        {
-            DataSource = fullPath,
-            Pooling = false,
-            DefaultTimeout = 5
-        }.ToString());
-        connection.Open();
-
-        using (var pragma = connection.CreateCommand())
-        {
-            pragma.CommandText = "PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA busy_timeout=5000;";
-            pragma.ExecuteNonQuery();
-        }
-
-        _ownedConnection = connection;
+        _db = new SqliteSandboxStoreBase(databasePath, SchemaSql);
     }
 
     public async ValueTask<T> ExecuteAtomicAsync<T>(Func<CancellationToken, ValueTask<T>> operation, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(operation);
-        ObjectDisposedException.ThrowIf(_disposed, this);
+        ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
 
         await _atomicGate.WaitAsync(ct).ConfigureAwait(false);
         try
         {
+            ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
             return await operation(ct).ConfigureAwait(false);
         }
         finally
@@ -153,10 +130,8 @@ public sealed class SqlitePlacementStore : IPlacementStore, IAsyncDisposable, ID
         DateTimeOffset utcNow = nowUtc.ToUniversalTime();
         long nowMs = utcNow.ToUnixTimeMilliseconds();
 
-        return ExecuteInTransactionAsync(async (conn, tx, token) =>
+        return _db.ExecuteInTransactionAsync(async (conn, tx, token) =>
         {
-            await EnsureSchema_NoLockAsync(conn, tx, token).ConfigureAwait(false);
-
             var expired = new List<StoredPlacementReservation>();
             await using (var selectCmd = conn.CreateCommand())
             {
@@ -209,10 +184,8 @@ public sealed class SqlitePlacementStore : IPlacementStore, IAsyncDisposable, ID
         ArgumentException.ThrowIfNullOrWhiteSpace(idempotencyKey);
         long nowMs = nowUtc.ToUniversalTime().ToUnixTimeMilliseconds();
 
-        return ExecuteInTransactionAsync(async (conn, tx, token) =>
+        return _db.ExecuteReadOnlyAsync(async (conn, tx, token) =>
         {
-            await EnsureSchema_NoLockAsync(conn, tx, token).ConfigureAwait(false);
-
             await using var cmd = conn.CreateCommand();
             cmd.Transaction = tx;
             cmd.CommandText = SelectColumnsSql + """
@@ -240,20 +213,16 @@ public sealed class SqlitePlacementStore : IPlacementStore, IAsyncDisposable, ID
     }
 
     public ValueTask<StoredPlacementReservation?> TryGetByIdAsync(LeaseId reservationId, CancellationToken ct) =>
-        ExecuteInTransactionAsync(async (conn, tx, token) =>
-        {
-            await EnsureSchema_NoLockAsync(conn, tx, token).ConfigureAwait(false);
-            return await ReadById_NoLockAsync(conn, tx, reservationId, token).ConfigureAwait(false);
-        }, ct);
+        _db.ExecuteReadOnlyAsync(
+            (conn, tx, token) => ReadById_NoLockAsync(conn, tx, reservationId, token),
+            ct);
 
     public ValueTask<IReadOnlyList<StoredPlacementReservation>> ListActiveAsync(DateTimeOffset nowUtc, CancellationToken ct)
     {
         long nowMs = nowUtc.ToUniversalTime().ToUnixTimeMilliseconds();
 
-        return ExecuteInTransactionAsync(async (conn, tx, token) =>
+        return _db.ExecuteReadOnlyAsync(async (conn, tx, token) =>
         {
-            await EnsureSchema_NoLockAsync(conn, tx, token).ConfigureAwait(false);
-
             await using var cmd = conn.CreateCommand();
             cmd.Transaction = tx;
             cmd.CommandText = SelectColumnsSql + """
@@ -280,10 +249,8 @@ public sealed class SqlitePlacementStore : IPlacementStore, IAsyncDisposable, ID
     {
         long nowMs = nowUtc.ToUniversalTime().ToUnixTimeMilliseconds();
 
-        return ExecuteInTransactionAsync(async (conn, tx, token) =>
+        return _db.ExecuteReadOnlyAsync(async (conn, tx, token) =>
         {
-            await EnsureSchema_NoLockAsync(conn, tx, token).ConfigureAwait(false);
-
             await using var cmd = conn.CreateCommand();
             cmd.Transaction = tx;
             cmd.CommandText = SelectColumnsSql + """
@@ -312,10 +279,8 @@ public sealed class SqlitePlacementStore : IPlacementStore, IAsyncDisposable, ID
     {
         long nowMs = nowUtc.ToUniversalTime().ToUnixTimeMilliseconds();
 
-        return ExecuteInTransactionAsync(async (conn, tx, token) =>
+        return _db.ExecuteReadOnlyAsync(async (conn, tx, token) =>
         {
-            await EnsureSchema_NoLockAsync(conn, tx, token).ConfigureAwait(false);
-
             await using var cmd = conn.CreateCommand();
             cmd.Transaction = tx;
             cmd.CommandText = SelectColumnsSql + """
@@ -342,10 +307,8 @@ public sealed class SqlitePlacementStore : IPlacementStore, IAsyncDisposable, ID
         ArgumentNullException.ThrowIfNull(record);
         long nowMs = nowUtc.ToUniversalTime().ToUnixTimeMilliseconds();
 
-        return ExecuteInTransactionAsync(async (conn, tx, token) =>
+        return _db.ExecuteInTransactionAsync(async (conn, tx, token) =>
         {
-            await EnsureSchema_NoLockAsync(conn, tx, token).ConfigureAwait(false);
-
             await using (var existsIdCmd = conn.CreateCommand())
             {
                 existsIdCmd.Transaction = tx;
@@ -516,10 +479,8 @@ public sealed class SqlitePlacementStore : IPlacementStore, IAsyncDisposable, ID
         DateTimeOffset utcReleasedAt = releasedAtUtc.ToUniversalTime();
         long releasedMs = utcReleasedAt.ToUnixTimeMilliseconds();
 
-        return ExecuteInTransactionAsync(async (conn, tx, token) =>
+        return _db.ExecuteInTransactionAsync(async (conn, tx, token) =>
         {
-            await EnsureSchema_NoLockAsync(conn, tx, token).ConfigureAwait(false);
-
             StoredPlacementReservation? existing = await ReadById_NoLockAsync(conn, tx, reservationId, token).ConfigureAwait(false);
             if (existing is null || existing.IsReleased)
                 return null;
@@ -564,10 +525,8 @@ public sealed class SqlitePlacementStore : IPlacementStore, IAsyncDisposable, ID
         DateTimeOffset utcNow = nowUtc.ToUniversalTime();
         long nowMs = utcNow.ToUnixTimeMilliseconds();
 
-        return ExecuteInTransactionAsync(async (conn, tx, token) =>
+        return _db.ExecuteInTransactionAsync(async (conn, tx, token) =>
         {
-            await EnsureSchema_NoLockAsync(conn, tx, token).ConfigureAwait(false);
-
             StoredPlacementReservation? existing = await ReadById_NoLockAsync(conn, tx, reservationId, token).ConfigureAwait(false);
             if (existing is null || !existing.IsActive(utcNow))
                 return false;
@@ -610,10 +569,8 @@ public sealed class SqlitePlacementStore : IPlacementStore, IAsyncDisposable, ID
         if (newExpiresAtMs <= expectedExpiresAtMs || expectedExpiresAtMs <= nowMs)
             return ValueTask.FromResult(false);
 
-        return ExecuteInTransactionAsync(async (conn, tx, token) =>
+        return _db.ExecuteInTransactionAsync(async (conn, tx, token) =>
         {
-            await EnsureSchema_NoLockAsync(conn, tx, token).ConfigureAwait(false);
-
             await using var cmd = conn.CreateCommand();
             cmd.Transaction = tx;
             cmd.CommandText = """
@@ -635,24 +592,19 @@ public sealed class SqlitePlacementStore : IPlacementStore, IAsyncDisposable, ID
 
     public void Dispose()
     {
-        if (_disposed)
+        if (Interlocked.Exchange(ref _disposed, 1) != 0)
             return;
 
-        _disposed = true;
-        _ownedConnection?.Dispose();
-        _standaloneGate.Dispose();
+        _db.Dispose();
         _atomicGate.Dispose();
     }
 
     public async ValueTask DisposeAsync()
     {
-        if (_disposed)
+        if (Interlocked.Exchange(ref _disposed, 1) != 0)
             return;
 
-        _disposed = true;
-        if (_ownedConnection is not null)
-            await _ownedConnection.DisposeAsync().ConfigureAwait(false);
-        _standaloneGate.Dispose();
+        await _db.DisposeAsync().ConfigureAwait(false);
         _atomicGate.Dispose();
     }
 
@@ -713,7 +665,7 @@ public sealed class SqlitePlacementStore : IPlacementStore, IAsyncDisposable, ID
 
     private static async ValueTask<StoredPlacementReservation?> ReadById_NoLockAsync(
         DbConnection conn,
-        DbTransaction tx,
+        DbTransaction? tx,
         LeaseId reservationId,
         CancellationToken ct)
     {
@@ -811,98 +763,6 @@ public sealed class SqlitePlacementStore : IPlacementStore, IAsyncDisposable, ID
             ReleasedAtUtc: releasedAtUtc);
     }
 
-    private async ValueTask<T> ExecuteInTransactionAsync<T>(
-        Func<DbConnection, DbTransaction, CancellationToken, ValueTask<T>> operation,
-        CancellationToken ct)
-    {
-        ObjectDisposedException.ThrowIf(_disposed, this);
-
-        bool schemaRan = false;
-
-        if (_writeExecutor is not null)
-        {
-            T result = await _writeExecutor.ExecuteAsync(
-                async (unit, token) =>
-                {
-                    if (!Volatile.Read(ref _schemaInitialized))
-                    {
-                        await ExecuteSchemaDdl_NoLockAsync(unit.Connection, unit.Transaction, token).ConfigureAwait(false);
-                        schemaRan = true;
-                    }
-
-                    return await operation(unit.Connection, unit.Transaction, token).ConfigureAwait(false);
-                },
-                ct).ConfigureAwait(false);
-
-            // R-REVPN M13: Mark schema initialized ONLY after the enclosing write transaction commits successfully.
-            if (schemaRan)
-                Volatile.Write(ref _schemaInitialized, true);
-
-            return result;
-        }
-
-        await _standaloneGate.WaitAsync(ct).ConfigureAwait(false);
-        try
-        {
-            // R-REVPN H3: Use BEGIN IMMEDIATE (deferred: false) so concurrent SqlitePlacementStore instances
-            // serialize write transactions cleanly via busy_timeout without read-to-write upgrade deadlocks.
-            await using var tx = _ownedConnection!.BeginTransaction(deferred: false);
-            if (!Volatile.Read(ref _schemaInitialized))
-            {
-                await ExecuteSchemaDdl_NoLockAsync(_ownedConnection, tx, ct).ConfigureAwait(false);
-                schemaRan = true;
-            }
-
-            T result = await operation(_ownedConnection, tx, ct).ConfigureAwait(false);
-            await tx.CommitAsync(ct).ConfigureAwait(false);
-
-            // R-REVPN M13: Mark schema initialized ONLY after CommitAsync succeeds.
-            if (schemaRan)
-                Volatile.Write(ref _schemaInitialized, true);
-
-            return result;
-        }
-        finally
-        {
-            _standaloneGate.Release();
-        }
-    }
-
-    private static ValueTask EnsureSchema_NoLockAsync(DbConnection conn, DbTransaction tx, CancellationToken ct) =>
-        ValueTask.CompletedTask;
-
-    private static async ValueTask ExecuteSchemaDdl_NoLockAsync(DbConnection conn, DbTransaction tx, CancellationToken ct)
-    {
-        await using var cmd = conn.CreateCommand();
-        cmd.Transaction = tx;
-        cmd.CommandText = SchemaSql;
-        await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
-    }
-
-    private static void AddParam(DbCommand cmd, string name, object? value)
-    {
-        var param = cmd.CreateParameter();
-        param.ParameterName = name;
-        param.Value = value ?? DBNull.Value;
-        cmd.Parameters.Add(param);
-    }
-
-    private static string FormatDecimal(decimal value) => value.ToString("G", CultureInfo.InvariantCulture);
-
-    private static decimal ReadDecimal(DbDataReader reader, int ordinal)
-    {
-        object raw = reader.GetValue(ordinal);
-        return raw switch
-        {
-            decimal d => d,
-            string s => decimal.Parse(s, NumberStyles.Number, CultureInfo.InvariantCulture),
-            long l => l,
-            int i => i,
-            double dbl => Convert.ToDecimal(dbl, CultureInfo.InvariantCulture),
-            _ => Convert.ToDecimal(raw, CultureInfo.InvariantCulture)
-        };
-    }
-
     private static string FormatTrustGroup(TrustGroup trustGroup) =>
         trustGroup switch
         {
@@ -917,22 +777,6 @@ public sealed class SqlitePlacementStore : IPlacementStore, IAsyncDisposable, ID
             "public" => TrustGroup.Public,
             "sensitive" => TrustGroup.Sensitive,
             _ => TrustGroup.Private
-        };
-
-    private static string FormatRuntimeType(SandboxPoolType runtimeType) =>
-        runtimeType switch
-        {
-            SandboxPoolType.Vm => "vm",
-            SandboxPoolType.Performance => "performance",
-            _ => "default"
-        };
-
-    private static SandboxPoolType ParseRuntimeType(string? value) =>
-        value?.Trim().ToLowerInvariant() switch
-        {
-            "vm" => SandboxPoolType.Vm,
-            "performance" => SandboxPoolType.Performance,
-            _ => SandboxPoolType.Default
         };
 
     private static PlacementCandidateKind InferCandidateKind(SandboxId? sandboxId, PeerId? hostPeerId) =>

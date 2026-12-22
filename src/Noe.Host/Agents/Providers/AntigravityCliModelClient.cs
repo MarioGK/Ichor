@@ -40,8 +40,11 @@ public sealed class AntigravityCliModelClient(NativeCliAccountHomes homes, Nativ
         return arguments;
     }
 
-    protected override void ConfigureEnvironment(IDictionary<string, string?> env, string home, string? secret) =>
-        NativeCliAccountHomes.BuildAntigravityEnvironment(env, home);
+    protected override void ConfigureEnvironment(IDictionary<string, string?> env, string home, string? secret)
+    {
+        // NativeCliModelClient.BuildEnvironment already clears inherited secrets/keyrings and sets
+        // HOME/XDG/TMPDIR and allowlisted proxy/cert variables; keep them intact.
+    }
 
     private protected override NativeCliDecoder CreateDecoder(string? secret) => new AntigravityStreamDecoder(DisplayName);
 }

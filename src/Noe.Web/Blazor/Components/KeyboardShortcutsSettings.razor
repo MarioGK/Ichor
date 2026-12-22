@@ -63,6 +63,8 @@
 </dialog>
 
 @code {
+    private static readonly IReadOnlySet<NoeStateArea> Areas = new HashSet<NoeStateArea> { NoeStateArea.Shell };
+
     private const string Module = "/js/noe-shortcuts.js";
     private Dictionary<string, string> _overrides = new(StringComparer.Ordinal);
     private string _query = "";
@@ -72,6 +74,8 @@
     private string? _loadedScope;
     private int _inputRevision;
     private bool _resetting;
+
+    protected override IReadOnlySet<NoeStateArea>? ObservedAreas => Areas;
 
     private string? Scope => State.Viewer?.UserId.Value;
     private IEnumerable<PaletteShortcut> MatchingShortcuts()

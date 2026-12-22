@@ -11,11 +11,6 @@ using Noe.Web.Projections.Live;
 
 namespace Noe.Web.Endpoints;
 
-public static partial class NoeAppEndpoints
-{
-    internal static ValueTask<ViewerContext?> WorkboardViewerAsync(HttpContext context) => ResolveViewerAsync(context);
-}
-
 public static class WorkboardEndpoints
 {
     private sealed record TriageRequest(string PromptText);
@@ -28,59 +23,71 @@ public static class WorkboardEndpoints
         app.MapGet(project + "/workboard", (HttpContext http, ProjectId projectId) =>
             RunAsync(http, (service, viewer, ct) => service.GetWorkboardAsync(viewer, projectId, ct)));
         app.MapPost(project + "/repos", (HttpContext http, ProjectId projectId) =>
-            RunAsync(http, async (service, viewer, ct) => await service.AttachRepositoryAsync(viewer, projectId,
-                await BodyAsync<AttachProjectRepoRequest>(http, ct), ct)));
+            RunWithBodyAsync<AttachProjectRepoRequest, ProjectRepoSummary>(http, (service, viewer, body, ct) =>
+                service.AttachRepositoryAsync(viewer, projectId, body, ct)));
         app.MapDelete(project + "/repos/{repoId}", (HttpContext http, ProjectId projectId, string repoId) =>
             RunAsync(http, (service, viewer, ct) => service.RemoveRepositoryAsync(viewer, projectId, repoId, ct)));
         app.MapPost(project + "/work-items", (HttpContext http, ProjectId projectId) =>
-            RunAsync(http, async (service, viewer, ct) => await service.CreateWorkItemAsync(viewer, projectId,
-                await BodyAsync<CreateWorkItemRequest>(http, ct), ct)));
+            RunWithBodyAsync<CreateWorkItemRequest, WorkItemSummary>(http, (service, viewer, body, ct) =>
+                service.CreateWorkItemAsync(viewer, projectId, body, ct)));
         app.MapPost(project + "/work-items/triage", (HttpContext http, ProjectId projectId) =>
-            RunAsync(http, async (service, viewer, ct) => await service.TriageBrainDumpAsync(viewer, projectId,
-                (await BodyAsync<TriageRequest>(http, ct)).PromptText, ct)));
+            RunWithBodyAsync<TriageRequest, IReadOnlyList<WorkItemSummary>>(http, (service, viewer, body, ct) =>
+                service.TriageBrainDumpAsync(viewer, projectId, body.PromptText, ct)));
         app.MapPatch(item, (HttpContext http, string workItemId) =>
-            RunAsync(http, async (service, viewer, ct) => await service.UpdateWorkItemAsync(viewer, workItemId,
-                await BodyAsync<UpdateWorkItemRequest>(http, ct), ct)));
+            RunWithBodyAsync<UpdateWorkItemRequest, WorkItemSummary?>(http, (service, viewer, body, ct) =>
+                service.UpdateWorkItemAsync(viewer, workItemId, body, ct)));
         app.MapPost(item + "/spawn", (HttpContext http, string workItemId) =>
             RunAsync(http, (service, viewer, ct) => service.SpawnWorkerForWorkItemAsync(viewer, workItemId, ct)));
         app.MapPost(item + "/heartbeat", (HttpContext http, string workItemId) =>
-            RunAsync(http, async (service, viewer, ct) =>
+            RunWithBodyAsync<HeartbeatRequest, WorkItemSummary?>(http, async (service, viewer, body, ct) =>
             {
-                var heartbeat = await BodyAsync<HeartbeatRequest>(http, ct);
                 if (service is not WorkboardOrchestrationService live)
                     throw new LiveCommandException("heartbeat_unavailable", 503);
-                return await live.UpdateHeartbeatAsync(viewer, workItemId, heartbeat.StatusLine, ct);
+                return await live.UpdateHeartbeatAsync(viewer, workItemId, body.StatusLine, ct).ConfigureAwait(false);
             }));
         return app;
     }
 
-    private static async Task<T> BodyAsync<T>(HttpContext http, CancellationToken ct) where T : class
+    private static async Task<IResult> RunWithBodyAsync<TBody, TResult>(HttpContext http,
+        Func<INoeWorkboardService, ViewerContext, TBody, CancellationToken, Task<TResult>> action) where TBody : class
     {
-        if (!http.Request.HasJsonContentType()) throw new LiveCommandException("json_required", 415);
-        return await http.Request.ReadFromJsonAsync<T>(NoeJsonConventions.Options, ct) ?? throw new JsonException();
+        var guard = await NoeEndpointGuards.AuthorizeAsync(http, requireWriteRole: true, requireCsrfOnMutation: true).ConfigureAwait(false);
+        if (guard.Denied is not null)
+            return guard.Denied;
+
+        CancellationToken ct = http.RequestAborted;
+        var (body, bodyError) = await NoeEndpointGuards.ReadJsonBodyAsync<TBody>(
+            http, NoeEndpointGuards.DefaultJsonBodyLimit, NoeJsonConventions.Options, ct).ConfigureAwait(false);
+        if (bodyError is not null)
+            return bodyError;
+
+        return await ExecuteAsync(http, guard.Access!.Viewer, (service, viewer, token) => action(service, viewer, body!, token)).ConfigureAwait(false);
     }
 
     private static async Task<IResult> RunAsync<T>(HttpContext http,
         Func<INoeWorkboardService, ViewerContext, CancellationToken, Task<T>> action)
     {
-        if (await NoeAppEndpoints.ResolveAccessAsync(http) is not { } access) return Results.Empty;
-        if (access.Demo) return Results.Unauthorized();
-        var viewer = access.Viewer;
-        if (!HttpMethods.IsGet(http.Request.Method) &&
-            (viewer.Role is not (WorkspaceRole.Owner or WorkspaceRole.Collaborator) ||
-             !NoeAppEndpoints.HasAntiForgeryHeader(http.Request)))
-            return Results.Json(new { error = "forbidden" }, statusCode: 403);
+        var guard = await NoeEndpointGuards.AuthorizeAsync(http, requireWriteRole: true, requireCsrfOnMutation: true).ConfigureAwait(false);
+        if (guard.Denied is not null)
+            return guard.Denied;
+
+        return await ExecuteAsync(http, guard.Access!.Viewer, action).ConfigureAwait(false);
+    }
+
+    private static async Task<IResult> ExecuteAsync<T>(HttpContext http, ViewerContext viewer,
+        Func<INoeWorkboardService, ViewerContext, CancellationToken, Task<T>> action)
+    {
         try
         {
-            var result = await action(http.RequestServices.GetRequiredService<INoeWorkboardService>(), viewer, http.RequestAborted);
+            var result = await action(http.RequestServices.GetRequiredService<INoeWorkboardService>(), viewer, http.RequestAborted).ConfigureAwait(false);
             return result is null or false ? Results.NotFound() : Results.Json(result, NoeJsonConventions.Options);
         }
         catch (KeyNotFoundException) { return Results.NotFound(); }
-        catch (JsonException) { return Results.BadRequest(new { error = "invalid_json" }); }
-        catch (LiveCommandException ex) { return Results.Json(new { error = ex.Message }, statusCode: ex.Status); }
+        catch (JsonException) { return NoeEndpointGuards.JsonError(StatusCodes.Status400BadRequest, "invalid_json"); }
+        catch (LiveCommandException ex) { return NoeEndpointGuards.JsonError(ex.Status, ex.Message); }
         catch (InvalidOperationException ex) when (ex.Message == "revision_conflict")
         {
-            return Results.Conflict(new { error = ex.Message });
+            return NoeEndpointGuards.JsonError(StatusCodes.Status409Conflict, ex.Message);
         }
     }
 }

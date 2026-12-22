@@ -21,15 +21,18 @@ public sealed class Agent37ManagementClient
     private readonly HttpClient _httpClient;
     private readonly HttpClient _uploadHttpClient;
     private readonly Agent37ClientOptions _options;
+    private readonly TimeProvider _timeProvider;
 
     public Agent37ManagementClient(
         HttpClient httpClient,
         Agent37ClientOptions options,
-        HttpClient? uploadHttpClient = null)
+        HttpClient? uploadHttpClient = null,
+        TimeProvider? timeProvider = null)
     {
         _httpClient = httpClient ?? throw new ArgumentNullException(nameof(httpClient));
         _options = options ?? throw new ArgumentNullException(nameof(options));
         _uploadHttpClient = uploadHttpClient ?? httpClient;
+        _timeProvider = timeProvider ?? TimeProvider.System;
 
         var validation = _options.Validate();
         if (!validation.IsSuccess)
@@ -59,7 +62,7 @@ public sealed class Agent37ManagementClient
 
         using var response = await SendManagementAsync(message, ct).ConfigureAwait(false);
         if (response.StatusCode is not (HttpStatusCode.Created or HttpStatusCode.OK))
-            throw await Agent37ErrorMapper.CreateExceptionAsync(response, Agent37ErrorPlane.Management, ct).ConfigureAwait(false);
+            throw await Agent37ErrorMapper.CreateExceptionAsync(response, Agent37ErrorPlane.Management, ct, _timeProvider).ConfigureAwait(false);
 
         Agent37Instance instance = await DeserializeRequiredAsync<Agent37Instance>(response, ct).ConfigureAwait(false);
         Agent37IdValidator.ValidateInstanceId(instance.Id, nameof(instance.Id));
@@ -82,7 +85,7 @@ public sealed class Agent37ManagementClient
             return null;
 
         if (!response.IsSuccessStatusCode)
-            throw await Agent37ErrorMapper.CreateExceptionAsync(response, Agent37ErrorPlane.Management, ct).ConfigureAwait(false);
+            throw await Agent37ErrorMapper.CreateExceptionAsync(response, Agent37ErrorPlane.Management, ct, _timeProvider).ConfigureAwait(false);
 
         Agent37Instance instance = await DeserializeRequiredAsync<Agent37Instance>(response, ct).ConfigureAwait(false);
         ValidateResponseInstanceId(instance.Id, validId, response.StatusCode, "GET /v1/instances/{id}");
@@ -98,7 +101,7 @@ public sealed class Agent37ManagementClient
         using var response = await SendManagementAsync(message, ct).ConfigureAwait(false);
 
         if (!response.IsSuccessStatusCode)
-            throw await Agent37ErrorMapper.CreateExceptionAsync(response, Agent37ErrorPlane.Management, ct).ConfigureAwait(false);
+            throw await Agent37ErrorMapper.CreateExceptionAsync(response, Agent37ErrorPlane.Management, ct, _timeProvider).ConfigureAwait(false);
 
         string body = await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
         List<Agent37Instance> instances = ParseInstanceList(body);
@@ -119,7 +122,7 @@ public sealed class Agent37ManagementClient
         using var response = await SendManagementAsync(message, ct).ConfigureAwait(false);
 
         if (response.StatusCode is not (HttpStatusCode.OK or HttpStatusCode.Accepted))
-            throw await Agent37ErrorMapper.CreateExceptionAsync(response, Agent37ErrorPlane.Management, ct).ConfigureAwait(false);
+            throw await Agent37ErrorMapper.CreateExceptionAsync(response, Agent37ErrorPlane.Management, ct, _timeProvider).ConfigureAwait(false);
 
         Agent37LifecycleAck ack = await DeserializeRequiredAsync<Agent37LifecycleAck>(response, ct).ConfigureAwait(false);
         ValidateResponseInstanceId(ack.Id, validId, response.StatusCode, "POST /v1/instances/{id}/start");
@@ -144,7 +147,7 @@ public sealed class Agent37ManagementClient
         using var response = await SendManagementAsync(message, ct).ConfigureAwait(false);
 
         if (!response.IsSuccessStatusCode)
-            throw await Agent37ErrorMapper.CreateExceptionAsync(response, Agent37ErrorPlane.Management, ct).ConfigureAwait(false);
+            throw await Agent37ErrorMapper.CreateExceptionAsync(response, Agent37ErrorPlane.Management, ct, _timeProvider).ConfigureAwait(false);
 
         Agent37LifecycleAck ack = await DeserializeRequiredAsync<Agent37LifecycleAck>(response, ct).ConfigureAwait(false);
         ValidateResponseInstanceId(ack.Id, validId, response.StatusCode, "POST /v1/instances/{id}/sleep");
@@ -177,7 +180,7 @@ public sealed class Agent37ManagementClient
         using var response = await SendManagementAsync(message, ct).ConfigureAwait(false);
 
         if (!response.IsSuccessStatusCode)
-            throw await Agent37ErrorMapper.CreateExceptionAsync(response, Agent37ErrorPlane.Management, ct).ConfigureAwait(false);
+            throw await Agent37ErrorMapper.CreateExceptionAsync(response, Agent37ErrorPlane.Management, ct, _timeProvider).ConfigureAwait(false);
 
         Agent37LifecycleAck ack = await DeserializeRequiredAsync<Agent37LifecycleAck>(response, ct).ConfigureAwait(false);
         ValidateResponseInstanceId(ack.Id, validId, response.StatusCode, "POST /v1/instances/{id}/stop");
@@ -194,7 +197,7 @@ public sealed class Agent37ManagementClient
         using var response = await SendManagementAsync(message, ct).ConfigureAwait(false);
 
         if (!response.IsSuccessStatusCode)
-            throw await Agent37ErrorMapper.CreateExceptionAsync(response, Agent37ErrorPlane.Management, ct).ConfigureAwait(false);
+            throw await Agent37ErrorMapper.CreateExceptionAsync(response, Agent37ErrorPlane.Management, ct, _timeProvider).ConfigureAwait(false);
 
         Agent37LifecycleAck ack = await DeserializeRequiredAsync<Agent37LifecycleAck>(response, ct).ConfigureAwait(false);
         ValidateResponseInstanceId(ack.Id, validId, response.StatusCode, "POST /v1/instances/{id}/restart");
@@ -253,7 +256,7 @@ public sealed class Agent37ManagementClient
 
         using var response = await SendManagementAsync(message, ct).ConfigureAwait(false);
         if (!response.IsSuccessStatusCode)
-            throw await Agent37ErrorMapper.CreateExceptionAsync(response, Agent37ErrorPlane.Management, ct).ConfigureAwait(false);
+            throw await Agent37ErrorMapper.CreateExceptionAsync(response, Agent37ErrorPlane.Management, ct, _timeProvider).ConfigureAwait(false);
 
         Agent37Instance instance = await DeserializeRequiredAsync<Agent37Instance>(response, ct).ConfigureAwait(false);
         ValidateResponseInstanceId(instance.Id, validId, response.StatusCode, "PATCH /v1/instances/{id}");
@@ -291,7 +294,7 @@ public sealed class Agent37ManagementClient
             return new Agent37DeleteResult(validId, Deleted: true, WasAlreadyDeleted: true);
 
         if (!response.IsSuccessStatusCode)
-            throw await Agent37ErrorMapper.CreateExceptionAsync(response, Agent37ErrorPlane.Management, ct).ConfigureAwait(false);
+            throw await Agent37ErrorMapper.CreateExceptionAsync(response, Agent37ErrorPlane.Management, ct, _timeProvider).ConfigureAwait(false);
 
         string body = await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
         Agent37DeleteAck ack = ParseStrictDeleteAck(body, validId, response.StatusCode);
@@ -322,7 +325,7 @@ public sealed class Agent37ManagementClient
 
         using var response = await SendManagementAsync(message, ct).ConfigureAwait(false);
         if (response.StatusCode is not (HttpStatusCode.Created or HttpStatusCode.OK))
-            throw await Agent37ErrorMapper.CreateExceptionAsync(response, Agent37ErrorPlane.Management, ct).ConfigureAwait(false);
+            throw await Agent37ErrorMapper.CreateExceptionAsync(response, Agent37ErrorPlane.Management, ct, _timeProvider).ConfigureAwait(false);
 
         return await DeserializeRequiredAsync<Agent37Template>(response, ct).ConfigureAwait(false);
     }
@@ -340,7 +343,7 @@ public sealed class Agent37ManagementClient
             return null;
 
         if (!response.IsSuccessStatusCode)
-            throw await Agent37ErrorMapper.CreateExceptionAsync(response, Agent37ErrorPlane.Management, ct).ConfigureAwait(false);
+            throw await Agent37ErrorMapper.CreateExceptionAsync(response, Agent37ErrorPlane.Management, ct, _timeProvider).ConfigureAwait(false);
 
         return await DeserializeRequiredAsync<Agent37Template>(response, ct).ConfigureAwait(false);
     }
@@ -363,7 +366,7 @@ public sealed class Agent37ManagementClient
 
         using var response = await SendManagementAsync(message, ct).ConfigureAwait(false);
         if (response.StatusCode is not (HttpStatusCode.Created or HttpStatusCode.OK))
-            throw await Agent37ErrorMapper.CreateExceptionAsync(response, Agent37ErrorPlane.Management, ct).ConfigureAwait(false);
+            throw await Agent37ErrorMapper.CreateExceptionAsync(response, Agent37ErrorPlane.Management, ct, _timeProvider).ConfigureAwait(false);
 
         return await DeserializeRequiredAsync<Agent37TemplateBuildCreated>(response, ct).ConfigureAwait(false);
     }
@@ -401,7 +404,7 @@ public sealed class Agent37ManagementClient
 
         using var response = await _uploadHttpClient.SendAsync(message, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
         if (Agent37ErrorMapper.IsRedirectStatus(response.StatusCode) || !response.IsSuccessStatusCode)
-            throw await Agent37ErrorMapper.CreateExceptionAsync(response, Agent37ErrorPlane.Management, ct).ConfigureAwait(false);
+            throw await Agent37ErrorMapper.CreateExceptionAsync(response, Agent37ErrorPlane.Management, ct, _timeProvider).ConfigureAwait(false);
     }
 
     /// <summary>
@@ -420,7 +423,7 @@ public sealed class Agent37ManagementClient
 
         using var response = await SendManagementAsync(message, ct).ConfigureAwait(false);
         if (!response.IsSuccessStatusCode)
-            throw await Agent37ErrorMapper.CreateExceptionAsync(response, Agent37ErrorPlane.Management, ct).ConfigureAwait(false);
+            throw await Agent37ErrorMapper.CreateExceptionAsync(response, Agent37ErrorPlane.Management, ct, _timeProvider).ConfigureAwait(false);
 
         return await DeserializeRequiredAsync<Agent37TemplateBuildStartAck>(response, ct).ConfigureAwait(false);
     }
@@ -436,7 +439,7 @@ public sealed class Agent37ManagementClient
         using var response = await SendManagementAsync(message, ct).ConfigureAwait(false);
 
         if (!response.IsSuccessStatusCode)
-            throw await Agent37ErrorMapper.CreateExceptionAsync(response, Agent37ErrorPlane.Management, ct).ConfigureAwait(false);
+            throw await Agent37ErrorMapper.CreateExceptionAsync(response, Agent37ErrorPlane.Management, ct, _timeProvider).ConfigureAwait(false);
 
         return await DeserializeRequiredAsync<Agent37TemplateBuildStatus>(response, ct).ConfigureAwait(false);
     }
@@ -457,7 +460,7 @@ public sealed class Agent37ManagementClient
         using var response = await SendManagementAsync(message, ct).ConfigureAwait(false);
 
         if (!response.IsSuccessStatusCode)
-            throw await Agent37ErrorMapper.CreateExceptionAsync(response, Agent37ErrorPlane.Management, ct).ConfigureAwait(false);
+            throw await Agent37ErrorMapper.CreateExceptionAsync(response, Agent37ErrorPlane.Management, ct, _timeProvider).ConfigureAwait(false);
 
         return await DeserializeRequiredAsync<Agent37TemplateBuildStatus>(response, ct).ConfigureAwait(false);
     }
@@ -479,7 +482,7 @@ public sealed class Agent37ManagementClient
         using var response = await SendManagementAsync(message, ct).ConfigureAwait(false);
 
         if (!response.IsSuccessStatusCode)
-            throw await Agent37ErrorMapper.CreateExceptionAsync(response, Agent37ErrorPlane.Management, ct).ConfigureAwait(false);
+            throw await Agent37ErrorMapper.CreateExceptionAsync(response, Agent37ErrorPlane.Management, ct, _timeProvider).ConfigureAwait(false);
 
         return await DeserializeRequiredAsync<Agent37MetricsResponse>(response, ct).ConfigureAwait(false);
     }
@@ -507,7 +510,7 @@ public sealed class Agent37ManagementClient
         using var response = await SendManagementAsync(message, ct).ConfigureAwait(false);
 
         if (!response.IsSuccessStatusCode)
-            throw await Agent37ErrorMapper.CreateExceptionAsync(response, Agent37ErrorPlane.Management, ct).ConfigureAwait(false);
+            throw await Agent37ErrorMapper.CreateExceptionAsync(response, Agent37ErrorPlane.Management, ct, _timeProvider).ConfigureAwait(false);
 
         return await DeserializeRequiredAsync<Agent37WorkspaceUsage>(response, ct).ConfigureAwait(false);
     }
@@ -527,7 +530,7 @@ public sealed class Agent37ManagementClient
         using var response = await SendManagementAsync(message, ct).ConfigureAwait(false);
 
         if (!response.IsSuccessStatusCode)
-            throw await Agent37ErrorMapper.CreateExceptionAsync(response, Agent37ErrorPlane.Management, ct).ConfigureAwait(false);
+            throw await Agent37ErrorMapper.CreateExceptionAsync(response, Agent37ErrorPlane.Management, ct, _timeProvider).ConfigureAwait(false);
 
         return await DeserializeRequiredAsync<Agent37InstanceUsage>(response, ct).ConfigureAwait(false);
     }
@@ -541,7 +544,7 @@ public sealed class Agent37ManagementClient
         using var response = await SendManagementAsync(message, ct).ConfigureAwait(false);
 
         if (!response.IsSuccessStatusCode)
-            throw await Agent37ErrorMapper.CreateExceptionAsync(response, Agent37ErrorPlane.Management, ct).ConfigureAwait(false);
+            throw await Agent37ErrorMapper.CreateExceptionAsync(response, Agent37ErrorPlane.Management, ct, _timeProvider).ConfigureAwait(false);
 
         return await DeserializeRequiredAsync<Agent37BillingStatus>(response, ct).ConfigureAwait(false);
     }
@@ -561,7 +564,7 @@ public sealed class Agent37ManagementClient
 
         using var response = await SendManagementAsync(message, ct).ConfigureAwait(false);
         if (response.StatusCode is not (HttpStatusCode.Created or HttpStatusCode.OK))
-            throw await Agent37ErrorMapper.CreateExceptionAsync(response, Agent37ErrorPlane.Management, ct).ConfigureAwait(false);
+            throw await Agent37ErrorMapper.CreateExceptionAsync(response, Agent37ErrorPlane.Management, ct, _timeProvider).ConfigureAwait(false);
 
         return await DeserializeRequiredAsync<Agent37WebhookRegistration>(response, ct).ConfigureAwait(false);
     }
@@ -575,7 +578,7 @@ public sealed class Agent37ManagementClient
         using var response = await SendManagementAsync(message, ct).ConfigureAwait(false);
 
         if (!response.IsSuccessStatusCode)
-            throw await Agent37ErrorMapper.CreateExceptionAsync(response, Agent37ErrorPlane.Management, ct).ConfigureAwait(false);
+            throw await Agent37ErrorMapper.CreateExceptionAsync(response, Agent37ErrorPlane.Management, ct, _timeProvider).ConfigureAwait(false);
 
         string body = await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
         return ParseWebhookList(body);
@@ -594,7 +597,7 @@ public sealed class Agent37ManagementClient
             return;
 
         if (!response.IsSuccessStatusCode)
-            throw await Agent37ErrorMapper.CreateExceptionAsync(response, Agent37ErrorPlane.Management, ct).ConfigureAwait(false);
+            throw await Agent37ErrorMapper.CreateExceptionAsync(response, Agent37ErrorPlane.Management, ct, _timeProvider).ConfigureAwait(false);
     }
 
     private HttpRequestMessage CreateManagementRequest(HttpMethod method, string relativePath)
@@ -613,7 +616,7 @@ public sealed class Agent37ManagementClient
         {
             using (response)
             {
-                throw await Agent37ErrorMapper.CreateExceptionAsync(response, Agent37ErrorPlane.Management, ct).ConfigureAwait(false);
+                throw await Agent37ErrorMapper.CreateExceptionAsync(response, Agent37ErrorPlane.Management, ct, _timeProvider).ConfigureAwait(false);
             }
         }
 

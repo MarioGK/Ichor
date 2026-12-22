@@ -2,6 +2,9 @@
    browser read-aloud, Copy link (to the message anchor) and, on failed replies, Retry (sends the user turn again).
    Only immutable parameters, so streaming deltas elsewhere in the transcript never re-render these buttons.
    Read-aloud and Copy link are driven by chat-actions.js through data-chat-action / aria-pressed. *@
+@{
+    RecordRender();
+}
 <div class="noe-bmsg__actions" role="group" aria-label="Message actions">
     <BbTooltip>
         <BbTooltipTrigger AsChild>
@@ -72,6 +75,14 @@
     private bool _copied;
     private bool _disposed;
     private CancellationTokenSource? _feedbackCts;
+    private bool _hasRendered;
+    private string? _lastEntryId;
+    private string? _lastMarkdown;
+    private bool _lastCanReadAloud;
+    private string? _lastAnchor;
+    private string? _lastRetryPrompt;
+    private bool _lastCopied;
+    private bool _lastRetrying;
 
     [Parameter, EditorRequired] public string EntryId { get; set; } = "";
     [Parameter, EditorRequired] public string Markdown { get; set; } = "";
@@ -84,6 +95,28 @@
     [Parameter] public string? RetryPrompt { get; set; }
 
     private bool _retrying;
+
+    protected override bool ShouldRender() =>
+        !_hasRendered
+        || !string.Equals(_lastEntryId, EntryId, StringComparison.Ordinal)
+        || !string.Equals(_lastMarkdown, Markdown, StringComparison.Ordinal)
+        || _lastCanReadAloud != CanReadAloud
+        || !string.Equals(_lastAnchor, Anchor, StringComparison.Ordinal)
+        || !string.Equals(_lastRetryPrompt, RetryPrompt, StringComparison.Ordinal)
+        || _lastCopied != _copied
+        || _lastRetrying != _retrying;
+
+    private void RecordRender()
+    {
+        _hasRendered = true;
+        _lastEntryId = EntryId;
+        _lastMarkdown = Markdown;
+        _lastCanReadAloud = CanReadAloud;
+        _lastAnchor = Anchor;
+        _lastRetryPrompt = RetryPrompt;
+        _lastCopied = _copied;
+        _lastRetrying = _retrying;
+    }
 
     private async Task RetryAsync()
     {

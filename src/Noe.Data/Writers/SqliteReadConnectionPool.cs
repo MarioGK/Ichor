@@ -2,7 +2,11 @@ using Microsoft.Data.Sqlite;
 
 namespace Noe.Data.Writers;
 
-/// <summary>Callers dispose each lease to return it to Microsoft.Data.Sqlite's read-only pool.</summary>
+/// <summary>
+/// Callers dispose each lease to return it to Microsoft.Data.Sqlite's read-only pool.
+/// Reader PRAGMAs are configured once per physical pooled <see cref="SQLitePCL.sqlite3"/> handle
+/// via <see cref="SqlitePragmaConfigurator"/>'s handle cache.
+/// </summary>
 public sealed class SqliteReadConnectionPool(string databasePath, SqliteWriterOptions? options = null) : IAsyncDisposable
 {
     private readonly SqlitePragmaConfigurator _pragmas = new(options);

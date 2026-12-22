@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Collections.Immutable;
 using System.Security.Cryptography;
 using System.Text;
@@ -280,17 +281,147 @@ public sealed class HandlerCapabilityManifest
         return true;
     }
 
+    private const int DigestStackAllocThreshold = 512;
+
+    private static readonly (HandlerCapability Capability, string Name)[] OrderedKnownCapabilities =
+    [
+        (HandlerCapability.AskUser, nameof(HandlerCapability.AskUser)),
+        (HandlerCapability.CommentPr, nameof(HandlerCapability.CommentPr)),
+        (HandlerCapability.DispatchSpecialist, nameof(HandlerCapability.DispatchSpecialist)),
+        (HandlerCapability.EmitCustomEvent, nameof(HandlerCapability.EmitCustomEvent)),
+        (HandlerCapability.HttpFetch, nameof(HandlerCapability.HttpFetch)),
+        (HandlerCapability.ReadDrive, nameof(HandlerCapability.ReadDrive)),
+        (HandlerCapability.RequestMerge, nameof(HandlerCapability.RequestMerge)),
+        (HandlerCapability.RunGates, nameof(HandlerCapability.RunGates)),
+        (HandlerCapability.WakeSandbox, nameof(HandlerCapability.WakeSandbox)),
+        (HandlerCapability.WriteDriveNotes, nameof(HandlerCapability.WriteDriveNotes)),
+    ];
+
     private static string ComputeDigest(
         string handlerId,
         string version,
         ImmutableHashSet<HandlerCapability> capabilities)
     {
-        var canonical = string.Join(
-            '\n',
-            new[] { handlerId, version }
-                .Concat(capabilities.Select(c => c.ToString()).OrderBy(s => s, StringComparer.Ordinal)));
+        var knownMask = 0;
+        var matchedKnown = 0;
+        var capBytes = 0;
+        for (var i = 0; i < OrderedKnownCapabilities.Length; i++)
+        {
+            if (capabilities.Contains(OrderedKnownCapabilities[i].Capability))
+            {
+                knownMask |= 1 << i;
+                matchedKnown++;
+                capBytes += 1 + OrderedKnownCapabilities[i].Name.Length;
+            }
+        }
 
-        var hash = SHA256.HashData(Encoding.UTF8.GetBytes(canonical));
+        if (matchedKnown == capabilities.Count)
+        {
+            var totalBytes = Encoding.UTF8.GetByteCount(handlerId)
+                + 1
+                + Encoding.UTF8.GetByteCount(version)
+                + capBytes;
+
+            if (totalBytes <= DigestStackAllocThreshold)
+            {
+                Span<byte> buffer = stackalloc byte[totalBytes];
+                var written = WriteCanonicalKnown(buffer, handlerId, version, knownMask);
+                return HashToHexLower(buffer[..written]);
+            }
+
+            var rented = ArrayPool<byte>.Shared.Rent(totalBytes);
+            try
+            {
+                var written = WriteCanonicalKnown(rented.AsSpan(0, totalBytes), handlerId, version, knownMask);
+                return HashToHexLower(rented.AsSpan(0, written));
+            }
+            finally
+            {
+                ArrayPool<byte>.Shared.Return(rented);
+            }
+        }
+
+        return ComputeDigestFallback(handlerId, version, capabilities);
+    }
+
+    private static int WriteCanonicalKnown(Span<byte> destination, string handlerId, string version, int knownMask)
+    {
+        var offset = Encoding.UTF8.GetBytes(handlerId.AsSpan(), destination);
+        destination[offset++] = (byte)'\n';
+        offset += Encoding.UTF8.GetBytes(version.AsSpan(), destination[offset..]);
+
+        for (var i = 0; i < OrderedKnownCapabilities.Length; i++)
+        {
+            if ((knownMask & (1 << i)) == 0)
+            {
+                continue;
+            }
+
+            destination[offset++] = (byte)'\n';
+            offset += Encoding.UTF8.GetBytes(OrderedKnownCapabilities[i].Name.AsSpan(), destination[offset..]);
+        }
+
+        return offset;
+    }
+
+    private static string ComputeDigestFallback(
+        string handlerId,
+        string version,
+        ImmutableHashSet<HandlerCapability> capabilities)
+    {
+        var names = new string[capabilities.Count];
+        var index = 0;
+        foreach (var cap in capabilities)
+        {
+            names[index++] = cap.ToString();
+        }
+
+        Array.Sort(names, StringComparer.Ordinal);
+
+        var totalBytes = Encoding.UTF8.GetByteCount(handlerId) + 1 + Encoding.UTF8.GetByteCount(version);
+        for (var i = 0; i < names.Length; i++)
+        {
+            totalBytes += 1 + Encoding.UTF8.GetByteCount(names[i]);
+        }
+
+        if (totalBytes <= DigestStackAllocThreshold)
+        {
+            Span<byte> buffer = stackalloc byte[totalBytes];
+            var written = WriteCanonicalNames(buffer, handlerId, version, names);
+            return HashToHexLower(buffer[..written]);
+        }
+
+        var rented = ArrayPool<byte>.Shared.Rent(totalBytes);
+        try
+        {
+            var written = WriteCanonicalNames(rented.AsSpan(0, totalBytes), handlerId, version, names);
+            return HashToHexLower(rented.AsSpan(0, written));
+        }
+        finally
+        {
+            ArrayPool<byte>.Shared.Return(rented);
+        }
+    }
+
+    private static int WriteCanonicalNames(Span<byte> destination, string handlerId, string version, string[] names)
+    {
+        var offset = Encoding.UTF8.GetBytes(handlerId.AsSpan(), destination);
+        destination[offset++] = (byte)'\n';
+        offset += Encoding.UTF8.GetBytes(version.AsSpan(), destination[offset..]);
+
+        for (var i = 0; i < names.Length; i++)
+        {
+            destination[offset++] = (byte)'\n';
+            offset += Encoding.UTF8.GetBytes(names[i].AsSpan(), destination[offset..]);
+        }
+
+        return offset;
+    }
+
+    private static string HashToHexLower(ReadOnlySpan<byte> bytes)
+    {
+        Span<byte> hash = stackalloc byte[SHA256.HashSizeInBytes];
+        SHA256.HashData(bytes, hash);
         return Convert.ToHexStringLower(hash);
     }
 }

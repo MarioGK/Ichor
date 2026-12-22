@@ -57,9 +57,11 @@ public sealed partial class NoeHostGuardsMiddleware
     private readonly ILogger _logger;
     private readonly IdentitySessionService? _identity;
     private readonly IIdentityStore? _store;
+    private readonly TimeProvider _time;
 
     /// <param name="identity">Resolves workspace-bound principals; defaults to <paramref name="sessions"/> when that is the identity service.</param>
     /// <param name="store">Finds a user's single active membership when <see cref="NoeHostGuardsMiddlewareOptions.ResolveWorkspace"/> is unset.</param>
+    /// <param name="time">Clock used to check session expiration against the identity store; defaults to <see cref="TimeProvider.System"/>.</param>
     public NoeHostGuardsMiddleware(
         RequestDelegate next,
         HostOriginCsrfGuard guard,
@@ -68,7 +70,8 @@ public sealed partial class NoeHostGuardsMiddleware
         IMeshProvider? mesh = null,
         ILogger<NoeHostGuardsMiddleware>? logger = null,
         IdentitySessionService? identity = null,
-        IIdentityStore? store = null)
+        IIdentityStore? store = null,
+        TimeProvider? time = null)
     {
         ArgumentNullException.ThrowIfNull(next);
         ArgumentNullException.ThrowIfNull(guard);
@@ -81,6 +84,7 @@ public sealed partial class NoeHostGuardsMiddleware
         _logger = logger ?? NullLogger<NoeHostGuardsMiddleware>.Instance;
         _identity = identity ?? sessions as IdentitySessionService;
         _store = store;
+        _time = time ?? TimeProvider.System;
     }
 
     public async Task InvokeAsync(HttpContext context)
@@ -195,24 +199,94 @@ public sealed partial class NoeHostGuardsMiddleware
         if (_identity is null)
             return IdentitySessionService.ToPrincipal(session); // no membership source: no workspace privileges
 
-        WorkspaceId? target;
-        if (_options.ResolveWorkspace is { } resolve)
-            target = resolve(context, session);
-        else if (_store is not null)
+        if (_store is not null)
         {
-            var choices = await NoeHostGuards.WorkspacesAsync(_store, session.UserId, ct);
-            var selected = NoeHostGuards.SelectedWorkspace(context);
-            target = choices.Length == 1 ? choices[0].WorkspaceId
-                : choices.Any(w => w.WorkspaceId == selected) ? selected : null;
-            if (target is null && choices.Length > 1 && !context.Request.Path.StartsWithSegments("/auth")
-                && IsHtmlNavigation(context.Request))
+            WorkspaceId? explicitTarget = _options.ResolveWorkspace?.Invoke(context, session);
+            bool hasResolver = _options.ResolveWorkspace is not null;
+            WorkspaceId? selected = hasResolver ? null : NoeHostGuards.SelectedWorkspace(context);
+            bool canPromptWorkspace = !hasResolver
+                && !context.Request.Path.StartsWithSegments("/auth")
+                && IsHtmlNavigation(context.Request);
+
+            var resolved = await _store.ExecuteAsync<(Principal? Principal, bool ChooseWorkspace, bool MembershipMissing)>(tx =>
+            {
+                DateTimeOffset now = _time.GetUtcNow();
+                var record = tx.FindSession(session.SessionId);
+                if (record is null || record.Session.UserId != session.UserId
+                    || record.Session.RevokedAt is not null
+                    || now >= record.Session.ExpiresAt
+                    || now >= record.AbsoluteExpiresAt)
+                {
+                    return (Principal: (Principal?)null, ChooseWorkspace: false, MembershipMissing: false);
+                }
+
+                if (tx.FindUser(session.UserId) is not { Account.DisabledAt: null } user)
+                    return (null, false, false);
+
+                var principal = IdentitySessionService.ToPrincipal(record.Session) with { IsInstanceAdmin = user.IsInstanceAdmin };
+                if (hasResolver)
+                {
+                    if (explicitTarget is { } workspace && workspace != default)
+                    {
+                        if (tx.FindWorkspace(workspace) is not null
+                            && tx.FindMember(workspace, session.UserId) is { RemovedAt: null } member)
+                        {
+                            return (principal with { WorkspaceId = workspace, WorkspaceRole = member.Role }, false, false);
+                        }
+
+                        return (principal, false, true);
+                    }
+
+                    return (principal, false, false);
+                }
+
+                WorkspaceMember? sole = null;
+                WorkspaceMember? matched = null;
+                int validWorkspaces = 0;
+                HashSet<WorkspaceId>? seen = null;
+                foreach (var membership in tx.ListMemberships(session.UserId))
+                {
+                    if (membership.UserId != session.UserId || membership.RemovedAt is not null)
+                        continue;
+                    if (tx.FindWorkspace(membership.WorkspaceId) is null)
+                        continue;
+
+                    if (validWorkspaces == 0)
+                    {
+                        sole = membership;
+                        validWorkspaces = 1;
+                    }
+                    else if (sole!.WorkspaceId != membership.WorkspaceId)
+                    {
+                        seen ??= [sole.WorkspaceId];
+                        if (seen.Add(membership.WorkspaceId))
+                            validWorkspaces++;
+                    }
+
+                    if (selected is { } cookieWorkspace && membership.WorkspaceId == cookieWorkspace)
+                        matched = membership;
+                }
+
+                var active = validWorkspaces == 1 ? sole : matched;
+                if (active is not null)
+                    return (principal with { WorkspaceId = active.WorkspaceId, WorkspaceRole = active.Role }, false, false);
+
+                return (principal, validWorkspaces > 1 && canPromptWorkspace, false);
+            }, ct);
+
+            if (resolved.MembershipMissing)
+                Log.WorkspaceMembershipMissing(_logger);
+            if (resolved.ChooseWorkspace)
                 context.Items[NoeHostGuards.ChooseWorkspaceKey] = true;
+            return resolved.Principal;
         }
-        else
-            target = NoeHostGuards.SelectedWorkspace(context);
-        if (target is { } workspace && workspace != default)
+
+        WorkspaceId? target = _options.ResolveWorkspace is { } resolve
+            ? resolve(context, session)
+            : NoeHostGuards.SelectedWorkspace(context);
+        if (target is { } targetWorkspace && targetWorkspace != default)
         {
-            var scoped = await _identity.ResolvePrincipalAsync(session, workspace, ct);
+            var scoped = await _identity.ResolvePrincipalAsync(session, targetWorkspace, ct);
             if (scoped.IsSuccess)
                 return scoped.Value;
             if (scoped.Error.Code != NoeErrorCode.NotFound)
@@ -444,7 +518,8 @@ public static class NoeHostGuardsApplicationBuilderExtensions
             services.GetService<IMeshProvider>(),
             services.GetService<ILogger<NoeHostGuardsMiddleware>>(),
             services.GetService<IdentitySessionService>(),
-            services.GetService<IIdentityStore>()).InvokeAsync);
+            services.GetService<IIdentityStore>(),
+            services.GetService<TimeProvider>()).InvokeAsync);
         return app.Use(middleware);
     }
 }

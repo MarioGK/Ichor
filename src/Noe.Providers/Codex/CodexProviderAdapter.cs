@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Runtime.CompilerServices;
+using System.Text;
 using System.Text.Json;
 using Noe.Abstractions.Providers;
 using Noe.Contracts.Providers;
@@ -218,111 +219,9 @@ public sealed class CodexProviderAdapter : INoeProviderAdapter, IAsyncDisposable
         var live = GetLiveSession(session);
         using var subscription = live.Connection.Subscribe();
 
-        long sequence = 0;
         var state = new TurnState();
-
-        long NextSeq() => Interlocked.Increment(ref sequence);
-
-        ProviderEvent.TextDelta MakeTextDelta(string text, string? messageId) => new(text, messageId)
-        {
-            InstanceId = session.InstanceId,
-            ThreadId = session.ThreadId,
-            OwnerEpoch = session.OwnerEpoch,
-            RunId = turn.RunId,
-            Sequence = NextSeq(),
-            OccurredAt = _timeProvider.GetUtcNow(),
-        };
-
-        ProviderEvent.ReasoningDelta MakeReasoningDelta(string text) => new(text)
-        {
-            InstanceId = session.InstanceId,
-            ThreadId = session.ThreadId,
-            OwnerEpoch = session.OwnerEpoch,
-            RunId = turn.RunId,
-            Sequence = NextSeq(),
-            OccurredAt = _timeProvider.GetUtcNow(),
-        };
-
-        ProviderEvent.ToolCallStarted MakeToolStarted(string callId, string toolName, string? argsJson) => new(callId, toolName, argsJson, null)
-        {
-            InstanceId = session.InstanceId,
-            ThreadId = session.ThreadId,
-            OwnerEpoch = session.OwnerEpoch,
-            RunId = turn.RunId,
-            Sequence = NextSeq(),
-            OccurredAt = _timeProvider.GetUtcNow(),
-        };
-
-        ProviderEvent.ToolCallCompleted MakeToolCompleted(string callId, ToolCallOutcome outcome, string? summary) => new(callId, outcome, summary)
-        {
-            InstanceId = session.InstanceId,
-            ThreadId = session.ThreadId,
-            OwnerEpoch = session.OwnerEpoch,
-            RunId = turn.RunId,
-            Sequence = NextSeq(),
-            OccurredAt = _timeProvider.GetUtcNow(),
-        };
-
-        ProviderEvent.UsageUpdated MakeUsage(TokenUsage usage, long? used, long? window) => new(usage, used, window)
-        {
-            InstanceId = session.InstanceId,
-            ThreadId = session.ThreadId,
-            OwnerEpoch = session.OwnerEpoch,
-            RunId = turn.RunId,
-            Sequence = NextSeq(),
-            OccurredAt = _timeProvider.GetUtcNow(),
-        };
-
-        ProviderEvent.CompactionTriggered MakeCompaction(long? tokensBefore) => new(CompactionMode.Native, CompactionTrigger.Threshold, tokensBefore)
-        {
-            InstanceId = session.InstanceId,
-            ThreadId = session.ThreadId,
-            OwnerEpoch = session.OwnerEpoch,
-            RunId = turn.RunId,
-            Sequence = NextSeq(),
-            OccurredAt = _timeProvider.GetUtcNow(),
-        };
-
-        ProviderEvent.TurnCompleted MakeCompleted(TokenUsage usage, TurnStopReason stopReason) => new(usage, stopReason)
-        {
-            InstanceId = session.InstanceId,
-            ThreadId = session.ThreadId,
-            OwnerEpoch = session.OwnerEpoch,
-            RunId = turn.RunId,
-            Sequence = NextSeq(),
-            OccurredAt = _timeProvider.GetUtcNow(),
-        };
-
-        ProviderEvent.TurnFailed MakeFailed(ProviderFailureKind kind, string message, bool retryable) => new(kind, message, retryable)
-        {
-            InstanceId = session.InstanceId,
-            ThreadId = session.ThreadId,
-            OwnerEpoch = session.OwnerEpoch,
-            RunId = turn.RunId,
-            Sequence = NextSeq(),
-            OccurredAt = _timeProvider.GetUtcNow(),
-        };
-
-        ProviderEvent.RawDiagnostic MakeDiagnostic(string source, string payload) => new(source, payload)
-        {
-            InstanceId = session.InstanceId,
-            ThreadId = session.ThreadId,
-            OwnerEpoch = session.OwnerEpoch,
-            RunId = turn.RunId,
-            Sequence = NextSeq(),
-            OccurredAt = _timeProvider.GetUtcNow(),
-        };
-
-        var emitter = new TurnEventEmitter(
-            MakeTextDelta,
-            MakeReasoningDelta,
-            MakeToolStarted,
-            MakeToolCompleted,
-            MakeUsage,
-            MakeCompaction,
-            MakeCompleted,
-            MakeFailed,
-            MakeDiagnostic);
+        var stamp = new CodexEventStamp(session.InstanceId, session.ThreadId, session.OwnerEpoch, turn.RunId, _timeProvider);
+        var eventBuffer = new List<ProviderEvent>(2);
 
         var startId = live.Connection.NextRequestId();
         var startFrame = CodexJsonRpcProtocol.BuildTurnStart(
@@ -353,14 +252,14 @@ public sealed class CodexProviderAdapter : INoeProviderAdapter, IAsyncDisposable
 
         if (startCancelled)
         {
-            yield return MakeFailed(ProviderFailureKind.Cancelled, "Turn start was cancelled.", retryable: false);
+            yield return stamp.Failed(ProviderFailureKind.Cancelled, "Turn start was cancelled.", retryable: false);
             yield break;
         }
 
         if (startError is not null)
         {
             var failureKind = startError is CodexProtocolException ? ProviderFailureKind.Protocol : ProviderFailureKind.Transport;
-            yield return MakeFailed(failureKind, startError.Message, retryable: failureKind == ProviderFailureKind.Transport);
+            yield return stamp.Failed(failureKind, startError.Message, retryable: failureKind == ProviderFailureKind.Transport);
             yield break;
         }
 
@@ -394,19 +293,19 @@ public sealed class CodexProviderAdapter : INoeProviderAdapter, IAsyncDisposable
                 if (readCancelled)
                 {
                     await TryInterruptQuietlyAsync(live, activeTurnId).ConfigureAwait(false);
-                    yield return MakeFailed(ProviderFailureKind.Cancelled, "Turn cancelled by caller.", retryable: false);
+                    yield return stamp.Failed(ProviderFailureKind.Cancelled, "Turn cancelled by caller.", retryable: false);
                     yield break;
                 }
 
                 if (channelClosedMessage is not null)
                 {
-                    yield return MakeFailed(ProviderFailureKind.Transport, channelClosedMessage, retryable: true);
+                    yield return stamp.Failed(ProviderFailureKind.Transport, channelClosedMessage, retryable: true);
                     yield break;
                 }
 
                 if (item.Diagnostic is { } diag)
                 {
-                    yield return MakeDiagnostic($"codex.{diag.Kind}", $"{diag.Message} | {diag.RawPayload}");
+                    yield return stamp.Diagnostic($"codex.{diag.Kind}", $"{diag.Message} | {diag.RawPayload}");
                     continue;
                 }
 
@@ -416,10 +315,11 @@ public sealed class CodexProviderAdapter : INoeProviderAdapter, IAsyncDisposable
                     continue;
                 }
 
-                var normalized = NormalizeNotification(frame, session, state, emitter);
-                foreach (var ev in normalized)
+                eventBuffer.Clear();
+                NormalizeNotification(frame, session, state, stamp, eventBuffer);
+                for (var i = 0; i < eventBuffer.Count; i++)
                 {
-                    yield return ev;
+                    yield return eventBuffer[i];
                 }
             }
         }
@@ -487,8 +387,8 @@ public sealed class CodexProviderAdapter : INoeProviderAdapter, IAsyncDisposable
             long after = 0;
             if (response.Result is { ValueKind: JsonValueKind.Object } result)
             {
-                before = GetOptionalInt64(result, "tokensBefore") ?? 0;
-                after = GetOptionalInt64(result, "tokensAfter") ?? 0;
+                before = GetOptionalInt64(result, "tokensBefore"u8) ?? 0;
+                after = GetOptionalInt64(result, "tokensAfter"u8) ?? 0;
             }
 
             CompactionObserver.Record(new CodexNativeCompactionEvent(
@@ -575,20 +475,20 @@ public sealed class CodexProviderAdapter : INoeProviderAdapter, IAsyncDisposable
     {
         if (frame.Method is not ("item/started" or "item/completed")
             || frame.Params is not { ValueKind: JsonValueKind.Object } obj
-            || !obj.TryGetProperty("item", out var item)
+            || !obj.TryGetProperty("item"u8, out var item)
             || item.ValueKind != JsonValueKind.Object)
         {
             return;
         }
 
-        if (!string.Equals(GetOptionalString(item, "type"), "contextCompaction", StringComparison.Ordinal))
+        if (!HasStringPropertyEqual(item, "type"u8, "contextCompaction"u8))
         {
             return;
         }
 
-        var itemId = GetOptionalString(item, "id");
+        var itemId = GetOptionalString(item, "id"u8);
         var defaultStatus = string.Equals(frame.Method, "item/started", StringComparison.Ordinal) ? "started" : "completed";
-        var status = GetOptionalString(item, "status") ?? defaultStatus;
+        var status = GetOptionalString(item, "status"u8) ?? defaultStatus;
         CompactionObserver.Record(new CodexNativeCompactionEvent(
             threadId,
             ownerEpoch,
@@ -651,13 +551,13 @@ public sealed class CodexProviderAdapter : INoeProviderAdapter, IAsyncDisposable
         return live;
     }
 
-    private List<ProviderEvent> NormalizeNotification(
+    private void NormalizeNotification(
         CodexRpcFrame frame,
         ProviderSession session,
         TurnState state,
-        TurnEventEmitter emitter)
+        CodexEventStamp stamp,
+        List<ProviderEvent> output)
     {
-        var output = new List<ProviderEvent>(2);
         var method = frame.Method ?? string.Empty;
         var p = frame.Params;
 
@@ -667,18 +567,22 @@ public sealed class CodexProviderAdapter : INoeProviderAdapter, IAsyncDisposable
             {
                 if (p is { ValueKind: JsonValueKind.Object } obj)
                 {
-                    var delta = GetOptionalString(obj, "delta");
-                    var itemId = GetOptionalString(obj, "itemId");
+                    var delta = GetOptionalString(obj, "delta"u8);
+                    var itemId = GetOptionalString(obj, "itemId"u8);
                     if (!string.IsNullOrEmpty(delta))
                     {
                         if (itemId is not null)
                         {
-                            state.StreamedTextByItemId[itemId] = state.StreamedTextByItemId.TryGetValue(itemId, out var prev)
-                                ? string.Concat(prev, delta)
-                                : delta;
+                            if (!state.StreamedTextByItemId.TryGetValue(itemId, out var sb))
+                            {
+                                sb = new StringBuilder(delta.Length);
+                                state.StreamedTextByItemId[itemId] = sb;
+                            }
+
+                            sb.Append(delta);
                         }
 
-                        output.Add(emitter.TextDelta(delta, itemId));
+                        output.Add(stamp.TextDelta(delta, itemId));
                     }
                 }
 
@@ -690,10 +594,10 @@ public sealed class CodexProviderAdapter : INoeProviderAdapter, IAsyncDisposable
             {
                 if (p is { ValueKind: JsonValueKind.Object } obj)
                 {
-                    var delta = GetOptionalString(obj, "delta");
+                    var delta = GetOptionalString(obj, "delta"u8);
                     if (!string.IsNullOrEmpty(delta))
                     {
-                        output.Add(emitter.ReasoningDelta(delta));
+                        output.Add(stamp.ReasoningDelta(delta));
                     }
                 }
 
@@ -703,27 +607,28 @@ public sealed class CodexProviderAdapter : INoeProviderAdapter, IAsyncDisposable
             case "item/started":
             {
                 if (p is { ValueKind: JsonValueKind.Object } obj
-                    && obj.TryGetProperty("item", out var item)
-                    && item.ValueKind == JsonValueKind.Object)
+                    && obj.TryGetProperty("item"u8, out var item)
+                    && item.ValueKind == JsonValueKind.Object
+                    && item.TryGetProperty("type"u8, out var typeProp)
+                    && typeProp.ValueKind == JsonValueKind.String)
                 {
-                    var itemType = GetOptionalString(item, "type");
-                    var itemId = GetOptionalString(item, "id") ?? string.Empty;
-                    if (string.Equals(itemType, "contextCompaction", StringComparison.Ordinal))
+                    var itemId = GetOptionalString(item, "id"u8) ?? string.Empty;
+                    if (typeProp.ValueEquals("contextCompaction"u8))
                     {
-                        output.Add(emitter.Compaction(GetOptionalInt64(item, "tokensBefore")));
+                        output.Add(stamp.Compaction(GetOptionalInt64(item, "tokensBefore"u8)));
                     }
-                    else if (IsToolItemType(itemType))
+                    else if (IsToolItemType(typeProp))
                     {
-                        var toolName = GetOptionalString(item, "tool")
-                            ?? GetOptionalString(item, "name")
-                            ?? itemType!;
-                        var argsJson = item.TryGetProperty("arguments", out var args)
+                        var toolName = GetOptionalString(item, "tool"u8)
+                            ?? GetOptionalString(item, "name"u8)
+                            ?? typeProp.GetString()!;
+                        var argsJson = item.TryGetProperty("arguments"u8, out var args)
                             ? args.GetRawText()
-                            : item.TryGetProperty("command", out var cmd)
+                            : item.TryGetProperty("command"u8, out var cmd)
                                 ? cmd.GetRawText()
                                 : null;
 
-                        output.Add(emitter.ToolStarted(itemId, toolName, argsJson));
+                        output.Add(stamp.ToolStarted(itemId, toolName, argsJson));
                     }
                 }
 
@@ -733,42 +638,36 @@ public sealed class CodexProviderAdapter : INoeProviderAdapter, IAsyncDisposable
             case "item/completed":
             {
                 if (p is { ValueKind: JsonValueKind.Object } obj
-                    && obj.TryGetProperty("item", out var item)
-                    && item.ValueKind == JsonValueKind.Object)
+                    && obj.TryGetProperty("item"u8, out var item)
+                    && item.ValueKind == JsonValueKind.Object
+                    && item.TryGetProperty("type"u8, out var typeProp)
+                    && typeProp.ValueKind == JsonValueKind.String)
                 {
-                    var itemType = GetOptionalString(item, "type");
-                    var itemId = GetOptionalString(item, "id") ?? string.Empty;
-                    if (string.Equals(itemType, "contextCompaction", StringComparison.Ordinal))
+                    var itemId = GetOptionalString(item, "id"u8) ?? string.Empty;
+                    if (typeProp.ValueEquals("contextCompaction"u8))
                     {
-                        output.Add(emitter.Compaction(GetOptionalInt64(item, "tokensBefore")));
+                        output.Add(stamp.Compaction(GetOptionalInt64(item, "tokensBefore"u8)));
                     }
-                    else if (string.Equals(itemType, "agentMessage", StringComparison.Ordinal))
+                    else if (typeProp.ValueEquals("agentMessage"u8))
                     {
-                        var text = GetOptionalString(item, "text");
+                        var text = GetOptionalString(item, "text"u8);
                         if (!string.IsNullOrEmpty(text) && state.EmittedFinalMessageIds.Add(itemId))
                         {
                             if (!state.StreamedTextByItemId.TryGetValue(itemId, out var streamed)
-                                || !string.Equals(streamed, text, StringComparison.Ordinal))
+                                || !StringBuilderEquals(streamed, text))
                             {
-                                output.Add(emitter.TextDelta(text, string.IsNullOrEmpty(itemId) ? null : itemId));
+                                output.Add(stamp.TextDelta(text, string.IsNullOrEmpty(itemId) ? null : itemId));
                             }
                         }
                     }
-                    else if (IsToolItemType(itemType))
+                    else if (IsToolItemType(typeProp))
                     {
-                        var status = GetOptionalString(item, "status");
-                        var outcome = status switch
-                        {
-                            "failed" => ToolCallOutcome.Failed,
-                            "declined" => ToolCallOutcome.Denied,
-                            "cancelled" or "interrupted" => ToolCallOutcome.Cancelled,
-                            _ => ToolCallOutcome.Succeeded,
-                        };
-                        var summary = GetOptionalString(item, "aggregatedOutput")
-                            ?? GetOptionalString(item, "result")
-                            ?? (item.TryGetProperty("error", out var err) && err.ValueKind != JsonValueKind.Null ? err.GetRawText() : null);
+                        var outcome = ParseToolOutcome(item);
+                        var summary = GetOptionalString(item, "aggregatedOutput"u8)
+                            ?? GetOptionalString(item, "result"u8)
+                            ?? (item.TryGetProperty("error"u8, out var err) && err.ValueKind != JsonValueKind.Null ? err.GetRawText() : null);
 
-                        output.Add(emitter.ToolCompleted(itemId, outcome, summary));
+                        output.Add(stamp.ToolCompleted(itemId, outcome, summary));
                     }
                 }
 
@@ -781,7 +680,7 @@ public sealed class CodexProviderAdapter : INoeProviderAdapter, IAsyncDisposable
                 {
                     var (usage, usedContext, contextWindow) = ExtractUsage(obj);
                     state.CumulativeUsage = usage;
-                    output.Add(emitter.Usage(usage, usedContext, contextWindow));
+                    output.Add(stamp.Usage(usage, usedContext, contextWindow));
                 }
 
                 break;
@@ -794,36 +693,37 @@ public sealed class CodexProviderAdapter : INoeProviderAdapter, IAsyncDisposable
                 string? failureMessage = null;
 
                 if (p is { ValueKind: JsonValueKind.Object } obj
-                    && obj.TryGetProperty("turn", out var turnObj)
+                    && obj.TryGetProperty("turn"u8, out var turnObj)
                     && turnObj.ValueKind == JsonValueKind.Object)
                 {
-                    if (turnObj.TryGetProperty("items", out var items) && items.ValueKind == JsonValueKind.Array)
+                    if (turnObj.TryGetProperty("items"u8, out var items) && items.ValueKind == JsonValueKind.Array)
                     {
                         foreach (var item in items.EnumerateArray())
                         {
-                            if (item.ValueKind != JsonValueKind.Object)
+                            if (item.ValueKind != JsonValueKind.Object
+                                || !item.TryGetProperty("type"u8, out var typeProp)
+                                || typeProp.ValueKind != JsonValueKind.String)
                             {
                                 continue;
                             }
 
-                            var itemType = GetOptionalString(item, "type");
-                            if (string.Equals(itemType, "agentMessage", StringComparison.Ordinal))
+                            if (typeProp.ValueEquals("agentMessage"u8))
                             {
-                                var itemId = GetOptionalString(item, "id") ?? string.Empty;
-                                var text = GetOptionalString(item, "text");
+                                var itemId = GetOptionalString(item, "id"u8) ?? string.Empty;
+                                var text = GetOptionalString(item, "text"u8);
                                 if (!string.IsNullOrEmpty(text) && state.EmittedFinalMessageIds.Add(itemId))
                                 {
                                     if (!state.StreamedTextByItemId.TryGetValue(itemId, out var streamed)
-                                        || !string.Equals(streamed, text, StringComparison.Ordinal))
+                                        || !StringBuilderEquals(streamed, text))
                                     {
-                                        output.Add(emitter.TextDelta(text, string.IsNullOrEmpty(itemId) ? null : itemId));
+                                        output.Add(stamp.TextDelta(text, string.IsNullOrEmpty(itemId) ? null : itemId));
                                     }
                                 }
                             }
-                            else if (string.Equals(itemType, "contextCompaction", StringComparison.Ordinal))
+                            else if (typeProp.ValueEquals("contextCompaction"u8))
                             {
-                                var itemId = GetOptionalString(item, "id");
-                                var status = GetOptionalString(item, "status") ?? "completed";
+                                var itemId = GetOptionalString(item, "id"u8);
+                                var status = GetOptionalString(item, "status"u8) ?? "completed";
                                 CompactionObserver.Record(new CodexNativeCompactionEvent(
                                     session.ThreadId,
                                     session.OwnerEpoch,
@@ -834,35 +734,37 @@ public sealed class CodexProviderAdapter : INoeProviderAdapter, IAsyncDisposable
                         }
                     }
 
-                    if (turnObj.TryGetProperty("usage", out var usageProp) && usageProp.ValueKind == JsonValueKind.Object)
+                    if (turnObj.TryGetProperty("usage"u8, out var usageProp) && usageProp.ValueKind == JsonValueKind.Object)
                     {
                         state.CumulativeUsage = ParseUsageObject(usageProp);
                     }
 
-                    var statusStr = GetOptionalString(turnObj, "status");
-                    switch (statusStr)
+                    if (turnObj.TryGetProperty("status"u8, out var statusProp) && statusProp.ValueKind == JsonValueKind.String)
                     {
-                        case "interrupted":
+                        if (statusProp.ValueEquals("interrupted"u8))
+                        {
                             stopReason = TurnStopReason.Interrupted;
-                            break;
-                        case "steered":
+                        }
+                        else if (statusProp.ValueEquals("steered"u8))
+                        {
                             stopReason = TurnStopReason.Steered;
-                            break;
-                        case "failed":
-                            failureMessage = turnObj.TryGetProperty("error", out var errProp) && errProp.ValueKind != JsonValueKind.Null
+                        }
+                        else if (statusProp.ValueEquals("failed"u8))
+                        {
+                            failureMessage = turnObj.TryGetProperty("error"u8, out var errProp) && errProp.ValueKind != JsonValueKind.Null
                                 ? ExtractErrorMessage(errProp)
                                 : "Codex turn failed.";
-                            break;
+                        }
                     }
                 }
 
                 if (failureMessage is not null)
                 {
-                    output.Add(emitter.Failed(ClassifyFailure(failureMessage), failureMessage, false));
+                    output.Add(stamp.Failed(ClassifyFailure(failureMessage), failureMessage, false));
                 }
                 else
                 {
-                    output.Add(emitter.Completed(state.CumulativeUsage, stopReason));
+                    output.Add(stamp.Completed(state.CumulativeUsage, stopReason));
                 }
 
                 break;
@@ -871,11 +773,11 @@ public sealed class CodexProviderAdapter : INoeProviderAdapter, IAsyncDisposable
             case "error":
             {
                 var message = p is { ValueKind: JsonValueKind.Object } obj
-                    ? ExtractErrorMessage(obj.TryGetProperty("error", out var err) ? err : obj)
+                    ? ExtractErrorMessage(obj.TryGetProperty("error"u8, out var err) ? err : obj)
                     : "Codex app-server error.";
 
                 var retryable = p is { ValueKind: JsonValueKind.Object } o
-                    && o.TryGetProperty("willRetry", out var wr)
+                    && o.TryGetProperty("willRetry"u8, out var wr)
                     && wr.ValueKind == JsonValueKind.True;
 
                 if (!retryable)
@@ -883,7 +785,7 @@ public sealed class CodexProviderAdapter : INoeProviderAdapter, IAsyncDisposable
                     state.Finished = true;
                 }
 
-                output.Add(emitter.Failed(ClassifyFailure(message), message, retryable));
+                output.Add(stamp.Failed(ClassifyFailure(message), message, retryable));
                 break;
             }
 
@@ -891,38 +793,175 @@ public sealed class CodexProviderAdapter : INoeProviderAdapter, IAsyncDisposable
                 break;
 
             default:
-                output.Add(emitter.Diagnostic($"codex.notification.{method}", frame.RawJson));
+                output.Add(stamp.Diagnostic($"codex.notification.{method}", frame.RawJson));
                 break;
         }
-
-        return output;
     }
 
     private sealed class TurnState
     {
-        public Dictionary<string, string> StreamedTextByItemId { get; } = new(StringComparer.Ordinal);
+        public Dictionary<string, StringBuilder> StreamedTextByItemId { get; } = new(StringComparer.Ordinal);
         public HashSet<string> EmittedFinalMessageIds { get; } = new(StringComparer.Ordinal);
         public TokenUsage CumulativeUsage { get; set; } = TokenUsage.Zero;
         public bool Finished { get; set; }
     }
 
-    private sealed record TurnEventEmitter(
-        Func<string, string?, ProviderEvent.TextDelta> TextDelta,
-        Func<string, ProviderEvent.ReasoningDelta> ReasoningDelta,
-        Func<string, string, string?, ProviderEvent.ToolCallStarted> ToolStarted,
-        Func<string, ToolCallOutcome, string?, ProviderEvent.ToolCallCompleted> ToolCompleted,
-        Func<TokenUsage, long?, long?, ProviderEvent.UsageUpdated> Usage,
-        Func<long?, ProviderEvent.CompactionTriggered> Compaction,
-        Func<TokenUsage, TurnStopReason, ProviderEvent.TurnCompleted> Completed,
-        Func<ProviderFailureKind, string, bool, ProviderEvent.TurnFailed> Failed,
-        Func<string, string, ProviderEvent.RawDiagnostic> Diagnostic);
+    private sealed class CodexEventStamp(
+        ProviderInstanceId instanceId,
+        ThreadId threadId,
+        OwnerEpoch ownerEpoch,
+        RunId runId,
+        TimeProvider timeProvider)
+    {
+        private long _sequence;
 
-    private static bool IsToolItemType(string? itemType) => itemType is
-        "commandExecution"
-        or "fileChange"
-        or "mcpToolCall"
-        or "dynamicToolCall"
-        or "webSearch";
+        private long NextSeq() => Interlocked.Increment(ref _sequence);
+        private DateTimeOffset Now => timeProvider.GetUtcNow();
+
+        public ProviderEvent.TextDelta TextDelta(string text, string? messageId) => new(text, messageId)
+        {
+            InstanceId = instanceId,
+            ThreadId = threadId,
+            OwnerEpoch = ownerEpoch,
+            RunId = runId,
+            Sequence = NextSeq(),
+            OccurredAt = Now,
+        };
+
+        public ProviderEvent.ReasoningDelta ReasoningDelta(string text) => new(text)
+        {
+            InstanceId = instanceId,
+            ThreadId = threadId,
+            OwnerEpoch = ownerEpoch,
+            RunId = runId,
+            Sequence = NextSeq(),
+            OccurredAt = Now,
+        };
+
+        public ProviderEvent.ToolCallStarted ToolStarted(string callId, string toolName, string? argsJson) => new(callId, toolName, argsJson, null)
+        {
+            InstanceId = instanceId,
+            ThreadId = threadId,
+            OwnerEpoch = ownerEpoch,
+            RunId = runId,
+            Sequence = NextSeq(),
+            OccurredAt = Now,
+        };
+
+        public ProviderEvent.ToolCallCompleted ToolCompleted(string callId, ToolCallOutcome outcome, string? summary) => new(callId, outcome, summary)
+        {
+            InstanceId = instanceId,
+            ThreadId = threadId,
+            OwnerEpoch = ownerEpoch,
+            RunId = runId,
+            Sequence = NextSeq(),
+            OccurredAt = Now,
+        };
+
+        public ProviderEvent.UsageUpdated Usage(TokenUsage usage, long? used, long? window) => new(usage, used, window)
+        {
+            InstanceId = instanceId,
+            ThreadId = threadId,
+            OwnerEpoch = ownerEpoch,
+            RunId = runId,
+            Sequence = NextSeq(),
+            OccurredAt = Now,
+        };
+
+        public ProviderEvent.CompactionTriggered Compaction(long? tokensBefore) => new(CompactionMode.Native, CompactionTrigger.Threshold, tokensBefore)
+        {
+            InstanceId = instanceId,
+            ThreadId = threadId,
+            OwnerEpoch = ownerEpoch,
+            RunId = runId,
+            Sequence = NextSeq(),
+            OccurredAt = Now,
+        };
+
+        public ProviderEvent.TurnCompleted Completed(TokenUsage usage, TurnStopReason stopReason) => new(usage, stopReason)
+        {
+            InstanceId = instanceId,
+            ThreadId = threadId,
+            OwnerEpoch = ownerEpoch,
+            RunId = runId,
+            Sequence = NextSeq(),
+            OccurredAt = Now,
+        };
+
+        public ProviderEvent.TurnFailed Failed(ProviderFailureKind kind, string message, bool retryable) => new(kind, message, retryable)
+        {
+            InstanceId = instanceId,
+            ThreadId = threadId,
+            OwnerEpoch = ownerEpoch,
+            RunId = runId,
+            Sequence = NextSeq(),
+            OccurredAt = Now,
+        };
+
+        public ProviderEvent.RawDiagnostic Diagnostic(string source, string payload) => new(source, payload)
+        {
+            InstanceId = instanceId,
+            ThreadId = threadId,
+            OwnerEpoch = ownerEpoch,
+            RunId = runId,
+            Sequence = NextSeq(),
+            OccurredAt = Now,
+        };
+    }
+
+    private static bool StringBuilderEquals(StringBuilder sb, string text)
+    {
+        if (sb.Length != text.Length)
+        {
+            return false;
+        }
+
+        var offset = 0;
+        foreach (var chunk in sb.GetChunks())
+        {
+            if (!chunk.Span.SequenceEqual(text.AsSpan(offset, chunk.Length)))
+            {
+                return false;
+            }
+
+            offset += chunk.Length;
+        }
+
+        return true;
+    }
+
+    private static bool IsToolItemType(JsonElement typeProp) =>
+        typeProp.ValueEquals("commandExecution"u8)
+        || typeProp.ValueEquals("fileChange"u8)
+        || typeProp.ValueEquals("mcpToolCall"u8)
+        || typeProp.ValueEquals("dynamicToolCall"u8)
+        || typeProp.ValueEquals("webSearch"u8);
+
+    private static ToolCallOutcome ParseToolOutcome(JsonElement item)
+    {
+        if (item.TryGetProperty("status"u8, out var statusProp) && statusProp.ValueKind == JsonValueKind.String)
+        {
+            if (statusProp.ValueEquals("failed"u8))
+            {
+                return ToolCallOutcome.Failed;
+            }
+
+            if (statusProp.ValueEquals("declined"u8))
+            {
+                return ToolCallOutcome.Denied;
+            }
+
+            if (statusProp.ValueEquals("cancelled"u8) || statusProp.ValueEquals("interrupted"u8))
+            {
+                return ToolCallOutcome.Cancelled;
+            }
+        }
+
+        return ToolCallOutcome.Succeeded;
+    }
+
+    private static bool HasStringPropertyEqual(JsonElement el, ReadOnlySpan<byte> name, ReadOnlySpan<byte> expected) =>
+        el.TryGetProperty(name, out var prop) && prop.ValueKind == JsonValueKind.String && prop.ValueEquals(expected);
 
     private static async Task TryInterruptQuietlyAsync(CodexLiveSession live, string? activeTurnId)
     {
@@ -948,7 +987,7 @@ public sealed class CodexProviderAdapter : INoeProviderAdapter, IAsyncDisposable
     {
         if (initResponse.Result is { ValueKind: JsonValueKind.Object } result)
         {
-            var userAgent = GetOptionalString(result, "userAgent");
+            var userAgent = GetOptionalString(result, "userAgent"u8);
             var parsed = CodexVersionProbe.ParseUserAgentVersion(userAgent);
             if (parsed.ParsedVersion is not null)
             {
@@ -966,12 +1005,12 @@ public sealed class CodexProviderAdapter : INoeProviderAdapter, IAsyncDisposable
             return null;
         }
 
-        if (!root.TryGetProperty("config", out var config) || config.ValueKind != JsonValueKind.Object)
+        if (!root.TryGetProperty("config"u8, out var config) || config.ValueKind != JsonValueKind.Object)
         {
             return null;
         }
 
-        return GetOptionalInt64(config, "model_auto_compact_token_limit");
+        return GetOptionalInt64(config, "model_auto_compact_token_limit"u8);
     }
 
     private static string? ExtractThreadId(JsonElement? result)
@@ -981,12 +1020,12 @@ public sealed class CodexProviderAdapter : INoeProviderAdapter, IAsyncDisposable
             return null;
         }
 
-        if (root.TryGetProperty("thread", out var thread) && thread.ValueKind == JsonValueKind.Object)
+        if (root.TryGetProperty("thread"u8, out var thread) && thread.ValueKind == JsonValueKind.Object)
         {
-            return GetOptionalString(thread, "id");
+            return GetOptionalString(thread, "id"u8);
         }
 
-        return GetOptionalString(root, "threadId");
+        return GetOptionalString(root, "threadId"u8);
     }
 
     private static string? ExtractTurnId(JsonElement? result)
@@ -996,12 +1035,12 @@ public sealed class CodexProviderAdapter : INoeProviderAdapter, IAsyncDisposable
             return null;
         }
 
-        if (root.TryGetProperty("turn", out var turn) && turn.ValueKind == JsonValueKind.Object)
+        if (root.TryGetProperty("turn"u8, out var turn) && turn.ValueKind == JsonValueKind.Object)
         {
-            return GetOptionalString(turn, "id");
+            return GetOptionalString(turn, "id"u8);
         }
 
-        return GetOptionalString(root, "turnId");
+        return GetOptionalString(root, "turnId"u8);
     }
 
     private static (TokenUsage Usage, long? UsedContext, long? ContextWindow) ExtractUsage(JsonElement obj)
@@ -1009,14 +1048,14 @@ public sealed class CodexProviderAdapter : INoeProviderAdapter, IAsyncDisposable
         long? contextWindow = null;
         TokenUsage usage = TokenUsage.Zero;
 
-        if (obj.TryGetProperty("tokenUsage", out var tokenUsage) && tokenUsage.ValueKind == JsonValueKind.Object)
+        if (obj.TryGetProperty("tokenUsage"u8, out var tokenUsage) && tokenUsage.ValueKind == JsonValueKind.Object)
         {
-            contextWindow = GetOptionalInt64(tokenUsage, "modelContextWindow");
-            if (tokenUsage.TryGetProperty("total", out var total) && total.ValueKind == JsonValueKind.Object)
+            contextWindow = GetOptionalInt64(tokenUsage, "modelContextWindow"u8);
+            if (tokenUsage.TryGetProperty("total"u8, out var total) && total.ValueKind == JsonValueKind.Object)
             {
                 usage = ParseUsageObject(total);
             }
-            else if (tokenUsage.TryGetProperty("last", out var last) && last.ValueKind == JsonValueKind.Object)
+            else if (tokenUsage.TryGetProperty("last"u8, out var last) && last.ValueKind == JsonValueKind.Object)
             {
                 usage = ParseUsageObject(last);
             }
@@ -1027,7 +1066,7 @@ public sealed class CodexProviderAdapter : INoeProviderAdapter, IAsyncDisposable
         }
         else
         {
-            contextWindow = GetOptionalInt64(obj, "modelContextWindow");
+            contextWindow = GetOptionalInt64(obj, "modelContextWindow"u8);
             usage = ParseUsageObject(obj);
         }
 
@@ -1038,12 +1077,12 @@ public sealed class CodexProviderAdapter : INoeProviderAdapter, IAsyncDisposable
 
     private static TokenUsage ParseUsageObject(JsonElement el)
     {
-        var input = Math.Max(0, GetOptionalInt64(el, "inputTokens") ?? GetOptionalInt64(el, "input_tokens") ?? 0);
-        var cached = Math.Max(0, GetOptionalInt64(el, "cachedInputTokens") ?? GetOptionalInt64(el, "cached_input_tokens") ?? 0);
-        var cacheWrite = Math.Max(0, GetOptionalInt64(el, "cacheWriteTokens") ?? GetOptionalInt64(el, "cache_creation_input_tokens") ?? 0);
-        var output = Math.Max(0, GetOptionalInt64(el, "outputTokens") ?? GetOptionalInt64(el, "output_tokens") ?? 0);
-        var reasoning = Math.Max(0, GetOptionalInt64(el, "reasoningOutputTokens") ?? GetOptionalInt64(el, "reasoning_output_tokens") ?? 0);
-        var cost = Math.Max(0m, GetOptionalDecimal(el, "costUsd") ?? GetOptionalDecimal(el, "cost_usd") ?? 0m);
+        var input = Math.Max(0, GetOptionalInt64(el, "inputTokens"u8) ?? GetOptionalInt64(el, "input_tokens"u8) ?? 0);
+        var cached = Math.Max(0, GetOptionalInt64(el, "cachedInputTokens"u8) ?? GetOptionalInt64(el, "cached_input_tokens"u8) ?? 0);
+        var cacheWrite = Math.Max(0, GetOptionalInt64(el, "cacheWriteTokens"u8) ?? GetOptionalInt64(el, "cache_creation_input_tokens"u8) ?? 0);
+        var output = Math.Max(0, GetOptionalInt64(el, "outputTokens"u8) ?? GetOptionalInt64(el, "output_tokens"u8) ?? 0);
+        var reasoning = Math.Max(0, GetOptionalInt64(el, "reasoningOutputTokens"u8) ?? GetOptionalInt64(el, "reasoning_output_tokens"u8) ?? 0);
+        var cost = Math.Max(0m, GetOptionalDecimal(el, "costUsd"u8) ?? GetOptionalDecimal(el, "cost_usd"u8) ?? 0m);
 
         return new TokenUsage(
             Input: input > cached ? input - cached : 0,
@@ -1110,7 +1149,7 @@ public sealed class CodexProviderAdapter : INoeProviderAdapter, IAsyncDisposable
 
         if (el.ValueKind == JsonValueKind.Object)
         {
-            var msg = GetOptionalString(el, "message");
+            var msg = GetOptionalString(el, "message"u8);
             if (!string.IsNullOrEmpty(msg))
             {
                 return msg;
@@ -1120,17 +1159,17 @@ public sealed class CodexProviderAdapter : INoeProviderAdapter, IAsyncDisposable
         return el.GetRawText();
     }
 
-    private static string? GetOptionalString(JsonElement el, string name) =>
+    private static string? GetOptionalString(JsonElement el, ReadOnlySpan<byte> name) =>
         el.TryGetProperty(name, out var prop) && prop.ValueKind == JsonValueKind.String
             ? prop.GetString()
             : null;
 
-    private static long? GetOptionalInt64(JsonElement el, string name) =>
+    private static long? GetOptionalInt64(JsonElement el, ReadOnlySpan<byte> name) =>
         el.TryGetProperty(name, out var prop) && prop.ValueKind == JsonValueKind.Number && prop.TryGetInt64(out var val)
             ? val
             : null;
 
-    private static decimal? GetOptionalDecimal(JsonElement el, string name) =>
+    private static decimal? GetOptionalDecimal(JsonElement el, ReadOnlySpan<byte> name) =>
         el.TryGetProperty(name, out var prop) && prop.ValueKind == JsonValueKind.Number && prop.TryGetDecimal(out var val)
             ? val
             : null;

@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.ComponentModel;
 using System.Diagnostics;
 using System.Runtime.CompilerServices;
@@ -128,164 +129,260 @@ public sealed class ProcessCodexAppServerTransport : ICodexAppServerTransport
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(jsonLine);
 
-        if (jsonLine.IndexOfAny(['\r', '\n']) >= 0)
+        if (jsonLine.AsSpan().IndexOfAny('\r', '\n') >= 0)
         {
             throw new ArgumentException("JSON-RPC frame must be single-line without embedded CR/LF.", nameof(jsonLine));
         }
 
         ObjectDisposedException.ThrowIf(Volatile.Read(ref _closed) != 0, this);
 
-        await _writeLock.WaitAsync(ct).ConfigureAwait(false);
+        var maxBytes = Utf8NoBom.GetMaxByteCount(jsonLine.Length) + 1;
+        var rented = ArrayPool<byte>.Shared.Rent(maxBytes);
         try
         {
-            ObjectDisposedException.ThrowIf(Volatile.Read(ref _closed) != 0, this);
+            var byteCount = Utf8NoBom.GetBytes(jsonLine.AsSpan(), rented.AsSpan());
+            rented[byteCount] = (byte)'\n';
 
-            var payload = string.Concat(jsonLine, "\n");
-            await _process.StandardInput.WriteAsync(payload.AsMemory(), ct).ConfigureAwait(false);
-            await _process.StandardInput.FlushAsync(ct).ConfigureAwait(false);
+            await _writeLock.WaitAsync(ct).ConfigureAwait(false);
+            try
+            {
+                ObjectDisposedException.ThrowIf(Volatile.Read(ref _closed) != 0, this);
+
+                var stream = _process.StandardInput.BaseStream;
+                await stream.WriteAsync(rented.AsMemory(0, byteCount + 1), ct).ConfigureAwait(false);
+                await stream.FlushAsync(ct).ConfigureAwait(false);
+            }
+            finally
+            {
+                _writeLock.Release();
+            }
         }
         finally
         {
-            _writeLock.Release();
+            ArrayPool<byte>.Shared.Return(rented);
         }
     }
 
     public async IAsyncEnumerable<string> ReadLinesAsync([EnumeratorCancellation] CancellationToken ct)
     {
-        var buffer = new char[8192];
-        var pos = 0;
-        var length = 0;
-        var skipNextLf = false;
-        var eof = false;
-
-        while (!ct.IsCancellationRequested)
+        var buffer = ArrayPool<byte>.Shared.Rent(64 * 1024);
+        var partial = new ArrayBufferWriter<byte>();
+        var nextPartialCharCheck = MaxJsonLineChars;
+        try
         {
-            string? line;
-            try
+            var stream = _process.StandardOutput.BaseStream;
+            while (!ct.IsCancellationRequested)
             {
-                (line, pos, length, skipNextLf, eof) = await ReadBoundedLineAsync(
-                    _process.StandardOutput,
-                    MaxJsonLineChars,
-                    buffer,
-                    pos,
-                    length,
-                    skipNextLf,
-                    eof,
-                    ct).ConfigureAwait(false);
-            }
-            catch (IOException)
-            {
-                yield break;
-            }
-            catch (ObjectDisposedException)
-            {
-                yield break;
-            }
-
-            if (line is null)
-            {
-                yield break;
-            }
-
-            if (line.Length == 0)
-            {
-                continue;
-            }
-
-            yield return line;
-        }
-    }
-
-    internal static async ValueTask<(string? Line, int Pos, int Length, bool SkipNextLf, bool Eof)> ReadBoundedLineAsync(
-        TextReader reader,
-        int maxLineChars,
-        char[] buffer,
-        int pos,
-        int length,
-        bool skipNextLf,
-        bool eof,
-        CancellationToken ct)
-    {
-        StringBuilder? sb = null;
-        while (true)
-        {
-            if (pos >= length)
-            {
-                if (eof)
+                var read = await ReadChunkAsync(stream, buffer, ct).ConfigureAwait(false);
+                if (read <= 0)
                 {
-                    return (sb is { Length: > 0 } ? sb.ToString() : null, pos, length, skipNextLf, eof);
-                }
-
-                pos = 0;
-                length = await reader.ReadAsync(buffer.AsMemory(), ct).ConfigureAwait(false);
-                if (length == 0)
-                {
-                    eof = true;
-                    return (sb is { Length: > 0 } ? sb.ToString() : null, pos, length, skipNextLf, eof);
-                }
-            }
-
-            if (skipNextLf)
-            {
-                skipNextLf = false;
-                if (buffer[pos] == '\n')
-                {
-                    pos++;
-                    continue;
-                }
-            }
-
-            var span = buffer.AsSpan(pos, length - pos);
-            var newlineIdx = span.IndexOfAny('\r', '\n');
-            if (newlineIdx >= 0)
-            {
-                var segment = span[..newlineIdx];
-                var ch = span[newlineIdx];
-                pos += newlineIdx + 1;
-                if (ch == '\r')
-                {
-                    if (pos < length)
+                    if (partial.WrittenCount > 0)
                     {
-                        if (buffer[pos] == '\n')
+                        var tail = DecodeAndValidateLine(partial.WrittenSpan, MaxJsonLineChars);
+                        partial.ResetWrittenCount();
+                        nextPartialCharCheck = MaxJsonLineChars;
+                        if (tail.Length > 0)
                         {
-                            pos++;
+                            yield return tail;
                         }
                     }
-                    else
+
+                    yield break;
+                }
+
+                var offset = 0;
+                while (offset < read && !ct.IsCancellationRequested)
+                {
+                    if (TryReadNextLine(
+                            buffer.AsSpan(0, read),
+                            ref offset,
+                            partial,
+                            ref nextPartialCharCheck,
+                            MaxJsonLineChars,
+                            out var line)
+                        && line.Length > 0)
                     {
-                        skipNextLf = true;
+                        yield return line;
                     }
                 }
-
-                if (sb is null)
-                {
-                    if (segment.Length > maxLineChars)
-                    {
-                        throw new InvalidDataException($"Codex JSONL line exceeded maximum allowed length of {maxLineChars} characters.");
-                    }
-
-                    return (segment.ToString(), pos, length, skipNextLf, eof);
-                }
-
-                if ((long)sb.Length + segment.Length > maxLineChars)
-                {
-                    throw new InvalidDataException($"Codex JSONL line exceeded maximum allowed length of {maxLineChars} characters.");
-                }
-
-                sb.Append(segment);
-                return (sb.ToString(), pos, length, skipNextLf, eof);
             }
-
-            sb ??= new StringBuilder(Math.Min(span.Length, maxLineChars));
-            if ((long)sb.Length + span.Length > maxLineChars)
-            {
-                throw new InvalidDataException($"Codex JSONL line exceeded maximum allowed length of {maxLineChars} characters.");
-            }
-
-            sb.Append(span);
-            pos = length;
+        }
+        finally
+        {
+            ArrayPool<byte>.Shared.Return(buffer);
         }
     }
+
+    private static async ValueTask<int> ReadChunkAsync(Stream stream, byte[] buffer, CancellationToken ct)
+    {
+        try
+        {
+            return await stream.ReadAsync(buffer.AsMemory(), ct).ConfigureAwait(false);
+        }
+        catch (IOException)
+        {
+            return 0;
+        }
+        catch (ObjectDisposedException)
+        {
+            return 0;
+        }
+    }
+
+    internal static bool TryReadNextLine(
+        ReadOnlySpan<byte> chunk,
+        ref int offset,
+        ArrayBufferWriter<byte> partial,
+        ref int nextPartialCharCheck,
+        int maxLineChars,
+        out string line)
+    {
+        var remaining = chunk[offset..];
+        var newlineIdx = remaining.IndexOf((byte)'\n');
+        if (newlineIdx >= 0)
+        {
+            var segment = remaining[..newlineIdx];
+            offset += newlineIdx + 1;
+
+            if (partial.WrittenCount == 0)
+            {
+                line = DecodeAndValidateLine(segment, maxLineChars);
+                return true;
+            }
+
+            var combinedBytes = (long)partial.WrittenCount + segment.Length;
+            var hasTrailingCr = segment.Length > 0
+                ? segment[^1] == (byte)'\r'
+                : partial.WrittenSpan[^1] == (byte)'\r';
+            var effectiveBytes = combinedBytes - (hasTrailingCr ? 1 : 0);
+            var hardMaxBytes = (long)maxLineChars * 3;
+            if (effectiveBytes > hardMaxBytes)
+            {
+                partial.ResetWrittenCount();
+                nextPartialCharCheck = maxLineChars;
+                throw CreateLineTooLongException(maxLineChars);
+            }
+
+            partial.Write(segment);
+            try
+            {
+                line = DecodeAndValidateLine(partial.WrittenSpan, maxLineChars);
+                return true;
+            }
+            finally
+            {
+                partial.ResetWrittenCount();
+                nextPartialCharCheck = maxLineChars;
+            }
+        }
+
+        offset = chunk.Length;
+        AppendPartialBytes(remaining, partial, ref nextPartialCharCheck, maxLineChars);
+        line = string.Empty;
+        return false;
+    }
+
+    private static void AppendPartialBytes(
+        ReadOnlySpan<byte> chunk,
+        ArrayBufferWriter<byte> partial,
+        ref int nextPartialCharCheck,
+        int maxLineChars)
+    {
+        if (chunk.IsEmpty)
+        {
+            return;
+        }
+
+        // Allow one trailing '\r' in case the next chunk begins with '\n'.
+        var hasTrailingCr = chunk[^1] == (byte)'\r';
+        var effectiveBytes = (long)partial.WrittenCount + chunk.Length - (hasTrailingCr ? 1 : 0);
+        var hardMaxBytes = (long)maxLineChars * 3;
+        if (effectiveBytes > hardMaxBytes)
+        {
+            partial.ResetWrittenCount();
+            nextPartialCharCheck = maxLineChars;
+            throw CreateLineTooLongException(maxLineChars);
+        }
+
+        partial.Write(chunk);
+
+        if (effectiveBytes > nextPartialCharCheck)
+        {
+            var span = partial.WrittenSpan;
+            if (!span.IsEmpty && span[^1] == (byte)'\r')
+            {
+                span = span[..^1];
+            }
+
+            var completeLen = TrimTrailingIncompleteUtf8(span);
+            if (completeLen > maxLineChars)
+            {
+                var charCount = Encoding.UTF8.GetCharCount(span[..completeLen]);
+                if (charCount > maxLineChars)
+                {
+                    partial.ResetWrittenCount();
+                    nextPartialCharCheck = maxLineChars;
+                    throw CreateLineTooLongException(maxLineChars);
+                }
+
+                // Every subsequent byte can decode to at most 1 UTF-16 char.
+                var nextCheck = (long)completeLen + (maxLineChars - charCount);
+                nextPartialCharCheck = nextCheck > int.MaxValue ? int.MaxValue : (int)nextCheck;
+            }
+        }
+    }
+
+    internal static string DecodeAndValidateLine(ReadOnlySpan<byte> line, int maxLineChars)
+    {
+        if (!line.IsEmpty && line[^1] == (byte)'\r')
+        {
+            line = line[..^1];
+        }
+
+        if (line.IsEmpty)
+        {
+            return string.Empty;
+        }
+
+        if (line.Length > maxLineChars)
+        {
+            var hardMaxBytes = (long)maxLineChars * 3;
+            if (line.Length > hardMaxBytes || Encoding.UTF8.GetCharCount(line) > maxLineChars)
+            {
+                throw CreateLineTooLongException(maxLineChars);
+            }
+        }
+
+        return Utf8NoBom.GetString(line);
+    }
+
+    private static int TrimTrailingIncompleteUtf8(ReadOnlySpan<byte> span)
+    {
+        var len = span.Length;
+        var back = Math.Min(3, len);
+        for (var i = 1; i <= back; i++)
+        {
+            var b = span[len - i];
+            if ((b & 0x80) == 0)
+            {
+                return len;
+            }
+
+            if ((b & 0xC0) != 0x80)
+            {
+                var expectedLen = (b & 0xE0) == 0xC0 ? 2
+                    : (b & 0xF0) == 0xE0 ? 3
+                    : (b & 0xF8) == 0xF0 ? 4
+                    : 1;
+                return i < expectedLen ? len - i : len;
+            }
+        }
+
+        return len;
+    }
+
+    private static InvalidDataException CreateLineTooLongException(int maxLineChars) =>
+        new($"Codex JSONL line exceeded maximum allowed length of {maxLineChars} characters.");
 
     public Task CloseAsync(CancellationToken ct = default)
     {

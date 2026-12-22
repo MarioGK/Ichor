@@ -130,8 +130,8 @@ public sealed class CoreCliRunner(CoreCliServices services)
         IReadOnlyList<string> argList = args as IReadOnlyList<string> ?? [.. args];
         bool json = HasJsonFlag(argList);
 
-        var parseApp = BuildApp(cancellationToken);
-        var parseResult = parseApp.Parse(argList, new CommandRunConfig { Out = TextWriter.Null, Error = TextWriter.Null });
+        var app = BuildApp(cancellationToken);
+        var parseResult = app.Parse(argList, new CommandRunConfig { Out = TextWriter.Null, Error = TextWriter.Null });
         if (parseResult.HasErrors)
         {
             IReadOnlyList<string> sanitizedErrors = CliParseErrorRedactor.SanitizeParseErrors(
@@ -153,13 +153,11 @@ public sealed class CoreCliRunner(CoreCliServices services)
 
         if (parseResult.HelpRequested)
         {
-            var helpApp = BuildApp(cancellationToken);
-            return await helpApp.RunAsync(argList, runConfig);
+            return await app.RunAsync(argList, runConfig);
         }
 
         try
         {
-            var app = BuildApp(cancellationToken);
             return await app.RunAsync(argList, runConfig);
         }
         catch (CommandException ex)

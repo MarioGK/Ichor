@@ -262,7 +262,7 @@ internal sealed class SandboxTransaction
     public SandboxState State => Enum.Parse<SandboxState>(Row.State, ignoreCase: true);
     public List<LifecycleHoldEntity> Holds { get; }
     private IQueryable<PlacementReservationEntity> ActiveReservations => Db.Set<PlacementReservationEntity>().Where(x =>
-        x.SandboxId == Row.SandboxId && x.State.ToLower() == "active" && x.ReleasedAtMs == null && x.ExpiresAtMs > NowMs);
+        x.SandboxId == Row.SandboxId && x.State == "active" && x.ReleasedAtMs == null && x.ExpiresAtMs > NowMs);
     public int Reservations => ActiveReservations.Count();
     public SandboxLifecycleStatus Status => new(Id, ExternalId, Generation, new(Row.OwnerEpoch), State,
         Row.StateVersion, Control.ColdWakeRequired,
@@ -275,7 +275,7 @@ internal sealed class SandboxTransaction
         _canDispatch = canDispatch;
         ExpectedAnchorPeerId = expectedAnchorPeerId;
         (Db, Row, Control, _queue, _options, NowMs, Term) = (db, row, control, queue, options, nowMs, term);
-        Holds = db.Set<LifecycleHoldEntity>().Where(x => x.SandboxId == row.SandboxId && x.State.ToLower() == "active").ToList();
+        Holds = db.Set<LifecycleHoldEntity>().Where(x => x.SandboxId == row.SandboxId && x.State == "active").ToList();
         if (readOnly)
         {
             Holds.RemoveAll(x => x.ExpiresAtMs <= nowMs);
@@ -294,11 +294,23 @@ internal sealed class SandboxTransaction
             Schedule(expired.Max(x => x.ExpiresAtMs));
     }
 
-    public static bool IsKind(LifecycleHoldEntity hold, HoldKind kind) =>
-        hold.Kind.Equals(kind.ToString(), StringComparison.OrdinalIgnoreCase);
+    private static string HoldKindName(HoldKind kind) => kind switch
+    {
+        HoldKind.ActiveTurn => nameof(HoldKind.ActiveTurn),
+        HoldKind.Compaction => nameof(HoldKind.Compaction),
+        HoldKind.NativeTask => nameof(HoldKind.NativeTask),
+        HoldKind.Migration => nameof(HoldKind.Migration),
+        HoldKind.Evacuation => nameof(HoldKind.Evacuation),
+        HoldKind.InteractivePty => nameof(HoldKind.InteractivePty),
+        HoldKind.Manual => nameof(HoldKind.Manual),
+        _ => kind.ToString()
+    };
 
-    public bool EvacuationHeld => Holds.Any(h => IsKind(h, HoldKind.Evacuation));
-    public bool WorkHeld => Holds.Any(h => IsKind(h, HoldKind.Compaction) || IsKind(h, HoldKind.ActiveTurn));
+    public static bool IsKind(LifecycleHoldEntity hold, HoldKind kind) =>
+        hold.Kind.Equals(HoldKindName(kind), StringComparison.OrdinalIgnoreCase);
+
+    public bool EvacuationHeld => Holds.Any(static h => IsKind(h, HoldKind.Evacuation));
+    public bool WorkHeld => Holds.Any(static h => IsKind(h, HoldKind.Compaction) || IsKind(h, HoldKind.ActiveTurn));
 
     public void PublishPeerState()
     {

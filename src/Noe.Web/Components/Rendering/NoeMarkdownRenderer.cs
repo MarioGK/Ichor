@@ -1,4 +1,6 @@
+using System.Globalization;
 using Markdig;
+using Markdig.Renderers;
 using Markdig.Renderers.Html;
 using Markdig.Syntax;
 using Markdig.Syntax.Inlines;
@@ -40,23 +42,58 @@ public static class NoeMarkdownRenderer
     public static MarkupString RenderToMarkupString(string? markdown) =>
         new(RenderToHtml(markdown));
 
+    /// <summary>
+    /// Renders a contiguous range of top-level blocks from an already-parsed <see cref="MarkdownDocument"/>,
+    /// sanitizing links on the AST without re-parsing the source Markdown.
+    /// </summary>
+    internal static string RenderBlocksToHtml(MarkdownDocument document, int startIndex, int endIndex)
+    {
+        if (startIndex >= endIndex)
+        {
+            return string.Empty;
+        }
+
+        if (startIndex == 0 && endIndex == document.Count)
+        {
+            SanitizeLinks(document);
+            return Markdown.ToHtml(document, Pipeline);
+        }
+
+        using var writer = new StringWriter(CultureInfo.InvariantCulture);
+        var renderer = new HtmlRenderer(writer);
+        Pipeline.Setup(renderer);
+        for (int i = startIndex; i < endIndex; i++)
+        {
+            var block = document[i];
+            SanitizeNode(block);
+            renderer.Write(block);
+        }
+
+        writer.Flush();
+        return writer.ToString();
+    }
+
     private static void SanitizeLinks(MarkdownDocument document) =>
         SanitizeBlock(document);
+
+    private static void SanitizeNode(Block block)
+    {
+        if (block is ContainerBlock nested)
+        {
+            SanitizeBlock(nested);
+        }
+        else if (block is LeafBlock { Inline: { } inline })
+        {
+            SanitizeInline(inline);
+        }
+    }
 
     private static void SanitizeBlock(ContainerBlock container)
     {
         int count = container.Count;
         for (int i = 0; i < count; i++)
         {
-            Block block = container[i];
-            if (block is ContainerBlock nested)
-            {
-                SanitizeBlock(nested);
-            }
-            else if (block is LeafBlock { Inline: { } inline })
-            {
-                SanitizeInline(inline);
-            }
+            SanitizeNode(container[i]);
         }
     }
 
@@ -100,6 +137,18 @@ public static class NoeMarkdownRenderer
 
     private static void SanitizeAutolinkInline(AutolinkInline autoLink)
     {
+        if (autoLink.IsEmail)
+        {
+            var emailSanitized = NoeDisplayHelpers.SanitizeUrl("mailto:" + autoLink.Url);
+            if (emailSanitized is null)
+            {
+                autoLink.IsEmail = false;
+                autoLink.Url = "#";
+            }
+
+            return;
+        }
+
         var sanitized = NoeDisplayHelpers.SanitizeUrl(autoLink.Url);
         if (sanitized is null)
         {

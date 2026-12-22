@@ -1,4 +1,6 @@
+using System.Buffers;
 using System.Security.Cryptography;
+using System.Text;
 using Noe.Primitives;
 
 namespace Noe.Identity.Sessions;
@@ -92,8 +94,29 @@ internal static class IdentityValidation
 
     public static string AvatarAccentFor(UserId user)
     {
+        string value = user.Value;
         Span<byte> hash = stackalloc byte[SHA256.HashSizeInBytes];
-        SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(user.Value), hash);
+        int maxByteCount = Encoding.UTF8.GetMaxByteCount(value.Length);
+        if (maxByteCount <= 256)
+        {
+            Span<byte> buffer = stackalloc byte[maxByteCount];
+            int written = Encoding.UTF8.GetBytes(value, buffer);
+            SHA256.HashData(buffer[..written], hash);
+        }
+        else
+        {
+            byte[] rented = ArrayPool<byte>.Shared.Rent(maxByteCount);
+            try
+            {
+                int written = Encoding.UTF8.GetBytes(value, rented);
+                SHA256.HashData(rented.AsSpan(0, written), hash);
+            }
+            finally
+            {
+                ArrayPool<byte>.Shared.Return(rented);
+            }
+        }
+
         return AvatarPalette[hash[0] % AvatarPalette.Length];
     }
 

@@ -42,53 +42,30 @@ This document enumerates all third-party repositories, browser/static assets, na
 
 - **SQLite** (bundled-via-Microsoft.Data.Sqlite) — Public Domain (SQLite authors disclaim copyright) — **Public-Domain** (`https://www.sqlite.org/`) — Embedded SQLite database engine supplied transitively via SQLitePCLRaw.bundle_e_sqlite3 (Apache-2.0 wrapper + Public Domain SQLite).
 
-## NuGet Packages — Redistributable Runtime (71)
+## NuGet Packages — Redistributable Runtime (38)
 
 | Package | Version | License | Attribution | Project |
 |---|---|---|---|---|
 | `Acornima` | `1.9.4` | BSD-3-Clause | Adam Simon | `https://github.com/adams85/acornima` |
-| `AngleSharp` | `1.11.1` | MIT | Copyright 2013-2026, AngleSharp. | `https://anglesharp.github.io/` |
 | `Anthropic` | `13.23.0` | Apache-2.0 | Copyright 2023 Anthropic, PBC. | `https://docs.anthropic.com/claude/reference/` |
 | `Azure.AI.OpenAI` | `2.9.0-beta.1` | MIT | © Microsoft Corporation. All rights reserved. | `https://github.com/Azure/azure-sdk-for-net/blob/Azure.AI.OpenAI_2.9.0-beta.1/sdk/openai/Azure.AI.OpenAI/README.md` |
 | `BlazorBlueprint.Components` | `4.3.0` | Apache-2.0 | Copyright (c) 2025-present Mathew Taylor | `https://blazorblueprintui.com/` |
-| `BouncyCastle.Cryptography` | `2.7.0` | MIT | Copyright © Legion of the Bouncy Castle Inc. 2000-2026 | `https://www.bouncycastle.org/stable/nuget/csharp/website` |
-| `Cocoar.JsEval.Engine` | `5.0.1` | Apache-2.0 | Copyright © COCOAR 2026 | `https://github.com/cocoar-dev/Cocoar.JsEval` |
-| `Cocoar.JsEval.TsDefinition` | `5.0.1` | Apache-2.0 | Copyright © COCOAR 2026 | `https://github.com/cocoar-dev/Cocoar.JsEval` |
 | `Cocoar.JsEval.TypeScript` | `5.0.1` | Apache-2.0 | Copyright © COCOAR 2026 | `https://github.com/cocoar-dev/Cocoar.JsEval` |
 | `DiffPlex` | `1.9.0` | Apache-2.0 | Authors: Matthew Manela | `https://github.com/mmanela/diffplex/` |
-| `DotNext.AspNetCore.Cluster` | `6.18.0` | MIT | Copyright © .NET Foundation and Contributors | `https://dotnet.github.io/dotNext/` |
 | `DotNext.Net.Cluster` | `6.18.0` | MIT | Copyright © .NET Foundation and Contributors | `https://dotnet.github.io/dotNext/` |
 | `Google.GenAI` | `2.7.0` | Apache-2.0 | Authors: Google LLC | `https://github.com/googleapis/dotnet-genai` |
 | `Isopoh.Cryptography.Argon2` | `2.0.0` | CC-BY-4.0 (via `LICENSE`) | Michael Heyman 2022 | `https://github.com/mheyman/Isopoh.Cryptography.Argon2` |
 | `Jint` | `4.18.2` | BSD-2-Clause | Sebastien Ros | `https://github.com/sebastienros/jint` |
 | `JsonPointer.Net` | `7.1.1` | MIT (via `OSMFEULA.txt`) | Authors: Greg Dennis | `https://github.com/json-everything/json-everything` |
-| `JsonSchema.Net` | `9.7.3` | MIT (via `OSMFEULA.txt`) | Authors: Greg Dennis | `https://github.com/json-everything/json-everything` |
 | `Lib.Net.Http.WebPush` | `3.3.1` | MIT | Copyright © 2018 - 2025 Tomasz Pęczek | `https://github.com/tpeczek/Lib.Net.Http.WebPush` |
-| `libphonenumber-csharp` | `9.0.45` | Apache-2.0 | Authors: Patrick Mézard,Thomas Clegg,Jarrod Alexander,Google,libphonenumber contributors | `https://github.com/twcclegg/libphonenumber-csharp` |
 | `Markdig` | `1.6.0` | BSD-2-Clause | Alexandre Mutel | `https://xoofx.github.io/markdig` |
-| `Microsoft.AspNetCore.OpenApi` | `11.0.1` | MIT | © Microsoft Corporation. All rights reserved. | `https://asp.net/` |
-| `Microsoft.Bcl.Cryptography` | `11.0.1` | MIT | © Microsoft Corporation. All rights reserved. | `https://dot.net/` |
 | `Microsoft.Data.Sqlite` | `11.0.1` | MIT | © Microsoft Corporation. All rights reserved. | `https://docs.microsoft.com/dotnet/standard/data/sqlite/` |
 | `Microsoft.EntityFrameworkCore.Sqlite` | `11.0.1` | MIT | © Microsoft Corporation. All rights reserved. | `https://docs.microsoft.com/ef/core/` |
 | `Microsoft.Extensions.AI.Abstractions` | `11.1.0` | MIT | © Microsoft Corporation. All rights reserved. | `https://dot.net/` |
-| `Microsoft.Extensions.DependencyInjection` | `11.0.1` | MIT | © Microsoft Corporation. All rights reserved. | `https://dot.net/` |
-| `Microsoft.Extensions.Hosting` | `11.0.1` | MIT | © Microsoft Corporation. All rights reserved. | `https://dot.net/` |
-| `Microsoft.Extensions.Http.Resilience` | `11.1.0` | MIT | © Microsoft Corporation. All rights reserved. | `https://dot.net/` |
-| `Microsoft.IdentityModel.JsonWebTokens` | `8.25.0` | MIT | © Microsoft Corporation. All rights reserved. | `https://github.com/AzureAD/azure-activedirectory-identitymodel-extensions-for-dotnet` |
-| `Microsoft.IdentityModel.Protocols.OpenIdConnect` | `8.25.0` | MIT | © Microsoft Corporation. All rights reserved. | `https://github.com/AzureAD/azure-activedirectory-identitymodel-extensions-for-dotnet` |
-| `Microsoft.ML.OnnxRuntime.Managed` | `1.28.0` | MIT (via `LICENSE.txt`) | © Microsoft Corporation. All rights reserved. | `https://github.com/Microsoft/onnxruntime` |
-| `Microsoft.ML.Tokenizers` | `3.0.0` | MIT | © Microsoft Corporation. All rights reserved. | `https://dot.net/ml` |
-| `ModelContextProtocol` | `2.5.0` | Apache-2.0 | © Model Context Protocol a Series of LF Projects, LLC. | `https://csharp.sdk.modelcontextprotocol.io/` |
-| `ModelContextProtocol.AspNetCore` | `2.5.0` | Apache-2.0 | © Model Context Protocol a Series of LF Projects, LLC. | `https://csharp.sdk.modelcontextprotocol.io/` |
 | `ModelContextProtocol.Core` | `2.5.0` | Apache-2.0 | © Model Context Protocol a Series of LF Projects, LLC. | `https://csharp.sdk.modelcontextprotocol.io/` |
-| `Nerdbank.MessagePack` | `1.4.108` | MIT | © Andrew Arnott. All rights reserved. | `https://aarnott.github.io/Nerdbank.MessagePack/` |
 | `NJsonSchema` | `11.6.2` | MIT | Copyright © Rico Suter, 2025 | `http://njsonschema.org/` |
-| `NSec.Cryptography` | `26.4.0` | MIT | © 2026 Klaus Hartke | `https://nsec.rocks/` |
 | `NuGet.Versioning` | `8.0.1` | Apache-2.0 | © Microsoft Corporation. All rights reserved. | `https://aka.ms/nugetprj` |
 | `Octokit` | `14.0.0` | MIT | Copyright GitHub 2017 | `https://github.com/octokit/octokit.net` |
-| `OfficeIMO.Word` | `3.6.2` | MIT | (c) 2011 - 2024 Przemyslaw Klys @ Evotec. All rights reserved. | `https://github.com/EvotecIT/OfficeIMO` |
-| `OfficeIMO.Word.Html` | `3.6.2` | MIT | (c) 2011 - 2024 Przemyslaw Klys @ Evotec. All rights reserved. | `https://github.com/EvotecIT/OfficeIMO` |
-| `OfficeIMO.Word.Markdown` | `3.6.2` | MIT | (c) 2011 - 2024 Przemyslaw Klys @ Evotec. All rights reserved. | `https://github.com/EvotecIT/OfficeIMO` |
 | `OpenAI` | `2.15.0` | MIT | Copyright (c) 2026 OpenAI (https://openai.com) | `https://github.com/openai/openai-dotnet/tree/OpenAI_2.15.0` |
 | `OpenTelemetry` | `1.22.0` | Apache-2.0 | Copyright The OpenTelemetry Authors | `https://opentelemetry.io/` |
 | `OpenTelemetry.Exporter.OpenTelemetryProtocol` | `1.22.0` | Apache-2.0 | Copyright The OpenTelemetry Authors | `https://opentelemetry.io/` |
@@ -96,47 +73,26 @@ This document enumerates all third-party repositories, browser/static assets, na
 | `OpenTelemetry.Instrumentation.AspNetCore` | `1.22.0` | Apache-2.0 | Copyright The OpenTelemetry Authors | `https://opentelemetry.io/` |
 | `OpenTelemetry.Instrumentation.Http` | `1.22.0` | Apache-2.0 | Copyright The OpenTelemetry Authors | `https://opentelemetry.io/` |
 | `OpenTelemetry.Instrumentation.Runtime` | `1.22.0` | Apache-2.0 | Copyright The OpenTelemetry Authors | `https://opentelemetry.io/` |
-| `org.k2fsa.sherpa.onnx` | `2.0.4` | Apache-2.0 | Copyright 2019-2023 Xiaomi Corporation | `https://github.com/k2-fsa/sherpa-onnx` |
-| `QRCoder` | `1.9.0` | MIT | Copyright © 2013-2025 Raffael Herrmann. Copyright © 2024-2025 Shane Krueger. All rights reserved. | `https://github.com/Shane32/QRCoder` |
 | `SharpYaml` | `3.18.0` | MIT | Alexandre Mutel | `https://github.com/xoofx/SharpYaml` |
 | `SkiaSharp` | `4.159.0` | MIT | © Microsoft Corporation. All rights reserved. | `https://go.microsoft.com/fwlink/?linkid=868515` |
 | `SkiaSharp.NativeAssets.Linux` | `4.159.0` | MIT | © Microsoft Corporation. All rights reserved. | `https://go.microsoft.com/fwlink/?linkid=868515` |
 | `SkiaSharp.NativeAssets.macOS` | `4.159.0` | MIT | © Microsoft Corporation. All rights reserved. | `https://go.microsoft.com/fwlink/?linkid=868515` |
 | `SkiaSharp.NativeAssets.Win32` | `4.159.0` | MIT | © Microsoft Corporation. All rights reserved. | `https://go.microsoft.com/fwlink/?linkid=868515` |
-| `System.IdentityModel.Tokens.Jwt` | `8.25.0` | MIT | © Microsoft Corporation. All rights reserved. | `https://github.com/AzureAD/azure-activedirectory-identitymodel-extensions-for-dotnet` |
-| `System.ServiceProcess.ServiceController` | `11.0.1` | MIT | © Microsoft Corporation. All rights reserved. | `https://dot.net/` |
 | `Tomlyn` | `2.11.2` | BSD-2-Clause | Alexandre Mutel | `https://xoofx.github.io/Tomlyn/` |
 | `WebDriverBiDi` | `0.0.64` | MIT | Authors: WebDriverBiDi.NET Committers | `https://github.com/webdriverbidi-net/webdriverbidi-net` |
 | `XenoAtom.CommandLine` | `2.1.0` | BSD-2-Clause | Alexandre Mutel | `https://github.com/XenoAtom/XenoAtom.CommandLine` |
 | `XenoAtom.CommandLine.Terminal` | `2.1.0` | BSD-2-Clause | Alexandre Mutel | `https://github.com/XenoAtom/XenoAtom.CommandLine` |
 | `XenoAtom.Glob` | `1.0.1` | BSD-2-Clause | Alexandre Mutel | `https://github.com/xoofx/XenoAtom.Glob` |
 | `XenoAtom.Logging` | `1.3.0` | BSD-2-Clause | Alexandre Mutel | `https://github.com/XenoAtom/XenoAtom.Logging` |
-| `XenoAtom.Logging.Terminal` | `1.3.0` | BSD-2-Clause | Alexandre Mutel | `https://github.com/XenoAtom/XenoAtom.Logging` |
-| `XenoAtom.Terminal.UI` | `3.12.0` | BSD-2-Clause | Alexandre Mutel | `https://github.com/XenoAtom/XenoAtom.Terminal.UI` |
-| `XenoAtom.Terminal.UI.Extensions.CodeEditor.TextMateSharp` | `3.12.0` | BSD-2-Clause | Alexandre Mutel | `https://github.com/XenoAtom/XenoAtom.Terminal.UI` |
-| `XenoAtom.Terminal.UI.Extensions.Markdown` | `3.12.0` | BSD-2-Clause | Alexandre Mutel | `https://github.com/XenoAtom/XenoAtom.Terminal.UI` |
-| `XenoAtom.Terminal.UI.Extensions.Screenshot` | `3.12.0` | BSD-2-Clause | Alexandre Mutel | `https://github.com/XenoAtom/XenoAtom.Terminal.UI` |
-| `XenoAtom.Terminal.UI.Graphics` | `3.12.0` | BSD-2-Clause | Alexandre Mutel | `https://github.com/XenoAtom/XenoAtom.Terminal.UI` |
 
-## NuGet Packages — Development, Build & Testing Only (15)
+## NuGet Packages — Development, Build & Testing Only (4)
 
 These packages are used only during development, code generation, or test execution and are not shipped in runtime distributions.
 
 | Package | Version | Category | License | Attribution | Project |
 |---|---|---|---|---|---|
-| `BenchmarkDotNet` | `0.15.8` | testing | MIT | .NET Foundation and contributors | `https://github.com/dotnet/BenchmarkDotNet` |
-| `FsCheck` | `3.6.0` | testing | BSD-3-Clause | Copyright 2008-2026 | `https://fscheck.github.io/FsCheck/` |
-| `FsCheck.Xunit` | `3.6.0` | testing | BSD-3-Clause | Copyright 2008-2026 | `https://fscheck.github.io/FsCheck/` |
-| `Microsoft.AspNetCore.Mvc.Testing` | `11.0.1` | testing | MIT | © Microsoft Corporation. All rights reserved. | `https://asp.net/` |
 | `Microsoft.EntityFrameworkCore.Design` | `11.0.1` | dev-tool | MIT | © Microsoft Corporation. All rights reserved. | `https://docs.microsoft.com/ef/core/` |
-| `Microsoft.Extensions.TimeProvider.Testing` | `11.1.0` | testing | MIT | © Microsoft Corporation. All rights reserved. | `https://dot.net/` |
 | `Microsoft.NET.Test.Sdk` | `18.13.0` | testing | MIT | © Microsoft Corporation. All rights reserved. | `https://github.com/microsoft/vstest` |
-| `Microsoft.Playwright` | `1.66.1` | testing | MIT | © Microsoft Corporation. All rights reserved. | `https://github.com/microsoft/playwright-dotnet` |
-| `Microsoft.Testing.Extensions.TrxReport` | `2.5.3` | testing | MIT | © Microsoft Corporation. All rights reserved. | `https://github.com/microsoft/testfx` |
-| `MinVer` | `8.0.0` | dev-tool | Apache-2.0 | Authors: MinVer | `https://github.com/adamralph/minver` |
-| `MSTest` | `4.5.3` | testing | MIT | © Microsoft Corporation. All rights reserved. | `https://github.com/microsoft/testfx` |
-| `NJsonSchema.CodeGeneration.CSharp` | `11.6.2` | dev-tool | MIT | Copyright © Rico Suter, 2025 | `http://njsonschema.org/` |
-| `NSubstitute` | `6.2.0` | testing | BSD-3-Clause | Authors: Anthony Egerton,David Tchepak,Alexandr Nikitin,Oleksandr Povar | `https://nsubstitute.github.io/` |
 | `xunit` | `2.9.3` | testing | Apache-2.0 | Copyright (C) .NET Foundation | `https://github.com/xunit/xunit` |
 | `xunit.runner.visualstudio` | `4.0.2` | testing | Apache-2.0 | Copyright (C) .NET Foundation | `https://github.com/xunit/visualstudio.xunit` |
 
@@ -170,4 +126,3 @@ The provider marks identify their respective services. The original marks are di
 
 - **`Isopoh.Cryptography.Argon2` 2.0.0** (`CC-BY-4.0`): Package LICENSE file is CC-BY-4.0 (not MIT as earlier placeholder notes listed). Permissive and commercial-use allowed, with mandatory attribution satisfied by THIRD_PARTY_NOTICES.md.
 - **`JsonPointer.Net` 7.1.1** (`MIT`): Bundled OSMFEULA.txt attaches an Open Source Maintenance Fee to pre-compiled NuGet binary releases for revenue-generating users with >= US$10,000 annual gross revenue. Source code and redistribution remain MIT (Sections 3-4); commercial operators may pay the OSMF, self-compile from MIT source, or substitute an MIT-only package.
-- **`JsonSchema.Net` 9.7.3** (`MIT`): Bundled OSMFEULA.txt attaches an Open Source Maintenance Fee to pre-compiled NuGet binary releases for revenue-generating users with >= US$10,000 annual gross revenue. Source code and redistribution remain MIT (Sections 3-4); commercial operators may pay the OSMF, self-compile from MIT source, or substitute an MIT-only package.

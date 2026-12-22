@@ -28,7 +28,7 @@ namespace Noe.Web.Realtime;
 /// Only singletons are kept from the creating scope, so an instance may safely outlive it (the hub keeps the one created
 /// for <c>OnConnectedAsync</c> for the whole connection). All members are thread-safe.
 /// </remarks>
-public sealed class NoeCircuitContext
+public sealed class NoeCircuitContext : IDisposable
 {
     /// <summary>The theme cookie the app writes.</summary>
     public const string ThemeCookieName = "noe_theme";
@@ -50,6 +50,8 @@ public sealed class NoeCircuitContext
     private bool _captured;
     private bool _revoked;
     private bool _authorityUnavailable;
+    private int _detached;
+    private int _disposed;
 
     public NoeCircuitContext(IServiceProvider services)
     {
@@ -302,6 +304,31 @@ public sealed class NoeCircuitContext
 
     /// <summary>Drops the viewer for good (sign-out, or a revocation learned elsewhere).</summary>
     public void Revoke() => RevokeCore();
+
+    /// <summary>
+    /// Transfers disposal ownership out of the creating DI scope (used by <see cref="NoeRealtimeHub"/> when keeping the
+    /// context created for <c>OnConnectedAsync</c> alive for the full connection lifetime).
+    /// </summary>
+    internal void DetachFromScope() => Volatile.Write(ref _detached, 1);
+
+    internal void DisposeDetached() => DisposeCore();
+
+    public void Dispose()
+    {
+        if (Volatile.Read(ref _detached) != 0)
+            return;
+        DisposeCore();
+    }
+
+    private void DisposeCore()
+    {
+        if (Interlocked.Exchange(ref _disposed, 1) != 0)
+            return;
+        // _sync never touches AvailableWaitHandle so it holds no OS handle.
+        // Leave it undisposed so concurrent RevalidateAsync / SetFocus calls during disconnect
+        // observe revocation cleanly instead of throwing ObjectDisposedException.
+        RevokeCore();
+    }
 
     private void RevokeCore()
     {

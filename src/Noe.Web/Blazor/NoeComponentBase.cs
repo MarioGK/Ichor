@@ -70,17 +70,26 @@ public abstract class NoeComponentBase : ComponentBase, IAsyncDisposable
 
     private void HandleStateChanged(NoeStateChange change)
     {
+        if (_disposing)
+            return;
+
         if (ObservedAreas is { } areas ? !areas.Contains(change.Area) : change.Area == NoeStateArea.Stream)
             return;
 
         _ = InvokeAsync(async () =>
         {
+            if (_disposing)
+                return;
+
             await OnStateChangedAsync(change);
-            StateHasChanged();
+            if (!_disposing && ShouldRenderOnStateChange(change))
+                StateHasChanged();
         });
     }
 
     protected virtual Task OnStateChangedAsync(NoeStateChange change) => Task.CompletedTask;
+
+    protected virtual bool ShouldRenderOnStateChange(NoeStateChange change) => true;
 
     protected Task<IJSObjectReference?> ImportAsync(string path)
     {

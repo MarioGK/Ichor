@@ -262,8 +262,15 @@
 }
 
 @code {
+    private static readonly IReadOnlySet<NoeStateArea> Areas = new HashSet<NoeStateArea>
+    {
+        NoeStateArea.Shell, NoeStateArea.Teams
+    };
+
     private sealed record Choice(string Key, string Name, string Type, string? Link = null,
         TeamSubscriptionKind Kind = TeamSubscriptionKind.ApiKey);
+
+    protected override IReadOnlySet<NoeStateArea>? ObservedAreas => Areas;
 
     private static readonly Choice[] Choices =
     [

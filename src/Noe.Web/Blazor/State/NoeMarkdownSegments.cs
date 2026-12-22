@@ -19,29 +19,33 @@ public static class NoeMarkdownSegments
             return [];
 
         var document = Markdown.Parse(markdown, NoeMarkdownRenderer.Pipeline);
+        if (document.Count == 0)
+            return [];
+
         var segments = new List<NoeMarkdownSegment>();
-        var cursor = 0;
-        foreach (var block in document)
+        var runStart = 0;
+        for (int i = 0; i < document.Count; i++)
         {
-            if (block is not FencedCodeBlock fenced)
+            if (document[i] is not FencedCodeBlock fenced)
                 continue;
 
-            var start = Math.Clamp(fenced.Span.Start, cursor, markdown.Length);
-            AddText(segments, markdown[cursor..start]);
+            AddHtmlSegment(segments, document, runStart, i);
             var info = fenced.Info ?? string.Empty;
             segments.Add(new NoeMarkdownSegment(true, string.Empty, fenced.Lines.ToString(), NoeLanguages.FromFenceInfo(info), info));
-            cursor = Math.Clamp(fenced.Span.End + 1, start, markdown.Length);
+            runStart = i + 1;
         }
 
-        AddText(segments, markdown[cursor..]);
+        AddHtmlSegment(segments, document, runStart, document.Count);
         return segments;
     }
 
-    private static void AddText(List<NoeMarkdownSegment> segments, string text)
+    private static void AddHtmlSegment(List<NoeMarkdownSegment> segments, MarkdownDocument document, int startIndex, int endIndex)
     {
-        if (string.IsNullOrWhiteSpace(text))
+        if (startIndex >= endIndex)
             return;
 
-        segments.Add(new NoeMarkdownSegment(false, NoeMarkdownRenderer.RenderToHtml(text), string.Empty, string.Empty, string.Empty));
+        var html = NoeMarkdownRenderer.RenderBlocksToHtml(document, startIndex, endIndex);
+        if (!string.IsNullOrWhiteSpace(html))
+            segments.Add(new NoeMarkdownSegment(false, html, string.Empty, string.Empty, string.Empty));
     }
 }

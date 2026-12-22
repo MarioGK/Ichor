@@ -153,8 +153,9 @@ public sealed class NoeEventBus : IEventBus
         }
 
         await NotifyInProcessSubscribersAsync(envelope, ct).ConfigureAwait(false);
-        await _waitForRegistry.TryResolveMatchingWaitsAsync(envelope, ct).ConfigureAwait(false);
-        return await _router.RouteAsync(envelope, ct).ConfigureAwait(false);
+        using var filterDoc = EventFilterAdapter.BuildEnvelopeFilterDocument(envelope);
+        await _waitForRegistry.TryResolveMatchingWaitsAsync(envelope, filterDoc.RootElement, payloadJson, ct).ConfigureAwait(false);
+        return await _router.RouteAsync(envelope, filterDoc.RootElement, ct).ConfigureAwait(false);
     }
 
     /// <inheritdoc />

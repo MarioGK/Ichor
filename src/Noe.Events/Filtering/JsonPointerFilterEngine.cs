@@ -2,8 +2,8 @@ using System.Buffers;
 using System.Collections.Concurrent;
 using System.Collections.Frozen;
 using System.Collections.Immutable;
+using System.Runtime.CompilerServices;
 using System.Text.Json;
-using Json.Pointer;
 
 namespace Noe.Events.Filtering;
 
@@ -233,6 +233,89 @@ public sealed class JsonPointerFilterEngine
         }
     }
 
+    /// <summary>
+    /// Evaluates a caller-selected subset of registered handler IDs against <paramref name="document"/>,
+    /// sharing pointer resolution and predicate results across all candidates in the batch.
+    /// </summary>
+    internal void EvaluateSubset(
+        in JsonElement document,
+        ReadOnlySpan<string> handlerIds,
+        Span<bool> results)
+    {
+        if (handlerIds.IsEmpty)
+        {
+            return;
+        }
+
+        var snapshot = Volatile.Read(ref _snapshot) ?? RebuildSnapshot();
+        var handlers = snapshot.Handlers;
+        if (handlers.Length == 0)
+        {
+            results.Clear();
+            return;
+        }
+
+        var predicates = snapshot.Predicates;
+        var predicateCount = predicates.Length;
+        byte[]? rentedPredStates = null;
+        var predStates = predicateCount <= 256
+            ? stackalloc byte[predicateCount]
+            : (rentedPredStates = ArrayPool<byte>.Shared.Rent(predicateCount)).AsSpan(0, predicateCount);
+        if (rentedPredStates is not null)
+        {
+            predStates.Clear();
+        }
+
+        try
+        {
+            var nodes = snapshot.Nodes;
+            var nodeCount = nodes.Length;
+            if (nodeCount == 0)
+            {
+                EvaluateSubsetCore(in document, nodes, Span<byte>.Empty, Span<JsonElement>.Empty, predicates, predStates, handlers, snapshot.HandlerIndexById, handlerIds, results);
+                return;
+            }
+
+            if (nodeCount <= 24)
+            {
+                Span<byte> states = stackalloc byte[nodeCount];
+                CompiledPointerEvaluator.ElementSlots24 slots = default;
+                EvaluateSubsetCore(in document, nodes, states, slots, predicates, predStates, handlers, snapshot.HandlerIndexById, handlerIds, results);
+                return;
+            }
+
+            if (nodeCount <= 64)
+            {
+                Span<byte> states = stackalloc byte[nodeCount];
+                CompiledPointerEvaluator.ElementSlots64 slots = default;
+                EvaluateSubsetCore(in document, nodes, states, slots, predicates, predStates, handlers, snapshot.HandlerIndexById, handlerIds, results);
+                return;
+            }
+
+            var rentedStates = ArrayPool<byte>.Shared.Rent(nodeCount);
+            var rentedValues = ArrayPool<JsonElement>.Shared.Rent(nodeCount);
+            try
+            {
+                var states = rentedStates.AsSpan(0, nodeCount);
+                states.Clear();
+                EvaluateSubsetCore(in document, nodes, states, rentedValues.AsSpan(0, nodeCount), predicates, predStates, handlers, snapshot.HandlerIndexById, handlerIds, results);
+            }
+            finally
+            {
+                Array.Clear(rentedValues, 0, nodeCount);
+                ArrayPool<JsonElement>.Shared.Return(rentedValues);
+                ArrayPool<byte>.Shared.Return(rentedStates);
+            }
+        }
+        finally
+        {
+            if (rentedPredStates is not null)
+            {
+                ArrayPool<byte>.Shared.Return(rentedPredStates);
+            }
+        }
+    }
+
     private static IReadOnlyList<FilterMatchResult> EvaluateHandlersCore(
         in JsonElement document,
         ReadOnlySpan<CompiledPointerNode> nodes,
@@ -246,50 +329,7 @@ public sealed class JsonPointerFilterEngine
         for (var i = 0; i < handlers.Length; i++)
         {
             ref readonly var handler = ref handlers[i];
-            var indices = handler.PredicateIndices;
-            var matched = true;
-            for (var j = 0; j < indices.Length; j++)
-            {
-                var predIdx = indices[j];
-                var state = predStates[predIdx];
-                if (state == 2)
-                {
-                    continue;
-                }
-
-                if (state == 1)
-                {
-                    matched = false;
-                    break;
-                }
-
-                ref readonly var pred = ref predicates[predIdx];
-                bool predMatch;
-                if (pred.NodeIndex < 0)
-                {
-                    predMatch = pred.Rule.MatchesResolvedElement(in document);
-                }
-                else
-                {
-                    predMatch = CompiledPointerEvaluator.TryResolveNode(
-                                    in document,
-                                    nodes,
-                                    nodeStates,
-                                    nodeValues,
-                                    pred.NodeIndex,
-                                    out var target)
-                                && pred.Rule.MatchesResolvedElement(in target);
-                }
-
-                predStates[predIdx] = predMatch ? (byte)2 : (byte)1;
-                if (!predMatch)
-                {
-                    matched = false;
-                    break;
-                }
-            }
-
-            if (matched)
+            if (EvaluateHandlerPlan(in document, nodes, nodeStates, nodeValues, predicates, predStates, handler.PredicateIndices))
             {
                 (matches ??= new List<FilterMatchResult>(Math.Min(handlers.Length, 8)))
                     .Add(new FilterMatchResult(handler.HandlerId, handler.RouteMode));
@@ -297,6 +337,82 @@ public sealed class JsonPointerFilterEngine
         }
 
         return (IReadOnlyList<FilterMatchResult>?)matches ?? [];
+    }
+
+    private static void EvaluateSubsetCore(
+        in JsonElement document,
+        ReadOnlySpan<CompiledPointerNode> nodes,
+        Span<byte> nodeStates,
+        Span<JsonElement> nodeValues,
+        ReadOnlySpan<BoundFilterRule> predicates,
+        Span<byte> predStates,
+        HandlerPlan[] handlers,
+        FrozenDictionary<string, int> handlerIndexById,
+        ReadOnlySpan<string> handlerIds,
+        Span<bool> results)
+    {
+        for (var i = 0; i < handlerIds.Length; i++)
+        {
+            if (!handlerIndexById.TryGetValue(handlerIds[i], out var planIndex))
+            {
+                results[i] = false;
+                continue;
+            }
+
+            results[i] = EvaluateHandlerPlan(in document, nodes, nodeStates, nodeValues, predicates, predStates, handlers[planIndex].PredicateIndices);
+        }
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static bool EvaluateHandlerPlan(
+        in JsonElement document,
+        ReadOnlySpan<CompiledPointerNode> nodes,
+        Span<byte> nodeStates,
+        Span<JsonElement> nodeValues,
+        ReadOnlySpan<BoundFilterRule> predicates,
+        Span<byte> predStates,
+        int[] indices)
+    {
+        for (var j = 0; j < indices.Length; j++)
+        {
+            var predIdx = indices[j];
+            var state = predStates[predIdx];
+            if (state == 2)
+            {
+                continue;
+            }
+
+            if (state == 1)
+            {
+                return false;
+            }
+
+            ref readonly var pred = ref predicates[predIdx];
+            bool predMatch;
+            if (pred.NodeIndex < 0)
+            {
+                predMatch = pred.Rule.MatchesResolvedElement(in document);
+            }
+            else
+            {
+                predMatch = CompiledPointerEvaluator.TryResolveNode(
+                                in document,
+                                nodes,
+                                nodeStates,
+                                nodeValues,
+                                pred.NodeIndex,
+                                out var target)
+                            && pred.Rule.MatchesResolvedElement(in target);
+            }
+
+            predStates[predIdx] = predMatch ? (byte)2 : (byte)1;
+            if (!predMatch)
+            {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     private EvaluationSnapshot RebuildSnapshot()
@@ -326,6 +442,7 @@ public sealed class JsonPointerFilterEngine
             var predicateIndexByKey = new Dictionary<PredicateKey, int>();
             var predicates = new List<BoundFilterRule>();
             var plans = new HandlerPlan[sets.Count];
+            var indexById = new Dictionary<string, int>(sets.Count, StringComparer.Ordinal);
 
             for (var i = 0; i < sets.Count; i++)
             {
@@ -348,9 +465,14 @@ public sealed class JsonPointerFilterEngine
                 }
 
                 plans[i] = new HandlerPlan(set.HandlerId, set.RouteMode, indices);
+                indexById[set.HandlerId] = i;
             }
 
-            var built = new EvaluationSnapshot(nodeBuilder.ToArray(), [.. predicates], plans);
+            var built = new EvaluationSnapshot(
+                nodeBuilder.ToArray(),
+                [.. predicates],
+                plans,
+                indexById.ToFrozenDictionary(StringComparer.Ordinal));
             Volatile.Write(ref _snapshot, built);
             return built;
         }
@@ -379,13 +501,15 @@ public sealed class JsonPointerFilterEngine
     private sealed class EvaluationSnapshot(
         CompiledPointerNode[] nodes,
         BoundFilterRule[] predicates,
-        HandlerPlan[] handlers)
+        HandlerPlan[] handlers,
+        FrozenDictionary<string, int> handlerIndexById)
     {
-        public static readonly EvaluationSnapshot Empty = new([], [], []);
+        public static readonly EvaluationSnapshot Empty = new([], [], [], FrozenDictionary<string, int>.Empty);
 
         public readonly CompiledPointerNode[] Nodes = nodes;
         public readonly BoundFilterRule[] Predicates = predicates;
         public readonly HandlerPlan[] Handlers = handlers;
+        public readonly FrozenDictionary<string, int> HandlerIndexById = handlerIndexById;
     }
 
     private static CompiledFilterRule CompileRule(ScalarFilterRule rule)
@@ -395,9 +519,8 @@ public sealed class JsonPointerFilterEngine
             throw new ArgumentException("JSON Pointer cannot be null.", nameof(rule));
         }
 
-        // RFC 6901: non-empty pointer MUST start with '/'. JsonPointer.Net enforces RFC 6901 syntax.
-        if (!JsonPointer.TryParse(rule.Pointer, out var parsedPointer)
-            || !CompiledPointerSegment.TryParseRfc6901Segments(rule.Pointer, out var compiledSegments))
+        // RFC 6901: non-empty pointer MUST start with '/' and every '~' must be followed by '0' or '1'.
+        if (!CompiledPointerSegment.TryParseRfc6901Segments(rule.Pointer, out var compiledSegments))
         {
             throw new ArgumentException($"Invalid RFC 6901 JSON Pointer: '{rule.Pointer}'.", nameof(rule));
         }
@@ -441,7 +564,6 @@ public sealed class JsonPointerFilterEngine
 
         return new CompiledFilterRule(
             rule.Pointer,
-            parsedPointer,
             compiledSegments,
             rule.Operator,
             rule.Value,
@@ -449,7 +571,7 @@ public sealed class JsonPointerFilterEngine
             rule.StringComparison);
     }
 
-    private static ScalarFilterRule ParseJsonRule(string pointer, JsonElement value)
+    internal static ScalarFilterRule ParseJsonRule(string pointer, JsonElement value)
     {
         if (ScalarValue.TryFromJsonElement(value, out var scalar))
         {

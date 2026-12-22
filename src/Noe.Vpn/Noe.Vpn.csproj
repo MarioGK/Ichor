@@ -3,10 +3,5 @@
     <ProjectReference Include="../Noe.Primitives/Noe.Primitives.csproj" />
     <ProjectReference Include="../Noe.Contracts/Noe.Contracts.csproj" />
     <ProjectReference Include="../Noe.Abstractions/Noe.Abstractions.csproj" />
-    <ProjectReference Include="../Noe.Mesh/Noe.Mesh.csproj" />
-  </ItemGroup>
-  <ItemGroup>
-    <PackageReference Include="Microsoft.Extensions.Http.Resilience" />
-    <PackageReference Include="Microsoft.Extensions.Hosting" />
   </ItemGroup>
 </Project>

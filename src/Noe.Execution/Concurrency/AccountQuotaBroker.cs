@@ -12,7 +12,7 @@ public sealed class AccountQuotaBroker
     private static readonly TimeSpan MaxSingleDelayChunk = TimeSpan.FromDays(1);
 
     private readonly TimeProvider _timeProvider;
-    private readonly ConcurrentDictionary<string, AccountState> _accounts = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, AccountQuotaWindow> _accounts = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, string> _instanceToAccount = new(StringComparer.Ordinal);
 
     public AccountQuotaBroker(TimeProvider? timeProvider = null)
@@ -30,17 +30,21 @@ public sealed class AccountQuotaBroker
 
         var state = _accounts.AddOrUpdate(
             policy.AccountId,
-            _ => new AccountState(policy),
+            _ => new AccountQuotaWindow(this, policy),
             (_, existing) =>
             {
-                TaskCompletionSource? toWake;
+                CompletedWaiter firstCompleted = default;
+                List<CompletedWaiter>? extraCompleted = null;
                 lock (existing.Gate)
                 {
                     existing.Policy = policy;
-                    toWake = SwapWakeSignal(existing);
+                    if (existing.Waiters.Count > 0)
+                    {
+                        DrainWaitersLocked(existing, _timeProvider.GetUtcNow(), ref firstCompleted, ref extraCompleted);
+                    }
                 }
 
-                toWake?.TrySetResult();
+                CompleteWaiters(firstCompleted, extraCompleted);
                 return existing;
             });
 
@@ -106,12 +110,23 @@ public sealed class AccountQuotaBroker
     {
         ValidateRequest(request);
         var state = GetAccountState(request.ProviderInstanceId);
+        QuotaAcquireResult result;
+        CompletedWaiter firstCompleted = default;
+        List<CompletedWaiter>? extraCompleted = null;
 
         lock (state.Gate)
         {
             var now = _timeProvider.GetUtcNow();
-            return TryAcquireCore(state, request, now);
+            if (state.Waiters.Count > 0)
+            {
+                DrainWaitersLocked(state, now, ref firstCompleted, ref extraCompleted);
+            }
+
+            result = TryAcquireCore(state, request, now);
         }
+
+        CompleteWaiters(firstCompleted, extraCompleted);
+        return result;
     }
 
     /// <summary>
@@ -119,8 +134,9 @@ public sealed class AccountQuotaBroker
     /// condition (concurrency, sliding RPM/TPM window, active retry-after, or windowed budget).
     /// Returns immediately on non-transient denials (e.g., non-windowed budget exhaustion or single
     /// request larger than the entire TPM/budget limit).
+    /// Uses targeted FIFO draining and a single account timer to avoid thundering-herd wakeups.
     /// </summary>
-    public async ValueTask<QuotaAcquireResult> AcquireAsync(
+    public ValueTask<QuotaAcquireResult> AcquireAsync(
         QuotaAcquireRequest request,
         TimeSpan? maxWait = null,
         CancellationToken ct = default)
@@ -132,76 +148,57 @@ public sealed class AccountQuotaBroker
             throw new ArgumentOutOfRangeException(nameof(maxWait), maxWait, "maxWait cannot be negative.");
         }
 
-        var state = GetAccountState(request.ProviderInstanceId);
-        DateTimeOffset? deadline = maxWait is { } limit ? _timeProvider.GetUtcNow() + limit : null;
-
-        while (true)
+        if (ct.IsCancellationRequested)
         {
-            ct.ThrowIfCancellationRequested();
+            return ValueTask.FromCanceled<QuotaAcquireResult>(ct);
+        }
 
-            QuotaAcquireResult attempt;
-            Task wakeTask;
-            DateTimeOffset now;
+        var state = GetAccountState(request.ProviderInstanceId);
+        AccountQuotaWindow.QuotaWaiter? waiter = null;
+        QuotaAcquireResult? immediate = null;
+        CompletedWaiter firstCompleted = default;
+        List<CompletedWaiter>? extraCompleted = null;
 
-            lock (state.Gate)
+        lock (state.Gate)
+        {
+            var now = _timeProvider.GetUtcNow();
+            if (state.Waiters.Count > 0)
             {
-                now = _timeProvider.GetUtcNow();
-                attempt = TryAcquireCore(state, request, now);
-                if (attempt.Granted)
-                {
-                    return attempt;
-                }
-
-                wakeTask = state.WakeSignal.Task;
+                DrainWaitersLocked(state, now, ref firstCompleted, ref extraCompleted);
             }
 
-            // Non-recoverable denials (e.g. non-windowed budget exceeded or single request > limit) fail fast.
-            if (!IsTransientDenial(attempt, state))
+            var attempt = TryAcquireCore(state, request, now);
+            if (attempt.Granted || !IsTransientDenial(attempt, state) || (maxWait is { } zero && zero == TimeSpan.Zero))
             {
-                return attempt;
-            }
-
-            if (deadline is { } dl && now >= dl)
-            {
-                return attempt;
-            }
-
-            TimeSpan? waitDelay = attempt.RetryAfter;
-            if (deadline is { } remainingDeadline)
-            {
-                var remaining = remainingDeadline - now;
-                if (remaining <= TimeSpan.Zero)
-                {
-                    return attempt;
-                }
-
-                waitDelay = waitDelay is { } ra && ra < remaining ? ra : remaining;
-            }
-
-            if (waitDelay is { } delay && delay > TimeSpan.Zero)
-            {
-                var boundedDelay = delay > MaxSingleDelayChunk ? MaxSingleDelayChunk : delay;
-                using var delayCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-                var delayTask = Task.Delay(boundedDelay, _timeProvider, delayCts.Token);
-                var completed = await Task.WhenAny(wakeTask, delayTask).ConfigureAwait(false);
-                if (completed == wakeTask)
-                {
-                    await delayCts.CancelAsync().ConfigureAwait(false);
-                    try
-                    {
-                        await delayTask.ConfigureAwait(false);
-                    }
-                    catch (OperationCanceledException)
-                    {
-                        // Expected when wakeTask won the race.
-                    }
-                }
+                immediate = attempt;
             }
             else
             {
-                await wakeTask.WaitAsync(ct).ConfigureAwait(false);
+                DateTimeOffset? deadline = maxWait is { } limit ? now + limit : null;
+                waiter = new AccountQuotaWindow.QuotaWaiter(state, request, deadline, ct);
+                state.Waiters.Enqueue(waiter);
+
+                DateTimeOffset? wakeAt = ComputeWaiterWakeAt(now, attempt.RetryAfter, deadline);
+                if (wakeAt is { } target)
+                {
+                    EnsureWakeTimerLocked(state, now, target);
+                }
             }
         }
+
+        CompleteWaiters(firstCompleted, extraCompleted);
+
+        if (immediate is not null)
+        {
+            return ValueTask.FromResult(immediate);
+        }
+
+        if (!ct.CanBeCanceled)
+        {
+            return new ValueTask<QuotaAcquireResult>(waiter!.Task);
+        }
+
+        return AwaitWaiterWithCancellationAsync(waiter!, ct);
     }
 
     /// <summary>
@@ -240,18 +237,22 @@ public sealed class AccountQuotaBroker
     public void ClearRetryAfter(string providerInstanceOrAccountId)
     {
         var state = GetAccountState(providerInstanceOrAccountId);
-        TaskCompletionSource? toWake = null;
+        CompletedWaiter firstCompleted = default;
+        List<CompletedWaiter>? extraCompleted = null;
 
         lock (state.Gate)
         {
             if (state.RetryAfterUntil is not null)
             {
                 state.RetryAfterUntil = null;
-                toWake = SwapWakeSignal(state);
+                if (state.Waiters.Count > 0)
+                {
+                    DrainWaitersLocked(state, _timeProvider.GetUtcNow(), ref firstCompleted, ref extraCompleted);
+                }
             }
         }
 
-        toWake?.TrySetResult();
+        CompleteWaiters(firstCompleted, extraCompleted);
     }
 
     /// <summary>
@@ -261,7 +262,8 @@ public sealed class AccountQuotaBroker
     public void ResetBudget(string providerInstanceOrAccountId)
     {
         var state = GetAccountState(providerInstanceOrAccountId);
-        TaskCompletionSource? toWake;
+        CompletedWaiter firstCompleted = default;
+        List<CompletedWaiter>? extraCompleted = null;
 
         lock (state.Gate)
         {
@@ -274,11 +276,14 @@ public sealed class AccountQuotaBroker
                 }
             }
 
-            RebuildActiveWindowedCostQueue(state);
-            toWake = SwapWakeSignal(state);
+            state.RebuildActiveWindowedCostQueue();
+            if (state.Waiters.Count > 0)
+            {
+                DrainWaitersLocked(state, _timeProvider.GetUtcNow(), ref firstCompleted, ref extraCompleted);
+            }
         }
 
-        toWake?.TrySetResult();
+        CompleteWaiters(firstCompleted, extraCompleted);
     }
 
     /// <summary>
@@ -291,7 +296,7 @@ public sealed class AccountQuotaBroker
         lock (state.Gate)
         {
             var now = _timeProvider.GetUtcNow();
-            PruneExpired(state, now);
+            state.PruneExpired(now);
 
             return new AccountQuotaSnapshot(
                 AccountId: state.AccountId,
@@ -315,21 +320,22 @@ public sealed class AccountQuotaBroker
             return;
         }
 
-        var reservation = (ReservationRecord)reservationHandle;
-        TaskCompletionSource? toWake = null;
+        var reservation = (AccountQuotaWindow.ReservationRecord)reservationHandle;
+        CompletedWaiter firstCompleted = default;
+        List<CompletedWaiter>? extraCompleted = null;
 
         lock (state.Gate)
         {
             var now = _timeProvider.GetUtcNow();
-            PruneExpired(state, now);
+            state.PruneExpired(now);
 
             var freedCapacity = false;
 
-            // Reconcile TPM entry if it is still within the active sliding window.
-            if (!reservation.TokenEntry.IsExpired)
+            // Reconcile TPM entry if it was tracked and is still within the active sliding window.
+            if (reservation.TokenEntry is { IsExpired: false } tokenEntry)
             {
-                var tokenDelta = actualTokens - reservation.TokenEntry.Tokens;
-                reservation.TokenEntry.Tokens = actualTokens;
+                var tokenDelta = actualTokens - tokenEntry.Tokens;
+                tokenEntry.Tokens = actualTokens;
                 state.TokensInWindow = Math.Max(0L, state.TokensInWindow + tokenDelta);
                 if (tokenDelta < 0)
                 {
@@ -338,33 +344,55 @@ public sealed class AccountQuotaBroker
             }
 
             // Reconcile USD budget reservation -> committed spend.
-            if (!reservation.CostEntry.IsExpired)
+            if (reservation.CostEntry is { } costEntry)
             {
-                state.ReservedCostUsd = Math.Max(0m, state.ReservedCostUsd - reservation.CostEntry.EstimatedUsd);
-                reservation.CostEntry.IsSettled = true;
-                reservation.CostEntry.ActualUsd = actualCostUsd;
-                state.CommittedCostUsd += actualCostUsd;
+                if (!costEntry.IsExpired)
+                {
+                    state.ReservedCostUsd = Math.Max(0m, state.ReservedCostUsd - costEntry.EstimatedUsd);
+                    costEntry.IsSettled = true;
+                    costEntry.ActualUsd = actualCostUsd;
+                    state.CommittedCostUsd += actualCostUsd;
 
-                if (actualCostUsd < reservation.CostEntry.EstimatedUsd)
+                    if (actualCostUsd < costEntry.EstimatedUsd)
+                    {
+                        freedCapacity = true;
+                    }
+                }
+                else if (actualCostUsd > 0m)
+                {
+                    // Late settlement: the reservation's original window expired before the call completed,
+                    // so its estimated reserve was already released. Record the actual committed cost now
+                    // so long-running calls cannot silently bypass the budget ceiling.
+                    if (state.Policy.BudgetWindow is { } bw)
+                    {
+                        var lateEntry = new AccountQuotaWindow.CostEntry(now + bw, estimatedUsd: 0m)
+                        {
+                            IsSettled = true,
+                            ActualUsd = actualCostUsd,
+                        };
+                        state.WindowedCostEntries.Enqueue(lateEntry);
+                    }
+
+                    state.CommittedCostUsd += actualCostUsd;
+                }
+            }
+            else if (reservation.TracksNonWindowedBudget)
+            {
+                state.ReservedCostUsd = Math.Max(0m, state.ReservedCostUsd - reservation.EstimatedCostUsd);
+                state.CommittedCostUsd += actualCostUsd;
+                if (actualCostUsd < reservation.EstimatedCostUsd)
                 {
                     freedCapacity = true;
                 }
             }
-            else if (state.Policy.BudgetWindow is null)
-            {
-                // Non-windowed entries never expire, so this path is defensive only.
-                state.ReservedCostUsd = Math.Max(0m, state.ReservedCostUsd - reservation.CostEntry.EstimatedUsd);
-                state.CommittedCostUsd += actualCostUsd;
-                freedCapacity = actualCostUsd < reservation.CostEntry.EstimatedUsd;
-            }
 
-            if (freedCapacity)
+            if (freedCapacity && state.Waiters.Count > 0)
             {
-                toWake = SwapWakeSignal(state);
+                DrainWaitersLocked(state, now, ref firstCompleted, ref extraCompleted);
             }
         }
 
-        toWake?.TrySetResult();
+        CompleteWaiters(firstCompleted, extraCompleted);
     }
 
     internal void ReleaseConcurrencyInternal(string accountId, object reservationHandle)
@@ -374,8 +402,9 @@ public sealed class AccountQuotaBroker
             return;
         }
 
-        var reservation = (ReservationRecord)reservationHandle;
-        TaskCompletionSource? toWake = null;
+        var reservation = (AccountQuotaWindow.ReservationRecord)reservationHandle;
+        CompletedWaiter firstCompleted = default;
+        List<CompletedWaiter>? extraCompleted = null;
 
         lock (state.Gate)
         {
@@ -388,19 +417,22 @@ public sealed class AccountQuotaBroker
             if (state.ActiveConcurrent > 0)
             {
                 state.ActiveConcurrent--;
-                toWake = SwapWakeSignal(state);
+                if (state.Waiters.Count > 0)
+                {
+                    DrainWaitersLocked(state, _timeProvider.GetUtcNow(), ref firstCompleted, ref extraCompleted);
+                }
             }
         }
 
-        toWake?.TrySetResult();
+        CompleteWaiters(firstCompleted, extraCompleted);
     }
 
     private QuotaAcquireResult TryAcquireCore(
-        AccountState state,
+        AccountQuotaWindow state,
         QuotaAcquireRequest request,
         DateTimeOffset now)
     {
-        PruneExpired(state, now);
+        state.PruneExpired(now);
         var policy = state.Policy;
 
         // 1. Explicit upstream Retry-After cooldown.
@@ -426,7 +458,7 @@ public sealed class AccountQuotaBroker
         if (policy.RequestsPerMinute is { } rpm && state.RequestExpirations.Count + 1 > rpm)
         {
             var retryAfter = state.RequestExpirations.Count > 0
-                ? ClampPositive(state.RequestExpirations.Peek() - now)
+                ? AccountQuotaWindow.ClampPositive(state.RequestExpirations.Peek() - now)
                 : policy.RateWindow;
 
             return QuotaAcquireResult.Deny(
@@ -441,7 +473,7 @@ public sealed class AccountQuotaBroker
             TimeSpan? retryAfter = null;
             if (request.EstimatedTokens <= tpm)
             {
-                retryAfter = ComputeTokenRetryAfter(state, request.EstimatedTokens, tpm, now);
+                retryAfter = state.ComputeTokenRetryAfter(request.EstimatedTokens, tpm, now);
             }
 
             return QuotaAcquireResult.Deny(
@@ -459,7 +491,7 @@ public sealed class AccountQuotaBroker
                 TimeSpan? retryAfter = null;
                 if (policy.BudgetWindow is not null && request.EstimatedCostUsd <= budgetLimit)
                 {
-                    retryAfter = ComputeBudgetRetryAfter(state, request.EstimatedCostUsd, budgetLimit, now);
+                    retryAfter = state.ComputeBudgetRetryAfter(request.EstimatedCostUsd, budgetLimit, now);
                 }
 
                 return QuotaAcquireResult.Deny(
@@ -470,24 +502,45 @@ public sealed class AccountQuotaBroker
         }
 
         // All checks passed — commit the reservation atomically under lock.
-        var rateExpiresAt = now + policy.RateWindow;
         state.ActiveConcurrent++;
-        state.RequestExpirations.Enqueue(rateExpiresAt);
 
-        var tokenEntry = new TokenEntry(rateExpiresAt, request.EstimatedTokens);
-        state.TokenEntries.Enqueue(tokenEntry);
-        state.TokensInWindow += request.EstimatedTokens;
-
-        DateTimeOffset? costExpiresAt = policy.BudgetWindow is { } bw ? now + bw : null;
-        var costEntry = new CostEntry(costExpiresAt, request.EstimatedCostUsd);
-        if (costExpiresAt is not null)
+        DateTimeOffset? rateExpiresAt = null;
+        if (policy.RequestsPerMinute is not null)
         {
-            state.WindowedCostEntries.Enqueue(costEntry);
+            rateExpiresAt = now + policy.RateWindow;
+            state.RequestExpirations.Enqueue(rateExpiresAt.Value);
         }
 
-        state.ReservedCostUsd += request.EstimatedCostUsd;
+        AccountQuotaWindow.TokenEntry? tokenEntry = null;
+        if (policy.TokensPerMinute is not null)
+        {
+            tokenEntry = new AccountQuotaWindow.TokenEntry(rateExpiresAt ?? (now + policy.RateWindow), request.EstimatedTokens);
+            state.TokenEntries.Enqueue(tokenEntry);
+            state.TokensInWindow += request.EstimatedTokens;
+        }
 
-        var reservation = new ReservationRecord(tokenEntry, costEntry);
+        AccountQuotaWindow.CostEntry? costEntry = null;
+        bool tracksNonWindowedBudget = false;
+        if (policy.BudgetLimitUsd is not null)
+        {
+            if (policy.BudgetWindow is { } bw)
+            {
+                costEntry = new AccountQuotaWindow.CostEntry(now + bw, request.EstimatedCostUsd);
+                state.WindowedCostEntries.Enqueue(costEntry);
+            }
+            else
+            {
+                tracksNonWindowedBudget = true;
+            }
+
+            state.ReservedCostUsd += request.EstimatedCostUsd;
+        }
+
+        var reservation = new AccountQuotaWindow.ReservationRecord(
+            tokenEntry,
+            costEntry,
+            tracksNonWindowedBudget,
+            request.EstimatedCostUsd);
         var lease = new QuotaLease(
             broker: this,
             accountId: state.AccountId,
@@ -500,7 +553,274 @@ public sealed class AccountQuotaBroker
         return QuotaAcquireResult.Allow(lease);
     }
 
-    private static bool IsTransientDenial(QuotaAcquireResult result, AccountState state) =>
+    private void DrainWaitersLocked(
+        AccountQuotaWindow state,
+        DateTimeOffset now,
+        ref CompletedWaiter firstCompleted,
+        ref List<CompletedWaiter>? extraCompleted)
+    {
+        DateTimeOffset? earliestWakeAt = null;
+        var current = state.Waiters.Peek();
+
+        while (current is not null)
+        {
+            var next = current.Next;
+            if (current.Cancelled)
+            {
+                state.Waiters.Remove(current);
+                current = next;
+                continue;
+            }
+
+            var attempt = TryAcquireCore(state, current.Request, now);
+            if (attempt.Granted)
+            {
+                state.Waiters.Remove(current);
+                current.Dequeued = true;
+                RecordCompleted(current, attempt, ref firstCompleted, ref extraCompleted);
+                current = next;
+                continue;
+            }
+
+            if (!IsTransientDenial(attempt, state) || (current.Deadline is { } dl && now >= dl))
+            {
+                state.Waiters.Remove(current);
+                current.Dequeued = true;
+                RecordCompleted(current, attempt, ref firstCompleted, ref extraCompleted);
+                current = next;
+                continue;
+            }
+
+            DateTimeOffset? wakeAt = ComputeWaiterWakeAt(now, attempt.RetryAfter, current.Deadline);
+            if (wakeAt is { } target && (earliestWakeAt is null || target < earliestWakeAt.Value))
+            {
+                earliestWakeAt = target;
+            }
+
+            // If account-wide concurrency, RPM, or Retry-After is saturated, later waiters with
+            // no earlier deadline cannot succeed either; scan remaining waiters only for deadlines.
+            if (attempt.DenialReason is QuotaDenialReason.ConcurrencyExceeded
+                or QuotaDenialReason.RpmExceeded
+                or QuotaDenialReason.RetryAfter)
+            {
+                var tail = next;
+                while (tail is not null)
+                {
+                    var tailNext = tail.Next;
+                    if (tail.Cancelled)
+                    {
+                        state.Waiters.Remove(tail);
+                    }
+                    else if (tail.Deadline is { } tailDl)
+                    {
+                        if (now >= tailDl)
+                        {
+                            state.Waiters.Remove(tail);
+                            tail.Dequeued = true;
+                            RecordCompleted(tail, attempt, ref firstCompleted, ref extraCompleted);
+                        }
+                        else if (earliestWakeAt is null || tailDl < earliestWakeAt.Value)
+                        {
+                            earliestWakeAt = tailDl;
+                        }
+                    }
+
+                    tail = tailNext;
+                }
+
+                break;
+            }
+
+            current = next;
+        }
+
+        if (state.Waiters.Count == 0)
+        {
+            DisposeWakeTimerLocked(state);
+        }
+        else if (earliestWakeAt is { } nextWake)
+        {
+            EnsureWakeTimerLocked(state, now, nextWake);
+        }
+        else
+        {
+            DisarmWakeTimerLocked(state);
+        }
+    }
+
+    private static DateTimeOffset? ComputeWaiterWakeAt(
+        DateTimeOffset now,
+        TimeSpan? retryAfter,
+        DateTimeOffset? deadline)
+    {
+        DateTimeOffset? retryAt = retryAfter is { } ra && ra > TimeSpan.Zero ? now + ra : null;
+        if (retryAt is { } r && deadline is { } d)
+        {
+            return r < d ? r : d;
+        }
+
+        return retryAt ?? deadline;
+    }
+
+    private void EnsureWakeTimerLocked(AccountQuotaWindow state, DateTimeOffset now, DateTimeOffset targetAt)
+    {
+        var delay = targetAt - now;
+        if (delay <= TimeSpan.Zero)
+        {
+            delay = TimeSpan.FromMilliseconds(1);
+        }
+
+        var boundedDelay = delay > MaxSingleDelayChunk ? MaxSingleDelayChunk : delay;
+        var boundedTarget = now + boundedDelay;
+
+        if (state.WakeTimer is not null)
+        {
+            if (state.WakeTimerDueAt is { } existingDue && existingDue <= boundedTarget)
+            {
+                return;
+            }
+
+            state.WakeTimer.Change(boundedDelay, Timeout.InfiniteTimeSpan);
+            state.WakeTimerDueAt = boundedTarget;
+            return;
+        }
+
+        state.WakeTimerDueAt = boundedTarget;
+        state.WakeTimer = _timeProvider.CreateTimer(
+            static callbackState =>
+            {
+                var targetState = (AccountQuotaWindow)callbackState!;
+                targetState.Broker.OnTimerTick(targetState);
+            },
+            state,
+            boundedDelay,
+            Timeout.InfiniteTimeSpan);
+    }
+
+    private static void DisarmWakeTimerLocked(AccountQuotaWindow state)
+    {
+        if (state.WakeTimer is not null && state.WakeTimerDueAt is not null)
+        {
+            state.WakeTimer.Change(Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
+            state.WakeTimerDueAt = null;
+        }
+    }
+
+    private static void DisposeWakeTimerLocked(AccountQuotaWindow state)
+    {
+        if (state.WakeTimer is { } timer)
+        {
+            state.WakeTimer = null;
+            state.WakeTimerDueAt = null;
+            timer.Dispose();
+        }
+    }
+
+    private void OnTimerTick(AccountQuotaWindow state)
+    {
+        CompletedWaiter firstCompleted = default;
+        List<CompletedWaiter>? extraCompleted = null;
+
+        lock (state.Gate)
+        {
+            state.WakeTimerDueAt = null;
+            if (state.Waiters.Count == 0)
+            {
+                DisposeWakeTimerLocked(state);
+                return;
+            }
+
+            DrainWaitersLocked(state, _timeProvider.GetUtcNow(), ref firstCompleted, ref extraCompleted);
+        }
+
+        CompleteWaiters(firstCompleted, extraCompleted);
+    }
+
+    private static void CancelWaiter(AccountQuotaWindow.QuotaWaiter waiter)
+    {
+        var state = waiter.Window;
+        bool shouldCancel;
+
+        lock (state.Gate)
+        {
+            if (waiter.Dequeued)
+            {
+                shouldCancel = false;
+            }
+            else
+            {
+                state.Waiters.Remove(waiter);
+                waiter.Cancelled = true;
+                shouldCancel = true;
+
+                if (state.Waiters.Count == 0)
+                {
+                    DisposeWakeTimerLocked(state);
+                }
+            }
+        }
+
+        if (shouldCancel)
+        {
+            waiter.TrySetCanceled(waiter.Token);
+        }
+    }
+
+    private static async ValueTask<QuotaAcquireResult> AwaitWaiterWithCancellationAsync(
+        AccountQuotaWindow.QuotaWaiter waiter,
+        CancellationToken ct)
+    {
+        var registration = ct.Register(
+            static callbackState => CancelWaiter((AccountQuotaWindow.QuotaWaiter)callbackState!),
+            waiter);
+        try
+        {
+            return await waiter.Task.ConfigureAwait(false);
+        }
+        finally
+        {
+            registration.Unregister();
+        }
+    }
+
+    private static void RecordCompleted(
+        AccountQuotaWindow.QuotaWaiter waiter,
+        QuotaAcquireResult result,
+        ref CompletedWaiter firstCompleted,
+        ref List<CompletedWaiter>? extraCompleted)
+    {
+        var item = new CompletedWaiter(waiter, result);
+        if (firstCompleted.Waiter is null)
+        {
+            firstCompleted = item;
+        }
+        else
+        {
+            extraCompleted ??= [];
+            extraCompleted.Add(item);
+        }
+    }
+
+    private static void CompleteWaiters(
+        CompletedWaiter firstCompleted,
+        List<CompletedWaiter>? extraCompleted)
+    {
+        if (firstCompleted.Waiter is not null)
+        {
+            firstCompleted.Waiter.TrySetResult(firstCompleted.Result);
+        }
+
+        if (extraCompleted is not null)
+        {
+            for (int i = 0; i < extraCompleted.Count; i++)
+            {
+                var item = extraCompleted[i];
+                item.Waiter.TrySetResult(item.Result);
+            }
+        }
+    }
+
+    private static bool IsTransientDenial(QuotaAcquireResult result, AccountQuotaWindow state) =>
         result.DenialReason switch
         {
             QuotaDenialReason.ConcurrencyExceeded => true,
@@ -510,128 +830,6 @@ public sealed class AccountQuotaBroker
             QuotaDenialReason.BudgetExceeded => state.Policy.BudgetWindow is not null && result.RetryAfter is not null,
             _ => false,
         };
-
-    private static void PruneExpired(AccountState state, DateTimeOffset now)
-    {
-        if (state.RetryAfterUntil is { } retryUntil && retryUntil <= now)
-        {
-            state.RetryAfterUntil = null;
-        }
-
-        while (state.RequestExpirations.Count > 0 && state.RequestExpirations.Peek() <= now)
-        {
-            state.RequestExpirations.Dequeue();
-        }
-
-        while (state.TokenEntries.Count > 0 && state.TokenEntries.Peek().ExpiresAt <= now)
-        {
-            var expired = state.TokenEntries.Dequeue();
-            expired.IsExpired = true;
-            state.TokensInWindow = Math.Max(0L, state.TokensInWindow - expired.Tokens);
-        }
-
-        while (state.WindowedCostEntries.Count > 0
-            && state.WindowedCostEntries.Peek().ExpiresAt is { } exp
-            && exp <= now)
-        {
-            var expired = state.WindowedCostEntries.Dequeue();
-            if (expired.IsExpired)
-            {
-                continue;
-            }
-
-            expired.IsExpired = true;
-            if (expired.IsSettled)
-            {
-                state.CommittedCostUsd = Math.Max(0m, state.CommittedCostUsd - expired.ActualUsd);
-            }
-            else
-            {
-                state.ReservedCostUsd = Math.Max(0m, state.ReservedCostUsd - expired.EstimatedUsd);
-            }
-        }
-    }
-
-    private static void RebuildActiveWindowedCostQueue(AccountState state)
-    {
-        if (state.WindowedCostEntries.Count == 0)
-        {
-            return;
-        }
-
-        var remaining = new Queue<CostEntry>(state.WindowedCostEntries.Count);
-        while (state.WindowedCostEntries.Count > 0)
-        {
-            var entry = state.WindowedCostEntries.Dequeue();
-            if (!entry.IsExpired)
-            {
-                remaining.Enqueue(entry);
-            }
-        }
-
-        while (remaining.Count > 0)
-        {
-            state.WindowedCostEntries.Enqueue(remaining.Dequeue());
-        }
-    }
-
-    private static TimeSpan? ComputeTokenRetryAfter(
-        AccountState state,
-        long neededTokens,
-        long tpmLimit,
-        DateTimeOffset now)
-    {
-        long deficit = (state.TokensInWindow + neededTokens) - tpmLimit;
-        if (deficit <= 0)
-        {
-            return TimeSpan.Zero;
-        }
-
-        long reclaimed = 0;
-        foreach (var entry in state.TokenEntries)
-        {
-            reclaimed += entry.Tokens;
-            if (reclaimed >= deficit)
-            {
-                return ClampPositive(entry.ExpiresAt - now);
-            }
-        }
-
-        return null;
-    }
-
-    private static TimeSpan? ComputeBudgetRetryAfter(
-        AccountState state,
-        decimal neededUsd,
-        decimal budgetLimit,
-        DateTimeOffset now)
-    {
-        decimal deficit = (state.ReservedCostUsd + state.CommittedCostUsd + neededUsd) - budgetLimit;
-        if (deficit <= 0m)
-        {
-            return TimeSpan.Zero;
-        }
-
-        decimal reclaimed = 0m;
-        foreach (var entry in state.WindowedCostEntries)
-        {
-            if (entry.IsExpired || entry.ExpiresAt is null)
-            {
-                continue;
-            }
-
-            reclaimed += entry.IsSettled ? entry.ActualUsd : entry.EstimatedUsd;
-            if (reclaimed >= deficit)
-            {
-                return ClampPositive(entry.ExpiresAt.Value - now);
-            }
-        }
-
-        return null;
-    }
-
-    private static TimeSpan ClampPositive(TimeSpan span) =>
-        span > TimeSpan.Zero ? span : TimeSpan.FromMilliseconds(1);
 
     private static void ValidateRequest(QuotaAcquireRequest request)
     {
@@ -655,7 +853,7 @@ public sealed class AccountQuotaBroker
         }
     }
 
-    private AccountState GetAccountState(string providerInstanceOrAccountId)
+    private AccountQuotaWindow GetAccountState(string providerInstanceOrAccountId)
     {
         var accountId = ResolveAccountId(providerInstanceOrAccountId);
         if (!_accounts.TryGetValue(accountId, out var state))
@@ -666,50 +864,7 @@ public sealed class AccountQuotaBroker
         return state;
     }
 
-    private static TaskCompletionSource SwapWakeSignal(AccountState state)
-    {
-        var previous = state.WakeSignal;
-        state.WakeSignal = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        return previous;
-    }
-
-    private sealed class AccountState(AccountQuotaPolicy policy)
-    {
-        public Lock Gate { get; } = new();
-        public string AccountId { get; } = policy.AccountId;
-        public AccountQuotaPolicy Policy { get; set; } = policy;
-        public int ActiveConcurrent { get; set; }
-        public Queue<DateTimeOffset> RequestExpirations { get; } = new();
-        public Queue<TokenEntry> TokenEntries { get; } = new();
-        public long TokensInWindow { get; set; }
-        public Queue<CostEntry> WindowedCostEntries { get; } = new();
-        public decimal ReservedCostUsd { get; set; }
-        public decimal CommittedCostUsd { get; set; }
-        public DateTimeOffset? RetryAfterUntil { get; set; }
-        public TaskCompletionSource WakeSignal { get; set; } =
-            new(TaskCreationOptions.RunContinuationsAsynchronously);
-    }
-
-    private sealed class TokenEntry(DateTimeOffset expiresAt, long tokens)
-    {
-        public DateTimeOffset ExpiresAt { get; } = expiresAt;
-        public long Tokens { get; set; } = tokens;
-        public bool IsExpired { get; set; }
-    }
-
-    private sealed class CostEntry(DateTimeOffset? expiresAt, decimal estimatedUsd)
-    {
-        public DateTimeOffset? ExpiresAt { get; } = expiresAt;
-        public decimal EstimatedUsd { get; } = estimatedUsd;
-        public decimal ActualUsd { get; set; }
-        public bool IsSettled { get; set; }
-        public bool IsExpired { get; set; }
-    }
-
-    private sealed class ReservationRecord(TokenEntry tokenEntry, CostEntry costEntry)
-    {
-        public TokenEntry TokenEntry { get; } = tokenEntry;
-        public CostEntry CostEntry { get; } = costEntry;
-        public bool ConcurrencyReleased { get; set; }
-    }
+    private readonly record struct CompletedWaiter(
+        AccountQuotaWindow.QuotaWaiter Waiter,
+        QuotaAcquireResult Result);
 }

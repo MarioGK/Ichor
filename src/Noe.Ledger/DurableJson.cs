@@ -21,13 +21,10 @@ internal static class DurableJson
             case JsonValueKind.Object:
                 foreach (var property in value.EnumerateObject())
                 {
-                    var name = property.Name.TrimStart('$').Replace("_", "").Replace("-", "").ToLowerInvariant();
-                    if (name is "secret" or "secretvalue" or "rawsecret" or "clientsecret" or "secrethandle" or
-                        "oneusehandle" or "onetimehandle" or "password" or "passphrase" or "privatekey" or
-                        "apikey" or "xapikey" or "secretaccesskey" or "authorization" or "proxyauthorization" or
-                        "cookie" or "setcookie" or "token" or "accesstoken" or "refreshtoken" or "apitoken" or "idtoken")
+                    var propName = property.Name;
+                    if (IsForbiddenPropertyName(propName))
                         throw SecretDetected();
-                    CheckText(property.Name);
+                    CheckText(propName);
                     Check(property.Value);
                 }
                 break;
@@ -51,6 +48,31 @@ internal static class DurableJson
             text.StartsWith("ghp_", StringComparison.Ordinal) || text.StartsWith("github_pat_", StringComparison.Ordinal) ||
             text.StartsWith("sk-", StringComparison.Ordinal))
             throw SecretDetected();
+    }
+
+    private static bool IsForbiddenPropertyName(ReadOnlySpan<char> rawName)
+    {
+        int start = 0;
+        while (start < rawName.Length && rawName[start] == '$')
+            start++;
+
+        Span<char> normalized = stackalloc char[18];
+        int len = 0;
+        for (int i = start; i < rawName.Length; i++)
+        {
+            char c = rawName[i];
+            if (c is '_' or '-')
+                continue;
+            if (len == normalized.Length)
+                return false;
+            normalized[len++] = char.ToLowerInvariant(c);
+        }
+
+        ReadOnlySpan<char> name = normalized[..len];
+        return name is "secret" or "secretvalue" or "rawsecret" or "clientsecret" or "secrethandle" or
+            "oneusehandle" or "onetimehandle" or "password" or "passphrase" or "privatekey" or
+            "apikey" or "xapikey" or "secretaccesskey" or "authorization" or "proxyauthorization" or
+            "cookie" or "setcookie" or "token" or "accesstoken" or "refreshtoken" or "apitoken" or "idtoken";
     }
 
     private static InvalidOperationException SecretDetected() =>

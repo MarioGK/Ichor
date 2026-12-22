@@ -1,7 +1,11 @@
 using System.Data.Common;
+using System.Globalization;
+using System.Runtime.CompilerServices;
 using System.Text.Json;
+using Microsoft.Data.Sqlite;
 using Noe.Contracts.Sandboxes;
 using Noe.Primitives;
+using static Noe.Sandboxes.SqliteSandboxStoreBase;
 
 namespace Noe.Sandboxes.Placement;
 
@@ -12,7 +16,11 @@ namespace Noe.Sandboxes.Placement;
 /// </summary>
 internal static class SqlitePlacementLifecycleGuard
 {
+    private const int SqliteErrorCode = 1; // SQLITE_ERROR
     private static readonly string[] HoldTableNames = ["lifecycle_holds", "sandbox_holds"];
+    private static readonly string EvacuationEnumText = ((int)HoldKind.Evacuation).ToString(CultureInfo.InvariantCulture);
+    private static readonly int EvacuationEnumInt = (int)HoldKind.Evacuation;
+    private static readonly ConditionalWeakTable<DbConnection, ConnectionSchemaCapabilities> SchemaCache = new();
 
     public readonly record struct GuardResult(bool IsEligible, string? RejectionReason)
     {
@@ -28,17 +36,37 @@ internal static class SqlitePlacementLifecycleGuard
         long nowMs,
         CancellationToken ct)
     {
-        // 1. Check sandboxes table (when present in the same SQLite DB and when the sandbox row exists)
-        if (await TableExistsAsync(conn, tx, "sandboxes", ct).ConfigureAwait(false))
+        ConnectionSchemaCapabilities capabilities = await GetCapabilitiesAsync(
+            conn, tx, forceRefresh: false, ct).ConfigureAwait(false);
+        try
         {
-            HashSet<string> sandboxColumns = await GetTableColumnsAsync(conn, tx, "sandboxes", ct).ConfigureAwait(false);
-            bool hasMetadataJson = sandboxColumns.Contains("metadata_json");
+            return await VerifyWithCapabilitiesAsync(
+                conn, tx, capabilities, sandboxId, expectedGeneration, nowMs, ct).ConfigureAwait(false);
+        }
+        catch (SqliteException ex) when (ex.SqliteErrorCode == SqliteErrorCode)
+        {
+            SchemaCache.Remove(conn);
+            capabilities = await GetCapabilitiesAsync(conn, tx, forceRefresh: true, ct).ConfigureAwait(false);
+            return await VerifyWithCapabilitiesAsync(
+                conn, tx, capabilities, sandboxId, expectedGeneration, nowMs, ct).ConfigureAwait(false);
+        }
+    }
 
+    private static async ValueTask<GuardResult> VerifyWithCapabilitiesAsync(
+        DbConnection conn,
+        DbTransaction tx,
+        ConnectionSchemaCapabilities capabilities,
+        SandboxId sandboxId,
+        JournalGeneration? expectedGeneration,
+        long nowMs,
+        CancellationToken ct)
+    {
+        // 1. Check sandboxes table (when present in the same SQLite DB and when the sandbox row exists)
+        if (capabilities.SandboxesSelectSql is { } sandboxesSql)
+        {
             await using var cmd = conn.CreateCommand();
             cmd.Transaction = tx;
-            cmd.CommandText = hasMetadataJson
-                ? "SELECT state, generation, metadata_json FROM sandboxes WHERE sandbox_id = @sandboxId LIMIT 1;"
-                : "SELECT state, generation FROM sandboxes WHERE sandbox_id = @sandboxId LIMIT 1;";
+            cmd.CommandText = sandboxesSql;
             AddParam(cmd, "@sandboxId", sandboxId.Value);
 
             await using var reader = await cmd.ExecuteReaderAsync(ct).ConfigureAwait(false);
@@ -47,7 +75,9 @@ internal static class SqlitePlacementLifecycleGuard
                 string rawState = reader.IsDBNull(0) ? string.Empty : reader.GetString(0);
                 string normalizedState = rawState.Trim().ToLowerInvariant();
                 long actualGeneration = reader.IsDBNull(1) ? 0L : reader.GetInt64(1);
-                string? metadataJson = hasMetadataJson && !reader.IsDBNull(2) ? reader.GetString(2) : null;
+                string? metadataJson = capabilities.SandboxesHasMetadataJson && !reader.IsDBNull(2)
+                    ? reader.GetString(2)
+                    : null;
 
                 if (IsDisallowedState(normalizedState))
                 {
@@ -70,19 +100,114 @@ internal static class SqlitePlacementLifecycleGuard
         }
 
         // 2. Check active HoldKind.Evacuation holds in lifecycle_holds and/or sandbox_holds when present
+        foreach (HoldTableQuery holdQuery in capabilities.HoldTableQueries)
+        {
+            await using var cmd = conn.CreateCommand();
+            cmd.Transaction = tx;
+            cmd.CommandText = holdQuery.Sql;
+            AddParam(cmd, "@sandboxId", sandboxId.Value);
+            AddParam(cmd, "@evacuationEnumText", EvacuationEnumText);
+            AddParam(cmd, "@evacuationEnumInt", EvacuationEnumInt);
+            if (holdQuery.HasExpiresAtMs)
+                AddParam(cmd, "@nowMs", nowMs);
+
+            if (await cmd.ExecuteScalarAsync(ct).ConfigureAwait(false) is not null)
+            {
+                return GuardResult.Rejected(
+                    $"Sandbox '{sandboxId.Value}' has an active HoldKind.Evacuation hold in '{holdQuery.TableName}'.");
+            }
+        }
+
+        return GuardResult.Eligible;
+    }
+
+    private static async ValueTask<ConnectionSchemaCapabilities> GetCapabilitiesAsync(
+        DbConnection conn,
+        DbTransaction tx,
+        bool forceRefresh,
+        CancellationToken ct)
+    {
+        long? currentSchemaVersion = await ReadSchemaVersionAsync(conn, tx, ct).ConfigureAwait(false);
+        if (!forceRefresh &&
+            currentSchemaVersion is { } version &&
+            SchemaCache.TryGetValue(conn, out ConnectionSchemaCapabilities? cached) &&
+            cached.SchemaVersion == version)
+        {
+            return cached;
+        }
+
+        string? sandboxesSql = null;
+        bool sandboxesHasMetadataJson = false;
+
+        if (await TableExistsAsync(conn, tx, "sandboxes", ct).ConfigureAwait(false))
+        {
+            HashSet<string> sandboxColumns = await GetTableColumnsAsync(conn, tx, "sandboxes", ct).ConfigureAwait(false);
+            sandboxesHasMetadataJson = sandboxColumns.Contains("metadata_json");
+            sandboxesSql = sandboxesHasMetadataJson
+                ? "SELECT state, generation, metadata_json FROM sandboxes WHERE sandbox_id = @sandboxId LIMIT 1;"
+                : "SELECT state, generation FROM sandboxes WHERE sandbox_id = @sandboxId LIMIT 1;";
+        }
+
+        List<HoldTableQuery>? holdQueries = null;
         foreach (string holdTable in HoldTableNames)
         {
             if (!await TableExistsAsync(conn, tx, holdTable, ct).ConfigureAwait(false))
                 continue;
 
-            if (await HasActiveEvacuationHoldAsync(conn, tx, holdTable, sandboxId, nowMs, ct).ConfigureAwait(false))
+            HashSet<string> cols = await GetTableColumnsAsync(conn, tx, holdTable, ct).ConfigureAwait(false);
+            if (!cols.Contains("sandbox_id") || !cols.Contains("kind"))
+                continue;
+
+            // Keep equality predicates on (sandbox_id, state) free of lower(...) so SQLite uses
+            // ix_lifecycle_holds_sandbox_state (sandbox_id, state) directly.
+            var conditions = new List<string>(5)
             {
-                return GuardResult.Rejected(
-                    $"Sandbox '{sandboxId.Value}' has an active HoldKind.Evacuation hold in '{holdTable}'.");
-            }
+                "sandbox_id = @sandboxId"
+            };
+
+            if (cols.Contains("state"))
+                conditions.Add("state = 'active'");
+
+            conditions.Add("kind IN ('Evacuation', 'evacuation', @evacuationEnumText, @evacuationEnumInt)");
+
+            if (cols.Contains("released_at_ms"))
+                conditions.Add("released_at_ms IS NULL");
+
+            bool hasExpiresAtMs = cols.Contains("expires_at_ms");
+            if (hasExpiresAtMs)
+                conditions.Add("(expires_at_ms IS NULL OR expires_at_ms > @nowMs)");
+
+            string sql = $"SELECT 1 FROM {holdTable} WHERE {string.Join(" AND ", conditions)} LIMIT 1;";
+            holdQueries ??= new List<HoldTableQuery>(HoldTableNames.Length);
+            holdQueries.Add(new HoldTableQuery(holdTable, sql, hasExpiresAtMs));
         }
 
-        return GuardResult.Eligible;
+        var capabilities = new ConnectionSchemaCapabilities(
+            currentSchemaVersion ?? long.MinValue,
+            sandboxesSql,
+            sandboxesHasMetadataJson,
+            holdQueries is null ? [] : holdQueries.ToArray());
+
+        if (currentSchemaVersion.HasValue)
+            SchemaCache.AddOrUpdate(conn, capabilities);
+
+        return capabilities;
+    }
+
+    private static async ValueTask<long?> ReadSchemaVersionAsync(
+        DbConnection conn,
+        DbTransaction tx,
+        CancellationToken ct)
+    {
+        await using var cmd = conn.CreateCommand();
+        cmd.Transaction = tx;
+        cmd.CommandText = "PRAGMA schema_version;";
+        object? scalar = await cmd.ExecuteScalarAsync(ct).ConfigureAwait(false);
+        return scalar is null or DBNull
+            ? null
+            : scalar is long value
+                ? value
+                : Convert.ToInt64(scalar, CultureInfo.InvariantCulture);
     }
 
     private static bool IsDisallowedState(string normalizedState) =>
@@ -129,44 +254,6 @@ internal static class SqlitePlacementLifecycleGuard
         return false;
     }
 
-    private static async ValueTask<bool> HasActiveEvacuationHoldAsync(
-        DbConnection conn,
-        DbTransaction tx,
-        string tableName,
-        SandboxId sandboxId,
-        long nowMs,
-        CancellationToken ct)
-    {
-        HashSet<string> cols = await GetTableColumnsAsync(conn, tx, tableName, ct).ConfigureAwait(false);
-        if (!cols.Contains("sandbox_id") || !cols.Contains("kind"))
-            return false;
-
-        var conditions = new List<string>
-        {
-            "sandbox_id = @sandboxId",
-            "(lower(kind) = 'evacuation' OR CAST(kind AS TEXT) = @evacuationEnumInt)"
-        };
-
-        if (cols.Contains("state"))
-            conditions.Add("lower(state) = 'active'");
-
-        if (cols.Contains("released_at_ms"))
-            conditions.Add("released_at_ms IS NULL");
-
-        if (cols.Contains("expires_at_ms"))
-            conditions.Add("(expires_at_ms IS NULL OR expires_at_ms > @nowMs)");
-
-        await using var cmd = conn.CreateCommand();
-        cmd.Transaction = tx;
-        cmd.CommandText = $"SELECT 1 FROM {tableName} WHERE {string.Join(" AND ", conditions)} LIMIT 1;";
-        AddParam(cmd, "@sandboxId", sandboxId.Value);
-        AddParam(cmd, "@evacuationEnumInt", ((int)HoldKind.Evacuation).ToString(System.Globalization.CultureInfo.InvariantCulture));
-        if (cols.Contains("expires_at_ms"))
-            AddParam(cmd, "@nowMs", nowMs);
-
-        return await cmd.ExecuteScalarAsync(ct).ConfigureAwait(false) is not null;
-    }
-
     private static async ValueTask<bool> TableExistsAsync(
         DbConnection conn,
         DbTransaction tx,
@@ -200,11 +287,17 @@ internal static class SqlitePlacementLifecycleGuard
         return cols;
     }
 
-    private static void AddParam(DbCommand cmd, string name, object? value)
+    private sealed record HoldTableQuery(string TableName, string Sql, bool HasExpiresAtMs);
+
+    private sealed class ConnectionSchemaCapabilities(
+        long schemaVersion,
+        string? sandboxesSelectSql,
+        bool sandboxesHasMetadataJson,
+        HoldTableQuery[] holdTableQueries)
     {
-        var param = cmd.CreateParameter();
-        param.ParameterName = name;
-        param.Value = value ?? DBNull.Value;
-        cmd.Parameters.Add(param);
+        public long SchemaVersion { get; } = schemaVersion;
+        public string? SandboxesSelectSql { get; } = sandboxesSelectSql;
+        public bool SandboxesHasMetadataJson { get; } = sandboxesHasMetadataJson;
+        public HoldTableQuery[] HoldTableQueries { get; } = holdTableQueries;
     }
 }

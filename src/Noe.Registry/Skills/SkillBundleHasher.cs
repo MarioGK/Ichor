@@ -1,5 +1,6 @@
+using System.Buffers;
+using System.Buffers.Text;
 using System.Collections.Immutable;
-using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
 using Noe.Primitives;
@@ -13,8 +14,9 @@ namespace Noe.Registry.Skills;
 /// </summary>
 public sealed class SkillBundleHasher
 {
-    private const string BundleHashHeader = "noe-skill-bundle-v1\n";
+    private static ReadOnlySpan<byte> BundleHashHeaderUtf8 => "noe-skill-bundle-v1\n"u8;
     private const int StreamBufferSize = 81920;
+    private const int RecordStackBufferSize = 512;
 
     private static readonly StringComparison PathComparison =
         OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
@@ -111,36 +113,88 @@ public sealed class SkillBundleHasher
 
         var entries = ImmutableArray.CreateBuilder<SkillBundleFileEntry>(files.Count);
         using var bundleHash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
-        bundleHash.AppendData(Encoding.UTF8.GetBytes(BundleHashHeader));
+        bundleHash.AppendData(BundleHashHeaderUtf8);
 
-        var buffer = new byte[StreamBufferSize];
-        foreach (var (relativePath, fullPath) in files)
+        var buffer = ArrayPool<byte>.Shared.Rent(StreamBufferSize);
+        try
         {
-            ct.ThrowIfCancellationRequested();
-
-            Sha256Digest fileDigest;
-            long byteLength;
-            try
+            foreach (var (relativePath, fullPath) in files)
             {
-                (fileDigest, byteLength) = await HashFileAsync(fullPath, buffer, ct).ConfigureAwait(false);
-            }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-            {
-                return NoeResult<SkillBundleDigest>.Failure(
-                    NoeErrorCode.ValidationFailed,
-                    $"Failed to read skill file '{relativePath}': {ex.Message}");
-            }
+                ct.ThrowIfCancellationRequested();
 
-            entries.Add(new SkillBundleFileEntry(relativePath, fileDigest, byteLength));
+                Sha256Digest fileDigest;
+                long byteLength;
+                try
+                {
+                    (fileDigest, byteLength) = await HashFileAsync(fullPath, buffer, ct).ConfigureAwait(false);
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    return NoeResult<SkillBundleDigest>.Failure(
+                        NoeErrorCode.ValidationFailed,
+                        $"Failed to read skill file '{relativePath}': {ex.Message}");
+                }
 
-            var recordLine = string.Create(
-                CultureInfo.InvariantCulture,
-                $"file\0{relativePath}\0{byteLength}\0{fileDigest.Value}\n");
-            bundleHash.AppendData(Encoding.UTF8.GetBytes(recordLine));
+                entries.Add(new SkillBundleFileEntry(relativePath, fileDigest, byteLength));
+                AppendFileRecord(bundleHash, relativePath, byteLength, fileDigest);
+            }
+        }
+        finally
+        {
+            ArrayPool<byte>.Shared.Return(buffer);
         }
 
-        var finalDigest = new Sha256Digest(Convert.ToHexStringLower(bundleHash.GetCurrentHash()));
+        Span<byte> finalHashBytes = stackalloc byte[SHA256.HashSizeInBytes];
+        bundleHash.GetHashAndReset(finalHashBytes);
+        var finalDigest = new Sha256Digest(Convert.ToHexStringLower(finalHashBytes));
         return NoeResult<SkillBundleDigest>.Success(new SkillBundleDigest(finalDigest, entries.MoveToImmutable()));
+    }
+
+    private static void AppendFileRecord(
+        IncrementalHash bundleHash,
+        string relativePath,
+        long byteLength,
+        Sha256Digest fileDigest)
+    {
+        // "file\0" (5) + path + "\0" (1) + Int64 digits (<= 20) + "\0" (1) + digest + "\n" (1)
+        int maxBytes = 28
+            + Encoding.UTF8.GetMaxByteCount(relativePath.Length)
+            + Encoding.UTF8.GetMaxByteCount(fileDigest.Value.Length);
+
+        byte[]? rented = null;
+        Span<byte> buffer = maxBytes <= RecordStackBufferSize
+            ? stackalloc byte[RecordStackBufferSize]
+            : (rented = ArrayPool<byte>.Shared.Rent(maxBytes));
+
+        try
+        {
+            int offset = 0;
+            "file\0"u8.CopyTo(buffer[offset..]);
+            offset += 5;
+
+            offset += Encoding.UTF8.GetBytes(relativePath, buffer[offset..]);
+            buffer[offset++] = 0;
+
+            if (!Utf8Formatter.TryFormat(byteLength, buffer[offset..], out int lengthBytes))
+            {
+                throw new InvalidOperationException("Failed to format skill file byte length.");
+            }
+
+            offset += lengthBytes;
+            buffer[offset++] = 0;
+
+            offset += Encoding.UTF8.GetBytes(fileDigest.Value, buffer[offset..]);
+            buffer[offset++] = (byte)'\n';
+
+            bundleHash.AppendData(buffer[..offset]);
+        }
+        finally
+        {
+            if (rented is not null)
+            {
+                ArrayPool<byte>.Shared.Return(rented);
+            }
+        }
     }
 
     /// <summary>
@@ -166,10 +220,7 @@ public sealed class SkillBundleHasher
             return computed;
         }
 
-        var expectedBytes = Encoding.ASCII.GetBytes(expectedDigest.Value);
-        var actualBytes = Encoding.ASCII.GetBytes(computed.Value.Digest.Value);
-
-        if (!CryptographicOperations.FixedTimeEquals(expectedBytes, actualBytes))
+        if (!DigestsEqualFixedTime(expectedDigest.Value, computed.Value.Digest.Value))
         {
             return NoeResult<SkillBundleDigest>.Failure(
                 NoeErrorCode.ValidationFailed,
@@ -177,6 +228,40 @@ public sealed class SkillBundleHasher
         }
 
         return computed;
+    }
+
+    private static bool DigestsEqualFixedTime(string expected, string actual)
+    {
+        int expectedMax = Encoding.ASCII.GetMaxByteCount(expected.Length);
+        int actualMax = Encoding.ASCII.GetMaxByteCount(actual.Length);
+
+        byte[]? rentedExpected = null;
+        byte[]? rentedActual = null;
+        Span<byte> expectedSpan = expectedMax <= 128
+            ? stackalloc byte[128]
+            : (rentedExpected = ArrayPool<byte>.Shared.Rent(expectedMax));
+        Span<byte> actualSpan = actualMax <= 128
+            ? stackalloc byte[128]
+            : (rentedActual = ArrayPool<byte>.Shared.Rent(actualMax));
+
+        try
+        {
+            int expectedLen = Encoding.ASCII.GetBytes(expected, expectedSpan);
+            int actualLen = Encoding.ASCII.GetBytes(actual, actualSpan);
+            return CryptographicOperations.FixedTimeEquals(expectedSpan[..expectedLen], actualSpan[..actualLen]);
+        }
+        finally
+        {
+            if (rentedExpected is not null)
+            {
+                ArrayPool<byte>.Shared.Return(rentedExpected);
+            }
+
+            if (rentedActual is not null)
+            {
+                ArrayPool<byte>.Shared.Return(rentedActual);
+            }
+        }
     }
 
     private static NoeResult<bool> CollectFiles(
@@ -351,7 +436,9 @@ public sealed class SkillBundleHasher
             totalBytes += read;
         }
 
-        return (new Sha256Digest(Convert.ToHexStringLower(hash.GetCurrentHash())), totalBytes);
+        Span<byte> hashBytes = stackalloc byte[SHA256.HashSizeInBytes];
+        hash.GetHashAndReset(hashBytes);
+        return (new Sha256Digest(Convert.ToHexStringLower(hashBytes)), totalBytes);
     }
 
     private static string ResolveCanonicalPath(string path)

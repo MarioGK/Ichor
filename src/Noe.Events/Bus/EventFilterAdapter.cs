@@ -1,10 +1,10 @@
-using System.Buffers;
 using System.Globalization;
 using System.Text.Json;
 using Noe.Contracts.Events;
 using Noe.Events.Breakers;
 using Noe.Events.Coalescing;
 using Noe.Events.Filtering;
+using Noe.Events.Replay;
 using Noe.Primitives;
 using Noe.Primitives.Serialization;
 
@@ -26,53 +26,62 @@ internal static class EventFilterAdapter
     {
         ArgumentNullException.ThrowIfNull(envelope);
 
-        var buffer = new ArrayBufferWriter<byte>(512);
+        using var buffer = new PooledByteBufferWriter(512);
         using (var writer = new Utf8JsonWriter(buffer))
         {
             writer.WriteStartObject();
-            writer.WriteString("eventId", envelope.EventId.Value);
-            writer.WriteString("eventType", envelope.EventType);
-            writer.WriteString("projectId", envelope.ProjectId.Value);
-            writer.WriteString("workspaceId", envelope.WorkspaceId.Value);
-            writer.WriteString("source", envelope.Source);
-            writer.WriteString("occurredAt", NoeJsonConventions.UtcIso8601(envelope.OccurredAt));
+            writer.WriteString("eventId"u8, envelope.EventId.Value);
+            writer.WriteString("eventType"u8, envelope.EventType);
+            writer.WriteString("projectId"u8, envelope.ProjectId.Value);
+            writer.WriteString("workspaceId"u8, envelope.WorkspaceId.Value);
+            writer.WriteString("source"u8, envelope.Source);
+            writer.WriteString("occurredAt"u8, NoeJsonConventions.UtcIso8601(envelope.OccurredAt));
             if (envelope.CorrelationId is not null)
             {
-                writer.WriteString("correlationId", envelope.CorrelationId);
+                writer.WriteString("correlationId"u8, envelope.CorrelationId);
             }
             else
             {
-                writer.WriteNull("correlationId");
+                writer.WriteNull("correlationId"u8);
             }
 
             if (envelope.CausationId is not null)
             {
-                writer.WriteString("causationId", envelope.CausationId);
+                writer.WriteString("causationId"u8, envelope.CausationId);
             }
             else
             {
-                writer.WriteNull("causationId");
+                writer.WriteNull("causationId"u8);
             }
 
             if (envelope.OriginEffectId is { } originEffect)
             {
-                writer.WriteString("originEffectId", originEffect.Value);
+                writer.WriteString("originEffectId"u8, originEffect.Value);
             }
             else
             {
-                writer.WriteNull("originEffectId");
+                writer.WriteNull("originEffectId"u8);
             }
 
-            writer.WriteNumber("causationDepth", envelope.CausationDepth);
-            writer.WriteBoolean("isTerminal", envelope.IsTerminal);
+            writer.WriteNumber("causationDepth"u8, envelope.CausationDepth);
+            writer.WriteBoolean("isTerminal"u8, envelope.IsTerminal);
 
-            writer.WritePropertyName("payload");
-            WritePayloadElement(writer, envelope.PayloadJson);
+            writer.WritePropertyName("payload"u8);
+            if (string.IsNullOrWhiteSpace(envelope.PayloadJson))
+            {
+                writer.WriteStartObject();
+                writer.WriteEndObject();
+            }
+            else
+            {
+                writer.WriteRawValue(envelope.PayloadJson);
+            }
 
             writer.WriteEndObject();
         }
 
-        return JsonDocument.Parse(buffer.WrittenMemory);
+        var reader = new Utf8JsonReader(buffer.WrittenSpan);
+        return JsonDocument.ParseValue(ref reader);
     }
 
     /// <summary>
@@ -133,6 +142,16 @@ internal static class EventFilterAdapter
 
         return (prNumber, string.IsNullOrWhiteSpace(headSha) ? null : headSha.Trim());
     }
+
+    /// <summary>
+    /// Fast substring pre-check on raw <see cref="NoeEventEnvelope.PayloadJson"/> before walking JSON nodes
+    /// for embedded Noe effect markers.
+    /// </summary>
+    public static bool MayContainEffectMarker(string? payloadJson) =>
+        !string.IsNullOrEmpty(payloadJson)
+        && (payloadJson.Contains("noe:effect:", StringComparison.Ordinal)
+            || payloadJson.Contains("Noe-Effect:", StringComparison.Ordinal)
+            || payloadJson.Contains("\\u", StringComparison.Ordinal));
 
     /// <summary>
     /// Scans unescaped string leaves of the event payload for embedded Noe effect markers
@@ -215,19 +234,6 @@ internal static class EventFilterAdapter
             $"{subscriptionId}#g{generation}|{key.ProjectId}|{prPart}|{headPart}|{key.EventFamily}");
     }
 
-    private static void WritePayloadElement(Utf8JsonWriter writer, string? payloadJson)
-    {
-        if (string.IsNullOrWhiteSpace(payloadJson))
-        {
-            writer.WriteStartObject();
-            writer.WriteEndObject();
-            return;
-        }
-
-        using var payloadDoc = JsonDocument.Parse(payloadJson);
-        payloadDoc.RootElement.WriteTo(writer);
-    }
-
     private static ScalarFilterRule ParseContractFilter(EventFilter filter)
     {
         if (filter.Pointer is null)
@@ -243,93 +249,7 @@ internal static class EventFilterAdapter
         }
 
         using var doc = JsonDocument.Parse(filter.ExpectedJson);
-        var value = doc.RootElement;
-
-        if (ScalarValue.TryFromJsonElement(value, out var scalar))
-        {
-            return ScalarFilterRule.Exact(filter.Pointer, scalar);
-        }
-
-        if (value.ValueKind != JsonValueKind.Object)
-        {
-            throw new ArgumentException(
-                $"Filter value for pointer '{filter.Pointer}' must be a JSON scalar or operator object, got '{value.ValueKind}'.",
-                nameof(filter));
-        }
-
-        ScalarFilterRule? parsed = null;
-        foreach (var opProp in value.EnumerateObject())
-        {
-            if (parsed.HasValue)
-            {
-                throw new ArgumentException(
-                    $"Operator object for pointer '{filter.Pointer}' must specify exactly one operator.",
-                    nameof(filter));
-            }
-
-            parsed = opProp.Name switch
-            {
-                "eq" or "==" => ParseScalarOperand(filter.Pointer, opProp.Value, ScalarFilterOperator.Equals),
-                "neq" or "!=" => ParseScalarOperand(filter.Pointer, opProp.Value, ScalarFilterOperator.NotEquals),
-                "in" => ParseInOperand(filter.Pointer, opProp.Value),
-                "startsWith" or "prefix" => ParseStringOperand(filter.Pointer, opProp.Value, ScalarFilterOperator.StartsWith),
-                "endsWith" or "suffix" => ParseStringOperand(filter.Pointer, opProp.Value, ScalarFilterOperator.EndsWith),
-                _ => throw new ArgumentException(
-                    $"Unsupported filter operator '{opProp.Name}' for pointer '{filter.Pointer}'.",
-                    nameof(filter)),
-            };
-        }
-
-        return parsed ?? throw new ArgumentException(
-            $"Operator object for pointer '{filter.Pointer}' cannot be empty.",
-            nameof(filter));
-    }
-
-    private static ScalarFilterRule ParseScalarOperand(string pointer, JsonElement operand, ScalarFilterOperator op)
-    {
-        if (!ScalarValue.TryFromJsonElement(operand, out var scalar))
-        {
-            throw new ArgumentException(
-                $"Operator '{op}' for pointer '{pointer}' requires a JSON scalar operand, got '{operand.ValueKind}'.");
-        }
-
-        return new ScalarFilterRule(pointer, scalar, op);
-    }
-
-    private static ScalarFilterRule ParseStringOperand(string pointer, JsonElement operand, ScalarFilterOperator op)
-    {
-        if (operand.ValueKind != JsonValueKind.String)
-        {
-            throw new ArgumentException(
-                $"Operator '{op}' for pointer '{pointer}' requires a JSON string operand, got '{operand.ValueKind}'.");
-        }
-
-        return op == ScalarFilterOperator.StartsWith
-            ? ScalarFilterRule.StartsWith(pointer, operand.GetString()!)
-            : ScalarFilterRule.EndsWith(pointer, operand.GetString()!);
-    }
-
-    private static ScalarFilterRule ParseInOperand(string pointer, JsonElement operand)
-    {
-        if (operand.ValueKind != JsonValueKind.Array)
-        {
-            throw new ArgumentException(
-                $"Operator 'in' for pointer '{pointer}' requires a JSON array of strings, got '{operand.ValueKind}'.");
-        }
-
-        var items = new List<string>();
-        foreach (var element in operand.EnumerateArray())
-        {
-            if (element.ValueKind != JsonValueKind.String)
-            {
-                throw new ArgumentException(
-                    $"Operator 'in' for pointer '{pointer}' only allows string elements, got '{element.ValueKind}'.");
-            }
-
-            items.Add(element.GetString()!);
-        }
-
-        return ScalarFilterRule.In(pointer, items);
+        return JsonPointerFilterEngine.ParseJsonRule(filter.Pointer, doc.RootElement);
     }
 
     private static int? TryReadInt(JsonElement obj, string propertyName)

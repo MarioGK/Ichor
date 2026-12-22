@@ -20,11 +20,15 @@
 </form>
 
 @code {
+    private static readonly IReadOnlySet<NoeStateArea> NoAreas = new HashSet<NoeStateArea>();
+
     [Parameter, EditorRequired] public NeedsYouSummary Request { get; set; } = default!;
     [Parameter] public EventCallback OnClose { get; set; }
     private BbTextarea? _input;
     private string _answer = "";
     private bool _busy;
+
+    protected override IReadOnlySet<NoeStateArea>? ObservedAreas => NoAreas;
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {

@@ -115,29 +115,56 @@ public sealed partial class GitHubAppClient
         ArgumentException.ThrowIfNullOrWhiteSpace(deliveryId);
         if (long.TryParse(deliveryId, NumberStyles.None, CultureInfo.InvariantCulture, out var numeric))
             return await RedeliverHookDeliveryAsync(numeric, ct).ConfigureAwait(false);
-        if (!_deliveryAttempts.TryGetValue(deliveryId, out var attempt))
+        if (!TryGetRememberedDelivery(deliveryId, out var attempt))
         {
             string? cursor = null;
-            for (int page = 0; page < _options.MaxPages && !_deliveryAttempts.ContainsKey(deliveryId); page++)
+            bool found = false;
+            for (int page = 0; page < _options.MaxPages; page++)
             {
                 var result = await ListHookDeliveriesAsync(cursor, 100, ct).ConfigureAwait(false);
+                if (TryGetRememberedDelivery(deliveryId, out attempt))
+                {
+                    found = true;
+                    break;
+                }
+
                 cursor = result.NextCursor;
                 if (cursor is null)
                     break;
             }
 
-            if (!_deliveryAttempts.TryGetValue(deliveryId, out attempt))
+            if (!found)
                 return false;
         }
 
         return await RedeliverHookDeliveryAsync(attempt, ct).ConfigureAwait(false);
     }
 
+    private bool TryGetRememberedDelivery(string deliveryId, out long attempt)
+    {
+        lock (_deliveryAttemptsGate)
+            return _deliveryAttempts.TryGetValue(deliveryId, out attempt);
+    }
+
     private void Remember(GitHubHookDelivery delivery)
     {
-        if (_deliveryAttempts.Count >= MaxRememberedDeliveries)
-            _deliveryAttempts.Clear();
-        _deliveryAttempts.AddOrUpdate(delivery.Guid, delivery.Id, (_, existing) => Math.Max(existing, delivery.Id));
+        lock (_deliveryAttemptsGate)
+        {
+            if (_deliveryAttempts.TryGetValue(delivery.Guid, out var existing))
+            {
+                if (delivery.Id > existing)
+                    _deliveryAttempts[delivery.Guid] = delivery.Id;
+                return;
+            }
+
+            _deliveryAttempts[delivery.Guid] = delivery.Id;
+            _deliveryAttemptOrder.Enqueue(delivery.Guid);
+            while (_deliveryAttempts.Count > MaxRememberedDeliveries)
+            {
+                var oldest = _deliveryAttemptOrder.Dequeue();
+                _deliveryAttempts.Remove(oldest);
+            }
+        }
     }
 
     private static string? CursorFrom(string? nextRelative)

@@ -5,8 +5,9 @@ namespace Noe.Host.Cli.Diagnostics;
 
 /// <summary>
 /// Composable deterministic runner for <c>noe doctor</c> (§25).
-/// Executes registered <see cref="INoeDoctorProbe"/> instances in deterministic order,
-/// guarantees secret redaction across every check, and computes the overall status.
+/// Executes registered read-only <see cref="INoeDoctorProbe"/> instances concurrently while preserving
+/// deterministic probe ordering in the returned report, guarantees secret redaction across every check,
+/// and computes the overall status.
 /// </summary>
 public sealed class NoeDoctorService
 {
@@ -52,43 +53,67 @@ public sealed class NoeDoctorService
             configLoadResult: loadResult,
             strict: options.Strict);
 
-        var results = new List<DoctorCheckResult>(_probes.Count);
-        foreach (var probe in _probes)
+        ct.ThrowIfCancellationRequested();
+
+        DoctorCheckResult[] results;
+        if (_probes.Count == 0)
         {
-            ct.ThrowIfCancellationRequested();
-            var sw = Stopwatch.StartNew();
-            DoctorCheckResult result;
-            try
+            results = [];
+        }
+        else if (_probes.Count == 1)
+        {
+            results = [await ExecuteProbeAsync(_probes[0], context, ct).ConfigureAwait(false)];
+        }
+        else
+        {
+            var tasks = new Task<DoctorCheckResult>[_probes.Count];
+            for (var i = 0; i < _probes.Count; i++)
             {
-                result = await probe.RunAsync(context, ct).ConfigureAwait(false);
-                sw.Stop();
-                if (result.DurationMs == 0 && sw.ElapsedMilliseconds > 0)
-                {
-                    result = result with { DurationMs = sw.ElapsedMilliseconds };
-                }
-            }
-            catch (OperationCanceledException) when (ct.IsCancellationRequested)
-            {
-                throw;
-            }
-            catch (Exception ex)
-            {
-                sw.Stop();
-                result = new DoctorCheckResult(
-                    Id: probe.Id,
-                    Category: probe.Category,
-                    Title: probe.Title,
-                    Status: DoctorCheckStatus.Fail,
-                    Summary: $"Probe threw {ex.GetType().Name}: {DoctorSecretRedactor.RedactText(ex.Message)}",
-                    Remediation: "Inspect local configuration and logs for the failing diagnostic check.",
-                    DurationMs: sw.ElapsedMilliseconds);
+                tasks[i] = ExecuteProbeAsync(_probes[i], context, ct);
             }
 
-            results.Add(DoctorSecretRedactor.SanitizeResult(result));
+            results = await Task.WhenAll(tasks).ConfigureAwait(false);
         }
 
         var overall = AggregateOverallStatus(results);
         return new DoctorReport(generatedAtUtc, overall, results);
+    }
+
+    private static async Task<DoctorCheckResult> ExecuteProbeAsync(
+        INoeDoctorProbe probe,
+        DoctorCheckContext context,
+        CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        var sw = Stopwatch.StartNew();
+        DoctorCheckResult result;
+        try
+        {
+            result = await probe.RunAsync(context, ct).ConfigureAwait(false);
+            sw.Stop();
+            if (result.DurationMs == 0 && sw.ElapsedMilliseconds > 0)
+            {
+                result = result with { DurationMs = sw.ElapsedMilliseconds };
+            }
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            sw.Stop();
+            result = new DoctorCheckResult(
+                Id: probe.Id,
+                Category: probe.Category,
+                Title: probe.Title,
+                Status: DoctorCheckStatus.Fail,
+                Summary: $"Probe threw {ex.GetType().Name}: {DoctorSecretRedactor.RedactText(ex.Message)}",
+                Remediation: "Inspect local configuration and logs for the failing diagnostic check.",
+                DurationMs: sw.ElapsedMilliseconds);
+        }
+
+        return DoctorSecretRedactor.SanitizeResult(result);
     }
 
     public static DoctorCheckStatus AggregateOverallStatus(IReadOnlyList<DoctorCheckResult> results)

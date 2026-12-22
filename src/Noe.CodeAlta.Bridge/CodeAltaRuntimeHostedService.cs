@@ -24,7 +24,8 @@ public sealed class CodeAltaRuntimeHostedService(CodeAltaBridgeOptions options, 
     private readonly SemaphoreSlim _gate = new(1);
     private readonly LoopbackHarnessToolEndpoints _endpoints = new();
     private volatile CodeAltaHost? _host;
-    private bool _stopped;
+    private volatile bool _stopped;
+    private int _disposed;
 
     internal CodeAltaHost? Current => _host;
 
@@ -77,6 +78,7 @@ public sealed class CodeAltaRuntimeHostedService(CodeAltaBridgeOptions options, 
 
     internal async Task<CodeAltaHost> GetHostAsync(CancellationToken ct)
     {
+        ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0 || _stopped, this);
         await _gate.WaitAsync(ct);
         try
         {
@@ -143,9 +145,10 @@ public sealed class CodeAltaRuntimeHostedService(CodeAltaBridgeOptions options, 
             registry.RegisterOrReplace(descriptor, factory);
     }
 
-    public Task StopAsync(CancellationToken cancellationToken) => DisposeAsync().AsTask();
+    public Task StopAsync(CancellationToken cancellationToken) =>
+        Volatile.Read(ref _disposed) != 0 ? Task.CompletedTask : StopCoreAsync().AsTask();
 
-    public async ValueTask DisposeAsync()
+    private async ValueTask StopCoreAsync()
     {
         await _gate.WaitAsync();
         try
@@ -158,5 +161,13 @@ public sealed class CodeAltaRuntimeHostedService(CodeAltaBridgeOptions options, 
             finally { await _endpoints.DisposeAsync(); }
         }
         finally { _gate.Release(); }
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        if (Interlocked.Exchange(ref _disposed, 1) != 0)
+            return;
+        await StopCoreAsync();
+        _gate.Dispose();
     }
 }

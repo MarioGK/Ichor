@@ -150,6 +150,8 @@
 }
 
 @code {
+    private static readonly IReadOnlySet<NoeStateArea> NoAreas = new HashSet<NoeStateArea>();
+
     private NoeCircuitContext? _circuit;
     private WorkspaceFleetServers? _service;
     private IThreadServers? _threads;
@@ -161,6 +163,8 @@
     private HashSet<string> _open = [];
     private string? _removeId, _error;
     private bool _adding, _busy;
+
+    protected override IReadOnlySet<NoeStateArea>? ObservedAreas => NoAreas;
 
     protected override async Task OnInitializedAsync()
     {

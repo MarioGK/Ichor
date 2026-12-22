@@ -10,8 +10,9 @@ public sealed record GitMutationResult<T>(GitCheckedRevision Before, GitCheckedR
     public bool TreeChanged => Before.TreeSha != After.TreeSha;
 }
 
-public sealed class GitEvidenceSnapshotter(GitProcessRunner runner)
+public sealed class GitEvidenceSnapshotter(GitProcessRunner runner, TimeProvider? timeProvider = null)
 {
+    private readonly TimeProvider _time = timeProvider ?? TimeProvider.System;
     private static readonly Dictionary<string, string?> ReadOnlyEnvironment = new()
     {
         ["GIT_NO_REPLACE_OBJECTS"] = "1",
@@ -56,7 +57,7 @@ public sealed class GitEvidenceSnapshotter(GitProcessRunner runner)
                     {
                         GitArgGuard.RequireObjectId(cleanHeadSha, nameof(cleanHeadSha));
                         GitArgGuard.RequireObjectId(cleanTreeSha, nameof(cleanTreeSha));
-                        return new(cleanHeadSha, cleanTreeSha, gitDir != gitCommonDir, DateTimeOffset.UtcNow);
+                        return new(cleanHeadSha, cleanTreeSha, gitDir != gitCommonDir, _time.GetUtcNow());
                     }
                 }
             }
@@ -74,7 +75,7 @@ public sealed class GitEvidenceSnapshotter(GitProcessRunner runner)
         var tree = await workspace.RunAsync(runner, repo, ["write-tree"], cancellationToken);
         var treeSha = tree.RequireOutput().Trim();
         GitArgGuard.RequireObjectId(treeSha, nameof(treeSha));
-        return new(headSha, treeSha, linked, DateTimeOffset.UtcNow);
+        return new(headSha, treeSha, linked, _time.GetUtcNow());
     }
 
     private static bool TryGetCleanStatusHeadSha(string stdout, out string headSha)

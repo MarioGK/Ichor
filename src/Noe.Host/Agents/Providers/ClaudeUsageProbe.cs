@@ -24,7 +24,7 @@ public sealed record ClaudeUsageReport(IReadOnlyDictionary<string, WorkspaceRate
     public static readonly ClaudeUsageReport Empty = new(new Dictionary<string, WorkspaceRateWindow>(StringComparer.Ordinal), []);
 }
 
-public sealed class ClaudeUsageProbe
+public sealed class ClaudeUsageProbe : IDisposable
 {
     internal static readonly Uri UsageUri = new("https://api.anthropic.com/api/oauth/usage?cedar_ember=1&skip_spend=1");
     internal const string UserAgent = "claude-cli/2.1.280 (external, cli)";
@@ -37,6 +37,8 @@ public sealed class ClaudeUsageProbe
     private static readonly TimeSpan RequestTimeout = TimeSpan.FromSeconds(10);
     private static readonly TimeSpan ExpirySkew = TimeSpan.FromSeconds(30);
     private static readonly TimeSpan RenewalPause = TimeSpan.FromMinutes(5);
+    private static readonly TimeSpan FiveHours = TimeSpan.FromHours(5);
+    private static readonly TimeSpan SevenDays = TimeSpan.FromDays(7);
 
     private static readonly WorkspaceQuotaIssue NotSignedIn = new("claude", "Not signed in", true);
     private static readonly WorkspaceQuotaIssue SignInExpired = new("claude", "The sign-in expired and could not be renewed", true);
@@ -44,26 +46,35 @@ public sealed class ClaudeUsageProbe
     private static readonly WorkspaceQuotaIssue Busy = new("claude", "Claude is limiting usage checks right now", false);
     private static readonly WorkspaceQuotaIssue NoAnswer = new("claude", "Claude did not answer the usage check", false);
 
-    private static readonly Lazy<SocketsHttpHandler> s_sharedHandler = new(() => new SocketsHttpHandler
-    {
-        AllowAutoRedirect = false,
-        UseCookies = false,
-        PooledConnectionLifetime = TimeSpan.FromMinutes(10),
-        PooledConnectionIdleTimeout = TimeSpan.FromMinutes(2),
-        ConnectTimeout = TimeSpan.FromSeconds(10),
-        AutomaticDecompression = DecompressionMethods.All,
-    });
-
-    private static readonly (string Key, string Pool, string Window, TimeSpan Period)[] WindowDefs =
+    /// <summary>Unified Claude limit window definitions shared by the OAuth usage probe and CLI stream observer.</summary>
+    internal static readonly (string Key, string Pool, string Window, TimeSpan Period)[] WindowDefs =
     [
-        ("five_hour", "All models", "5-hour", TimeSpan.FromHours(5)),
-        ("seven_day", "All models", "7-day", TimeSpan.FromDays(7)),
-        ("seven_day_opus", "Opus", "7-day", TimeSpan.FromDays(7)),
-        ("seven_day_sonnet", "Sonnet", "7-day", TimeSpan.FromDays(7)),
-        ("seven_day_oauth_apps", "OAuth apps", "7-day", TimeSpan.FromDays(7)),
-        ("seven_day_cowork", "Cowork", "7-day", TimeSpan.FromDays(7)),
-        ("seven_day_overage_included", "Plan models", "7-day", TimeSpan.FromDays(7)),
+        ("five_hour", "All models", "5-hour", FiveHours),
+        ("seven_day", "All models", "7-day", SevenDays),
+        ("seven_day_opus", "Opus", "7-day", SevenDays),
+        ("seven_day_sonnet", "Sonnet", "7-day", SevenDays),
+        ("seven_day_oauth_apps", "OAuth apps", "7-day", SevenDays),
+        ("seven_day_cowork", "Cowork", "7-day", SevenDays),
+        ("seven_day_overage_included", "Plan models", "7-day", SevenDays),
     ];
+
+    internal static (string Pool, string Window, TimeSpan? Period)? TryGetWindow(string key)
+    {
+        if (string.Equals(key, "overage", StringComparison.Ordinal))
+        {
+            return ("Extra usage", "Overage", null);
+        }
+
+        foreach (var def in WindowDefs)
+        {
+            if (string.Equals(def.Key, key, StringComparison.Ordinal))
+            {
+                return (def.Pool, def.Window, def.Period);
+            }
+        }
+
+        return null;
+    }
 
     private readonly NativeCliAccountHomes _homes;
     private readonly HttpMessageInvoker _invoker;
@@ -94,8 +105,18 @@ public sealed class ClaudeUsageProbe
     {
         _renew = renew;
         _homes = homes;
-        _invoker = new HttpMessageInvoker(handler ?? s_sharedHandler.Value, disposeHandler: false);
+        _invoker = new HttpMessageInvoker(handler ?? NativeProviderHttpPool.Shared, disposeHandler: false);
         _clock = clock ?? TimeProvider.System;
+    }
+
+    public void Dispose()
+    {
+        _invoker.Dispose();
+        foreach (var account in _accounts.Values)
+        {
+            account.Gate.Dispose();
+        }
+        _accounts.Clear();
     }
 
     /// <summary>Windows keyed by Anthropic's limit type plus account notes, or an empty report without a usable sign-in.</summary>
@@ -104,7 +125,7 @@ public sealed class ClaudeUsageProbe
     {
         var requested = _clock.GetUtcNow();
         var account = _accounts.GetOrAdd((workspace, accountId ?? ""), static _ => new());
-        await account.Gate.WaitAsync(ct);
+        await account.Gate.WaitAsync(ct).ConfigureAwait(false);
         try
         {
             if (LoginFile(workspace, accountId) is not { } login)
@@ -126,7 +147,7 @@ public sealed class ClaudeUsageProbe
                 var expired = credentials.ExpiresAt is { } expires && expires <= now + ExpirySkew;
                 if (!expired)
                 {
-                    var (status, report) = await FetchAsync(credentials, ct);
+                    var (status, report) = await FetchAsync(credentials, ct).ConfigureAwait(false);
                     if (report is not null)
                     {
                         if (LoginFile(workspace, accountId) is null || File.GetLastWriteTimeUtc(login) != loginWrite) return ClaudeUsageReport.Empty;
@@ -145,7 +166,7 @@ public sealed class ClaudeUsageProbe
                 // One renewal at a time, and not again right away: a revoked sign-in cannot be renewed.
                 if (_renew is null || now - account.RenewedAt < RenewalPause) return LastGood(account, now, SignInExpired);
                 account.RenewedAt = now;
-                await _renew(workspace, accountId, ct);
+                await _renew(workspace, accountId, ct).ConfigureAwait(false);
                 if (LoginFile(workspace, accountId) is null) return ClaudeUsageReport.Empty with { Issue = NotSignedIn };
                 if (File.GetLastWriteTimeUtc(login) == loginWrite) return LastGood(account, now, SignInExpired);
                 loginWrite = File.GetLastWriteTimeUtc(login);
@@ -178,15 +199,16 @@ public sealed class ClaudeUsageProbe
         try
         {
             using var doc = JsonDocument.Parse(File.ReadAllBytes(path));
-            if (!doc.RootElement.TryGetProperty("claudeAiOauth", out var oauth) || oauth.ValueKind != JsonValueKind.Object ||
-                GetString(oauth, "accessToken") is not { Length: >= 20 and <= 4096 } token ||
+            var oauth = ProviderJson.Obj(doc.RootElement, "claudeAiOauth");
+            if (oauth.ValueKind != JsonValueKind.Object ||
+                ProviderJson.Str(oauth, "accessToken") is not { Length: >= 20 and <= 4096 } token ||
                 !token.All(c => c is > ' ' and <= '~'))
                 return null;
 
             DateTimeOffset? expires = oauth.TryGetProperty("expiresAt", out var exp) && exp.ValueKind == JsonValueKind.Number &&
                 exp.TryGetInt64(out var ms) && ms is > 0 and < 253402300799999
                 ? DateTimeOffset.FromUnixTimeMilliseconds(ms) : null;
-            return new(token, expires, Plan(GetString(oauth, "subscriptionType"), GetString(oauth, "rateLimitTier")));
+            return new(token, expires, Plan(ProviderJson.Str(oauth, "subscriptionType"), ProviderJson.Str(oauth, "rateLimitTier")));
         }
         catch (JsonException)
         {
@@ -216,25 +238,15 @@ public sealed class ClaudeUsageProbe
         timeout.CancelAfter(RequestTimeout);
         using var request = new HttpRequestMessage(HttpMethod.Get, UsageUri);
         request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", credentials.AccessToken);
-        request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
+        request.Headers.Accept.Add(NativeProviderHttp.JsonMediaType);
         request.Headers.TryAddWithoutValidation("User-Agent", UserAgent);
         request.Headers.TryAddWithoutValidation("anthropic-beta", OAuthBeta);
         try
         {
-            using var response = await _invoker.SendAsync(request, timeout.Token);
+            using var response = await _invoker.SendAsync(request, timeout.Token).ConfigureAwait(false);
             if (response.StatusCode != HttpStatusCode.OK) return (response.StatusCode, null);
-            if (response.Content.Headers.ContentLength is > MaxResponseBytes) return (response.StatusCode, null);
-            await using var stream = await response.Content.ReadAsStreamAsync(timeout.Token);
-            using var buffer = new MemoryStream();
-            var chunk = new byte[16 * 1024];
-            int read;
-            while ((read = await stream.ReadAsync(chunk, timeout.Token)) > 0)
-            {
-                if (buffer.Length + read > MaxResponseBytes) return (response.StatusCode, null);
-                buffer.Write(chunk, 0, read);
-            }
-            using var doc = JsonDocument.Parse(buffer.ToArray());
-            return (response.StatusCode, Parse(doc.RootElement, _clock.GetUtcNow(), credentials.Plan));
+            using var doc = await NativeProviderHttp.ReadBoundedJsonAsync(response, MaxResponseBytes, timeout.Token).ConfigureAwait(false);
+            return doc is null ? (response.StatusCode, null) : (response.StatusCode, Parse(doc.RootElement, _clock.GetUtcNow(), credentials.Plan));
         }
         catch (Exception ex) when (ex is HttpRequestException or JsonException or IOException ||
                                    (ex is OperationCanceledException && !ct.IsCancellationRequested))
@@ -250,21 +262,23 @@ public sealed class ClaudeUsageProbe
         var windows = new Dictionary<string, WorkspaceRateWindow>(StringComparer.Ordinal);
         foreach (var (key, pool, label, period) in WindowDefs)
         {
-            if (!usage.TryGetProperty(key, out var entry) || entry.ValueKind != JsonValueKind.Object ||
-                Number(entry, "utilization") is not { } used)
+            var entry = ProviderJson.Obj(usage, key);
+            if (entry.ValueKind != JsonValueKind.Object || ProviderJson.Double(entry, "utilization") is not { } used)
                 continue;
-            var resets = Time(entry, "resets_at");
+            var resets = ProviderJson.Time(entry, "resets_at");
             if (resets is { } r && r <= observedAt) resets = null;
             windows[key] = new("claude", pool, label, Math.Clamp(used, 0, 100), resets, observedAt, period, plan);
         }
 
         ReadLimitRows(usage, windows, observedAt, plan);
 
-        if (usage.TryGetProperty("extra_usage", out var extra) && extra.ValueKind == JsonValueKind.Object &&
+        var extra = ProviderJson.Obj(usage, "extra_usage");
+        if (extra.ValueKind == JsonValueKind.Object &&
             extra.TryGetProperty("is_enabled", out var enabled) && enabled.ValueKind == JsonValueKind.True &&
-            Number(extra, "utilization") is { } extraUsed)
+            ProviderJson.Double(extra, "utilization") is { } extraUsed)
         {
-            var label = Number(extra, "used_credits") is { } spent && Number(extra, "monthly_limit") is { } limit && limit > 0
+            var label = ProviderJson.Double(extra, "used_credits") is { } spent &&
+                        ProviderJson.Double(extra, "monthly_limit") is { } limit && limit > 0
                 ? $"Overage ({Usd(spent)} of {Usd(limit)})"
                 : "Overage";
             windows["overage"] = new("claude", "Extra usage", label, Math.Clamp(extraUsed, 0, 100), null, observedAt, null, plan);
@@ -283,17 +297,17 @@ public sealed class ClaudeUsageProbe
         if (!usage.TryGetProperty("limits", out var rows) || rows.ValueKind != JsonValueKind.Array) return;
         foreach (var row in rows.EnumerateArray().Take(16))
         {
-            if (row.ValueKind != JsonValueKind.Object || Number(row, "percent") is not { } used) continue;
-            (string Key, string Pool, string Window, TimeSpan Period)? target = GetString(row, "kind") switch
+            if (row.ValueKind != JsonValueKind.Object || ProviderJson.Double(row, "percent") is not { } used) continue;
+            (string Key, string Pool, string Window, TimeSpan Period)? target = ProviderJson.Str(row, "kind") switch
             {
-                "session" => ("five_hour", "All models", "5-hour", TimeSpan.FromHours(5)),
-                "weekly_all" => ("seven_day", "All models", "7-day", TimeSpan.FromDays(7)),
+                "session" => ("five_hour", "All models", "5-hour", FiveHours),
+                "weekly_all" => ("seven_day", "All models", "7-day", SevenDays),
                 "weekly_scoped" when ScopeName(row) is { } name =>
-                    ("seven_day_" + name.ToLowerInvariant(), name, "7-day", TimeSpan.FromDays(7)),
+                    ("seven_day_" + name.ToLowerInvariant(), name, "7-day", SevenDays),
                 _ => null
             };
             if (target is not { } t || windows.ContainsKey(t.Key)) continue;
-            var resets = Time(row, "resets_at");
+            var resets = ProviderJson.Time(row, "resets_at");
             if (resets is { } r && r <= observedAt) resets = null;
             windows[t.Key] = new("claude", t.Pool, t.Window, Math.Clamp(used, 0, 100), resets, observedAt, t.Period, plan);
         }
@@ -301,8 +315,9 @@ public sealed class ClaudeUsageProbe
 
     private static string? ScopeName(JsonElement row)
     {
-        if (!row.TryGetProperty("scope", out var scope) || scope.ValueKind != JsonValueKind.Object ||
-            !scope.TryGetProperty("model", out var model) || GetString(model, "display_name") is not { } name)
+        var scope = ProviderJson.Obj(row, "scope");
+        var model = ProviderJson.Obj(scope, "model");
+        if (ProviderJson.Str(model, "display_name") is not { } name)
             return null;
         name = name.Trim();
         return name.Length is > 0 and <= 40 && !name.Any(char.IsControl) ? name : null;
@@ -311,7 +326,8 @@ public sealed class ClaudeUsageProbe
     /// <summary>Weekly reset grants (<c>cedar_ember</c>): one-off resets the account can still use.</summary>
     private static IReadOnlyList<WorkspaceQuotaNote> ResetGrants(JsonElement usage)
     {
-        if (!usage.TryGetProperty("cedar_ember", out var cedar) || cedar.ValueKind != JsonValueKind.Object ||
+        var cedar = ProviderJson.Obj(usage, "cedar_ember");
+        if (cedar.ValueKind != JsonValueKind.Object ||
             !cedar.TryGetProperty("eligible", out var eligible) || eligible.ValueKind != JsonValueKind.True ||
             !cedar.TryGetProperty("grants", out var grants) || grants.ValueKind != JsonValueKind.Array)
             return [];
@@ -320,14 +336,14 @@ public sealed class ClaudeUsageProbe
         var details = new List<string>();
         foreach (var grant in grants.EnumerateArray().Take(16))
         {
-            if (grant.ValueKind != JsonValueKind.Object || Number(grant, "resets_left") is not { } count || count < 1 || count > 1000)
+            if (grant.ValueKind != JsonValueKind.Object || ProviderJson.Double(grant, "resets_left") is not { } count || count < 1 || count > 1000)
                 continue;
             var n = (int)count;
             left += n;
-            var ends = Time(grant, "ends_at");
+            var ends = ProviderJson.Time(grant, "ends_at");
             if (ends is { } e && (soonest is null || e < soonest)) soonest = e;
-            var label = GetString(grant, "label") is { Length: > 0 and <= 80 } text && !text.Any(char.IsControl) ? text.Trim() : "Reset grant";
-            var total = Number(grant, "resets_total") is { } t && t >= n && t <= 1000 ? $" of {(int)t}" : "";
+            var label = ProviderJson.Str(grant, "label") is { Length: > 0 and <= 80 } text && !text.Any(char.IsControl) ? text.Trim() : "Reset grant";
+            var total = ProviderJson.Double(grant, "resets_total") is { } t && t >= n && t <= 1000 ? $" of {(int)t}" : "";
             details.Add($"{label}: {n}{total} left" + (ends is { } end ? $", ends {end:MMM d, HH:mm} UTC" : ""));
         }
         return left == 0 ? [] :
@@ -344,17 +360,4 @@ public sealed class ClaudeUsageProbe
             ? dollars.ToString("0", CultureInfo.InvariantCulture)
             : dollars.ToString("0.00", CultureInfo.InvariantCulture));
     }
-
-    private static double? Number(JsonElement row, string key) =>
-        row.TryGetProperty(key, out var value) && value.ValueKind == JsonValueKind.Number &&
-        value.TryGetDouble(out var number) && double.IsFinite(number) ? number : null;
-
-    private static DateTimeOffset? Time(JsonElement row, string key) =>
-        GetString(row, key) is { } text &&
-        DateTimeOffset.TryParse(text, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var at)
-            ? at.ToUniversalTime() : null;
-
-    private static string? GetString(JsonElement row, string key) =>
-        row.ValueKind == JsonValueKind.Object && row.TryGetProperty(key, out var value) &&
-        value.ValueKind == JsonValueKind.String ? value.GetString() : null;
 }

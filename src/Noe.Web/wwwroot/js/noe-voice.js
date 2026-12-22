@@ -1,6 +1,7 @@
-// Keep the composer's indicators, draft handling and result normalization in the UI bridge.
-import { bindComposer, unbindComposer, clearDraft, voiceProbe, voiceStart, voiceStop, voiceCancel } from "./noe-ui.js";
-export { bindComposer, unbindComposer, clearDraft, voiceProbe, voiceStart, voiceStop, voiceCancel };
+// Voice capture (1. Model Audio -> 2. Browser STT -> 3. HomeLab STT proxy) and session indicators.
+// Imports composer helpers from the leaf noe-composer.js module (zero circular import with noe-ui.js).
+import { bindComposer, unbindComposer, clearDraft } from "./noe-composer.js";
+export { bindComposer, unbindComposer, clearDraft };
 
 // Tier numbers match VoiceInputTier.
 const native = 1, browser = 2, proxy = 3;
@@ -8,6 +9,8 @@ const formats = ["audio/webm;codecs=opus", "audio/ogg;codecs=opus", "audio/mp4"]
 const extensions = { "audio/webm": "webm", "audio/ogg": "ogg", "audio/mp4": "m4a", "audio/wav": "wav", "audio/mpeg": "mp3" };
 const speechApi = () => globalThis.SpeechRecognition || globalThis.webkitSpeechRecognition;
 let current;
+let voiceSession = null;
+const indicatorBuffer = new Uint8Array(1024);
 
 export function getBrowserCapabilities() {
     const recorder = globalThis.MediaRecorder;
@@ -79,7 +82,7 @@ function abortSpeech(s) {
     s.recognition = null;
 }
 
-// noe-ui passes a single options object. Also support the original (dotNetRef, options) API.
+// Supports both a single options object and the original (dotNetRef, options) signature.
 export async function startRecording(refOrOptions, options) {
     if (current) throw new Error("recording_in_progress");
     const capabilities = getBrowserCapabilities();
@@ -223,6 +226,150 @@ export function cancelRecording() {
     abortSpeech(s);
     try { if (s.recorder && s.recorder.state !== "inactive") s.recorder.stop(); }
     finally { release(s); }
+}
+
+// ---------------------------------------------------------------------------- composer voice session
+
+function formatElapsedSeconds(total) {
+    const m = Math.floor(total / 60);
+    const s = String(total % 60).padStart(2, "0");
+    return `${m}:${s}`;
+}
+
+function startIndicators(session, meterEl, timerEl) {
+    const started = performance.now();
+    let lastSec = -1;
+    const tick = () => {
+        if (voiceSession !== session) return;
+        if (timerEl) {
+            const sec = Math.max(0, Math.floor((performance.now() - started) / 1000));
+            if (sec !== lastSec) {
+                lastSec = sec;
+                timerEl.textContent = formatElapsedSeconds(sec);
+            }
+        }
+        if (meterEl && session.analyser) {
+            const size = Math.min(indicatorBuffer.length, session.analyser.fftSize || indicatorBuffer.length);
+            const data = size === indicatorBuffer.length ? indicatorBuffer : indicatorBuffer.subarray(0, size);
+            session.analyser.getByteTimeDomainData(data);
+            let sum = 0;
+            for (let i = 0; i < data.length; i++) {
+                const v = (data[i] - 128) / 128;
+                sum += v * v;
+            }
+            const rms = Math.sqrt(sum / data.length);
+            session.level = Math.max(rms, session.level * 0.85);
+            const pct = Math.min(100, Math.round(session.level * 260));
+            meterEl.style.setProperty("--noe-level", `${pct}%`);
+            meterEl.setAttribute("aria-valuenow", String(pct));
+        } else if (meterEl && typeof session.level === "number") {
+            meterEl.style.setProperty("--noe-level", `${Math.min(100, Math.round(session.level * 100))}%`);
+        }
+        session.raf = requestAnimationFrame(tick);
+    };
+    session.raf = requestAnimationFrame(tick);
+    session.started = started;
+}
+
+function stopIndicators(session) {
+    if (session.raf) cancelAnimationFrame(session.raf);
+    session.meter?.style.removeProperty("--noe-level");
+    if (session.timer) session.timer.textContent = "";
+}
+
+function normalizeResult(raw, tier, session) {
+    if (!raw) return { kind: "none", tier, error: "No audio was captured." };
+    if (raw.error) return { kind: "none", tier, error: String(raw.error) };
+    const text = raw.text ?? raw.transcript ?? null;
+    const snippet = raw.snippet ?? null;
+    let playbackUrl = raw.playbackUrl ?? snippet?.playbackUrl ?? null;
+    if (!playbackUrl && raw.blob instanceof Blob) playbackUrl = URL.createObjectURL(raw.blob);
+    const kind = raw.kind ?? (tier === 1 && playbackUrl ? "audio" : text ? "text" : "none");
+    return {
+        kind,
+        tier: Number(raw.tier ?? tier),
+        text,
+        playbackUrl,
+        snippetId: raw.snippetId ?? snippet?.snippetId ?? null,
+        mediaType: raw.mediaType ?? snippet?.mediaType ?? raw.blob?.type ?? null,
+        sizeBytes: Number(raw.sizeBytes ?? snippet?.sizeBytes ?? raw.blob?.size ?? 0),
+        durationSeconds: raw.durationSeconds ?? snippet?.durationSeconds ?? (session ? (performance.now() - session.started) / 1000 : null),
+        error: null,
+    };
+}
+
+export async function voiceProbe() {
+    const caps = getBrowserCapabilities();
+    return {
+        speechRecognition: Boolean(caps.speechRecognition),
+        mediaRecorder: Boolean(caps.mediaRecorder),
+        secureContext: Boolean(caps.secureContext),
+    };
+}
+
+export async function voiceStart(dotnetRef, options) {
+    if (voiceSession) await voiceCancel();
+    const opts = options ?? {};
+    const tier = Number(opts.tier ?? 0);
+    if (tier < 1 || tier > 3) return false;
+    const maxAudioBytes = opts.maxAudioBytes ?? opts.maxBytes;
+    const session = {
+        tier, dotnetRef, meter: opts.meter, timer: opts.timer, level: 0,
+        maxBytes: maxAudioBytes, proxyAvailable: opts.proxyAvailable, threadId: opts.threadId, owner: opts.owner
+    };
+    voiceSession = session;
+    try {
+        const started = await startRecording({
+            tier,
+            threadId: opts.threadId,
+            maxAudioBytes,
+            proxyAvailable: opts.proxyAvailable,
+            homeLabProxyConfigured: opts.proxyAvailable,
+            onLevel: (rms) => {
+                session.level = Number(rms) || 0;
+            },
+            onEnd: (raw) => {
+                if (voiceSession !== session) return;
+                stopIndicators(session);
+                voiceSession = null;
+                dotnetRef?.invokeMethodAsync("OnVoiceEnded", normalizeResult(raw, tier, session)).catch(() => {});
+            },
+        });
+        if (!started || voiceSession !== session) {
+            if (voiceSession === session) voiceSession = null;
+            return false;
+        }
+        startIndicators(session, session.meter, session.timer);
+        return true;
+    } catch {
+        if (voiceSession === session) voiceSession = null;
+        return false;
+    }
+}
+
+export async function voiceStop() {
+    const session = voiceSession;
+    if (!session) return null;
+    voiceSession = null;
+    stopIndicators(session);
+    try {
+        return normalizeResult(await stopRecording(), session.tier, session);
+    } catch (error) {
+        return { kind: "none", tier: session.tier, error: String(error?.message ?? error ?? "Voice input failed") };
+    }
+}
+
+export async function voiceCancel(owner) {
+    const session = voiceSession;
+    if (owner && session?.owner !== owner) return;
+    voiceSession = null;
+    if (!session) return;
+    stopIndicators(session);
+    try {
+        cancelRecording();
+    } catch {
+        // Cancellation is best effort.
+    }
 }
 
 if (typeof window !== "undefined") {

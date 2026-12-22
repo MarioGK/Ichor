@@ -1,5 +1,7 @@
 using System.Collections.Concurrent;
 using System.Collections.Immutable;
+using System.Diagnostics.CodeAnalysis;
+using System.Net;
 using Noe.Abstractions.Policy;
 using Noe.Contracts.Policy;
 using Noe.Policy.Engine;
@@ -14,121 +16,6 @@ namespace Noe.Policy.Service;
 /// </summary>
 public sealed class NoePolicyEngine : IPolicyEngine
 {
-    /// <summary>
-    /// Matched case-insensitively against both the full capability key and its base name (the part before any
-    /// <c>:qualifier</c>), so <c>Secret.Reveal</c> or <c>secret.reveal:db_password</c> still require step-up. Use
-    /// <see cref="IsStepUpCapability"/> rather than reading this set directly (R-REAUDITLAST H1).
-    /// </summary>
-    private static readonly ImmutableHashSet<string> StepUpCapabilities = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
-    {
-        "authority.recover",
-        "authority.transfer",
-        "secret.rotate",
-        "secret.reveal",
-        "peer.revoke",
-        "peer.retire",
-        "policy.unfreeze",
-        "policy.edit",
-        "ledger.resolve",
-        "member.role.set",
-    }.ToImmutableHashSet(StringComparer.OrdinalIgnoreCase);
-
-    /// <summary>Instance-wide capability prefixes: the authority term and the peer fleet (R-RET15A M3).</summary>
-    private static readonly ImmutableArray<string> InstanceLevelPrefixes = ["authority.", "peer."];
-
-    /// <summary>Instance-wide capabilities, matched like <see cref="StepUpCapabilities"/> (R-RET15A M3).</summary>
-    private static readonly ImmutableHashSet<string> InstanceLevelExact = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
-    {
-        "secret.rotate",
-    }.ToImmutableHashSet(StringComparer.OrdinalIgnoreCase);
-
-    private static readonly ImmutableHashSet<string> CollaboratorDeniedPrefixes = new HashSet<string>(StringComparer.Ordinal)
-    {
-        "authority.",
-        "peer.",
-        "member.",
-        "credential.",
-        "vault.",
-        "policy.",
-        "invite.",
-    }.ToImmutableHashSet(StringComparer.Ordinal);
-
-    private static readonly ImmutableHashSet<string> CollaboratorAllowedExact = new HashSet<string>(StringComparer.Ordinal)
-    {
-        "secret.write",
-        "needs_you.claim",
-        "needs_you.answer",
-        "needs_you.release",
-        "drive.propose",
-        "merge.request",
-        "gates.run",
-    }.ToImmutableHashSet(StringComparer.Ordinal);
-
-    private static readonly ImmutableHashSet<string> CollaboratorAllowedPrefixes = new HashSet<string>(StringComparer.Ordinal)
-    {
-        "project.",
-        "workspace.",
-        "thread.",
-        "run.",
-        "chat.",
-        "aside.",
-        "notes.",
-        "drive.read",
-        "dispatch:",
-        "bot.",
-        "github.comment",
-        "github.label",
-        "github.check",
-    }.ToImmutableHashSet(StringComparer.Ordinal);
-
-    private static readonly ImmutableHashSet<string> ViewerDeniedPrefixes = new HashSet<string>(StringComparer.Ordinal)
-    {
-        "secret.",
-        "vault.",
-        "credential.",
-        "authority.",
-        "peer.",
-        "policy.",
-        "member.",
-        "invite.",
-        "merge.",
-    }.ToImmutableHashSet(StringComparer.Ordinal);
-
-    private static readonly ImmutableHashSet<string> WorkerAllowedCapabilities = new HashSet<string>(StringComparer.Ordinal)
-    {
-        "run.execute",
-        "thread.execute",
-        "journal.append",
-        "evidence.submit",
-        "gates.run",
-        "credential.assigned_provider",
-        "credential.execution_grant",
-        "provider.grant",
-    }.ToImmutableHashSet(StringComparer.Ordinal);
-
-    private static readonly ImmutableHashSet<string> SandboxAllowedCapabilities = new HashSet<string>(StringComparer.Ordinal)
-    {
-        "run.execute",
-        "journal.append",
-        "evidence.submit",
-        "gates.run",
-        "credential.execution_grant",
-    }.ToImmutableHashSet(StringComparer.Ordinal);
-
-    private static readonly ImmutableHashSet<string> SpecialistAllowedCapabilities = new HashSet<string>(StringComparer.Ordinal)
-    {
-        "run.execute",
-        "gates.run",
-        "journal.append",
-        "evidence.submit",
-        "notes.read",
-        "drive.read",
-        "drive.propose",
-        "bot.askUser",
-        "bot.postSummary",
-        "merge.request",
-    }.ToImmutableHashSet(StringComparer.Ordinal);
-
     private readonly ITrustedPolicySource _policySource;
     private readonly IAdminPolicyStore _adminStore;
     private readonly IHandlerManifestStore _handlerStore;
@@ -139,7 +26,8 @@ public sealed class NoePolicyEngine : IPolicyEngine
     private readonly TimeProvider _timeProvider;
     private readonly PolicyEngineOptions _options;
 
-    private readonly ConcurrentDictionary<PolicyCacheKey, EffectivePolicyEntry> _cache = new();
+    private readonly BoundedLruCache<PolicyCacheKey, EffectivePolicyEntry> _cache;
+    private readonly BoundedLruCache<OutboundGuardCacheKey, ScopedOutboundGuards> _outboundGuardCache;
     private readonly ConcurrentDictionary<ProjectId, EffectivePolicyEntry> _latestByProject = new();
 
     public NoePolicyEngine(
@@ -169,6 +57,12 @@ public sealed class NoePolicyEngine : IPolicyEngine
         _dnsResolver = dnsResolver ?? SystemDnsResolver.Instance;
         _timeProvider = timeProvider ?? TimeProvider.System;
         _options = options ?? new PolicyEngineOptions();
+
+        var maxCacheEntries = _options.MaxCacheEntries > 0
+            ? _options.MaxCacheEntries
+            : PolicyEngineOptions.DefaultMaxCacheEntries;
+        _cache = new BoundedLruCache<PolicyCacheKey, EffectivePolicyEntry>(maxCacheEntries);
+        _outboundGuardCache = new BoundedLruCache<OutboundGuardCacheKey, ScopedOutboundGuards>(maxCacheEntries);
     }
 
     public async ValueTask<PolicySnapshot> GetEffectiveAsync(
@@ -197,13 +91,15 @@ public sealed class NoePolicyEngine : IPolicyEngine
 
         return principal.Kind switch
         {
-            PrincipalKind.User => AuthorizeUser(principal, capKey, resource),
-            PrincipalKind.Peer => AuthorizePeer(principal, capKey),
+            PrincipalKind.User => PrincipalAuthorizationEvaluator.AuthorizeUser(
+                principal, capKey, resource, _timeProvider, _options.StepUpWindow),
+            PrincipalKind.Peer => PrincipalAuthorizationEvaluator.AuthorizePeer(
+                principal, capKey, _timeProvider, _options.StepUpWindow),
             PrincipalKind.Handler => principal.HandlerVersionId is { } handlerVersion
                 ? await AuthorizeHandlerAsync(handlerVersion, capability, resource, ct).ConfigureAwait(false)
                 : new Decision(false, "Handler principal is missing HandlerVersionId."),
-            PrincipalKind.System => AuthorizeSystem(capKey),
-            PrincipalKind.Specialist => AuthorizeSpecialist(principal, capKey),
+            PrincipalKind.System => PrincipalAuthorizationEvaluator.AuthorizeSystem(capKey),
+            PrincipalKind.Specialist => PrincipalAuthorizationEvaluator.AuthorizeSpecialist(principal, capKey),
             PrincipalKind.External => new Decision(
                 false,
                 $"External principals cannot exercise capability '{capKey}' (§7.3)."),
@@ -366,7 +262,7 @@ public sealed class NoePolicyEngine : IPolicyEngine
                 $"Execution grant TTL must be positive and at most {PeerCredentialTierGuard.MaxSandboxGrantTtl.TotalHours}h (requested {request.RequestedTtl}).");
         }
 
-        var tier = MapPeerTier(trustLevel.Value);
+        var tier = PrincipalAuthorizationEvaluator.MapPeerTier(trustLevel.Value);
         var scope = new ExecutionGrantScope(
             request.ProjectId.Value,
             request.ProviderInstanceId.Value,
@@ -381,7 +277,7 @@ public sealed class NoePolicyEngine : IPolicyEngine
             }
 
             var capKey = PolicyTomlParser.FormatCapability(capability);
-            var credentialKind = MapToGrantCredentialKind(capKey);
+            var credentialKind = PrincipalAuthorizationEvaluator.MapToGrantCredentialKind(capKey);
             var guardDecision = PeerCredentialTierGuard.Evaluate(
                 new CredentialAccessRequest(tier, credentialKind, scope, request.RequestedTtl));
 
@@ -442,17 +338,13 @@ public sealed class NoePolicyEngine : IPolicyEngine
             return new OutboundDecision(false, $"Handler '{record.HandlerId.Value}' lacks HttpFetch capability.", StripSecretHeaders: true, ResolvedAddresses: []);
         }
 
-        var allowlist = await ResolveOutboundAllowlistAsync(record, ct).ConfigureAwait(false);
-        if (allowlist.Count == 0)
+        var guards = await ResolveOutboundGuardsAsync(record, ct).ConfigureAwait(false);
+        if (guards.IsEmpty)
         {
             return new OutboundDecision(false, "No outbound destinations are allowlisted for this handler.", StripSecretHeaders: true, ResolvedAddresses: []);
         }
 
-        var schemeFiltered = allowlist
-            .Where(d => string.Equals(d.Scheme, destination.Scheme, StringComparison.OrdinalIgnoreCase))
-            .ToArray();
-
-        if (schemeFiltered.Length == 0)
+        if (!guards.TryGetGuard(destination.Scheme, out var guard))
         {
             return new OutboundDecision(
                 false,
@@ -461,25 +353,12 @@ public sealed class NoePolicyEngine : IPolicyEngine
                 ResolvedAddresses: []);
         }
 
-        var entries = schemeFiltered.Select(d => new SsrfAllowlistEntry(
-            d.Host,
-            port: d.Port,
-            requireHttps: string.Equals(d.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase),
-            allowRawIp: false,
-            allowCgnat: _options.AllowCgnatOutbound));
-
-        var guard = new SsrfOutboundGuard(
-            entries,
-            _dnsResolver,
-            _options.AllowCgnatOutbound,
-            _options.MaxOutboundRedirects);
-
         var check = await guard.ValidateAsync(destination, ct).ConfigureAwait(false);
         return new OutboundDecision(
             Allowed: check.IsAllowed,
             Reason: check.IsAllowed ? "Allowed." : (check.Detail ?? check.Reason.ToString()),
             StripSecretHeaders: check.StripSecretHeaders,
-            ResolvedAddresses: check.ResolvedAddresses.Select(ip => ip.ToString()).ToArray());
+            ResolvedAddresses: FormatResolvedAddresses(check.ResolvedAddresses));
     }
 
     private async ValueTask<EffectivePolicyEntry> GetEffectiveEntryAsync(
@@ -490,7 +369,7 @@ public sealed class NoePolicyEngine : IPolicyEngine
         var admin = await _adminStore.GetOverrideAsync(project, ct).ConfigureAwait(false);
         var cacheKey = new PolicyCacheKey(project, trustedBase, admin.Version);
 
-        if (_cache.TryGetValue(cacheKey, out var cached))
+        if (_cache.TryGet(cacheKey, out var cached))
         {
             _latestByProject[project] = cached;
             return cached;
@@ -537,7 +416,7 @@ public sealed class NoePolicyEngine : IPolicyEngine
             TrustGroup: effectiveTrustGroup);
 
         var entry = new EffectivePolicyEntry(snapshot, doc, admin, evaluator);
-        _cache[cacheKey] = entry;
+        _cache.Set(cacheKey, entry);
         _latestByProject[project] = entry;
         return entry;
     }
@@ -587,278 +466,76 @@ public sealed class NoePolicyEngine : IPolicyEngine
         return [];
     }
 
-    private async ValueTask<IReadOnlyList<OutboundDestination>> ResolveOutboundAllowlistAsync(
+    private async ValueTask<CompiledOutboundGuards> ResolveOutboundGuardsAsync(
         HandlerManifestRecord record,
         CancellationToken ct)
     {
         var admin = await _adminStore.GetOverrideAsync(record.ProjectId, ct).ConfigureAwait(false);
-        var baseList = _latestByProject.TryGetValue(record.ProjectId, out var latest)
-            ? latest.Document.Handlers.OutboundAllowlist
-            : [];
+        var hasLatest = _latestByProject.TryGetValue(record.ProjectId, out var latest);
 
-        var merged = MergeOutboundAllowlists(baseList, admin.OutboundAllowlistAdditions);
-        if (record.OutboundAllowlistIds is { } allowedIds)
+        // Fast path: reuse compiled per-scheme guards cached directly on the active EffectivePolicyEntry.
+        if (hasLatest &&
+            latest is not null &&
+            latest.AdminOverride.Version == admin.Version &&
+            record.OutboundAllowlistIds is null)
         {
-            return merged.Where(d => allowedIds.Contains(d.AllowlistId)).ToArray();
+            return latest.GetOrBuildOutboundGuards(
+                _dnsResolver,
+                _options.AllowCgnatOutbound,
+                _options.MaxOutboundRedirects);
         }
 
-        return merged;
+        var cacheKey = new OutboundGuardCacheKey(
+            record.ProjectId,
+            hasLatest && latest is not null ? latest.Snapshot.TrustedBase : default,
+            admin.Version,
+            record.OutboundAllowlistIds is null ? default : record.VersionId);
+
+        if (_outboundGuardCache.TryGet(cacheKey, out var cached) &&
+            ReferenceEquals(cached.AllowedIds, record.OutboundAllowlistIds))
+        {
+            return cached.Guards;
+        }
+
+        IReadOnlyList<OutboundDestination> effective;
+        if (hasLatest && latest is not null && latest.AdminOverride.Version == admin.Version)
+        {
+            effective = latest.Snapshot.OutboundAllowlist;
+        }
+        else
+        {
+            var baseList = hasLatest && latest is not null
+                ? latest.Document.Handlers.OutboundAllowlist
+                : [];
+            effective = MergeOutboundAllowlists(baseList, admin.OutboundAllowlistAdditions);
+        }
+
+        var compiled = CompiledOutboundGuards.Build(
+            effective,
+            record.OutboundAllowlistIds,
+            _dnsResolver,
+            _options.AllowCgnatOutbound,
+            _options.MaxOutboundRedirects);
+
+        _outboundGuardCache.Set(cacheKey, new ScopedOutboundGuards(record.OutboundAllowlistIds, compiled));
+        return compiled;
     }
 
-    private Decision AuthorizeUser(Principal principal, string capKey, ResourceRef resource)
+    private static string[] FormatResolvedAddresses(ImmutableArray<IPAddress> addresses)
     {
-        if (principal.WorkspaceRole is not { } role)
+        if (addresses.IsDefaultOrEmpty)
         {
-            return new Decision(false, "User principal is missing WorkspaceRole.");
+            return [];
         }
 
-        // A workspace role means nothing without its workspace: a role carried by a principal resolved for no
-        // workspace grants nothing, even on resources that name none (R-RET15A M3).
-        if (!principal.IsInstanceAdmin && (principal.WorkspaceId is not { } principalWorkspace || principalWorkspace == default))
+        var formatted = new string[addresses.Length];
+        for (var i = 0; i < addresses.Length; i++)
         {
-            return new Decision(false, $"User principal has WorkspaceRole '{role}' but no workspace, so it cannot exercise '{capKey}'.");
+            formatted[i] = addresses[i].ToString();
         }
 
-        // A workspace role means nothing outside its workspace. Only an instance administrator crosses workspaces.
-        if (resource.WorkspaceId is { } resourceWorkspace && !principal.IsInWorkspace(resourceWorkspace))
-        {
-            return new Decision(false, $"User principal is not scoped to workspace '{resourceWorkspace.Value}' for '{capKey}'.");
-        }
-
-        // Instance-level operations on a resource that belongs to no workspace (the authority term, the peer fleet,
-        // vault key rotation, instance credentials) are not any workspace owner's to perform (R-RET15A M3).
-        if (resource.WorkspaceId is null && !principal.IsInstanceAdmin && IsInstanceLevelCapability(capKey))
-        {
-            return new Decision(false, $"Only an instance administrator may exercise instance-level '{capKey}'.");
-        }
-
-        if (IsStepUpCapability(capKey))
-        {
-            if (role != WorkspaceRole.Owner)
-            {
-                return new Decision(false, $"Only workspace owners may perform '{capKey}'.");
-            }
-
-            if (!IsStepUpValid(principal.StepUpVerifiedAt))
-            {
-                return new Decision(
-                    Allowed: false,
-                    Reason: $"Step-up authentication within {_options.StepUpWindow.TotalMinutes:0} minutes is required for '{capKey}'.",
-                    RequiresStepUp: true);
-            }
-
-            return new Decision(true, $"Owner step-up verified for '{capKey}'.");
-        }
-
-        return role switch
-        {
-            WorkspaceRole.Owner => new Decision(true, $"Owner permitted for '{capKey}'."),
-            WorkspaceRole.Collaborator => AuthorizeCollaborator(capKey),
-            WorkspaceRole.Viewer => AuthorizeViewer(capKey),
-            _ => new Decision(false, $"Unknown workspace role '{role}'."),
-        };
+        return formatted;
     }
-
-    /// <summary>
-    /// Capabilities that act on the whole instance rather than one workspace: everything under
-    /// <see cref="InstanceLevelPrefixes"/>, the exact keys in <see cref="InstanceLevelExact"/>, and the instance
-    /// admin credentials (vault master key, GitHub App key, Agent37 and NetBird admin keys).
-    /// </summary>
-    private static bool IsInstanceLevelCapability(string capKey) =>
-        InstanceLevelExact.Contains(capKey.Trim())
-        || InstanceLevelExact.Contains(CapabilityBaseName(capKey))
-        || InstanceLevelPrefixes.Any(p => capKey.TrimStart().StartsWith(p, StringComparison.OrdinalIgnoreCase))
-        || (TryMapAdminCredentialKind(capKey, out var kind) && kind != CredentialKind.AssignedProjectProviderGrant);
-
-    /// <summary>
-    /// The capability name without its <c>:qualifier</c> and surrounding whitespace. Deny-side checks (step-up,
-    /// instance-level, admin credentials, role deny prefixes) match it case-insensitively so qualifying or re-casing a
-    /// privileged capability cannot slip past them; allow-side lists keep exact matching and so fail closed.
-    /// </summary>
-    private static string CapabilityBaseName(string capKey)
-    {
-        var separator = capKey.IndexOf(':', StringComparison.Ordinal);
-        return (separator < 0 ? capKey : capKey[..separator]).Trim();
-    }
-
-    private static bool IsStepUpCapability(string capKey) =>
-        StepUpCapabilities.Contains(capKey.Trim()) || StepUpCapabilities.Contains(CapabilityBaseName(capKey));
-
-    private static bool StartsWithAny(ImmutableHashSet<string> prefixes, string capKey)
-    {
-        var trimmed = capKey.TrimStart();
-        return prefixes.Any(p => trimmed.StartsWith(p, StringComparison.OrdinalIgnoreCase));
-    }
-
-    private static Decision AuthorizeCollaborator(string capKey)
-    {
-        if (StartsWithAny(CollaboratorDeniedPrefixes, capKey))
-        {
-            return new Decision(false, $"Collaborators cannot exercise '{capKey}'.");
-        }
-
-        if (CollaboratorAllowedExact.Contains(capKey) ||
-            CollaboratorAllowedPrefixes.Any(p => capKey.StartsWith(p, StringComparison.Ordinal)))
-        {
-            return new Decision(true, $"Collaborator permitted for '{capKey}'.");
-        }
-
-        return new Decision(false, $"Capability '{capKey}' is not granted to collaborators.");
-    }
-
-    private static Decision AuthorizeViewer(string capKey)
-    {
-        if (StartsWithAny(ViewerDeniedPrefixes, capKey))
-        {
-            return new Decision(false, $"Viewers cannot exercise '{capKey}'.");
-        }
-
-        var isReadOnly = capKey.EndsWith(".read", StringComparison.Ordinal)
-            || capKey.EndsWith(".list", StringComparison.Ordinal)
-            || capKey.EndsWith(".view", StringComparison.Ordinal)
-            || capKey.EndsWith(".get", StringComparison.Ordinal);
-
-        return isReadOnly
-            ? new Decision(true, $"Viewer read-only access permitted for '{capKey}'.")
-            : new Decision(false, $"Viewers have read-only access and cannot exercise '{capKey}'.");
-    }
-
-    private Decision AuthorizePeer(Principal principal, string capKey)
-    {
-        if (principal.PeerTrustLevel is not { } trustLevel)
-        {
-            return new Decision(false, "Peer principal is missing PeerTrustLevel.");
-        }
-
-        var tier = MapPeerTier(trustLevel);
-
-        if (TryMapAdminCredentialKind(capKey, out var credentialKind))
-        {
-            var guard = PeerCredentialTierGuard.Evaluate(tier, credentialKind);
-            return new Decision(guard.IsAllowed, guard.Reason);
-        }
-
-        if (IsStepUpCapability(capKey))
-        {
-            if (trustLevel != PeerTrustLevel.TrustedAdmin)
-            {
-                return new Decision(false, $"Peer tier '{trustLevel}' cannot exercise privileged capability '{capKey}'.");
-            }
-
-            if (!IsStepUpValid(principal.StepUpVerifiedAt))
-            {
-                return new Decision(
-                    Allowed: false,
-                    Reason: $"Step-up authentication required for '{capKey}'.",
-                    RequiresStepUp: true);
-            }
-
-            return new Decision(true, $"TrustedAdmin peer permitted for '{capKey}'.");
-        }
-
-        return trustLevel switch
-        {
-            PeerTrustLevel.TrustedAdmin => new Decision(true, $"TrustedAdmin peer permitted for '{capKey}'."),
-            PeerTrustLevel.Worker => WorkerAllowedCapabilities.Contains(capKey)
-                ? new Decision(true, $"Worker peer permitted for '{capKey}'.")
-                : new Decision(false, $"Worker peer is not permitted to exercise '{capKey}'."),
-            PeerTrustLevel.Sandbox => principal.RunId is not null && SandboxAllowedCapabilities.Contains(capKey)
-                ? new Decision(true, $"Sandbox peer permitted for scoped capability '{capKey}'.")
-                : new Decision(false, $"Sandbox peer is not permitted to exercise '{capKey}'."),
-            _ => new Decision(false, $"Unknown peer trust level '{trustLevel}'."),
-        };
-    }
-
-    private static Decision AuthorizeSystem(string capKey)
-    {
-        if (IsStepUpCapability(capKey))
-        {
-            return new Decision(
-                Allowed: false,
-                Reason: $"Privileged capability '{capKey}' requires an owner with step-up authentication.",
-                RequiresStepUp: true);
-        }
-
-        return new Decision(true, $"System principal permitted for '{capKey}'.");
-    }
-
-    private static Decision AuthorizeSpecialist(Principal principal, string capKey)
-    {
-        if (principal.RunId is null)
-        {
-            return new Decision(false, "Specialist principal requires a RunId.");
-        }
-
-        if (IsStepUpCapability(capKey) || TryMapAdminCredentialKind(capKey, out _))
-        {
-            return new Decision(false, $"Specialist cannot exercise privileged capability '{capKey}'.");
-        }
-
-        return SpecialistAllowedCapabilities.Contains(capKey)
-            ? new Decision(true, $"Specialist permitted for '{capKey}'.")
-            : new Decision(false, $"Specialist is not permitted to exercise '{capKey}'.");
-    }
-
-    private bool IsStepUpValid(DateTimeOffset? stepUpVerifiedAt)
-    {
-        if (stepUpVerifiedAt is not { } verifiedAt)
-        {
-            return false;
-        }
-
-        var now = _timeProvider.GetUtcNow();
-        var age = now - verifiedAt;
-        return age >= TimeSpan.FromMinutes(-1) && age <= _options.StepUpWindow;
-    }
-
-    private static PeerCapabilityTier MapPeerTier(PeerTrustLevel level) => level switch
-    {
-        PeerTrustLevel.TrustedAdmin => PeerCapabilityTier.TrustedAdmin,
-        PeerTrustLevel.Worker => PeerCapabilityTier.Worker,
-        PeerTrustLevel.Sandbox => PeerCapabilityTier.Sandbox,
-        _ => throw new UnauthorizedAccessException($"Unknown peer trust level '{level}'."),
-    };
-
-    private static bool TryMapAdminCredentialKind(string capKey, out CredentialKind kind)
-    {
-        // Qualified or re-cased spellings map like the bare name (R-REAUDITLAST H1).
-        switch (CapabilityBaseName(capKey).ToLowerInvariant())
-        {
-            case "credential.vault":
-            case "credential.vault_key":
-            case "vault.key":
-            case "secret.vault_key":
-                kind = CredentialKind.VaultMasterKey;
-                return true;
-            case "credential.github_app":
-            case "credential.github_app_key":
-            case "github.app_key":
-                kind = CredentialKind.GitHubAppPrivateKey;
-                return true;
-            case "credential.agent37":
-            case "credential.agent37_key":
-            case "agent37.workspace_key":
-                kind = CredentialKind.Agent37WorkspaceKey;
-                return true;
-            case "credential.netbird_admin":
-            case "credential.netbird_admin_key":
-            case "netbird.admin_key":
-                kind = CredentialKind.NetBirdAdminKey;
-                return true;
-            case "credential.assigned_provider":
-            case "provider.grant":
-                kind = CredentialKind.AssignedProjectProviderGrant;
-                return true;
-            default:
-                kind = default;
-                return false;
-        }
-    }
-
-    private static CredentialKind MapToGrantCredentialKind(string capKey) =>
-        TryMapAdminCredentialKind(capKey, out var mapped)
-            ? mapped
-            : CredentialKind.ShortLivedExecutionGrant;
 
     private static HandlerCapability? MapToHandlerCapability(Capability capability)
     {
@@ -980,9 +657,192 @@ public sealed class NoePolicyEngine : IPolicyEngine
         GitRevision TrustedBase,
         long AdminOverlayVersion);
 
-    private sealed record EffectivePolicyEntry(
-        PolicySnapshot Snapshot,
-        ParsedPolicyDocument Document,
-        AdminPolicyOverride AdminOverride,
-        ProtectedPathEvaluator ProtectedPathEvaluator);
+    private readonly record struct OutboundGuardCacheKey(
+        ProjectId ProjectId,
+        GitRevision TrustedBase,
+        long AdminOverlayVersion,
+        HandlerVersionId HandlerVersionId);
+
+    private sealed record ScopedOutboundGuards(
+        IReadOnlySet<string>? AllowedIds,
+        CompiledOutboundGuards Guards);
+
+    private sealed class EffectivePolicyEntry
+    {
+        private CompiledOutboundGuards? _outboundGuards;
+
+        public EffectivePolicyEntry(
+            PolicySnapshot snapshot,
+            ParsedPolicyDocument document,
+            AdminPolicyOverride adminOverride,
+            ProtectedPathEvaluator protectedPathEvaluator)
+        {
+            Snapshot = snapshot;
+            Document = document;
+            AdminOverride = adminOverride;
+            ProtectedPathEvaluator = protectedPathEvaluator;
+        }
+
+        public PolicySnapshot Snapshot { get; }
+        public ParsedPolicyDocument Document { get; }
+        public AdminPolicyOverride AdminOverride { get; }
+        public ProtectedPathEvaluator ProtectedPathEvaluator { get; }
+
+        public CompiledOutboundGuards GetOrBuildOutboundGuards(
+            IDnsResolver dnsResolver,
+            bool allowCgnatOutbound,
+            int maxOutboundRedirects)
+        {
+            var existing = Volatile.Read(ref _outboundGuards);
+            if (existing is not null)
+            {
+                return existing;
+            }
+
+            var built = CompiledOutboundGuards.Build(
+                Snapshot.OutboundAllowlist,
+                allowedIds: null,
+                dnsResolver,
+                allowCgnatOutbound,
+                maxOutboundRedirects);
+            return Interlocked.CompareExchange(ref _outboundGuards, built, null) ?? built;
+        }
+    }
+
+    private sealed class CompiledOutboundGuards
+    {
+        public static CompiledOutboundGuards Empty { get; } =
+            new(ImmutableDictionary<string, SsrfOutboundGuard>.Empty);
+
+        private readonly ImmutableDictionary<string, SsrfOutboundGuard> _byScheme;
+
+        private CompiledOutboundGuards(ImmutableDictionary<string, SsrfOutboundGuard> byScheme) =>
+            _byScheme = byScheme;
+
+        public bool IsEmpty => _byScheme.Count == 0;
+
+        public bool TryGetGuard(string scheme, [NotNullWhen(true)] out SsrfOutboundGuard? guard) =>
+            _byScheme.TryGetValue(scheme, out guard);
+
+        public static CompiledOutboundGuards Build(
+            IReadOnlyList<OutboundDestination> destinations,
+            IReadOnlySet<string>? allowedIds,
+            IDnsResolver dnsResolver,
+            bool allowCgnatOutbound,
+            int maxOutboundRedirects)
+        {
+            if (destinations.Count == 0)
+            {
+                return Empty;
+            }
+
+            Dictionary<string, List<SsrfAllowlistEntry>>? grouped = null;
+            for (var i = 0; i < destinations.Count; i++)
+            {
+                var destination = destinations[i];
+                if (allowedIds is not null && !allowedIds.Contains(destination.AllowlistId))
+                {
+                    continue;
+                }
+
+                grouped ??= new Dictionary<string, List<SsrfAllowlistEntry>>(StringComparer.OrdinalIgnoreCase);
+                if (!grouped.TryGetValue(destination.Scheme, out var list))
+                {
+                    list = [];
+                    grouped[destination.Scheme] = list;
+                }
+
+                list.Add(new SsrfAllowlistEntry(
+                    destination.Host,
+                    port: destination.Port,
+                    requireHttps: string.Equals(destination.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase),
+                    allowRawIp: false,
+                    allowCgnat: allowCgnatOutbound));
+            }
+
+            if (grouped is null || grouped.Count == 0)
+            {
+                return Empty;
+            }
+
+            var builder = ImmutableDictionary.CreateBuilder<string, SsrfOutboundGuard>(StringComparer.OrdinalIgnoreCase);
+            foreach (var (scheme, entries) in grouped)
+            {
+                builder[scheme] = new SsrfOutboundGuard(
+                    entries,
+                    dnsResolver,
+                    allowCgnatOutbound,
+                    maxOutboundRedirects);
+            }
+
+            return new CompiledOutboundGuards(builder.ToImmutable());
+        }
+    }
+
+    private sealed class BoundedLruCache<TKey, TValue>
+        where TKey : notnull
+        where TValue : class
+    {
+        private readonly int _maxEntries;
+        private readonly Lock _lock = new();
+        private readonly Dictionary<TKey, LinkedListNode<CacheSlot>> _entries;
+        private readonly LinkedList<CacheSlot> _lru = new();
+
+        public BoundedLruCache(int maxEntries)
+        {
+            _maxEntries = Math.Max(1, maxEntries);
+            _entries = new Dictionary<TKey, LinkedListNode<CacheSlot>>(Math.Min(_maxEntries, 64));
+        }
+
+        public bool TryGet(TKey key, [NotNullWhen(true)] out TValue? value)
+        {
+            lock (_lock)
+            {
+                if (_entries.TryGetValue(key, out var node))
+                {
+                    if (!ReferenceEquals(node, _lru.First))
+                    {
+                        _lru.Remove(node);
+                        _lru.AddFirst(node);
+                    }
+
+                    value = node.Value.Value;
+                    return true;
+                }
+            }
+
+            value = null;
+            return false;
+        }
+
+        public void Set(TKey key, TValue value)
+        {
+            lock (_lock)
+            {
+                if (_entries.TryGetValue(key, out var existing))
+                {
+                    existing.Value = new CacheSlot(key, value);
+                    if (!ReferenceEquals(existing, _lru.First))
+                    {
+                        _lru.Remove(existing);
+                        _lru.AddFirst(existing);
+                    }
+
+                    return;
+                }
+
+                if (_entries.Count >= _maxEntries && _lru.Last is { } oldest)
+                {
+                    _lru.RemoveLast();
+                    _entries.Remove(oldest.Value.Key);
+                }
+
+                var node = new LinkedListNode<CacheSlot>(new CacheSlot(key, value));
+                _lru.AddFirst(node);
+                _entries[key] = node;
+            }
+        }
+
+        private readonly record struct CacheSlot(TKey Key, TValue Value);
+    }
 }

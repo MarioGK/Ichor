@@ -12,6 +12,7 @@ namespace Noe.Provider.Pi.Protocol;
 /// </summary>
 public sealed class PiRpcConnection : IAsyncDisposable
 {
+    private const int SubscriberCapacity = 8192;
     private const int MaxTrackedCompletedResponseIds = 4096;
 
     private readonly IPiRpcTransport _transport;
@@ -58,13 +59,16 @@ public sealed class PiRpcConnection : IAsyncDisposable
 
     /// <summary>
     /// Subscribes to unsolicited inbound event frames BEFORE issuing a command so no frames are missed.
+    /// A stalled reader exceeding <see cref="SubscriberCapacity"/> queued events receives a
+    /// <see cref="PiProtocolException"/> after draining buffered events.
     /// </summary>
     public EventSubscription SubscribeEvents()
     {
-        var channel = Channel.CreateUnbounded<PiRpcFrame>(new UnboundedChannelOptions
+        var channel = Channel.CreateBounded<PiRpcFrame>(new BoundedChannelOptions(SubscriberCapacity)
         {
             SingleReader = true,
             SingleWriter = false,
+            FullMode = BoundedChannelFullMode.Wait,
         });
 
         lock (_subscribersLock)
@@ -263,9 +267,15 @@ public sealed class PiRpcConnection : IAsyncDisposable
     {
         lock (_subscribersLock)
         {
-            foreach (var subscriber in _subscribers)
+            for (int i = _subscribers.Count - 1; i >= 0; i--)
             {
-                subscriber.Writer.TryWrite(frame);
+                var writer = _subscribers[i].Writer;
+                if (!writer.TryWrite(frame))
+                {
+                    _subscribers.RemoveAt(i);
+                    writer.TryComplete(new PiProtocolException(
+                        $"Pi RPC subscription exceeded {SubscriberCapacity} buffered events."));
+                }
             }
         }
     }

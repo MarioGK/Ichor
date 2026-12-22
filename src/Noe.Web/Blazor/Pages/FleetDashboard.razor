@@ -139,7 +139,7 @@
             @foreach (var group in SpendGroups())
             {
                 var total = group.Rows.Sum(row => row.Amount);
-                <SettingsCard Icon="@(group.Tools ? "wallet" : "sparkles")" Title="@group.Title" Description="@($"{PeriodLabel} spend share in USD")"
+                <SettingsCard @key="group.Tools" Icon="@(group.Tools ? "wallet" : "sparkles")" Title="@group.Title" Description="@($"{PeriodLabel} spend share in USD")"
                               data-fleet-spend-tools="@group.Tools" data-fleet-spend-models="@(!group.Tools)">
                     @if (group.Rows.Length == 0)
                     {
@@ -154,7 +154,7 @@
                             {
                                 var share = total > 0 ? row.Amount / total * 100 : 0;
                                 var key = NormalizeToolKey(row.Name);
-                                <div class="noe-meter" role="listitem" data-tool="@key">
+                                <div class="noe-meter" role="listitem" data-tool="@key" @key="(row.Name, row.Model)">
                                     <div class="noe-meter__head">
                                         <span class="noe-meta">
                                             <strong title="@row.Name">@(group.Tools ? ToolLabel(row.Name) ?? row.Name : row.Name)</strong>
@@ -199,7 +199,7 @@
                                 <BbNativeSelect TValue="string" Id="noe-spend-tool" @bind-Value="_draft.Tool">
                                     @foreach (var tool in KnownTools)
                                     {
-                                        <option value="@tool">@tool</option>
+                                        <option @key="tool" value="@tool">@tool</option>
                                     }
                                 </BbNativeSelect>
                             </BbField>

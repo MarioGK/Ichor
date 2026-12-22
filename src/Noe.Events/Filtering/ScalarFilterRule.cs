@@ -152,37 +152,6 @@ public readonly struct ScalarValue : IEquatable<ScalarValue>
         }
     }
 
-    internal bool MatchesElement(JsonElement element, StringComparison stringComparison)
-    {
-        return Kind switch
-        {
-            ScalarKind.Null => element.ValueKind == JsonValueKind.Null,
-            ScalarKind.Boolean => (BoolValue && element.ValueKind == JsonValueKind.True)
-                                  || (!BoolValue && element.ValueKind == JsonValueKind.False),
-            ScalarKind.String => element.ValueKind == JsonValueKind.String
-                                 && string.Equals(element.GetString(), StringValue, stringComparison),
-            ScalarKind.Number => MatchesNumber(element),
-            _ => false,
-        };
-    }
-
-    private bool MatchesNumber(JsonElement element)
-    {
-        if (element.ValueKind != JsonValueKind.Number)
-        {
-            return false;
-        }
-
-        if (DecimalValue.HasValue && element.TryGetDecimal(out var elemDec))
-        {
-            return elemDec == DecimalValue.Value;
-        }
-
-        return element.TryGetDouble(out var elemDbl)
-               && double.IsFinite(elemDbl)
-               && elemDbl == DoubleValue;
-    }
-
     public bool Equals(ScalarValue other)
     {
         if (Kind != other.Kind)

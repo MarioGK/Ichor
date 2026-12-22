@@ -86,16 +86,24 @@ public sealed partial class SqliteExecutionLedger
         }, ct);
     }
 
-    private static void StartAttempt(IWriteUnit unit, EffectRecord effect, AuthorityTerm term, long now)
+    private const string StartAttemptSql = """
+        INSERT INTO effect_attempts (attempt_id, effect_id, attempt_number, authority_term, request_digest,
+            outcome, started_at_ms)
+        VALUES ($attempt, $id, $number, $term, $digest, 'dispatched', $now)
+        """;
+
+    private const string SettleAttemptSql = """
+        UPDATE effect_attempts SET response_code = $code, response_digest = $digest, outcome = $outcome,
+            error_message = $reason, completed_at_ms = $now
+        WHERE effect_id = $id AND attempt_number = $number
+        """;
+
+    private static void StartAttempt(IWriteUnit unit, EffectRecord effect, AuthorityTerm term, long now, string requestDigest)
     {
-        using var command = unit.Command("""
-            INSERT INTO effect_attempts (attempt_id, effect_id, attempt_number, authority_term, request_digest,
-                outcome, started_at_ms)
-            VALUES ($attempt, $id, $number, $term, $digest, 'dispatched', $now)
-            """, ("$attempt", Guid.CreateVersion7().ToString("N")), ("$id", effect.EffectId.Value),
-            ("$number", effect.Attempts), ("$term", term.Value), ("$digest", Sha256Digest.Compute(effect.PayloadJson).Value),
+        SqliteLedgerCommandCache.ExecuteNonQuery(unit, LedgerCommandSlot.StartAttempt, StartAttemptSql,
+            ("$attempt", Guid.CreateVersion7().ToString("N")), ("$id", effect.EffectId.Value),
+            ("$number", effect.Attempts), ("$term", term.Value), ("$digest", requestDigest),
             ("$now", now));
-        command.ExecuteNonQuery();
     }
 
     private static void SettleAttempt(IWriteUnit unit, EffectRecord effect, string outcome, long now,
@@ -105,13 +113,9 @@ public sealed partial class SqliteExecutionLedger
         if (effect.Attempts == 0)
             return;
 
-        using var command = unit.Command("""
-            UPDATE effect_attempts SET response_code = $code, response_digest = $digest, outcome = $outcome,
-                error_message = $reason, completed_at_ms = $now
-            WHERE effect_id = $id AND attempt_number = $number
-            """, ("$id", effect.EffectId.Value), ("$number", effect.Attempts), ("$now", now), ("$outcome", outcome),
-            ("$reason", reason), ("$code", responseCode), ("$digest", responseDigest?.Value));
-        if (command.ExecuteNonQuery() != 1)
+        if (SqliteLedgerCommandCache.ExecuteNonQuery(unit, LedgerCommandSlot.SettleAttempt, SettleAttemptSql,
+            ("$id", effect.EffectId.Value), ("$number", effect.Attempts), ("$now", now), ("$outcome", outcome),
+            ("$reason", reason), ("$code", responseCode), ("$digest", responseDigest?.Value)) != 1)
             throw new InvalidDataException("Missing dispatch attempt for effect settlement.");
     }
 }

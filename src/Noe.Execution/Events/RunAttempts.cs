@@ -1,4 +1,3 @@
-using System.Collections.Concurrent;
 using Noe.Contracts.Providers;
 using Noe.Primitives;
 
@@ -83,6 +82,49 @@ public static class RunAttemptLifecycle
         RunStatus.Cancelled => RunAttemptEndReason.Cancelled,
         _ => RunAttemptEndReason.Failed,
     };
+
+    internal static void ValidateRecord(RunAttemptRecord record, string paramName = "record")
+    {
+        ArgumentNullException.ThrowIfNull(record, paramName);
+        var attempt = record.Attempt;
+        if (string.IsNullOrEmpty(attempt.AttemptId.Value) || string.IsNullOrEmpty(attempt.RunId.Value))
+            throw new ArgumentException("RunAttempt must carry an attempt id and a run id.", paramName);
+        ArgumentOutOfRangeException.ThrowIfLessThan(attempt.AttemptNumber, 1, paramName);
+    }
+
+    internal static RunAttemptUpsertOutcome EvaluateUpsert(
+        RunAttemptRecord? existing,
+        RunAttemptRecord incoming,
+        OwnerEpoch threadMaxEpoch)
+    {
+        var attempt = incoming.Attempt;
+        if (existing is null)
+        {
+            return attempt.OwnerEpoch < threadMaxEpoch
+                ? RunAttemptUpsertOutcome.RejectedStaleEpoch
+                : RunAttemptUpsertOutcome.Inserted;
+        }
+
+        var stored = existing.Attempt;
+        if (stored.RunId != attempt.RunId || stored.ThreadId != attempt.ThreadId || stored.AttemptNumber != attempt.AttemptNumber)
+            return RunAttemptUpsertOutcome.RejectedConflict;
+        if (attempt.OwnerEpoch < stored.OwnerEpoch)
+            return RunAttemptUpsertOutcome.RejectedStaleEpoch;
+        if (existing == incoming)
+            return RunAttemptUpsertOutcome.Unchanged;
+        if (existing.IsTerminal)
+            return RunAttemptUpsertOutcome.RejectedTerminal;
+        if (attempt.OwnerEpoch < threadMaxEpoch && !IsFencingClosure(attempt))
+            return RunAttemptUpsertOutcome.RejectedStaleEpoch;
+        if (!CanTransition(stored.Status, attempt.Status))
+            return RunAttemptUpsertOutcome.RejectedInvalidTransition;
+
+        return RunAttemptUpsertOutcome.Updated;
+    }
+
+    internal static bool IsFencingClosure(RunAttempt attempt) =>
+        (attempt.Status == RunStatus.Cancelled && attempt.EndReason == RunAttemptEndReason.StaleEpoch)
+        || (attempt.Status == RunStatus.Interrupted && attempt.EndReason == RunAttemptEndReason.RetiredOnRestart);
 }
 
 /// <summary>Thread-safe in-memory <see cref="IRunAttemptStore"/>.</summary>
@@ -104,54 +146,35 @@ public sealed class InMemoryRunAttemptStore : IRunAttemptStore
 
     public ValueTask<RunAttemptUpsertOutcome> UpsertAsync(RunAttemptRecord record, CancellationToken ct)
     {
-        ArgumentNullException.ThrowIfNull(record);
         ct.ThrowIfCancellationRequested();
+        RunAttemptLifecycle.ValidateRecord(record);
         var attempt = record.Attempt;
-        if (string.IsNullOrEmpty(attempt.AttemptId.Value) || string.IsNullOrEmpty(attempt.RunId.Value))
-            throw new ArgumentException("RunAttempt must carry an attempt id and a run id.", nameof(record));
-        ArgumentOutOfRangeException.ThrowIfLessThan(attempt.AttemptNumber, 1, nameof(record));
 
         lock (_gate)
         {
             _threadEpochs.TryGetValue(attempt.ThreadId, out var threadMaxEpoch);
-            if (!_attempts.TryGetValue(attempt.AttemptId, out var existing))
-            {
-                if (attempt.OwnerEpoch < threadMaxEpoch)
-                    return ValueTask.FromResult(RunAttemptUpsertOutcome.RejectedStaleEpoch);
+            _attempts.TryGetValue(attempt.AttemptId, out var existing);
 
+            var outcome = RunAttemptLifecycle.EvaluateUpsert(existing, record, threadMaxEpoch);
+            if (outcome == RunAttemptUpsertOutcome.Inserted)
+            {
                 _attempts[attempt.AttemptId] = record;
                 if (!_byRun.TryGetValue(attempt.RunId, out var ids))
                     _byRun[attempt.RunId] = ids = [];
                 ids.Add(attempt.AttemptId);
                 if (attempt.OwnerEpoch > threadMaxEpoch)
                     _threadEpochs[attempt.ThreadId] = attempt.OwnerEpoch;
-                return ValueTask.FromResult(RunAttemptUpsertOutcome.Inserted);
+            }
+            else if (outcome == RunAttemptUpsertOutcome.Updated)
+            {
+                _attempts[attempt.AttemptId] = record;
+                if (attempt.OwnerEpoch > threadMaxEpoch)
+                    _threadEpochs[attempt.ThreadId] = attempt.OwnerEpoch;
             }
 
-            var stored = existing.Attempt;
-            if (stored.RunId != attempt.RunId || stored.ThreadId != attempt.ThreadId || stored.AttemptNumber != attempt.AttemptNumber)
-                return ValueTask.FromResult(RunAttemptUpsertOutcome.RejectedConflict);
-            if (attempt.OwnerEpoch < stored.OwnerEpoch)
-                return ValueTask.FromResult(RunAttemptUpsertOutcome.RejectedStaleEpoch);
-            if (existing == record)
-                return ValueTask.FromResult(RunAttemptUpsertOutcome.Unchanged);
-            if (existing.IsTerminal)
-                return ValueTask.FromResult(RunAttemptUpsertOutcome.RejectedTerminal);
-            if (attempt.OwnerEpoch < threadMaxEpoch && !IsFencingClosure(attempt))
-                return ValueTask.FromResult(RunAttemptUpsertOutcome.RejectedStaleEpoch);
-            if (!RunAttemptLifecycle.CanTransition(stored.Status, attempt.Status))
-                return ValueTask.FromResult(RunAttemptUpsertOutcome.RejectedInvalidTransition);
-
-            _attempts[attempt.AttemptId] = record;
-            if (attempt.OwnerEpoch > threadMaxEpoch)
-                _threadEpochs[attempt.ThreadId] = attempt.OwnerEpoch;
-            return ValueTask.FromResult(RunAttemptUpsertOutcome.Updated);
+            return ValueTask.FromResult(outcome);
         }
     }
-
-    private static bool IsFencingClosure(RunAttempt attempt) =>
-        (attempt.Status == RunStatus.Cancelled && attempt.EndReason == RunAttemptEndReason.StaleEpoch)
-        || (attempt.Status == RunStatus.Interrupted && attempt.EndReason == RunAttemptEndReason.RetiredOnRestart);
 
     public ValueTask<RunAttemptRecord?> GetAsync(RunAttemptId attemptId, CancellationToken ct)
     {

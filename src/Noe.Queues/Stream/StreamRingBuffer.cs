@@ -16,7 +16,8 @@ internal sealed class StreamRingBuffer
     private readonly StreamEntry[] _entries;
     private readonly int _mask;
     private readonly SortedSet<long> _pendingSeqs = [];
-    private readonly SortedDictionary<long, StreamEntry> _stagedEntries = [];
+    private readonly Dictionary<long, StreamEntry> _stagedEntries = [];
+    private readonly PriorityQueue<long, long> _stagedHeap = new();
 
     private int _head;
     private int _count;
@@ -152,7 +153,7 @@ internal sealed class StreamRingBuffer
             }
             else
             {
-                _stagedEntries[entry.Seq] = entry;
+                StageUnlocked(entry);
             }
         }
     }
@@ -194,7 +195,7 @@ internal sealed class StreamRingBuffer
                     }
                     else
                     {
-                        _stagedEntries[entry.Seq] = entry;
+                        StageUnlocked(entry);
                     }
                 }
 
@@ -203,8 +204,7 @@ internal sealed class StreamRingBuffer
 
             for (int i = 0; i < entries.Count; i++)
             {
-                var entry = entries[i];
-                _stagedEntries[entry.Seq] = entry;
+                StageUnlocked(entries[i]);
             }
 
             DrainStagedUnlocked();
@@ -385,26 +385,37 @@ internal sealed class StreamRingBuffer
         return lo;
     }
 
+    private void StageUnlocked(StreamEntry entry)
+    {
+        if (!_stagedEntries.ContainsKey(entry.Seq))
+        {
+            _stagedHeap.Enqueue(entry.Seq, entry.Seq);
+        }
+
+        _stagedEntries[entry.Seq] = entry;
+    }
+
     private void DrainStagedUnlocked()
     {
         if (_stagedEntries.Count == 0)
         {
+            _stagedHeap.Clear();
             return;
         }
 
         long minPending = _pendingSeqs.Count > 0 ? _pendingSeqs.Min : long.MaxValue;
-        while (_stagedEntries.Count > 0)
+        while (_stagedHeap.TryPeek(out long seq, out _) && seq < minPending)
         {
-            using var enumerator = _stagedEntries.GetEnumerator();
-            enumerator.MoveNext();
-            var next = enumerator.Current;
-            if (next.Key >= minPending)
+            _stagedHeap.Dequeue();
+            if (_stagedEntries.Remove(seq, out var entry))
             {
-                break;
+                AppendUnlocked(entry);
             }
+        }
 
-            _stagedEntries.Remove(next.Key);
-            AppendUnlocked(next.Value);
+        if (_stagedEntries.Count == 0)
+        {
+            _stagedHeap.Clear();
         }
     }
 

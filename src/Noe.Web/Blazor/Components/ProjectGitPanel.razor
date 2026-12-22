@@ -71,7 +71,7 @@
                                         Size="NativeSelectSize.Small" Class="noe-dt-select noe-git__select">
                             @foreach (var repo in _repos)
                             {
-                                <option value="@repo.Alias" disabled="@(!repo.Available)">@repo.Alias</option>
+                                <option @key="repo.Alias" value="@repo.Alias" disabled="@(!repo.Available)">@repo.Alias</option>
                             }
                         </BbNativeSelect>
                     </label>
@@ -84,7 +84,7 @@
                                         Size="NativeSelectSize.Small" Class="noe-dt-select noe-git__select">
                             @foreach (var wt in _worktrees.Where(static w => !w.Prunable))
                             {
-                                <option value="@(wt.IsMain ? MainWorktreeKey : wt.Id)">@(wt.IsMain ? "main checkout" : wt.Name)@(wt.Branch is { } b ? $" · {b}" : "")</option>
+                                <option @key="wt.Id" value="@(wt.IsMain ? MainWorktreeKey : wt.Id)">@(wt.IsMain ? "main checkout" : wt.Name)@(wt.Branch is { } b ? $" · {b}" : "")</option>
                             }
                         </BbNativeSelect>
                     </label>
@@ -99,7 +99,7 @@
                         }
                         @foreach (var branch in _branches)
                         {
-                            <option value="@branch.Name" disabled="@branch.CheckedOutElsewhere">@branch.Name@(branch.IsDefault ? " (default)" : "")@(branch.CheckedOutElsewhere ? " · in another worktree" : "")</option>
+                            <option @key="branch.Name" value="@branch.Name" disabled="@branch.CheckedOutElsewhere">@branch.Name@(branch.IsDefault ? " (default)" : "")@(branch.CheckedOutElsewhere ? " · in another worktree" : "")</option>
                         }
                     </BbNativeSelect>
                 </label>
@@ -326,7 +326,7 @@
                             <option value="">from current HEAD</option>
                             @foreach (var b in _branches)
                             {
-                                <option value="@b.Name">from @b.Name</option>
+                                <option @key="b.Name" value="@b.Name">from @b.Name</option>
                             }
                         </BbNativeSelect>
                         @{ var branchReason = Reason(NoeGitAction.CreateBranch) ?? (NoeGitParsing.IsValidBranchName(_newBranch.Trim()) ? null : "Enter a valid branch name."); }
@@ -379,7 +379,7 @@
                             <option value="">from @(_status?.DefaultBranch ?? "default branch")</option>
                             @foreach (var b in _branches)
                             {
-                                <option value="@b.Name">from @b.Name</option>
+                                <option @key="b.Name" value="@b.Name">from @b.Name</option>
                             }
                         </BbNativeSelect>
                         @{ var wtReason = Reason(NoeGitAction.CreateWorktree) ?? WorktreeFormError(); }

@@ -9,7 +9,6 @@ using Noe.Abstractions.Ui;
 using Noe.Contracts.Ui;
 using Noe.Primitives;
 using Noe.Web.Endpoints;
-using Noe.Web.Realtime;
 
 namespace Noe.Web.Voice;
 
@@ -32,28 +31,29 @@ public static class VoiceEndpoints
     private static async ValueTask<object?> AuthorizeAndHandleAsync(EndpointFilterInvocationContext invocation, EndpointFilterDelegate next)
     {
         var http = invocation.HttpContext;
-        http.Response.Headers.CacheControl = "private, no-store";
-        var writing = HttpMethods.IsPost(http.Request.Method);
-        if (http.RequestServices.GetService<NoeCircuitContext>() is null)
-            return Results.Unauthorized();
-        if (await NoeAppEndpoints.ResolveAccessAsync(http) is not { } access)
-            return Results.Empty;
-        if (access.Demo)
-            return Results.Unauthorized();
-        var viewer = access.Viewer;
-        if (writing && viewer.Role == WorkspaceRole.Viewer) return Results.StatusCode(403);
-        http.Items[typeof(VoiceEndpoints)] = viewer;
-        if (writing)
+        var guard = await NoeEndpointGuards.AuthorizeAsync(
+            http,
+            requireWriteRole: true,
+            requireCsrfOnMutation: true,
+            missingCircuitStatus: StatusCodes.Status401Unauthorized,
+            cacheControl: "private, no-store",
+            jsonErrorBody: false).ConfigureAwait(false);
+        if (guard.Denied is not null)
+            return guard.Denied;
+
+        http.Items[typeof(VoiceEndpoints)] = guard.Access!.Viewer;
+        try
         {
-            if (http.Request.Headers["X-Noe-Csrf"] != "1") return Results.StatusCode(403);
-            var maximum = http.Request.HasJsonContentType() ? 4096 :
-                http.RequestServices.GetRequiredService<VoiceOptions>().MaxAudioBytes + (http.Request.HasFormContentType ? 65536 : 0);
-            if (http.Request.ContentLength > maximum) return Results.StatusCode(413);
-            if (http.Features.Get<IHttpMaxRequestBodySizeFeature>() is { IsReadOnly: false } feature &&
-                (feature.MaxRequestBodySize is null || feature.MaxRequestBodySize > maximum)) feature.MaxRequestBodySize = maximum;
+            if (HttpMethods.IsPost(http.Request.Method))
+            {
+                var maximum = http.Request.HasJsonContentType() ? 4096L :
+                    http.RequestServices.GetRequiredService<VoiceOptions>().MaxAudioBytes + (http.Request.HasFormContentType ? 65536L : 0L);
+                return await NoeEndpointGuards.RunWithBodyLimitAsync(
+                    http, maximum, invocation, next, jsonErrorBody: false).ConfigureAwait(false);
+            }
+            return await next(invocation).ConfigureAwait(false);
         }
-        try { return await next(invocation); }
-        catch (VoiceTooLargeException) { return Results.StatusCode(413); }
+        catch (VoiceTooLargeException) { return Results.StatusCode(StatusCodes.Status413PayloadTooLarge); }
         catch (Exception e) when (e is InvalidDataException or JsonException) { return Results.BadRequest(); }
         catch (VoiceProxyException e)
         {
@@ -68,7 +68,7 @@ public static class VoiceEndpoints
         string? threadId, bool? browserStt, CancellationToken ct)
     {
         if (threadId is not null && !ThreadId.TryParse(threadId, out _)) return Results.BadRequest();
-        var capabilities = await service.GetCapabilitiesAsync(Viewer(http), threadId is null ? null : new ThreadId(threadId), ct);
+        var capabilities = await service.GetCapabilitiesAsync(Viewer(http), threadId is null ? null : new ThreadId(threadId), ct).ConfigureAwait(false);
         return Results.Ok(capabilities with
         {
             RecommendedTier = VoiceCapabilityService.Recommend(capabilities.ModelSupportsAudio, browserStt ?? true,
@@ -81,7 +81,7 @@ public static class VoiceEndpoints
         var form = await request.ReadFormAsync(new FormOptions
         {
             MultipartBodyLengthLimit = options.MaxAudioBytes + 65536, ValueLengthLimit = 256, ValueCountLimit = 4
-        }, ct);
+        }, ct).ConfigureAwait(false);
         if (form.Files.Count != 1 || (form.Files["file"] ?? form.Files["audio"]) is not { } file)
             throw new InvalidDataException();
         if (file.Length > options.MaxAudioBytes) throw new VoiceTooLargeException();
@@ -95,13 +95,13 @@ public static class VoiceEndpoints
         VoiceSnippetDto snippet;
         if (request.HasFormContentType)
         {
-            var (file, _) = await FormAsync(request, options, ct);
+            var (file, _) = await FormAsync(request, options, ct).ConfigureAwait(false);
             await using var stream = file.OpenReadStream();
-            snippet = await store.SaveAsync(workspace, stream, file.FileName, file.ContentType, ct);
+            snippet = await store.SaveAsync(workspace, stream, file.FileName, file.ContentType, ct).ConfigureAwait(false);
         }
         else if (request.ContentType?.StartsWith("audio/", StringComparison.OrdinalIgnoreCase) == true)
-            snippet = await store.SaveAsync(workspace, request.Body, null, request.ContentType, ct);
-        else return Results.StatusCode(415);
+            snippet = await store.SaveAsync(workspace, request.Body, null, request.ContentType, ct).ConfigureAwait(false);
+        else return Results.StatusCode(StatusCodes.Status415UnsupportedMediaType);
         return Results.Created(snippet.PlaybackUrl, snippet);
     }
 
@@ -115,18 +115,18 @@ public static class VoiceEndpoints
     private static async Task<IResult> TranscribeAsync(HttpContext http, VoiceSnippetStore store, VoiceOptions options,
         HomeLabSttProxyClient proxy, CancellationToken ct)
     {
-        if (!options.Configured) return Results.StatusCode(503);
+        if (!options.Configured) return Results.StatusCode(StatusCodes.Status503ServiceUnavailable);
         if (http.Request.HasJsonContentType())
         {
-            var input = await http.Request.ReadFromJsonAsync<TranscribeRequest>(ct);
+            var input = await http.Request.ReadFromJsonAsync<TranscribeRequest>(ct).ConfigureAwait(false);
             if (input?.SnippetId is null) return Results.BadRequest();
             if (!store.TryResolvePath(Viewer(http).WorkspaceId, input.SnippetId, out var path, out var snippet)) return Results.NotFound();
             await using var audio = File.OpenRead(path);
-            return Results.Ok(await proxy.TranscribeAsync(audio, snippet.FileName, snippet.MediaType, input.Language, ct));
+            return Results.Ok(await proxy.TranscribeAsync(audio, snippet.FileName, snippet.MediaType, input.Language, ct).ConfigureAwait(false));
         }
-        if (!http.Request.HasFormContentType) return Results.StatusCode(415);
-        var (file, language) = await FormAsync(http.Request, options, ct);
+        if (!http.Request.HasFormContentType) return Results.StatusCode(StatusCodes.Status415UnsupportedMediaType);
+        var (file, language) = await FormAsync(http.Request, options, ct).ConfigureAwait(false);
         await using var stream = file.OpenReadStream();
-        return Results.Ok(await proxy.TranscribeAsync(stream, file.FileName, file.ContentType, language, ct));
+        return Results.Ok(await proxy.TranscribeAsync(stream, file.FileName, file.ContentType, language, ct).ConfigureAwait(false));
     }
 }

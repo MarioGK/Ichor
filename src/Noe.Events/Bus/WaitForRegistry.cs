@@ -184,9 +184,16 @@ public sealed class WaitForRegistry
     /// same lock/transition (RMERGE-M5): live waits resolve as <see cref="WaitSubscriptionStatus.Matched"/>, while
     /// expired waits resolve consistently as <see cref="WaitSubscriptionStatus.TimedOut"/>.
     /// </summary>
-    public async ValueTask<IReadOnlyList<WaitResolutionResult>> TryResolveMatchingWaitsAsync(
+    public ValueTask<IReadOnlyList<WaitResolutionResult>> TryResolveMatchingWaitsAsync(
         NoeEventEnvelope envelope,
-        CancellationToken ct = default)
+        CancellationToken ct = default) =>
+        TryResolveMatchingWaitsAsync(envelope, prebuiltFilterRoot: null, serializedEnvelopeJson: null, ct);
+
+    internal async ValueTask<IReadOnlyList<WaitResolutionResult>> TryResolveMatchingWaitsAsync(
+        NoeEventEnvelope envelope,
+        JsonElement? prebuiltFilterRoot,
+        string? serializedEnvelopeJson,
+        CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(envelope);
 
@@ -216,12 +223,15 @@ public sealed class WaitForRegistry
 
         candidates.Sort(static (a, b) => string.CompareOrdinal(a.LookupKey, b.LookupKey));
 
-        using var filterDoc = EventFilterAdapter.BuildEnvelopeFilterDocument(envelope);
+        using var ownedFilterDoc = prebuiltFilterRoot.HasValue ? null : EventFilterAdapter.BuildEnvelopeFilterDocument(envelope);
+        var filterRoot = prebuiltFilterRoot ?? ownedFilterDoc!.RootElement;
+        var envelopeJson = serializedEnvelopeJson;
+        bool? envelopeSecretBearing = null;
         List<WaitResolutionResult>? resolved = null;
 
         foreach (var candidate in candidates)
         {
-            if (!candidate.CompiledFilters.Matches(filterDoc.RootElement))
+            if (!candidate.CompiledFilters.Matches(filterRoot))
             {
                 continue;
             }
@@ -254,14 +264,21 @@ public sealed class WaitForRegistry
                 }
             }
 
-            // The envelope carries its payload as an embedded JSON string: check both documents (WaitResultGuard).
-            var rejected = !expired && IsSecretBearing(envelope);
+            // The envelope carries its payload as an embedded JSON string: check both documents once (WaitResultGuard).
+            var rejected = false;
+            if (!expired)
+            {
+                envelopeJson ??= JsonSerializer.Serialize(envelope, NoeJsonConventions.Options);
+                envelopeSecretBearing ??= IsSecretBearing(envelopeJson, envelope.PayloadJson);
+                rejected = envelopeSecretBearing.Value;
+            }
+
             if (_waitStore is not null)
             {
                 var targetState = expired ? WaitSubscriptionState.TimedOut : WaitSubscriptionState.Matched;
                 var resultJson = expired
                     ? TimedOutResultJson
-                    : rejected ? WaitResultGuard.RedactedResult : JsonSerializer.Serialize(envelope, NoeJsonConventions.Options);
+                    : rejected ? WaitResultGuard.RedactedResult : envelopeJson!;
                 var matchedEventId = expired ? null : envelope.EventId.Value;
 
                 bool won;
@@ -807,9 +824,9 @@ public sealed class WaitForRegistry
         _ => WaitSubscriptionStatus.Waiting,
     };
 
-    private static bool IsSecretBearing(NoeEventEnvelope envelope) =>
-        WaitResultGuard.IsSecretBearing(JsonSerializer.Serialize(envelope, NoeJsonConventions.Options))
-        || (!string.IsNullOrEmpty(envelope.PayloadJson) && WaitResultGuard.IsSecretBearing(envelope.PayloadJson));
+    private static bool IsSecretBearing(string envelopeJson, string? payloadJson) =>
+        WaitResultGuard.IsSecretBearing(envelopeJson)
+        || (!string.IsNullOrEmpty(payloadJson) && WaitResultGuard.IsSecretBearing(payloadJson));
 
     private async ValueTask<bool> EnqueueResumeAsync(
         ActiveWaitEntry entry,

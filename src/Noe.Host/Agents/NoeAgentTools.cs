@@ -1,3 +1,4 @@
+using System.Collections.Frozen;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
@@ -63,7 +64,10 @@ public sealed class NoeAgentTools(ISecretRedactor redactor, NoeToolCatalog? cata
     public const int MaxSearchMatches = 200;
     public const int MaxOutputChars = 64 * 1024;
     private static readonly TimeSpan MaxSearchTime = TimeSpan.FromSeconds(20);
-    internal static readonly string[] SkippedDirectories = [".git", "node_modules", "bin", "obj", "artifacts", ".vs"];
+    private static readonly UTF8Encoding StrictUtf8 = new(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
+    private static readonly UTF8Encoding Utf8NoBom = new(encoderShouldEmitUTF8Identifier: false);
+    internal static readonly FrozenSet<string> SkippedDirectories =
+        new[] { ".git", "node_modules", "bin", "obj", "artifacts", ".vs" }.ToFrozenSet(StringComparer.OrdinalIgnoreCase);
 
     public static IReadOnlyList<NoeToolSpec> Specs { get; } =
     [
@@ -277,7 +281,7 @@ public sealed class NoeAgentTools(ISecretRedactor redactor, NoeToolCatalog? cata
         var take = Math.Clamp(limit ?? 2000, 1, 5000);
         var text = new StringBuilder();
         var number = 0;
-        foreach (var line in File.ReadLines(full, new UTF8Encoding(false, true)))
+        foreach (var line in File.ReadLines(full, StrictUtf8))
         {
             if (++number < start) continue;
             if (number >= start + take || text.Length > MaxReadBytes)
@@ -328,7 +332,7 @@ public sealed class NoeAgentTools(ISecretRedactor redactor, NoeToolCatalog? cata
             var number = 0;
             try
             {
-                foreach (var line in File.ReadLines(file, new UTF8Encoding(false, true)))
+                foreach (var line in File.ReadLines(file, StrictUtf8))
                 {
                     number++;
                     if (line.Contains('\0')) break;
@@ -423,7 +427,7 @@ public sealed class NoeAgentTools(ISecretRedactor redactor, NoeToolCatalog? cata
         var full = await AuthorizeWriteAsync(authority, path, ct);
         if (!File.Exists(full)) throw new ToolRefused("Not a file.");
         if (new FileInfo(full).Length > MaxWriteBytes) throw new ToolRefused("File is too large to edit.");
-        var text = await File.ReadAllTextAsync(full, new UTF8Encoding(false, true), ct);
+        var text = await File.ReadAllTextAsync(full, StrictUtf8, ct);
         for (var i = 0; i < edits.Count; i++)
         {
             var (oldText, newText) = edits[i];
@@ -443,7 +447,7 @@ public sealed class NoeAgentTools(ISecretRedactor redactor, NoeToolCatalog? cata
     {
         if (authority.Root != authority.BotRoot)
         {
-            await File.WriteAllTextAsync(full, content, new UTF8Encoding(false), ct);
+            await File.WriteAllTextAsync(full, content, Utf8NoBom, ct);
             authority.Deployment?.Track();
             return;
         }
@@ -534,7 +538,7 @@ public sealed class NoeAgentTools(ISecretRedactor redactor, NoeToolCatalog? cata
                 if (entry.LinkTarget is not null || entry.Name.StartsWith(".noe-write-", StringComparison.Ordinal)) continue;
                 var isDirectory = entry is DirectoryInfo;
                 // A linked worktree has a .git file instead of a folder.
-                if ((isDirectory || entry.Name == ".git") && SkippedDirectories.Contains(entry.Name, StringComparer.OrdinalIgnoreCase)) continue;
+                if ((isDirectory || entry.Name == ".git") && SkippedDirectories.Contains(entry.Name)) continue;
                 yield return (entry.FullName, isDirectory);
                 if (isDirectory && recursive) subdirectories.Add(entry.FullName);
             }

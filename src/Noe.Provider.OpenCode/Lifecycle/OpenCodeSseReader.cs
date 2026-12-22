@@ -19,6 +19,26 @@ public sealed record OpenCodeSseFrame(
     TimeSpan? Retry);
 
 /// <summary>
+/// Raw UTF-8 SSE frame view valid until the enumerator advances. Call <see cref="Detach"/>
+/// before storing across enumeration steps.
+/// </summary>
+internal readonly record struct OpenCodeSseUtf8Frame(
+    string? Event,
+    ReadOnlyMemory<byte> DataUtf8,
+    string? Id,
+    TimeSpan? Retry)
+{
+    public OpenCodeSseUtf8Frame Detach() =>
+        new(Event, DataUtf8.IsEmpty ? ReadOnlyMemory<byte>.Empty : DataUtf8.ToArray(), Id, Retry);
+
+    public string GetDataString() =>
+        DataUtf8.IsEmpty ? string.Empty : Encoding.UTF8.GetString(DataUtf8.Span);
+
+    public OpenCodeSseFrame ToSseFrame() =>
+        new(Event, GetDataString(), Id, Retry);
+}
+
+/// <summary>
 /// Exception thrown when an open SSE stream stops delivering any lines (events or heartbeats)
 /// for longer than <see cref="StallTimeout"/> (Astra H15).
 /// </summary>
@@ -158,6 +178,19 @@ public sealed class OpenCodeSseSubscription : IAsyncDisposable
     public async IAsyncEnumerable<OpenCodeSseFrame> ReadFramesAsync(
         [EnumeratorCancellation] CancellationToken cancellationToken = default)
     {
+        await foreach (var frame in ReadUtf8FramesAsync(cancellationToken).ConfigureAwait(false))
+        {
+            yield return frame.ToSseFrame();
+        }
+    }
+
+    /// <summary>
+    /// Streams raw UTF-8 <see cref="OpenCodeSseUtf8Frame"/> views without decoding <c>data:</c> to UTF-16.
+    /// Each yielded frame's <see cref="OpenCodeSseUtf8Frame.DataUtf8"/> is valid until the next iteration step.
+    /// </summary>
+    internal async IAsyncEnumerable<OpenCodeSseUtf8Frame> ReadUtf8FramesAsync(
+        [EnumeratorCancellation] CancellationToken cancellationToken = default)
+    {
         ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
         if (Interlocked.Exchange(ref _consumed, 1) != 0)
         {
@@ -188,7 +221,7 @@ public sealed class OpenCodeSseSubscription : IAsyncDisposable
             stream = null;
 
             var enumerator = _reader
-                .ReadStreamInternalAsync(
+                .ReadStreamUtf8InternalAsync(
                     currentStream,
                     _options.StallTimeout,
                     initialLastEventId: LastEventId,
@@ -464,6 +497,26 @@ public sealed class OpenCodeSseReader : IDisposable
         Action<TimeSpan>? onRetryUpdated,
         [EnumeratorCancellation] CancellationToken cancellationToken)
     {
+        await foreach (var frame in ReadStreamUtf8InternalAsync(
+                           stream,
+                           stallTimeout,
+                           initialLastEventId,
+                           onLastEventIdUpdated,
+                           onRetryUpdated,
+                           cancellationToken).ConfigureAwait(false))
+        {
+            yield return frame.ToSseFrame();
+        }
+    }
+
+    internal async IAsyncEnumerable<OpenCodeSseUtf8Frame> ReadStreamUtf8InternalAsync(
+        Stream stream,
+        TimeSpan stallTimeout,
+        string? initialLastEventId,
+        Action<string?>? onLastEventIdUpdated,
+        Action<TimeSpan>? onRetryUpdated,
+        [EnumeratorCancellation] CancellationToken cancellationToken)
+    {
         var reader = PipeReader.Create(stream, PipeOptions);
         var parser = new FrameParser(initialLastEventId, onLastEventIdUpdated, onRetryUpdated);
         var remaining = stallTimeout;
@@ -503,7 +556,7 @@ public sealed class OpenCodeSseReader : IDisposable
                     while (!chunk.IsEmpty)
                     {
                         cancellationToken.ThrowIfCancellationRequested();
-                        if (parser.ReadLine(ref chunk) is { } frame)
+                        if (parser.ReadLineUtf8(ref chunk) is { } frame)
                         {
                             yield return frame;
                         }
@@ -570,6 +623,8 @@ public sealed class OpenCodeSseReader : IDisposable
         private readonly ArrayBufferWriter<byte> _data = new();
         private bool _firstLine = true;
         private bool _skipLf;
+        private bool _resetPartial;
+        private bool _resetData;
         private int _nextLineCheck = MaxLineChars;
         private string? _event;
         private TimeSpan? _retry;
@@ -578,8 +633,21 @@ public sealed class OpenCodeSseReader : IDisposable
         public bool SawLine { get; set; }
         public string? LastEventId { get; private set; } = initialLastEventId;
 
-        public OpenCodeSseFrame? ReadLine(ref ReadOnlyMemory<byte> chunk)
+        public OpenCodeSseUtf8Frame? ReadLineUtf8(ref ReadOnlyMemory<byte> chunk)
         {
+            if (_resetPartial)
+            {
+                _partial.ResetWrittenCount();
+                _nextLineCheck = MaxLineChars;
+                _resetPartial = false;
+            }
+
+            if (_resetData)
+            {
+                _data.ResetWrittenCount();
+                _resetData = false;
+            }
+
             if (_skipLf)
             {
                 _skipLf = false;
@@ -611,7 +679,7 @@ public sealed class OpenCodeSseReader : IDisposable
             }
 
             SawLine = true;
-            var line = bytes[..end];
+            var lineMem = chunk[..end];
             var consumed = end + 1;
             if (bytes[end] == '\r')
             {
@@ -628,29 +696,44 @@ public sealed class OpenCodeSseReader : IDisposable
             chunk = chunk[consumed..];
             if (_partial.WrittenCount != 0)
             {
-                _partial.Write(line);
-                line = _partial.WrittenSpan;
+                _partial.Write(lineMem.Span);
+                lineMem = _partial.WrittenMemory;
+                _resetPartial = true;
             }
 
-            // The usual single data line followed by a blank line can be decoded directly.
-            var frame = ParseLine(line, ref chunk);
-            _partial.ResetWrittenCount();
-            _nextLineCheck = MaxLineChars;
-            return frame;
+            // The usual single data line followed by a blank line can be yielded directly as a UTF-8 slice.
+            return ParseLineUtf8(lineMem, ref chunk);
         }
 
         public void Finish()
         {
+            if (_resetPartial)
+            {
+                _partial.ResetWrittenCount();
+                _nextLineCheck = MaxLineChars;
+                _resetPartial = false;
+            }
+
+            if (_resetData)
+            {
+                _data.ResetWrittenCount();
+                _resetData = false;
+            }
+
             // Process trailing id/retry directives, but EOF does not dispatch incomplete events.
             if (_partial.WrittenCount != 0)
             {
                 ReadOnlyMemory<byte> empty = default;
-                ParseLine(_partial.WrittenSpan, ref empty);
+                ParseLineUtf8(_partial.WrittenMemory, ref empty);
+                _partial.ResetWrittenCount();
             }
         }
 
         private ReadOnlySpan<byte> StripBom(ReadOnlySpan<byte> line) =>
             _firstLine && line.StartsWith(Encoding.UTF8.Preamble) ? line[Encoding.UTF8.Preamble.Length..] : line;
+
+        private ReadOnlyMemory<byte> StripBom(ReadOnlyMemory<byte> line) =>
+            _firstLine && line.Span.StartsWith(Encoding.UTF8.Preamble) ? line[Encoding.UTF8.Preamble.Length..] : line;
 
         private static int CheckLineLength(ReadOnlySpan<byte> line)
         {
@@ -664,9 +747,10 @@ public sealed class OpenCodeSseReader : IDisposable
             return chars;
         }
 
-        private OpenCodeSseFrame? ParseLine(ReadOnlySpan<byte> line, ref ReadOnlyMemory<byte> remaining)
+        private OpenCodeSseUtf8Frame? ParseLineUtf8(ReadOnlyMemory<byte> lineMem, ref ReadOnlyMemory<byte> remaining)
         {
-            line = StripBom(line);
+            lineMem = StripBom(lineMem);
+            var line = lineMem.Span;
             _firstLine = false;
             if (line.Length > MaxLineChars)
             {
@@ -675,7 +759,13 @@ public sealed class OpenCodeSseReader : IDisposable
 
             if (line.IsEmpty)
             {
-                return Dispatch(_dataChars < 0 ? null : Encoding.UTF8.GetString(_data.WrittenSpan));
+                if (_dataChars < 0)
+                {
+                    return DispatchUtf8(default, hasData: false);
+                }
+
+                _resetData = true;
+                return DispatchUtf8(_data.WrittenMemory, hasData: true);
             }
 
             if (line[0] == ':')
@@ -685,19 +775,30 @@ public sealed class OpenCodeSseReader : IDisposable
 
             var colon = line.IndexOf((byte)':');
             var field = colon < 0 ? line : line[..colon];
-            var value = colon < 0 ? default : line[(colon + 1)..];
-            if (!value.IsEmpty && value[0] == ' ')
+            ReadOnlyMemory<byte> valueMem;
+            if (colon < 0)
             {
-                value = value[1..];
+                valueMem = ReadOnlyMemory<byte>.Empty;
+            }
+            else
+            {
+                var start = colon + 1;
+                if (start < line.Length && line[start] == ' ')
+                {
+                    start++;
+                }
+
+                valueMem = lineMem[start..];
             }
 
+            var value = valueMem.Span;
             if (field.SequenceEqual("data"u8))
             {
                 if (_dataChars < 0 && !remaining.IsEmpty && Newlines.Contains(remaining.Span[0]))
                 {
                     _skipLf = remaining.Span[0] == '\r';
                     remaining = remaining[1..];
-                    return Dispatch(Encoding.UTF8.GetString(value));
+                    return DispatchUtf8(valueMem, hasData: true);
                 }
 
                 var length = _dataChars + 1 + Encoding.UTF8.GetCharCount(value);
@@ -735,13 +836,14 @@ public sealed class OpenCodeSseReader : IDisposable
             return null;
         }
 
-        private OpenCodeSseFrame? Dispatch(string? data)
+        private OpenCodeSseUtf8Frame? DispatchUtf8(ReadOnlyMemory<byte> dataUtf8, bool hasData)
         {
-            var frame = data is null ? null : new OpenCodeSseFrame(_event, data, LastEventId, _retry);
+            OpenCodeSseUtf8Frame? frame = hasData
+                ? new OpenCodeSseUtf8Frame(_event, dataUtf8, LastEventId, _retry)
+                : null;
             _event = null;
             _retry = null;
             _dataChars = -1;
-            _data.ResetWrittenCount();
             return frame;
         }
     }

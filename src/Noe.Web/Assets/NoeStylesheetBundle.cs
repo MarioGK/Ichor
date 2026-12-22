@@ -34,7 +34,6 @@ public sealed class NoeStylesheetBundle
         "/css/chat-actions.css",
         "/css/composer-context.css",
         "/css/reviews.css",
-        "/css/bot-model.css",
         "/css/editor-polish.css",
         "/css/settings-polish.css",
         "/css/snippet-copy.css",
@@ -56,8 +55,8 @@ public sealed class NoeStylesheetBundle
     {
         Content = content;
         Hash = Convert.ToHexStringLower(SHA256.HashData(content))[..16];
-        Brotli = Compress(content, static s => new BrotliStream(s, CompressionLevel.SmallestSize));
-        Gzip = Compress(content, static s => new GZipStream(s, CompressionLevel.SmallestSize));
+        Brotli = Compress(content, static s => new BrotliStream(s, CompressionLevel.Optimal));
+        Gzip = Compress(content, static s => new GZipStream(s, CompressionLevel.Optimal));
     }
 
     public string Hash { get; }
@@ -77,17 +76,50 @@ public sealed class NoeStylesheetBundle
     public static NoeStylesheetBundle? TryCreate(Func<string, IFileInfo> resolve)
     {
         ArgumentNullException.ThrowIfNull(resolve);
-        var css = new StringBuilder(1 << 20);
+        using var output = new MemoryStream(1 << 19);
+        ReadOnlySpan<byte> utf8Bom = [0xEF, 0xBB, 0xBF];
+        var prefixBuffer = new byte[256];
+        var copyBuffer = new byte[16 * 1024];
+
         foreach (var file in Files)
         {
             var info = resolve(file);
             if (!info.Exists)
                 return null;
-            using var reader = new StreamReader(info.CreateReadStream(), Encoding.UTF8);
-            css.Append("/* ").Append(file).Append(" */\n").Append(reader.ReadToEnd()).Append('\n');
+
+            var header = $"/* {file} */\n";
+            var headerByteCount = Encoding.UTF8.GetByteCount(header);
+            if (headerByteCount <= prefixBuffer.Length)
+            {
+                var written = Encoding.UTF8.GetBytes(header, prefixBuffer);
+                output.Write(prefixBuffer, 0, written);
+            }
+            else
+            {
+                output.Write(Encoding.UTF8.GetBytes(header));
+            }
+
+            using var stream = info.CreateReadStream();
+            var firstChunk = true;
+            int read;
+            while ((read = stream.Read(copyBuffer, 0, copyBuffer.Length)) > 0)
+            {
+                var offset = 0;
+                if (firstChunk)
+                {
+                    firstChunk = false;
+                    if (read >= 3 && copyBuffer.AsSpan(0, 3).SequenceEqual(utf8Bom))
+                        offset = 3;
+                }
+
+                if (read > offset)
+                    output.Write(copyBuffer, offset, read - offset);
+            }
+
+            output.WriteByte((byte)'\n');
         }
 
-        return new NoeStylesheetBundle(Encoding.UTF8.GetBytes(css.ToString()));
+        return new NoeStylesheetBundle(output.ToArray());
     }
 
     private static byte[] Compress(byte[] content, Func<Stream, Stream> open)

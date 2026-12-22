@@ -3,14 +3,12 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
-using Microsoft.AspNetCore.Http.Features;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.DependencyInjection;
 using Noe.Abstractions.Ui;
 using Noe.Contracts.Ui;
 using Noe.Primitives;
 using Noe.Web.Projections.Live;
-using Noe.Web.Realtime;
 
 namespace Noe.Web.Endpoints;
 
@@ -23,13 +21,13 @@ public sealed record UpdateBotRuleStateRequest(bool? Pinned = null, bool? Enable
 /// <summary>
 /// JSON API for Bot Soul &amp; Instructions, routines and learned skills. Every route resolves the viewer through
 /// <see cref="NoeAppEndpoints.ResolveAccessAsync"/> (401/403/503 like the rest of the app) and is scoped to the viewer's workspace:
-/// a project of another workspace answers 404. Unsafe methods are additionally CSRF-guarded by the host middleware.
+/// a project of another workspace answers 404. Unsafe methods enforce anti-forgery headers and bounded request bodies.
 /// Errors are <c>{"error":"code"}</c>.
 /// </summary>
 public static class BotIntelligenceEndpoints
 {
     public const string RoutePrefix = "/api/projects/{projectId}";
-    private const long MaxBodyBytes = 256 * 1024;
+    private const long MaxBodyBytes = NoeEndpointGuards.DefaultJsonBodyLimit;
 
     /// <summary>camelCase, string enums; ProjectId uses its own string converter.</summary>
     public static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web) { Converters = { new JsonStringEnumConverter() } };
@@ -40,7 +38,7 @@ public static class BotIntelligenceEndpoints
         var group = app.MapGroup(RoutePrefix);
 
         group.MapGet("/soul", (HttpContext http, string projectId) =>
-            Run(http, projectId, async (svc, viewer, pid, ct) => Ok(await svc.GetSoulAsync(viewer, pid, ct))));
+            Run(http, projectId, async (svc, viewer, pid, ct) => Ok(await svc.GetSoulAsync(viewer, pid, ct).ConfigureAwait(false))));
 
         group.MapPut("/soul", (HttpContext http, string projectId) =>
             RunWithBody<SoulUpdateBody>(http, projectId, async (svc, viewer, pid, body, ct) =>
@@ -48,61 +46,61 @@ public static class BotIntelligenceEndpoints
                 var request = new UpdateBotSoulRequest(body.SoulMarkdown, body.InstructionsMarkdown);
                 var expected = ExpectedRevision(http.Request, body.ExpectedRevision);
                 if (expected is null)
-                    return Ok(await svc.UpdateSoulAsync(viewer, pid, request, ct));
+                    return Ok(await svc.UpdateSoulAsync(viewer, pid, request, ct).ConfigureAwait(false));
                 if (svc is not BotIntelligenceService live)
                     return Error(StatusCodes.Status503ServiceUnavailable, "revision_check_unavailable");
-                return Ok(await live.UpdateSoulAsync(viewer, pid, request, expected, ct));
+                return Ok(await live.UpdateSoulAsync(viewer, pid, request, expected, ct).ConfigureAwait(false));
             }));
 
         group.MapPost("/soul/rules", (HttpContext http, string projectId) =>
             RunWithBody<CreateBotRuleRequest>(http, projectId, async (svc, viewer, pid, body, ct) =>
-                Ok(await svc.AddRuleAsync(viewer, pid, body, ct))));
+                Ok(await svc.AddRuleAsync(viewer, pid, body, ct).ConfigureAwait(false))));
 
         group.MapMethods("/soul/rules/{ruleId}", ["PATCH"], (HttpContext http, string projectId, string ruleId) =>
             RunWithBody<UpdateBotRuleStateRequest>(http, projectId, async (svc, viewer, pid, body, ct) =>
-                svc is BotIntelligenceService live && await live.SetRuleStateAsync(viewer, pid, ruleId, body.Pinned, body.Enabled, ct) is { } rule
+                svc is BotIntelligenceService live && await live.SetRuleStateAsync(viewer, pid, ruleId, body.Pinned, body.Enabled, ct).ConfigureAwait(false) is { } rule
                     ? Ok(rule)
                     : Error(StatusCodes.Status404NotFound, "not_found")));
 
         group.MapDelete("/soul/rules/{ruleId}", (HttpContext http, string projectId, string ruleId) =>
             Run(http, projectId, async (svc, viewer, pid, ct) =>
-                await svc.DeleteRuleAsync(viewer, pid, ruleId, ct) ? Results.NoContent() : Error(StatusCodes.Status404NotFound, "not_found")));
+                await svc.DeleteRuleAsync(viewer, pid, ruleId, ct).ConfigureAwait(false) ? Results.NoContent() : Error(StatusCodes.Status404NotFound, "not_found")));
 
         group.MapPost("/soul/capture", (HttpContext http, string projectId) =>
             RunWithBody<CaptureBotMessageRequest>(http, projectId, async (svc, viewer, pid, body, ct) =>
-                Ok(await svc.InspectAndCaptureFromMessageAsync(viewer, pid, body.Text ?? "", ct))));
+                Ok(await svc.InspectAndCaptureFromMessageAsync(viewer, pid, body.Text ?? "", ct).ConfigureAwait(false))));
 
         group.MapGet("/routines", (HttpContext http, string projectId) =>
-            Run(http, projectId, async (svc, viewer, pid, ct) => Ok(await svc.ListRoutinesAsync(viewer, pid, ct))));
+            Run(http, projectId, async (svc, viewer, pid, ct) => Ok(await svc.ListRoutinesAsync(viewer, pid, ct).ConfigureAwait(false))));
 
         group.MapPost("/routines", (HttpContext http, string projectId) =>
             RunWithBody<CreateRoutineRequest>(http, projectId, async (svc, viewer, pid, body, ct) =>
-                Ok(await svc.SaveRoutineAsync(viewer, pid, body, null, ct), StatusCodes.Status201Created)));
+                Ok(await svc.SaveRoutineAsync(viewer, pid, body, null, ct).ConfigureAwait(false), StatusCodes.Status201Created)));
 
         group.MapPut("/routines/{routineId}", (HttpContext http, string projectId, string routineId) =>
             RunWithBody<CreateRoutineRequest>(http, projectId, async (svc, viewer, pid, body, ct) =>
-                Ok(await svc.SaveRoutineAsync(viewer, pid, body, routineId, ct))));
+                Ok(await svc.SaveRoutineAsync(viewer, pid, body, routineId, ct).ConfigureAwait(false))));
 
         group.MapDelete("/routines/{routineId}", (HttpContext http, string projectId, string routineId) =>
             Run(http, projectId, async (svc, viewer, pid, ct) =>
-                await svc.DeleteRoutineAsync(viewer, pid, routineId, ct) ? Results.NoContent() : Error(StatusCodes.Status404NotFound, "not_found")));
+                await svc.DeleteRoutineAsync(viewer, pid, routineId, ct).ConfigureAwait(false) ? Results.NoContent() : Error(StatusCodes.Status404NotFound, "not_found")));
 
         group.MapPost("/routines/{routineId}/run", (HttpContext http, string projectId, string routineId) =>
             Run(http, projectId, async (svc, viewer, pid, ct) =>
-                await svc.RunRoutineNowAsync(viewer, pid, routineId, ct) is { } ran
+                await svc.RunRoutineNowAsync(viewer, pid, routineId, ct).ConfigureAwait(false) is { } ran
                     ? Ok(ran)
                     : Error(StatusCodes.Status404NotFound, "not_found")));
 
         group.MapGet("/skills", (HttpContext http, string projectId) =>
-            Run(http, projectId, async (svc, viewer, pid, ct) => Ok(await svc.ListSkillsAsync(viewer, pid, ct))));
+            Run(http, projectId, async (svc, viewer, pid, ct) => Ok(await svc.ListSkillsAsync(viewer, pid, ct).ConfigureAwait(false))));
 
         group.MapPost("/skills", (HttpContext http, string projectId) =>
             RunWithBody<SaveLearnedSkillRequest>(http, projectId, async (svc, viewer, pid, body, ct) =>
-                Ok(await svc.SaveSkillAsync(viewer, pid, body, ct))));
+                Ok(await svc.SaveSkillAsync(viewer, pid, body, ct).ConfigureAwait(false))));
 
         group.MapDelete("/skills/{skillId}", (HttpContext http, string projectId, string skillId) =>
             Run(http, projectId, async (svc, viewer, pid, ct) =>
-                await svc.DeleteSkillAsync(viewer, pid, skillId, ct) ? Results.NoContent() : Error(StatusCodes.Status404NotFound, "not_found")));
+                await svc.DeleteSkillAsync(viewer, pid, skillId, ct).ConfigureAwait(false) ? Results.NoContent() : Error(StatusCodes.Status404NotFound, "not_found")));
 
         return app;
     }
@@ -134,58 +132,33 @@ public static class BotIntelligenceEndpoints
     private static Task<IResult> RunWithBody<T>(HttpContext http, string projectId, BodyHandler<T> handler) where T : class =>
         Run(http, projectId, async (svc, viewer, pid, ct) =>
         {
-            if (http.Request.ContentLength > MaxBodyBytes)
-                return Error(StatusCodes.Status413PayloadTooLarge, "body_too_large");
-            if (http.Features.Get<IHttpMaxRequestBodySizeFeature>() is { IsReadOnly: false } limit)
-                limit.MaxRequestBodySize = MaxBodyBytes;
-            if (!http.Request.HasJsonContentType())
-                return Error(StatusCodes.Status415UnsupportedMediaType, "json_required");
-            T? body;
-            try
-            {
-                body = await http.Request.ReadFromJsonAsync<T>(JsonOptions, ct);
-            }
-            catch (JsonException)
-            {
-                return Error(StatusCodes.Status400BadRequest, "invalid_json");
-            }
-            catch (BadHttpRequestException e) when (e.StatusCode == StatusCodes.Status413PayloadTooLarge)
-            {
-                return Error(StatusCodes.Status413PayloadTooLarge, "body_too_large");
-            }
-            return body is null ? Error(StatusCodes.Status400BadRequest, "invalid_json") : await handler(svc, viewer, pid, body, ct);
+            var (body, error) = await NoeEndpointGuards.ReadJsonBodyAsync<T>(http, MaxBodyBytes, JsonOptions, ct).ConfigureAwait(false);
+            return error is not null ? error : await handler(svc, viewer, pid, body!, ct).ConfigureAwait(false);
         });
 
     private static async Task<IResult> Run(HttpContext http, string projectId, Handler handler)
     {
         CancellationToken ct = http.RequestAborted;
-        ResolvedViewer resolved = await ResolveViewerAsync(http, ct);
-        if (resolved.Viewer is null)
-            return resolved.Denied!;
+        var guard = await NoeEndpointGuards.AuthorizeAsync(
+            http,
+            allowDemo: true,
+            requireCsrfOnMutation: true,
+            missingCircuitCode: "identity_unavailable",
+            errorJsonOptions: JsonOptions).ConfigureAwait(false);
+        if (guard.Denied is not null)
+            return guard.Denied;
         if (!ProjectId.TryParse(projectId, out var pid))
             return Error(StatusCodes.Status400BadRequest, "invalid_project_id");
         if (http.RequestServices.GetService<INoeBotIntelligenceService>() is not { } service)
             return Error(StatusCodes.Status503ServiceUnavailable, "unavailable");
         try
         {
-            return await handler(service, resolved.Viewer!, pid, ct);
+            return await handler(service, guard.Access!.Viewer, pid, ct).ConfigureAwait(false);
         }
         catch (BotIntelligenceException e)
         {
             return Error(e.Status, e.Code);
         }
-    }
-
-    private readonly record struct ResolvedViewer(ViewerContext? Viewer, IResult? Denied);
-
-    private static async ValueTask<ResolvedViewer> ResolveViewerAsync(HttpContext http, CancellationToken ct)
-    {
-        if (http.RequestServices.GetService<NoeCircuitContext>() is null)
-            return new ResolvedViewer(null, Error(StatusCodes.Status503ServiceUnavailable, "identity_unavailable"));
-        var access = await NoeAppEndpoints.ResolveAccessAsync(http).ConfigureAwait(false);
-        if (access is null)
-            return new ResolvedViewer(null, Results.Empty);
-        return new ResolvedViewer(access.Viewer, null);
     }
 
     private static IResult Ok<T>(T value, int status = StatusCodes.Status200OK) =>

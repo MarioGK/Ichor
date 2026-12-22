@@ -44,22 +44,6 @@ public sealed record NativeProviderOptions
 /// </summary>
 public sealed class NativeHttpModelProvider : INoeModelClient, IDisposable
 {
-    private static readonly Lazy<SocketsHttpHandler> s_sharedHandler = new(() => new SocketsHttpHandler
-    {
-        AllowAutoRedirect = false,
-        UseCookies = false,
-        EnableMultipleHttp2Connections = true,
-        PooledConnectionLifetime = TimeSpan.FromMinutes(10),
-        PooledConnectionIdleTimeout = TimeSpan.FromMinutes(2),
-        ConnectTimeout = TimeSpan.FromSeconds(15),
-        KeepAlivePingDelay = TimeSpan.FromSeconds(30),
-        KeepAlivePingTimeout = TimeSpan.FromSeconds(15),
-        KeepAlivePingPolicy = HttpKeepAlivePingPolicy.WithActiveRequests,
-        AutomaticDecompression = DecompressionMethods.All,
-    });
-
-    private static readonly MediaTypeWithQualityHeaderValue s_eventStream = new("text/event-stream");
-
     private readonly HttpMessageInvoker _invoker;
     private readonly NativeProviderOptions _options;
     private readonly TimeProvider _time;
@@ -76,7 +60,7 @@ public sealed class NativeHttpModelProvider : INoeModelClient, IDisposable
     public NativeHttpModelProvider(NativeProviderOptions? options, HttpMessageHandler? handler = null, TimeProvider? timeProvider = null)
     {
         _options = options ?? new NativeProviderOptions();
-        _invoker = new HttpMessageInvoker(handler ?? s_sharedHandler.Value, disposeHandler: false);
+        _invoker = new HttpMessageInvoker(handler ?? NativeProviderHttpPool.Shared, disposeHandler: false);
         _time = timeProvider ?? TimeProvider.System;
     }
 
@@ -90,10 +74,17 @@ public sealed class NativeHttpModelProvider : INoeModelClient, IDisposable
         var target = Resolve(request.Endpoint)
             ?? throw new NoeModelException(NoeModelErrorKind.ModelUnavailable,
                 $"Provider type '{request.Endpoint.ProviderType}' is not supported by the native client.");
-        var files = await ReadFilesAsync(request, ct).ConfigureAwait(false);
+        var files = await NativeProviderHttp.ReadAttachmentFilesAsync(request, ct).ConfigureAwait(false);
         var body = NativeWireWriter.Write(request, target, files, _options.DefaultAnthropicMaxTokens);
 
-        var (response, timeout) = await SendWithRetryAsync(target, request.Credential, body, request.FailFastOnRateLimit, ct).ConfigureAwait(false);
+        var (response, timeout) = await NativeProviderHttp.SendWithRetryAsync(
+            _invoker,
+            _options,
+            _time,
+            () => CreateRequest(target, request.Credential, body),
+            ReadFailureAsync,
+            ct,
+            request.FailFastOnRateLimit).ConfigureAwait(false);
         using var responseScope = response;
         using var timeoutScope = timeout;
 
@@ -112,7 +103,7 @@ public sealed class NativeHttpModelProvider : INoeModelClient, IDisposable
         }
         catch (Exception ex) when (ex is not NoeModelException)
         {
-            throw MapStreamFailure(ex, ct);
+            throw NativeProviderHttp.MapStreamFailure(ex, _options.IdleTimeout, ct);
         }
 
         await using var bounded = new BoundedReadStream(raw, _options.MaxResponseBytes);
@@ -127,7 +118,7 @@ public sealed class NativeHttpModelProvider : INoeModelClient, IDisposable
             }
             catch (Exception ex) when (ex is not NoeModelException)
             {
-                throw MapStreamFailure(ex, ct);
+                throw NativeProviderHttp.MapStreamFailure(ex, _options.IdleTimeout, ct);
             }
 
             if (!more)
@@ -222,43 +213,6 @@ public sealed class NativeHttpModelProvider : INoeModelClient, IDisposable
         return new Uri(new UriBuilder(baseUri) { Path = path + "/" }.Uri, operation);
     }
 
-    private static async Task<IReadOnlyDictionary<NoeContentPart.File, byte[]>> ReadFilesAsync(NoeModelRequest request, CancellationToken ct)
-    {
-        Dictionary<NoeContentPart.File, byte[]>? files = null;
-        foreach (var message in request.Messages)
-        {
-            foreach (var part in message.Parts)
-            {
-                if (part is not NoeContentPart.File file || files?.ContainsKey(file) == true)
-                {
-                    continue;
-                }
-
-                try
-                {
-                    var info = new FileInfo(file.Path);
-                    if (info.Length > NativeMedia.MaxFileBytes)
-                    {
-                        throw new NoeModelException(NoeModelErrorKind.InvalidRequest,
-                            $"'{file.Name}' is larger than {NativeMedia.MaxFileBytes / (1024 * 1024)} MB.");
-                    }
-
-                    (files ??= []).Add(file, await File.ReadAllBytesAsync(file.Path, ct).ConfigureAwait(false));
-                }
-                catch (IOException ex)
-                {
-                    throw new NoeModelException(NoeModelErrorKind.InvalidRequest, $"'{file.Name}' could not be read.", inner: ex);
-                }
-                catch (UnauthorizedAccessException ex)
-                {
-                    throw new NoeModelException(NoeModelErrorKind.InvalidRequest, $"'{file.Name}' could not be read.", inner: ex);
-                }
-            }
-        }
-
-        return files ?? (IReadOnlyDictionary<NoeContentPart.File, byte[]>)new Dictionary<NoeContentPart.File, byte[]>(0);
-    }
-
     private static JsonDocument? ParseItem(string eventType, ReadOnlySpan<byte> data)
     {
         if (data.IsEmpty || data.SequenceEqual("[DONE]"u8))
@@ -270,77 +224,6 @@ public sealed class NativeHttpModelProvider : INoeModelClient, IDisposable
         return JsonDocument.ParseValue(ref reader);
     }
 
-    /// <summary>Sends with bounded retries. The returned token source belongs to the winning attempt and then guards the stream.</summary>
-    private async Task<(HttpResponseMessage Response, CancellationTokenSource Timeout)> SendWithRetryAsync(
-        NativeWireTarget target, NoeModelCredential credential, ReadOnlyMemory<byte> body, bool failFastOnRateLimit, CancellationToken ct)
-    {
-        var attempts = Math.Max(1, _options.MaxAttempts);
-        for (var attempt = 1; ; attempt++)
-        {
-            NoeModelException failure;
-            var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
-            timeout.CancelAfter(_options.IdleTimeout);
-            var keep = false;
-            try
-            {
-                using var message = CreateRequest(target, credential, body);
-                var response = await _invoker.SendAsync(message, timeout.Token).ConfigureAwait(false);
-                if (response.IsSuccessStatusCode)
-                {
-                    keep = true;
-                    return (response, timeout);
-                }
-
-                using (response)
-                {
-                    failure = await ReadFailureAsync(response, timeout.Token).ConfigureAwait(false);
-                }
-            }
-            catch (OperationCanceledException) when (ct.IsCancellationRequested)
-            {
-                throw;
-            }
-            catch (OperationCanceledException ex)
-            {
-                failure = new NoeModelException(NoeModelErrorKind.Transient,
-                    $"The model provider did not respond within {_options.IdleTimeout.TotalSeconds:0.#}s.", inner: ex);
-            }
-            catch (HttpRequestException ex)
-            {
-                failure = new NoeModelException(NoeModelErrorKind.Transient,
-                    $"Could not reach the model provider ({ex.HttpRequestError}).", inner: ex);
-            }
-            finally
-            {
-                if (!keep)
-                {
-                    timeout.Dispose();
-                }
-            }
-
-            if ((failFastOnRateLimit && failure.Kind == NoeModelErrorKind.RateLimited) ||
-                failure.Kind is not (NoeModelErrorKind.Transient or NoeModelErrorKind.RateLimited) || attempt >= attempts)
-            {
-                throw failure;
-            }
-
-            var backoff = failure.RetryAfter is { } wait && wait > TimeSpan.Zero
-                ? wait
-                : _options.BaseRetryDelay * Math.Pow(2, attempt - 1) * (0.8 + (Random.Shared.NextDouble() * 0.4));
-            if (backoff > _options.MaxRetryDelay)
-            {
-                if (failure.RetryAfter is not null)
-                {
-                    throw failure; // The provider asks for a longer pause than we hold a turn open for.
-                }
-
-                backoff = _options.MaxRetryDelay;
-            }
-
-            await Task.Delay(backoff, _time, ct).ConfigureAwait(false);
-        }
-    }
-
     private HttpRequestMessage CreateRequest(NativeWireTarget target, NoeModelCredential credential, ReadOnlyMemory<byte> body)
     {
         var message = new HttpRequestMessage(HttpMethod.Post, target.Uri)
@@ -350,7 +233,7 @@ public sealed class NativeHttpModelProvider : INoeModelClient, IDisposable
             Content = new ReadOnlyMemoryContent(body),
         };
         message.Content.Headers.ContentType = new MediaTypeHeaderValue("application/json") { CharSet = "utf-8" };
-        message.Headers.Accept.Add(s_eventStream);
+        message.Headers.Accept.Add(NativeProviderHttp.EventStreamMediaType);
         var key = credential?.Value;
         if (target.Api == WireApi.AnthropicMessages)
         {
@@ -371,27 +254,14 @@ public sealed class NativeHttpModelProvider : INoeModelClient, IDisposable
     private async Task<NoeModelException> ReadFailureAsync(HttpResponseMessage response, CancellationToken ct)
     {
         var status = (int)response.StatusCode;
-        var retryAfter = response.Headers.RetryAfter is { } ra
-            ? ra.Delta ?? (ra.Date is { } d ? d - _time.GetUtcNow() : null)
-            : null;
-        string type = "", message = response.ReasonPhrase ?? "";
-        try
-        {
-            await using var stream = await response.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
-            var buffer = new byte[_options.MaxErrorBodyBytes];
-            var read = 0;
-            int n;
-            while (read < buffer.Length && (n = await stream.ReadAsync(buffer.AsMemory(read), ct).ConfigureAwait(false)) > 0)
-            {
-                read += n;
-            }
-
-            (type, message) = ErrorDetail(buffer.AsSpan(0, read), message);
-        }
-        catch (Exception ex) when (ex is IOException or HttpRequestException)
-        {
-            // The status alone classifies the failure.
-        }
+        var retryAfter = NativeProviderHttp.GetRetryAfter(response, _time);
+        var fallback = response.ReasonPhrase ?? "";
+        var (type, message) = await NativeProviderHttp.ReadFailureAsync(
+            response,
+            _options.MaxErrorBodyBytes,
+            body => ErrorDetail(body.Span, fallback),
+            ("", fallback),
+            ct).ConfigureAwait(false);
 
         return NativeProviderErrors.Create(status, type, message, retryAfter);
     }
@@ -415,75 +285,14 @@ public sealed class NativeHttpModelProvider : INoeModelClient, IDisposable
                 return ("", fallback);
             }
 
-            var type = error.TryGetProperty("type", out var t) && t.ValueKind == JsonValueKind.String ? t.GetString() : null;
-            var code = error.TryGetProperty("code", out var c) && c.ValueKind == JsonValueKind.String ? c.GetString() : null;
-            var message = error.TryGetProperty("message", out var m) && m.ValueKind == JsonValueKind.String ? m.GetString() : null;
+            var type = ProviderJson.Str(error, "type");
+            var code = ProviderJson.Str(error, "code");
+            var message = ProviderJson.Str(error, "message");
             return ($"{type} {code}".Trim(), message ?? fallback);
         }
         catch (JsonException)
         {
             return ("", body.Length > 0 ? Encoding.UTF8.GetString(body[..Math.Min(body.Length, 400)]) : fallback);
-        }
-    }
-
-    private Exception MapStreamFailure(Exception ex, CancellationToken ct) => ex switch
-    {
-        OperationCanceledException when ct.IsCancellationRequested => new OperationCanceledException(ct),
-        OperationCanceledException => new NoeModelException(NoeModelErrorKind.Transient,
-            $"The model stream was idle for more than {_options.IdleTimeout.TotalSeconds:0.#}s.", inner: ex),
-        JsonException => new NoeModelException(NoeModelErrorKind.Other, "The model stream sent a malformed event.", inner: ex),
-        _ => new NoeModelException(NoeModelErrorKind.Transient, "The model stream was interrupted.", inner: ex),
-    };
-
-    /// <summary>Counts streamed bytes and fails closed past the cap.</summary>
-    private sealed class BoundedReadStream(Stream inner, long maxBytes) : Stream
-    {
-        private long _read;
-
-        public override bool CanRead => true;
-        public override bool CanSeek => false;
-        public override bool CanWrite => false;
-        public override long Length => throw new NotSupportedException();
-        public override long Position { get => _read; set => throw new NotSupportedException(); }
-
-        public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default) =>
-            Count(await inner.ReadAsync(buffer, cancellationToken).ConfigureAwait(false));
-
-        public override Task<int> ReadAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken) =>
-            ReadAsync(buffer.AsMemory(offset, count), cancellationToken).AsTask();
-
-        public override int Read(byte[] buffer, int offset, int count) => Count(inner.Read(buffer, offset, count));
-
-        public override void Flush()
-        {
-        }
-
-        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
-        public override void SetLength(long value) => throw new NotSupportedException();
-        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
-
-        protected override void Dispose(bool disposing)
-        {
-            if (disposing)
-            {
-                inner.Dispose();
-            }
-
-            base.Dispose(disposing);
-        }
-
-        public override async ValueTask DisposeAsync()
-        {
-            await inner.DisposeAsync().ConfigureAwait(false);
-            await base.DisposeAsync().ConfigureAwait(false);
-        }
-
-        private int Count(int n)
-        {
-            _read += n;
-            return _read > maxBytes
-                ? throw new NoeModelException(NoeModelErrorKind.Other, $"The model stream exceeded {maxBytes / (1024 * 1024)} MB.")
-                : n;
         }
     }
 }

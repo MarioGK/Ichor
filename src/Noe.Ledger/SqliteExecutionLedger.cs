@@ -1,5 +1,6 @@
 using System.Data.Common;
 using System.Runtime.CompilerServices;
+using System.Runtime.ExceptionServices;
 using Noe.Abstractions.Policy;
 using Noe.Abstractions.Queues;
 using Noe.Contracts.Policy;
@@ -29,6 +30,32 @@ public sealed partial class SqliteExecutionLedger(
         failure_reason, created_at_ms, updated_at_ms, project_id, payload_json, correlation_id
         """;
 
+    private const string PlanInsertSql = $"""
+        INSERT INTO effects (effect_id, intent_key, effect_kind, project_id, effect_state, planned_term, attempts,
+            payload_json, payload_digest, correlation_id, external_idempotency_key, created_at_ms, updated_at_ms)
+        VALUES ($id, $key, $kind, $project, 'planned', $term, 0, $payload, $digest, $correlation, $key, $now, $now)
+        ON CONFLICT(intent_key) DO NOTHING
+        RETURNING {EffectColumns}
+        """;
+
+    private const string PlanSelectByKeySql =
+        $"SELECT {EffectColumns}, payload_digest FROM effects WHERE intent_key = $key";
+
+    private const string GetEffectByIdSql =
+        $"SELECT {EffectColumns} FROM effects WHERE effect_id = $id";
+
+    private const string DispatchUpdateSql = $"""
+        UPDATE effects SET effect_state = 'dispatched', dispatched_term = $term, attempts = attempts + 1,
+            failure_reason = NULL, updated_at_ms = $now
+        WHERE effect_id = $id AND attempts = $expected AND effect_state = $required RETURNING {EffectColumns}, payload_digest
+        """;
+
+    private const string TransitionUpdateSql = $"""
+        UPDATE effects SET effect_state = $state, receipt_json = $receipt, failure_reason = $reason,
+            confirmed_at_ms = CASE WHEN $state = 'confirmed' THEN $now END,
+            updated_at_ms = $now WHERE effect_id = $id AND attempts = $expected RETURNING {EffectColumns}
+        """;
+
     private long NowMs => timeProvider.GetUtcNow().ToUnixTimeMilliseconds();
 
     private ValueTask<T> ExecuteAsync<T>(Func<IWriteUnit, T> operation, CancellationToken ct) =>
@@ -47,29 +74,63 @@ public sealed partial class SqliteExecutionLedger(
         ArgumentException.ThrowIfNullOrEmpty(intent.IntentKey.Value);
         ArgumentException.ThrowIfNullOrWhiteSpace(intent.EffectKind);
         var digest = Sha256Digest.Compute(intent.PayloadJson);
-        using (var query = unit.Command($"SELECT {EffectColumns}, payload_digest FROM effects WHERE intent_key = $key",
-            ("$key", intent.IntentKey.Value)))
-        using (var reader = query.ExecuteReader())
+
+        AuthorityTerm term;
+        Exception? termError = null;
+        try
         {
-            if (reader.Read())
-            {
-                string storedDigest = reader.IsDBNull(14)
-                    ? Sha256Digest.Compute(reader.GetString(12)).Value : reader.GetString(14);
-                if (reader.GetString(2) != intent.EffectKind || storedDigest != digest.Value)
-                    throw new EffectIntentConflictException(intent.IntentKey);
-                return ReadEffect(reader);
-            }
+            term = currentTerm();
+        }
+        catch (Exception ex)
+        {
+            term = default;
+            termError = ex;
         }
 
-        using var insert = unit.Command($"""
-            INSERT INTO effects (effect_id, intent_key, effect_kind, project_id, effect_state, planned_term, attempts,
-                payload_json, payload_digest, correlation_id, external_idempotency_key, created_at_ms, updated_at_ms)
-            VALUES ($id, $key, $kind, $project, 'planned', $term, 0, $payload, $digest, $correlation, $key, $now, $now)
-            RETURNING {EffectColumns}
-            """, ("$id", EffectId.New().Value), ("$key", intent.IntentKey.Value), ("$kind", intent.EffectKind),
-            ("$project", intent.ProjectId == default ? "" : intent.ProjectId.Value), ("$term", currentTerm().Value),
-            ("$payload", intent.PayloadJson), ("$digest", digest.Value), ("$correlation", intent.CorrelationId ?? ""), ("$now", NowMs));
-        return ReadOne(insert);
+        if (termError is null)
+        {
+            var inserted = SqliteLedgerCommandCache.Execute(
+                unit,
+                LedgerCommandSlot.PlanInsert,
+                PlanInsertSql,
+                static command =>
+                {
+                    using var reader = command.ExecuteReader();
+                    return reader.Read() ? ReadEffect(reader) : (EffectRecord?)null;
+                },
+                ("$id", EffectId.New().Value), ("$key", intent.IntentKey.Value), ("$kind", intent.EffectKind),
+                ("$project", intent.ProjectId == default ? "" : intent.ProjectId.Value), ("$term", term.Value),
+                ("$payload", intent.PayloadJson), ("$digest", digest.Value), ("$correlation", intent.CorrelationId ?? ""),
+                ("$now", NowMs));
+            if (inserted is not null)
+                return inserted;
+        }
+
+        var existing = SqliteLedgerCommandCache.Execute(
+            unit,
+            LedgerCommandSlot.PlanSelectByKey,
+            PlanSelectByKeySql,
+            (Intent: intent, DigestValue: digest.Value),
+            static (command, state) =>
+            {
+                using var reader = command.ExecuteReader();
+                if (!reader.Read())
+                    return (EffectRecord?)null;
+
+                string storedDigest = reader.IsDBNull(14)
+                    ? Sha256Digest.Compute(reader.GetString(12)).Value : reader.GetString(14);
+                if (reader.GetString(2) != state.Intent.EffectKind || storedDigest != state.DigestValue)
+                    throw new EffectIntentConflictException(state.Intent.IntentKey);
+                return ReadEffect(reader);
+            },
+            ("$key", intent.IntentKey.Value));
+        if (existing is not null)
+            return existing;
+
+        if (termError is not null)
+            ExceptionDispatchInfo.Throw(termError);
+
+        throw new InvalidOperationException($"Effect intent '{intent.IntentKey}' conflicted on insert but was not found.");
     }
 
     public ValueTask<EffectRecord> GetEffectAsync(EffectId id, CancellationToken ct = default) =>
@@ -129,14 +190,24 @@ public sealed partial class SqliteExecutionLedger(
             RequireAttempt(effect, expectedAttemptNo);
 
             long now = NowMs;
-            using var command = unit.Command($"""
-                UPDATE effects SET effect_state = 'dispatched', dispatched_term = $term, attempts = attempts + 1,
-                    failure_reason = NULL, updated_at_ms = $now
-                WHERE effect_id = $id AND attempts = $expected AND effect_state = $required RETURNING {EffectColumns}
-                """, ("$term", term.Value), ("$now", now), ("$id", id.Value), ("$expected", expectedAttemptNo),
+            var (dispatched, storedDigest) = SqliteLedgerCommandCache.Execute(
+                unit,
+                LedgerCommandSlot.DispatchUpdate,
+                DispatchUpdateSql,
+                static command =>
+                {
+                    using var reader = command.ExecuteReader();
+                    if (!reader.Read())
+                        throw new KeyNotFoundException("Effect not found.");
+                    return (Dispatched: ReadEffect(reader), StoredDigest: reader.IsDBNull(14) ? (string?)null : reader.GetString(14));
+                },
+                ("$term", term.Value), ("$now", now), ("$id", id.Value), ("$expected", expectedAttemptNo),
                 ("$required", requiredState == EffectState.Planned ? "planned" : "outcome_unknown"));
-            var dispatched = ReadOne(command);
-            StartAttempt(unit, dispatched, term, now);
+
+            string requestDigest = !string.IsNullOrEmpty(storedDigest)
+                ? storedDigest
+                : Sha256Digest.Compute(dispatched.PayloadJson).Value;
+            StartAttempt(unit, dispatched, term, now, requestDigest);
             return dispatched;
         }, ct);
     }
@@ -185,13 +256,13 @@ public sealed partial class SqliteExecutionLedger(
         long now = NowMs;
         SettleAttempt(unit, effect, state, now, reason,
             receipt?.ResponseCode ?? failure?.ResponseCode, receipt?.ResponseDigest ?? failure?.ResponseDigest);
-        using var update = unit.Command($"""
-            UPDATE effects SET effect_state = $state, receipt_json = $receipt, failure_reason = $reason,
-                confirmed_at_ms = CASE WHEN $state = 'confirmed' THEN $now END,
-                updated_at_ms = $now WHERE effect_id = $id AND attempts = $expected RETURNING {EffectColumns}
-            """, ("$state", state), ("$receipt", receipt?.ReceiptJson), ("$reason", reason),
+        return SqliteLedgerCommandCache.Execute(
+            unit,
+            LedgerCommandSlot.TransitionUpdate,
+            TransitionUpdateSql,
+            static command => ReadOne(command),
+            ("$state", state), ("$receipt", receipt?.ReceiptJson), ("$reason", reason),
             ("$now", now), ("$id", effect.EffectId.Value), ("$expected", effect.Attempts));
-        return ReadOne(update);
     }
 
     private static InvalidOperationException InvalidTransition(EffectRecord effect, string action) =>
@@ -216,11 +287,13 @@ public sealed partial class SqliteExecutionLedger(
         return effect;
     }
 
-    private static EffectRecord GetEffect(IWriteUnit unit, EffectId id)
-    {
-        using var query = unit.Command($"SELECT {EffectColumns} FROM effects WHERE effect_id = $id", ("$id", id.Value));
-        return ReadOne(query);
-    }
+    private static EffectRecord GetEffect(IWriteUnit unit, EffectId id) =>
+        SqliteLedgerCommandCache.Execute(
+            unit,
+            LedgerCommandSlot.GetEffectById,
+            GetEffectByIdSql,
+            static command => ReadOne(command),
+            ("$id", id.Value));
 
     private static EffectRecord ReadOne(DbCommand command)
     {

@@ -1,3 +1,5 @@
+using System.Buffers;
+using System.Buffers.Binary;
 using System.Collections.Concurrent;
 using System.Globalization;
 using System.Security.Cryptography;
@@ -20,6 +22,8 @@ namespace Noe.Sandboxes.Placement;
 public sealed class SandboxPlacementService : ISandboxPlacementService
 {
     private static readonly JsonSerializerOptions WakePayloadJsonOptions = new(JsonSerializerDefaults.Web);
+    private static readonly TimeSpan PreWakeDeduplicationTtl = TimeSpan.FromMinutes(2);
+    private const int MaxEnqueuedPreWakes = 4096;
 
     private readonly SandboxPlacementOptions _options;
     private readonly IPlacementInventory _inventory;
@@ -355,16 +359,22 @@ public sealed class SandboxPlacementService : ISandboxPlacementService
         if (candidate is null)
             return NoeResult<WakeOutcome?>.Failure(NoeErrorCode.NotFound, $"Sandbox '{request.SandboxId.Value}' was not found.");
 
+        string idempotencyKey = FormatPreWakeIdempotencyKey(candidate.Sandbox.SandboxId, candidate.Sandbox.Generation);
+
         if (candidate.IsMarkedEvacuatingOrQuarantined ||
             candidate.Sandbox.State is SandboxState.Draining or SandboxState.Deleting or SandboxState.Deleted or SandboxState.Failed)
         {
+            _enqueuedPreWakes.TryRemove(idempotencyKey, out _);
             return NoeResult<WakeOutcome?>.Failure(
                 NoeErrorCode.Conflict,
                 $"Sandbox '{request.SandboxId.Value}' is in state '{candidate.Sandbox.State}' and cannot be pre-woken.");
         }
 
         if (candidate.Sandbox.State == SandboxState.Running)
+        {
+            _enqueuedPreWakes.TryRemove(idempotencyKey, out _);
             return NoeResult<WakeOutcome?>.Success(null);
+        }
 
         if (candidate.Sandbox.State is not (SandboxState.Sleeping or SandboxState.Waking))
         {
@@ -380,11 +390,10 @@ public sealed class SandboxPlacementService : ISandboxPlacementService
                 "No INoeQueue is configured to enqueue sandbox_lifecycle wake items.");
         }
 
-        string idempotencyKey = FormatPreWakeIdempotencyKey(candidate.Sandbox.SandboxId, candidate.Sandbox.Generation);
         var nowUtc = _timeProvider.GetUtcNow();
 
-        // Fast-path: already enqueued for this sandbox generation
-        if (_enqueuedPreWakes.ContainsKey(idempotencyKey))
+        // Fast-path: recently enqueued for this sandbox generation and not expired or superseded by a later sleep cycle
+        if (IsActiveEnqueuedPreWake(idempotencyKey, candidate.Sandbox, nowUtc))
         {
             return NoeResult<WakeOutcome?>.Success(CreateDeduplicatedWakeOutcome(candidate.Sandbox, idempotencyKey, nowUtc));
         }
@@ -404,7 +413,7 @@ public sealed class SandboxPlacementService : ISandboxPlacementService
         try
         {
             // Re-check after winning leader slot in case another leader finished just before GetOrAdd
-            if (_enqueuedPreWakes.ContainsKey(idempotencyKey))
+            if (IsActiveEnqueuedPreWake(idempotencyKey, candidate.Sandbox, nowUtc))
             {
                 var dupResult = NoeResult<WakeOutcome?>.Success(CreateDeduplicatedWakeOutcome(candidate.Sandbox, idempotencyKey, nowUtc));
                 tcs.TrySetResult(dupResult);
@@ -440,7 +449,7 @@ public sealed class SandboxPlacementService : ISandboxPlacementService
                 return conflict;
             }
 
-            _enqueuedPreWakes[idempotencyKey] = nowUtc;
+            RecordEnqueuedPreWake(idempotencyKey, nowUtc);
 
             var outcome = new WakeOutcome(
                 ExternalId: candidate.Sandbox.ExternalId,
@@ -657,6 +666,50 @@ public sealed class SandboxPlacementService : ISandboxPlacementService
     private static string DeriveDefaultIdempotencyKey(ReservationRequest request) =>
         $"place:{request.ProjectId.Value}:{request.ThreadId.Value}:{request.AuthorityTerm.Value.ToString(CultureInfo.InvariantCulture)}";
 
+    private bool IsActiveEnqueuedPreWake(string idempotencyKey, SandboxInfo sandbox, DateTimeOffset nowUtc)
+    {
+        if (!_enqueuedPreWakes.TryGetValue(idempotencyKey, out DateTimeOffset enqueuedAt))
+            return false;
+
+        bool expired = nowUtc - enqueuedAt >= PreWakeDeduplicationTtl;
+        bool reSleptAfterEnqueue = sandbox.State == SandboxState.Sleeping && sandbox.UpdatedAtUtc > enqueuedAt;
+        if (!expired && !reSleptAfterEnqueue)
+            return true;
+
+        _enqueuedPreWakes.TryRemove(new KeyValuePair<string, DateTimeOffset>(idempotencyKey, enqueuedAt));
+        return false;
+    }
+
+    private void RecordEnqueuedPreWake(string idempotencyKey, DateTimeOffset nowUtc)
+    {
+        _enqueuedPreWakes[idempotencyKey] = nowUtc;
+
+        if (_enqueuedPreWakes.Count <= MaxEnqueuedPreWakes)
+            return;
+
+        foreach (KeyValuePair<string, DateTimeOffset> entry in _enqueuedPreWakes)
+        {
+            if (nowUtc - entry.Value >= PreWakeDeduplicationTtl)
+                _enqueuedPreWakes.TryRemove(entry);
+        }
+
+        if (_enqueuedPreWakes.Count <= MaxEnqueuedPreWakes)
+            return;
+
+        int toEvict = _enqueuedPreWakes.Count - MaxEnqueuedPreWakes;
+        foreach (KeyValuePair<string, DateTimeOffset> entry in _enqueuedPreWakes.OrderBy(static kvp => kvp.Value))
+        {
+            if (toEvict <= 0)
+                break;
+
+            if (string.Equals(entry.Key, idempotencyKey, StringComparison.Ordinal))
+                continue;
+
+            if (_enqueuedPreWakes.TryRemove(entry))
+                toEvict--;
+        }
+    }
+
     public static string ComputeRequestFingerprint(
         ReservationRequest request,
         BudgetReservationOptions? budgetOptions = null)
@@ -665,49 +718,124 @@ public sealed class SandboxPlacementService : ISandboxPlacementService
         // with explicit UTF-8 byte-length prefixing so opaque identifiers containing delimiters cannot collide.
         using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
 
-        AppendField(hash, "v", "2");
-        AppendField(hash, "project_id", request.ProjectId.Value);
-        AppendField(hash, "thread_id", request.ThreadId.Value);
-        AppendField(hash, "trust_group", request.TrustGroup.ToString());
-        AppendField(hash, "preferred_pool_name", request.PreferredPoolName.Trim().ToLowerInvariant());
-        AppendField(hash, "turn_slots", request.TurnSlots.ToString(CultureInfo.InvariantCulture));
-        AppendField(hash, "estimated_ram_mb", request.EstimatedRamMb.ToString(CultureInfo.InvariantCulture));
-        AppendField(hash, "estimated_disk_growth_gib", request.EstimatedDiskGrowthGiB.ToString("R", CultureInfo.InvariantCulture));
-        AppendField(hash, "estimated_budget_usd", request.EstimatedBudgetUsd.ToString("G", CultureInfo.InvariantCulture));
-        AppendField(hash, "ttl_ticks", request.Ttl.Ticks.ToString(CultureInfo.InvariantCulture));
-        AppendField(hash, "authority_term", request.AuthorityTerm.Value.ToString(CultureInfo.InvariantCulture));
-        AppendField(hash, "repository_id", request.RepositoryId);
-        AppendField(hash, "preferred_sandbox_id", request.PreferredSandboxId?.Value);
-        AppendField(hash, "runtime", request.RequiresVmRuntime ? "vm" : "std");
-        AppendField(hash, "budget_work_class", (budgetOptions?.WorkClass ?? BudgetWorkClass.Foreground).ToString());
-        AppendField(hash, "budget_operation_kind", (budgetOptions?.OperationKind ?? BudgetOperationKind.RunTurn).ToString());
+        AppendUtf8Field(hash, "v"u8, "2"u8);
+        AppendField(hash, "project_id"u8, request.ProjectId.Value);
+        AppendField(hash, "thread_id"u8, request.ThreadId.Value);
+        AppendField(hash, "trust_group"u8, request.TrustGroup.ToString());
+        AppendLowerTrimmedField(hash, "preferred_pool_name"u8, request.PreferredPoolName);
+        AppendFormattedField(hash, "turn_slots"u8, request.TurnSlots);
+        AppendFormattedField(hash, "estimated_ram_mb"u8, request.EstimatedRamMb);
+        AppendFormattedField(hash, "estimated_disk_growth_gib"u8, request.EstimatedDiskGrowthGiB, "R");
+        AppendFormattedField(hash, "estimated_budget_usd"u8, request.EstimatedBudgetUsd, "G");
+        AppendFormattedField(hash, "ttl_ticks"u8, request.Ttl.Ticks);
+        AppendFormattedField(hash, "authority_term"u8, request.AuthorityTerm.Value);
+        AppendField(hash, "repository_id"u8, request.RepositoryId);
+        AppendField(hash, "preferred_sandbox_id"u8, request.PreferredSandboxId?.Value);
+        AppendUtf8Field(hash, "runtime"u8, request.RequiresVmRuntime ? "vm"u8 : "std"u8);
+        AppendField(hash, "budget_work_class"u8, (budgetOptions?.WorkClass ?? BudgetWorkClass.Foreground).ToString());
+        AppendField(hash, "budget_operation_kind"u8, (budgetOptions?.OperationKind ?? BudgetOperationKind.RunTurn).ToString());
 
-        return Convert.ToHexStringLower(hash.GetHashAndReset());
+        Span<byte> digest = stackalloc byte[SHA256.HashSizeInBytes];
+        hash.GetHashAndReset(digest);
+        return Convert.ToHexStringLower(digest);
     }
 
-    private static void AppendField(IncrementalHash hash, string name, string? value)
+    private static void AppendUtf8Field(IncrementalHash hash, ReadOnlySpan<byte> nameUtf8, ReadOnlySpan<byte> valueUtf8)
     {
-        Span<byte> lengthPrefix = stackalloc byte[4];
+        Span<byte> header = stackalloc byte[5];
+        BinaryPrimitives.WriteInt32LittleEndian(header, nameUtf8.Length);
+        hash.AppendData(header[..4]);
+        hash.AppendData(nameUtf8);
 
-        byte[] nameBytes = Encoding.UTF8.GetBytes(name);
-        System.Buffers.Binary.BinaryPrimitives.WriteInt32LittleEndian(lengthPrefix, nameBytes.Length);
-        hash.AppendData(lengthPrefix);
-        hash.AppendData(nameBytes);
+        header[0] = 1;
+        BinaryPrimitives.WriteInt32LittleEndian(header[1..], valueUtf8.Length);
+        hash.AppendData(header);
+        hash.AppendData(valueUtf8);
+    }
 
+    private static void AppendLowerTrimmedField(IncrementalHash hash, ReadOnlySpan<byte> nameUtf8, string value)
+    {
+        ReadOnlySpan<char> trimmed = value.AsSpan().Trim();
+        if (trimmed.Length <= 256)
+        {
+            Span<char> lower = stackalloc char[trimmed.Length];
+            int written = trimmed.ToLowerInvariant(lower);
+            if (written >= 0)
+            {
+                AppendSpanField(hash, nameUtf8, lower[..written]);
+                return;
+            }
+        }
+
+        AppendField(hash, nameUtf8, value.Trim().ToLowerInvariant());
+    }
+
+    private static void AppendFormattedField<T>(
+        IncrementalHash hash,
+        ReadOnlySpan<byte> nameUtf8,
+        T value,
+        ReadOnlySpan<char> format = default)
+        where T : ISpanFormattable
+    {
+        Span<char> buffer = stackalloc char[64];
+        if (value.TryFormat(buffer, out int charsWritten, format, CultureInfo.InvariantCulture))
+        {
+            AppendSpanField(hash, nameUtf8, buffer[..charsWritten]);
+            return;
+        }
+
+        AppendField(hash, nameUtf8, value.ToString(format.IsEmpty ? null : format.ToString(), CultureInfo.InvariantCulture));
+    }
+
+    private static void AppendField(IncrementalHash hash, ReadOnlySpan<byte> nameUtf8, string? value)
+    {
         if (value is null)
         {
+            Span<byte> header = stackalloc byte[4];
+            BinaryPrimitives.WriteInt32LittleEndian(header, nameUtf8.Length);
+            hash.AppendData(header);
+            hash.AppendData(nameUtf8);
             Span<byte> nullMarker = [0];
             hash.AppendData(nullMarker);
             return;
         }
 
-        Span<byte> presentMarker = [1];
-        hash.AppendData(presentMarker);
+        AppendSpanField(hash, nameUtf8, value.AsSpan());
+    }
 
-        byte[] valueBytes = Encoding.UTF8.GetBytes(value);
-        System.Buffers.Binary.BinaryPrimitives.WriteInt32LittleEndian(lengthPrefix, valueBytes.Length);
-        hash.AppendData(lengthPrefix);
-        hash.AppendData(valueBytes);
+    private static void AppendSpanField(IncrementalHash hash, ReadOnlySpan<byte> nameUtf8, ReadOnlySpan<char> value)
+    {
+        Span<byte> header = stackalloc byte[5];
+        BinaryPrimitives.WriteInt32LittleEndian(header, nameUtf8.Length);
+        hash.AppendData(header[..4]);
+        hash.AppendData(nameUtf8);
+
+        int byteCount = Encoding.UTF8.GetByteCount(value);
+        header[0] = 1;
+        BinaryPrimitives.WriteInt32LittleEndian(header[1..], byteCount);
+        hash.AppendData(header);
+
+        if (byteCount == 0)
+            return;
+
+        if (byteCount <= 256)
+        {
+            Span<byte> buffer = stackalloc byte[byteCount];
+            Encoding.UTF8.GetBytes(value, buffer);
+            hash.AppendData(buffer);
+            return;
+        }
+
+        byte[] rented = ArrayPool<byte>.Shared.Rent(byteCount);
+        try
+        {
+            int written = Encoding.UTF8.GetBytes(value, rented);
+            hash.AppendData(rented.AsSpan(0, written));
+        }
+        finally
+        {
+            ArrayPool<byte>.Shared.Return(rented);
+        }
     }
 
     private readonly record struct BudgetCheckResult(

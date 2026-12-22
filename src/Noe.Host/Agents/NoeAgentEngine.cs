@@ -81,12 +81,15 @@ public sealed class NoeAgentEngine(
     NoeAgentLoop loop,
     NoeAgentCompactor compactor,
     ILogger<NoeAgentEngine>? logger = null,
-    Providers.NoeAccountLoadBalancer? loadBalancer = null)
+    Providers.NoeAccountLoadBalancer? loadBalancer = null) : IDisposable
 {
     private readonly ILogger _logger = logger ?? NullLogger<NoeAgentEngine>.Instance;
     private readonly ConcurrentDictionary<(WorkspaceId Workspace, ThreadId Thread), ThreadSlot> _threads = new();
+    private readonly ConcurrentDictionary<string, ThreadSlot> _sessionsById = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<WorkspaceId, NoeWorkspaceReadiness> _readiness = new();
     private readonly ConcurrentDictionary<WorkspaceId, ConcurrentDictionary<string, Task>> _active = new();
+    private long _accessSequence;
+    private int _activeCompactions;
 
     private readonly CancellationTokenSource _suspend = new();
 
@@ -107,6 +110,9 @@ public sealed class NoeAgentEngine(
         internal NoeAgentSession? Session;
         internal ActiveRun? Run;
         internal BackgroundCompaction? Compaction;
+        internal long LastUsed;
+        internal int InFlight;
+        internal bool Evicted;
     }
 
     private sealed record BackgroundCompaction(Task<NoeAgentCompactor.Prepared> Preparation,
@@ -134,7 +140,7 @@ public sealed class NoeAgentEngine(
     /// <summary>Decrypt this workspace's subscriptions. Call per run so a rotation applies to the next turn.</summary>
     public async Task<IReadOnlyList<NoeTeamModelProvider>> ResolveProvidersAsync(WorkspaceId workspace, CancellationToken ct)
     {
-        var resolved = await teams.ResolveTeamProvidersAsync(workspace, ct);
+        var resolved = await teams.ResolveTeamProvidersAsync(workspace, ct).ConfigureAwait(false);
         var providers = new List<NoeTeamModelProvider>(resolved.Count);
         foreach (var p in resolved)
         {
@@ -144,7 +150,7 @@ public sealed class NoeAgentEngine(
             var key = p.ProviderKey.Trim().ToLowerInvariant();
             var models = p.EnabledModelIds.Where(m => !string.IsNullOrWhiteSpace(m)).ToList();
             if (p.DefaultModelId is { Length: > 0 } fallback && !models.Contains(fallback)) models.Insert(0, fallback);
-            var type = p.ProviderType == "xai" && p.Kind == Contracts.Ui.TeamSubscriptionKind.ApiKey ? "xai" : p.ProviderType;
+            var type = p.ProviderType;
             var probe = new NoeModelEndpoint(key, type, p.Kind, p.ApiBaseUrl, p.DefaultModelId ?? models.FirstOrDefault() ?? "", workspace, p.AccountId);
             providers.Add(new(workspace, key, type, p.Kind, p.ApiBaseUrl, p.DefaultModelId, models,
                 new NoeModelCredential(p.DecryptedSecret), probe.ModelId.Length > 0 && model.Supports(probe),
@@ -167,7 +173,7 @@ public sealed class NoeAgentEngine(
 
     public async Task<NoeWorkspaceReadiness> GetReadinessAsync(WorkspaceId workspace, CancellationToken ct)
     {
-        await ResolveProvidersAsync(workspace, ct);
+        await ResolveProvidersAsync(workspace, ct).ConfigureAwait(false);
         return _readiness[workspace];
     }
 
@@ -249,8 +255,8 @@ public sealed class NoeAgentEngine(
     public async Task<NoeRunResult> RunAsync(NoeRunRequest request, CancellationToken ct)
     {
         ArgumentException.ThrowIfNullOrEmpty(request.RunId);
-        var slot = _threads.GetOrAdd((request.Workspace, request.Thread), _ => new());
-        if (!await slot.Gate.WaitAsync(0, ct)) return new(NoeRunAdmission.Busy, request.RunId, slot.Session?.SessionId, "session_busy");
+        var (slot, busySessionId) = await TryAcquireSlotAsync((request.Workspace, request.Thread), ct).ConfigureAwait(false);
+        if (slot is null) return new(NoeRunAdmission.Busy, request.RunId, busySessionId, "session_busy");
         ActiveRun? run = null;
         ConcurrentDictionary<string, Task>? active = null;
         try
@@ -277,19 +283,19 @@ public sealed class NoeAgentEngine(
                 {
                     // Drop a publish status that a restart cut short. It is not part of the journal.
                     if (request.Observer is { } viewer && session.LatestRunStart is not null)
-                        await viewer.OnRewindAsync(session.RunTextLength, ct);
-                    if (await FinishPublishAsync(request, ct) is { } published) output += "\n\n" + published;
+                        await viewer.OnRewindAsync(session.RunTextLength, ct).ConfigureAwait(false);
+                    if (await FinishPublishAsync(request, ct).ConfigureAwait(false) is { } published) output += "\n\n" + published;
                     return new(NoeRunAdmission.Accepted, request.RunId, session.SessionId, null,
                         new(NoeRunStatus.Completed, output, default, 0), session.ProviderKey, session.ModelId);
                 }
             }
 
-            var providers = await ResolveProvidersAsync(request.Workspace, ct);
+            var providers = await ResolveProvidersAsync(request.Workspace, ct).ConfigureAwait(false);
             var (provider, chosen, error) = Select(providers, request.ProviderKey, request.ModelId, session);
             if (error is not null) return Fail(error);
 
             session ??= store.Create(request.Workspace, request.Thread, provider!.ProviderKey, chosen!, request.WorkingDirectory);
-            slot.Session = session;
+            SetSlotSession(slot, session);
             AdoptReadyCompaction(slot, session);
             // The outbox redelivers a run that a restart cut short. Continue it from the last journaled step.
             var resumed = session.LastRunId == request.RunId;
@@ -323,7 +329,7 @@ public sealed class NoeAgentEngine(
                 Path.GetDirectoryName(store.Root)!, request.Workspace, project) : null;
             using var starting = CancellationTokenSource.CreateLinkedTokenSource(run.Cancel.Token, _suspend.Token);
             var secrets = providers.Select(p => p.Credential.Value).OfType<string>().ToArray();
-            await using var remote = await OpenRepositoryAsync(request, secrets, starting.Token);
+            await using var remote = await OpenRepositoryAsync(request, secrets, starting.Token).ConfigureAwait(false);
             if (remote is not null) remote.HasSteering = () => !unread.IsEmpty;
             // The session stays bound to the project checkout. Only this turn's files live in the thread's worktree.
             var directory = remote?.Directory ?? request.WorkingDirectory;
@@ -340,13 +346,13 @@ public sealed class NoeAgentEngine(
                 request.ReasoningEffort, () => AdoptReadyCompaction(slot, session),
                 accountPool, provider.LoadBalanceStrategy, resumed, _suspend.Token);
             if (resumed) _logger.LogInformation("Continuing run {RunId} after a restart", request.RunId);
-            var outcome = await loop.RunAsync(context, [], run.Cancel.Token);
+            var outcome = await loop.RunAsync(context, [], run.Cancel.Token).ConfigureAwait(false);
             if (outcome.Status == NoeRunStatus.Suspended)
                 return new(NoeRunAdmission.Suspended, request.RunId, session.SessionId, "suspended", outcome, provider.ProviderKey, chosen);
             if (outcome.Status == NoeRunStatus.Completed && remote is not null &&
-                await remote.PublishRemainingAsync(run.Cancel.Token) is { } status)
+                await remote.PublishRemainingAsync(run.Cancel.Token).ConfigureAwait(false) is { } status)
             {
-                await context.Observer.OnTextDeltaAsync("\n\n" + status, run.Cancel.Token);
+                await context.Observer.OnTextDeltaAsync("\n\n" + status, run.Cancel.Token).ConfigureAwait(false);
                 outcome = outcome with { Output = outcome.Output + "\n\n" + status };
             }
             if (outcome.Status is NoeRunStatus.Completed or NoeRunStatus.BudgetExceeded)
@@ -405,6 +411,7 @@ public sealed class NoeAgentEngine(
                 run.Cancel.Dispose();
                 run.Done.TrySetResult();
             }
+            Volatile.Write(ref slot.LastUsed, Interlocked.Increment(ref _accessSequence));
             slot.Gate.Release();
             TrimCachedSessions(slot);
         }
@@ -416,10 +423,10 @@ public sealed class NoeAgentEngine(
     /// </summary>
     public async Task SuspendAsync(TimeSpan grace, CancellationToken ct = default)
     {
-        await _suspend.CancelAsync();
+        await _suspend.CancelAsync().ConfigureAwait(false);
         var running = _active.Values.SelectMany(runs => runs.Values).ToArray();
         if (running.Length == 0) return;
-        try { await Task.WhenAll(running).WaitAsync(grace, ct); }
+        try { await Task.WhenAll(running).WaitAsync(grace, ct).ConfigureAwait(false); }
         catch (TimeoutException) { }
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
         var unfinished = running.Count(run => !run.IsCompleted);
@@ -433,7 +440,7 @@ public sealed class NoeAgentEngine(
     /// </summary>
     private async Task<Servers.ServerRepository?> OpenRepositoryAsync(NoeRunRequest request, string[] secrets, CancellationToken ct) =>
         Servers is { } pool && request.ToolContext is { } tools && tools.Workspace == request.Workspace
-            ? await Agents.Servers.ServerRepository.OpenAsync(pool, Path.GetDirectoryName(store.Root)!, tools, request.WriteScope, secrets, ct)
+            ? await Agents.Servers.ServerRepository.OpenAsync(pool, Path.GetDirectoryName(store.Root)!, tools, request.WriteScope, secrets, ct).ConfigureAwait(false)
             : null;
 
     /// <summary>
@@ -446,11 +453,11 @@ public sealed class NoeAgentEngine(
         using var live = CancellationTokenSource.CreateLinkedTokenSource(ct, _suspend.Token);
         try
         {
-            var secrets = (await ResolveProvidersAsync(request.Workspace, live.Token)).Select(p => p.Credential.Value).OfType<string>().ToArray();
-            await using var remote = await OpenRepositoryAsync(request, secrets, live.Token);
+            var secrets = (await ResolveProvidersAsync(request.Workspace, live.Token).ConfigureAwait(false)).Select(p => p.Credential.Value).OfType<string>().ToArray();
+            await using var remote = await OpenRepositoryAsync(request, secrets, live.Token).ConfigureAwait(false);
             if (remote is null) return null;
-            var status = await remote.PublishRemainingAsync(live.Token);
-            if (status is not null && request.Observer is { } observer) await observer.OnTextDeltaAsync("\n\n" + status, ct);
+            var status = await remote.PublishRemainingAsync(live.Token).ConfigureAwait(false);
+            if (status is not null && request.Observer is { } observer) await observer.OnTextDeltaAsync("\n\n" + status, ct).ConfigureAwait(false);
             return status;
         }
         catch (Exception ex) when (ex is Agents.Servers.RepositoryUnavailableException or InvalidOperationException)
@@ -505,8 +512,18 @@ public sealed class NoeAgentEngine(
     public bool SteerSuspended(WorkspaceId workspace, ThreadId thread, NoeAgentTarget target, string text)
     {
         if (string.IsNullOrWhiteSpace(text) || target.RunId is null) return false;
-        var slot = _threads.GetOrAdd((workspace, thread), _ => new());
-        if (!slot.Gate.Wait(0)) return false;
+        ThreadSlot? slot;
+        while (true)
+        {
+            slot = _threads.GetOrAdd((workspace, thread), static _ => new ThreadSlot());
+            lock (slot)
+            {
+                if (Volatile.Read(ref slot.Evicted)) continue;
+                if (!slot.Gate.Wait(0)) return false;
+                Volatile.Write(ref slot.LastUsed, Interlocked.Increment(ref _accessSequence));
+                break;
+            }
+        }
         try
         {
             // A cached session in a running process belongs to a run that ended. Only a restart leaves one open.
@@ -516,11 +533,16 @@ public sealed class NoeAgentEngine(
                 session.CompletedOutput is not null) return false;
             store.QueueSteering(session, text);
             session.PendingSteering.Add(text);
-            slot.Session = session;
+            SetSlotSession(slot, session);
             return true;
         }
         catch (Exception e) when (e is IOException or InvalidDataException) { return false; }
-        finally { slot.Gate.Release(); }
+        finally
+        {
+            Volatile.Write(ref slot.LastUsed, Interlocked.Increment(ref _accessSequence));
+            slot.Gate.Release();
+            TrimCachedSessions(slot);
+        }
     }
 
     /// <summary>Cancel the exact running run and wait until its journal is consistent.</summary>
@@ -528,9 +550,9 @@ public sealed class NoeAgentEngine(
     {
         if (target.RunId is null || FindSlot(thread, target.SessionId) is not { Run: { } run, Session: { } session } ||
             run.Id != target.RunId || session.SessionId != target.SessionId) return false;
-        try { await run.Cancel.CancelAsync(); }
+        try { await run.Cancel.CancelAsync().ConfigureAwait(false); }
         catch (ObjectDisposedException) { }
-        await run.Done.Task.WaitAsync(ct);
+        await run.Done.Task.WaitAsync(ct).ConfigureAwait(false);
         return true;
     }
 
@@ -538,23 +560,24 @@ public sealed class NoeAgentEngine(
     public async Task<bool> CompactAsync(WorkspaceId workspace, ThreadId thread, NoeAgentTarget? target, bool onlyIfNeeded,
         string? pinnedMemory, CancellationToken ct)
     {
-        var slot = _threads.GetOrAdd((workspace, thread), _ => new());
-        if (!await slot.Gate.WaitAsync(0, ct)) return false;
+        var (slot, _) = await TryAcquireSlotAsync((workspace, thread), ct).ConfigureAwait(false);
+        if (slot is null) return false;
         NoeRunContext? context = null;
         NoeAgentCompactor.Snapshot? snapshot = null;
         Task<bool>? existing = null;
+        var pinnedInFlight = false;
         try
         {
             var session = slot.Session ?? store.Load(workspace, thread);
             if (session is null || target is not null && (target.SessionId != session.SessionId || target.RunId is not null))
                 return false;
-            slot.Session = session;
+            SetSlotSession(slot, session);
             if (onlyIfNeeded && slot.Compaction is { } pending)
                 existing = pending.Adoption.Task;
             else
             {
                 if (onlyIfNeeded && !compactor.ShouldCompact(session, session.ModelId)) return false;
-                var providers = await ResolveProvidersAsync(workspace, ct);
+                var providers = await ResolveProvidersAsync(workspace, ct).ConfigureAwait(false);
                 var (provider, chosen, error) = Select(providers, session.ProviderKey, session.ModelId, session);
                 if (error is not null) return false;
                 var accountPool = Providers.NoeAccountLoadBalancer.ResolvePool(providers, provider!, chosen!);
@@ -563,17 +586,22 @@ public sealed class NoeAgentEngine(
                     NullAgentObserver.Instance, new(), PinnedMemory: pinnedMemory,
                     AccountPool: accountPool, LoadBalanceStrategy: provider.LoadBalanceStrategy);
                 snapshot = compactor.Capture(context);
+                if (snapshot is not null)
+                {
+                    Interlocked.Increment(ref slot.InFlight);
+                    pinnedInFlight = true;
+                }
             }
         }
         finally { slot.Gate.Release(); }
 
-        if (existing is not null) return await existing.WaitAsync(ct);
+        if (existing is not null) return await existing.WaitAsync(ct).ConfigureAwait(false);
         if (context is null || snapshot is null) return false;
         try
         {
             using var live = CancellationTokenSource.CreateLinkedTokenSource(ct, _suspend.Token);
-            var prepared = await compactor.PrepareAsync(context, snapshot, live.Token);
-            await slot.Gate.WaitAsync(ct);
+            var prepared = await compactor.PrepareAsync(context, snapshot, live.Token).ConfigureAwait(false);
+            await slot.Gate.WaitAsync(ct).ConfigureAwait(false);
             try { return slot.Session == context.Session && compactor.TryAdopt(context.Session, prepared); }
             finally { slot.Gate.Release(); }
         }
@@ -581,6 +609,13 @@ public sealed class NoeAgentEngine(
         {
             _logger.LogWarning("Native compaction failed ({Kind})", e.Kind);
             return false;
+        }
+        finally
+        {
+            if (pinnedInFlight)
+            {
+                Interlocked.Decrement(ref slot.InFlight);
+            }
         }
     }
 
@@ -592,13 +627,15 @@ public sealed class NoeAgentEngine(
         var cancellation = new CancellationTokenSource(TimeSpan.FromMinutes(2));
         var preparation = Task.Run(async () =>
         {
-            var prepared = await compactor.PrepareAsync(context, snapshot, cancellation.Token);
+            var prepared = await compactor.PrepareAsync(context, snapshot, cancellation.Token).ConfigureAwait(false);
             if (prepared.Usage != default)
-                await context.Observer.OnUsageAsync(context.Endpoint.ModelId, prepared.Usage, cancellation.Token);
+                await context.Observer.OnUsageAsync(context.Endpoint.ModelId, prepared.Usage, cancellation.Token).ConfigureAwait(false);
             return prepared;
         });
         var pending = new BackgroundCompaction(preparation, cancellation);
         slot.Compaction = pending;
+        Interlocked.Increment(ref _activeCompactions);
+        Interlocked.Increment(ref slot.InFlight);
         _ = AdoptWhenIdleAsync(slot, context.Session, pending);
     }
 
@@ -606,9 +643,16 @@ public sealed class NoeAgentEngine(
     {
         try
         {
-            try { await pending.Preparation; }
+            try { await pending.Preparation.ConfigureAwait(false); }
             catch { /* Adoption observes and reports preparation failures. */ }
-            await slot.Gate.WaitAsync();
+            try
+            {
+                await slot.Gate.WaitAsync().ConfigureAwait(false);
+            }
+            catch (ObjectDisposedException)
+            {
+                return;
+            }
             try
             {
                 if (slot.Compaction == pending && slot.Session == session)
@@ -618,6 +662,8 @@ public sealed class NoeAgentEngine(
         }
         finally
         {
+            Interlocked.Decrement(ref slot.InFlight);
+            Interlocked.Decrement(ref _activeCompactions);
             pending.Adoption.TrySetResult(false);
             pending.Cancellation.Dispose();
         }
@@ -641,44 +687,139 @@ public sealed class NoeAgentEngine(
     }
 
     private ThreadSlot? FindSlot(ThreadId thread, string sessionId) =>
-        _threads.FirstOrDefault(entry => entry.Key.Thread == thread &&
-            entry.Value.Session?.SessionId == sessionId).Value;
+        _sessionsById.TryGetValue(sessionId, out var slot) && slot.Session?.Thread == thread ? slot : null;
+
+    private void SetSlotSession(ThreadSlot slot, NoeAgentSession? session)
+    {
+        var previous = slot.Session;
+        if (ReferenceEquals(previous, session))
+        {
+            return;
+        }
+
+        if (previous is not null)
+        {
+            _sessionsById.TryRemove(KeyValuePair.Create(previous.SessionId, slot));
+        }
+
+        slot.Session = session;
+        if (session is not null)
+        {
+            _sessionsById[session.SessionId] = slot;
+        }
+    }
+
+    private ValueTask<(ThreadSlot? Slot, string? BusySessionId)> TryAcquireSlotAsync(
+        (WorkspaceId Workspace, ThreadId Thread) key, CancellationToken ct)
+    {
+        if (ct.IsCancellationRequested)
+        {
+            return ValueTask.FromCanceled<(ThreadSlot? Slot, string? BusySessionId)>(ct);
+        }
+
+        while (true)
+        {
+            var slot = _threads.GetOrAdd(key, static _ => new ThreadSlot());
+            lock (slot)
+            {
+                if (Volatile.Read(ref slot.Evicted))
+                {
+                    continue;
+                }
+
+                if (!slot.Gate.Wait(0))
+                {
+                    return ValueTask.FromResult<(ThreadSlot? Slot, string? BusySessionId)>((null, slot.Session?.SessionId));
+                }
+
+                Volatile.Write(ref slot.LastUsed, Interlocked.Increment(ref _accessSequence));
+                return ValueTask.FromResult<(ThreadSlot? Slot, string? BusySessionId)>((slot, null));
+            }
+        }
+    }
 
     /// <summary>Forget cached sessions for an idle thread. Their journals stay for replay.</summary>
     public bool Detach(ThreadId thread, WorkspaceId? workspace = null)
     {
+        if (workspace is { } owner)
+        {
+            return !_threads.TryGetValue((owner, thread), out var single) || TryDetachSlot(single);
+        }
+
         foreach (var entry in _threads)
         {
-            if (entry.Key.Thread != thread || workspace is { } owner && entry.Key.Workspace != owner) continue;
-            var slot = entry.Value;
-            if (!slot.Gate.Wait(0)) return false;
-            try
-            {
-                slot.Compaction?.Cancellation.Cancel();
-                slot.Compaction = null;
-                slot.Session = null;
-            }
-            finally { slot.Gate.Release(); }
+            if (entry.Key.Thread != thread) continue;
+            if (!TryDetachSlot(entry.Value)) return false;
         }
         return true;
     }
 
-    /// <summary>Keep at most <see cref="MaxCachedSessions"/> idle histories in memory; the rest reload from disk.</summary>
+    private bool TryDetachSlot(ThreadSlot slot)
+    {
+        lock (slot)
+        {
+            if (Volatile.Read(ref slot.Evicted)) return true;
+            if (!slot.Gate.Wait(0)) return false;
+            try
+            {
+                try { slot.Compaction?.Cancellation.Cancel(); }
+                catch (ObjectDisposedException) { }
+                slot.Compaction = null;
+                SetSlotSession(slot, null);
+                return true;
+            }
+            finally
+            {
+                slot.Gate.Release();
+            }
+        }
+    }
+
+    /// <summary>Keep at most <see cref="MaxCachedSessions"/> idle thread slots in memory; the rest reload from disk.</summary>
     public int MaxCachedSessions { get; init; } = 256;
 
     private void TrimCachedSessions(ThreadSlot keep)
     {
-        var excess = _threads.Values.Count(s => s.Session is not null) - MaxCachedSessions;
-        foreach (var slot in _threads.Values)
+        var limit = Math.Max(0, MaxCachedSessions);
+        var excess = _threads.Count - limit;
+        if (excess <= 0) return;
+
+        // Collect eviction candidates ordered oldest-first only when actually over capacity.
+        var candidates = new List<((WorkspaceId Workspace, ThreadId Thread) Key, ThreadSlot Slot, long LastUsed)>(excess + 8);
+        foreach (var (key, slot) in _threads)
+        {
+            if (slot == keep || Volatile.Read(ref slot.Evicted) || Volatile.Read(ref slot.Run) is not null ||
+                slot.Compaction is not null || Volatile.Read(ref slot.InFlight) > 0)
+            {
+                continue;
+            }
+
+            candidates.Add((key, slot, Volatile.Read(ref slot.LastUsed)));
+        }
+
+        candidates.Sort(static (a, b) => a.LastUsed.CompareTo(b.LastUsed));
+
+        foreach (var (key, slot, _) in candidates)
         {
             if (excess <= 0) return;
-            if (slot == keep || slot.Session is null || !slot.Gate.Wait(0)) continue;
-            if (slot.Compaction is null)
+            lock (slot)
             {
-                slot.Session = null;
-                excess--;
+                if (Volatile.Read(ref slot.Evicted) || !slot.Gate.Wait(0)) continue;
+                try
+                {
+                    if (slot.Run is null && slot.Compaction is null && Volatile.Read(ref slot.InFlight) == 0)
+                    {
+                        Volatile.Write(ref slot.Evicted, true);
+                        _threads.TryRemove(KeyValuePair.Create(key, slot));
+                        SetSlotSession(slot, null);
+                        excess--;
+                    }
+                }
+                finally
+                {
+                    slot.Gate.Release();
+                }
             }
-            slot.Gate.Release();
         }
     }
 
@@ -690,12 +831,28 @@ public sealed class NoeAgentEngine(
     {
         _readiness.TryRemove(workspace, out _);
         loadBalancer?.ClearWorkspace(workspace);
-        if (_active.TryGetValue(workspace, out var runs)) await Task.WhenAll(runs.Values.ToArray());
+        if (_active.TryGetValue(workspace, out var runs)) await Task.WhenAll(runs.Values.ToArray()).ConfigureAwait(false);
+        if (Volatile.Read(ref _activeCompactions) == 0) return;
         foreach (var entry in _threads)
         {
             if (entry.Key.Workspace != workspace || entry.Value.Compaction is not { } pending) continue;
-            try { await pending.Cancellation.CancelAsync(); }
+            try { await pending.Cancellation.CancelAsync().ConfigureAwait(false); }
             catch (ObjectDisposedException) { }
         }
+    }
+
+    public void Dispose()
+    {
+        foreach (var (key, slot) in _threads)
+        {
+            if (!_threads.TryRemove(KeyValuePair.Create(key, slot))) continue;
+            lock (slot)
+            {
+                Volatile.Write(ref slot.Evicted, true);
+            }
+            SetSlotSession(slot, null);
+        }
+        _sessionsById.Clear();
+        _suspend.Dispose();
     }
 }

@@ -1,11 +1,9 @@
 using System.Buffers.Binary;
-using System.Net.Http.Headers;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using Noe.Contracts.Providers;
 using Noe.Primitives;
-using Noe.Provider.OpenCode.Probe;
 
 namespace Noe.Provider.OpenCode.V1;
 
@@ -53,30 +51,17 @@ internal sealed record OpenCodeV1SessionInfo(
 /// Direct HTTP JSON client for OpenCode 1.x REST endpoints (never ACP).
 /// Validates session/message path segments against traversal and rejects HTML 200 SPA traps.
 /// </summary>
-internal sealed class OpenCodeV1HttpClient
+internal sealed class OpenCodeV1HttpClient(
+    HttpClient httpClient,
+    Uri baseUri,
+    string? serverPassword,
+    TimeSpan requestTimeout,
+    TimeProvider timeProvider)
+    : OpenCodeJsonHttpClientBase(httpClient, baseUri, serverPassword, requestTimeout, timeProvider)
 {
     public const string EventStreamPath = "/event";
 
-    private readonly HttpClient _httpClient;
-    private readonly Uri _baseUri;
-    private readonly AuthenticationHeaderValue? _authorization;
-    private readonly OpenCodeJsonContent _json = new();
-    private readonly TimeSpan _requestTimeout;
-    private readonly TimeProvider _timeProvider;
-
-    public OpenCodeV1HttpClient(
-        HttpClient httpClient,
-        Uri baseUri,
-        string? serverPassword,
-        TimeSpan requestTimeout,
-        TimeProvider timeProvider)
-    {
-        _httpClient = httpClient;
-        _baseUri = baseUri;
-        _authorization = string.IsNullOrEmpty(serverPassword) ? null : OpenCodeVersionProbe.CreateBasicAuthHeader(serverPassword);
-        _requestTimeout = requestTimeout > TimeSpan.Zero ? requestTimeout : TimeSpan.FromSeconds(30);
-        _timeProvider = timeProvider;
-    }
+    protected override string ApiVersionLabel => "v1";
 
     public Uri BuildEventStreamUri(string? workspacePath = null) =>
         OpenCodeHttpHelpers.BuildUri(
@@ -238,42 +223,6 @@ internal sealed class OpenCodeV1HttpClient
             .ConfigureAwait(false);
     }
 
-    private async Task<JsonDocument?> SendJsonAsync(
-        HttpMethod method,
-        Uri uri,
-        object? payload,
-        string operation,
-        bool allowEmpty,
-        CancellationToken ct,
-        int maxResponseBytes = OpenCodeHttpHelpers.MaxControlBodyBytes)
-    {
-        using var body = payload is null ? null : _json.Serialize(payload);
-        using var request = new HttpRequestMessage(method, uri) { Content = body?.CreateContent() };
-        OpenCodeHttpHelpers.ApplyStandardHeaders(request, _authorization);
-
-        using var timeoutCts = new CancellationTokenSource(_requestTimeout, _timeProvider);
-        using var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(ct, timeoutCts.Token);
-
-        try
-        {
-            using var response = await _httpClient
-                .SendAsync(request, HttpCompletionOption.ResponseHeadersRead, linkedCts.Token)
-                .ConfigureAwait(false);
-
-            return await OpenCodeHttpHelpers.ReadValidatedJsonAsync(
-                    response,
-                    operation,
-                    allowEmpty,
-                    linkedCts.Token,
-                    maxResponseBytes)
-                .ConfigureAwait(false);
-        }
-        catch (OperationCanceledException) when (!ct.IsCancellationRequested && timeoutCts.IsCancellationRequested)
-        {
-            throw new TimeoutException($"OpenCode v1 operation '{operation}' timed out after {_requestTimeout.TotalSeconds:F1}s.");
-        }
-    }
-
     private static IReadOnlyList<KeyValuePair<string, string?>>? BuildDirectoryQuery(string? workspacePath) =>
         string.IsNullOrWhiteSpace(workspacePath)
             ? null
@@ -286,7 +235,7 @@ internal sealed class OpenCodeV1HttpClient
             throw new OpenCodeProtocolException($"OpenCode {operation} returned non-object JSON payload.");
         }
 
-        var id = OpenCodeHttpHelpers.ReadString(root, "id");
+        var id = OpenCodeHttpHelpers.ReadString(root, "id"u8);
         if (string.IsNullOrWhiteSpace(id))
         {
             throw new OpenCodeProtocolException($"OpenCode {operation} response is missing session id.");
@@ -295,15 +244,15 @@ internal sealed class OpenCodeV1HttpClient
         var safeId = OpenCodeHttpHelpers.ValidatePathSegment(id, "sessionId");
         return new OpenCodeV1SessionInfo(
             Id: safeId,
-            ParentId: OpenCodeHttpHelpers.ReadString(root, "parentID"),
-            Title: OpenCodeHttpHelpers.ReadString(root, "title"));
+            ParentId: OpenCodeHttpHelpers.ReadString(root, "parentID"u8),
+            Title: OpenCodeHttpHelpers.ReadString(root, "title"u8));
     }
 
     public static bool TryParseMessage(JsonElement element, out OpenCodeV1Message message)
     {
         message = default!;
         if (element.ValueKind != JsonValueKind.Object ||
-            !element.TryGetProperty("info", out var infoElement) ||
+            !element.TryGetProperty("info"u8, out var infoElement) ||
             infoElement.ValueKind != JsonValueKind.Object)
         {
             return false;
@@ -315,7 +264,7 @@ internal sealed class OpenCodeV1HttpClient
         }
 
         var parts = new List<OpenCodeV1Part>();
-        if (element.TryGetProperty("parts", out var partsElement) && partsElement.ValueKind == JsonValueKind.Array)
+        if (element.TryGetProperty("parts"u8, out var partsElement) && partsElement.ValueKind == JsonValueKind.Array)
         {
             foreach (var partEl in partsElement.EnumerateArray())
             {
@@ -338,42 +287,42 @@ internal sealed class OpenCodeV1HttpClient
             return false;
         }
 
-        var id = OpenCodeHttpHelpers.ReadString(infoElement, "id");
-        var role = OpenCodeHttpHelpers.ReadString(infoElement, "role");
+        var id = OpenCodeHttpHelpers.ReadString(infoElement, "id"u8);
+        var role = OpenCodeHttpHelpers.ReadString(infoElement, "role"u8);
         if (string.IsNullOrWhiteSpace(id) || string.IsNullOrWhiteSpace(role))
         {
             return false;
         }
 
-        var sessionId = OpenCodeHttpHelpers.ReadString(infoElement, "sessionID") ?? string.Empty;
-        var parentId = OpenCodeHttpHelpers.ReadString(infoElement, "parentID");
-        var finish = OpenCodeHttpHelpers.ReadString(infoElement, "finish");
-        var summary = OpenCodeHttpHelpers.ReadBool(infoElement, "summary");
-        var providerId = OpenCodeHttpHelpers.ReadString(infoElement, "providerID");
-        var modelId = OpenCodeHttpHelpers.ReadString(infoElement, "modelID");
-        var costUsd = Math.Max(0m, OpenCodeHttpHelpers.ReadDecimal(infoElement, "cost"));
+        var sessionId = OpenCodeHttpHelpers.ReadString(infoElement, "sessionID"u8) ?? string.Empty;
+        var parentId = OpenCodeHttpHelpers.ReadString(infoElement, "parentID"u8);
+        var finish = OpenCodeHttpHelpers.ReadString(infoElement, "finish"u8);
+        var summary = OpenCodeHttpHelpers.ReadBool(infoElement, "summary"u8);
+        var providerId = OpenCodeHttpHelpers.ReadString(infoElement, "providerID"u8);
+        var modelId = OpenCodeHttpHelpers.ReadString(infoElement, "modelID"u8);
+        var costUsd = Math.Max(0m, OpenCodeHttpHelpers.ReadDecimal(infoElement, "cost"u8));
 
-        JsonElement? tokensEl = infoElement.TryGetProperty("tokens", out var t) ? t : null;
+        JsonElement? tokensEl = infoElement.TryGetProperty("tokens"u8, out var t) ? t : null;
         var tokens = OpenCodeHttpHelpers.ParseTokenUsage(tokensEl, costUsd, inclusiveComponents: true);
 
         long? createdMs = null;
         long? completedMs = null;
-        if (infoElement.TryGetProperty("time", out var timeEl) && timeEl.ValueKind == JsonValueKind.Object)
+        if (infoElement.TryGetProperty("time"u8, out var timeEl) && timeEl.ValueKind == JsonValueKind.Object)
         {
-            var c = OpenCodeHttpHelpers.ReadInt64(timeEl, "created");
+            var c = OpenCodeHttpHelpers.ReadInt64(timeEl, "created"u8);
             if (c > 0) createdMs = c;
-            var comp = OpenCodeHttpHelpers.ReadInt64(timeEl, "completed");
+            var comp = OpenCodeHttpHelpers.ReadInt64(timeEl, "completed"u8);
             if (comp > 0) completedMs = comp;
         }
 
         string? errorMessage = null;
-        if (infoElement.TryGetProperty("error", out var errEl) && errEl.ValueKind != JsonValueKind.Null && errEl.ValueKind != JsonValueKind.Undefined)
+        if (infoElement.TryGetProperty("error"u8, out var errEl) && errEl.ValueKind != JsonValueKind.Null && errEl.ValueKind != JsonValueKind.Undefined)
         {
             errorMessage = errEl.ValueKind == JsonValueKind.String
                 ? errEl.GetString()
-                : OpenCodeHttpHelpers.ReadString(errEl, "message")
-                    ?? (errEl.TryGetProperty("data", out var dataEl) ? OpenCodeHttpHelpers.ReadString(dataEl, "message") : null)
-                    ?? OpenCodeHttpHelpers.ReadString(errEl, "name")
+                : OpenCodeHttpHelpers.ReadString(errEl, "message"u8)
+                    ?? (errEl.TryGetProperty("data"u8, out var dataEl) ? OpenCodeHttpHelpers.ReadString(dataEl, "message"u8) : null)
+                    ?? OpenCodeHttpHelpers.ReadString(errEl, "name"u8)
                     ?? errEl.GetRawText();
         }
 
@@ -402,37 +351,37 @@ internal sealed class OpenCodeV1HttpClient
             return false;
         }
 
-        var id = OpenCodeHttpHelpers.ReadString(partEl, "id") ?? string.Empty;
-        var messageId = OpenCodeHttpHelpers.ReadString(partEl, "messageID") ?? string.Empty;
-        var sessionId = OpenCodeHttpHelpers.ReadString(partEl, "sessionID") ?? string.Empty;
-        var type = OpenCodeHttpHelpers.ReadString(partEl, "type");
+        var id = OpenCodeHttpHelpers.ReadString(partEl, "id"u8) ?? string.Empty;
+        var messageId = OpenCodeHttpHelpers.ReadString(partEl, "messageID"u8) ?? string.Empty;
+        var sessionId = OpenCodeHttpHelpers.ReadString(partEl, "sessionID"u8) ?? string.Empty;
+        var type = OpenCodeHttpHelpers.ReadString(partEl, "type"u8);
         if (string.IsNullOrWhiteSpace(type))
         {
             return false;
         }
 
-        var text = OpenCodeHttpHelpers.ReadString(partEl, "text");
-        var ignored = OpenCodeHttpHelpers.ReadBool(partEl, "ignored");
-        var autoCompaction = OpenCodeHttpHelpers.ReadBool(partEl, "auto");
-        var tailStartId = OpenCodeHttpHelpers.ReadString(partEl, "tail_start_id");
-        var toolName = OpenCodeHttpHelpers.ReadString(partEl, "tool");
-        var callId = OpenCodeHttpHelpers.ReadString(partEl, "callID");
+        var text = OpenCodeHttpHelpers.ReadString(partEl, "text"u8);
+        var ignored = OpenCodeHttpHelpers.ReadBool(partEl, "ignored"u8);
+        var autoCompaction = OpenCodeHttpHelpers.ReadBool(partEl, "auto"u8);
+        var tailStartId = OpenCodeHttpHelpers.ReadString(partEl, "tail_start_id"u8);
+        var toolName = OpenCodeHttpHelpers.ReadString(partEl, "tool"u8);
+        var callId = OpenCodeHttpHelpers.ReadString(partEl, "callID"u8);
 
         string? toolStatus = null;
         string? toolInputJson = null;
         string? toolOutput = null;
         string? toolError = null;
 
-        if (partEl.TryGetProperty("state", out var stateEl) && stateEl.ValueKind == JsonValueKind.Object)
+        if (partEl.TryGetProperty("state"u8, out var stateEl) && stateEl.ValueKind == JsonValueKind.Object)
         {
-            toolStatus = OpenCodeHttpHelpers.ReadString(stateEl, "status");
-            if (stateEl.TryGetProperty("input", out var inputEl) && inputEl.ValueKind != JsonValueKind.Undefined && inputEl.ValueKind != JsonValueKind.Null)
+            toolStatus = OpenCodeHttpHelpers.ReadString(stateEl, "status"u8);
+            if (stateEl.TryGetProperty("input"u8, out var inputEl) && inputEl.ValueKind != JsonValueKind.Undefined && inputEl.ValueKind != JsonValueKind.Null)
             {
                 toolInputJson = inputEl.GetRawText();
             }
 
-            toolOutput = OpenCodeHttpHelpers.ReadString(stateEl, "output");
-            toolError = OpenCodeHttpHelpers.ReadString(stateEl, "error");
+            toolOutput = OpenCodeHttpHelpers.ReadString(stateEl, "output"u8);
+            toolError = OpenCodeHttpHelpers.ReadString(stateEl, "error"u8);
         }
 
         part = new OpenCodeV1Part(

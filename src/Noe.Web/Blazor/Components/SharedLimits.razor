@@ -62,7 +62,7 @@
                     </BbButton>
                     @foreach (var provider in providers)
                     {
-                        <BbButton Variant="ButtonVariant.Ghost" Size="ButtonSize.Small" Class="noe-quota__filter" aria-pressed="@Bool(_filter == provider)" OnClick="() => SetFilterAsync(provider)">
+                        <BbButton @key="provider" Variant="ButtonVariant.Ghost" Size="ButtonSize.Small" Class="noe-quota__filter" aria-pressed="@Bool(_filter == provider)" OnClick="() => SetFilterAsync(provider)">
                             <ProviderBrand Provider="@provider" Compact="true" /> @QuotaAdvice.ProviderLabel(provider)
                             <span class="noe-quota__count">@_accounts.Count(a => a.ProviderKey == provider)</span>
                         </BbButton>
@@ -95,7 +95,7 @@
                             $"{Pct(pick.Remaining)} remaining" +
                             (pick.Pacing is { } p ? $" · {p.SafeBudgetText} · {p.StatusLabel}" : "") +
                             $"\nSelect to filter to {pick.Account.ProviderLabel}";
-                        <button type="button" class="noe-quota__chip" aria-pressed="@Bool(_filter == provider)" title="@tip"
+                        <button @key="provider" type="button" class="noe-quota__chip" aria-pressed="@Bool(_filter == provider)" title="@tip"
                                 @onclick="() => ToggleFilterAsync(provider)">
                             <ProviderBrand Provider="@provider" Compact="true" />
                             <span class="noe-quota__chip-provider">@pick.Account.ProviderLabel</span>
@@ -117,7 +117,7 @@
                 <span class="noe-quota__shift-tag"><NoeIcon Name="arrow-left-right" Size="NoeSize.Xs" />Shift suggested</span>
                 @foreach (var shift in advice.Shifts.Take(2))
                 {
-                    <span class="noe-quota__shift-item" title="@($"{shift.From.Account.DisplayName} → {shift.To.Account.DisplayName} ({shift.FromCue} / {shift.ToCue})")">
+                    <span @key="(shift.From.Account.Key, shift.To.Account.Key)" class="noe-quota__shift-item" title="@($"{shift.From.Account.DisplayName} → {shift.To.Account.DisplayName} ({shift.FromCue} / {shift.ToCue})")">
                         <strong>@shift.From.Account.ShortName</strong>
                         <NoeIcon Name="arrow-right" Size="NoeSize.Xs" /><span class="noe-sr-only">to</span>
                         <strong>@shift.To.Account.ShortName</strong>
@@ -134,7 +134,7 @@
                 {
                     var pick = useNext.GetValueOrDefault(group.Key);
                     var several = group.Count() > 1;
-                    <section class="noe-quota__group" aria-label="@($"{QuotaAdvice.ProviderLabel(group.Key)} limits")">
+                    <section @key="group.Key" class="noe-quota__group" aria-label="@($"{QuotaAdvice.ProviderLabel(group.Key)} limits")">
                         <div class="noe-quota__head">
                             <h3 class="noe-quota__provider">
                                 <ProviderBrand Provider="@group.Key" Compact="true" /> @QuotaAdvice.ProviderLabel(group.Key)
@@ -151,7 +151,7 @@
                             var recommended = several && pick?.Account.Key == account.Key;
                             var expanded = _expanded.Contains(account.Key);
                             var detailsId = "noe-quota-" + Slug(account.Key);
-                            <div class="noe-quota__row-wrap">
+                            <div @key="account.Key" class="noe-quota__row-wrap">
                                 <div class="noe-quota__row" data-recommended="@Bool(recommended)">
                                     <div class="noe-quota__identity">
                                         <div class="noe-quota__name-line">
@@ -272,6 +272,11 @@
 </SettingsCard>
 
 @code {
+    private static readonly IReadOnlySet<NoeStateArea> Areas = new HashSet<NoeStateArea>
+    {
+        NoeStateArea.Shell, NoeStateArea.Teams
+    };
+
     private static readonly TimeSpan AutoRefreshInterval = TimeSpan.FromMinutes(5);
     private static readonly TimeSpan ClockTick = TimeSpan.FromSeconds(30);
     private const string PrefsModule = "/js/quota-prefs.js";
@@ -280,6 +285,8 @@
 
     /// <summary>Show sample limits for the read-only Demo, whatever workspace is signed in.</summary>
     [Parameter] public bool Demo { get; set; }
+
+    protected override IReadOnlySet<NoeStateArea>? ObservedAreas => Areas;
 
     private readonly CancellationTokenSource _lifetime = new();
     private readonly HashSet<string> _expanded = new(StringComparer.Ordinal);
@@ -689,7 +696,7 @@
                             <div class="noe-quota__cells">
                                 @foreach (var col in columns)
                                 {
-                                    <div class="noe-quota__cell" data-today="@Bool(col.IsToday)" data-weekend="@Bool(col.IsWeekend)" data-daystart="@Bool(col.IsDayStart)">
+                                    <div @key="col.At" class="noe-quota__cell" data-today="@Bool(col.IsToday)" data-weekend="@Bool(col.IsWeekend)" data-daystart="@Bool(col.IsDayStart)">
                                         <span>@(col.IsDayStart ? col.Weekday : "")</span><span>@col.Label</span>
                                     </div>
                                 }
@@ -710,20 +717,21 @@
                         if (lane.Account.ProviderKey != lastProvider)
                         {
                             lastProvider = lane.Account.ProviderKey;
-                            <div class="noe-quota__lane-divider">
+                            <div @key="(0, lane.Account.ProviderKey)" class="noe-quota__lane-divider">
                                 <ProviderBrand Provider="@lane.Account.ProviderKey" Compact="true" /> @lane.Account.ProviderLabel
                             </div>
                         }
-                        <div class="noe-quota__lane">
+                        <div @key="(1, lane.Account.Key)" class="noe-quota__lane">
                             <div class="noe-quota__lane-head">
                                 <div class="noe-quota__lane-top">
                                     <span class="noe-quota__lane-name" title="@lane.Account.DisplayName">@lane.Account.PoolLabel</span>
                                     <span class="noe-quota__period">@(session ? "5h" : QuotaSchedule.PeriodText(lane.Period))</span>
                                 </div>
                                 <div class="noe-quota__lane-limits">
-                                    @foreach (var limit in lane.Limits)
+                                    @for (var i = 0; i < lane.Limits.Count; i++)
                                     {
-                                        <span>@limit.Label <b>@Pct(limit.Remaining)</b></span>
+                                        var limit = lane.Limits[i];
+                                        <span @key="(limit.Label, i)">@limit.Label <b>@Pct(limit.Remaining)</b></span>
                                     }
                                 </div>
                             </div>
@@ -731,7 +739,7 @@
                                 <div class="noe-quota__grid" aria-hidden="true">
                                     @foreach (var col in columns)
                                     {
-                                        <span data-today="@Bool(col.IsToday)" data-weekend="@Bool(col.IsWeekend)" data-daystart="@Bool(col.IsDayStart)"></span>
+                                        <span @key="col.At" data-today="@Bool(col.IsToday)" data-weekend="@Bool(col.IsWeekend)" data-daystart="@Bool(col.IsDayStart)"></span>
                                     }
                                 </div>
                                 @if (nowPct is { } lineAt)
@@ -754,7 +762,7 @@
                                         (bar.State == QuotaBarState.Live && pacing is { } p
                                             ? $"\nPace: {p.StatusLabel} · {p.SafeBudgetText} ({p.TargetRateText})" + (p.ProjectionText.Length > 0 ? " · " + p.ProjectionText : "")
                                             : "");
-                                    <div class="noe-quota__window" data-state="@bar.State.ToString().ToLowerInvariant()"
+                                    <div @key="bar.Start" class="noe-quota__window" data-state="@bar.State.ToString().ToLowerInvariant()"
                                          data-tone="@(bar.State == QuotaBarState.Live ? ToneOf(lane.Remaining) : null)"
                                          style="left:@Num(bar.LeftPercent)%;width:@Num(bar.WidthPercent)%" title="@tip">
                                         @if (bar.UsedFillPercent is { } fill && fill > 0)
@@ -787,7 +795,7 @@
                     {
                         var sliver = !session && lane.Period < TimeSpan.FromHours(24);
                         var exhaust = sliver ? null : QuotaSchedule.Exhaustion(lane, span, now);
-                        <li class="noe-quota__agenda-item">
+                        <li @key="lane.Account.Key" class="noe-quota__agenda-item">
                             <div class="noe-quota__agenda-top">
                                 <span><ProviderBrand Provider="@lane.Account.ProviderKey" Compact="true" /> <strong>@lane.Account.ShortName</strong>
                                     <span class="noe-quota__period">@(session ? "5h" : QuotaSchedule.PeriodText(lane.Period))</span></span>

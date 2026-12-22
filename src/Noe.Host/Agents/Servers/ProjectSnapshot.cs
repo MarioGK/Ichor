@@ -175,7 +175,7 @@ internal sealed class ProjectSnapshot
                 if (entry.LinkTarget is not null) continue;
                 if (entry is DirectoryInfo)
                 {
-                    if (!NoeAgentTools.SkippedDirectories.Contains(entry.Name, StringComparer.OrdinalIgnoreCase)) pending.Push(entry.FullName);
+                    if (!NoeAgentTools.SkippedDirectories.Contains(entry.Name)) pending.Push(entry.FullName);
                 }
                 else yield return Path.GetRelativePath(root, entry.FullName).Replace('\\', '/');
             }

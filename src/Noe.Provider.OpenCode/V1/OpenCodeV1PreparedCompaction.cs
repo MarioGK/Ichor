@@ -656,25 +656,25 @@ public sealed class OpenCodeV1PreparedCompaction : IPreparedCompactionSupport
             using (doc)
             {
                 var root = doc.RootElement;
-                var eventType = OpenCodeHttpHelpers.ReadString(root, "type");
+                var eventType = OpenCodeHttpHelpers.ReadString(root, "type"u8);
                 if (string.IsNullOrWhiteSpace(eventType) ||
-                    !root.TryGetProperty("properties", out var props) ||
+                    !root.TryGetProperty("properties"u8, out var props) ||
                     props.ValueKind != JsonValueKind.Object)
                 {
                     continue;
                 }
 
-                var eventSessionId = OpenCodeHttpHelpers.ReadString(props, "sessionID");
+                var eventSessionId = OpenCodeHttpHelpers.ReadString(props, "sessionID"u8);
                 if (string.IsNullOrWhiteSpace(eventSessionId) &&
-                    props.TryGetProperty("part", out var pEl) && pEl.ValueKind == JsonValueKind.Object)
+                    props.TryGetProperty("part"u8, out var pEl) && pEl.ValueKind == JsonValueKind.Object)
                 {
-                    eventSessionId = OpenCodeHttpHelpers.ReadString(pEl, "sessionID");
+                    eventSessionId = OpenCodeHttpHelpers.ReadString(pEl, "sessionID"u8);
                 }
 
                 if (string.IsNullOrWhiteSpace(eventSessionId) &&
-                    props.TryGetProperty("info", out var iEl) && iEl.ValueKind == JsonValueKind.Object)
+                    props.TryGetProperty("info"u8, out var iEl) && iEl.ValueKind == JsonValueKind.Object)
                 {
-                    eventSessionId = OpenCodeHttpHelpers.ReadString(iEl, "sessionID");
+                    eventSessionId = OpenCodeHttpHelpers.ReadString(iEl, "sessionID"u8);
                 }
 
                 if (!string.Equals(eventSessionId, forkedSessionId, StringComparison.Ordinal))
@@ -683,7 +683,7 @@ public sealed class OpenCodeV1PreparedCompaction : IPreparedCompactionSupport
                 }
 
                 if (string.Equals(eventType, "message.updated", StringComparison.Ordinal) &&
-                    props.TryGetProperty("info", out var infoEl) &&
+                    props.TryGetProperty("info"u8, out var infoEl) &&
                     OpenCodeV1HttpClient.TryParseMessageInfo(infoEl, out var info) &&
                     info.Summary)
                 {
@@ -699,7 +699,7 @@ public sealed class OpenCodeV1PreparedCompaction : IPreparedCompactionSupport
                     }
                 }
                 else if (string.Equals(eventType, "message.part.updated", StringComparison.Ordinal) &&
-                         props.TryGetProperty("part", out var partEl) &&
+                         props.TryGetProperty("part"u8, out var partEl) &&
                          OpenCodeV1HttpClient.TryParsePart(partEl, out var part) &&
                          string.Equals(part.Type, "text", StringComparison.OrdinalIgnoreCase) &&
                          !part.Ignored &&
@@ -734,7 +734,7 @@ public sealed class OpenCodeV1PreparedCompaction : IPreparedCompactionSupport
         {
             using var doc = JsonDocument.Parse(frame.Data);
             return string.Equals(
-                OpenCodeHttpHelpers.ReadString(doc.RootElement, "type"),
+                OpenCodeHttpHelpers.ReadString(doc.RootElement, "type"u8),
                 "server.connected",
                 StringComparison.Ordinal);
         }

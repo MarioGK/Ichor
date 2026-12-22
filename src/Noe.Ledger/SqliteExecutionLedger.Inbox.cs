@@ -11,6 +11,18 @@ public sealed class InboxReceiptConflictException(string source, string delivery
 
 public sealed partial class SqliteExecutionLedger
 {
+    private const string RecordInboxReceiptSql = """
+        INSERT INTO inbox_receipts (source, delivery_id, payload_digest, status, received_at_ms, expires_at_ms,
+            webhook_id, event_name, content_length, signature_verified, authority_term)
+        VALUES ($source, $delivery, $digest, $status, $now, $expires, '', '', 0, 0, 0)
+        ON CONFLICT(source, delivery_id) DO NOTHING
+        """;
+
+    private const string GetInboxReceiptSql = """
+        SELECT payload_digest, coalesce(status, ''), received_at_ms, expires_at_ms FROM inbox_receipts
+        WHERE source = $source AND delivery_id = $delivery
+        """;
+
     /// <returns>True for a new receipt, false for an identical redelivery.</returns>
     public ValueTask<bool> RecordInboxReceiptAsync(string source, string deliveryId, Sha256Digest payloadDigest,
         string status, DateTimeOffset expiresAt, CancellationToken ct = default) =>
@@ -24,14 +36,9 @@ public sealed partial class SqliteExecutionLedger
         ArgumentException.ThrowIfNullOrWhiteSpace(deliveryId);
         ArgumentException.ThrowIfNullOrEmpty(payloadDigest.Value);
         ArgumentException.ThrowIfNullOrWhiteSpace(status);
-        using var insert = unit.Command("""
-            INSERT INTO inbox_receipts (source, delivery_id, payload_digest, status, received_at_ms, expires_at_ms,
-                webhook_id, event_name, content_length, signature_verified, authority_term)
-            VALUES ($source, $delivery, $digest, $status, $now, $expires, '', '', 0, 0, 0)
-            ON CONFLICT(source, delivery_id) DO NOTHING
-            """, ("$source", source), ("$delivery", deliveryId), ("$digest", payloadDigest.Value), ("$status", status),
-            ("$now", NowMs), ("$expires", expiresAt.ToUnixTimeMilliseconds()));
-        if (insert.ExecuteNonQuery() == 1)
+        if (SqliteLedgerCommandCache.ExecuteNonQuery(unit, LedgerCommandSlot.RecordInboxReceipt, RecordInboxReceiptSql,
+            ("$source", source), ("$delivery", deliveryId), ("$digest", payloadDigest.Value), ("$status", status),
+            ("$now", NowMs), ("$expires", expiresAt.ToUnixTimeMilliseconds())) == 1)
             return true;
         if (GetInboxReceipt(unit, source, deliveryId)?.PayloadDigest != payloadDigest)
             throw new InboxReceiptConflictException(source, deliveryId);
@@ -41,15 +48,18 @@ public sealed partial class SqliteExecutionLedger
     public ValueTask<InboxReceipt?> GetInboxReceiptAsync(string source, string deliveryId, CancellationToken ct = default) =>
         ExecuteAsync(unit => GetInboxReceipt(unit, source, deliveryId), ct);
 
-    private static InboxReceipt? GetInboxReceipt(IWriteUnit unit, string source, string deliveryId)
-    {
-        using var query = unit.Command("""
-            SELECT payload_digest, coalesce(status, ''), received_at_ms, expires_at_ms FROM inbox_receipts
-            WHERE source = $source AND delivery_id = $delivery
-            """, ("$source", source), ("$delivery", deliveryId));
-        using var reader = query.ExecuteReader();
-        return reader.Read() ? new(source, deliveryId, new Sha256Digest(reader.GetString(0)), reader.GetString(1),
-            DateTimeOffset.FromUnixTimeMilliseconds(reader.GetInt64(2)), reader.IsDBNull(3)
-                ? DateTimeOffset.MaxValue : DateTimeOffset.FromUnixTimeMilliseconds(reader.GetInt64(3))) : null;
-    }
+    private static InboxReceipt? GetInboxReceipt(IWriteUnit unit, string source, string deliveryId) =>
+        SqliteLedgerCommandCache.Execute(
+            unit,
+            LedgerCommandSlot.GetInboxReceipt,
+            GetInboxReceiptSql,
+            (Source: source, DeliveryId: deliveryId),
+            static (command, state) =>
+            {
+                using var reader = command.ExecuteReader();
+                return reader.Read() ? new InboxReceipt(state.Source, state.DeliveryId, new Sha256Digest(reader.GetString(0)), reader.GetString(1),
+                    DateTimeOffset.FromUnixTimeMilliseconds(reader.GetInt64(2)), reader.IsDBNull(3)
+                        ? DateTimeOffset.MaxValue : DateTimeOffset.FromUnixTimeMilliseconds(reader.GetInt64(3))) : (InboxReceipt?)null;
+            },
+            ("$source", source), ("$delivery", deliveryId));
 }

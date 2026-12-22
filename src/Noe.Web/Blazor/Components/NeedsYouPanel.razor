@@ -27,7 +27,7 @@
 </section>
 
 @code {
-    private static readonly IReadOnlySet<NoeStateArea> Areas = new HashSet<NoeStateArea> { NoeStateArea.NeedsYou, NoeStateArea.Shell };
+    private static readonly IReadOnlySet<NoeStateArea> Areas = new HashSet<NoeStateArea> { NoeStateArea.NeedsYou, NoeStateArea.Shell, NoeStateArea.Teams };
 
     [Parameter] public IReadOnlyList<NeedsYouSummary>? Requests { get; set; }
     [Parameter] public ProjectId? ProjectFilter { get; set; }

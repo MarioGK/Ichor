@@ -32,20 +32,33 @@ public sealed class SqliteVerificationRoundRows(IWriteUnit unit, Func<AuthorityT
         return db;
     }
 
+    private NoeDbContext OpenReadOnly()
+    {
+        var db = new NoeDbContext(NoeDbContext.CreateNoTrackingOptions((SqliteConnection)unit.Connection));
+        db.Database.UseTransaction(unit.Transaction);
+        return db;
+    }
+
     public VerificationRound? Latest(ProjectId projectId, string repositoryId, int prNumber)
     {
-        using var db = Open();
-        var key = db.VerificationRounds.Where(r => r.ProjectId == projectId.Value &&
-                r.RepositoryId == repositoryId && r.PrNumber == prNumber)
-            .OrderByDescending(r => r.RoundNumber).Select(r => r.RoundKey).FirstOrDefault();
+        string? key;
+        using (var db = OpenReadOnly())
+        {
+            key = db.VerificationRounds.AsNoTracking()
+                .Where(r => r.ProjectId == projectId.Value &&
+                    r.RepositoryId == repositoryId && r.PrNumber == prNumber)
+                .OrderByDescending(r => r.RoundNumber)
+                .Select(r => r.RoundKey)
+                .FirstOrDefault();
+        }
         return key == null ? null : Get(new(key));
     }
 
     public VerificationRound? Get(RoundKey key)
     {
         if (_loaded.TryGetValue(key, out var existing)) return existing;
-        using var db = Open();
-        var row = db.VerificationRounds.Find(key.Value);
+        using var db = OpenReadOnly();
+        var row = db.VerificationRounds.AsNoTracking().SingleOrDefault(r => r.RoundKey == key.Value);
         return _loaded[key] = row == null ? null : Read(db, row);
     }
 
@@ -57,9 +70,9 @@ public sealed class SqliteVerificationRoundRows(IWriteUnit unit, Func<AuthorityT
             """).Single();
         var meta = JsonSerializer.Deserialize<Metadata>(json, NoeJsonConventions.Options)
             ?? throw new InvalidDataException("Missing verification round metadata.");
-        var records = db.EvidenceRecords.Where(e => e.RoundKey == row.RoundKey).ToDictionary(e => e.EvidenceId);
-        var attempts = db.CheckAttempts.Where(c => c.RoundKey == row.RoundKey).ToDictionary(c => c.CheckAttemptId);
-        var findings = db.ReviewFindings.Where(f => f.RoundKey == row.RoundKey).ToDictionary(f => f.FindingId);
+        var records = db.EvidenceRecords.AsNoTracking().Where(e => e.RoundKey == row.RoundKey).ToDictionary(e => e.EvidenceId);
+        var attempts = db.CheckAttempts.AsNoTracking().Where(c => c.RoundKey == row.RoundKey).ToDictionary(c => c.CheckAttemptId);
+        var findings = db.ReviewFindings.AsNoTracking().Where(f => f.RoundKey == row.RoundKey).ToDictionary(f => f.FindingId);
         if (meta.Evidence.Length != records.Count || meta.Findings.Length != findings.Count ||
             meta.UpdatedAtUtc.ToUnixTimeMilliseconds() != row.UpdatedAtMs)
             throw new InvalidDataException("Verification round metadata does not match its persisted records.");
@@ -107,7 +120,7 @@ public sealed class SqliteVerificationRoundRows(IWriteUnit unit, Func<AuthorityT
             meta.UpdatedAtUtc);
         if (meta.Approval is { } approval)
         {
-            var record = db.ApprovalRecords.Find(row.RoundKey);
+            var record = db.ApprovalRecords.AsNoTracking().SingleOrDefault(a => a.ApprovalId == row.RoundKey);
             if (record == null || record.RoundKey != row.RoundKey || record.ProjectId != row.ProjectId ||
                 record.SubjectKind != "protected_path" || record.Decision != "approved" ||
                 record.ApprovedByUserId != approval.Owner.UserId?.Value ||

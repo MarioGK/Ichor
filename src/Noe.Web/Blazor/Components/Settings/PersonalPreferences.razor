@@ -45,8 +45,12 @@
 </SettingsCard>
 
 @code {
+    private static readonly IReadOnlySet<NoeStateArea> NoAreas = new HashSet<NoeStateArea>();
+
     private ElementReference _panel;
     private ElementReference _diffPanel;
+
+    protected override IReadOnlySet<NoeStateArea>? ObservedAreas => NoAreas;
 
     private static readonly (string Name, string Label, string Icon, (string Value, string Text)[] Options)[] ChatFields =
     [

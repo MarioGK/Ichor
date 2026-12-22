@@ -8,6 +8,9 @@ namespace Noe.Queues.Engine;
 /// <summary>
 /// Process-wide zero-polling deadline scheduler backed by an in-memory min-heap
 /// and a single <see cref="ITimer"/> armed strictly for the earliest upcoming deadline.
+/// Coalesced lease-expiry wakeups scheduled via <see cref="ScheduleCoalescedLeaseCheck"/>
+/// share a single earliest hint slot alongside exact min-heap entries to avoid unbounded
+/// heap growth under high dequeue rates without dropping exact deadlines.
 /// </summary>
 public sealed class DeadlineScheduler : IAsyncDisposable
 {
@@ -23,12 +26,13 @@ public sealed class DeadlineScheduler : IAsyncDisposable
     private readonly Lock _timerApplyLock = new();
     private readonly PriorityQueue<DeadlineEntry, long> _heap = new();
     private readonly HashSet<DeadlineEntry> _entries = [];
-    private readonly List<Func<IReadOnlyCollection<TopicKey>, CancellationToken, ValueTask>> _handlers = [];
     private readonly CancellationTokenSource _disposeCts = new();
     private readonly ITimer _timer;
 
+    private Func<IReadOnlyCollection<TopicKey>, CancellationToken, ValueTask>[] _handlers = [];
     private TaskCompletionSource<long> _wakeupTcs = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private Task _activeProcessingTask = Task.CompletedTask;
+    private long? _earliestLeaseCheckDeadlineMs;
     private long? _armedDeadlineMs;
     private long _desiredTimerVersion;
     private long _wakeupEpoch;
@@ -56,7 +60,7 @@ public sealed class DeadlineScheduler : IAsyncDisposable
         {
             lock (_lock)
             {
-                return _heap.Count;
+                return _heap.Count + (_earliestLeaseCheckDeadlineMs.HasValue ? 1 : 0);
             }
         }
     }
@@ -67,7 +71,7 @@ public sealed class DeadlineScheduler : IAsyncDisposable
         {
             lock (_lock)
             {
-                return _heap.TryPeek(out var entry, out _) ? entry.DeadlineMs : null;
+                return PeekEarliestDeadlineLocked();
             }
         }
     }
@@ -79,7 +83,11 @@ public sealed class DeadlineScheduler : IAsyncDisposable
         lock (_lock)
         {
             ObjectDisposedException.ThrowIf(_disposed, this);
-            _handlers.Add(callback);
+            var current = _handlers;
+            var next = new Func<IReadOnlyCollection<TopicKey>, CancellationToken, ValueTask>[current.Length + 1];
+            Array.Copy(current, next, current.Length);
+            next[current.Length] = callback;
+            Volatile.Write(ref _handlers, next);
         }
 
         return new CallbackRegistration(this, callback);
@@ -113,6 +121,32 @@ public sealed class DeadlineScheduler : IAsyncDisposable
         }
 
         ScheduleCore(deadline.ToUnixTimeMilliseconds(), topic);
+    }
+
+    internal void ScheduleCoalescedLeaseCheck(long deadlineMs)
+    {
+        lock (_lock)
+        {
+            if (_disposed)
+            {
+                return;
+            }
+
+            if (_earliestLeaseCheckDeadlineMs is { } existing && existing <= deadlineMs)
+            {
+                return;
+            }
+
+            _earliestLeaseCheckDeadlineMs = deadlineMs;
+
+            // Short-circuit SyncTimer when the timer is already armed for an equal or earlier deadline.
+            if (_armedDeadlineMs is { } armed && armed <= deadlineMs)
+            {
+                return;
+            }
+        }
+
+        SyncTimer();
     }
 
     public async ValueTask SeedFromConnectionAsync(DbConnection connection, CancellationToken ct = default)
@@ -200,7 +234,8 @@ public sealed class DeadlineScheduler : IAsyncDisposable
             _disposed = true;
             _heap.Clear();
             _entries.Clear();
-            _handlers.Clear();
+            _earliestLeaseCheckDeadlineMs = null;
+            Volatile.Write(ref _handlers, []);
             _armedDeadlineMs = null;
             _desiredTimerVersion++;
             activeTask = _activeProcessingTask;
@@ -231,8 +266,6 @@ public sealed class DeadlineScheduler : IAsyncDisposable
 
     private void ScheduleCore(long deadlineMs, TopicKey? topic)
     {
-        var entry = new DeadlineEntry(deadlineMs, topic);
-
         lock (_lock)
         {
             if (_disposed)
@@ -240,12 +273,19 @@ public sealed class DeadlineScheduler : IAsyncDisposable
                 return;
             }
 
+            var entry = new DeadlineEntry(deadlineMs, topic);
             if (!_entries.Add(entry))
             {
                 return;
             }
 
             _heap.Enqueue(entry, deadlineMs);
+
+            // Short-circuit SyncTimer when the timer is already armed for an equal or earlier deadline.
+            if (_armedDeadlineMs is { } armed && armed <= deadlineMs)
+            {
+                return;
+            }
         }
 
         SyncTimer();
@@ -255,7 +295,31 @@ public sealed class DeadlineScheduler : IAsyncDisposable
     {
         lock (_lock)
         {
-            _handlers.Remove(callback);
+            var current = _handlers;
+            int index = Array.IndexOf(current, callback);
+            if (index < 0)
+            {
+                return;
+            }
+
+            if (current.Length == 1)
+            {
+                Volatile.Write(ref _handlers, []);
+                return;
+            }
+
+            var next = new Func<IReadOnlyCollection<TopicKey>, CancellationToken, ValueTask>[current.Length - 1];
+            if (index > 0)
+            {
+                Array.Copy(current, 0, next, 0, index);
+            }
+
+            if (index < current.Length - 1)
+            {
+                Array.Copy(current, index + 1, next, index, current.Length - index - 1);
+            }
+
+            Volatile.Write(ref _handlers, next);
         }
     }
 
@@ -290,6 +354,7 @@ public sealed class DeadlineScheduler : IAsyncDisposable
             {
                 List<TopicKey>? dueTopics = null;
                 bool hadNullTopic = false;
+                bool hadLeaseCheck = false;
                 bool hadDue;
 
                 lock (_lock)
@@ -302,7 +367,7 @@ public sealed class DeadlineScheduler : IAsyncDisposable
 
                     _pendingFire = false;
                     long nowMs = _timeProvider.GetUtcNow().ToUnixTimeMilliseconds();
-                    hadDue = DrainDueLocked(nowMs, ref dueTopics, ref hadNullTopic);
+                    hadDue = DrainDueLocked(nowMs, ref dueTopics, ref hadNullTopic, ref hadLeaseCheck);
 
                     if (!hadDue)
                     {
@@ -327,7 +392,7 @@ public sealed class DeadlineScheduler : IAsyncDisposable
                 catch (Exception ex)
                 {
                     _onError?.Invoke(ex);
-                    RearmAfterFailure(dueTopics, hadNullTopic);
+                    RearmAfterFailure(dueTopics, hadNullTopic, hadLeaseCheck);
                     SignalWakeup();
                     SyncTimer();
                     return;
@@ -349,7 +414,7 @@ public sealed class DeadlineScheduler : IAsyncDisposable
                     }
 
                     long nowMs = _timeProvider.GetUtcNow().ToUnixTimeMilliseconds();
-                    if (_pendingFire || (_heap.TryPeek(out var next, out _) && next.DeadlineMs <= nowMs))
+                    if (_pendingFire || (PeekEarliestDeadlineLocked() is { } nextMs && nextMs <= nowMs))
                     {
                         continue;
                     }
@@ -382,7 +447,7 @@ public sealed class DeadlineScheduler : IAsyncDisposable
         }
     }
 
-    private void RearmAfterFailure(List<TopicKey>? dueTopics, bool hadNullTopic)
+    private void RearmAfterFailure(List<TopicKey>? dueTopics, bool hadNullTopic, bool hadLeaseCheck)
     {
         lock (_lock)
         {
@@ -404,12 +469,20 @@ public sealed class DeadlineScheduler : IAsyncDisposable
                     }
                 }
 
-                if (hadNullTopic || dueTopics is null || dueTopics.Count == 0)
+                if (hadNullTopic)
                 {
                     var entry = new DeadlineEntry(retryDeadlineMs, null);
                     if (_entries.Add(entry))
                     {
                         _heap.Enqueue(entry, retryDeadlineMs);
+                    }
+                }
+
+                if (hadLeaseCheck)
+                {
+                    if (_earliestLeaseCheckDeadlineMs is not { } existing || retryDeadlineMs < existing)
+                    {
+                        _earliestLeaseCheckDeadlineMs = retryDeadlineMs;
                     }
                 }
             }
@@ -418,10 +491,17 @@ public sealed class DeadlineScheduler : IAsyncDisposable
         }
     }
 
-    private bool DrainDueLocked(long nowMs, ref List<TopicKey>? dueTopics, ref bool hadNullTopic)
+    private bool DrainDueLocked(long nowMs, ref List<TopicKey>? dueTopics, ref bool hadNullTopic, ref bool hadLeaseCheck)
     {
         bool hadDue = false;
         HashSet<TopicKey>? seenTopics = null;
+
+        if (_earliestLeaseCheckDeadlineMs is { } leaseCheckMs && leaseCheckMs <= nowMs)
+        {
+            _earliestLeaseCheckDeadlineMs = null;
+            hadLeaseCheck = true;
+            hadDue = true;
+        }
 
         while (_heap.TryPeek(out var next, out _) && next.DeadlineMs <= nowMs)
         {
@@ -447,17 +527,23 @@ public sealed class DeadlineScheduler : IAsyncDisposable
         return hadDue;
     }
 
+    private long? PeekEarliestDeadlineLocked()
+    {
+        long? heapMin = _heap.TryPeek(out var entry, out _) ? entry.DeadlineMs : null;
+        if (_earliestLeaseCheckDeadlineMs is not { } leaseCheckMs)
+        {
+            return heapMin;
+        }
+
+        return heapMin is { } h ? Math.Min(h, leaseCheckMs) : leaseCheckMs;
+    }
+
     private async ValueTask InvokeHandlersAsync(List<TopicKey>? dueTopics, CancellationToken ct)
     {
-        Func<IReadOnlyCollection<TopicKey>, CancellationToken, ValueTask>[] snapshot;
-        lock (_lock)
+        var snapshot = Volatile.Read(ref _handlers);
+        if (snapshot.Length == 0)
         {
-            if (_disposed || _handlers.Count == 0)
-            {
-                return;
-            }
-
-            snapshot = [.. _handlers];
+            return;
         }
 
         IReadOnlyCollection<TopicKey> topicsArg = dueTopics is { Count: > 0 }
@@ -505,7 +591,8 @@ public sealed class DeadlineScheduler : IAsyncDisposable
                 }
 
                 long nowMs = _timeProvider.GetUtcNow().ToUnixTimeMilliseconds();
-                if (_heap.TryPeek(out var earliest, out _) && earliest.DeadlineMs <= nowMs)
+                long? earliestMs = PeekEarliestDeadlineLocked();
+                if (earliestMs is { } dueMs && dueMs <= nowMs)
                 {
                     _armedDeadlineMs = null;
                     targetVersion = ++_desiredTimerVersion;
@@ -521,7 +608,7 @@ public sealed class DeadlineScheduler : IAsyncDisposable
                         _activeProcessingTask = Task.Run(ProcessDueDeadlinesAsync);
                     }
                 }
-                else if (_heap.Count == 0)
+                else if (earliestMs is null)
                 {
                     if (_armedDeadlineMs is null)
                     {
@@ -534,7 +621,7 @@ public sealed class DeadlineScheduler : IAsyncDisposable
                 }
                 else
                 {
-                    long nextDeadlineMs = earliest.DeadlineMs;
+                    long nextDeadlineMs = earliestMs.Value;
                     if (_armedDeadlineMs is { } armed && armed <= nextDeadlineMs)
                     {
                         return;

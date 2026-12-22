@@ -15,7 +15,7 @@
                                     Class="noe-dt-select noe-review__select" data-noe-review-project>
                         @foreach (var project in State.Projects)
                         {
-                            <option value="@project.ProjectId.Value">@project.Name</option>
+                            <option @key="project.ProjectId" value="@project.ProjectId.Value">@project.Name</option>
                         }
                     </BbNativeSelect>
                 </label>
@@ -27,7 +27,7 @@
                                         Class="noe-dt-select noe-review__select noe-blz-mono" data-noe-review-repo>
                             @foreach (var repo in ov.Repositories)
                             {
-                                <option value="@repo.Alias" disabled="@(!repo.IsGitHub)">@repo.Alias@(repo.FullName is { } full ? $" · {full}" : " · not on GitHub")</option>
+                                <option @key="repo.Alias" value="@repo.Alias" disabled="@(!repo.IsGitHub)">@repo.Alias@(repo.FullName is { } full ? $" · {full}" : " · not on GitHub")</option>
                             }
                         </BbNativeSelect>
                     </label>
@@ -104,7 +104,7 @@
                 <ul class="noe-review__problems">
                     @foreach (var repo in _overview.Repositories)
                     {
-                        <li><NoeIcon Name="folder-git-2" Size="NoeSize.Xs" /><span><span class="noe-blz-mono">@repo.Alias</span>: @Problem(repo.Problem, _overview.WebHost)</span></li>
+                        <li @key="repo.Alias"><NoeIcon Name="folder-git-2" Size="NoeSize.Xs" /><span><span class="noe-blz-mono">@repo.Alias</span>: @Problem(repo.Problem, _overview.WebHost)</span></li>
                     }
                 </ul>
                 @RepositoriesLink()
@@ -130,7 +130,7 @@
                     <BbButtonGroup AriaLabel="State" Class="noe-dt-seg">
                         @foreach (var filter in Enum.GetValues<NoeReviewStateFilter>())
                         {
-                            <BbButton Variant="ButtonVariant.Outline" Size="ButtonSize.Small" Class="noe-dt-seg__btn" aria-pressed="@(_state == filter ? "true" : "false")"
+                            <BbButton @key="filter" Variant="ButtonVariant.Outline" Size="ButtonSize.Small" Class="noe-dt-seg__btn" aria-pressed="@(_state == filter ? "true" : "false")"
                                       data-noe-review-filter="@filter.ToString().ToLowerInvariant()" OnClick="() => ChangeStateAsync(filter)"><NoeIcon Name="@FilterIcon(filter)" Size="NoeSize.Xs" />@filter</BbButton>
                         }
                     </BbButtonGroup>
@@ -591,7 +591,7 @@
             @foreach (var pr in _pulls)
             {
                 var active = pr.Number == _selected;
-                <li class="noe-review__item @(active ? "is-active" : null)" data-state="@pr.State" data-noe-review-pr="@pr.Number">
+                <li @key="pr.Number" class="noe-review__item @(active ? "is-active" : null)" data-state="@pr.State" data-noe-review-pr="@pr.Number">
                     <button type="button" class="noe-review__row" aria-expanded="@(active ? "true" : "false")" @onclick="() => SelectPullAsync(pr.Number)">
                         <span class="noe-review__icon" data-state="@(pr.Draft && pr.State == "open" ? "draft" : pr.State)" title="@(pr.Draft ? "Draft" : pr.State)">
                             <NoeIcon Name="@DevtoolsIcons.ForPull(pr.State, pr.Draft)" Size="NoeSize.Sm" />
@@ -600,7 +600,7 @@
                             <span class="noe-review__line">
                                 <span class="noe-review__name">@pr.Title</span>
                                 @if (pr.Draft) { <span class="noe-dt-badge noe-dt-badge--muted"><NoeIcon Name="git-pull-request-draft" Size="NoeSize.Xs" />Draft</span> }
-                                @foreach (var label in pr.Labels.Take(4)) { <span class="noe-dt-badge">@label</span> }
+                                @foreach (var label in pr.Labels.Take(4)) { <span @key="label" class="noe-dt-badge">@label</span> }
                             </span>
                             <span class="noe-review__meta noe-faint">
                                 <span class="noe-review__metaitem noe-review__num">#@pr.Number</span>
@@ -667,9 +667,10 @@
                 else
                 {
                     <ul class="noe-review__checks" role="list" data-noe-review-checks>
-                        @foreach (var check in d.Checks)
+                        @for (var i = 0; i < d.Checks.Count; i++)
                         {
-                            <li class="noe-review__check" data-outcome="@check.Outcome.ToString().ToLowerInvariant()">
+                            var check = d.Checks[i];
+                            <li @key="(check.Kind, check.Name, i)" class="noe-review__check" data-outcome="@check.Outcome.ToString().ToLowerInvariant()">
                                 <NoeIcon Name="@DevtoolsIcons.ForOutcome(check.Outcome)" Size="NoeSize.Xs" Class="@(DevtoolsIcons.Spins(check.Outcome) ? "noe-dt-spin" : null)" />
                                 @if (check.Url is { } url)
                                 {
@@ -699,18 +700,20 @@
                 else
                 {
                     <ul class="noe-review__reviews" role="list" data-noe-review-reviews>
-                        @foreach (var review in d.Reviews)
+                        @for (var i = 0; i < d.Reviews.Count; i++)
                         {
-                            <li class="noe-review__reviewer" data-review-state="@review.State.ToLowerInvariant()">
+                            var review = d.Reviews[i];
+                            <li @key="(0, review.Author, i)" class="noe-review__reviewer" data-review-state="@review.State.ToLowerInvariant()">
                                 <NoeIcon Name="@DevtoolsIcons.ForReview(review.State)" Size="NoeSize.Xs" Class="noe-review__verdicticon" />
                                 <strong>@review.Author</strong> <span class="noe-review__verdict" data-review-state="@review.State.ToLowerInvariant()">@NoeReviewFormat.ReviewLabel(review.State)</span>
                                 @if (review.SubmittedAt is { } at) { <span class="noe-faint"> · @NoeReviewFormat.Ago(at, Now)</span> }
                                 @if (review.Url is { } url) { <a class="noe-review__ext-inline" href="@url" target="_blank" rel="noopener noreferrer" aria-label="@($"Open {review.Author}'s review on GitHub")"><NoeIcon Name="external-link" Size="NoeSize.Xs" /></a> }
                             </li>
                         }
-                        @foreach (var requested in d.Summary.RequestedReviewers)
+                        @for (var i = 0; i < d.Summary.RequestedReviewers.Count; i++)
                         {
-                            <li class="noe-review__reviewer" data-review-state="requested"><NoeIcon Name="@DevtoolsIcons.ForReview("requested")" Size="NoeSize.Xs" Class="noe-review__verdicticon" /><strong>@requested</strong> <span class="noe-review__verdict" data-review-state="requested">Review requested</span></li>
+                            var requested = d.Summary.RequestedReviewers[i];
+                            <li @key="(1, requested, i)" class="noe-review__reviewer" data-review-state="requested"><NoeIcon Name="@DevtoolsIcons.ForReview("requested")" Size="NoeSize.Xs" Class="noe-review__verdicticon" /><strong>@requested</strong> <span class="noe-review__verdict" data-review-state="requested">Review requested</span></li>
                         }
                     </ul>
                 }
@@ -728,7 +731,7 @@
                     <ul class="noe-review__files" role="list" data-noe-review-files>
                         @foreach (var file in d.Files)
                         {
-                            <li>
+                            <li @key="file.Path">
                                 <span class="noe-dt-marker noe-review__fstatus" data-status="@file.Status" data-kind="@FileKind(file.Status)" title="@($"{file.Status} ({FileLetter(file.Status)})")">
                                     <NoeIcon Name="@DevtoolsIcons.ForReviewFile(file.Status)" Size="NoeSize.Xs" /><span class="noe-sr-only">@file.Status</span>
                                 </span>
@@ -787,13 +790,13 @@
         <ul class="noe-review__list" role="list" data-noe-review-issues>
             @foreach (var issue in _issues)
             {
-                <li class="noe-review__item" data-state="@issue.State" data-noe-review-issue="@issue.Number">
+                <li @key="issue.Number" class="noe-review__item" data-state="@issue.State" data-noe-review-issue="@issue.Number">
                     <a class="noe-review__row" href="@issue.Url" target="_blank" rel="noopener noreferrer">
                         <span class="noe-review__icon" data-state="@issue.State" title="@issue.State"><NoeIcon Name="@DevtoolsIcons.ForIssue(issue.State)" Size="NoeSize.Sm" /></span>
                         <span class="noe-review__main">
                             <span class="noe-review__line">
                                 <span class="noe-review__name">@issue.Title</span>
-                                @foreach (var label in issue.Labels.Take(4)) { <span class="noe-dt-badge">@label</span> }
+                                @foreach (var label in issue.Labels.Take(4)) { <span @key="label" class="noe-dt-badge">@label</span> }
                             </span>
                             <span class="noe-review__meta noe-faint">
                                 <span class="noe-review__metaitem noe-review__num">#@issue.Number</span>

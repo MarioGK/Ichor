@@ -21,8 +21,8 @@ public sealed class CodexModelDiscovery(NativeCliAccountHomes homes, NativeCliOp
     private async Task<T> RunAsync<T>(WorkspaceId workspace, string? accountId,
         Func<TextReader, TextWriter, CancellationToken, Task<T>> read, CancellationToken ct)
     {
-        using var client = new CodexCliModelClient(homes, options);
-        if (!homes.HasLogin(workspace, NativeCliKind.Codex, accountId) || client.ResolveExecutable() is not { } executable)
+        if (!homes.HasLogin(workspace, NativeCliKind.Codex, accountId) ||
+            NativeCliExecutableResolver.Resolve(options, NativeCliKind.Codex) is not { } executable)
             throw new InvalidOperationException("Codex sign-in or executable unavailable.");
 
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
@@ -34,10 +34,14 @@ public sealed class CodexModelDiscovery(NativeCliAccountHomes homes, NativeCliOp
         {
             var start = new ProcessStartInfo(executable)
             {
-                WorkingDirectory = workingDirectory, UseShellExecute = false, CreateNoWindow = true,
-                RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true,
+                WorkingDirectory = workingDirectory,
+                UseShellExecute = false,
+                CreateNoWindow = true,
+                RedirectStandardInput = true,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
             };
-            client.BuildEnvironment(start.Environment, home, workingDirectory, null);
+            NativeCliExecutableResolver.BuildEnvironment(start.Environment, options, NativeCliKind.Codex, home, workingDirectory);
             foreach (var argument in new[] { "app-server", "--listen", "stdio://", "-c", "mcp_servers={}" })
                 start.ArgumentList.Add(argument);
 
@@ -45,14 +49,13 @@ public sealed class CodexModelDiscovery(NativeCliAccountHomes homes, NativeCliOp
             var stderr = process.StandardError.BaseStream.CopyToAsync(Stream.Null, token);
             try
             {
-                return await read(process.StandardOutput, process.StandardInput, token);
+                return await read(process.StandardOutput, process.StandardInput, token).ConfigureAwait(false);
             }
             finally
             {
-                try { if (!process.HasExited) process.Kill(entireProcessTree: true); }
-                catch (InvalidOperationException) { }
-                await process.WaitForExitAsync(CancellationToken.None);
-                try { await stderr; }
+                NativeCliProcessRunner.Kill(process);
+                await process.WaitForExitAsync(CancellationToken.None).ConfigureAwait(false);
+                try { await stderr.ConfigureAwait(false); }
                 catch (OperationCanceledException) when (token.IsCancellationRequested) { }
             }
         }
@@ -63,8 +66,7 @@ public sealed class CodexModelDiscovery(NativeCliAccountHomes homes, NativeCliOp
         }
         finally
         {
-            try { Directory.Delete(workingDirectory, recursive: true); }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+            NativeCliProcessRunner.TryDeleteDirectory(workingDirectory);
         }
     }
 
@@ -76,15 +78,15 @@ public sealed class CodexModelDiscovery(NativeCliAccountHomes homes, NativeCliOp
     {
         async Task Send(string json)
         {
-            await input.WriteLineAsync(json.AsMemory(), ct);
-            await input.FlushAsync(ct);
+            await input.WriteLineAsync(json.AsMemory(), ct).ConfigureAwait(false);
+            await input.FlushAsync(ct).ConfigureAwait(false);
         }
 
         async Task<JsonElement> Receive(int id)
         {
             for (int i = 0; i < 256; i++)
             {
-                var line = await output.ReadLineAsync(ct);
+                var line = await output.ReadLineAsync(ct).ConfigureAwait(false);
                 if (line is null || line.Length > 2_000_000) throw Unavailable();
                 using var document = JsonDocument.Parse(line);
                 var message = document.RootElement;
@@ -97,15 +99,15 @@ public sealed class CodexModelDiscovery(NativeCliAccountHomes homes, NativeCliOp
             throw Unavailable();
         }
 
-        await Send("""{"id":1,"method":"initialize","params":{"clientInfo":{"name":"noe","version":"1"}}}""");
-        _ = await Receive(1);
-        await Send("""{"method":"initialized"}""");
+        await Send("""{"id":1,"method":"initialize","params":{"clientInfo":{"name":"noe","version":"1"}}}""").ConfigureAwait(false);
+        _ = await Receive(1).ConfigureAwait(false);
+        await Send("""{"method":"initialized"}""").ConfigureAwait(false);
 
         return await read(async (id, json) =>
         {
-            await Send(json);
-            return await Receive(id);
-        });
+            await Send(json).ConfigureAwait(false);
+            return await Receive(id).ConfigureAwait(false);
+        }).ConfigureAwait(false);
     }
 
     private static async Task<IReadOnlyList<string>> ReadModelsAsync(Func<int, string, Task<JsonElement>> request)
@@ -116,12 +118,11 @@ public sealed class CodexModelDiscovery(NativeCliAccountHomes homes, NativeCliOp
         string? cursor = null;
         for (int id = 2; id < 34; id++)
         {
-            var page = await request(id, JsonSerializer.Serialize(new { id, method = "model/list", @params = new { limit = 100, includeHidden = true, cursor } }));
+            var page = await request(id, JsonSerializer.Serialize(new { id, method = "model/list", @params = new { limit = 100, includeHidden = true, cursor } })).ConfigureAwait(false);
             if (!page.TryGetProperty("data", out var rows) || rows.ValueKind != JsonValueKind.Array) throw Unavailable();
             foreach (var row in rows.EnumerateArray())
             {
-                if (row.ValueKind == JsonValueKind.Object && row.TryGetProperty("model", out var model) &&
-                    model.ValueKind == JsonValueKind.String && model.GetString() is { } value &&
+                if (ProviderJson.Str(row, "model") is { } value &&
                     value != "auto" && NativeCliModelClient.IsModelId(value) && seen.Add(value))
                 {
                     // Hidden models are selectable, but should never displace the provider's default.

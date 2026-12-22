@@ -80,17 +80,6 @@ KNOWN_FILE_LICENSES: dict[str, dict[str, Any]] = {
             "operators may pay the OSMF, self-compile from MIT source, or substitute an MIT-only package."
         ),
     },
-    "JsonSchema.Net": {
-        "resolvedLicense": "MIT",
-        "licenseClassification": "permissive-with-osmf-binary-eula",
-        "licenseEvidence": "Bundled OSMFEULA.txt states source and redistribution are licensed under MIT",
-        "advisory": (
-            "Bundled OSMFEULA.txt attaches an Open Source Maintenance Fee to pre-compiled "
-            "NuGet binary releases for revenue-generating users with >= US$10,000 annual gross "
-            "revenue. Source code and redistribution remain MIT (Sections 3-4); commercial "
-            "operators may pay the OSMF, self-compile from MIT source, or substitute an MIT-only package."
-        ),
-    },
     "Isopoh.Cryptography.Argon2": {
         "resolvedLicense": "CC-BY-4.0",
         "licenseClassification": "permissive-attribution",
@@ -100,31 +89,15 @@ KNOWN_FILE_LICENSES: dict[str, dict[str, Any]] = {
             "Permissive and commercial-use allowed, with mandatory attribution satisfied by THIRD_PARTY_NOTICES.md."
         ),
     },
-    "Microsoft.ML.OnnxRuntime.Managed": {
-        "resolvedLicense": "MIT",
-        "licenseClassification": "permissive",
-        "licenseEvidence": "Bundled LICENSE.txt (Copyright (c) Microsoft Corporation, MIT License)",
-    },
 }
 
 TEMP_PACKAGE_ADVISORIES: dict[str, tuple[str, str]] = {}
 
 DEV_AND_TEST_PACKAGES: dict[str, str] = {
     "Microsoft.EntityFrameworkCore.Design": "dev-tool",
-    "Microsoft.AspNetCore.Mvc.Testing": "testing",
-    "Microsoft.Extensions.TimeProvider.Testing": "testing",
-    "NJsonSchema.CodeGeneration.CSharp": "dev-tool",
-    "MinVer": "dev-tool",
     "Microsoft.NET.Test.Sdk": "testing",
-    "MSTest": "testing",
     "xunit": "testing",
     "xunit.runner.visualstudio": "testing",
-    "FsCheck": "testing",
-    "FsCheck.Xunit": "testing",
-    "NSubstitute": "testing",
-    "Microsoft.Playwright": "testing",
-    "BenchmarkDotNet": "testing",
-    "Microsoft.Testing.Extensions.TrxReport": "testing",
 }
 
 

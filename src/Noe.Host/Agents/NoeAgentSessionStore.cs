@@ -73,12 +73,6 @@ public sealed class NoeAgentSessionStore(string root)
     /// <summary>Marks a user message that came from the steering queue.</summary>
     private const int SteeringMark = 1;
 
-    private static readonly JsonSerializerOptions Json = new()
-    {
-        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
-        DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
-    };
-
     public string Root { get; } = Path.GetFullPath(root);
 
     /// <summary>Opaque IDs become safe folder names without traversal or case collisions.</summary>
@@ -119,8 +113,8 @@ public sealed class NoeAgentSessionStore(string root)
         foreach (var line in ReadRecords(path))
         {
             if (line.Length == 0) continue;
-            Entry? entry;
-            try { entry = JsonSerializer.Deserialize<Entry>(line, Json); }
+            AgentJournalEntry? entry;
+            try { entry = JsonSerializer.Deserialize(line, NoeAgentSessionJsonContext.Default.AgentJournalEntry); }
             catch (JsonException) { break; } // A torn final append. Nothing after it was acknowledged.
             if (entry is null) break;
             switch (entry.T)
@@ -222,7 +216,7 @@ public sealed class NoeAgentSessionStore(string root)
     public void Append(NoeAgentSession session, IEnumerable<NoeChatMessage> messages)
     {
         var appended = messages.ToArray();
-        Write(session, appended.Select(m => new Entry { T = "m", Message = MessageDto.From(m) }));
+        Write(session, appended.Select(m => new AgentJournalEntry { T = "m", Message = AgentJournalMessage.From(m) }));
         foreach (var message in appended) session.Add(message);
     }
 
@@ -230,27 +224,27 @@ public sealed class NoeAgentSessionStore(string root)
 
     /// <summary>Accept steering durably. It joins the history in <see cref="AppendSteering"/>.</summary>
     internal void QueueSteering(NoeAgentSession session, string text) =>
-        Write(session, new Entry { T = "q", Text = text });
+        Write(session, new AgentJournalEntry { T = "q", Text = text });
 
     /// <summary>Move accepted steering into the history, in the order it was queued.</summary>
     internal void AppendSteering(NoeAgentSession session, IReadOnlyList<string> steering)
     {
         var messages = steering.Select(NoeChatMessage.UserText).ToArray();
-        Write(session, messages.Select(m => new Entry { T = "m", Message = MessageDto.From(m), Count = SteeringMark }));
+        Write(session, messages.Select(m => new AgentJournalEntry { T = "m", Message = AgentJournalMessage.From(m), Count = SteeringMark }));
         foreach (var message in messages) session.Add(message);
     }
 
     /// <summary>Record that a call with side effects is about to run, so a restart does not repeat it blindly.</summary>
     internal void MarkCallStarted(NoeAgentSession session, string callId)
     {
-        Write(session, new Entry { T = "x", Text = callId });
+        Write(session, new AgentJournalEntry { T = "x", Text = callId });
         session.StartedCalls.Add(callId);
     }
 
     public void SetModel(NoeAgentSession session, string providerKey, string modelId)
     {
         if (session.ProviderKey == providerKey && session.ModelId == modelId) return;
-        Write(session, new Entry { T = "p", Provider = providerKey, Model = modelId });
+        Write(session, new AgentJournalEntry { T = "p", Provider = providerKey, Model = modelId });
         (session.ProviderKey, session.ModelId) = (providerKey, modelId);
         session.LastInputTokens = null;
     }
@@ -258,7 +252,7 @@ public sealed class NoeAgentSessionStore(string root)
     /// <summary>Store the input and its run marker in the same journal record.</summary>
     public void BeginRun(NoeAgentSession session, string runId, IReadOnlyList<NoeChatMessage> input)
     {
-        Write(session, new Entry { T = "b", Text = runId, Kept = input.Select(MessageDto.From).ToList() });
+        Write(session, new AgentJournalEntry { T = "b", Text = runId, Kept = input.Select(AgentJournalMessage.From).ToList() });
         session.Placeholders = [];
         session.LatestRunStart = session.Messages.Count;
         session.StartRun();
@@ -269,9 +263,9 @@ public sealed class NoeAgentSessionStore(string root)
 
     internal void MarkCompleted(NoeAgentSession session, string output, NoeChatMessage? answer, long inputTokens)
     {
-        Write(session, new Entry
+        Write(session, new AgentJournalEntry
         {
-            T = "d", Text = output, Tokens = inputTokens, Message = answer is null ? null : MessageDto.From(answer),
+            T = "d", Text = output, Tokens = inputTokens, Message = answer is null ? null : AgentJournalMessage.From(answer),
         });
         if (answer is not null) session.Add(answer);
         session.CompletedOutput = output;
@@ -280,7 +274,7 @@ public sealed class NoeAgentSessionStore(string root)
 
     public void RecordRun(NoeAgentSession session, string runId, long? inputTokens)
     {
-        Write(session, new Entry { T = "r", Text = runId, Tokens = inputTokens });
+        Write(session, new AgentJournalEntry { T = "r", Text = runId, Tokens = inputTokens });
         (session.LastRunId, session.LastInputTokens) = (runId, inputTokens);
     }
 
@@ -290,9 +284,9 @@ public sealed class NoeAgentSessionStore(string root)
     /// </summary>
     internal void Compact(NoeAgentSession session, string summary, int prefixCount, IReadOnlyList<NoeChatMessage> kept)
     {
-        Write(session, new Entry
+        Write(session, new AgentJournalEntry
         {
-            T = "c", Text = summary, Count = prefixCount, Kept = kept.Count > 0 ? kept.Select(MessageDto.From).ToList() : null,
+            T = "c", Text = summary, Count = prefixCount, Kept = kept.Count > 0 ? kept.Select(AgentJournalMessage.From).ToList() : null,
         });
         // The checkpoint counts the placeholder results, so they stay part of this history.
         session.Placeholders = [];
@@ -326,7 +320,7 @@ public sealed class NoeAgentSessionStore(string root)
         }
     }
 
-    private void Write(NoeAgentSession session, params IEnumerable<Entry> entries)
+    private void Write(NoeAgentSession session, params IEnumerable<AgentJournalEntry> entries)
     {
         lock (session.Journal)
         {
@@ -366,81 +360,87 @@ public sealed class NoeAgentSessionStore(string root)
         }
     }
 
-    private static Entry Header(NoeAgentSession session) => new()
+    private static AgentJournalEntry Header(NoeAgentSession session) => new()
     {
         T = "h", V = 1, Workspace = session.Workspace.Value, Thread = session.Thread.Value, Session = session.SessionId,
         Provider = session.ProviderKey, Model = session.ModelId, Cwd = session.WorkingDirectory,
     };
 
-    private static void WriteLine(Stream stream, Entry entry)
+    private static void WriteLine(Stream stream, AgentJournalEntry entry)
     {
-        var bytes = JsonSerializer.SerializeToUtf8Bytes(entry, Json);
+        var bytes = JsonSerializer.SerializeToUtf8Bytes(entry, NoeAgentSessionJsonContext.Default.AgentJournalEntry);
         stream.Write(bytes);
         stream.WriteByte((byte)'\n');
     }
-
-    private sealed class Entry
-    {
-        public string T { get; set; } = "";
-        public int? V { get; set; }
-        public string? Workspace { get; set; }
-        public string? Thread { get; set; }
-        public string? Session { get; set; }
-        public string? Provider { get; set; }
-        public string? Model { get; set; }
-        public string? Cwd { get; set; }
-        public string? Text { get; set; }
-        public int? Count { get; set; }
-        public long? Tokens { get; set; }
-        public MessageDto? Message { get; set; }
-        public List<MessageDto>? Kept { get; set; }
-    }
-
-    private sealed class MessageDto
-    {
-        public string R { get; set; } = "";
-        public List<PartDto> P { get; set; } = [];
-
-        public static MessageDto From(NoeChatMessage message) => new()
-        {
-            R = message.Role switch { NoeChatRole.User => "u", NoeChatRole.Assistant => "a", _ => "t" },
-            P = message.Parts.Select(PartDto.From).ToList(),
-        };
-
-        public NoeChatMessage ToMessage() => new(R switch
-        {
-            "u" => NoeChatRole.User,
-            "a" => NoeChatRole.Assistant,
-            "t" => NoeChatRole.Tool,
-            _ => throw new InvalidDataException("Unknown message role."),
-        }, P.Select(p => p.ToPart()).ToArray());
-    }
-
-    private sealed class PartDto
-    {
-        public string K { get; set; } = "";
-        public string? V { get; set; }
-        public string? Id { get; set; }
-        public string? N { get; set; }
-        public string? M { get; set; }
-        public bool? E { get; set; }
-
-        public static PartDto From(NoeContentPart part) => part switch
-        {
-            NoeContentPart.Text t => new() { K = "t", V = t.Value },
-            NoeContentPart.ToolCall c => new() { K = "c", Id = c.Id, N = c.Name, V = c.ArgumentsJson },
-            NoeContentPart.ToolResult r => new() { K = "r", Id = r.CallId, V = r.Content, E = r.IsError ? true : null },
-            NoeContentPart.File f => new() { K = "f", V = f.Path, M = f.MediaType, N = f.Name },
-            _ => throw new ArgumentOutOfRangeException(nameof(part)),
-        };
-
-        public NoeContentPart ToPart() => K switch
-        {
-            "t" => new NoeContentPart.Text(V ?? ""),
-            "c" => new NoeContentPart.ToolCall(Id!, N!, V ?? "{}"),
-            "r" => new NoeContentPart.ToolResult(Id!, V ?? "", E == true),
-            "f" => new NoeContentPart.File(V!, M!, N ?? ""),
-            _ => throw new InvalidDataException("Unknown message part."),
-        };
-    }
 }
+
+internal sealed class AgentJournalEntry
+{
+    public string T { get; set; } = "";
+    public int? V { get; set; }
+    public string? Workspace { get; set; }
+    public string? Thread { get; set; }
+    public string? Session { get; set; }
+    public string? Provider { get; set; }
+    public string? Model { get; set; }
+    public string? Cwd { get; set; }
+    public string? Text { get; set; }
+    public int? Count { get; set; }
+    public long? Tokens { get; set; }
+    public AgentJournalMessage? Message { get; set; }
+    public List<AgentJournalMessage>? Kept { get; set; }
+}
+
+internal sealed class AgentJournalMessage
+{
+    public string R { get; set; } = "";
+    public List<AgentJournalPart> P { get; set; } = [];
+
+    public static AgentJournalMessage From(NoeChatMessage message) => new()
+    {
+        R = message.Role switch { NoeChatRole.User => "u", NoeChatRole.Assistant => "a", _ => "t" },
+        P = message.Parts.Select(AgentJournalPart.From).ToList(),
+    };
+
+    public NoeChatMessage ToMessage() => new(R switch
+    {
+        "u" => NoeChatRole.User,
+        "a" => NoeChatRole.Assistant,
+        "t" => NoeChatRole.Tool,
+        _ => throw new InvalidDataException("Unknown message role."),
+    }, P.Select(p => p.ToPart()).ToArray());
+}
+
+internal sealed class AgentJournalPart
+{
+    public string K { get; set; } = "";
+    public string? V { get; set; }
+    public string? Id { get; set; }
+    public string? N { get; set; }
+    public string? M { get; set; }
+    public bool? E { get; set; }
+
+    public static AgentJournalPart From(NoeContentPart part) => part switch
+    {
+        NoeContentPart.Text t => new() { K = "t", V = t.Value },
+        NoeContentPart.ToolCall c => new() { K = "c", Id = c.Id, N = c.Name, V = c.ArgumentsJson },
+        NoeContentPart.ToolResult r => new() { K = "r", Id = r.CallId, V = r.Content, E = r.IsError ? true : null },
+        NoeContentPart.File f => new() { K = "f", V = f.Path, M = f.MediaType, N = f.Name },
+        _ => throw new ArgumentOutOfRangeException(nameof(part)),
+    };
+
+    public NoeContentPart ToPart() => K switch
+    {
+        "t" => new NoeContentPart.Text(V ?? ""),
+        "c" => new NoeContentPart.ToolCall(Id!, N!, V ?? "{}"),
+        "r" => new NoeContentPart.ToolResult(Id!, V ?? "", E == true),
+        "f" => new NoeContentPart.File(V!, M!, N ?? ""),
+        _ => throw new InvalidDataException("Unknown message part."),
+    };
+}
+
+[JsonSourceGenerationOptions(
+    PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase,
+    DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull)]
+[JsonSerializable(typeof(AgentJournalEntry))]
+internal sealed partial class NoeAgentSessionJsonContext : JsonSerializerContext;

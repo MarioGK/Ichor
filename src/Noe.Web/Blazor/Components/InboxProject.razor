@@ -4,6 +4,10 @@
 @* Fetch the hierarchy on demand. The sidebar projection already contains every bot.
    Pin, unread, snooze, archive and rename are this viewer's personal sidebar preferences;
    they never change a thread's lifecycle, status or title for anyone else. *@
+@{
+    var projectStatus = ProjectStatus;
+    RecordRender(projectStatus);
+}
 <BbSidebarMenuItem Class="noe-inbox-project">
     <BbSidebarMenuButton Href="@($"/p/{Project.Slug}")" Match="NavLinkMatch.All" Class="noe-rail__project" aria-expanded="@null"
                          aria-label="@ProjectLabel" title="@TooltipText">
@@ -13,7 +17,7 @@
         {
             <BbBadge Class="noe-inbox-count" aria-label="@($"{Project.OpenNeedsYouCount} need you")">@Project.OpenNeedsYouCount</BbBadge>
         }
-        else if (ProjectStatus is { } status)
+        else if (projectStatus is { } status)
         {
             <span class="noe-rail__status noe-rail__status--project" data-status="@status.Key" title="@status.Label">
                 <NoeIcon Name="@status.Icon" Size="NoeSize.Sm" Class="@(status.Key == "working" ? "noe-spin" : null)" />
@@ -173,6 +177,49 @@
     private bool _storeResolved;
     private static readonly IReadOnlySet<NoeStateArea> Areas = new HashSet<NoeStateArea> { NoeStateArea.Workboard };
     protected override IReadOnlySet<NoeStateArea>? ObservedAreas => Areas;
+
+    private bool _hasRendered;
+    private ProjectBotSummary? _lastProject;
+    private bool _lastStartExpanded;
+    private RailStatus? _lastProjectStatus;
+    private bool _lastExpanded, _lastLoading, _lastError, _lastShowHidden;
+    private int _lastThreadsCount;
+    private NoeThreadArrangementResult? _lastArranged;
+    private string? _lastFilter, _lastMenuFor, _lastRenaming, _lastRenameText;
+
+    protected override bool ShouldRender() =>
+        !_hasRendered
+        || _lastProject != Project
+        || _lastStartExpanded != StartExpanded
+        || _lastProjectStatus != ProjectStatus
+        || _lastExpanded != _expanded
+        || _lastLoading != _loading
+        || _lastError != _error
+        || _lastShowHidden != _showHidden
+        || _lastThreadsCount != _threads.Count
+        || !ReferenceEquals(_lastArranged, _arranged)
+        || !string.Equals(_lastFilter, _filter, StringComparison.Ordinal)
+        || !string.Equals(_lastMenuFor, _menuFor, StringComparison.Ordinal)
+        || !string.Equals(_lastRenaming, _renaming, StringComparison.Ordinal)
+        || !string.Equals(_lastRenameText, _renameText, StringComparison.Ordinal);
+
+    private void RecordRender(RailStatus? projectStatus)
+    {
+        _hasRendered = true;
+        _lastProject = Project;
+        _lastStartExpanded = StartExpanded;
+        _lastProjectStatus = projectStatus;
+        _lastExpanded = _expanded;
+        _lastLoading = _loading;
+        _lastError = _error;
+        _lastShowHidden = _showHidden;
+        _lastThreadsCount = _threads.Count;
+        _lastArranged = _arranged;
+        _lastFilter = _filter;
+        _lastMenuFor = _menuFor;
+        _lastRenaming = _renaming;
+        _lastRenameText = _renameText;
+    }
 
     private DateTimeOffset Now => (Optional<TimeProvider>() ?? TimeProvider.System).GetUtcNow();
 

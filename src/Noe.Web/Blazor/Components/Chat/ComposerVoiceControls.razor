@@ -1,0 +1,110 @@
+@namespace Noe.Web.Blazor.Components
+
+@* The voice zone carries the live input level (--noe-level, set by noe-voice.js) for the strip's bar and the mic ring. *@
+<div class="noe-vcomposer__voicezone" @ref="_meter">
+    <div class="noe-voice__rec" hidden="@(!Recording)" aria-live="polite">
+        <span class="noe-voice__recdot" aria-hidden="true"></span>
+        <span class="noe-voice__reclabel">Recording</span>
+        <span class="noe-voice__timer noe-blz-mono" @ref="_timer" aria-hidden="true"></span>
+        <span class="noe-voice__meter" aria-hidden="true">
+            <span class="noe-voice__level"></span>
+        </span>
+        <span class="noe-voice__rectier"><NoeIcon Name="@VoiceComposer.TierIcon(ActiveTier)" Size="NoeSize.Xs" />@NoeUiFormat.TierLabel(ActiveTier)</span>
+        <BbButton Variant="ButtonVariant.Ghost" Size="ButtonSize.Small" Class="noe-blz-touch noe-voice__cancel" OnClick="OnCancelRecording">
+            <NoeIcon Name="x" Size="NoeSize.Xs" />Cancel
+        </BbButton>
+    </div>
+
+    <div class="noe-vcomposer__toolbar">
+        @ToolbarLeading
+
+        <div class="noe-vcomposer__actions">
+            <span class="noe-voice__micwrap" data-recording="@(Recording ? "true" : "false")">
+                <BbTooltip>
+                    <BbTooltipTrigger AsChild>
+                        <BbButton Variant="ButtonVariant.Outline" Size="ButtonSize.Icon" Class="noe-voice__mic noe-blz-touch"
+                                  data-recording="@(Recording ? "true" : "false")"
+                                  Disabled="@(ActiveTier == VoiceInputTier.Unavailable && !Recording)"
+                                  aria-pressed="@(Recording ? "true" : "false")"
+                                  AriaLabel="@(Recording ? "Stop recording" : $"Record voice ({NoeUiFormat.TierLabel(ActiveTier)}) — tap or hold")"
+                                  @onpointerdown="OnMicDown" @onpointerup="OnMicUp" @onpointerleave="OnMicUp" @onkeydown="OnMicKey">
+                            @if (Recording || ActiveTier == VoiceInputTier.Unavailable)
+                            {
+                                <NoeIcon Name="mic-off" Size="NoeSize.Sm" />
+                            }
+                            else
+                            {
+                                @MicGlyph
+                            }
+                        </BbButton>
+                    </BbTooltipTrigger>
+                    <BbTooltipContent>@(Recording ? "Stop recording" : ActiveTier == VoiceInputTier.Unavailable ? "Voice input unavailable" : $"Voice · {NoeUiFormat.TierLabel(ActiveTier)} · tap or hold")</BbTooltipContent>
+                </BbTooltip>
+            </span>
+            @if (ShowPrimaryStop)
+            {
+                <BbTooltip>
+                    <BbTooltipTrigger AsChild>
+                        <BbButton Variant="ButtonVariant.Secondary" Size="ButtonSize.Icon"
+                                  Class="noe-blz-touch noe-vcomposer__send noe-vcomposer__send--stop"
+                                  data-action="stop"
+                                  AriaLabel="Stop generation"
+                                  OnClick="OnStop">
+                            <NoeIcon Name="square" Size="NoeSize.Xs" />
+                        </BbButton>
+                    </BbTooltipTrigger>
+                    <BbTooltipContent>Stop generation</BbTooltipContent>
+                </BbTooltip>
+            }
+            else
+            {
+                <BbTooltip>
+                    <BbTooltipTrigger AsChild>
+                        <BbButton Type="ButtonType.Submit" Size="ButtonSize.Icon"
+                                  Class="noe-blz-touch noe-vcomposer__send"
+                                  data-action="send"
+                                  Disabled="@(!CanSend)"
+                                  Loading="Sending"
+                                  AriaLabel="@(ShouldSteer ? "Steer (Enter)" : "Send (Enter)")">
+                            @if (!Sending)
+                            {
+                                <NoeIcon Name="@(ShouldSteer ? "navigation" : "arrow-up")" Size="NoeSize.Sm" />
+                            }
+                        </BbButton>
+                    </BbTooltipTrigger>
+                    <BbTooltipContent>@(ShouldSteer ? "Steer the running turn" : "Send") <BbKbd Size="KbdSize.Small">Enter</BbKbd></BbTooltipContent>
+                </BbTooltip>
+            }
+        </div>
+    </div>
+</div>
+
+@code {
+    private static readonly IReadOnlySet<NoeStateArea> NoAreas = new HashSet<NoeStateArea>();
+
+    // Lucide "mic": BlazorBlueprint's Lucide set has mic-off but not mic, so the idle glyph is drawn inline with NoeIcon's stroke.
+    private static readonly RenderFragment MicGlyph =
+        @<svg class="noe-icon noe-icon--sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round"
+              stroke-linejoin="round" aria-hidden="true" focusable="false" data-icon="mic"><path d="M12 19v3" /><path d="M19 10v2a7 7 0 0 1-14 0v-2" /><rect x="9" y="2" width="6" height="13" rx="3" /></svg>;
+
+    private ElementReference _meter;
+    private ElementReference _timer;
+
+    public ElementReference MeterElement => _meter;
+    public ElementReference TimerElement => _timer;
+
+    [Parameter] public bool Recording { get; set; }
+    [Parameter] public bool Sending { get; set; }
+    [Parameter] public bool CanSend { get; set; }
+    [Parameter] public bool ShowPrimaryStop { get; set; }
+    [Parameter] public bool ShouldSteer { get; set; }
+    [Parameter] public VoiceInputTier ActiveTier { get; set; }
+    [Parameter] public RenderFragment? ToolbarLeading { get; set; }
+    [Parameter] public EventCallback OnCancelRecording { get; set; }
+    [Parameter] public EventCallback<PointerEventArgs> OnMicDown { get; set; }
+    [Parameter] public EventCallback<PointerEventArgs> OnMicUp { get; set; }
+    [Parameter] public EventCallback<KeyboardEventArgs> OnMicKey { get; set; }
+    [Parameter] public EventCallback OnStop { get; set; }
+
+    protected override IReadOnlySet<NoeStateArea>? ObservedAreas => NoAreas;
+}

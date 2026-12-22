@@ -1,10 +1,10 @@
 using System.Data.Common;
 using System.Text.Json;
-using Microsoft.Data.Sqlite;
 using Noe.Abstractions.Queues;
 using Noe.Contracts.Sandboxes;
 using Noe.Primitives;
 using Noe.Primitives.Serialization;
+using static Noe.Sandboxes.SqliteSandboxStoreBase;
 
 namespace Noe.Sandboxes.Snapshots;
 
@@ -60,48 +60,21 @@ public sealed class SqliteBaseSnapshotStore : IBaseSnapshotStore, IAsyncDisposab
         );
         """;
 
-    private readonly ISqliteWriteExecutor? _writeExecutor;
-    private readonly SqliteConnection? _ownedConnection;
-    private readonly SemaphoreSlim _standaloneGate = new(1, 1);
-    private bool _schemaInitialized;
-    private bool _disposed;
+    private readonly SqliteSandboxStoreBase _db;
 
     public SqliteBaseSnapshotStore(ISqliteWriteExecutor writeExecutor)
     {
-        _writeExecutor = writeExecutor ?? throw new ArgumentNullException(nameof(writeExecutor));
+        _db = new SqliteSandboxStoreBase(writeExecutor, SchemaSql);
     }
 
     public SqliteBaseSnapshotStore(string databasePath)
     {
-        ArgumentException.ThrowIfNullOrWhiteSpace(databasePath);
-
-        string fullPath = Path.GetFullPath(databasePath);
-        string? directory = Path.GetDirectoryName(fullPath);
-        if (!string.IsNullOrEmpty(directory))
-            Directory.CreateDirectory(directory);
-
-        var connection = new SqliteConnection(new SqliteConnectionStringBuilder
-        {
-            DataSource = fullPath,
-            Pooling = false,
-            DefaultTimeout = 5
-        }.ToString());
-        connection.Open();
-
-        using (var pragma = connection.CreateCommand())
-        {
-            pragma.CommandText = "PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA busy_timeout=5000;";
-            pragma.ExecuteNonQuery();
-        }
-
-        _ownedConnection = connection;
+        _db = new SqliteSandboxStoreBase(databasePath, SchemaSql);
     }
 
     public ValueTask<BaseSnapshotRecord?> FindActiveByStampAsync(Sha256Digest stampDigest, CancellationToken ct) =>
-        ExecuteInTransactionAsync(async (conn, tx, token) =>
+        _db.ExecuteReadOnlyAsync(async (conn, tx, token) =>
         {
-            await EnsureSchema_NoLockAsync(conn, tx, token).ConfigureAwait(false);
-
             await using var cmd = conn.CreateCommand();
             cmd.Transaction = tx;
             cmd.CommandText = """
@@ -130,10 +103,8 @@ public sealed class SqliteBaseSnapshotStore : IBaseSnapshotStore, IAsyncDisposab
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(poolName);
 
-        return ExecuteInTransactionAsync(async (conn, tx, token) =>
+        return _db.ExecuteReadOnlyAsync(async (conn, tx, token) =>
         {
-            await EnsureSchema_NoLockAsync(conn, tx, token).ConfigureAwait(false);
-
             await using var cmd = conn.CreateCommand();
             cmd.Transaction = tx;
             cmd.CommandText = """
@@ -162,10 +133,8 @@ public sealed class SqliteBaseSnapshotStore : IBaseSnapshotStore, IAsyncDisposab
     }
 
     public ValueTask<BaseSnapshotRecord?> GetByIdAsync(SnapshotId snapshotId, CancellationToken ct) =>
-        ExecuteInTransactionAsync(async (conn, tx, token) =>
+        _db.ExecuteReadOnlyAsync(async (conn, tx, token) =>
         {
-            await EnsureSchema_NoLockAsync(conn, tx, token).ConfigureAwait(false);
-
             await using var cmd = conn.CreateCommand();
             cmd.Transaction = tx;
             cmd.CommandText = """
@@ -186,10 +155,8 @@ public sealed class SqliteBaseSnapshotStore : IBaseSnapshotStore, IAsyncDisposab
         }, ct);
 
     public ValueTask<IReadOnlyList<BaseSnapshotRecord>> ListAsync(string? poolName, bool includeReaped, CancellationToken ct) =>
-        ExecuteInTransactionAsync(async (conn, tx, token) =>
+        _db.ExecuteReadOnlyAsync(async (conn, tx, token) =>
         {
-            await EnsureSchema_NoLockAsync(conn, tx, token).ConfigureAwait(false);
-
             await using var cmd = conn.CreateCommand();
             cmd.Transaction = tx;
             cmd.CommandText = """
@@ -203,7 +170,7 @@ public sealed class SqliteBaseSnapshotStore : IBaseSnapshotStore, IAsyncDisposab
                   AND (@includeReaped = 1 OR state <> 'reaped')
                 ORDER BY created_at_ms DESC, snapshot_id DESC;
                 """;
-            AddParam(cmd, "@pool", (object?)poolName ?? DBNull.Value);
+            AddParam(cmd, "@pool", poolName);
             AddParam(cmd, "@includeReaped", includeReaped ? 1 : 0);
 
             var list = new List<BaseSnapshotRecord>();
@@ -218,9 +185,8 @@ public sealed class SqliteBaseSnapshotStore : IBaseSnapshotStore, IAsyncDisposab
     {
         ArgumentNullException.ThrowIfNull(record);
 
-        await ExecuteInTransactionAsync(async (conn, tx, token) =>
+        await _db.ExecuteInTransactionAsync(async (conn, tx, token) =>
         {
-            await EnsureSchema_NoLockAsync(conn, tx, token).ConfigureAwait(false);
             await UpsertRecordAsync(conn, tx, record, token).ConfigureAwait(false);
             return true;
         }, ct).ConfigureAwait(false);
@@ -237,10 +203,8 @@ public sealed class SqliteBaseSnapshotStore : IBaseSnapshotStore, IAsyncDisposab
 
         DateTimeOffset utcNow = nowUtc.ToUniversalTime();
 
-        await ExecuteInTransactionAsync(async (conn, tx, token) =>
+        await _db.ExecuteInTransactionAsync(async (conn, tx, token) =>
         {
-            await EnsureSchema_NoLockAsync(conn, tx, token).ConfigureAwait(false);
-
             await using (var supersedeCmd = conn.CreateCommand())
             {
                 supersedeCmd.Transaction = tx;
@@ -284,10 +248,8 @@ public sealed class SqliteBaseSnapshotStore : IBaseSnapshotStore, IAsyncDisposab
     {
         DateTimeOffset utcNow = nowUtc.ToUniversalTime();
 
-        await ExecuteInTransactionAsync(async (conn, tx, token) =>
+        await _db.ExecuteInTransactionAsync(async (conn, tx, token) =>
         {
-            await EnsureSchema_NoLockAsync(conn, tx, token).ConfigureAwait(false);
-
             await using var cmd = conn.CreateCommand();
             cmd.Transaction = tx;
             cmd.CommandText = """
@@ -309,8 +271,8 @@ public sealed class SqliteBaseSnapshotStore : IBaseSnapshotStore, IAsyncDisposab
             AddParam(cmd, "@state", FormatState(newState));
             AddParam(cmd, "@archiveStamp", newState != BaseSnapshotState.Active ? 1 : 0);
             AddParam(cmd, "@nowMs", utcNow.ToUnixTimeMilliseconds());
-            AddParam(cmd, "@retiredAtMs", retiredAtUtc is { } r ? r.ToUniversalTime().ToUnixTimeMilliseconds() : DBNull.Value);
-            AddParam(cmd, "@hygienePassed", hygieneReport is not null ? (hygieneReport.Passed ? 1 : 0) : DBNull.Value);
+            AddParam(cmd, "@retiredAtMs", retiredAtUtc?.ToUniversalTime().ToUnixTimeMilliseconds());
+            AddParam(cmd, "@hygienePassed", hygieneReport is null ? (int?)null : (hygieneReport.Passed ? 1 : 0));
             AddParam(cmd, "@hygieneFailed", hygieneReport is { Passed: false } ? 1 : 0);
             AddParam(cmd, "@id", snapshotId.Value);
             await cmd.ExecuteNonQueryAsync(token).ConfigureAwait(false);
@@ -329,10 +291,8 @@ public sealed class SqliteBaseSnapshotStore : IBaseSnapshotStore, IAsyncDisposab
         long nowMs = nowUtc.ToUniversalTime().ToUnixTimeMilliseconds();
         string expectedStateWire = FormatState(expectedState);
 
-        return ExecuteInTransactionAsync(async (conn, tx, token) =>
+        return _db.ExecuteInTransactionAsync(async (conn, tx, token) =>
         {
-            await EnsureSchema_NoLockAsync(conn, tx, token).ConfigureAwait(false);
-
             await using var cmd = conn.CreateCommand();
             cmd.Transaction = tx;
 
@@ -401,10 +361,8 @@ public sealed class SqliteBaseSnapshotStore : IBaseSnapshotStore, IAsyncDisposab
     {
         ArgumentNullException.ThrowIfNull(dependency);
 
-        await ExecuteInTransactionAsync(async (conn, tx, token) =>
+        await _db.ExecuteInTransactionAsync(async (conn, tx, token) =>
         {
-            await EnsureSchema_NoLockAsync(conn, tx, token).ConfigureAwait(false);
-
             await using var cmd = conn.CreateCommand();
             cmd.Transaction = tx;
             cmd.CommandText = """
@@ -423,7 +381,7 @@ public sealed class SqliteBaseSnapshotStore : IBaseSnapshotStore, IAsyncDisposab
             AddParam(cmd, "@dependentId", dependency.DependentId);
             AddParam(cmd, "@term", dependency.AuthorityTerm.Value);
             AddParam(cmd, "@createdAtMs", dependency.CreatedAtUtc.ToUniversalTime().ToUnixTimeMilliseconds());
-            AddParam(cmd, "@releasedAtMs", dependency.ReleasedAtUtc is { } rel ? rel.ToUniversalTime().ToUnixTimeMilliseconds() : DBNull.Value);
+            AddParam(cmd, "@releasedAtMs", dependency.ReleasedAtUtc?.ToUniversalTime().ToUnixTimeMilliseconds());
             await cmd.ExecuteNonQueryAsync(token).ConfigureAwait(false);
             return true;
         }, ct).ConfigureAwait(false);
@@ -439,10 +397,8 @@ public sealed class SqliteBaseSnapshotStore : IBaseSnapshotStore, IAsyncDisposab
         ArgumentException.ThrowIfNullOrWhiteSpace(dependentKind);
         ArgumentException.ThrowIfNullOrWhiteSpace(dependentId);
 
-        return ExecuteInTransactionAsync(async (conn, tx, token) =>
+        return _db.ExecuteInTransactionAsync(async (conn, tx, token) =>
         {
-            await EnsureSchema_NoLockAsync(conn, tx, token).ConfigureAwait(false);
-
             await using var cmd = conn.CreateCommand();
             cmd.Transaction = tx;
             cmd.CommandText = """
@@ -463,10 +419,8 @@ public sealed class SqliteBaseSnapshotStore : IBaseSnapshotStore, IAsyncDisposab
     }
 
     public ValueTask<IReadOnlyList<SnapshotDependency>> GetActiveDependenciesAsync(SnapshotId snapshotId, CancellationToken ct) =>
-        ExecuteInTransactionAsync(async (conn, tx, token) =>
+        _db.ExecuteReadOnlyAsync(async (conn, tx, token) =>
         {
-            await EnsureSchema_NoLockAsync(conn, tx, token).ConfigureAwait(false);
-
             await using var cmd = conn.CreateCommand();
             cmd.Transaction = tx;
             cmd.CommandText = """
@@ -494,24 +448,9 @@ public sealed class SqliteBaseSnapshotStore : IBaseSnapshotStore, IAsyncDisposab
             return (IReadOnlyList<SnapshotDependency>)list;
         }, ct);
 
-    public void Dispose()
-    {
-        if (_disposed)
-            return;
-        _disposed = true;
-        _ownedConnection?.Dispose();
-        _standaloneGate.Dispose();
-    }
+    public void Dispose() => _db.Dispose();
 
-    public async ValueTask DisposeAsync()
-    {
-        if (_disposed)
-            return;
-        _disposed = true;
-        if (_ownedConnection is not null)
-            await _ownedConnection.DisposeAsync().ConfigureAwait(false);
-        _standaloneGate.Dispose();
-    }
+    public ValueTask DisposeAsync() => _db.DisposeAsync();
 
     private static async ValueTask UpsertRecordAsync(
         DbConnection conn,
@@ -605,16 +544,16 @@ public sealed class SqliteBaseSnapshotStore : IBaseSnapshotStore, IAsyncDisposab
         AddParam(cmd, "@setupScriptDigest", record.Stamp.SetupScriptDigest.Value);
         AddParam(cmd, "@noeVersion", record.Stamp.NoeVersion);
         AddParam(cmd, "@cliVersionsJson", cliVersionsJson);
-        AddParam(cmd, "@templateSettingsJson", (object?)templateSettingsJson ?? DBNull.Value);
+        AddParam(cmd, "@templateSettingsJson", templateSettingsJson);
         AddParam(cmd, "@sourceExternalId", record.Outcome.SourceSandboxExternalId.Value);
-        AddParam(cmd, "@externalRef", (object?)record.Outcome.ExternalSnapshotRef ?? DBNull.Value);
+        AddParam(cmd, "@externalRef", record.Outcome.ExternalSnapshotRef);
         AddParam(cmd, "@state", FormatState(record.State));
         AddParam(cmd, "@credentialFreeVerified", record.Outcome.CredentialFreeVerified ? 1 : 0);
         AddParam(cmd, "@hygienePassed", record.HygienePassed ? 1 : 0);
         AddParam(cmd, "@authorityTerm", record.AuthorityTerm.Value);
         AddParam(cmd, "@createdAtMs", record.Outcome.CreatedAtUtc.ToUniversalTime().ToUnixTimeMilliseconds());
         AddParam(cmd, "@updatedAtMs", record.UpdatedAtUtc.ToUniversalTime().ToUnixTimeMilliseconds());
-        AddParam(cmd, "@retiredAtMs", record.RetiredAtUtc is { } retired ? retired.ToUniversalTime().ToUnixTimeMilliseconds() : DBNull.Value);
+        AddParam(cmd, "@retiredAtMs", record.RetiredAtUtc?.ToUniversalTime().ToUnixTimeMilliseconds());
 
         await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
     }
@@ -690,95 +629,6 @@ public sealed class SqliteBaseSnapshotStore : IBaseSnapshotStore, IAsyncDisposab
             RetiredAtUtc: retiredAtUtc,
             AuthorityTerm: authorityTerm);
     }
-
-    private async ValueTask<T> ExecuteInTransactionAsync<T>(
-        Func<DbConnection, DbTransaction, CancellationToken, ValueTask<T>> operation,
-        CancellationToken ct)
-    {
-        ObjectDisposedException.ThrowIf(_disposed, this);
-
-        bool schemaRan = false;
-
-        if (_writeExecutor is not null)
-        {
-            T result = await _writeExecutor.ExecuteAsync(
-                async (unit, token) =>
-                {
-                    if (!Volatile.Read(ref _schemaInitialized))
-                    {
-                        await ExecuteSchemaDdl_NoLockAsync(unit.Connection, unit.Transaction, token).ConfigureAwait(false);
-                        schemaRan = true;
-                    }
-
-                    return await operation(unit.Connection, unit.Transaction, token).ConfigureAwait(false);
-                },
-                ct).ConfigureAwait(false);
-
-            if (schemaRan)
-                Volatile.Write(ref _schemaInitialized, true);
-
-            return result;
-        }
-
-        await _standaloneGate.WaitAsync(ct).ConfigureAwait(false);
-        try
-        {
-            await using var tx = _ownedConnection!.BeginTransaction(deferred: false);
-            if (!Volatile.Read(ref _schemaInitialized))
-            {
-                await ExecuteSchemaDdl_NoLockAsync(_ownedConnection, tx, ct).ConfigureAwait(false);
-                schemaRan = true;
-            }
-
-            T result = await operation(_ownedConnection, tx, ct).ConfigureAwait(false);
-            await tx.CommitAsync(ct).ConfigureAwait(false);
-
-            if (schemaRan)
-                Volatile.Write(ref _schemaInitialized, true);
-
-            return result;
-        }
-        finally
-        {
-            _standaloneGate.Release();
-        }
-    }
-
-    private static ValueTask EnsureSchema_NoLockAsync(DbConnection conn, DbTransaction tx, CancellationToken ct) =>
-        ValueTask.CompletedTask;
-
-    private static async ValueTask ExecuteSchemaDdl_NoLockAsync(DbConnection conn, DbTransaction tx, CancellationToken ct)
-    {
-        await using var cmd = conn.CreateCommand();
-        cmd.Transaction = tx;
-        cmd.CommandText = SchemaSql;
-        await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
-    }
-
-    private static void AddParam(DbCommand cmd, string name, object value)
-    {
-        var param = cmd.CreateParameter();
-        param.ParameterName = name;
-        param.Value = value;
-        cmd.Parameters.Add(param);
-    }
-
-    private static string FormatRuntimeType(SandboxPoolType runtimeType) =>
-        runtimeType switch
-        {
-            SandboxPoolType.Default => "default",
-            SandboxPoolType.Vm => "vm",
-            SandboxPoolType.Performance => "performance",
-            _ => "default"
-        };
-
-    private static SandboxPoolType ParseRuntimeType(string? value) =>
-        value?.Trim().ToLowerInvariant() switch
-        {
-            "vm" => SandboxPoolType.Vm,
-            "performance" => SandboxPoolType.Performance,
-            _ => SandboxPoolType.Default
-        };
 
     private static string FormatState(BaseSnapshotState state) =>
         state switch

@@ -375,6 +375,21 @@ public sealed class SqliteHandlerRegistryStore(ISqliteWriteExecutor writer, Time
         Execute<IReadOnlyList<HandlerVersionRecord>>(unit => Read(unit, "WHERE project_id = $project ORDER BY handler_id, version",
             ("$project", projectId.Value)), ct);
 
+    public ValueTask<IReadOnlyDictionary<HandlerId, HandlerVersionRecord>> ListActiveVersionsAsync(ProjectId projectId, CancellationToken ct = default) =>
+        Execute<IReadOnlyDictionary<HandlerId, HandlerVersionRecord>>(unit =>
+        {
+            var list = Read(unit,
+                "WHERE project_id = $project AND handler_version_id IN (SELECT active_version_id FROM handlers WHERE project_id = $project AND active_version_id IS NOT NULL)",
+                ("$project", projectId.Value));
+            var active = new Dictionary<HandlerId, HandlerVersionRecord>(list.Count);
+            for (var i = 0; i < list.Count; i++)
+            {
+                active[list[i].HandlerId] = list[i];
+            }
+
+            return active;
+        }, ct);
+
     private static List<HandlerVersionRecord> Read(IWriteUnit unit, string where, params ReadOnlySpan<(string Name, object? Value)> args)
     {
         using var command = SqlUnit.Command(unit, $"SELECT {Columns} FROM handler_versions {where}", args);

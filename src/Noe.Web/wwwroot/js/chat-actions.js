@@ -156,20 +156,28 @@ async function copyToClipboard(text) {
   return ok;
 }
 
-function parts(root) {
-  return {
-    stream: root.querySelector(".noe-stream"),
-    inner: root.querySelector(".noe-stream__inner"),
-    find: root.querySelector(".noe-chat-find"),
-    input: root.querySelector(".noe-chat-find__input"),
-    count: root.querySelector(".noe-chat-find__count"),
-    selbar: root.querySelector(".noe-chat-selbar"),
-    status: root.querySelector(".noe-chat-status")
-  };
+const PART_SELECTORS = {
+  stream: ".noe-stream",
+  inner: ".noe-stream__inner",
+  find: ".noe-chat-find",
+  input: ".noe-chat-find__input",
+  count: ".noe-chat-find__count",
+  selbar: ".noe-chat-selbar",
+  status: ".noe-chat-status",
+  jump: ".noe-stream__jump",
+  jumpCount: ".noe-stream__jumpcount",
+};
+
+function getPart(ctx, name) {
+  const cached = ctx.parts[name];
+  if (cached && cached.isConnected) return cached;
+  const found = ctx.root.querySelector(PART_SELECTORS[name]);
+  ctx.parts[name] = found;
+  return found;
 }
 
 function announce(ctx, message) {
-  const status = parts(ctx.root).status;
+  const status = getPart(ctx, "status");
   if (!status) return;
   status.textContent = "";
   // A fresh text node makes repeated identical messages announce again.
@@ -217,7 +225,8 @@ function clearPaint() {
 }
 
 function updateCount(ctx) {
-  const { count, find } = parts(ctx.root);
+  const count = getPart(ctx, "count");
+  const find = getPart(ctx, "find");
   const label = formatCount(ctx.active, ctx.matches.length, ctx.query);
   if (count) count.textContent = label;
   find?.toggleAttribute("data-no-results", !!ctx.query && ctx.matches.length === 0);
@@ -233,7 +242,7 @@ function updateCount(ctx) {
 
 function revealActive(ctx) {
   const range = ctx.matches[ctx.active];
-  const { stream } = parts(ctx.root);
+  const stream = getPart(ctx, "stream");
   if (!range || !stream) return;
   const rect = range.getBoundingClientRect();
   const box = stream.getBoundingClientRect();
@@ -243,7 +252,7 @@ function revealActive(ctx) {
 }
 
 function refreshFind(ctx, keepPosition) {
-  const { inner } = parts(ctx.root);
+  const inner = getPart(ctx, "inner");
   const previous = keepPosition ? ctx.matches[ctx.active] : null;
   ctx.matches = collectMatches(inner, ctx.query);
   if (!ctx.matches.length) ctx.active = -1;
@@ -256,13 +265,29 @@ function refreshFind(ctx, keepPosition) {
   updateCount(ctx);
 }
 
+function startFindObserver(ctx) {
+  if (ctx.observingFind) return;
+  const inner = getPart(ctx, "inner");
+  if (!inner || !ctx.observer) return;
+  ctx.observer.observe(inner, { childList: true, subtree: true, characterData: true });
+  ctx.observingFind = true;
+}
+
+function stopFindObserver(ctx) {
+  if (!ctx.observingFind) return;
+  ctx.observer?.disconnect();
+  ctx.observingFind = false;
+}
+
 function openFind(ctx) {
-  const { input } = parts(ctx.root);
+  const input = getPart(ctx, "input");
+  const find = getPart(ctx, "find");
   if (!ctx.root.hasAttribute("data-find-open")) {
     const active = document.activeElement;
-    ctx.returnFocus = active && active !== document.body && !ctx.root.querySelector(".noe-chat-find")?.contains(active) ? active : null;
+    ctx.returnFocus = active && active !== document.body && !find?.contains(active) ? active : null;
     ctx.root.setAttribute("data-find-open", "");
     ctx.root.querySelector("[data-chat-action='find']")?.setAttribute("aria-expanded", "true");
+    startFindObserver(ctx);
   }
   // Prefill with the transcript selection, like browser find.
   const selected = selectionInside(ctx)?.toString().trim();
@@ -278,6 +303,7 @@ function closeFind(ctx) {
   if (!ctx.root.hasAttribute("data-find-open")) return;
   ctx.root.removeAttribute("data-find-open");
   ctx.root.querySelector("[data-chat-action='find']")?.setAttribute("aria-expanded", "false");
+  stopFindObserver(ctx);
   clearTimeout(ctx.refreshTimer);
   ctx.matches = [];
   ctx.active = -1;
@@ -296,7 +322,7 @@ function stepFind(ctx, forward) {
 }
 
 function onFindInput(ctx) {
-  const { input } = parts(ctx.root);
+  const input = getPart(ctx, "input");
   ctx.query = (input?.value ?? "").slice(0, 200);
   refreshFind(ctx, false);
   revealActive(ctx);
@@ -309,7 +335,7 @@ function turnNodes(ctx) {
 }
 
 function jumpTurn(ctx, forward) {
-  const { stream } = parts(ctx.root);
+  const stream = getPart(ctx, "stream");
   const turns = turnNodes(ctx);
   if (!stream || !turns.length) {
     announce(ctx, "No turns yet");
@@ -335,7 +361,7 @@ function jumpTurn(ctx, forward) {
 function selectionInside(ctx) {
   const selection = globalThis.getSelection?.();
   if (!selection || selection.isCollapsed || !selection.rangeCount) return null;
-  const { inner } = parts(ctx.root);
+  const inner = getPart(ctx, "inner");
   const range = selection.getRangeAt(0);
   if (!inner || !inner.contains(range.commonAncestorContainer)) return null;
   return selection;
@@ -347,7 +373,7 @@ function hideSelbar(ctx) {
 
 function syncSelbar(ctx) {
   const selection = selectionInside(ctx);
-  const { selbar } = parts(ctx.root);
+  const selbar = getPart(ctx, "selbar");
   if (!selection || !selbar || !selection.toString().trim()) {
     if (!selbar?.contains(document.activeElement)) hideSelbar(ctx);
     return;
@@ -436,8 +462,8 @@ function nearBottom(stream) {
 }
 
 function paintNewCount(ctx) {
-  const count = ctx.root.querySelector(".noe-stream__jumpcount");
-  const jump = ctx.root.querySelector(".noe-stream__jump");
+  const count = getPart(ctx, "jumpCount");
+  const jump = getPart(ctx, "jump");
   const label = newCountLabel(ctx.unseen);
   if (count && count.textContent !== label) count.textContent = label;
   jump?.toggleAttribute("data-has-new", ctx.unseen > 0);
@@ -445,15 +471,22 @@ function paintNewCount(ctx) {
 }
 
 function onRowsAdded(ctx, mutations) {
-  const { stream } = parts(ctx.root);
-  if (!stream || nearBottom(stream)) return;
   let added = 0;
   for (const m of mutations)
     for (const node of m.addedNodes)
       if (node.nodeType === 1 && node.matches?.(ROW_SELECTOR)) added++;
   if (!added) return;
-  ctx.unseen += added;
-  paintNewCount(ctx);
+  ctx.pendingAdded += added;
+  if (ctx.rowRaf) return;
+  ctx.rowRaf = requestAnimationFrame(() => {
+    ctx.rowRaf = 0;
+    const count = ctx.pendingAdded;
+    ctx.pendingAdded = 0;
+    const stream = getPart(ctx, "stream");
+    if (!stream || !count || nearBottom(stream)) return;
+    ctx.unseen += count;
+    paintNewCount(ctx);
+  });
 }
 
 async function quoteSelection(ctx) {
@@ -550,8 +583,9 @@ export function attach(root) {
   const { signal } = controller;
   const ctx = {
     root, controller, mac: detectMac(), query: "", matches: [], active: -1,
-    returnFocus: null, refreshTimer: 0, statusTimer: 0, selectionText: "", speaking: null, observer: null,
-    rowObserver: null, unseen: 0
+    returnFocus: null, refreshTimer: 0, statusTimer: 0, selectionText: "", speaking: null,
+    observer: null, observingFind: false, rowObserver: null, unseen: 0,
+    pendingAdded: 0, rowRaf: 0, scrollRaf: 0, parts: Object.create(null)
   };
   roots.set(root, ctx);
 
@@ -567,9 +601,10 @@ export function attach(root) {
   }, { signal });
 
   // Keep the transcript selection alive while pressing a selection-bar button.
-  parts(root).selbar?.addEventListener("pointerdown", event => event.preventDefault(), { signal });
+  getPart(ctx, "selbar")?.addEventListener("pointerdown", event => event.preventDefault(), { signal });
 
-  const { input, find } = parts(root);
+  const input = getPart(ctx, "input");
+  const find = getPart(ctx, "find");
   input?.addEventListener("input", () => onFindInput(ctx), { signal });
   find?.addEventListener("keydown", event => {
     if (event.isComposing || event.keyCode === 229) return;
@@ -600,22 +635,27 @@ export function attach(root) {
     clearTimeout(selTimer);
     selTimer = setTimeout(() => syncSelbar(ctx), 120);
   }, { signal });
-  parts(root).stream?.addEventListener("scroll", () => {
-    if (root.hasAttribute("data-selection")) syncSelbar(ctx);
-    if (ctx.unseen && nearBottom(parts(root).stream)) {
-      ctx.unseen = 0;
-      paintNewCount(ctx);
-    }
+  getPart(ctx, "stream")?.addEventListener("scroll", () => {
+    if (ctx.scrollRaf) return;
+    ctx.scrollRaf = requestAnimationFrame(() => {
+      ctx.scrollRaf = 0;
+      if (root.hasAttribute("data-selection")) syncSelbar(ctx);
+      const stream = getPart(ctx, "stream");
+      if (ctx.unseen && stream && nearBottom(stream)) {
+        ctx.unseen = 0;
+        paintNewCount(ctx);
+      }
+    });
   }, { passive: true, signal });
 
-  // Streaming tokens replace text nodes: re-run an open find without moving the user's place.
+  // Streaming tokens replace text nodes: observe only while Find is open.
   ctx.observer = new MutationObserver(() => {
     if (!root.hasAttribute("data-find-open") || !ctx.query) return;
     clearTimeout(ctx.refreshTimer);
     ctx.refreshTimer = setTimeout(() => refreshFind(ctx, true), REFRESH_MS);
   });
-  const { inner } = parts(root);
-  if (inner) ctx.observer.observe(inner, { childList: true, subtree: true, characterData: true });
+  const inner = getPart(ctx, "inner");
+  if (root.hasAttribute("data-find-open")) startFindObserver(ctx);
 
   // Rows that arrive while the reader is scrolled up feed the Scroll-to-Latest count.
   ctx.rowObserver = new MutationObserver(mutations => onRowsAdded(ctx, mutations));
@@ -623,7 +663,11 @@ export function attach(root) {
 
   if (location.hash) setTimeout(() => { if (roots.get(root) === ctx) revealHashTarget(ctx); }, 300);
 
-  signal.addEventListener("abort", () => clearTimeout(selTimer));
+  signal.addEventListener("abort", () => {
+    clearTimeout(selTimer);
+    if (ctx.rowRaf) cancelAnimationFrame(ctx.rowRaf);
+    if (ctx.scrollRaf) cancelAnimationFrame(ctx.scrollRaf);
+  });
 }
 
 export function detach(root) {
@@ -631,7 +675,7 @@ export function detach(root) {
   if (!ctx) return;
   roots.delete(root);
   ctx.controller.abort();
-  ctx.observer?.disconnect();
+  stopFindObserver(ctx);
   ctx.rowObserver?.disconnect();
   clearTimeout(ctx.refreshTimer);
   clearTimeout(ctx.statusTimer);

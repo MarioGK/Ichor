@@ -1,0 +1,163 @@
+@namespace Noe.Web.Blazor.Components
+
+<div class="noe-vcomposer__scrim" aria-hidden="true" @onclick="OnClose"></div>
+<div id="@CompactMenuId"
+     class="noe-vcomposer__popover noe-vcomposer__compactmenu"
+     role="menu"
+     aria-label="More composer controls"
+     data-compact-menu="true"
+     @onkeydown="OnKeyDownAsync">
+    <div class="noe-vcomposer__pickhead">
+        <span class="noe-vcomposer__picklabel noe-vcomposer__sheettitle"><NoeIcon Name="sliders-horizontal" Size="NoeSize.Sm" />Controls &amp; voice</span>
+        <BbButton Variant="ButtonVariant.Ghost" Size="ButtonSize.IconSmall" Class="noe-vcomposer__close noe-blz-touch" AriaLabel="Close controls menu"
+                  OnClick="OnClose">
+            <NoeIcon Name="x" Size="NoeSize.Xs" />
+        </BbButton>
+    </div>
+
+    @if (CanQueueDraft)
+    {
+        <BbButton Variant="ButtonVariant.Ghost" Class="noe-vcomposer__menuitem noe-blz-touch" role="menuitem"
+                  Disabled="@(!CanSend)" title="Save this message for manual sending" OnClick="OnQueueDraft">
+            <NoeIcon Name="clock" Size="NoeSize.Sm" /><span>Queue draft</span>
+            <span class="noe-vcomposer__menukbd"><BbKbd Size="KbdSize.Small">Ctrl</BbKbd><BbKbd Size="KbdSize.Small">Enter</BbKbd></span>
+        </BbButton>
+    }
+    <BbButton Variant="ButtonVariant.Ghost" Class="noe-vcomposer__menuitem noe-blz-touch noe-compact-commands" role="menuitem"
+              OnClick="OnToggleQuickBar">
+        <NoeIcon Name="square-slash" Size="NoeSize.Sm" /><span>Commands, repositories and skills</span>
+    </BbButton>
+    <div class="noe-vcomposer__menusection" role="group" aria-label="Turn actions">
+        <span class="noe-vcomposer__menutitle"><NoeIcon Name="circle-play" Size="NoeSize.Xs" />Turn actions</span>
+        <div class="noe-vcomposer__menurow">
+            <BbButton Variant="ButtonVariant.Outline" Size="ButtonSize.Small" Class="noe-blz-touch noe-vcomposer__menuact" role="menuitem"
+                      Disabled="@(!IsBotStreaming)" OnClick="OnStop">
+                <NoeIcon Name="square" Size="NoeSize.Xs" />
+                <span>Stop</span>
+            </BbButton>
+            <BbButton Variant="ButtonVariant.Outline" Size="ButtonSize.Small" Class="noe-blz-touch noe-vcomposer__menuact" role="menuitem"
+                      Disabled="@(!IsBotStreaming || !HasText)"
+                      OnClick="OnSteer">
+                <NoeIcon Name="navigation" Size="NoeSize.Xs" />
+                <span>Steer</span>
+            </BbButton>
+            <BbButton Variant="ButtonVariant.Outline" Size="ButtonSize.Small" Class="noe-blz-touch noe-vcomposer__menuact" role="menuitem"
+                      OnClick="OnCompact">
+                <NoeIcon Name="fold-vertical" Size="NoeSize.Xs" />
+                <span>Compact</span>
+            </BbButton>
+        </div>
+    </div>
+
+    <div class="noe-vcomposer__menusection" role="group" aria-label="Voice pipeline">
+        <div class="noe-vcomposer__menuheadrow">
+            <span class="noe-vcomposer__menutitle"><NoeIcon Name="audio-lines" Size="NoeSize.Xs" />Voice input tier · @ActiveVoiceMode</span>
+            <label class="noe-vcomposer__autosend noe-blz-touch">
+                <BbSwitch Checked="AutoSend" CheckedChanged="OnAutoSendChanged" Size="SwitchSize.Small" />
+                <span>Auto-send</span>
+            </label>
+        </div>
+
+        <div class="noe-vcomposer__tierlist" role="radiogroup" aria-label="Select voice input tier">
+            <button type="button"
+                    role="menuitemradio"
+                    aria-checked="@(PreferredTier is null ? "true" : "false")"
+                    class="noe-vcomposer__pickitem noe-blz-touch @(PreferredTier is null ? "is-active" : null)"
+                    data-voice-choice="auto"
+                    @onclick="() => OnSelectVoiceTier.InvokeAsync(null)">
+                <span class="noe-vcomposer__pickmeta">
+                    <span class="noe-voice__tiernum noe-num">A</span>
+                    <span class="noe-vcomposer__pickname">Auto fallback (1 → 2 → 3)</span>
+                </span>
+                @if (PreferredTier is null)
+                {
+                    <span class="noe-vcomposer__pickcheck" aria-hidden="true">
+                        <NoeIcon Name="check" Size="NoeSize.Xs" />
+                    </span>
+                }
+            </button>
+            @foreach (var tier in VoiceComposer.TierOrder)
+            {
+                var available = IsTierAvailable(tier);
+                var selectedTier = PreferredTier == tier || (PreferredTier is null && tier == ActiveTier);
+                <button @key="tier"
+                        type="button"
+                        role="menuitemradio"
+                        aria-checked="@(PreferredTier == tier ? "true" : "false")"
+                        disabled="@(!available)"
+                        class="noe-vcomposer__pickitem noe-blz-touch @(selectedTier ? "is-active" : null)"
+                        data-voice-choice="@NoeUiFormat.TierToken(tier)"
+                        @onclick="() => OnSelectVoiceTier.InvokeAsync(tier)">
+                    <span class="noe-vcomposer__pickmeta">
+                        <span class="noe-voice__tiernum noe-num">@((int)tier)</span>
+                        <NoeIcon Name="@VoiceComposer.TierIcon(tier)" Size="NoeSize.Xs" Class="noe-vcomposer__tiericon" />
+                        <span class="noe-vcomposer__pickname">@NoeUiFormat.TierLabel(tier)</span>
+                        @if (!available)
+                        {
+                            <span class="noe-faint noe-vcomposer__pickprovider">unavailable</span>
+                        }
+                        else if (tier == ActiveTier)
+                        {
+                            <BbBadge Variant="BadgeVariant.SoftInfo" Class="noe-vcomposer__tierbadge">active</BbBadge>
+                        }
+                    </span>
+                    @if (PreferredTier == tier)
+                    {
+                        <span class="noe-vcomposer__pickcheck" aria-hidden="true">
+                            <NoeIcon Name="check" Size="NoeSize.Xs" />
+                        </span>
+                    }
+                </button>
+            }
+        </div>
+    </div>
+
+    <div class="noe-vcomposer__menusection" role="group" aria-label="Quick triggers">
+        <span class="noe-vcomposer__menutitle"><NoeIcon Name="at-sign" Size="NoeSize.Xs" />Insert context</span>
+        <div class="noe-vcomposer__menurow">
+            <BbButton Variant="ButtonVariant.Outline" Size="ButtonSize.Small" Class="noe-blz-touch noe-vcomposer__menuact" role="menuitem"
+                      OnClick="OnTriggerCommand">
+                <NoeIcon Name="square-slash" Size="NoeSize.Xs" /><span>Commands</span><BbKbd Size="KbdSize.Small" Class="noe-vcomposer__trigkbd">/</BbKbd>
+            </BbButton>
+            <BbButton Variant="ButtonVariant.Outline" Size="ButtonSize.Small" Class="noe-blz-touch noe-vcomposer__menuact" role="menuitem"
+                      OnClick="OnTriggerRepo">
+                <NoeIcon Name="folder-git-2" Size="NoeSize.Xs" /><span>Repos</span><BbKbd Size="KbdSize.Small" Class="noe-vcomposer__trigkbd">@@</BbKbd>
+            </BbButton>
+            <BbButton Variant="ButtonVariant.Outline" Size="ButtonSize.Small" Class="noe-blz-touch noe-vcomposer__menuact" role="menuitem"
+                      OnClick="OnTriggerSkill">
+                <NoeIcon Name="wand-sparkles" Size="NoeSize.Xs" /><span>Skills</span><BbKbd Size="KbdSize.Small" Class="noe-vcomposer__trigkbd">$</BbKbd>
+            </BbButton>
+        </div>
+    </div>
+</div>
+
+@code {
+    private static readonly IReadOnlySet<NoeStateArea> NoAreas = new HashSet<NoeStateArea>();
+
+    [Parameter, EditorRequired] public string CompactMenuId { get; set; } = string.Empty;
+    [Parameter] public bool CanQueueDraft { get; set; }
+    [Parameter] public bool CanSend { get; set; }
+    [Parameter] public bool IsBotStreaming { get; set; }
+    [Parameter] public bool HasText { get; set; }
+    [Parameter] public bool AutoSend { get; set; }
+    [Parameter] public string ActiveVoiceMode { get; set; } = "—";
+    [Parameter] public VoiceInputTier ActiveTier { get; set; }
+    [Parameter] public VoiceInputTier? PreferredTier { get; set; }
+    [Parameter, EditorRequired] public Func<VoiceInputTier, bool> IsTierAvailable { get; set; } = default!;
+    [Parameter] public EventCallback OnClose { get; set; }
+    [Parameter] public EventCallback OnQueueDraft { get; set; }
+    [Parameter] public EventCallback OnToggleQuickBar { get; set; }
+    [Parameter] public EventCallback OnStop { get; set; }
+    [Parameter] public EventCallback OnSteer { get; set; }
+    [Parameter] public EventCallback OnCompact { get; set; }
+    [Parameter] public EventCallback<bool> OnAutoSendChanged { get; set; }
+    [Parameter] public EventCallback<VoiceInputTier?> OnSelectVoiceTier { get; set; }
+    [Parameter] public EventCallback OnTriggerCommand { get; set; }
+    [Parameter] public EventCallback OnTriggerRepo { get; set; }
+    [Parameter] public EventCallback OnTriggerSkill { get; set; }
+
+    protected override IReadOnlySet<NoeStateArea>? ObservedAreas => NoAreas;
+
+    private Task OnKeyDownAsync(KeyboardEventArgs e) =>
+        e.Key == "Escape" ? OnClose.InvokeAsync() : Task.CompletedTask;
+}

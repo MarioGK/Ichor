@@ -177,17 +177,33 @@ internal static class JournalFrameCodec
         long expectedSeq,
         Sha256Digest expectedPrevSha256,
         OwnerEpoch? expectedEpoch = null,
+        OwnerEpoch? maxAllowedEpoch = null) =>
+        TryParseAndVerifyLine(
+            lineBytesWithoutNewline.ToArray().AsMemory(),
+            expectedGeneration,
+            expectedSeq,
+            expectedPrevSha256,
+            expectedEpoch,
+            maxAllowedEpoch);
+
+    public static ParsedJournalFrameResult TryParseAndVerifyLine(
+        ReadOnlyMemory<byte> lineBytesWithoutNewline,
+        JournalGeneration expectedGeneration,
+        long expectedSeq,
+        Sha256Digest expectedPrevSha256,
+        OwnerEpoch? expectedEpoch = null,
         OwnerEpoch? maxAllowedEpoch = null)
     {
-        if (lineBytesWithoutNewline.IsEmpty)
+        ReadOnlySpan<byte> lineSpan = lineBytesWithoutNewline.Span;
+        if (lineSpan.IsEmpty)
             return Fail(JournalQuarantineReason.InvalidJson, "Empty journal frame line.");
 
-        if (lineBytesWithoutNewline.IndexOfAny((byte)'\r', (byte)'\n') >= 0)
+        if (lineSpan.IndexOfAny((byte)'\r', (byte)'\n') >= 0)
             return Fail(JournalQuarantineReason.InvalidSchema, "Journal frame line contains CR or LF control bytes.");
 
         try
         {
-            _ = StrictUtf8.GetCharCount(lineBytesWithoutNewline);
+            _ = StrictUtf8.GetCharCount(lineSpan);
         }
         catch (DecoderFallbackException ex)
         {
@@ -198,7 +214,7 @@ internal static class JournalFrameCodec
         try
         {
             document = JsonDocument.Parse(
-                lineBytesWithoutNewline.ToArray(),
+                lineBytesWithoutNewline,
                 new JsonDocumentOptions { AllowDuplicateProperties = false, CommentHandling = JsonCommentHandling.Disallow });
         }
         catch (JsonException ex)
@@ -341,7 +357,7 @@ internal static class JournalFrameCodec
             if (actualBodySha256 != declaredBodySha256)
                 return Fail(JournalQuarantineReason.BodySha256Mismatch, $"Body SHA-256 mismatch at seq {seq}: expected '{declaredBodySha256.Value}', computed '{actualBodySha256.Value}'.");
 
-            var lineDigest = Sha256Digest.Compute(lineBytesWithoutNewline);
+            var lineDigest = Sha256Digest.Compute(lineSpan);
             var frame = new JournalFrame(
                 version,
                 frameId,

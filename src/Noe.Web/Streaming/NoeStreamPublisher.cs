@@ -10,11 +10,10 @@ namespace Noe.Web.Streaming;
 
 /// <summary>
 /// Producer side of the streaming engine: appends UI stream entries to <see cref="IEventStream"/> for realtime
-/// fan-out, and owns the two coalescers so hot data is coalesced ONCE before it reaches
+/// fan-out, and owns <see cref="TailDeltaCoalescer"/> so hot token deltas are coalesced ONCE before they reach
 /// <c>stream_events</c> (never per connection):
 /// <list type="bullet">
-/// <item><see cref="AppendDelta"/> → <see cref="TailDeltaCoalescer"/> → one <c>token.delta</c> entry per 30–60 ms window;</item>
-/// <item><see cref="UpdateSwarm"/> → <see cref="BadgeSignalCoalescer"/> → one <c>swarm.status</c> entry per 250–1000 ms.</item>
+/// <item><see cref="AppendDelta"/> → <see cref="TailDeltaCoalescer"/> → one <c>token.delta</c> entry per 30–60 ms window.</item>
 /// </list>
 /// <see cref="FinalizeBlockAsync"/> and <see cref="CompleteTurnAsync"/> flush the tail first, so the last delta always
 /// precedes the immutable block in the stream.
@@ -25,8 +24,8 @@ public sealed class NoeStreamPublisher : IAsyncDisposable
     private readonly TimeProvider _time;
     private readonly ILogger _logger;
     private readonly TailDeltaCoalescer _tail;
-    private readonly BadgeSignalCoalescer _badges;
     private readonly CancellationTokenSource _shutdown = new();
+    private int _disposed;
 
     public NoeStreamPublisher(
         IEventStream events,
@@ -39,11 +38,9 @@ public sealed class NoeStreamPublisher : IAsyncDisposable
         _logger = logger;
         NoeWebStreamingOptions o = options.Value;
         _tail = new TailDeltaCoalescer(PublishTailAsync, o.TailWindow, timeProvider, logger);
-        _badges = new BadgeSignalCoalescer(PublishBadgesAsync, o.BadgeWindow, timeProvider, logger);
     }
 
     public TailDeltaCoalescer Tail => _tail;
-    public BadgeSignalCoalescer Badges => _badges;
 
     /// <summary>Cancelled when the publisher shuts down (background demo work stops with it).</summary>
     public CancellationToken ShutdownToken => _shutdown.Token;
@@ -124,22 +121,13 @@ public sealed class NoeStreamPublisher : IAsyncDisposable
             workspaceId, projectId, threadId, ct: ct).ConfigureAwait(false);
     }
 
-    /// <summary>Records a swarm's latest counters (published as a coalesced <c>swarm.status</c> on the workspace topic).</summary>
-    public void UpdateSwarm(WorkspaceId workspaceId, ProjectId? projectId, ThreadId parentThreadId, SwarmBadge badge) =>
-        _badges.Update(parentThreadId.Value, badge, workspaceId, projectId);
-
-    public ValueTask UpdateSwarmAsync(
-        WorkspaceId workspaceId, ProjectId? projectId, ThreadId parentThreadId, SwarmBadge badge, CancellationToken ct = default) =>
-        _badges.UpdateAsync(parentThreadId.Value, badge, workspaceId, projectId, ct);
-
     public async ValueTask DisposeAsync()
     {
-        if (_shutdown.IsCancellationRequested)
+        if (Interlocked.Exchange(ref _disposed, 1) != 0)
             return;
 
         await _shutdown.CancelAsync().ConfigureAwait(false);
         await _tail.DisposeAsync().ConfigureAwait(false);
-        await _badges.DisposeAsync().ConfigureAwait(false);
         _shutdown.Dispose();
     }
 
@@ -153,16 +141,5 @@ public sealed class NoeStreamPublisher : IAsyncDisposable
 
         await PublishAsync(NoeStreamKinds.TokenDelta, flush.ToPayload(), NoeStreamingJsonContext.Default.TokenDeltaPayload,
             workspaceId, flush.ProjectId, threadId, ct: ct).ConfigureAwait(false);
-    }
-
-    private async ValueTask PublishBadgesAsync(BadgeSignalFlush flush, CancellationToken ct)
-    {
-        // The coalescer snapshots one scope per invocation and acknowledges only that append.
-        if (flush.Workspaces is not { Count: > 0 } workspaces)
-            return;
-
-        WorkspaceId workspaceId = workspaces.Values.First();
-        await PublishAsync(NoeStreamKinds.SwarmStatus, flush.ToPayload(), NoeStreamingJsonContext.Default.SwarmStatusPayload,
-            workspaceId, flush.Projects?.Values.First(), topic: NoeTopics.Workspace(workspaceId), ct: ct).ConfigureAwait(false);
     }
 }

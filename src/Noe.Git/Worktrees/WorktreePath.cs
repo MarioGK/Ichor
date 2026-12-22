@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Security.Cryptography;
 using System.Text;
 
@@ -61,6 +62,30 @@ public static class WorktreePath
         return value;
     }
 
-    internal static string LockFileName(string canonicalPath) =>
-        Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(canonicalPath)))[..32] + ".noe-lock";
+    internal static string LockFileName(string canonicalPath)
+    {
+        Span<byte> hash = stackalloc byte[SHA256.HashSizeInBytes];
+        int byteCount = Encoding.UTF8.GetByteCount(canonicalPath);
+        if (byteCount <= 512)
+        {
+            Span<byte> utf8 = stackalloc byte[byteCount];
+            Encoding.UTF8.GetBytes(canonicalPath, utf8);
+            SHA256.HashData(utf8, hash);
+        }
+        else
+        {
+            byte[] rented = ArrayPool<byte>.Shared.Rent(byteCount);
+            try
+            {
+                int written = Encoding.UTF8.GetBytes(canonicalPath, rented);
+                SHA256.HashData(rented.AsSpan(0, written), hash);
+            }
+            finally
+            {
+                ArrayPool<byte>.Shared.Return(rented);
+            }
+        }
+
+        return Convert.ToHexStringLower(hash[..16]) + ".noe-lock";
+    }
 }

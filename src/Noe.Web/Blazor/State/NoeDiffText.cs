@@ -9,8 +9,39 @@ public static class NoeDiffText
     public static (string Original, string Modified) Reconstruct(SeededDiffFile file)
     {
         ArgumentNullException.ThrowIfNull(file);
-        var original = new StringBuilder();
-        var modified = new StringBuilder();
+        int originalCapacity = 0;
+        int modifiedCapacity = 0;
+        for (int h = 0; h < file.Hunks.Count; h++)
+        {
+            if (h > 0)
+            {
+                originalCapacity += 2;
+                modifiedCapacity += 2;
+            }
+
+            var lines = file.Hunks[h].Lines;
+            for (int i = 0; i < lines.Count; i++)
+            {
+                var line = lines[i];
+                int len = line.Text.Length + 1;
+                switch (line.Kind)
+                {
+                    case '+':
+                        modifiedCapacity += len;
+                        break;
+                    case '-':
+                        originalCapacity += len;
+                        break;
+                    default:
+                        originalCapacity += len;
+                        modifiedCapacity += len;
+                        break;
+                }
+            }
+        }
+
+        var original = new StringBuilder(originalCapacity);
+        var modified = new StringBuilder(modifiedCapacity);
         for (int h = 0; h < file.Hunks.Count; h++)
         {
             if (h > 0)

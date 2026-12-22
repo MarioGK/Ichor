@@ -26,6 +26,23 @@ public interface IHandlerRegistryStore
     ValueTask SetStatusAsync(HandlerVersionId versionId, EventHandlerStatus status, CancellationToken ct = default);
 
     ValueTask<IReadOnlyList<HandlerVersionRecord>> ListVersionsAsync(ProjectId projectId, CancellationToken ct = default);
+
+    /// <summary>The active version of every handler in <paramref name="projectId"/> that has one.</summary>
+    async ValueTask<IReadOnlyDictionary<HandlerId, HandlerVersionRecord>> ListActiveVersionsAsync(ProjectId projectId, CancellationToken ct = default)
+    {
+        var versions = await ListVersionsAsync(projectId, ct).ConfigureAwait(false);
+        var active = new Dictionary<HandlerId, HandlerVersionRecord>();
+        var seen = new HashSet<HandlerId>();
+        foreach (var version in versions)
+        {
+            if (seen.Add(version.HandlerId) && await GetActiveVersionAsync(version.HandlerId, ct).ConfigureAwait(false) is { } current)
+            {
+                active[version.HandlerId] = current;
+            }
+        }
+
+        return active;
+    }
 }
 
 /// <summary>Durable <c>handler_runs</c> rows.</summary>
@@ -169,6 +186,23 @@ public sealed class InMemoryHandlerRegistryStore(TimeProvider? timeProvider = nu
         {
             IReadOnlyList<HandlerVersionRecord> list = [.. _versions.Values.Where(v => v.ProjectId == projectId).OrderBy(static v => v.HandlerId).ThenBy(static v => v.Version)];
             return ValueTask.FromResult(list);
+        }
+    }
+
+    public ValueTask<IReadOnlyDictionary<HandlerId, HandlerVersionRecord>> ListActiveVersionsAsync(ProjectId projectId, CancellationToken ct = default)
+    {
+        lock (_gate)
+        {
+            var active = new Dictionary<HandlerId, HandlerVersionRecord>();
+            foreach (var (handlerId, versionId) in _active)
+            {
+                if (_versions.TryGetValue(versionId, out var record) && record.ProjectId == projectId)
+                {
+                    active[handlerId] = record;
+                }
+            }
+
+            return ValueTask.FromResult<IReadOnlyDictionary<HandlerId, HandlerVersionRecord>>(active);
         }
     }
 }

@@ -9,6 +9,7 @@ using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.EntityFrameworkCore.Migrations;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
+using Noe.Data.Internal;
 using Noe.Data.Writers;
 
 namespace Noe.Data;
@@ -88,7 +89,7 @@ public sealed partial class NoeDbInitializer
         string path = Path.GetFullPath(dbPath);
         string backups = Path.GetFullPath(backupDir);
         string dataDir = Path.GetDirectoryName(path)!;
-        EnsureDirectoryDurable(dataDir);
+        StorageFileSystem.EnsureDirectoryDurable(dataDir);
 
         using var ownerLock = new SqliteDatabaseLockFile(path);
 
@@ -209,17 +210,7 @@ public sealed partial class NoeDbInitializer
         if (!File.Exists(path))
             throw new FileNotFoundException($"SQLite database '{path}' does not exist.", path);
 
-        await using var connection = new SqliteConnection(ConnectionString(path, SqliteOpenMode.ReadOnly));
-        await connection.OpenAsync(ct).ConfigureAwait(false);
-        await using var command = connection.CreateCommand();
-        command.CommandText = quick ? "PRAGMA quick_check;" : "PRAGMA integrity_check;";
-        var messages = new List<string>();
-        await using (var reader = await command.ExecuteReaderAsync(ct).ConfigureAwait(false))
-        {
-            while (await reader.ReadAsync(ct).ConfigureAwait(false))
-                messages.Add(reader.GetString(0));
-        }
-
+        var messages = await SqliteMaintenanceHelpers.RunIntegrityCheckMessagesAsync(path, quick, ct).ConfigureAwait(false);
         return new NoeIntegrityCheckResult(messages is ["ok"], messages);
     }
 
@@ -240,54 +231,13 @@ public sealed partial class NoeDbInitializer
         foreach (string file in files)
         {
             // A symlink (even a dangling one, or one to a directory) is unlinked itself, never its target.
-            if (!FileOrLinkExists(file))
+            if (!StorageFileSystem.FileOrLinkExists(file))
                 continue;
-            UnlinkFileOrLink(file);
+            StorageFileSystem.UnlinkFileOrLink(file);
             deleted.Add(file);
         }
 
         return deleted;
-    }
-
-    /// <summary>True when <paramref name="path"/> is an existing file or any symlink, whether or not its target exists (R-REDATA L1).</summary>
-    private static bool FileOrLinkExists(string path) => File.Exists(path) || new FileInfo(path).LinkTarget is not null;
-
-    /// <summary>Creates <paramref name="directory"/> and flushes the parent of each newly created segment (R-REXFER5 M5).</summary>
-    private static void EnsureDirectoryDurable(string directory)
-    {
-        if (Directory.Exists(directory))
-            return;
-
-        var parentsToFlush = new List<string>();
-        string? cursor = Path.TrimEndingDirectorySeparator(Path.GetFullPath(directory));
-        while (!string.IsNullOrEmpty(cursor) && !Directory.Exists(cursor))
-        {
-            string? parent = Path.GetDirectoryName(cursor);
-            if (string.IsNullOrEmpty(parent) || string.Equals(parent, cursor, StringComparison.Ordinal))
-                break;
-            parentsToFlush.Add(parent);
-            cursor = Path.TrimEndingDirectorySeparator(parent);
-        }
-
-        Directory.CreateDirectory(directory);
-        foreach (string parent in parentsToFlush)
-            Backup.BackupPathGuard.FlushDirectory(parent);
-    }
-
-    /// <summary>Unlinks a file or symlink (including directory symlinks/junctions on Windows) without following it.</summary>
-    private static void UnlinkFileOrLink(string path)
-    {
-        if (OperatingSystem.IsWindows())
-        {
-            var attrs = new DirectoryInfo(path).Attributes;
-            if (attrs != (FileAttributes)(-1) && (attrs & FileAttributes.Directory) != 0)
-            {
-                Directory.Delete(path, recursive: false);
-                return;
-            }
-        }
-
-        File.Delete(path);
     }
 
     /// <summary>
@@ -296,10 +246,7 @@ public sealed partial class NoeDbInitializer
     /// </summary>
     private static void RejectLinkedBackupDirectory(string directory)
     {
-        // Trim any trailing separator so POSIX lstat/readlink inspects the link itself instead of dereferencing it.
-        string normalized = Path.TrimEndingDirectorySeparator(Path.GetFullPath(directory));
-        var info = new DirectoryInfo(normalized);
-        if (info.LinkTarget is not null || (info.Exists && info.Attributes.HasFlag(FileAttributes.ReparsePoint)))
+        if (StorageFileSystem.IsLink(Path.GetFullPath(directory)))
             throw new IOException($"Backup directory '{directory}' is a symbolic link or junction; refusing to write or delete through it.");
     }
 
@@ -330,18 +277,7 @@ public sealed partial class NoeDbInitializer
         DeleteDatabaseFiles(partial);
         try
         {
-            await Task.Run(() =>
-            {
-                using var destination = new SqliteConnection(ConnectionString(partial, SqliteOpenMode.ReadWriteCreate));
-                destination.Open();
-                source.BackupDatabase(destination);
-                // The copy inherits WAL mode from the source. Switch it to a rollback journal so the backup stays one
-                // self-contained file that can be opened read-only without creating -wal/-shm files next to it.
-                using var command = destination.CreateCommand();
-                command.CommandText = "PRAGMA journal_mode=DELETE;";
-                if (command.ExecuteScalar() is not "delete")
-                    throw new InvalidOperationException($"Could not take backup '{target}' out of WAL mode.");
-            }, ct).ConfigureAwait(false);
+            await Task.Run(() => SqliteMaintenanceHelpers.BackupOnlineToFile(source, partial, target), ct).ConfigureAwait(false);
             File.Move(partial, target);
             // The copy was closed in rollback-journal mode, so no sidecar should remain; never leave one orphaned.
             DeleteDatabaseFiles(partial);
@@ -387,10 +323,10 @@ public sealed partial class NoeDbInitializer
             {
                 deleted.AddRange(DeleteDatabaseFiles(dbFile));
             }
-            else if (isSidecar && !FileOrLinkExists(dbFile) && FileOrLinkExists(entry.FullName))
+            else if (isSidecar && !StorageFileSystem.FileOrLinkExists(dbFile) && StorageFileSystem.FileOrLinkExists(entry.FullName))
             {
                 // Unlinks a (possibly dangling) symlink itself, never its target.
-                UnlinkFileOrLink(entry.FullName);
+                StorageFileSystem.UnlinkFileOrLink(entry.FullName);
                 deleted.Add(entry.FullName);
             }
         }
@@ -593,27 +529,11 @@ public sealed partial class NoeDbInitializer
         }
     }
 
-    private static async Task<HashSet<string>> TableColumnsAsync(SqliteConnection connection, string table, CancellationToken ct)
-    {
-        var columns = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        await using var command = connection.CreateCommand();
-        command.CommandText = "SELECT name FROM pragma_table_info($table);";
-        command.Parameters.AddWithValue("$table", table);
-        await using var reader = await command.ExecuteReaderAsync(ct).ConfigureAwait(false);
-        while (await reader.ReadAsync(ct).ConfigureAwait(false))
-            columns.Add(reader.GetString(0));
-        return columns;
-    }
+    private static Task<HashSet<string>> TableColumnsAsync(SqliteConnection connection, string table, CancellationToken ct) =>
+        SqliteMaintenanceHelpers.GetTableColumnsAsync(connection, table, ct);
 
     private static string ConnectionString(string path, SqliteOpenMode mode) =>
-        new SqliteConnectionStringBuilder
-        {
-            DataSource = path,
-            Mode = mode,
-            // Unpooled: the file handle closes with the connection, so backups, renames and the writer see a quiet file.
-            Pooling = false,
-            DefaultTimeout = 5,
-        }.ToString();
+        SqliteMaintenanceHelpers.BuildUnpooledConnectionString(path, mode);
 
     private readonly record struct SchemaProbe(
         long UserVersion,
@@ -815,13 +735,8 @@ public sealed partial class NoeDbInitializer
     private static async Task<bool> HasSchemaAsync(SqliteConnection connection, CancellationToken ct) =>
         await ScalarInt64Async(connection, "SELECT EXISTS(SELECT 1 FROM sqlite_schema);", ct).ConfigureAwait(false) == 1;
 
-    private static async Task<bool> TableExistsAsync(SqliteConnection connection, string table, CancellationToken ct)
-    {
-        await using var command = connection.CreateCommand();
-        command.CommandText = "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = $name);";
-        command.Parameters.AddWithValue("$name", table);
-        return await command.ExecuteScalarAsync(ct).ConfigureAwait(false) is 1L;
-    }
+    private static Task<bool> TableExistsAsync(SqliteConnection connection, string table, CancellationToken ct) =>
+        SqliteMaintenanceHelpers.TableExistsAsync(connection, table, ct);
 
     private static async Task<long> ScalarInt64Async(SqliteConnection connection, string sql, CancellationToken ct)
     {

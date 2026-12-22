@@ -10,11 +10,14 @@ namespace Noe.Policy.Service;
 /// </summary>
 public sealed class PolicyEngineOptions
 {
+    public const int DefaultMaxCacheEntries = 512;
+
     public TimeSpan StepUpWindow { get; set; } = TimeSpan.FromMinutes(10);
     public bool AllowCgnatOutbound { get; set; }
     public int MaxOutboundRedirects { get; set; } = SsrfOutboundGuard.DefaultMaxRedirects;
     public TimeSpan PolicyGitTimeout { get; set; } = TimeSpan.FromSeconds(15);
     public int MaxPolicyOutputBytes { get; set; } = PolicyTomlParser.MaxPolicyFileBytes;
+    public int MaxCacheEntries { get; set; } = DefaultMaxCacheEntries;
 }
 
 /// <summary>

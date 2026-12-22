@@ -101,9 +101,6 @@
   min-width: 0;
 }
 
-.showcase-settings__heading p {
-}
-
 .showcase-settings__readonly {
   flex: none;
   gap: var(--noe-space-1);

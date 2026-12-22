@@ -1,0 +1,84 @@
+@namespace Noe.Web.Blazor.Components
+
+<div id="@QuickBarId"
+     class="noe-vcomposer__popover noe-vcomposer__quickbar"
+     role="region"
+     aria-label="Quick commands and context"
+     data-trigger="@VoiceComposer.QuickTriggerToken(TriggerKind)">
+    <div class="noe-vcomposer__pickhead">
+        <span class="noe-vcomposer__menutitle"><NoeIcon Name="@VoiceComposer.QuickBarIcon(TriggerKind)" Size="NoeSize.Xs" />@VoiceComposer.QuickBarHeading(TriggerKind)</span>
+        <BbButton Variant="ButtonVariant.Ghost" Size="ButtonSize.IconSmall" Class="noe-vcomposer__close noe-blz-touch" AriaLabel="Dismiss quick bar"
+                  OnClick="OnDismiss">
+            <NoeIcon Name="x" Size="NoeSize.Xs" />
+        </BbButton>
+    </div>
+
+    @if (Commands.Count > 0)
+    {
+        <div class="noe-vcomposer__quickgroup" role="group" aria-label="Commands">
+            @foreach (var cmd in Commands)
+            {
+                <BbButton @key="cmd.Token" Variant="ButtonVariant.Ghost" Size="ButtonSize.Small" Class="noe-blz-touch noe-vcomposer__qchip"
+                          title="@cmd.Description" OnClick="() => OnInsertToken.InvokeAsync(cmd.Token)">
+                    <NoeIcon Name="@cmd.Icon" Size="NoeSize.Xs" />
+                    <span class="noe-blz-mono">@cmd.Token</span>
+                    <span class="noe-faint">@cmd.Description</span>
+                </BbButton>
+            }
+        </div>
+    }
+
+    @if (Repos.Count > 0)
+    {
+        <div class="noe-vcomposer__quickgroup" role="group" aria-label="Project repositories">
+            @foreach (var repo in Repos)
+            {
+                var token = "@" + repo.Alias;
+                <BbButton @key="repo.RepoId" Variant="ButtonVariant.Ghost" Size="ButtonSize.Small" Class="noe-blz-touch noe-vcomposer__qchip"
+                          title="@repo.LocalPath" OnClick="() => OnInsertToken.InvokeAsync(token)">
+                    <NoeIcon Name="folder-git-2" Size="NoeSize.Xs" />
+                    <span class="noe-blz-mono">@token</span>
+                    <span class="noe-faint noe-vcomposer__qbranch"><NoeIcon Name="git-branch" Size="NoeSize.Xs" />@repo.DefaultBranch</span>
+                </BbButton>
+            }
+        </div>
+    }
+    else if (TriggerKind == VoiceComposer.QuickTriggerKind.Repo)
+    {
+        <span class="noe-faint noe-vcomposer__emptymsg"><NoeIcon Name="search-x" Size="NoeSize.Xs" />No matching repositories attached to this project.</span>
+    }
+
+    @if (Skills.Count > 0)
+    {
+        <div class="noe-vcomposer__quickgroup" role="group" aria-label="Learned skills">
+            @foreach (var skill in Skills)
+            {
+                var token = "$" + skill.Slug;
+                <BbButton @key="skill.Slug" Variant="ButtonVariant.Ghost" Size="ButtonSize.Small" Class="noe-blz-touch noe-vcomposer__qchip"
+                          title="@skill.Description" OnClick="() => OnInsertToken.InvokeAsync(token)">
+                    <NoeIcon Name="wand-sparkles" Size="NoeSize.Xs" />
+                    <span class="noe-blz-mono">@token</span>
+                    <span class="noe-faint">@skill.Name</span>
+                </BbButton>
+            }
+        </div>
+    }
+    else if (TriggerKind == VoiceComposer.QuickTriggerKind.Skill)
+    {
+        <span class="noe-faint noe-vcomposer__emptymsg"><NoeIcon Name="search-x" Size="NoeSize.Xs" />No matching learned skills yet.</span>
+    }
+</div>
+
+@code {
+    private static readonly IReadOnlySet<NoeStateArea> NoAreas = new HashSet<NoeStateArea>();
+
+    [Parameter, EditorRequired] public string QuickBarId { get; set; } = string.Empty;
+    [Parameter] public VoiceComposer.QuickTriggerKind TriggerKind { get; set; }
+    [Parameter] public IReadOnlyList<VoiceComposer.QuickCommandOption> Commands { get; set; } = [];
+    [Parameter] public IReadOnlyList<ProjectRepoSummary> Repos { get; set; } = [];
+    [Parameter] public IReadOnlyList<LearnedSkillSummary> Skills { get; set; } = [];
+    [Parameter] public EventCallback OnDismiss { get; set; }
+    [Parameter] public EventCallback<string> OnInsertToken { get; set; }
+
+    protected override IReadOnlySet<NoeStateArea>? ObservedAreas => NoAreas;
+}

@@ -1,15 +1,13 @@
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Noe.Abstractions.Queues;
-using Noe.Web.Realtime;
 
 namespace Noe.Web.Streaming;
 
 public static class NoeWebStreamingServiceCollectionExtensions
 {
     /// <summary>
-    /// Registers the streaming engine: the coalescing <see cref="NoeStreamPublisher"/>, <see cref="NoeProjectDirectory"/>,
-    /// <see cref="NoeDemoState"/>, and <see cref="NoeCircuitContext"/>.
+    /// Registers the streaming engine: the coalescing <see cref="NoeStreamPublisher"/> and <see cref="NoeDemoState"/>.
     /// The host must also register an <see cref="IEventStream"/> (see <see cref="AddNoeInMemoryEventStream"/>) and an
     /// <c>INoeProjectionReader</c> (<c>AddNoeSeededProjections()</c> in demo mode).
     /// </summary>
@@ -29,7 +27,6 @@ public static class NoeWebStreamingServiceCollectionExtensions
         services.TryAddSingleton(TimeProvider.System);
         services.TryAddSingleton<NoeDemoState>();
         services.TryAddSingleton<NoeStreamPublisher>();
-        services.TryAddScoped<NoeCircuitContext>();
 
         return services;
     }

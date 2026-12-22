@@ -2,19 +2,14 @@ using System.Runtime.CompilerServices;
 using System.Text.Json;
 using Noe.Abstractions.Mesh;
 using Noe.Abstractions.Providers;
-using Noe.Abstractions.Queues;
-using Noe.Abstractions.Sandboxes;
 using Noe.CodeAlta.Bridge;
 using Noe.Compaction.Transfer;
 using Noe.Contracts.Providers;
 using Noe.Execution.Admission;
-using Noe.GitHub.Ingress;
 using Noe.Primitives;
 using Noe.Primitives.Serialization;
-using Noe.Sandboxes.Agent37;
 using Noe.Secrets.Service;
 using Noe.Web.Middleware;
-using Noe.Web.Pages.Onboarding;
 using Noe.Web.Projections.Live;
 
 namespace Noe.Host.Hosting;
@@ -72,7 +67,7 @@ public sealed class CodeAltaWebBridgeAdapter(
 
     public async Task<bool> IsConfiguredAsync(WorkspaceId workspace, CancellationToken ct)
     {
-        using var lease = await teams.TryGetConfiguredHostAsync(workspace, ct);
+        using var lease = await teams.TryGetConfiguredHostAsync(workspace, ct).ConfigureAwait(false);
         return lease?.Readiness.ChatReady == true;
     }
 
@@ -102,77 +97,40 @@ public sealed class CodeAltaWebBridgeAdapter(
             !store.TryGetThreadRepository(thread, out var repo) || repo != request.RepoPath
             || repo is not null && !Directory.Exists(repo))
             return new(false, "Thread workspace unavailable.");
-        using var lease = await teams.TryGetConfiguredHostAsync(workspace, ct);
+        using var lease = await teams.TryGetConfiguredHostAsync(workspace, ct).ConfigureAwait(false);
         if (lease is null) return new(false, MissingWorkspaceProvider);
         var team = lease.Readiness;
         if (!team.ChatReady) return new(false, TeamSummary(team));
-        var session = await services.GetRequiredService<CodeAltaThreadSessionStore>().GetAsync(thread, ct);
+        var session = await services.GetRequiredService<CodeAltaThreadSessionStore>().GetAsync(thread, ct).ConfigureAwait(false);
         if (session is not null && !team.ConfiguredProviders.Contains(session.ProviderId))
             return new(false, "The CodeAlta provider for this thread is no longer configured.");
 
         // Only bootstrap a persisted local UI thread. The transfer store never replaces ownership history.
         await transfers.BootstrapOwnershipAsync(new(thread, node.PeerId, OwnerEpoch.New()), authority.CurrentTerm,
-            DateTimeOffset.UtcNow, ct);
-        var epoch = await CurrentEpochAsync(thread, ct);
+            DateTimeOffset.UtcNow, ct).ConfigureAwait(false);
+        var epoch = await RuntimeControlHelpers.CurrentEpochAsync(services, ownership, thread, ct).ConfigureAwait(false);
         var decision = await Dispatcher.RunPromptAsync(new(thread, epoch, request.Text,
-            ProviderId: session?.ProviderId ?? team.DefaultProvider, CommandId: new(request.MessageId)), ct);
+            ProviderId: session?.ProviderId ?? team.DefaultProvider, CommandId: new(request.MessageId)), ct).ConfigureAwait(false);
         return new(decision.Accepted, decision.Reason, decision.CommandId.Value);
     }
 
-    private ValueTask<OwnerEpoch> CurrentEpochAsync(ThreadId thread, CancellationToken ct) =>
-        services.GetRequiredService<ISqliteWriteExecutor>().ExecuteAsync((unit, _) =>
-            ValueTask.FromResult(ownership.GetOwnership(unit, thread).OwnerEpoch), ct);
-
-    public async Task<bool> ControlThreadAsync(LiveControlActor actor, string threadId, string action, string? text, CancellationToken ct)
-    {
-        var thread = new ThreadId(threadId);
-        var viewer = await live.ResolveControlActorAsync(actor, thread, ct);
-        if (viewer is null) return false;
-        var kind = action switch
-        {
-            "steer" when !string.IsNullOrWhiteSpace(text) => ThreadCommandKind.Steer,
-            "interrupt" or "cancel" => ThreadCommandKind.Interrupt,
-            "compact" => ThreadCommandKind.Compact,
-            _ => (ThreadCommandKind?)null,
-        };
-        if (kind is null || GetWorkspaceId(thread) is null || (await Dispatcher.GetStateAsync(thread, ct))?.Target is not { } target)
-            return false;
-        if ((kind == ThreadCommandKind.Compact) != (target.RunId is null)) return false;
-
-        var delivery = kind switch
-        {
-            ThreadCommandKind.Steer => DeliveryMode.Steer,
-            ThreadCommandKind.Interrupt => DeliveryMode.Interrupt,
-            _ => DeliveryMode.Queue,
-        };
-        var payload = new CodeAltaCommandPayload(Text: text, Target: target);
-        var command = ThreadCommand.Create(CommandId.New(), thread, await CurrentEpochAsync(thread, ct), kind.Value,
-            delivery, true, JsonSerializer.Serialize(payload, NoeJsonConventions.Options), DateTimeOffset.UtcNow);
-        var admission = services.GetRequiredService<ICommandAdmissionService>();
-        var decision = await admission.AdmitAsync(command, ct);
-        if (!decision.Accepted) return false;
-        live.AuditControl(viewer, thread, action);
-        if (kind != ThreadCommandKind.Interrupt) return true;
-
-        // Takeover must wait for this exact command's settled receipt, including the actor's target check.
-        using var wait = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        wait.CancelAfter(TimeSpan.FromSeconds(15));
-        try
-        {
-            while (true)
-            {
-                var receipt = await admission.GetReceiptAsync(command.CommandId, wait.Token);
-                if (receipt?.ResultJson is { } json)
-                {
-                    var result = JsonSerializer.Deserialize<SessionBridgeResult>(json, NoeJsonConventions.Options);
-                    return result is { Status: SessionBridgeStatus.Accepted } && result.RunId == target.RunId &&
-                        (await Dispatcher.GetStateAsync(thread, wait.Token)) is { Target.RunId: null, Transitioning: false, QueueDraining: false };
-                }
-                await Task.Delay(50, wait.Token);
-            }
-        }
-        catch (OperationCanceledException) when (!ct.IsCancellationRequested) { return false; }
-    }
+    public Task<bool> ControlThreadAsync(LiveControlActor actor, string threadId, string action, string? text, CancellationToken ct) =>
+        RuntimeControlHelpers.ControlThreadAsync(
+            services,
+            live,
+            ownership,
+            actor,
+            threadId,
+            action,
+            text,
+            getTargetAsync: async (thread, token) =>
+                GetWorkspaceId(thread) is null ? null : (await Dispatcher.GetStateAsync(thread, token).ConfigureAwait(false))?.Target,
+            getRunId: static target => target.RunId,
+            serializePayload: static (target, steerText) =>
+                JsonSerializer.Serialize(new CodeAltaCommandPayload(Text: steerText, Target: target), NoeJsonConventions.Options),
+            isIdleAsync: async (thread, token) =>
+                (await Dispatcher.GetStateAsync(thread, token).ConfigureAwait(false)) is { Target.RunId: null, Transitioning: false, QueueDraining: false },
+            ct);
 
     // One session object per pump subscription. Branches without a web thread stay in the execution journal.
     private sealed class Turn(bool live)
@@ -195,17 +153,17 @@ public sealed class CodeAltaWebBridgeAdapter(
         switch (item.ProviderEvent)
         {
             case ProviderEvent.TextDelta delta:
-                await transcript.AppendAssistantDeltaAsync(thread, message, delta.Text, ct);
+                await transcript.AppendAssistantDeltaAsync(thread, message, delta.Text, ct).ConfigureAwait(false);
                 break;
             case ProviderEvent.ReasoningDelta when !turn.Thinking:
                 turn.Thinking = true;
-                await transcript.RecordToolAsync(thread, "CodeAlta", "Thinking", ct);
+                await transcript.RecordToolAsync(thread, "CodeAlta", "Thinking", ct).ConfigureAwait(false);
                 break;
             case ProviderEvent.ToolCallStarted tool:
-                await transcript.RecordToolAsync(thread, tool.ToolName, "Started", ct);
+                await transcript.RecordToolAsync(thread, tool.ToolName, "Started", ct).ConfigureAwait(false);
                 break;
             case ProviderEvent.ToolCallCompleted tool:
-                await transcript.RecordToolAsync(thread, item.Event.Text ?? "Tool", tool.Outcome.ToString(), ct);
+                await transcript.RecordToolAsync(thread, item.Event.Text ?? "Tool", tool.Outcome.ToString(), ct).ConfigureAwait(false);
                 break;
             case ProviderEvent.UsageUpdated update:
                 // Updates are cumulative within a run. The live store sums individual operations.
@@ -213,7 +171,7 @@ public sealed class CodeAltaWebBridgeAdapter(
                 var prior = turn.LastUsage is { } last && last.RunId == update.RunId ? last.Usage : default;
                 await transcript.RecordUsageAsync(thread, item.Event.Usage?.Model ?? item.Session.InstanceId.Value,
                     used.Input + used.CacheRead + used.CacheWrite - prior.Input - prior.CacheRead - prior.CacheWrite,
-                    used.Output - prior.Output, used.CacheRead - prior.CacheRead, used.CostUsd - prior.CostUsd, ct);
+                    used.Output - prior.Output, used.CacheRead - prior.CacheRead, used.CostUsd - prior.CostUsd, ct).ConfigureAwait(false);
                 turn.LastUsage = update;
                 break;
             case ProviderEvent.TurnFailed when !turn.Finished:
@@ -225,7 +183,7 @@ public sealed class CodeAltaWebBridgeAdapter(
                     "workspace_missing" or "thread_workspace_mismatch" => "The workspace for this thread is unavailable.",
                     _ => "CodeAlta could not complete this turn. Check the provider credentials and model, then try again."
                 };
-                await transcript.RecordErrorAsync(thread, failure, ct);
+                await transcript.RecordErrorAsync(thread, failure, ct).ConfigureAwait(false);
                 turn.Finished = true;
                 break;
         }
@@ -234,40 +192,17 @@ public sealed class CodeAltaWebBridgeAdapter(
     public async ValueTask OnTurnSettledAsync(ProviderSession session, CommandId commandId, CancellationToken ct)
     {
         if (!_turns.TryGetValue(session, out var turn) || !turn.Live || turn.Finished) return;
-        await transcript.CompleteAssistantMessageAsync(session.ThreadId.Value, commandId.Value, ct: ct);
+        await transcript.CompleteAssistantMessageAsync(session.ThreadId.Value, commandId.Value, ct: ct).ConfigureAwait(false);
         turn.Finished = true;
     }
 
-    public async Task<LiveRuntimeReadiness> CheckAsync(CancellationToken ct = default)
-    {
-        ct.ThrowIfCancellationRequested();
-        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        timeout.CancelAfter(TimeSpan.FromSeconds(4));
-        async Task<bool> Probe(Func<CancellationToken, Task<bool>> check)
-        {
-            try { return await check(timeout.Token).WaitAsync(timeout.Token); }
-            catch (Exception ex) when (ex is not OutOfMemoryException && !ct.IsCancellationRequested) { return false; }
-        }
-
-        var netBird = Probe(async token => mesh.Name == "netbird" && (await mesh.GetStatusAsync(token)).Connected);
-        var image = Probe(async token => services.GetService<ISandboxSnapshotPipeline>() is { } pipeline
-            && (await pipeline.ListSnapshotsAsync(null, token)).Any(s => s.CredentialFreeVerified));
-        var agentConfigured = services.GetService<Agent37ClientOptions>() is { } agentOptions &&
-            await Probe(_ => Task.FromResult(!string.IsNullOrWhiteSpace(agentOptions.ApiKeyProvider?.Invoke())));
-        var agent = Probe(async token => agentConfigured &&
-            await services.GetRequiredService<Agent37ManagementClient>().ListInstancesAsync(token) is not null);
-        var gitHubConfigured = services.GetService<GitHubAppClientOptions>()?.AppId is { Length: > 0 } &&
-            await Probe(async token => !string.IsNullOrWhiteSpace(
-                await services.GetRequiredService<IGitHubAppPrivateKeySource>().GetPrivateKeyPemAsync(token)));
-        var github = Probe(async token => gitHubConfigured &&
-            await services.GetRequiredService<IGitHubHookDeliveryApi>().ListHookDeliveriesAsync(null, 1, token) is not null);
-
-        static string Status(bool configured, bool verified) =>
-            verified ? "verified" : configured ? "configured (verification failed)" : "not configured";
-
-        var checks = new OnboardingReadiness(NetBird: await netBird, Vault: vault.IsReady, Agent37: await agent,
-            GitHub: await github, Sqlite: store.IsReady(), GoldenImage: await image);
-        return new(checks, IsConfigured, $"{StatusSummary} Agent 37 inventory {Status(agentConfigured, checks.Agent37)}. " +
-            $"GitHub delivery API {Status(gitHubConfigured, checks.GitHub)}.");
-    }
+    public Task<LiveRuntimeReadiness> CheckAsync(CancellationToken ct = default) =>
+        RuntimeControlHelpers.CheckReadinessAsync(
+            services,
+            mesh,
+            vault,
+            store,
+            IsConfigured,
+            StatusSummary,
+            ct);
 }

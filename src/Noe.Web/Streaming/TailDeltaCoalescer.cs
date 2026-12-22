@@ -35,14 +35,6 @@ public sealed record TailDeltaFlush(string ThreadId, string? BlockId, string Tex
     /// <summary>Optional immutable project scope carried with the buffered delta.</summary>
     public ProjectId? ProjectId { get; init; }
 
-    /// <summary><c>blk-{thread}-{block}</c>, or the shared <c>blk-{thread}-tail</c> when the block is unknown.</summary>
-    public string TargetDomId => BlockId is null ? NoeStreamDom.TailDomId(ThreadId) : NoeStreamDom.BlockDomId(ThreadId, BlockId);
-
-    public string Selector => NoeStreamDom.IdSelector(TargetDomId);
-
-    /// <summary>The HTML-escaped <c>&lt;span&gt;</c> payload (UTF-8). Model text never becomes markup.</summary>
-    public byte[] RenderHtml() => NoeStreamDom.EncodeDeltaSpan(Text);
-
     /// <summary>The payload a producer appends to <c>stream_events</c> for this flush.</summary>
     public TokenDeltaPayload ToPayload() => new(ThreadId, BlockId, Text, DeltaCount);
 }
@@ -50,9 +42,9 @@ public sealed record TailDeltaFlush(string ThreadId, string? BlockId, string Tex
 /// <summary>
 /// Producer-side hot-token coalescer (plan §18.6): buffers <c>token.delta</c> text per <c>(thread, block)</c> for a
 /// 30–60 ms window (default 40 ms) and hands each window to the sink as ONE <see cref="TailDeltaFlush"/>, so a model
-/// emitting 200 tokens/s costs ~25 stream entries/s and ~25 SSE frames per viewer instead of 200. Buffers flush at
-/// once on <c>block.final</c>, <c>turn.completed</c> and <c>turn.failed</c>, so the tail always lands before the
-/// immutable block that replaces it.
+/// emitting 200 tokens/s costs ~25 stream entries/s per viewer instead of 200. Buffers flush at once on
+/// <c>block.final</c>, <c>turn.completed</c> and <c>turn.failed</c>, so the tail always lands before the immutable
+/// block that replaces it.
 /// </summary>
 /// <remarks>
 /// Coalescing happens once, upstream of <c>stream_events</c>, before fan-out to realtime subscribers.
@@ -73,6 +65,7 @@ public sealed class TailDeltaCoalescer : IAsyncDisposable
     /// <summary>Maximum UTF-16 char capacity (~16 KiB) retained on pooled scratch <see cref="StringBuilder"/> instances.</summary>
     private const int MaxRetainedBuilderChars = 8 * 1024;
     private const int MaxPooledPending = 64;
+    private const int MaxPooledBuilders = 64;
     private const int MaxRetainedBatchCapacity = 128;
 
     private readonly Func<TailDeltaFlush, CancellationToken, ValueTask> _sink;
@@ -84,8 +77,9 @@ public sealed class TailDeltaCoalescer : IAsyncDisposable
     private readonly CoalescerSinkGate _sinkGate = new();
     private readonly Dictionary<TailKey, Pending> _pending = [];
     private readonly Stack<Pending> _pendingPool = new();
+    private readonly Stack<StringBuilder> _builderPool = new();
     private readonly List<BatchItem> _batchScratch = [];
-    private readonly ITimer _timer;
+    private ITimer? _timer;
     private long _nextOrder;
     private long _nextRetryOrder = long.MinValue;
     private bool _timerArmed;
@@ -151,7 +145,7 @@ public sealed class TailDeltaCoalescer : IAsyncDisposable
             {
                 int total = 0;
                 foreach (Pending p in _pending.Values)
-                    total += p.Text.Length;
+                    total += p.TotalChars;
                 return total;
             }
         }
@@ -204,7 +198,7 @@ public sealed class TailDeltaCoalescer : IAsyncDisposable
                 ObjectDisposedException.ThrowIf(_disposed != 0, this);
                 _pending.TryGetValue(key, out Pending? pending);
                 flushAll = pending is null && _pending.Count >= _maxPendingKeys;
-                int available = _maxBufferedChars - (pending?.Text.Length ?? 0);
+                int available = _maxBufferedChars - (pending?.TotalChars ?? 0);
                 if (!flushAll && length <= available)
                 {
                     if (length == available)
@@ -220,8 +214,8 @@ public sealed class TailDeltaCoalescer : IAsyncDisposable
                         pending.DueAt = _time.GetUtcNow() + Window;
                     }
 
-                    pending.Text.Append(text, offset, length);
-                    pending.Count++;
+                    (pending.Buffer ??= RentBuilderUnsafe()).Append(text, offset, length);
+                    pending.BufferCount++;
                     offset += length;
                     if (!_timerArmed && !_flushing)
                         ArmUnsafe(Window);
@@ -276,10 +270,18 @@ public sealed class TailDeltaCoalescer : IAsyncDisposable
 
     public async ValueTask DisposeAsync()
     {
-        if (Interlocked.Exchange(ref _disposed, 1) != 0)
-            return;
+        ITimer? timer;
+        lock (_gate)
+        {
+            if (_disposed != 0)
+                return;
+            Volatile.Write(ref _disposed, 1);
+            _timerArmed = false;
+            timer = _timer;
+            _timer = null;
+        }
 
-        _timer.Dispose();
+        timer?.Dispose();
         try
         {
             await _sinkGate.DrainAsync(FlushAllAsync).ConfigureAwait(false);
@@ -291,7 +293,10 @@ public sealed class TailDeltaCoalescer : IAsyncDisposable
         finally
         {
             lock (_gate)
+            {
                 _pendingPool.Clear();
+                _builderPool.Clear();
+            }
         }
     }
 
@@ -321,14 +326,17 @@ public sealed class TailDeltaCoalescer : IAsyncDisposable
                 // Retries take priority only within the requested scope.
                 if (!filter.Matches(in key) || (pending.Order > 0 && dueOnly && pending.DueAt > now))
                     continue;
+                if (pending.Buffer is not { Length: > 0 } taken)
+                    continue;
 
-                var flush = new TailDeltaFlush(key.Thread, key.Block, pending.Text.ToString(), pending.Count, reason)
-                {
-                    WorkspaceId = key.Workspace,
-                    ProjectId = key.Project,
-                };
-                batch.Add(new BatchItem(key, flush, pending.Order));
-                // Keep the prefix charged against both limits until its individual acknowledgement.
+                // Detach the StringBuilder under the lock so ToString() runs lock-free, while keeping its length
+                // charged against buffer limits until the sink acknowledges delivery.
+                int takenCount = pending.BufferCount;
+                pending.Buffer = null;
+                pending.BufferCount = 0;
+                pending.InFlightChars += taken.Length;
+                pending.InFlightCount += takenCount;
+                batch.Add(new BatchItem(key, taken, takenCount, pending.Order));
                 pending.Order = 0;
             }
         }
@@ -343,19 +351,30 @@ public sealed class TailDeltaCoalescer : IAsyncDisposable
             {
                 BatchItem item = batch[delivered];
                 ct.ThrowIfCancellationRequested();
-                await _sink(item.Flush, ct).ConfigureAwait(false);
+                string text = item.Builder.ToString();
+                var flush = new TailDeltaFlush(item.Key.Thread, item.Key.Block, text, item.DeltaCount, reason)
+                {
+                    WorkspaceId = item.Key.Workspace,
+                    ProjectId = item.Key.Project,
+                };
+
+                await _sink(flush, ct).ConfigureAwait(false);
                 lock (_gate)
                 {
                     Pending pending = _pending[item.Key];
-                    if (pending.Count == item.Flush.DeltaCount)
+                    pending.InFlightChars -= item.Builder.Length;
+                    pending.InFlightCount -= item.DeltaCount;
+                    ReturnBuilderUnsafe(item.Builder);
+                    if (pending.InFlightChars == 0 && pending.BufferCount == 0)
                     {
+                        if (pending.Buffer is { } emptyBuf)
+                        {
+                            pending.Buffer = null;
+                            ReturnBuilderUnsafe(emptyBuf);
+                        }
+
                         _pending.Remove(item.Key);
                         ReturnPendingUnsafe(pending);
-                    }
-                    else
-                    {
-                        pending.Text.Remove(0, item.Flush.Text.Length);
-                        pending.Count -= item.Flush.DeltaCount;
                     }
                 }
             }
@@ -371,9 +390,28 @@ public sealed class TailDeltaCoalescer : IAsyncDisposable
 
                 for (int i = delivered; i < batch.Count; i++)
                 {
-                    // Independent scoped failures can coexist. Preserve their order on wider retries.
+                    // Re-attach undelivered text at the front in exact FIFO order before any newer concurrent appends.
                     BatchItem item = batch[i];
-                    _pending[item.Key].Order = item.Order < 0 ? item.Order : _nextRetryOrder++;
+                    Pending pending = _pending[item.Key];
+                    pending.InFlightChars -= item.Builder.Length;
+                    pending.InFlightCount -= item.DeltaCount;
+                    if (pending.Buffer is { Length: > 0 } newer)
+                    {
+                        item.Builder.Append(newer);
+                        ReturnBuilderUnsafe(newer);
+                        pending.Buffer = item.Builder;
+                        pending.BufferCount += item.DeltaCount;
+                    }
+                    else
+                    {
+                        if (pending.Buffer is { } emptyBuf)
+                            ReturnBuilderUnsafe(emptyBuf);
+                        pending.Buffer = item.Builder;
+                        pending.BufferCount = item.DeltaCount;
+                    }
+
+                    // Independent scoped failures can coexist. Preserve their order on wider retries.
+                    pending.Order = item.Order < 0 ? item.Order : _nextRetryOrder++;
                 }
 
                 _flushing = false;
@@ -399,10 +437,30 @@ public sealed class TailDeltaCoalescer : IAsyncDisposable
 
     private void ReturnPendingUnsafe(Pending pending)
     {
-        if (pending.Text.Capacity <= MaxRetainedBuilderChars && _pendingPool.Count < MaxPooledPending)
+        if (_pendingPool.Count < MaxPooledPending)
         {
             pending.Reset();
             _pendingPool.Push(pending);
+        }
+    }
+
+    private StringBuilder RentBuilderUnsafe()
+    {
+        if (_builderPool.TryPop(out StringBuilder? pooled))
+        {
+            pooled.Clear();
+            return pooled;
+        }
+
+        return new StringBuilder(256);
+    }
+
+    private void ReturnBuilderUnsafe(StringBuilder builder)
+    {
+        if (builder.Capacity <= MaxRetainedBuilderChars && _builderPool.Count < MaxPooledBuilders)
+        {
+            builder.Clear();
+            _builderPool.Push(builder);
         }
     }
 
@@ -419,7 +477,7 @@ public sealed class TailDeltaCoalescer : IAsyncDisposable
 
     private void RearmUnsafe()
     {
-        if (_disposed != 0)
+        if (_disposed != 0 || _timer is null)
             return;
 
         if (_pending.Count == 0)
@@ -450,6 +508,9 @@ public sealed class TailDeltaCoalescer : IAsyncDisposable
 
     private void ArmUnsafe(TimeSpan dueIn)
     {
+        if (_disposed != 0 || _timer is null)
+            return;
+
         _timerArmed = true;
         _timer.Change(dueIn < TimeSpan.Zero ? TimeSpan.Zero : dueIn, Timeout.InfiniteTimeSpan);
     }
@@ -521,19 +582,25 @@ public sealed class TailDeltaCoalescer : IAsyncDisposable
     }
 
     private readonly record struct TailKey(WorkspaceId? Workspace, ProjectId? Project, string Thread, string? Block);
-    private readonly record struct BatchItem(TailKey Key, TailDeltaFlush Flush, long Order);
+    private readonly record struct BatchItem(TailKey Key, StringBuilder Builder, int DeltaCount, long Order);
 
     private sealed class Pending
     {
-        public StringBuilder Text { get; } = new(256);
-        public int Count { get; set; }
+        public StringBuilder? Buffer { get; set; }
+        public int BufferCount { get; set; }
+        public int InFlightChars { get; set; }
+        public int InFlightCount { get; set; }
         public DateTimeOffset DueAt { get; set; }
         public long Order { get; set; }
 
+        public int TotalChars => InFlightChars + (Buffer?.Length ?? 0);
+
         public void Reset()
         {
-            Text.Clear();
-            Count = 0;
+            Buffer = null;
+            BufferCount = 0;
+            InFlightChars = 0;
+            InFlightCount = 0;
             DueAt = default;
             Order = 0;
         }
@@ -545,7 +612,11 @@ internal sealed class CoalescerSinkGate
 {
     private readonly SemaphoreSlim _gate = new(1, 1);
     private readonly AsyncLocal<bool> _inside = new();
+    private readonly Lock _shutdownLock = new();
     private readonly CancellationTokenSource _shutdown = new();
+    private int _activeRunners;
+    private bool _draining;
+    private bool _shutdownDisposed;
 
     public void ThrowIfReentrant()
     {
@@ -559,26 +630,56 @@ internal sealed class CoalescerSinkGate
     public async ValueTask RunAsync<TState>(TState state, Func<TState, CancellationToken, Task> deliver, CancellationToken ct)
     {
         ThrowIfReentrant();
-        using var linked = ct.CanBeCanceled ? CancellationTokenSource.CreateLinkedTokenSource(ct, _shutdown.Token) : null;
-        CancellationToken token = linked?.Token ?? _shutdown.Token;
-        await _gate.WaitAsync(token).ConfigureAwait(false);
-        // The sink may block before returning a task. Always start the worker so its finally releases the gate.
-        Task delivery = Task.Run(() => DeliverAsync(state, deliver, token), CancellationToken.None);
+        CancellationToken shutdownToken;
+        lock (_shutdownLock)
+        {
+            if (_draining || _shutdownDisposed)
+                throw new ObjectDisposedException(nameof(CoalescerSinkGate));
+            _activeRunners++;
+            shutdownToken = _shutdown.Token;
+        }
+
+        CancellationTokenSource? linked = null;
+        Task? delivery = null;
         try
         {
-            await delivery.WaitAsync(token).ConfigureAwait(false);
+            linked = ct.CanBeCanceled && ct != shutdownToken
+                ? CancellationTokenSource.CreateLinkedTokenSource(ct, shutdownToken)
+                : null;
+            CancellationToken token = linked?.Token ?? shutdownToken;
+            await _gate.WaitAsync(token).ConfigureAwait(false);
+            // Ownership of linked, _gate, and the runner slot now transfers to DeliverAsync so a cancelled caller
+            // can return promptly while the in-flight sink finishes and releases resources safely.
+            delivery = DeliverAsync(state, deliver, token, linked);
+            linked = null;
+            try
+            {
+                await delivery.WaitAsync(token).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (token.IsCancellationRequested)
+            {
+                _ = ObserveCompletionAsync(delivery);
+                throw;
+            }
         }
-        catch (OperationCanceledException) when (token.IsCancellationRequested)
+        finally
         {
-            _ = ObserveCompletionAsync(delivery);
-            throw;
+            if (delivery is null)
+            {
+                linked?.Dispose();
+                ReleaseRunner();
+            }
         }
     }
 
     private static async Task ObserveCompletionAsync(Task delivery) =>
         await delivery.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
 
-    private async Task DeliverAsync<TState>(TState state, Func<TState, CancellationToken, Task> deliver, CancellationToken ct)
+    private async Task DeliverAsync<TState>(
+        TState state,
+        Func<TState, CancellationToken, Task> deliver,
+        CancellationToken ct,
+        CancellationTokenSource? linked)
     {
         _inside.Value = true;
         try
@@ -588,22 +689,66 @@ internal sealed class CoalescerSinkGate
         finally
         {
             _inside.Value = false;
+            linked?.Dispose();
             _gate.Release();
+            ReleaseRunner();
         }
     }
 
     public async ValueTask DrainAsync(Func<CancellationToken, ValueTask> flush)
     {
-        // Give accepted work a short grace period, including sinks that ignore their token.
-        _shutdown.CancelAfter(TimeSpan.FromSeconds(1));
-        CancellationToken token = _shutdown.Token;
+        CancellationToken token;
+        lock (_shutdownLock)
+        {
+            if (_shutdownDisposed)
+                return;
+            // Give accepted work a short grace period, including sinks that ignore their token.
+            _shutdown.CancelAfter(TimeSpan.FromSeconds(1));
+            token = _shutdown.Token;
+        }
+
         try
         {
             await flush(token).ConfigureAwait(false);
         }
         finally
         {
+            bool shouldDispose = false;
+            lock (_shutdownLock)
+            {
+                _draining = true;
+                if (_activeRunners == 0 && !_shutdownDisposed)
+                {
+                    _shutdownDisposed = true;
+                    shouldDispose = true;
+                }
+            }
+
+            if (shouldDispose)
+            {
+                _shutdown.Dispose();
+                _gate.Dispose();
+            }
+        }
+    }
+
+    private void ReleaseRunner()
+    {
+        bool shouldDispose = false;
+        lock (_shutdownLock)
+        {
+            _activeRunners--;
+            if (_activeRunners == 0 && _draining && !_shutdownDisposed)
+            {
+                _shutdownDisposed = true;
+                shouldDispose = true;
+            }
+        }
+
+        if (shouldDispose)
+        {
             _shutdown.Dispose();
+            _gate.Dispose();
         }
     }
 }

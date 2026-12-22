@@ -1,0 +1,102 @@
+@namespace Noe.Web.Blazor.Components
+@using Noe.Web.Projections
+
+@{
+    var hasGit = Optional<INoeProjectGitService>() is not null;
+}
+
+@if (hasGit)
+{
+    <ProjectGitPanel />
+}
+@if (Detail?.DiffFiles is { Count: > 0 } diffs)
+{
+    @if (hasGit)
+    {
+        <h3 class="noe-upnext__title noe-diffs__title noe-sp-sectiontitle"><NoeIcon Name="file-diff" Size="NoeSize.Xs" />Review diffs</h3>
+    }
+    var file = diffs.FirstOrDefault(d => d.Path == _diffPath) ?? diffs[0];
+    var (original, modified) = NoeDiffText.Reconstruct(file);
+    <div class="noe-diffs">
+        <ul class="noe-diffs__files" role="list">
+            @foreach (var diff in diffs)
+            {
+                <li @key="diff.Path">
+                    <button type="button" class="noe-diffs__file noe-blz-mono @(diff.Path == file.Path ? "is-active" : null)" title="@diff.Path"
+                            aria-current="@(diff.Path == file.Path ? "true" : null)" @onclick="() => _diffPath = diff.Path">
+                        <NoeIcon Name="@SidePane.FileIcon(diff.Path)" Size="NoeSize.Xs" Class="noe-diffs__fileicon" />
+                        <span class="noe-diffs__path">@diff.Path</span>
+                        <span class="noe-diffs__stat noe-num"><span class="noe-blz-diffstat__add">+@diff.Additions</span> <span class="noe-blz-diffstat__del">−@diff.Deletions</span></span>
+                    </button>
+                </li>
+            }
+        </ul>
+        <NoeMonacoDiffEditor Original="@original" Modified="@modified" Language="@NoeLanguages.FromPath(file.Path)" Path="@file.Path"
+                             Additions="file.Additions" Deletions="file.Deletions" Height="calc(100dvh - 360px)" />
+        @if (file.Findings.Count > 0)
+        {
+            <section class="noe-findings" aria-label="Review findings">
+                <h3 class="noe-upnext__title noe-sp-sectiontitle"><NoeIcon Name="scan-search" Size="NoeSize.Xs" />Findings
+                    <BbBadge Variant="BadgeVariant.Secondary" Class="noe-sp-count noe-num">@file.Findings.Count</BbBadge></h3>
+                @foreach (var finding in file.Findings)
+                {
+                    var key = FindingKey(finding);
+                    <article @key="key" class="noe-finding" data-severity="@finding.Severity.ToString().ToLowerInvariant()" data-triage="@finding.Triage.ToString().ToLowerInvariant()">
+                        <header>
+                            <BbBadge Variant="@SeverityBadge(finding.Severity.ToString())" Class="noe-finding__sev"><NoeIcon Name="@SidePane.SeverityIcon(finding.Severity.ToString())" Size="NoeSize.Xs" />@finding.Severity</BbBadge>
+                            <span class="noe-finding__loc noe-blz-mono" title="@($"{finding.FilePath}:{finding.LineNumber}")">@finding.FilePath:@finding.LineNumber</span>
+                            <BbBadge Variant="BadgeVariant.Outline" Class="noe-finding__triage">@finding.Triage</BbBadge>
+                        </header>
+                        <strong class="noe-finding__title">@finding.Title</strong>
+                        <NoeMarkdownCodeView Markdown="@finding.Body" />
+                        <BbButton Variant="ButtonVariant.Outline" Size="ButtonSize.Small" Class="noe-finding__fix noe-blz-touch"
+                                  Loading="@(_asking == key)" OnClick="() => AskFixAsync(finding)"><NoeIcon Name="bot" Size="NoeSize.Xs" />Ask the bot to fix</BbButton>
+                    </article>
+                }
+            </section>
+        }
+    </div>
+}
+else if (!hasGit)
+{
+    <BbEmpty Size="EmptySize.Small" Class="noe-sp-empty" Title="No diffs yet"
+             Description="Changes from workers appear here for review.">
+        <Icon><NoeIcon Name="git-pull-request" /></Icon>
+    </BbEmpty>
+}
+
+@code {
+    private static readonly IReadOnlySet<NoeStateArea> NoAreas = new HashSet<NoeStateArea>();
+
+    private string? _diffPath;
+    private string? _asking;
+
+    [Parameter] public SeededSidePaneDetail? Detail { get; set; }
+
+    protected override IReadOnlySet<NoeStateArea>? ObservedAreas => NoAreas;
+
+    private static BadgeVariant SeverityBadge(string severity) => severity.ToLowerInvariant() switch
+    {
+        "critical" or "high" => BadgeVariant.SoftDestructive,
+        "medium" => BadgeVariant.SoftWarning,
+        _ => BadgeVariant.SoftInfo
+    };
+
+    private static string FindingKey(SeededReviewFinding finding) => finding.FindingId.Value;
+
+    private async Task AskFixAsync(SeededReviewFinding finding)
+    {
+        var key = FindingKey(finding);
+        if (_asking is not null)
+            return;
+        _asking = key;
+        try
+        {
+            await State.SendMessageAsync($"Please fix the review finding “{finding.Title}” in `{finding.FilePath}:{finding.LineNumber}`.");
+        }
+        finally
+        {
+            _asking = null;
+        }
+    }
+}

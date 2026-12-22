@@ -142,12 +142,7 @@ jobs:
 
       - name: Check THIRD_PARTY_NOTICES.md freshness
         shell: bash
-        run: |
-          set -euo pipefail
-          tmp_notices="$(mktemp)"
-          trap 'rm -f "$tmp_notices"' EXIT
-          python3 scripts/generate-notices.py --inventory docs/licenses-inventory.json --output "$tmp_notices"
-          diff -u THIRD_PARTY_NOTICES.md "$tmp_notices"
+        run: python3 scripts/generate-notices.py --inventory docs/licenses-inventory.json --validate --check
 
   test:
     runs-on: ubuntu-latest
@@ -186,9 +181,9 @@ jobs:
             !artifacts/bin/Noe.Host
             !artifacts/bin/Noe.IntegrationTests
             !artifacts/bin/Noe.JourneyTests
-          key: test-${{ steps.week.outputs.week }}-${{ hashFiles('global.json', 'Directory.Build.props', 'src/upstream/codealta/Directory.Build.*', 'scripts/build-cache.py') }}-${{ github.sha }}
+          key: test-${{ steps.week.outputs.week }}-${{ hashFiles('global.json', 'Directory.Build.*', 'tests/Directory.Build.props', 'src/upstream/codealta/Directory.Build.*', 'scripts/build-cache.py') }}-${{ github.sha }}
           restore-keys: |
-            test-${{ steps.week.outputs.week }}-${{ hashFiles('global.json', 'Directory.Build.props', 'src/upstream/codealta/Directory.Build.*', 'scripts/build-cache.py') }}-
+            test-${{ steps.week.outputs.week }}-${{ hashFiles('global.json', 'Directory.Build.*', 'tests/Directory.Build.props', 'src/upstream/codealta/Directory.Build.*', 'scripts/build-cache.py') }}-
 
       - name: Keep the output of unchanged projects
         run: python3 scripts/build-cache.py prepare
@@ -256,9 +251,9 @@ jobs:
         with:
           path: |
             artifacts
-          key: image-${{ steps.week.outputs.week }}-${{ hashFiles('global.json', 'Directory.Build.props', 'src/upstream/codealta/Directory.Build.*', 'scripts/build-cache.py') }}-${{ github.sha }}
+          key: image-${{ steps.week.outputs.week }}-${{ hashFiles('global.json', 'Directory.Build.*', 'src/upstream/codealta/Directory.Build.*', 'scripts/build-cache.py') }}-${{ github.sha }}
           restore-keys: |
-            image-${{ steps.week.outputs.week }}-${{ hashFiles('global.json', 'Directory.Build.props', 'src/upstream/codealta/Directory.Build.*', 'scripts/build-cache.py') }}-
+            image-${{ steps.week.outputs.week }}-${{ hashFiles('global.json', 'Directory.Build.*', 'src/upstream/codealta/Directory.Build.*', 'scripts/build-cache.py') }}-
 
       - name: Keep the output of unchanged projects
         run: python3 scripts/build-cache.py prepare

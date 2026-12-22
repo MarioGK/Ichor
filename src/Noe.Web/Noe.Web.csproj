@@ -1,8 +1,4 @@
 <Project Sdk="Microsoft.NET.Sdk.Razor">
-  <PropertyGroup>
-    <AddRazorSupportForMvc>false</AddRazorSupportForMvc>
-    <StaticWebAssetProjectMode>Default</StaticWebAssetProjectMode>
-  </PropertyGroup>
   <ItemGroup>
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
   </ItemGroup>
@@ -10,13 +6,15 @@
     <ProjectReference Include="../Noe.Primitives/Noe.Primitives.csproj" />
     <ProjectReference Include="../Noe.Contracts/Noe.Contracts.csproj" />
     <ProjectReference Include="../Noe.Abstractions/Noe.Abstractions.csproj" />
+    <ProjectReference Include="../Noe.Data/Noe.Data.csproj" />
     <ProjectReference Include="../Noe.Queues/Noe.Queues.csproj" />
+    <ProjectReference Include="../Noe.Secrets/Noe.Secrets.csproj" />
     <ProjectReference Include="../Noe.Identity/Noe.Identity.csproj" />
     <ProjectReference Include="../Noe.Policy/Noe.Policy.csproj" />
   </ItemGroup>
   <ItemGroup>
     <PackageReference Include="Markdig" />
-    <PackageReference Include="DiffPlex" />
+    <PackageReference Include="Microsoft.Data.Sqlite" />
     <PackageReference Include="Lib.Net.Http.WebPush" />
     <PackageReference Include="BlazorBlueprint.Components" />
   </ItemGroup>

@@ -22,7 +22,7 @@
             @foreach (var file in matches.GroupBy(static m => m.Path))
             {
                 var slash = file.Key.LastIndexOf('/');
-                <li>
+                <li @key="file.Key">
                     <div class="noe-csearch__file" title="@file.Key">
                         <NoeIcon Name="@SidePane.FileIcon(file.Key)" Size="NoeSize.Xs" Class="noe-dt-filetype" data-ext="@DevtoolsIcons.Extension(file.Key)" />
                         <span class="noe-ide__name">@file.Key[(slash + 1)..]</span>
@@ -30,7 +30,7 @@
                     </div>
                     @foreach (var hit in file)
                     {
-                        <button type="button" class="noe-csearch__hit" title="@($"{hit.Path}:{hit.Line}")" @onclick="() => OpenHit.InvokeAsync(hit)">
+                        <button @key="(hit.Path, hit.Line)" type="button" class="noe-csearch__hit" title="@($"{hit.Path}:{hit.Line}")" @onclick="() => OpenHit.InvokeAsync(hit)">
                             @foreach (var (text, match) in Highlight(hit.Text.TrimStart(), _searched))
                             {
                                 if (match)
@@ -51,12 +51,16 @@
 </div>
 
 @code {
+    private static readonly IReadOnlySet<NoeStateArea> NoAreas = new HashSet<NoeStateArea>();
+
     [Parameter] public EventCallback<ProjectContentMatch> OpenHit { get; set; }
     private readonly CancellationTokenSource _lifetime = new();
     private IReadOnlyList<ProjectContentMatch>? _matches;
     private string _query = "";
     private string _searched = "";
     private bool _searching;
+
+    protected override IReadOnlySet<NoeStateArea>? ObservedAreas => NoAreas;
 
     private async Task SearchAsync()
     {

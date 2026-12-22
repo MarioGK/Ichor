@@ -212,7 +212,7 @@
 
     private void OnStateChanged(NoeStateChange change)
     {
-        if (change.Area is NoeStateArea.Stream or NoeStateArea.Editor)
+        if (change.Area is not (NoeStateArea.Shell or NoeStateArea.Navigation or NoeStateArea.NeedsYou or NoeStateArea.Teams or NoeStateArea.Agents))
             return;
         _ = InvokeAsync(StateHasChanged);
     }

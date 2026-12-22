@@ -77,11 +77,15 @@ else
 }
 
 @code {
+    private static readonly IReadOnlySet<NoeStateArea> NoAreas = new HashSet<NoeStateArea>();
+
     [Parameter, EditorRequired] public string Href { get; set; } = "";
     [Parameter, EditorRequired] public string ViewLabel { get; set; } = "";
 
     /// <summary>Render the actions as a plain list (phone tools sheet) instead of a dropdown.</summary>
     [Parameter] public bool Inline { get; set; }
+
+    protected override IReadOnlySet<NoeStateArea>? ObservedAreas => NoAreas;
 
     private const string Module = "/js/noe-saved-views.js";
     private ViewState? _views;

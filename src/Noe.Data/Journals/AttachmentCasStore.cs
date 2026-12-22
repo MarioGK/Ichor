@@ -1,6 +1,6 @@
 using System.Buffers;
 using System.Security.Cryptography;
-using Noe.Data.Backup;
+using Noe.Data.Internal;
 using Noe.Primitives;
 
 namespace Noe.Data.Journals;
@@ -174,15 +174,15 @@ public sealed class AttachmentCasStore
 
                 // Flush outside the File.Move catch so directory fsync errors are never
                 // swallowed or misreported as deduplication; also fences losing racers.
-                BackupPathGuard.FlushDirectory(targetDir);
+                StorageFileSystem.FlushDirectory(targetDir);
                 if (!targetDirExisted)
                 {
-                    BackupPathGuard.FlushDirectory(shardParentDir);
+                    StorageFileSystem.FlushDirectory(shardParentDir);
                 }
 
                 if (!shardParentExisted)
                 {
-                    BackupPathGuard.FlushDirectory(_casRoot);
+                    StorageFileSystem.FlushDirectory(_casRoot);
                 }
             }
 
@@ -191,7 +191,7 @@ public sealed class AttachmentCasStore
         finally
         {
             ArrayPool<byte>.Shared.Return(buffer);
-            TryDeleteTempFile(tempPath);
+            StorageFileSystem.TryDeleteFile(tempPath);
         }
     }
 
@@ -298,22 +298,5 @@ public sealed class AttachmentCasStore
             FileOptions.Asynchronous | FileOptions.SequentialScan);
 
         return new FileStream(path, readOptions);
-    }
-
-    private static void TryDeleteTempFile(string tempPath)
-    {
-        try
-        {
-            if (File.Exists(tempPath))
-                File.Delete(tempPath);
-        }
-        catch (IOException)
-        {
-            // Best-effort cleanup of temp staging file.
-        }
-        catch (UnauthorizedAccessException)
-        {
-            // Best-effort cleanup of temp staging file.
-        }
     }
 }

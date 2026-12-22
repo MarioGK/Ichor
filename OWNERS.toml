@@ -3,10 +3,11 @@
 paths = [
   "Noe.slnx",
   "Directory.Build.props",
+  "Directory.Build.targets",
   "Directory.Packages.props",
+  "tests/Directory.Build.props",
   "global.json",
   "OWNERS.toml",
-  ".github/workflows/release.yml",
   "src/Noe.Host/Program.cs",
   "contracts/CHANGES.md",
 ]

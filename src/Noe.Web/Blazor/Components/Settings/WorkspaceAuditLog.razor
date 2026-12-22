@@ -87,9 +87,13 @@
 </section>
 
 @code {
+    private static readonly IReadOnlySet<NoeStateArea> NoAreas = new HashSet<NoeStateArea>();
+
     [Parameter, EditorRequired] public IReadOnlyList<AuditEntryProjection> Entries { get; set; } = [];
     private string _query = "";
     private string _outcome = "";
+
+    protected override IReadOnlySet<NoeStateArea>? ObservedAreas => NoAreas;
 
     private void ClearFilters()
     {

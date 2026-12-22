@@ -1,5 +1,4 @@
-@using Noe.Web.Projections
-@* Project Bot side pane: Checklist · Code / Drive · Diffs · Threads · Terminal · Soul & Rules · Routines & Skills.
+@* Project Bot side pane: Checklist · Code / Drive · Diffs · Agents · Terminal · Soul & Rules · Routines & Skills.
    BbTabs strip (one convention icon per tool with its name; BbTooltip gives the full name; the active tab is raised and
    underlined) + one full-width tab panel; on phones the pane is a bottom sheet (t3-mobile-shell.css,
    noe-ui.js syncSidePane). side-pane.css *@
@@ -8,500 +7,110 @@
     <div class="noe-sidepane__sash" role="separator" aria-orientation="vertical" aria-label="Resize side pane" tabindex="0"
          data-noe-sash="--noe-pane-user" data-sash-edge="right" data-sash-target=".noe-sidepane" data-sash-min="360" data-sash-max="1600"></div>
     <BbTabs Value="@TabKey(Tab)" ValueChanged="SelectTab" Class="noe-sidepane__root">
-    <div class="noe-sidepane__bar">
-        <BbTabsList Class="noe-sidepane__tabs" aria-label="Side pane">
-            @foreach (var (tab, label, shortLabel, icon) in Tabs)
-            {
-                var selected = tab == Tab;
-                <BbTooltip Placement="PopoverPlacement.Bottom" DelayDuration="400">
-                    <BbTooltipTrigger Focusable="false" Class="noe-sidepane__tipwrap">
-                        <BbTabsTrigger Value="@TabKey(tab)" id="@($"noe-sp-tab-{tab}")" aria-controls="noe-sp-panel" aria-label="@label"
-                                       Class="@($"noe-sidepane__tab noe-blz-touch{(selected ? " is-active" : null)}")"
-                                       @onmouseenter="() => OnTabPrewarmAsync(tab)"
-                                       @onfocus="() => OnTabPrewarmAsync(tab)">
-                            <NoeIcon Name="@icon" Size="NoeSize.Sm" />
-                            <span class="noe-sidepane__tablabel" aria-hidden="true">@shortLabel</span>
-                            @if (tab == NoeSidePaneTab.Workers && ThreadCount > 0)
-                            {
-                                <span class="noe-sidepane__tabcount noe-botpage__toolbadge noe-num" aria-hidden="true">@(ThreadCount > 99 ? "99+" : ThreadCount)</span>
-                            }
-                        </BbTabsTrigger>
-                    </BbTooltipTrigger>
-                    @* The name is already under the icon; the tooltip only adds the longer one. *@
-                    @if (label != shortLabel)
-                    {
-                        <BbTooltipContent Class="noe-sidepane__tip">@label</BbTooltipContent>
-                    }
-                </BbTooltip>
-            }
-        </BbTabsList>
-        <div class="noe-sidepane__baractions">
-            <PaneFullButton @bind-Full="_full" />
-            @if (!_full)
-            {
-            <BbTooltip DelayDuration="400" Placement="PopoverPlacement.Bottom">
-                <BbTooltipTrigger AsChild>
-                    <BbButton Variant="ButtonVariant.Ghost" Size="ButtonSize.IconSmall" Class="noe-sidepane__expand noe-blz-touch"
-                              aria-pressed="@(_expanded ? "true" : "false")" AriaLabel="@(_expanded ? "Restore side pane width" : "Expand side pane")"
-                              OnClick="ToggleExpanded">
-                        <NoeIcon Name="@(_expanded ? "minimize-2" : "maximize-2")" Size="NoeSize.Sm" />
-                    </BbButton>
-                </BbTooltipTrigger>
-                <BbTooltipContent Class="noe-sidepane__tip">@(_expanded ? "Restore width" : "Expand pane")</BbTooltipContent>
-            </BbTooltip>
-            }
-            <BbTooltip DelayDuration="400" Placement="PopoverPlacement.Bottom">
-                <BbTooltipTrigger AsChild>
-                    <BbButton Variant="ButtonVariant.Ghost" Size="ButtonSize.IconSmall" Class="noe-sidepane__close noe-blz-touch" AriaLabel="Close side pane"
-                              OnClick="ClosePane">
-                        <NoeIcon Name="x" Size="NoeSize.Sm" />
-                    </BbButton>
-                </BbTooltipTrigger>
-                <BbTooltipContent Class="noe-sidepane__tip">Close <BbKbd>Esc</BbKbd></BbTooltipContent>
-            </BbTooltip>
-        </div>
-    </div>
-    <BbTabsContent Value="@TabKey(Tab)" id="noe-sp-panel" aria-labelledby="@($"noe-sp-tab-{Tab}")" Class="noe-sidepane__panel">
-        @switch (Tab)
-        {
-            case NoeSidePaneTab.Checklist:
-                <MissionChecklistDrawer Docked="true" Expanded="true" />
-                break;
-
-            case NoeSidePaneTab.Code:
-                var live = Optional<INoeProjectFileService>() is Noe.Web.Blazor.Adapters.LiveProjectFileService;
-                <CodeWorkspace Files="Files" Documents="State.OpenDocuments" Active="CodeDocument" Changed="State.ChangedFiles" DraftPrefix="@($"{State.ProjectScope}|")"
-                               OnOpen="OpenTabAsync" OnClose="CloseFileAsync" OnCreate="CreateFile" OnSave="SaveFileAsync" ReadOnlyNote="ReadOnlyNote"
-                               OnRefresh="@(live ? EventCallback.Factory.Create(this, RefreshFilesAsync) : default)" Refreshing="_refreshingFiles"
-                               Search="@(live ? SearchView : null)" />
-                break;
-
-            case NoeSidePaneTab.Diffs:
-                var hasGit = Optional<INoeProjectGitService>() is not null;
-                @if (hasGit)
+        <div class="noe-sidepane__bar">
+            <BbTabsList Class="noe-sidepane__tabs" aria-label="Side pane">
+                @foreach (var (tab, label, shortLabel, icon) in Tabs)
                 {
-                    <ProjectGitPanel />
-                }
-                @if (Detail?.DiffFiles is { Count: > 0 } diffs)
-                {
-                    @if (hasGit)
-                    {
-                        <h3 class="noe-upnext__title noe-diffs__title noe-sp-sectiontitle"><NoeIcon Name="file-diff" Size="NoeSize.Xs" />Review diffs</h3>
-                    }
-                    var file = diffs.FirstOrDefault(d => d.Path == _diffPath) ?? diffs[0];
-                    var (original, modified) = NoeDiffText.Reconstruct(file);
-                    <div class="noe-diffs">
-                        <ul class="noe-diffs__files" role="list">
-                            @foreach (var diff in diffs)
-                            {
-                                <li>
-                                    <button type="button" class="noe-diffs__file noe-blz-mono @(diff.Path == file.Path ? "is-active" : null)" title="@diff.Path"
-                                            aria-current="@(diff.Path == file.Path ? "true" : null)" @onclick="() => _diffPath = diff.Path">
-                                        <NoeIcon Name="@FileIcon(diff.Path)" Size="NoeSize.Xs" Class="noe-diffs__fileicon" />
-                                        <span class="noe-diffs__path">@diff.Path</span>
-                                        <span class="noe-diffs__stat noe-num"><span class="noe-blz-diffstat__add">+@diff.Additions</span> <span class="noe-blz-diffstat__del">−@diff.Deletions</span></span>
-                                    </button>
-                                </li>
-                            }
-                        </ul>
-                        <NoeMonacoDiffEditor Original="@original" Modified="@modified" Language="@NoeLanguages.FromPath(file.Path)" Path="@file.Path"
-                                             Additions="file.Additions" Deletions="file.Deletions" Height="calc(100dvh - 360px)" />
-                        @if (file.Findings.Count > 0)
-                        {
-                            <section class="noe-findings" aria-label="Review findings">
-                                <h3 class="noe-upnext__title noe-sp-sectiontitle"><NoeIcon Name="scan-search" Size="NoeSize.Xs" />Findings
-                                    <BbBadge Variant="BadgeVariant.Secondary" Class="noe-sp-count noe-num">@file.Findings.Count</BbBadge></h3>
-                                @foreach (var finding in file.Findings)
+                    var selected = tab == Tab;
+                    <BbTooltip @key="tab" Placement="PopoverPlacement.Bottom" DelayDuration="400">
+                        <BbTooltipTrigger Focusable="false" Class="noe-sidepane__tipwrap">
+                            <BbTabsTrigger Value="@TabKey(tab)" id="@($"noe-sp-tab-{tab}")" aria-controls="noe-sp-panel" aria-label="@label"
+                                           Class="@($"noe-sidepane__tab noe-blz-touch{(selected ? " is-active" : null)}")"
+                                           @onmouseenter="() => OnTabPrewarmAsync(tab)"
+                                           @onfocus="() => OnTabPrewarmAsync(tab)">
+                                <NoeIcon Name="@icon" Size="NoeSize.Sm" />
+                                <span class="noe-sidepane__tablabel" aria-hidden="true">@shortLabel</span>
+                                @if (tab == NoeSidePaneTab.Workers && ThreadCount > 0)
                                 {
-                                    <article class="noe-finding" data-severity="@finding.Severity.ToString().ToLowerInvariant()" data-triage="@finding.Triage.ToString().ToLowerInvariant()">
-                                        <header>
-                                            <BbBadge Variant="@SeverityBadge(finding.Severity.ToString())" Class="noe-finding__sev"><NoeIcon Name="@SeverityIcon(finding.Severity.ToString())" Size="NoeSize.Xs" />@finding.Severity</BbBadge>
-                                            <span class="noe-finding__loc noe-blz-mono" title="@($"{finding.FilePath}:{finding.LineNumber}")">@finding.FilePath:@finding.LineNumber</span>
-                                            <BbBadge Variant="BadgeVariant.Outline" Class="noe-finding__triage">@finding.Triage</BbBadge>
-                                        </header>
-                                        <strong class="noe-finding__title">@finding.Title</strong>
-                                        <NoeMarkdownCodeView Markdown="@finding.Body" />
-                                        <BbButton Variant="ButtonVariant.Outline" Size="ButtonSize.Small" Class="noe-finding__fix noe-blz-touch"
-                                                  Loading="@(_asking == FindingKey(finding))" OnClick="() => AskFixAsync(finding)"><NoeIcon Name="bot" Size="NoeSize.Xs" />Ask the bot to fix</BbButton>
-                                    </article>
+                                    <span class="noe-sidepane__tabcount noe-botpage__toolbadge noe-num" aria-hidden="true">@(ThreadCount > 99 ? "99+" : ThreadCount)</span>
                                 }
-                            </section>
+                            </BbTabsTrigger>
+                        </BbTooltipTrigger>
+                        @* The name is already under the icon; the tooltip only adds the longer one. *@
+                        @if (label != shortLabel)
+                        {
+                            <BbTooltipContent Class="noe-sidepane__tip">@label</BbTooltipContent>
                         }
-                    </div>
+                    </BbTooltip>
                 }
-                else if (!hasGit)
+            </BbTabsList>
+            <div class="noe-sidepane__baractions">
+                <PaneFullButton @bind-Full="_full" />
+                @if (!_full)
                 {
-                    <BbEmpty Size="EmptySize.Small" Class="noe-sp-empty" Title="No diffs yet"
-                             Description="Changes from workers appear here for review.">
-                        <Icon><NoeIcon Name="git-pull-request" /></Icon>
-                    </BbEmpty>
+                    <BbTooltip DelayDuration="400" Placement="PopoverPlacement.Bottom">
+                        <BbTooltipTrigger AsChild>
+                            <BbButton Variant="ButtonVariant.Ghost" Size="ButtonSize.IconSmall" Class="noe-sidepane__expand noe-blz-touch"
+                                      aria-pressed="@(_expanded ? "true" : "false")" AriaLabel="@(_expanded ? "Restore side pane width" : "Expand side pane")"
+                                      OnClick="ToggleExpanded">
+                                <NoeIcon Name="@(_expanded ? "minimize-2" : "maximize-2")" Size="NoeSize.Sm" />
+                            </BbButton>
+                        </BbTooltipTrigger>
+                        <BbTooltipContent Class="noe-sidepane__tip">@(_expanded ? "Restore width" : "Expand pane")</BbTooltipContent>
+                    </BbTooltip>
                 }
-                break;
-
-            case NoeSidePaneTab.Workers when State.FocusedProject is { } project:
-                <AgentsWorkspace Project="project.ProjectId" Selected="@SelectedWorkerThreadId" BackHref="@($"/p/{Uri.EscapeDataString(project.Slug)}")"
-                                 Href="@(static a => NoeThreadArrangement.ThreadHref(a.ProjectSlug, a.ThreadId))" />
-                break;
-
-            case NoeSidePaneTab.Terminal:
-                @* Kept mounted below so switching side-pane tabs preserves running shells and switches back instantly. *@
-                break;
-
-            case NoeSidePaneTab.Soul:
-                <SoulEditor />
-                break;
-
-            case NoeSidePaneTab.Routines:
-                <RoutinesWorkspace />
-                break;
-        }
-        @if (_terminalMounted || Tab == NoeSidePaneTab.Terminal)
-        {
-            <div class="noe-sidepane__termkeep" hidden="@(Tab != NoeSidePaneTab.Terminal)">
-                <TerminalWorkspace @key="@($"{Detail?.Terminal?.SandboxId.Value}/{Detail?.Terminal?.PtyId}")"
-                                   Terminal="Detail?.Terminal" Previews="Detail?.Previews"
-                                   Active="@(Open && Tab == NoeSidePaneTab.Terminal)" />
+                <BbTooltip DelayDuration="400" Placement="PopoverPlacement.Bottom">
+                    <BbTooltipTrigger AsChild>
+                        <BbButton Variant="ButtonVariant.Ghost" Size="ButtonSize.IconSmall" Class="noe-sidepane__close noe-blz-touch" AriaLabel="Close side pane"
+                                  OnClick="ClosePane">
+                            <NoeIcon Name="x" Size="NoeSize.Sm" />
+                        </BbButton>
+                    </BbTooltipTrigger>
+                    <BbTooltipContent Class="noe-sidepane__tip">Close <BbKbd>Esc</BbKbd></BbTooltipContent>
+                </BbTooltip>
             </div>
-        }
-    </BbTabsContent>
+        </div>
+        <BbTabsContent Value="@TabKey(Tab)" id="noe-sp-panel" aria-labelledby="@($"noe-sp-tab-{Tab}")" Class="noe-sidepane__panel">
+            @switch (Tab)
+            {
+                case NoeSidePaneTab.Checklist:
+                    <MissionChecklistDrawer Docked="true" Expanded="true" />
+                    break;
+
+                case NoeSidePaneTab.Code:
+                    var live = Optional<INoeProjectFileService>() is Noe.Web.Blazor.Adapters.LiveProjectFileService;
+                    <CodeWorkspace Files="Files" Documents="State.OpenDocuments" Active="CodeDocument" Changed="State.ChangedFiles" DraftPrefix="@($"{State.ProjectScope}|")"
+                                   OnOpen="OpenTabAsync" OnClose="CloseFileAsync" OnCreate="CreateFile" OnSave="SaveFileAsync" ReadOnlyNote="ReadOnlyNote"
+                                   OnRefresh="@(live ? EventCallback.Factory.Create(this, RefreshFilesAsync) : default)" Refreshing="_refreshingFiles"
+                                   Search="@(live ? SearchView : null)" />
+                    break;
+
+                case NoeSidePaneTab.Diffs:
+                    <SidePaneDiffsTab Detail="Detail" />
+                    break;
+
+                case NoeSidePaneTab.Workers when State.FocusedProject is { } project:
+                    <AgentsWorkspace Project="project.ProjectId" Selected="@SelectedWorkerThreadId" BackHref="@($"/p/{Uri.EscapeDataString(project.Slug)}")"
+                                     Href="@(static a => NoeThreadArrangement.ThreadHref(a.ProjectSlug, a.ThreadId))" />
+                    break;
+
+                case NoeSidePaneTab.Terminal:
+                    @* Kept mounted below so switching side-pane tabs preserves running shells and switches back instantly. *@
+                    break;
+
+                case NoeSidePaneTab.Soul:
+                    <SoulEditor />
+                    break;
+
+                case NoeSidePaneTab.Routines:
+                    <RoutinesWorkspace />
+                    break;
+            }
+            @if (_terminalMounted || Tab == NoeSidePaneTab.Terminal)
+            {
+                <div class="noe-sidepane__termkeep" hidden="@(Tab != NoeSidePaneTab.Terminal)">
+                    <TerminalWorkspace @key="@($"{Detail?.Terminal?.SandboxId.Value}/{Detail?.Terminal?.PtyId}")"
+                                       Terminal="Detail?.Terminal" Previews="Detail?.Previews"
+                                       Active="@(Open && Tab == NoeSidePaneTab.Terminal)" />
+                </div>
+            }
+        </BbTabsContent>
     </BbTabs>
 </aside>
 
 @code {
-    /// <summary>
-    /// The pane's tools with their convention icons (checklist list-checks, files files, PR git-pull-request, branch
-    /// git-branch, terminal terminal, soul brain, routines calendar-clock). Other launchers (Panels menu, phone tools
-    /// sheet, Demo panel) can read <see cref="TabIcon"/> so every entry point shows the same icon.
-    /// </summary>
-    internal static readonly (NoeSidePaneTab Tab, string Label, string ShortLabel, string Icon)[] Tabs =
-    [
-        (NoeSidePaneTab.Checklist, "Checklist", "Checklist", "list-checks"),
-        (NoeSidePaneTab.Code, "Code / Drive", "Code", "file-code"),
-        (NoeSidePaneTab.Diffs, "Diffs", "Diffs", "file-diff"),
-        (NoeSidePaneTab.Workers, "Agents", "Agents", "cpu"),
-        (NoeSidePaneTab.Terminal, "Terminal", "Terminal", "terminal"),
-        (NoeSidePaneTab.Soul, "Soul & Rules", "Soul", "brain"),
-        (NoeSidePaneTab.Routines, "Routines & Skills", "Routines", "calendar-clock")
-    ];
-
-    internal static string TabIcon(NoeSidePaneTab tab)
-    {
-        foreach (var entry in Tabs)
-        {
-            if (entry.Tab == tab)
-                return entry.Icon;
-        }
-
-        return "panel-right";
-    }
-
-    /// <summary>File-type icon for drive rows, diff files and search hits.</summary>
-    internal static string FileIcon(string path)
-    {
-        var slash = path.LastIndexOf('/');
-        var name = slash >= 0 ? path[(slash + 1)..] : path;
-        var dot = name.LastIndexOf('.');
-        var ext = dot >= 0 ? name[(dot + 1)..].ToLowerInvariant() : string.Empty;
-        return ext switch
-        {
-            "" => "file",
-            "md" or "mdx" or "txt" or "rst" or "adoc" => "file-text",
-            "json" or "jsonc" or "json5" => "file-json",
-            "yaml" or "yml" or "toml" or "ini" or "env" or "editorconfig" or "config" or "props" or "targets" or "csproj" or "fsproj" or "sln" or "slnx" => "file-cog",
-            "png" or "jpg" or "jpeg" or "gif" or "svg" or "webp" or "ico" or "avif" => "file-image",
-            "sh" or "bash" or "zsh" or "fish" or "ps1" or "cmd" or "bat" => "file-terminal",
-            "lock" => "file-lock",
-            "csv" or "tsv" or "xlsx" => "file-spreadsheet",
-            "zip" or "gz" or "tgz" or "tar" or "7z" => "file-archive",
-            "pem" or "key" or "crt" => "file-key",
-            _ => "file-code"
-        };
-    }
-
-    private static readonly IReadOnlySet<NoeStateArea> Areas = new HashSet<NoeStateArea>
-    {
-        NoeStateArea.Editor, NoeStateArea.Navigation, NoeStateArea.Workboard
-    };
-
-    private SeededSidePaneDetail? _detail;
-    private long _fileLoad;
-    private bool _disposed;
-    private ThreadId? _detailFor;
-    private IReadOnlyList<string>? _files;
-    private string? _diffPath;
-    private bool _expanded;
-    private bool _full;
-    private bool _terminalMounted;
-    private bool _terminalWarmed;
-    private bool _refreshingFiles;
-    /// <summary>Project whose first file was opened automatically; closing every tab afterwards leaves the editor empty.</summary>
-    private string? _firstFileFor;
-    /// <summary>Finding or thread the bot is being asked about: its button shows a spinner until the message is sent.</summary>
-    private string? _asking;
-
-    [Parameter] public NoeSidePaneTab? InitialTab { get; set; }
-    [Parameter] public int ThreadCount { get; set; }
-    [Parameter] public string? SelectedWorkerThreadId { get; set; }
-    [Parameter] public bool ForceOpen { get; set; }
-
-    protected override IReadOnlySet<NoeStateArea>? ObservedAreas => Areas;
-
-    private NoeSidePaneTab Tab => State.IsSidePaneOpen || InitialTab is null ? State.SidePaneTab : InitialTab.Value;
-    private bool Open => ForceOpen || State.IsSidePaneOpen;
-    private SeededSidePaneDetail? Detail => _detail;
-
-    private IReadOnlyList<string> Files => _files
-        ?? State.ChangedFiles.Concat(_detail?.DriveDocs.Select(static d => d.Path) ?? []).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray();
-
-    /// <summary>The code editor's file. Instructions opened from a chat belong to the Soul tool.</summary>
-    private NoeEditorDocument? CodeDocument => State.ActiveDocument is { Origin: not "soul" } doc ? doc : State.OpenDocuments.LastOrDefault();
-
     private RenderFragment SearchView => __builder =>
     {
         <ProjectContentSearch @key="State.ProjectScope" OpenHit="hit => OpenFileAsync(hit.Path, hit.Line)" AppState="State" />
     };
-
-    private static string? ReadOnlyNote(NoeEditorDocument doc) =>
-        doc.SourceLines is not null ? "Changed lines only" : IsBotFile(doc.Path) ? "Written by the bot" : null;
-
-    private void ToggleExpanded() => _expanded = !_expanded;
-
-    private Task OpenTabAsync(string path) =>
-        State.OpenDocuments.FirstOrDefault(d => d.Path == path) is { Origin: "chat" } snippet ? Show(snippet) : OpenFileAsync(path);
-
-    private Task CloseFileAsync(string path) => State.CloseDocument(path) is { Origin: "drive" } next ? OpenFileAsync(next.Path) : Task.CompletedTask;
-
-    private Task Show(NoeEditorDocument doc)
-    {
-        State.OpenInEditor(doc);
-        return Task.CompletedTask;
-    }
-
-    protected override async Task OnParametersSetAsync()
-    {
-        await LoadDetailAsync();
-        if (Tab == NoeSidePaneTab.Terminal)
-            _terminalMounted = true;
-
-        await EnsureInitialCodeFileAsync();
-    }
-
-    protected override async Task OnStateChangedAsync(NoeStateChange change)
-    {
-        if (change.Area == NoeStateArea.Navigation)
-        {
-            await LoadDetailAsync();
-        }
-
-        if (change.Area is NoeStateArea.Navigation or NoeStateArea.Editor)
-        {
-            await EnsureInitialCodeFileAsync();
-        }
-    }
-
-    private async Task EnsureInitialCodeFileAsync()
-    {
-        if (!_disposed && Tab == NoeSidePaneTab.Code && _firstFileFor != State.ProjectScope && CodeDocument is null && Files is { Count: > 0 } files)
-        {
-            _firstFileFor = State.ProjectScope;
-            // Prefer a changed source file over the alphabetically first project note.
-            var changed = State.ChangedFiles.FirstOrDefault(f => files.Contains(f) && IsSource(f));
-            await OpenFileAsync(changed ?? files.FirstOrDefault(IsSource) ?? files[0]);
-        }
-
-        static bool IsSource(string path) => NoeLanguages.FromPath(path) is not ("markdown" or "plaintext");
-    }
-
-    private async Task LoadDetailAsync()
-    {
-        if (State.FocusedProject is not { } project || _detailFor == project.BotThreadId)
-            return;
-
-        _detailFor = project.BotThreadId;
-        _terminalMounted = Tab == NoeSidePaneTab.Terminal;
-        _files = null;
-        if (Optional<INoeRichProjectionReader>() is { } rich)
-        {
-            try
-            {
-                // The live reader runs git and loads whole documents, so keep it off the circuit's dispatcher.
-                var detail = await Task.Run(() => rich.GetSidePaneDetail(project.BotThreadId));
-                if (_disposed || _detailFor != project.BotThreadId)
-                    return;
-                _detail = detail;
-            }
-            catch (Exception ex) when (ex is InvalidOperationException or KeyNotFoundException or IOException or System.Data.Common.DbException)
-            {
-                if (_disposed || _detailFor != project.BotThreadId)
-                    return;
-                _detail = null;
-            }
-        }
-
-        if (State.Viewer is { } viewer && Optional<INoeProjectFileService>() is { } files)
-        {
-            try
-            {
-                var paths = await files.ListFilesAsync(viewer, project.ProjectId);
-                if (!_disposed && _detailFor == project.BotThreadId)
-                    _files = paths;
-            }
-            catch (Exception ex) when (ex is InvalidOperationException or IOException or UnauthorizedAccessException or System.Data.Common.DbException)
-            {
-                if (_detailFor == project.BotThreadId)
-                    _files = null;
-            }
-        }
-    }
-
-    private void ClosePane()
-    {
-        FocusBotRoot();
-        State.CloseSidePane();
-    }
-
-    private void FocusBotRoot()
-    {
-        if (SelectedWorkerThreadId is not null && Nav is { } nav && State.FocusedProject is { } project)
-            nav.NavigateTo($"/p/{project.Slug}");
-    }
-
-    private static bool IsBotFile(string path) => path.StartsWith(
-        Noe.Web.Blazor.Adapters.LiveProjectFileService.BotFilesAlias + "/", StringComparison.Ordinal);
-
-    private async Task RefreshFilesAsync()
-    {
-        if (_refreshingFiles)
-            return;
-        _refreshingFiles = true;
-        try
-        {
-            _detailFor = null;
-            await LoadDetailAsync();
-        }
-        finally
-        {
-            _refreshingFiles = false;
-        }
-    }
-
-    private static string TabKey(NoeSidePaneTab tab) => tab.ToString().ToLowerInvariant();
-
-    private void SelectTab(string key)
-    {
-        if (Enum.TryParse<NoeSidePaneTab>(key, ignoreCase: true, out var tab))
-        {
-            if (tab == NoeSidePaneTab.Terminal)
-                _terminalMounted = true;
-            State.OpenSidePane(tab);
-        }
-    }
-
-    private Task OnTabPrewarmAsync(NoeSidePaneTab tab)
-    {
-        if (tab != NoeSidePaneTab.Terminal || _terminalWarmed || _disposed)
-            return Task.CompletedTask;
-        _terminalWarmed = true;
-        return InvokeModuleVoidAsync("/js/noe-terminal.js", "warm");
-    }
-
-    /// <summary>Severity icon: critical octagon-alert, high circle-alert, medium triangle-alert, low / info info.</summary>
-    internal static string SeverityIcon(string severity) => severity.ToLowerInvariant() switch
-    {
-        "critical" => "octagon-alert",
-        "high" => "circle-alert",
-        "medium" => "triangle-alert",
-        _ => "info"
-    };
-
-    private static BadgeVariant SeverityBadge(string severity) => severity.ToLowerInvariant() switch
-    {
-        "critical" or "high" => BadgeVariant.SoftDestructive,
-        "medium" => BadgeVariant.SoftWarning,
-        _ => BadgeVariant.SoftInfo
-    };
-
-    private static string FindingKey(SeededReviewFinding finding) => $"finding:{finding.FilePath}:{finding.LineNumber}:{finding.Title}";
-
-    private async Task AskAsync(string key, string message)
-    {
-        if (_asking is not null)
-            return;
-        _asking = key;
-        try
-        {
-            await State.SendMessageAsync(message);
-        }
-        finally
-        {
-            _asking = null;
-        }
-    }
-
-    private async Task OpenFileAsync(string path, int? line = null)
-    {
-        var load = ++_fileLoad;
-        var scope = State.ProjectScope;
-        string? content = null;
-        if (State.Viewer is { } viewer && State.FocusedProject is { } project && Optional<INoeProjectFileService>() is { } files)
-            content = await files.ReadFileAsync(viewer, project.ProjectId, path);
-        if (_disposed || load != _fileLoad || scope != State.ProjectScope)
-            return;
-        if (content is null && IsBotFile(path))
-        {
-            State.ShowToast("warning", "Bot file unavailable", "Refresh the file list and try again.");
-            return;
-        }
-        content ??= _detail?.DriveDocs.FirstOrDefault(d => d.Path == path)?.PreviewMarkdown;
-        if (content is null && _detail?.DiffFiles.FirstOrDefault(d => d.Path == path) is { } diff)
-        {
-            // A diff is an excerpt, never a safe replacement for the full file.
-            var lines = diff.Hunks.SelectMany(hunk => hunk.Lines.Where(l => l.Kind != '-')
-                .Select(l => l.NewLine).Prepend(null)).Skip(1).ToArray();
-            State.OpenInEditor(new NoeEditorDocument(path, NoeLanguages.FromPath(path),
-                NoeDiffText.Reconstruct(diff).Modified.TrimEnd('\n'), "diff", lines));
-            return;
-        }
-        content ??= string.Empty;
-        State.OpenInEditor(new NoeEditorDocument(path, NoeLanguages.FromPath(path), content, "drive", Line: line));
-    }
-
-    private void CreateFile(string path)
-    {
-        if (IsBotFile(path))
-            return;
-        ++_fileLoad;
-        _files = [.. Files.Append(path).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal)];
-        State.OpenInEditor(new NoeEditorDocument(path, NoeLanguages.FromPath(path), string.Empty, "drive"));
-    }
-
-    private async Task<bool> SaveFileAsync(string content)
-    {
-        if (_disposed || CodeDocument is not { } doc || ReadOnlyNote(doc) is not null)
-            return false;
-        if (State.Viewer is not { } viewer || State.FocusedProject is not { } project || Optional<INoeProjectFileService>() is not { } files)
-        {
-            State.ShowToast("warning", "File not saved", "File storage isn't enabled on this host.");
-            return false;
-        }
-
-        var ok = await files.WriteFileAsync(viewer, project.ProjectId, doc.Path, content);
-        if (_disposed || !ReferenceEquals(CodeDocument, doc))
-            return false;
-        State.ShowToast(ok ? "success" : "error", ok ? "Saved" : "Save failed", doc.Path);
-        if (ok)
-        {
-            State.OpenInEditor(doc with { Content = content, Line = null });
-        }
-        return ok;
-    }
-
-    protected override ValueTask DisposeCoreAsync()
-    {
-        _disposed = true;
-        return ValueTask.CompletedTask;
-    }
-
-    private Task AskFixAsync(SeededReviewFinding finding) =>
-        AskAsync(FindingKey(finding), $"Please fix the review finding “{finding.Title}” in `{finding.FilePath}:{finding.LineNumber}`.");
 }

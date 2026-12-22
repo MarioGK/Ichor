@@ -20,6 +20,13 @@ public enum NativeCliKind
 /// </summary>
 public sealed class NativeCliAccountHomes
 {
+    private static readonly string[] DefaultAntigravityInherited =
+    [
+        "PATH", "LANG", "LC_ALL", "LC_CTYPE", "TZ", "SSL_CERT_FILE", "SSL_CERT_DIR", "NODE_EXTRA_CA_CERTS",
+        "HTTPS_PROXY", "HTTP_PROXY", "NO_PROXY", "https_proxy", "http_proxy", "no_proxy",
+        "TMPDIR", "TMP", "TEMP", "SystemRoot", "SYSTEMROOT", "WINDIR",
+    ];
+
     private readonly Func<WorkspaceId, string> _workspaceRoot;
 
     /// <summary>Homes under the native agent store's workspace folders.</summary>
@@ -106,12 +113,29 @@ public sealed class NativeCliAccountHomes
         }
     }
 
-    // Avoid shared desktop keyrings and inherited application-default credentials.
-    internal static void BuildAntigravityEnvironment(IDictionary<string, string?> env, string home)
+    // Avoid shared desktop keyrings and inherited application-default credentials while preserving
+    // allowlisted proxy, temp, locale, and TLS certificate variables.
+    internal static void BuildAntigravityEnvironment(IDictionary<string, string?> env, string home, NativeCliOptions? options = null)
     {
+        var inherited = options?.InheritedEnvironment ?? DefaultAntigravityInherited;
+        var lookup = options?.EnvironmentLookup ?? Environment.GetEnvironmentVariable;
+        env.TryGetValue("TMPDIR", out var existingTmpDir);
+        env.TryGetValue("TMP", out var existingTmp);
+        env.TryGetValue("TEMP", out var existingTemp);
+
         env.Clear();
-        foreach (var name in new[] { "PATH", "LANG", "LC_ALL", "SSL_CERT_FILE", "SSL_CERT_DIR", "SystemRoot" })
-            if (Environment.GetEnvironmentVariable(name) is { Length: > 0 } value) env[name] = value;
+        foreach (var name in inherited)
+        {
+            if (lookup(name) is { Length: > 0 } value)
+            {
+                env[name] = value;
+            }
+        }
+
+        if (!string.IsNullOrEmpty(existingTmpDir)) env["TMPDIR"] = existingTmpDir;
+        if (!string.IsNullOrEmpty(existingTmp)) env["TMP"] = existingTmp;
+        if (!string.IsNullOrEmpty(existingTemp)) env["TEMP"] = existingTemp;
+
         env["HOME"] = home;
         env["USERPROFILE"] = home;
         env["XDG_CONFIG_HOME"] = Path.Combine(home, ".config");
@@ -121,10 +145,10 @@ public sealed class NativeCliAccountHomes
         env["NO_COLOR"] = "1";
     }
 
-    internal bool AntigravitySignedIn(string executable, WorkspaceId workspace, string? accountId = null) =>
-        AntigravitySignedInAt(executable, Home(workspace, NativeCliKind.Antigravity, accountId));
+    internal bool AntigravitySignedIn(string executable, WorkspaceId workspace, string? accountId = null, NativeCliOptions? options = null) =>
+        AntigravitySignedInAt(executable, Home(workspace, NativeCliKind.Antigravity, accountId), options);
 
-    internal static bool AntigravitySignedInAt(string executable, string home)
+    internal static bool AntigravitySignedInAt(string executable, string home, NativeCliOptions? options = null)
     {
         if (!Directory.Exists(home) || new DirectoryInfo(home).Attributes.HasFlag(FileAttributes.ReparsePoint))
             return false;
@@ -133,10 +157,12 @@ public sealed class NativeCliAccountHomes
             var start = new ProcessStartInfo(executable)
             {
                 WorkingDirectory = home,
-                UseShellExecute = false, CreateNoWindow = true,
-                RedirectStandardOutput = true, RedirectStandardError = true,
+                UseShellExecute = false,
+                CreateNoWindow = true,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
             };
-            NativeCliAccountHomes.BuildAntigravityEnvironment(start.Environment, home);
+            BuildAntigravityEnvironment(start.Environment, home, options);
             start.ArgumentList.Add("login");
             start.ArgumentList.Add("--status");
             using var process = Process.Start(start);
@@ -150,8 +176,9 @@ public sealed class NativeCliAccountHomes
                 Task.WhenAll(stdout, stderr).WaitAsync(TimeSpan.FromSeconds(2)).GetAwaiter().GetResult();
                 return process.ExitCode == 0;
             }
-            try { process.Kill(entireProcessTree: true); }
-            catch (InvalidOperationException) { }
+            NativeCliProcessRunner.Kill(process);
+            _ = stdout.ContinueWith(static t => _ = t.Exception, TaskContinuationOptions.OnlyOnFaulted);
+            _ = stderr.ContinueWith(static t => _ = t.Exception, TaskContinuationOptions.OnlyOnFaulted);
             return false;
         }
         catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or IOException or TimeoutException or NoeModelException)

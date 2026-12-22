@@ -124,10 +124,10 @@ internal static class SandboxPlacementScorer
                 ? activeForSandbox
                 : [];
 
-            if (!IsTrustGroupAllowedForSandbox(request, candidate, poolConfig, sandboxReservations))
+            if (!PlacementTrustGroupFilter.IsTrustGroupAllowedForSandbox(request, candidate, poolConfig, sandboxReservations))
                 continue;
 
-            if (!TryEvaluateCapacity(
+            if (!PlacementCapacityEvaluator.TryEvaluateCapacity(
                     request,
                     options,
                     candidate.Metrics,
@@ -369,6 +369,70 @@ internal static class SandboxPlacementScorer
         }
     }
 
+    internal static bool IsTrustGroupAllowedForSandbox(
+        ReservationRequest request,
+        SandboxPlacementCandidate candidate,
+        SandboxPoolConfig? poolConfig,
+        IReadOnlyList<StoredPlacementReservation> activeReservations) =>
+        PlacementTrustGroupFilter.IsTrustGroupAllowedForSandbox(request, candidate, poolConfig, activeReservations);
+
+    /// <summary>
+    /// Revalidates candidate capacity (slots, RAM, disk) with overflow-safe arithmetic and trust-group isolation
+    /// against fresh active reservations read inside a committing store transaction (R-REVPN H3, M15).
+    /// </summary>
+    internal static bool CanCommitAgainstActiveReservations(
+        SandboxReservation incoming,
+        PlacementCommitConstraints? constraints,
+        IReadOnlyList<SandboxReservation> activeReservations)
+    {
+        if (incoming.TurnSlots <= 0 ||
+            incoming.EstimatedRamMb < 0 ||
+            incoming.EstimatedDiskGrowthGiB < 0d ||
+            !double.IsFinite(incoming.EstimatedDiskGrowthGiB))
+        {
+            return false;
+        }
+
+        bool guestUidIsolation = constraints?.GuestSupportsUnixUidIsolation ?? false;
+        string targetTag = incoming.SandboxId is { } sbxId
+            ? $"sandbox:{sbxId.Value}"
+            : incoming.HostPeerId is { } peerId
+                ? $"byo:{peerId.Value}"
+                : "target";
+
+        if (!PlacementTrustGroupFilter.EvaluateTrustGroupConstraints(
+                incoming.ProjectId,
+                incoming.TrustGroup,
+                guestUidIsolation,
+                constraints?.AllowedTrustGroups,
+                constraints?.HostedProjects,
+                activeReservations,
+                targetTag))
+        {
+            return false;
+        }
+
+        if (constraints is null)
+            return true;
+
+        return PlacementCapacityEvaluator.TryEvaluateCapacityCore(
+            requestTurnSlots: incoming.TurnSlots,
+            requestEstimatedRamMb: incoming.EstimatedRamMb,
+            requestEstimatedDiskGrowthGiB: incoming.EstimatedDiskGrowthGiB,
+            maxTurnSlots: constraints.MaxTurnSlots,
+            activeTurnSlots: constraints.ActiveTurnSlots,
+            hostReportedReservedTurnSlots: constraints.HostReportedReservedTurnSlots,
+            totalRamMb: constraints.TotalRamMb,
+            memoryUtilizationPercent: constraints.MemoryUtilizationPercent,
+            maxMemoryUtilizationPercent: constraints.MaxMemoryUtilizationPercent,
+            diskGb: constraints.DiskGb,
+            freeDiskGiB: constraints.FreeDiskGiB,
+            minFreeDiskGiB: constraints.MinFreeDiskGiB,
+            maxDiskUtilizationPercent: constraints.MaxDiskUtilizationPercent,
+            activeReservations: activeReservations,
+            out _);
+    }
+
     private static bool IsSandboxRuntimeCompatible(
         ReservationRequest request,
         SandboxPoolType requiredRuntime,
@@ -381,95 +445,6 @@ internal static class SandboxPlacementScorer
         }
 
         return candidate.Sandbox.RuntimeType == requiredRuntime;
-    }
-
-    /// <summary>
-    /// Enforces §7.6 trust-group isolation strictly via <see cref="TrustGroupPlacementRule"/>
-    /// against pool/sandbox trust-group membership, hosted projects, and active reservations.
-    /// </summary>
-    internal static bool IsTrustGroupAllowedForSandbox(
-        ReservationRequest request,
-        SandboxPlacementCandidate candidate,
-        SandboxPoolConfig? poolConfig,
-        IReadOnlyList<StoredPlacementReservation> activeReservations)
-    {
-        bool guestUidIsolation = candidate.SupportsUnixUidIsolation || (poolConfig?.SupportsUnixUidIsolation ?? false);
-        var allowedGroups = candidate.Sandbox.TrustGroups is { Count: > 0 }
-            ? candidate.Sandbox.TrustGroups
-            : poolConfig?.EffectiveTrustGroups;
-
-        return EvaluateTrustGroupConstraints(
-            request,
-            guestUidIsolation,
-            allowedGroups,
-            candidate.HostedProjects,
-            activeReservations,
-            $"sandbox:{candidate.Sandbox.SandboxId.Value}");
-    }
-
-    private static bool EvaluateTrustGroupConstraints(
-        ReservationRequest request,
-        bool guestUidIsolation,
-        IReadOnlyList<TrustGroup>? allowedGroups,
-        IReadOnlyList<HostedProjectOccupancy>? hostedProjects,
-        IReadOnlyList<StoredPlacementReservation> activeReservations,
-        string targetTag)
-    {
-        var incoming = new ProjectPlacementDescriptor(
-            ProjectId: request.ProjectId.Value,
-            IsPublicRepo: request.TrustGroup == TrustGroup.Public,
-            TrustGroup: null,
-            GuestSupportsUidIsolation: guestUidIsolation);
-
-        if (allowedGroups is { Count: > 0 })
-        {
-            if (!allowedGroups.Contains(request.TrustGroup))
-                return false;
-
-            if (!TrustGroupRules.IsPoolTrustGroupSetValid(allowedGroups, guestUidIsolation))
-                return false;
-
-            foreach (var group in allowedGroups)
-            {
-                var groupDescriptor = new ProjectPlacementDescriptor(
-                    ProjectId: $"{targetTag}:{group}",
-                    IsPublicRepo: group == TrustGroup.Public,
-                    TrustGroup: null,
-                    GuestSupportsUidIsolation: guestUidIsolation);
-
-                if (!TrustGroupPlacementRule.Evaluate(incoming, groupDescriptor, guestUidIsolation).IsAllowed)
-                    return false;
-            }
-        }
-
-        if (hostedProjects is { Count: > 0 })
-        {
-            foreach (var hosted in hostedProjects)
-            {
-                var hostedDescriptor = new ProjectPlacementDescriptor(
-                    ProjectId: hosted.ProjectId.Value,
-                    IsPublicRepo: hosted.TrustGroup == TrustGroup.Public,
-                    TrustGroup: hosted.ExplicitTrustGroupName,
-                    GuestSupportsUidIsolation: guestUidIsolation);
-
-                if (!TrustGroupPlacementRule.Evaluate(incoming, hostedDescriptor, guestUidIsolation).IsAllowed)
-                    return false;
-            }
-        }
-
-        foreach (var active in activeReservations)
-        {
-            var activeDescriptor = new ProjectPlacementDescriptor(
-                ProjectId: active.Reservation.ProjectId.Value,
-                IsPublicRepo: active.Reservation.TrustGroup == TrustGroup.Public,
-                TrustGroup: null,
-                GuestSupportsUidIsolation: guestUidIsolation);
-
-            if (!TrustGroupPlacementRule.Evaluate(incoming, activeDescriptor, guestUidIsolation).IsAllowed)
-                return false;
-        }
-
-        return true;
     }
 
     private static ScoredByoHost? SelectBestByoHost(
@@ -495,8 +470,9 @@ internal static class SandboxPlacementScorer
                 ? activeForHost
                 : [];
 
-            if (!EvaluateTrustGroupConstraints(
-                    request,
+            if (!PlacementTrustGroupFilter.EvaluateTrustGroupConstraints(
+                    request.ProjectId,
+                    request.TrustGroup,
                     host.SupportsUnixUidIsolation,
                     host.TrustGroups,
                     host.HostedProjects,
@@ -506,7 +482,7 @@ internal static class SandboxPlacementScorer
                 continue;
             }
 
-            if (!TryEvaluateCapacity(
+            if (!PlacementCapacityEvaluator.TryEvaluateCapacity(
                     request,
                     options,
                     host.Metrics,
@@ -568,249 +544,6 @@ internal static class SandboxPlacementScorer
         });
 
         return eligible[0];
-    }
-
-    /// <summary>
-    /// Revalidates candidate capacity (slots, RAM, disk) with overflow-safe arithmetic and trust-group isolation
-    /// against fresh active reservations read inside a committing store transaction (R-REVPN H3, M15).
-    /// </summary>
-    internal static bool CanCommitAgainstActiveReservations(
-        SandboxReservation incoming,
-        PlacementCommitConstraints? constraints,
-        IReadOnlyList<SandboxReservation> activeReservations)
-    {
-        if (incoming.TurnSlots <= 0 ||
-            incoming.EstimatedRamMb < 0 ||
-            incoming.EstimatedDiskGrowthGiB < 0d ||
-            !double.IsFinite(incoming.EstimatedDiskGrowthGiB))
-        {
-            return false;
-        }
-
-        bool guestUidIsolation = constraints?.GuestSupportsUnixUidIsolation ?? false;
-        string targetTag = incoming.SandboxId is { } sbxId
-            ? $"sandbox:{sbxId.Value}"
-            : incoming.HostPeerId is { } peerId
-                ? $"byo:{peerId.Value}"
-                : "target";
-
-        var incomingDescriptor = new ProjectPlacementDescriptor(
-            ProjectId: incoming.ProjectId.Value,
-            IsPublicRepo: incoming.TrustGroup == TrustGroup.Public,
-            TrustGroup: null,
-            GuestSupportsUidIsolation: guestUidIsolation);
-
-        if (constraints?.AllowedTrustGroups is { Count: > 0 } allowedGroups)
-        {
-            if (!allowedGroups.Contains(incoming.TrustGroup))
-                return false;
-
-            if (!TrustGroupRules.IsPoolTrustGroupSetValid(allowedGroups, guestUidIsolation))
-                return false;
-
-            foreach (var group in allowedGroups)
-            {
-                var groupDescriptor = new ProjectPlacementDescriptor(
-                    ProjectId: $"{targetTag}:{group}",
-                    IsPublicRepo: group == TrustGroup.Public,
-                    TrustGroup: null,
-                    GuestSupportsUidIsolation: guestUidIsolation);
-
-                if (!TrustGroupPlacementRule.Evaluate(incomingDescriptor, groupDescriptor, guestUidIsolation).IsAllowed)
-                    return false;
-            }
-        }
-
-        if (constraints?.HostedProjects is { Count: > 0 } hostedProjects)
-        {
-            foreach (var hosted in hostedProjects)
-            {
-                var hostedDescriptor = new ProjectPlacementDescriptor(
-                    ProjectId: hosted.ProjectId.Value,
-                    IsPublicRepo: hosted.TrustGroup == TrustGroup.Public,
-                    TrustGroup: hosted.ExplicitTrustGroupName,
-                    GuestSupportsUidIsolation: guestUidIsolation);
-
-                if (!TrustGroupPlacementRule.Evaluate(incomingDescriptor, hostedDescriptor, guestUidIsolation).IsAllowed)
-                    return false;
-            }
-        }
-
-        foreach (var active in activeReservations)
-        {
-            var activeDescriptor = new ProjectPlacementDescriptor(
-                ProjectId: active.ProjectId.Value,
-                IsPublicRepo: active.TrustGroup == TrustGroup.Public,
-                TrustGroup: null,
-                GuestSupportsUidIsolation: guestUidIsolation);
-
-            if (!TrustGroupPlacementRule.Evaluate(incomingDescriptor, activeDescriptor, guestUidIsolation).IsAllowed)
-                return false;
-        }
-
-        if (constraints is null)
-            return true;
-
-        return TryEvaluateCapacityCore(
-            requestTurnSlots: incoming.TurnSlots,
-            requestEstimatedRamMb: incoming.EstimatedRamMb,
-            requestEstimatedDiskGrowthGiB: incoming.EstimatedDiskGrowthGiB,
-            maxTurnSlots: constraints.MaxTurnSlots,
-            activeTurnSlots: constraints.ActiveTurnSlots,
-            hostReportedReservedTurnSlots: constraints.HostReportedReservedTurnSlots,
-            totalRamMb: constraints.TotalRamMb,
-            memoryUtilizationPercent: constraints.MemoryUtilizationPercent,
-            maxMemoryUtilizationPercent: constraints.MaxMemoryUtilizationPercent,
-            diskGb: constraints.DiskGb,
-            freeDiskGiB: constraints.FreeDiskGiB,
-            minFreeDiskGiB: constraints.MinFreeDiskGiB,
-            maxDiskUtilizationPercent: constraints.MaxDiskUtilizationPercent,
-            activeReservations: activeReservations,
-            out _);
-    }
-
-    private static bool TryEvaluateCapacity(
-        ReservationRequest request,
-        SandboxPlacementOptions options,
-        SandboxHostMetrics metrics,
-        SandboxShape shape,
-        int diskGb,
-        int? maxTurnSlotsOverride,
-        IReadOnlyList<StoredPlacementReservation> activeReservations,
-        out CapacityFit fit)
-    {
-        fit = default;
-
-        int effectiveVCpus = metrics.VCpus > 0 ? metrics.VCpus : shape.VCpus;
-        if (effectiveVCpus <= 0 || shape.MemoryGb <= 0)
-            return false;
-
-        long computedMaxTurns;
-        try
-        {
-            computedMaxTurns = maxTurnSlotsOverride ?? checked((long)effectiveVCpus * options.MaxTurnsPerVCpu);
-        }
-        catch (OverflowException)
-        {
-            return false;
-        }
-
-        if (computedMaxTurns <= 0 || computedMaxTurns > int.MaxValue)
-            return false;
-
-        double totalRamMb = shape.MemoryGb * 1024d;
-        var reservations = activeReservations.Count == 0
-            ? Array.Empty<SandboxReservation>()
-            : activeReservations.Select(static a => a.Reservation).ToArray();
-
-        return TryEvaluateCapacityCore(
-            requestTurnSlots: request.TurnSlots,
-            requestEstimatedRamMb: request.EstimatedRamMb,
-            requestEstimatedDiskGrowthGiB: request.EstimatedDiskGrowthGiB,
-            maxTurnSlots: (int)computedMaxTurns,
-            activeTurnSlots: metrics.ActiveTurnSlots,
-            hostReportedReservedTurnSlots: metrics.ReservedTurnSlots,
-            totalRamMb: totalRamMb,
-            memoryUtilizationPercent: metrics.MemoryUtilizationPercent,
-            maxMemoryUtilizationPercent: options.MaxMemoryUtilizationPercent,
-            diskGb: diskGb,
-            freeDiskGiB: metrics.FreeDiskGiB,
-            minFreeDiskGiB: options.MinFreeDiskGiB,
-            maxDiskUtilizationPercent: options.MaxDiskUtilizationPercent,
-            activeReservations: reservations,
-            out fit);
-    }
-
-    private static bool TryEvaluateCapacityCore(
-        int requestTurnSlots,
-        long requestEstimatedRamMb,
-        double requestEstimatedDiskGrowthGiB,
-        int maxTurnSlots,
-        int activeTurnSlots,
-        int hostReportedReservedTurnSlots,
-        double totalRamMb,
-        double memoryUtilizationPercent,
-        double maxMemoryUtilizationPercent,
-        int diskGb,
-        double freeDiskGiB,
-        double minFreeDiskGiB,
-        double maxDiskUtilizationPercent,
-        IReadOnlyList<SandboxReservation> activeReservations,
-        out CapacityFit fit)
-    {
-        fit = default;
-
-        if (requestTurnSlots <= 0 ||
-            requestEstimatedRamMb < 0 ||
-            requestEstimatedDiskGrowthGiB < 0d ||
-            !double.IsFinite(requestEstimatedDiskGrowthGiB) ||
-            maxTurnSlots <= 0 ||
-            activeTurnSlots < 0 ||
-            hostReportedReservedTurnSlots < 0 ||
-            !double.IsFinite(totalRamMb) ||
-            totalRamMb <= 0d ||
-            !double.IsFinite(memoryUtilizationPercent) ||
-            !double.IsFinite(freeDiskGiB))
-        {
-            return false;
-        }
-
-        long storeReservedTurns = 0;
-        Int128 storeReservedRamMb = 0;
-        double storeReservedDiskGiB = 0d;
-
-        try
-        {
-            foreach (var active in activeReservations)
-            {
-                if (active.TurnSlots < 0 ||
-                    active.EstimatedRamMb < 0 ||
-                    active.EstimatedDiskGrowthGiB < 0d ||
-                    !double.IsFinite(active.EstimatedDiskGrowthGiB))
-                {
-                    return false;
-                }
-
-                storeReservedTurns = checked(storeReservedTurns + active.TurnSlots);
-                storeReservedRamMb = checked(storeReservedRamMb + active.EstimatedRamMb);
-                storeReservedDiskGiB += active.EstimatedDiskGrowthGiB;
-                if (!double.IsFinite(storeReservedDiskGiB))
-                    return false;
-            }
-
-            long effectiveReservedTurns = Math.Max((long)hostReportedReservedTurnSlots, storeReservedTurns);
-            long projectedTurns = checked((long)activeTurnSlots + effectiveReservedTurns + requestTurnSlots);
-            if (projectedTurns > maxTurnSlots)
-                return false;
-
-            Int128 totalReservedRamMb = checked(storeReservedRamMb + requestEstimatedRamMb);
-            double reservedRamPct = ((double)totalReservedRamMb / totalRamMb) * 100d;
-            double projectedMemoryPercent = memoryUtilizationPercent + reservedRamPct;
-            if (!double.IsFinite(projectedMemoryPercent) || projectedMemoryPercent >= maxMemoryUtilizationPercent)
-                return false;
-
-            double projectedFreeDiskGiB = freeDiskGiB - storeReservedDiskGiB - requestEstimatedDiskGrowthGiB;
-            if (!double.IsFinite(projectedFreeDiskGiB) || projectedFreeDiskGiB < minFreeDiskGiB)
-                return false;
-
-            if (diskGb > 0)
-            {
-                double projectedDiskUsedPercent = ((diskGb - projectedFreeDiskGiB) / diskGb) * 100d;
-                if (!double.IsFinite(projectedDiskUsedPercent) || projectedDiskUsedPercent > maxDiskUtilizationPercent)
-                    return false;
-            }
-
-            fit = new CapacityFit(
-                MaxTurnSlots: maxTurnSlots,
-                RemainingTurnSlots: checked((int)(maxTurnSlots - projectedTurns)),
-                ProjectedMemoryPercent: projectedMemoryPercent,
-                ProjectedFreeDiskGiB: projectedFreeDiskGiB);
-            return true;
-        }
-        catch (OverflowException)
-        {
-            return false;
-        }
     }
 
     private static bool HasWarmAffinity(
@@ -876,19 +609,20 @@ internal static class SandboxPlacementScorer
                 continue;
             }
 
-            if (!EvaluateTrustGroupConstraints(
-                    request,
+            if (!PlacementTrustGroupFilter.EvaluateTrustGroupConstraints(
+                    request.ProjectId,
+                    request.TrustGroup,
                     pool.SupportsUnixUidIsolation,
                     pool.EffectiveTrustGroups,
                     hostedProjects: null,
-                    activeReservations: [],
+                    activeReservations: Array.Empty<StoredPlacementReservation>(),
                     $"pool:{pool.Name}"))
             {
                 sawRuntimeMatchDeniedByTrustGroup = true;
                 continue;
             }
 
-            if (!CanNewSandboxInPoolFit(request, options, pool))
+            if (!PlacementCapacityEvaluator.CanNewSandboxInPoolFit(request, options, pool))
                 continue;
 
             matchingPools.Add(pool);
@@ -927,45 +661,6 @@ internal static class SandboxPlacementScorer
         denialCode = default;
         denialReason = string.Empty;
         return matchingPools[0];
-    }
-
-    private static bool CanNewSandboxInPoolFit(
-        ReservationRequest request,
-        SandboxPlacementOptions options,
-        SandboxPoolConfig pool)
-    {
-        if (request.TurnSlots <= 0 ||
-            request.EstimatedRamMb < 0 ||
-            request.EstimatedDiskGrowthGiB < 0d ||
-            !double.IsFinite(request.EstimatedDiskGrowthGiB))
-        {
-            return false;
-        }
-
-        long maxTurnSlots;
-        try
-        {
-            maxTurnSlots = checked((long)pool.Shape.VCpus * options.MaxTurnsPerVCpu);
-        }
-        catch (OverflowException)
-        {
-            return false;
-        }
-
-        if (maxTurnSlots <= 0 || request.TurnSlots > maxTurnSlots)
-            return false;
-
-        double totalRamMb = pool.Shape.MemoryGb * 1024d;
-        double projectedMemoryPercent = (request.EstimatedRamMb / totalRamMb) * 100d;
-        if (totalRamMb <= 0d || !double.IsFinite(projectedMemoryPercent) || projectedMemoryPercent >= options.MaxMemoryUtilizationPercent)
-            return false;
-
-        double projectedFreeDiskGiB = pool.DiskGb - request.EstimatedDiskGrowthGiB;
-        if (!double.IsFinite(projectedFreeDiskGiB) || projectedFreeDiskGiB < options.MinFreeDiskGiB)
-            return false;
-
-        double projectedDiskUsedPercent = (request.EstimatedDiskGrowthGiB / pool.DiskGb) * 100d;
-        return double.IsFinite(projectedDiskUsedPercent) && projectedDiskUsedPercent <= options.MaxDiskUtilizationPercent;
     }
 
     private static int CompareAwakeSandboxes(ScoredSandbox a, ScoredSandbox b)
@@ -1015,12 +710,6 @@ internal static class SandboxPlacementScorer
 
         return string.CompareOrdinal(a.Candidate.Sandbox.SandboxId.Value, b.Candidate.Sandbox.SandboxId.Value);
     }
-
-    private readonly record struct CapacityFit(
-        int MaxTurnSlots,
-        int RemainingTurnSlots,
-        double ProjectedMemoryPercent,
-        double ProjectedFreeDiskGiB);
 
     private sealed record ScoredSandbox(
         SandboxPlacementCandidate Candidate,

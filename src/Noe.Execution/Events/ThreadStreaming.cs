@@ -75,10 +75,20 @@ public static class ExecutionStreamKinds
     public static TopicKey ThreadTopic(ThreadId threadId) => new($"thread:{threadId.Value}");
 }
 
-/// <summary>Reflection-free UTF-8 JSON builder (AOT-safe).</summary>
+/// <summary>
+/// Reflection-free UTF-8 JSON builder (AOT-safe) pooled per thread via <see cref="ThreadStaticAttribute"/>
+/// and <see cref="Utf8JsonWriter.Reset(IBufferWriter{byte})"/> so hot-path token delta serialization avoids
+/// per-event buffer and writer allocations.
+/// </summary>
 internal sealed class JsonBuffer : IDisposable
 {
-    private readonly ArrayBufferWriter<byte> _buffer = new(256);
+    private const int InitialCapacity = 256;
+    private const int MaxRetainedCapacity = 16 * 1024;
+
+    [ThreadStatic]
+    private static JsonBuffer? t_cached;
+
+    private ArrayBufferWriter<byte> _buffer = new(InitialCapacity);
 
     public JsonBuffer() => Writer = new Utf8JsonWriter(_buffer);
 
@@ -92,12 +102,52 @@ internal sealed class JsonBuffer : IDisposable
 
     public void Dispose() => Writer.Dispose();
 
+    private void PrepareForReuse()
+    {
+        if (_buffer.Capacity > MaxRetainedCapacity)
+        {
+            _buffer = new ArrayBufferWriter<byte>(InitialCapacity);
+        }
+        else
+        {
+            _buffer.ResetWrittenCount();
+        }
+
+        Writer.Reset(_buffer);
+    }
+
     public static string Build<TState>(TState state, Action<Utf8JsonWriter, TState> write)
     {
-        using var buffer = new JsonBuffer();
-        buffer.Writer.WriteStartObject();
-        write(buffer.Writer, state);
-        buffer.Writer.WriteEndObject();
-        return buffer.ToUtf8String();
+        var pooled = t_cached;
+        if (pooled is not null)
+        {
+            t_cached = null;
+            pooled.PrepareForReuse();
+        }
+        else
+        {
+            pooled = new JsonBuffer();
+        }
+
+        try
+        {
+            pooled.Writer.WriteStartObject();
+            write(pooled.Writer, state);
+            pooled.Writer.WriteEndObject();
+            return pooled.ToUtf8String();
+        }
+        finally
+        {
+            if (pooled._buffer.Capacity <= MaxRetainedCapacity)
+            {
+                pooled._buffer.ResetWrittenCount();
+                pooled.Writer.Reset(pooled._buffer);
+                t_cached = pooled;
+            }
+            else
+            {
+                pooled.Dispose();
+            }
+        }
     }
 }

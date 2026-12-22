@@ -33,9 +33,13 @@ public sealed partial class GitHubAppClient : IGitHubAppClient, IGitHubHookDeliv
     private readonly SemaphoreSlim _appGate = new(1, 1);
     private readonly ConcurrentDictionary<(long Installation, string Scope), TokenSlot> _installationTokens = new();
     private readonly ConcurrentDictionary<string, long> _repositoryInstallations = new(StringComparer.OrdinalIgnoreCase);
-    private readonly ConcurrentDictionary<string, long> _deliveryAttempts = new(StringComparer.Ordinal);
+    private readonly Lock _deliveryAttemptsGate = new();
+    private readonly Dictionary<string, long> _deliveryAttempts = new(StringComparer.Ordinal);
+    private readonly Queue<string> _deliveryAttemptOrder = new();
     private RSA? _key;
-    private CachedSecret? _appJwt;
+    private long _keyGeneration = -1;
+    private long _credentialGeneration;
+    private volatile CachedSecret? _appJwt;
     private int _disposed;
 
     public GitHubAppClient(
@@ -58,7 +62,7 @@ public sealed partial class GitHubAppClient : IGitHubAppClient, IGitHubHookDeliv
     {
         if (Interlocked.Exchange(ref _disposed, 1) != 0)
             return;
-        _key?.Dispose();
+        Interlocked.Exchange(ref _key, null)?.Dispose();
         _appGate.Dispose();
         foreach (var slot in _installationTokens.Values)
             slot.Gate.Dispose();
@@ -67,39 +71,46 @@ public sealed partial class GitHubAppClient : IGitHubAppClient, IGitHubHookDeliv
     /// <summary>Drops cached credentials, e.g. after the App key was rotated in the vault.</summary>
     public void InvalidateCredentials()
     {
-        _appGate.Wait();
-        try
-        {
-            _appJwt = null;
-            foreach (var slot in _installationTokens.Values)
-                slot.Token = null;
-            Interlocked.Exchange(ref _key, null)?.Dispose();
-        }
-        finally
-        {
-            _appGate.Release();
-        }
+        Interlocked.Increment(ref _credentialGeneration);
+        _appJwt = null;
+        foreach (var slot in _installationTokens.Values)
+            slot.Token = null;
     }
 
     // ------------------------------------------------------------------ authentication
 
     internal async ValueTask<string> GetAppJwtAsync(CancellationToken ct)
     {
+        long gen = Volatile.Read(ref _credentialGeneration);
         var now = _time.GetUtcNow();
-        if (_appJwt is { } cached && cached.ExpiresAt - now > TimeSpan.FromSeconds(60))
+        if (_appJwt is { } cached && cached.Generation == gen && cached.ExpiresAt - now > TimeSpan.FromSeconds(60))
             return cached.Value;
 
         await _appGate.WaitAsync(ct).ConfigureAwait(false);
         try
         {
+            gen = Volatile.Read(ref _credentialGeneration);
             now = _time.GetUtcNow();
-            if (_appJwt is { } again && again.ExpiresAt - now > TimeSpan.FromSeconds(60))
+            if (_appJwt is { } again && again.Generation == gen && again.ExpiresAt - now > TimeSpan.FromSeconds(60))
                 return again.Value;
             if (string.IsNullOrWhiteSpace(_options.AppId))
                 throw new GitHubAppAuthenticationException("The GitHub App ID is not configured.");
-            var key = _key ??= await LoadKeyAsync(ct).ConfigureAwait(false);
-            var (token, expiresAt) = GitHubAppJwt.Create(key, _options.AppId, now, _options.JwtLifetime, _options.JwtClockSkew);
-            _appJwt = new CachedSecret(token, expiresAt);
+            RSA activeKey;
+            if (_key is { } existingKey && _keyGeneration == gen)
+            {
+                activeKey = existingKey;
+            }
+            else
+            {
+                activeKey = await LoadKeyAsync(ct).ConfigureAwait(false);
+                Interlocked.Exchange(ref _key, activeKey)?.Dispose();
+                _keyGeneration = gen;
+            }
+
+            var (token, expiresAt) = GitHubAppJwt.Create(activeKey, _options.AppId, now, _options.JwtLifetime, _options.JwtClockSkew);
+            var secret = new CachedSecret(token, expiresAt, gen);
+            if (Volatile.Read(ref _credentialGeneration) == gen)
+                _appJwt = secret;
             return token;
         }
         finally
@@ -140,13 +151,15 @@ public sealed partial class GitHubAppClient : IGitHubAppClient, IGitHubHookDeliv
     {
         var effective = scope ?? _options.DefaultTokenScope;
         var slot = _installationTokens.GetOrAdd((installationId, effective.CacheKey), static _ => new TokenSlot());
-        if (slot.Token is { } current && IsFresh(current))
+        long gen = Volatile.Read(ref _credentialGeneration);
+        if (slot.Token is { } current && current.Generation == gen && IsFresh(current))
             return current.Value;
 
         await slot.Gate.WaitAsync(ct).ConfigureAwait(false);
         try
         {
-            if (slot.Token is { } again && IsFresh(again))
+            gen = Volatile.Read(ref _credentialGeneration);
+            if (slot.Token is { } again && again.Generation == gen && IsFresh(again))
                 return again.Value;
             using var response = await SendAsync(HttpMethod.Post, $"app/installations/{installationId}/access_tokens",
                 Auth.App, effective.ToRequestBody(), ct).ConfigureAwait(false);
@@ -158,7 +171,9 @@ public sealed partial class GitHubAppClient : IGitHubAppClient, IGitHubHookDeliv
                 ? at : _time.GetUtcNow().AddMinutes(55);
             if (string.IsNullOrEmpty(token))
                 throw new GitHubAppAuthenticationException("Installation token exchange returned no token.", response.Status);
-            slot.Token = new CachedSecret(token, expiresAt);
+            var secret = new CachedSecret(token, expiresAt, gen);
+            if (Volatile.Read(ref _credentialGeneration) == gen)
+                slot.Token = secret;
             return token;
         }
         finally
@@ -344,7 +359,7 @@ public sealed partial class GitHubAppClient : IGitHubAppClient, IGitHubHookDeliv
         element.ValueKind == JsonValueKind.Object && element.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.Array
             ? value.EnumerateArray() : [];
 
-    private sealed record CachedSecret(string Value, DateTimeOffset ExpiresAt)
+    private sealed record CachedSecret(string Value, DateTimeOffset ExpiresAt, long Generation)
     {
         public override string ToString() => $"CachedSecret(expires {ExpiresAt:O})";
     }

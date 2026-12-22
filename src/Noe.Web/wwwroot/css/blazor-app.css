@@ -1220,7 +1220,6 @@ main[tabindex="-1"]:focus:not(:focus-visible) {
   .noe-botpage[data-pane-open="true"] .noe-sidepane {
     width: 100vw;
   }
-
 }
 
 @media (max-width: 600px) {
@@ -1259,12 +1258,10 @@ main[tabindex="-1"]:focus:not(:focus-visible) {
 }
 
 @media (max-width: 768px) {
-
   .noe-settings :is(.noe-btn, .noe-input) {
     min-width: 44px;
     min-height: 44px;
   }
-
 }
 .noe-app[data-chat-density="compact"] .noe-stream__inner { gap: var(--noe-space-2); }
 .noe-app[data-chat-timestamps="hide"] .noe-bmsg__time,

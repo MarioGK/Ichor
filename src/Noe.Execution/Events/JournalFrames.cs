@@ -95,10 +95,24 @@ internal sealed class MarkdownBlockSplitter
         int total = PendingLength;
         if (_journaled >= total)
             return string.Empty;
-        string pending = string.Concat(_block.ToString(), _line.ToString());
-        string slice = pending[_journaled..];
+
+        int start = _journaled;
+        int length = total - start;
         _journaled = total;
-        return slice;
+
+        int blockLen = _block.Length;
+        if (start >= blockLen)
+            return _line.ToString(start - blockLen, length);
+
+        if (_line.Length == 0)
+            return _block.ToString(start, length);
+
+        return string.Create(length, (Block: _block, Line: _line, Start: start, BlockLen: blockLen), static (dest, state) =>
+        {
+            int fromBlock = state.BlockLen - state.Start;
+            state.Block.CopyTo(state.Start, dest[..fromBlock], fromBlock);
+            state.Line.CopyTo(0, dest[fromBlock..], dest.Length - fromBlock);
+        });
     }
 
     /// <summary>Force-closes the current block including the partial line (tool call, turn end).</summary>
@@ -109,7 +123,7 @@ internal sealed class MarkdownBlockSplitter
 
         _block.Append(_line);
         _line.Clear();
-        bool hasContent = _blockHasContent || !IsBlank(_block.ToString());
+        bool hasContent = _blockHasContent || !IsBlank(_block);
         var block = EmitBlock();
         _inFence = false;
         _fenceChar = '\0';
@@ -180,6 +194,16 @@ internal sealed class MarkdownBlockSplitter
     }
 
     private static bool IsBlank(ReadOnlySpan<char> content) => content.IsWhiteSpace();
+
+    private static bool IsBlank(StringBuilder content)
+    {
+        foreach (var chunk in content.GetChunks())
+        {
+            if (!chunk.Span.IsWhiteSpace())
+                return false;
+        }
+        return true;
+    }
 
     private static int LeadingSpaces(ReadOnlySpan<char> content)
     {

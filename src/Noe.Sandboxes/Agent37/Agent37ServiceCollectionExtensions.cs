@@ -62,10 +62,12 @@ public static class Agent37ServiceCollectionExtensions
         {
             var factory = sp.GetRequiredService<IHttpClientFactory>();
             var opts = sp.GetRequiredService<Agent37ClientOptions>();
+            var timeProvider = sp.GetRequiredService<TimeProvider>();
             return new Agent37ManagementClient(
                 factory.CreateClient(Agent37ManagementClient.HttpClientName),
                 opts,
-                factory.CreateClient(Agent37ManagementClient.UploadHttpClientName));
+                factory.CreateClient(Agent37ManagementClient.UploadHttpClientName),
+                timeProvider);
         });
 
         services.AddSingleton(sp =>
