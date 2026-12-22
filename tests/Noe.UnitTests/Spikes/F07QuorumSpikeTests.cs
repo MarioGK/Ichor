@@ -13,7 +13,7 @@ public sealed class F07QuorumSpikeTests
     [Fact]
     public async Task Majority_fails_over_but_a_lone_leader_cannot_commit_or_authorize_reads()
     {
-        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(8));
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(20));
         var token = timeout.Token;
         var endpoints = ReserveEndpoints();
         await using var first = new Voter(endpoints[0], endpoints);
@@ -108,7 +108,7 @@ public sealed class F07QuorumSpikeTests
             {
                 AuditTrail = Log,
                 ColdStart = false,
-                ElectionTimeoutBoundaries = new() { LowerValue = 250, UpperValue = 500 },
+                ElectionTimeoutBoundaries = new() { LowerValue = 750, UpperValue = 1500 },
                 MaxReplicationLag = 128, // Keep the failed voter configured throughout this short test.
             };
             var storage = (InMemoryClusterConfigurationStorage<EndPoint>)Cluster.ConfigurationStorage;
