@@ -63,8 +63,12 @@ function makeButton() {
     async click() {
       for (const fn of clickHandlers) await fn();
     },
+    querySelector: () => null,
   };
 }
+
+// Settings hands over the element around the button, as PwaInstallCard.razor does.
+const cardWith = button => ({ querySelector: selector => selector === "button" ? button : null });
 
 async function loadPwaModule(env) {
   globalThis.window = env.windowObj;
@@ -83,7 +87,7 @@ async function loadPwaModule(env) {
   const status = { textContent: "" };
   const menuBtn = makeButton();
 
-  pwa.bindInstallCard(cardBtn, status);
+  pwa.bindInstallCard(cardWith(cardBtn), status);
   pwa.bindInstallMenuItem(menuBtn);
 
   assert.equal(cardBtn.disabled, true);
@@ -120,7 +124,7 @@ async function loadPwaModule(env) {
   const pwa = await loadPwaModule(env);
   const cardBtn = makeButton();
   const status = { textContent: "" };
-  pwa.bindInstallCard(cardBtn, status);
+  pwa.bindInstallCard(cardWith(cardBtn), status);
 
   env.windowObj.dispatchEvent({
     type: "beforeinstallprompt",
@@ -145,7 +149,7 @@ async function loadPwaModule(env) {
   const pwa = await loadPwaModule(env);
   const cardBtn = makeButton();
   const status = { textContent: "" };
-  pwa.bindInstallCard(cardBtn, status);
+  pwa.bindInstallCard(cardWith(cardBtn), status);
 
   assert.equal(cardBtn.hidden, true);
   assert.match(status.textContent, /Add to Home Screen/i);
