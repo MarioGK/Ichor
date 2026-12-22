@@ -87,6 +87,7 @@ public partial class SettingsHub
         "events" => "activity log realtime statuses",
         "analytics" => "cost usage tokens charts",
         "audit" => "history log outcome who changed",
+        "logs" => "errors warnings failures diagnostics server turns",
         "recoverability" => "backups restore snapshots",
         "onboarding" => "setup readiness checklist golden image",
         _ => string.Empty

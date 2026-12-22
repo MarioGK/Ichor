@@ -44,6 +44,7 @@ public static class SettingsSectionCatalog
         new("events", "Events", "zap", OperationsGroup, SettingsScope.Activity),
         new("analytics", "Analytics", "chart-line", OperationsGroup, SettingsScope.Activity),
         new("audit", "Audit", "scroll-text", OperationsGroup, SettingsScope.Activity),
+        new("logs", "Logs", "file-text", OperationsGroup, SettingsScope.Activity),
         new("recoverability", "Recoverability", "life-buoy", OperationsGroup, SettingsScope.Activity),
         new("onboarding", "Onboarding", "rocket", OperationsGroup, SettingsScope.Activity)
     ];

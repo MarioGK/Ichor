@@ -59,6 +59,7 @@ public static class CommandPaletteCatalog
         ("analytics", "Analytics", "g a"),
         ("events", "Events", "g e"),
         ("audit", "Audit log", "g u"),
+        ("logs", "Server logs", null),
         ("sandboxes", "Sandboxes", "g x"),
         ("recoverability", "Recoverability", "g r"),
         ("onboarding", "Onboarding", "g o"),

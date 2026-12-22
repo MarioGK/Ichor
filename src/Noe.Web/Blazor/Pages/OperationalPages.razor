@@ -346,6 +346,35 @@
                 <WorkspaceAuditLog Entries="@_audit" @key="State.CurrentWorkspaceId" />
                 break;
 
+            case "logs":
+                @if (_logs is null)
+                {
+                    <SettingsEmptyState Kind="logs-denied" Icon="lock" Title="Only the administrator can read the logs" Body="They cover every workspace on this Noe server." />
+                }
+                else if (_logs.Count == 0)
+                {
+                    <SettingsEmptyState Kind="logs" Icon="file-text" Title="No warnings or errors" Body="Problems on this Noe server are listed here and kept for two weeks." />
+                }
+                else
+                {
+                    <div class="noe-stack noe-stack--sm" role="list" aria-label="Recent warnings and errors">
+                        @foreach (var entry in _logs)
+                        {
+                            <SettingsItem Icon="@(entry.Level == "Warning" ? "triangle-alert" : "circle-x")" Title="@entry.Category[(entry.Category.LastIndexOf('.') + 1)..]" data-level="@entry.Level.ToLowerInvariant()">
+                                <ChildContent>
+                                    <span style="overflow-wrap:anywhere">@entry.Message</span>
+                                    @if (entry.Exception is not null)
+                                    {
+                                        <details><summary>Details</summary><pre style="white-space:pre-wrap;overflow-wrap:anywhere">@entry.Exception</pre></details>
+                                    }
+                                </ChildContent>
+                                <Actions><time class="noe-meta noe-num" datetime="@entry.Time.UtcDateTime.ToString("O", CultureInfo.InvariantCulture)">@LocalTime.ShortDateTime(entry.Time)</time></Actions>
+                            </SettingsItem>
+                        }
+                    </div>
+                }
+                break;
+
             case "onboarding":
                 var readiness = ReadinessItems.ToArray();
                 var readyCount = readiness.Count(static item => item.Ready);
@@ -475,6 +504,7 @@
     private string _modelFilter = string.Empty;
 
     private IReadOnlyList<AuditEntryProjection> _audit = [];
+    private IReadOnlyList<NoeLogEntry>? _logs;
     private OnboardingReadiness _readiness = new();
 
     /// <summary>Section shown inside Settings. Standalone pages derive their section from the route.</summary>
@@ -490,7 +520,7 @@
             if (section is null && Nav is { } nav)
                 section = nav.ToBaseRelativePath(nav.Uri).Split(['/', '?', '#'], 2)[0];
             section = section?.ToLowerInvariant();
-            return section is "sandboxes" or "recoverability" or "events" or "analytics" or "audit" or "onboarding" ? section : "sandboxes";
+            return section is "sandboxes" or "recoverability" or "events" or "analytics" or "audit" or "logs" or "onboarding" ? section : "sandboxes";
         }
     }
 
@@ -500,6 +530,7 @@
         "events" => "Events",
         "analytics" => "Analytics",
         "audit" => "Audit",
+        "logs" => "Logs",
         "onboarding" => "Onboarding",
         _ => "Sandboxes"
     };
@@ -510,6 +541,7 @@
         "events" => "Event handlers, deliveries and dead letters.",
         "analytics" => State.IsDemo ? "Noe model usage over 14 days." : "Workspace model usage and estimated spend.",
         "audit" => "Recorded workspace actions and outcomes.",
+        "logs" => "Recent warnings and errors of this Noe server.",
         "onboarding" => "What's left to make this node production-ready.",
         _ => "Worker environments, capacity and monthly spending."
     };
@@ -670,6 +702,11 @@
                     var audit = await reader.GetAuditEntriesAsync(ws, 100, ct);
                     if (!ct.IsCancellationRequested)
                         _audit = audit;
+                    break;
+                case "logs":
+                    var logs = Optional<INoeLogReader>() is { } log && State.Viewer is { } viewer ? await log.ReadAsync(viewer, false, 200, ct) : null;
+                    if (!ct.IsCancellationRequested)
+                        _logs = logs;
                     break;
             }
         }

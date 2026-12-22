@@ -138,7 +138,7 @@
                     case "fleet":
                         <FleetDashboard Embedded="true" @key="State.CurrentWorkspaceId" />
                         break;
-                    case "sandboxes" or "recoverability" or "events" or "analytics" or "audit" or "onboarding":
+                    case "sandboxes" or "recoverability" or "events" or "analytics" or "audit" or "logs" or "onboarding":
                         <OperationalPages Section="@selected!.Key" @key="(State.CurrentWorkspaceId, selected.Key)" />
                         break;
                     case "team":
