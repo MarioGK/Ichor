@@ -272,23 +272,6 @@
   padding-bottom: var(--noe-space-1);
 }
 
-/* The section's nav icon, in the same tile shape as the provider cards. */
-.noe-settings__sectionicon {
-  display: grid;
-  flex: none;
-  place-items: center;
-  width: 28px;
-  height: 28px;
-  border: 1px solid var(--noe-action-border);
-  border-radius: var(--noe-radius-sm);
-  background: var(--noe-action-soft);
-  color: var(--noe-action);
-}
-
-.noe-settings__sectionhead .noe-section__title {
-  font-size: var(--noe-text-xl);
-}
-
 .noe-settings .noe-settings__scope {
   display: flex;
   align-items: flex-start;
@@ -723,4 +706,22 @@
   .noe-settings > .noe-settings__main > .noe-settings__body {
     animation: none;
   }
+}
+
+/* Provider models dialog: only the list scrolls. */
+.noe-models {
+  max-height: min(44rem, calc(100dvh - 2 * var(--noe-space-4)));
+}
+
+.noe-models__list label { cursor: pointer; }
+
+.noe-models__list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--noe-space-3);
+  min-height: 0;
+  max-height: 24rem;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding-inline-end: var(--noe-space-2);
 }

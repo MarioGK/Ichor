@@ -42,6 +42,9 @@ public static class TeamSubscriptionEndpoints
         teams.MapPut("/current/subscriptions/{subscriptionId}", (HttpContext ctx, INoeTeamSubscriptionService service,
             string subscriptionId, UpsertTeamSubscriptionRequest body, CancellationToken ct) =>
             service.UpsertSubscriptionAsync(Viewer(ctx), body, subscriptionId, ct));
+        teams.MapPut("/current/subscriptions/{subscriptionId}/hidden-models", (HttpContext ctx, INoeTeamSubscriptionService service,
+            string subscriptionId, SetModelsHiddenRequest body, CancellationToken ct) =>
+            service.SetModelsHiddenAsync(Viewer(ctx), subscriptionId, body, ct));
         teams.MapDelete("/current/subscriptions/{subscriptionId}", async (HttpContext ctx, INoeTeamSubscriptionService service,
             string subscriptionId, CancellationToken ct) =>
             await service.DeleteSubscriptionAsync(Viewer(ctx), subscriptionId, ct) ? Results.NoContent() : Results.NotFound());

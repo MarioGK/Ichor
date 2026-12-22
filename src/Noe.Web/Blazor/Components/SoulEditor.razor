@@ -76,7 +76,7 @@
                     var busy = IsBusy(rule.RuleId) || IsToggling(rule.RuleId);
                     var enabled = Shown(rule.RuleId, rule.Enabled);
                     <li data-enabled="@(enabled ? "true" : "false")" data-pinned="@(rule.Pinned ? "true" : null)" aria-busy="@(busy ? "true" : null)" @key="rule.RuleId">
-                        <BbSwitch Checked="enabled" CheckedChanged="@((bool _) => ToggleRuleAsync(rule))" Class="noe-guide__switch"
+                        <BbSwitch Checked="enabled" CheckedChanged="@((bool _) => ToggleRuleAsync(rule))"
                                   AriaLabel="@($"Enable rule: {rule.RuleText}")" Disabled="@(ReadOnly || busy || Optional<INoeBotRuleEditor>() is null)" />
                         <div class="noe-soul__rule">
                             <span class="noe-soul__ruletext">@rule.RuleText</span>

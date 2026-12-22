@@ -30,7 +30,7 @@
                             <span class="noe-routines__when">@skill.Description</span>
                             <span class="noe-routines__last"><code class="noe-blz-mono">@skill.Slug</code>@(skill.AutoLearned ? " · auto-learned" : null)</span>
                         </button>
-                        <BbSwitch Checked="enabled" CheckedChanged="@((bool _) => ToggleSkillAsync(skill))" Class="noe-guide__switch" AriaLabel="@($"Enable skill {skill.Name}")" Disabled="@(ReadOnly || IsToggling(skill.SkillId))" />
+                        <BbSwitch Checked="enabled" CheckedChanged="@((bool _) => ToggleSkillAsync(skill))" AriaLabel="@($"Enable skill {skill.Name}")" Disabled="@(ReadOnly || IsToggling(skill.SkillId))" />
                     </li>
                 }
                 @if (Skills.Count == 0)
@@ -51,7 +51,7 @@
                             <span class="noe-routines__when">@RoutineSchedule.Describe(routine.TriggerKind, routine.ScheduleExpression)@(enabled ? next is null ? null : $" · next {next}" : " · paused")</span>
                             <span class="noe-routines__last" data-failed="@(Failed(routine) ? "true" : null)">@(routine.LastRunAt is { } last ? $"Ran {NoeUiFormat.Relative(last, Now)}{(routine.LastOutcome is { } outcome ? $" · {outcome}" : null)}" : "Not run yet")</span>
                         </button>
-                        <BbSwitch Checked="enabled" CheckedChanged="@((bool _) => ToggleRoutineAsync(routine))" Class="noe-guide__switch" AriaLabel="@($"Enable routine {routine.Name}")" Disabled="@(ReadOnly || IsToggling(routine.RoutineId))" />
+                        <BbSwitch Checked="enabled" CheckedChanged="@((bool _) => ToggleRoutineAsync(routine))" AriaLabel="@($"Enable routine {routine.Name}")" Disabled="@(ReadOnly || IsToggling(routine.RoutineId))" />
                     </li>
                 }
                 @if (Routines.Count == 0)
@@ -177,7 +177,7 @@
                         </div>
                     }
                     <label class="noe-routines__learn">
-                        <BbSwitch Class="noe-guide__switch" AriaLabel="Learn skills" @bind-Checked="open.AutoLearn" Disabled="ReadOnly" />
+                        <BbSwitch AriaLabel="Learn skills" @bind-Checked="open.AutoLearn" Disabled="ReadOnly" />
                         <span>Learn skills<small>From repeated steps</small></span>
                     </label>
                     @if (open.Trigger == RoutineTriggerKind.Cron)

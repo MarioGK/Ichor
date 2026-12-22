@@ -37,6 +37,7 @@ public sealed class LiveTeamSubscriptionStore
         EnsureColumn(db, "app_team_subscriptions", "account_id", "TEXT");
         EnsureColumn(db, "app_team_subscriptions", "priority", "INTEGER NOT NULL DEFAULT 0");
         EnsureColumn(db, "app_team_subscriptions", "weight", "INTEGER NOT NULL DEFAULT 1");
+        EnsureColumn(db, "app_team_subscriptions", "hidden_models", "TEXT NOT NULL DEFAULT '[]'");
         EnsureColumn(db, "app_team_model_defaults", "load_balance_strategy", "TEXT");
     }
 
@@ -54,7 +55,10 @@ public sealed class LiveTeamSubscriptionStore
     {
         public bool UsesWorkspaceDiscovery(TeamSubscriptionKind kind) => Enabled && Kind == kind && VaultId is null;
         public string[]? Discovered { get; init; }
-        public string[] AvailableModels => Kind switch
+        /// <summary>Models the owner hid. Kept apart from <see cref="Models"/> so discovery cannot bring them back.</summary>
+        public string[] Hidden { get; init; } = [];
+        public string[] AvailableModels => Hidden.Length == 0 ? AllModels : AllModels.Except(Hidden, StringComparer.Ordinal).ToArray();
+        public string[] AllModels => Kind switch
         {
             TeamSubscriptionKind.CodexCli or TeamSubscriptionKind.OpenCodeCli when Discovered is { } ids =>
                 Models.Union(ids, StringComparer.Ordinal).ToArray(),
@@ -97,13 +101,14 @@ public sealed class LiveTeamSubscriptionStore
         var rows = db.Query("""
             SELECT subscription_id,provider_key,provider_type,display_name,kind,api_base_url,default_model_id,
                    enabled_models,enabled,vault_secret_id,masked_hint,revision,created_at_ms,updated_at_ms,
-                   account_id,priority,weight
+                   account_id,priority,weight,hidden_models
             FROM app_team_subscriptions WHERE workspace_id=$0 ORDER BY priority, provider_key
             """, r => new Subscription(r.GetString(0), r.GetString(1), r.GetString(2), r.GetString(3),
                 Enum.Parse<TeamSubscriptionKind>(r.GetString(4)), r.Optional(5), r.Optional(6),
                 JsonSerializer.Deserialize<string[]>(r.GetString(7))!, r.GetBoolean(8), r.Optional(9),
                 r.Optional(10), r.GetInt64(11), r.Date(12), r.Date(13),
-                r.Optional(14), r.IsDBNull(15) ? 0 : r.GetInt32(15), r.IsDBNull(16) ? 1 : Math.Max(1, r.GetInt32(16))), team.Value);
+                r.Optional(14), r.IsDBNull(15) ? 0 : r.GetInt32(15), r.IsDBNull(16) ? 1 : Math.Max(1, r.GetInt32(16)))
+                { Hidden = JsonSerializer.Deserialize<string[]>(r.GetString(17))! }, team.Value);
         foreach (var kind in DiscoveryKinds)
         {
             if (!rows.Any(p => p.UsesWorkspaceDiscovery(kind)) ||
@@ -149,31 +154,32 @@ public sealed class LiveTeamSubscriptionStore
     });
 
     internal Snapshot Save(WorkspaceId team, Snapshot previous, UpdateTeamModelDefaultsRequest defaults,
-        Subscription? upsert = null, string? delete = null) => _store.Write(db =>
+        IReadOnlyList<Subscription>? upserts = null, string? delete = null) => _store.Write(db =>
     {
         if (db.Number("SELECT revision FROM app_team_model_defaults WHERE workspace_id=$0", team.Value) != previous.Revision)
             throw new LiveCommandException("team_catalog_changed", 409);
 
-        if (upsert is { } row)
+        foreach (var row in upserts ?? [])
             db.Execute("""
                 INSERT INTO app_team_subscriptions(workspace_id,subscription_id,provider_key,provider_type,display_name,
                     kind,api_base_url,default_model_id,enabled_models,enabled,vault_secret_id,masked_hint,revision,
-                    created_at_ms,updated_at_ms,account_id,priority,weight)
-                VALUES($0,$1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17)
+                    created_at_ms,updated_at_ms,account_id,priority,weight,hidden_models)
+                VALUES($0,$1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18)
                 ON CONFLICT(workspace_id,subscription_id) DO UPDATE SET
                     provider_key=excluded.provider_key,provider_type=excluded.provider_type,display_name=excluded.display_name,
                     kind=excluded.kind,api_base_url=excluded.api_base_url,default_model_id=excluded.default_model_id,
                     enabled_models=excluded.enabled_models,enabled=excluded.enabled,vault_secret_id=excluded.vault_secret_id,
                     masked_hint=excluded.masked_hint,revision=excluded.revision,updated_at_ms=excluded.updated_at_ms,
-                    account_id=excluded.account_id,priority=excluded.priority,weight=excluded.weight
+                    account_id=excluded.account_id,priority=excluded.priority,weight=excluded.weight,
+                    hidden_models=excluded.hidden_models
                 """, team.Value, row.Id, row.Key, row.Type, row.Name, row.Kind.ToString(), row.Url, row.DefaultModel,
                 JsonSerializer.Serialize(row.Models), row.Enabled, row.VaultId, row.Hint, row.Revision,
                 row.Created.ToUnixTimeMilliseconds(), row.Updated.ToUnixTimeMilliseconds(),
-                row.AccountId, row.Priority, row.Weight);
+                row.AccountId, row.Priority, row.Weight, JsonSerializer.Serialize(row.Hidden));
         if (delete is not null)
             db.Execute("DELETE FROM app_team_subscriptions WHERE workspace_id=$0 AND subscription_id=$1", team.Value, delete);
 
-        if (delete is not null || upsert is not null)
+        if (delete is not null || upserts is not null)
             foreach (var kind in DiscoveryKinds)
                 db.Execute($"""
                     DELETE FROM {DiscoveryTable(kind)} WHERE workspace_id=$0 AND NOT EXISTS

@@ -356,6 +356,55 @@ public sealed class RealHostIntegrationTests
     }
 
     [Fact]
+    public async Task HiddenModels_LeavePickersDefaultsAndRoutingForEveryAccountUntilShownAgain()
+    {
+        await using var host = await RealNoeHostHarness.StartAsync();
+        await host.OnboardOwnerAsync();
+        var teams = host.Services.GetRequiredService<INoeTeamSubscriptionService>();
+        string[] models = ["glm-4.7", "glm-4.6", "glm-4.5-air"];
+        UpsertTeamSubscriptionRequest Account(string key) => new(key, "openai-chat", key, TeamSubscriptionKind.OpenAiCompatibleEndpoint,
+            SecretCredential: "glm-test-key-" + key, ApiBaseUrl: "https://api.z.ai/api/coding/paas/v4",
+            DefaultModelId: "glm-4.7", EnabledModelIds: models);
+        var first = await teams.UpsertSubscriptionAsync(host.Viewer, Account("zai"));
+        await teams.UpsertSubscriptionAsync(host.Viewer, Account("zai-2"));
+        await teams.UpdateModelDefaultsAsync(host.Viewer, new("zai", "glm-4.7", DefaultCodingModelId: "glm-4.6"));
+        var path = $"/api/teams/current/subscriptions/{first.SubscriptionId}/hidden-models";
+
+        // Hide the bot default and the coding default through the real HTTP API.
+        using (var hidden = await host.PutJsonRawAsync(path, new { modelIds = new[] { "glm-4.7", "glm-4.6" }, hidden = true }))
+            Assert.Equal(HttpStatusCode.OK, hidden.StatusCode);
+
+        async Task AssertOnlyAirAsync(INoeTeamSubscriptionService service)
+        {
+            var catalog = await service.GetTeamCatalogAsync(host.Viewer);
+            Assert.All(catalog.EnabledModels.Where(m => m.ProviderKey.StartsWith("zai", StringComparison.Ordinal)), m => Assert.Equal("glm-4.5-air", m.ModelId));
+            Assert.Equal(("zai", "glm-4.5-air", null), (catalog.DefaultProviderKey, catalog.DefaultModelId, catalog.DefaultCodingModelId));
+            Assert.Equal(3, catalog.Subscriptions.Single(s => s.ProviderKey == "zai").Models.Count);
+            foreach (var account in (await service.ResolveTeamProvidersAsync(host.Viewer.WorkspaceId)).Where(p => p.ProviderKey.StartsWith("zai", StringComparison.Ordinal)))
+            {
+                Assert.Equal(["glm-4.5-air"], account.EnabledModelIds);
+                Assert.Equal("glm-4.5-air", account.DefaultModelId);
+            }
+        }
+        await AssertOnlyAirAsync(teams);
+
+        // The last model stays, unknown models are refused, and a new account of the provider starts with the same choice.
+        using (var last = await host.PutJsonRawAsync(path, new { modelIds = new[] { "glm-4.5-air" }, hidden = true }))
+            Assert.Equal(HttpStatusCode.Conflict, last.StatusCode);
+        using (var unknown = await host.PutJsonRawAsync(path, new { modelIds = new[] { "nope" }, hidden = true }))
+            Assert.Equal(HttpStatusCode.NotFound, unknown.StatusCode);
+        await teams.UpsertSubscriptionAsync(host.Viewer, Account("zai-3") with { DefaultModelId = "glm-4.5-air" });
+        await AssertOnlyAirAsync(teams);
+
+        await host.RestartAsync();
+        teams = host.Services.GetRequiredService<INoeTeamSubscriptionService>();
+        await AssertOnlyAirAsync(teams);
+
+        var shown = await teams.SetModelsHiddenAsync(host.Viewer, first.SubscriptionId, new(["glm-4.7", "glm-4.6"], false));
+        Assert.Equal(9, shown.EnabledModels.Count(m => m.ProviderKey.StartsWith("zai", StringComparison.Ordinal)));
+    }
+
+    [Fact]
     public async Task Workspaces_AreCreatedSwitchedAndRememberedAfterABrowserRestart()
     {
         await using var host = await RealNoeHostHarness.StartAsync();

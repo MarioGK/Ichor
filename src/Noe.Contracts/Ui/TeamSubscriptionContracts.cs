@@ -38,7 +38,8 @@ public sealed record TeamModelOptionDto(
     bool IsDefault,
     bool SupportsAudioInput,
     bool IsCodingDefault = false,
-    bool IsCompactionDefault = false);
+    bool IsCompactionDefault = false,
+    bool Hidden = false);
 
 public sealed record TeamSubscriptionSummaryDto(
     string SubscriptionId,
@@ -91,6 +92,9 @@ public sealed record UpsertTeamSubscriptionRequest(
     string? AccountId = null,
     int Priority = 0,
     int Weight = 1);
+
+/// <summary>Hide models from pickers, defaults and routing, or show them again.</summary>
+public sealed record SetModelsHiddenRequest(IReadOnlyList<string> ModelIds, bool Hidden);
 
 public sealed record UpdateTeamModelDefaultsRequest(
     string? DefaultProviderKey = null,

@@ -96,9 +96,8 @@
                 @if (selected is { Scope: not SettingsScope.Activity, Key: not "reviews" })
                 {
                     <header class="noe-section__header noe-settings__sectionhead">
-                        <span class="noe-settings__sectionicon" aria-hidden="true"><NoeIcon Name="@selected.Icon" Size="NoeSize.Md" /></span>
                         <div class="noe-section__heading">
-                            <h2 class="noe-section__title">@selected.Label</h2>
+                            <h2 class="noe-section__title noe-section__title--page">@selected.Label</h2>
                             <p class="noe-section__description noe-settings__scope" data-scope="@selected.Scope.ToString().ToLowerInvariant()">
                                 <NoeIcon Name="@ScopeIcon(selected.Scope)" Size="NoeSize.Xs" />
                                 <span>@ScopeText(selected)</span>
@@ -206,13 +205,18 @@
                                                 {
                                                     <span class="noe-blz-mono">@(sub.MaskedHint ?? "••••")</span>
                                                 }
-                                                <span class="noe-num">@sub.Models.Count @(sub.Models.Count == 1 ? "model" : "models")</span>
+                                                <span class="noe-num">@(sub.Models.Any(static m => m.Hidden) ? $"{sub.Models.Count(static m => !m.Hidden)} of {sub.Models.Count}" : sub.Models.Count) @(sub.Models.Count == 1 ? "model" : "models")</span>
                                                 @if (!sub.Enabled)
                                                 {
                                                     <BbBadge Variant="BadgeVariant.Outline"><NoeIcon Name="circle-pause" Size="NoeSize.Xs" />Disabled</BbBadge>
                                                 }
                                             </ChildContent>
                                             <Actions>
+                                                @if (CanManage && sub.Models.Count > 1)
+                                                {
+                                                    <BbButton Variant="ButtonVariant.Outline" Size="ButtonSize.Small" Class="noe-blz-touch" AriaLabel="@($"Choose models for {sub.DisplayName}")"
+                                                              OnClick="() => _modelsFor = sub.SubscriptionId"><NoeIcon Name="list-checks" Size="NoeSize.Xs" />Models</BbButton>
+                                                }
                                                 @if (isCliSub && CanManage)
                                                 {
                                                     <BbButton Variant="ButtonVariant.Outline" Size="ButtonSize.Small" Class="noe-blz-touch"
@@ -708,6 +712,8 @@
     </div>
 </div>
 
+<ProviderModelsDialog SubscriptionId="@_modelsFor" OnClose="() => _modelsFor = null" />
+
 <BbAlertDialog Open="@(_confirm is not null)" OpenChanged="OnConfirmOpenChanged">
     <BbAlertDialogContent>
         <BbAlertDialogHeader>
@@ -783,6 +789,7 @@
     private bool _saving;
     private WorkspaceId? _switchingTeam;
     private PendingConfirm? _confirm;
+    private string? _modelsFor;
 
     /// <summary>A destructive action waiting for confirmation in the alert dialog.</summary>
     private sealed record PendingConfirm(string Title, string Body, string Action, Func<Task> Run);

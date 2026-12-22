@@ -110,6 +110,12 @@ public interface INoeTeamSubscriptionService
 
     Task<bool> DeleteSubscriptionAsync(ViewerContext viewer, string subscriptionId, CancellationToken ct = default);
 
+    /// <summary>
+    /// Hides or shows models of a provider, for every account of that provider. Hidden models stay hidden after model
+    /// discovery. One model always stays visible (<c>last_visible_model</c>).
+    /// </summary>
+    Task<TeamModelCatalogSnapshot> SetModelsHiddenAsync(ViewerContext viewer, string subscriptionId, SetModelsHiddenRequest request, CancellationToken ct = default);
+
     Task<TeamModelCatalogSnapshot> UpdateModelDefaultsAsync(ViewerContext viewer, UpdateTeamModelDefaultsRequest request, CancellationToken ct = default);
 
     /// <summary>

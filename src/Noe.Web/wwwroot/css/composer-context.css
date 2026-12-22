@@ -1568,12 +1568,6 @@
   color: var(--noe-action);
 }
 
-/* BbSwitch keeps its compact track; the touch-target rules for buttons must not stretch it. */
-.noe-vcomposer__autosend button[role="switch"] {
-  min-width: 0;
-  min-height: 0;
-}
-
 /* ---------------------------------------------------------------- touch, phones, narrow containers */
 
 /* Coarse pointers (phones, tablets): 44px targets, no keyboard legend. */
