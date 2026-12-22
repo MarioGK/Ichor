@@ -228,7 +228,7 @@ public abstract class NativeCliModelClient : INoeModelClient, IDisposable
                 {
                     var written = held.ToString();
                     held.Clear();
-                    if (last.Reason == NoeStopReason.EndTurn && ParseWrittenCall(written, offered) is { } call)
+                    if (last.Reason == NoeStopReason.EndTurn && !HasForeignRecord(request) && ParseWrittenCall(written, offered) is { } call)
                     {
                         yield return call;
                         yield return new NoeModelEvent.Completed(NoeStopReason.ToolUse);
@@ -612,6 +612,18 @@ public abstract class NativeCliModelClient : INoeModelClient, IDisposable
         held.Remove(0, at);
         return text[..at];
     }
+
+    /// <summary>
+    /// True when a file, command output or user message contains such a record. The answer may then only quote it,
+    /// and text from outside must never become a call.
+    /// </summary>
+    private static bool HasForeignRecord(NoeModelRequest request) =>
+        request.Messages.Any(m => m.Role != NoeChatRole.Assistant && m.Parts.Any(p => p switch
+        {
+            NoeContentPart.Text t => t.Value.Contains(CallRecord, StringComparison.Ordinal),
+            NoeContentPart.ToolResult r => r.Content.Contains(CallRecord, StringComparison.Ordinal),
+            _ => false,
+        }));
 
     /// <summary>
     /// Small models sometimes copy the history format of <see cref="NativeCliPrompt"/> instead of calling the tool, which would
