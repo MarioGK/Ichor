@@ -413,21 +413,25 @@ export async function voiceCancel(owner) {
 // no longer knows the circuit (restart or eviction): drafts are kept in sessionStorage and the server restores the
 // pane and transcript from durable UI state, so a reload is cheap.
 const RECONNECT_DIALOG_GRACE_MS = 1_200;
-const RECONNECT_MAX_RETRIES = 45;
+const RECONNECT_MAX_RETRIES = 90;
 const STARTUP_GRACE_MS = 8_000;
 
 let reconnectState = "hide";
 let reconnectShowTimer = 0;
 let reconnectInFlight = null;
 let reconnectPoll = 0;
-const RECONNECT_POLL_MS = 8_000;
+const RECONNECT_POLL_MS = 5_000;
 
-/** Backoff for Blazor's reconnection loop: quick first attempts, then 2-10s; slower while the tab is hidden. */
+/**
+ * Backoff for Blazor's reconnection loop. A deployment takes the server away for up to a minute, so a visible tab
+ * tries about every 1.5s for that long, then every 5s; a hidden tab every 10s. Jitter spreads the tabs out.
+ */
 export function reconnectDelay(previousAttempts) {
-  const steps = [0, 300, 700, 1_000, 1_500, 2_000, 2_000, 3_000, 3_000, 5_000];
-  const base = previousAttempts < steps.length ? steps[previousAttempts] : previousAttempts < 25 ? 5_000 : 10_000;
+  if (previousAttempts === 0) return 0;
+  const steps = [0, 300, 700, 1_000];
+  const base = previousAttempts < steps.length ? steps[previousAttempts] : previousAttempts < 60 ? 1_500 : 5_000;
   const hidden = typeof document !== "undefined" && document.visibilityState === "hidden";
-  return hidden ? Math.max(base, 5_000) * 2 : base;
+  return Math.round((hidden ? 10_000 : base) * (0.75 + Math.random() / 2));
 }
 
 /** Reload once the server is ready. App.razor owns this, so every cause shares one reload. */

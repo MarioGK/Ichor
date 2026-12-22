@@ -85,12 +85,12 @@ const OFFLINE_HTML = `<!doctype html>
           }
         } catch {}
         finally { clearTimeout(timeout); checking = false; }
-        timer = setTimeout(retry, document.hidden ? 15000 : 4000);
+        timer = setTimeout(retry, document.hidden ? 15000 : 1500);
       }
       document.getElementById("retry").onclick = retry;
       addEventListener("online", retry);
       document.addEventListener("visibilitychange", () => { if (!document.hidden) retry(); });
-      timer = setTimeout(retry, 3000);
+      timer = setTimeout(retry, 1500);
     </script>
   </main>
 </body>
