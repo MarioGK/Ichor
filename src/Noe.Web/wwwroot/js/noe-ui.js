@@ -158,7 +158,7 @@ function installCopyButtons() {
     const target = markdownCopyTargets.get(button) ??
       (id ? document.getElementById(id) : button.previousElementSibling);
     if (!target || target.closest("[hidden], [aria-hidden=true], input[type=password]")) return;
-    const value = typeof target.noeCopyValue === "function" ? target.noeCopyValue()
+    const value = typeof target.noeCopyValue === "function" ? await target.noeCopyValue()
       : target.hasAttribute("data-noe-git-patch") ? [...target.children].map(line => line.textContent).join("\n")
         : target.textContent;
     const copied = value != null && await copyText(value);

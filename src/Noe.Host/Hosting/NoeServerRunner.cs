@@ -1026,6 +1026,7 @@ public sealed partial class NoeServerRunner : INoeServerRunner
         contentTypes.Mappings[".css"] = "text/css";
         contentTypes.Mappings[".ttf"] = "font/ttf";
         contentTypes.Mappings[".ts"] = "text/plain";
+        contentTypes.Mappings[".wasm"] = "application/wasm";
         var aliases = new RootAliasFileProvider(app.Environment.WebRootFileProvider, WebStaticAssetsBase, RootStaticAssetPrefixes);
         app.UseStaticFiles(new StaticFileOptions
         {
@@ -1065,6 +1066,7 @@ public sealed partial class NoeServerRunner : INoeServerRunner
     internal static string StaticCacheControl(PathString path) =>
         path.StartsWithSegments("/fonts") ? "public, max-age=2592000"
         : path.StartsWithSegments("/icons") ? "public, max-age=86400"
+        : path.StartsWithSegments("/js/wterm") ? "public, max-age=86400"
         : path.StartsWithSegments("/vendor") ? "public, max-age=3600"
         : "no-cache";
 

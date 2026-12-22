@@ -14,7 +14,9 @@
                 <BbTooltip Placement="PopoverPlacement.Bottom" DelayDuration="400">
                     <BbTooltipTrigger Focusable="false" Class="noe-sidepane__tipwrap">
                         <BbTabsTrigger Value="@TabKey(tab)" id="@($"noe-sp-tab-{tab}")" aria-controls="noe-sp-panel" aria-label="@label"
-                                       Class="@($"noe-sidepane__tab noe-blz-touch{(selected ? " is-active" : null)}")">
+                                       Class="@($"noe-sidepane__tab noe-blz-touch{(selected ? " is-active" : null)}")"
+                                       @onmouseenter="() => OnTabPrewarmAsync(tab)"
+                                       @onfocus="() => OnTabPrewarmAsync(tab)">
                             <NoeIcon Name="@icon" Size="NoeSize.Sm" />
                             <span class="noe-sidepane__tablabel" aria-hidden="true">@shortLabel</span>
                             @if (tab == NoeSidePaneTab.Workers && ThreadCount > 0)
@@ -511,9 +513,7 @@
                 break;
 
             case NoeSidePaneTab.Terminal:
-                @* Tabs, splits and the project preview live in TerminalWorkspace; keyed so a new PTY gets fresh terminals. *@
-                <TerminalWorkspace @key="@($"{Detail?.Terminal?.SandboxId.Value}/{Detail?.Terminal?.PtyId}")"
-                                   Terminal="Detail?.Terminal" Previews="Detail?.Previews" />
+                @* Kept mounted below so switching side-pane tabs preserves running shells and switches back instantly. *@
                 break;
 
             case NoeSidePaneTab.Soul:
@@ -523,6 +523,14 @@
             case NoeSidePaneTab.Routines:
                 <SoulRoutinesPanel Section="routines" />
                 break;
+        }
+        @if (_terminalMounted || Tab == NoeSidePaneTab.Terminal)
+        {
+            <div class="noe-sidepane__termkeep" hidden="@(Tab != NoeSidePaneTab.Terminal)">
+                <TerminalWorkspace @key="@($"{Detail?.Terminal?.SandboxId.Value}/{Detail?.Terminal?.PtyId}")"
+                                   Terminal="Detail?.Terminal" Previews="Detail?.Previews"
+                                   Active="@(Open && Tab == NoeSidePaneTab.Terminal)" />
+            </div>
         }
     </BbTabsContent>
     </BbTabs>
@@ -619,6 +627,8 @@
     private string _newFilePath = string.Empty;
     private bool _expanded;
     private bool _full;
+    private bool _terminalMounted;
+    private bool _terminalWarmed;
     private bool? _treeOpen;
     private bool _driveNarrow;
     private bool _driveMeasured;
@@ -1050,6 +1060,8 @@
 
         await LoadDetailAsync();
         await LoadThreadTreeAsync();
+        if (Tab == NoeSidePaneTab.Terminal)
+            _terminalMounted = true;
 
         if (_selectedThreadId is { Length: > 0 } selectedId
             && Tab == NoeSidePaneTab.Workers
@@ -1100,6 +1112,7 @@
             return;
 
         _detailFor = project.BotThreadId;
+        _terminalMounted = Tab == NoeSidePaneTab.Terminal;
         _files = null;
         if (Optional<INoeRichProjectionReader>() is { } rich)
         {
@@ -1481,7 +1494,19 @@
     private void SelectTab(string key)
     {
         if (Enum.TryParse<NoeSidePaneTab>(key, ignoreCase: true, out var tab))
+        {
+            if (tab == NoeSidePaneTab.Terminal)
+                _terminalMounted = true;
             State.OpenSidePane(tab);
+        }
+    }
+
+    private Task OnTabPrewarmAsync(NoeSidePaneTab tab)
+    {
+        if (tab != NoeSidePaneTab.Terminal || _terminalWarmed || _disposed)
+            return Task.CompletedTask;
+        _terminalWarmed = true;
+        return InvokeModuleVoidAsync("/js/noe-terminal.js", "warm");
     }
 
     private static string ThreadStatusIcon(ThreadStatus status) => status switch

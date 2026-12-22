@@ -172,6 +172,16 @@ public static class PtyEndpoints
         using WebSocket webSocket = await context.WebSockets.AcceptWebSocketAsync().ConfigureAwait(false);
 
         PtyTicketRecord record = redeem.Record;
+        int initialCols = 80;
+        int initialRows = 24;
+        if (int.TryParse(context.Request.Query["cols"], out int requestedCols)
+            && int.TryParse(context.Request.Query["rows"], out int requestedRows)
+            && PtyTerminalLimits.IsValid(requestedCols, requestedRows))
+        {
+            initialCols = requestedCols;
+            initialRows = requestedRows;
+        }
+
         IPtySession session;
         try
         {
@@ -181,7 +191,9 @@ public static class PtyEndpoints
                     record.WorkspaceId,
                     record.SandboxId,
                     record.PtyId,
-                    record.ReadOnly),
+                    record.ReadOnly,
+                    initialCols,
+                    initialRows),
                 ct).ConfigureAwait(false);
         }
         catch (UnauthorizedAccessException)
