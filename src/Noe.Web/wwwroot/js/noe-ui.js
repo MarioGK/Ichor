@@ -414,8 +414,7 @@ export async function voiceCancel(owner) {
 // pane and transcript from durable UI state, so a reload is cheap.
 const RECONNECT_DIALOG_GRACE_MS = 1_200;
 const RECONNECT_MAX_RETRIES = 45;
-const AUTO_RELOAD_KEY = "noe-auto-reload-at";
-const AUTO_RELOAD_MIN_INTERVAL_MS = 20_000;
+const STARTUP_GRACE_MS = 8_000;
 
 let reconnectState = "hide";
 let reconnectShowTimer = 0;
@@ -431,24 +430,10 @@ export function reconnectDelay(previousAttempts) {
   return hidden ? Math.max(base, 5_000) * 2 : base;
 }
 
-/** Reload at most once per interval, so a broken server can't trap the tab in a reload loop. */
+/** Reload once the server is ready. App.razor owns this, so every cause shares one reload. */
 function autoReload(reason) {
   saveComposerDrafts();
-  let last = 0;
-  try {
-    last = Number(sessionStorage.getItem(AUTO_RELOAD_KEY) ?? 0);
-  } catch {
-    last = 0;
-  }
-  if (Date.now() - last < AUTO_RELOAD_MIN_INTERVAL_MS) return false;
-  try {
-    sessionStorage.setItem(AUTO_RELOAD_KEY, String(Date.now()));
-  } catch {
-    // Without storage the interval guard is per page load only; still reload once.
-  }
-  document.dispatchEvent(new CustomEvent("noe:reload", { detail: { reason } }));
-  location.reload();
-  return true;
+  void window.noeRecovery?.reload(reason);
 }
 
 /** Reconnect, else resume the paused circuit, else reload. Concurrent callers share one attempt. */
@@ -526,9 +511,10 @@ function wireReconnectModal() {
     saveComposerDrafts();
     if (state === "rejected" || state === "resume-failed") {
       // The server no longer has this circuit (restart, eviction): a fresh one restores from durable UI state.
-      if (autoReload(state)) return;
-      startReconnectPoll();
-    } else if (state === "failed" || state === "paused") {
+      autoReload(state);
+      return;
+    }
+    if (state === "failed" || state === "paused") {
       startReconnectPoll();
       if (state === "paused" && document.visibilityState === "visible" && navigator.onLine !== false) void retryConnection("paused");
     }
@@ -536,13 +522,8 @@ function wireReconnectModal() {
   });
   modal.addEventListener("click", async (event) => {
     const action = event.target?.closest?.("[data-noe-reconnect]")?.getAttribute("data-noe-reconnect");
-    if (!action) return;
-    if (action === "retry" || action === "resume") {
-      await retryConnection(action);
-      return;
-    }
-    saveComposerDrafts();
-    location.reload();
+    // App.razor handles "reload", which must work without this module. Drafts are saved on pagehide.
+    if (action === "retry" || action === "resume") await retryConnection(action);
   });
   modal.addEventListener("cancel", (event) => event.preventDefault());
   window.addEventListener("online", () => onConnectivitySignal("online"));
@@ -569,7 +550,7 @@ function reloadForUpdate() {
   reloading = true;
   saveComposerDrafts();
   showUpdateBanner();
-  setTimeout(() => location.reload(), 600);
+  setTimeout(() => autoReload("update"), 600);
 }
 
 export async function checkVersion(reason = "poll") {
@@ -646,18 +627,48 @@ export async function signOut() {
   }
 }
 
+/** Blazor retries a lost connection but not the first one, which would leave a prerendered page that ignores clicks. */
+function recoverFirstConnection(builder) {
+  const build = builder.build.bind(builder);
+  builder.build = () => {
+    const connection = build();
+    const start = connection.start.bind(connection);
+    connection.start = async () => {
+      try {
+        await start();
+      } catch (error) {
+        if (document.body.dataset.noeInteractive !== "true") autoReload("startup");
+        throw error;
+      }
+    };
+    return connection;
+  };
+  return builder;
+}
+
+/** Some startup failures inside Blazor only surface as unhandled rejections. Act when the page is still not live after one. */
+function watchStartup() {
+  window.addEventListener("unhandledrejection", () => {
+    setTimeout(() => {
+      if (document.body.dataset.noeInteractive !== "true") autoReload("startup");
+    }, STARTUP_GRACE_MS);
+  }, { once: true });
+}
+
 async function startBlazor() {
   if (!window.Blazor?.start || !document.querySelector('script[src="_framework/blazor.web.js"][autostart="false"]')) return;
   try {
     await window.Blazor.start({
       circuit: {
-        configureSignalR: builder => builder.withUrl("/_blazor", { headers: { "X-Noe-Csrf": "1" } }),
+        configureSignalR: builder => recoverFirstConnection(builder.withUrl("/_blazor", { headers: { "X-Noe-Csrf": "1" } })),
         reconnectionOptions: { maxRetries: RECONNECT_MAX_RETRIES, retryIntervalMilliseconds: reconnectDelay },
       },
     });
   } catch (error) {
     // Starting twice throws. An existing circuit needs no second, headerless negotiation.
-    if (!/already (?:been )?started/i.test(error?.message)) throw error;
+    if (/already (?:been )?started/i.test(error?.message)) return;
+    autoReload("startup");
+    throw error;
   }
 }
 
@@ -666,6 +677,7 @@ function boot() {
     if (!mobileShell.matches) document.querySelector('.noe-app[data-nav-open="true"] .noe-app__navclose')?.click();
     syncSidePane();
   });
+  watchStartup();
   void startBlazor();
   wireReconnectModal();
   startVersionWatcher();

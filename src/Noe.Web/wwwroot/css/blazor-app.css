@@ -1116,6 +1116,24 @@ main[tabindex="-1"]:focus:not(:focus-visible) {
   display: inline;
 }
 
+/* A pending reload (App.razor) replaces whatever state Blazor's own classes still describe. */
+/* BlazorBlueprint hides the dialog until Blazor sets a class, which a failed first connection never does. */
+#components-reconnect-modal[data-state="reloading"] {
+  display: block;
+}
+
+#components-reconnect-modal[data-state="reloading"] :is(.noe-reconnect__msg, [data-noe-reconnect="retry"], [data-noe-reconnect="resume"]) {
+  display: none;
+}
+
+#components-reconnect-modal[data-state="reloading"] .noe-reconnect__msg--reloading {
+  display: inline;
+}
+
+#components-reconnect-modal[data-state="reloading"] .noe-reconnect__spinner {
+  display: block;
+}
+
 .noe-update-banner {
   position: fixed;
   z-index: var(--noe-z-connection);

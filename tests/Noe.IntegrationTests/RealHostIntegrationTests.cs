@@ -117,6 +117,12 @@ public sealed class RealHostIntegrationTests
             string html = await pageResp.Content.ReadAsStringAsync();
             Assert.DoesNotContain("data-on:", html, StringComparison.OrdinalIgnoreCase);
             Assert.DoesNotContain("datastar", html, StringComparison.OrdinalIgnoreCase);
+
+            // The page recovers by itself when its first connection fails, so the handler must exist before the scripts load.
+            int recovery = html.IndexOf("window.noeRecovery", StringComparison.Ordinal);
+            int blazorScript = html.IndexOf("<script src=\"_framework/blazor.web.js\"", StringComparison.Ordinal);
+            Assert.True(recovery >= 0 && blazorScript > recovery);
+            Assert.Contains("data-noe-required", html[blazorScript..], StringComparison.Ordinal);
         }
 
         using (var negotiateResp = await host.Client.PostAsync("/hubs/noe/negotiate?negotiateVersion=1", content: null))

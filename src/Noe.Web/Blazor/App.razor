@@ -43,12 +43,14 @@
                 <span class="noe-reconnect__msg noe-reconnect__msg--failed">Connection lost</span>
                 <span class="noe-reconnect__msg noe-reconnect__msg--paused">Session paused</span>
                 <span class="noe-reconnect__msg noe-reconnect__msg--rejected">Session expired</span>
+                <span class="noe-reconnect__msg noe-reconnect__msg--reloading">Connecting to Noe…</span>
             </h2>
             <p class="noe-reconnect__body">
                 <span class="noe-reconnect__msg noe-reconnect__msg--retrying">Attempt <span id="components-reconnect-current-attempt"></span> of <span id="components-reconnect-max-retries"></span>. Your draft is kept.</span>
                 <span class="noe-reconnect__msg noe-reconnect__msg--failed">Retry, or reload to start a fresh session.</span>
                 <span class="noe-reconnect__msg noe-reconnect__msg--paused">The server paused this tab to save resources.</span>
                 <span class="noe-reconnect__msg noe-reconnect__msg--rejected">Reload to continue where you left off.</span>
+                <span class="noe-reconnect__msg noe-reconnect__msg--reloading">This page reloads by itself when the server is ready.</span>
             </p>
             <div class="noe-reconnect__actions">
                 <button type="button" class="noe-btn noe-btn--accent" data-noe-reconnect="retry">Retry</button>
@@ -58,8 +60,71 @@
         </div>
     </dialog>
 
-    <script src="_framework/blazor.web.js" autostart="false"></script>
-    <script type="module" src="/js/noe-ui.js"></script>
+    @* Inline, so it also works when a script fails to load. A prerendered page looks ready but does nothing until its
+       circuit starts, and Blazor never retries the first connection. A reload is the only way out, and one that reaches
+       a server that is shutting down fails the same way, so wait until the server is ready and reload once. *@
+    <script>
+        (() => {
+            const KEY = "noe-recovery", DELAYS = [0, 2000, 5000, 10000, 30000], RESET_MS = 120000, READY_WAIT_MS = 45000;
+            const sleep = ms => new Promise(done => setTimeout(done, ms));
+            let pending = false;
+
+            // Repeated recoveries slow down, so a broken build can't trap the tab in a fast reload loop.
+            function attempts() {
+                try {
+                    const last = JSON.parse(sessionStorage.getItem(KEY) ?? "null");
+                    return last && Date.now() - last.at < RESET_MS ? last.count : 0;
+                } catch {
+                    return performance.getEntriesByType("navigation")[0]?.type === "reload" ? DELAYS.length - 1 : 0;
+                }
+            }
+
+            async function answers(path) {
+                const abort = new AbortController();
+                const timeout = setTimeout(() => abort.abort(), 6000);
+                try {
+                    return (await fetch(path, { cache: "no-store", signal: abort.signal })).ok;
+                } catch {
+                    return false;
+                } finally {
+                    clearTimeout(timeout);
+                }
+            }
+
+            async function reload(reason) {
+                if (pending) return;
+                pending = true;
+                document.dispatchEvent(new CustomEvent("noe:reload", { detail: { reason } }));
+                setTimeout(() => {
+                    const modal = document.getElementById("components-reconnect-modal");
+                    if (!modal) return;
+                    modal.dataset.state = "reloading";
+                    if (!modal.open) modal.showModal();
+                }, 1200);
+                const count = attempts();
+                await sleep(DELAYS[Math.min(count, DELAYS.length - 1)]);
+                // A server that serves pages but stays degraded must not block recovery for good.
+                const giveUp = Date.now() + READY_WAIT_MS;
+                while (!await answers("/_noe/readyz") && !(Date.now() > giveUp && await answers("/_noe/version")))
+                    await sleep(document.hidden ? 5000 : 1000);
+                try {
+                    sessionStorage.setItem(KEY, JSON.stringify({ count: count + 1, at: Date.now() }));
+                } catch { }
+                location.reload();
+            }
+
+            window.noeRecovery = { reload };
+            // Script load errors do not bubble. For a module this includes its imports.
+            window.addEventListener("error", event => {
+                if (event.target instanceof HTMLScriptElement && event.target.hasAttribute("data-noe-required")) reload("script");
+            }, true);
+            document.addEventListener("click", event => {
+                if (event.target?.closest?.('[data-noe-reconnect="reload"]')) location.reload();
+            });
+        })();
+    </script>
+    <script src="_framework/blazor.web.js" autostart="false" data-noe-required></script>
+    <script type="module" src="/js/noe-ui.js" data-noe-required></script>
     <script type="module" src="/js/noe-monaco.js"></script>
     <script type="module" src="/js/noe-voice.js"></script>
     <script type="module" src="/js/noe-terminal.js"></script>
