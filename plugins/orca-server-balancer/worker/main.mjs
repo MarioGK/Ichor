@@ -11,6 +11,8 @@ const READING_KEPT_MS = 10_000
 /** A thread that just started takes a while to show in a server's memory and load. */
 const PENDING_MS = 3 * 60_000
 const RECENT_KEPT = 12
+/** Answers after which the thread may be running anyway, so starting it again could run it twice. */
+const UNCERTAIN = ['timeout', 'agent_session_operation_unknown']
 
 /** @type {import('orca/worker').Activate} */
 export default async function activate(orca) {
@@ -123,8 +125,8 @@ export default async function activate(orca) {
     try {
       created = await orcaCli(args, { server: server.id === LOCAL ? undefined : server.id, timeout: 110_000 })
     } catch (error) {
-      if (error.code === 'timeout') {
-        throw refuse('timeout', `${server.name} did not confirm in time. Look there before you try again, or it may start twice.`)
+      if (UNCERTAIN.includes(error.code)) {
+        throw refuse('timeout', `${server.name} did not confirm the start. Look there before you try again, or it may run twice.`)
       }
       pending = pending.filter((entry) => entry !== claim)
       throw refuse('action_failed', `${server.name}: ${error.message}`)
