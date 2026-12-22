@@ -46,4 +46,4 @@ Limits:
 - Stopping the sender's turn, or taking over or settling its thread, drops the answers it is waiting for. The other bot finishes the work it already started.
 - A bot that a person has taken over accepts no new requests. Requests already waiting are delivered after handback.
 - The answer is the bot's final reply for that turn. If it delegated to workers and did not use `task_wait`, the reply can arrive before they finish.
-- Edits made by a `command` are not published. Publishing is off in the server, see [deploying to Alpha](deploy-alpha.md).
+- If the receiving project publishes itself from [a work machine](deploy-alpha.md#the-work-machine), edits made by a `command` from an owner's conversation are published like any other build turn.

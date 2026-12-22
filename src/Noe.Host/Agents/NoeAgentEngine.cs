@@ -229,6 +229,9 @@ public sealed class NoeAgentEngine(
     /// <summary>The run ended only because the host is shutting down. Deliver the same command again to resume it.</summary>
     public const string HostStopping = "host_stopping";
 
+    /// <summary>The machine for repository work is configured but cannot be used.</summary>
+    public const string RunnerUnavailable = "runner_unavailable";
+
     /// <summary>Run one turn to completion. Busy when the thread already has a run.</summary>
     public async Task<NoeRunResult> RunAsync(NoeRunRequest request, CancellationToken ct)
     {
@@ -288,20 +291,27 @@ public sealed class NoeAgentEngine(
                 ? await BotAutoDeploy.BeginAsync(Path.GetDirectoryName(store.Root)!, tools, request.WorkingDirectory, run.Cancel.Token)
                 : null;
             if (deployment is not null) deployment.HasSteering = () => !steering.IsEmpty;
-            // The session stays bound to the project checkout. Only this turn's files live in the thread's worktree.
-            var directory = deployment?.WorkDirectory ?? request.WorkingDirectory;
+            var dataDir = Path.GetDirectoryName(store.Root)!;
             var secrets = providers.Select(p => p.Credential.Value).OfType<string>().ToArray();
+            await using var remote = RemoteWorkspace.IsConfigured(dataDir)
+                ? await RemoteWorkspace.StartAsync(dataDir, request.ToolContext?.Workspace == request.Workspace ? request.ToolContext : null,
+                    request.WriteScope, secrets, run.Cancel.Token)
+                : null;
+            if (remote is not null) remote.HasSteering = () => !steering.IsEmpty;
+            // The session stays bound to the project checkout. Only this turn's files live in the thread's worktree.
+            var directory = remote?.Directory ?? deployment?.WorkDirectory ?? request.WorkingDirectory;
+            bool? publishes = remote is { TracksRepository: true } ? remote.CanPublish : deployment?.CanPublish;
             var authority = new NoeToolAuthority(directory, request.AllowWrites,
                 request.RequireWriteAsync ?? (static _ => Task.CompletedTask),
-                secrets, request.WriteScope, request.Delegation, request.ToolContext, botRoot) { Deployment = deployment };
+                secrets, request.WriteScope, request.Delegation, request.ToolContext, botRoot) { Deployment = deployment, Remote = remote };
             var context = new NoeRunContext(session, provider.Endpoint(chosen!), provider.Credential,
                 SystemPrompt(directory, request.AllowWrites, request.ToolContext is not null, botRoot is not null)
-                    + (deployment is null ? "" : "\n" + PublishingPrompt(deployment.CanPublish)), authority,
+                    + (publishes is { } canPublish ? "\n" + PublishingPrompt(canPublish) : ""), authority,
                 request.Observer ?? NullAgentObserver.Instance, request.Limits ?? new(), run.Steering, request.PinnedMemory,
                 request.ReasoningEffort, () => AdoptReadyCompaction(slot, session));
             var outcome = await loop.RunAsync(context, [], run.Cancel.Token);
-            if (outcome.Status == NoeRunStatus.Completed && deployment is not null &&
-                await deployment.PublishRemainingAsync(secrets, run.Cancel.Token) is { } status)
+            if (outcome.Status == NoeRunStatus.Completed && publishes == true &&
+                await (remote?.PublishRemainingAsync(run.Cancel.Token) ?? deployment!.PublishRemainingAsync(secrets, run.Cancel.Token)) is { } status)
             {
                 await context.Observer.OnTextDeltaAsync("\n\n" + status, run.Cancel.Token);
                 outcome = outcome with { Output = outcome.Output + "\n\n" + status };
@@ -322,6 +332,11 @@ public sealed class NoeAgentEngine(
         catch (InvalidDataException)
         {
             return new(NoeRunAdmission.Failed, request.RunId, null, "journal_corrupt");
+        }
+        catch (AgentRunnerUnavailableException ex)
+        {
+            _logger.LogWarning(ex, "Native agent run {RunId} could not use the work machine", request.RunId);
+            return new(NoeRunAdmission.Failed, request.RunId, slot.Session?.SessionId, RunnerUnavailable);
         }
         finally
         {

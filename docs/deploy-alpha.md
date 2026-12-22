@@ -96,11 +96,11 @@ buildah bud --layers \
 
 ## Publishing changes from the Noe project
 
-**Publishing is off in the server.** Repository work must never run inside the Noe coordination server, and the bot has no other machine to work on yet. `/data/auto-deploy.json` has no effect until that exists. A person commits and pushes the bot's edits.
+Repository work must never run inside the Noe coordination server. The server never publishes. It hands each turn's file, Git and publishing work to `noe runner` on a separate machine. Set that machine up first, see [the work machine](#the-work-machine). Until then the bot's file tools still use the server's checkout, and a person commits and pushes its edits.
 
-The rest of this section describes the publishing code for when it runs on a separate machine. In an owner's **Build** turn the bot publishes by itself:
+In an owner's turn the bot publishes by itself, on the work machine:
 
-1. Each thread, including every worker, edits its own Git worktree under `/data/worktrees/agents/<thread ID>`. It starts from the latest `main`, so threads work at the same time and never see each other's unfinished files.
+1. Each thread, including every worker, edits its own Git worktree under `<runner data>/worktrees/agents/<thread ID>` on the work machine. It starts from the latest `main`, so threads work at the same time and never see each other's unfinished files.
 2. `repo_publish` commits all edits of the thread with the bot's message, applies them on top of the latest `main` and pushes. If someone else pushed first, it fetches and tries again. It never force-pushes. Edits that remain when the turn succeeds are published too.
 3. If `main` changed the same lines, the edits move onto the latest `main` with conflict markers. The bot resolves them and publishes again.
 4. `repo_status` shows unpublished edits, the CI result with compiler errors and failed tests, and the `deploy/alpha` status. With `wait` it returns after CI and the deployment have finished. CI results come from the public GitHub API, without a token.
@@ -109,13 +109,13 @@ A deployment restarts Noe. A turn that was running goes back to the queue and co
 
 The bot has no build or test tool. CI is the check, and only a commit that passes CI is deployed. A commit that fails CI stays on `main` until the bot or a person fixes it.
 
-The installation opts in through `/data/auto-deploy.json`. The service account must own this file and have read access. Keep credentials out of this file and use a repository-specific deploy key with a pinned SSH host.
+The work machine opts in through `auto-deploy.json` in the runner's data folder. A copy in the server's `/data` has no effect. The runner's account must own this file and have read access. Keep credentials out of this file and use a repository-specific deploy key with a pinned SSH host.
 
 ```json
 {
   "workspace": "<workspace ID>",
   "project": "<project ID>",
-  "checkout": "/data/repos/Noe",
+  "checkout": "/srv/noe-runner/repos/Noe",
   "origin": "<exact origin fetch URL>",
   "pushOrigin": "<exact origin push URL>"
 }
@@ -124,6 +124,34 @@ The installation opts in through `/data/auto-deploy.json`. The service account m
 Noe checks the workspace, project, actor and remotes before each publication. Plan turns, failed turns and collaborators never publish. Protected paths, such as `.github/workflows/**` and `docker/**`, and edits that contain a workspace credential are refused. The state of the shared checkout does not matter.
 
 A worktree is removed after its work is on `main`. Unpublished work stays there, and the thread's next turn continues with it. Remove the configuration file to disable publication for future runs.
+
+## The work machine
+
+The server starts one command for each turn, normally `ssh`, and `noe runner` serves that turn on the other side. The runner holds the checkouts and the push key. Sign-ins, permission checks and the credential list stay on the server, which answers the runner's questions about them. The machine needs Git, SSH and the `noe` program from the same release as the server.
+
+1. On the work machine, create an account without administrator rights and a data folder, for example `/srv/noe-runner`. Clone each project there.
+2. List the projects in `/srv/noe-runner/runner-projects.json`:
+
+   ```json
+   [{ "workspace": "<workspace ID>", "project": "<project ID>", "directory": "/srv/noe-runner/repos/Noe" }]
+   ```
+
+3. For a project that publishes itself, add `/srv/noe-runner/auto-deploy.json` as shown above, and give this account the repository's deploy key.
+4. Allow the server's own SSH key to run only the runner, in `~/.ssh/authorized_keys` of that account:
+
+   ```text
+   restrict,command="noe runner --data-dir /srv/noe-runner" ssh-ed25519 <server public key>
+   ```
+
+5. On the server, pin the machine's host key in `/data/.ssh/known_hosts`, then add `/data/agent-runner.json`:
+
+   ```json
+   { "command": ["ssh", "-T", "-o", "BatchMode=yes", "-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=4", "noe-runner"] }
+   ```
+
+The next turn uses the work machine. From then on file and repository work never falls back to the server: if the machine is unreachable or a project is not listed, the turn fails with a message that says so. Branch runs cannot use the work machine yet and fail too.
+
+These still run on the server: requests to the models, including the Codex and Claude command-line programs, the bot's own `@bot/` notes, and the Files, Git and Terminal panels. The panels show the server's checkout, not the bot's worktree.
 
 ## Rollback
 

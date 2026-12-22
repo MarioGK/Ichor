@@ -56,7 +56,7 @@ public sealed partial class HostWiringTests : IDisposable
 
     private static readonly string[] CommandNames =
     [
-        "auth", "init", "join", "up", "down", "status", "authority", "peer",
+        "auth", "init", "join", "up", "down", "status", "authority", "peer", "runner",
         "project", "secret", "mcp", "skill", "sandbox", "image", "events", "ledger", "workspace", "share",
         "team", "mission", "repo", "soul", "routine", "voice",
         "doctor", "backup", "restore", "drill",

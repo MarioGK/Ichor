@@ -74,6 +74,29 @@ public sealed class NativeAgentEngineTests : IDisposable
         Assert.Equal("plan", await File.ReadAllTextAsync(Path.Combine(root, "plans", "next.md")));
     }
 
+    [Theory]
+    [InlineData("""{"command":["/nonexistent/ssh","runner"]}""")]
+    [InlineData("""{"command":["false"]}""")]
+    [InlineData("""{"command":[]}""")]
+    [InlineData("not json")]
+    public async Task AnUnavailableWorkMachineNeverFallsBackToTheServer(string config)
+    {
+        await File.WriteAllTextAsync(Path.Combine(_root.FullName, "agent-runner.json"), config);
+        _model.Script(ScriptedModel.Events(
+            new NoeModelEvent.ToolCall("c1", "write_file", """{"path":"a.txt","content":"changed"}"""),
+            new NoeModelEvent.Completed(NoeStopReason.ToolUse)));
+        var context = new NoeToolContext(TeamA, new("project"), new("thr-1"), true,
+            _ => Task.FromResult<ViewerContext?>(null), _ => Task.CompletedTask);
+
+        foreach (var tools in new[] { context, null })
+        {
+            var result = await _engine.RunAsync(Request("Edit", run: tools is null ? "run-2" : "run-1") with { ToolContext = tools }, Ct);
+            Assert.False(result.Succeeded);
+            Assert.Equal(NoeAgentEngine.RunnerUnavailable, result.Code);
+        }
+        Assert.Equal("alpha\nbeta\n", await File.ReadAllTextAsync(Path.Combine(_repo, "a.txt")));
+    }
+
     [Fact]
     public async Task ProjectBotFilesArePersistentAndWorkspaceScoped()
     {

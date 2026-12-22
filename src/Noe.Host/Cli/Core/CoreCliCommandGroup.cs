@@ -86,6 +86,7 @@ public static class CoreCliCommandGroup
         root.Add(BuildStatusCommand(services, cancellationToken));
         root.Add(BuildAuthorityCommand(services, cancellationToken));
         root.Add(BuildPeerCommand(services, cancellationToken));
+        root.Add(RunnerCommandBuilder.Build(services.Context, cancellationToken));
     }
 }
 

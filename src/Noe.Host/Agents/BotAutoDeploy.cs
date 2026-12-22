@@ -53,6 +53,9 @@ internal sealed partial class BotAutoDeploy : IAsyncDisposable
     /// <summary>Lets a long wait end when the user steers the turn.</summary>
     internal Func<bool> HasSteering { get; set; } = static () => false;
 
+    /// <summary>Asks the server whether a text contains a workspace credential. The work machine never gets the list.</summary>
+    internal Func<string, CancellationToken, Task<bool>> HoldsCredential { get; set; } = static (_, _) => Task.FromResult(false);
+
     internal TimeSpan PollInterval { get; init; } = TimeSpan.FromMinutes(1);
 
     internal static async Task<BotAutoDeploy?> BeginAsync(string dataDir, NoeToolContext context, string directory,
@@ -196,7 +199,8 @@ internal sealed partial class BotAutoDeploy : IAsyncDisposable
         if (marked.Length > 0) return Stop("Resolve these conflict markers first:\n" + string.Join('\n', marked));
         var patch = await RunAsync(_worktree, LocalTimeout, ct, "diff", "--cached", "--no-ext-diff", "--no-textconv", "--text", start);
         if (!patch.Ok) return Stop("The edits are too large to publish as one commit.");
-        if (secrets.Any(secret => secret.Length >= 6 && patch.Stdout.Contains(secret, StringComparison.Ordinal)))
+        if (secrets.Any(secret => secret.Length >= 6 && patch.Stdout.Contains(secret, StringComparison.Ordinal)) ||
+            await HoldsCredential(message + "\n" + patch.Stdout, ct))
             return Stop("The edits contain a workspace credential. Remove it before publishing.");
 
         if (await GitAsync(_worktree, ct, "commit", "--quiet", "-m", Subject(message, files)) is null ||

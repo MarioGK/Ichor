@@ -771,6 +771,7 @@ public sealed class CliCoreTests : IDisposable
     [InlineData("status", "--help")]
     [InlineData("authority", "--help")]
     [InlineData("peer", "--help")]
+    [InlineData("runner", "--help")]
     public async Task HelpSmokeTests_RenderUsageAndExitZero(params string[] args)
     {
         var harness = CreateHarness();
@@ -792,7 +793,7 @@ public sealed class CliCoreTests : IDisposable
         var customRoot = new CommandApp("custom-noe");
         CoreCliCommandGroup.RegisterAll(customRoot, harness.Services);
         var names = CommandOutputHelper.GetVisibleSubCommands(customRoot).Select(c => c.Name).ToHashSet(StringComparer.Ordinal);
-        Assert.Equal(["auth", "init", "join", "up", "down", "status", "authority", "peer"], names);
+        Assert.Equal(["auth", "init", "join", "up", "down", "status", "authority", "peer", "runner"], names);
     }
 
     [Fact]

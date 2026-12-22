@@ -25,6 +25,9 @@ public sealed record NoeToolAuthority(
 {
     internal BotAutoDeploy? Deployment { get; init; }
 
+    /// <summary>Another machine that holds the repository. File and repository tools then never touch this one.</summary>
+    internal RemoteWorkspace? Remote { get; init; }
+
     public static NoeToolAuthority ReadOnly(string root) =>
         new(root, false, static _ => Task.CompletedTask, []);
 }
@@ -86,11 +89,8 @@ public sealed class NoeAgentTools(ISecretRedactor redactor, NoeToolCatalog? cata
     internal static IReadOnlyList<NoeToolSpec> ForAuthority(NoeToolAuthority authority)
     {
         List<NoeToolSpec> tools = [.. authority.AllowWrites ? Specs : ReadOnlySpecs];
-        if (authority.Deployment is { } deployment)
-        {
-            tools.Add(RepositoryStatusSpec);
-            if (deployment.CanPublish) tools.Add(RepositoryPublishSpec);
-        }
+        if (authority.Deployment is not null || authority.Remote is { TracksRepository: true }) tools.Add(RepositoryStatusSpec);
+        if (authority.Deployment is { CanPublish: true } || authority.Remote is { CanPublish: true }) tools.Add(RepositoryPublishSpec);
         if (authority.ToolContext is not null) tools.AddRange(CatalogSpecs);
         return tools;
     }
@@ -119,12 +119,12 @@ public sealed class NoeAgentTools(ISecretRedactor redactor, NoeToolCatalog? cata
                     path = path.Length > 5 ? path[5..] : ".";
                     if (Path.IsPathRooted(path) || path.Contains('\\') || path.Split('/').Contains(".."))
                         throw new ToolRefused("Paths must stay inside bot storage.");
-                    authority = authority with { Root = root, BotRoot = root, WriteScope = null };
+                    authority = authority with { Root = root, BotRoot = root, WriteScope = null, Remote = null };
                     if (path == "." && !Directory.Exists(root) && (name is "list_files" or "search"))
                         return new(name == "search" ? "No matches." : "(empty)", false);
                 }
             }
-            result = name switch
+            result = authority.Remote is { } remote && RemoteWorkspace.Handles(name) ? await remote.CallAsync(name, a.GetRawText(), ct) : name switch
             {
                 "search_tool" or "explain_tool" or "execute_tool" => await RunCatalogAsync(authority, name, a, ct),
                 "read_file" => Read(authority, path!, Int(a, "offset"), Int(a, "limit")),
