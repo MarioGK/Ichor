@@ -17,12 +17,12 @@ internal sealed record ServerCredential(string? Secret, CallLogin? Login, string
 /// of the sign-in: a server receives the current access token, never the refresh token, so two machines can never
 /// rotate the same sign-in against each other. Renewal happens here, before the token expires.
 /// </summary>
-internal sealed class ServerCredentials(NativeCliAccountHomes homes, Func<WorkspaceId, CancellationToken, Task>? renewClaude = null,
-    Func<WorkspaceId, CancellationToken, Task>? renewCodex = null, TimeProvider? time = null)
+internal sealed class ServerCredentials(NativeCliAccountHomes homes, Func<WorkspaceId, string?, CancellationToken, Task>? renewClaude = null,
+    Func<WorkspaceId, string?, CancellationToken, Task>? renewCodex = null, TimeProvider? time = null)
 {
     private static readonly TimeSpan Margin = TimeSpan.FromMinutes(4);
     private readonly TimeProvider _time = time ?? TimeProvider.System;
-    private readonly ConcurrentDictionary<(WorkspaceId, NativeCliKind), SemaphoreSlim> _renewals = new();
+    private readonly ConcurrentDictionary<(WorkspaceId, NativeCliKind, string?), SemaphoreSlim> _renewals = new();
 
     public static NativeCliKind? CliOf(NoeModelEndpoint endpoint) => endpoint.Kind switch
     {
@@ -40,23 +40,24 @@ internal sealed class ServerCredentials(NativeCliAccountHomes homes, Func<Worksp
         if (secret is not null || CliOf(request.Endpoint) is not { } cli) return new(secret, null);
         if (request.Endpoint.WorkspaceId is not { } workspace)
             throw new NoeModelException(NoeModelErrorKind.Auth, "A subscription CLI needs a workspace-scoped endpoint.");
+        var account = request.Endpoint.AccountId is { Length: > 0 } id ? id : null;
         return cli switch
         {
-            NativeCliKind.ClaudeCode => await ClaudeAsync(workspace, refused, ct),
-            NativeCliKind.Codex => await CodexAsync(workspace, refused, ct),
-            NativeCliKind.OpenCode => new(null, OpenCode(workspace)),
+            NativeCliKind.ClaudeCode => await ClaudeAsync(workspace, account, refused, ct),
+            NativeCliKind.Codex => await CodexAsync(workspace, account, refused, ct),
+            NativeCliKind.OpenCode => new(null, OpenCode(workspace, account)),
             _ => throw new NoeModelException(NoeModelErrorKind.ModelUnavailable,
                 "An Antigravity sign-in cannot be used on another server. Choose a different subscription for this thread."),
         };
     }
 
-    private async Task<ServerCredential> ClaudeAsync(WorkspaceId workspace, string? refused, CancellationToken ct)
+    private async Task<ServerCredential> ClaudeAsync(WorkspaceId workspace, string? account, string? refused, CancellationToken ct)
     {
-        var path = LoginPath(workspace, NativeCliKind.ClaudeCode, "Claude Code CLI");
+        var path = LoginPath(workspace, account, NativeCliKind.ClaudeCode, "Claude Code CLI");
         var current = ClaudeUsageProbe.ReadCredentials(path);
         if (Stale(current?.ExpiresAt) || refused is not null && current?.AccessToken == refused)
         {
-            await RenewAsync(workspace, NativeCliKind.ClaudeCode, renewClaude,
+            await RenewAsync(workspace, account, NativeCliKind.ClaudeCode, renewClaude,
                 () => ClaudeUsageProbe.ReadCredentials(path) is { } c && c.AccessToken != current?.AccessToken, ct);
             current = ClaudeUsageProbe.ReadCredentials(path);
         }
@@ -64,14 +65,14 @@ internal sealed class ServerCredentials(NativeCliAccountHomes homes, Func<Worksp
             ? new(ready.AccessToken, null, ready.AccessToken) : throw SignedOut("Claude Code CLI");
     }
 
-    private async Task<ServerCredential> CodexAsync(WorkspaceId workspace, string? refused, CancellationToken ct)
+    private async Task<ServerCredential> CodexAsync(WorkspaceId workspace, string? account, string? refused, CancellationToken ct)
     {
-        var path = LoginPath(workspace, NativeCliKind.Codex, "Codex CLI");
+        var path = LoginPath(workspace, account, NativeCliKind.Codex, "Codex CLI");
         var current = ReadCodex(path);
         if (current?.ApiKey is { } key) return new(key, null);
         if (Stale(current?.ExpiresAt) || refused is not null && current?.Access == refused)
         {
-            await RenewAsync(workspace, NativeCliKind.Codex, renewCodex,
+            await RenewAsync(workspace, account, NativeCliKind.Codex, renewCodex,
                 () => ReadCodex(path) is { } c && c.Access != current?.Access, ct);
             current = ReadCodex(path);
         }
@@ -82,16 +83,16 @@ internal sealed class ServerCredentials(NativeCliAccountHomes homes, Func<Worksp
     private bool Stale(DateTimeOffset? expires) => expires is { } at && at - _time.GetUtcNow() < Margin;
 
     /// <summary>Parallel calls share one renewal.</summary>
-    private async Task RenewAsync(WorkspaceId workspace, NativeCliKind cli, Func<WorkspaceId, CancellationToken, Task>? renew,
+    private async Task RenewAsync(WorkspaceId workspace, string? account, NativeCliKind cli, Func<WorkspaceId, string?, CancellationToken, Task>? renew,
         Func<bool> renewed, CancellationToken ct)
     {
         if (renew is null) return;
-        var gate = _renewals.GetOrAdd((workspace, cli), _ => new(1, 1));
+        var gate = _renewals.GetOrAdd((workspace, cli, account), _ => new(1, 1));
         await gate.WaitAsync(ct);
         try
         {
             if (renewed()) return;
-            await renew(workspace, ct);
+            await renew(workspace, account, ct);
         }
         catch (Exception ex) when (ex is InvalidOperationException or IOException or NoeModelException)
         {
@@ -100,8 +101,8 @@ internal sealed class ServerCredentials(NativeCliAccountHomes homes, Func<Worksp
         finally { gate.Release(); }
     }
 
-    private string LoginPath(WorkspaceId workspace, NativeCliKind cli, string name) => homes.HasLogin(workspace, cli)
-        ? Path.Combine(homes.Home(workspace, cli), NativeCliAccountHomes.LoginFileName(cli)) : throw SignedOut(name);
+    private string LoginPath(WorkspaceId workspace, string? account, NativeCliKind cli, string name) => homes.HasLogin(workspace, cli, account)
+        ? Path.Combine(homes.Home(workspace, cli, account), NativeCliAccountHomes.LoginFileName(cli)) : throw SignedOut(name);
 
     private static NoeModelException SignedOut(string name) =>
         new(NoeModelErrorKind.Auth, $"No {name} account is signed in for this workspace.");
@@ -146,12 +147,12 @@ internal sealed class ServerCredentials(NativeCliAccountHomes homes, Func<Worksp
     }
 
     /// <summary>Static provider keys only. An OAuth entry would need its refresh token, which stays here.</summary>
-    private CallLogin? OpenCode(WorkspaceId workspace)
+    private CallLogin? OpenCode(WorkspaceId workspace, string? account)
     {
         const string relative = ".local/share/opencode/auth.json";
         try
         {
-            var path = Path.Combine(homes.Home(workspace, NativeCliKind.OpenCode), relative);
+            var path = Path.Combine(homes.Home(workspace, NativeCliKind.OpenCode, account), relative);
             if (new FileInfo(path) is not { Exists: true, Length: > 0 and <= 1024 * 1024 } ||
                 JsonNode.Parse(File.ReadAllBytes(path)) is not JsonObject root) return null;
             var keys = new JsonObject();

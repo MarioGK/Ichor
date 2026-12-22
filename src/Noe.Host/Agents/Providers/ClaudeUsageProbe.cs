@@ -68,8 +68,8 @@ public sealed class ClaudeUsageProbe
     private readonly NativeCliAccountHomes _homes;
     private readonly HttpMessageInvoker _invoker;
     private readonly TimeProvider _clock;
-    private readonly Func<WorkspaceId, CancellationToken, Task>? _renew;
-    private readonly ConcurrentDictionary<WorkspaceId, Account> _accounts = new();
+    private readonly Func<WorkspaceId, string?, CancellationToken, Task>? _renew;
+    private readonly ConcurrentDictionary<(WorkspaceId, string), Account> _accounts = new();
 
     private sealed class Account
     {
@@ -85,6 +85,12 @@ public sealed class ClaudeUsageProbe
     /// <param name="renew">Asks the Claude CLI to renew the workspace's expired sign-in in its own home.</param>
     public ClaudeUsageProbe(NativeCliAccountHomes homes, HttpMessageHandler? handler = null, TimeProvider? clock = null,
         Func<WorkspaceId, CancellationToken, Task>? renew = null)
+        : this(homes, handler, clock, renew is null ? null : (ws, _, ct) => renew(ws, ct))
+    {
+    }
+
+    public ClaudeUsageProbe(NativeCliAccountHomes homes, HttpMessageHandler? handler, TimeProvider? clock,
+        Func<WorkspaceId, string?, CancellationToken, Task>? renew)
     {
         _renew = renew;
         _homes = homes;
@@ -94,14 +100,14 @@ public sealed class ClaudeUsageProbe
 
     /// <summary>Windows keyed by Anthropic's limit type plus account notes, or an empty report without a usable sign-in.</summary>
     public async Task<ClaudeUsageReport> ReadAsync(
-        WorkspaceId workspace, bool refresh, CancellationToken ct)
+        WorkspaceId workspace, bool refresh, CancellationToken ct, string? accountId = null)
     {
         var requested = _clock.GetUtcNow();
-        var account = _accounts.GetOrAdd(workspace, static _ => new());
+        var account = _accounts.GetOrAdd((workspace, accountId ?? ""), static _ => new());
         await account.Gate.WaitAsync(ct);
         try
         {
-            if (LoginFile(workspace) is not { } login)
+            if (LoginFile(workspace, accountId) is not { } login)
             {
                 account.Last = null;
                 return ClaudeUsageReport.Empty with { Issue = NotSignedIn };
@@ -123,7 +129,7 @@ public sealed class ClaudeUsageProbe
                     var (status, report) = await FetchAsync(credentials, ct);
                     if (report is not null)
                     {
-                        if (LoginFile(workspace) is null || File.GetLastWriteTimeUtc(login) != loginWrite) return ClaudeUsageReport.Empty;
+                        if (LoginFile(workspace, accountId) is null || File.GetLastWriteTimeUtc(login) != loginWrite) return ClaudeUsageReport.Empty;
                         account.Last = new(loginWrite, _clock.GetUtcNow(), report);
                         return report;
                     }
@@ -139,8 +145,8 @@ public sealed class ClaudeUsageProbe
                 // One renewal at a time, and not again right away: a revoked sign-in cannot be renewed.
                 if (_renew is null || now - account.RenewedAt < RenewalPause) return LastGood(account, now, SignInExpired);
                 account.RenewedAt = now;
-                await _renew(workspace, ct);
-                if (LoginFile(workspace) is null) return ClaudeUsageReport.Empty with { Issue = NotSignedIn };
+                await _renew(workspace, accountId, ct);
+                if (LoginFile(workspace, accountId) is null) return ClaudeUsageReport.Empty with { Issue = NotSignedIn };
                 if (File.GetLastWriteTimeUtc(login) == loginWrite) return LastGood(account, now, SignInExpired);
                 loginWrite = File.GetLastWriteTimeUtc(login);
                 now = _clock.GetUtcNow();
@@ -159,9 +165,9 @@ public sealed class ClaudeUsageProbe
     private static ClaudeUsageReport LastGood(Account account, DateTimeOffset now, WorkspaceQuotaIssue issue) =>
         account.Last is { } last && now - last.FetchedAt < KeepLastGoodFor ? last.Report : ClaudeUsageReport.Empty with { Issue = issue };
 
-    private string? LoginFile(WorkspaceId workspace) =>
-        _homes.HasLogin(workspace, NativeCliKind.ClaudeCode)
-            ? Path.Combine(_homes.Home(workspace, NativeCliKind.ClaudeCode), NativeCliAccountHomes.LoginFileName(NativeCliKind.ClaudeCode))
+    private string? LoginFile(WorkspaceId workspace, string? accountId) =>
+        _homes.HasLogin(workspace, NativeCliKind.ClaudeCode, accountId)
+            ? Path.Combine(_homes.Home(workspace, NativeCliKind.ClaudeCode, accountId), NativeCliAccountHomes.LoginFileName(NativeCliKind.ClaudeCode))
             : null;
 
     internal static Credentials? ReadCredentials(string path)

@@ -331,6 +331,10 @@ public sealed partial class BotIntelligenceService(
         return Task.FromResult(BuildPromptContext(viewer.WorkspaceId, projectId));
     }
 
+    /// <summary>How much of SOUL.md and INSTRUCTIONS.md every prompt carries; the rest is cut.</summary>
+    public const int MaxSoulPromptChars = 3_000;
+    public const int MaxInstructionsPromptChars = 4_000;
+
     /// <summary>
     /// System-prompt block (≤ <see cref="PromptContextMaxChars"/> chars, about 3k tokens): Soul, Instructions (without the
     /// managed rules block), pinned then active Learned Rules, and the enabled skills index. Server-side callers (worker
@@ -344,8 +348,8 @@ public sealed partial class BotIntelligenceService(
 
         StringBuilder sb = new();
         sb.Append("<project_bot_context project=\"").Append(projectId.Value).Append("\" revision=\"").Append(snapshot.Revision).Append("\">\n");
-        AppendBlock(sb, "soul", Bound(snapshot.SoulMarkdown, 3_000));
-        AppendBlock(sb, "instructions", Bound(LiveBotSoulStore.WithoutLearnedSection(snapshot.InstructionsMarkdown), 4_000));
+        AppendBlock(sb, "soul", Bound(snapshot.SoulMarkdown, MaxSoulPromptChars));
+        AppendBlock(sb, "instructions", Bound(LiveBotSoulStore.WithoutLearnedSection(snapshot.InstructionsMarkdown), MaxInstructionsPromptChars));
 
         if (active.Count > 0)
         {

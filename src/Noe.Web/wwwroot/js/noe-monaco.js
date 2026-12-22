@@ -455,13 +455,20 @@ export async function createEditor(host, dotnetRef, options) {
     entry.contentSize = editor.onDidContentSizeChange(fit);
     fit();
   }
-  editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyS, () => {
-    if (editor.getOption(monaco.editor.EditorOption.readOnly)) return;
-    dotnetRef?.invokeMethodAsync("NotifySaveRequested").catch(() => {});
+  // addAction, not addCommand: with several editors on the page a command runs for the last one created, not the focused one.
+  editor.addAction({
+    id: "noe.save", label: "Save", keybindings: [monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyS],
+    run: () => {
+      if (editor.getOption(monaco.editor.EditorOption.readOnly)) return;
+      dotnetRef?.invokeMethodAsync("NotifySaveRequested").catch(() => {});
+    }
   });
-  editor.addCommand(monaco.KeyMod.Alt | monaco.KeyCode.KeyZ, () => {
-    setWordWrap(id, !entry.wordWrap);
-    dotnetRef?.invokeMethodAsync("OnMonacoWrapChanged", entry.wordWrap).catch(() => {});
+  editor.addAction({
+    id: "noe.wrap", label: "Toggle Word Wrap", keybindings: [monaco.KeyMod.Alt | monaco.KeyCode.KeyZ],
+    run: () => {
+      setWordWrap(id, !entry.wordWrap);
+      dotnetRef?.invokeMethodAsync("OnMonacoWrapChanged", entry.wordWrap).catch(() => {});
+    }
   });
   entry.copyTarget = host.parentElement?.querySelector(".noe-monaco__fallback code");
   if (entry.copyTarget) entry.copyTarget.noeCopyValue = () => entry.model.getValue();

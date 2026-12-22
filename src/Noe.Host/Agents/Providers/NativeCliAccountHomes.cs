@@ -44,17 +44,30 @@ public sealed class NativeCliAccountHomes
     public string AccountsRoot(WorkspaceId workspace) =>
         Path.Combine(Path.GetFullPath(_workspaceRoot(workspace)), "accounts");
 
-    /// <summary>The CLI's auth home for <paramref name="workspace"/>. Sign in there out of band, e.g.
-    /// <c>CODEX_HOME=&lt;home&gt; codex login</c> or <c>CLAUDE_CONFIG_DIR=&lt;home&gt; claude auth login</c>.</summary>
-    public string Home(WorkspaceId workspace, NativeCliKind kind) =>
-        Path.Combine(AccountsRoot(workspace), kind switch
-        {
-            NativeCliKind.Codex => "codex",
-            NativeCliKind.ClaudeCode => "claude",
-            NativeCliKind.Antigravity => "antigravity",
-            NativeCliKind.OpenCode => "opencode",
-            _ => throw new ArgumentOutOfRangeException(nameof(kind))
-        });
+    internal static string FolderName(NativeCliKind kind) => kind switch
+    {
+        NativeCliKind.Codex => "codex",
+        NativeCliKind.ClaudeCode => "claude",
+        NativeCliKind.Antigravity => "antigravity",
+        NativeCliKind.OpenCode => "opencode",
+        _ => throw new ArgumentOutOfRangeException(nameof(kind))
+    };
+
+    internal static string ValidateAccountId(string accountId)
+    {
+        if (string.IsNullOrWhiteSpace(accountId) || accountId.Length > 64 || !char.IsAsciiLetterOrDigit(accountId[0]) ||
+            accountId.Any(c => !char.IsAsciiLetterOrDigit(c) && c is not ('-' or '_')))
+            throw new ArgumentException("Invalid CLI account identifier.", nameof(accountId));
+        return accountId;
+    }
+
+    /// <summary>The CLI's auth home for <paramref name="workspace"/> (and optional <paramref name="accountId"/>).
+    /// Legacy single-account homes live at <c>accounts/{kind}</c>; multi-account homes live at
+    /// <c>accounts/subscriptions/{accountId}/{kind}</c>.</summary>
+    public string Home(WorkspaceId workspace, NativeCliKind kind, string? accountId = null) =>
+        string.IsNullOrWhiteSpace(accountId)
+            ? Path.Combine(AccountsRoot(workspace), FolderName(kind))
+            : Path.Combine(AccountsRoot(workspace), "subscriptions", ValidateAccountId(accountId), FolderName(kind));
 
     /// <summary>The file the CLI writes after an interactive sign-in.</summary>
     public static string LoginFileName(NativeCliKind kind) =>
@@ -65,11 +78,32 @@ public sealed class NativeCliAccountHomes
             _ => throw new ArgumentOutOfRangeException(nameof(kind))
         };
 
-    /// <summary>Whether a signed-in session exists in this workspace's home. Never looks anywhere else.</summary>
-    public bool HasLogin(WorkspaceId workspace, NativeCliKind kind)
+    /// <summary>Whether a signed-in session exists in this workspace/account home. Never looks anywhere else.</summary>
+    public bool HasLogin(WorkspaceId workspace, NativeCliKind kind, string? accountId = null)
     {
-        var file = new FileInfo(Path.Combine(Home(workspace, kind), LoginFileName(kind)));
+        var file = new FileInfo(Path.Combine(Home(workspace, kind, accountId), LoginFileName(kind)));
         return file.Exists && file.Length > 0 && (file.Attributes & FileAttributes.ReparsePoint) == 0;
+    }
+
+    /// <summary>Removes an isolated multi-account CLI home. Refuses to delete legacy homes or symlinks.</summary>
+    public void DeleteAccountHome(WorkspaceId workspace, NativeCliKind kind, string accountId)
+    {
+        var safeId = ValidateAccountId(accountId);
+        var subsRoot = Path.Combine(AccountsRoot(workspace), "subscriptions");
+        var accountDir = Path.Combine(subsRoot, safeId);
+        var home = Path.Combine(accountDir, FolderName(kind));
+        if (Directory.Exists(home))
+        {
+            var info = new DirectoryInfo(home);
+            if ((info.Attributes & FileAttributes.ReparsePoint) != 0)
+                throw new InvalidOperationException("Refusing to delete a symlinked CLI account home.");
+            Directory.Delete(home, recursive: true);
+        }
+        if (Directory.Exists(accountDir) && (new DirectoryInfo(accountDir).Attributes & FileAttributes.ReparsePoint) == 0 &&
+            !Directory.EnumerateFileSystemEntries(accountDir).Any())
+        {
+            Directory.Delete(accountDir, recursive: false);
+        }
     }
 
     // Avoid shared desktop keyrings and inherited application-default credentials.
@@ -87,8 +121,8 @@ public sealed class NativeCliAccountHomes
         env["NO_COLOR"] = "1";
     }
 
-    internal bool AntigravitySignedIn(string executable, WorkspaceId workspace) =>
-        AntigravitySignedInAt(executable, Home(workspace, NativeCliKind.Antigravity));
+    internal bool AntigravitySignedIn(string executable, WorkspaceId workspace, string? accountId = null) =>
+        AntigravitySignedInAt(executable, Home(workspace, NativeCliKind.Antigravity, accountId));
 
     internal static bool AntigravitySignedInAt(string executable, string home)
     {
@@ -126,10 +160,16 @@ public sealed class NativeCliAccountHomes
         }
     }
 
-    internal string EnsureHome(WorkspaceId workspace, NativeCliKind kind)
+    internal string EnsureHome(WorkspaceId workspace, NativeCliKind kind, string? accountId = null)
     {
-        var home = Home(workspace, kind);
+        var home = Home(workspace, kind, accountId);
         CreatePrivateDirectory(AccountsRoot(workspace));
+        if (!string.IsNullOrWhiteSpace(accountId))
+        {
+            var subs = Path.Combine(AccountsRoot(workspace), "subscriptions");
+            CreatePrivateDirectory(subs);
+            CreatePrivateDirectory(Path.Combine(subs, ValidateAccountId(accountId)));
+        }
         CreatePrivateDirectory(home);
         if ((new DirectoryInfo(home).Attributes & FileAttributes.ReparsePoint) != 0)
         {

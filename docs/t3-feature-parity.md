@@ -207,7 +207,7 @@ The file tools in `NoeAgentTools.cs` read, list, search, write and edit within t
 | 7.9 | Tool search / per-thread tool overrides | `toolkits/toolSearch` | 🟡 | `NoeToolCatalog` implements search, explain, and execute with scoped checks. Per-thread overrides remain open. |
 | 7.10 | Agent feedback channel | `toolkits/feedback` | ❌ | — |
 | 7.11 | Secret providers (1Password etc.) | `packages/secret-provider-*` | 🟡 | Built-in Vault only. |
-| 7.12 | ⭐ Bot Soul (standing rules captured from chat) | — | ⭐ | Separate Soul and Instructions tabs in `SoulRoutinesPanel.razor`. Bot files under `@bot/` persist outside the checkout and are scoped to the workspace and project. |
+| 7.12 | ⭐ Bot Soul (standing rules captured from chat) | — | ⭐ | Separate Soul and Instructions tabs in `SoulEditor.razor`. Bot files under `@bot/` persist outside the checkout and are scoped to the workspace and project. |
 
 ## 8. Automation: scheduled tasks, workflows, issues
 

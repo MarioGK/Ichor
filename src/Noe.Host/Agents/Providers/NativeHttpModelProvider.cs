@@ -93,7 +93,7 @@ public sealed class NativeHttpModelProvider : INoeModelClient, IDisposable
         var files = await ReadFilesAsync(request, ct).ConfigureAwait(false);
         var body = NativeWireWriter.Write(request, target, files, _options.DefaultAnthropicMaxTokens);
 
-        var (response, timeout) = await SendWithRetryAsync(target, request.Credential, body, ct).ConfigureAwait(false);
+        var (response, timeout) = await SendWithRetryAsync(target, request.Credential, body, request.FailFastOnRateLimit, ct).ConfigureAwait(false);
         using var responseScope = response;
         using var timeoutScope = timeout;
 
@@ -272,7 +272,7 @@ public sealed class NativeHttpModelProvider : INoeModelClient, IDisposable
 
     /// <summary>Sends with bounded retries. The returned token source belongs to the winning attempt and then guards the stream.</summary>
     private async Task<(HttpResponseMessage Response, CancellationTokenSource Timeout)> SendWithRetryAsync(
-        NativeWireTarget target, NoeModelCredential credential, ReadOnlyMemory<byte> body, CancellationToken ct)
+        NativeWireTarget target, NoeModelCredential credential, ReadOnlyMemory<byte> body, bool failFastOnRateLimit, CancellationToken ct)
     {
         var attempts = Math.Max(1, _options.MaxAttempts);
         for (var attempt = 1; ; attempt++)
@@ -318,7 +318,8 @@ public sealed class NativeHttpModelProvider : INoeModelClient, IDisposable
                 }
             }
 
-            if (failure.Kind is not (NoeModelErrorKind.Transient or NoeModelErrorKind.RateLimited) || attempt >= attempts)
+            if ((failFastOnRateLimit && failure.Kind == NoeModelErrorKind.RateLimited) ||
+                failure.Kind is not (NoeModelErrorKind.Transient or NoeModelErrorKind.RateLimited) || attempt >= attempts)
             {
                 throw failure;
             }

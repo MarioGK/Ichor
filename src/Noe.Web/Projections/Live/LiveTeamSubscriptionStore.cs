@@ -34,12 +34,23 @@ public sealed class LiveTeamSubscriptionStore
               coding_model_id TEXT, compaction_model_id TEXT, revision INTEGER NOT NULL
             );
             """);
+        EnsureColumn(db, "app_team_subscriptions", "account_id", "TEXT");
+        EnsureColumn(db, "app_team_subscriptions", "priority", "INTEGER NOT NULL DEFAULT 0");
+        EnsureColumn(db, "app_team_subscriptions", "weight", "INTEGER NOT NULL DEFAULT 1");
+        EnsureColumn(db, "app_team_model_defaults", "load_balance_strategy", "TEXT");
+    }
+
+    private static void EnsureColumn(Unit db, string table, string column, string sqlType)
+    {
+        if (db.Number($"SELECT EXISTS(SELECT 1 FROM pragma_table_info('{table}') WHERE name='{column}')") == 1) return;
+        db.Execute($"ALTER TABLE {table} ADD COLUMN {column} {sqlType}");
     }
 
     // A separate persistence shape keeps credential input out of SQL and serialized model lists.
     internal sealed record Subscription(string Id, string Key, string Type, string Name, TeamSubscriptionKind Kind,
         string? Url, string? DefaultModel, string[] Models, bool Enabled, string? VaultId, string? Hint,
-        long Revision, DateTimeOffset Created, DateTimeOffset Updated)
+        long Revision, DateTimeOffset Created, DateTimeOffset Updated,
+        string? AccountId = null, int Priority = 0, int Weight = 1)
     {
         public bool UsesWorkspaceDiscovery(TeamSubscriptionKind kind) => Enabled && Kind == kind && VaultId is null;
         public string[]? Discovered { get; init; }
@@ -53,7 +64,10 @@ public sealed class LiveTeamSubscriptionStore
         };
     }
 
-    internal sealed record Snapshot(UpdateTeamModelDefaultsRequest Defaults, long Revision, List<Subscription> Providers);
+    internal sealed record Snapshot(UpdateTeamModelDefaultsRequest Defaults, long Revision, List<Subscription> Providers)
+    {
+        public TeamLoadBalanceStrategy Strategy => Defaults.LoadBalanceStrategy ?? TeamLoadBalanceStrategy.QuotaAware;
+    }
 
     internal TeamSummaryDto Summary(WorkspaceId team, string name, WorkspaceRole role, int members, bool current)
     {
@@ -74,16 +88,22 @@ public sealed class LiveTeamSubscriptionStore
         return Read(db, team);
     }
 
+    private static TeamLoadBalanceStrategy ParseStrategy(string? value) =>
+        value is { Length: > 0 } && Enum.TryParse<TeamLoadBalanceStrategy>(value, ignoreCase: true, out var parsed)
+            ? parsed : TeamLoadBalanceStrategy.QuotaAware;
+
     private static Snapshot Read(Unit db, WorkspaceId team)
     {
         var rows = db.Query("""
             SELECT subscription_id,provider_key,provider_type,display_name,kind,api_base_url,default_model_id,
-                   enabled_models,enabled,vault_secret_id,masked_hint,revision,created_at_ms,updated_at_ms
-            FROM app_team_subscriptions WHERE workspace_id=$0 ORDER BY provider_key
+                   enabled_models,enabled,vault_secret_id,masked_hint,revision,created_at_ms,updated_at_ms,
+                   account_id,priority,weight
+            FROM app_team_subscriptions WHERE workspace_id=$0 ORDER BY priority, provider_key
             """, r => new Subscription(r.GetString(0), r.GetString(1), r.GetString(2), r.GetString(3),
                 Enum.Parse<TeamSubscriptionKind>(r.GetString(4)), r.Optional(5), r.Optional(6),
                 JsonSerializer.Deserialize<string[]>(r.GetString(7))!, r.GetBoolean(8), r.Optional(9),
-                r.Optional(10), r.GetInt64(11), r.Date(12), r.Date(13)), team.Value);
+                r.Optional(10), r.GetInt64(11), r.Date(12), r.Date(13),
+                r.Optional(14), r.IsDBNull(15) ? 0 : r.GetInt32(15), r.IsDBNull(16) ? 1 : Math.Max(1, r.GetInt32(16))), team.Value);
         foreach (var kind in DiscoveryKinds)
         {
             if (!rows.Any(p => p.UsesWorkspaceDiscovery(kind)) ||
@@ -94,10 +114,10 @@ public sealed class LiveTeamSubscriptionStore
                 if (rows[i].UsesWorkspaceDiscovery(kind)) rows[i] = rows[i] with { Discovered = discovered };
         }
         return db.Query("""
-            SELECT provider_key,model_id,coding_model_id,compaction_model_id,revision
+            SELECT provider_key,model_id,coding_model_id,compaction_model_id,revision,load_balance_strategy
             FROM app_team_model_defaults WHERE workspace_id=$0
-            """, r => new Snapshot(new(r.Optional(0), r.Optional(1), r.Optional(2), r.Optional(3)),
-                r.GetInt64(4), rows), team.Value).SingleOrDefault() ?? new(new(), 0, rows);
+            """, r => new Snapshot(new(r.Optional(0), r.Optional(1), r.Optional(2), r.Optional(3), ParseStrategy(r.Optional(5))),
+                r.GetInt64(4), rows), team.Value).SingleOrDefault() ?? new(new(LoadBalanceStrategy: TeamLoadBalanceStrategy.QuotaAware), 0, rows);
     }
 
     internal DateTimeOffset Now => DateTimeOffset.FromUnixTimeMilliseconds(_store.Now);
@@ -138,16 +158,18 @@ public sealed class LiveTeamSubscriptionStore
             db.Execute("""
                 INSERT INTO app_team_subscriptions(workspace_id,subscription_id,provider_key,provider_type,display_name,
                     kind,api_base_url,default_model_id,enabled_models,enabled,vault_secret_id,masked_hint,revision,
-                    created_at_ms,updated_at_ms)
-                VALUES($0,$1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)
+                    created_at_ms,updated_at_ms,account_id,priority,weight)
+                VALUES($0,$1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17)
                 ON CONFLICT(workspace_id,subscription_id) DO UPDATE SET
                     provider_key=excluded.provider_key,provider_type=excluded.provider_type,display_name=excluded.display_name,
                     kind=excluded.kind,api_base_url=excluded.api_base_url,default_model_id=excluded.default_model_id,
                     enabled_models=excluded.enabled_models,enabled=excluded.enabled,vault_secret_id=excluded.vault_secret_id,
-                    masked_hint=excluded.masked_hint,revision=excluded.revision,updated_at_ms=excluded.updated_at_ms
+                    masked_hint=excluded.masked_hint,revision=excluded.revision,updated_at_ms=excluded.updated_at_ms,
+                    account_id=excluded.account_id,priority=excluded.priority,weight=excluded.weight
                 """, team.Value, row.Id, row.Key, row.Type, row.Name, row.Kind.ToString(), row.Url, row.DefaultModel,
                 JsonSerializer.Serialize(row.Models), row.Enabled, row.VaultId, row.Hint, row.Revision,
-                row.Created.ToUnixTimeMilliseconds(), row.Updated.ToUnixTimeMilliseconds());
+                row.Created.ToUnixTimeMilliseconds(), row.Updated.ToUnixTimeMilliseconds(),
+                row.AccountId, row.Priority, row.Weight);
         if (delete is not null)
             db.Execute("DELETE FROM app_team_subscriptions WHERE workspace_id=$0 AND subscription_id=$1", team.Value, delete);
 
@@ -158,13 +180,15 @@ public sealed class LiveTeamSubscriptionStore
                       (SELECT 1 FROM app_team_subscriptions WHERE workspace_id=$0 AND kind=$1
                         AND enabled=1 AND vault_secret_id IS NULL)
                     """, team.Value, kind.ToString());
+        var strategy = (defaults.LoadBalanceStrategy ?? previous.Defaults.LoadBalanceStrategy ?? TeamLoadBalanceStrategy.QuotaAware).ToString();
         db.Execute("""
-            INSERT INTO app_team_model_defaults(workspace_id,provider_key,model_id,coding_model_id,compaction_model_id,revision)
-            VALUES($0,$1,$2,$3,$4,$5)
+            INSERT INTO app_team_model_defaults(workspace_id,provider_key,model_id,coding_model_id,compaction_model_id,revision,load_balance_strategy)
+            VALUES($0,$1,$2,$3,$4,$5,$6)
             ON CONFLICT(workspace_id) DO UPDATE SET provider_key=excluded.provider_key,model_id=excluded.model_id,
-                coding_model_id=excluded.coding_model_id,compaction_model_id=excluded.compaction_model_id,revision=excluded.revision
+                coding_model_id=excluded.coding_model_id,compaction_model_id=excluded.compaction_model_id,
+                revision=excluded.revision,load_balance_strategy=excluded.load_balance_strategy
             """, team.Value, defaults.DefaultProviderKey, defaults.DefaultModelId, defaults.DefaultCodingModelId,
-            defaults.DefaultCompactionModelId, previous.Revision + 1);
+            defaults.DefaultCompactionModelId, previous.Revision + 1, strategy);
         return Read(db, team);
     });
 }

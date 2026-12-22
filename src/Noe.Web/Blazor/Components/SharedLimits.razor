@@ -230,7 +230,7 @@
             {
                 <li data-provider="@issue.ProviderKey">
                     <ProviderBrand Provider="@issue.ProviderKey" Compact="true" />
-                    <strong>@QuotaAdvice.ProviderLabel(issue.ProviderKey)</strong>
+                    <strong>@(string.IsNullOrWhiteSpace(issue.AccountLabel) ? QuotaAdvice.ProviderLabel(issue.ProviderKey) : $"{QuotaAdvice.ProviderLabel(issue.ProviderKey)} · {issue.AccountLabel}")</strong>
                     <span>@issue.Text</span>
                     @if (issue.NeedsSignIn)
                     {
@@ -376,8 +376,10 @@
             .OrderBy(w => w.ProviderKey, StringComparer.OrdinalIgnoreCase)
             .ToArray();
         _accounts = QuotaAdvice.Accounts(_windows);
-        _issues = results.Where(r => r.Windows.Count == 0 && r.Issue is not null).Select(r => r.Issue!)
-            .OrderBy(i => i.ProviderKey, StringComparer.Ordinal).ToArray();
+        _issues = results.SelectMany(r => r.AllIssues)
+            .OrderBy(i => i.ProviderKey, StringComparer.Ordinal)
+            .ThenBy(i => i.AccountLabel ?? "", StringComparer.OrdinalIgnoreCase)
+            .ToArray();
     }
 
     private static async Task<WorkspaceQuotaReport> ReadAsync(
@@ -388,7 +390,8 @@
     }
 
     private WorkspaceQuotaNote[] NotesFor(QuotaAccount account) =>
-        _notes.Where(n => n.ProviderKey == account.ProviderKey && n.Pool == account.Pool).ToArray();
+        _notes.Where(n => n.ProviderKey == account.ProviderKey && n.Pool == account.Pool &&
+            string.Equals(n.AccountId ?? "", account.AccountId ?? "", StringComparison.Ordinal)).ToArray();
 
     /// <summary>Re-renders countdowns every 30 seconds and refreshes limits every 5 minutes when Auto is on.</summary>
     private async Task TickAsync(CancellationToken ct)

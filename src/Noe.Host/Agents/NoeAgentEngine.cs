@@ -17,10 +17,17 @@ public sealed record NoeTeamModelProvider(
     string? DefaultModelId,
     IReadOnlyList<string> Models,
     NoeModelCredential Credential,
-    bool Supported)
+    bool Supported,
+    string? SubscriptionId = null,
+    string? AccountId = null,
+    int Priority = 0,
+    int Weight = 1,
+    Contracts.Ui.TeamLoadBalanceStrategy LoadBalanceStrategy = Contracts.Ui.TeamLoadBalanceStrategy.QuotaAware,
+    string? DisplayName = null)
 {
+    public string EffectiveSubscriptionId => string.IsNullOrEmpty(SubscriptionId) ? ProviderKey : SubscriptionId;
     public bool Allows(string model) => Models.Contains(model, StringComparer.Ordinal);
-    public NoeModelEndpoint Endpoint(string model) => new(ProviderKey, ProviderType, Kind, ApiBaseUrl, model, Workspace);
+    public NoeModelEndpoint Endpoint(string model) => new(ProviderKey, ProviderType, Kind, ApiBaseUrl, model, Workspace, AccountId);
 }
 
 /// <summary>Secret-free readiness for one workspace. Cached after every resolution.</summary>
@@ -72,7 +79,8 @@ public sealed class NoeAgentEngine(
     NoeAgentSessionStore store,
     NoeAgentLoop loop,
     NoeAgentCompactor compactor,
-    ILogger<NoeAgentEngine>? logger = null)
+    ILogger<NoeAgentEngine>? logger = null,
+    Providers.NoeAccountLoadBalancer? loadBalancer = null)
 {
     private readonly ILogger _logger = logger ?? NullLogger<NoeAgentEngine>.Instance;
     private readonly ConcurrentDictionary<(WorkspaceId Workspace, ThreadId Thread), ThreadSlot> _threads = new();
@@ -137,9 +145,10 @@ public sealed class NoeAgentEngine(
             var models = p.EnabledModelIds.Where(m => !string.IsNullOrWhiteSpace(m)).ToList();
             if (p.DefaultModelId is { Length: > 0 } fallback && !models.Contains(fallback)) models.Insert(0, fallback);
             var type = p.ProviderType == "xai" && p.Kind == Contracts.Ui.TeamSubscriptionKind.ApiKey ? "xai" : p.ProviderType;
-            var probe = new NoeModelEndpoint(key, type, p.Kind, p.ApiBaseUrl, p.DefaultModelId ?? models.FirstOrDefault() ?? "", workspace);
+            var probe = new NoeModelEndpoint(key, type, p.Kind, p.ApiBaseUrl, p.DefaultModelId ?? models.FirstOrDefault() ?? "", workspace, p.AccountId);
             providers.Add(new(workspace, key, type, p.Kind, p.ApiBaseUrl, p.DefaultModelId, models,
-                new NoeModelCredential(p.DecryptedSecret), probe.ModelId.Length > 0 && model.Supports(probe)));
+                new NoeModelCredential(p.DecryptedSecret), probe.ModelId.Length > 0 && model.Supports(probe),
+                p.SubscriptionId, p.AccountId, p.Priority, p.Weight, p.LoadBalanceStrategy, p.DisplayName));
         }
         _readiness[workspace] = Readiness(workspace, providers);
         return providers;
@@ -176,13 +185,20 @@ public sealed class NoeAgentEngine(
         IReadOnlyList<NoeTeamModelProvider> providers, string? requestedProvider, string? requestedModel,
         NoeAgentSession? pinned)
     {
-        var key = requestedProvider?.Trim().ToLowerInvariant() is { Length: > 0 } r ? r
-            : requestedModel is null ? pinned?.ProviderKey : null;
+        var explicitKey = requestedProvider?.Trim().ToLowerInvariant() is { Length: > 0 } r ? r : null;
+        var key = explicitKey ?? (requestedModel is null ? pinned?.ProviderKey : null);
         NoeTeamModelProvider? provider;
         if (key is not null)
         {
             provider = providers.FirstOrDefault(p => p.ProviderKey == key);
-            if (provider is null) return (null, null, "provider_not_configured");
+            if (provider is null)
+            {
+                // If an old pinned account was removed, fall back to a sibling account supporting the pinned model.
+                if (explicitKey is null && pinned is not null)
+                    provider = providers.FirstOrDefault(p => p.Supported && p.Allows(pinned.ModelId))
+                        ?? providers.FirstOrDefault(p => p.Supported && (p.DefaultModelId ?? p.Models.FirstOrDefault()) is not null);
+                if (provider is null) return (null, null, "provider_not_configured");
+            }
         }
         else if (requestedModel is { Length: > 0 } wanted)
         {
@@ -306,11 +322,13 @@ public sealed class NoeAgentEngine(
                 secrets, request.WriteScope, request.Delegation, request.ToolContext, botRoot) {
                     Deployment = deployment, Remote = remote, Thread = request.Thread, Workspace = request.Workspace
                 };
+            var accountPool = Providers.NoeAccountLoadBalancer.ResolvePool(providers, provider, chosen!);
             var context = new NoeRunContext(session, provider.Endpoint(chosen!), provider.Credential,
                 SystemPrompt(directory, request.AllowWrites, request.ToolContext is not null, botRoot is not null)
                     + (publishes is { } canPublish ? "\n" + PublishingPrompt(canPublish) : ""), authority,
                 request.Observer ?? NullAgentObserver.Instance, request.Limits ?? new(), run.Steering, request.PinnedMemory,
-                request.ReasoningEffort, () => AdoptReadyCompaction(slot, session));
+                request.ReasoningEffort, () => AdoptReadyCompaction(slot, session),
+                accountPool, provider.LoadBalanceStrategy);
             var outcome = await loop.RunAsync(context, [], run.Cancel.Token);
             if (outcome.Status == NoeRunStatus.Completed && publishes == true &&
                 await (remote?.PublishRemainingAsync(run.Cancel.Token) ?? deployment!.PublishRemainingAsync(secrets, run.Cancel.Token)) is { } status)
@@ -437,9 +455,11 @@ public sealed class NoeAgentEngine(
                 var providers = await ResolveProvidersAsync(workspace, ct);
                 var (provider, chosen, error) = Select(providers, session.ProviderKey, session.ModelId, session);
                 if (error is not null) return false;
+                var accountPool = Providers.NoeAccountLoadBalancer.ResolvePool(providers, provider!, chosen!);
                 context = new(session, provider!.Endpoint(chosen!), provider.Credential,
                     SystemPrompt(session.WorkingDirectory, false), NoeToolAuthority.ReadOnly(session.WorkingDirectory),
-                    NullAgentObserver.Instance, new(), PinnedMemory: pinnedMemory);
+                    NullAgentObserver.Instance, new(), PinnedMemory: pinnedMemory,
+                    AccountPool: accountPool, LoadBalanceStrategy: provider.LoadBalanceStrategy);
                 snapshot = compactor.Capture(context);
             }
         }
@@ -566,6 +586,7 @@ public sealed class NoeAgentEngine(
     public async Task InvalidateWorkspaceAsync(WorkspaceId workspace)
     {
         _readiness.TryRemove(workspace, out _);
+        loadBalancer?.ClearWorkspace(workspace);
         if (_active.TryGetValue(workspace, out var runs)) await Task.WhenAll(runs.Values.ToArray());
         foreach (var entry in _threads)
         {

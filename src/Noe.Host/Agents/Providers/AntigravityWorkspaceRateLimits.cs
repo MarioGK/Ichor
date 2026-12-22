@@ -3,6 +3,8 @@ using System.Diagnostics;
 using System.Globalization;
 using System.Text;
 using System.Text.Json;
+using Noe.Abstractions.Ui;
+using Noe.Contracts.Ui;
 using Noe.Primitives;
 using Noe.Web.Projections.Live;
 
@@ -10,11 +12,13 @@ namespace Noe.Host.Agents.Providers;
 
 /// <summary>
 /// Antigravity plan limits for a workspace, read by asking its own CLI: <c>agy --print /usage --output-format json</c>
-/// in the workspace's Antigravity home. No model is called and Noe never reads the CLI's credentials.
+/// in each Antigravity account home. No model is called and Noe never reads the CLI's credentials.
 /// Each model group (Gemini, Claude and GPT) is a pool with a 5-hour and a weekly window.
 /// </summary>
 internal sealed class AntigravityWorkspaceRateLimits(NativeCliAccountHomes homes, NativeCliOptions? options = null,
-    ILogger<AntigravityWorkspaceRateLimits>? logger = null)
+    ILogger<AntigravityWorkspaceRateLimits>? logger = null,
+    INoeTeamSubscriptionService? teams = null,
+    NoeAccountLoadBalancer? loadBalancer = null)
     : IWorkspaceRateLimits
 {
     private static readonly TimeSpan CacheFor = TimeSpan.FromMinutes(1);
@@ -23,7 +27,7 @@ internal sealed class AntigravityWorkspaceRateLimits(NativeCliAccountHomes homes
     private const int MaxOutputChars = 512 * 1024;
     private const int MaxPools = 8;
 
-    private readonly ConcurrentDictionary<WorkspaceId, Account> _accounts = new();
+    private readonly ConcurrentDictionary<(WorkspaceId, string), Account> _accounts = new();
 
     private sealed class Account
     {
@@ -40,27 +44,66 @@ internal sealed class AntigravityWorkspaceRateLimits(NativeCliAccountHomes homes
 
     public async Task<WorkspaceQuotaReport> ReadReportAsync(WorkspaceId workspace, bool refresh, CancellationToken ct)
     {
+        var targets = await ResolveAccountsAsync(workspace, ct);
+        if (targets.Count == 0)
+            return await ReadAccountAsync(workspace, null, null, null, null, refresh, ct);
+
+        var multi = targets.Count > 1;
+        var reports = await Task.WhenAll(targets.Select(t =>
+            ReadAccountAsync(workspace, t.AccountId, t.SubscriptionId, t.ProviderKey, multi ? t.Label : null, refresh, ct)));
+        var windows = reports.SelectMany(r => r.Windows).ToArray();
+        var notes = reports.SelectMany(r => r.Notes).ToArray();
+        var issues = reports.SelectMany(r => r.AllIssues).ToArray();
+        return new(windows, notes, windows.Length == 0 ? issues.FirstOrDefault() : null, issues.Length > 0 ? issues : null);
+    }
+
+    private async Task<IReadOnlyList<(string SubscriptionId, string ProviderKey, string? AccountId, string Label)>> ResolveAccountsAsync(
+        WorkspaceId workspace, CancellationToken ct)
+    {
+        if (teams is null) return [];
+        try
+        {
+            var providers = await teams.ResolveTeamProvidersAsync(workspace, ct);
+            return providers
+                .Where(p => p.Kind == TeamSubscriptionKind.AntigravityCli)
+                .Select(p => (p.SubscriptionId, p.ProviderKey, p.AccountId, p.DisplayName ?? p.ProviderKey))
+                .ToArray();
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            return [];
+        }
+    }
+
+    private async Task<WorkspaceQuotaReport> ReadAccountAsync(WorkspaceId workspace, string? accountId,
+        string? subscriptionId, string? providerKey, string? label, bool refresh, CancellationToken ct)
+    {
         var requested = Clock.GetUtcNow();
-        var account = _accounts.GetOrAdd(workspace, static _ => new());
+        var account = _accounts.GetOrAdd((workspace, accountId ?? ""), static _ => new());
+        var tagId = label is not null ? subscriptionId : null;
         await account.Gate.WaitAsync(ct);
         try
         {
-            var home = homes.Home(workspace, NativeCliKind.Antigravity);
+            var home = homes.Home(workspace, NativeCliKind.Antigravity, accountId);
             var dir = new DirectoryInfo(home);
             if (!dir.Exists || (dir.Attributes & FileAttributes.ReparsePoint) != 0)
             {
                 account.Last = null;
-                return Missing("Not signed in", needsSignIn: true);
+                return Missing("Not signed in", needsSignIn: true, tagId, label);
             }
 
             var now = Clock.GetUtcNow();
             if (account.Last is { } cached && now - cached.FetchedAt < CacheFor && (!refresh || cached.FetchedAt >= requested) &&
                 !cached.Windows.Any(w => w.ResetsAt <= now))
-                return new(cached.Windows, []);
+            {
+                if (subscriptionId is not null && providerKey is not null && cached.Windows.Count > 0)
+                    loadBalancer?.UpdateQuota(workspace, subscriptionId, providerKey, cached.Windows);
+                return new(Tag(cached.Windows, tagId, label), []);
+            }
 
             using var client = new AntigravityCliModelClient(homes, options);
             if (client.ResolveExecutable() is not { } executable)
-                return LastGood(account, now, "The Antigravity CLI is not installed on this server");
+                return LastGood(account, now, "The Antigravity CLI is not installed on this server", false, tagId, label);
 
             var run = await RunAsync(executable, home, ct);
             var observedAt = Clock.GetUtcNow();
@@ -72,23 +115,25 @@ internal sealed class AntigravityWorkspaceRateLimits(NativeCliAccountHomes homes
                 if (run.SignedOut)
                 {
                     account.Last = null;
-                    return Missing("The Antigravity sign-in expired", needsSignIn: true);
+                    return Missing("The Antigravity sign-in expired", needsSignIn: true, tagId, label);
                 }
                 return run.ExitCode is null
-                    ? LastGood(account, now, "Antigravity did not answer the usage check in time")
+                    ? LastGood(account, now, "Antigravity did not answer the usage check in time", false, tagId, label)
                     // The on-demand launcher exits without a word when a new Noe version needs a newer CLI: a sign-in installs it.
                     : run is { ExitCode: not 0, LastError: null }
-                        ? LastGood(account, now, "The Antigravity CLI was updated and needs a new sign-in", needsSignIn: true)
-                        : LastGood(account, now, "Antigravity could not read its limits");
+                        ? LastGood(account, now, "The Antigravity CLI was updated and needs a new sign-in", needsSignIn: true, tagId, label)
+                        : LastGood(account, now, "Antigravity could not read its limits", false, tagId, label);
             }
 
             account.Last = new(observedAt, windows);
-            return new(windows, []);
+            if (subscriptionId is not null && providerKey is not null && windows.Count > 0)
+                loadBalancer?.UpdateQuota(workspace, subscriptionId, providerKey, windows);
+            return new(Tag(windows, tagId, label), []);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception)
         {
             logger?.LogWarning(ex, "Antigravity usage check could not start");
-            return Missing("The Antigravity CLI could not start");
+            return Missing("The Antigravity CLI could not start", false, tagId, label);
         }
         finally
         {
@@ -96,11 +141,17 @@ internal sealed class AntigravityWorkspaceRateLimits(NativeCliAccountHomes homes
         }
     }
 
-    private static WorkspaceQuotaReport Missing(string text, bool needsSignIn = false) =>
-        WorkspaceQuotaReport.Missing("antigravity", text, needsSignIn);
+    private static IReadOnlyList<WorkspaceRateWindow> Tag(IReadOnlyList<WorkspaceRateWindow> windows, string? accountId, string? label) =>
+        accountId is null ? windows : windows.Select(w => w with { AccountId = accountId, AccountLabel = label }).ToArray();
 
-    private static WorkspaceQuotaReport LastGood(Account account, DateTimeOffset now, string issue, bool needsSignIn = false) =>
-        account.Last is { } last && now - last.FetchedAt < KeepLastGoodFor ? new(last.Windows, []) : Missing(issue, needsSignIn);
+    private static WorkspaceQuotaReport Missing(string text, bool needsSignIn = false, string? accountId = null, string? label = null) =>
+        WorkspaceQuotaReport.Missing("antigravity", text, needsSignIn, accountId, label);
+
+    private static WorkspaceQuotaReport LastGood(Account account, DateTimeOffset now, string issue, bool needsSignIn = false,
+        string? accountId = null, string? label = null) =>
+        account.Last is { } last && now - last.FetchedAt < KeepLastGoodFor
+            ? new(Tag(last.Windows, accountId, label), [])
+            : Missing(issue, needsSignIn, accountId, label);
 
     /// <param name="ExitCode"><see langword="null"/> when the CLI had to be stopped.</param>
     private sealed record Run(string Output, bool SignedOut, int? ExitCode, string? LastError);

@@ -162,7 +162,7 @@
                             <BbCardContent Class="noe-settings-card__content">
                                 @if (CanManage && _sub is null)
                                 {
-                                    <ProviderConnect @key="State.CurrentWorkspaceId" />
+                                    <ProviderConnect @key="State.CurrentWorkspaceId" ReAuthSubscription="_reAuthSub" OnCompleted="() => _reAuthSub = null" />
                                 }
                                 else if (!CanManage && Subscriptions.Count == 0)
                                 {
@@ -171,9 +171,15 @@
                                 }
                                 @if (providers.Rows.Count > 0)
                                 {
+                                    var poolCounts = PoolCounts();
+                                    var accountHealth = AccountHealthMap();
                                     <ul class="noe-settings__list" role="list" aria-label="Provider connections">
                                         @foreach (var sub in providers.Rows)
                                         {
+                                            var poolKey = AccountPoolKey.From(sub);
+                                            var poolSize = poolCounts.GetValueOrDefault(poolKey);
+                                            accountHealth.TryGetValue(sub.SubscriptionId, out var health);
+                                            var isCliSub = sub.Kind is TeamSubscriptionKind.CodexCli or TeamSubscriptionKind.ClaudeCodeCli or TeamSubscriptionKind.AntigravityCli or TeamSubscriptionKind.OpenCodeCli;
                                             <li class="noe-settings__row" data-enabled="@(sub.Enabled ? "true" : "false")" @key="sub.SubscriptionId">
                                                 <span class="noe-settings__rowicon" aria-hidden="true">
                                                     <ProviderBrand Provider="@sub.ProviderType" Fallback="@(sub.HasCredential ? "key-round" : "terminal")" />
@@ -183,6 +189,30 @@
                                                     <span class="noe-settings__meta">
                                                         <BbBadge Variant="BadgeVariant.Secondary"><NoeIcon Name="@(sub.HasCredential ? "key-round" : "terminal")" Size="NoeSize.Xs" />@KindLabel(sub.Kind)</BbBadge>
                                                         <span class="noe-blz-mono">@sub.ProviderKey</span>
+                                                        @if (sub.Enabled && poolSize > 1)
+                                                        {
+                                                            <BbBadge Variant="BadgeVariant.SoftInfo" title="Automatically load-balanced with sibling accounts in this pool"><NoeIcon Name="layers" Size="NoeSize.Xs" />Pool · @poolSize</BbBadge>
+                                                        }
+                                                        @if (health is { State: "cooling_down" })
+                                                        {
+                                                            <BbBadge Variant="BadgeVariant.Outline" title="@($"Cooling down ({health.CooldownReason ?? "limit"}) until {(health.CooldownUntil is { } u ? LocalTime.Clock(u) : "soon")}")"><NoeIcon Name="clock" Size="NoeSize.Xs" />Cooldown</BbBadge>
+                                                        }
+                                                        else if (health is { InFlight: > 0 })
+                                                        {
+                                                            <BbBadge Variant="BadgeVariant.SoftSuccess"><NoeIcon Name="activity" Size="NoeSize.Xs" />@health.InFlight active</BbBadge>
+                                                        }
+                                                        @if (health is { TotalRequests: > 0 })
+                                                        {
+                                                            <span class="noe-num" title="@($"{health.TotalSuccesses} succeeded, {health.TotalFailures} failed")">@health.TotalRequests req</span>
+                                                        }
+                                                        @if (sub.Priority != 0)
+                                                        {
+                                                            <span class="noe-num" title="Lower priority runs first in Fill-first mode">P@sub.Priority</span>
+                                                        }
+                                                        @if (sub.Weight > 1)
+                                                        {
+                                                            <span class="noe-num" title="Relative load-balancing weight">@(sub.Weight)x</span>
+                                                        }
                                                         @if (sub.ApiBaseUrl is { Length: > 0 } url)
                                                         {
                                                             <span class="noe-blz-mono noe-settings__truncate" title="@url">@url</span>
@@ -199,6 +229,11 @@
                                                     </span>
                                                 </span>
                                                 <span class="noe-settings__rowactions">
+                                                    @if (isCliSub && CanManage)
+                                                    {
+                                                        <BbButton Variant="ButtonVariant.Outline" Size="ButtonSize.Small" Class="noe-blz-touch"
+                                                                  OnClick="() => StartReAuth(sub)"><NoeIcon Name="log-in" Size="NoeSize.Xs" />Sign in</BbButton>
+                                                    }
                                                     <BbButton Variant="ButtonVariant.Outline" Size="ButtonSize.Small" Class="noe-blz-touch" Disabled="@(!CanManage)"
                                                               OnClick="() => EditSubscription(SubscriptionDraft.From(sub))"><NoeIcon Name="pencil" Size="NoeSize.Xs" />Edit</BbButton>
                                                     <BbTooltip>
@@ -277,6 +312,16 @@
                                                 <BbFieldLabel For="noe-sub-models">Enabled models</BbFieldLabel>
                                                 <BbInput Id="noe-sub-models" Class="noe-blz-mono" AriaDescribedBy="noe-sub-models-help" @bind-Value="draft.Models" />
                                                 <BbFieldDescription Id="noe-sub-models-help">Comma separated model IDs.</BbFieldDescription>
+                                            </BbField>
+                                            <BbField>
+                                                <BbFieldLabel For="noe-sub-priority">Priority</BbFieldLabel>
+                                                <BbInput Id="noe-sub-priority" Type="InputType.Number" Class="noe-blz-mono" AriaDescribedBy="noe-sub-priority-help" @bind-Value="draft.PriorityText" />
+                                                <BbFieldDescription Id="noe-sub-priority-help">Lower runs first in Fill-first mode (default 0).</BbFieldDescription>
+                                            </BbField>
+                                            <BbField>
+                                                <BbFieldLabel For="noe-sub-weight">Weight</BbFieldLabel>
+                                                <BbInput Id="noe-sub-weight" Type="InputType.Number" Class="noe-blz-mono" AriaDescribedBy="noe-sub-weight-help" @bind-Value="draft.WeightText" />
+                                                <BbFieldDescription Id="noe-sub-weight-help">Relative traffic share from 1 to 100 (default 1).</BbFieldDescription>
                                             </BbField>
                                         </div>
                                         @if (draft.Kind is TeamSubscriptionKind.CodexCli or TeamSubscriptionKind.ClaudeCodeCli or TeamSubscriptionKind.AntigravityCli or TeamSubscriptionKind.OpenCodeCli)
@@ -358,11 +403,21 @@
                                                         <option value="">Not set</option>
                                                         @foreach (var model in State.Catalog?.EnabledModels ?? [])
                                                         {
-                                                            <option value="@($"{model.ProviderKey}|{model.ModelId}")">@model.DisplayName</option>
+                                                            <option value="@($"{model.ProviderKey}|{model.ModelId}")">@model.DisplayName (@model.ProviderKey)</option>
                                                         }
                                                     </BbNativeSelect>
                                                 </BbField>
                                             }
+                                            <BbField>
+                                                <BbFieldLabel For="noe-default-lb">Account load balancing</BbFieldLabel>
+                                                <BbNativeSelect TValue="TeamLoadBalanceStrategy" Id="noe-default-lb" Value="_loadBalanceStrategy" Disabled="@(!CanManage)"
+                                                                ValueChanged="@(value => _loadBalanceStrategy = value)">
+                                                    <option value="@TeamLoadBalanceStrategy.QuotaAware">Quota-aware balanced</option>
+                                                    <option value="@TeamLoadBalanceStrategy.RoundRobin">Round-robin</option>
+                                                    <option value="@TeamLoadBalanceStrategy.FillFirst">Fill-first (by priority)</option>
+                                                </BbNativeSelect>
+                                                <BbFieldDescription>How Noe spreads turns and fails over across multiple accounts of the same provider.</BbFieldDescription>
+                                            </BbField>
                                         </div>
                                         @if (CanManage)
                                         {
@@ -905,8 +960,34 @@
     private void EditSubscription(SubscriptionDraft draft)
     {
         _error = null;
+        _reAuthSub = null;
         draft.Workspace = State.CurrentWorkspaceId;
         _sub = draft;
+    }
+
+    private void StartReAuth(TeamSubscriptionSummaryDto sub)
+    {
+        _error = null;
+        _sub = null;
+        _reAuthSub = sub;
+    }
+
+    private Dictionary<AccountPoolKey, int> PoolCounts()
+    {
+        var counts = new Dictionary<AccountPoolKey, int>();
+        foreach (var s in Subscriptions.Where(s => s.Enabled))
+        {
+            var key = AccountPoolKey.From(s);
+            counts[key] = counts.GetValueOrDefault(key) + 1;
+        }
+        return counts;
+    }
+
+    private Dictionary<string, TeamAccountHealthDto> AccountHealthMap()
+    {
+        if (State.Viewer is not { } viewer || Optional<IAccountPoolStatusProvider>() is not { } provider)
+            return [];
+        return provider.GetStatus(viewer.WorkspaceId).ToDictionary(h => h.SubscriptionId, StringComparer.Ordinal);
     }
 
     private async Task RunAsync(Func<Task> action)
@@ -971,6 +1052,8 @@
 
     private string _newTeam = string.Empty;
     private SubscriptionDraft? _sub;
+    private TeamSubscriptionSummaryDto? _reAuthSub;
+    private TeamLoadBalanceStrategy _loadBalanceStrategy = TeamLoadBalanceStrategy.QuotaAware;
     private readonly Dictionary<string, string> _defaults = new(StringComparer.Ordinal) { ["bot"] = "", ["coding"] = "", ["compaction"] = "" };
     private VoiceCapabilitiesDto? _voice;
     private VoiceProxyStatusDto? _proxy;
@@ -994,6 +1077,7 @@
         _loadedWorkspace = State.CurrentWorkspaceId;
         _error = null;
         _sub = null;
+        _reAuthSub = null;
         SyncDefaults();
         await LoadSectionAsync();
     }
@@ -1007,6 +1091,7 @@
         }
         _loadedWorkspace = State.CurrentWorkspaceId;
         _sub = null;
+        _reAuthSub = null;
         _workspace = null;
         _voice = null;
         _proxy = null;
@@ -1115,6 +1200,7 @@
         _defaults["bot"] = Pick(catalog, static m => m.IsDefault);
         _defaults["coding"] = Pick(catalog, static m => m.IsCodingDefault);
         _defaults["compaction"] = Pick(catalog, static m => m.IsCompactionDefault);
+        _loadBalanceStrategy = catalog.LoadBalanceStrategy;
     }
 
     private static string Pick(TeamModelCatalogSnapshot catalog, Func<TeamModelOptionDto, bool> predicate) =>
@@ -1135,11 +1221,14 @@
         var models = (draft.Models ?? string.Empty).Split([',', ' ', '\n'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
         if (!string.IsNullOrWhiteSpace(draft.DefaultModel) && !models.Contains(draft.DefaultModel.Trim()))
             models = [draft.DefaultModel.Trim(), .. models];
+        var priority = int.TryParse(draft.PriorityText, out var parsedPriority) ? parsedPriority : 0;
+        var weight = int.TryParse(draft.WeightText, out var parsedWeight) ? parsedWeight : 1;
         await teams.UpsertSubscriptionAsync(viewer, new UpsertTeamSubscriptionRequest(
             draft.ProviderKey.Trim(), string.IsNullOrWhiteSpace(draft.ProviderType) ? draft.ProviderKey.Trim() : draft.ProviderType.Trim(),
             draft.DisplayName.Trim(), draft.Kind, string.IsNullOrEmpty(draft.Secret) ? null : draft.Secret,
             string.IsNullOrWhiteSpace(draft.BaseUrl) ? null : draft.BaseUrl.Trim(),
-            string.IsNullOrWhiteSpace(draft.DefaultModel) ? null : draft.DefaultModel.Trim(), models, draft.Enabled), draft.Id);
+            string.IsNullOrWhiteSpace(draft.DefaultModel) ? null : draft.DefaultModel.Trim(), models, draft.Enabled,
+            AccountId: draft.AccountId, Priority: priority, Weight: weight), draft.Id);
         draft.Secret = null;
         _sub = null;
         State.ShowToast("success", "Subscription saved", null);
@@ -1164,7 +1253,7 @@
 
         var bot = Split(_defaults["bot"]);
         await teams.UpdateModelDefaultsAsync(viewer, new UpdateTeamModelDefaultsRequest(bot.Provider, bot.Model,
-            Split(_defaults["coding"]).Model, Split(_defaults["compaction"]).Model));
+            Split(_defaults["coding"]).Model, Split(_defaults["compaction"]).Model, _loadBalanceStrategy));
         State.ShowToast("success", "Model defaults saved", null);
         await State.RefreshCatalogAsync();
     }
@@ -1241,6 +1330,9 @@
         public string? BaseUrl { get; set; }
         public string? DefaultModel { get; set; }
         public string? Models { get; set; }
+        public string? AccountId { get; set; }
+        public string PriorityText { get; set; } = "0";
+        public string WeightText { get; set; } = "1";
 
         public static SubscriptionDraft From(TeamSubscriptionSummaryDto sub) => new()
         {
@@ -1252,7 +1344,10 @@
             ProviderType = sub.ProviderType,
             BaseUrl = sub.ApiBaseUrl,
             DefaultModel = sub.DefaultModelId,
-            Models = string.Join(", ", sub.Models.Where(static m => m.Enabled).Select(static m => m.ModelId))
+            Models = string.Join(", ", sub.Models.Where(static m => m.Enabled).Select(static m => m.ModelId)),
+            AccountId = sub.AccountId,
+            PriorityText = sub.Priority.ToString(System.Globalization.CultureInfo.InvariantCulture),
+            WeightText = sub.Weight.ToString(System.Globalization.CultureInfo.InvariantCulture)
         };
     }
 }

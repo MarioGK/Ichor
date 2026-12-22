@@ -47,6 +47,9 @@ public static class TeamSubscriptionEndpoints
             await service.DeleteSubscriptionAsync(Viewer(ctx), subscriptionId, ct) ? Results.NoContent() : Results.NotFound());
         teams.MapPut("/current/model-defaults", (HttpContext ctx, INoeTeamSubscriptionService service,
             UpdateTeamModelDefaultsRequest body, CancellationToken ct) => service.UpdateModelDefaultsAsync(Viewer(ctx), body, ct));
+        teams.MapGet("/current/load-balancer", (HttpContext ctx) =>
+            ctx.RequestServices.GetService<IAccountPoolStatusProvider>()?.GetStatus(Viewer(ctx).WorkspaceId)
+                ?? Array.Empty<TeamAccountHealthDto>());
         return app;
     }
 

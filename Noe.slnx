@@ -37,15 +37,7 @@
     <Project Path="src/Noe.Host/Noe.Host.csproj" />
   </Folder>
   <Folder Name="/tests/">
-    <Project Path="tests/Noe.UnitTests/Noe.UnitTests.csproj" />
-    <Project Path="tests/Noe.ReplayTests/Noe.ReplayTests.csproj" />
     <Project Path="tests/Noe.IntegrationTests/Noe.IntegrationTests.csproj" />
-    <Project Path="tests/Noe.LoadTests/Noe.LoadTests.csproj" />
-    <Project Path="tests/Noe.Benchmarks/Noe.Benchmarks.csproj" />
-    <Project Path="tests/Noe.CodeAlta.Bridge.Tests/Noe.CodeAlta.Bridge.Tests.csproj" />
-    <Project Path="tests/Noe.Web.Tests/Noe.Web.Tests.csproj" />
-    <Project Path="tests/Noe.Events.Tests/Noe.Events.Tests.csproj" />
-    <Project Path="tests/Noe.E2E/Noe.E2E.csproj" />
-    <Project Path="tests/Noe.SandboxSmokeTests/Noe.SandboxSmokeTests.csproj" />
+    <Project Path="tests/Noe.JourneyTests/Noe.JourneyTests.csproj" />
   </Folder>
 </Solution>

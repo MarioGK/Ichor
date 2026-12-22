@@ -365,6 +365,8 @@ html[data-noe-resizing] { cursor: col-resize; user-select: none; }
 .noe-monaco__statusitem:empty { display: none; }
 button.noe-monaco__statusitem { flex: none; min-height: 0; }
 button.noe-monaco__statusitem:hover { background: var(--noe-surface-3); color: var(--noe-text); }
+.noe-monaco__status .noe-monaco__statuscopy { width: 24px; min-width: 0; height: 100%; min-height: 0; padding: 0; color: inherit; }
+.noe-monaco__status .noe-monaco__statuscopy .noe-icon { width: 12px; height: 12px; }
 .noe-monaco__statusitem[data-unsaved] { color: var(--noe-status-waiting); }
 .noe-monaco__statusend { display: flex; flex: none; align-items: stretch; align-self: stretch; margin-left: auto; }
 

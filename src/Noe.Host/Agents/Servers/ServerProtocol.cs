@@ -110,7 +110,7 @@ internal sealed record CallFailure(NoeModelErrorKind Kind, string Message, doubl
 /// </summary>
 internal sealed record ModelCall(NoeModelEndpoint Endpoint, string SystemPrompt, IReadOnlyList<NoeChatMessage> Messages,
     IReadOnlyList<NoeToolSpec> Tools, int? MaxOutputTokens, string? CacheKey, string? ReasoningEffort,
-    string? Secret, CallLogin? Login, bool ReportLimits, IReadOnlyList<string> Attachments);
+    string? Secret, CallLogin? Login, bool ReportLimits, IReadOnlyList<string> Attachments, bool FailFastOnRateLimit = false);
 
 /// <summary>A sign-in file written into the call's own private home, relative to that home.</summary>
 internal sealed record CallLogin(NativeCliKind Cli, string Path, string Content);

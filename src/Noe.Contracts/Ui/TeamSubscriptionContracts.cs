@@ -12,6 +12,13 @@ public enum TeamSubscriptionKind
     OpenCodeCli
 }
 
+public enum TeamLoadBalanceStrategy
+{
+    QuotaAware,
+    RoundRobin,
+    FillFirst
+}
+
 public sealed record TeamSummaryDto(
     WorkspaceId TeamId,
     string Name,
@@ -48,7 +55,10 @@ public sealed record TeamSubscriptionSummaryDto(
     IReadOnlyList<TeamModelOptionDto> Models,
     long Revision,
     DateTimeOffset CreatedAt,
-    DateTimeOffset UpdatedAt);
+    DateTimeOffset UpdatedAt,
+    string? AccountId = null,
+    int Priority = 0,
+    int Weight = 1);
 
 public sealed record TeamModelCatalogSnapshot(
     WorkspaceId TeamId,
@@ -59,7 +69,8 @@ public sealed record TeamModelCatalogSnapshot(
     string? DefaultCompactionModelId,
     IReadOnlyList<TeamSubscriptionSummaryDto> Subscriptions,
     IReadOnlyList<TeamModelOptionDto> EnabledModels,
-    long Revision);
+    long Revision,
+    TeamLoadBalanceStrategy LoadBalanceStrategy = TeamLoadBalanceStrategy.QuotaAware);
 
 public sealed record CreateTeamRequest(
     string Name,
@@ -76,10 +87,27 @@ public sealed record UpsertTeamSubscriptionRequest(
     string? DefaultModelId = null,
     IReadOnlyList<string>? EnabledModelIds = null,
     bool Enabled = true,
-    bool UseAsFirstDefault = false);
+    bool UseAsFirstDefault = false,
+    string? AccountId = null,
+    int Priority = 0,
+    int Weight = 1);
 
 public sealed record UpdateTeamModelDefaultsRequest(
     string? DefaultProviderKey = null,
     string? DefaultModelId = null,
     string? DefaultCodingModelId = null,
-    string? DefaultCompactionModelId = null);
+    string? DefaultCompactionModelId = null,
+    TeamLoadBalanceStrategy? LoadBalanceStrategy = null);
+
+public sealed record TeamAccountHealthDto(
+    string SubscriptionId,
+    string ProviderKey,
+    string State,
+    int InFlight,
+    long TotalRequests,
+    long TotalSuccesses,
+    long TotalFailures,
+    DateTimeOffset? CooldownUntil,
+    string? CooldownReason,
+    double? QuotaRemainingPct,
+    DateTimeOffset? LastSuccessAt);

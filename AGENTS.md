@@ -1,12 +1,23 @@
+# Governing rule
+
+`AGENTS.md` may only be edited or changed with explicit approval from a human. Never modify `AGENTS.md` unilaterally.
+
 # Where work runs
 
 THE WORK MUST NEVER RUN INSIDE OF THE NOE COORDINATION SERVER AND BRAIN THAT IS A MUST!
 
 # Testing
 
-Use mocks and recorded responses for automated provider tests. For any live model test, including manual UI checks, smoke scripts, benchmarks, and delegated QA, explicitly select a verified low-tier model before sending a prompt. Run `scripts/live-test-model.sh PROVIDER MODEL` to validate that choice. Use the exact validated model ID for every turn and delegated run. Check the effective selection in Noe before sending when testing in the UI.
+Unit tests are banned. Do not add, keep, or recreate unit test projects, isolated component tests, mock-based tests, fake-LLM tests, or recorded-response replay tests.
 
-If the account does not offer an approved model, skip the live call and report the missing model. Keep the test isolated from saved user and production model settings. See [live model testing](docs/live-model-testing.md).
+Only two test suites are allowed:
+
+1. **Integration tests (`tests/Noe.IntegrationTests`)**: Boot the real production Noe host (real Kestrel HTTP, SignalR, SQLite databases, Git repositories, native agents, auth/sessions, soul/workboard/files/git) with projects `TestA` and `TestB` and providers configured for `haiku` (`claude`) and `gpt-6-luna` (`codex`).
+2. **Journey tests (`tests/Noe.JourneyTests`)**: End-to-end journeys exercising `TestA` (Claude `haiku`) and `TestB` (Codex `gpt-6-luna`) together across real turns, file/git edits, peer bot messaging between `TestA` and `TestB`, worker delegation, soul/rules/skills/routines, plan mode, and server restart persistence.
+
+For any live model run (including journey tests, manual UI checks, smoke scripts, and delegated QA), explicitly select a verified low-tier model before sending a prompt. Run `scripts/live-test-model.sh PROVIDER MODEL` to validate that choice (`claude haiku`, `codex gpt-6-luna`). Use the exact validated model ID for every turn and delegated run. Check the effective selection in Noe before sending when testing in the UI.
+
+If the environment does not have signed-in CLI credentials or an approved model, skip the live model call honestly and report the missing model/credentials—never substitute mocks or fake providers. Keep every test isolated in a temporary data directory so saved user and production settings are never modified. See [live model testing](docs/live-model-testing.md).
 
 # Finishing work
 

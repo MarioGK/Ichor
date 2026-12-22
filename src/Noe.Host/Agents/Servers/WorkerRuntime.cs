@@ -181,7 +181,7 @@ internal sealed class WorkerRuntime
         if ((await _files.FetchAsync(call.Attachments, Requests(link, frame.Call), ct)).Count > 0)
             throw new NoeModelException(NoeModelErrorKind.InvalidRequest, "An attachment is no longer available.");
         var request = new NoeModelRequest(call.Endpoint, new(call.Secret), call.SystemPrompt, call.Messages.Select(Localize).ToArray(),
-            call.Tools, call.MaxOutputTokens, call.CacheKey, call.ReasoningEffort);
+            call.Tools, call.MaxOutputTokens, call.CacheKey, call.ReasoningEffort, call.FailFastOnRateLimit);
 
         var home = Path.Combine(CallsRoot, Guid.NewGuid().ToString("N"));
         WorkerFiles.CreatePrivate(home);

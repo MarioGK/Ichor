@@ -53,9 +53,10 @@ internal sealed class ServerModelClient(ServerPool pool, ServerCredentials crede
             // Resolved per attempt: a call can wait long enough for a token to expire.
             using var lease = await pool.AcquireAsync(workspace, request.Thread, weight, cli, lost, ct);
             var credential = await credentials.ForAsync(request, refused, ct);
-            var observe = credential.AccessToken is not null && cli == NativeCliKind.ClaudeCode ? claudeLimits?.Observe(workspace) : null;
-            var call = new ModelCall(endpoint, request.SystemPrompt, messages, request.Tools, request.MaxOutputTokens, request.CacheKey,
-                request.ReasoningEffort, credential.Secret, credential.Login, observe is not null, [.. attachments.Keys]);
+            var observe = credential.AccessToken is not null && cli == NativeCliKind.ClaudeCode ? claudeLimits?.Observe(workspace, endpoint.AccountId) : null;
+            // The server gets one sign-in per call. Which account it belongs to is only known here.
+            var call = new ModelCall(endpoint with { AccountId = null }, request.SystemPrompt, messages, request.Tools, request.MaxOutputTokens, request.CacheKey,
+                request.ReasoningEffort, credential.Secret, credential.Login, observe is not null, [.. attachments.Keys], request.FailFastOnRateLimit);
 
             var produced = false;
             var text = false;

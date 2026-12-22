@@ -35,9 +35,10 @@ internal sealed class GlmWorkspaceRateLimits : IWorkspaceRateLimits
     });
 
     private readonly INoeTeamSubscriptionService? _teams;
+    private readonly NoeAccountLoadBalancer? _loadBalancer;
     private readonly HttpMessageInvoker _invoker;
     private readonly TimeProvider _clock;
-    private readonly ConcurrentDictionary<WorkspaceId, Account> _accounts = new();
+    private readonly ConcurrentDictionary<(WorkspaceId, string), Account> _accounts = new();
 
     private sealed class Account
     {
@@ -47,14 +48,16 @@ internal sealed class GlmWorkspaceRateLimits : IWorkspaceRateLimits
 
     private sealed record Entry(string Fingerprint, DateTimeOffset FetchedAt, WorkspaceQuotaReport Report);
 
-    public GlmWorkspaceRateLimits(INoeTeamSubscriptionService? teams = null)
-        : this(teams, null, null)
+    public GlmWorkspaceRateLimits(INoeTeamSubscriptionService? teams = null, NoeAccountLoadBalancer? loadBalancer = null)
+        : this(teams, null, null, loadBalancer)
     {
     }
 
-    internal GlmWorkspaceRateLimits(INoeTeamSubscriptionService? teams, HttpMessageHandler? handler, TimeProvider? clock)
+    internal GlmWorkspaceRateLimits(INoeTeamSubscriptionService? teams, HttpMessageHandler? handler, TimeProvider? clock,
+        NoeAccountLoadBalancer? loadBalancer = null)
     {
         _teams = teams;
+        _loadBalancer = loadBalancer;
         _invoker = new HttpMessageInvoker(handler ?? s_sharedHandler.Value, disposeHandler: false);
         _clock = clock ?? TimeProvider.System;
     }
@@ -65,45 +68,63 @@ internal sealed class GlmWorkspaceRateLimits : IWorkspaceRateLimits
     public async Task<WorkspaceQuotaReport> ReadReportAsync(WorkspaceId workspace, bool refresh, CancellationToken ct)
     {
         if (_teams is null) return WorkspaceQuotaReport.Empty;
+        IReadOnlyList<ResolvedTeamProviderConfig> providers;
+        try { providers = await _teams.ResolveTeamProvidersAsync(workspace, ct); }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            return WorkspaceQuotaReport.Empty;
+        }
+
+        var endpoints = Endpoints(providers);
+        if (endpoints.Count == 0)
+            return WorkspaceQuotaReport.Empty;
+
+        var multi = endpoints.Count > 1;
+        var reports = await Task.WhenAll(endpoints.Select(ep =>
+            ReadEndpointAsync(workspace, ep, multi ? ep.Label : null, refresh, ct)));
+        var windows = reports.SelectMany(r => r.Windows).ToArray();
+        var notes = reports.SelectMany(r => r.Notes).ToArray();
+        return new(windows, notes);
+    }
+
+    private async Task<WorkspaceQuotaReport> ReadEndpointAsync(WorkspaceId workspace,
+        (string SubscriptionId, string ProviderKey, string Label, string Host, string Key) endpoint,
+        string? label, bool refresh, CancellationToken ct)
+    {
         var requested = _clock.GetUtcNow();
-        var account = _accounts.GetOrAdd(workspace, static _ => new());
+        var account = _accounts.GetOrAdd((workspace, endpoint.SubscriptionId), static _ => new());
+        var tagId = label is not null ? endpoint.SubscriptionId : null;
         await account.Gate.WaitAsync(ct);
         try
         {
-            IReadOnlyList<ResolvedTeamProviderConfig> providers;
-            try { providers = await _teams.ResolveTeamProvidersAsync(workspace, ct); }
-            catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
-            {
-                return WorkspaceQuotaReport.Empty;
-            }
-
-            if (Endpoint(providers) is not { } endpoint)
-            {
-                account.Last = null;
-                return WorkspaceQuotaReport.Empty;
-            }
-
             // A different key or host starts over, so one key's numbers never show for another.
             var fingerprint = endpoint.Host + "\n" + Convert.ToHexString(
                 System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(endpoint.Key)));
             if (account.Last is { } last && last.Fingerprint != fingerprint) account.Last = null;
             var now = _clock.GetUtcNow();
             if (account.Last is { } cached && now - cached.FetchedAt < CacheFor && (!refresh || cached.FetchedAt >= requested))
-                return cached.Report;
+            {
+                if (cached.Report.Windows.Count > 0)
+                    _loadBalancer?.UpdateQuota(workspace, endpoint.SubscriptionId, endpoint.ProviderKey, cached.Report.Windows);
+                return Tag(cached.Report, tagId, label);
+            }
 
             var quota = await GetAsync(endpoint.Host, QuotaPath, endpoint.Key, ct);
             var observedAt = _clock.GetUtcNow();
             if (quota is null || Parse(quota.RootElement, observedAt) is not { } parsed)
             {
                 quota?.Dispose();
-                return account.Last is { } good && now - good.FetchedAt < KeepLastGoodFor ? good.Report : WorkspaceQuotaReport.Empty;
+                return account.Last is { } good && now - good.FetchedAt < KeepLastGoodFor
+                    ? Tag(good.Report, tagId, label) : WorkspaceQuotaReport.Empty;
             }
             quota.Dispose();
 
             using var subscription = await GetAsync(endpoint.Host, SubscriptionPath, endpoint.Key, ct);
             var report = WithPlan(parsed, subscription?.RootElement, observedAt);
             account.Last = new(fingerprint, observedAt, report);
-            return report;
+            if (report.Windows.Count > 0)
+                _loadBalancer?.UpdateQuota(workspace, endpoint.SubscriptionId, endpoint.ProviderKey, report.Windows);
+            return Tag(report, tagId, label);
         }
         finally
         {
@@ -111,8 +132,15 @@ internal sealed class GlmWorkspaceRateLimits : IWorkspaceRateLimits
         }
     }
 
-    private static (string Host, string Key)? Endpoint(IReadOnlyList<ResolvedTeamProviderConfig> providers)
+    private static WorkspaceQuotaReport Tag(WorkspaceQuotaReport report, string? accountId, string? label) =>
+        accountId is null ? report : new(
+            report.Windows.Select(w => w with { AccountId = accountId, AccountLabel = label }).ToArray(),
+            report.Notes.Select(n => n with { AccountId = accountId, AccountLabel = label }).ToArray());
+
+    private static List<(string SubscriptionId, string ProviderKey, string Label, string Host, string Key)> Endpoints(
+        IReadOnlyList<ResolvedTeamProviderConfig> providers)
     {
+        var list = new List<(string, string, string, string, string)>();
         foreach (var provider in providers)
         {
             if (provider.Kind is not (TeamSubscriptionKind.OpenAiCompatibleEndpoint or TeamSubscriptionKind.ApiKey) ||
@@ -120,9 +148,10 @@ internal sealed class GlmWorkspaceRateLimits : IWorkspaceRateLimits
                 !Uri.TryCreate(provider.ApiBaseUrl, UriKind.Absolute, out var uri) || uri.Scheme != Uri.UriSchemeHttps ||
                 !uri.IsDefaultPort || Array.IndexOf(Hosts, uri.Host.ToLowerInvariant()) < 0)
                 continue;
-            return (uri.Host.ToLowerInvariant(), key.Trim());
+            list.Add((provider.SubscriptionId, provider.ProviderKey, provider.DisplayName ?? provider.ProviderKey,
+                uri.Host.ToLowerInvariant(), key.Trim()));
         }
-        return null;
+        return list;
     }
 
     /// <summary>The monitor accepts the raw key; some keys need <c>Bearer</c>. Only a 401 or 403 tries the second form.</summary>

@@ -1,16 +1,25 @@
 namespace Noe.Web.Projections.Live;
 
 /// <summary>One provider pool: windows that draw from the same allowance, such as Claude's all-model limits.</summary>
-public sealed record QuotaAccount(string ProviderKey, string Pool, IReadOnlyList<WorkspaceRateWindow> Windows)
+public sealed record QuotaAccount(string ProviderKey, string Pool, IReadOnlyList<WorkspaceRateWindow> Windows,
+    string? AccountId = null, string? AccountLabel = null)
 {
-    public string Key => ProviderKey + "::" + Pool;
+    public string Key => string.IsNullOrEmpty(AccountId)
+        ? ProviderKey + "::" + Pool
+        : $"{ProviderKey}::{AccountId}::{Pool}";
     public string ProviderLabel => QuotaAdvice.ProviderLabel(ProviderKey);
 
-    /// <summary>The provider's main limit id repeats the provider key. It covers every model.</summary>
-    public string PoolLabel => string.Equals(Pool, ProviderKey, StringComparison.OrdinalIgnoreCase) ? "All models" : Pool;
+    private string BasePoolLabel => string.Equals(Pool, ProviderKey, StringComparison.OrdinalIgnoreCase) ? "All models" : Pool;
+
+    /// <summary>The provider's main limit id repeats the provider key. With multiple accounts, includes the account label.</summary>
+    public string PoolLabel => string.IsNullOrWhiteSpace(AccountLabel)
+        ? BasePoolLabel
+        : BasePoolLabel == "All models"
+            ? AccountLabel
+            : $"{AccountLabel} · {BasePoolLabel}";
 
     public string DisplayName => ProviderLabel + " · " + PoolLabel;
-    public string ShortName => ProviderLabel + " " + PoolLabel;
+    public string ShortName => string.IsNullOrWhiteSpace(AccountLabel) ? ProviderLabel + " " + BasePoolLabel : PoolLabel;
 
     public WorkspaceRateWindow? FiveHour => Windows.FirstOrDefault(w => w.Period == QuotaPacing.SessionPeriod);
     public WorkspaceRateWindow? Weekly => Windows.FirstOrDefault(w => w.Period == QuotaPacing.WeeklyPeriod);
@@ -89,13 +98,19 @@ public static class QuotaAdvice
         return index < 0 ? ProviderOrder.Length : index;
     }
 
-    /// <summary>Groups windows into pools, in provider order, then by pool with the main pool first.</summary>
+    /// <summary>Groups windows into pools, in provider order, then by account and pool with the main pool first.</summary>
     public static IReadOnlyList<QuotaAccount> Accounts(IEnumerable<WorkspaceRateWindow> windows) =>
-        windows.GroupBy(w => (w.ProviderKey, w.Pool))
-            .Select(g => new QuotaAccount(g.Key.ProviderKey, g.Key.Pool,
-                g.OrderBy(w => w.Period ?? TimeSpan.MaxValue).ThenBy(w => w.Window, StringComparer.Ordinal).ToArray()))
+        windows.GroupBy(w => (w.ProviderKey, AccountId: w.AccountId ?? "", w.Pool))
+            .Select(g =>
+            {
+                var ordered = g.OrderBy(w => w.Period ?? TimeSpan.MaxValue).ThenBy(w => w.Window, StringComparer.Ordinal).ToArray();
+                var label = ordered.Select(w => w.AccountLabel).FirstOrDefault(l => !string.IsNullOrWhiteSpace(l));
+                return new QuotaAccount(g.Key.ProviderKey, g.Key.Pool, ordered,
+                    string.IsNullOrEmpty(g.Key.AccountId) ? null : g.Key.AccountId, label);
+            })
             .OrderBy(a => ProviderRank(a.ProviderKey))
             .ThenBy(a => a.ProviderKey, StringComparer.OrdinalIgnoreCase)
+            .ThenBy(a => a.AccountLabel ?? "", StringComparer.OrdinalIgnoreCase)
             .ThenBy(a => a.FiveHour is null ? 1 : 0)
             .ThenBy(a => a.PoolLabel == "All models" ? 0 : 1)
             .ThenBy(a => a.Pool, StringComparer.OrdinalIgnoreCase)

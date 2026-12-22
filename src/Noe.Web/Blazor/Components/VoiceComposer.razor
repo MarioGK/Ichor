@@ -87,14 +87,15 @@
         </div>
         @if (HasModels)
         {
+            var groups = PooledModelGroups();
             <div class="noe-model-layout" data-favorites-scope="@State.Viewer?.UserId.Value">
                 <div class="noe-model-providers" role="group" aria-label="Filter by provider">
                     <button type="button" data-model-filter="favorites" aria-pressed="false" aria-label="Favorites" title="Favorites"><NoeIcon Name="star" Size="NoeSize.Sm" /></button>
-                    @foreach (var provider in EnabledModels.Select(m => m.ProviderKey).Distinct(StringComparer.Ordinal))
+                    @foreach (var group in groups)
                     {
-                        <button type="button" data-model-filter="@($"provider:{provider}")" aria-pressed="false"
-                                aria-label="@ModelProviderLabel(provider)" title="@ModelProviderLabel(provider)">
-                            <ProviderBrand Provider="@ModelProviderType(provider)" Fallback="cpu" Compact="true" />
+                        <button type="button" data-model-filter="@($"provider:{group.Key}")" aria-pressed="false"
+                                aria-label="@group.Label" title="@group.Label">
+                            <ProviderBrand Provider="@group.ProviderType" Fallback="cpu" Compact="true" />
                         </button>
                     }
                     <a href="/settings/team" aria-label="Set up a provider" title="Set up a provider"><NoeIcon Name="plus" Size="NoeSize.Sm" /></a>
@@ -105,19 +106,20 @@
                                  autocomplete="off" />
                     </label>
                     <div class="noe-vcomposer__modellist" aria-label="Enabled models">
-                        @foreach (var group in EnabledModels.GroupBy(m => m.ProviderKey))
+                        @foreach (var group in groups)
                         {
-                            <section class="noe-model-group" aria-label="@ModelProviderLabel(group.Key)">
-                                <div class="noe-model-group__title">@ModelProviderLabel(group.Key)</div>
-                                @foreach (var option in group)
+                            <section class="noe-model-group" aria-label="@group.Label">
+                                <div class="noe-model-group__title">@group.Label</div>
+                                @foreach (var option in group.Models)
                                 {
-                                    var selected = option == SelectedModel;
+                                    var selected = SelectedModel is { } current && current.ModelId == option.ModelId &&
+                                        group.ProviderKeys.Contains(current.ProviderKey);
                                     <div class="noe-model-row" @key="(option.ProviderKey, option.ModelId)">
                                         <button type="button" aria-pressed="@(selected ? "true" : "false")"
-                                                class="noe-vcomposer__pickitem" data-model="@option.ModelId" data-provider="@option.ProviderKey"
+                                                class="noe-vcomposer__pickitem" data-model="@option.ModelId" data-provider="@group.Key"
                                                 disabled="@(!CanChooseModel)" @onclick="() => SelectModelAsync(option)">
                                             <span class="noe-model-row__brand" aria-hidden="true">
-                                                <ProviderBrand Provider="@ModelProviderType(option.ProviderKey)" Fallback="cpu" Compact="true" />
+                                                <ProviderBrand Provider="@group.ProviderType" Fallback="cpu" Compact="true" />
                                             </span>
                                             <span class="noe-vcomposer__picklabel">@option.DisplayName</span>
                                             <span class="noe-model-caps">
@@ -779,6 +781,59 @@
 
     private bool HasDiscoverableModels => State.Catalog?.Subscriptions.Any(s =>
         s.Enabled && s.Kind is (TeamSubscriptionKind.CodexCli or TeamSubscriptionKind.OpenCodeCli)) == true;
+
+    private sealed record PooledModelGroup(string Key, string Label, string ProviderType,
+        HashSet<string> ProviderKeys, IReadOnlyList<TeamModelOptionDto> Models);
+
+    private IReadOnlyList<PooledModelGroup> PooledModelGroups()
+    {
+        var enabledModels = EnabledModels.ToArray();
+        if (enabledModels.Length == 0) return [];
+        var subs = State.Catalog?.Subscriptions.Where(s => s.Enabled).ToDictionary(s => s.ProviderKey, StringComparer.Ordinal) ?? [];
+        var grouped = new List<PooledModelGroup>();
+        var byPool = enabledModels.GroupBy(m => subs.TryGetValue(m.ProviderKey, out var sub)
+            ? Noe.Web.Projections.Live.AccountPoolKey.From(sub).ToString()
+            : "key:" + m.ProviderKey, StringComparer.Ordinal);
+
+        foreach (var bucket in byPool)
+        {
+            var keys = new HashSet<string>(bucket.Select(m => m.ProviderKey), StringComparer.Ordinal);
+            var primary = bucket.FirstOrDefault(m => m.IsDefault)?.ProviderKey
+                ?? (SelectedModel is { } sel && keys.Contains(sel.ProviderKey) ? sel.ProviderKey : null)
+                ?? bucket.First().ProviderKey;
+            var providerType = ModelProviderType(primary);
+            var baseLabel = keys.Count == 1 ? ModelProviderLabel(primary) : PoolDisplayName(subs.GetValueOrDefault(primary), primary);
+            var label = keys.Count > 1 ? $"{baseLabel} · {keys.Count} accounts" : baseLabel;
+            var deduped = bucket
+                .GroupBy(m => m.ModelId, StringComparer.Ordinal)
+                .Select(mg => mg.FirstOrDefault(m => m.IsDefault)
+                    ?? mg.FirstOrDefault(m => m.ProviderKey == primary)
+                    ?? mg.First())
+                .OrderBy(m => m.DisplayName, StringComparer.OrdinalIgnoreCase)
+                .ToArray();
+            grouped.Add(new(primary, label, providerType, keys, deduped));
+        }
+
+        return grouped.OrderBy(g => g.Label, StringComparer.OrdinalIgnoreCase).ToArray();
+    }
+
+    private static string PoolDisplayName(TeamSubscriptionSummaryDto? sub, string fallback) => sub?.Kind switch
+    {
+        TeamSubscriptionKind.CodexCli => "Codex CLI",
+        TeamSubscriptionKind.ClaudeCodeCli => "Claude Code CLI",
+        TeamSubscriptionKind.AntigravityCli => "Antigravity CLI",
+        TeamSubscriptionKind.OpenCodeCli => "OpenCode CLI",
+        TeamSubscriptionKind.ApiKey => sub.ProviderType switch
+        {
+            "openai-responses" or "openai-chat" => "OpenAI",
+            "anthropic" => "Anthropic",
+            "google-genai" => "Google Gemini",
+            "mistral" => "Mistral",
+            "xai" => "xAI",
+            _ => sub.DisplayName
+        },
+        _ => sub?.DisplayName ?? fallback
+    };
 
     private string ModelProviderType(string key) =>
         State.Catalog?.Subscriptions.FirstOrDefault(s => s.ProviderKey == key)?.ProviderType ?? key;

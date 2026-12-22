@@ -13,14 +13,13 @@
                 <div class="noe-providers" role="group" aria-label="@title">
                     @foreach (var choice in Choices.Where(c => IsCli(c) == cliGroup))
                     {
-                        var added = State.Catalog?.Subscriptions.Any(s => s.Kind == choice.Kind && s.Enabled &&
-                            (choice.Kind != TeamSubscriptionKind.ApiKey || s.ProviderType == choice.Type ||
-                             choice.Key == "openai" && s.ProviderType == "openai-chat")) == true;
+                        var count = CountFor(choice);
+                        var added = count > 0;
                         <BbButton Variant="ButtonVariant.Outline" Class="noe-provider" data-provider="@choice.Key" data-added="@(added ? "true" : null)"
                                   AriaLabel="@choice.Name" OnClick="() => OpenChoiceAsync(choice)">
                             <span class="noe-provider-mark"><ProviderBrand Provider="@choice.Key" Fallback="@(choice.Key == "custom" ? "server" : "key-round")" /></span>
                             <span class="noe-provider-label">@choice.Name
-                                <small>@(added ? choice.Kind == TeamSubscriptionKind.OpenCodeCli ? "Manage connection" : "Manage sign-in" : cliGroup ? SignInLabel(choice.Kind) : "Add connection")</small>
+                                <small>@(added ? $"{count} {(count == 1 ? "account" : "accounts")} · Add another" : cliGroup ? SignInLabel(choice.Kind) : "Add connection")</small>
                             </span>
                             @if (added)
                             {
@@ -45,8 +44,16 @@
             <fieldset disabled="@_busy">
                 <legend class="noe-connect__legend">
                     <span class="noe-provider-mark"><ProviderBrand Provider="@choice.Key" Fallback="@(custom ? "server" : "key-round")" /></span>
-                    Connect @choice.Name
+                    @(_reAuth is not null ? $"Sign in · {_reAuth.DisplayName}" : $"Connect {choice.Name}")
                 </legend>
+                @if (_reAuth is null && CountFor(choice) > 0)
+                {
+                    <BbField>
+                        <BbFieldLabel For="noe-connect-account-name">Account label</BbFieldLabel>
+                        <BbInput Id="noe-connect-account-name" Placeholder="@($"{choice.Name} #{CountFor(choice) + 1}")" @bind-Value="_name" />
+                        <BbFieldDescription>Accounts of the same provider automatically pool and load-balance together.</BbFieldDescription>
+                    </BbField>
+                }
                 @if (custom)
                 {
                     <BbField>
@@ -109,13 +116,13 @@
                         }
                         @if (_cliStatus.SignedIn)
                         {
-                            <BbAlert Variant="AlertVariant.Success" role="status"><Icon><NoeIcon Name="circle-check" Size="NoeSize.Sm" /></Icon><ChildContent><BbAlertDescription>An account is already signed in for this workspace.</BbAlertDescription></ChildContent></BbAlert>
+                            <BbAlert Variant="AlertVariant.Success" role="status"><Icon><NoeIcon Name="circle-check" Size="NoeSize.Sm" /></Icon><ChildContent><BbAlertDescription>@(_reAuth is not null ? $"{_reAuth.DisplayName} is signed in." : "An account is signed in for this slot.")</BbAlertDescription></ChildContent></BbAlert>
                         }
                         @if (_login is null)
                         {
                             <div class="noe-provider-actions noe-provider-actions--start">
                                 <BbButton Variant="@(_cliStatus.SignedIn ? ButtonVariant.Outline : ButtonVariant.Default)" OnClick="SignInAsync">
-                                    <NoeIcon Name="@(_cliStatus.SignedIn ? "refresh-cw" : "log-in")" Size="NoeSize.Sm" />@(_cliStatus.SignedIn ? "Replace workspace login" : SignInLabel(choice.Kind))
+                                    <NoeIcon Name="@(_cliStatus.SignedIn ? "refresh-cw" : "log-in")" Size="NoeSize.Sm" />@(_cliStatus.SignedIn ? "Replace account login" : SignInLabel(choice.Kind))
                                 </BbButton>
                             </div>
                         }
@@ -267,6 +274,9 @@
         new("opencode", "OpenCode CLI", "opencode-cli", Kind: TeamSubscriptionKind.OpenCodeCli)
     ];
 
+    [Parameter] public TeamSubscriptionSummaryDto? ReAuthSubscription { get; set; }
+    [Parameter] public EventCallback OnCompleted { get; set; }
+
     private readonly CancellationTokenSource _lifetime = new();
     private CancellationTokenSource? _login;
     private TaskCompletionSource<string?>? _answer;
@@ -275,12 +285,53 @@
     private string _importCredentials = "";
     private static bool IsCli(Choice c) => c.Kind is TeamSubscriptionKind.CodexCli or TeamSubscriptionKind.ClaudeCodeCli or TeamSubscriptionKind.AntigravityCli or TeamSubscriptionKind.OpenCodeCli;
     private Choice? _selected;
+    private TeamSubscriptionSummaryDto? _reAuth;
+    private string? _accountId;
     private string _secret = "", _name = "", _url = "", _model = "", _extra = "", _type = "";
     private string? _workspace, _error;
     private WorkspaceCliStatus? _cliStatus;
     private bool _busy, _manual;
     private IReadOnlyList<string> _models = [];
     private bool CanDiscover => _selected?.Link is not null && Optional<ProviderConnectionProbe>() is not null;
+
+    private int CountFor(Choice choice) =>
+        State.Catalog?.Subscriptions.Count(s => s.Kind == choice.Kind && s.Enabled &&
+            (choice.Kind != TeamSubscriptionKind.ApiKey || s.ProviderType == choice.Type ||
+             choice.Key == "openai" && s.ProviderType == "openai-chat")) ?? 0;
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (ReAuthSubscription is { } target && target.SubscriptionId != _reAuth?.SubscriptionId)
+        {
+            var choice = Choices.FirstOrDefault(c => c.Kind == target.Kind);
+            if (choice is not null)
+            {
+                await OpenReAuthAsync(choice, target);
+            }
+        }
+        else if (ReAuthSubscription is null && _reAuth is not null)
+        {
+            Back();
+        }
+    }
+
+    private async Task OpenReAuthAsync(Choice choice, TeamSubscriptionSummaryDto target)
+    {
+        if (_busy || _login is not null) return;
+        Back();
+        _workspace = State.CurrentWorkspaceId;
+        _selected = choice;
+        _reAuth = target;
+        _accountId = target.AccountId;
+        _type = target.ProviderType;
+        _name = target.DisplayName;
+        _model = target.DefaultModelId ?? (choice.Kind == TeamSubscriptionKind.OpenCodeCli ? "" : "auto");
+        CheckCli();
+        if (choice.Kind == TeamSubscriptionKind.OpenCodeCli)
+            await ListOpenCodeModelsAsync();
+        else if (_cliStatus is { Available: true })
+            await SignInAsync();
+    }
 
     private void ResetCheck()
     {
@@ -292,11 +343,16 @@
     private void Back()
     {
         CancelLogin();
+        var wasReAuth = _reAuth is not null;
         _selected = null;
+        _reAuth = null;
+        _accountId = null;
         _manual = false;
         _cliStatus = null;
         _url = _secret = _extra = _importCredentials = "";
         ResetCheck();
+        if (wasReAuth && OnCompleted.HasDelegate)
+            _ = OnCompleted.InvokeAsync();
     }
 
     private static string SignInLabel(TeamSubscriptionKind kind) => kind switch
@@ -326,12 +382,17 @@
         _workspace = State.CurrentWorkspaceId;
         _selected = choice;
         _type = choice.Type;
-        _name = choice.Name;
+        var existingCount = CountFor(choice);
+        _name = existingCount > 0 ? $"{choice.Name} #{existingCount + 1}" : choice.Name;
         if (IsCli(choice))
         {
-            _model = choice.Kind == TeamSubscriptionKind.OpenCodeCli
-                ? State.Catalog?.Subscriptions.FirstOrDefault(s => s.Kind == choice.Kind)?.DefaultModelId ?? ""
-                : "auto";
+            _model = choice.Kind == TeamSubscriptionKind.OpenCodeCli ? "" : "auto";
+            // If this is the first CLI subscription and an out-of-band legacy sign-in exists, attach it;
+            // otherwise allocate an isolated per-account CLI home so multiple accounts coexist cleanly.
+            var hasExistingSub = State.Catalog?.Subscriptions.Any(s => s.Kind == choice.Kind) == true;
+            var legacySignedIn = !hasExistingSub && State.Viewer is { Role: WorkspaceRole.Owner } viewer &&
+                Optional<IWorkspaceCliLogin>()?.Status(viewer, choice.Kind, null) is { SignedIn: true };
+            _accountId = legacySignedIn ? null : Guid.NewGuid().ToString("N")[..16];
             CheckCli();
         }
     }
@@ -348,9 +409,9 @@
         try
         {
             if (!await IsCurrentAsync(viewer, ct)) return;
-            await service.ImportOpenCodeAsync(viewer, credentials, token => IsCurrentAsync(viewer, token), ct);
+            await service.ImportOpenCodeAsync(viewer, credentials, token => IsCurrentAsync(viewer, token), ct, _accountId);
             if (await IsCurrentAsync(viewer, ct))
-                _cliStatus = await service.StatusAsync(viewer, TeamSubscriptionKind.OpenCodeCli, ct);
+                _cliStatus = await service.StatusAsync(viewer, TeamSubscriptionKind.OpenCodeCli, ct, _accountId);
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
         catch (Exception ex) when (ex is not OutOfMemoryException)
@@ -362,6 +423,13 @@
         {
             if (State.Catalog?.Subscriptions.Any(s => s.Kind == TeamSubscriptionKind.OpenCodeCli && s.Enabled) == true)
                 _ = await State.RefreshModelsAsync();
+            if (_reAuth is not null)
+            {
+                var label = _reAuth.DisplayName;
+                Back();
+                State.ShowToast("success", $"{label} credentials updated", null);
+                return;
+            }
             await ListOpenCodeModelsAsync();
         }
     }
@@ -383,8 +451,10 @@
         {
             if (!await IsCurrentAsync(viewer, ct)) return;
             if (Optional<IWorkspaceCliLogin>() is { } service)
-                _cliStatus = await service.StatusAsync(viewer, TeamSubscriptionKind.OpenCodeCli, ct);
-            var models = await discovery.DiscoverAsync(viewer.WorkspaceId, ct);
+                _cliStatus = await service.StatusAsync(viewer, TeamSubscriptionKind.OpenCodeCli, ct, _accountId);
+            var models = _accountId is null
+                ? await discovery.DiscoverAsync(viewer.WorkspaceId, ct)
+                : await discovery.DiscoverAsync(viewer.WorkspaceId, _accountId, ct);
             if (!await IsCurrentAsync(viewer, ct)) return;
             _manual = false;
             _models = models.OrderByDescending(model => model.StartsWith("opencode/", StringComparison.Ordinal) &&
@@ -403,7 +473,7 @@
     private void CheckCli()
     {
         if (State.Viewer is { Role: WorkspaceRole.Owner } viewer && _workspace == State.CurrentWorkspaceId && _selected is { } choice)
-            _cliStatus = Optional<IWorkspaceCliLogin>()?.Status(viewer, choice.Kind);
+            _cliStatus = Optional<IWorkspaceCliLogin>()?.Status(viewer, choice.Kind, _accountId);
     }
 
     private async Task<bool> IsCurrentAsync(ViewerContext viewer, CancellationToken ct)
@@ -445,7 +515,7 @@
                 _answer = new(TaskCreationOptions.RunContinuationsAsynchronously);
                 await InvokeAsync(StateHasChanged);
                 return challenge.DeviceCode is null ? await _answer.Task.WaitAsync(token) : null;
-            }, ct => IsCurrentAsync(viewer, ct), login.Token);
+            }, ct => IsCurrentAsync(viewer, ct), login.Token, _accountId);
             login.Token.ThrowIfCancellationRequested();
             CheckCli();
             success = _cliStatus is { SignedIn: true };
@@ -467,13 +537,13 @@
         }
         finally { _code = ""; _prompt = null; _answer = null; _login = null; }
         if (!success) return;
-        if (choice.Kind == TeamSubscriptionKind.CodexCli &&
-            State.Catalog?.Subscriptions.Any(s => s.Kind == choice.Kind && !s.HasCredential && s.Enabled) == true)
-            _ = await State.RefreshModelsAsync();
-        if (State.Catalog?.Subscriptions.Any(s => s.Kind == choice.Kind && !s.HasCredential && s.Enabled) == true)
+        if (_reAuth is { } target)
         {
+            if (choice.Kind == TeamSubscriptionKind.CodexCli)
+                _ = await State.RefreshModelsAsync();
+            var label = target.DisplayName;
             Back();
-            State.ShowToast("success", $"{choice.Name} signed in", null);
+            State.ShowToast("success", $"{label} signed in", null);
             return;
         }
         await SubmitAsync();
@@ -522,19 +592,17 @@
                 return;
             }
             if (string.IsNullOrWhiteSpace(_model)) { _error = "Choose a model or enter its ID."; return; }
-            var existing = choice.Kind == TeamSubscriptionKind.OpenCodeCli
-                ? State.Catalog?.Subscriptions.FirstOrDefault(s => s.Kind == choice.Kind)
-                : null;
-            var key = existing?.ProviderKey ?? choice.Key;
-            if (existing is null)
+            var key = _reAuth?.ProviderKey ?? choice.Key;
+            if (_reAuth is null)
                 for (int i = 2; State.Catalog?.Subscriptions.Any(s => s.ProviderKey == key) == true; i++)
                     key = $"{choice.Key}-{i}";
             var ids = _extra.Split([',', ' ', '\n'], StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries)
                 .Prepend(_model.Trim()).Distinct(StringComparer.Ordinal).ToArray();
             var request = new UpsertTeamSubscriptionRequest(key, _type, string.IsNullOrWhiteSpace(_name) ? choice.Name : _name.Trim(),
                 choice.Kind, string.IsNullOrWhiteSpace(_secret) ? null : _secret.Trim(),
-                string.IsNullOrWhiteSpace(_url) ? null : _url.Trim(), ids[0], ids, UseAsFirstDefault: true);
-            await teams.UpsertSubscriptionAsync(viewer, request, existing?.SubscriptionId, ct);
+                string.IsNullOrWhiteSpace(_url) ? null : _url.Trim(), ids[0], ids, UseAsFirstDefault: true,
+                AccountId: IsCli(choice) ? _accountId : null);
+            await teams.UpsertSubscriptionAsync(viewer, request, _reAuth?.SubscriptionId, ct);
             Back();
             await State.RefreshCatalogAsync();
             if (choice.Kind is TeamSubscriptionKind.CodexCli or TeamSubscriptionKind.OpenCodeCli) _ = await State.RefreshModelsAsync();

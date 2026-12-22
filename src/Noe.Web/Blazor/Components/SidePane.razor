@@ -131,7 +131,7 @@
                 }
                 else if (!hasGit)
                 {
-                    <BbEmpty Size="EmptySize.Small" Class="noe-soulpanel__empty noe-sp-empty" Title="No diffs yet"
+                    <BbEmpty Size="EmptySize.Small" Class="noe-sp-empty" Title="No diffs yet"
                              Description="Changes from workers appear here for review.">
                         <Icon><NoeIcon Name="git-pull-request" /></Icon>
                     </BbEmpty>
@@ -148,11 +148,11 @@
                 break;
 
             case NoeSidePaneTab.Soul:
-                <SoulRoutinesPanel Section="soul" />
+                <SoulEditor />
                 break;
 
             case NoeSidePaneTab.Routines:
-                <SoulRoutinesPanel Section="routines" />
+                <RoutinesWorkspace />
                 break;
         }
         @if (_terminalMounted || Tab == NoeSidePaneTab.Terminal)

@@ -12,7 +12,10 @@ internal sealed class ClaudeSignInRenewal(NativeCliAccountHomes homes, NativeCli
 {
     private static readonly TimeSpan Deadline = TimeSpan.FromSeconds(30);
 
-    public async Task RenewAsync(WorkspaceId workspace, CancellationToken ct)
+    public Task RenewAsync(WorkspaceId workspace, CancellationToken ct) =>
+        RenewAsync(workspace, null, ct);
+
+    public async Task RenewAsync(WorkspaceId workspace, string? accountId, CancellationToken ct)
     {
         using var client = new ClaudeCodeCliModelClient(homes, options);
         if (client.ResolveExecutable() is not { } executable) return;
@@ -26,7 +29,7 @@ internal sealed class ClaudeSignInRenewal(NativeCliAccountHomes homes, NativeCli
                 WorkingDirectory = run, UseShellExecute = false, CreateNoWindow = true,
                 RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true,
             };
-            client.BuildEnvironment(start.Environment, homes.Home(workspace, NativeCliKind.ClaudeCode), run, null);
+            client.BuildEnvironment(start.Environment, homes.Home(workspace, NativeCliKind.ClaudeCode, accountId), run, null);
             foreach (var argument in new[]
             {
                 "-p", "/usage", "--output-format", "json", "--safe-mode", "--no-session-persistence",

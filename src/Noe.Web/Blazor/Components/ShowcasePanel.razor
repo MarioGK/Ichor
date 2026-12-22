@@ -53,52 +53,16 @@
                 <TerminalPane SandboxId="" PtyId="" Title="Search QA" ReadOnly="true" Sample="@SampleOutput" />
                 break;
             case "Soul":
-                <BbTabs Value="@(_instructions ? "instructions" : "soul")" ValueChanged="@((string? v) => _instructions = v == "instructions")"
-                        Class="noe-showcase-panel__guidance-root">
-                    <BbTabsList Class="noe-showcase-panel__guidance" aria-label="Bot guidance">
-                        <BbTabsTrigger Value="soul" Class="noe-showcase-panel__tab"><NoeIcon Name="sparkles" Size="NoeSize.Xs" />Soul</BbTabsTrigger>
-                        <BbTabsTrigger Value="instructions" Class="noe-showcase-panel__tab"><NoeIcon Name="scroll-text" Size="NoeSize.Xs" />Instructions</BbTabsTrigger>
-                    </BbTabsList>
-                    <BbTabsContent Value="soul" Class="noe-showcase-panel__subcontent">
-                        <h2 class="noe-showcase-panel__title noe-blz-mono"><NoeIcon Name="file-code" Size="NoeSize.Sm" />SOUL.md</h2>
-                        <pre class="noe-showcase-panel__code" tabindex="0"><code>Ship small, measurable improvements.
-Give reviewers the evidence they need.
-Surface decisions early.</code></pre>
-                    </BbTabsContent>
-                    <BbTabsContent Value="instructions" Class="noe-showcase-panel__subcontent">
-                        <h2 class="noe-showcase-panel__title noe-blz-mono"><NoeIcon Name="file-code" Size="NoeSize.Sm" />INSTRUCTIONS.md</h2>
-                        <pre class="noe-showcase-panel__code" tabindex="0"><code>Run search and accessibility tests.
-Record p95 latency in release notes.
-Keep the fallback while reviewing launch.</code></pre>
-                    </BbTabsContent>
-                </BbTabs>
+                <SoulEditor Snapshot="Soul" ReadOnly="true" />
                 break;
             case "Routines":
-                <h2 class="noe-showcase-panel__title"><NoeIcon Name="history" Size="NoeSize.Sm" />Routines</h2>
-                <BbCard Class="noe-showcase-panel__list">
-                    <ul class="noe-showcase-panel__rows">
-                        <li>
-                            <span class="noe-showcase-panel__rowicon" aria-hidden="true"><NoeIcon Name="git-pull-request" Size="NoeSize.Sm" /></span>
-                            <span class="noe-showcase-panel__rowtext"><strong>Search release checks</strong><span class="noe-showcase-panel__meta"><NoeIcon Name="zap" Size="NoeSize.Xs" />Pull request updated</span></span>
-                        </li>
-                        <li>
-                            <span class="noe-showcase-panel__rowicon" aria-hidden="true"><NoeIcon Name="gauge" Size="NoeSize.Sm" /></span>
-                            <span class="noe-showcase-panel__rowtext"><strong>Latency baseline</strong><span class="noe-showcase-panel__meta"><NoeIcon Name="zap" Size="NoeSize.Xs" />Benchmark completed</span></span>
-                        </li>
-                    </ul>
-                </BbCard>
-                <h2 class="noe-showcase-panel__title"><NoeIcon Name="wand-sparkles" Size="NoeSize.Sm" />Learned skills</h2>
-                <BbCard Class="noe-showcase-panel__list">
-                    <ul class="noe-showcase-panel__rows">
-                        <li>
-                            <span class="noe-showcase-panel__rowicon" aria-hidden="true"><NoeIcon Name="wand-sparkles" Size="NoeSize.Sm" /></span>
-                            <span class="noe-showcase-panel__rowtext"><strong>Verify search ranking</strong><span class="noe-showcase-panel__meta">Learned by Search QA</span></span>
-                        </li>
-                    </ul>
-                </BbCard>
+                <RoutinesWorkspace RoutineItems="Routines" SkillItems="Skills" ReadOnly="true" />
                 break;
         }
     };
+
+    private static readonly ProjectId DemoProject = new("showcase-instant-search");
+    private static readonly DateTimeOffset SampleTime = new(2026, 12, 20, 12, 0, 0, TimeSpan.Zero);
 
     private string? _agent;
 
@@ -262,6 +226,34 @@ Keep the fallback while reviewing launch.</code></pre>
             _document = _open.Count == 0 ? null : _open[Math.Min(at, _open.Count - 1)];
     }
 
+    private static readonly BotSoulSnapshot Soul = new(DemoProject,
+        "# Soul\n\n## Role\nYou run the instant search project. Split big work across agents and keep the team informed.\n\n## Voice\n- Lead with the result, then the evidence.\n- Say what needs a decision, early.\n\n## Boundaries\n- Ask before merging, deploying or deleting anything.\n",
+        "# Instructions\n\n## Build and test\n- Build: `dotnet build`\n- Test: `dotnet test --filter Search`, before every pull request.\n\n## Search\n- Keep warm search under 50 ms and cold search under 180 ms.\n- Record p95 latency in the release notes.\n- Keep the old search as a fallback until the launch is reviewed.\n",
+        [
+            new("demo-rule-1", DemoProject, "always", "Always run the accessibility tests before a pull request", BotRuleSource.AutoCaptured, true, true, SampleTime, SampleTime),
+            new("demo-rule-2", DemoProject, "when", "When cold search gets slower than 180 ms, stop and tell me", BotRuleSource.Manual, false, true, SampleTime, SampleTime),
+            new("demo-rule-3", DemoProject, "never", "Never change the ranking without a benchmark", BotRuleSource.RoutineLearned, false, true, SampleTime, SampleTime)
+        ], 3, SampleTime);
+
+    private static readonly IReadOnlyList<BotRoutineSummary> Routines =
+    [
+        Routine("summary", "Morning summary", "What changed, what is blocked and what comes next", RoutineTriggerKind.Cron, "0 9 * * 1-5",
+            "# Morning summary\n\n1. List what was finished since the last run, with links.\n2. List what waits for a person.\n3. Suggest the next three things to do.\n", 5, "3 finished, 1 needs you: the rollout window."),
+        Routine("latency", "Latency baseline", "Benchmarks search after every finished change", RoutineTriggerKind.OnWorkerComplete, null,
+            "# Latency baseline\n\nRun `./benchmark-search --warm --cold` and compare p95 with the last run.\n", 2, "Warm 42 ms, cold 212 ms. Cold is over budget."),
+        Routine("dependencies", "Dependency check", "Finds outdated and vulnerable packages", RoutineTriggerKind.Cron, "0 6 * * 1",
+            "# Dependency check\n\n1. List outdated and vulnerable packages.\n2. Prepare each security update on its own branch.\n", 70, "All packages are up to date.", enabled: false)
+    ];
+
+    private static BotRoutineSummary Routine(string id, string name, string description, RoutineTriggerKind trigger, string? schedule, string text, int hoursAgo, string outcome, bool enabled = true) =>
+        new("demo-" + id, DemoProject, name, description, trigger, schedule, text, true, enabled, DateTimeOffset.UtcNow.AddHours(-hoursAgo), outcome, 1, SampleTime, SampleTime);
+
+    private static readonly IReadOnlyList<LearnedSkillSummary> Skills =
+    [
+        new("demo-skill", DemoProject, "verify-search-ranking", "Verify search ranking", "Compare ranking before and after a change",
+            "---\nname: verify-search-ranking\ndescription: Compare ranking before and after a change\n---\n\n1. Run the saved queries against both versions.\n2. List every result that moved more than two places.\n3. Ask for a decision when a top result changed.\n", "demo-latency", true, true, 1, SampleTime, SampleTime)
+    ];
+
     private const string SearchFile = "src/SearchIndex.cs";
     private const string SampleOutput =
         "\x1b[1;32mdemo\x1b[0m:\x1b[1;34m~/instant-search\x1b[0m$ dotnet test --filter Search\r\n" +
@@ -279,7 +271,6 @@ Keep the fallback while reviewing launch.</code></pre>
 
     private bool _full;
     private string _view = "Checklist";
-    private bool _instructions;
 
     private static readonly (string Label, string Icon)[] Tabs =
     [
@@ -290,8 +281,6 @@ Keep the fallback while reviewing launch.</code></pre>
     ];
 
 
-    private static readonly ProjectId DemoProject = new("showcase-instant-search");
-    private static readonly DateTimeOffset SampleTime = new(2026, 12, 20, 12, 0, 0, TimeSpan.Zero);
     private static readonly WorkboardSnapshot Board = new(DemoProject, "demo", new("showcase-bot"), [],
         [
             Step(1, "Build the prefix index", WorkItemStatus.Done, proof: "48 search tests passed."),

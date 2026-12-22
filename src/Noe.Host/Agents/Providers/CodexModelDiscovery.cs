@@ -9,23 +9,26 @@ namespace Noe.Host.Agents.Providers;
 public sealed class CodexModelDiscovery(NativeCliAccountHomes homes, NativeCliOptions? options = null) : ICodexModelDiscovery
 {
     public Task<IReadOnlyList<string>> DiscoverAsync(WorkspaceId workspace, CancellationToken ct) =>
-        RunAsync(workspace, ReadCatalogAsync, ct);
+        DiscoverAsync(workspace, null, ct);
 
-    internal Task<JsonElement> ReadRateLimitsAsync(WorkspaceId workspace, CancellationToken ct) =>
-        RunAsync(workspace, static (output, input, token) => ReadAsync(output, input,
+    public Task<IReadOnlyList<string>> DiscoverAsync(WorkspaceId workspace, string? accountId, CancellationToken ct) =>
+        RunAsync(workspace, accountId, ReadCatalogAsync, ct);
+
+    internal Task<JsonElement> ReadRateLimitsAsync(WorkspaceId workspace, CancellationToken ct, string? accountId = null) =>
+        RunAsync(workspace, accountId, static (output, input, token) => ReadAsync(output, input,
             static request => request(2, """{"id":2,"method":"account/rateLimits/read"}"""), token), ct);
 
-    private async Task<T> RunAsync<T>(WorkspaceId workspace,
+    private async Task<T> RunAsync<T>(WorkspaceId workspace, string? accountId,
         Func<TextReader, TextWriter, CancellationToken, Task<T>> read, CancellationToken ct)
     {
         using var client = new CodexCliModelClient(homes, options);
-        if (!homes.HasLogin(workspace, NativeCliKind.Codex) || client.ResolveExecutable() is not { } executable)
+        if (!homes.HasLogin(workspace, NativeCliKind.Codex, accountId) || client.ResolveExecutable() is not { } executable)
             throw new InvalidOperationException("Codex sign-in or executable unavailable.");
 
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
         deadline.CancelAfter(TimeSpan.FromSeconds(15));
         var token = deadline.Token;
-        var home = homes.EnsureHome(workspace, NativeCliKind.Codex);
+        var home = homes.EnsureHome(workspace, NativeCliKind.Codex, accountId);
         var workingDirectory = homes.CreateRunDirectory(workspace);
         try
         {

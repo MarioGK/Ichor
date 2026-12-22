@@ -1,0 +1,491 @@
+@inherits BotGuidanceBase
+@using Noe.Web.Projections.Live
+@* Routines (work the bot starts by itself) and the skills it learned: a list with the schedule in words, and the open one beside
+   it with its settings and a full-height editor. In a narrow pane or on a phone the open one replaces the list. Unsaved fields
+   are kept per routine while the page is open; unsaved text is kept by the editor. guidance.css *@
+<section class="noe-guide noe-routines" data-open="@(_selected is null ? "false" : "true")" aria-label="Routines and skills">
+    <div class="noe-routines__list">
+        <div class="noe-guide__bar">
+            <div class="noe-guide__tablist" role="group" aria-label="Show">
+                <button type="button" class="noe-guide__tab" aria-pressed="@(_skillsView ? "false" : "true")" @onclick="() => Show(false)"><NoeIcon Name="calendar-clock" Size="NoeSize.Xs" />Routines <span class="noe-guide__count noe-num">@Routines.Count</span></button>
+                <button type="button" class="noe-guide__tab" aria-pressed="@(_skillsView ? "true" : "false")" @onclick="() => Show(true)"><NoeIcon Name="wand-sparkles" Size="NoeSize.Xs" />Skills <span class="noe-guide__count noe-num">@Skills.Count</span></button>
+            </div>
+            @if (!_skillsView)
+            {
+                <div class="noe-guide__baractions">
+                    <BbButton Size="ButtonSize.Small" Class="noe-blz-touch" Disabled="ReadOnly" OnClick="() => New(null)"><NoeIcon Name="plus" Size="NoeSize.Xs" />New routine</BbButton>
+                </div>
+            }
+        </div>
+        <ul class="noe-routines__rows">
+            @if (_skillsView)
+            {
+                @foreach (var skill in Skills)
+                {
+                    var enabled = Shown(skill.SkillId, skill.Enabled);
+                    <li class="noe-routines__row" data-enabled="@(enabled ? "true" : "false")" @key="skill.SkillId">
+                        <button type="button" class="noe-routines__pick" aria-current="@(_selected == skill.SkillId ? "true" : null)" @onclick="() => _selected = skill.SkillId">
+                            <NoeIcon Name="wand-sparkles" Size="NoeSize.Sm" />
+                            <span class="noe-routines__name">@skill.Name</span>
+                            <span class="noe-routines__when">@skill.Description</span>
+                            <span class="noe-routines__last"><code class="noe-blz-mono">@skill.Slug</code>@(skill.AutoLearned ? " · auto-learned" : null)</span>
+                        </button>
+                        <BbSwitch Checked="enabled" CheckedChanged="@((bool _) => ToggleSkillAsync(skill))" Class="noe-guide__switch" AriaLabel="@($"Enable skill {skill.Name}")" Disabled="@(ReadOnly || IsToggling(skill.SkillId))" />
+                    </li>
+                }
+                @if (Skills.Count == 0)
+                {
+                    <li class="noe-guide__none"><NoeIcon Name="wand-sparkles" /><strong>No skills yet</strong><p>A routine with “Learn skills” on turns work it repeats into a SKILL.md the bot can follow later.</p></li>
+                }
+            }
+            else
+            {
+                @foreach (var routine in Routines)
+                {
+                    var enabled = Shown(routine.RoutineId, routine.Enabled);
+                    var next = enabled ? RoutineSchedule.NextRun(routine.TriggerKind, routine.ScheduleExpression, Now) : null;
+                    <li class="noe-routines__row" data-enabled="@(enabled ? "true" : "false")" @key="routine.RoutineId">
+                        <button type="button" class="noe-routines__pick" aria-current="@(_selected == routine.RoutineId ? "true" : null)" @onclick="() => _selected = routine.RoutineId">
+                            <NoeIcon Name="@TriggerIcon(routine.TriggerKind)" Size="NoeSize.Sm" />
+                            <span class="noe-routines__name">@routine.Name@(_drafts.TryGetValue(routine.RoutineId, out var draft) && draft.Dirty ? UnsavedDot : null)</span>
+                            <span class="noe-routines__when">@RoutineSchedule.Describe(routine.TriggerKind, routine.ScheduleExpression)@(enabled ? next is null ? null : $" · next {next}" : " · paused")</span>
+                            <span class="noe-routines__last" data-failed="@(Failed(routine) ? "true" : null)">@(routine.LastRunAt is { } last ? $"Ran {NoeUiFormat.Relative(last, Now)}{(routine.LastOutcome is { } outcome ? $" · {outcome}" : null)}" : "Not run yet")</span>
+                        </button>
+                        <BbSwitch Checked="enabled" CheckedChanged="@((bool _) => ToggleRoutineAsync(routine))" Class="noe-guide__switch" AriaLabel="@($"Enable routine {routine.Name}")" Disabled="@(ReadOnly || IsToggling(routine.RoutineId))" />
+                    </li>
+                }
+                @if (Routines.Count == 0)
+                {
+                    <li class="noe-guide__none"><NoeIcon Name="calendar-clock" /><strong>No routines yet</strong><p>A routine is work the bot starts by itself, on a schedule or after something happens.</p>@Starters</li>
+                }
+            }
+        </ul>
+    </div>
+
+    <div class="noe-routines__detail">
+        @if (OpenDraft is { } open)
+        {
+            <form class="noe-routines__form" aria-label="@(open.Source is null ? "New routine" : "Edit routine")" @onsubmit="SaveAsync" @onsubmit:preventDefault @key="@($"{open.Key}")">
+                <div class="noe-guide__bar">
+                    @BackButton("All routines")
+                    <strong class="noe-routines__title">@(open.Source is null ? "New routine" : open.Source.Name)</strong>
+                    <div class="noe-guide__baractions">
+                        @if (open.Source is { } saved)
+                        {
+                            <DevtoolsIconButton Icon="trash-2" Label="@($"Delete routine {saved.Name}")" Tooltip="Delete routine" Class="noe-guide__delete" Placement="PopoverPlacement.Bottom" Disabled="ReadOnly"
+                                                OnClick="@(() => ConfirmDelete("routine", saved.Name, () => DeleteRoutineAsync(saved)))" />
+                            <BbButton Variant="ButtonVariant.Outline" Size="ButtonSize.Small" Class="noe-blz-touch" Loading="@IsBusy(saved.RoutineId)" LoadingText="Starting…"
+                                      Disabled="@(ReadOnly || open.Dirty)" title="@(open.Dirty ? "Save your changes first" : null)" OnClick="() => RunNowAsync(saved)"><NoeIcon Name="play" Size="NoeSize.Xs" />Run now</BbButton>
+                        }
+                        <BbButton Type="ButtonType.Submit" Size="ButtonSize.Small" Class="noe-blz-touch" Loading="_saving" LoadingText="Saving…" title="Save (Ctrl+S)"
+                                  Disabled="@(ReadOnly || open is { Source: not null, Dirty: false })"><NoeIcon Name="save" Size="NoeSize.Xs" />@(open.Source is null ? "Create" : "Save")</BbButton>
+                    </div>
+                </div>
+                <fieldset class="noe-routines__fields" disabled="@(ReadOnly || _saving)">
+                    @if (open.Source is null)
+                    {
+                        @Starters
+                    }
+                    <div class="noe-routines__field" data-wide="true">
+                        <BbLabel For="@($"{_formId}-name")">Name</BbLabel>
+                        <BbInput Id="@($"{_formId}-name")" Required="true" maxlength="80" Placeholder="What is this routine called?" UpdateTiming="UpdateTiming.Immediate" @bind-Value="open.Name" autocomplete="off" />
+                    </div>
+                    <div class="noe-routines__field" data-wide="true">
+                        <BbLabel For="@($"{_formId}-desc")">Description</BbLabel>
+                        <BbInput Id="@($"{_formId}-desc")" Placeholder="Optional" UpdateTiming="UpdateTiming.Immediate" @bind-Value="open.Description" autocomplete="off" />
+                    </div>
+                    <div class="noe-routines__field">
+                        <BbLabel For="@($"{_formId}-trigger")">Runs</BbLabel>
+                        <BbNativeSelect TValue="RoutineTriggerKind" Id="@($"{_formId}-trigger")" @bind-Value="open.Trigger">
+                            <option value="@RoutineTriggerKind.Cron">On a schedule</option>
+                            <option value="@RoutineTriggerKind.OnTurnComplete">After every reply</option>
+                            <option value="@RoutineTriggerKind.OnWorkerComplete">When an agent finishes</option>
+                            <option value="@RoutineTriggerKind.Idle">When the project is idle</option>
+                            <option value="@RoutineTriggerKind.Manual">Only when I run it</option>
+                        </BbNativeSelect>
+                    </div>
+                    @if (open.Trigger == RoutineTriggerKind.Cron)
+                    {
+                        var schedule = open.Schedule;
+                        <div class="noe-routines__field">
+                            <BbLabel For="@($"{_formId}-repeat")">Repeat</BbLabel>
+                            <BbNativeSelect TValue="RoutineRepeat" Id="@($"{_formId}-repeat")" Value="schedule.Repeat" ValueChanged="@((RoutineRepeat repeat) => SetRepeat(schedule, repeat))">
+                                <option value="@RoutineRepeat.Hourly">Every hour</option>
+                                <option value="@RoutineRepeat.Daily">Every day</option>
+                                <option value="@RoutineRepeat.Weekdays">Weekdays</option>
+                                <option value="@RoutineRepeat.Weekly">Every week</option>
+                                <option value="@RoutineRepeat.Monthly">Every month</option>
+                                <option value="@RoutineRepeat.Custom">Custom (cron)</option>
+                            </BbNativeSelect>
+                        </div>
+                        @if (schedule.Repeat == RoutineRepeat.Weekly)
+                        {
+                            <div class="noe-routines__field">
+                                <BbLabel For="@($"{_formId}-day")">Day</BbLabel>
+                                <BbNativeSelect TValue="DayOfWeek" Id="@($"{_formId}-day")" @bind-Value="schedule.Weekday">
+                                    @foreach (var day in Week)
+                                    {
+                                        <option value="@day">@day</option>
+                                    }
+                                </BbNativeSelect>
+                            </div>
+                        }
+                        @if (schedule.Repeat == RoutineRepeat.Monthly)
+                        {
+                            <div class="noe-routines__field">
+                                <BbLabel For="@($"{_formId}-monthday")">Day of the month</BbLabel>
+                                <BbNativeSelect TValue="int" Id="@($"{_formId}-monthday")" @bind-Value="schedule.MonthDay">
+                                    @for (var day = 1; day <= 31; day++)
+                                    {
+                                        <option value="@day">@day</option>
+                                    }
+                                </BbNativeSelect>
+                            </div>
+                        }
+                        @if (schedule.Repeat == RoutineRepeat.Custom)
+                        {
+                            <div class="noe-routines__field">
+                                <BbLabel For="@($"{_formId}-cron")">Cron expression</BbLabel>
+                                <BbInput Id="@($"{_formId}-cron")" Class="noe-blz-mono" Placeholder="0 9 * * 1-5" UpdateTiming="UpdateTiming.Immediate" @bind-Value="schedule.Custom" autocomplete="off" spellcheck="false" />
+                            </div>
+                        }
+                        else
+                        {
+                            <div class="noe-routines__field">
+                                <BbLabel For="@($"{_formId}-time")">@(schedule.Repeat == RoutineRepeat.Hourly ? "Minute" : "Time (UTC)")</BbLabel>
+                                @if (schedule.Repeat == RoutineRepeat.Hourly)
+                                {
+                                    <BbNativeSelect TValue="int" Id="@($"{_formId}-time")" Value="schedule.Time.Minute" ValueChanged="@((int minute) => schedule.Time = new(schedule.Time.Hour, minute))">
+                                        @for (var minute = 0; minute < 60; minute++)
+                                        {
+                                            <option value="@minute">:@minute.ToString("00", CultureInfo.InvariantCulture)</option>
+                                        }
+                                    </BbNativeSelect>
+                                }
+                                else
+                                {
+                                    <input id="@($"{_formId}-time")" type="time" class="noe-input" @bind="schedule.Time" @bind:event="oninput" />
+                                }
+                            </div>
+                        }
+                    }
+                    else if (open.Trigger == RoutineTriggerKind.Idle)
+                    {
+                        <div class="noe-routines__field">
+                            <BbLabel For="@($"{_formId}-idle")">Minutes without activity</BbLabel>
+                            <input id="@($"{_formId}-idle")" type="number" min="1" max="10080" class="noe-input" @bind="open.IdleMinutes" @bind:event="oninput" />
+                        </div>
+                    }
+                    <label class="noe-routines__learn">
+                        <BbSwitch Class="noe-guide__switch" AriaLabel="Learn skills" @bind-Checked="open.AutoLearn" Disabled="ReadOnly" />
+                        <span>Learn skills<small>From repeated steps</small></span>
+                    </label>
+                    @if (open.Trigger == RoutineTriggerKind.Cron)
+                    {
+                        var cron = open.Expression;
+                        <p class="noe-routines__summary" role="status">
+                            @if (CronSchedule.TryParse(cron, out _))
+                            {
+                                <NoeIcon Name="calendar-clock" Size="NoeSize.Xs" />
+                                @RoutineSchedule.Describe(open.Trigger, cron)
+                                @if (open.Source is null or { Enabled: true } && RoutineSchedule.NextRun(open.Trigger, cron, Now) is { } next)
+                                {
+                                    <span>next run @next</span>
+                                }
+                            }
+                            else
+                            {
+                                <NoeIcon Name="circle-alert" Size="NoeSize.Xs" />
+                                <span>Five fields: minute, hour, day, month, weekday. For example 0 9 * * 1-5</span>
+                            }
+                        </p>
+                    }
+                    @if (open.Source is { LastRunAt: { } ran } done)
+                    {
+                        <p class="noe-routines__summary" data-failed="@(Failed(done) ? "true" : null)"><NoeIcon Name="@(Failed(done) ? "circle-x" : "history")" Size="NoeSize.Xs" />Ran @NoeUiFormat.Relative(ran, Now)<span>@done.LastOutcome</span></p>
+                    }
+                </fieldset>
+                <NoeMonacoEditor @ref="_editor" Value="@open.Instructions" Language="markdown" Path="ROUTINE.md" WordWrap="true" StatusBar="true" ShowLanguagePicker="false" ShowToolbar="false"
+                                 Height="100%" Placeholder="What should the bot do on each run?" AriaLabel="Routine instructions" ReadOnly="ReadOnly" ReadOnlyNote="@(ReadOnly ? "Read-only demo" : null)"
+                                 DraftKey="@(open.Source is { } source ? $"{State.ProjectScope}|routine:{source.RoutineId}" : null)" OnDirtyChanged="(bool d) => { open.TextDirty = d; }" OnSave="PersistAsync" />
+            </form>
+        }
+        else if (OpenSkill is { } skill)
+        {
+            <div class="noe-routines__form" @key="skill.SkillId">
+                <div class="noe-guide__bar">
+                    @BackButton("All skills")
+                    <strong class="noe-routines__title">@skill.Name</strong>
+                    <div class="noe-guide__baractions">
+                        <DevtoolsIconButton Icon="trash-2" Label="@($"Delete skill {skill.Name}")" Tooltip="Delete skill" Class="noe-guide__delete" Placement="PopoverPlacement.Bottom" Disabled="ReadOnly"
+                                            OnClick="@(() => ConfirmDelete("skill", skill.Name, () => DeleteSkillAsync(skill)))" />
+                    </div>
+                </div>
+                <NoeMonacoEditor Value="@skill.ContentMarkdown" Language="markdown" Path="@($"skills/{skill.Slug}/SKILL.md")" WordWrap="true" StatusBar="true" ShowLanguagePicker="false" Height="100%"
+                                 ReadOnly="ReadOnly" ReadOnlyNote="@(ReadOnly ? "Read-only demo" : null)" DraftKey="@($"{State.ProjectScope}|skills/{skill.Slug}/SKILL.md")" OnSave="@(text => SaveSkillAsync(skill, text))" />
+            </div>
+        }
+        else
+        {
+            <div class="noe-guide__none">
+                <NoeIcon Name="@(_skillsView ? "wand-sparkles" : "calendar-clock")" />
+                <p>@(_skillsView ? "Pick a skill to read or edit its SKILL.md." : "Pick a routine to change it, or start a new one from an example.")</p>
+                @if (!_skillsView && Routines.Count > 0)
+                {
+                    @Starters
+                }
+            </div>
+        }
+    </div>
+    @DeleteDialog
+</section>
+
+@code {
+    private const string NewId = "new";
+
+    private static readonly DayOfWeek[] Week = [DayOfWeek.Monday, DayOfWeek.Tuesday, DayOfWeek.Wednesday, DayOfWeek.Thursday, DayOfWeek.Friday, DayOfWeek.Saturday, DayOfWeek.Sunday];
+
+    private sealed record StarterRoutine(string Name, string Icon, string Description, RoutineTriggerKind Trigger, string? Schedule, string Instructions);
+
+    private static readonly StarterRoutine[] Examples =
+    [
+        new("Morning summary", "sun", "What changed, what is blocked and what comes next", RoutineTriggerKind.Cron, "0 9 * * 1-5",
+            "# Morning summary\n\n1. List what was finished since the last run, with links.\n2. List what waits for a person and what they need to decide.\n3. Suggest the next three things to do.\n\nKeep it under 15 lines.\n"),
+        new("Dependency check", "shield-check", "Finds outdated and vulnerable packages", RoutineTriggerKind.Cron, "0 6 * * 1",
+            "# Dependency check\n\n1. List outdated and vulnerable packages.\n2. For each security problem, prepare an update on its own branch and run the tests.\n3. Report what was updated and what needs a decision.\n\nNever merge the update yourself.\n"),
+        new("Review finished work", "cpu", "Checks an agent's result before you see it", RoutineTriggerKind.OnWorkerComplete, null,
+            "# Review finished work\n\n1. Compare the result with the task it was given.\n2. Run the tests that cover the change.\n3. Say in two lines whether it is ready, or what is missing.\n")
+    ];
+
+    private readonly string _formId = $"noe-routine-{Guid.NewGuid():N}";
+    private readonly Dictionary<string, Draft> _drafts = new(StringComparer.Ordinal);
+    private string? _selected;
+    private bool _skillsView;
+    private bool _saving;
+    private NoeMonacoEditor? _editor;
+
+    /// <summary>Fixed content instead of the project's (Demo project, tests).</summary>
+    [Parameter] public IReadOnlyList<BotRoutineSummary>? RoutineItems { get; set; }
+    [Parameter] public IReadOnlyList<LearnedSkillSummary>? SkillItems { get; set; }
+
+    private IReadOnlyList<BotRoutineSummary> Routines => RoutineItems ?? State.Routines;
+    private IReadOnlyList<LearnedSkillSummary> Skills => SkillItems ?? State.Skills;
+    private static DateTimeOffset Now => DateTimeOffset.UtcNow;
+
+    private LearnedSkillSummary? OpenSkill => _skillsView ? Skills.FirstOrDefault(s => s.SkillId == _selected) : null;
+
+    /// <summary>The open routine's form. Edits stay in it until saved; without edits it follows the saved routine.</summary>
+    private Draft? OpenDraft
+    {
+        get
+        {
+            if (_skillsView || _selected is not { } id)
+                return null;
+            var draft = _drafts.GetValueOrDefault(id);
+            if (id == NewId)
+                return draft;
+            if (Routines.FirstOrDefault(r => r.RoutineId == id) is not { } routine)
+                return null;
+            if (draft is null || (draft.Source != routine && !draft.Dirty))
+                _drafts[id] = draft = new(routine);
+            return draft;
+        }
+    }
+
+    private RenderFragment Starters => __builder =>
+    {
+        <div class="noe-guide__chips" role="group" aria-label="Start from an example">
+            <span>Start from</span>
+            @foreach (var example in Examples)
+            {
+                <BbButton Variant="ButtonVariant.Outline" Size="ButtonSize.Small" Class="noe-blz-touch" Disabled="ReadOnly" title="@example.Description" OnClick="() => New(example)"><NoeIcon Name="@example.Icon" Size="NoeSize.Xs" />@example.Name</BbButton>
+            }
+        </div>
+    };
+
+    private RenderFragment BackButton(string label) => __builder =>
+    {
+        <DevtoolsIconButton Icon="arrow-left" Label="@label" Class="noe-routines__back" Placement="PopoverPlacement.Bottom" OnClick="() => _selected = null" />
+    };
+
+    private void Show(bool skills)
+    {
+        _skillsView = skills;
+        _selected = null;
+    }
+
+    private void New(StarterRoutine? example)
+    {
+        _skillsView = false;
+        _selected = NewId;
+        if (example is not null || !_drafts.ContainsKey(NewId))
+            _drafts[NewId] = new(example);
+    }
+
+    /// <summary>Custom starts from the schedule shown so far instead of an empty field.</summary>
+    private static void SetRepeat(RoutineSchedule schedule, RoutineRepeat repeat)
+    {
+        if (repeat == RoutineRepeat.Custom)
+            schedule.Custom = schedule.ToCron();
+        schedule.Repeat = repeat;
+    }
+
+    /// <summary>Save button and Enter: takes the editor's text when it changed, which also marks it saved there.</summary>
+    private async Task SaveAsync()
+    {
+        if (OpenDraft is not { } draft)
+            return;
+        if (draft.TextDirty && _editor is not null)
+            await _editor.NotifySaveRequested();
+        else
+            await PersistAsync(draft.Instructions);
+    }
+
+    private async Task<bool> PersistAsync(string instructions)
+    {
+        if (_saving || OpenDraft is not { } draft)
+            return false;
+        if (string.IsNullOrWhiteSpace(draft.Name))
+        {
+            State.ShowToast("warning", "Routine not saved", "Enter a name first.");
+            return false;
+        }
+        if (!TryContext(out var viewer, out var project, out var intel))
+            return false;
+        _saving = true;
+        try
+        {
+            BotRoutineSummary? saved = null;
+            if (!await TryAsync(async () => saved = await intel.SaveRoutineAsync(viewer, project, draft.ToRequest(instructions, Routines), draft.Source?.RoutineId)))
+                return false;
+            _drafts.Remove(draft.Source?.RoutineId ?? NewId);
+            await State.ReloadSoulAsync();
+            if (_selected == NewId)
+                _selected = saved!.RoutineId;
+            State.ShowToast("success", draft.Source is null ? "Routine created" : "Routine saved", saved!.Name);
+            return true;
+        }
+        finally
+        {
+            _saving = false;
+            StateHasChanged(); // Ctrl+S arrives through the editor, not through this component's own event.
+        }
+    }
+
+    private Task ToggleRoutineAsync(BotRoutineSummary routine) => ToggleAsync(routine.RoutineId, !routine.Enabled, async () =>
+    {
+        if (!TryContext(out var viewer, out var project, out var intel))
+            return;
+        await intel.SaveRoutineAsync(viewer, project, new CreateRoutineRequest(routine.Name, routine.Description, routine.TriggerKind,
+            routine.ScheduleExpression, routine.InstructionMarkdown, routine.AutoLearnSkills, !routine.Enabled), routine.RoutineId);
+    });
+
+    private Task ToggleSkillAsync(LearnedSkillSummary skill) => ToggleAsync(skill.SkillId, !skill.Enabled, async () =>
+    {
+        if (TryContext(out var viewer, out var project, out var intel))
+            await intel.SaveSkillAsync(viewer, project, SkillRequest(skill, skill.ContentMarkdown, !skill.Enabled));
+    });
+
+    private Task RunNowAsync(BotRoutineSummary routine) => WithBusyAsync(routine.RoutineId, async () =>
+    {
+        if (!TryContext(out var viewer, out var project, out var intel))
+            return;
+        var result = await intel.RunRoutineNowAsync(viewer, project, routine.RoutineId);
+        State.ShowToast(result is null ? "warning" : "success", result is null ? "Routine didn't start" : $"Ran “{routine.Name}”", result?.LastOutcome);
+    });
+
+    private async Task DeleteRoutineAsync(BotRoutineSummary routine)
+    {
+        if (!TryContext(out var viewer, out var project, out var intel))
+            return;
+        await intel.DeleteRoutineAsync(viewer, project, routine.RoutineId);
+        _drafts.Remove(routine.RoutineId);
+        _selected = null;
+    }
+
+    private async Task<bool> SaveSkillAsync(LearnedSkillSummary skill, string content)
+    {
+        if (!TryContext(out var viewer, out var project, out var intel)
+            || !await TryAsync(() => intel.SaveSkillAsync(viewer, project, SkillRequest(skill, content, skill.Enabled))))
+            return false;
+        State.ShowToast("success", "Skill saved", skill.Name);
+        await State.ReloadSoulAsync();
+        return true;
+    }
+
+    private async Task DeleteSkillAsync(LearnedSkillSummary skill)
+    {
+        if (!TryContext(out var viewer, out var project, out var intel))
+            return;
+        await intel.DeleteSkillAsync(viewer, project, skill.SkillId);
+        _selected = null;
+    }
+
+    private static SaveLearnedSkillRequest SkillRequest(LearnedSkillSummary skill, string content, bool enabled) =>
+        new(skill.Slug, skill.Name, skill.Description, content, skill.SourceRoutineId, skill.AutoLearned, enabled);
+
+    private static bool Failed(BotRoutineSummary routine) => routine.LastOutcome?.Contains("Failed: ", StringComparison.Ordinal) == true;
+
+    private static string TriggerIcon(RoutineTriggerKind kind) => kind switch
+    {
+        RoutineTriggerKind.Cron => "calendar-clock",
+        RoutineTriggerKind.OnTurnComplete => "message-square",
+        RoutineTriggerKind.OnWorkerComplete => "cpu",
+        RoutineTriggerKind.Idle => "moon",
+        _ => "hand"
+    };
+
+    private sealed class Draft
+    {
+        public Draft(StarterRoutine? example)
+        {
+            Name = example?.Name ?? string.Empty;
+            Description = example?.Description ?? string.Empty;
+            Trigger = example?.Trigger ?? RoutineTriggerKind.Cron;
+            Schedule = RoutineSchedule.Parse(example?.Schedule);
+            Instructions = example?.Instructions ?? string.Empty;
+        }
+
+        public Draft(BotRoutineSummary source)
+        {
+            Source = source;
+            Name = source.Name;
+            Description = source.Description;
+            Trigger = source.TriggerKind;
+            Schedule = RoutineSchedule.Parse(source.TriggerKind == RoutineTriggerKind.Cron ? source.ScheduleExpression : null);
+            IdleMinutes = RoutineSchedule.IdleMinutes(source.TriggerKind == RoutineTriggerKind.Idle ? source.ScheduleExpression : null);
+            Instructions = source.InstructionMarkdown;
+            AutoLearn = source.AutoLearnSkills;
+            _saved = Fields;
+        }
+
+        private readonly (string, string, RoutineTriggerKind, string?, bool)? _saved;
+
+        /// <summary>A new example replaces the whole form, so the editor must start again with it.</summary>
+        public string Key { get; } = Guid.NewGuid().ToString("N");
+        public BotRoutineSummary? Source { get; }
+        public string Name { get; set; }
+        public string Description { get; set; }
+        public RoutineTriggerKind Trigger { get; set; }
+        public RoutineSchedule Schedule { get; }
+        public int IdleMinutes { get; set; } = LiveRoutineStore.DefaultIdleMinutes;
+        public string Instructions { get; }
+        public bool AutoLearn { get; set; } = true;
+        public bool TextDirty { get; set; }
+
+        public string? Expression => Trigger switch
+        {
+            RoutineTriggerKind.Cron => Schedule.ToCron(),
+            RoutineTriggerKind.Idle => IdleMinutes.ToString(CultureInfo.InvariantCulture),
+            _ => null
+        };
+
+        private (string, string, RoutineTriggerKind, string?, bool) Fields => (Name, Description, Trigger, Expression, AutoLearn);
+
+        public bool Dirty => TextDirty || Fields != _saved;
+
+        public CreateRoutineRequest ToRequest(string instructions, IReadOnlyList<BotRoutineSummary> current) =>
+            new(Name.Trim(), Description?.Trim() ?? string.Empty, Trigger, Expression, instructions, AutoLearn,
+                Source is null || (current.FirstOrDefault(r => r.RoutineId == Source.RoutineId) ?? Source).Enabled);
+    }
+}
