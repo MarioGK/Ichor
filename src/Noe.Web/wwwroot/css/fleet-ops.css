@@ -121,12 +121,6 @@
   font-variant-numeric: tabular-nums;
 }
 
-@media (prefers-reduced-motion: no-preference) {
-  .noe-ops__spin {
-    animation: noe-blz-spin 1.2s linear infinite;
-  }
-}
-
 /* KPI tiles: as many 11rem columns as fit (they grow to fill wide screens); two per row on phones. */
 .noe-ops__stats {
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 11rem), 1fr));

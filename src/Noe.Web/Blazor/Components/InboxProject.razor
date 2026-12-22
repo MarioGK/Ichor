@@ -19,7 +19,7 @@
                     else if (ProjectStatus is { } status)
                     {
                         <span class="noe-rail-status" data-status="@status.Key" title="@status.Label">
-                            <NoeIcon Name="@status.Icon" Size="NoeSize.Sm" Class="@(status.Key == "working" ? "noe-rail-spin" : null)" />
+                            <NoeIcon Name="@status.Icon" Size="NoeSize.Sm" Class="@(status.Key == "working" ? "noe-spin" : null)" />
                         </span>
                     }
                 </NavLink>
@@ -96,7 +96,7 @@
                                     }
                                     @if (row.Thread.Status == ThreadStatus.Working)
                                     {
-                                        <NoeIcon Name="loader-circle" Size="NoeSize.Xs" Class="noe-thread-flag noe-thread-flag--status noe-rail-spin" AriaLabel="Working" data-status="working" />
+                                        <NoeIcon Name="loader-circle" Size="NoeSize.Xs" Class="noe-thread-flag noe-thread-flag--status noe-spin" AriaLabel="Working" data-status="working" />
                                     }
                                     else if (status is { } s && row.Thread.Status != ThreadStatus.Idle)
                                     {

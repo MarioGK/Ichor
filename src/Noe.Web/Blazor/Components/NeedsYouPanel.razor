@@ -1,25 +1,23 @@
 @* Global Needs You queue: every open request across projects, answerable inline. *@
-<section id="needs-you" class="noe-section noe-needspanel" aria-labelledby="noe-needs-title">
-    <header class="noe-section__header noe-needspanel__head">
-        <div class="noe-cluster noe-home__sectionhead">
-            <NoeIcon Name="hand" Class="noe-home__sectionicon" />
-            <h2 id="noe-needs-title" class="noe-section__title">Needs You</h2>
-            @if (Open.Count > 0)
-            {
-                <BbBadge Class="noe-needspanel__count noe-num">@Open.Count</BbBadge>
-            }
-        </div>
-    </header>
+<section id="needs-you" class="noe-section noe-home__section" aria-labelledby="noe-needs-title">
+    <div class="noe-cluster">
+        <NoeIcon Name="hand" Size="NoeSize.Sm" />
+        <h2 id="noe-needs-title" class="noe-section__title">Needs You</h2>
+        @if (Open.Count > 0)
+        {
+            <BbBadge Class="noe-inbox-count noe-num">@Open.Count</BbBadge>
+        }
+    </div>
     @if (Open.Count == 0)
     {
-        <BbEmpty Class="noe-needspanel__empty" Size="EmptySize.Small" Title="You're all caught up"
+        <BbEmpty Size="EmptySize.Small" Title="You're all caught up"
                  Description="Bots will ask here when they need a decision.">
             <Icon><NoeIcon Name="circle-check" /></Icon>
         </BbEmpty>
     }
     else
     {
-        <div class="noe-needspanel__list">
+        <div class="noe-grid-auto noe-needspanel__list">
             @foreach (var request in Open)
             {
                 <NeedsYouCard Request="request" ShowProject="ShowProject" @key="request.RequestId" />

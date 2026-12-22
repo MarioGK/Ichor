@@ -120,21 +120,19 @@
   margin-bottom: var(--noe-space-5);
 }
 
-/* The inbox fills the main pane; .noe-page inside it sets the gutters and spans the full main column (layout.css).
-   noe.css gives .noe-page its own scroll and padding for operations views, so the inbox restates the layout tokens. */
+/* The inbox is a normal .noe-page; noe.css gives .noe-page its own scroll for operations views, so it opts out. */
 .noe-home {
-  width: 100%;
-  min-width: 0;
-}
-
-.noe-home__page {
+  --noe-grid-min: 22rem;
   flex: none;
   overflow: visible;
-  padding: var(--noe-page-py) calc(var(--noe-page-px) + var(--noe-safe-right)) calc(var(--noe-page-py) + var(--noe-space-8) + var(--noe-safe-bottom)) calc(var(--noe-page-px) + var(--noe-safe-left));
+}
+
+.noe-home__head,
+.noe-home__section > .noe-cluster {
+  align-items: center;
 }
 
 .noe-home__head {
-  align-items: center;
   justify-content: flex-start;
 }
 
@@ -142,535 +140,46 @@
   margin-inline-start: auto;
 }
 
-/* Title row: an icon tile like the Settings provider cards, then the page title. */
-.noe-home__titlerow {
-  display: flex;
-  align-items: center;
-  gap: var(--noe-space-3);
-  flex: none;
-  min-width: 0;
-}
-
-.noe-home__titlerow > .noe-page__heading {
-  flex: none;
-}
-
-.noe-home__titleicon,
-.noe-home__missionicon,
-.noe-needscard__kindicon {
-  display: grid;
-  flex: none;
-  place-items: center;
-  border-radius: var(--noe-radius-md);
-  background: var(--noe-surface-3);
-  color: var(--noe-action);
-}
-
-.noe-home__titleicon {
-  width: var(--noe-space-10);
-  height: var(--noe-space-10);
-}
-
-/* Status chips beside the title: what the bots are doing. Open requests are counted by the Needs You heading below. */
-.noe-home__chips {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--noe-space-2);
-  min-width: 0;
-}
-
-.noe-home .noe-home__chip {
-  gap: var(--noe-space-1-5);
-  min-height: 28px;
-  padding-inline: var(--noe-space-2);
-  border-color: var(--noe-border);
-  background: var(--noe-surface-1);
-  color: var(--noe-text-muted);
-  font-size: var(--noe-text-xs);
-  font-weight: 500;
-}
-
-.noe-home__chip[data-chip="clear"] .noe-icon { color: var(--noe-verified); }
-.noe-home__chip[data-chip="working"] .noe-icon { color: var(--noe-status-working); }
-.noe-home__chip[data-chip="idle"] .noe-icon { color: var(--noe-status-idle); }
-
-/* Running status icons turn slowly; reduced motion keeps them still. */
-@media (prefers-reduced-motion: no-preference) {
-  .noe-home__spin {
-    animation: noe-blz-spin 1.4s linear infinite;
-  }
-}
-
-.noe-home__alert {
-  min-width: 0;
-}
-
-.noe-home__alertbody {
-  display: inline-flex;
-  align-items: center;
+.noe-home__section {
   gap: var(--noe-space-2);
 }
 
-.noe-home__alertbody .noe-icon {
-  color: var(--noe-status-waiting);
-}
-
-.noe-home .noe-inbox-connect {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--noe-space-3);
-}
-
-.noe-inbox-connect__body {
-  display: flex;
-  align-items: center;
-  gap: var(--noe-space-2);
-  flex: 1 1 16rem;
-  min-width: 0;
-  color: var(--noe-text);
-}
-
-.noe-inbox-connect__body .noe-icon {
-  flex: none;
-  color: var(--noe-action);
-}
-
-.noe-home__columns {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: var(--noe-page-gap);
-  align-items: start;
-  min-width: 0;
-}
-
-.noe-home__projects,
-.noe-home__missions {
-  gap: var(--noe-space-3);
-}
-
-/* Section headings lead with a small muted icon and end with a count badge. */
-.noe-home__sectionhead {
-  align-items: center;
-  gap: var(--noe-space-2);
-}
-
-.noe-home__sectionicon {
-  color: var(--noe-text-faint);
-}
-
-.noe-home .noe-home__count {
-  min-width: 22px;
-  justify-content: center;
-  border-color: transparent;
-  background: var(--noe-surface-3);
+.noe-home__section > .noe-cluster > .noe-icon {
   color: var(--noe-text-muted);
 }
 
-.noe-home__botcard {
-  overflow: hidden;
+.noe-home .noe-inbox-count {
+  margin-inline-start: 0;
 }
 
-.noe-home__botlist {
-  display: flex;
-  flex-direction: column;
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
+.noe-meta__item[data-status="working"] > .noe-icon { color: var(--noe-status-working); }
+.noe-meta__item[data-status="waiting"] > .noe-icon { color: var(--noe-status-waiting); }
+.noe-meta__item[data-status="failed"] > .noe-icon { color: var(--noe-status-failed); }
 
-.noe-home__botlist > li + li {
-  border-top: 1px solid var(--noe-border);
-}
-
-/* A bot row is one link: avatar tile, name + status, time, count, chevron. */
-.noe-homebot {
-  display: flex;
-  align-items: center;
-  gap: var(--noe-space-3);
-  min-height: 48px;
-  padding: var(--noe-space-2) var(--noe-card-px);
-  color: var(--noe-text);
-  text-decoration: none;
-  transition: background-color var(--noe-dur) var(--noe-ease);
-}
-
-.noe-homebot:hover {
-  background: var(--noe-surface-2);
-}
-
-.noe-homebot:active {
-  background: var(--noe-surface-3);
-}
-
-.noe-homebot:focus-visible {
-  outline: 2px solid var(--noe-focus-ring);
-  outline-offset: -2px;
-}
-
-.noe-home .noe-homebot__avatar {
-  width: 28px;
-  height: 28px;
-  border-radius: var(--noe-radius-sm);
-  font-size: var(--noe-text-xs);
-}
-
-.noe-homebot__main {
-  display: flex;
-  flex-direction: column;
-  gap: var(--noe-space-1);
-  flex: 1;
-  min-width: 0;
-}
-
-.noe-homebot__name {
-  font-weight: 600;
-  overflow-wrap: anywhere;
-}
-
-/* Desktop: name and status share one line, so a bot takes one compact row. */
-@media (min-width: 768px) {
-  .noe-homebot__main { flex-direction: row; align-items: center; gap: var(--noe-space-4); }
-  .noe-homebot__name { flex: 0 1 16rem; }
-}
-
-.noe-homebot__meta {
-  display: inline-flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--noe-space-1) var(--noe-space-3);
-  color: var(--noe-text-muted);
-  font-size: var(--noe-text-xs);
-}
-
-.noe-homebot__status,
-.noe-homebot__fact {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--noe-space-1);
-  white-space: nowrap;
-}
-
-.noe-homebot__fact .noe-icon {
-  color: var(--noe-text-faint);
-}
-
-.noe-homebot__status[data-status="working"] { color: var(--noe-status-working); }
-.noe-homebot__status[data-status="waiting"] { color: var(--noe-status-waiting); }
-.noe-homebot__status[data-status="failed"] { color: var(--noe-status-failed); }
-.noe-homebot__status[data-status="idle"] { color: var(--noe-text-faint); }
-
-.noe-homebot__time {
-  flex: none;
-  font-size: var(--noe-text-xs);
-  white-space: nowrap;
-}
-
-.noe-homebot__needs,
-.noe-home__needsbadge,
-.noe-needspanel__count {
-  border-color: transparent;
-  background: var(--noe-needs-you);
-  color: var(--noe-needs-you-contrast, #000000);
-}
-
-.noe-homebot__needs {
-  flex: none;
-  justify-content: center;
-  min-width: 22px;
-}
-
-.noe-homebot__chevron {
-  flex: none;
-  color: var(--noe-text-faint);
-  transition: transform var(--noe-dur) var(--noe-ease), color var(--noe-dur) var(--noe-ease);
-}
-
-.noe-homebot:is(:hover, :focus-visible) .noe-homebot__chevron {
-  color: var(--noe-text);
-  transform: translateX(2px);
-}
-
-/* Active missions: one row per project with its checklist digest. */
-.noe-home__missionlist {
-  display: flex;
-  flex-direction: column;
-  gap: var(--noe-space-3);
-  min-width: 0;
-}
-
-.noe-home__mission {
-  min-width: 0;
-}
-
-.noe-home .noe-home__missionhead {
-  display: flex;
-  flex-direction: row;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--noe-space-2) var(--noe-space-3);
-  padding-bottom: var(--noe-space-3);
-}
-
-.noe-home__missionicon {
-  width: var(--noe-space-8);
-  height: var(--noe-space-8);
-}
-
-.noe-home__missionlink {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--noe-space-2);
-  min-width: 0;
-  min-height: 44px;
-  color: var(--noe-text);
-  font-weight: 600;
-  text-decoration: none;
-  overflow-wrap: anywhere;
-}
-
-.noe-home__missionlink:hover .noe-home__missionname {
-  color: var(--noe-action);
-}
-
-.noe-home__missionlink:focus-visible {
-  outline: 2px solid var(--noe-focus-ring);
-  outline-offset: 2px;
-  border-radius: var(--noe-radius-sm);
-}
-
-.noe-home__missionchevron {
-  color: var(--noe-text-faint);
-}
-
-.noe-home__missionstats .noe-icon {
-  margin-right: var(--noe-space-1);
-}
-
-.noe-home__empty,
-.noe-needspanel__empty {
-  padding: var(--noe-space-6) var(--noe-card-px);
-  border: 1px dashed var(--noe-border-strong);
-  border-radius: var(--noe-radius-lg);
-  background: var(--noe-surface-1);
-}
-
-.noe-home__empty .noe-icon,
-.noe-needspanel__empty .noe-icon {
-  width: 100%;
-  height: 100%;
-}
-
-.noe-home__empty button .noe-icon {
-  width: 14px;
-  height: 14px;
-}
-
-.noe-needspanel__empty .noe-icon {
-  color: var(--noe-verified);
-}
-
-.noe-home__none {
-  margin: 0;
-  color: var(--noe-text-muted);
-  font-size: var(--noe-text-sm);
-}
-
-.noe-home__loading {
-  display: flex;
-  flex-direction: column;
-  gap: var(--noe-page-gap);
-}
-
-.noe-home__skeleton-title { width: 8rem; height: var(--noe-space-5); }
-.noe-home__skeleton-card { height: 10rem; }
-.noe-home__skeleton-list { height: 14rem; }
-
-@media (min-width: 1024px) {
-  .noe-home__columns:not([data-missions="none"]) {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-}
-
-/* Needs You */
-.noe-needspanel {
-  scroll-margin-top: var(--noe-space-6);
-}
-
-.noe-needspanel__head h2 {
-  margin: 0;
-}
-
-.noe-needspanel__list {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(min(100%, 22rem), 1fr));
-  gap: var(--noe-space-3);
-}
-
+/* Needs You card (BbCard): cards in one row share a height with their actions lined up at the bottom. */
 .noe-needscard {
   display: flex;
   flex-direction: column;
-  gap: var(--noe-space-2);
-  min-width: 0;
-  padding: var(--noe-card-py) var(--noe-card-px);
-  border: 1px solid var(--noe-border);
-  border-radius: var(--noe-radius-lg);
-  background: var(--noe-surface-1);
 }
 
 .noe-needscard[data-urgent="true"] {
   border-color: color-mix(in oklab, var(--noe-status-failed) 45%, var(--noe-border));
 }
 
-.noe-needscard[data-busy="true"] {
-  opacity: 0.72;
+.noe-needscard__body {
+  margin-top: auto;
 }
 
-.noe-needscard__head {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--noe-space-1-5) var(--noe-space-2);
-  min-width: 0;
-  font-size: var(--noe-text-xs);
-}
-
-.noe-needscard__kind {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--noe-space-2);
-  color: var(--noe-needs-you);
-  font-weight: 600;
-}
-
-.noe-needscard__kindicon {
-  width: 28px;
-  height: 28px;
-  background: color-mix(in oklab, var(--noe-needs-you) 14%, var(--noe-surface-2));
-  color: var(--noe-needs-you);
-}
-
-/* Project chip: folder, slug, and an arrow that says it opens the conversation. */
+/* The negative margin keeps a full-size touch target without making the badge row taller. */
 .noe-needscard__project {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--noe-space-1);
   min-width: 0;
-  max-width: 100%;
-  min-height: 24px;
-  padding: 0 var(--noe-space-2);
-  border: 1px solid var(--noe-border);
-  border-radius: var(--noe-radius-pill);
-  background: var(--noe-surface-2);
-  color: var(--noe-text-muted);
-  text-decoration: none;
-  transition: color var(--noe-dur) var(--noe-ease), border-color var(--noe-dur) var(--noe-ease);
-}
-
-.noe-needscard__project:hover,
-.noe-needscard__project:focus-visible {
-  border-color: var(--noe-action-border);
-  color: var(--noe-action);
-}
-
-.noe-needscard__project:focus-visible {
-  outline: 2px solid var(--noe-focus-ring);
-  outline-offset: 2px;
-}
-
-.noe-needscard__slug {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.noe-needscard__urgent {
-  gap: var(--noe-space-1);
-  margin-left: auto;
-}
-
-.noe-needscard__title {
-  margin: 0;
-  font-size: var(--noe-text-lg);
-  font-weight: 600;
-  line-height: var(--noe-leading-tight);
-  overflow-wrap: anywhere;
-}
-
-.noe-needscard__summary,
-.noe-needscard__claimed {
-  margin: 0;
-  color: var(--noe-text-muted);
-  font-size: var(--noe-text-sm);
-  line-height: var(--noe-leading);
-  overflow-wrap: anywhere;
-}
-
-.noe-needscard__claimed {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--noe-space-1-5);
-  align-self: flex-start;
-  margin-top: auto;
-  padding: var(--noe-space-1) var(--noe-space-2);
-  border-radius: var(--noe-radius-pill);
-  background: var(--noe-surface-2);
-  color: var(--noe-text-faint);
-  font-size: var(--noe-text-xs);
-}
-
-.noe-needscard__actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--noe-space-2);
-  margin-top: auto;
-  padding-top: var(--noe-space-1);
-}
-
-.noe-needscard__reply-panel {
-  width: 100%;
-}
-
-.noe-needscard__answer {
-  display: flex;
-  flex-direction: column;
-  align-items: stretch;
-  gap: var(--noe-space-2);
-}
-
-.noe-needscard__answer > button {
-  align-self: flex-end;
+  margin-block: -8px;
+  margin-inline-start: auto;
 }
 
 @media (max-width: 767px) {
-  /* The project chip stays compact but gets a 44px hit area. */
-  .noe-needscard__project {
-    position: relative;
-  }
-
-  .noe-needscard__project::after {
-    content: "";
-    position: absolute;
-    inset: -10px 0;
-  }
-
-  .noe-needscard__actions > :where(button, a),
-  .noe-needscard__answer > button {
+  .noe-needscard__actions > :where(button, a) {
     flex: 1 1 0;
-    align-self: stretch;
-    min-height: 44px;
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .noe-homebot,
-  .noe-homebot__chevron,
-  .noe-needscard__project {
-    transition: none;
   }
 }
 
@@ -1073,11 +582,6 @@
 .noe-upnext {
   display: flex;
   flex-direction: column;
-  gap: var(--noe-space-2);
-}
-
-.noe-settings__inline {
-  display: flex;
   gap: var(--noe-space-2);
 }
 

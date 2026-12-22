@@ -547,7 +547,7 @@
     public static RenderFragment StatusBadge(BadgeVariant variant, string icon, string text, string? cssClass = null) => __builder =>
     {
         <BbBadge Variant="@variant" Class="@($"noe-ops__badge {cssClass}".TrimEnd())" data-icon="@icon">
-            <NoeIcon Name="@icon" Size="NoeSize.Xs" Class="@(icon == "loader-circle" ? "noe-ops__spin" : null)" />@text
+            <NoeIcon Name="@icon" Size="NoeSize.Xs" Class="@(icon == "loader-circle" ? "noe-spin" : null)" />@text
         </BbBadge>
     };
 

@@ -69,7 +69,7 @@
                     <NoeIcon Name="cpu" Size="NoeSize.Sm" /><span class="noe-rail-title">Agents</span>
                     @if (State.WorkingAgentCount is > 0 and var running)
                     {
-                        <span class="noe-rail-running" title="@($"{running} working")"><NoeIcon Name="loader-circle" Size="NoeSize.Xs" Class="noe-rail-spin" /><span class="noe-num">@running</span><span class="noe-sr-only"> working</span></span>
+                        <span class="noe-rail-running" title="@($"{running} working")"><NoeIcon Name="loader-circle" Size="NoeSize.Xs" Class="noe-spin" /><span class="noe-num">@running</span><span class="noe-sr-only"> working</span></span>
                     }
                 </NavLink>
             </div>

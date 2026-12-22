@@ -185,10 +185,6 @@
   color: var(--noe-status-failed);
 }
 
-.noe-rail-spin {
-  animation: noe-blz-spin 1.2s linear infinite;
-}
-
 /* Trailing chevron on rows that open something (first-project row). */
 .noe-rail-trail {
   flex: none;
@@ -1414,7 +1410,7 @@
     transition: none;
   }
 
-  .noe-rail-spin {
+  .noe-spin {
     animation: none;
   }
 }

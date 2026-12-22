@@ -77,10 +77,10 @@
             {
                 <BbAccordionItem Value="@server.Id" @key="server.Id">
                     <BbAccordionTrigger>
-                        <span class="noe-settings__iconlabel"><NoeIcon Name="server" Size="NoeSize.Sm" />@server.Name</span>
-                        <span class="noe-settings__meta">
-                            <span class="noe-settings__metaitem"><NoeIcon Name="@MethodIcon(server.Kind)" Size="NoeSize.Xs" />@MethodName(server.Kind)</span>
-                            <span class="noe-blz-mono noe-settings__truncate" title="@server.Host">@server.Host</span>
+                        <span class="noe-iconlabel"><NoeIcon Name="server" Size="NoeSize.Sm" />@server.Name</span>
+                        <span class="noe-meta">
+                            <span class="noe-meta__item"><NoeIcon Name="@MethodIcon(server.Kind)" Size="NoeSize.Xs" />@MethodName(server.Kind)</span>
+                            <span class="noe-blz-mono noe-truncate" title="@server.Host">@server.Host</span>
                         </span>
                         <SettingsStatusBadge Tone="@(Works(server) ? "success" : "pending")">@(Works(server) ? "Runs work" : server.Paired ? "Paired, no worker" : "Registered")</SettingsStatusBadge>
                     </BbAccordionTrigger>

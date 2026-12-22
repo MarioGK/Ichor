@@ -1,7 +1,7 @@
 @namespace Noe.Web.Blazor.Components.Settings
 @inherits ComponentBase
 @* One row of a settings list (a BbItem): icon or custom media, title, muted details and trailing actions. *@
-<BbItem Variant="ItemVariant.Outline" Size="ItemSize.Sm" Class="noe-settings-item" role="listitem" @attributes="AdditionalAttributes">
+<BbItem Variant="ItemVariant.Outline" Size="ItemSize.Sm" Class="noe-item" role="listitem" @attributes="AdditionalAttributes">
     <BbItemMedia Variant="ItemMediaVariant.Icon" aria-hidden="true">
         @if (Media is not null)
         {
@@ -12,25 +12,25 @@
             <NoeIcon Name="@Icon" Size="NoeSize.Sm" />
         }
     </BbItemMedia>
-    <BbItemContent Class="noe-settings-item__main">
+    <BbItemContent Class="noe-item__main">
         <BbItemTitle Class="@(Mono ? "noe-blz-mono" : null)" title="@Title">
             @if (Href is not null)
             {
-                <a href="@Href" class="noe-settings__truncate">@Title</a>
+                <a href="@Href" class="noe-truncate">@Title</a>
             }
             else
             {
-                <span class="noe-settings__truncate">@Title</span>
+                <span class="noe-truncate">@Title</span>
             }
         </BbItemTitle>
         @if (ChildContent is not null)
         {
-            <div class="noe-settings__meta">@ChildContent</div>
+            <div class="noe-meta">@ChildContent</div>
         }
     </BbItemContent>
     @if (Actions is not null)
     {
-        <BbItemActions Class="noe-settings-item__actions">@Actions</BbItemActions>
+        <BbItemActions Class="noe-item__actions">@Actions</BbItemActions>
     }
 </BbItem>
 

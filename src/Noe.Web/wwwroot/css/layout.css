@@ -144,7 +144,95 @@
 .noe-bbcard { min-width: 0; }
 .noe-bbcard > :where(div) { padding: var(--noe-card-py) var(--noe-card-px); }
 .noe-bbcard > :where(div + div) { padding-top: 0; }
+.noe-bbcard > :where(div:first-child) { gap: var(--noe-space-1); }
 .noe-bbcard :where(h2, h3) { font-size: var(--noe-text-lg); font-weight: 600; letter-spacing: 0; line-height: var(--noe-leading-tight); }
+
+/* ------------------------------------------------------------------ rows and cards */
+
+/* BbItem rows (.noe-item): actions drop under the text when the row is too narrow for both. */
+.noe-settings__body {
+  --noe-grid-min: 22rem;
+}
+
+/* SettingsCard: title on the left, actions on the right; actions wrap below on phones. */
+.noe-settings-card__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--noe-space-2) var(--noe-space-4);
+}
+
+.noe-settings-card__head > div {
+  flex-wrap: wrap;
+}
+
+/* BbItem rows (.noe-item): actions drop under the text when the row is too narrow for both. */
+.noe-item {
+  flex-wrap: wrap;
+}
+
+.noe-item__main {
+  flex: 1 1 8rem;
+  min-width: 0;
+}
+
+.noe-item__actions {
+  flex-wrap: wrap;
+  margin-inline-start: auto;
+  white-space: nowrap;
+}
+
+/* Muted details under a row title, and icon + text pairs. */
+.noe-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--noe-space-1) var(--noe-space-3);
+  min-width: 0;
+  color: var(--noe-text-muted);
+  font-size: var(--noe-text-xs);
+  line-height: var(--noe-leading);
+}
+
+/* An icon + text pair inside row meta (members count, branch, transport…). */
+.noe-meta__item {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--noe-space-1);
+  min-width: 0;
+  max-width: 100%;
+}
+
+.noe-meta__item > .noe-icon,
+.noe-iconlabel > .noe-icon {
+  flex: none;
+  color: var(--noe-text-faint);
+}
+
+
+.noe-iconlabel {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--noe-space-1-5);
+}
+
+.noe-truncate {
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Running status icons turn slowly; reduced motion keeps them still. */
+@media (prefers-reduced-motion: no-preference) {
+  .noe-spin { animation: noe-spin 1.2s linear infinite; }
+}
+
+@keyframes noe-spin {
+  to { transform: rotate(360deg); }
+}
 
 /* Phones: action rows become full-width, buttons share the row evenly. */
 @media (max-width: 767px) {
