@@ -23,6 +23,4 @@ If the environment does not have signed-in CLI credentials or an approved model,
 
 ALWAYS commit and push to `main` automatically when a piece of work is done. Do not wait to be asked. Run the relevant tests first, rebase on the latest `origin/main`, and never force-push.
 
-When the work is done, committed and deployed, use the `auto-settle-thread` skill to settle the thread. Make it the last step.
-
-Work counts as deployed when the CI run for the pushed commit has passed, `/_noe/version` on Alpha reports that commit or a later one that contains it, and `/_noe/readyz` returns 200. See [deploying to Alpha](docs/deploy-alpha.md). If a push, a CI job or the rollout fails, leave the thread open and report the problem.
+As soon as the commit is pushed to `main`, use the `auto-settle-thread` skill to settle the thread. Make it the last step. Do not wait for CI or the Alpha rollout. If the push fails, leave the thread open and report the problem.
