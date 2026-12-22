@@ -99,8 +99,7 @@ internal sealed class LiveDispatch(SqliteLiveWorkspaceStore store, IServiceProvi
                 : "Plan mode: investigate and reply with a concrete, numbered plan.";
             prompt = $"""
                 <interaction_mode>plan</interaction_mode>
-                {goal} Do not edit files, run mutating
-                commands, commit, push or deploy in this turn.
+                {goal} Do not edit project files, commit, push or deploy in this turn.
 
                 {prompt}
                 """;
@@ -413,6 +412,12 @@ internal sealed class LiveTurnRecorder(LiveTranscriptRecorder inner, LiveWorkspa
     public async Task RecordToolAsync(string threadId, string toolName, string summary, CancellationToken ct = default)
     {
         if (await inner.RecordToolAsync(threadId, toolName, summary, ct) is { } committed)
+            await board.NotifyAsync(committed.Workspace, committed.Changes, ct);
+    }
+
+    public async Task RecordCommandAsync(string threadId, string? command, string? outcome, CancellationToken ct = default)
+    {
+        if (await inner.RecordCommandAsync(threadId, command, outcome, ct) is { } committed)
             await board.NotifyAsync(committed.Workspace, committed.Changes, ct);
     }
 

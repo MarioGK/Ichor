@@ -192,7 +192,7 @@ Production chat now runs on the **native agent engine** (`src/Noe.Host/Agents/*`
 
 ## 7. Tools, MCP, agent-facing orchestration
 
-The file tools in `NoeAgentTools.cs` read, list, search, write and edit within the workspace. Eligible project bot turns also have the three worker tools in row 7.3. This worktree adds the three-action `NoeToolCatalog` and MCP request handler. Generic shell commands and interactive `request_user_input` remain open.
+The file tools in `NoeAgentTools.cs` read, list, search, write and edit within the workspace. Eligible project bot turns also have the three worker tools in row 7.3. The `NoeToolCatalog` has three actions and an MCP request handler. In a project that publishes itself, owners' turns also run shell commands on the connected servers (R1). Interactive `request_user_input` remains open.
 
 | # | T3 feature | T3 source | Noe | Evidence / exact gap |
 |---|---|---|---|---|
@@ -294,13 +294,13 @@ MCP, Members & Shares, Fleet & Spend, Sandboxes, Events, Analytics, Audit, Recov
 
 Ranked by impact. Each can be acted on independently of the parity rows.
 
-### R1 (runtime, highest): native agents can read and edit files but cannot act
+### R1 (runtime, highest): agents have a shell only in a project that publishes itself
 - Native agents have scoped file tools. Project bots can also delegate work and read task status.
-- No shell/command tool, so agents cannot build, test, run git, or verify their own edits. Fan-out workers
-  (`NoeAgentBranchRunner`) inherit the same limit.
+- `run_command`, `command_status` and `command_stop` run on a connected server without a sandbox (`WorkerShell`). Other
+  projects and fan-out workers (`NoeAgentBranchRunner`) do not have them yet, because their checkout is on the coordinator.
 - Configured MCP servers, interactive `request_user_input`, and remote orchestration remain open (7.1, 2.20, 7.3).
-- Fix: add a sandbox-scoped `run_command` (first implement authorized build/test actions in the guest and bind each checkout to a workspace), then MCP tool exposure,
-  then a Needs-You-backed `request_user_input`. Effort: M for `run_command` with policy; M for MCP.
+- Fix: move the checkout of every project to a server and offer the shell there, then MCP tool exposure, then a
+  Needs-You-backed `request_user_input`. Effort: L for the checkouts; M for MCP.
 
 ### R2. Provider setup
 
@@ -367,7 +367,7 @@ Codex can refresh account limits without a model turn. Claude reports limits dur
 
 ## 13. Remaining gaps, prioritized
 
-1. **Agent `run_command` tool** with sandbox/policy gating (R1). Without it the native runtime cannot verify work.
+1. **Agent shell in every project** (R1). Today only a project that publishes itself has one. Elsewhere agents cannot verify their work.
 2. **Provider setup**: ongoing account health checks and provider updates (R2, 6.1–6.3).
 3. **MCP tools + `request_user_input` for native agents** (7.1, 2.20).
 4. **Review detail**: activity, artifacts and in-app diffs (5.9–5.10, 10.12).

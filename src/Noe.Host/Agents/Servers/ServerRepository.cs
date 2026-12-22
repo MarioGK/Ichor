@@ -108,6 +108,9 @@ internal sealed partial class ServerRepository : IAsyncDisposable
 
     public string Directory { get; private set; } = "";
 
+    /// <summary>The server that holds the worktree.</summary>
+    public ServerIdentity Server => _connection.Server;
+
     public bool CanPublish { get; private set; }
 
     internal Func<bool> HasSteering { get; set; } = static () => false;
@@ -342,7 +345,7 @@ internal sealed partial class ServerRepository : IAsyncDisposable
 /// The server's end. The machine decides by itself which projects it publishes, through <c>projects.json</c> in
 /// <paramref name="folder"/>. It keeps their clones there and pushes with its own Git sign-in.
 /// </summary>
-internal sealed class WorkerRepositories(string? folder)
+internal sealed class WorkerRepositories(string? folder, WorkerShell shell)
 {
     /// <summary>The projects this machine may publish. Read again for each connection and each turn.</summary>
     public IReadOnlyList<PublishedProject> Projects()
@@ -389,6 +392,7 @@ internal sealed class WorkerRepositories(string? folder)
                 return;
             }
             deployment.HasSteering = () => link.Steered;
+            deployment.IsBusy = () => shell.IsBusy(thread);
             deployment.HoldsCredential = async (text, token) => (await link.AskAsync("credential", text, token)).Flag;
 
             var tools = new NoeAgentTools(NoOpSecretRedactor.Instance);

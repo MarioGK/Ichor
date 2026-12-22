@@ -35,11 +35,15 @@ public sealed record NoeToolAuthority(
     /// <summary>The server that holds the repository of a project that publishes itself.</summary>
     internal Servers.ServerRepository? Remote { get; init; }
 
+    /// <summary>Runs commands on the servers. Null when this run has no shell.</summary>
+    internal Servers.ServerShell? Shell { get; init; }
+
     public static NoeToolAuthority ReadOnly(string root) =>
         new(root, false, static _ => Task.CompletedTask, []);
 }
 
-public sealed record NoeToolResult(string Content, bool IsError);
+/// <param name="Note">One line about the outcome for the people who watch the thread.</param>
+public sealed record NoeToolResult(string Content, bool IsError, string? Note = null);
 
 /// <summary>Runs a project file tool somewhere else and stores what it wrote.</summary>
 public interface IProjectFileRunner
@@ -50,7 +54,8 @@ public interface IProjectFileRunner
 /// <summary>
 /// The native tool set. Every path resolves inside the run root, symlinks and traversal are refused,
 /// writes pass the protected-path policy and the run's authority fence, and output is size capped and
-/// redacted before the model or transcript sees it. There is deliberately no shell: commands need a sandbox.
+/// redacted before the model or transcript sees it. Shell commands run on a connected server through
+/// <see cref="NoeToolAuthority.Shell"/>, with all rights of the account there, so none of these limits holds for them.
 /// </summary>
 /// <remarks>
 /// With <paramref name="servers"/> the project file tools run on a connected server and only the result is stored here.
@@ -108,12 +113,13 @@ public sealed class NoeAgentTools(ISecretRedactor redactor, NoeToolCatalog? cata
 
     /// <summary>
     /// Calls without side effects. A suspension may cut them off, and a restarted run simply runs them again. This
-    /// includes read-only Noe operations such as task_wait. It and repo_status can block for a long time.
+    /// includes read-only Noe operations such as task_wait. It and repo_status can block for a long time. A command runs only
+    /// once for each call, so calling again waits for the one that is already there.
     /// </summary>
     internal bool IsRepeatable(NoeToolAuthority authority, string name, string argumentsJson)
     {
         if (name is "read_file" or "list_files" or "search" or "search_tool" or "explain_tool" or "task_status" or
-            "repo_status") return true;
+            "repo_status" or "run_command" or "command_status" or "command_stop") return true;
         if (name != "execute_tool" || authority.ToolContext is not { } context || catalog is null) return false;
         try
         {
@@ -130,15 +136,30 @@ public sealed class NoeAgentTools(ISecretRedactor redactor, NoeToolCatalog? cata
         List<NoeToolSpec> tools = [.. authority.AllowWrites ? Specs : ReadOnlySpecs];
         if (authority.Deployment is not null || authority.Remote is not null) tools.Add(RepositoryStatusSpec);
         if (authority.Deployment is { CanPublish: true } || authority.Remote is { CanPublish: true }) tools.Add(RepositoryPublishSpec);
+        if (authority.Shell is not null) tools.AddRange(Servers.ServerShell.Specs);
         if (authority.ToolContext is not null) tools.AddRange(CatalogSpecs);
         return tools;
     }
 
-    private static NoeToolSpec Spec(string name, string description, string schema) =>
+    /// <summary>The command that a call runs, for the people who watch the thread. Null for every other tool.</summary>
+    internal async Task<string?> CommandAsync(NoeToolAuthority authority, string name, string argumentsJson, CancellationToken ct)
+    {
+        if (name != "run_command" || authority.Shell is null) return null;
+        try
+        {
+            using var args = JsonDocument.Parse(argumentsJson);
+            return args.RootElement.ValueKind == JsonValueKind.Object && Opt(args.RootElement, "command") is { } command
+                ? await RedactAsync(authority, command, ct) : null;
+        }
+        catch (JsonException) { return null; }
+    }
+
+    internal static NoeToolSpec Spec(string name, string description, string schema) =>
         new(name, description, JsonDocument.Parse(schema).RootElement.Clone());
 
+    /// <param name="callId">The model's id of this call. A command keeps its identity through it when the call is repeated.</param>
     public async Task<NoeToolResult> ExecuteAsync(NoeToolAuthority authority, string name, string argumentsJson,
-        CancellationToken ct)
+        CancellationToken ct, string? callId = null)
     {
         ct.ThrowIfCancellationRequested();
         NoeToolResult result;
@@ -163,7 +184,9 @@ public sealed class NoeAgentTools(ISecretRedactor redactor, NoeToolCatalog? cata
                         return new(name == "search" ? "No matches." : "(empty)", false);
                 }
             }
-            result = authority.Remote is { } remote && Servers.ServerRepository.Handles(name) ? await remote.CallAsync(name, a.GetRawText(), ct)
+            result = Servers.ServerShell.Handles(name) ? authority.Shell is { } shell ? await shell.CallAsync(name, a, callId, ct)
+                    : throw new ToolRefused("This run has no shell.")
+                : authority.Remote is { } remote && Servers.ServerRepository.Handles(name) ? await remote.CallAsync(name, a.GetRawText(), ct)
                 : path is not null && servers is not null && authority.Root != authority.BotRoot
                 ? await servers.RunAsync(authority, name, a, path, ct)
                 : name switch

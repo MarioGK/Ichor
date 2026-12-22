@@ -169,11 +169,12 @@ A restart, planned or not, does not end agent work. The next process continues i
 2. **Crash.** One process owns the data directory, so at startup `FourLaneOutbox.ReclaimAbandonedLeasesAsync` takes back every leased effect at once. This counts as an attempt. A turn that keeps crashing the process ends after eight attempts and its thread says so.
 3. **Continue.** The same command ID continues the run from its journal (`<data>/agents/`). The input is not repeated, unfinished text is removed from the transcript and written again, and steering sent before or during the restart is read once.
 4. **Tool calls.** Calls that had not started run now. Read-only tools, including a wait in `task_wait` or `repo_status`, are cut off by a planned stop and simply run again. A call with side effects that had started is never repeated: the agent is told that the outcome is unknown and checks it.
-5. **Repository work.** Edits stay in the thread's worktree on the server that holds the repository, so the continued turn finds and publishes them. If the restart came after the answer but before the edits were published, the next process publishes them. A turn waits up to two minutes for that server to connect again.
+5. **Shell commands.** Commands of a turn run on a connected server and go on while Noe or the worker restarts. Their ID comes from the turn and the call, so the continued turn waits for the same command instead of starting it again.
+6. **Repository work.** Edits stay in the thread's worktree on the server that holds the repository, so the continued turn finds and publishes them. If the restart came after the answer but before the edits were published, the next process publishes them. A turn waits up to two minutes for that server to connect again.
 
 `LiveWorkRecoveryService` covers what the outbox cannot see. It submits messages whose turn never started, at startup and every 30 seconds, wakes stalled worker reports, and ends turns that can no longer continue. Transient model failures and rate limits are retried inside the turn with growing delays (five times, or after the provider's requested pause of up to five minutes). Authentication, quota and context errors are reported at once.
 
-Terminal shells are child processes and do not survive a restart.
+Terminals that a person opens are child processes and do not survive a restart.
 
 ---
 

@@ -276,7 +276,6 @@ KillMode=mixed
 TimeoutStopSec=90
 Nice=5
 OOMPolicy=continue
-NoNewPrivileges=true
 UMask=0077
 
 [Install]

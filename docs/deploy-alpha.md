@@ -151,7 +151,7 @@ In an owner's turn the bot publishes by itself, on one of those servers:
 
 A deployment restarts Noe. A turn that was running goes back to the queue and continues from its journal in the new process. A published revision is live when `/_noe/version` matches its first 12 characters and `/_noe/readyz` returns 200.
 
-The bot has no build or test tool. CI is the check, and only a commit that passes CI is deployed. A commit that fails CI stays on `main` until the bot or a person fixes it.
+The bot can build and test with [shell commands](#shell-commands) before it publishes. CI tests each commit again, and only a commit that passes CI is deployed. A commit that fails CI stays on `main` until the bot or a person fixes it.
 
 If the connection to the server is lost during a turn, the turn waits up to two minutes for the same server and continues with the same worktree. If the server stays away, the bot says so and the edits wait there for the next turn.
 
@@ -180,6 +180,19 @@ Both sides must agree, so neither a server nor `noe-brain` can start publishing 
 3. Restart the worker there, because it reports its projects when it connects. The first turn clones the repository to `~/.local/share/noe-worker/repos`.
 
 The server pushes with the Git sign-in of its own account, and only to `origin`. While no server publishes the project, its turns fail instead of changing the checkout on `noe-brain`. The Files, Git and Terminal panels show the checkout there, not the bot's worktree.
+
+### Shell commands
+
+In a project that publishes itself, the bot and its workers can run any command with `bash` on a connected server. There is no sandbox. Commands have all rights of the account that runs the worker, and root if that account can use `sudo` without a password.
+
+- **Who:** turns of a workspace owner, in build and in plan mode. This includes turns that a bot, a worker report or another project's bot starts for an owner. Turns of collaborators have no shell. Noe checks this again before each command.
+- **Where:** in the thread's worktree on the server that holds it. The bot can name another connected server.
+- **How long:** there is no time limit. The bot waits up to 10 minutes at a time, and the command goes on afterwards. It also goes on while Noe or the worker is updated, and runs only once. Restarting the worker service or the server ends it. Stopping a turn ends the commands that the turn started.
+- **What is kept:** agent threads and the audit log show each command and its outcome. The bot's own chat leaves them out. The whole output is in `~/.local/share/noe-worker/commands/<command ID>` on the server. It is deleted three days after the command ended. A command with more than 1 GB of output is ended.
+
+The checks of `repo_publish` do not apply to commands. A command can read everything that the account can read, including its Git sign-in and the key of the worker, and it can change other programs on the server. Use an account of its own if that is too much.
+
+An installation from before December 2026 blocks `sudo`. Copy `scripts/noe-worker.py` to the server and run its `install` command again. `systemctl --user show noe-worker -p NoNewPrivileges` then says `no`.
 
 ## Parallel workers
 

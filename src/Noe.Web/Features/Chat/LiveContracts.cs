@@ -40,6 +40,9 @@ public interface INoeLiveTranscriptRecorder
     Task AppendAssistantDeltaAsync(string threadId, string messageId, string delta, CancellationToken ct = default);
     Task CompleteAssistantMessageAsync(string threadId, string messageId, string? markdown = null, CancellationToken ct = default);
     Task RecordToolAsync(string threadId, string toolName, string summary, CancellationToken ct = default);
+    /// <summary>Show a shell command to the thread's viewers: its text when it starts, its outcome when the wait for it ends.</summary>
+    Task RecordCommandAsync(string threadId, string? command, string? outcome, CancellationToken ct = default) =>
+        RecordToolAsync(threadId, "run_command", outcome ?? "Started", ct);
     Task RecordUsageAsync(string threadId, string model, long inputTokens, long outputTokens, long cachedInputTokens = 0,
         decimal costUsd = 0, CancellationToken ct = default);
     Task RecordErrorAsync(string threadId, string error, CancellationToken ct = default);

@@ -10,8 +10,10 @@ public interface INoeAgentObserver
     ValueTask OnStartedAsync(CancellationToken ct) => ValueTask.CompletedTask;
     ValueTask OnTextDeltaAsync(string text, CancellationToken ct) => ValueTask.CompletedTask;
     ValueTask OnThinkingAsync(CancellationToken ct) => ValueTask.CompletedTask;
-    ValueTask OnToolStartedAsync(string tool, CancellationToken ct) => ValueTask.CompletedTask;
-    ValueTask OnToolCompletedAsync(string tool, bool succeeded, CancellationToken ct) => ValueTask.CompletedTask;
+    /// <param name="command">The shell command this call runs, if it is one.</param>
+    ValueTask OnToolStartedAsync(string tool, string? command, CancellationToken ct) => ValueTask.CompletedTask;
+    /// <param name="note">One line about the outcome, if the tool has one.</param>
+    ValueTask OnToolCompletedAsync(string tool, bool succeeded, string? note, CancellationToken ct) => ValueTask.CompletedTask;
 
     /// <summary>
     /// Output after the first <paramref name="length"/> characters of this turn's answer was never journaled and will
@@ -308,19 +310,21 @@ public sealed class NoeAgentLoop(INoeModelClient model, NoeAgentTools tools, Noe
             ct.ThrowIfCancellationRequested();
             run.Suspend.ThrowIfCancellationRequested();
             NoeToolResult result;
+            string? command = null;
             if (run.Session.StartedCalls.Contains(call.Id)) result = new(UnknownOutcome, true);
             else
             {
                 var repeatable = tools.IsRepeatable(run.Authority, call.Name, call.ArgumentsJson);
                 if (!repeatable) store.MarkCallStarted(run.Session, call.Id);
-                await run.Observer.OnToolStartedAsync(call.Name, ct);
-                result = await tools.ExecuteAsync(run.Authority, call.Name, call.ArgumentsJson, repeatable ? live.Token : ct);
-                progress.Changed |= !repeatable && !result.IsError && repeats.IsNew(call);
+                command = await tools.CommandAsync(run.Authority, call.Name, call.ArgumentsJson, ct);
+                await run.Observer.OnToolStartedAsync(call.Name, command, ct);
+                result = await tools.ExecuteAsync(run.Authority, call.Name, call.ArgumentsJson, repeatable ? live.Token : ct, call.Id);
+                progress.Changed |= (!repeatable || command is not null) && !result.IsError && repeats.IsNew(call);
                 result = repeats.Check(call, result, run.Session.Compactions);
             }
             store.Append(run.Session, new NoeChatMessage(NoeChatRole.Tool,
                 [new NoeContentPart.ToolResult(call.Id, result.Content, result.IsError)]));
-            await run.Observer.OnToolCompletedAsync(call.Name, !result.IsError, ct);
+            await run.Observer.OnToolCompletedAsync(call.Name, !result.IsError, result.Note, ct);
         }
     }
 

@@ -66,6 +66,9 @@ internal sealed partial class BotAutoDeploy : IAsyncDisposable
     /// <summary>Lets a long wait end when the user steers the turn.</summary>
     internal Func<bool> HasSteering { get; set; } = static () => false;
 
+    /// <summary>A command of the thread still runs in the worktree, so it must stay.</summary>
+    internal Func<bool> IsBusy { get; set; } = static () => false;
+
     /// <summary>Asks the server whether a text contains a workspace credential. The server running this never gets the list.</summary>
     internal Func<string, CancellationToken, Task<bool>> HoldsCredential { get; set; } = static (_, _) => Task.FromResult(false);
 
@@ -283,7 +286,7 @@ internal sealed partial class BotAutoDeploy : IAsyncDisposable
         {
             var ct = CancellationToken.None;
             using var held = await LockAsync(ct);
-            if (await IsCleanAsync(ct) && await IsAncestorAsync("HEAD", "refs/remotes/origin/main", ct))
+            if (!IsBusy() && await IsCleanAsync(ct) && await IsAncestorAsync("HEAD", "refs/remotes/origin/main", ct))
                 await GitAsync(_checkout, ct, "worktree", "remove", "--", _worktree);
         }
         catch (Exception ex) when (IsGitFailure(ex)) { }

@@ -95,7 +95,8 @@ public abstract class SelfChangeScenario(ITestOutputHelper output)
         Assert.Equal(["README.md"], Directory.EnumerateFiles(Project.RepoPath).Select(Path.GetFileName));
     }
 
-    protected const string Request = "First create docs/part-1.md with the line \"one\". Then create docs/part-2.md with the line \"two\". Then create " +
+    // Workers have their own worktrees, so files from several of them never end up in one commit.
+    protected const string Request = "Do this yourself, without workers. First create docs/part-1.md with the line \"one\". Then create docs/part-2.md with the line \"two\". Then create " +
         "docs/part-3.md with the line \"three\". Use one step for each file. Then publish all three files together in one commit.";
 
     protected async Task AssertPublishedOnceAsync()

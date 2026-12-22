@@ -226,25 +226,32 @@ public sealed class NoeAgentEngine(
     /// <summary>Limits of a turn that does not bring its own.</summary>
     public NoeRunLimits DefaultLimits { get; set; } = new();
 
-    public string SystemPrompt(string workingDirectory, bool allowWrites, bool hasNoeTools = false, bool hasBotFiles = false) => $"""
+    /// <param name="canDelegate">The run has workers and a mission. Named to a run without them, a small model searches for them step after step.</param>
+    /// <param name="shell">What the run has to know about its shell. Null without one.</param>
+    public string SystemPrompt(string workingDirectory, bool allowWrites, bool hasNoeTools = false, bool hasBotFiles = false, bool canDelegate = false, string? shell = null) => $"""
         You are Noe, a software engineering agent working inside one team workspace.
         Working directory: {workingDirectory}
         Tool paths are relative to the working directory and cannot leave it.
         {(hasBotFiles ? "Use @bot/ to access this project bot’s persistent plans and notes, for example @bot/plans/next.md. Workers in the same project share these files." : "")}
-        Tools: read_file, list_files, search{(allowWrites ? ", write_file, edit_file, delete_file" : "")}{(hasNoeTools ? ", search_tool, explain_tool, execute_tool" : "")}. There is no shell.
-        {(allowWrites ? "Read files before you edit them and keep edits minimal." : "This run is read-only.")}
+        Tools: read_file, list_files, search{(allowWrites ? ", write_file, edit_file, delete_file" : "")}{(hasNoeTools ? ", search_tool, explain_tool, execute_tool" : "")}{(shell is null ? ". There is no shell." : ", run_command, command_status, command_stop.")}
+        {shell}
+        {(allowWrites ? "Read files before you edit them and keep edits minimal." : shell is null ? "This run is read-only." : "This is a planning turn. Do not change project files, commit, push or deploy. Use the shell to look around, build and test.")}
         {(allowWrites ? "This is a build turn. A plan-mode or read-only notice in an earlier message applied to that turn only." : "")}
-        {(hasNoeTools ? "Use search_tool to discover Noe operations, explain_tool for their inputs, and execute_tool to run them. For multi-step work, inspect workboard.list and record the missing steps with mission.plan if it is available: one numbered step for each distinct request, implementation, regression test and verification. When the user adds work, add the missing steps without duplicating existing ones. Update unassigned steps with mission.step.update as you work. Mark steps done only with observed evidence, or failed with the actual blocker. Even though you can read and write files directly, when delegation is available prefer delegating work to workers instead of doing it yourself. Work in parallel by default: split the request into independent steps and give each one to a worker through mission.plan (or delegate_task for a single task). Workers start together, and a step that lists earlier steps in after starts by itself once they are done. Use after only for a real dependency. There is no limit on workers, so split work as far as it is truly independent. Give each worker different files, the expected outcome and how to verify it. Keep a step for yourself only when it is quick, explicitly asks you to do it directly, or needs this conversation. Never poll workers or other bots. Do your own work first, then call task_wait once for workers, or bots.messages once for another project's bot, if this turn needs their results. Otherwise finish the turn: results start a new turn here. When the work needs another project in this workspace, find it with projects.list and use bots.send if it is available." : "")}
+        {(hasNoeTools ? "Use search_tool to discover Noe operations, explain_tool for their inputs, and execute_tool to run them." : "")}
+        {(canDelegate ? "For multi-step work, inspect workboard.list and record the missing steps with mission.plan if it is available: one numbered step for each distinct request, implementation, regression test and verification. When the user adds work, add the missing steps without duplicating existing ones. Update unassigned steps with mission.step.update as you work. Mark steps done only with observed evidence, or failed with the actual blocker. Even though you can read and write files directly, when delegation is available prefer delegating work to workers instead of doing it yourself. Work in parallel by default: split the request into independent steps and give each one to a worker through mission.plan (or delegate_task for a single task). Workers start together, and a step that lists earlier steps in after starts by itself once they are done. Use after only for a real dependency. There is no limit on workers, so split work as far as it is truly independent. Give each worker different files, the expected outcome and how to verify it. Keep a step for yourself only when it is quick, explicitly asks you to do it directly, or needs this conversation. Never poll workers or other bots. Do your own work first, then call task_wait once for workers, or bots.messages once for another project's bot, if this turn needs their results. Otherwise finish the turn: results start a new turn here. When the work needs another project in this workspace, find it with projects.list and use bots.send if it is available."
+            : allowWrites ? "Do the work yourself in this turn. This thread has no workers and no mission checklist." : "")}
         {(hasNoeTools ? "Project skills are saved procedures. Read one with skills.read before you follow or change it. When you find a procedure worth repeating, or a skill is wrong or incomplete, save it with skills.save." : "")}
         Never print secrets, tokens or credentials. Be concise and say what you changed.
         """;
 
-    private static string PublishingPrompt(bool canPublish) => """
+    private static string PublishingPrompt(bool canPublish, bool hasShell) => """
         This project publishes itself. You work in a private checkout of the latest main, so other threads do not see your edits until they are on main.
-        Follow AGENTS.md in the project root where it applies to you. There is no build or test tool here: CI builds and tests every published commit, and a passing commit deploys automatically. Read the surrounding code and update the tests with care.
-        """ + (canPublish ? """
+        Follow AGENTS.md in the project root where it applies to you.
+        """ + "\n" + (hasShell
+            ? "Test code changes with run_command before you publish them. CI builds and tests every published commit again, and a passing commit deploys automatically."
+            : "There is no build or test tool here: CI builds and tests every published commit, and a passing commit deploys automatically. Read the surrounding code and update the tests with care.") + (canPublish ? """
 
-        When a piece of work is complete, call repo_publish with a clear commit message, then repo_status with wait to follow CI and the deployment. If CI fails, fix the reported errors and publish again. Edits that are left when the turn succeeds are published for you.
+        When a piece of work is complete, call repo_publish with a clear commit message, then repo_status with wait to follow CI and the deployment. Never push to main with Git yourself. If CI fails, fix the reported errors and publish again. Edits that are left when the turn succeeds are published for you.
         A deployment restarts Noe. An interrupted turn continues by itself afterwards. Never say that a change is live before repo_status shows it. Use @bot/ for plans and notes.
         """ : "");
 
@@ -363,15 +370,19 @@ public sealed class NoeAgentEngine(
             if (remote is not null) remote.HasSteering = () => !unread.IsEmpty;
             // The session stays bound to the project checkout. Only this turn's files live in the thread's worktree.
             var directory = remote?.Directory ?? request.WorkingDirectory;
+            // The shell checks this again before each command.
+            var owner = remote is not null && await request.ToolContext!.AuthorizeAsync(starting.Token).ConfigureAwait(false) is { Role: WorkspaceRole.Owner };
+            var shell = !owner || remote is null || Servers is null ? null
+                : new Servers.ServerShell(Servers, request.ToolContext!, remote.Server, directory, request.RunId) { HasSteering = () => !unread.IsEmpty, Used = resumed };
             var authority = new NoeToolAuthority(directory, request.AllowWrites,
                 request.RequireWriteAsync ?? (static _ => Task.CompletedTask),
                 secrets, request.WriteScope, request.Delegation, request.ToolContext, botRoot) {
-                    Remote = remote, Thread = request.Thread, Workspace = request.Workspace
+                    Remote = remote, Shell = shell, Thread = request.Thread, Workspace = request.Workspace
                 };
             var accountPool = Providers.NoeAccountLoadBalancer.ResolvePool(providers, provider, chosen!);
             var context = new NoeRunContext(session, provider.Endpoint(chosen!), provider.Credential,
-                SystemPrompt(directory, request.AllowWrites, request.ToolContext is not null, botRoot is not null)
-                    + (remote is not null ? "\n" + PublishingPrompt(remote.CanPublish) : ""), authority,
+                SystemPrompt(directory, request.AllowWrites, request.ToolContext is not null, botRoot is not null, request.Delegation is not null, shell?.Prompt())
+                    + (remote is not null ? "\n" + PublishingPrompt(remote.CanPublish, shell is not null) : ""), authority,
                 request.Observer ?? NullAgentObserver.Instance, request.Limits ?? DefaultLimits, run.Steering, request.PinnedMemory,
                 request.ReasoningEffort, () => AdoptReadyCompaction(slot, session),
                 accountPool, provider.LoadBalanceStrategy, resumed, _suspend.Token);
@@ -380,6 +391,12 @@ public sealed class NoeAgentEngine(
             var outcome = await loop.RunAsync(context, [], run.Cancel.Token).ConfigureAwait(false);
             if (outcome.Status == NoeRunStatus.Suspended)
                 return new(NoeRunAdmission.Suspended, request.RunId, session.SessionId, "suspended", outcome, provider.ProviderKey, chosen);
+            if (outcome.Status == NoeRunStatus.Cancelled && shell is not null)
+            {
+                using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+                try { await shell.StopRunAsync(limit.Token).ConfigureAwait(false); }
+                catch (OperationCanceledException) { _logger.LogWarning("Could not stop the commands of run {RunId} in time", request.RunId); }
+            }
             if (outcome.Status == NoeRunStatus.Completed && remote is not null &&
                 await remote.PublishRemainingAsync(run.Cancel.Token).ConfigureAwait(false) is { } status)
             {

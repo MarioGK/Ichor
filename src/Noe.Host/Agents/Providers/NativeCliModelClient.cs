@@ -438,7 +438,7 @@ public abstract class NativeCliModelClient : INoeModelClient, IDisposable
     internal static bool IsNoeTool(string name) => name is
         "search_tool" or "explain_tool" or "execute_tool" or
         "read_file" or "list_files" or "search" or "write_file" or "edit_file" or "delete_file" or
-        "repo_status" or "repo_publish";
+        "repo_status" or "repo_publish" or "run_command" or "command_status" or "command_stop";
 
     internal static NoeToolSpec[] NoeToolOffers(NoeModelRequest request) =>
         request.Tools.Where(t => IsNoeTool(t.Name)).ToArray();
@@ -897,7 +897,7 @@ internal static class NativeCliPrompt
         }
 
         sb.Append(tools.Any(t => t.Name == "write_file")
-            ? "This is a build turn; plan-mode notices above are over. " : "This turn is read-only. ");
+            ? "This is a build turn; plan-mode notices above are over. " : "This turn must not change files. ");
         var act = functions ? "call a function" : "request a tool in the required format";
         // Asked for work again after every result, a small model repeats steps that are already done.
         sb.Append(working

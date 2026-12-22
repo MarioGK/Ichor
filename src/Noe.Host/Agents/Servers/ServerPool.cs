@@ -292,6 +292,42 @@ internal sealed class ServerPool(ServerPoolOptions? options = null, TimeProvider
         }
     }
 
+    /// <summary>
+    /// Waits for one server that can run commands. Null when it did not connect in time or <paramref name="giveUp"/> says so
+    /// while it is away.
+    /// </summary>
+    public async Task<ServerLease?> AcquireShellAsync(ServerIdentity wanted, ThreadId thread, Func<bool> giveUp, CancellationToken ct)
+    {
+        var started = _time.GetUtcNow();
+        while (true)
+        {
+            Task changed;
+            lock (_gate)
+            {
+                // During an update both programs of a server are connected. The newer one stays.
+                if (_servers.LastOrDefault(s => s.Identity.Id == wanted.Id && Usable(s, wanted.Workspace, null) && s.Hello.Shell is not null) is { } server)
+                {
+                    var id = ++_callIds;
+                    var call = new Call(CallWeight.Light, thread, _time.GetUtcNow());
+                    server.Calls.Add(id, call);
+                    return new(this, server, call, id);
+                }
+                changed = _changed.Task;
+            }
+            if (giveUp() || _time.GetUtcNow() - started >= _options.NoServerWait) return null;
+            await Task.WhenAny(changed, Task.Delay(_options.Recheck, _time, ct));
+            ct.ThrowIfCancellationRequested();
+        }
+    }
+
+    /// <summary>The connected servers on which this workspace can run commands.</summary>
+    public IReadOnlyList<(ServerIdentity Server, WorkerHello Hello)> Shells(WorkspaceId workspace)
+    {
+        lock (_gate)
+            return _servers.Where(s => Usable(s, workspace, null) && s.Hello.Shell is not null).GroupBy(s => s.Identity.Id)
+                .Select(g => (g.Last().Identity, g.Last().Hello)).OrderBy(s => s.Identity.Name, StringComparer.Ordinal).ToArray();
+    }
+
     private static string Name(NativeCliKind kind) => kind switch
     {
         NativeCliKind.ClaudeCode => "Claude Code",

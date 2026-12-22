@@ -7,7 +7,7 @@ using Noe.Host.Agents.Providers;
 namespace Noe.Host.Agents.Servers;
 
 /// <summary>
-/// Runs work on this machine for a coordinator: model calls and project file tools. It keeps no account, no history and
+/// Runs work on this machine for a coordinator: model calls, project file tools and shell commands. It keeps no account, no history and
 /// no queue. A credential exists only inside the private folder of the call that uses it.
 /// </summary>
 internal sealed class WorkerRuntime
@@ -19,6 +19,7 @@ internal sealed class WorkerRuntime
     private readonly TimeSpan _statsInterval;
     private readonly WorkerFiles _files;
     private readonly WorkerRepositories _repositories;
+    private readonly WorkerShell _shell;
     private readonly WorkerMachine _machine = new();
     private readonly NativeHttpModelProvider _http = new();
     private readonly GeminiModelClient _gemini = new();
@@ -38,7 +39,9 @@ internal sealed class WorkerRuntime
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
         WorkerFiles.CreatePrivate(CallsRoot);
         _files = new(_state);
-        _repositories = new(repositories);
+        // Commands outlive this process, so they are kept where the next version of the worker finds them.
+        _shell = new(repositories ?? _state, logger);
+        _repositories = new(repositories, _shell);
     }
 
     private string CallsRoot => Path.Combine(_state, "calls");
@@ -53,7 +56,8 @@ internal sealed class WorkerRuntime
     public WorkerHello Hello() => new(ServerProtocol.Version, _version,
         OperatingSystem.IsMacOS() ? "macos" : OperatingSystem.IsWindows() ? "windows" : "linux",
         System.Runtime.InteropServices.RuntimeInformation.OSArchitecture.ToString().ToLowerInvariant(),
-        Environment.ProcessorCount, InstalledClis(), _repositories.Projects().Select(p => new HostedProject(p.Workspace, p.Project)).ToArray());
+        Environment.ProcessorCount, InstalledClis(), _repositories.Projects().Select(p => new HostedProject(p.Workspace, p.Project)).ToArray(),
+        _shell.Info);
 
     private NativeCliKind[] InstalledClis()
     {
@@ -88,7 +92,7 @@ internal sealed class WorkerRuntime
                     case ServerProtocol.Pipe:
                         if (pipes.TryGetValue(frame.Call, out var pipe)) pipe.Writer.TryWrite(frame.Read<RepositoryMessage>());
                         break;
-                    case ServerProtocol.Model or ServerProtocol.File or ServerProtocol.Repository:
+                    case ServerProtocol.Model or ServerProtocol.File or ServerProtocol.Repository or ServerProtocol.Shell:
                         if (frame.Type == ServerProtocol.Repository) pipes[frame.Call] = Channel.CreateUnbounded<RepositoryMessage>();
                         var cancel = CancellationTokenSource.CreateLinkedTokenSource(life.Token);
                         calls[frame.Call] = cancel;
@@ -167,6 +171,8 @@ internal sealed class WorkerRuntime
                 await link.SendAsync(ServerProtocol.Done, frame.Call, ct: ct);
             }
             else if (frame.Type == ServerProtocol.File) await FileAsync(link, frame, ct);
+            else if (frame.Type == ServerProtocol.Shell)
+                await link.SendAsync(ServerProtocol.Done, frame.Call, await _shell.RunAsync(frame.Read<ShellCall>(), ct), ct: ct);
             else await ModelAsync(link, frame, ct);
             return;
         }
@@ -266,17 +272,20 @@ internal sealed class WorkerRuntime
         catch (Exception ex) when (ex is WebSocketException or OperationCanceledException or IOException) { }
     }
 
-    /// <summary>Deletes unused project copies and content every half hour.</summary>
+    /// <summary>Deletes unused project copies, content and command output every half hour, and watches running commands.</summary>
     public async Task CleanLoopAsync(CancellationToken ct)
     {
+        var watch = _shell.WatchAsync(ct);
         try
         {
             while (true)
             {
                 await Task.Delay(TimeSpan.FromMinutes(30), ct);
                 await _files.CleanAsync(ct);
+                _shell.Clean();
             }
         }
         catch (OperationCanceledException) { }
+        await watch.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
     }
 }

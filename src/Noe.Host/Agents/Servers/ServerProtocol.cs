@@ -25,7 +25,7 @@ internal static class ServerProtocol
         Fail = "fail", Draining = "draining";
 
     // Coordinator to server.
-    public const string Model = "model", File = "file", Repository = "repository", Blob = "blob", Cancel = "cancel";
+    public const string Model = "model", File = "file", Repository = "repository", Shell = "shell", Blob = "blob", Cancel = "cancel";
 
     // Both ways, inside a repository call.
     public const string Pipe = "pipe";
@@ -93,8 +93,9 @@ internal readonly record struct ServerFrame(string Type, long Call, JsonElement 
     public T Read<T>() => Body.Deserialize<T>(ServerProtocol.Json) ?? throw new InvalidDataException($"Empty {Type} message.");
 }
 
+/// <param name="Shell">Missing on a server that cannot run commands. It would ignore a <see cref="ServerProtocol.Shell"/> message.</param>
 internal sealed record WorkerHello(int Protocol, string Version, string Os, string Arch, int Cores, IReadOnlyList<NativeCliKind> Clis,
-    IReadOnlyList<HostedProject>? Projects = null);
+    IReadOnlyList<HostedProject>? Projects = null, WorkerShellInfo? Shell = null);
 
 /// <summary>A project whose repository this server clones and publishes.</summary>
 internal sealed record HostedProject(string Workspace, string Project);

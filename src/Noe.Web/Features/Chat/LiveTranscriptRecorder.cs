@@ -225,6 +225,16 @@ internal sealed class LiveTranscriptRecorder : IDisposable, IAsyncDisposable
     internal Task<CommittedWorker?> RecordToolAsync(string threadId, string toolName, string summary, CancellationToken ct = default) =>
         RecordFinalAsync(threadId, LiveWorkspaceMutator.Id("tool"), summary, "tool", toolName, ct);
 
+    internal Task<CommittedWorker?> RecordCommandAsync(string threadId, string? command, string? outcome, CancellationToken ct = default) =>
+        RecordFinalAsync(threadId, LiveWorkspaceMutator.Id("command"), command is null ? outcome : Fenced(command), "command", "Shell", ct);
+
+    private static string Fenced(string command)
+    {
+        string fence = "```";
+        while (command.Contains(fence, StringComparison.Ordinal)) fence += "`";
+        return $"{fence}sh\n{(command.Length > MaxShownCommand ? command[..MaxShownCommand] + "\n…" : command).Trim()}\n{fence}";
+    }
+
     internal Task<CommittedWorker?> RecordErrorAsync(string threadId, string error, CancellationToken ct = default, string? turn = null) =>
         RecordFinalAsync(threadId, LiveWorkspaceMutator.Id("error"), error, "error", "Noe", ct, turn);
 
@@ -256,6 +266,9 @@ internal sealed class LiveTranscriptRecorder : IDisposable, IAsyncDisposable
         await stream.PublishAsync("thread.status", payload, NoeStreamingJsonContext.Default.SwarmStatusPayload, t.Workspace, t.Project, t.Id, ct: ct).ConfigureAwait(false);
     }
 
+    /// <summary>A command can be a whole script. The server keeps its full text.</summary>
+    private const int MaxShownCommand = 4_000;
+
     internal sealed record CommittedWorker(WorkspaceId Workspace, List<LiveWorkboardStore.Change> Changes);
 
     /// <summary>The checklist line for a tool event. Finished tools keep the line of the step they belong to.</summary>
@@ -266,6 +279,7 @@ internal sealed class LiveTranscriptRecorder : IDisposable, IAsyncDisposable
         "search" => "Searching the code",
         "write_file" or "edit_file" => "Editing files",
         "search_tool" or "explain_tool" or "execute_tool" => "Using Noe tools",
+        "Shell" => summary?.StartsWith("```", StringComparison.Ordinal) == true ? "Running a command" : null,
         "Noe" => "Thinking",
         _ => $"Running {tool}"
     };
@@ -279,6 +293,8 @@ internal sealed class LiveTranscriptRecorder : IDisposable, IAsyncDisposable
         ArgumentException.ThrowIfNullOrWhiteSpace(messageId);
         string block = BlockIdFor(threadId, messageId);
         string role = kind == "assistant" ? "assistant" : "system";
+        // One step of a running turn. The turn goes on after it.
+        bool step = kind is "tool" or "command";
         var gate = Gate(threadId);
         await gate.WaitAsync(ct).ConfigureAwait(false);
         try
@@ -328,7 +344,7 @@ internal sealed class LiveTranscriptRecorder : IDisposable, IAsyncDisposable
                     WHERE message_id=$0 AND status='streaming'
                     """, block, content, pendingOwn, now) == 1;
                 // A message that arrived during this turn already waits in the outbox. The thread is still busy with it.
-                var status = kind == "tool" ? t.Status
+                var status = step ? t.Status
                     : turn is not null && LiveWorkRecoveryService.HasOtherTurn(db, threadId, turn) ? ThreadStatus.Working
                     : kind == "error" ? ThreadStatus.Failed : ThreadStatus.Idle;
                 if (changed)
@@ -336,7 +352,8 @@ internal sealed class LiveTranscriptRecorder : IDisposable, IAsyncDisposable
                     db.Execute("UPDATE app_threads SET status=$1,updated_at_ms=$2 WHERE thread_id=$0", threadId, status.ToString(), now);
                     db.Execute("UPDATE app_projects SET updated_at_ms=$2 WHERE project_id=$0 AND workspace_id=$1",
                         t.Project.Value, t.Workspace.Value, now);
-                    db.Audit(t.Workspace, null, author, kind + ".completed", threadId, now);
+                    if (kind == "command") db.Audit(t.Workspace, null, author, "shell.command", threadId, now, content ?? "");
+                    else db.Audit(t.Workspace, null, author, kind + ".completed", threadId, now);
                 }
                 var interrupted = !terminateAll ? [] : db.Query("""
                     SELECT message_id,markdown FROM app_messages WHERE thread_id=$0 AND status='streaming'
@@ -363,7 +380,7 @@ internal sealed class LiveTranscriptRecorder : IDisposable, IAsyncDisposable
                         cancelled: kind == "cancelled");
                     if (changes.Count > 0) committedWorker = new(t.Workspace, changes);
                 }
-                else if (changed && kind == "tool" && (t.Kind is ThreadKind.Specialist or ThreadKind.Subagent) &&
+                else if (changed && step && (t.Kind is ThreadKind.Specialist or ThreadKind.Subagent) &&
                     Activity(author, content) is { } activity &&
                     LiveWorkboardStore.RecordActivity(db, t, OnServer(activity, t.Id), now) is { } active)
                     committedWorker = new(t.Workspace, [new(active)]);
@@ -414,11 +431,11 @@ internal sealed class LiveTranscriptRecorder : IDisposable, IAsyncDisposable
                     await stream.FinalizeBlockAsync(thread.Workspace, thread.Project, thread.Id, interrupted.Id, interrupted.Text, shutdown).ConfigureAwait(false);
                 if (result.fresh)
                     await PublishMessageAsync(stream, thread, new(threadId, block, result.seq,
-                        role == "system" && kind is "tool" or "error" ? kind : role, author, result.full,
+                        role == "system" && kind is "tool" or "command" or "error" ? kind : role, author, result.full,
                         DateTimeOffset.FromUnixTimeMilliseconds(result.now), thread.Slug, IsStreaming: false, AccentHex: thread.Accent), shutdown).ConfigureAwait(false);
                 else
                     await stream.FinalizeBlockAsync(thread.Workspace, thread.Project, thread.Id, block, result.full!, shutdown).ConfigureAwait(false);
-                if (kind != "tool")
+                if (!step)
                     await stream.CompleteTurnAsync(thread.Workspace, thread.Project, thread.Id, kind is "error" or "cancelled", kind is "error" or "cancelled" ? content : null, shutdown).ConfigureAwait(false);
                 if (result.workerResult is { } workerResult)
                 {
@@ -427,7 +444,7 @@ internal sealed class LiveTranscriptRecorder : IDisposable, IAsyncDisposable
                         "system", "Noe", workerResult.Text, DateTimeOffset.FromUnixTimeMilliseconds(result.now),
                         parent.Slug, IsStreaming: false, AccentHex: parent.Accent), shutdown).ConfigureAwait(false);
                 }
-                if (kind != "tool")
+                if (!step)
                     await StatusAsync(stream, thread, result.status.ToString().ToLowerInvariant(), shutdown).ConfigureAwait(false);
             }
             catch (Exception ex) when (ex is not OutOfMemoryException)

@@ -316,11 +316,13 @@ public sealed class NoeAgentSessionDispatcher(
             await SafeAsync(() => transcript.RecordToolAsync(thread, "Noe",
                 $"The model provider did not respond. Retrying in {Math.Max(1, (int)Math.Ceiling(delay.TotalSeconds))} s", ct));
 
-        public async ValueTask OnToolStartedAsync(string tool, CancellationToken ct) =>
-            await SafeAsync(() => transcript.RecordToolAsync(thread, tool, "Started", ct));
+        public async ValueTask OnToolStartedAsync(string tool, string? command, CancellationToken ct) =>
+            await SafeAsync(() => command is null ? transcript.RecordToolAsync(thread, tool, "Started", ct)
+                : transcript.RecordCommandAsync(thread, command, null, ct));
 
-        public async ValueTask OnToolCompletedAsync(string tool, bool succeeded, CancellationToken ct) =>
-            await SafeAsync(() => transcript.RecordToolAsync(thread, tool, succeeded ? "Completed" : "Failed", ct));
+        public async ValueTask OnToolCompletedAsync(string tool, bool succeeded, string? note, CancellationToken ct) =>
+            await SafeAsync(() => note is null ? transcript.RecordToolAsync(thread, tool, succeeded ? "Completed" : "Failed", ct)
+                : transcript.RecordCommandAsync(thread, null, note, ct));
 
         public async ValueTask OnUsageAsync(string model, NoeAgentUsage usage, CancellationToken ct) =>
             await SafeAsync(() => transcript.RecordUsageAsync(thread, model, usage.TotalInput, usage.Output, usage.CacheRead,
