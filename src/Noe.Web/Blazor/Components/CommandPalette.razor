@@ -446,10 +446,8 @@
             yield return new("r-" + recent.Href, recent.Label, recent.Category, scope, recent.Href, Group: "Recent");
         }
 
-        yield return new("home", "Home", "Go to", PaletteScope.Commands, "/", Key("go:/"), Group: "Go to");
-        yield return new("needs", "Needs You queue", "Go to", PaletteScope.Commands, "/#needs-you", Key("go:/#needs-you"),
-            State.NeedsYouCount > 0 ? $"{State.NeedsYouCount} open" : null, "Go to");
-
+        yield return new("home", "Inbox", "Go to", PaletteScope.Commands, "/", Key("go:/"),
+            State.NeedsYouCount > 0 ? $"{State.NeedsYouCount} {(State.NeedsYouCount == 1 ? "needs" : "need")} you" : null, "Go to");
         yield return new("agents", "Agents", "Go to", PaletteScope.Commands, "/agents", Key("go:/agents"),
             State.WorkingAgentCount > 0 ? $"{State.WorkingAgentCount} working" : null, "Go to");
 

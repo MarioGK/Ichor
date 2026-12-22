@@ -215,8 +215,6 @@
   outline-offset: -2px;
 }
 
-.noe-sidepane__alert { margin-bottom: var(--noe-space-3); }
-
 /* Phones and narrow tablets: the pane is a bottom sheet (t3-mobile-shell.css). One scrollable row of labeled tabs,
    the close button stays pinned at the end of the bar. */
 @media (max-width: 860px) {
@@ -306,15 +304,6 @@
 }
 
 /* Inline status lines (errors, unavailable): icon + text. */
-.noe-sp-status {
-  display: flex;
-  align-items: flex-start;
-  gap: var(--noe-space-1-5);
-  margin: 0;
-}
-
-.noe-sp-status > .noe-icon { flex: none; margin-top: 3px; }
-[role="alert"].noe-sp-status > .noe-icon { color: var(--noe-status-failed); }
 
 /* BbEmpty inside the pane: compact, full panel width, icon in a soft tile. */
 .noe-sidepane .noe-sp-empty,

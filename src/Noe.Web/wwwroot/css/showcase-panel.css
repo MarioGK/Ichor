@@ -131,17 +131,12 @@
   color: var(--noe-text-muted);
 }
 
-.noe-showcase-panel__count {
-  font-variant-numeric: tabular-nums;
-}
-
 .noe-showcase-panel__diffstat {
   font-family: var(--noe-font-mono);
   font-size: var(--noe-text-xs);
   font-weight: 600;
 }
 
-.noe-showcase-panel__title + .noe-showcase-panel__list,
 .noe-showcase-panel__head + .noe-showcase-panel__meta {
   margin-top: var(--noe-space-1);
 }
@@ -181,76 +176,6 @@
 .noe-showcase-panel__code:focus-visible {
   outline: var(--noe-focus-width) solid var(--noe-focus-ring);
   outline-offset: 2px;
-}
-
-.noe-showcase-panel__list {
-  overflow: hidden;
-}
-
-.noe-showcase-panel__rows {
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-.noe-showcase-panel__rows li {
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr) auto;
-  align-items: center;
-  gap: var(--noe-space-1) var(--noe-space-3);
-  min-height: 56px;
-  padding: var(--noe-space-2) var(--noe-space-4);
-  font-size: var(--noe-text-sm);
-  transition: background-color var(--noe-dur-fast) var(--noe-ease);
-}
-
-.noe-showcase-panel__rows li:hover {
-  background: color-mix(in oklab, var(--noe-surface-2) 60%, transparent);
-}
-
-.noe-showcase-panel__rowicon {
-  display: grid;
-  place-items: center;
-  width: 32px;
-  height: 32px;
-  border: 1px solid var(--noe-border);
-  border-radius: var(--noe-radius-sm);
-  background: var(--noe-surface-2);
-  color: var(--noe-text-muted);
-}
-
-.noe-showcase-panel__rowtext {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  min-width: 0;
-}
-
-.noe-showcase-panel__status {
-  gap: var(--noe-space-1);
-  white-space: nowrap;
-}
-
-@media (prefers-reduced-motion: no-preference) {
-  .noe-showcase-panel__spin {
-    animation: noe-blz-spin 1.2s linear infinite;
-  }
-}
-
-.noe-showcase-panel__rows li + li {
-  border-top: 1px solid var(--noe-border);
-}
-
-.noe-showcase-panel__rows strong {
-  font-weight: 500;
-}
-
-.noe-showcase-panel__rows .noe-showcase-panel__meta {
-  margin: 0;
-}
-
-.noe-showcase-panel__subcontent {
-  margin: 0;
 }
 
 .noe-showcase-panel__added { color: var(--noe-diff-add-fg); }
