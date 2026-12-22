@@ -110,7 +110,7 @@ public sealed class NoeAgentSessionStore(string root)
                     CloseDanglingToolCalls(session.Messages);
                     if (count <= 0 || count >= session.Messages.Count || entry.Text is null)
                         throw new InvalidDataException("Invalid agent compaction checkpoint.");
-                    ApplyCompaction(session, entry.Text, count);
+                    ApplyCompaction(session, entry.Text, count, entry.Kept?.Select(k => k.ToMessage()).ToArray() ?? []);
                     break;
                 case "b" when session is not null && entry.Kept is { } input:
                     CloseDanglingToolCalls(session.Messages, session.LatestRunStart ?? 0);
@@ -219,21 +219,29 @@ public sealed class NoeAgentSessionStore(string root)
         (session.LastRunId, session.LastInputTokens) = (runId, inputTokens);
     }
 
-    /// <summary>Advance the model context while leaving the original transcript in the journal.</summary>
-    internal void Compact(NoeAgentSession session, string summary, int prefixCount)
+    /// <summary>
+    /// Advance the model context while leaving the original transcript in the journal. <paramref name="kept"/> holds
+    /// messages from the dropped prefix that stay in front of the tail.
+    /// </summary>
+    internal void Compact(NoeAgentSession session, string summary, int prefixCount, IReadOnlyList<NoeChatMessage> kept)
     {
         using var stream = OpenAppend(session);
-        WriteLine(stream, new Entry { T = "c", Text = summary, Count = prefixCount });
+        WriteLine(stream, new Entry
+        {
+            T = "c", Text = summary, Count = prefixCount, Kept = kept.Count > 0 ? kept.Select(MessageDto.From).ToList() : null,
+        });
         stream.Flush(true);
-        ApplyCompaction(session, summary, prefixCount);
+        ApplyCompaction(session, summary, prefixCount, kept);
     }
 
-    private static void ApplyCompaction(NoeAgentSession session, string summary, int prefixCount)
+    private static void ApplyCompaction(NoeAgentSession session, string summary, int prefixCount,
+        IReadOnlyList<NoeChatMessage> kept)
     {
         session.Summary = summary;
         session.Compactions++;
         session.LastInputTokens = null;
         session.Messages.RemoveRange(0, prefixCount);
+        session.Messages.InsertRange(0, kept);
         if (session.LatestRunStart is { } start)
             session.LatestRunStart = Math.Max(0, start - prefixCount);
     }

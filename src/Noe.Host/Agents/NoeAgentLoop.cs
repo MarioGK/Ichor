@@ -33,7 +33,8 @@ public enum NoeRunStatus { Completed, Cancelled, Failed, BudgetExceeded }
 public sealed record NoeRunOutcome(NoeRunStatus Status, string Output, NoeAgentUsage Usage, int ModelCalls,
     NoeModelErrorKind? Error = null, string? ErrorMessage = null);
 
-public sealed record NoeRunLimits(int MaxModelCalls = 48, long? MaxOutputTokens = null, decimal? MaxCostUsd = null,
+/// <summary>Optional spending caps. A run has no step cap: it ends when the model stops calling tools or someone stops it.</summary>
+public sealed record NoeRunLimits(long? MaxOutputTokens = null, decimal? MaxCostUsd = null,
     int? MaxOutputTokensPerCall = null);
 
 /// <summary>Everything one run needs. The engine builds it; tests can build it directly.</summary>
@@ -71,8 +72,6 @@ public sealed class NoeAgentLoop(INoeModelClient model, NoeAgentTools tools, Noe
             while (true)
             {
                 ct.ThrowIfCancellationRequested();
-                if (calls >= run.Limits.MaxModelCalls)
-                    return new(NoeRunStatus.BudgetExceeded, lastText.ToString(), total, calls, ErrorMessage: "Too many model calls in one turn.");
                 DrainSteering(run, session);
                 run.AdoptReadyCompaction?.Invoke();
 
@@ -94,6 +93,8 @@ public sealed class NoeAgentLoop(INoeModelClient model, NoeAgentTools tools, Noe
                             "The latest turn exceeds this model’s context window.");
                     continue;
                 }
+                // A long turn can fill the window many times. Only an overflow right after a compaction is final.
+                overflowRetried = false;
 
                 NoeChatMessage? answer = null;
                 if (step.Text.Length > 0 || step.Calls.Count > 0)

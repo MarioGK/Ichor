@@ -49,7 +49,7 @@ internal static class LiveWorkerHandoff
                   AND NOT EXISTS(SELECT 1 FROM app_pending_dispatches pending WHERE pending.message_id=previous.message_id)
               ), 0)
             ORDER BY result.seq DESC LIMIT $4
-            """, r => r.GetString(0), parent.Workspace.Value, parent.Id.Value, currentBlock, ResultKind, ContextMessages));
+            """, r => r.GetString(0), parent.Workspace.Value, parent.Id.Value, currentBlock, ResultKind, LiveBotDelegation.MaxTasks));
         if (results.Count == 0) return prompt;
         results.Reverse();
         return $"""
@@ -89,19 +89,19 @@ internal static class LiveWorkerHandoff
             INSERT INTO app_messages(message_id,thread_id,workspace_id,role,author_name,markdown,kind,status,created_at_ms,updated_at_ms)
             VALUES($0,$1,$2,'system','Noe',$3,$4,'complete',$5,$5) ON CONFLICT(message_id) DO NOTHING
             """, block, parent.Id.Value, parent.Workspace.Value, text, ResultKind, now) == 0) return null;
-        if (state == "finished" && parent.Kind == ThreadKind.Bot &&
+        if (state is "finished" or "failed" && parent.Kind == ThreadKind.Bot &&
             db.Number("SELECT count(*) FROM sqlite_schema WHERE type='table' AND name='app_work_items'") == 1)
         {
             // Match the native delegation receipt to its original parent turn.
             // Manually created workers have no receipt and only publish a report.
             db.Execute("""
-                INSERT INTO app_worker_resumes(report_id,source_id)
-                SELECT $4,m.message_id
+                INSERT INTO app_worker_resumes(report_id,source_id,worker_id)
+                SELECT $4,m.message_id,$2
                 FROM app_work_items w JOIN app_messages m
                   ON m.workspace_id=w.workspace_id AND m.thread_id=w.bot_thread_id
-                 AND m.message_id=substr(w.work_item_id,length('delegation-')+1,
-                      length(w.work_item_id)-length('delegation-')-2)
-                 AND w.work_item_id GLOB 'delegation-?*-[1-3]'
+                 AND m.message_id=substr(rtrim(w.work_item_id,'0123456789'),length('delegation-')+1,
+                      length(rtrim(w.work_item_id,'0123456789'))-length('delegation-')-1)
+                 AND w.work_item_id GLOB 'delegation-?*-[0-9]*'
                 WHERE w.workspace_id=$0 AND w.project_id=$1 AND w.worker_thread_id=$2 AND w.bot_thread_id=$3
                   AND w.status='Running'
                   AND m.role='user' AND m.status='complete' AND m.kind!='aside' AND m.author_id IS NOT NULL

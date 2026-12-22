@@ -151,6 +151,9 @@ public sealed partial class WorkboardOrchestrationService(
 
     internal async Task NotifyAsync(WorkspaceId workspace, List<Change> changes, CancellationToken ct)
     {
+        services.GetService<LiveWorkSignal>()?.Pulse();
+        // A step closed by hand can be the last one a batch of worker reports waits for.
+        services.GetService<LiveWorkerResumeService>()?.Signal();
         var broker = services.GetService<INoeRealtimeBroker>();
         foreach (var (item, _) in changes)
         {

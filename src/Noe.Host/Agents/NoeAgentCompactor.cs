@@ -20,7 +20,8 @@ public sealed record NoeCompactionOptions
 /// </summary>
 public sealed class NoeAgentCompactor(NoeAgentSessionStore store, INoeModelClient model, NoeCompactionOptions? options = null)
 {
-    internal sealed record Snapshot(string SessionId, int Generation, string? Summary, NoeChatMessage[] Prefix);
+    internal sealed record Snapshot(string SessionId, int Generation, string? Summary, NoeChatMessage[] Prefix,
+        NoeChatMessage[] Kept);
 
     internal sealed record Prepared(Snapshot Snapshot, string Summary, NoeAgentUsage Usage);
 
@@ -94,10 +95,10 @@ public sealed class NoeAgentCompactor(NoeAgentSessionStore store, INoeModelClien
         return text.ToString();
     }
 
-    /// <summary>Prepare and adopt a summary while the caller owns the live session.</summary>
+    /// <summary>Prepare and adopt a summary while the caller owns the live session. The running turn's older steps may be summarized too.</summary>
     public async Task<NoeAgentUsage> CompactAsync(NoeRunContext run, CancellationToken ct)
     {
-        if (Capture(run) is not { } snapshot) return default;
+        if (Capture(run, withinTurn: true) is not { } snapshot) return default;
         var prepared = await PrepareAsync(run, snapshot, ct);
         ct.ThrowIfCancellationRequested();
         TryAdopt(run.Session, prepared);
@@ -106,13 +107,24 @@ public sealed class NoeAgentCompactor(NoeAgentSessionStore store, INoeModelClien
         return prepared.Usage;
     }
 
-    internal Snapshot? Capture(NoeRunContext run)
+    internal Snapshot? Capture(NoeRunContext run, bool withinTurn = false)
     {
         var session = run.Session;
-        var split = TailStart(session.Messages, ContextWindow(run.Endpoint.ModelId));
-        if (session.LatestRunStart is { } start) split = Math.Min(split, start);
+        var window = ContextWindow(run.Endpoint.ModelId);
+        var split = TailStart(session.Messages, window);
+        NoeChatMessage[] kept = [];
+        if (session.LatestRunStart is { } start)
+        {
+            split = Math.Min(split, start);
+            if (withinTurn && StepTailStart(session.Messages, start, window, force: split <= 0) is > 0 and var step)
+            {
+                split = step;
+                // The turn's own requests stay verbatim, so the history still starts with a user message.
+                kept = session.Messages.Take(step).Skip(start).Where(IsUserInput).ToArray();
+            }
+        }
         if (split <= 0) return null;
-        return new(session.SessionId, session.Compactions, session.Summary, session.Messages.Take(split).ToArray());
+        return new(session.SessionId, session.Compactions, session.Summary, session.Messages.Take(split).ToArray(), kept);
     }
 
     internal bool TryAdopt(NoeAgentSession session, Prepared prepared)
@@ -122,7 +134,7 @@ public sealed class NoeAgentCompactor(NoeAgentSessionStore store, INoeModelClien
             session.Messages.Count <= snapshot.Prefix.Length ||
             !session.Messages.Take(snapshot.Prefix.Length).SequenceEqual(snapshot.Prefix))
             return false;
-        store.Compact(session, prepared.Summary, snapshot.Prefix.Length);
+        store.Compact(session, prepared.Summary, snapshot.Prefix.Length, snapshot.Kept);
         return true;
     }
 
@@ -177,12 +189,37 @@ public sealed class NoeAgentCompactor(NoeAgentSessionStore store, INoeModelClien
         for (var i = messages.Count - 1; i > 0; i--)
         {
             tailCharacters += EstimateCharacters(messages[i]);
-            if (messages[i].Role != NoeChatRole.User || messages[i].Parts.Any(p => p is NoeContentPart.ToolResult)) continue;
+            if (!IsUserInput(messages[i])) continue;
             if (tailCharacters / 4 + 1 > budget && best > 0) break;
             best = i;
         }
         return best;
     }
+
+    /// <summary>
+    /// Find the oldest step of the running turn that fits the tail budget. Steps start at an assistant message, so
+    /// calls keep their results. Zero means no step can be dropped. <paramref name="force"/> drops all but the newest
+    /// step when the estimate says that everything fits.
+    /// </summary>
+    private int StepTailStart(IReadOnlyList<NoeChatMessage> messages, int start, long window, bool force)
+    {
+        var budget = (long)(window * _options.TailShare);
+        int first = 0, best = 0, newest = 0;
+        long tailCharacters = 0;
+        for (var i = messages.Count - 1; i > start; i--)
+        {
+            tailCharacters += EstimateCharacters(messages[i]);
+            if (messages[i].Role != NoeChatRole.Assistant) continue;
+            first = i;
+            if (newest == 0) newest = i;
+            if (best == 0 || tailCharacters / 4 + 1 <= budget) best = i;
+        }
+        if (best == first && force) best = newest;
+        return best > first ? best : 0;
+    }
+
+    private static bool IsUserInput(NoeChatMessage message) =>
+        message.Role == NoeChatRole.User && !message.Parts.Any(p => p is NoeContentPart.ToolResult);
 
     private static void Render(StringBuilder text, NoeChatMessage message)
     {

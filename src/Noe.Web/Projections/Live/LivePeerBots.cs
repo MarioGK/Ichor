@@ -17,7 +17,7 @@ internal sealed class LivePeerBots(SqliteLiveWorkspaceStore store, LiveWorkspace
     IServiceProvider services, ILogger<LivePeerBots> logger)
 {
     /// <summary>Bounds bots that keep answering each other. Every exchange that follows one user message counts.</summary>
-    internal const int MaxPerConversation = 12;
+    internal const int MaxPerConversation = 50;
     internal const int MaxTextChars = 8_000;
     internal const string RequestKind = "bot_message";
     internal const string ReplyKind = "bot_reply";

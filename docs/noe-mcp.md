@@ -10,6 +10,17 @@ The HTTP endpoint supports stateless MCP JSON-RPC requests with `Content-Type: a
 
 The endpoint checks active owner or collaborator membership and thread control for each request, then checks again before action execution. Workspace identifiers in the request body cannot change the action scope. Run-specific actions such as subagent delegation are available from a running bot with a delegation context.
 
+## Waiting for workers
+
+A project bot starts up to 10 workers with `delegate_task` in a build turn. It never needs to poll them.
+
+- `task_wait` pauses the turn until every worker has settled, or until the first one with `any`. The model is not called while it waits. Without `taskIds` it covers the workers this turn started.
+- A steer or a new user message ends the wait early. The workers keep running. A single wait lasts at most 30 minutes.
+- If the turn ends first, one read-only turn reports the results after all workers of that request have settled. A failed worker counts. A cancelled worker does not start a turn on its own.
+- `task_status` reads one task once. Use it to answer a question, not to wait.
+
+A turn has no step limit. It ends when the bot stops calling tools or someone stops it. Long turns summarize their own older steps when the model's context window fills.
+
 ## Working with other projects
 
 A project bot can bring in the bots of other projects in the same workspace.
@@ -24,8 +35,8 @@ Limits:
 
 - `bots.send` is available only in a project bot's build turn. Workers, plan turns and the HTTP endpoint cannot use it.
 - Projects in other workspaces are never listed or reachable.
-- One user message can lead to at most 12 bot messages, counting every bot involved.
+- One user message can lead to at most 50 bot messages, counting every bot involved.
 - Stopping the sender's turn, or taking over or settling its thread, drops the answers it is waiting for. The other bot finishes the work it already started.
 - A bot that a person has taken over accepts no new requests. Requests already waiting are delivered after handback.
-- The answer is the bot's final reply for that turn. If it delegated to workers, the reply can arrive before they finish.
+- The answer is the bot's final reply for that turn. If it delegated to workers and did not use `task_wait`, the reply can arrive before they finish.
 - If automatic deployment is configured for the receiving project, edits made by a `command` from an owner's conversation are published like any other build turn.

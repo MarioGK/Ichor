@@ -70,7 +70,7 @@ public sealed class NoeAgentBranchRunner(NoeAgentEngine engine, INoeAgentProject
             RequireWriteAsync: writes ? async token => await context.RequireMutationLeaseAsync(token) : null,
             BotProject: context.ProjectId,
             WriteScope: context.Branch.WritePaths.Count > 0 ? context.Branch.WritePaths : null,
-            Limits: new(MaxModelCalls: 48, MaxOutputTokens: route.Limits.MaxTokens, MaxCostUsd: limits.MaxTotalCostUsd)),
+            Limits: new(MaxOutputTokens: route.Limits.MaxTokens, MaxCostUsd: limits.MaxTotalCostUsd)),
             lifetime.Token);
 
         var outcome = result.Outcome;

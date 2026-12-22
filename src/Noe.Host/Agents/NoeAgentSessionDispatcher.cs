@@ -185,7 +185,7 @@ public sealed class NoeAgentSessionDispatcher(
         var result = await engine.RunAsync(new(workspace, thread, runId, [new NoeChatMessage(NoeChatRole.User, parts)],
             directory, payload.ProviderId, payload.ModelId, AllowWrites: !payload.IsPlan,
             RequireWriteAsync: RequireWriteAsync,
-            Observer: observer, Limits: new(MaxModelCalls: 64), ReasoningEffort: payload.Effort, Delegation: delegation, ToolContext: toolContext), CancellationToken.None);
+            Observer: observer, ReasoningEffort: payload.Effort, Delegation: delegation, ToolContext: toolContext), CancellationToken.None);
 
         switch (result.Admission)
         {
@@ -227,7 +227,6 @@ public sealed class NoeAgentSessionDispatcher(
             "The selected model is not available for this workspace. Check Settings → Models.",
         "no_model_configured" => "Add a model provider under Settings → Models.",
         "workspace_missing" or "thread_workspace_mismatch" => "The workspace for this thread is unavailable.",
-        "budget_exceeded" => "This turn reached its step or cost budget.",
         "invalid_audio_attachment" or "invalid_attachment" => "An attachment could not be read.",
         _ => "The agent could not complete this turn. Check the provider credentials and model, then try again.",
     };
