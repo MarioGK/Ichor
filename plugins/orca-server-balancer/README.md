@@ -15,7 +15,8 @@ in the right sidebar, under the gauge icon.
 You need the Orca desktop app 1.4.300 or later. It is tested on Linux with 1.4.319, and not yet on macOS.
 
 Pair each server first, in Settings under Remote Orca Servers. A project shows up when it is added to at least one server. The
-same project on several servers is recognized by its Git remote.
+same project on several servers is recognized by its Git remote. A project whose folder no longer exists on a server is left out
+there, and the page says so.
 
 ```sh
 git clone https://github.com/MarioGK/Noe
