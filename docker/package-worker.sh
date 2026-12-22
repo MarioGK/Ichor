@@ -17,7 +17,7 @@ output=$(cd "$output" && pwd)
 gzip=gzip
 if command -v pigz >/dev/null; then gzip=pigz; fi
 (cd "$program" && find . -maxdepth 1 -type f \( -name '*.dll' -o -name '*.runtimeconfig.json' \) -print0 \
-    | sort -z | tar --null --owner=0 --group=0 --mtime=@0 -T - -cf - | "$gzip" -n -3 > "$output/noe-worker.tar.gz")
+    | sort -z | tar --null --owner=0 --group=0 --mode=a+rX --mtime=@0 -T - -cf - | "$gzip" -n -3 > "$output/noe-worker.tar.gz")
 [ -s "$output/noe-worker.tar.gz" ]
 
 # The same CLI versions as in the coordinator image. Agent 37 servers are private, so Claude Code is included.

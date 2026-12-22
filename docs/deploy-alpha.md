@@ -231,6 +231,8 @@ Logs are in `journalctl --user -u noe-worker` or `~/Library/Logs/noe-worker.log`
 
 When work waits 15 seconds for room, Noe starts servers on Agent 37 with 4 cores and 16 GB each. It starts as many as the waiting work needs, at the same time. A server sleeps after 10 idle minutes and is deleted after 24 hours of sleep. Waiting work wakes sleeping servers first.
 
+These servers have the same shell as the others. The account has `sudo` without a password, and Git, Python 3, a C compiler and common command-line tools are installed. Only a private repository needs more: the servers have no Git sign-in, so such a project gets its files from the copy on `noe-brain`. A command that still runs when a server goes to sleep ends.
+
 Add the Agent 37 API key in **Settings**. The first use builds a private image from `/app/worker`, which takes a few minutes. `sandboxes.agent37.monthly_budget_usd` stops further starts when the month's budget is used up. The Fleet page shows why no server can be started.
 
 A rollout that replaces the container while a turn is running does not end the turn. The new container continues it and publishes edits made before the restart. Give the container a stop period longer than `node.shutdown_timeout_seconds` (30 seconds by default) and an automatic restart policy. See [Agent Turns Across Restarts](architecture.md#agent-turns-across-restarts).
