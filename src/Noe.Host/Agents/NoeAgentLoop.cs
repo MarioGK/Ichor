@@ -49,14 +49,16 @@ public sealed record NoeRunContext(
     ConcurrentQueue<string>? Steering = null,
     string? PinnedMemory = null,
     string? ReasoningEffort = null,
-    Action? AdoptReadyCompaction = null);
+    Action? AdoptReadyCompaction = null,
+    IReadOnlyList<NoeTeamModelProvider>? AccountPool = null,
+    Contracts.Ui.TeamLoadBalanceStrategy LoadBalanceStrategy = Contracts.Ui.TeamLoadBalanceStrategy.QuotaAware);
 
 /// <summary>
 /// The native agent loop: one stateless model call per step over the persisted history, tool calls executed
 /// in order, steering folded in between steps. Every message is journaled before the next step starts.
 /// </summary>
 public sealed class NoeAgentLoop(INoeModelClient model, NoeAgentTools tools, NoeAgentSessionStore store,
-    NoeAgentCompactor compactor)
+    NoeAgentCompactor compactor, Providers.NoeAccountLoadBalancer? loadBalancer = null)
 {
     /// <summary>
     /// Pauses before a failed model call is repeated. Nothing has run yet at that point, so repeating is safe. The first
@@ -196,9 +198,50 @@ public sealed class NoeAgentLoop(INoeModelClient model, NoeAgentTools tools, Noe
 
     private async Task<Step> StepAsync(NoeRunContext run, IReadOnlyList<NoeToolSpec> specs, int failures, CancellationToken ct)
     {
-        var request = new NoeModelRequest(run.Endpoint, run.Credential, compactor.SystemPrompt(run),
-            run.Session.Messages.ToArray(), specs, run.Limits.MaxOutputTokensPerCall,
-            CacheKey: $"{run.Session.SessionId}:{run.Endpoint.ProviderKey}:{run.Endpoint.ModelId}", ReasoningEffort: run.ReasoningEffort);
+        var systemPrompt = compactor.SystemPrompt(run);
+        var messages = run.Session.Messages.ToArray();
+        var pool = run.AccountPool;
+        if (loadBalancer is null || pool is not { Count: > 0 })
+            return await ExecuteStepOnceAsync(run, run.Endpoint, run.Credential, systemPrompt, messages, specs, failures, failFastOnRateLimit: false, ct);
+
+        var tried = new HashSet<string>(StringComparer.Ordinal);
+        while (true)
+        {
+            using var lease = loadBalancer.Acquire(run.Session.Workspace, pool, run.LoadBalanceStrategy, run.Session.SessionId, tried);
+            if (lease is null)
+                throw new NoeModelException(NoeModelErrorKind.ModelUnavailable, "No provider account is available for this model.");
+
+            var chosen = lease.Provider;
+            tried.Add(chosen.EffectiveSubscriptionId);
+            var hasFallback = tried.Count < pool.Count;
+            var endpoint = chosen.Endpoint(run.Endpoint.ModelId);
+            try
+            {
+                var step = await ExecuteStepOnceAsync(run, endpoint, chosen.Credential, systemPrompt, messages, specs,
+                    failures, failFastOnRateLimit: hasFallback, ct, suppressFailureNotice: hasFallback);
+                loadBalancer.RecordSuccess(run.Session.Workspace, chosen, run.Session.SessionId);
+                return step;
+            }
+            catch (NoeModelException e)
+            {
+                loadBalancer.RecordFailure(run.Session.Workspace, chosen, e);
+                if (hasFallback && e.Data["noe_produced"] is not true &&
+                    Providers.NoeAccountLoadBalancer.IsFailoverEligible(e.Kind))
+                    continue;
+                throw;
+            }
+        }
+    }
+
+    private async Task<Step> ExecuteStepOnceAsync(NoeRunContext run, NoeModelEndpoint endpoint, NoeModelCredential credential,
+        string systemPrompt, NoeChatMessage[] messages, IReadOnlyList<NoeToolSpec> specs, int failures,
+        bool failFastOnRateLimit, CancellationToken ct, bool suppressFailureNotice = false)
+    {
+        var request = new NoeModelRequest(endpoint, credential, systemPrompt, messages, specs,
+            run.Limits.MaxOutputTokensPerCall,
+            CacheKey: $"{run.Session.SessionId}:{endpoint.ProviderKey}:{endpoint.ModelId}",
+            ReasoningEffort: run.ReasoningEffort,
+            FailFastOnRateLimit: failFastOnRateLimit);
         var text = new StringBuilder();
         var calls = new List<NoeModelEvent.ToolCall>();
         NoeAgentUsage usage = default;
@@ -241,15 +284,19 @@ public sealed class NoeAgentLoop(INoeModelClient model, NoeAgentTools tools, Noe
         }
         catch (NoeModelException e)
         {
-            if (text.Length > 0 && CanRetry(e, failures))
-                await run.Observer.OnTextDeltaAsync("\n\n[The connection was lost. Trying again.]\n\n", ct);
-            else if (text.Length > 0)
-                store.Append(run.Session, NoeChatMessage.AssistantText(text + "\n\n[response interrupted]"));
+            if (produced) e.Data["noe_produced"] = true;
+            if (!suppressFailureNotice || produced)
+            {
+                if (text.Length > 0 && CanRetry(e, failures))
+                    await run.Observer.OnTextDeltaAsync("\n\n[The connection was lost. Trying again.]\n\n", ct);
+                else if (text.Length > 0)
+                    store.Append(run.Session, NoeChatMessage.AssistantText(text + "\n\n[response interrupted]"));
+            }
             throw;
         }
         finally
         {
-            if (usage != default) await run.Observer.OnUsageAsync(run.Endpoint.ModelId, usage, CancellationToken.None);
+            if (usage != default) await run.Observer.OnUsageAsync(endpoint.ModelId, usage, CancellationToken.None);
         }
         return new(text.ToString(), calls, usage, false);
     }

@@ -93,8 +93,8 @@ public sealed class ClaudeCodeCliModelClient(NativeCliAccountHomes homes, Native
         env[secret.StartsWith("sk-ant-api", StringComparison.Ordinal) ? "ANTHROPIC_API_KEY" : "CLAUDE_CODE_OAUTH_TOKEN"] = secret;
     }
 
-    protected override Action<JsonElement>? ObserveFrames(Noe.Primitives.WorkspaceId workspace, string? secret) =>
-        secret is null ? rateLimits?.Observe(workspace) : null;
+    protected override Action<JsonElement>? ObserveFrames(Noe.Primitives.WorkspaceId workspace, string? accountId, string? secret) =>
+        secret is null ? rateLimits?.Observe(workspace, accountId) : null;
 
     private protected override NativeCliDecoder CreateDecoder(NoeModelRequest request, string? secret) =>
         new ClaudeStreamJsonDecoder(DisplayName, secret, allowStructuredOutput: request.Tools.Count > 0);

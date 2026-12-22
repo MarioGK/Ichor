@@ -13,16 +13,16 @@ public sealed class CliLoginPrompt(Uri url, string? deviceCode)
 
 public interface IWorkspaceCliLogin
 {
-    WorkspaceCliStatus Status(ViewerContext viewer, TeamSubscriptionKind kind);
+    WorkspaceCliStatus Status(ViewerContext viewer, TeamSubscriptionKind kind, string? accountId = null);
 
-    Task<WorkspaceCliStatus> StatusAsync(ViewerContext viewer, TeamSubscriptionKind kind, CancellationToken ct) =>
-        Task.FromResult(Status(viewer, kind));
+    Task<WorkspaceCliStatus> StatusAsync(ViewerContext viewer, TeamSubscriptionKind kind, CancellationToken ct, string? accountId = null) =>
+        Task.FromResult(Status(viewer, kind, accountId));
 
     Task ImportOpenCodeAsync(ViewerContext viewer, string credentials,
-        Func<CancellationToken, Task<bool>> sessionIsCurrent, CancellationToken ct) =>
+        Func<CancellationToken, Task<bool>> sessionIsCurrent, CancellationToken ct, string? accountId = null) =>
         Task.FromException(new NotSupportedException());
 
     Task SignInAsync(ViewerContext viewer, TeamSubscriptionKind kind,
         Func<CliLoginPrompt, CancellationToken, Task<string?>> prompt,
-        Func<CancellationToken, Task<bool>> sessionIsCurrent, CancellationToken ct);
+        Func<CancellationToken, Task<bool>> sessionIsCurrent, CancellationToken ct, string? accountId = null);
 }

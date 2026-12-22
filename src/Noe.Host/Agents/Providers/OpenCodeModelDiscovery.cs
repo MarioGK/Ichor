@@ -8,11 +8,14 @@ namespace Noe.Host.Agents.Providers;
 public sealed class OpenCodeModelDiscovery(NativeCliAccountHomes homes, NativeCliOptions? options = null)
     : IOpenCodeModelDiscovery
 {
-    public async Task<IReadOnlyList<string>> DiscoverAsync(WorkspaceId workspace, CancellationToken ct)
+    public Task<IReadOnlyList<string>> DiscoverAsync(WorkspaceId workspace, CancellationToken ct) =>
+        DiscoverAsync(workspace, null, ct);
+
+    public async Task<IReadOnlyList<string>> DiscoverAsync(WorkspaceId workspace, string? accountId, CancellationToken ct)
     {
         using var client = new OpenCodeCliModelClient(homes, options);
         var executable = client.ResolveExecutable() ?? throw Unavailable();
-        var home = homes.EnsureHome(workspace, NativeCliKind.OpenCode);
+        var home = homes.EnsureHome(workspace, NativeCliKind.OpenCode, accountId);
         var directory = homes.CreateRunDirectory(workspace);
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
         deadline.CancelAfter(executable == "/opt/noe/on-demand/bin/opencode" ? TimeSpan.FromMinutes(3) : TimeSpan.FromSeconds(20));

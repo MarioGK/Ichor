@@ -96,7 +96,7 @@ public sealed class GeminiModelClient : INoeModelClient, IDisposable
         }
 
         var body = await GeminiWire.WriteAsync(request, ct).ConfigureAwait(false);
-        var (response, timeout) = await SendWithRetryAsync(uri, key.Trim(), body, ct).ConfigureAwait(false);
+        var (response, timeout) = await SendWithRetryAsync(uri, key.Trim(), body, request.FailFastOnRateLimit, ct).ConfigureAwait(false);
         using var responseScope = response;
         using var timeoutScope = timeout;
 
@@ -178,7 +178,7 @@ public sealed class GeminiModelClient : INoeModelClient, IDisposable
     }
 
     private async Task<(HttpResponseMessage, CancellationTokenSource)> SendWithRetryAsync(Uri uri, string key,
-        ReadOnlyMemory<byte> body, CancellationToken ct)
+        ReadOnlyMemory<byte> body, bool failFastOnRateLimit, CancellationToken ct)
     {
         var attempts = Math.Max(1, _options.MaxAttempts);
         for (var attempt = 1; ; attempt++)
@@ -232,7 +232,8 @@ public sealed class GeminiModelClient : INoeModelClient, IDisposable
                 }
             }
 
-            if (failure.Kind is not (NoeModelErrorKind.Transient or NoeModelErrorKind.RateLimited) || attempt >= attempts)
+            if ((failFastOnRateLimit && failure.Kind == NoeModelErrorKind.RateLimited) ||
+                failure.Kind is not (NoeModelErrorKind.Transient or NoeModelErrorKind.RateLimited) || attempt >= attempts)
             {
                 throw failure;
             }

@@ -34,6 +34,9 @@ public sealed class OpenCodeCliModelClient(NativeCliAccountHomes homes, NativeCl
     protected override bool IsSupportedModelId(string model) => IsOpenCodeModel(model);
 
     // OpenCode resolves authentication for the selected provider, including its public models.
+    protected override bool CanAuthenticate(string executable, WorkspaceId workspace, string? accountId, string? secret) =>
+        secret is null;
+
     protected override bool CanAuthenticate(string executable, WorkspaceId workspace, string? secret) =>
         secret is null;
 

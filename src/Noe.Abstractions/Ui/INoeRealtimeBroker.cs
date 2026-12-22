@@ -128,4 +128,9 @@ public sealed record ResolvedTeamProviderConfig(
     string? DecryptedSecret,
     string? ApiBaseUrl,
     string? DefaultModelId,
-    IReadOnlyList<string> EnabledModelIds);
+    IReadOnlyList<string> EnabledModelIds,
+    string? AccountId = null,
+    int Priority = 0,
+    int Weight = 1,
+    TeamLoadBalanceStrategy LoadBalanceStrategy = TeamLoadBalanceStrategy.QuotaAware,
+    string? DisplayName = null);

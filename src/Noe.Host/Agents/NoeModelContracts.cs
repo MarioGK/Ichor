@@ -12,7 +12,8 @@ public sealed record NoeModelEndpoint(
     TeamSubscriptionKind Kind,
     string? ApiBaseUrl,
     string ModelId,
-    Noe.Primitives.WorkspaceId? WorkspaceId = null);
+    Noe.Primitives.WorkspaceId? WorkspaceId = null,
+    string? AccountId = null);
 
 /// <summary>A workspace-scoped secret. Never printed.</summary>
 public sealed class NoeModelCredential(string? value)
@@ -57,7 +58,8 @@ public sealed record NoeModelRequest(
     IReadOnlyList<NoeToolSpec> Tools,
     int? MaxOutputTokens = null,
     string? CacheKey = null,
-    string? ReasoningEffort = null); // low | medium | high | xhigh; null = model default. Map or ignore per provider.
+    string? ReasoningEffort = null,
+    bool FailFastOnRateLimit = false); // low | medium | high | xhigh; null = model default. Map or ignore per provider.
 
 public abstract record NoeModelEvent
 {

@@ -13,7 +13,7 @@ namespace Noe.Host.Agents.Providers;
 public sealed partial class WorkspaceCliLogin(NativeCliAccountHomes homes, NativeCliOptions options,
     IIdentityStore identity) : IWorkspaceCliLogin
 {
-    private readonly ConcurrentDictionary<(WorkspaceId, TeamSubscriptionKind), byte> _pending = new();
+    private readonly ConcurrentDictionary<(WorkspaceId, TeamSubscriptionKind, string), byte> _pending = new();
 
     private NativeCliModelClient Client(TeamSubscriptionKind kind) => kind switch
     {
@@ -24,25 +24,25 @@ public sealed partial class WorkspaceCliLogin(NativeCliAccountHomes homes, Nativ
         _ => throw new ArgumentOutOfRangeException(nameof(kind))
     };
 
-    public WorkspaceCliStatus Status(ViewerContext viewer, TeamSubscriptionKind kind)
+    public WorkspaceCliStatus Status(ViewerContext viewer, TeamSubscriptionKind kind, string? accountId = null)
     {
         if (viewer.Role != WorkspaceRole.Owner) throw new UnauthorizedAccessException();
         using var client = Client(kind);
         var executable = client.ResolveExecutable();
         return new(executable is not null, executable is not null && (client.Cli == NativeCliKind.Antigravity
-                ? homes.AntigravitySignedIn(executable, viewer.WorkspaceId) : client.Cli != NativeCliKind.OpenCode && homes.HasLogin(viewer.WorkspaceId, client.Cli)),
+                ? homes.AntigravitySignedIn(executable, viewer.WorkspaceId, accountId) : client.Cli != NativeCliKind.OpenCode && homes.HasLogin(viewer.WorkspaceId, client.Cli, accountId)),
             executable is "/opt/noe/on-demand/bin/claude" or "/opt/noe/on-demand/bin/agy" or "/opt/noe/on-demand/bin/opencode");
     }
 
     public async Task<WorkspaceCliStatus> StatusAsync(ViewerContext viewer, TeamSubscriptionKind kind,
-        CancellationToken ct)
+        CancellationToken ct, string? accountId = null)
     {
-        var status = Status(viewer, kind);
+        var status = Status(viewer, kind, accountId);
         if (kind != TeamSubscriptionKind.OpenCodeCli || !status.Available) return status;
         try
         {
             var output = await OpenCodeAuthAsync(viewer.WorkspaceId, ["auth", "list", "--format", "json"],
-                null, ct);
+                null, ct, accountId);
             using var document = JsonDocument.Parse(output);
             var signedIn = document.RootElement.ValueKind == JsonValueKind.Array &&
                 document.RootElement.EnumerateArray().Any(integration =>
@@ -61,7 +61,7 @@ public sealed partial class WorkspaceCliLogin(NativeCliAccountHomes homes, Nativ
     }
 
     public async Task ImportOpenCodeAsync(ViewerContext viewer, string credentials,
-        Func<CancellationToken, Task<bool>> sessionIsCurrent, CancellationToken ct)
+        Func<CancellationToken, Task<bool>> sessionIsCurrent, CancellationToken ct, string? accountId = null)
     {
         if (viewer.Role != WorkspaceRole.Owner || !await sessionIsCurrent(ct) ||
             !await identity.ExecuteAsync(tx => tx.FindMember(viewer.WorkspaceId, viewer.UserId) is
@@ -83,13 +83,13 @@ public sealed partial class WorkspaceCliLogin(NativeCliAccountHomes homes, Nativ
             throw new InvalidDataException("Invalid OpenCode credential export");
         }
 
-        var key = (viewer.WorkspaceId, TeamSubscriptionKind.OpenCodeCli);
+        var key = (viewer.WorkspaceId, TeamSubscriptionKind.OpenCodeCli, accountId ?? "");
         if (!_pending.TryAdd(key, 0))
             throw new InvalidOperationException("An OpenCode import is already in progress");
         try
         {
             if (!await sessionIsCurrent(ct)) throw new UnauthorizedAccessException();
-            await OpenCodeAuthAsync(viewer.WorkspaceId, ["auth", "import"], credentials, ct);
+            await OpenCodeAuthAsync(viewer.WorkspaceId, ["auth", "import"], credentials, ct, accountId);
         }
         finally
         {
@@ -98,7 +98,7 @@ public sealed partial class WorkspaceCliLogin(NativeCliAccountHomes homes, Nativ
     }
 
     private async Task<string> OpenCodeAuthAsync(WorkspaceId workspace, string[] arguments,
-        string? input, CancellationToken ct)
+        string? input, CancellationToken ct, string? accountId = null)
     {
         using var client = Client(TeamSubscriptionKind.OpenCodeCli);
         var executable = client.ResolveExecutable()
@@ -106,7 +106,7 @@ public sealed partial class WorkspaceCliLogin(NativeCliAccountHomes homes, Nativ
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
         deadline.CancelAfter(input is null ? TimeSpan.FromSeconds(10) : TimeSpan.FromMinutes(3));
         var token = deadline.Token;
-        var home = homes.EnsureHome(workspace, NativeCliKind.OpenCode);
+        var home = homes.EnsureHome(workspace, NativeCliKind.OpenCode, accountId);
         var run = homes.CreateRunDirectory(workspace);
         try
         {
@@ -154,7 +154,7 @@ public sealed partial class WorkspaceCliLogin(NativeCliAccountHomes homes, Nativ
 
     public async Task SignInAsync(ViewerContext viewer, TeamSubscriptionKind kind,
         Func<CliLoginPrompt, CancellationToken, Task<string?>> prompt,
-        Func<CancellationToken, Task<bool>> sessionIsCurrent, CancellationToken ct)
+        Func<CancellationToken, Task<bool>> sessionIsCurrent, CancellationToken ct, string? accountId = null)
     {
         if (kind == TeamSubscriptionKind.OpenCodeCli)
             throw new InvalidOperationException("Use the OpenCode credential import.");
@@ -177,7 +177,8 @@ public sealed partial class WorkspaceCliLogin(NativeCliAccountHomes homes, Nativ
         using var client = Client(kind);
         var executable = client.ResolveExecutable()
             ?? throw new InvalidOperationException("CLI unavailable");
-        if (!_pending.TryAdd((workspace, kind), 0)) throw new InvalidOperationException("Sign-in already in progress");
+        var pendingKey = (workspace, kind, accountId ?? "");
+        if (!_pending.TryAdd(pendingKey, 0)) throw new InvalidOperationException("Sign-in already in progress");
         string? staging = null;
         try
         {
@@ -250,11 +251,17 @@ public sealed partial class WorkspaceCliLogin(NativeCliAccountHomes homes, Nativ
                         throw new InvalidOperationException("Provider did not confirm sign-in");
                     await Authorize();
                     // Promote the CLI's complete private home only after successful Google consent.
-                    var destination = homes.Home(workspace, NativeCliKind.Antigravity);
+                    var destination = homes.Home(workspace, NativeCliKind.Antigravity, accountId);
+                    var destinationParent = Path.GetDirectoryName(destination)!;
+                    if (!Directory.Exists(destinationParent))
+                    {
+                        homes.EnsureHome(workspace, NativeCliKind.Antigravity, accountId);
+                        Directory.Delete(destination, recursive: false);
+                    }
                     string? previous = null;
                     if (Directory.Exists(destination))
                     {
-                        homes.EnsureHome(workspace, NativeCliKind.Antigravity);
+                        homes.EnsureHome(workspace, NativeCliKind.Antigravity, accountId);
                         previous = staging + ".previous";
                         Directory.Move(destination, previous);
                     }
@@ -272,7 +279,7 @@ public sealed partial class WorkspaceCliLogin(NativeCliAccountHomes homes, Nativ
                     (file.Attributes & FileAttributes.ReparsePoint) != 0)
                     throw new InvalidOperationException("Provider did not confirm sign-in");
                 await Authorize();
-                var home = homes.EnsureHome(workspace, client.Cli);
+                var home = homes.EnsureHome(workspace, client.Cli, accountId);
                 token.ThrowIfCancellationRequested();
                 File.Move(file.FullName, Path.Combine(home, file.Name), overwrite: true);
             }
@@ -284,7 +291,7 @@ public sealed partial class WorkspaceCliLogin(NativeCliAccountHomes homes, Nativ
         }
         finally
         {
-            _pending.TryRemove((workspace, kind), out _);
+            _pending.TryRemove(pendingKey, out _);
             if (staging is not null)
             {
                 try { Directory.Delete(staging, recursive: true); }

@@ -152,14 +152,15 @@ public abstract class NativeCliModelClient : INoeModelClient, IDisposable
         }
 
         var secret = string.IsNullOrWhiteSpace(request.Credential?.Value) ? null : request.Credential!.Value!.Trim();
-        if (!CanAuthenticate(executable, workspace, secret))
+        var accountId = endpoint.AccountId;
+        if (!CanAuthenticate(executable, workspace, accountId, secret))
         {
             throw new NoeModelException(NoeModelErrorKind.Auth,
                 $"No {DisplayName} account is signed in for this workspace.");
         }
 
-        var home = Homes.EnsureHome(workspace, Cli);
-        var observeFrame = ObserveFrames(workspace, secret);
+        var home = Homes.EnsureHome(workspace, Cli, accountId);
+        var observeFrame = ObserveFrames(workspace, accountId, secret);
         var images = SupportsImages ? NativeCliPrompt.ImagesOf(request) : [];
         var prompt = await NativeCliPrompt.RenderAsync(request, IncludeSystemPromptInInput, images, UsesStructuredToolSchema, ct).ConfigureAwait(false);
 
@@ -423,11 +424,21 @@ public abstract class NativeCliModelClient : INoeModelClient, IDisposable
     /// <summary>Points the CLI at <paramref name="home"/> and passes the workspace secret, if any.</summary>
     protected abstract void ConfigureEnvironment(IDictionary<string, string?> env, string home, string? secret);
 
+    protected virtual Action<JsonElement>? ObserveFrames(Noe.Primitives.WorkspaceId workspace, string? accountId, string? secret) =>
+        ObserveFrames(workspace, secret);
+
     protected virtual Action<JsonElement>? ObserveFrames(Noe.Primitives.WorkspaceId workspace, string? secret) => null;
 
     private protected virtual NativeCliDecoder CreateDecoder(NoeModelRequest request, string? secret) => CreateDecoder(secret);
 
     private protected abstract NativeCliDecoder CreateDecoder(string? secret);
+
+    protected virtual bool CanAuthenticate(string executable, WorkspaceId workspace, string? accountId, string? secret) =>
+        accountId is null
+            ? CanAuthenticate(executable, workspace, secret)
+            : Cli == NativeCliKind.Antigravity
+                ? secret is null && Homes.AntigravitySignedIn(executable, workspace, accountId)
+                : secret is not null || Homes.HasLogin(workspace, Cli, accountId);
 
     protected virtual bool CanAuthenticate(string executable, WorkspaceId workspace, string? secret) =>
         Cli == NativeCliKind.Antigravity

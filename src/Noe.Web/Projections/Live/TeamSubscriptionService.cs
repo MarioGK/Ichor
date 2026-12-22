@@ -15,17 +15,23 @@ namespace Noe.Web.Projections.Live;
 public interface ICodexModelDiscovery
 {
     Task<IReadOnlyList<string>> DiscoverAsync(WorkspaceId workspace, CancellationToken ct);
+    Task<IReadOnlyList<string>> DiscoverAsync(WorkspaceId workspace, string? accountId, CancellationToken ct) =>
+        DiscoverAsync(workspace, ct);
 }
 
 public interface IOpenCodeModelDiscovery
 {
     Task<IReadOnlyList<string>> DiscoverAsync(WorkspaceId workspace, CancellationToken ct);
+    Task<IReadOnlyList<string>> DiscoverAsync(WorkspaceId workspace, string? accountId, CancellationToken ct) =>
+        DiscoverAsync(workspace, ct);
 }
 
 public sealed class TeamSubscriptionService(
     LiveTeamSubscriptionStore store, IIdentityStore identity, IIdentitySessionService sessions,
     IVaultService? vault = null, Func<WorkspaceId, Task>? invalidateTeam = null,
-    Func<WorkspaceId, string, string, bool?>? audioSupport = null, ICodexModelDiscovery? discovery = null, IOpenCodeModelDiscovery? openCodeDiscovery = null) : INoeTeamSubscriptionService
+    Func<WorkspaceId, string, string, bool?>? audioSupport = null, ICodexModelDiscovery? discovery = null,
+    IOpenCodeModelDiscovery? openCodeDiscovery = null,
+    Action<WorkspaceId, TeamSubscriptionKind, string>? deleteCliHome = null) : INoeTeamSubscriptionService
 {
     private readonly ConcurrentDictionary<WorkspaceId, SemaphoreSlim> _gates = new();
     private readonly ConcurrentDictionary<(WorkspaceId, TeamSubscriptionKind), SemaphoreSlim> _discoveryGates = new();
@@ -89,15 +95,17 @@ public sealed class TeamSubscriptionService(
     public async Task<bool> DiscoverModelsAsync(ViewerContext viewer, bool force, CancellationToken ct = default)
     {
         var codex = discovery is null ? Task.FromResult(false) :
-            DiscoverModelsAsync(viewer, force, TeamSubscriptionKind.CodexCli, discovery.DiscoverAsync, ct);
+            DiscoverModelsAsync(viewer, force, TeamSubscriptionKind.CodexCli,
+                (ws, acc, token) => acc is null ? discovery.DiscoverAsync(ws, token) : discovery.DiscoverAsync(ws, acc, token), ct);
         var openCode = openCodeDiscovery is null ? Task.FromResult(false) :
-            DiscoverModelsAsync(viewer, force, TeamSubscriptionKind.OpenCodeCli, openCodeDiscovery.DiscoverAsync, ct);
+            DiscoverModelsAsync(viewer, force, TeamSubscriptionKind.OpenCodeCli,
+                (ws, acc, token) => acc is null ? openCodeDiscovery.DiscoverAsync(ws, token) : openCodeDiscovery.DiscoverAsync(ws, acc, token), ct);
         var results = await Task.WhenAll(codex, openCode);
         return results.Any(result => result);
     }
 
     private async Task<bool> DiscoverModelsAsync(ViewerContext viewer, bool force, TeamSubscriptionKind kind,
-        Func<WorkspaceId, CancellationToken, Task<IReadOnlyList<string>>> discover, CancellationToken ct)
+        Func<WorkspaceId, string?, CancellationToken, Task<IReadOnlyList<string>>> discover, CancellationToken ct)
     {
         var team = viewer.WorkspaceId;
         await Authorize(viewer, false, ct);
@@ -108,10 +116,22 @@ public sealed class TeamSubscriptionService(
         {
             if ((!force || !first) && store.DiscoveryFresh(team, kind)) return true;
             var before = store.Read(team);
-            if (!before.Providers.Any(p => p.UsesWorkspaceDiscovery(kind))) return false;
-            IReadOnlyList<string> discovered;
-            try { discovered = await discover(team, ct); }
-            catch (InvalidOperationException) { return false; }
+            var accounts = before.Providers.Where(p => p.UsesWorkspaceDiscovery(kind)).ToArray();
+            if (accounts.Length == 0) return false;
+            var discovered = new List<string>();
+            foreach (var account in accounts)
+            {
+                try
+                {
+                    var found = await discover(team, account.AccountId, ct);
+                    if (found.Count > 0)
+                    {
+                        discovered.AddRange(found);
+                        break;
+                    }
+                }
+                catch (InvalidOperationException) { }
+            }
             var ids = discovered.Where(id => !string.IsNullOrWhiteSpace(id) && id.Length <= 256 &&
                 !id.Any(char.IsControl) && (kind != TeamSubscriptionKind.OpenCodeCli || IsOpenCodeModel(id))).Distinct(StringComparer.Ordinal).ToArray();
             if (ids.Length == 0) return false;
@@ -139,10 +159,10 @@ public sealed class TeamSubscriptionService(
                 p.Enabled && d.DefaultProviderKey == p.Key && effective == id,
                 audioSupport?.Invoke(team.WorkspaceId, p.Key, id) ?? KnownAudio(id),
                 p.Enabled && d.DefaultCodingModelId == id, p.Enabled && d.DefaultCompactionModelId == id)).ToArray(),
-            p.Revision, p.Created, p.Updated)).ToArray();
+            p.Revision, p.Created, p.Updated, p.AccountId, p.Priority, p.Weight)).ToArray();
         return new(team.WorkspaceId, team.Name, d.DefaultProviderKey, effective, d.DefaultCodingModelId,
             d.DefaultCompactionModelId, subscriptions, subscriptions.Where(p => p.Enabled).SelectMany(p => p.Models).ToArray(),
-            snapshot.Revision);
+            snapshot.Revision, snapshot.Strategy);
     }
 
     private static string? ResolveModel(Subscription subscription, string? model)
@@ -249,11 +269,24 @@ public sealed class TeamSubscriptionService(
         if (model is null && old?.DefaultModel is { } previous && models.Contains(previous)) model = previous;
         if (model is not null && !models.Contains(model)) throw new LiveCommandException("default_model_not_enabled");
         var name = Required(request.DisplayName);
+        var accountId = Optional(request.AccountId) ?? old?.AccountId;
+        if (accountId is not null)
+        {
+            if (accountId.Length > 64 || !char.IsAsciiLetterOrDigit(accountId[0]) ||
+                accountId.Any(c => !char.IsAsciiLetterOrDigit(c) && c is not ('-' or '_')))
+                throw new LiveCommandException("invalid_account_id");
+            if (snapshot.Providers.Any(p => p.Id != id && p.Kind == kind &&
+                string.Equals(p.AccountId, accountId, StringComparison.OrdinalIgnoreCase)))
+                throw new LiveCommandException("duplicate_account_id", 409);
+        }
+        var priority = Math.Clamp(request.Priority, -100, 1000);
+        var weight = Math.Clamp(request.Weight <= 0 ? 1 : request.Weight, 1, 100);
         if (!string.IsNullOrWhiteSpace(secret) && models.Concat([request.ProviderKey, request.ProviderType, name, url ?? ""])
             .Any(field => field.Contains(secret.Trim(), StringComparison.Ordinal)))
             throw new LiveCommandException("credential_in_metadata");
         return new(id ?? Guid.NewGuid().ToString("N"), key, type, name, kind, url, model ?? models.FirstOrDefault(),
-            models, request.Enabled, old?.VaultId, old?.Hint, (old?.Revision ?? 0) + 1, old?.Created ?? now, now);
+            models, request.Enabled, old?.VaultId, old?.Hint, (old?.Revision ?? 0) + 1, old?.Created ?? now, now,
+            accountId, priority, weight);
     }
 
     // Serialize vault access with metadata changes. Release before invalidating since pool startup resolves providers.
@@ -316,7 +349,11 @@ public sealed class TeamSubscriptionService(
             !enabled.Any(p => p.AvailableModels.Contains(model)) ? null : model;
         if (old.Key == d.DefaultProviderKey)
         {
-            var selected = enabled.SingleOrDefault(p => p.Key == old.Key);
+            var pool = AccountPoolKey.From(old.Kind, old.Type, old.Url);
+            var selected = enabled.SingleOrDefault(p => p.Key == old.Key)
+                ?? enabled.FirstOrDefault(p => AccountPoolKey.From(p.Kind, p.Type, p.Url) == pool &&
+                    (d.DefaultModelId is null || p.AvailableModels.Contains(d.DefaultModelId)))
+                ?? enabled.FirstOrDefault(p => AccountPoolKey.From(p.Kind, p.Type, p.Url) == pool);
             d = d with { DefaultProviderKey = selected?.Key,
                 DefaultModelId = selected is not null && selected.AvailableModels.Contains(d.DefaultModelId)
                     ? d.DefaultModelId : selected?.DefaultModel };
@@ -329,6 +366,7 @@ public sealed class TeamSubscriptionService(
         var team = viewer.WorkspaceId;
         await Authorize(viewer, true, ct);
         bool deleted = false;
+        Subscription? removed = null;
         try
         {
             return await WithTeamAsync(team, async current =>
@@ -336,6 +374,7 @@ public sealed class TeamSubscriptionService(
                 if (current.Providers.SingleOrDefault(p => p.Id == subscriptionId) is not { } row) return false;
                 store.Save(team, current, Reconcile(current, row.Id, null), delete: row.Id);
                 deleted = true;
+                removed = row;
                 // IVaultService has no deletion method. The production implementation also supports revocation.
                 if (row.VaultId is { } secret && vault is VaultService concrete)
                 {
@@ -349,6 +388,13 @@ public sealed class TeamSubscriptionService(
         finally
         {
             if (deleted && invalidateTeam is not null) await invalidateTeam(team);
+            if (removed is { AccountId: { Length: > 0 } accId } &&
+                removed.Kind is TeamSubscriptionKind.CodexCli or TeamSubscriptionKind.ClaudeCodeCli or
+                    TeamSubscriptionKind.AntigravityCli or TeamSubscriptionKind.OpenCodeCli)
+            {
+                try { deleteCliHome?.Invoke(team, removed.Kind, accId); }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException) { }
+            }
         }
     }
 
@@ -370,7 +416,8 @@ public sealed class TeamSubscriptionService(
                 coding is not null && !enabled.Any(p => p.AvailableModels.Contains(coding)) ||
                 compaction is not null && !enabled.Any(p => p.AvailableModels.Contains(compaction)))
                 throw new LiveCommandException("default_model_not_enabled");
-            return Task.FromResult(store.Save(team, current, new(provider, model ?? selected?.DefaultModel, coding, compaction)));
+            var strategy = request.LoadBalanceStrategy ?? current.Strategy;
+            return Task.FromResult(store.Save(team, current, new(provider, model ?? selected?.DefaultModel, coding, compaction, strategy)));
         }, ct);
         if (invalidateTeam is not null) await invalidateTeam(team);
         return Catalog(workspace, updated);
@@ -385,7 +432,11 @@ public sealed class TeamSubscriptionService(
             var result = new List<ResolvedTeamProviderConfig>();
             // The contract carries provider defaults. Put the team's preferred provider first for runtime selection.
             var d = current.Defaults;
-            foreach (var row in current.Providers.Where(p => p.Enabled).OrderByDescending(p => p.Key == d.DefaultProviderKey))
+            var strategy = current.Strategy;
+            foreach (var row in current.Providers.Where(p => p.Enabled)
+                .OrderByDescending(p => p.Key == d.DefaultProviderKey)
+                .ThenBy(p => p.Priority)
+                .ThenBy(p => p.Key, StringComparer.Ordinal))
             {
                 string? secret = null;
                 if (row.VaultId is { } vaultId)
@@ -398,7 +449,8 @@ public sealed class TeamSubscriptionService(
                 }
                 var model = row.Key == d.DefaultProviderKey && row.AvailableModels.Contains(d.DefaultModelId)
                     ? d.DefaultModelId : row.DefaultModel;
-                result.Add(new(row.Id, teamId, row.Key, row.Type, row.Kind, secret, row.Url, ResolveModel(row, model), row.AvailableModels));
+                result.Add(new(row.Id, teamId, row.Key, row.Type, row.Kind, secret, row.Url, ResolveModel(row, model),
+                    row.AvailableModels, row.AccountId, row.Priority, row.Weight, strategy, row.Name));
             }
             return result;
         }, ct);

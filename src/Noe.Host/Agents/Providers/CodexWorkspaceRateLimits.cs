@@ -1,17 +1,23 @@
 using System.Collections.Concurrent;
 using System.Globalization;
 using System.Text.Json;
+using Noe.Abstractions.Ui;
+using Noe.Contracts.Ui;
 using Noe.Primitives;
 using Noe.Web.Projections.Live;
 
 namespace Noe.Host.Agents.Providers;
 
-internal sealed class CodexWorkspaceRateLimits(NativeCliAccountHomes homes, CodexModelDiscovery appServer)
+internal sealed class CodexWorkspaceRateLimits(
+    NativeCliAccountHomes homes,
+    CodexModelDiscovery appServer,
+    INoeTeamSubscriptionService? teams = null,
+    NoeAccountLoadBalancer? loadBalancer = null)
     : IWorkspaceRateLimits
 {
     // Models and Analytics can mount at the same time in different tabs.
-    // Serialize only reads for the same workspace so they share a single CLI call.
-    private readonly ConcurrentDictionary<WorkspaceId, Account> _accounts = new();
+    // Serialize only reads for the same account so they share a single CLI call.
+    private readonly ConcurrentDictionary<(WorkspaceId, string), Account> _accounts = new();
     private sealed class Account
     {
         public SemaphoreSlim Gate { get; } = new(1, 1);
@@ -24,44 +30,91 @@ internal sealed class CodexWorkspaceRateLimits(NativeCliAccountHomes homes, Code
 
     public async Task<WorkspaceQuotaReport> ReadReportAsync(WorkspaceId workspace, bool refresh, CancellationToken ct)
     {
+        var targets = await ResolveAccountsAsync(workspace, ct);
+        if (targets.Count == 0)
+            return await ReadAccountAsync(workspace, null, null, null, null, refresh, ct);
+
+        var multi = targets.Count > 1;
+        var reports = await Task.WhenAll(targets.Select(t =>
+            ReadAccountAsync(workspace, t.AccountId, t.SubscriptionId, t.ProviderKey, multi ? t.Label : null, refresh, ct)));
+        var windows = reports.SelectMany(r => r.Windows).ToArray();
+        var notes = reports.SelectMany(r => r.Notes).ToArray();
+        var issues = reports.SelectMany(r => r.AllIssues).ToArray();
+        return new(windows, notes, windows.Length == 0 ? issues.FirstOrDefault() : null, issues.Length > 0 ? issues : null);
+    }
+
+    private async Task<IReadOnlyList<(string SubscriptionId, string ProviderKey, string? AccountId, string Label)>> ResolveAccountsAsync(
+        WorkspaceId workspace, CancellationToken ct)
+    {
+        if (teams is null) return [];
+        try
+        {
+            var providers = await teams.ResolveTeamProvidersAsync(workspace, ct);
+            return providers
+                .Where(p => p.Kind == TeamSubscriptionKind.CodexCli && string.IsNullOrWhiteSpace(p.DecryptedSecret))
+                .Select(p => (p.SubscriptionId, p.ProviderKey, p.AccountId, p.DisplayName ?? p.ProviderKey))
+                .ToArray();
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            return [];
+        }
+    }
+
+    private async Task<WorkspaceQuotaReport> ReadAccountAsync(WorkspaceId workspace, string? accountId,
+        string? subscriptionId, string? providerKey, string? label, bool refresh, CancellationToken ct)
+    {
         var requested = DateTimeOffset.UtcNow;
-        var account = _accounts.GetOrAdd(workspace, static _ => new());
+        var account = _accounts.GetOrAdd((workspace, accountId ?? ""), static _ => new());
+        var tagId = label is not null ? subscriptionId : null;
         await account.Gate.WaitAsync(ct);
         try
         {
-            if (!homes.HasLogin(workspace, NativeCliKind.Codex))
+            if (!homes.HasLogin(workspace, NativeCliKind.Codex, accountId))
             {
                 account.Snapshot = null;
-                return WorkspaceQuotaReport.Missing("codex", "Not signed in", needsSignIn: true);
+                return WorkspaceQuotaReport.Missing("codex", "Not signed in", needsSignIn: true, tagId, label);
             }
 
-            var login = Path.Combine(homes.Home(workspace, NativeCliKind.Codex),
+            var login = Path.Combine(homes.Home(workspace, NativeCliKind.Codex, accountId),
                 NativeCliAccountHomes.LoginFileName(NativeCliKind.Codex));
             var lastWrite = File.GetLastWriteTimeUtc(login);
             var now = DateTimeOffset.UtcNow;
             if (account.Snapshot is { } cached && cached.LastWrite == lastWrite &&
                 (!refresh || cached.CachedAt >= requested) && now - cached.CachedAt < TimeSpan.FromMinutes(1) &&
                 !cached.Report.Windows.Any(w => w.ResetsAt <= now))
-                return cached.Report;
+            {
+                if (subscriptionId is not null && providerKey is not null && cached.Report.Windows.Count > 0)
+                    loadBalancer?.UpdateQuota(workspace, subscriptionId, providerKey, cached.Report.Windows);
+                return Tag(cached.Report, tagId, label);
+            }
 
             account.Snapshot = null;
-            var response = await appServer.ReadRateLimitsAsync(workspace, ct);
+            var response = await appServer.ReadRateLimitsAsync(workspace, ct, accountId);
             var observedAt = DateTimeOffset.UtcNow;
             var report = ParseReport(response, observedAt, ReadSubscriptionUntil(login));
-            if (!homes.HasLogin(workspace, NativeCliKind.Codex) || File.GetLastWriteTimeUtc(login) != lastWrite)
+            if (!homes.HasLogin(workspace, NativeCliKind.Codex, accountId) || File.GetLastWriteTimeUtc(login) != lastWrite)
                 return WorkspaceQuotaReport.Empty;
             account.Snapshot = new(lastWrite, observedAt, report);
-            return report;
+            if (subscriptionId is not null && providerKey is not null && report.Windows.Count > 0)
+                loadBalancer?.UpdateQuota(workspace, subscriptionId, providerKey, report.Windows);
+            return Tag(report, tagId, label);
         }
         catch (InvalidOperationException) when (!ct.IsCancellationRequested)
         {
-            return WorkspaceQuotaReport.Missing("codex", "Codex did not answer the usage check");
+            return WorkspaceQuotaReport.Missing("codex", "Codex did not answer the usage check", false, tagId, label);
         }
         finally
         {
             account.Gate.Release();
         }
     }
+
+    private static WorkspaceQuotaReport Tag(WorkspaceQuotaReport report, string? accountId, string? label) =>
+        accountId is null ? report : new(
+            report.Windows.Select(w => w with { AccountId = accountId, AccountLabel = label }).ToArray(),
+            report.Notes.Select(n => n with { AccountId = accountId, AccountLabel = label }).ToArray(),
+            report.Issue is null ? null : report.Issue with { AccountId = accountId, AccountLabel = label });
 
     /// <summary>Windows, plan, credit balance and reset credits from <c>account/rateLimits/read</c>.</summary>
     internal static WorkspaceQuotaReport ParseReport(JsonElement response, DateTimeOffset observedAt, DateTimeOffset? subscriptionUntil = null)

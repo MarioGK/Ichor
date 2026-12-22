@@ -21,24 +21,63 @@ public static class NoeNativeAgentsServiceCollectionExtensions
         services.TryAddSingleton<INoeModelClient, UnavailableModelClient>();
         services.TryAddSingleton(new NoeAgentSessionStore(Path.Combine(dataDirectory, "agents")));
         services.TryAddSingleton<Providers.NativeCliAccountHomes>();
-        services.TryAddSingleton(sp => new Providers.ClaudeUsageProbe(
-            sp.GetRequiredService<Providers.NativeCliAccountHomes>(), handler: null, sp.GetService<TimeProvider>(),
-            new Providers.ClaudeSignInRenewal(sp.GetRequiredService<Providers.NativeCliAccountHomes>(),
-                sp.GetService<Providers.NativeCliOptions>()).RenewAsync));
+        services.TryAddSingleton(sp =>
+        {
+            var lb = new Providers.NoeAccountLoadBalancer(sp.GetService<TimeProvider>());
+            lb.RefreshQuotaAsync = async (workspace, ct) =>
+            {
+                var readers = sp.GetServices<IWorkspaceRateLimits>().ToArray();
+                if (readers.Length == 0) return;
+                await Task.WhenAll(readers.Select(async r =>
+                {
+                    try { await r.ReadReportAsync(workspace, false, ct).ConfigureAwait(false); }
+                    catch (Exception ex) when (ex is not OutOfMemoryException) { }
+                })).ConfigureAwait(false);
+            };
+            return lb;
+        });
+        services.TryAddSingleton<IAccountPoolStatusProvider>(sp => sp.GetRequiredService<Providers.NoeAccountLoadBalancer>());
+        services.AddSingleton<Action<WorkspaceId, Contracts.Ui.TeamSubscriptionKind, string>>(sp => (workspace, kind, accountId) =>
+        {
+            var cli = kind switch
+            {
+                Contracts.Ui.TeamSubscriptionKind.CodexCli => Providers.NativeCliKind.Codex,
+                Contracts.Ui.TeamSubscriptionKind.ClaudeCodeCli => Providers.NativeCliKind.ClaudeCode,
+                Contracts.Ui.TeamSubscriptionKind.AntigravityCli => Providers.NativeCliKind.Antigravity,
+                Contracts.Ui.TeamSubscriptionKind.OpenCodeCli => Providers.NativeCliKind.OpenCode,
+                _ => (Providers.NativeCliKind?)null
+            };
+            if (cli is { } c)
+                sp.GetRequiredService<Providers.NativeCliAccountHomes>().DeleteAccountHome(workspace, c, accountId);
+        });
+        services.TryAddSingleton(sp =>
+        {
+            var renewal = new Providers.ClaudeSignInRenewal(sp.GetRequiredService<Providers.NativeCliAccountHomes>(),
+                sp.GetService<Providers.NativeCliOptions>());
+            return new Providers.ClaudeUsageProbe(
+                sp.GetRequiredService<Providers.NativeCliAccountHomes>(), handler: null, sp.GetService<TimeProvider>(),
+                (ws, acc, ct) => renewal.RenewAsync(ws, acc, ct));
+        });
         services.TryAddSingleton(sp => new Providers.ClaudeWorkspaceRateLimits(
             sp.GetRequiredService<Providers.NativeCliAccountHomes>(), sp.GetService<TimeProvider>(),
-            sp.GetRequiredService<Providers.ClaudeUsageProbe>()));
+            sp.GetRequiredService<Providers.ClaudeUsageProbe>(), sp.GetService<INoeTeamSubscriptionService>(),
+            sp.GetService<Providers.NoeAccountLoadBalancer>()));
         services.AddSingleton<IWorkspaceRateLimits>(sp => sp.GetRequiredService<Providers.ClaudeWorkspaceRateLimits>());
         services.TryAddSingleton<IWorkspaceCliLogin, Providers.WorkspaceCliLogin>();
         services.TryAddSingleton<IOpenCodeModelDiscovery, Providers.OpenCodeModelDiscovery>();
         services.TryAddSingleton<Providers.CodexModelDiscovery>();
         services.TryAddSingleton<ICodexModelDiscovery>(sp => sp.GetRequiredService<Providers.CodexModelDiscovery>());
-        services.TryAddEnumerable(ServiceDescriptor.Singleton<IWorkspaceRateLimits, Providers.CodexWorkspaceRateLimits>());
+        services.TryAddEnumerable(ServiceDescriptor.Singleton<IWorkspaceRateLimits, Providers.CodexWorkspaceRateLimits>(
+            sp => new Providers.CodexWorkspaceRateLimits(sp.GetRequiredService<Providers.NativeCliAccountHomes>(),
+                sp.GetRequiredService<Providers.CodexModelDiscovery>(), sp.GetService<INoeTeamSubscriptionService>(),
+                sp.GetService<Providers.NoeAccountLoadBalancer>())));
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IWorkspaceRateLimits, Providers.AntigravityWorkspaceRateLimits>(
             sp => new Providers.AntigravityWorkspaceRateLimits(sp.GetRequiredService<Providers.NativeCliAccountHomes>(),
-                sp.GetService<Providers.NativeCliOptions>(), sp.GetService<ILogger<Providers.AntigravityWorkspaceRateLimits>>())));
+                sp.GetService<Providers.NativeCliOptions>(), sp.GetService<ILogger<Providers.AntigravityWorkspaceRateLimits>>(),
+                sp.GetService<INoeTeamSubscriptionService>(), sp.GetService<Providers.NoeAccountLoadBalancer>())));
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IWorkspaceRateLimits, Providers.GlmWorkspaceRateLimits>(
-            sp => new Providers.GlmWorkspaceRateLimits(sp.GetService<INoeTeamSubscriptionService>())));
+            sp => new Providers.GlmWorkspaceRateLimits(sp.GetService<INoeTeamSubscriptionService>(),
+                sp.GetService<Providers.NoeAccountLoadBalancer>())));
         services.TryAddSingleton(new NoeCompactionOptions());
         services.TryAddSingleton<NoeAgentTools>();
         services.TryAddSingleton<NoeAgentCompactor>();
