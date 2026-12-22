@@ -742,7 +742,7 @@ public partial class VoiceComposer
     [JSInvokable]
     public int BeginImagePaste(int count)
     {
-        if (!IsCurrent || _recording || _sending || count <= 0)
+        if (!IsCurrent || _recording || count <= 0)
             return 0;
         if (_pastingImages)
         {
@@ -762,7 +762,7 @@ public partial class VoiceComposer
     }
 
     [JSInvokable]
-    public void AddPastedImage(NoePastedImage image)
+    public async Task AddPastedImage(NoePastedImage image)
     {
         if (!IsCurrent || !_pastingImages)
             return;
@@ -779,7 +779,7 @@ public partial class VoiceComposer
 
         _attachments.Add(ToAttachment(image));
         StateHasChanged();
-        _ = SaveImagesAsync();
+        await SaveImagesAsync();
     }
 
     private string? _imageThread;

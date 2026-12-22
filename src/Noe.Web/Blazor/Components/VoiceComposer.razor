@@ -5,7 +5,7 @@
    @repos, $skills), the controls menu (a bottom sheet on phones) and a recording strip with a live level. *@
 <form class="noe-vcomposer"
       data-noe-composer
-      data-can-type="@(!_sending && !_recording && !_savingModel ? "true" : "false")"
+      data-can-type="@(!_pastingImages && !_sending && !_recording && !_savingModel ? "true" : "false")"
       data-has-attachments="@(_attachments.Count > 0 ? "true" : "false")"
       data-composer-surface="floating"
       data-recording="@(_recording ? "true" : "false")"
