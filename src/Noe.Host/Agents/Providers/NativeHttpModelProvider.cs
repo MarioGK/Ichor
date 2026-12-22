@@ -496,6 +496,7 @@ public static class NoeModelClientServiceCollectionExtensions
     /// workspace-scoped <see cref="CodexCliModelClient"/> and <see cref="ClaudeCodeCliModelClient"/>. CLI
     /// executables default to <c>codex</c> and <c>claude</c> on the host <c>PATH</c>; <c>NOE_CODEX_EXECUTABLE</c> and
     /// <c>NOE_CLAUDE_EXECUTABLE</c> or a registered <see cref="NativeCliOptions"/> override them.
+    /// <c>NOE_CLI_MAX_PROCESSES</c> sets how many processes of each CLI may run at once.
     /// </summary>
     public static IServiceCollection AddNoeModelClients(this IServiceCollection services)
     {
@@ -506,6 +507,9 @@ public static class NoeModelClientServiceCollectionExtensions
             AntigravityExecutable = Environment.GetEnvironmentVariable("NOE_ANTIGRAVITY_EXECUTABLE") is { Length: > 0 } agy ? agy : "agy",
             CodexExecutable = Environment.GetEnvironmentVariable("NOE_CODEX_EXECUTABLE") is { Length: > 0 } codex ? codex : "codex",
             ClaudeExecutable = Environment.GetEnvironmentVariable("NOE_CLAUDE_EXECUTABLE") is { Length: > 0 } claude ? claude : "claude",
+            MaxConcurrentProcesses = int.TryParse(Environment.GetEnvironmentVariable("NOE_CLI_MAX_PROCESSES"),
+                System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var processes) && processes > 0
+                ? processes : NativeCliOptions.DefaultMaxConcurrentProcesses,
         });
         services.TryAddSingleton<INoeModelClient>(sp =>
         {

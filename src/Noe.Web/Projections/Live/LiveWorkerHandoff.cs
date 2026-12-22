@@ -8,6 +8,7 @@ internal static class LiveWorkerHandoff
 {
     private const int ContextMessages = 4;
     private const int ContextMessageChars = 1_500;
+    private const int ResultReports = 12;
     private const int ResultChars = 4_000;
     internal const string ResultKind = "worker_result";
 
@@ -49,7 +50,7 @@ internal static class LiveWorkerHandoff
                   AND NOT EXISTS(SELECT 1 FROM app_pending_dispatches pending WHERE pending.message_id=previous.message_id)
               ), 0)
             ORDER BY result.seq DESC LIMIT $4
-            """, r => r.GetString(0), parent.Workspace.Value, parent.Id.Value, currentBlock, ResultKind, ContextMessages));
+            """, r => r.GetString(0), parent.Workspace.Value, parent.Id.Value, currentBlock, ResultKind, ResultReports));
         if (results.Count == 0) return prompt;
         results.Reverse();
         return $"""
@@ -92,19 +93,28 @@ internal static class LiveWorkerHandoff
         if (state == "finished" && parent.Kind == ThreadKind.Bot &&
             db.Number("SELECT count(*) FROM sqlite_schema WHERE type='table' AND name='app_work_items'") == 1)
         {
-            // Match the native delegation receipt to its original parent turn.
+            // Match the native delegation receipt (delegation-<message>-<slot>) to its original parent turn.
             // Manually created workers have no receipt and only publish a report.
+            // Workers of one mission wake the bot once, when no sibling is running or about to start.
             db.Execute("""
                 INSERT INTO app_worker_resumes(report_id,source_id)
                 SELECT $4,m.message_id
                 FROM app_work_items w JOIN app_messages m
                   ON m.workspace_id=w.workspace_id AND m.thread_id=w.bot_thread_id
-                 AND m.message_id=substr(w.work_item_id,length('delegation-')+1,
-                      length(w.work_item_id)-length('delegation-')-2)
-                 AND w.work_item_id GLOB 'delegation-?*-[1-3]'
+                 AND (w.work_item_id GLOB 'delegation-?*-[1-9]' AND
+                        m.message_id=substr(w.work_item_id,length('delegation-')+1,length(w.work_item_id)-length('delegation-')-2)
+                   OR w.work_item_id GLOB 'delegation-?*-[1-9][0-9]' AND
+                        m.message_id=substr(w.work_item_id,length('delegation-')+1,length(w.work_item_id)-length('delegation-')-3))
                 WHERE w.workspace_id=$0 AND w.project_id=$1 AND w.worker_thread_id=$2 AND w.bot_thread_id=$3
                   AND w.status='Running'
                   AND m.role='user' AND m.status='complete' AND m.kind!='aside' AND m.author_id IS NOT NULL
+                  AND NOT EXISTS(SELECT 1 FROM app_work_items s
+                    WHERE s.workspace_id=w.workspace_id AND s.project_id=w.project_id AND s.mission_id=w.mission_id
+                      AND s.work_item_id!=w.work_item_id AND (s.status='Running' AND s.worker_thread_id IS NOT NULL
+                        OR s.status='Queued' AND s.auto_spawn=1 AND s.worker_thread_id IS NULL
+                          AND NOT EXISTS(SELECT 1 FROM json_each(s.depends_on_json) d
+                            LEFT JOIN app_work_items p ON p.work_item_id=d.value
+                            WHERE d.value!=w.work_item_id AND p.status IS NOT 'Done')))
                   AND NOT EXISTS(SELECT 1 FROM app_messages stop
                     WHERE stop.workspace_id=m.workspace_id AND stop.thread_id=m.thread_id
                       AND stop.seq > m.seq AND stop.kind='cancelled')

@@ -49,12 +49,29 @@ public sealed partial class NoeToolCatalog
         if (services.GetService<INoeWorkboardService>() is WorkboardOrchestrationService workboard)
         {
             if (context.Command is { } command)
-                yield return new("mission.plan", "Create this request's numbered mission from a heading and newline-separated steps. Returns the existing mission on retries. Use workboard.list first.",
+                yield return new("mission.plan", $"""
+                    Create this request's numbered mission. Send title and steps. Steps go to workers by default, and all steps
+                    without prerequisites start at once, so list independent work as separate steps. after holds the numbers of
+                    earlier steps that must finish first; those steps then start by themselves. Give a worker a self-contained goal
+                    and files no other worker edits. Set owner to bot only for steps you will do in this turn. Up to
+                    {LiveBotDelegation.MaxTasks} workers per turn. Without delegation, send plan: a heading line, then one step per line.
+                    Returns the existing mission on retries. Use workboard.list first.
+                    """,
                     """
-                    {"type":"object","properties":{"plan":{"type":"string","minLength":1,"maxLength":4000}},"required":["plan"],"additionalProperties":false}
+                    {"type":"object","properties":{"title":{"type":"string","minLength":1,"maxLength":120},"steps":{"type":"array","minItems":1,"maxItems":24,"items":{"type":"object","properties":{"title":{"type":"string","minLength":1,"maxLength":120},"goal":{"type":"string","minLength":1,"maxLength":8000},"after":{"type":"array","items":{"type":"integer","minimum":1}},"owner":{"type":"string","enum":["worker","bot"]}},"required":["title"],"additionalProperties":false}},"plan":{"type":"string","minLength":1,"maxLength":4000}},"additionalProperties":false}
                     """, true, async (viewer, args, ct) =>
-                        await workboard.EnsureChatMissionAsync(viewer, context.Project, context.Thread,
-                            command.Value, ProjectText(args, "plan", 4000), ct));
+                    {
+                        var steps = args.TryGetProperty("steps", out var planned)
+                            ? await (context.Delegation ?? throw new LiveCommandException("delegation_unavailable", 403))
+                                .PlanAsync(ProjectText(args, "title", 120), PlannedSteps(planned), ct)
+                            : await workboard.EnsureChatMissionAsync(viewer, context.Project, context.Thread,
+                                command.Value, ProjectText(args, "plan", 4000), ct);
+                        // Leave goals out. A long plan must not fail on the response limit after its workers started.
+                        return steps.Select(step => new
+                        {
+                            step.WorkItemId, step = step.StepOrder, step.Title, step.Status, step.WorkerThreadId, step.DependsOnWorkItemIds
+                        });
+                    });
             yield return new("mission.step.update", "Update an unassigned checklist step with the actual result. Supply proof for a completed step. Use worker reporting for delegated steps.",
                 """
                 {"type":"object","properties":{"id":{"type":"string","maxLength":256},"status":{"type":"string","enum":["running","done","failed"]},"evidence":{"type":"string","maxLength":2000}},"required":["id","status","evidence"],"additionalProperties":false}
@@ -69,7 +86,8 @@ public sealed partial class NoeToolCatalog
                     };
                     var evidence = ProjectText(args, "evidence", 2000);
                     return await workboard.UpdateBotStepAsync(viewer, context.Project, ProjectText(args, "id", 256),
-                        new(Status: status, ProofSummary: evidence), ct);
+                        new(Status: status, ProofSummary: evidence,
+                            LiveStatusLine: evidence.Length <= 500 ? evidence : evidence[..499] + "…"), ct);
                 });
         }
         yield return new("bot.soul", "Read the current project's bot instructions and rules.", empty, false,
@@ -103,6 +121,17 @@ public sealed partial class NoeToolCatalog
                     }, viewer.WorkspaceId.Value, context.Project.Value)));
             });
     }
+
+    private static List<(string Title, string Goal, IReadOnlyList<int> After, bool Worker)> PlannedSteps(JsonElement steps) =>
+        // The catalog has validated the array against the operation's schema.
+        steps.EnumerateArray().Select(step =>
+        {
+            var title = ProjectText(step, "title", 120);
+            return (title, step.TryGetProperty("goal", out _) ? ProjectText(step, "goal", 8000) : title,
+                (IReadOnlyList<int>)(step.TryGetProperty("after", out var after)
+                    ? after.EnumerateArray().Select(n => n.TryGetInt32(out var number) ? number : 0).Distinct().ToArray() : []),
+                !step.TryGetProperty("owner", out var owner) || owner.GetString() != "bot");
+        }).ToList();
 
     private static string ProjectText(JsonElement arguments, string key, int maximumLength) =>
         arguments.TryGetProperty(key, out var property) && property.ValueKind == JsonValueKind.String &&

@@ -1,7 +1,8 @@
 @* Live Mission Checklist (numbered steps, no columns): slim sticky progress header (list-checks icon, title, x/y done, worker /
    needs-you chips with their icons that wrap instead of truncating, BbProgress) + expandable / dockable panel with numbered
-   Missions (status badge with its icon), live 1-line worker heartbeats, flat Up Next todos, collapsed Completed and an icon
-   empty state. side-pane.css *@
+   Missions (status badge with its icon), live 1-line worker heartbeats, what each waiting step waits for, standalone work
+   running now, flat Up Next todos, collapsed Completed and an icon empty state. The overall bar is left out while one open
+   mission already shows the same progress. side-pane.css *@
 <section class="noe-checklist @(Docked ? "noe-checklist--docked" : null)" data-noe-checklist data-expanded="@(_expanded ? "true" : "false")"
          aria-labelledby="noe-checklist-title-@_instanceId">
     <header class="noe-checklist__head">
@@ -51,8 +52,11 @@
                 <BbTooltipContent Class="noe-sidepane__tip">@(Docked ? "Undock checklist" : "Dock to the right panel")</BbTooltipContent>
             </BbTooltip>
         }
-        <BbProgress Value="View.ProgressPercent" Class="noe-checklist__progress" IndicatorClass="noe-checklist__bar"
-                    aria-label="Checklist progress" aria-valuetext="@(View.TotalCount > 0 ? View.Summary : "No tasks yet")" />
+        @if (!_expanded || View.Missions.Count != 1 || View.Missions[0].Total != View.TotalCount)
+        {
+            <BbProgress Value="View.ProgressPercent" Class="noe-checklist__progress" IndicatorClass="noe-checklist__bar"
+                        aria-label="Checklist progress" aria-valuetext="@(View.TotalCount > 0 ? View.Summary : "No tasks yet")" />
+        }
     </header>
 
     @if (_expanded)
@@ -106,7 +110,7 @@
                                 <span class="noe-mission__title">@mission.Title</span>
                                 <span class="noe-mission__meta">
                                     <span class="noe-sr-only">@status,</span>
-                                    <span class="noe-mission__pct noe-num">@mission.ProgressPercent% complete</span>
+                                    <span class="noe-mission__left noe-num">@mission.Remaining</span>
                                 </span>
                                 <NoeIcon Name="chevron-down" Size="NoeSize.Xs" Class="noe-checklist__chevron noe-mission__chevron" />
                             </button>
@@ -130,7 +134,8 @@
                                 var number = i + 1;
                                 if (step.Status == WorkItemStatus.Done && !showDone)
                                     continue;
-                                <ChecklistStep Item="step" @key="step.WorkItemId" Number="number" IsCurrent="@(step == current)" ProjectSlug="@Slug" OnApprove="Approval" Now="Now" />
+                                <ChecklistStep Item="step" @key="step.WorkItemId" Number="number" IsCurrent="@(step == current)" ProjectSlug="@Slug" OnApprove="Approval" OnStart="Start" Now="Now"
+                                               WaitingFor="@NoeMissionChecklist.WaitingFor(step, mission.Steps)" />
                             }
                         </ol>
                         @if (hiddenDone > 0)
@@ -144,6 +149,20 @@
                 </article>
             }
 
+            @if (View.WorkingNow.Count > 0)
+            {
+                <section class="noe-upnext noe-workingnow" aria-labelledby="noe-workingnow-title-@_instanceId">
+                    <h3 id="noe-workingnow-title-@_instanceId" class="noe-upnext__title noe-sp-sectiontitle"><NoeIcon Name="activity" Size="NoeSize.Xs" />Working now
+                        <BbBadge Variant="BadgeVariant.Secondary" Class="noe-sp-count noe-num">@View.WorkingNow.Count</BbBadge></h3>
+                    <ul class="noe-upnext__list" role="list">
+                        @foreach (var item in View.WorkingNow)
+                        {
+                            <ChecklistStep Item="item" ProjectSlug="@Slug" Now="Now" @key="item.WorkItemId" />
+                        }
+                    </ul>
+                </section>
+            }
+
             @if (View.UpNext.Count > 0)
             {
                 <section class="noe-upnext" aria-labelledby="noe-upnext-title-@_instanceId">
@@ -152,7 +171,8 @@
                     <ul class="noe-upnext__list" role="list">
                         @foreach (var item in View.UpNext)
                         {
-                            <ChecklistStep Item="item" ProjectSlug="@Slug" OnApprove="Approval" Now="Now" @key="item.WorkItemId" />
+                            <ChecklistStep Item="item" ProjectSlug="@Slug" OnApprove="Approval" OnStart="Start" Now="Now" @key="item.WorkItemId"
+                                           WaitingFor="@NoeMissionChecklist.WaitingFor(item, [])" />
                         }
                     </ul>
                 </section>
@@ -206,6 +226,8 @@
     private string Slug => Showcase ? string.Empty : Source?.ProjectSlug ?? State.FocusedProject?.Slug ?? string.Empty;
 
     private EventCallback<WorkItemSummary> Approval => Showcase ? default : EventCallback.Factory.Create<WorkItemSummary>(this, ApproveAsync);
+
+    private EventCallback<WorkItemSummary> Start => Showcase ? default : EventCallback.Factory.Create<WorkItemSummary>(this, StartAsync);
 
     private DateTimeOffset Now => Clock ?? DateTimeOffset.UtcNow;
 
@@ -264,4 +286,7 @@
 
     private Task ApproveAsync(WorkItemSummary item) =>
         Showcase ? Task.CompletedTask : State.ApproveWorkItemAsync(item.WorkItemId);
+
+    private Task StartAsync(WorkItemSummary item) =>
+        Showcase ? Task.CompletedTask : State.StartWorkItemAsync(item.WorkItemId);
 }

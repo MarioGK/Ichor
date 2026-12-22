@@ -974,6 +974,28 @@ public sealed partial class NoeAppState : IAsyncDisposable
         return await UpdateWorkItemStatusAsync(workItemId, WorkItemStatus.Queued, ct).ConfigureAwait(false);
     }
 
+    /// <summary>Hand a planned step to a worker, or retry a failed one with a fresh worker.</summary>
+    public async Task<bool> StartWorkItemAsync(string workItemId, CancellationToken ct = default)
+    {
+        if (Viewer is not { } viewer || Svc<INoeWorkboardService>() is not { } workboard)
+            return false;
+
+        var started = false;
+        string? error = null;
+        try
+        {
+            started = await workboard.SpawnWorkerForWorkItemAsync(viewer, workItemId, ct).ConfigureAwait(false)
+                is { Status: WorkItemStatus.Running };
+        }
+        catch (LiveCommandException ex) { error = FormatWorkItemError(ex.Message); }
+        catch (InvalidOperationException ex) { error = ex.Message; }
+
+        await RefreshWorkboardAfterMutationAsync(viewer, workboard, ct).ConfigureAwait(false);
+        if (error is not null)
+            ShowToast("error", "Could not start worker", error);
+        return started;
+    }
+
     public Task<bool> SetWorkItemDoneAsync(string workItemId, bool done, CancellationToken ct = default) =>
         UpdateWorkItemStatusAsync(workItemId, done ? WorkItemStatus.Done : WorkItemStatus.Inbox, ct);
 
@@ -1704,6 +1726,12 @@ public sealed partial class NoeAppState : IAsyncDisposable
                 updated = updated with { Status = status };
             if (Str(payload, "title") is { } title)
                 updated = updated with { Title = title };
+            // Worker activity arrives as a full item, so its heartbeat and result travel with it.
+            if (payload.TryGetProperty("lastHeartbeatAt", out var beat) && beat.ValueKind == JsonValueKind.String &&
+                beat.TryGetDateTimeOffset(out var beatAt))
+                updated = updated with { LastHeartbeatAt = beatAt };
+            if (Str(payload, "proofSummary") is { } proof)
+                updated = updated with { ProofSummary = proof };
             if (payload.TryGetProperty("revision", out var rev) && rev.TryGetInt64(out var revision))
                 updated = updated with { Revision = revision };
             if (ThreadId.TryParse(Str(payload, "workerThreadId"), out var worker))

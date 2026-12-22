@@ -18,7 +18,7 @@ internal sealed class LiveTranscriptRecorder(SqliteLiveWorkspaceStore store, ISe
     internal Task<CommittedWorker?> CompleteAssistantMessageAsync(string threadId, string messageId, string? markdown = null, CancellationToken ct = default) =>
         RecordAsync(threadId, messageId, markdown, "assistant", "Assistant", true, ct, turn: messageId);
 
-    public Task RecordToolAsync(string threadId, string toolName, string summary, CancellationToken ct = default) =>
+    internal Task<CommittedWorker?> RecordToolAsync(string threadId, string toolName, string summary, CancellationToken ct = default) =>
         RecordAsync(threadId, LiveWorkspaceMutator.Id("tool"), summary, "tool", toolName, true, ct);
 
     internal Task<CommittedWorker?> RecordErrorAsync(string threadId, string error, CancellationToken ct = default, string? turn = null) =>
@@ -46,6 +46,18 @@ internal sealed class LiveTranscriptRecorder(SqliteLiveWorkspaceStore store, ISe
     }
 
     internal sealed record CommittedWorker(WorkspaceId Workspace, List<LiveWorkboardStore.Change> Changes);
+
+    /// <summary>The checklist line for a tool event. Finished tools keep the line of the step they belong to.</summary>
+    internal static string? Activity(string tool, string? summary) => summary is "Completed" or "Failed" ? null : tool switch
+    {
+        "read_file" => "Reading files",
+        "list_files" => "Browsing the project",
+        "search" => "Searching the code",
+        "write_file" or "edit_file" => "Editing files",
+        "search_tool" or "explain_tool" or "execute_tool" => "Using Noe tools",
+        "Noe" => "Thinking",
+        _ => $"Running {tool}"
+    };
 
     private async Task<CommittedWorker?> RecordAsync(string threadId, string messageId, string? content, string kind, string author, bool final, CancellationToken ct,
         string? turn = null)
@@ -105,6 +117,10 @@ internal sealed class LiveTranscriptRecorder(SqliteLiveWorkspaceStore store, ISe
                         cancelled: kind == "cancelled");
                     if (changes.Count > 0) committedWorker = new(t.Workspace, changes);
                 }
+                else if (changed && kind == "tool" && (t.Kind is ThreadKind.Specialist or ThreadKind.Subagent) &&
+                    Activity(author, content) is { } activity &&
+                    LiveWorkboardStore.RecordActivity(db, t, activity, now) is { } active)
+                    committedWorker = new(t.Workspace, [new(active)]);
                 return (t, now, seq, full, status, fresh, changed, interrupted, workerResult, committedWorker);
             });
             if (result.changed && final && (result.workerResult is not null || result.t.Kind == ThreadKind.Bot))

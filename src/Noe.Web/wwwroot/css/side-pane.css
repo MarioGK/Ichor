@@ -438,7 +438,6 @@
 .noe-mission .noe-mission__status { flex: none; }
 
 .noe-mission__meta { color: var(--noe-text-faint); }
-.noe-mission .noe-mission__pct::before { content: none; }
 
 /* Status badges (BbBadge): one shape, tinted with the Noe status tokens so they match the ring, segments and markers. */
 .noe-mstep__status,
@@ -475,9 +474,10 @@
 .noe-soulpanel .noe-routine__learn { --noe-badge-tone: var(--noe-accent-mint); }
 
 :is(.noe-mstep__status, .noe-mission__status):is([data-state="todo"], [data-state="archived"]) {
-  border-color: var(--noe-border-strong);
+  border-color: transparent;
   background: transparent;
-  color: var(--noe-text-muted);
+  color: var(--noe-text-faint);
+  font-weight: 500;
 }
 
 /* Step rows: [status icon] [number + title / detail rows] [status badge] [jump]. */
@@ -507,7 +507,7 @@
 .noe-mstep__icon[data-state="failed"] { color: var(--noe-status-failed); }
 
 /* Detail rows (worker heartbeat cpu, needs-you hand, failure, evidence shield-check) lead with a small icon. */
-.noe-mstep :is(.noe-mstep__reason, .noe-mstep__failed, .noe-mstep__proof) {
+.noe-mstep :is(.noe-mstep__reason, .noe-mstep__failed, .noe-mstep__proof, .noe-mstep__waiting) {
   display: flex;
   align-items: flex-start;
   gap: var(--noe-space-1-5);
@@ -515,8 +515,12 @@
 
 .noe-mstep .noe-mstep__rowicon { flex: none; margin-top: 2px; color: var(--noe-text-faint); }
 .noe-mstep__heartbeat .noe-mstep__rowicon { margin-top: 0; color: var(--noe-status-working); }
+.noe-mstep__waiting { color: var(--noe-text-muted); font-size: var(--noe-text-xs); line-height: 1.45; }
+
+/* A worker that has been silent for a while: the row turns to the waiting colour. */
+.noe-mstep__heartbeat[data-stale] :is(.noe-mstep__rowicon, .noe-mstep__ago) { color: var(--noe-status-waiting); }
 .noe-mstep__needs .noe-mstep__rowicon { color: var(--noe-needs-you); }
-.noe-mstep__failed .noe-mstep__rowicon { color: var(--noe-status-failed); }
+.noe-mstep .noe-mstep__failed .noe-mstep__rowicon { color: var(--noe-status-failed); }
 .noe-mstep__proof .noe-mstep__rowicon { color: var(--noe-verified); }
 
 .noe-mission__doneicon { color: var(--noe-verified); }
@@ -539,11 +543,33 @@
   .noe-checklist .noe-mission__donecollapsed { min-height: 44px; }
 }
 
-/* Phones: the badge moves under the title instead of squeezing it. */
+/* Phones: the icon and detail row carry the status, so the badge does not take a row of its own. */
 @media (max-width: 480px) {
   .noe-mstep { grid-template-columns: 20px minmax(0, 1fr) auto; }
-  .noe-mstep .noe-mstep__status { grid-column: 2; grid-row: 2; justify-self: start; margin-top: var(--noe-space-1-5); }
+  .noe-mstep .noe-mstep__status:is([data-state="needs-you"], [data-state="failed"]) { display: none; }
   .noe-mstep .noe-mstep__jump { grid-column: 3; grid-row: 1; }
+}
+
+/* The status icon and the live row already say running, waiting, to do or done. Those badges stay for screen readers
+   only, so a long list of parallel steps reads as titles and activity. Needs you and Failed keep a visible badge. */
+.noe-mstep .noe-mstep__status:not([data-state="needs-you"], [data-state="failed"]) {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  border: 0;
+}
+
+/* Detail rows line up with the step title, not with its number. */
+.noe-mission .noe-mstep__main > :not(.noe-mstep__line) { margin-left: 26px; }
+
+/* In a narrow pane the counts under the title carry the status, and the title gets the width. */
+.noe-checklist__panel { container-type: inline-size; }
+@container (max-width: 520px) {
+  .noe-mission .noe-mission__status { display: none; }
 }
 
 /* ------------------------------------------------------------------ Soul & Rules · Routines & Skills */

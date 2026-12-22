@@ -30,7 +30,7 @@ public sealed class MissionChecklistBehaviorTests
         new(Project, "noe", SeededIds.ThreadNoeBot, [], items, 10, null);
 
     private static WorkboardSnapshot ReleasePlan() => Board(
-        Item("publish", WorkItemStatus.Running, "docs", 20),
+        Item("publish", WorkItemStatus.Running, "docs", 20) with { WorkerThreadId = new ThreadId("thr-publish") },
         Item("deploy", WorkItemStatus.Queued, "release", 30),
         Item("draft", WorkItemStatus.Done, "docs", 10) with { UpdatedAt = Now.AddMinutes(-2) },
         Item("review", WorkItemStatus.NeedsYou, "release", 20),
@@ -103,6 +103,69 @@ public sealed class MissionChecklistBehaviorTests
         Assert.Equal(["review", "deploy", "publish", "notify", "announce"], RowIds(html));
         Assert.DoesNotContain("obsolete", html);
         Assert.DoesNotMatch("(?i)kanban|board__column|noe-column|data-(?:noe-)?column|role=\"columnheader\"", html);
+    }
+
+    [Fact]
+    public async Task Drawer_SeparatesRunningWorkFromUpNextAndCountsOnlyRealWorkers()
+    {
+        var html = await RenderDrawerAsync(Board(
+            Item("inspect", WorkItemStatus.Running, "fix", 1),
+            Item("paste", WorkItemStatus.Running) with { WorkerThreadId = new ThreadId("thr-paste"), LastHeartbeatAt = Now.AddMinutes(-11) },
+            Item("dates", WorkItemStatus.Running) with { WorkerThreadId = new ThreadId("thr-dates"), LastHeartbeatAt = Now.AddMinutes(-1) },
+            Item("later", WorkItemStatus.Inbox)));
+
+        var working = Regex.Match(html, """<section class="noe-upnext noe-workingnow".*?</section>""", RegexOptions.Singleline).Value;
+        Assert.Contains("Working now", working);
+        Assert.Equal(["paste", "dates"], RowIds(working));
+        Assert.Single(Regex.Matches(working, "data-stale=\"true\""));
+        Assert.Equal(["later"], RowIds(Regex.Match(html, """<section class="noe-upnext" .*?</section>""", RegexOptions.Singleline).Value));
+        // The bot runs "inspect" itself, so it is in progress without being a worker.
+        Assert.Contains("0/4 done · 2 workers active", html);
+        Assert.Contains("The project bot is on this step", html);
+        Assert.DoesNotContain("Worker starting", html.Replace(working, ""));
+    }
+
+    [Fact]
+    public async Task Drawer_ExplainsWhatWaitingStepsWaitForAndOffersToStartTheRest()
+    {
+        var html = await RenderDrawerAsync(Board(
+            Item("a", WorkItemStatus.Running, "m", 1) with { WorkerThreadId = new ThreadId("thr-a") },
+            Item("b", WorkItemStatus.Running, "m", 2) with { WorkerThreadId = new ThreadId("thr-b") },
+            Item("both", WorkItemStatus.Queued, "m", 3) with { DependsOnWorkItemIds = ["a", "b"] },
+            Item("broken", WorkItemStatus.Failed, "m", 4),
+            Item("blocked", WorkItemStatus.Queued, "m", 5) with { DependsOnWorkItemIds = ["broken"] },
+            Item("free", WorkItemStatus.Inbox, "m", 6)));
+
+        Assert.Contains("1 failed · 2 running · 2 waiting · 1 to do", html);
+        Assert.Contains("Starts after steps 1 and 2", html);
+        Assert.Contains("Blocked by step 4, which failed", html);
+        Assert.Equal(["free"], Regex.Matches(html, "aria-label=\"Start a worker for ([^\"]+)\"").Select(m => m.Groups[1].Value));
+        Assert.Matches(">Retry</button>", html);
+        // One open mission already shows the overall progress.
+        Assert.DoesNotContain("noe-checklist__progress", html);
+    }
+
+    [Fact]
+    public async Task Drawer_StartsAWorkerForThePlannedStep()
+    {
+        var step = Item("free", WorkItemStatus.Inbox, "m", 1);
+        var viewer = new ViewerContext(SeededIds.UserMario, "Mario", "mario", SeededIds.Workspace, WorkspaceRole.Owner);
+        var workboard = Substitute.For<INoeWorkboardService>();
+        workboard.SpawnWorkerForWorkItemAsync(viewer, "free", Arg.Any<CancellationToken>()).Returns(step with { Status = WorkItemStatus.Running });
+        var components = new StepActivator();
+        await using var services = new ServiceCollection().AddLogging().AddSingleton(workboard)
+            .AddSingleton<IComponentActivator>(components).AddSingleton<NoeAppState>().BuildServiceProvider();
+        var state = services.GetRequiredService<NoeAppState>();
+        state.UseViewer(viewer);
+        state.ApplyWorkboard(Board(step));
+        await using var renderer = new HtmlRenderer(services, services.GetRequiredService<ILoggerFactory>());
+        await renderer.Dispatcher.InvokeAsync(async () =>
+        {
+            await renderer.RenderComponentAsync<MissionChecklistDrawer>(DrawerParameters());
+            var row = Assert.Single(components.Steps);
+            await row.OnStart.InvokeAsync(row.Item);
+        });
+        await workboard.Received(1).SpawnWorkerForWorkItemAsync(viewer, "free", Arg.Any<CancellationToken>());
     }
 
     [Fact]

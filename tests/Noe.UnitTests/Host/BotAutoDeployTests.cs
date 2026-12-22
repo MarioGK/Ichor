@@ -10,21 +10,31 @@ namespace Noe.UnitTests.Host;
 public sealed class BotAutoDeployTests
 {
     [Fact]
-    public async Task OwnerPublishesOnlyFilesWrittenByTheRun()
+    public async Task OwnerPublishesOnlyFilesWrittenByTheRunFromItsOwnWorktree()
     {
         using var fixture = new GitFixture();
         await fixture.InitializeAsync();
-        using var publisher = Assert.IsType<BotAutoDeploy>(await fixture.BeginAsync());
+        await using var publisher = Assert.IsType<BotAutoDeploy>(await fixture.BeginAsync());
+        Assert.NotEqual(fixture.Checkout, publisher.Root);
 
-        await File.WriteAllTextAsync(Path.Combine(fixture.Checkout, "requested.txt"), "bot edit");
-        publisher.Track("requested.txt", "bot edit");
+        await Write(publisher, "requested.txt", "bot edit");
         await File.WriteAllTextAsync(Path.Combine(fixture.Checkout, "unrelated.txt"), "local edit");
 
-        string? result = await publisher.PublishAsync(default);
-        Assert.NotNull(result);
+        Assert.StartsWith("Published ", await publisher.PublishAsync(default));
         Assert.Equal("bot edit", (await fixture.GitAsync(fixture.Origin, "show", "main:requested.txt")).Trim());
         Assert.Equal("original", (await fixture.GitAsync(fixture.Origin, "show", "main:unrelated.txt")).Trim());
+        // The checkout follows main and keeps the local edit nobody asked to publish.
+        Assert.Equal("bot edit", await File.ReadAllTextAsync(Path.Combine(fixture.Checkout, "requested.txt")));
         Assert.Equal("local edit", await File.ReadAllTextAsync(Path.Combine(fixture.Checkout, "unrelated.txt")));
+
+        await publisher.DisposeAsync();
+        Assert.False(Directory.Exists(publisher.Root));
+    }
+
+    private static async Task Write(BotAutoDeploy run, string path, string content)
+    {
+        await File.WriteAllTextAsync(Path.Combine(run.Root, path), content);
+        run.Track(path, content);
     }
 
     [Fact]
@@ -45,29 +55,83 @@ public sealed class BotAutoDeployTests
         using var fixture = new GitFixture();
         await fixture.InitializeAsync();
         string before = await fixture.GitAsync(fixture.Origin, "rev-parse", "main");
-        using var publisher = Assert.IsType<BotAutoDeploy>(await fixture.BeginAsync());
+        await using var publisher = Assert.IsType<BotAutoDeploy>(await fixture.BeginAsync());
         Assert.Null(await publisher.PublishAsync(default));
-        publisher.Dispose();
+        await publisher.DisposeAsync();
+        Assert.False(Directory.Exists(publisher.Root));
         Assert.Equal(before, await fixture.GitAsync(fixture.Origin, "rev-parse", "main"));
 
         await File.WriteAllTextAsync(Path.Combine(fixture.Checkout, "unrelated.txt"), "already dirty");
-        using var paused = Assert.IsType<BotAutoDeploy>(await fixture.BeginAsync());
-        await File.WriteAllTextAsync(Path.Combine(fixture.Checkout, "requested.txt"), "new");
-        paused.Track("requested.txt", "new");
+        await using var paused = Assert.IsType<BotAutoDeploy>(await fixture.BeginAsync());
+        Assert.Equal(fixture.Checkout, paused.Root);
+        await Write(paused, "requested.txt", "new");
         Assert.Contains("paused", await paused.PublishAsync(default));
         Assert.Equal(before, await fixture.GitAsync(fixture.Origin, "rev-parse", "main"));
     }
 
     [Fact]
-    public async Task OwnerTurnsInDifferentThreadsCannotPrepareTheSameCheckoutTogether()
+    public async Task OwnerTurnsInDifferentThreadsRunTogetherAndAllPublish()
     {
         using var fixture = new GitFixture();
         await fixture.InitializeAsync();
-        using var first = Assert.IsType<BotAutoDeploy>(await fixture.BeginAsync());
-        using var deadline = new CancellationTokenSource(TimeSpan.FromMilliseconds(200));
-        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => fixture.BeginAsync(thread: "other", ct: deadline.Token));
-        first.Dispose();
-        using var next = Assert.IsType<BotAutoDeploy>(await fixture.BeginAsync(thread: "other"));
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        string[] threads = ["one", "two", "three", "four"];
+        // Every turn is open before the first one finishes.
+        var runs = await Task.WhenAll(threads.Select(async thread =>
+            Assert.IsType<BotAutoDeploy>(await fixture.BeginAsync(thread: thread, ct: deadline.Token))));
+        Assert.Equal(threads.Length, runs.Select(run => run.Root).Distinct().Count());
+        await Task.WhenAll(runs.Select((run, index) => Write(run, threads[index] + ".txt", threads[index] + "\n")));
+
+        var results = await Task.WhenAll(runs.Select(run => run.PublishAsync(deadline.Token)));
+
+        Assert.All(results, result => Assert.StartsWith("Published ", result));
+        foreach (var thread in threads)
+        {
+            Assert.Equal(thread, (await fixture.GitAsync(fixture.Origin, "show", $"main:{thread}.txt")).Trim());
+            Assert.True(File.Exists(Path.Combine(fixture.Checkout, thread + ".txt")));
+        }
+        foreach (var run in runs)
+        {
+            await run.DisposeAsync();
+            Assert.False(Directory.Exists(run.Root));
+        }
+    }
+
+    [Fact]
+    public async Task ConflictingTurnKeepsItsEditAndNeverOverwritesPublishedWork()
+    {
+        using var fixture = new GitFixture();
+        await fixture.InitializeAsync();
+        await using var first = Assert.IsType<BotAutoDeploy>(await fixture.BeginAsync(thread: "first"));
+        await using var second = Assert.IsType<BotAutoDeploy>(await fixture.BeginAsync(thread: "second"));
+        await Write(first, "requested.txt", "first");
+        await Write(second, "requested.txt", "second");
+
+        Assert.StartsWith("Published ", await first.PublishAsync(default));
+        var result = await second.PublishAsync(default);
+
+        Assert.Contains("conflicts with newer changes", result);
+        Assert.Equal("first", await fixture.GitAsync(fixture.Origin, "show", "main:requested.txt"));
+        await second.DisposeAsync();
+        Assert.Contains(second.Root, result);
+        Assert.Equal("second", await File.ReadAllTextAsync(Path.Combine(second.Root, "requested.txt")));
+    }
+
+    [Fact]
+    public async Task UnpublishedTurnLeavesItsEditsForTheNextTurnOfTheSameThreadOnly()
+    {
+        using var fixture = new GitFixture();
+        await fixture.InitializeAsync();
+        var interrupted = Assert.IsType<BotAutoDeploy>(await fixture.BeginAsync());
+        await Write(interrupted, "requested.txt", "unfinished");
+        await interrupted.DisposeAsync();
+
+        await using var next = Assert.IsType<BotAutoDeploy>(await fixture.BeginAsync());
+        Assert.Equal(interrupted.Root, next.Root);
+        Assert.Equal("unfinished", await File.ReadAllTextAsync(Path.Combine(next.Root, "requested.txt")));
+        await using var other = Assert.IsType<BotAutoDeploy>(await fixture.BeginAsync(thread: "other"));
+        await Write(other, "other.txt", "done\n");
+        Assert.StartsWith("Published ", await other.PublishAsync(default));
     }
 
     internal sealed class GitFixture : IDisposable

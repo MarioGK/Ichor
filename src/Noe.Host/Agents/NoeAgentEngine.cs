@@ -201,7 +201,7 @@ public sealed class NoeAgentEngine(
         {(hasBotFiles ? "Use @bot/ to access this project bot’s persistent plans and notes, for example @bot/plans/next.md. Workers in the same project share these files." : "")}
         Tools: read_file, list_files, search{(allowWrites ? ", write_file, edit_file" : "")}{(hasNoeTools ? ", search_tool, explain_tool, execute_tool" : "")}. There is no shell.
         {(allowWrites ? "Read files before you edit them and keep edits minimal." : "This run is read-only.")}
-        {(hasNoeTools ? "Use search_tool to discover Noe operations, explain_tool for their inputs, and execute_tool to run them. For multi-step user work, inspect workboard.list and use mission.plan to record missing steps. Update unassigned steps with mission.step.update as you work. Mark steps done only with observed evidence, or failed with the actual blocker. If delegation is available, keep parallel changes disjoint and avoid status polling. When the work needs another project in this workspace, find it with projects.list and use bots.send if it is available." : "")}
+        {(hasNoeTools ? "Use search_tool to discover Noe operations, explain_tool for their inputs, and execute_tool to run them. For multi-step user work, inspect workboard.list and use mission.plan to record missing steps. Work in parallel by default when delegation is available: split the request into independent steps and give each one to a worker through mission.plan. Workers start together, and a step that lists earlier steps in after starts by itself once they are done. Use after only for a real dependency, such as testing or deploying a change another step makes. Give each worker different files and a self-contained goal. Keep a step for yourself only when it is quick or needs this conversation. Avoid status polling: worker reports arrive on their own. Update your own steps with mission.step.update as you work. Mark steps done only with observed evidence, or failed with the actual blocker. When the work needs another project in this workspace, find it with projects.list and use bots.send if it is available." : "")}
         Never print secrets, tokens or credentials. Be concise and say what you changed.
         """;
 
@@ -256,14 +256,16 @@ public sealed class NoeAgentEngine(
             var botProject = request.BotProject ?? request.ToolContext?.Project;
             var botRoot = botProject is { } project ? BotFilePaths.Resolve(
                 Path.GetDirectoryName(store.Root)!, request.Workspace, project) : null;
-            using var deployment = request.AllowWrites && request.ToolContext is { } tools && tools.Workspace == request.Workspace
+            await using var deployment = request.AllowWrites && request.ToolContext is { } tools && tools.Workspace == request.Workspace
                 ? await BotAutoDeploy.BeginAsync(Path.GetDirectoryName(store.Root)!, tools, request.WorkingDirectory, run.Cancel.Token)
                 : null;
-            var authority = new NoeToolAuthority(request.WorkingDirectory, request.AllowWrites,
+            // A publishing turn edits its own worktree. The session stays bound to the project checkout.
+            var root = deployment?.Root ?? request.WorkingDirectory;
+            var authority = new NoeToolAuthority(root, request.AllowWrites,
                 request.RequireWriteAsync ?? (static _ => Task.CompletedTask),
                 providers.Select(p => p.Credential.Value).OfType<string>().ToArray(), request.WriteScope, request.Delegation, request.ToolContext, botRoot) { Deployment = deployment };
             var context = new NoeRunContext(session, provider.Endpoint(chosen!), provider.Credential,
-                SystemPrompt(request.WorkingDirectory, request.AllowWrites, request.ToolContext is not null, botRoot is not null)
+                SystemPrompt(root, request.AllowWrites, request.ToolContext is not null, botRoot is not null)
                     + (deployment is null ? "" : "\nNoe will publish this turn’s successful repository edits to main for CI and deployment. Use @bot/ for plans. Do not claim deployment before verification."), authority,
                 request.Observer ?? NullAgentObserver.Instance, request.Limits ?? new(), run.Steering, request.PinnedMemory,
                 request.ReasoningEffort, () => AdoptReadyCompaction(slot, session));

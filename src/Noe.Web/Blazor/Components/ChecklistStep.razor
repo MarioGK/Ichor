@@ -1,6 +1,7 @@
 @* One Live Mission Checklist row: status icon (circle-check / spinning loader-circle / circle-dashed / circle-alert / circle-x),
-   number + title, a worker heartbeat row (cpu), an evidence row (shield-check), a status badge carrying the same icon, and
-   per-step actions (approve a Needs You gate, jump to the worker thread). side-pane.css *@
+   number + title, a heartbeat row (cpu for a worker, bot for a step the bot runs itself), what a waiting step waits for (clock),
+   an evidence row (shield-check), a status badge, and per-step actions (approve a Needs You gate, start or retry a worker, jump
+   to the worker thread). side-pane.css *@
 <li class="noe-mstep" data-state="@StateToken" data-work-item-id="@Item.WorkItemId"
     aria-current="@(IsCurrent ? "step" : null)">
     <span class="noe-mstep__icon" data-state="@StateToken" aria-hidden="true">
@@ -16,9 +17,9 @@
         </div>
         @if (Item.Status == WorkItemStatus.Running)
         {
-            <div class="noe-mstep__heartbeat" data-noe-heartbeat>
-                <NoeIcon Name="cpu" Size="NoeSize.Xs" Class="noe-mstep__rowicon" />
-                <span class="noe-mstep__heartbeattext">@(Item.LiveStatusLine ?? "Worker starting…")</span>
+            <div class="noe-mstep__heartbeat" data-noe-heartbeat data-stale="@(IsQuiet ? "true" : null)">
+                <NoeIcon Name="@(Item.WorkerThreadId is null ? "bot" : "cpu")" Size="NoeSize.Xs" Class="noe-mstep__rowicon" />
+                <span class="noe-mstep__heartbeattext">@(Item.LiveStatusLine ?? (Item.WorkerThreadId is null ? "The project bot is on this step" : "Worker starting…"))</span>
                 @if (Item.LastHeartbeatAt is { } beat)
                 {
                     <span class="noe-mstep__ago noe-num">@NoeUiFormat.Relative(beat, Now)</span>
@@ -35,16 +36,29 @@
                 }
             </div>
         }
-        else if (Item.Status == WorkItemStatus.Failed && Item.LiveStatusLine is { Length: > 0 } failure)
+        else if (Item.Status == WorkItemStatus.Failed && (Item.LiveStatusLine is { Length: > 0 } || OnStart.HasDelegate))
         {
-            <div class="noe-mstep__failed"><NoeIcon Name="triangle-alert" Size="NoeSize.Xs" Class="noe-mstep__rowicon" />@failure</div>
+            <div class="noe-mstep__needs">
+                @if (Item.LiveStatusLine is { Length: > 0 } failure)
+                {
+                    <span class="noe-mstep__failed"><NoeIcon Name="triangle-alert" Size="NoeSize.Xs" Class="noe-mstep__rowicon" />@failure</span>
+                }
+                @if (OnStart.HasDelegate)
+                {
+                    <BbButton Variant="ButtonVariant.Outline" Size="ButtonSize.Small" Class="noe-mstep__approve noe-blz-touch" Loading="_starting" LoadingText="Starting…" OnClick="StartAsync"><NoeIcon Name="play" Size="NoeSize.Xs" />Retry</BbButton>
+                }
+            </div>
+        }
+        else if (WaitingFor is { Length: > 0 } waiting)
+        {
+            <div class="noe-mstep__waiting"><NoeIcon Name="clock" Size="NoeSize.Xs" Class="noe-mstep__rowicon" />@waiting</div>
         }
         else if (Item.Status == WorkItemStatus.Done && Item.ProofSummary is { Length: > 0 } proof)
         {
             <div class="noe-mstep__proof"><NoeIcon Name="shield-check" Size="NoeSize.Xs" Class="noe-mstep__rowicon" /><strong>Evidence</strong> @proof</div>
         }
     </div>
-    <BbBadge Variant="@BadgeFor(Item.Status)" Class="noe-mstep__status" data-state="@StateToken">@NoeMissionChecklist.StatusLabel(Item.Status)</BbBadge>
+    <BbBadge Variant="@BadgeFor(Item.Status)" Class="noe-mstep__status" data-state="@StateToken">@(WaitingFor is null ? NoeMissionChecklist.StatusLabel(Item.Status) : "Waiting")</BbBadge>
     @if (Item.WorkerThreadId is { } worker && ProjectSlug is { Length: > 0 })
     {
         var jump = JumpButton($"/p/{ProjectSlug}/t/{worker.Value}");
@@ -61,22 +75,39 @@
             @jump
         }
     }
+    else if (CanStart)
+    {
+        <BbButton Variant="ButtonVariant.Ghost" Size="ButtonSize.IconSmall" Class="noe-mstep__jump noe-mstep__start noe-blz-touch" Loading="_starting"
+                  AriaLabel="@($"Start a worker for {Item.Title}")" title="Start a worker" OnClick="StartAsync">
+            <NoeIcon Name="play" Size="NoeSize.Xs" />
+        </BbButton>
+    }
 </li>
 
 @code {
     private static readonly IReadOnlySet<NoeStateArea> NoAreas = new HashSet<NoeStateArea>();
+    /// <summary>A model call can think for minutes. Past this a silent worker is worth a look.</summary>
+    private static readonly TimeSpan QuietAfter = TimeSpan.FromMinutes(10);
     private bool _approving;
+    private bool _starting;
 
     [Parameter, EditorRequired] public WorkItemSummary Item { get; set; } = default!;
     [Parameter] public int? Number { get; set; }
     [Parameter] public string? ProjectSlug { get; set; }
     [Parameter] public EventCallback<WorkItemSummary> OnApprove { get; set; }
+    [Parameter] public EventCallback<WorkItemSummary> OnStart { get; set; }
+    /// <summary>What this step waits for, from <see cref="NoeMissionChecklist.WaitingFor"/>.</summary>
+    [Parameter] public string? WaitingFor { get; set; }
     [Parameter] public bool IsCurrent { get; set; }
     [Parameter] public DateTimeOffset Now { get; set; } = DateTimeOffset.UtcNow;
 
     protected override IReadOnlySet<NoeStateArea>? ObservedAreas => NoAreas;
 
     private string StateToken => NoeMissionChecklist.StateToken(Item.Status);
+
+    private bool IsQuiet => Item.LastHeartbeatAt is { } beat && Now - beat > QuietAfter;
+
+    private bool CanStart => OnStart.HasDelegate && WaitingFor is null && Item.Status is (WorkItemStatus.Inbox or WorkItemStatus.Queued);
 
     private RenderFragment JumpButton(string href) => __builder =>
     {
@@ -111,6 +142,21 @@
         WorkItemStatus.Archived => "archive",
         _ => "circle"
     };
+
+    private async Task StartAsync()
+    {
+        if (_starting)
+            return;
+        _starting = true;
+        try
+        {
+            await OnStart.InvokeAsync(Item);
+        }
+        finally
+        {
+            _starting = false;
+        }
+    }
 
     private async Task ApproveAsync()
     {

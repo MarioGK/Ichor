@@ -30,8 +30,13 @@ public sealed record NativeCliOptions
 
     public int MaxStderrBytes { get; init; } = 16 * 1024;
 
-    /// <summary>CLI processes running at once across all workspaces. Further calls wait.</summary>
-    public int MaxConcurrentProcesses { get; init; } = 4;
+    public const int DefaultMaxConcurrentProcesses = 16;
+
+    /// <summary>
+    /// Processes of one CLI running at once across all workspaces. Further calls wait. Zero removes the limit.
+    /// Each running bot or worker turn needs one while its model answers.
+    /// </summary>
+    public int MaxConcurrentProcesses { get; init; } = DefaultMaxConcurrentProcesses;
 
     /// <summary>Codex features turned off for every call (all tool surfaces). Unknown names are a CLI error.</summary>
     public IReadOnlyList<string> CodexDisabledFeatures { get; init; } =

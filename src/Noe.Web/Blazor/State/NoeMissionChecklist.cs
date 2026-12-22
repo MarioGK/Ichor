@@ -16,14 +16,32 @@ public sealed record NoeMission(
     public int Total => Steps.Count;
 
     public int ProgressPercent => Total == 0 ? 0 : (int)Math.Round(DoneCount * 100d / Total);
+
+    /// <summary>What is left, by state: <c>3 running · 2 waiting · 1 to do</c>.</summary>
+    public string Remaining
+    {
+        get
+        {
+            if (DoneCount == Total) return "All steps done";
+            var waiting = Steps.Count(step => NoeMissionChecklist.WaitingFor(step, Steps) is not null);
+            var parts = new (int Count, string Label)[]
+            {
+                (NeedsYouCount, "needs you"), (FailedCount, "failed"), (RunningCount, "running"), (waiting, "waiting"),
+                (Total - DoneCount - NeedsYouCount - FailedCount - RunningCount - waiting, "to do")
+            };
+            return string.Join(" · ", parts.Where(static p => p.Count > 0)
+                .Select(static p => string.Create(CultureInfo.InvariantCulture, $"{p.Count} {p.Label}")));
+        }
+    }
 }
 
 /// <summary>
-/// The Live Mission Checklist view model (numbered steps, no columns): Missions with numbered steps, a flat Up Next list and the
-/// collapsed Completed list. Archived items are never shown.
+/// The Live Mission Checklist view model (numbered steps, no columns): Missions with numbered steps, standalone work that is
+/// running now, a flat Up Next list and the collapsed Completed list. Archived items are never shown.
 /// </summary>
 public sealed record NoeChecklistView(
     IReadOnlyList<NoeMission> Missions,
+    IReadOnlyList<WorkItemSummary> WorkingNow,
     IReadOnlyList<WorkItemSummary> UpNext,
     IReadOnlyList<WorkItemSummary> Completed,
     int DoneCount,
@@ -31,7 +49,7 @@ public sealed record NoeChecklistView(
     int ActiveWorkers,
     int NeedsYouCount)
 {
-    public static readonly NoeChecklistView Empty = new([], [], [], 0, 0, 0, 0);
+    public static readonly NoeChecklistView Empty = new([], [], [], [], 0, 0, 0, 0);
 
     public int ProgressPercent => TotalCount == 0 ? 0 : (int)Math.Round(DoneCount * 100d / TotalCount);
 
@@ -85,7 +103,7 @@ public static class NoeMissionChecklist
 
         var standalone = visible.Where(static i => string.IsNullOrWhiteSpace(i.MissionId)).ToArray();
         var upNext = standalone
-            .Where(static i => i.Status != WorkItemStatus.Done)
+            .Where(static i => i.Status is not (WorkItemStatus.Done or WorkItemStatus.Running))
             .OrderBy(static i => StatusRank(i.Status))
             .ThenBy(static i => i.CreatedAt)
             .ToArray();
@@ -96,12 +114,41 @@ public static class NoeMissionChecklist
 
         return new NoeChecklistView(
             missions,
+            standalone.Where(static i => i.Status == WorkItemStatus.Running).OrderBy(static i => i.CreatedAt).ToArray(),
             upNext,
             completed,
             completed.Length,
             visible.Length,
-            visible.Count(static i => i.Status == WorkItemStatus.Running),
+            // A step the bot runs itself is in progress, but it is not a worker.
+            visible.Count(static i => i is { Status: WorkItemStatus.Running, WorkerThreadId: not null }),
             visible.Count(static i => i.Status == WorkItemStatus.NeedsYou));
+    }
+
+    /// <summary>
+    /// Why a step cannot start yet, or null when nothing holds it back: <c>Starts after steps 1 and 3</c>, or the failed step in its way.
+    /// </summary>
+    public static string? WaitingFor(WorkItemSummary item, IReadOnlyList<WorkItemSummary> steps)
+    {
+        if (item.Status is not (WorkItemStatus.Queued or WorkItemStatus.Inbox) || item.DependsOnWorkItemIds.Count == 0)
+            return null;
+        List<int> open = [];
+        int? failed = null;
+        var known = 0;
+        for (var i = 0; i < steps.Count; i++)
+        {
+            if (!item.DependsOnWorkItemIds.Contains(steps[i].WorkItemId)) continue;
+            known++;
+            if (steps[i].Status == WorkItemStatus.Done) continue;
+            open.Add(i + 1);
+            if (steps[i].Status == WorkItemStatus.Failed) failed ??= i + 1;
+        }
+        if (failed is { } blocker)
+            return string.Create(CultureInfo.InvariantCulture, $"Blocked by step {blocker}, which failed");
+        // The prerequisite is on another mission or in the flat list, so it has no step number here.
+        if (open.Count == 0) return known < item.DependsOnWorkItemIds.Count && item.Status == WorkItemStatus.Queued ? "Starts after other work" : null;
+        return open.Count == 1
+            ? string.Create(CultureInfo.InvariantCulture, $"Starts after step {open[0]}")
+            : $"Starts after steps {string.Join(", ", open.SkipLast(1))} and {open[^1]}";
     }
 
     /// <summary>Plain-text checkbox marker: <c>✓</c> done, <c>▶</c> running, <c>!</c> needs you / failed, blank otherwise.</summary>
@@ -139,8 +186,7 @@ public static class NoeMissionChecklist
     {
         WorkItemStatus.NeedsYou => 0,
         WorkItemStatus.Failed => 1,
-        WorkItemStatus.Running => 2,
-        WorkItemStatus.Queued => 3,
-        _ => 4
+        WorkItemStatus.Queued => 2,
+        _ => 3
     };
 }

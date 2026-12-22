@@ -110,7 +110,13 @@ The installation opts in through `/data/auto-deploy.json`. The service account m
 }
 ```
 
-The checkout must be clean, on `main`, and able to fast-forward to the remote. Noe checks the configured workspace, project, actor, remote and file contents before publishing. Plan mode and failed turns never publish. A paused publication keeps local work. If a push fails, the bot reports the saved commit so the operator can compare it with `origin/main` and resolve the difference without force-pushing. Remove the configuration file to disable publication for future runs.
+Every publishing turn edits its own Git worktree under `/data/worktrees/bot-turns/`, so the bot and its workers run at the same time. Noe orders only the short fetch and publish steps. When another worker published first, Noe replays the turn’s commit on top of the new `main`. If the two edits conflict, nothing is pushed and the reply names the worktree that keeps the commit. Noe removes a worktree once its edits are published. A later turn in the same thread finds the edits of an interrupted turn there.
+
+The checkout must be clean, on `main`, and able to fast-forward to the remote. Otherwise turns edit the checkout directly and publication pauses. Noe checks the configured workspace, project, actor, remote and file contents before publishing. Plan mode and failed turns never publish. A paused publication keeps local work. If a push fails, the bot reports the saved commit so the operator can compare it with `origin/main` and resolve the difference without force-pushing. Remove the configuration file to disable publication for future runs.
+
+## Parallel workers
+
+A project bot can start up to 16 workers per turn. Steps of a mission without prerequisites start together, and a step with prerequisites starts by itself once they are done. Each subscription CLI runs up to 16 processes at once on the host. Set `NOE_CLI_MAX_PROCESSES` to lower this on a small machine or raise it on a large one. Further model calls wait for a free process.
 
 ## Rollback
 

@@ -61,6 +61,25 @@ public sealed class LiveWorkboardStore
             workspace.Value, project.Value, bot.Value, id).SingleOrDefault();
     }
 
+    internal List<WorkItemSummary> MissionSteps(WorkspaceId workspace, ProjectId project, string mission)
+    {
+        using var db = _store.Open();
+        return db.Query(Select + " AND project_id=$1 AND mission_id=$2 ORDER BY step_order", Read,
+            workspace.Value, project.Value, mission);
+    }
+
+    /// <summary>Show what a running worker is doing. Repeats of the same activity refresh the heartbeat at most every 15 seconds.</summary>
+    internal static WorkItemSummary? RecordActivity(Unit db, LiveThread worker, string line, long now)
+    {
+        var id = db.Text("""
+            UPDATE app_work_items SET live_status_line=$2,last_heartbeat_at_utc=$3,updated_at_utc=$3,revision=revision+1
+            WHERE workspace_id=$0 AND worker_thread_id=$1 AND status='Running'
+              AND (live_status_line IS NOT $2 OR last_heartbeat_at_utc IS NULL OR last_heartbeat_at_utc <= $3 - 15000)
+            RETURNING work_item_id
+            """, worker.Workspace.Value, worker.Id.Value, line, now);
+        return id is null ? null : db.Query(Select + " AND work_item_id=$1", Read, worker.Workspace.Value, id).SingleOrDefault();
+    }
+
     // Sidebar digests do not use the compaction timestamp. Read their data in one
     // snapshot, without repeating the audit-log scan or opening a connection per bot.
     internal List<WorkboardSnapshot> SidebarBoards(WorkspaceId ws, IEnumerable<ProjectId> projects, CancellationToken ct)
@@ -175,7 +194,8 @@ public sealed class LiveWorkboardStore
 
     internal List<Change> Create(ViewerContext viewer, ProjectId project,
         Func<List<ProjectRepoSummary>, IEnumerable<CreateWorkItemRequest>> plan,
-        string? delegationId = null, ThreadId? expectedBot = null, string? missionKey = null) => _store.Write(db =>
+        string? delegationId = null, ThreadId? expectedBot = null, string? missionKey = null,
+        IReadOnlyList<string>? ids = null) => _store.Write(db =>
     {
         RequireEditor(viewer);
         var ws = viewer.WorkspaceId;
@@ -210,8 +230,9 @@ public sealed class LiveWorkboardStore
             string? name = mission is null ? null : Required(request.MissionTitle ?? title, "mission_title");
             int order = mission is null ? 0 : request.StepOrder;
             if (order < 0) throw new LiveCommandException("invalid_step_order");
-            var id = delegationId ?? Id("work");
-            if (delegationId is not null && Find(db, viewer, id) is { } prior)
+            var fixedId = delegationId ?? ids?[changes.Count];
+            var id = fixedId ?? Id("work");
+            if (fixedId is not null && Find(db, viewer, id) is { } prior)
             {
                 if (prior.ProjectId != project || prior.Title != title || prior.Goal != goal)
                     throw new LiveCommandException("delegation_slot_used", 409);

@@ -43,8 +43,13 @@ public sealed partial class WorkboardOrchestrationService(
     [GeneratedRegex(@"^(?:[-*+•]|\d+[.)])\s+(?:\[ \]\s*)?")]
     private static partial Regex ListMarker();
 
-    private static IEnumerable<CreateWorkItemRequest> Parse(string prompt, List<ProjectRepoSummary> repos)
+    // A bot plan always opens with its heading. A user's list only has one when the first line ends with a colon.
+    private static IEnumerable<CreateWorkItemRequest> Parse(string prompt, List<ProjectRepoSummary> repos, bool titled = false)
     {
+        prompt = prompt.Trim();
+        var first = prompt.Split('\n', 2)[0].Trim();
+        if (titled && first.Length < prompt.Length && !ListMarker().IsMatch(first))
+            prompt = first.TrimStart('#', ' ').TrimEnd(':', ' ') + ":\n" + prompt[first.Length..];
         var steps = prompt.Split(['\r', '\n', ';'], StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries)
             .Select(line => ListMarker().Replace(line, "").Trim()).Where(line => line.Length > 0).ToList();
         if (steps.Count == 0) throw new LiveCommandException("empty_prompt");
@@ -85,8 +90,8 @@ public sealed partial class WorkboardOrchestrationService(
         ThreadId thread, string commandId, string prompt, CancellationToken ct, bool autoSpawn = false)
     {
         ct.ThrowIfCancellationRequested();
-        var key = "mission-chat-" + commandId;
-        var changes = board.Create(viewer, project, repos => Parse(prompt, repos).Take(24)
+        var key = MissionKey(commandId);
+        var changes = board.Create(viewer, project, repos => Parse(prompt, repos, titled: !autoSpawn).Take(LiveBotDelegation.MaxSteps)
             .Select((step, index) => step with
             {
                 MissionId = key,
@@ -169,7 +174,7 @@ public sealed partial class WorkboardOrchestrationService(
 
         if (services.GetService<LiveDispatch>() is { } dispatch)
             await Parallel.ForEachAsync(changes.Where(change => change.Block is not null),
-                new ParallelOptions { MaxDegreeOfParallelism = 4, CancellationToken = ct },
+                new ParallelOptions { MaxDegreeOfParallelism = LiveBotDelegation.MaxTasks, CancellationToken = ct },
                 (change, token) => new ValueTask(dispatch.SubmitAsync(change.Item.WorkerThreadId!.Value.Value, change.Block!, token)));
     }
 

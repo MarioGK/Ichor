@@ -31,8 +31,13 @@ public sealed partial class WorkboardOrchestrationService
                 var viewer = await live.ResolveControlActorAsync(source.Actor, thread, token)
                     ?? throw new LiveCommandException("delegation_unavailable", 403);
                 token.ThrowIfCancellationRequested();
-                var changes = board.Create(viewer, source.Project, _ => [new(title, task)],
-                    $"delegation-{message.Value}-{slot}", thread);
+                // Work delegated after planning joins this request's mission instead of floating beside it.
+                var mission = MissionKey(message.Value);
+                var siblings = board.MissionSteps(workspace, source.Project, mission);
+                CreateWorkItemRequest request = siblings.Count == 0 ? new(title, task)
+                    : new(title, task, MissionId: mission, MissionTitle: siblings[0].MissionTitle,
+                        StepOrder: siblings.Max(step => step.StepOrder) + 1);
+                var changes = board.Create(viewer, source.Project, _ => [request], DelegationId(message, slot), thread);
                 await NotifyAsync(workspace, changes, token);
                 return changes.Single().Item;
             },
@@ -49,15 +54,40 @@ public sealed partial class WorkboardOrchestrationService
                 var dispatcher = services.GetService<INoeLiveChatDispatcher>();
                 return dispatcher is not null &&
                     await dispatcher.ControlThreadAsync(source.Actor, worker.Value, "cancel", null, token);
+            },
+            async (title, steps, token) =>
+            {
+                var viewer = await live.ResolveControlActorAsync(source.Actor, thread, token)
+                    ?? throw new LiveCommandException("delegation_unavailable", 403);
+                token.ThrowIfCancellationRequested();
+                var ids = steps.Select(step => step.Slot is { } slot ? DelegationId(message, slot) : LiveWorkspaceMutator.Id("work")).ToArray();
+                var mission = MissionKey(message.Value);
+                var changes = board.Create(viewer, source.Project, _ => steps.Select((step, index) =>
+                    new CreateWorkItemRequest(step.Title, step.Goal, DependsOnWorkItemIds: step.After.Select(n => ids[n - 1]).ToArray(),
+                        AutoSpawn: step.Slot is not null, MissionId: mission, MissionTitle: title, StepOrder: index + 1)),
+                    expectedBot: thread, missionKey: mission, ids: ids);
+                await NotifyAsync(workspace, changes, token);
+                return changes.Select(change => change.Item).ToArray();
             });
     }
+
+    private static string MissionKey(string command) => "mission-chat-" + command;
+
+    // LiveWorkerHandoff reads the parent message and the slot (1 to 99) back from this ID.
+    private static string DelegationId(CommandId message, int slot) => $"delegation-{message.Value}-{slot}";
 
     private sealed record DelegationSource(ProjectId Project, LiveControlActor Actor);
 }
 
+/// <summary>One planned step. A slot hands it to a worker; without one the bot does it. After holds 1-based step numbers.</summary>
+internal sealed record PlannedStep(string Title, string Goal, IReadOnlyList<int> After, int? Slot);
+
 public sealed class LiveBotDelegation
 {
-    public const int MaxTasks = 3;
+    /// <summary>Workers one bot turn may start, including those waiting for an earlier step.</summary>
+    public const int MaxTasks = 16;
+    public const int MaxSteps = 24;
+    private readonly Func<string, IReadOnlyList<PlannedStep>, CancellationToken, Task<IReadOnlyList<WorkItemSummary>>>? _plan;
     private readonly Func<int, string, string, CancellationToken, Task<WorkItemSummary>> _start;
     private readonly Func<string, CancellationToken, Task<WorkItemSummary?>> _status;
     private readonly Func<ThreadId, CancellationToken, Task<bool>> _cancel;
@@ -65,8 +95,10 @@ public sealed class LiveBotDelegation
 
     internal LiveBotDelegation(Func<int, string, string, CancellationToken, Task<WorkItemSummary>> start,
         Func<string, CancellationToken, Task<WorkItemSummary?>> status,
-        Func<ThreadId, CancellationToken, Task<bool>> cancel)
+        Func<ThreadId, CancellationToken, Task<bool>> cancel,
+        Func<string, IReadOnlyList<PlannedStep>, CancellationToken, Task<IReadOnlyList<WorkItemSummary>>>? plan = null)
     {
+        _plan = plan;
         _start = start;
         _status = status;
         _cancel = cancel;
@@ -76,6 +108,30 @@ public sealed class LiveBotDelegation
     {
         int slot = Interlocked.Increment(ref _attempts);
         return slot <= MaxTasks ? StartCoreAsync(slot, title, task, ct) : Task.FromResult<WorkItemSummary?>(null);
+    }
+
+    /// <summary>
+    /// Create a mission whose worker steps start together. A step with prerequisites starts when they are done,
+    /// without another bot turn.
+    /// </summary>
+    internal async Task<IReadOnlyList<WorkItemSummary>> PlanAsync(string title,
+        IReadOnlyList<(string Title, string Goal, IReadOnlyList<int> After, bool Worker)> steps, CancellationToken ct)
+    {
+        if (_plan is null) throw new LiveCommandException("delegation_unavailable", 403);
+        if (steps.Count is 0 or > MaxSteps) throw new LiveCommandException("invalid_arguments");
+        // Only earlier steps can be prerequisites, so a plan cannot contain a cycle.
+        if (steps.Where((step, index) => step.After.Any(n => n < 1 || n > index)).Any())
+            throw new LiveCommandException("invalid_step_order");
+        int workers = steps.Count(step => step.Worker);
+        int last = Interlocked.Add(ref _attempts, workers);
+        if (last > MaxTasks)
+        {
+            Interlocked.Add(ref _attempts, -workers);
+            throw new LiveCommandException("delegation_limit", 409);
+        }
+        int slot = last - workers;
+        return await _plan(title, steps.Select(step =>
+            new PlannedStep(step.Title, step.Goal, step.After, step.Worker ? ++slot : null)).ToArray(), ct);
     }
 
     private async Task<WorkItemSummary?> StartCoreAsync(int slot, string title, string task, CancellationToken ct)

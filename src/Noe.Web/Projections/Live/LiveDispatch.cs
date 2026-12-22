@@ -342,8 +342,12 @@ internal sealed class LiveTurnRecorder(LiveTranscriptRecorder inner, LiveWorkspa
 
     public Task AppendAssistantDeltaAsync(string threadId, string messageId, string delta, CancellationToken ct = default) =>
         inner.AppendAssistantDeltaAsync(threadId, messageId, delta, ct);
-    public Task RecordToolAsync(string threadId, string toolName, string summary, CancellationToken ct = default) =>
-        inner.RecordToolAsync(threadId, toolName, summary, ct);
+    public async Task RecordToolAsync(string threadId, string toolName, string summary, CancellationToken ct = default)
+    {
+        if (await inner.RecordToolAsync(threadId, toolName, summary, ct) is { } committed)
+            await board.NotifyAsync(committed.Workspace, committed.Changes, ct);
+    }
+
     public Task RecordUsageAsync(string threadId, string model, long inputTokens, long outputTokens, long cachedInputTokens = 0,
         decimal costUsd = 0, CancellationToken ct = default) =>
         inner.RecordUsageAsync(threadId, model, inputTokens, outputTokens, cachedInputTokens, costUsd, ct);
