@@ -229,6 +229,7 @@ public sealed class NoeAgentSessionDispatcher(
         async Task ReportAsync(string? code, NoeRunResult? failed = null)
         {
             if (transcript is not null) await SafeAsync(() => transcript.RecordTurnErrorAsync(thread.Value, runId,
+                failed?.Outcome is { Status: NoeRunStatus.BudgetExceeded, ErrorMessage: { } stopped } ? stopped :
                 FailureMessage(code, failed?.ProviderName ?? failed?.ProviderKey, failed?.ModelId ?? payload.ModelId, failed?.Outcome?.Failure), ct));
         }
     }

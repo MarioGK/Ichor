@@ -19,8 +19,8 @@ public sealed class AntigravityCliModelClient(NativeCliAccountHomes homes, Nativ
     protected override string ExecutableSetting => Options.AntigravityExecutable;
     protected override bool IncludeSystemPromptInInput => true;
 
-    protected override string EncodePrompt(string prompt, IReadOnlyList<NoeContentPart.File> images) =>
-        JsonSerializer.Serialize(new { @event = "user", message = new { content = prompt } }) + "\n";
+    protected override string EncodePrompt(IReadOnlyList<string> prompt, IReadOnlyList<NoeContentPart.File> images, string? secret) =>
+        JsonSerializer.Serialize(new { @event = "user", message = new { content = string.Concat(prompt) } }) + "\n";
 
     protected override bool IsSupportedModelId(string model) =>
         model.Length <= 200 && model == model.Trim() && IsModelId(model.Replace(" ", ""));
@@ -46,7 +46,7 @@ public sealed class AntigravityCliModelClient(NativeCliAccountHomes homes, Nativ
         // HOME/XDG/TMPDIR and allowlisted proxy/cert variables; keep them intact.
     }
 
-    private protected override NativeCliDecoder CreateDecoder(NoeModelRequest request, string? secret, bool functions) => new AntigravityStreamDecoder(DisplayName);
+    private protected override NativeCliDecoder CreateDecoder(NoeModelRequest request, string home, string? secret, bool functions) => new AntigravityStreamDecoder(DisplayName);
 }
 
 internal sealed class AntigravityStreamDecoder(string displayName) : NativeCliDecoder(displayName, null)

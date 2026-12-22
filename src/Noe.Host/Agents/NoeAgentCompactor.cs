@@ -36,7 +36,7 @@ public sealed class NoeAgentCompactor(NoeAgentSessionStore store, INoeModelClien
         Write plain Markdown under 800 words. Do not call tools.
         """;
 
-    /// <summary>Known context windows by model family. Unknown models use 128k.</summary>
+    /// <summary>Known input limits by model family. Unknown models use 128k. The Codex catalog lists 272k for its models.</summary>
     public static long ContextWindow(string modelId)
     {
         var id = modelId[(modelId.LastIndexOf('/') + 1)..].ToLowerInvariant();
@@ -44,8 +44,9 @@ public sealed class NoeAgentCompactor(NoeAgentSessionStore store, INoeModelClien
         {
             _ when id.StartsWith("gemini", StringComparison.Ordinal) => 1_000_000,
             _ when id.StartsWith("gpt-4.1", StringComparison.Ordinal) => 1_000_000,
-            _ when id.StartsWith("gpt-5", StringComparison.Ordinal) => 400_000,
-            _ when id.StartsWith("claude", StringComparison.Ordinal) => 200_000,
+            _ when id.EndsWith("-spark", StringComparison.Ordinal) => 128_000,
+            _ when id.StartsWith("gpt-5", StringComparison.Ordinal) || id.StartsWith("gpt-6", StringComparison.Ordinal) => 272_000,
+            _ when id.StartsWith("claude", StringComparison.Ordinal) || id is "haiku" or "sonnet" or "opus" or "fable" => 200_000,
             _ when id.StartsWith("o3", StringComparison.Ordinal) || id.StartsWith("o4", StringComparison.Ordinal) => 200_000,
             _ when id.StartsWith("grok-4", StringComparison.Ordinal) => 256_000,
             _ => 128_000,
@@ -210,7 +211,7 @@ public sealed class NoeAgentCompactor(NoeAgentSessionStore store, INoeModelClien
         {
             if (item is NoeModelEvent.TextDelta delta) summary.Append(delta.Text);
             else if (item is NoeModelEvent.Usage u)
-                usage += new NoeAgentUsage(u.InputTokens, u.OutputTokens, u.CacheReadTokens, u.CacheWriteTokens, u.CostUsd);
+                usage += NoeAgentUsage.Of(u);
             else if (item is NoeModelEvent.Completed { Reason: NoeStopReason.MaxTokens or NoeStopReason.ContentFilter })
                 throw new NoeModelException(NoeModelErrorKind.Other, "Compaction ended before returning a complete summary.");
             else if (item is NoeModelEvent.Completed) completed = true;

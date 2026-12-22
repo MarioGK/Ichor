@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using Noe.Contracts.Ui;
 
 namespace Noe.Host.Agents.Providers;
@@ -33,21 +34,47 @@ public sealed class ClaudeCodeCliModelClient(NativeCliAccountHomes homes, Native
 
     protected override bool UsesStructuredToolSchema => true;
 
-    /// <summary>Images travel as content blocks of one stream-json user message. Plain prompts stay plain text.</summary>
-    protected override string EncodePrompt(string prompt, IReadOnlyList<NoeContentPart.File> images) =>
-        images.Count == 0 ? prompt : JsonSerializer.Serialize(new
-        {
-            type = "user",
-            message = new
+    private enum CacheMark { OneHour, FiveMinutes, None }
+
+    private static volatile CacheMark s_mark = CacheMark.OneHour;
+
+    /// <summary>
+    /// An hour also covers waiting for workers, CI or the user, and matches what the CLI uses for a subscription.
+    /// API keys use five minutes. All marks of a request must agree.
+    /// </summary>
+    private static CacheMark Mark(string? secret) => s_mark == CacheMark.OneHour && IsApiKey(secret) ? CacheMark.FiveMinutes : s_mark;
+
+    private static bool IsApiKey(string? secret) => secret?.StartsWith("sk-ant-api", StringComparison.Ordinal) == true;
+
+    /// <summary>The API refused the marks, for example because another CLI version sets its own differently. Use weaker ones from now on.</summary>
+    internal static void WeakenCacheMark() => s_mark = s_mark == CacheMark.OneHour ? CacheMark.FiveMinutes : CacheMark.None;
+
+    /// <summary>
+    /// One stream-json user message with images first and one content block per step of the history. Claude's prompt cache
+    /// matches whole blocks up to a mark. The CLI only marks the end, which changes with every step, so mark the end of the
+    /// history too: the next step then reads everything up to there from the cache.
+    /// </summary>
+    protected override string EncodePrompt(IReadOnlyList<string> prompt, IReadOnlyList<NoeContentPart.File> images, string? secret)
+    {
+        var content = new JsonArray();
+        foreach (var image in images)
+            content.Add(new JsonObject
             {
-                role = "user",
-                content = images.Select(object (image) => new
-                {
-                    type = "image",
-                    source = new { type = "base64", media_type = image.MediaType, data = Convert.ToBase64String(File.ReadAllBytes(image.Path)) },
-                }).Append(new { type = "text", text = prompt }),
-            },
-        }) + "\n";
+                ["type"] = "image",
+                ["source"] = new JsonObject { ["type"] = "base64", ["media_type"] = image.MediaType, ["data"] = Convert.ToBase64String(File.ReadAllBytes(image.Path)) },
+            });
+        for (var i = 0; i < prompt.Count; i++)
+        {
+            var block = new JsonObject { ["type"] = "text", ["text"] = prompt[i] };
+            if (i == prompt.Count - 2 && Mark(secret) is not CacheMark.None and var mark)
+            {
+                block["cache_control"] = new JsonObject { ["type"] = "ephemeral" };
+                if (mark == CacheMark.OneHour) block["cache_control"]!["ttl"] = "1h";
+            }
+            content.Add(block);
+        }
+        return new JsonObject { ["type"] = "user", ["message"] = new JsonObject { ["role"] = "user", ["content"] = content } }.ToJsonString() + "\n";
+    }
 
     protected override IReadOnlyList<string> BuildArguments(NoeModelRequest request, string runDirectory, bool functions)
     {
@@ -58,7 +85,7 @@ public sealed class ClaudeCodeCliModelClient(NativeCliAccountHomes homes, Native
         List<string> args =
         [
             "-p", "--output-format", "stream-json", "--verbose", "--include-partial-messages",
-            "--input-format", NativeCliPrompt.ImagesOf(request).Count == 0 ? "text" : "stream-json",
+            "--input-format", "stream-json",
             "--system-prompt-file", systemFile,
             "--tools", "",
             "--strict-mcp-config", "--mcp-config", functions ? WriteServer(runDirectory) : """{"mcpServers":{}}""",
@@ -106,18 +133,25 @@ public sealed class ClaudeCodeCliModelClient(NativeCliAccountHomes homes, Native
         env["DISABLE_TELEMETRY"] = "1";
         env["DISABLE_ERROR_REPORTING"] = "1";
         env["CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC"] = "1";
+        // The CLI puts its folder, the date, the server's own CLAUDE.md and the account's email address before the
+        // conversation, some of them only on some calls. Noe needs none of it, and it breaks the prompt cache.
+        env["CLAUDE_CODE_DISABLE_ENVIRONMENT_INFO"] = "1";
+        env["CLAUDE_CODE_DISABLE_CURRENT_DATE"] = "1";
+        env["CLAUDE_CODE_DISABLE_CLAUDE_MDS"] = "1";
+        env["CLAUDE_CODE_DISABLE_ATTACHMENTS"] = "1";
+        if (Mark(secret) == CacheMark.FiveMinutes) env["FORCE_PROMPT_CACHING_5M"] = "1";
         if (secret is null)
         {
             return;
         }
 
-        env[secret.StartsWith("sk-ant-api", StringComparison.Ordinal) ? "ANTHROPIC_API_KEY" : "CLAUDE_CODE_OAUTH_TOKEN"] = secret;
+        env[IsApiKey(secret) ? "ANTHROPIC_API_KEY" : "CLAUDE_CODE_OAUTH_TOKEN"] = secret;
     }
 
     protected override Action<JsonElement>? ObserveFrames(Noe.Primitives.WorkspaceId workspace, string? accountId, string? secret) =>
         secret is null ? rateLimits?.Observe(workspace, accountId) : null;
 
-    private protected override NativeCliDecoder CreateDecoder(NoeModelRequest request, string? secret, bool functions) =>
+    private protected override NativeCliDecoder CreateDecoder(NoeModelRequest request, string home, string? secret, bool functions) =>
         new ClaudeStreamJsonDecoder(DisplayName, secret, allowStructuredOutput: request.Tools.Count > 0 && !functions,
             offeredTools: request.Tools.Select(t => t.Name).ToHashSet(StringComparer.Ordinal), functions);
 }
@@ -351,6 +385,12 @@ internal sealed class ClaudeStreamJsonDecoder(string displayName, string? secret
         if (!handedOver && (isError || Str(line, "subtype") is { } subtype && subtype != "success"))
         {
             var message = Str(line, "result") ?? _lastError ?? Str(line, "subtype") ?? "The turn failed.";
+            if (message.Contains("cache_control", StringComparison.Ordinal))
+            {
+                ClaudeCodeCliModelClient.WeakenCacheMark();
+                throw new NoeModelException(NoeModelErrorKind.Transient, $"{DisplayName}: the prompt cache marks were not accepted.");
+            }
+
             var status = (int)Num(line, "api_error_status");
             if (status >= 400)
             {

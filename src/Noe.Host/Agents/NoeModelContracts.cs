@@ -75,7 +75,7 @@ public abstract record NoeModelEvent
     /// <summary>Emitted once the call's arguments are complete.</summary>
     public sealed record ToolCall(string Id, string Name, string ArgumentsJson) : NoeModelEvent;
 
-    /// <summary>Cumulative for this call. The last one wins.</summary>
+    /// <summary>Cumulative for this call. The last one wins. <paramref name="InputTokens"/> includes cache reads and writes.</summary>
     public sealed record Usage(long InputTokens, long OutputTokens, long CacheReadTokens, long CacheWriteTokens,
         decimal CostUsd = 0m) : NoeModelEvent;
 

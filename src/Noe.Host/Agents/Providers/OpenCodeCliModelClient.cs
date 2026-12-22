@@ -51,7 +51,7 @@ public sealed class OpenCodeCliModelClient(NativeCliAccountHomes homes, NativeCl
     {
     }
 
-    private protected override NativeCliDecoder CreateDecoder(NoeModelRequest request, string? secret, bool functions) => new OpenCodeStreamDecoder();
+    private protected override NativeCliDecoder CreateDecoder(NoeModelRequest request, string home, string? secret, bool functions) => new OpenCodeStreamDecoder();
 }
 
 internal sealed class OpenCodeStreamDecoder() : NativeCliDecoder("OpenCode CLI", null)

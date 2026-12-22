@@ -19,7 +19,7 @@ A project bot starts up to 10 workers with `delegate_task` in a build turn. It n
 - If the turn ends first, one read-only turn reports the results after all workers of that request have settled. A failed worker counts. A cancelled worker does not start a turn on its own.
 - `task_status` reads one task once. Use it to answer a question, not to wait.
 
-A turn has no step limit. It ends when the bot stops calling tools or someone stops it. Long turns summarize their own older steps when the model's context window fills.
+A turn that makes progress has no practical step limit. It ends when the bot stops calling tools or someone stops it. A runaway stops after 200 steps in a row without a new change, or after 2,000 steps. The message names the limit and the usage, and the next message continues the work. Long turns summarize their own older steps when the model's context window fills.
 
 ## Skills
 

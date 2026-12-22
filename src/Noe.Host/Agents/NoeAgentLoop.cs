@@ -31,8 +31,13 @@ public sealed class NullAgentObserver : INoeAgentObserver
     public static readonly NullAgentObserver Instance = new();
 }
 
+/// <summary><paramref name="Input"/> is the uncached part only.</summary>
 public readonly record struct NoeAgentUsage(long Input, long Output, long CacheRead, long CacheWrite, decimal CostUsd)
 {
+    /// <summary>Providers report input with the cached tokens included.</summary>
+    public static NoeAgentUsage Of(NoeModelEvent.Usage u) =>
+        new(Math.Max(0, u.InputTokens - u.CacheReadTokens - u.CacheWriteTokens), u.OutputTokens, u.CacheReadTokens, u.CacheWriteTokens, u.CostUsd);
+
     public static NoeAgentUsage operator +(NoeAgentUsage a, NoeAgentUsage b) =>
         new(a.Input + b.Input, a.Output + b.Output, a.CacheRead + b.CacheRead, a.CacheWrite + b.CacheWrite, a.CostUsd + b.CostUsd);
 
@@ -45,9 +50,22 @@ public enum NoeRunStatus { Completed, Cancelled, Failed, BudgetExceeded, Suspend
 public sealed record NoeRunOutcome(NoeRunStatus Status, string Output, NoeAgentUsage Usage, int ModelCalls,
     NoeModelErrorKind? Error = null, string? ErrorMessage = null, NoeModelException? Failure = null);
 
-/// <summary>Optional spending caps. A run has no step cap: it ends when the model stops calling tools or someone stops it.</summary>
+/// <summary>
+/// Spending caps are optional. A turn that makes progress may take as many steps as it needs. Progress is a change it
+/// has not made before in this turn, or a message from the user. <paramref name="MaxStepsWithoutProgress"/> stops a
+/// runaway that only looks around, and <paramref name="MaxSteps"/> one that keeps changing things without an end.
+/// </summary>
 public sealed record NoeRunLimits(long? MaxOutputTokens = null, decimal? MaxCostUsd = null,
-    int? MaxOutputTokensPerCall = null);
+    int? MaxOutputTokensPerCall = null, int MaxStepsWithoutProgress = 200, int MaxSteps = 2_000)
+{
+    /// <summary>The limit this turn has reached, in words for the user, or null.</summary>
+    internal string? Reached(NoeAgentUsage usage, int steps, int idleSteps) =>
+        MaxOutputTokens is { } tokens && usage.Output > tokens ? $"its limit of {tokens:N0} output tokens"
+        : MaxCostUsd is { } cost && usage.CostUsd > cost ? $"its cost limit of ${cost:0.##}"
+        : steps >= MaxSteps ? $"the limit of {MaxSteps:N0} steps in one turn"
+        : idleSteps >= MaxStepsWithoutProgress ? $"the limit of {MaxStepsWithoutProgress:N0} steps in a row without a new change"
+        : null;
+}
 
 /// <summary>Everything one run needs. The engine builds it; tests can build it directly.</summary>
 public sealed record NoeRunContext(
@@ -107,6 +125,9 @@ public sealed class NoeAgentLoop(INoeModelClient model, NoeAgentTools tools, Noe
 
         public bool Exhausted => _ignored > MaxIgnored;
 
+        /// <summary>The first time this turn makes exactly this call.</summary>
+        public bool IsNew(NoeContentPart.ToolCall call) => !_seen.ContainsKey((call.Name, call.ArgumentsJson));
+
         public NoeToolResult Check(NoeContentPart.ToolCall call, NoeToolResult result, int compactions)
         {
             var key = (call.Name, call.ArgumentsJson);
@@ -134,6 +155,8 @@ public sealed class NoeAgentLoop(INoeModelClient model, NoeAgentTools tools, Noe
         var specs = NoeAgentTools.ForAuthority(run.Authority);
         var total = default(NoeAgentUsage);
         var calls = 0;
+        var progress = new Progress();
+        var compactAgainAt = 0;
         var overflowRetried = false;
         var emptyRetried = false;
         var repeats = new RepeatGuard();
@@ -143,14 +166,21 @@ public sealed class NoeAgentLoop(INoeModelClient model, NoeAgentTools tools, Noe
             if (run.Resumed)
             {
                 await run.Observer.OnRewindAsync(session.RunTextLength, ct);
-                await RunCallsAsync(run, OpenCalls(session), ct, repeats);
+                await RunCallsAsync(run, OpenCalls(session), ct, repeats, progress);
             }
             while (true)
             {
                 ct.ThrowIfCancellationRequested();
                 run.Suspend.ThrowIfCancellationRequested();
-                DrainSteering(run, session);
+                if (DrainSteering(run, session)) progress.Mark(calls);
                 run.AdoptReadyCompaction?.Invoke();
+                // Do not wait for the provider to refuse a full window in the middle of a long turn.
+                if (calls > 0 && session.Messages.Count >= compactAgainAt && compactor.ShouldCompact(session, run.Endpoint.ModelId))
+                {
+                    compactAgainAt = session.Messages.Count + 20;
+                    total += await CompactEarlyAsync(run, ct);
+                    if (session.LastInputTokens is null) compactAgainAt = 0;
+                }
 
                 // A CLI model that keeps repeating a step answers from what it has. Without tools it can do nothing else.
                 var answerOnly = repeats.Exhausted;
@@ -182,9 +212,8 @@ public sealed class NoeAgentLoop(INoeModelClient model, NoeAgentTools tools, Noe
                     answer = Assistant(step.Text, step.Calls);
                 }
 
-                var overBudget = run.Limits.MaxOutputTokens is { } maxTokens && total.Output > maxTokens ||
-                    run.Limits.MaxCostUsd is { } maxCost && total.CostUsd > maxCost;
-                if (!overBudget && step.Calls.Count == 0 && run.Steering is not { IsEmpty: false })
+                var reached = run.Limits.Reached(total, calls, calls - progress.LastStep);
+                if (step.Calls.Count == 0 && run.Steering is not { IsEmpty: false })
                 {
                     // A model sometimes ends a call without saying anything. Ask once more before finishing.
                     if (answer is null && !emptyRetried)
@@ -199,13 +228,17 @@ public sealed class NoeAgentLoop(INoeModelClient model, NoeAgentTools tools, Noe
 
                 if (answer is not null) store.Append(session, answer);
                 store.RecordRun(session, session.LastRunId ?? "", step.Usage.TotalInput);
-                if (overBudget)
+                if (reached is not null)
                 {
-                    CloseCalls(session, step.Calls, "Not run: the turn budget was exceeded.");
-                    return new(NoeRunStatus.BudgetExceeded, lastText.ToString(), total, calls, ErrorMessage: "Turn budget exceeded.");
+                    CloseCalls(session, step.Calls, "Not run: the turn reached a limit.");
+                    return new(NoeRunStatus.BudgetExceeded, lastText.ToString(), total, calls, ErrorMessage:
+                        string.Create(System.Globalization.CultureInfo.InvariantCulture, $"This turn stopped because it reached {reached}. ") +
+                        string.Create(System.Globalization.CultureInfo.InvariantCulture, $"It used {calls:N0} steps, {total.TotalInput:N0} input tokens ({total.CacheRead:N0} cached) and {total.Output:N0} output tokens. ") +
+                        "Its work so far is kept. Send a message such as “continue” to go on from here.");
                 }
 
-                await RunCallsAsync(run, step.Calls.Select(c => new NoeContentPart.ToolCall(c.Id, c.Name, c.ArgumentsJson)), ct, repeats);
+                await RunCallsAsync(run, step.Calls.Select(c => new NoeContentPart.ToolCall(c.Id, c.Name, c.ArgumentsJson)), ct, repeats, progress);
+                if (progress.Changed) progress.Mark(calls);
                 // The user steered this turn meanwhile, so it goes on with its tools.
                 if (answerOnly && step.Calls.Count == 0) repeats = new();
                 // Not every HTTP provider accepts a history with tool calls when no tool is offered.
@@ -235,21 +268,39 @@ public sealed class NoeAgentLoop(INoeModelClient model, NoeAgentTools tools, Noe
         }
     }
 
-    private void DrainSteering(NoeRunContext run, NoeAgentSession session)
+    /// <summary>The step of a run that last got somewhere.</summary>
+    private sealed class Progress
     {
-        if (run.Steering is null) return;
+        public bool Changed { get; set; }
+        public int LastStep { get; private set; }
+        public void Mark(int step) => (LastStep, Changed) = (step, false);
+    }
+
+    /// <summary>A failed summary only means that the turn goes on with its full history.</summary>
+    private async Task<NoeAgentUsage> CompactEarlyAsync(NoeRunContext run, CancellationToken ct)
+    {
+        using var live = CancellationTokenSource.CreateLinkedTokenSource(ct, run.Suspend);
+        try { return await compactor.CompactAsync(run, live.Token); }
+        catch (NoeModelException) { return default; }
+    }
+
+    private bool DrainSteering(NoeRunContext run, NoeAgentSession session)
+    {
+        if (run.Steering is null) return false;
         var steer = new List<string>();
         while (run.Steering.TryDequeue(out var text))
             if (!string.IsNullOrWhiteSpace(text)) steer.Add(text);
         // Consecutive user messages are legal in the stored history; clients merge them when the wire requires it.
         if (steer.Count > 0) store.AppendSteering(session, steer);
+        return steer.Count > 0;
     }
 
     /// <summary>
     /// Run calls in order and journal each result before the next one starts. A suspension cuts off a call that can be
     /// repeated, lets one with side effects finish, and leaves the rest for the resumed run.
     /// </summary>
-    private async Task RunCallsAsync(NoeRunContext run, IEnumerable<NoeContentPart.ToolCall> calls, CancellationToken ct, RepeatGuard repeats)
+    private async Task RunCallsAsync(NoeRunContext run, IEnumerable<NoeContentPart.ToolCall> calls, CancellationToken ct, RepeatGuard repeats,
+        Progress progress)
     {
         using var live = CancellationTokenSource.CreateLinkedTokenSource(ct, run.Suspend);
         foreach (var call in calls)
@@ -264,6 +315,7 @@ public sealed class NoeAgentLoop(INoeModelClient model, NoeAgentTools tools, Noe
                 if (!repeatable) store.MarkCallStarted(run.Session, call.Id);
                 await run.Observer.OnToolStartedAsync(call.Name, ct);
                 result = await tools.ExecuteAsync(run.Authority, call.Name, call.ArgumentsJson, repeatable ? live.Token : ct);
+                progress.Changed |= !repeatable && !result.IsError && repeats.IsNew(call);
                 result = repeats.Check(call, result, run.Session.Compactions);
             }
             store.Append(run.Session, new NoeChatMessage(NoeChatRole.Tool,
@@ -395,7 +447,7 @@ public sealed class NoeAgentLoop(INoeModelClient model, NoeAgentTools tools, Noe
                         calls.Add(call with { Id = string.IsNullOrEmpty(call.Id) ? "call_" + Guid.NewGuid().ToString("N")[..12] : call.Id });
                         break;
                     case NoeModelEvent.Usage u:
-                        usage = new(u.InputTokens, u.OutputTokens, u.CacheReadTokens, u.CacheWriteTokens, u.CostUsd);
+                        usage = NoeAgentUsage.Of(u);
                         break;
                 }
             }

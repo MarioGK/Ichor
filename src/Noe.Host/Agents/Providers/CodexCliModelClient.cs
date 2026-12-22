@@ -1,5 +1,7 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
+using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Noe.Contracts.Ui;
@@ -44,13 +46,20 @@ public sealed class CodexCliModelClient(NativeCliAccountHomes homes, NativeCliOp
     protected override IReadOnlyList<string> BuildArguments(NoeModelRequest request, string runDirectory, bool functions)
     {
         bool useToolSchema = request.Tools.Count > 0 && !functions;
+        var session = SessionId(request);
         List<string> args =
         [
-            "exec", "--json", "--ephemeral", "--skip-git-repo-check", "--ignore-user-config", "--ignore-rules",
-            "--no-subagents", "--sandbox", "read-only", "--color", "never", "--cd", runDirectory,
+            "exec", "--json", "--skip-git-repo-check", "--ignore-user-config", "--ignore-rules",
+            "--sandbox", "read-only", "--color", "never", "--cd", runDirectory,
             "-c", "approval_policy=\"never\"",
             "-c", "web_search=\"disabled\"",
+            // Codex puts its folders and the bundled skills before the conversation. Those paths differ per call and
+            // per server, so nothing after them could come from the provider's prompt cache.
+            "-c", "include_environment_context=false",
+            "-c", "skills.include_instructions=false",
+            "-c", "skills.bundled.enabled=false",
         ];
+        if (session is null) args.AddRange(["--ephemeral", "--no-subagents"]); // The session file says the same.
         if (functions)
         {
             var server = Options.ToolServer!;
@@ -89,11 +98,47 @@ public sealed class CodexCliModelClient(NativeCliAccountHomes homes, NativeCliOp
             args.Add($"model_reasoning_effort=\"{effort}\"");
         }
 
+        if (session is not null) args.AddRange(["resume", session]);
+
         // The attached form takes exactly one value, so an image can never swallow the next argument.
         args.AddRange(NativeCliPrompt.ImagesOf(request).Select(image => "--image=" + image.Path));
 
         args.Add("-"); // The prompt comes from stdin, never from argv.
         return args;
+    }
+
+    private static volatile bool s_resumeRefused;
+
+    /// <summary>
+    /// Codex uses its session ID as the provider's prompt cache key, and a new key misses the cache even for an identical
+    /// prompt. So all steps of a conversation resume one ID, from a session file without any history.
+    /// </summary>
+    private static string? SessionId(NoeModelRequest request) => request.CacheKey is { Length: > 0 } key && !s_resumeRefused
+        ? new Guid(SHA256.HashData(Encoding.UTF8.GetBytes(key)).AsSpan(0, 16)).ToString("D")
+        : null;
+
+    /// <summary>A Codex that cannot read Noe's session file still works, but with little prompt caching.</summary>
+    internal static void RefuseResume() => s_resumeRefused = true;
+
+    private static string SessionFile(string home, string session) =>
+        Path.Combine(home, "sessions", "2026", "01", "01", $"rollout-2026-01-01T00-00-00-{session}.jsonl");
+
+    protected override void PrepareSession(NoeModelRequest request, string home, string runDirectory)
+    {
+        if (SessionId(request) is not { } session) return;
+        const string created = "2026-01-01T00:00:00.000Z";
+        var file = SessionFile(home, session);
+        Directory.CreateDirectory(Path.GetDirectoryName(file)!);
+        File.WriteAllText(file, new JsonObject
+        {
+            ["timestamp"] = created,
+            ["type"] = "session_meta",
+            ["payload"] = new JsonObject
+            {
+                ["id"] = session, ["timestamp"] = created, ["cwd"] = runDirectory, ["originator"] = "codex_exec",
+                ["cli_version"] = "0.0.0", ["source"] = "exec", ["multi_agent_version"] = "disabled",
+            },
+        }.ToJsonString() + "\n");
     }
 
     private static string Toml(string value) => JsonSerializer.Serialize(value);
@@ -179,18 +224,22 @@ public sealed class CodexCliModelClient(NativeCliAccountHomes homes, NativeCliOp
         }
     }
 
-    private protected override NativeCliDecoder CreateDecoder(NoeModelRequest request, string? secret, bool functions) =>
-        new CodexExecDecoder(DisplayName, secret, structuredOutput: request.Tools.Count > 0 && !functions, functions);
+    private protected override NativeCliDecoder CreateDecoder(NoeModelRequest request, string home, string? secret, bool functions) =>
+        new CodexExecDecoder(DisplayName, secret, structuredOutput: request.Tools.Count > 0 && !functions, functions,
+            SessionId(request) is { } session ? SessionFile(home, session) : null);
 }
 
 /// <summary>Decodes <c>codex exec --json</c> JSONL. Only message and reasoning items are allowed.</summary>
-internal sealed class CodexExecDecoder(string displayName, string? secret, bool structuredOutput = false, bool functions = false)
+internal sealed class CodexExecDecoder(string displayName, string? secret, bool structuredOutput = false, bool functions = false,
+    string? sessionFile = null)
     : NativeCliDecoder(displayName, secret)
 {
     private bool _wroteText;
     private bool _codeModeHostDisabled;
     private int _rejectedExecCalls;
     private string? _lastError;
+    private string? _calledWith;
+    private NoeModelEvent.Usage? _calledUsage;
 
     public override void Decode(JsonElement line, List<NoeModelEvent> output)
     {
@@ -248,8 +297,7 @@ internal sealed class CodexExecDecoder(string displayName, string? secret, bool 
                         // The call is complete here. Stop the CLI: Noe runs the tool and starts the next call with its result.
                         var arguments = Obj(item, "arguments") is { ValueKind: JsonValueKind.Object } a ? a.GetRawText() : "{}";
                         output.Add(new NoeModelEvent.ToolCall("", tool, arguments));
-                        output.Add(new NoeModelEvent.Usage(PromptChars / 4, arguments.Length / 4, 0, 0));
-                        output.Add(new NoeModelEvent.Completed(NoeStopReason.ToolUse));
+                        _calledWith = arguments;
                         IsComplete = StopNow = true;
                         break;
                     case "mcp_tool_call" when functions && Str(item, "server") == "codex":
@@ -260,9 +308,7 @@ internal sealed class CodexExecDecoder(string displayName, string? secret, bool 
 
                 break;
             case "turn.completed":
-                var usage = Obj(line, "usage");
-                output.Add(new NoeModelEvent.Usage(Num(usage, "input_tokens"),
-                    Num(usage, "output_tokens") + Num(usage, "reasoning_output_tokens"), Num(usage, "cached_input_tokens"), 0));
+                output.Add(UsageOf(Obj(line, "usage")));
                 output.Add(new NoeModelEvent.Completed(NoeStopReason.EndTurn));
                 IsComplete = true;
                 break;
@@ -275,10 +321,49 @@ internal sealed class CodexExecDecoder(string displayName, string? secret, bool 
         }
     }
 
+    /// <summary>Output tokens include the reasoning tokens.</summary>
+    private static NoeModelEvent.Usage UsageOf(JsonElement usage) =>
+        new(Num(usage, "input_tokens"), Num(usage, "output_tokens"), Num(usage, "cached_input_tokens"), 0);
+
+    /// <summary>Codex reports usage at the end of its turn, which Noe cuts short at a call. The session file has it a moment after the call.</summary>
+    public override async Task SettleAsync(CancellationToken ct)
+    {
+        if (sessionFile is null) return;
+        for (var wait = 0; wait < 40 && _calledUsage is null; wait++)
+        {
+            if (wait > 0) await Task.Delay(25, ct).ConfigureAwait(false);
+            try
+            {
+                using var reader = new StreamReader(new FileStream(sessionFile, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete));
+                while (await reader.ReadLineAsync(ct).ConfigureAwait(false) is { } line)
+                {
+                    if (!line.Contains("\"token_usage_record\"", StringComparison.Ordinal)) continue;
+                    using var record = JsonDocument.Parse(line);
+                    if (Str(record.RootElement, "type") == "token_usage_record" &&
+                        Obj(Obj(record.RootElement, "payload"), "usage") is { ValueKind: JsonValueKind.Object } usage)
+                        _calledUsage = UsageOf(usage);
+                }
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException) { } // Still being written.
+        }
+    }
+
     public override void Finish(int? exitCode, string stderrTail, List<NoeModelEvent> output)
     {
-        if (!IsComplete)
+        if (_calledWith is not null)
         {
+            output.Add(_calledUsage ?? new NoeModelEvent.Usage(PromptChars / 4, _calledWith.Length / 4, 0, 0));
+            output.Add(new NoeModelEvent.Completed(NoeStopReason.ToolUse));
+        }
+        else if (!IsComplete)
+        {
+            // A tool server that did not start fails the same request, but has nothing to do with the session file.
+            if (sessionFile is not null && stderrTail.Contains("thread/resume", StringComparison.Ordinal) &&
+                !stderrTail.Contains("MCP", StringComparison.OrdinalIgnoreCase))
+            {
+                CodexCliModelClient.RefuseResume();
+                throw new NoeModelException(NoeModelErrorKind.Transient, $"{DisplayName} did not accept the session.");
+            }
             throw Incomplete(exitCode, stderrTail, _lastError);
         }
     }

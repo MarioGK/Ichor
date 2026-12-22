@@ -164,6 +164,7 @@ public abstract class NativeCliModelClient : INoeModelClient, IDisposable
             }
 
             var prompt = await NativeCliPrompt.RenderAsync(request, IncludeSystemPromptInInput, images, UsesStructuredToolSchema, functions, ct).ConfigureAwait(false);
+            PrepareSession(request, home, runDir);
             foreach (var arg in BuildArguments(request, runDir, functions))
             {
                 start.ArgumentList.Add(arg);
@@ -182,7 +183,7 @@ public abstract class NativeCliModelClient : INoeModelClient, IDisposable
             stderr = NativeCliProcessRunner.ReadTailAsync(process.StandardError, Options.MaxStderrBytes);
             try
             {
-                await process.StandardInput.WriteAsync(EncodePrompt(prompt, images).AsMemory(), ct).ConfigureAwait(false);
+                await process.StandardInput.WriteAsync(EncodePrompt(prompt, images, secret).AsMemory(), ct).ConfigureAwait(false);
                 await process.StandardInput.FlushAsync(ct).ConfigureAwait(false);
                 process.StandardInput.Close();
             }
@@ -191,8 +192,8 @@ public abstract class NativeCliModelClient : INoeModelClient, IDisposable
                 // The process exited early; its output and exit code explain why.
             }
 
-            var decoder = CreateDecoder(request, secret, functions);
-            decoder.PromptChars = prompt.Length;
+            var decoder = CreateDecoder(request, home, secret, functions);
+            decoder.PromptChars = prompt.Sum(block => block.Length);
             var offered = NoeToolOffers(request);
             var response = offered.Length > 0 ? new StringBuilder() : null;
             bool jsonCandidate = false;
@@ -321,7 +322,11 @@ public abstract class NativeCliModelClient : INoeModelClient, IDisposable
             pending.Clear();
         }
 
-        if (decoder.StopNow) NativeCliProcessRunner.Kill(process);
+        if (decoder.StopNow)
+        {
+            await decoder.SettleAsync(ct).ConfigureAwait(false);
+            NativeCliProcessRunner.Kill(process);
+        }
         var exitCode = await NativeCliProcessRunner.WaitForExitAsync(process, Options.ExitTimeout, ct).ConfigureAwait(false);
         string errorText;
         try
@@ -377,7 +382,7 @@ public abstract class NativeCliModelClient : INoeModelClient, IDisposable
 
     protected virtual Action<JsonElement>? ObserveFrames(WorkspaceId workspace, string? secret) => null;
 
-    private protected abstract NativeCliDecoder CreateDecoder(NoeModelRequest request, string? secret, bool functions);
+    private protected abstract NativeCliDecoder CreateDecoder(NoeModelRequest request, string home, string? secret, bool functions);
 
     protected virtual bool CanAuthenticate(string executable, WorkspaceId workspace, string? accountId, string? secret) =>
         accountId is null
@@ -391,7 +396,12 @@ public abstract class NativeCliModelClient : INoeModelClient, IDisposable
             ? secret is null && Homes.AntigravitySignedIn(executable, workspace, options: Options)
             : secret is not null || Homes.HasLogin(workspace, Cli);
 
-    protected virtual string EncodePrompt(string prompt, IReadOnlyList<NoeContentPart.File> images) => prompt;
+    /// <summary>Writes files the CLI needs in its home before it starts.</summary>
+    protected virtual void PrepareSession(NoeModelRequest request, string home, string runDirectory) { }
+
+    /// <param name="prompt">The blocks of <see cref="NativeCliPrompt.RenderAsync"/>. All but the last stay the same in the next step.</param>
+    protected virtual string EncodePrompt(IReadOnlyList<string> prompt, IReadOnlyList<NoeContentPart.File> images, string? secret) =>
+        string.Concat(prompt);
 
     /// <summary>True when this client hands the images of <see cref="NativeCliPrompt.ImagesOf"/> to its CLI.</summary>
     protected virtual bool SupportsImages => false;
@@ -566,6 +576,11 @@ public abstract class NativeCliModelClient : INoeModelClient, IDisposable
         return calls;
     }
 
+    private const string TurnRules =
+        "The bracketed tool records in the conversation are history; writing one does not run a tool. The records after the newest user message " +
+        "are steps you already completed in this turn. The reader sees your reply, not the records. A reply without a tool request ends your turn, " +
+        "so never end by announcing work you could do now. End the turn when only another bot or worker can continue: its answer starts a new turn.";
+
     internal static string SystemPromptOf(NoeModelRequest request, bool usesStructuredToolSchema = false, bool functions = false)
     {
         var offered = NoeToolOffers(request);
@@ -590,6 +605,8 @@ public abstract class NativeCliModelClient : INoeModelClient, IDisposable
             return the tool result as conversation history. For a normal answer, respond in plain text.
             Available Noe tools:
             """ + "\n" + JsonSerializer.Serialize(offered);
+        if (offered.Length > 0)
+            instruction += "\n\n" + TurnRules + string.Create(System.Globalization.CultureInfo.InvariantCulture, $" Today is {DateTime.UtcNow:yyyy-MM-dd} (UTC).");
         return string.IsNullOrWhiteSpace(request.SystemPrompt) ? instruction : request.SystemPrompt.TrimEnd() + "\n\n" + instruction;
     }
 
@@ -610,6 +627,9 @@ internal abstract class NativeCliDecoder(string displayName, string? secret)
     public bool StopNow { get; protected set; }
 
     public abstract void Decode(JsonElement line, List<NoeModelEvent> output);
+
+    /// <summary>Last chance to read what the CLI still reports before it is stopped for <see cref="StopNow"/>.</summary>
+    public virtual Task SettleAsync(CancellationToken ct) => Task.CompletedTask;
 
     /// <param name="exitCode">Exit code, or <see langword="null"/> when the process had to be killed.</param>
     /// <param name="stderrTail">Last stderr line, for a failure that reported nothing structured.</param>
@@ -716,7 +736,10 @@ internal static class NativeCliErrors
     }
 }
 
-/// <summary>Renders the provider-neutral history as one text prompt for a CLI.</summary>
+/// <summary>
+/// Renders the provider-neutral history as a text prompt for a CLI. The provider caches the start of a prompt, so
+/// everything before the last block must stay identical while a conversation grows. Whatever changes goes at the end.
+/// </summary>
 internal static class NativeCliPrompt
 {
     private const int MaxImages = 8;
@@ -727,9 +750,11 @@ internal static class NativeCliPrompt
             .Where(f => NativeMedia.IsImage(f) && new FileInfo(f.Path) is { Exists: true, Length: > 0 and <= NativeMedia.MaxFileBytes })
             .TakeLast(MaxImages).ToArray();
 
-    public static async Task<string> RenderAsync(NoeModelRequest request, bool includeSystem,
+    /// <summary>One block per step of the history (a message and the tool results after it), then the closing instructions.</summary>
+    public static async Task<IReadOnlyList<string>> RenderAsync(NoeModelRequest request, bool includeSystem,
         IReadOnlyList<NoeContentPart.File> images, bool usesStructuredToolSchema, bool functions, CancellationToken ct)
     {
+        var blocks = new List<string>();
         var sb = new StringBuilder();
         if (includeSystem)
         {
@@ -740,12 +765,14 @@ internal static class NativeCliPrompt
         if (!includeSystem && messages.Count == 1 && messages[0].Role == NoeChatRole.User &&
             messages[0].Parts.All(p => p is NoeContentPart.Text))
         {
-            return string.Concat(messages[0].Parts.Cast<NoeContentPart.Text>().Select(t => t.Value));
+            return [string.Concat(messages[0].Parts.Cast<NoeContentPart.Text>().Select(t => t.Value))];
         }
 
         sb.Append("<conversation>\n");
-        foreach (var message in messages)
+        for (var index = 0; index < messages.Count; index++)
         {
+            var message = messages[index];
+            if (index > 0 && message.Role != NoeChatRole.Tool) CloseBlock();
             var role = message.Role switch
             {
                 NoeChatRole.User => "user",
@@ -779,31 +806,37 @@ internal static class NativeCliPrompt
             sb.Append("</").Append(role).Append(">\n");
         }
 
-        // Small models follow the newest text. An old plan-mode notice in the history otherwise outweighs the system prompt.
+        CloseBlock();
+        // Small models follow the newest text, so the rules they break most often are repeated here. Keep this under about
+        // 100 tokens: current Codex models store a prompt for reuse only up to 128 tokens before its end, so a longer
+        // changing end makes every step pay for the whole conversation again. Constant rules belong in SystemPromptOf.
         sb.Append("</conversation>\n\n");
         var tools = NativeCliModelClient.NoeToolOffers(request);
         bool working = messages is [.., { Role: NoeChatRole.Tool }];
-        if (tools.Length == 0 && working)
+        if (tools.Length == 0)
         {
-            sb.Append("No tool is available now. Reply as the assistant with your full answer, based on the results above.\n");
-            return sb.ToString();
+            sb.Append(working ? "No tool is available now. Reply as the assistant with your full answer, based on the results above.\n"
+                : "Reply as the assistant.\n");
+            CloseBlock();
+            return blocks;
         }
 
-        sb.Append(functions
-            ? "Continue as the assistant. The bracketed tool records above are history: call a function to use a tool.\n"
-            : "Reply as the assistant using the response format in the system instructions.\n");
-        if (tools.Length == 0) return sb.ToString();
         sb.Append(tools.Any(t => t.Name == "write_file")
-            ? "This is a build turn" + (working ? ". " : ": do the requested work now. ") + "Plan-mode and read-only notices above belong to earlier turns. "
-            : "This turn is read-only. ");
+            ? "This is a build turn. Plan-mode and read-only notices above are over. " : "This turn is read-only. ");
         // Asked for work again after every result, a small model repeats steps that are already done.
         sb.Append(working
-            ? "The records after the newest user message are steps you already completed in this turn. If they cover the request, " +
-                "reply now with the full answer: the reader sees your reply, not the records. Otherwise take the next missing step. Never repeat a step that succeeded. "
-            : "");
-        sb.Append("A reply without a tool request ends your turn, so never end by announcing work you could do now. " +
-            "End the turn when only another bot or worker can continue: its answer starts a new turn.\n");
-        return sb.ToString();
+            ? "You already completed the steps after the newest user message. If they cover the request, reply with the full answer. Otherwise "
+            : "Do the requested work now: ");
+        sb.Append(functions ? "call a function for the next missing step. " : "request the tool for the next missing step in the required format. ");
+        sb.Append("Never repeat a step that succeeded or end by announcing work.\n");
+        CloseBlock();
+        return blocks;
+
+        void CloseBlock()
+        {
+            blocks.Add(sb.ToString());
+            sb.Clear();
+        }
     }
 
     private static async Task<string> FileTextAsync(NoeContentPart.File file, CancellationToken ct)

@@ -223,6 +223,9 @@ public sealed class NoeAgentEngine(
         return (provider, chosen, null);
     }
 
+    /// <summary>Limits of a turn that does not bring its own.</summary>
+    public NoeRunLimits DefaultLimits { get; set; } = new();
+
     public string SystemPrompt(string workingDirectory, bool allowWrites, bool hasNoeTools = false, bool hasBotFiles = false) => $"""
         You are Noe, a software engineering agent working inside one team workspace.
         Working directory: {workingDirectory}
@@ -369,7 +372,7 @@ public sealed class NoeAgentEngine(
             var context = new NoeRunContext(session, provider.Endpoint(chosen!), provider.Credential,
                 SystemPrompt(directory, request.AllowWrites, request.ToolContext is not null, botRoot is not null)
                     + (remote is not null ? "\n" + PublishingPrompt(remote.CanPublish) : ""), authority,
-                request.Observer ?? NullAgentObserver.Instance, request.Limits ?? new(), run.Steering, request.PinnedMemory,
+                request.Observer ?? NullAgentObserver.Instance, request.Limits ?? DefaultLimits, run.Steering, request.PinnedMemory,
                 request.ReasoningEffort, () => AdoptReadyCompaction(slot, session),
                 accountPool, provider.LoadBalanceStrategy, resumed, _suspend.Token);
             _logger.LogInformation("Turn {Event}. Message {Message}, thread {Thread}, provider {Provider}, model {Model}",
