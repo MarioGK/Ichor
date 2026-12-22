@@ -17,7 +17,9 @@ RUN set -eux; \
     rm -rf /var/lib/apt/lists/*; \
     echo 'app ALL=(ALL) NOPASSWD:ALL' > /etc/sudoers.d/noe; \
     chmod 0440 /etc/sudoers.d/noe; \
-    visudo -c -q
+    visudo -c -q; \
+    git config --system user.name Noe; \
+    git config --system user.email noe@users.noreply.github.com
 
 COPY install-provider-clis.sh provider-clis.env /tmp/provider-clis/
 RUN set -eu; \

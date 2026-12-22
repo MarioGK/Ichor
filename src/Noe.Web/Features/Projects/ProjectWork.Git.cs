@@ -177,7 +177,10 @@ public sealed partial class ProjectWork
                     return NoeGitActionResult.Fail("conflicts", "Resolve conflicts before committing.");
                 if (!status.HasStaged)
                     return NoeGitActionResult.Fail("nothing_staged", "Stage changes before committing.");
-                var commit = await Git(scope.WorkDir, ["commit", "-q", "--cleanup=strip", "-m", request.Message!], LocalTimeout, ct);
+                // A server can be without a name for commits, and Git then refuses.
+                string[] author = (await Git(scope.WorkDir, ["config", "user.email"], ReadTimeout, ct, readOnly: true)).Ok ? []
+                    : ["-c", "user.name=Noe", "-c", "user.email=noe@users.noreply.github.com"];
+                var commit = await Git(scope.WorkDir, [.. author, "commit", "-q", "--cleanup=strip", "-m", request.Message!], LocalTimeout, ct);
                 if (!commit.Ok) return Outcome(commit, "");
                 var head = await Git(scope.WorkDir, ["rev-parse", "--short", "HEAD"], ReadTimeout, ct, readOnly: true);
                 return NoeGitActionResult.Success($"Committed {head.Stdout.Trim()} on {status.Branch ?? "detached HEAD"}.");
