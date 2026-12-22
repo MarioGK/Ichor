@@ -494,8 +494,13 @@ public sealed partial class NoeAppState : IAsyncDisposable
             return FindEntryIndexLocked(entryId) >= 0;
     }
 
-    private static NoeStreamEntry[] Trim(NoeStreamEntry[] entries) =>
-        entries.Length <= MaxStreamEntries ? entries : entries[^MaxStreamEntries..];
+    private NoeStreamEntry[] Trim(NoeStreamEntry[] entries)
+    {
+        if (entries.Length <= _streamLimit)
+            return entries;
+        HasEarlierMessages = true;
+        return entries[^_streamLimit..];
+    }
 
     private sealed class StreamOverlayView(NoeStreamEntry[] backing, int overrideIndex, NoeStreamEntry overrideEntry) : IReadOnlyList<NoeStreamEntry>
     {

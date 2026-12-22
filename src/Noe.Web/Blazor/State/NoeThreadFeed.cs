@@ -32,6 +32,35 @@ public sealed class NoeThreadFeed(
 
     public bool HasFailed { get; private set; }
 
+    /// <summary>Whether the thread has messages older than the ones in <see cref="Entries"/>.</summary>
+    public bool HasEarlier { get; private set; }
+
+    /// <summary>Adds the page of messages before the oldest one shown.</summary>
+    public async Task LoadEarlierAsync()
+    {
+        try
+        {
+            var page = await reader.GetChatPageAsync(agent.ProjectId, agent.ThreadId, Entries.Min(static e => e.Seq), PageSize, _stop.Token).ConfigureAwait(false);
+            lock (_gate)
+                Volatile.Write(ref _entries, [.. (page?.Blocks ?? []).OrderBy(static b => b.Seq).Select(ToEntry).Concat(_entries).DistinctBy(static e => e.EntryId)]);
+            HasEarlier = page?.HasMoreHistory == true;
+        }
+        catch (OperationCanceledException)
+        {
+            return;
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(ex, "Loading earlier messages of thread {Thread} failed.", agent.ThreadId.Value);
+        }
+
+        Changed?.Invoke();
+    }
+
+    private static NoeStreamEntry ToEntry(MessageBlockProjection b) => new(
+        b.BlockId, NoeStreamEntryKind.Message, b.CreatedAt, b.AuthorRole, b.AuthorLabel,
+        LiveWorkerHandoff.TaskOnly(b.ContentMarkdown), b.IsStreaming, b.IsAside, VoiceTier: b.VoiceTier, AudioUrl: b.AudioUrl, Seq: b.Seq);
+
     public async Task StartAsync()
     {
         INoeRealtimeSubscription? subscription = null;
@@ -63,17 +92,21 @@ public sealed class NoeThreadFeed(
         {
             var before = Entries;
             var page = await reader.GetChatPageAsync(agent.ProjectId, agent.ThreadId, limit: PageSize, ct: _stop.Token).ConfigureAwait(false);
-            var loaded = (page?.Blocks ?? []).OrderBy(static b => b.Seq).Select(static b => new NoeStreamEntry(
-                b.BlockId, NoeStreamEntryKind.Message, b.CreatedAt, b.AuthorRole, b.AuthorLabel,
-                LiveWorkerHandoff.TaskOnly(b.ContentMarkdown), b.IsStreaming, b.IsAside, VoiceTier: b.VoiceTier, AudioUrl: b.AudioUrl)).ToList();
+            var loaded = (page?.Blocks ?? []).OrderBy(static b => b.Seq).Select(ToEntry).ToList();
             lock (_gate)
             {
+                var (first, older) = (loaded.Min(static e => e.Seq), 0);
+                var overlaps = _entries.Any(e => e.Seq >= first && loaded.Any(l => l.EntryId == e.EntryId));
+                if (!overlaps || !_entries.Any(e => e.Seq < first))
+                    HasEarlier = page?.HasMoreHistory == true;
                 var texts = before.ToDictionary(static e => e.EntryId, static e => e.ContentMarkdown, StringComparer.Ordinal);
                 foreach (var current in _entries)
                 {
                     var index = loaded.FindIndex(e => e.EntryId == current.EntryId);
+                    if (index < 0 && current.Seq < first && !overlaps)
+                        continue; // So much arrived that keeping the older page would hide a gap.
                     if (index < 0)
-                        loaded.Add(current);
+                        loaded.Insert(current.Seq < first ? older++ : loaded.Count, current);
                     else if (!current.IsStreaming && loaded[index].IsStreaming)
                         loaded[index] = current;
                     else if (current.IsStreaming && loaded[index].IsStreaming)

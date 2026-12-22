@@ -41,7 +41,8 @@
             </BbButton>
         </div>
 
-        <BotStreamLog AppState="AppState" Items="Items" OnReply="OnReply" Empty="Empty" Label="@Label" />
+        <BotStreamLog AppState="AppState" Items="Items" OnReply="OnReply" Empty="Empty" Label="@Label"
+                      HasEarlier="HasEarlier" OnLoadEarlier="OnLoadEarlier" />
     </div>
 
     <div class="noe-chat-selbar" role="toolbar" aria-label="Selected text">
@@ -70,6 +71,10 @@
     /// <summary>Explicit entries (tests); defaults to the focused Project Bot's live stream.</summary>
     [Parameter] public EventCallback<NeedsYouSummary> OnReply { get; set; }
     [Parameter] public IReadOnlyList<NoeStreamEntry>? Items { get; set; }
+
+    /// <summary>With <see cref="Items"/>: whether older messages exist, and how to load them.</summary>
+    [Parameter] public bool HasEarlier { get; set; }
+    [Parameter] public Func<Task>? OnLoadEarlier { get; set; }
 
     /// <summary>Link for "Open conversation in new tab"; defaults to the current page without its fragment.</summary>
     [Parameter] public string? ConversationHref { get; set; }

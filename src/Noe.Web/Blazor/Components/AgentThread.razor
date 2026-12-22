@@ -5,7 +5,8 @@
    it. The transcript is BotStream, so tool steps, code and copy actions match the bot chat. agents.css *@
 @{ var look = NoeAgentLook.Of(Agent.State); }
 <section class="noe-agent" aria-label="@($"Agent: {Agent.Title}")" data-thread-id="@Agent.ThreadId.Value" data-state="@look.Token">
-    <BotStream Items="Entries" Label="@($"{Agent.Title} conversation")" ConversationHref="@Href(Agent)">
+    <BotStream Items="Entries" Label="@($"{Agent.Title} conversation")" ConversationHref="@Href(Agent)"
+               HasEarlier="@(_feed?.HasEarlier == true)" OnLoadEarlier="LoadEarlierAsync">
         <Header>
             <header class="noe-agent__head">
                 <a class="noe-agent__back" href="@BackHref" aria-label="All agents" title="All agents" @onclick="() => OnBack.InvokeAsync()" @onclick:preventDefault="@(OnBack.HasDelegate)">
@@ -156,6 +157,8 @@
         if (_disposed)
             await feed.DisposeAsync();
     }
+
+    private Task LoadEarlierAsync() => _feed?.LoadEarlierAsync() ?? Task.CompletedTask;
 
     private void QueuePaint()
     {

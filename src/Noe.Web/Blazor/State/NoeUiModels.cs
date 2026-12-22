@@ -47,7 +47,8 @@ public sealed record NoeStreamEntry(
     string? AudioUrl = null,
     BotSoulRule? Rule = null,
     WorkItemSummary? WorkItem = null,
-    NeedsYouSummary? NeedsYou = null)
+    NeedsYouSummary? NeedsYou = null,
+    long? Seq = null)
 {
     public bool IsUser => string.Equals(AuthorRole, "user", StringComparison.OrdinalIgnoreCase)
         || string.Equals(AuthorRole, "human", StringComparison.OrdinalIgnoreCase);

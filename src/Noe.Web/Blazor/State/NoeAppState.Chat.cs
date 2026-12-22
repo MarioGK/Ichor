@@ -14,6 +14,52 @@ namespace Noe.Web.Blazor.State;
 
 public sealed partial class NoeAppState
 {
+    private const int TranscriptPage = 100;
+
+    /// <summary>Rows kept in memory. It grows with every page of older messages the reader asks for.</summary>
+    private int _streamLimit = MaxStreamEntries;
+
+    /// <summary>Whether the conversation has messages older than the ones in <see cref="Stream"/>.</summary>
+    public bool HasEarlierMessages { get; private set; }
+
+    /// <summary>Adds the page of messages before the oldest one shown.</summary>
+    public async Task LoadEarlierMessagesAsync(CancellationToken ct = default)
+    {
+        if (!HasEarlierMessages || FocusedProject is not { } project || Svc<INoeProjectionReader>() is not { } reader)
+            return;
+        var generation = Volatile.Read(ref _loadGeneration);
+        try
+        {
+            var page = await reader.GetChatPageAsync(project.ProjectId, project.BotThreadId,
+                Stream.Min(static e => e.Seq), TranscriptPage, ct).ConfigureAwait(false);
+            if (page is null)
+                return;
+            lock (_gate)
+            {
+                if (generation != _loadGeneration || _disposed)
+                    return;
+                CommitStreamingEntryLocked();
+                NoeStreamEntry[] merged = [.. page.Blocks.OrderBy(static b => b.Seq).Select(ToEntry).Concat(_stream)
+                    .DistinctBy(static e => e.EntryId).OrderBy(static e => e.At)];
+                _streamLimit = Math.Max(_streamLimit, merged.Length + TranscriptPage);
+                SetStreamLocked(merged);
+                HasEarlierMessages = page.HasMoreHistory;
+            }
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _logger.LogWarning(ex, "Loading earlier messages failed.");
+            ShowToast("error", "Earlier messages not loaded", "Try again in a moment.");
+            return;
+        }
+
+        Notify(NoeStateArea.Stream);
+    }
+
+    private static NoeStreamEntry ToEntry(MessageBlockProjection b) => new(
+        b.BlockId, NoeStreamEntryKind.Message, b.CreatedAt, b.AuthorRole, b.AuthorLabel,
+        b.ContentMarkdown, b.IsStreaming, b.IsAside, VoiceTier: b.VoiceTier, AudioUrl: b.AudioUrl, Seq: b.Seq);
+
     private async Task LoadTranscriptAsync(ProjectBotSummary project, long generation, CancellationToken ct)
     {
         if (Svc<INoeProjectionReader>() is not { } reader)
@@ -25,15 +71,13 @@ public sealed partial class NoeAppState
             var beforeLoad = before.ToHashSet(ReferenceEqualityComparer.Instance);
             var beforeText = before.Where(static e => e.IsStreaming)
                 .ToDictionary(static e => e.EntryId, static e => e.ContentMarkdown, StringComparer.Ordinal);
-            var page = await reader.GetChatPageAsync(project.ProjectId, project.BotThreadId, limit: 100, ct: ct).ConfigureAwait(false);
+            var page = await reader.GetChatPageAsync(project.ProjectId, project.BotThreadId, limit: TranscriptPage, ct: ct).ConfigureAwait(false);
             if (page is null)
                 return;
 
             var entries = page.Blocks
                 .OrderBy(static b => b.Seq)
-                .Select(static b => new NoeStreamEntry(
-                    b.BlockId, NoeStreamEntryKind.Message, b.CreatedAt, b.AuthorRole, b.AuthorLabel,
-                    b.ContentMarkdown, b.IsStreaming, b.IsAside, VoiceTier: b.VoiceTier, AudioUrl: b.AudioUrl))
+                .Select(ToEntry)
                 .ToList();
 
             foreach (var request in NeedsYou.Where(n => n.ThreadId == project.BotThreadId
@@ -57,8 +101,14 @@ public sealed partial class NoeAppState
                     .Select(e => e.IsStreaming && entryById.TryGetValue(e.EntryId, out var loaded)
                         ? e with { ContentMarkdown = MergeStreamed(loaded.ContentMarkdown, beforeText.GetValueOrDefault(e.EntryId), e.ContentMarkdown) }
                         : e);
-                SetStreamLocked([.. changed.Concat(entries).DistinctBy(static e => e.EntryId)
-                    .OrderBy(static e => e.At).TakeLast(MaxStreamEntries)]);
+                // A reload keeps the older pages the reader opened, unless so much arrived that a gap would open.
+                var first = entries.Min(static e => e.Seq);
+                NoeStreamEntry[] older = _stream.Any(e => e.Seq is not null && entryById.ContainsKey(e.EntryId))
+                    ? [.. _stream.Where(e => e.Seq < first)] : [];
+                if (older.Length == 0)
+                    HasEarlierMessages = page.HasMoreHistory;
+                SetStreamLocked(Trim([.. older.Concat(changed).Concat(entries).DistinctBy(static e => e.EntryId)
+                    .OrderBy(static e => e.At)]));
                 IsTranscriptFromCache = false;
             }
 

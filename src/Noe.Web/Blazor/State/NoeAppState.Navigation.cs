@@ -69,6 +69,8 @@ public sealed partial class NoeAppState
         IsSidePaneOpen = false;
         SidePaneTab = NoeSidePaneTab.Checklist;
         SetStreamLocked([]);
+        _streamLimit = MaxStreamEntries;
+        HasEarlierMessages = false;
         Workboard = null;
         Checklist = NoeChecklistView.Empty;
         Soul = null;

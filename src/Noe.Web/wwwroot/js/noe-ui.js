@@ -253,6 +253,21 @@ export function detachStickyScroll(el) {
   sticky.delete(el);
 }
 
+/** Older rows are about to appear above: keep what the reader sees in place once they do. */
+export function holdPosition(el) {
+  const anchor = el?.querySelector(".noe-stream__inner")?.lastElementChild;
+  if (!anchor) return;
+  const height = el.scrollHeight;
+  const top = anchor.getBoundingClientRect().top;
+  const observer = new MutationObserver(() => {
+    if (el.scrollHeight - height < 100) return;
+    observer.disconnect();
+    el.scrollTop += anchor.getBoundingClientRect().top - top;
+  });
+  observer.observe(el, { childList: true, subtree: true });
+  setTimeout(() => observer.disconnect(), 10000);
+}
+
 export function scrollToBottom(el) {
   if (el) el.scrollTop = el.scrollHeight;
 }

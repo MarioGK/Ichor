@@ -604,6 +604,12 @@
   padding: var(--noe-space-6) calc(var(--noe-page-px) + var(--noe-safe-right)) var(--noe-space-8) calc(var(--noe-page-px) + var(--noe-safe-left));
 }
 
+/* Loads the page of messages before the first one. */
+.noe-stream__earlier {
+  align-self: center;
+  color: var(--noe-text-muted);
+}
+
 /* Empty thread: BbEmpty (bot tile, title, one line of guidance) plus suggestion buttons; chat-polish.css styles the
    card and the suggestions. */
 .noe-stream__empty {
