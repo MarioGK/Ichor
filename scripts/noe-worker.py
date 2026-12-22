@@ -6,6 +6,7 @@ interrupting work that is already running. `install` starts it now and at every 
 """
 
 import argparse
+import glob
 import http.client
 import os
 from pathlib import Path
@@ -125,11 +126,40 @@ def find_dotnet(given):
     raise RuntimeError("install the ASP.NET Core 11 runtime first, or pass --dotnet")
 
 
+def find_clis():
+    """Absolute paths of the CLIs. Noe gives every call an empty home, where launchers such as mise shims fail,
+    so each candidate has to answer `--version` in one."""
+    mise = os.path.expanduser("~/.local/share/mise/installs")
+    installed = {"claude": [f"{mise}/claude/latest/claude"],
+                 "codex": glob.glob(f"{mise}/npm-openai-codex/latest/lib/node_modules/@openai/codex/node_modules/@openai/*/vendor/*/bin/codex"),
+                 "opencode": []}
+    found = {}
+    with tempfile.TemporaryDirectory() as home:
+        for name, candidates in installed.items():
+            given = os.environ.get(f"NOE_{name.upper()}_EXECUTABLE")
+            for candidate in [given, *candidates, *(os.path.join(entry, name) for entry in tool_path().split(":"))]:
+                if not candidate or not os.access(candidate, os.X_OK):
+                    continue
+                try:
+                    check = subprocess.run([candidate, "--version"], env={"HOME": home, "PATH": tool_path()}, cwd=home,
+                                           stdin=subprocess.DEVNULL, capture_output=True, timeout=60)
+                except (OSError, subprocess.SubprocessError):
+                    continue
+                if check.returncode == 0:
+                    found[name] = candidate
+                    break
+    return found
+
+
 def start(dotnet, folder, args):
     environment = dict(os.environ, PATH=tool_path(), DOTNET_gcServer="0", DOTNET_NOLOGO="1", NOE_BUILD_VERSION=folder.name)
     command = [dotnet, str(folder / "noe.dll"), "worker", "--url", args.url.geturl(), "--key-file", str(args.key_file),
                "--state", str(args.data / "state" / folder.name)]
-    log(f"Starting Noe worker {folder.name}")
+    clis = find_clis()
+    for name in ("claude", "codex", "opencode"):
+        # A path that does not exist keeps the worker from offering a CLI that cannot run.
+        environment[f"NOE_{name.upper()}_EXECUTABLE"] = clis.get(name, str(args.data / f"no-{name}"))
+    log(f"Starting Noe worker {folder.name} with {', '.join(clis.values()) or 'no model CLI'}")
     return subprocess.Popen(command, env=environment, start_new_session=True)
 
 
