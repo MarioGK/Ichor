@@ -69,7 +69,7 @@ public sealed class WorkspaceAntigravityLoginTests
                     *) exit 5 ;;
                 esac
                 """);
-            File.SetUnixFileMode(executable, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+            Noe.TestSupport.TestScript.MakeExecutable(executable);
 
             var viewer = new ViewerContext(new("owner"), "Owner", "owner", new("first"), WorkspaceRole.Owner);
             var other = viewer with { WorkspaceId = new("second") };

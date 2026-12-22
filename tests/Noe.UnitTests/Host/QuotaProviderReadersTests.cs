@@ -338,8 +338,7 @@ public sealed class QuotaProviderReadersTests : IDisposable
     {
         var path = Path.Combine(_root.FullName, name);
         File.WriteAllText(path, body.Replace("\r\n", "\n") + "\n");
-        if (!OperatingSystem.IsWindows())
-            File.SetUnixFileMode(path, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        Noe.TestSupport.TestScript.MakeExecutable(path);
         return path;
     }
 

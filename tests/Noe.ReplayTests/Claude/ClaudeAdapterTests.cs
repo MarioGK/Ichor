@@ -2277,7 +2277,7 @@ public sealed class ClaudeAdapterTests
     {
         string path = Path.Combine(directory, name);
         File.WriteAllText(path, body.ReplaceLineEndings("\n"));
-        File.SetUnixFileMode(path, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        Noe.TestSupport.TestScript.MakeExecutable(path);
         return path;
     }
 

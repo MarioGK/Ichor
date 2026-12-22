@@ -23,8 +23,7 @@ public sealed class WorkspaceCliLoginTests : IDisposable
         }, default);
         var file = Path.Combine(_dir.FullName, Guid.NewGuid().ToString("N"));
         await File.WriteAllTextAsync(file, "#!/bin/sh\nset -eu\n" + script + "\n");
-        if (!OperatingSystem.IsWindows())
-            File.SetUnixFileMode(file, UnixFileMode.UserRead | UnixFileMode.UserExecute);
+        Noe.TestSupport.TestScript.MakeExecutable(file);
         return new(Homes, new() { CodexExecutable = file, ClaudeExecutable = file, OpenCodeExecutable = file }, _identity);
     }
 

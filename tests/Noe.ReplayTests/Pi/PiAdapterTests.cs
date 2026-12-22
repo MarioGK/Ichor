@@ -1139,7 +1139,7 @@ public sealed class PiAdapterTests
 
         var tempScript = Path.Combine(Path.GetTempPath(), $"noe-pi-hang-{Guid.NewGuid():N}.sh");
         await File.WriteAllTextAsync(tempScript, "#!/bin/sh\nexec sleep 30\n");
-        File.SetUnixFileMode(tempScript, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        Noe.TestSupport.TestScript.MakeExecutable(tempScript);
         try
         {
             var runner = new ProcessPiCliVersionRunner();

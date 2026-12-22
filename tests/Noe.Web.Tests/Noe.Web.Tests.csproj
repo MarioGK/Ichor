@@ -16,4 +16,8 @@
     <PackageReference Include="Microsoft.AspNetCore.Mvc.Testing" />
     <PackageReference Include="NSubstitute" />
   </ItemGroup>
+  <ItemGroup>
+    <Compile Include="../Shared/TestScript.cs" Link="TestScript.cs" />
+  </ItemGroup>
+
 </Project>

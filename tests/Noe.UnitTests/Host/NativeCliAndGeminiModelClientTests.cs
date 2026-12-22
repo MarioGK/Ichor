@@ -132,7 +132,7 @@ public sealed class NativeCliAndGeminiModelClientTests : IDisposable
             cat '{dir}/out.jsonl'
             {tail}
             """.Replace("\r\n", "\n"));
-        if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(script, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        Noe.TestSupport.TestScript.MakeExecutable(script);
         return script;
     }
 
@@ -182,7 +182,7 @@ public sealed class NativeCliAndGeminiModelClientTests : IDisposable
             case "$second" in *'"cursor":"second-page"'*) ;; *) exit 1;; esac
             printf '%s\n' '{"id":3,"result":{"data":[{"model":"later","isDefault":true},{"model":"first"}],"nextCursor":null}}'
             """.Replace("\r\n", "\n"));
-        File.SetUnixFileMode(executable, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        Noe.TestSupport.TestScript.MakeExecutable(executable);
         var discovery = new CodexModelDiscovery(homes, Options(executable));
 
         Assert.Equal(new[] { "later", "first" }, await discovery.DiscoverAsync(s_teamA, default));
@@ -214,7 +214,7 @@ public sealed class NativeCliAndGeminiModelClientTests : IDisposable
             case "$query" in *'"method":"account/rateLimits/read"'*) ;; *) exit 1;; esac
             printf '%s\n' '{"id":2,"result":{"rateLimitsByLimitId":{"codex":{"limitId":"codex","primary":{"usedPercent":25,"windowDurationMins":300,"resetsAt":4102444800},"secondary":{"usedPercent":70,"windowDurationMins":10080}},"spark":{"primary":{"usedPercent":1}}},"rateLimits":{"limitId":"codex","primary":{"usedPercent":25}}}}'
             """.Replace("\r\n", "\n"));
-        File.SetUnixFileMode(executable, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        Noe.TestSupport.TestScript.MakeExecutable(executable);
         var limits = new CodexWorkspaceRateLimits(homes, new(homes, Options(executable)));
 
         var reads = await Task.WhenAll(Enumerable.Range(0, 6)
