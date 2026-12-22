@@ -42,6 +42,24 @@ async function upload(file, threadId, maxBytes, signal) {
   return { id: result.attachmentId, name: result.name, mediaType: result.contentType, sizeBytes: result.size, preview };
 }
 
+const savedKey = threadId => 'noe-draft-images:' + threadId;
+
+/** Keeps the uploaded images of an unsent message in this tab, next to its text draft. */
+export function saveImages(threadId, images) {
+  try {
+    if (images.length) sessionStorage.setItem(savedKey(threadId), JSON.stringify(images));
+    else sessionStorage.removeItem(savedKey(threadId));
+  } catch { /* Without storage the images last until the page reloads. */ }
+}
+
+export function savedImages(threadId) {
+  try {
+    return JSON.parse(sessionStorage.getItem(savedKey(threadId)) ?? '[]');
+  } catch {
+    return [];
+  }
+}
+
 export function bindImagePaste(area, dotnet, threadId, maxBytes) {
   if (!area || !threadId || bindings.has(area)) return;
   const controller = new AbortController();

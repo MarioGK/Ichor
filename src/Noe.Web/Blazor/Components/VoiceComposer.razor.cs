@@ -347,7 +347,17 @@ public partial class VoiceComposer
         _self = DotNetObjectReference.Create(this);
         var draft = await InvokeModuleAsync<string?>("/js/noe-ui.js", "bindComposer", TextareaElement, _self, _scope);
         if (IsCurrent && State.FocusedProject is { } project)
-            await InvokeModuleVoidAsync("/js/composer-images.js", "bindImagePaste", TextareaElement, _self, project.BotThreadId.Value, State.MaxImageBytes);
+        {
+            _imageThread = project.BotThreadId.Value;
+            await InvokeModuleVoidAsync("/js/composer-images.js", "bindImagePaste", TextareaElement, _self, _imageThread, State.MaxImageBytes);
+            var saved = await InvokeModuleAsync<NoePastedImage[]>("/js/composer-images.js", "savedImages", _imageThread) ?? [];
+            if (saved.Length > 0 && IsCurrent)
+            {
+                foreach (var image in saved.Where(ValidImage).Take(MaxAttachments - _attachments.Count))
+                    _attachments.Add(ToAttachment(image));
+                StateHasChanged();
+            }
+        }
         if (PickerInitiallyOpen)
             await InvokeModuleVoidAsync("/js/noe-ui.js", "openBotPicker", _pickerId);
         var probe = await InvokeModuleAsync<VoiceProbe?>("/js/noe-ui.js", "voiceProbe");
@@ -412,6 +422,7 @@ public partial class VoiceComposer
                     await ClearDraftAsync(text);
                 }
                 foreach (var attachment in attachments) _attachments.Remove(attachment);
+                if (attachments.Any(static a => a.Kind == "image")) await SaveImagesAsync();
                 _transcribedBy = null;
                 await InvokeModuleVoidAsync("/js/noe-ui.js", "followLatest");
             }
@@ -760,21 +771,34 @@ public partial class VoiceComposer
             State.ShowToast("warning", "Too many files", $"A message can hold {MaxAttachments} attachments.");
             return;
         }
-        if (string.IsNullOrWhiteSpace(image.Id) || string.IsNullOrWhiteSpace(image.Name)
-            || image.Name.Length > 255 || !NoeAppState.SupportedImageType(image.MediaType)
-            || image.SizeBytes < 12 || image.SizeBytes > State.MaxImageBytes
-            || image.Preview is not { Length: > 0 and <= 24576 }
-            || !image.Preview.StartsWith("data:image/jpeg;base64,", StringComparison.Ordinal))
+        if (!ValidImage(image))
         {
             State.ShowToast("error", "Image not attached", "The uploaded image or preview is invalid. Try pasting it again.");
             return;
         }
 
-        _attachments.Add(new NoeComposerAttachment("att-" + Guid.NewGuid().ToString("N")[..10],
-            image.Name, "image", MediaType: image.MediaType, SizeBytes: image.SizeBytes,
-            UploadId: image.Id, Preview: image.Preview));
+        _attachments.Add(ToAttachment(image));
         StateHasChanged();
+        _ = SaveImagesAsync();
     }
+
+    private string? _imageThread;
+
+    private bool ValidImage(NoePastedImage image) =>
+        !string.IsNullOrWhiteSpace(image.Id) && !string.IsNullOrWhiteSpace(image.Name)
+        && image.Name.Length <= 255 && NoeAppState.SupportedImageType(image.MediaType)
+        && image.SizeBytes >= 12 && image.SizeBytes <= State.MaxImageBytes
+        && image.Preview is { Length: > 0 and <= 24576 }
+        && image.Preview.StartsWith("data:image/jpeg;base64,", StringComparison.Ordinal);
+
+    private static NoeComposerAttachment ToAttachment(NoePastedImage image) =>
+        new("att-" + Guid.NewGuid().ToString("N")[..10], image.Name, "image", MediaType: image.MediaType,
+            SizeBytes: image.SizeBytes, UploadId: image.Id, Preview: image.Preview);
+
+    /// <summary>Mirrors the attached images into the tab, so a reload or a visit to another page keeps them.</summary>
+    private Task SaveImagesAsync() => _imageThread is null ? Task.CompletedTask : InvokeModuleVoidAsync(
+        "/js/composer-images.js", "saveImages", _imageThread, _attachments.Where(static a => a.Kind == "image")
+            .Select(static a => new { id = a.UploadId, name = a.Name, mediaType = a.MediaType, sizeBytes = a.SizeBytes, preview = a.Preview }).ToArray());
 
     [JSInvokable]
     public void ImagePasteFailed(string message)
@@ -830,7 +854,11 @@ public partial class VoiceComposer
         }
     }
 
-    private void Remove(string id) => _attachments.RemoveAll(a => a.Id == id);
+    private Task Remove(string id)
+    {
+        _attachments.RemoveAll(a => a.Id == id);
+        return SaveImagesAsync();
+    }
 
     // ------------------------------------------------------------------ composer context (@file, slash skills, stash)
 
