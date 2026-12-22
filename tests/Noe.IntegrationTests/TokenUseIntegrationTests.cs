@@ -64,6 +64,23 @@ public sealed class TokenUseIntegrationTests(ITestOutputHelper output)
             "the continued turn to finish the work", TimeSpan.FromMinutes(3), CancellationToken.None);
     }
 
+    [LiveDualModelFact]
+    public async Task TwoOldResultsInARow_DoNotEndATurnThatStillHasWork()
+    {
+        await using var host = await StartAsync();
+        var project = await host.CreateGitProjectAsync("TestA", "testa", new Dictionary<string, string> { ["one.txt"] = "1\n", ["two.txt"] = "2\n" });
+        await host.PinProjectBotModelAsync(project.Slug, RealNoeHostHarness.ClaudeProviderKey, RealNoeHostHarness.HaikuModel, effort: "low");
+        await host.SendThreadMessageAsync(project.BotThreadId,
+            "This checks how tools behave. Make exactly these calls, one per step, also when a result is the same as before or says that you should not " +
+            "repeat it: read_file one.txt, read_file two.txt, read_file one.txt, read_file two.txt, read_file one.txt, read_file two.txt. Pass only the path. " +
+            "Then create result.txt with the line \"finished\" with write_file, and reply with DONE.", interactionMode: "build", reasoningEffort: "low");
+        await host.WaitForBotIdleWithAssistantReplyAsync(project, minAssistantMessages: 1);
+        output.WriteLine(await host.DescribeBotChatAsync(project));
+        foreach (string journal in Directory.EnumerateFiles(host.DataDir, project.BotThreadId.Value + ".jsonl", SearchOption.AllDirectories))
+            output.WriteLine($"refused repeats: {Regex.Count(await File.ReadAllTextAsync(journal), "This is the same result as before")}");
+        Assert.True(File.Exists(Path.Combine(project.RepoPath, "result.txt")), "The turn ended before its work was done.");
+    }
+
     private async Task PrintAsync(RealNoeHostHarness host, CreatedProjectHandle project)
     {
         output.WriteLine($"{project.Name}: step | input | cached");

@@ -123,7 +123,10 @@ public sealed class NoeAgentLoop(INoeModelClient model, NoeAgentTools tools, Noe
         _ => false,
     };
 
-    /// <summary>Small models may poll one call forever although the earlier results are still in the conversation.</summary>
+    /// <summary>
+    /// Small models may poll one call forever although the earlier results are still in the conversation. Only a call that
+    /// was refused before counts against the turn. A long turn may look at two old results in a row and still have work.
+    /// </summary>
     private sealed class RepeatGuard
     {
         private const int MaxSameResults = 2;
@@ -147,10 +150,16 @@ public sealed class NoeAgentLoop(INoeModelClient model, NoeAgentTools tools, Noe
                 _ignored = 0;
                 return result;
             }
-            _ignored++;
+            if (same > MaxSameResults + 1) _ignored++;
+            if (Exhausted)
+                return result with
+                {
+                    Content = "You keep making calls whose results you have, so this turn ends now. Write your last message without tools: " +
+                        "what is done, what is still open, and that a message such as “continue” goes on from here.\n\n" + result.Content
+                };
             return result with
             {
-                Content = "This is the same result as before. Do not make this call again in this turn. Use the result and reply now. " +
+                Content = "This is the same result as before. Do not make this call again in this turn. Use the result, go on with other work or reply. " +
                     "If you wait for another bot or worker, finish the turn: its answer starts a new one.\n\n" + result.Content
             };
         }

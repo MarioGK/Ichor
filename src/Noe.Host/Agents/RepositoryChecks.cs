@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Globalization;
 using System.Net;
 using System.Net.Http.Headers;
@@ -23,6 +24,12 @@ internal sealed partial class RepositoryChecks
     private volatile Allowance? _allowance;
 
     private sealed record Allowance(int Remaining, DateTimeOffset Reset);
+
+    /// <summary>
+    /// Threads that ask about the same commit share one reading, because the limit is small. A live commit stays live.
+    /// </summary>
+    private static readonly TimeSpan Fresh = TimeSpan.FromSeconds(45);
+    private readonly ConcurrentDictionary<(string Origin, string Revision), (Report Report, long At)> _readings = new();
     private readonly HttpClient _http;
 
     internal RepositoryChecks(HttpMessageHandler handler)
@@ -81,6 +88,18 @@ internal sealed partial class RepositoryChecks
     }
 
     internal async Task<Report> ReadAsync(string origin, string revision, CancellationToken ct)
+    {
+        if (_readings.TryGetValue((origin, revision), out var last) &&
+            (last.Report is { State: "passed", Deployment: "success" } || TimeProvider.System.GetElapsedTime(last.At) < Fresh))
+            return last.Report;
+        var report = await FetchAsync(origin, revision, ct);
+        if (report.Retry) return report;
+        if (_readings.Count > 200) _readings.Clear();
+        _readings[(origin, revision)] = (report, TimeProvider.System.GetTimestamp());
+        return report;
+    }
+
+    private async Task<Report> FetchAsync(string origin, string revision, CancellationToken ct)
     {
         if (GitHubRemote().Match(origin) is not { Success: true } remote)
             return new(revision, "unavailable", Next: "CI results can only be read for a GitHub repository.");
