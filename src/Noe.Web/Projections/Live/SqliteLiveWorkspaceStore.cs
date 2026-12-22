@@ -410,6 +410,19 @@ public sealed class SqliteLiveWorkspaceStore : IDisposable
           claimed INTEGER NOT NULL DEFAULT 0
         ) STRICT;
         CREATE INDEX IF NOT EXISTS app_worker_resumes_pending ON app_worker_resumes(report_id) WHERE claimed<2;
+        CREATE TABLE IF NOT EXISTS app_bot_exchanges(
+          exchange_id TEXT PRIMARY KEY, workspace_id TEXT NOT NULL, conversation_id TEXT NOT NULL,
+          source_thread_id TEXT NOT NULL REFERENCES app_threads(thread_id) ON DELETE CASCADE,
+          target_thread_id TEXT NOT NULL REFERENCES app_threads(thread_id) ON DELETE CASCADE,
+          author_id TEXT NOT NULL, command INTEGER NOT NULL, body TEXT NOT NULL,
+          state TEXT NOT NULL CHECK(state IN ('queued','running','replied','stopped','done','cancelled')),
+          reply TEXT, created_at_ms INTEGER NOT NULL, updated_at_ms INTEGER NOT NULL
+        ) STRICT;
+        CREATE INDEX IF NOT EXISTS app_bot_exchanges_open ON app_bot_exchanges(updated_at_ms)
+          WHERE state IN ('queued','replied','stopped');
+        CREATE INDEX IF NOT EXISTS app_bot_exchanges_conversation ON app_bot_exchanges(workspace_id,conversation_id);
+        CREATE INDEX IF NOT EXISTS app_bot_exchanges_source ON app_bot_exchanges(source_thread_id,state);
+        CREATE INDEX IF NOT EXISTS app_bot_exchanges_target ON app_bot_exchanges(target_thread_id,state);
         CREATE TABLE IF NOT EXISTS app_message_attachments(
           message_id TEXT NOT NULL REFERENCES app_messages(message_id) ON DELETE CASCADE,
           position INTEGER NOT NULL, digest TEXT NOT NULL, name TEXT NOT NULL, size INTEGER NOT NULL, content_type TEXT NOT NULL,

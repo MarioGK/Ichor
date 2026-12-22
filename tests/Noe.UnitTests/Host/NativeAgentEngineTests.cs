@@ -456,7 +456,7 @@ public sealed class NativeAgentEngineTests : IDisposable
         var failed = await dispatcher.SubmitAsync(Admitted("cmd-f", new NoeAgentCommandPayload(Prompt: "hi")), Ct);
 
         Assert.Equal((SessionBridgeStatus.Failed, "Auth"), (failed.Status, failed.Code));
-        await transcript.Received().RecordErrorAsync("thr-1",
+        await transcript.Received().RecordTurnErrorAsync("thr-1", "cmd-f",
             Arg.Is<string>(s => s.Contains("Authentication failed") && !s.Contains(KeyA)), Arg.Any<CancellationToken>());
 
         var unknown = await dispatcher.SubmitAsync(Admitted("cmd-m", new NoeAgentCommandPayload(Prompt: "hi", ModelId: "not-enabled")), Ct);

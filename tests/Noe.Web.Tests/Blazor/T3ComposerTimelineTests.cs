@@ -316,6 +316,7 @@ public sealed partial class T3ComposerTimelineTests
             new("w-2", NoeStreamEntryKind.WorkerPulse, Now.AddSeconds(-35), WorkItem: waiting),
             new("s-1", NoeStreamEntryKind.Message, Now.AddSeconds(-30), "system", "merge-executor", "Verified round 3."),
             new("e-1", NoeStreamEntryKind.Message, Now.AddSeconds(-20), "error", "Noe Bot", "The provider timed out."),
+            new("p-1", NoeStreamEntryKind.Message, Now.AddSeconds(-15), "peer", "API bot", "Added the email field."),
             new("b-1", NoeStreamEntryKind.Message, Now.AddSeconds(-10), "bot", "Noe Bot", "Retried and passed."),
             new("b-live", NoeStreamEntryKind.Message, Now, "bot", "Noe Bot", "Checking…", IsStreaming: true)
         };
@@ -329,6 +330,7 @@ public sealed partial class T3ComposerTimelineTests
         Assert.Matches(new Regex("""data-author="error" aria-hidden="true">\s*<svg[^>]*data-icon="circle-x"""), html);
         Assert.Matches(new Regex("""data-author="worker" aria-hidden="true"><svg[^>]*><use href="/icons/sprite.svg#icon-cpu"""), html);
         Assert.Contains("class=\"noe-bmsg__role\" data-author=\"system\">System</span>", html, StringComparison.Ordinal);
+        Assert.Contains("class=\"noe-bmsg__role\" data-author=\"peer\">Bot to bot</span>", html, StringComparison.Ordinal);
 
         // Status badges carry their status icon; running states spin.
         Assert.Matches(new Regex("""noe-status-badge"[^>]*data-state="running"><svg class="noe-icon noe-icon--xs noe-chat-spin"[^>]*data-icon="loader-circle"[^>]*data-status-icon="running"""), html);

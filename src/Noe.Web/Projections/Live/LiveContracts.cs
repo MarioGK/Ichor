@@ -35,6 +35,9 @@ public interface INoeLiveTranscriptRecorder
     Task RecordUsageAsync(string threadId, string model, long inputTokens, long outputTokens, long cachedInputTokens = 0,
         decimal costUsd = 0, CancellationToken ct = default);
     Task RecordErrorAsync(string threadId, string error, CancellationToken ct = default);
+    /// <summary>Record a failure of one known turn, so whoever is waiting on that turn learns about it.</summary>
+    Task RecordTurnErrorAsync(string threadId, string messageId, string error, CancellationToken ct = default) =>
+        RecordErrorAsync(threadId, error, ct);
     Task RecordCancellationAsync(string threadId, string messageId, CancellationToken ct = default) =>
         RecordErrorAsync(threadId, "Turn cancelled.", ct);
 }

@@ -337,6 +337,8 @@ public static partial class NoeAppEndpoints
         try
         {
             var interrupted = c.Live!.ChangeThread(c.Viewer, id, action);
+            // Messages from other bots wait while a person holds the thread.
+            c.Services.GetService<LiveWorkerResumeService>()?.Signal();
             if (action is "takeover" or "handback") c.Demo.SetTakeover(t.Id, c.UserId, action == "takeover");
             return await c.PublishCommittedAsync(CommandReply.Accepted(bodyJson: Json(w => w.WriteString("action", action))), async ct =>
             {

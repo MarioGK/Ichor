@@ -212,7 +212,7 @@ public sealed class NoeAgentSessionDispatcher(
 
         async Task ReportAsync(string? code)
         {
-            if (transcript is not null) await SafeAsync(() => transcript.RecordErrorAsync(thread.Value, FailureMessage(code), ct));
+            if (transcript is not null) await SafeAsync(() => transcript.RecordTurnErrorAsync(thread.Value, runId, FailureMessage(code), ct));
         }
     }
 

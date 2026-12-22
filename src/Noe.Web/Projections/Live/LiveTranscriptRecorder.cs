@@ -16,16 +16,16 @@ internal sealed class LiveTranscriptRecorder(SqliteLiveWorkspaceStore store, ISe
         RecordAsync(threadId, messageId, delta, "assistant", "Assistant", false, ct);
 
     internal Task<CommittedWorker?> CompleteAssistantMessageAsync(string threadId, string messageId, string? markdown = null, CancellationToken ct = default) =>
-        RecordAsync(threadId, messageId, markdown, "assistant", "Assistant", true, ct);
+        RecordAsync(threadId, messageId, markdown, "assistant", "Assistant", true, ct, turn: messageId);
 
     public Task RecordToolAsync(string threadId, string toolName, string summary, CancellationToken ct = default) =>
         RecordAsync(threadId, LiveWorkspaceMutator.Id("tool"), summary, "tool", toolName, true, ct);
 
-    internal Task<CommittedWorker?> RecordErrorAsync(string threadId, string error, CancellationToken ct = default) =>
-        RecordAsync(threadId, LiveWorkspaceMutator.Id("error"), error, "error", "Noe", true, ct);
+    internal Task<CommittedWorker?> RecordErrorAsync(string threadId, string error, CancellationToken ct = default, string? turn = null) =>
+        RecordAsync(threadId, LiveWorkspaceMutator.Id("error"), error, "error", "Noe", true, ct, turn);
 
     internal Task<CommittedWorker?> RecordCancellationAsync(string threadId, string messageId, CancellationToken ct = default) =>
-        RecordAsync(threadId, "cancelled-" + messageId, "Turn cancelled.", "cancelled", "Noe", true, ct);
+        RecordAsync(threadId, "cancelled-" + messageId, "Turn cancelled.", "cancelled", "Noe", true, ct, turn: messageId);
 
     internal Task NoticeAsync(string threadId, string notice, CancellationToken ct) =>
         RecordAsync(threadId, LiveWorkspaceMutator.Id("notice"), notice, "notice", "Noe", true, ct);
@@ -47,7 +47,8 @@ internal sealed class LiveTranscriptRecorder(SqliteLiveWorkspaceStore store, ISe
 
     internal sealed record CommittedWorker(WorkspaceId Workspace, List<LiveWorkboardStore.Change> Changes);
 
-    private async Task<CommittedWorker?> RecordAsync(string threadId, string messageId, string? content, string kind, string author, bool final, CancellationToken ct)
+    private async Task<CommittedWorker?> RecordAsync(string threadId, string messageId, string? content, string kind, string author, bool final, CancellationToken ct,
+        string? turn = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(messageId);
         string block = "blk-" + Sha256Digest.Compute(threadId + "\n" + messageId).Value;
@@ -94,6 +95,8 @@ internal sealed class LiveTranscriptRecorder(SqliteLiveWorkspaceStore store, ISe
                         _ => "failed"
                     }, now)
                     : null;
+                if (changed && turn is not null && full is not null)
+                    LivePeerBots.RecordOutcome(db, t, turn, kind, full, now);
                 CommittedWorker? committedWorker = null;
                 if (changed && final && (t.Kind is ThreadKind.Specialist or ThreadKind.Subagent) &&
                     (kind is "assistant" or "error" or "cancelled"))

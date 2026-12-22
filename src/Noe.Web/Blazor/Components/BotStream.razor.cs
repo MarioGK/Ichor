@@ -34,6 +34,7 @@ internal static class NoeChatIcons
         {
             "worker" or "subagent" => new("worker", "cpu", "Worker"),
             "reviewer" or "review" => new("reviewer", "scan-eye", "Reviewer"),
+            "peer" => new("peer", "arrow-right-left", "Bot to bot"),
             "system" or "activity" => new("system", "server-cog", "System"),
             "shell" or "command" or "exec" => new("tool", "terminal", null),
             "file_read" or "file-read" => new("tool", "file-text", null),

@@ -359,11 +359,15 @@ public sealed partial class LiveWorkspaceMutator
             """, threadId, action, actor.UserId.Value, store.Now);
         db.Audit(actor, "thread." + action, threadId, store.Now);
         if (action is "interrupt" or "cancel" or "takeover" or "settle")
+        {
+            LivePeerBots.StopSent(db, threadId, store.Now);
             db.Execute("""
                 DELETE FROM app_worker_resumes WHERE claimed<2 AND report_id IN (SELECT message_id FROM app_messages WHERE thread_id=$0)
                 """, threadId);
+        }
         if (action == "takeover")
         {
+            LivePeerBots.StopReceived(db, threadId, store.Now);
             db.Execute("""
                 DELETE FROM app_pending_dispatches WHERE message_id IN (SELECT message_id FROM app_messages WHERE thread_id=$0)
                 """, threadId);

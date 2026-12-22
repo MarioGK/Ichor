@@ -42,6 +42,7 @@ public sealed partial class NoeToolCatalog
         foreach (var op in ProjectOperations(context)) yield return op;
         foreach (var op in SettingsOperations(context)) yield return op;
         foreach (var op in WorkflowOperations(context)) yield return op;
+        foreach (var op in PeerOperations(context)) yield return op;
         if (context.Delegation is not { } delegation) yield break;
         const string taskId = """{"type":"object","properties":{"taskId":{"type":"string","minLength":1,"maxLength":256}},"required":["taskId"]}""";
         yield return new("delegate_task", "Start a worker in this project. Returns the delegated work item.",

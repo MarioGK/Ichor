@@ -662,7 +662,7 @@
   border: 1px solid color-mix(in oklab, var(--noe-project-accent, var(--noe-action)) 35%, transparent);
 }
 
-.noe-bmsg__avatar[data-author="worker"] {
+.noe-bmsg__avatar:is([data-author="worker"], [data-author="peer"]) {
   background: var(--noe-action-soft);
   color: var(--noe-action);
 }
@@ -723,7 +723,7 @@
   color: var(--noe-verified);
 }
 
-.noe-bmsg__role[data-author="worker"] {
+.noe-bmsg__role:is([data-author="worker"], [data-author="peer"]) {
   border-color: var(--noe-action-border);
   color: var(--noe-action);
 }

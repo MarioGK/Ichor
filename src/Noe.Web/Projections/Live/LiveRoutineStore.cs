@@ -175,6 +175,7 @@ public sealed class LiveRoutineStore(SqliteLiveWorkspaceStore store)
             SELECT m.markdown FROM app_messages m
             JOIN app_threads t ON t.thread_id=m.thread_id AND t.workspace_id=m.workspace_id
             WHERE t.workspace_id=$0 AND t.project_id=$1 AND m.role='user'
+              AND m.kind NOT IN ('bot_message','bot_reply')
             ORDER BY m.seq DESC LIMIT $2
             """, r => r.GetString(0), workspace.Value, project.Value, (long)Math.Clamp(limit, 1, 500));
     }

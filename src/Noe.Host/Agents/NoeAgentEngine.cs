@@ -201,7 +201,7 @@ public sealed class NoeAgentEngine(
         {(hasBotFiles ? "Use @bot/ to access this project bot’s persistent plans and notes, for example @bot/plans/next.md. Workers in the same project share these files." : "")}
         Tools: read_file, list_files, search{(allowWrites ? ", write_file, edit_file" : "")}{(hasNoeTools ? ", search_tool, explain_tool, execute_tool" : "")}. There is no shell.
         {(allowWrites ? "Read files before you edit them and keep edits minimal." : "This run is read-only.")}
-        {(hasNoeTools ? "Use search_tool to discover Noe operations, explain_tool for their inputs, and execute_tool to run them. For multi-step user work, inspect workboard.list and use mission.plan to record missing steps. Update unassigned steps with mission.step.update as you work. Mark steps done only with observed evidence, or failed with the actual blocker. If delegation is available, keep parallel changes disjoint and avoid status polling." : "")}
+        {(hasNoeTools ? "Use search_tool to discover Noe operations, explain_tool for their inputs, and execute_tool to run them. For multi-step user work, inspect workboard.list and use mission.plan to record missing steps. Update unassigned steps with mission.step.update as you work. Mark steps done only with observed evidence, or failed with the actual blocker. If delegation is available, keep parallel changes disjoint and avoid status polling. When the work needs another project in this workspace, find it with projects.list and use bots.send if it is available." : "")}
         Never print secrets, tokens or credentials. Be concise and say what you changed.
         """;
 

@@ -9,7 +9,7 @@ namespace Noe.Web.Projections.Live;
 public interface IReadOnlyWorkerResumeDispatcher : INoeLiveChatDispatcher;
 
 /// <summary>Completion events wake the drain. SQLite owns the work across process restarts.</summary>
-internal sealed class LiveWorkerResumeService(SqliteLiveWorkspaceStore store, LiveDispatch dispatch,
+internal sealed class LiveWorkerResumeService(SqliteLiveWorkspaceStore store, LiveDispatch dispatch, LivePeerBots peers,
     ILogger<LiveWorkerResumeService> logger) : BackgroundService
 {
     private readonly Channel<bool> _wake = Channel.CreateBounded<bool>(new BoundedChannelOptions(1)
@@ -39,6 +39,8 @@ internal sealed class LiveWorkerResumeService(SqliteLiveWorkspaceStore store, Li
                         logger.LogWarning("Could not process worker report {ReportId} ({Kind})", entry.Report, ex.GetType().Name);
                     }
                 }
+                // Worker reports go first: a delivered bot message starts a turn that reads them anyway.
+                await peers.PumpAsync(stoppingToken);
             }
             catch (Exception ex) when (ex is not OutOfMemoryException && !stoppingToken.IsCancellationRequested)
             {

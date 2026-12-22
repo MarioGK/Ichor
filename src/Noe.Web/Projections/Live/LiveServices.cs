@@ -69,6 +69,7 @@ public static class LiveServices
         services.AddSingleton<INoeRichProjectionReader>(sp => sp.GetRequiredService<SqliteNoeProjectionReader>());
         services.TryAddSingleton<LiveTranscriptRecorder>();
         services.TryAddSingleton<LiveDispatch>();
+        services.TryAddSingleton<LivePeerBots>();
         services.AddHostedService<LivePendingDispatchRecoveryHostedService>();
         services.AddSingleton<LiveWorkerResumeService>();
         services.AddHostedService(sp => sp.GetRequiredService<LiveWorkerResumeService>());

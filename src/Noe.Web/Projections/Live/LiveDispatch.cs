@@ -71,6 +71,7 @@ internal sealed class LiveDispatch(SqliteLiveWorkspaceStore store, IServiceProvi
 
         string prompt = request.Text;
         if (prompt.Length == 0 && options.VoiceSnippetIds is { Length: > 0 }) prompt = "Respond to the attached voice message.";
+        prompt = LivePeerBots.Frame(store, request.MessageId, prompt);
         prompt = LiveWorkerHandoff.WithResults(store, thread, request.MessageId, prompt);
         if (thread.Kind is ThreadKind.Bot or ThreadKind.Subagent or ThreadKind.Specialist)
         {
@@ -286,17 +287,17 @@ internal sealed class LiveDispatch(SqliteLiveWorkspaceStore store, IServiceProvi
                     UPDATE app_live_turns SET options_json=NULL WHERE message_id=$0;
                     """, block));
             else
-                await recorder.RecordErrorAsync(thread, "The provider declined this turn. Check your provider configuration.", ct);
+                await recorder.RecordTurnErrorAsync(thread, block, "The provider declined this turn. Check your provider configuration.", ct);
         }
         catch (LiveCommandException ex) when (ex.Message == "model_not_enabled" && !ct.IsCancellationRequested)
         {
             logger.LogWarning("Chat dispatch skipped: the pinned model is not enabled for the team.");
-            await recorder.RecordErrorAsync(thread, "The selected model isn't enabled for this team. Pick another model and resend.", ct);
+            await recorder.RecordTurnErrorAsync(thread, block, "The selected model isn't enabled for this team. Pick another model and resend.", ct);
         }
         catch (Exception ex) when (ex is not OutOfMemoryException && !ct.IsCancellationRequested)
         {
             logger.LogWarning("Chat dispatch failed ({Kind})", ex.GetType().Name);
-            await recorder.RecordErrorAsync(thread, "Unable to start a turn. Check the provider connection and try again.", ct);
+            await recorder.RecordTurnErrorAsync(thread, block, "Unable to start a turn. Check the provider connection and try again.", ct);
         }
         finally { gate.Release(); }
     }
@@ -353,9 +354,15 @@ internal sealed class LiveTurnRecorder(LiveTranscriptRecorder inner, LiveWorkspa
             await board.NotifyAsync(committed.Workspace, committed.Changes, ct);
     }
 
-    public async Task RecordErrorAsync(string threadId, string error, CancellationToken ct = default)
+    public Task RecordErrorAsync(string threadId, string error, CancellationToken ct = default) =>
+        ErrorAsync(threadId, null, error, ct);
+
+    public Task RecordTurnErrorAsync(string threadId, string messageId, string error, CancellationToken ct = default) =>
+        ErrorAsync(threadId, messageId, error, ct);
+
+    private async Task ErrorAsync(string threadId, string? turn, string error, CancellationToken ct)
     {
-        if (await inner.RecordErrorAsync(threadId, error, ct) is { } committed)
+        if (await inner.RecordErrorAsync(threadId, error, ct, turn) is { } committed)
             await board.NotifyAsync(committed.Workspace, committed.Changes, ct);
     }
 }
