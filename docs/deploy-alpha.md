@@ -169,7 +169,9 @@ Noe places each call on the server with the most free memory and CPU. A server t
    python3 noe-worker.py install --url https://alpha.tail057f.ts.net:18410 --key-file ~/.config/noe/monitor.key
    ```
 
-The program starts at boot as a systemd user service or a launchd agent. It downloads the worker that matches the deployed Noe version from `/api/fleet/worker/package`. After a Noe update it starts the new version first, and the old one finishes its running calls for up to 30 minutes.
+On Linux the program starts at boot as a systemd user service. On macOS it is a launchd agent, which macOS loads at boot only if the user signs in on the screen. After a restart of a Mac without a signed-in user, load it by hand: `launchctl bootstrap user/$(id -u) ~/Library/LaunchAgents/net.noe.worker.plist`. The same applies to the utilization reporter.
+
+The program downloads the worker that matches the deployed Noe version from `/api/fleet/worker/package`. After a Noe update it starts the new version first, and the old one finishes its running calls for up to 30 minutes. While Noe restarts, a worker tries to connect about every two seconds. The program keeps the files of the two newest versions and of every version that still finishes a call.
 
 Logs are in `journalctl --user -u noe-worker` or `~/Library/Logs/noe-worker.log`. Project copies are in `~/.local/share/noe-worker/state` and can be deleted while the worker is stopped. Keep `worktrees` next to it, which can hold unpublished work.
 

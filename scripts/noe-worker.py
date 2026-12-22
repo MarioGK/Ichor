@@ -11,6 +11,7 @@ import http.client
 import os
 from pathlib import Path
 import platform
+import random
 import re
 import shutil
 import signal
@@ -23,6 +24,8 @@ from urllib.parse import urlsplit
 
 PACKAGE_PATH = "/api/fleet/worker/package"
 CHECK_SECONDS = 30
+# Noe answers again soon after a restart. Then the new version should start without a long wait.
+RETRY_SECONDS = 3
 MAX_PACKAGE_BYTES = 300 * 1024 ** 2
 LABEL = "net.noe.worker"
 TOOL_PATHS = ("~/.local/bin", "/run/current-system/sw/bin", "/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin")
@@ -46,14 +49,20 @@ def connect(url, timeout):
     return kind(url.hostname, url.port, timeout=timeout)
 
 
+class RefusedError(RuntimeError):
+    """Noe is up but gives this server no package. Trying again quickly does not help."""
+
+
 def request(url, key, method, timeout=30):
     connection = connect(url, timeout)
     connection.request(method, PACKAGE_PATH, headers={"Authorization": f"Bearer {key}"})
     response = connection.getresponse()
     if response.status != 200:
         connection.close()
-        raise RuntimeError({401: "this server's key is not paired with Noe", 404: "Noe has no worker package"}
-                           .get(response.status, f"Noe returned HTTP {response.status}"))
+        refused = {401: "this server's key is not paired with Noe", 404: "Noe has no worker package"}
+        if response.status in refused:
+            raise RefusedError(refused[response.status])
+        raise RuntimeError(f"Noe returned HTTP {response.status}")
     version = response.getheader("X-Noe-Version", "")
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._+-]{0,99}", version):
         connection.close()
@@ -180,13 +189,13 @@ def run(args):
         raise ValueError("invalid key file")
     dotnet = find_dotnet(args.dotnet)
     versions = args.data / "versions"
-    current, current_version_name, finishing, failed, delay = None, None, [], {}, 1
+    current, current_version_name, finishing, failed, problem = None, None, [], {}, None
     stopping = []
     for name in (signal.SIGTERM, signal.SIGINT):
         signal.signal(name, lambda *_: stopping.append(True))
 
     while not stopping:
-        finishing = [process for process in finishing if process.poll() is None]
+        finishing = [(process, name) for process, name in finishing if process.poll() is None]
         if current is not None and current.poll() is not None:
             log(f"The worker stopped with code {current.returncode}. Starting it again")
             current = None
@@ -205,23 +214,26 @@ def run(args):
                     if current is not None:
                         log(f"Replacing {current_version_name}. Its running work finishes first")
                         current.send_signal(signal.SIGTERM)
-                        finishing.append(current)
+                        finishing.append((current, current_version_name))
                     current, current_version_name = replacement, version
-                    clean(args.data, {version, *(path.name for path in newest(versions, 4))})
-            delay = CHECK_SECONDS
+                    # A finishing worker still runs from its own version and state folders.
+                    clean(args.data, {version, *(name for _, name in finishing), *(path.name for path in newest(versions, 2))})
+            delay, problem = CHECK_SECONDS, None
         except (OSError, RuntimeError, http.client.HTTPException, tarfile.TarError) as error:
-            log(f"Could not check for updates: {error}")
+            if str(error) != problem:
+                log(f"Could not check for updates: {error}")
+            problem = str(error)
             if current is None and (known := newest(versions, 1)):
                 # The coordinator may be restarting. The worker itself keeps trying to connect.
                 current, current_version_name = start(dotnet, known[0], args), known[0].name
-            delay = min(CHECK_SECONDS, delay * 2)
-        for _ in range(int(delay * 2)):
+            delay = CHECK_SECONDS if isinstance(error, RefusedError) else RETRY_SECONDS
+        for _ in range(int(delay * 2 * random.uniform(0.75, 1.25))):
             if stopping or current is not None and current.poll() is not None:
                 break
             time.sleep(0.5)
 
     log("Stopping")
-    processes = [process for process in [current, *finishing] if process is not None]
+    processes = [process for process in [current, *(process for process, _ in finishing)] if process is not None]
     for process in processes:
         if process.poll() is None:
             process.send_signal(signal.SIGTERM)
@@ -241,7 +253,10 @@ def clean(data, keep):
     for parent in (data / "versions", data / "state"):
         if parent.is_dir():
             for path in parent.iterdir():
-                if path.name not in keep and not path.name.startswith(".new-"):
+                # A download that was killed leaves its folder behind. A running one is minutes old at most.
+                if path.name.startswith(".new-") and time.time() - path.stat().st_mtime < 3600:
+                    continue
+                if path.name not in keep:
                     shutil.rmtree(path, ignore_errors=True)
 
 
@@ -295,6 +310,8 @@ def install(args):
                 break
             time.sleep(1)
         subprocess.run(["launchctl", "bootstrap", domain, str(plist)], check=True)
+        log("macOS starts it at boot only if you sign in on the screen. Otherwise run after a restart: "
+            f"launchctl bootstrap {domain} {plist}")
         log(f"Installed. Log: {log_file}")
         return
     unit = Path.home() / ".config/systemd/user/noe-worker.service"

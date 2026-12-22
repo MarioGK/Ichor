@@ -16,6 +16,12 @@ internal static class WorkerCommandBuilder
     internal const string ListenPath = "/worker";
     private static readonly TimeSpan DrainLimit = TimeSpan.FromMinutes(30);
 
+    /// <summary>Work waits while no server is connected, so a worker returns within seconds of a coordinator restart.</summary>
+    private const double MaxRetrySeconds = 2;
+
+    /// <summary>A refused key needs a person, so it is tried less often.</summary>
+    private const double RefusedRetrySeconds = 30;
+
     public static Command Build(NoeCliContext context, CancellationToken cancellationToken)
     {
         string? url = null, keyFile = null, state = null, listen = null, repositories = null;
@@ -76,33 +82,42 @@ internal static class WorkerCommandBuilder
     internal static async Task DialAsync(WorkerRuntime worker, Uri url, string key, ILogger logger, CancellationToken ct)
     {
         var address = new UriBuilder(url) { Scheme = url.Scheme == "https" ? "wss" : "ws", Path = ServerProtocol.SocketPath }.Uri;
-        var delay = TimeSpan.FromSeconds(1);
+        var delay = 0.25;
+        string? problem = null;
         while (!ct.IsCancellationRequested && !worker.Draining)
         {
             using var socket = new ClientWebSocket();
             socket.Options.SetRequestHeader("Authorization", "Bearer " + key);
             socket.Options.KeepAliveInterval = ServerLink.KeepAliveInterval;
             socket.Options.KeepAliveTimeout = ServerLink.KeepAliveTimeout;
+            socket.Options.CollectHttpResponseDetails = true;
+            var refused = false;
             try
             {
                 using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
                 timeout.CancelAfter(TimeSpan.FromSeconds(15));
                 await socket.ConnectAsync(address, timeout.Token);
                 logger.LogInformation("Connected to {Host}", url.Host);
+                problem = null;
                 var since = Environment.TickCount64;
                 await worker.ServeAsync(socket, ct);
-                if (Environment.TickCount64 - since > 30_000) delay = TimeSpan.FromSeconds(1);
+                if (Environment.TickCount64 - since > 30_000) delay = 0.25;
                 if (!worker.Draining) logger.LogInformation("Disconnected. Connecting again");
             }
             catch (Exception ex) when (ex is WebSocketException or IOException or HttpRequestException or OperationCanceledException or
                 InvalidDataException or System.Text.Json.JsonException)
             {
                 if (ct.IsCancellationRequested) return;
-                logger.LogWarning("Could not connect to {Host}: {Reason}", url.Host, ex.Message);
+                refused = socket.HttpStatusCode is System.Net.HttpStatusCode.Unauthorized or System.Net.HttpStatusCode.Forbidden;
+                // The same problem repeats every few seconds during a restart. One line is enough.
+                if (problem != ex.Message) logger.LogWarning("Could not connect to {Host}: {Reason}", url.Host, ex.Message);
+                problem = ex.Message;
             }
             if (worker.Draining) return;
-            await Task.Delay(delay, ct).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
-            delay = TimeSpan.FromSeconds(Math.Min(15, delay.TotalSeconds * 2));
+            // Jitter keeps the servers from connecting at the same instant.
+            var wait = TimeSpan.FromSeconds((refused ? RefusedRetrySeconds : delay) * (0.75 + Random.Shared.NextDouble() / 2));
+            await Task.Delay(wait, ct).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+            delay = Math.Min(MaxRetrySeconds, delay * 2);
         }
     }
 
