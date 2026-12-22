@@ -3,8 +3,6 @@ using System.Runtime.CompilerServices;
 using Noe.Contracts.Queues;
 using Noe.Primitives;
 
-[assembly: InternalsVisibleTo("Noe.Benchmarks")]
-
 namespace Noe.Queues.Stream;
 
 /// <summary>

@@ -9,9 +9,9 @@ fi
 provider=$1
 model=$2
 case "$provider:$model" in
-    codex:gpt-5.4-mini|codex:gpt-5.3-codex-spark)
+    codex:gpt-6-luna|codex:gpt-5.4-mini|codex:gpt-5.3-codex-spark)
         ;;
-    claude:claude-haiku-4-5|claude:claude-haiku-4-5-20251001|claude:claude-haiku-5-5)
+    claude:haiku|claude:claude-haiku-4-5|claude:claude-haiku-4-5-20251001|claude:claude-haiku-5-5)
         ;;
     antigravity:gemini-2.5-flash|antigravity:gemini-3-flash|antigravity:gemini-3-flash-preview)
         ;;

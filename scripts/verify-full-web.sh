@@ -385,20 +385,12 @@ check_dotnet() {
   log_pass "dotnet build Noe.slnx -c Release"
 
   local test_projects=(
-    "tests/Noe.UnitTests/Noe.UnitTests.csproj"
-    "tests/Noe.Web.Tests/Noe.Web.Tests.csproj"
-    "tests/Noe.Events.Tests/Noe.Events.Tests.csproj"
-    "tests/Noe.ReplayTests/Noe.ReplayTests.csproj"
     "tests/Noe.IntegrationTests/Noe.IntegrationTests.csproj"
-    "tests/Noe.CodeAlta.Bridge.Tests/Noe.CodeAlta.Bridge.Tests.csproj"
+    "tests/Noe.JourneyTests/Noe.JourneyTests.csproj"
   )
 
   if [ "$ALL_TESTS" = "true" ]; then
-    test_projects+=(
-      "tests/Noe.LoadTests/Noe.LoadTests.csproj"
-      "tests/Noe.E2E/Noe.E2E.csproj"
-      "tests/Noe.SandboxSmokeTests/Noe.SandboxSmokeTests.csproj"
-    )
+    export NOE_REQUIRE_LIVE_JOURNEY=1
   fi
 
   local test_ok="true"

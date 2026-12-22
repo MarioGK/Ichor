@@ -1,0 +1,642 @@
+using System.Diagnostics;
+using System.Net;
+using System.Net.Http.Json;
+using System.Net.Sockets;
+using System.Text;
+using System.Text.Json;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.Data.Sqlite;
+using Microsoft.Extensions.DependencyInjection;
+using Noe.Abstractions.Ui;
+using Noe.Contracts.Ui;
+using Noe.Host.Agents.Providers;
+using Noe.Host.Config;
+using Noe.Host.Hosting;
+using Noe.Primitives;
+using Noe.Primitives.Serialization;
+using Noe.Web.Blazor.State;
+using Noe.Web.Projections.Live;
+
+namespace Noe.IntegrationTests;
+
+public sealed record CreatedProjectHandle(
+    ProjectId ProjectId,
+    string Name,
+    string Slug,
+    ThreadId BotThreadId,
+    string RepoPath);
+
+/// <summary>
+/// Boots the real production Noe server (<see cref="NoeServerRunner.CreateProductionApplicationAsync"/>) on an
+/// isolated temporary data directory and ephemeral loopback TCP port. Zero mocks, zero fake LLMs, zero fake databases.
+/// </summary>
+public sealed class RealNoeHostHarness : IAsyncDisposable
+{
+    public const string OwnerHandle = "owner";
+    public const string OwnerDisplayName = "Noe Owner";
+    public const string OwnerPassphrase = "JourneyTestPassphrase!2026";
+    public const string WorkspaceName = "Journey Workspace";
+    public const string ClaudeProviderKey = "claude";
+    public const string CodexProviderKey = "codex";
+    public const string HaikuModel = LiveDualModelFactAttribute.ClaudeModel;
+    public const string LunaModel = LiveDualModelFactAttribute.CodexModel;
+
+    private readonly DirectoryInfo _root;
+    private readonly CookieContainer _cookies = new();
+    private WebApplication? _app;
+    private HttpClient? _client;
+    private int _port;
+
+    private RealNoeHostHarness(DirectoryInfo root)
+    {
+        _root = root;
+        DataDir = Path.Combine(root.FullName, "data");
+        ReposDir = Path.Combine(root.FullName, "repos");
+        Directory.CreateDirectory(DataDir);
+        Directory.CreateDirectory(ReposDir);
+    }
+
+    public string RootDir => _root.FullName;
+    public string DataDir { get; }
+    public string ReposDir { get; }
+    public string BaseUrl => $"http://127.0.0.1:{_port}";
+    public WebApplication App => _app ?? throw new InvalidOperationException("Host is not started.");
+    public IServiceProvider Services => App.Services;
+    public HttpClient Client => _client ?? throw new InvalidOperationException("Host is not started.");
+    public ViewerContext Viewer { get; private set; } = null!;
+    public WorkspaceId WorkspaceId => Viewer.WorkspaceId;
+
+    public static string RepoRoot
+    {
+        get
+        {
+            string? dir = AppContext.BaseDirectory;
+            while (dir is not null)
+            {
+                if (File.Exists(Path.Combine(dir, "Noe.slnx")))
+                    return dir;
+                dir = Directory.GetParent(dir)?.FullName;
+            }
+
+            throw new DirectoryNotFoundException("Could not locate Noe.slnx from test output directory.");
+        }
+    }
+
+    public static async Task<RealNoeHostHarness> StartAsync(CancellationToken ct = default)
+    {
+        var root = Directory.CreateTempSubdirectory("noe-real-host-");
+        var harness = new RealNoeHostHarness(root);
+        try
+        {
+            await harness.StartHostAsync(ct);
+            return harness;
+        }
+        catch
+        {
+            await harness.DisposeAsync();
+            throw;
+        }
+    }
+
+    private static readonly Lock s_envLock = new();
+
+    private static (string? ClaudeExecutable, string? CodexExecutable, string? DirectNodeDir) ResolveDirectCliTools()
+    {
+        static string? PickDirect(string name)
+        {
+            string? pathValue = Environment.GetEnvironmentVariable("PATH");
+            if (string.IsNullOrWhiteSpace(pathValue))
+                return null;
+
+            string? fallback = null;
+            foreach (string rawDir in pathValue.Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries))
+            {
+                string dir = rawDir.Trim().Trim('"');
+                if (string.IsNullOrWhiteSpace(dir))
+                    continue;
+                string candidate = Path.Combine(dir, name);
+                if (!File.Exists(candidate))
+                    continue;
+
+                // Prefer direct mise-installed binaries over mise shims or NixOS mise wrappers,
+                // because Noe isolates HOME per workspace (which breaks mise shims).
+                if (dir.Contains("mise/installs", StringComparison.OrdinalIgnoreCase))
+                    return candidate;
+                fallback ??= candidate;
+            }
+
+            return fallback;
+        }
+
+        string? claude = Environment.GetEnvironmentVariable("NOE_CLAUDE_EXECUTABLE") is { Length: > 0 } explicitClaude
+            ? explicitClaude
+            : PickDirect("claude");
+        string? codex = Environment.GetEnvironmentVariable("NOE_CODEX_EXECUTABLE") is { Length: > 0 } explicitCodex
+            ? explicitCodex
+            : PickDirect("codex");
+        string? directNode = PickDirect("node");
+        string? nodeDir = directNode is not null && directNode.Contains("mise/installs", StringComparison.OrdinalIgnoreCase)
+            ? Path.GetDirectoryName(directNode)
+            : null;
+        return (claude, codex, nodeDir);
+    }
+
+    private async Task StartHostAsync(CancellationToken ct)
+    {
+        lock (s_envLock)
+        {
+            var (claude, codex, nodeDir) = ResolveDirectCliTools();
+            if (!string.IsNullOrWhiteSpace(claude))
+                Environment.SetEnvironmentVariable("NOE_CLAUDE_EXECUTABLE", claude);
+            if (!string.IsNullOrWhiteSpace(codex))
+                Environment.SetEnvironmentVariable("NOE_CODEX_EXECUTABLE", codex);
+            if (!string.IsNullOrWhiteSpace(nodeDir))
+            {
+                string currentPath = Environment.GetEnvironmentVariable("PATH") ?? "";
+                if (!currentPath.StartsWith(nodeDir + Path.PathSeparator, StringComparison.Ordinal))
+                    Environment.SetEnvironmentVariable("PATH", nodeDir + Path.PathSeparator + currentPath);
+            }
+        }
+
+        _port = ReserveFreeLoopbackPort();
+        var config = new NoeConfig
+        {
+            Node = new NoeNodeConfig
+            {
+                Name = "noe-integration",
+                Role = NoeNodeRole.Anchor,
+                DataDir = DataDir,
+                ShutdownTimeoutSeconds = 10,
+            },
+            Web = new NoeWebConfig
+            {
+                PrivateListen = BaseUrl,
+                PublicListen = "",
+                LoopbackPort = 0,
+                Protocols = NoeHttpProtocols.Http1AndHttp2,
+            },
+            Telemetry = new NoeTelemetryConfig { Enabled = false },
+        };
+
+        string? EnvLookup(string name) => name switch
+        {
+            "NOE_VAULT_AUTO_KEY" => "1",
+            _ => Environment.GetEnvironmentVariable(name),
+        };
+
+        _app = await NoeServerRunner.CreateProductionApplicationAsync(config, EnvLookup, args: null, ct);
+        await _app.StartAsync(ct);
+
+        var handler = new HttpClientHandler
+        {
+            CookieContainer = _cookies,
+            AllowAutoRedirect = false,
+            UseCookies = true,
+        };
+        _client = new HttpClient(handler)
+        {
+            BaseAddress = new Uri(BaseUrl),
+            Timeout = TimeSpan.FromMinutes(3),
+        };
+        _client.DefaultRequestHeaders.UserAgent.ParseAdd("NoeIntegrationHarness/1.0");
+        _client.DefaultRequestHeaders.Add("Origin", BaseUrl);
+        _client.DefaultRequestHeaders.Add("X-Noe-Csrf", "1");
+    }
+
+    public async Task OnboardOwnerAsync(CancellationToken ct = default)
+    {
+        using var response = await PostJsonRawAsync("/auth/setup", new
+        {
+            handle = OwnerHandle,
+            displayName = OwnerDisplayName,
+            workspace = WorkspaceName,
+            passphrase = OwnerPassphrase,
+        }, ct);
+
+        Assert.True(
+            response.StatusCode is HttpStatusCode.Found or HttpStatusCode.Redirect or HttpStatusCode.OK,
+            $"Expected setup redirect, got {(int)response.StatusCode}: {await response.Content.ReadAsStringAsync(ct)}");
+
+        await RefreshViewerAsync(ct);
+    }
+
+    public async Task LoginOwnerAsync(CancellationToken ct = default)
+    {
+        using var response = await PostJsonRawAsync("/auth/login", new
+        {
+            handle = OwnerHandle,
+            passphrase = OwnerPassphrase,
+        }, ct);
+
+        Assert.True(
+            response.StatusCode is HttpStatusCode.Found or HttpStatusCode.Redirect or HttpStatusCode.OK,
+            $"Expected login redirect, got {(int)response.StatusCode}: {await response.Content.ReadAsStringAsync(ct)}");
+
+        await RefreshViewerAsync(ct);
+    }
+
+    public async Task RefreshViewerAsync(CancellationToken ct = default)
+    {
+        using var teamsResp = await Client.GetAsync("/api/teams", ct);
+        string body = await teamsResp.Content.ReadAsStringAsync(ct);
+        Assert.True(teamsResp.IsSuccessStatusCode, $"GET /api/teams failed {(int)teamsResp.StatusCode}: {body}");
+
+        var teams = JsonSerializer.Deserialize<TeamSummaryDto[]>(body, JsonSerializerOptions.Web)!;
+        var current = Assert.Single(teams, t => t.IsCurrent);
+
+        var identity = Services.GetRequiredService<Noe.Identity.Sessions.IIdentityStore>();
+        var user = await identity.ExecuteAsync(
+            tx => tx.ListUsers().Single(u => string.Equals(u.Account.Handle, OwnerHandle, StringComparison.OrdinalIgnoreCase)).Account,
+            ct);
+
+        Viewer = new ViewerContext(user.UserId, user.DisplayName, user.Handle, current.TeamId, current.MyRole);
+    }
+
+    public async Task<TeamModelCatalogSnapshot> ConfigureHaikuAndLunaSubscriptionsAsync(
+        string claudeModel = HaikuModel,
+        string codexModel = LunaModel,
+        CancellationToken ct = default)
+    {
+        using (var claudeResp = await PostJsonRawAsync("/api/teams/current/subscriptions",
+            new UpsertTeamSubscriptionRequest(
+                ProviderKey: ClaudeProviderKey,
+                ProviderType: "claude-code",
+                DisplayName: "Claude Code CLI",
+                Kind: TeamSubscriptionKind.ClaudeCodeCli,
+                DefaultModelId: claudeModel,
+                EnabledModelIds: [claudeModel],
+                Enabled: true,
+                UseAsFirstDefault: true), ct, JsonSerializerOptions.Web))
+        {
+            string body = await claudeResp.Content.ReadAsStringAsync(ct);
+            Assert.True(claudeResp.IsSuccessStatusCode, $"Claude subscription failed {(int)claudeResp.StatusCode}: {body}");
+        }
+
+        using (var codexResp = await PostJsonRawAsync("/api/teams/current/subscriptions",
+            new UpsertTeamSubscriptionRequest(
+                ProviderKey: CodexProviderKey,
+                ProviderType: "codex-cli",
+                DisplayName: "Codex CLI",
+                Kind: TeamSubscriptionKind.CodexCli,
+                DefaultModelId: codexModel,
+                EnabledModelIds: [codexModel],
+                Enabled: true,
+                UseAsFirstDefault: false), ct, JsonSerializerOptions.Web))
+        {
+            string body = await codexResp.Content.ReadAsStringAsync(ct);
+            Assert.True(codexResp.IsSuccessStatusCode, $"Codex subscription failed {(int)codexResp.StatusCode}: {body}");
+        }
+
+        using var defaultsResp = await PutJsonRawAsync("/api/teams/current/model-defaults",
+            new UpdateTeamModelDefaultsRequest(
+                DefaultProviderKey: ClaudeProviderKey,
+                DefaultModelId: claudeModel,
+                DefaultCodingModelId: codexModel,
+                DefaultCompactionModelId: claudeModel), ct, JsonSerializerOptions.Web);
+        string defaultsBody = await defaultsResp.Content.ReadAsStringAsync(ct);
+        Assert.True(defaultsResp.IsSuccessStatusCode, $"Model defaults failed {(int)defaultsResp.StatusCode}: {defaultsBody}");
+        return JsonSerializer.Deserialize<TeamModelCatalogSnapshot>(defaultsBody, JsonSerializerOptions.Web)!;
+    }
+
+    /// <summary>
+    /// Copies the host user's signed-in CLI credentials read-only into this test's isolated workspace account homes.
+    /// Never modifies <c>~/.claude</c> or <c>~/.codex</c>.
+    /// </summary>
+    public void SeedIsolatedWorkspaceCliCredentials()
+    {
+        string? missing = LiveDualModelFactAttribute.EvaluateMissingPrerequisites();
+        if (missing is not null)
+            throw new InvalidOperationException($"Cannot seed live CLI credentials: {missing}");
+
+        string userHome = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        var homes = Services.GetRequiredService<NativeCliAccountHomes>();
+
+        string claudeHome = homes.Home(WorkspaceId, NativeCliKind.ClaudeCode);
+        Directory.CreateDirectory(claudeHome);
+        File.Copy(
+            Path.Combine(userHome, ".claude", ".credentials.json"),
+            Path.Combine(claudeHome, NativeCliAccountHomes.LoginFileName(NativeCliKind.ClaudeCode)),
+            overwrite: true);
+
+        string codexHome = homes.Home(WorkspaceId, NativeCliKind.Codex);
+        Directory.CreateDirectory(codexHome);
+        File.Copy(
+            Path.Combine(userHome, ".codex", "auth.json"),
+            Path.Combine(codexHome, NativeCliAccountHomes.LoginFileName(NativeCliKind.Codex)),
+            overwrite: true);
+    }
+
+    public async Task<CreatedProjectHandle> CreateGitProjectAsync(
+        string name,
+        string slug,
+        IReadOnlyDictionary<string, string> initialFiles,
+        CancellationToken ct = default)
+    {
+        string repoPath = Path.Combine(ReposDir, slug);
+        Directory.CreateDirectory(repoPath);
+        await RunGitAsync(repoPath, ["init", "-b", "main"], ct);
+        await RunGitAsync(repoPath, ["config", "user.name", "Noe Journey Test"], ct);
+        await RunGitAsync(repoPath, ["config", "user.email", "journey@noe.local"], ct);
+
+        foreach (var (relativePath, content) in initialFiles)
+        {
+            string fullPath = Path.Combine(repoPath, relativePath);
+            Directory.CreateDirectory(Path.GetDirectoryName(fullPath)!);
+            await File.WriteAllTextAsync(fullPath, content, new UTF8Encoding(false), ct);
+        }
+
+        await RunGitAsync(repoPath, ["add", "."], ct);
+        await RunGitAsync(repoPath, ["commit", "-m", $"Initial commit for {name}"], ct);
+
+        JsonElement created = await PostJsonAsync("/cmd/projects", new
+        {
+            name,
+            slug,
+            repoPath,
+        }, ct);
+
+        var handle = new CreatedProjectHandle(
+            new ProjectId(created.GetProperty("projectId").GetString()!),
+            name,
+            created.GetProperty("projectSlug").GetString()!,
+            new ThreadId(created.GetProperty("threadId").GetString()!),
+            repoPath);
+
+        // Also register the primary repository in the workboard repository map so file/git services can inspect it.
+        var workboard = Services.GetRequiredService<INoeWorkboardService>();
+        await workboard.AttachRepositoryAsync(Viewer, handle.ProjectId, new AttachProjectRepoRequest(slug, repoPath, "main"), ct);
+
+        return handle;
+    }
+
+    public async Task PinProjectBotModelAsync(
+        string projectSlug,
+        string providerKey,
+        string modelId,
+        string effort = "low",
+        CancellationToken ct = default)
+    {
+        await using var state = CreateAppState(out var scope);
+        await using (scope)
+        {
+            await state.EnsureInitializedAsync(ct);
+            Assert.True(await state.FocusProjectAsync(projectSlug, ct), $"Failed to focus project '{projectSlug}'.");
+            var option = Assert.Single(
+                state.Catalog!.EnabledModels,
+                m => string.Equals(m.ProviderKey, providerKey, StringComparison.OrdinalIgnoreCase)
+                     && string.Equals(m.ModelId, modelId, StringComparison.Ordinal));
+            Assert.True(
+                await state.ChooseBotModelAsync(state.ProjectScope, option, effort, ct),
+                $"Failed to pin {projectSlug} bot model to {providerKey}/{modelId}.");
+            Assert.Equal(modelId, state.ActiveModel?.ModelId);
+            Assert.Equal(providerKey, state.ActiveModel?.ProviderKey);
+        }
+    }
+
+    public NoeAppState CreateAppState(out AsyncServiceScope scope)
+    {
+        scope = Services.CreateAsyncScope();
+        return new NoeAppState(new ViewerServiceProvider(scope.ServiceProvider, Viewer));
+    }
+
+    private sealed class ViewerServiceProvider(IServiceProvider inner, ViewerContext viewer) : IServiceProvider
+    {
+        private readonly INoeBlazorViewerAccessor _accessor = new FixedViewerAccessor(viewer);
+
+        public object? GetService(Type serviceType) =>
+            serviceType == typeof(INoeBlazorViewerAccessor) ? _accessor : inner.GetService(serviceType);
+    }
+
+    private sealed class FixedViewerAccessor(ViewerContext viewer) : INoeBlazorViewerAccessor
+    {
+        public ValueTask<ViewerContext?> GetViewerAsync(CancellationToken ct = default) => ValueTask.FromResult<ViewerContext?>(viewer);
+    }
+
+    public async Task<JsonElement> SendThreadMessageAsync(
+        ThreadId threadId,
+        string text,
+        string? providerId = null,
+        string? modelId = null,
+        string interactionMode = "build",
+        string reasoningEffort = "low",
+        bool autoTriage = false,
+        string? clientCommandId = null,
+        CancellationToken ct = default)
+    {
+        var payload = new Dictionary<string, object?>
+        {
+            ["text"] = text,
+            ["interactionMode"] = interactionMode,
+            ["reasoningEffort"] = reasoningEffort,
+            ["autoTriage"] = autoTriage,
+        };
+        if (providerId is not null) payload["providerId"] = providerId;
+        if (modelId is not null) payload["modelId"] = modelId;
+        if (clientCommandId is not null) payload["clientCommandId"] = clientCommandId;
+
+        return await PostJsonAsync($"/cmd/threads/{threadId.Value}/messages", payload, ct);
+    }
+
+    public async Task<ChatPageProjection> WaitForBotIdleWithAssistantReplyAsync(
+        CreatedProjectHandle project,
+        int minAssistantMessages,
+        TimeSpan? timeout = null,
+        CancellationToken ct = default)
+    {
+        var deadline = DateTimeOffset.UtcNow + (timeout ?? TimeSpan.FromMinutes(4));
+        var reader = Services.GetRequiredService<INoeProjectionReader>();
+        var dispatcher = Services.GetRequiredService<INoeLiveChatDispatcher>();
+        ChatPageProjection? latest = null;
+
+        while (DateTimeOffset.UtcNow < deadline)
+        {
+            ct.ThrowIfCancellationRequested();
+            latest = await reader.GetChatPageAsync(project.ProjectId, project.BotThreadId, ct: ct);
+            if (latest is not null)
+            {
+                if (latest.Status == ThreadStatus.Failed)
+                {
+                    string failureDump = string.Join("\n---\n",
+                        latest.Blocks.Select(b => $"[{b.AuthorRole} streaming={b.IsStreaming}] {b.ContentMarkdown}"));
+                    throw new InvalidOperationException(
+                        $"Bot thread '{project.Slug}' entered Failed state. Blocks:\n{failureDump}");
+                }
+
+                var errorBlock = latest.Blocks.LastOrDefault(b =>
+                    string.Equals(b.AuthorRole, "error", StringComparison.OrdinalIgnoreCase));
+                if (errorBlock is not null)
+                {
+                    throw new InvalidOperationException(
+                        $"Bot thread '{project.Slug}' reported an error block: {errorBlock.ContentMarkdown}");
+                }
+
+                int completedAssistant = latest.Blocks.Count(b =>
+                    string.Equals(b.AuthorRole, "assistant", StringComparison.OrdinalIgnoreCase)
+                    && !b.IsStreaming
+                    && !string.IsNullOrWhiteSpace(b.ContentMarkdown));
+
+                bool hasActiveRun = dispatcher.HasActiveRun(WorkspaceId, project.BotThreadId);
+                if (completedAssistant >= minAssistantMessages
+                    && !hasActiveRun
+                    && latest.Status != ThreadStatus.Working)
+                {
+                    return latest;
+                }
+            }
+
+            await Task.Delay(250, ct);
+        }
+
+        string dump = latest is null
+            ? "(no chat page)"
+            : $"status={latest.Status}, blocks=\n" + string.Join("\n---\n",
+                latest.Blocks.Select(b => $"[{b.AuthorRole} streaming={b.IsStreaming}] {b.ContentMarkdown}"));
+        throw new TimeoutException(
+            $"Timed out waiting for project '{project.Slug}' to reach >= {minAssistantMessages} completed assistant replies. Latest:\n{dump}");
+    }
+
+    public async Task WaitUntilAsync(Func<Task<bool>> condition, string description, TimeSpan? timeout = null, CancellationToken ct = default)
+    {
+        var deadline = DateTimeOffset.UtcNow + (timeout ?? TimeSpan.FromMinutes(4));
+        while (DateTimeOffset.UtcNow < deadline)
+        {
+            ct.ThrowIfCancellationRequested();
+            if (await condition())
+                return;
+            await Task.Delay(250, ct);
+        }
+
+        throw new TimeoutException($"Timed out waiting for: {description}");
+    }
+
+    public object? QueryMainDbScalar(string sql)
+    {
+        string dbPath = Path.Combine(DataDir, "noe.db");
+        using var conn = new SqliteConnection($"Data Source={dbPath};Pooling=False");
+        conn.Open();
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText = sql;
+        return cmd.ExecuteScalar();
+    }
+
+    public async Task RestartAsync(CancellationToken ct = default)
+    {
+        if (_client is not null)
+        {
+            _client.Dispose();
+            _client = null;
+        }
+
+        if (_app is not null)
+        {
+            await _app.StopAsync(ct);
+            await _app.DisposeAsync();
+            _app = null;
+        }
+
+        SqliteConnection.ClearAllPools();
+        await StartHostAsync(ct);
+        await LoginOwnerAsync(ct);
+    }
+
+    public async Task<HttpResponseMessage> PostJsonRawAsync(string path, object body, CancellationToken ct = default, JsonSerializerOptions? options = null)
+    {
+        string json = JsonSerializer.Serialize(body, options ?? NoeJsonConventions.Options);
+        return await Client.PostAsync(path, new StringContent(json, Encoding.UTF8, "application/json"), ct);
+    }
+
+    public async Task<HttpResponseMessage> PutJsonRawAsync(string path, object body, CancellationToken ct = default, JsonSerializerOptions? options = null)
+    {
+        string json = JsonSerializer.Serialize(body, options ?? NoeJsonConventions.Options);
+        return await Client.PutAsync(path, new StringContent(json, Encoding.UTF8, "application/json"), ct);
+    }
+
+    public async Task<JsonElement> PostJsonAsync(string path, object body, CancellationToken ct = default)
+    {
+        using var response = await PostJsonRawAsync(path, body, ct);
+        string text = await response.Content.ReadAsStringAsync(ct);
+        Assert.True(response.IsSuccessStatusCode, $"POST {path} failed with {(int)response.StatusCode}: {text}");
+        return JsonDocument.Parse(text).RootElement.Clone();
+    }
+
+    public async Task<JsonElement> PutJsonAsync(string path, object body, CancellationToken ct = default)
+    {
+        using var response = await PutJsonRawAsync(path, body, ct);
+        string text = await response.Content.ReadAsStringAsync(ct);
+        Assert.True(response.IsSuccessStatusCode, $"PUT {path} failed with {(int)response.StatusCode}: {text}");
+        return JsonDocument.Parse(text).RootElement.Clone();
+    }
+
+    public async Task<JsonElement> GetJsonAsync(string path, CancellationToken ct = default)
+    {
+        using var response = await Client.GetAsync(path, ct);
+        string text = await response.Content.ReadAsStringAsync(ct);
+        Assert.True(response.IsSuccessStatusCode, $"GET {path} failed with {(int)response.StatusCode}: {text}");
+        return JsonDocument.Parse(text).RootElement.Clone();
+    }
+
+    public static async Task<string> RunGitAsync(string workingDirectory, IReadOnlyList<string> args, CancellationToken ct = default)
+    {
+        var start = new ProcessStartInfo("git")
+        {
+            WorkingDirectory = workingDirectory,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            UseShellExecute = false,
+        };
+        foreach (string arg in args)
+            start.ArgumentList.Add(arg);
+
+        using var process = Process.Start(start) ?? throw new InvalidOperationException("Could not start git.");
+        string stdout = await process.StandardOutput.ReadToEndAsync(ct);
+        string stderr = await process.StandardError.ReadToEndAsync(ct);
+        await process.WaitForExitAsync(ct);
+        if (process.ExitCode != 0)
+            throw new InvalidOperationException($"git {string.Join(' ', args)} failed ({process.ExitCode}): {stderr}");
+        return stdout.Trim();
+    }
+
+    private static int ReserveFreeLoopbackPort()
+    {
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        return ((IPEndPoint)listener.LocalEndpoint).Port;
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        if (_client is not null)
+        {
+            _client.Dispose();
+            _client = null;
+        }
+
+        if (_app is not null)
+        {
+            try
+            {
+                await _app.StopAsync();
+            }
+            catch
+            {
+                // Best-effort stop during teardown.
+            }
+
+            await _app.DisposeAsync();
+            _app = null;
+        }
+
+        SqliteConnection.ClearAllPools();
+
+        try
+        {
+            _root.Delete(recursive: true);
+        }
+        catch (IOException)
+        {
+        }
+        catch (UnauthorizedAccessException)
+        {
+        }
+    }
+}

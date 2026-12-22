@@ -78,6 +78,22 @@ jobs:
             exit 1
           fi
 
+      - name: Enforce no unit tests or mocks in tests/
+        shell: bash
+        run: |
+          set -euo pipefail
+          for d in tests/*/; do
+            name="$(basename "$d")"
+            if [[ "$name" != "Noe.IntegrationTests" && "$name" != "Noe.JourneyTests" ]]; then
+              echo "ERROR: Disallowed test project directory: $d (only Noe.IntegrationTests and Noe.JourneyTests are allowed)." >&2
+              exit 1
+            fi
+          done
+          if grep -rnE 'NSubstitute|Moq|FakeItEasy|Microsoft\.Extensions\.TimeProvider\.Testing' tests/; then
+            echo "ERROR: Mock or fake test dependency found in tests/." >&2
+            exit 1
+          fi
+
       - name: ShellCheck scripts
         shell: bash
         run: |
@@ -161,23 +177,11 @@ jobs:
       - name: Build solution (Release)
         run: dotnet build Noe.slnx --configuration Release --no-restore -m:4
 
-      - name: Run CodeAlta Bridge tests
-        run: dotnet test tests/Noe.CodeAlta.Bridge.Tests/Noe.CodeAlta.Bridge.Tests.csproj --configuration Release --no-build --logger "trx;LogFileName=bridge-tests.trx"
-
-      - name: Run Unit tests
-        run: dotnet test tests/Noe.UnitTests/Noe.UnitTests.csproj --configuration Release --no-build --logger "trx;LogFileName=unit-tests.trx" -- xUnit.MaxParallelThreads=2
-
-      - name: Run Web tests
-        run: dotnet test tests/Noe.Web.Tests/Noe.Web.Tests.csproj --configuration Release --no-build --logger "trx;LogFileName=web-tests.trx" -- xUnit.MaxParallelThreads=2
-
-      - name: Run Events tests
-        run: dotnet test tests/Noe.Events.Tests/Noe.Events.Tests.csproj --configuration Release --no-build --logger "trx;LogFileName=events-tests.trx" -- xUnit.MaxParallelThreads=2
-
-      - name: Run Replay tests
-        run: dotnet test tests/Noe.ReplayTests/Noe.ReplayTests.csproj --configuration Release --no-build --logger "trx;LogFileName=replay-tests.trx"
-
       - name: Run Integration tests
         run: dotnet test tests/Noe.IntegrationTests/Noe.IntegrationTests.csproj --configuration Release --no-build --logger "trx;LogFileName=integration-tests.trx"
+
+      - name: Run Journey tests
+        run: dotnet test tests/Noe.JourneyTests/Noe.JourneyTests.csproj --configuration Release --no-build --logger "trx;LogFileName=journey-tests.trx"
 
       - name: Annotate failed tests
         if: failure()

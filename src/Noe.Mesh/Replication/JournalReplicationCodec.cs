@@ -7,8 +7,6 @@ using System.Text.Json.Serialization.Metadata;
 using Noe.Primitives;
 using Noe.Primitives.Serialization;
 
-[assembly: InternalsVisibleTo("Noe.Benchmarks")]
-
 namespace Noe.Mesh.Replication;
 
 /// <summary>

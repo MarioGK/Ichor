@@ -8,8 +8,9 @@ namespace Noe.Host.Agents.Providers;
 /// subscription (<see cref="TeamSubscriptionKind.ClaudeCodeCli"/>, provider type <c>claude-code</c>).
 /// <c>CLAUDE_CONFIG_DIR</c> is the workspace's own home; the workspace secret, if any, is passed as
 /// <c>CLAUDE_CODE_OAUTH_TOKEN</c> (or <c>ANTHROPIC_API_KEY</c> for an API key). Built-in tools, MCP servers,
-/// settings, skills, hooks and slash commands are off and nothing is persisted. A tool in the session's init
-/// event, or any tool use, ends the call.
+/// settings, skills, hooks and slash commands are off and nothing is persisted. When Noe tools are offered,
+/// <c>--json-schema</c> enforces structured JSON output via Claude Code's built-in <c>StructuredOutput</c>
+/// schema emitter; any other CLI tool in the session ends the call.
 /// </summary>
 public sealed class ClaudeCodeCliModelClient(NativeCliAccountHomes homes, NativeCliOptions? options = null, ClaudeWorkspaceRateLimits? rateLimits = null)
     : NativeCliModelClient(homes, options)
@@ -30,6 +31,8 @@ public sealed class ClaudeCodeCliModelClient(NativeCliAccountHomes homes, Native
 
     protected override bool SupportsImages => true;
 
+    protected override bool UsesStructuredToolSchema => true;
+
     /// <summary>Images travel as content blocks of one stream-json user message. Plain prompts stay plain text.</summary>
     protected override string EncodePrompt(string prompt, IReadOnlyList<NoeContentPart.File> images) =>
         images.Count == 0 ? prompt : JsonSerializer.Serialize(new
@@ -48,9 +51,10 @@ public sealed class ClaudeCodeCliModelClient(NativeCliAccountHomes homes, Native
 
     protected override IReadOnlyList<string> BuildArguments(NoeModelRequest request, string runDirectory)
     {
+        bool useToolSchema = request.Tools.Count > 0;
         // The system prompt goes through a file in the private run directory: argv is world-readable and bounded.
         var systemFile = Path.Combine(runDirectory, "system-prompt.md");
-        File.WriteAllText(systemFile, SystemPromptOf(request));
+        File.WriteAllText(systemFile, SystemPromptOf(request, useToolSchema));
         List<string> args =
         [
             "-p", "--output-format", "stream-json", "--verbose", "--include-partial-messages",
@@ -61,6 +65,8 @@ public sealed class ClaudeCodeCliModelClient(NativeCliAccountHomes homes, Native
             "--safe-mode", "--disable-slash-commands", "--no-session-persistence",
             "--permission-mode", "dontAsk",
         ];
+        if (useToolSchema)
+            args.AddRange(["--json-schema", StructuredToolOutputSchemaJson]);
         if (request.Endpoint.ModelId != "auto")
             args.AddRange(["--model", request.Endpoint.ModelId]);
         if (request.ReasoningEffort is { } effort && s_efforts.Contains(effort))
@@ -90,25 +96,63 @@ public sealed class ClaudeCodeCliModelClient(NativeCliAccountHomes homes, Native
     protected override Action<JsonElement>? ObserveFrames(Noe.Primitives.WorkspaceId workspace, string? secret) =>
         secret is null ? rateLimits?.Observe(workspace) : null;
 
-    private protected override NativeCliDecoder CreateDecoder(string? secret) => new ClaudeStreamJsonDecoder(DisplayName, secret);
+    private protected override NativeCliDecoder CreateDecoder(NoeModelRequest request, string? secret) =>
+        new ClaudeStreamJsonDecoder(DisplayName, secret, allowStructuredOutput: request.Tools.Count > 0);
+
+    private protected override NativeCliDecoder CreateDecoder(string? secret) =>
+        new ClaudeStreamJsonDecoder(DisplayName, secret, allowStructuredOutput: false);
 }
 
 /// <summary>Decodes Claude Code <c>stream-json</c>. Partial deltas are preferred; whole messages are the fallback.</summary>
-internal sealed class ClaudeStreamJsonDecoder(string displayName, string? secret) : NativeCliDecoder(displayName, secret)
+internal sealed class ClaudeStreamJsonDecoder(string displayName, string? secret, bool allowStructuredOutput = false)
+    : NativeCliDecoder(displayName, secret)
 {
+    private const string StructuredOutputToolName = "StructuredOutput";
+    private readonly HashSet<string> _allowedToolUseIds = new(StringComparer.Ordinal);
+    private bool _initVerifiedStructuredOnly;
+    private bool _inAllowedToolBlock;
+    private int _rejectedNoeToolCalls;
     private bool _partial;
     private string? _stop;
     private string? _lastError;
+
+    private bool AllowHallucinatedNoeTool(string? name, string? id, bool countAttempt)
+    {
+        // Only after system/init proves Claude Code has ZERO non-StructuredOutput tools may we let Claude Code
+        // immediately reject a hallucinated Noe tool name (e.g. read_file) so the model recovers into StructuredOutput.
+        if (!allowStructuredOutput || !_initVerifiedStructuredOnly || name is null || !NativeCliModelClient.IsNoeTool(name))
+            return false;
+        if (countAttempt && ++_rejectedNoeToolCalls > 3)
+            return false;
+        if (!string.IsNullOrEmpty(id))
+            _allowedToolUseIds.Add(id);
+        return true;
+    }
 
     public override void Decode(JsonElement line, List<NoeModelEvent> output)
     {
         switch (Str(line, "type"))
         {
             case "system":
-                if (Str(line, "subtype") == "init" && Obj(line, "tools") is { ValueKind: JsonValueKind.Array } tools &&
-                    tools.GetArrayLength() > 0)
+                if (Str(line, "subtype") == "init")
                 {
-                    throw ToolAttempt();
+                    if (Obj(line, "tools") is { ValueKind: JsonValueKind.Array } tools && tools.GetArrayLength() > 0)
+                    {
+                        foreach (var t in tools.EnumerateArray())
+                        {
+                            if (!allowStructuredOutput || t.ValueKind != JsonValueKind.String ||
+                                !string.Equals(t.GetString(), StructuredOutputToolName, StringComparison.Ordinal))
+                            {
+                                throw ToolAttempt();
+                            }
+                        }
+
+                        _initVerifiedStructuredOnly = true;
+                    }
+                    else
+                    {
+                        _initVerifiedStructuredOnly = allowStructuredOutput;
+                    }
                 }
 
                 break;
@@ -132,23 +176,44 @@ internal sealed class ClaudeStreamJsonDecoder(string displayName, string? secret
                 {
                     switch (Str(block, "type"))
                     {
-                        case "text" when !_partial && Str(block, "text") is { Length: > 0 } text:
+                        case "text" when !allowStructuredOutput && !_partial && Str(block, "text") is { Length: > 0 } text:
                             output.Add(new NoeModelEvent.TextDelta(text));
                             break;
                         case "thinking" when !_partial && Str(block, "thinking") is { Length: > 0 } thought:
                             output.Add(new NoeModelEvent.ReasoningDelta(thought));
                             break;
-                        case "tool_use" or "server_tool_use" or "mcp_tool_use":
+                        case "tool_use":
+                            var toolName = Str(block, "name");
+                            var toolId = Str(block, "id");
+                            if (allowStructuredOutput &&
+                                string.Equals(toolName, StructuredOutputToolName, StringComparison.Ordinal))
+                            {
+                                if (!string.IsNullOrEmpty(toolId))
+                                    _allowedToolUseIds.Add(toolId);
+                                break;
+                            }
+
+                            if (AllowHallucinatedNoeTool(toolName, toolId, countAttempt: false))
+                                break;
+
+                            throw ToolAttempt();
+                        case "server_tool_use" or "mcp_tool_use":
                             throw ToolAttempt();
                     }
                 }
 
                 break;
             case "user":
-                if (Obj(Obj(line, "message"), "content") is { ValueKind: JsonValueKind.Array } results &&
-                    results.EnumerateArray().Any(b => Str(b, "type") is "tool_result"))
+                if (Obj(Obj(line, "message"), "content") is { ValueKind: JsonValueKind.Array } results)
                 {
-                    throw ToolAttempt();
+                    foreach (var b in results.EnumerateArray())
+                    {
+                        if (Str(b, "type") is "tool_result")
+                        {
+                            if (!allowStructuredOutput || Str(b, "tool_use_id") is not { } id || !_allowedToolUseIds.Contains(id))
+                                throw ToolAttempt();
+                        }
+                    }
                 }
 
                 break;
@@ -163,17 +228,44 @@ internal sealed class ClaudeStreamJsonDecoder(string displayName, string? secret
         switch (Str(evt, "type"))
         {
             case "content_block_start":
-                if (Str(Obj(evt, "content_block"), "type") is "tool_use" or "server_tool_use" or "mcp_tool_use")
+                var block = Obj(evt, "content_block");
+                var blockType = Str(block, "type");
+                if (blockType is "tool_use")
+                {
+                    var toolName = Str(block, "name");
+                    var toolId = Str(block, "id");
+                    if (allowStructuredOutput &&
+                        string.Equals(toolName, StructuredOutputToolName, StringComparison.Ordinal))
+                    {
+                        _inAllowedToolBlock = true;
+                        if (!string.IsNullOrEmpty(toolId))
+                            _allowedToolUseIds.Add(toolId);
+                        break;
+                    }
+
+                    if (AllowHallucinatedNoeTool(toolName, toolId, countAttempt: true))
+                    {
+                        _inAllowedToolBlock = true;
+                        break;
+                    }
+
+                    throw ToolAttempt();
+                }
+
+                if (blockType is "server_tool_use" or "mcp_tool_use")
                 {
                     throw ToolAttempt();
                 }
 
                 break;
+            case "content_block_stop":
+                _inAllowedToolBlock = false;
+                break;
             case "content_block_delta":
                 var delta = Obj(evt, "delta");
                 switch (Str(delta, "type"))
                 {
-                    case "text_delta" when Str(delta, "text") is { Length: > 0 } text:
+                    case "text_delta" when !allowStructuredOutput && Str(delta, "text") is { Length: > 0 } text:
                         _partial = true;
                         output.Add(new NoeModelEvent.TextDelta(text));
                         break;
@@ -182,7 +274,9 @@ internal sealed class ClaudeStreamJsonDecoder(string displayName, string? secret
                         output.Add(new NoeModelEvent.ReasoningDelta(thought));
                         break;
                     case "input_json_delta":
-                        throw ToolAttempt();
+                        if (!_inAllowedToolBlock)
+                            throw ToolAttempt();
+                        break;
                 }
 
                 break;
@@ -209,6 +303,24 @@ internal sealed class ClaudeStreamJsonDecoder(string displayName, string? secret
             }
 
             throw Failure(message);
+        }
+
+        if (allowStructuredOutput)
+        {
+            string decoded = "";
+            if (line.TryGetProperty("structured_output", out var structured) && structured.ValueKind == JsonValueKind.Object)
+            {
+                decoded = NativeCliModelClient.UnwrapStructuredToolEnvelope(structured);
+            }
+            else if (Str(line, "result") is { Length: > 0 } rawResult)
+            {
+                decoded = NativeCliModelClient.UnwrapStructuredToolEnvelope(rawResult);
+            }
+
+            if (decoded.Length > 0)
+            {
+                output.Add(new NoeModelEvent.TextDelta(decoded));
+            }
         }
 
         var usage = Obj(line, "usage");

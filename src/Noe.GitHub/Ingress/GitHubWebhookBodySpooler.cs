@@ -4,8 +4,6 @@ using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using Noe.Primitives;
 
-[assembly: InternalsVisibleTo("Noe.Benchmarks")]
-
 namespace Noe.GitHub.Ingress;
 
 internal enum SpoolOutcome { Completed, TooLarge }
