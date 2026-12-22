@@ -2,6 +2,8 @@
   <PropertyGroup>
     <AssemblyName>noe</AssemblyName>
     <PublishReadyToRun>true</PublishReadyToRun>
+    <!-- A build for linux-x64 would mark the assembly as x64 only. Connected servers run the same file on ARM. -->
+    <PlatformTarget>AnyCPU</PlatformTarget>
     <!-- Only the host carries the build version. In every project it would recompile all of them for each commit. -->
     <InformationalVersion Condition="'$(NoeBuildVersion)' != ''">$(NoeBuildVersion)</InformationalVersion>
     <RequiresAspNetWebAssets>true</RequiresAspNetWebAssets>

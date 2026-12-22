@@ -13,14 +13,14 @@
 #        - Claude Code CLI (proprietary): opt-in with INSTALL_CLAUDE_CODE=1, for private
 #          images only. Never enable it for an image pushed to a shared/public registry;
 #          mount a host binary or let an owner install it privately on first sign-in.
-#   4. Base stage: lean ASP.NET runtime with system packages, provider CLIs and the
-#      non-root user noe (1654:1654, matching the HomeLab Incus idmap convention).
-#      Nothing in it depends on the commit.
+#   4. Base stage: lean ASP.NET runtime with system packages, provider CLIs, the
+#      non-root user noe (1654:1654, matching the HomeLab Incus idmap convention) and
+#      all runtime settings. Nothing in it depends on the commit.
 #   5. Runtime stage: the base plus the published application and its version.
 #
-# CI replaces two stages with ready-made ones through named build contexts: `base` with an
-# image it builds once a week, and `build` with output it published outside Docker. The
-# runtime stage must therefore stay free of RUN, so nothing in the base is unpacked.
+# CI builds only the `base` stage, once a week. For each commit scripts/push-image.py adds
+# the application to it inside the registry, without Docker. The runtime stage must
+# therefore only add files below /app and the version. Settings belong in the base stage.
 #
 # Signing in (per workspace, no secrets baked in), e.g. inside the running container:
 #   CODEX_HOME=<workspace home>/accounts/codex codex login --device-auth
@@ -106,7 +106,7 @@ RUN set -eux; \
 
 # The worker program for connected servers, served from /app/worker.
 COPY docker/package-worker.sh docker/install-provider-clis.sh docker/noe-worker.Containerfile docker/noe-brain.Containerfile ./docker/
-RUN sh docker/package-worker.sh "${NOE_BUILD_VERSION}" /app/publish/worker
+RUN sh docker/package-worker.sh artifacts/bin/Noe.Host/release_linux-x64 /app/publish/worker
 
 # ---------------------------------------------------------------------------
 # Stage 2: Pinned, digest-verified provider CLIs (download tooling stays here)
@@ -200,27 +200,7 @@ COPY docker/opencode-on-demand.sh /opt/noe/on-demand/bin/opencode
 RUN chmod 0755 /opt/noe/on-demand/bin/agy /opt/noe/on-demand/bin/opencode
 ENV PATH="/app:/opt/noe/host-clis/bin:/opt/noe/provider-clis/bin:${PATH}:/opt/noe/on-demand/bin"
 
-RUN printf '%s\n' \
-    '#!/bin/sh' \
-    'set -e' \
-    'if [ -r /secrets/noe-brain.env ]; then' \
-    '    set -a' \
-    '    . /secrets/noe-brain.env' \
-    '    set +a' \
-    'fi' \
-    'exec /app/noe up --bind 0.0.0.0 --port 8080 --data-dir /data "$@"' \
-    > /app/entrypoint.sh && chmod 0755 /app/entrypoint.sh
-
-# ---------------------------------------------------------------------------
-# Stage 4: Runtime (the application on top of the base)
-# ---------------------------------------------------------------------------
-FROM base AS runtime
-
-COPY --link --from=build --chown=1654:1654 /app/publish/ /app/
-
-ARG NOE_BUILD_VERSION=dev
-LABEL org.opencontainers.image.version="${NOE_BUILD_VERSION}"
-ENV NOE_BUILD_VERSION=${NOE_BUILD_VERSION}
+COPY --chmod=0755 docker/brain-entrypoint.sh /app/entrypoint.sh
 
 VOLUME ["/data"]
 WORKDIR /app
@@ -233,3 +213,14 @@ HEALTHCHECK --interval=15s --timeout=5s --start-period=15s --retries=3 \
 STOPSIGNAL SIGTERM
 
 ENTRYPOINT ["/app/entrypoint.sh"]
+
+# ---------------------------------------------------------------------------
+# Stage 4: Runtime (the application on top of the base)
+# ---------------------------------------------------------------------------
+FROM base AS runtime
+
+COPY --link --from=build --chown=1654:1654 /app/publish/ /app/
+
+ARG NOE_BUILD_VERSION=dev
+LABEL org.opencontainers.image.version="${NOE_BUILD_VERSION}"
+ENV NOE_BUILD_VERSION=${NOE_BUILD_VERSION}

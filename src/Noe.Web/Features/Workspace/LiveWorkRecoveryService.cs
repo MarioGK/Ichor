@@ -7,6 +7,12 @@ using Noe.Primitives;
 
 namespace Noe.Web.Projections.Live;
 
+/// <summary>How often the running host looks for work that nobody runs any more.</summary>
+public sealed record WorkRecoveryOptions(TimeSpan Interval)
+{
+    public static WorkRecoveryOptions Default { get; } = new(TimeSpan.FromSeconds(30));
+}
+
 /// <summary>
 /// Brings interrupted work back without a person. At startup it submits every message whose turn never reached the
 /// outbox (turns that did are continued by the outbox itself). While the host runs it repeats that for turns that
@@ -14,9 +20,9 @@ namespace Noe.Web.Projections.Live;
 /// their threads do not look busy forever.
 /// </summary>
 internal sealed class LiveWorkRecoveryService(SqliteLiveWorkspaceStore store, LiveDispatch dispatch, IServiceProvider services,
-    INoeLiveTranscriptRecorder recorder, ILogger<LiveWorkRecoveryService> logger, TimeProvider? clock = null) : IHostedService, IDisposable
+    INoeLiveTranscriptRecorder recorder, ILogger<LiveWorkRecoveryService> logger, TimeProvider? clock = null,
+    WorkRecoveryOptions? options = null) : IHostedService, IDisposable
 {
-    internal static readonly TimeSpan Interval = TimeSpan.FromSeconds(30);
     internal static readonly TimeSpan RetryDelay = TimeSpan.FromSeconds(5);
 
     /// <summary>A lost turn is only declared after its thread has been quiet for this long.</summary>
@@ -25,6 +31,7 @@ internal sealed class LiveWorkRecoveryService(SqliteLiveWorkspaceStore store, Li
 
     internal const string UnrecordedTurn = "This turn stopped without a result. Send a message to continue from here.";
 
+    private readonly TimeSpan _interval = (options ?? WorkRecoveryOptions.Default).Interval;
     private readonly TimeProvider _clock = clock ?? TimeProvider.System;
     private readonly CancellationTokenSource _stopping = new();
     private readonly SemaphoreSlim _wake = new(0, 1);
@@ -63,7 +70,7 @@ internal sealed class LiveWorkRecoveryService(SqliteLiveWorkspaceStore store, Li
         {
             try
             {
-                if (await _wake.WaitAsync(Interval, ct)) await Task.Delay(RetryDelay, _clock, ct);
+                if (await _wake.WaitAsync(_interval, ct)) await Task.Delay(RetryDelay, _clock, ct);
                 await PassAsync(ct);
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested) { return; }

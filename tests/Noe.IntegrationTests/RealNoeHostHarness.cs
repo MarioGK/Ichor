@@ -96,10 +96,13 @@ public sealed class RealNoeHostHarness : IAsyncDisposable
         }
     }
 
-    public static async Task<RealNoeHostHarness> StartAsync(CancellationToken ct = default)
+    /// <summary>How often this host looks for work that nobody runs any more.</summary>
+    private int RecoveryIntervalSeconds { get; init; }
+
+    public static async Task<RealNoeHostHarness> StartAsync(CancellationToken ct = default, int recoveryIntervalSeconds = 30)
     {
         var root = Directory.CreateTempSubdirectory("noe-real-host-");
-        var harness = new RealNoeHostHarness(root);
+        var harness = new RealNoeHostHarness(root) { RecoveryIntervalSeconds = recoveryIntervalSeconds };
         try
         {
             await harness.StartHostAsync(ct);
@@ -182,6 +185,7 @@ public sealed class RealNoeHostHarness : IAsyncDisposable
                 Role = NoeNodeRole.Anchor,
                 DataDir = DataDir,
                 ShutdownTimeoutSeconds = 10,
+                RecoveryIntervalSeconds = RecoveryIntervalSeconds,
             },
             Web = new NoeWebConfig
             {

@@ -14,6 +14,7 @@ using OpenTelemetry.Instrumentation.AspNetCore;
 using OpenTelemetry.Metrics;
 using OpenTelemetry.Resources;
 using OpenTelemetry.Trace;
+using Noe.Web.Projections.Live;
 
 namespace Noe.Host.Hosting;
 
@@ -126,6 +127,7 @@ public static class NoeHostBuilder
         services.AddSingleton<NoeReadiness>();
         services.AddHostedService<NoeLifecycleService>();
         services.Configure<HostOptions>(options => options.ShutdownTimeout = TimeSpan.FromSeconds(config.Node.ShutdownTimeoutSeconds));
+        services.AddSingleton(new WorkRecoveryOptions(TimeSpan.FromSeconds(config.Node.RecoveryIntervalSeconds)));
 
         builder.WebHost.ConfigureKestrel((context, kestrel) => ConfigureKestrel(kestrel, context.Configuration, config, listeners));
 

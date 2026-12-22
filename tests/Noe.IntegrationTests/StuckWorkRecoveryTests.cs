@@ -8,7 +8,7 @@ public sealed class StuckWorkRecoveryTests
     [Fact]
     public async Task WorkThatNobodyRunsAnyMore_HealsAtStartupAndThenStaysTheSame()
     {
-        await using var host = await RealNoeHostHarness.StartAsync();
+        await using var host = await RealNoeHostHarness.StartAsync(recoveryIntervalSeconds: 1);
         await host.OnboardOwnerAsync();
         var files = new Dictionary<string, string> { ["README.md"] = "test\n" };
         var testA = await host.CreateGitProjectAsync("TestA", "testa", files);
@@ -49,8 +49,8 @@ public sealed class StuckWorkRecoveryTests
 
         object? before = Snapshot();
         await host.RestartAsync();
-        // Longer than one recovery pass.
-        await Task.Delay(TimeSpan.FromSeconds(35));
+        // Longer than three recovery passes.
+        await Task.Delay(TimeSpan.FromSeconds(4));
         Assert.Equal(before, Snapshot());
 
         object? Step(string title) => host.QueryMainDbScalar($"SELECT status FROM app_work_items WHERE title='{title}'");

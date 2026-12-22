@@ -135,6 +135,7 @@ public sealed class NoeConfigLoader
             c.Name = node.String("name", c.Name);
             c.DataDir = node.String("data_dir", c.DataDir);
             c.ShutdownTimeoutSeconds = node.Int("shutdown_timeout_seconds", c.ShutdownTimeoutSeconds);
+            c.RecoveryIntervalSeconds = node.Int("recovery_interval_seconds", c.RecoveryIntervalSeconds);
             node.Complete();
         }
 

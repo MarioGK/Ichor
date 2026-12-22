@@ -11,7 +11,7 @@ Fast, layer-cached OCI builds and incremental deploys for `noe-brain` on HomeLab
    dotnet restore src/Noe.Host/Noe.Host.csproj -r linux-x64
    ```
    Code-only edits (`*.cs`, `*.razor`, `*.css`, `*.js`) hit this cached layer and skip NuGet restore completely.
-2. **Layer 2 (ReadyToRun publish):** Copies `src/` and runs `dotnet publish src/Noe.Host/Noe.Host.csproj -c Release -r linux-x64 --no-restore --no-self-contained -p:PublishReadyToRun=true -p:NoeBuildVersion="${NOE_BUILD_VERSION}" -o /app/publish`. `docker/package-worker.sh` then adds the portable worker package for connected servers at `/app/worker/noe-worker.tar.gz`.
+2. **Layer 2 (ReadyToRun publish):** Copies `src/` and runs `dotnet publish src/Noe.Host/Noe.Host.csproj -c Release -r linux-x64 --no-restore --no-self-contained -p:PublishReadyToRun=true -p:NoeBuildVersion="${NOE_BUILD_VERSION}" -o /app/publish`. `docker/package-worker.sh` then packs the build output as the portable worker package for connected servers, `/app/worker/noe-worker.tar.gz`.
 3. **Provider CLIs.** A separate build stage fetches and verifies the official Codex executable. The public image omits the Claude Code binary. If no host executable is mounted, **Sign in with Claude** downloads the pinned official release into the private server volume and checks its SHA-256 before installation. The initial sign-in needs HTTPS access to Anthropic and enough disk space for the binary. The image contains no provider accounts. See [workspace setup](quickstart-homelab.md#connect-a-workspace-model).
 4. **Base and runtime stages:** The base holds everything that does not depend on the commit. The runtime stage adds the application and its version, and must not use `RUN`. Lean `aspnet:11.0.0-resolute` image with `git`, `ca-certificates`, and `curl`, running as non-root `noe` (`UID=1654`, `GID=1654` to match the HomeLab Incus idmap convention). Probes `http://127.0.0.1:8080/_noe/livez` and launches:
    ```bash
@@ -20,12 +20,23 @@ Fast, layer-cached OCI builds and incremental deploys for `noe-brain` on HomeLab
 
 ### How CI stays fast
 
-A commit on `main` should be live in under five minutes. GitHub runs `checks`, `test` and `build` at the same time, and commits never queue behind each other.
+A commit on `main` should be live in under two minutes. GitHub runs `checks`, `test`, `analyze` and `build` at the same time, and commits never queue behind each other.
 
-- **Saved build output.** `test` and `build` restore `artifacts/` from an earlier commit. A checkout makes every file look new to MSBuild, so [`scripts/build-cache.py`](../scripts/build-cache.py) compares contents and gives unchanged files an old date. Only changed projects and the projects that use them compile again.
+- **Saved build output.** The .NET jobs restore `artifacts/` from an earlier commit ([`.github/actions/prepare-dotnet`](../.github/actions/prepare-dotnet/action.yml)). A checkout makes every file look new to MSBuild, so [`scripts/build-cache.py`](../scripts/build-cache.py) compares contents and gives unchanged files an old date. Only changed projects and the projects that use them compile again.
+- **Saved packages.** `dotnet restore` only runs when a project, a package version or the SDK changed.
 - **One project carries the version.** Set it with `-p:NoeBuildVersion`. `InformationalVersion`, or a commit ID from Git, would recompile every project for each commit.
-- **Prepared base image.** `ghcr.io/mariogk/noe-brain:base-<week>-<hash of docker/>` holds the system packages and Codex. CI builds it when it is missing and passes it to the Containerfile as the named context `base`. The published application is the named context `build`.
-- **Weekly fresh start.** The week number is part of both names, so stale output and old packages last a week at most. A run early on Monday prepares the new week. A change to `build-cache.py`, `global.json` or `Directory.Build.props` also starts afresh. The first run after such a change takes several minutes longer.
+- **One compilation per job.** The worker package comes from the build output of the host, before it is precompiled for Linux. `Noe.Host` is built as `AnyCPU` for this, because servers with ARM processors run the same file.
+- **No runtime profiling.** `DOTNET_TieredPGO=0` stops .NET from collecting profiles of the compiler and the test hosts. They end before a profile pays off, and a large build takes about a third less time.
+- **Analyzers run on their own.** They take a third of the compile time. `analyze` reports their findings, but a deployment does not wait for it.
+- **Image without Docker.** `ghcr.io/mariogk/noe-brain:base-<week>-<hash of docker/>` holds the system packages, Codex and all runtime settings. CI builds it when it is missing. For each commit [`scripts/push-image.py`](../scripts/push-image.py) adds the application to it inside the registry, in layers that are split by how often they change. A layer without changes is not uploaded again.
+- **Tests do not wait for timers.** The longest test decides how long a deployment takes. Test classes run at the same time, so split a long class. Shorten an interval with a setting, such as `node.recovery_interval_seconds`, instead of waiting for it.
+- **Weekly fresh start.** The week number is part of the names of the output and the base image, so stale output and old packages last a week at most. A run early on Monday prepares the new week. A change to `build-cache.py`, the action, `global.json` or `Directory.Build.props` also starts afresh. The first run after such a change, or after a change to a project most others use, takes longer.
+
+### How a rollout stays fast
+
+The deployer on alpha rolls a commit once `checks` and `test` have passed and its image exists. Most images differ from the running one only in the application. The deployer unpacks such an application to `/opt/noe/releases/<commit>` in the running container while the tests still run. Then it points `current` at it and restarts the container, which takes seconds. [`docker/brain-entrypoint.sh`](../docker/brain-entrypoint.sh) starts that release, and the version comes from its `build-version` file.
+
+A new base image or new runtime settings rebuild the container, which takes about a minute longer. So does a rollback. The label `io.noe.app-layers` tells the deployer which layers hold the application, so a commit must not put anything outside `/app` into them.
 
 ### Build Arguments
 
@@ -85,7 +96,7 @@ Pipeline: **`images/noe-brain/build.py` → Harbor digest → `tofu-on-alpha.py`
 2. Install the file on `alpha` with `ops/caddy-edge/install.py`. A commit alone changes nothing.
 3. Run the failed job again.
 
-If a path must stay private, add it to `PRIVATE` in the script. If the public address does not answer, the check only warns. Between deployments, Gatus alerts when the public address stops serving the scripts (**Home / Noe Scripts**).
+If a path must stay private, add it to `PRIVATE` in the script. If the public address does not answer within 20 seconds, the check only warns, because an unreachable address must not hold back a release. Between deployments, Gatus alerts when the public address stops serving the scripts (**Home / Noe Scripts**).
 
 ## Runtime Environment & Voice STT Configuration
 

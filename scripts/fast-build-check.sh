@@ -52,10 +52,10 @@ require_pattern "Publish uses --no-restore" '--no-restore' "${CONTAINERFILE}"
 require_pattern "Publish uses --no-self-contained" '--no-self-contained' "${CONTAINERFILE}"
 require_pattern "Publish enables PublishReadyToRun=true" 'PublishReadyToRun=true' "${CONTAINERFILE}"
 require_pattern "Publish stamps the host with NOE_BUILD_VERSION" 'NoeBuildVersion="\$\{NOE_BUILD_VERSION\}"' "${CONTAINERFILE}"
-if sed -n '/^FROM base AS runtime$/,$p' "${CONTAINERFILE}" | grep -q '^RUN '; then
-  fail "Runtime stage must not use RUN: it would unpack the whole base image in CI"
+if sed -n '/^FROM base AS runtime$/,$p' "${CONTAINERFILE}" | grep -Eq '^(RUN|USER|WORKDIR|ENTRYPOINT|HEALTHCHECK|VOLUME|EXPOSE|STOPSIGNAL) '; then
+  fail "Runtime stage must only add /app and the version: scripts/push-image.py replaces it in CI"
 else
-  pass "Runtime stage only adds files and metadata to the base"
+  pass "Runtime stage only adds the application and its version to the base"
 fi
 
 restore_line="$(grep -nE 'dotnet restore src/Noe\.Host/Noe\.Host\.csproj' "${CONTAINERFILE}" | head -n 1 | cut -d: -f1 || true)"
@@ -72,7 +72,10 @@ require_pattern "Runtime WORKDIR /app" '^WORKDIR /app$' "${CONTAINERFILE}"
 require_pattern "Runtime EXPOSE 8080" '^EXPOSE 8080$' "${CONTAINERFILE}"
 require_pattern "HEALTHCHECK instruction present" '^HEALTHCHECK ' "${CONTAINERFILE}"
 require_pattern "HEALTHCHECK probes /_noe/livez on 127.0.0.1:8080" '^[[:space:]]*CMD[[:space:]]+curl[[:space:]].*http://127\.0\.0\.1:8080/_noe/livez' "${CONTAINERFILE}"
-require_pattern "Entrypoint sources /secrets/noe-brain.env and invokes /app/noe up" 'exec /app/noe up --bind 0\.0\.0\.0 --port 8080 --data-dir /data' "${CONTAINERFILE}"
+require_pattern "Image contains docker/brain-entrypoint.sh" '^COPY --chmod=0755 docker/brain-entrypoint\.sh /app/entrypoint\.sh$' "${CONTAINERFILE}"
+require_pattern "Entrypoint sources /secrets/noe-brain.env" '^[[:space:]]*\. /secrets/noe-brain\.env$' "${REPO_ROOT}/docker/brain-entrypoint.sh"
+# shellcheck disable=SC2016
+require_pattern "Entrypoint invokes noe up" '^exec "\$app/noe" up --bind 0\.0\.0\.0 --port 8080 --data-dir /data' "${REPO_ROOT}/docker/brain-entrypoint.sh"
 require_pattern "ENTRYPOINT runs /app/entrypoint.sh" '^ENTRYPOINT \["/app/entrypoint\.sh"\]$' "${CONTAINERFILE}"
 
 # 4. Verify every file copied in the restore layer exists in the repo, and every

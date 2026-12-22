@@ -79,10 +79,7 @@ function drawServer(server) {
     measure('CPU', cpu, toneOf(cpu), null, `load ${server.load.toFixed(1)}`,
       el('span', { className: 'quiet' }, `of ${server.cores} cores`)),
     el('div', { className: server.needsYou ? 'agents warn' : 'agents quiet' }, agentsText(server),
-      server.skipped ? el('span', { className: 'quiet' }, server.id === 'local' ? ', only used when you choose it' : ', skipped in settings') : null,
-      server.missing.length > 0
-        ? el('div', { className: 'quiet' }, `No folder for ${server.missing.join(', ')}`)
-        : null))
+      server.skipped ? el('span', { className: 'quiet' }, server.id === 'local' ? ', only used when you choose it' : ', skipped in settings') : null))
 }
 
 function drawAccount(row, best) {

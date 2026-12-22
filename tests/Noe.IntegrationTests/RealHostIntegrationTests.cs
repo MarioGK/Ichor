@@ -236,7 +236,11 @@ public sealed class RealHostIntegrationTests
             Assert.Equal(validatedLuna, state.ActiveModel?.ModelId);
         }
     }
+}
 
+/// <summary>What models and accounts the real host offers. A class of its own, because classes run at the same time.</summary>
+public sealed class RealHostCatalogTests
+{
     [Fact]
     public async Task ProductionHost_ToolCatalog_LeadsAModelToTheRightOperationAndArguments()
     {
@@ -432,7 +436,11 @@ public sealed class RealHostIntegrationTests
         Assert.NotNull(glm1);
         Assert.NotNull(glm2);
     }
+}
 
+/// <summary>What a browser sees of the real host. A class of its own, because classes run at the same time.</summary>
+public sealed class RealHostBrowserTests
+{
     [Fact]
     public async Task HiddenModels_LeavePickersDefaultsAndRoutingForEveryAccountUntilShownAgain()
     {

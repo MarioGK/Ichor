@@ -80,35 +80,36 @@ class KeepRedirects(urllib.request.HTTPRedirectHandler):
         return None
 
 
-def ask(base, path, attempts, delay):
+def ask(base, path, deadline, delay=3):
     """'served', 'blocked', or the reason why the proxy gave no clear answer."""
     opener = urllib.request.build_opener(KeepRedirects)
-    reason = ""
-    for attempt in range(attempts):
-        if attempt:
-            time.sleep(delay)
+    reason = "no answer in time"
+    while (left := deadline - time.monotonic()) > 0:
         request = urllib.request.Request(base + path, headers={"User-Agent": "noe-public-path-check"})
         try:
-            with opener.open(request, timeout=10) as response:
+            with opener.open(request, timeout=min(10, max(1, left))) as response:
                 status, headers = response.status, response.headers
         except urllib.error.HTTPError as error:
             status, headers = error.code, error.headers
             error.close()
         except (OSError, ValueError) as error:
             reason = f"{type(error).__name__}: {error}"
+            time.sleep(min(delay, max(0, deadline - time.monotonic())))
             continue
         if headers.get("Via") or 300 <= status < 400:
             return "served"
         if status == 404:
             return "blocked"
         reason = f"HTTP {status} from the proxy"
+        time.sleep(min(delay, max(0, deadline - time.monotonic())))
     return reason
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--base", default="https://noe.mariogk.com", help="public address (default: %(default)s)")
-    parser.add_argument("--attempts", type=int, default=4, help="tries for a path without a clear answer (default: %(default)s)")
+    parser.add_argument("--seconds", type=int, default=20,
+                        help="time for all paths together, so an unreachable address does not hold back a release (default: %(default)s)")
     parser.add_argument("--list", action="store_true", help="print the paths and where they come from, without a request")
     args = parser.parse_args()
 
@@ -119,8 +120,9 @@ def main():
         return 0
 
     base = args.base.rstrip("/")
+    deadline = time.monotonic() + args.seconds
     with ThreadPoolExecutor(6) as pool:
-        answers = dict(zip(paths, pool.map(lambda path: ask(base, path, args.attempts, 5), paths)))
+        answers = dict(zip(paths, pool.map(lambda path: ask(base, path, deadline), paths)))
 
     blocked = sorted(path for path, answer in answers.items() if answer == "blocked")
     unclear = sorted((path, answer) for path, answer in answers.items() if answer not in ("served", "blocked"))

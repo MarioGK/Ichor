@@ -72,6 +72,7 @@ public static partial class NoeConfigValidator
         }
 
         v.Range("node.shutdown_timeout_seconds", node.ShutdownTimeoutSeconds, 1, 600);
+        v.Range("node.recovery_interval_seconds", node.RecoveryIntervalSeconds, 1, 600);
     }
 
     private static void ValidateAuthority(NoeConfig config, Collector v)

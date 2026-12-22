@@ -50,6 +50,9 @@ public sealed class NoeNodeConfig
     /// <summary>How long graceful shutdown waits for hosted services and open requests.</summary>
     public int ShutdownTimeoutSeconds { get; set; } = 30;
 
+    /// <summary>How often the running host looks for work that nobody runs any more.</summary>
+    public int RecoveryIntervalSeconds { get; set; } = 30;
+
     internal static string DefaultNodeName()
     {
         var chars = Environment.MachineName.ToLowerInvariant()

@@ -9,20 +9,15 @@ export const LOCAL = 'local'
 async function readLists(id, server, fresh) {
   const kept = lists.get(id)
   if (!fresh && kept && Date.now() - kept.at < LISTS_KEPT_MS) return kept
-  const [repos, checkouts, installed] = await Promise.all([
+  const [repos, installed] = await Promise.all([
     orcaCli(['repo', 'list'], { server }),
-    orcaCli(['worktree', 'list', '--limit', '1000'], { server }),
     // Older servers cannot answer this. An empty list means "unknown" and does not rule a server out.
     orcaCli(['agent', 'installed'], { server }).catch(() => null)
   ])
-  // Orca keeps listing a project after its folder is gone. Its main checkout then has no commit.
-  const gone = new Set(checkouts.worktrees.filter((row) => row.isMainWorktree && row.head === '').map((row) => row.repoId))
-  const listed = (repos.repos ?? []).filter((repo) => repo.kind !== 'folder')
   const read = {
     at: Date.now(),
-    missing: listed.filter((repo) => gone.has(repo.id)).map((repo) => repo.displayName),
-    projects: listed
-      .filter((repo) => !gone.has(repo.id))
+    projects: (repos.repos ?? [])
+      .filter((repo) => repo.kind !== 'folder')
       .map((repo) => ({
         // The same project has another id and path on each server, so its Git remote identifies it.
         key: repo.gitRemoteIdentity?.canonicalKey ?? `name:${repo.displayName}`,
@@ -37,9 +32,9 @@ async function readLists(id, server, fresh) {
 
 async function readServer(host, fresh) {
   const server = host.id === LOCAL ? undefined : host.id
-  const base = { id: host.id, name: host.name, platform: host.platform, projects: [], missing: [], agents: [], room: 0 }
+  const base = { id: host.id, name: host.name, platform: host.platform, projects: [], agents: [], room: 0 }
   try {
-    const [memory, running, { projects, missing, agents }] = await Promise.all([
+    const [memory, running, { projects, agents }] = await Promise.all([
       orcaCli(['diagnostics', 'memory'], { server }),
       orcaCli(['agent', 'list'], { server }),
       readLists(host.id, server, fresh)
@@ -55,7 +50,6 @@ async function readServer(host, fresh) {
       needsYou: count('blocked', 'waiting'),
       done: count('done'),
       projects,
-      missing,
       agents
     }
   } catch (error) {

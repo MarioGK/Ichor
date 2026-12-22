@@ -1,0 +1,90 @@
+name: Prepare a .NET build
+description: >
+  Finds the SDK and brings back the packages and the build output of an earlier commit, so only
+  changed projects compile. See "How CI stays fast" in docs/deploy-alpha.md.
+
+inputs:
+  name:
+    description: Name of the saved build output. Jobs that build differently need different names.
+    required: true
+  restore:
+    description: Arguments of dotnet restore. It only runs when a project or package changed.
+    required: true
+
+outputs:
+  week:
+    description: The current week. Saved output and the base image start afresh with it.
+    value: ${{ steps.facts.outputs.week }}
+  output-key:
+    description: Save artifacts under this key.
+    value: ${{ steps.output.outputs.cache-primary-key }}
+  output-hit:
+    description: Whether the output of this very commit was already saved.
+    value: ${{ steps.output.outputs.cache-hit }}
+
+runs:
+  using: composite
+  steps:
+    # The runner image usually has an SDK that global.json accepts.
+    - name: Look for the SDK
+      id: facts
+      shell: bash
+      run: |
+        echo "week=$(date -u +%G-%V)" >> "$GITHUB_OUTPUT"
+        if version="$(dotnet --version 2>/dev/null)"; then echo "sdk=$version" | tee -a "$GITHUB_OUTPUT"; fi
+
+    - name: Install the SDK
+      if: steps.facts.outputs.sdk == ''
+      uses: actions/setup-dotnet@v4
+      with:
+        global-json-file: global.json
+
+    - name: Restore build output
+      id: output
+      uses: actions/cache/restore@v4
+      with:
+        path: |
+          artifacts/*.txt
+          artifacts/*.json
+          artifacts/obj
+          artifacts/bin/*
+          !artifacts/bin/Noe.Host
+          !artifacts/bin/Noe.IntegrationTests
+          !artifacts/bin/Noe.JourneyTests
+        key: ${{ inputs.name }}-${{ steps.facts.outputs.week }}-${{ hashFiles('global.json', 'Directory.Build.*', 'tests/Directory.Build.props', 'scripts/build-cache.py', '.github/actions/prepare-dotnet/action.yml') }}-${{ github.sha }}
+        restore-keys: |
+          ${{ inputs.name }}-${{ steps.facts.outputs.week }}-${{ hashFiles('global.json', 'Directory.Build.*', 'tests/Directory.Build.props', 'scripts/build-cache.py', '.github/actions/prepare-dotnet/action.yml') }}-
+
+    - name: Restore packages
+      id: packages
+      uses: actions/cache/restore@v4
+      with:
+        path: ~/.nuget/packages
+        key: packages-${{ inputs.name }}-${{ steps.facts.outputs.sdk }}-${{ hashFiles('global.json', 'Directory.*', 'src/**/*.csproj', 'tests/**/*.csproj', 'tests/Directory.Build.props') }}
+
+    - name: Keep the output of unchanged projects
+      id: changes
+      shell: bash
+      run: python3 scripts/build-cache.py prepare
+
+    - name: Restore projects
+      if: steps.packages.outputs.cache-hit != 'true' || steps.changes.outputs.restore != 'false'
+      shell: bash
+      env:
+        ARGUMENTS: ${{ inputs.restore }}
+      run: |
+        read -ra arguments <<< "$ARGUMENTS"
+        dotnet restore "${arguments[@]}"
+
+    # A package is stored unpacked. Its archive would double the size.
+    - name: Leave out package archives
+      if: steps.packages.outputs.cache-hit != 'true'
+      shell: bash
+      run: find ~/.nuget/packages -name '*.nupkg' -delete
+
+    - name: Save packages
+      if: steps.packages.outputs.cache-hit != 'true'
+      uses: actions/cache/save@v4
+      with:
+        path: ~/.nuget/packages
+        key: ${{ steps.packages.outputs.cache-primary-key }}
