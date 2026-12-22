@@ -78,28 +78,11 @@ public static class LiveServices
         services.AddSingleton<LiveWorkerResumeService>();
         services.AddHostedService(sp => sp.GetRequiredService<LiveWorkerResumeService>());
         services.TryAddSingleton<INoeLiveTranscriptRecorder, LiveTurnRecorder>();
-        BindBridgeAdmission(services);
         services.TryAddSingleton<INoeRuntimeReadinessProvider, RuntimeReadinessProvider>();
         services.TryAddSingleton<ProviderConnectionProbe>();
         services.TryAddSingleton<LiveShareSnapshotSourceProvider>();
         services.AddSingleton<IShareSnapshotSourceProvider>(sp => sp.GetRequiredService<LiveShareSnapshotSourceProvider>());
         return services;
-    }
-
-    // Web has no assembly reference to CodeAlta. Bind only the bridge's stock self-registration.
-    // The host adapter still checks the repository and bootstraps ownership before RunPromptAsync.
-    private static void BindBridgeAdmission(IServiceCollection services)
-    {
-        var descriptor = services.LastOrDefault(d => !d.IsKeyedService &&
-            d.ServiceType.FullName == "Noe.CodeAlta.Bridge.CodeAltaSessionDispatcher");
-        if (descriptor is null || descriptor.ImplementationType != descriptor.ServiceType) return;
-        services[services.IndexOf(descriptor)] = ServiceDescriptor.Describe(descriptor.ServiceType, sp =>
-        {
-            if (sp.GetService<ICommandAdmissionService>() is not { } admission)
-                return ActivatorUtilities.CreateInstance(sp, descriptor.ServiceType);
-            return ActivatorUtilities.CreateInstance(sp, descriptor.ServiceType,
-                new LiveTurnAdmission(admission, sp.GetRequiredService<LiveDispatch>()));
-        }, descriptor.Lifetime);
     }
 }
 

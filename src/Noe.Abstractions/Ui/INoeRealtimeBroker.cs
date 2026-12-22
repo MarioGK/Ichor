@@ -119,7 +119,7 @@ public interface INoeTeamSubscriptionService
     Task<TeamModelCatalogSnapshot> UpdateModelDefaultsAsync(ViewerContext viewer, UpdateTeamModelDefaultsRequest request, CancellationToken ct = default);
 
     /// <summary>
-    /// Internal server-side resolution used by CodeAlta team runtime pool to obtain decrypted credentials
+    /// Internal server-side resolution used by the native agent engine to obtain decrypted credentials
     /// strictly scoped to <paramref name="teamId"/>. Never exposed to browser clients.
     /// </summary>
     Task<IReadOnlyList<ResolvedTeamProviderConfig>> ResolveTeamProvidersAsync(WorkspaceId teamId, CancellationToken ct = default);

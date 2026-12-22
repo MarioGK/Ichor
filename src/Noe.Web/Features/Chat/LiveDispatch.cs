@@ -36,7 +36,7 @@ internal sealed class LiveDispatch(SqliteLiveWorkspaceStore store, IServiceProvi
     private readonly ConcurrentDictionary<(string Thread, string Block), (LiveTurnOptions Options, string[] Audio)> _submitting = new();
 
     // The legacy chat adapter forwards only text and its provider fallback. Add trusted turn fields
-    // to the CodeAltaCommandPayload before admission computes and stores its canonical digest.
+    // to the bridge command payload before admission computes and stores its canonical digest.
     internal ThreadCommand WithTurnOptions(ThreadCommand command)
     {
         if (command.Kind != ThreadCommandKind.Turn ||

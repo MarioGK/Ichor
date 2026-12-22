@@ -30,7 +30,6 @@
     <ProjectReference Include="../Noe.Agents/Noe.Agents.csproj" />
     <ProjectReference Include="../Noe.Events/Noe.Events.csproj" />
     <ProjectReference Include="../Noe.GitHub/Noe.GitHub.csproj" />
-    <ProjectReference Include="../Noe.CodeAlta.Bridge/Noe.CodeAlta.Bridge.csproj" />
     <ProjectReference Include="../Noe.Web/Noe.Web.csproj" />
   </ItemGroup>
   <ItemGroup>

@@ -61,16 +61,13 @@ jobs:
           node-version: "24"
 
       - name: Validate Python scripts
-        run: python3 -m py_compile scripts/check-licenses.py scripts/check-owners.py scripts/check-closure.py scripts/generate-notices.py scripts/report-test-failures.py scripts/build-cache.py scripts/noe-worker.py
+        run: python3 -m py_compile scripts/check-licenses.py scripts/check-owners.py scripts/generate-notices.py scripts/report-test-failures.py scripts/build-cache.py scripts/noe-worker.py
 
       - name: Validate OWNERS.toml registry
         run: python3 scripts/check-owners.py --validate-only
 
       - name: Check license inventory
         run: python3 scripts/check-licenses.py --inventory docs/licenses-inventory.json
-
-      - name: Check CodeAlta dependency closure
-        run: python3 scripts/check-closure.py --verify
 
       - name: Validate Containerfile fast-build layers
         shell: bash
@@ -80,7 +77,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          if grep -rnEi '\bdatastar\b|data-on:|data-bind|data-signals' src/ --exclude-dir=vendor --exclude-dir=upstream; then
+          if grep -rnEi '\bdatastar\b|data-on:|data-bind|data-signals' src/ --exclude-dir=vendor; then
             echo "ERROR: Legacy Datastar reference found in src/." >&2
             exit 1
           fi
@@ -181,9 +178,9 @@ jobs:
             !artifacts/bin/Noe.Host
             !artifacts/bin/Noe.IntegrationTests
             !artifacts/bin/Noe.JourneyTests
-          key: test-${{ steps.week.outputs.week }}-${{ hashFiles('global.json', 'Directory.Build.*', 'tests/Directory.Build.props', 'src/upstream/codealta/Directory.Build.*', 'scripts/build-cache.py') }}-${{ github.sha }}
+          key: test-${{ steps.week.outputs.week }}-${{ hashFiles('global.json', 'Directory.Build.*', 'tests/Directory.Build.props', 'scripts/build-cache.py') }}-${{ github.sha }}
           restore-keys: |
-            test-${{ steps.week.outputs.week }}-${{ hashFiles('global.json', 'Directory.Build.*', 'tests/Directory.Build.props', 'src/upstream/codealta/Directory.Build.*', 'scripts/build-cache.py') }}-
+            test-${{ steps.week.outputs.week }}-${{ hashFiles('global.json', 'Directory.Build.*', 'tests/Directory.Build.props', 'scripts/build-cache.py') }}-
 
       - name: Keep the output of unchanged projects
         run: python3 scripts/build-cache.py prepare
@@ -251,9 +248,9 @@ jobs:
         with:
           path: |
             artifacts
-          key: image-${{ steps.week.outputs.week }}-${{ hashFiles('global.json', 'Directory.Build.*', 'src/upstream/codealta/Directory.Build.*', 'scripts/build-cache.py') }}-${{ github.sha }}
+          key: image-${{ steps.week.outputs.week }}-${{ hashFiles('global.json', 'Directory.Build.*', 'scripts/build-cache.py') }}-${{ github.sha }}
           restore-keys: |
-            image-${{ steps.week.outputs.week }}-${{ hashFiles('global.json', 'Directory.Build.*', 'src/upstream/codealta/Directory.Build.*', 'scripts/build-cache.py') }}-
+            image-${{ steps.week.outputs.week }}-${{ hashFiles('global.json', 'Directory.Build.*', 'scripts/build-cache.py') }}-
 
       - name: Keep the output of unchanged projects
         run: python3 scripts/build-cache.py prepare

@@ -40,7 +40,7 @@ The native runtime streams model replies and can list, search, read and edit pro
 | **Projects & Live Mission Checklist** | **Multi-repo projects** coordinated by **1 Project Bot** + **Live Mission Checklist** (zero Kanban): brain-dump triage into ordered steps (`MissionId`, `StepOrder`, `LiveStatusLine`), auto-spawned scoped workers, **`Needs You`** gate for destructive/external actions, and compaction-proof pinned memory (`ProjectBotDigest`). |
 | **Bot Soul, Routines & Skills** | **Auto-Capturing Bot Soul** (detects `when`/`always`/PT-BR standing rules from chat with undo/pin controls) + **Auto-Learning Routines & `SKILL.md` Skills** that distill conventions and worker lessons into reusable skill bundles. |
 | **3-Tier Voice** | Automatic voice cascade (`/api/voice/*`): **1. Model audio where supported** → **2. Browser STT** → **3. HomeLab `stt-proxy`** (OpenAI-compatible Whisper fallback). |
-| **Native agents** | `Noe.Host/Agents` runs chat, worker turns and compaction. The vendored CodeAlta bridge remains for compatibility tests that explicitly inject a legacy provider. |
+| **Native agents** | `Noe.Host/Agents` runs chat, worker turns and compaction. |
 | **Storage & queues** | Two-tier SQLite (`Microsoft.EntityFrameworkCore.Sqlite` + raw `Microsoft.Data.Sqlite` `UPDATE … RETURNING *` hot paths), single-writer group commit, `DeadlineScheduler` (no polling), and transactional `ui_outbox` → `noe-stream.db`. |
 | **Authority** | Symmetric `noe` binary (`anchor`, `desktop`, `worker`, `sandbox`, `builder`). **Mode A** (anchor-authoritative, default) or **Mode B** (3-voter `DotNext.Net.Cluster` Raft quorum). |
 | **Mesh & VPN** | **NetBird** behind `IMeshProvider` with three deployments: Cloud + BYOP, self-hosted embedded proxy, or direct private HTTPS. Separate private UI and public webhook Kestrel listeners. Tailscale remains pluggable. |
@@ -72,8 +72,8 @@ See [docs/quickstart-homelab.md](docs/quickstart-homelab.md) for full `noe.toml`
 | Guide | What it covers |
 |---|---|
 | [Homelab Quickstart](docs/quickstart-homelab.md) | Anchor bootstrap, NetBird deployment matrix, `noe.toml`, multi-team provider subscriptions, 3-tier voice, Agent 37 `$0.08/GB-mo` sizing, joining peers, Mode B quorum, online-only PWA & push, CLI cheat sheet. |
-| [Architecture](docs/architecture.md) | Topology, Blazor SSR + SignalR (`/_blazor`, `/hubs/noe`, `NoeRealtimeBroker`), online-only PWA (`/_noe/version`), Multi-Team isolation (`CodeAltaTeamRuntimePool`), Multi-Repo Projects + Live Mission Checklist, Bot Soul / Routines / `SKILL.md`, Monaco 0.58.0, 3-Tier Voice, zero-drift `Noe.CodeAlta.Bridge`, Mode A/B authority, SQLite & queues, `VerificationRound`. |
-| [Packaging & Release](docs/packaging.md) | Pre-release license, notice, Monaco 0.58.0 & CodeAlta closure checks, ReadyToRun host builds, anchor Docker image, and private sandbox templates. |
+| [Architecture](docs/architecture.md) | Topology, Blazor SSR + SignalR (`/_blazor`, `/hubs/noe`, `NoeRealtimeBroker`), online-only PWA (`/_noe/version`), Multi-Team isolation, Multi-Repo Projects + Live Mission Checklist, Bot Soul / Routines / `SKILL.md`, Monaco 0.58.0, 3-Tier Voice, Mode A/B authority, SQLite & queues, `VerificationRound`. |
+| [Packaging & Release](docs/packaging.md) | Pre-release license, notice, Monaco 0.58.0 checks, ReadyToRun host builds, anchor Docker image, and private sandbox templates. |
 | [Specialists & Harnesses](docs/specialists.md) | Project Bot specialists (PM/Coding/QA/Review), worktree mutation leases, flash profiles, 6 harnesses / 7 parity contracts, compaction & 7-state migration, AIMD & quotas. |
 | [Events Cookbook](docs/events-cookbook.md) | Streaming HMAC webhooks, coalescing, `@noe/events` Jint facade, `CallIdentity` replay rules, capability manifests, executable TypeScript handler recipes. |
 | [Multiplayer](docs/multiplayer.md) | NetBird workspace roles, invites & step-up auth, viewer-independent shared realtime chat, `runAs` attribution, `aside` chat, atomic `Needs you` claims, Drive learning proposals, HMAC snapshot links. |
@@ -87,11 +87,7 @@ Noe/
 ├── LICENSE                      # MIT License
 ├── THIRD_PARTY_NOTICES.md       # generated dependency notice inventory
 ├── docker/ · deploy/            # anchor and operator-built private sandbox images/manifests
-├── tools/upstream/              # placeholder (.gitkeep); CodeAlta dev tools stay in src/upstream/codealta/
 ├── src/
-│   ├── upstream/codealta/       # zero-drift CodeAlta harvest (BSD-2-Clause; 28 runtime libs + 3 dev tools)
-│   ├── Noe.CodeAlta.Bridge/     # thin upstream adapter (CodeAltaTeamRuntimePool, dispatcher, audio, compaction)
-│   ├── Noe.Upstream.Extract/    # extracted Fleet move helpers + LiveTool utilities
 │   ├── Noe.Primitives/ · Noe.Contracts/ · Noe.Abstractions/
 │   ├── Noe.Data/ · Noe.Queues/ · Noe.Ledger/ · Noe.Authority/
 │   ├── Noe.Policy/ · Noe.Identity/ · Noe.Mesh/ · Noe.Vpn/
@@ -117,7 +113,7 @@ Noe/
 
 Noe's original code is licensed under the **[MIT License](LICENSE)**. Third-party attributions and dependency licenses are tracked in **[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)**.
 
-- **CodeAlta** and **codealta-factory** — BSD-2-Clause (vendored zero-drift runtime closure / ported patterns).
+- **codealta-factory** — BSD-2-Clause (ported patterns).
 - **Monaco Editor 0.58.0** — MIT (self-hosted bundle under `src/Noe.Web/wwwroot/vendor/monaco/` with vendored `LICENSE`).
 - **vmbridge** — MIT (ported Agent 37 operational patterns).
 - **t3code** — MIT (**unofficial derivative notice:** Noe ports selected algorithms—such as compaction, handoff budgets, migration recovery, AIMD, and harness probing—from `t3code` under the MIT License; Noe is an unofficial derivative and is not endorsed by or affiliated with T3 Tools Inc., and all T3 trademarks, logos, branding, and assets are excluded per `t3code`'s `TRADEMARK.md`).

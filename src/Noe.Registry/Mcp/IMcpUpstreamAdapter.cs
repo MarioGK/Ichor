@@ -78,7 +78,7 @@ public sealed record UpstreamMcpServerEntry(
 }
 
 /// <summary>
-/// Clean public adapter seam matching C08e's <c>CodeAlta.Plugin.Mcp.NoeAdapters</c> contracts without
+/// Clean public adapter seam without
 /// introducing a direct project reference, <c>InternalsVisibleTo</c>, or reflection.
 /// </summary>
 public interface IMcpUpstreamAdapter
@@ -106,7 +106,7 @@ public interface IMcpUpstreamAdapter
 
 /// <summary>
 /// Standalone default implementation of <see cref="IMcpUpstreamAdapter"/> with zero dependency on
-/// <c>CodeAlta.Plugin.Mcp</c> internals.
+/// transport internals.
 /// </summary>
 public sealed class StandaloneMcpUpstreamAdapter : IMcpUpstreamAdapter
 {

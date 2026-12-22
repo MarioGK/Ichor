@@ -18,7 +18,7 @@ flowchart TB
         GH["GitHub App<br/>(webhooks, Checks, Merge Queue)"]
         NB["NetBird<br/>(private UI route + public webhook route)"]
         A37["Agent 37 API<br/>(Idempotency-Key creates)"]
-        LLM["LLM APIs & Team CLIs<br/>(isolated per Team via CodeAlta)"]
+        LLM["LLM APIs & Team CLIs<br/>(isolated per Team)"]
         STT["HomeLab stt-proxy<br/>(optional Tier 3 Voice Whisper)"]
     end
 
@@ -26,7 +26,7 @@ flowchart TB
         Blazor["Noe.Web<br/>(Blazor SSR + Interactive Server /_blazor)"]
         Hub["NoeRealtimeHub (/hubs/noe)<br/>+ NoeRealtimeBroker"]
         Apis["REST & Command APIs<br/>(/api/teams, /api/projects, /api/voice, /cmd/*)"]
-        Bridge["Noe.CodeAlta.Bridge<br/>(CodeAltaTeamRuntimePool -> src/upstream/codealta)"]
+        Bridge["Noe.Host/Agents<br/>(NoeAgentEngine + connected servers)"]
         Auth["Authority log + Policy engine<br/>+ Execution ledger"]
         Queue["Noe.Queues<br/>(queue_items, UPDATE ... RETURNING *)"]
         Notify["CommitNotifier<br/>(post-COMMIT wakeup, no polling)"]
@@ -158,7 +158,7 @@ planned ──dispatch──► dispatched ──receipt──► confirmed
 
 - `dispatched` is written and fsynced **before** the network call.
 - Stale `authorityTerm` is rejected at `dispatched`.
-- `ICommandAdmission` sits in front of `Noe.CodeAlta.Bridge` (`CodeAltaSessionDispatcher`, `CodeAltaTeamRuntimePool`) and persists `command_receipts` atomically with domain effects.
+- `ICommandAdmission` sits in front of `NoeAgentSessionDispatcher` and persists `command_receipts` atomically with domain effects.
 - Every crash point either reconciles to exactly one outcome or stops visibly as `outcome_unknown` / `Needs you`—never silent duplication.
 
 ### Agent Turns Across Restarts
@@ -179,13 +179,13 @@ Terminal shells are child processes and do not survive a restart.
 
 ## 5. Multi-Team Isolation & Trusted Policy Layer
 
-### Multi-Team Isolation (`CodeAltaTeamRuntimePool`)
+### Multi-Team Isolation
 
-Each **Team (= Workspace)** is an isolated execution and credential boundary managed through `/api/teams/*` (`TeamSubscriptionService`) and `CodeAltaTeamRuntimePool`:
+Each **Team (= Workspace)** is an isolated execution and credential boundary managed through `/api/teams/*` (`TeamSubscriptionService`) and `NoeAgentEngine`:
 
 - **Vault-encrypted provider subscriptions:** API keys and CLI credentials are stored per team in the AES-256-GCM Vault under scope `team:{workspaceId}` (`team.sub.{id}.secret`). Cross-team resolution is rejected.
-- **Isolated CLI & runtime directories:** `CodeAltaTeamRuntimePool` maintains one lease-counted `CodeAltaHost` per active workspace rooted at `<bridgeRoot>/teams/<teamId>/` with dedicated `workspace/`, `codex/`, `claude/`, and `scratchpad/` directories and `ReadsUserHome = false`.
-- **Per-team enabled models & defaults:** Each team configures its own enabled providers, model allowlists, and defaults for chat, coding, and compaction (`GET /api/teams/current/catalog`, `PUT /api/teams/current/model-defaults`). Updating or removing a subscription drains active turn leases and restarts that team's host cleanly (`InvalidateTeamAsync`).
+- **Isolated CLI & runtime directories:** `NativeCliAccountHomes` gives every workspace and account its own CLI home under `<dataDir>/agents/<workspaceId>/accounts/`. Noe never reads the host user's CLI home.
+- **Per-team enabled models & defaults:** Each team configures its own enabled providers, model allowlists, and defaults for chat, coding, and compaction (`GET /api/teams/current/catalog`, `PUT /api/teams/current/model-defaults`). Updating or removing a subscription reloads that team's engine configuration.
 - **Session & realtime isolation:** Every `NoeRealtimeBroker` subscription, API endpoint, and Blazor circuit binds to the authenticated viewer's workspace and re-validates membership continuously.
 
 ### Trusted Policy & Capability Layer
@@ -221,7 +221,7 @@ Each **Team (= Workspace)** is an isolated execution and credential boundary man
 
 `VoiceCapabilityService` and `VoiceEndpoints` select the highest available voice input tier per thread and workspace:
 
-1. **Tier 1 — Model native audio via CodeAlta (`VoiceInputTier.ModelAudio`):** `CodeAltaAudioCapabilityService` probes the active thread's provider/model runtime (`SupportsAudioInput`) and routes recorded audio snippets (`/api/voice/snippets`) directly to the model.
+1. **Tier 1 — Model native audio (`VoiceInputTier.ModelAudio`):** `VoiceCapabilityService` checks whether the active thread's model accepts audio and routes recorded audio snippets (`/api/voice/snippets`) directly to the model.
 2. **Tier 2 — Browser STT (`VoiceInputTier.BrowserStt`):** Client-side Web Speech recognition (`noe-voice.js`) transcribes locally when the active model does not accept audio input.
 3. **Tier 3 — HomeLab `stt-proxy` (`VoiceInputTier.HomeLabSttProxy`):** When neither native model audio nor browser STT is available, `HomeLabSttProxyClient` posts uploaded snippets (`/api/voice/transcribe`, up to 25 MiB) to an operator-configured OpenAI-compatible Whisper proxy (`NOE_STT_PROXY_URL`, `NOE_STT_PROXY_TOKEN`, `NOE_STT_PROXY_MODEL`, default `whisper-large-v3-turbo`), with health checks at `POST /api/voice/proxy/test`.
 
@@ -309,11 +309,9 @@ flowchart LR
 
 ---
 
-## 10. Security, Observability & Zero-Drift Upstream Alignment
+## 10. Security, Observability & Ported Code
 
 - **Security posture:** AES-256-GCM vault (random key generations, optional password wrapping, AAD identity, per-team scoping, versioned rotation); device sessions + 10-min step-up; `Host`/`Origin`/CSRF (`X-Noe-Csrf`) guards; streaming HMAC ingress; SSRF-safe allowlisted HTTP; `ArgumentList` with no shell, leading-`-` guard, and symlink-escape rejection; digest-pinned toolchains; automated restore drills.
 - **Observability:** OpenTelemetry (GenAI conventions, `traceparent` across mesh RPC/MCP/subagents, prompt content off by default), `XenoAtom.Logging` (secret-masked), `RunFact` telemetry, and runtime metrics (`noe.db.writer.*`, SignalR broker fan-out latency & resync count, queue depth/age/dead-letter, `outcome_unknown` count, authority term changes).
-- **Zero-drift upstream `src/upstream/codealta` alignment via `Noe.CodeAlta.Bridge`:**
-  - `src/upstream/codealta/` holds the clean BSD-2-Clause CodeAlta harvest (**28 runtime libraries + 3 dev tools**, verified by `scripts/check-closure.py` against `CodeAlta.Upstream.slnx`; `tools/upstream/` holds only `.gitkeep`).
-  - All Noe integration—`CodeAltaTeamRuntimePool`, `CodeAltaSessionDispatcher`, `CodeAltaSessionEventPump`, `CodeAltaCompactionSessionSource`, `CodeAltaAudioCapabilityService`, `CodeAltaBranchRunner`, and `CodeAltaThreadSessionStore`—lives inside the thin **`Noe.CodeAlta.Bridge`** project. `Noe.Web` never references upstream CodeAlta assemblies directly, keeping upstream upgrades clean and zero-drift.
+- **Ported code:**
   - Algorithms ported from `t3code` (MIT) are unofficial derivatives excluding T3 trademarks (`TRADEMARK.md`); `vmbridge` (MIT) contributes Agent 37 operational patterns; `openbot-hub/openbot` (PolyForm-NC) contributes ideas only with zero code copied. See [LICENSE](../LICENSE) and [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md).

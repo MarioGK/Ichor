@@ -6,7 +6,7 @@ Fast, layer-cached OCI builds and incremental deploys for `noe-brain` on HomeLab
 
 [`docker/noe-brain.Containerfile`](../docker/noe-brain.Containerfile) uses a multi-stage Buildah/Docker-compatible build tuned for sub-minute code-only iterations:
 
-1. **Layer 1 (NuGet restore cache):** Copies only `global.json`, `Directory.Build.props`, `Directory.Packages.props`, `Noe.slnx`, `src/upstream/codealta/Directory.Build.{props,targets}`, and every `src/**/*.csproj` (including `src/upstream/codealta/**/*.csproj`), then runs:
+1. **Layer 1 (NuGet restore cache):** Copies only `global.json`, `Directory.Build.props`, `Directory.Packages.props`, `Noe.slnx`, and every `src/**/*.csproj`, then runs:
    ```bash
    dotnet restore src/Noe.Host/Noe.Host.csproj -r linux-x64
    ```

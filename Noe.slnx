@@ -1,7 +1,6 @@
 <Solution>
   <Folder Name="/build/">
     <File Path="Directory.Build.props" />
-    <File Path="Directory.Build.targets" />
     <File Path="Directory.Packages.props" />
     <File Path="tests/Directory.Build.props" />
     <File Path="global.json" />
@@ -13,7 +12,6 @@
     <Project Path="src/Noe.Primitives/Noe.Primitives.csproj" />
     <Project Path="src/Noe.Contracts/Noe.Contracts.csproj" />
     <Project Path="src/Noe.Abstractions/Noe.Abstractions.csproj" />
-    <Project Path="src/Noe.Upstream.Extract/Noe.Upstream.Extract.csproj" />
   </Folder>
   <Folder Name="/src/storage-authority/">
     <Project Path="src/Noe.Data/Noe.Data.csproj" />
@@ -37,7 +35,6 @@
     <Project Path="src/Noe.Compaction/Noe.Compaction.csproj" />
     <Project Path="src/Noe.Agents/Noe.Agents.csproj" />
     <Project Path="src/Noe.Registry/Noe.Registry.csproj" />
-    <Project Path="src/Noe.CodeAlta.Bridge/Noe.CodeAlta.Bridge.csproj" />
   </Folder>
   <Folder Name="/src/integrations/">
     <Project Path="src/Noe.Git/Noe.Git.csproj" />

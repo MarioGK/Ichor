@@ -17,7 +17,7 @@ namespace Noe.Host.Hosting;
 
 /// <summary>
 /// Shared thread control (steer / interrupt / compact) and onboarding readiness probe logic used by both
-/// <see cref="Agents.NoeAgentChatAdapter"/> and <see cref="CodeAltaWebBridgeAdapter"/>.
+/// <see cref="Agents.NoeAgentChatAdapter"/>.
 /// </summary>
 internal static class RuntimeControlHelpers
 {

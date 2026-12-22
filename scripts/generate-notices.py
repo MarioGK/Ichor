@@ -37,7 +37,6 @@ DEFAULT_PACKAGES_PROPS = REPO_ROOT / "Directory.Packages.props"
 DEFAULT_OUTPUT = REPO_ROOT / "THIRD_PARTY_NOTICES.md"
 
 REQUIRED_VENDORED_REPOS = {
-    "CodeAlta",
     "codealta-factory",
     "t3code",
     "vmbridge",

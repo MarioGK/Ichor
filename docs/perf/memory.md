@@ -112,7 +112,6 @@ These `new byte[...]` sites were inspected and verified to remain below the 85,0
 - `src/Noe.GitHub/Ingress/GitHubWebhookBodySpooler.cs:99-181`: pools read chunks and inline buffers via `ArrayPool<byte>.Shared`, spilling > 256 KiB bodies to staging files.
 - `src/Noe.Web/Sse/NoeUiCommandHandler.cs:149`, `src/Noe.Web/Pty/PtyEndpoints.cs:326`, `src/Noe.Providers/Claude/Transport/ProcessClaudeStreamTransport.cs:135`, `src/Noe.Data/Journals/ThreadJournalStore.cs:1037,1158`: all properly rent and return via `ArrayPool<byte>.Shared`.
 
-*(Note: `src/upstream/codealta/**` contains vendored upstream reference code not included in `Noe.slnx` and is excluded from the `Noe.Host` runtime audit.)*
 
 ---
 

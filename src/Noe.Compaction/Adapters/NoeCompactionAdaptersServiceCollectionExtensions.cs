@@ -10,23 +10,16 @@ namespace Noe.Compaction.Adapters;
 public static class NoeCompactionAdaptersServiceCollectionExtensions
 {
     /// <summary>
-    /// Supply the host's epoch-bound session lookup to enable Direct API speculative capabilities.
     /// Works before or after AddNoePiProvider: the effective IPiRpcTransportFactory (or the default
     /// process factory when none is registered yet) is wrapped exactly once in a PiCompactionTransportFactory.
     /// Register the bridges' AsProvider views in the provider registry used by AddNoeBackgroundCompaction.
     /// </summary>
-    public static IServiceCollection AddNoeCompactionAdapters(this IServiceCollection services,
-        Func<ProviderSession, IAgentSpeculativeCompactionSession?>? resolveAgent = null)
+    public static IServiceCollection AddNoeCompactionAdapters(this IServiceCollection services)
     {
         ArgumentNullException.ThrowIfNull(services);
         services.TryAddSingleton(TimeProvider.System);
         services.TryAddSingleton<CompactionFlightGate>();
         DecoratePiTransportFactory(services);
-        if (resolveAgent != null)
-        {
-            services.TryAddSingleton(sp => new CodeAltaSessionSpeculativeBackend(resolveAgent, sp.GetRequiredService<TimeProvider>()));
-            services.TryAddSingleton<ISpeculativeCompactionBackend>(sp => sp.GetRequiredService<CodeAltaSessionSpeculativeBackend>());
-        }
         services.TryAddSingleton<DirectApiSpeculativeCompactionBridge>();
         services.TryAddSingleton<CodexAsyncCompactionAdapter>();
         services.TryAddSingleton<PiCompactionCoordinator>();

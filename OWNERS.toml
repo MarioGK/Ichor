@@ -3,7 +3,6 @@
 paths = [
   "Noe.slnx",
   "Directory.Build.props",
-  "Directory.Build.targets",
   "Directory.Packages.props",
   "tests/Directory.Build.props",
   "global.json",

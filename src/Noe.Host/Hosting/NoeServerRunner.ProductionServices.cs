@@ -1,5 +1,4 @@
 using System.Globalization;
-using CodeAlta.Agent;
 using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Noe.Abstractions.Sandboxes;
@@ -7,7 +6,6 @@ using Noe.Abstractions.Ui;
 using Noe.Agents.Orchestration;
 using Noe.Agents.Stacks;
 using Noe.Authority.ModeA;
-using Noe.CodeAlta.Bridge;
 using Noe.Compaction.Adapters;
 using Noe.Compaction.Background;
 using Noe.Compaction.Handoff;
@@ -89,7 +87,7 @@ public sealed partial class NoeServerRunner
 
     private static void AddProductionServices(IServiceCollection services, NoeConfig config, NoePaths paths,
         NoeNodeIdentity identity, IReadOnlyList<NoeListenerDescriptor> listeners, string? agent37ApiKey, string? webhookSecret,
-        Func<string, string?> getEnvironmentVariable, Action<ModelProviderRegistry>? configureModelProviders)
+        Func<string, string?> getEnvironmentVariable)
     {
         var root = paths.Root;
         var localPeer = identity.PeerId;
@@ -147,39 +145,10 @@ public sealed partial class NoeServerRunner
             services.AddSingleton<IVaultHealthProbe, UnconfiguredVaultHealthProbe>();
         }
 
-        // Noe's native agents serve live chat and workers. The CodeAlta bridge is kept only for callers that inject
-        // CodeAlta model providers (offline executors in compatibility tests).
-        var legacyCodeAlta = configureModelProviders is not null;
-        if (legacyCodeAlta)
-        {
-            services.AddNoeCodeAltaBridge(new CodeAltaBridgeOptions
-            {
-                DataDir = root,
-                DefaultWorkspaceRoot = Path.Combine(root, "workspaces"),
-                EnvironmentLookup = getEnvironmentVariable,
-                DefaultProvider = getEnvironmentVariable("NOE_DEFAULT_PROVIDER"),
-                DefaultModel = getEnvironmentVariable("NOE_DEFAULT_MODEL"),
-                ReadsUserHome = string.Equals(getEnvironmentVariable("NOE_CODEALTA_READ_USER_HOME"), "1", StringComparison.OrdinalIgnoreCase),
-                ConfigureModelProviders = configureModelProviders,
-            });
-            CodeAltaWebBridgeAdapter.Register(services);
-        }
-        else
-        {
-            // The coordinator never runs work itself. Model calls and project file tools go to connected servers.
-            services.AddNoeServers();
-            services.AddNoeNativeAgents(root);
-        }
+        // The coordinator never runs work itself. Model calls and project file tools go to connected servers.
+        services.AddNoeServers();
+        services.AddNoeNativeAgents(root);
         services.AddNoeLiveProjections(paths.MainDatabase);
-        if (legacyCodeAlta)
-        {
-            // Resolve the pool only when a callback runs. Its constructor consumes the subscription service.
-            services.AddSingleton<CodeAltaTeamRuntimePool>();
-            services.AddSingleton<Func<WorkspaceId, Task>>(sp =>
-                team => sp.GetRequiredService<CodeAltaTeamRuntimePool>().InvalidateTeamAsync(team));
-            services.AddSingleton<Func<WorkspaceId, string, string, bool?>>(sp =>
-                (team, key, model) => sp.GetRequiredService<CodeAltaTeamRuntimePool>().GetAudioSupport(team, key, model));
-        }
         services.AddNoeProductionShareSnapshots(root);
         services.AddNoeIdentitySessions(configureGuards: guards => ConfigureProductionGuards(guards, config, listeners));
         services.AddNoeIdentityJsonStore(Path.Combine(root, "identity.json"));
@@ -254,7 +223,7 @@ public sealed partial class NoeServerRunner
                 // A vault-backed delegate is bound to the application service provider after Build.
                 o.ApiKeyProvider = () => agent37ApiKey ?? string.Empty;
             });
-            if (!legacyCodeAlta) services.AddNoeAgent37Servers(root, identity.PeerId.Value);
+            services.AddNoeAgent37Servers(root, identity.PeerId.Value);
         }
 
         // Registry and agents.
@@ -269,30 +238,11 @@ public sealed partial class NoeServerRunner
         // Compaction (adapters before the providers that consume them) and providers.
         services.TryAddSingleton<ICompactionSessionSource, HostCompactionSessionSource>();
         services.AddNoeCompactionAdapters();
-        if (legacyCodeAlta)
-        {
-            services.AddSingleton<CodeAltaLiveCompactionSessions>();
-            services.AddSingleton(sp => ActivatorUtilities.CreateInstance<BackgroundCompactionService>(sp,
-                sp.GetRequiredService<CodeAltaLiveCompactionSessions>()));
-        }
         services.AddNoeBackgroundCompaction();
         services.AddSingleton<ProjectBotMemoryProvider>();
         services.AddSingleton<Func<WorkspaceId, ProjectId, CancellationToken, Task<string>>>(sp =>
             sp.GetRequiredService<ProjectBotMemoryProvider>().ReadAsync);
         services.AddSingleton<ProjectBotCompactionCoordinator>();
-        // The native engine registered its own in-place compaction hook above.
-        if (legacyCodeAlta) services.AddSingleton<WorkboardCompactionHook>(sp => async (project, bot, count, afterAdoption, ct) =>
-        {
-            if (sp.GetRequiredService<LiveWorkboardStore>().BotWorkspace(project, bot) is not { } workspace ||
-                await sp.GetRequiredService<CodeAltaLiveCompactionSessions>().GetCurrentAsync(bot, ct) is not { } context)
-                return;
-            // ProjectBotMemoryProvider reads the soul, checklist and repository map before and
-            // after compaction. Only mark the board compacted when the coordinator adopted it.
-            var coordinator = sp.GetRequiredService<ProjectBotCompactionCoordinator>();
-            if (coordinator.TryTrigger(workspace, project, context, count, out var completion, ct) &&
-                await completion is not null)
-                afterAdoption();
-        });
         services.AddNoePiProvider();
         services.AddNoeCodexProvider();
         services.AddNoeOpenCodeProvider();

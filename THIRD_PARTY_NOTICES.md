@@ -16,7 +16,6 @@ This document enumerates all third-party repositories, browser/static assets, na
 
 ## Vendored & Ported Repositories
 
-- **CodeAlta** (v5.2.0, `089bd434`) — Copyright (c) 2026, Alexandre Mutel — **BSD-2-Clause** (`https://github.com/CodeAlta/CodeAlta`) — Dependency-closed harvest (37 projects initially, reduced to 28 runtime libraries + 3 dev tools in C08a-C08f); upstream BSD-2-Clause notices retained.
 - **codealta-factory** (`25dc45e7`) — Copyright (c) 2026, Bernhard Windisch — **BSD-2-Clause** (`https://github.com/cocoar-dev/codealta-factory`) — Ported Git worktree snapshot, deterministic replay, prompt scoping, and JsEval/TsTranspiler patterns.
 - **t3code** (`c4905e18`) — Copyright (c) 2026 T3 Tools Inc. — **MIT** (`https://github.com/pingdotgg/t3code`) — Ported compaction, handoff, AIMD, outbox, and provider algorithms to C#; unofficial derivative with all T3 trademarks and branding excluded.
 - **vmbridge** (v1.1.38) — Copyright (c) 2026 Vaibhav Pathak — **MIT** (`https://github.com/vkpdeveloper/vmbridge`) — Ported Agent 37 operational contract, content-addressed base snapshots, sleep gating, placement, and AES-GCM AAD patterns.
@@ -42,18 +41,14 @@ This document enumerates all third-party repositories, browser/static assets, na
 
 - **SQLite** (bundled-via-Microsoft.Data.Sqlite) — Public Domain (SQLite authors disclaim copyright) — **Public-Domain** (`https://www.sqlite.org/`) — Embedded SQLite database engine supplied transitively via SQLitePCLRaw.bundle_e_sqlite3 (Apache-2.0 wrapper + Public Domain SQLite).
 
-## NuGet Packages — Redistributable Runtime (38)
+## NuGet Packages — Redistributable Runtime (21)
 
 | Package | Version | License | Attribution | Project |
 |---|---|---|---|---|
 | `Acornima` | `1.9.4` | BSD-3-Clause | Adam Simon | `https://github.com/adams85/acornima` |
-| `Anthropic` | `13.23.0` | Apache-2.0 | Copyright 2023 Anthropic, PBC. | `https://docs.anthropic.com/claude/reference/` |
-| `Azure.AI.OpenAI` | `2.9.0-beta.1` | MIT | © Microsoft Corporation. All rights reserved. | `https://github.com/Azure/azure-sdk-for-net/blob/Azure.AI.OpenAI_2.9.0-beta.1/sdk/openai/Azure.AI.OpenAI/README.md` |
 | `BlazorBlueprint.Components` | `4.3.0` | Apache-2.0 | Copyright (c) 2025-present Mathew Taylor | `https://blazorblueprintui.com/` |
 | `Cocoar.JsEval.TypeScript` | `5.0.1` | Apache-2.0 | Copyright © COCOAR 2026 | `https://github.com/cocoar-dev/Cocoar.JsEval` |
-| `DiffPlex` | `1.9.0` | Apache-2.0 | Authors: Matthew Manela | `https://github.com/mmanela/diffplex/` |
 | `DotNext.Net.Cluster` | `6.18.0` | MIT | Copyright © .NET Foundation and Contributors | `https://dotnet.github.io/dotNext/` |
-| `Google.GenAI` | `2.7.0` | Apache-2.0 | Authors: Google LLC | `https://github.com/googleapis/dotnet-genai` |
 | `Isopoh.Cryptography.Argon2` | `2.0.0` | CC-BY-4.0 (via `LICENSE`) | Michael Heyman 2022 | `https://github.com/mheyman/Isopoh.Cryptography.Argon2` |
 | `Jint` | `4.18.2` | BSD-2-Clause | Sebastien Ros | `https://github.com/sebastienros/jint` |
 | `JsonPointer.Net` | `7.1.1` | MIT (via `OSMFEULA.txt`) | Authors: Greg Dennis | `https://github.com/json-everything/json-everything` |
@@ -61,29 +56,16 @@ This document enumerates all third-party repositories, browser/static assets, na
 | `Markdig` | `1.6.0` | BSD-2-Clause | Alexandre Mutel | `https://xoofx.github.io/markdig` |
 | `Microsoft.Data.Sqlite` | `11.0.1` | MIT | © Microsoft Corporation. All rights reserved. | `https://docs.microsoft.com/dotnet/standard/data/sqlite/` |
 | `Microsoft.EntityFrameworkCore.Sqlite` | `11.0.1` | MIT | © Microsoft Corporation. All rights reserved. | `https://docs.microsoft.com/ef/core/` |
-| `Microsoft.Extensions.AI.Abstractions` | `11.1.0` | MIT | © Microsoft Corporation. All rights reserved. | `https://dot.net/` |
-| `ModelContextProtocol.Core` | `2.5.0` | Apache-2.0 | © Model Context Protocol a Series of LF Projects, LLC. | `https://csharp.sdk.modelcontextprotocol.io/` |
-| `NJsonSchema` | `11.6.2` | MIT | Copyright © Rico Suter, 2025 | `http://njsonschema.org/` |
-| `NuGet.Versioning` | `8.0.1` | Apache-2.0 | © Microsoft Corporation. All rights reserved. | `https://aka.ms/nugetprj` |
 | `Octokit` | `14.0.0` | MIT | Copyright GitHub 2017 | `https://github.com/octokit/octokit.net` |
-| `OpenAI` | `2.15.0` | MIT | Copyright (c) 2026 OpenAI (https://openai.com) | `https://github.com/openai/openai-dotnet/tree/OpenAI_2.15.0` |
-| `OpenTelemetry` | `1.22.0` | Apache-2.0 | Copyright The OpenTelemetry Authors | `https://opentelemetry.io/` |
 | `OpenTelemetry.Exporter.OpenTelemetryProtocol` | `1.22.0` | Apache-2.0 | Copyright The OpenTelemetry Authors | `https://opentelemetry.io/` |
 | `OpenTelemetry.Extensions.Hosting` | `1.22.0` | Apache-2.0 | Copyright The OpenTelemetry Authors | `https://opentelemetry.io/` |
 | `OpenTelemetry.Instrumentation.AspNetCore` | `1.22.0` | Apache-2.0 | Copyright The OpenTelemetry Authors | `https://opentelemetry.io/` |
 | `OpenTelemetry.Instrumentation.Http` | `1.22.0` | Apache-2.0 | Copyright The OpenTelemetry Authors | `https://opentelemetry.io/` |
 | `OpenTelemetry.Instrumentation.Runtime` | `1.22.0` | Apache-2.0 | Copyright The OpenTelemetry Authors | `https://opentelemetry.io/` |
 | `SharpYaml` | `3.18.0` | MIT | Alexandre Mutel | `https://github.com/xoofx/SharpYaml` |
-| `SkiaSharp` | `4.159.0` | MIT | © Microsoft Corporation. All rights reserved. | `https://go.microsoft.com/fwlink/?linkid=868515` |
-| `SkiaSharp.NativeAssets.Linux` | `4.159.0` | MIT | © Microsoft Corporation. All rights reserved. | `https://go.microsoft.com/fwlink/?linkid=868515` |
-| `SkiaSharp.NativeAssets.macOS` | `4.159.0` | MIT | © Microsoft Corporation. All rights reserved. | `https://go.microsoft.com/fwlink/?linkid=868515` |
-| `SkiaSharp.NativeAssets.Win32` | `4.159.0` | MIT | © Microsoft Corporation. All rights reserved. | `https://go.microsoft.com/fwlink/?linkid=868515` |
 | `Tomlyn` | `2.11.2` | BSD-2-Clause | Alexandre Mutel | `https://xoofx.github.io/Tomlyn/` |
-| `WebDriverBiDi` | `0.0.64` | MIT | Authors: WebDriverBiDi.NET Committers | `https://github.com/webdriverbidi-net/webdriverbidi-net` |
 | `XenoAtom.CommandLine` | `2.1.0` | BSD-2-Clause | Alexandre Mutel | `https://github.com/XenoAtom/XenoAtom.CommandLine` |
-| `XenoAtom.CommandLine.Terminal` | `2.1.0` | BSD-2-Clause | Alexandre Mutel | `https://github.com/XenoAtom/XenoAtom.CommandLine` |
 | `XenoAtom.Glob` | `1.0.1` | BSD-2-Clause | Alexandre Mutel | `https://github.com/xoofx/XenoAtom.Glob` |
-| `XenoAtom.Logging` | `1.3.0` | BSD-2-Clause | Alexandre Mutel | `https://github.com/XenoAtom/XenoAtom.Logging` |
 
 ## NuGet Packages — Development, Build & Testing Only (4)
 

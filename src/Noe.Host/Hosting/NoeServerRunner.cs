@@ -1,4 +1,3 @@
-using CodeAlta.Agent;
 using Microsoft.Data.Sqlite;
 using Noe.Contracts.Mesh;
 using Noe.Data.Writers;
@@ -81,15 +80,12 @@ public sealed partial class NoeServerRunner : INoeServerRunner
     /// <param name="getEnvironmentVariable">Lookup for host and provider credentials.</param>
     /// <param name="args">Host arguments (e.g. <c>--environment Development</c>).</param>
     /// <param name="ct">Cancels database initialization.</param>
-    /// <param name="configureModelProviders">Optional additional CodeAlta providers, including offline executors.</param>
     public static Task<WebApplication> CreateProductionApplicationAsync(NoeConfig config,
-        Func<string, string?>? getEnvironmentVariable = null, string[]? args = null, CancellationToken ct = default,
-        Action<ModelProviderRegistry>? configureModelProviders = null) =>
-        CreateProductionApplicationAsync(config, getEnvironmentVariable, args, ct, configureModelProviders, alreadyValidated: false);
+        Func<string, string?>? getEnvironmentVariable = null, string[]? args = null, CancellationToken ct = default) =>
+        CreateProductionApplicationAsync(config, getEnvironmentVariable, args, ct, alreadyValidated: false);
 
     private static async Task<WebApplication> CreateProductionApplicationAsync(NoeConfig config,
-        Func<string, string?>? getEnvironmentVariable, string[]? args, CancellationToken ct,
-        Action<ModelProviderRegistry>? configureModelProviders, bool alreadyValidated)
+        Func<string, string?>? getEnvironmentVariable, string[]? args, CancellationToken ct, bool alreadyValidated)
     {
         ArgumentNullException.ThrowIfNull(config);
         if (!alreadyValidated)
@@ -110,7 +106,7 @@ public sealed partial class NoeServerRunner : INoeServerRunner
         var paths = NoePaths.FromConfig(config);
         await InitializeDatabasesAsync(paths, config, ct).ConfigureAwait(false);
         var identity = ResolveNodeIdentity(paths);
-        return BuildProductionApplication(config, identity, getEnvironmentVariable, args, configureModelProviders, alreadyValidated: true);
+        return BuildProductionApplication(config, identity, getEnvironmentVariable, args, alreadyValidated: true);
     }
 
     /// <summary>
@@ -118,13 +114,11 @@ public sealed partial class NoeServerRunner : INoeServerRunner
     /// <see cref="CreateProductionApplicationAsync"/> does both in order.
     /// </summary>
     public static WebApplication BuildProductionApplication(NoeConfig config, NoeNodeIdentity identity,
-        Func<string, string?>? getEnvironmentVariable = null, string[]? args = null,
-        Action<ModelProviderRegistry>? configureModelProviders = null) =>
-        BuildProductionApplication(config, identity, getEnvironmentVariable, args, configureModelProviders, alreadyValidated: false);
+        Func<string, string?>? getEnvironmentVariable = null, string[]? args = null) =>
+        BuildProductionApplication(config, identity, getEnvironmentVariable, args, alreadyValidated: false);
 
     private static WebApplication BuildProductionApplication(NoeConfig config, NoeNodeIdentity identity,
-        Func<string, string?>? getEnvironmentVariable, string[]? args,
-        Action<ModelProviderRegistry>? configureModelProviders, bool alreadyValidated)
+        Func<string, string?>? getEnvironmentVariable, string[]? args, bool alreadyValidated)
     {
         ArgumentNullException.ThrowIfNull(config);
         ArgumentNullException.ThrowIfNull(identity);
@@ -151,7 +145,7 @@ public sealed partial class NoeServerRunner : INoeServerRunner
 
         var app = NoeHostBuilder.CreateWebApplication(args ?? [], config, services =>
             AddProductionServices(services, config, paths, identity, listeners, agent37ApiKey, webhookSecret,
-                getEnvironmentVariable, configureModelProviders),
+                getEnvironmentVariable),
             alreadyValidated: true,
             listeners: listeners);
 
@@ -240,7 +234,7 @@ public sealed partial class NoeServerRunner : INoeServerRunner
         try
         {
             app = await CreateProductionApplicationAsync(
-                config, _context.GetEnvironmentVariable, args: null, ct, configureModelProviders: null, alreadyValidated: true)
+                config, _context.GetEnvironmentVariable, args: null, ct, alreadyValidated: true)
                 .ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)

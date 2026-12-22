@@ -73,7 +73,7 @@ needs a trusted sandbox build and test service, configured upstream MCP server a
 ## 2. Thread and turn lifecycle (orchestration commands)
 
 Production chat now runs on the **native agent engine** (`src/Noe.Host/Agents/*`, registered by `AddNoeNativeAgents` in
-`NoeServerRunner.cs`). The CodeAlta bridge is registered only when a caller injects CodeAlta model providers (compatibility tests).
+`NoeServerRunner.cs`).
 
 | # | T3 command / feature | T3 source | Noe | Evidence / exact gap |
 |---|---|---|---|---|
@@ -312,9 +312,8 @@ Codex can refresh account limits without a model turn. Claude reports limits dur
 
 ### S1: three provider stacks, one serves chat
 - Native engine (chat, workers, compaction hook) ← production.
-- CodeAlta bridge + `src/upstream/codealta` closure ← compatibility tests only.
 - `Noe.Providers`, `Noe.Provider.{OpenCode,Pi}` ← compaction adapters and doctor probes.
-- Proposal: finish R2, move compaction and doctor probes to `INoeModelClient`, then delete the CodeAlta bridge,
+- Proposal: finish R2, move compaction and doctor probes to `INoeModelClient`,
   the vendored closure and the unused Noe adapters with their replay tests. Effort: L. Largest LOC and maintenance payoff.
 
 ### S2: Demo/seeded code paths inside production handlers

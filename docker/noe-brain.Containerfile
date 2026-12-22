@@ -2,7 +2,7 @@
 #
 # Layer layout:
 #   1. Restore layer: copies ONLY root build descriptors and all src/**/*.csproj,
-#      *.props, and *.targets files (including src/upstream/codealta/**), then
+#      *.props, and *.targets files, then
 #      runs `dotnet restore`. Code-only edits hit the cached restore layer.
 #   2. Publish layer: copies src/ and runs `dotnet publish --no-restore` with
 #      ReadyToRun enabled and NOE_BUILD_VERSION stamped into the host assembly. It also
@@ -56,14 +56,12 @@ ENV DOTNET_NOLOGO=1 \
     DOTNET_CLI_TELEMETRY_OPTOUT=1
 
 # Layer 1: Root build descriptors and project graph only (cache-friendly restore).
-COPY global.json Directory.Build.props Directory.Build.targets Directory.Packages.props Noe.slnx ./
-COPY src/upstream/codealta/Directory.Build.props src/upstream/codealta/Directory.Build.targets src/upstream/codealta/
+COPY global.json Directory.Build.props Directory.Packages.props Noe.slnx ./
 
 # Noe projects (src/Noe.*)
 COPY src/Noe.Abstractions/Noe.Abstractions.csproj src/Noe.Abstractions/
 COPY src/Noe.Agents/Noe.Agents.csproj src/Noe.Agents/
 COPY src/Noe.Authority/Noe.Authority.csproj src/Noe.Authority/
-COPY src/Noe.CodeAlta.Bridge/Noe.CodeAlta.Bridge.csproj src/Noe.CodeAlta.Bridge/
 COPY src/Noe.Compaction/Noe.Compaction.csproj src/Noe.Compaction/
 COPY src/Noe.Contracts/Noe.Contracts.csproj src/Noe.Contracts/
 COPY src/Noe.Data/Noe.Data.csproj src/Noe.Data/
@@ -84,42 +82,9 @@ COPY src/Noe.Queues/Noe.Queues.csproj src/Noe.Queues/
 COPY src/Noe.Registry/Noe.Registry.csproj src/Noe.Registry/
 COPY src/Noe.Sandboxes/Noe.Sandboxes.csproj src/Noe.Sandboxes/
 COPY src/Noe.Secrets/Noe.Secrets.csproj src/Noe.Secrets/
-COPY src/Noe.Upstream.Extract/Noe.Upstream.Extract.csproj src/Noe.Upstream.Extract/
 COPY src/Noe.Vpn/Noe.Vpn.csproj src/Noe.Vpn/
 COPY src/Noe.Web/Noe.Web.csproj src/Noe.Web/
 
-# Upstream CodeAlta projects referenced via Noe.CodeAlta.Bridge
-COPY src/upstream/codealta/CodeAlta.Acp/CodeAlta.Acp.csproj src/upstream/codealta/CodeAlta.Acp/
-COPY src/upstream/codealta/CodeAlta.Acp.Generator/CodeAlta.Acp.Generator.csproj src/upstream/codealta/CodeAlta.Acp.Generator/
-COPY src/upstream/codealta/CodeAlta.Agent/CodeAlta.Agent.csproj src/upstream/codealta/CodeAlta.Agent/
-COPY src/upstream/codealta/CodeAlta.Agent.Anthropic/CodeAlta.Agent.Anthropic.csproj src/upstream/codealta/CodeAlta.Agent.Anthropic/
-COPY src/upstream/codealta/CodeAlta.Agent.Claude/CodeAlta.Agent.Claude.csproj src/upstream/codealta/CodeAlta.Agent.Claude/
-COPY src/upstream/codealta/CodeAlta.Agent.GoogleGenAI/CodeAlta.Agent.GoogleGenAI.csproj src/upstream/codealta/CodeAlta.Agent.GoogleGenAI/
-COPY src/upstream/codealta/CodeAlta.Agent.Mistral/CodeAlta.Agent.Mistral.csproj src/upstream/codealta/CodeAlta.Agent.Mistral/
-COPY src/upstream/codealta/CodeAlta.Agent.ModelsDev.Updater/CodeAlta.Agent.ModelsDev.Updater.csproj src/upstream/codealta/CodeAlta.Agent.ModelsDev.Updater/
-COPY src/upstream/codealta/CodeAlta.Agent.OpenAI/CodeAlta.Agent.OpenAI.csproj src/upstream/codealta/CodeAlta.Agent.OpenAI/
-COPY src/upstream/codealta/CodeAlta.Agent.Xai/CodeAlta.Agent.Xai.csproj src/upstream/codealta/CodeAlta.Agent.Xai/
-COPY src/upstream/codealta/CodeAlta.Artifacts/CodeAlta.Artifacts.csproj src/upstream/codealta/CodeAlta.Artifacts/
-COPY src/upstream/codealta/CodeAlta.Artifacts.Format/CodeAlta.Artifacts.Format.csproj src/upstream/codealta/CodeAlta.Artifacts.Format/
-COPY src/upstream/codealta/CodeAlta.Browser/CodeAlta.Browser.csproj src/upstream/codealta/CodeAlta.Browser/
-COPY src/upstream/codealta/CodeAlta.Catalog/CodeAlta.Catalog.csproj src/upstream/codealta/CodeAlta.Catalog/
-COPY src/upstream/codealta/CodeAlta.CodeMode/CodeAlta.CodeMode.csproj src/upstream/codealta/CodeAlta.CodeMode/
-COPY src/upstream/codealta/CodeAlta.CodexAppServer/CodeAlta.CodexAppServer.csproj src/upstream/codealta/CodeAlta.CodexAppServer/
-COPY src/upstream/codealta/CodeAlta.CodexAppServer.Generator/CodeAlta.CodexAppServer.Generator.csproj src/upstream/codealta/CodeAlta.CodexAppServer.Generator/
-COPY src/upstream/codealta/CodeAlta.Core/CodeAlta.Core.csproj src/upstream/codealta/CodeAlta.Core/
-COPY src/upstream/codealta/CodeAlta.Credentials/CodeAlta.Credentials.csproj src/upstream/codealta/CodeAlta.Credentials/
-COPY src/upstream/codealta/CodeAlta.Fleet.Protocol/CodeAlta.Fleet.Protocol.csproj src/upstream/codealta/CodeAlta.Fleet.Protocol/
-COPY src/upstream/codealta/CodeAlta.Hosting/CodeAlta.Hosting.csproj src/upstream/codealta/CodeAlta.Hosting/
-COPY src/upstream/codealta/CodeAlta.NativeEngines/CodeAlta.NativeEngines.csproj src/upstream/codealta/CodeAlta.NativeEngines/
-COPY src/upstream/codealta/CodeAlta.Orchestration/CodeAlta.Orchestration.csproj src/upstream/codealta/CodeAlta.Orchestration/
-COPY src/upstream/codealta/CodeAlta.Plugin.Browser/CodeAlta.Plugin.Browser.csproj src/upstream/codealta/CodeAlta.Plugin.Browser/
-COPY src/upstream/codealta/CodeAlta.Plugin.CodexCli/CodeAlta.Plugin.CodexCli.csproj src/upstream/codealta/CodeAlta.Plugin.CodexCli/
-COPY src/upstream/codealta/CodeAlta.Plugin.Git/CodeAlta.Plugin.Git.csproj src/upstream/codealta/CodeAlta.Plugin.Git/
-COPY src/upstream/codealta/CodeAlta.Plugin.Mcp/CodeAlta.Plugin.Mcp.csproj src/upstream/codealta/CodeAlta.Plugin.Mcp/
-COPY src/upstream/codealta/CodeAlta.Plugin.Statistics/CodeAlta.Plugin.Statistics.csproj src/upstream/codealta/CodeAlta.Plugin.Statistics/
-COPY src/upstream/codealta/CodeAlta.Plugins/CodeAlta.Plugins.csproj src/upstream/codealta/CodeAlta.Plugins/
-COPY src/upstream/codealta/CodeAlta.Plugins.Abstractions/CodeAlta.Plugins.Abstractions.csproj src/upstream/codealta/CodeAlta.Plugins.Abstractions/
-COPY src/upstream/codealta/CodeAlta.Search/CodeAlta.Search.csproj src/upstream/codealta/CodeAlta.Search/
 
 RUN dotnet restore src/Noe.Host/Noe.Host.csproj -r linux-x64
 

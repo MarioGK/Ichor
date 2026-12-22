@@ -94,25 +94,6 @@ require_cmd() {
   return 0
 }
 
-# 1. Upstream CodeAlta immutability check
-check_upstream_codealta() {
-  if [ ! -d "src/upstream/codealta" ]; then
-    log_fail "src/upstream/codealta directory is missing"
-    return 1
-  fi
-  local dirty
-  if ! dirty="$(git status --porcelain -- src/upstream/codealta)"; then
-    log_fail "git status failed for src/upstream/codealta"
-    return 1
-  fi
-  if [ -n "$dirty" ]; then
-    log_fail "src/upstream/codealta has git modifications:"
-    printf '%s\n' "$dirty" >&2
-    return 1
-  fi
-  log_pass "src/upstream/codealta is clean (0 git modifications)"
-}
-
 # 2. Desktop and NeoAstra removal check
 check_no_desktop_or_neoastra() {
   local ok="true"
@@ -306,7 +287,7 @@ PY
   fi
 }
 
-# 6. Compliance, closure, notices, and shellcheck gates
+# 6. Compliance, notices, and shellcheck gates
 check_repo_scripts() {
   require_cmd python3 || return 1
   require_cmd shellcheck || return 1
@@ -324,13 +305,6 @@ check_repo_scripts() {
     log_pass "scripts/generate-notices.py --validate --check"
   else
     log_fail "scripts/generate-notices.py --validate --check failed"
-    ok="false"
-  fi
-
-  if python3 scripts/check-closure.py --verify; then
-    log_pass "scripts/check-closure.py --verify"
-  else
-    log_fail "scripts/check-closure.py --verify failed"
     ok="false"
   fi
 
@@ -415,7 +389,6 @@ check_dotnet() {
 printf '=== Noe Web Platform Verification (mode=%s, strict-no-datastar=%s, strict-pwa=%s) ===\n' \
   "$MODE" "$STRICT_NO_DATASTAR" "$STRICT_PWA"
 
-check_upstream_codealta || true
 check_no_desktop_or_neoastra || true
 check_strict_no_datastar || true
 check_js_syntax || true
