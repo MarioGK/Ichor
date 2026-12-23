@@ -42,18 +42,17 @@ Caddy 2 in PATH and reserve loopback port 8791. Use plain HTTP only over
 a private encrypted link. No Blood installation is needed.
 
 ```sh
-bash install/agent.sh --brain https://noe.mariogk.com --role workers < /private/noe-token
+bash install/agent.sh --brain https://noe.mariogk.com < /private/noe-token
 ```
 
-Use `--role bots` on beta. Alternatively pass `--token-file PATH`.
+The brain knows from the token whether a server runs bots or workers. Alternatively pass `--token-file PATH`.
 Pin a release with `--version FULL_SHA`. Linux uses systemd user services
 (`journalctl --user -u noe-agent`). Enable lingering for unattended startup.
 On macOS the LaunchAgent runs while the user is logged in
 (`launchctl print gui/$UID/com.mariogk.noe-agent`).
 
-The service sets `NOE_BRAIN`, `NOE_ROLE`, `NOE_TOKEN_FILE`, `NOE_DATA` and
-`NOE_VERSION`. On `Do.Update`, drain turns, atomically write the 64-character
-commit to `NOE_UPDATE_FILE` and exit. On restart the wrapper checks the
-release checksum, tries the binary and switches the current version after
-10 seconds alive. An earlier exit keeps the old version for the next restart.
-This checks process startup only. The agent must implement the drain and exit.
+When nothing runs on a server that has an older version than the brain, the
+brain asks it to update. The agent writes the wanted commit to
+`NOE_UPDATE_FILE` and ends. The service then checks the checksum of the release,
+tries the program and keeps it when it is alive after 10 seconds. Otherwise the
+old version starts again, and the brain asks again after ten minutes.

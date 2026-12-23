@@ -47,7 +47,7 @@ pub fn give_up_questions(setup: Setup) needs { Report, Outbox, std.sys.Fs } {
 }
 
 /// Keeps the stream of orders open until the agent stops.
-pub fn listen(crew: Crew) needs { http.Client, Report, Outbox, std.sys.Fs, std.sys.Clock, std.sys.Stdio, std.sys.Env } {
+pub fn listen(crew: Crew) needs { http.Client, Report, Outbox, std.sys.Fs, std.sys.Clock, std.sys.Stdio, std.sys.Env, std.sys.Process } {
     let wait: i64 = 500
     loop {
         let began = std.sys.Clock.now()
@@ -64,7 +64,7 @@ pub fn listen(crew: Crew) needs { http.Client, Report, Outbox, std.sys.Fs, std.s
 }
 
 /// One connection, from the greeting to its end. Returns why it ended.
-priv fn follow(crew: Crew) -> str needs { http.Client, Report, Outbox, std.sys.Fs, std.sys.Stdio, std.sys.Env } {
+priv fn follow(crew: Crew) -> str needs { http.Client, Report, Outbox, std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.Clock, std.sys.Process } {
     try {
         let req = http.ClientRequest.get("${crew.setup.brain}/agent/orders").with_bearer(crew.setup.token)?
             .with_header("Accept", "text/event-stream")?
@@ -97,7 +97,7 @@ pub fn greeting(crew: Crew) -> wire.Hello needs { Outbox, std.sys.Env } {
     for t in Outbox.ended_turns() { if !turns.contains(t) { turns.push(t.clone()) } }
     let kind = match std.os.target() { .MacOs => "macOS", .Linux => "Linux", _ => "other" }
     let name = std.sys.Env.hostname() ?? "server"
-    wire.Hello { version: VERSION.clone(), system: "$kind, $name", providers: crew.offers.with({ mut o => o.clone() }), turns }
+    wire.Hello { version: crew.setup.version.clone(), system: "$kind, $name", providers: crew.offers.with({ mut o => o.clone() }), turns }
 }
 
 /// Bytes of the stream that are not a whole line yet, and the data of the event so far. The parser of `http` takes at
@@ -106,7 +106,7 @@ priv struct Lines { bytes: std.bytes.Bytes, looked: u64 = 0, data: str = "" }
 
 priv const ORDER_LIMIT: u64 = 128_000_000
 
-priv fn Lines.feed(mut l: Lines, crew: Crew, chunk: Vec<u8>) -> bool needs { Report, Outbox, std.sys.Fs, std.sys.Stdio } {
+priv fn Lines.feed(mut l: Lines, crew: Crew, chunk: Vec<u8>) -> bool needs { Report, Outbox, std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.sys.Process } {
     l.bytes.push_bytes(chunk)
     let from: u64 = 0
     loop {
@@ -127,7 +127,7 @@ priv fn Lines.feed(mut l: Lines, crew: Crew, chunk: Vec<u8>) -> bool needs { Rep
 }
 
 /// Lines that start with a colon are signs of life. An empty line ends an event.
-priv fn Lines.line(mut l: Lines, crew: Crew, line: str) needs { Report, Outbox, std.sys.Fs, std.sys.Stdio } {
+priv fn Lines.line(mut l: Lines, crew: Crew, line: str) needs { Report, Outbox, std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.sys.Process } {
     if line.starts_with("data:") {
         let value: view str = line[5..line.len()]
         if !l.data.is_empty() { l.data.push("\n") }
@@ -146,7 +146,7 @@ priv fn Lines.line(mut l: Lines, crew: Crew, line: str) needs { Report, Outbox, 
     take_order(crew, order)
 }
 
-priv fn take_order(crew: Crew, order: wire.Order) needs { Report, Outbox, std.sys.Fs, std.sys.Stdio } {
+priv fn take_order(crew: Crew, order: wire.Order) needs { Report, Outbox, std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.sys.Process } {
     let id = order.id.clone()
     let (known, before) = crew.orders.with({ mut o => (o.now.contains(id), o.before.contains(id)) })
     if known || before {
@@ -189,8 +189,27 @@ priv fn take_order(crew: Crew, order: wire.Order) needs { Report, Outbox, std.sy
                 if !crew.terminals.tell(terminal, what.clone()) { Report.say(.Screen { terminal: terminal.clone(), html: "", closed: true }) }
             }
         }
-        .Update { version } => std.sys.Stdio.eprintln("The brain wants version $version. This agent cannot update itself yet.")
+        .Update { version } => update_to(crew, version)
     }
+}
+
+/// Leaves the place to another version. The service sees the file, installs that version and starts it. The brain asks
+/// only while nothing runs here, and work that arrived in the meantime goes first.
+priv fn update_to(crew: Crew, version: str) needs { Outbox, std.sys.Fs, std.sys.Clock, std.sys.Stdio, std.sys.Process } {
+    if crew.setup.update_file.is_empty() || version == crew.setup.version { return }
+    if !crew.turns.names().is_empty() || !crew.terminals.names().is_empty() { return }
+    std.sys.Fs.write(crew.setup.update_file, std.bytes.of_str(version)) catch {
+        e => {
+            std.sys.Stdio.eprintln("The update cannot be written down: $e")
+            return
+        }
+    }
+    std.sys.Stdio.eprintln("Updating to $version")
+    crew.stopping.store(true, .Release)
+    // The confirmation has to reach the brain first.
+    let then = std.sys.Clock.now() / 1_000_000
+    while Outbox.count() > 0 && std.sys.Clock.now() / 1_000_000 < then + 4_000 { std.sys.Clock.sleep(ms(50)) }
+    std.sys.Process.exit(0)
 }
 
 /// An order that was taken before the last start and may not have been finished. It is not done again, but whoever

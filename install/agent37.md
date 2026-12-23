@@ -10,7 +10,7 @@
    by the worker with mode 0600. As that user, run the following at first boot.
 
    ```sh
-   bash /opt/noe/agent.sh --brain https://noe.mariogk.com --role workers \
+   bash /opt/noe/agent.sh --brain https://noe.mariogk.com \
      --token-file /run/noe/token && rm -- /run/noe/token
    ```
 

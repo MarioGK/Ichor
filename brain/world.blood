@@ -40,6 +40,10 @@ pub struct World {
     /// Load of each connected server, and when it was heard last.
     pub loads: Map<str, wire.Load>,
     pub heard: Map<str, u64>,
+    /// The commit that this brain was built from.
+    pub version: str = "",
+    /// When each server was asked to update last.
+    pub asked_update: Map<str, u64> = Map.new(),
     /// False while TerraScale cannot be reached.
     pub stored: bool = true,
     pub waiting_writes: u64 = 0,

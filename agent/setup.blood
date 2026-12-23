@@ -11,6 +11,11 @@ pub struct Setup {
     pub data: str,
     /// Path of this program, for the MCP server.
     pub program: str,
+    /// The commit this program was built from, or the version of the source.
+    pub version: str,
+    /// Where to write the version that should run next. The service that started the agent installs it. Empty when there
+    /// is no such service.
+    pub update_file: str,
     /// The environment of the agent as `KEY=VALUE`.
     pub env: Vec<str>,
 }

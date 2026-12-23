@@ -123,3 +123,23 @@ pub fn World.take_report(mut w: World, host: str, report: wire.Report, mut frame
     if kept != before { let _ = w.hosts.edit(host, { mut h => h.kept = kept }) }
     kept
 }
+
+/// Asks idle servers to install the version of this brain. The program for it can still be building, so it asks again
+/// after ten minutes.
+pub fn World.update_fleet(mut w: World) needs { Change } {
+    if w.version.len() != 64 { return }
+    let at = now()
+    let behind: Vec<str> = []
+    for h in w.hosts.rows.values() {
+        if h.version == w.version || h.version.len() != 64 || !w.online(h.id) { continue }
+        if (w.asked_update.get_cloned(h.id) ?? 0) + 600_000 > at { continue }
+        behind.push(h.id.clone())
+    }
+    for id in behind {
+        let busy = false
+        w.threads.rows.for_each({ _, t => if t.host == id && !t.turn.is_empty() { busy = true } })
+        if busy { continue }
+        w.asked_update.insert(id.clone(), at)
+        let _ = w.order(id, .Update { version: w.version.clone() })
+    }
+}

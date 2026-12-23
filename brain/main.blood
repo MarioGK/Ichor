@@ -62,7 +62,9 @@ priv fn run() needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Clock, std
         let names: Vec<str> = []
         for c in COLLECTIONS { names.push(c.clone()) }
         store.Db.open(names)?
-        let world: std.sync.Shared<std.sync.Mutex<World>> = std.sync.Shared.new_mutex<World>(World.load()?)
+        let all = World.load()?
+        all.version = config.version.clone()
+        let world: std.sync.Shared<std.sync.Mutex<World>> = std.sync.Shared.new_mutex<World>(move all)
         defer std.sync.Shared.release_mutex(move world)
         let stop = std.sync.Atomic.new<bool>(false)
         let signals = std.sys.Signals.open([.Int, .Term])?

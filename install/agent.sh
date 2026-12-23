@@ -3,7 +3,7 @@
 set -euo pipefail
 umask 077
 root="$HOME/.local/share/noe-agent"
-export PATH="$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"
+export PATH="$HOME/.local/bin:$HOME/.local/share/mise/shims:/opt/homebrew/bin:/usr/local/bin:/run/current-system/sw/bin:$PATH"
 repo=https://github.com/MarioGK/Noe/releases
 case "$(uname -sm)" in
     'Linux x86_64') platform=linux-x86_64 ;;
@@ -45,8 +45,6 @@ activate() {
 run_agent() {
     cd "$root"
     NOE_BRAIN=$(cat brain)
-    NOE_ROLE=$(cat role)
-    export NOE_BRAIN NOE_ROLE NOE_TOKEN_FILE="$root/token" NOE_DATA="$root/data"
     export NOE_UPDATE_FILE="$root/update"
     if [[ $NOE_BRAIN == https://* ]]; then
         caddy run --config "$root/Caddyfile" &
@@ -72,7 +70,7 @@ run_agent() {
         fi
     fi
     export NOE_VERSION="$next"
-    "$root/$next" --role "$NOE_ROLE" &
+    "$root/$next" run --brain "$NOE_BRAIN" --token-file "$root/token" --data "$root/data" &
     child=$!
     trap 'kill -TERM "$child" 2>/dev/null || true; wait "$child" || true; exit 0' TERM INT
     if [[ $next != "$current" ]]; then
@@ -102,21 +100,19 @@ if [[ ${1:-} == --run ]]; then
 fi
 
 brain=''
-role=workers
 token=/dev/stdin
 version=''
 while (( $# )); do
     case $1 in
         --brain) brain=$2 ;;
-        --role) role=$2 ;;
         --token-file) token=$2 ;;
         --version) version=$2 ;;
-        *) echo 'Use --brain URL [--role bots|workers] [--token-file PATH] [--version SHA].' >&2; exit 1 ;;
+        *) echo 'Use --brain URL [--token-file PATH] [--version SHA].' >&2; exit 1 ;;
     esac
     shift 2
 done
-[[ $brain =~ ^https?://[a-zA-Z0-9.-]+(:[0-9]+)?$ && $role =~ ^(bots|workers)$ ]] ||
-    { echo 'Supply a brain origin and a valid role.' >&2; exit 1; }
+[[ $brain =~ ^https?://[a-zA-Z0-9.-]+(:[0-9]+)?$ ]] ||
+    { echo 'Supply the address of the brain.' >&2; exit 1; }
 if [[ $brain == https://* ]]; then
     command -v caddy >/dev/null || { echo 'Install Caddy for HTTPS.' >&2; exit 1; }
 fi
@@ -132,7 +128,6 @@ cat "$token" > "$root/token.new"
 cd "$root"
 mv token.new token
 echo "$brain" > brain
-echo "$role" > role
 cat > Caddyfile <<CONFIG
 {
     admin off

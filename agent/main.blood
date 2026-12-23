@@ -89,7 +89,7 @@ priv fn prepare(brain: str, token_file: str, data: str) -> Setup needs { std.sys
         env.push("$name=$value")
     }
     let address = if brain.ends_with("/") { clip(brain, brain.len() - 1) } else { brain.clone() }
-    Setup { brain: address, token: token.trim().clone(), data: full, program, env }
+    Setup { brain: address, token: token.trim().clone(), data: full, program, version: std.sys.Env.var("NOE_VERSION") ?? VERSION, update_file: std.sys.Env.var("NOE_UPDATE_FILE") ?? "", env }
 }
 
 priv fn work(move setup: Setup, signals: std.sys.SignalWatcher)
