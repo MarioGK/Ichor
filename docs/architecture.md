@@ -120,6 +120,27 @@ A result opens `/t/<thread>?at=<item>#i-<item>`: the page shows older turns when
 - Every sum is what the tokens would have cost at list prices. With a subscription nobody pays that.
 - Servers ask the programs of Claude, Codex and Antigravity every ten minutes what is left of the plan. That calls no model.
 
+## Files
+
+The brain keeps no file. It knows the name, size, type and place of what people attach, and everything else stays on the server of the thread:
+
+| Folder of the agent | What is in it |
+|---|---|
+| `attachments/<thread>/<file>/` | what people sent, beside the thread and outside of Git |
+| `uploads/`, `packs/`, `trash/` | unfinished uploads, archives for a download (an hour), deleted files (a day) |
+
+`brain/relay.blood` connects a browser that waits with a server that answers. A file goes through in pieces of 2 MB: the brain orders one piece, the agent posts or fetches it at `/agent/piece`, and the next one is ordered when the browser has taken the one before. A piece is never written down, neither in a journal nor in the database. Every address, `/raw`, `/put` and `/shelf`, needs the session of a person.
+
+What a form changes is answered only to the window that sent it. So a second window with the same file open keeps the text that it compares with, and saving there says that the file changed.
+
+Files come from models and strangers. `brain/preview.blood` decides how each kind reaches the browser:
+
+- HTML runs only in the frame described below. SVG is an image. A PDF is drawn by the viewer of the browser.
+- Tables, code, JSON and Markdown are text and escaped.
+- Everything else is `text/plain` or a download, with `nosniff` and a policy that forbids everything.
+
+A turn in a project or an own folder lists the files that it made or changed: the agent compares a Git tree of the folder, or sizes and times without Git, from before and after.
+
 ## Memory reviews
 
 A tidy-up is a conversation of the bot on its own branch `tidy/<date>`, without Noe's tools. After its turn the brain asks for the changes since the branch began and keeps them as a review. Each file can be accepted, edited or rejected. When every file is decided, the branch is merged into the one of the bot. Undo is a revert commit. Rejecting puts the file back as it was when the branch began, so what the bot has written since then stays.

@@ -14,7 +14,7 @@ pub fn page_head(mut h: http.HtmlBuf, title: str, files: str) {
     // Nothing is painted before this ran: it puts the draft into its field and a thread at its end.
     kit.elem(mut h, "script", [("defer", ""), ("blocking", "render"), ("src", file_address("noe.js", files))], "")
     h.raw(NOTIFY_HEAD)
-    for name in ["rooms.js", "notify.js", "browser.js"] { kit.elem(mut h, "script", [("defer", ""), ("src", file_address(name, files))], "") }
+    for name in ["files.js", "rewind.js", "rooms.js", "notify.js", "browser.js"] { kit.elem(mut h, "script", [("defer", ""), ("src", file_address(name, files))], "") }
     h.raw("</head>")
 }
 

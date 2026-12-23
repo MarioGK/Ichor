@@ -46,7 +46,7 @@ priv fn World.inputs<T: kit.Form>(w: World, mut h: http.HtmlBuf, control: str, v
 pub fn World.bot_page(w: World, q: Req) -> Option<Page> needs { std.sys.Clock } {
     if q.at(1).is_empty() { return .Some(w.bots_page(q)) }
     let b = w.bots.rows.get_cloned(q.at(1))?
-    let tab = match q.at(2) { "" => "Home", "agents" => "Agents", "files" | "edit" => "Files", "history" => "History", "settings" => "Settings", "compare" => "Compare", _ => return .None }
+    let tab = match q.at(2) { "" => "Home", "agents" => "Agents", "files" | "edit" | "manage" => "Files", "history" => "History", "settings" => "Settings", "compare" => "Compare", _ => return .None }
     if tab == "Compare" && b.fork_of.is_empty() { return .None }
     let h = http.HtmlBuf.with_capacity(32_768)
     w.bot_top(mut h, b, tab)

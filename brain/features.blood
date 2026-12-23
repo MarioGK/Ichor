@@ -16,7 +16,6 @@ pub struct Req {
     pub path: Vec<str>,
     pub query: Vec<(str, str)>,
     /// The fields of the form.
-    pub images: Vec<File> = [],
     pub sent: Vec<(str, str)>,
 }
 pub fn Req.at(q: Req, i: u64) -> str { q.path.get_cloned(i) ?? "" }
@@ -66,7 +65,9 @@ pub fn World.page(w: World, q: Req) -> Option<Page> needs { std.sys.Clock } {
         "m" => w.mission_page(q)
         "p" => w.project_page(q)
         "search" => .Some(w.search_page(q))
-        "settings" => if q.at(1) == "threads" { .Some(w.thread_settings()) } else { w.settings_page(q) }
+        "settings" if q.at(1) == "files" => .Some(w.file_settings_page())
+        "settings" if q.at(1) == "threads" => .Some(w.thread_settings())
+        "settings" => w.settings_page(q)
         "fleet" => if q.at(2) == "login" { w.login_page(q) } else { .Some(w.fleet_page(q)) }
         "b" => w.bot_page(q)
         "rooms" => .Some(w.rooms_page(q))
@@ -82,9 +83,12 @@ pub fn World.act(mut w: World, q: Req) -> Reply needs { Change } {
         "t" => w.thread_act(q)
         "p" => w.project_act(q)
         "threads" => w.bulk_threads(q)
-        "settings" => if q.at(1) == "threads" { w.thread_settings_act(q) } else { w.settings_act(q) }
+        "settings" if q.at(1) == "files" => w.file_settings_act(q)
+        "settings" if q.at(1) == "threads" => w.thread_settings_act(q)
+        "settings" => w.settings_act(q)
         "changes" => w.changes_act(q)
         "files" => w.files_act(q)
+        "attach" => w.attach_act(q)
         "terminal" => w.terminal_act(q)
         "browser" => w.browser_act(q)
         "palette" => .Draw(w.matches_for(q.workspace, q.field("term")).into_str())

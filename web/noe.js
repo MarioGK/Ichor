@@ -60,7 +60,7 @@ function pageOf(link) {
   // The panel may be open on a wide screen and not fit on this one.
   if (link.id === 'panel-toggle' && !byId('panel').getClientRects().length) to = link.dataset.open
   const url = new URL(to, location.href)
-  if (url.origin !== location.origin || /^\/(web|image|page|auth|agent|_noe|live)(\/|$)/.test(url.pathname)) return
+  if (url.origin !== location.origin || /^\/(web|image|page|raw|put|shelf|auth|agent|_noe|live)(\/|$)/.test(url.pathname)) return
   if (url.hash && address(url) === address(location)) return
   return whole(url)
 }
@@ -309,7 +309,7 @@ function terminals(root, later) {
   }
 }
 
-// Keep only the text draft on this device. Images live in the form until accepted.
+// Keep only the text draft on this device. Files are in files.js.
 function compose(root, later) {
   const composer = root.querySelector('#composer')
   if (!composer) return
@@ -341,40 +341,6 @@ function compose(root, later) {
     area.focus()
     area.oninput()
   }
-  let reading = 0
-  function attach(files) {
-    for (const file of files) {
-      if (images.childElementCount + reading >= 5 || file.size > 10485760 || !/^image\/(png|jpeg|webp|gif)$/.test(file.type)) {
-        alert('Use up to five PNG, JPEG, GIF or WebP images of 10 MB each.')
-        break
-      }
-      const reader = new FileReader()
-      reading++
-      reader.onloadend = () => {
-        reading--
-        if (!reader.result) return
-        const remove = document.createElement('button'), field = document.createElement('input'), preview = new Image()
-        remove.type = 'button'
-        remove.dataset.c = 'composer.remove'
-        remove.onclick = () => remove.remove()
-        preview.alt = 'Remove ' + file.name
-        preview.src = reader.result
-        field.type = 'hidden'
-        field.name = file.type
-        field.value = reader.result.split(',')[1].replaceAll('+','-').replaceAll('/','_')
-        remove.append(preview, field)
-        images.append(remove)
-      }
-      reader.readAsDataURL(file)
-    }
-  }
-  composer.querySelector('#attach').onchange = e => { attach(e.target.files); e.target.value = '' }
-  composer.ondragover = e => e.preventDefault()
-  composer.ondrop = e => { e.preventDefault(); attach(e.dataTransfer.files) }
-  composer.onpaste = e => { if (e.clipboardData.files.length) { e.preventDefault(); attach(e.clipboardData.files) } }
-  composer.addEventListener('submit', e => {
-    if (reading) { e.preventDefault(); e.stopImmediatePropagation() }
-  }, true)
   composer.addEventListener('sent', () => {
     localStorage.removeItem(key)
     area.value = ''

@@ -43,6 +43,10 @@ pub enum Place {
     Scratch { thread: str },
     /// No folder: the sign-in of a provider, only for `Do.Terminal`.
     Login { provider: Provider, account: str = "" },
+    /// What people attached to a thread, beside its folder and outside of Git.
+    Beside { thread: str },
+    /// Folders that were packed for a download. They go away after an hour.
+    Packs,
 }
 
 @derive(std.Json)
@@ -69,6 +73,8 @@ pub struct Turn {
     /// Values from the vault, as environment variables.
     pub secrets: Vec<Pair> = [],
     pub images: Vec<Attachment> = [],
+    /// Files that are on the server already. See `files.blood`.
+    pub files: Vec<Attached> = [],
     /// Message for the commit after a turn in the repository of a bot.
     pub commit: str = "",
     /// The address of Noe itself, which the browser of a thread may not open.
@@ -88,7 +94,7 @@ pub enum Question {
     List { path: str },
     Read { path: str },
     /// `was` is the SHA-256 of the text that this one replaces. When the file has another text by now, nothing is
-    /// written. Empty writes in any case.
+    /// written. Empty writes in any case. The answer is the SHA-256 of the new text.
     Write { path: str, text: str, was: str = "" },
     /// Changes against the base branch, or not committed yet. `base` names another branch to compare with, such as the
     /// one of a fork. The answer is `Changes`.
@@ -114,6 +120,8 @@ pub enum Question {
     Copy { from: Place },
     /// One short answer of a model without tools and without a folder, for example a title.
     Think { provider: Provider, model: str, account: str = "", prompt: str },
+    /// Everything else about files. See `files.blood`.
+    Files { work: FileWork },
 }
 
 @derive(std.Json, std.Eq)

@@ -7,7 +7,7 @@ priv const POST: u32 = 2
 priv const HOME: u32 = 3
 
 /// Nothing from outside may run in Noe's pages. Datastar builds functions from attributes, so it needs `unsafe-eval`.
-priv const POLICY: str = "default-src 'none'; script-src 'self' 'unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; connect-src 'self'; frame-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'; manifest-src 'self'"
+priv const POLICY: str = "default-src 'none'; script-src 'self' 'unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; media-src 'self'; connect-src 'self'; frame-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'; manifest-src 'self'"
 
 /// A live connection: what it listens to, how far its page was drawn, and the session or the server that opened it.
 priv struct Live { conn: http.ConnId, topics: Vec<str>, mark: str = "", session: str = "", host: str = "" }
@@ -17,6 +17,8 @@ pub layer Web(world: std.sync.Shared<std.sync.Mutex<World>>, config: Config): ht
     defer close_lives(move lives)
     let logins: std.sync.Mutex<Map<str, Login>> = std.sync.Mutex.new<Map<str, Login>>(Map.new())
     defer close_logins(move logins)
+    let relays: std.sync.Mutex<Relays> = std.sync.Mutex.new<Relays>(Relays {})
+    defer close_relays(move relays)
 
     fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
         b.add(.Get, "/", HOME)?
@@ -54,6 +56,7 @@ pub layer Web(world: std.sync.Shared<std.sync.Mutex<World>>, config: Config): ht
             "web" => return .Reply(asset(config, second, http.Form.get_cloned(query, "v") ?? ""))
             "_noe" => return .Reply(health(world, config, second))
             "hook" => return .Reply(if meta.route_id == POST { hook_call(world, second, req) } else { http.Response.status(405) })
+            "agent" if second == "piece" => return .Reply(piece_call(world, relays, req, query, meta.route_id == POST))
             "agent" => return agent_call(world, lives, meta, req, second)
             "auth" => if second != "logout" {
                 let own = http.Cookie.get(req.header("cookie") ?? "", config.cookie("noe_login")) ?? ""
@@ -100,10 +103,7 @@ pub layer Web(world: std.sync.Shared<std.sync.Mutex<World>>, config: Config): ht
             if (req.header("content-type") ?? "").starts_with("application/x-www-form-urlencoded") {
                 q.sent = http.Form.parse(std.bytes.to_str(req.body_bytes()) ?? "")
             }
-            if first == "t" {
-                let .Some(images) = images_from(q.sent) else { return .Reply(answer(.Say("Use up to five PNG, JPEG, GIF or WebP images of 10 MB each."))) }
-                q.images = images.clone()
-            }
+            if first == "put" || first == "shelf" { return passage_call(world, relays, meta, req, q) }
             // Encrypting runs a program, so it happens before the lock is taken.
             if makes_hook_secret(q.path) { make_hook_secret(mut q.sent) }
             if carries_secret(q.path) || makes_hook_secret(q.path) { seal_fields(config.age_key, mut q.sent) }
@@ -113,6 +113,7 @@ pub layer Web(world: std.sync.Shared<std.sync.Mutex<World>>, config: Config): ht
             if first == "settings" || first == "fleet" { cut_off(world, lives) }
             return .Reply(answer(reply))
         }
+        if first == "raw" { return passage_call(world, relays, meta, req, q) }
         if first == "image" {
             let file: Option<File> = .None
             world.with_mutex { mut w => file = w.files.rows.get_cloned(second) }
@@ -159,12 +160,15 @@ pub layer Web(world: std.sync.Shared<std.sync.Mutex<World>>, config: Config): ht
         // page that is up to date does not move when its connection opens.
         world.with_mutex { mut w => for t in topics { if w.missed(t, mark) { for part in w.parts_of(t) { w.touch(part) } } } }
     }
+    fn pull(meta: http.RequestMeta, _flight: http.FlightId, mut out: std.bytes.Bytes) -> http.PullStep { passage_pull(world, relays, meta.conn_id.raw(), mut out) }
     fn on_close(meta: http.RequestMeta, _reason: http.StreamCloseReason) {
+        passage_over(relays, meta.conn_id.raw())
         lives.with { mut l => let _ = l.remove(meta.conn_id.raw()) }
     }
 }
 
 priv fn close_lives(move m: std.sync.Mutex<Map<u64, Live>>) { let _ = std.sync.Mutex.into_inner(move m) }
+priv fn close_relays(move m: std.sync.Mutex<Relays>) { let _ = std.sync.Mutex.into_inner(move m) }
 priv fn close_logins(move m: std.sync.Mutex<Map<str, Login>>) { let _ = std.sync.Mutex.into_inner(move m) }
 
 /// Headers for every answer that does not bring its own.

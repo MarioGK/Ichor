@@ -1,0 +1,267 @@
+/// Files for the browser: pieces that come and go, and moving, copying and deleting. Every path goes through `inside` or
+/// `spot`, so nothing leaves the folder of the thread or bot.
+namespace agent
+
+priv const HOUR_MS: u64 = 3_600_000
+
+pub fn file_work(setup: Setup, place: wire.Place, folder: str, work: wire.FileWork) -> str needs { http.Client, std.sys.Process, std.sys.Fs, std.sys.Clock } fails { Refused } {
+    match work {
+        .Peek { path } => {
+            let full = inside(folder, path)?
+            let st = std.sys.Fs.stat(full) catch { e => fail refused(e) }
+            if st.kind != .File && st.kind != .Dir { fail Refused { text: "This is not a file." } }
+            std.json.encode(wire.FileInfo { folder: st.kind == .Dir, size: st.len })
+        }
+        .Give { id, path, from, size } => {
+            give_piece(setup, id, inside(folder, path)?, from, std.num.min(size, wire.PIECE))?
+            ""
+        }
+        .Take { id, key, path, from, total, over } => {
+            take_piece(setup, id, key, spot(folder, path)?, from, total, over)?
+            ""
+        }
+        .Pack { path } => pack_folder(setup, inside(folder, path)?)?
+        .Make { path, folder: is_folder } => {
+            let full = spot(folder, path)?
+            if has(full) { fail Refused { text: "There is already something with this name." } }
+            if is_folder {
+                make_folder(full)?
+                // Git does not keep empty folders, and the files of a bot live in Git.
+                if place is .Bot { .. } { write_file("$full/.gitkeep", "")? }
+            } else {
+                make_folder(std.path.parent(full) ?? folder)?
+                write_file(full, "")?
+            }
+            ""
+        }
+        .Move { path, to, copy } => {
+            move_file(setup, spot(folder, path)?, spot(folder, to)?, copy)?
+            ""
+        }
+        .Drop { path } => put_away(setup, spot(folder, path)?)?
+        .Back { path, key } => {
+            bring_back(setup, spot(folder, path)?, key)?
+            ""
+        }
+    }
+}
+
+/// Where something is or will be, by its name. A link is the link itself here, and not what it leads to.
+priv fn spot(folder: str, path: str) -> str needs { std.sys.Fs } fails { Refused } {
+    let clean: Vec<str> = []
+    for part in path.split("/") { if !part.is_empty() && part != "." { clean.push(part.clone()) } }
+    let leaf = clean.try_pop() ?? fail Refused { text: "Write a name." }
+    if leaf == ".." || std.text.ascii_lower_str(leaf) == ".git" || leaf.len() > 255 || leaf.contains("\0") { fail Refused { text: "This name cannot be used." } }
+    let above = std.text.join(clean, "/")
+    "${inside(folder, if path.starts_with("/") { "/$above" } else { above })?}/$leaf"
+}
+
+priv fn give_piece(setup: Setup, id: str, full: str, from: u64, size: u64) needs { http.Client, std.sys.Fs } fails { Refused } {
+    let st = std.sys.Fs.stat(full) catch { e => fail refused(e) }
+    if st.kind != .File { fail Refused { text: "This is not a file." } }
+    let piece = std.bytes.Bytes.new()
+    try {
+        let fd = std.sys.Fs.open(full, .Read)?
+        defer std.sys.Fs.close_quiet(move fd)
+        // One read can return less than there is.
+        while piece.len() < size {
+            if std.sys.Fs.read_at(fd, from + piece.len(), size - piece.len(), mut piece)? == 0 { break }
+        }
+    } catch { e => fail refused(e) }
+    // The brain ends a file that changes on its way, because its parts would not fit together.
+    let url = "${piece_url(setup, id)}&size=${st.len}&stamp=${st.modified.ns}"
+    let _ = piece_call(setup, http.ClientRequest.post(url).with_bytes_body(std.bytes.Bytes.into_vec(move piece)))?
+}
+
+priv fn take_piece(setup: Setup, id: str, key: str, full: str, from: u64, total: u64, over: bool) needs { http.Client, std.sys.Fs } fails { Refused } {
+    check_id(key)?
+    if !over && has(full) { fail Refused { text: "There is already something with this name." } }
+    let answer = piece_call(setup, http.ClientRequest.get(piece_url(setup, id)))?
+    let bytes = answer.bytes()
+    make_folder("${setup.data}/uploads")?
+    let part = "${setup.data}/uploads/$key"
+    try {
+        let fd = std.sys.Fs.open(part, if from == 0 { .ReadWriteCreateTrunc } else { .ReadWrite })?
+        defer std.sys.Fs.close_quiet(move fd)
+        if std.sys.Fs.size(fd)? != from { fail Refused { text: "A part of the file is missing. Send it again." } }
+        if bytes.len() > 0 { let _ = std.sys.Fs.write_at(fd, from, bytes)? }
+    } catch {
+        std.sys.IoError { kind, path } => fail refused(std.sys.io(kind, path))
+        Refused { text } => fail Refused { text }
+    }
+    if from + bytes.len() < total { return }
+    make_folder(std.path.parent(full) ?? setup.data)?
+    std.sys.Fs.rename(part, full) catch { e => fail refused(e) }
+}
+
+priv fn piece_url(setup: Setup, id: str) -> str { "${setup.brain}/agent/piece?id=$id" }
+
+priv fn piece_call(setup: Setup, move req: http.ClientRequest) -> http.ClientResponse needs { http.Client } fails { Refused } {
+    let resp = try {
+        let ready = (move req).with_bearer(setup.token)?.with_max_response_bytes(wire.PIECE * 2)
+        http.Client.execute(ready)?
+    } catch { _ => fail Refused { text: "The connection to Noe was lost. Try again." } }
+    // Whoever wanted the piece is gone.
+    if !resp.is_ok() { fail Refused { text: "Nobody waits for this file any more." } }
+    resp
+}
+
+/// Packs a folder without what Git keeps for itself, and forgets old archives.
+priv fn pack_folder(setup: Setup, full: str) -> str needs { std.sys.Process, std.sys.Fs, std.sys.Clock } fails { Refused } {
+    let st = std.sys.Fs.stat(full) catch { e => fail refused(e) }
+    if st.kind != .Dir { fail Refused { text: "This is not a folder." } }
+    let packs = "${setup.data}/packs"
+    make_folder(packs)?
+    forget_old(packs, HOUR_MS)
+    let name = "${wall_ms()}-${digest(full)[0..12]}.tar.gz"
+    let cmd = std.sys.command("tar")
+    cmd.args = ["-czf", "$packs/$name", "--exclude=.git", "-C", std.path.parent(full) ?? "/", "--", "./${std.path.file_name(full) ?? "."}"]
+    cmd.env = .Some(setup.env.clone())
+    cmd.timeout_ns = 600_000_000_000
+    let out = std.sys.Process.run_status(cmd) catch { e => fail Refused { text: "The folder could not be packed: $e" } }
+    // Exit code 1 means that a file changed while it was read. The archive is whole.
+    if !(out.status is .Code { code: 0 }) && !(out.status is .Code { code: 1 }) { fail Refused { text: "The folder could not be packed. ${clip(out.stderr.trim(), 1000)}" } }
+    name
+}
+
+priv fn move_file(setup: Setup, from: str, to: str, copy: bool) needs { std.sys.Process, std.sys.Fs } fails { Refused } {
+    if !has(from) { fail Refused { text: "This file is gone." } }
+    if from == to || has(to) { fail Refused { text: "There is already something with this name." } }
+    if to.starts_with("$from/") { fail Refused { text: "A folder cannot go into itself." } }
+    make_folder(std.path.parent(to) ?? setup.data)?
+    if !copy {
+        std.sys.Fs.rename(from, to) catch { e => fail refused(e) }
+        return
+    }
+    let cmd = std.sys.command("cp")
+    cmd.args = ["-RP", "--", from.clone(), to.clone()]
+    cmd.env = .Some(setup.env.clone())
+    cmd.timeout_ns = 600_000_000_000
+    let out = std.sys.Process.run_status(cmd) catch { e => fail Refused { text: "This could not be copied: $e" } }
+    if !(out.status is .Code { code: 0 }) { fail Refused { text: "This could not be copied. ${clip(out.stderr.trim(), 1000)}" } }
+}
+
+/// Deleted files wait a day, so that a person can change their mind.
+priv fn put_away(setup: Setup, full: str) -> str needs { std.sys.Fs, std.sys.Clock } fails { Refused } {
+    if !has(full) { fail Refused { text: "This file is gone." } }
+    let trash = "${setup.data}/trash"
+    make_folder(trash)?
+    forget_old(trash, 24 * HOUR_MS)
+    let key = "${wall_ms()}-${digest(full)[0..12]}"
+    make_folder("$trash/$key")?
+    std.sys.Fs.rename(full, "$trash/$key/${std.path.file_name(full) ?? "file"}") catch { e => fail refused(e) }
+    key
+}
+
+priv fn bring_back(setup: Setup, full: str, key: str) needs { std.sys.Fs } fails { Refused } {
+    check_id(key)?
+    if has(full) { fail Refused { text: "There is a new file with this name. Rename it first." } }
+    let folder = "${setup.data}/trash/$key"
+    let left = std.sys.Fs.list(folder) ?? []
+    if left.is_empty() { fail Refused { text: "This was deleted more than a day ago, or it is back already." } }
+    make_folder(std.path.parent(full) ?? setup.data)?
+    std.sys.Fs.rename("$folder/${left[0].name}", full) catch { e => fail refused(e) }
+    let _ = try std.sys.Fs.remove(folder)
+}
+
+/// Removes what is older. The names begin with the time.
+priv fn forget_old(folder: str, age: u64) needs { std.sys.Fs, std.sys.Clock } {
+    let now = wall_ms()
+    for e in (std.sys.Fs.list(folder) ?? []) {
+        let at = std.num.parse_u64(e.name.split("-")[0]) ?? 0
+        if at + age < now { let _ = try std.sys.Fs.remove_tree("$folder/${e.name}") }
+    }
+}
+
+/// Uploads that ended with the last run of the agent, and what waited long enough.
+pub fn clean_files(setup: Setup) needs { std.sys.Fs, std.sys.Clock } {
+    let _ = try std.sys.Fs.remove_tree("${setup.data}/uploads")
+    forget_old("${setup.data}/packs", HOUR_MS)
+    forget_old("${setup.data}/trash", 24 * HOUR_MS)
+}
+
+/// Tells the model where the files of the message are. Images also go to the provider as images.
+pub fn add_files(setup: Setup, mut told: wire.Turn, mut images: Vec<str>) needs { std.sys.Fs } {
+    let lines = ""
+    // The adapters look up the type of an image by its place in the list.
+    let shown = told.images.clone()
+    for f in told.files {
+        if f.elsewhere {
+            lines.push("\n- ${f.name}: it is on another server and cannot be read here. Ask the person to attach it again if you need it.")
+            continue
+        }
+        let path = "${setup.data}/attachments/${f.thread}/${f.id}/${f.name}"
+        if !has(path) {
+            lines.push("\n- ${f.name}: it is no longer there. Ask the person to attach it again if you need it.")
+            continue
+        }
+        lines.push("\n- $path (${if f.mime.is_empty() { "unknown type" } else { f.mime }}, ${f.size} bytes)")
+        let picture = match f.mime { "image/png" | "image/jpeg" | "image/gif" | "image/webp" => true, _ => false }
+        if picture && f.size <= 10_485_760 {
+            images.push(path)
+            shown.push(wire.Attachment { name: f.name.clone(), mime: f.mime.clone(), data: "" })
+        }
+    }
+    told.images = move shown
+    if !lines.is_empty() { told.prompt.push("\n\nThe person attached these files. Read them where they are:$lines") }
+}
+
+/// The files of a folder before a turn: a Git tree, or without Git the size and time of each file.
+pub struct FilesBefore { tree: str = "", stamps: Map<str, str> = Map.new(), skip: bool = false }
+
+priv const LISTED: u64 = 200
+priv const WALKED: u64 = 5000
+
+/// A turn that Noe commits lists its files by the commit, so there is nothing to remember.
+pub fn files_before(setup: Setup, folder: Folder, turn: wire.Turn) -> FilesBefore needs { std.sys.Process, std.sys.Fs, std.sys.Clock } {
+    if folder.base.is_empty() { return FilesBefore { stamps: stamps_of(folder.path) } }
+    if !turn.commit.is_empty() { return FilesBefore { skip: true } }
+    let tree = file_tree_of(setup, folder.path)
+    FilesBefore { skip: tree.is_empty(), tree }
+}
+
+/// Puts what the turn made or changed into its end. Deleted files have nothing to show.
+pub fn list_files(setup: Setup, folder: Folder, before: FilesBefore, mut end: wire.End) needs { std.sys.Process, std.sys.Fs, std.sys.Clock } {
+    let found: Vec<str> = end.files.clone()
+    if !before.tree.is_empty() {
+        let after = file_tree_of(setup, folder.path)
+        if !after.is_empty() && after != before.tree {
+            found = zero_list(git(setup, folder.path, ["diff", "--name-only", "--no-renames", "--diff-filter=d", "-z", before.tree.clone(), after]) ?? "")
+        }
+    } else if !before.skip {
+        stamps_of(folder.path).for_each({ path, stamp => if (before.stamps.get_cloned(path) ?? "") != stamp { found.push(path.clone()) } })
+        found.sort()
+    }
+    end.files = []
+    for path in found { if end.files.len() < LISTED && has("${folder.path}/$path") { end.files.push(path.clone()) } }
+}
+
+/// Everything in a worktree as a Git tree, new files included. A copy of the index leaves the real one alone.
+priv fn file_tree_of(setup: Setup, path: str) -> str needs { std.sys.Process, std.sys.Fs, std.sys.Clock } {
+    let index = "${setup.data}/tmp/turn-${digest(path)[0..12]}-${std.sys.Clock.now()}"
+    let tree = try {
+        let real = git(setup, path, ["rev-parse", "--path-format=absolute", "--git-path", "index"])?.trim()
+        make_folder("${setup.data}/tmp")?
+        let _ = try std.sys.Fs.copy_file(real, index)
+        let added = git_raw(setup, path, ["add", "-A"], index)?
+        if !(added.status is .Code { code: 0 }) { "" } else {
+            let out = git_raw(setup, path, ["write-tree"], index)?
+            if out.status is .Code { code: 0 } { out.stdout.trim() } else { "" }
+        }
+    } catch { Refused { .. } => "" }
+    let _ = try std.sys.Fs.remove(index)
+    let _ = try std.sys.Fs.remove("$index.lock")
+    tree
+}
+
+priv fn stamps_of(root: str) -> Map<str, str> needs { std.sys.Fs } {
+    let out: Map<str, str> = Map.new()
+    let names: Vec<str> = []
+    walk(root, "", mut names)
+    for n in names {
+        if out.len() >= WALKED { break }
+        let st = std.sys.Fs.stat("$root/$n") catch { _ => continue }
+        if st.kind == .File { out.insert(n.clone(), "${st.len}:${st.modified.ns}") }
+    }
+    out
+}

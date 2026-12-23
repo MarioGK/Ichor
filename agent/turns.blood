@@ -29,7 +29,7 @@ pub fn Crew.is_stopping(c: Crew) -> bool { c.stopping.load(.Acquire) }
 
 /// Member number `me` of the crew. It takes work until the line closes.
 pub fn work_on(crew: Crew, me: u64, line: std.sync.Channel<Work>)
-    needs { Report, Outbox, std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Env, std.sys.Net, std.sys.Poll, std.sys.Stdio, std.tasks.Tasks, pty.PtySys, std.os.Libc } {
+    needs { http.Client, Report, Outbox, std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Env, std.sys.Net, std.sys.Poll, std.sys.Stdio, std.tasks.Tasks, pty.PtySys, std.os.Libc } {
     loop {
         let next = line.recv() catch { _ => break }
         match next {
@@ -97,12 +97,15 @@ priv fn prepare_and_run(crew: Crew, me: u64, turn: wire.Turn) -> wire.End
     crew.browsers.seat(turn, folder.path)
     let told = turn.clone()
     if turn.place is .Bot { .. } { told.system.push(own_words(folder.path)) }
+    add_files(crew.setup, mut told, mut images)
+    let before = files_before(crew.setup, folder, turn)
     let end = run(Job {
         turn: told, folder: folder.path.clone(), env, images, tools: [crew.setup.program.clone(), "tools"],
     }, crew.turns.line(me))
     crew.browsers.unseat(turn.id)
     if !turn.images.is_empty() { let _ = try std.sys.Fs.remove_tree(pictures) }
     if !turn.commit.is_empty() && !folder.base.is_empty() { commit_turn(crew.setup, folder, turn, mut end) }
+    list_files(crew.setup, folder, before, mut end)
     if crew.is_stopping() && end.result == .Stopped && end.error.is_empty() {
         end.error = "The server stopped while this ran. Write a message to continue."
     }

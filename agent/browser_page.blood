@@ -26,7 +26,7 @@ pub fn Browsers.enter(b: Browsers, setup: Setup, thread: str) -> BrowserFront ne
             .Make => {
                 let made = try { b.make_space(setup, thread)?; "" } catch { Refused { text } => text }
                 if !made.is_empty() {
-                    b.state.with { mut s => s.spaces.retain({ x => x.thread != thread }) }
+                    b.state.with { mut s => s.leave_space(thread) }
                     fail Refused { text: made }
                 }
                 break
@@ -245,25 +245,28 @@ pub fn Browsers.settle(b: Browsers, thread: str) needs { std.sys.Clock } {
     let _ = try b.adopt(thread)
 }
 
+/// The address with its scheme.
+priv fn whole_address(text: str) -> str {
+    let digits = true
+    for i in 0..text.len() { if !is_digit(text.byte(i)) { digits = false } }
+    if digits { return "http://localhost:$text" }
+    if text.starts_with(":") { return "http://localhost$text" }
+    if text.contains("://") { return text.clone() }
+    let host = browser_host(text)
+    let near = host.starts_with("localhost") || host.starts_with("127.") || host.starts_with("0.0.0.0") || host.starts_with("[::1]")
+    if near { "http://$text" } else { "https://$text" }
+}
+
 /// An address as people write it: a port alone is a program on this server.
 pub fn browser_address(b: Browsers, text: str) -> str fails { Refused } {
-    let url = text.trim()
-    if url.is_empty() { fail Refused { text: "Write an address." } }
-    let digits = true
-    for i in 0..url.len() { if !is_digit(url.byte(i)) { digits = false } }
-    if url.starts_with(":") { url = "http://localhost$url" }
-    else if digits { url = "http://localhost:$url" }
-    else if url == "about:blank" { return url }
-    else if !url.contains("://") {
-        let host = browser_host(url)
-        let near = host.starts_with("localhost") || host.starts_with("127.") || host.starts_with("0.0.0.0") || host.starts_with("[::1]")
-        url = if near { "http://$url" } else { "https://$url" }
-    }
+    if text.trim().is_empty() { fail Refused { text: "Write an address." } }
+    if text.trim() == "about:blank" { return "about:blank" }
+    let url = whole_address(text.trim())
     let low = std.text.ascii_lower_str(url)
     if !low.starts_with("http://") && !low.starts_with("https://") { fail Refused { text: "Only addresses with http and https can be opened. Serve files with a small web server." } }
     let host = browser_host(url)
-    let bare = if host.ends_with(":443") { host[0..host.len() - 4].clone() } else if host.ends_with(":80") { host[0..host.len() - 3].clone() } else { host.clone() }
-    if b.state.with({ mut s => s.sites.any({ x => x == host || x == bare }) }) { fail Refused { text: "This browser cannot open Noe itself." } }
+    let sites = b.state.with({ mut s => s.sites.clone() })
+    for site in sites { if host == site || host == "$site:443" || host == "$site:80" { fail Refused { text: "This browser cannot open Noe itself." } } }
     url
 }
 
@@ -344,3 +347,7 @@ pub fn Browsers.picture(b: Browsers, session: str, quality: u64, area: str, limi
     let more = if area.is_empty() { "" } else { ",\"captureBeyondViewport\":true,\"clip\":$area" }
     browser_word(b.call(session, "Page.captureScreenshot", "{\"format\":\"jpeg\",\"quality\":$quality$more}", limit_ms)?, "data")?
 }
+
+// These change lists inside the lock. The compiler does not take a callback inside of the callback of a lock.
+pub fn BrowserState.leave_seats(mut s: BrowserState, turn: str) { s.seats.retain({ x => x.turn != turn }) }
+pub fn BrowserState.leave_space(mut s: BrowserState, thread: str) { s.spaces.retain({ x => x.thread != thread }) }

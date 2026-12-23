@@ -118,7 +118,7 @@ pub fn Browsers.seat(b: Browsers, turn: wire.Turn, folder: str) {
     }
 }
 
-pub fn Browsers.unseat(b: Browsers, turn: str) { b.state.with { mut s => s.seats.retain({ x => x.turn != turn }) } }
+pub fn Browsers.unseat(b: Browsers, turn: str) { b.state.with { mut s => s.leave_seats(turn) } }
 
 /// Answers the calls of the tools, one after the other. Several of these run beside each other.
 pub fn serve_browser(crew: Crew) needs { Report, std.sys.Net, std.sys.Process, std.sys.Fs, std.sys.Clock } {

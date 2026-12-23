@@ -134,11 +134,13 @@ priv fn project_work(mut b: Browser, w: World, model: str) needs { Drive } fails
     b.pick("files.open", "docs", .Text("guide.md"))?
     b.look("project-folder")?
     b.pick("files.open", "guide.md", .Text("River guide"))?
+    b.see("River guide", ".panel .md")?
+    b.look("project-markdown")?
+    b.click_for("files.code", .Page("mode=read"))?
     b.see("# River guide", ".code")?
     b.look("project-code")?
-    b.click_for("files.markdown", .Page("mode=markdown"))?
-    b.see("River guide", ".md")?
-    b.look("project-markdown")?
+    b.click_for("files.preview", .Page("mode=view"))?
+    b.see("River guide", ".panel .md")?
     b.click_for("files.root", .Page("mode=list"))?
     b.see("docs", "files.open")?
     b.fill("files.search", "River")?
@@ -195,7 +197,7 @@ priv fn project_work(mut b: Browser, w: World, model: str) needs { Drive } fails
     open_panel(mut b, "files")?
     b.pick("files.open", "docs", .Text("guide.md"))?
     b.pick("files.open", "guide.md", .Text("River guide"))?
-    b.see("# River guide", ".code")?
+    b.see("River guide", ".panel .md")?
     close_panel(mut b)?
     b.click_for("thread.menu", .Text("Settle"))?
     b.look("project-thread-menu")?

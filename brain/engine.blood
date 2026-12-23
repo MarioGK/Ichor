@@ -4,6 +4,8 @@ namespace brain
 
 /// What a new thread is made of. Empty fields use the settings of the agent, the bot or Noe, in this order.
 pub struct NewThread {
+    /// Given when files are already waiting for it.
+    pub id: str = "",
     pub title: str = "",
     /// Only for a thread without a bot, project and parent. Otherwise it is theirs.
     pub workspace: str = "",
@@ -49,7 +51,7 @@ pub fn World.create_thread(mut w: World, n: NewThread) -> str needs { Change } {
     if !n.model.is_empty() { model = n.model.clone() }
     if !n.effort.is_empty() { effort = n.effort.clone() }
     effort = w.fit_effort(workspace, model_key(provider, model), effort)
-    let id = new_id("th")
+    let id = if n.id.is_empty() { new_id("th") } else { n.id.clone() }
     let at = now()
     w.threads.put(Thread {
         id: id.clone(), workspace, title: if n.title.is_empty() { "New thread" } else { n.title.clone() }, named: !n.title.is_empty(),
@@ -163,17 +165,14 @@ priv fn World.send_turn(mut w: World, turn: Turn, t: Thread, host: str) needs { 
     let place = w.place_of(t, branch)
     let token = random_hex(24)
     let message = w.items.rows.get_cloned(turn.prompt) ?? Item { id: "" }
-    let images: Vec<wire.Attachment> = []
-    for f in message.files {
-        if w.files.find(f) is .Some(x) { images.push(wire.Attachment { name: x.name.clone(), mime: x.mime.clone(), data: x.data.clone() }) }
-    }
+    let (images, files) = w.files_for(message.files, host)
     let recall = w.recall_for(t, turn, host, message)
     let commit = if place is .Bot { .. } { "${t.title}\n\nThread: ${t.id}\nTurn: ${turn.id}" } else { "" }
     let _ = w.order(host, .Turn { turn: wire.Turn {
         id: turn.id.clone(), thread: t.id.clone(), place, provider: t.provider, model: t.model.clone(), effort: t.effort.clone(),
         account: t.workspace.clone(), prompt: "${recall.before}${message.text}", system: w.system_for(t),
         session: recall.session.clone(), fork: recall.fork.clone(), mark: recall.mark.clone(), token: token.clone(),
-        secrets: w.secrets_for(t), images, commit, site: w.origin.clone(),
+        secrets: w.secrets_for(t), images, files, commit, site: w.origin.clone(),
     } })
     let _ = w.turns.edit(turn.id, { mut x =>
         x.state = .Sent
