@@ -193,15 +193,34 @@ priv fn page_rows(text: str, mut out: Vec<str>) -> str fails { std.json.Bad } {
 priv fn open_database(q: std.sync.Mutex<Queue>, config: Config, collections: Vec<str>) needs { http.Client, std.sys.Fs, std.sys.Stdio } fails { DbError } {
     std.sys.Fs.make_dir_all(config.folder) catch { e => fail DbError { status: 0, message: "$e" } }
     let bookmark = std.sys.Fs.read_text("${config.folder}/bookmark") ?? ""
-    let old = std.sys.Fs.read_text(journal(config)) ?? ""
+    // A torn UTF-8 character at the end must not hide earlier, complete changes.
+    let path = journal(config)
+    let exists = std.sys.Fs.exists(path) catch { e => fail DbError { status: 0, message: "$e" } }
+    let old = ""
+    if exists {
+        let bytes = std.sys.Fs.read(path) catch { e => fail DbError { status: 0, message: "$e" } }
+        let end = bytes.len()
+        while end > 0 && bytes[end - 1] != '\n' { end -= 1 }
+        old = std.text.from_utf8_slice(bytes.view_of()[0..end]) catch {
+            _ => fail DbError { status: 0, message: "Unreadable journal at $path" }
+        }
+        // Separate future appends from a torn record even if there is nothing to replay.
+        if end != bytes.len() {
+            let tail = std.text.from_utf8_slice(bytes.view_of()[end..bytes.len()]) ?? ""
+            if (try std.json.decode<Change>(tail)).is_ok() { old.push("$tail\n") }
+            std.sys.Fs.write_atomic(path, old) catch { e => fail DbError { status: 0, message: "$e" } }
+        }
+    }
+    let bad = false
     q.with { mut s =>
         s.bookmark = bookmark.clone()
         for line in old.lines() {
-            // The last line can be cut off when the machine lost power.
-            let change = std.json.decode<Change>(line) catch { _ => continue }
+            if line.is_empty() { continue }
+            let change = std.json.decode<Change>(line) catch { _ => { bad = true; break } }
             s.waiting.insert("${change.c}/${change.id}", move change)
         }
     }
+    if bad { fail DbError { status: 0, message: "Invalid record in $path" } }
     let have: Vec<str> = []
     let listed = try { ask(q, config, .Get, "/collections", "", "")? } catch {
         DbError { status, message } => {
