@@ -15,7 +15,7 @@ pub struct Report {
 
 /// Prints a line at once, so that a long run can be followed, and keeps it for the file.
 pub fn Browser.say(mut b: Browser, line: str) needs { std.sys.Stdio } {
-    std.sys.Stdio.eprintln(line)
+    std.sys.Stdio.eprintln("${b.name}  $line")
     b.report.lines.push(line.clone())
 }
 
@@ -70,25 +70,68 @@ pub fn Browser.end_feature(mut b: Browser, move result: Result<(), Fault>) needs
     b.report.step = ""
 }
 
-/// Compares the controls that were seen with the ones that were used, writes the report into a file and returns whether
-/// everything is right. When a sign-in is missing, unused controls are listed but do not fail.
-pub fn Browser.finish(mut b: Browser) -> bool needs { Drive } {
-    b.feature("Every control was used")
-    let (seen, used) = b.count_controls()
-    let unused: Vec<str> = []
-    let closed = try b.close_ledger()
+/// How a part ended, and what its ledger says.
+pub struct Ending {
+    pub part: str,
+    pub failed: u64 = 0,
+    pub missing: u64 = 0,
+    /// Every control that was visible, with the address where it was first seen.
+    pub seen: Vec<(str, str)> = [],
+    pub used: Vec<str> = [],
+    /// Fields that were filled, but nothing sent them.
+    pub unsent: Vec<str> = [],
+}
+
+/// A part that could not even begin.
+pub fn Ending.broken(part: str, why: str) -> Ending needs { std.sys.Stdio } {
+    std.sys.Stdio.eprintln("$part  FAILED   $why")
+    Ending { part: part.clone(), failed: 1 }
+}
+
+/// Writes the report of this part into a file and returns how it went.
+pub fn Browser.finish(mut b: Browser) -> Ending needs { Drive } {
+    let end = Ending { part: b.name.clone() }
+    let closed = try b.take_ledger()
     match closed {
-        .Ok(lines) => { unused = lines.clone() }
+        .Ok(l) => {
+            end.seen = l.0.clone()
+            end.used = l.1.clone()
+            end.unsent = l.2.clone()
+        }
         .Err(f) => {
             b.report.failed += 1
             b.say("  FAILED   ${f.text()}")
         }
     }
-    for line in unused { b.say("  unused   $line") }
-    if unused.len() > 0 && b.report.missing == 0 { b.report.failed += 1 }
-    b.say("$seen controls seen, $used used, ${unused.len()} not. ${b.report.failed} failed, ${b.report.missing} missing.")
+    b.say("${b.report.failed} failed, ${b.report.missing} missing.")
+    end.failed = b.report.failed
+    end.missing = b.report.missing
     std.sys.write_text("${b.shots}/report.txt", std.text.join(b.report.lines, "\n")) catch { e => std.sys.Stdio.eprintln("report: $e") }
-    b.report.failed == 0
+    end
+}
+
+/// Puts the ledgers of all parts together: a control must be used in at least one of them. Returns whether everything is
+/// right. When a sign-in is missing, or only some parts ran, unused controls are listed but do not fail.
+pub fn sum_up(ends: Vec<Ending>, whole: bool) -> bool needs { std.sys.Stdio } {
+    let used: Set<str> = Set.new()
+    let failed: u64 = 0
+    let missing: u64 = 0
+    for e in ends {
+        failed += e.failed
+        missing += e.missing
+        for c in e.used { used.insert(c.clone()) }
+    }
+    let told: Set<str> = Set.new()
+    for e in ends {
+        for (control, address) in e.seen {
+            if used.contains(control) || told.contains(control) { continue }
+            told.insert(control.clone())
+            let why = if e.unsent.contains(control) { "was filled, but nothing sent it or reacted to it" } else { "was never used" }
+            std.sys.Stdio.eprintln("unused   $control $why, seen in ${e.part} on $address")
+        }
+    }
+    std.sys.Stdio.eprintln("${used.len()} controls used, ${told.len()} not. $failed failed, $missing missing.")
+    failed == 0 && (told.len() == 0 || missing > 0 || !whole)
 }
 
 pub fn seconds(ms: u64) -> str { "${ms / 1000}.${ms % 1000 / 100} s" }

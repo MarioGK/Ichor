@@ -42,6 +42,8 @@ pub struct Browser {
     /// Fields that have a new value which no request has carried yet.
     priv typed: Vec<Typed> = [],
 
+    /// The part of the journey, in front of every line that it prints.
+    pub name: str = "",
     pub report: Report = Report {},
 }
 
@@ -741,4 +743,16 @@ pub fn Browser.close_ledger(mut b: Browser) -> Vec<str> needs { Drive } fails { 
     b.typed = []
     out
 }
-pub fn Browser.count_controls(b: Browser) -> (u64, u64) { (b.seen.len(), b.used.len()) }
+/// The ledger of a part, for comparing it with the other parts: seen, used, and filled but not sent.
+pub fn Browser.take_ledger(mut b: Browser) -> (Vec<(str, str)>, Vec<str>, Vec<str>) needs { Drive } fails { Fault } {
+    let _ = b.controls()?
+    b.drain()?
+    b.late_effect()?
+    let seen: Vec<(str, str)> = []
+    b.seen.for_each({ control, address => seen.push((control.clone(), address.clone())) })
+    let used: Vec<str> = []
+    b.used.for_each({ c => used.push(c.clone()) })
+    let unsent: Vec<str> = []
+    for t in b.typed { unsent.push(t.control.clone()) }
+    (seen, used, unsent)
+}

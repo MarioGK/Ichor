@@ -4,19 +4,34 @@ namespace journey
 
 test "journey" {
     provide { std.sys.Host, std.tasks.PoolTasks, http.LiteralLookup } {
+        let wrong = build_programs()
+        for line in wrong { std.sys.Stdio.eprintln(line) }
+        assert wrong.is_empty()
+
+        let chosen = std.sys.Env.var("NOE_JOURNEY") ?? ""
+        let parts: Vec<str> = []
+        for part in PARTS { if chosen.is_empty() || chosen.split(",").any({ c => c == part }) { parts.push(part.clone()) } }
+        let ends: Vec<Ending> = []
+        scope {
+            let tasks: Vec<std.tasks.Task<Ending, std.tasks.NoError>> = Vec.new_linear<std.tasks.Task<Ending, std.tasks.NoError>>()
+            tasks.push_linear(fork { provide { std.sys.Env.Snapshot } { driver_part() } })
+            for part in parts { tasks.push_linear(fork { provide { std.sys.Env.Snapshot } { day_part(part) } }) }
+            tasks.drain_with({ move t => ends.push(t.join_ok()) })
+        }
+        assert sum_up(ends, chosen.is_empty())
+    }
+}
+
+/// Proves that the driver finds every kind of mistake.
+priv fn driver_part() -> Ending needs { Drive, http.HostLookup, std.sys.TlsRoots, std.tasks.Tasks } {
+    try {
         let dir = std.r#test.TempDir.with_prefix("noe-journey")?
         defer std.r#test.TempDir.close_quiet(move dir)
         let listener = std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions {})?
         defer std.sys.Net.close_quiet(move listener)
         let samples = "http://127.0.0.1:${std.sys.Net.local_port(listener)?}"
-        let b = Browser.start(dir.path(), "out/journey") catch {
-            f => {
-                std.sys.Stdio.eprintln(f.text())
-                assert false
-                return
-            }
-        }
-
+        let b = Browser.start(dir.path(), "out/journey/driver") catch { f => return Ending.broken("driver", f.text()) }
+        b.name = "driver"
         let done = std.sync.Atomic.new<bool>(false)
         scope {
             let server = fork { serve_samples(listener, done) }
@@ -28,26 +43,37 @@ test "journey" {
             // The samples are no part of Noe.
             let _ = try b.close_ledger()
         }
+        let end = b.finish()
+        Browser.stop(move b)
+        end
+    } catch { e => Ending.broken("driver", "$e") }
+}
 
+/// One part with its own browser, brain, agents and database.
+priv fn day_part(part: str) -> Ending needs { Drive, http.HostLookup, std.sys.TlsRoots, std.tasks.Tasks } {
+    try {
+        let dir = std.r#test.TempDir.with_prefix("noe-$part")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let b = Browser.start(dir.path(), "out/journey/$part") catch { f => return Ending.broken(part, f.text()) }
+        b.name = part.clone()
         let w = World.plan(dir.path())
         b.feature("The world of this run")
         let ready = try build_world(mut b, mut w)
         let whole = ready.is_ok()
         b.end_feature(move ready)
-        if whole { for part in PARTS { live(part, mut b, mut w) } }
-
-        let good = b.finish()
+        if whole { live(part, mut b, mut w) }
+        let end = b.finish()
         if World.close(move w) is .Some(left) { std.sys.Stdio.eprintln(left) }
         Browser.stop(move b)
-        assert good
-    }
+        end
+    } catch { e => Ending.broken(part, "$e") }
 }
 
 priv fn build_world(mut b: Browser, mut w: World) needs { Drive, http.HostLookup, std.sys.TlsRoots, std.tasks.Tasks } fails { Fault } {
     b.step("Caddy, the database and a signed-in person")?
     w.lay_ground()?
     b.step("The brain")?
-    w.start_programs()?
+    w.start_brain()?
     b.step("The agents")?
     w.start_agents()?
 }

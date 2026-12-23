@@ -165,17 +165,28 @@ priv fn request(method: http.Method, url: str, key: str) -> (u64, str) needs { h
 
 // --- The programs ---
 
-/// Builds the programs of this checkout once and starts the brain.
-pub fn World.start_programs(mut w: World) needs { Drive } fails { Fault } {
-    make_folder("out/journey/bin")?
-    for name in ["brain", "agent"] {
-        let c = std.sys.command("blood")
-        c.args = ["build", "$name.main", "--dev", "-o", "out/journey/bin/noe-$name"]
-        c.stderr = .MergeStdout
-        let out = std.sys.run_bytes(c, 1_000_000) catch { e => fail Fault.Wrong("blood cannot be started: $e") }
-        if !(out.status is .Code(0)) { fail Fault.Wrong("noe-$name cannot be built:\n${std.bytes.to_str(out.stdout) ?? ""}") }
+/// Builds the programs of this checkout, both at the same time, and returns what went wrong. `NOE_JOURNEY_BUILT=1` uses
+/// the ones that are there.
+pub fn build_programs() -> Vec<str> needs { Drive, std.tasks.Tasks } {
+    if std.sys.Env.var_non_empty("NOE_JOURNEY_BUILT").is_some() { return [] }
+    let wrong: Vec<str> = []
+    scope {
+        let brain = fork { provide { std.sys.Env.Snapshot } { build_program("brain") } }
+        let agent = fork { provide { std.sys.Env.Snapshot } { build_program("agent") } }
+        for problem in [brain.join_ok(), agent.join_ok()] { if !problem.is_empty() { wrong.push(problem.clone()) } }
     }
-    w.start_brain()?
+    wrong
+}
+
+/// Every program has its own store, because Blood ends a build when another one starts in the same store.
+priv fn build_program(name: str) -> str needs { Drive } {
+    std.sys.Fs.make_dir_all("out/journey/bin") catch { e => return "cannot make a folder: $e" }
+    let c = std.sys.command("blood")
+    c.args = ["--db", ".blood/store-$name", "build", "$name.main", "--dev", "-o", "out/journey/bin/noe-$name"]
+    c.stderr = .MergeStdout
+    let out = std.sys.run_bytes(c, 1_000_000) catch { e => return "blood cannot be started: $e" }
+    if out.status is .Code(0) { return "" }
+    "noe-$name cannot be built:\n${std.bytes.to_str(out.stdout) ?? ""}"
 }
 
 /// Starts one agent for bots and one for workers. An agent that ends in its first second is broken. That the brain
