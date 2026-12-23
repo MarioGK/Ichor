@@ -1,0 +1,350 @@
+/// GitHub Markdown as HTML for replies, files and comments. Raw HTML in the text stays text: the `md` package escapes
+/// it, so every `<` in its output is a tag it wrote itself. That is what makes the second pass here safe: it only has
+/// to find those tags, to color code, draw diagrams and open links that leave Noe in a new tab.
+namespace kit
+
+/// Draws finished text. There are no footnotes, because `md` has none.
+pub fn markdown(mut h: http.HtmlBuf, text: str) { render(mut h, text, false) }
+
+/// Draws text that is still being written: a half link or a table without its second line reads like what it will be.
+pub fn markdown_live(mut h: http.HtmlBuf, text: str) {
+    let (shown, open_fence) = settle(text)
+    render(mut h, shown, open_fence)
+}
+
+priv fn render(mut h: http.HtmlBuf, text: str, open_fence: bool) {
+    let out = md.to_html_with(text, md.Options.gfm())
+    h.raw("<div class=\"md\">")
+    let at: u64 = 0
+    while at < out.len() {
+        let lt = find(out, "<", at)
+        if lt > at { h.raw(out[at..lt].clone()) }
+        if lt >= out.len() { break }
+        at = tag(mut h, out, lt, open_fence)
+    }
+    h.raw("</div>")
+}
+
+/// Writes the tag that starts at `at` and returns where to go on.
+priv fn tag(mut h: http.HtmlBuf, out: str, at: u64, open_fence: bool) -> u64 {
+    if starts(out, at, "<a href=\"") {
+        let from = at + 9
+        let to = find(out, "\"", from)
+        h.raw("<a href=\"${out[from..to]}\"")
+        if leaves(out[from..to]) { h.raw(" target=\"_blank\" rel=\"noopener noreferrer\"") }
+        return lower_of(to + 1, out.len())
+    }
+    if starts(out, at, "<img ") {
+        h.raw("<img loading=\"lazy\" referrerpolicy=\"no-referrer\" ")
+        return at + 5
+    }
+    if starts(out, at, "<table>") {
+        h.raw("<div class=\"md-table\"><table>")
+        return at + 7
+    }
+    if starts(out, at, "</table>") {
+        h.raw("</table></div>")
+        return at + 8
+    }
+    if starts(out, at, "<pre><code") {
+        let gt = find(out, ">", at + 10)
+        let end = find(out, "</code></pre>", gt)
+        if end >= out.len() {
+            h.raw("<pre><code")
+            return at + 10
+        }
+        let head = out[at + 10..gt].clone()
+        let language = if head.starts_with(" class=\"language-") && head.len() > 17 { unescape(head[17..head.len() - 1]) } else { "" }
+        // The last code block is the one still being written.
+        let writing = open_fence && find(out, "<pre><code", end) >= out.len()
+        fenced(mut h, language, unescape(out[gt + 1..end]), writing)
+        return end + 13
+    }
+    h.raw("<")
+    at + 1
+}
+
+/// Whether following the link leaves Noe.
+priv fn leaves(url: str) -> bool {
+    !(url.starts_with("#") || (url.starts_with("/") && !url.starts_with("//") && !url.starts_with("/\\")))
+}
+
+priv fn fenced(mut h: http.HtmlBuf, language: str, source: str, writing: bool) {
+    let code = if source.ends_with("\n") { source[0..source.len() - 1].clone() } else { source.clone() }
+    let name = std.text.lower(language)
+    if name == "mermaid" && !writing && code.len() <= 20000 && diagram(mut h, code) { return }
+    code_open(mut h, language)
+    if name == "diff" || name == "patch" {
+        diff_block(mut h, code)
+        raw_source(mut h, code)
+    } else {
+        h.raw("<pre><code>")
+        highlight(mut h, name, code)
+        h.raw("</code></pre>")
+    }
+    h.raw("</div>")
+}
+
+/// The frame of a code block: its language and the button that copies it.
+priv fn code_open(mut h: http.HtmlBuf, label: str) {
+    div(mut h, "code")
+    div(mut h, "code-head")
+    elem(mut h, "span", [], if label.is_empty() { "text" } else { label })
+    button(mut h, "code.copy", "Copy", "", .Ghost, .Here("navigator.clipboard.writeText(el.closest('.code').querySelector('code').textContent); el.firstElementChild.textContent='Copied'; setTimeout(() => el.firstElementChild.textContent='Copy', 1500)"))
+    end(mut h)
+}
+
+/// What the copy button takes when the block shows something else than its source.
+priv fn raw_source(mut h: http.HtmlBuf, code: str) {
+    h.raw("<pre hidden><code>")
+    h.text(code)
+    h.raw("</code></pre>")
+}
+
+/// Draws a diagram, or nothing when `mermaid` cannot.
+priv fn diagram(mut h: http.HtmlBuf, source: str) -> bool {
+    let style = diagram_style()
+    let svg = try {
+        mermaid.render_svg_bare(source, style)?
+    } catch {
+        _ => return false
+    }
+    code_open(mut h, "diagram")
+    raw_source(mut h, source)
+    div(mut h, "diagram")
+    h.raw(svg)
+    end(mut h)
+    h.raw("</div>")
+    true
+}
+
+priv fn diagram_style() -> mermaid.Style {
+    mermaid.Style {
+        text: color.from_rgba_u32(0xfafafaff),
+        muted: color.from_rgba_u32(0xa1a1a1ff),
+        surface: color.from_rgba_u32(0x000000ff),
+        surface_border: color.from_rgba_u32(0x1f1f1fff),
+        node_fill: color.from_rgba_u32(0x111111ff),
+        node_border: color.from_rgba_u32(0x3f3f3fff),
+        line: color.from_rgba_u32(0x737373ff),
+        cluster_fill: color.from_rgba_u32(0x0a0a0aff),
+        cluster_border: color.from_rgba_u32(0x262626ff),
+        label_bg: color.from_rgba_u32(0x000000e6),
+        max_width: 640.0,
+    }
+}
+
+/// Code with colors, one `<span>` per run of the same kind.
+priv fn highlight(mut h: http.HtmlBuf, language: str, code: str) {
+    if code.len() > 100000 {
+        h.text(code)
+        return
+    }
+    let lexer = syntax.start(language)
+    let spans: Vec<syntax.Span> = []
+    let first = true
+    for line in code.split("\n") {
+        if !first { h.raw("\n") }
+        first = false
+        syntax.lex_line(mut lexer, line, mut spans)
+        let from: u64 = 0
+        for i in 0..spans.len() {
+            let s = spans.get_cloned(i) ?? syntax.Span { start: 0, end: 0, tone: .Plain }
+            let class = tone_class(s.tone)
+            let next = spans.get_cloned(i + 1)
+            if next is .Some(n) && tone_class(n.tone) == class { continue }
+            if s.end <= from || s.end > line.len() { continue }
+            if class.is_empty() {
+                h.text(line[from..s.end].clone())
+            } else {
+                h.raw("<span class=\"$class\">")
+                h.text(line[from..s.end].clone())
+                h.raw("</span>")
+            }
+            from = s.end
+        }
+        if from < line.len() { h.text(line[from..line.len()].clone()) }
+    }
+}
+
+priv fn tone_class(tone: syntax.Tone) -> str {
+    match tone {
+        .Keyword => "t-kw",
+        .StringLit => "t-str",
+        .Comment => "t-com",
+        .Number | .Constant => "t-num",
+        .Type => "t-type",
+        .Function => "t-fn",
+        .Property => "t-prop",
+        .Operator | .Punctuation => "t-punct",
+        .Addition => "t-add",
+        .Deletion => "t-del",
+        .Info => "t-type",
+        .Plain | .Space | .Parameter | .Variable => "",
+    }
+}
+
+// Helpers on byte positions. Every position they return is at most `len`.
+
+priv fn find(text: str, needle: str, from: u64) -> u64 {
+    if from >= text.len() { return text.len() }
+    text.find_from(needle, from) catch { NotFound => text.len() }
+}
+
+/// Compares bytes: a slice could end inside a character.
+priv fn starts(text: str, at: u64, what: str) -> bool {
+    if at + what.len() > text.len() { return false }
+    for i in 0..what.len() {
+        if text.byte(at + i) != what.byte(i) { return false }
+    }
+    true
+}
+
+priv fn lower_of(a: u64, b: u64) -> u64 { if a < b { a } else { b } }
+
+/// Takes back the escapes that `md` writes into code.
+priv fn unescape(text: str) -> str {
+    let out = std.bytes.Bytes.with_capacity(text.len())
+    let at: u64 = 0
+    while at < text.len() {
+        let amp = find(text, "&", at)
+        out.push_str(text[at..amp].clone())
+        if amp >= text.len() { break }
+        let (one, width): (str, u64) = if starts(text, amp, "&amp;") { ("&", 5) }
+            else if starts(text, amp, "&lt;") { ("<", 4) }
+            else if starts(text, amp, "&gt;") { (">", 4) }
+            else if starts(text, amp, "&quot;") { ("\"", 6) }
+            else if starts(text, amp, "&#39;") { ("'", 5) }
+            else { ("&", 1) }
+        out.push_str(one)
+        at = amp + width
+    }
+    out.to_str() catch { std.Malformed => "" }
+}
+
+/// Makes unfinished Markdown readable. Also says whether a code block is still open.
+priv fn settle(text: str) -> (str, bool) {
+    let lines = text.split("\n")
+    let fence = ""
+    for line in lines {
+        let t = unquoted(line)
+        if fence.is_empty() {
+            if t.starts_with("```") { fence = "```" } else if t.starts_with("~~~") { fence = "~~~" }
+        } else if t.starts_with(fence) {
+            fence = ""
+        }
+    }
+    // Half a closing fence would show as code for a moment.
+    let last = lines.get_cloned(lines.len() - 1) ?? ""
+    let tail = last.trim()
+    if !fence.is_empty() {
+        if !tail.is_empty() && tail.len() < 3 && fence.starts_with(tail) { return (text[0..text.len() - last.len()].clone(), true) }
+        return (text.clone(), true)
+    }
+    let kept = text[0..text.len() - last.len()].clone()
+    // A lone `-` or `=` would turn the line above into a heading, and one or two backticks may become a fence.
+    if !tail.is_empty() && (only(tail, '-', 3) || only(tail, '=', 8) || only(tail, '`', 3) || only(tail, '~', 3)) { return (kept, false) }
+    let out = "$kept${settle_line(last)}"
+    // A table needs its second line before it reads as one.
+    let count = lines.len()
+    let header_at: u64 = 0
+    let found = false
+    if tail.starts_with("|") && count >= 1 {
+        let i = count
+        while i > 0 {
+            let l = (lines.get_cloned(i - 1) ?? "").trim()
+            if !l.starts_with("|") { break }
+            i -= 1
+            found = true
+        }
+        header_at = i
+    }
+    if found && count - header_at <= 2 {
+        let head = (lines.get_cloned(header_at) ?? "").trim()
+        let second = if count - header_at == 2 { tail } else { "" }
+        let cells = column_count(head)
+        if cells > 0 && (second.is_empty() || only_rule(second)) {
+            let start = kept.len() - if count - header_at == 2 { (lines.get_cloned(header_at) ?? "").len() + 1 } else { 0 }
+            let table = if count - header_at == 2 { text[0..start].clone() } else { kept.clone() }
+            let closed = if head.ends_with("|") { head } else { "$head |" }
+            table.push(closed)
+            table.push("\n|")
+            for _ in 0..cells { table.push(" --- |") }
+            return (table, false)
+        }
+    }
+    (out, false)
+}
+
+/// A line without the markers of quotes and spaces in front.
+priv fn unquoted(line: str) -> str {
+    let t = line.trim()
+    while t.starts_with(">") { t = t[1..t.len()].trim() }
+    t
+}
+
+priv fn only(text: str, c: u8, less_than: u64) -> bool {
+    if text.len() >= less_than { return false }
+    for i in 0..text.len() {
+        if text.byte(i) != c { return false }
+    }
+    true
+}
+
+priv fn only_rule(text: str) -> bool {
+    for i in 0..text.len() {
+        let c = text.byte(i)
+        if c != '|' && c != '-' && c != ':' && c != ' ' { return false }
+    }
+    true
+}
+
+priv fn column_count(head: str) -> u64 {
+    let n: u64 = 0
+    for i in 0..head.len() {
+        if head.byte(i) == '|' && (i == 0 || head.byte(i - 1) != '\\') { n += 1 }
+    }
+    let cells = if head.ends_with("|") && n > 0 { n - 1 } else { n }
+    if cells > 40 { 40 } else { cells }
+}
+
+/// Closes what the last line has opened: a link, an image, code or bold.
+priv fn settle_line(line: str) -> str {
+    let shown = line.clone()
+    let open = last_of(shown, "[")
+    if open < shown.len() {
+        let rest = shown[open..shown.len()].clone()
+        let close = find(rest, "]", 0)
+        let half = close >= rest.len() || close + 1 >= rest.len() || (starts(rest, close + 1, "(") && !rest.contains(")"))
+        let task = rest == "[ ]" || rest == "[x]" || rest == "[X]"
+        if half && !task {
+            let image = open > 0 && shown.byte(open - 1) == '!'
+            let label = rest[1..lower_of(close, rest.len())].clone()
+            let before = shown[0..if image { open - 1 } else { open }].clone()
+            shown = if image { before } else { "$before$label" }
+        }
+    }
+    if count_of(shown, "`") % 2 == 1 { shown = if shown.ends_with("`") { shown[0..shown.len() - 1].clone() } else { "$shown`" } }
+    if count_of(shown, "**") % 2 == 1 { shown = if shown.ends_with("**") { shown[0..shown.len() - 2].clone() } else { "$shown**" } }
+    shown
+}
+
+priv fn last_of(text: str, needle: str) -> u64 {
+    let found = text.len()
+    let at = find(text, needle, 0)
+    while at < text.len() {
+        found = at
+        at = find(text, needle, at + 1)
+    }
+    found
+}
+
+priv fn count_of(text: str, needle: str) -> u64 {
+    let n: u64 = 0
+    let at = find(text, needle, 0)
+    while at < text.len() {
+        n += 1
+        at = find(text, needle, at + needle.len())
+    }
+    n
+}
