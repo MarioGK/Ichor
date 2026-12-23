@@ -114,7 +114,14 @@ pub fn World.thread_page(w: World, q: Req) -> Option<Page> needs { std.sys.Clock
 pub fn World.draw_thread_part(w: World, kind: str, id: str) -> Option<Drawn> needs { std.sys.Clock } {
     match kind {
         "turns" => .Some(Drawn { topic: "thread:$id", html: w.draw_turns(id, false) })
-        "head" => .Some(Drawn { topic: "thread:$id", html: w.draw_head(w.threads.rows.get_cloned(id)?) })
+        "head" => {
+            let t = w.threads.rows.get_cloned(id)?
+            let h = http.HtmlBuf.new()
+            h.safe(w.draw_head(t))
+            // Dispatch marks the head dirty. Messages queued before dispatch can now be steered.
+            if !t.queue.is_empty() { h.safe(w.draw_queue(t)) }
+            .Some(Drawn { topic: "thread:$id", html: h.finish() })
+        }
         "queue" => .Some(Drawn { topic: "thread:$id", html: w.draw_queue(w.threads.rows.get_cloned(id)?) })
         "turn" => {
             let t = w.turns.rows.get_cloned(id)?
@@ -175,7 +182,7 @@ priv fn World.draw_queue(w: World, t: Thread) -> http.SafeHtml {
     for q in t.queue {
         kit.div(mut h, "queued")
         kit.elem(mut h, "span", [("class", "grow")], q.text)
-        if !t.turn.is_empty() && q.files.is_empty() { kit.button(mut h, "queue.steer", "Send now", "", .Ghost, .Post("/t/${t.id}/steer/${q.id}")) }
+        if !t.turn.is_empty() && t.state != .Queued && q.files.is_empty() { kit.button(mut h, "queue.steer", "Send now", "", .Ghost, .Post("/t/${t.id}/steer/${q.id}")) }
         kit.button(mut h, "queue.drop", "Remove", "x", .Icon, .Post("/t/${t.id}/unqueue/${q.id}"))
         kit.end(mut h)
     }
@@ -195,10 +202,20 @@ priv fn World.turn_ids(w: World, thread: str) -> Vec<str> {
 
 priv fn World.draw_turns(w: World, thread: str, all: bool) -> http.SafeHtml needs { std.sys.Clock } {
     let h = http.HtmlBuf.with_capacity(65_536)
-    kit.open(mut h, "div", [("id", "turns"), ("class", "turns")])
     let ids = w.turn_ids(thread)
-    let from: u64 = if all || ids.len() <= RECENT { 0 } else { ids.len() - RECENT }
-    if from > 0 { kit.button(mut h, "thread.older", "Show $from older", "", .Ghost, .Go("/t/$thread?all=1")) }
+    let from: u64 = if ids.len() <= RECENT { 0 } else { ids.len() - RECENT }
+    // Reconnecting redraws #turns with the recent window. Keep expanded history outside that window.
+    if all && from > 0 {
+        kit.div(mut h, "turns history")
+        for i in 0..from { w.draw_turn(mut h, thread, ids[i]) }
+        kit.end(mut h)
+    }
+    kit.open(mut h, "div", [("id", "turns"), ("class", "turns")])
+    if from > 0 {
+        kit.open(mut h, "div", [("data-show", "!document.getElementById('turn-${ids[from - 1]}')")])
+        kit.button(mut h, "thread.older", "Show $from older", "", .Ghost, .Go("/t/$thread?all=1"))
+        kit.end(mut h)
+    }
     for i in from..ids.len() { w.draw_turn(mut h, thread, ids[i]) }
     kit.end(mut h)
     h.finish()
