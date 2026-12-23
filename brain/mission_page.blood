@@ -324,7 +324,8 @@ priv fn World.draw_mission_head(w: World, m: Mission) -> http.SafeHtml needs { s
     }
     kit.button(mut h, "mission.menu", "More", "more", .Icon, .Show("mission-menu"))
     kit.end(mut h)
-    kit.menu(mut h, "mission-menu")
+    // Like `kit.menu`, but a click also closes it. Otherwise it is still there after the dialog that it opened.
+    kit.open(mut h, "div", [("id", "mission-menu"), ("popover", "auto"), ("class", "menu"), ("role", "menu"), ("data-on:click", "el.hidePopover()")])
     kit.button(mut h, "mission.open-edit", "Edit", "edit", .Item, .Show("edit-mission"))
     kit.button(mut h, "mission.open-budget", "Budget", "gear", .Item, .Show("edit-budget"))
     if m.state != .Done && m.state != .Dropped { kit.button(mut h, "mission.stop", "Give up", "stop", .Item, .Sure { url: "/m/$id/stop", question: "Give up this mission? Everything that runs for it stops." }) }
@@ -800,6 +801,8 @@ priv fn World.task_act(mut w: World, m: Mission, q: Req) -> Reply needs { Change
             a.answered = at
             w.show_asking(a.thread)
             w.touch_asks(a.thread)
+            // The turn that asked can still be ending. Then the answer waits behind it, like a message in the thread.
+            if w.is_busy(a.thread) { w.say(a.thread, .Person, q.user, text, []) }
             w.after_ask(a)
         }
         _ => return .Missing

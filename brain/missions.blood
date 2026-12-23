@@ -80,6 +80,7 @@ pub fn World.touch_mission(mut w: World, mission: str) {
     for t in w.tasks_of(mission) { w.touch("mtask:${t.id}") }
     w.touch("missions")
     w.touch("side")
+    if w.missions.find(mission) is .Some(m) { if !m.bot.is_empty() { w.touch("bot:${m.bot}") } }
 }
 
 pub fn World.is_busy(w: World, thread: str) -> bool {
@@ -94,7 +95,7 @@ priv fn World.open_ask(w: World, thread: str) -> str {
 }
 
 /// The newest turn of a thread.
-priv fn World.last_turn(w: World, thread: str) -> Option<Turn> {
+pub fn World.last_turn(w: World, thread: str) -> Option<Turn> {
     let ids = w.by_thread.get_view(thread)?
     let i = ids.len()
     while i > 0 {
@@ -331,7 +332,7 @@ priv fn World.start_task(mut w: World, m: Mission, t: Task) needs { Change } {
     if !same {
         let n = NewThread {
             title: "${t.n}. ${t.title}", bot: t.bot.clone(), agent: t.agent.clone(), project: m.project.clone(), task: t.id.clone(),
-            folder: if m.project.is_empty() { m.id.clone() } else { "" },
+            parent: m.thread.clone(), folder: if m.project.is_empty() { m.id.clone() } else { "" },
         }
         if w.agents.find(t.agent) is .Some(a) { n.bot = a.bot.clone() }
         if n.bot.is_empty() {
@@ -359,6 +360,9 @@ priv fn World.start_task(mut w: World, m: Mission, t: Task) needs { Change } {
     w.say(thread, .Noe, "", text, [])
 }
 
+/// Whether a bot itself works here, in its own repository and not in the folder or project of the mission.
+pub fn is_at_home(t: Thread) -> bool { !t.bot.is_empty() && t.agent.is_empty() }
+
 /// The task as its worker reads it: what to do, when it is done, what the mission is for, and what is there already.
 priv fn World.task_text(w: World, t: Task) -> str {
     let s = "**Task ${t.n}: ${t.title}**"
@@ -371,7 +375,7 @@ priv fn World.task_text(w: World, t: Task) -> str {
         if o.state != .Done || !t.after.contains(o.id) { continue }
         before.push("\n- Task ${o.n}, ${o.title}: ${o.summary}")
         if !m.project.is_empty() {
-            if w.threads.find(o.thread) is .Some(x) { if !x.branch.is_empty() { before.push(" Its work is on the branch `${x.branch}` of this repository. Merge that branch before you start.") } }
+            if w.threads.find(o.thread) is .Some(x) { if !x.branch.is_empty() && !is_at_home(x) { before.push(" Its work is on the branch `${x.branch}` of this repository. Merge that branch before you start.") } }
         }
         for e in o.evidence { if !e.link.is_empty() { before.push(" ${e.link}") } }
     }
@@ -578,7 +582,7 @@ pub fn World.end_mission(mut w: World, id: str, by: str, report: str) needs { Ch
 
 /// All work of a mission stays on one worker, so that a task finds the files and branches of the tasks before it.
 pub fn World.mission_host(w: World, t: Thread) -> Option<str> {
-    if t.agent.is_empty() && !t.bot.is_empty() { return .None }
+    if is_at_home(t) { return .None }
     let m = w.mission_of(t)?
     let threads: Vec<str> = [m.thread.clone()]
     for k in w.tasks_of(m.id) { threads.push(k.thread.clone()) }

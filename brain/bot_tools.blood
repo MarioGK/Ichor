@@ -38,6 +38,7 @@ pub struct StartThread {
 pub struct StartMission {
     @kit.Args(about: "The whole goal: context, limits, and how to tell that it is reached. The new conversation sees nothing else of this one.", required: true) pub goal: str = "",
     @kit.Args(about: "Id or name of the project to work in") pub project: str = "",
+    @kit.Args(about: "provider/model that checks the results. Leave it out unless somebody asked for one.") pub checker: str = "",
 }
 
 @derive(std.Json, kit.Args)
@@ -154,9 +155,10 @@ priv fn World.start_thread(mut w: World, by: Caller, a: StartThread) -> Result<s
 priv fn World.begin_mission(mut w: World, by: Caller, a: StartMission) -> Result<str, str> needs { Change } {
     let bot = by.thread.bot.clone()
     if a.goal.trim().is_empty() { return .Err("The goal is empty.") }
-    if w.mission_of(by.thread) is .Some(m) { return .Err("This conversation already leads the mission ${m.title}. Add tasks to it instead.") }
+    if w.mission_of(by.thread) is .Some(m) { return .Err(if by.thread.task.is_empty() { "This conversation already leads the mission ${m.title}. Add tasks to it instead." } else { "This conversation works on a task of the mission ${m.title}. Finish the task here." }) }
     let project = w.project_or_error(bot, a.project)?
-    let id = w.start_mission(bot, NewMission { goal: a.goal.trim().clone(), bot: bot.clone(), project, asked_in: by.thread.id.clone() })
+    if !a.checker.trim().is_empty() { let _ = w.model_named(a.checker)? }
+    let id = w.start_mission(bot, NewMission { goal: a.goal.trim().clone(), bot: bot.clone(), project, checker: a.checker.trim(), asked_in: by.thread.id.clone() })
     .Ok("The mission runs: [open it](/m/$id). Its report arrives here as a message. End your turn, or go on with something else.")
 }
 
