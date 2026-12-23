@@ -547,6 +547,19 @@ pub fn Browser.choose(mut b: Browser, control: str, option: str) needs { Drive }
     b.check()?
 }
 
+/// Sets a time field to a time such as "07:30". Its parts and their order depend on the language of the browser, so keys
+/// are no reliable way to fill it in.
+pub fn Browser.set_time(mut b: Browser, control: str, time: str) needs { Drive } fails { Fault } {
+    let _ = b.reach(control, "")?
+    b.begin(control, "")?
+    let _ = b.ask("(e => { e.value = ${quoted(time)}; for (const t of ['input', 'change']) e.dispatchEvent(new Event(t, { bubbles: true })) })(document.querySelector('[data-c=' + CSS.escape(${quoted(control)}) + ']'))")?
+    let now = b.field(control)?
+    if now.value != time { fail Fault.Wrong("$control has the value \"${now.value}\" and not \"$time\"") }
+    b.typed_into(control, now.sent)?
+    b.settle()?
+    b.check()?
+}
+
 /// Presses a key such as "Enter", "Escape" or "Control+k" where the focus is.
 pub fn Browser.press(mut b: Browser, name: str) needs { Drive } fails { Fault } {
     b.drain()?

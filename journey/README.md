@@ -16,6 +16,7 @@ clean up: the database stays until a later run deletes it.
 |---|---|
 | Chromium or Chrome | `CHROME`, then the Playwright folder, then the usual places |
 | Caddy, `blood`, `git` | `PATH` |
+| `age` and `age-keygen` | `PATH`. Without them the steps with secrets are reported as missing |
 | The TerraScale key | `~/.config/noe/terrascale.header` |
 | Sign-ins of the providers | Your home folder. They are only read, and the copy has no refresh token |
 
@@ -44,10 +45,12 @@ A step ends when the next one starts. If it fails, the rest of the feature is le
 - `click` wants any change: an address, the page outside the control, a request or a dialog. `click_for` wants the one
   you name: `Page`, `Text`, `Gone` or `Sends`. Prefer it.
 - There are no pauses. Every function waits for its condition, up to a limit.
+- `fill`, `choose` and `set_time` change a field. It counts as used once a request carries it or the page reacts.
 - `look` checks the page at 1280 and 390 pixels and takes the pictures. Call it once for each page, menu and dialog.
 - `allow_status(404)` permits one status that a step causes on purpose.
 - `w.model(.Claude)?` gives the cheap model of a provider, or reports the step as missing.
-- `w.restart_brain()?` restarts the brain on the same port.
+- `w.restart_brain()?` restarts the brain on the same port. `w.stop_brain()?` leaves it off until `w.start_brain()?`.
+- `w.places_with(text)?` finds a text in the log, the journal and the database, for what must never be there.
 
 ## What fails
 

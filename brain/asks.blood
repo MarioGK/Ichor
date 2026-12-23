@@ -97,7 +97,9 @@ priv fn World.ask_card(w: World, mut h: http.HtmlBuf, a: Ask, linked: bool) {
         answer_form(mut h, "/asks/${a.id}/answer", "text", "text", "asks.text", "Your answer", "asks.send", "Answer")
     } else {
         kit.say(mut h, "plain", a.question)
-        kit.say(mut h, "muted small", "Saved as ${a.secret}. The model sees the name, never the value.")
+        let owner = match w.threads.find(a.thread) { .Some(t) => t.bot.clone(), .None => "" }
+        let shared = if w.bots.has(owner) { "" } else { " Every conversation may use it." }
+        kit.say(mut h, "muted small", "Saved as ${a.secret}. The model sees the name, never the value.$shared")
         kit.open(mut h, "form", [("class", "stack"), ("data-on:submit__prevent", "@post('/asks/${a.id}/secret', {contentType: 'form'}); evt.target.querySelector('[name=value]').value = ''")])
         kit.div(mut h, "line")
         kit.open(mut h, "input", [("type", "password"), ("name", "value"), ("data-c", "asks.secret"), ("aria-label", "Value of ${a.secret}"), ("placeholder", "Value of ${a.secret}"), ("autocomplete", "off"), ("required", ""), ("class", "grow")])
@@ -161,6 +163,8 @@ pub fn World.asks_act(mut w: World, q: Req) -> Reply needs { Change } {
     let id = q.at(1)
     let .Some(a) = w.asks.rows.get_cloned(id) else { return .Missing }
     if a.answered != 0 { return .Say("This question is already answered.") }
+    // A value for the vault must not end up in the conversation.
+    if !a.secret.is_empty() && (q.at(2) == "answer" || q.at(2) == "pick") { return .Missing }
     match q.at(2) {
         "answer" => {
             let text = q.field("text").trim()
@@ -203,7 +207,8 @@ priv fn World.answer_ask(mut w: World, move a: Ask, user: str, text: str) -> Rep
     a.answered = now()
     w.asks.put(a.clone())
     w.touch_asks(a.thread)
-    if !a.thread.is_empty() { w.say(a.thread, .Person, user, text, []) }
+    // The question goes along: there may be several, and the card with it is gone now.
+    if !a.thread.is_empty() { w.say(a.thread, .Person, user, "${quoted(a.question)}\n\n$text", []) }
     w.after_ask(a)
     .Done
 }

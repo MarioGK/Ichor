@@ -21,6 +21,9 @@ pub struct World {
     priv api: str = "",
     /// Whether the database exists, so that it has to be deleted.
     priv made: bool = false,
+    /// The key of the vault and the folder with the program `age`. Empty when it is not installed.
+    priv age_key: str = "",
+    priv age_folder: str = "",
     priv bots_token: str,
     priv workers_token: str,
     /// Settings for Claude Code when this machine reaches it through a gateway instead of its own sign-in.
@@ -236,6 +239,14 @@ pub fn World.start_brain(mut w: World) needs { Drive } fails { Fault } {
         // Nobody signs in through TerraScale here, so there is no client for it.
         "NOE_OAUTH_FILE=${w.folder}/no-oauth.json",
     ] { env.push(line.clone()) }
+    w.make_age_key()?
+    if !w.age_key.is_empty() {
+        env.push("NOE_AGE_KEY_FILE=${w.age_key}")
+        // A shim of a version manager would not work in the home folder of the brain.
+        let path = std.sys.Env.var("PATH") ?? ""
+        env.retain({ e => !e.starts_with("PATH=") })
+        env.push("PATH=${w.age_folder}:$path")
+    }
     make_folder("${w.folder}/brain/data")?
     let brain = Program.start("The brain", here("out/journey/bin/noe-brain")?, [], move env, w.folder, "${w.folder}/brain.log")?
     let ready = try brain.wait_for_port(port.to_u16(), READY_MS)
@@ -245,8 +256,58 @@ pub fn World.start_brain(mut w: World) needs { Drive } fails { Fault } {
 
 /// Ends the brain and starts it again on the same port, for example in the middle of a turn.
 pub fn World.restart_brain(mut w: World) needs { Drive } fails { Fault } {
-    stop(std.mem.replace(mut w.brain, .None))
+    w.stop_brain()?
     w.start_brain()?
+}
+
+/// Ends the brain. The agents go on, and `start_brain` brings it back on the same port. The log is kept, because the
+/// next start begins a new one.
+pub fn World.stop_brain(mut w: World) needs { Drive } fails { Fault } {
+    stop(std.mem.replace(mut w.brain, .None))
+    let logs = "${std.sys.Fs.read_text("${w.folder}/brain-before.log") ?? ""}${std.sys.Fs.read_text("${w.folder}/brain.log") ?? ""}"
+    w.write("brain-before.log", logs)?
+}
+
+/// Makes the key of the vault once. Without `age` the brain runs too, but it refuses secrets.
+priv fn World.make_age_key(mut w: World) needs { Drive } fails { Fault } {
+    if !w.age_key.is_empty() { return }
+    let home = std.sys.Env.var("HOME") ?? ""
+    let file = find_program("", ["age-keygen"], ["$home/.local/share/mise/installs/age/*/age/age-keygen", "/opt/homebrew/bin/age-keygen", "/usr/local/bin/age-keygen"]) ?? return
+    let c = std.sys.command(file)
+    c.args = ["-o", "${w.folder}/age.key"]
+    let out = std.sys.Process.run_status(c) catch { e => fail Fault.Wrong("age-keygen cannot be started: $e") }
+    if !(out.status is .Code(0)) { fail Fault.Wrong("age-keygen made no key: ${out.stderr}") }
+    w.age_folder = std.path.parent(file) ?? ""
+    w.age_key = "${w.folder}/age.key"
+}
+
+/// For steps with secrets. Without `age` they are reported as missing.
+pub fn World.vault(w: World) fails { Fault } {
+    if w.age_key.is_empty() { fail Fault.Missing("age is not installed on this machine") }
+}
+
+/// The documents of a collection as TerraScale has them.
+pub fn World.documents(w: World, collection: str) -> Vec<str> needs { Drive } fails { Fault } {
+    let key = w.key()?
+    provide { http.LiteralLookup, std.sys.TlsRoots.Empty } {
+        provide { http.ClientFetch(LOCAL) } {
+            provide { store.TerraScale(store.Config { url: w.api.clone(), key: key.clone(), database: w.database.clone(), folder: "${w.folder}/seed" }) } {
+                store.Db.rows(collection) catch { store.DbError { status, message } => fail Fault.Wrong("TerraScale answered $status: $message") }
+            }
+        }
+    }
+}
+
+/// Where a text can be read in what Noe wrote down: its log, its journal and its database.
+pub fn World.places_with(w: World, text: str) -> Vec<str> needs { Drive } fails { Fault } {
+    let found: Vec<str> = []
+    for file in ["brain.log", "brain-before.log", "brain/data/db/journal.jsonl"] {
+        if (std.sys.Fs.read_text("${w.folder}/$file") ?? "").contains(text) { found.push(file.clone()) }
+    }
+    for c in brain.COLLECTIONS {
+        if w.documents(c)?.any({ d => d.contains(text) }) { found.push("the collection $c") }
+    }
+    found
 }
 
 priv fn World.start_agent(w: World, role: str, token: str) -> Program needs { Drive } fails { Fault } {

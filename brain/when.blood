@@ -2,10 +2,16 @@
 /// read files.
 namespace brain
 
-/// Every zone that the system knows. `UTC` always works, also without the files.
-pub fn load_zones(dir: str) -> Map<str, time.TimeZone> needs { std.sys.Fs } {
+/// Every zone that the system knows. `UTC` always works, also without the files. An empty `folder` takes the first of the
+/// usual places: NixOS has its zones in `/etc`.
+pub fn load_zones(folder: str) -> Map<str, time.TimeZone> needs { std.sys.Fs } {
     let out: Map<str, time.TimeZone> = Map.new()
     out.insert("UTC", time.TimeZone.utc())
+    let dir = folder.clone()
+    for place in [time.DEFAULT_ZONEINFO_DIR, "/etc/zoneinfo"] {
+        if dir.is_empty() && (std.sys.Fs.exists("$place/zone.tab") ?? false) { dir = place.clone() }
+    }
+    if dir.is_empty() { return out }
     for table in ["zone.tab", "zone1970.tab"] {
         let text = std.sys.Fs.read_text("$dir/$table") ?? ""
         for line in text.lines() {
@@ -123,6 +129,12 @@ pub fn World.next_run(w: World, cron: str, zone: str, after: u64) -> Option<u64>
         if best != 0 { return .Some(best.to_u64() * 1000) }
     }
     .None
+}
+
+/// The zone of the settings, or UTC when nobody knows that zone, so that no routine and no tidy-up stops because of it.
+pub fn World.own_zone(w: World) -> str {
+    let zone = w.setting().zone
+    if w.zones.contains(zone) { zone } else { "UTC" }
 }
 
 /// The date and time on a clock in this zone.

@@ -1,7 +1,7 @@
 # The three containers of Noe on beta: builder, brain and bots. See docs/deploy.md.
 FROM docker.io/library/debian:trixie-slim AS base
-# A stalled download starts again instead of waiting for minutes.
-RUN printf 'Acquire::Retries "10";\nAcquire::http::Timeout "8";\nAcquire::http::Pipeline-Depth "0";\n' > /etc/apt/apt.conf.d/90-stalls
+# The mirror in Brazil is a hundred times faster on beta. A stalled download starts again instead of waiting for minutes.
+RUN sed -i 's,http://deb.debian.org/debian$,http://ftp.br.debian.org/debian,' /etc/apt/sources.list.d/debian.sources && printf 'Acquire::Retries "10";\nAcquire::http::Timeout "8";\nAcquire::http::Pipeline-Depth "0";\n' > /etc/apt/apt.conf.d/90-stalls
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl git jq procps tini tzdata xz-utils && rm -rf /var/lib/apt/lists/*
 RUN set -eu; cd /tmp; \
     curl -fsSL --retry 5 --retry-all-errors --speed-limit 100000 --speed-time 10 https://github.com/caddyserver/caddy/releases/download/v2.11.9/caddy_2.11.9_linux_arm64.tar.gz -o caddy.tgz; \
