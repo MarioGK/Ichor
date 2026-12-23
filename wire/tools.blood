@@ -1,0 +1,246 @@
+/// MCP servers and skills: what the brain and the agents both know about them.
+namespace wire
+
+/// One call to an MCP server that is a command. It runs on the server that runs the turn. Without a tool it lists them.
+@derive(std.Json)
+pub struct LocalCall {
+    pub server: str,
+    pub tool: str = "",
+    /// The arguments of the tool as JSON.
+    pub input: str = "{}",
+    pub command: str,
+    pub args: Vec<str> = [],
+    pub env: Vec<Pair> = [],
+    /// Variables of the turn that this server does not get.
+    pub hide: Vec<str> = [],
+}
+
+/// A tool as its server describes it. `schema` is the JSON schema of its arguments.
+@derive(std.Json, std.Eq)
+pub struct ToolInfo { pub name: str, pub about: str = "", pub schema: str = "" }
+
+/// A skill that applies to a turn. The files come from `GET /agent/skill`, once for each `hash`.
+@derive(std.Json, std.Eq)
+pub struct SkillRef { pub id: str, pub name: str, pub hash: str }
+
+/// A file of a skill. `data` is base64, `run` marks a program.
+@derive(std.Json, std.Eq)
+pub struct SkillFile { pub path: str, pub data: str = "", pub run: bool = false }
+
+/// What a server found: one skill with its files, or several to choose from.
+@derive(std.Json)
+pub struct SkillPack { pub commit: str = "", pub folder: str = "", pub files: Vec<SkillFile> = [], pub others: Vec<SkillSpot> = [] }
+@derive(std.Json, std.Eq)
+pub struct SkillSpot { pub folder: str, pub name: str = "", pub about: str = "" }
+
+pub const SKILL_FILES: u64 = 200
+pub const SKILL_BYTES: u64 = 2_000_000
+
+// --- Names ---
+
+/// The name under which a model sees a tool of an MCP server. The name of a server has no `_`, so two servers never
+/// meet, and the tools of Noe have no `__`. Providers put their own words in front and allow 64 characters in all.
+pub fn tool_label(server: str, tool: str) -> str {
+    let clean = std.bytes.Bytes.new()
+    for i in 0..tool.len() { clean.push_byte(if is_name_byte(tool.byte(i)) { tool.byte(i) } else { '_' }) }
+    let name = clean.to_str() ?? ""
+    let room: u64 = if server.len() < 40 { 48 - server.len() } else { 8 }
+    if name == tool && name.len() <= room { return "${server}__${name}" }
+    // What had to be changed gets a mark of its own, so that two names never become one.
+    let sum = std.crypto.sha256(tool)
+    let mark = std.bytes.Bytes.new()
+    for i in 0..3 { mark.push_hex(sum[i].to_u64(), 2, .Lower) }
+    let keep = std.num.min(name.len(), room - 7)
+    "${server}__${name[0..keep]}_${mark.to_str() ?? ""}"
+}
+
+priv fn is_name_byte(b: u8) -> bool { (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '_' || b == '-' }
+
+/// Small letters, digits and single dashes: the name of a skill and of its folder, and of an MCP server.
+pub fn is_plain_name(name: str, most: u64) -> bool {
+    if name.is_empty() || name.len() > most || name.starts_with("-") || name.ends_with("-") || name.contains("--") { return false }
+    for i in 0..name.len() {
+        let b = name.byte(i)
+        if !((b >= 'a' && b <= 'z') || (b >= '0' && b <= '9') || b == '-') { return false }
+    }
+    true
+}
+
+/// The nearest name of that kind, or nothing.
+pub fn plain_name(text: str, most: u64) -> str {
+    let out = std.bytes.Bytes.new()
+    let low = std.text.ascii_lower_str(text.trim())
+    let gap = false
+    for i in 0..low.len() {
+        let b = low.byte(i)
+        if (b >= 'a' && b <= 'z') || (b >= '0' && b <= '9') {
+            if gap && out.len() > 0 && out.len() + 1 < most { out.push_byte('-') }
+            gap = false
+            if out.len() < most { out.push_byte(b) }
+        } else { gap = true }
+    }
+    out.to_str() ?? ""
+}
+
+/// Whether a path of a file in a skill stays inside of its folder.
+pub fn is_skill_path(path: str) -> bool {
+    if path.is_empty() || path.len() > 300 || path.starts_with("/") || path.contains("\\") { return false }
+    for i in 0..path.len() { if path.byte(i) < 32 || path.byte(i) == 127 { return false } }
+    for part in path.split("/") { if part.is_empty() || part == "." || part == ".." || std.text.ascii_lower_str(part) == ".git" { return false } }
+    true
+}
+
+/// The name and the description at the top of a `SKILL.md`.
+pub fn skill_head(text: str) -> (str, str) {
+    let lines = text.replace("\r\n", "\n").split("\n")
+    if lines.is_empty() || lines[0].trim() != "---" { return ("", "") }
+    let head: Vec<str> = []
+    for i in 1..lines.len() {
+        if lines[i].trim() == "---" { return (head_value(head, "name"), head_value(head, "description")) }
+        head.push(lines[i].clone())
+    }
+    ("", "")
+}
+
+/// One value of the head: on its line, in quotes, or on the indented lines below.
+priv fn head_value(head: Vec<str>, key: str) -> str {
+    for i in 0..head.len() {
+        if !head[i].starts_with("$key:") { continue }
+        let first = head[i][key.len() + 1..head[i].len()].trim()
+        if first.starts_with(">") || first.starts_with("|") { first = "" }
+        let words: Vec<str> = []
+        if !first.is_empty() { words.push(first.clone()) }
+        for k in i + 1..head.len() {
+            if !head[k].starts_with(" ") && !head[k].starts_with("\t") && !head[k].trim().is_empty() { break }
+            if !head[k].trim().is_empty() { words.push(head[k].trim()) }
+        }
+        let all = std.text.join(words, " ")
+        for quote in ["\"", "'"] {
+            if all.len() >= 2 && all.starts_with(quote) && all.ends_with(quote) {
+                let inner = all[1..all.len() - 1].clone()
+                return if quote == "'" { inner.replace("''", "'") } else { inner.replace("\\\"", "\"").replace("\\\\", "\\") }
+            }
+        }
+        return all
+    }
+    ""
+}
+
+// --- MCP messages ---
+
+pub const MCP_VERSION: str = "2025-06-18"
+
+pub fn mcp_request(id: u64, method: str, params: str) -> str { "{\"jsonrpc\":\"2.0\",\"id\":$id,\"method\":${std.json.encode(method)},\"params\":$params}" }
+pub fn mcp_notice(method: str) -> str { "{\"jsonrpc\":\"2.0\",\"method\":${std.json.encode(method)}}" }
+/// The first thing that a client says.
+pub fn mcp_hello() -> str { "{\"protocolVersion\":\"$MCP_VERSION\",\"capabilities\":{},\"clientInfo\":{\"name\":\"noe\",\"title\":\"Noe\",\"version\":\"1\"}}" }
+/// What to send for a call of a tool. `input` is JSON.
+pub fn mcp_tool_params(tool: str, input: str) -> str { "{\"name\":${std.json.encode(tool)},\"arguments\":${if input.trim().is_empty() { "{}" } else { input.clone() }}}" }
+
+/// The answer to the request `id`: its result as JSON, or what the server complained about. Nothing when `text` is
+/// something else, such as a notice.
+pub fn mcp_answer(text: str, id: u64) -> Option<Result<str, str>> {
+    let v = std.json.Value.parse(text) catch { _ => return .None }
+    // Older servers may put several messages into one list.
+    let many = v.is_array()
+    for i in 0..(if many { v.len() } else { 1 }) {
+        let one = if many { v.at(i) ?? .Null } else { v.clone() }
+        if !(one.get("method") ?? .Null).is_null() { continue }
+        let its = one.get("id") ?? .Null
+        let error = one.get("error") ?? .Null
+        // A request that could not even be read is answered without its id.
+        if its.as_u64() != .Some(id) && !(its.is_null() && !error.is_null()) { continue }
+        if !error.is_null() { return .Some(.Err((error.get("message") ?? .Null).as_str() ?? error.encode())) }
+        return .Some(.Ok((one.get("result") ?? .Null).encode()))
+    }
+    .None
+}
+
+/// The answer that a server expects to a question of its own, or nothing. Noe offers it nothing but signs of life.
+pub fn mcp_reply(text: str) -> str {
+    let v = std.json.Value.parse(text) catch { _ => return "" }
+    let method = (v.get("method") ?? .Null).as_str() ?? ""
+    let id = v.get("id") ?? .Null
+    if method.is_empty() || id.is_null() { return "" }
+    if method == "ping" { return "{\"jsonrpc\":\"2.0\",\"id\":${id.encode()},\"result\":{}}" }
+    "{\"jsonrpc\":\"2.0\",\"id\":${id.encode()},\"error\":{\"code\":-32601,\"message\":\"Noe does not offer this.\"}}"
+}
+
+pub const TOOLS_MOST: u64 = 200
+
+/// Adds the tools of one page of `tools/list` and returns where the next page starts.
+pub fn mcp_tools(result: str, mut out: Vec<ToolInfo>) -> str {
+    let v = std.json.Value.parse(result) catch { _ => return "" }
+    let list = v.get("tools") ?? .Null
+    for i in 0..(if list.is_array() { list.len() } else { 0 }) {
+        let t = list.at(i) ?? .Null
+        let name = (t.get("name") ?? .Null).as_str() ?? ""
+        if name.is_empty() || name.len() > 200 || out.len() >= TOOLS_MOST { continue }
+        let schema = t.get("inputSchema") ?? .Null
+        let about = (t.get("description") ?? .Null).as_str() ?? ((t.get("title") ?? .Null).as_str() ?? "")
+        out.push(ToolInfo { name, about: cut_text(about, 4000), schema: if schema.is_object() { schema.encode() } else { "{\"type\":\"object\",\"properties\":{}}" } })
+    }
+    if out.len() >= TOOLS_MOST { return "" }
+    (v.get("nextCursor") ?? .Null).as_str() ?? ""
+}
+
+/// Text of one result that a model gets at most, and pictures in base64.
+pub const RESULT_TEXT: u64 = 40_000
+priv const RESULT_PICTURES: u64 = 6_000_000
+
+/// The result of a call as a model may see it. What is too long is cut, and the text says so.
+pub fn mcp_called(result: str) -> Called {
+    let v = std.json.Value.parse(result) catch { _ => return Called { text: "The server sent an answer that cannot be read.", failed: true } }
+    let failed = (v.get("isError") ?? .Null).as_bool() ?? false
+    let list = v.get("content") ?? .Null
+    let text = ""
+    let missing: u64 = 0
+    let pictures: u64 = 0
+    let blocks: Vec<str> = []
+    for i in 0..(if list.is_array() { list.len() } else { 0 }) {
+        let b = list.at(i) ?? .Null
+        let said = match (b.get("type") ?? .Null).as_str() ?? "" {
+            "text" => (b.get("text") ?? .Null).as_str() ?? ""
+            "image" | "audio" => {
+                let size = ((b.get("data") ?? .Null).as_str() ?? "").len()
+                if pictures + size <= RESULT_PICTURES {
+                    pictures += size
+                    blocks.push(b.encode())
+                    ""
+                } else { "[A file was left out, because it is too large.]" }
+            }
+            "resource" => {
+                let r = b.get("resource") ?? .Null
+                (r.get("text") ?? .Null).as_str() ?? "[A file that is not text: ${(r.get("uri") ?? .Null).as_str() ?? ""}]"
+            }
+            "resource_link" => "${(b.get("name") ?? .Null).as_str() ?? "Link"}: ${(b.get("uri") ?? .Null).as_str() ?? ""}"
+            _ => ""
+        }
+        if said.is_empty() { continue }
+        if !text.is_empty() { text.push("\n") }
+        let room = if text.len() < RESULT_TEXT { RESULT_TEXT - text.len() } else { 0 }
+        if said.len() > room {
+            let end = said.floor_char_boundary(room)
+            text.push(said[0..end])
+            missing += said.len() - end
+        } else { text.push(said) }
+    }
+    let whole = v.get("structuredContent") ?? .Null
+    if text.is_empty() && blocks.is_empty() && !whole.is_null() {
+        let all = whole.encode()
+        text = cut_text(all, RESULT_TEXT)
+        missing = all.len() - std.num.min(all.len(), text.len())
+    }
+    if missing > 0 { text.push("\n[Cut here. $missing more bytes are not shown. Ask for less, for example with a filter or one page.]") }
+    if text.is_empty() && blocks.is_empty() { text = "Done. The server sent nothing back." }
+    if blocks.is_empty() { return Called { text, failed } }
+    let content = ""
+    if !text.is_empty() { content = "{\"type\":\"text\",\"text\":${std.json.encode(text)}}," }
+    Called { text, failed, content: "[$content${std.text.join(blocks, ",")}]" }
+}
+
+/// At most `limit` bytes, cut between two characters.
+pub fn cut_text(text: str, limit: u64) -> str {
+    if text.len() <= limit { return text.clone() }
+    text[0..text.floor_char_boundary(limit)].clone()
+}

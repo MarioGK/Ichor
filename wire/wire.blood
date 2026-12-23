@@ -65,6 +65,8 @@ pub struct Turn {
     pub images: Vec<Attachment> = [],
     /// Message for the commit after a turn in the repository of a bot.
     pub commit: str = "",
+    /// The skills that apply to it.
+    pub skills: Vec<SkillRef> = [],
 }
 
 @derive(std.Json, std.Eq)
@@ -101,6 +103,11 @@ pub enum Question {
     Run { command: str, seconds: u64 = 120 },
     /// Files whose text or name contains `text`. The answer is `Vec<Hit>`.
     Search { text: str },
+    /// A skill from the Git repository at `url`, or from a folder of this place when `url` is empty. The answer is
+    /// `SkillPack`.
+    Skill { url: str = "", branch: str = "", folder: str = "" },
+    /// The tools of an MCP server that is a command. The answer is `Vec<ToolInfo>`.
+    Tools { call: LocalCall },
 }
 
 @derive(std.Json, std.Eq)
@@ -222,4 +229,13 @@ pub struct Kept { pub n: u64 }
 @derive(std.Json)
 pub struct Call { pub name: str, pub args: str = "{}" }
 @derive(std.Json)
-pub struct Called { pub text: str, pub failed: bool = false }
+pub struct Called {
+    pub text: str,
+    pub failed: bool = false,
+    /// The blocks of an MCP result as JSON, when it is more than text.
+    pub content: str = "",
+    /// The answer takes longer. Ask for it with `GET /agent/call?id=`.
+    pub wait: str = "",
+    /// The agent makes this call itself, beside the turn.
+    pub run: Option<LocalCall> = Option.None,
+}

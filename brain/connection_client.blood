@@ -1,0 +1,400 @@
+/// Speaks MCP with servers that have an address. The program `curl` opens the connections, because Blood's TLS is not
+/// audited. Everything that it needs goes to its input, so no token is ever on a command line.
+///
+/// Nothing in this file holds the lock of the world while it waits.
+namespace brain
+
+/// Whether Noe is stopping. A call can take minutes, and nobody should wait for it then.
+pub shareable service Halting { fn halting() -> bool }
+pub layer HaltWhen(stop: std.sync.Atomic<bool>): Halting { fn halting() -> bool { stop.load(.Relaxed) } }
+
+/// What a request to another server needs.
+pub bundle Outside = { std.sys.Process, std.sys.Clock, Halting }
+
+/// A conversation with a server.
+pub struct McpPlace {
+    pub url: str,
+    pub headers: Vec<(str, str)> = [],
+    pub sse: bool = false,
+    /// What the server gave at the start. Empty before.
+    pub session: str = "",
+    pub version: str = "",
+    pub token: str = "",
+}
+
+pub enum McpFault {
+    /// It wants a sign-in. The text is what it wrote about that.
+    Locked(str),
+    /// The conversation is over. A new one may work.
+    Gone,
+    Broken(str),
+}
+
+priv const CONNECT_MS: u64 = 15_000
+priv const TEST_MS: u64 = 40_000
+priv const TOOL_MS: u64 = 540_000
+priv const ANSWER_BYTES: u64 = 20_000_000
+
+/// One request.
+pub struct CurlAsk { pub url: str, pub post: bool = true, pub headers: Vec<(str, str)> = [], pub body: str = "", pub limit_ms: u64 = 30_000 }
+
+/// A request that runs. The head arrives first, then the body in pieces.
+priv struct Curl {
+    child: std.sys.IoChild,
+    came: std.bytes.Bytes,
+    status: u64 = 0,
+    headers: Vec<(str, str)> = [],
+    /// Where the part of the body starts that nobody has read yet.
+    at: u64 = 0,
+    over: bool = false,
+    end: u64,
+}
+
+/// A whole answer.
+pub struct CurlAnswer { pub status: u64, pub headers: Vec<(str, str)>, pub body: str }
+
+pub fn header_in(headers: Vec<(str, str)>, name: str) -> str {
+    for h in headers { if h.0 == name { return h.1.clone() } }
+    ""
+}
+
+/// A value inside quotes in the settings of curl.
+priv fn curl_text(text: str) -> str { text.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", "\\n").replace("\r", "\\r").replace("\t", "\\t") }
+
+priv fn curl_start(ask: CurlAsk) -> Result<Curl, str> needs { Outside } {
+    let cmd = std.sys.command("curl")
+    // Without `-q` curl would read settings from the home folder.
+    cmd.args = ["-q", "-K", "-"]
+    let options = std.sys.SpawnOptions.piped()
+    options.stderr = .Null
+    let child = std.sys.spawn_io(cmd, options) catch { _ => return .Err("The program curl is not installed beside the brain.") }
+    let set = "url = \"${curl_text(ask.url)}\"\ngloboff\nsilent\nno-buffer\ninclude\nproto = \"=http,https\"\nconnect-timeout = ${CONNECT_MS / 1000}\nmax-time = ${ask.limit_ms / 1000 + 1}\nuser-agent = \"Noe\"\nheader = \"Expect:\"\n"
+    for h in ask.headers { set.push("header = \"${curl_text("${h.0}: ${h.1}")}\"\n") }
+    if ask.post { set.push("request = \"POST\"\ndata-binary = \"${curl_text(ask.body)}\"\n") }
+    let wrote = try child.write_all(std.bytes.of_str(set).view_of())
+    child.close_stdin()
+    let c = Curl { child, came: std.bytes.Bytes.new(), end: std.sys.Clock.now() + ask.limit_ms * 1_000_000 }
+    if wrote.is_err() || !c.head() {
+        let why = c.reason()
+        c.stop()
+        return .Err(why)
+    }
+    .Ok(move c)
+}
+
+priv fn Curl.stop(move c: Curl) needs { std.sys.Process } {
+    let Curl { child, .. } = move c
+    std.sys.IoChild.abort(move child)
+}
+
+/// Why there is no answer, in words for a person.
+priv fn Curl.reason(mut c: Curl) -> str needs { std.sys.Clock, Halting } {
+    if std.sys.Clock.now() >= c.end { return "The server did not answer in time." }
+    match c.child.wait_within(2_000_000_000) ?? .None {
+        .Some(.Code { code: 6 }) => "There is no server with this name."
+        .Some(.Code { code: 7 }) => "Nothing answers at this address."
+        .Some(.Code { code: 28 }) => "The server did not answer in time."
+        .Some(.Code { code: 35 }) | .Some(.Code { code: 60 }) => "The certificate of the server is not valid."
+        _ => "The server ended the connection."
+    }
+}
+
+/// Reads more. Returns false when nothing more comes.
+priv fn Curl.more(mut c: Curl) -> bool needs { std.sys.Clock, Halting } {
+    if c.over || c.came.len() > ANSWER_BYTES { return false }
+    while std.sys.Clock.now() < c.end && !Halting.halting() {
+        let got = c.child.read_stdout_within(mut c.came, 250_000_000) catch { std.sys.IoError { kind, .. } => if kind is .TimedOut { continue } else { 0 } }
+        if got == 0 { c.over = true }
+        return got > 0
+    }
+    false
+}
+
+/// Reads the status and the headers.
+priv fn Curl.head(mut c: Curl) -> bool needs { std.sys.Clock, Halting } {
+    loop {
+        let end = std.bytes.find(c.came, c.at, c.came.len(), b"\r\n\r\n")
+        if end >= c.came.len() {
+            if !c.more() { return false }
+            continue
+        }
+        let lines = std.text.from_utf8_lossy(c.came.view_of()[c.at..end]).split("\r\n")
+        c.at = end + 4
+        let first = lines[0].split(" ")
+        c.status = std.num.parse_u64(if first.len() > 1 { first[1] } else { "" }) ?? 0
+        // The words of a server on the way, such as 100 Continue, come before the real ones.
+        if c.status < 200 { continue }
+        for i in 1..lines.len() {
+            let colon = lines[i].find(":") ?? continue
+            c.headers.push((std.text.ascii_lower_str(lines[i][0..colon].clone()), lines[i][colon + 1..lines[i].len()].trim()))
+        }
+        return true
+    }
+}
+
+priv fn Curl.rest(mut c: Curl) -> str needs { std.sys.Clock, Halting } {
+    while c.more() {}
+    std.text.from_utf8_lossy(c.came.view_of()[c.at..c.came.len()])
+}
+
+/// The next event of a stream: its name and its data.
+priv fn Curl.event(mut c: Curl) -> Option<(str, str)> needs { std.sys.Clock, Halting } {
+    let name = ""
+    let data = ""
+    let some = false
+    loop {
+        let end = std.bytes.find(c.came, c.at, c.came.len(), b"\n")
+        if end >= c.came.len() {
+            if c.more() { continue }
+            // The last event may end without an empty line.
+            return if some { .Some((name, data)) } else { .None }
+        }
+        let line = std.text.from_utf8_lossy(c.came.view_of()[c.at..end]).replace("\r", "")
+        c.at = end + 1
+        if line.is_empty() {
+            if some { return .Some((name, data)) }
+            name = ""
+            continue
+        }
+        if line.starts_with("event:") { name = line[6..line.len()].trim() }
+        if line.starts_with("data:") {
+            if some { data.push("\n") }
+            some = true
+            data.push(if line.starts_with("data: ") { line[6..line.len()].clone() } else { line[5..line.len()].clone() })
+        }
+        continue
+    }
+}
+
+/// Makes a request and waits for the whole answer.
+pub fn curl(ask: CurlAsk) -> Result<CurlAnswer, str> needs { Outside } {
+    let c = match curl_start(ask) { .Ok(x) => move x, .Err(why) => return .Err(why) }
+    let body = c.rest()
+    let out = CurlAnswer { status: c.status, headers: c.headers.clone(), body }
+    c.stop()
+    .Ok(out)
+}
+
+// --- MCP ---
+
+priv fn McpPlace.all_headers(p: McpPlace) -> Vec<(str, str)> {
+    let out: Vec<(str, str)> = [("Accept", "application/json, text/event-stream"), ("Content-Type", "application/json")]
+    if !p.token.is_empty() { out.push(("Authorization", "Bearer ${p.token}")) }
+    if !p.session.is_empty() { out.push(("Mcp-Session-Id", p.session.clone())) }
+    if !p.version.is_empty() { out.push(("MCP-Protocol-Version", p.version.clone())) }
+    for h in p.headers { out.push((h.0.clone(), h.1.clone())) }
+    out
+}
+
+/// Asks a server one thing. The first time it begins the conversation.
+pub fn mcp_ask(mut p: McpPlace, method: str, params: str, limit_ms: u64) -> Result<str, McpFault> needs { Outside } {
+    if p.sse { return mcp_ask_stream(p, method, params, limit_ms) }
+    if p.version.is_empty() {
+        let hello = match mcp_post(mut p, 1, "initialize", wire.mcp_hello(), TEST_MS) {
+            .Ok(x) => x.clone()
+            .Err(.Gone) => {
+                // It does not know the newer way, so it may know the older one.
+                let old = mcp_ask_stream(p, method, params, limit_ms)
+                if old.is_ok() || old is .Err(.Locked(_)) { p.sse = true }
+                return old
+            }
+            .Err(other) => return .Err(other.clone())
+        }
+        let v = std.json.Value.parse(hello) ?? .Null
+        p.version = (v.get("protocolVersion") ?? .Null).as_str() ?? wire.MCP_VERSION
+        if curl(CurlAsk { url: p.url.clone(), headers: p.all_headers(), body: wire.mcp_notice("notifications/initialized") }) is .Err(why) { return .Err(.Broken(why)) }
+    }
+    // Calls can overlap in one conversation, so every one has a number of its own.
+    mcp_post(mut p, std.sys.Clock.now() / 1000, method, params, limit_ms)
+}
+
+/// One request in the newer way: a POST whose answer is JSON or a stream of events.
+priv fn mcp_post(mut p: McpPlace, id: u64, method: str, params: str, limit_ms: u64) -> Result<str, McpFault> needs { Outside } {
+    let c = match curl_start(CurlAsk { url: p.url.clone(), headers: p.all_headers(), body: wire.mcp_request(id, method, params), limit_ms }) { .Ok(x) => move x, .Err(why) => return .Err(.Broken(why)) }
+    let session = header_in(c.headers, "mcp-session-id")
+    if !session.is_empty() && method == "initialize" { p.session = session }
+    let said: Option<Result<str, str>> = .None
+    let status = c.status
+    let body = ""
+    if status == 200 && header_in(c.headers, "content-type").starts_with("text/event-stream") {
+        while said.is_none() {
+            let .Some(e) = c.event() else { break }
+            said = wire.mcp_answer(e.1, id)
+        }
+    } else {
+        body = c.rest()
+        said = wire.mcp_answer(body, id)
+    }
+    let locked = header_in(c.headers, "www-authenticate")
+    let why = if said.is_none() && status < 300 { c.reason() } else { "" }
+    c.stop()
+    if status == 401 || (status == 403 && locked.contains("insufficient_scope")) { return .Err(.Locked(locked)) }
+    // Before the conversation these mean another kind of server, later that it forgot the conversation.
+    if (status == 404 && !p.session.is_empty()) || (method == "initialize" && (status == 400 || status == 404 || status == 405 || status == 406)) { return .Err(.Gone) }
+    match said {
+        .Some(.Ok(result)) => .Ok(result.clone())
+        .Some(.Err(error)) => .Err(.Broken(error.clone()))
+        .None => .Err(.Broken(if status >= 300 { "The server answered with the status $status. ${short(body.trim(), 300)}" } else { why }))
+    }
+}
+
+/// One request in the older way: a stream that stays open and names the address for messages. Each request has a
+/// conversation of its own.
+priv fn mcp_ask_stream(p: McpPlace, method: str, params: str, limit_ms: u64) -> Result<str, McpFault> needs { Outside } {
+    let headers = p.all_headers()
+    let c = match curl_start(CurlAsk { url: p.url.clone(), post: false, headers: headers.clone(), limit_ms }) { .Ok(x) => move x, .Err(why) => return .Err(.Broken(why)) }
+    let done = mcp_talk(mut c, p.url, headers, method, params)
+    c.stop()
+    done
+}
+
+priv fn mcp_talk(mut c: Curl, url: str, headers: Vec<(str, str)>, method: str, params: str) -> Result<str, McpFault> needs { Outside } {
+    if c.status == 401 { return .Err(.Locked(header_in(c.headers, "www-authenticate"))) }
+    if c.status != 200 || !header_in(c.headers, "content-type").starts_with("text/event-stream") { return .Err(.Broken("This address does not speak MCP. It answered with the status ${c.status}.")) }
+    let to = ""
+    while to.is_empty() {
+        let .Some(e) = c.event() else { return .Err(.Broken(c.reason())) }
+        if e.0 == "endpoint" { to = joined_url(url, e.1.trim()) }
+    }
+    if origin_of(to) != origin_of(url) { return .Err(.Broken("The server wants its messages at another place, ${host_of_url(to)}.")) }
+    let first = mcp_say(mut c, to, headers, 1, "initialize", wire.mcp_hello())
+    if first is .Err(_) { return first }
+    if curl(CurlAsk { url: to.clone(), headers: headers.clone(), body: wire.mcp_notice("notifications/initialized") }) is .Err(why) { return .Err(.Broken(why)) }
+    mcp_say(mut c, to, headers, 2, method, params)
+}
+
+priv fn mcp_say(mut c: Curl, to: str, headers: Vec<(str, str)>, id: u64, method: str, params: str) -> Result<str, McpFault> needs { Outside } {
+    let sent = match curl(CurlAsk { url: to.clone(), headers: headers.clone(), body: wire.mcp_request(id, method, params) }) { .Ok(x) => x.clone(), .Err(why) => return .Err(.Broken(why)) }
+    if sent.status == 401 { return .Err(.Locked(header_in(sent.headers, "www-authenticate"))) }
+    if sent.status >= 300 { return .Err(.Broken("The server answered with the status ${sent.status}. ${short(sent.body.trim(), 300)}")) }
+    loop {
+        let .Some(e) = c.event() else { return .Err(.Broken(c.reason())) }
+        match wire.mcp_answer(e.1, id) {
+            .Some(.Ok(result)) => return .Ok(result.clone())
+            .Some(.Err(error)) => return .Err(.Broken(error.clone()))
+            .None => {}
+        }
+        continue
+    }
+}
+
+/// `https://host:port`
+pub fn origin_of(url: str) -> str {
+    let from = (url.find("://") ?? return "") + 3
+    "${url[0..from]}${host_of_url(url)}"
+}
+
+/// An address as it stands in an answer of `base`.
+pub fn joined_url(base: str, to: str) -> str {
+    if to.starts_with("http://") || to.starts_with("https://") { return to.clone() }
+    if to.starts_with("/") { return "${origin_of(base)}$to" }
+    let path = base[0..base.find("?") ?? base.len()].clone()
+    let cut = path.len()
+    while cut > origin_of(base).len() && path.byte(cut - 1) != '/' { cut -= 1 }
+    let sign = if cut == origin_of(base).len() { "/" } else { "" }
+    "${path[0..cut]}$sign$to"
+}
+
+// --- The work ---
+
+/// Takes work from the world until Noe stops. Several of these run at the same time.
+pub fn serve_connections(world: std.sync.Shared<std.sync.Mutex<World>>, config: Config, stop: std.sync.Atomic<bool>) needs { Change, std.sys.Process } {
+    provide { HaltWhen(stop) } { take_connection_jobs(world, config) }
+}
+
+priv fn take_connection_jobs(world: std.sync.Shared<std.sync.Mutex<World>>, config: Config) needs { Change, Outside } {
+    while !Halting.halting() {
+        let job: Option<ConnectionJob> = .None
+        world.with_mutex { mut w => if w.connecting.jobs.len() > 0 { job = (try w.connecting.jobs.remove(0)).ok() } }
+        let .Some(j) = job else {
+            std.sys.Clock.sleep(std.time.millis(40))
+            continue
+        }
+        match j.work {
+            .Test => {
+                let found = read_tools(world, config, j.connection)
+                world.with_mutex { mut w => w.connection_tested(j.connection, found) }
+            }
+            .Call { call, turn, thread, tool, input } => {
+                let said = match ask_connection(world, config, j.connection, thread, "tools/call", wire.mcp_tool_params(tool, input), TOOL_MS) {
+                    .Ok(result) => wire.mcp_called(result)
+                    .Err(why) => wire.Called { text: why, failed: true }
+                }
+                world.with_mutex { mut w =>
+                    let _ = w.connecting.open.remove(call)
+                    w.connecting.results.insert(call.clone(), ConnectionResult { called: wire.Called { text: w.mask(said.text), failed: said.failed, content: w.mask(said.content) }, turn: turn.clone(), at: now() })
+                }
+            }
+            .Login { user } => begin_login(world, config, j.connection, user)
+            .Finish { code, login } => finish_login(world, config, j.connection, code, login)
+        }
+    }
+}
+
+priv fn read_tools(world: std.sync.Shared<std.sync.Mutex<World>>, config: Config, id: str) -> Result<Vec<wire.ToolInfo>, str> needs { Change, Outside } {
+    let out: Vec<wire.ToolInfo> = []
+    let next = ""
+    for _ in 0..20 {
+        let page = ask_connection(world, config, id, "", "tools/list", if next.is_empty() { "{}" } else { "{\"cursor\":${std.json.encode(next)}}" }, TEST_MS)?
+        next = wire.mcp_tools(page, mut out)
+        if next.is_empty() { break }
+    }
+    .Ok(out)
+}
+
+/// Asks a server with everything around it: the values of the vault, the token, the conversation of the thread, and a
+/// second try when one of them is too old.
+priv fn ask_connection(world: std.sync.Shared<std.sync.Mutex<World>>, config: Config, id: str, thread: str, method: str, params: str, limit_ms: u64) -> Result<str, str> needs { Change, Outside } {
+    let key = "$id/$thread"
+    let last = "The server did not answer."
+    for round in 0..3 {
+        let token = fresh_token(world, config, id, "")?
+        let ready: Result<McpPlace, str> = .Err("This server was removed.")
+        world.with_mutex { mut w => ready = w.connection_place(id, thread) }
+        let p = ready?
+        // A new token does not end a conversation.
+        p.token = token.clone()
+        let known = p.version.clone()
+        let done = mcp_ask(mut p, method, params, limit_ms)
+        world.with_mutex { mut w =>
+            if w.connections.find(id) is .Some(c) {
+                let other = c.sse != p.sse
+                if other { let _ = w.connections.edit(id, { mut x => x.sse = p.sse }) }
+            }
+            // Only a thread goes on with a conversation. A test always begins a new one.
+            if done is .Err(.Gone) { let _ = w.connecting.sessions.remove(key) }
+            else if known.is_empty() && !p.version.is_empty() && !thread.is_empty() { w.connecting.sessions.insert(key.clone(), p.clone()) }
+        }
+        match done {
+            .Ok(result) => return .Ok(result.clone())
+            .Err(.Broken(why)) => return .Err(why.clone())
+            .Err(.Gone) => { last = "The server does not speak MCP at this address." }
+            .Err(.Locked(_)) => {
+                last = "Somebody has to sign in to this server. A person can do that in Settings, Tools."
+                // It may have taken the token back before its time.
+                if round > 0 || token.is_empty() || fresh_token(world, config, id, token).is_err() {
+                    world.with_mutex { mut w =>
+                        let _ = w.connections.edit(id, { mut x => x.locked = true })
+                        w.touch_connection(id)
+                    }
+                    return .Err(last)
+                }
+            }
+        }
+    }
+    .Err(last)
+}
+
+/// The address and the headers of a server with the values of the vault in them.
+pub fn World.connection_place(w: World, id: str, thread: str) -> Result<McpPlace, str> {
+    let .Some(c) = w.connections.rows.get_cloned(id) else { return .Err("This server was removed.") }
+    let t = w.threads.rows.get_cloned(thread) ?? Thread { id: "", workspace: c.workspace.clone() }
+    let headers: Vec<(str, str)> = []
+    for h in c.headers { headers.push((h.name.clone(), w.fill(h.value, t, c.id)?)) }
+    let url = w.fill(c.url, t, c.id)?
+    let all: Vec<str> = [url.clone()]
+    for h in headers { all.push(h.1.clone()) }
+    for text in all { for i in 0..text.len() { if text.byte(i) < 32 && text.byte(i) != '\t' { return .Err("A value for this server has a line break in it.") } } }
+    if w.connecting.sessions.get_cloned("$id/$thread") is .Some(p) { return .Ok(McpPlace { url, headers, sse: c.sse, session: p.session.clone(), version: p.version.clone() }) }
+    .Ok(McpPlace { url, headers, sse: c.sse })
+}

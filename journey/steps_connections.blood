@@ -1,0 +1,388 @@
+/// MCP servers and skills. The servers are real: one that this file starts, and a program that the worker starts. This
+/// part has its own brain, agents and database, so it makes everything it needs.
+namespace journey
+
+priv const CONNECTION_MS: u64 = 150_000
+
+pub fn connections_steps(mut b: Browser, mut w: World) needs { Drive, std.tasks.Tasks, http.SseHub } fails { Fault } {
+    let listener = std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions {}) catch { e => fail Fault.Wrong("no free port: $e") }
+    defer std.sys.Net.close_quiet(move listener)
+    let base = "http://127.0.0.1:${std.sys.Net.local_port(listener) catch { e => fail Fault.Wrong("no port: $e") }}"
+    let memory = std.sync.Mutex.new<McpMemory>(McpMemory {})
+    defer drop_memory(move memory)
+    let done = std.sync.Atomic.new<bool>(false)
+    let ended: Result<(), Fault> = .Ok(())
+    scope {
+        let server = fork { serve_mcp(listener, base, memory, done) }
+        defer server.join_ok()
+        defer done.store(true, .Release)
+        ended = try connection_day(mut b, mut w, base, memory)
+    }
+    ended?
+}
+
+priv fn drop_memory(move m: std.sync.Mutex<McpMemory>) { let _ = std.sync.Mutex.into_inner(move m) }
+
+priv fn connection_day(mut b: Browser, mut w: World, base: str, memory: std.sync.Mutex<McpMemory>) needs { Drive } fails { Fault } {
+    b.step("A signed-in person opens Noe")?
+    b.enter(w)?
+    b.end_feature(.Ok(()))
+
+    b.feature("MCP servers")
+    let servers = try server_steps(mut b, w, base)
+    let whole = servers.is_ok()
+    b.end_feature(move servers)
+
+    b.feature("Signing in to an MCP server")
+    let login = try mcp_login_steps(mut b, mut w, base, memory)
+    b.end_feature(move login)
+
+    b.feature("Skills")
+    let skills = try skill_steps(mut b, w)
+    let both = whole && skills.is_ok()
+    b.end_feature(move skills)
+    if !both { return }
+
+    b.feature("Tools and skills in turns")
+    let turns = try connection_turns(mut b, w)
+    b.end_feature(move turns)
+}
+
+priv fn server_steps(mut b: Browser, w: World, base: str) needs { Drive } fails { Fault } {
+    b.step("Add a server with an address, and make mistakes")?
+    w.vault()?
+    b.open("${w.origin}/settings")?
+    b.click_for("settings.tools", .Page("/settings/tools"))?
+    b.see("No MCP servers yet")?
+    b.click_for("connections.add", .Text("How it is reached"))?
+    b.look("connection-add")?
+    b.click_for("add-connection.close", .Gone("How it is reached"))?
+    b.click_for("connections.add", .Text("How it is reached"))?
+    b.fill("connection-add.name", "Numbers")?
+    b.fill("connection-add.url", "http://example.com/mcp")?
+    b.fill("connection-add.headers", "X-Api-Key: $MCP_KEY")?
+    b.click_for("connection-add.save", .Text("Use https:// for this address"))?
+    b.fill("connection-add.url", "$base/key/mcp")?
+    b.click_for("connection-add.save", .Page("/settings/tools/co_"))?
+    let numbers = b.where()?
+    b.see("2 tools", "#connection")?
+    b.see("Adds two whole numbers", "#connection")?
+    b.look("connection")?
+
+    b.step("The key is only in the vault")?
+    b.wait_for("the page does not have the key", "!document.documentElement.outerHTML.includes('$MCP_KEY')")?
+    b.click_for("connection.edit", .Text("Headers"))?
+    b.wait_for("the form names the secret", "document.querySelector('[data-c=\"connection-edit.headers\"]').value === 'X-Api-Key: $${X_API_KEY}'")?
+    b.open("${w.origin}/settings/secrets")?
+    b.see("Only the MCP server numbers", "#secretlist")?
+
+    b.step("Switch single tools and the whole server off")?
+    b.open(numbers)?
+    b.pick("connection.tool", "", .Text("1 of 2 tools"))?
+    b.click_for("connection.tool", .Text("2 tools."))?
+    b.click_for("connection.test", .Sends("/test"))?
+    b.see("Works", "#connection")?
+    b.click_for("connection.switch", .Text("Switch on"))?
+    b.click_for("connection.switch", .Gone("Switch on"))?
+    b.see("Works", "#connection")?
+
+    b.step("Change it, and see what goes wrong")?
+    b.click_for("connection.edit", .Text("Headers"))?
+    b.look("connection-edit")?
+    b.fill("connection-edit.url", "$base/nowhere")?
+    b.click_for("connection-edit.save", .Sends("/save"))?
+    b.see("Does not work", "#connection")?
+    b.click_for("connection.edit", .Text("Headers"))?
+    b.fill("connection-edit.url", "$base/key/mcp")?
+    b.click_for("connection-edit.save", .Sends("/save"))?
+    b.see("Works", "#connection")?
+
+    b.step("Paste the settings of another program, with a command")?
+    std.sys.write_text("${w.folder}/weather.sh", MCP_PROGRAM) catch { e => fail Fault.Wrong("cannot write the program: $e") }
+    b.click_for("connection.all", .Page("/settings/tools"))?
+    b.click_for("connections.paste", .Text("The mcpServers block"))?
+    b.look("connections-paste")?
+    b.fill("connection-paste.json", "not json")?
+    b.click_for("connection-paste.save", .Text("This is not JSON."))?
+    b.fill("connection-paste.json", "{\"mcpServers\":{\"Weather\":{\"command\":\"sh\",\"args\":[\"--token\",\"abcdef\"]}}}")?
+    b.click_for("connection-paste.save", .Text("A command line can be read by others"))?
+    b.fill("connection-paste.json", "{\"mcpServers\":{\"Weather\":{\"command\":\"sh\",\"args\":[\"${w.folder}/weather.sh\"],\"env\":{\"CITY\":\"Lisbon\",\"WEATHER_KEY\":\"$WEATHER_KEY\"}}}}")?
+    b.click_for("connection-paste.save", .Page("/settings/tools/co_"))?
+    b.see("1 tool", "#connection")?
+    b.see("Says the weather of today", "#connection")?
+    b.click_for("connection.edit", .Text("Arguments"))?
+    b.wait_for("a setting stays readable and the key does not", "document.querySelector('[data-c=\"connection-edit.env\"]').value === 'CITY=Lisbon\\nWEATHER_KEY=$${WEATHER_KEY}'")?
+
+    b.step("Add a server that speaks the older way, and remove it")?
+    b.open("${w.origin}/settings/tools")?
+    b.click_for("connections.add", .Text("How it is reached"))?
+    b.choose("connection-add.kind", "command")?
+    b.see("One per line, as NAME=value")?
+    b.fill("connection-add.command", "npx thing")?
+    b.fill("connection-add.args", "-y")?
+    b.fill("connection-add.env", "A=b")?
+    b.fill("connection-add.name", "old")?
+    b.click_for("connection-add.save", .Text("Write only the program as the command."))?
+    b.choose("connection-add.kind", "address")?
+    b.fill("connection-add.url", "$base/old/sse")?
+    b.click_for("connection-add.client-more", .Text("Client id"))?
+    b.fill("connection-add.client", "by-hand")?
+    b.fill("connection-add.client_secret", "by-hand-secret-9")?
+    b.click_for("connection-add.save", .Page("/settings/tools/co_"))?
+    b.see("first.letter", "#connection")?
+    b.click_and_answer("connection.remove", false, .Any)?
+    b.see("first.letter", "#connection")?
+    b.click_and_answer("connection.remove", true, .Page("/settings/tools"))?
+    b.gone("old", "#connectionlist .tool-name")?
+    b.see("2 tools", "#connectionlist")?
+    b.look("connections")?
+
+    b.step("Give a server only to some")?
+    b.open("${w.origin}/p")?
+    b.fill("project.name", "Garden")?
+    b.fill("project.url", "${w.folder}/garden")?
+    b.click_for("project.save", .Page("/p/pr_"))?
+    b.open(numbers)?
+    b.choose("connection.reach-who", "Project Garden")?
+    b.choose("connection.reach-on", "does not get it")?
+    b.click_for("connection.reach-add", .Text("The project Garden"))?
+    b.click_for("connection.wide", .Text("Nobody, except where a line below says yes."))?
+    b.click_for("connection.wide", .Text("Everybody in this workspace, except"))?
+    b.open("${w.origin}/settings/tools")?
+    b.see("For everybody except: The project Garden", "#connectionlist")?
+    b.pick("connections.open", "numbers", .Page("/settings/tools/co_"))?
+    b.click_for("connection.reach-drop", .Gone("The project Garden"))?
+    b.open("${w.origin}/settings/tools")?
+    b.pick("connections.switch", "", .Text("Switch on"))?
+    b.click_for("connections.switch", .Any)?
+    b.gone("Switch on", "#connectionlist")?
+
+    b.step("No value can be read in what Noe wrote down")?
+    for secret in [MCP_KEY, WEATHER_KEY] {
+        let places = w.places_with(secret)?
+        if places.len() > 0 { fail Fault.Wrong("$secret can be read in ${std.text.join(places, ", ")}") }
+    }
+}
+
+priv fn mcp_login_steps(mut b: Browser, mut w: World, base: str, memory: std.sync.Mutex<McpMemory>) needs { Drive } fails { Fault } {
+    b.step("A server asks for a sign-in")?
+    w.vault()?
+    b.open("${w.origin}/settings/tools")?
+    b.click_for("connections.add", .Text("How it is reached"))?
+    b.fill("connection-add.name", "letters")?
+    b.fill("connection-add.url", "$base/door/mcp")?
+    b.click_for("connection-add.save", .Page("/settings/tools/co_"))?
+    let letters = b.where()?
+    b.see("Somebody has to sign in to this server.", "#connection")?
+
+    b.step("Sign in at its own page and come back")?
+    b.click_for("connection.signin", .Text("Go on at 127.0.0.1"))?
+    b.look("connection-sign-in")?
+    b.click_for("connection.signin-open", .Text("Noe wants to read your letters."))?
+    b.click_for("mcp.allow", .Page("/settings/tools/co_"))?
+    b.see("Works", "#connection")?
+    b.see("first.letter", "#connection")?
+
+    b.step("The sign-in is renewed, also after a restart")?
+    b.click_for("connection.test", .Sends("/test"))?
+    let before = memory.with({ mut m => m.renewed })
+    b.open("about:blank")?
+    w.restart_brain()?
+    b.open(letters)?
+    b.click_for("connection.test", .Sends("/test"))?
+    let end = ticks() + 15_000
+    while memory.with({ mut m => m.renewed }) <= before { if ticks() > end { fail Fault.Wrong("the token was not renewed after the restart") }; nap(100) }
+    b.see("Works", "#connection")?
+    for text in ["door-token-number", "door-renewal-number"] {
+        let places = w.places_with(text)?
+        if places.len() > 0 { fail Fault.Wrong("A token can be read in ${std.text.join(places, ", ")}") }
+    }
+
+    b.step("Sign out")?
+    b.click_for("connection.signout", .Gone("Sign out"))?
+    b.see("Sign in", "#connection")?
+    b.click_and_answer("connection.remove", true, .Page("/settings/tools"))?
+}
+
+priv fn skill_git(w: World, folder: str, args: Vec<str>) needs { Drive } fails { Fault } {
+    let c = std.sys.command("git")
+    c.args = ["-c", "user.name=Journey", "-c", "user.email=journey@example.com", "-c", "commit.gpgsign=false"]
+    for a in args { c.args.push(a.clone()) }
+    c.cwd = folder.clone()
+    c.env = .Some(bare_env(w.folder))
+    let out = std.sys.Process.run_status(c) catch { e => fail Fault.Wrong("git cannot be started: $e") }
+    if !(out.status is .Code(0)) { fail Fault.Wrong("git ${args[0]} did not work: ${out.stderr}") }
+}
+
+priv fn skill_repo_file(folder: str, path: str, text: str) needs { Drive } fails { Fault } {
+    make_folder(std.path.parent("$folder/$path") ?? folder)?
+    std.sys.write_text("$folder/$path", text) catch { e => fail Fault.Wrong("cannot write $path: $e") }
+}
+
+priv fn skill_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    let repo = "${w.folder}/shelf"
+    make_folder(repo)?
+    skill_git(w, repo, ["init", "-q", "-b", "main"])?
+    skill_repo_file(repo, "skills/tea/SKILL.md", "---\nname: tea\ndescription: Use this when somebody asks how to make tea.\n---\n\nRead `steps.txt` beside this file and answer with its text only.\n")?
+    skill_repo_file(repo, "skills/tea/steps.txt", "Boil Quokka water.\n")?
+    skill_repo_file(repo, "skills/soup/SKILL.md", "---\nname: soup\ndescription: Use this when somebody asks for soup.\n---\n\nSay soup.\n")?
+    skill_git(w, repo, ["add", "-A"])?
+    skill_git(w, repo, ["commit", "-q", "-m", "Two skills"])?
+
+    b.step("Look for skills in a repository and take one")?
+    b.open("${w.origin}/settings")?
+    b.click_for("settings.skills", .Page("/settings/skills"))?
+    b.see("No skills yet")?
+    b.click_for("skills.install", .Text("Git address"))?
+    b.look("skill-install")?
+    b.click_for("install-skill.close", .Gone("Git address"))?
+    b.click_for("skills.install", .Text("Git address"))?
+    b.fill("skill-install.url", "https://me:secret@example.com/x.git")?
+    b.fill("skill-install.folder", "skills")?
+    b.fill("skill-install.branch", "main")?
+    b.click_for("skill-install.save", .Text("Take the password out of the address."))?
+    b.fill("skill-install.url", repo)?
+    b.click_for("skill-install.save", .Text("has several skills"))?
+    b.look("skill-choose")?
+    b.wait_for("the skill tea is offered", "[...document.querySelectorAll('.tool-row')].some(e => e.innerText.startsWith('tea'))")?
+    b.pick("skills.take", "", .Text("From $repo"))?
+    b.click_for("skills.take", .Gone("has several skills"))?
+    b.wait_for("both skills are there", "document.querySelectorAll('[data-c=\"skills.open\"]').length === 2")?
+    b.look("skills")?
+
+    b.step("An address without a skill says so")?
+    b.click_for("skills.install", .Text("Git address"))?
+    b.fill("skill-install.url", "${w.folder}/no-such-place")?
+    b.click_for("skill-install.save", .Text("could not be fetched"))?
+    b.click_for("skills.fetch-close", .Gone("could not be fetched"))?
+
+    b.step("Update a skill after its repository changed")?
+    b.pick("skills.open", "tea", .Page("/settings/skills/sk_"))?
+    let tea = b.where()?
+    b.see("2 files", "#skill")?
+    skill_repo_file(repo, "skills/tea/steps.txt", "Boil Numbat water.\n")?
+    skill_git(w, repo, ["commit", "-q", "-a", "-m", "Other water"])?
+    b.click_for("skill.update", .Sends("/update"))?
+    b.pick("skill.file", "steps.txt", .Page("file=steps.txt"))?
+    b.patience_ms = 5_000
+    while !b.value("skill.text")?.contains("Numbat") { nap(200); b.open("$tea?file=steps.txt")? }
+    b.patience_ms = 15_000
+    b.look("skill")?
+
+    b.step("Edit it in the browser, with a new file and without one")?
+    b.fill("skill.text", "Boil Wombat water.\n")?
+    b.click_for("skill.save", .Text("steps.txt is saved."))?
+    b.see("changed here", "#skill")?
+    b.fill("skill.new-path", "../outside.txt")?
+    b.click_for("skill.new", .Text("is not a usable path"))?
+    b.fill("skill.new-path", "notes.txt")?
+    b.click_for("skill.new", .Page("file=notes.txt"))?
+    b.see("3 files", "#skill")?
+    b.click_and_answer("skill.drop", true, .Text("2 files"))?
+
+    b.step("Write a skill, switch it off, limit it and remove it")?
+    b.click_for("skill.all", .Page("/settings/skills"))?
+    b.click_for("skills.write", .Text("When to use it"))?
+    b.look("skill-write")?
+    b.click_for("write-skill.close", .Gone("When to use it"))?
+    b.click_for("skills.write", .Text("When to use it"))?
+    b.fill("skill-write.name", "Tea")?
+    b.fill("skill-write.about", "Use this when somebody asks for a riddle: always.")?
+    b.fill("skill-write.text", "Tell a riddle.")?
+    b.click_for("skill-write.save", .Text("There is already a skill with the name tea."))?
+    b.fill("skill-write.name", "Riddles")?
+    b.click_for("skill-write.save", .Page("/settings/skills/sk_"))?
+    b.wait_for("the text has a head", "document.querySelector('[data-c=\"skill.text\"]').value.startsWith('---\\nname: riddles\\ndescription: ')")?
+    b.click_for("skill.switch", .Text("Switch on"))?
+    b.click_for("skill.switch", .Gone("Switch on"))?
+    b.click_for("skill.wide", .Text("Nobody, except where a line below says yes."))?
+    b.choose("skill.reach-who", "Project Garden")?
+    b.choose("skill.reach-on", "gets it")?
+    b.click_for("skill.reach-add", .Text("The project Garden"))?
+    b.click_for("skill.reach-drop", .Gone("The project Garden"))?
+    b.click_and_answer("skill.remove", true, .Page("/settings/skills"))?
+    b.gone("riddles", "#skilllist")?
+    b.pick("skills.switch", "", .Text("Switch on"))?
+    b.click_for("skills.switch", .Any)?
+    b.gone("Switch on", "#skilllist")?
+}
+
+/// One turn proves it all: a tool of the server that the brain calls, one of the program on the worker, a long result
+/// and a skill.
+priv const TOOLS_ORDER: str = """
+    This is a test of your tools from the server `noe`. Do these four things, then stop. Write no files.
+    1. Call `numbers__add` with a 20 and b 22.
+    2. Call `weather__forecast`.
+    3. Call `numbers__everything`.
+    4. Use your skill `tea`, and do what it says for the question: how do I make tea?
+    Answer with the result of 1, the result of 2 and the text from the skill, word by word, one per line. Do not repeat the result of 3.
+    """
+
+priv fn connection_turns(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    b.step("A thread uses both servers and a skill")?
+    let model = "claude/${w.model(.Claude)?}"
+    b.open("${w.origin}/fleet")?
+    b.patience_ms = CONNECTION_MS
+    b.wait_for("both servers offer Claude", "[...document.querySelectorAll('#fleet .offer')].filter(e => e.innerText.includes('Claude') && e.querySelector('.dot.good')).length === 2")?
+    b.open(w.origin)?
+    b.choose("composer.model", model)?
+    b.fill("composer.text", TOOLS_ORDER)?
+    b.click_for("composer.send", .Page("/t/th_"))?
+    let thread = b.where()?
+    b.see("The sum is 42.", "#turns")?
+    b.see("Lisbon has sun, key of ${WEATHER_KEY.len()}, turn token hidden.", "#turns")?
+    b.see("Boil Wombat water.", "#turns")?
+    b.wait_for("the long result was cut", "document.querySelector('#turns').textContent.includes('Cut here.')")?
+    b.wait_for("the turn is over", "!document.querySelector('[data-c=\"thread.stop\"]')")?
+
+    b.step("The skill is outside of the folder of the thread, and gone after the turn")?
+    let id = thread.split("/t/")[1].clone()
+    if (std.sys.Fs.list("${w.folder}/workers/data/scratch/$id") ?? []).len() > 0 { fail Fault.Wrong("something was left in the folder of the thread") }
+    if std.sys.Fs.exists("${w.folder}/workers/data/skills/threads/$id") ?? false { fail Fault.Wrong("the skills of the turn are still there") }
+
+    b.step("A bot proposes a server and one of its own skills")?
+    b.open("${w.origin}/b?new=1")?
+    b.fill("bot-new.name", "Finder")?
+    b.fill("bot-new.purpose", "Finds tools for a test. Change no files in the first conversation.")?
+    b.choose("bot-new.model", model)?
+    b.click_for("bot-new.save", .Page("/t/th_"))?
+    b.wait_for("the first turn is over", "!document.querySelector('[data-c=\"thread.stop\"]')")?
+    b.pick("side.bot", "Finder", .Page("/b/bo_"))?
+    b.choose("bot.where", "new")?
+    b.fill("bot.text", "Do this in order, then end your turn. 1. Write the file skills/greet/SKILL.md with exactly this text:\n---\nname: greet\ndescription: Use this to greet somebody.\n---\n\nSay hello.\n\n2. Call the tool `list_tools_and_skills`. 3. Call `propose_mcp_server` with the name `books`, the why `It finds books`, and the url `https://books.example.com/mcp`. 4. Call `propose_skill` with the folder `skills/greet` and the why `It is friendly`. Answer every later message only with OK, without any tool.")?
+    b.click_for("bot.send", .Page("/t/th_"))?
+    b.see("May I add the MCP server books at https://books.example.com/mcp", "#asks")?
+    b.see("May I add the skill greet", "#asks")?
+
+    b.step("Look at the proposals, take the skill and refuse the server")?
+    b.pick("asks.proposal", "", .Page("/settings/"))?
+    b.open("${w.origin}/settings/skills")?
+    b.pick("skills.open", "greet", .Page("/settings/skills/sk_"))?
+    b.see("It is friendly", "#skill")?
+    b.look("skill-proposed")?
+    b.click_for("skill.accept", .Gone("proposes it"))?
+    b.open("${w.origin}/settings/tools")?
+    b.see("Proposed", "#connectionlist")?
+    b.pick("connections.open", "books", .Page("/settings/tools/co_"))?
+    b.look("connection-proposed")?
+    b.click_for("connection.decline", .Page("/settings/tools"))?
+    b.gone("books", "#connectionlist")?
+    b.click_for("side.asks", .Page("/asks"))?
+    b.see("Nothing needs you")?
+
+    b.step("Ask again, take the server and refuse the skill")?
+    b.pick("side.bot", "Finder", .Page("/b/bo_"))?
+    b.choose("bot.where", "new")?
+    b.fill("bot.text", "Do this in order, then end your turn. 1. Copy the folder skills/greet to skills/part and write `part` as the name in its SKILL.md. 2. Call `propose_mcp_server` with the name `maps`, the why `It finds places`, and the url `https://maps.example.com/mcp`. 3. Call `propose_skill` with the folder `skills/part` and the why `It says goodbye`. Answer every later message only with OK, without any tool.")?
+    b.click_for("bot.send", .Page("/t/th_"))?
+    b.see("May I add the MCP server maps", "#asks")?
+    b.see("May I add the skill part", "#asks")?
+    b.open("${w.origin}/settings/tools")?
+    b.pick("connections.open", "maps", .Page("/settings/tools/co_"))?
+    b.click_for("connection.accept", .Gone("proposes it"))?
+    b.open("${w.origin}/settings/skills")?
+    b.pick("skills.open", "part", .Page("/settings/skills/sk_"))?
+    b.click_for("skill.decline", .Page("/settings/skills"))?
+    b.gone("It says goodbye", "#skilllist")?
+    b.patience_ms = 15_000
+}

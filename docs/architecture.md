@@ -59,6 +59,11 @@ The agent opens all connections. It reads orders from `GET /agent/orders`, a str
 - After a restart of an agent, the brain sees which turns are gone and marks them.
 - Models reach Noe's tools through `noe-agent tools`, a small MCP server that passes calls on to `POST /agent/tool`. The token belongs to one turn and is worth nothing afterwards.
 
+## Tools and skills
+
+The brain keeps MCP servers and skills once for a workspace. Each turn gets the ones that apply to it, for every
+provider and on every worker. See [tools-and-skills.md](tools-and-skills.md).
+
 ## Memory reviews
 
 A tidy-up is a conversation of the bot on its own branch `tidy/<date>`, without Noe's tools. After its turn the brain asks for the changes since the branch began and keeps them as a review. Each file can be accepted, edited or rejected. When every file is decided, the branch is merged into the one of the bot. Undo is a revert commit. Rejecting puts the file back as it was when the branch began, so what the bot has written since then stays.
@@ -91,11 +96,12 @@ Every address needs a session, the token of a server or the token of a running t
 browser ── HTTPS ── Caddy ── HTTP on this machine ── noe-brain ── HTTP on this machine ── Caddy ── HTTPS ── TerraScale
 own server ── HTTP inside Tailscale's encryption ── noe-brain
 sandbox ── HTTP on that machine ── Caddy ── HTTPS ── Caddy ── noe-brain
+noe-brain ── curl ── HTTPS ── MCP servers with an address
 ```
 
-Blood programs never open a TLS connection themselves.
+Blood programs never open a TLS connection themselves. The brain calls MCP servers with the program `curl`.
 
-Secrets of the vault are encrypted with [`age`](https://github.com/FiloSottile/age) before they reach TerraScale. The key is only on beta, in the folder of the brain.
+Secrets of the vault, and the tokens of MCP servers, are encrypted with [`age`](https://github.com/FiloSottile/age) before they reach TerraScale. The key is only on beta, in the folder of the brain.
 
 ## Data
 

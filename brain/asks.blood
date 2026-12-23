@@ -87,6 +87,7 @@ priv fn World.ask_card(w: World, mut h: http.HtmlBuf, a: Ask, linked: bool) {
     kit.end(mut h)
     if a.secret.is_empty() {
         kit.say(mut h, "plain", a.question)
+        w.proposal_link(mut h, a.id)
         if !a.options.is_empty() {
             kit.div(mut h, "line")
             for i in 0..a.options.len() {

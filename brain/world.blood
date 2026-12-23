@@ -24,6 +24,9 @@ pub struct World {
     pub reviews: store.Table<Review>,
     pub settings: store.Table<Settings>,
     pub workspaces: store.Table<Workspace>,
+    pub connections: store.Table<Connection>,
+    pub skills: store.Table<Skill>,
+    pub skill_files: store.Table<SkillFiles>,
 
     /// Item ids of each thread, in order.
     pub by_thread: Map<str, Vec<str>>,
@@ -50,6 +53,9 @@ pub struct World {
     pub version: str = "",
     /// When each server was asked to update last.
     pub asked_update: Map<str, u64> = Map.new(),
+    /// What goes on with MCP servers and skills right now. See `connections.blood` and `skills.blood`.
+    pub connecting: ConnectionState = ConnectionState {},
+    pub fetching: Map<str, SkillFetch> = Map.new(),
     /// False while TerraScale cannot be reached.
     pub stored: bool = true,
     pub waiting_writes: u64 = 0,
@@ -66,9 +72,10 @@ pub struct Answer { pub text: str = "", pub error: str = "", pub at: u64 = 0 }
 /// What a function needs that changes something.
 pub bundle Change = { store.Db, std.sys.Clock, std.sys.Random }
 
-pub const COLLECTIONS: [str; 20] = [
+pub const COLLECTIONS: [str; 23] = [
     "users", "sessions", "hosts", "projects", "bots", "agents", "threads", "turns", "items", "files", "asks", "secrets",
     "routines", "missions", "tasks", "task_events", "playbooks", "reviews", "settings", "workspaces",
+    "connections", "skills", "skill_files",
 ]
 
 pub fn World.load() -> World needs { store.Db, std.sys.Stdio } fails { store.DbError } {
@@ -78,6 +85,7 @@ pub fn World.load() -> World needs { store.Db, std.sys.Stdio } fails { store.DbE
         items: store.Table.load()?, files: store.Table.load()?, asks: store.Table.load()?, secrets: store.Table.load()?,
         routines: store.Table.load()?, missions: store.Table.load()?, tasks: store.Table.load()?,
         task_events: store.Table.load()?, playbooks: store.Table.load()?, reviews: store.Table.load()?, settings: store.Table.load()?, workspaces: store.Table.load()?,
+        connections: store.Table.load()?, skills: store.Table.load()?, skill_files: store.Table.load()?,
         by_thread: Map.new(), partial: Map.new(), dirty: Set.new(), orders: Map.new(), terminals: Map.new(), looks: Map.new(), seen: Map.new(),
         values: Map.new(), masks: [], zones: Map.new(),
         loads: Map.new(), heard: Map.new(),

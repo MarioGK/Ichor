@@ -5,7 +5,10 @@ priv const TEXT_LIMIT: u64 = 2_000_000
 priv const OUTPUT_LIMIT: u64 = 200_000
 priv const HITS: u64 = 200
 
-pub fn answer(setup: Setup, stopping: std.sync.Atomic<bool>, place: wire.Place, what: wire.Question) -> str needs { std.sys.Process, std.sys.Fs, std.sys.Clock } fails { Refused } {
+pub fn answer(setup: Setup, stopping: std.sync.Atomic<bool>, place: wire.Place, what: wire.Question) -> str needs { std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Env } fails { Refused } {
+    // These two need no folder.
+    if what is .Tools { call } { return local_tools(setup, call)? }
+    if what is .Skill { url, branch, folder } && !url.is_empty() { return fetch_skill(setup, url, branch, folder)? }
     let f = folder_of(setup, place)?
     match what {
         .List { path } => list(inside(f.path, path)?)?
@@ -21,6 +24,7 @@ pub fn answer(setup: Setup, stopping: std.sync.Atomic<bool>, place: wire.Place, 
         }
         .Run { command, seconds } => std.json.encode(run_command(setup, stopping, f.path, command, seconds)?)
         .Search { text } => std.json.encode(search(setup, f, text)?)
+        .Skill { folder, .. } => own_skill(f, folder)?
         _ => {
             if f.base.is_empty() { fail Refused { text: "This folder is not a repository." } }
             about_git(setup, f, what)?
