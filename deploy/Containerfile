@@ -27,7 +27,7 @@ CMD ["/app/builder.sh"]
 
 FROM base AS brain
 RUN apt-get update && apt-get install -y --no-install-recommends age && rm -rf /var/lib/apt/lists/* && useradd --uid 1654 --home-dir /data noe
-COPY Caddyfile brain.sh /app/
+COPY Caddyfile agent37.caddy brain.sh /app/
 CMD ["/app/brain.sh"]
 
 # Models have full permission here, also as root. The container is the border.

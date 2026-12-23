@@ -35,6 +35,8 @@ pub struct Host {
     pub seen: u64 = 0,
     /// The highest event number the brain has kept.
     pub kept: u64 = 0,
+    /// The machine at Agent 37 that this is, see `elastic.blood`. Empty for an own server.
+    pub machine: str = "",
 }
 
 @derive(std.Json, store.Doc)
@@ -132,6 +134,8 @@ pub struct Thread {
     /// The server that has the folder. Empty until the first turn.
     pub host: str = "",
     pub branch: str = "",
+    /// When its machine went away, so that it goes on somewhere else.
+    pub moved: u64 = 0,
     /// The conversation in the program of the provider.
     pub session: str = "",
     pub state: ThreadState = ThreadState.Idle,

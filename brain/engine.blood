@@ -131,14 +131,14 @@ pub fn World.dispatch(mut w: World) needs { Change } {
 /// The server for a thread. A folder stays where it is. A new one goes to the worker with the most room.
 pub fn World.pick_host(w: World, t: Thread) -> Option<str> needs { std.sys.Clock } {
     if !t.host.is_empty() {
-        return if w.online(t.host) { .Some(t.host.clone()) } else { .None }
+        return if w.online(t.host) && w.host_ready(t.host) { .Some(t.host.clone()) } else { .None }
     }
-    if w.mission_host(t) is .Some(h) { return if w.online(h) { .Some(h) } else { .None } }
+    if w.mission_host(t) is .Some(h) { return if w.online(h) && w.host_ready(h) { .Some(h) } else { .None } }
     let role: wire.Role = if t.agent.is_empty() && !t.bot.is_empty() { .Bots } else { .Workers }
     let best = ""
     let best_room: u64 = 0
     for h in w.hosts.rows.values() {
-        if h.role != role || h.paused || !w.online(h.id) { continue }
+        if h.role != role || h.paused || !h.machine.is_empty() || !w.online(h.id) { continue }
         let can = false
         for o in h.offers { if o.provider == t.provider && o.signed_in { can = true } }
         if !can { continue }
@@ -153,7 +153,7 @@ pub fn World.pick_host(w: World, t: Thread) -> Option<str> needs { std.sys.Clock
             best = h.id.clone()
         }
     }
-    if best.is_empty() { .None } else { .Some(best) }
+    w.or_machine(t, best)
 }
 
 priv fn World.send_turn(mut w: World, turn: Turn, t: Thread, host: str) needs { Change } {

@@ -2,10 +2,11 @@
 namespace brain
 
 pub fn settings_tabs(mut h: http.HtmlBuf, tab: str) {
-    kit.tabs(mut h, "settings", [("General", "/settings"), ("People", "/settings/people"), ("Secrets", "/settings/secrets"), ("Usage", "/settings/usage")], tab)
+    kit.tabs(mut h, "settings", [("General", "/settings"), ("People", "/settings/people"), ("Secrets", "/settings/secrets"), ("Usage", "/settings/usage"), ("Agent 37", "/settings/elastic")], tab)
 }
 
 pub fn World.settings_page(w: World, q: Req) -> Option<Page> needs { std.sys.Clock } {
+    if q.at(1) == "elastic" { return .Some(w.elastic_page(q)) }
     let tab = match q.at(1) { "" => "General", "people" => "People", "usage" => "Usage", _ => return .None }
     let s = w.setting()
     let h = http.HtmlBuf.new()
@@ -58,6 +59,7 @@ priv fn World.owner_email(w: World, email: str) -> bool {
 }
 
 pub fn World.settings_act(mut w: World, q: Req) -> Reply needs { Change } {
+    if q.at(1) == "elastic" { return w.elastic_act(q) }
     let s = w.setting()
     if q.at(1).is_empty() {
         let hour = std.num.parse_u64(q.field("hour")) ?? 24

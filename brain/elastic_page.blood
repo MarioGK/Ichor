@@ -1,0 +1,292 @@
+/// Settings, Agent 37: the key, the pools with their limits, the machines, and one button that stops all of it.
+namespace brain
+
+const SIZES: str = "2 CPU, 4 GB|4 CPU, 8 GB|4 CPU, 16 GB|4 CPU, 32 GB"
+
+@derive(kit.Form)
+pub struct PoolForm {
+    @kit.Form(required: true, hint: "For example Small machines") pub name: str = "",
+    @kit.Form(label: "Use these machines") pub on: bool = false,
+    @kit.Form(label: "Size", choices: "2 CPU, 4 GB|4 CPU, 8 GB|4 CPU, 16 GB|4 CPU, 32 GB") pub size: str = "2 CPU, 4 GB",
+    @kit.Form(label: "Disk in GB", hint: "From 2 to 12, 20, 40 or 80, by size", required: true) pub disk: u64 = 8,
+    @kit.Form(label: "Always awake", hint: "0 costs nothing while there is no work", required: true) pub least: u64 = 0,
+    @kit.Form(label: "Most machines", required: true) pub most: u64 = 2,
+    @kit.Form(label: "Turns on each machine", required: true) pub turns: u64 = 2,
+    @kit.Form(label: "Turns on each own server first", hint: "0 lets own servers take all they can", required: true) pub own: u64 = 4,
+    @kit.Form(label: "Minutes without work until it sleeps", required: true) pub sleep: u64 = 5,
+    @kit.Form(label: "Hours without work until it is deleted", hint: "Only when all its work is saved", required: true) pub remove: u64 = 72,
+    @kit.Form(label: "Limit for a day in US cents", required: true) pub day: u64 = 50,
+    @kit.Form(label: "Limit for a month in US cents", required: true) pub month: u64 = 500,
+    @kit.Form(label: "Secret with a token for GitHub", hint: "Its name, such as GITHUB_TOKEN. Needed for private projects and to save work") pub git: str = "",
+}
+
+priv fn size_name(cpu: u64, memory: u64) -> str { "$cpu CPU, $memory GB" }
+
+priv fn size_of(name: str) -> (u64, u64) {
+    match name { "4 CPU, 8 GB" => (4, 8), "4 CPU, 16 GB" => (4, 16), "4 CPU, 32 GB" => (4, 32), _ => (2, 4) }
+}
+
+priv fn pool_form(p: Pool) -> PoolForm {
+    PoolForm {
+        name: p.name.clone(), on: p.on, size: size_name(p.cpu, p.memory), disk: p.disk, least: p.least, most: p.most, turns: p.turns, own: p.own,
+        sleep: p.sleep, remove: p.remove / 60, day: p.day, month: p.month, git: p.git.clone(),
+    }
+}
+
+/// What cannot be used, or nothing.
+priv fn pool_problem(f: PoolForm) -> str {
+    let top: u64 = match size_of(f.size).1 { 4 => 12, 8 => 20, 16 => 40, _ => 80 }
+    if f.disk < 2 || f.disk > top { return "This size can have a disk from 2 to $top GB." }
+    if f.most < 1 || f.most > 50 { return "Choose from 1 to 50 machines." }
+    if f.least > f.most { return "Always awake cannot be more than the most machines." }
+    if f.turns < 1 || f.turns > 20 { return "Choose from 1 to 20 turns on each machine." }
+    if f.own > 1000 { return "Choose up to 1000 turns on each own server." }
+    if f.sleep < 1 || f.sleep > 1440 { return "Choose from 1 to 1440 minutes until a machine sleeps." }
+    if f.remove < 1 || f.remove > 8760 { return "Choose from 1 to 8760 hours until a machine is deleted." }
+    if f.day < 1 || f.month < 1 || f.day > 1_000_000 || f.month > 10_000_000 { return "Set a limit of at least 1 cent for a day and a month." }
+    ""
+}
+
+pub fn World.elastic_page(w: World, q: Req) -> Page needs { std.sys.Clock } {
+    let h = http.HtmlBuf.new()
+    bar(mut h, "Settings")
+    if !w.cloud.key.is_empty() { kit.button(mut h, "elastic.add", "Add machines", "plus", .Plain, .Show("pool-new")) }
+    kit.end(mut h)
+    h.raw("<div class=\"scroll\"><div class=\"wrap work\">")
+    settings_tabs(mut h, "Agent 37")
+    kit.say(mut h, "muted", "Noe can start machines at Agent 37 when your own servers have enough to do. They sleep when nothing runs and are deleted later.")
+    h.safe(w.draw_elastic())
+    w.key_card(mut h)
+    kit.end(mut h)
+    kit.end(mut h)
+    // Dialogs are outside of what is drawn again, so that nobody loses what they type.
+    w.pool_dialog(mut h, "new", Pool { id: "new", on: true })
+    for p in w.pools.rows.values() { w.pool_dialog(mut h, p.id, p) }
+    Page { title: "Agent 37", on: ["elastic"], main: h.finish() }
+}
+
+priv fn World.key_card(w: World, mut h: http.HtmlBuf) {
+    let has = !w.elastic().key.is_empty()
+    kit.card(mut h, "Key", if has { "A key is set. Noe never shows it again. A new one replaces it." } else { "Make a key in the dashboard of Agent 37, under API keys." })
+    kit.open(mut h, "form", [("class", "form"), ("id", "form-elastic-key"), ("data-on:submit__prevent", "@post('/settings/elastic/key', {contentType: 'form'}); evt.target.querySelector('[name=value]').value = ''")])
+    kit.input(mut h, "elastic", kit.Field { name: "value", label: "Key of Agent 37", value: "", kind: "secret", required: true })
+    kit.div(mut h, "form-foot")
+    kit.elem(mut h, "span", [("class", "wrong"), ("role", "alert"), ("id", kit.wrong_id("elastic-key"))], "")
+    if has { kit.button(mut h, "elastic.forget", "Remove key", "", .Danger, .Sure { url: "/settings/elastic/forget", question: "Remove the key? Noe can then not start machines any more." }) }
+    kit.button(mut h, "elastic.key-save", "Save key", "", .Main, .Submit)
+    kit.end(mut h)
+    kit.close(mut h, "form")
+    kit.end(mut h)
+}
+
+priv fn World.pool_dialog(w: World, mut h: http.HtmlBuf, id: str, p: Pool) {
+    kit.dialog(mut h, "pool-$id", if id == "new" { "Add machines" } else { "Edit ${p.name}" })
+    kit.form_open(mut h, "pool-form-$id", "/settings/elastic/pool/$id")
+    for f in PoolForm.fields(pool_form(p)) { kit.input(mut h, "pool", f) }
+    if w.workspaces.len() > 0 {
+        kit.open(mut h, "fieldset", [("class", "field")])
+        kit.elem(mut h, "legend", [("class", "label")], "Workspaces that may use them. None means all")
+        let all: Vec<(str, str)> = [("first", "First workspace")]
+        for x in w.workspaces.rows.values() { if !x.archived && !x.id.is_empty() { all.push((x.id.clone(), x.name.clone())) } }
+        for x in all {
+            kit.open(mut h, "label", [("class", "line")])
+            let attrs: Vec<(str, str)> = [("type", "checkbox"), ("name", "workspace"), ("value", x.0.clone()), ("data-c", "pool.workspace")]
+            if p.workspaces.contains(x.0) { attrs.push(("checked", "")) }
+            kit.open(mut h, "input", attrs)
+            h.text(x.1)
+            kit.close(mut h, "label")
+        }
+        kit.close(mut h, "fieldset")
+    }
+    kit.div(mut h, "form-foot")
+    kit.elem(mut h, "span", [("class", "wrong"), ("role", "alert"), ("id", kit.wrong_id("pool-form-$id"))], "")
+    kit.button(mut h, "pool.save", "Save", "", .Main, .Submit)
+    kit.end(mut h)
+    kit.close(mut h, "form")
+    kit.end(mut h)
+}
+
+pub fn machine_word(m: Machine) -> (kit.Tone, str) {
+    match m.state {
+        .New => (.Wait, "Being made"), .Starting => (.Wait, "Starting"), .Ready => (.Good, "Awake"), .Saving => (.Busy, "Saving work")
+        .Falling => (.Wait, "Falling asleep"), .Asleep => (.Idle, "Asleep"), .Waking => (.Wait, "Waking up"), .Leaving => (.Bad, "Being deleted")
+    }
+}
+
+/// The part that changes by itself.
+pub fn World.draw_elastic(w: World) -> http.SafeHtml needs { std.sys.Clock } {
+    let h = http.HtmlBuf.new()
+    let at = now()
+    let e = w.elastic()
+    kit.open(mut h, "div", [("id", "elastic"), ("class", "stack")])
+    if w.cloud.key.is_empty() {
+        kit.empty(mut h, "No machines", if e.key.is_empty() { "Add the key of Agent 37 to start." } else { "The key cannot be read with the current key of the vault. Save it again." })
+        kit.end(mut h)
+        return h.finish()
+    }
+    kit.card(mut h, "", "")
+    kit.div(mut h, "line")
+    kit.elem(mut h, "h3", [("class", "grow")], if e.stopped > 0 { "Everything is stopped" } else { "Machines may run" })
+    if !w.cloud.balance.is_empty() { kit.badge(mut h, .Idle, "Balance ${w.cloud.balance}") }
+    if e.stopped > 0 {
+        kit.button(mut h, "elastic.resume", "Start again", "play", .Plain, .Post("/settings/elastic/resume"))
+    } else {
+        kit.button(mut h, "elastic.stop", "Stop everything", "stop", .Danger, .Sure { url: "/settings/elastic/stop", question: "Stop all turns on these machines and put the machines to sleep? Their work stays." })
+    }
+    kit.end(mut h)
+    if !w.cloud.problem.is_empty() { kit.elem(mut h, "p", [("class", "wrong wraps"), ("role", "alert")], w.cloud.problem) }
+    let image = if !e.build.is_empty() && e.image.is_empty() {
+        "The first image is being built. This takes about five minutes."
+    } else if !e.build.is_empty() {
+        "Machines use ${e.image}. A newer image is being built."
+    } else if e.image.is_empty() {
+        "There is no image yet. It is built when machines are in use."
+    } else { "Machines use ${e.image}." }
+    kit.say(mut h, "muted small", image)
+    if !e.image_note.is_empty() { kit.say(mut h, "muted small wraps", e.image_note) }
+    kit.end(mut h)
+    for p in w.pools.rows.values() { w.draw_pool(mut h, p, at) }
+    if w.pools.len() == 0 { kit.empty(mut h, "No machines yet", "Add machines and say how many there may be and what they may cost.") }
+    kit.end(mut h)
+    h.finish()
+}
+
+priv fn World.draw_pool(w: World, mut h: http.HtmlBuf, p: Pool, at: u64) {
+    kit.card(mut h, "", "")
+    kit.div(mut h, "line")
+    kit.elem(mut h, "h3", [("class", "grow")], p.name)
+    kit.badge(mut h, if p.on { .Good } else { .Idle }, if p.on { "In use" } else { "Off" })
+    kit.button(mut h, "pool.edit", "Edit", "edit", .Plain, .Show("pool-${p.id}"))
+    kit.button(mut h, "pool.start", "Start a machine", "play", .Plain, .Post("/settings/elastic/start/${p.id}"))
+    kit.button(mut h, "pool.delete", "Delete ${p.name}", "trash", .Icon, .Sure { url: "/settings/elastic/drop/${p.id}", question: "Delete ${p.name}?" })
+    kit.end(mut h)
+    let hour = (compute_price(p.cpu, p.memory) + disk_price(p.disk)) / 730
+    kit.say(mut h, "muted small", "${size_name(p.cpu, p.memory)}, ${p.disk} GB disk · ${cents_of(hour)} cents an hour awake, ${dollars(disk_price(p.disk))} a month asleep · up to ${p.most} machines, ${p.turns} turns each")
+    kit.div(mut h, "line small")
+    kit.elem(mut h, "span", [], "Today ${dollars(w.spent_today(p, at))} of ${dollars(p.day * 10_000)}")
+    kit.elem(mut h, "span", [("class", "muted")], "This month ${dollars(w.spent_month(p, at))} of ${dollars(p.month * 10_000)}")
+    if w.over_limit(p, at) { kit.badge(mut h, .Bad, "Limit reached") }
+    kit.end(mut h)
+    for m in w.machines.rows.values() { if m.pool == p.id { w.draw_machine(mut h, m) } }
+    kit.end(mut h)
+}
+
+/// Hundredths of a cent matter for one hour.
+priv fn cents_of(micros: u64) -> str {
+    let hundredths = (micros + 50) / 100
+    let rest = hundredths % 100
+    "${hundredths / 100}.${if rest < 10 { "0$rest" } else { "$rest" }}"
+}
+
+priv fn World.draw_machine(w: World, mut h: http.HtmlBuf, m: Machine) {
+    let (tone, word) = machine_word(m)
+    let name = match w.hosts.find(m.host) { .Some(x) => x.name.clone(), .None => m.id.clone() }
+    kit.div(mut h, "line")
+    kit.dot(mut h, tone, word)
+    kit.elem(mut h, "span", [("class", "grow")], "$name · $word")
+    let turns = w.turns_on(m.host)
+    if turns > 0 { kit.badge(mut h, .Busy, if turns == 1 { "1 turn" } else { "$turns turns" }) }
+    kit.elem(mut h, "span", [("class", "muted small")], dollars(m.micros))
+    if m.state == .Ready { kit.button(mut h, "machine.sleep", "Sleep", "pause", .Plain, .Post("/settings/elastic/sleep/${m.id}")) }
+    if m.state == .Asleep { kit.button(mut h, "machine.wake", "Wake", "play", .Plain, .Post("/settings/elastic/wake/${m.id}")) }
+    if m.state != .Leaving {
+        if m.unsaved.is_empty() {
+            kit.button(mut h, "machine.delete", "Delete $name", "trash", .Icon, .Sure { url: "/settings/elastic/delete/${m.id}", question: "Delete $name? Its work is saved first. If that is not possible, the machine stays." })
+        } else {
+            kit.button(mut h, "machine.force", "Delete with its work", "trash", .Danger, .Sure { url: "/settings/elastic/force/${m.id}", question: "Delete $name and lose what could not be saved?" })
+        }
+    }
+    kit.end(mut h)
+    if !m.note.is_empty() { kit.say(mut h, "muted small wraps", m.note) }
+    for line in m.unsaved { kit.say(mut h, "muted small wraps", "Not saved: $line") }
+}
+
+/// Only the owner may spend money.
+pub fn World.elastic_act(mut w: World, q: Req) -> Reply needs { Change } {
+    let owner = match w.users.find(q.user) { .Some(u) => u.owner, .None => false }
+    if !owner { return .Say("Only the owner can change these machines.") }
+    let id = q.at(3)
+    let e = w.elastic()
+    let reply: Reply = .Done
+    match q.at(2) {
+        "key" => {
+            let value = q.field("value").replace("Authorization: Bearer ", "").trim()
+            let problem = value_problem(q)
+            if !problem.is_empty() { return .Wrong { form: "elastic-key", message: problem } }
+            if !value.starts_with("sk_") || value.contains(" ") || value != q.field("value") { return .Wrong { form: "elastic-key", message: "A key of Agent 37 starts with sk_live_." } }
+            e.key = q.field("sealed")
+            w.elastics.put(e)
+            w.hold_cloud_key(value)
+            w.cloud.checked = 0
+            w.cloud.problem = ""
+            w.cloud.wait = Map.new()
+            reply = .Go("/settings/elastic")
+        }
+        "forget" => {
+            if w.machines.len() > 0 { return .Say("Delete all machines first. Without the key Noe cannot do that.") }
+            e.key = ""
+            w.elastics.put(e)
+            w.hold_cloud_key("")
+            reply = .Go("/settings/elastic")
+        }
+        "pool" => {
+            let form = try { PoolForm.read(q.sent)? } catch { kit.Wrong { message, .. } => return .Wrong { form: "pool-form-$id", message } }
+            let problem = pool_problem(form)
+            if !problem.is_empty() { return .Wrong { form: "pool-form-$id", message: problem } }
+            let old = if id == "new" { Pool { id: new_id("po"), created: now() } } else { w.pools.rows.get_cloned(id) ?? return .Missing }
+            let (cpu, memory) = size_of(form.size)
+            let workspaces: Vec<str> = []
+            for f in q.sent { if f.0 == "workspace" { workspaces.push(f.1.clone()) } }
+            // A limit that grew counts at once, also for machines that are there.
+            for m in w.machines.rows.values() { if m.pool == old.id { let _ = w.hosts.edit(m.host, { mut h => h.limit = form.turns }) } }
+            w.pools.put(Pool {
+                name: form.name.clone(), on: form.on, least: form.least, most: form.most, cpu, memory, disk: form.disk, turns: form.turns, own: form.own, sleep: form.sleep,
+                remove: form.remove * 60, day: form.day, month: form.month, git: form.git.clone(), workspaces, ..old
+            })
+            reply = .Go("/settings/elastic")
+        }
+        "drop" => {
+            if !w.pools.has(id) { return .Missing }
+            for m in w.machines.rows.values() { if m.pool == id { return .Say("Delete its machines first.") } }
+            w.pools.drop(id)
+            reply = .Go("/settings/elastic")
+        }
+        "start" => {
+            let .Some(p) = w.pools.rows.get_cloned(id) else { return .Missing }
+            let said = w.start_by_hand(p)
+            if !said.is_empty() { return .Say(said) }
+        }
+        "stop" => {
+            e.stopped = now()
+            w.elastics.put(e)
+            let threads: Vec<str> = []
+            w.threads.rows.for_each({ key, t => if !t.turn.is_empty() && t.state != .Queued && w.machine_of(t.host).is_some() { threads.push(key.clone()) } })
+            for t in threads { w.stop(t) }
+        }
+        "resume" => {
+            e.stopped = 0
+            w.elastics.put(e)
+            w.cloud.next_try = 0
+            w.cloud.failures = 0
+        }
+        "sleep" => {
+            let .Some(m) = w.machines.rows.get_cloned(id) else { return .Missing }
+            if m.state != .Ready { return .Done }
+            if w.turns_on(m.host) > 0 { return .Say("Something runs on this machine. Stop it first.") }
+            w.save_now(id)
+        }
+        "wake" => {
+            let .Some(m) = w.machines.rows.get_cloned(id) else { return .Missing }
+            if e.stopped > 0 { return .Say("Everything is stopped. Start it again first.") }
+            if m.state == .Asleep { let _ = w.cloud.wanted.insert(id) }
+        }
+        "delete" | "force" => {
+            if !w.machines.has(id) { return .Missing }
+            w.let_go(id, q.at(2) == "force")
+        }
+        _ => return .Missing
+    }
+    w.touch("elastic")
+    w.dispatch()
+    reply
+}

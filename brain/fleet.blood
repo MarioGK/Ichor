@@ -34,6 +34,7 @@ pub fn World.draw_fleet(w: World) -> http.SafeHtml needs { std.sys.Clock } {
         kit.dot(mut h, if !on { .Bad } else if x.paused { .Idle } else { .Good }, if on { "Connected" } else { "Not connected" })
         kit.elem(mut h, "h3", [("class", "grow")], x.name)
         kit.badge(mut h, .Idle, if x.role == .Bots { "Bots" } else { "Workers" })
+        if w.machine_of(x.id) is .Some(m) { kit.badge(mut h, .Idle, machine_word(m).1) }
         kit.button(mut h, "fleet.pause", if x.paused { "Resume" } else { "Pause" }, "", .Plain, .Post("/fleet/${x.id}/pause"))
         kit.button(mut h, "fleet.remove", "Remove", "trash", .Icon, .Sure { url: "/fleet/${x.id}/remove", question: "Remove ${x.name}? Its agent can no longer connect." })
         kit.end(mut h)
@@ -68,11 +69,7 @@ pub fn World.fleet_act(mut w: World, q: Req) -> Reply needs { Change } {
     match q.at(2) {
         "pause" => { let _ = w.hosts.edit(id, { mut x => x.paused = !x.paused }) }
         "remove" => {
-            w.hosts.drop(id)
-            // Nothing more goes there, not even what already waits.
-            let _ = w.orders.remove(id)
-            let _ = w.heard.remove(id)
-            let _ = w.loads.remove(id)
+            if w.machine_of(id) is .Some(m) { w.let_go(m.id, false) } else { w.drop_host(id) }
         }
         _ => return .Missing
     }

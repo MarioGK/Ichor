@@ -6,6 +6,7 @@ priv const OUTPUT_LIMIT: u64 = 200_000
 priv const HITS: u64 = 200
 
 pub fn answer(setup: Setup, stopping: std.sync.Atomic<bool>, place: wire.Place, what: wire.Question) -> str needs { std.sys.Process, std.sys.Fs, std.sys.Clock } fails { Refused } {
+    if what is .Park { return park(setup, place)? }
     let f = folder_of(setup, place)?
     match what {
         .List { path } => list(inside(f.path, path)?)?
