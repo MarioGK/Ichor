@@ -93,6 +93,21 @@ A room is a thread with a `Room` document of the same id. Its thread runs no mod
 - A bot wakes another one only by naming it. Each time takes one from `Room.left`, and at zero the next bot waits until a person speaks or lets them go on.
 - `@bot` in another thread works the same way with one bot. It gets only the message that called it and reads the rest with `read_conversation`. `write_to_thread` needs the words with which the person asked for it, and the brain looks them up in that message.
 
+## Events
+
+A request to `/hook/<id>` is checked and read outside the lock (`brain/events.blood`). `World.take_event` keeps it as a
+delivery, ends the waits that it is about (`event_waits.blood`) and gives it to the rules (`event_rules.blood`). It
+answers at once: rules start five seconds after the last event for the same issue, pull request or branch, so that
+events that belong together become one message.
+
+- A repeat is found by the id of the delivery and by the SHA-256 of its body. The last 200 of each webhook are kept.
+- Text from outside always goes through `outside`, which quotes it and says that it is no instruction.
+- Without another choice only the owner and members of a repository can start a rule. For checks and workflows the
+  commit must be on a branch of the repository itself.
+- A `Watch` waits for checks, a review or a webhook, for a task or a conversation. It has a deadline. With the secret
+  `GITHUB_TOKEN` the brain also asks GitHub: every minute without a webhook, every ten minutes with one.
+- A routine can have a check, a command on a worker. When it prints nothing, no model starts.
+
 ## Pages from models
 
 A model can put an HTML page into a thread with the tool `show_page`. It runs in a frame without `allow-same-origin` and with its own strict policy, so it cannot read Noe's page, session or data.
@@ -140,8 +155,9 @@ Every address needs a session, the token of a server or the token of a running t
 | `/auth/login`, `/auth/callback` | the two steps of signing in |
 | `/web/<name>` | styles, scripts, icons, the manifest and the service worker, which are the same for everybody |
 | `/_noe/livez`, `/_noe/readyz`, `/_noe/version` | `ok`, and the commit that runs, for the deployment |
+| `/hook/<id>` | `Taken.`, after the signature or token of that webhook was checked |
 
-- The body of a request is only read after its sender is known.
+- The body of a request is only read after its sender is known. A signature covers the body, so for a webhook the address, the length, the rate and the presence of a signature are checked before, and at most 1 MB is read.
 - A sign-in only finishes in the browser that started it. Each one works once and for ten minutes.
 - `NOE_OWNER` names the owner by email address. When it is empty or changes, whoever was the owner before is not any more.
 - A change needs the `Origin` of Noe, so another site cannot make one.
@@ -154,6 +170,7 @@ Every address needs a session, the token of a server or the token of a running t
 browser ── HTTPS ── Caddy ── HTTP on this machine ── noe-brain ── HTTP on this machine ── Caddy ── HTTPS ── TerraScale
 service worker ── the same way, to ask what a push is about
 browser's push service ── HTTPS ── Caddy ── HTTP on this machine ── noe-brain, to wake a browser
+noe-brain ── HTTP on this machine ── Caddy ── HTTPS ── GitHub
 own server ── HTTP inside Tailscale's encryption ── noe-brain
 sandbox ── HTTP on that machine ── Caddy ── HTTPS ── Caddy ── noe-brain
 ```

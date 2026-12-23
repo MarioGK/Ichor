@@ -59,6 +59,7 @@ pub struct Drawn { pub topic: str, pub html: http.SafeHtml }
 pub fn World.page(w: World, q: Req) -> Option<Page> needs { std.sys.Clock } {
     if w.care_page(q) is .Some(p) { return .Some(p) }
     if w.notify_page(q) is .Some(p) { return .Some(p) }
+    if w.events_page(q) is .Some(p) { return .Some(p) }
     match q.at(0) {
         "" => .Some(w.home_page(q))
         "t" => if q.at(1).is_empty() { .Some(w.threads_page(q)) } else { w.thread_page(q) }
@@ -75,6 +76,7 @@ pub fn World.page(w: World, q: Req) -> Option<Page> needs { std.sys.Clock } {
 pub fn World.act(mut w: World, q: Req) -> Reply needs { Change } {
     if w.care_act(q) is .Some(r) { return r }
     if w.notify_act(q) is .Some(r) { return r }
+    if w.events_act(q) is .Some(r) { return r }
     match q.at(0) {
         "t" => w.thread_act(q)
         "p" => w.project_act(q)
@@ -101,6 +103,7 @@ pub fn World.draw(w: World, part: str) -> Option<Drawn> needs { std.sys.Clock } 
     if w.care_draw(kind, id) is .Some(d) { return .Some(d) }
     if w.notify_draw(kind, id) is .Some(d) { return .Some(d) }
     if kind == "around" { return .Some(Drawn { topic: part.clone(), html: w.draw_around(id) }) }
+    if w.events_draw(kind, id) is .Some(d) { return .Some(d) }
     match kind {
         "diff" | "log" | "action" => w.draw_changes(kind, id)
         "file" => w.draw_file(part)
@@ -117,6 +120,7 @@ pub fn World.draw(w: World, part: str) -> Option<Drawn> needs { std.sys.Clock } 
 
 /// The parts to draw when a page starts to listen to a topic, so that nothing is missed between loading and listening.
 pub fn World.parts_of(w: World, topic: str) -> Vec<str> {
+    if topic.starts_with("events:") { return events_parts(topic) }
     if topic == "side" || topic == "fleet" || topic.starts_with("around:") { return [topic.clone()] }
     if topic.starts_with("activity:") || topic.starts_with("devices:") { return [topic.clone()] }
     if topic == "bots" || topic.starts_with("bot:") || topic.starts_with("bot-") { return [topic.clone()] }

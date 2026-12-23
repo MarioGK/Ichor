@@ -5,14 +5,17 @@ namespace brain
 priv const KEPT: u64 = 20
 
 @derive(std.Json, kit.Args)
-@kit.Args(tool: "create_routine", about: "Makes instructions that Noe runs for you on a schedule, each time as a message to you.")
+@kit.Args(tool: "create_routine", about: "Makes instructions that Noe runs for you on a schedule, when an event arrives, or both, each time as a message to you.")
 pub struct CreateRoutine {
     @kit.Args(about: "A short name", required: true) pub name: str = "",
     @kit.Args(about: "What to do at each run. You do not remember this conversation then, so say all of it.", required: true) pub instructions: str = "",
-    @kit.Args(about: "Five cron fields: minute hour day month weekday. Weekdays at 9 is 0 9 * * 1-5", required: true) pub schedule: str = "",
+    @kit.Args(about: "Five cron fields: minute hour day month weekday. Weekdays at 9 is 0 9 * * 1-5. Leave it out when only a rule from create_rule starts it") pub schedule: str = "",
     @kit.Args(about: "Time zone such as Europe/Berlin. Left out, the zone of Noe") pub zone: str = "",
     @kit.Args(about: "Go on in the same conversation each time instead of a new one") pub same_conversation: bool = false,
     @kit.Args(about: "Another model as provider/model. Usually empty.") pub model: str = "",
+    @kit.Args(about: "A shell command that a worker runs first. When it prints nothing, there is nothing to do and no model starts. What it prints is added to the message. It runs in a folder of its own, in the project if the routine has one") pub check: str = "",
+    @kit.Args(about: "Send no message when nothing has changed") pub quiet: bool = false,
+    @kit.Args(about: "Where the result goes besides its own conversation: here is this conversation, main is your main one", choices: "own|here|main") pub result: str = "",
 }
 
 @derive(std.Json, kit.Args)
@@ -21,10 +24,13 @@ pub struct ChangeRoutine {
     @kit.Args(about: "The id from list_routines", required: true) pub id: str = "",
     @kit.Args(about: "A new name") pub name: str = "",
     @kit.Args(about: "New instructions") pub instructions: str = "",
-    @kit.Args(about: "Five cron fields") pub schedule: str = "",
+    @kit.Args(about: "Five cron fields, or none when only events start it") pub schedule: str = "",
     @kit.Args(about: "Time zone such as Europe/Berlin") pub zone: str = "",
     @kit.Args(about: "Pause it or let it run again", choices: "yes|no") pub paused: str = "",
     @kit.Args(about: "Another model as provider/model") pub model: str = "",
+    @kit.Args(about: "A new command that runs first, or none") pub check: str = "",
+    @kit.Args(about: "Send no message when nothing has changed", choices: "yes|no") pub quiet: str = "",
+    @kit.Args(about: "Where the result goes besides its own conversation", choices: "own|here|main") pub result: str = "",
 }
 
 @derive(std.Json, kit.Args)
@@ -38,13 +44,16 @@ pub struct DeleteRoutine { @kit.Args(about: "The id from list_routines", require
 pub fn routine_tools() -> Vec<str> { [CreateRoutine.entry(), ChangeRoutine.entry(), ListRoutines.entry(), DeleteRoutine.entry()] }
 
 /// What a routine is made of, from a form or a tool.
-priv struct Wanted { name: str, instructions: str, schedule: str, zone: str }
+priv struct Wanted { name: str, instructions: str, schedule: str, zone: str, check: str = "" }
 
 priv fn World.check_routine(w: World, wanted: Wanted) -> Result<u64, str> needs { std.sys.Clock } {
     if wanted.name.trim().is_empty() { return .Err("Give the routine a name.") }
     if wanted.instructions.trim().is_empty() { return .Err("Say what it should do.") }
     if wanted.instructions.len() > 20_000 { return .Err("The instructions are too long.") }
     if !w.zones.contains(wanted.zone) { return .Err("There is no time zone ${wanted.zone}. Write one such as Europe/Berlin or UTC.") }
+    if wanted.check.len() > 4000 { return .Err("The command is too long.") }
+    // Only events and people start it.
+    if wanted.schedule.trim().is_empty() { return .Ok(0) }
     match w.next_run(wanted.schedule, wanted.zone, now()) {
         .Some(at) => .Ok(at)
         .None => .Err("The schedule is not valid. Write five fields with numbers: minute hour day month weekday.")
@@ -58,7 +67,7 @@ priv fn World.zone_or_default(w: World, zone: str) -> str {
 pub fn World.create_routine(mut w: World, by: Caller, a: CreateRoutine) -> Result<str, str> needs { Change } {
     let zone = w.zone_or_default(a.zone)
     let schedule = a.schedule.trim()
-    let next = match w.check_routine(Wanted { name: a.name.clone(), instructions: a.instructions.clone(), schedule: schedule.clone(), zone: zone.clone() }) {
+    let next = match w.check_routine(Wanted { name: a.name.clone(), instructions: a.instructions.clone(), schedule: schedule.clone(), zone: zone.clone(), check: a.check.clone() }) {
         .Ok(n) => n, .Err(e) => return .Err(e)
     }
     let _ = w.model_named(by.thread.workspace, a.model)?
@@ -66,9 +75,11 @@ pub fn World.create_routine(mut w: World, by: Caller, a: CreateRoutine) -> Resul
     w.routines.put(Routine {
         id: id.clone(), name: short(a.name.trim(), 80), bot: by.thread.bot.clone(), agent: by.thread.agent.clone(),
         project: by.thread.project.clone(), instructions: a.instructions.trim(), schedule: schedule.clone(), zone: zone.clone(),
-        same_thread: a.same_conversation, model: a.model.trim(), next, created: now(),
+        same_thread: a.same_conversation, model: a.model.trim(), next, created: now(), workspace: by.thread.workspace.clone(),
+        check: a.check.trim(), quiet: a.quiet, result: result_place(by, a.result),
     })
     w.touch_routine(id)
+    if schedule.is_empty() { return .Ok("Created routine $id. Nothing starts it yet. Make a rule with create_rule that starts it.") }
     .Ok("Created routine $id. It runs ${describe(schedule)} ($zone). Next run: ${w.when(zone, next, now())}.")
 }
 
@@ -77,20 +88,27 @@ pub fn World.change_routine(mut w: World, by: Caller, a: ChangeRoutine) -> Resul
     if !owns(by, r) { return .Err("That routine belongs to somebody else.") }
     if !a.name.trim().is_empty() { r.name = short(a.name.trim(), 80) }
     if !a.instructions.trim().is_empty() { r.instructions = a.instructions.trim() }
-    if !a.schedule.trim().is_empty() { r.schedule = a.schedule.trim() }
+    r.schedule = condition(r.schedule, a.schedule)
+    r.check = condition(r.check, a.check)
+    if a.quiet == "yes" { r.quiet = true }
+    if a.quiet == "no" { r.quiet = false }
+    if !a.result.is_empty() { r.result = result_place(by, a.result) }
     if !a.zone.trim().is_empty() { r.zone = a.zone.trim() }
     if !a.model.trim().is_empty() && a.model.trim() != r.model {
         let _ = w.model_named(by.thread.workspace, a.model)?
         r.model = a.model.trim()
     }
-    let next = match w.check_routine(Wanted { name: r.name.clone(), instructions: r.instructions.clone(), schedule: r.schedule.clone(), zone: r.zone.clone() }) {
+    let next = match w.check_routine(Wanted { name: r.name.clone(), instructions: r.instructions.clone(), schedule: r.schedule.clone(), zone: r.zone.clone(), check: r.check.clone() }) {
         .Ok(n) => n, .Err(e) => return .Err(e)
     }
-    if a.paused == "yes" { r.paused = true }
+    if a.paused == "yes" {
+        r.paused = true
+        r.checking = 0
+    }
     if a.paused == "no" { r.paused = false }
     r.next = next
     let id = r.id.clone()
-    let said = if r.paused { "It is paused." } else { "Next run: ${w.when(r.zone, next, now())}." }
+    let said = if r.paused { "It is paused." } else if next == 0 { "Only events start it." } else { "Next run: ${w.when(r.zone, next, now())}." }
     w.routines.put(move r)
     w.touch_routine(id)
     .Ok("Changed. $said")
@@ -101,8 +119,8 @@ pub fn World.list_routines(mut w: World, by: Caller, a: ListRoutines) -> Result<
     let at = now()
     for r in w.routines.rows.values() {
         if !owns(by, r) || !r.name.contains(a.contains) { continue }
-        let next = if r.paused { "paused" } else { "next ${w.when(r.zone, r.next, at)}" }
-        out.push("${r.id}: ${r.name}. ${describe(r.schedule)} (${r.zone}), $next\nInstructions: ${r.instructions}\n\n")
+        let last = if r.runs.get_cloned(0) is .Some(x) { ". Last run ${ago(x.at, at)}: ${w.run_result(x).1}" } else { "" }
+        out.push("${r.id}: ${r.name}. ${w.starts_word(r)}, ${std.text.lower(w.next_words(r, at))}$last\nInstructions: ${r.instructions}\n${if r.check.is_empty() { "" } else { "Check: ${r.check}\n" }}\n")
     }
     if out.is_empty() { return .Ok("You have no routines.") }
     .Ok(out)
@@ -120,13 +138,13 @@ pub fn World.delete_routine(mut w: World, by: Caller, a: DeleteRoutine) -> Resul
 /// watching.
 priv fn owns(by: Caller, r: Routine) -> bool { r.bot == by.thread.bot && (by.thread.agent.is_empty() || r.agent == by.thread.agent) }
 
-priv fn World.touch_routine(mut w: World, id: str) {
+pub fn World.touch_routine(mut w: World, id: str) {
     w.touch("routinelist")
     w.touch("routine:$id")
 }
 
 /// Why a routine cannot run at all, or nothing.
-priv fn World.retired(w: World, r: Routine) -> str {
+pub fn World.retired(w: World, r: Routine) -> str {
     if w.bots.find(r.bot) is .Some(b) { if b.archived { return "${b.name} is archived. Use it again, or choose another place for this routine." } }
     if w.projects.find(r.project) is .Some(p) { if p.archived { return "${p.name} is archived. Choose another place for this routine." } }
     ""
@@ -137,12 +155,101 @@ priv fn World.held(w: World, r: Routine) -> bool {
     match w.bots.find(r.bot) { .Some(b) => b.paused && !b.archived, .None => false }
 }
 
+/// Starts a routine. `why` is `clock`, `hand` or `event`, and `more` is what the event said. A routine with a check asks a
+/// worker first, unless a person starts it. Returns the thread, or nothing while the check runs.
+pub fn World.start_routine(mut w: World, id: str, why: str, more: str) -> str needs { Change } {
+    let .Some(r) = w.routines.rows.get_cloned(id) else { return "" }
+    if r.check.is_empty() || why == "hand" { return w.run_routine(id, why, more) }
+    if !w.retired(r).is_empty() { return "" }
+    let _ = w.routines.edit(id, { mut x =>
+        if x.checking == 0 { x.checking = now() }
+        x.checking_why = why.clone()
+        // Events that arrive while the check runs belong to the same run.
+        if !more.is_empty() { x.checking_with = short(if x.checking_with.is_empty() { more.clone() } else { "${x.checking_with}\n\n$more" }, 40_000) }
+    })
+    w.ask_checks()
+    w.touch_routine(id)
+    ""
+}
+
+/// Sends the checks that wait for a worker. A brain that restarted has forgotten what it asked, so it asks again.
+priv fn World.ask_checks(mut w: World) needs { Change } {
+    let asked: Set<str> = Set.new()
+    let open: Vec<Routine> = []
+    w.routines.rows.for_each({ _, r => if r.checking > 0 { open.push(r.clone()) } })
+    if open.is_empty() { return }
+    // A server that was removed never answers.
+    for l in w.looks.values() { if w.hosts.has(l.host) { asked.insert(l.part.clone()) } }
+    for r in open {
+        let part = "routine-check:${r.id}"
+        if asked.contains(part) { continue }
+        // The same worker each time, so that the command can leave files for the next run.
+        let host = if w.may_check(r.check_host) { r.check_host.clone() } else { "" }
+        if host.is_empty() { for h in w.hosts.rows.values() { if host.is_empty() && w.may_check(h.id) { host = h.id.clone() } } }
+        if host.is_empty() { continue }
+        if host != r.check_host { let _ = w.routines.edit(r.id, { mut x => x.check_host = host.clone() }) }
+        let place: wire.Place = match w.projects.find(r.project) {
+            .Some(p) => .Project { project: p.id.clone(), thread: r.id.clone(), url: p.url.clone(), base: p.base.clone(), branch: "noe/${r.id}" }
+            .None => .Scratch { thread: r.id.clone() }
+        }
+        w.look(host, place, .Run { command: r.check.clone(), seconds: 120 }, part)
+    }
+}
+
+priv fn World.may_check(w: World, host: str) -> bool needs { std.sys.Clock } {
+    match w.hosts.find(host) { .Some(h) => h.role == .Workers && !h.paused && w.online(host), .None => false }
+}
+
+/// The check of a routine has ended: starts the model, or writes down that there was nothing to do.
+pub fn World.routine_checked(mut w: World, part: str, answer: Answer) needs { Change } {
+    if !part.starts_with("routine-check:") { return }
+    let id = part[14..part.len()].clone()
+    let _ = w.seen.remove(part)
+    let .Some(r) = w.routines.rows.get_cloned(id) else { return }
+    if r.checking == 0 { return }
+    let why = r.checking_why.clone()
+    let more = r.checking_with.clone()
+    let _ = w.routines.edit(id, { mut x =>
+        x.checking = 0
+        x.checking_why = ""
+        x.checking_with = ""
+    })
+    let problem = answer.error.clone()
+    let found = ""
+    if problem.is_empty() {
+        let ran = std.json.decode<wire.Ran>(answer.text) ?? wire.Ran { exit: -1, output: "The server did not return a result." }
+        found = ran.output.trim()
+        // Programs such as grep end with 1 when they find nothing.
+        if ran.exit != 0 && !(ran.exit == 1 && found.is_empty()) { problem = "The check ended with ${ran.exit}. ${short(one_line(found), 300)}" }
+    }
+    if !problem.is_empty() || found.is_empty() {
+        w.keep_run(id, Run { at: now(), why, note: if problem.is_empty() { "Nothing to do, so no model started" } else { problem.clone() }, failed: !problem.is_empty() })
+        return
+    }
+    let text = "The check before this run printed this.\n\n${outside(short(found, 12_000))}"
+    let _ = w.run_routine(id, why, if more.is_empty() { text } else { "$more\n\n$text" })
+}
+
+/// Puts a run in front of the others.
+priv fn World.keep_run(mut w: World, id: str, run: Run) needs { Change } {
+    let _ = w.routines.edit(id, { mut r =>
+        let runs: Vec<Run> = [run.clone()]
+        for old in r.runs { if runs.len() < KEPT { runs.push(old.clone()) } }
+        r.runs = move runs
+        r.last = run.at
+    })
+    w.touch_routine(id)
+}
+
+/// What the model answers in a quiet run when there is nothing to tell.
+priv const NO_NEWS: str = "NOTHING NEW"
+
 /// Starts a run and returns its thread. A run by the clock is left out while the last run still works.
-pub fn World.run_routine(mut w: World, id: str, by_hand: bool) -> str needs { Change } {
+priv fn World.run_routine(mut w: World, id: str, why: str, more: str) -> str needs { Change } {
     let .Some(r) = w.routines.rows.get_cloned(id) else { return "" }
     let at = now()
     if !w.retired(r).is_empty() { return "" }
-    if !by_hand {
+    if why == "clock" {
         if r.runs.get_cloned(0) is .Some(last) {
             if w.threads.find(last.thread) is .Some(t) { if !t.turn.is_empty() { return "" } }
         }
@@ -156,15 +263,13 @@ pub fn World.run_routine(mut w: World, id: str, by_hand: bool) -> str needs { Ch
         w.create_thread(n)
     }
     let before = match w.threads.find(thread) { .Some(t) => t.turn.clone(), .None => "" }
-    w.say(thread, .Noe, "", r.instructions, [])
+    let text = r.instructions.clone()
+    if r.quiet { text.push("\n\nIf nothing has changed and nobody has to know or do anything, answer only with $NO_NEWS. Then nobody gets a message.") }
+    if !more.is_empty() { text.push("\n\n---\n\n$more") }
+    w.say(thread, .Noe, "", text, [])
     let turn = match w.threads.find(thread) { .Some(t) => t.turn.clone(), .None => "" }
-    let runs: Vec<Run> = [Run { at, thread: thread.clone(), turn: if turn == before { "" } else { turn } }]
-    for old in r.runs { if runs.len() < KEPT { runs.push(Run { at: old.at, thread: old.thread.clone(), turn: old.turn.clone() }) } }
-    r.runs = move runs
-    r.last = at
-    if r.same_thread { r.thread = thread.clone() }
-    w.routines.put(move r)
-    w.touch_routine(id)
+    if r.same_thread { let _ = w.routines.edit(id, { mut x => x.thread = thread.clone() }) }
+    w.keep_run(id, Run { at, thread: thread.clone(), turn: if turn == before { "" } else { turn }, why: why.clone() })
     thread
 }
 
@@ -174,22 +279,66 @@ pub fn World.tick_routines(mut w: World) needs { Change } {
     let due: Vec<str> = []
     w.routines.rows.for_each({ id, r => if !r.paused && r.next != 0 && r.next <= at && !w.held(r) { due.push(id.clone()) } })
     for id in due {
-        let _ = w.run_routine(id, false)
+        let _ = w.start_routine(id, "clock", "")
         let .Some(r) = w.routines.rows.get_cloned(id) else { continue }
         r.next = w.next_run(r.schedule, r.zone, at) ?? 0
         w.routines.put(move r)
         w.touch_routine(id)
     }
+    w.ask_checks()
 }
 
-/// The routine whose run used this thread, so that its pages show how it ended.
-pub fn World.routines_saw(mut w: World, thread: str) {
+/// A turn ended. When it was a run of a routine, its pages show how it ended and the result goes where it belongs.
+pub fn World.routines_saw(mut w: World, thread: str, turn: str) needs { Change } {
     let ids: Vec<str> = []
     w.routines.rows.for_each({ id, r => for x in r.runs { if x.thread == thread { ids.push(id.clone()); break } } })
-    for id in ids { w.touch_routine(id) }
+    for id in ids {
+        w.touch_routine(id)
+        let .Some(r) = w.routines.rows.get_cloned(id) else { continue }
+        if !r.runs.any({ x => x.turn == turn }) { continue }
+        let .Some(t) = w.turns.rows.get_cloned(turn) else { continue }
+        if t.state == .Quota || t.state == .Stopped { continue }
+        let answer = w.last_answer(thread, turn)
+        if r.quiet && t.state == .Finished && is_no_news(answer) {
+            let _ = w.routines.edit(id, { mut x => for y in mut x.runs { if y.turn == turn { y.note = "Nothing new, so nobody got a message" } } })
+            let _ = w.threads.edit(thread, { mut x =>
+                x.unread = false
+                if !r.same_thread { x.settled = true }
+            })
+            w.touch("side")
+            w.touch("head:$thread")
+            continue
+        }
+        let place = if r.result.starts_with("bot:") {
+            let bot = r.result[4..r.result.len()].clone()
+            let there = match w.bots.find(bot) { .Some(b) => !b.archived, .None => false }
+            if there { w.main_thread(bot) } else { "" }
+        } else if r.result.starts_with("thread:") { r.result[7..r.result.len()].clone() } else { "" }
+        if place == thread || !w.threads.has(place) { continue }
+        let said = if t.state == .Failed { "failed: ${short(one_line(t.error), 600)}" } else { "finished." }
+        w.say(place, .Noe, "", "The routine [${r.name.replace("[", "(").replace("]", ")")}](/t/$thread) $said${if answer.is_empty() { "" } else { "\n\n${quoted(short(answer, 6000))}" }}", [])
+    }
+}
+
+priv fn is_no_news(answer: str) -> bool {
+    let a = answer.trim()
+    a.len() < 40 && a.starts_with(NO_NEWS)
+}
+
+/// `here`, `main` or `own` of a tool as the place of the result.
+priv fn result_place(by: Caller, word: str) -> str {
+    match word { "here" => "thread:${by.thread.id}", "main" => "bot:${by.thread.bot}", _ => "" }
+}
+
+/// What starts a routine, in words: the clock, rules or both.
+priv fn World.starts_word(w: World, r: Routine) -> str {
+    let events = w.rules.rows.values().any({ x => x.action == "routine" && x.routine == r.id })
+    if r.schedule.is_empty() { return if events { "When an event arrives" } else { "Only by hand" } }
+    "${describe(r.schedule)} (${r.zone})${if events { ", and when an event arrives" } else { "" }}"
 }
 
 priv fn World.run_result(w: World, run: Run) -> (kit.Tone, str) {
+    if !run.note.is_empty() { return (if run.failed { kit.Tone.Bad } else { kit.Tone.Good }, run.note.clone()) }
     if run.turn.is_empty() {
         return if w.threads.has(run.thread) { (kit.Tone.Wait, "Waited for the run before it") } else { (kit.Tone.Idle, "Removed") }
     }
@@ -216,6 +365,8 @@ priv fn World.where_of(w: World, r: Routine) -> str {
 priv fn World.next_words(w: World, r: Routine, at: u64) -> str {
     if r.paused { return "Paused" }
     if w.held(r) { return "Waits, because the bot is paused" }
+    if r.checking > 0 { return "Looks whether there is work" }
+    if r.schedule.is_empty() { return "No schedule" }
     if r.next == 0 { return "No next run" }
     "Next ${w.when(r.zone, r.next, at)}"
 }
@@ -238,7 +389,7 @@ pub fn World.draw_routinelist(w: World) -> http.SafeHtml needs { std.sys.Clock }
         kit.elem(mut h, "a", [("class", "grow link strong"), ("href", "/routines/${r.id}"), ("data-c", "routines.open")], r.name)
         kit.badge(mut h, .Idle, w.where_of(r))
         kit.end(mut h)
-        kit.say(mut h, "muted small num", "${describe(r.schedule)} (${r.zone}) · ${w.next_words(r, at)}")
+        kit.say(mut h, "muted small num", "${w.starts_word(r)} · ${w.next_words(r, at)}")
         kit.div(mut h, "line small")
         if r.runs.get_cloned(0) is .Some(last) {
             let result = w.run_result(last)
@@ -265,10 +416,23 @@ pub fn World.draw_routine(w: World, id: str) -> http.SafeHtml needs { std.sys.Cl
         kit.elem(mut h, "h2", [("class", "grow")], r.name)
         kit.badge(mut h, .Idle, w.where_of(r))
         kit.end(mut h)
-        kit.say(mut h, "muted num", "${describe(r.schedule)} (${r.zone})")
-        if r.paused || w.held(r) { kit.say(mut h, "muted", w.next_words(r, at)) } else { kit.say(mut h, "muted small num", w.next_three(r.schedule, r.zone)) }
+        kit.say(mut h, "muted num", w.starts_word(r))
+        if r.paused || w.held(r) || r.schedule.is_empty() || r.checking > 0 { kit.say(mut h, "muted", w.next_words(r, at)) } else { kit.say(mut h, "muted small num", w.next_three(r.schedule, r.zone)) }
         kit.say(mut h, "plain instructions", r.instructions)
+        if !r.check.is_empty() {
+            kit.say(mut h, "muted small", "Before each run a worker looks whether there is work:")
+            kit.elem(mut h, "code", [("class", "wraps")], r.check)
+        }
+        for x in w.rules.rows.values() {
+            if x.action != "routine" || x.routine != r.id { continue }
+            kit.div(mut h, "line small")
+            kit.elem(mut h, "a", [("class", "link"), ("href", "/settings/events/rule/${x.id}"), ("data-c", "routines.rule")], x.name)
+            kit.elem(mut h, "span", [("class", "muted grow")], w.rule_when(x))
+            kit.end(mut h)
+        }
+        if r.quiet { kit.say(mut h, "muted small", "Sends no message when nothing changed.") }
         kit.div(mut h, "line")
+        kit.button(mut h, "routines.add-rule", "Start on an event", "plus", .Plain, .Go("/settings/events/rule/new?routine=${r.id}"))
         routine_buttons(mut h, r)
         kit.end(mut h)
         kit.end(mut h)
@@ -297,6 +461,7 @@ pub fn World.draw_routine(w: World, id: str) -> http.SafeHtml needs { std.sys.Cl
 
 /// The next three runs in words.
 priv fn World.next_three(w: World, schedule: str, zone: str) -> str needs { std.sys.Clock } {
+    if schedule.trim().is_empty() { return "No schedule. An event or a person starts it." }
     let at = now()
     let from = at
     let out: Vec<str> = []
@@ -353,6 +518,7 @@ pub fn World.routine_form(w: World, id: str) -> Option<Page> needs { std.sys.Clo
     if old.is_none() && id != "new" { return .None }
     let r = old ?? Routine { id: "", schedule: "0 9 * * 1-5", zone: w.own_zone() }
     let simple = simple_of(r.schedule)
+    if r.schedule.is_empty() { simple.repeat = "never" }
     let h = http.HtmlBuf.new()
     bar(mut h, if id == "new" { "New routine" } else { "Edit routine" })
     kit.button(mut h, "routines.cancel", "Cancel", "", .Ghost, .Go(if id == "new" { "/routines" } else { "/routines/$id" }))
@@ -361,7 +527,7 @@ pub fn World.routine_form(w: World, id: str) -> Option<Page> needs { std.sys.Clo
     settings_tabs(mut h, "Routines")
     let url = if id == "new" { "/routines/add" } else { "/routines/$id/save" }
     // The simple choices write the five fields. Typing in them selects Custom.
-    let change = "const n = evt.target.name, f = el.elements; if (n === 'schedule') f.repeat.value = 'custom'; const r = f.repeat.value, t = (f.time.value || '09:00').split(':'), h = Number(t[0]), m = Number(t[1]); if (n !== 'schedule' && r !== 'custom') f.schedule.value = r === 'hourly' ? '0 * * * *' : r === 'daily' ? m + ' ' + h + ' * * *' : r === 'weekdays' ? m + ' ' + h + ' * * 1-5' : m + ' ' + h + ' * * ' + f.day.value; ['repeat', 'time', 'day', 'schedule', 'zone'].includes(n) && @post('/routines/preview?schedule=' + encodeURIComponent(f.schedule.value) + '&zone=' + encodeURIComponent(f.zone.value))"
+    let change = "const n = evt.target.name, f = el.elements; if (n === 'schedule') f.repeat.value = 'custom'; const r = f.repeat.value, t = (f.time.value || '09:00').split(':'), h = Number(t[0]), m = Number(t[1]); if (n !== 'schedule' && r !== 'custom') f.schedule.value = r === 'never' ? '' : r === 'hourly' ? '0 * * * *' : r === 'daily' ? m + ' ' + h + ' * * *' : r === 'weekdays' ? m + ' ' + h + ' * * 1-5' : m + ' ' + h + ' * * ' + f.day.value; ['repeat', 'time', 'day', 'schedule', 'zone'].includes(n) && @post('/routines/preview?schedule=' + encodeURIComponent(f.schedule.value) + '&zone=' + encodeURIComponent(f.zone.value))"
     kit.open(mut h, "form", [("class", "form card"), ("id", "form-routines"), ("data-on:input", change), ("data-on:submit__prevent", "@post('$url', {contentType: 'form'})")])
     kit.input(mut h, "routines", kit.Field { name: "name", label: "Name", value: r.name.clone(), required: true })
     kit.input(mut h, "routines", kit.Field { name: "instructions", label: "What it should do", value: r.instructions.clone(), kind: "area", required: true })
@@ -381,7 +547,7 @@ pub fn World.routine_form(w: World, id: str) -> Option<Page> needs { std.sys.Clo
     kit.div(mut h, "line repeat")
     kit.open(mut h, "label", [("class", "field grow")])
     kit.elem(mut h, "span", [("class", "label")], "Repeat")
-    select(mut h, "routines.repeat", "repeat", "Repeat", [("hourly", "Every hour"), ("daily", "Every day at"), ("weekdays", "Weekdays at"), ("weekly", "Weekly on"), ("custom", "Custom")], simple.repeat)
+    select(mut h, "routines.repeat", "repeat", "Repeat", [("hourly", "Every hour"), ("daily", "Every day at"), ("weekdays", "Weekdays at"), ("weekly", "Weekly on"), ("custom", "Custom"), ("never", "No schedule, only events")], simple.repeat)
     kit.close(mut h, "label")
     kit.open(mut h, "label", [("class", "field day")])
     kit.elem(mut h, "span", [("class", "label")], "Day")
@@ -395,7 +561,7 @@ pub fn World.routine_form(w: World, id: str) -> Option<Page> needs { std.sys.Clo
     kit.open(mut h, "input", [("type", "time"), ("name", "time"), ("data-c", "routines.time"), ("value", simple.time.clone())])
     kit.close(mut h, "label")
     kit.end(mut h)
-    kit.input(mut h, "routines", kit.Field { name: "schedule", label: "Schedule", value: r.schedule.clone(), hint: "Five cron fields: minute hour day month weekday", required: true })
+    kit.input(mut h, "routines", kit.Field { name: "schedule", label: "Schedule", value: r.schedule.clone(), hint: "Five cron fields: minute hour day month weekday. Empty when only events start it" })
     kit.open(mut h, "label", [("class", "field")])
     kit.elem(mut h, "span", [("class", "label")], "Time zone")
     kit.open(mut h, "input", [("type", "text"), ("name", "zone"), ("data-c", "routines.zone"), ("list", "zones"), ("value", r.zone.clone()), ("required", "")])
@@ -408,6 +574,15 @@ pub fn World.routine_form(w: World, id: str) -> Option<Page> needs { std.sys.Clo
     kit.close(mut h, "label")
     h.raw(w.routine_preview(r.schedule, r.zone))
     kit.input(mut h, "routines", kit.Field { name: "same", label: "Same conversation each time", value: if r.same_thread { "on" } else { "" }, kind: "switch", hint: "Off starts a new conversation for each run." })
+    kit.input(mut h, "routines", kit.Field { name: "check", label: "Look first whether there is work", value: r.check.clone(), hint: "A command that a worker runs before each run. When it prints nothing, no model starts." })
+    kit.input(mut h, "routines", kit.Field { name: "quiet", label: "Quiet", value: if r.quiet { "on" } else { "" }, kind: "switch", hint: "Sends no message when nothing changed." })
+    kit.open(mut h, "label", [("class", "field")])
+    kit.elem(mut h, "span", [("class", "label")], "Where the result goes")
+    let goals: Vec<(str, str)> = [("", "Only its own conversation")]
+    for b in w.bots.rows.values() { if !b.archived { goals.push(("bot:${b.id}", "Also to ${b.name}")) } }
+    if !goals.any({ g => g.0 == r.result }) { goals.push((r.result.clone(), "Also to the conversation that made it")) }
+    select(mut h, "routines.result", "result", "Where the result goes", goals, r.result)
+    kit.close(mut h, "label")
     kit.div(mut h, "form-foot")
     kit.elem(mut h, "span", [("class", "wrong"), ("role", "alert"), ("id", kit.wrong_id("routines"))], "")
     kit.button(mut h, "routines.save", if id == "new" { "Create routine" } else { "Save" }, "", .Main, .Submit)
@@ -421,18 +596,20 @@ pub fn World.routine_form(w: World, id: str) -> Option<Page> needs { std.sys.Clo
 pub fn World.routines_act(mut w: World, q: Req) -> Reply needs { Change } {
     let first = q.at(1)
     if first == "preview" { return .Draw(w.routine_preview(q.asked("schedule"), q.asked("zone"))) }
-    if first == "add" { return w.save_routine(q, Routine { id: new_id("ro"), created: now() }) }
+    if first == "add" { return w.save_routine(q, Routine { id: new_id("ro"), workspace: q.workspace.clone(), created: now() }) }
     let .Some(r) = w.routines.rows.get_cloned(first) else { return .Missing }
     match q.at(2) {
         "save" => return w.save_routine(q, r)
         "run" => {
             let why = w.retired(r)
             if !why.is_empty() { return .Say(why) }
-            let thread = w.run_routine(first, true)
+            let thread = w.start_routine(first, "hand", "")
             return .Go("/t/$thread")
         }
         "pause" => {
             r.paused = !r.paused
+            // A run that still waits for its check belongs to the time before.
+            if r.paused { r.checking = 0 }
             if !r.paused { r.next = w.next_run(r.schedule, r.zone, now()) ?? 0 }
             w.routines.put(move r)
         }
@@ -452,7 +629,7 @@ priv fn wrong_routine(message: str) -> Reply { .Wrong { form: "routines", messag
 priv fn World.save_routine(mut w: World, q: Req, move r: Routine) -> Reply needs { Change } {
     let zone = w.zone_or_default(q.field("zone"))
     let schedule = q.field("schedule").trim()
-    let next = match w.check_routine(Wanted { name: q.field("name"), instructions: q.field("instructions"), schedule: schedule.clone(), zone: zone.clone() }) {
+    let next = match w.check_routine(Wanted { name: q.field("name"), instructions: q.field("instructions"), schedule: schedule.clone(), zone: zone.clone(), check: q.field("check") }) {
         .Ok(n) => n, .Err(e) => return wrong_routine(e)
     }
     let model = q.field("model")
@@ -477,6 +654,11 @@ priv fn World.save_routine(mut w: World, q: Req, move r: Routine) -> Reply needs
     r.zone = zone
     r.same_thread = q.field("same") == "on"
     r.model = model
+    r.check = q.field("check").trim()
+    r.quiet = q.field("quiet") == "on"
+    let goal = q.field("result")
+    if goal != r.result && !goal.is_empty() && !(goal.starts_with("bot:") && w.bots.has(goal[4..goal.len()].clone())) { return wrong_routine("There is no bot like that.") }
+    r.result = goal
     r.next = next
     let id = r.id.clone()
     w.routines.put(move r)

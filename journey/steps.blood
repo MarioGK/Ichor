@@ -2,7 +2,7 @@
 /// database, so all parts run at the same time and none needs what another one made.
 namespace journey
 
-pub const PARTS: [str; 10] = ["threads", "projects", "bots", "missions", "care", "models", "rooms", "notify", "navigation", "browser"]
+pub const PARTS: [str; 11] = ["threads", "projects", "bots", "missions", "care", "models", "rooms", "notify", "navigation", "browser", "events"]
 
 pub fn live(part: str, mut b: Browser, mut w: World) needs { Drive } {
     match part {
@@ -54,6 +54,11 @@ pub fn live(part: str, mut b: Browser, mut w: World) needs { Drive } {
         "browser" => {
             b.feature("Browser")
             let done = try browser_steps(mut b, mut w)
+            b.end_feature(move done)
+        }
+        "events" => {
+            b.feature("Events")
+            let done = try events_steps(mut b, mut w)
             b.end_feature(move done)
         }
         _ => b.feature("There is no part named $part")

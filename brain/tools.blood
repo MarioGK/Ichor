@@ -28,6 +28,7 @@ pub fn World.tools_for(w: World, by: Caller) -> Vec<str> {
     list.append_move(w.mission_tools(by))
     list.append_move(w.care_tools(by))
     list.append_move(w.room_tools(by))
+    list.append_move(event_tools(by))
     list
 }
 
@@ -35,6 +36,7 @@ pub fn World.use_tool(mut w: World, by: Caller, name: str, args: str) -> Result<
     if is_tidy(by.thread) { return .Err("A tidy-up only changes the files in memory/. It has no tools of Noe.") }
     if w.care_tool(by, name, args) is .Some(done) { return done }
     if w.room_tool(by, name, args) is .Some(done) { return done }
+    if w.event_tool(by, name, args) is .Some(done) { return done }
     match name {
         "list_projects" => w.list_projects(by, args)
         "rename_thread" => match read_args<RenameThread>(args) { .Ok(a) => w.rename_thread(by, a), .Err(e) => .Err(e.clone()) }

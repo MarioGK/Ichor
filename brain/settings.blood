@@ -6,7 +6,7 @@ pub fn settings_tabs(mut h: http.HtmlBuf, tab: str) {
     kit.div(mut h, "settings-nav")
     kit.tabs(mut h, "settings", [
         ("General", "/settings"), ("People", "/settings/people"), ("Accounts and servers", "/settings/servers"), ("Models", "/settings/models"),
-        ("Routines", "/settings/routines"), ("Memory reviews", "/settings/reviews"), ("Secrets", "/settings/secrets"),
+        ("Routines", "/settings/routines"), ("Events", "/settings/events"), ("Memory reviews", "/settings/reviews"), ("Secrets", "/settings/secrets"),
         ("Notifications", "/settings/notifications"), ("Usage", "/settings/usage"),
     ], tab)
     kit.end(mut h)

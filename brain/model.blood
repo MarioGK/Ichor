@@ -273,11 +273,31 @@ pub struct Routine {
     pub model: str = "",
     /// The latest runs, newest first.
     pub runs: Vec<Run> = [],
+    /// A command on a worker before each run. When it prints nothing, no model starts.
+    pub check: str = "",
+    pub check_host: str = "",
+    /// Since when a run waits for its check, why it starts, and what the event said.
+    pub checking: u64 = 0,
+    pub checking_why: str = "",
+    pub checking_with: str = "",
+    /// Sends no message when the model says that nothing changed.
+    pub quiet: bool = false,
+    /// Where the result goes besides its own conversation: `bot:<id>`, `thread:<id>` or nowhere.
+    pub result: str = "",
 }
 
 /// One run of a routine. `turn` is empty when the message waited behind another one.
 @derive(std.Json, std.Eq)
-pub struct Run { pub at: u64 = 0, pub thread: str = "", pub turn: str = "" }
+pub struct Run {
+    pub at: u64 = 0,
+    pub thread: str = "",
+    pub turn: str = "",
+    /// `clock`, `hand` or `event`.
+    pub why: str = "",
+    /// What there is to say about a run without a model, or about a quiet one.
+    pub note: str = "",
+    pub failed: bool = false,
+}
 
 @derive(Copy, std.Json, std.Eq, std.Show)
 pub enum MissionState { Planning, Running, Paused, Done, Dropped }
@@ -353,7 +373,7 @@ pub struct Task {
     pub evidence: Vec<Evidence> = [],
     pub verdict: str = "",
     pub wait: WaitKind = WaitKind.Nothing,
-    /// What it waits for: a time in milliseconds, a pull request, a mission.
+    /// What it waits for: a time in milliseconds, a mission, or a `Watch` for checks, reviews and webhooks.
     pub wait_for: str = "",
     pub wait_note: str = "",
     /// The open question to a person.

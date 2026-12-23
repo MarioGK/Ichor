@@ -1,0 +1,408 @@
+/// Settings, Events: the webhooks, the rules, who waits, and the last deliveries. Also where events join the tools.
+namespace brain
+
+/// Deliveries that the page shows.
+priv const LOG_SHOWN: u64 = 50
+
+pub fn event_tools(by: Caller) -> Vec<str> {
+    if by.thread.bot.is_empty() || by.thread.checks { return [] }
+    let out: Vec<str> = []
+    // A task waits with `wait_for`.
+    if by.thread.task.is_empty() && by.thread.agent.is_empty() { out.push(TellMeWhen.entry()) }
+    if by.thread.agent.is_empty() { for t in [CreateRule.entry(), ChangeRule.entry(), ListRules.entry(), DeleteRule.entry(), ReadEvents.entry()] { out.push(t.clone()) } }
+    out
+}
+
+pub fn World.event_tool(mut w: World, by: Caller, name: str, args: str) -> Option<Result<str, str>> needs { Change } {
+    if by.thread.bot.is_empty() || by.thread.checks || !by.thread.agent.is_empty() { return .None }
+    if name == "tell_me_when" && by.thread.task.is_empty() {
+        return .Some(match read_args<TellMeWhen>(args) { .Ok(a) => w.tell_me_when(by, a), .Err(e) => .Err(e.clone()) })
+    }
+    w.rule_tool(by, name, args)
+}
+
+pub fn events_parts(topic: str) -> Vec<str> {
+    let workspace = topic[7..topic.len()].clone()
+    ["events-hooks:$workspace", "events-rules:$workspace", "events-waits:$workspace", "events-log:$workspace"]
+}
+
+pub fn World.events_draw(w: World, kind: str, workspace: str) -> Option<Drawn> needs { std.sys.Clock } {
+    let html = match kind {
+        "events-hooks" => w.draw_hooks(workspace)
+        "events-rules" => w.draw_rules(workspace)
+        "events-waits" => w.draw_waits(workspace)
+        "events-log" => w.draw_events(workspace)
+        _ => return .None
+    }
+    .Some(Drawn { topic: "events:$workspace", html })
+}
+
+// --- The page ---
+
+pub fn World.events_page(w: World, q: Req) -> Option<Page> needs { std.sys.Clock } {
+    if q.at(0) != "settings" || q.at(1) != "events" { return .None }
+    if q.at(2) == "rule" { return w.rule_page(q) }
+    if !q.at(2).is_empty() { return .None }
+    let h = http.HtmlBuf.new()
+    bar(mut h, "Settings")
+    kit.button(mut h, "events.add-hook", "Add webhook", "plus", .Plain, .Show("add-hook"))
+    kit.end(mut h)
+    h.raw("<div class=\"scroll\"><div class=\"wrap work events\">")
+    settings_tabs(mut h, "Events")
+    kit.say(mut h, "muted", "GitHub and other services tell Noe what happened. A rule says what starts then. No model runs before that.")
+    h.raw("<div id=\"hook-secret\"></div>")
+    h.safe(w.draw_hooks(q.workspace))
+    kit.div(mut h, "line")
+    kit.elem(mut h, "h2", [("class", "grow")], "Rules")
+    kit.button(mut h, "events.add-rule", "Add rule", "plus", .Plain, .Go("/settings/events/rule/new"))
+    kit.end(mut h)
+    h.safe(w.draw_rules(q.workspace))
+    h.safe(w.draw_waits(q.workspace))
+    kit.elem(mut h, "h2", [], "Last events")
+    h.safe(w.draw_events(q.workspace))
+    kit.end(mut h)
+    kit.end(mut h)
+    kit.dialog(mut h, "add-hook", "Add webhook")
+    kit.open(mut h, "form", [("class", "form"), ("id", "form-hook"), ("data-on:submit__prevent", "@post('/settings/events/add-hook', {contentType: 'form'}); evt.target.querySelector('[name=value]').value = ''")])
+    kit.input(mut h, "hook", kit.Field { name: "name", label: "Name", value: "", hint: "For example GitHub, or Deployments", required: true })
+    kit.open(mut h, "label", [("class", "field")])
+    kit.elem(mut h, "span", [("class", "label")], "Where it comes from")
+    select(mut h, "hook.kind", "kind", "Where it comes from", [("github", "GitHub"), ("signed", "Something that signs like GitHub"), ("token", "Something that sends a token")], "github")
+    kit.close(mut h, "label")
+    kit.input(mut h, "hook", kit.Field { name: "value", label: "Secret", value: "", kind: "secret", hint: "Leave it empty and Noe makes one." })
+    kit.div(mut h, "form-foot")
+    kit.elem(mut h, "span", [("class", "wrong"), ("role", "alert"), ("id", kit.wrong_id("hook"))], "")
+    kit.button(mut h, "hook.save", "Create address", "", .Main, .Submit)
+    kit.end(mut h)
+    kit.close(mut h, "form")
+    h.raw("<div id=\"new-hook\"></div>")
+    kit.end(mut h)
+    .Some(Page { title: "Events", on: ["events:${q.workspace}"], main: h.finish() })
+}
+
+priv fn kind_word(k: HookKind) -> str { match k { .GitHub => "GitHub", .Signed => "Signed", .Token => "Token" } }
+
+priv fn World.draw_hooks(w: World, workspace: str) -> http.SafeHtml needs { std.sys.Clock } {
+    let h = http.HtmlBuf.new()
+    let at = now()
+    let none = true
+    kit.open(mut h, "div", [("id", "hooklist"), ("class", "stack")])
+    for k in w.hooks.rows.values() {
+        if k.workspace != workspace { continue }
+        none = false
+        kit.card(mut h, "", "")
+        kit.div(mut h, "line")
+        kit.elem(mut h, "h3", [("class", "grow")], k.name)
+        kit.badge(mut h, .Idle, kind_word(k.kind))
+        if k.paused { kit.badge(mut h, .Wait, "Paused") }
+        kit.end(mut h)
+        kit.elem(mut h, "code", [("class", "wraps address")], "/hook/${k.id}")
+        let said = if k.last == 0 { "Nothing has arrived yet" } else { "Last event ${ago(k.last, at)}" }
+        if !k.repos.is_empty() { said.push(" · ${short(std.text.join(k.repos, ", "), 200)}") }
+        kit.say(mut h, "muted small", said)
+        let load = w.hook_loads.get_cloned(k.id) ?? HookLoad {}
+        if load.refused > 0 { kit.say(mut h, "wrong", "Refused ${load.refused} since the last start, the last one ${ago(load.refused_at, at)}. ${load.why}") }
+        if !w.values.contains(k.id) { kit.say(mut h, "wrong", "The secret cannot be read with the current key. Make a new one.") }
+        kit.div(mut h, "line")
+        kit.button(mut h, "events.pause-hook", if k.paused { "Resume" } else { "Pause" }, "", .Plain, .Post("/settings/events/hook/${k.id}/pause"))
+        kit.button(mut h, "events.new-secret", "New secret", "key", .Plain, .Sure { url: "/settings/events/hook/${k.id}/secret", question: "Make a new secret for ${k.name}? The old one stops working at once." })
+        kit.button(mut h, "events.delete-hook", "Delete", "trash", .Icon, .Sure { url: "/settings/events/hook/${k.id}/delete", question: "Delete ${k.name}, its address and its log?" })
+        kit.end(mut h)
+        kit.end(mut h)
+    }
+    if none { kit.empty(mut h, "No webhooks yet", "A webhook is an address in Noe that GitHub or another service writes to.") }
+    kit.end(mut h)
+    h.finish()
+}
+
+priv fn World.draw_rules(w: World, workspace: str) -> http.SafeHtml needs { std.sys.Clock } {
+    let h = http.HtmlBuf.new()
+    let none = true
+    kit.open(mut h, "div", [("id", "rulelist"), ("class", "stack")])
+    for r in w.rules.rows.values() {
+        if r.workspace != workspace { continue }
+        none = false
+        kit.card(mut h, "", "")
+        kit.div(mut h, "line")
+        kit.elem(mut h, "a", [("class", "grow link strong"), ("href", "/settings/events/rule/${r.id}"), ("data-c", "events.open-rule")], r.name)
+        kit.badge(mut h, if r.paused { .Wait } else { .Idle }, if r.paused { "Paused" } else { w.rule_then(r) })
+        kit.end(mut h)
+        kit.say(mut h, "muted small", w.rule_when(r))
+        kit.div(mut h, "line")
+        kit.button(mut h, "events.pause-rule", if r.paused { "Resume" } else { "Pause" }, "", .Plain, .Post("/settings/events/rule/${r.id}/pause"))
+        kit.button(mut h, "events.delete-rule", "Delete", "trash", .Icon, .Sure { url: "/settings/events/rule/${r.id}/delete", question: "Delete the rule ${r.name}?" })
+        kit.end(mut h)
+        kit.end(mut h)
+    }
+    if none { kit.empty(mut h, "No rules yet", "A rule starts a bot, a routine or a mission when an event arrives. Bots can make their own.") }
+    kit.end(mut h)
+    h.finish()
+}
+
+priv fn World.draw_waits(w: World, workspace: str) -> http.SafeHtml needs { std.sys.Clock } {
+    let h = http.HtmlBuf.new()
+    let at = now()
+    let first = true
+    kit.open(mut h, "div", [("id", "waitlist"), ("class", "stack")])
+    for x in w.watches.rows.values() {
+        if x.workspace != workspace { continue }
+        if first { kit.elem(mut h, "h2", [], "Waiting") }
+        first = false
+        kit.card(mut h, "", "")
+        kit.div(mut h, "line")
+        let url = if w.tasks.find(x.task) is .Some(t) { "/m/${t.mission}/map/${t.id}" } else { "/t/${x.thread}" }
+        kit.elem(mut h, "a", [("class", "grow link"), ("href", url), ("data-c", "events.open-wait")], "Waits for ${w.watch_word(x)}")
+        kit.button(mut h, "events.stop-wait", "Stop waiting", "", .Plain, .Post("/settings/events/wait/${x.id}/stop"))
+        kit.end(mut h)
+        kit.say(mut h, "muted small", "${short(one_line(x.note), 200)} · until ${w.when(w.own_zone(), x.until, at)}")
+        if !x.problem.is_empty() { kit.say(mut h, "wrong", x.problem) }
+        kit.end(mut h)
+    }
+    kit.end(mut h)
+    h.finish()
+}
+
+priv fn World.draw_events(w: World, workspace: str) -> http.SafeHtml needs { std.sys.Clock } {
+    let h = http.HtmlBuf.new()
+    let at = now()
+    kit.open(mut h, "div", [("id", "eventlog"), ("class", "stack")])
+    let all = w.newest_deliveries(workspace, LOG_SHOWN)
+    if all.is_empty() { kit.empty(mut h, "No events yet", "The last ones are listed here with what they started.") }
+    for d in all {
+        kit.div(mut h, "event")
+        kit.div(mut h, "line")
+        let e = d.event
+        let bad = d.outcomes.any({ o => !o.good })
+        let good = d.outcomes.any({ o => o.good })
+        kit.dot(mut h, if bad { .Bad } else if good { .Good } else { .Idle }, if bad { "Not everything started" } else if good { "Started something" } else { "Started nothing" })
+        kit.elem(mut h, "span", [("class", "grow")], "${event_word(e.name)}${if e.title.is_empty() { "" } else { ": ${short(e.title, 100)}" }}")
+        kit.elem(mut h, "span", [("class", "muted small num")], "${ago(d.at, at)}${if d.times > 1 { ", ${d.times} times" } else { "" }}")
+        kit.button(mut h, "events.again", "Send again", "", .Ghost, .Post("/settings/events/log/${d.id}/again"))
+        kit.end(mut h)
+        if d.outcomes.is_empty() { kit.say(mut h, "muted small", "No rule takes it.") }
+        for o in d.outcomes {
+            kit.div(mut h, "line small")
+            let rule = match w.rules.find(o.rule) { .Some(r) => r.name.clone(), .None => "A deleted rule" }
+            kit.elem(mut h, "span", [("class", "muted")], "$rule: ${o.text}")
+            if !o.link.is_empty() { kit.elem(mut h, "a", [("class", "link"), ("href", o.link.clone()), ("data-c", "events.started")], "Open") }
+            kit.end(mut h)
+        }
+        kit.open(mut h, "details", [("id", "event-${d.id}"), ("data-preserve-attr", "open")])
+        kit.elem(mut h, "summary", [("data-c", "events.details")], "What it said")
+        kit.elem(mut h, "pre", [("class", "wraps small")], event_text(e))
+        kit.close(mut h, "details")
+        kit.end(mut h)
+    }
+    kit.end(mut h)
+    h.finish()
+}
+
+/// The address and the secret, shown once.
+priv fn hook_answer(id: str, kind: HookKind, secret: str, place: str) -> Reply {
+    let h = http.HtmlBuf.new()
+    kit.open(mut h, "div", [("id", place.clone()), ("class", "card")])
+    kit.elem(mut h, "p", [], "Copy both now. Noe does not show the secret again.")
+    kit.elem(mut h, "span", [("class", "label")], "Address")
+    // The page knows its own origin.
+    kit.elem(mut h, "pre", [("class", "token wraps address"), ("data-init", "el.textContent = location.origin + el.textContent")], "/hook/$id")
+    kit.elem(mut h, "span", [("class", "label")], "Secret")
+    kit.elem(mut h, "pre", [("class", "token wraps secret")], secret)
+    kit.say(mut h, "muted small", match kind {
+        .GitHub => "On GitHub open the settings of the repository or organization, then Webhooks, Add webhook. Paste both, choose the content type application/json, and select the events: issues, issue comments, pull requests, reviews, review comments, pushes, workflow runs, check runs and statuses."
+        .Signed => "Send a POST with the header X-Hub-Signature-256: sha256= and the HMAC of the body with this secret. An X-Delivery-Id keeps repeats out."
+        .Token => "Send a POST with the header Authorization: Bearer and this secret. An X-Delivery-Id keeps repeats out."
+    })
+    kit.end(mut h)
+    .Draw(h.finish().into_str())
+}
+
+// --- One rule ---
+
+priv fn World.rule_page(w: World, q: Req) -> Option<Page> needs { std.sys.Clock } {
+    let id = q.at(3)
+    let fresh = id == "new"
+    let r = if fresh { Rule { id: "", event: "issue.opened", workspace: q.workspace.clone() } } else { w.rules.rows.get_cloned(id)? }
+    if r.workspace != q.workspace { return .None }
+    if fresh && w.routines.has(q.asked("routine")) {
+        r.action = "routine"
+        r.routine = q.asked("routine")
+    }
+    let h = http.HtmlBuf.new()
+    bar(mut h, if fresh { "New rule" } else { "Edit rule" })
+    kit.button(mut h, "rule.cancel", "Cancel", "", .Ghost, .Go("/settings/events"))
+    kit.end(mut h)
+    h.raw("<div class=\"scroll\"><div class=\"wrap narrow\">")
+    kit.open(mut h, "form", [("class", "form card"), ("id", "form-rule"), ("data-on:submit__prevent", "@post('/settings/events/rule/${if fresh { "add" } else { "$id/save" }}', {contentType: 'form'})")])
+    kit.input(mut h, "rule", kit.Field { name: "name", label: "Name", value: r.name.clone(), required: true })
+    kit.elem(mut h, "h3", [], "When this happens")
+    let events: Vec<(str, str)> = []
+    for n in EVENT_NAMES { events.push((n.0.clone(), n.1.clone())) }
+    rule_select(mut h, "event", "Event", events, r.event)
+    let hooks: Vec<(str, str)> = [("", "Any webhook")]
+    for k in w.hooks.rows.values() { if k.workspace == r.workspace { hooks.push((k.id.clone(), k.name.clone())) } }
+    rule_select(mut h, "hook", "Webhook", hooks, r.hook)
+    kit.input(mut h, "rule", kit.Field { name: "repo", label: "Repository", value: r.repo.clone(), hint: "owner/name, or owner/* for all. Empty takes every repository." })
+    kit.input(mut h, "rule", kit.Field { name: "branch", label: "Branch", value: r.branch.clone(), hint: "For example main or release/*. Empty takes every branch." })
+    kit.input(mut h, "rule", kit.Field { name: "label", label: "Label", value: r.label.clone() })
+    kit.input(mut h, "rule", kit.Field { name: "text", label: "Text", value: r.text.clone(), hint: "Something that the title or the text contains." })
+    kit.input(mut h, "rule", kit.Field { name: "result", label: "Result", value: r.result.clone(), hint: "For example failure, success, approved or changes_requested." })
+    kit.elem(mut h, "h3", [], "Who can start it")
+    rule_select(mut h, "who", "People", [("members", "The owner and members of the repository"), ("named", "Only the people below"), ("anybody", "Anybody, also strangers")], r.who)
+    kit.input(mut h, "rule", kit.Field { name: "names", label: "These people too", value: std.text.join(r.names, ", "), hint: "Names on GitHub with commas between them." })
+    kit.elem(mut h, "h3", [], "Start this")
+    rule_select(mut h, "action", "Start", [("bot", "Write to a bot"), ("routine", "Start a routine"), ("mission", "Start a mission"), ("wake", "Wake what waits for this rule")], r.action)
+    let bots: Vec<(str, str)> = [("", "No bot")]
+    for b in w.bots.rows.values() { if b.workspace == r.workspace && (!b.archived || b.id == r.bot) { bots.push((b.id.clone(), b.name.clone())) } }
+    rule_select(mut h, "bot", "Bot", bots, r.bot)
+    let routines: Vec<(str, str)> = [("", "Choose a routine")]
+    for x in w.routines.rows.values() { if x.workspace == r.workspace { routines.push((x.id.clone(), x.name.clone())) } }
+    rule_select(mut h, "routine", "Routine", routines, r.routine)
+    let projects: Vec<(str, str)> = [("", "No project")]
+    for p in w.projects.rows.values() { if p.workspace == r.workspace && !p.archived { projects.push((p.id.clone(), p.name.clone())) } }
+    rule_select(mut h, "project", "Project", projects, r.project)
+    kit.input(mut h, "rule", kit.Field { name: "instructions", label: "What to do", value: r.instructions.clone(), kind: "area", hint: "The event is added below, marked as information." })
+    kit.input(mut h, "rule", kit.Field { name: "apart", label: "One conversation for each issue or pull request", value: if r.apart { "on" } else { "" }, kind: "switch" })
+    kit.input(mut h, "rule", kit.Field { name: "limit", label: "Starts in one hour at most", value: "${r.limit}", kind: "number", required: true })
+    kit.div(mut h, "form-foot")
+    kit.elem(mut h, "span", [("class", "wrong"), ("role", "alert"), ("id", kit.wrong_id("rule"))], "")
+    kit.button(mut h, "rule.save", if fresh { "Create rule" } else { "Save" }, "", .Main, .Submit)
+    kit.end(mut h)
+    kit.close(mut h, "form")
+    kit.end(mut h)
+    kit.end(mut h)
+    .Some(Page { title: if fresh { "New rule" } else { r.name.clone() }, main: h.finish() })
+}
+
+/// A choice with its label. The class lets the style hide what the chosen start does not need.
+priv fn rule_select(mut h: http.HtmlBuf, name: str, label: str, options: Vec<(str, str)>, chosen: str) {
+    kit.open(mut h, "label", [("class", "field rule-$name")])
+    kit.elem(mut h, "span", [("class", "label")], label)
+    select(mut h, "rule.$name", name, label, options, chosen)
+    kit.close(mut h, "label")
+}
+
+priv fn World.save_rule(mut w: World, q: Req, move r: Rule) -> Reply needs { Change } {
+    r.name = short(one_line(q.field("name").trim()), 80)
+    r.event = q.field("event")
+    r.hook = q.field("hook")
+    r.repo = q.field("repo").trim()
+    r.branch = q.field("branch").trim()
+    r.label = q.field("label").trim()
+    r.text = q.field("text").trim()
+    r.result = std.text.lower(q.field("result").trim())
+    r.who = q.field("who")
+    r.names = []
+    for n in q.field("names").split(",") { if !n.trim().is_empty() && r.names.len() < 100 { r.names.push(n.trim().replace("@", "")) } }
+    r.action = q.field("action")
+    // Only what this start needs is kept. A rule stays with the bot that made it, so that the bot can still change it.
+    if r.action == "bot" || r.action == "mission" { r.bot = q.field("bot") }
+    if r.action == "routine" { r.bot = match w.routines.find(q.field("routine")) { .Some(x) => x.bot.clone(), .None => "" } }
+    r.routine = if r.action == "routine" { q.field("routine") } else { "" }
+    r.project = if r.action == "mission" { q.field("project") } else { "" }
+    r.instructions = q.field("instructions").trim()
+    r.apart = q.field("apart") == "on"
+    r.limit = std.num.parse_u64(q.field("limit").trim()) ?? 0
+    let problem = w.rule_problem(r)
+    if !problem.is_empty() { return .Wrong { form: "rule", message: problem } }
+    w.touch("events-rules:${r.workspace}")
+    if !r.routine.is_empty() { w.touch_routine(r.routine) }
+    w.rules.put(move r)
+    .Go("/settings/events")
+}
+
+// --- Changes ---
+
+pub fn World.events_act(mut w: World, q: Req) -> Option<Reply> needs { Change } {
+    if q.at(0) != "settings" || q.at(1) != "events" { return .None }
+    .Some(match q.at(2) {
+        "add-hook" => w.add_hook(q)
+        "hook" => w.hook_act(q)
+        "rule" => w.rule_act(q)
+        "wait" => {
+            let mine = match w.watches.find(q.at(3)) { .Some(x) => x.workspace == q.workspace, .None => false }
+            if mine && w.drop_watch(q.at(3), q.user) { .Done } else { .Missing }
+        }
+        "log" => {
+            let mine = match w.deliveries.find(q.at(3)) { .Some(d) => match w.hooks.find(d.hook) { .Some(k) => k.workspace == q.workspace, .None => false }, .None => false }
+            if mine && w.send_again(q.at(3)) { .Say("Sent to the rules again.") } else { .Missing }
+        }
+        _ => .Missing
+    })
+}
+
+/// Why this secret cannot be used, or nothing. The web layer has made one when the field was empty, and has sealed it.
+priv fn secret_wrong(q: Req) -> str {
+    if q.field("value").len() < 16 { return "The secret needs at least 16 characters." }
+    value_problem(q)
+}
+
+priv fn World.add_hook(mut w: World, q: Req) -> Reply needs { Change } {
+    let name = short(one_line(q.field("name").trim()), 60)
+    if name.is_empty() { return .Wrong { form: "hook", message: "Give the webhook a name." } }
+    if w.hook_named(q.workspace, name).is_some() { return .Wrong { form: "hook", message: "There is already a webhook with this name." } }
+    let problem = secret_wrong(q)
+    if !problem.is_empty() { return .Wrong { form: "hook", message: problem } }
+    let kind: HookKind = match q.field("kind") { "signed" => .Signed, "token" => .Token, _ => .GitHub }
+    // The address itself cannot be guessed either.
+    let id = "hk_${random_hex(16)}"
+    w.hooks.put(Hook { id: id.clone(), workspace: q.workspace.clone(), name, kind, sealed: q.field("sealed"), created: now() })
+    w.hold(id, "WEBHOOK_SECRET", q.field("value"))
+    w.touch("events-hooks:${q.workspace}")
+    hook_answer(id, kind, q.field("value"), "new-hook")
+}
+
+priv fn World.hook_act(mut w: World, q: Req) -> Reply needs { Change } {
+    let id = q.at(3)
+    let .Some(k) = w.hooks.rows.get_cloned(id) else { return .Missing }
+    if k.workspace != q.workspace { return .Missing }
+    w.touch("events-hooks:${k.workspace}")
+    match q.at(4) {
+        "pause" => {
+            let _ = w.hooks.edit(id, { mut x => x.paused = !x.paused })
+            .Done
+        }
+        "secret" => {
+            let problem = secret_wrong(q)
+            if !problem.is_empty() { return .Say(problem) }
+            let _ = w.hooks.edit(id, { mut x => x.sealed = q.field("sealed") })
+            w.hold(id, "WEBHOOK_SECRET", q.field("value"))
+            hook_answer(id, k.kind, q.field("value"), "hook-secret")
+        }
+        "delete" => {
+            let gone: Vec<str> = []
+            w.deliveries.rows.for_each({ key, d => if d.hook == id { gone.push(key.clone()) } })
+            for key in gone { w.deliveries.drop(key) }
+            w.hooks.drop(id)
+            let _ = w.values.remove(id)
+            let _ = w.hook_loads.remove(id)
+            // A rule for this webhook alone would now listen to nothing, and nobody would see why.
+            for r in w.rules.rows.values() { if r.hook == id { let _ = w.rules.edit(r.id, { mut x => x.paused = true }) } }
+            w.touch("events-rules:${k.workspace}")
+            w.touch("events-log:${k.workspace}")
+            .Done
+        }
+        _ => .Missing
+    }
+}
+
+priv fn World.rule_act(mut w: World, q: Req) -> Reply needs { Change } {
+    let id = q.at(3)
+    if id == "add" { return w.save_rule(q, Rule { id: new_id("ru"), workspace: q.workspace.clone(), created: now() }) }
+    let .Some(r) = w.rules.rows.get_cloned(id) else { return .Missing }
+    if r.workspace != q.workspace { return .Missing }
+    w.touch("events-rules:${r.workspace}")
+    match q.at(4) {
+        "save" => w.save_rule(q, r)
+        "pause" => {
+            let _ = w.rules.edit(id, { mut x => x.paused = !x.paused })
+            .Done
+        }
+        "delete" => {
+            w.rules.drop(id)
+            w.touch("events-log:${r.workspace}")
+            if !r.routine.is_empty() { w.touch_routine(r.routine) }
+            .Done
+        }
+        _ => .Missing
+    }
+}
