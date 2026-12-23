@@ -141,16 +141,23 @@ pub fn World.bot_answer(mut w: World, part: str, answer: Answer) needs { Change 
             w.look(b.host, home_place(b), .Read { path: path.clone() }, "bot-file:$id:$path")
         }
         "bot-undo" => {
-            if answer.error.is_empty() { w.bot_note(id, "Undone with a new commit.", "") } else { w.bot_note(id, "", "This could not be undone. ${answer.error}") }
+            if answer.error.is_empty() { w.bot_note(id, "Undone with a new commit.", "") } else { w.bot_note(id, "", "This could not be undone. ${in_words(answer.error)}") }
             w.look(b.host, home_place(b), .Log {}, "bot-history:$id")
         }
         "bot-fork" => if !answer.error.is_empty() { w.bot_note(id, "", "The copy of the files failed. ${answer.error}") }
         "bot-take" => {
-            if answer.error.is_empty() { w.bot_note(id, "The changes are taken over.", "") } else { w.bot_note(id, "", "The changes could not be taken over. ${answer.error}") }
+            if answer.error.is_empty() { w.bot_note(id, "The changes are taken over.", "") } else { w.bot_note(id, "", "The changes could not be taken over. ${in_words(answer.error)}") }
             w.look(b.host, home_place(b), .Diff { committed: true }, "bot-compare:$id")
         }
         _ => {}
     }
+}
+
+/// Git explains a conflict to somebody at a terminal. People here can only edit a file or ask the bot.
+priv fn in_words(error: str) -> str {
+    if error.contains("could not revert") || error.contains("CONFLICT") { return "Other commits changed the same lines. Edit the file, or ask the bot to do it." }
+    if error.contains("would be overwritten") { return "The bot is changing the same files right now. Try again when its turn is over." }
+    short(error, 400)
 }
 
 /// "bo_1:memory/INDEX.md" as the bot and the rest.

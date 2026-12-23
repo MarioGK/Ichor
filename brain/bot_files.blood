@@ -37,7 +37,8 @@ pub fn World.bot_files_page(w: World, mut h: http.HtmlBuf, q: Req, b: Bot) -> st
     // The path is in the address of the question too, encoded, because it could hold anything.
     let look = file_url(b.id, "look/${q.at(2)}", path)
     kit.open(mut h, "div", [("data-init", "@post('$look')")])
-    if w.draw_files_part(kind, b, path) is .Some(d) { h.safe(d.html) }
+    if kind == "bot-edit" { draw_editor(mut h, b, path, .None) }
+    else if w.draw_files_part(kind, b, path) is .Some(d) { h.safe(d.html) }
     kit.end(mut h)
     if path.is_empty() { "$kind:${b.id}" } else { "$kind:${b.id}:${encoded(path)}" }
 }
@@ -52,7 +53,11 @@ pub fn World.bot_look(mut w: World, q: Req, b: Bot) needs { std.sys.Clock, std.s
             w.look(b.host, home_place(b), .List { path: path.clone() }, "bot-folder:$end")
             if !path.is_empty() { w.look(b.host, home_place(b), .Read { path: path.clone() }, "bot-file:$end") }
         }
-        "edit" => w.look(b.host, home_place(b), .Read { path: path.clone() }, "bot-edit:$end")
+        "edit" => {
+            // Never offer an old copy for editing.
+            let _ = w.seen.remove("bot-edit:$end")
+            w.look(b.host, home_place(b), .Read { path: path.clone() }, "bot-edit:$end")
+        }
         "history" => {
             if path.is_empty() { w.look(b.host, home_place(b), .Log {}, "bot-history:$end") }
             else { w.look(b.host, home_place(b), .Show { commit: path.clone() }, "bot-commit:$end") }
@@ -176,7 +181,8 @@ priv fn size_text(n: u64) -> str {
 
 priv fn draw_file(mut h: http.HtmlBuf, b: Bot, path: str, text: str) {
     let drawn = std.text.lower(path).ends_with(".md")
-    kit.open(mut h, "div", [("class", if drawn { "file-view" } else { "file-view raw" }), ("data-preserve-attr", "class")])
+    // The class is kept when the part is drawn again, so this needs a tag that no other state of the part has.
+    kit.open(mut h, "section", [("class", if drawn { "file-view" } else { "file-view raw" }), ("data-preserve-attr", "class")])
     kit.div(mut h, "line")
     crumbs(mut h, b, path)
     if drawn { kit.button(mut h, "files.raw", "Source", "", .Ghost, .Here("el.closest('.file-view').classList.toggle('raw'); el.setAttribute('aria-pressed', el.closest('.file-view').classList.contains('raw'))")) }
@@ -188,7 +194,7 @@ priv fn draw_file(mut h: http.HtmlBuf, b: Bot, path: str, text: str) {
         kit.end(mut h)
     }
     kit.elem(mut h, "pre", [("class", "source")], text)
-    kit.end(mut h)
+    kit.close(mut h, "section")
 }
 
 priv fn draw_editor(mut h: http.HtmlBuf, b: Bot, path: str, seen: Option<Answer>) {
