@@ -92,7 +92,7 @@ fn Live.complete(mut l: Live, id: str, output: str, failed: bool) needs { Report
     let .Some(item) = l.calls.remove(id) else { return }
     item.done = true
     item.failed = failed
-    item.output = cut(output)
+    item.output = cut(without_pictures(output))
     Report.say(.Item { turn: l.turn.clone(), item })
 }
 

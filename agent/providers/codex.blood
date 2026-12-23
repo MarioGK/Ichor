@@ -10,7 +10,7 @@ fn Live.codex_command(mut l: Live, job: Job) -> std.sys.Command {
         cmd.args.push("-c")
         cmd.args.push("mcp_servers.noe.args=${tool_args(job)}")
         cmd.args.push("-c")
-        cmd.args.push("mcp_servers.noe.env_vars=[\"NOE_BRAIN\",\"NOE_TOKEN\"]")
+        cmd.args.push("mcp_servers.noe.env_vars=[\"NOE_BRAIN\",\"NOE_TOKEN\",\"NOE_BROWSER\"]")
     }
     l.rpc(1, "initialize", r#"{"clientInfo":{"name":"noe","title":"Noe","version":"1"}} "#)
     cmd

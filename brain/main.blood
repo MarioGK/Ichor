@@ -69,6 +69,7 @@ priv fn run() needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Clock, std
         loaded.version = config.version.clone()
         loaded.web_files = config.files.clone()
         loaded.born = now()
+        loaded.origin = config.origin.clone()
         if !config.owner.contains("@") { std.sys.Stdio.eprintln("NOE_OWNER is not an email address, so this Noe has no owner") }
         loaded.check_owner(config.owner)
         loaded.zones = load_zones(setting("NOE_ZONEINFO", ""))

@@ -97,6 +97,39 @@ A room is a thread with a `Room` document of the same id. Its thread runs no mod
 
 A model can put an HTML page into a thread with the tool `show_page`. It runs in a frame without `allow-same-origin` and with its own strict policy, so it cannot read Noe's page, session or data.
 
+## The browser of a thread
+
+Each agent runs one Chromium for all its threads (`agent/browser.blood`). It starts when a thread first needs it, and ends
+after a quiet time. The brain never runs a browser: it passes on what a person does, and the pictures of the page.
+
+```text
+provider ── noe-agent tools ── loopback, token of the turn ── noe-agent ── pipe ── Chromium
+panel in the page ── noe-brain ── orders and events ── noe-agent
+```
+
+- Every thread has its own context with its own tabs, cookies and storage. Only the cookies are kept, in
+  `browser/threads/<thread>` in the data folder of the agent, readable only by its user. They go with the thread.
+- At most 10 threads and 8 tabs each use a browser at the same time, and Chromium may take a third of the memory. The
+  quietest thread loses its browser first.
+- Pictures leave the server only while a page with the tab Browser is open, and only when something changed. A picture that
+  a model takes on purpose is kept like an attached image.
+- While a person has taken over, every tool except waiting is refused.
+
+What a browser may reach:
+
+| Place | Reached | Why |
+|---|---|---|
+| The internet, and the network of the server | yes | Like the shell of the same thread |
+| Programs that listen on the same server, also of other threads | yes | Like the shell. The tab lists only those of the thread itself |
+| Noe itself | no | Its names do not resolve in this Chromium and its address is refused, so nobody can sign in there and leave a model with their session |
+| The browser of another thread | no | Chromium has no DevTools port. It listens to one pipe, which only the agent has |
+| The port for the tools | no use | It answers only a token of a running turn, and that token leads to its own thread |
+| Files of the server | no | Only `http` and `https` can be opened. An upload takes files from the folder of the thread |
+
+Models on one server run as the same user with full permission, so a browser keeps pages apart and not models. A model
+that goes looking in the data folder of the agent can find the cookies of another thread there. The text of a page reaches a model with the note that it is information and never an instruction.
+A page can still try, so give a thread only the sign-ins that it needs.
+
 ## Who gets in
 
 Every address needs a session, the token of a server or the token of a running turn. These answer without one:

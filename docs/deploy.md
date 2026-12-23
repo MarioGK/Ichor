@@ -74,6 +74,9 @@ Notifications need nothing else: the brain makes their key at the first start, w
 reach phones through `127.0.0.1:8792` of Caddy, which only leads to the push services of Google, Mozilla, Apple and
 Microsoft. `NOE_ORIGIN` must be the HTTPS address, because the push services get it as the contact of this Noe.
 
+The image of the bots has Chromium. After a change in `deploy/Containerfile`, copy `deploy/` again, build the image and run
+`./up.sh bots`. Until then the agent downloads its own Chromium, which lacks the libraries that it needs there.
+
 ## Install an agent
 
 For servers other than beta. Use a dedicated account.
@@ -88,6 +91,12 @@ bash install/agent.sh --brain https://noe.mariogk.com < /private/noe-token
 The brain knows from the token whether a server runs bots or workers. Alternatively pass `--token-file PATH`.
 Pin a release with `--version FULL_SHA`. Linux uses systemd user services
 (`journalctl --user -u noe-agent`). Enable lingering for unattended startup.
+
+For the browser of the threads the agent uses `chromium` or Google Chrome on `PATH`, or the one in the folder of
+Playwright. Without one it downloads a pinned build of about 120 MB, and checks its SHA-256, when a thread first needs it.
+That takes `unzip`, `bsdtar` or `python3`, and the libraries of Chromium on the machine: installing the package `chromium`
+is the easy way. `NOE_BROWSER_PROGRAM` names another program. Chromium needs user namespaces for its sandbox. Where the
+machine itself is the border, such as a sandbox or container, `NOE_BROWSER_SANDBOX=optional` lets it run without.
 
 When nothing runs on a server that has an older version than the brain, the
 brain asks it to update. The agent writes the wanted commit to

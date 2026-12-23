@@ -60,6 +60,10 @@ pub struct World {
     pub born: u64 = 0,
     pub sent: u64 = 0,
     pub sent_to: Map<str, u64> = Map.new(),
+    /// Where people reach this Noe. No browser of a thread may open it.
+    pub origin: str = "",
+    /// What the browser of a thread showed last, only while somebody may look. See `browser_panel.blood`.
+    pub browsers: Map<str, wire.BrowserView> = Map.new(),
     /// When each server was asked to update last.
     pub asked_update: Map<str, u64> = Map.new(),
     /// False while TerraScale cannot be reached.
