@@ -5,13 +5,13 @@
 .tile b { display: block; font-size: 20px; line-height: 1.4; font-weight: 600; }
 .chart { display: block; width: 100%; height: auto; fill: var(--busy); stroke: none; }
 .chart .touch { fill: transparent; }
-.chart g:hover .touch { fill: #1a1a1a; }
+.chart g:hover .touch { fill: #161b24; }
 .chart g:hover .day { fill: var(--text); }
 .chart .ground { stroke: var(--line-strong); stroke-width: 1; fill: none; }
 .center { text-align: center; }
 .cost-bar { display: grid; gap: 5px; }
 .meter { display: block; width: 100%; height: 6px; border-radius: 3px; stroke: none; }
-.meter .rail { fill: #1f1f1f; }
+.meter .rail { fill: #1c212a; }
 .meter .fill { fill: var(--busy); }
 .meter.high .fill { fill: var(--ask); }
 .day-table summary { cursor: pointer; color: var(--muted); font-size: 13px; min-height: 24px; width: fit-content; }

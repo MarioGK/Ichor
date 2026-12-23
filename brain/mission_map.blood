@@ -79,7 +79,7 @@ pub fn World.draw_map(w: World, m: Mission) -> http.SafeHtml needs { std.sys.Clo
         kit.close(mut h, "a")
     }
     kit.end(mut h)
-    if long.len() > 1 && long.len() < tasks.len() { kit.say(mut h, "muted small map-hint", "The bright line is the chain that takes longest.") }
+    if long.len() > 1 && long.len() < tasks.len() { kit.say(mut h, "muted small map-hint", "The orange line is the chain that takes longest.") }
     kit.end(mut h)
     h.finish()
 }

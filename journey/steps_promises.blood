@@ -241,7 +241,8 @@ priv fn promise_tools(mut b: Browser, w: World, home: str) needs { Drive } fails
     b.open(talk)?
     b.see("The person created the bot Ledger", "#turns")?
     promise_wait(mut b, "the bot is done", "!document.querySelector('[data-c=\"thread.stop\"]')")?
-    promise_file(mut b, "$home/files/BOT.md", "# Fern")?
+    // The page draws the Markdown, and the color came with the new name.
+    promise_file(mut b, "$home/files/BOT.md", ", teal")?
 }
 
 priv fn promise_trial(mut b: Browser, home: str) needs { Drive } fails { Fault } {

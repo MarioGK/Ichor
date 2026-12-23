@@ -38,7 +38,7 @@ progress::-moz-progress-bar { background: var(--good); }
 .cl.here { display: inline-block; min-width: 100%; background: rgb(245 165 36 / .16); box-shadow: -12px 0 0 rgb(245 165 36 / .16); scroll-margin: 80px; }
 
 .picture { display: grid; gap: 8px; min-width: 0; }
-.picture-box { overflow: auto; max-height: 72dvh; border: 1px solid var(--line); border-radius: var(--radius); background: repeating-conic-gradient(#161616 0 25%, #0c0c0c 0 50%) 0 0 / 20px 20px; }
+.picture-box { overflow: auto; max-height: 72dvh; border: 1px solid var(--line); border-radius: var(--radius); background: repeating-conic-gradient(#141820 0 25%, #0b0e13 0 50%) 0 0 / 20px 20px; }
 .picture-box img { display: block; max-width: 100%; margin: auto; }
 .paper { width: 100%; height: 72dvh; border: 1px solid var(--line); border-radius: var(--radius); background: #2a2a2a; }
 #shelf-view audio, .file-view audio { width: 100%; }

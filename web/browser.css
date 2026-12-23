@@ -9,4 +9,4 @@
 .browser-tabs { display: flex; gap: 4px; overflow-x: auto; }
 .browser-tabs .btn { flex: 0 1 180px; min-width: 60px; justify-content: flex-start; }
 .browser-tabs .btn span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.browser-tabs [aria-pressed="true"] { background: #181818; color: var(--text); }
+.browser-tabs [aria-pressed="true"] { background: var(--active); color: var(--text); }
