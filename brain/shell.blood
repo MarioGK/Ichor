@@ -4,7 +4,7 @@ namespace brain
 pub fn page_head(mut h: http.HtmlBuf, title: str) {
     h.raw("<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1,viewport-fit=cover\"><meta name=\"theme-color\" content=\"#000\"><title>")
     h.text(title)
-    h.raw("</title><link rel=\"icon\" href=\"/web/icon.svg\"><link rel=\"stylesheet\" href=\"/web/noe.css\"><link rel=\"stylesheet\" href=\"/web/content.css\"><link rel=\"stylesheet\" href=\"/web/thread.css\"><script type=\"module\" src=\"/web/datastar.js\"></script><script defer src=\"/web/noe.js\"></script></head>")
+    h.raw("</title><link rel=\"icon\" href=\"/web/icon.svg\"><link rel=\"stylesheet\" href=\"/web/noe.css\"><link rel=\"stylesheet\" href=\"/web/content.css\"><link rel=\"stylesheet\" href=\"/web/work.css\"><link rel=\"stylesheet\" href=\"/web/thread.css\"><script type=\"module\" src=\"/web/datastar.js\"></script><script defer src=\"/web/noe.js\"></script></head>")
 }
 
 pub fn World.shell(w: World, p: Page) -> http.SafeHtml needs { std.sys.Clock } {
@@ -12,11 +12,12 @@ pub fn World.shell(w: World, p: Page) -> http.SafeHtml needs { std.sys.Clock } {
     page_head(mut h, if p.title.is_empty() { "Noe" } else { "${p.title} · Noe" })
     let live = "/live?on=side"
     for t in p.on { live.push("&on=$t") }
-    kit.open(mut h, "body", [("data-init", "@get('$live', {openWhenHidden: true})"), ("data-signals", "{side: false, panel: false}")])
+    kit.open(mut h, "body", [("data-init", "@get('$live', {openWhenHidden: true})"), ("data-signals", if p.panel.is_some() { "{side: false, panel: true}" } else { "{side: false, panel: false}" })])
     kit.open(mut h, "div", [
         ("class", if p.panel.is_some() { "app wide" } else { "app" }),
         ("data-class", "{'side-open': $$side, 'panel-open': $$panel}"),
     ])
+    w.palette(mut h)
     h.safe(w.draw_side())
     kit.open(mut h, "main", [("class", "main"), ("data-on:click", "$$side = false")])
     h.safe(p.main)
@@ -69,10 +70,13 @@ pub fn World.draw_side(w: World) -> http.SafeHtml needs { std.sys.Clock } {
     kit.open(mut h, "nav", [("class", "side"), ("id", "side"), ("aria-label", "Bots and threads")])
     kit.div(mut h, "side-head")
     h.raw("<img src=\"/web/icon.svg\" width=\"22\" height=\"22\" alt=\"\"><b>Noe</b>")
+    kit.button(mut h, "palette.open", "Find or open (Ctrl+K)", "search", .Icon, .Show("palette"))
     kit.button(mut h, "side.new", "New thread", "plus", .Icon, .Go("/"))
     kit.end(mut h)
     kit.div(mut h, "side-list")
     if !w.stored { kit.say(mut h, "badge ask", "TerraScale does not answer. Changes are kept here.") }
+    kit.button(mut h, "threads.list", "All threads", "", .Item, .Go("/t"))
+    kit.button(mut h, "project.list", "Projects", "folder", .Item, .Go("/p"))
     side_title(mut h, "Bots")
     for b in w.bots.rows.values() {
         if b.archived { continue }

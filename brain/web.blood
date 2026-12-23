@@ -30,7 +30,7 @@ pub layer Web(world: std.sync.Shared<std.sync.Mutex<World>>, config: Config): ht
             "web" => return .Reply(asset(config, second))
             "_noe" => return .Reply(health(world, config, second))
             "agent" => return agent_call(world, opening, meta, req, second)
-            "auth" => return .Reply(auth_call(world, logins, config, second, query))
+            "auth" => if second != "logout" { return .Reply(auth_call(world, logins, config, second, query)) }
             _ => ()
         }
         let cookie = http.Cookie.get(req.header("cookie") ?? "", "noe_session") ?? ""
@@ -43,7 +43,7 @@ pub layer Web(world: std.sync.Shared<std.sync.Mutex<World>>, config: Config): ht
         if first == "live" {
             let topics: Vec<str> = []
             // Orders for agents travel on the same hub, so a browser must not listen to them.
-            for q in query { if q.0 == "on" && !q.1.starts_with("host:") { topics.push(q.1.clone()) } }
+            for q in query { if q.0 == "on" && !q.1.starts_with("host:") && (!q.1.starts_with("screen:") || q.1.starts_with("screen:${sha256(user)}:")) { topics.push(q.1.clone()) } }
             world.with_mutex { mut w => for t in topics { for part in w.parts_of(t) { w.touch(part) } } }
             opening.with { mut o => o.insert(meta.conn_id.raw(), move topics) }
             return .Sse { head: http.ResponseHead.sse(), config: http.SseConfig { heartbeat_ms: 15_000, max_queue_bytes: 8_388_608 } }
@@ -52,12 +52,26 @@ pub layer Web(world: std.sync.Shared<std.sync.Mutex<World>>, config: Config): ht
         if meta.route_id == POST {
             // A page of somebody else must not be able to press buttons here.
             if (req.header("origin") ?? "") != config.origin { return .Reply(http.Response.status(403)) }
+            if first == "auth" && second == "logout" {
+                world.with_mutex { mut w => w.sessions.drop(sha256(cookie)) }
+                return .Reply(answer(.Go("/")).with_header("Set-Cookie", "noe_session=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax"))
+            }
             if (req.header("content-type") ?? "").starts_with("application/x-www-form-urlencoded") {
                 q.sent = http.Form.parse(std.bytes.to_str(req.body_bytes()) ?? "")
+            }
+            if first == "t" {
+                let .Some(images) = images_from(q.sent) else { return .Reply(answer(.Say("Use up to five PNG, JPEG, GIF or WebP images of 10 MB each."))) }
+                q.images = images.clone()
             }
             let reply: Reply = .Done
             world.with_mutex { mut w => reply = w.act(q) }
             return .Reply(answer(reply))
+        }
+        if first == "image" {
+            let file: Option<File> = .None
+            world.with_mutex { mut w => file = w.files.rows.get_cloned(second) }
+            let .Some(f) = file else { return .Reply(http.Response.status(404)) }
+            return .Reply(image_response(f))
         }
         if first == "page" {
             let html: Option<str> = .None
@@ -68,7 +82,13 @@ pub layer Web(world: std.sync.Shared<std.sync.Mutex<World>>, config: Config): ht
             return .Reply(own.with_header("Content-Security-Policy", kit.frame_csp()).with_header("X-Content-Type-Options", "nosniff").with_header("Cache-Control", "no-store"))
         }
         let page: Option<http.SafeHtml> = .None
-        world.with_mutex { mut w => if w.page(q) is .Some(p) { page = .Some(w.shell(p)) } }
+        world.with_mutex { mut w =>
+            if first == "t" && w.threads.find(second) is .Some(thread) && thread.unread {
+                let _ = w.threads.edit(second, { mut t => t.unread = false })
+                w.touch("side")
+            }
+            if w.page(q) is .Some(p) { page = .Some(w.shell(p)) }
+        }
         match page {
             .Some(html) => .Reply(secure(http.Response.html(200, html)))
             .None => .Reply(secure(http.Response.html(404, login_page("There is nothing at this address."))))
@@ -95,7 +115,11 @@ priv fn answer(reply: Reply) -> http.Response {
     match reply {
         .Done => http.Response.no_content()
         .Missing => http.Response.status(404)
-        .Go(url) => http.Response.text(200, "location.assign(${std.json.encode(url)})").with_content_type("text/javascript")
+        .Go(url) => {
+            let h = http.HtmlBuf.new()
+            kit.elem(mut h, "div", [("id", "toasts"), ("data-init", "location.assign(${std.json.encode(url)})")], "")
+            http.Response.html(200, h.finish())
+        }
         .Draw(html) => http.Response.text(200, html.clone()).with_content_type("text/html")
         .Say(text) => {
             let h = http.HtmlBuf.new()
@@ -127,7 +151,7 @@ priv fn health(world: std.sync.Shared<std.sync.Mutex<World>>, config: Config, wh
 }
 
 /// What the agents call. They show the token of their server, or for tools the token of a turn.
-priv fn agent_call(world: std.sync.Shared<std.sync.Mutex<World>>, opening: std.sync.Mutex<Map<u64, Vec<str>>>, meta: http.RequestMeta, req: http.Request, what: str) -> http.Outcome needs { Change } {
+priv fn agent_call(world: std.sync.Shared<std.sync.Mutex<World>>, opening: std.sync.Mutex<Map<u64, Vec<str>>>, meta: http.RequestMeta, req: http.Request, what: str) -> http.Outcome needs { Change, http.SseHub } {
     let token = req.bearer() ?? ""
     if what == "tool" || what == "tools" {
         let reply = http.Response.status(401)
@@ -140,12 +164,14 @@ priv fn agent_call(world: std.sync.Shared<std.sync.Mutex<World>>, opening: std.s
     if what == "orders" && meta.route_id == GET {
         opening.with { mut o => o.insert(meta.conn_id.raw(), ["host:$host"]) }
         world.with_mutex { mut w => w.touch("orders:$host") }
-        return .Sse { head: http.ResponseHead.sse(), config: http.SseConfig { heartbeat_ms: 15_000, max_queue_bytes: 67_108_864 } }
+        return .Sse { head: http.ResponseHead.sse(), config: http.SseConfig { heartbeat_ms: 15_000, max_queue_bytes: 83_886_080 } }
     }
     if what == "events" && meta.route_id == POST {
         let report = try { req.json<wire.Report>()? } catch { _ => return .Reply(http.Response.status(400)) }
         let kept: u64 = 0
-        world.with_mutex { mut w => kept = w.take_report(host, report) }
+        let frames: Vec<(str, http.SseFrame)> = []
+        world.with_mutex { mut w => kept = w.take_report(host, report, mut frames) }
+        for f in frames { let _ = http.SseHub.publish(f.0, f.1) }
         return .Reply(http.Response.json(200, wire.Kept { n: kept }))
     }
     .Reply(http.Response.status(404))

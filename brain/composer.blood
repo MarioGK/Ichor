@@ -1,0 +1,56 @@
+/// Decode and validate attachments before taking the world lock.
+namespace brain
+
+pub fn images_from(sent: Vec<(str, str)>) -> Option<Vec<File>> needs { std.sys.Random, std.sys.Clock } {
+    let files: Vec<File> = []
+    for p in sent {
+        if !p.0.starts_with("image/") { continue }
+        if files.len() >= 5 || p.1.len() > 13_981_016 { return .None }
+        let ext = match p.0 { "image/png" => "png", "image/jpeg" => "jpg", "image/webp" => "webp", "image/gif" => "gif", _ => return .None }
+        let data = p.1.replace("-", "+").replace("_", "/")
+        let bytes = std.enc.base64_decode_vec(data, .Standard) catch { std.Malformed { .. } => return .None }
+        if bytes.is_empty() || bytes.len() > 10_485_760 { return .None }
+        let id = new_id("im")
+        files.push(File { id: id.clone(), name: "$id.$ext", mime: p.0.clone(), data, at: now() })
+    }
+    .Some(files)
+}
+
+pub fn World.keep_images(mut w: World, q: Req) -> Vec<str> needs { store.Db } {
+    let ids: Vec<str> = []
+    for f in q.images { ids.push(f.id.clone()); w.files.put(f.clone()) }
+    ids
+}
+
+pub fn image_response(file: File) -> http.Response {
+    let bytes = std.enc.base64_decode_vec(file.data, .Standard) catch { std.Malformed { .. } => return http.Response.status(404) }
+    http.Response.bytes(200, move bytes).with_content_type(file.mime).with_header("Cache-Control", "no-store").with_header("X-Content-Type-Options", "nosniff")
+}
+
+pub fn image_controls(mut h: http.HtmlBuf, thread: str) {
+    h.raw("<div id=\"sent\"></div><div id=\"images\" class=\"line\"></div><div id=\"mentions\"></div>")
+    if !thread.is_empty() {
+        kit.open(mut h, "div", [("data-on:mention", "@post('/files/$thread?mode=mention&path=' + encodeURIComponent(evt.detail))"), ("id", "mention")])
+        kit.end(mut h)
+    }
+    kit.div(mut h, "composer-foot")
+    h.raw("<input hidden type=\"file\" id=\"attach\" multiple accept=\"image/png,image/jpeg,image/gif,image/webp\">")
+    kit.button(mut h, "composer.attach", "Attach images", "plus", .Icon, .Here("document.getElementById('attach').click()"))
+}
+
+pub fn show_images(mut h: http.HtmlBuf, i: Item) {
+    for id in i.files {
+        kit.open(mut h, "a", [("data-c", "composer.image"), ("href", "/image/$id"), ("target", "_blank"), ("rel", "noopener")])
+        kit.open(mut h, "img", [("src", "/image/$id"), ("class", "attachment"), ("alt", "Attached image"), ("loading", "lazy")])
+        kit.close(mut h, "a")
+    }
+}
+
+/// A rejected message keeps its draft. A new marker makes repeated sends fire too.
+pub fn accepted(url: str) -> Reply needs { std.sys.Random } {
+    let h = http.HtmlBuf.new()
+    let code = "el.closest('form').dispatchEvent(new Event('sent'))"
+    if !url.is_empty() { code.push("; location.assign(${std.json.encode(url)})") }
+    kit.elem(mut h, "div", [("id", "sent"), ("data-init", "$code /* ${random_hex(5)} */")], "")
+    .Draw(h.finish().into_str())
+}

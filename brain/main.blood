@@ -77,7 +77,7 @@ priv fn run() needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Clock, std
             defer clock.join_ok()
             defer stop.store(true, .Relaxed)
             provide { Web(world, config), Clockwork(signals), http.WorkerLane.None, http.PipeLane.None } {
-                http.serve_exchange(config.port, http.ServeOptions { tick_ms: .Some(15), drain_ms: 1000, config: http.Config { max_body: 33_554_432 } })?
+                http.serve_exchange(config.port, http.ServeOptions { tick_ms: .Some(15), drain_ms: 1000, config: http.Config { max_body: 75_497_472 } })?
             }
         }
     }

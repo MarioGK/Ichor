@@ -82,6 +82,7 @@ pub fn World.start_turn(mut w: World, thread: str, author: Author, from: str, te
         if !x.named && x.title == "New thread" { x.title = short_title(text) }
     })
     w.touch("side")
+    w.touch("turns:$thread")
     w.touch("head:$thread")
     w.dispatch()
 }
@@ -110,6 +111,7 @@ pub fn World.dispatch(mut w: World) needs { Change } {
         let .Some(t) = w.threads.rows.get_cloned(turn.thread) else { continue }
         if w.bots.find(t.bot) is .Some(b) { if b.paused && t.agent.is_empty() { continue } }
         let .Some(host) = w.pick_host(t) else { continue }
+        if w.preparing(t, host) { continue }
         w.send_turn(turn, t, host)
     }
 }
@@ -219,6 +221,12 @@ pub fn World.unqueue(mut w: World, thread: str, waiting: str) needs { Change } {
     w.touch("queue:$thread")
 }
 
+/// Provider IDs can exceed TerraScale's document limit and contain selector punctuation.
+priv fn provider_item(turn: str, item: str) -> str {
+    let digest = sha256(item)
+    "${turn}_${digest[0..24]}"
+}
+
 /// Takes in what a server reports about its turns. Returns false when the event is not about a turn.
 pub fn World.on_turn_event(mut w: World, host: str, said: wire.Said) -> bool needs { Change } {
     match said {
@@ -233,13 +241,15 @@ pub fn World.on_turn_event(mut w: World, host: str, said: wire.Said) -> bool nee
         }
         .Partial { turn, item, kind, text } => {
             let .Some(t) = w.own_turn(host, turn) else { return true }
-            let key = "$turn.$item"
+            let key = provider_item(turn, item)
+            if !w.partial.contains(key) { w.touch("turn:$turn") }
             w.partial.insert(key.clone(), Partial { thread: t.thread.clone(), turn: turn.clone(), kind, text: text.clone() })
             w.touch("item:$key")
         }
         .Item { turn, item } => {
             let .Some(t) = w.own_turn(host, turn) else { return true }
-            let key = "$turn.${item.id}"
+            let key = provider_item(turn, item.id)
+            if !w.items.has(key) { w.touch("turn:$turn") }
             let _ = w.partial.remove(key)
             let old = w.items.rows.get_cloned(key)
             let n = match old { .Some(o) => o.n, .None => w.next_n(t.thread) }
@@ -283,7 +293,7 @@ pub fn World.end_turn(mut w: World, id: str, end: wire.End) needs { Change } {
     // Text that never finished is kept as it is.
     let open: Vec<(str, Partial)> = []
     for key in w.partial.keys() {
-        if !key.starts_with("$id.") { continue }
+        if !key.starts_with("${id}_") { continue }
         if w.partial.remove(key) is .Some(p) { open.push((key.clone(), move p)) }
     }
     for o in open {
@@ -310,6 +320,7 @@ pub fn World.end_turn(mut w: World, id: str, end: wire.End) needs { Change } {
     w.touch("side")
     w.touch("head:${turn.thread}")
     w.touch("queue:${turn.thread}")
+    w.touch("turn:$id")
     w.after_turn(turn.thread, id)
     if state == .Quota && end.retry_at > 0 {
         w.retry_later(turn.thread, id, end.retry_at * 1000)

@@ -1,0 +1,167 @@
+/// Project settings and the list of conversations in each project.
+namespace brain
+
+@derive(kit.Form)
+pub struct ProjectFields {
+    @kit.Form(required: true) pub name: str = "",
+    @kit.Form(required: true, label: "Git address") pub url: str = "",
+    @kit.Form(required: true, label: "Base branch") pub base: str = "main",
+    @kit.Form(label: "Setup command") pub setup: str = "",
+}
+
+@derive(std.Json, kit.Args)
+@kit.Args(tool: "list_projects", about: "Lists active projects with their IDs and base branches.")
+pub struct ListProjects { @kit.Args(about: "Optional part of the name") pub name: str = "" }
+
+pub fn World.list_projects(w: World, args: str) -> Result<str, str> {
+    let a = match read_args<ListProjects>(args) { .Ok(x) => x.clone(), .Err(e) => return .Err(e.clone()) }
+    let out = ""
+    for p in w.projects.rows.values() {
+        if !p.archived && std.text.lower(p.name).contains(std.text.lower(a.name)) { out.push("${p.id}  ${p.name}  (${p.base})\n") }
+    }
+    .Ok(if out.is_empty() { "No active projects match." } else { out })
+}
+
+pub fn World.project_page(w: World, q: Req) -> Option<Page> {
+    let h = http.HtmlBuf.new()
+    let id = q.at(1)
+    if id.is_empty() {
+        bar(mut h, "Projects")
+        kit.end(mut h)
+        h.raw("<div class=\"scroll\"><div class=\"wrap work\">")
+        for p in w.projects.rows.values() {
+            if !p.archived { kit.button(mut h, "project.open", p.name, "folder", .Item, .Go("/p/${p.id}")) }
+        }
+        kit.card(mut h, "Add project", "")
+        kit.form(mut h, "project", "/p", ProjectFields {}, "Add project")
+        h.raw("</div></div></div>")
+        return .Some(Page { title: "Projects", main: h.finish() })
+    }
+    let p = w.projects.rows.get_cloned(id)?
+    bar(mut h, p.name)
+    kit.button(mut h, "project.edit", "Edit", "edit", .Plain, .Show("project"))
+    kit.end(mut h)
+    h.raw("<div class=\"scroll\"><div class=\"wrap work\">")
+    if !p.archived { w.compose(mut h, "", "/t", id) } else { kit.badge(mut h, .Idle, "Archived") }
+    for settled in [false, true] {
+        kit.elem(mut h, "h2", [], if settled { "Settled" } else { "Open" })
+        let _ = w.thread_rows(mut h, id, "", "", settled, false)
+    }
+    h.raw("</div></div>")
+    kit.dialog(mut h, "project", "Edit project")
+    kit.form(mut h, "project", "/p/$id", ProjectFields { name: p.name.clone(), url: p.url.clone(), base: p.base.clone(), setup: p.setup.clone() }, "Save")
+    if !p.archived { kit.button(mut h, "project.archive", "Archive", "", .Danger, .Sure { url: "/p/$id/archive", question: "Archive this project? Its threads stay available." }) }
+    kit.end(mut h)
+    .Some(Page { title: p.name.clone(), main: h.finish() })
+}
+
+pub fn World.project_act(mut w: World, q: Req) -> Reply needs { Change } {
+    let id = q.at(1)
+    let p = Project { id: new_id("pr"), created: now() }
+    if !id.is_empty() {
+        let .Some(old) = w.projects.rows.get_cloned(id) else { return .Missing }
+        p = old.clone()
+    }
+    if !id.is_empty() && q.at(2) == "archive" {
+        p.archived = true
+    } else {
+        let f = try { ProjectFields.read(q.sent)? } catch { kit.Wrong { message, .. } => return .Wrong { form: "project", message } }
+        p.name = f.name.clone()
+        p.url = f.url.clone()
+        p.base = f.base.clone()
+        p.setup = f.setup.clone()
+    }
+    let url = if p.archived { "/p" } else { "/p/${p.id}" }
+    w.projects.put(move p)
+    w.touch("side")
+    .Go(url)
+}
+
+pub fn World.threads_page(w: World, q: Req) -> Page {
+    let h = http.HtmlBuf.new()
+    bar(mut h, "Threads")
+    kit.end(mut h)
+    h.raw("<div class=\"scroll\"><div class=\"wrap work\"><form class=\"line\" action=\"/t\">")
+    let bots: Vec<(str, str)> = [("", "All bots")]
+    for b in w.bots.rows.values() { bots.push((b.id.clone(), b.name.clone())) }
+    let projects: Vec<(str, str)> = [("", "All projects")]
+    for p in w.projects.rows.values() { projects.push((p.id.clone(), p.name.clone())) }
+    let settled = q.asked("state") == "settled"
+    select(mut h, "threads.state", "state", "State", [("open", "Open"), ("settled", "Settled")], q.asked("state"))
+    select(mut h, "threads.bot", "bot", "Bot", bots, q.asked("bot"))
+    select(mut h, "threads.project", "project", "Project", projects, q.asked("project"))
+    kit.open(mut h, "input", [("name", "q"), ("data-c", "threads.search"), ("placeholder", "Search titles"), ("value", q.asked("q"))])
+    kit.button(mut h, "threads.filter", "Filter", "search", .Plain, .Submit)
+    h.raw("</form>")
+    post_form(mut h, if settled { "/threads/open" } else { "/threads/settle" })
+    if w.thread_rows(mut h, q.asked("project"), q.asked("bot"), q.asked("q"), settled, true) {
+        kit.button(mut h, "threads.apply", if settled { "Open again" } else { "Settle selected" }, "check", .Plain, .Submit)
+    }
+    h.raw("</form></div></div>")
+    Page { title: "Threads", main: h.finish() }
+}
+
+pub fn post_form(mut h: http.HtmlBuf, url: str) {
+    kit.open(mut h, "form", [("class", "form"), ("data-on:submit__prevent", "@post(${std.json.encode(url)}, {contentType: 'form'})")])
+}
+
+priv fn World.thread_rows(w: World, mut h: http.HtmlBuf, project: str, bot: str, search: str, settled: bool, bulk: bool) -> bool {
+    let rows: Vec<Thread> = []
+    let term = std.text.lower(search.trim())
+    w.threads.rows.for_each({ _, t =>
+        if t.settled == settled && (project.is_empty() || project == t.project) && (bot.is_empty() || bot == t.bot) && std.text.lower(t.title).contains(term) { rows.push(t.clone()) }
+    })
+    rows.sort_by({ a, b => if a.updated > b.updated { .Less } else if a.updated < b.updated { .Greater } else { .Equal } })
+    for t in rows {
+        kit.div(mut h, "line work-row")
+        if bulk { kit.open(mut h, "input", [("type", "checkbox"), ("name", "thread"), ("value", t.id.clone()), ("aria-label", t.title.clone()), ("data-c", "threads.select")]) }
+        kit.dot(mut h, tone_of(t), word_of(t))
+        kit.elem(mut h, "a", [("class", "grow"), ("data-c", "threads.open"), ("href", "/t/${t.id}")], t.title)
+        kit.end(mut h)
+    }
+    if rows.is_empty() { kit.say(mut h, "muted", "No threads here.") }
+    !rows.is_empty()
+}
+
+pub fn World.bulk_threads(mut w: World, q: Req) -> Reply needs { Change } {
+    let settle = q.at(1) == "settle"
+    if !settle && q.at(1) != "open" { return .Missing }
+    let changed = false
+    for pair in q.sent {
+        if pair.0 == "thread" && w.threads.edit(pair.1, { mut t => t.settled = settle }) {
+            w.touch("head:${pair.1}")
+            changed = true
+        }
+    }
+    if !changed { return .Say("Select at least one thread.") }
+    w.touch("side")
+    .Go(if settle { "/t" } else { "/t?state=settled" })
+}
+
+/// Hold the first turn until the worker has prepared its worktree. Pin the folder to that worker.
+pub fn World.preparing(mut w: World, t: Thread, host: str) -> bool needs { Change } {
+    if !t.branch.is_empty() || t.project.is_empty() || (!t.bot.is_empty() && t.agent.is_empty()) { return false }
+    let .Some(p) = w.projects.rows.get_cloned(t.project) else { return false }
+    if p.setup.trim().is_empty() { return false }
+    let part = "setup:${t.id}"
+    if w.seen.contains(part) { return true }
+    let _ = w.threads.edit(t.id, { mut x => x.host = host.clone() })
+    w.seen.insert(part.clone(), Answer {})
+    w.look(host, w.place_of(t, "noe/${t.id}"), .Run { command: p.setup.clone() }, part)
+    true
+}
+
+pub fn World.setup_done(mut w: World, part: str, answer: Answer) needs { Change } {
+    let id = part[6..part.len()].clone()
+    let _ = w.seen.remove(part)
+    let .Some(t) = w.threads.rows.get_cloned(id) else { return }
+    let error = answer.error.clone()
+    if error.is_empty() {
+        let ran = std.json.decode<wire.Ran>(answer.text) ?? wire.Ran { exit: 1, output: "The server did not return a result." }
+        if ran.exit != 0 { error = "Setup exited with ${ran.exit}. ${short(ran.output, 2000)}" }
+    }
+    if error.is_empty() {
+        let _ = w.threads.edit(id, { mut x => x.branch = "noe/$id" })
+        w.dispatch()
+    } else if !t.turn.is_empty() { w.end_turn(t.turn, wire.End { result: .Failed, error }) }
+}

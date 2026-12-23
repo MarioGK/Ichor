@@ -1,0 +1,36 @@
+/// A keyboard search across the workspace.
+namespace brain
+
+pub fn World.palette(w: World, mut h: http.HtmlBuf) {
+    kit.dialog(mut h, "palette", "Find or open")
+    kit.open(mut h, "input", [("type", "search"), ("data-c", "palette.search"), ("autocomplete", "off"), ("placeholder", "Threads, bots, projects and missions")])
+    h.safe(w.matches_for(""))
+    kit.end(mut h)
+}
+
+pub fn World.matches_for(w: World, query: str) -> http.SafeHtml {
+    let h = http.HtmlBuf.new()
+    h.raw("<div id=\"matches\">")
+    let term = std.text.lower(query.trim())
+    for link in [("New thread", "/"), ("Servers", "/fleet"), ("Settings", "/settings"), ("Threads", "/t"), ("Projects", "/p")] {
+        if std.text.lower(link.0).contains(term) { kit.button(mut h, "palette.command", link.0, "", .Item, .Go(link.1.clone())) }
+    }
+    let hits: u64 = 0
+    w.threads.rows.for_each({ _, t =>
+        if hits < 12 && std.text.lower(t.title).contains(term) {
+            kit.button(mut h, "palette.thread", t.title, "", .Item, .Go("/t/${t.id}"))
+            hits += 1
+        }
+    })
+    for b in w.bots.rows.values() {
+        if !b.archived && std.text.lower(b.name).contains(term) { kit.button(mut h, "palette.bot", "Bot · ${b.name}", "", .Item, .Go("/b/${b.id}")) }
+    }
+    for p in w.projects.rows.values() {
+        if !p.archived && std.text.lower(p.name).contains(term) { kit.button(mut h, "palette.project", "Project · ${p.name}", "", .Item, .Go("/p/${p.id}")) }
+    }
+    for m in w.missions.rows.values() {
+        if std.text.lower(m.title).contains(term) { kit.button(mut h, "palette.mission", "Mission · ${m.title}", "", .Item, .Go("/m/${m.id}")) }
+    }
+    kit.end(mut h)
+    h.finish()
+}

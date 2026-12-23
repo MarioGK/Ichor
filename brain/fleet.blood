@@ -87,7 +87,7 @@ pub fn World.host_of(w: World, token: str) -> Option<str> {
 
 /// Takes in a report of an agent and answers with the highest number that is kept. An event that was already seen is
 /// skipped, because an agent repeats what it is not sure about.
-pub fn World.take_report(mut w: World, host: str, report: wire.Report) -> u64 needs { Change } {
+pub fn World.take_report(mut w: World, host: str, report: wire.Report, mut frames: Vec<(str, http.SseFrame)>) -> u64 needs { Change } {
     let kept: u64 = 0
     if w.hosts.find(host) is .Some(h) { kept = h.kept }
     let before = kept
@@ -108,6 +108,7 @@ pub fn World.take_report(mut w: World, host: str, report: wire.Report) -> u64 ne
                 for o in w.orders.remove(host) ?? [] { if o.id != order { left.push(o.clone()) } }
                 w.orders.insert(host.clone(), move left)
             }
+            .Screen { terminal, html, closed } => w.screen(host, terminal, html, closed, mut frames)
             .Answer { order, text, error } => {
                 if w.looks.remove(order) is .Some(part) {
                     let answer = Answer { text: text.clone(), error: error.clone(), at: now() }
