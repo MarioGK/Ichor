@@ -1,0 +1,12 @@
+/// Questions of models to people. A model asks with a tool and ends its turn. The answer arrives as its next message, so
+/// nothing waits in memory and a restart loses nothing.
+namespace brain
+
+/// Asks a person. `secret` is the name of a value for the vault; the model never sees the value itself.
+pub fn World.new_ask(mut w: World, thread: str, task: str, question: str, options: Vec<str>, secret: str) -> str needs { Change } {
+    let id = new_id("as")
+    w.asks.put(Ask { id: id.clone(), thread: thread.clone(), task: task.clone(), question: question.clone(), options: options.clone(), secret: secret.clone(), at: now() })
+    w.touch("asks:$thread")
+    w.touch("side")
+    id
+}

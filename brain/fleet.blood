@@ -109,8 +109,12 @@ pub fn World.take_report(mut w: World, host: str, report: wire.Report) -> u64 ne
                 w.orders.insert(host.clone(), move left)
             }
             .Answer { order, text, error } => {
-                w.answers.insert(order.clone(), Answer { done: true, text: text.clone(), error: error.clone(), at: now() })
-                w.touch("answer:$order")
+                if w.looks.remove(order) is .Some(part) {
+                    let answer = Answer { text: text.clone(), error: error.clone(), at: now() }
+                    w.seen.insert(part.clone(), answer.clone())
+                    w.touch(part)
+                    w.on_answer(part, answer)
+                }
             }
             _ => { let _ = w.on_turn_event(host, e.body) }
         }
