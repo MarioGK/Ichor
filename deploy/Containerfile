@@ -26,7 +26,7 @@ COPY builder.sh /app/builder.sh
 CMD ["/app/builder.sh"]
 
 FROM base AS brain
-RUN apt-get update && apt-get install -y --no-install-recommends age && rm -rf /var/lib/apt/lists/* && useradd --uid 1654 --home-dir /data noe
+RUN apt-get update && apt-get install -y --no-install-recommends age openssl && rm -rf /var/lib/apt/lists/* && useradd --uid 1654 --home-dir /data noe
 COPY Caddyfile brain.sh /app/
 CMD ["/app/brain.sh"]
 

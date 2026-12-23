@@ -134,8 +134,8 @@ priv fn connect(mut p: Program, port_file: str) -> http.WsConn needs { Drive, ht
 
 priv fn prepare(mut b: Browser) needs { Drive } fails { Fault } {
     let script = std.sys.Fs.read_text("journey/page.js") catch { _ => fail Fault.Wrong("journey/page.js is missing. Run the test in the root of the repository.") }
-    // Without a window nobody can answer when a page asks to copy.
-    let _ = b.call("Browser.grantPermissions", "{\"permissions\":[\"clipboardReadWrite\",\"clipboardSanitizedWrite\"]}")?
+    // Without a window nobody can answer when a page asks to copy or to show notifications.
+    let _ = b.call("Browser.grantPermissions", "{\"permissions\":[\"clipboardReadWrite\",\"clipboardSanitizedWrite\",\"notifications\"]}")?
     let _ = b.call("Target.setDiscoverTargets", "{\"discover\":true}")?
     b.page = answer_str(b.call("Target.createTarget", "{\"url\":\"about:blank\"}")?, "targetId")?
     b.session = answer_str(b.call("Target.attachToTarget", "{\"targetId\":\"${b.page}\",\"flatten\":true}")?, "sessionId")?
@@ -262,7 +262,8 @@ priv fn Browser.note(mut b: Browser, method: str, p: std.json.Cursor) needs { Dr
             let line = "${r.str_or("method", "")?} $url"
             b.open_requests.insert(p.str_or("requestId", "")?, line.clone())
             b.carry(url, r.str_or("postData", "")?)
-            b.sent.push(move line)
+            // A page says by itself what is in front of the person. That proves nothing about a control.
+            if !url.ends_with("/notify/look") { b.sent.push(move line) }
         }
         "Network.responseReceived" => {
             let id = p.str_or("requestId", "")?
@@ -285,9 +286,9 @@ priv fn Browser.note(mut b: Browser, method: str, p: std.json.Cursor) needs { Dr
         "Page.frameNavigated" => {
             let f = p.field("frame")?
             if f.opt_str("parentId")?.is_none() {
-                // The page before is gone, and with it the stream that it had just asked for.
+                // The page before is gone, and with it the stream that it had just asked for and what it said about itself.
                 let old: Vec<str> = []
-                b.open_requests.for_each({ id, line => if line.contains("/live?") { old.push(id.clone()) } })
+                b.open_requests.for_each({ id, line => if line.contains("/live?") || line.contains("/notify/look") { old.push(id.clone()) } })
                 for id in old { let _ = b.open_requests.remove(id) }
                 b.address = f.str_or("url", "")?
                 b.moved = true

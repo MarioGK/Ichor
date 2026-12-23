@@ -77,7 +77,7 @@ pub layer Web(world: std.sync.Shared<std.sync.Mutex<World>>, config: Config): ht
             lives.with { mut l => l.insert(meta.conn_id.raw(), live.clone()) }
             return .Sse { head: http.ResponseHead.sse(), config: http.SseConfig { heartbeat_ms: 15_000, max_queue_bytes: 8_388_608 } }
         }
-        let q = Req { user, workspace, path: parts, query, sent: [] }
+        let q = Req { user, session: sha256(cookie), workspace, path: parts, query, sent: [] }
         if meta.route_id == POST {
             // A page of somebody else must not be able to press buttons here.
             if (req.header("origin") ?? "") != config.origin { return .Reply(http.Response.status(403)) }
@@ -184,6 +184,7 @@ priv fn answer(reply: Reply) -> http.Response {
             http.Response.text(200, h.finish().into_str()).with_content_type("text/html").with_header("datastar-selector", "#toasts").with_header("datastar-mode", "append")
         }
         .Draw(html) => http.Response.text(200, html.clone()).with_content_type("text/html")
+        .Data(json) => http.Response.text(200, json.clone()).with_content_type("application/json")
         .Say(text) => {
             let h = http.HtmlBuf.new()
             kit.elem(mut h, "div", [("class", "toast")], text)
@@ -199,10 +200,12 @@ priv fn answer(reply: Reply) -> http.Response {
 
 /// Files of the page. Only names from this folder, so a path cannot leave it.
 priv fn asset(config: Config, name: str) -> http.Response needs { std.sys.Fs } {
-    let kind = if name.ends_with(".js") { "text/javascript" } else if name.ends_with(".css") { "text/css" } else if name.ends_with(".svg") { "image/svg+xml" } else { "" }
+    let kind = if name.ends_with(".js") { "text/javascript" } else if name.ends_with(".css") { "text/css" } else if name.ends_with(".svg") { "image/svg+xml" } else if name.ends_with(".png") { "image/png" } else if name.ends_with(".webmanifest") { "application/manifest+json" } else { "" }
     if kind.is_empty() || name.contains("..") || name.contains("\\") { return http.Response.status(404) }
     let data = std.sys.Fs.read("${config.web}/$name") catch { _ => return http.Response.status(404) }
-    http.Response.bytes(200, move data).with_content_type(kind).with_header("Cache-Control", "no-cache")
+    let file = http.Response.bytes(200, move data).with_content_type(kind).with_header("Cache-Control", "no-cache")
+    // It lives in this folder and works for all pages.
+    if name == "sw.js" { file.with_header("Service-Worker-Allowed", "/") } else { file }
 }
 
 priv fn health(world: std.sync.Shared<std.sync.Mutex<World>>, config: Config, what: str) -> http.Response {

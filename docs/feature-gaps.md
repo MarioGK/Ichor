@@ -132,9 +132,9 @@ Each remaining row is open. **Noe today** names the part you can use, or **none*
 
 | Feature | What it does | From | Noe today | Release |
 |---|---|---|---|---|
-| Push with the page closed | Questions and results | T3 | none | R4 |
-| Finished and failed alerts, per bot | Only what matters | both | none | R4 |
-| Activity feed | Finished, failed, blocked | Orca | bot results, open questions and mission timelines | R3 |
+| Push with the page closed | Questions and results | T3 | Web Push, with a quiet time | done |
+| Finished and failed alerts, per bot | Only what matters | both | on, off or only while Noe is not open, for each kind and bot | done |
+| Activity feed | Finished, failed, blocked | Orca | a feed for each workspace, with filters | done |
 | Actions in the command palette | Everything by keyboard | T3 | search and navigation only | R1 |
 | Shortcuts that sync | All devices | T3 | none | R4 |
 | Font, width, contrast | Reading comfort | both | none | R4 |

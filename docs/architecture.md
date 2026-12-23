@@ -75,7 +75,7 @@ Every address needs a session, the token of a server or the token of a running t
 |---|---|
 | any page | the sign-in page, with status 401 |
 | `/auth/login`, `/auth/callback` | the two steps of signing in |
-| `/web/<name>` | styles, scripts and icons of the page, which are the same for everybody |
+| `/web/<name>` | styles, scripts, icons, the manifest and the service worker, which are the same for everybody |
 | `/_noe/livez`, `/_noe/readyz`, `/_noe/version` | `ok`, and the commit that runs, for the deployment |
 
 - The body of a request is only read after its sender is known.
@@ -89,6 +89,8 @@ Every address needs a session, the token of a server or the token of a running t
 
 ```text
 browser ── HTTPS ── Caddy ── HTTP on this machine ── noe-brain ── HTTP on this machine ── Caddy ── HTTPS ── TerraScale
+service worker ── the same way, to ask what a push is about
+browser's push service ── HTTPS ── Caddy ── HTTP on this machine ── noe-brain, to wake a browser
 own server ── HTTP inside Tailscale's encryption ── noe-brain
 sandbox ── HTTP on that machine ── Caddy ── HTTPS ── Caddy ── noe-brain
 ```
@@ -96,6 +98,29 @@ sandbox ── HTTP on that machine ── Caddy ── HTTPS ── Caddy ─�
 Blood programs never open a TLS connection themselves.
 
 Secrets of the vault are encrypted with [`age`](https://github.com/FiloSottile/age) before they reach TerraScale. The key is only on beta, in the folder of the brain.
+
+## Notifications and activity
+
+`activity.blood` keeps one entry for each thing that finished, failed, asks or is blocked. The feed at `/activity` shows
+them, and a notification is made of them. The turns of a task report to its mission and those of an agent to its bot, so
+they are only entries when a person wrote the message.
+
+- **Who is looking.** A visible tab tells the brain every 40 seconds which page it shows. Nothing is sent for that page,
+  and its entries are no longer new. Without a sign of life for 90 seconds, or without a touch or key for 5 minutes,
+  nobody is looking.
+- **A push has no content.** It wakes the service worker, which asks `POST /notify/take` with the session of the person.
+  So the push services learn when something happens and never what. It also needs no encryption (RFC 8291), for which
+  there is no audited tool here: Blood's own cryptography is not audited, and the command `openssl` has no AES-GCM.
+- **One signature remains** (VAPID, RFC 8292), and `openssl` makes it. The key pair is made at the first start. Its
+  private half is encrypted with `age` in TerraScale and readable only in the memory of the brain. A new pair would end
+  every subscription, so Noe never replaces one that it cannot read.
+- **A subscription** belongs to a person and a browser. Nothing is sent while that browser is signed out. When the push
+  service says that it is gone, it is removed.
+- **Together.** What happens within 4 seconds becomes one notification, and so does everything in the quiet time. A
+  device that was off gets one push and then asks for all of its news.
+
+The service worker (`web/sw.js`) is only registered in the installed app and where notifications are on. It keeps no
+copies: without a connection it shows a page that says so.
 
 ## Data
 

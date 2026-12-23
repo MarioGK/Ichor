@@ -24,6 +24,10 @@ pub struct World {
     pub reviews: store.Table<Review>,
     pub settings: store.Table<Settings>,
     pub workspaces: store.Table<Workspace>,
+    pub activity: store.Table<Activity>,
+    pub notify: store.Table<NotifyPrefs>,
+    pub push_keys: store.Table<PushKey>,
+    pub push_devices: store.Table<PushDevice>,
 
     /// Item ids of each thread, in order.
     pub by_thread: Map<str, Vec<str>>,
@@ -53,6 +57,11 @@ pub struct World {
     /// False while TerraScale cannot be reached.
     pub stored: bool = true,
     pub waiting_writes: u64 = 0,
+    /// The tabs in front of people, and the keys for notifications. See `notify.blood` and `push.blood`.
+    pub watching: Map<str, Watching> = Map.new(),
+    pub push_public: str = "",
+    pub push_private: str = "",
+    pub push_problem: str = "",
 }
 
 pub struct Partial { pub thread: str, pub turn: str, pub kind: wire.ItemKind, pub text: str }
@@ -66,9 +75,10 @@ pub struct Answer { pub text: str = "", pub error: str = "", pub at: u64 = 0 }
 /// What a function needs that changes something.
 pub bundle Change = { store.Db, std.sys.Clock, std.sys.Random }
 
-pub const COLLECTIONS: [str; 20] = [
+pub const COLLECTIONS: [str; 24] = [
     "users", "sessions", "hosts", "projects", "bots", "agents", "threads", "turns", "items", "files", "asks", "secrets",
     "routines", "missions", "tasks", "task_events", "playbooks", "reviews", "settings", "workspaces",
+    "activity", "notify", "push_keys", "push_devices",
 ]
 
 pub fn World.load() -> World needs { store.Db, std.sys.Stdio } fails { store.DbError } {
@@ -78,6 +88,7 @@ pub fn World.load() -> World needs { store.Db, std.sys.Stdio } fails { store.DbE
         items: store.Table.load()?, files: store.Table.load()?, asks: store.Table.load()?, secrets: store.Table.load()?,
         routines: store.Table.load()?, missions: store.Table.load()?, tasks: store.Table.load()?,
         task_events: store.Table.load()?, playbooks: store.Table.load()?, reviews: store.Table.load()?, settings: store.Table.load()?, workspaces: store.Table.load()?,
+        activity: store.Table.load()?, notify: store.Table.load()?, push_keys: store.Table.load()?, push_devices: store.Table.load()?,
         by_thread: Map.new(), partial: Map.new(), dirty: Set.new(), orders: Map.new(), terminals: Map.new(), looks: Map.new(), seen: Map.new(),
         values: Map.new(), masks: [], zones: Map.new(),
         loads: Map.new(), heard: Map.new(),
