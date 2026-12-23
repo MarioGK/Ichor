@@ -14,6 +14,8 @@ pub struct Config {
     /// Where the brain reaches TerraScale, and where the browser does.
     pub terrascale: str = "http://127.0.0.1:8790",
     pub terrascale_public: str = "https://terrascale.tech",
+    /// The file with the age key for secrets. Empty: secrets cannot be stored.
+    pub age_key: str = "",
 }
 
 /// A sign-in that has started. It is worth nothing after ten minutes.

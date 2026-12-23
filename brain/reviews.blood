@@ -1,0 +1,442 @@
+/// The nightly tidy-up of a bot's memory and the reviews of what it changed. The work happens on a branch, so the bot
+/// goes on with its old memory until a person decides.
+namespace brain
+
+priv const TIDY: str = "Tidy your memory now. You are on your own branch, and a person reviews every change before it counts.\n\n1. Merge duplicates.\n2. Remove what is outdated or proven wrong.\n3. Move details out of the index into topic files and keep the index short.\n\nChange only memory files. Do not invent facts. In your last message, list each change in one line and say why. If nothing needs to change, say so and change nothing."
+
+/// The repository folder of a bot. A fork lives in the repository of the bot it came from.
+priv fn home_of(b: Bot) -> str { if b.fork_of.is_empty() { b.id.clone() } else { b.fork_of.clone() } }
+
+priv fn place(b: Bot, branch: str) -> wire.Place { .Bot { bot: home_of(b), branch: branch.clone() } }
+
+/// Whether an order for this is on its way to an agent.
+priv fn World.pending(w: World, start: str) -> bool {
+    let found = false
+    for k in w.looks.keys() {
+        if w.looks.get_cloned(k) is .Some(part) { if part.starts_with(start) { found = true } }
+    }
+    found
+}
+
+priv fn World.open_review(w: World, bot: str) -> Option<Review> {
+    let found: Option<Review> = .None
+    w.reviews.rows.for_each({ _, r => if r.bot == bot && r.state == .Open { found = .Some(r.clone()) } })
+    found
+}
+
+/// Why a tidy-up cannot start now, or nothing.
+priv fn World.tidy_blocked(w: World, b: Bot) -> str needs { std.sys.Clock } {
+    if b.host.is_empty() || !w.online(b.host) { return "The server of ${b.name} is not connected." }
+    if w.open_review(b.id).is_some() { return "A review of ${b.name} is still open. Decide it first." }
+    let running = w.pending("rvbranch:${b.id}:")
+    w.threads.rows.for_each({ _, t => if t.bot == b.id && t.branch.starts_with("tidy/") && !t.turn.is_empty() { running = true } })
+    if running { return "${b.name} is tidying already." }
+    ""
+}
+
+/// Makes the branch. The turn starts when the agent has made it.
+pub fn World.start_tidy(mut w: World, bot: str) -> Result<str, str> needs { Change } {
+    let .Some(b) = w.bots.rows.get_cloned(bot) else { return .Err("There is no bot like that.") }
+    let blocked = w.tidy_blocked(b)
+    if !blocked.is_empty() { return .Err(blocked) }
+    let at = now()
+    let date = w.date_in(w.setting().zone, at)
+    let taken: Set<str> = Set.new()
+    w.threads.rows.for_each({ _, t => if t.bot == bot { let _ = taken.insert(t.branch.clone()) } })
+    for r in w.reviews.rows.values() { if r.bot == bot { let _ = taken.insert(r.branch.clone()) } }
+    let branch = "tidy/$date"
+    let n: u64 = 2
+    while taken.contains(branch) {
+        branch = "tidy/$date-$n"
+        n += 1
+    }
+    let _ = w.seen.remove("rvstart:$bot")
+    let _ = w.bots.edit(bot, { mut x =>
+        x.tidied = at
+        x.untidy = false
+    })
+    w.look(b.host, place(b, b.branch), .Branch { name: branch.clone() }, "rvbranch:$bot:$branch")
+    w.touch("reviewlist")
+    .Ok("${b.name} tidies its memory on $branch.")
+}
+
+/// Once a night, for each bot with something new. A server that is off has a few hours to come back.
+pub fn World.tick_tidy(mut w: World) needs { Change } {
+    let s = w.setting()
+    let at = now()
+    let .Some(due) = w.next_run("0 ${s.tidy_hour} * * *", s.zone, at - 21_600_000) else { return }
+    if due > at { return }
+    let ids: Vec<str> = []
+    for b in w.bots.rows.values() { if !b.archived && !b.paused && b.untidy && b.tidied < due { ids.push(b.id.clone()) } }
+    for id in ids { let _ = w.start_tidy(id) }
+}
+
+/// After a turn: a bot has something new, or a tidy-up is ready to be compared.
+pub fn World.reviews_after_turn(mut w: World, thread: str, turn: str) needs { Change } {
+    let .Some(t) = w.threads.rows.get_cloned(thread) else { return }
+    if t.bot.is_empty() { return }
+    if !t.branch.starts_with("tidy/") || !t.agent.is_empty() {
+        let _ = w.bots.edit(t.bot, { mut x => x.untidy = true })
+        return
+    }
+    let .Some(x) = w.turns.rows.get_cloned(turn) else { return }
+    if x.state != .Finished || !t.turn.is_empty() { return }
+    w.compare(t)
+}
+
+priv fn World.compare(mut w: World, t: Thread) needs { Change } {
+    let .Some(b) = w.bots.rows.get_cloned(t.bot) else { return }
+    w.look(t.host, place(b, t.branch), .Diff { committed: true }, "rvdiff:${t.id}")
+}
+
+priv fn World.note_in(mut w: World, thread: str, text: str) needs { Change } {
+    w.add_item(Item { id: new_id("it"), thread: thread.clone(), turn: "tidy-${now()}", n: w.next_n(thread), author: .Noe, kind: .Notice, text: text.clone(), at: now() })
+    w.touch("turns:$thread")
+}
+
+/// The last thing the model said, which explains the changes.
+priv fn World.last_words(w: World, thread: str) -> str {
+    let out = ""
+    for id in w.by_thread.get_cloned(thread) ?? [] {
+        let .Some(i) = w.items.find(id) else { continue }
+        if i.author == .Model && i.kind == .Text { out = i.text.clone() }
+    }
+    out
+}
+
+priv fn World.touch_review(mut w: World, id: str) {
+    w.touch("reviewlist")
+    w.touch("review:$id")
+    w.touch("side")
+}
+
+priv fn World.note_review(mut w: World, id: str, note: str) needs { Change } {
+    let _ = w.reviews.edit(id, { mut r => r.note = note.clone() })
+    w.touch_review(id)
+}
+
+/// The answers of agents that reviews wait for.
+pub fn World.reviews_answer(mut w: World, part: str, answer: Answer) needs { Change } {
+    let bits = part.split(":")
+    let kind = bits.get_cloned(0) ?? ""
+    let id = bits.get_cloned(1) ?? ""
+    let extra = bits.get_cloned(2) ?? ""
+    match kind {
+        "rvbranch" => w.on_branch(id, extra, answer)
+        "rvdiff" => w.on_diff(id, answer)
+        "rvmerge" => {
+            if !answer.error.is_empty() { return w.note_review(id, "Merging did not work: ${answer.error}") }
+            let commit = answer.text.trim().replace("\"", "")
+            let _ = w.reviews.edit(id, { mut r =>
+                r.state = .Merged
+                r.commit = commit.clone()
+                r.note = ""
+            })
+            w.touch_review(id)
+        }
+        "rvundo" => {
+            if !answer.error.is_empty() { return w.note_review(id, "Undo did not work: ${answer.error}") }
+            let _ = w.reviews.edit(id, { mut r =>
+                r.state = .Closed
+                r.undone = true
+                r.note = ""
+            })
+            w.touch_review(id)
+        }
+        "rvreject" => {
+            let path = if bits.len() > 2 { part[kind.len() + id.len() + 2..part.len()].clone() } else { "" }
+            w.on_reject(id, path, answer)
+        }
+        _ => ()
+    }
+}
+
+priv fn World.on_branch(mut w: World, bot: str, branch: str, answer: Answer) needs { Change } {
+    let .Some(b) = w.bots.rows.get_cloned(bot) else { return }
+    if !answer.error.is_empty() {
+        // Kept in memory only: it is what the server said a moment ago.
+        w.seen.insert("rvstart:$bot", Answer { error: answer.error.clone(), at: now() })
+        let _ = w.bots.edit(bot, { mut x => x.untidy = true })
+        w.touch("reviewlist")
+        return
+    }
+    let date = branch[5..branch.len()].clone()
+    let thread = w.create_thread(NewThread { title: "Memory tidy-up $date", bot: b.id.clone() })
+    let _ = w.threads.edit(thread, { mut x => x.branch = branch.clone() })
+    w.say(thread, .Noe, "", TIDY, [])
+    w.touch("reviewlist")
+}
+
+priv fn World.on_diff(mut w: World, thread: str, answer: Answer) needs { Change } {
+    let .Some(t) = w.threads.rows.get_cloned(thread) else { return }
+    let .Some(b) = w.bots.rows.get_cloned(t.bot) else { return }
+    let mine: Option<Review> = .None
+    w.reviews.rows.for_each({ _, r => if r.thread == thread && r.state == .Open { mine = .Some(r.clone()) } })
+    if !answer.error.is_empty() {
+        if mine is .Some(r) { return w.note_review(r.id, "The changes could not be read: ${answer.error}") }
+        return w.note_in(thread, "The changes of the tidy-up could not be read: ${answer.error}")
+    }
+    let changes: Option<wire.Changes> = (try std.json.decode<wire.Changes>(answer.text)).ok()
+    let .Some(c) = changes else { return w.note_in(thread, "The server sent an answer that Noe cannot read.") }
+    if c.patch.trim().is_empty() {
+        match mine {
+            .Some(r) => {
+                let _ = w.reviews.edit(r.id, { mut x =>
+                    x.state = .Closed
+                    x.patch = ""
+                    x.note = "No change is left."
+                })
+                w.touch_review(r.id)
+            }
+            .None => w.note_in(thread, "Nothing needed to change.")
+        }
+    } else {
+        let id = match mine { .Some(r) => r.id.clone(), .None => new_id("re") }
+        let rejected = match mine { .Some(r) => r.rejected.clone(), .None => [] }
+        let date = w.date_in(w.setting().zone, t.created)
+        w.reviews.put(Review {
+            id: id.clone(), bot: b.id.clone(), branch: t.branch.clone(), title: "Memory tidy-up, $date", reason: w.last_words(thread),
+            thread: thread.clone(), patch: c.patch.clone(), rejected, base: b.branch.clone(), at: now(),
+        })
+        w.touch_review(id)
+    }
+    let _ = w.threads.edit(thread, { mut x => x.settled = true })
+    w.touch("side")
+}
+
+/// A word for a shell, whatever is in it.
+priv fn shell_word(text: str) -> str { "'${text.replace("'", "'\\''")}'" }
+
+/// One file of a patch: the paths it touches and its text.
+priv struct FilePatch { paths: Vec<str>, name: str, patch: str }
+
+priv fn split_patch(patch: str) -> Vec<FilePatch> {
+    let out: Vec<FilePatch> = []
+    let name = ""
+    let paths: Vec<str> = []
+    let text = std.bytes.Bytes.new()
+    for each in patch.split("\n") {
+        let line = each.clone()
+        if line.starts_with("diff --git ") {
+            if !name.is_empty() { out.push(FilePatch { paths: std.mem.take(mut paths), name: std.mem.take(mut name), patch: text.clone().to_str() ?? "" }) }
+            text.clear()
+            let names: str = line[11..line.len()].clone()
+            let rest: str = names.replace("\"", "").clone()
+            let mid = rest.find(" b/") catch { NotFound => rest.len() }
+            if mid < rest.len() && mid >= 2 {
+                let old = rest[2..mid].clone()
+                let new = rest[mid + 3..rest.len()].clone()
+                paths.push(new.clone())
+                if old != new { paths.push(old) }
+                name = new
+            } else {
+                name = rest
+            }
+        }
+        text.push_str(line)
+        text.push_byte('\n')
+    }
+    if !name.is_empty() { out.push(FilePatch { paths: move paths, name: move name, patch: text.to_str() ?? "" }) }
+    out
+}
+
+/// Writes the old text back on the branch and commits it. A new file is removed.
+priv fn World.reject_file(mut w: World, r: Review, path: str) -> Reply needs { Change } {
+    let .Some(b) = w.bots.rows.get_cloned(r.bot) else { return .Say("This bot was removed.") }
+    let paths: Vec<str> = []
+    for f in split_patch(r.patch) { if f.name == path { paths = f.paths.clone() } }
+    if paths.is_empty() { return .Missing }
+    let command = "set -e"
+    for p in paths { command.push("\ngit checkout ${shell_word(r.base)} -- ${shell_word(p)} 2>/dev/null || git rm -q -f -- ${shell_word(p)}") }
+    command.push("\ngit diff --cached --quiet || git commit -q -m ${shell_word("Keep $path as it was\n\nRejected in a memory review.")}")
+    w.look(b.host, place(b, r.branch), .Run { command: command.clone(), seconds: 60 }, "rvreject:${r.id}:$path")
+    w.note_review(r.id, "Putting $path back.")
+    .Done
+}
+
+priv fn World.on_reject(mut w: World, id: str, path: str, answer: Answer) needs { Change } {
+    let .Some(r) = w.reviews.rows.get_cloned(id) else { return }
+    let ran: Option<wire.Ran> = (try std.json.decode<wire.Ran>(answer.text)).ok()
+    let why = if !answer.error.is_empty() { answer.error.clone() } else {
+        match ran { .Some(x) => if x.exit == 0 { "" } else { short(x.output.trim(), 300) }, .None => "The server sent an answer that Noe cannot read." }
+    }
+    if !why.is_empty() { return w.note_review(id, "$path could not be put back: $why") }
+    if !r.rejected.contains(path) { r.rejected.push(path.clone()) }
+    r.note = ""
+    let thread = r.thread.clone()
+    w.reviews.put(move r)
+    w.touch_review(id)
+    if w.threads.rows.get_cloned(thread) is .Some(t) { w.compare(t) }
+}
+
+priv fn World.bot_name(w: World, id: str) -> str {
+    match w.bots.find(id) { .Some(b) => b.name.clone(), .None => "A removed bot" }
+}
+
+priv fn review_word(r: Review) -> (kit.Tone, str) {
+    match r.state {
+        .Open => (kit.Tone.Ask, "To review")
+        .Merged => (kit.Tone.Good, "Accepted")
+        .Closed => (kit.Tone.Idle, if r.undone { "Undone" } else { "Closed" })
+    }
+}
+
+pub fn World.open_reviews(w: World) -> u64 {
+    let n: u64 = 0
+    w.reviews.rows.for_each({ _, r => if r.state == .Open { n += 1 } })
+    n
+}
+
+priv fn World.review_row(w: World, mut h: http.HtmlBuf, r: Review, at: u64) {
+    let word = review_word(r)
+    kit.open(mut h, "a", [("href", "/reviews/${r.id}"), ("data-c", "reviews.open")])
+    kit.dot(mut h, word.0, word.1)
+    kit.elem(mut h, "span", [("class", "grow")], "${w.bot_name(r.bot)}: ${r.title}")
+    kit.elem(mut h, "span", [("class", "muted small")], "${word.1}, ${ago(r.at, at)}")
+    kit.close(mut h, "a")
+}
+
+pub fn World.draw_reviewlist(w: World) -> http.SafeHtml needs { std.sys.Clock } {
+    let h = http.HtmlBuf.new()
+    let at = now()
+    kit.open(mut h, "div", [("id", "reviewlist"), ("class", "stack")])
+    for b in w.bots.rows.values() {
+        if w.pending("rvbranch:${b.id}:") { kit.say(mut h, "muted small", "${b.name}: preparing a branch.") }
+        if w.seen.get_cloned("rvstart:${b.id}") is .Some(a) { kit.say(mut h, "badge bad wraps", "${b.name}: the tidy-up did not start. ${a.error}") }
+    }
+    let open: Vec<Review> = []
+    let done: Vec<Review> = []
+    for r in w.reviews.rows.values() { if r.state == .Open { open.push(r.clone()) } else { done.push(r.clone()) } }
+    if open.is_empty() {
+        kit.empty(mut h, "Nothing to review", "After a tidy-up, the changes to a bot's memory wait here for your decision.")
+    } else {
+        kit.div(mut h, "list")
+        for r in open { w.review_row(mut h, r, at) }
+        kit.end(mut h)
+    }
+    if !done.is_empty() {
+        kit.elem(mut h, "h3", [], "Decided")
+        kit.div(mut h, "list")
+        let i = done.len()
+        while i > 0 && done.len() - i < 20 {
+            i -= 1
+            if done.get_cloned(i) is .Some(r) { w.review_row(mut h, r, at) }
+        }
+        kit.end(mut h)
+    }
+    kit.end(mut h)
+    h.finish()
+}
+
+pub fn World.draw_review(w: World, id: str) -> http.SafeHtml needs { std.sys.Clock } {
+    let h = http.HtmlBuf.with_capacity(65_536)
+    kit.open(mut h, "div", [("id", "review"), ("class", "stack")])
+    if w.reviews.rows.get_cloned(id) is .Some(r) {
+        let word = review_word(r)
+        kit.div(mut h, "line")
+        kit.elem(mut h, "h2", [("class", "grow")], "${w.bot_name(r.bot)}: ${r.title}")
+        kit.badge(mut h, word.0, word.1)
+        kit.end(mut h)
+        kit.div(mut h, "line")
+        if r.state == .Open {
+            kit.button(mut h, "reviews.accept", "Accept all", "check", .Main, .Post("/reviews/${r.id}/accept"))
+            kit.button(mut h, "reviews.close", "Close", "x", .Plain, .Sure { url: "/reviews/${r.id}/close", question: "Close without taking any of these changes?" })
+        }
+        if r.state == .Merged { kit.button(mut h, "reviews.undo", "Undo", "undo", .Plain, .Sure { url: "/reviews/${r.id}/undo", question: "Take these changes back?" }) }
+        if w.threads.has(r.thread) { kit.button(mut h, "reviews.thread", "Open conversation", "chat", .Ghost, .Go("/t/${r.thread}")) }
+        kit.end(mut h)
+        if w.pending("rvmerge:${r.id}") || w.pending("rvundo:${r.id}") {
+            kit.say(mut h, "muted small", "Waiting for the server.")
+        }
+        if !r.note.is_empty() { kit.say(mut h, "muted wraps", r.note) }
+        if !r.reason.is_empty() {
+            kit.card(mut h, "Why", "")
+            kit.markdown(mut h, r.reason)
+            kit.end(mut h)
+        }
+        if !r.rejected.is_empty() { kit.say(mut h, "muted small wraps", "Kept as it was: ${std.text.join(r.rejected, ", ")}") }
+        for f in split_patch(r.patch) {
+            kit.div(mut h, "review-file")
+            if r.state == .Open {
+                kit.div(mut h, "line")
+                kit.elem(mut h, "span", [("class", "grow mono small wraps")], f.name)
+                kit.open(mut h, "button", [("type", "button"), ("class", "btn"), ("data-c", "reviews.reject"), ("data-on:click", "@post('/reviews/${r.id}/reject?path=' + encodeURIComponent(el.dataset.path))"), ("data-path", f.name.clone())])
+                kit.elem(mut h, "span", [], "Reject")
+                kit.close(mut h, "button")
+                kit.end(mut h)
+            }
+            kit.patch(mut h, "reviews.patch", f.patch)
+            kit.end(mut h)
+        }
+    } else {
+        kit.empty(mut h, "There is no review here", "The list shows the others.")
+    }
+    kit.end(mut h)
+    h.finish()
+}
+
+pub fn World.reviews_page(w: World) -> Page needs { std.sys.Clock } {
+    let h = http.HtmlBuf.new()
+    bar(mut h, "Memory reviews")
+    kit.end(mut h)
+    h.raw("<div class=\"scroll\"><div class=\"wrap\">")
+    let bots: Vec<(str, str)> = []
+    for b in w.bots.rows.values() { if !b.archived { bots.push((b.id.clone(), b.name.clone())) } }
+    if !bots.is_empty() {
+        kit.open(mut h, "form", [("class", "line tidy"), ("data-on:submit__prevent", "@post('/reviews/tidy', {contentType: 'form'})")])
+        select(mut h, "reviews.bot", "bot", "Bot", bots, "")
+        kit.button(mut h, "reviews.tidy", "Tidy now", "brain", .Plain, .Submit)
+        kit.close(mut h, "form")
+    }
+    h.safe(w.draw_reviewlist())
+    kit.end(mut h)
+    kit.end(mut h)
+    Page { title: "Memory reviews", on: ["reviews"], main: h.finish() }
+}
+
+pub fn World.review_page(w: World, id: str) -> Option<Page> needs { std.sys.Clock } {
+    let r = w.reviews.rows.get_cloned(id)?
+    let h = http.HtmlBuf.with_capacity(65_536)
+    bar(mut h, "Memory review")
+    kit.button(mut h, "reviews.all", "All reviews", "", .Ghost, .Go("/reviews"))
+    kit.end(mut h)
+    h.raw("<div class=\"scroll\"><div class=\"wrap\">")
+    h.safe(w.draw_review(id))
+    kit.end(mut h)
+    kit.end(mut h)
+    .Some(Page { title: r.title.clone(), on: ["review:$id"], main: h.finish() })
+}
+
+pub fn World.reviews_act(mut w: World, q: Req) -> Reply needs { Change } {
+    let id = q.at(1)
+    if id == "tidy" {
+        return match w.start_tidy(q.field("bot")) { .Ok(text) => .Say(text), .Err(why) => .Say(why) }
+    }
+    let .Some(r) = w.reviews.rows.get_cloned(id) else { return .Missing }
+    let what = q.at(2)
+    if what == "close" {
+        if r.state != .Open { return .Done }
+        r.state = .Closed
+        r.note = ""
+        w.reviews.put(move r)
+        w.touch_review(id)
+        return .Done
+    }
+    let .Some(b) = w.bots.rows.get_cloned(r.bot) else { return .Say("This bot was removed.") }
+    if !w.online(b.host) { return .Say("The server of ${b.name} is not connected.") }
+    if w.pending("rvmerge:$id") || w.pending("rvundo:$id") || w.pending("rvreject:$id:") { return .Say("The server still works on this review.") }
+    match what {
+        "accept" => {
+            if r.state != .Open { return .Done }
+            w.look(b.host, place(b, r.base), .Merge { branch: r.branch.clone() }, "rvmerge:$id")
+        }
+        "undo" => {
+            if r.state != .Merged || r.commit.is_empty() { return .Done }
+            w.look(b.host, place(b, r.base), .Revert { commit: r.commit.clone() }, "rvundo:$id")
+        }
+        "reject" => return if r.state == .Open { w.reject_file(r, q.asked("path")) } else { .Done }
+        _ => return .Missing
+    }
+    w.touch_review(id)
+    .Done
+}

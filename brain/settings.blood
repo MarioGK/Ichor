@@ -1,6 +1,10 @@
 /// Preferences, access and usage for the whole workspace.
 namespace brain
 
+pub fn settings_tabs(mut h: http.HtmlBuf, tab: str) {
+    kit.tabs(mut h, "settings", [("General", "/settings"), ("People", "/settings/people"), ("Secrets", "/settings/secrets"), ("Usage", "/settings/usage")], tab)
+}
+
 pub fn World.settings_page(w: World, q: Req) -> Option<Page> needs { std.sys.Clock } {
     let tab = match q.at(1) { "" => "General", "people" => "People", "usage" => "Usage", _ => return .None }
     let s = w.setting()
@@ -9,7 +13,7 @@ pub fn World.settings_page(w: World, q: Req) -> Option<Page> needs { std.sys.Clo
     kit.button(mut h, "settings.logout", "Sign out", "", .Ghost, .Post("/auth/logout"))
     kit.end(mut h)
     h.raw("<div class=\"scroll\"><div class=\"wrap work\">")
-    kit.tabs(mut h, "settings", [("General", "/settings"), ("People", "/settings/people"), ("Secrets", "/settings/secrets"), ("Usage", "/settings/usage")], tab)
+    settings_tabs(mut h, tab)
     if tab == "General" {
         kit.card(mut h, "General", "")
         post_form(mut h, "/settings")

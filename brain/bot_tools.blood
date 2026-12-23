@@ -34,6 +34,13 @@ pub struct StartThread {
 }
 
 @derive(std.Json, kit.Args)
+@kit.Args(tool: "start_mission", about: "Starts a mission for a goal that needs several steps. You lead it in a new conversation: a plan, tasks that run beside each other, evidence, and a check by a second agent. The report arrives here at the end.")
+pub struct StartMission {
+    @kit.Args(about: "The whole goal: context, limits, and how to tell that it is reached. The new conversation sees nothing else of this one.", required: true) pub goal: str = "",
+    @kit.Args(about: "Id or name of the project to work in") pub project: str = "",
+}
+
+@derive(std.Json, kit.Args)
 @kit.Args(tool: "message_thread", about: "Writes to a thread of one of your agents. A running thread reads it at once, an idle one continues with it.")
 pub struct MessageThread {
     @kit.Args(about: "Id of the thread", required: true) pub thread: str = "",
@@ -72,7 +79,7 @@ pub fn World.bot_tools(w: World, by: Caller) -> Vec<str> {
     if by.thread.bot.is_empty() { return [] }
     if !is_bot(by) { return [MessageBot.entry()] }
     [
-        CreateAgent.entry(), ChangeAgent.entry(), ListAgents.entry(), StartThread.entry(), MessageThread.entry(),
+        CreateAgent.entry(), ChangeAgent.entry(), ListAgents.entry(), StartThread.entry(), StartMission.entry(), MessageThread.entry(),
         ReadThread.entry(), StopThread.entry(), SettleThread.entry(), SearchThreads.entry(),
     ]
 }
@@ -85,6 +92,7 @@ pub fn World.use_bot_tool(mut w: World, by: Caller, name: str, args: str) -> Res
         "change_agent" => w.change_agent(by, read_args<ChangeAgent>(args)?)
         "list_agents" => .Ok(w.agents_as_text(by.thread.bot, 20))
         "start_thread" => w.start_thread(by, read_args<StartThread>(args)?)
+        "start_mission" => w.begin_mission(by, read_args<StartMission>(args)?)
         "message_thread" => w.message_thread(by, read_args<MessageThread>(args)?)
         "read_thread" => w.read_thread(by, read_args<ReadThread>(args)?)
         "stop_thread" => w.stop_thread(by, read_args<StopThread>(args)?)
@@ -141,6 +149,15 @@ priv fn World.start_thread(mut w: World, by: Caller, a: StartThread) -> Result<s
     w.say(id, .Bot, bot, a.task.trim(), [])
     let waits = match w.threads.rows.get_cloned(id) { .Some(t) => t.state == .Queued, .None => false }
     .Ok("${agent.name} has the task in the thread $id. ${if waits { "No server is free yet, so it starts by itself as soon as one is. " } else { "" }}The result arrives here as a message. Do not wait for it: go on with something else, or end your turn.")
+}
+
+priv fn World.begin_mission(mut w: World, by: Caller, a: StartMission) -> Result<str, str> needs { Change } {
+    let bot = by.thread.bot.clone()
+    if a.goal.trim().is_empty() { return .Err("The goal is empty.") }
+    if w.mission_of(by.thread) is .Some(m) { return .Err("This conversation already leads the mission ${m.title}. Add tasks to it instead.") }
+    let project = w.project_or_error(bot, a.project)?
+    let id = w.start_mission(bot, NewMission { goal: a.goal.trim().clone(), bot: bot.clone(), project, asked_in: by.thread.id.clone() })
+    .Ok("The mission runs: [open it](/m/$id). Its report arrives here as a message. End your turn, or go on with something else.")
 }
 
 priv fn World.message_thread(mut w: World, by: Caller, a: MessageThread) -> Result<str, str> needs { Change } {

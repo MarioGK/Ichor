@@ -1,0 +1,99 @@
+/// Questions, secrets, routines and memory reviews: where they join the pages and the thread engine.
+namespace brain
+
+pub fn World.care_page(w: World, q: Req) -> Option<Page> needs { std.sys.Clock } {
+    match q.at(0) {
+        "asks" => .Some(w.asks_page())
+        "settings" if q.at(1) == "secrets" => .Some(w.secrets_page(q))
+        "routines" => {
+            let id = q.at(1)
+            if id.is_empty() { return .Some(w.routines_page()) }
+            if id == "new" { return w.routine_form(id) }
+            if q.at(2) == "edit" { return w.routine_form(id) }
+            w.routine_page(id)
+        }
+        "reviews" => if q.at(1).is_empty() { .Some(w.reviews_page()) } else { w.review_page(q.at(1)) }
+        _ => .None
+    }
+}
+
+pub fn World.care_act(mut w: World, q: Req) -> Option<Reply> needs { Change } {
+    match q.at(0) {
+        "asks" => .Some(w.asks_act(q))
+        "settings" if q.at(1) == "secrets" => .Some(w.secrets_act(q))
+        "routines" => .Some(w.routines_act(q))
+        "reviews" => .Some(w.reviews_act(q))
+        _ => .None
+    }
+}
+
+pub fn World.care_draw(w: World, kind: str, id: str) -> Option<Drawn> needs { std.sys.Clock } {
+    match kind {
+        "asks" => .Some(Drawn { topic: "thread:$id", html: w.draw_asks(id) })
+        "asklist" => .Some(Drawn { topic: "asks", html: w.draw_asklist() })
+        "secretlist" => .Some(Drawn { topic: "secrets", html: w.draw_secrets() })
+        "routinelist" => .Some(Drawn { topic: "routines", html: w.draw_routinelist() })
+        "routine" => .Some(Drawn { topic: "routine:$id", html: w.draw_routine(id) })
+        "reviewlist" => .Some(Drawn { topic: "reviews", html: w.draw_reviewlist() })
+        "review" => .Some(Drawn { topic: "review:$id", html: w.draw_review(id) })
+        _ => .None
+    }
+}
+
+pub fn World.care_parts(w: World, topic: str) -> Vec<str> {
+    match topic {
+        "asks" => ["asklist"]
+        "secrets" => ["secretlist"]
+        "routines" => ["routinelist"]
+        "reviews" => ["reviewlist"]
+        _ => {
+            if topic.starts_with("thread:") { return ["asks:${topic[7..topic.len()]}"] }
+            if topic.starts_with("routine:") || topic.starts_with("review:") { return [topic.clone()] }
+            []
+        }
+    }
+}
+
+/// The tools of these features for a caller.
+pub fn World.care_tools(w: World, by: Caller) -> Vec<str> {
+    let out: Vec<str> = [AskUser.entry(), AskSecret.entry()]
+    if !by.thread.bot.is_empty() { for t in routine_tools() { out.push(t.clone()) } }
+    out
+}
+
+pub fn World.care_tool(mut w: World, by: Caller, name: str, args: str) -> Option<Result<str, str>> needs { Change } {
+    let bot = !by.thread.bot.is_empty()
+    let done: Result<str, str> = match name {
+        "ask_user" => match read_args<AskUser>(args) { .Ok(a) => w.ask_user(by, a), .Err(e) => .Err(e.clone()) }
+        "ask_secret" => match read_args<AskSecret>(args) { .Ok(a) => w.ask_secret(by, a), .Err(e) => .Err(e.clone()) }
+        "create_routine" if bot => match read_args<CreateRoutine>(args) { .Ok(a) => w.create_routine(by, a), .Err(e) => .Err(e.clone()) }
+        "change_routine" if bot => match read_args<ChangeRoutine>(args) { .Ok(a) => w.change_routine(by, a), .Err(e) => .Err(e.clone()) }
+        "list_routines" if bot => match read_args<ListRoutines>(args) { .Ok(a) => w.list_routines(by, a), .Err(e) => .Err(e.clone()) }
+        "delete_routine" if bot => match read_args<DeleteRoutine>(args) { .Ok(a) => w.delete_routine(by, a), .Err(e) => .Err(e.clone()) }
+        _ => return .None
+    }
+    .Some(done)
+}
+
+/// What these features do after a turn.
+pub fn World.care_after_turn(mut w: World, thread: str, turn: str) needs { Change } {
+    w.show_asking(thread)
+    w.note_secrets(thread)
+    w.routines_saw(thread)
+    w.reviews_after_turn(thread, turn)
+}
+
+/// The links in the side list.
+pub fn World.care_side(w: World, mut h: http.HtmlBuf) {
+    side_link(mut h, "side.asks", "Questions", "bell", "/asks", w.open_asks("").len())
+    side_link(mut h, "side.routines", "Routines", "clock", "/routines", 0)
+    side_link(mut h, "side.reviews", "Memory reviews", "brain", "/reviews", w.open_reviews())
+}
+
+priv fn side_link(mut h: http.HtmlBuf, control: str, label: str, icon: str, url: str, count: u64) {
+    kit.open(mut h, "a", [("class", "item"), ("href", url.clone()), ("data-c", control.clone())])
+    kit.icon(mut h, icon)
+    kit.elem(mut h, "span", [("class", "grow")], label)
+    if count > 0 { kit.badge(mut h, .Ask, "$count") }
+    kit.close(mut h, "a")
+}

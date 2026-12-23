@@ -46,6 +46,7 @@ pub enum Reply {
 pub struct Drawn { pub topic: str, pub html: http.SafeHtml }
 
 pub fn World.page(w: World, q: Req) -> Option<Page> needs { std.sys.Clock } {
+    if w.care_page(q) is .Some(p) { return .Some(p) }
     match q.at(0) {
         "" => .Some(w.home_page(q))
         "t" => if q.at(1).is_empty() { .Some(w.threads_page(q)) } else { w.thread_page(q) }
@@ -59,6 +60,7 @@ pub fn World.page(w: World, q: Req) -> Option<Page> needs { std.sys.Clock } {
 }
 
 pub fn World.act(mut w: World, q: Req) -> Reply needs { Change } {
+    if w.care_act(q) is .Some(r) { return r }
     match q.at(0) {
         "t" => w.thread_act(q)
         "p" => w.project_act(q)
@@ -80,6 +82,7 @@ pub fn World.draw(w: World, part: str) -> Option<Drawn> needs { std.sys.Clock } 
     let kind = part[0..cut].clone()
     let id = if cut < part.len() { part[cut + 1..part.len()].clone() } else { "" }
     if kind == "bot" || kind == "bots" || kind.starts_with("bot-") { return w.draw_bot_part(kind, id) }
+    if w.care_draw(kind, id) is .Some(d) { return .Some(d) }
     match kind {
         "diff" | "log" | "action" => w.draw_changes(kind, id)
         "file" => w.draw_file(part)
@@ -96,7 +99,13 @@ pub fn World.parts_of(w: World, topic: str) -> Vec<str> {
     if topic == "bots" || topic.starts_with("bot:") || topic.starts_with("bot-") { return [topic.clone()] }
     if topic.starts_with("thread:") {
         let id = topic[7..topic.len()].clone()
-        return ["head:$id", "queue:$id", "turns:$id"]
+        let parts = w.care_parts(topic)
+        parts.push("head:$id")
+        parts.push("queue:$id")
+        parts.push("turns:$id")
+        return parts
     }
-    w.mission_parts(topic)
+    let parts = w.care_parts(topic)
+    parts.append_move(w.mission_parts(topic))
+    parts
 }

@@ -42,7 +42,7 @@ priv layer Clockwork(signals: std.sys.SignalWatcher): http.Ticker needs { std.sy
     }
 }
 
-priv fn run() needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.sys.Random, std.sys.Net, std.sys.Poll, std.sys.Signals, std.tasks.Tasks, http.Client } fails { store.DbError, std.sys.IoError, http.RouteConflict } {
+priv fn run() needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.sys.Random, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Signals, std.tasks.Tasks, http.Client } fails { store.DbError, std.sys.IoError, http.RouteConflict } {
     let oauth = std.json.decode<OAuthFile>(secret_file("NOE_OAUTH_FILE")) ?? OAuthFile {}
     let config = Config {
         port: (std.num.parse_u64(setting("NOE_PORT", "8081")) ?? 8081).to_u16(),
@@ -53,6 +53,7 @@ priv fn run() needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Clock, std
         client_id: oauth.client_id.clone(),
         client_secret: oauth.client_secret.clone(),
         terrascale: setting("NOE_TERRASCALE_URL", "http://127.0.0.1:8790"),
+        age_key: setting("NOE_AGE_KEY_FILE", ""),
     }
     let db = store.Config {
         url: config.terrascale.clone(), key: secret_file("NOE_TERRASCALE_KEY_FILE"), database: setting("NOE_DATABASE", "main"),
@@ -62,9 +63,11 @@ priv fn run() needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Clock, std
         let names: Vec<str> = []
         for c in COLLECTIONS { names.push(c.clone()) }
         store.Db.open(names)?
-        let all = World.load()?
-        all.version = config.version.clone()
-        let world: std.sync.Shared<std.sync.Mutex<World>> = std.sync.Shared.new_mutex<World>(move all)
+        let loaded = World.load()?
+        loaded.version = config.version.clone()
+        loaded.zones = load_zones(setting("NOE_ZONEINFO", time.DEFAULT_ZONEINFO_DIR))
+        loaded.open_vault(config.age_key)
+        let world: std.sync.Shared<std.sync.Mutex<World>> = std.sync.Shared.new_mutex<World>(move loaded)
         defer std.sync.Shared.release_mutex(move world)
         let stop = std.sync.Atomic.new<bool>(false)
         let signals = std.sys.Signals.open([.Int, .Term])?

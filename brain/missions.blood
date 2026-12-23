@@ -21,6 +21,8 @@ pub struct NewMission {
     /// For the lead, as `provider/model`. Workers without an own model use it too.
     pub model: str = "",
     pub checker: str = "",
+    /// The conversation of a bot that started it and gets the report. Empty when a person started it.
+    pub asked_in: str = "",
 }
 
 /// Starts a mission at once: its lead gets the words of the person and makes the plan.
@@ -37,11 +39,11 @@ pub fn World.start_mission(mut w: World, user: str, n: NewMission) -> str needs 
     let thread = w.create_thread(lead)
     w.missions.put(Mission {
         id: id.clone(), title, goal: n.goal.clone(), bot: n.bot.clone(), project: n.project.clone(), thread: thread.clone(),
-        playbook: n.playbook.clone(), checker: n.checker.clone(), created: now(),
+        playbook: n.playbook.clone(), checker: n.checker.clone(), asked_in: n.asked_in.clone(), created: now(),
     })
     if w.playbooks.has(n.playbook) { let _ = w.playbooks.edit(n.playbook, { mut p => p.used += 1 }) }
     w.note(id, "", "state", user, "The mission started.")
-    w.say(thread, .Person, user, n.goal, [])
+    w.say(thread, if n.asked_in.is_empty() { .Person } else { .Bot }, user, n.goal, [])
     id
 }
 
@@ -473,6 +475,12 @@ pub fn World.task_answered(mut w: World, ask: Ask) -> bool needs { Change } {
     let found: Option<Task> = .None
     w.tasks.rows.for_each({ _, t => if t.ask == ask.id { found = .Some(t.clone()) } })
     let .Some(t) = found else { return false }
+    if w.is_busy(t.thread) {
+        // The answer was given in the thread, so the worker already has it.
+        w.note(t.mission, t.id, "question", "noe", "Answered: ${ask.answer}")
+        w.set_running(t)
+        return true
+    }
     let _ = w.tasks.edit(t.id, { mut x =>
         x.ask = ""
         x.state = .Planned
@@ -564,6 +572,8 @@ pub fn World.end_mission(mut w: World, id: str, by: str, report: str) needs { Ch
         m.ended = at
     })
     w.note(id, "", "state", by, "The mission is done.")
+    let .Some(m) = w.missions.rows.get_cloned(id) else { return }
+    if w.threads.has(m.asked_in) { w.say(m.asked_in, .Noe, "", "The mission [${m.title}](/m/$id) is done.\n\n${quoted(short(report, 6000))}", []) }
 }
 
 /// All work of a mission stays on one worker, so that a task finds the files and branches of the tasks before it.

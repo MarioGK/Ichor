@@ -102,12 +102,13 @@ pub fn World.thread_page(w: World, q: Req) -> Option<Page> needs { std.sys.Clock
     h.safe(w.draw_turns(id, q.asked("all") == "1"))
     kit.end(mut h)
     kit.div(mut h, "thread-foot")
+    h.safe(w.draw_asks(id))
     h.safe(w.draw_queue(t))
     w.composer(mut h, id, "/t/$id/say")
     kit.end(mut h)
     let topics: Vec<str> = ["thread:$id"]
     if q.asked("panel") == "terminal" { topics.push("screen:${sha256(q.user)}:$id") }
-    .Some(Page { title: t.title.clone(), on: topics, main: h.finish(), panel: w.work_panel(t, q) })
+    .Some(Page { title: if t.state == .Asking { "Needs you · ${t.title}" } else { t.title.clone() }, on: topics, main: h.finish(), panel: w.work_panel(t, q) })
 }
 
 pub fn World.draw_thread_part(w: World, kind: str, id: str) -> Option<Drawn> needs { std.sys.Clock } {
