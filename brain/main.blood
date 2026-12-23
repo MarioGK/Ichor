@@ -1,2 +1,81 @@
+/// `noe-brain`: serves the pages and decides what runs where. It never runs work itself.
 namespace brain
-pub fn main() {}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, std.tasks.Tasks = std.tasks.PoolTasks, http.DnsLookup, http.ClientFetch(http.ClientFetchConfig { allow_http: true, allow_private_ips: true }) } {
+        try { run()? } catch {
+            store.DbError { status, message } => {
+                std.sys.Stdio.eprintln("TerraScale: $status $message")
+                return 1
+            }
+            _ => {
+                std.sys.Stdio.eprintln("noe-brain could not start")
+                return 1
+            }
+        }
+        0
+    }
+}
+
+priv fn setting(name: str, fallback: str) -> str needs { std.sys.Env } { std.sys.Env.var(name) ?? fallback }
+
+/// The first line of a file with a secret, without spaces around it. Empty when there is none.
+priv fn secret_file(name: str) -> str needs { std.sys.Env, std.sys.Fs } {
+    let path = setting(name, "")
+    if path.is_empty() { return "" }
+    let text = std.sys.Fs.read_text(path) ?? ""
+    // The key file may be a header for curl.
+    text.trim().replace("Authorization: Bearer ", "")
+}
+
+@derive(std.Json)
+priv struct OAuthFile { client_id: str = "", client_secret: str = "" }
+
+priv layer Clockwork(signals: std.sys.SignalWatcher): http.Ticker needs { std.sys.Signals } {
+    fn on_tick(_now_ms: u64) -> http.TickAction {
+        let got = std.sys.Signals.try_recv(signals) ?? .None
+        if got.is_some() { .Stop } else { .Continue }
+    }
+}
+
+priv fn run() needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.sys.Random, std.sys.Net, std.sys.Poll, std.sys.Signals, std.tasks.Tasks, http.Client } fails { store.DbError, std.sys.IoError, http.RouteConflict } {
+    let oauth = std.json.decode<OAuthFile>(secret_file("NOE_OAUTH_FILE")) ?? OAuthFile {}
+    let config = Config {
+        port: (std.num.parse_u64(setting("NOE_PORT", "8081")) ?? 8081).to_u16(),
+        origin: setting("NOE_ORIGIN", "http://127.0.0.1:8081"),
+        web: setting("NOE_WEB", "web"),
+        version: setting("NOE_VERSION", "dev"),
+        owner: setting("NOE_OWNER", ""),
+        client_id: oauth.client_id.clone(),
+        client_secret: oauth.client_secret.clone(),
+        terrascale: setting("NOE_TERRASCALE_URL", "http://127.0.0.1:8790"),
+    }
+    let db = store.Config {
+        url: config.terrascale.clone(), key: secret_file("NOE_TERRASCALE_KEY_FILE"), database: setting("NOE_DATABASE", "main"),
+        folder: "${setting("NOE_DATA", "data")}/db",
+    }
+    provide { store.TerraScale(db), http.SseHub.Memory(http.SseHubConfig { max_pending_per_conn: 4096 }) } {
+        let names: Vec<str> = []
+        for c in COLLECTIONS { names.push(c.clone()) }
+        store.Db.open(names)?
+        let world: std.sync.Shared<std.sync.Mutex<World>> = std.sync.Shared.new_mutex<World>(World.load()?)
+        defer std.sync.Shared.release_mutex(move world)
+        let stop = std.sync.Atomic.new<bool>(false)
+        let signals = std.sys.Signals.open([.Int, .Term])?
+        defer signals.close() ?? ()
+        std.sys.Stdio.eprintln("noe-brain ${config.version} listens on ${config.port}")
+        scope {
+            let painter = fork { paint(world, stop) }
+            let saver = fork { save(world, stop) }
+            let clock = fork { watch_clock(world, stop) }
+            defer painter.join_ok()
+            defer saver.join_ok()
+            defer clock.join_ok()
+            defer stop.store(true, .Relaxed)
+            provide { Web(world, config), Clockwork(signals), http.WorkerLane.None, http.PipeLane.None } {
+                http.serve_exchange(config.port, http.ServeOptions { tick_ms: .Some(15), drain_ms: 1000, config: http.Config { max_body: 33_554_432 } })?
+            }
+        }
+    }
+}
+

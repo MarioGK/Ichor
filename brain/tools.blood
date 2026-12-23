@@ -1,0 +1,22 @@
+/// The tools that models get from Noe. `GET /agent/tools` lists them and `POST /agent/tool` calls one. The token belongs
+/// to one turn, so a tool always knows who is asking.
+namespace brain
+
+pub fn World.tool_call(mut w: World, token: str, req: http.Request, what: str) -> http.Response needs { Change } {
+    let .Some(turn) = w.turn_of(token) else { return http.Response.status(401) }
+    if what == "tools" { return http.Response.text(200, "[]").with_content_type("application/json") }
+    http.Response.json(200, wire.Called { text: "There is no such tool.", failed: true })
+}
+
+/// The running turn behind a token.
+pub fn World.turn_of(w: World, token: str) -> Option<str> {
+    if token.is_empty() { return .None }
+    let hash = sha256(token)
+    let found: Option<str> = .None
+    w.threads.rows.for_each({ _, t =>
+        if !t.turn.is_empty() {
+            if w.turns.find(t.turn) is .Some(x) { if x.token == hash { found = .Some(t.turn.clone()) } }
+        }
+    })
+    found
+}

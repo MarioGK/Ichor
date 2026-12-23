@@ -1,0 +1,183 @@
+/// The web server: who is asking, which page, which change, and the live connections. Everything about the content is in
+/// the features.
+namespace brain
+
+priv const GET: u32 = 1
+priv const POST: u32 = 2
+
+pub layer Web(world: std.sync.Shared<std.sync.Mutex<World>>, config: Config): http.Exchange needs { http.SseHub, http.Client, std.sys.Fs, store.Db, std.sys.Clock, std.sys.Random } {
+    /// Topics for a connection that is about to open.
+    let opening: std.sync.Mutex<Map<u64, Vec<str>>> = std.sync.Mutex.new<Map<u64, Vec<str>>>(Map.new())
+    defer close_opening(move opening)
+    let logins: std.sync.Mutex<Map<str, Login>> = std.sync.Mutex.new<Map<str, Login>>(Map.new())
+    defer close_logins(move logins)
+
+    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
+        b.add(.Get, "/", GET)?
+        b.add(.Get, "/*path", GET)?
+        b.add(.Post, "/*path", POST)?
+    }
+    fn handle(meta: http.RequestMeta, mut req: http.Request, _body: http.CompletedBody) -> http.Outcome {
+        if http.unmatched_response(req) is .Some(answer) { return .Reply(answer) }
+        let path = std.bytes.to_str(req.path()) ?? "/"
+        let query = http.Form.parse(std.bytes.to_str(req.query()) ?? "")
+        let parts: Vec<str> = []
+        for p in path.split("/") { if !p.is_empty() { parts.push(p.clone()) } }
+        let first = parts.get_cloned(0) ?? ""
+        let second = parts.get_cloned(1) ?? ""
+        match first {
+            "web" => return .Reply(asset(config, second))
+            "_noe" => return .Reply(health(world, config, second))
+            "agent" => return agent_call(world, opening, meta, req, second)
+            "auth" => return .Reply(auth_call(world, logins, config, second, query))
+            _ => ()
+        }
+        let cookie = http.Cookie.get(req.header("cookie") ?? "", "noe_session") ?? ""
+        let user = ""
+        world.with_mutex { mut w => user = w.who(config, cookie) ?? "" }
+        if user.is_empty() {
+            if meta.route_id == POST || first == "live" { return .Reply(http.Response.status(401)) }
+            return .Reply(http.Response.html(401, login_page("")).with_header("Cache-Control", "no-store"))
+        }
+        if first == "live" {
+            let topics: Vec<str> = []
+            // Orders for agents travel on the same hub, so a browser must not listen to them.
+            for q in query { if q.0 == "on" && !q.1.starts_with("host:") { topics.push(q.1.clone()) } }
+            world.with_mutex { mut w => for t in topics { for part in w.parts_of(t) { w.touch(part) } } }
+            opening.with { mut o => o.insert(meta.conn_id.raw(), move topics) }
+            return .Sse { head: http.ResponseHead.sse(), config: http.SseConfig { heartbeat_ms: 15_000, max_queue_bytes: 8_388_608 } }
+        }
+        let q = Req { user, path: parts, query, sent: [] }
+        if meta.route_id == POST {
+            // A page of somebody else must not be able to press buttons here.
+            if (req.header("origin") ?? "") != config.origin { return .Reply(http.Response.status(403)) }
+            if (req.header("content-type") ?? "").starts_with("application/x-www-form-urlencoded") {
+                q.sent = http.Form.parse(std.bytes.to_str(req.body_bytes()) ?? "")
+            }
+            let reply: Reply = .Done
+            world.with_mutex { mut w => reply = w.act(q) }
+            return .Reply(answer(reply))
+        }
+        let page: Option<http.SafeHtml> = .None
+        world.with_mutex { mut w => if w.page(q) is .Some(p) { page = .Some(w.shell(p)) } }
+        match page {
+            .Some(html) => .Reply(secure(http.Response.html(200, html)))
+            .None => .Reply(secure(http.Response.html(404, login_page("There is nothing at this address."))))
+        }
+    }
+    fn on_send(meta: http.RequestMeta, mut _head: http.ResponseHead) {
+        let topics: Vec<str> = []
+        opening.with { mut o => topics = o.remove(meta.conn_id.raw()) ?? [] }
+        for t in topics { let _ = http.SseHub.subscribe(meta.conn_id, t) }
+    }
+}
+
+priv fn close_opening(move m: std.sync.Mutex<Map<u64, Vec<str>>>) { let _ = std.sync.Mutex.into_inner(move m) }
+priv fn close_logins(move m: std.sync.Mutex<Map<str, Login>>) { let _ = std.sync.Mutex.into_inner(move m) }
+
+/// Nothing from outside may run in Noe's pages. Datastar builds functions from attributes, so it needs `unsafe-eval`.
+priv fn secure(move r: http.Response) -> http.Response {
+    r.with_header("Content-Security-Policy", "default-src 'none'; script-src 'self' 'unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; connect-src 'self'; frame-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'; manifest-src 'self'")
+        .with_header("X-Content-Type-Options", "nosniff").with_header("Referrer-Policy", "same-origin").with_header("Cache-Control", "no-store")
+}
+
+/// Turns the answer of a feature into something Datastar understands.
+priv fn answer(reply: Reply) -> http.Response {
+    match reply {
+        .Done => http.Response.no_content()
+        .Missing => http.Response.status(404)
+        .Go(url) => http.Response.text(200, "location.assign(${std.json.encode(url)})").with_content_type("text/javascript")
+        .Draw(html) => http.Response.text(200, html.clone()).with_content_type("text/html")
+        .Say(text) => {
+            let h = http.HtmlBuf.new()
+            kit.elem(mut h, "div", [("class", "toast")], text)
+            http.Response.text(200, h.finish().into_str()).with_content_type("text/html").with_header("datastar-selector", "#toasts").with_header("datastar-mode", "append")
+        }
+        .Wrong { form, message } => {
+            let h = http.HtmlBuf.new()
+            kit.elem(mut h, "span", [("class", "wrong"), ("role", "alert"), ("id", kit.wrong_id(form))], message)
+            http.Response.text(200, h.finish().into_str()).with_content_type("text/html")
+        }
+    }
+}
+
+/// Files of the page. Only names from this folder, so a path cannot leave it.
+priv fn asset(config: Config, name: str) -> http.Response needs { std.sys.Fs } {
+    let kind = if name.ends_with(".js") { "text/javascript" } else if name.ends_with(".css") { "text/css" } else if name.ends_with(".svg") { "image/svg+xml" } else { "" }
+    if kind.is_empty() || name.contains("..") || name.contains("\\") { return http.Response.status(404) }
+    let data = std.sys.Fs.read("${config.web}/$name") catch { _ => return http.Response.status(404) }
+    http.Response.bytes(200, move data).with_content_type(kind).with_header("Cache-Control", "no-cache").with_header("X-Content-Type-Options", "nosniff")
+}
+
+priv fn health(world: std.sync.Shared<std.sync.Mutex<World>>, config: Config, what: str) -> http.Response {
+    match what {
+        "livez" | "readyz" => http.Response.text(200, "ok")
+        "version" => http.Response.text(200, config.version.clone())
+        _ => http.Response.status(404)
+    }
+}
+
+/// What the agents call. They show the token of their server, or for tools the token of a turn.
+priv fn agent_call(world: std.sync.Shared<std.sync.Mutex<World>>, opening: std.sync.Mutex<Map<u64, Vec<str>>>, meta: http.RequestMeta, req: http.Request, what: str) -> http.Outcome needs { Change } {
+    let token = req.bearer() ?? ""
+    if what == "tool" || what == "tools" {
+        let reply = http.Response.status(401)
+        world.with_mutex { mut w => reply = w.tool_call(token, req, what) }
+        return .Reply(reply)
+    }
+    let host = ""
+    world.with_mutex { mut w => host = w.host_of(token) ?? "" }
+    if host.is_empty() { return .Reply(http.Response.status(401)) }
+    if what == "orders" && meta.route_id == GET {
+        opening.with { mut o => o.insert(meta.conn_id.raw(), ["host:$host"]) }
+        world.with_mutex { mut w => w.touch("orders:$host") }
+        return .Sse { head: http.ResponseHead.sse(), config: http.SseConfig { heartbeat_ms: 15_000, max_queue_bytes: 67_108_864 } }
+    }
+    if what == "events" && meta.route_id == POST {
+        let report = try { req.json<wire.Report>()? } catch { _ => return .Reply(http.Response.status(400)) }
+        let kept: u64 = 0
+        world.with_mutex { mut w => kept = w.take_report(host, report) }
+        return .Reply(http.Response.json(200, wire.Kept { n: kept }))
+    }
+    .Reply(http.Response.status(404))
+}
+
+priv fn auth_call(world: std.sync.Shared<std.sync.Mutex<World>>, logins: std.sync.Mutex<Map<str, Login>>, config: Config, what: str, query: Vec<(str, str)>) -> http.Response needs { http.Client, Change } {
+    let secure_cookie = config.origin.starts_with("https://")
+    if what == "login" {
+        if config.client_id.is_empty() { return http.Response.html(503, login_page("Signing in is not set up yet. Add the OAuth client of TerraScale.")) }
+        let state = random_hex(16)
+        let verifier = random_hex(32)
+        let url = login_url(config, verifier, state)
+        let login = Login { verifier, next: "/", at: now() }
+        logins.with { mut l =>
+            // Old and abandoned sign-ins must not pile up.
+            if l.len() > 1000 { l.clear() }
+            l.insert(state.clone(), move login)
+        }
+        let own = http.Cookie.format("noe_login", state, http.CookieOptions { secure: secure_cookie, max_age: .Some(600) }) ?? ""
+        return http.Response.empty(302).with_header("Location", url).with_header("Set-Cookie", own).with_header("Cache-Control", "no-store")
+    }
+    if what == "callback" {
+        let state = http.Form.get_cloned(query, "state") ?? ""
+        let code = http.Form.get_cloned(query, "code") ?? ""
+        let login: Option<Login> = .None
+        logins.with { mut l => login = l.remove(state) }
+        let .Some(l) = login else { return http.Response.html(400, login_page("This sign-in is too old. Start again.")) }
+        if l.at + 600_000 < now() { return http.Response.html(400, login_page("This sign-in is too old. Start again.")) }
+        let person = match fetch_person(config, code, l.verifier) {
+            .Ok(p) => p.clone()
+            .Err(why) => return http.Response.html(502, login_page(why))
+        }
+        let done: Result<str, str> = .Err("")
+        world.with_mutex { mut w => done = w.enter(config, person) }
+        return match done {
+            .Ok(cookie) => {
+                let set = http.Cookie.format("noe_session", cookie, http.CookieOptions { secure: secure_cookie, max_age: .Some(5_184_000) }) ?? ""
+                http.Response.empty(302).with_header("Location", "/").with_header("Set-Cookie", set).with_header("Cache-Control", "no-store")
+            }
+            .Err(why) => http.Response.html(403, login_page(why))
+        }
+    }
+    http.Response.status(404)
+}

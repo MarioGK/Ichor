@@ -1,0 +1,119 @@
+/// The frame around every page: the head, the list on the left and the live connection.
+namespace brain
+
+pub fn page_head(mut h: http.HtmlBuf, title: str) {
+    h.raw("<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1,viewport-fit=cover\"><meta name=\"theme-color\" content=\"#000\"><title>")
+    h.text(title)
+    h.raw("</title><link rel=\"icon\" href=\"/web/icon.svg\"><link rel=\"stylesheet\" href=\"/web/noe.css\"><link rel=\"stylesheet\" href=\"/web/content.css\"><link rel=\"stylesheet\" href=\"/web/thread.css\"><script type=\"module\" src=\"/web/datastar.js\"></script><script defer src=\"/web/noe.js\"></script></head>")
+}
+
+pub fn World.shell(w: World, p: Page) -> http.SafeHtml needs { std.sys.Clock } {
+    let h = http.HtmlBuf.with_capacity(65_536)
+    page_head(mut h, if p.title.is_empty() { "Noe" } else { "${p.title} · Noe" })
+    let live = "/live?on=side"
+    for t in p.on { live.push("&on=$t") }
+    kit.open(mut h, "body", [("data-init", "@get('$live', {openWhenHidden: true})"), ("data-signals", "{side: false, panel: false}")])
+    kit.open(mut h, "div", [
+        ("class", if p.panel.is_some() { "app wide" } else { "app" }),
+        ("data-class", "{'side-open': $$side, 'panel-open': $$panel}"),
+    ])
+    h.safe(w.draw_side())
+    kit.open(mut h, "main", [("class", "main"), ("data-on:click", "$$side = false")])
+    h.safe(p.main)
+    kit.close(mut h, "main")
+    if p.panel is .Some(panel) {
+        kit.open(mut h, "aside", [("class", "panel"), ("id", "panel")])
+        h.safe(panel)
+        kit.close(mut h, "aside")
+    }
+    kit.end(mut h)
+    h.raw("<div id=\"toasts\" role=\"status\"></div></body></html>")
+    h.finish()
+}
+
+/// The row at the top of every page. Close it with `kit.end`.
+pub fn bar(mut h: http.HtmlBuf, title: str) {
+    kit.div(mut h, "bar")
+    h.raw("<span class=\"open-side\">")
+    kit.button(mut h, "side.open", "Show the list", "menu", .Icon, .Here("$$side = true; evt.stopPropagation()"))
+    h.raw("</span>")
+    kit.elem(mut h, "h1", [("class", "title")], title)
+}
+
+pub fn tone_of(t: Thread) -> kit.Tone {
+    match t.state {
+        .Running => .Busy, .Queued => .Wait, .Asking => .Ask, .Failed => .Bad,
+        .Idle => if t.unread { .Good } else { .Idle }
+    }
+}
+pub fn word_of(t: Thread) -> str {
+    match t.state {
+        .Running => "Working", .Queued => "Waiting for a server", .Asking => "Needs you", .Failed => "Failed",
+        .Idle => if t.unread { "New answer" } else { "Idle" }
+    }
+}
+
+/// The newest threads that `keep` accepts.
+pub fn World.newest(w: World, bot: str, agent: str, project: str, limit: u64) -> Vec<Thread> {
+    let found: Vec<Thread> = []
+    w.threads.rows.for_each({ _, t =>
+        if !t.settled && t.bot == bot && t.agent == agent && (project == "*" || t.project == project) { found.push(t.clone()) }
+    })
+    found.sort_by({ a, b => if b.updated > a.updated { .Greater } else if b.updated < a.updated { .Less } else { .Equal } })
+    found.truncate(limit)
+    found
+}
+
+pub fn World.draw_side(w: World) -> http.SafeHtml needs { std.sys.Clock } {
+    let h = http.HtmlBuf.with_capacity(16_384)
+    kit.open(mut h, "nav", [("class", "side"), ("id", "side"), ("aria-label", "Bots and threads")])
+    kit.div(mut h, "side-head")
+    h.raw("<img src=\"/web/icon.svg\" width=\"22\" height=\"22\" alt=\"\"><b>Noe</b>")
+    kit.button(mut h, "side.new", "New thread", "plus", .Icon, .Go("/"))
+    kit.end(mut h)
+    kit.div(mut h, "side-list")
+    if !w.stored { kit.say(mut h, "badge ask", "TerraScale does not answer. Changes are kept here.") }
+    side_title(mut h, "Bots")
+    for b in w.bots.rows.values() {
+        if b.archived { continue }
+        side_row(mut h, "side.bot", "/b/${b.id}", b.name, false, if b.paused { .Idle } else { w.bot_tone(b.id) }, if b.paused { "Paused" } else { "Bot" })
+        for t in w.newest(b.id, "", "*", 4) { side_row(mut h, "side.thread", "/t/${t.id}", t.title, true, tone_of(t), word_of(t)) }
+    }
+    side_title(mut h, "Projects")
+    for p in w.projects.rows.values() {
+        if p.archived { continue }
+        side_row(mut h, "side.project", "/p/${p.id}", p.name, false, .Idle, "Project")
+        for t in w.newest("", "", p.id, 6) { side_row(mut h, "side.thread", "/t/${t.id}", t.title, true, tone_of(t), word_of(t)) }
+    }
+    let loose = w.newest("", "", "", 8)
+    if !loose.is_empty() { side_title(mut h, "Threads") }
+    for t in loose { side_row(mut h, "side.thread", "/t/${t.id}", t.title, false, tone_of(t), word_of(t)) }
+    kit.end(mut h)
+    kit.div(mut h, "side-foot")
+    for l in [("side.missions", "Missions", "map", "/m"), ("side.fleet", "Servers", "server", "/fleet"), ("side.settings", "Settings", "gear", "/settings")] {
+        kit.button(mut h, l.0, l.1, l.2, .Item, .Go(l.3.clone()))
+    }
+    kit.end(mut h)
+    kit.close(mut h, "nav")
+    h.finish()
+}
+
+priv fn World.bot_tone(w: World, bot: str) -> kit.Tone {
+    let tone: kit.Tone = .Idle
+    w.threads.rows.for_each({ _, t =>
+        if t.bot == bot && !t.settled {
+            if t.state == .Asking { tone = .Ask }
+            if t.state == .Running && tone != .Ask { tone = .Busy }
+        }
+    })
+    tone
+}
+
+priv fn side_title(mut h: http.HtmlBuf, text: str) { kit.say(mut h, "side-title", text) }
+
+priv fn side_row(mut h: http.HtmlBuf, control: str, url: str, name: str, nested: bool, tone: kit.Tone, word: str) {
+    kit.open(mut h, "a", [("class", if nested { "row nested" } else { "row" }), ("href", url.clone()), ("data-c", control.clone())])
+    kit.dot(mut h, tone, word)
+    kit.elem(mut h, "span", [("class", "name")], name)
+    kit.close(mut h, "a")
+}

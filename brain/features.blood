@@ -1,0 +1,84 @@
+/// Where the features join the pages. A page is `/word/...`, a change is a `POST` to the same kind of address, and a
+/// part is a piece of a page that is drawn again when `World.touch` names it.
+namespace brain
+
+/// A request of somebody who is signed in.
+pub struct Req {
+    pub user: str,
+    pub path: Vec<str>,
+    pub query: Vec<(str, str)>,
+    /// The fields of the form.
+    pub sent: Vec<(str, str)>,
+}
+pub fn Req.at(q: Req, i: u64) -> str { q.path.get_cloned(i) ?? "" }
+pub fn Req.asked(q: Req, name: str) -> str { pick(q.query, name) }
+pub fn Req.field(q: Req, name: str) -> str { pick(q.sent, name) }
+priv fn pick(pairs: Vec<(str, str)>, name: str) -> str {
+    for p in pairs { if p.0 == name { return p.1.clone() } }
+    ""
+}
+
+pub struct Page {
+    pub title: str,
+    /// What the page listens to: `side` is always on, others are named by their feature, such as `thread:<id>`.
+    pub on: Vec<str> = [],
+    pub main: http.SafeHtml,
+    /// The column on the right.
+    pub panel: Option<http.SafeHtml> = Option.None,
+}
+
+/// The answer to a change. Most changes answer `Done`, because the live connection draws what changed.
+pub enum Reply {
+    Done,
+    /// Opens another page.
+    Go(str),
+    /// Shows a short message.
+    Say(str),
+    /// Replaces the elements with the same ids.
+    Draw(str),
+    /// Puts a message into the form with this control name.
+    Wrong { form: str, message: str },
+    Missing,
+}
+
+/// A part of a page, drawn. Everybody who listens to `topic` gets it. The element in `html` has an id.
+pub struct Drawn { pub topic: str, pub html: http.SafeHtml }
+
+pub fn World.page(w: World, q: Req) -> Option<Page> needs { std.sys.Clock } {
+    match q.at(0) {
+        "" => .Some(w.home_page(q))
+        "t" => w.thread_page(q)
+        "fleet" => .Some(w.fleet_page(q))
+        _ => .None
+    }
+}
+
+pub fn World.act(mut w: World, q: Req) -> Reply needs { Change } {
+    match q.at(0) {
+        "t" => w.thread_act(q)
+        "fleet" => w.fleet_act(q)
+        _ => .Missing
+    }
+}
+
+pub fn World.draw(w: World, part: str) -> Option<Drawn> needs { std.sys.Clock } {
+    let cut = part.find(":") ?? part.len()
+    let kind = part[0..cut].clone()
+    let id = if cut < part.len() { part[cut + 1..part.len()].clone() } else { "" }
+    match kind {
+        "side" => .Some(Drawn { topic: "side", html: w.draw_side() })
+        "fleet" => .Some(Drawn { topic: "fleet", html: w.draw_fleet() })
+        "head" | "queue" | "turns" | "turn" | "item" => w.draw_thread_part(kind, id)
+        _ => .None
+    }
+}
+
+/// The parts to draw when a page starts to listen to a topic, so that nothing is missed between loading and listening.
+pub fn World.parts_of(w: World, topic: str) -> Vec<str> {
+    if topic == "side" || topic == "fleet" { return [topic.clone()] }
+    if topic.starts_with("thread:") {
+        let id = topic[7..topic.len()].clone()
+        return ["head:$id", "queue:$id", "turns:$id"]
+    }
+    []
+}

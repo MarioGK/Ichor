@@ -48,9 +48,9 @@ pub fn elem(mut h: http.HtmlBuf, name: str, attrs: [(str, str)], text: str) {
     h.text(text)
     close(mut h, name)
 }
-pub fn div(mut h: http.HtmlBuf, class: str) { open(mut h, "div", [("class", class)]) }
+pub fn div(mut h: http.HtmlBuf, class: str) { open(mut h, "div", [("class", class.clone())]) }
 pub fn end(mut h: http.HtmlBuf) { h.raw("</div>") }
-pub fn say(mut h: http.HtmlBuf, class: str, text: str) { elem(mut h, "div", [("class", class)], text) }
+pub fn say(mut h: http.HtmlBuf, class: str, text: str) { elem(mut h, "div", [("class", class.clone())], text) }
 
 /// Whether a link from outside may be followed: `javascript:` and other schemes are not.
 pub fn safe_url(url: str) -> bool {
@@ -119,7 +119,7 @@ priv fn put(mut h: http.HtmlBuf, name: str, value: str) {
 }
 
 pub fn dot(mut h: http.HtmlBuf, tone: Tone, name: str) {
-    open(mut h, "span", [("class", "dot ${tone.word()}"), ("title", name), ("role", "img"), ("aria-label", name)])
+    open(mut h, "span", [("class", "dot ${tone.word()}"), ("title", name.clone()), ("role", "img"), ("aria-label", name.clone())])
     h.raw("</span>")
 }
 
@@ -143,7 +143,7 @@ pub fn empty(mut h: http.HtmlBuf, title: str, hint: str) {
 
 /// Opens a floating dialog that `Act.Show(id)` opens. Close it with `end`.
 pub fn dialog(mut h: http.HtmlBuf, id: str, title: str) {
-    open(mut h, "div", [("id", id), ("popover", "auto"), ("class", "dialog"), ("role", "dialog"), ("aria-label", title), ("data-ignore-morph", "")])
+    open(mut h, "div", [("id", id.clone()), ("popover", "auto"), ("class", "dialog"), ("role", "dialog"), ("aria-label", title.clone()), ("data-ignore-morph", "")])
     div(mut h, "dialog-head")
     elem(mut h, "h2", [], title)
     button(mut h, "$id.close", "Close", "x", .Icon, .Hide(id.clone()))
@@ -152,7 +152,7 @@ pub fn dialog(mut h: http.HtmlBuf, id: str, title: str) {
 
 /// Opens a menu that `Act.Show(id)` opens. Fill it with buttons of the look `Item` and close it with `end`.
 pub fn menu(mut h: http.HtmlBuf, id: str) {
-    open(mut h, "div", [("id", id), ("popover", "auto"), ("class", "menu"), ("role", "menu")])
+    open(mut h, "div", [("id", id.clone()), ("popover", "auto"), ("class", "menu"), ("role", "menu")])
 }
 
 /// Links between the views of one thing.
@@ -166,12 +166,15 @@ pub fn tabs(mut h: http.HtmlBuf, control: str, items: Vec<(str, str)>, active: s
     close(mut h, "nav")
 }
 
+/// Where the message about a form goes.
+pub fn wrong_id(control: str) -> str { "wrong-${control.replace(".", "-")}" }
+
 /// The whole form of `value`: inputs, the place for its message and the button. It posts to `url`.
 pub fn form<T: Form>(mut h: http.HtmlBuf, control: str, url: str, value: T, submit: str) {
     open(mut h, "form", [("class", "form"), ("id", "form-${control.replace(".", "-")}"), ("data-on:submit__prevent", "@post(${js(url)}, {contentType: 'form'})")])
     for f in T.fields(value) { input(mut h, control, f) }
     div(mut h, "form-foot")
-    elem(mut h, "span", [("class", "wrong"), ("role", "alert")], "")
+    elem(mut h, "span", [("class", "wrong"), ("role", "alert"), ("id", wrong_id(control))], "")
     button(mut h, "$control.save", submit, "", .Main, .Submit)
     end(mut h)
     close(mut h, "form")
@@ -180,7 +183,7 @@ pub fn form<T: Form>(mut h: http.HtmlBuf, control: str, url: str, value: T, subm
 pub fn input(mut h: http.HtmlBuf, control: str, f: Field) {
     let c = "$control.${f.name}"
     if f.kind == "hidden" {
-        open(mut h, "input", [("type", "hidden"), ("name", f.name), ("value", f.value)])
+        open(mut h, "input", [("type", "hidden"), ("name", f.name.clone()), ("value", f.value.clone())])
         return
     }
     open(mut h, "label", [("class", if f.kind == "switch" { "field switch" } else { "field" })])

@@ -1,0 +1,120 @@
+/// The servers: the page about them, and the addresses that agents use.
+namespace brain
+
+@derive(kit.Form)
+pub struct NewHost {
+    @kit.Form(required: true, hint: "For example delta") pub name: str = "",
+    @kit.Form(label: "Runs", choices: "workers|bots", hint: "A server runs either bots or workers, never both.") pub role: str = "workers",
+}
+
+pub fn World.fleet_page(w: World, q: Req) -> Page needs { std.sys.Clock } {
+    let h = http.HtmlBuf.new()
+    bar(mut h, "Servers")
+    kit.button(mut h, "fleet.add", "Add server", "plus", .Plain, .Show("add-host"))
+    kit.end(mut h)
+    h.raw("<div class=\"scroll\"><div class=\"wrap\">")
+    h.safe(w.draw_fleet())
+    kit.end(mut h)
+    kit.end(mut h)
+    kit.dialog(mut h, "add-host", "Add server")
+    kit.form(mut h, "host", "/fleet/add", NewHost {}, "Create token")
+    h.raw("<div id=\"new-token\"></div>")
+    kit.end(mut h)
+    Page { title: "Servers", on: ["fleet"], main: h.finish() }
+}
+
+pub fn World.draw_fleet(w: World) -> http.SafeHtml needs { std.sys.Clock } {
+    let h = http.HtmlBuf.new()
+    kit.open(mut h, "div", [("id", "fleet"), ("class", "stack")])
+    if w.hosts.len() == 0 { kit.empty(mut h, "No servers yet", "The brain never runs work itself. Add a server for bots and one for workers.") }
+    for x in w.hosts.rows.values() {
+        let on = w.online(x.id)
+        kit.card(mut h, "", "")
+        kit.div(mut h, "line")
+        kit.dot(mut h, if !on { .Bad } else if x.paused { .Idle } else { .Good }, if on { "Connected" } else { "Not connected" })
+        kit.elem(mut h, "h3", [("class", "grow")], x.name)
+        kit.badge(mut h, .Idle, if x.role == .Bots { "Bots" } else { "Workers" })
+        kit.button(mut h, "fleet.pause", if x.paused { "Resume" } else { "Pause" }, "", .Plain, .Post("/fleet/${x.id}/pause"))
+        kit.button(mut h, "fleet.remove", "Remove", "trash", .Icon, .Sure { url: "/fleet/${x.id}/remove", question: "Remove ${x.name}? Its agent can no longer connect." })
+        kit.end(mut h)
+        let about = if x.system.is_empty() { "Never connected" } else { "${x.system}, version ${x.version}" }
+        if w.loads.get_view(x.id) is .Some(l) {
+            if on { about = "$about. CPU ${l.cpu}%, memory ${l.memory / 1_073_741_824} of ${l.memory_total / 1_073_741_824} GB, ${l.disk_free / 1_073_741_824} GB free, ${l.turns} running" }
+        }
+        kit.say(mut h, "muted small num", about)
+        kit.div(mut h, "line")
+        for o in x.offers { kit.badge(mut h, if o.signed_in { .Good } else { .Idle }, if o.signed_in { name_of(o.provider) } else { "${name_of(o.provider)}: not signed in" }) }
+        kit.end(mut h)
+        kit.end(mut h)
+    }
+    kit.end(mut h)
+    h.finish()
+}
+
+pub fn World.fleet_act(mut w: World, q: Req) -> Reply needs { Change } {
+    if q.at(1) == "add" {
+        let form = try { NewHost.read(q.sent)? } catch { kit.Wrong { message, .. } => return .Wrong { form: "host", message } }
+        let token = "noe_${random_hex(24)}"
+        w.hosts.put(Host { id: new_id("ho"), name: form.name.clone(), role: if form.role == "bots" { .Bots } else { .Workers }, token: sha256(token) })
+        w.touch("fleet")
+        let h = http.HtmlBuf.new()
+        kit.open(mut h, "div", [("id", "new-token"), ("class", "stack")])
+        kit.elem(mut h, "p", [], "Copy this token now. Noe does not show it again.")
+        kit.elem(mut h, "pre", [("class", "token")], token)
+        kit.end(mut h)
+        return .Draw(h.finish().into_str())
+    }
+    let id = q.at(1)
+    if !w.hosts.has(id) { return .Missing }
+    match q.at(2) {
+        "pause" => { let _ = w.hosts.edit(id, { mut x => x.paused = !x.paused }) }
+        "remove" => w.hosts.drop(id)
+        _ => return .Missing
+    }
+    w.touch("fleet")
+    w.dispatch()
+    .Done
+}
+
+/// The server behind the token of an agent.
+pub fn World.host_of(w: World, token: str) -> Option<str> {
+    if token.is_empty() { return .None }
+    let hash = sha256(token)
+    let found: Option<str> = .None
+    w.hosts.rows.for_each({ id, h => if h.token == hash { found = .Some(id.clone()) } })
+    found
+}
+
+/// Takes in a report of an agent and answers with the highest number that is kept. An event that was already seen is
+/// skipped, because an agent repeats what it is not sure about.
+pub fn World.take_report(mut w: World, host: str, report: wire.Report) -> u64 needs { Change } {
+    let kept: u64 = 0
+    if w.hosts.find(host) is .Some(h) { kept = h.kept }
+    let before = kept
+    w.heard.insert(host.clone(), now())
+    for e in report.events {
+        if e.n > 0 {
+            if e.n <= kept { continue }
+            kept = e.n
+        }
+        match e.body {
+            .Hello { hello } => w.on_hello(host, hello)
+            .Load { load } => {
+                w.loads.insert(host.clone(), load.clone())
+                w.touch("fleet")
+            }
+            .Confirmed { order } => {
+                let left: Vec<wire.Order> = []
+                for o in w.orders.remove(host) ?? [] { if o.id != order { left.push(o.clone()) } }
+                w.orders.insert(host.clone(), move left)
+            }
+            .Answer { order, text, error } => {
+                w.answers.insert(order.clone(), Answer { done: true, text: text.clone(), error: error.clone(), at: now() })
+                w.touch("answer:$order")
+            }
+            _ => { let _ = w.on_turn_event(host, e.body) }
+        }
+    }
+    if kept != before { let _ = w.hosts.edit(host, { mut h => h.kept = kept }) }
+    kept
+}

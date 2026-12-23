@@ -1,0 +1,100 @@
+/// Signing in with TerraScale: authorization code with PKCE. Noe never sees a password. Who may enter is a list of email
+/// addresses, plus the owner from `NOE_OWNER`.
+namespace brain
+
+pub struct Config {
+    pub port: u16 = 8081,
+    /// Address that people open, without a slash at the end.
+    pub origin: str = "",
+    pub web: str = "web",
+    pub version: str = "dev",
+    pub owner: str = "",
+    pub client_id: str = "",
+    pub client_secret: str = "",
+    /// Where the brain reaches TerraScale, and where the browser does.
+    pub terrascale: str = "http://127.0.0.1:8790",
+    pub terrascale_public: str = "https://terrascale.tech",
+}
+
+/// A sign-in that has started. It is worth nothing after ten minutes.
+pub struct Login { pub verifier: str, pub next: str, pub at: u64 }
+
+priv const SESSION_DAYS: u64 = 60
+
+@derive(std.Json)
+priv struct Tokens { access_token: str = "" }
+@derive(std.Json)
+priv struct Person { sub: str = "", email: str = "", email_verified: bool = false, name: str = "" }
+
+/// Where to send the browser, and the state that comes back.
+pub fn login_url(config: Config, verifier: str, state: str) -> str {
+    let url = "${config.terrascale_public}/oauth/authorize?response_type=code&scope=openid%20profile%20email&code_challenge_method=S256&client_id="
+    std.url.encode_component(mut url, config.client_id)
+    url.push("&redirect_uri=")
+    std.url.encode_component(mut url, "${config.origin}/auth/callback")
+    url.push("&state=$state&nonce=$state&code_challenge=")
+    url.push(std.enc.base64_str(std.crypto.sha256(verifier), .UrlNoPad))
+    url
+}
+
+/// Turns the code of the callback into a person. `Err` says in plain words what went wrong.
+priv fn fetch_person(config: Config, code: str, verifier: str) -> Result<Person, str> needs { http.Client } {
+    let form = "grant_type=authorization_code&code="
+    std.url.encode_component(mut form, code)
+    form.push("&code_verifier=$verifier&redirect_uri=")
+    std.url.encode_component(mut form, "${config.origin}/auth/callback")
+    form.push("&client_id=")
+    std.url.encode_component(mut form, config.client_id)
+    form.push("&client_secret=")
+    std.url.encode_component(mut form, config.client_secret)
+    let person = try {
+        let ask = http.ClientRequest.post("${config.terrascale}/oauth/token").with_text_body(form)
+            .with_header("Content-Type", "application/x-www-form-urlencoded")?
+            .with_timeout(http.ClientTimeout { total_ms: 10_000 })
+        let tokens = http.Client.execute(ask)?.filter_status_ok()?.json<Tokens>()?
+        let me = http.ClientRequest.get("${config.terrascale}/oauth/userinfo").with_bearer(tokens.access_token)?
+            .with_timeout(http.ClientTimeout { total_ms: 10_000 })
+        http.Client.execute(me)?.filter_status_ok()?.json<Person>()?
+    } catch { _ => return .Err("TerraScale did not confirm the sign-in. Try again.") }
+    if person.sub.is_empty() || person.email.is_empty() { return .Err("TerraScale did not send an email address.") }
+    .Ok(person)
+}
+
+/// Finishes a sign-in. Returns the value of the new cookie.
+pub fn World.enter(mut w: World, config: Config, person: Person) -> Result<str, str> needs { Change } {
+    let email = std.text.lower(person.email)
+    let owner = !config.owner.is_empty() && email == std.text.lower(config.owner)
+    let known = w.setting().allowed.contains(email)
+    if !owner && !known { return .Err("${person.email} is not on the list of this Noe. Ask the owner to add it.") }
+    if !person.email_verified { return .Err("Confirm the email address of your TerraScale account first, then sign in again.") }
+    let old = w.users.rows.get_cloned(person.sub)
+    let since = match old { .Some(u) => u.since, .None => now() }
+    w.users.put(User { id: person.sub.clone(), email, name: person.name.clone(), owner, since })
+    let cookie = random_hex(32)
+    w.sessions.put(Session { id: sha256(cookie), user: person.sub.clone(), until: now() + SESSION_DAYS * 86_400_000 })
+    .Ok(cookie)
+}
+
+/// The person behind a cookie, when the session is still good and the person is still on the list.
+pub fn World.who(w: World, config: Config, cookie: str) -> Option<str> needs { std.sys.Clock } {
+    if cookie.is_empty() { return .None }
+    let s = w.sessions.rows.get_cloned(sha256(cookie))?
+    if s.until < now() { return .None }
+    let u = w.users.rows.get_cloned(s.user)?
+    if !u.owner && !w.setting().allowed.contains(u.email) { return .None }
+    .Some(s.user)
+}
+
+/// The page for everybody who is not signed in.
+pub fn login_page(message: str) -> http.SafeHtml {
+    let h = http.HtmlBuf.new()
+    page_head(mut h, "Sign in to Noe")
+    h.raw("<body><main class=\"login\">")
+    h.raw("<img src=\"/web/icon.svg\" width=\"44\" height=\"44\" alt=\"\">")
+    kit.elem(mut h, "h1", [], "Noe")
+    kit.elem(mut h, "p", [("class", "muted")], "Your bots, their work and their memory.")
+    if !message.is_empty() { kit.elem(mut h, "p", [("class", "wrong"), ("role", "alert")], message) }
+    kit.button(mut h, "login.start", "Sign in with TerraScale", "", .Main, .Go("/auth/login"))
+    h.raw("</main></body></html>")
+    h.finish()
+}
