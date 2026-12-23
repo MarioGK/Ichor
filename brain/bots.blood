@@ -115,7 +115,7 @@ pub fn link_to(t: Thread) -> str { "[${t.title.replace("[", "(").replace("]", ")
 /// Marks text of somebody else, so that nobody takes it for a message of Noe.
 pub fn quoted(text: str) -> str { "> ${text.replace("\n", "\n> ")}" }
 
-/// A short message on the pages of a bot. It goes away after a minute.
+/// A short message on the pages of a bot. Pages that open later than 15 seconds do not show it.
 priv fn World.bot_note(mut w: World, bot: str, text: str, error: str) needs { std.sys.Clock } {
     w.seen.insert("bot-note:$bot", Answer { text: text.clone(), error: error.clone(), at: now() })
     w.touch("bot-note:$bot")

@@ -160,7 +160,8 @@ priv fn World.draw_bot_home(w: World, b: Bot) -> http.SafeHtml needs { std.sys.C
     let h = http.HtmlBuf.new()
     kit.open(mut h, "div", [("id", "bot-home"), ("class", "stack bot-home")])
     let all: Vec<Thread> = []
-    w.threads.rows.for_each({ _, t => if t.bot == b.id && !t.settled { all.push(t.clone()) } })
+    w.threads.rows.for_each({ _, t => if t.bot == b.id && (!t.settled || !t.agent.is_empty()) { all.push(t.clone()) } })
+    // Results stay in the list after the bot settled their threads.
     all.sort_by({ x, y => if y.updated > x.updated { .Greater } else if y.updated < x.updated { .Less } else { .Equal } })
     let busy: Vec<Thread> = []
     let talks: Vec<Thread> = []
@@ -384,7 +385,7 @@ priv fn World.draw_bot_note(w: World, bot: str) -> http.SafeHtml needs { std.sys
     let h = http.HtmlBuf.new()
     kit.open(mut h, "div", [("id", "bot-note"), ("class", "bot-note"), ("role", "status")])
     if w.seen.get_view("bot-note:$bot") is .Some(a) {
-        if a.at + 60_000 > now() {
+        if a.at + 15_000 > now() {
             if a.error.is_empty() { h.text(a.text) } else { kit.elem(mut h, "span", [("class", "bad")], a.error) }
         }
     }
