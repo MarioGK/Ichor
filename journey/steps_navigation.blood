@@ -1,0 +1,197 @@
+/// The menu, Settings, the right panel, and going from page to page without a flash. No model runs here: both servers are
+/// paused. The helpers at the end are for all parts.
+namespace journey
+
+pub fn navigation_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
+    b.step("A new browser sees the missions beside Home")?
+    // Without the choice that `enter` makes, as when somebody opens Noe for the first time.
+    b.cookie(w.origin, "noe_session", w.cookie)?
+    b.open(w.origin)?
+    b.see("No mission here so far.", "#panel")?
+    b.look("navigation-home")?
+
+    b.step("The menu has questions, bots, rooms, projects, threads and settings, and nothing else")?
+    b.wait_for("exactly the entries of an empty menu", "[...document.querySelectorAll('#side [data-c]')].map(e => e.dataset.c).join(' ') === 'palette.open side.new side.asks side.activity side.bots side.rooms side.new-room project.list threads.list side.settings'")?
+    b.click_for("side.asks", .Text("Nothing needs you"))?
+    b.wait_for("the menu marks the open page", "document.querySelector('#side [aria-current=page]')?.dataset.c === 'side.asks'")?
+    b.click_for("side.bots", .Text("No bots yet"))?
+    b.click_for("threads.list", .Text("No threads here."))?
+
+    b.step("Settings has every page, and old addresses still work")?
+    open_settings(mut b, "accounts-and-servers", "/settings/servers")?
+    b.wait_for("both servers", "document.querySelectorAll('#fleet .card').length === 2")?
+    b.wait_for("the menu marks Settings", "document.querySelector('#side [aria-current=page]')?.dataset.c === 'side.settings'")?
+    b.pick("fleet.pause", "Pause", .Text("Resume"))?
+    b.pick("fleet.pause", "Pause", .Gone("Pause"))?
+    open_settings(mut b, "routines", "/settings/routines")?
+    b.look("settings-routines")?
+    open_settings(mut b, "memory-reviews", "/settings/reviews")?
+    b.look("settings-reviews")?
+    let old: [(str, str); 4] = [("/fleet", "accounts-and-servers"), ("/routines", "routines"), ("/reviews", "memory-reviews"), ("/settings/secrets", "secrets")]
+    for (address, page) in old {
+        b.open("${w.origin}$address")?
+        b.wait_for("$address marks its page of Settings", "document.querySelector('.settings-nav [aria-current=page]')?.dataset.c === 'settings.$page'")?
+    }
+
+    b.step("Every file of the page has its version and comes from the memory of the browser")?
+    b.open("${w.origin}/settings/people")?
+    b.wait_for("versions in all addresses", "(all => all.length >= 3 && all.every(r => /[?]v=[0-9a-f]{12}$/.test(r.name)))(performance.getEntriesByType('resource').filter(r => r.name.includes('/web/')))")?
+    b.wait_for("nothing travels again", "performance.getEntriesByType('resource').filter(r => r.name.includes('/web/')).every(r => r.transferSize === 0)")?
+    b.wait_for("one style sheet", "document.styleSheets.length === 1")?
+
+    b.step("The menu stays in place while pages change")?
+    b.open("${w.origin}/p")?
+    b.fill("project.name", "Lighthouse")?
+    // Nothing runs in this project, so nobody clones it.
+    b.fill("project.url", "${w.folder}/lighthouse")?
+    b.click_for("project.save", .Page("/p/pr_"))?
+    b.see("Lighthouse", "side.project")?
+    let project = b.where()?
+    watch_menu(mut b)?
+    b.click_for("side.settings", .Page("/settings"))?
+    b.click_for("settings.people", .Page("/settings/people"))?
+    b.click_for("side.asks", .Page("/asks"))?
+    b.click_for("project.list", .Page("/p"))?
+    b.pick("side.project", "Lighthouse", .Page(project.clone()))?
+    b.click_for("side.new", .Text("What should happen?"))?
+    menu_stayed(mut b)?
+
+    b.step("Back and forward keep the address, the place and the focus")?
+    b.size(1280, 320)?
+    b.click_for("side.settings", .Page("/settings"))?
+    b.wait_for("the page is scrolled", "(e => (e.scrollTop = 90, e.scrollTop > 40))(document.querySelector('#main .scroll'))")?
+    b.wait_for("remember the place", "(window.place = document.querySelector('#main .scroll').scrollTop) > 40")?
+    b.click_for("side.asks", .Page("/asks"))?
+    b.wait_for("the focus is in the new page", "document.querySelector('#main').contains(document.activeElement)")?
+    b.wait_for("go back", "(history.back(), true)")?
+    b.see("Tidy hour", "#main")?
+    b.wait_for("the same address and place", "location.pathname === '/settings' && document.querySelector('#main .scroll').scrollTop === window.place")?
+    b.wait_for("go forward", "(history.forward(), true)")?
+    b.see("Nothing needs you", "#main")?
+    b.wait_for("the address of Questions", "location.pathname === '/asks'")?
+    b.size(1280, 800)?
+    menu_stayed(mut b)?
+
+    panel_steps(mut b, project)?
+}
+
+priv fn panel_steps(mut b: Browser, project: str) needs { Drive } fails { Fault } {
+    b.step("The panel closes and opens with one button, and the browser remembers it")?
+    b.open(project)?
+    open_panel(mut b, "missions")?
+    b.look("navigation-panel")?
+    close_panel(mut b)?
+    b.click_for("side.new", .Text("What should happen?"))?
+    b.wait_for("it stays closed on Home", "document.querySelector('#panel').hidden")?
+    b.click_for("panel.toggle", .Page("panel=missions"))?
+    b.pick("side.project", "Lighthouse", .Page(project.clone()))?
+    b.wait_for("it stays open on the project", "document.querySelector('#panel [data-c=\"panel.missions\"][aria-current=page]')")?
+    b.open(project)?
+    b.wait_for("it is open after loading the page again", "document.querySelector('#panel [data-c=\"panel.missions\"][aria-current=page]')")?
+
+    b.step("Only the panel changes with its tabs, so a draft stays")?
+    b.fill("composer.text", "Half a sentence")?
+    b.wait_for("a mark on the main part", "(document.querySelector('#main').mine = true)")?
+    b.click_for("panel.files", .Text("Files of a thread"))?
+    b.click_for("panel.changes", .Text("Changes of a thread"))?
+    b.click_for("panel.terminal", .Text("Terminal of a thread"))?
+    b.click_for("panel.missions", .Text("No mission here so far."))?
+    b.wait_for("the main part is the same", "document.querySelector('#main').mine === true")?
+    if b.value("composer.text")? != "Half a sentence" { fail Fault.Wrong("The draft is gone after a tab of the panel") }
+
+    b.step("Start a mission in the panel and watch it there")?
+    b.fill("panel-missions.goal", "Paint the lighthouse")?
+    b.click_for("panel-missions.start", .Page("panel=missions&mission=mi_"))?
+    b.see("Planning", "panel-missions.open")?
+    b.see("No tasks yet", "#panel")?
+    b.wait_for("the main part is still the same", "document.querySelector('#main').mine === true")?
+    b.click_for("panel-missions.map", .Page("mode=map"))?
+    b.see("The lead is making the plan", "#panel")?
+    b.look("navigation-mission")?
+    b.click_for("panel-missions.list", .Page("mode=list"))?
+    // The button for this is on the page of the mission. Here only the state may change, without a click.
+    b.wait_for("somebody pauses the mission elsewhere", "(fetch('/m/' + new URLSearchParams(location.search).get('mission') + '/pause', { method: 'POST' }), true)")?
+    b.see("Paused", "panel-missions.open")?
+    b.click_for("panel-missions.full", .Page("/m/mi_"))?
+    b.see("Paint the lighthouse", "#mission-head .title")?
+    b.click_for("mission.lead", .Page("/t/th_"))?
+    b.see("Paint the lighthouse", "panel-missions.open")?
+    b.click_for("panel-missions.open", .Page("mission=mi_"))?
+    b.click_for("panel.files", .Text("Not on a server yet"))?
+    b.click_for("panel.again", .Text("Not on a server yet"))?
+    b.click_for("side.new", .Text("What should happen?"))?
+    b.click_for("panel.missions", .Text("Paint the lighthouse"))?
+    b.click_for("panel-missions.all", .Page("/m"))?
+    b.see("Paint the lighthouse", "missions.open")?
+
+    b.step("On a phone the panel only covers the page when somebody opens it there")?
+    b.size(390, 844)?
+    b.open(project)?
+    b.wait_for("the panel is out of the way", "document.querySelector('#panel').getClientRects().length === 0")?
+    b.click_for("panel.toggle", .Page("panel=missions"))?
+    b.wait_for("the panel fills the window", "document.querySelector('#panel').getBoundingClientRect().width === innerWidth")?
+    b.click_for("panel.toggle", .Page("panel=off"))?
+    b.wait_for("the panel is closed", "document.querySelector('#panel').hidden")?
+    b.size(1280, 800)?
+
+    b.step("Give the mission up, so that nothing of it runs")?
+    open_missions(mut b)?
+    b.pick("missions.open", "Paint the lighthouse", .Page("/m/mi_"))?
+    b.click_for("mission.menu", .Text("Give up"))?
+    b.click_and_answer("mission.stop", true, .Text("Given up"))?
+}
+
+/// Remembers the menu as it is now, and counts everything that is drawn in it. The mark of the open page does not count.
+priv fn watch_menu(mut b: Browser) needs { Drive } fails { Fault } {
+    // What the last click changed has arrived when the menu was still for a moment.
+    b.wait_for("the page is still", "__journey.quiet() > 300")?
+    b.wait_for("watch the menu", """
+        (() => {
+          const side = document.querySelector('#side')
+          window.menu = { side, box: JSON.stringify(side.getBoundingClientRect()), drawn: [], moved: 0, began: performance.timeOrigin }
+          new MutationObserver(list => {
+            for (const m of list) if (m.attributeName !== 'aria-current') menu.drawn.push(m.type + ' ' + (m.attributeName || ''))
+          }).observe(side, { subtree: true, childList: true, characterData: true, attributes: true })
+          // Every picture of the screen has the menu in it, at the same place.
+          const look = () => {
+            const now = document.querySelector('#side')
+            if (now !== side || now.getBoundingClientRect().left !== 0 || now.getBoundingClientRect().width !== JSON.parse(menu.box).width) menu.moved++
+            requestAnimationFrame(look)
+          }
+          requestAnimationFrame(look)
+          return true
+        })()
+        """)?
+}
+
+priv fn menu_stayed(mut b: Browser) needs { Drive } fails { Fault } {
+    b.wait_for("the document is still the first one, with the same menu", "window.menu && menu.began === performance.timeOrigin && menu.side === document.querySelector('#side') && menu.moved === 0")?
+    b.wait_for("nothing was drawn in the menu", "menu.drawn.length === 0")?
+}
+
+// --- For all parts ---
+
+/// Opens a page of Settings by the name of its control and its address.
+pub fn open_settings(mut b: Browser, page: str, address: str) needs { Drive } fails { Fault } {
+    b.click_for("side.settings", .Page("/settings"))?
+    b.click_for("settings.$page", .Page(address.clone()))?
+}
+
+/// Opens the page with all missions.
+pub fn open_missions(mut b: Browser) needs { Drive } fails { Fault } {
+    b.click_for("palette.open", .Text("Find or open"))?
+    b.pick("palette.command", "Missions", .Page("/m"))?
+    b.see("Missions", ".bar .title")?
+}
+
+/// Shows a tab of the right panel, also when the panel is closed.
+pub fn open_panel(mut b: Browser, tab: str) needs { Drive } fails { Fault } {
+    if !b.controls()?.contains("panel.$tab") { b.click_for("panel.toggle", .Page("panel="))? }
+    b.click_for("panel.$tab", .Page("panel=$tab"))?
+    b.wait_for("the tab $tab", "document.querySelector('#panel [data-c=\"panel.$tab\"][aria-current=page]')")?
+}
+
+pub fn close_panel(mut b: Browser) needs { Drive } fails { Fault } {
+    b.click_for("panel.toggle", .Page("panel=off"))?
+    b.wait_for("the panel is closed", "document.querySelector('#panel').hidden")?
+}

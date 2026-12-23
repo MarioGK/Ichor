@@ -111,7 +111,8 @@ priv fn project_work(mut b: Browser, w: World, model: str) needs { Drive } fails
     b.look("project-thread")?
 
     b.step("Run a command in the project terminal")?
-    b.click_for("terminal.panel", .Text("Open terminal"))?
+    open_panel(mut b, "terminal")?
+    b.see("Open terminal", "#panel")?
     b.look("terminal")?
     b.click_for("terminal.open", .Text("Close terminal"))?
     b.gone("Waiting for the server…", "terminal.keys")?
@@ -124,20 +125,22 @@ priv fn project_work(mut b: Browser, w: World, model: str) needs { Drive } fails
     b.see("River guide", "terminal.keys")?
     b.look("terminal-output")?
     b.click_for("terminal.close", .Gone("Close terminal"))?
-    b.click_for("threads.close", .Gone("Open terminal"))?
+    close_panel(mut b)?
 
     b.step("Browse, search and edit the guide")?
-    b.click_for("files.panel", .Page("panel=files"))?
+    open_panel(mut b, "files")?
     b.see("docs", "files.open")?
     b.look("project-files")?
     b.pick("files.open", "docs", .Text("guide.md"))?
     b.look("project-folder")?
     b.pick("files.open", "guide.md", .Text("River guide"))?
+    b.see("River guide", ".panel .md")?
+    b.look("project-markdown")?
+    b.click_for("files.code", .Page("mode=read"))?
     b.see("# River guide", ".code")?
     b.look("project-code")?
-    b.click_for("files.markdown", .Page("mode=markdown"))?
-    b.see("River guide", ".md")?
-    b.look("project-markdown")?
+    b.click_for("files.preview", .Page("mode=view"))?
+    b.see("River guide", ".panel .md")?
     b.click_for("files.root", .Page("mode=list"))?
     b.see("docs", "files.open")?
     b.fill("files.search", "River")?
@@ -151,10 +154,11 @@ priv fn project_work(mut b: Browser, w: World, model: str) needs { Drive } fails
     b.click_for("files.save", .Text("Saved."))?
     b.click_for("files.code", .Page("mode=read"))?
     b.see("# Canal routes", ".code")?
-    b.click_for("threads.close", .Gone("Markdown"))?
+    close_panel(mut b)?
 
     b.step("Review the changed line and send a comment")?
-    b.click_for("changes.open", .Text("Select a line to comment."))?
+    open_panel(mut b, "changes")?
+    b.see("Select a line to comment.", "#diff")?
     b.see("First guide", "#log")?
     b.look("changes")?
     b.pick("changes.file", "docs/guide.md", .Gone("Canal routes"))?
@@ -189,12 +193,12 @@ priv fn project_work(mut b: Browser, w: World, model: str) needs { Drive } fails
     }
     b.see(project_git(w, ["rev-parse", branch.clone()])?, "#action")?
     b.click_and_answer("changes.revert", true, .Text("Revert \"Describe canal routes\""))?
-    b.click_for("threads.close", .Gone("Send comments"))?
-    b.click_for("files.panel", .Page("panel=files"))?
+    close_panel(mut b)?
+    open_panel(mut b, "files")?
     b.pick("files.open", "docs", .Text("guide.md"))?
     b.pick("files.open", "guide.md", .Text("River guide"))?
-    b.see("# River guide", ".code")?
-    b.click_for("threads.close", .Gone("Markdown"))?
+    b.see("River guide", ".panel .md")?
+    close_panel(mut b)?
     b.click_for("thread.menu", .Text("Settle"))?
     b.look("project-thread-menu")?
     b.click_for("thread.settle", .Sends("/t/$thread/settle"))?

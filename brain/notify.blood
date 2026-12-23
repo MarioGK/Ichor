@@ -1,0 +1,444 @@
+/// Notifications: what each person wants to hear about, the browsers that show it, and who is looking at Noe right now.
+/// What happens is in `activity.blood`, and waking a browser is in `push.blood`.
+namespace brain
+
+/// `Away` is only while the person has no page of Noe in front of them.
+@derive(Copy, std.Json, std.Eq, std.Show)
+pub enum NotifyWhen { On, Off, Away }
+
+@derive(std.Json, std.Eq)
+pub struct NotifyChoice { pub bot: str = "", pub kind: ActivityKind = ActivityKind.Answer, pub when: NotifyWhen = NotifyWhen.On }
+
+/// What a person wants. The id is the one of the person.
+@derive(std.Json, store.Doc)
+@store.Doc(name: "notify")
+pub struct NotifyPrefs {
+    pub id: str,
+    /// `bot` is empty for all bots, and "none" for work without one.
+    pub choices: Vec<NotifyChoice> = [],
+    /// An answer counts when the person waited longer than this, in seconds.
+    pub longer: u64 = 60,
+    /// The quiet time, in the time zone of Noe.
+    pub quiet: bool = false,
+    pub from: str = "22:00",
+    pub to: str = "07:00",
+}
+
+/// A tab in front of somebody. It says so again while that is true, so a tab that is gone ends by itself.
+pub struct Watching { pub user: str, pub page: str, pub until: u64 }
+
+priv const WATCH_MS: u64 = 90_000
+/// What happens within this time becomes one notification.
+priv const BUNDLE_MS: u64 = 4_000
+priv const DEVICES_EACH: u64 = 20
+
+priv fn NotifyWhen.word(n: NotifyWhen) -> str { match n { .On => "on", .Off => "off", .Away => "away" } }
+
+priv fn NotifyPrefs.own(p: NotifyPrefs, bot: str, kind: ActivityKind) -> Option<NotifyWhen> {
+    for c in p.choices { if c.bot == bot && c.kind == kind { return .Some(c.when) } }
+    .None
+}
+
+/// The choice for a bot, or else the one for all bots, or else what Noe suggests.
+priv fn NotifyPrefs.when(p: NotifyPrefs, bot: str, kind: ActivityKind) -> NotifyWhen {
+    if p.own(bot, kind) is .Some(own) { return own }
+    if p.own("", kind) is .Some(usual) { return usual }
+    match kind { .Answer | .Review => .Away, _ => .On }
+}
+
+pub fn World.notify_prefs(w: World, user: str) -> NotifyPrefs { w.notify.rows.get_cloned(user) ?? NotifyPrefs { id: user.clone() } }
+
+// --- Who is looking ---
+
+/// Whether anybody has this page in front of them.
+pub fn World.is_watched(w: World, page: str) -> bool needs { std.sys.Clock } {
+    let at = now()
+    w.watching.values().any({ x => x.until > at && x.page == page })
+}
+
+/// The people who look at a page that shows this entry.
+pub fn World.who_sees(w: World, a: Activity) -> Vec<str> needs { std.sys.Clock } {
+    let at = now()
+    let out: Vec<str> = []
+    for x in w.watching.values() { if x.until > at && a.is_on(x.page) && !out.contains(x.user) { out.push(x.user.clone()) } }
+    out
+}
+
+priv fn World.is_here(w: World, user: str) -> bool needs { std.sys.Clock } {
+    let at = now()
+    w.watching.values().any({ x => x.until > at && x.user == user })
+}
+
+/// A tab says which page is in front of the person. An empty page means that nobody looks at it.
+priv fn World.look_from(mut w: World, q: Req) needs { Change } {
+    let at = now()
+    let gone: Vec<str> = []
+    w.watching.for_each({ id, x => if x.until < at { gone.push(id.clone()) } })
+    for id in gone { let _ = w.watching.remove(id) }
+    let tab = "${q.user}:${short(q.field("tab"), 40)}"
+    let page = short(q.field("page"), 200)
+    if page.is_empty() { let _ = w.watching.remove(tab) } else {
+        w.watching.insert(tab, Watching { user: q.user.clone(), page: page.clone(), until: at + WATCH_MS })
+        w.saw_page(q.user, page)
+    }
+    // Every sign-in is a new session. The browser keeps its notifications when the same person is back, and loses them
+    // when it now belongs to somebody else.
+    let .Some(d) = w.push_devices.rows.get_cloned(sha256(q.field("device"))) else { return }
+    if d.user != q.user {
+        w.push_devices.drop(d.id)
+        w.touch("devices:${person_key(d.user)}")
+    } else if d.session != q.session { let _ = w.push_devices.edit(d.id, { mut x => x.session = q.session.clone() }) }
+}
+
+// --- Telling people ---
+
+/// Whether a time such as "22:00" can be read, and its place in five cron fields.
+priv fn quiet_cron(time: str) -> Option<str> {
+    let parts = time.split(":")
+    if parts.len() < 2 { return .None }
+    let hour = (try std.num.parse_u64(parts[0])).ok()?
+    let minute = (try std.num.parse_u64(parts[1])).ok()?
+    if hour > 23 || minute > 59 { return .None }
+    .Some("$minute $hour * * *")
+}
+
+/// When the quiet time that is now ends, or nothing.
+priv fn World.quiet_until(w: World, p: NotifyPrefs) -> Option<u64> needs { std.sys.Clock } {
+    if !p.quiet { return .None }
+    let at = now()
+    let from = w.next_run(quiet_cron(p.from)?, w.own_zone(), at)?
+    let to = w.next_run(quiet_cron(p.to)?, w.own_zone(), at)?
+    // It is quiet when the end comes before the next beginning.
+    if to < from { .Some(to) } else { .None }
+}
+
+priv fn World.notify_time(w: World, p: NotifyPrefs) -> u64 needs { std.sys.Clock } { w.quiet_until(p) ?? now() + BUNDLE_MS }
+
+/// Puts an entry of the feed on the list of every browser whose person wants it.
+pub fn World.tell_people(mut w: World, a: Activity) needs { Change } {
+    let allowed = w.setting().allowed
+    for u in w.users.rows.values() {
+        if !u.owner && !allowed.contains(u.email) { continue }
+        let p = w.notify_prefs(u.id)
+        let when = p.when(bot_word(a.bot), a.kind)
+        if when == .Off || a.seen.contains(u.id) || (when == .Away && w.is_here(u.id)) { continue }
+        if a.kind == .Answer && a.took < p.longer * 1000 { continue }
+        let due = w.notify_time(p)
+        for d in w.push_devices.rows.values() {
+            if d.user != u.id { continue }
+            let _ = w.push_devices.edit(d.id, { mut x =>
+                x.waiting.push(a.id.clone())
+                if x.waiting.len() > 50 { let _ = try x.waiting.remove(0) }
+                if x.due == 0 { x.due = due }
+            })
+        }
+    }
+}
+
+/// What the service worker shows. The same address replaces the notification before.
+@derive(std.Json)
+priv struct PushNotice { title: str, body: str, url: str }
+
+/// Everything that waits for a browser, as one notification.
+priv fn World.take_notice(mut w: World, d: PushDevice) -> PushNotice needs { Change } {
+    let testing = d.waiting.contains(PUSH_TEST)
+    // A test in the quiet time does not bring what waits for its end.
+    let rest: Vec<str> = if testing { d.waiting.filter { id => id != PUSH_TEST } } else { [] }
+    let due = if rest.is_empty() { 0 } else { w.notify_time(w.notify_prefs(d.user)) }
+    let _ = w.push_devices.edit(d.id, { mut x =>
+        x.waiting = rest.clone()
+        x.due = due
+    })
+    let found: Vec<Activity> = []
+    for id in d.waiting { if w.activity.find(id) is .Some(a) { found.push(a.to_owned()) } }
+    // What somebody has seen in the meantime is only shown when there is nothing else, because a push must show something.
+    let fresh = found.filter { a => !a.seen.contains(d.user) }
+    if !fresh.is_empty() { found = move fresh }
+    if testing { return PushNotice { title: "Notifications work", body: "This is how Noe tells you that something needs you.", url: "/settings/notifications" } }
+    if found.is_empty() { return PushNotice { title: "Noe", body: "You have seen everything already.", url: "/activity" } }
+    if found.len() == 1 { return PushNotice { title: w.activity_line(found[0]), body: found[0].text.clone(), url: found[0].url.clone() } }
+    let url = found[0].url.clone()
+    if !found.all({ a => a.url == url }) { url = if found.all({ a => a.kind == .Question }) { "/asks" } else { "/activity" } }
+    let lines: Vec<str> = []
+    for i in 0..std.num.min(4u64, found.len()) { lines.push(w.activity_line(found[found.len() - 1 - i])) }
+    if found.len() > 4 { lines.push("and ${found.len() - 4} more") }
+    PushNotice { title: "${found.len()} things in Noe", body: std.text.join(lines, "\n"), url }
+}
+
+// --- Where it joins the pages ---
+
+pub fn World.notify_page(w: World, q: Req) -> Option<Page> needs { std.sys.Clock } {
+    if q.at(0) == "activity" && q.at(1).is_empty() { return .Some(w.activity_page(q)) }
+    if q.at(0) != "settings" || q.at(1) != "notifications" { return .None }
+    if q.asked("for").is_empty() { .Some(w.notify_settings(q)) } else { w.notify_bot_settings(q) }
+}
+
+pub fn World.notify_draw(w: World, kind: str, id: str) -> Option<Drawn> needs { std.sys.Clock } {
+    match kind {
+        "activity" => .Some(Drawn { topic: "activity:$id", html: w.draw_activity(id, 0) })
+        "devices" => .Some(Drawn { topic: "devices:$id", html: w.draw_devices(w.person_by_key(id)) })
+        _ => .None
+    }
+}
+
+pub fn World.notify_act(mut w: World, q: Req) -> Option<Reply> needs { Change } {
+    if q.at(0) == "activity" { return .Some(w.activity_act(q)) }
+    if q.at(0) != "notify" { return .None }
+    let part = "devices:${person_key(q.user)}"
+    // Only a browser of the person who asks.
+    let mine: Option<PushDevice> = .None
+    let id = if q.at(1) == "remove" { q.at(2) } else { sha256(q.field("endpoint")) }
+    if w.push_devices.rows.get_cloned(id) is .Some(d) { if d.user == q.user { mine = .Some(d.clone()) } }
+    .Some(match q.at(1) {
+        "look" => {
+            w.look_from(q)
+            .Done
+        }
+        "device" => .Data("{\"problem\":${std.json.encode(w.add_device(q))}}")
+        "remove" => {
+            let .Some(d) = mine else { return .Some(.Done) }
+            w.push_devices.drop(d.id)
+            w.touch(part)
+            .Done
+        }
+        "test" => {
+            let .Some(d) = mine else { return .Some(.Missing) }
+            let _ = w.push_devices.edit(d.id, { mut x =>
+                x.waiting.push(PUSH_TEST.clone())
+                x.due = now()
+                x.tries = 0
+            })
+            .Done
+        }
+        "take" => {
+            let .Some(d) = mine else { return .Some(.Missing) }
+            .Data(std.json.encode(w.take_notice(d)))
+        }
+        "choices" => w.save_choices(q)
+        "quiet" => w.save_quiet(q)
+        _ => .Missing
+    })
+}
+
+/// Keeps a browser that a person turned on. Answers with what is wrong, or nothing.
+priv fn World.add_device(mut w: World, q: Req) -> str needs { Change } {
+    if w.push_public.is_empty() { return "This Noe cannot send notifications yet. ${w.push_problem}" }
+    let endpoint = q.field("endpoint")
+    if push_host(endpoint).is_none() { return "Noe does not know the push service of this browser." }
+    let id = sha256(endpoint)
+    let old = w.push_devices.rows.get_cloned(id)
+    // A browser can get a new address from its push service. Then the one before is worth nothing.
+    let before = w.push_devices.rows.get_cloned(sha256(q.field("old")))
+    let name = short(q.field("name").trim(), 60)
+    if before is .Some(b) { if b.user == q.user && b.id != id {
+        if name.is_empty() { name = b.name.clone() }
+        w.push_devices.drop(b.id)
+    } }
+    let all: Vec<PushDevice> = []
+    for d in w.push_devices.rows.values() { if d.user == q.user && d.id != id { all.push(d.clone()) } }
+    all.sort_by({ a, b => a.created.cmp(b.created) })
+    if all.len() >= DEVICES_EACH { w.push_devices.drop(all[0].id) }
+    let created = match old { .Some(d) => d.created, .None => now() }
+    w.push_devices.put(PushDevice { id, user: q.user.clone(), session: q.session.clone(), endpoint, name: if name.is_empty() { "A browser" } else { name }, created })
+    w.touch("devices:${person_key(q.user)}")
+    ""
+}
+
+priv fn World.save_choices(mut w: World, q: Req) -> Reply needs { Change } {
+    let bot = q.field("for")
+    if !bot.is_empty() && bot != "none" && !w.bots.has(bot) { return .Say("There is no bot like that.") }
+    let p = w.notify_prefs(q.user)
+    for kind in ACTIVITY_KINDS {
+        let when: Option<NotifyWhen> = match q.field(kind.word()) { "on" => .Some(.On), "off" => .Some(.Off), "away" => .Some(.Away), _ => .None }
+        p.choices = p.choices.filter { c => c.bot != bot || c.kind != kind }
+        if when is .Some(chosen) { p.choices.push(NotifyChoice { bot: bot.clone(), kind, when: chosen }) }
+    }
+    if bot.is_empty() { p.longer = std.num.min(std.num.parse_u64(q.field("longer")) ?? 60, 3600) }
+    w.notify.put(move p)
+    .Say("Saved.")
+}
+
+priv fn World.save_quiet(mut w: World, q: Req) -> Reply needs { Change } {
+    let p = w.notify_prefs(q.user)
+    p.quiet = q.field("quiet") == "on"
+    if quiet_cron(q.field("from")).is_none() || quiet_cron(q.field("to")).is_none() || q.field("from") == q.field("to") { return .Say("Choose two different times.") }
+    p.from = q.field("from")
+    p.to = q.field("to")
+    let due = w.notify_time(p)
+    w.notify.put(move p)
+    // What waits for the end of the old quiet time follows the new one.
+    for d in w.push_devices.rows.values() {
+        if d.user == q.user && d.due > 0 && d.tries == 0 { let _ = w.push_devices.edit(d.id, { mut x => x.due = due }) }
+    }
+    .Say("Saved.")
+}
+
+// --- The settings ---
+
+priv fn World.notify_settings(w: World, q: Req) -> Page needs { std.sys.Clock } {
+    let h = http.HtmlBuf.new()
+    bar(mut h, "Settings")
+    kit.button(mut h, "notify.activity", "Activity", "pulse", .Plain, .Go("/activity"))
+    kit.end(mut h)
+    h.raw("<div class=\"scroll\"><div class=\"wrap work\">")
+    settings_tabs(mut h, "Notifications")
+    w.this_device(mut h)
+    h.safe(w.draw_devices(q.user))
+    let p = w.notify_prefs(q.user)
+    kit.card(mut h, "What Noe tells you", "Nothing comes for the page in front of you, and things that happen together become one notification.")
+    choices_form(mut h, p, "")
+    kit.end(mut h)
+    kit.card(mut h, "For one bot", "A bot can be louder or quieter than the rest.")
+    let rows: Vec<(str, str)> = [("none", "Work without a bot")]
+    for b in w.bots.rows.values() { if !b.archived && b.workspace == q.workspace { rows.push((b.id.clone(), b.name.clone())) } }
+    kit.div(mut h, "stack")
+    for r in rows {
+        let own = p.choices.count({ c => c.bot == r.0 })
+        kit.open(mut h, "a", [("class", "item"), ("href", "/settings/notifications?for=${r.0}"), ("data-c", "notify.bot")])
+        kit.elem(mut h, "span", [("class", "grow")], r.1)
+        kit.elem(mut h, "span", [("class", "muted small")], if own == 0 { "As usual" } else if own == 1 { "1 own choice" } else { "$own own choices" })
+        kit.close(mut h, "a")
+    }
+    kit.end(mut h)
+    kit.end(mut h)
+    kit.card(mut h, "Quiet time", "What happens in this time comes as one notification at its end.")
+    kit.open(mut h, "form", [("class", "form"), ("data-on:change", "@post('/notify/quiet', {contentType: 'form'})")])
+    kit.input(mut h, "notify", kit.Field { name: "quiet", label: "Be quiet at night", value: if p.quiet { "on" } else { "" }, kind: "switch" })
+    kit.div(mut h, "line")
+    for t in [("from", "From", p.from.clone()), ("to", "To", p.to.clone())] {
+        kit.open(mut h, "label", [("class", "field grow")])
+        kit.elem(mut h, "span", [("class", "label")], t.1)
+        kit.open(mut h, "input", [("type", "time"), ("name", t.0.clone()), ("data-c", "notify.${t.0}"), ("value", t.2.clone()), ("required", "")])
+        kit.close(mut h, "label")
+    }
+    kit.end(mut h)
+    kit.say(mut h, "muted small", "In the time zone ${w.own_zone()}. You can change it in General.")
+    kit.close(mut h, "form")
+    kit.end(mut h)
+    install_card(mut h)
+    h.raw("</div></div>")
+    Page { title: "Notifications", on: ["devices:${person_key(q.user)}"], main: h.finish() }
+}
+
+priv fn World.notify_bot_settings(w: World, q: Req) -> Option<Page> {
+    let bot = q.asked("for")
+    if bot != "none" && !w.bots.has(bot) { return .None }
+    let name = if bot == "none" { "Work without a bot" } else { w.name_from(bot) }
+    let h = http.HtmlBuf.new()
+    bar(mut h, "Settings")
+    kit.button(mut h, "notify.all", "All notifications", "", .Ghost, .Go("/settings/notifications"))
+    kit.end(mut h)
+    h.raw("<div class=\"scroll\"><div class=\"wrap work\">")
+    settings_tabs(mut h, "Notifications")
+    kit.card(mut h, name, "What Noe tells you here. \"As usual\" follows the choice for all bots.")
+    choices_form(mut h, w.notify_prefs(q.user), bot)
+    kit.end(mut h)
+    h.raw("</div></div>")
+    .Some(Page { title: "Notifications of $name", main: h.finish() })
+}
+
+/// One choice for each kind. It is saved with each change.
+priv fn choices_form(mut h: http.HtmlBuf, p: NotifyPrefs, bot: str) {
+    kit.open(mut h, "form", [("class", "stack notify-choices"), ("data-on:change", "@post('/notify/choices', {contentType: 'form'})")])
+    hidden(mut h, "for", bot)
+    for kind in ACTIVITY_KINDS {
+        let options: Vec<(str, str)> = []
+        let usual = p.when("", kind)
+        if !bot.is_empty() { options.push(("", "As usual: ${when_label(usual)}")) }
+        for n in [NotifyWhen.On, NotifyWhen.Away, NotifyWhen.Off] { options.push((n.word(), when_label(n))) }
+        let own = match p.own(bot, kind) { .Some(n) => n.word(), .None => "" }
+        choice_row(mut h, kind.word(), kind.label(), options, if bot.is_empty() { usual.word() } else { own })
+    }
+    if bot.is_empty() {
+        let options: Vec<(str, str)> = [("0", "Every answer"), ("30", "After 30 seconds"), ("60", "After 1 minute"), ("300", "After 5 minutes"), ("900", "After 15 minutes")]
+        choice_row(mut h, "longer", "Answers count", options, "${p.longer}")
+    }
+    kit.close(mut h, "form")
+}
+
+priv fn when_label(n: NotifyWhen) -> str { match n { .On => "On", .Off => "Off", .Away => "Only while Noe is not open" } }
+
+priv fn choice_row(mut h: http.HtmlBuf, name: str, label: str, options: Vec<(str, str)>, chosen: str) {
+    kit.open(mut h, "label", [("class", "line")])
+    kit.elem(mut h, "span", [("class", "grow")], label)
+    select(mut h, "notify.$name", name, label, options, chosen)
+    kit.close(mut h, "label")
+}
+
+/// Only the browser knows whether it can get notifications. `web/notify.js` writes that on the page, and the style shows
+/// the parts whose `data-when` names it.
+priv fn World.this_device(w: World, mut h: http.HtmlBuf) {
+    kit.open(mut h, "div", [("class", "card notify-device"), ("id", "notify-device"), ("data-key", w.push_public.clone())])
+    kit.elem(mut h, "h3", [], "This device")
+    if w.push_public.is_empty() {
+        kit.say(mut h, "muted", "This Noe cannot send notifications yet. ${w.push_problem}")
+        kit.end(mut h)
+        return
+    }
+    let words: Vec<(str, str)> = [
+        ("off", "Noe can tell you when something needs you, also when it is closed.")
+        ("on", "Notifications are on.")
+        ("denied", "This browser blocks notifications of Noe. Allow them for this site in the settings of the browser, then come back.")
+        ("iphone", "On an iPhone or iPad, notifications work only in the installed app. Install Noe as described below, open it from the Home Screen and sign in there.")
+        ("unsupported", "This browser cannot get notifications.")
+    ]
+    for s in words { kit.elem(mut h, "p", [("class", "muted"), ("data-when", s.0.clone())], s.1) }
+    kit.div(mut h, "line")
+    kit.open(mut h, "span", [("data-when", "off")])
+    kit.button(mut h, "notify.on", "Turn on notifications", "bell", .Main, .Here("noeNotify.on()"))
+    kit.close(mut h, "span")
+    kit.open(mut h, "span", [("class", "line"), ("data-when", "on")])
+    kit.button(mut h, "notify.test", "Send a test", "", .Plain, .Here("noeNotify.test()"))
+    kit.button(mut h, "notify.off", "Turn off", "", .Plain, .Here("noeNotify.off()"))
+    kit.close(mut h, "span")
+    kit.end(mut h)
+    kit.elem(mut h, "p", [("class", "muted"), ("role", "status"), ("id", "notify-said")], "")
+    kit.end(mut h)
+}
+
+pub fn World.draw_devices(w: World, user: str) -> http.SafeHtml needs { std.sys.Clock } {
+    let h = http.HtmlBuf.new()
+    kit.open(mut h, "div", [("id", "devices"), ("class", "stack")])
+    let at = now()
+    let some = false
+    for d in w.push_devices.rows.values() {
+        if d.user != user { continue }
+        if !some {
+            some = true
+            kit.div(mut h, "list")
+        }
+        kit.open(mut h, "div", [("class", "notify-row"), ("data-device", d.id.clone())])
+        kit.div(mut h, "grow")
+        kit.say(mut h, "", d.name)
+        let note = if w.person_of(d.session).is_none() { "Signed out there, so nothing is sent" } else if !d.problem.is_empty() { d.problem.clone() } else if d.used > 0 { "Last notification ${ago(d.used, at)}" } else { "No notification yet" }
+        kit.say(mut h, "muted small", note)
+        kit.end(mut h)
+        kit.button(mut h, "notify.remove", "Remove ${d.name}", "trash", .Icon, .Post("/notify/remove/${d.id}"))
+        kit.end(mut h)
+    }
+    if some { kit.end(mut h) }
+    kit.end(mut h)
+    h.finish()
+}
+
+priv fn install_card(mut h: http.HtmlBuf) {
+    kit.card(mut h, "Noe as an app", "It opens in its own window, without the bars of the browser. Everything else stays the same.")
+    kit.open(mut h, "span", [("class", "notify-install")])
+    kit.button(mut h, "notify.install", "Install Noe", "down", .Plain, .Here("noeNotify.install()"))
+    kit.close(mut h, "span")
+    let ways: Vec<(str, str)> = [
+        ("iPhone and iPad", "Open Noe in Safari, tap Share, then Add to Home Screen. Open Noe from there, sign in and turn on notifications here. They work only in the installed app.")
+        ("Android", "Open Noe in Chrome, open the menu and tap Add to Home screen or Install app.")
+        ("Computer", "In Chrome or Edge, click the install sign in the address bar. In Safari on a Mac, choose File, then Add to Dock.")
+    ]
+    for way in ways {
+        kit.div(mut h, "")
+        kit.elem(mut h, "b", [], way.0)
+        kit.say(mut h, "muted", way.1)
+        kit.end(mut h)
+    }
+    kit.end(mut h)
+}
+
+/// What the head of every page needs for the app and its notifications.
+pub const NOTIFY_HEAD: str = "<link rel=\"manifest\" href=\"/web/app.webmanifest\"><link rel=\"apple-touch-icon\" href=\"/web/app-192.png\">"

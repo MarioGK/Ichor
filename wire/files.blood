@@ -1,0 +1,46 @@
+/// Files between the browser and a server. What is in a file never travels in an order or an answer, because both are kept
+/// until the other side confirms them. It goes in pieces through `/agent/piece?id=...`: the agent posts a piece that a
+/// browser wants to read, and fetches one that a browser sent. One order is one piece.
+namespace wire
+
+/// The most bytes in one piece.
+pub const PIECE: u64 = 2_097_152
+/// The largest file that a person can attach, and how many fit into one message.
+pub const ATTACH_BYTES: u64 = 52_428_800
+pub const ATTACH_FILES: u64 = 20
+
+@derive(std.Json)
+pub enum FileWork {
+    /// What a path is. The answer is `FileInfo`.
+    Peek { path: str },
+    /// Posts up to `size` bytes from `from` as the piece `id`.
+    Give { id: str, path: str, from: u64, size: u64 },
+    /// Fetches the piece `id` and keeps it under `key`. The file appears at `path` when all `total` bytes are there.
+    /// Without `over` a file that exists stays.
+    Take { id: str, key: str, path: str, from: u64, total: u64, over: bool = false },
+    /// Packs a folder. The answer is the path of the archive in `Place.Packs`.
+    Pack { path: str },
+    /// Makes an empty file or a folder.
+    Make { path: str, folder: bool },
+    /// Moves, or copies when `copy` is set. Nothing is overwritten.
+    Move { path: str, to: str, copy: bool = false },
+    /// Puts a file or folder away. The answer is the key that brings it back.
+    Drop { path: str },
+    /// Brings back what `Drop` put away.
+    Back { path: str, key: str },
+}
+
+@derive(std.Json, std.Eq)
+pub struct FileInfo { pub folder: bool = false, pub size: u64 = 0 }
+
+/// A file that a person attached. It is in `Place.Beside` of `thread` as `<id>/<name>`.
+@derive(std.Json, std.Eq)
+pub struct Attached {
+    pub thread: str = "",
+    pub id: str = "",
+    pub name: str = "",
+    pub mime: str = "",
+    pub size: u64 = 0,
+    /// It is on another server than the turn, so the model can only hear that it exists.
+    pub elsewhere: bool = false,
+}

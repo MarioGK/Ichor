@@ -22,9 +22,16 @@ struct Live {
     /// The private server of OpenCode, and the environment for programs that talk to it.
     server: str = "",
     server_env: Vec<str> = [],
-    base_in: u64 = 0,
-    base_out: u64 = 0,
-    base_cached: u64 = 0,
+    /// The conversation to copy, as the program of the provider wants to have it named.
+    source: str = "",
+    /// The model that answers, as the provider names it.
+    model: str = "",
+    /// What the conversation had used before this turn, for providers that only tell the sum. Not `counted` as long as
+    /// nobody has told it.
+    before: Vec<wire.Used> = [],
+    counted: bool = false,
+    /// What the running request or prompt has used so far.
+    during: wire.Used = wire.Used {},
 }
 
 /// How far a message for a running turn got.
@@ -82,6 +89,14 @@ fn Live.finish(mut l: Live) {
     l.end.result = .Finished
     l.end.error = ""
 }
+/// The conversation to go on with is not there. The brain sends the turn again with the text of the conversation.
+fn Live.forgot(mut l: Live) {
+    l.done = true
+    l.end.forgot = true
+    l.end.session = ""
+    l.end.mark = ""
+    l.end.error = "The provider no longer has this conversation."
+}
 fn Live.problem(mut l: Live, reason: str) needs { std.sys.Clock } {
     let msg = std.text.ascii_lower_str(reason)
     l.done = true
@@ -117,7 +132,7 @@ fn Live.complete(mut l: Live, id: str, output: str, failed: bool) needs { Report
     let .Some(item) = l.calls.remove(id) else { return }
     item.done = true
     item.failed = failed
-    item.output = cut(output)
+    item.output = cut(without_pictures(output))
     Report.say(.Item { turn: l.turn.clone(), item })
 }
 
@@ -211,13 +226,18 @@ pub fn run(job: Job, notes: std.sync.Channel<Note>) -> wire.End needs { Report, 
         .Antigravity => "Antigravity",
         .OpenCode => "OpenCode",
     }
-    let l = Live { turn: job.turn.id.clone(), end: wire.End { result: .Failed, error: "$name stopped before the turn finished." } }
+    let l = Live { turn: job.turn.id.clone(), model: job.turn.model.clone(), counted: job.turn.session.is_empty() && job.turn.fork.is_empty(), end: wire.End { result: .Failed, error: "$name stopped before the turn finished." } }
+    if job.turn.fork != "" {
+        l.source = if p == .Claude { claude_file(job) } else { job.turn.fork.clone() }
+        if l.source == "" { l.forgot(); return l.end }
+    }
     match p {
         .Claude => l.play(job, notes, l.claude_command(job), name),
         .Codex => l.play(job, notes, l.codex_command(job), name),
         .Antigravity => l.play(job, notes, l.agy_command(), name),
         .OpenCode => l.open_run(job, notes, name),
     }
+    l.close_usage()
     for s in l.steers { Report.say(.Answer { order: s.order.clone(), error: MISSED }) }
     l.end
 }
@@ -239,6 +259,13 @@ fn Live.play(mut l: Live, job: Job, notes: std.sync.Channel<Note>, move cmd: std
         let stderr = std.bytes.Bytes.new()
         let _ = child.read_stderr_within(mut stderr, 0) ?? 0
         let words = stderr.to_str() ?? ""
+        let lower = std.text.ascii_lower_str(words)
+        // OpenCode and Claude Code say it here, each in its own words.
+        if (job.turn.session != "" || job.turn.fork != "") && (lower.contains("session not found") || lower.contains("no conversation found") || lower.contains("no message found")) {
+            l.forgot()
+            child.abort()
+            return
+        }
         l.problem(words)
         // The owner of this server can read the reason here.
         if !words.trim().is_empty() { std.sys.Stdio.eprintln("$name in ${job.folder}: ${words.trim()}") }

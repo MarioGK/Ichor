@@ -116,7 +116,7 @@ pub fn World.create_suggested(mut w: World, move a: Ask) -> Reply needs { Change
             effort = b.effort.clone()
         }
     }
-    let made = w.create_bot(BotForm { name: a.bot_name.clone(), purpose: a.bot_purpose.clone(), model, effort }, workspace)
+    let made = w.create_bot(workspace, BotForm { name: a.bot_name.clone(), purpose: a.bot_purpose.clone(), model, effort })
     match made {
         .Err(why) => .Say(why.clone())
         .Ok(thread) => {

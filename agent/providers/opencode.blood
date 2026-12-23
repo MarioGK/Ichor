@@ -45,8 +45,10 @@ fn Live.open_run(mut l: Live, job: Job, notes: std.sync.Channel<Note>, name: str
         env.push("OPENCODE_PASSWORD=${at.1}")
         l.server = at.0.clone()
         l.server_env = move env
-        l.play(job, notes, l.open_command(job), name)
-        l.open_look_back(job)
+        if l.open_knows(job) {
+            l.play(job, notes, l.open_command(job), name)
+            l.open_look_back(job)
+        } else { l.forgot() }
     }
     server.abort()
 }
@@ -84,16 +86,28 @@ fn Live.open_wait(mut l: Live, notes: std.sync.Channel<Note>, mut server: std.sy
     .None
 }
 
+/// Whether the conversation to go on with or to copy is there. `opencode run` would begin an empty one with the same id
+/// and say nothing. Any other answer than a clear no lets the turn try.
+fn Live.open_knows(l: Live, job: Job) -> bool needs { std.sys.Process } {
+    let id = if job.turn.session != "" { job.turn.session.clone() } else { job.turn.fork.clone() }
+    if id == "" { return true }
+    match l.open_ask(job, ["GET", "/api/session/$id"]) { .Some(out) => !out.stdout.contains("SessionNotFoundError"), .None => true }
+}
+
 /// Asks the server something. Empty means that it did not work.
 fn Live.open_api(l: Live, job: Job, args: Vec<str>) -> str needs { std.sys.Process } {
+    let .Some(out) = l.open_ask(job, args) else { return "" }
+    if out.status is .Code { code: 0 } { if out.stdout.is_empty() { "ok" } else { out.stdout.clone() } } else { "" }
+}
+
+fn Live.open_ask(l: Live, job: Job, args: Vec<str>) -> Option<std.sys.Output> needs { std.sys.Process } {
     let cmd = std.sys.command("opencode")
     cmd.args = ["--server", l.server.clone(), "api"]
     cmd.args.append_cloned(args)
     cmd.cwd = job.folder.clone()
     cmd.env = .Some(l.server_env.clone())
     cmd.timeout_ns = 10_000_000_000
-    let out = std.sys.Process.run_status(cmd) catch { _ => return "" }
-    if out.status is .Code { code: 0 } { if out.stdout.is_empty() { "ok" } else { out.stdout.clone() } } else { "" }
+    (try std.sys.Process.run_status(cmd)).ok()
 }
 
 /// Hands a message to the running turn. Returns the id of the message, or nothing.
@@ -130,6 +144,7 @@ fn Live.open_command(l: Live, job: Job) -> std.sys.Command {
     if t.effort != "" { model.push("#${t.effort}") }
     if model != "" { cmd.args.push("--model"); cmd.args.push(move model) }
     if t.session != "" { cmd.args.push("--session"); cmd.args.push(t.session.clone()) }
+    else if t.fork != "" { cmd.args.push("--fork"); cmd.args.push("--session"); cmd.args.push(t.fork.clone()) }
     for i in 0..job.images.len() { cmd.args.push("--file"); cmd.args.push(job.images[i].clone()) }
     cmd.args.push("--")
     cmd.args.push(if t.system != "" { "${t.system}\n\n${t.prompt}" } else { t.prompt.clone() })
@@ -166,10 +181,13 @@ fn Live.open_event(mut l: Live, v: std.json.Value) needs { Report, std.sys.Clock
         }
         "step_finish" => {
             let u = field(p, "tokens")
-            l.end.input_tokens += count(u, "input") + count(u, "cache.write")
-            l.end.cached_tokens += count(u, "cache.read")
-            l.end.output_tokens += count(u, "output")
-            l.end.context_tokens = count(u, "total")
+            let used = wire.Used {
+                model: l.model.clone(), input: count(u, "input") + count(u, "cache.write"), written: count(u, "cache.write"), cached: count(u, "cache.read"),
+                // Its output leaves the thinking out.
+                output: count(u, "output") + count(u, "reasoning"), thinking: count(u, "reasoning"), micros: micros(field(p, "cost")),
+            }
+            l.end.context_tokens = used.input + used.cached + used.output
+            l.use_tokens(used)
             l.ready = true
         }
         "error" => l.problem(v.encode()),

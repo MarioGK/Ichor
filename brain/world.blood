@@ -24,6 +24,16 @@ pub struct World {
     pub reviews: store.Table<Review>,
     pub settings: store.Table<Settings>,
     pub workspaces: store.Table<Workspace>,
+    pub model_choices: store.Table<ModelChoices>,
+    pub rooms: store.Table<Room>,
+    pub activity: store.Table<Activity>,
+    pub notify: store.Table<NotifyPrefs>,
+    pub push_keys: store.Table<PushKey>,
+    pub push_devices: store.Table<PushDevice>,
+    pub hooks: store.Table<Hook>,
+    pub deliveries: store.Table<Delivery>,
+    pub rules: store.Table<Rule>,
+    pub watches: store.Table<Watch>,
 
     /// Item ids of each thread, in order.
     pub by_thread: Map<str, Vec<str>>,
@@ -48,6 +58,16 @@ pub struct World {
     pub heard: Map<str, u64>,
     /// The commit that this brain was built from.
     pub version: str = "",
+    /// The version of the files of the page. See `assets.blood`.
+    pub web_files: str = "",
+    /// When this brain started, how many parts it has sent to pages, and the number of the last one for each topic.
+    pub born: u64 = 0,
+    pub sent: u64 = 0,
+    pub sent_to: Map<str, u64> = Map.new(),
+    /// Where people reach this Noe. No browser of a thread may open it.
+    pub origin: str = "",
+    /// What the browser of a thread showed last, only while somebody may look. See `browser_panel.blood`.
+    pub browsers: Map<str, wire.BrowserView> = Map.new(),
     /// When each server was asked to update last.
     pub asked_update: Map<str, u64> = Map.new(),
     /// Bots whose repository has to be written, with the time to do it, and what was sent. See `bot_notes.blood`.
@@ -61,6 +81,22 @@ pub struct World {
     /// False while TerraScale cannot be reached.
     pub stored: bool = true,
     pub waiting_writes: u64 = 0,
+    /// The tabs in front of people, and the keys for notifications. See `notify.blood` and `push.blood`.
+    pub watching: Map<str, Watching> = Map.new(),
+    pub push_public: str = "",
+    pub push_private: str = "",
+    pub push_problem: str = "",
+    /// Requests to each webhook in this minute, and the checks of the last commits. See `events.blood`.
+    pub hook_loads: Map<str, HookLoad> = Map.new(),
+    pub check_runs: Map<str, Vec<CheckRun>> = Map.new(),
+    /// The servers that were connected at the last look, and when quiet threads were looked for. See `rewind.blood`.
+    pub connected: Vec<str> = [],
+    pub quiet_at: u64 = 0,
+    /// What each thread has used, and the prices of the models. See `costs.blood`.
+    pub tallies: Map<str, CostSum> = Map.new(),
+    pub rates: Map<str, Rate> = Map.new(),
+    /// Words of all messages. See `search.blood`.
+    pub search: SearchIndex = SearchIndex.new(std.crypto.SipKey.from_bytes([0; 16])),
 }
 
 pub struct Partial { pub thread: str, pub turn: str, pub kind: wire.ItemKind, pub text: str }
@@ -74,9 +110,10 @@ pub struct Answer { pub text: str = "", pub error: str = "", pub at: u64 = 0 }
 /// What a function needs that changes something.
 pub bundle Change = { store.Db, std.sys.Clock, std.sys.Random }
 
-pub const COLLECTIONS: [str; 20] = [
+pub const COLLECTIONS: [str; 30] = [
     "users", "sessions", "hosts", "projects", "bots", "agents", "threads", "turns", "items", "files", "asks", "secrets",
-    "routines", "missions", "tasks", "task_events", "playbooks", "reviews", "settings", "workspaces",
+    "routines", "missions", "tasks", "task_events", "playbooks", "reviews", "settings", "workspaces", "model_choices", "rooms", "activity", "notify",
+    "push_keys", "push_devices", "hooks", "deliveries", "rules", "watches",
 ]
 
 pub fn World.load() -> World needs { store.Db, std.sys.Stdio } fails { store.DbError } {
@@ -86,6 +123,10 @@ pub fn World.load() -> World needs { store.Db, std.sys.Stdio } fails { store.DbE
         items: store.Table.load()?, files: store.Table.load()?, asks: store.Table.load()?, secrets: store.Table.load()?,
         routines: store.Table.load()?, missions: store.Table.load()?, tasks: store.Table.load()?,
         task_events: store.Table.load()?, playbooks: store.Table.load()?, reviews: store.Table.load()?, settings: store.Table.load()?, workspaces: store.Table.load()?,
+        model_choices: store.Table.load()?,
+        rooms: store.Table.load()?,
+        activity: store.Table.load()?, notify: store.Table.load()?, push_keys: store.Table.load()?, push_devices: store.Table.load()?,
+        hooks: store.Table.load()?, deliveries: store.Table.load()?, rules: store.Table.load()?, watches: store.Table.load()?,
         by_thread: Map.new(), partial: Map.new(), dirty: Set.new(), orders: Map.new(), terminals: Map.new(), looks: Map.new(), seen: Map.new(),
         values: Map.new(), masks: [], zones: Map.new(),
         loads: Map.new(), heard: Map.new(),
@@ -143,6 +184,30 @@ pub fn World.touch(mut w: World, part: str) {
     }
 }
 
+/// How far the pages are drawn. A page carries this mark, and its live connection names it.
+pub fn World.mark(w: World) -> str { "${w.born}-${w.sent}" }
+
+pub fn World.note_sent(mut w: World, topic: str) {
+    w.sent += 1
+    w.sent_to.insert(topic.clone(), w.sent)
+}
+
+/// Whether something was sent to this topic after a page with this mark was drawn. Then the page has to get it again.
+/// After a restart nobody knows, so the answer is yes.
+pub fn World.missed(w: World, topic: str, mark: str) -> bool {
+    let words = mark.split("-")
+    if words.len() != 2 || words[0] != "${w.born}" { return true }
+    (w.sent_to.get_cloned(topic) ?? 0) > (std.num.parse_u64(words[1]) ?? 0)
+}
+
+/// Somebody has a thread open, so its answer is no longer new.
+pub fn World.mark_read(mut w: World, id: str) needs { store.Db } {
+    let unread = match w.threads.find(id) { .Some(t) => t.unread, .None => false }
+    if !unread { return }
+    let _ = w.threads.edit(id, { mut t => t.unread = false })
+    w.touch("side")
+}
+
 /// Keeps an item and draws it. A page can only replace what it already shows, so a new item draws its whole turn, and
 /// the first item of a turn draws the list of turns.
 pub fn World.add_item(mut w: World, move item: Item) needs { store.Db } {
@@ -155,6 +220,7 @@ pub fn World.add_item(mut w: World, move item: Item) needs { store.Db } {
         w.touch("turns:${item.thread}")
     }
     if fresh { index_item(mut w, item.thread, item.id) }
+    w.search.keep(item)
     w.items.put(move item)
 }
 
@@ -166,11 +232,7 @@ priv fn World.knows_turn(w: World, thread: str, turn: str) -> bool {
 }
 
 pub fn World.next_n(w: World, thread: str) -> u64 {
-    let .Some(list) = w.by_thread.get_view(thread) else { return 1 }
-    if list.is_empty() { return 1 }
-    // Not the length alone: an item can be taken back, and two with the same number would change places after a restart.
-    let last = match w.items.find(list[list.len() - 1]) { .Some(i) => i.n, .None => 0 }
-    std.num.max(last, list.len()) + 1
+    w.last_n(thread) + 1
 }
 
 /// Queues an order for an agent. It is sent again until the agent confirms it.

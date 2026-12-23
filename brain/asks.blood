@@ -8,6 +8,7 @@ pub fn World.new_ask(mut w: World, thread: str, task: str, question: str, option
     w.asks.put(Ask { id: id.clone(), thread: thread.clone(), task: task.clone(), question: question.clone(), options: options.clone(), secret: secret.clone(), at: now() })
     w.show_asking(thread)
     w.touch_asks(thread)
+    w.activity_asked(id)
     id
 }
 
@@ -85,6 +86,8 @@ priv fn World.ask_card(w: World, mut h: http.HtmlBuf, a: Ask, linked: bool) {
     kit.elem(mut h, "span", [("class", "grow")], "")
     kit.button(mut h, "asks.dismiss", "Dismiss", "x", .Icon, .Post("/asks/${a.id}/dismiss"))
     kit.end(mut h)
+    // In a room several bots can ask.
+    if w.threads.find(a.thread) is .Some(t) { if !t.room.is_empty() { kit.say(mut h, "muted small", "${w.name_from(t.bot)} asks") } }
     if w.draw_offer(mut h, a) {
         kit.close(mut h, "section")
         return
@@ -130,7 +133,7 @@ priv fn answer_form(mut h: http.HtmlBuf, url: str, name: str, kind: str, control
 /// The open questions of one thread, above the composer. It also keeps the title of the browser tab right.
 pub fn World.draw_asks(w: World, thread: str) -> http.SafeHtml {
     let h = http.HtmlBuf.new()
-    let asks = w.open_asks(thread)
+    let asks = w.asks_here(thread)
     kit.open(mut h, "div", [("id", "asks"), ("class", "stack")])
     let title = match w.threads.find(thread) { .Some(t) => t.title.clone(), .None => "" }
     let tab = if asks.is_empty() { "$title · Noe" } else { "Needs you · $title · Noe" }

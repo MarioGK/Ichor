@@ -12,6 +12,7 @@ pub enum Work {
 pub struct Crew {
     pub setup: Setup,
     pub turns: Desk<Note>,
+    pub browsers: Browsers,
     pub terminals: Desk<wire.Key>,
     /// Long work: turns and terminals.
     pub work: std.sync.Channel<Work>,
@@ -28,7 +29,7 @@ pub fn Crew.is_stopping(c: Crew) -> bool { c.stopping.load(.Acquire) }
 
 /// Member number `me` of the crew. It takes work until the line closes.
 pub fn work_on(crew: Crew, me: u64, line: std.sync.Channel<Work>)
-    needs { Report, Outbox, std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Env, std.sys.Net, std.sys.Poll, std.sys.Stdio, std.tasks.Tasks, pty.PtySys, std.os.Libc } {
+    needs { http.Client, Report, Outbox, std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Env, std.sys.Net, std.sys.Poll, std.sys.Stdio, std.tasks.Tasks, pty.PtySys, std.os.Libc } {
     loop {
         let next = line.recv() catch { _ => break }
         match next {
@@ -41,7 +42,7 @@ pub fn work_on(crew: Crew, me: u64, line: std.sync.Channel<Work>)
                 }
             }
             .Ask { order, place, what } => {
-                let a = try { wire.Said.Answer { order: order.clone(), text: answer(crew.setup, crew.stopping, place, what)? } } catch {
+                let a = try { wire.Said.Answer { order: order.clone(), text: if what is .Think { .. } { think(crew.setup, order, what)? } else { answer(crew.setup, crew.stopping, place, what)? } } } catch {
                     Refused { text } => wire.Said.Answer { order: order.clone(), error: text }
                 }
                 Report.say(a)
@@ -49,6 +50,7 @@ pub fn work_on(crew: Crew, me: u64, line: std.sync.Channel<Work>)
                 let _ = crew.asking.fetch_sub(1, .AcqRel)
             }
             .Forget { order, place } => {
+                forget_browser(crew, place)
                 let error = try { forget(crew.setup, place)?; "" } catch { Refused { text } => text }
                 Report.say(.Answer { order: order.clone(), error })
                 close_question(crew.setup, order)
@@ -56,7 +58,10 @@ pub fn work_on(crew: Crew, me: u64, line: std.sync.Channel<Work>)
             }
             .Terminal { order, id, place, cols, rows } => {
                 let error = try {
-                    if place is .Login { provider } { run_login(crew, me, id, provider)? } else { run_terminal(crew, me, id, place, cols, rows)? }
+                    if place is .Login { provider } { run_login(crew, me, id, provider)? } else {
+                        wait_for_copy(crew.setup, place)
+                        run_terminal(crew, me, id, place, cols, rows)?
+                    }
                     ""
                 } catch { Refused { text } => text }
                 crew.terminals.leave(id)
@@ -82,7 +87,7 @@ priv fn prepare_and_run(crew: Crew, me: u64, turn: wire.Turn) -> wire.End
     needs { Report, std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Env, std.sys.Net, std.sys.Poll, std.sys.Stdio, std.tasks.Tasks } fails { Refused } {
     check_id(turn.id)?
     // These become arguments of the provider.
-    for word in [turn.model.clone(), turn.effort.clone(), turn.session.clone()] { if word.starts_with("-") { fail Refused { text: "$word is not a model, effort or conversation." } } }
+    for word in [turn.model.clone(), turn.effort.clone(), turn.session.clone(), turn.fork.clone(), turn.mark.clone()] { if word.starts_with("-") { fail Refused { text: "$word is not a model, effort or conversation." } } }
     crew.turns.start(turn.id, me)
     let folder = folder_of(crew.setup, turn.place)?
     if !(turn.place is .Bot { .. }) { return run_in(crew, me, turn, folder)? }
@@ -101,13 +106,19 @@ priv fn run_in(crew: Crew, me: u64, turn: wire.Turn, folder: Folder) -> wire.End
         if is_env_name(s.name) && !s.value.contains("\0") { env = with_env(env, s.name, s.value) }
     }
     env = with_env(with_env(env, "NOE_BRAIN", crew.setup.brain), "NOE_TOKEN", turn.token)
+    env = with_env(with_env(env, "NOE_BROWSER", "${crew.browsers.port}"), "NOE_THREAD", turn.thread)
+    crew.browsers.seat(turn, folder.path)
     let told = turn.clone()
     if turn.place is .Bot { .. } { told.system.push(own_words(folder.path)) }
+    add_files(crew.setup, mut told, mut images)
+    let before = files_before(crew.setup, folder, turn)
     let end = run(Job {
         turn: told, folder: folder.path.clone(), env, images, tools: [crew.setup.program.clone(), "tools"],
     }, crew.turns.line(me))
+    crew.browsers.unseat(turn.id)
     if !turn.images.is_empty() { let _ = try std.sys.Fs.remove_tree(pictures) }
     if !turn.commit.is_empty() && !folder.base.is_empty() { commit_turn(crew.setup, folder, turn, mut end) }
+    list_files(crew.setup, folder, before, mut end)
     if crew.is_stopping() && end.result == .Stopped && end.error.is_empty() {
         end.error = "The server stopped while this ran. Write a message to continue."
     }
@@ -130,7 +141,10 @@ priv fn commit_turn(setup: Setup, folder: Folder, turn: wire.Turn, mut end: wire
         end.commit = made.commit.clone()
         end.files = made.files.clone()
         end.found = made.found.clone()
-        if turn.place is .Bot { .. } { end.index_left = index_left(folder.path) }
+        if turn.place is .Bot { .. } {
+            end.index_left = index_left(folder.path)
+            for f in made.files { if f == "BOT.md" || f.starts_with("routines/") || f.starts_with("missions/") { end.touched.push(f.clone()) } }
+        }
         if made.held.is_empty() { "" } else { held_text(made.held) }
     } catch { Refused { text } => "The changes were not committed. $text" }
     if note.is_empty() { return }
@@ -161,9 +175,10 @@ priv fn file_name(name: str) -> str {
     out.to_str() ?? "image"
 }
 
-pub fn Crew.close(move c: Crew) {
-    let Crew { setup: _, turns, terminals, work, asks, orders, offers, stopping: _, asking: _ } = move c
+pub fn Crew.close(move c: Crew) needs { std.sys.Net } {
+    let Crew { setup: _, turns, browsers, terminals, work, asks, orders, offers, stopping: _, asking: _ } = move c
     turns.close()
+    browsers.close()
     terminals.close()
     std.sync.Channel.release(move work)
     std.sync.Channel.release(move asks)

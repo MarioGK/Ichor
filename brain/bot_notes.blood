@@ -186,13 +186,18 @@ priv fn World.about_text(w: World, b: Bot) -> str {
 }
 
 priv fn World.routine_text(w: World, r: Routine) -> str {
-    let s = "# ${r.name}\n\nNoe writes this file. `change_routine` with the id `${r.id}` changes the routine.\n\n- Runs: ${describe(r.schedule)} (${r.zone})\n- State: "
-    s.push(if r.paused { "paused" } else if r.next == 0 { "on, without a next run" } else { "on, next run ${w.stamp(r.zone, r.next)}" })
-    s.push("\n- Who: ${w.where_of(r)}\n- Conversation: ${if r.same_thread { "the same one each time" } else { "a new one each time" }}\n\n## Instructions\n\n${r.instructions}\n\n## Last runs\n")
+    let s = "# ${r.name}\n\nNoe writes this file. `change_routine` with the id `${r.id}` changes the routine.\n\n- Runs: ${w.starts_word(r)}\n- State: "
+    s.push(if r.paused { "paused" } else if r.next == 0 { "on" } else { "on, next run ${w.stamp(r.zone, r.next)}" })
+    s.push("\n- Who: ${w.where_of(r)}\n- Conversation: ${if r.same_thread { "the same one each time" } else { "a new one each time" }}")
+    if !r.check.is_empty() { s.push("\n- Starts only when this command prints something: `${one_line(r.check)}`") }
+    if r.quiet { s.push("\n- Quiet: sends no message when nothing changed") }
+    s.push("\n\n## Instructions\n\n${r.instructions}\n\n## Last runs\n")
     if r.runs.is_empty() { s.push("\nNone yet.\n") }
     for i in 0..std.num.min(r.runs.len(), RUNS_SHOWN) {
         let x = r.runs[i].clone()
-        s.push("\n- ${w.stamp(r.zone, x.at)}: ${w.run_result(x).1}, [conversation](/t/${x.thread}${if x.turn.is_empty() { "" } else { "#turn-${x.turn}" }})")
+        s.push("\n- ${w.stamp(r.zone, x.at)}: ${w.run_result(x).1}")
+        // A run that found nothing to do has no conversation.
+        if !x.thread.is_empty() { s.push(", [conversation](/t/${x.thread}${if x.turn.is_empty() { "" } else { "#turn-${x.turn}" }})") }
     }
     if !r.runs.is_empty() { s.push("\n") }
     s
@@ -232,7 +237,6 @@ priv fn World.mission_file(w: World, m: Mission) -> str {
 pub fn World.note_work(mut w: World, thread: str, turn: str) needs { Change } {
     let .Some(t) = w.threads.rows.get_cloned(thread) else { return }
     let .Some(x) = w.turns.rows.get_cloned(turn) else { return }
-    if is_at_home(t) && !is_tidy(t) { w.forget_edited(t.bot, x.files) }
     if x.state != .Finished || is_tidy(t) { return }
     let said = short(one_line(w.last_answer(thread, turn)), 200)
     let routine: Option<Routine> = .None
@@ -242,6 +246,8 @@ pub fn World.note_work(mut w: World, thread: str, turn: str) needs { Change } {
         }
     }
     if routine is .Some(r) {
+        // It looked and found nothing, which is no piece of work.
+        if r.quiet && is_no_news(w.last_answer(thread, turn)) { return }
         w.finish_work(r.bot, thread, "#turn-$turn)", "Routine ${r.name}: [${link_text(t.title)}](/t/$thread#turn-$turn). $said")
         return
     }
@@ -252,13 +258,6 @@ pub fn World.note_work(mut w: World, thread: str, turn: str) needs { Change } {
     w.routines.rows.for_each({ _, r => if r.runs.any({ y => y.thread == thread }) { ran = true } })
     let key = if ran { "#turn-$turn)" } else { "(/t/$thread#turn-" }
     w.finish_work(t.bot, thread, key, "${w.name_from(t.agent)}: [${link_text(t.title)}](/t/$thread#turn-$turn). $said")
-}
-
-/// The bot changed files that Noe writes. They get their right text again.
-priv fn World.forget_edited(mut w: World, bot: str, files: Vec<str>) needs { Change } {
-    let ours: Vec<str> = []
-    for f in files { if f == "BOT.md" || f.starts_with("routines/") || f.starts_with("missions/") { ours.push(f.clone()) } }
-    if !ours.is_empty() { w.forget_notes(bot, ours) }
 }
 
 pub fn World.note_mission(mut w: World, id: str) needs { Change } {
@@ -292,6 +291,8 @@ pub fn World.take_end(mut w: World, turn: str, end: wire.End) needs { Change } {
     if !end.found.is_empty() { w.offer_found(t, turn, end.found) }
     if !is_at_home(t) || is_tidy(t) { return }
     let .Some(b) = w.bots.rows.get_cloned(t.bot) else { return }
+    // The bot changed files that Noe writes. They get their right text again.
+    if !end.touched.is_empty() { w.forget_notes(b.id, end.touched) }
     let left = bounded(end.index_left)
     if left == b.index_left { return }
     let _ = w.bots.edit(b.id, { mut y =>

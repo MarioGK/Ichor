@@ -1,27 +1,63 @@
-/// Messages for a turn that runs. The agent answers when the model has one. When the turn ended first, the message goes
-/// into the next turn, so nothing that somebody wrote is lost.
+/// Messages for a turn that runs. The agent answers when the model has one. When the turn ended first, nothing that
+/// somebody wrote is lost: after a turn that ended by itself the message starts the next one, and after a turn that a
+/// person stopped it goes along with whatever they say next, see `World.not_heard`.
+///
+/// A message that no model has read is marked with `failed`. The mark is in the document, so a restart in between loses
+/// nothing.
 namespace brain
 
 /// `part` is "steer:<thread>:<item>".
 pub fn World.steer_answer(mut w: World, part: str, answer: Answer) needs { Change } {
     let _ = w.seen.remove(part)
     if answer.error.is_empty() { return }
-    let (thread, item) = split_part(part[6..part.len()].clone())
+    let (_, item) = split_part(part[6..part.len()].clone())
     let .Some(i) = w.items.rows.get_cloned(item) else { return }
-    let .Some(t) = w.threads.rows.get_cloned(thread) else { return }
-    // It comes again with the next turn, so it leaves the place where nobody read it.
-    w.items.drop(item)
-    let left = w.by_thread.remove(thread) ?? []
-    left.retain({ id => id != item })
-    w.by_thread.insert(thread.clone(), move left)
-    w.touch("turns:$thread")
-    let stopped = match w.turns.find(i.turn) { .Some(x) => x.state == .Stopped, .None => false }
-    if t.turn.is_empty() && stopped {
-        // Stopping holds the queue, so that a person can change it first.
-        let entry = Waiting { id: new_id("wa"), author: i.author, from: i.from.clone(), text: i.text.clone(), files: i.files.clone() }
-        let _ = w.threads.edit(thread, { mut x => x.queue.push(entry.clone()) })
-        w.touch("queue:$thread")
-        return
+    i.failed = true
+    let turn = i.turn.clone()
+    w.add_item(move i)
+    // Usually the end of the turn follows, and `follow_missed` runs then. This is for an answer that comes after it.
+    if w.turns.rows.get_cloned(turn) is .Some(x) {
+        match x.state {
+            .Finished => w.follow_missed(turn, .Finished), .Failed => w.follow_missed(turn, .Failed), .Quota => w.follow_missed(turn, .Quota)
+            _ => ()
+        }
     }
-    w.say(thread, i.author, i.from, i.text, i.files)
 }
+
+/// Sends the messages of a turn that its model never read once more. Call it before the turn ends, so that they stand in
+/// front of what waits already.
+pub fn World.follow_missed(mut w: World, turn: str, result: wire.Outcome) needs { Change } {
+    if result == .Stopped { return }
+    let .Some(x) = w.turns.rows.get_cloned(turn) else { return }
+    let .Some(t) = w.threads.rows.get_cloned(x.thread) else { return }
+    // Somebody went back to an earlier message in the meantime, so these belong to the part that was put away.
+    if x.epoch != t.epoch { return }
+    let missed: Vec<Waiting> = []
+    for id in w.by_thread.get_cloned(t.id) ?? [] {
+        let .Some(i) = w.items.rows.get_cloned(id) else { continue }
+        if i.turn != turn || !is_missed(i) { continue }
+        missed.push(Waiting { id: new_id("wa"), author: i.author, from: i.from.clone(), text: i.text.clone(), files: i.files.clone() })
+        // The message appears again where it is read. A note keeps its place, because a number is never used twice.
+        i.author = .Noe
+        i.from = ""
+        i.kind = .Notice
+        i.text = "The turn ended before the model read a message. It follows below."
+        i.files = []
+        i.failed = false
+        w.add_item(move i)
+    }
+    if missed.is_empty() { return }
+    w.touch("turns:${t.id}")
+    let first: Option<Waiting> = .None
+    let _ = w.threads.edit(t.id, { mut y =>
+        for q in y.queue { missed.push(q.clone()) }
+        y.queue = missed.clone()
+        if y.turn.is_empty() { first = (try y.queue.remove(0)).ok() }
+    })
+    w.touch("queue:${t.id}")
+    // Not `say`, because a room would show the message once more.
+    if first is .Some(q) { w.start_turn(t.id, q.author, q.from, q.text, q.files) }
+}
+
+/// A message to a running turn that its model never read.
+pub fn is_missed(i: Item) -> bool { i.failed && i.author != .Model && i.kind == .Text && i.shows.is_empty() }

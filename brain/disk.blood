@@ -16,7 +16,7 @@ pub fn World.lacks_room(w: World, role: wire.Role) -> bool needs { std.sys.Clock
 }
 
 /// The line about it on the page of servers.
-pub fn World.draw_room(w: World, mut h: http.HtmlBuf, host: str) {
+pub fn World.draw_disk(w: World, mut h: http.HtmlBuf, host: str) {
     if !w.is_full(host) { return }
     kit.elem(mut h, "p", [("class", "bot-hint")], "The disk is almost full. This server takes no new work until ${w.least_disk / 1_073_741_824} GB are free. What runs goes on.")
 }

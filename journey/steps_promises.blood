@@ -254,7 +254,7 @@ priv fn promise_trial(mut b: Browser, home: str) needs { Drive } fails { Fault }
     b.click_for("bot-trial.save", .Text("Open conversation"))?
 
     b.step("Both results stand side by side, with time and tokens")?
-    promise_wait(mut b, "both answers with their numbers", "[...document.querySelectorAll('.trial .card')].filter(c => c.innerText.includes('Finished') && c.innerText.includes('Pebble') && / written/.test(c.innerText)).length === 2")?
+    promise_wait(mut b, "both answers with their numbers", "[...document.querySelectorAll('.trial .card')].filter(c => c.innerText.includes('Finished') && c.innerText.includes('Pebble') && / tokens/.test(c.innerText)).length === 2")?
     b.look("bot-trial")?
     b.pick("trial.open", "", .Page("/t/th_"))?
     b.see("Pebble", "#turns .it .md")?
@@ -264,7 +264,7 @@ priv fn promise_trial(mut b: Browser, home: str) needs { Drive } fails { Fault }
 priv fn promise_move(mut b: Browser, home: str) needs { Drive } fails { Fault } {
     b.step("A mission is a file in the repository of its bot")?
     hold_servers(mut b)?
-    b.click_for("side.missions", .Text("No missions yet"))?
+    open_missions(mut b)?
     b.fill("missions.goal", "Count the clouds")?
     b.choose("missions.bot", "Fern")?
     b.click_for("missions.start", .Page("/m/mi_"))?

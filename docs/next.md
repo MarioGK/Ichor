@@ -23,13 +23,13 @@ Decided by the owner on 2026-12-23. Twelve parts are built at the same time. Thi
 
 **Workspaces.** `Project`, `Bot`, `Thread`, `Secret`, `Routine`, `Mission` and `Playbook` have `workspace`. Empty is the first workspace. `Req.workspace` is the one the browser looks at. A new kind of document gets the field too. New things take it from their bot, project or thread, and from `q.workspace` when they have none. Lists filter by it. Part 2 adds that to what exists; every other part does it for what it adds. `wire.Turn.account` and `wire.Place.Login.account` say whose sign-ins the agent uses.
 
-**Settings.** A feature with settings has a page `/settings/<name>` and one line in `settings_tabs` in `brain/settings.blood`. Do not add entries to the menu. Part 1 owns `brain/shell.blood`, `web/noe.css` and the look of Settings.
+**Settings.** A feature with settings has a page `/settings/<name>` and one line in `settings_tabs` in `brain/settings.blood`. The page calls `settings_tabs` first thing inside its `wrap`. Do not add entries to the menu. Part 1 owns `brain/shell.blood`, `web/noe.css` and the look of Settings.
 
-**Right panel.** Its tabs are Missions, Changes, Files, Terminal and Browser. Part 1 owns the frame in `World.work_panel`. Others add one tab with one function that draws it.
+**Right panel.** Its tabs are Missions, Changes, Files, Terminal and Browser. Part 1 owns the frame in `World.work_panel`. Others add one tab with one function that draws it: a line in `panel_tabs` and one in `World.work_panel`. Links inside the panel start with `?panel=<tab>`.
 
 **Tools of Noe for models** join in `World.tools_for` and `World.use_tool`, tools that need the machine in `agent/tools.blood`.
 
-**Where code goes.** New features live in new files: `brain/<feature>.blood`, `web/<feature>.css`, `journey/steps_<feature>.blood`. Shared files such as `features.blood`, `hooks.blood`, `tools.blood`, `model.blood`, `wire.blood` and `package.blood` get only the few lines that join a feature. Give private helpers and constants names with the feature in them: a package is one namespace, so two helpers named `row` collide.
+**Where code goes.** New features live in new files: `brain/<feature>.blood`, `web/<feature>.css` (it joins the other styles by itself), `journey/steps_<feature>.blood`. Shared files such as `features.blood`, `hooks.blood`, `tools.blood`, `model.blood`, `wire.blood` and `package.blood` get only the few lines that join a feature. Give private helpers and constants names with the feature in them: a package is one namespace, so two helpers named `row` collide.
 
 **Old data stays readable.** The live database is in use. New fields need a default. Never rename or remove a stored field.
 

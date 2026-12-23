@@ -54,7 +54,10 @@ priv fn run() needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Clock, std
         client_secret: oauth.client_secret.clone(),
         terrascale: setting("NOE_TERRASCALE_URL", "http://127.0.0.1:8790"),
         age_key: setting("NOE_AGE_KEY_FILE", ""),
+        push: setting("NOE_PUSH_URL", "http://127.0.0.1:8792"),
+        github: setting("NOE_GITHUB_URL", ""),
     }
+    config.read_files()?
     let db = store.Config {
         url: config.terrascale.clone(), key: secret_file("NOE_TERRASCALE_KEY_FILE"), database: setting("NOE_DATABASE", "main"),
         folder: "${setting("NOE_DATA", "data")}/db",
@@ -66,10 +69,17 @@ priv fn run() needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Clock, std
         let loaded = World.load()?
         loaded.version = config.version.clone()
         loaded.least_disk = std.num.min((try std.num.parse_u64(setting("NOE_LEAST_DISK_GB", ""))).ok() ?? 5, 1_000_000_000) * 1_073_741_824
+        loaded.web_files = config.files.clone()
+        loaded.born = now()
+        loaded.origin = config.origin.clone()
         if !config.owner.contains("@") { std.sys.Stdio.eprintln("NOE_OWNER is not an email address, so this Noe has no owner") }
         loaded.check_owner(config.owner)
         loaded.zones = load_zones(setting("NOE_ZONEINFO", ""))
         loaded.open_vault(config.age_key)
+        loaded.open_push(config.age_key)
+        loaded.open_hooks(config.age_key)
+        loaded.fill_search()
+        loaded.count_costs()
         loaded.know_servers(secret_file("NOE_SERVERS_FILE"))
         let world: std.sync.Shared<std.sync.Mutex<World>> = std.sync.Shared.new_mutex<World>(move loaded)
         defer std.sync.Shared.release_mutex(move world)
@@ -81,9 +91,13 @@ priv fn run() needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Clock, std
             let painter = fork { paint(world, stop) }
             let saver = fork { save(world, stop) }
             let clock = fork { watch_clock(world, stop) }
+            let pusher = fork { send_pushes(world, config, stop) }
+            let asker = fork { ask_github(world, stop, config.github) }
             defer painter.join_ok()
             defer saver.join_ok()
             defer clock.join_ok()
+            defer pusher.join_ok()
+            defer asker.join_ok()
             defer stop.store(true, .Relaxed)
             provide { Web(world, config), Clockwork(signals), http.WorkerLane.None, http.PipeLane.None } {
                 http.serve_exchange(config.port, http.ServeOptions { tick_ms: .Some(15), drain_ms: 1000, config: http.Config { max_body: 75_497_472 } })?

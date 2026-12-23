@@ -90,7 +90,7 @@ scout/
 - **Secrets never enter it.** Before each commit Noe replaces every value of the vault, and every key with a known form, by its name. A new key is offered for the vault with one click. The same happens when a person pastes a key into a message, before a model sees it.
 - **Tidy-up at night.** After a day with new threads, a run without the tools of Noe merges duplicates, shortens the index, moves details into topics and puts what is over into the archive. It works on a branch and opens a *memory review*.
 - **Memory review.** The page shows each change with the reason and the thread behind it. You accept, edit or reject each file. Undo is a revert commit. The bot continues with its old memory until you decide.
-- **Fork a bot.** A fork is a branch with its own worktree. Give both the same task on the page Compare. Their results, time and tokens stand side by side. The changes of the fork can be taken over there, all at once.
+- **Fork a bot.** A fork is a branch with its own worktree. Give both the same task on the page Compare. Their results, time, tokens and cost stand side by side. The changes of the fork can be taken over there, all at once.
 - **Where it is stored.** Only on beta. A mirror is not built. The first candidate is Cloudflare Artifacts. Its limits are 1 GB per repository, 64 MiB per push and 32 MiB per file. [TanStack Source](https://source.tanstack.com) is the second candidate, for project code with pull requests and webhooks. It has a waiting list.
 
 Until a mirror exists, a broken disk on beta loses the bots. It has 190 GB free. A server with less than 5 GB free takes no new work and says so on the page of servers. What runs goes on.
@@ -106,7 +106,7 @@ Missions become the center of Noe. Today a mission is a checklist. It becomes a 
 - what "done" means, as a check that a machine or another agent can make
 - an owner: an agent, another bot, or you
 - its threads, commits, pull requests and files
-- its evidence, attempts, time and output tokens
+- its evidence, attempts, time and cost
 
 **States**
 
@@ -125,7 +125,7 @@ Missions become the center of Noe. Today a mission is a checklist. It becomes a 
 **What makes it better than a checklist**
 
 - *Map and list.* The map shows what blocks what, and what is slow. The list is for phones.
-- *Budget.* A mission can have a limit in output tokens. At 80% the bot reports, at 100% it stops starting tasks.
+- *Budget.* A mission can have a limit in money or output tokens. At 80% the bot reports, at 100% it stops starting tasks.
 - *Take over.* Give a running thread to a mission, or give a mission to another bot. What runs goes on, and the new bot leads from there.
 - *Playbooks.* Save a finished mission as a template. The bot fills in the new names and keeps what worked.
 - *Replay.* A timeline of every state, question and result, to see why something took long.

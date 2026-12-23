@@ -1,0 +1,407 @@
+/// The files of a thread or bot in the browser: looking at them, new ones, renaming, moving, copying, deleting and bringing
+/// back. The panel of a thread and the pages of a bot use the same parts. Every answer goes to the window that asked.
+namespace brain
+
+/// Whose files: `t` for a thread, `b` for a bot, and `f` for one attachment.
+pub struct Shelf { pub kind: str, pub id: str }
+
+/// Where files are. `size` is only known for an attachment, and `sent` says that it is part of a message and stays as it is.
+pub struct FilePlace { pub host: str, pub place: wire.Place, pub path: str, pub size: u64 = 0, pub sent: bool = false }
+
+pub fn World.spot_of(w: World, s: Shelf, path: str) -> Option<FilePlace> {
+    match s.kind {
+        "t" => {
+            let t = w.threads.rows.get_cloned(s.id)?
+            if t.host.is_empty() { return .None }
+            .Some(FilePlace { host: t.host.clone(), place: w.place_of(t, if t.branch.is_empty() { "noe/${t.id}" } else { t.branch.clone() }), path: path.clone() })
+        }
+        "b" => {
+            let b = w.bots.rows.get_cloned(s.id)?
+            .Some(FilePlace { host: b.host.clone(), place: home_place(b), path: path.clone() })
+        }
+        "f" => {
+            let f = w.files.rows.get_cloned(s.id)?
+            if f.host.is_empty() { return .None }
+            .Some(FilePlace { host: f.host.clone(), place: .Beside { thread: f.thread.clone() }, path: "${f.id}/${f.name}", size: f.size, sent: f.sent })
+        }
+        _ => .None
+    }
+}
+
+priv fn Shelf.act(s: Shelf, what: str, path: str) -> str { "/shelf/${s.kind}/${s.id}/$what?path=${encoded(path)}" }
+/// Where the browser gets the bytes of a file.
+pub fn Shelf.raw(s: Shelf, path: str) -> str { "/raw/${s.kind}/${s.id}?path=${encoded(path)}" }
+/// The address of a page about a path: `list`, `view`, `read`, `edit`, `manage` or `search`.
+pub fn Shelf.page(s: Shelf, mode: str, path: str) -> str {
+    if s.kind != "b" { return "/t/${s.id}?panel=files&mode=$mode&path=${encoded(path)}" }
+    file_url(s.id, match mode { "edit" => "edit", "manage" => "manage", _ => "files" }, path)
+}
+
+priv fn folder_of_path(path: str) -> str { std.path.parent(path) ?? "" }
+priv fn joined(folder: str, name: str) -> str { if folder.is_empty() || name.is_empty() { name.clone() } else { "$folder/$name" } }
+
+/// What a form asks of a server, and what the answer needs to know.
+pub struct ShelfChange {
+    pub what: str,
+    pub shelf: Shelf,
+    pub path: str,
+    /// The new path.
+    pub to: str = "",
+    pub mode: str = "",
+    pub line: u64 = 0,
+    /// Files are saved without the button.
+    pub auto: bool = false,
+    pub ask: wire.Question,
+}
+
+pub fn World.shelf_change(w: World, q: Req, path: str) -> Option<ShelfChange> {
+    let c = ShelfChange { what: q.at(3), shelf: Shelf { kind: q.at(1), id: q.at(2) }, path: path.clone(), ask: .List { path: path.clone() } }
+    match c.what {
+        "look" => {
+            c.mode = q.asked("mode")
+            c.line = std.num.parse_u64(q.asked("line")) ?? 0
+            c.auto = w.setting().autosave
+            // Somebody who names a line wants to see that line.
+            if c.mode == "view" && c.line > 0 && kind_of_file(path).is_text() { c.mode = "read" }
+            c.ask = match c.mode {
+                "list" => .List { path: path.clone() }
+                "search" => .Search { text: path.clone() }
+                "read" | "edit" => .Read { path: path.clone() }
+                _ => if kind_of_file(path).needs_text() { .Read { path: path.clone() } } else { .Files { work: .Peek { path: path.clone() } } }
+            }
+        }
+        _ => {
+            // Attachments are what somebody sent. They can be read and not changed.
+            if c.shelf.kind == "f" { return .None }
+            match c.what {
+                "save" => {
+                    let text = q.field("text").replace("\r\n", "\n")
+                    // A file with the line ends of Windows keeps them.
+                    if q.field("ends") == "crlf" { text = text.replace("\n", "\r\n") }
+                    c.ask = .Write { path: path.clone(), text, was: q.field("was") }
+                }
+                "file" | "folder" => {
+                    c.to = joined(path, q.field("name").trim())
+                    c.ask = .Files { work: .Make { path: c.to.clone(), folder: c.what == "folder" } }
+                }
+                "move" | "copy" => {
+                    c.to = q.field("to").trim()
+                    c.ask = .Files { work: .Move { path: path.clone(), to: c.to.clone(), copy: c.what == "copy" } }
+                }
+                "drop" => c.ask = .Files { work: .Drop { path: path.clone() } }
+                "back" => c.ask = .Files { work: .Back { path: path.clone(), key: q.asked("key") } }
+                _ => return .None
+            }
+        }
+    }
+    .Some(c)
+}
+
+/// The files of a bot live in Git, so every change is a commit.
+pub fn World.shelf_changed(mut w: World, c: ShelfChange) needs { std.sys.Clock, std.sys.Random } {
+    if c.shelf.kind != "b" { return }
+    let (word, past) = match c.what {
+        "file" | "folder" => ("Add ${c.to}", "Added ${c.to}.")
+        "move" => ("Move ${c.path} to ${c.to}", "Moved ${c.path} to ${c.to}.")
+        "copy" => ("Copy ${c.path} to ${c.to}", "Copied ${c.path} to ${c.to}.")
+        "drop" => ("Delete ${c.path}", "Deleted ${c.path}.")
+        "back" => ("Bring back ${c.path}", "${c.path} is back.")
+        _ => return
+    }
+    w.commit_shelf(c.shelf.id, "$word in Noe", past)
+}
+
+pub fn World.commit_shelf(mut w: World, bot: str, message: str, note: str) needs { std.sys.Clock, std.sys.Random } {
+    if w.bots.rows.get_cloned(bot) is .Some(b) { w.look(b.host, home_place(b), .Commit { message: message.clone() }, "bot-shelf:$bot:$note") }
+}
+
+/// The answer for the window: parts of its page, by id.
+pub fn shelf_result(c: ShelfChange, a: Answer) -> str {
+    let h = http.HtmlBuf.new()
+    let s = c.shelf
+    if c.what == "look" { draw_look(mut h, c, a) }
+    else if c.what == "save" {
+        kit.open(mut h, "span", [("id", "shelf-saved"), ("role", "status"), ("class", if a.error.is_empty() { "muted" } else { "wrong" })])
+        h.text(if a.error.is_empty() { "Saved." } else { a.error.clone() })
+        kit.close(mut h, "span")
+        // From now on this text is the one to compare with. An agent of an older version does not say it.
+        if a.error.is_empty() && a.text.len() == 64 { draw_was(mut h, a.text) }
+    } else if !a.error.is_empty() { kit.elem(mut h, "span", [("id", "wrong-shelf"), ("class", "wrong"), ("role", "alert")], a.error) }
+    else if c.what == "drop" {
+        kit.open(mut h, "div", [("id", "shelf-work"), ("class", "stack")])
+        kit.say(mut h, "", "Deleted ${c.path}.")
+        kit.div(mut h, "line")
+        kit.button(mut h, "shelf.undo", "Undo", "undo", .Plain, .Post("${s.act("back", c.path)}&key=${encoded(a.text)}"))
+        kit.button(mut h, "shelf.folder", "Back to the folder", "folder", .Ghost, .Go(s.page("list", folder_of_path(c.path))))
+        kit.end(mut h)
+        kit.say(mut h, "muted small", "It can be brought back for a day.")
+        h.raw("<span id=\"wrong-shelf\" class=\"wrong\" role=\"alert\"></span>")
+        kit.end(mut h)
+    } else {
+        let url = match c.what {
+            "file" => s.page("edit", c.to)
+            "folder" => s.page("list", c.to)
+            "back" => s.page("view", c.path)
+            _ => s.page("view", c.to)
+        }
+        shelf_go(mut h, url)
+    }
+    h.finish().into_str()
+}
+
+priv fn shelf_go(mut h: http.HtmlBuf, url: str) { kit.elem(mut h, "div", [("id", "shelf-go"), ("data-init", "location.assign(${std.json.encode(url)})")], "") }
+priv fn draw_was(mut h: http.HtmlBuf, was: str) {
+    h.raw("<div id=\"shelf-was\">")
+    hidden(mut h, "was", was)
+    kit.end(mut h)
+}
+
+/// The files panel of a thread. It opens empty and asks the server.
+pub fn file_panel(mut h: http.HtmlBuf, id: str, q: Req) {
+    let s = Shelf { kind: "t", id: id.clone() }
+    let sent = q.asked("file")
+    let path = q.asked("path")
+    // An address may select a view, never a change.
+    let mode = match q.asked("mode") { "view" | "read" | "edit" | "search" | "manage" => q.asked("mode"), _ => "list" }
+    h.raw("<form class=\"line\" method=\"get\">")
+    hidden(mut h, "panel", "files")
+    hidden(mut h, "mode", "search")
+    kit.open(mut h, "input", [("name", "path"), ("required", ""), ("data-c", "files.search"), ("aria-label", "Search files"), ("placeholder", "Search files"), ("value", if mode == "search" { path.clone() } else { "" })])
+    kit.button(mut h, "files.find", "Search", "search", .Icon, .Submit)
+    h.raw("</form>")
+    if !sent.is_empty() {
+        shelf_view(mut h, Shelf { kind: "f", id: sent }, "view", "", 0)
+        return
+    }
+    if mode == "search" || !path.is_empty() { draw_crumbs(mut h, s, if mode == "search" { "" } else { path }) }
+    if mode == "manage" {
+        shelf_manage(mut h, s, path, q.asked("folder") == "1")
+        return
+    }
+    if mode == "list" { shelf_tools(mut h, s, path) }
+    shelf_view(mut h, s, mode, path, std.num.parse_u64(q.asked("line")) ?? 0)
+}
+
+/// A place that asks the server when the page opens, and again on `refresh`.
+priv fn shelf_view(mut h: http.HtmlBuf, s: Shelf, mode: str, path: str, line: u64) {
+    let look = "@post(${std.json.encode("${s.act("look", path)}&mode=$mode&line=$line")})"
+    kit.open(mut h, "div", [("data-init", look.clone()), ("data-on:refresh", look), ("data-shelf", "")])
+    h.raw("<div id=\"shelf-go\"></div><div id=\"shelf-view\">Loading…</div>")
+    kit.end(mut h)
+}
+
+priv fn draw_crumbs(mut h: http.HtmlBuf, s: Shelf, path: str) {
+    kit.div(mut h, "crumbs")
+    kit.elem(mut h, "a", [("href", s.page("list", "")), ("data-c", "files.root")], "Root")
+    let so_far = ""
+    let parts = path.split("/")
+    for i in 0..parts.len() {
+        if parts[i].is_empty() { continue }
+        so_far = if so_far.is_empty() && !path.starts_with("/") { parts[i].clone() } else { "$so_far/${parts[i]}" }
+        h.raw("<span class=\"muted\">/</span>")
+        // The last part is what the page shows.
+        if i + 1 == parts.len() { kit.elem(mut h, "span", [], parts[i]) }
+        else { kit.elem(mut h, "a", [("href", s.page("list", so_far)), ("data-c", "files.up")], parts[i]) }
+    }
+    kit.end(mut h)
+}
+
+/// New files, uploads and the download of a folder.
+pub fn shelf_tools(mut h: http.HtmlBuf, s: Shelf, path: str) {
+    kit.div(mut h, "line")
+    kit.button(mut h, "shelf.new", "New", "plus", .Plain, .Show("shelf-new"))
+    kit.open(mut h, "input", [("hidden", ""), ("type", "file"), ("multiple", ""), ("id", "shelf-files"), ("data-put", "/put/${s.kind}/${s.id}?path="), ("data-folder", path.clone())])
+    kit.button(mut h, "shelf.upload", "Upload", "send", .Plain, .Here("document.getElementById('shelf-files').click()"))
+    kit.button(mut h, "shelf.pack", "Download this folder", "down", .Icon, .Go("${s.raw(path)}&pack=1"))
+    kit.end(mut h)
+    h.raw("<div id=\"uploads\" class=\"stack\" role=\"status\" data-ignore-morph></div>")
+    kit.dialog(mut h, "shelf-new", "New file or folder")
+    post_form(mut h, s.act("file", path))
+    kit.open(mut h, "input", [("name", "name"), ("required", ""), ("data-c", "shelf.name"), ("aria-label", "Name"), ("placeholder", "Name, such as notes.md"), ("autocomplete", "off")])
+    h.raw("<span id=\"wrong-shelf\" class=\"wrong\" role=\"alert\"></span>")
+    kit.div(mut h, "line")
+    kit.button(mut h, "shelf.make-file", "Make file", "file", .Main, .Submit)
+    kit.button(mut h, "shelf.make-folder", "Make folder", "folder", .Plain, .Here("@post(${std.json.encode(s.act("folder", path))}, {contentType: 'form'})"))
+    kit.end(mut h)
+    h.raw("</form>")
+    kit.end(mut h)
+}
+
+/// Everything that can be done with one file or folder.
+pub fn shelf_manage(mut h: http.HtmlBuf, s: Shelf, path: str, folder: bool) {
+    h.raw("<div id=\"shelf-go\"></div>")
+    kit.open(mut h, "div", [("id", "shelf-work"), ("class", "stack")])
+    post_form(mut h, s.act("move", path))
+    kit.open(mut h, "label", [("class", "field")])
+    kit.elem(mut h, "span", [("class", "label")], "Folder and name")
+    kit.open(mut h, "input", [("name", "to"), ("required", ""), ("data-c", "shelf.to"), ("autocomplete", "off"), ("spellcheck", "false"), ("value", path.clone())])
+    h.raw("</label><span id=\"wrong-shelf\" class=\"wrong\" role=\"alert\"></span>")
+    kit.div(mut h, "line")
+    kit.button(mut h, "shelf.move", "Rename or move", "", .Main, .Submit)
+    kit.button(mut h, "shelf.copy", "Copy to this name", "", .Plain, .Here("@post(${std.json.encode(s.act("copy", path))}, {contentType: 'form'})"))
+    kit.end(mut h)
+    h.raw("</form>")
+    kit.div(mut h, "line")
+    kit.button(mut h, "shelf.download", "Download", "down", .Plain, .Go("${s.raw(path)}&${if folder { "pack=1" } else { "download=1" }}"))
+    kit.button(mut h, "shelf.drop", "Delete", "trash", .Danger, .Sure { url: s.act("drop", path), question: if folder { "Delete the folder $path and everything in it?" } else { "Delete $path?" } })
+    kit.end(mut h)
+    kit.end(mut h)
+}
+
+/// Download and the page above, beside the name of a file.
+pub fn shelf_links(mut h: http.HtmlBuf, s: Shelf, path: str) {
+    kit.button(mut h, "files.download", "Download", "down", .Icon, .Go("${s.raw(path)}&download=1"))
+    if s.kind != "f" { kit.button(mut h, "files.more", "Rename, move, copy or delete", "more", .Icon, .Go(s.page("manage", path))) }
+}
+
+priv fn draw_look(mut h: http.HtmlBuf, c: ShelfChange, a: Answer) {
+    let s = c.shelf
+    let path = c.path
+    // The name of the path was one of a folder.
+    let info = if c.mode == "view" && !kind_of_file(path).needs_text() && a.error.is_empty() { std.json.decode<wire.FileInfo>(a.text) ?? wire.FileInfo {} } else { wire.FileInfo {} }
+    if s.kind != "f" && (info.folder || ((c.mode == "view" || c.mode == "read") && a.error == "This is not a file.")) {
+        shelf_go(mut h, s.page("list", path))
+        return
+    }
+    kit.open(mut h, "div", [("id", "shelf-view"), ("class", "stack")])
+    match c.mode {
+        "list" => if a.error.is_empty() { draw_rows(mut h, s, path, a.text) } else { kit.say(mut h, "wrong", a.error) }
+        "search" => {
+            if !a.error.is_empty() { kit.say(mut h, "wrong", a.error) }
+            else {
+                let hits = std.json.decode<Vec<wire.Hit>>(a.text) ?? []
+                if hits.is_empty() { kit.say(mut h, "muted", "No matches") }
+                for hit in hits {
+                    let url = if hit.line > 0 { "${s.page("read", hit.path)}&line=${hit.line}" } else { s.page("view", hit.path) }
+                    kit.button(mut h, "files.hit", if hit.line > 0 { "${hit.path}:${hit.line} ${hit.text}" } else { hit.path.clone() }, "", .Item, .Go(url))
+                }
+            }
+        }
+        _ => draw_one(mut h, c, a, info.size)
+    }
+    kit.end(mut h)
+}
+
+priv fn draw_rows(mut h: http.HtmlBuf, s: Shelf, path: str, text: str) {
+    let entries = std.json.decode<Vec<wire.Entry>>(text) ?? []
+    if entries.is_empty() { kit.say(mut h, "muted", "This folder is empty. Drop files here, or make a new one.") }
+    for f in entries {
+        let full = joined(path, f.name)
+        kit.div(mut h, "line file-row")
+        kit.button(mut h, "files.open", f.name, if f.folder { "folder" } else { "file" }, .Item, .Go(s.page(if f.folder { "list" } else { "view" }, full)))
+        if !f.folder { kit.elem(mut h, "span", [("class", "muted small num")], bytes_text(f.size)) }
+        kit.button(mut h, "files.more", "Rename, move, copy or delete", "more", .Icon, .Go("${s.page("manage", full)}${if f.folder { "&folder=1" } else { "" }}"))
+        kit.end(mut h)
+    }
+}
+
+/// One file with its views.
+priv fn draw_one(mut h: http.HtmlBuf, c: ShelfChange, a: Answer, size: u64) {
+    let s = c.shelf
+    let name = file_name_of(c.path)
+    let kind = kind_of_file(c.path)
+    kit.div(mut h, "line")
+    if s.kind == "f" { kit.elem(mut h, "b", [("class", "grow")], name) }
+    else if kind.is_text() {
+        let tabs: Vec<(str, str)> = []
+        if kind != .Text { tabs.push(("Preview", s.page("view", c.path))) }
+        tabs.push(("Code", s.page("read", c.path)))
+        tabs.push(("Edit", s.page("edit", c.path)))
+        kit.tabs(mut h, "files", tabs, if c.mode == "edit" { "Edit" } else if c.mode == "read" || kind == .Text { "Code" } else { "Preview" })
+        h.raw("<span class=\"grow\"></span>")
+    } else { kit.elem(mut h, "span", [("class", "grow muted small")], bytes_text(size)) }
+    shelf_links(mut h, s, if s.kind == "f" { "" } else { c.path })
+    kit.end(mut h)
+    if !a.error.is_empty() {
+        kit.empty(mut h, "This cannot be shown", a.error)
+        return
+    }
+    if c.mode == "edit" {
+        draw_edit(mut h, c, a.text)
+        return
+    }
+    if c.mode == "read" || kind.needs_text() {
+        let links = if s.kind == "t" { kit.FileLinks { page: s.page("view", ""), raw: s.raw(""), folder: folder_of_path(c.path) } } else { kit.FileLinks {} }
+        draw_text(mut h, c.path, a.text, c.mode == "read", c.line, links)
+    } else { draw_viewer(mut h, s.raw(if s.kind == "f" { "" } else { c.path }), c.path, size) }
+}
+
+/// The editor stays as it is when saving fails, so no text is lost. `web/files.js` sends one save at a time.
+priv fn draw_edit(mut h: http.HtmlBuf, c: ShelfChange, text: str) {
+    let attrs: Vec<(str, str)> = [("class", "form"), ("data-edit", ""), ("data-on:submit__prevent", "@post(${std.json.encode(c.shelf.act("save", c.path))}, {contentType: 'form'})")]
+    if c.auto { attrs.push(("data-autosave", "")) }
+    kit.open(mut h, "form", attrs)
+    draw_was(mut h, sha256(text))
+    if text.contains("\r\n") { hidden(mut h, "ends", "crlf") }
+    kit.open(mut h, "textarea", [("name", "text"), ("data-c", "files.text"), ("aria-label", c.path.clone()), ("rows", "22"), ("spellcheck", "false")])
+    // HTML drops the first line break of a text area.
+    h.raw("\n")
+    h.text(text)
+    kit.close(mut h, "textarea")
+    kit.div(mut h, "form-foot")
+    kit.elem(mut h, "span", [("id", "shelf-saved"), ("role", "status"), ("class", "muted")], if c.auto { "Saves by itself." } else { "" })
+    kit.button(mut h, "files.save", "Save", "", .Main, .Submit)
+    kit.end(mut h)
+    h.raw("</form>")
+}
+
+/// What a model wrote. Its links to files open them in the panel.
+pub fn World.draw_answer(w: World, mut h: http.HtmlBuf, i: Item) {
+    let s = Shelf { kind: "t", id: i.thread.clone() }
+    let here = match w.threads.find(i.thread) { .Some(t) => !t.host.is_empty(), .None => false }
+    kit.markdown_files(mut h, i.text, if here { kit.FileLinks { page: s.page("view", ""), raw: s.raw("") } } else { kit.FileLinks {} })
+}
+
+/// Names for `@` in the composer. This goes through the page of the thread like every other part of it.
+pub fn World.files_act(mut w: World, q: Req) -> Reply needs { Change } {
+    let id = q.at(1)
+    let path = q.asked("path")
+    let .Some(s) = w.spot_of(Shelf { kind: "t", id: id.clone() }, path) else { return .Missing }
+    if q.asked("mode") != "mention" { return .Missing }
+    w.look(s.host, s.place.clone(), .List { path: path.clone() }, "file:$id:mention:$path")
+    .Done
+}
+
+pub fn World.draw_file(w: World, part: str) -> Option<Drawn> {
+    let a = w.seen.get_view(part)?
+    let id = part.split(":").get_cloned(1)?
+    let start = "file:$id:mention:"
+    if !part.starts_with(start) { return .None }
+    let path = part[start.len()..part.len()].clone()
+    let h = http.HtmlBuf.new()
+    kit.open(mut h, "div", [("id", "mentions"), ("class", "stack")])
+    if !a.error.is_empty() { kit.say(mut h, "wrong", a.error) }
+    for f in std.json.decode<Vec<wire.Entry>>(a.text) ?? [] {
+        let full = joined(path, f.name)
+        kit.elem(mut h, "button", [("type", "button"), ("class", "item"), ("data-c", "composer.file"), ("data-path", if f.folder { "$full/" } else { full.clone() })], f.name)
+    }
+    kit.end(mut h)
+    .Some(Drawn { topic: "thread:$id", html: h.finish() })
+}
+
+// The settings
+
+@derive(kit.Form)
+pub struct FileSettings {
+    @kit.Form(label: "Save files by themselves", hint: "After a pause of a second and a half, in the files panel of a thread. The files of a bot are saved with the button, because each save there is a commit.") pub autosave: bool = false,
+}
+
+pub fn World.file_settings_page(w: World) -> Page {
+    let h = http.HtmlBuf.new()
+    bar(mut h, "Settings")
+    kit.end(mut h)
+    h.raw("<div class=\"scroll\"><div class=\"wrap work\">")
+    settings_tabs(mut h, "Files")
+    kit.card(mut h, "Files", "")
+    kit.form(mut h, "file-settings", "/settings/files", FileSettings { autosave: w.setting().autosave }, "Save")
+    h.raw("</div></div></div>")
+    Page { title: "Files", main: h.finish() }
+}
+
+pub fn World.file_settings_act(mut w: World, q: Req) -> Reply needs { Change } {
+    let form = try { FileSettings.read(q.sent)? } catch { kit.Wrong { message, .. } => return .Wrong { form: "file-settings", message } }
+    let s = w.setting()
+    s.autosave = form.autosave
+    w.settings.put(move s)
+    .Say("Settings saved.")
+}

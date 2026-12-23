@@ -1,0 +1,21 @@
+/* Notifications and the activity feed. */
+.btn.activity-mark { padding: 0 9px; gap: 5px; }
+.activity-mark .num { color: var(--busy); font-size: 12px; }
+.side-pair { display: flex; align-items: center; }
+.side-pair > .item { flex: 1; min-width: 0; }
+.list > .activity-row { align-items: flex-start; }
+.activity-row > .dot { margin-top: 8px; }
+.activity-row:not(.fresh) > .dot { opacity: .45; }
+.activity-title { font-weight: 500; padding-block: 2px; }
+.activity-row.fresh .activity-title { font-weight: 600; }
+.activity-text { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.activity-row .small .link { padding-block: 3px; }
+/* `notify.js` writes on the root what this browser can do. */
+.notify-device [data-when], .notify-install { display: none; }
+[data-notify="off"] [data-when="off"], [data-notify="on"] [data-when="on"], [data-notify="denied"] [data-when="denied"],
+[data-notify="iphone"] [data-when="iphone"], [data-notify="unsupported"] [data-when="unsupported"] { display: flex; }
+[data-installable] .notify-install { display: block; }
+#notify-said:empty, #devices:empty { display: none; }
+.notify-row[data-here] .grow > :first-child::after { content: " · this device"; color: var(--muted); }
+.work .notify-choices select.quiet { max-width: min(260px, 60%); border-color: var(--line-strong); }
+.notify-choices .line { flex-wrap: nowrap; }

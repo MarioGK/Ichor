@@ -186,8 +186,8 @@ pub fn World.offer_found(mut w: World, t: Thread, turn: str, found: Vec<wire.Fou
         i.text = text
         i.input = input
         i.output = output
-        w.items.put(move i)
-        w.touch("item:$id")
+        // The search has the words of the old text, and it only shows what the new one still has.
+        w.add_item(move i)
     }
     w.touch("turn:$turn")
     for f in found {

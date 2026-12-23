@@ -1,0 +1,284 @@
+/// Search in all messages, and what tokens cost: threads, missions, prices and the page of the usage.
+namespace journey
+
+/// Its first line becomes the title, so words of the second one are only in the message.
+priv const CARGO: str = "Cargo for São Tomé: coffee and açaí on the first ship.\n\nTwo crates of lamps follow."
+priv const FERRY: str = "The coffee arrives on Friday with the ferry."
+priv const NOTHING: str = "Nothing found"
+
+pub fn search_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
+    b.step("Write two threads that wait for a server")?
+    b.enter(w)?
+    pause_worker(mut b, w, "Resume")?
+    b.open("${w.origin}/p")?
+    b.fill("project.name", "Harbor")?
+    b.fill("project.url", w.folder)?
+    b.click_for("project.save", .Page("/p/pr_"))?
+    b.fill("composer.text", CARGO)?
+    b.click_for("composer.send", .Page("/t/th_"))?
+    b.see("São Tomé", "#turns .mine")?
+    let cargo = b.where()?
+    b.open(w.origin)?
+    b.fill("composer.text", FERRY)?
+    b.click_for("composer.send", .Page("/t/th_"))?
+    b.see("ferry", "#turns .mine")?
+    let ferry = b.where()?
+
+    find_message(mut b, w, cargo)?
+    filter_messages(mut b, w)?
+    find_in_lists(mut b, w)?
+    mission_money(mut b, w)?
+    set_prices(mut b, w)?
+
+    // They have the default model, so they must never start.
+    b.step("Threads that never ran have no tokens")?
+    for thread in [ferry, cargo] {
+        b.open(thread)?
+        b.click_for("thread.stop", .Gone("Waiting for a server"))?
+    }
+    open_usage(mut b)?
+    b.see("No tokens yet.", "#thread-usage")?
+    b.click_for("thread-usage.close", .Gone("No tokens yet."))?
+
+    real_turns(mut b, w, w.model(.Claude)?)?
+}
+
+/// Stops or starts new turns on the server for work, and waits until its button says `then`.
+priv fn pause_worker(mut b: Browser, w: World, then: str) needs { Drive } fails { Fault } {
+    b.open("${w.origin}/fleet")?
+    b.wait_for("both agents connected", "document.querySelectorAll('#fleet [title=Connected]').length === 2")?
+    b.pick("fleet.pause", "Work server", .Sends("/pause"))?
+    b.wait_for("the button of the server to say $then", "[...document.querySelectorAll('#fleet .line')].some(e => e.innerText.includes('Work server') && e.innerText.includes('$then'))")?
+}
+
+/// How many results the page shows.
+priv fn hits_are(mut b: Browser, n: u64) needs { Drive } fails { Fault } {
+    b.wait_for("$n results", "document.querySelectorAll('[data-c=\"search.hit\"]').length === $n")?
+}
+
+/// The message that the address names is marked and inside the window.
+priv fn is_marked(mut b: Browser) needs { Drive } fails { Fault } {
+    b.wait_for("the message to be marked and in view", """
+        (e => {
+          if (!e || getComputedStyle(e).outlineStyle !== 'solid') return false
+          const r = e.getBoundingClientRect()
+          return r.bottom > 0 && r.top < innerHeight
+        })(document.querySelector(location.hash || 'none'))
+        """)?
+}
+
+priv fn find_message(mut b: Browser, w: World, cargo: str) needs { Drive } fails { Fault } {
+    b.step("Find a message without its accents and open the thread there")?
+    b.open("${w.origin}/search")?
+    b.see("Search everything that was said")?
+    b.look("search-empty")?
+    b.fill("search.text", "TOME sao")?
+    b.click_for("search.go", .Page("q=TOME"))?
+    hits_are(mut b, 2)?
+    b.wait_for("the words are marked as they were written", "[...document.querySelectorAll('.hit p mark')].map(e => e.textContent).join(' ') === 'São Tomé'")?
+    b.look("search")?
+    b.wait_for("the message has a place in its thread", "[...document.querySelectorAll('.hit')].some(e => e.querySelector('p') && e.href.includes('?at=it_') && e.hash.startsWith('#i-it_'))")?
+    b.open("${w.origin}/search?q=crates")?
+    hits_are(mut b, 1)?
+    b.click_for("search.hit", .Page(cargo.clone()))?
+    is_marked(mut b)?
+    b.look("search-found")?
+}
+
+priv fn filter_messages(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    b.step("Every filter changes the results")?
+    b.open("${w.origin}/search?q=coffee")?
+    // Both titles are the beginning of the message.
+    hits_are(mut b, 4)?
+    b.choose("search.author", "person")?
+    b.click_for("search.go", .Page("author=person"))?
+    hits_are(mut b, 2)?
+    b.choose("search.project", "Harbor")?
+    b.click_for("search.go", .Page("project=pr_"))?
+    hits_are(mut b, 1)?
+    b.see("Harbor", "#hits")?
+    b.choose("search.state", "settled")?
+    b.click_for("search.go", .Page("state=settled"))?
+    b.see(NOTHING)?
+    b.look("search-nothing")?
+    b.choose("search.state", "working")?
+    b.choose("search.time", "7")?
+    b.choose("search.sort", "best")?
+    b.click("search.work")?
+    b.click_for("search.go", .Page("work=on"))?
+    hits_are(mut b, 1)?
+    b.fill("search.branch", "no-such-branch")?
+    b.click_for("search.go", .Page("branch=no-such-branch"))?
+    b.see(NOTHING)?
+
+    b.step("Show more results")?
+    b.open("${w.origin}/search?q=coffee&n=1")?
+    hits_are(mut b, 1)?
+    b.click_for("search.more", .Page("n=40"))?
+    hits_are(mut b, 4)?
+}
+
+priv fn find_in_lists(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    b.step("The palette finds messages too")?
+    b.click_for("palette.open", .Text("Find or open"))?
+    b.fill("palette.search", "crates")?
+    b.see("crates of lamps", "palette.message")?
+    b.look("search-palette")?
+    b.pick("palette.message", "Cargo", .Page("?at=it_"))?
+    is_marked(mut b)?
+    b.click_for("palette.open", .Text("Find or open"))?
+    b.fill("palette.search", "ferry")?
+    b.see("ferry", "palette.message")?
+    b.click_for("palette.all", .Page("/search?q=ferry"))?
+    b.see("ferry", "#hits")?
+
+    b.step("The page of threads finds words inside of messages")?
+    b.open("${w.origin}/t")?
+    b.fill("threads.search", "ACAI crates")?
+    b.click_for("threads.filter", .Page("q=ACAI"))?
+    b.wait_for("only the thread with the cargo", "document.querySelectorAll('[data-c=\"threads.open\"]').length === 1")?
+    b.see("Cargo", "threads.open")?
+    b.click_for("threads.everywhere", .Page("/search"))?
+}
+
+priv fn mission_money(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    b.step("Limit what a mission may cost")?
+    b.open("${w.origin}/m")?
+    b.fill("missions.goal", "Paint the harbor")?
+    b.click_for("missions.start", .Page("/m/mi_"))?
+    b.click_for("mission.menu", .Text("Give up"))?
+    b.click_for("mission.open-budget", .Text("US dollars"))?
+    b.fill("mission.budget.money", "a lot")?
+    b.click_for("mission.budget.save", .Text("Write the dollars as a number"))?
+    b.look("mission-money")?
+    b.fill("mission.budget.money", "2.50")?
+    b.click_for("mission.budget.save", .Gone("US dollars"))?
+    b.see("$$0 of $$2.50", "#mission-head")?
+    b.click_for("mission.menu", .Text("Give up"))?
+    b.click_and_answer("mission.stop", true, .Text("Given up"))?
+}
+
+priv fn set_prices(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    b.step("Usage says what the sums mean, for one workspace and for all")?
+    b.open("${w.origin}/settings/usage")?
+    b.see("With a subscription you do not pay this.")?
+    b.see("What is left of the plans")?
+    b.look("usage-empty")?
+    b.click_for("usage.all-workspaces", .Page("all=1"))?
+    b.wait_for("two charts of 30 days", "[...document.querySelectorAll('svg.chart')].every(e => e.querySelectorAll('g').length === 30) && document.querySelectorAll('svg.chart').length === 2")?
+    b.click("usage.this-workspace")?
+    b.wait_for("the page of one workspace", "location.search === '' && document.querySelector('[data-c=\"usage.this-workspace\"]').getAttribute('aria-current') === 'page'")?
+
+    b.step("Set the price of a model and take it away")?
+    b.click("price.list")?
+    b.see("claude-opus-5-6", ".day-table")?
+    b.look("prices")?
+    b.click_for("price.open", .Text("Save price"))?
+    b.fill("price.model", "Harbor-1")?
+    b.fill("price.input", "cheap")?
+    b.fill("price.cached", "0.05")?
+    b.fill("price.output", "4.5")?
+    b.click_for("price.save", .Text("Write the input as a number"))?
+    b.look("price-form")?
+    b.fill("price.input", "1,25")?
+    b.click_for("price.save", .Text("harbor-1"))?
+    b.see("$$1.25 · $$0.050 · $$4.50")?
+    b.click_for("price.remove", .Gone("harbor-1"))?
+}
+
+priv fn open_usage(mut b: Browser) needs { Drive } fails { Fault } {
+    b.click_for("thread.menu", .Text("Fork from here"))?
+    b.click("thread.usage")?
+    b.wait_for("the dialog with the usage", "document.querySelector('#thread-usage:popover-open')")?
+}
+
+/// What only a real turn can show: tokens of every kind, their price, and a bot that searches.
+priv fn real_turns(mut b: Browser, w: World, model: str) needs { Drive } fails { Fault } {
+    let usual = b.patience_ms
+    b.patience_ms = 120_000
+    b.step("A turn shows its tokens and what they would have cost")?
+    pause_worker(mut b, w, "Pause")?
+    b.open(w.origin)?
+    b.choose("composer.model", "claude/$model")?
+    b.fill("composer.text", "Run the command: echo zanzibar-lamp. Then reply only with the word Lantern.")?
+    b.click_for("composer.send", .Page("/t/th_"))?
+    let thread = b.where()?
+    b.see("Lantern", "#turns .it .md")?
+    b.gone("Working", "#turns")?
+    b.see("tokens · $$0.", ".turn-cost")?
+    open_usage(mut b)?
+    b.see("Memory of the model", "#thread-usage")?
+    b.see("Input from the cache", "#thread-usage")?
+    b.see("With a subscription you do not pay this.", "#thread-usage")?
+    b.look("thread-usage")?
+    b.click_for("thread-usage.close", .Gone("Memory of the model"))?
+
+    b.step("A second turn counts only itself, also when the conversation goes on")?
+    let first = turn_tokens(mut b, 0)?
+    b.fill("composer.text", "Reply only with the word Beacon.")?
+    b.click_for("composer.send", .Sends("/say"))?
+    b.see("Beacon", "#turns .it .md")?
+    b.wait_for("the second turn has its line", "document.querySelectorAll('.turn-cost').length === 2")?
+    // The first turn asked the model at least twice, and this one once. A sum of both would be larger.
+    let second = turn_tokens(mut b, 1)?
+    if second == 0 || second >= first { fail Fault.Wrong("The second turn shows $second tokens and the first $first, so it counts earlier turns too") }
+
+    b.step("Tool calls are found when somebody wants them")?
+    b.open("${w.origin}/search?q=zanzibar&author=model")?
+    b.see(NOTHING)?
+    b.open("${w.origin}/search?q=zanzibar&author=model&work=on")?
+    b.pick("search.hit", "Tool call", .Page(thread))?
+    is_marked(mut b)?
+    b.wait_for("the details of the call are open", "document.querySelector(location.hash).querySelector('details').open")?
+
+    b.step("The page of the usage has the turns by day, model and project")?
+    b.open("${w.origin}/settings/usage")?
+    b.see(model, ".cost-bar")?
+    b.see("No bot", ".cost-bar")?
+    b.wait_for("a bar for today", "[...document.querySelectorAll('svg.chart')].every(e => e.querySelector('g:last-of-type .day'))")?
+    b.click("usage.days")?
+    b.see("Today", ".day-table")?
+    b.look("usage-turns")?
+
+    bot_searches(mut b, w, model)?
+    b.patience_ms = usual
+}
+
+/// The tokens in the line below a turn, counted from 0. "12.4k" is 12400.
+priv fn turn_tokens(mut b: Browser, turn: u64) -> u64 needs { Drive } fails { Fault } {
+    let text = b.words()?
+    let lines: Vec<u64> = []
+    for part in text.split(" tokens · ") {
+        let words = part.trim().split(" ")
+        let last = words[words.len() - 1].clone()
+        let unit = if last.ends_with("M") { 1000000.0 } else if last.ends_with("k") { 1000.0 } else { 1.0 }
+        let n = std.num.parse_f64(last.replace("M", "").replace("k", "")) catch { _ => continue }
+        lines.push(std.f64.round(n * unit).to_u64())
+    }
+    lines.get_cloned(turn) ?? fail Fault.Wrong("There is no line with the tokens of turn ${turn + 1}")
+}
+
+priv fn bot_searches(mut b: Browser, w: World, model: str) needs { Drive } fails { Fault } {
+    b.step("A bot searches its own threads and reads around the place")?
+    b.open("${w.origin}/b?new=1")?
+    b.fill("bot-new.name", "Pilot")?
+    b.fill("bot-new.purpose", "Answers for a test. It keeps every answer to one sentence.")?
+    b.choose("bot-new.model", "claude/$model")?
+    b.click_for("bot-new.save", .Page("/t/th_"))?
+    b.gone("Stop", "#head")?
+    b.fill("composer.text", "Call search_threads with the text \"one real task\" and the author noe. Then call read_thread with the thread of the first result and `around` set to its message. Then reply only with the word Moored.")?
+    b.click_for("composer.send", .Sends("/say"))?
+    b.see("Moored", "#turns .it .md")?
+    b.gone("Working", "#turns")?
+    b.pick("item.tool", "search_threads", .Text("Input"))?
+    b.pick("item.tool", "read_thread", .Any)?
+
+    b.step("The page of a bot shows what it used, and the search finds only its threads")?
+    b.pick("side.bot", "Pilot", .Page("/b/bo_"))?
+    b.see("turns · ", ".cost-line")?
+    b.open("${w.origin}/search?q=lantern")?
+    b.see("Lantern", "#hits")?
+    b.choose("search.bot", "Pilot")?
+    b.click_for("search.go", .Page("bot=bo_"))?
+    b.see(NOTHING)?
+}

@@ -1,0 +1,146 @@
+/// What a fork of a thread needs from its server: a folder with the files of the old one. And short answers of a model
+/// that are no turn of any thread, such as a title.
+namespace agent
+
+/// Makes the folder `to` with the files of `from`, also those that are not committed. Files that Git ignores stay
+/// behind, because the setup command of the project makes them. A folder that exists already is not touched, so the
+/// order can be repeated.
+pub fn copy_folder(setup: Setup, to: wire.Place, from: wire.Place) needs { std.sys.Process, std.sys.Fs, std.sys.Clock } fails { Refused } {
+    if to is .Scratch { thread } {
+        check_id(thread)?
+        let path = "${setup.data}/scratch/$thread"
+        if has(path) { return }
+        let old = folder_of(setup, from)?
+        copy_plain(setup, old.path, path)?
+        return
+    }
+    if to is .Project { project: _, thread, url, base: _, branch } {
+        if from is .Project { project: _, thread: _, url: other, base: _, branch: _ } {
+            if url == other {
+                check_id(thread)?
+                check_branch(branch)?
+                let old = folder_of(setup, from)?
+                copy_worktree(setup, old, thread, branch)?
+                return
+            }
+        }
+    }
+    let _ = folder_of(setup, to)?
+}
+
+/// The file that says that a folder is still being copied. It is written when the order arrives, because questions run
+/// beside each other, and one that comes later must not make an empty folder first.
+priv fn copy_sign(setup: Setup, place: wire.Place) -> str {
+    let thread = match place { .Project { thread, .. } => thread.clone(), .Scratch { thread } => thread.clone(), _ => "" }
+    let good = try check_id(thread)
+    if good is .Ok(_) { "${setup.data}/copying/$thread" } else { "" }
+}
+
+pub fn announce_copy(setup: Setup, place: wire.Place) needs { std.sys.Fs } {
+    let sign = copy_sign(setup, place)
+    if sign.is_empty() { return }
+    let _ = try make_folder("${setup.data}/copying")
+    let _ = try write_file(sign, "")
+}
+
+pub fn finish_copy(setup: Setup, place: wire.Place) needs { std.sys.Fs } {
+    let sign = copy_sign(setup, place)
+    if !sign.is_empty() { let _ = try std.sys.Fs.remove(sign) }
+}
+
+/// Waits up to ten minutes, the limit of a copy.
+pub fn wait_for_copy(setup: Setup, place: wire.Place) needs { std.sys.Fs, std.sys.Clock } {
+    let sign = copy_sign(setup, place)
+    if sign.is_empty() { return }
+    let end = std.sys.Clock.now() + 600_000_000_000
+    while has(sign) && std.sys.Clock.now() < end { std.sys.Clock.sleep(ms(50)) }
+}
+
+/// Copies beside the final name, so that half a copy is never taken for the folder.
+priv fn copy_plain(setup: Setup, from: str, to: str) needs { std.sys.Process, std.sys.Fs } fails { Refused } {
+    let part = "$to.part"
+    std.sys.Fs.remove_tree(part) catch { e => fail refused(e) }
+    make_folder("${setup.data}/scratch")?
+    let cmd = std.sys.command("cp")
+    cmd.args = ["-a", "--", from.clone(), part.clone()]
+    cmd.timeout_ns = 600_000_000_000
+    let out = std.sys.Process.run_status(cmd) catch { e => fail refused(e) }
+    if !(out.status is .Code { code: 0 }) {
+        let _ = try std.sys.Fs.remove_tree(part)
+        fail Refused { text: "The files could not be copied. ${clip(out.stderr.trim(), 2000)}" }
+    }
+    std.sys.Fs.rename(part, to) catch { e => fail refused(e) }
+}
+
+/// A second worktree at the same commit, on a branch of its own. What is not committed goes over as a tree: a copy of
+/// the index takes in every change, so the old folder does not change.
+priv fn copy_worktree(setup: Setup, old: Folder, thread: str, branch: str) needs { std.sys.Process, std.sys.Fs, std.sys.Clock } fails { Refused } {
+    let trees = std.path.parent(old.path) catch { _ => fail Refused { text: "The old folder has no place." } }
+    let path = "$trees/$thread"
+    if has(path) { return }
+    let held = hold(setup, old.lock)?
+    defer std.sys.Fs.close_quiet(move held)
+    let commit = head(setup, old.path)?
+    let real = git(setup, old.path, ["rev-parse", "--path-format=absolute", "--git-path", "index"])?.trim()
+    make_folder("${setup.data}/tmp")?
+    let index = "${setup.data}/tmp/copy-${std.sys.Clock.now()}"
+    let _ = try std.sys.Fs.copy_file(real, index)
+    let taken = try tree_of(setup, old.path, index)
+    let _ = try std.sys.Fs.remove(index)
+    let _ = try std.sys.Fs.remove("$index.lock")
+    let tree = match taken { .Ok(t) => t.clone(), .Err(e) => fail Refused { text: e.text.clone() } }
+    let _ = git(setup, old.path, ["worktree", "prune"])?
+    let _ = git(setup, old.path, ["worktree", "add", "--no-track", "-b", branch.clone(), path.clone(), commit])?
+    // The files of the tree come into the folder. Then the index goes back to the commit, so that they are changes again.
+    let _ = git(setup, path, ["read-tree", "-u", "--reset", tree])?
+    let _ = git(setup, path, ["reset", "-q"])?
+}
+
+/// Every file of a folder as a tree of Git, also new ones.
+priv fn tree_of(setup: Setup, folder: str, index: str) -> str needs { std.sys.Process } fails { Refused } {
+    let _ = with_index(setup, folder, ["add", "-A"], index)?
+    with_index(setup, folder, ["write-tree"], index)?.trim()
+}
+
+priv fn with_index(setup: Setup, folder: str, args: Vec<str>, index: str) -> str needs { std.sys.Process } fails { Refused } {
+    let out = git_raw(setup, folder, args, index)?
+    if !(out.status is .Code { code: 0 }) { fail Refused { text: clip(out.stderr.trim(), 4000) } }
+    out.stdout.clone()
+}
+
+/// Hears a model that is no turn of a thread. Only its last text is kept.
+priv layer Aside(heard: std.sync.Mutex<str>): Report {
+    fn say(said: wire.Said) {
+        if said is .Item { turn: _, item } { if item.kind == .Text { heard.with { mut h => h = item.text.clone() } } }
+    }
+    fn show(said: wire.Said) {}
+}
+
+/// Asks a model once, in an empty folder and without the tools of Noe.
+pub fn think(setup: Setup, order: str, what: wire.Question) -> str
+    needs { std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Env, std.sys.Net, std.sys.Poll, std.sys.Stdio, std.tasks.Tasks } fails { Refused } {
+    let .Think { provider, model, account, prompt } = what else { fail Refused { text: "This is not a question for a model." } }
+    if model.starts_with("-") { fail Refused { text: "$model is not a model." } }
+    check_id(order)?
+    let folder = "${setup.data}/tmp/think-$order"
+    make_folder(folder)?
+    defer { let _ = try std.sys.Fs.remove_tree(folder) }
+    let turn = wire.Turn {
+        id: order.clone(), thread: order.clone(), place: .Scratch { thread: order.clone() }, provider, model: model.clone(),
+        account: account.clone(), prompt: prompt.clone(),
+    }
+    let line = std.sync.Channel.new<Note>(1)
+    defer std.sync.Channel.release(move line)
+    let heard = std.sync.Mutex.new<str>("")
+    defer drop_heard(move heard)
+    let end = run_aside(Job { turn, folder: folder.clone(), env: setup.env.clone() }, line, heard)
+    if end.result != .Finished { fail Refused { text: if end.error.is_empty() { "The model gave no answer." } else { end.error.clone() } } }
+    heard.with({ mut h => h.clone() })
+}
+
+priv fn run_aside(job: Job, line: std.sync.Channel<Note>, heard: std.sync.Mutex<str>) -> wire.End
+    needs { std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Env, std.sys.Net, std.sys.Poll, std.sys.Stdio, std.tasks.Tasks } {
+    provide { Aside(heard) } { run(job, line) }
+}
+
+priv fn drop_heard(move m: std.sync.Mutex<str>) { let _ = std.sync.Mutex.into_inner(move m) }

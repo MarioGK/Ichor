@@ -23,19 +23,24 @@ pub struct ShowPage {
 /// The tools for this caller.
 pub fn World.tools_for(w: World, by: Caller) -> Vec<str> {
     if is_tidy(by.thread) { return [] }
-    let list: Vec<str> = [RenameThread.entry(), ShowPage.entry(), ListProjects.entry()]
+    let list: Vec<str> = [RenameThread.entry(), ShowPage.entry(), ListProjects.entry(), ReadConversation.entry()]
     list.append_move(w.bot_tools(by))
     list.append_move(w.mission_tools(by))
     list.append_move(w.care_tools(by))
+    list.append_move(w.room_tools(by))
+    list.append_move(event_tools(by))
     list
 }
 
 pub fn World.use_tool(mut w: World, by: Caller, name: str, args: str) -> Result<str, str> needs { Change } {
     if is_tidy(by.thread) { return .Err("A tidy-up only changes the files in memory/. It has no tools of Noe.") }
     if w.care_tool(by, name, args) is .Some(done) { return done }
+    if w.room_tool(by, name, args) is .Some(done) { return done }
+    if w.event_tool(by, name, args) is .Some(done) { return done }
     match name {
         "list_projects" => w.list_projects(by, args)
         "rename_thread" => match read_args<RenameThread>(args) { .Ok(a) => w.rename_thread(by, a), .Err(e) => .Err(e.clone()) }
+        "read_conversation" => match read_args<ReadConversation>(args) { .Ok(a) => w.read_conversation(by, a), .Err(e) => .Err(e.clone()) }
         "show_page" => match read_args<ShowPage>(args) { .Ok(a) => w.show_page(by, a), .Err(e) => .Err(e.clone()) }
         _ => {
             if w.use_mission_tool(by, name, args) is .Some(done) { return done }
@@ -48,7 +53,10 @@ priv fn World.rename_thread(mut w: World, by: Caller, a: RenameThread) -> Result
     if by.thread.named { return .Ok("The user chose the title of this conversation. It stays.") }
     if a.title.trim().is_empty() { return .Err("The title is empty.") }
     let title = short(a.title.trim(), 80)
-    let _ = w.threads.edit(by.thread.id, { mut t => t.title = title.clone() })
+    let _ = w.threads.edit(by.thread.id, { mut t =>
+        t.title = title.clone()
+        t.titled = true
+    })
     w.touch("head:${by.thread.id}")
     w.touch("side")
     .Ok("Done.")

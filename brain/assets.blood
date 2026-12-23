@@ -1,0 +1,47 @@
+/// The files of the page. All styles travel as one file, and each address carries the version of the files. A browser
+/// asks for them once and keeps them, so no page waits for them again.
+namespace brain
+
+/// These come first, in this order. The styles of other features follow by name, so a new `web/<feature>.css` needs no
+/// line anywhere.
+priv const FIRST_STYLES: [str; 7] = ["noe.css", "content.css", "work.css", "thread.css", "bots.css", "missions.css", "care.css"]
+
+/// Reads the styles and finds the version of all files. Runs once, when the brain starts.
+pub fn Config.read_files(mut c: Config) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let styles: Vec<str> = []
+    for name in FIRST_STYLES { styles.push(name.clone()) }
+    let more: Vec<str> = []
+    let others: Vec<str> = []
+    for e in std.sys.Fs.list(c.web)? {
+        if e.name.ends_with(".css") { if !styles.contains(e.name) { more.push(e.name.clone()) } }
+        else if e.name.ends_with(".js") || e.name.ends_with(".svg") { others.push(e.name.clone()) }
+    }
+    more.sort()
+    others.sort()
+    styles.append_move(more)
+    c.styles = ""
+    for name in styles { c.styles.push("${file_text("${c.web}/$name")?}\n") }
+    let all = c.styles.clone()
+    for name in others { all.push(file_text("${c.web}/$name")?) }
+    c.files = sha256(all)[0..12].clone()
+}
+
+priv fn file_text(path: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.bytes.to_str(std.sys.Fs.read(path)?) ?? ""
+}
+
+/// A file of the page with its version in the address.
+pub fn file_address(name: str, version: str) -> str { "/web/$name?v=$version" }
+
+/// Only names from the folder of the page, so a path cannot leave it. A file with the version of now never changes, so
+/// a browser may keep it. Any other version is an old page or a person who looks, and they ask again each time.
+pub fn asset(config: Config, name: str, version: str) -> http.Response needs { std.sys.Fs } {
+    let kind = if name.ends_with(".js") { "text/javascript" } else if name.ends_with(".css") { "text/css" } else if name.ends_with(".svg") { "image/svg+xml" } else if name.ends_with(".png") { "image/png" } else if name.ends_with(".webmanifest") { "application/manifest+json" } else { "" }
+    if kind.is_empty() || name.contains("..") || name.contains("\\") { return http.Response.status(404) }
+    let keep = if version == config.files && !version.is_empty() { "public, max-age=31536000, immutable" } else { "no-cache" }
+    if name == "all.css" { return http.Response.text(200, config.styles.clone()).with_content_type(kind).with_header("Cache-Control", keep) }
+    let data = std.sys.Fs.read("${config.web}/$name") catch { _ => return http.Response.status(404) }
+    let file = http.Response.bytes(200, move data).with_content_type(kind).with_header("Cache-Control", keep)
+    // It lives in this folder and works for all pages.
+    if name == "sw.js" { file.with_header("Service-Worker-Allowed", "/") } else { file }
+}

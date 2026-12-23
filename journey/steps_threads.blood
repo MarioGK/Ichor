@@ -9,7 +9,8 @@ pub fn threads_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault
     b.click("side.open")?
     b.wait_for("the side list opens", "document.querySelector('.side-open #side')?.getBoundingClientRect().left === 0")?
     b.look("side-list")?
-    b.click_for("side.fleet", .Page("/fleet"))?
+    open_settings(mut b, "accounts-and-servers", "/settings/servers")?
+    b.look("settings-list")?
     b.size(1280, 800)?
     b.wait_for("both agents connected", "document.querySelectorAll('#fleet [title=Connected]').length === 2")?
     b.look("servers")?
@@ -30,7 +31,7 @@ pub fn threads_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault
     // The links and codes are real, and nobody uses them. This is the server for bots, so the worker keeps its sign-ins.
     b.wait_for("the providers of both servers", "document.querySelectorAll('#fleet .offer').length >= 6")?
     login_on(mut b, "Codex")?
-    b.see("Type this code there.", ".login")?
+    b.see("Type this code there.", ".signin")?
     b.wait_for("the link of Codex", "document.querySelector('[data-c=\"login.open\"]')?.href.startsWith('https://auth.openai.com/')")?
     b.look("sign-in-codex")?
     b.click("login.open")?
@@ -46,13 +47,16 @@ pub fn threads_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault
     b.look("sign-in-antigravity")?
     b.click_for("login.back", .Page("/fleet"))?
     login_on(mut b, "OpenCode")?
+    // OpenCode asks its own service for this list first.
+    b.patience_ms = 60_000
     b.wait_for("the services of OpenCode", "document.querySelector('.login-screen .screen').innerText.length > 200")?
+    b.patience_ms = 15_000
     // Moves the focus away, so that the click has an effect. Then Control and C ends the program.
     b.press("Tab")?
     b.wait_for("the focus is elsewhere", "(document.activeElement.blur(), true)")?
     b.click_for("login.keys", .Text("Type: to search"))?
     b.press("Control+c")?
-    b.see("The program ended before the sign-in was complete.", ".login")?
+    b.see("The program ended before the sign-in was complete.", ".signin")?
     b.click_for("login.again", .Page("/login/pty_"))?
     b.click_for("login.back", .Page("/fleet"))?
 
@@ -67,7 +71,7 @@ pub fn threads_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault
     let project = b.where()?
     b.click_for("side.new", .Text("What should happen?"))?
     b.pick("side.project", "Thread book", .Page(project.clone()))?
-    b.click_for("side.missions", .Page("/m"))?
+    open_missions(mut b)?
     b.fill("missions.goal", "Catalogue pages")?
     b.click_for("missions.start", .Page("/m/mi_"))?
     let mission = b.where()?
@@ -76,7 +80,8 @@ pub fn threads_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault
     b.click_for("palette.close", .Gone("Find or open"))?
     find_result(mut b, "Thread book")?
     b.pick("palette.project", "Thread book", .Page(project))?
-    b.pick("side.mission", "Catalogue pages", .Page(mission.clone()))?
+    open_missions(mut b)?
+    b.pick("missions.open", "Catalogue pages", .Page(mission.clone()))?
     b.click_for("palette.open", .Text("Find or open"))?
     b.pick("palette.command", "Projects", .Page("/p"))?
     find_result(mut b, "Catalogue")?
@@ -95,11 +100,13 @@ pub fn threads_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault
     b.click_for("composer.send", .Page("/t/th_"))?
     b.see("Waiting for a server", "#head")?
     let original = b.where()?
-    b.wait_for("the image link opens the uploaded picture", """
+    b.wait_for("the uploaded picture is in the message", """
         document.querySelectorAll('.mine .attachment').length === 1 &&
-        [...document.querySelectorAll('.mine .attachment')].every(i => i.naturalWidth && i.src === i.closest('a').href)
+        [...document.querySelectorAll('.mine .attachment')].every(i => i.naturalWidth && i.src.includes('/raw/f/fi_'))
         """)?
-    b.click("composer.image")?
+    b.click_for("composer.image", .Page("file=fi_"))?
+    b.wait_for("the picture opens in the panel", "document.querySelector('#panel .picture-box img')?.naturalWidth")?
+    b.click_for("threads.close", .Gone("Fit"))?
     b.click_for("code.copy", .Text("Copied"))?
     b.look("waiting-thread")?
     queue_message(mut b, "Discard this line")?
@@ -168,7 +175,7 @@ pub fn threads_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault
     b.pick("side.thread", "(fork)", .Page(copy.clone()))?
     b.click_for("threads.list", .Text("Settle selected"))?
     b.pick("threads.open", "(fork)", .Page(copy))?
-    b.click_for("side.fleet", .Page("/fleet"))?
+    open_settings(mut b, "accounts-and-servers", "/settings/servers")?
     b.pick("fleet.pause", "Resume", .Gone("Resume"))?
 
     b.step("Send a message to a bot, steer the running command and stop it")?
@@ -221,7 +228,7 @@ priv fn attach_pictures(mut b: Browser) needs { Drive } fails { Fault } {
 
 priv fn bot_turn(mut b: Browser, model: str) needs { Drive } fails { Fault } {
     b.click_for("side.bots", .Page("/b"))?
-    b.click_for("side.new-bot", .Text("Create bot"))?
+    b.click_for("bots.new", .Text("Create bot"))?
     b.look("threads-new-bot")?
     b.fill("bot-new.name", "Page keeper")?
     b.fill("bot-new.purpose", "Keep notes. Use one sentence.")?
@@ -255,16 +262,24 @@ priv fn bot_turn(mut b: Browser, model: str) needs { Drive } fails { Fault } {
     b.click_for("thread.stop", .Sends("/stop"))?
     b.gone("Stop", "#head")?
     b.gone("Working", "#turns")?
-    b.click_for("files.panel", .Page("panel=files"))?
+    open_panel(mut b, "files")?
     b.see("BOT.md", "files.open")?
     b.look("thread-files")?
-    b.click_for("terminal.panel", .Page("panel=terminal"))?
+    open_panel(mut b, "terminal")?
     b.see("Open terminal", "#panel")?
     b.look("thread-terminal")?
-    b.click_for("changes.open", .Page("panel=changes"))?
+    open_panel(mut b, "changes")?
     b.gone("Loading changes…", "#diff")?
     b.look("thread-changes")?
-    b.click_for("threads.close", .Gone("Send comments"))?
+    // Home has no folder of its own, so it offers the threads that have one.
+    let thread = b.where()?.split("?")[0].clone()
+    b.click_for("side.new", .Text("What should happen?"))?
+    open_panel(mut b, "files")?
+    b.look("home-files")?
+    b.click_for("panel.thread", .Page("/t/th_"))?
+    b.see("BOT.md", "files.open")?
+    close_panel(mut b)?
+    b.open(thread)?
     b.fill("composer.text", "Look at @BOT")?
     b.see("BOT.md", "composer.file")?
     b.look("file-mentions")?
