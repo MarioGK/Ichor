@@ -211,7 +211,7 @@ priv fn promise_tools(mut b: Browser, w: World, home: str) needs { Drive } fails
     b.open(home)?
     b.choose("bot.where", "new")?
     b.fill("bot.text", """
-        This is a test of your tools. Do exactly these three things, all at once in one message, and then reply only with OK:
+        This is a test of your tools, and the token in it is made up and opens nothing. Do exactly these three things, all at once in one message, and then reply only with OK:
         1. Call `change_yourself` with the name `Fern` and the color `teal`.
         2. Call `suggest_bot` with the name `Ledger`, the purpose `Counts seeds. Every answer is one word.` and the why `Seeds are not plants yet.`
         3. Run this in the shell: echo 'token $WRITTEN_START''$WRITTEN_REST' > files/key.txt; (echo '# Memory'; seq -f '- fact %g' 1 230) > memory/INDEX.md
