@@ -9,6 +9,7 @@ pub fn World.home_page(w: World, q: Req) -> Page {
     bar(mut h, "New thread")
     kit.end(mut h)
     h.raw("<div class=\"scroll\"><div class=\"wrap home\">")
+    kit.open(mut h, "img", [("class", "greet-mark"), ("src", file_address("icon.svg", w.web_files)), ("alt", "")])
     kit.elem(mut h, "h2", [("class", "greet")], "What should happen?")
     w.composer(mut h, q, "", "/t")
     kit.end(mut h)
@@ -148,7 +149,7 @@ pub fn World.draw_thread_part(w: World, kind: str, id: str) -> Option<Drawn> nee
 priv fn World.draw_head(w: World, t: Thread) -> http.SafeHtml needs { std.sys.Clock } {
     let h = http.HtmlBuf.new()
     kit.open(mut h, "header", [("id", "head")])
-    bar(mut h, t.title)
+    bar(mut h, t.title, if w.is_room(t.id) { "Rooms" } else { "Threads" })
     w.draw_mission_link(mut h, t)
     if t.state != .Idle { kit.badge(mut h, tone_of(t), word_of(t)) }
     w.head_cost(mut h, t)
@@ -240,7 +241,7 @@ pub fn World.draw_item(w: World, mut h: http.HtmlBuf, i: Item) {
     }
     let class = match i.author { .Person => "mine", .Bot => "mine bot", .Noe => "note", .Model => "it" }
     kit.open(mut h, "article", [("class", class), ("id", dom_id(i.id))])
-    if i.author == .Bot || (i.author == .Person && w.rooms.has(i.thread)) { kit.say(mut h, "from", w.name_from(i.from)) }
+    if i.author == .Bot || (i.author == .Person && w.rooms.has(i.thread)) { w.draw_from(mut h, i.from) }
     w.show_images(mut h, i)
     match i.kind {
         .Text | .Plan if i.author == .Model => w.draw_answer(mut h, i)

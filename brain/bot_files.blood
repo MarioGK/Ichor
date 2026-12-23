@@ -204,7 +204,7 @@ priv fn draw_files(mut h: http.HtmlBuf, b: Bot, path: str, folder: Option<Answer
         let full = if path.is_empty() { e.name.clone() } else { "$path/${e.name}" }
         kit.div(mut h, "file-row")
         kit.open(mut h, "a", [("href", file_url(b.id, "files", if path.is_empty() { e.name.clone() } else { "$path/${e.name}" })), ("data-c", if e.folder { "files.folder" } else { "files.file" })])
-        kit.icon(mut h, if e.folder { "folder" } else { "file" })
+        kit.icon(mut h, kit.file_sign(e.name, e.folder))
         kit.elem(mut h, "span", [("class", "grow name")], e.name)
         if e.folder { if about_folder(path, e.name) is .Some(text) { kit.elem(mut h, "span", [("class", "muted small")], text) } }
         else { kit.elem(mut h, "span", [("class", "muted small num")], size_text(e.size)) }

@@ -8,7 +8,7 @@
 
 /* One small bar for each task */
 .steps { display: inline-flex; gap: 3px; align-items: center; }
-.steps i { width: 14px; height: 4px; border-radius: 2px; background: #333; }
+.steps i { width: 14px; height: 4px; border-radius: 2px; background: #333c4b; }
 .steps .done, .track .done { background: var(--good); }
 .steps .running, .track .running { background: var(--busy); }
 .steps .checking, .steps .waiting, .track .checking, .track .waiting { background: color-mix(in srgb, var(--busy) 50%, #111); }
@@ -35,11 +35,11 @@ a.more:hover { text-decoration: underline; }
 .map { position: relative; }
 .map-hint { margin-top: 28px; position: sticky; left: 0; }
 .map-lines { position: absolute; inset: 0; overflow: visible; }
-.map-lines .line { display: inline; fill: none; stroke: #333; stroke-width: 1.5; }
+.map-lines .line { display: inline; fill: none; stroke: #3a4557; stroke-width: 1.5; }
 .map-lines .line.done { stroke: #4a4a4a; }
 .map-lines .line.long { stroke: #b5b5b5; }
 .node { position: absolute; width: 216px; height: 104px; border: 1px solid var(--line-strong); border-radius: 10px; background: var(--card); padding: 9px 12px; display: grid; grid-template-rows: auto 1fr auto; gap: 3px; transition: border-color .15s; }
-.node:hover { border-color: #565656; }
+.node:hover { border-color: #56647b; }
 .node.long { border-color: #5a5a5a; }
 .node-top, .node-foot { display: flex; align-items: center; gap: 7px; font-size: 12px; color: var(--muted); min-width: 0; }
 .node-foot .grow { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -90,7 +90,7 @@ ol.events { list-style: none; margin: 8px 0 0; padding: 0; }
   .auto > #mission-list { display: block; }
   .auto > #mission-map { display: none; }
   .auto .tabs a[data-c="mission.map"] { background: none; color: var(--muted); }
-  .auto .tabs a[data-c="mission.list"] { background: #181818; color: var(--text); }
+  .auto .tabs a[data-c="mission.list"] { background: var(--active); color: var(--text); }
   .mission-tabs { flex-wrap: wrap; padding: 8px 12px; }
   .mission-about { padding: 12px 14px 4px; }
   .mission-body { padding: 12px; }

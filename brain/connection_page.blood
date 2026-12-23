@@ -173,6 +173,7 @@ pub fn World.draw_connection(w: World, id: str) -> http.SafeHtml needs { std.sys
     kit.card(mut h, "", "")
     kit.div(mut h, "line")
     kit.dot(mut h, tone, word)
+    kit.chip(mut h, kit.sign_of("Tools"))
     kit.elem(mut h, "h3", [("class", "grow")], c.name)
     kit.badge(mut h, tone, word)
     kit.end(mut h)

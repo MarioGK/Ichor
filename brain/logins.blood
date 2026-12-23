@@ -19,6 +19,7 @@ pub fn draw_offers(mut h: http.HtmlBuf, x: Host, on: bool) {
     for o in x.offers {
         kit.div(mut h, "line offer")
         kit.dot(mut h, if o.signed_in { .Good } else { .Idle }, if o.signed_in { "Signed in" } else { "Not signed in" })
+        kit.icon(mut h, kit.sign_of(title_of(o.provider)))
         kit.elem(mut h, "span", [("class", "grow")], title_of(o.provider))
         if o.by_key {
             kit.elem(mut h, "span", [("class", "muted small")], "Uses the key of this server")

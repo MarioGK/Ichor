@@ -361,7 +361,12 @@ pub fn World.side_bots(w: World, mut h: http.HtmlBuf, workspace: str) {
     side_title(mut h, "side.bots", "/b", "Bots")
     for b in w.bots.rows.values() {
         if b.archived || b.workspace != workspace { continue }
-        side_row(mut h, "side.bot", "/b/${b.id}", b.name, false, if b.paused { .Idle } else { w.bot_tone(b.id) }, if b.paused { "Paused" } else { "Bot" })
+        kit.open(mut h, "a", [("class", if b.paused { "row resting" } else { "row" }), ("href", "/b/${b.id}"), ("data-c", "side.bot"), ("title", if b.paused { "Paused" } else { "" })])
+        draw_picture(mut h, b)
+        kit.elem(mut h, "span", [("class", "name")], b.name)
+        let tone = if b.paused { kit.Tone.Idle } else { w.bot_tone(b.id) }
+        if tone != .Idle { kit.dot(mut h, tone, if tone == .Ask { "Needs you" } else { "Working" }) }
+        kit.close(mut h, "a")
         for t in w.newest(b.id, "", "*", SIDE_TALKS) { side_row(mut h, "side.thread", "/t/${t.id}", t.title, true, tone_of(t), word_of(t)) }
         let left = SIDE_WORK
         for a in w.agents.rows.values() {

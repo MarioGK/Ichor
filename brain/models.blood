@@ -393,6 +393,7 @@ priv fn World.draw_models_of(w: World, workspace: str, p: wire.Provider) -> http
     for m in rows { if m.on { on += 1 } }
     kit.open(mut h, "section", [("id", "models-$word"), ("class", "card models")])
     kit.div(mut h, "line")
+    kit.chip(mut h, kit.sign_of(title_of(p)))
     kit.elem(mut h, "h3", [("class", "grow")], title_of(p))
     if rows.is_empty() {
         kit.elem(mut h, "span", [("class", "muted small")], "No server offers it")

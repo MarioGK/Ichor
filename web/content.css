@@ -20,7 +20,7 @@
 .md li > input[type="checkbox"] { appearance: none; position: absolute; left: 1px; top: 4px; width: 14px; height: 14px; margin: 0; border: 1px solid var(--line-strong); border-radius: 4px; background: var(--card); }
 .md li > input[type="checkbox"]:checked { background: var(--text); border-color: var(--text); }
 .md li > input[type="checkbox"]:checked::after { content: ""; position: absolute; left: 4px; top: 1px; width: 3px; height: 7px; border: solid var(--bg); border-width: 0 2px 2px 0; transform: rotate(45deg); }
-.md a { text-decoration: underline; text-decoration-color: #555; text-underline-offset: 3px; }
+.md a { text-decoration: underline; color: #8cc4ff; text-decoration-color: #3b6a9c; text-underline-offset: 3px; }
 .md a:hover { text-decoration-color: var(--text); }
 .md strong { font-weight: 600; }
 .md del { color: var(--muted); }
@@ -68,7 +68,7 @@
 .patch { min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
 .patch.plain { gap: 0; }
 .patch-bar { display: flex; align-items: center; gap: 10px; color: var(--muted); font-size: 13px; }
-.patch-bar .btn[aria-pressed="true"] { background: #181818; color: var(--text); }
+.patch-bar .btn[aria-pressed="true"] { background: var(--active); color: var(--text); }
 .plus, .minus { font: 12.5px var(--mono); }
 .plus { color: var(--good); }
 .minus { color: var(--bad); }
@@ -124,7 +124,7 @@
 .step > summary { display: flex; align-items: center; gap: 8px; min-height: 28px; cursor: pointer; list-style: none; border-radius: 7px; padding: 2px 6px; margin: 0 -6px; }
 .step > summary::-webkit-details-marker { display: none; }
 .step > summary:hover { background: var(--raised); color: var(--text); }
-.step > summary > svg { width: 14px; height: 14px; color: var(--faint); }
+.step > summary > svg { width: 15px; height: 15px; }
 .step > summary .what { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 0 1 auto; }
 .step > summary code.what { font: 12.5px var(--mono); }
 .step > summary .more { flex: 0 1000 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--faint); font-size: 13px; }

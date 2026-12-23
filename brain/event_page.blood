@@ -95,6 +95,7 @@ priv fn World.draw_hooks(w: World, workspace: str) -> http.SafeHtml needs { std.
         none = false
         kit.card(mut h, "", "")
         kit.div(mut h, "line")
+        kit.chip(mut h, kit.sign_of("Events"))
         kit.elem(mut h, "h3", [("class", "grow")], k.name)
         kit.badge(mut h, .Idle, kind_word(k.kind))
         if k.paused { kit.badge(mut h, .Wait, "Paused") }

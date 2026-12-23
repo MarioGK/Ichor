@@ -5,10 +5,10 @@ namespace brain
 pub fn settings_tabs(mut h: http.HtmlBuf, tab: str) {
     kit.div(mut h, "settings-nav")
     kit.tabs(mut h, "settings", [
-        ("General", "/settings"), ("Accounts", "/settings/accounts"), ("Workspaces", "/settings/workspaces"), ("People", "/settings/people"), ("Servers", "/settings/servers"), ("Agent 37", "/settings/elastic"), ("Models", "/settings/models"),
-        ("Tools", "/settings/tools"), ("Skills", "/settings/skills"),
-        ("Threads", "/settings/threads"), ("Files", "/settings/files"), ("Routines", "/settings/routines"), ("Events", "/settings/events"), ("Memory reviews", "/settings/reviews"), ("Secrets", "/settings/secrets"),
-        ("Notifications", "/settings/notifications"), ("Usage", "/settings/usage"),
+        ("Noe", ""), ("General", "/settings"), ("Workspaces", "/settings/workspaces"), ("People", "/settings/people"), ("Notifications", "/settings/notifications"), ("Usage", "/settings/usage"),
+        ("Models and machines", ""), ("Accounts", "/settings/accounts"), ("Models", "/settings/models"), ("Servers", "/settings/servers"), ("Agent 37", "/settings/elastic"),
+        ("What agents get", ""), ("Tools", "/settings/tools"), ("Skills", "/settings/skills"), ("Secrets", "/settings/secrets"), ("Memory reviews", "/settings/reviews"),
+        ("How work runs", ""), ("Threads", "/settings/threads"), ("Files", "/settings/files"), ("Routines", "/settings/routines"), ("Events", "/settings/events"),
     ], tab)
     kit.end(mut h)
 }

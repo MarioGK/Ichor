@@ -519,7 +519,7 @@ pub fn World.palette_hits(w: World, mut h: http.HtmlBuf, query: str, workspace: 
         let .Some(t) = w.threads.find(x.thread) else { continue }
         shown += 1
         kit.open(mut h, "a", [("class", "item"), ("data-c", "palette.message"), ("href", hit_link(x))])
-        kit.icon(mut h, "chat")
+        kit.icon(mut h, "chat/blue")
         kit.open(mut h, "span", [("class", "found")])
         kit.elem(mut h, "span", [], t.title)
         kit.open(mut h, "small", [])

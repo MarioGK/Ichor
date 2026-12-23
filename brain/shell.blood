@@ -90,11 +90,13 @@ priv fn view_of(q: Req) -> str {
 }
 
 /// The row at the top of every page. Close it with `kit.end`.
-pub fn bar(mut h: http.HtmlBuf, title: str) {
+/// `kind` is the page that it belongs to, for its sign: "Missions" on the page of one mission.
+pub fn bar(mut h: http.HtmlBuf, title: str, kind: str = "") {
     kit.div(mut h, "bar")
     h.raw("<span class=\"open-side\">")
     kit.button(mut h, "side.open", "Show the list", "menu", .Icon, .Here("$$side = true; evt.stopPropagation()"))
     h.raw("</span>")
+    kit.chip(mut h, kit.sign_of(if kind.is_empty() { title } else { kind }))
     kit.elem(mut h, "h1", [("class", "title")], title)
 }
 
@@ -131,14 +133,14 @@ pub fn World.draw_side(w: World, workspace: str) -> http.SafeHtml needs { std.sy
     kit.open(mut h, "img", [("src", file_address("icon.svg", w.web_files)), ("width", "22"), ("height", "22"), ("alt", "")])
     h.raw("<b>Noe</b>")
     kit.button(mut h, "palette.open", "Find or open (Ctrl+K)", "search", .Icon, .Show("palette"))
-    kit.button(mut h, "side.new", "New thread", "plus", .Icon, .Go("/"))
+    kit.button(mut h, "side.new", "New thread", "plus/blue", .Icon, .Go("/"))
     kit.end(mut h)
     kit.div(mut h, "side-top")
     w.side_workspace(mut h, workspace)
     if !w.stored { kit.say(mut h, "badge ask", "TerraScale does not answer. Changes are kept here.") }
     kit.div(mut h, "side-pair")
     kit.open(mut h, "a", [("class", "item"), ("href", "/asks"), ("data-c", "side.asks")])
-    kit.icon(mut h, "bell")
+    kit.icon(mut h, "bell/amber")
     kit.elem(mut h, "span", [("class", "grow")], "Questions")
     let open = w.asks_in(workspace).len()
     if open > 0 { kit.badge(mut h, .Ask, "$open") }
@@ -152,14 +154,14 @@ pub fn World.draw_side(w: World, workspace: str) -> http.SafeHtml needs { std.sy
     side_title(mut h, "project.list", "/p", "Projects")
     for p in w.projects.rows.values() {
         if p.archived || p.workspace != workspace { continue }
-        side_row(mut h, "side.project", "/p/${p.id}", p.name, false, .Idle, "Project")
+        side_place(mut h, "side.project", "/p/${p.id}", p.name, kit.sign_of("Projects"), .Idle, "")
         for t in w.newest("", "", p.id, 6) { side_row(mut h, "side.thread", "/t/${t.id}", t.title, true, tone_of(t), word_of(t)) }
     }
     side_title(mut h, "threads.list", "/t", "Threads")
     for t in w.newest("", "", "", 8, workspace) { side_row(mut h, "side.thread", "/t/${t.id}", t.title, false, tone_of(t), word_of(t)) }
     kit.end(mut h)
     kit.div(mut h, "side-foot")
-    kit.button(mut h, "side.settings", "Settings", "gear", .Item, .Go("/settings"))
+    kit.button(mut h, "side.settings", "Settings", "gear/slate", .Item, .Go("/settings"))
     kit.end(mut h)
     kit.close(mut h, "nav")
     h.finish()
@@ -179,8 +181,24 @@ pub fn World.bot_tone(w: World, bot: str) -> kit.Tone {
 /// The heading of a group in the menu. It opens the page with all of them.
 priv fn side_title(mut h: http.HtmlBuf, control: str, url: str, text: str) {
     kit.div(mut h, "side-title")
-    kit.elem(mut h, "a", [("href", url.clone()), ("data-c", control.clone())], text)
+    side_link(mut h, control, url, text)
     kit.end(mut h)
+}
+
+priv fn side_link(mut h: http.HtmlBuf, control: str, url: str, text: str) {
+    kit.open(mut h, "a", [("href", url.clone()), ("data-c", control.clone()), ("class", "grow")])
+    kit.icon(mut h, kit.sign_of(text))
+    kit.elem(mut h, "span", [], text)
+    kit.close(mut h, "a")
+}
+
+/// A row for a place such as a project or a room: its sign first, and its state at the end when there is one.
+priv fn side_place(mut h: http.HtmlBuf, control: str, url: str, name: str, sign: str, tone: kit.Tone, word: str) {
+    kit.open(mut h, "a", [("class", "row"), ("href", url.clone()), ("data-c", control.clone())])
+    kit.icon(mut h, sign)
+    kit.elem(mut h, "span", [("class", "name")], name)
+    if tone != .Idle { kit.dot(mut h, tone, word) }
+    kit.close(mut h, "a")
 }
 
 priv fn side_row(mut h: http.HtmlBuf, control: str, url: str, name: str, nested: bool, tone: kit.Tone, word: str) {

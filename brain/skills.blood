@@ -578,6 +578,7 @@ pub fn World.draw_skill(w: World, id: str) -> http.SafeHtml needs { std.sys.Cloc
     let url = "/settings/skills/$id"
     kit.card(mut h, "", "")
     kit.div(mut h, "line")
+    kit.chip(mut h, kit.sign_of("Skills"))
     kit.elem(mut h, "h3", [("class", "grow wraps")], s.name)
     if !s.proposed.is_empty() { kit.badge(mut h, .Ask, "Proposed") } else if s.off { kit.badge(mut h, .Idle, "Off") }
     kit.end(mut h)

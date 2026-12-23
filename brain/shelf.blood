@@ -288,7 +288,7 @@ priv fn draw_rows(mut h: http.HtmlBuf, s: Shelf, path: str, text: str) {
     for f in entries {
         let full = joined(path, f.name)
         kit.div(mut h, "line file-row")
-        kit.button(mut h, "files.open", f.name, if f.folder { "folder" } else { "file" }, .Item, .Go(s.page(if f.folder { "list" } else { "view" }, full)))
+        kit.button(mut h, "files.open", f.name, kit.file_sign(f.name, f.folder), .Item, .Go(s.page(if f.folder { "list" } else { "view" }, full)))
         if !f.folder { kit.elem(mut h, "span", [("class", "muted small num")], bytes_text(f.size)) }
         kit.button(mut h, "files.more", "Rename, move, copy or delete", "more", .Icon, .Go("${s.page("manage", full)}${if f.folder { "&folder=1" } else { "" }}"))
         kit.end(mut h)

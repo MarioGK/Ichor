@@ -418,6 +418,7 @@ pub fn World.draw_routine(w: World, id: str) -> http.SafeHtml needs { std.sys.Cl
     if w.routines.rows.get_cloned(id) is .Some(r) {
         kit.card(mut h, "", "")
         kit.div(mut h, "line")
+        kit.chip(mut h, kit.sign_of("Routines"))
         kit.elem(mut h, "h2", [("class", "grow")], r.name)
         kit.badge(mut h, .Idle, w.where_of(r))
         kit.end(mut h)

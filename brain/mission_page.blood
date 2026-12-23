@@ -302,7 +302,7 @@ priv fn World.draw_mission_head(w: World, m: Mission) -> http.SafeHtml needs { s
     let c = tally(tasks)
     let s = w.mission_state(m, c)
     kit.open(mut h, "header", [("id", "mission-head")])
-    bar(mut h, m.title)
+    bar(mut h, m.title, "Missions")
     kit.badge(mut h, s.0, s.1)
     kit.button(mut h, "mission.lead", "Lead", "chat", .Plain, .Go("/t/${m.thread}"))
     match m.state {
@@ -867,7 +867,7 @@ priv fn World.playbooks_page(w: World, q: Req) -> Page needs { std.sys.Clock } {
 priv fn World.playbook_page(w: World, id: str) -> Option<Page> {
     let p = w.playbooks.rows.get_cloned(id)?
     let h = http.HtmlBuf.with_capacity(16_384)
-    bar(mut h, p.name)
+    bar(mut h, p.name, "Playbooks")
     kit.button(mut h, "playbook.back", "Playbooks", "file", .Plain, .Go("/m/playbooks"))
     kit.button(mut h, "playbook.start", "Start", "play", .Main, .Go("/m?playbook=$id"))
     kit.end(mut h)

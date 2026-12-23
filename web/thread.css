@@ -3,7 +3,7 @@
 .turns { width: 100%; max-width: 800px; margin: 0 auto; display: grid; gap: 26px; align-content: start; }
 .turn { display: grid; gap: 12px; min-width: 0; }
 .turn:empty { display: none; }
-.mine { justify-self: end; max-width: min(85%, 620px); background: #1a1a1a; border: 1px solid var(--line-strong); border-radius: 14px 14px 4px 14px; padding: 9px 14px; overflow-wrap: anywhere; }
+.mine { justify-self: end; max-width: min(85%, 620px); background: color-mix(in srgb, var(--accent) 15%, #000); border: 1px solid color-mix(in srgb, var(--accent) 32%, #000); border-radius: 14px 14px 4px 14px; padding: 9px 14px; overflow-wrap: anywhere; }
 .it { min-width: 0; overflow-wrap: anywhere; line-height: 1.65; }
 .plain { white-space: pre-wrap; overflow-wrap: anywhere; }
 .note { color: var(--muted); font-size: 13px; }
@@ -21,14 +21,18 @@
 .queued { display: flex; align-items: center; gap: 8px; padding: 5px 6px 5px 14px; border: 1px dashed var(--line-strong); border-radius: 10px; color: var(--muted); font-size: 13px; }
 .queued .grow { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .composer { border: 1px solid var(--line-strong); border-radius: 14px; background: var(--card); padding: 6px; }
-.composer:focus-within { border-color: #565656; }
+.composer:focus-within { border-color: color-mix(in srgb, var(--accent) 70%, #000); box-shadow: 0 0 0 3px rgb(74 163 255 / .14); }
+.composer textarea:focus { box-shadow: none; }
 .composer textarea { border: 0; background: none; padding: 9px 10px; resize: none; field-sizing: content; min-height: 44px; max-height: 40dvh; }
 .composer-foot { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }
 select.quiet { width: auto; max-width: 190px; border-color: transparent; background: none; color: var(--muted); font-size: 13px; padding: 4px 6px; min-height: 32px; cursor: pointer; }
 select.quiet:hover { background: var(--raised); color: var(--text); }
 select.quiet option { background: var(--card); color: var(--text); }
 .home { max-width: 720px; padding-top: min(22vh, 200px); }
-.greet { font-size: 24px; letter-spacing: -.02em; text-align: center; margin-bottom: 8px; }
+.greet { font-size: 26px; letter-spacing: -.02em; text-align: center; margin-bottom: 8px; }
+.greet-mark { display: block; width: 52px; height: 52px; margin: 0 auto 4px; }
+/* The light of the logo, only on Home. */
+.scroll:has(> .home) { background: radial-gradient(640px 420px at 50% min(26vh, 240px), rgb(74 163 255 / .17), rgb(171 144 255 / .06) 55%, transparent 75%); }
 .login { min-height: 100dvh; display: grid; place-content: center; justify-items: center; gap: 14px; text-align: center; padding: 24px; }
 .login p { color: var(--muted); max-width: 320px; }
 .token { font: 12.5px/1.6 var(--mono); background: var(--bg); border: 1px solid var(--line-strong); border-radius: 8px; padding: 10px 12px; overflow-wrap: anywhere; user-select: all; }

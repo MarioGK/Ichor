@@ -23,7 +23,6 @@
 .crumbs { display: flex; flex-wrap: wrap; gap: 6px; font-weight: 500; }
 .crumbs a:hover { text-decoration: underline; }
 .crumbs a:last-child { overflow-wrap: anywhere; }
-.files svg { color: var(--faint); }
 .file-view { display: grid; gap: 12px; min-width: 0; }
 .file-view .source { display: none; }
 .file-view.raw .drawn { display: none; }

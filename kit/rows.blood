@@ -8,7 +8,7 @@ priv const OUTPUT_BYTES: u64 = 60000
 
 /// A command. Without `exit` it is still running.
 pub fn command(mut h: http.HtmlBuf, control: str, command: str, output: str, exit: Option<i64>) {
-    row_open(mut h, "$control.command", "terminal")
+    row_open(mut h, "$control.command", "terminal/slate")
     elem(mut h, "code", [("class", "what")], first_line(command))
     match exit {
         .None => dot(mut h, .Busy, "Running"),
@@ -23,7 +23,7 @@ pub fn command(mut h: http.HtmlBuf, control: str, command: str, output: str, exi
 
 /// What the model thought. It keeps writing until `done`.
 pub fn thought(mut h: http.HtmlBuf, control: str, text: str, done: bool) {
-    row_open(mut h, "$control.thought", "brain")
+    row_open(mut h, "$control.thought", "brain/pink")
     elem(mut h, "span", [("class", "what")], if done { "Thought" } else { "Thinking" })
     elem(mut h, "span", [("class", "more")], first_line(text).replace("**", "").replace("`", "").replace("#", ""))
     if !done { dot(mut h, .Busy, "Thinking") }
@@ -36,7 +36,7 @@ pub fn thought(mut h: http.HtmlBuf, control: str, text: str, done: bool) {
 
 /// A call of a tool. `title` says what it does, `name` is the tool.
 pub fn tool(mut h: http.HtmlBuf, control: str, title: str, name: str, input: str, output: str, done: bool, failed: bool) {
-    row_open(mut h, "$control.tool", "gear")
+    row_open(mut h, "$control.tool", tool_sign(name))
     // The tools of Noe come to a model with the name of their server in front.
     let own = if name.starts_with("mcp__noe__") { name[10..name.len()].clone() } else { name.clone() }
     let bare = title.is_empty() || title == name
@@ -54,6 +54,17 @@ pub fn tool(mut h: http.HtmlBuf, control: str, title: str, name: str, input: str
     }
     if input.is_empty() && output.is_empty() { say(mut h, "diff-note", "Nothing to show.") }
     row_close(mut h)
+}
+
+/// What a tool works with, by its name.
+priv fn tool_sign(name: str) -> str {
+    let low = std.text.lower(name)
+    let words: [(str, str); 16] = [
+        ("browser", "globe/blue"), ("web", "globe/blue"), ("edit", "edit/teal"), ("write", "edit/teal"), ("patch", "edit/teal"), ("search", "search/blue"), ("grep", "search/blue"),
+        ("glob", "search/blue"), ("mission", "flag/orange"), ("task", "flag/orange"), ("routine", "clock/teal"), ("secret", "key/green"), ("ask", "bell/amber"), ("skill", "book/pink"), ("bot", "bot/violet"), ("read", "file/sky"),
+    ]
+    for w in words { if low.contains(w.0) { return w.1.clone() } }
+    "tool/orange"
 }
 
 priv fn row_open(mut h: http.HtmlBuf, control: str, icon_name: str) {

@@ -19,25 +19,25 @@ pub fn World.matches_for(w: World, workspace: str, query: str) -> http.SafeHtml 
         ("Tools", "/settings/tools"), ("Skills", "/settings/skills"),
         ("Routines", "/settings/routines"), ("Events", "/settings/events"), ("Notifications", "/settings/notifications"),
     ] {
-        if plain_text(link.0).contains(term) { kit.button(mut h, "palette.command", link.0, "", .Item, .Go(link.1.clone())) }
+        if plain_text(link.0).contains(term) { kit.button(mut h, "palette.command", link.0, kit.sign_of(link.0), .Item, .Go(link.1.clone())) }
     }
     w.palette_models(mut h, workspace, term)
     let hits: u64 = 0
     w.threads.rows.for_each({ _, t =>
         if hits < 12 && t.workspace == workspace && t.room.is_empty() && plain_text(t.title).contains(term) {
             let room = w.is_room(t.id)
-            kit.button(mut h, if room { "palette.room" } else { "palette.thread" }, if room { "Room · ${t.title}" } else { t.title.clone() }, "", .Item, .Go("/t/${t.id}"))
+            kit.button(mut h, if room { "palette.room" } else { "palette.thread" }, if room { "Room · ${t.title}" } else { t.title.clone() }, if room { "chat/pink" } else { "chat/blue" }, .Item, .Go("/t/${t.id}"))
             hits += 1
         }
     })
     for b in w.bots.rows.values() {
-        if !b.archived && b.workspace == workspace && plain_text(b.name).contains(term) { kit.button(mut h, "palette.bot", "Bot · ${b.name}", "", .Item, .Go("/b/${b.id}")) }
+        if !b.archived && b.workspace == workspace && plain_text(b.name).contains(term) { kit.button(mut h, "palette.bot", "Bot · ${b.name}", "bot/violet", .Item, .Go("/b/${b.id}")) }
     }
     for p in w.projects.rows.values() {
-        if !p.archived && p.workspace == workspace && plain_text(p.name).contains(term) { kit.button(mut h, "palette.project", "Project · ${p.name}", "", .Item, .Go("/p/${p.id}")) }
+        if !p.archived && p.workspace == workspace && plain_text(p.name).contains(term) { kit.button(mut h, "palette.project", "Project · ${p.name}", "folder/teal", .Item, .Go("/p/${p.id}")) }
     }
     for m in w.missions.rows.values() {
-        if m.workspace == workspace && plain_text(m.title).contains(term) { kit.button(mut h, "palette.mission", "Mission · ${m.title}", "", .Item, .Go("/m/${m.id}")) }
+        if m.workspace == workspace && plain_text(m.title).contains(term) { kit.button(mut h, "palette.mission", "Mission · ${m.title}", "flag/orange", .Item, .Go("/m/${m.id}")) }
     }
     w.palette_hits(mut h, query, workspace)
     kit.end(mut h)

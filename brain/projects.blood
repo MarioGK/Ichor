@@ -41,7 +41,7 @@ pub fn World.project_page(w: World, q: Req) -> Option<Page> {
         return .Some(Page { title: "Projects", main: h.finish() })
     }
     let p = w.projects.rows.get_cloned(id)?
-    bar(mut h, p.name)
+    bar(mut h, p.name, "Projects")
     kit.button(mut h, "project.edit", "Edit", "edit", .Plain, .Show("project"))
     kit.end(mut h)
     h.raw("<div class=\"scroll\"><div class=\"wrap work\">")

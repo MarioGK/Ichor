@@ -25,15 +25,23 @@ priv fn World.rooms_in(w: World, workspace: str, settled: bool) -> Vec<Thread> {
 /// The rooms in the side list.
 pub fn World.side_rooms(w: World, mut h: http.HtmlBuf, workspace: str) {
     kit.div(mut h, "side-title")
-    kit.elem(mut h, "a", [("href", "/rooms"), ("data-c", "side.rooms"), ("class", "grow")], "Rooms")
+    side_link(mut h, "side.rooms", "/rooms", "Rooms")
     kit.button(mut h, "side.new-room", "New room", "plus", .Icon, .Go("/rooms?new=1"))
     kit.end(mut h)
     let left: u64 = 8
     for t in w.rooms_in(workspace, false) {
         if left == 0 { break }
-        side_row(mut h, "side.room", "/t/${t.id}", t.title, false, tone_of(t), word_of(t))
+        side_place(mut h, "side.room", "/t/${t.id}", t.title, "chat/pink", tone_of(t), word_of(t))
         left -= 1
     }
+}
+
+/// Who wrote a message: a bot with its picture, or a person.
+pub fn World.draw_from(w: World, mut h: http.HtmlBuf, from: str) {
+    kit.div(mut h, "from")
+    if w.bots.find(from) is .Some(b) { draw_picture(mut h, b) }
+    kit.elem(mut h, "span", [], w.name_from(from))
+    kit.end(mut h)
 }
 
 priv fn World.room_names(w: World, room: str) -> str {

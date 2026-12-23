@@ -206,7 +206,7 @@ pub fn file_chip(mut h: http.HtmlBuf, control: str, url: str, raw: str, path: st
     kit.open(mut h, "a", [("data-c", control.clone()), ("class", if picture { "file-chip picture-chip" } else { "file-chip" }), ("href", url.clone()), ("title", path.clone())])
     if picture { kit.open(mut h, "img", [("src", raw.clone()), ("class", "attachment"), ("alt", file_name_of(path)), ("loading", "lazy")]) }
     else {
-        kit.icon(mut h, "file")
+        kit.icon(mut h, kit.file_sign(path))
         kit.elem(mut h, "span", [("class", "name")], file_name_of(path))
         if !more.is_empty() { kit.elem(mut h, "span", [("class", "muted small num")], more) }
     }

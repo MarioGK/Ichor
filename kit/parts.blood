@@ -131,13 +131,18 @@ pub fn badge(mut h: http.HtmlBuf, tone: Tone, text: str) { elem(mut h, "span", [
 pub fn card(mut h: http.HtmlBuf, title: str, hint: str) {
     div(mut h, "card")
     if title.is_empty() { return }
-    elem(mut h, "h3", [], title)
+    let sign = sign_of(title)
+    open(mut h, "h3", [("class", if sign.is_empty() { "" } else { "signed" })])
+    chip(mut h, sign)
+    h.text(title)
+    close(mut h, "h3")
     if !hint.is_empty() { elem(mut h, "p", [("class", "hint")], hint) }
 }
 
 /// What a list shows when there is nothing in it: what belongs here and how to start.
 pub fn empty(mut h: http.HtmlBuf, title: str, hint: str) {
     div(mut h, "empty")
+    chip(mut h, sign_in(title))
     elem(mut h, "b", [], title)
     elem(mut h, "p", [], hint)
     end(mut h)
@@ -157,13 +162,22 @@ pub fn menu(mut h: http.HtmlBuf, id: str) {
     open(mut h, "div", [("id", id.clone()), ("popover", "auto"), ("class", "menu"), ("role", "menu")])
 }
 
-/// Links between the views of one thing.
+/// Links between the views of one thing. A name without an address is the heading of the links after it.
 pub fn tabs(mut h: http.HtmlBuf, control: str, items: Vec<(str, str)>, active: str) {
     open(mut h, "nav", [("class", "tabs")])
     for t in items {
+        if t.1.is_empty() {
+            elem(mut h, "span", [("class", "tab-group")], t.0)
+            continue
+        }
         let name = std.text.lower(t.0).replace(" ", "-")
         let current = if t.0 == active { "page" } else { "false" }
-        elem(mut h, "a", [("href", t.1.clone()), ("data-c", "$control.$name"), ("aria-current", current)], t.0)
+        // A narrow panel shows only the word of the open tab, so each one has its name as a title too.
+        open(mut h, "a", [("href", t.1.clone()), ("data-c", "$control.$name"), ("aria-current", current), ("aria-label", t.0.clone()), ("title", t.0.clone())])
+        let sign = sign_of(t.0)
+        if !sign.is_empty() { icon(mut h, sign) }
+        elem(mut h, "span", [], t.0)
+        close(mut h, "a")
     }
     close(mut h, "nav")
 }
@@ -227,9 +241,32 @@ pub fn input(mut h: http.HtmlBuf, control: str, f: Field) {
     close(mut h, "label")
 }
 
-/// Drawings from Lucide (ISC license), 24 by 24.
+/// Drawings from Lucide (ISC license), 24 by 24. The name can have a color: "flag/orange", see `signs.blood`.
 pub fn icon(mut h: http.HtmlBuf, name: str) {
-    let d = match name {
+    let cut = name.find("/") ?? name.len()
+    let d = match name[0..cut].clone() {
+        "users" => "M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM22 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75"
+        "user" => "M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2M12 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8z"
+        "tool" => "M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94z"
+        "book" => "M4 19.5A2.5 2.5 0 0 1 6.5 17H20V2H6.5A2.5 2.5 0 0 0 4 4.5zM4 19.5A2.5 2.5 0 0 0 6.5 22H20v-5"
+        "bolt" => "M13 2 3 14h9l-1 8 10-12h-9z"
+        "layers" => "m12 2 10 5-10 5L2 7zM2 12l10 5 10-5M2 17l10 5 10-5"
+        "chart" => "M3 3v18h18M8 17v-4M13 17V8M18 17v-7"
+        "coin" => "M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20zM16 8h-6a2 2 0 1 0 0 4h4a2 2 0 1 1 0 4H8M12 18V6"
+        "cloud" => "M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9z"
+        "spark" => "M12 3l1.9 5.8a2 2 0 0 0 1.3 1.3L21 12l-5.8 1.9a2 2 0 0 0-1.3 1.3L12 21l-1.9-5.8a2 2 0 0 0-1.3-1.3L3 12l5.8-1.9a2 2 0 0 0 1.3-1.3z"
+        "diff" => "M12 3v14M5 10h14M5 21h14"
+        "code" => "m16 18 6-6-6-6M8 6l-6 6 6 6"
+        "table" => "M3 3h18v18H3zM3 9h18M3 15h18M9 3v18"
+        "home" => "m3 10 9-7 9 7v11H3zM9 21v-7h6v7"
+        "flag" => "M4 22V3s1-1 4-1 5 2 8 2 4-1 4-1v12s-1 1-4 1-5-2-8-2-4 1-4 1"
+        "list" => "M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"
+        "eye" => "M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12zM12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z"
+        "files" => "M20 7h-3a2 2 0 0 1-2-2V2M9 18a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h7l4 4v10a2 2 0 0 1-2 2zM3 7.6v12.8A1.6 1.6 0 0 0 4.6 22h9.8"
+        "rays" => "M12 3v18M3 12h18M5.6 5.6l12.8 12.8M18.4 5.6 5.6 18.4"
+        "hex" => "M12 2l8.7 5v10L12 22l-8.7-5V7zM9 9l3 3-3 3M13.5 15H16"
+        "lift" => "M12 21V9M7 14l5-5 5 5M4 5a12 12 0 0 1 16 0"
+        "frame" => "M4 3h16v18H4zM9 8h6v8H9z"
         "plus" => "M5 12h14M12 5v14"
         "minus" => "M5 12h14"
         "x" => "M18 6 6 18M6 6l12 12"
@@ -268,5 +305,6 @@ pub fn icon(mut h: http.HtmlBuf, name: str) {
         "pulse" => "M22 12h-4l-3 9L9 3l-3 9H2"
         _ => "M12 12h.01"
     }
-    h.raw("<svg viewBox=\"0 0 24 24\" aria-hidden=\"true\"><path d=\"$d\"/></svg>")
+    let color = if cut == name.len() { "" } else { " class=\"h-${name[cut + 1..name.len()]}\"" }
+    h.raw("<svg$color viewBox=\"0 0 24 24\" aria-hidden=\"true\"><path d=\"$d\"/></svg>")
 }
