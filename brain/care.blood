@@ -29,7 +29,10 @@ pub fn World.care_act(mut w: World, q: Req) -> Option<Reply> needs { Change } {
 
 pub fn World.care_draw(w: World, kind: str, id: str) -> Option<Drawn> needs { std.sys.Clock } {
     match kind {
-        "asks" => .Some(Drawn { topic: "thread:$id", html: w.draw_asks(id) })
+        "asks" => {
+            let seen = w.room_behind(id)
+            .Some(Drawn { topic: "thread:$seen", html: w.draw_asks(seen) })
+        }
         "asklist" => .Some(Drawn { topic: "asks", html: w.draw_asklist() })
         "secretlist" => .Some(Drawn { topic: "secrets", html: w.draw_secrets() })
         "routinelist" => .Some(Drawn { topic: "routines", html: w.draw_routinelist() })

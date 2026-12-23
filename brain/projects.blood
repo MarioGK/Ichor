@@ -119,7 +119,7 @@ priv fn World.thread_rows(w: World, mut h: http.HtmlBuf, project: str, bot: str,
     let rows: Vec<Thread> = []
     let term = std.text.lower(search.trim())
     w.threads.rows.for_each({ _, t =>
-        if t.settled == settled && (project.is_empty() || project == t.project) && (bot.is_empty() || bot == t.bot) && std.text.lower(t.title).contains(term) { rows.push(t.clone()) }
+        if t.settled == settled && t.room.is_empty() && (project.is_empty() || project == t.project) && (bot.is_empty() || bot == t.bot) && std.text.lower(t.title).contains(term) { rows.push(t.clone()) }
     })
     rows.sort_by({ a, b => if a.updated > b.updated { .Less } else if a.updated < b.updated { .Greater } else { .Equal } })
     for t in rows {

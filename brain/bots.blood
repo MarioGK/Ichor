@@ -181,7 +181,7 @@ pub fn World.bot_act(mut w: World, q: Req) -> Reply needs { Change } {
         "say" => {
             if q.field("text").trim().is_empty() { return .Say("Write something first.") }
             let thread = if q.field("where") == "new" { w.create_thread(NewThread { bot: id.clone() }) } else { w.main_thread(id) }
-            w.say(thread, .Person, q.user, q.field("text"), [])
+            w.speak(thread, q.user, q.field("text"), [])
             .Go("/t/$thread")
         }
         "settings" => {

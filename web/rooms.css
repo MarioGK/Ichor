@@ -1,0 +1,16 @@
+/* Rooms: the answers of bots, the bots above the composer, and @ in the composer. */
+.turn > .guest { display: grid; gap: 10px; align-content: start; min-width: 0; }
+.guest > .from, .mine > .from { color: var(--muted); font-size: 12.5px; font-weight: 500; }
+/* Answers to the same message stand side by side while there is room for them. */
+.turn:has(> .guest ~ .guest) { grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); }
+.turn:has(> .guest ~ .guest) > :not(.guest) { grid-column: 1 / -1; }
+.turn:has(> .guest ~ .guest) > .guest { border: 1px solid var(--line); border-radius: var(--radius); background: var(--card); padding: 12px 14px; }
+.room-bar { display: flex; align-items: center; gap: 6px 14px; flex-wrap: wrap; min-width: 0; }
+.room-bar:empty { display: none; }
+.room-seat { display: inline-flex; align-items: center; gap: 7px; min-width: 0; max-width: 100%; color: var(--muted); font-size: 13px; }
+.room-seat .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#room-bots .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#room-bots select { flex: 1; width: auto; min-width: 120px; }
+#mention-bots { max-height: 30dvh; overflow-y: auto; }
+#mention-bots [hidden] { display: none; }
+#mention-bots .about { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

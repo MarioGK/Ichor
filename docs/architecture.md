@@ -69,6 +69,15 @@ What is on, the favorites and the default belong to a workspace, in one document
 
 A tidy-up is a conversation of the bot on its own branch `tidy/<date>`, without Noe's tools. After its turn the brain asks for the changes since the branch began and keeps them as a review. Each file can be accepted, edited or rejected. When every file is decided, the branch is merged into the one of the bot. Undo is a revert commit. Rejecting puts the file back as it was when the branch began, so what the bot has written since then stays.
 
+## Rooms
+
+A room is a thread with a `Room` document of the same id. Its thread runs no model. Each bot has a hidden conversation for it, an ordinary thread with `room` set, so its soul, memory, model, folder and server are those of the bot. For each answer the room keeps an entry that points at the turn of the hidden conversation, and the page draws that turn in its place. That is why several answers stream at the same time. A hidden conversation is left out of the lists, and its address shows the room.
+
+- A message goes to the bots that it names with `@`, to all of them for `@all`, else to the host, else to the bot that spoke last. Names in quotes and code do not count.
+- A bot gets what was said since it was asked last, with the authors. Text of other bots is quoted.
+- A bot wakes another one only by naming it. Each time takes one from `Room.left`, and at zero the next bot waits until a person speaks or lets them go on.
+- `@bot` in another thread works the same way with one bot. It gets only the message that called it and reads the rest with `read_conversation`. `write_to_thread` needs the words with which the person asked for it, and the brain looks them up in that message.
+
 ## Pages from models
 
 A model can put an HTML page into a thread with the tool `show_page`. It runs in a frame without `allow-same-origin` and with its own strict policy, so it cannot read Noe's page, session or data.

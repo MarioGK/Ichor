@@ -4,7 +4,7 @@ namespace brain
 /// Extra instructions for a turn: who the bot or agent is, what it remembers, and which task it works on.
 pub fn World.system_for(w: World, t: Thread) -> str {
     let parts: Vec<str> = []
-    for p in [w.bot_system(t), w.mission_system(t)] { if !p.is_empty() { parts.push(p.clone()) } }
+    for p in [w.bot_system(t), w.mission_system(t), w.room_system(t)] { if !p.is_empty() { parts.push(p.clone()) } }
     std.text.join(parts, "\n\n")
 }
 
@@ -16,6 +16,7 @@ pub fn World.after_turn(mut w: World, thread: str, turn: str) needs { Change } {
     w.care_after_turn(thread, turn)
     if w.seen.contains("diff:$thread") { w.refresh_changes(thread) }
     w.bot_after_turn(thread, turn)
+    w.room_after_turn(thread, turn)
     w.count_turn(thread, turn)
 }
 
@@ -23,6 +24,7 @@ pub fn World.after_turn(mut w: World, thread: str, turn: str) needs { Change } {
 pub fn World.tick(mut w: World) needs { Change } {
     w.tick_routines()
     w.tick_tidy()
+    w.tick_rooms()
     w.dispatch()
     w.run_missions()
     w.update_fleet()

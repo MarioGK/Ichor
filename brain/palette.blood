@@ -12,14 +12,15 @@ pub fn World.matches_for(w: World, workspace: str, query: str) -> http.SafeHtml 
     let h = http.HtmlBuf.new()
     h.raw("<div id=\"matches\">")
     let term = std.text.lower(query.trim())
-    for link in [("New thread", "/"), ("Servers", "/fleet"), ("Settings", "/settings"), ("Models", "/settings/models"), ("Threads", "/t"), ("Projects", "/p")] {
+    for link in [("New thread", "/"), ("Servers", "/fleet"), ("Settings", "/settings"), ("Models", "/settings/models"), ("Threads", "/t"), ("Projects", "/p"), ("Rooms", "/rooms")] {
         if std.text.lower(link.0).contains(term) { kit.button(mut h, "palette.command", link.0, "", .Item, .Go(link.1.clone())) }
     }
     w.palette_models(mut h, workspace, term)
     let hits: u64 = 0
     w.threads.rows.for_each({ _, t =>
-        if hits < 12 && std.text.lower(t.title).contains(term) {
-            kit.button(mut h, "palette.thread", t.title, "", .Item, .Go("/t/${t.id}"))
+        if hits < 12 && t.room.is_empty() && std.text.lower(t.title).contains(term) {
+            let room = w.is_room(t.id)
+            kit.button(mut h, if room { "palette.room" } else { "palette.thread" }, if room { "Room · ${t.title}" } else { t.title.clone() }, "", .Item, .Go("/t/${t.id}"))
             hits += 1
         }
     })

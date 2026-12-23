@@ -4,7 +4,7 @@ namespace brain
 pub fn page_head(mut h: http.HtmlBuf, title: str) {
     h.raw("<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1,viewport-fit=cover\"><meta name=\"theme-color\" content=\"#000\"><title>")
     h.text(title)
-    h.raw("</title><link rel=\"icon\" href=\"/web/icon.svg\"><link rel=\"stylesheet\" href=\"/web/noe.css\"><link rel=\"stylesheet\" href=\"/web/content.css\"><link rel=\"stylesheet\" href=\"/web/work.css\"><link rel=\"stylesheet\" href=\"/web/thread.css\"><link rel=\"stylesheet\" href=\"/web/bots.css\"><link rel=\"stylesheet\" href=\"/web/missions.css\"><link rel=\"stylesheet\" href=\"/web/care.css\"><link rel=\"stylesheet\" href=\"/web/models.css\"><script type=\"module\" src=\"/web/datastar.js\"></script><script defer src=\"/web/noe.js\"></script></head>")
+    h.raw("</title><link rel=\"icon\" href=\"/web/icon.svg\"><link rel=\"stylesheet\" href=\"/web/noe.css\"><link rel=\"stylesheet\" href=\"/web/content.css\"><link rel=\"stylesheet\" href=\"/web/work.css\"><link rel=\"stylesheet\" href=\"/web/thread.css\"><link rel=\"stylesheet\" href=\"/web/bots.css\"><link rel=\"stylesheet\" href=\"/web/missions.css\"><link rel=\"stylesheet\" href=\"/web/care.css\"><link rel=\"stylesheet\" href=\"/web/models.css\"><link rel=\"stylesheet\" href=\"/web/rooms.css\"><script type=\"module\" src=\"/web/datastar.js\"></script><script defer src=\"/web/noe.js\"></script><script defer src=\"/web/rooms.js\"></script></head>")
 }
 
 pub fn World.shell(w: World, p: Page) -> http.SafeHtml needs { std.sys.Clock } {
@@ -58,7 +58,7 @@ pub fn word_of(t: Thread) -> str {
 pub fn World.newest(w: World, bot: str, agent: str, project: str, limit: u64) -> Vec<Thread> {
     let found: Vec<Thread> = []
     w.threads.rows.for_each({ _, t =>
-        if !t.settled && t.task.is_empty() && t.folder.is_empty() && t.bot == bot && t.agent == agent && (project == "*" || t.project == project) { found.push(t.clone()) }
+        if !t.settled && t.task.is_empty() && t.folder.is_empty() && t.room.is_empty() && !w.is_room(t.id) && t.bot == bot && t.agent == agent && (project == "*" || t.project == project) { found.push(t.clone()) }
     })
     found.sort_by({ a, b => if b.updated > a.updated { .Greater } else if b.updated < a.updated { .Less } else { .Equal } })
     found.truncate(limit)
@@ -78,6 +78,7 @@ pub fn World.draw_side(w: World) -> http.SafeHtml needs { std.sys.Clock } {
     kit.button(mut h, "threads.list", "All threads", "", .Item, .Go("/t"))
     kit.button(mut h, "project.list", "Projects", "folder", .Item, .Go("/p"))
     w.side_bots(mut h)
+    w.side_rooms(mut h, "")
     w.draw_side_missions(mut h)
     side_title(mut h, "Projects")
     for p in w.projects.rows.values() {

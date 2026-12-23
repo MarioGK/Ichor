@@ -31,7 +31,10 @@ pub fn World.compose(w: World, mut h: http.HtmlBuf, q: Req, thread: str, url: st
         ("name", "text"), ("data-c", "composer.text"), ("rows", "2"), ("placeholder", hint.clone()), ("aria-label", hint), ("required", ""), ("autofocus", ""),
         ("data-on:keydown", "evt.key === 'Enter' && !evt.shiftKey && !evt.isComposing && matchMedia('(pointer: fine)').matches && (evt.preventDefault(), evt.target.form.requestSubmit())"),
     ], "")
-    image_controls(mut h, thread)
+    // The thread of a room has no folder and no model of its own.
+    let room = w.is_room(thread)
+    w.mention_bots(mut h, thread, project)
+    image_controls(mut h, if room { "" } else { thread })
     if !project.is_empty() { hidden(mut h, "project", project) } else if thread.is_empty() {
         let who: Vec<(str, str)> = [("", "No bot")]
         for b in w.bots.rows.values() { if !b.archived { who.push((b.id.clone(), b.name.clone())) } }
@@ -40,18 +43,20 @@ pub fn World.compose(w: World, mut h: http.HtmlBuf, q: Req, thread: str, url: st
         for p in w.projects.rows.values() { if !p.archived { places.push((p.id.clone(), p.name.clone())) } }
         select(mut h, "composer.project", "project", "Project", places, "")
     }
-    // The palette opens a new thread with a model.
-    let model = if thread.is_empty() { q.asked("model") } else { "" }
-    let workspace = q.workspace.clone()
-    let effort = ""
-    if w.projects.find(project) is .Some(p) { workspace = p.workspace.clone() }
-    if w.threads.find(thread) is .Some(t) {
-        workspace = t.workspace.clone()
-        model = model_key(t.provider, t.model)
-        effort = t.effort.clone()
+    if !room {
+        // The palette opens a new thread with a model.
+        let model = if thread.is_empty() { q.asked("model") } else { "" }
+        let workspace = q.workspace.clone()
+        let effort = ""
+        if w.projects.find(project) is .Some(p) { workspace = p.workspace.clone() }
+        if w.threads.find(thread) is .Some(t) {
+            workspace = t.workspace.clone()
+            model = model_key(t.provider, t.model)
+            effort = t.effort.clone()
+        }
+        w.model_menu(mut h, ModelMenu { control: "composer.model", workspace: workspace.clone(), chosen: model.clone() })
+        w.effort_menu(mut h, "composer.effort", workspace, model, effort, "Effort")
     }
-    w.model_menu(mut h, ModelMenu { control: "composer.model", workspace: workspace.clone(), chosen: model.clone() })
-    w.effort_menu(mut h, "composer.effort", workspace, model, effort, "Effort")
     h.raw("<span class=\"grow\"></span>")
     kit.button(mut h, "composer.send", "Send", "send", .Main, .Submit)
     kit.end(mut h)
@@ -84,7 +89,7 @@ pub fn split_model(text: str) -> Option<(wire.Provider, str)> {
 }
 
 pub fn World.thread_page(w: World, q: Req) -> Option<Page> needs { std.sys.Clock } {
-    let id = q.at(1)
+    let id = w.room_behind(q.at(1))
     let t = w.threads.rows.get_cloned(id)?
     let h = http.HtmlBuf.with_capacity(65_536)
     h.safe(w.draw_head(t))
@@ -92,16 +97,19 @@ pub fn World.thread_page(w: World, q: Req) -> Option<Page> needs { std.sys.Clock
     h.safe(w.draw_turns(id, q.asked("all") == "1"))
     kit.end(mut h)
     kit.div(mut h, "thread-foot")
+    h.safe(w.draw_room(id))
     h.safe(w.draw_asks(id))
     h.safe(w.draw_queue(t))
     w.composer(mut h, q, id, "/t/$id/say")
     kit.end(mut h)
+    w.room_dialog(mut h, id)
     let topics: Vec<str> = ["thread:$id"]
     if q.asked("panel") == "terminal" { topics.push("screen:${sha256(q.user)}:$id") }
     .Some(Page { title: if t.state == .Asking { "Needs you · ${t.title}" } else { t.title.clone() }, on: topics, main: h.finish(), panel: w.work_panel(t, q) })
 }
 
 pub fn World.draw_thread_part(w: World, kind: str, id: str) -> Option<Drawn> needs { std.sys.Clock } {
+    if w.is_aside(kind, id) { return w.draw_aside(kind, id) }
     match kind {
         "turns" => .Some(Drawn { topic: "thread:$id", html: w.draw_turns(id, false) })
         "head" => {
@@ -142,6 +150,8 @@ priv fn World.draw_head(w: World, t: Thread) -> http.SafeHtml needs { std.sys.Cl
     if t.context_limit > 0 {
         kit.elem(mut h, "span", [("class", "muted small num"), ("title", "How much of the model's memory is used")], "${t.context * 100 / t.context_limit}%")
     }
+    let room = w.is_room(t.id)
+    if room { kit.button(mut h, "room.open", "Bots in this room", "bot", .Icon, .Show("room-set")) }
     if !t.turn.is_empty() { kit.button(mut h, "thread.stop", "Stop", "stop", .Plain, .Post("/t/${t.id}/stop")) }
     if !t.host.is_empty() {
         if !t.project.is_empty() || !t.bot.is_empty() { kit.button(mut h, "changes.open", "Changes", "fork", .Icon, .Go("/t/${t.id}?panel=changes")) }
@@ -152,8 +162,10 @@ priv fn World.draw_head(w: World, t: Thread) -> http.SafeHtml needs { std.sys.Cl
     kit.end(mut h)
     kit.menu(mut h, "thread-menu")
     kit.button(mut h, "thread.rename", "Rename", "edit", .Item, .Show("rename"))
-    kit.button(mut h, "thread.fork", "Fork from here", "fork", .Item, .Post("/t/${t.id}/fork"))
-    kit.button(mut h, "thread.fresh", "Start with a fresh memory", "undo", .Item, .Post("/t/${t.id}/fresh"))
+    if !room {
+        kit.button(mut h, "thread.fork", "Fork from here", "fork", .Item, .Post("/t/${t.id}/fork"))
+        kit.button(mut h, "thread.fresh", "Start with a fresh memory", "undo", .Item, .Post("/t/${t.id}/fresh"))
+    }
     kit.button(mut h, "thread.settle", if t.settled { "Open again" } else { "Settle" }, "check", .Item, .Post("/t/${t.id}/settle"))
     kit.end(mut h)
     kit.dialog(mut h, "rename", "Rename thread")
@@ -212,7 +224,7 @@ priv fn World.draw_turns(w: World, thread: str, all: bool) -> http.SafeHtml need
     h.finish()
 }
 
-priv fn World.draw_turn(w: World, mut h: http.HtmlBuf, thread: str, turn: str) needs { std.sys.Clock } {
+pub fn World.draw_turn(w: World, mut h: http.HtmlBuf, thread: str, turn: str) needs { std.sys.Clock } {
     kit.open(mut h, "section", [("class", "turn"), ("id", "turn-$turn")])
     for id in w.by_thread.get_cloned(thread) ?? [] {
         let .Some(i) = w.items.rows.get_cloned(id) else { continue }
@@ -230,10 +242,14 @@ priv fn World.draw_turn(w: World, mut h: http.HtmlBuf, thread: str, turn: str) n
 
 priv fn dom_id(id: str) -> str { "i-$id" }
 
-priv fn World.draw_item(w: World, mut h: http.HtmlBuf, i: Item) {
+pub fn World.draw_item(w: World, mut h: http.HtmlBuf, i: Item) {
+    if !i.shows.is_empty() {
+        w.draw_guest(mut h, i.from, i.shows)
+        return
+    }
     let class = match i.author { .Person => "mine", .Bot => "mine bot", .Noe => "note", .Model => "it" }
     kit.open(mut h, "article", [("class", class), ("id", dom_id(i.id))])
-    if i.author == .Bot { kit.say(mut h, "from", w.name_from(i.from)) }
+    if i.author == .Bot || (i.author == .Person && w.rooms.has(i.thread)) { kit.say(mut h, "from", w.name_from(i.from)) }
     show_images(mut h, i)
     match i.kind {
         .Text | .Notice | .Failure | .Plan => kit.markdown(mut h, i.text)
@@ -274,7 +290,7 @@ pub fn World.thread_act(mut w: World, q: Req) -> Reply needs { Change } {
         }
         let id = w.create_thread(n)
         let images = w.keep_images(q)
-        w.say(id, .Person, q.user, text, images)
+        w.speak(id, q.user, text, images)
         return accepted("/t/$id")
     }
     let id = q.at(1)
@@ -296,7 +312,7 @@ pub fn World.thread_act(mut w: World, q: Req) -> Reply needs { Change } {
             if w.threads.find(id) is .Some(x) { effort = w.fit_effort(x.workspace, model_key(x.provider, x.model), effort) }
             let _ = w.threads.edit(id, { mut x => x.effort = effort.clone() })
             let images = w.keep_images(q)
-            w.say(id, .Person, q.user, text, images)
+            w.speak(id, q.user, text, images)
             return accepted("")
         }
         "stop" => w.stop(id)
