@@ -120,7 +120,7 @@ priv fn rooms_answers(mut b: Browser) needs { Drive } fails { Fault } {
 priv fn rooms_relay(mut b: Browser) needs { Drive } fails { Fault } {
     b.step("A bot wakes another one by its name, until the limit")?
     // Code names nobody, so only Ping gets this message.
-    b.fill("composer.text", "@Ping Answer with exactly the text between the code marks, without the marks: `@Pong Answer with exactly this text: @Ping Hello`")?
+    b.fill("composer.text", "@Ping This is a game of catch with the other bot in this room. Your whole answer is this line, starting with the at sign: `@Pong your turn, answer me with a line that starts with @Ping`")?
     b.click_for("composer.send", .Sends("/say"))?
     rooms_later(mut b, "the limit is reached", "document.querySelector('[data-c=\"room.on\"]')")?
     b.see("The bots have answered each other once, so they stop here. Ping would be next.", "#turns")?
