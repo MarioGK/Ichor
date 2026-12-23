@@ -24,8 +24,9 @@
 .composer:focus-within { border-color: color-mix(in srgb, var(--accent) 70%, #000); box-shadow: 0 0 0 3px rgb(74 163 255 / .14); }
 .composer textarea:focus { box-shadow: none; }
 .composer textarea { border: 0; background: none; padding: 9px 10px; resize: none; field-sizing: content; min-height: 44px; max-height: 40dvh; }
+.composer-foot select.quiet { field-sizing: content; }
 .composer-foot { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }
-select.quiet { width: auto; field-sizing: content; max-width: 190px; border-color: transparent; background: none; color: var(--muted); font-size: 13px; padding: 4px 6px; min-height: 32px; cursor: pointer; }
+select.quiet { width: auto; max-width: 190px; border-color: transparent; background: none; color: var(--muted); font-size: 13px; padding: 4px 6px; min-height: 32px; cursor: pointer; }
 select.quiet:hover { background: var(--raised); color: var(--text); }
 select.quiet option { background: var(--card); color: var(--text); }
 .home { max-width: 720px; padding-top: min(22vh, 200px); }
