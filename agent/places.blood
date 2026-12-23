@@ -208,6 +208,9 @@ pub fn inside(folder: str, path: str) -> str needs { std.sys.Fs } fails { Refuse
     let root = std.sys.Fs.resolve(folder) catch { e => fail refused(e) }
     let full = std.sys.Fs.resolve("$root/$path") catch { e => fail refused(e) }
     if full == root { return full }
+    // A link to something that does not exist yet: writing would make that file, wherever it is.
+    let link = try { std.sys.Fs.lstat(full)?.kind == .Symlink } catch { _ => false }
+    if link { fail outside() }
     if !full.starts_with("$root/") { fail outside() }
     let rest = full.replace("$root/", "")
     for part in rest.split("/") { if std.text.ascii_lower_str(part) == ".git" { fail outside() } }
@@ -243,6 +246,8 @@ pub fn check_branch(name: str) fails { Refused } {
 /// Git can start programs for some addresses, so only the usual kinds are allowed.
 pub fn check_url(url: str) fails { Refused } {
     for i in 0..url.len() { if url.byte(i) <= ' ' || url.byte(i) == 127 { fail Refused { text: "The address of the project has a space in it." } } }
+    // Git hands the host to other programs, and there a dash at the start would make it an option.
+    if url.contains("://-") || url.contains("@-") || url.contains(":-") { fail Refused { text: "Git cannot clone this address." } }
     for start in ["https://", "http://", "ssh://", "file:///", "/"] { if url.starts_with(start) && url.len() > start.len() { return } }
     // The short form of SSH: user@host:path.
     let at = url.find("@") ?? 0
