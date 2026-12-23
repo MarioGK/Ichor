@@ -192,6 +192,8 @@ priv fn draw_files(mut h: http.HtmlBuf, b: Bot, path: str, folder: Option<Answer
         return
     }
     let s = Shelf { kind: "b", id: b.id.clone() }
+    // The answer to a new file or folder comes here and opens it.
+    h.raw("<div id=\"shelf-go\"></div>")
     shelf_tools(mut h, s, path)
     let entries = std.json.decode<Vec<wire.Entry>>(d.text) ?? []
     let shown: u64 = 0
