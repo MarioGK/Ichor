@@ -12,7 +12,7 @@ Made by Mario on 2026-12-23.
 |---|---|
 | Old code | Delete the C# version and deploy Blood as soon as it runs |
 | Old data | Start empty. Keep a backup of the old database |
-| Servers | Brain on alpha. Bots on beta. Worker threads on delta, gamma and Agent 37 |
+| Servers | Brain and bots on beta, in separate containers (first planned on alpha). Worker threads on delta, gamma and Agent 37 |
 | Structure | A bot owns worker agents. A worker agent owns threads. The bot itself also runs in threads |
 | Permission | Bots always have full permission. There is no selector |
 | Bot files | One Git repository per bot, on beta. Later mirrored to Cloudflare Artifacts |
@@ -38,11 +38,12 @@ A trial on gamma on 2026-12-23, with Blood 0.0.19:
 ```mermaid
 flowchart LR
   You["Browser"] --> Caddy
-  subgraph alpha
-    Caddy --> Brain["noe-brain"]
+  Caddy["Caddy on alpha"] --> Brain
+  subgraph beta
+    Brain["noe-brain container"]
   end
   Brain --> TS["TerraScale"]
-  subgraph beta
+  subgraph bots["beta, bots container"]
     BotHost["noe-agent, bots"] --> Repos["one Git repository per bot"]
   end
   subgraph workers["delta, gamma, Agent 37"]
@@ -55,7 +56,7 @@ flowchart LR
 Two programs:
 
 - **`noe-brain`** serves pages, signs people in, decides what runs where, and sends live updates. It never runs a model, a command or a file edit.
-- **`noe-agent`** runs on every other machine. It connects to the brain, so no machine needs an open port. A setting says whether it takes bot turns or worker turns, never both.
+- **`noe-agent`** runs where models work: in the bots container and on every worker. It connects to the brain, so no machine needs an open port. A setting says whether it takes bot turns or worker turns, never both.
 
 ## Bots, agents, threads
 
@@ -91,7 +92,7 @@ scout/
 - **Fork a bot.** A fork is a branch with its own worktree. Give both the same mission with another soul, model or skill, compare result, time and cost next to each other, and take the changes you want through the same review page.
 - **Where it is stored.** On beta. The remote is one small service in the code, so Cloudflare Artifacts can be added without touching bots. Its limits are 1 GB per repository, 64 MiB per push and 32 MiB per file. [TanStack Source](https://source.tanstack.com) is the second candidate, for project code with pull requests and webhooks. It has a waiting list.
 
-Until the mirror exists, a broken disk on beta loses the bots. Its disk is 94% full with 15 GB free, so the bot host stops accepting new files below 5 GB and says so on the Fleet page.
+Until the mirror exists, a broken disk on beta loses the bots. It has 190 GB free. The bot host stops accepting new files below 5 GB and says so on the Fleet page.
 
 ## Missions
 
@@ -161,7 +162,7 @@ Example: a new setting is one field. The form, the check and the stored value fo
 - Text that streams is not written word by word. The brain sends it to open pages from memory and stores each finished item once. A turn with 30 items costs about 35 operations. The Free plan has 3 million a month, which is about 85,000 such turns.
 - An agent keeps each event in a local file until the brain confirms it. A restart of the brain or a lost connection loses nothing.
 - There is one brain and so one writer. It keeps a journal on its disk, so nothing is lost when TerraScale or the brain stops for a while.
-- Secrets are encrypted with [`age`](https://github.com/FiloSottile/age), because Blood's cryptography is not audited. The key stays on alpha.
+- Secrets are encrypted with [`age`](https://github.com/FiloSottile/age), because Blood's cryptography is not audited. The key stays with the brain, and the bots never see it.
 
 ## Sign-in
 
@@ -195,8 +196,8 @@ Each release ends with a green journey and a deployment.
 4. Theme, page frame and shadcn parts.
 5. Sign-in, sessions and the list of people.
 6. Agent connection: enroll, heartbeat, reconnect, load report.
-7. Image with `noe-brain`, Caddy and `age`. The paths `/_noe/livez`, `/_noe/readyz` and `/_noe/version` stay, because the deployer on alpha uses them. It goes back to the old image by itself if the new one is not healthy within 3 minutes.
-8. CI with the job names `checks`, `test` and `build`, which the deployer waits for.
+7. Containers on beta that follow `main` by themselves and go back when a new version does not answer. See [deploy.md](deploy.md).
+8. CI that checks `main`, runs the journey and publishes the agents. It does not hold up the deployment.
 9. Remove the C# code, its tests, scripts and documents.
 
 ### R1 Threads

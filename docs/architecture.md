@@ -6,8 +6,8 @@ How Noe is built. What it does is in [the plan](plan.md). How it gets onto the s
 
 | Program | Runs on | Does | Never does |
 |---|---|---|---|
-| `noe-brain` | alpha, in a container | pages, sign-in, placement, live updates, routines, missions | run models, commands or file edits |
-| `noe-agent` as a bot server | beta | bot turns, bot repositories | worker turns |
+| `noe-brain` | beta, in a container | pages, sign-in, placement, live updates, routines, missions | run models, commands or file edits |
+| `noe-agent` as a bot server | beta, in another container | bot turns, bot repositories | worker turns |
 | `noe-agent` as a worker | delta, gamma, Agent 37 | worker turns, project clones, worktrees, terminals | bot turns |
 
 The brain has no code that starts a provider CLI. The brain decides what a server runs: it knows each server by its token.
@@ -33,7 +33,7 @@ Everything the brain knows is in memory, in one `World` behind one lock (`brain/
 
 A function that changes something leaves three things in the `World`:
 
-1. **Changed documents.** Each one is first written to a journal on the disk of alpha and then sent to TerraScale in batches. When TerraScale does not answer, Noe goes on, says so in the side list, and catches up later. When the brain stops in between, it sends the rest of the journal at the next start.
+1. **Changed documents.** Each one is first written to a journal on the disk of beta and then sent to TerraScale in batches. When TerraScale does not answer, Noe goes on, says so in the side list, and catches up later. When the brain stops in between, it sends the rest of the journal at the next start.
 2. **Parts of pages to draw again**, by name, such as `head:<thread>` or `turn:<turn>`.
 3. **Orders for agents.** They are repeated until the agent confirms them.
 
@@ -76,7 +76,7 @@ Every address needs a session, the token of a server or the token of a running t
 | any page | the sign-in page, with status 401 |
 | `/auth/login`, `/auth/callback` | the two steps of signing in |
 | `/web/<name>` | styles, scripts and icons of the page, which are the same for everybody |
-| `/_noe/livez`, `/_noe/readyz`, `/_noe/version` | `ok`, and the commit that runs, for the deployer |
+| `/_noe/livez`, `/_noe/readyz`, `/_noe/version` | `ok`, and the commit that runs, for the deployment |
 
 - The body of a request is only read after its sender is known.
 - A sign-in only finishes in the browser that started it. Each one works once and for ten minutes.
@@ -95,7 +95,7 @@ sandbox ── HTTP on that machine ── Caddy ── HTTPS ── Caddy ─�
 
 Blood programs never open a TLS connection themselves.
 
-Secrets of the vault are encrypted with [`age`](https://github.com/FiloSottile/age) before they reach TerraScale. The key is only on alpha.
+Secrets of the vault are encrypted with [`age`](https://github.com/FiloSottile/age) before they reach TerraScale. The key is only on beta, in the folder of the brain.
 
 ## Data
 
