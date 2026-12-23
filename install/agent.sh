@@ -158,6 +158,8 @@ http://127.0.0.1:8791 {
 }
 CONFIG
 activate "$version"
+# Without systemd somebody else runs `service --run`, such as web/worker/boot.sh.
+[[ -d /run/systemd/system ]] || exit 0
 mkdir -p "$HOME/.config/systemd/user"
 cat > "$HOME/.config/systemd/user/noe-agent.service" <<'UNIT'
 [Unit]

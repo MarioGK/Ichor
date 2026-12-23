@@ -94,14 +94,14 @@ pub fn World.next_job(mut w: World) -> Job needs { Change } {
     for m in w.machines.rows.values() {
         if !w.may_try(m.id, at) { continue }
         match m.state {
-            .New => return .Create { machine: m.id.clone(), body: create_body(m, w.elastic().mark) }
+            .New => if w.elastic().stopped == 0 { return .Create { machine: m.id.clone(), body: create_body(m, w.elastic().mark, w.cloud.name) } }
             .Starting => if !w.cloud.told.contains(m.id) {
                 let e = w.elastic()
                 // Before it gets its token, and only a machine that comes from the image itself.
                 if m.template == m.image && m.image == e.image && e.ready_for != e.image && m.clean && w.may_try("snapshot", at) {
                     w.cloud.wait.insert("snapshot", at + 60 * 60_000)
                     let revision = m.image.split("@")
-                    return .Snapshot { machine: m.id.clone(), instance: m.instance.clone(), name: "noe-ready-${sha256(e.mark)[0..8]}-${revision[revision.len() - 1]}" }
+                    return .Snapshot { machine: m.id.clone(), instance: m.instance.clone(), name: "${w.cloud.name}-ready-${sha256(e.mark)[0..8]}-${revision[revision.len() - 1]}" }
                 }
                 let token = "noe_${random_hex(24)}"
                 let _ = w.hosts.edit(m.host, { mut h => h.token = sha256(token) })
@@ -133,13 +133,15 @@ pub fn World.next_job(mut w: World) -> Job needs { Change } {
     w.image_job(at)
 }
 
-priv fn create_body(m: Machine, mark: str) -> str {
-    "{\"template\":${std.json.encode(m.template)},\"name\":${std.json.encode("noe-${m.id}")},\"resources\":{\"cpu\":${m.cpu},\"memory\":${m.memory},\"disk\":${m.disk}},\"metadata\":{\"noe_mark\":${std.json.encode(mark)},\"noe_machine\":${std.json.encode(m.id)}},\"auto_sleep\":true,\"idle_timeout_seconds\":$ALONE_SECONDS,\"auto_wake\":false}"
+priv fn create_body(m: Machine, mark: str, name: str) -> str {
+    // What a test leaves behind goes away by itself.
+    let end = if name.starts_with("noe-test") { ",\"auto_delete_seconds\":3600" } else { "" }
+    "{\"template\":${std.json.encode(m.template)},\"name\":${std.json.encode("$name-${m.id}")},\"resources\":{\"cpu\":${m.cpu},\"memory\":${m.memory},\"disk\":${m.disk}},\"metadata\":{\"noe_mark\":${std.json.encode(mark)},\"noe_machine\":${std.json.encode(m.id)}},\"auto_sleep\":true,\"idle_timeout_seconds\":$ALONE_SECONDS,\"auto_wake\":false$end}"
 }
 
 /// The value of the secret that the pool names, when it is a token that can stand in an address.
 priv fn World.git_token(w: World, pool: str) -> str {
-    let .Some(p) = w.pools.find(pool) else { return "" }
+    let .Some(p) = w.machine_pools.find(pool) else { return "" }
     if p.git.is_empty() { return "" }
     let .Some(s) = w.secret_of(p.git, "") else { return "" }
     let value = w.values.get_cloned(s.id) ?? ""
@@ -154,7 +156,7 @@ priv fn World.git_token(w: World, pool: str) -> str {
 /// rest. Machines use the old one until the new one is ready.
 priv fn World.image_job(mut w: World, at: u64) -> Job needs { Change } {
     let wanted = false
-    w.pools.rows.for_each({ _, p => if p.on { wanted = true } })
+    w.machine_pools.rows.for_each({ _, p => if p.on { wanted = true } })
     if !wanted || w.cloud.dockerfile.is_empty() || w.cloud.boot.is_empty() { return .Nothing }
     let e = w.elastic()
     if !e.build.is_empty() {
@@ -537,7 +539,7 @@ priv fn World.compare_cloud(mut w: World, list: CloudList, at: u64) needs { Chan
         }
         there.push(m.id.clone())
         match i.status {
-            "sleeping" | "stopped" => if m.state == .Ready || m.state == .Saving || (m.state == .Starting && at > m.since + 60_000) {
+            "sleeping" | "stopped" => if m.state == .Ready || m.state == .Saving || m.state == .Falling || (m.state == .Starting && at > m.since + 60_000) {
                 let _ = w.cloud.saving.remove(m.id)
                 w.set_machine(m.id, .Asleep)
             }

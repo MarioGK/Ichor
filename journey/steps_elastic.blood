@@ -1,0 +1,176 @@
+/// Machines at Agent 37. It makes one real machine of the smallest size and always deletes it. Without the key in
+/// `~/.config/noe/agent37.header` the step is reported as missing.
+///
+/// The brain of the journey only listens on this computer, so the agent on the machine cannot reach it. The part goes
+/// as far as that allows: made, stopped, asleep, woken, deleted.
+namespace journey
+
+/// Limit for a step at Agent 37. A new image needs most of a minute for its first machine.
+priv const CLOUD_MS: u64 = 120_000
+/// What a killed run left behind is deleted after two hours.
+priv const CLOUD_OLD_S: u64 = 7200
+
+pub fn elastic_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
+    b.step("A wrong key is refused")?
+    w.vault()?
+    b.enter(w)?
+    b.open("${w.origin}/settings")?
+    b.click_for("settings.agent-37", .Page("/settings/elastic"))?
+    b.see("Add the key of Agent 37 to start.")?
+    b.fill("elastic.value", "not-a-key")?
+    b.click_for("elastic.key-save", .Text("A key of Agent 37 starts with sk_live_."))?
+    b.look("elastic-key")?
+
+    b.step("The key of this computer")?
+    let key = cloud_key()?
+    let patience = b.patience_ms
+    let done = try cloud_day(mut b, w, key)
+    b.patience_ms = patience
+    // Whatever happened, nothing may go on costing money.
+    let cleared = try clear_cloud(w, key)
+    done?
+    cleared?
+}
+
+priv fn cloud_day(mut b: Browser, w: World, key: str) needs { Drive } fails { Fault } {
+    // A failure of `fill` tells the text, and this one must not be in a report.
+    if (try b.fill("elastic.value", key)).is_err() { fail Fault.Wrong("The key could not be typed") }
+    b.click_for("elastic.key-save", .Text("Machines may run"))?
+    b.wait_for("the page has no key in it", "!/sk_live_[A-Za-z0-9]/.test(document.documentElement.outerHTML)")?
+    b.see("No machines yet")?
+    b.see("Balance")?
+
+    b.step("Describe the machines and make mistakes")?
+    b.click_for("elastic.add", .Text("Turns on each machine"))?
+    b.look("elastic-add")?
+    b.click_for("machines.close", .Gone("Turns on each machine"))?
+    b.click_for("elastic.add", .Text("Turns on each machine"))?
+    b.fill("machines.name", "Small machines")?
+    b.click("machines.on")?
+    b.click("machines.on")?
+    b.choose("machines.size", "4 CPU, 8 GB")?
+    b.choose("machines.size", "2 CPU, 4 GB")?
+    b.fill("machines.disk", "99")?
+    let rest: [(str, str); 9] = [
+        ("least", "0"), ("most", "1"), ("turns", "1"), ("own", "0"), ("sleep", "1"), ("remove", "1"), ("day", "5"), ("month", "20"), ("git", "GITHUB_TOKEN"),
+    ]
+    for (name, value) in rest { b.fill("machines.$name", value)? }
+    b.click_for("machines.save", .Text("This size can have a disk from 2 to 12 GB."))?
+    b.fill("machines.disk", "4")?
+    b.click_for("machines.save", .Text("up to 1 machine, 1 turn each"))?
+    b.see("of $$0.05", "#elastic")?
+    b.click_for("machines.edit", .Text("Turns on each machine"))?
+    b.fill("machines.day", "6")?
+    b.click_for("machines.save", .Text("of $$0.06"))?
+
+    b.step("The image for machines")?
+    b.patience_ms = CLOUD_MS
+    if (try b.see("Machines use noe-worker@", "#elastic")).is_err() {
+        fail Fault.Missing("There is no image at Agent 37 yet. It is being built there now. Run this part again in ten minutes")
+    }
+
+    b.step("Start one machine")?
+    b.click_for("machines.start", .Text("· Being made"))?
+    b.see("· Starting", "#elastic")?
+    if own_instances(w, key)?.len() != 1 { fail Fault.Wrong("Agent 37 does not have exactly one machine of this run") }
+    b.open("${w.origin}/fleet")?
+    b.see("Starting", "#fleet")?
+    b.open("${w.origin}/settings/elastic")?
+
+    // Its agent cannot connect, so it falls asleep a minute after the button.
+    b.step("Stop everything")?
+    b.click_and_answer("elastic.stop", false, .Any)?
+    b.see("Machines may run", "#elastic")?
+    b.click_and_answer("elastic.stop", true, .Text("Everything is stopped"))?
+    b.see("· Asleep", "#elastic")?
+    b.look("elastic")?
+
+    b.step("Wake the machine and delete it")?
+    b.click_for("machine.wake", .Text("Start it again first."))?
+    b.click_for("elastic.resume", .Text("Machines may run"))?
+    b.click_for("machine.wake", .Text("· Waking up"))?
+    b.click_and_answer("machine.delete", false, .Any)?
+    b.see("· Waking up", "#elastic")?
+    b.click_and_answer("machine.delete", true, .Gone("· Waking up"))?
+    b.gone("· Being deleted", "#elastic")?
+    if own_instances(w, key)?.len() != 0 { fail Fault.Wrong("The machine is still at Agent 37") }
+
+    b.step("Delete the rest")?
+    b.click_and_answer("machines.delete", true, .Text("No machines yet"))?
+    b.click_and_answer("elastic.forget", true, .Text("Add the key of Agent 37 to start."))?
+
+    b.step("The key is written nowhere")?
+    let places = w.places_with(key)?
+    if !places.is_empty() { fail Fault.Wrong("The key of Agent 37 is in ${std.text.join(places, ", ")}") }
+}
+
+// --- Agent 37 without Noe ---
+
+@derive(std.Json)
+priv struct CloudMeta { noe_mark: str = "" }
+@derive(std.Json)
+priv struct CloudRow { id: str = "", name: Option<str> = Option.None, metadata: Option<CloudMeta> = Option.None, created: Option<u64> = Option.None }
+@derive(std.Json)
+priv struct CloudRows { data: Vec<CloudRow> = [] }
+
+priv fn cloud_key() -> str needs { Drive } fails { Fault } {
+    let home = std.sys.Env.var("HOME") ?? ""
+    let file = std.sys.Env.var_non_empty("NOE_AGENT37_KEY_FILE") ?? "$home/.config/noe/agent37.header"
+    let text = std.sys.Fs.read_text(file) catch { _ => fail Fault.Missing("There is no key of Agent 37. Put it into ~/.config/noe/agent37.header or name the file in NOE_AGENT37_KEY_FILE") }
+    let words = text.trim().split(" ")
+    words[words.len() - 1].clone()
+}
+
+priv fn cloud_call(w: World, method: http.Method, path: str, key: str) -> (u64, str) needs { Drive } fails { Fault } {
+    provide { http.LiteralLookup, std.sys.TlsRoots.Empty } {
+        provide { http.ClientFetch(http.ClientFetchConfig { allow_http: true, allow_private_ips: true }) } {
+            try {
+                let answer = http.Client.execute(http.ClientRequest.new(method, "${w.cloud}/api/v1/$path").with_bearer(key)?)?
+                (answer.status.to_u64(), answer.text()?)
+            } catch { _ => fail Fault.Wrong("Agent 37 did not answer") }
+        }
+    }
+}
+
+priv fn cloud_rows(w: World, path: str, key: str) -> Vec<CloudRow> needs { Drive } fails { Fault } {
+    let (status, text) = cloud_call(w, .Get, path, key)?
+    if status != 200 { fail Fault.Wrong("Agent 37 answered $status to the list of $path") }
+    let rows = std.json.decode<CloudRows>(text) catch { _ => fail Fault.Wrong("The list of $path cannot be read") }
+    rows.data.clone()
+}
+
+/// The mark that this brain puts on its machines.
+priv fn cloud_mark(w: World) -> str needs { Drive } fails { Fault } {
+    for text in w.documents("elastic")? { return (std.json.decode<brain.Elastic>(text) catch { _ => fail Fault.Wrong("The settings of Agent 37 cannot be read") }).mark.clone() }
+    ""
+}
+
+priv fn own_instances(w: World, key: str) -> Vec<str> needs { Drive } fails { Fault } {
+    let mark = cloud_mark(w)?
+    let ids: Vec<str> = []
+    for row in cloud_rows(w, "instances", key)? {
+        if row.metadata is .Some(m) { if !mark.is_empty() && m.noe_mark == mark { ids.push(row.id.clone()) } }
+    }
+    ids
+}
+
+/// Deletes everything of this run, and what killed runs left. Only names of the journey are touched.
+priv fn clear_cloud(w: World, key: str) needs { Drive } fails { Fault } {
+    let old = (std.sys.Clock.wall().ns / 1_000_000_000).to_u64() - CLOUD_OLD_S
+    let own = own_instances(w, key)?
+    let left: Vec<str> = []
+    for row in cloud_rows(w, "instances", key)? {
+        let name = row.name ?? ""
+        if !name.starts_with("noe-test-ma_") || (!own.contains(row.id) && (row.created ?? old) >= old) { continue }
+        let (status, _) = cloud_call(w, .Delete, "instances/${row.id}", key)?
+        if status != 200 && status != 404 { left.push(row.id.clone()) }
+    }
+    let ready = "noe-test-ready-${brain.sha256(cloud_mark(w)?)[0..8]}-"
+    for row in cloud_rows(w, "templates", key)? {
+        let name = row.name ?? ""
+        if !name.starts_with("noe-test-ready-") || (!name.starts_with(ready) && (row.created ?? old) >= old) { continue }
+        let (status, _) = cloud_call(w, .Delete, "templates/$name", key)?
+        if status != 200 && status != 404 { left.push(name.clone()) }
+    }
+    if !left.is_empty() { fail Fault.Wrong("Delete by hand at Agent 37: ${std.text.join(left, ", ")}") }
+}

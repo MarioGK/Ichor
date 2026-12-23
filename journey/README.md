@@ -18,6 +18,7 @@ clean up: the database stays until a later run deletes it.
 | Caddy, `blood`, `git` | `PATH` |
 | `age` and `age-keygen` | `PATH`. Without them the steps with secrets are reported as missing |
 | The TerraScale key | `~/.config/noe/terrascale.header` |
+| The key of Agent 37, for one machine that costs less than a cent | `~/.config/noe/agent37.header`. Without it that step is reported as missing |
 | Sign-ins of the providers | Your home folder. They are only read, and the copy has no refresh token |
 
 `NOE_SKIP_MODELS=1` runs without models. Steps that need one are then reported as missing.

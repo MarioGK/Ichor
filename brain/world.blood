@@ -24,7 +24,7 @@ pub struct World {
     pub reviews: store.Table<Review>,
     pub settings: store.Table<Settings>,
     pub workspaces: store.Table<Workspace>,
-    pub pools: store.Table<Pool>,
+    pub machine_pools: store.Table<MachinePool>,
     pub machines: store.Table<Machine>,
     pub elastics: store.Table<Elastic>,
     /// Agent 37, only while the brain runs.
@@ -74,7 +74,7 @@ pub bundle Change = { store.Db, std.sys.Clock, std.sys.Random }
 pub const COLLECTIONS: [str; 23] = [
     "users", "sessions", "hosts", "projects", "bots", "agents", "threads", "turns", "items", "files", "asks", "secrets",
     "routines", "missions", "tasks", "task_events", "playbooks", "reviews", "settings", "workspaces",
-    "pools", "machines", "elastic",
+    "machine_pools", "machines", "elastic",
 ]
 
 pub fn World.load() -> World needs { store.Db, std.sys.Stdio } fails { store.DbError } {
@@ -84,7 +84,7 @@ pub fn World.load() -> World needs { store.Db, std.sys.Stdio } fails { store.DbE
         items: store.Table.load()?, files: store.Table.load()?, asks: store.Table.load()?, secrets: store.Table.load()?,
         routines: store.Table.load()?, missions: store.Table.load()?, tasks: store.Table.load()?,
         task_events: store.Table.load()?, playbooks: store.Table.load()?, reviews: store.Table.load()?, settings: store.Table.load()?, workspaces: store.Table.load()?,
-        pools: store.Table.load()?, machines: store.Table.load()?, elastics: store.Table.load()?,
+        machine_pools: store.Table.load()?, machines: store.Table.load()?, elastics: store.Table.load()?,
         by_thread: Map.new(), partial: Map.new(), dirty: Set.new(), orders: Map.new(), terminals: Map.new(), looks: Map.new(), seen: Map.new(),
         values: Map.new(), masks: [], zones: Map.new(),
         loads: Map.new(), heard: Map.new(),

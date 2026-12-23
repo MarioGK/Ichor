@@ -1,25 +1,82 @@
-# Make an Agent 37 sandbox a worker
+# Machines at Agent 37
 
-1. Prepare a glibc Linux template with a dedicated worker account, systemd
-   user manager with lingering, curl, coreutils, Git, Caddy 2, the provider
-   CLIs and [agent.sh](agent.sh). Keep credentials out of snapshots.
-2. Reserve budget, then create the instance with `POST /v1/instances` and a
-   stable Idempotency-Key. Save the returned instance ID before retrying.
-   For an existing sleeping worker use `POST /v1/instances/{id}/start`.
-3. Deliver a unique worker token through a private file on the guest, owned
-   by the worker with mode 0600. As that user, run the following at first boot.
+Noe starts and deletes machines at [Agent 37](https://www.agent37.com/docs/llms-full.txt) by itself, only through their
+API. Nothing has to be installed by hand. A person needs a key and one page: Settings, Agent 37.
 
-   ```sh
-   bash /opt/noe/agent.sh --brain https://noe.mariogk.com \
-     --token-file /run/noe/token && rm -- /run/noe/token
-   ```
+1. Make a key in the dashboard of Agent 37 and save it on the page. It is encrypted like every secret.
+2. Add machines: how many, how large, and what they may cost for a day and a month.
+3. For private projects, name a secret with a token for GitHub that may read and push. Without it the work of a private
+   project cannot be saved, and its machine stays asleep instead of being deleted.
 
-   The wrapper starts Caddy on 127.0.0.1:8791. Allow outbound HTTPS to the
-   brain, GitHub releases and provider services. No inbound port is needed.
-   Keep the Agent 37 management key outside the guest. Never put a token in
-   an exec request. The old bootstrap used a one-time ticket and cleared
-   `NOE_BOOTSTRAP_TOKEN` via PATCH after redemption. That requires a ticket
-   exchange service and cannot substitute for a worker token here.
-4. Check that the worker appears authenticated, catches up on outstanding
-   events and reports a signed-in provider before scheduling work. Drain it
-   before `POST /v1/instances/{id}/sleep`. Revoke the token when deleting it.
+The first time Agent 37 builds the image, which takes about five minutes.
+
+## What happens
+
+- Your own servers come first, up to the number of turns that you set. Then a turn that waits for two seconds wakes a
+  sleeping machine or makes one, one step at a time.
+- A machine without work saves the work of its threads and sleeps. It keeps its programs and folders and costs only its
+  disk. It wakes when a thread on it goes on, or when somebody opens its files.
+- Much later it is deleted, but only when all its work is somewhere else. Its threads then go on on any other server.
+- "Stop everything" ends the turns and puts every machine to sleep, at the latest after a minute.
+
+`brain/elastic.blood` decides, `brain/elastic_cloud.blood` talks to Agent 37 and `brain/elastic_page.blood` is the page.
+
+## How work is saved
+
+`agent/park.blood` makes one commit of everything that Git does not ignore, without touching the folder, and pushes it to
+`refs/noe/parked/<thread>` at the server of the project. That is no branch, so no check runs. The next machine starts
+there and takes the commit back, so what was not committed is not committed there either. The machine stays, and the page
+says why, when there is a key in a file, an ignored `.env`, a stash, another branch with commits that were not pushed, or
+a folder without a project. The provider does not remember the conversation on another machine, so Noe repeats it.
+
+## The image
+
+`web/worker/` has its two files. Agent 37 builds it as `noe-worker` when these files change, once a day when Claude Code,
+Codex or OpenCode have a new version, and once a month in any case. New machines use the old image until then, and go
+back to it when machines with the new one do not connect. The first machine with an image is copied before it gets its
+token, and the next ones start from that copy.
+
+## What was measured on 2026-12-23
+
+Machines of the type `default` with 2 CPU, 4 GB and 4 GB disk, in the United States:
+
+| | |
+|---|---|
+| Create from their own image until it runs | 1.3 s, first command after another 1.1 s |
+| Create from our image | 48 s for the first machine, 24 s for the second |
+| Create from the copy of a machine | 2 s, once 11 s |
+| From the start file until the agent is connected | 4 s |
+| A command | 0.5 to 0.7 s from Brazil |
+| Sleep, wake, stop, start | 1.5 s, 0.9 s, 1.3 s, 1.3 s |
+| A command right after falling asleep | 11 s, because the sleep has to finish first |
+| After a wake until the agent is connected | 5 s when Noe asks for it, about 47 s by itself |
+| Build of the image | 5 to 6 minutes |
+| A stream with a sign of life every 15 seconds | not interrupted in 20 minutes |
+
+- Sleep keeps running programs. Stop does not. Both keep all files. Connections are dead after a sleep.
+- Their own images have Debian 12. Our agent needs glibc 2.38 or newer, so it only starts on our image with Debian 13.
+- There is no systemd. `web/worker/boot.sh` runs the agent instead.
+- Their automatic sleep only counts what comes in. A machine that works would fall asleep, so Noe says every 8 minutes
+  that it is needed. A brain that is gone for 30 minutes therefore costs only the disks.
+- Chromium works, also with its own sandbox. Docker does not, it needs the type `vm` for 2.5 times the price.
+
+## Prices
+
+0.80 dollars for a CPU, 0.70 for a GB of memory and 0.08 for a GB of disk, for a month of 730 hours, counted by the
+minute. A new image and its builds are free.
+
+| Machine with 8 GB disk | Awake | Asleep |
+|---|---|---|
+| 2 CPU, 4 GB | 0.69 cents an hour, 5.04 dollars a month | 0.64 dollars a month |
+| 4 CPU, 8 GB | 1.29 cents an hour, 9.44 dollars a month | 0.64 dollars a month |
+
+Examples for a day with the smaller one: two hours of work cost 3 cents, two machines for eight hours 13 cents, and one
+that is always awake 17 cents.
+
+Machines that are awake may have 40 GB of memory together, which is ten small ones. This grows to 200 GB when 50 dollars
+were paid in. To make a machine the balance must cover one day of it.
+
+## What a machine is trusted with
+
+It has its own token, which is worth nothing after it is deleted, and it gets the same secrets as every other worker. No
+personal sign-in is copied to it. The key of Agent 37 stays in the brain. The token for GitHub is on its disk.
