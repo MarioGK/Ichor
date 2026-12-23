@@ -16,7 +16,7 @@
 .panel :is(.form, .line, .stack, .tabs, .console) { margin-block: 10px; }
 .panel textarea { font: 13px/1.6 var(--mono); }
 .panel .grow { min-width: 0; }
-#diff .dl[id] { cursor: pointer; }
+#diff .dl[id] { cursor: pointer; min-height: 24px; }
 #diff .dl[id]:hover { outline: 1px solid var(--muted); outline-offset: -1px; }
 #comments:empty, #comments:empty + button { display: none; }
 #comments label { display: block; padding: 5px 0; }
