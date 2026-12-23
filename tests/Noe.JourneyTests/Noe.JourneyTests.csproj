@@ -1,6 +1,0 @@
-<Project Sdk="Microsoft.NET.Sdk">
-  <ItemGroup>
-    <ProjectReference Include="../../src/Noe.Host/Noe.Host.csproj" />
-    <ProjectReference Include="../Noe.IntegrationTests/Noe.IntegrationTests.csproj" />
-  </ItemGroup>
-</Project>

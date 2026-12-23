@@ -157,7 +157,7 @@ Example: a new setting is one field. The form, the check, the stored value and t
 
 ## Data
 
-- One TerraScale database `main`, and one named `test-…` for each test run, deleted afterwards.
+- One TerraScale database `main`, and one named `test_…` for each test run, deleted afterwards.
 - Collections: `users`, `hosts`, `projects`, `bots`, `agents`, `threads`, `turns`, `items`, `missions`, `tasks`, `task_events`, `asks`, `routines`, `reviews`, `settings`, `secrets`.
 - Text that streams is not written word by word. The brain sends it to open pages from memory and stores each finished item once. A turn with 30 items costs about 35 operations. The Free plan has 3 million a month, which is about 85,000 such turns.
 - An agent keeps each event in a local file until the brain confirms it. A restart of the brain or a lost connection loses nothing.

@@ -1,0 +1,352 @@
+/// Everything Noe remembers. Each struct is one collection in TerraScale. Times are Unix milliseconds.
+namespace brain
+
+@derive(std.Json, store.Doc)
+@store.Doc(name: "users")
+pub struct User { pub id: str, pub email: str = "", pub name: str = "", pub owner: bool = false, pub since: u64 = 0 }
+
+/// A signed-in browser. The id is the SHA-256 of the cookie, so a copy of the database cannot sign in.
+@derive(std.Json, store.Doc)
+@store.Doc(name: "sessions")
+pub struct Session { pub id: str, pub user: str = "", pub until: u64 = 0 }
+
+/// A machine that runs an agent.
+@derive(std.Json, store.Doc)
+@store.Doc(name: "hosts")
+pub struct Host {
+    pub id: str,
+    pub name: str = "",
+    pub role: wire.Role = wire.Role.Workers,
+    /// SHA-256 of the token that the agent sends.
+    pub token: str = "",
+    pub version: str = "",
+    pub system: str = "",
+    pub offers: Vec<wire.Offer> = [],
+    /// New turns at the same time. 0 lets the load decide.
+    pub limit: u64 = 0,
+    pub paused: bool = false,
+    pub seen: u64 = 0,
+    /// The highest event number the brain has kept.
+    pub kept: u64 = 0,
+}
+
+@derive(std.Json, store.Doc)
+@store.Doc(name: "projects")
+pub struct Project {
+    pub id: str,
+    pub name: str = "",
+    /// Address that Git can clone.
+    pub url: str = "",
+    pub base: str = "main",
+    /// Command that prepares a new worktree.
+    pub setup: str = "",
+    pub archived: bool = false,
+    pub created: u64 = 0,
+}
+
+/// A colleague with a repository of its own. It owns agents, and the agents own threads.
+@derive(std.Json, store.Doc)
+@store.Doc(name: "bots")
+pub struct Bot {
+    pub id: str,
+    pub name: str = "",
+    pub purpose: str = "",
+    pub provider: wire.Provider = wire.Provider.Claude,
+    pub model: str = "",
+    pub effort: str = "",
+    /// The bot server that has the repository.
+    pub host: str = "",
+    pub projects: Vec<str> = [],
+    pub paused: bool = false,
+    /// The bot this one was forked from. Its files are a branch in the same repository.
+    pub fork_of: str = "",
+    pub branch: str = "main",
+    /// When memory was tidied last, and whether something happened since.
+    pub tidied: u64 = 0,
+    pub untidy: bool = false,
+    pub archived: bool = false,
+    pub created: u64 = 0,
+}
+
+/// A lasting role under a bot, such as "Reviewer".
+@derive(std.Json, store.Doc)
+@store.Doc(name: "agents")
+pub struct Agent {
+    pub id: str,
+    pub bot: str = "",
+    pub name: str = "",
+    pub instructions: str = "",
+    pub provider: wire.Provider = wire.Provider.Claude,
+    pub model: str = "",
+    pub effort: str = "",
+    pub archived: bool = false,
+    pub created: u64 = 0,
+}
+
+@derive(Copy, std.Json, std.Eq, std.Show)
+pub enum ThreadState { Idle, Queued, Running, Asking, Failed }
+
+/// One conversation. With a `bot` and no `agent` the bot itself talks here. With an `agent` it is a piece of work.
+/// With neither it is yours. All three use the same engine and the same page.
+@derive(std.Json, store.Doc)
+@store.Doc(name: "threads")
+pub struct Thread {
+    pub id: str,
+    pub title: str = "",
+    /// Set once a person chose the title, so that no model changes it.
+    pub named: bool = false,
+    pub bot: str = "",
+    pub agent: str = "",
+    pub project: str = "",
+    /// The thread that started this one, and where its result goes.
+    pub parent: str = "",
+    /// The task of a mission that this thread works on, and whether it checks the work of another thread.
+    pub task: str = "",
+    pub checks: bool = false,
+    pub provider: wire.Provider = wire.Provider.Claude,
+    pub model: str = "",
+    pub effort: str = "",
+    /// The server that has the folder. Empty until the first turn.
+    pub host: str = "",
+    pub branch: str = "",
+    /// The conversation in the program of the provider.
+    pub session: str = "",
+    pub state: ThreadState = ThreadState.Idle,
+    /// The turn that waits or runs.
+    pub turn: str = "",
+    pub queue: Vec<Waiting> = [],
+    pub settled: bool = false,
+    pub unread: bool = false,
+    pub context: u64 = 0,
+    pub context_limit: u64 = 0,
+    pub created: u64 = 0,
+    pub updated: u64 = 0,
+}
+
+/// A message that waits until the running turn ends.
+@derive(std.Json, std.Eq)
+pub struct Waiting { pub id: str, pub from: str = "", pub text: str = "", pub files: Vec<str> = [] }
+
+@derive(Copy, std.Json, std.Eq, std.Show)
+pub enum TurnState { Queued, Sent, Running, Finished, Stopped, Failed, Quota }
+
+@derive(std.Json, store.Doc)
+@store.Doc(name: "turns")
+pub struct Turn {
+    pub id: str,
+    pub thread: str = "",
+    pub state: TurnState = TurnState.Queued,
+    pub host: str = "",
+    pub provider: wire.Provider = wire.Provider.Claude,
+    pub model: str = "",
+    /// The item with the message that started it.
+    pub prompt: str = "",
+    /// SHA-256 of the token of the `noe` tools.
+    pub token: str = "",
+    pub queued: u64 = 0,
+    pub started: u64 = 0,
+    pub ended: u64 = 0,
+    pub input_tokens: u64 = 0,
+    pub cached_tokens: u64 = 0,
+    pub output_tokens: u64 = 0,
+    pub error: str = "",
+    pub commit: str = "",
+    pub files: Vec<str> = [],
+    /// When it may start, for a turn that waits for a quota.
+    pub not_before: u64 = 0,
+}
+
+/// Who wrote an item.
+@derive(Copy, std.Json, std.Eq, std.Show)
+pub enum Author { Person, Model, Bot, Noe }
+
+/// One entry in a thread: a message, a thought, a tool call or a note from Noe.
+@derive(std.Json, store.Doc)
+@store.Doc(name: "items")
+pub struct Item {
+    pub id: str,
+    pub thread: str = "",
+    pub turn: str = "",
+    /// Order inside the thread.
+    pub n: u64 = 0,
+    pub author: Author = Author.Model,
+    /// The user, bot or thread it came from.
+    pub from: str = "",
+    pub kind: wire.ItemKind = wire.ItemKind.Text,
+    pub text: str = "",
+    pub tool: str = "",
+    pub input: str = "",
+    pub output: str = "",
+    pub done: bool = true,
+    pub failed: bool = false,
+    pub files: Vec<str> = [],
+    pub at: u64 = 0,
+}
+
+/// A file that a person sent, as base64.
+@derive(std.Json, store.Doc)
+@store.Doc(name: "files")
+pub struct File { pub id: str, pub name: str = "", pub mime: str = "", pub data: str = "", pub at: u64 = 0 }
+
+/// A question that a model asked. The thread or task goes on when it is answered.
+@derive(std.Json, store.Doc)
+@store.Doc(name: "asks")
+pub struct Ask {
+    pub id: str,
+    pub thread: str = "",
+    pub task: str = "",
+    pub question: str = "",
+    pub options: Vec<str> = [],
+    /// Asks for a value for the vault. The model sees the name, never the value.
+    pub secret: str = "",
+    pub answer: str = "",
+    pub answered: u64 = 0,
+    pub at: u64 = 0,
+}
+
+/// `value` is encrypted with age. The key is only on the brain.
+@derive(std.Json, store.Doc)
+@store.Doc(name: "secrets")
+pub struct Secret { pub id: str, pub name: str = "", pub hint: str = "", pub value: str = "", pub bot: str = "", pub at: u64 = 0 }
+
+@derive(std.Json, store.Doc)
+@store.Doc(name: "routines")
+pub struct Routine {
+    pub id: str,
+    pub name: str = "",
+    pub bot: str = "",
+    pub agent: str = "",
+    pub instructions: str = "",
+    /// Five fields as in cron, in the time zone below.
+    pub schedule: str = "",
+    pub zone: str = "UTC",
+    /// Every run goes on in the same thread when set.
+    pub thread: str = "",
+    pub same_thread: bool = false,
+    pub paused: bool = false,
+    pub last: u64 = 0,
+    pub next: u64 = 0,
+    pub created: u64 = 0,
+}
+
+@derive(Copy, std.Json, std.Eq, std.Show)
+pub enum MissionState { Planning, Running, Paused, Done, Dropped }
+
+@derive(std.Json, store.Doc)
+@store.Doc(name: "missions")
+pub struct Mission {
+    pub id: str,
+    pub title: str = "",
+    /// What the person wrote.
+    pub goal: str = "",
+    /// What the bot made of it: the result everyone agrees on.
+    pub outcome: str = "",
+    pub bot: str = "",
+    pub project: str = "",
+    /// The thread in which the bot leads the mission.
+    pub thread: str = "",
+    pub state: MissionState = MissionState.Planning,
+    /// Limit for output tokens of all its turns. 0 is no limit.
+    pub budget: u64 = 0,
+    pub warned: bool = false,
+    /// Grows with each change of the plan.
+    pub revision: u64 = 0,
+    pub playbook: str = "",
+    pub created: u64 = 0,
+    pub ended: u64 = 0,
+}
+
+@derive(Copy, std.Json, std.Eq, std.Show)
+pub enum TaskState { Planned, Running, Waiting, NeedsYou, Checking, Done, Dropped }
+
+@derive(Copy, std.Json, std.Eq, std.Show)
+pub enum WaitKind { Nothing, Time, Checks, Review, Webhook, Quota, Mission }
+
+@derive(std.Json, store.Doc)
+@store.Doc(name: "tasks")
+pub struct Task {
+    pub id: str,
+    pub mission: str = "",
+    pub title: str = "",
+    pub detail: str = "",
+    /// What has to be true, in a form that somebody else can check.
+    pub done_when: str = "",
+    /// Tasks that must be done first.
+    pub after: Vec<str> = [],
+    pub agent: str = "",
+    /// Another bot that does this task, or a person.
+    pub bot: str = "",
+    pub person: bool = false,
+    pub state: TaskState = TaskState.Planned,
+    pub thread: str = "",
+    pub check_thread: str = "",
+    pub rounds: u64 = 0,
+    pub evidence: Vec<Evidence> = [],
+    pub verdict: str = "",
+    pub wait: WaitKind = WaitKind.Nothing,
+    /// What it waits for: a time in milliseconds, a pull request, a mission.
+    pub wait_for: str = "",
+    pub wait_note: str = "",
+    pub place: u64 = 0,
+    pub started: u64 = 0,
+    pub ended: u64 = 0,
+}
+
+/// Something that shows a task is done.
+@derive(std.Json, std.Eq)
+pub struct Evidence { pub kind: str = "", pub text: str = "", pub link: str = "" }
+
+/// One line in the history of a mission. Together they are the replay.
+@derive(std.Json, store.Doc)
+@store.Doc(name: "task_events")
+pub struct TaskEvent {
+    pub id: str,
+    pub mission: str = "",
+    pub task: str = "",
+    pub text: str = "",
+    /// The plan as it was before a change, so that the change can be undone.
+    pub before: str = "",
+    pub revision: u64 = 0,
+    pub at: u64 = 0,
+}
+
+/// A finished mission as a template.
+@derive(std.Json, store.Doc)
+@store.Doc(name: "playbooks")
+pub struct Playbook { pub id: str, pub name: str = "", pub goal: str = "", pub tasks: Vec<PlaybookTask> = [], pub used: u64 = 0, pub created: u64 = 0 }
+@derive(std.Json, std.Eq)
+pub struct PlaybookTask { pub title: str = "", pub detail: str = "", pub done_when: str = "", pub after: Vec<u64> = [], pub role: str = "" }
+
+@derive(Copy, std.Json, std.Eq, std.Show)
+pub enum ReviewState { Open, Merged, Closed }
+
+/// Proposed changes to the files of a bot, from the tidy-up or from a fork. `commits` are looked at one by one.
+@derive(std.Json, store.Doc)
+@store.Doc(name: "reviews")
+pub struct Review {
+    pub id: str,
+    pub bot: str = "",
+    pub branch: str = "",
+    pub title: str = "",
+    pub reason: str = "",
+    pub thread: str = "",
+    pub state: ReviewState = ReviewState.Open,
+    pub patch: str = "",
+    /// Paths that were rejected.
+    pub rejected: Vec<str> = [],
+    pub at: u64 = 0,
+}
+
+/// Settings of this Noe. The only document has the id `noe`.
+@derive(std.Json, store.Doc)
+@store.Doc(name: "settings")
+pub struct Settings {
+    pub id: str,
+    /// People who may sign in, by email address.
+    pub allowed: Vec<str> = [],
+    pub provider: wire.Provider = wire.Provider.Claude,
+    pub model: str = "",
+    /// Hour of the night in which bots tidy their memory, in `zone`.
+    pub tidy_hour: u64 = 3,
+    pub zone: str = "UTC",
+}

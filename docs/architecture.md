@@ -2,7 +2,7 @@
 
 How Noe is built. What it does and when is in [the plan](plan.md).
 
-This is the design of the rewrite. Until release R0 the live Noe is still the C# version in `src/`.
+This is the design of the rewrite. Until release R0 the live Noe is still the old C# version.
 
 ## Programs
 

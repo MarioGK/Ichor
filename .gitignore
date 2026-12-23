@@ -438,3 +438,4 @@ artifacts/
 spikes/*/bin/
 spikes/*/obj/
 spikes/*/artifacts/
+/.blood/

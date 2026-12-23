@@ -1,0 +1,208 @@
+/// What the brain and the agents say to each other. An agent opens `GET /agent/orders` and receives orders as events.
+/// It answers with `POST /agent/events`. Both sides ignore fields they do not know, so versions can differ for a while.
+namespace wire
+
+/// What a server runs. The brain itself never runs anything.
+@derive(Copy, std.Json, std.Eq, std.Show)
+pub enum Role { Bots, Workers }
+
+@derive(Copy, std.Json, std.Eq, std.Show)
+pub enum Provider { Claude, Codex, Antigravity, OpenCode }
+
+/// One thing the brain wants from an agent. The brain repeats an order until the agent confirms its id.
+@derive(std.Json)
+pub struct Order { pub id: str, pub body: Do }
+
+@derive(std.Json)
+pub enum Do {
+    /// Run one turn of a thread.
+    Turn { turn: Turn },
+    /// Say something to a turn that is running.
+    Steer { turn: str, text: str },
+    Stop { turn: str },
+    /// Look at or change the folder of a thread. The answer is an `Event.Answer`.
+    Ask { place: Place, what: Question },
+    /// Open, write to, resize or close a terminal.
+    Terminal { id: str, place: Place, what: Key },
+    /// The thread is finished: remove its worktree if everything in it is committed.
+    Forget { place: Place },
+    /// Install this version once nothing runs.
+    Update { version: str },
+}
+
+/// The folder where a thread works.
+@derive(std.Json, std.Eq)
+pub enum Place {
+    /// An own worktree of a project.
+    Project { project: str, thread: str, url: str, base: str, branch: str },
+    /// The repository of a bot. `branch` is `main`, or the branch of a fork.
+    Bot { bot: str, branch: str },
+    /// An empty folder.
+    Scratch { thread: str },
+}
+
+@derive(std.Json)
+pub struct Turn {
+    pub id: str,
+    pub thread: str,
+    pub place: Place,
+    pub provider: Provider,
+    pub model: str,
+    pub effort: str = "",
+    pub prompt: str,
+    /// Added to the instructions of the provider.
+    pub system: str = "",
+    /// The conversation of the provider to continue. Empty starts a new one.
+    pub session: str = "",
+    /// Lets the `noe` tools of this turn talk to the brain. It is worth nothing after the turn.
+    pub token: str = "",
+    /// Values from the vault, as environment variables.
+    pub secrets: Vec<Pair> = [],
+    pub images: Vec<Attachment> = [],
+    /// Message for the commit after a turn in the repository of a bot.
+    pub commit: str = "",
+}
+
+@derive(std.Json, std.Eq)
+pub struct Pair { pub name: str, pub value: str }
+
+/// A file sent by a person, as base64.
+@derive(std.Json)
+pub struct Attachment { pub name: str, pub mime: str, pub data: str }
+
+@derive(std.Json)
+pub enum Question {
+    /// Names in a folder. The answer is `Vec<Entry>`.
+    List { path: str },
+    Read { path: str },
+    Write { path: str, text: str },
+    /// Changes against the base branch, or not committed yet. The answer is `Changes`.
+    Diff { committed: bool = false },
+    /// Commits, newest first. The answer is `Vec<Commit>`.
+    Log { path: str = "", limit: u64 = 50 },
+    /// One commit as a patch.
+    Show { commit: str },
+    Commit { message: str },
+    Push,
+    /// Takes a commit back with a new commit.
+    Revert { commit: str },
+    /// Merges a branch into the current one. The answer is the new commit.
+    Merge { branch: str },
+    /// Copies the branch to a new one, for a fork.
+    Branch { name: str },
+    /// Runs a command and waits for it. The answer is `Ran`.
+    Run { command: str, seconds: u64 = 120 },
+    /// Files whose text or name contains `text`. The answer is `Vec<Hit>`.
+    Search { text: str },
+}
+
+@derive(std.Json, std.Eq)
+pub struct Entry { pub name: str, pub folder: bool, pub size: u64 = 0 }
+@derive(std.Json, std.Eq)
+pub struct Commit { pub id: str, pub author: str, pub at: u64, pub title: str, pub body: str = "" }
+@derive(std.Json, std.Eq)
+pub struct Changes { pub branch: str, pub ahead: u64 = 0, pub behind: u64 = 0, pub files: Vec<Changed> = [], pub patch: str = "" }
+@derive(std.Json, std.Eq)
+pub struct Changed { pub path: str, pub added: u64 = 0, pub removed: u64 = 0, pub status: str = "M" }
+@derive(std.Json, std.Eq)
+pub struct Ran { pub exit: i64, pub output: str }
+@derive(std.Json, std.Eq)
+pub struct Hit { pub path: str, pub line: u64 = 0, pub text: str = "" }
+
+@derive(std.Json)
+pub enum Key {
+    Open { cols: u16, rows: u16 },
+    Write { text: str },
+    Resize { cols: u16, rows: u16 },
+    Close,
+}
+
+/// What an agent reports. Numbered events are repeated until the brain has them. `n == 0` marks an event that may be
+/// lost, such as a piece of text that arrives again with the finished item.
+@derive(std.Json)
+pub struct Event { pub n: u64 = 0, pub body: Said }
+
+@derive(std.Json)
+pub enum Said {
+    /// The first event after each connection.
+    Hello { hello: Hello },
+    Load { load: Load },
+    /// The order arrived and will be carried out.
+    Confirmed { order: str },
+    /// The answer to `Do.Ask`. `text` is JSON or plain text, `error` says why there is none.
+    Answer { order: str, text: str = "", error: str = "" },
+    Started { turn: str, session: str = "" },
+    /// The text so far of an item that is being written. Never numbered.
+    Partial { turn: str, item: str, kind: ItemKind, text: str },
+    /// A finished item, or a new state of a tool call.
+    Item { turn: str, item: Item },
+    Ended { turn: str, end: End },
+    /// The screen of a terminal as HTML.
+    Screen { terminal: str, html: str, closed: bool = false },
+}
+
+@derive(std.Json)
+pub struct Hello {
+    pub version: str,
+    pub system: str,
+    /// What this server can run, with the models of each provider.
+    pub providers: Vec<Offer> = [],
+    /// Turns that run at this moment, so the brain knows which ones survived a restart.
+    pub turns: Vec<str> = [],
+}
+
+@derive(std.Json, std.Eq)
+pub struct Offer { pub provider: Provider, pub version: str = "", pub signed_in: bool = false, pub models: Vec<str> = [] }
+
+@derive(std.Json, std.Eq)
+pub struct Load { pub cpu: u64, pub memory: u64, pub memory_total: u64, pub disk_free: u64, pub turns: u64 }
+
+@derive(Copy, std.Json, std.Eq, std.Show)
+pub enum ItemKind { Text, Thinking, Tool, Command, Edit, Plan, Notice, Failure }
+
+@derive(std.Json, std.Eq)
+pub struct Item {
+    pub id: str,
+    pub kind: ItemKind,
+    /// Markdown for text, a short title for everything else.
+    pub text: str,
+    /// Name of the tool, or the command.
+    pub tool: str = "",
+    /// What went into the tool, and what came out. For an edit, `output` is the patch.
+    pub input: str = "",
+    pub output: str = "",
+    pub done: bool = true,
+    pub failed: bool = false,
+}
+
+@derive(std.Json, std.Eq)
+pub struct End {
+    pub result: Outcome,
+    pub error: str = "",
+    pub session: str = "",
+    pub input_tokens: u64 = 0,
+    pub cached_tokens: u64 = 0,
+    pub output_tokens: u64 = 0,
+    pub context_tokens: u64 = 0,
+    pub context_limit: u64 = 0,
+    /// The commit that Noe made after a turn of a bot, and the files in it.
+    pub commit: str = "",
+    pub files: Vec<str> = [],
+    /// Unix seconds when a used-up quota comes back.
+    pub retry_at: u64 = 0,
+}
+
+@derive(Copy, std.Json, std.Eq, std.Show)
+pub enum Outcome { Finished, Stopped, Failed, Quota }
+
+/// The body of `POST /agent/events`, and its answer: the highest number the brain has kept.
+@derive(std.Json)
+pub struct Report { pub events: Vec<Event> }
+@derive(std.Json)
+pub struct Kept { pub n: u64 }
+
+/// The body of `POST /agent/tool`: a call from a turn to a tool of Noe.
+@derive(std.Json)
+pub struct Call { pub name: str, pub args: str = "{}" }
+@derive(std.Json)
+pub struct Called { pub text: str, pub failed: bool = false }

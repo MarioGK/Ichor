@@ -1,9 +1,0 @@
-<Project Sdk="Microsoft.NET.Sdk">
-  <ItemGroup>
-    <ProjectReference Include="../Noe.Primitives/Noe.Primitives.csproj" />
-    <ProjectReference Include="../Noe.Contracts/Noe.Contracts.csproj" />
-    <ProjectReference Include="../Noe.Abstractions/Noe.Abstractions.csproj" />
-    <ProjectReference Include="../Noe.Data/Noe.Data.csproj" />
-    <ProjectReference Include="../Noe.Secrets/Noe.Secrets.csproj" />
-  </ItemGroup>
-</Project>

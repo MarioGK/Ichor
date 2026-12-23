@@ -1,9 +1,0 @@
-<Project Sdk="Microsoft.NET.Sdk">
-  <ItemGroup>
-    <FrameworkReference Include="Microsoft.AspNetCore.App" />
-  </ItemGroup>
-  <ItemGroup>
-    <ProjectReference Include="../Noe.Primitives/Noe.Primitives.csproj" />
-    <ProjectReference Include="../Noe.Contracts/Noe.Contracts.csproj" />
-  </ItemGroup>
-</Project>

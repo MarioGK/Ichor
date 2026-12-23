@@ -1,0 +1,119 @@
+/// `@derive(kit.Form)`: a struct becomes a form. The labels, the inputs, reading what was sent and the checks all come
+/// from the fields, so a new setting is one new field.
+namespace kit
+
+/// `@kit.Form(label: "Name", hint: "Shown in the list", kind: "area", required: true, choices: "a|b")` on a field.
+/// Without `label` the name of the field is used. `kind` is `text`, `area`, `secret`, `choice`, `hidden` or `code`.
+pub struct FormAttrs {
+    pub label: str = "",
+    pub hint: str = "",
+    pub kind: str = "",
+    pub choices: str = "",
+    pub required: bool = false,
+}
+
+/// One input of a form.
+pub struct Field {
+    pub name: str,
+    pub label: str,
+    pub value: str,
+    pub hint: str = "",
+    pub kind: str = "text",
+    pub choices: str = "",
+    pub required: bool = false,
+}
+
+/// What a person sent cannot be used. `field` names the input.
+pub struct Wrong { pub field: str, pub message: str }
+
+@deriver(kit.derive_form, attrs: kit.FormAttrs, uses: [kit.Field, kit.field, kit.take, kit.FormValue])
+pub trait Form {
+    fn fields(f: Self) -> Vec<Field>
+    fn read(sent: Vec<(str, str)>) -> Self fails { Wrong }
+}
+
+/// A type that one input can hold.
+pub trait FormValue {
+    fn show_value(v: Self) -> str
+    fn read_value(text: str) -> Option<Self>
+    fn kind_of() -> str
+}
+impl FormValue for str {
+    fn show_value(v: Self) -> str { v.clone() }
+    fn read_value(text: str) -> Option<Self> { .Some(text.trim()) }
+    fn kind_of() -> str { "text" }
+}
+impl FormValue for u64 {
+    fn show_value(v: Self) -> str { "$v" }
+    fn read_value(text: str) -> Option<Self> {
+        if text.trim().is_empty() { return .Some(0) }
+        (try std.num.parse_u64(text.trim())).ok()
+    }
+    fn kind_of() -> str { "number" }
+}
+impl FormValue for bool {
+    fn show_value(v: Self) -> str { if v { "on" } else { "" } }
+    fn read_value(text: str) -> Option<Self> { .Some(text == "on" || text == "true") }
+    fn kind_of() -> str { "switch" }
+}
+
+pub fn field<T: FormValue>(value: T, name: str, label: str, hint: str, kind: str, choices: str, required: bool) -> Field {
+    Field {
+        name: name.clone(), label: label.clone(), value: T.show_value(value), hint: hint.clone(),
+        kind: if kind.is_empty() { T.kind_of() } else { kind.clone() }, choices: choices.clone(), required,
+    }
+}
+
+pub fn take<T: FormValue>(sent: Vec<(str, str)>, name: str, label: str, choices: str, required: bool) -> T fails { Wrong } {
+    let text = ""
+    for pair in sent { if pair.0 == name { text = pair.1.clone() } }
+    if required && text.trim().is_empty() { fail Wrong { field: name.clone(), message: "$label is needed." } }
+    if !choices.is_empty() && !text.is_empty() && !choices.split("|").contains(text) {
+        fail Wrong { field: name.clone(), message: "Choose one of the options for $label." }
+    }
+    T.read_value(text) ?? fail Wrong { field: name.clone(), message: "$label is not right." }
+}
+
+/// "base_branch" becomes "Base branch".
+priv fn label_of(name: str) -> str {
+    let out = std.bytes.Bytes.new()
+    for i in 0..name.len() {
+        let c = name.byte(i)
+        out.push_byte(if i == 0 { std.text.ascii_upper(c) } else if c == '_' { ' ' } else { c })
+    }
+    out.to_str() ?? ""
+}
+
+/// Deriver entry point of `kit.Form`.
+@budget(max_steps: 500000)
+pub fn derive_form(s: std.meta.Schema) -> std.meta.DerivePlan fails { std.meta.Refused } {
+    let .Struct { linear: false, fields } = std.meta.def_info(s, s.target).shape else {
+        fail std.meta.Refused { field: "", reason: "kit.Form expects a plain struct" }
+    }
+    let make = std.meta.declared_use(s, "kit.field")?
+    let take = std.meta.declared_use(s, "kit.take")?
+    let b = std.meta.builder(s)
+    let me = std.meta.param(mut b, 0)
+    let shown: Vec<std.meta.Expr> = []
+    let inits: Vec<std.meta.FieldInit> = []
+    for f in fields {
+        let name = f.name.clone()
+        let given = std.meta.attr_str(f.attrs, "label", "")?
+        let label = if given.is_empty() { label_of(name) } else { given }
+        let hint = std.meta.attr_str(f.attrs, "hint", "")?
+        let kind = std.meta.attr_str(f.attrs, "kind", "")?
+        let choices = std.meta.attr_str(f.attrs, "choices", "")?
+        let required = std.meta.bool_lit(mut b, std.meta.attr_bool(f.attrs, "required")?)
+        let value = std.meta.field_expr(mut b, me, name)
+        shown.push(quote { $make::<$(f.ty)>($value, $name, $label, $hint, $kind, $choices, $required) })
+        let sent = std.meta.param(mut b, 0)
+        let call = quote { $take::<$(f.ty)>($sent, $name, $label, $choices, $required) }
+        inits.push(std.meta.FieldInit { name: f.name.clone(), value: quote { $call? } })
+    }
+    let fields_body: std.meta.Expr = quote { [..$shown] }
+    let read_body = std.meta.quote_record(mut b, s.target, inits)
+    std.meta.emit(b, [
+        std.meta.ImplFn { name: "fields", overflow: .Default, body: fields_body },
+        std.meta.ImplFn { name: "read", overflow: .Default, body: read_body },
+    ])
+}

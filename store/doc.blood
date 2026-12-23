@@ -1,0 +1,43 @@
+/// `@derive(store.Doc)`: one struct is one collection in TerraScale.
+namespace store
+
+/// Where a type is kept: `@store.Doc(name: "threads")` on the struct.
+pub struct DocAttrs {
+    pub name: str = "",
+}
+
+/// A struct that is kept as documents. It has a field `id: str`, and every other field has a default, so that
+/// documents written before a field existed can still be read.
+@deriver(store.derive_doc, attrs: store.DocAttrs)
+pub trait Doc {
+    fn collection() -> str
+    fn doc_id(d: Self) -> str
+}
+
+/// Deriver entry point of `store.Doc`.
+@budget(max_steps: 200000)
+pub fn derive_doc(s: std.meta.Schema) -> std.meta.DerivePlan fails { std.meta.Refused } {
+    let .Struct { linear: false, fields } = std.meta.def_info(s, s.target).shape else {
+        fail std.meta.Refused { field: "", reason: "store.Doc expects a plain struct" }
+    }
+    let name = std.meta.attr_str(std.meta.def_attrs(s, s.target), "name", "")?
+    if name.is_empty() {
+        fail std.meta.Refused { field: "", reason: "write @store.Doc(name: \"things\") above the struct" }
+    }
+    let has_id = false
+    for f in fields {
+        if f.name == "id" && std.meta.is_str(s, f.ty) { has_id = true }
+    }
+    if !has_id {
+        fail std.meta.Refused { field: "id", reason: "store.Doc needs a field `id: str`" }
+    }
+    let b = std.meta.builder(s)
+    let doc = std.meta.param(mut b, 0)
+    let id = std.meta.field_expr(mut b, doc, "id")
+    let id_copy = std.meta.copy_expr(mut b, id)
+    let name_lit = std.meta.str_lit(mut b, name)
+    std.meta.emit(b, [
+        std.meta.ImplFn { name: "collection", overflow: .Default, body: name_lit },
+        std.meta.ImplFn { name: "doc_id", overflow: .Default, body: id_copy },
+    ])
+}

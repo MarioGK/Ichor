@@ -1,0 +1,133 @@
+/// Everything that is known, in memory. There is one `World` behind one lock. Functions that change something take
+/// `mut w: World` and leave three things in it: changed documents (they are in the journal at once), the parts of pages
+/// to draw again, and the orders for the agents.
+namespace brain
+
+pub struct World {
+    pub users: store.Table<User>,
+    pub sessions: store.Table<Session>,
+    pub hosts: store.Table<Host>,
+    pub projects: store.Table<Project>,
+    pub bots: store.Table<Bot>,
+    pub agents: store.Table<Agent>,
+    pub threads: store.Table<Thread>,
+    pub turns: store.Table<Turn>,
+    pub items: store.Table<Item>,
+    pub files: store.Table<File>,
+    pub asks: store.Table<Ask>,
+    pub secrets: store.Table<Secret>,
+    pub routines: store.Table<Routine>,
+    pub missions: store.Table<Mission>,
+    pub tasks: store.Table<Task>,
+    pub task_events: store.Table<TaskEvent>,
+    pub playbooks: store.Table<Playbook>,
+    pub reviews: store.Table<Review>,
+    pub settings: store.Table<Settings>,
+
+    /// Item ids of each thread, in order.
+    pub by_thread: Map<str, Vec<str>>,
+    /// Text that is being written: item id to the text so far. It is only stored when the item is finished.
+    pub partial: Map<str, Partial>,
+    /// Parts of pages that must be drawn again. See `paint.blood`.
+    pub dirty: Set<str>,
+    /// Orders that an agent has not confirmed yet, per server.
+    pub orders: Map<str, Vec<wire.Order>>,
+    /// Answers of agents that a page waits for, by the id of the order.
+    pub answers: Map<str, Answer>,
+    /// Load of each connected server, and when it was heard last.
+    pub loads: Map<str, wire.Load>,
+    pub heard: Map<str, u64>,
+    /// False while TerraScale cannot be reached.
+    pub stored: bool = true,
+    pub waiting_writes: u64 = 0,
+}
+
+pub struct Partial { pub thread: str, pub turn: str, pub kind: wire.ItemKind, pub text: str }
+
+/// `done` is false until the agent answered.
+pub struct Answer { pub done: bool = false, pub text: str = "", pub error: str = "", pub at: u64 = 0 }
+
+/// What a function needs that changes something.
+pub bundle Change = { store.Db, std.sys.Clock, std.sys.Random }
+
+pub const COLLECTIONS: [str; 19] = [
+    "users", "sessions", "hosts", "projects", "bots", "agents", "threads", "turns", "items", "files", "asks", "secrets",
+    "routines", "missions", "tasks", "task_events", "playbooks", "reviews", "settings",
+]
+
+pub fn World.load() -> World needs { store.Db, std.sys.Stdio } fails { store.DbError } {
+    let w = World {
+        users: store.Table.load()?, sessions: store.Table.load()?, hosts: store.Table.load()?, projects: store.Table.load()?,
+        bots: store.Table.load()?, agents: store.Table.load()?, threads: store.Table.load()?, turns: store.Table.load()?,
+        items: store.Table.load()?, files: store.Table.load()?, asks: store.Table.load()?, secrets: store.Table.load()?,
+        routines: store.Table.load()?, missions: store.Table.load()?, tasks: store.Table.load()?,
+        task_events: store.Table.load()?, playbooks: store.Table.load()?, reviews: store.Table.load()?, settings: store.Table.load()?,
+        by_thread: Map.new(), partial: Map.new(), dirty: Set.new(), orders: Map.new(), answers: Map.new(),
+        loads: Map.new(), heard: Map.new(),
+    }
+    // Ids start with the time, so documents come back in the order in which they were made.
+    let pairs: Vec<(str, str)> = []
+    w.items.rows.for_each({ id, item => pairs.push((item.thread.clone(), id.clone())) })
+    for p in pairs { index_item(mut w, p.0, p.1) }
+    w
+}
+
+priv fn index_item(mut w: World, thread: str, id: str) {
+    let list = w.by_thread.remove(thread) ?? []
+    if !list.contains(id) { list.push(id.clone()) }
+    w.by_thread.insert(thread.clone(), move list)
+}
+
+/// Milliseconds since 1970.
+pub fn now() -> u64 needs { std.sys.Clock } { (std.sys.Clock.wall().ns / 1_000_000).to_u64() }
+
+/// A new id: the kind, the time in hexadecimal and 40 random bits. Ids sort by the time they were made.
+pub fn new_id(kind: str) -> str needs { std.sys.Clock, std.sys.Random } {
+    "${kind}_${std.text.fmt_hex_u64(now(), 12)}${random_hex(5)}"
+}
+
+pub fn random_hex(bytes: u64) -> str needs { std.sys.Random } {
+    let out = std.bytes.Bytes.new()
+    let raw = std.sys.Random.bytes(bytes) ?? []
+    // Without random numbers every token could be guessed, so this stops the program with a bounds trap.
+    let _ = raw[bytes - 1]
+    for b in raw { out.push_hex(b.to_u64(), 2, .Lower) }
+    out.to_str() ?? ""
+}
+
+pub fn sha256(text: str) -> str {
+    let out = std.bytes.Bytes.new()
+    for b in std.crypto.sha256(text) { out.push_hex(b.to_u64(), 2, .Lower) }
+    out.to_str() ?? ""
+}
+
+/// Marks a part of a page to be drawn again. The names are in `paint.blood`.
+pub fn World.touch(mut w: World, part: str) { let _ = w.dirty.insert(part.clone()) }
+
+/// Keeps an item and draws it.
+pub fn World.add_item(mut w: World, move item: Item) needs { store.Db } {
+    index_item(mut w, item.thread, item.id)
+    w.touch("item:${item.id}")
+    w.items.put(move item)
+}
+
+pub fn World.next_n(w: World, thread: str) -> u64 {
+    match w.by_thread.get_view(thread) { .Some(list) => list.len() + 1, .None => 1 }
+}
+
+/// Queues an order for an agent. It is sent again until the agent confirms it.
+pub fn World.order(mut w: World, host: str, move body: wire.Do) -> str needs { std.sys.Clock, std.sys.Random } {
+    let id = new_id("or")
+    let list = w.orders.remove(host) ?? []
+    list.push(wire.Order { id: id.clone(), body })
+    w.orders.insert(host.clone(), move list)
+    w.touch("orders:$host")
+    id
+}
+
+/// Whether an agent was heard in the last 40 seconds.
+pub fn World.online(w: World, host: str) -> bool needs { std.sys.Clock } {
+    match w.heard.get_view(host) { .Some(at) => at + 40_000 > now(), .None => false }
+}
+
+pub fn World.setting(w: World) -> Settings { w.settings.rows.get_cloned("noe") ?? Settings { id: "noe" } }
