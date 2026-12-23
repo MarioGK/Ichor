@@ -1,0 +1,111 @@
+/// Antigravity ACP supports in-flight prompts, MCP and session-local instructions.
+namespace agent
+
+fn Live.agy_command(mut l: Live) -> std.sys.Command {
+    let cmd = std.sys.command("agy")
+    cmd.args = ["acp", "--dangerously-skip-permissions"]
+    l.rpc(1, "initialize", r#"{"protocolVersion":1,"clientCapabilities":{}}"#)
+    cmd
+}
+
+fn Live.agy_prompt(mut l: Live, text: str, images: str) {
+    l.requests += 1
+    l.rpc(10 + l.requests, "session/prompt", "{\"sessionId\":${quoted(l.end.session)},\"prompt\":[{\"type\":\"text\",\"text\":${quoted(text)}}$images]}")
+}
+
+fn Live.agy_flush(mut l: Live) needs { Report } {
+    if l.active != "" {
+        let id = l.active.clone()
+        l.text(id, l.kind, "")
+        l.active = ""
+    }
+}
+
+fn Live.agy_update(mut l: Live, u: std.json.Value) needs { Report } {
+    let ty = word(u, "sessionUpdate")
+    if ty == "agent_message_chunk" || ty == "agent_thought_chunk" {
+        let kind: wire.ItemKind = if ty == "agent_message_chunk" { .Text } else { .Thinking }
+        if l.kind != kind { l.agy_flush() }
+        if l.active == "" {
+            l.sequence += 1
+            l.active = "agy-${l.sequence}"
+            l.kind = kind
+        }
+        let id = l.active.clone()
+        l.partial(id, kind, word(u, "content.text"))
+    }
+    if ty == "usage_update" {
+        l.agy_flush()
+        l.end.context_tokens = count(u, "used")
+        l.end.context_limit = count(u, "size")
+        let usage = field(u, "_meta.antigravity.turnUsage")
+        l.end.input_tokens = count(usage, "inputTokens")
+        l.end.cached_tokens = count(usage, "cachedReadTokens")
+        l.end.output_tokens = count(usage, "outputTokens")
+    }
+    if ty == "tool_call" || ty == "tool_call_update" {
+        l.agy_flush()
+        let id = word(u, "toolCallId")
+        let kind = word(u, "kind")
+        let cmd = if kind == "execute" { word(u, "title") } else { "" }
+        l.begin(id, word(u, "title"), field(u, "rawInput"), cmd, kind == "edit")
+        let status = word(u, "status")
+        if status == "completed" || status == "failed" {
+            let output = word(u, "rawOutput.output")
+            if output == "" { output = rendered(field(u, "rawOutput")) }
+            let parts = field(u, "content")
+            for i in 0..parts.len() {
+                let part = parts.at(i) ?? .Null
+                if word(part, "type") == "diff" {
+                    output = "${word(part, "path")}\n-${word(part, "oldText").replace("\n", "\n-")}\n+${word(part, "newText").replace("\n", "\n+")}"
+                }
+            }
+            l.complete(id, output, status == "failed")
+        }
+    }
+}
+
+fn Live.agy_event(mut l: Live, job: Job, v: std.json.Value) needs { Report, std.sys.Clock, std.sys.Fs } {
+    if word(v, "method") == "session/update" {
+        if l.ready { l.agy_update(field(v, "params.update")) }
+        return
+    }
+    if !field(v, "error").is_null() { l.problem(v.encode()); return }
+    let t = job.turn
+    let id = count(v, "id")
+    if id == 1 {
+        let server = ""
+        if job.tools.len() > 0 {
+            server = "{\"name\":\"noe\",\"command\":${quoted(job.tools[0])},\"args\":${tool_args(job)},\"env\":[]}"
+        }
+        let args = "{\"cwd\":${quoted(job.folder)},\"mcpServers\":[$server],\"_meta\":{\"antigravity\":{\"systemPrompt\":{\"append\":${quoted(t.system)}}}}"
+        if t.session == "" { l.rpc(2, "session/new", "$args}") }
+        else { l.rpc(2, "session/resume", "$args,\"sessionId\":${quoted(t.session)}}") }
+    }
+    if id == 2 {
+        l.started(if t.session == "" { word(v, "result.sessionId") } else { t.session.clone() })
+        if t.model != "" {
+            l.rpc(3, "session/set_model", "{\"sessionId\":${quoted(l.end.session)},\"modelId\":${quoted(t.model)}}")
+            return
+        }
+    }
+    if (id == 2 || id == 3) && t.effort != "" {
+        l.rpc(4, "session/set_config_option", "{\"sessionId\":${quoted(l.end.session)},\"configId\":\"thought_level\",\"value\":${quoted(t.effort)}}")
+        return
+    }
+    if id == 2 || id == 3 || id == 4 {
+        let images = ""
+        for i in 0..job.images.len() {
+            let data = std.sys.Fs.read(job.images[i]) catch { std.sys.IoError { .. } => { l.problem("image"); l.end.error = "Could not read the attached image."; return } }
+            let mime = if i < t.images.len() { t.images[i].mime.clone() } else { "image/png" }
+            images.push(",{\"type\":\"image\",\"mimeType\":${quoted(mime)},\"data\":\"${std.enc.base64_str(data, .Standard)}\"}")
+        }
+        l.agy_prompt(t.prompt, images)
+        l.ready = true
+    }
+    if id >= 11 && l.requests > 0 {
+        l.agy_flush()
+        l.requests -= 1
+        if l.requests == 0 { l.finish() }
+    }
+}

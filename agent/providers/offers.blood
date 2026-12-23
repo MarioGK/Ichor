@@ -1,0 +1,99 @@
+/// Read CLI metadata concurrently. Each timeout is independent so a slow CLI cannot hide the others.
+namespace agent
+
+fn probe_cli(program: str, args: Vec<str>) -> std.sys.Command {
+    let cmd = std.sys.command("timeout")
+    cmd.args = ["-k", "0.2", "3.8", program.clone()]
+    for i in 0..args.len() { cmd.args.push(args[i].clone()) }
+    cmd
+}
+
+fn codex_models() -> Vec<str> needs { std.sys.Env, std.sys.Fs } {
+    let home = std.sys.Env.var("HOME") ?? ""
+    let dir = std.sys.Env.var("CODEX_HOME") ?? "$home/.codex"
+    let cache = std.sys.Fs.read_text("$dir/models_cache.json") ?? ""
+    let models = field(std.json.Value.parse(cache) ?? .Null, "models")
+    let names: Vec<str> = []
+    for i in 0..models.len() {
+        let m = models.at(i) ?? .Null
+        let slug = word(m, "slug")
+        if slug != "" && word(m, "visibility") != "hide" { names.push(move slug) }
+    }
+    names
+}
+
+// CLI startup can exceed the discovery budget on a busy worker. Only use local
+// sign-in hints after a timeout, never over an explicit signed-out response.
+fn local_login(provider: wire.Provider) -> bool needs { std.sys.Env, std.sys.Fs } {
+    let home = std.sys.Env.var("HOME") ?? ""
+    if home == "" { return false }
+    let file = match provider {
+        .Claude => {
+            let dir = std.sys.Env.var("CLAUDE_CONFIG_DIR") ?? "$home/.claude"
+            "$dir/.credentials.json"
+        }
+        .Codex => {
+            let dir = std.sys.Env.var("CODEX_HOME") ?? "$home/.codex"
+            "$dir/auth.json"
+        }
+        .Antigravity => "$home/.gemini/antigravity-cli/antigravity-oauth-token",
+        .OpenCode => {
+            let dir = std.sys.Env.var("XDG_DATA_HOME") ?? "$home/.local/share"
+            "$dir/opencode/auth.json"
+        }
+    }
+    std.sys.Fs.exists(file) ?? false
+}
+
+/// Installed providers, with no model calls.
+pub fn offers() -> Vec<wire.Offer> needs { std.sys.Process, std.sys.Fs, std.sys.Env } {
+    let programs = ["claude", "codex", "agy", "opencode"]
+    let providers: Vec<wire.Provider> = [.Claude, .Codex, .Antigravity, .OpenCode]
+    let commands: Vec<std.sys.Command> = []
+    for name in programs { commands.push(probe_cli(name, ["--version"])) }
+    commands.push(probe_cli("claude", ["auth", "status", "--json"]))
+    commands.push(probe_cli("codex", ["login", "status"]))
+    commands.push(probe_cli("agy", ["models"]))
+    commands.push(probe_cli("opencode", ["--standalone", "auth", "list"]))
+    commands.push(probe_cli("opencode", ["--standalone", "models"]))
+    let outputs = std.sys.run_batch(commands, commands.len()) ?? []
+    let result: Vec<wire.Offer> = []
+    for i in 0..providers.len() {
+        if std.sys.which(programs[i], .BinaryOnly).is_none() { continue }
+        let offer = wire.Offer { provider: providers[i] }
+        if outputs.len() == commands.len() {
+            offer.version = outputs[i].stdout.trim()
+            let status = outputs[i + 4].stdout.trim()
+            match providers[i] {
+                .Claude => {
+                    offer.signed_in = field(std.json.Value.parse(status) ?? .Null, "loggedIn").as_bool() ?? false
+                    offer.models = ["haiku", "sonnet", "opus"]
+                }
+                .Codex => {
+                    offer.signed_in = outputs[i + 4].status is .Code { code: 0 }
+                    offer.models = codex_models()
+                }
+                .Antigravity => {
+                    for line in status.lines() {
+                        if line.contains("\t") { offer.models.push(line.split("\t")[0].clone()) }
+                    }
+                    offer.signed_in = !offer.models.is_empty()
+                }
+                .OpenCode => {
+                    offer.signed_in = status.contains("stored") || status.contains("environment") || status.contains("API key") || status.contains("OAuth")
+                    for line in outputs[8].stdout.lines() {
+                        if line.contains("/") && !line.contains(" ") { offer.models.push(line.trim()) }
+                    }
+                }
+            }
+        }
+        if outputs.len() != commands.len() || outputs[i + 4].status is .Code { code: 124 } || outputs[i + 4].status is .Code { code: 137 } {
+            offer.signed_in = offer.signed_in || local_login(providers[i])
+            if offer.signed_in && providers[i] == .Antigravity && offer.models.is_empty() {
+                offer.models = ["gemini-helium-low"]
+            }
+        }
+        result.push(move offer)
+    }
+    result
+}
