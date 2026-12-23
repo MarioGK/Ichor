@@ -219,6 +219,7 @@ pub fn World.start_brain(mut w: World) needs { Drive } fails { Fault } {
     for line in [
         "NOE_PORT=$port", "NOE_ORIGIN=${w.origin}", "NOE_DATA=${w.folder}/brain/data", "NOE_WEB=${here("web")?}",
         "NOE_TERRASCALE_URL=${w.api}", "NOE_TERRASCALE_KEY_FILE=${w.key_file}", "NOE_DATABASE=${w.database}",
+        "NOE_OWNER=journey@example.com",
         // Nobody signs in through TerraScale here, so there is no client for it.
         "NOE_OAUTH_FILE=${w.folder}/no-oauth.json",
     ] { env.push(line.clone()) }

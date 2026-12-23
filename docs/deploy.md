@@ -24,7 +24,9 @@ Agent releases run separately. The brain has no provider tools.
 The image defaults to `NOE_DATA=/data`, `NOE_WEB=/app/web`, `NOE_DATABASE=main`
 and the commit as `NOE_VERSION`. Override secret paths with
 `NOE_TERRASCALE_KEY_FILE`, `NOE_OAUTH_FILE` and `NOE_AGE_KEY_FILE`.
-Set `NOE_ORIGIN=https://noe.mariogk.com`. Caddy forwards port 8080 to
+Set `NOE_ORIGIN=https://noe.mariogk.com` and `NOE_OWNER` to the email address
+of the owner's TerraScale account. Without an owner only people who are
+already on the list can enter. Caddy forwards port 8080 to
 127.0.0.1:8081 and `NOE_TERRASCALE_URL=http://127.0.0.1:8790` to TerraScale.
 Build on Ubuntu 24.04 x86-64 with Blood 0.0.19, Clang and Docker Buildx.
 

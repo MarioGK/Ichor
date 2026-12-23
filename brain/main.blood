@@ -49,7 +49,7 @@ priv fn run() needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Clock, std
         origin: setting("NOE_ORIGIN", "http://127.0.0.1:8081"),
         web: setting("NOE_WEB", "web"),
         version: setting("NOE_VERSION", "dev"),
-        owner: setting("NOE_OWNER", ""),
+        owner: setting("NOE_OWNER", "").trim(),
         client_id: oauth.client_id.clone(),
         client_secret: oauth.client_secret.clone(),
         terrascale: setting("NOE_TERRASCALE_URL", "http://127.0.0.1:8790"),
@@ -65,6 +65,8 @@ priv fn run() needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Clock, std
         store.Db.open(names)?
         let loaded = World.load()?
         loaded.version = config.version.clone()
+        if !config.owner.contains("@") { std.sys.Stdio.eprintln("NOE_OWNER is not an email address, so this Noe has no owner") }
+        loaded.check_owner(config.owner)
         loaded.zones = load_zones(setting("NOE_ZONEINFO", time.DEFAULT_ZONEINFO_DIR))
         loaded.open_vault(config.age_key)
         let world: std.sync.Shared<std.sync.Mutex<World>> = std.sync.Shared.new_mutex<World>(move loaded)

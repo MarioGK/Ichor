@@ -24,7 +24,7 @@ pub fn World.keep_images(mut w: World, q: Req) -> Vec<str> needs { store.Db } {
 
 pub fn image_response(file: File) -> http.Response {
     let bytes = std.enc.base64_decode_vec(file.data, .Standard) catch { std.Malformed { .. } => return http.Response.status(404) }
-    http.Response.bytes(200, move bytes).with_content_type(file.mime).with_header("Cache-Control", "no-store").with_header("X-Content-Type-Options", "nosniff")
+    http.Response.bytes(200, move bytes).with_content_type(file.mime)
 }
 
 pub fn image_controls(mut h: http.HtmlBuf, thread: str) {

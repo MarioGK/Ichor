@@ -73,7 +73,7 @@ pub fn World.settings_act(mut w: World, q: Req) -> Reply needs { Change } {
     }
     let .Some(user) = w.users.find(q.user) else { return .Missing }
     if !user.owner { return .Say("Only the owner can change who may sign in.") }
-    let email = std.text.lower(q.field("email").trim())
+    let email = email_key(q.field("email"))
     if !email.contains("@") || email.contains(" ") || w.owner_email(email) { return .Say("Enter a different email address.") }
     match q.at(1) {
         "add" => if !s.allowed.contains(email) { s.allowed.push(email.clone()) }
