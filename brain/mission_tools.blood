@@ -1,0 +1,418 @@
+/// The tools of missions, and what the three roles are told: the lead plans, a worker does one task and proves it, and a
+/// checker tries to prove the worker wrong.
+namespace brain
+
+/// One task in a plan.
+@derive(std.Json)
+pub struct PlanTask {
+    pub title: str = "",
+    pub detail: str = "",
+    pub done_when: str = "",
+    pub after: Vec<str> = [],
+    pub who: str = "",
+    pub model: str = "",
+}
+
+@derive(std.Json)
+pub struct PlanMission { pub title: str = "", pub outcome: str = "", pub tasks: Vec<PlanTask> = [] }
+
+/// Written by hand, because `kit.Args` has no lists of objects.
+priv fn plan_entry() -> str {
+    kit.tool_entry("plan_mission", "Makes the plan of your mission. Noe starts the tasks by itself.", [
+        kit.arg<str>("title", "A name for the mission, at most six words", "", true),
+        kit.arg<str>("outcome", "The result that everyone works for, in one to three sentences", "", true),
+        ("tasks", "{\"type\":\"array\",\"items\":{\"type\":\"object\",\"properties\":{\"title\":{\"type\":\"string\",\"description\":\"At most eight words\"},\"detail\":{\"type\":\"string\",\"description\":\"Everything the worker must know. It does not see this conversation.\"},\"done_when\":{\"type\":\"string\",\"description\":\"What must be true, so that somebody else can check it by looking or by running a command\"},\"after\":{\"type\":\"array\",\"items\":{\"type\":\"string\"},\"description\":\"Numbers of the tasks in this list that must be done first, such as [\\\"1\\\"]\"},\"who\":{\"type\":\"string\",\"description\":\"Empty for a worker, the name of an agent or bot, or you for the person\"},\"model\":{\"type\":\"string\",\"description\":\"Another model as provider/model. Usually empty.\"}},\"required\":[\"title\",\"detail\",\"done_when\"]}}", true),
+    ])
+}
+
+@derive(std.Json, kit.Args)
+@kit.Args(tool: "add_task", about: "Adds one task to the plan of your mission.")
+pub struct AddTask {
+    @kit.Args(required: true) pub title: str = "",
+    @kit.Args(about: "Everything the worker must know. It does not see this conversation.", required: true) pub detail: str = "",
+    @kit.Args(about: "What must be true, so that somebody else can check it", required: true) pub done_when: str = "",
+    @kit.Args(about: "Numbers of the tasks that must be done first") pub after: Vec<str> = [],
+    @kit.Args(about: "Empty for a worker, the name of an agent or bot, or you for the person") pub who: str = "",
+    @kit.Args(about: "Another model as provider/model. Usually empty.") pub model: str = "",
+}
+
+@derive(std.Json, kit.Args)
+@kit.Args(tool: "change_task", about: "Changes a task. Leave out what stays the same. A task that was stuck starts again in a new conversation.")
+pub struct ChangeTask {
+    @kit.Args(about: "Number of the task", required: true) pub task: str = "",
+    pub title: str = "",
+    pub detail: str = "",
+    pub done_when: str = "",
+    @kit.Args(about: "Numbers of the tasks that must be done first, or none") pub after: Vec<str> = [],
+    @kit.Args(about: "worker, the name of an agent or bot, or you for the person") pub who: str = "",
+    @kit.Args(about: "Another model as provider/model") pub model: str = "",
+}
+
+@derive(std.Json, kit.Args)
+@kit.Args(tool: "drop_task", about: "Takes a task out of the plan. Tasks after it no longer wait for it.")
+pub struct DropTask {
+    @kit.Args(about: "Number of the task", required: true) pub task: str = "",
+    @kit.Args(about: "Why it is not needed", required: true) pub reason: str = "",
+}
+
+@derive(std.Json, kit.Args)
+@kit.Args(tool: "finish_mission", about: "Ends your mission. Use it when every task is done or dropped and the outcome is reached.")
+pub struct FinishMission { @kit.Args(about: "A short report for the person in Markdown: the result, where it is, and what is left open", required: true) pub report: str = "" }
+
+@derive(std.Json, kit.Args)
+@kit.Args(tool: "wait_for", about: "Lets a task sleep and wakes it by itself: after a time, or when another mission ends. Use it to look at something again later, such as a deployment or a review.")
+pub struct WaitFor {
+    @kit.Args(about: "Number of the task. Only the lead needs it. Without it the lead makes a new task that waits.") pub task: str = "",
+    @kit.Args(about: "Minutes to wait") pub minutes: u64 = 0,
+    @kit.Args(about: "Title or id of another mission to wait for, instead of minutes") pub mission: str = "",
+    @kit.Args(about: "What it waits for and what to look at afterwards", required: true) pub note: str = "",
+}
+
+@derive(std.Json, kit.Args)
+@kit.Args(tool: "read_mission", about: "Shows the plan with the state, evidence and findings of every task.")
+pub struct ReadMission {}
+
+@derive(std.Json, kit.Args)
+@kit.Args(tool: "add_evidence", about: "Adds one proof that your task is done. Call it once for each proof.")
+pub struct AddEvidence {
+    @kit.Args(about: "What the proof is", choices: "command|file|commit|link|test|note", required: true) pub kind: str = "",
+    @kit.Args(about: "The proof itself: the command with its real output, the path, the commit", required: true) pub text: str = "",
+    @kit.Args(about: "A web address, if there is one") pub link: str = "",
+}
+
+@derive(std.Json, kit.Args)
+@kit.Args(tool: "finish_task", about: "Says that your task is done. It needs evidence first. Then a second agent checks the work.")
+pub struct FinishTask { @kit.Args(about: "The result in one to three sentences, for the tasks after this one: what is there now and where", required: true) pub summary: str = "" }
+
+@derive(std.Json, kit.Args)
+@kit.Args(tool: "task_blocked", about: "Asks the person something that you cannot find out or decide yourself. End your turn afterwards. The answer arrives as the next message.")
+pub struct TaskBlocked {
+    @kit.Args(about: "One clear question", required: true) pub question: str = "",
+    @kit.Args(about: "Two to four suggested answers") pub options: Vec<str> = [],
+}
+
+@derive(std.Json, kit.Args)
+@kit.Args(tool: "verdict", about: "Gives the result of your check.")
+pub struct Verdict {
+    @kit.Args(about: "True only if everything under done when is true and you saw it yourself", required: true) pub passed: bool = false,
+    @kit.Args(about: "What you checked and what you found. If it failed: what is wrong and how to see it.", required: true) pub findings: str = "",
+}
+
+/// The tools that this caller has because of its mission.
+pub fn World.mission_tools(w: World, by: Caller) -> Vec<str> {
+    if by.thread.checks { return [Verdict.entry()] }
+    if !by.thread.task.is_empty() { return [AddEvidence.entry(), FinishTask.entry(), TaskBlocked.entry(), WaitFor.entry(), ReadMission.entry()] }
+    if w.mission_of(by.thread).is_none() { return [] }
+    [plan_entry(), AddTask.entry(), ChangeTask.entry(), DropTask.entry(), WaitFor.entry(), ReadMission.entry(), FinishMission.entry()]
+}
+
+/// Runs a tool of a mission. `.None` means that this caller has no tool with this name.
+pub fn World.use_mission_tool(mut w: World, by: Caller, name: str, args: str) -> Option<Result<str, str>> needs { Change } {
+    let m = w.mission_of(by.thread)?
+    if by.thread.checks {
+        if name != "verdict" { return .None }
+        return .Some(match read_args<Verdict>(args) { .Ok(a) => w.tool_verdict(by, a), .Err(e) => .Err(e.clone()) })
+    }
+    if w.tasks.rows.get_cloned(by.thread.task) is .Some(t) {
+        return match name {
+            "add_evidence" => .Some(match read_args<AddEvidence>(args) { .Ok(a) => w.tool_evidence(by, t, a), .Err(e) => .Err(e.clone()) })
+            "finish_task" => .Some(match read_args<FinishTask>(args) { .Ok(a) => w.tool_finish_task(by, t, a), .Err(e) => .Err(e.clone()) })
+            "task_blocked" => .Some(match read_args<TaskBlocked>(args) { .Ok(a) => w.tool_blocked(by, t, a), .Err(e) => .Err(e.clone()) })
+            "wait_for" => .Some(match read_args<WaitFor>(args) { .Ok(a) => w.tool_wait(m, .Some(t.clone()), "worker", a), .Err(e) => .Err(e.clone()) })
+            "read_mission" => .Some(.Ok(w.mission_text(m)))
+            _ => .None
+        }
+    }
+    match name {
+        "plan_mission" => .Some(match read_args<PlanMission>(args) { .Ok(a) => w.tool_plan(m, a), .Err(e) => .Err(e.clone()) })
+        "add_task" => .Some(match read_args<AddTask>(args) { .Ok(a) => w.tool_add(m, a), .Err(e) => .Err(e.clone()) })
+        "change_task" => .Some(match read_args<ChangeTask>(args) { .Ok(a) => w.tool_change(m, a), .Err(e) => .Err(e.clone()) })
+        "drop_task" => .Some(match read_args<DropTask>(args) { .Ok(a) => w.tool_drop(m, a), .Err(e) => .Err(e.clone()) })
+        "wait_for" => .Some(match read_args<WaitFor>(args) { .Ok(a) => w.tool_wait(m, .None, "lead", a), .Err(e) => .Err(e.clone()) })
+        "finish_mission" => .Some(match read_args<FinishMission>(args) { .Ok(a) => w.tool_finish(m, a), .Err(e) => .Err(e.clone()) })
+        "read_mission" => .Some(.Ok(w.mission_text(m)))
+        _ => .None
+    }
+}
+
+/// Checks the text and owner of a task that a model wrote.
+priv fn World.row_from(w: World, m: Mission, title: str, detail: str, done_when: str, who: str, model: str) -> Result<PlanRow, str> {
+    if title.trim().is_empty() { return .Err("A task has no title.") }
+    if done_when.trim().is_empty() { return .Err("The task \"$title\" has no done_when. Say what must be true, so that somebody else can check it.") }
+    if !model.is_empty() && split_model(model).is_none() { return .Err("$model is not a model. Write it as provider/model, or leave it empty.") }
+    let row = PlanRow { id: "", title: short(title.trim(), 120), detail: detail.trim(), done_when: done_when.trim(), model: model.clone() }
+    if w.read_who(m, who, mut row) is .Err(why) { return .Err(why.clone()) }
+    .Ok(row)
+}
+
+priv fn World.tool_plan(mut w: World, m: Mission, a: PlanMission) -> Result<str, str> needs { Change } {
+    if !w.tasks_of(m.id).is_empty() { return .Err("There is a plan already. Change it with add_task, change_task and drop_task.") }
+    if a.tasks.is_empty() { return .Err("The plan has no tasks. A mission needs at least one.") }
+    // Everything is checked before anything is written.
+    let rows: Vec<PlanRow> = []
+    for i in 0..a.tasks.len() {
+        let t = a.tasks[i].clone()
+        let row = match w.row_from(m, t.title, t.detail, t.done_when, t.who, t.model) { .Ok(r) => r.clone(), .Err(e) => return .Err(e.clone()) }
+        for n in t.after {
+            let k = std.num.parse_u64(n.trim()) ?? 0
+            if k == 0 || k > a.tasks.len() || k == i + 1 { return .Err("Task ${i + 1} is after \"$n\". Use the number of another task in this list, starting with 1.") }
+        }
+        rows.push(row)
+    }
+    if plan_has_circle(a.tasks) { return .Err("Some tasks wait for each other in a circle. Change `after`.") }
+    w.revise(m.id, "", "lead", "Made the plan with ${rows.len()} ${if rows.len() == 1 { "task" } else { "tasks" }}.")
+    let ids: Vec<str> = []
+    for r in rows { ids.push(w.put_task(m.id, r)) }
+    for i in 0..ids.len() {
+        let after: Vec<str> = []
+        for n in a.tasks[i].after { after.push(ids[(std.num.parse_u64(n.trim()) ?? 1) - 1].clone()) }
+        let _ = w.tasks.edit(ids[i], { mut t => t.after = after.clone() })
+    }
+    let title = short(a.title.trim(), 80)
+    let _ = w.missions.edit(m.id, { mut x =>
+        x.outcome = a.outcome.trim()
+        if !title.is_empty() { x.title = title.clone() }
+    })
+    if !title.is_empty() { let _ = w.threads.edit(m.thread, { mut x => x.title = title.clone() }) }
+    w.touch("head:${m.thread}")
+    w.touch_mission(m.id)
+    .Ok("The plan is made and Noe starts the first tasks now. Tell the person the plan in one or two sentences and end your turn. Noe writes to you when you are needed.")
+}
+
+/// Whether tasks that name each other by number form a circle: take away what waits for nothing until nothing changes.
+priv fn plan_has_circle(tasks: Vec<PlanTask>) -> bool {
+    let free: Set<u64> = Set.new()
+    for _ in 0..tasks.len() {
+        for i in 0..tasks.len() {
+            let ready = true
+            for n in tasks[i].after { if !free.contains(std.num.parse_u64(n.trim()) ?? 0) { ready = false } }
+            if ready { let _ = free.insert(i + 1) }
+        }
+    }
+    free.len() < tasks.len()
+}
+
+priv fn World.tool_add(mut w: World, m: Mission, a: AddTask) -> Result<str, str> needs { Change } {
+    let row = match w.row_from(m, a.title, a.detail, a.done_when, a.who, a.model) { .Ok(r) => r.clone(), .Err(e) => return .Err(e.clone()) }
+    row.after = match w.read_after(m.id, a.after) { .Ok(l) => l.clone(), .Err(e) => return .Err(e.clone()) }
+    w.revise(m.id, "", "lead", "Added the task \"${row.title}\".")
+    let id = w.put_task(m.id, row)
+    let n = match w.tasks.find(id) { .Some(t) => t.n, .None => 0 }
+    .Ok("Task $n is in the plan. Noe starts it when it can.")
+}
+
+priv fn World.tool_change(mut w: World, m: Mission, a: ChangeTask) -> Result<str, str> needs { Change } {
+    let .Some(t) = w.find_task(m.id, a.task) else { return .Err("There is no task ${a.task}. Call read_mission to see the plan.") }
+    if t.state == .Done || t.state == .Dropped { return .Err("Task ${t.n} is over. Add a new task instead.") }
+    let row = row_of(t)
+    if !a.title.trim().is_empty() { row.title = short(a.title.trim(), 120) }
+    if !a.detail.trim().is_empty() { row.detail = a.detail.trim() }
+    if !a.done_when.trim().is_empty() { row.done_when = a.done_when.trim() }
+    if !a.model.is_empty() {
+        if split_model(a.model).is_none() { return .Err("${a.model} is not a model. Write it as provider/model.") }
+        row.model = a.model.clone()
+    }
+    if !a.who.trim().is_empty() { if w.read_who(m, a.who, mut row) is .Err(why) { return .Err(why.clone()) } }
+    if !a.after.is_empty() {
+        row.after = match w.read_after(m.id, a.after) { .Ok(l) => l.clone(), .Err(e) => return .Err(e.clone()) }
+        if w.is_circle(m.id, t.id, row.after) { return .Err("Task ${t.n} would wait for itself.") }
+    }
+    if row == row_of(t) { return .Err("Nothing would change. Say what is different: the detail, done_when, who or model.") }
+    w.revise(m.id, t.id, "lead", "Changed task ${t.n}, \"${row.title}\".")
+    w.change_task(t, row)
+    .Ok("Task ${t.n} is changed.")
+}
+
+priv fn World.tool_drop(mut w: World, m: Mission, a: DropTask) -> Result<str, str> needs { Change } {
+    let .Some(t) = w.find_task(m.id, a.task) else { return .Err("There is no task ${a.task}. Call read_mission to see the plan.") }
+    if t.state == .Done || t.state == .Dropped { return .Err("Task ${t.n} is over already.") }
+    if a.reason.trim().is_empty() { return .Err("Say why the task is not needed.") }
+    w.revise(m.id, t.id, "lead", "Dropped task ${t.n}, \"${t.title}\". ${a.reason.trim()}")
+    w.drop_task(t, a.reason.trim())
+    .Ok("Task ${t.n} is dropped.")
+}
+
+priv fn World.tool_finish(mut w: World, m: Mission, a: FinishMission) -> Result<str, str> needs { Change } {
+    if m.state == .Planning { return .Err("There is no plan yet. Call plan_mission first, even for one task.") }
+    let open: Vec<str> = []
+    for t in w.tasks_of(m.id) { if t.state != .Done && t.state != .Dropped { open.push("${t.n}") } }
+    if !open.is_empty() { return .Err("These tasks are still open: ${std.text.join(open, ", ")}. Wait for them, or drop them with a reason.") }
+    if a.report.trim().is_empty() { return .Err("The report is empty.") }
+    w.end_mission(m.id, "lead", a.report.trim())
+    .Ok("The mission is done and the person sees your report. End your turn.")
+}
+
+priv fn World.tool_wait(mut w: World, m: Mission, own: Option<Task>, by: str, a: WaitFor) -> Result<str, str> needs { Change } {
+    if a.note.trim().is_empty() { return .Err("Write a note that says what to look at afterwards.") }
+    let kind: WaitKind = .Time
+    let until = "${now() + std.num.min(a.minutes, 525_600) * 60_000}"
+    if !a.mission.trim().is_empty() {
+        let found = ""
+        let key = std.text.lower(a.mission.trim())
+        let names: Vec<str> = []
+        w.missions.rows.for_each({ id, x =>
+            if id != m.id && x.state != .Done && x.state != .Dropped {
+                names.push(x.title.clone())
+                if id == key || std.text.lower(x.title) == key { found = id.clone() }
+            }
+        })
+        if found.is_empty() { return .Err("No open mission is called ${a.mission}. Open missions: ${std.text.join(names, "; ")}.") }
+        kind = .Mission
+        until = found
+    } else if a.minutes == 0 { return .Err("Say how many minutes to wait, or which mission to wait for.") }
+    let task = own.clone()
+    if task.is_none() && !a.task.is_empty() {
+        let .Some(t) = w.find_task(m.id, a.task) else { return .Err("There is no task ${a.task}.") }
+        if t.state != .Planned { return .Err("Task ${t.n} has started. Only a planned task can be told to wait.") }
+        task = .Some(t)
+    }
+    if task.is_none() {
+        let title = short(a.note.trim(), 80)
+        w.revise(m.id, "", by, "Added a task that waits: \"$title\".")
+        let id = w.put_task(m.id, PlanRow { id: "", title, detail: "Look at this: ${a.note.trim()} If it has not happened yet, call `wait_for` again.", done_when: "It has happened, and there is evidence for it: ${a.note.trim()}" })
+        task = w.tasks.rows.get_cloned(id)
+    }
+    let t = task ?? Task { id: "" }
+    if t.id.is_empty() { return .Err("The task is gone.") }
+    if t.state == .Done || t.state == .Dropped { return .Err("This task is over.") }
+    let note = a.note.trim()
+    let _ = w.tasks.edit(t.id, { mut x =>
+        x.state = .Waiting
+        x.wait = kind
+        x.wait_for = until.clone()
+        x.wait_note = note.clone()
+    })
+    w.note(m.id, t.id, "state", by, "Waits. $note")
+    .Ok(if by == "worker" { "Noe wakes you up. End your turn now." } else { "Task ${t.n} waits and goes on by itself." })
+}
+
+priv fn World.tool_evidence(mut w: World, by: Caller, t: Task, a: AddEvidence) -> Result<str, str> needs { Change } {
+    if let_go(by, t) is .Some(why) { return .Err(why) }
+    if a.text.trim().is_empty() { return .Err("The evidence is empty.") }
+    let text = short(a.text.trim(), 4000)
+    let link = if kit.safe_url(a.link) { a.link.trim() } else { "" }
+    let kind = if a.kind.is_empty() { "note" } else { short(a.kind, 20) }
+    let _ = w.tasks.edit(t.id, { mut x =>
+        x.evidence.push(Evidence { kind: kind.clone(), text: text.clone(), link: link.clone() })
+        // It made progress, so it may be reminded again.
+        x.reminded = false
+    })
+    w.note(t.mission, t.id, "evidence", "worker", "${kind}: ${short(text, 200)}")
+    .Ok("The evidence is kept. Add more, or call finish_task.")
+}
+
+/// Why this thread may no longer change the task: it is over, or another thread works on it now.
+priv fn let_go(by: Caller, t: Task) -> Option<str> {
+    if t.thread != by.thread.id { return .Some("Another conversation works on this task now. End your turn.") }
+    if t.state == .Done || t.state == .Dropped { return .Some("This task is over. End your turn.") }
+    if t.state == .Checking { return .Some("The task is being checked. End your turn.") }
+    .None
+}
+
+priv fn World.tool_finish_task(mut w: World, by: Caller, t: Task, a: FinishTask) -> Result<str, str> needs { Change } {
+    if let_go(by, t) is .Some(why) { return .Err(why) }
+    if t.evidence.is_empty() { return .Err("There is no evidence yet. Call add_evidence with what shows that this is true: ${t.done_when}") }
+    if a.summary.trim().is_empty() { return .Err("The summary is empty.") }
+    let _ = w.tasks.edit(t.id, { mut x =>
+        x.state = .Checking
+        x.summary = a.summary.trim()
+        x.check_thread = ""
+        x.wait = .Nothing
+        x.wait_note = ""
+        x.ask = ""
+        x.reminded = false
+    })
+    w.note(t.mission, t.id, "state", "worker", "Says it is done. ${a.summary.trim()}")
+    .Ok("A second agent checks the work now. End your turn. If it finds something, you hear about it here.")
+}
+
+priv fn World.tool_blocked(mut w: World, by: Caller, t: Task, a: TaskBlocked) -> Result<str, str> needs { Change } {
+    if let_go(by, t) is .Some(why) { return .Err(why) }
+    if a.question.trim().is_empty() { return .Err("The question is empty.") }
+    let ask = w.new_ask(by.thread.id, t.id, a.question.trim(), a.options, "")
+    let _ = w.tasks.edit(t.id, { mut x =>
+        x.state = .NeedsYou
+        x.ask = ask.clone()
+        x.wait = .Nothing
+        x.wait_note = ""
+    })
+    w.note(t.mission, t.id, "question", "worker", a.question.trim())
+    .Ok("The person sees the question. End your turn now. The answer arrives as the next message.")
+}
+
+priv fn World.tool_verdict(mut w: World, by: Caller, a: Verdict) -> Result<str, str> needs { Change } {
+    let .Some(t) = w.tasks.rows.get_cloned(by.thread.task) else { return .Err("The task is gone. End your turn.") }
+    if t.state != .Checking || t.check_thread != by.thread.id { return .Err("This check is no longer needed. End your turn.") }
+    if a.findings.trim().is_empty() { return .Err("Say what you checked and what you found.") }
+    w.take_verdict(t, a.passed, a.findings.trim())
+    .Ok("The verdict is kept. End your turn.")
+}
+
+/// The mission as text for a model.
+pub fn World.mission_text(w: World, m: Mission) -> str {
+    let all = w.tasks_of(m.id)
+    let s = "# ${m.title}\n\nWhat the person wrote: ${m.goal}\n\nOutcome: ${m.outcome}\nOutput tokens: ${m.spent}"
+    if m.budget > 0 { s.push(" of ${m.budget}") }
+    if all.is_empty() { s.push("\n\nThere is no plan yet.") }
+    for t in all {
+        s.push("\n\n## Task ${t.n}: ${t.title}\nState: ${state_word(t)}. Who: ${w.owner_of(t)}.")
+        let after: Vec<str> = []
+        for o in all { if t.after.contains(o.id) { after.push("${o.n}") } }
+        if !after.is_empty() { s.push(" After: ${std.text.join(after, ", ")}.") }
+        if !t.wait_note.is_empty() { s.push("\nNote: ${t.wait_note}") }
+        s.push("\nDetail: ${t.detail}\nDone when: ${t.done_when}")
+        if !t.summary.is_empty() { s.push("\nResult: ${t.summary}") }
+        for e in t.evidence { s.push("\nEvidence (${e.kind}): ${short(e.text, 600)} ${e.link}") }
+        if !t.verdict.is_empty() { s.push("\nLast check: ${t.verdict}") }
+    }
+    s
+}
+
+/// What a turn is told about its part in a mission. Empty for every other thread.
+pub fn World.mission_system(w: World, t: Thread) -> str {
+    let .Some(m) = w.mission_of(t) else { return "" }
+    if t.checks { return CHECKER.clone() }
+    if !t.task.is_empty() {
+        return "$WORKER\n${if m.project.is_empty() { "The folder is shared with the other tasks of this mission. Their files are there. Change only what your task is about." } else { "You work on your own branch. Commit your work there. Do not push and do not open a pull request unless the task says so." }}"
+    }
+    let s = LEAD.clone()
+    s.push("\n\nWho can do a task:\n- worker: leave `who` empty. It has the same tools and model as you.\n- you: the person. Only for what no model can do, such as a decision about money or a password.")
+    w.agents.rows.for_each({ _, a => if !a.archived && !m.bot.is_empty() && a.bot == m.bot { s.push("\n- ${a.name}: ${short(a.instructions, 160)}") } })
+    w.bots.rows.for_each({ id, b => if !b.archived && id != m.bot { s.push("\n- ${b.name}, another bot: ${short(b.purpose, 160)}") } })
+    if m.state == .Planning { if w.playbooks.find(m.playbook) is .Some(p) { s.push("\n\n${playbook_text(p)}") } }
+    s
+}
+
+priv const LEAD: str = """
+    You lead a mission in Noe. The first message says what the person wants. You plan it with the `noe` tools and see it through. You do not do the tasks yourself.
+
+    How it works:
+    - Call `plan_mission` in your first turn. Do not ask first. Write down what you assume in the outcome. The person can change everything while it runs.
+    - Noe starts each task by itself in a new conversation as soon as the tasks in `after` are done, four at the same time. A worker sees the outcome, its own task and the results of the tasks in `after`, and nothing else. Put everything it needs into `detail`.
+    - `done_when` must be something that another model can check by looking at a file or running a command.
+    - Make as few tasks as the work needs. One is enough for a small thing. Let tasks run beside each other when they do not need each other.
+    - A worker must show evidence, and a second agent tries to prove it wrong. After two failed checks Noe asks you to change the plan.
+    - To tell the person when something happens, or to look at something later, use `wait_for`.
+    - After planning, end your turn. Do not wait or look again and again. Noe writes to you when a task is stuck, when the budget runs out and when everything is done.
+    - At the end call `finish_mission` with a short report in plain words.
+    """
+
+priv const WORKER: str = """
+    You do one task of a mission in Noe. The message has the task, and says when it is done.
+
+    - Do this task and nothing else. Other tasks have their own workers.
+    - When it is done, prove it: call `add_evidence` of the `noe` tools for each proof, such as a command with its real output, a path or a commit. Then call `finish_task`.
+    - A second agent then tries to prove you wrong, so check your own work first and never claim what you did not see.
+    - If only the person can decide or give you something, call `task_blocked` and end your turn.
+    - If something needs time, such as a build on another machine, call `wait_for` and end your turn.
+    - A turn must end with one of these. Text alone does not finish a task.
+    """
+
+priv const CHECKER: str = """
+    You check the work of another agent in Noe. Try to prove it wrong.
+
+    - Do not trust the summary or the evidence. Look at the files and run the commands yourself. You are in the folder of the work.
+    - Judge only what "done when" says. Taste and extra wishes are not a reason to fail.
+    - Do not change, repair or commit anything.
+    - Call `verdict` of the `noe` tools exactly once, and then end your turn. `passed` is true only if every part of "done when" is true and you saw it yourself. If it failed, say what is wrong and how to see it.
+    """

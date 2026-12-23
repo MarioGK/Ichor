@@ -24,6 +24,7 @@ pub struct ShowPage {
 pub fn World.tools_for(w: World, by: Caller) -> Vec<str> {
     let list: Vec<str> = [RenameThread.entry(), ShowPage.entry(), ListProjects.entry()]
     list.append_move(w.bot_tools(by))
+    list.append_move(w.mission_tools(by))
     list
 }
 
@@ -32,7 +33,10 @@ pub fn World.use_tool(mut w: World, by: Caller, name: str, args: str) -> Result<
         "list_projects" => w.list_projects(args)
         "rename_thread" => match read_args<RenameThread>(args) { .Ok(a) => w.rename_thread(by, a), .Err(e) => .Err(e.clone()) }
         "show_page" => match read_args<ShowPage>(args) { .Ok(a) => w.show_page(by, a), .Err(e) => .Err(e.clone()) }
-        _ => w.use_bot_tool(by, name, args)
+        _ => {
+            if w.use_mission_tool(by, name, args) is .Some(done) { return done }
+            w.use_bot_tool(by, name, args)
+        }
     }
 }
 

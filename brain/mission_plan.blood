@@ -1,0 +1,361 @@
+/// Changes of a plan, by its lead or by a person. Each one is a revision: the timeline keeps the plan as it was before,
+/// so everything can be undone. Also the playbooks, which are plans to start from.
+namespace brain
+
+/// The plan at one moment. States and results are not part of it.
+@derive(std.Json)
+priv struct PlanCopy { outcome: str = "", tasks: Vec<PlanRow> = [] }
+
+/// What a plan says about one task.
+@derive(std.Json, std.Eq)
+pub struct PlanRow {
+    pub id: str,
+    pub title: str = "",
+    pub detail: str = "",
+    pub done_when: str = "",
+    pub after: Vec<str> = [],
+    pub agent: str = "",
+    pub bot: str = "",
+    pub person: bool = false,
+    pub model: str = "",
+    pub place: u64 = 0,
+    pub dropped: bool = false,
+}
+
+pub fn row_of(t: Task) -> PlanRow {
+    PlanRow {
+        id: t.id.clone(), title: t.title.clone(), detail: t.detail.clone(), done_when: t.done_when.clone(), after: t.after.clone(),
+        agent: t.agent.clone(), bot: t.bot.clone(), person: t.person, model: t.model.clone(), place: t.place, dropped: t.state == .Dropped,
+    }
+}
+
+/// Keeps the plan as it is now, before it changes. Call it first.
+pub fn World.revise(mut w: World, mission: str, task: str, by: str, text: str) needs { Change } {
+    let .Some(m) = w.missions.rows.get_cloned(mission) else { return }
+    let copy = PlanCopy { outcome: m.outcome.clone() }
+    for t in w.tasks_of(mission) { copy.tasks.push(row_of(t)) }
+    let _ = w.missions.edit(mission, { mut x =>
+        x.revision += 1
+        x.nudges = 0
+        x.problem = ""
+        if x.state == .Done || x.state == .Planning {
+            x.state = .Running
+            x.ended = 0
+        }
+    })
+    w.keep_event(TaskEvent {
+        id: new_id("ev"), mission: mission.clone(), task: task.clone(), kind: "plan", by: by.clone(), text: text.clone(),
+        before: std.json.encode(copy), revision: m.revision + 1, at: now(),
+    })
+}
+
+/// Adds a task to the plan. `row.id` and `row.place` are chosen here. Call `revise` first.
+pub fn World.put_task(mut w: World, mission: str, row: PlanRow) -> str needs { Change } {
+    let n: u64 = 0
+    let place: u64 = 0
+    for t in w.tasks_of(mission) {
+        n = std.num.max(n, t.n)
+        place = std.num.max(place, t.place)
+    }
+    let id = new_id("ta")
+    w.tasks.put(Task {
+        id: id.clone(), mission: mission.clone(), n: n + 1, title: row.title.clone(), detail: row.detail.clone(), done_when: row.done_when.clone(),
+        after: row.after.clone(), agent: row.agent.clone(), bot: row.bot.clone(), person: row.person, model: row.model.clone(), place: place + 1,
+    })
+    w.touch_mission(mission)
+    id
+}
+
+/// Whether `task` would wait for itself.
+pub fn World.is_circle(w: World, mission: str, task: str, after: Vec<str>) -> bool {
+    let all = w.tasks_of(mission)
+    let look = after.clone()
+    let seen: Set<str> = Set.new()
+    while look.try_pop() is .Some(id) {
+        if id == task { return true }
+        if !seen.insert(id.clone()) { continue }
+        for t in all { if t.id == id { look.append_cloned(t.after) } }
+    }
+    false
+}
+
+/// Gives a task another text, owner or place in the order. The work goes on with it.
+pub fn World.change_task(mut w: World, t: Task, row: PlanRow) needs { Change } {
+    let old = row_of(t)
+    let other_worker = old.agent != row.agent || old.bot != row.bot || old.person != row.person || old.model != row.model
+    let other_text = old.title != row.title || old.detail != row.detail || old.done_when != row.done_when
+    let _ = w.tasks.edit(t.id, { mut x =>
+        x.title = row.title.clone()
+        x.detail = row.detail.clone()
+        x.done_when = row.done_when.clone()
+        x.after = row.after.clone()
+        x.agent = row.agent.clone()
+        x.bot = row.bot.clone()
+        x.person = row.person
+        x.model = row.model.clone()
+        x.place = row.place
+    })
+    w.touch_mission(t.mission)
+    let stuck = (t.state == .Waiting && t.wait == .Lead) || (t.state == .NeedsYou && t.ask.is_empty())
+    if t.state == .Done || t.state == .Dropped || (t.state == .Planned && !other_worker) { return }
+    if other_worker || (stuck && other_text) {
+        w.start_again(t)
+        return
+    }
+    if other_text && (t.state == .Running || t.state == .Checking) {
+        if t.state == .Checking { w.stop(t.check_thread) }
+        let _ = w.tasks.edit(t.id, { mut x =>
+            x.check_thread = ""
+            x.state = .Planned
+            x.next = "The task has changed. Read it again and make your work fit."
+        })
+    }
+}
+
+/// Forgets what was done for a task. It starts in a new thread as soon as it can.
+pub fn World.start_again(mut w: World, t: Task) needs { Change } {
+    w.stop_task(t)
+    let _ = w.tasks.edit(t.id, { mut x =>
+        x.state = .Planned
+        x.thread = ""
+        x.check_thread = ""
+        x.rounds = 0
+        x.evidence = []
+        x.verdict = ""
+        x.summary = ""
+        x.wait = .Nothing
+        x.wait_for = ""
+        x.wait_note = ""
+        x.ask = ""
+        x.next = ""
+        x.reminded = false
+        x.started = 0
+        x.ended = 0
+    })
+    w.touch_mission(t.mission)
+}
+
+/// Stops the threads of a task and takes its question back.
+priv fn World.stop_task(mut w: World, t: Task) needs { Change } {
+    for id in [t.thread.clone(), t.check_thread.clone()] { if w.is_busy(id) { w.stop(id) } }
+    if w.asks.find(t.ask) is .Some(a) {
+        if a.answered == 0 {
+            w.asks.drop(t.ask)
+            w.touch("asks:${t.thread}")
+        }
+    }
+}
+
+pub fn World.drop_task(mut w: World, t: Task, reason: str) needs { Change } {
+    w.stop_task(t)
+    let at = now()
+    let _ = w.tasks.edit(t.id, { mut x =>
+        x.state = .Dropped
+        x.wait = .Nothing
+        x.wait_note = reason.clone()
+        x.ask = ""
+        x.ended = at
+    })
+    w.touch_mission(t.mission)
+}
+
+/// A person says that a task is done. Nobody checks that.
+pub fn World.accept_task(mut w: World, t: Task, by: str, text: str) needs { Change } {
+    w.stop_task(t)
+    let at = now()
+    let _ = w.tasks.edit(t.id, { mut x =>
+        x.state = .Done
+        x.wait = .Nothing
+        x.wait_note = ""
+        x.ask = ""
+        x.ended = at
+        if !text.is_empty() {
+            x.summary = text.clone()
+            x.evidence.push(Evidence { kind: "note", text: text.clone() })
+        }
+        if x.summary.is_empty() { x.summary = "A person marked it as done." }
+    })
+    let _ = w.missions.edit(t.mission, { mut m => m.nudges = 0 })
+    w.note(t.mission, t.id, "state", by, "Marked as done. $text")
+}
+
+/// Goes back to the plan before a change. Work that is done stays done.
+pub fn World.undo_plan(mut w: World, e: TaskEvent, by: str) -> bool needs { Change } {
+    let copy = std.json.decode<PlanCopy>(e.before) catch { _ => return false }
+    w.revise(e.mission, "", by, "Went back to the plan before revision ${e.revision}.")
+    let _ = w.missions.edit(e.mission, { mut m => m.outcome = copy.outcome.clone() })
+    for t in w.tasks_of(e.mission) {
+        let old: Option<PlanRow> = .None
+        for r in copy.tasks { if r.id == t.id { old = .Some(r.clone()) } }
+        let .Some(row) = old else {
+            if t.state != .Done && t.state != .Dropped { w.drop_task(t, "The plan went back to a version without it.") }
+            continue
+        }
+        if row.dropped {
+            if t.state != .Done && t.state != .Dropped { w.drop_task(t, "The plan went back to a version without it.") }
+            continue
+        }
+        w.change_task(t, row)
+        if t.state == .Dropped { w.start_again(t) }
+    }
+    true
+}
+
+/// Moves a task before or after its neighbour.
+pub fn World.move_task(mut w: World, t: Task, up: bool, by: str) -> bool needs { Change } {
+    let open: Vec<Task> = []
+    for x in w.tasks_of(t.mission) { if x.state != .Dropped { open.push(x.clone()) } }
+    let .Some(at) = open.find_index({ x => x.id == t.id }) else { return false }
+    if (up && at == 0) || (!up && at + 1 >= open.len()) { return false }
+    let other = open[if up { at - 1 } else { at + 1 }].clone()
+    w.revise(t.mission, t.id, by, "Moved task ${t.n} ${if up { "earlier" } else { "later" }}.")
+    let _ = w.tasks.edit(t.id, { mut x => x.place = other.place })
+    let _ = w.tasks.edit(other.id, { mut x => x.place = t.place })
+    w.touch_mission(t.mission)
+    true
+}
+
+/// Makes a running thread the work of a new task.
+pub fn World.take_over(mut w: World, mission: str, thread: str, done_when: str, by: str) -> Result<str, str> needs { Change } {
+    let .Some(th) = w.threads.rows.get_cloned(thread) else { return .Err("Choose a thread.") }
+    if w.mission_of(th).is_some() { return .Err("This thread already belongs to a mission.") }
+    w.revise(mission, "", by, "Took over the thread \"${th.title}\".")
+    let id = w.put_task(mission, PlanRow { id: "", title: th.title.clone(), done_when: done_when.clone(), bot: if th.agent.is_empty() { th.bot.clone() } else { "" }, agent: th.agent.clone() })
+    let _ = w.threads.edit(thread, { mut x => x.task = id.clone() })
+    let _ = w.tasks.edit(id, { mut x =>
+        x.thread = thread.clone()
+        x.next = "This conversation is now a task of a mission. Finish the work that you began here."
+    })
+    .Ok(id)
+}
+
+/// Stops new work. What runs may end its turn.
+pub fn World.pause_mission(mut w: World, id: str, by: str) needs { Change } {
+    let _ = w.missions.edit(id, { mut m => m.state = .Paused })
+    w.note(id, "", "state", by, "Paused.")
+}
+
+/// Goes on after a pause, or after the mission was given up.
+pub fn World.resume_mission(mut w: World, id: str, by: str) needs { Change } {
+    let planned = !w.tasks_of(id).is_empty()
+    let _ = w.missions.edit(id, { mut m =>
+        m.state = if planned { .Running } else { .Planning }
+        m.nudges = 0
+        m.problem = ""
+        m.ended = 0
+    })
+    w.note(id, "", "state", by, "Goes on.")
+}
+
+/// Gives a mission up and stops everything that runs for it.
+pub fn World.give_up_mission(mut w: World, m: Mission, by: str) needs { Change } {
+    if w.is_busy(m.thread) { w.stop(m.thread) }
+    for t in w.tasks_of(m.id) {
+        if t.state != .Running && t.state != .Checking { continue }
+        for id in [t.thread.clone(), t.check_thread.clone()] { if w.is_busy(id) { w.stop(id) } }
+        // If somebody starts the mission again, the task goes on where it was.
+        let _ = w.tasks.edit(t.id, { mut x =>
+            x.state = .Planned
+            x.check_thread = ""
+            x.next = "The mission goes on. Look at what is there and finish the task."
+        })
+    }
+    let at = now()
+    let _ = w.missions.edit(m.id, { mut x =>
+        x.state = .Dropped
+        x.problem = ""
+        x.ended = at
+    })
+    w.note(m.id, "", "state", by, "Given up.")
+}
+
+/// Finds a task by its number, its id or its title.
+pub fn World.find_task(w: World, mission: str, name: str) -> Option<Task> {
+    let key = std.text.lower(name.trim())
+    let number = key.replace("task", "").replace("#", "").trim()
+    for t in w.tasks_of(mission) { if t.id == key || "${t.n}" == number || std.text.lower(t.title) == key { return .Some(t.clone()) } }
+    .None
+}
+
+/// Turns "1" or "Write the tests" into ids of tasks.
+pub fn World.read_after(w: World, mission: str, names: Vec<str>) -> Result<Vec<str>, str> {
+    let out: Vec<str> = []
+    for n in names {
+        if n.trim().is_empty() || n == "none" { continue }
+        let .Some(t) = w.find_task(mission, n) else { return .Err("There is no task $n.") }
+        if !out.contains(t.id) { out.push(t.id.clone()) }
+    }
+    .Ok(out)
+}
+
+/// Puts the owner into a row. Empty is a worker without a name, `you` is a person, and everything else is the name or id
+/// of an agent of this bot or of another bot.
+pub fn World.read_who(w: World, m: Mission, who: str, mut row: PlanRow) -> Result<(), str> {
+    let key = std.text.lower(who.trim())
+    row.agent = ""
+    row.bot = ""
+    row.person = false
+    if key.is_empty() || key == "worker" { return .Ok(()) }
+    if key == "you" || key == "person" || key == "user" {
+        row.person = true
+        return .Ok(())
+    }
+    let agent = ""
+    let bot = ""
+    let names = "worker, you"
+    w.agents.rows.for_each({ id, a =>
+        if !a.archived && a.bot == m.bot {
+            names.push(", ${a.name}")
+            if id == key || std.text.lower(a.name) == key { agent = id.clone() }
+        }
+    })
+    w.bots.rows.for_each({ id, b =>
+        if !b.archived {
+            names.push(", ${b.name}")
+            if id == key || std.text.lower(b.name) == key { bot = id.clone() }
+        }
+    })
+    if !agent.is_empty() {
+        row.agent = agent
+        return .Ok(())
+    }
+    if bot.is_empty() { return .Err("Nobody is called $who. Choose one of: $names.") }
+    row.bot = bot
+    .Ok(())
+}
+
+/// Saves the plan of a mission as a template.
+pub fn World.save_playbook(mut w: World, m: Mission) -> str needs { Change } {
+    let id = new_id("pb")
+    let kept: Vec<Task> = []
+    for t in w.tasks_of(m.id) { if t.state != .Dropped { kept.push(t.clone()) } }
+    let tasks: Vec<PlaybookTask> = []
+    for t in kept {
+        let after: Vec<u64> = []
+        for i in 0..kept.len() { if t.after.contains(kept[i].id) { after.push(i + 1) } }
+        let role = ""
+        if t.person { role = "you" }
+        if w.agents.find(t.agent) is .Some(a) { role = a.name.clone() }
+        if w.bots.find(t.bot) is .Some(b) { role = b.name.clone() }
+        tasks.push(PlaybookTask { title: t.title.clone(), detail: t.detail.clone(), done_when: t.done_when.clone(), after, role })
+    }
+    w.playbooks.put(Playbook { id: id.clone(), name: m.title.clone(), goal: if m.outcome.is_empty() { m.goal.clone() } else { m.outcome.clone() }, tasks, created: now() })
+    id
+}
+
+/// A playbook as the lead reads it.
+pub fn playbook_text(p: Playbook) -> str {
+    let s = "Start from the playbook \"${p.name}\". It worked before for this: ${p.goal}\nKeep what fits, and put in the names and details of this mission. Its tasks:"
+    let n: u64 = 0
+    for t in p.tasks {
+        n += 1
+        s.push("\n$n. ${t.title}. ${t.detail} Done when: ${t.done_when}")
+        if !t.after.is_empty() {
+            let after: Vec<str> = []
+            for a in t.after { after.push("$a") }
+            s.push(" After: ${std.text.join(after, ", ")}.")
+        }
+        if !t.role.is_empty() { s.push(" Who: ${t.role}.") }
+    }
+    s
+}

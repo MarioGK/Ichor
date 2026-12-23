@@ -1,0 +1,582 @@
+/// The engine of missions. A mission is a map of tasks. Models plan, work and check, but what happens next is decided
+/// here and never by a model: which task starts, who checks it, when a task wakes up, and when the lead must change the
+/// plan.
+///
+/// Everything it needs to know is in the documents. Once a second `run_missions` compares them with the threads and
+/// takes the next step, so a restart in the middle of anything loses nothing.
+namespace brain
+
+/// Tasks of one mission that run or are checked at the same time.
+priv const AT_ONCE: u64 = 4
+/// Failed checks before the lead must change the plan.
+priv const ROUNDS: u64 = 2
+/// How long a task waits when a provider does not say when its quota comes back.
+priv const QUOTA_MS: u64 = 1_800_000
+
+pub struct NewMission {
+    pub goal: str,
+    pub bot: str = "",
+    pub project: str = "",
+    pub playbook: str = "",
+    /// For the lead, as `provider/model`. Workers without an own model use it too.
+    pub model: str = "",
+    pub checker: str = "",
+}
+
+/// Starts a mission at once: its lead gets the words of the person and makes the plan.
+pub fn World.start_mission(mut w: World, user: str, n: NewMission) -> str needs { Change } {
+    let id = new_id("mi")
+    let title = short_title(n.goal)
+    let lead = NewThread { title: title.clone(), bot: n.bot.clone(), project: n.project.clone() }
+    // Without a project the lead and its workers share one folder.
+    if n.bot.is_empty() { lead.folder = id.clone() }
+    if split_model(n.model) is .Some(m) {
+        lead.provider = .Some(m.0)
+        lead.model = m.1.clone()
+    }
+    let thread = w.create_thread(lead)
+    w.missions.put(Mission {
+        id: id.clone(), title, goal: n.goal.clone(), bot: n.bot.clone(), project: n.project.clone(), thread: thread.clone(),
+        playbook: n.playbook.clone(), checker: n.checker.clone(), created: now(),
+    })
+    if w.playbooks.has(n.playbook) { let _ = w.playbooks.edit(n.playbook, { mut p => p.used += 1 }) }
+    w.note(id, "", "state", user, "The mission started.")
+    w.say(thread, .Person, user, n.goal, [])
+    id
+}
+
+/// The tasks of a mission in their order.
+pub fn World.tasks_of(w: World, mission: str) -> Vec<Task> {
+    let out: Vec<Task> = []
+    w.tasks.rows.for_each({ _, t => if t.mission == mission { out.push(t.clone()) } })
+    out.sort_by({ a, b => if a.place < b.place { .Less } else if a.place > b.place { .Greater } else { a.n.cmp(b.n) } })
+    out
+}
+
+/// The mission that a thread belongs to: as its lead, as the work on a task or as a check.
+pub fn World.mission_of(w: World, t: Thread) -> Option<Mission> {
+    if w.tasks.find(t.task) is .Some(k) { return w.missions.rows.get_cloned(k.mission) }
+    let found: Option<Mission> = .None
+    w.missions.rows.for_each({ _, m => if m.thread == t.id { found = .Some(m.clone()) } })
+    found
+}
+
+/// One line for the timeline.
+pub fn World.note(mut w: World, mission: str, task: str, kind: str, by: str, text: str) needs { Change } {
+    w.keep_event(TaskEvent { id: new_id("ev"), mission: mission.clone(), task: task.clone(), kind: kind.clone(), by: by.clone(), text: text.clone(), at: now() })
+}
+
+pub fn World.keep_event(mut w: World, move e: TaskEvent) needs { Change } {
+    let mission = e.mission.clone()
+    w.task_events.put(move e)
+    w.touch_mission(mission)
+}
+
+/// Draws everything about a mission again.
+pub fn World.touch_mission(mut w: World, mission: str) {
+    for part in ["mhead", "mmap", "mlist", "mtime", "mthreads"] { w.touch("$part:$mission") }
+    for t in w.tasks_of(mission) { w.touch("mtask:${t.id}") }
+    w.touch("missions")
+    w.touch("side")
+}
+
+pub fn World.is_busy(w: World, thread: str) -> bool {
+    match w.threads.find(thread) { .Some(t) => !t.turn.is_empty(), .None => false }
+}
+
+/// The question that a thread waits for.
+priv fn World.open_ask(w: World, thread: str) -> str {
+    let found = ""
+    w.asks.rows.for_each({ id, a => if a.thread == thread && a.answered == 0 { found = id.clone() } })
+    found
+}
+
+/// The newest turn of a thread.
+priv fn World.last_turn(w: World, thread: str) -> Option<Turn> {
+    let ids = w.by_thread.get_view(thread)?
+    let i = ids.len()
+    while i > 0 {
+        i -= 1
+        if w.items.find(ids[i]) is .Some(item) {
+            if w.turns.rows.get_cloned(item.turn) is .Some(t) { return .Some(t) }
+        }
+    }
+    .None
+}
+
+/// Adds the tokens of a turn to its mission. The tick decides what follows from it, because the thread may already have
+/// its next message.
+pub fn World.count_turn(mut w: World, thread: str, turn: str) needs { Change } {
+    let .Some(t) = w.threads.rows.get_cloned(thread) else { return }
+    let .Some(m) = w.mission_of(t) else { return }
+    let used: u64 = 0
+    if w.turns.find(turn) is .Some(x) { used = x.output_tokens }
+    if used > 0 {
+        let _ = w.missions.edit(m.id, { mut x => x.spent += used })
+        let _ = w.tasks.edit(t.task, { mut x => x.spent += used })
+        if m.budget > 0 && m.spent < m.budget && m.spent + used >= m.budget {
+            w.note(m.id, "", "note", "noe", "The budget is used up. No new task starts until somebody raises it.")
+        }
+    }
+    w.touch_mission(m.id)
+}
+
+/// Runs every second.
+pub fn World.run_missions(mut w: World) needs { Change } {
+    let ids: Vec<str> = []
+    w.missions.rows.for_each({ id, m => if m.state == .Planning || m.state == .Running { ids.push(id.clone()) } })
+    for id in ids {
+        for t in w.tasks_of(id) { w.settle(t) }
+        let .Some(m) = w.missions.rows.get_cloned(id) else { continue }
+        w.start_ready(m)
+        w.watch_lead(m)
+        // The times on the page grow while something runs.
+        if (now() / 1000) % 5 == 0 { for part in ["mhead", "mmap", "mlist", "mtime"] { w.touch("$part:$id") } }
+    }
+}
+
+/// Compares one task with its threads.
+priv fn World.settle(mut w: World, t: Task) needs { Change } {
+    match t.state {
+        .Running => if !w.is_busy(t.thread) { w.work_ended(t) }
+        .Checking => {
+            if t.check_thread.is_empty() {
+                if !w.is_busy(t.thread) { w.start_check(t, false) }
+            } else if !w.is_busy(t.check_thread) { w.check_ended(t) }
+        }
+        .Waiting => w.look_at_wait(t)
+        .NeedsYou => {
+            // Somebody wrote in the thread instead of using the buttons.
+            let answered = t.ask.is_empty()
+            if w.asks.find(t.ask) is .Some(a) { answered = a.answered > 0 }
+            if !t.person && answered && w.is_busy(t.thread) { w.set_running(t) }
+        }
+        _ => ()
+    }
+}
+
+priv fn World.set_running(mut w: World, t: Task) needs { Change } {
+    let _ = w.tasks.edit(t.id, { mut x =>
+        x.state = .Running
+        x.wait = .Nothing
+        x.wait_for = ""
+        x.wait_note = ""
+        x.ask = ""
+        x.reminded = false
+    })
+    w.note(t.mission, t.id, "state", "worker", "Goes on.")
+}
+
+priv fn World.look_at_wait(mut w: World, t: Task) needs { Change } {
+    let due = std.num.parse_u64(t.wait_for) ?? 0
+    match t.wait {
+        .Time => if now() >= due { w.wake(t, "noe", "The time to wait is over.") }
+        .Mission => {
+            let ended = true
+            if w.missions.find(t.wait_for) is .Some(m) { ended = m.state == .Done || m.state == .Dropped }
+            if ended { w.wake(t, "noe", "The other mission has ended.") }
+        }
+        .Quota => {
+            if w.threads.rows.get_cloned(t.thread) is .Some(th) {
+                if !th.turn.is_empty() {
+                    let .Some(turn) = w.turns.rows.get_cloned(th.turn) else { return }
+                    if turn.state != .Queued {
+                        w.set_running(t)
+                    } else if "${turn.not_before}" != t.wait_for {
+                        let _ = w.tasks.edit(t.id, { mut x => x.wait_for = "${turn.not_before}" })
+                        w.touch_mission(t.mission)
+                    }
+                    return
+                }
+            }
+            if now() >= due { w.wake(t, "noe", "The quota may be back.") }
+        }
+        .Lead => if w.is_busy(t.thread) { w.set_running(t) }
+        _ => ()
+    }
+}
+
+/// Ends the waiting. The task goes on in its thread, or starts if it never ran.
+pub fn World.wake(mut w: World, t: Task, by: str, why: str) needs { Change } {
+    let next = if t.wait_note.is_empty() { why.clone() } else { "$why You waited for this: ${t.wait_note}" }
+    let _ = w.tasks.edit(t.id, { mut x =>
+        x.state = .Planned
+        x.wait = .Nothing
+        x.wait_for = ""
+        x.wait_note = ""
+        x.next = next.clone()
+    })
+    w.note(t.mission, t.id, "state", by, why)
+}
+
+/// A turn of the worker ended and the task is still running, so nobody said how it went.
+priv fn World.work_ended(mut w: World, t: Task) needs { Change } {
+    let ask = w.open_ask(t.thread)
+    if !ask.is_empty() {
+        let _ = w.tasks.edit(t.id, { mut x =>
+            x.state = .NeedsYou
+            x.ask = ask.clone()
+        })
+        w.note(t.mission, t.id, "question", "worker", "Asked a question.")
+        return
+    }
+    let .Some(last) = w.last_turn(t.thread) else {
+        // The thread is gone or never started: begin again.
+        let _ = w.tasks.edit(t.id, { mut x =>
+            x.state = .Planned
+            x.thread = ""
+        })
+        return
+    }
+    if last.state == .Stopped {
+        w.needs_person(t, "Somebody stopped the work. Write in its thread to go on, or start it again.")
+        return
+    }
+    if last.state == .Quota {
+        let until = now() + QUOTA_MS
+        let _ = w.tasks.edit(t.id, { mut x =>
+            x.state = .Waiting
+            x.wait = .Quota
+            x.wait_for = "$until"
+            x.wait_note = ""
+        })
+        w.note(t.mission, t.id, "state", "noe", "Waits until the model has quota again.")
+        return
+    }
+    let failed = last.state == .Failed
+    if t.reminded {
+        let why = if failed { "The turn failed twice: ${last.error}" } else { "The worker stopped twice without a result, evidence or a question." }
+        w.to_lead(t, why)
+        return
+    }
+    let _ = w.tasks.edit(t.id, { mut x => x.reminded = true })
+    w.note(t.mission, t.id, "note", "noe", if failed { "The turn failed: ${last.error} Trying once more." } else { "Ended without a result. Reminded the worker." })
+    w.say(t.thread, .Noe, "", if failed { "The last turn failed: ${last.error}\n\nGo on with the task." } else {
+        "Your turn ended, but the task is still open. If it is done, call `add_evidence` and then `finish_task`. If only a person can help, call `task_blocked`. If you must wait, call `wait_for`. Otherwise go on working."
+    }, [])
+}
+
+pub fn World.needs_person(mut w: World, t: Task, why: str) needs { Change } {
+    let _ = w.tasks.edit(t.id, { mut x =>
+        x.state = .NeedsYou
+        x.wait = .Nothing
+        x.wait_for = ""
+        x.wait_note = why.clone()
+    })
+    w.note(t.mission, t.id, "question", "noe", why)
+}
+
+/// The worker cannot do this task as it is planned. The lead has to change the plan.
+priv fn World.to_lead(mut w: World, t: Task, why: str) needs { Change } {
+    let _ = w.tasks.edit(t.id, { mut x =>
+        x.state = .Waiting
+        x.wait = .Lead
+        x.wait_for = ""
+        x.wait_note = why.clone()
+    })
+    let _ = w.missions.edit(t.mission, { mut m => m.nudges = 0 })
+    w.note(t.mission, t.id, "state", "noe", "$why The lead changes the plan.")
+    w.tell_lead(t.mission, "Task ${t.n}, \"${t.title}\", does not work as planned. $why\n\nChange the plan now. With `change_task` it starts again in a new conversation, with better instructions, another worker or another model. You can also split it with `add_task` and `drop_task`, or give it to the person with `who: \"you\"`.")
+}
+
+/// Writes to the lead. Messages that wait together become one, so that they cost one turn.
+pub fn World.tell_lead(mut w: World, mission: str, text: str) needs { Change } {
+    let .Some(m) = w.missions.rows.get_cloned(mission) else { return }
+    let .Some(t) = w.threads.rows.get_cloned(m.thread) else { return }
+    if !t.turn.is_empty() {
+        for q in t.queue {
+            if !q.from.is_empty() { continue }
+            let waiting = q.id.clone()
+            let _ = w.threads.edit(m.thread, { mut x =>
+                for y in mut x.queue { if y.id == waiting { y.text = "${y.text}\n\n$text" } }
+            })
+            w.touch("queue:${m.thread}")
+            return
+        }
+    }
+    w.say(m.thread, .Noe, "", text, [])
+}
+
+/// Whether everything that must be done before this task is done.
+priv fn is_ready(t: Task, all: Vec<Task>) -> bool {
+    for o in all { if t.after.contains(o.id) && o.state != .Done && o.state != .Dropped { return false } }
+    true
+}
+
+/// Starts what can start. A task that goes on is first, because its worker already knows the work.
+priv fn World.start_ready(mut w: World, m: Mission) needs { Change } {
+    if m.state != .Running { return }
+    let all = w.tasks_of(m.id)
+    let active = all.count({ t => t.state == .Running || t.state == .Checking })
+    let full = m.budget > 0 && m.spent >= m.budget
+    for goes_on in [true, false] {
+        for t in all {
+            if t.state != .Planned || !is_ready(t, all) || t.next.is_empty() == goes_on { continue }
+            if t.person {
+                w.needs_person(t, "This is yours to do.")
+                continue
+            }
+            if active >= AT_ONCE || (full && t.thread.is_empty()) { continue }
+            active += 1
+            w.start_task(m, t)
+        }
+    }
+}
+
+priv fn World.start_task(mut w: World, m: Mission, t: Task) needs { Change } {
+    let same = w.threads.has(t.thread)
+    let thread = t.thread.clone()
+    if !same {
+        let n = NewThread {
+            title: "${t.n}. ${t.title}", bot: t.bot.clone(), agent: t.agent.clone(), project: m.project.clone(), task: t.id.clone(),
+            folder: if m.project.is_empty() { m.id.clone() } else { "" },
+        }
+        if w.agents.find(t.agent) is .Some(a) { n.bot = a.bot.clone() }
+        if n.bot.is_empty() {
+            if w.threads.find(m.thread) is .Some(lead) {
+                n.provider = .Some(lead.provider)
+                n.model = lead.model.clone()
+            }
+        }
+        if split_model(t.model) is .Some(x) {
+            n.provider = .Some(x.0)
+            n.model = x.1.clone()
+        }
+        thread = w.create_thread(n)
+    }
+    let at = now()
+    let _ = w.tasks.edit(t.id, { mut x =>
+        x.state = .Running
+        x.thread = thread.clone()
+        x.next = ""
+        x.reminded = false
+        if x.started == 0 { x.started = at }
+    })
+    w.note(m.id, t.id, "state", "noe", if same { "Goes on." } else { "Started." })
+    let text = if same { "${t.next}\n\n---\n\n${w.task_text(t)}" } else { w.task_text(t) }
+    w.say(thread, .Noe, "", text, [])
+}
+
+/// The task as its worker reads it: what to do, when it is done, what the mission is for, and what is there already.
+priv fn World.task_text(w: World, t: Task) -> str {
+    let s = "**Task ${t.n}: ${t.title}**"
+    if !t.detail.is_empty() { s.push("\n\n${t.detail}") }
+    s.push("\n\n**Done when:** ${t.done_when}")
+    let .Some(m) = w.missions.find(t.mission) else { return s }
+    s.push("\n\n**The mission:** ${if m.outcome.is_empty() { m.goal } else { m.outcome }}")
+    let before = ""
+    for o in w.tasks_of(t.mission) {
+        if o.state != .Done || !t.after.contains(o.id) { continue }
+        before.push("\n- Task ${o.n}, ${o.title}: ${o.summary}")
+        if !m.project.is_empty() {
+            if w.threads.find(o.thread) is .Some(x) { if !x.branch.is_empty() { before.push(" Its work is on the branch `${x.branch}` of this repository. Merge that branch before you start.") } }
+        }
+        for e in o.evidence { if !e.link.is_empty() { before.push(" ${e.link}") } }
+    }
+    if !before.is_empty() { s.push("\n\n**Done before this:**$before") }
+    s
+}
+
+/// Who tries to prove the work wrong: the model that a person chose, or one of another provider, or another model. It
+/// must run on the server that has the files.
+priv fn World.checker_for(w: World, m: Mission, work: Thread, plain: bool) -> (wire.Provider, str) {
+    let same = (work.provider, work.model.clone())
+    if plain { return same }
+    let .Some(host) = w.hosts.find(work.host) else { return same }
+    if split_model(m.checker) is .Some(c) {
+        for o in host.offers { if o.provider == c.0 && o.signed_in { return (c.0, c.1.clone()) } }
+    }
+    for o in host.offers {
+        if o.signed_in && o.provider != work.provider { return (o.provider, o.models.get_cloned(0) ?? "") }
+    }
+    for o in host.offers {
+        if o.provider != work.provider { continue }
+        // The strongest models come last.
+        let i = o.models.len()
+        while i > 0 {
+            i -= 1
+            if o.models[i] != work.model { return (o.provider, o.models[i].clone()) }
+        }
+    }
+    same
+}
+
+/// Starts the second agent. `plain` uses the model of the worker, after another one did not work.
+priv fn World.start_check(mut w: World, t: Task, plain: bool) needs { Change } {
+    let .Some(m) = w.missions.rows.get_cloned(t.mission) else { return }
+    let .Some(work) = w.threads.rows.get_cloned(t.thread) else {
+        w.needs_person(t, "The thread with the work is gone, so nothing can be checked.")
+        return
+    }
+    let who = w.checker_for(m, work, plain)
+    let thread = w.create_thread(NewThread {
+        title: "Check ${t.n}. ${t.title}", task: t.id.clone(), checks: true, project: m.project.clone(), folder: work.id.clone(),
+        host: work.host.clone(), provider: .Some(who.0), model: who.1.clone(),
+    })
+    let _ = w.threads.edit(thread, { mut x => x.branch = work.branch.clone() })
+    let _ = w.tasks.edit(t.id, { mut x =>
+        x.check_thread = thread.clone()
+        x.reminded = plain
+    })
+    w.note(m.id, t.id, "check", "noe", "${name_of(who.0)} ${who.1} tries to prove it wrong.")
+    let s = "**Check task ${t.n}: ${t.title}**\n\n${t.detail}\n\n**Done when:** ${t.done_when}\n\n**The worker says:** ${t.summary}\n\n**Its evidence:**"
+    for e in t.evidence { s.push("\n- ${e.kind}: ${e.text} ${e.link}") }
+    if !t.verdict.is_empty() { s.push("\n\n**An earlier check found this. Look whether it is really fixed:** ${t.verdict}") }
+    w.say(thread, .Noe, "", s, [])
+}
+
+/// The turn of the checker ended without a verdict.
+priv fn World.check_ended(mut w: World, t: Task) needs { Change } {
+    let last: TurnState = match w.last_turn(t.check_thread) { .Some(x) => x.state, .None => .Failed }
+    if last == .Stopped || t.reminded {
+        w.needs_person(t, "The check ended without a verdict. Accept the work or start the check again.")
+        return
+    }
+    if last == .Failed || last == .Quota {
+        w.note(t.mission, t.id, "note", "noe", "The checker could not run. Another one takes over.")
+        w.start_check(t, true)
+        return
+    }
+    let _ = w.tasks.edit(t.id, { mut x => x.reminded = true })
+    w.say(t.check_thread, .Noe, "", "Your turn ended without a verdict. Call `verdict` now.", [])
+}
+
+/// Takes the verdict of the second agent.
+pub fn World.take_verdict(mut w: World, t: Task, passed: bool, findings: str) needs { Change } {
+    let at = now()
+    if passed {
+        let _ = w.tasks.edit(t.id, { mut x =>
+            x.state = .Done
+            x.verdict = findings.clone()
+            x.ended = at
+        })
+        w.note(t.mission, t.id, "check", "check", "Passed. $findings")
+        return
+    }
+    let rounds = t.rounds + 1
+    let _ = w.tasks.edit(t.id, { mut x =>
+        x.rounds = rounds
+        x.verdict = findings.clone()
+        x.check_thread = ""
+        x.evidence = []
+        x.state = .Planned
+        x.next = "A second agent checked your work and found this:\n\n$findings\n\nFix it, collect new evidence and call `finish_task` again. If a finding is wrong, show why with evidence."
+    })
+    w.note(t.mission, t.id, "check", "check", "Failed, round $rounds. $findings")
+    if rounds >= ROUNDS {
+        if w.tasks.rows.get_cloned(t.id) is .Some(x) { w.to_lead(x, "It failed $rounds checks. The last one found: $findings") }
+    }
+}
+
+/// Goes on when a person answered. Returns false when the question does not belong to a task.
+pub fn World.task_answered(mut w: World, ask: Ask) -> bool needs { Change } {
+    let found: Option<Task> = .None
+    w.tasks.rows.for_each({ _, t => if t.ask == ask.id { found = .Some(t.clone()) } })
+    let .Some(t) = found else { return false }
+    let _ = w.tasks.edit(t.id, { mut x =>
+        x.ask = ""
+        x.state = .Planned
+        x.wait_note = ""
+        x.next = "You asked: ${ask.question}\n\nThe answer: ${ask.answer}"
+    })
+    w.note(t.mission, t.id, "question", "noe", "Answered: ${ask.answer}")
+    true
+}
+
+/// Looks whether the lead has something to do and does it.
+priv fn World.watch_lead(mut w: World, m: Mission) needs { Change } {
+    if w.is_busy(m.thread) {
+        if !m.problem.is_empty() { w.set_problem(m.id, "") }
+        return
+    }
+    if m.budget > 0 && !m.warned && m.spent * 5 >= m.budget * 4 {
+        let _ = w.missions.edit(m.id, { mut x => x.warned = true })
+        w.note(m.id, "", "note", "noe", "80% of the budget is used.")
+        w.tell_lead(m.id, "The mission has used ${kit.tokens(m.spent)} of its ${kit.tokens(m.budget)} output tokens. At the limit Noe starts no new task. Drop what is not needed, or leave the plan as it is.")
+        return
+    }
+    if !w.open_ask(m.thread).is_empty() || !m.problem.is_empty() { return }
+    let last = w.last_turn(m.thread)
+    if last is .Some(x) {
+        if x.state == .Stopped {
+            w.set_problem(m.id, "You stopped the lead. Write in its thread to go on.")
+            return
+        }
+        if x.state == .Quota {
+            w.set_problem(m.id, "The model of the lead has no quota left. Choose another model in its thread, or wait.")
+            return
+        }
+    }
+    let failed = ""
+    if last is .Some(x) { if x.state == .Failed { failed = "The last turn failed: ${x.error} " } }
+    if m.state == .Planning {
+        if m.nudges > 0 {
+            w.set_problem(m.id, "${failed}The lead made no plan. Write in its thread, or add the tasks yourself.")
+            return
+        }
+        w.nudge(m, "${failed}There is no plan yet. Call `plan_mission` now.")
+        return
+    }
+    let all = w.tasks_of(m.id)
+    if all.all({ t => t.state == .Done || t.state == .Dropped }) {
+        match m.nudges {
+            0 => w.nudge(m, "Every task is done or dropped. These are the results:\n${results_of(all)}\n\nIf the mission is reached, call `finish_mission` with a short report for the person. If something is missing, add a task.")
+            1 => w.nudge(m, "${failed}The mission is still open. Call `finish_mission` with a short report, or add a task.")
+            _ => w.end_mission(m.id, "noe", "All tasks are done.${results_of(all)}")
+        }
+        return
+    }
+    let stuck: Vec<Task> = []
+    for t in all { if t.state == .Waiting && t.wait == .Lead { stuck.push(t.clone()) } }
+    if stuck.is_empty() { return }
+    if m.nudges == 0 {
+        w.nudge(m, "${failed}Task ${stuck[0].n}, \"${stuck[0].title}\", still waits for you. Change, split or drop it now.")
+        return
+    }
+    for t in stuck { w.needs_person(t, "${t.wait_note} The lead did not change the plan. Edit the task or start it again.") }
+}
+
+priv fn World.nudge(mut w: World, m: Mission, text: str) needs { Change } {
+    let _ = w.missions.edit(m.id, { mut x => x.nudges += 1 })
+    w.tell_lead(m.id, text)
+}
+
+priv fn World.set_problem(mut w: World, mission: str, why: str) needs { Change } {
+    let _ = w.missions.edit(mission, { mut x => x.problem = why.clone() })
+    if why.is_empty() { w.touch_mission(mission) } else { w.note(mission, "", "question", "noe", why) }
+}
+
+pub fn results_of(all: Vec<Task>) -> str {
+    let s = ""
+    for t in all {
+        if t.state == .Done { s.push("\n- Task ${t.n}, ${t.title}: ${t.summary}") }
+        if t.state == .Dropped { s.push("\n- Task ${t.n}, ${t.title}: dropped. ${t.wait_note}") }
+    }
+    s
+}
+
+pub fn World.end_mission(mut w: World, id: str, by: str, report: str) needs { Change } {
+    let at = now()
+    let _ = w.missions.edit(id, { mut m =>
+        m.state = .Done
+        m.report = report.clone()
+        m.problem = ""
+        m.ended = at
+    })
+    w.note(id, "", "state", by, "The mission is done.")
+}
+
+/// All work of a mission stays on one worker, so that a task finds the files and branches of the tasks before it.
+pub fn World.mission_host(w: World, t: Thread) -> Option<str> {
+    if t.agent.is_empty() && !t.bot.is_empty() { return .None }
+    let m = w.mission_of(t)?
+    let threads: Vec<str> = [m.thread.clone()]
+    for k in w.tasks_of(m.id) { threads.push(k.thread.clone()) }
+    for id in threads {
+        let .Some(x) = w.threads.find(id) else { continue }
+        let .Some(h) = w.hosts.find(x.host) else { continue }
+        if h.role != .Workers { continue }
+        for o in h.offers { if o.provider == t.provider && o.signed_in { return .Some(h.id.clone()) } }
+    }
+    .None
+}

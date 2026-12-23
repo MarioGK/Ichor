@@ -139,6 +139,7 @@ priv fn World.draw_head(w: World, t: Thread) -> http.SafeHtml needs { std.sys.Cl
     let h = http.HtmlBuf.new()
     kit.open(mut h, "header", [("id", "head")])
     bar(mut h, t.title)
+    w.draw_mission_link(mut h, t)
     if t.state != .Idle { kit.badge(mut h, tone_of(t), word_of(t)) }
     if t.context_limit > 0 {
         kit.elem(mut h, "span", [("class", "muted small num"), ("title", "How much of the model's memory is used")], "${t.context * 100 / t.context_limit}%")

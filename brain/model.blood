@@ -111,6 +111,8 @@ pub struct Thread {
     /// The task of a mission that this thread works on, and whether it checks the work of another thread.
     pub task: str = "",
     pub checks: bool = false,
+    /// The thread or mission whose folder this one shares. Empty when it has its own.
+    pub folder: str = "",
     pub provider: wire.Provider = wire.Provider.Claude,
     pub model: str = "",
     pub effort: str = "",
@@ -260,6 +262,16 @@ pub struct Mission {
     /// Grows with each change of the plan.
     pub revision: u64 = 0,
     pub playbook: str = "",
+    /// Who checks the tasks, as `provider/model`. Empty takes another provider if there is one.
+    pub checker: str = "",
+    /// Output tokens of all its turns so far.
+    pub spent: u64 = 0,
+    /// How often Noe has reminded the lead since the plan changed last.
+    pub nudges: u64 = 0,
+    /// Why the mission cannot go on without a person.
+    pub problem: str = "",
+    /// What the lead wrote at the end.
+    pub report: str = "",
     pub created: u64 = 0,
     pub ended: u64 = 0,
 }
@@ -268,13 +280,16 @@ pub struct Mission {
 pub enum TaskState { Planned, Running, Waiting, NeedsYou, Checking, Done, Dropped }
 
 @derive(Copy, std.Json, std.Eq, std.Show)
-pub enum WaitKind { Nothing, Time, Checks, Review, Webhook, Quota, Mission }
+/// `Lead` waits until the lead of the mission changes the plan.
+pub enum WaitKind { Nothing, Time, Checks, Review, Webhook, Quota, Mission, Lead }
 
 @derive(std.Json, store.Doc)
 @store.Doc(name: "tasks")
 pub struct Task {
     pub id: str,
     pub mission: str = "",
+    /// Its number in the mission. It never changes, so people and models use it as a name.
+    pub n: u64 = 0,
     pub title: str = "",
     pub detail: str = "",
     /// What has to be true, in a form that somebody else can check.
@@ -285,6 +300,8 @@ pub struct Task {
     /// Another bot that does this task, or a person.
     pub bot: str = "",
     pub person: bool = false,
+    /// Another model than the owner has, as `provider/model`.
+    pub model: str = "",
     pub state: TaskState = TaskState.Planned,
     pub thread: str = "",
     pub check_thread: str = "",
@@ -295,6 +312,16 @@ pub struct Task {
     /// What it waits for: a time in milliseconds, a pull request, a mission.
     pub wait_for: str = "",
     pub wait_note: str = "",
+    /// The open question to a person.
+    pub ask: str = "",
+    /// What the worker hears when the task goes on in the same thread.
+    pub next: str = "",
+    /// The last turn ended without a result and the worker was told so.
+    pub reminded: bool = false,
+    /// What the worker wrote at the end. Later tasks read it.
+    pub summary: str = "",
+    /// Output tokens of its turns.
+    pub spent: u64 = 0,
     pub place: u64 = 0,
     pub started: u64 = 0,
     pub ended: u64 = 0,
@@ -311,6 +338,10 @@ pub struct TaskEvent {
     pub id: str,
     pub mission: str = "",
     pub task: str = "",
+    /// plan, state, evidence, question, check or note.
+    pub kind: str = "",
+    /// Who did it: a user, or lead, worker, check and noe.
+    pub by: str = "",
     pub text: str = "",
     /// The plan as it was before a change, so that the change can be undone.
     pub before: str = "",

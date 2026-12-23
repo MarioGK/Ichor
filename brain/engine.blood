@@ -11,6 +11,8 @@ pub struct NewThread {
     pub parent: str = "",
     pub task: str = "",
     pub checks: bool = false,
+    pub folder: str = "",
+    pub host: str = "",
     pub provider: Option<wire.Provider> = Option.None,
     pub model: str = "",
     pub effort: str = "",
@@ -38,6 +40,7 @@ pub fn World.create_thread(mut w: World, n: NewThread) -> str needs { Change } {
             effort = a.effort.clone()
         }
     }
+    if !n.host.is_empty() { host = n.host.clone() }
     if n.provider is .Some(p) { provider = p }
     if !n.model.is_empty() { model = n.model.clone() }
     if !n.effort.is_empty() { effort = n.effort.clone() }
@@ -46,7 +49,7 @@ pub fn World.create_thread(mut w: World, n: NewThread) -> str needs { Change } {
     w.threads.put(Thread {
         id: id.clone(), title: if n.title.is_empty() { "New thread" } else { n.title.clone() }, named: !n.title.is_empty(),
         bot: n.bot.clone(), agent: n.agent.clone(), project: n.project.clone(), parent: n.parent.clone(),
-        task: n.task.clone(), checks: n.checks, provider, model, effort, host, created: at, updated: at,
+        task: n.task.clone(), checks: n.checks, folder: n.folder.clone(), provider, model, effort, host, created: at, updated: at,
     })
     w.touch("side")
     id
@@ -121,6 +124,7 @@ pub fn World.pick_host(w: World, t: Thread) -> Option<str> needs { std.sys.Clock
     if !t.host.is_empty() {
         return if w.online(t.host) { .Some(t.host.clone()) } else { .None }
     }
+    if w.mission_host(t) is .Some(h) { return if w.online(h) { .Some(h) } else { .None } }
     let role: wire.Role = if t.agent.is_empty() && !t.bot.is_empty() { .Bots } else { .Workers }
     let best = ""
     let best_room: u64 = 0
@@ -174,6 +178,8 @@ priv fn World.send_turn(mut w: World, turn: Turn, t: Thread, host: str) needs { 
 
 /// The folder a thread works in.
 pub fn World.place_of(w: World, t: Thread, branch: str) -> wire.Place {
+    // A check looks at the folder of the work.
+    if w.threads.rows.get_cloned(t.folder) is .Some(other) { return w.place_of(other, other.branch) }
     if t.agent.is_empty() && !t.bot.is_empty() {
         if w.bots.find(t.bot) is .Some(b) {
             let home = if b.fork_of.is_empty() { b.id.clone() } else { b.fork_of.clone() }
@@ -183,7 +189,7 @@ pub fn World.place_of(w: World, t: Thread, branch: str) -> wire.Place {
     if w.projects.find(t.project) is .Some(p) {
         return .Project { project: p.id.clone(), thread: t.id.clone(), url: p.url.clone(), base: p.base.clone(), branch: branch.clone() }
     }
-    .Scratch { thread: t.id.clone() }
+    .Scratch { thread: if t.folder.is_empty() { t.id.clone() } else { t.folder.clone() } }
 }
 
 /// Stops the running turn, or takes a waiting one back.
