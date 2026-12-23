@@ -32,6 +32,7 @@ pub struct Browser {
     priv address: str = "",
     /// The answer to the next dialog. Without one, a dialog is a mistake.
     priv reply: Option<bool> = Option.None,
+    priv chooser: u64 = 0,
     /// A status of 400 or above that the current step wants to see.
     priv allowed: u64 = 0,
 
@@ -274,6 +275,7 @@ priv fn Browser.note(mut b: Browser, method: str, p: std.json.Cursor) needs { Dr
                 b.mistakes.push("$line failed: $why ${p.str_or("blockedReason", "")?}")
             }
         }
+        "Page.fileChooserOpened" => { b.chooser = p.opt_u64("backendNodeId")? ?? 0 }
         "Page.frameNavigated" => {
             let f = p.field("frame")?
             if f.opt_str("parentId")?.is_none() {
@@ -452,9 +454,9 @@ pub fn Browser.click_for(mut b: Browser, control: str, effect: Effect) needs { D
 pub fn Browser.pick(mut b: Browser, control: str, text: str, effect: Effect) needs { Drive } fails { Fault } { b.act(control, text, effect)? }
 
 /// Clicks a control that asks a question first, and answers it.
-pub fn Browser.click_and_answer(mut b: Browser, control: str, yes: bool, effect: Effect) needs { Drive } fails { Fault } {
+pub fn Browser.click_and_answer(mut b: Browser, control: str, yes: bool, effect: Effect, text: str = "") needs { Drive } fails { Fault } {
     b.reply = .Some(yes)
-    b.act(control, "", effect)?
+    b.act(control, text, effect)?
     if b.reply.is_some() {
         b.reply = .None
         fail Fault.Wrong("$control did not ask a question")
@@ -479,6 +481,25 @@ priv fn Browser.act(mut b: Browser, control: str, text: str, effect: Effect) nee
         let _ = b.used.insert(control.clone())
     }
     b.settle()?
+    b.check()?
+}
+
+/// Click the visible button and supply real files to the input that opened the chooser.
+pub fn Browser.attach(mut b: Browser, control: str, files: Vec<str>) needs { Drive } fails { Fault } {
+    let spot = b.reach(control, "")?
+    b.begin(control, "")?
+    b.chooser = 0
+    let _ = b.call("Page.setInterceptFileChooserDialog", r#"{"enabled":true}"#)?
+    b.mouse(spot)?
+    let end = ticks() + b.patience_ms
+    while b.chooser == 0 {
+        if ticks() > end { fail Fault.Wrong("$control did not open a file chooser") }
+        let _ = b.listen(30)?
+    }
+    let _ = b.call("Page.setInterceptFileChooserDialog", r#"{"enabled":false}"#)?
+    let _ = b.call("DOM.setFileInputFiles", "{\"files\":${std.json.encode(files)},\"backendNodeId\":${b.chooser}}")?
+    b.wait_effect(control, .Any)?
+    let _ = b.used.insert(control.clone())
     b.check()?
 }
 
