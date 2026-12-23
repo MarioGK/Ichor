@@ -12,7 +12,7 @@ pub fn World.matches_for(w: World, workspace: str, query: str) -> http.SafeHtml 
     let h = http.HtmlBuf.new()
     h.raw("<div id=\"matches\">")
     let term = std.text.lower(query.trim())
-    for link in [("New thread", "/"), ("Servers", "/fleet"), ("Settings", "/settings"), ("Models", "/settings/models"), ("Threads", "/t"), ("Projects", "/p"), ("Rooms", "/rooms"), ("Activity", "/activity"), ("Notifications", "/settings/notifications")] {
+    for link in [("New thread", "/"), ("Questions", "/asks"), ("Activity", "/activity"), ("Threads", "/t"), ("Bots", "/b"), ("Rooms", "/rooms"), ("Projects", "/p"), ("Missions", "/m"), ("Settings", "/settings"), ("Servers", "/settings/servers"), ("Models", "/settings/models"), ("Routines", "/settings/routines"), ("Notifications", "/settings/notifications")] {
         if std.text.lower(link.0).contains(term) { kit.button(mut h, "palette.command", link.0, "", .Item, .Go(link.1.clone())) }
     }
     w.palette_models(mut h, workspace, term)

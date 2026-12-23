@@ -47,6 +47,7 @@ pub fn World.login_page(w: World, q: Req) -> Option<Page> needs { std.sys.Clock 
     kit.button(mut h, "login.back", "Servers", "", .Ghost, .Go("/fleet"))
     kit.end(mut h)
     h.raw("<div class=\"scroll\"><div class=\"wrap login-page\">")
+    settings_tabs(mut h, "Accounts and servers")
     let on: Vec<str> = []
     match provider {
         .None => kit.empty(mut h, "This sign-in is over", "Start it again on the page of servers.")

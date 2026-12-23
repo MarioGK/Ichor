@@ -317,10 +317,11 @@ priv fn World.routine_preview(w: World, schedule: str, zone: str) -> str needs {
 
 pub fn World.routines_page(w: World) -> Page needs { std.sys.Clock } {
     let h = http.HtmlBuf.new()
-    bar(mut h, "Routines")
+    bar(mut h, "Settings")
     kit.button(mut h, "routines.new", "New routine", "plus", .Plain, .Go("/routines/new"))
     kit.end(mut h)
     h.raw("<div class=\"scroll\"><div class=\"wrap\">")
+    settings_tabs(mut h, "Routines")
     h.safe(w.draw_routinelist())
     kit.end(mut h)
     kit.end(mut h)
@@ -334,6 +335,7 @@ pub fn World.routine_page(w: World, id: str) -> Option<Page> needs { std.sys.Clo
     kit.button(mut h, "routines.all", "All routines", "", .Ghost, .Go("/routines"))
     kit.end(mut h)
     h.raw("<div class=\"scroll\"><div class=\"wrap\">")
+    settings_tabs(mut h, "Routines")
     h.safe(w.draw_routine(id))
     kit.end(mut h)
     kit.end(mut h)
@@ -356,6 +358,7 @@ pub fn World.routine_form(w: World, id: str) -> Option<Page> needs { std.sys.Clo
     kit.button(mut h, "routines.cancel", "Cancel", "", .Ghost, .Go(if id == "new" { "/routines" } else { "/routines/$id" }))
     kit.end(mut h)
     h.raw("<div class=\"scroll\"><div class=\"wrap narrow\">")
+    settings_tabs(mut h, "Routines")
     let url = if id == "new" { "/routines/add" } else { "/routines/$id/save" }
     // The simple choices write the five fields. Typing in them selects Custom.
     let change = "const n = evt.target.name, f = el.elements; if (n === 'schedule') f.repeat.value = 'custom'; const r = f.repeat.value, t = (f.time.value || '09:00').split(':'), h = Number(t[0]), m = Number(t[1]); if (n !== 'schedule' && r !== 'custom') f.schedule.value = r === 'hourly' ? '0 * * * *' : r === 'daily' ? m + ' ' + h + ' * * *' : r === 'weekdays' ? m + ' ' + h + ' * * 1-5' : m + ' ' + h + ' * * ' + f.day.value; ['repeat', 'time', 'day', 'schedule', 'zone'].includes(n) && @post('/routines/preview?schedule=' + encodeURIComponent(f.schedule.value) + '&zone=' + encodeURIComponent(f.zone.value))"

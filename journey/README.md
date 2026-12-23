@@ -44,6 +44,8 @@ A step ends when the next one starts. If it fails, the rest of the feature is le
 - Controls are named by `data-c`. The same control in many rows has one name. `pick` takes the row that has a text.
 - `click` wants any change: an address, the page outside the control, a request or a dialog. `click_for` wants the one
   you name: `Page`, `Text`, `Gone` or `Sends`. Prefer it.
+- `open_settings`, `open_panel`, `close_panel` and `open_missions` in `steps_navigation.blood` lead to pages that are not in the menu.
+  `enter` starts with the right panel closed.
 - There are no pauses. Every function waits for its condition, up to a limit.
 - `fill`, `choose` and `set_time` change a field. It counts as used once a request carries it or the page reacts.
 - `look` checks the page at 1280 and 390 pixels and takes the pictures. Call it once for each page, menu and dialog.

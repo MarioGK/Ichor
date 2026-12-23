@@ -39,15 +39,30 @@ A function that changes something leaves three things in the `World`:
 
 No function of the `World` waits for a network, a process or a model.
 
-A feature is one or more files that join in four places: pages and changes in `features.blood`, the engine in `hooks.blood`, tools for models in `tools.blood`, and the side list in `shell.blood`. `fleet.blood` is a small complete example.
+A feature is one or more files that join in these places: pages and changes in `features.blood`, the engine in `hooks.blood`, tools for models in `tools.blood`, a page of Settings in `settings_tabs` (`settings.blood`), and a tab of the right panel in `World.work_panel` (`changes.blood`). Its styles are a file `web/<feature>.css`, which needs no line anywhere. `fleet.blood` is a small complete example.
 
 ## Live pages
 
-A page opens one event stream and names what it shows, for example `thread:<id>`. Every 25 ms the brain draws each changed part once as HTML and sends it to all pages with that topic. The element in the page has the same `id` and is replaced. After a reconnect the page gets its current state, not the missed steps.
+A page opens event streams and names what it shows, for example `thread:<id>`. The menu, the main part and the right panel each have their own. Every 25 ms the brain draws each changed part once as HTML and sends it to all pages with that topic. The element in the page has the same `id` and is replaced. After a reconnect the page gets its current state, not the missed steps.
+
+Each page carries a mark that says how far it was drawn, and its streams name it. When a stream opens, the brain draws only the topics that got something after that mark. So nothing is lost between loading and listening, and a page that is up to date does not move.
 
 A click is a normal request that usually returns nothing. Its result arrives through the stream, so two open windows always agree.
 
 A page can only replace what it already shows. A new message therefore draws its turn, and a new turn draws the list of turns.
+
+## From page to page
+
+A link does not load a new document. `web/noe.js` asks for the page with the header `Noe-Part` and puts the main part, the right panel and the stream of the main part in place, all between two pictures of the screen. The menu stays the same element, with its scroll position and its stream. The address, the back button, the scroll position and the focus work as with whole pages, and every address also opens by itself. When the pointer rests on a link, its page is asked for early, with `Noe-Early`, and that marks nothing as read.
+
+- When the address names a panel and the main part would show the same as before, only the panel changes. A draft in the main part stays.
+- Code of the brain opens a page with `Reply.Go` or `visit_code`, never with `location`.
+- A script that needs an element of the page adds a function to `noe.features.main` or `noe.features.panel`.
+- After an update of Noe the next link loads the whole page, because the files have another version.
+
+All styles are one file, made when the brain starts. The addresses of styles, scripts and icons carry a version from their content, and a browser keeps them for a year.
+
+The right panel is remembered by a cookie, so the brain draws it with the page. In a window under 1100 pixels it lies above the page, and only when the address asks for it.
 
 ## Brain and agent
 

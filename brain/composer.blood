@@ -50,7 +50,7 @@ pub fn show_images(mut h: http.HtmlBuf, i: Item) {
 pub fn accepted(url: str) -> Reply needs { std.sys.Random } {
     let h = http.HtmlBuf.new()
     let code = "el.closest('form').dispatchEvent(new Event('sent'))"
-    if !url.is_empty() { code.push("; location.assign(${std.json.encode(url)})") }
+    if !url.is_empty() { code.push("; ${visit_code(url)}") }
     kit.elem(mut h, "div", [("id", "sent"), ("data-init", "$code /* ${random_hex(5)} */")], "")
     .Draw(h.finish().into_str())
 }

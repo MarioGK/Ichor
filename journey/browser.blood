@@ -262,8 +262,10 @@ priv fn Browser.note(mut b: Browser, method: str, p: std.json.Cursor) needs { Dr
             let line = "${r.str_or("method", "")?} $url"
             b.open_requests.insert(p.str_or("requestId", "")?, line.clone())
             b.carry(url, r.str_or("postData", "")?)
-            // A page says by itself what is in front of the person. That proves nothing about a control.
-            if !url.ends_with("/notify/look") { b.sent.push(move line) }
+            // A page that is asked for before the click is no effect of the click, and a page says by itself what is in front
+            // of the person.
+            let early = match r.opt_field("headers")? { .Some(h) => h.opt_field("Noe-Early")?.is_some() || h.opt_field("noe-early")?.is_some(), .None => false }
+            if !early && !url.ends_with("/notify/look") { b.sent.push(move line) }
         }
         "Network.responseReceived" => {
             let id = p.str_or("requestId", "")?
@@ -694,12 +696,12 @@ priv fn Browser.key(mut b: Browser, name: str) needs { Drive } fails { Fault } {
     let _ = b.call("Input.dispatchKeyEvent", "{\"type\":\"keyUp\",$common}")?
 }
 
-/// Waits until the page is loaded and every request has its answer, so that a mistake belongs to the step that made it.
+/// Waits until the page is loaded, no other page is on its way (see `noe.js`), and every request has its answer, so that a mistake belongs to the step that made it.
 priv fn Browser.settle(mut b: Browser) needs { Drive } fails { Fault } {
     let end = ticks() + b.patience_ms
     loop {
         b.drain()?
-        let loaded = decoded<bool>(b.ask("document.readyState === 'complete' && !!__journey")?)?
+        let loaded = decoded<bool>(b.ask("document.readyState === 'complete' && !!__journey && !('visiting' in document.documentElement.dataset)")?)?
         if loaded && b.open_requests.len() == 0 { return }
         if ticks() > end {
             let lines: Vec<str> = []

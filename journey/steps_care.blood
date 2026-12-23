@@ -50,7 +50,7 @@ pub fn care_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } 
 priv fn routine_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.step("Plan a routine with the simple choices")?
     b.open(w.origin)?
-    b.click_for("side.routines", .Page("/routines"))?
+    open_settings(mut b, "routines", "/settings/routines")?
     b.see("No routines yet")?
     b.click_for("routines.new", .Page("/routines/new"))?
     b.fill("routines.name", "Morning page")?
@@ -216,7 +216,7 @@ priv fn bot_groundwork(mut b: Browser, w: World, mut bots: Vec<str>) needs { Dri
     write_file(mut b, bots[2], "SOUL.md", "$CARE_SOUL\nI am Mug.\n")?
 
     b.step("Tidy three memories at the same time")?
-    b.click_for("side.reviews", .Page("/reviews"))?
+    open_settings(mut b, "memory-reviews", "/settings/reviews")?
     b.see("Nothing to review")?
     b.click_for("reviews.tidy", .Text("Cup tidies its memory on tidy/"))?
     for name in ["Mug", "Jug"] {
@@ -270,7 +270,7 @@ priv fn question_steps(mut b: Browser, w: World, talk: str) needs { Drive } fail
     b.click_for("asks.dismiss", .Text("Nothing needs you"))?
 
     b.step("The bot made itself a routine, and a person moves and deletes it")?
-    b.click_for("side.routines", .Page("/routines"))?
+    open_settings(mut b, "routines", "/settings/routines")?
     b.see("Every Monday at 06:00 (Europe/Berlin)")?
     b.pick("routines.open", "Weekly look", .Text("Past runs"))?
     b.see("Cup", "#routine")?

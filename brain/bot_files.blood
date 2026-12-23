@@ -106,7 +106,7 @@ pub fn World.draw_files_part(w: World, kind: str, b: Bot, path: str) -> Option<D
             let (_, file) = split_part(path)
             kit.open(mut h, "div", [("id", "edit-note"), ("class", "bot-note"), ("role", "status")])
             // The window only leaves the editor once the text is safe.
-            if a.error.is_empty() { kit.elem(mut h, "i", [("data-init", "location.assign(${std.json.encode(file_url(b.id, "files", file))})")], "") }
+            if a.error.is_empty() { kit.elem(mut h, "i", [("data-init", visit_code(file_url(b.id, "files", file)))], "") }
             else { kit.elem(mut h, "span", [("class", "bad")], "$file was not saved. ${a.error}") }
             kit.end(mut h)
             .Some(Drawn { topic: "bot-edit:$end", html: h.finish() })

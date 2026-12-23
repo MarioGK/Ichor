@@ -92,7 +92,7 @@ priv fn feed_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.click_for("activity.settings", .Page("/settings/notifications"))?
 
     b.step("A mission that needs you is in the feed, and leads to its task")?
-    b.click_for("side.missions", .Page("/m"))?
+    open_missions(mut b)?
     b.fill("missions.goal", "Clean the lighthouse")?
     b.click_for("missions.start", .Page("/m/mi_"))?
     add_own_task(mut b, "Polish the lens", "")?

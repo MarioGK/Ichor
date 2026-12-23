@@ -9,6 +9,10 @@ pub struct Req {
     pub session: str = "",
     /// The workspace that this browser looks at. Lists show only what belongs to it, and new things get it.
     pub workspace: str = "",
+    /// The tab of the right panel that this browser had open last, with `off-` in front when it closed the panel.
+    pub panel: str = "",
+    /// Only the changing part of the page is wanted, because the menu is already there.
+    pub part: bool = false,
     pub path: Vec<str>,
     pub query: Vec<(str, str)>,
     /// The fields of the form.
@@ -28,7 +32,8 @@ pub struct Page {
     /// What the page listens to: `side` is always on, others are named by their feature, such as `thread:<id>`.
     pub on: Vec<str> = [],
     pub main: http.SafeHtml,
-    /// The column on the right.
+    /// A column on the right that belongs to this page only. Home, threads, bots and projects get the one with tabs
+    /// from `World.work_panel`.
     pub panel: Option<http.SafeHtml> = Option.None,
 }
 
@@ -94,6 +99,7 @@ pub fn World.draw(w: World, part: str) -> Option<Drawn> needs { std.sys.Clock } 
     if kind == "bot" || kind == "bots" || kind.starts_with("bot-") { return w.draw_bot_part(kind, id) }
     if w.care_draw(kind, id) is .Some(d) { return .Some(d) }
     if w.notify_draw(kind, id) is .Some(d) { return .Some(d) }
+    if kind == "around" { return .Some(Drawn { topic: part.clone(), html: w.draw_around(id) }) }
     match kind {
         "diff" | "log" | "action" => w.draw_changes(kind, id)
         "file" => w.draw_file(part)
@@ -109,7 +115,7 @@ pub fn World.draw(w: World, part: str) -> Option<Drawn> needs { std.sys.Clock } 
 
 /// The parts to draw when a page starts to listen to a topic, so that nothing is missed between loading and listening.
 pub fn World.parts_of(w: World, topic: str) -> Vec<str> {
-    if topic == "side" || topic == "fleet" { return [topic.clone()] }
+    if topic == "side" || topic == "fleet" || topic.starts_with("around:") { return [topic.clone()] }
     if topic.starts_with("activity:") || topic.starts_with("devices:") { return [topic.clone()] }
     if topic == "bots" || topic.starts_with("bot:") || topic.starts_with("bot-") { return [topic.clone()] }
     if topic.starts_with("thread:") {

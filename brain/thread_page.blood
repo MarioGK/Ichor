@@ -103,9 +103,7 @@ pub fn World.thread_page(w: World, q: Req) -> Option<Page> needs { std.sys.Clock
     w.composer(mut h, q, id, "/t/$id/say")
     kit.end(mut h)
     w.room_dialog(mut h, id)
-    let topics: Vec<str> = ["thread:$id"]
-    if q.asked("panel") == "terminal" { topics.push("screen:${sha256(q.user)}:$id") }
-    .Some(Page { title: if t.state == .Asking { "Needs you · ${t.title}" } else { t.title.clone() }, on: topics, main: h.finish(), panel: w.work_panel(t, q) })
+    .Some(Page { title: if t.state == .Asking { "Needs you · ${t.title}" } else { t.title.clone() }, on: ["thread:$id"], main: h.finish() })
 }
 
 pub fn World.draw_thread_part(w: World, kind: str, id: str) -> Option<Drawn> needs { std.sys.Clock } {
@@ -153,11 +151,6 @@ priv fn World.draw_head(w: World, t: Thread) -> http.SafeHtml needs { std.sys.Cl
     let room = w.is_room(t.id)
     if room { kit.button(mut h, "room.open", "Bots in this room", "bot", .Icon, .Show("room-set")) }
     if !t.turn.is_empty() { kit.button(mut h, "thread.stop", "Stop", "stop", .Plain, .Post("/t/${t.id}/stop")) }
-    if !t.host.is_empty() {
-        if !t.project.is_empty() || !t.bot.is_empty() { kit.button(mut h, "changes.open", "Changes", "fork", .Icon, .Go("/t/${t.id}?panel=changes")) }
-        kit.button(mut h, "files.panel", "Files", "folder", .Icon, .Go("/t/${t.id}?panel=files"))
-        kit.button(mut h, "terminal.panel", "Terminal", "terminal", .Icon, .Go("/t/${t.id}?panel=terminal"))
-    }
     kit.button(mut h, "thread.menu", "More", "more", .Icon, .Show("thread-menu"))
     kit.end(mut h)
     kit.menu(mut h, "thread-menu")

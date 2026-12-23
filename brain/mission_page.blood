@@ -20,7 +20,7 @@ priv fn tally(tasks: Vec<Task>) -> Tally {
 }
 
 /// The dot and the word for a whole mission.
-priv fn World.mission_state(w: World, m: Mission, c: Tally) -> (kit.Tone, str) {
+pub fn World.mission_state(w: World, m: Mission, c: Tally) -> (kit.Tone, str) {
     match m.state {
         .Done => (.Good, "Done"), .Dropped => (.Idle, "Given up"), .Paused => (.Idle, "Paused")
         .Planning | .Running => {
@@ -186,18 +186,6 @@ pub fn World.draw_missions_of(w: World, mut h: http.HtmlBuf, bot: str) {
     if some { kit.end(mut h) }
 }
 
-/// The open missions, for the list on the left.
-pub fn World.draw_side_missions(w: World, mut h: http.HtmlBuf) {
-    let some = false
-    w.missions.rows.for_each({ _, m =>
-        if m.state != .Done && m.state != .Dropped {
-            if !some { kit.say(mut h, "side-title", "Missions") }
-            some = true
-            w.mission_line(mut h, "side.mission", "row", m)
-        }
-    })
-}
-
 priv fn World.mission_line(w: World, mut h: http.HtmlBuf, control: str, class: str, m: Mission) {
     let c = tally(w.tasks_of(m.id))
     let s = w.mission_state(m, c)
@@ -295,8 +283,7 @@ priv fn World.one_mission_page(w: World, q: Req) -> Option<Page> needs { std.sys
             on.push("mtask:${t.id}")
             let p = http.HtmlBuf.new()
             p.safe(w.draw_task(t))
-            // On a phone the panel is a page of its own.
-            kit.open(mut h, "span", [("data-init", "$$panel = true; document.getElementById('node-${t.id}')?.scrollIntoView({block: 'nearest', inline: 'center'})")])
+            kit.open(mut h, "span", [("data-init", "document.getElementById('node-${t.id}')?.scrollIntoView({block: 'nearest', inline: 'center'})")])
             kit.close(mut h, "span")
             h.raw("<style>#node-${t.id},#row-${t.id}{border-color:#737373;background:#181818}</style>")
             return .Some(Page { title: m.title.clone(), on, main: h.finish(), panel: .Some(p.finish()) })
@@ -383,7 +370,7 @@ priv fn World.draw_mission_head(w: World, m: Mission) -> http.SafeHtml needs { s
     h.finish()
 }
 
-priv fn World.draw_mission_list(w: World, m: Mission) -> http.SafeHtml needs { std.sys.Clock } {
+pub fn World.draw_mission_list(w: World, m: Mission) -> http.SafeHtml needs { std.sys.Clock } {
     let h = http.HtmlBuf.with_capacity(16_384)
     kit.open(mut h, "div", [("id", "mission-list"), ("class", "mission-body")])
     let tasks = w.tasks_of(m.id)
@@ -675,6 +662,9 @@ pub fn World.mission_act(mut w: World, q: Req) -> Reply needs { Change } {
             goal: q.field("goal").trim(), bot: q.field("bot"), project: q.field("project"), playbook: q.field("playbook"),
             model: q.field("model"), checker: q.field("checker"),
         })
+        // Started in the right panel: the page stays, and the panel shows the new mission.
+        let back = q.field("back")
+        if back.starts_with("/") && kit.safe_url(back) { return .Go("$back?panel=missions&mission=$made") }
         return .Go("/m/$made")
     }
     if id == "playbooks" { return w.playbook_act(q) }

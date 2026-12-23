@@ -80,6 +80,7 @@ pub fn World.touch_mission(mut w: World, mission: str) {
     for t in w.tasks_of(mission) { w.touch("mtask:${t.id}") }
     w.touch("missions")
     w.touch("side")
+    w.touch_around(mission)
     if w.missions.find(mission) is .Some(m) { if !m.bot.is_empty() { w.touch("bot:${m.bot}") } }
 }
 

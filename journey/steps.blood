@@ -2,7 +2,7 @@
 /// database, so all parts run at the same time and none needs what another one made.
 namespace journey
 
-pub const PARTS: [str; 8] = ["threads", "projects", "bots", "missions", "care", "models", "rooms", "notify"]
+pub const PARTS: [str; 9] = ["threads", "projects", "bots", "missions", "care", "models", "rooms", "notify", "navigation"]
 
 pub fn live(part: str, mut b: Browser, mut w: World) needs { Drive } {
     match part {
@@ -46,12 +46,18 @@ pub fn live(part: str, mut b: Browser, mut w: World) needs { Drive } {
             let done = try notify_steps(mut b, mut w)
             b.end_feature(move done)
         }
+        "navigation" => {
+            b.feature("Navigation")
+            let done = try navigation_steps(mut b, mut w)
+            b.end_feature(move done)
+        }
         _ => b.feature("There is no part named $part")
     }
 }
 
-/// Opens Noe as the person who is signed in.
+/// Opens Noe as the person who is signed in. The right panel starts closed, also on Home.
 pub fn Browser.enter(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.cookie(w.origin, "noe_session", w.cookie)?
+    b.cookie(w.origin, "noe_panel", "off")?
     b.open(w.origin)?
 }
