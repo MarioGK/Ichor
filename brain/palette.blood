@@ -8,29 +8,30 @@ pub fn World.palette(w: World, mut h: http.HtmlBuf) {
     kit.end(mut h)
 }
 
-pub fn World.matches_for(w: World, query: str) -> http.SafeHtml {
+pub fn World.matches_for(w: World, query: str, workspace: str = "") -> http.SafeHtml {
     let h = http.HtmlBuf.new()
     h.raw("<div id=\"matches\">")
-    let term = std.text.lower(query.trim())
-    for link in [("New thread", "/"), ("Servers", "/fleet"), ("Settings", "/settings"), ("Threads", "/t"), ("Projects", "/p")] {
-        if std.text.lower(link.0).contains(term) { kit.button(mut h, "palette.command", link.0, "", .Item, .Go(link.1.clone())) }
+    let term = plain_text(query.trim())
+    for link in [("New thread", "/"), ("Search", "/search"), ("Servers", "/fleet"), ("Settings", "/settings"), ("Threads", "/t"), ("Projects", "/p")] {
+        if plain_text(link.0).contains(term) { kit.button(mut h, "palette.command", link.0, "", .Item, .Go(link.1.clone())) }
     }
     let hits: u64 = 0
     w.threads.rows.for_each({ _, t =>
-        if hits < 12 && std.text.lower(t.title).contains(term) {
+        if hits < 12 && plain_text(t.title).contains(term) {
             kit.button(mut h, "palette.thread", t.title, "", .Item, .Go("/t/${t.id}"))
             hits += 1
         }
     })
     for b in w.bots.rows.values() {
-        if !b.archived && std.text.lower(b.name).contains(term) { kit.button(mut h, "palette.bot", "Bot · ${b.name}", "", .Item, .Go("/b/${b.id}")) }
+        if !b.archived && plain_text(b.name).contains(term) { kit.button(mut h, "palette.bot", "Bot · ${b.name}", "", .Item, .Go("/b/${b.id}")) }
     }
     for p in w.projects.rows.values() {
-        if !p.archived && std.text.lower(p.name).contains(term) { kit.button(mut h, "palette.project", "Project · ${p.name}", "", .Item, .Go("/p/${p.id}")) }
+        if !p.archived && plain_text(p.name).contains(term) { kit.button(mut h, "palette.project", "Project · ${p.name}", "", .Item, .Go("/p/${p.id}")) }
     }
     for m in w.missions.rows.values() {
-        if std.text.lower(m.title).contains(term) { kit.button(mut h, "palette.mission", "Mission · ${m.title}", "", .Item, .Go("/m/${m.id}")) }
+        if plain_text(m.title).contains(term) { kit.button(mut h, "palette.mission", "Mission · ${m.title}", "", .Item, .Go("/m/${m.id}")) }
     }
+    w.palette_hits(mut h, query, workspace)
     kit.end(mut h)
     h.finish()
 }

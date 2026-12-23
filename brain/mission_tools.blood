@@ -355,7 +355,7 @@ priv fn World.tool_verdict(mut w: World, by: Caller, a: Verdict) -> Result<str, 
 pub fn World.mission_text(w: World, m: Mission) -> str {
     let all = w.tasks_of(m.id)
     let s = "# ${m.title}\n\nWhat the person wrote: ${m.goal}\n\nOutcome: ${m.outcome}\nOutput tokens: ${m.spent}"
-    if m.budget > 0 { s.push(" of ${m.budget}") }
+    if m.budget > 0 || m.budget_micros > 0 { s.push(". Budget: ${w.budget_words(m)}") }
     if all.is_empty() { s.push("\n\nThere is no plan yet.") }
     for t in all {
         s.push("\n\n## Task ${t.n}: ${t.title}\nState: ${state_word(t)}. Who: ${w.owner_of(t)}.")

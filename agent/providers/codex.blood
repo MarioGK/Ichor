@@ -80,6 +80,7 @@ fn Live.codex_event(mut l: Live, job: Job, v: std.json.Value) needs { Report, st
             }
             2 => {
                 l.started(word(v, "result.thread.id"))
+                if word(v, "result.model") != "" { l.model = word(v, "result.model") }
                 let input = codex_input(t.prompt)
                 for i in 0..job.images.len() { input.push(",{\"type\":\"localImage\",\"path\":${quoted(job.images[i])}}") }
                 let args = "{\"threadId\":${quoted(l.end.session)},\"input\":[$input]"
@@ -101,18 +102,7 @@ fn Live.codex_event(mut l: Live, job: Job, v: std.json.Value) needs { Report, st
         "item/reasoning/summaryTextDelta" | "item/reasoning/textDelta" => l.partial(id, .Thinking, word(p, "delta")),
         "thread/tokenUsage/updated" => {
             let u = field(p, "tokenUsage")
-            let total = field(u, "total")
-            if !l.ready && t.session != "" {
-                l.base_in = count(total, "inputTokens")
-                l.base_out = count(total, "outputTokens")
-                l.base_cached = count(total, "cachedInputTokens")
-            }
-            let n = count(total, "inputTokens")
-            let out = count(total, "outputTokens")
-            let cached = count(total, "cachedInputTokens")
-            if n >= l.base_in { l.end.input_tokens = n - l.base_in }
-            if out >= l.base_out { l.end.output_tokens = out - l.base_out }
-            if cached >= l.base_cached { l.end.cached_tokens = cached - l.base_cached }
+            l.codex_usage(field(u, "total"), field(u, "last"))
             l.end.context_tokens = count(u, "last.totalTokens")
             l.end.context_limit = count(u, "modelContextWindow")
         }

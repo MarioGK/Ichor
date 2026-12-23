@@ -54,6 +54,7 @@ pub fn World.page(w: World, q: Req) -> Option<Page> needs { std.sys.Clock } {
         "t" => if q.at(1).is_empty() { .Some(w.threads_page(q)) } else { w.thread_page(q) }
         "m" => w.mission_page(q)
         "p" => w.project_page(q)
+        "search" => .Some(w.search_page(q))
         "settings" => w.settings_page(q)
         "fleet" => if q.at(2) == "login" { w.login_page(q) } else { .Some(w.fleet_page(q)) }
         "b" => w.bot_page(q)
@@ -71,7 +72,7 @@ pub fn World.act(mut w: World, q: Req) -> Reply needs { Change } {
         "changes" => w.changes_act(q)
         "files" => w.files_act(q)
         "terminal" => w.terminal_act(q)
-        "palette" => .Draw(w.matches_for(q.field("term")).into_str())
+        "palette" => .Draw(w.matches_for(q.field("term"), q.workspace).into_str())
         "m" => w.mission_act(q)
         "fleet" => w.fleet_act(q)
         "b" => w.bot_act(q)

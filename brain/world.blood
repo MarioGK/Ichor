@@ -53,6 +53,11 @@ pub struct World {
     /// False while TerraScale cannot be reached.
     pub stored: bool = true,
     pub waiting_writes: u64 = 0,
+    /// What each thread has used, and the prices of the models. See `costs.blood`.
+    pub tallies: Map<str, CostSum> = Map.new(),
+    pub rates: Map<str, Rate> = Map.new(),
+    /// Words of all messages. See `search.blood`.
+    pub search: SearchIndex = SearchIndex.new(std.crypto.SipKey.from_bytes([0; 16])),
 }
 
 pub struct Partial { pub thread: str, pub turn: str, pub kind: wire.ItemKind, pub text: str }
@@ -145,6 +150,7 @@ pub fn World.add_item(mut w: World, move item: Item) needs { store.Db } {
         w.touch("turns:${item.thread}")
     }
     if fresh { index_item(mut w, item.thread, item.id) }
+    w.search.keep(item)
     w.items.put(move item)
 }
 

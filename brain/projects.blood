@@ -46,6 +46,7 @@ pub fn World.project_page(w: World, q: Req) -> Option<Page> {
     kit.end(mut h)
     h.raw("<div class=\"scroll\"><div class=\"wrap work\">")
     if !p.archived { w.compose(mut h, "", "/t", id) } else { kit.badge(mut h, .Idle, "Archived") }
+    cost_line(mut h, w.cost_sum("", "", id))
     for settled in [false, true] {
         kit.elem(mut h, "h2", [], if settled { "Settled" } else { "Open" })
         let _ = w.thread_rows(mut h, id, "", "", settled, false)
@@ -100,8 +101,9 @@ pub fn World.threads_page(w: World, q: Req) -> Page {
     select(mut h, "threads.state", "state", "State", [("open", "Open"), ("settled", "Settled")], q.asked("state"))
     select(mut h, "threads.bot", "bot", "Bot", bots, q.asked("bot"))
     select(mut h, "threads.project", "project", "Project", projects, q.asked("project"))
-    kit.open(mut h, "input", [("name", "q"), ("data-c", "threads.search"), ("placeholder", "Search titles"), ("value", q.asked("q"))])
+    kit.open(mut h, "input", [("name", "q"), ("data-c", "threads.search"), ("placeholder", "Search titles and messages"), ("value", q.asked("q"))])
     kit.button(mut h, "threads.filter", "Filter", "search", .Plain, .Submit)
+    kit.button(mut h, "threads.everywhere", "More filters", "", .Ghost, .Go("/search"))
     h.raw("</form>")
     post_form(mut h, if settled { "/threads/open" } else { "/threads/settle" })
     if w.thread_rows(mut h, q.asked("project"), q.asked("bot"), q.asked("q"), settled, true) {
@@ -117,9 +119,9 @@ pub fn post_form(mut h: http.HtmlBuf, url: str) {
 
 priv fn World.thread_rows(w: World, mut h: http.HtmlBuf, project: str, bot: str, search: str, settled: bool, bulk: bool) -> bool {
     let rows: Vec<Thread> = []
-    let term = std.text.lower(search.trim())
+    let found = w.threads_with(search)
     w.threads.rows.for_each({ _, t =>
-        if t.settled == settled && (project.is_empty() || project == t.project) && (bot.is_empty() || bot == t.bot) && std.text.lower(t.title).contains(term) { rows.push(t.clone()) }
+        if t.settled == settled && (project.is_empty() || project == t.project) && (bot.is_empty() || bot == t.bot) && (search.trim().is_empty() || found.contains(t.id)) { rows.push(t.clone()) }
     })
     rows.sort_by({ a, b => if a.updated > b.updated { .Less } else if a.updated < b.updated { .Greater } else { .Equal } })
     for t in rows {

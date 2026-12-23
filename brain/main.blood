@@ -69,6 +69,8 @@ priv fn run() needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Clock, std
         loaded.check_owner(config.owner)
         loaded.zones = load_zones(setting("NOE_ZONEINFO", ""))
         loaded.open_vault(config.age_key)
+        loaded.fill_search()
+        loaded.count_costs()
         loaded.know_servers(secret_file("NOE_SERVERS_FILE"))
         let world: std.sync.Shared<std.sync.Mutex<World>> = std.sync.Shared.new_mutex<World>(move loaded)
         defer std.sync.Shared.release_mutex(move world)

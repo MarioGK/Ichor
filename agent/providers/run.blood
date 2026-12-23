@@ -17,9 +17,14 @@ struct Live {
     turn_id: str = "",
     requests: u64 = 0,
     block: u64 = 0,
-    base_in: u64 = 0,
-    base_out: u64 = 0,
-    base_cached: u64 = 0,
+    /// The model that answers, as the provider names it.
+    model: str = "",
+    /// What the conversation had used before this turn, for providers that only tell the sum. Not `counted` as long as
+    /// nobody has told it.
+    before: Vec<wire.Used> = [],
+    counted: bool = false,
+    /// What the running request or prompt has used so far.
+    during: wire.Used = wire.Used {},
 }
 
 fn field(v: std.json.Value, path: str) -> std.json.Value {
@@ -182,7 +187,7 @@ pub fn run(job: Job, notes: std.sync.Channel<Note>) -> wire.End needs { Report, 
         .Antigravity => "Antigravity",
         .OpenCode => "OpenCode",
     }
-    let l = Live { turn: job.turn.id.clone(), end: wire.End { result: .Failed, error: "$name stopped before the turn finished." } }
+    let l = Live { turn: job.turn.id.clone(), model: job.turn.model.clone(), counted: job.turn.session.is_empty(), end: wire.End { result: .Failed, error: "$name stopped before the turn finished." } }
     let config = if p == .OpenCode { open_config(job) } else { "" }
     if p == .OpenCode && config == "" { return wire.End { result: .Failed, error: "Could not create the OpenCode settings file." } }
     defer { if config != "" { let _ = try std.sys.Fs.remove(config) } }
@@ -225,5 +230,6 @@ pub fn run(job: Job, notes: std.sync.Channel<Note>) -> wire.End needs { Report, 
         l.end.error = "OpenCode stopped before the turn finished."
         continue
     }
+    l.close_usage()
     l.end
 }

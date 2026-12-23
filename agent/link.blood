@@ -283,13 +283,18 @@ priv fn post(setup: Setup, json: str) -> Result<u64, str> needs { http.Client } 
     }
 }
 
-/// Every 10 seconds how busy the machine is, and every 5 minutes whether the providers changed.
+/// Every 10 seconds how busy the machine is, every 5 minutes whether the providers changed, and every 10 minutes what is
+/// left of their plans.
 pub fn report_load(crew: Crew) needs { Report, Outbox, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Env } {
     let last = Ticks {}
+    let quotas: Vec<wire.Quota> = []
     loop (round: u64 = 1) {
         if crew.is_stopping() { break }
-        Report.show(.Load { load: load_now(crew.setup, mut last, crew.turns.names().len()) })
+        let load = load_now(crew.setup, mut last, crew.turns.names().len())
+        load.quotas = quotas.clone()
+        Report.show(.Load { load })
         std.sys.Clock.sleep(ms(10_000))
+        look_at_quotas(crew, round, mut quotas)
         if round % 30 == 0 {
             let found = offers()
             let changed = crew.offers.with({ mut o =>

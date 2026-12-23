@@ -1,0 +1,144 @@
+/// What is left of the plans. The programs of Claude, Codex and Antigravity say it without calling a model. OpenCode
+/// does not.
+namespace agent
+
+priv const QUOTA_MS: u64 = 8_000
+/// Rounds of 10 seconds between two looks at the same provider.
+priv const QUOTA_ROUNDS: u64 = 60
+
+/// Looks at one provider in one round, so that the server is never silent for long.
+pub fn look_at_quotas(crew: Crew, round: u64, mut known: Vec<wire.Quota>) needs { std.sys.Process, std.sys.Clock } {
+    let provider: wire.Provider = match round % QUOTA_ROUNDS { 1 => .Claude, 2 => .Codex, 3 => .Antigravity, _ => return }
+    let ready = false
+    for o in crew.offers.with({ mut all => all.clone() }) { if o.provider == provider && o.signed_in && !o.by_key { ready = true } }
+    known.retain({ q => q.provider != provider })
+    if !ready { return }
+    let found = match provider { .Claude => claude_quotas(crew.setup.data), .Codex => codex_quotas(crew.setup.data), _ => agy_quotas() }
+    known.append_move(move found)
+}
+
+/// Starts a program, writes `lines` and returns the first line of its answer that has `mark` in it.
+priv fn ask_program(cmd: std.sys.Command, lines: str, mark: str) -> std.json.Value needs { std.sys.Process, std.sys.Clock } {
+    let child = std.sys.spawn_io(cmd, std.sys.SpawnOptions.piped()) catch { _ => return .Null }
+    let found: std.json.Value = .Null
+    let _ = child.write_some(std.bytes.of_str(lines)) ?? 0
+    let buf = std.bytes.Bytes.new()
+    let end = wall_ms() + QUOTA_MS
+    while wall_ms() < end && found.is_null() && buf.len() < 8_000_000 {
+        let n = child.read_stdout_within(mut buf, 500_000_000) catch {
+            std.sys.IoError { kind, .. } => if kind is .TimedOut { continue } else { break },
+        }
+        if n == 0 { break }
+        for line in std.text.from_utf8_lossy(buf).lines() {
+            // The last line may not be complete yet. Then it is no JSON.
+            if found.is_null() && line.contains(mark) { found = std.json.Value.parse(line) ?? .Null }
+        }
+    }
+    child.abort()
+    found
+}
+
+/// Unix seconds from a number or from a date as text.
+priv fn moment(v: std.json.Value) -> u64 {
+    if v.as_u64() is .Some(n) { return n }
+    let text = v.as_str() ?? ""
+    if text.is_empty() { return 0 }
+    let at = std.time.parse_rfc3339(text) catch { _ => return 0 }
+    if at.ns > 0 { (at.ns / 1_000_000_000).to_u64() } else { 0 }
+}
+
+priv fn percent(v: std.json.Value) -> u64 {
+    let n = v.as_f64() ?? 0.0
+    if n > 0.0 { std.num.min(100, std.f64.round(n).to_u64()) } else { 0 }
+}
+
+priv fn window_name(minutes: u64) -> str {
+    if minutes == 0 { return "Limit" }
+    if minutes % 1440 == 0 { return if minutes == 1440 { "1 day" } else { "${minutes / 1440} days" } }
+    if minutes % 60 == 0 { return if minutes == 60 { "1 hour" } else { "${minutes / 60} hours" } }
+    "$minutes minutes"
+}
+
+priv fn claude_quotas(folder: str) -> Vec<wire.Quota> needs { std.sys.Process, std.sys.Clock } {
+    let cmd = std.sys.command("claude")
+    cmd.args = ["-p", "--output-format", "stream-json", "--input-format", "stream-json", "--verbose", "--strict-mcp-config", "--no-session-persistence"]
+    cmd.cwd = folder.clone()
+    let v = ask_program(cmd, "{\"type\":\"control_request\",\"request_id\":\"noe-quota\",\"request\":{\"subtype\":\"get_usage\",\"skip_behaviors\":true}}\n", "\"noe-quota\"")
+    let limits = field(v, "response.response.rate_limits")
+    let out: Vec<wire.Quota> = []
+    let rows = field(limits, "limits")
+    for i in 0..rows.len() {
+        let r = rows.at(i) ?? .Null
+        let kind = word(r, "kind")
+        let name = claude_window(kind)
+        let model = word(r, "scope.model.display_name")
+        if model != "" { name.push(", $model") }
+        out.push(wire.Quota { provider: .Claude, name, used: percent(field(r, "percent")), until: moment(field(r, "resets_at")) })
+    }
+    if !out.is_empty() { return out }
+    // The same as one field for each window.
+    for key in ["five_hour", "seven_day", "seven_day_opus", "seven_day_sonnet"] {
+        let r = field(limits, key)
+        if field(r, "utilization").is_number() {
+            out.push(wire.Quota { provider: .Claude, name: claude_window(key), used: percent(field(r, "utilization")), until: moment(field(r, "resets_at")) })
+        }
+    }
+    out
+}
+
+priv fn claude_window(kind: str) -> str {
+    match kind {
+        "five_hour" | "session" => "5 hours"
+        "seven_day" | "weekly" | "weekly_all" => "7 days"
+        "seven_day_opus" => "7 days, Opus"
+        "seven_day_sonnet" => "7 days, Sonnet"
+        "weekly_scoped" => "7 days"
+        "" => "Limit"
+        _ => kind.replace("_", " ")
+    }
+}
+
+priv fn codex_quotas(folder: str) -> Vec<wire.Quota> needs { std.sys.Process, std.sys.Clock } {
+    let cmd = std.sys.command("codex")
+    cmd.args = ["app-server"]
+    cmd.cwd = folder.clone()
+    let lines = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"clientInfo\":{\"name\":\"noe\",\"title\":\"Noe\",\"version\":\"1\"}}}\n{\"method\":\"initialized\",\"params\":{}}\n{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"account/rateLimits/read\",\"params\":null}\n"
+    let v = ask_program(cmd, lines, "\"id\":2")
+    let out: Vec<wire.Quota> = []
+    if field(v, "result.rateLimitsByLimitId") is .Object { keys, values } {
+        for i in 0..keys.len() { codex_windows(mut out, values[i]) }
+    }
+    if out.is_empty() { codex_windows(mut out, field(v, "result.rateLimits")) }
+    out
+}
+
+priv fn codex_windows(mut out: Vec<wire.Quota>, limit: std.json.Value) {
+    for key in ["primary", "secondary"] {
+        let r = field(limit, key)
+        if !field(r, "usedPercent").is_number() { continue }
+        let name = window_name(count(r, "windowDurationMins"))
+        let what = word(limit, "limitName")
+        if what != "" { name.push(", $what") }
+        out.push(wire.Quota { provider: .Codex, name, used: percent(field(r, "usedPercent")), until: count(r, "resetsAt") })
+    }
+}
+
+priv fn agy_quotas() -> Vec<wire.Quota> needs { std.sys.Process } {
+    let cmd = std.sys.command("agy")
+    cmd.args = ["usage", "--json"]
+    cmd.timeout_ns = QUOTA_MS * 1_000_000
+    let text = try { std.sys.Process.run_status(cmd)?.stdout.clone() } catch { _ => return [] }
+    let groups = field(std.json.Value.parse(text) ?? .Null, "command.data.groups")
+    let out: Vec<wire.Quota> = []
+    for i in 0..groups.len() {
+        let g = groups.at(i) ?? .Null
+        let buckets = field(g, "buckets")
+        for j in 0..buckets.len() {
+            let b = buckets.at(j) ?? .Null
+            let left = field(b, "remaining_fraction").as_f64() ?? 1.0
+            let window = match word(b, "window") { "weekly" => "7 days", "5h" => "5 hours", other => other.clone() }
+            out.push(wire.Quota { provider: .Antigravity, name: "$window, ${word(g, "name")}", used: 100 - std.num.min(100, std.f64.round(left * 100.0).to_u64()), until: moment(field(b, "reset_time")) })
+        }
+    }
+    out
+}

@@ -1,0 +1,577 @@
+/// Search in titles, in everything that was said and, when wanted, in thoughts and tool calls: the page `/search`, the
+/// results in the palette, the filter of the page of threads, and the tool `search_threads`.
+///
+/// Every text is cut into words without accents and capital letters. `WordIndex` knows for each word which texts have
+/// it. A search looks through the list of all different words, which is short, and never through the texts. So a part
+/// of a word is found too, and the world is locked for a few milliseconds only.
+namespace brain
+
+/// The longest part of a word that counts, in bytes.
+priv const WORD_MAX: u64 = 100
+/// Input and output of a tool call are only known up to here, each.
+priv const WORK_BYTES: u64 = 8_000
+/// Texts that are compared for "best first", newest first, and the bytes that one search reads at most.
+priv const COMPARED: u64 = 2_000
+priv const READ_BYTES: u64 = 6_000_000
+/// Results on the page at first, and at most.
+priv const PAGE_HITS: u64 = 40
+priv const MOST_HITS: u64 = 400
+
+/// Texts by their words. A text gets the next number, so newer texts have higher numbers.
+pub struct WordIndex {
+    /// The texts that have a word, in rising order.
+    pub words: std.SecureMap<str, Vec<u32>>,
+    /// All words in the order of `words`, each after a line break, so that one pass finds a part of a word.
+    pub book: std.bytes.Bytes,
+    /// Where the line break before each word is.
+    pub starts: Vec<u32>,
+    /// The item behind each number.
+    pub ids: Vec<str>,
+}
+
+pub struct SearchIndex {
+    /// What people, bots, models and Noe wrote.
+    pub said: WordIndex,
+    /// Thoughts and tool calls.
+    pub work: WordIndex,
+}
+
+priv fn empty_words(key: std.crypto.SipKey) -> WordIndex {
+    WordIndex { words: std.SecureMap.with_key<str, Vec<u32>>(key), book: std.bytes.Bytes.new(), starts: [], ids: [] }
+}
+
+pub fn SearchIndex.new(key: std.crypto.SipKey) -> SearchIndex { SearchIndex { said: empty_words(key), work: empty_words(key) } }
+
+// Text without accents
+
+/// The text in small letters and without accents. Every byte of it gets its place in the original when `places` is
+/// wanted.
+priv fn fold(text: str, wanted: bool, mut places: Vec<u32>) -> str {
+    let out = std.bytes.Bytes.with_capacity(text.len())
+    let at: u64 = 0
+    while at < text.len() {
+        let from = out.len()
+        let b = text.byte(at)
+        let next = at + 1
+        if b < 128 {
+            out.push_byte(std.text.ascii_lower(b))
+        } else {
+            let d = std.text.decode_char(text, at)
+            push_plain(mut out, std.text.lower_char(d.c))
+            next = at + d.len
+        }
+        if wanted { for _ in from..out.len() { places.push(at.to_u32()) } }
+        at = next
+    }
+    out.to_str() ?? ""
+}
+
+/// For comparing names and titles.
+pub fn plain_text(text: str) -> str {
+    let none: Vec<u32> = []
+    fold(text, false, mut none)
+}
+
+/// The letters below an accent. `c` is a small letter.
+priv fn push_plain(mut out: std.bytes.Bytes, c: u32) {
+    let base = if c >= 0x300 && c <= 0x36f { return }
+        else if c < 0xdf { "" }
+        else if c <= 0xff {
+            match c {
+                0xdf => "ss", 0xe6 => "ae", 0xe7 => "c", 0xf0 => "d", 0xf1 => "n", 0xf7 => "", 0xfe => "th"
+                _ => if c <= 0xe5 { "a" } else if c <= 0xeb { "e" } else if c <= 0xef { "i" } else if c <= 0xf8 { "o" } else if c <= 0xfc { "u" } else { "y" }
+            }
+        } else if c <= 0x17f {
+            if c <= 0x105 { "a" } else if c <= 0x10d { "c" } else if c <= 0x111 { "d" } else if c <= 0x11b { "e" } else if c <= 0x123 { "g" }
+            else if c <= 0x127 { "h" } else if c <= 0x131 { "i" } else if c <= 0x133 { "ij" } else if c <= 0x135 { "j" } else if c <= 0x138 { "k" }
+            else if c <= 0x142 { "l" } else if c <= 0x14b { "n" } else if c <= 0x151 { "o" } else if c <= 0x153 { "oe" } else if c <= 0x159 { "r" }
+            else if c <= 0x161 { "s" } else if c <= 0x167 { "t" } else if c <= 0x173 { "u" } else if c <= 0x175 { "w" } else if c <= 0x178 { "y" }
+            else if c <= 0x17e { "z" } else { "s" }
+        } else if c >= 0x1ea0 && c <= 0x1ef9 {
+            if c <= 0x1eb7 { "a" } else if c <= 0x1ec7 { "e" } else if c <= 0x1ecb { "i" } else if c <= 0x1ee3 { "o" } else if c <= 0x1ef1 { "u" } else { "y" }
+        } else { "" }
+    if base.is_empty() { out.push_str(std.text.from_scalar(c)) } else { out.push_str(base) }
+}
+
+priv fn in_word(b: u8) -> bool { (b >= 'a' && b <= 'z') || (b >= '0' && b <= '9') || b >= 128 }
+
+/// The next word of a folded text from `at` on, as its two ends. Moves `at` behind it.
+priv fn next_word(plain: str, mut at: u64) -> Option<(u64, u64)> {
+    let bytes: [u8] = plain
+    while at < plain.len() && !in_word(bytes[at]) { at += 1 }
+    if at >= plain.len() { return .None }
+    let from = at
+    while at < plain.len() && in_word(bytes[at]) { at += 1 }
+    let to = at
+    if to - from > WORD_MAX { to = plain.floor_char_boundary(from + WORD_MAX) }
+    .Some((from, to))
+}
+
+/// The different words that somebody looks for.
+priv fn words_of(text: str) -> Vec<str> {
+    let plain = plain_text(text)
+    let out: Vec<str> = []
+    let at: u64 = 0
+    while next_word(plain, mut at) is .Some(span) {
+        let word = plain[span.0..span.1].clone()
+        if !out.contains(word) && out.len() < 12 { out.push(word) }
+    }
+    out
+}
+
+// The index
+
+pub fn WordIndex.add(mut x: WordIndex, id: str, text: str) {
+    let n = x.ids.len().to_u32()
+    x.ids.push(id.clone())
+    let plain = plain_text(text)
+    let at: u64 = 0
+    while next_word(plain, mut at) is .Some(span) {
+        let word: view str = plain[span.0..span.1]
+        let w = x.words.ensure_str(word, [])
+        if w == x.starts.len() {
+            x.starts.push(x.book.len().to_u32())
+            x.book.push_byte('\n')
+            x.book.push_str(word)
+        }
+        let known = x.words.values_view()[w].len()
+        // A word that comes again in the same text is already there.
+        if known > 0 && x.words.values_view()[w][known - 1] == n { continue }
+        x.words.push_at(w, n)
+    }
+}
+
+/// The word at a place in `book`.
+priv fn WordIndex.word_at(x: WordIndex, place: u64) -> u64 {
+    let low: u64 = 0
+    let high = x.starts.len()
+    while high - low > 1 {
+        let mid = (low + high) / 2
+        if x.starts[mid].to_u64() <= place { low = mid } else { high = mid }
+    }
+    low
+}
+
+/// The texts that have all of these words or longer ones, as one bit for each text. Of one or two letters only the
+/// beginning of a word counts.
+priv fn WordIndex.texts_with(x: WordIndex, terms: Vec<str>) -> Vec<u64> {
+    let size = x.ids.len() / 64 + 1
+    let all: Vec<u64> = []
+    for i in 0..terms.len() {
+        let bits: Vec<u64> = Vec.with_capacity(size)
+        for _ in 0..size { bits.push(0) }
+        let needle = if terms[i].len() < 3 { "\n${terms[i]}" } else { terms[i].clone() }
+        let end = x.book.len()
+        let from: u64 = 0
+        while from < end {
+            let hit = std.bytes.find(x.book, from, end, needle)
+            if hit >= end { break }
+            let w = x.word_at(hit)
+            for n in x.words.values_view()[w] {
+                let k = n.to_u64()
+                bits[k / 64] |= 1 << (k % 64)
+            }
+            from = if w + 1 < x.starts.len() { x.starts[w + 1].to_u64() } else { end }
+        }
+        if i == 0 { all = move bits } else { for k in 0..size { all[k] &= bits[k] } }
+    }
+    all
+}
+
+/// Messages, and not thoughts or tool calls.
+priv fn is_said(i: Item) -> bool { i.kind == .Text || i.kind == .Failure || i.kind == .Notice || i.kind == .Plan }
+
+/// What a search finds of an item.
+priv fn text_of(i: Item) -> str {
+    if is_said(i) || i.kind == .Thinking || i.kind == .Page { return i.text.clone() }
+    let parts: Vec<str> = []
+    for p in [i.text.clone(), short(i.input, WORK_BYTES), short(i.output, WORK_BYTES)] { if !p.is_empty() && !parts.contains(p) { parts.push(p.clone()) } }
+    std.text.join(parts, "\n")
+}
+
+/// Takes in an item once it is complete. An item that changes later gets a second number, and a search then skips what
+/// the first one still promises.
+pub fn SearchIndex.keep(mut x: SearchIndex, i: Item) {
+    if !i.done { return }
+    if is_said(i) { x.said.add(i.id, i.text) } else { x.work.add(i.id, text_of(i)) }
+}
+
+/// Reads everything once, at the start.
+pub fn World.fill_search(mut w: World) needs { std.sys.Random } {
+    // With a key that nobody knows, no text can be made to slow the index down.
+    w.search = SearchIndex.new(std.crypto.SipKey.random() ?? std.crypto.SipKey.from_bytes([0; 16]))
+    let order: Vec<(u64, u64, str)> = []
+    w.items.rows.for_each({ id, i => order.push((i.at, i.n, id.clone())) })
+    order.sort_by({ a, b => if a.0 < b.0 { .Less } else if a.0 > b.0 { .Greater } else { a.1.cmp(b.1) } })
+    for o in order { if w.items.find(o.2) is .Some(i) { w.search.keep(i) } }
+}
+
+// Searching
+
+/// What to look for. Empty fields allow everything.
+pub struct Search {
+    pub text: str = "",
+    /// Only this workspace. `.None` is every one.
+    pub workspace: Option<str> = Option.None,
+    pub bot: str = "",
+    pub project: str = "",
+    /// person, model, bot or noe.
+    pub author: str = "",
+    /// open, settled, working, asks or failed.
+    pub state: str = "",
+    /// Milliseconds since 1970.
+    pub since: u64 = 0,
+    pub branch: str = "",
+    /// Also thoughts and tool calls.
+    pub work: bool = false,
+    pub best: bool = false,
+    pub limit: u64 = 40,
+}
+
+/// A place that fits. `item` is empty when it is the title of the thread.
+pub struct SearchHit { pub thread: str, pub item: str = "", pub at: u64 = 0, pub score: u64 = 0 }
+
+pub struct Found { pub hits: Vec<SearchHit>, pub more: bool = false }
+
+priv fn fits_state(t: Thread, state: str) -> bool {
+    match state {
+        "open" => !t.settled, "settled" => t.settled, "working" => t.state == .Running || t.state == .Queued
+        "asks" => t.state == .Asking, "failed" => t.state == .Failed, _ => true
+    }
+}
+
+priv fn fits_author(a: Author, word: str) -> bool {
+    match word { "person" => a == .Person, "model" => a == .Model, "bot" => a == .Bot, "noe" => a == .Noe, _ => true }
+}
+
+priv fn newer_first(a: u64, b: u64) -> std.Ordering { if a > b { .Less } else if a < b { .Greater } else { .Equal } }
+
+pub fn World.search_for(w: World, s: Search) -> Found {
+    let terms = words_of(s.text)
+    let branch = plain_text(s.branch.trim())
+    // Only signs, for example "???", are no words, and so nothing has them.
+    if terms.is_empty() && !s.text.trim().is_empty() { return Found { hits: [] } }
+    let threads: Set<str> = Set.new()
+    let hits: Vec<SearchHit> = []
+    w.threads.rows.for_each({ id, t =>
+        let here = match s.workspace { .Some(x) => t.workspace == x, .None => true }
+        if here && (s.bot.is_empty() || t.bot == s.bot) && (s.project.is_empty() || t.project == s.project) && fits_state(t, s.state)
+            && (branch.is_empty() || plain_text(t.branch).contains(branch)) {
+            let _ = threads.insert(id.clone())
+            if s.author.is_empty() && t.updated >= s.since {
+                let title = plain_text(t.title)
+                if terms.all({ x => title.contains(x) }) { hits.push(SearchHit { thread: id.clone(), at: t.updated, score: 100 }) }
+            }
+        }
+    })
+    if !terms.is_empty() {
+        w.search_in(w.search.said, terms, s, threads, mut hits)
+        if s.work { w.search_in(w.search.work, terms, s, threads, mut hits) }
+    }
+    hits.sort_by({ a, b => if s.best && a.score != b.score { newer_first(a.score, b.score) } else { newer_first(a.at, b.at) } })
+    let more = hits.len() > s.limit
+    hits.truncate(s.limit)
+    Found { hits, more }
+}
+
+/// Goes through the texts that have all words, newest first, until there is enough.
+priv fn World.search_in(w: World, x: WordIndex, terms: Vec<str>, s: Search, threads: Set<str>, mut hits: Vec<SearchHit>) {
+    let bits = x.texts_with(terms)
+    let seen: Set<str> = Set.new()
+    let read: u64 = 0
+    let found: u64 = 0
+    let k = bits.len()
+    while k > 0 {
+        k -= 1
+        if bits[k] == 0 { continue }
+        let b: u64 = 64
+        while b > 0 {
+            b -= 1
+            if (bits[k] >> b) & 1 == 0 { continue }
+            let .Some(i) = w.items.find(x.ids[k * 64 + b]) else { continue }
+            if i.at < s.since || !fits_author(i.author, s.author) || !threads.contains(i.thread) || seen.contains(i.id) { continue }
+            let text = text_of(i)
+            read += text.len()
+            let _ = seen.insert(i.id.clone())
+            // The item can have changed since it got this number.
+            let .Some(place) = place_in(plain_text(text), terms) else { continue }
+            hits.push(SearchHit { thread: i.thread.clone(), item: i.id.clone(), at: i.at, score: place.1 })
+            found += 1
+            if read > READ_BYTES || found > (if s.best { COMPARED } else { s.limit }) { return }
+        }
+    }
+}
+
+/// The threads with these words in their title or in a message, for lists with filters of their own.
+pub fn World.threads_with(w: World, text: str) -> Set<str> {
+    let out: Set<str> = Set.new()
+    let terms = words_of(text)
+    if terms.is_empty() { return out }
+    w.threads.rows.for_each({ id, t =>
+        let title = plain_text(t.title)
+        if terms.all({ x => title.contains(x) }) { let _ = out.insert(id.clone()) }
+    })
+    let bits = w.search.said.texts_with(terms)
+    for k in 0..bits.len() {
+        if bits[k] == 0 { continue }
+        for b in 0..64 {
+            if (bits[k] >> b) & 1 == 0 { continue }
+            if w.items.find(w.search.said.ids[k * 64 + b]) is .Some(i) { if !out.contains(i.thread) { let _ = out.insert(i.thread.clone()) } }
+        }
+    }
+    out
+}
+
+/// Where the words are in a folded text, and how well they fit: the words in this order first, then whole words.
+priv fn place_in(plain: str, terms: Vec<str>) -> Option<(u64, u64)> {
+    if terms.is_empty() { return .Some((0, 0)) }
+    let size = plain.len()
+    let first = size
+    let score: u64 = 0
+    for t in terms {
+        let at = std.bytes.find(plain, 0, size, t)
+        if at >= size { return .None }
+        let tries: u64 = 0
+        let next = at
+        while next < size && tries < 20 {
+            let end = next + t.len()
+            if (next == 0 || !in_word(plain.byte(next - 1))) && (end == size || !in_word(plain.byte(end))) {
+                score += 2
+                at = next
+                break
+            }
+            tries += 1
+            next = std.bytes.find(plain, end, size, t)
+        }
+        if at < first { first = at }
+    }
+    if terms.len() > 1 {
+        let together = std.bytes.find(plain, 0, size, std.text.join(terms, " "))
+        if together < size { return .Some((together, score + 50)) }
+    }
+    .Some((first, score))
+}
+
+/// The surroundings of the first match, in pieces. True marks what was looked for.
+pub fn context_of(text: str, terms: Vec<str>) -> Vec<(str, bool)> {
+    let places: Vec<u32> = []
+    let plain = fold(text, true, mut places)
+    let out: Vec<(str, bool)> = []
+    if text.is_empty() { return out }
+    let place = place_in(plain, terms) ?? (0, 0)
+    let size = plain.len()
+    let at = if place.0 > 90 { place.0 - 90 } else { 0 }
+    let end = std.num.min(size, place.0 + 210)
+    let last = if at < size { places[at].to_u64() } else { 0 }
+    if last > 0 { out.push(("…", false)) }
+    while at < end {
+        let hit = end
+        let long: u64 = 0
+        for t in terms {
+            let p = std.bytes.find(plain, at, end, t)
+            if p < hit || (p == hit && p < end && t.len() > long) {
+                hit = p
+                long = t.len()
+            }
+        }
+        if hit >= end { break }
+        let from = places[hit].to_u64()
+        let to = if hit + long < size { places[hit + long].to_u64() } else { text.len() }
+        if from > last { out.push((text[last..from].clone(), false)) }
+        if to > from { out.push((text[from..to].clone(), true)) }
+        last = std.num.max(last, to)
+        at = hit + long
+    }
+    let stop = if end < size { places[end].to_u64() } else { text.len() }
+    if stop > last { out.push((text[last..stop].clone(), false)) }
+    if end < size { out.push(("…", false)) }
+    out
+}
+
+/// The text behind a hit.
+priv fn World.hit_text(w: World, x: SearchHit) -> str {
+    if w.items.find(x.item) is .Some(i) { return text_of(i) }
+    if w.threads.find(x.thread) is .Some(t) { t.title.clone() } else { "" }
+}
+
+priv fn World.author_of(w: World, i: Item) -> str {
+    match i.author {
+        .Model => if w.threads.find(i.thread) is .Some(t) && !t.bot.is_empty() { w.voice_of(t) } else { "Model" }
+        .Noe => "Noe"
+        _ => w.name_from(i.from)
+    }
+}
+
+// The page
+
+priv fn hit_link(x: SearchHit) -> str {
+    if x.item.is_empty() { "/t/${x.thread}" } else { "/t/${x.thread}?at=${x.item}#${dom_id(x.item)}" }
+}
+
+priv fn draw_context(mut h: http.HtmlBuf, pieces: Vec<(str, bool)>) {
+    for p in pieces { if p.1 { kit.elem(mut h, "mark", [], p.0) } else { h.text(p.0) } }
+}
+
+/// The search that an address asks for.
+priv fn search_from(q: Req) -> Search needs { std.sys.Clock } {
+    let days = std.num.min(std.num.parse_u64(q.asked("time")) ?? 0, 3650)
+    let at = now()
+    Search {
+        text: q.asked("q"), workspace: .Some(q.workspace.clone()), bot: q.asked("bot"), project: q.asked("project"), author: q.asked("author"),
+        state: q.asked("state"), since: if days == 0 { 0 } else { at - std.num.min(at, days * 86_400_000) }, branch: q.asked("branch"),
+        work: q.asked("work") == "on", best: q.asked("sort") == "best", limit: std.num.clamp(std.num.parse_u64(q.asked("n")) ?? PAGE_HITS, 1, MOST_HITS),
+    }
+}
+
+pub fn World.search_page(w: World, q: Req) -> Page needs { std.sys.Clock } {
+    let s = search_from(q)
+    let h = http.HtmlBuf.with_capacity(32_768)
+    bar(mut h, "Search")
+    kit.end(mut h)
+    h.raw("<div class=\"scroll\"><div class=\"wrap work\"><form class=\"search-form\" action=\"/search\" role=\"search\">")
+    kit.div(mut h, "line")
+    kit.open(mut h, "input", [
+        ("type", "search"), ("name", "q"), ("data-c", "search.text"), ("class", "grow"), ("placeholder", "Words in titles and messages"), ("aria-label", "Words"),
+        ("value", s.text.clone()), ("autocomplete", "off"), ("autofocus", ""),
+    ])
+    kit.button(mut h, "search.go", "Search", "search", .Main, .Submit)
+    kit.end(mut h)
+    kit.div(mut h, "line")
+    let bots: Vec<(str, str)> = [("", "All bots")]
+    for b in w.bots.rows.values() { if b.workspace == q.workspace { bots.push((b.id.clone(), b.name.clone())) } }
+    let projects: Vec<(str, str)> = [("", "All projects")]
+    for p in w.projects.rows.values() { if p.workspace == q.workspace { projects.push((p.id.clone(), p.name.clone())) } }
+    select(mut h, "search.bot", "bot", "Bot", bots, s.bot)
+    select(mut h, "search.project", "project", "Project", projects, s.project)
+    select(mut h, "search.author", "author", "Who wrote it", [("", "Everybody"), ("person", "People"), ("model", "Models"), ("bot", "Bots to agents"), ("noe", "Noe")], s.author)
+    select(mut h, "search.state", "state", "State of the thread", [("", "Any state"), ("open", "Open"), ("settled", "Settled"), ("working", "Working"), ("asks", "Needs you"), ("failed", "Failed")], s.state)
+    select(mut h, "search.time", "time", "Time", [("", "Any time"), ("1", "Last day"), ("7", "Last 7 days"), ("30", "Last 30 days"), ("365", "Last year")], q.asked("time"))
+    select(mut h, "search.sort", "sort", "Order", [("", "Newest first"), ("best", "Best first")], q.asked("sort"))
+    kit.open(mut h, "input", [("name", "branch"), ("data-c", "search.branch"), ("placeholder", "Branch"), ("aria-label", "Branch"), ("value", s.branch.clone())])
+    kit.open(mut h, "label", [("class", "check")])
+    let box: Vec<(str, str)> = [("type", "checkbox"), ("name", "work"), ("value", "on"), ("data-c", "search.work")]
+    if s.work { box.push(("checked", "")) }
+    kit.open(mut h, "input", box)
+    h.raw("<span>Thoughts and tool calls</span>")
+    kit.close(mut h, "label")
+    kit.end(mut h)
+    kit.close(mut h, "form")
+    let filtered = !(s.bot.is_empty() && s.project.is_empty() && s.author.is_empty() && s.state.is_empty() && s.branch.is_empty() && s.since == 0)
+    if s.text.trim().is_empty() && !filtered {
+        kit.empty(mut h, "Search everything that was said", "A part of a word is enough. Several words must all be in the same message, in any order.")
+    } else { w.draw_hits(mut h, q, s) }
+    h.raw("</div></div>")
+    Page { title: "Search", main: h.finish() }
+}
+
+priv fn World.draw_hits(w: World, mut h: http.HtmlBuf, q: Req, s: Search) needs { std.sys.Clock } {
+    let terms = words_of(s.text)
+    let found = w.search_for(s)
+    if found.hits.is_empty() {
+        kit.empty(mut h, "Nothing found", "Try fewer words, or take a filter away.")
+        return
+    }
+    kit.open(mut h, "div", [("class", "hits"), ("id", "hits")])
+    for x in found.hits {
+        let .Some(t) = w.threads.find(x.thread) else { continue }
+        kit.open(mut h, "a", [("class", "hit"), ("data-c", "search.hit"), ("href", hit_link(x))])
+        kit.div(mut h, "line muted small")
+        kit.dot(mut h, tone_of(t), word_of(t))
+        kit.elem(mut h, "span", [("class", "grow")], w.hit_about(t, x))
+        kit.elem(mut h, "span", [], kit.ago(x.at, now()))
+        kit.end(mut h)
+        kit.open(mut h, "b", [])
+        if x.item.is_empty() { draw_context(mut h, context_of(t.title, terms)) } else { h.text(t.title) }
+        kit.close(mut h, "b")
+        if w.items.find(x.item) is .Some(i) {
+            kit.open(mut h, "p", [])
+            draw_context(mut h, context_of(text_of(i), terms))
+            kit.close(mut h, "p")
+        }
+        kit.close(mut h, "a")
+    }
+    kit.end(mut h)
+    if found.more && s.limit < MOST_HITS {
+        let url = "/search?n=${std.num.min(MOST_HITS, std.num.max(PAGE_HITS, s.limit * 2))}"
+        for p in q.query { if p.0 != "n" && !p.1.is_empty() { url.push("&"); std.url.encode_component(mut url, p.0); url.push("="); std.url.encode_component(mut url, p.1) } }
+        kit.button(mut h, "search.more", "Show more", "down", .Plain, .Go(url))
+    }
+}
+
+/// Who wrote it, and where the thread belongs.
+priv fn World.hit_about(w: World, t: Thread, x: SearchHit) -> str {
+    let parts: Vec<str> = []
+    if w.items.find(x.item) is .Some(i) { parts.push(if is_said(i) { w.author_of(i) } else if i.kind == .Thinking { "Thought" } else { "Tool call" }) } else { parts.push("Title") }
+    if w.bots.find(t.bot) is .Some(b) { parts.push(b.name.clone()) }
+    if w.projects.find(t.project) is .Some(p) { parts.push(p.name.clone()) }
+    if t.settled { parts.push("Settled") }
+    std.text.join(parts, " · ")
+}
+
+/// Messages in the palette, below the titles, and the way to the page.
+pub fn World.palette_hits(w: World, mut h: http.HtmlBuf, query: str, workspace: str) {
+    if query.trim().len() < 2 { return }
+    let terms = words_of(query)
+    let shown: u64 = 0
+    for x in w.search_for(Search { text: query.clone(), workspace: .Some(workspace.clone()), limit: 20 }).hits {
+        // Titles are in the palette already.
+        if x.item.is_empty() || shown >= 6 { continue }
+        let .Some(t) = w.threads.find(x.thread) else { continue }
+        shown += 1
+        kit.open(mut h, "a", [("class", "item"), ("data-c", "palette.message"), ("href", hit_link(x))])
+        kit.icon(mut h, "chat")
+        kit.open(mut h, "span", [("class", "found")])
+        kit.elem(mut h, "span", [], t.title)
+        kit.open(mut h, "small", [])
+        draw_context(mut h, context_of(w.hit_text(x), terms))
+        kit.close(mut h, "small")
+        kit.close(mut h, "span")
+        kit.close(mut h, "a")
+    }
+    let url = "/search?q="
+    std.url.encode_component(mut url, query.trim())
+    kit.button(mut h, "palette.all", "Search all messages", "search", .Item, .Go(url))
+}
+
+// Opening a thread at a message
+
+/// Whether a message belongs to this thread, so that an address can name it.
+priv fn World.is_in(w: World, thread: str, item: str) -> bool {
+    match w.items.find(item) { .Some(i) => i.thread == thread, .None => false }
+}
+
+/// Whether the page has to show the older turns too, because the message is in one of them.
+pub fn World.is_older(w: World, thread: str, item: str, recent: u64) -> bool {
+    if !w.is_in(thread, item) { return false }
+    let ids = w.turn_ids(thread)
+    let .Some(i) = w.items.find(item) else { return false }
+    let at = ids.find_index({ x => x == i.turn }) ?? ids.len()
+    at + recent < ids.len()
+}
+
+/// Marks the message that the address names. The style stays when the live connection draws the message again.
+pub fn World.mark_found(w: World, mut h: http.HtmlBuf, thread: str, item: str) {
+    if w.is_in(thread, item) { h.raw("<style>#${dom_id(item)}{outline:2px solid var(--ask);outline-offset:6px;border-radius:6px}</style>") }
+}
+
+// For bots
+
+/// The results as text for a model. The caller decides which threads it may see.
+pub fn World.search_text(w: World, s: Search) -> str needs { std.sys.Clock } {
+    let terms = words_of(s.text)
+    let found = w.search_for(s)
+    if found.hits.is_empty() { return "Nothing found. Try another word, fewer words or fewer filters." }
+    let out: Vec<str> = []
+    for x in found.hits {
+        let .Some(t) = w.threads.find(x.thread) else { continue }
+        let line = "- thread ${t.id} \"${t.title}\", ${state_as_text(t)}"
+        if w.items.find(x.item) is .Some(i) {
+            let words = ""
+            for p in context_of(text_of(i), terms) { words.push(if p.1 { "**${p.0}**" } else { p.0 }) }
+            line.push(", message ${i.id} by ${w.author_of(i)}, ${kit.ago(x.at, now())}\n  ${one_line(words)}")
+        } else { line.push(": the title fits, last used ${kit.ago(x.at, now())}") }
+        out.push(line)
+    }
+    if found.more { out.push("There is more. Add a word or a filter.") }
+    "${std.text.join(out, "\n")}\n\nread_thread with the thread and `around` set to the message shows what was said there."
+}

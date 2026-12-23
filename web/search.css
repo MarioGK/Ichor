@@ -1,0 +1,17 @@
+/* The page of the search, and messages in the palette. */
+mark { background: color-mix(in srgb, var(--ask) 30%, transparent); color: var(--text); border-radius: 3px; padding: 0 1px; }
+.search-form { display: grid; gap: 8px; }
+.search-form input[type=search] { min-width: 0; width: auto; }
+.search-form input[name=branch] { max-width: 150px; min-height: 32px; font-size: 13px; }
+.check { display: inline-flex; align-items: center; gap: 7px; min-height: 32px; font-size: 13px; color: var(--muted); cursor: pointer; }
+.check input { width: 18px; height: 18px; margin: 0; }
+.hits { display: grid; }
+.hit { display: grid; gap: 3px; min-width: 0; padding: 12px 8px; border-bottom: 1px solid var(--line); border-radius: 6px; }
+.hit:hover { background: var(--card); }
+.hit .line { flex-wrap: nowrap; white-space: nowrap; }
+.hit .grow { overflow: hidden; text-overflow: ellipsis; }
+.hit b { font-weight: 500; overflow-wrap: anywhere; }
+.hit p { color: #d4d4d4; font-size: 13.5px; overflow-wrap: anywhere; }
+.item .found { display: grid; min-width: 0; }
+.item .found > * { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.item .found small { color: var(--muted); font-size: 12.5px; }
