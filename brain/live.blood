@@ -21,6 +21,7 @@ pub fn paint(world: std.sync.Shared<std.sync.Mutex<World>>, stop: std.sync.Atomi
                 if w.draw(part) is .Some(d) {
                     out.push((d.topic.clone(), patch(d.html.as_str())))
                 }
+                if part.starts_with("file:") { let _ = w.seen.remove(part) }
             }
         }
         for f in out { let _ = http.SseHub.publish(f.0, f.1) }

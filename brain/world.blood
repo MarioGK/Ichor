@@ -32,6 +32,7 @@ pub struct World {
     pub dirty: Set<str>,
     /// Orders that an agent has not confirmed yet, per server.
     pub orders: Map<str, Vec<wire.Order>>,
+    pub terminals: Map<str, Terminal>,
     /// The part of a page that waits for an answer of an agent, by the id of the order. See `World.look`.
     pub looks: Map<str, str>,
     /// The last answer for each of these parts. Not stored: it is only what a server said a moment ago.
@@ -64,7 +65,7 @@ pub fn World.load() -> World needs { store.Db, std.sys.Stdio } fails { store.DbE
         items: store.Table.load()?, files: store.Table.load()?, asks: store.Table.load()?, secrets: store.Table.load()?,
         routines: store.Table.load()?, missions: store.Table.load()?, tasks: store.Table.load()?,
         task_events: store.Table.load()?, playbooks: store.Table.load()?, reviews: store.Table.load()?, settings: store.Table.load()?,
-        by_thread: Map.new(), partial: Map.new(), dirty: Set.new(), orders: Map.new(), looks: Map.new(), seen: Map.new(),
+        by_thread: Map.new(), partial: Map.new(), dirty: Set.new(), orders: Map.new(), terminals: Map.new(), looks: Map.new(), seen: Map.new(),
         loads: Map.new(), heard: Map.new(),
     }
     // Ids start with the time, so documents come back in the order in which they were made.

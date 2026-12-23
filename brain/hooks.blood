@@ -8,13 +8,18 @@ pub fn World.system_for(w: World, t: Thread) -> str { "" }
 pub fn World.secrets_for(w: World, t: Thread) -> Vec<wire.Pair> { [] }
 
 /// Runs after each turn, whatever its result.
-pub fn World.after_turn(mut w: World, thread: str, turn: str) needs { Change } {}
+pub fn World.after_turn(mut w: World, thread: str, turn: str) needs { Change } {
+    if w.seen.contains("diff:$thread") { w.refresh_changes(thread) }
+}
 
 /// Runs every second: routines, waits, quotas and the tidy-up at night.
 pub fn World.tick(mut w: World) needs { Change } { w.dispatch() }
 
 /// Runs when an agent answered a `World.look`, for features that go on with the answer.
-pub fn World.on_answer(mut w: World, part: str, answer: Answer) needs { Change } {}
+pub fn World.on_answer(mut w: World, part: str, answer: Answer) needs { Change } {
+    if part.starts_with("setup:") { w.setup_done(part, answer) }
+    if part.starts_with("action:") && answer.error.is_empty() { w.refresh_changes(part[7..part.len()].clone()) }
+}
 
 /// Runs when a person answered a question. By default the answer goes to the thread that asked.
 pub fn World.after_ask(mut w: World, ask: Ask) needs { Change } {}

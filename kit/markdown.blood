@@ -135,7 +135,7 @@ priv fn diagram_style() -> mermaid.Style {
 }
 
 /// Code with colors, one `<span>` per run of the same kind.
-priv fn highlight(mut h: http.HtmlBuf, language: str, code: str) {
+pub fn highlight(mut h: http.HtmlBuf, language: str, code: str) {
     if code.len() > 100000 {
         h.text(code)
         return
