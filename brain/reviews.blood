@@ -215,11 +215,13 @@ priv fn split_patch(patch: str) -> Vec<FilePatch> {
     let name = ""
     let paths: Vec<str> = []
     let text = std.bytes.Bytes.new()
-    for line in patch.split("\n") {
+    for each in patch.split("\n") {
+        let line = each.clone()
         if line.starts_with("diff --git ") {
             if !name.is_empty() { out.push(FilePatch { paths: std.mem.take(mut paths), name: std.mem.take(mut name), patch: text.clone().to_str() ?? "" }) }
             text.clear()
-            let rest = line[11..line.len()].replace("\"", "")
+            let names: str = line[11..line.len()].clone()
+            let rest: str = names.replace("\"", "").clone()
             let mid = rest.find(" b/") catch { NotFound => rest.len() }
             if mid < rest.len() && mid >= 2 {
                 let old = rest[2..mid].clone()

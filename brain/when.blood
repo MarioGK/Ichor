@@ -20,16 +20,109 @@ pub fn load_zones(dir: str) -> Map<str, time.TimeZone> needs { std.sys.Fs } {
     out
 }
 
+/// Five cron fields as sets of bits. Blood's `schedule` package cannot be used here: the workspace already grants it
+/// through `http`, and a package may then not depend on it directly.
+priv struct Cron {
+    minutes: u64,
+    hours: u64,
+    days: u64,
+    months: u64,
+    weekdays: u64,
+    any_day: bool,
+    any_weekday: bool,
+}
+
+/// One field: `*`, `5`, `1-5`, `*/10`, `8-18/2` or a list of these.
+priv fn cron_field(text: str, least: u64, most: u64) -> Option<u64> {
+    let bits: u64 = 0
+    for part in text.split(",") {
+        let pieces = part.split("/")
+        if pieces.len() > 2 { return .None }
+        let range = pieces.get_cloned(0) ?? ""
+        let step: u64 = 1
+        if pieces.get_cloned(1) is .Some(s) {
+            step = (try std.num.parse_u64(s)).ok()?
+            if step == 0 || step > most { return .None }
+        }
+        let from = least
+        let to = most
+        if range != "*" {
+            let ends = range.split("-")
+            if ends.len() > 2 { return .None }
+            from = (try std.num.parse_u64(ends.get_cloned(0) ?? "")).ok()?
+            // `5/10` starts at 5 and goes to the end.
+            to = if ends.len() == 2 { (try std.num.parse_u64(ends.get_cloned(1) ?? "")).ok()? } else if pieces.len() == 2 { most } else { from }
+        }
+        if from < least || to > most || from > to { return .None }
+        let v = from
+        while v <= to {
+            bits = bits | (1 << v)
+            v += step
+        }
+    }
+    .Some(bits)
+}
+
+priv fn has(bits: u64, v: u64) -> bool { (bits >> v) & 1 == 1 }
+
+priv fn word(words: Vec<str>, i: u64) -> str { words.get_cloned(i) ?? "" }
+
+priv fn read_cron(text: str) -> Option<Cron> {
+    let f: Vec<str> = []
+    for p in text.split(" ") { if !p.is_empty() { f.push(p.clone()) } }
+    if f.len() != 5 { return .None }
+    let weekdays = cron_field(word(f, 4), 0, 7)?
+    // 7 is Sunday too.
+    if has(weekdays, 7) { weekdays = weekdays | 1 }
+    .Some(Cron {
+        minutes: cron_field(word(f, 0), 0, 59)?, hours: cron_field(word(f, 1), 0, 23)?, days: cron_field(word(f, 2), 1, 31)?,
+        months: cron_field(word(f, 3), 1, 12)?, weekdays, any_day: word(f, 2) == "*", any_weekday: word(f, 4) == "*",
+    })
+}
+
+/// The usual cron rule: with both a day of the month and a weekday given, either one is enough.
+priv fn Cron.on(c: Cron, day: i64) -> bool {
+    let date = std.time.civil_from_days(day)
+    if !has(c.months, date.month.to_u64()) { return false }
+    let by_day = has(c.days, date.day.to_u64())
+    // 1 January 1970 was a Thursday.
+    let by_weekday = has(c.weekdays, ((day + 4) % 7).to_u64())
+    if c.any_day { return by_weekday }
+    if c.any_weekday { return by_day }
+    by_day || by_weekday
+}
+
 /// The first time after `after` (milliseconds) that fits five cron fields in this zone. A time that a clock change skips
-/// runs right after the change, and a repeated one runs once.
+/// runs after the change, and a repeated one runs once.
 pub fn World.next_run(w: World, cron: str, zone: str, after: u64) -> Option<u64> {
-    let s = (try schedule.CronSchedule.parse(cron)).ok()?
+    let c = read_cron(cron)?
     let .Some(tz) = w.zones.get_view(zone) else { return .None }
-    // Far enough for a schedule of 29 February, small enough to count in nanoseconds.
+    // Keeps the arithmetic below in range.
     if after > 9_000_000_000_000 { return .None }
-    let ns = s.next_after_with_offset(after.to_i64() * 1_000_000, { at => tz.offset_at(at / 1_000_000_000).offset_secs }, .ShiftForward, .First)?
-    if ns < 0 { return .None }
-    .Some((ns / 1_000_000).to_u64())
+    let from = (after / 1000).to_i64()
+    let first = (from + tz.offset_at(from).offset_secs.to_i64()) / 86_400
+    // Five years reach the next 29 February.
+    for i in 0..1830 {
+        let day = first + i.to_i64() - 1
+        if day < 0 || !c.on(day) { continue }
+        let best: i64 = 0
+        for hour in 0..24 {
+            if !has(c.hours, hour) { continue }
+            for minute in 0..60 {
+                if !has(c.minutes, minute) { continue }
+                let local = day * 86_400 + (hour * 3600 + minute * 60).to_i64()
+                let offset = match tz.resolve_local(local) {
+                    .Unique(z) => z.offset_secs
+                    .Ambiguous { earlier, .. } => earlier.offset_secs
+                    .Gap { before, .. } => before.offset_secs
+                }
+                let at = local - offset.to_i64()
+                if at > from && (best == 0 || at < best) { best = at }
+            }
+        }
+        if best != 0 { return .Some(best.to_u64() * 1000) }
+    }
+    .None
 }
 
 /// The date and time on a clock in this zone.
@@ -50,7 +143,7 @@ pub fn World.when(w: World, zone: str, at: u64, today: u64) -> str {
     if days == 0 { return "Today $clock" }
     if days == 1 { return "Tomorrow $clock" }
     if days == -1 { return "Yesterday $clock" }
-    "${std.time.weekday_short(std.time.weekday(a.date))} ${a.date.day} ${std.time.month_short(a.date.month)} $clock"
+    "${std.time.weekday_short(std.time.weekday(a.date))} ${a.date.day.to_u64()} ${std.time.month_short(a.date.month)} $clock"
 }
 
 /// How long ago, roughly.
@@ -75,19 +168,18 @@ pub fn simple_of(cron: str) -> Simple {
     for p in cron.split(" ") { if !p.is_empty() { f.push(p.clone()) } }
     let out = Simple {}
     if f.len() != 5 { return out }
-    let part = { i: u64 => f.get_cloned(i) ?? "" }
-    if part(2) != "*" || part(3) != "*" { return out }
-    let minute = (try std.num.parse_u64(part(0))).ok()
+    if word(f, 2) != "*" || word(f, 3) != "*" { return out }
+    let minute = (try std.num.parse_u64(word(f, 0))).ok()
     let .Some(m) = minute else { return out }
     if m > 59 { return out }
-    if part(1) == "*" {
-        if m == 0 && part(4) == "*" { out.repeat = "hourly" }
+    if word(f, 1) == "*" {
+        if m == 0 && word(f, 4) == "*" { out.repeat = "hourly" }
         return out
     }
-    let .Some(h) = (try std.num.parse_u64(part(1))).ok() else { return out }
+    let .Some(h) = (try std.num.parse_u64(word(f, 1))).ok() else { return out }
     if h > 23 { return out }
     out.time = "${if h < 10 { "0$h" } else { "$h" }}:${if m < 10 { "0$m" } else { "$m" }}"
-    let days = part(4)
+    let days = word(f, 4)
     if days == "*" {
         out.repeat = "daily"
     } else if days == "1-5" {

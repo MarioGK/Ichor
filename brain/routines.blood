@@ -343,7 +343,8 @@ pub fn World.routine_form(w: World, id: str) -> Option<Page> needs { std.sys.Clo
     kit.open(mut h, "label", [("class", "field day")])
     kit.elem(mut h, "span", [("class", "label")], "Day")
     let days: Vec<(str, str)> = []
-    for i in [1, 2, 3, 4, 5, 6, 0] { days.push(("$i", WEEKDAY_NAMES[i].clone())) }
+    let week: Vec<u64> = [1, 2, 3, 4, 5, 6, 0]
+    for i in week { days.push(("$i", WEEKDAY_NAMES[i].clone())) }
     select(mut h, "routines.day", "day", "Day", days, simple.day)
     kit.close(mut h, "label")
     kit.open(mut h, "label", [("class", "field time")])
@@ -402,18 +403,19 @@ pub fn World.routines_act(mut w: World, q: Req) -> Reply needs { Change } {
     .Done
 }
 
+priv fn wrong_routine(message: str) -> Reply { .Wrong { form: "routines", message: message.clone() } }
+
 priv fn World.save_routine(mut w: World, q: Req, move r: Routine) -> Reply needs { Change } {
-    let wrong = { message: str => Reply.Wrong { form: "routines", message: message.clone() } }
     let zone = w.zone_or_default(q.field("zone"))
     let schedule = q.field("schedule").trim()
     let next = match w.check_routine(Wanted { name: q.field("name"), instructions: q.field("instructions"), schedule: schedule.clone(), zone: zone.clone() }) {
-        .Ok(n) => n, .Err(e) => return wrong(e)
+        .Ok(n) => n, .Err(e) => return wrong_routine(e)
     }
     let place = q.field("where")
     let bot = if place.starts_with("bot:") { place[4..place.len()].clone() } else { "" }
     let project = if place.starts_with("project:") { place[8..place.len()].clone() } else { "" }
-    if !bot.is_empty() && !w.bots.has(bot) { return wrong("There is no bot like that.") }
-    if !project.is_empty() && !w.projects.has(project) { return wrong("There is no project like that.") }
+    if !bot.is_empty() && !w.bots.has(bot) { return wrong_routine("There is no bot like that.") }
+    if !project.is_empty() && !w.projects.has(project) { return wrong_routine("There is no project like that.") }
     // Another place cannot go on in the old conversation.
     if bot != r.bot || project != r.project {
         r.agent = ""
