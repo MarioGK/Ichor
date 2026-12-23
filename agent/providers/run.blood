@@ -190,7 +190,7 @@ pub fn run(job: Job, notes: std.sync.Channel<Note>) -> wire.End needs { Report, 
         let cmd = match p {
             .Claude => l.claude_command(job),
             .Codex => l.codex_command(job),
-            .Antigravity => l.agy_command(),
+            .Antigravity => l.agy_command(job),
             .OpenCode => l.open_command(job, config),
         }
         cmd.cwd = job.folder.clone()

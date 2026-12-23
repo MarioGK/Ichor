@@ -2,15 +2,15 @@
 namespace brain
 
 /// Makes a bot on a bot server and starts its first conversation.
-pub fn World.create_bot(mut w: World, form: BotForm) -> Result<str, str> needs { Change } {
-    let model = w.model_named(form.model)?
-    let provider = if model.1.is_empty() { w.setting().provider } else { model.0 }
+pub fn World.create_bot(mut w: World, form: BotForm, workspace: str) -> Result<str, str> needs { Change } {
+    let model = w.model_named(form.model, workspace)?
+    let provider = if model.1.is_empty() { w.usual_provider(workspace) } else { model.0 }
     let id = new_id("bo")
-    let .Some(host) = w.pick_host(Thread { id: "", bot: id.clone(), provider }) else {
-        return .Err("No server for bots is connected and signed in to ${name_of(provider)}. Look at Servers.")
+    let .Some(host) = w.pick_host(Thread { id: "", workspace: workspace.clone(), bot: id.clone(), provider }) else {
+        return .Err("No server for bots can use ${title_of(provider)} in this workspace. Sign in under Settings, Accounts, or look at Servers.")
     }
     let bot = Bot {
-        id: id.clone(), name: form.name.clone(), purpose: form.purpose.clone(), provider: model.0, model: model.1.clone(),
+        id: id.clone(), workspace: workspace.clone(), name: form.name.clone(), purpose: form.purpose.clone(), provider: model.0, model: model.1.clone(),
         effort: form.effort.clone(), host, created: now(),
     }
     w.bots.put(bot.clone())
@@ -173,7 +173,7 @@ pub fn split_part(text: str) -> (str, str) {
 pub fn World.bot_act(mut w: World, q: Req) -> Reply needs { Change } {
     if q.at(1) == "new" {
         let form = try { BotForm.read(q.sent)? } catch { kit.Wrong { message, .. } => return .Wrong { form: "bot-new", message } }
-        return match w.create_bot(form) { .Ok(thread) => .Go("/t/$thread"), .Err(message) => .Wrong { form: "bot-new", message: message.clone() } }
+        return match w.create_bot(form, q.workspace) { .Ok(thread) => .Go("/t/$thread"), .Err(message) => .Wrong { form: "bot-new", message: message.clone() } }
     }
     let id = q.at(1)
     let .Some(b) = w.bots.rows.get_cloned(id) else { return .Missing }
@@ -186,9 +186,9 @@ pub fn World.bot_act(mut w: World, q: Req) -> Reply needs { Change } {
         }
         "settings" => {
             let form = try { BotForm.read(q.sent)? } catch { kit.Wrong { message, .. } => return .Wrong { form: "bot-settings", message } }
-            let model = match w.model_or_same(form.model, b.provider, b.model) { .Ok(m) => m.clone(), .Err(message) => return .Wrong { form: "bot-settings", message: message.clone() } }
+            let model = match w.model_or_same(form.model, b.provider, b.model, b.workspace) { .Ok(m) => m.clone(), .Err(message) => return .Wrong { form: "bot-settings", message: message.clone() } }
             let projects: Vec<str> = []
-            for f in q.sent { if f.0 == "project" && w.projects.has(f.1) { projects.push(f.1.clone()) } }
+            for f in q.sent { if f.0 == "project" && w.fits(q, "", f.1) { projects.push(f.1.clone()) } }
             let _ = w.bots.edit(id, { mut x =>
                 x.name = form.name.clone()
                 x.purpose = form.purpose.clone()
@@ -263,7 +263,7 @@ priv fn World.agent_act(mut w: World, q: Req, b: Bot) -> Reply needs { Change } 
         let name = if adding { "agent-new" } else { "agent-edit" }
         let form = try { AgentForm.read(q.sent)? } catch { kit.Wrong { message, .. } => return .Wrong { form: name, message } }
         if w.agent_named(b.id, form.name) is .Some(other) { if other.id != old.id { return .Wrong { form: name, message: "There is already an agent with this name." } } }
-        let model = match w.model_or_same(form.model, old.provider, old.model) { .Ok(m) => m.clone(), .Err(message) => return .Wrong { form: name, message: message.clone() } }
+        let model = match w.model_or_same(form.model, old.provider, old.model, b.workspace) { .Ok(m) => m.clone(), .Err(message) => return .Wrong { form: name, message: message.clone() } }
         w.agents.put(Agent {
             id: if adding { new_id("ag") } else { old.id.clone() }, name: form.name.clone(), instructions: form.instructions.clone(),
             provider: model.0, model: model.1.clone(), effort: form.effort.clone(), created: if adding { now() } else { old.created }, ..old.clone()
@@ -275,7 +275,7 @@ priv fn World.agent_act(mut w: World, q: Req, b: Bot) -> Reply needs { Change } 
 }
 
 /// The chosen model of a form. The one that is set already is fine even when no server offers it right now.
-priv fn World.model_or_same(w: World, name: str, provider: wire.Provider, model: str) -> Result<(wire.Provider, str), str> {
+priv fn World.model_or_same(w: World, name: str, provider: wire.Provider, model: str, workspace: str) -> Result<(wire.Provider, str), str> {
     if name == model_key(provider, model) { return .Ok((provider, model.clone())) }
-    w.model_named(name)
+    w.model_named(name, workspace)
 }

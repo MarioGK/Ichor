@@ -8,6 +8,7 @@ How Noe is built. What it does is in [the plan](plan.md). How it gets onto the s
 |---|---|---|---|
 | `noe-brain` | beta, in a container | pages, sign-in, placement, live updates, routines, missions | run models, commands or file edits |
 | `noe-agent` as a bot server | beta, in another container | bot turns, bot repositories | worker turns |
+| `noe-accounts` | beta, in a third container | keeps the sign-ins of Claude, Codex and Antigravity and passes requests on to them | know what a turn is about |
 | `noe-agent` as a worker | delta, gamma, Agent 37 | worker turns, project clones, worktrees, terminals | bot turns |
 
 The brain has no code that starts a provider CLI. The brain decides what a server runs: it knows each server by its token.
@@ -59,6 +60,19 @@ The agent opens all connections. It reads orders from `GET /agent/orders`, a str
 - After a restart of an agent, the brain sees which turns are gone and marks them.
 - Models reach Noe's tools through `noe-agent tools`, a small MCP server that passes calls on to `POST /agent/tool`. The token belongs to one turn and is worth nothing afterwards.
 
+## Workspaces
+
+Every project, bot, thread, secret, routine, mission and playbook has a `workspace`. The first one is empty. Each request is
+put into a workspace before anything else looks at it (`World.settle_workspace`): that of the thing in the address, or the one
+that the page says it shows. Whoever may not enter it gets the same answer as for something that does not exist.
+
+Lists that every workspace has for itself, such as the menu, have topics and parts with `@` and the workspace at the end.
+`World.touch("side")` draws all of them. A new list joins in `SHARED` in `brain/workspaces.blood`.
+
+What a server can run for a workspace is `World.offers_on`: its accounts in Noe, then the sign-in of the server itself, which
+belongs to the first workspace unless the owner allows it elsewhere. Everything that chooses a server or a model asks there.
+A terminal is a shell of the server, so programs in it use the sign-in of the server.
+
 ## Memory reviews
 
 A tidy-up is a conversation of the bot on its own branch `tidy/<date>`, without Noe's tools. After its turn the brain asks for the changes since the branch began and keeps them as a review. Each file can be accepted, edited or rejected. When every file is decided, the branch is merged into the one of the bot. Undo is a revert commit. Rejecting puts the file back as it was when the branch began, so what the bot has written since then stays.
@@ -76,6 +90,7 @@ Every address needs a session, the token of a server or the token of a running t
 | any page | the sign-in page, with status 401 |
 | `/auth/login`, `/auth/callback` | the two steps of signing in |
 | `/web/<name>` | styles, scripts and icons of the page, which are the same for everybody |
+| `/model/v1/...` | what a model answers, for the token of a running turn. See [deploy.md](deploy.md#accounts) |
 | `/_noe/livez`, `/_noe/readyz`, `/_noe/version` | `ok`, and the commit that runs, for the deployment |
 
 - The body of a request is only read after its sender is known.

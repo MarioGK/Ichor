@@ -2,12 +2,12 @@
 namespace brain
 
 pub fn settings_tabs(mut h: http.HtmlBuf, tab: str) {
-    kit.tabs(mut h, "settings", [("General", "/settings"), ("People", "/settings/people"), ("Secrets", "/settings/secrets"), ("Usage", "/settings/usage")], tab)
+    kit.tabs(mut h, "settings", [("General", "/settings"), ("Accounts", "/settings/accounts"), ("Workspaces", "/settings/workspaces"), ("People", "/settings/people"), ("Secrets", "/settings/secrets"), ("Usage", "/settings/usage")], tab)
 }
 
 pub fn World.settings_page(w: World, q: Req) -> Option<Page> needs { std.sys.Clock } {
     let tab = match q.at(1) { "" => "General", "people" => "People", "usage" => "Usage", _ => return .None }
-    let s = w.setting()
+    let s = if tab == "People" { w.setting() } else { w.setting_in(q.workspace) }
     let h = http.HtmlBuf.new()
     bar(mut h, "Settings")
     kit.button(mut h, "settings.logout", "Sign out", "", .Ghost, .Post("/auth/logout"))
@@ -18,7 +18,7 @@ pub fn World.settings_page(w: World, q: Req) -> Option<Page> needs { std.sys.Clo
         kit.card(mut h, "General", "")
         post_form(mut h, "/settings")
         h.raw("<label>Default model ")
-        let options = w.models()
+        let options = w.models(q.workspace)
         let key = "${name_of(s.provider)}/${s.model}"
         if !s.model.is_empty() && !options.any({ o => o.0 == key }) { options.push((key.clone(), s.model.clone())) }
         select(mut h, "settings.model", "model", "Default model", options, key)
@@ -38,12 +38,13 @@ pub fn World.settings_page(w: World, q: Req) -> Option<Page> needs { std.sys.Clo
             hidden(mut h, "email", email)
             kit.button(mut h, "settings.remove", "Remove", "", .Plain, .Submit)
             h.raw("</div></form>")
+            w.person_places(mut h, email)
         }
         post_form(mut h, "/settings/add")
         h.raw("<input type=\"email\" required name=\"email\" data-c=\"settings.email\" placeholder=\"Email address\">")
         kit.button(mut h, "settings.add", "Add person", "plus", .Plain, .Submit)
         h.raw("</form></div>")
-    } else { w.usage(mut h) }
+    } else { w.usage(mut h, q.workspace) }
     h.raw("</div></div>")
     .Some(Page { title: tab, main: h.finish() })
 }
@@ -58,7 +59,7 @@ priv fn World.owner_email(w: World, email: str) -> bool {
 }
 
 pub fn World.settings_act(mut w: World, q: Req) -> Reply needs { Change } {
-    let s = w.setting()
+    let s = if q.at(1).is_empty() { w.setting_in(q.workspace) } else { w.setting() }
     if q.at(1).is_empty() {
         let hour = std.num.parse_u64(q.field("hour")) ?? 24
         if hour > 23 || q.field("zone").trim().is_empty() { return .Say("Enter an hour from 0 to 23 and a time zone.") }
@@ -79,6 +80,7 @@ pub fn World.settings_act(mut w: World, q: Req) -> Reply needs { Change } {
         "add" => if !s.allowed.contains(email) { s.allowed.push(email.clone()) }
         "remove" => {
             s.allowed = s.allowed.filter { a => a != email }
+            s.limits = s.limits.filter { l => l.email != email }
             for session in w.sessions.rows.values() {
                 if w.users.find(session.user) is .Some(u) { if u.email == email && !u.owner { w.sessions.drop(session.id) } }
             }
@@ -105,7 +107,7 @@ priv fn breakdown(mut h: http.HtmlBuf, name: str, map: Map<str, u64>) {
     kit.end(mut h)
 }
 
-priv fn World.usage(w: World, mut h: http.HtmlBuf) needs { std.sys.Clock } {
+priv fn World.usage(w: World, mut h: http.HtmlBuf, workspace: str) needs { std.sys.Clock } {
     let today = now() / 86_400_000
     let days: Map<str, u64> = Map.new()
     let providers: Map<str, u64> = Map.new()
@@ -113,8 +115,9 @@ priv fn World.usage(w: World, mut h: http.HtmlBuf) needs { std.sys.Clock } {
     let bots: Map<str, u64> = Map.new()
     let projects: Map<str, u64> = Map.new()
     w.turns.rows.for_each({ _, turn =>
+        let here = match w.threads.find(turn.thread) { .Some(t) => t.workspace == workspace, .None => false }
         let day = turn.ended / 86_400_000
-        if day <= today && today - day < 30 {
+        if here && day <= today && today - day < 30 {
             let n = turn.input_tokens + turn.output_tokens
             add_tokens(mut days, "${today - day}", n)
             add_tokens(mut providers, name_of(turn.provider), n)

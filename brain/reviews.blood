@@ -43,7 +43,7 @@ pub fn World.start_tidy(mut w: World, bot: str) -> Result<str, str> needs { Chan
     let blocked = w.tidy_blocked(b)
     if !blocked.is_empty() { return .Err(blocked) }
     let at = now()
-    let date = w.date_in(w.own_zone(), at)
+    let date = w.date_in(w.own_zone(b.workspace), at)
     // Forks share the repository, so a name counts for all bots, also while its branch is still being made.
     let taken: Set<str> = Set.new()
     w.threads.rows.for_each({ _, t => if is_tidy(t) { let _ = taken.insert(t.branch.clone()) } })
@@ -67,10 +67,12 @@ pub fn World.start_tidy(mut w: World, bot: str) -> Result<str, str> needs { Chan
 pub fn World.tick_tidy(mut w: World) needs { Change } {
     w.find_unread_tidy()
     let at = now()
-    let .Some(due) = w.next_run("0 ${w.setting().tidy_hour} * * *", w.own_zone(), at - 21_600_000) else { return }
-    if due > at { return }
     let ids: Vec<str> = []
-    for b in w.bots.rows.values() { if !b.archived && !b.paused && b.untidy && b.tidied < due { ids.push(b.id.clone()) } }
+    for workspace in w.workspace_ids() {
+    let .Some(due) = w.next_run("0 ${w.setting_in(workspace).tidy_hour} * * *", w.own_zone(workspace), at - 21_600_000) else { continue }
+    if due > at { continue }
+    for b in w.bots.rows.values() { if b.workspace == workspace && !b.archived && !b.paused && b.untidy && b.tidied < due { ids.push(b.id.clone()) } }
+    }
     for id in ids { let _ = w.start_tidy(id) }
 }
 
@@ -260,7 +262,7 @@ priv fn World.keep_review(mut w: World, b: Bot, t: Thread, old: Review, patch: s
         if old.accepted.contains(f.name) && before.any({ x => x.name == f.name && x.patch == f.patch }) { accepted.push(f.name.clone()) }
     }
     let r = Review {
-        id: old.id.clone(), bot: b.id.clone(), branch: t.branch.clone(), title: "Memory tidy-up, ${w.date_in(w.own_zone(), t.created)}",
+        id: old.id.clone(), bot: b.id.clone(), branch: t.branch.clone(), title: "Memory tidy-up, ${w.date_in(w.own_zone(b.workspace), t.created)}",
         reason: w.last_words(t.id), thread: t.id.clone(), patch: patch.clone(), rejected: old.rejected.clone(), base: b.branch.clone(),
         at: old.at, accepted,
     }
@@ -360,9 +362,9 @@ priv fn review_word(r: Review) -> (kit.Tone, str) {
     }
 }
 
-pub fn World.open_reviews(w: World) -> u64 {
+pub fn World.open_reviews(w: World, workspace: str) -> u64 {
     let n: u64 = 0
-    w.reviews.rows.for_each({ _, r => if r.state == .Open { n += 1 } })
+    w.reviews.rows.for_each({ _, r => if r.state == .Open && w.reviewed_in(r.bot) == workspace { n += 1 } })
     n
 }
 
@@ -381,17 +383,21 @@ priv fn World.reviewed(w: World, thread: str) -> bool {
     known
 }
 
-pub fn World.draw_reviewlist(w: World) -> http.SafeHtml needs { std.sys.Clock } {
+/// The workspace of a bot. Reviews of a removed bot are in the first one.
+priv fn World.reviewed_in(w: World, bot: str) -> str { w.workspace_of_bot(bot) ?? "" }
+
+pub fn World.draw_reviewlist(w: World, workspace: str) -> http.SafeHtml needs { std.sys.Clock } {
     let h = http.HtmlBuf.new()
     let at = now()
     kit.open(mut h, "div", [("id", "reviewlist"), ("class", "stack")])
     for b in w.bots.rows.values() {
+        if b.workspace != workspace { continue }
         if w.pending("rvbranch:${b.id}:") { kit.say(mut h, "muted small", "${b.name}: preparing a branch.") }
         if w.seen.get_cloned("rvstart:${b.id}") is .Some(a) { kit.say(mut h, "badge bad wraps", "${b.name}: the tidy-up did not start. ${a.error}") }
     }
     let open: Vec<Review> = []
     let done: Vec<Review> = []
-    for r in w.reviews.rows.values() { if r.state == .Open { open.push(r.clone()) } else { done.push(r.clone()) } }
+    for r in w.reviews.rows.values() { if w.reviewed_in(r.bot) != workspace { continue }; if r.state == .Open { open.push(r.clone()) } else { done.push(r.clone()) } }
     if open.is_empty() {
         kit.empty(mut h, "Nothing to review", "After a tidy-up, the changes to a bot's memory wait here for your decision.")
     } else {
@@ -400,7 +406,7 @@ pub fn World.draw_reviewlist(w: World) -> http.SafeHtml needs { std.sys.Clock } 
         kit.end(mut h)
     }
     let same: Vec<Thread> = []
-    w.threads.rows.for_each({ _, t => if is_tidy(t) && t.settled && t.updated + 7 * 86_400_000 > at && !w.reviewed(t.id) { same.push(t.clone()) } })
+    w.threads.rows.for_each({ _, t => if is_tidy(t) && t.workspace == workspace && t.settled && t.updated + 7 * 86_400_000 > at && !w.reviewed(t.id) { same.push(t.clone()) } })
     if !same.is_empty() {
         kit.elem(mut h, "h3", [], "Without changes")
         kit.div(mut h, "list")
@@ -506,20 +512,20 @@ priv fn review_editor(mut h: http.HtmlBuf, url: str, path: str, text: str) {
     kit.close(mut h, "form")
 }
 
-pub fn World.reviews_page(w: World) -> Page needs { std.sys.Clock } {
+pub fn World.reviews_page(w: World, q: Req) -> Page needs { std.sys.Clock } {
     let h = http.HtmlBuf.new()
     bar(mut h, "Memory reviews")
     kit.end(mut h)
     h.raw("<div class=\"scroll\"><div class=\"wrap\">")
     let bots: Vec<(str, str)> = []
-    for b in w.bots.rows.values() { if !b.archived { bots.push((b.id.clone(), b.name.clone())) } }
+    for b in w.bots.rows.values() { if !b.archived && b.workspace == q.workspace { bots.push((b.id.clone(), b.name.clone())) } }
     if !bots.is_empty() {
         kit.open(mut h, "form", [("class", "line tidy"), ("data-on:submit__prevent", "@post('/reviews/tidy', {contentType: 'form'})")])
         select(mut h, "reviews.bot", "bot", "Bot", bots, "")
         kit.button(mut h, "reviews.tidy", "Tidy now", "brain", .Plain, .Submit)
         kit.close(mut h, "form")
     }
-    h.safe(w.draw_reviewlist())
+    h.safe(w.draw_reviewlist(q.workspace))
     kit.end(mut h)
     kit.end(mut h)
     Page { title: "Memory reviews", on: ["reviews"], main: h.finish() }
@@ -541,6 +547,7 @@ pub fn World.review_page(w: World, id: str) -> Option<Page> needs { std.sys.Cloc
 pub fn World.reviews_act(mut w: World, q: Req) -> Reply needs { Change } {
     let id = q.at(1)
     if id == "tidy" {
+        if !w.fits(q, q.field("bot"), "") { return .Missing }
         return match w.start_tidy(q.field("bot")) { .Ok(text) => .Say(text), .Err(why) => .Say(why) }
     }
     let .Some(r) = w.reviews.rows.get_cloned(id) else { return .Missing }

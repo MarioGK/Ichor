@@ -49,19 +49,19 @@ priv fn World.check_routine(w: World, wanted: Wanted) -> Result<u64, str> needs 
     }
 }
 
-priv fn World.zone_or_default(w: World, zone: str) -> str {
-    if zone.trim().is_empty() { w.own_zone() } else { zone.trim() }
+priv fn World.zone_or_default(w: World, zone: str, workspace: str) -> str {
+    if zone.trim().is_empty() { w.own_zone(workspace) } else { zone.trim() }
 }
 
 pub fn World.create_routine(mut w: World, by: Caller, a: CreateRoutine) -> Result<str, str> needs { Change } {
-    let zone = w.zone_or_default(a.zone)
+    let zone = w.zone_or_default(a.zone, by.thread.workspace)
     let schedule = a.schedule.trim()
     let next = match w.check_routine(Wanted { name: a.name.clone(), instructions: a.instructions.clone(), schedule: schedule.clone(), zone: zone.clone() }) {
         .Ok(n) => n, .Err(e) => return .Err(e)
     }
     let id = new_id("ro")
     w.routines.put(Routine {
-        id: id.clone(), name: short(a.name.trim(), 80), bot: by.thread.bot.clone(), agent: by.thread.agent.clone(),
+        id: id.clone(), workspace: by.thread.workspace.clone(), name: short(a.name.trim(), 80), bot: by.thread.bot.clone(), agent: by.thread.agent.clone(),
         project: by.thread.project.clone(), instructions: a.instructions.trim(), schedule: schedule.clone(), zone: zone.clone(),
         same_thread: a.same_conversation, next, created: now(),
     })
@@ -141,7 +141,7 @@ pub fn World.run_routine(mut w: World, id: str, by_hand: bool) -> str needs { Ch
         }
     }
     let thread = if r.same_thread && w.threads.has(r.thread) { r.thread.clone() } else {
-        w.create_thread(NewThread { title: r.name.clone(), bot: r.bot.clone(), agent: r.agent.clone(), project: r.project.clone() })
+        w.create_thread(NewThread { title: r.name.clone(), workspace: r.workspace.clone(), bot: r.bot.clone(), agent: r.agent.clone(), project: r.project.clone() })
     }
     let before = match w.threads.find(thread) { .Some(t) => t.turn.clone(), .None => "" }
     w.say(thread, .Noe, "", r.instructions, [])
@@ -160,7 +160,7 @@ pub fn World.run_routine(mut w: World, id: str, by_hand: bool) -> str needs { Ch
 pub fn World.tick_routines(mut w: World) needs { Change } {
     let at = now()
     let due: Vec<str> = []
-    w.routines.rows.for_each({ id, r => if !r.paused && r.next != 0 && r.next <= at && !w.held(r) { due.push(id.clone()) } })
+    w.routines.rows.for_each({ id, r => if !r.paused && r.next != 0 && r.next <= at && w.is_open(r.workspace) && !w.held(r) { due.push(id.clone()) } })
     for id in due {
         let _ = w.run_routine(id, false)
         let .Some(r) = w.routines.rows.get_cloned(id) else { continue }
@@ -215,12 +215,13 @@ priv fn routine_buttons(mut h: http.HtmlBuf, r: Routine) {
     kit.button(mut h, "routines.delete", "Delete", "trash", .Icon, .Sure { url: "/routines/${r.id}/delete", question: "Delete ${r.name}? Its past conversations stay." })
 }
 
-pub fn World.draw_routinelist(w: World) -> http.SafeHtml needs { std.sys.Clock } {
+pub fn World.draw_routinelist(w: World, workspace: str) -> http.SafeHtml needs { std.sys.Clock } {
     let h = http.HtmlBuf.new()
     let at = now()
     kit.open(mut h, "div", [("id", "routinelist"), ("class", "stack")])
-    if w.routines.len() == 0 { kit.empty(mut h, "No routines yet", "A routine does the same work on a schedule, for example a summary every morning.") }
+    if !w.routines.rows.values().any({ r => r.workspace == workspace }) { kit.empty(mut h, "No routines yet", "A routine does the same work on a schedule, for example a summary every morning.") }
     for r in w.routines.rows.values() {
+        if r.workspace != workspace { continue }
         kit.card(mut h, "", "")
         kit.div(mut h, "line")
         kit.elem(mut h, "a", [("class", "grow link strong"), ("href", "/routines/${r.id}"), ("data-c", "routines.open")], r.name)
@@ -297,19 +298,19 @@ priv fn World.next_three(w: World, schedule: str, zone: str) -> str needs { std.
     "Next runs: ${std.text.join(out, ", ")}"
 }
 
-priv fn World.routine_preview(w: World, schedule: str, zone: str) -> str needs { std.sys.Clock } {
+priv fn World.routine_preview(w: World, schedule: str, zone: str, workspace: str) -> str needs { std.sys.Clock } {
     let h = http.HtmlBuf.new()
-    kit.elem(mut h, "p", [("id", "routine-next"), ("class", "muted small num")], w.next_three(schedule.trim(), w.zone_or_default(zone)))
+    kit.elem(mut h, "p", [("id", "routine-next"), ("class", "muted small num")], w.next_three(schedule.trim(), w.zone_or_default(zone, workspace)))
     h.finish().into_str()
 }
 
-pub fn World.routines_page(w: World) -> Page needs { std.sys.Clock } {
+pub fn World.routines_page(w: World, q: Req) -> Page needs { std.sys.Clock } {
     let h = http.HtmlBuf.new()
     bar(mut h, "Routines")
     kit.button(mut h, "routines.new", "New routine", "plus", .Plain, .Go("/routines/new"))
     kit.end(mut h)
     h.raw("<div class=\"scroll\"><div class=\"wrap\">")
-    h.safe(w.draw_routinelist())
+    h.safe(w.draw_routinelist(q.workspace))
     kit.end(mut h)
     kit.end(mut h)
     Page { title: "Routines", on: ["routines"], main: h.finish() }
@@ -334,10 +335,10 @@ priv fn place_word(r: Routine) -> str {
 }
 
 /// The form for a new routine, or for the one with `id`.
-pub fn World.routine_form(w: World, id: str) -> Option<Page> needs { std.sys.Clock } {
+pub fn World.routine_form(w: World, id: str, workspace: str) -> Option<Page> needs { std.sys.Clock } {
     let old = w.routines.rows.get_cloned(id)
     if old.is_none() && id != "new" { return .None }
-    let r = old ?? Routine { id: "", schedule: "0 9 * * 1-5", zone: w.own_zone() }
+    let r = old ?? Routine { id: "", schedule: "0 9 * * 1-5", zone: w.own_zone(workspace) }
     let simple = simple_of(r.schedule)
     let h = http.HtmlBuf.new()
     bar(mut h, if id == "new" { "New routine" } else { "Edit routine" })
@@ -353,8 +354,8 @@ pub fn World.routine_form(w: World, id: str) -> Option<Page> needs { std.sys.Clo
     kit.open(mut h, "label", [("class", "field")])
     kit.elem(mut h, "span", [("class", "label")], "Where it runs")
     let places: Vec<(str, str)> = [("", "No bot or project")]
-    for b in w.bots.rows.values() { if !b.archived { places.push(("bot:${b.id}", "Bot: ${b.name}")) } }
-    for p in w.projects.rows.values() { if !p.archived { places.push(("project:${p.id}", "Project: ${p.name}")) } }
+    for b in w.bots.rows.values() { if !b.archived && b.workspace == workspace { places.push(("bot:${b.id}", "Bot: ${b.name}")) } }
+    for p in w.projects.rows.values() { if !p.archived && p.workspace == workspace { places.push(("project:${p.id}", "Project: ${p.name}")) } }
     // An archived place stays until somebody chooses another one.
     let here = place_word(r)
     if !places.any({ p => p.0 == here }) { places.push((here.clone(), w.where_of(r))) }
@@ -388,7 +389,7 @@ pub fn World.routine_form(w: World, id: str) -> Option<Page> needs { std.sys.Clo
     for z in zones { kit.elem(mut h, "option", [("value", z.clone())], "") }
     kit.close(mut h, "datalist")
     kit.close(mut h, "label")
-    h.raw(w.routine_preview(r.schedule, r.zone))
+    h.raw(w.routine_preview(r.schedule, r.zone, workspace))
     kit.input(mut h, "routines", kit.Field { name: "same", label: "Same conversation each time", value: if r.same_thread { "on" } else { "" }, kind: "switch", hint: "Off starts a new conversation for each run." })
     kit.div(mut h, "form-foot")
     kit.elem(mut h, "span", [("class", "wrong"), ("role", "alert"), ("id", kit.wrong_id("routines"))], "")
@@ -402,8 +403,8 @@ pub fn World.routine_form(w: World, id: str) -> Option<Page> needs { std.sys.Clo
 
 pub fn World.routines_act(mut w: World, q: Req) -> Reply needs { Change } {
     let first = q.at(1)
-    if first == "preview" { return .Draw(w.routine_preview(q.asked("schedule"), q.asked("zone"))) }
-    if first == "add" { return w.save_routine(q, Routine { id: new_id("ro"), created: now() }) }
+    if first == "preview" { return .Draw(w.routine_preview(q.asked("schedule"), q.asked("zone"), q.workspace)) }
+    if first == "add" { return w.save_routine(q, Routine { id: new_id("ro"), workspace: q.workspace.clone(), created: now() }) }
     let .Some(r) = w.routines.rows.get_cloned(first) else { return .Missing }
     match q.at(2) {
         "save" => return w.save_routine(q, r)
@@ -432,7 +433,7 @@ pub fn World.routines_act(mut w: World, q: Req) -> Reply needs { Change } {
 priv fn wrong_routine(message: str) -> Reply { .Wrong { form: "routines", message: message.clone() } }
 
 priv fn World.save_routine(mut w: World, q: Req, move r: Routine) -> Reply needs { Change } {
-    let zone = w.zone_or_default(q.field("zone"))
+    let zone = w.zone_or_default(q.field("zone"), q.workspace)
     let schedule = q.field("schedule").trim()
     let next = match w.check_routine(Wanted { name: q.field("name"), instructions: q.field("instructions"), schedule: schedule.clone(), zone: zone.clone() }) {
         .Ok(n) => n, .Err(e) => return wrong_routine(e)
@@ -442,8 +443,8 @@ priv fn World.save_routine(mut w: World, q: Req, move r: Routine) -> Reply needs
     let moves = place != place_word(r)
     let bot = if place.starts_with("bot:") { place[4..place.len()].clone() } else { "" }
     let project = if place.starts_with("project:") { place[8..place.len()].clone() } else { "" }
-    if !bot.is_empty() && !w.bots.has(bot) { return wrong_routine("There is no bot like that.") }
-    if !project.is_empty() && !w.projects.has(project) { return wrong_routine("There is no project like that.") }
+    if !bot.is_empty() && !w.fits(q, bot, "") { return wrong_routine("There is no bot like that.") }
+    if !project.is_empty() && !w.fits(q, "", project) { return wrong_routine("There is no project like that.") }
     if moves {
         r.bot = bot
         r.project = project

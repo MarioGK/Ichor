@@ -20,7 +20,7 @@ pub fn World.list_projects(w: World, by: Caller, args: str) -> Result<str, str> 
     for p in w.projects.rows.values() {
         // A bot sees the projects that it may use.
         if bot is .Some(b) && !may_use(b, p) { continue }
-        if !p.archived && std.text.lower(p.name).contains(std.text.lower(a.name)) { out.push("${p.id}  ${p.name}  (${p.base})\n") }
+        if !p.archived && p.workspace == by.thread.workspace && std.text.lower(p.name).contains(std.text.lower(a.name)) { out.push("${p.id}  ${p.name}  (${p.base})\n") }
     }
     .Ok(if out.is_empty() { "No active projects match." } else { out })
 }
@@ -33,7 +33,7 @@ pub fn World.project_page(w: World, q: Req) -> Option<Page> {
         kit.end(mut h)
         h.raw("<div class=\"scroll\"><div class=\"wrap work\">")
         for p in w.projects.rows.values() {
-            if !p.archived { kit.button(mut h, "project.open", p.name, "folder", .Item, .Go("/p/${p.id}")) }
+            if !p.archived && p.workspace == q.workspace { kit.button(mut h, "project.open", p.name, "folder", .Item, .Go("/p/${p.id}")) }
         }
         kit.card(mut h, "Add project", "")
         kit.form(mut h, "project", "/p", ProjectFields {}, "Add project")
@@ -45,10 +45,10 @@ pub fn World.project_page(w: World, q: Req) -> Option<Page> {
     kit.button(mut h, "project.edit", "Edit", "edit", .Plain, .Show("project"))
     kit.end(mut h)
     h.raw("<div class=\"scroll\"><div class=\"wrap work\">")
-    if !p.archived { w.compose(mut h, "", "/t", id) } else { kit.badge(mut h, .Idle, "Archived") }
+    if !p.archived { w.compose(mut h, "", "/t", id, p.workspace) } else { kit.badge(mut h, .Idle, "Archived") }
     for settled in [false, true] {
         kit.elem(mut h, "h2", [], if settled { "Settled" } else { "Open" })
-        let _ = w.thread_rows(mut h, id, "", "", settled, false)
+        let _ = w.thread_rows(mut h, id, "", "", settled, false, p.workspace)
     }
     h.raw("</div></div>")
     kit.dialog(mut h, "project", "Edit project")
@@ -60,7 +60,7 @@ pub fn World.project_page(w: World, q: Req) -> Option<Page> {
 
 pub fn World.project_act(mut w: World, q: Req) -> Reply needs { Change } {
     let id = q.at(1)
-    let p = Project { id: new_id("pr"), created: now() }
+    let p = Project { id: new_id("pr"), workspace: q.workspace.clone(), created: now() }
     if !id.is_empty() {
         let .Some(old) = w.projects.rows.get_cloned(id) else { return .Missing }
         p = old.clone()
@@ -93,9 +93,9 @@ pub fn World.threads_page(w: World, q: Req) -> Page {
     kit.end(mut h)
     h.raw("<div class=\"scroll\"><div class=\"wrap work\"><form class=\"line\" action=\"/t\">")
     let bots: Vec<(str, str)> = [("", "All bots")]
-    for b in w.bots.rows.values() { bots.push((b.id.clone(), b.name.clone())) }
+    for b in w.bots.rows.values() { if b.workspace == q.workspace { bots.push((b.id.clone(), b.name.clone())) } }
     let projects: Vec<(str, str)> = [("", "All projects")]
-    for p in w.projects.rows.values() { projects.push((p.id.clone(), p.name.clone())) }
+    for p in w.projects.rows.values() { if p.workspace == q.workspace { projects.push((p.id.clone(), p.name.clone())) } }
     let settled = q.asked("state") == "settled"
     select(mut h, "threads.state", "state", "State", [("open", "Open"), ("settled", "Settled")], q.asked("state"))
     select(mut h, "threads.bot", "bot", "Bot", bots, q.asked("bot"))
@@ -104,7 +104,7 @@ pub fn World.threads_page(w: World, q: Req) -> Page {
     kit.button(mut h, "threads.filter", "Filter", "search", .Plain, .Submit)
     h.raw("</form>")
     post_form(mut h, if settled { "/threads/open" } else { "/threads/settle" })
-    if w.thread_rows(mut h, q.asked("project"), q.asked("bot"), q.asked("q"), settled, true) {
+    if w.thread_rows(mut h, q.asked("project"), q.asked("bot"), q.asked("q"), settled, true, q.workspace) {
         kit.button(mut h, "threads.apply", if settled { "Open again" } else { "Settle selected" }, "check", .Plain, .Submit)
     }
     h.raw("</form></div></div>")
@@ -115,11 +115,11 @@ pub fn post_form(mut h: http.HtmlBuf, url: str) {
     kit.open(mut h, "form", [("class", "form"), ("data-on:submit__prevent", "@post(${std.json.encode(url)}, {contentType: 'form'})")])
 }
 
-priv fn World.thread_rows(w: World, mut h: http.HtmlBuf, project: str, bot: str, search: str, settled: bool, bulk: bool) -> bool {
+priv fn World.thread_rows(w: World, mut h: http.HtmlBuf, project: str, bot: str, search: str, settled: bool, bulk: bool, workspace: str) -> bool {
     let rows: Vec<Thread> = []
     let term = std.text.lower(search.trim())
     w.threads.rows.for_each({ _, t =>
-        if t.settled == settled && (project.is_empty() || project == t.project) && (bot.is_empty() || bot == t.bot) && std.text.lower(t.title).contains(term) { rows.push(t.clone()) }
+        if t.workspace == workspace && t.settled == settled && (project.is_empty() || project == t.project) && (bot.is_empty() || bot == t.bot) && std.text.lower(t.title).contains(term) { rows.push(t.clone()) }
     })
     rows.sort_by({ a, b => if a.updated > b.updated { .Less } else if a.updated < b.updated { .Greater } else { .Equal } })
     for t in rows {
@@ -138,7 +138,8 @@ pub fn World.bulk_threads(mut w: World, q: Req) -> Reply needs { Change } {
     if !settle && q.at(1) != "open" { return .Missing }
     let changed = false
     for pair in q.sent {
-        if pair.0 == "thread" && w.threads.edit(pair.1, { mut t => t.settled = settle }) {
+        let here = match w.threads.find(pair.1) { .Some(t) => t.workspace == q.workspace, .None => false }
+        if pair.0 == "thread" && here && w.threads.edit(pair.1, { mut t => t.settled = settle }) {
             w.touch("head:${pair.1}")
             changed = true
         }

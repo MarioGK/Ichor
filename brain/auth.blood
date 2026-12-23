@@ -16,6 +16,11 @@ pub struct Config {
     pub terrascale_public: str = "https://terrascale.tech",
     /// The file with the age key for secrets. Empty: secrets cannot be stored.
     pub age_key: str = "",
+    /// Address and port of the accounts, their secret, the word that only Caddy knows, and the port before the first one.
+    pub accounts: str = "",
+    pub accounts_key: str = "",
+    pub door: str = "",
+    pub pool_base: u64 = 0,
 }
 
 /// A sign-in that has started. It is worth nothing after ten minutes.

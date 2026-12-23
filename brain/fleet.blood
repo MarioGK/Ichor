@@ -50,6 +50,8 @@ pub fn World.draw_fleet(w: World) -> http.SafeHtml needs { std.sys.Clock } {
 }
 
 pub fn World.fleet_act(mut w: World, q: Req) -> Reply needs { Change } {
+    // A server works for all workspaces, and whoever adds one gets their work.
+    if !w.in_all(q.user) { return .Say("Only people who may enter every workspace can change servers.") }
     if q.at(1) == "add" {
         let form = try { NewHost.read(q.sent)? } catch { kit.Wrong { message, .. } => return .Wrong { form: "host", message } }
         let token = "noe_${random_hex(24)}"

@@ -1,0 +1,152 @@
+/// Workspaces: nothing of one is seen in another. And the accounts of a workspace, up to the real page of each provider.
+///
+/// Nobody signs in here. The accounts are new and empty, so a link that is made and thrown away ends no sign-in of a
+/// person. The sign-ins that `World.sign_in` copies belong to the agents and are not touched.
+namespace journey
+
+pub fn workspaces_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
+    b.step("The first workspace has a project")?
+    b.enter(w)?
+    b.open("${w.origin}/p")?
+    b.fill("project.name", "Old harbor")?
+    b.fill("project.url", w.folder)?
+    b.click_for("project.save", .Page("/p/pr_"))?
+    let old = b.where()?
+
+    b.step("Rename the first workspace and make a second one")?
+    b.click_for("side.workspace", .Text("Manage workspaces"))?
+    b.look("workspace-menu")?
+    b.click_for("workspace.manage", .Page("/settings/workspaces"))?
+    b.fill("workspaces.name", "Home port")?
+    b.click_for("workspaces.rename", .Text("Home port"))?
+    b.see("Home port", "side.workspace")?
+    b.see("1 project")?
+    b.click_for("workspaces.new", .Text("Create workspace"))?
+    b.look("workspace-new")?
+    b.click_for("new-workspace.close", .Gone("Create workspace"))?
+    b.click_for("workspaces.new", .Text("Create workspace"))?
+    b.fill("workspace-new.name", " ")?
+    b.click_for("workspace-new.save", .Text("Name is needed."))?
+    b.fill("workspace-new.name", "Lighthouse")?
+    b.click_for("workspace-new.save", .Page("/settings/accounts"))?
+    b.see("Lighthouse", "side.workspace")?
+
+    b.step("The new workspace is empty")?
+    b.gone("Old harbor")?
+    b.open("${w.origin}/p")?
+    b.gone("Old harbor")?
+    b.click_for("palette.open", .Text("Find or open"))?
+    b.fill("palette.search", "harbor")?
+    b.wait_for("no match", "!document.querySelector('#matches').children.length")?
+    b.click_for("palette.close", .Gone("Find or open"))?
+    b.fill("project.name", "Lamp room")?
+    b.fill("project.url", w.folder)?
+    b.click_for("project.save", .Page("/p/pr_"))?
+    b.see("Lamp room", "side.project")?
+    let new = b.where()?
+
+    b.step("Preferences are separate")?
+    b.open("${w.origin}/settings")?
+    b.fill("settings.hour", "5")?
+    b.click_for("settings.save", .Text("Settings saved."))?
+
+    b.step("Switch, and follow a link into the other workspace")?
+    b.click_for("side.workspace", .Text("Manage workspaces"))?
+    b.pick("workspace.open", "Home port", .Text("What should happen?"))?
+    b.see("Home port", "side.workspace")?
+    b.see("Old harbor", "side.project")?
+    b.gone("Lamp room")?
+    b.open("${w.origin}/settings")?
+    if b.value("settings.hour")? == "5" { fail Fault.Wrong("The tidy hour of one workspace is also the one of the other") }
+    b.open(new)?
+    b.see("Lighthouse", "side.workspace")?
+    b.open(old)?
+    b.see("Home port", "side.workspace")?
+
+    b.step("Let a person into one workspace only")?
+    b.open("${w.origin}/settings/people")?
+    b.fill("settings.email", "keeper@example.com")?
+    b.click_for("settings.add", .Text("keeper@example.com"))?
+    b.pick("places.box", "all", .Any)?
+    b.click_for("places.save", .Text("Choose at least one workspace"))?
+    b.pick("places.box", b.words_of("document.querySelectorAll('[data-c=\"places.box\"]')[2].value")?, .Any)?
+    b.click_for("places.save", .Text("Saved."))?
+    b.look("people-places")?
+    b.open("${w.origin}/settings/people")?
+    b.wait_for("only the second workspace is chosen", "[...document.querySelectorAll('[data-c=\"places.box\"]')].map(e => e.checked).join() === 'false,false,true'")?
+
+    b.step("Archive the second workspace and use it again")?
+    b.open("${w.origin}/settings/workspaces")?
+    b.click_and_answer("workspaces.archive", true, .Text("Use again"))?
+    b.click_for("side.workspace", .Text("Manage workspaces"))?
+    b.gone("Lighthouse", "#workspace-list")?
+    b.press("Escape")?
+    b.allow_status(404)
+    b.open(new)?
+    b.see("in a workspace that you may not enter")?
+    b.step("Restore it and open it from its page")?
+    b.open("${w.origin}/settings/workspaces")?
+    b.click_for("workspaces.restore", .Gone("Use again"))?
+    b.look("workspaces")?
+    b.click_for("workspaces.open", .Text("What should happen?"))?
+    b.see("Lighthouse", "side.workspace")?
+
+    b.step("A provider that nobody signed in to says so where it is chosen")?
+    b.choose("composer.model", "antigravity/")?
+    b.see("Nobody has signed in to Antigravity in this workspace.")?
+    b.look("not-signed-in")?
+    b.click_for("accounts.go", .Page("/settings/accounts"))?
+
+    accounts_steps(mut b, mut w)?
+}
+
+priv fn accounts_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
+    b.step("The servers' own sign-ins belong to the first workspace")?
+    b.see("This workspace uses only the accounts above.")?
+    b.click_for("accounts.own", .Text("Do not use them"))?
+    b.click_for("accounts.own", .Text("Allow them here"))?
+    b.click_for("accounts.servers", .Page("/fleet"))?
+    b.open("${w.origin}/settings")?
+    b.click_for("settings.workspaces", .Page("/settings/workspaces"))?
+    b.click_for("settings.accounts", .Page("/settings/accounts"))?
+
+    b.step("A key for a service of OpenCode")?
+    w.vault()?
+    b.choose("accounts.service", "openrouter")?
+    b.fill("accounts.value", "abc")?
+    b.click_for("accounts.save-key", .Text("The value needs at least 4 characters."))?
+    b.fill("accounts.value", "journey-no-real-key")?
+    b.click_for("accounts.save-key", .Text("Key added just now"))?
+    b.look("accounts-key")?
+    let places = w.places_with("journey-no-real-key")?
+    if !places.is_empty() { fail Fault.Wrong("The key can be read in ${std.text.join(places, ", ")}") }
+    b.click_and_answer("accounts.drop-key", true, .Gone("Key added"))?
+
+    b.step("The accounts begin to answer")?
+    w.start_accounts()?
+    b.patience_ms = 30_000
+    b.gone("The accounts do not answer right now.")?
+
+    b.step("The link of each provider, and no further")?
+    let known = [("Claude", "https://claude.ai/"), ("Codex", "https://auth.openai.com/"), ("Antigravity", "https://accounts.google.com/")]
+    for (name, start) in known {
+        b.pick("accounts.start", "Sign in to $name", .Text("Open the sign-in page"))?
+        b.wait_for("the link of $name", "document.querySelector('[data-c=\"sign-in.open\"]')?.href.startsWith(${std.json.encode(start)})")?
+        b.look("account-${std.text.lower(name)}")?
+        // Codex and Antigravity stay in the middle: the next sign-in takes their place.
+        if name == "Claude" {
+            b.click("sign-in.open")?
+            b.click_for("sign-in.cancel", .Gone("Open the sign-in page"))?
+        }
+    }
+
+    b.step("A wrong address, and a refusal of the provider")?
+    b.fill("sign-in.address", "http://localhost:51121/oauth-callback?code=x&state=another")?
+    b.click_for("sign-in.send", .Text("This is not the address of this sign-in."))?
+    let state = b.words_of("new URL(document.querySelector('[data-c=\"sign-in.open\"]').href).searchParams.get('state')")?
+    b.fill("sign-in.address", "http://localhost:51121/oauth-callback?error=access_denied&state=$state")?
+    b.click_for("sign-in.send", .Text("Authentication failed"))?
+    b.look("account-refused")?
+    b.click_for("sign-in.retry", .Text("Open the sign-in page"))?
+    b.click_for("sign-in.cancel", .Gone("Open the sign-in page"))?
+}

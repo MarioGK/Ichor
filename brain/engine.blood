@@ -21,8 +21,12 @@ pub struct NewThread {
 }
 
 pub fn World.create_thread(mut w: World, n: NewThread) -> str needs { Change } {
-    let s = w.setting()
-    let provider = s.provider
+    let workspace = n.workspace.clone()
+    if w.threads.find(n.parent) is .Some(p) { workspace = p.workspace.clone() }
+    if w.projects.find(n.project) is .Some(p) { workspace = p.workspace.clone() }
+    if w.bots.find(n.bot) is .Some(b) { workspace = b.workspace.clone() }
+    let s = w.setting_in(workspace)
+    let provider = w.usual_provider(workspace)
     let model = s.model.clone()
     let effort = ""
     let host = ""
@@ -48,10 +52,6 @@ pub fn World.create_thread(mut w: World, n: NewThread) -> str needs { Change } {
     if !n.effort.is_empty() { effort = n.effort.clone() }
     let id = new_id("th")
     let at = now()
-    let workspace = n.workspace.clone()
-    if w.threads.find(n.parent) is .Some(p) { workspace = p.workspace.clone() }
-    if w.projects.find(n.project) is .Some(p) { workspace = p.workspace.clone() }
-    if w.bots.find(n.bot) is .Some(b) { workspace = b.workspace.clone() }
     w.threads.put(Thread {
         id: id.clone(), workspace, title: if n.title.is_empty() { "New thread" } else { n.title.clone() }, named: !n.title.is_empty(),
         bot: n.bot.clone(), agent: n.agent.clone(), project: n.project.clone(), parent: n.parent.clone(),
@@ -119,11 +119,12 @@ pub fn World.dispatch(mut w: World) needs { Change } {
         if turn.state != .Queued || turn.not_before > at { continue }
         let .Some(t) = w.threads.rows.get_cloned(turn.thread) else { continue }
         if w.bots.find(t.bot) is .Some(b) { if b.paused && t.agent.is_empty() { continue } }
+        if !w.is_open(t.workspace) { continue }
         let .Some(host) = w.pick_host(t) else { continue }
         // Pinned folders and mission workers also respect a server pause.
         let .Some(server) = w.hosts.find(host) else { continue }
         if server.paused { continue }
-        if w.preparing(t, host) { continue }
+        if !w.has_account(t, host) || w.preparing(t, host) { continue }
         w.send_turn(turn, t, host)
     }
 }
@@ -131,7 +132,10 @@ pub fn World.dispatch(mut w: World) needs { Change } {
 /// The server for a thread. A folder stays where it is. A new one goes to the worker with the most room.
 pub fn World.pick_host(w: World, t: Thread) -> Option<str> needs { std.sys.Clock } {
     if !t.host.is_empty() {
-        return if w.online(t.host) { .Some(t.host.clone()) } else { .None }
+        if !w.online(t.host) { return .None }
+        // The first workspace also asks a server that seems signed out: its program knows better, and says what is wrong.
+        if !t.workspace.is_empty() { if w.hosts.find(t.host) is .Some(h) { if !w.offers_provider(h, t.workspace, t.provider) { return .None } } }
+        return .Some(t.host.clone())
     }
     if w.mission_host(t) is .Some(h) { return if w.online(h) { .Some(h) } else { .None } }
     let role: wire.Role = if t.agent.is_empty() && !t.bot.is_empty() { .Bots } else { .Workers }
@@ -139,9 +143,7 @@ pub fn World.pick_host(w: World, t: Thread) -> Option<str> needs { std.sys.Clock
     let best_room: u64 = 0
     for h in w.hosts.rows.values() {
         if h.role != role || h.paused || !w.online(h.id) { continue }
-        let can = false
-        for o in h.offers { if o.provider == t.provider && o.signed_in { can = true } }
-        if !can { continue }
+        if !w.offers_provider(h, t.workspace, t.provider) { continue }
         let load = w.loads.get_cloned(h.id) ?? wire.Load { cpu: 0, memory: 0, memory_total: 1, disk_free: 0, turns: 0 }
         if h.limit > 0 && load.turns >= h.limit { continue }
         // Free memory in percent, less when the processors are busy or turns run there.
@@ -166,15 +168,19 @@ priv fn World.send_turn(mut w: World, turn: Turn, t: Thread, host: str) needs { 
         if w.files.find(f) is .Some(x) { images.push(wire.Attachment { name: x.name.clone(), mime: x.mime.clone(), data: x.data.clone() }) }
     }
     let commit = if place is .Bot { .. } { "${t.title}\n\nThread: ${t.id}\nTurn: ${turn.id}" } else { "" }
+    let gate = w.goes_through(host, t.workspace, t.provider)
+    let google = if gate && t.provider == .Antigravity { w.google_for(t.workspace) } else { Option<PoolAccount>.None }
+    let (account, sign_in): (str, str) = match google { .Some(a) => (a.name.clone(), a.sign_in.clone()), .None => ("", "") }
     let _ = w.order(host, .Turn { turn: wire.Turn {
         id: turn.id.clone(), thread: t.id.clone(), place, provider: t.provider, model: t.model.clone(), effort: t.effort.clone(),
-        account: t.workspace.clone(), prompt: message.text.clone(), system: w.system_for(t), session: t.session.clone(), token: token.clone(),
+        account: t.workspace.clone(), gate, sign_in, prompt: message.text.clone(), system: w.system_for(t), session: t.session.clone(), token: token.clone(),
         secrets: w.secrets_for(t), images, commit,
     } })
     let _ = w.turns.edit(turn.id, { mut x =>
         x.state = .Sent
         x.host = host.clone()
         x.token = sha256(token)
+        x.account = account.clone()
     })
     let _ = w.threads.edit(t.id, { mut x =>
         x.host = host.clone()
@@ -346,7 +352,7 @@ pub fn World.end_turn(mut w: World, id: str, end: wire.End) needs { Change } {
     w.touch("turn:$id")
     w.after_turn(turn.thread, id)
     if retry {
-        w.retry_later(turn.thread, id, end.retry_at * 1000)
+        w.retry_later(turn.thread, id, w.next_try(turn, end.retry_at * 1000))
         return
     }
     if next is .Some(q) { w.start_turn(turn.thread, q.author, q.from, q.text, q.files) }
@@ -391,6 +397,7 @@ pub fn World.on_hello(mut w: World, host: str, hello: wire.Hello) needs { Change
         h.version = hello.version.clone()
         h.system = hello.system.clone()
         h.offers = hello.providers.clone()
+        h.gate = hello.gate
         h.seen = now()
     })
     let lost: Vec<str> = []
@@ -409,6 +416,7 @@ pub fn World.on_hello(mut w: World, host: str, hello: wire.Hello) needs { Change
     }
     w.touch("side")
     w.touch("fleet")
+    w.touch("accounts")
     w.dispatch()
 }
 

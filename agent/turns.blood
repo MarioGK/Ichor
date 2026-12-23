@@ -83,15 +83,18 @@ priv fn prepare_and_run(crew: Crew, me: u64, turn: wire.Turn) -> wire.End
     let folder = folder_of(crew.setup, turn.place)?
     let pictures = "${crew.setup.data}/images/${turn.id}"
     let images = write_images(pictures, turn.images)?
+    let told = turn.clone()
+    let google = gate_google(crew.setup, mut told)?
+    defer end_google(google)
     let env = crew.setup.env.clone()
     for s in turn.secrets {
         if is_env_name(s.name) && !s.value.contains("\0") { env = with_env(env, s.name, s.value) }
     }
     env = with_env(with_env(env, "NOE_BRAIN", crew.setup.brain), "NOE_TOKEN", turn.token)
-    let told = turn.clone()
+    env = gate_env(crew.setup, turn, env)?
     if turn.place is .Bot { .. } { told.system.push(own_words(folder.path)) }
     let end = run(Job {
-        turn: told, folder: folder.path.clone(), env, images, tools: [crew.setup.program.clone(), "tools"],
+        turn: told, folder: folder.path.clone(), env, images, google: google.clone(), models: if turn.gate { models_address(crew.setup) } else { "" }, tools: [crew.setup.program.clone(), "tools"],
     }, crew.turns.line(me))
     if !turn.images.is_empty() { let _ = try std.sys.Fs.remove_tree(pictures) }
     if !turn.commit.is_empty() && !folder.base.is_empty() { commit_turn(crew.setup, folder, turn, mut end) }

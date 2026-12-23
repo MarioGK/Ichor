@@ -32,6 +32,12 @@ pub struct World {
     priv brain: Option<Program> = Option.None,
     priv bots: Option<Program> = Option.None,
     priv workers: Option<Program> = Option.None,
+    priv accounts: Option<Program> = Option.None,
+    /// The secret and the port of the accounts, see `World.start_accounts`.
+    priv accounts_key: str,
+    priv accounts_port: u16 = 0,
+    /// The programs of the workspaces listen after this port.
+    priv pool_base: u64 = 0,
 }
 
 pub const PERSON: str = "us_journey"
@@ -51,6 +57,7 @@ pub fn World.plan(folder: str) -> World needs { std.sys.Env, std.sys.Random } {
         folder: folder.clone(), cookie: brain.random_hex(32), database: "test_${brain.random_hex(6)}",
         key_file: std.sys.Env.var_non_empty("NOE_TERRASCALE_KEY_FILE") ?? "$home/.config/noe/terrascale.header",
         bots_token: brain.random_hex(32), workers_token: brain.random_hex(32),
+        accounts_key: brain.random_hex(32),
     }
 }
 
@@ -272,10 +279,35 @@ pub fn World.start_brain(mut w: World) needs { Drive } fails { Fault } {
         env.retain({ e => !e.starts_with("PATH=") })
         env.push("PATH=${w.age_folder}:$path")
     }
+    if w.accounts_port == 0 {
+        w.accounts_port = free_port()?
+        w.pool_base = free_port()?.to_u64()
+    }
+    w.write("accounts.key", w.accounts_key)?
+    for line in ["NOE_ACCOUNTS=127.0.0.1:${w.accounts_port}", "NOE_ACCOUNTS_KEY_FILE=${w.folder}/accounts.key", "NOE_POOL_BASE=${w.pool_base}"] { env.push(line.clone()) }
     make_folder("${w.folder}/brain/data")?
     let brain = Program.start("The brain", here("out/journey/bin/noe-brain")?, [], move env, w.folder, "${w.folder}/brain.log")?
     let ready = try brain.wait_for_port(port.to_u16(), READY_MS)
     stop(std.mem.replace(mut w.brain, .Some(move brain)))
+    if ready is .Err(f) { fail Fault.Wrong(f.text()) }
+}
+
+/// Starts the accounts as beta does, with the same script: one CLIProxyAPI for each workspace. They begin empty, and
+/// nobody ever signs in here. `run.sh` puts the program where this looks.
+pub fn World.start_accounts(mut w: World) needs { Drive } fails { Fault } {
+    if on_stage() { fail Fault.Missing("A rehearsal on the real machines has no accounts") }
+    let program = std.sys.Fs.resolve("out/journey/tools/cli-proxy-api") catch { _ => fail Fault.Missing("CLIProxyAPI is not in out/journey/tools. journey/run.sh puts it there on Linux.") }
+    let home = std.sys.Env.var("HOME") ?? ""
+    let caddy = find_program("", ["caddy"], ["$home/.local/share/mise/installs/caddy/*/caddy"]) ?? fail Fault.Missing("Caddy is not installed.")
+    let env = w.env("accounts")?
+    for i in 0..env.len() { if env[i].starts_with("PATH=") { env[i] = "PATH=${std.path.parent(program) ?? ""}:${std.path.parent(caddy) ?? ""}:${env[i][5..]}" } }
+    for line in [
+        "NOE_DATA=${w.folder}/accounts/data", "NOE_RUN=${w.folder}/accounts/run", "NOE_ACCOUNTS_KEY_FILE=${w.folder}/accounts.key",
+        "NOE_PORT=${w.accounts_port}", "NOE_BRAIN=${w.origin}", "NOE_CADDYFILE=${here("deploy/accounts.Caddyfile")?}",
+    ] { env.push(line.clone()) }
+    let accounts = Program.start("The accounts", here("deploy/accounts.sh")?, [], move env, w.folder, "${w.folder}/accounts.log")?
+    let ready = try accounts.wait_for_port(w.accounts_port, READY_MS)
+    stop(std.mem.replace(mut w.accounts, .Some(move accounts)))
     if ready is .Err(f) { fail Fault.Wrong(f.text()) }
 }
 
@@ -439,7 +471,8 @@ priv fn stop(move p: Option<Program>) needs { std.sys.Process } {
 pub fn World.close(move w: World) -> Option<str> needs { Drive, http.HostLookup, std.sys.TlsRoots } {
     let key = w.key() ?? ""
     if on_stage() { let _ = try stage(["down"]) }
-    let World { workers, bots, brain, caddy, api, database, made, .. } = move w
+    let World { workers, bots, brain, caddy, accounts, api, database, made, .. } = move w
+    stop(move accounts)
     stop(move workers)
     stop(move bots)
     stop(move brain)

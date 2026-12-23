@@ -97,7 +97,7 @@ pub fn greeting(crew: Crew) -> wire.Hello needs { Outbox, std.sys.Env } {
     for t in Outbox.ended_turns() { if !turns.contains(t) { turns.push(t.clone()) } }
     let kind = match std.os.target() { .MacOs => "macOS", .Linux => "Linux", _ => "other" }
     let name = std.sys.Env.hostname() ?? "server"
-    wire.Hello { version: crew.setup.version.clone(), system: "$kind, $name", providers: crew.offers.with({ mut o => o.clone() }), turns }
+    wire.Hello { version: crew.setup.version.clone(), system: "$kind, $name", providers: crew.offers.with({ mut o => o.clone() }), turns, gate: true }
 }
 
 /// Bytes of the stream that are not a whole line yet, and the data of the event so far. The parser of `http` takes at

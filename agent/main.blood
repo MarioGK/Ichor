@@ -98,6 +98,7 @@ priv fn work(move setup: Setup, signals: std.sys.SignalWatcher)
     give_up_questions(setup)
     // Images of turns that ended with the last run of the agent.
     let _ = try std.sys.Fs.remove_tree("${setup.data}/images")
+    forget_google(setup)
     let found = offers()
     let crew = Crew {
         setup, turns: Desk.new<Note>(LONG_WORKERS), terminals: Desk.new<wire.Key>(LONG_WORKERS),

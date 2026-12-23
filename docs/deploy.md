@@ -1,15 +1,16 @@
 # Deploy Noe
 
-Beta, a Mac mini, runs Noe as three Linux containers with Apple's `container`. A push to `main` is live in under a
+Beta, a Mac mini, runs Noe as four Linux containers with Apple's `container`. A push to `main` is live in under a
 minute. Nothing else is needed: no image, no CI and no command.
 
 | Container | What it does | What it keeps |
 |---|---|---|
 | `noe-builder` | Looks at `main` every 4 seconds and builds both programs for a new commit | Volume `noe-build`: the checkout and the compiler's store |
 | `noe-brain` | Runs the brain, with Caddy in front of it and as its way to TerraScale | Volume `noe-brain`: the journal of writes that TerraScale does not have yet |
+| `noe-accounts` | Keeps the accounts of Claude, Codex and Antigravity, with one CLIProxyAPI for each workspace. Everything that a turn asks Claude or Codex goes through it | Volume `noe-accounts`: the sign-ins |
 | `noe-bots` | Runs the bot server: an agent with the provider programs. Models work here with full permission | Volume `noe-bots`: the repositories of the bots, their home folder and the sign-ins |
 
-They share only the folder `~/noe/releases`, which the brain and the bots can read and not write. The bots never see the
+The builder, the brain and the bots share only the folder `~/noe/releases`, which the last two can read and not write. The bots never see the
 secrets of the brain.
 
 ## What happens after a push
@@ -47,11 +48,15 @@ sense here: the other parts look into files of the programs.
 
 - `settings`: `NOE_ORIGIN`, `NOE_OWNER` (the email address of the TerraScale account that owns this Noe; without it only
   people on the list can enter), `NOE_LISTEN` (address and port for the proxy in front) and `NOE_BRAIN` (the same
-  place as an address for the bots, because containers cannot reach each other on macOS 15).
+  place as an address for the bots, because containers cannot reach each other on macOS 15). `NOE_ACCOUNTS` is the
+  address and port of the accounts, such as `10.10.10.106:18320`. Without it Noe has no accounts of its own, and every
+  server uses what it is signed in to itself.
 - `secrets/brain`: `terrascale` (the API key), `oauth` (`{"client_id":"...","client_secret":"..."}`), `age` (the
   identity that encrypts the secrets of Noe; keep a copy, without it they are lost) and
   `servers`: one line for each server that the brain knows from the start, such as `bots Bots TOKEN` or
   `workers Delta TOKEN`. More servers can be added on the page Servers.
+- `secrets/accounts`: `key`, 64 random hexadecimal digits (`openssl rand -hex 32`). The brain needs the same file as
+  `secrets/brain/accounts`. All keys between the brain and the accounts are made from it.
 - `secrets/bots`: `bots-token`, the token of the line with `bots`: 64 random hexadecimal digits. Optionally
   `env`, with keys for the providers. Claude Code uses the gateway of HomeLab: `ANTHROPIC_BASE_URL` and
   `ANTHROPIC_AUTH_TOKEN`.
@@ -60,15 +65,34 @@ Copy `deploy/` to `~/noe/image`, then:
 
 ```sh
 cd ~/noe/image
-for t in builder brain bots; do container build --platform linux/arm64 --target $t -t noe-$t -f Containerfile .; done
-for v in noe-build noe-brain noe-bots; do container volume create $v; done
+for t in builder accounts brain bots; do container build --platform linux/arm64 --target $t -t noe-$t -f Containerfile .; done
+for v in noe-build noe-accounts noe-brain noe-bots; do container volume create $v; done
 ./up.sh
 ```
 
 `./up.sh brain` replaces one container after a change in `deploy/`. The label `homelab.autostart=true` starts them after
 a restart of the Mac. The proxy on alpha sends `noe.mariogk.com` to `NOE_LISTEN`.
 
-Sign the other providers in on the page Servers.
+Then sign in on the page Settings, Accounts. A server can still be signed in itself on the page Servers.
+
+## Accounts
+
+`deploy/accounts.sh` asks the brain every two seconds which workspaces there are (`/agent/pools`) and runs one CLIProxyAPI
+for each. Its own process, folder, port and key are the simplest border that is certain: the program has no notion of a
+workspace, and any of its accounts serves any of its keys. One process takes about 80 MB.
+
+A turn never sees a key. Claude Code and Codex send their requests to `<brain>/model/v1` with the token of the turn, also
+from outside through the public address. Caddy in front of the brain asks it at `/agent/model` who that is, gets the port and
+the key of the right workspace, and sends the request there. So the brain carries no traffic, and a token is worth nothing
+when its turn is over. The proxy on alpha has to pass `/model/*` on without buffering and without a short time limit.
+
+- The brain signs in with version 8 of the management API. For Antigravity that matters: only there it uses the Google client
+  of `agy`, which can then renew the sign-in. A sign-in made in another way works for one hour in a turn.
+- `agy` cannot use another address, because the accounts do not speak its protocol. It gets the sign-in for the turn, in a
+  folder of the thread that only the agent can read, and the agent deletes it afterwards.
+- With an empty list of keys CLIProxyAPI answers everybody. The script therefore always writes one. Never remove it.
+- To update it, change the version and both checksums in `deploy/Containerfile` and `journey/run.sh`, then
+  `./up.sh accounts`. Turns that run at that moment lose their connection and try again.
 
 ## Install an agent
 

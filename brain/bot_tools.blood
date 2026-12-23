@@ -107,7 +107,7 @@ priv fn World.create_agent(mut w: World, by: Caller, a: CreateAgent) -> Result<s
     let bot = by.thread.bot.clone()
     if a.name.trim().is_empty() || a.instructions.trim().is_empty() { return .Err("An agent needs a name and instructions.") }
     if w.agent_named(bot, a.name) is .Some(old) { return .Err("There is already an agent named ${old.name} (${old.id}). Use it, or change it with change_agent.") }
-    let model = w.model_named(a.model)?
+    let model = w.model_named(a.model, by.thread.workspace)?
     let id = new_id("ag")
     w.agents.put(Agent {
         id: id.clone(), bot: bot.clone(), name: short(one_line(a.name.trim()), 60), instructions: a.instructions.trim().clone(),
@@ -124,7 +124,7 @@ priv fn World.change_agent(mut w: World, by: Caller, a: ChangeAgent) -> Result<s
     if !a.name.trim().is_empty() {
         if w.agent_named(bot, a.name) is .Some(other) { if other.id != old.id { return .Err("Another agent already has the name ${other.name}.") } }
     }
-    let model = w.model_named(a.model)?
+    let model = w.model_named(a.model, by.thread.workspace)?
     let _ = w.agents.edit(old.id, { mut x =>
         if !a.name.trim().is_empty() { x.name = short(one_line(a.name.trim()), 60) }
         if !a.instructions.trim().is_empty() { x.instructions = a.instructions.trim().clone() }
@@ -157,7 +157,7 @@ priv fn World.begin_mission(mut w: World, by: Caller, a: StartMission) -> Result
     if a.goal.trim().is_empty() { return .Err("The goal is empty.") }
     if w.mission_of(by.thread) is .Some(m) { return .Err(if by.thread.task.is_empty() { "This conversation already leads the mission ${m.title}. Add tasks to it instead." } else { "This conversation works on a task of the mission ${m.title}. Finish the task here." }) }
     let project = w.project_or_error(bot, a.project)?
-    if !a.checker.trim().is_empty() { let _ = w.model_named(a.checker)? }
+    if !a.checker.trim().is_empty() { let _ = w.model_named(a.checker, by.thread.workspace)? }
     let id = w.start_mission(bot, NewMission { goal: a.goal.trim().clone(), bot: bot.clone(), project, checker: a.checker.trim(), asked_in: by.thread.id.clone() })
     .Ok("The mission runs: [open it](/m/$id). Its report arrives here as a message. End your turn, or go on with something else.")
 }
@@ -316,10 +316,10 @@ priv fn World.project_or_error(w: World, bot: str, name: str) -> Result<str, str
 }
 
 /// "claude/haiku" as provider and model. Empty text is the default model.
-pub fn World.model_named(w: World, name: str) -> Result<(wire.Provider, str), str> {
+pub fn World.model_named(w: World, name: str, workspace: str) -> Result<(wire.Provider, str), str> {
     if name.trim().is_empty() { return .Ok((wire.Provider.Claude, "")) }
     let known: Vec<str> = []
-    for m in w.models() { if !m.0.is_empty() { known.push(m.0.clone()) } }
+    for m in w.models(workspace) { if !m.0.is_empty() { known.push(m.0.clone()) } }
     if split_model(name.trim()) is .Some(m) { if known.is_empty() || known.contains(name.trim()) { return .Ok(m) } }
     .Err("The model must be one of: ${std.text.join(known, ", ")}.")
 }

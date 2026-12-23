@@ -1,3 +1,21 @@
+// Two windows can show two workspaces. Each request says which one its page belongs to.
+const workspace = document.body.dataset.workspace
+if (workspace) {
+  const send = window.fetch
+  window.fetch = (address, options = {}) => {
+    const headers = new Headers(options.headers)
+    headers.set('X-Noe-Workspace', workspace)
+    return send(address, { ...options, headers })
+  }
+}
+
+// The menu with the workspaces is the one of the person who opens it.
+document.addEventListener('toggle', async e => {
+  if (e.target.id !== 'workspace-menu' || e.newState !== 'open') return
+  const answer = await fetch('/settings/workspaces/menu', { method: 'POST' })
+  if (answer.ok) document.querySelector('#workspace-list').outerHTML = await answer.text()
+}, true)
+
 // Sizes the frames of agent pages. A frame only says how tall its page is, and only its own height changes.
 addEventListener('message', (event) => {
   // A sandboxed frame has no origin. Anything else is not one of ours.

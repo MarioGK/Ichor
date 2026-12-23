@@ -49,6 +49,7 @@ pub layer Web(world: std.sync.Shared<std.sync.Mutex<World>>, config: Config): ht
         match first {
             "web" => return .Reply(asset(config, second))
             "_noe" => return .Reply(health(world, config, second))
+            "agent" if second == "pools" || second == "model" => return .Reply(accounts_call(world, config, req, second))
             "agent" => return agent_call(world, lives, meta, req, second)
             "auth" => if second != "logout" {
                 let own = http.Cookie.get(req.header("cookie") ?? "", config.cookie("noe_login")) ?? ""
@@ -58,26 +59,24 @@ pub layer Web(world: std.sync.Shared<std.sync.Mutex<World>>, config: Config): ht
         }
         let cookie = http.Cookie.get(req.header("cookie") ?? "", config.cookie("noe_session")) ?? ""
         let user = ""
-        let workspace = ""
-        world.with_mutex { mut w =>
-            user = w.who(cookie) ?? ""
-            workspace = match w.sessions.find(sha256(cookie)) { .Some(s) => s.workspace.clone(), .None => "" }
-        }
+        world.with_mutex { mut w => user = w.who(cookie) ?? "" }
         if user.is_empty() {
             if meta.route_id == POST || first == "live" { return .Reply(http.Response.status(401)) }
             return .Reply(http.Response.html(401, login_page("")))
         }
         if first == "live" {
             let topics: Vec<str> = []
-            // Orders for agents travel on the same hub, so a browser must not listen to them.
-            for q in query { if q.0 == "on" && !q.1.starts_with("host:") && (!q.1.starts_with("screen:") || q.1.starts_with("screen:${sha256(user)}:")) { topics.push(q.1.clone()) } }
-            world.with_mutex { mut w => for t in topics { for part in w.parts_of(t) { w.touch(part) } } }
+            for q in query { if q.0 == "on" { topics.push(q.1.clone()) } }
+            world.with_mutex { mut w =>
+                topics = topics.filter { t => w.may_hear(user, t) }
+                for t in topics { for part in w.parts_of(t) { let _ = w.dirty.insert(part.clone()) } }
+            }
             cut_off(world, lives)
             let live = Live { conn: meta.conn_id, topics, session: sha256(cookie) }
             lives.with { mut l => l.insert(meta.conn_id.raw(), live.clone()) }
             return .Sse { head: http.ResponseHead.sse(), config: http.SseConfig { heartbeat_ms: 15_000, max_queue_bytes: 8_388_608 } }
         }
-        let q = Req { user, workspace, path: parts, query, sent: [] }
+        let q = Req { user, session: sha256(cookie), path: parts, query, sent: [] }
         if meta.route_id == POST {
             // A page of somebody else must not be able to press buttons here.
             if (req.header("origin") ?? "") != config.origin { return .Reply(http.Response.status(403)) }
@@ -87,6 +86,11 @@ pub layer Web(world: std.sync.Shared<std.sync.Mutex<World>>, config: Config): ht
                 let gone = http.Cookie.format(config.cookie("noe_session"), "", config.cookie_options(0)) ?? ""
                 return .Reply(answer(.Go("/")).with_header("Set-Cookie", gone))
             }
+        }
+        let fine = false
+        world.with_mutex { mut w => fine = w.settle_workspace(mut q, req.header("x-noe-workspace") ?? "", meta.route_id != POST) }
+        if !fine { return .Reply(if meta.route_id == POST { http.Response.status(404) } else { http.Response.html(404, login_page("There is nothing at this address, or it is in a workspace that you may not enter.")) }) }
+        if meta.route_id == POST {
             if (req.header("content-type") ?? "").starts_with("application/x-www-form-urlencoded") {
                 q.sent = http.Form.parse(std.bytes.to_str(req.body_bytes()) ?? "")
             }
@@ -122,7 +126,7 @@ pub layer Web(world: std.sync.Shared<std.sync.Mutex<World>>, config: Config): ht
                 let _ = w.threads.edit(second, { mut t => t.unread = false })
                 w.touch("side")
             }
-            if w.page(q) is .Some(p) { page = .Some(w.shell(p)) }
+            if w.page(q) is .Some(p) { page = .Some(w.shell(p, q.workspace)) }
         }
         match page {
             .Some(html) => .Reply(http.Response.html(200, html))
@@ -161,7 +165,7 @@ priv fn cut_off(world: std.sync.Shared<std.sync.Mutex<World>>, lives: std.sync.M
     let gone: Vec<http.ConnId> = []
     world.with_mutex { mut w =>
         for x in all {
-            let good = if x.host.is_empty() { w.person_of(x.session).is_some() } else { w.hosts.has(x.host) }
+            let good = if x.host.is_empty() { match w.person_of(x.session) { .Some(user) => !x.topics.any({ t => !w.may_hear(user, t) }), .None => false } } else { w.hosts.has(x.host) }
             if !good { gone.push(x.conn) }
         }
     }

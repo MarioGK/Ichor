@@ -18,7 +18,7 @@ pub fn images_from(sent: Vec<(str, str)>) -> Option<Vec<File>> needs { std.sys.R
 
 pub fn World.keep_images(mut w: World, q: Req) -> Vec<str> needs { store.Db } {
     let ids: Vec<str> = []
-    for f in q.images { ids.push(f.id.clone()); w.files.put(f.clone()) }
+    for f in q.images { ids.push(f.id.clone()); w.files.put(File { workspace: q.workspace.clone(), ..f.clone() }) }
     ids
 }
 

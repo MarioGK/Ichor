@@ -12,6 +12,7 @@ fn Live.codex_command(mut l: Live, job: Job) -> std.sys.Command {
         cmd.args.push("-c")
         cmd.args.push("mcp_servers.noe.env_vars=[\"NOE_BRAIN\",\"NOE_TOKEN\"]")
     }
+    if !job.models.is_empty() { cmd.args.append_move(gate_codex(job.models)) }
     l.rpc(1, "initialize", r#"{"clientInfo":{"name":"noe","title":"Noe","version":"1"}} "#)
     cmd
 }
@@ -75,6 +76,7 @@ fn Live.codex_event(mut l: Live, job: Job, v: std.json.Value) needs { Report, st
                 let args = "{\"approvalPolicy\":\"never\",\"sandbox\":\"danger-full-access\",\"cwd\":${quoted(job.folder)}"
                 if t.system != "" { args.push(",\"developerInstructions\":${quoted(t.system)}") }
                 if t.model != "" { args.push(",\"model\":${quoted(t.model)}") }
+                if !job.models.is_empty() { args.push(",\"modelProvider\":\"noe\"") }
                 if t.session == "" { l.rpc(2, "thread/start", "$args}") }
                 else { l.rpc(2, "thread/resume", "$args,\"threadId\":${quoted(t.session)}}") }
             }

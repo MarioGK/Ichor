@@ -18,6 +18,7 @@ clean up: the database stays until a later run deletes it.
 | Caddy, `blood`, `git` | `PATH` |
 | `age` and `age-keygen` | `PATH`. Without them the steps with secrets are reported as missing |
 | The TerraScale key | `~/.config/noe/terrascale.header` |
+| CLIProxyAPI | `run.sh` fetches the pinned version on Linux. Without it the steps with accounts are reported as missing |
 | Sign-ins of the providers | Your home folder. They are only read, and the copy has no refresh token |
 
 `NOE_SKIP_MODELS=1` runs without models. Steps that need one are then reported as missing.
@@ -50,6 +51,8 @@ A step ends when the next one starts. If it fails, the rest of the feature is le
 - `allow_status(404)` permits one status that a step causes on purpose.
 - `w.model(.Claude)?` gives the cheap model of a provider, or reports the step as missing.
 - `w.restart_brain()?` restarts the brain on the same port. `w.stop_brain()?` leaves it off until `w.start_brain()?`.
+- `w.start_accounts()?` starts the accounts with the script that beta uses. They are empty and stay empty: a step goes to the
+  link of a provider and no further.
 - `w.places_with(text)?` finds a text in the log, the journal and the database, for what must never be there.
 
 ## What fails

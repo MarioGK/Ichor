@@ -17,6 +17,11 @@ pub fn World.open_asks(w: World, thread: str) -> Vec<Ask> {
     out
 }
 
+/// The open questions of a workspace.
+pub fn World.asks_in(w: World, workspace: str) -> Vec<Ask> {
+    w.open_asks("").filter { a => match w.threads.find(a.thread) { .Some(t) => t.workspace == workspace, .None => workspace.is_empty() } }
+}
+
 /// A thread with an open question needs a person, once nothing runs in it.
 pub fn World.show_asking(mut w: World, thread: str) needs { Change } {
     let .Some(t) = w.threads.rows.get_cloned(thread) else { return }
@@ -138,9 +143,9 @@ pub fn World.draw_asks(w: World, thread: str) -> http.SafeHtml {
     h.finish()
 }
 
-pub fn World.draw_asklist(w: World) -> http.SafeHtml {
+pub fn World.draw_asklist(w: World, workspace: str) -> http.SafeHtml {
     let h = http.HtmlBuf.new()
-    let asks = w.open_asks("")
+    let asks = w.asks_in(workspace)
     kit.open(mut h, "div", [("id", "asklist"), ("class", "stack")])
     if asks.is_empty() { kit.empty(mut h, "Nothing needs you", "When a model cannot go on without you, its question is listed here.") }
     for a in asks { w.ask_card(mut h, a, true) }
@@ -148,12 +153,12 @@ pub fn World.draw_asklist(w: World) -> http.SafeHtml {
     h.finish()
 }
 
-pub fn World.asks_page(w: World) -> Page {
+pub fn World.asks_page(w: World, q: Req) -> Page {
     let h = http.HtmlBuf.new()
     bar(mut h, "Questions")
     kit.end(mut h)
     h.raw("<div class=\"scroll\"><div class=\"wrap\">")
-    h.safe(w.draw_asklist())
+    h.safe(w.draw_asklist(q.workspace))
     kit.end(mut h)
     kit.end(mut h)
     Page { title: "Questions", on: ["asks"], main: h.finish() }
@@ -181,8 +186,8 @@ pub fn World.asks_act(mut w: World, q: Req) -> Reply needs { Change } {
             let problem = value_problem(q)
             if !problem.is_empty() { return .Wrong { form: "ask-$id", message: problem } }
             let bot = q.field("bot")
-            if !bot.is_empty() && !w.bots.has(bot) { return .Wrong { form: "ask-$id", message: "There is no bot like that." } }
-            w.keep_secret(a.secret, bot, short(a.question, 120), q.field("value"), q.field("sealed"))
+            if !bot.is_empty() && !w.fits(q, bot, "") { return .Wrong { form: "ask-$id", message: "There is no bot like that." } }
+            w.keep_secret(a.secret, bot, short(a.question, 120), q.field("value"), q.field("sealed"), q.workspace)
             a.answer = "set"
             a.answered = now()
             w.asks.put(a.clone())

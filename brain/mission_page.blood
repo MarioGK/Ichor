@@ -42,20 +42,19 @@ priv fn World.open_ask_of(w: World, m: Mission) -> str {
 pub fn World.mission_page(w: World, q: Req) -> Option<Page> needs { std.sys.Clock } {
     match q.at(1) {
         "" => .Some(w.missions_page(q))
-        "playbooks" => if q.at(2).is_empty() { .Some(w.playbooks_page()) } else { w.playbook_page(q.at(2)) }
+        "playbooks" => if q.at(2).is_empty() { .Some(w.playbooks_page(q)) } else { w.playbook_page(q.at(2)) }
         _ => w.one_mission_page(q)
     }
 }
 
 /// The names of the parts that belong to a topic.
 pub fn World.mission_parts(w: World, topic: str) -> Vec<str> {
-    if topic == "missions" || topic.starts_with("mtask:") { return [topic.clone()] }
+    if topic.starts_with("mtask:") { return [topic.clone()] }
     for kind in ["mhead:", "mmap:", "mlist:", "mtime:", "mthreads:"] { if topic.starts_with(kind) { return [topic.clone()] } }
     []
 }
 
 pub fn World.draw_mission_part(w: World, kind: str, id: str) -> Option<Drawn> needs { std.sys.Clock } {
-    if kind == "missions" { return .Some(Drawn { topic: "missions", html: w.draw_missions() }) }
     if kind == "mtask" { return .Some(Drawn { topic: "mtask:$id", html: w.draw_task(w.tasks.rows.get_cloned(id)?) }) }
     if !kind.starts_with("m") { return .None }
     let m = w.missions.rows.get_cloned(id)?
@@ -79,38 +78,42 @@ priv fn World.missions_page(w: World, q: Req) -> Page needs { std.sys.Clock } {
         ("class", "composer"), ("id", "new-mission"),
         ("data-on:submit__prevent", "@post('/m', {contentType: 'form'})"),
     ])
-    let book = w.playbooks.rows.get_cloned(q.asked("playbook"))
+    let book = if w.fits(q, "", "", q.asked("playbook")) { w.playbooks.rows.get_cloned(q.asked("playbook")) } else { Option<Playbook>.None }
     let hint = "What should happen? Write it as messy as you like."
     kit.elem(mut h, "textarea", [
         ("name", "goal"), ("data-c", "missions.goal"), ("rows", "3"), ("placeholder", hint.clone()), ("aria-label", hint), ("required", ""), ("autofocus", ""),
         ("data-on:keydown", "evt.key === 'Enter' && !evt.shiftKey && !evt.isComposing && matchMedia('(pointer: fine)').matches && (evt.preventDefault(), evt.target.form.requestSubmit())"),
     ], "")
+    w.sign_in_notes(mut h, q.workspace)
     kit.div(mut h, "composer-foot")
     if book is .Some(p) {
         kit.open(mut h, "input", [("type", "hidden"), ("name", "playbook"), ("value", p.id.clone())])
         kit.badge(mut h, .Idle, "Playbook: ${short(p.name, 40)}")
     }
     let who: Vec<(str, str)> = [("", "No bot")]
-    w.bots.rows.for_each({ id, b => if !b.archived { who.push((id.clone(), b.name.clone())) } })
+    w.bots.rows.for_each({ id, b => if !b.archived && b.workspace == q.workspace { who.push((id.clone(), b.name.clone())) } })
     select(mut h, "missions.bot", "bot", "Bot that leads", who, q.asked("bot"))
     let places: Vec<(str, str)> = [("", "No project")]
-    w.projects.rows.for_each({ id, p => if !p.archived { places.push((id.clone(), p.name.clone())) } })
+    w.projects.rows.for_each({ id, p => if !p.archived && p.workspace == q.workspace { places.push((id.clone(), p.name.clone())) } })
     select(mut h, "missions.project", "project", "Project", places, "")
-    let models = w.models()
-    select(mut h, "missions.model", "model", "Model", models, "")
+    let models = w.models(q.workspace)
+    let missing = w.models_to_sign_in(q.workspace)
+    let lead = models.clone()
+    for x in missing { lead.push(x.clone()) }
+    select(mut h, "missions.model", "model", "Model", lead, "")
     if models.len() > 0 { models[0] = ("", "Other model checks") }
     select(mut h, "missions.checker", "checker", "Checked by", models, "")
     h.raw("<span class=\"grow\"></span>")
     kit.button(mut h, "missions.start", "Start", "send", .Main, .Submit)
     kit.end(mut h)
     kit.close(mut h, "form")
-    h.safe(w.draw_missions())
+    h.safe(w.draw_missions(q.workspace))
     kit.end(mut h)
     kit.end(mut h)
     Page { title: "Missions", on: ["missions"], main: h.finish() }
 }
 
-priv fn World.draw_missions(w: World) -> http.SafeHtml needs { std.sys.Clock } {
+pub fn World.draw_missions(w: World, workspace: str) -> http.SafeHtml needs { std.sys.Clock } {
     let h = http.HtmlBuf.with_capacity(16_384)
     kit.open(mut h, "div", [("id", "missions"), ("class", "stack missions")])
     let you: Vec<Mission> = []
@@ -120,6 +123,7 @@ priv fn World.draw_missions(w: World) -> http.SafeHtml needs { std.sys.Clock } {
     ids.reverse()
     for id in ids {
         let .Some(m) = w.missions.rows.get_cloned(id) else { continue }
+        if m.workspace != workspace { continue }
         if m.state == .Done || m.state == .Dropped {
             over.push(m)
             continue
@@ -189,10 +193,10 @@ pub fn World.draw_missions_of(w: World, mut h: http.HtmlBuf, bot: str) {
 }
 
 /// The open missions, for the list on the left.
-pub fn World.draw_side_missions(w: World, mut h: http.HtmlBuf) {
+pub fn World.draw_side_missions(w: World, mut h: http.HtmlBuf, workspace: str) {
     let some = false
     w.missions.rows.for_each({ _, m =>
-        if m.state != .Done && m.state != .Dropped {
+        if m.workspace == workspace && m.state != .Done && m.state != .Dropped {
             if !some { kit.say(mut h, "side-title", "Missions") }
             some = true
             w.mission_line(mut h, "side.mission", "row", m)
@@ -613,11 +617,11 @@ priv fn World.task_form(w: World, mut h: http.HtmlBuf, m: Mission, control: str,
     for f in EditTask.fields(value) { kit.input(mut h, control, f) }
     let owners: Vec<(str, str)> = [("", "A worker"), ("you", "You")]
     w.agents.rows.for_each({ id, a => if !a.archived && !m.bot.is_empty() && a.bot == m.bot { owners.push((id.clone(), a.name.clone())) } })
-    w.bots.rows.for_each({ id, b => if !b.archived { owners.push((id.clone(), "${b.name} (bot)")) } })
+    w.bots.rows.for_each({ id, b => if !b.archived && b.workspace == m.workspace { owners.push((id.clone(), "${b.name} (bot)")) } })
     h.raw("<label class=\"field\"><span class=\"label\">Who</span>")
     select(mut h, "$control.who", "who", "Who", owners, who)
     h.raw("</label><label class=\"field\"><span class=\"label\">Model</span>")
-    let models = w.models()
+    let models = w.models(m.workspace)
     if models.len() > 0 { models[0] = ("", "The same as the owner") }
     let known = false
     for x in models { if x.0 == model { known = true } }
@@ -651,7 +655,7 @@ priv fn World.take_dialog(w: World, mut h: http.HtmlBuf, m: Mission) {
     let leads: Set<str> = Set.new()
     w.missions.rows.for_each({ _, x => let _ = leads.insert(x.thread.clone()) })
     let free: Vec<(str, str)> = []
-    w.threads.rows.for_each({ id, t => if t.task.is_empty() && !t.settled && !leads.contains(id) { free.push((id.clone(), t.title.clone())) } })
+    w.threads.rows.for_each({ id, t => if t.workspace == m.workspace && t.task.is_empty() && !t.settled && !leads.contains(id) { free.push((id.clone(), t.title.clone())) } })
     free.reverse()
     free.truncate(100)
     if free.is_empty() {
@@ -678,7 +682,11 @@ pub fn World.mission_act(mut w: World, q: Req) -> Reply needs { Change } {
     let id = q.at(1)
     if id.is_empty() {
         if q.field("goal").trim().is_empty() { return .Say("Write what should happen first.") }
+        let unsigned = unsigned_choice(q.field("model"))
+        if !unsigned.is_empty() { return .Say(unsigned) }
+        if !w.fits(q, q.field("bot"), q.field("project"), q.field("playbook")) { return .Missing }
         let made = w.start_mission(q.user, NewMission {
+            workspace: q.workspace.clone(),
             goal: q.field("goal").trim(), bot: q.field("bot"), project: q.field("project"), playbook: q.field("playbook"),
             model: q.field("model"), checker: q.field("checker"),
         })
@@ -827,17 +835,18 @@ pub struct EditStep {
     @kit.Form(label: "Who", hint: "Empty is a worker. Otherwise you, or the name of an agent or bot.") pub role: str = "",
 }
 
-priv fn World.playbooks_page(w: World) -> Page needs { std.sys.Clock } {
+priv fn World.playbooks_page(w: World, q: Req) -> Page needs { std.sys.Clock } {
     let h = http.HtmlBuf.new()
     bar(mut h, "Playbooks")
     kit.button(mut h, "playbooks.back", "Missions", "map", .Plain, .Go("/m"))
     kit.end(mut h)
     h.raw("<div class=\"scroll\"><div class=\"wrap\">")
-    if w.playbooks.len() == 0 { kit.empty(mut h, "No playbooks yet", "Open a mission that is done and save it as a playbook. The next one like it starts with a plan that worked.") }
+    if !w.playbooks.rows.values().any({ p => p.workspace == q.workspace }) { kit.empty(mut h, "No playbooks yet", "Open a mission that is done and save it as a playbook. The next one like it starts with a plan that worked.") }
     let ids = w.playbooks.rows.keys()
     ids.reverse()
     for id in ids {
         let .Some(p) = w.playbooks.find(id) else { continue }
+        if p.workspace != q.workspace { continue }
         kit.div(mut h, "card")
         kit.div(mut h, "line")
         kit.elem(mut h, "h3", [("class", "grow")], p.name)

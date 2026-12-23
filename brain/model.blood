@@ -15,7 +15,19 @@ pub struct Session { pub id: str, pub user: str = "", pub until: u64 = 0, pub wo
 /// id in every other document, so nothing had to move when workspaces came.
 @derive(std.Json, store.Doc)
 @store.Doc(name: "workspaces")
-pub struct Workspace { pub id: str, pub name: str = "", pub created: u64 = 0, pub archived: bool = false }
+pub struct Workspace {
+    /// `first` for the first one, because a document needs an id.
+    pub id: str,
+    pub name: str = "",
+    pub created: u64 = 0,
+    pub archived: bool = false,
+    /// The number of its program for accounts, see `pools.blood`. 0 is none yet.
+    pub pool: u64 = 0,
+    /// What its own accounts can run, as it was heard last.
+    pub offers: Vec<wire.Offer> = [],
+    /// Whether it may also use the sign-ins of the servers. The first workspace always may.
+    pub own: bool = false,
+}
 
 /// A machine that runs an agent.
 @derive(std.Json, store.Doc)
@@ -35,6 +47,8 @@ pub struct Host {
     pub seen: u64 = 0,
     /// The highest event number the brain has kept.
     pub kept: u64 = 0,
+    /// Its agent can use the accounts of Noe.
+    pub gate: bool = false,
 }
 
 @derive(std.Json, store.Doc)
@@ -177,6 +191,8 @@ pub struct Turn {
     pub files: Vec<str> = [],
     /// When it may start, for a turn that waits for a quota.
     pub not_before: u64 = 0,
+    /// The account of Antigravity that it got.
+    pub account: str = "",
 }
 
 /// Who wrote an item.
@@ -209,7 +225,7 @@ pub struct Item {
 /// A file that a person sent, as base64.
 @derive(std.Json, store.Doc)
 @store.Doc(name: "files")
-pub struct File { pub id: str, pub name: str = "", pub mime: str = "", pub data: str = "", pub at: u64 = 0 }
+pub struct File { pub id: str, pub workspace: str = "", pub name: str = "", pub mime: str = "", pub data: str = "", pub at: u64 = 0 }
 
 /// A question that a model asked. The thread or task goes on when it is answered.
 @derive(std.Json, store.Doc)
@@ -239,6 +255,8 @@ pub struct Secret {
     pub value: str = "",
     pub bot: str = "",
     pub at: u64 = 0,
+    /// The service of OpenCode that this is the key of. Only turns of OpenCode get it.
+    pub service: str = "",
     /// The last threads that got it, newest first.
     pub uses: Vec<str> = [],
 }
@@ -421,13 +439,20 @@ pub struct Review {
     pub accepted: Vec<str> = [],
 }
 
-/// Settings of this Noe. The only document has the id `noe`.
+/// The workspaces that a person may enter, by email address.
+@derive(std.Json, std.Eq)
+pub struct Limit { pub email: str, pub workspaces: Vec<str> = [] }
+
+/// Settings. The document `noe` has who may enter, and the preferences of the first workspace. Every other workspace has
+/// a document with its own id for its preferences.
 @derive(std.Json, store.Doc)
 @store.Doc(name: "settings")
 pub struct Settings {
     pub id: str,
     /// People who may sign in, by email address.
     pub allowed: Vec<str> = [],
+    /// People who may enter only some workspaces. Everybody else on the list may enter all.
+    pub limits: Vec<Limit> = [],
     pub provider: wire.Provider = wire.Provider.Claude,
     pub model: str = "",
     /// Hour of the night in which bots tidy their memory, in `zone`.

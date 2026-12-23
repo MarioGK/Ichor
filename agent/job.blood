@@ -12,6 +12,9 @@ pub struct Job {
     pub images: Vec<str> = [],
     /// Command that starts the MCP server with the tools of Noe over stdin and stdout.
     pub tools: Vec<str> = [],
+    /// Where requests to models go when the turn uses the accounts of Noe, and the folder of Antigravity for them.
+    pub models: str = "",
+    pub google: str = "",
 }
 
 /// What reaches a turn while it runs.

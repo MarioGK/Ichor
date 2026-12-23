@@ -4,21 +4,21 @@ namespace brain
 pub fn page_head(mut h: http.HtmlBuf, title: str) {
     h.raw("<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1,viewport-fit=cover\"><meta name=\"theme-color\" content=\"#000\"><title>")
     h.text(title)
-    h.raw("</title><link rel=\"icon\" href=\"/web/icon.svg\"><link rel=\"stylesheet\" href=\"/web/noe.css\"><link rel=\"stylesheet\" href=\"/web/content.css\"><link rel=\"stylesheet\" href=\"/web/work.css\"><link rel=\"stylesheet\" href=\"/web/thread.css\"><link rel=\"stylesheet\" href=\"/web/bots.css\"><link rel=\"stylesheet\" href=\"/web/missions.css\"><link rel=\"stylesheet\" href=\"/web/care.css\"><script type=\"module\" src=\"/web/datastar.js\"></script><script defer src=\"/web/noe.js\"></script></head>")
+    h.raw("</title><link rel=\"icon\" href=\"/web/icon.svg\"><link rel=\"stylesheet\" href=\"/web/noe.css\"><link rel=\"stylesheet\" href=\"/web/content.css\"><link rel=\"stylesheet\" href=\"/web/work.css\"><link rel=\"stylesheet\" href=\"/web/thread.css\"><link rel=\"stylesheet\" href=\"/web/bots.css\"><link rel=\"stylesheet\" href=\"/web/missions.css\"><link rel=\"stylesheet\" href=\"/web/care.css\"><link rel=\"stylesheet\" href=\"/web/workspaces.css\"><script type=\"module\" src=\"/web/datastar.js\"></script><script defer src=\"/web/noe.js\"></script></head>")
 }
 
-pub fn World.shell(w: World, p: Page) -> http.SafeHtml needs { std.sys.Clock } {
+pub fn World.shell(w: World, p: Page, workspace: str) -> http.SafeHtml needs { std.sys.Clock } {
     let h = http.HtmlBuf.with_capacity(65_536)
     page_head(mut h, if p.title.is_empty() { "Noe" } else { "${p.title} · Noe" })
-    let live = "/live?on=side"
-    for t in p.on { live.push("&on=$t") }
-    kit.open(mut h, "body", [("data-init", "@get('$live', {openWhenHidden: true})"), ("data-signals", if p.panel.is_some() { "{side: false, panel: true}" } else { "{side: false, panel: false}" })])
+    let live = "/live?on=${topic_in("side", workspace)}"
+    for t in p.on { live.push("&on=${topic_in(t, workspace)}") }
+    kit.open(mut h, "body", [("data-workspace", workspace_key(workspace)), ("data-init", "@get('$live', {openWhenHidden: true})"), ("data-signals", if p.panel.is_some() { "{side: false, panel: true}" } else { "{side: false, panel: false}" })])
     kit.open(mut h, "div", [
         ("class", if p.panel.is_some() { "app wide" } else { "app" }),
         ("data-class", "{'side-open': $$side, 'panel-open': $$panel}"),
     ])
-    w.palette(mut h)
-    h.safe(w.draw_side())
+    w.palette(mut h, workspace)
+    h.safe(w.draw_side(workspace))
     kit.open(mut h, "main", [("class", "main"), ("data-on:click", "$$side = false")])
     h.safe(p.main)
     kit.close(mut h, "main")
@@ -54,18 +54,18 @@ pub fn word_of(t: Thread) -> str {
     }
 }
 
-/// The newest threads that `keep` accepts.
-pub fn World.newest(w: World, bot: str, agent: str, project: str, limit: u64) -> Vec<Thread> {
+/// The newest threads. Without a bot and a project they are those of `workspace`.
+pub fn World.newest(w: World, bot: str, agent: str, project: str, limit: u64, workspace: str = "") -> Vec<Thread> {
     let found: Vec<Thread> = []
     w.threads.rows.for_each({ _, t =>
-        if !t.settled && t.task.is_empty() && t.folder.is_empty() && t.bot == bot && t.agent == agent && (project == "*" || t.project == project) { found.push(t.clone()) }
+        if !t.settled && t.task.is_empty() && t.folder.is_empty() && t.bot == bot && t.agent == agent && (project == "*" || t.project == project) && (!bot.is_empty() || !project.is_empty() || t.workspace == workspace) { found.push(t.clone()) }
     })
     found.sort_by({ a, b => if b.updated > a.updated { .Greater } else if b.updated < a.updated { .Less } else { .Equal } })
     found.truncate(limit)
     found
 }
 
-pub fn World.draw_side(w: World) -> http.SafeHtml needs { std.sys.Clock } {
+pub fn World.draw_side(w: World, workspace: str) -> http.SafeHtml needs { std.sys.Clock } {
     let h = http.HtmlBuf.with_capacity(16_384)
     kit.open(mut h, "nav", [("class", "side"), ("id", "side"), ("aria-label", "Bots and threads")])
     kit.div(mut h, "side-head")
@@ -74,18 +74,19 @@ pub fn World.draw_side(w: World) -> http.SafeHtml needs { std.sys.Clock } {
     kit.button(mut h, "side.new", "New thread", "plus", .Icon, .Go("/"))
     kit.end(mut h)
     kit.div(mut h, "side-list")
+    w.side_workspace(mut h, workspace)
     if !w.stored { kit.say(mut h, "badge ask", "TerraScale does not answer. Changes are kept here.") }
     kit.button(mut h, "threads.list", "All threads", "", .Item, .Go("/t"))
     kit.button(mut h, "project.list", "Projects", "folder", .Item, .Go("/p"))
-    w.side_bots(mut h)
-    w.draw_side_missions(mut h)
+    w.side_bots(mut h, workspace)
+    w.draw_side_missions(mut h, workspace)
     side_title(mut h, "Projects")
     for p in w.projects.rows.values() {
-        if p.archived { continue }
+        if p.archived || p.workspace != workspace { continue }
         side_row(mut h, "side.project", "/p/${p.id}", p.name, false, .Idle, "Project")
         for t in w.newest("", "", p.id, 6) { side_row(mut h, "side.thread", "/t/${t.id}", t.title, true, tone_of(t), word_of(t)) }
     }
-    let loose = w.newest("", "", "", 8)
+    let loose = w.newest("", "", "", 8, workspace)
     if !loose.is_empty() { side_title(mut h, "Threads") }
     for t in loose { side_row(mut h, "side.thread", "/t/${t.id}", t.title, false, tone_of(t), word_of(t)) }
     kit.end(mut h)
@@ -93,7 +94,7 @@ pub fn World.draw_side(w: World) -> http.SafeHtml needs { std.sys.Clock } {
     for l in [("side.missions", "Missions", "map", "/m"), ("side.fleet", "Servers", "server", "/fleet"), ("side.settings", "Settings", "gear", "/settings")] {
         kit.button(mut h, l.0, l.1, l.2, .Item, .Go(l.3.clone()))
     }
-    w.care_side(mut h)
+    w.care_side(mut h, workspace)
     kit.end(mut h)
     kit.close(mut h, "nav")
     h.finish()

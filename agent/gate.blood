@@ -1,0 +1,144 @@
+/// Turns that use the accounts of Noe instead of a sign-in of this server. Nothing on this machine is changed for them.
+///
+/// - Claude Code and Codex send their requests to `<brain>/model` with the token of the turn. It is worth nothing later.
+/// - Antigravity only talks to Google. It gets the account in a folder of the thread, and the sign-in in there is deleted
+///   when the turn is over.
+/// - OpenCode gets keys as variables. In every workspace but the first it also has its own folder, because it would
+///   otherwise find the keys that this server has itself.
+namespace agent
+
+priv const GOOGLE_FILE: str = "antigravity-cli/antigravity-oauth-token"
+
+/// Variables that would win over the account of the turn.
+priv const RIVALS: [str; 6] = ["ANTHROPIC_API_KEY", "ANTHROPIC_CUSTOM_HEADERS", "CLAUDE_CODE_OAUTH_TOKEN", "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY"]
+
+/// Where the requests to models go.
+pub fn models_address(setup: Setup) -> str { "${setup.brain}/model" }
+
+priv fn without_names(env: Vec<str>, names: [str]) -> Vec<str> {
+    let out: Vec<str> = []
+    for e in env { if !names.any({ n => e.starts_with("$n=") }) { out.push(e.clone()) } }
+    out
+}
+
+/// Changes the environment of a turn that uses the accounts of Noe.
+pub fn gate_env(setup: Setup, turn: wire.Turn, env: Vec<str>) -> Vec<str> needs { std.sys.Process, std.sys.Fs, std.sys.Env } fails { Refused } {
+    if !turn.gate { return env.clone() }
+    match turn.provider {
+        .Claude => {
+            let out = with_env(with_env(without_names(env, RIVALS), "ANTHROPIC_BASE_URL", models_address(setup)), "ANTHROPIC_AUTH_TOKEN", turn.token)
+            // On the machines of HomeLab `claude` is a script that puts in the gateway of the owner. This turns that off.
+            with_env(out, "HOMELAB_CLAUDE_DIRECT", "1")
+        }
+        .OpenCode => {
+            if turn.account.is_empty() { return env.clone() }
+            check_id(turn.account)?
+            let keys: Vec<str> = []
+            for e in env {
+                let name = e[0..e.find("=") ?? e.len()].clone()
+                if name.ends_with("_API_KEY") && !turn.secrets.any({ s => s.name == name }) { keys.push(name) }
+            }
+            with_env(without_names(env, keys), "XDG_DATA_HOME", own_data(setup, turn.account)?)
+        }
+        _ => env.clone()
+    }
+}
+
+/// A data folder for OpenCode in which everything but its own part is a link to the real one, so that commands which the
+/// model runs still find their tools.
+priv fn own_data(setup: Setup, workspace: str) -> str needs { std.sys.Process, std.sys.Fs, std.sys.Env } fails { Refused } {
+    let own = "${setup.data}/opencode/$workspace"
+    make_folder(own)?
+    let real = std.sys.Env.var_non_empty("XDG_DATA_HOME") ?? "${std.sys.Env.var("HOME") ?? ""}/.local/share"
+    let cmd = std.sys.command("sh")
+    cmd.args = ["-c", "cd \"$$1\" 2>/dev/null || exit 0; for f in * .[!.]*; do [ \"$$f\" = opencode ] || [ ! -e \"$$f\" ] || [ -L \"$$2/$$f\" ] || ln -s \"$$1/$$f\" \"$$2/$$f\"; done", "sh", real, own.clone()]
+    let _ = try std.sys.Process.run_status(cmd)
+    own
+}
+
+/// The settings of Codex for the accounts of Noe, as arguments. The file with its settings stays as it is.
+pub fn gate_codex(address: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for line in ["name=\"Noe\"", "base_url=${std.json.encode("$address/v1")}", "env_key=\"NOE_TOKEN\"", "wire_api=\"responses\"", "supports_websockets=false"] {
+        out.push("-c")
+        out.push("model_providers.noe.$line")
+    }
+    out
+}
+
+// Antigravity.
+
+priv fn google_folder(setup: Setup, thread: str) -> str { "${setup.data}/google/$thread" }
+
+/// The file in which `agy` keeps who is signed in.
+priv fn google_file(sign_in: wire.SignIn) -> str {
+    "{\"token\":{\"access_token\":${std.json.encode(sign_in.access)},\"token_type\":\"Bearer\",\"refresh_token\":${std.json.encode(sign_in.refresh)},\"expiry\":${std.json.encode(sign_in.until)},\"expires_in\":3599},\"auth_method\":\"consumer\",\"id_token_email\":${std.json.encode(sign_in.email)}}"
+}
+
+priv fn write_google(folder: str, text: str) needs { std.sys.Process, std.sys.Fs } fails { Refused } {
+    let sign_in = std.json.decode<wire.SignIn>(text) catch { _ => fail Refused { text: "The account of Antigravity could not be read." } }
+    make_folder("$folder/antigravity-cli")?
+    let file = "$folder/$GOOGLE_FILE"
+    // Nobody else on this machine may read it, also not for a moment.
+    write_file(file, "")?
+    let cmd = std.sys.command("chmod")
+    cmd.args = ["600", file.clone()]
+    let _ = try std.sys.Process.run_status(cmd)
+    write_file(file, google_file(sign_in))?
+}
+
+/// Prepares the folder of Antigravity for a turn. Returns it, or nothing when the turn uses the sign-in of this server. A
+/// conversation cannot move between the two, so it then begins again and the person reads why.
+pub fn gate_google(setup: Setup, mut turn: wire.Turn) -> str needs { Report, std.sys.Process, std.sys.Fs } fails { Refused } {
+    if turn.provider != .Antigravity { return "" }
+    check_id(turn.thread)?
+    let folder = google_folder(setup, turn.thread)
+    let knows = has("$folder/antigravity-cli/conversations")
+    if turn.gate != knows && !turn.session.is_empty() {
+        turn.session = ""
+        Report.say(.Item { turn: turn.id.clone(), item: wire.Item { id: "account", kind: .Notice, text: "This conversation uses another sign-in now, so Antigravity starts with a fresh memory." } })
+    }
+    if !turn.gate {
+        // From here on the conversation is in the home folder again. Otherwise it would begin again in every turn.
+        if knows { let _ = try std.sys.Fs.remove_tree(folder) }
+        return ""
+    }
+    write_google(folder, turn.sign_in)?
+    folder
+}
+
+pub fn end_google(folder: str) needs { std.sys.Fs } { if !folder.is_empty() { let _ = try std.sys.Fs.remove("$folder/$GOOGLE_FILE") } }
+
+/// Runs at start: sign-ins of turns that ended with the last run of the agent.
+pub fn forget_google(setup: Setup) needs { std.sys.Fs } {
+    for e in std.sys.Fs.list("${setup.data}/google") ?? [] { end_google("${setup.data}/google/${e.name}") }
+}
+
+/// The models of an account that Noe has. Only the program of the provider knows them.
+pub fn account_models(setup: Setup, provider: wire.Provider, keys: Vec<str>, sign_in: str) -> Vec<str> needs { std.sys.Process, std.sys.Fs } fails { Refused } {
+    let out: Vec<str> = []
+    let env = setup.env.clone()
+    if provider == .OpenCode {
+        // It lists the models of a service as soon as there is any key, so the real one is not needed.
+        for k in keys { if is_env_name(k) { env = with_env(env, k, "unset") } }
+        for line in program_says(["opencode", "--standalone", "models"], env)?.lines() { if line.contains("/") && !line.contains(" ") { out.push(line.trim()) } }
+        return out
+    }
+    if provider != .Antigravity { fail Refused { text: "Only Antigravity and OpenCode are asked for their models." } }
+    // `agy models` has no choice of a folder, so it gets another home. It runs no commands.
+    let home = "${setup.data}/google/.models"
+    write_google("$home/.gemini", sign_in)?
+    defer end_google("$home/.gemini")
+    for line in program_says(["agy", "models"], with_env(env, "HOME", home))?.lines() { if line.contains("\t") { out.push(line.split("\t")[0].clone()) } }
+    out
+}
+
+priv fn program_says(words: Vec<str>, env: Vec<str>) -> str needs { std.sys.Process } fails { Refused } {
+    let cmd = std.sys.command(words[0])
+    cmd.args = words.slice(1, words.len())
+    cmd.env = .Some(env.clone())
+    cmd.timeout_ns = 25_000_000_000
+    let out = std.sys.Process.run_status(cmd) catch { e => fail refused(e) }
+    if !(out.status is .Code { code: 0 }) { fail Refused { text: "${words[0]} could not list its models." } }
+    out.stdout.clone()
+}
