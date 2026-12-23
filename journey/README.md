@@ -1,0 +1,66 @@
+# The journey
+
+The one test of Noe. It opens a real browser and does what a person does, against the real brain, two real agents and
+its own TerraScale database.
+
+## Run it
+
+```sh
+journey/run.sh
+```
+
+This is `blood test journey` with a longer limit. Blood stops a test after 30 seconds by default, and then nothing can
+clean up: the database stays until a later run deletes it.
+
+| It needs | Where it looks |
+|---|---|
+| Chromium or Chrome | `CHROME`, then the Playwright folder, then the usual places |
+| Caddy, `blood`, `git` | `PATH` |
+| The TerraScale key | `~/.config/noe/terrascale.header` |
+| Sign-ins of the providers | Your home folder. They are only read, and the copy has no refresh token |
+
+`NOE_SKIP_MODELS=1` runs without models. Steps that need one are then reported as missing.
+
+The report is printed and written to `out/journey/report.txt`. Pictures of every page in both sizes are next to it.
+
+## Add a feature
+
+1. Write `steps_<feature>.blood` with one function that takes the browser and the world.
+2. Add it to `live_a_day` in `steps.blood`.
+
+```blood
+pub fn note_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
+    b.step("Write a note")?
+    b.click_for("side.notes", .Page("/notes"))?
+    b.look("notes")?
+    b.fill("note.text", "Buy milk")?
+    b.click_for("note.save", .Text("Buy milk"))?
+}
+```
+
+A step ends when the next one starts. If it fails, the rest of the feature is left out and the next feature goes on.
+
+- Controls are named by `data-c`. The same control in many rows has one name. `pick` takes the row that has a text.
+- `click` wants any change: an address, the page outside the control, a request or a dialog. `click_for` wants the one
+  you name: `Page`, `Text`, `Gone` or `Sends`. Prefer it.
+- There are no pauses. Every function waits for its condition, up to a limit.
+- `look` checks the page at 1280 and 390 pixels and takes the pictures. Call it once for each page, menu and dialog.
+- `allow_status(404)` permits one status that a step causes on purpose.
+- `w.model(.Claude)?` gives the cheap model of a provider, or reports the step as missing.
+- `w.restart_brain()?` restarts the brain on the same port.
+
+## What fails
+
+- A console error, an exception, a failed request, or a status from 400 up. It counts for the step where it happens.
+- A control that no step used, and a control without `data-c`. Links inside `.md` are content and need no name.
+- A page wider than the window, cut text without an ellipsis, controls that overlap, are smaller than 24 pixels or are
+  smaller than their content, and text with a contrast under 4.5 (3 for large text).
+
+`samples.blood` has one page for each of these mistakes. The journey starts with them, so a driver that stops seeing a
+mistake fails too.
+
+## What it leaves
+
+Nothing but `out/journey`. If a run is killed, its programs end with it. Its database stays, and a run at least two
+hours later deletes it. Only names like `test_0123456789ab` are deleted, because other `test_` databases can be
+somebody's work.

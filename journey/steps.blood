@@ -1,0 +1,15 @@
+/// The day in Noe, as a list of features. Each feature has its own file `steps_<feature>.blood` with one function that
+/// takes the browser and the world, and one line here. The order is the order of a day: what a feature makes, the
+/// next ones can use.
+namespace journey
+
+/// Becomes true with the first pages of the brain. Until then the journey proves the driver and the ground of the
+/// world, and says in the report that the rest is missing.
+pub const PAGES: bool = false
+
+pub fn live_a_day(mut b: Browser, mut w: World) needs { Drive } {
+    b.feature("Sign in")
+    let home = try home_steps(mut b, mut w)
+    b.end_feature(move home)
+    // The next features go here.
+}

@@ -1,0 +1,94 @@
+/// The report: which step, how long it took, what went wrong and a picture of that moment.
+///
+/// The steps of one feature are a function that begins each step with `b.step("...")`. A mistake ends the function, and
+/// the next feature goes on, so one run shows everything that is broken.
+namespace journey
+
+pub struct Report {
+    pub lines: Vec<str> = [],
+    pub failed: u64 = 0,
+    pub missing: u64 = 0,
+    priv feature: str = "",
+    priv step: str = "",
+    priv began: u64 = 0,
+}
+
+/// Prints a line at once, so that a long run can be followed, and keeps it for the file.
+pub fn Browser.say(mut b: Browser, line: str) needs { std.sys.Stdio } {
+    std.sys.Stdio.eprintln(line)
+    b.report.lines.push(line.clone())
+}
+
+pub fn Browser.feature(mut b: Browser, name: str) needs { Drive } {
+    b.report.feature = name.clone()
+    b.report.step = ""
+    b.say(name)
+}
+
+/// Ends the step before and begins a new one. What went wrong since then still belongs to the step before.
+pub fn Browser.step(mut b: Browser, name: str) needs { Drive } fails { Fault } {
+    b.check()?
+    b.end_step()
+    b.allow_status(0)
+    b.report.step = name.clone()
+    b.report.began = ticks()
+}
+
+priv fn Browser.end_step(mut b: Browser) needs { Drive } {
+    if b.report.step.is_empty() { return }
+    b.say("  ok       ${b.report.step} (${seconds(ticks() - b.report.began)})")
+    b.report.step = ""
+}
+
+/// Ends a feature. A fault is reported with the step in which it happened and a picture.
+pub fn Browser.end_feature(mut b: Browser, move result: Result<(), Fault>) needs { Drive } {
+    let last = match result {
+        .Ok(_) => try b.check()
+        .Err(f) => Result<(), Fault>.Err(f.clone())
+    }
+    match last {
+        .Ok(_) => b.end_step()
+        .Err(.Missing(what)) => {
+            b.report.missing += 1
+            b.say("  missing  ${b.report.step}: $what")
+        }
+        .Err(.Wrong(what)) => {
+            b.report.failed += 1
+            b.say("  FAILED   ${b.report.step} (${seconds(ticks() - b.report.began)})")
+            for line in what.lines() { b.say("           $line") }
+            // What else arrived belongs to the same moment.
+            let _ = try b.check()
+            b.mistakes = []
+            let picture = "failed-${b.report.failed}-${std.text.lower(b.report.feature).replace(" ", "-")}"
+            let kept = try b.shot(picture)
+            match kept {
+                .Ok(path) => b.say("           picture: $path")
+                .Err(f) => b.say("           no picture: ${f.text()}")
+            }
+        }
+    }
+    b.report.step = ""
+}
+
+/// Compares the controls that were seen with the ones that were used, writes the report into a file and returns whether
+/// everything is right. When a sign-in is missing, unused controls are listed but do not fail.
+pub fn Browser.finish(mut b: Browser) -> bool needs { Drive } {
+    b.feature("Every control was used")
+    let (seen, used) = b.count_controls()
+    let unused: Vec<str> = []
+    let closed = try b.close_ledger()
+    match closed {
+        .Ok(lines) => { unused = lines.clone() }
+        .Err(f) => {
+            b.report.failed += 1
+            b.say("  FAILED   ${f.text()}")
+        }
+    }
+    for line in unused { b.say("  unused   $line") }
+    if unused.len() > 0 && b.report.missing == 0 { b.report.failed += 1 }
+    b.say("$seen controls seen, $used used, ${unused.len()} not. ${b.report.failed} failed, ${b.report.missing} missing.")
+    std.sys.write_text("${b.shots}/report.txt", std.text.join(b.report.lines, "\n")) catch { e => std.sys.Stdio.eprintln("report: $e") }
+    b.report.failed == 0
+}
+
+pub fn seconds(ms: u64) -> str { "${ms / 1000}.${ms % 1000 / 100} s" }
