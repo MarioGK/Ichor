@@ -12,7 +12,7 @@ Agent releases run separately. The brain has no provider tools.
 2. Deliver three files from HomeLab's encrypted secret store to
    `/etc/homelab/secrets/noe/` on Alpha. Use owner 1654:1654, directory 0700,
    files 0400. Put the raw TerraScale key in `terrascale`, the OAuth client ID
-   and secret in `oauth` (one per line, ID first), and an age identity in `age`.
+   and secret in `oauth` (one line: `{"client_id":"...","client_secret":"..."}`), and an age identity in `age`.
    Keep an encrypted backup of that identity. Losing it loses stored secrets.
 3. Review [the HomeLab patch](../install/homelab.patch) against the final
    brain routes. It adds the read-only mount, public origin, static files and
