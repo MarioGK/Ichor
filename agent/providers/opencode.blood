@@ -33,6 +33,10 @@ fn Live.open_command(mut l: Live, job: Job, config: str) -> std.sys.Command {
     if t.effort != "" { model.push("#${t.effort}") }
     if model != "" { cmd.args.push("--model"); cmd.args.push(move model) }
     let session = if l.end.session != "" { l.end.session.clone() } else { t.session.clone() }
+    if session == "" && t.fork != "" {
+        session = t.fork.clone()
+        cmd.args.push("--fork")
+    }
     if session != "" { cmd.args.push("--session"); cmd.args.push(move session) }
     let prompt = t.prompt.clone()
     if l.pending.len() > 0 {
@@ -77,10 +81,13 @@ fn Live.open_event(mut l: Live, v: std.json.Value) needs { Report, std.sys.Clock
         }
         "step_finish" => {
             let u = field(p, "tokens")
-            l.end.input_tokens += count(u, "input") + count(u, "cache.write")
-            l.end.cached_tokens += count(u, "cache.read")
-            l.end.output_tokens += count(u, "output")
-            l.end.context_tokens = count(u, "total")
+            let used = wire.Used {
+                model: l.model.clone(), input: count(u, "input") + count(u, "cache.write"), written: count(u, "cache.write"), cached: count(u, "cache.read"),
+                // Its output leaves the thinking out.
+                output: count(u, "output") + count(u, "reasoning"), thinking: count(u, "reasoning"), micros: micros(field(p, "cost")),
+            }
+            l.end.context_tokens = used.input + used.cached + used.output
+            l.use_tokens(used)
             l.ready = true
         }
         "error" => l.problem(v.encode()),

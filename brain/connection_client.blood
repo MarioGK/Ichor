@@ -357,10 +357,7 @@ priv fn ask_connection(world: std.sync.Shared<std.sync.Mutex<World>>, config: Co
         let known = p.version.clone()
         let done = mcp_ask(mut p, method, params, limit_ms)
         world.with_mutex { mut w =>
-            if w.connections.find(id) is .Some(c) {
-                let other = c.sse != p.sse
-                if other { let _ = w.connections.edit(id, { mut x => x.sse = p.sse }) }
-            }
+            w.note_way(id, p.sse)
             // Only a thread goes on with a conversation. A test always begins a new one.
             if done is .Err(.Gone) { let _ = w.connecting.sessions.remove(key) }
             else if known.is_empty() && !p.version.is_empty() && !thread.is_empty() { w.connecting.sessions.insert(key.clone(), p.clone()) }
@@ -373,16 +370,25 @@ priv fn ask_connection(world: std.sync.Shared<std.sync.Mutex<World>>, config: Co
                 last = "Somebody has to sign in to this server. A person can do that in Settings, Tools."
                 // It may have taken the token back before its time.
                 if round > 0 || token.is_empty() || fresh_token(world, config, id, token).is_err() {
-                    world.with_mutex { mut w =>
-                        let _ = w.connections.edit(id, { mut x => x.locked = true })
-                        w.touch_connection(id)
-                    }
+                    world.with_mutex { mut w => w.lock_connection(id) }
                     return .Err(last)
                 }
             }
         }
     }
     .Err(last)
+}
+
+/// Whether a server speaks the older way.
+priv fn World.note_way(mut w: World, id: str, sse: bool) needs { Change } {
+    let .Some(c) = w.connections.rows.get_cloned(id) else { return }
+    if c.sse != sse { let _ = w.connections.edit(id, { mut x => x.sse = sse }) }
+}
+
+/// Somebody has to sign in before this server works again.
+priv fn World.lock_connection(mut w: World, id: str) needs { Change } {
+    let _ = w.connections.edit(id, { mut x => x.locked = true })
+    w.touch_connection(id)
 }
 
 /// The address and the headers of a server with the values of the vault in them.

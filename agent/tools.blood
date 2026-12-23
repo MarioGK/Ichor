@@ -5,10 +5,11 @@ namespace agent
 /// The brain may ask a person before it answers.
 priv const CALL_MS: u64 = 600_000
 
-pub struct Bridge { pub brain: str, pub token: str }
+/// `browser` is the port of the agent for the tools of the browser. Empty when there is none.
+pub struct Bridge { pub brain: str, pub token: str, pub browser: str = "" }
 
 /// Reads requests until the input ends. Calls run beside each other, because one can wait for minutes.
-pub fn serve_tools(bridge: Bridge) needs { http.Client, std.sys.Stdio, std.sys.Process, std.sys.Env, std.sys.Clock, std.tasks.Tasks } {
+pub fn serve_tools(bridge: Bridge) needs { http.Client, std.sys.Stdio, std.sys.Net, std.sys.Process, std.sys.Env, std.sys.Clock, std.tasks.Tasks } {
     let requests = std.sync.Channel.new<str>(0)
     defer std.sync.Channel.release(move requests)
     // Two answers must not mix their bytes.
@@ -48,7 +49,7 @@ priv fn read_requests(requests: std.sync.Channel<str>) needs { std.sys.Stdio } {
     }
 }
 
-priv fn answer_requests(bridge: Bridge, requests: std.sync.Channel<str>, out: std.sync.Mutex<u64>, locals: std.sync.Mutex<Locals>) needs { http.Client, std.sys.Stdio, std.sys.Process, std.sys.Env, std.sys.Clock } {
+priv fn answer_requests(bridge: Bridge, requests: std.sync.Channel<str>, out: std.sync.Mutex<u64>, locals: std.sync.Mutex<Locals>) needs { http.Client, std.sys.Stdio, std.sys.Net, std.sys.Process, std.sys.Env, std.sys.Clock } {
     loop {
         let line = requests.recv() catch { _ => break }
         let reply = respond(bridge, line, locals) catch { std.json.Bad { .. } => "{\"jsonrpc\":\"2.0\",\"id\":null,\"error\":{\"code\":-32700,\"message\":\"This is not a request.\"}}" }
@@ -62,7 +63,7 @@ priv fn answer_requests(bridge: Bridge, requests: std.sync.Channel<str>, out: st
 }
 
 /// The answer to one request, or nothing when none is expected.
-priv fn respond(bridge: Bridge, line: str, locals: std.sync.Mutex<Locals>) -> str needs { http.Client, std.sys.Process, std.sys.Env, std.sys.Clock } fails { std.json.Bad } {
+priv fn respond(bridge: Bridge, line: str, locals: std.sync.Mutex<Locals>) -> str needs { http.Client, std.sys.Net, std.sys.Process, std.sys.Env, std.sys.Clock } fails { std.json.Bad } {
     let c = std.json.Cursor.new(line)
     let method = c.opt_str("method")? ?? ""
     let .Some(id_at) = c.opt_field("id")? else { return "" }
@@ -76,13 +77,14 @@ priv fn respond(bridge: Bridge, line: str, locals: std.sync.Mutex<Locals>) -> st
         "ping" => result(id, "{}")
         "tools/list" => match ask_brain(bridge, http.ClientRequest.get("${bridge.brain}/agent/tools")) {
             // One answer is one line.
-            .Ok(tools) => result(id, "{\"tools\":${tools.replace("\r", " ").replace("\n", " ")}}")
+            .Ok(tools) => result(id, "{\"tools\":${with_browser_tools(bridge, tools).replace("\r", " ").replace("\n", " ")}}")
             .Err(why) => failure(id, -32603, why)
         }
         "tools/call" => {
             let params = c.field("params")?
             let args = if params.opt_field("arguments")? is .Some(a) { std.text.from_utf8_lossy(a.raw()?) } else { "{}" }
             let call = wire.Call { name: params.field("name")?.as_str()?, args }
+            if browser_tool(bridge, call.name, call.args) is .Some(done) { return result(id, done) }
             let said = match ask_brain(bridge, http.ClientRequest.post("${bridge.brain}/agent/tool").with_json(call)) {
                 .Ok(text) => std.json.decode<wire.Called>(text) ?? wire.Called { text: "Noe sent an answer that cannot be read.", failed: true }
                 .Err(why) => wire.Called { text: why, failed: true }

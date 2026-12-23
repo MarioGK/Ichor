@@ -51,8 +51,7 @@ priv fn connection_day(mut b: Browser, mut w: World, base: str, memory: std.sync
 priv fn server_steps(mut b: Browser, w: World, base: str) needs { Drive } fails { Fault } {
     b.step("Add a server with an address, and make mistakes")?
     w.vault()?
-    b.open("${w.origin}/settings")?
-    b.click_for("settings.tools", .Page("/settings/tools"))?
+    open_settings(mut b, "tools", "/settings/tools")?
     b.see("No MCP servers yet")?
     b.click_for("connections.add", .Text("How it is reached"))?
     b.look("connection-add")?
@@ -91,15 +90,17 @@ priv fn server_steps(mut b: Browser, w: World, base: str) needs { Drive } fails 
     b.look("connection-edit")?
     b.fill("connection-edit.url", "$base/nowhere")?
     b.click_for("connection-edit.save", .Sends("/save"))?
+    form_closed(mut b)?
     b.see("Does not work", "#connection")?
     b.click_for("connection.edit", .Text("Headers"))?
     b.fill("connection-edit.url", "$base/key/mcp")?
     b.click_for("connection-edit.save", .Sends("/save"))?
+    form_closed(mut b)?
     b.see("Works", "#connection")?
 
     b.step("Paste the settings of another program, with a command")?
     std.sys.write_text("${w.folder}/weather.sh", MCP_PROGRAM) catch { e => fail Fault.Wrong("cannot write the program: $e") }
-    b.click_for("connection.all", .Page("/settings/tools"))?
+    b.click_for("connection.all", .Text("MCP servers give the models more tools."))?
     b.click_for("connections.paste", .Text("The mcpServers block"))?
     b.look("connections-paste")?
     b.fill("connection-paste.json", "not json")?
@@ -132,7 +133,7 @@ priv fn server_steps(mut b: Browser, w: World, base: str) needs { Drive } fails 
     b.see("first.letter", "#connection")?
     b.click_and_answer("connection.remove", false, .Any)?
     b.see("first.letter", "#connection")?
-    b.click_and_answer("connection.remove", true, .Page("/settings/tools"))?
+    b.click_and_answer("connection.remove", true, .Text("MCP servers give the models more tools."))?
     b.gone("old", "#connectionlist .tool-name")?
     b.see("2 tools", "#connectionlist")?
     b.look("connections")?
@@ -162,6 +163,11 @@ priv fn server_steps(mut b: Browser, w: World, base: str) needs { Drive } fails 
         let places = w.places_with(secret)?
         if places.len() > 0 { fail Fault.Wrong("$secret can be read in ${std.text.join(places, ", ")}") }
     }
+}
+
+/// The page is drawn again after saving, with the form closed.
+priv fn form_closed(mut b: Browser) needs { Drive } fails { Fault } {
+    b.wait_for("the form is closed", "document.querySelector('[data-c=\"connection.edit\"]')?.closest('details').open === false")?
 }
 
 priv fn mcp_login_steps(mut b: Browser, mut w: World, base: str, memory: std.sync.Mutex<McpMemory>) needs { Drive } fails { Fault } {
@@ -201,7 +207,7 @@ priv fn mcp_login_steps(mut b: Browser, mut w: World, base: str, memory: std.syn
     b.step("Sign out")?
     b.click_for("connection.signout", .Gone("Sign out"))?
     b.see("Sign in", "#connection")?
-    b.click_and_answer("connection.remove", true, .Page("/settings/tools"))?
+    b.click_and_answer("connection.remove", true, .Text("MCP servers give the models more tools."))?
 }
 
 priv fn skill_git(w: World, folder: str, args: Vec<str>) needs { Drive } fails { Fault } {
@@ -230,8 +236,8 @@ priv fn skill_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     skill_git(w, repo, ["commit", "-q", "-m", "Two skills"])?
 
     b.step("Look for skills in a repository and take one")?
-    b.open("${w.origin}/settings")?
-    b.click_for("settings.skills", .Page("/settings/skills"))?
+    b.open(w.origin)?
+    open_settings(mut b, "skills", "/settings/skills")?
     b.see("No skills yet")?
     b.click_for("skills.install", .Text("Git address"))?
     b.look("skill-install")?
@@ -281,7 +287,7 @@ priv fn skill_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.click_and_answer("skill.drop", true, .Text("2 files"))?
 
     b.step("Write a skill, switch it off, limit it and remove it")?
-    b.click_for("skill.all", .Page("/settings/skills"))?
+    b.click_for("skill.all", .Text("A skill tells the models how to do something."))?
     b.click_for("skills.write", .Text("When to use it"))?
     b.look("skill-write")?
     b.click_for("write-skill.close", .Gone("When to use it"))?
@@ -300,7 +306,7 @@ priv fn skill_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.choose("skill.reach-on", "gets it")?
     b.click_for("skill.reach-add", .Text("The project Garden"))?
     b.click_for("skill.reach-drop", .Gone("The project Garden"))?
-    b.click_and_answer("skill.remove", true, .Page("/settings/skills"))?
+    b.click_and_answer("skill.remove", true, .Text("A skill tells the models how to do something."))?
     b.gone("riddles", "#skilllist")?
     b.pick("skills.switch", "", .Text("Switch on"))?
     b.click_for("skills.switch", .Any)?
@@ -321,7 +327,7 @@ priv const TOOLS_ORDER: str = """
 priv fn connection_turns(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.step("A thread uses both servers and a skill")?
     let model = "claude/${w.model(.Claude)?}"
-    b.open("${w.origin}/fleet")?
+    b.open("${w.origin}/settings/servers")?
     b.patience_ms = CONNECTION_MS
     b.wait_for("both servers offer Claude", "[...document.querySelectorAll('#fleet .offer')].filter(e => e.innerText.includes('Claude') && e.querySelector('.dot.good')).length === 2")?
     b.open(w.origin)?
@@ -365,7 +371,7 @@ priv fn connection_turns(mut b: Browser, w: World) needs { Drive } fails { Fault
     b.see("Proposed", "#connectionlist")?
     b.pick("connections.open", "books", .Page("/settings/tools/co_"))?
     b.look("connection-proposed")?
-    b.click_for("connection.decline", .Page("/settings/tools"))?
+    b.click_for("connection.decline", .Text("MCP servers give the models more tools."))?
     b.gone("books", "#connectionlist")?
     b.click_for("side.asks", .Page("/asks"))?
     b.see("Nothing needs you")?
@@ -382,7 +388,7 @@ priv fn connection_turns(mut b: Browser, w: World) needs { Drive } fails { Fault
     b.click_for("connection.accept", .Gone("proposes it"))?
     b.open("${w.origin}/settings/skills")?
     b.pick("skills.open", "part", .Page("/settings/skills/sk_"))?
-    b.click_for("skill.decline", .Page("/settings/skills"))?
+    b.click_for("skill.decline", .Text("A skill tells the models how to do something."))?
     b.gone("It says goodbye", "#skilllist")?
     b.patience_ms = 15_000
 }

@@ -2,7 +2,7 @@
 /// database, so all parts run at the same time and none needs what another one made.
 namespace journey
 
-pub const PARTS: [str; 6] = ["threads", "projects", "bots", "missions", "care", "connections"]
+pub const PARTS: [str; 15] = ["threads", "projects", "bots", "missions", "care", "models", "rooms", "notify", "navigation", "browser", "events", "rewind", "search", "files", "connections"]
 
 pub fn live(part: str, mut b: Browser, mut w: World) needs { Drive, std.tasks.Tasks, http.SseHub } {
     match part {
@@ -36,12 +36,58 @@ pub fn live(part: str, mut b: Browser, mut w: World) needs { Drive, std.tasks.Ta
             let done = try connections_steps(mut b, mut w)
             b.end_feature(move done)
         }
+        "models" => {
+            b.feature("Models")
+            let done = try models_steps(mut b, mut w)
+            b.end_feature(move done)
+        }
+        "rooms" => {
+            b.feature("Rooms")
+            let done = try rooms_steps(mut b, mut w)
+            b.end_feature(move done)
+        }
+        "notify" => {
+            b.feature("Notifications")
+            let done = try notify_steps(mut b, mut w)
+            b.end_feature(move done)
+        }
+        "navigation" => {
+            b.feature("Navigation")
+            let done = try navigation_steps(mut b, mut w)
+            b.end_feature(move done)
+        }
+        "browser" => {
+            b.feature("Browser")
+            let done = try browser_steps(mut b, mut w)
+            b.end_feature(move done)
+        }
+        "events" => {
+            b.feature("Events")
+            let done = try events_steps(mut b, mut w)
+            b.end_feature(move done)
+        }
+        "rewind" => {
+            b.feature("Going back")
+            let done = try rewind_steps(mut b, mut w)
+            b.end_feature(move done)
+        }
+        "search" => {
+            b.feature("Search and cost")
+            let done = try search_steps(mut b, mut w)
+            b.end_feature(move done)
+        }
+        "files" => {
+            b.feature("Files")
+            let done = try files_steps(mut b, mut w)
+            b.end_feature(move done)
+        }
         _ => b.feature("There is no part named $part")
     }
 }
 
-/// Opens Noe as the person who is signed in.
+/// Opens Noe as the person who is signed in. The right panel starts closed, also on Home.
 pub fn Browser.enter(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.cookie(w.origin, "noe_session", w.cookie)?
+    b.cookie(w.origin, "noe_panel", "off")?
     b.open(w.origin)?
 }

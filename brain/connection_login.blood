@@ -268,6 +268,15 @@ pub fn World.unmask_tokens(mut w: World, id: str) {
     w.masks.retain({ m => m.1 != "TOKEN" || (m.0 != t.access && m.0 != t.refresh && m.0 != t.secret) })
 }
 
+/// The sign-in is over for good. A person has to sign in again.
+priv fn World.end_login(mut w: World, id: str) needs { Change } {
+    w.forget_tokens(id)
+    let _ = w.connections.edit(id, { mut c =>
+        c.auth.sealed = ""
+        c.locked = true
+    })
+}
+
 /// Decrypts the tokens at start, before anything listens.
 pub fn World.open_connections(mut w: World, key_file: str) needs { std.sys.Process, std.sys.Stdio } {
     let all: Vec<(str, str, str)> = []
@@ -328,11 +337,7 @@ pub fn fresh_token(world: std.sync.Shared<std.sync.Mutex<World>>, config: Config
                 match kept {
                     .Ok(k) => w.keep_tokens(id, auth, k.0, k.1)
                     .Err(_) => if over {
-                        w.forget_tokens(id)
-                        let _ = w.connections.edit(id, { mut c =>
-                            c.auth.sealed = ""
-                            c.locked = true
-                        })
+                        w.end_login(id)
                     }
                 }
                 w.touch_connection(id)

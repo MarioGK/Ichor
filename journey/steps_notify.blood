@@ -1,0 +1,231 @@
+/// Notifications and the activity feed. This part has its own brain, agents and database, so it makes everything it
+/// needs.
+///
+/// Both servers are paused at first, so nothing runs while a person makes the choices. The mission by hand needs a person
+/// at once, which fills the feed without a model. Whether this browser can reach a push service is not up to Noe: when it
+/// cannot, the steps with a real push are reported as missing.
+namespace journey
+
+pub fn notify_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
+    b.step("Hold back new work on both servers")?
+    b.enter(w)?
+    hold_servers(mut b)?
+
+    // What is left without a model of its own takes this one, once the servers go on.
+    b.step("Choose the cheap model before anything runs")?
+    let cheap = try w.model(.Claude)
+    if cheap is .Ok(model) {
+        wait_long(mut b, "both servers offer Claude", "[...document.querySelectorAll('#fleet .offer')].filter(e => e.innerText.includes('Claude') && e.querySelector('.dot.good')).length === 2")?
+        b.open("${w.origin}/settings")?
+        b.choose("settings.model", "claude/$model")?
+        b.click_for("settings.save", .Text("Settings saved."))?
+    }
+    b.end_feature(.Ok(()))
+
+    b.feature("Choices for notifications")
+    let choices = try choice_steps(mut b, w)
+    b.end_feature(move choices)
+
+    b.feature("Activity without a model")
+    let feed = try feed_steps(mut b, w)
+    b.end_feature(move feed)
+
+    b.feature("Noe as an app")
+    let app = try app_steps(mut b, w)
+    b.end_feature(move app)
+
+    b.feature("A real push")
+    let push = try push_steps(mut b, w)
+    b.end_feature(move push)
+
+    b.feature("Activity of models")
+    let models = try answer_steps(mut b, w)
+    b.end_feature(move models)
+}
+
+priv fn choice_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    b.step("Choose for each kind what Noe tells you")?
+    b.open("${w.origin}/settings")?
+    b.click_for("settings.notifications", .Page("/settings/notifications"))?
+    b.wait_for("the page knows what this browser can do", "document.documentElement.dataset.notify")?
+    b.look("notifications")?
+    let wanted: [(str, str); 7] = [
+        ("notify.question", "away"), ("notify.answer", "on"), ("notify.failure", "off"), ("notify.done", "off"), ("notify.blocked", "away")
+        ("notify.review", "off"), ("notify.longer", "0"),
+    ]
+    for (control, value) in wanted { b.choose(control, value)? }
+    b.see("Saved.", "#toasts")?
+    b.open("${w.origin}/settings/notifications")?
+    for (control, value) in wanted { has_value(mut b, control, value)? }
+
+    b.step("Choose something else for work without a bot")?
+    b.pick("notify.bot", "Work without a bot", .Page("for=none"))?
+    has_value(mut b, "notify.question", "")?
+    b.wait_for("it names the usual choice", "document.querySelector('[data-c=\"notify.failure\"]').selectedOptions[0].text === 'As usual: Off'")?
+    b.look("notifications-bot")?
+    b.choose("notify.failure", "on")?
+    b.click_for("notify.all", .Text("Quiet time"))?
+    b.see("1 own choice", "notify.bot")?
+    has_value(mut b, "notify.failure", "off")?
+
+    b.step("Set a quiet time")?
+    b.click("notify.quiet")?
+    b.set_time("notify.from", "07:00")?
+    b.see("Choose two different times.", "#toasts")?
+    b.set_time("notify.from", "23:30")?
+    b.set_time("notify.to", "06:15")?
+    b.open("${w.origin}/settings/notifications")?
+    has_value(mut b, "notify.quiet", "on")?
+    has_value(mut b, "notify.from", "23:30")?
+    has_value(mut b, "notify.to", "06:15")?
+    // A push below must not wait for the morning.
+    b.click("notify.quiet")?
+    b.open("${w.origin}/settings/notifications")?
+    has_value(mut b, "notify.quiet", "")?
+}
+
+/// A mission with a task for a person needs that person at once, also when no server works.
+priv fn feed_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    b.step("The feed is empty at first")?
+    b.click_for("notify.activity", .Page("/activity"))?
+    b.see("Nothing here yet", "#activity")?
+    b.click_for("activity.settings", .Page("/settings/notifications"))?
+
+    b.step("A mission that needs you is in the feed, and leads to its task")?
+    open_missions(mut b)?
+    b.fill("missions.goal", "Clean the lighthouse")?
+    b.click_for("missions.start", .Page("/m/mi_"))?
+    add_own_task(mut b, "Polish the lens", "")?
+    b.see("This is yours to do.", "#task-panel")?
+    b.click_for("side.activity", .Page("/activity"))?
+    b.see("Clean the lighthouse: Polish the lens", "#activity")?
+    b.look("activity")?
+    b.pick("activity.open", "Polish the lens", .Page("/map/ta_"))?
+    b.see("Polish the lens", "#task-panel h2")?
+
+    b.step("Filter the feed")?
+    b.click_for("palette.open", .Text("Find or open"))?
+    b.pick("palette.command", "Activity", .Page("/activity"))?
+    b.choose("activity.kind", "answer")?
+    b.click_for("activity.filter", .Page("kind=answer"))?
+    b.see("Nothing here yet", "#activity")?
+    b.choose("activity.kind", "blocked")?
+    b.choose("activity.for", "none")?
+    b.click_for("activity.filter", .Page("kind=blocked"))?
+    b.see("Polish the lens", "#activity")?
+
+    b.step("Give the mission up, so that nothing of it runs later")?
+    b.pick("activity.open", "Polish the lens", .Page("/map/ta_"))?
+    b.click_for("mission.menu", .Text("Give up"))?
+    b.click_and_answer("mission.stop", true, .Text("Given up"))?
+}
+
+priv fn app_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    b.step("The browser gets what an app needs, and no service worker without being asked")?
+    b.open("${w.origin}/settings/notifications")?
+    b.wait_for("the manifest and icons of the right size", """
+        (window.__app ??= fetch('/web/app.webmanifest').then(r => r.json()).then(m => Promise.all(m.icons.map(async i => {
+            const picture = await createImageBitmap(await (await fetch(i.src)).blob())
+            return i.sizes === picture.width + 'x' + picture.height
+        }))).then(l => { window.__icons = l.length > 0 && l.every(Boolean) }), window.__icons)
+        """)?
+    b.wait_for("no service worker", "(navigator.serviceWorker.getRegistrations().then(l => { window.__workers = l.length }), window.__workers === 0)")?
+}
+
+/// Whether a notification with this text is shown by the service worker.
+priv fn shows(text: str) -> str {
+    "(navigator.serviceWorker.getRegistration('/').then(r => r?.getNotifications()).then(l => { window.__shown = (l ?? []).map(n => n.title + ' ' + n.body).join('|') }), (window.__shown ?? '').includes(${std.json.encode(text)}))"
+}
+
+priv fn push_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    b.step("Turn on notifications in this browser")?
+    // The key for them is encrypted like a secret.
+    w.vault()?
+    b.open("${w.origin}/settings/notifications")?
+    b.wait_for("the page knows what this browser can do", "document.documentElement.dataset.notify")?
+    if b.sees("This browser cannot get notifications.", "#notify-device")? || b.sees("This browser blocks notifications", "#notify-device")? {
+        fail Fault.Missing("this browser has no notifications")
+    }
+    b.click("notify.on")?
+    let usual = b.patience_ms
+    b.patience_ms = 60_000
+    let done = try b.wait_for("an answer of the push service", "document.documentElement.dataset.notify === 'on' || document.querySelector('#notify-said').innerText")
+    b.patience_ms = usual
+    if done is .Err(f) { fail f.clone() }
+    if b.sees("This browser could not turn on notifications", "#notify-said")? { fail Fault.Missing("this browser reaches no push service") }
+    b.see("Notifications are on.", "#notify-device")?
+    b.wait_for("the list marks this browser", "document.querySelectorAll('.notify-row[data-here]').length === 1")?
+    b.look("notifications-on")?
+    let kept = w.documents("push_keys")?
+    if kept.len() != 1 || !kept[0].contains("BEGIN AGE ENCRYPTED FILE") || kept[0].contains("PRIVATE KEY") { fail Fault.Wrong("TerraScale does not have the key for notifications, encrypted") }
+
+    b.step("A test arrives through the push service")?
+    b.click_for("notify.test", .Text("Sent. It arrives in a few seconds."))?
+    b.patience_ms = 60_000
+    let shown = try b.wait_for("the notification", shows("Notifications work"))
+    b.patience_ms = usual
+    if shown is .Err(f) { fail f.clone() }
+    b.see("Last notification just now", "#devices")?
+
+    b.step("Turn it off, on again, and remove the browser from the list")?
+    b.click_for("notify.off", .Text("Turn on notifications"))?
+    b.see("Noe can tell you when something needs you", "#notify-device")?
+    b.click_for("notify.on", .Text("Notifications are on."))?
+    b.click_for("notify.remove", .Text("Turn on notifications"))?
+}
+
+/// An answer and a question arrive while the person is on another page.
+priv fn answer_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    b.step("Two threads work while nobody looks at them")?
+    let model = "claude/${w.model(.Claude)?}"
+    b.open("${w.origin}/m")?
+    if b.sees("Clean the lighthouse", "missions.open")? && !b.sees("Given up", "missions.open")? { fail Fault.Wrong("The mission by hand still goes on, so the servers stay paused") }
+    release_servers(mut b)?
+    let threads: [str; 2] = [
+        "Reply only with the word lantern. Use no tools."
+        "Call the tool ask_user of the server noe once, with the question `Which lamp is out?`. Then end your turn.",
+    ]
+    for text in threads {
+        b.click_for("side.new", .Text("What should happen?"))?
+        b.choose("composer.model", model)?
+        b.fill("composer.text", text)?
+        b.click_for("composer.send", .Page("/t/th_"))?
+    }
+    b.open("${w.origin}/activity")?
+    wait_long(mut b, "the answer and the question", "['lantern', 'Which lamp is out?'].every(t => [...document.querySelectorAll('.activity-row.fresh .activity-text')].some(e => e.innerText.includes(t)))")?
+
+    b.step("The mark, the title and the icon of the tab say so")?
+    b.see("2", "side.activity")?
+    b.wait_for("the title counts the finished thread", "document.title.startsWith('(1) ')")?
+    b.wait_for("the icon has a dot", "document.querySelector('link[rel=\"icon\"]').href.startsWith('data:image/svg+xml')")?
+    b.look("activity-new")?
+
+    b.step("What somebody opened is no longer new")?
+    b.pick("activity.open", "Reply only with the word", .Page("/t/th_"))?
+    b.wait_for("the title counts nothing", "!/^\\(\\d/.test(document.title)")?
+    b.wait_for("the icon is the usual one", "document.querySelector('link[rel=\"icon\"]').href.endsWith('/web/icon.svg')")?
+    b.click_for("side.activity", .Page("/activity"))?
+    b.see("1 new", "#activity")?
+    b.click_for("activity.read", .Gone("1 new"))?
+    b.wait_for("nothing is new", "!document.querySelector('.activity-row.fresh, #activity-mark .num')")?
+
+    b.step("A bot has its own choices and its own link in the feed")?
+    b.open("${w.origin}/b?new=1")?
+    b.fill("bot-new.name", "Keeper")?
+    b.fill("bot-new.purpose", "Looks after the lighthouse.")?
+    b.choose("bot-new.model", model)?
+    b.click_for("bot-new.save", .Page("/t/th_"))?
+    b.click_for("thread.stop", .Sends("/stop"))?
+    wait_long(mut b, "the first turn is over", "!document.querySelector('[data-c=\"thread.stop\"]')")?
+    b.pick("side.bot", "Keeper", .Page("/b/bo_"))?
+    let keeper = b.where()?
+    b.choose("bot.where", "new")?
+    b.fill("bot.text", "Reply only with the word beacon. Use no tools and write no files.")?
+    b.click_for("bot.send", .Page("/t/th_"))?
+    b.open("${w.origin}/settings/notifications")?
+    b.pick("notify.bot", "Keeper", .Page("for=bo_"))?
+    b.choose("notify.question", "off")?
+    b.open("${w.origin}/activity")?
+    wait_long(mut b, "the answer of the bot", "[...document.querySelectorAll('.activity-text')].some(e => e.innerText.includes('beacon'))")?
+    b.pick("activity.bot", "Keeper", .Page(keeper))?
+}

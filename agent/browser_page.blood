@@ -1,0 +1,353 @@
+/// Working in the pages of a thread: its context and tabs, and everything that a model or a person does there.
+namespace agent
+
+/// The tab in front, for one action.
+pub struct BrowserFront { pub thread: str, pub target: str, pub session: str, pub loads: u64 }
+
+@derive(std.Json)
+pub struct BrowserSpot { pub x: f64 = 0.0, pub y: f64 = 0.0 }
+@derive(std.Json)
+pub struct BrowserBox { pub x: f64 = 0.0, pub y: f64 = 0.0, pub width: f64 = 0.0, pub height: f64 = 0.0 }
+
+// --- Contexts and tabs ---
+
+pub fn browser_folder(setup: Setup, thread: str) -> str { "${setup.data}/browser/threads/$thread" }
+
+priv enum SpaceTurn { Here, Make, Wait, Full }
+
+/// Makes the context of a thread when it has none, with the cookies from before, and returns its tab in front.
+pub fn Browsers.enter(b: Browsers, setup: Setup, thread: str) -> BrowserFront needs { std.sys.Fs, std.sys.Clock } fails { Refused } {
+    check_id(thread)?
+    b.ready()?
+    let end = browser_now() + 20_000
+    loop {
+        match b.state.with({ mut s => s.begin_space(thread) }) {
+            .Here => break
+            .Make => {
+                let made = try { b.make_space(setup, thread)?; "" } catch { Refused { text } => text }
+                if !made.is_empty() {
+                    b.state.with { mut s => s.leave_space(thread) }
+                    fail Refused { text: made }
+                }
+                break
+            }
+            .Full => {
+                let .Some(other) = b.state.with({ mut s => s.idle_space() }) else { fail Refused { text: "$BROWSER_SPACES threads use the browser of this server already. Try again later." } }
+                b.close_space(setup, other)
+            }
+            .Wait => {
+                if browser_now() > end { fail Refused { text: "The browser is busy. Try again." } }
+                std.sys.Clock.sleep(ms(20))
+            }
+        }
+        continue
+    }
+    if b.state.with({ mut s => s.front_at(thread).is_none() }) { b.open_tab(thread)? }
+    b.adopt(thread)?
+    b.front(thread)?
+}
+
+fn BrowserState.begin_space(mut s: BrowserState, thread: str) -> SpaceTurn needs { std.sys.Clock } {
+    if s.space_at(thread) is .Some(i) {
+        s.spaces[i].used = browser_now()
+        return if s.spaces[i].context.is_empty() { .Wait } else { .Here }
+    }
+    if s.spaces.len() >= BROWSER_SPACES { return .Full }
+    s.spaces.push(Space { thread: thread.clone(), used: browser_now() })
+    .Make
+}
+
+/// The thread that did nothing for the longest time and that nobody needs right now.
+pub fn BrowserState.idle_space(s: BrowserState) -> Option<str> needs { std.sys.Clock } {
+    let now = browser_now()
+    let best: Option<str> = .None
+    let oldest = now
+    for x in s.spaces {
+        let looks = match s.watches.get_view(x.thread) { .Some(w) => w.until > now, .None => false }
+        if x.busy > 0 || x.held || looks || x.context.is_empty() || x.used > oldest { continue }
+        oldest = x.used
+        best = .Some(x.thread.clone())
+    }
+    best
+}
+
+fn Browsers.make_space(b: Browsers, setup: Setup, thread: str) needs { std.sys.Fs, std.sys.Clock } fails { Refused } {
+    let folder = browser_folder(setup, thread)
+    private_folder("${setup.data}/browser/threads")
+    private_folder(folder)
+    let context = browser_word(b.call("", "Target.createBrowserContext", "{}")?, "browserContextId")?
+    let within = "\"browserContextId\":${std.json.encode(context)}"
+    let _ = b.call("", "Browser.setDownloadBehavior", "{\"behavior\":\"allow\",\"eventsEnabled\":true,\"downloadPath\":${std.json.encode("$folder/downloads")},$within}")?
+    let cookies = std.sys.Fs.read_text("$folder/cookies.json") ?? ""
+    if !cookies.is_empty() { let _ = try b.call("", "Storage.setCookies", "{\"cookies\":$cookies,$within}") }
+    b.state.with { mut s => if s.space_at(thread) is .Some(i) { s.spaces[i].context = context.clone() } }
+}
+
+fn Browsers.open_tab(b: Browsers, thread: str) needs { std.sys.Clock } fails { Refused } {
+    let (context, tabs) = b.state.with({ mut s => match s.space_at(thread) { .Some(i) => (s.spaces[i].context.clone(), s.spaces[i].tabs.len()), .None => ("", 0u64) } })
+    if context.is_empty() { fail Refused { text: "The browser of this thread is closed." } }
+    if tabs >= BROWSER_TABS { fail Refused { text: "There are $BROWSER_TABS tabs already. Close one first." } }
+    let target = browser_word(b.call("", "Target.createTarget", "{\"url\":\"about:blank\",\"browserContextId\":${std.json.encode(context)}}")?, "targetId")?
+    b.state.with { mut s =>
+        s.new_tab(context, target, false)
+        if s.space_at(thread) is .Some(i) { s.spaces[i].front = target.clone() }
+    }
+}
+
+/// Joins the tabs that are new, so that their events arrive.
+pub fn Browsers.adopt(b: Browsers, thread: str) needs { std.sys.Clock } fails { Refused } {
+    let fresh = b.state.with({ mut s => s.strangers(thread) })
+    for target in fresh {
+        let joined = try browser_word(b.call("", "Target.attachToTarget", "{\"targetId\":${std.json.encode(target)},\"flatten\":true}")?, "sessionId")
+        let session = match joined {
+            .Ok(id) => id.clone()
+            .Err(why) => {
+                b.state.with { mut s => if s.space_at(thread) is .Some(i) { s.spaces[i].lose_tab(target) } }
+                fail why
+            }
+        }
+        b.state.with { mut s => for x in mut s.spaces { for t in mut x.tabs { if t.target == target { t.session = session.clone() } } } }
+        for domain in ["Page", "Runtime", "Network", "Log"] { let _ = b.call(session, "$domain.enable", "{}")? }
+        // Several threads work at the same time, and each page behaves as if it were the one in front.
+        let _ = try b.call(session, "Emulation.setFocusEmulationEnabled", "{\"enabled\":true}")
+        b.resize(session, 1280, 800)?
+    }
+}
+
+fn BrowserState.strangers(mut s: BrowserState, thread: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let .Some(i) = s.space_at(thread) else { return out }
+    for t in mut s.spaces[i].tabs {
+        if !t.session.is_empty() || t.joining { continue }
+        t.joining = true
+        out.push(t.target.clone())
+    }
+    out
+}
+
+pub fn Browsers.resize(b: Browsers, session: str, width: u64, height: u64) needs { std.sys.Clock } fails { Refused } {
+    let _ = b.call(session, "Emulation.setDeviceMetricsOverride", "{\"width\":$width,\"height\":$height,\"deviceScaleFactor\":1,\"mobile\":${width < 600}}")?
+    b.state.with { mut s => for x in mut s.spaces { for t in mut x.tabs { if t.session == session {
+        t.width = width
+        t.height = height
+    } } } }
+}
+
+/// The tab in front, once it is joined.
+pub fn Browsers.front(b: Browsers, thread: str) -> BrowserFront needs { std.sys.Clock } fails { Refused } {
+    let end = browser_now() + 10_000
+    loop {
+        let found = b.state.with({ mut s => s.front_of(thread) })
+        let .Some(f) = found else { fail Refused { text: "No page is open. Open an address first." } }
+        if !f.session.is_empty() { return f }
+        if browser_now() > end { fail Refused { text: "The tab does not open." } }
+        std.sys.Clock.sleep(ms(10))
+        continue
+    }
+}
+
+pub fn BrowserState.front_of(s: BrowserState, thread: str) -> Option<BrowserFront> {
+    let (i, k) = s.front_at(thread)?
+    let t = s.spaces[i].tabs[k].clone()
+    .Some(BrowserFront { thread: thread.clone(), target: t.target.clone(), session: t.session.clone(), loads: t.loads })
+}
+
+/// Ends the browser of a thread. Its cookies stay for the next time.
+pub fn Browsers.close_space(b: Browsers, setup: Setup, thread: str) needs { std.sys.Fs, std.sys.Clock } {
+    b.save_cookies(setup, thread)
+    let context = b.state.with({ mut s => s.drop_space(thread) })
+    if !context.is_empty() { b.cast("", "Target.disposeBrowserContext", "{\"browserContextId\":${std.json.encode(context)}}") }
+}
+
+fn BrowserState.drop_space(mut s: BrowserState, thread: str) -> str needs { std.sys.Clock } {
+    let .Some(i) = s.space_at(thread) else { return "" }
+    let context = s.spaces[i].context.clone()
+    s.spaces.retain({ x => x.thread != thread })
+    if s.spaces.is_empty() { s.empty_since = browser_now() }
+    context
+}
+
+/// Keeps the cookies on the disk, so that a sign-in outlives a quiet time, an update and a restart.
+pub fn Browsers.save_cookies(b: Browsers, setup: Setup, thread: str) needs { std.sys.Fs, std.sys.Clock } {
+    let context = b.state.with({ mut s => match s.space_at(thread) { .Some(i) => {
+        s.spaces[i].saved = browser_now()
+        s.spaces[i].context.clone()
+    }, .None => "" } })
+    if context.is_empty() { return }
+    let json = b.call("", "Storage.getCookies", "{\"browserContextId\":${std.json.encode(context)}}", 5_000) catch { _ => return }
+    let list = try { std.text.from_utf8_lossy(std.json.Cursor.new(json).field("cookies")?.raw()?) } catch { _ => return }
+    std.sys.Fs.write_atomic("${browser_folder(setup, thread)}/cookies.json", list) ?? ()
+}
+
+// --- Inside the page ---
+
+/// Runs a function of `BROWSER_SCRIPT` in the page in front and returns its answer as JSON. While a page changes there
+/// is nothing to ask, so it tries again for a moment.
+pub fn Browsers.within(b: Browsers, thread: str, code: str, by_value: bool = true) -> str needs { std.sys.Clock } fails { Refused } {
+    let end = browser_now() + 5_000
+    loop {
+        let f = b.front(thread)?
+        let (value, wrong) = try {
+            let world = b.call(f.session, "Page.createIsolatedWorld", "{\"frameId\":${std.json.encode(f.target)},\"worldName\":\"noe\"}")?
+            let context = try { std.json.Cursor.new(world).field("executionContextId")?.as_u64()? } catch { _ => 0 }
+            let script = "(globalThis.__noe ??= $BROWSER_SCRIPT(${f.loads})).$code"
+            let json = b.call(f.session, "Runtime.evaluate", "{\"contextId\":$context,\"returnByValue\":$by_value,\"awaitPromise\":true,\"userGesture\":true,\"expression\":${std.json.encode(script)}}")?
+            browser_value(json, by_value)
+        } catch { Refused { text } => ("", text) }
+        if wrong.is_empty() { return value }
+        let passing = wrong.contains("context") || wrong.contains("No frame") || wrong.contains("navigat")
+        if !passing || browser_now() > end { fail Refused { text: wrong } }
+        std.sys.Clock.sleep(ms(50))
+        continue
+    }
+}
+
+/// The value of `Runtime.evaluate`, or what went wrong. Without `by_value` it is the id of the object.
+pub fn browser_value(json: str, by_value: bool = true) -> (str, str) {
+    try {
+        let c = std.json.Cursor.new(json)
+        if c.opt_field("exceptionDetails")? is .Some(d) {
+            let said = match d.opt_field("exception")? { .Some(e) => e.str_or("description", "")?, .None => "" }
+            if said.is_empty() { said = d.str_or("text", "It failed.")? }
+            // The first line has the reason, the rest is the way through this script.
+            let first = said.lines().get_cloned(0) ?? said.clone()
+            return ("", if first.starts_with("Error: ") { first[7..first.len()].clone() } else { first })
+        }
+        let r = c.field("result")?
+        if !by_value { return (r.str_or("objectId", "")?, "") }
+        (match r.opt_field("value")? { .Some(v) => std.text.from_utf8_lossy(v.raw()?), .None => r.str_or("description", "null")? }, "")
+    } catch { std.json.Bad { .. } => ("", "The answer of the page is not readable.") }
+}
+
+fn page_text(json: str) -> str { std.json.decode<str>(json) ?? json }
+
+/// The page as text, for a model.
+pub fn Browsers.read_page(b: Browsers, thread: str, element: str, find: str, most: u64) -> str needs { std.sys.Clock } fails { Refused } {
+    page_text(b.within(thread, "read(${std.json.encode(element)}, ${std.json.encode(find)}, $most)")?)
+}
+
+/// Waits until the page in front is loaded and its requests have their answers, but not for ever.
+pub fn Browsers.settle(b: Browsers, thread: str) needs { std.sys.Clock } {
+    std.sys.Clock.sleep(ms(80))
+    let begin = browser_now()
+    let calm: u64 = 0
+    loop {
+        let (loading, open) = b.state.with({ mut s => match s.front_at(thread) { .Some((i, k)) => (s.spaces[i].tabs[k].loading, s.spaces[i].tabs[k].open.len()), .None => (false, 0u64) } })
+        let now = browser_now()
+        if loading || open > 0 { calm = 0 } else if calm == 0 { calm = now }
+        if calm > 0 && now >= calm + 150 { break }
+        // Some pages always have a request open.
+        if now > begin + (if loading { 15_000 } else { 4_000 }) { break }
+        std.sys.Clock.sleep(ms(25))
+        continue
+    }
+    // A click can have opened a tab.
+    let _ = try b.adopt(thread)
+}
+
+/// The address with its scheme.
+priv fn whole_address(text: str) -> str {
+    let digits = true
+    for i in 0..text.len() { if !is_digit(text.byte(i)) { digits = false } }
+    if digits { return "http://localhost:$text" }
+    if text.starts_with(":") { return "http://localhost$text" }
+    if text.contains("://") { return text.clone() }
+    let host = browser_host(text)
+    let near = host.starts_with("localhost") || host.starts_with("127.") || host.starts_with("0.0.0.0") || host.starts_with("[::1]")
+    if near { "http://$text" } else { "https://$text" }
+}
+
+/// An address as people write it: a port alone is a program on this server.
+pub fn browser_address(b: Browsers, text: str) -> str fails { Refused } {
+    if text.trim().is_empty() { fail Refused { text: "Write an address." } }
+    if text.trim() == "about:blank" { return "about:blank" }
+    let url = whole_address(text.trim())
+    let low = std.text.ascii_lower_str(url)
+    if !low.starts_with("http://") && !low.starts_with("https://") { fail Refused { text: "Only addresses with http and https can be opened. Serve files with a small web server." } }
+    let host = browser_host(url)
+    let sites = b.state.with({ mut s => s.sites.clone() })
+    for site in sites { if host == site || host == "$site:443" || host == "$site:80" { fail Refused { text: "This browser cannot open Noe itself." } } }
+    url
+}
+
+/// Goes one page back. Returns false when there is none.
+pub fn Browsers.back(b: Browsers, f: BrowserFront, step: i64) -> bool needs { std.sys.Clock } fails { Refused } {
+    let json = b.call(f.session, "Page.getNavigationHistory", "{}")?
+    let entry = try {
+        let c = std.json.Cursor.new(json)
+        let at = c.field("currentIndex")?.as_i64()? + step
+        // The first entry is the empty tab.
+        if at < 1 { return false }
+        match c.field("entries")?.index(at.to_u64()) catch { _ => return false } { e => e.field("id")?.as_i64()? }
+    } catch { std.json.Bad { .. } => return false }
+    let _ = b.call(f.session, "Page.navigateToHistoryEntry", "{\"entryId\":$entry}")?
+    true
+}
+
+// --- Mouse and keys ---
+
+pub fn Browsers.move_mouse(b: Browsers, session: str, x: f64, y: f64) {
+    b.cast(session, "Input.dispatchMouseEvent", "{\"type\":\"mouseMoved\",\"x\":$x,\"y\":$y}")
+}
+
+pub fn Browsers.click(b: Browsers, session: str, x: f64, y: f64, count: u64) {
+    b.move_mouse(session, x, y)
+    for i in 1..=count {
+        let rest = "\"x\":$x,\"y\":$y,\"button\":\"left\",\"clickCount\":$i"
+        b.cast(session, "Input.dispatchMouseEvent", "{\"type\":\"mousePressed\",\"buttons\":1,$rest}")
+        b.cast(session, "Input.dispatchMouseEvent", "{\"type\":\"mouseReleased\",$rest}")
+    }
+}
+
+pub fn Browsers.write(b: Browsers, session: str, text: str) { b.cast(session, "Input.insertText", "{\"text\":${std.json.encode(text)}}") }
+
+/// Presses a key such as `Enter`, `ArrowDown`, `a` or `Control+Shift+k` where the focus is.
+pub fn Browsers.press(b: Browsers, session: str, name: str) fails { Refused } {
+    let held: u64 = 0
+    let key = name.trim()
+    for (word, bit) in [("Alt+", 1u64), ("Control+", 2u64), ("Ctrl+", 2u64), ("Meta+", 4u64), ("Shift+", 8u64), ("Alt+", 1u64), ("Control+", 2u64), ("Shift+", 8u64)] {
+        if key.len() > word.len() && key.starts_with(word) {
+            held += bit
+            key = key[word.len()..key.len()].clone()
+        }
+    }
+    let (code, number, text): (str, u64, str) = match key {
+        "Enter" | "Return" => ("Enter", 13, "\r"), "Escape" | "Esc" => ("Escape", 27, ""), "Tab" => ("Tab", 9, ""), "Backspace" => ("Backspace", 8, "")
+        "Delete" => ("Delete", 46, ""), "Space" | " " => ("Space", 32, " "), "Home" => ("Home", 36, ""), "End" => ("End", 35, "")
+        "PageUp" => ("PageUp", 33, ""), "PageDown" => ("PageDown", 34, "")
+        "ArrowUp" => ("ArrowUp", 38, ""), "ArrowDown" => ("ArrowDown", 40, ""), "ArrowLeft" => ("ArrowLeft", 37, ""), "ArrowRight" => ("ArrowRight", 39, "")
+        _ => {
+            if key.len() == 1 {
+                let c = key.byte(0)
+                let upper = std.text.upper(key)
+                let plain = if held == 0 || held == 8 { key.clone() } else { "" }
+                if is_letter(c) { ("Key$upper", upper.byte(0).to_u64(), plain) }
+                else if is_digit(c) { ("Digit$key", c.to_u64(), plain) }
+                else { ("", 0, plain) }
+            } else if key.len() <= 3 && key.starts_with("F") && is_digit(key.byte(key.len() - 1)) {
+                let n = std.num.parse_u64(key[1..key.len()]) ?? 1
+                (key.clone(), 111 + std.num.clamp(n, 1, 12), "")
+            } else { fail Refused { text: "There is no key $key. Use names such as Enter, Escape, Tab, ArrowDown, a or Control+a." } }
+        }
+    }
+    let shown = match key { "Space" => " ", "Return" => "Enter", "Esc" => "Escape", _ => key.clone() }
+    let common = "\"key\":${std.json.encode(shown)},\"code\":\"$code\",\"windowsVirtualKeyCode\":$number,\"modifiers\":$held"
+    // Without a window nobody turns these keys into commands of the editor.
+    let command = if held != 2 && held != 4 { "" } else {
+        match std.text.ascii_lower_str(key) { "a" => ",\"commands\":[\"selectAll\"]", "z" => ",\"commands\":[\"undo\"]", _ => "" }
+    }
+    let down = if text.is_empty() { "rawKeyDown" } else { "keyDown" }
+    let typed = if text.is_empty() { "" } else { ",\"text\":${std.json.encode(text)}" }
+    b.cast(session, "Input.dispatchKeyEvent", "{\"type\":\"$down\",$common$typed$command}")
+    b.cast(session, "Input.dispatchKeyEvent", "{\"type\":\"keyUp\",$common}")
+}
+
+/// A picture of the page as a JPEG in base64. `clip` is JSON or empty.
+pub fn Browsers.picture(b: Browsers, session: str, quality: u64, area: str, limit_ms: u64) -> str needs { std.sys.Clock } fails { Refused } {
+    let more = if area.is_empty() { "" } else { ",\"captureBeyondViewport\":true,\"clip\":$area" }
+    browser_word(b.call(session, "Page.captureScreenshot", "{\"format\":\"jpeg\",\"quality\":$quality$more}", limit_ms)?, "data")?
+}
+
+// These change lists inside the lock. The compiler does not take a callback inside of the callback of a lock.
+pub fn BrowserState.leave_seats(mut s: BrowserState, turn: str) { s.seats.retain({ x => x.turn != turn }) }
+pub fn BrowserState.leave_space(mut s: BrowserState, thread: str) { s.spaces.retain({ x => x.thread != thread }) }

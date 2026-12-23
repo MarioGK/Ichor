@@ -126,6 +126,8 @@ pub struct Thread {
     pub checks: bool = false,
     /// The thread or mission whose folder this one shares. Empty when it has its own.
     pub folder: str = "",
+    /// The thread in which people see this one: it is the hidden conversation of a bot in a room. See `rooms.blood`.
+    pub room: str = "",
     pub provider: wire.Provider = wire.Provider.Claude,
     pub model: str = "",
     pub effort: str = "",
@@ -140,6 +142,23 @@ pub struct Thread {
     pub queue: Vec<Waiting> = [],
     pub settled: bool = false,
     pub unread: bool = false,
+    /// The waiting message that starts as soon as the running turn has stopped.
+    pub next: str = "",
+    /// Its versions, see `memory.blood`. Empty while nobody went back to an earlier message.
+    pub strands: Vec<Strand> = [],
+    /// The conversation of a provider that the next turn copies, while `session` is empty.
+    pub source: Source = Source {},
+    /// Grows when the model must forget its conversation, so that a turn that still runs does not bring it back.
+    pub epoch: u64 = 0,
+    /// What the model has to know with the next message, for example that the files did not go back.
+    pub aside: str = "",
+    /// The thread whose files this one still has to get.
+    pub copy_from: str = "",
+    /// A model has found a title.
+    pub titled: bool = false,
+    /// The message that a fork begins with. A person can change it before sending.
+    pub draft: str = "",
+    pub draft_files: Vec<str> = [],
     pub context: u64 = 0,
     pub context_limit: u64 = 0,
     pub created: u64 = 0,
@@ -172,11 +191,18 @@ pub struct Turn {
     pub input_tokens: u64 = 0,
     pub cached_tokens: u64 = 0,
     pub output_tokens: u64 = 0,
+    /// The same by model. Empty for older turns. See `costs.blood`.
+    pub used: Vec<wire.Used> = [],
     pub error: str = "",
     pub commit: str = "",
     pub files: Vec<str> = [],
     /// When it may start, for a turn that waits for a quota.
     pub not_before: u64 = 0,
+    /// The conversation of the provider in which it ran, and its last entry there.
+    pub session: str = "",
+    pub mark: str = "",
+    /// `Thread.epoch` when it was sent.
+    pub epoch: u64 = 0,
 }
 
 /// Who wrote an item.
@@ -203,13 +229,28 @@ pub struct Item {
     pub done: bool = true,
     pub failed: bool = false,
     pub files: Vec<str> = [],
+    /// The turn of a bot that is drawn in place of this entry. `text` is its answer once it is complete.
+    pub shows: str = "",
     pub at: u64 = 0,
 }
 
-/// A file that a person sent, as base64.
+/// A file that a person sent. It is on the server `host`, beside the thread. `data` only has pictures from before that, as
+/// base64.
 @derive(std.Json, store.Doc)
 @store.Doc(name: "files")
-pub struct File { pub id: str, pub name: str = "", pub mime: str = "", pub data: str = "", pub at: u64 = 0 }
+pub struct File {
+    pub id: str,
+    pub name: str = "",
+    pub mime: str = "",
+    pub data: str = "",
+    pub at: u64 = 0,
+    pub thread: str = "",
+    pub host: str = "",
+    pub size: u64 = 0,
+    /// Every piece has arrived, and it is part of a message.
+    pub ready: bool = false,
+    pub sent: bool = false,
+}
 
 /// A question that a model asked. The thread or task goes on when it is answered.
 @derive(std.Json, store.Doc)
@@ -265,13 +306,35 @@ pub struct Routine {
     pub created: u64 = 0,
     /// For a routine without a bot.
     pub project: str = "",
+    /// Another model than its place has, as `provider/model`.
+    pub model: str = "",
     /// The latest runs, newest first.
     pub runs: Vec<Run> = [],
+    /// A command on a worker before each run. When it prints nothing, no model starts.
+    pub check: str = "",
+    pub check_host: str = "",
+    /// Since when a run waits for its check, why it starts, and what the event said.
+    pub checking: u64 = 0,
+    pub checking_why: str = "",
+    pub checking_with: str = "",
+    /// Sends no message when the model says that nothing changed.
+    pub quiet: bool = false,
+    /// Where the result goes besides its own conversation: `bot:<id>`, `thread:<id>` or nowhere.
+    pub result: str = "",
 }
 
 /// One run of a routine. `turn` is empty when the message waited behind another one.
 @derive(std.Json, std.Eq)
-pub struct Run { pub at: u64 = 0, pub thread: str = "", pub turn: str = "" }
+pub struct Run {
+    pub at: u64 = 0,
+    pub thread: str = "",
+    pub turn: str = "",
+    /// `clock`, `hand` or `event`.
+    pub why: str = "",
+    /// What there is to say about a run without a model, or about a quiet one.
+    pub note: str = "",
+    pub failed: bool = false,
+}
 
 @derive(Copy, std.Json, std.Eq, std.Show)
 pub enum MissionState { Planning, Running, Paused, Done, Dropped }
@@ -294,6 +357,8 @@ pub struct Mission {
     pub state: MissionState = MissionState.Planning,
     /// Limit for output tokens of all its turns. 0 is no limit.
     pub budget: u64 = 0,
+    /// Limit for what its turns would cost, in millionths of a dollar. 0 is no limit.
+    pub budget_micros: u64 = 0,
     pub warned: bool = false,
     /// Grows with each change of the plan.
     pub revision: u64 = 0,
@@ -347,7 +412,7 @@ pub struct Task {
     pub evidence: Vec<Evidence> = [],
     pub verdict: str = "",
     pub wait: WaitKind = WaitKind.Nothing,
-    /// What it waits for: a time in milliseconds, a pull request, a mission.
+    /// What it waits for: a time in milliseconds, a mission, or a `Watch` for checks, reviews and webhooks.
     pub wait_for: str = "",
     pub wait_note: str = "",
     /// The open question to a person.
@@ -433,4 +498,12 @@ pub struct Settings {
     /// Hour of the night in which bots tidy their memory, in `zone`.
     pub tidy_hour: u64 = 3,
     pub zone: str = "UTC",
+    /// Enter hands a message to the running turn. Otherwise it waits in the queue.
+    pub enter_steers: bool = false,
+    /// Threads settle by themselves after this many days without news. 0 leaves them open.
+    pub quiet_days: u64 = 0,
+    /// Prices of models that a person wrote. They go before the list in `costs.blood`.
+    pub prices: Vec<Price> = [],
+    /// The files panel saves by itself after a pause.
+    pub autosave: bool = false,
 }

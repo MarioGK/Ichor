@@ -266,7 +266,7 @@ priv fn World.keep_review(mut w: World, b: Bot, t: Thread, old: Review, patch: s
     }
     w.reviews.put(r.clone())
     w.touch_review(r.id)
-    if all_accepted(r) { w.merge_review(r, b) }
+    if all_accepted(r) { w.merge_review(r, b) } else if old.thread.is_empty() { w.activity_review(r.id) }
 }
 
 /// Whether every change that is left was accepted.
@@ -508,9 +508,10 @@ priv fn review_editor(mut h: http.HtmlBuf, url: str, path: str, text: str) {
 
 pub fn World.reviews_page(w: World) -> Page needs { std.sys.Clock } {
     let h = http.HtmlBuf.new()
-    bar(mut h, "Memory reviews")
+    bar(mut h, "Settings")
     kit.end(mut h)
     h.raw("<div class=\"scroll\"><div class=\"wrap\">")
+    settings_tabs(mut h, "Memory reviews")
     let bots: Vec<(str, str)> = []
     for b in w.bots.rows.values() { if !b.archived { bots.push((b.id.clone(), b.name.clone())) } }
     if !bots.is_empty() {
@@ -532,6 +533,7 @@ pub fn World.review_page(w: World, id: str) -> Option<Page> needs { std.sys.Cloc
     kit.button(mut h, "reviews.all", "All reviews", "", .Ghost, .Go("/reviews"))
     kit.end(mut h)
     h.raw("<div class=\"scroll\"><div class=\"wrap\">")
+    settings_tabs(mut h, "Memory reviews")
     h.safe(w.draw_review(id))
     kit.end(mut h)
     kit.end(mut h)

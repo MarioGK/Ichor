@@ -33,9 +33,9 @@ pub fn is_connection_topic(topic: str) -> bool {
     false
 }
 
-/// The frame of these pages. The style sheet is only needed here.
+/// The frame of these pages.
 pub fn settings_frame(mut h: http.HtmlBuf, tab: str) {
-    h.raw("<div class=\"scroll\"><div class=\"wrap work\"><link rel=\"stylesheet\" href=\"/web/connections.css\">")
+    h.raw("<div class=\"scroll\"><div class=\"wrap work\">")
     settings_tabs(mut h, tab)
 }
 

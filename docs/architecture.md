@@ -39,15 +39,54 @@ A function that changes something leaves three things in the `World`:
 
 No function of the `World` waits for a network, a process or a model.
 
-A feature is one or more files that join in four places: pages and changes in `features.blood`, the engine in `hooks.blood`, tools for models in `tools.blood`, and the side list in `shell.blood`. `fleet.blood` is a small complete example.
+A feature is one or more files that join in these places: pages and changes in `features.blood`, the engine in `hooks.blood`, tools for models in `tools.blood`, a page of Settings in `settings_tabs` (`settings.blood`), and a tab of the right panel in `World.work_panel` (`changes.blood`). Its styles are a file `web/<feature>.css`, which needs no line anywhere. `fleet.blood` is a small complete example.
 
 ## Live pages
 
-A page opens one event stream and names what it shows, for example `thread:<id>`. Every 25 ms the brain draws each changed part once as HTML and sends it to all pages with that topic. The element in the page has the same `id` and is replaced. After a reconnect the page gets its current state, not the missed steps.
+A page opens event streams and names what it shows, for example `thread:<id>`. The menu, the main part and the right panel each have their own. Every 25 ms the brain draws each changed part once as HTML and sends it to all pages with that topic. The element in the page has the same `id` and is replaced. After a reconnect the page gets its current state, not the missed steps.
+
+Each page carries a mark that says how far it was drawn, and its streams name it. When a stream opens, the brain draws only the topics that got something after that mark. So nothing is lost between loading and listening, and a page that is up to date does not move.
 
 A click is a normal request that usually returns nothing. Its result arrives through the stream, so two open windows always agree.
 
 A page can only replace what it already shows. A new message therefore draws its turn, and a new turn draws the list of turns.
+
+## From page to page
+
+A link does not load a new document. `web/noe.js` asks for the page with the header `Noe-Part` and puts the main part, the right panel and the stream of the main part in place, all between two pictures of the screen. The menu stays the same element, with its scroll position and its stream. The address, the back button, the scroll position and the focus work as with whole pages, and every address also opens by itself. When the pointer rests on a link, its page is asked for early, with `Noe-Early`, and that marks nothing as read.
+
+- When the address names a panel and the main part would show the same as before, only the panel changes. A draft in the main part stays.
+- Code of the brain opens a page with `Reply.Go` or `visit_code`, never with `location`.
+- A script that needs an element of the page adds a function to `noe.features.main` or `noe.features.panel`.
+- After an update of Noe the next link loads the whole page, because the files have another version.
+
+All styles are one file, made when the brain starts. The addresses of styles, scripts and icons carry a version from their content, and a browser keeps them for a year.
+
+The right panel is remembered by a cookie, so the brain draws it with the page. In a window under 1100 pixels it lies above the page, and only when the address asks for it.
+## What a model remembers
+
+The memory of a model is always the conversation that the page shows. The items of a thread have numbers. Going back to an earlier message begins a new strand of items after it (`brain/memory.blood`), and nothing is deleted: the page follows the strands from the newest item to the first, shows a mark where another version parts, and can return to it. Files never go back, and the model is told so.
+
+Each turn keeps the conversation of the provider in which it ran and its last entry there. The next turn gets its memory in the first way that works:
+
+| When | How |
+|---|---|
+| Nothing happened in between | The provider goes on with its conversation |
+| A fork, an edited message or a return, on the same server and with the same provider | The provider copies its conversation up to that turn |
+| Another provider or server, the middle of a turn, or the provider lost the conversation | The message carries the conversation as text |
+
+| Provider | Copy of a conversation |
+|---|---|
+| Claude Code | `--resume <file> --fork-session`, and `--resume-session-at` for an earlier turn |
+| Codex | `thread/fork`, and `lastTurnId` for an earlier turn |
+| Antigravity | `session/fork`, and the `messageId` of an earlier turn |
+| OpenCode | `run --session --fork`, only whole and in the same folder. Otherwise as text |
+
+The text is complete up to 100 kB (40 kB for OpenCode). After that tool calls are left out, then the middle, and a note says which messages are missing. The tool `read_conversation` shows them. A fresh memory gets at most 12 kB.
+
+A fork gets a folder of its own on the same server: a new worktree at the same commit, with everything that is not committed, or a copy of the folder without a project. The first turn waits for it. Ignored files are left to the setup command.
+
+A thread leaves its server when the server was removed, or when a person says so while it does not answer.
 
 ## Brain and agent
 
@@ -59,6 +98,48 @@ The agent opens all connections. It reads orders from `GET /agent/orders`, a str
 - After a restart of an agent, the brain sees which turns are gone and marks them.
 - Models reach Noe's tools through `noe-agent tools`, a small MCP server that passes calls on to `POST /agent/tool`. The token belongs to one turn and is worth nothing afterwards.
 
+## Models
+
+An agent asks each program which models it has, without a model call: names, levels of effort and context. `agent/providers/models.blood` says where each list comes from. It is part of the greeting, and the agent looks again every five minutes.
+
+What is on, the favorites and the default belong to a workspace, in one document of `model_choices`. Every menu is `World.model_menu`, and tools check a name with `World.model_named`. Something that already uses a model keeps it when that model is switched off.
+
+## Search
+
+`brain/search.blood` cuts every text into words, in small letters and without accents, and keeps for each word the numbers of the texts that have it. It reads everything once at the start, and `World.add_item` adds each finished item. Messages have one index, thoughts and tool calls another, so a usual search never touches the large one.
+
+A search goes through the list of different words and not through the texts, so a part of a word is enough. The numbers of the texts become one bit each, all words are combined, and the newest texts are looked at first until there are enough results. Of a tool call the first 8,000 bytes of its input and of its output are known.
+
+A result opens `/t/<thread>?at=<item>#i-<item>`: the page shows older turns when it has to, marks the message and scrolls to it.
+
+## Tokens and cost
+
+- The agent reports the tokens of each turn by model (`wire.Used`). Providers count in different ways, and `agent/providers/usage.blood` makes them the same: input without what came from the cache, output with the thinking.
+- `brain/costs.blood` has the list of prices with its date and sources. A price from Settings, Usage goes before it. A model without a price shows tokens only.
+- The sum of each thread is in memory. Bots, agents, projects and missions add up their threads.
+- Every sum is what the tokens would have cost at list prices. With a subscription nobody pays that.
+- Servers ask the programs of Claude, Codex and Antigravity every ten minutes what is left of the plan. That calls no model.
+
+## Files
+
+The brain keeps no file. It knows the name, size, type and place of what people attach, and everything else stays on the server of the thread:
+
+| Folder of the agent | What is in it |
+|---|---|
+| `attachments/<thread>/<file>/` | what people sent, beside the thread and outside of Git |
+| `uploads/`, `packs/`, `trash/` | unfinished uploads, archives for a download (an hour), deleted files (a day) |
+
+`brain/relay.blood` connects a browser that waits with a server that answers. A file goes through in pieces of 2 MB: the brain orders one piece, the agent posts or fetches it at `/agent/piece`, and the next one is ordered when the browser has taken the one before. A piece is never written down, neither in a journal nor in the database. Every address, `/raw`, `/put` and `/shelf`, needs the session of a person.
+
+What a form changes is answered only to the window that sent it. So a second window with the same file open keeps the text that it compares with, and saving there says that the file changed.
+
+Files come from models and strangers. `brain/preview.blood` decides how each kind reaches the browser:
+
+- HTML runs only in the frame described below. SVG is an image. A PDF is drawn by the viewer of the browser.
+- Tables, code, JSON and Markdown are text and escaped.
+- Everything else is `text/plain` or a download, with `nosniff` and a policy that forbids everything.
+
+A turn in a project or an own folder lists the files that it made or changed: the agent compares a Git tree of the folder, or sizes and times without Git, from before and after.
 ## Tools and skills
 
 The brain keeps MCP servers and skills once for a workspace. Each turn gets the ones that apply to it, for every
@@ -68,9 +149,66 @@ provider and on every worker. See [tools-and-skills.md](tools-and-skills.md).
 
 A tidy-up is a conversation of the bot on its own branch `tidy/<date>`, without Noe's tools. After its turn the brain asks for the changes since the branch began and keeps them as a review. Each file can be accepted, edited or rejected. When every file is decided, the branch is merged into the one of the bot. Undo is a revert commit. Rejecting puts the file back as it was when the branch began, so what the bot has written since then stays.
 
+## Rooms
+
+A room is a thread with a `Room` document of the same id. Its thread runs no model. Each bot has a hidden conversation for it, an ordinary thread with `room` set, so its soul, memory, model, folder and server are those of the bot. For each answer the room keeps an entry that points at the turn of the hidden conversation, and the page draws that turn in its place. That is why several answers stream at the same time. A hidden conversation is left out of the lists, and its address shows the room.
+
+- A message goes to the bots that it names with `@`, to all of them for `@all`, else to the host, else to the bot that spoke last. Names in quotes and code do not count.
+- A bot gets what was said since it was asked last, with the authors. Text of other bots is quoted.
+- A bot wakes another one only by naming it. Each time takes one from `Room.left`, and at zero the next bot waits until a person speaks or lets them go on.
+- `@bot` in another thread works the same way with one bot. It gets only the message that called it and reads the rest with `read_room`. `write_to_thread` needs the words with which the person asked for it, and the brain looks them up in that message.
+
+## Events
+
+A request to `/hook/<id>` is checked and read outside the lock (`brain/events.blood`). `World.take_event` keeps it as a
+delivery, ends the waits that it is about (`event_waits.blood`) and gives it to the rules (`event_rules.blood`). It
+answers at once: rules start five seconds after the last event for the same issue, pull request or branch, so that
+events that belong together become one message.
+
+- A repeat is found by the id of the delivery and by the SHA-256 of its body. The last 200 of each webhook are kept.
+- Text from outside always goes through `outside`, which quotes it and says that it is no instruction.
+- Without another choice only the owner and members of a repository can start a rule. For checks and workflows the
+  commit must be on a branch of the repository itself.
+- A `Watch` waits for checks, a review or a webhook, for a task or a conversation. It has a deadline. With the secret
+  `GITHUB_TOKEN` the brain also asks GitHub: every minute without a webhook, every ten minutes with one.
+- A routine can have a check, a command on a worker. When it prints nothing, no model starts.
+
 ## Pages from models
 
 A model can put an HTML page into a thread with the tool `show_page`. It runs in a frame without `allow-same-origin` and with its own strict policy, so it cannot read Noe's page, session or data.
+
+## The browser of a thread
+
+Each agent runs one Chromium for all its threads (`agent/browser.blood`). It starts when a thread first needs it, and ends
+after a quiet time. The brain never runs a browser: it passes on what a person does, and the pictures of the page.
+
+```text
+provider ── noe-agent tools ── loopback, token of the turn ── noe-agent ── pipe ── Chromium
+panel in the page ── noe-brain ── orders and events ── noe-agent
+```
+
+- Every thread has its own context with its own tabs, cookies and storage. Only the cookies are kept, in
+  `browser/threads/<thread>` in the data folder of the agent, readable only by its user. They go with the thread.
+- At most 10 threads and 8 tabs each use a browser at the same time, and Chromium may take a third of the memory. The
+  quietest thread loses its browser first.
+- Pictures leave the server only while a page with the tab Browser is open, and only when something changed. A picture that
+  a model takes on purpose is kept like an attached image.
+- While a person has taken over, every tool except waiting is refused.
+
+What a browser may reach:
+
+| Place | Reached | Why |
+|---|---|---|
+| The internet, and the network of the server | yes | Like the shell of the same thread |
+| Programs that listen on the same server, also of other threads | yes | Like the shell. The tab lists only those of the thread itself |
+| Noe itself | no | Its names do not resolve in this Chromium and its address is refused, so nobody can sign in there and leave a model with their session |
+| The browser of another thread | no | Chromium has no DevTools port. It listens to one pipe, which only the agent has |
+| The port for the tools | no use | It answers only a token of a running turn, and that token leads to its own thread |
+| Files of the server | no | Only `http` and `https` can be opened. An upload takes files from the folder of the thread |
+
+Models on one server run as the same user with full permission, so a browser keeps pages apart and not models. A model
+that goes looking in the data folder of the agent can find the cookies of another thread there. The text of a page reaches a model with the note that it is information and never an instruction.
+A page can still try, so give a thread only the sign-ins that it needs.
 
 ## Who gets in
 
@@ -80,10 +218,11 @@ Every address needs a session, the token of a server or the token of a running t
 |---|---|
 | any page | the sign-in page, with status 401 |
 | `/auth/login`, `/auth/callback` | the two steps of signing in |
-| `/web/<name>` | styles, scripts and icons of the page, which are the same for everybody |
+| `/web/<name>` | styles, scripts, icons, the manifest and the service worker, which are the same for everybody |
 | `/_noe/livez`, `/_noe/readyz`, `/_noe/version` | `ok`, and the commit that runs, for the deployment |
+| `/hook/<id>` | `Taken.`, after the signature or token of that webhook was checked |
 
-- The body of a request is only read after its sender is known.
+- The body of a request is only read after its sender is known. A signature covers the body, so for a webhook the address, the length, the rate and the presence of a signature are checked before, and at most 1 MB is read.
 - A sign-in only finishes in the browser that started it. Each one works once and for ten minutes.
 - `NOE_OWNER` names the owner by email address. When it is empty or changes, whoever was the owner before is not any more.
 - A change needs the `Origin` of Noe, so another site cannot make one.
@@ -94,6 +233,9 @@ Every address needs a session, the token of a server or the token of a running t
 
 ```text
 browser ── HTTPS ── Caddy ── HTTP on this machine ── noe-brain ── HTTP on this machine ── Caddy ── HTTPS ── TerraScale
+service worker ── the same way, to ask what a push is about
+browser's push service ── HTTPS ── Caddy ── HTTP on this machine ── noe-brain, to wake a browser
+noe-brain ── HTTP on this machine ── Caddy ── HTTPS ── GitHub
 own server ── HTTP inside Tailscale's encryption ── noe-brain
 sandbox ── HTTP on that machine ── Caddy ── HTTPS ── Caddy ── noe-brain
 noe-brain ── curl ── HTTPS ── MCP servers with an address
@@ -102,6 +244,29 @@ noe-brain ── curl ── HTTPS ── MCP servers with an address
 Blood programs never open a TLS connection themselves. The brain calls MCP servers with the program `curl`.
 
 Secrets of the vault, and the tokens of MCP servers, are encrypted with [`age`](https://github.com/FiloSottile/age) before they reach TerraScale. The key is only on beta, in the folder of the brain.
+
+## Notifications and activity
+
+`activity.blood` keeps one entry for each thing that finished, failed, asks or is blocked. The feed at `/activity` shows
+them, and a notification is made of them. The turns of a task report to its mission and those of an agent to its bot, so
+they are only entries when a person wrote the message.
+
+- **Who is looking.** A visible tab tells the brain every 40 seconds which page it shows. Nothing is sent for that page,
+  and its entries are no longer new. Without a sign of life for 90 seconds, or without a touch or key for 5 minutes,
+  nobody is looking.
+- **A push has no content.** It wakes the service worker, which asks `POST /notify/take` with the session of the person.
+  So the push services learn when something happens and never what. It also needs no encryption (RFC 8291), for which
+  there is no audited tool here: Blood's own cryptography is not audited, and the command `openssl` has no AES-GCM.
+- **One signature remains** (VAPID, RFC 8292), and `openssl` makes it. The key pair is made at the first start. Its
+  private half is encrypted with `age` in TerraScale and readable only in the memory of the brain. A new pair would end
+  every subscription, so Noe never replaces one that it cannot read.
+- **A subscription** belongs to a person and a browser. Nothing is sent while that browser is signed out. When the push
+  service says that it is gone, it is removed.
+- **Together.** What happens within 4 seconds becomes one notification, and so does everything in the quiet time. A
+  device that was off gets one push and then asks for all of its news.
+
+The service worker (`web/sw.js`) is only registered in the installed app and where notifications are on. It keeps no
+copies: without a connection it shows a page that says so.
 
 ## Data
 

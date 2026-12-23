@@ -1,0 +1,258 @@
+/// The browser as a person sees it in the panel, and what the person does there. Pictures only leave this server while
+/// somebody looks, and only when the page changed.
+namespace agent
+
+/// A page that looks says so again before this is over.
+priv const LOOK_MS: u64 = 30_000
+priv const QUICK_MS: u64 = 250
+priv const SLOW_MS: u64 = 1_000
+/// Somebody who took over and left gives the browser back after this time.
+priv const HOLD_MS: u64 = 10 * 60_000
+priv const ASK_MS: u64 = 60_000
+
+// --- What people do ---
+
+/// Carries out what people do in the pages, in order.
+pub fn serve_hands(crew: Crew) needs { std.sys.Process, std.sys.Fs, std.sys.Clock } {
+    loop {
+        let next = crew.browsers.hands.recv() catch { _ => break }
+        let why = try { use_hand(crew, next)?; "" } catch { Refused { text } => text }
+        crew.browsers.state.with { mut s => s.hand_done(next.thread, next.what is .Look { .. }, why) }
+        continue
+    }
+}
+
+fn BrowserState.hand_done(mut s: BrowserState, thread: str, look: bool, why: str) needs { std.sys.Clock } {
+    let w = s.watches.remove(thread) ?? BrowserWatch {}
+    if !look {
+        w.note = why.clone()
+        w.moved = browser_now()
+        w.next = 0
+    }
+    s.watches.insert(thread.clone(), move w)
+}
+
+fn use_hand(crew: Crew, o: BrowserOrder) needs { std.sys.Process, std.sys.Fs, std.sys.Clock } fails { Refused } {
+    match o.what {
+        .Look { all } => {
+            if !crew.browsers.state.with({ mut s => s.look(o.thread, all) }) { return }
+            // Only the first look asks for the folder, because that can take a moment.
+            let folder = try { folder_of(crew.setup, o.place)?.path } catch { Refused { .. } => "" }
+            crew.browsers.state.with { mut s => if s.watches.remove(o.thread) is .Some(w) {
+                w.folder = folder.clone()
+                s.watches.insert(o.thread.clone(), move w)
+            } }
+            return
+        }
+        .Open { url } => {
+            let address = browser_address(crew.browsers, url)?
+            let f = crew.browsers.enter(crew.setup, o.thread)?
+            crew.browsers.cast(f.session, "Page.navigate", "{\"url\":${std.json.encode(address)}}")
+            return
+        }
+        .Hold { on } => {
+            if on { let _ = crew.browsers.enter(crew.setup, o.thread)? }
+            crew.browsers.state.with { mut s => s.hold(o.thread, on) }
+            return
+        }
+        _ => {}
+    }
+    let .Some(f) = crew.browsers.state.with({ mut s => s.front_of(o.thread) }) else { fail Refused { text: "Open an address first." } }
+    if f.session.is_empty() { return }
+    match o.what {
+        .Click { x, y } => crew.browsers.click(f.session, x, y, 1)
+        .Scroll { x, y, dx, dy } => crew.browsers.cast(f.session, "Input.dispatchMouseEvent", "{\"type\":\"mouseWheel\",\"x\":$x,\"y\":$y,\"deltaX\":$dx,\"deltaY\":$dy}")
+        .Type { text } => crew.browsers.write(f.session, text)
+        .Press { key } => crew.browsers.press(f.session, key)?
+        .Back => { if !crew.browsers.back(f, -1)? { fail Refused { text: "This is the first page." } } }
+        .Reload => crew.browsers.cast(f.session, "Page.reload", "{}")
+        .Tab { id } => crew.browsers.show_tab(o.thread, id)?
+        .Reply { yes } => {
+            crew.browsers.cast(f.session, "Page.handleJavaScriptDialog", "{\"accept\":$yes}")
+            crew.browsers.state.with { mut s => if s.front_at(o.thread) is .Some((i, k)) { s.spaces[i].tabs[k].question = "" } }
+        }
+        _ => {}
+    }
+}
+
+/// Renews a look. Returns whether it is a new one.
+fn BrowserState.look(mut s: BrowserState, thread: str, all: bool) -> bool needs { std.sys.Clock } {
+    let now = browser_now()
+    let fresh = !s.watches.contains(thread)
+    let w = s.watches.remove(thread) ?? BrowserWatch {}
+    if fresh || all || w.until < now {
+        w.picture = ""
+        w.said = ""
+        w.next = 0
+    }
+    w.until = now + LOOK_MS
+    s.watches.insert(thread.clone(), move w)
+    if s.space_at(thread) is .Some(i) { s.spaces[i].used = now }
+    fresh
+}
+
+fn BrowserState.hold(mut s: BrowserState, thread: str, on: bool) {
+    let .Some(i) = s.space_at(thread) else { return }
+    if s.spaces[i].held == on { return }
+    s.spaces[i].held = on
+    s.spaces[i].news.push(if on { "A person took the browser over." } else { "A person used the browser and gave it back. The page can be another one now." })
+}
+
+/// Whether a person holds a browser. An update would end it.
+pub fn Browsers.is_held(b: Browsers) -> bool { b.state.with({ mut s => s.spaces.any({ x => x.held }) }) }
+
+/// Brings a tab to the front.
+pub fn Browsers.show_tab(b: Browsers, thread: str, target: str) needs { std.sys.Clock } fails { Refused } {
+    let known = b.state.with({ mut s => match s.space_at(thread) {
+        .Some(i) => {
+            let here = s.spaces[i].tabs.any({ t => t.target == target })
+            if here { s.spaces[i].front = target.clone() }
+            here
+        }
+        .None => false
+    } })
+    if !known { fail Refused { text: "This tab is closed." } }
+    b.adopt(thread)?
+    let f = b.front(thread)?
+    b.cast(f.session, "Page.bringToFront", "{}")
+}
+
+// --- What people see ---
+
+/// Shows the pages to whoever looks, and closes what nobody uses.
+pub fn show_browsers(crew: Crew) needs { Report, std.sys.Process, std.sys.Fs, std.sys.Clock } {
+    let cared: u64 = 0
+    let measured: u64 = 0
+    while !crew.is_stopping() {
+        std.sys.Clock.sleep(ms(50))
+        let now = browser_now()
+        for thread in crew.browsers.state.with({ mut s => s.looks_due(now) }) { show_browser(crew, thread) }
+        if now > cared + 1_000 {
+            cared = now
+            care_browsers(crew)
+        }
+        if now > measured + 10_000 {
+            measured = now
+            measure_browser(crew)
+        }
+    }
+}
+
+fn BrowserState.looks_due(mut s: BrowserState, now: u64) -> Vec<str> {
+    let out: Vec<str> = []
+    let over: Vec<str> = []
+    s.watches.for_each({ thread, w => if w.until < now { over.push(thread.clone()) } else if w.next <= now { out.push(thread.clone()) } })
+    for t in over { let _ = s.watches.remove(t) }
+    out
+}
+
+fn show_browser(crew: Crew, thread: str) needs { Report, std.sys.Fs, std.sys.Clock } {
+    let .Some(w) = crew.browsers.state.with({ mut s => s.watches.get_cloned(thread) }) else { return }
+    let _ = try crew.browsers.adopt(thread)
+    let begin = browser_now()
+    if begin > w.scanned + 3_000 {
+        w.scanned = begin
+        w.apps = browser_apps(thread, w.folder)
+    }
+    let view = crew.browsers.state.with({ mut s => s.view_of(thread, w) })
+    let image = ""
+    let front = crew.browsers.state.with({ mut s => s.front_of(thread) })
+    if front is .Some(f) && !f.session.is_empty() && view.question.is_empty() {
+        image = crew.browsers.picture(f.session, 60, "", 3_000) catch { _ => "" }
+    }
+    // Without a page there is no picture, and the next one has to be sent even when it looks like the last.
+    let picture = if !view.on { "" } else if image.is_empty() { w.picture.clone() } else { digest(image) }
+    let changed = picture != w.picture
+    let said = std.json.encode(view)
+    if changed || said != w.said {
+        // A view that waits is replaced by the next one, so each one brings its picture.
+        view.image = move image
+        Report.show(.Browser { view })
+    }
+    let now = browser_now()
+    crew.browsers.state.with { mut s => if s.watches.remove(thread) is .Some(x) {
+        // Somebody may have asked for everything in the meantime.
+        if x.said == w.said && x.picture == w.picture {
+            x.said = said.clone()
+            x.picture = picture.clone()
+        }
+        x.apps = w.apps.clone()
+        x.scanned = w.scanned
+        if changed { x.moved = now }
+        x.next = now + (if now < x.moved + 3_000 { QUICK_MS } else { SLOW_MS })
+        s.watches.insert(thread.clone(), move x)
+    } }
+}
+
+fn BrowserState.view_of(s: BrowserState, thread: str, w: BrowserWatch) -> wire.BrowserView {
+    let v = wire.BrowserView { thread: thread.clone(), apps: w.apps.clone(), note: w.note.clone() }
+    if v.note.is_empty() && s.phase == .Starting { v.note = s.note.clone() }
+    let .Some(i) = s.space_at(thread) else { return v }
+    v.held = s.spaces[i].held
+    for t in s.spaces[i].tabs {
+        let name = if t.title.is_empty() { t.url.clone() } else { t.title.clone() }
+        v.tabs.push(wire.BrowserTab { id: t.target.clone(), title: clip(name, 80), front: t.target == s.spaces[i].front })
+        if t.target != s.spaces[i].front { continue }
+        v.on = true
+        v.url = clip(t.url, 2_000)
+        v.question = t.question.clone()
+        if v.note.is_empty() { v.note = t.problem.clone() }
+    }
+    v
+}
+
+// --- What nobody uses ---
+
+priv struct BrowserCare { close: Vec<str> = [], save: Vec<str> = [], ask: Vec<str> = [] }
+
+fn care_browsers(crew: Crew) needs { std.sys.Fs, std.sys.Clock } {
+    let care = crew.browsers.state.with({ mut s => s.needs_care() })
+    for session in care.ask { crew.browsers.cast(session, "Page.handleJavaScriptDialog", "{\"accept\":false}") }
+    for thread in care.save { crew.browsers.save_cookies(crew.setup, thread) }
+    for thread in care.close { crew.browsers.close_space(crew.setup, thread) }
+}
+
+fn BrowserState.needs_care(mut s: BrowserState) -> BrowserCare needs { std.sys.Clock } {
+    let c = BrowserCare {}
+    let now = browser_now()
+    if s.phase != .On { return c }
+    if s.spaces.is_empty() {
+        if now > s.empty_since + BROWSER_EMPTY_MS { s.wanted = false }
+        return c
+    }
+    for x in mut s.spaces {
+        if x.context.is_empty() { continue }
+        if x.busy > 0 { x.used = now }
+        if x.held && now > x.used + HOLD_MS {
+            x.held = false
+            x.news.push("The person who had the browser left. The page can be another one now.")
+        }
+        if x.used > x.saved && now > x.saved + 30_000 { c.save.push(x.thread.clone()) }
+        for t in mut x.tabs { if !t.question.is_empty() && now > t.asked + ASK_MS {
+            t.question = ""
+            c.ask.push(t.session.clone())
+        } }
+        if x.busy == 0 && !x.held && now > x.used + BROWSER_QUIET_MS { c.close.push(x.thread.clone()) }
+    }
+    c
+}
+
+/// Closes the quietest thread when Chromium takes too much memory. When every thread is at work, the whole browser ends,
+/// because this machine has other work too.
+fn measure_browser(crew: Crew) needs { std.sys.Fs, std.sys.Clock } {
+    let pid = crew.browsers.state.with({ mut s => if s.phase == .On { s.pid } else { 0 } })
+    if pid == 0 { return }
+    let most = browser_memory()
+    let now = tree_memory(pid)
+    if now <= most { return }
+    if crew.browsers.state.with({ mut s => s.idle_space() }) is .Some(thread) { crew.browsers.close_space(crew.setup, thread) }
+    else if now > most * 3 / 2 { crew.browsers.state.with { mut s => s.wanted = false } }
+}
+
+/// Deletes what the browser keeps for a finished thread.
+pub fn forget_browser(crew: Crew, place: wire.Place) needs { std.sys.Fs, std.sys.Clock } {
+    let thread = match place { .Project { thread, .. } => thread.clone(), .Scratch { thread } => thread.clone(), _ => return }
+    if !(try check_id(thread)).is_ok() { return }
+    crew.browsers.close_space(crew.setup, thread)
+    let _ = try std.sys.Fs.remove_tree(browser_folder(crew.setup, thread))
+}

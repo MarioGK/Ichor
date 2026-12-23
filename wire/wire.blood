@@ -28,6 +28,8 @@ pub enum Do {
     Forget { place: Place },
     /// Install this version once nothing runs.
     Update { version: str },
+    /// What a person does in the browser of a thread. `site` is the address of Noe itself, which no browser may open.
+    Browser { thread: str, place: Place, site: str = "", what: BrowserHand },
 }
 
 /// The folder where a thread works.
@@ -41,6 +43,10 @@ pub enum Place {
     Scratch { thread: str },
     /// No folder: the sign-in of a provider, only for `Do.Terminal`.
     Login { provider: Provider, account: str = "" },
+    /// What people attached to a thread, beside its folder and outside of Git.
+    Beside { thread: str },
+    /// Folders that were packed for a download. They go away after an hour.
+    Packs,
 }
 
 @derive(std.Json)
@@ -58,13 +64,21 @@ pub struct Turn {
     pub system: str = "",
     /// The conversation of the provider to continue. Empty starts a new one.
     pub session: str = "",
+    /// Another conversation of the provider that this one starts as a copy of. `session` is empty then.
+    pub fork: str = "",
+    /// The last entry of that conversation to take along, as `End.mark` named it. Empty takes everything.
+    pub mark: str = "",
     /// Lets the `noe` tools of this turn talk to the brain. It is worth nothing after the turn.
     pub token: str = "",
     /// Values from the vault, as environment variables.
     pub secrets: Vec<Pair> = [],
     pub images: Vec<Attachment> = [],
+    /// Files that are on the server already. See `files.blood`.
+    pub files: Vec<Attached> = [],
     /// Message for the commit after a turn in the repository of a bot.
     pub commit: str = "",
+    /// The address of Noe itself, which the browser of a thread may not open.
+    pub site: str = "",
     /// The skills that apply to it.
     pub skills: Vec<SkillRef> = [],
 }
@@ -82,7 +96,7 @@ pub enum Question {
     List { path: str },
     Read { path: str },
     /// `was` is the SHA-256 of the text that this one replaces. When the file has another text by now, nothing is
-    /// written. Empty writes in any case.
+    /// written. Empty writes in any case. The answer is the SHA-256 of the new text.
     Write { path: str, text: str, was: str = "" },
     /// Changes against the base branch, or not committed yet. `base` names another branch to compare with, such as the
     /// one of a fork. The answer is `Changes`.
@@ -103,6 +117,13 @@ pub enum Question {
     Run { command: str, seconds: u64 = 120 },
     /// Files whose text or name contains `text`. The answer is `Vec<Hit>`.
     Search { text: str },
+    /// Makes this folder as a copy of another one on the same server, with what is not committed there. A folder that
+    /// exists already stays as it is.
+    Copy { from: Place },
+    /// One short answer of a model without tools and without a folder, for example a title.
+    Think { provider: Provider, model: str, account: str = "", prompt: str },
+    /// Everything else about files. See `files.blood`.
+    Files { work: FileWork },
     /// A skill from the Git repository at `url`, or from a folder of this place when `url` is empty. The answer is
     /// `SkillPack`.
     Skill { url: str = "", branch: str = "", folder: str = "" },
@@ -155,6 +176,10 @@ pub enum Said {
     Screen { terminal: str, html: str, closed: bool = false },
     /// Where a person signs in to a provider, and the code to type there. Never numbered.
     Login { terminal: str, url: str, code: str = "" },
+    /// The browser of a thread, for whoever looks at it. Never numbered.
+    Browser { view: BrowserView },
+    /// A picture that a model took in its browser.
+    Picture { turn: str, title: str, picture: Attachment },
 }
 
 @derive(std.Json)
@@ -175,10 +200,53 @@ pub struct Offer {
     pub models: Vec<str> = [],
     /// The server itself brings a key, so nobody has to sign in.
     pub by_key: bool = false,
+    /// The agent knows `Turn.fork`, `Question.Copy` and `Question.Think`. Older agents do not.
+    pub forks: bool = false,
+    /// What the program says about its models. Agents from before this field send only `models`.
+    pub details: Vec<Model> = [],
 }
 
 @derive(std.Json, std.Eq)
-pub struct Load { pub cpu: u64, pub memory: u64, pub memory_total: u64, pub disk_free: u64, pub turns: u64 }
+pub struct Model {
+    pub id: str,
+    /// The name for people. Empty when the program gives none.
+    pub name: str = "",
+    /// The levels of effort it takes, from low to high. Empty means that there is nothing to choose.
+    pub efforts: Vec<str> = [],
+    /// Tokens that fit into its context. 0 when the program does not say.
+    pub context: u64 = 0,
+    /// One of the few to begin with when a provider has very many.
+    pub pick: bool = false,
+}
+
+@derive(std.Json, std.Eq)
+pub struct Load { pub cpu: u64, pub memory: u64, pub memory_total: u64, pub disk_free: u64, pub turns: u64, pub quotas: Vec<Quota> = [] }
+
+/// How much of a plan is used up, as the program of the provider says it without calling a model.
+@derive(std.Json, std.Eq)
+pub struct Quota {
+    pub provider: Provider,
+    /// What it limits, such as "5 hours".
+    pub name: str,
+    /// In percent.
+    pub used: u64 = 0,
+    /// Unix seconds when it starts again. 0 when nobody says.
+    pub until: u64 = 0,
+}
+
+/// Tokens of one model in a turn. `input` was read anew, and `written` is the part of it that the cache kept. `cached`
+/// came from the cache and is not in `input`. `output` is everything the model wrote, and `thinking` is a part of it.
+@derive(std.Json, std.Eq)
+pub struct Used {
+    pub model: str = "",
+    pub input: u64 = 0,
+    pub written: u64 = 0,
+    pub cached: u64 = 0,
+    pub output: u64 = 0,
+    pub thinking: u64 = 0,
+    /// Millionths of a dollar at list prices, when the program of the provider counts them itself.
+    pub micros: u64 = 0,
+}
 
 @derive(Copy, std.Json, std.Eq, std.Show)
 /// `Page` is an HTML page in `output`, shown in a locked frame.
@@ -214,6 +282,12 @@ pub struct End {
     pub files: Vec<str> = [],
     /// Unix seconds when a used-up quota comes back.
     pub retry_at: u64 = 0,
+    /// The last entry of this turn in the conversation of the provider, for `Turn.mark`.
+    pub mark: str = "",
+    /// The provider does not have the conversation that this turn should go on with. Nothing was done.
+    pub forgot: bool = false,
+    /// The same tokens by model. Agents from before this field leave it empty.
+    pub used: Vec<Used> = [],
 }
 
 @derive(Copy, std.Json, std.Eq, std.Show)
@@ -239,3 +313,45 @@ pub struct Called {
     /// The agent makes this call itself, beside the turn.
     pub run: Option<LocalCall> = Option.None,
 }
+
+/// What a person can do in the browser of a thread. Places are pixels of the page.
+@derive(std.Json)
+pub enum BrowserHand {
+    /// Somebody looks. Pictures follow for the next half minute. `all` asks for everything and not only for what changed.
+    Look { all: bool = false },
+    Open { url: str },
+    Back,
+    Reload,
+    Click { x: f64, y: f64 },
+    Scroll { x: f64, y: f64, dx: f64, dy: f64 },
+    Type { text: str },
+    /// A key such as `Enter` or `Control+a`.
+    Press { key: str },
+    Tab { id: str },
+    /// The answer to a question of the page.
+    Reply { yes: bool },
+    /// While a person holds the browser, the model waits.
+    Hold { on: bool },
+}
+
+@derive(std.Json, std.Eq)
+pub struct BrowserView {
+    pub thread: str,
+    /// False until somebody opens an address.
+    pub on: bool = false,
+    /// The page as a JPEG in base64. Empty when there is no new one.
+    pub image: str = "",
+    pub url: str = "",
+    pub tabs: Vec<BrowserTab> = [],
+    pub apps: Vec<BrowserApp> = [],
+    pub held: bool = false,
+    /// What the page asks with yes or no, and waits for.
+    pub question: str = "",
+    /// What a person should know, such as why a page does not open.
+    pub note: str = "",
+}
+@derive(std.Json, std.Eq)
+pub struct BrowserTab { pub id: str, pub title: str, pub front: bool = false }
+/// A program that a thread started and that listens on a port.
+@derive(std.Json, std.Eq)
+pub struct BrowserApp { pub port: u64, pub name: str }

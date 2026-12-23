@@ -9,10 +9,11 @@ pub struct NewHost {
 
 pub fn World.fleet_page(w: World, q: Req) -> Page needs { std.sys.Clock } {
     let h = http.HtmlBuf.new()
-    bar(mut h, "Servers")
+    bar(mut h, "Settings")
     kit.button(mut h, "fleet.add", "Add server", "plus", .Plain, .Show("add-host"))
     kit.end(mut h)
     h.raw("<div class=\"scroll\"><div class=\"wrap\">")
+    settings_tabs(mut h, "Accounts and servers")
     h.safe(w.draw_fleet())
     kit.end(mut h)
     kit.end(mut h)
@@ -68,6 +69,7 @@ pub fn World.fleet_act(mut w: World, q: Req) -> Reply needs { Change } {
     match q.at(2) {
         "pause" => { let _ = w.hosts.edit(id, { mut x => x.paused = !x.paused }) }
         "remove" => {
+            w.leave_server(id)
             w.hosts.drop(id)
             // Nothing more goes there, not even what already waits.
             let _ = w.orders.remove(id)
@@ -110,7 +112,7 @@ pub fn World.take_report(mut w: World, host: str, report: wire.Report, mut frame
             .Load { load } => {
                 w.loads.insert(host.clone(), wire.Load {
                     cpu: bounded(load.cpu), memory: bounded(load.memory), memory_total: bounded(load.memory_total),
-                    disk_free: bounded(load.disk_free), turns: bounded(load.turns),
+                    disk_free: bounded(load.disk_free), turns: bounded(load.turns), quotas: bounded_quotas(load.quotas),
                 })
                 w.touch("fleet")
             }
@@ -121,6 +123,8 @@ pub fn World.take_report(mut w: World, host: str, report: wire.Report, mut frame
             }
             .Login { terminal, url, code } => w.login_found(host, terminal, url, code)
             .Screen { terminal, html, closed } => w.screen(host, terminal, html, closed, mut frames)
+            .Browser { view } => w.browser_seen(host, view, mut frames)
+            .Picture { turn, title, picture } => w.browser_picture(host, turn, title, picture)
             .Answer { order, text, error } => {
                 // A server only answers what it was asked itself.
                 if w.looks.get_cloned(order) is .Some(look) && look.host == host {

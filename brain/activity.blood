@@ -1,0 +1,331 @@
+/// The feed of what finished, failed, asks or is blocked, for each workspace. Each entry is also what a notification is
+/// made of, see `notify.blood`.
+///
+/// Work that has somebody else to report to is left out: the turns of a task belong to its mission, and those of an
+/// agent to its bot. They only count when a person wrote the message.
+namespace brain
+
+@derive(Copy, std.Json, std.Eq, std.Show)
+pub enum ActivityKind { Question, Answer, Failure, Done, Blocked, Review }
+
+pub const ACTIVITY_KINDS: [ActivityKind; 6] = [ActivityKind.Question, ActivityKind.Answer, ActivityKind.Failure, ActivityKind.Done, ActivityKind.Blocked, ActivityKind.Review]
+
+/// Entries on one page, and all that are kept.
+priv const ACTIVITY_PAGE: u64 = 100
+priv const ACTIVITY_KEPT: u64 = 1000
+/// A conversation that goes back and forth is one entry and not one for each answer.
+priv const ACTIVITY_SAME_MS: u64 = 3_600_000
+
+@derive(std.Json, store.Doc)
+@store.Doc(name: "activity")
+pub struct Activity {
+    pub id: str,
+    /// The workspace it belongs to. Empty is the first one.
+    pub workspace: str = "",
+    pub kind: ActivityKind = ActivityKind.Answer,
+    pub bot: str = "",
+    pub thread: str = "",
+    pub mission: str = "",
+    pub title: str = "",
+    pub text: str = "",
+    /// The page that shows it.
+    pub url: str = "",
+    /// How long the person waited for an answer, in milliseconds.
+    pub took: u64 = 0,
+    pub at: u64 = 0,
+    /// The people who have seen it. It is new for everybody else.
+    pub seen: Vec<str> = [],
+}
+
+/// The name in addresses and forms.
+pub fn ActivityKind.word(k: ActivityKind) -> str {
+    match k { .Question => "question", .Answer => "answer", .Failure => "failure", .Done => "done", .Blocked => "blocked", .Review => "review" }
+}
+
+pub fn ActivityKind.label(k: ActivityKind) -> str {
+    match k {
+        .Question => "Questions", .Answer => "Answers", .Failure => "Failures", .Done => "Finished missions"
+        .Blocked => "Missions that need you", .Review => "Memory reviews"
+    }
+}
+
+priv fn ActivityKind.tone(k: ActivityKind) -> kit.Tone {
+    match k { .Question | .Blocked | .Review => .Ask, .Failure => .Bad, .Answer | .Done => .Good }
+}
+
+priv fn ActivityKind.verb(k: ActivityKind) -> str {
+    match k { .Question => "Asks", .Answer => "Finished", .Failure => "Failed", .Done => "Mission done", .Blocked => "Needs you", .Review => "To review" }
+}
+
+/// One line that says what happened, for a notification.
+pub fn World.activity_line(w: World, a: Activity) -> str {
+    match a.kind {
+        .Question => "${if w.bots.has(a.bot) { w.name_from(a.bot) } else { a.title.clone() }} asks"
+        .Answer => a.title.clone()
+        .Failure => "Failed: ${a.title}"
+        .Done => "Mission done: ${a.title}"
+        .Blocked => "Needs you: ${a.title}"
+        .Review => a.title.clone()
+    }
+}
+
+/// Whether a page shows this entry.
+pub fn Activity.is_on(a: Activity, page: str) -> bool {
+    if page.is_empty() { return false }
+    if page == a.url || (!a.thread.is_empty() && page == "/t/${a.thread}") { return true }
+    if a.kind == .Question && page == "/asks" { return true }
+    !a.mission.is_empty() && (page == "/m/${a.mission}" || page.starts_with("/m/${a.mission}/"))
+}
+
+/// Keeps something that happened, and tells the people who want to know.
+pub fn World.happened(mut w: World, move a: Activity) needs { Change } {
+    a.id = new_id("ac")
+    a.at = now()
+    a.text = activity_text(a.text)
+    a.seen = w.who_sees(a)
+    if a.kind == .Answer {
+        let last: Option<Activity> = .None
+        w.activity.rows.for_each({ _, x => if x.thread == a.thread && x.at + ACTIVITY_SAME_MS > a.at {
+            let newer = match last { .Some(l) => x.at >= l.at, .None => true }
+            if newer { last = .Some(x.clone()) }
+        } })
+        if last is .Some(l) { if l.kind == .Answer { w.activity.drop(l.id) } }
+    }
+    if w.activity.len() >= ACTIVITY_KEPT {
+        let oldest = ""
+        let least = a.at
+        w.activity.rows.for_each({ id, x => if x.at < least {
+            least = x.at
+            oldest = id.clone()
+        } })
+        w.activity.drop(oldest)
+    }
+    w.activity.put(a.clone())
+    w.tell_people(a)
+    w.touch_activity(a)
+    w.touch("side")
+}
+
+/// The first lines of a text without the signs of Markdown.
+priv fn activity_text(text: str) -> str {
+    let lines: Vec<str> = []
+    for l in text.replace("**", "").replace("`", "").lines() {
+        let line = l.trim()
+        while line.starts_with("#") || line.starts_with(">") { line = line[1..line.len()].trim() }
+        if !line.is_empty() { lines.push(line.clone()) }
+    }
+    short(std.text.join(lines, " "), 240)
+}
+
+/// After each turn.
+pub fn World.activity_after_turn(mut w: World, thread: str, turn: str) needs { Change } {
+    // Nobody has to open again what they are looking at.
+    if w.is_watched("/t/$thread") { let _ = w.threads.edit(thread, { mut t => t.unread = false }) }
+    let .Some(t) = w.threads.rows.get_cloned(thread) else { return }
+    let .Some(x) = w.turns.rows.get_cloned(turn) else { return }
+    let failed = x.state == .Failed || x.state == .Quota
+    if !failed && x.state != .Finished { return }
+    let by_person = match w.items.find(x.prompt) { .Some(i) => i.author == .Person, .None => false }
+    let mission = match w.mission_of(t) { .Some(m) => m.id.clone(), .None => "" }
+    if !by_person && (!t.agent.is_empty() || !t.task.is_empty() || !mission.is_empty()) { return }
+    // The review of a tidy-up and an open question speak for themselves.
+    if !failed && (is_tidy(t) || !w.open_asks(thread).is_empty()) { return }
+    let text = x.error.clone()
+    if !failed {
+        for id in w.by_thread.get_cloned(thread) ?? [] {
+            if w.items.find(id) is .Some(i) { if i.turn == turn && i.author == .Model && i.kind == .Text { text = i.text.clone() } }
+        }
+    }
+    w.happened(Activity {
+        id: "", workspace: t.workspace.clone(), kind: if failed { .Failure } else { .Answer }, bot: t.bot.clone(), thread: thread.clone(),
+        mission, title: t.title.clone(), text, url: "/t/$thread", took: if x.ended > x.queued { x.ended - x.queued } else { 0 },
+    })
+}
+
+/// A model asked something.
+pub fn World.activity_asked(mut w: World, ask: str) needs { Change } {
+    let .Some(a) = w.asks.rows.get_cloned(ask) else { return }
+    let .Some(t) = w.threads.rows.get_cloned(a.thread) else { return }
+    let mission = match w.mission_of(t) { .Some(m) => m.id.clone(), .None => "" }
+    let text = if a.secret.is_empty() { a.question.clone() } else { "Needs ${a.secret}: ${a.question}" }
+    w.happened(Activity { id: "", workspace: t.workspace.clone(), kind: .Question, bot: t.bot.clone(), thread: t.id.clone(), mission, title: t.title.clone(), text, url: "/t/${t.id}" })
+}
+
+/// A mission is done, or cannot go on without a person. `task` is the one that waits, if it is only one.
+pub fn World.activity_mission(mut w: World, mission: str, task: str, kind: ActivityKind, text: str) needs { Change } {
+    let .Some(m) = w.missions.rows.get_cloned(mission) else { return }
+    let title = match w.tasks.find(task) { .Some(t) => "${m.title}: ${t.title}", .None => m.title.clone() }
+    let url = if task.is_empty() { "/m/$mission" } else { "/m/$mission/map/$task" }
+    // Whoever has the conversation in front of them sees it there.
+    let thread = match w.tasks.find(task) { .Some(t) => t.thread.clone(), .None => m.thread.clone() }
+    w.happened(Activity { id: "", workspace: m.workspace.clone(), kind, bot: m.bot.clone(), thread, mission: mission.clone(), title, text: text.clone(), url })
+}
+
+/// A tidy-up has changes that wait for a person.
+pub fn World.activity_review(mut w: World, review: str) needs { Change } {
+    let .Some(r) = w.reviews.rows.get_cloned(review) else { return }
+    let workspace = match w.bots.find(r.bot) { .Some(b) => b.workspace.clone(), .None => "" }
+    w.happened(Activity { id: "", workspace, kind: .Review, bot: r.bot.clone(), title: "${w.name_from(r.bot)}: ${r.title}", text: r.reason.clone(), url: "/reviews/$review" })
+}
+
+/// A person looks at a page: what it shows is no longer new.
+pub fn World.saw_page(mut w: World, user: str, page: str) needs { Change } {
+    if page.starts_with("/t/") {
+        let thread = page[3..page.len()].clone()
+        let unread = match w.threads.find(thread) { .Some(t) => t.unread, .None => false }
+        if unread {
+            let _ = w.threads.edit(thread, { mut t => t.unread = false })
+            w.touch("side")
+        }
+    }
+    let ids: Vec<str> = []
+    w.activity.rows.for_each({ id, a => if a.is_on(page) { ids.push(id.clone()) } })
+    w.mark_seen(user, ids)
+}
+
+priv fn World.mark_seen(mut w: World, user: str, ids: Vec<str>) needs { Change } {
+    for id in ids {
+        let .Some(a) = w.activity.rows.get_cloned(id) else { continue }
+        if a.seen.contains(user) { continue }
+        a.seen.push(user.clone())
+        w.touch_activity(a)
+        w.touch("side")
+        w.activity.put(move a)
+    }
+}
+
+// --- The page ---
+
+/// A short name for a person that says nothing about them, for the names of parts.
+pub fn person_key(user: str) -> str { sha256(user)[0..16].clone() }
+
+pub fn World.person_by_key(w: World, key: str) -> str {
+    let found = ""
+    w.users.rows.for_each({ id, _ => if person_key(id) == key { found = id.clone() } })
+    found
+}
+
+/// The word for the bot of an entry. "none" is work without a bot.
+pub fn bot_word(bot: str) -> str { if bot.is_empty() { "none" } else { bot.clone() } }
+
+/// The views that an entry is in: with and without a filter, for each person.
+priv fn World.touch_activity(mut w: World, a: Activity) {
+    for user in w.users.rows.keys() {
+        for bot in ["", bot_word(a.bot)] {
+            for kind in ["", a.kind.word()] { w.touch("activity:${a.workspace}/${person_key(user)}/$bot/$kind") }
+        }
+    }
+}
+
+pub fn World.activity_page(w: World, q: Req) -> Page needs { std.sys.Clock } {
+    let bots: Vec<(str, str)> = [("", "All bots"), ("none", "No bot")]
+    for b in w.bots.rows.values() { if b.workspace == q.workspace { bots.push((b.id.clone(), b.name.clone())) } }
+    let kinds: Vec<(str, str)> = [("", "Everything")]
+    for k in ACTIVITY_KINDS { kinds.push((k.word(), k.label())) }
+    // Both become part of a name, so only known words count.
+    let bot = q.asked("bot")
+    if !bots.any({ b => b.0 == bot }) { bot = "" }
+    let kind = q.asked("kind")
+    if !kinds.any({ k => k.0 == kind }) { kind = "" }
+    let before = std.num.parse_u64(q.asked("before")) ?? 0
+    let h = http.HtmlBuf.new()
+    bar(mut h, "Activity")
+    kit.button(mut h, "activity.settings", "Notifications", "bell", .Plain, .Go("/settings/notifications"))
+    kit.end(mut h)
+    h.raw("<div class=\"scroll\"><div class=\"wrap work\"><form class=\"line\" action=\"/activity\">")
+    select(mut h, "activity.for", "bot", "Bot", bots, bot)
+    select(mut h, "activity.kind", "kind", "Kind", kinds, kind)
+    kit.button(mut h, "activity.filter", "Filter", "search", .Plain, .Submit)
+    h.raw("</form>")
+    let view = "${q.workspace}/${person_key(q.user)}/$bot/$kind"
+    h.safe(w.draw_activity(view, before))
+    h.raw("</div></div>")
+    // Older entries do not change, and new ones do not belong to them.
+    Page { title: "Activity", on: if before > 0 { [] } else { ["activity:$view"] }, main: h.finish() }
+}
+
+/// `view` is the workspace, the person, the bot and the kind. `before` is the time of the last entry on the page before.
+pub fn World.draw_activity(w: World, view: str, before: u64) -> http.SafeHtml needs { std.sys.Clock } {
+    let words = view.split("/")
+    let workspace = words.get_cloned(0) ?? ""
+    let user = w.person_by_key(words.get_cloned(1) ?? "")
+    let bot = words.get_cloned(2) ?? ""
+    let kind = words.get_cloned(3) ?? ""
+    let found: Vec<Activity> = []
+    let fresh: u64 = 0
+    w.activity.rows.for_each({ _, a => if a.workspace == workspace {
+        if !a.seen.contains(user) { fresh += 1 }
+        let fits = (bot.is_empty() || bot_word(a.bot) == bot) && (kind.is_empty() || a.kind.word() == kind)
+        if fits && (before == 0 || a.at < before) { found.push(a.clone()) }
+    } })
+    found.sort_by({ a, b => b.at.cmp(a.at) })
+    let more = found.len() > ACTIVITY_PAGE
+    found.truncate(ACTIVITY_PAGE)
+    let h = http.HtmlBuf.with_capacity(32_768)
+    kit.open(mut h, "div", [("id", "activity"), ("class", "stack")])
+    if fresh > 0 {
+        kit.div(mut h, "line")
+        kit.elem(mut h, "span", [("class", "grow muted")], "$fresh new")
+        kit.button(mut h, "activity.read", "Mark all as seen", "check", .Plain, .Post("/activity/seen"))
+        kit.end(mut h)
+    }
+    if found.is_empty() { kit.empty(mut h, "Nothing here yet", "What finishes, fails, asks or needs you is listed here, newest first.") }
+    let at = now()
+    if !found.is_empty() { kit.div(mut h, "list") }
+    for a in found { w.activity_row(mut h, a, !a.seen.contains(user), at) }
+    if !found.is_empty() { kit.end(mut h) }
+    if more { kit.button(mut h, "activity.older", "Older", "", .Plain, .Go("/activity?bot=$bot&kind=$kind&before=${found[found.len() - 1].at}")) }
+    kit.end(mut h)
+    h.finish()
+}
+
+priv fn World.activity_row(w: World, mut h: http.HtmlBuf, a: Activity, fresh: bool, at: u64) {
+    kit.div(mut h, if fresh { "activity-row fresh" } else { "activity-row" })
+    kit.dot(mut h, a.kind.tone(), a.kind.verb())
+    kit.div(mut h, "grow")
+    kit.div(mut h, "line")
+    kit.elem(mut h, "a", [("class", "link activity-title"), ("href", a.url.clone()), ("data-c", "activity.open")], a.title)
+    if fresh { kit.badge(mut h, .Busy, "New") }
+    kit.end(mut h)
+    if !a.text.is_empty() { kit.say(mut h, "muted activity-text", a.text) }
+    kit.div(mut h, "line small muted")
+    if w.bots.has(a.bot) { kit.elem(mut h, "a", [("class", "link"), ("href", "/b/${a.bot}"), ("data-c", "activity.bot")], w.name_from(a.bot)) }
+    let took = if a.kind == .Answer && a.took > 0 { " after ${kit.duration(a.took)}" } else { "" }
+    kit.elem(mut h, "span", [], "${a.kind.verb()}$took · ${ago(a.at, at)}")
+    kit.end(mut h)
+    kit.end(mut h)
+    kit.end(mut h)
+}
+
+/// The small mark beside Questions: a link to the feed with the number of entries that nobody has seen. The list on the
+/// left is drawn once for everybody, so this cannot count for one person. `web/notify.js` reads the two numbers of
+/// finished and failed threads for the title and the icon of the tab.
+pub fn World.activity_mark(w: World, mut h: http.HtmlBuf, workspace: str) {
+    let news: u64 = 0
+    let done: Set<str> = Set.new()
+    let failed: Set<str> = Set.new()
+    w.activity.rows.for_each({ _, a => if a.workspace == workspace && a.seen.is_empty() {
+        news += 1
+        if a.kind == .Answer { let _ = done.insert(a.thread.clone()) }
+        if a.kind == .Failure { let _ = failed.insert(a.thread.clone()) }
+    } })
+    // A thread that failed and then finished counts once.
+    let good: u64 = 0
+    for t in done.items() { if !failed.contains(t) { good += 1 } }
+    let label = if news == 0 { "Activity" } else { "Activity, $news new" }
+    kit.open(mut h, "a", [
+        ("class", "btn ghost activity-mark"), ("id", "activity-mark"), ("href", "/activity"), ("data-c", "side.activity"), ("title", label.clone()), ("aria-label", label),
+        ("data-done", "$good"), ("data-failed", "${failed.len()}"),
+    ])
+    kit.icon(mut h, "pulse")
+    if news > 0 { kit.elem(mut h, "span", [("class", "num")], if news > 99 { "99+" } else { "$news" }) }
+    kit.close(mut h, "a")
+}
+
+pub fn World.activity_act(mut w: World, q: Req) -> Reply needs { Change } {
+    if q.at(1) != "seen" { return .Missing }
+    let ids: Vec<str> = []
+    w.activity.rows.for_each({ id, a => if a.workspace == q.workspace { ids.push(id.clone()) } })
+    w.mark_seen(q.user, ids)
+    .Done
+}

@@ -47,6 +47,7 @@ pub fn World.login_page(w: World, q: Req) -> Option<Page> needs { std.sys.Clock 
     kit.button(mut h, "login.back", "Servers", "", .Ghost, .Go("/fleet"))
     kit.end(mut h)
     h.raw("<div class=\"scroll\"><div class=\"wrap login-page\">")
+    settings_tabs(mut h, "Accounts and servers")
     let on: Vec<str> = []
     match provider {
         .None => kit.empty(mut h, "This sign-in is over", "Start it again on the page of servers.")
@@ -76,13 +77,13 @@ pub fn World.login_page(w: World, q: Req) -> Option<Page> needs { std.sys.Clock 
 pub fn World.draw_login(w: World, id: str) -> http.SafeHtml {
     let h = http.HtmlBuf.new()
     let .Some(term) = w.terminals.get_cloned(id) else {
-        kit.open(mut h, "div", [("id", "login-$id"), ("class", "stack login over")])
+        kit.open(mut h, "div", [("id", "login-$id"), ("class", "stack signin over")])
         kit.end(mut h)
         return h.finish()
     }
     let l = term.login ?? SignIn { provider: .Claude }
     let done = match w.offer_of(term.host, l.provider) { .Some(o) => o.signed_in, .None => false }
-    kit.open(mut h, "div", [("id", "login-$id"), ("class", if l.over { "stack login over" } else { "stack login" })])
+    kit.open(mut h, "div", [("id", "login-$id"), ("class", if l.over { "stack signin over" } else { "stack signin" })])
     let name = title_of(l.provider)
     if l.over {
         kit.div(mut h, "line")
@@ -131,6 +132,8 @@ pub fn World.login_act(mut w: World, q: Req) -> Reply needs { Change } {
         let _ = w.order(host, .Terminal { id: id.clone(), place: .Login { provider }, what: .Open { cols: 80, rows: 24 } })
         return .Go("/fleet/$host/login/$id")
     }
+    // The page says its size at any time, also when the program has ended.
+    if q.at(4) == "resize" { return .Done }
     let .Some(term) = w.terminals.get_cloned(id) else { return .Say("This sign-in is over.") }
     let .Some(l) = term.login.clone() else { return .Missing }
     if term.user != q.user || term.host != host || l.over { return .Missing }
@@ -141,7 +144,6 @@ pub fn World.login_act(mut w: World, q: Req) -> Reply needs { Change } {
             "$code\r"
         }
         "write" => q.field("text")
-        "resize" => return .Done
         _ => return .Missing
     }
     let _ = w.order(host, .Terminal { id, place: .Login { provider: l.provider }, what: .Write { text } })

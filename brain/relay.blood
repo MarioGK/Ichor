@@ -1,0 +1,306 @@
+/// Requests of a browser that wait for a server: a piece of a file, or the result of a change to one. The answer goes to
+/// the window that asked, and only there. What is in a file passes through memory one piece at a time and is never kept.
+/// The web server runs all of this on one thread, and `passage_pull` is asked again every few milliseconds.
+namespace brain
+
+/// How much one step hands to a connection. Its queue holds 256 kB.
+priv const STEP_BYTES: u64 = 131_072
+/// A server that says nothing for this long will not answer any more. Packing a folder can take minutes.
+priv const QUIET_MS: u64 = 60_000
+priv const PACKING_MS: u64 = 600_000
+/// A player asks again for the rest, so a film that stands still keeps no connection busy.
+priv const FILM_BYTES: u64 = 4_194_304
+/// The largest file that can be put into the folder of a thread or bot.
+priv const PUT_BYTES: u64 = 1_073_741_824
+
+priv enum Errand {
+    /// A file on its way to the browser.
+    Down,
+    /// A piece on its way to a server.
+    Up,
+    /// A change that a person made with a form.
+    Change(ShelfChange),
+}
+
+pub struct Passage {
+    id: str,
+    host: str,
+    place: wire.Place,
+    path: str,
+    errand: Errand,
+    /// Where the next piece starts and where the request ends.
+    next: u64 = 0,
+    end: u64 = 0,
+    /// Size and time of the file, which must stay the same.
+    stamp: str = "",
+    /// An order for the next piece is out.
+    asked: bool = true,
+    packing: bool = false,
+    /// An HTML page gets the script of the locked frame.
+    page: bool = false,
+    piece: std.bytes.Bytes = std.bytes.Bytes.new(),
+    /// The piece is for the browser, up to `given` it is sent, and nothing follows after `last`.
+    sending: bool = false,
+    given: u64 = 0,
+    last: bool = false,
+    broken: bool = false,
+    /// What happens after the last piece: the attachment that is complete, or the file of a bot that needs a commit.
+    ready: str = "",
+    added: str = "",
+    at: u64 = 0,
+}
+
+pub struct Relays { list: Map<u64, Passage> = Map.new() }
+
+/// `GET /raw/...` reads a file, `POST /put/...` sends one, and `POST /shelf/...` changes something.
+pub fn passage_call(world: std.sync.Shared<std.sync.Mutex<World>>, relays: std.sync.Mutex<Relays>, meta: http.RequestMeta, req: http.Request, q: Req) -> http.Outcome needs { Change } {
+    let shelf = Shelf { kind: q.at(1), id: q.at(2) }
+    let found: Option<FilePlace> = .None
+    let online = false
+    let change: Option<ShelfChange> = .None
+    world.with_mutex { mut w =>
+        found = w.spot_of(shelf, q.asked("path"))
+        if found is .Some(s) {
+            online = w.online(s.host)
+            if q.at(0) == "shelf" { change = w.shelf_change(q, s.path) }
+        }
+        forget_answers(mut w)
+    }
+    let .Some(s) = found else { return .Reply(http.Response.status(404)) }
+    let p = Passage { id: random_hex(16), host: s.host.clone(), place: s.place.clone(), path: s.path.clone(), errand: .Down, at: now() }
+    let status: u16 = 200
+    let head: Vec<(str, str)> = []
+    let what: Option<wire.Question> = .None
+    match q.at(0) {
+        "raw" => {
+            if !online { return .Reply(http.Response.text(503, "The server with these files is not connected.")) }
+            let name = file_name_of(s.path)
+            p.end = std.u64.MAX
+            p.packing = q.asked("pack") == "1"
+            if p.packing {
+                head = [("Content-Type", "application/gzip"), ("Content-Disposition", save_as("${if name.is_empty() { "files" } else { name }}.tar.gz")), ("Content-Security-Policy", QUIET_RULES)]
+                what = .Some(.Files { work: .Pack { path: p.path.clone() } })
+            } else {
+                let source = q.asked("source") == "1"
+                let kind = kind_of_file(name)
+                head = raw_head(name, q.asked("download") == "1", source)
+                p.page = kind == .Page && !source && q.asked("download") != "1"
+                let size = std.num.parse_u64(q.asked("size")) ?? 0
+                if (kind == .Sound || kind == .Film) && size > 0 {
+                    head.push(("Accept-Ranges", "bytes"))
+                    if range_of(req.header("range") ?? "", size) is .Some((from, to)) {
+                        status = 206
+                        p.next = from
+                        p.end = to
+                        head.push(("Content-Range", "bytes $from-${to - 1}/$size"))
+                    }
+                }
+                what = .Some(.Files { work: p.next_piece() })
+            }
+        }
+        "put" => {
+            let from = std.num.parse_u64(q.asked("from")) ?? std.u64.MAX
+            let total = std.num.parse_u64(q.asked("total")) ?? std.u64.MAX
+            let body = req.body_bytes()
+            if s.sent { return .Reply(put_answer("This file belongs to a message already.")) }
+            let limit = if shelf.kind == "f" { s.size } else { PUT_BYTES }
+            if total > limit || (shelf.kind == "f" && total != s.size) { return .Reply(put_answer("This file is too large.")) }
+            if from > total || body.len() > wire.PIECE || from + body.len() > total || (body.len() == 0 && total > 0) { return .Reply(http.Response.status(400)) }
+            if !online { return .Reply(put_answer("The server is not connected. Try again when it is back.")) }
+            p.errand = .Up
+            p.piece.push_bytes(body)
+            if from + body.len() == total {
+                if shelf.kind == "f" { p.ready = shelf.id.clone() }
+                if shelf.kind == "b" { p.added = shelf.id.clone() }
+            }
+            head = [("Content-Type", "application/json")]
+            // An attachment has a folder of its own, so sending it again replaces only itself.
+            what = .Some(.Files { work: .Take { id: p.id.clone(), key: q.asked("key"), path: p.path.clone(), from, total, over: shelf.kind == "f" || q.asked("over") == "1" } })
+        }
+        _ => {
+            let .Some(c) = change else { return .Reply(http.Response.status(404)) }
+            what = .Some(c.ask.clone())
+            head = [("Content-Type", "text/html; charset=utf-8")]
+            p.errand = .Change(c.clone())
+        }
+    }
+    let .Some(question) = what else { return .Reply(http.Response.status(404)) }
+    world.with_mutex { mut w => w.look(p.host, p.place.clone(), question.clone(), "relay:${p.id}") }
+    let hold = Option.Some(move p)
+    relays.with { mut r => if std.mem.replace(mut hold, .None) is .Some(x) { r.list.insert(meta.conn_id.raw(), move x) } }
+    .Pull { head: head_of(status, head) }
+}
+
+priv fn head_of(status: u16, headers: Vec<(str, str)>) -> http.ResponseHead {
+    let out = http.ResponseHead.new(status)
+    for x in headers {
+        let old = std.mem.replace(mut out, http.ResponseHead.new(status))
+        out = (move old).with_header(x.0, x.1) catch { _ => http.ResponseHead.new(status) }
+    }
+    out
+}
+
+@derive(std.Json)
+priv struct PutAnswer { error: str = "" }
+priv fn put_answer(error: str) -> http.Response { http.Response.json(200, PutAnswer { error: error.clone() }) }
+
+/// The part of a file that a player wants, as start and end. At most one stretch, and never much at once.
+priv fn range_of(header: str, size: u64) -> Option<(u64, u64)> {
+    if !header.starts_with("bytes=") || header.contains(",") { return .None }
+    let two = header[6..header.len()].clone().split("-")
+    if two.len() != 2 { return .None }
+    let from: u64 = 0
+    let to = size
+    if two[0].trim().is_empty() {
+        let tail = (try std.num.parse_u64(two[1].trim())).ok()?
+        from = size - std.num.min(size, tail)
+    } else {
+        from = (try std.num.parse_u64(two[0].trim())).ok()?
+        if !two[1].trim().is_empty() { to = std.num.min(size, bounded((try std.num.parse_u64(two[1].trim())).ok()?) + 1) }
+    }
+    if from >= to { return .None }
+    .Some((from, std.num.min(to, from + FILM_BYTES)))
+}
+
+priv fn Passage.next_piece(p: Passage) -> wire.FileWork {
+    .Give { id: p.id.clone(), path: p.path.clone(), from: p.next, size: std.num.min(wire.PIECE, p.end - p.next) }
+}
+
+/// Answers for windows that are gone.
+priv fn forget_answers(mut w: World) needs { std.sys.Clock } {
+    let old = now() - 2 * QUIET_MS
+    for key in w.seen.keys() {
+        if !key.starts_with("relay:") && !key.starts_with("gone:") && !key.starts_with("bot-shelf:") { continue }
+        let done = match w.seen.get_view(key) { .Some(a) => a.at < old, .None => false }
+        if done { let _ = w.seen.remove(key) }
+    }
+}
+
+/// `/agent/piece?id=...`: a server fetches a piece with GET and brings one with POST.
+pub fn piece_call(world: std.sync.Shared<std.sync.Mutex<World>>, relays: std.sync.Mutex<Relays>, req: http.Request, query: Vec<(str, str)>, bring: bool) -> http.Response needs { std.sys.Clock } {
+    let token = req.bearer() ?? ""
+    let host = ""
+    world.with_mutex { mut w => host = w.host_of(token) ?? "" }
+    if host.is_empty() { return http.Response.status(401) }
+    let id = http.Form.get_cloned(query, "id") ?? ""
+    let size = std.num.parse_u64(http.Form.get_cloned(query, "size") ?? "") ?? 0
+    let stamp = "$size:${http.Form.get_cloned(query, "stamp") ?? ""}"
+    let at = now()
+    let body = std.bytes.Bytes.new()
+    if bring { body.push_bytes(req.body_bytes()) }
+    let found = false
+    relays.with { mut r =>
+        for conn in r.list.keys() {
+            let .Some(p) = r.list.remove(conn) else { continue }
+            if p.id == id && p.host == host {
+                p.at = at
+                if bring && p.errand is .Down && p.asked {
+                    found = true
+                    p.arrived(mut body, size, stamp)
+                } else if !bring && p.errand is .Up {
+                    found = true
+                    body = std.mem.replace(mut p.piece, std.bytes.Bytes.new())
+                }
+            }
+            r.list.insert(conn, move p)
+        }
+    }
+    if !found { return http.Response.status(404) }
+    if bring { http.Response.no_content() } else { http.Response.bytes(200, std.bytes.Bytes.into_vec(move body)).with_content_type("application/octet-stream") }
+}
+
+priv fn Passage.arrived(mut p: Passage, mut body: std.bytes.Bytes, size: u64, stamp: str) {
+    if !p.stamp.is_empty() && p.stamp != stamp { p.broken = true }
+    p.stamp = stamp.clone()
+    let first = p.next == 0
+    p.next += body.len()
+    p.last = body.len() == 0 || p.next >= std.num.min(p.end, size)
+    p.asked = false
+    p.given = 0
+    p.sending = true
+    p.piece = std.mem.replace(mut body, std.bytes.Bytes.new())
+    if first && p.page { p.piece = framed_start(p.piece) }
+}
+
+/// The start of an HTML page with the script of the frame in it. Everything up to the first `>` decides where it goes.
+priv fn framed_start(bytes: std.bytes.Bytes) -> std.bytes.Bytes {
+    let all = bytes.view_of()
+    let cut = std.num.min(std.bytes.find(bytes, 0, std.num.min(all.len(), 4096), b">") + 1, all.len())
+    let out = std.bytes.Bytes.with_capacity(all.len() + 1024)
+    out.push_str(kit.wrap_frame(std.text.from_utf8_lossy(all[0..cut])))
+    out.push_bytes(all[cut..all.len()])
+    out
+}
+
+/// The next bytes for a connection.
+pub fn passage_pull(world: std.sync.Shared<std.sync.Mutex<World>>, relays: std.sync.Mutex<Relays>, conn: u64, mut out: std.bytes.Bytes) -> http.PullStep needs { Change } {
+    let taken: Option<Passage> = .None
+    relays.with { mut r => taken = r.list.remove(conn) }
+    let .Some(p) = move taken else { return .Abort }
+    let step = p.step(world, mut out)
+    if step == .Done || step == .Abort { return step }
+    let hold = Option.Some(move p)
+    relays.with { mut r => if std.mem.replace(mut hold, .None) is .Some(x) { r.list.insert(conn, move x) } }
+    step
+}
+
+pub fn passage_over(relays: std.sync.Mutex<Relays>, conn: u64) { relays.with { mut r => let _ = r.list.remove(conn) } }
+
+priv fn Passage.step(mut p: Passage, world: std.sync.Shared<std.sync.Mutex<World>>, mut out: std.bytes.Bytes) -> http.PullStep needs { Change } {
+    if p.broken { return .Abort }
+    if p.sending && p.given < p.piece.len() {
+        let to = std.num.min(p.given + STEP_BYTES, p.piece.len())
+        out.push_bytes(p.piece.view_of()[p.given..to])
+        p.given = to
+        p.at = now()
+        return if to == p.piece.len() && p.last { .Done } else { .More }
+    }
+    if p.last { return .Done }
+    if !p.asked {
+        // The browser took the piece before, so the next one can come. This is what keeps a slow browser from filling the memory.
+        p.asked = true
+        p.at = now()
+        let work = p.next_piece()
+        world.with_mutex { mut w => w.look(p.host, p.place.clone(), .Files { work: work.clone() }, "relay:${p.id}") }
+        return .Wait
+    }
+    let got: Option<Answer> = .None
+    world.with_mutex { mut w => got = w.seen.remove("relay:${p.id}") }
+    let late = now() > p.at + if p.packing { PACKING_MS } else { QUIET_MS }
+    if got is .None && !late { return .Wait }
+    let answer = got ?? Answer { error: "The server did not answer. Try again." }
+    match p.errand {
+        .Down => {
+            if !answer.error.is_empty() { return .Abort }
+            if p.packing {
+                p.packing = false
+                p.place = .Packs
+                p.path = answer.text.clone()
+                p.asked = false
+            }
+            // The answer about a piece says nothing that the piece did not say.
+            .Wait
+        }
+        .Up => {
+            if answer.error.is_empty() {
+                world.with_mutex { mut w =>
+                    if !p.ready.is_empty() { let _ = w.files.edit(p.ready, { mut f => f.ready = true }) }
+                    if !p.added.is_empty() { w.commit_shelf(p.added, "Add ${p.path} in Noe", "Added ${p.path}.") }
+                }
+            }
+            out.push_str(std.json.encode(PutAnswer { error: answer.error.clone() }))
+            .Done
+        }
+        .Change(c) => {
+            if answer.error.is_empty() { world.with_mutex { mut w => w.shelf_changed(c) } }
+            // A long file is more than a connection takes at once.
+            let html = std.bytes.Bytes.new()
+            html.push_str(shelf_result(c, answer))
+            p.piece = move html
+            p.sending = true
+            p.given = 0
+            p.last = true
+            .Wait
+        }
+    }
+}

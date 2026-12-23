@@ -1,0 +1,610 @@
+/// The browser of this server: one Chromium for all threads. Each thread has a private context in it, with its own tabs,
+/// cookies and downloads. Chromium starts when somebody needs it and ends after a quiet time.
+///
+/// The agent talks to Chromium through a pipe that only these two programs have. There is no DevTools port, so neither a
+/// page nor a model of another thread can take over a browser.
+namespace agent
+
+/// Threads with an open browser at the same time, and tabs of one thread.
+priv const BROWSER_SPACES: u64 = 10
+priv const BROWSER_TABS: u64 = 8
+/// A thread that does nothing in its browser for this long loses it. Its cookies stay.
+priv const BROWSER_QUIET_MS: u64 = 15 * 60_000
+/// Chromium ends when no thread has used it for this long.
+priv const BROWSER_EMPTY_MS: u64 = 60_000
+/// A tool cannot wait longer than this, because some providers give up on a call after a minute.
+pub const BROWSER_PATIENCE_MS: u64 = 45_000
+
+/// `Failed` lasts until somebody asks for the browser again.
+@derive(Copy, std.Eq)
+pub enum BrowserPhase { Off, Starting, On, Failed }
+
+/// Everything about the browser that the tasks of the agent share.
+pub struct Browsers {
+    /// Messages for Chromium.
+    pub out: std.sync.Channel<str>,
+    /// What people do in the pages, in order.
+    pub hands: std.sync.Channel<BrowserOrder>,
+    pub state: std.sync.Mutex<BrowserState>,
+    /// The tools of the models come in here, only from this machine.
+    pub listener: std.os.Fd,
+    pub port: u16,
+}
+
+pub struct BrowserOrder { pub thread: str, pub place: wire.Place, pub what: wire.BrowserHand }
+
+pub struct BrowserState {
+    pub phase: BrowserPhase = BrowserPhase.Off,
+    /// What it does while it starts, or why it failed.
+    pub note: str = "",
+    pub wanted: bool = false,
+    /// The process, for its memory.
+    pub pid: u64 = 0,
+    pub next_id: u64 = 2,
+    /// Calls that somebody waits for, and answers that nobody took yet.
+    pub waiting: Set<u64> = Set.new(),
+    pub answers: Map<u64, str> = Map.new(),
+    /// Messages that must go out at once, such as the answer to a dialog that stops a page.
+    pub replies: Vec<str> = [],
+    pub spaces: Vec<Space> = [],
+    pub seats: Vec<BrowserSeat> = [],
+    /// Threads that a person looks at.
+    pub watches: Map<str, BrowserWatch> = Map.new(),
+    /// Names under which Noe itself can be reached.
+    pub sites: Vec<str> = [],
+    /// When the last thread left.
+    pub empty_since: u64 = 0,
+}
+
+/// A running turn that may use the browser of its thread. The token is the one of the turn.
+pub struct BrowserSeat { pub token: str, pub turn: str, pub thread: str, pub folder: str }
+
+/// The browser of one thread.
+pub struct Space {
+    pub thread: str,
+    /// The context in Chromium. Empty while it is being made.
+    pub context: str = "",
+    pub tabs: Vec<BrowserPage> = [],
+    /// The target of the tab in front.
+    pub front: str = "",
+    pub used: u64 = 0,
+    pub saved: u64 = 0,
+    /// Tools that work in it right now.
+    pub busy: u64 = 0,
+    /// Whether the running tool says yes to the questions of a page.
+    pub agrees: bool = false,
+    /// A person has taken over.
+    pub held: bool = false,
+    /// What the model should hear with the next answer: dialogs, new tabs, downloads.
+    pub news: Vec<str> = [],
+}
+
+/// One tab.
+pub struct BrowserPage {
+    pub target: str,
+    /// The DevTools session. Empty until `adopt` joined it.
+    pub session: str = "",
+    pub joining: bool = false,
+    pub url: str = "",
+    pub title: str = "",
+    /// Counts the documents, so that a reference from an earlier page is noticed.
+    pub loads: u64 = 1,
+    pub loading: bool = false,
+    /// Requests without a complete answer.
+    pub open: Map<str, str> = Map.new(),
+    /// Errors since the model looked last.
+    pub log: Vec<str> = [],
+    /// A question of the page that waits for a person, and since when.
+    pub question: str = "",
+    pub asked: u64 = 0,
+    /// Why the page did not open.
+    pub problem: str = "",
+    pub width: u64 = 1280,
+    pub height: u64 = 800,
+}
+
+pub struct BrowserWatch {
+    pub until: u64 = 0,
+    pub next: u64 = 0,
+    /// Pictures come faster for a moment after something happened.
+    pub moved: u64 = 0,
+    /// Hash of the last picture, and the rest of the last view.
+    pub picture: str = "",
+    pub said: str = "",
+    pub folder: str = "",
+    pub apps: Vec<wire.BrowserApp> = [],
+    pub scanned: u64 = 0,
+    pub note: str = "",
+}
+
+pub fn Browsers.open() -> Browsers needs { std.sys.Net } fails { std.sys.IoError } {
+    let listener = std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions {})?
+    let port = std.sys.Net.local_port(listener) ?? 0
+    Browsers {
+        out: std.sync.Channel.new<str>(0), hands: std.sync.Channel.new<BrowserOrder>(0),
+        state: std.sync.Mutex.new<BrowserState>(BrowserState {}), listener, port,
+    }
+}
+
+pub fn Browsers.close(move b: Browsers) needs { std.sys.Net } {
+    let Browsers { out, hands, state, listener, port: _ } = move b
+    std.sync.Channel.release(move out)
+    std.sync.Channel.release(move hands)
+    let _ = std.sync.Mutex.into_inner(move state)
+    std.sys.Net.close_quiet(move listener)
+}
+
+pub fn browser_now() -> u64 needs { std.sys.Clock } { std.sys.Clock.now() / 1_000_000 }
+
+// --- What is known ---
+
+pub fn BrowserState.space_at(s: BrowserState, thread: str) -> Option<u64> { s.spaces.find_index({ x => x.thread == thread }) }
+
+/// The space and the tab in front of it.
+pub fn BrowserState.front_at(s: BrowserState, thread: str) -> Option<(u64, u64)> {
+    let i = s.space_at(thread)?
+    let front = s.spaces[i].front.clone()
+    let t = s.spaces[i].tabs.find_index({ x => x.target == front })?
+    .Some((i, t))
+}
+
+fn BrowserState.session_at(s: BrowserState, session: str) -> Option<(u64, u64)> {
+    if session.is_empty() { return .None }
+    for i in 0..s.spaces.len() {
+        for t in 0..s.spaces[i].tabs.len() { if s.spaces[i].tabs[t].session == session { return .Some((i, t)) } }
+    }
+    .None
+}
+
+fn BrowserState.target_at(s: BrowserState, target: str) -> Option<(u64, u64)> {
+    for i in 0..s.spaces.len() {
+        for t in 0..s.spaces[i].tabs.len() { if s.spaces[i].tabs[t].target == target { return .Some((i, t)) } }
+    }
+    .None
+}
+
+/// Keeps an address of Noe itself, as a name that Chromium will not find.
+pub fn BrowserState.keep_site(mut s: BrowserState, url: str) {
+    let host = browser_host(url)
+    if !host.is_empty() && !s.sites.contains(host) { s.sites.push(host) }
+}
+
+/// The host of an address, with the port when it is written there.
+pub fn browser_host(url: str) -> str {
+    let from = match (try url.find("://")).ok() { .Some(at) => at + 3, .None => 0 }
+    let end = from
+    while end < url.len() && url.byte(end) != '/' && url.byte(end) != '?' && url.byte(end) != '#' { end += 1 }
+    let host = url[from..end].clone()
+    if (try host.find("@")).ok() is .Some(at) { host = host[at + 1..host.len()].clone() }
+    std.text.ascii_lower_str(host)
+}
+
+// --- Messages ---
+
+/// Sends a call to Chromium and does not wait for its answer.
+pub fn Browsers.cast(b: Browsers, session: str, method: str, params: str) {
+    let id = b.state.with({ mut s => s.new_id() })
+    let _ = b.out.try_send(browser_line(id, session, method, params))
+}
+
+fn BrowserState.new_id(mut s: BrowserState) -> u64 {
+    let id = s.next_id
+    s.next_id += 1
+    id
+}
+
+fn browser_line(id: u64, session: str, method: str, params: str) -> str {
+    let head = if session.is_empty() { "" } else { "\"sessionId\":${std.json.encode(session)}," }
+    "{\"id\":$id,$head\"method\":\"$method\",\"params\":$params}"
+}
+
+priv enum BrowserTaken { Wait, Gone, Here(str) }
+
+/// Sends a call to Chromium and returns its result as JSON.
+pub fn Browsers.call(b: Browsers, session: str, method: str, params: str, limit_ms: u64 = 20_000) -> str needs { std.sys.Clock } fails { Refused } {
+    let id = b.state.with({ mut s => s.new_call() })
+    if id == 0 { fail Refused { text: "The browser is not running." } }
+    let _ = b.out.try_send(browser_line(id, session, method, params))
+    let end = browser_now() + limit_ms
+    loop {
+        match b.state.with({ mut s => s.take_answer(id) }) {
+            .Here(text) => return browser_result(method, text)?
+            .Gone => fail Refused { text: "The browser ended." }
+            .Wait => {}
+        }
+        if browser_now() > end {
+            b.state.with { mut s => let _ = s.waiting.remove(id) }
+            fail Refused { text: "The page did not answer in time." }
+        }
+        std.sys.Clock.sleep(ms(2))
+        continue
+    }
+}
+
+fn BrowserState.new_call(mut s: BrowserState) -> u64 {
+    if s.phase != .On { return 0 }
+    let id = s.new_id()
+    let _ = s.waiting.insert(id)
+    id
+}
+
+fn BrowserState.take_answer(mut s: BrowserState, id: u64) -> BrowserTaken {
+    if s.answers.remove(id) is .Some(text) {
+        let _ = s.waiting.remove(id)
+        return .Here(text)
+    }
+    if s.waiting.contains(id) { .Wait } else { .Gone }
+}
+
+fn browser_result(method: str, text: str) -> str fails { Refused } {
+    let (value, wrong) = try {
+        let c = std.json.Cursor.new(text)
+        match c.opt_field("error")? {
+            .Some(e) => ("", "$method: ${e.str_or("message", "refused")?}")
+            .None => (std.text.from_utf8_lossy(c.field("result")?.raw()?), "")
+        }
+    } catch { std.json.Bad { .. } => ("", "$method: the answer of the browser is not readable.") }
+    if !wrong.is_empty() { fail Refused { text: wrong } }
+    value
+}
+
+/// A text field of a result.
+pub fn browser_word(json: str, name: str) -> str fails { Refused } {
+    try { std.json.Cursor.new(json).field(name)?.as_str()? } catch { _ => fail Refused { text: "The browser sent no $name." } }
+}
+
+// --- Start and end ---
+
+/// Waits until Chromium runs, and starts it when it does not.
+pub fn Browsers.ready(b: Browsers) needs { std.sys.Clock } fails { Refused } {
+    let end = browser_now() + BROWSER_PATIENCE_MS
+    b.state.with { mut s =>
+        s.wanted = true
+        s.empty_since = browser_now()
+        if s.phase == .Failed { s.phase = .Off }
+    }
+    loop {
+        let (phase, note) = b.state.with({ mut s => (s.phase, s.note.clone()) })
+        if phase == .On { return }
+        if phase == .Failed { fail Refused { text: "The browser did not start. $note" } }
+        if browser_now() > end { fail Refused { text: "The browser is not ready yet. $note Try again in half a minute." } }
+        std.sys.Clock.sleep(ms(20))
+        continue
+    }
+}
+
+/// Starts Chromium whenever somebody wants it, and keeps talking to it until nobody does.
+pub fn tend_browser(crew: Crew) needs { std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Env, std.sys.Stdio } {
+    let home = "${crew.setup.data}/browser"
+    private_folder(home)
+    clear_browser_runs(home)
+    while !crew.is_stopping() {
+        if !crew.browsers.state.with({ mut s => s.wanted }) {
+            std.sys.Clock.sleep(ms(40))
+            continue
+        }
+        crew.browsers.state.with { mut s =>
+            s.phase = .Starting
+            s.note = "It is starting."
+        }
+        let why = try { run_browser(crew, home)?; "" } catch { Refused { text } => text }
+        clear_browser_runs(home)
+        if !why.is_empty() { std.sys.Stdio.eprintln("The browser: $why") }
+        crew.browsers.state.with { mut s => s.ended(why) }
+        // Messages for a browser that is gone.
+        while crew.browsers.out.try_recv() is .Ok(_) {}
+    }
+}
+
+fn BrowserState.ended(mut s: BrowserState, why: str) {
+    s.phase = if why.is_empty() { .Off } else { .Failed }
+    s.note = why.clone()
+    s.wanted = false
+    s.pid = 0
+    s.waiting = Set.new()
+    s.answers = Map.new()
+    s.replies = []
+    s.spaces = []
+}
+
+/// Only this user may read what is in it.
+pub fn private_folder(path: str) needs { std.sys.Fs } { let _ = try std.sys.Fs.create_dir_mode(path, 448) }
+
+/// Profiles of earlier runs, and downloads of Chromium that did not finish.
+fn clear_browser_runs(home: str) needs { std.sys.Fs } {
+    for e in std.sys.Fs.list(home) ?? [] {
+        if e.name.starts_with("run-") || e.name.starts_with("download.") { let _ = try std.sys.Fs.remove_tree("$home/${e.name}") }
+    }
+}
+
+/// One run of Chromium, from its start to its end.
+fn run_browser(crew: Crew, home: str) needs { std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Env } fails { Refused } {
+    let program = browser_program(crew, home)?
+    let optional = (std.sys.Env.var("NOE_BROWSER_SANDBOX") ?? "") == "optional"
+    let words = try_browser(crew, home, program, true)?
+    if words.is_empty() { return }
+    let sandbox = std.text.ascii_lower_str(words).contains("sandbox")
+    if sandbox && optional {
+        words = try_browser(crew, home, program, false)?
+        if words.is_empty() { return }
+    } else if sandbox {
+        fail Refused { text: "This server does not allow the sandbox of Chromium. Allow user namespaces, or set NOE_BROWSER_SANDBOX=optional where the machine itself is the border." }
+    }
+    fail Refused { text: "$program ended: ${clip(words, 600)}" }
+}
+
+// Chromium reads messages from descriptor 3 and writes to 4. The shell moves the pipes of the agent there.
+priv const BROWSER_START: str = r#"exec "$@" 3<&0 4>&1 </dev/null >/dev/null"#
+
+/// Returns nothing after a normal end, and the last words of Chromium when it never answered.
+fn try_browser(crew: Crew, home: str, program: str, sandbox: bool) -> str needs { std.sys.Process, std.sys.Fs, std.sys.Clock } fails { Refused } {
+    let run = "$home/run-${std.sys.Clock.now()}"
+    make_folder("$run/tmp")?
+    let cmd = std.sys.command("/bin/sh")
+    cmd.args = [
+        "-c", BROWSER_START.clone(), "sh", program.clone(), "--headless", "--remote-debugging-pipe", "--user-data-dir=$run/profile",
+        "--no-first-run", "--no-default-browser-check", "--disable-extensions", "--disable-background-networking",
+        "--disable-component-update", "--disable-sync", "--disable-gpu", "--mute-audio", "--password-store=basic",
+        "--force-color-profile=srgb", "--lang=en-US",
+        // Containers have little shared memory.
+        "--disable-dev-shm-usage",
+        "--renderer-process-limit=8", "--disk-cache-size=100000000", "--js-flags=--max-old-space-size=1024",
+    ]
+    if !sandbox { cmd.args.push("--no-sandbox") }
+    crew.browsers.state.with { mut s => s.keep_site(crew.setup.brain) }
+    let rules: Vec<str> = []
+    for site in crew.browsers.state.with({ mut s => s.sites.clone() }) { rules.push("MAP $site ~NOTFOUND") }
+    if !rules.is_empty() { cmd.args.push("--host-resolver-rules=${std.text.join(rules, ", ")}") }
+    cmd.args.push("about:blank")
+    cmd.cwd = run.clone()
+    cmd.env = .Some(browser_env(crew.setup, run))
+    let options = std.sys.SpawnOptions.piped()
+    options.stderr = .File { path: "$run/log" }
+    let child = std.sys.spawn_io(cmd, options) catch { e => fail refused(e) }
+    crew.browsers.state.with { mut s =>
+        s.pid = child.pid().to_u64()
+        s.replies = [browser_line(1, "", "Target.setDiscoverTargets", "{\"discover\":true}")]
+    }
+    let answered = pump(crew, mut child)
+    child.abort()
+    if answered { return "" }
+    let words = std.text.from_utf8_lossy(std.sys.Fs.read("$run/log") ?? []).trim()
+    if words.is_empty() { "It said nothing." } else { words }
+}
+
+/// Only what a program needs to run. No key of a provider and no token gets into the browser.
+fn browser_env(setup: Setup, home: str) -> Vec<str> {
+    let out: Vec<str> = ["HOME=$home", "TMPDIR=$home/tmp"]
+    let known: Vec<str> = [
+        "PATH", "LANG", "LC_ALL", "TZ", "LD_LIBRARY_PATH", "NIX_LD", "NIX_LD_LIBRARY_PATH", "FONTCONFIG_FILE", "FONTCONFIG_PATH",
+        "SSL_CERT_FILE", "NIX_SSL_CERT_FILE", "http_proxy", "https_proxy", "no_proxy", "HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY",
+    ]
+    for e in setup.env { if known.any({ name => e.starts_with("$name=") }) { out.push(e.clone()) } }
+    out
+}
+
+/// Carries messages both ways until nobody wants the browser, it ends or the agent stops. Returns whether it ever
+/// answered.
+fn pump(crew: Crew, mut child: std.sys.IoChild) -> bool needs { std.sys.Clock } {
+    let begin = browser_now()
+    let out = std.bytes.Bytes.new()
+    let sent: u64 = 0
+    let heard = std.bytes.Bytes.new()
+    let looked: u64 = 0
+    let answered = false
+    loop {
+        let (wanted, waits, replies) = crew.browsers.state.with({ mut s => (s.wanted, s.waiting.len() > 0, std.mem.take(mut s.replies)) })
+        if crew.is_stopping() || !wanted { return answered }
+        if !answered && browser_now() > begin + 60_000 { return false }
+        for r in replies {
+            out.push_str(r)
+            out.push_byte(0)
+        }
+        while crew.browsers.out.try_recv() is .Ok(line) {
+            out.push_str(line)
+            out.push_byte(0)
+        }
+        if sent < out.len() {
+            sent += child.write_some(out.view_of()[sent..out.len()]) catch { e => if e.kind is .WouldBlock { 0 } else { return answered } }
+            if sent == out.len() {
+                out.clear()
+                sent = 0
+            }
+        }
+        // Somebody who waits for an answer has more to say soon.
+        let pause: u64 = if waits || sent > 0 { 3_000_000 } else { 25_000_000 }
+        let got = child.read_stdout_within(mut heard, pause) catch { e => if e.kind is .TimedOut { continue } else { return answered } }
+        if got == 0 { return answered }
+        let from: u64 = 0
+        loop {
+            let at = std.bytes.find_byte(heard, std.num.max(from, looked), heard.len(), 0)
+            if at >= heard.len() { break }
+            let text = std.text.from_utf8_lossy(heard.view_of()[from..at])
+            crew.browsers.state.with { mut s => s.take(text) }
+            answered = true
+            from = at + 1
+            continue
+        }
+        if from > 0 {
+            let rest = std.bytes.Bytes.new()
+            rest.push_bytes(heard.view_of()[from..heard.len()])
+            heard = move rest
+        }
+        looked = heard.len()
+        continue
+    }
+}
+
+// --- What Chromium says ---
+
+fn BrowserState.take(mut s: BrowserState, text: str) needs { std.sys.Clock } {
+    try {
+        let m = std.json.Cursor.new(text)
+        if m.opt_u64("id")? is .Some(id) {
+            if s.phase == .Starting {
+                s.phase = .On
+                s.note = ""
+                s.empty_since = browser_now()
+            }
+            if s.waiting.contains(id) { s.answers.insert(id, text.clone()) }
+            return
+        }
+        s.hear(m.str_or("method", "")?, m.str_or("sessionId", "")?, m.field("params")?)?
+    } catch { std.json.Bad { .. } => {} }
+}
+
+/// Keeps what an event says.
+fn BrowserState.hear(mut s: BrowserState, method: str, session: str, p: std.json.Cursor) needs { std.sys.Clock } fails { std.json.Bad } {
+    match method {
+        "Target.targetCreated" => {
+            let t = p.field("targetInfo")?
+            if t.str_or("type", "")? != "page" { return }
+            s.new_tab(t.str_or("browserContextId", "")?, t.str_or("targetId", "")?, t.opt_str("openerId")?.is_some())
+            return
+        }
+        "Target.targetInfoChanged" => {
+            let t = p.field("targetInfo")?
+            if s.target_at(t.str_or("targetId", "")?) is .Some((i, k)) {
+                s.spaces[i].tabs[k].url = t.str_or("url", "")?
+                s.spaces[i].tabs[k].title = t.str_or("title", "")?
+            }
+            return
+        }
+        "Target.targetDestroyed" => {
+            let target = p.str_or("targetId", "")?
+            if s.target_at(target) is .Some((i, _)) { s.spaces[i].lose_tab(target) }
+            return
+        }
+        "Target.targetCrashed" => {
+            if s.target_at(p.str_or("targetId", "")?) is .Some((i, k)) {
+                s.spaces[i].tabs[k].loading = false
+                s.spaces[i].tabs[k].open = Map.new()
+                s.spaces[i].tabs[k].problem = "The page crashed. Load it again."
+                s.spaces[i].news.push("The page crashed. Load it again.")
+            }
+            return
+        }
+        "Browser.downloadProgress" => {
+            if p.str_or("state", "")? != "completed" { return }
+            let path = p.str_or("filePath", "")?
+            for i in 0..s.spaces.len() {
+                if !path.is_empty() && path.contains("/threads/${s.spaces[i].thread}/") { s.spaces[i].news.push("Downloaded to $path") }
+            }
+            return
+        }
+        _ => {}
+    }
+    let .Some((i, k)) = s.session_at(session) else { return }
+    match method {
+        "Page.frameStartedLoading" => if p.str_or("frameId", "")? == s.spaces[i].tabs[k].target { s.spaces[i].tabs[k].loading = true }
+        "Page.frameStoppedLoading" => if p.str_or("frameId", "")? == s.spaces[i].tabs[k].target { s.spaces[i].tabs[k].loading = false }
+        "Page.frameNavigated" => {
+            let f = p.field("frame")?
+            if f.opt_str("parentId")?.is_some() { return }
+            s.spaces[i].tabs[k].loads += 1
+            s.spaces[i].tabs[k].open = Map.new()
+            s.spaces[i].tabs[k].url = f.str_or("url", "")?
+        }
+        "Page.navigatedWithinDocument" => if p.str_or("frameId", "")? == s.spaces[i].tabs[k].target { s.spaces[i].tabs[k].url = p.str_or("url", "")? }
+        "Page.javascriptDialogOpening" => s.dialog(i, k, p.str_or("type", "")?, p.str_or("message", "")?)
+        "Page.javascriptDialogClosed" => { s.spaces[i].tabs[k].question = "" }
+        "Runtime.consoleAPICalled" => {
+            let kind = p.str_or("type", "")?
+            if kind != "error" && kind != "warning" && kind != "assert" { return }
+            let words: Vec<str> = []
+            let args = p.field("args")?
+            while args.next_elem()? is .Some(a) {
+                words.push(match a.opt_field("value")? {
+                    .Some(v) => if v.kind()? is .Str { v.as_str()? } else { std.text.from_utf8_lossy(v.raw()?) }
+                    .None => a.str_or("description", "")?
+                })
+            }
+            s.spaces[i].tabs[k].note("console $kind: ${std.text.join(words, " ")}")
+        }
+        "Runtime.exceptionThrown" => {
+            let d = p.field("exceptionDetails")?
+            let what = match d.opt_field("exception")? { .Some(e) => e.str_or("description", "")?, .None => "" }
+            s.spaces[i].tabs[k].note("exception: ${if what.is_empty() { d.str_or("text", "")? } else { what }}")
+        }
+        "Log.entryAdded" => {
+            let e = p.field("entry")?
+            // Failed requests are noted below, with more detail.
+            if e.str_or("level", "")? == "error" && e.str_or("source", "")? != "network" {
+                s.spaces[i].tabs[k].note("browser error: ${e.str_or("text", "")?} ${e.str_or("url", "")?}")
+            }
+        }
+        "Network.requestWillBeSent" => {
+            let kind = p.str_or("type", "")?
+            // These stay open for as long as the page lives.
+            if kind == "EventSource" || kind == "WebSocket" || kind == "Media" || kind == "Ping" { return }
+            let r = p.field("request")?
+            let url = r.str_or("url", "")?
+            if url.starts_with("data:") || url.starts_with("blob:") { return }
+            if kind == "Document" && p.str_or("frameId", "")? == s.spaces[i].tabs[k].target { s.spaces[i].tabs[k].problem = "" }
+            if s.spaces[i].tabs[k].open.len() < 500 { s.spaces[i].tabs[k].open.insert(p.str_or("requestId", "")?, "${r.str_or("method", "")?} ${clip(url, 300)}") }
+        }
+        "Network.responseReceived" => {
+            let id = p.str_or("requestId", "")?
+            let r = p.field("response")?
+            let status = r.f64_or("status", 0.0)?.to_u64()
+            let line = s.spaces[i].tabs[k].open.get_cloned(id) ?? clip(r.str_or("url", "")?, 300)
+            if status >= 400 { s.spaces[i].tabs[k].note("$line answered $status") }
+            if r.str_or("mimeType", "")? == "text/event-stream" { let _ = s.spaces[i].tabs[k].open.remove(id) }
+        }
+        "Network.loadingFinished" => { let _ = s.spaces[i].tabs[k].open.remove(p.str_or("requestId", "")?) }
+        "Network.loadingFailed" => {
+            let line = s.spaces[i].tabs[k].open.remove(p.str_or("requestId", "")?) ?? "a request"
+            let why = p.str_or("errorText", "")?
+            if p.bool_or("canceled", false)? || why == "net::ERR_ABORTED" { return }
+            s.spaces[i].tabs[k].note("$line failed: $why ${p.str_or("blockedReason", "")?}".trim())
+            if p.str_or("type", "")? == "Document" { s.spaces[i].tabs[k].problem = "The page does not open: $why" }
+        }
+        _ => {}
+    }
+}
+
+fn BrowserPage.note(mut t: BrowserPage, text: str) {
+    let parts: Vec<str> = []
+    for line in text.lines() { parts.push(line.trim()) }
+    if t.log.len() >= 200 { t.log.drop_front(1) }
+    t.log.push(clip(std.text.join(parts, " "), 600))
+}
+
+/// A tab that a page or the agent opened. The newest one comes to the front.
+pub fn BrowserState.new_tab(mut s: BrowserState, context: str, target: str, popup: bool) {
+    if context.is_empty() || target.is_empty() || s.target_at(target).is_some() { return }
+    let .Some(i) = s.spaces.find_index({ x => x.context == context }) else { return }
+    if s.spaces[i].tabs.len() >= BROWSER_TABS && popup {
+        s.replies.push(browser_line(s.new_id(), "", "Target.closeTarget", "{\"targetId\":${std.json.encode(target)}}"))
+        s.spaces[i].news.push("The page wanted another tab, but there are $BROWSER_TABS already. Close one first.")
+        return
+    }
+    if popup { s.spaces[i].news.push("The page opened a new tab, which is in front now.") }
+    s.spaces[i].tabs.push(BrowserPage { target: target.clone() })
+    s.spaces[i].front = target.clone()
+}
+
+pub fn Space.lose_tab(mut x: Space, target: str) {
+    x.tabs.retain({ t => t.target != target })
+    if x.front == target { x.front = if x.tabs.is_empty() { "" } else { x.tabs[x.tabs.len() - 1].target.clone() } }
+}
+
+/// A page stands still while it asks. A person can answer when one is there. Otherwise the running tool decides, and
+/// without a word from it the answer is no.
+fn BrowserState.dialog(mut s: BrowserState, i: u64, k: u64, kind: str, text: str) needs { std.sys.Clock } {
+    let thread = s.spaces[i].thread.clone()
+    let looks = match s.watches.get_view(thread) { .Some(w) => w.until > browser_now(), .None => false }
+    let question = kind == "confirm" || kind == "prompt"
+    if question && looks && s.spaces[i].busy == 0 {
+        s.spaces[i].tabs[k].question = if text.trim().is_empty() { "The page asks whether to go on." } else { clip(text, 1000) }
+        s.spaces[i].tabs[k].asked = browser_now()
+        return
+    }
+    let yes = !question || s.spaces[i].agrees
+    let session = s.spaces[i].tabs[k].session.clone()
+    s.replies.push(browser_line(s.new_id(), session, "Page.handleJavaScriptDialog", "{\"accept\":$yes}"))
+    if kind == "beforeunload" { return }
+    s.spaces[i].news.push(if question {
+        "The page asked: \"${clip(text, 1000)}\". The answer was ${if yes { "yes" } else { "no. Do the action again with agree: true to say yes" }}."
+    } else { "The page said: \"${clip(text, 1000)}\"" })
+}
