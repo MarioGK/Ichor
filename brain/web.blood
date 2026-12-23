@@ -97,7 +97,13 @@ priv fn answer(reply: Reply) -> http.Response {
     match reply {
         .Done => http.Response.no_content()
         .Missing => http.Response.status(404)
-        .Go(url) => http.Response.text(200, "location.assign(${std.json.encode(url)})").with_content_type("text/javascript")
+        .Go(url) => {
+            // The page policy forbids scripts in an answer, so an attribute opens the page.
+            let h = http.HtmlBuf.new()
+            kit.open(mut h, "i", [("data-init", "location.assign(${std.json.encode(url)})")])
+            kit.close(mut h, "i")
+            http.Response.text(200, h.finish().into_str()).with_content_type("text/html").with_header("datastar-selector", "#toasts").with_header("datastar-mode", "append")
+        }
         .Draw(html) => http.Response.text(200, html.clone()).with_content_type("text/html")
         .Say(text) => {
             let h = http.HtmlBuf.new()

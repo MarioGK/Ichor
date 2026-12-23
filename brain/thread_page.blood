@@ -206,8 +206,7 @@ priv fn World.draw_turn(w: World, mut h: http.HtmlBuf, thread: str, turn: str) n
     kit.close(mut h, "section")
 }
 
-/// Ids of elements cannot hold a dot in a selector without care, so it becomes a dash.
-priv fn dom_id(id: str) -> str { "i-${id.replace(".", "-")}" }
+priv fn dom_id(id: str) -> str { "i-$id" }
 
 priv fn World.draw_item(w: World, mut h: http.HtmlBuf, i: Item) {
     let class = match i.author { .Person => "mine", .Bot => "mine bot", .Noe => "note", .Model => "it" }

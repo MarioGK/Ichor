@@ -89,7 +89,7 @@ pub fn World.start_turn(mut w: World, thread: str, author: Author, from: str, te
 /// The first words of a message, until a model finds something better.
 pub fn short_title(text: str) -> str {
     let first = ""
-    for l in text.lines() { if !l.trim().is_empty() { first = l.trim().clone(); break } }
+    for l in text.lines() { if !l.trim().is_empty() { first = l.trim().replace("**", "").replace("`", "").replace("# ", "").trim().clone(); break } }
     if first.is_empty() { return "New thread" }
     if first.len() <= 60 { return first }
     let cut = first.floor_char_boundary(60)
@@ -234,13 +234,13 @@ pub fn World.on_turn_event(mut w: World, host: str, said: wire.Said) -> bool nee
         }
         .Partial { turn, item, kind, text } => {
             let .Some(t) = w.own_turn(host, turn) else { return true }
-            let key = "$turn.$item"
+            let key = item_key(turn, item)
             w.partial.insert(key.clone(), Partial { thread: t.thread.clone(), turn: turn.clone(), kind, text: text.clone() })
             w.touch("item:$key")
         }
         .Item { turn, item } => {
             let .Some(t) = w.own_turn(host, turn) else { return true }
-            let key = "$turn.${item.id}"
+            let key = item_key(turn, item.id)
             let _ = w.partial.remove(key)
             let old = w.items.rows.get_cloned(key)
             let n = match old { .Some(o) => o.n, .None => w.next_n(t.thread) }
@@ -256,6 +256,17 @@ pub fn World.on_turn_event(mut w: World, host: str, said: wire.Said) -> bool nee
         _ => return false
     }
     true
+}
+
+/// The id of an item. Providers choose their own ids, and TerraScale takes only letters, digits, `-` and `_`.
+priv fn item_key(turn: str, item: str) -> str {
+    let out = std.bytes.Bytes.new()
+    for i in 0..std.num.min(item.len(), 80) {
+        let c = item.byte(i)
+        let plain = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_'
+        out.push_byte(if plain { c } else { '-' })
+    }
+    "$turn-${out.to_str() ?? ""}"
 }
 
 /// A server may only report about turns that were sent to it and that have not ended.
