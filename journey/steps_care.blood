@@ -357,7 +357,8 @@ priv fn review_steps(mut b: Browser, w: World, cup: str, mug: str) needs { Drive
     b.step("Reject a new file and a changed one")?
     for path in ["memory/milk.md", "memory/INDEX.md"] {
         b.pick("reviews.reject", path, .Sends("/reject"))?
-        b.gone(path, ".review-file")?
+        // Other files can have this name in their text.
+        b.wait_for("no change of $path is left", "![...document.querySelectorAll('.review-file [data-c=\"reviews.reject\"]')].some(e => e.closest('.review-file').innerText.trim().startsWith('$path'))")?
     }
     b.see("Kept as it was: memory/milk.md, memory/INDEX.md")?
 
