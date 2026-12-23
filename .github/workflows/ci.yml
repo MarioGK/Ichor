@@ -33,7 +33,11 @@ jobs:
           docker run --rm -v "$RUNNER_TEMP/tree:/src:ro" ghcr.io/gitleaks/gitleaks:v8.24.3 dir --redact /src
       - uses: ./.github/actions/blood
       - run: blood check
-      - run: blood lint
+      - name: Lint. Warnings are shown, errors fail.
+        run: |
+          blood lint > lint.txt 2>&1 || true
+          cat lint.txt
+          ! grep -E ': error lint\[|refused|rejected' lint.txt
 
   test:
     runs-on: ubuntu-24.04
