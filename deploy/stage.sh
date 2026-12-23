@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # A second Noe on the real machines, for a rehearsal with its own database: brain and bots in containers on beta, the
 # worker on delta or gamma. The journey uses it: `NOE_STAGE=delta journey/run.sh bots`. See docs/deploy.md.
 #   stage.sh brain DATABASE | stage.sh agents BOTS_TOKEN WORKERS_TOKEN | stage.sh restart | stage.sh down
