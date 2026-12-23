@@ -14,8 +14,8 @@ pub struct Job {
     pub tools: Vec<str> = [],
 }
 
-/// What reaches a turn while it runs.
-pub enum Note { Steer(str), Stop }
+/// What reaches a turn while it runs. `order` is answered when the model has the text.
+pub enum Note { Steer { order: str, text: str }, Stop }
 
 /// Where a turn reports what happens. `say` numbers the event and keeps it until the brain has it. `show` may be lost
 /// and is limited to a few per second for each item.

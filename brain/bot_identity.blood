@@ -1,0 +1,160 @@
+/// Who a bot is, as far as it can say so itself: its name, its purpose and its picture. And the bots that it suggests.
+///
+/// The picture is a colored field with an emoji or the first letters of the name. Nobody has to upload anything.
+namespace brain
+
+pub const BOT_COLORS: str = "gray|red|orange|yellow|green|teal|blue|purple|pink"
+
+@derive(std.Json, kit.Args)
+@kit.Args(tool: "change_yourself", about: "Changes your own name, purpose or picture. Fields that you leave out stay as they are. People see it at once, so do it when they want it or when your work has clearly changed.")
+pub struct ChangeYourself {
+    @kit.Args(about: "Your new name") pub name: str = "",
+    @kit.Args(about: "What you take care of, in a few sentences") pub purpose: str = "",
+    @kit.Args(about: "One emoji, or one or two letters") pub mark: str = "",
+    @kit.Args(about: "The color behind it", choices: "gray|red|orange|yellow|green|teal|blue|purple|pink") pub color: str = "",
+}
+
+@derive(std.Json, kit.Args)
+@kit.Args(tool: "suggest_bot", about: "Suggests a new bot to the person, for lasting work that does not fit your purpose. They create it with one click, or not. Use create_agent for a role in your own work.")
+pub struct SuggestBot {
+    @kit.Args(about: "A short name", required: true) pub name: str = "",
+    @kit.Args(about: "What the new bot takes care of, in a few sentences. It starts with this and knows nothing else.", required: true) pub purpose: str = "",
+    @kit.Args(about: "Why it is worth a bot of its own, in one sentence for the person", required: true) pub why: str = "",
+}
+
+@derive(kit.Form)
+pub struct PictureForm {
+    @kit.Form(label: "Picture", hint: "An emoji, or one or two letters. Empty takes the first letters of the name.") pub mark: str = "",
+    @kit.Form(hint: "Not set takes one that fits the name.", choices: "|gray|red|orange|yellow|green|teal|blue|purple|pink") pub color: str = "",
+}
+
+/// Checks a mark that somebody typed. Empty is fine.
+priv fn read_mark(text: str) -> Result<str, str> {
+    let m = text.trim().clone()
+    if m.len() > 32 { return .Err("Use one emoji, or one or two letters.") }
+    let count: u64 = 0
+    let plain = true
+    for c in m.chars() {
+        count += 1
+        if c >= 128 { plain = false }
+        if c <= 32 || c == 127 { return .Err("Use one emoji, or one or two letters.") }
+    }
+    // One emoji can be made of many characters, such as a family.
+    if count > (if plain { 2 } else { 8 }) { return .Err("Use one emoji, or one or two letters.") }
+    .Ok(m)
+}
+
+/// The emoji or letters of a bot.
+pub fn mark_of(b: Bot) -> str {
+    if !b.mark.is_empty() { return b.mark.clone() }
+    let out = ""
+    let count: u64 = 0
+    for word in b.name.split(" ") {
+        if word.is_empty() || count == 2 { continue }
+        out.push(word[0..std.text.decode_char(word, 0).len])
+        count += 1
+    }
+    if out.is_empty() { "?" } else { std.text.upper(out) }
+}
+
+pub fn color_of(b: Bot) -> str {
+    let all = BOT_COLORS.split("|")
+    if all.contains(b.color) { return b.color.clone() }
+    // The same name always gets the same color.
+    let sum = std.crypto.sha256(b.name)
+    all[sum[0].to_u64() % all.len()].clone()
+}
+
+pub fn draw_picture(mut h: http.HtmlBuf, b: Bot) {
+    kit.elem(mut h, "span", [("class", "picture p-${color_of(b)}"), ("aria-hidden", "true")], mark_of(b))
+}
+
+pub fn World.change_yourself(mut w: World, by: Caller, a: ChangeYourself) -> Result<str, str> needs { Change } {
+    let .Some(b) = w.bots.rows.get_cloned(by.thread.bot) else { return .Err("This bot is gone.") }
+    let mark = read_mark(a.mark)?
+    if !a.color.is_empty() && !BOT_COLORS.split("|").contains(a.color) { return .Err("The color must be one of: ${BOT_COLORS.replace("|", ", ")}.") }
+    let name = short(one_line(a.name.trim()), 60)
+    if !name.is_empty() {
+        for o in w.bots.rows.values() { if o.id != b.id && !o.archived && o.workspace == b.workspace && std.text.lower(o.name) == std.text.lower(name) { return .Err("Another bot already has the name ${o.name}.") } }
+    }
+    let _ = w.bots.edit(b.id, { mut x =>
+        if !name.is_empty() { x.name = name.clone() }
+        if !a.purpose.trim().is_empty() { x.purpose = short(a.purpose.trim(), 4000) }
+        if !mark.is_empty() { x.mark = mark.clone() }
+        if !a.color.is_empty() { x.color = a.color.clone() }
+    })
+    w.show_bot(b.id)
+    .Ok("Changed. People see it now, and BOT.md follows after your turn. Your instructions use it from the next turn on.")
+}
+
+/// Draws a bot again everywhere after somebody changed who it is.
+priv fn World.show_bot(mut w: World, bot: str) {
+    w.note_bot(bot)
+    for part in ["side", "bots", "bot:$bot", "bot-face:$bot"] { w.touch(part) }
+}
+
+pub fn World.suggest_bot(mut w: World, by: Caller, a: SuggestBot) -> Result<str, str> needs { Change } {
+    let name = short(one_line(a.name.trim()), 60)
+    if name.is_empty() || a.purpose.trim().is_empty() || a.why.trim().is_empty() { return .Err("A new bot needs a name, a purpose and a reason.") }
+    for o in w.bots.rows.values() { if !o.archived && o.workspace == by.thread.workspace && std.text.lower(o.name) == std.text.lower(name) { return .Err("There is already a bot named ${o.name}. Its purpose: ${short(o.purpose, 300)}") } }
+    for x in w.open_asks("") { if std.text.lower(x.bot_name) == std.text.lower(name) { return .Ok("The person already has this suggestion.") } }
+    let ask = w.new_ask(by.thread.id, by.thread.task, "${w.voice_of(by.thread)} suggests a new bot. ${short(one_line(a.why.trim()), 500)}", [], "")
+    let _ = w.asks.edit(ask, { mut x =>
+        x.bot_name = name.clone()
+        x.bot_purpose = short(a.purpose.trim(), 4000)
+    })
+    .Ok("The person sees the suggestion. Go on with your work. You hear about it here if they create the bot. If they do not, leave it at that.")
+}
+
+/// One click of a person makes the bot that was suggested. It gets the model of the bot that had the idea.
+pub fn World.create_suggested(mut w: World, move a: Ask) -> Reply needs { Change } {
+    let (model, effort, workspace) = ("", "", "")
+    if w.threads.find(a.thread) is .Some(t) {
+        workspace = t.workspace.clone()
+        if w.bots.find(t.bot) is .Some(b) {
+            model = model_key(b.provider, b.model)
+            effort = b.effort.clone()
+        }
+    }
+    let made = w.create_bot(BotForm { name: a.bot_name.clone(), purpose: a.bot_purpose.clone(), model, effort }, workspace)
+    match made {
+        .Err(why) => .Say(why.clone())
+        .Ok(thread) => {
+            let (home, name) = (a.thread.clone(), a.bot_name.clone())
+            a.answer = "created"
+            a.answered = now()
+            w.asks.put(move a)
+            w.show_asking(home)
+            w.touch_asks(home)
+            w.say(home, .Noe, "", "The person created the bot $name that you suggested. Its first conversation has begun. Nothing else is needed from you, so reply only with OK.", [])
+            .Go("/t/$thread")
+        }
+    }
+}
+
+/// The picture in the head of the pages of a bot.
+pub fn World.draw_face(w: World, b: Bot) -> http.SafeHtml {
+    let h = http.HtmlBuf.new()
+    kit.open(mut h, "span", [("id", "bot-face"), ("class", "face")])
+    draw_picture(mut h, b)
+    kit.close(mut h, "span")
+    h.finish()
+}
+
+pub fn picture_card(mut h: http.HtmlBuf, b: Bot) {
+    kit.card(mut h, "", "")
+    kit.form(mut h, "bot-picture", "/b/${b.id}/picture", PictureForm { mark: b.mark.clone(), color: b.color.clone() }, "Save picture")
+    kit.end(mut h)
+}
+
+pub fn World.picture_act(mut w: World, q: Req, b: Bot) -> Reply needs { Change } {
+    let form = try { PictureForm.read(q.sent)? } catch { kit.Wrong { message, .. } => return .Wrong { form: "bot-picture", message } }
+    let mark = match read_mark(form.mark) { .Ok(m) => m.clone(), .Err(message) => return .Wrong { form: "bot-picture", message: message.clone() } }
+    let _ = w.bots.edit(b.id, { mut x =>
+        x.mark = mark.clone()
+        x.color = form.color.clone()
+    })
+    w.show_bot(b.id)
+    w.bot_note(b.id, "The picture is saved.", "")
+    .Wrong { form: "bot-picture", message: "" }
+}

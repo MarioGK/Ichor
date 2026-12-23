@@ -147,6 +147,12 @@ pub fn World.date_in(w: World, zone: str, at: u64) -> str { std.time.format_date
 
 priv fn two(n: u8) -> str { if n < 10 { "0$n" } else { "$n" } }
 
+/// "2026-12-23 14:00", for files that are read much later.
+pub fn World.stamp(w: World, zone: str, at: u64) -> str {
+    let c = w.civil(zone, at)
+    "${std.time.format_date(c.date)} ${two(c.time.hour)}:${two(c.time.minute)}"
+}
+
 /// "Today 14:00", "Tomorrow 09:00" or "Mon 28 Dec 09:00".
 pub fn World.when(w: World, zone: str, at: u64, today: u64) -> str {
     let a = w.civil(zone, at)

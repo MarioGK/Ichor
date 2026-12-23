@@ -1,0 +1,27 @@
+/// Messages for a turn that runs. The agent answers when the model has one. When the turn ended first, the message goes
+/// into the next turn, so nothing that somebody wrote is lost.
+namespace brain
+
+/// `part` is "steer:<thread>:<item>".
+pub fn World.steer_answer(mut w: World, part: str, answer: Answer) needs { Change } {
+    let _ = w.seen.remove(part)
+    if answer.error.is_empty() { return }
+    let (thread, item) = split_part(part[6..part.len()].clone())
+    let .Some(i) = w.items.rows.get_cloned(item) else { return }
+    let .Some(t) = w.threads.rows.get_cloned(thread) else { return }
+    // It comes again with the next turn, so it leaves the place where nobody read it.
+    w.items.drop(item)
+    let left = w.by_thread.remove(thread) ?? []
+    left.retain({ id => id != item })
+    w.by_thread.insert(thread.clone(), move left)
+    w.touch("turns:$thread")
+    let stopped = match w.turns.find(i.turn) { .Some(x) => x.state == .Stopped, .None => false }
+    if t.turn.is_empty() && stopped {
+        // Stopping holds the queue, so that a person can change it first.
+        let entry = Waiting { id: new_id("wa"), author: i.author, from: i.from.clone(), text: i.text.clone(), files: i.files.clone() }
+        let _ = w.threads.edit(thread, { mut x => x.queue.push(entry.clone()) })
+        w.touch("queue:$thread")
+        return
+    }
+    w.say(thread, i.author, i.from, i.text, i.files)
+}

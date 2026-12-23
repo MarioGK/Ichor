@@ -1,34 +1,29 @@
 /// Bots: how one is made and copied, how the results of its agents come back, and what its pages can change.
 namespace brain
 
+/// The first message to a new bot. The person should have a result after their first answer.
+priv const FIRST_WORDS: str = "You are new here. This is what happens in your first conversation:\n\n1. Now: write into SOUL.md who you are and how you want to work, and start memory/INDEX.md with what you know so far. Then say in one sentence who you are, and ask for one real task that the person has right now. Suggest two that fit your purpose, so that a short answer is enough. Ask nothing else, and end your turn.\n2. When the task arrives: do a first part of it in that same turn, even if something is still unclear, and show the result. Only then say what comes next and what you still need to know.\n3. Write down what you learned about the person and the task."
+
 /// Makes a bot on a bot server and starts its first conversation.
-pub fn World.create_bot(mut w: World, form: BotForm) -> Result<str, str> needs { Change } {
+pub fn World.create_bot(mut w: World, form: BotForm, workspace: str = "") -> Result<str, str> needs { Change } {
     let model = w.model_named(form.model)?
     let provider = if model.1.is_empty() { w.setting().provider } else { model.0 }
     let id = new_id("bo")
     let .Some(host) = w.pick_host(Thread { id: "", bot: id.clone(), provider }) else {
-        return .Err("No server for bots is connected and signed in to ${name_of(provider)}. Look at Servers.")
+        return .Err(if w.lacks_room(.Bots) { "The server for bots has too little free disk space for new work. Look at Servers." } else { "No server for bots is connected and signed in to ${name_of(provider)}. Look at Servers." })
     }
     let bot = Bot {
-        id: id.clone(), name: form.name.clone(), purpose: form.purpose.clone(), provider: model.0, model: model.1.clone(),
+        id: id.clone(), workspace: workspace.clone(), name: form.name.clone(), purpose: form.purpose.clone(), provider: model.0, model: model.1.clone(),
         effort: form.effort.clone(), host, created: now(),
     }
     w.bots.put(bot.clone())
-    w.write_about(bot)
+    // Before the first turn, because Noe never writes while a turn works there.
+    w.keep_bot(bot)
     let thread = w.create_thread(NewThread { title: "Getting started", bot: id.clone() })
     let _ = w.bots.edit(id, { mut b => b.main = thread.clone() })
-    w.say(thread, .Noe, "", "You are new here. Write into SOUL.md who you are and how you want to work, and start memory/INDEX.md with what you know so far. Then introduce yourself in a few sentences and ask up to three questions that help you with your purpose.", [])
+    w.say(thread, .Noe, "", FIRST_WORDS, [])
     w.touch("bots")
     .Ok(thread)
-}
-
-/// BOT.md says for readers of the repository what Noe knows about the bot. A copy keeps the file of the original, so
-/// that taking its changes over does not rename the original.
-priv fn World.write_about(mut w: World, b: Bot) needs { Change } {
-    if !b.fork_of.is_empty() { return }
-    let model = model_key(b.provider, b.model)
-    let text = "# ${b.name}\n\n${b.purpose}\n\nModel: ${if model.is_empty() { "default" } else { model }}\n"
-    w.look(b.host, home_place(b), .Write { path: "BOT.md", text }, "bot-about:${b.id}")
 }
 
 /// The repository of a bot. A copy is a branch in the repository of the original.
@@ -45,7 +40,7 @@ priv fn World.fork_bot(mut w: World, from: Bot, name: str) -> Result<str, str> n
     w.look(from.host, home_place(from), .Branch { name: branch.clone() }, "bot-fork:$id")
     w.bots.put(Bot {
         id: id.clone(), name: name.clone(), fork_of: if from.fork_of.is_empty() { from.id.clone() } else { from.fork_of.clone() },
-        branch, main: "", paused: false, archived: false, tidied: 0, untidy: false, created: now(), ..from.clone()
+        branch, main: "", paused: false, archived: false, tidied: 0, untidy: false, color: "", kept: [], finished: [], created: now(), ..from.clone()
     })
     let team: Vec<Agent> = []
     for a in w.agents.rows.values() { if a.bot == from.id && !a.archived { team.push(a.clone()) } }
@@ -116,7 +111,7 @@ pub fn link_to(t: Thread) -> str { "[${t.title.replace("[", "(").replace("]", ")
 pub fn quoted(text: str) -> str { "> ${text.replace("\n", "\n> ")}" }
 
 /// A short message on the pages of a bot. Pages that open later than 15 seconds do not show it.
-priv fn World.bot_note(mut w: World, bot: str, text: str, error: str) needs { std.sys.Clock } {
+pub fn World.bot_note(mut w: World, bot: str, text: str, error: str) needs { std.sys.Clock } {
     w.seen.insert("bot-note:$bot", Answer { text: text.clone(), error: error.clone(), at: now() })
     w.touch("bot-note:$bot")
 }
@@ -136,15 +131,17 @@ pub fn World.bot_answer(mut w: World, part: str, answer: Answer) needs { Change 
             w.bot_note(id, "Saving $file.", "")
             w.look(b.host, home_place(b), .Commit { message: "Edit $file in Noe" }, "bot-kept:$id:$file")
         }
-        "bot-about" => if answer.error.is_empty() { w.look(b.host, home_place(b), .Commit { message: "Describe the bot" }, "bot-quiet:$id") }
+        "bot-keep" => w.bot_wrote(id, answer)
         "bot-kept" => {
             if answer.error.contains("nothing to commit") { w.bot_note(id, "Nothing changed in $path.", "") }
             else if !answer.error.is_empty() { w.bot_note(id, "", "$path is written but not committed. ${answer.error}") }
             else { w.bot_note(id, "Saved $path.", "") }
+            w.forget_notes(id, [path.clone()])
             w.look(b.host, home_place(b), .Read { path: path.clone() }, "bot-file:$id:$path")
         }
         "bot-undo" => {
             if answer.error.is_empty() { w.bot_note(id, "Undone with a new commit.", "") } else { w.bot_note(id, "", "This could not be undone. ${in_words(answer.error)}") }
+            w.forget_notes(id, [])
             w.look(b.host, home_place(b), .Log {}, "bot-history:$id")
         }
         "bot-fork" => if !answer.error.is_empty() { w.bot_note(id, "", "The copy of the files failed. ${answer.error}") }
@@ -197,7 +194,7 @@ pub fn World.bot_act(mut w: World, q: Req) -> Reply needs { Change } {
                 x.effort = form.effort.clone()
                 x.projects = projects.clone()
             })
-            if w.bots.rows.get_cloned(id) is .Some(x) { w.write_about(x) }
+            w.note_bot(id)
             w.bot_note(id, "Saved. New conversations use these settings.", "")
             w.touch("side")
             .Go("/b/$id/settings")
@@ -223,6 +220,8 @@ pub fn World.bot_act(mut w: World, q: Req) -> Reply needs { Change } {
             let form = try { ForkForm.read(q.sent)? } catch { kit.Wrong { message, .. } => return .Wrong { form: "bot-fork", message } }
             match w.fork_bot(b, form.name) { .Ok(new) => .Go("/b/$new"), .Err(message) => .Wrong { form: "bot-fork", message: message.clone() } }
         }
+        "picture" => w.picture_act(q, b)
+        "trial" => w.trial_act(q, b)
         "agents" => w.agent_act(q, b)
         "look" => {
             w.bot_look(q, b)

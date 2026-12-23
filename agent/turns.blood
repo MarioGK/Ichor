@@ -35,6 +35,10 @@ pub fn work_on(crew: Crew, me: u64, line: std.sync.Channel<Work>)
             .Turn(turn) => {
                 run_turn(crew, me, turn)
                 crew.turns.leave(turn.id)
+                // Nothing new can arrive now. What came after the model stopped goes back to the brain.
+                while crew.turns.line(me).try_recv() is .Ok(note) {
+                    if note is .Steer { order, .. } { Report.say(.Answer { order: order.clone(), error: MISSED }) }
+                }
             }
             .Ask { order, place, what } => {
                 let a = try { wire.Said.Answer { order: order.clone(), text: answer(crew.setup, crew.stopping, place, what)? } } catch {
@@ -81,6 +85,15 @@ priv fn prepare_and_run(crew: Crew, me: u64, turn: wire.Turn) -> wire.End
     for word in [turn.model.clone(), turn.effort.clone(), turn.session.clone()] { if word.starts_with("-") { fail Refused { text: "$word is not a model, effort or conversation." } } }
     crew.turns.start(turn.id, me)
     let folder = folder_of(crew.setup, turn.place)?
+    if !(turn.place is .Bot { .. }) { return run_in(crew, me, turn, folder)? }
+    // Noe writes its own files only while no turn holds this.
+    let working = hold_work(crew.setup, folder)?
+    defer std.sys.Fs.close_quiet(move working)
+    run_in(crew, me, turn, folder)?
+}
+
+priv fn run_in(crew: Crew, me: u64, turn: wire.Turn, folder: Folder) -> wire.End
+    needs { Report, std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Env, std.sys.Net, std.sys.Poll, std.sys.Stdio, std.tasks.Tasks } fails { Refused } {
     let pictures = "${crew.setup.data}/images/${turn.id}"
     let images = write_images(pictures, turn.images)?
     let env = crew.setup.env.clone()
@@ -101,14 +114,11 @@ priv fn prepare_and_run(crew: Crew, me: u64, turn: wire.Turn) -> wire.End
     end
 }
 
-/// Who a bot is and the start of its memory. Both are part of its instructions in every turn.
-priv fn own_words(folder: str) -> str needs { std.sys.Fs } {
-    let out = ""
-    for name in ["SOUL.md", "memory/INDEX.md"] {
-        let text = std.sys.Fs.read_text("$folder/$name") ?? ""
-        out.push("\n\n<file name=\"$name\">\n${clip(text.trim(), 40_000)}\n</file>")
-    }
-    out
+/// The values that must not be in a commit: those of the turn itself, and all others of the vault.
+priv fn known_to(turn: wire.Turn) -> Vec<wire.Pair> {
+    let all = turn.secrets.clone()
+    for h in turn.hide { if !all.contains(h) { all.push(wire.Pair { name: h.name.clone(), value: h.value.clone() }) } }
+    all
 }
 
 /// Keeps what a bot changed. A failure here does not fail the turn, but a person sees it.
@@ -116,9 +126,11 @@ priv fn commit_turn(setup: Setup, folder: Folder, turn: wire.Turn, mut end: wire
     let note = try {
         let held = hold(setup, folder.lock)?
         defer std.sys.Fs.close_quiet(move held)
-        let made = commit_all(setup, folder.path, turn.commit)?
+        let made = if turn.place is .Bot { .. } { commit_bot(setup, folder.path, turn.commit, known_to(turn))? } else { commit_all(setup, folder.path, turn.commit)? }
         end.commit = made.commit.clone()
         end.files = made.files.clone()
+        end.found = made.found.clone()
+        if turn.place is .Bot { .. } { end.index_left = index_left(folder.path) }
         if made.held.is_empty() { "" } else { held_text(made.held) }
     } catch { Refused { text } => "The changes were not committed. $text" }
     if note.is_empty() { return }

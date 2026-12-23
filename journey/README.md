@@ -50,6 +50,7 @@ A step ends when the next one starts. If it fails, the rest of the feature is le
 - `allow_status(404)` permits one status that a step causes on purpose.
 - `w.model(.Claude)?` gives the cheap model of a provider, or reports the step as missing.
 - `w.restart_brain()?` restarts the brain on the same port. `w.stop_brain()?` leaves it off until `w.start_brain()?`.
+- `w.brain_env = ["NAME=value"]` gives the brain another setting from its next start.
 - `w.places_with(text)?` finds a text in the log, the journal and the database, for what must never be there.
 
 ## What fails

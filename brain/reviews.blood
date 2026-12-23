@@ -2,7 +2,7 @@
 /// goes on with its old memory until a person decides.
 namespace brain
 
-priv const TIDY: str = "Tidy your memory now. You are on your own branch, and a person reviews every change before it counts.\n\n1. Merge duplicates.\n2. Remove what is outdated or proven wrong.\n3. Move details out of the index into topic files and keep the index short.\n\nChange only memory files. Do not invent facts. In your last message, list each change in one line and say why. If nothing needs to change, say so and change nothing."
+priv const TIDY: str = "Tidy your memory now. You are on your own branch, and a person reviews every change before it counts.\n\n1. Merge duplicates.\n2. Remove what is proven wrong. Move what is outdated, but may be asked for again, into memory/archive/<topic>.md. No turn loads the archive.\n3. Move details out of the index into topic files and keep the index short: at most 200 lines, because the rest of it reaches no turn.\n\nChange only memory files. Do not invent facts. In your last message, list each change in one line and say why. If nothing needs to change, say so and change nothing."
 
 /// The repository folder of a bot. A fork lives in the repository of the bot it came from.
 priv fn home_of(b: Bot) -> str { if b.fork_of.is_empty() { b.id.clone() } else { b.fork_of.clone() } }
@@ -215,7 +215,8 @@ priv fn World.on_branch(mut w: World, bot: str, branch: str, answer: Answer) nee
     let thread = w.create_thread(NewThread { title: "Memory tidy-up $date", bot: b.id.clone() })
     let _ = w.threads.edit(thread, { mut x => x.branch = branch.clone() })
     let _ = w.bots.edit(bot, { mut x => x.untidy = false })
-    w.say(thread, .Noe, "", TIDY, [])
+    let long = if b.index_left > 0 { "\n\nThe index is too long now: its last ${b.index_left} lines reach no turn. Shorten it first." } else { "" }
+    w.say(thread, .Noe, "", "$TIDY$long", [])
     w.touch("reviewlist")
 }
 

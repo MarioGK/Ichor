@@ -1,0 +1,180 @@
+/// The repository of a bot: what every turn reads from it, how its changes are committed without a key in them, and what
+/// Noe itself writes into it.
+namespace agent
+
+/// What a turn gets of memory/INDEX.md.
+priv const INDEX_LINES: u64 = 200
+priv const WORDS_BYTES: u64 = 40_000
+/// A larger file is not searched for keys, so it is not committed either.
+priv const SEARCH_BYTES: u64 = 64_000_000
+
+/// Runs before each commit in a repository of a bot. Bots have full permission, and a commit of their own would skip the
+/// search for keys.
+priv const HOOK: str = "#!/bin/sh\n[ -n \"$$NOE_GIT\" ] && exit 0\necho 'Noe commits your files after the turn. Do not commit yourself.' >&2\nexit 1\n"
+
+/// Prepares a repository once: only Noe commits in it, and two branches that both added lines to the journal can always
+/// be merged.
+pub fn ready_bot(setup: Setup, repo: str, lock: str) needs { std.sys.Process, std.sys.Fs } fails { Refused } {
+    let done = "$repo/.git/noe-ready"
+    if has(done) { return }
+    let held = hold(setup, lock)?
+    defer std.sys.Fs.close_quiet(move held)
+    make_folder("$repo/.git/info")?
+    write_file("$repo/.git/info/attributes", "journal/*.md merge=union\n")?
+    make_folder("$repo/.git/hooks")?
+    write_file("$repo/.git/hooks/pre-commit", HOOK)?
+    let cmd = std.sys.command("chmod")
+    cmd.args = ["755", "$repo/.git/hooks/pre-commit"]
+    let ran = std.sys.Process.run_status(cmd) catch { e => fail refused(e) }
+    if !(ran.status is .Code { code: 0 }) { fail Refused { text: "The hook of the repository cannot be made: ${ran.stderr.trim()}" } }
+    // The settings of this machine could name another folder.
+    let _ = git(setup, repo, ["config", "core.hooksPath", "$repo/.git/hooks"])?
+    write_file(done, "")?
+}
+
+/// Every turn holds this together with the others in the same folder. What Noe writes needs it alone.
+priv fn work_lock(f: Folder) -> str { "work-${f.lock}-${f.branch.replace("/", "~")}" }
+
+/// Give it back with `Fs.close_quiet`.
+pub fn hold_work(setup: Setup, f: Folder) -> std.os.Fd needs { std.sys.Fs } fails { Refused } {
+    open_lock(setup, work_lock(f), .Shared, "")?
+}
+
+priv fn open_lock(setup: Setup, name: str, how: std.os.FlockMode, busy: str) -> std.os.Fd needs { std.sys.Fs } fails { Refused } {
+    make_folder("${setup.data}/locks")?
+    let fd = std.sys.Fs.open("${setup.data}/locks/$name", .ReadWriteCreate) catch { e => fail refused(e) }
+    try { std.sys.Fs.lock(fd, how)? } catch {
+        e => {
+            std.sys.Fs.close_quiet(move fd)
+            if !busy.is_empty() && e.kind is .WouldBlock { fail Refused { text: busy.clone() } }
+            fail refused(e)
+        }
+    }
+    fd
+}
+
+// What a turn reads.
+
+/// The first lines of a text, never a part of one, and how many lines were left out.
+priv fn first_lines(text: str, most: u64) -> (str, u64) {
+    let out = ""
+    let lines = text.lines()
+    let taken: u64 = 0
+    for l in lines {
+        if taken == most || out.len() + l.len() >= WORDS_BYTES { break }
+        if taken > 0 { out.push("\n") }
+        out.push(l)
+        taken += 1
+    }
+    (out, lines.len() - taken)
+}
+
+/// How many lines of the index a turn does not get.
+pub fn index_left(folder: str) -> u64 needs { std.sys.Fs } {
+    first_lines((std.sys.Fs.read_text("$folder/memory/INDEX.md") ?? "").trim(), INDEX_LINES).1
+}
+
+/// Who a bot is and the start of its memory. Both are part of its instructions in every turn.
+pub fn own_words(folder: str) -> str needs { std.sys.Fs } {
+    let (soul, soul_left) = first_lines((std.sys.Fs.read_text("$folder/SOUL.md") ?? "").trim(), std.u64.MAX)
+    let (index, left) = first_lines((std.sys.Fs.read_text("$folder/memory/INDEX.md") ?? "").trim(), INDEX_LINES)
+    let out = "\n\n<file name=\"SOUL.md\">\n$soul\n</file>"
+    if soul_left > 0 { out.push("\nSOUL.md is too long. Its last $soul_left lines are missing here. Shorten it.") }
+    out.push("\n\n<file name=\"memory/INDEX.md\">\n$index\n</file>")
+    if left > 0 { out.push("\nmemory/INDEX.md is too long. Its last $left lines are missing here, so you do not know them. Move details into topic files until it has at most $INDEX_LINES short lines.") }
+    out
+}
+
+// Commits.
+
+/// Commits everything in the folder of a bot. A key in a file is replaced by its name first, and so is every value from
+/// the vault. A file that cannot be cleaned stays out of the commit.
+pub fn commit_bot(setup: Setup, folder: str, message: str, known: Vec<wire.Pair>) -> Made needs { std.sys.Process, std.sys.Fs } fails { Refused } {
+    let _ = git(setup, folder, ["add", "-A"])?
+    let found: Vec<wire.Found> = []
+    let bad: Vec<str> = []
+    for name in zero_list(git(setup, folder, ["diff", "--cached", "--name-only", "--no-renames", "--diff-filter=d", "-z"])?) {
+        let path = "$folder/$name"
+        let st = std.sys.Fs.lstat(path) catch {
+            std.sys.IoError { .. } => {
+                // Nobody could search it, so it must not get into a commit.
+                bad.push(name.clone())
+                continue
+            }
+        }
+        // A link has no text of its own.
+        if st.kind != .File { continue }
+        if st.len > SEARCH_BYTES {
+            bad.push(name.clone())
+            continue
+        }
+        let bytes = std.sys.Fs.read(path) catch { e => fail refused(e) }
+        let text = std.bytes.to_str(bytes) catch {
+            _ => {
+                // Replacing something would break a file that is not text.
+                if known.any({ k => k.value.len() >= 8 && std.bytes.find(bytes, 0, bytes.len(), std.bytes.of_str(k.value)) < bytes.len() }) { bad.push(name.clone()) }
+                continue
+            }
+        }
+        // What was found in the files before counts as known, so that the same key gets the same name.
+        let all = known.clone()
+        for f in found { all.push(wire.Pair { name: f.name.clone(), value: f.value.clone() }) }
+        let clean = wire.hide_keys(text, all)
+        if clean.text == text { continue }
+        write_file(path, clean.text)?
+        for f in clean.found { found.push(wire.Found { name: f.name.clone(), value: f.value.clone(), file: name.clone() }) }
+    }
+    let made = commit_all(setup, folder, message, bad)?
+    made.found = move found
+    made
+}
+
+// What Noe writes.
+
+/// Writes the files of Noe and commits only them, so that a change of the bot is never in a commit of Noe. The answer is
+/// the commit, or nothing when all of it was there.
+pub fn keep_notes(setup: Setup, f: Folder, files: Vec<wire.Note>, message: str) -> str needs { std.sys.Process, std.sys.Fs } fails { Refused } {
+    if !f.lock.starts_with("bot-") { fail Refused { text: "Only the repository of a bot takes these files." } }
+    let alone = open_lock(setup, work_lock(f), .ExclusiveNonBlocking, wire.AT_WORK)?
+    defer std.sys.Fs.close_quiet(move alone)
+    let held = hold(setup, f.lock)?
+    defer std.sys.Fs.close_quiet(move held)
+    let names: Vec<str> = []
+    for n in files {
+        let full = inside(f.path, n.path)?
+        if n.gone {
+            if has(full) { std.sys.Fs.remove(full) catch { e => fail refused(e) } }
+            // Git refuses a name that it never knew.
+            if git_ok(setup, f.path, ["ls-files", "--error-unmatch", "--", n.path.clone()]) { names.push(n.path.clone()) }
+            continue
+        }
+        make_folder(std.path.parent(full) ?? f.path)?
+        if n.lines.is_empty() { write_file(full, n.text)? } else {
+            write_file(full, with_lines(if has(full) { std.sys.Fs.read_text(full) ?? n.text.clone() } else { n.text.clone() }, n.lines))?
+        }
+        names.push(n.path.clone())
+    }
+    if names.is_empty() { return "" }
+    let add: Vec<str> = ["add", "-A", "--"]
+    add.append_cloned(names)
+    let _ = git(setup, f.path, add)?
+    let look: Vec<str> = ["diff", "--cached", "--name-only", "--no-renames", "-z", "--"]
+    look.append_cloned(names)
+    let changed = zero_list(git(setup, f.path, look)?)
+    if changed.is_empty() { return "" }
+    let commit: Vec<str> = ["commit", "-q", "--message=$message", "--only", "--"]
+    commit.append_cloned(changed)
+    let _ = git(setup, f.path, commit)?
+    head(setup, f.path)?
+}
+
+priv fn with_lines(text: str, lines: Vec<wire.NoteLine>) -> str {
+    let all = text.lines()
+    for l in lines {
+        match all.find_index({ x => !l.key.is_empty() && x.contains(l.key) }) {
+            .Some(at) => all[at] = l.text.clone()
+            .None => all.push(l.text.clone())
+        }
+    }
+    "${std.text.join(all, "\n")}\n"
+}

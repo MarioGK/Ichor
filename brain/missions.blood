@@ -80,7 +80,11 @@ pub fn World.touch_mission(mut w: World, mission: str) {
     for t in w.tasks_of(mission) { w.touch("mtask:${t.id}") }
     w.touch("missions")
     w.touch("side")
-    if w.missions.find(mission) is .Some(m) { if !m.bot.is_empty() { w.touch("bot:${m.bot}") } }
+    if w.missions.find(mission) is .Some(m) { if !m.bot.is_empty() {
+        let bot = m.bot.clone()
+        w.touch("bot:$bot")
+        w.note_bot(bot)
+    } }
 }
 
 pub fn World.is_busy(w: World, thread: str) -> bool {
@@ -457,6 +461,7 @@ pub fn World.take_verdict(mut w: World, t: Task, passed: bool, findings: str) ne
             x.ended = at
         })
         w.note(t.mission, t.id, "check", "check", "Passed. $findings")
+        w.note_task(t)
         return
     }
     let rounds = t.rounds + 1
@@ -576,6 +581,7 @@ pub fn World.end_mission(mut w: World, id: str, by: str, report: str) needs { Ch
         m.ended = at
     })
     w.note(id, "", "state", by, "The mission is done.")
+    w.note_mission(id)
     let .Some(m) = w.missions.rows.get_cloned(id) else { return }
     if w.threads.has(m.asked_in) { w.say(m.asked_in, .Noe, "", "The mission [${m.title}](/m/$id) is done.\n\n${quoted(short(report, 6000))}", []) }
 }

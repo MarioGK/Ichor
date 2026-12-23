@@ -8,9 +8,13 @@ fn Live.agy_command(mut l: Live) -> std.sys.Command {
     cmd
 }
 
-fn Live.agy_prompt(mut l: Live, text: str, images: str) {
+/// Returns the id of the request. `block` counts them, because `requests` only knows how many are open.
+fn Live.agy_prompt(mut l: Live, text: str, images: str) -> str {
     l.requests += 1
-    l.rpc(10 + l.requests, "session/prompt", "{\"sessionId\":${quoted(l.end.session)},\"prompt\":[{\"type\":\"text\",\"text\":${quoted(text)}}$images]}")
+    l.block += 1
+    let id = 10 + l.block
+    l.rpc(id, "session/prompt", "{\"sessionId\":${quoted(l.end.session)},\"prompt\":[{\"type\":\"text\",\"text\":${quoted(text)}}$images]}")
+    "$id"
 }
 
 fn Live.agy_flush(mut l: Live) needs { Report } {
@@ -70,9 +74,12 @@ fn Live.agy_event(mut l: Live, job: Job, v: std.json.Value) needs { Report, std.
         if l.ready { l.agy_update(field(v, "params.update")) }
         return
     }
-    if !field(v, "error").is_null() { l.problem(v.encode()); return }
     let t = job.turn
     let id = count(v, "id")
+    if id > 11 && l.requests > 0 {
+        let answer = "$id"
+        if field(v, "error").is_null() { l.taken { s => s.id == answer } }
+    } else if !field(v, "error").is_null() { l.problem(v.encode()); return }
     if id == 1 {
         let server = ""
         if job.tools.len() > 0 {
@@ -100,7 +107,7 @@ fn Live.agy_event(mut l: Live, job: Job, v: std.json.Value) needs { Report, std.
             let mime = if i < t.images.len() { t.images[i].mime.clone() } else { "image/png" }
             images.push(",{\"type\":\"image\",\"mimeType\":${quoted(mime)},\"data\":\"${std.enc.base64_str(data, .Standard)}\"}")
         }
-        l.agy_prompt(t.prompt, images)
+        let _ = l.agy_prompt(t.prompt, images)
         l.ready = true
     }
     if id >= 11 && l.requests > 0 {

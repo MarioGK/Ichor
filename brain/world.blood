@@ -50,6 +50,14 @@ pub struct World {
     pub version: str = "",
     /// When each server was asked to update last.
     pub asked_update: Map<str, u64> = Map.new(),
+    /// Bots whose repository has to be written, with the time to do it, and what was sent. See `bot_notes.blood`.
+    pub bot_due: Map<str, u64> = Map.new(),
+    pub bot_sent: Map<str, Keeping> = Map.new(),
+    /// Forms with a key in them that wait for a person, and keys from files by the question about them, only in memory.
+    pub held_forms: Map<str, HeldForm> = Map.new(),
+    pub found_keys: Map<str, str> = Map.new(),
+    /// A server with less free disk space, in bytes, takes no new work.
+    pub least_disk: u64 = LEAST_DISK,
     /// False while TerraScale cannot be reached.
     pub stored: bool = true,
     pub waiting_writes: u64 = 0,
@@ -87,6 +95,8 @@ pub fn World.load() -> World needs { store.Db, std.sys.Stdio } fails { store.DbE
     w.items.rows.for_each({ id, item => pairs.push((item.thread.clone(), id.clone(), item.n)) })
     pairs.sort_by({ a, b => a.2.cmp(b.2) })
     for p in pairs { index_item(mut w, p.0, p.1) }
+    // Noe may have stopped before the last changes were in the repositories.
+    for id in w.bots.rows.keys() { w.note_bot(id) }
     w
 }
 
@@ -156,7 +166,11 @@ priv fn World.knows_turn(w: World, thread: str, turn: str) -> bool {
 }
 
 pub fn World.next_n(w: World, thread: str) -> u64 {
-    match w.by_thread.get_view(thread) { .Some(list) => list.len() + 1, .None => 1 }
+    let .Some(list) = w.by_thread.get_view(thread) else { return 1 }
+    if list.is_empty() { return 1 }
+    // Not the length alone: an item can be taken back, and two with the same number would change places after a restart.
+    let last = match w.items.find(list[list.len() - 1]) { .Some(i) => i.n, .None => 0 }
+    std.num.max(last, list.len()) + 1
 }
 
 /// Queues an order for an agent. It is sent again until the agent confirms it.
@@ -185,6 +199,8 @@ pub fn World.look(mut w: World, host: str, move place: wire.Place, move what: wi
         w.touch(part)
         return
     }
-    let order = w.order(host, .Ask { place, what })
+    // Nothing from the vault may get into the repository of a bot, whoever asks for the commit.
+    let asked: wire.Question = if place is .Bot { .. } && what is .Commit { message, .. } { .Commit { message: message.clone(), without: w.vault_pairs() } } else { move what }
+    let order = w.order(host, .Ask { place, what: asked })
     w.looks.insert(order, Look { part: part.clone(), host: host.clone() })
 }

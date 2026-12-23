@@ -43,7 +43,7 @@ pub fn World.bot_page(w: World, q: Req) -> Option<Page> needs { std.sys.Clock } 
     w.bot_top(mut h, b, tab)
     h.raw("<div class=\"scroll\"><div class=\"wrap\">")
     h.safe(w.draw_bot_note(b.id))
-    let on: Vec<str> = ["bot-note:${b.id}"]
+    let on: Vec<str> = ["bot-note:${b.id}", "bot-face:${b.id}"]
     match tab {
         "Home" => {
             on.push("bot:${b.id}")
@@ -57,6 +57,11 @@ pub fn World.bot_page(w: World, q: Req) -> Option<Page> needs { std.sys.Clock } 
             } else { w.agent_form(mut h, b, w.agents.rows.get_cloned(q.at(3))?) }
         }
         "Settings" => w.bot_settings(mut h, b)
+        "Compare" => {
+            on.push("bot-trials:${b.id}")
+            w.trials_part(mut h, b)
+            on.push(w.bot_files_page(mut h, q, b))
+        }
         _ => on.push(w.bot_files_page(mut h, q, b))
     }
     kit.end(mut h)
@@ -74,6 +79,7 @@ pub fn World.bot_page(w: World, q: Req) -> Option<Page> needs { std.sys.Clock } 
 /// The head of all pages of a bot.
 priv fn World.bot_top(w: World, mut h: http.HtmlBuf, b: Bot, tab: str) {
     bar(mut h, b.name)
+    h.safe(w.draw_face(b))
     if b.archived { kit.badge(mut h, .Idle, "Archived") }
     if b.paused { kit.badge(mut h, .Ask, "Paused") }
     if tab == "Agents" { kit.button(mut h, "bot.new-agent", "New agent", "plus", .Plain, .Show("new-agent")) }
@@ -122,6 +128,7 @@ priv fn World.draw_bots(w: World) -> http.SafeHtml needs { std.sys.Clock } {
             kit.card(mut h, "", "")
             kit.div(mut h, "line")
             kit.dot(mut h, if away || b.paused { .Idle } else { w.bot_tone(b.id) }, if away { "Archived" } else if b.paused { "Paused" } else { "In use" })
+            draw_picture(mut h, b)
             kit.open(mut h, "a", [("class", "grow bot-name"), ("href", "/b/${b.id}"), ("data-c", "bots.open")])
             h.text(b.name)
             kit.close(mut h, "a")
@@ -318,6 +325,7 @@ priv fn World.bot_settings(w: World, mut h: http.HtmlBuf, b: Bot) {
     }
     kit.form_end(mut h, "bot-settings", "Save")
     kit.end(mut h)
+    picture_card(mut h, b)
     kit.card(mut h, "", "")
     kit.div(mut h, "line")
     kit.elem(mut h, "p", [("class", "grow muted")], if b.paused { "Paused. Messages and routines wait." } else { "Pausing holds back messages and routines. A turn that already runs goes on to its end." })
@@ -378,6 +386,8 @@ pub fn World.draw_bot_part(w: World, kind: str, rest: str) -> Option<Drawn> need
         "bot" => .Some(Drawn { topic: "bot:$id", html: w.draw_bot_home(b) })
         "bot-agents" => .Some(Drawn { topic: "bot-agents:$id", html: w.draw_bot_agents(b) })
         "bot-note" => .Some(Drawn { topic: "bot-note:$id", html: w.draw_bot_note(id) })
+        "bot-face" => .Some(Drawn { topic: "bot-face:$id", html: w.draw_face(b) })
+        "bot-trials" => .Some(Drawn { topic: "bot-trials:$id", html: w.draw_trials(b) })
         _ => w.draw_files_part(kind, b, more)
     }
 }

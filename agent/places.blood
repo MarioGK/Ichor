@@ -128,6 +128,7 @@ priv fn bot_folder(setup: Setup, bot: str, branch: str) -> Folder needs { std.sy
             }
         }
     }
+    ready_bot(setup, repo, lock)?
     Folder { path, base: "main", branch: branch.clone(), lock }
 }
 

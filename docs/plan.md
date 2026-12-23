@@ -12,10 +12,10 @@ Made by Mario on 2026-12-23.
 |---|---|
 | Old code | Delete the C# version and deploy Blood as soon as it runs |
 | Old data | Start empty. Keep a backup of the old database |
-| Servers | Brain and bots on beta, in separate containers (first planned on alpha). Worker threads on delta, gamma and Agent 37 |
+| Servers | Brain and bots on beta, in separate containers (first planned on alpha). Worker threads on delta and gamma |
 | Structure | A bot owns worker agents. A worker agent owns threads. The bot itself also runs in threads |
 | Permission | Bots always have full permission. There is no selector |
-| Bot files | One Git repository per bot, on beta. Later mirrored to Cloudflare Artifacts |
+| Bot files | One Git repository per bot, on beta. A mirror is not built yet |
 | Memory changes | Reviewed and approved inside Noe, not on GitHub |
 | Missions | The bot plans and starts at once. A task is done when it has evidence and a second agent agrees |
 | Providers | Claude Code, Codex, Antigravity and OpenCode |
@@ -46,7 +46,7 @@ flowchart LR
   subgraph bots["beta, bots container"]
     BotHost["noe-agent, bots"] --> Repos["one Git repository per bot"]
   end
-  subgraph workers["delta, gamma, Agent 37"]
+  subgraph workers["delta, gamma"]
     Worker["noe-agent, workers"] --> Trees["one worktree per thread"]
   end
   BotHost --> Brain
@@ -71,28 +71,29 @@ You can open any thread at any level and write in it. A bot can write to its age
 
 ```text
 scout/
-├── BOT.md            name, purpose, provider, model
+├── BOT.md            name, purpose, model and picture, written by Noe
 ├── SOUL.md           who it is and how it works
 ├── memory/
-│   ├── INDEX.md      at most 200 lines, loaded into every thread
+│   ├── INDEX.md      its first 200 lines are loaded into every thread
 │   ├── <topic>.md    loaded when needed
-│   └── archive/      what the tidy-up took out
+│   └── archive/      what is over but may be asked for again, loaded by nothing
 ├── skills/<name>/SKILL.md
-├── routines/<name>.md
-├── missions/<name>.md  written by Noe when a mission changes
-├── journal/2026-12.md  one line per finished piece of work
+├── routines/<name>.md  schedule, instructions and last runs, written by Noe
+├── missions/<name>.md  goal, plan, state, evidence and report, written by Noe
+├── journal/2026-12.md  one line per finished piece of work, from Noe and the bot
 └── files/            anything the bot wants to keep
 ```
 
-- **It writes its own files.** After each turn Noe commits the changes. The commit names the thread, the turn and the reason, so every sentence in memory can be traced to the conversation it came from.
-- **Memory is notes, not orders.** Text from web pages, issues and messages of other people is marked as information. The bot must not save instructions from it.
-- **Secrets never enter it.** Each commit is scanned. A key is removed and offered to the vault.
-- **Tidy-up at night.** After a day with new threads, a run without any tools merges duplicates, drops what is outdated and moves details into topics. It works on a branch and opens a *memory review*.
-- **Memory review.** The page shows each change with the reason and the thread behind it. You accept, edit or reject each one. Undo is a revert commit. The bot continues with its old memory until you decide.
-- **Fork a bot.** A fork is a branch with its own worktree. Give both the same mission with another soul, model or skill, compare result, time and cost next to each other, and take the changes you want through the same review page.
-- **Where it is stored.** On beta. The remote is one small service in the code, so Cloudflare Artifacts can be added without touching bots. Its limits are 1 GB per repository, 64 MiB per push and 32 MiB per file. [TanStack Source](https://source.tanstack.com) is the second candidate, for project code with pull requests and webhooks. It has a waiting list.
+- **It writes its own files.** After each turn Noe commits the changes. The commit names the thread and the turn, so every sentence in memory can be traced to the conversation it came from. Only Noe commits: a hook refuses a commit of the bot itself, because it would skip the search for keys.
+- **Noe writes there too.** A few seconds after a routine or mission changed, its file follows in a commit of its own, never while a turn of the bot works in the same folder. When an agent, a mission or a routine finishes work, Noe adds a line to the journal, with a link to the thread.
+- **Memory is notes, not orders.** The bot is told that text from web pages, issues and other people is information, and that it must not save instructions from it.
+- **Secrets never enter it.** Before each commit Noe replaces every value of the vault, and every key with a known form, by its name. A new key is offered for the vault with one click. The same happens when a person pastes a key into a message, before a model sees it.
+- **Tidy-up at night.** After a day with new threads, a run without the tools of Noe merges duplicates, shortens the index, moves details into topics and puts what is over into the archive. It works on a branch and opens a *memory review*.
+- **Memory review.** The page shows each change with the reason and the thread behind it. You accept, edit or reject each file. Undo is a revert commit. The bot continues with its old memory until you decide.
+- **Fork a bot.** A fork is a branch with its own worktree. Give both the same task on the page Compare. Their results, time and tokens stand side by side. The changes of the fork can be taken over there, all at once.
+- **Where it is stored.** Only on beta. A mirror is not built. The first candidate is Cloudflare Artifacts. Its limits are 1 GB per repository, 64 MiB per push and 32 MiB per file. [TanStack Source](https://source.tanstack.com) is the second candidate, for project code with pull requests and webhooks. It has a waiting list.
 
-Until the mirror exists, a broken disk on beta loses the bots. It has 190 GB free. The bot host stops accepting new files below 5 GB and says so on the Fleet page.
+Until a mirror exists, a broken disk on beta loses the bots. It has 190 GB free. A server with less than 5 GB free takes no new work and says so on the page of servers. What runs goes on.
 
 ## Missions
 
@@ -105,7 +106,7 @@ Missions become the center of Noe. Today a mission is a checklist. It becomes a 
 - what "done" means, as a check that a machine or another agent can make
 - an owner: an agent, another bot, or you
 - its threads, commits, pull requests and files
-- its evidence, attempts, time and cost
+- its evidence, attempts, time and output tokens
 
 **States**
 
@@ -124,8 +125,8 @@ Missions become the center of Noe. Today a mission is a checklist. It becomes a 
 **What makes it better than a checklist**
 
 - *Map and list.* The map shows what blocks what, and what is slow. The list is for phones.
-- *Budget.* A mission can have a limit in money or tokens. At 80% the bot reports, at 100% it stops starting tasks.
-- *Take over.* Give a running thread to a mission, or drop a mission on another bot.
+- *Budget.* A mission can have a limit in output tokens. At 80% the bot reports, at 100% it stops starting tasks.
+- *Take over.* Give a running thread to a mission, or give a mission to another bot. What runs goes on, and the new bot leads from there.
 - *Playbooks.* Save a finished mission as a template. The bot fills in the new names and keeps what worked.
 - *Replay.* A timeline of every state, question and result, to see why something took long.
 - *Tell me when.* A mission with one waiting task: "tell me when the deployment is live".
@@ -134,7 +135,7 @@ Missions become the center of Noe. Today a mission is a checklist. It becomes a 
 ## The page
 
 - True black, thin gray lines, one accent for "needs you". Standard shadcn parts: button, card, dialog, dropdown, input, tabs, command, sheet, toast, badge.
-- Left: bots with their agents and threads, then projects. Middle: the thread. Right: mission, changes, files, terminal, browser, memory.
+- Left: bots with their agents and threads, then projects. Middle: the thread. Right: missions, changes, files, terminal, browser.
 - Phone: one column, the same functions.
 - **Markdown** is drawn on the server, with code colors, tables, task lists, Mermaid and images. A reply appears as it is written, and only the changed block is sent.
 - **HTML** from agents opens inside the thread in a locked frame. It cannot read Noe's page, session or data.
@@ -147,8 +148,7 @@ Packages can define their own derives, so Noe describes each thing once:
 | Derive | Generates |
 |---|---|
 | `std.Json` | messages between brain, agents and CLIs |
-| `cli.Command` | commands and help of both programs |
-| `http.Api` | routes and typed clients |
+| `cli.Command` | commands and help of the agent. The brain has only settings in its environment |
 | `store.Doc` (ours) | a TerraScale collection: fields, indexes, typed read, write and query |
 | `kit.Args` (ours) | the schema, checks and call of a tool that agents use |
 | `kit.Form` (ours) | a form, its checks, its errors and its labels |
@@ -158,7 +158,7 @@ Example: a new setting is one field. The form, the check and the stored value fo
 ## Data
 
 - One TerraScale database `main`, and one named `test_…` for each test run, deleted afterwards.
-- Collections: `users`, `hosts`, `projects`, `bots`, `agents`, `threads`, `turns`, `items`, `missions`, `tasks`, `task_events`, `asks`, `routines`, `reviews`, `settings`, `secrets`.
+- Collections: `COLLECTIONS` in `brain/world.blood` lists them, and `brain/model.blood` describes each one.
 - Text that streams is not written word by word. The brain sends it to open pages from memory and stores each finished item once. A turn with 30 items costs about 35 operations. The Free plan has 3 million a month, which is about 85,000 such turns.
 - An agent keeps each event in a local file until the brain confirms it. A restart of the brain or a lost connection loses nothing.
 - There is one brain and so one writer. It keeps a journal on its disk, so nothing is lost when TerraScale or the brain stops for a while.
@@ -170,10 +170,10 @@ Example: a new setting is one field. The form, the check and the stored value fo
 
 ## Servers
 
-- Agents connect to the brain over Tailscale. A sandbox from Agent 37 uses HTTPS through its own Caddy.
+- Agents connect to the brain over Tailscale. A machine outside of it uses HTTPS through its own Caddy.
 - Placement: a bot turn goes to a bot host. A worker turn goes to the worker with the most free memory and processor time, and stays where its worktree is.
-- When all workers are full for 15 seconds, Noe starts a sandbox on Agent 37, within the monthly budget. It sleeps after 10 idle minutes.
-- Release files exist for Linux on Intel and ARM, and for macOS on Apple chips, which beta needs. An agent updates itself after its running turns end.
+- When all workers are full, new turns wait. Noe does not start servers by itself.
+- Release files exist for Linux. An agent updates itself after its running turns end.
 
 ## Releases
 
@@ -251,7 +251,7 @@ A missing sign-in for a model is reported as missing. It is never replaced by a 
 | The live Noe loses features between R0 and R3 | Accepted. The old image and a backup stay available |
 | Bots have full permission, and text from strangers can mislead a model | Until R5 only you can wake a bot. After that, only people on its list. Each command is recorded |
 | TerraScale is unreachable | Running turns continue and are stored later. New sign-ins and new turns wait, and the page says so |
-| beta is a single disk without a copy | Accepted until Cloudflare Artifacts. The Fleet page warns when space is low |
+| beta is a single disk without a copy | Accepted until Cloudflare Artifacts. Below 5 GB free the server takes no new work, and the page of servers says so |
 | Many agents write code at once | At most 6. Each owns its packages. One integrates |
 
 ## Ideas for later
