@@ -1,0 +1,87 @@
+/// Runs the `git` program. Arguments never pass through a shell.
+namespace agent
+
+priv const MINUTE: u64 = 60_000_000_000
+
+/// Runs Git in a folder and returns what it wrote, or fails with what it complained about.
+pub fn git(setup: Setup, folder: str, args: Vec<str>) -> str needs { std.sys.Process } fails { Refused } {
+    let out = git_raw(setup, folder, args, "")?
+    if out.status is .Code { code: 0 } { return out.stdout.clone() }
+    let said = if out.stderr.trim().is_empty() { out.stdout.trim() } else { out.stderr.trim() }
+    fail Refused { text: if said.is_empty() { "Git stopped without a reason." } else { clip(said, 4000) } }
+}
+
+/// Whether a Git command answers with success.
+pub fn git_ok(setup: Setup, folder: str, args: Vec<str>) -> bool needs { std.sys.Process } {
+    let out = git_raw(setup, folder, args, "") catch { _ => return false }
+    out.status is .Code { code: 0 }
+}
+
+/// Runs Git whatever its exit code is. `index` is another index file, or empty.
+pub fn git_raw(setup: Setup, folder: str, args: Vec<str>, index: str) -> std.sys.Output needs { std.sys.Process } fails { Refused } {
+    let cmd = std.sys.command("git")
+    cmd.args = ["-c", "core.quotepath=off", "--literal-pathspecs"]
+    for a in args { cmd.args.push(a.clone()) }
+    cmd.cwd = folder.clone()
+    // Nobody is there to answer a question or to use an editor.
+    let env = with_env(with_env(with_env(setup.env, "GIT_TERMINAL_PROMPT", "0"), "GIT_EDITOR", "true"), "LC_ALL", "C")
+    env.retain({ e => !(e.starts_with("GIT_DIR=") || e.starts_with("GIT_WORK_TREE=") || e.starts_with("GIT_INDEX_FILE=")) })
+    if !index.is_empty() { env.push("GIT_INDEX_FILE=$index") }
+    cmd.env = .Some(move env)
+    cmd.timeout_ns = 15 * MINUTE
+    std.sys.Process.run_status(cmd) catch {
+        e => fail Refused { text: if e.kind is .TimedOut { "Git took longer than 15 minutes." } else { "Git did not start: $e" } }
+    }
+}
+
+/// The parts of an answer in which Git ends each name with a zero byte.
+pub fn zero_list(text: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for part in text.split("\0") { if !part.is_empty() { out.push(part.clone()) } }
+    out
+}
+
+/// What a commit took in, and which files it left out because they hold a key.
+pub struct Made { pub commit: str = "", pub files: Vec<str> = [], pub held: Vec<str> = [] }
+
+/// Keys and tokens that must never get into a repository. Extended regular expressions.
+priv const KEYS: [str; 6] = [
+    "(^|[^A-Za-z0-9])gh[pousr]_[A-Za-z0-9]{20,}",
+    "github_pat_[A-Za-z0-9_]{20,}",
+    "(^|[^A-Za-z0-9])sk-[A-Za-z0-9_-]{20,}",
+    "ts_key_[A-Za-z0-9_-]{8,}",
+    "(^|[^A-Za-z0-9])AKIA[0-9A-Z]{16}",
+    "-----BEGIN [A-Z ]*PRIVATE KEY",
+]
+
+/// Commits everything in a folder, except files with a key in them. `commit` is empty when nothing was left.
+pub fn commit_all(setup: Setup, folder: str, message: str) -> Made needs { std.sys.Process } fails { Refused } {
+    let _ = git(setup, folder, ["add", "-A"])?
+    let staged = zero_list(git(setup, folder, ["diff", "--cached", "--name-only", "--no-renames", "-z"])?)
+    if staged.is_empty() { return Made {} }
+    let search: Vec<str> = ["grep", "--cached", "-l", "-z", "-I", "-E"]
+    for k in KEYS {
+        search.push("-e")
+        search.push(k.clone())
+    }
+    // Exit code 1 means that nothing was found. Everything else must not pass as clean.
+    let found = git_raw(setup, folder, search, "")?
+    if !(found.status is .Code { code: 0 }) && !(found.status is .Code { code: 1 }) {
+        let _ = git(setup, folder, ["reset", "-q"])?
+        fail Refused { text: "The files could not be checked for keys: ${found.stderr.trim()}" }
+    }
+    let made = Made {}
+    let with_key = zero_list(found.stdout)
+    for f in staged {
+        if with_key.contains(f) { made.held.push(f.clone()) } else { made.files.push(f.clone()) }
+    }
+    for f in made.held { let _ = git(setup, folder, ["reset", "-q", "HEAD", "--", f.clone()])? }
+    if made.files.is_empty() { return made }
+    let _ = git(setup, folder, ["commit", "-q", "--message=$message"])?
+    made.commit = head(setup, folder)?
+    made
+}
+
+pub fn head(setup: Setup, folder: str) -> str needs { std.sys.Process } fails { Refused } {
+    git(setup, folder, ["rev-parse", "HEAD"])?.trim()
+}
