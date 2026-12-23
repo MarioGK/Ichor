@@ -1,0 +1,28 @@
+/* The pages of bots. */
+.side-title .btn.icon { width: 24px; height: 24px; }
+.side-title a:hover { color: var(--text); }
+.row.side-agent { min-height: 26px; color: var(--faint); font-size: 12.5px; }
+.row.nested.deep { padding-left: 40px; }
+.bot-tabs { padding: 8px 12px; border-bottom: 1px solid var(--line); }
+.bot-note { color: var(--muted); }
+.bot-note:empty { display: none; }
+.bot-note .bad { color: var(--bad); }
+.bot-hint { color: var(--ask); font-size: 13px; }
+.bot-home > h3 { margin-top: 8px; }
+.bot-name { font-weight: 600; }
+.bot-name:hover, .link:hover { text-decoration: underline; }
+.list > a:hover { background: var(--raised); }
+.list .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.list > .bot-result { display: grid; gap: 4px; }
+.bot-result .line { flex-wrap: nowrap; }
+.two-lines { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
+.crumbs { display: flex; flex-wrap: wrap; gap: 6px; font-weight: 500; }
+.crumbs a:hover { text-decoration: underline; }
+.crumbs a:last-child { overflow-wrap: anywhere; }
+.files svg { color: var(--faint); }
+.file-view { display: grid; gap: 12px; min-width: 0; }
+.file-view .source { display: none; }
+.file-view.raw .drawn { display: none; }
+.file-view.raw .source { display: block; margin: 0; padding: 14px 16px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--card); font: 12.5px/1.6 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }
+.editor { min-height: calc(100dvh - 250px); }
+@media (max-width: 860px) { .side-title .btn.icon { width: 40px; height: 32px; } .bot-tabs { padding: 6px 8px; } }

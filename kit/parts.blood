@@ -171,8 +171,16 @@ pub fn wrong_id(control: str) -> str { "wrong-${control.replace(".", "-")}" }
 
 /// The whole form of `value`: inputs, the place for its message and the button. It posts to `url`.
 pub fn form<T: Form>(mut h: http.HtmlBuf, control: str, url: str, value: T, submit: str) {
-    open(mut h, "form", [("class", "form"), ("id", "form-${control.replace(".", "-")}"), ("data-on:submit__prevent", "@post(${js(url)}, {contentType: 'form'})")])
+    form_open(mut h, control, url)
     for f in T.fields(value) { input(mut h, control, f) }
+    form_end(mut h, control, submit)
+}
+
+/// The two ends of `form`, for a form with inputs that a struct cannot describe.
+pub fn form_open(mut h: http.HtmlBuf, control: str, url: str) {
+    open(mut h, "form", [("class", "form"), ("id", "form-${control.replace(".", "-")}"), ("data-on:submit__prevent", "@post(${js(url)}, {contentType: 'form'})")])
+}
+pub fn form_end(mut h: http.HtmlBuf, control: str, submit: str) {
     div(mut h, "form-foot")
     elem(mut h, "span", [("class", "wrong"), ("role", "alert"), ("id", wrong_id(control))], "")
     button(mut h, "$control.save", submit, "", .Main, .Submit)

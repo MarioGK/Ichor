@@ -83,8 +83,10 @@ priv fn prepare_and_run(crew: Crew, me: u64, turn: wire.Turn) -> wire.End
         if is_env_name(s.name) && !s.value.contains("\0") { env = with_env(env, s.name, s.value) }
     }
     env = with_env(with_env(env, "NOE_BRAIN", crew.setup.brain), "NOE_TOKEN", turn.token)
+    let told = turn.clone()
+    if turn.place is .Bot { .. } { told.system.push(own_words(folder.path)) }
     let end = run(Job {
-        turn: turn.clone(), folder: folder.path.clone(), env, images, tools: [crew.setup.program.clone(), "tools"],
+        turn: told, folder: folder.path.clone(), env, images, tools: [crew.setup.program.clone(), "tools"],
     }, crew.turns.line(me))
     if !turn.images.is_empty() { let _ = try std.sys.Fs.remove_tree(pictures) }
     if !turn.commit.is_empty() && !folder.base.is_empty() { commit_turn(crew.setup, folder, turn, mut end) }
@@ -92,6 +94,16 @@ priv fn prepare_and_run(crew: Crew, me: u64, turn: wire.Turn) -> wire.End
         end.error = "The server stopped while this ran. Write a message to continue."
     }
     end
+}
+
+/// Who a bot is and the start of its memory. Both are part of its instructions in every turn.
+priv fn own_words(folder: str) -> str needs { std.sys.Fs } {
+    let out = ""
+    for name in ["SOUL.md", "memory/INDEX.md"] {
+        let text = std.sys.Fs.read_text("$folder/$name") ?? ""
+        out.push("\n\n<file name=\"$name\">\n${clip(text.trim(), 40_000)}\n</file>")
+    }
+    out
 }
 
 /// Keeps what a bot changed. A failure here does not fail the turn, but a person sees it.

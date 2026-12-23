@@ -52,6 +52,7 @@ pub fn World.page(w: World, q: Req) -> Option<Page> needs { std.sys.Clock } {
         "p" => w.project_page(q)
         "settings" => w.settings_page(q)
         "fleet" => .Some(w.fleet_page(q))
+        "b" => w.bot_page(q)
         _ => .None
     }
 }
@@ -67,6 +68,7 @@ pub fn World.act(mut w: World, q: Req) -> Reply needs { Change } {
         "terminal" => w.terminal_act(q)
         "palette" => .Draw(w.matches_for(q.field("term")).into_str())
         "fleet" => w.fleet_act(q)
+        "b" => w.bot_act(q)
         _ => .Missing
     }
 }
@@ -75,6 +77,7 @@ pub fn World.draw(w: World, part: str) -> Option<Drawn> needs { std.sys.Clock } 
     let cut = part.find(":") ?? part.len()
     let kind = part[0..cut].clone()
     let id = if cut < part.len() { part[cut + 1..part.len()].clone() } else { "" }
+    if kind == "bot" || kind == "bots" || kind.starts_with("bot-") { return w.draw_bot_part(kind, id) }
     match kind {
         "diff" | "log" | "action" => w.draw_changes(kind, id)
         "file" => w.draw_file(part)
@@ -88,6 +91,7 @@ pub fn World.draw(w: World, part: str) -> Option<Drawn> needs { std.sys.Clock } 
 /// The parts to draw when a page starts to listen to a topic, so that nothing is missed between loading and listening.
 pub fn World.parts_of(w: World, topic: str) -> Vec<str> {
     if topic == "side" || topic == "fleet" { return [topic.clone()] }
+    if topic == "bots" || topic.starts_with("bot:") || topic.starts_with("bot-") { return [topic.clone()] }
     if topic.starts_with("thread:") {
         let id = topic[7..topic.len()].clone()
         return ["head:$id", "queue:$id", "turns:$id"]

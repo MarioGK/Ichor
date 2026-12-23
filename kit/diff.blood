@@ -42,8 +42,9 @@ pub fn patch(mut h: http.HtmlBuf, control: str, patch: str) {
             removed += f.removed
         }
     }
-    // A live update keeps the view and the open files.
-    open(mut h, "div", [("class", "patch"), ("data-preserve-attr", "class")])
+    // A live update keeps the view and the open files. The class is kept too, so this is a `section`: a `div` that
+    // stood here before, such as an empty state, would become the patch and keep its own class.
+    open(mut h, "section", [("class", "patch"), ("data-preserve-attr", "class")])
     div(mut h, "patch-bar")
     elem(mut h, "span", [], if files.len() == 1 { "1 file" } else { "${files.len()} files" })
     counts(mut h, added, removed)
@@ -69,7 +70,7 @@ pub fn patch(mut h: http.HtmlBuf, control: str, patch: str) {
         }
     }
     if files.len() > shown { say(mut h, "diff-note", "${files.len() - shown} more files are not shown.") }
-    end(mut h)
+    close(mut h, "section")
 }
 
 /// A ```diff block. It may be a whole patch or only some `+` and `-` lines.
