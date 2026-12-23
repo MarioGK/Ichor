@@ -264,6 +264,7 @@ priv fn preview_safely(mut b: Browser, thread: str) needs { Drive } fails { Faul
     b.wait_for("nothing reached Noe", "window.escaped === undefined && document.title !== 'escaped' && document.querySelector('.frame iframe').getAttribute('sandbox') === 'allow-scripts'")?
     ask_page(mut b, "the page has the rules of the frame", """
         const answer = await fetch(document.querySelector('.frame iframe').src), rules = answer.headers.get('content-security-policy')
+        await answer.text()
         return rules.startsWith('sandbox allow-scripts;') && !rules.includes('allow-same-origin') && answer.headers.get('x-content-type-options') === 'nosniff'
         """)?
     b.look("files-page")?
@@ -276,6 +277,7 @@ priv fn preview_safely(mut b: Browser, thread: str) needs { Drive } fails { Faul
     b.wait_for("the drawing is there", "document.querySelector('.picture-box img')?.naturalWidth === 120")?
     ask_page(mut b, "the drawing has rules that forbid scripts", """
         const answer = await fetch(document.querySelector('.picture-box img').src), rules = answer.headers.get('content-security-policy')
+        await answer.text()
         return window.escaped === undefined && rules.startsWith("sandbox; default-src 'none'") && !rules.includes('script-src')
         """)?
 

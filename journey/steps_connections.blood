@@ -147,6 +147,7 @@ priv fn server_steps(mut b: Browser, w: World, base: str) needs { Drive } fails 
     }
     b.open(numbers)?
     b.choose("connection.reach-who", "Project Garden")?
+    b.choose("connection.reach-on", "gets it")?
     b.choose("connection.reach-on", "does not get it")?
     b.click_for("connection.reach-add", .Text("The project Garden"))?
     b.click_for("connection.wide", .Text("Nobody, except where a line below says yes."))?
@@ -305,6 +306,7 @@ priv fn skill_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.click_for("skill.switch", .Gone("Switch on"))?
     b.click_for("skill.wide", .Text("Nobody, except where a line below says yes."))?
     b.choose("skill.reach-who", "Project Garden")?
+    b.choose("skill.reach-on", "does not get it")?
     b.choose("skill.reach-on", "gets it")?
     b.click_for("skill.reach-add", .Text("The project Garden"))?
     b.click_for("skill.reach-drop", .Gone("The project Garden"))?
