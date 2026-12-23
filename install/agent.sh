@@ -149,6 +149,8 @@ cat > Caddyfile <<CONFIG
     admin off
     auto_https off
     persist_config off
+    # An order stream stays open for ever, so without this a stopping Caddy would never end.
+    grace_period 5s
 }
 http://127.0.0.1:8791 {
     bind 127.0.0.1
