@@ -246,7 +246,7 @@ priv fn real_turns(mut b: Browser, w: World, model: str) needs { Drive } fails {
 
 /// The tokens in the line below a turn, counted from 0. "12.4k" is 12400.
 priv fn turn_tokens(mut b: Browser, turn: u64) -> u64 needs { Drive } fails { Fault } {
-    let text = b.words()?
+    let text = b.words()?.replace("\n", " ")
     let lines: Vec<u64> = []
     for part in text.split(" tokens · ") {
         let words = part.trim().split(" ")

@@ -132,8 +132,8 @@ pub fn World.next_run(w: World, cron: str, zone: str, after: u64) -> Option<u64>
 }
 
 /// The zone of the settings, or UTC when nobody knows that zone, so that no routine and no tidy-up stops because of it.
-pub fn World.own_zone(w: World) -> str {
-    let zone = w.setting().zone
+pub fn World.own_zone(w: World, workspace: str) -> str {
+    let zone = w.setting_in(workspace).zone
     if w.zones.contains(zone) { zone } else { "UTC" }
 }
 

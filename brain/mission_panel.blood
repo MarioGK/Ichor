@@ -35,6 +35,8 @@ pub fn World.missions_panel(w: World, mut h: http.HtmlBuf, a: About, q: Req, mut
     let chosen = q.asked("mission")
     if chosen.is_empty() { if a.thread is .Some(t) { if w.mission_of(t) is .Some(m) { chosen = m.id.clone() } } }
     let .Some(m) = w.missions.rows.get_cloned(chosen) else { return }
+    // The address can name any mission.
+    if m.workspace != q.workspace { return }
     let map = q.asked("mode") == "map"
     let link = "?panel=missions&mission=${m.id}&mode="
     h.raw("<style>#around-${m.id}{background:#181818}</style>")

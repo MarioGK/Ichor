@@ -261,7 +261,7 @@ pub fn World.change_provider(mut w: World, t: Thread, provider: wire.Provider, m
         let name = ""
         if w.hosts.find(t.host) is .Some(h) {
             name = h.name.clone()
-            for o in h.offers { if o.provider == provider && o.signed_in { here = true } }
+            here = w.offers_provider(h, t.workspace, provider)
         }
         if !here && !name.is_empty() { return "${name_of(provider)} is not signed in on $name, where the files of this thread are." }
     }
@@ -387,17 +387,18 @@ pub fn World.ask_title(mut w: World, thread: str) needs { Change } {
     if turns.len() != 1 || asked.is_empty() { return }
     let .Some(h) = w.hosts.rows.get_cloned(t.host) else { return }
     let found: Option<(wire.Provider, str)> = .None
-    for o in h.offers {
+    for o in w.offers_on(h, t.workspace) {
         if !o.signed_in || !o.forks { continue }
         let m = cheap_model(o, t)
         if m.is_empty() { continue }
         if found is .None || o.provider == t.provider { found = .Some((o.provider, m)) }
     }
     let .Some(with) = found else { return }
+    let .Some((gate, token, sign_in)) = w.pass_for(t.host, t.workspace, with.0) else { return }
     let prompt = "Write a title for this conversation, at most six words, in the language of the person. Say what it is about. Answer with the title alone, without quotes and without a period.\n\n<person>\n${short(asked, 3000)}\n</person>\n<answer>\n${short(answered, 2000)}\n</answer>"
     let part = "title:$thread"
     w.seen.insert(part.clone(), Answer {})
-    w.look(t.host, .Scratch { thread: thread.clone() }, .Think { provider: with.0, model: with.1.clone(), account: t.workspace.clone(), prompt }, part)
+    w.look(t.host, .Scratch { thread: thread.clone() }, .Think { provider: with.0, model: with.1.clone(), account: t.workspace.clone(), prompt, gate, token, sign_in }, part)
 }
 
 priv fn World.take_title(mut w: World, thread: str, text: str) needs { Change } {
@@ -432,12 +433,13 @@ pub fn World.watch_threads(mut w: World) needs { Change } {
     }
     if at < w.quiet_at + 60_000 { return }
     w.quiet_at = at
-    let days = std.num.min(w.setting().quiet_days, 3650)
-    if days == 0 { return }
+    let days_in: Map<str, u64> = Map.new()
+    for id in w.workspace_ids() { days_in.insert(id.clone(), std.num.min(w.setting_in(id).quiet_days, 3650)) }
     let quiet: Vec<str> = []
     w.threads.rows.for_each({ id, t =>
+        let days = days_in.lookup(t.workspace) ?? 0
         // An answer that nobody has read is not quiet.
-        if !t.settled && !t.unread && t.state == .Idle && t.turn.is_empty() && t.queue.is_empty() && t.task.is_empty() && t.updated + days * 86_400_000 < at { quiet.push(id.clone()) }
+        if days > 0 && !t.settled && !t.unread && t.state == .Idle && t.turn.is_empty() && t.queue.is_empty() && t.task.is_empty() && t.updated + days * 86_400_000 < at { quiet.push(id.clone()) }
     })
     for id in quiet {
         let main = false

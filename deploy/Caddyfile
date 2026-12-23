@@ -14,7 +14,28 @@
 }
 
 :8080 {
+	# Requests to models, with the token of a running turn. The brain only says which accounts the turn may use. The
+	# traffic itself goes past it, so it also survives a restart of the brain.
+	@model path /model/v1/*
+	route @model {
+		request_header -X-Noe-*
+		forward_auth 127.0.0.1:8081 {
+			uri /agent/model
+			header_up X-Noe-Door {$NOE_DOOR}
+			copy_headers X-Noe-Key X-Noe-Port X-Noe-Token
+			lb_try_duration 20s
+			lb_try_interval 100ms
+		}
+		uri strip_prefix /model
+		reverse_proxy {$NOE_ACCOUNTS_AT} {
+			flush_interval -1
+			header_up Authorization "Bearer {http.request.header.X-Noe-Token}"
+			header_up -X-Noe-Token
+			header_up -X-Api-Key
+		}
+	}
 	reverse_proxy 127.0.0.1:8081 {
+		header_up -X-Noe-Door
 		flush_interval -1
 		lb_try_duration 20s
 		lb_try_interval 100ms

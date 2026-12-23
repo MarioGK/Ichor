@@ -204,7 +204,7 @@ priv fn World.routine_text(w: World, r: Routine) -> str {
 }
 
 priv fn World.mission_file(w: World, m: Mission) -> str {
-    let zone = w.own_zone()
+    let zone = w.own_zone(m.workspace)
     let state = match m.state { .Planning => "planning", .Running => "running", .Paused => "paused", .Done => "done", .Dropped => "given up" }
     let s = "# ${m.title}\n\nNoe writes this file. The conversation that leads the mission changes the plan.\n\n- State: $state\n- Started: ${w.stamp(zone, m.created)}\n"
     if m.ended > 0 { s.push("- Ended: ${w.stamp(zone, m.ended)}\n") }
@@ -277,7 +277,8 @@ priv fn link_text(title: str) -> str { title.replace("[", "(").replace("]", ")")
 /// Adds a line to the journal. One that has the same `key` is replaced, so a thread that goes on keeps one line.
 priv fn World.finish_work(mut w: World, bot: str, thread: str, key: str, text: str) needs { Change } {
     let at = now()
-    let when = w.stamp(w.own_zone(), at)
+    let workspace = match w.bots.find(bot) { .Some(b) => b.workspace.clone(), .None => "" }
+    let when = w.stamp(w.own_zone(workspace), at)
     let line = Finished { thread: thread.clone(), path: "journal/${when[0..7]}.md", key: key.clone(), text: "- $when ${w.without_keys(text.trim())}" }
     if w.bots.edit(bot, { mut b => b.finished.push(line.clone()) }) { w.note_bot(bot) }
 }

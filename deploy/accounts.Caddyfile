@@ -1,0 +1,35 @@
+# The only way to the accounts. The brain and its Caddy show a key and say which port, see deploy/accounts.sh. Each
+# program behind it also checks a key of its own, so a wrong port opens nothing.
+{
+	admin off
+	auto_https off
+	persist_config off
+	log {
+		level WARN
+	}
+}
+
+:{$NOE_PORT:8080} {
+	@models {
+		header X-Noe-Key {$NOE_MODELS_KEY}
+		path /v1/*
+	}
+	@manage {
+		header X-Noe-Key {$NOE_MANAGE_KEY}
+		path /v8/management/*
+	}
+	handle @models {
+		reverse_proxy 127.0.0.1:{http.request.header.X-Noe-Port} {
+			flush_interval -1
+			header_up -X-Noe-*
+			header_up -X-Forwarded-*
+		}
+	}
+	handle @manage {
+		reverse_proxy 127.0.0.1:{http.request.header.X-Noe-Port} {
+			header_up -X-Noe-*
+			header_up -X-Forwarded-*
+		}
+	}
+	respond 404
+}

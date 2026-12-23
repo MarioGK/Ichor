@@ -234,7 +234,7 @@ pub fn run(job: Job, notes: std.sync.Channel<Note>) -> wire.End needs { Report, 
     match p {
         .Claude => l.play(job, notes, l.claude_command(job), name),
         .Codex => l.play(job, notes, l.codex_command(job), name),
-        .Antigravity => l.play(job, notes, l.agy_command(), name),
+        .Antigravity => l.play(job, notes, l.agy_command(job), name),
         .OpenCode => l.open_run(job, notes, name),
     }
     l.close_usage()

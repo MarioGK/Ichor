@@ -8,7 +8,7 @@ pub fn files_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault }
     b.step("Pause the worker, so that messages wait")?
     b.enter(w)?
     write_samples(mut b, w)?
-    open_settings(mut b, "accounts-and-servers", "/settings/servers")?
+    open_settings(mut b, "servers", "/settings/servers")?
     b.wait_for("both agents connected", "document.querySelectorAll('#fleet [title=Connected]').length === 2")?
     b.pick("fleet.pause", "Work server", .Text("Resume"))?
     let thread = attach_files(mut b, w)?
@@ -358,7 +358,7 @@ priv const FILES_TURN_MS: u64 = 120_000
 
 priv fn list_made_files(mut b: Browser, w: World, model: str) needs { Drive } fails { Fault } {
     b.step("The model reads an attached file, and its new files are listed")?
-    open_settings(mut b, "accounts-and-servers", "/settings/servers")?
+    open_settings(mut b, "servers", "/settings/servers")?
     b.pick("fleet.pause", "Work server", .Gone("Resume"))?
     put_sample(w, "word.txt", "The word is lighthouse.\n")?
     b.click_for("side.new", .Text("What should happen?"))?

@@ -114,7 +114,7 @@ priv fn World.bots_page(w: World, q: Req) -> Page needs { std.sys.Clock } {
     kit.button(mut h, "bots.new", "New bot", "plus", .Plain, .Show("new-bot"))
     kit.end(mut h)
     h.raw("<div class=\"scroll\"><div class=\"wrap\">")
-    h.safe(w.draw_bots())
+    h.safe(w.draw_bots(q.workspace))
     kit.end(mut h)
     kit.end(mut h)
     kit.dialog(mut h, "new-bot", "New bot")
@@ -126,14 +126,14 @@ priv fn World.bots_page(w: World, q: Req) -> Page needs { std.sys.Clock } {
     Page { title: "Bots", on: ["bots"], main: h.finish() }
 }
 
-priv fn World.draw_bots(w: World) -> http.SafeHtml needs { std.sys.Clock } {
+pub fn World.draw_bots(w: World, workspace: str) -> http.SafeHtml needs { std.sys.Clock } {
     let h = http.HtmlBuf.new()
     kit.open(mut h, "div", [("id", "bots"), ("class", "stack")])
-    if w.bots.len() == 0 { kit.empty(mut h, "No bots yet", "A bot takes care of something for you. It remembers, and gives work to its own agents.") }
+    if !w.bots.rows.values().any({ b => b.workspace == workspace }) { kit.empty(mut h, "No bots yet", "A bot takes care of something for you. It remembers, and gives work to its own agents.") }
     // Those in use come first.
     for away in [false, true] {
         for b in w.bots.rows.values() {
-            if b.archived != away { continue }
+            if b.archived != away || b.workspace != workspace { continue }
             kit.card(mut h, "", "")
             kit.div(mut h, "line")
             kit.dot(mut h, if away || b.paused { .Idle } else { w.bot_tone(b.id) }, if away { "Archived" } else if b.paused { "Paused" } else { "In use" })
@@ -319,7 +319,7 @@ priv fn World.bot_settings(w: World, mut h: http.HtmlBuf, b: Bot) {
     w.inputs(mut h, "bot-settings", BotForm { name: b.name.clone(), purpose: b.purpose.clone(), model: model_key(b.provider, b.model), effort: b.effort.clone() }, b.workspace, "", "")
     let first = true
     for p in w.projects.rows.values() {
-        if p.archived { continue }
+        if p.archived || p.workspace != b.workspace { continue }
         if first {
             kit.div(mut h, "field")
             kit.elem(mut h, "span", [("class", "label")], "Projects")
@@ -357,10 +357,10 @@ priv const SIDE_TALKS: u64 = 3
 priv const SIDE_WORK: u64 = 4
 
 /// The bots in the side list: each with its newest conversations, and its agents that work right now.
-pub fn World.side_bots(w: World, mut h: http.HtmlBuf) {
+pub fn World.side_bots(w: World, mut h: http.HtmlBuf, workspace: str) {
     side_title(mut h, "side.bots", "/b", "Bots")
     for b in w.bots.rows.values() {
-        if b.archived { continue }
+        if b.archived || b.workspace != workspace { continue }
         side_row(mut h, "side.bot", "/b/${b.id}", b.name, false, if b.paused { .Idle } else { w.bot_tone(b.id) }, if b.paused { "Paused" } else { "Bot" })
         for t in w.newest(b.id, "", "*", SIDE_TALKS) { side_row(mut h, "side.thread", "/t/${t.id}", t.title, true, tone_of(t), word_of(t)) }
         let left = SIDE_WORK
@@ -387,7 +387,6 @@ pub fn World.side_bots(w: World, mut h: http.HtmlBuf) {
 
 /// Draws one part of the pages of bots by its name.
 pub fn World.draw_bot_part(w: World, kind: str, rest: str) -> Option<Drawn> needs { std.sys.Clock } {
-    if kind == "bots" { return .Some(Drawn { topic: "bots", html: w.draw_bots() }) }
     let (id, more) = split_part(rest)
     let b = w.bots.rows.get_cloned(id)?
     match kind {

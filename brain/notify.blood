@@ -77,7 +77,7 @@ priv fn World.look_from(mut w: World, q: Req) needs { Change } {
     for id in gone { let _ = w.watching.remove(id) }
     let tab = "${q.user}:${short(q.field("tab"), 40)}"
     let page = short(q.field("page"), 200)
-    if page.is_empty() { let _ = w.watching.remove(tab) } else {
+    if page.is_empty() || !w.may_see(q.user, page) { let _ = w.watching.remove(tab) } else {
         w.watching.insert(tab, Watching { user: q.user.clone(), page: page.clone(), until: at + WATCH_MS })
         w.saw_page(q.user, page)
     }
@@ -106,8 +106,8 @@ priv fn quiet_cron(time: str) -> Option<str> {
 priv fn World.quiet_until(w: World, p: NotifyPrefs) -> Option<u64> needs { std.sys.Clock } {
     if !p.quiet { return .None }
     let at = now()
-    let from = w.next_run(quiet_cron(p.from)?, w.own_zone(), at)?
-    let to = w.next_run(quiet_cron(p.to)?, w.own_zone(), at)?
+    let from = w.next_run(quiet_cron(p.from)?, w.own_zone(""), at)?
+    let to = w.next_run(quiet_cron(p.to)?, w.own_zone(""), at)?
     // It is quiet when the end comes before the next beginning.
     if to < from { .Some(to) } else { .None }
 }
@@ -118,7 +118,7 @@ priv fn World.notify_time(w: World, p: NotifyPrefs) -> u64 needs { std.sys.Clock
 pub fn World.tell_people(mut w: World, a: Activity) needs { Change } {
     let allowed = w.setting().allowed
     for u in w.users.rows.values() {
-        if !u.owner && !allowed.contains(u.email) { continue }
+        if (!u.owner && !allowed.contains(u.email)) || !w.may_enter(u.id, a.workspace) { continue }
         let p = w.notify_prefs(u.id)
         let when = p.when(bot_word(a.bot), a.kind)
         if when == .Off || a.seen.contains(u.id) || (when == .Away && w.is_here(u.id)) { continue }
@@ -150,7 +150,8 @@ priv fn World.take_notice(mut w: World, d: PushDevice) -> PushNotice needs { Cha
         x.due = due
     })
     let found: Vec<Activity> = []
-    for id in d.waiting { if w.activity.find(id) is .Some(a) { found.push(a.to_owned()) } }
+    // Somebody may have lost the way into a workspace since then.
+    for id in d.waiting { if w.activity.find(id) is .Some(a) { if w.may_enter(d.user, a.workspace) { found.push(a.to_owned()) } } }
     // What somebody has seen in the meantime is only shown when there is nothing else, because a push must show something.
     let fresh = found.filter { a => !a.seen.contains(d.user) }
     if !fresh.is_empty() { found = move fresh }
@@ -246,7 +247,7 @@ priv fn World.add_device(mut w: World, q: Req) -> str needs { Change } {
 
 priv fn World.save_choices(mut w: World, q: Req) -> Reply needs { Change } {
     let bot = q.field("for")
-    if !bot.is_empty() && bot != "none" && !w.bots.has(bot) { return .Say("There is no bot like that.") }
+    if !bot.is_empty() && bot != "none" && !w.fits(q, bot, "") { return .Say("There is no bot like that.") }
     let p = w.notify_prefs(q.user)
     for kind in ACTIVITY_KINDS {
         let when: Option<NotifyWhen> = match q.field(kind.word()) { "on" => .Some(.On), "off" => .Some(.Off), "away" => .Some(.Away), _ => .None }
@@ -312,7 +313,7 @@ priv fn World.notify_settings(w: World, q: Req) -> Page needs { std.sys.Clock } 
         kit.close(mut h, "label")
     }
     kit.end(mut h)
-    kit.say(mut h, "muted small", "In the time zone ${w.own_zone()}. You can change it in General.")
+    kit.say(mut h, "muted small", "In the time zone ${w.own_zone("")}, the one of ${w.workspace_name("")}, because a person has one quiet time for all workspaces.")
     kit.close(mut h, "form")
     kit.end(mut h)
     install_card(mut h)
@@ -322,7 +323,7 @@ priv fn World.notify_settings(w: World, q: Req) -> Page needs { std.sys.Clock } 
 
 priv fn World.notify_bot_settings(w: World, q: Req) -> Option<Page> {
     let bot = q.asked("for")
-    if bot != "none" && !w.bots.has(bot) { return .None }
+    if bot != "none" && !w.fits(q, bot, "") { return .None }
     let name = if bot == "none" { "Work without a bot" } else { w.name_from(bot) }
     let h = http.HtmlBuf.new()
     bar(mut h, "Settings")

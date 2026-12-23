@@ -9,8 +9,8 @@ pub fn World.create_bot(mut w: World, workspace: str, form: BotForm) -> Result<s
     let model = w.model_named(workspace, form.model)?
     let provider = if model.1.is_empty() { w.default_model(workspace).0 } else { model.0 }
     let id = new_id("bo")
-    let .Some(host) = w.pick_host(Thread { id: "", bot: id.clone(), provider }) else {
-        return .Err(if w.lacks_room(.Bots) { "The server for bots has too little free disk space for new work. Look at Servers." } else { "No server for bots is connected and signed in to ${name_of(provider)}. Look at Servers." })
+    let .Some(host) = w.pick_host(Thread { id: "", workspace: workspace.clone(), bot: id.clone(), provider }) else {
+        return .Err(if w.lacks_room(.Bots) { "The server for bots has too little free disk space for new work. Look at Servers." } else { "No server for bots can use ${title_of(provider)} in this workspace. Sign in under Settings, Accounts, or look at Servers." })
     }
     let bot = Bot {
         id: id.clone(), workspace: workspace.clone(), name: form.name.clone(), purpose: form.purpose.clone(), provider: model.0, model: model.1.clone(),
@@ -190,7 +190,7 @@ pub fn World.bot_act(mut w: World, q: Req) -> Reply needs { Change } {
             let model = match w.model_or_same(b.workspace, form.model, b.provider, b.model) { .Ok(m) => m.clone(), .Err(message) => return .Wrong { form: "bot-settings", message: message.clone() } }
             let effort = w.fit_effort(b.workspace, form.model, form.effort)
             let projects: Vec<str> = []
-            for f in q.sent { if f.0 == "project" && w.projects.has(f.1) { projects.push(f.1.clone()) } }
+            for f in q.sent { if f.0 == "project" && w.fits(q, "", f.1) { projects.push(f.1.clone()) } }
             let _ = w.bots.edit(id, { mut x =>
                 x.name = form.name.clone()
                 x.purpose = form.purpose.clone()

@@ -15,6 +15,8 @@ priv const QUOTA_MS: u64 = 1_800_000
 
 pub struct NewMission {
     pub goal: str,
+    /// Only for a mission without a bot and project. Otherwise it is theirs.
+    pub workspace: str = "",
     pub bot: str = "",
     pub project: str = "",
     pub playbook: str = "",
@@ -29,7 +31,7 @@ pub struct NewMission {
 pub fn World.start_mission(mut w: World, user: str, n: NewMission) -> str needs { Change } {
     let id = new_id("mi")
     let title = short_title(n.goal)
-    let lead = NewThread { title: title.clone(), bot: n.bot.clone(), project: n.project.clone() }
+    let lead = NewThread { title: title.clone(), workspace: n.workspace.clone(), bot: n.bot.clone(), project: n.project.clone() }
     // Without a project the lead and its workers share one folder.
     if n.bot.is_empty() { lead.folder = id.clone() }
     if split_model(n.model) is .Some(m) {
@@ -37,8 +39,9 @@ pub fn World.start_mission(mut w: World, user: str, n: NewMission) -> str needs 
         lead.model = m.1.clone()
     }
     let thread = w.create_thread(lead)
+    let workspace = match w.threads.find(thread) { .Some(t) => t.workspace.clone(), .None => "" }
     w.missions.put(Mission {
-        id: id.clone(), title, goal: n.goal.clone(), bot: n.bot.clone(), project: n.project.clone(), thread: thread.clone(),
+        id: id.clone(), workspace, title, goal: n.goal.clone(), bot: n.bot.clone(), project: n.project.clone(), thread: thread.clone(),
         playbook: n.playbook.clone(), checker: n.checker.clone(), asked_in: n.asked_in.clone(), created: now(),
     })
     if w.playbooks.has(n.playbook) { let _ = w.playbooks.edit(n.playbook, { mut p => p.used += 1 }) }
@@ -135,7 +138,7 @@ pub fn World.count_turn(mut w: World, thread: str, turn: str) needs { Change } {
 /// Runs every second.
 pub fn World.run_missions(mut w: World) needs { Change } {
     let ids: Vec<str> = []
-    w.missions.rows.for_each({ id, m => if m.state == .Planning || m.state == .Running { ids.push(id.clone()) } })
+    w.missions.rows.for_each({ id, m => if (m.state == .Planning || m.state == .Running) && w.is_open(m.workspace) { ids.push(id.clone()) } })
     for id in ids {
         for t in w.tasks_of(id) { w.settle(t) }
         let .Some(m) = w.missions.rows.get_cloned(id) else { continue }
@@ -342,7 +345,7 @@ priv fn World.start_task(mut w: World, m: Mission, t: Task) needs { Change } {
     let thread = t.thread.clone()
     if !same {
         let n = NewThread {
-            title: "${t.n}. ${t.title}", bot: t.bot.clone(), agent: t.agent.clone(), project: m.project.clone(), task: t.id.clone(),
+            title: "${t.n}. ${t.title}", workspace: m.workspace.clone(), bot: t.bot.clone(), agent: t.agent.clone(), project: m.project.clone(), task: t.id.clone(),
             parent: m.thread.clone(), folder: if m.project.is_empty() { m.id.clone() } else { "" },
         }
         if w.agents.find(t.agent) is .Some(a) { n.bot = a.bot.clone() }
@@ -400,8 +403,9 @@ priv fn World.checker_for(w: World, m: Mission, work: Thread, plain: bool) -> (w
     let same = (work.provider, work.model.clone())
     if plain { return same }
     let .Some(host) = w.hosts.find(work.host) else { return same }
+    let offers = w.offers_on(host, m.workspace)
     if split_model(m.checker) is .Some(c) {
-        for o in host.offers { if o.provider == c.0 && o.signed_in { return (c.0, c.1.clone()) } }
+        for o in offers { if o.provider == c.0 && o.signed_in { return (c.0, c.1.clone()) } }
     }
     w.other_model(m.workspace, host, work.provider, work.model) ?? same
 }
@@ -415,7 +419,7 @@ priv fn World.start_check(mut w: World, t: Task, plain: bool) needs { Change } {
     }
     let who = w.checker_for(m, work, plain)
     let thread = w.create_thread(NewThread {
-        title: "Check ${t.n}. ${t.title}", task: t.id.clone(), checks: true, project: m.project.clone(), folder: work.id.clone(),
+        title: "Check ${t.n}. ${t.title}", workspace: m.workspace.clone(), task: t.id.clone(), checks: true, project: m.project.clone(), folder: work.id.clone(),
         host: work.host.clone(), provider: .Some(who.0), model: who.1.clone(),
     })
     let _ = w.threads.edit(thread, { mut x => x.branch = work.branch.clone() })
@@ -595,7 +599,7 @@ pub fn World.mission_host(w: World, t: Thread) -> Option<str> {
         let .Some(x) = w.threads.find(id) else { continue }
         let .Some(h) = w.hosts.find(x.host) else { continue }
         if h.role != .Workers { continue }
-        for o in h.offers { if o.provider == t.provider && o.signed_in { return .Some(h.id.clone()) } }
+        if w.offers_provider(h, t.workspace, t.provider) { return .Some(h.id.clone()) }
     }
     .None
 }

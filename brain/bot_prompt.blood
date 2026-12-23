@@ -89,8 +89,8 @@ priv fn World.projects_as_text(w: World, b: Bot) -> str {
     if s.is_empty() { "None. Threads start in an empty folder." } else { s }
 }
 
-/// A bot without a list may use every project.
-pub fn may_use(b: Bot, p: Project) -> bool { !p.archived && (b.projects.is_empty() || b.projects.contains(p.id)) }
+/// A bot without a list may use every project of its workspace.
+pub fn may_use(b: Bot, p: Project) -> bool { !p.archived && p.workspace == b.workspace && (b.projects.is_empty() || b.projects.contains(p.id)) }
 
 pub fn state_as_text(t: Thread) -> str {
     match t.state {

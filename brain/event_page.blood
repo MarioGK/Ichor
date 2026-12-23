@@ -159,7 +159,7 @@ priv fn World.draw_waits(w: World, workspace: str) -> http.SafeHtml needs { std.
         kit.elem(mut h, "a", [("class", "grow link"), ("href", url), ("data-c", "events.open-wait")], "Waits for ${w.watch_word(x)}")
         kit.button(mut h, "events.stop-wait", "Stop waiting", "", .Plain, .Post("/settings/events/wait/${x.id}/stop"))
         kit.end(mut h)
-        kit.say(mut h, "muted small", "${short(one_line(x.note), 200)} · until ${w.when(w.own_zone(), x.until, at)}")
+        kit.say(mut h, "muted small", "${short(one_line(x.note), 200)} · until ${w.when(w.own_zone(workspace), x.until, at)}")
         if !x.problem.is_empty() { kit.say(mut h, "wrong", x.problem) }
         kit.end(mut h)
     }
@@ -228,7 +228,8 @@ priv fn World.rule_page(w: World, q: Req) -> Option<Page> needs { std.sys.Clock 
     let fresh = id == "new"
     let r = if fresh { Rule { id: "", event: "issue.opened", workspace: q.workspace.clone() } } else { w.rules.rows.get_cloned(id)? }
     if r.workspace != q.workspace { return .None }
-    if fresh && w.routines.has(q.asked("routine")) {
+    let given = match w.routines.find(q.asked("routine")) { .Some(x) => x.workspace == q.workspace, .None => false }
+    if fresh && given {
         r.action = "routine"
         r.routine = q.asked("routine")
     }

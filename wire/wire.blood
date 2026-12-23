@@ -58,8 +58,13 @@ pub struct Turn {
     pub provider: Provider,
     pub model: str,
     pub effort: str = "",
-    /// Whose sign-ins it uses: the id of a workspace. Empty uses the home folder of the agent.
+    /// The workspace that it belongs to. Empty is the first one.
     pub account: str = "",
+    /// It uses the accounts that the workspace has in Noe, and not a sign-in of the server. Claude and Codex then send
+    /// their requests to `<brain>/model` with the token below.
+    pub gate: bool = false,
+    /// For Antigravity, which only talks to Google: the account for this turn, as `SignIn` in JSON.
+    pub sign_in: str = "",
     pub prompt: str,
     /// Added to the instructions of the provider.
     pub system: str = "",
@@ -125,11 +130,15 @@ pub enum Question {
     Run { command: str, seconds: u64 = 120 },
     /// Files whose text or name contains `text`. The answer is `Vec<Hit>`.
     Search { text: str },
+    /// The models of the provider in `Place.Login`, for an account that Noe has: `keys` are the names of the keys that
+    /// OpenCode would get, and `sign_in` is a `SignIn` for Antigravity. The answer is `Vec<str>`.
+    Models { keys: Vec<str> = [], sign_in: str = "" },
     /// Makes this folder as a copy of another one on the same server, with what is not committed there. A folder that
     /// exists already stays as it is.
     Copy { from: Place },
-    /// One short answer of a model without tools and without a folder, for example a title.
-    Think { provider: Provider, model: str, account: str = "", prompt: str },
+    /// One short answer of a model without tools and without a folder, for example a title. The accounts are those of
+    /// `Turn`: `gate`, `token` and `sign_in` mean the same there.
+    Think { provider: Provider, model: str, account: str = "", prompt: str, gate: bool = false, token: str = "", sign_in: str = "" },
     /// Everything else about files. See `files.blood`.
     Files { work: FileWork },
     /// A skill from the Git repository at `url`, or from a folder of this place when `url` is empty. The answer is
@@ -147,6 +156,10 @@ pub const AT_WORK: str = "The bot works in this folder."
 pub struct Note { pub path: str, pub text: str = "", pub gone: bool = false, pub lines: Vec<NoteLine> = [] }
 @derive(std.Json, std.Eq)
 pub struct NoteLine { pub key: str, pub text: str }
+
+/// An account of Antigravity, for one turn.
+@derive(std.Json, std.Eq)
+pub struct SignIn { pub email: str = "", pub access: str = "", pub refresh: str = "", pub until: str = "" }
 
 @derive(std.Json, std.Eq)
 pub struct Entry { pub name: str, pub folder: bool, pub size: u64 = 0 }
@@ -207,6 +220,8 @@ pub struct Hello {
     pub providers: Vec<Offer> = [],
     /// Turns that run at this moment, so the brain knows which ones survived a restart.
     pub turns: Vec<str> = [],
+    /// It can use the accounts that Noe has. An older agent would take the sign-in of its server instead.
+    pub gate: bool = false,
 }
 
 @derive(std.Json, std.Eq)

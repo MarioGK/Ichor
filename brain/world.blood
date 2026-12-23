@@ -87,6 +87,15 @@ pub struct World {
     /// False while TerraScale cannot be reached.
     pub stored: bool = true,
     pub waiting_writes: u64 = 0,
+    /// The accounts of each workspace, what is asked of them, and when an account of Antigravity has quota again. See
+    /// `pools.blood`.
+    pub pools: Map<str, Pool> = Map.new(),
+    pub pool_wishes: Vec<(str, PoolWish)> = [],
+    pub spent: Map<str, u64> = Map.new(),
+    /// Tokens for models that are asked outside of a turn: whose accounts they may use, and until when.
+    pub passes: Map<str, (str, u64)> = Map.new(),
+    pub pools_on: bool = false,
+    pub pool_base: u64 = 0,
     /// The tabs in front of people, and the keys for notifications. See `notify.blood` and `push.blood`.
     pub watching: Map<str, Watching> = Map.new(),
     pub push_public: str = "",
@@ -179,6 +188,8 @@ pub fn sha256(text: str) -> str {
 
 /// Marks a part of a page to be drawn again. The names are in `paint.blood`.
 pub fn World.touch(mut w: World, part: str) {
+    // A list that every workspace has for itself.
+    if w.touch_shared(part) { return }
     let _ = w.dirty.insert(part.clone())
     // The pages of a bot show the states of its threads.
     if part.starts_with("head:") {

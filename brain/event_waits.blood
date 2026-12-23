@@ -344,7 +344,7 @@ pub fn World.tell_me_when(mut w: World, by: Caller, a: TellMeWhen) -> Result<str
     })?
     x.thread = by.thread.id.clone()
     let what = w.watch_word(x)
-    let until = w.when(w.own_zone(), x.until, now())
+    let until = w.when(w.own_zone(by.thread.workspace), x.until, now())
     w.keep_watch(move x)
     .Ok("Noe tells you here about $what, or when the deadline has passed: $until. End your turn now, or go on with something else.")
 }

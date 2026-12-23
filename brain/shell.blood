@@ -33,14 +33,16 @@ pub fn World.shell(w: World, p: Page, q: Req) -> http.SafeHtml needs { std.sys.C
     if asked { class.push(" panel-open") }
     if about.is_some() { class.push(" can-panel") }
 
-    kit.open(mut h, "body", [("data-files", w.web_files.clone()), ("data-signals", "{side: false}"), ("data-init", listen_code(["side"], w.mark()))])
+    kit.open(mut h, "body", [("data-workspace", workspace_key(q.workspace)), ("data-files", w.web_files.clone()), ("data-signals", "{side: false}"), ("data-init", listen_code([topic_in("side", q.workspace)], w.mark()))])
     kit.open(mut h, "div", [("class", class), ("data-class", "{'side-open': $$side}"), ("data-on:noe-page__window", "$$side = false")])
     if !q.part {
-        w.palette(mut h)
-        h.safe(w.draw_side())
+        w.palette(mut h, q.workspace)
+        h.safe(w.draw_side(q.workspace))
     }
     // The connection opens before the page asks for anything, so that it hears the answers.
-    w.live_tag(mut h, "live", p.on)
+    let on: Vec<str> = []
+    for t in p.on { on.push(topic_in(t, q.workspace)) }
+    w.live_tag(mut h, "live", on)
     kit.open(mut h, "main", [
         ("class", "main"), ("id", "main"), ("tabindex", "-1"), ("data-view", view_of(q)), ("data-area", if in_settings(q) { "/settings" } else { "" }),
         ("data-on:click", "$$side = false"),
@@ -109,19 +111,20 @@ pub fn word_of(t: Thread) -> str {
     }
 }
 
-/// The newest threads that `keep` accepts.
-pub fn World.newest(w: World, bot: str, agent: str, project: str, limit: u64) -> Vec<Thread> {
+/// The newest threads. Without a bot and a project they are those of `workspace`.
+pub fn World.newest(w: World, bot: str, agent: str, project: str, limit: u64, workspace: str = "") -> Vec<Thread> {
     let found: Vec<Thread> = []
     w.threads.rows.for_each({ _, t =>
-        if !t.settled && t.task.is_empty() && t.folder.is_empty() && t.room.is_empty() && !w.is_room(t.id) && t.bot == bot && t.agent == agent && (project == "*" || t.project == project) { found.push(t.clone()) }
+        if !t.settled && t.task.is_empty() && t.folder.is_empty() && t.room.is_empty() && !w.is_room(t.id) && t.bot == bot && t.agent == agent && (project == "*" || t.project == project) && (!bot.is_empty() || !project.is_empty() || t.workspace == workspace) { found.push(t.clone()) }
     })
     found.sort_by({ a, b => if b.updated > a.updated { .Greater } else if b.updated < a.updated { .Less } else { .Equal } })
     found.truncate(limit)
     found
 }
 
-/// The menu: Questions, bots, projects and threads. Everything else is a page of Settings or a tab of the right panel.
-pub fn World.draw_side(w: World) -> http.SafeHtml needs { std.sys.Clock } {
+/// The menu of a workspace: Questions, bots, projects and threads. Everything else is a page of Settings or a tab of the
+/// right panel.
+pub fn World.draw_side(w: World, workspace: str) -> http.SafeHtml needs { std.sys.Clock } {
     let h = http.HtmlBuf.with_capacity(16_384)
     kit.open(mut h, "nav", [("class", "side"), ("id", "side"), ("aria-label", "Menu")])
     kit.div(mut h, "side-head")
@@ -130,30 +133,30 @@ pub fn World.draw_side(w: World) -> http.SafeHtml needs { std.sys.Clock } {
     kit.button(mut h, "palette.open", "Find or open (Ctrl+K)", "search", .Icon, .Show("palette"))
     kit.button(mut h, "side.new", "New thread", "plus", .Icon, .Go("/"))
     kit.end(mut h)
-    w.side_workspace(mut h)
     kit.div(mut h, "side-top")
+    w.side_workspace(mut h, workspace)
     if !w.stored { kit.say(mut h, "badge ask", "TerraScale does not answer. Changes are kept here.") }
     kit.div(mut h, "side-pair")
     kit.open(mut h, "a", [("class", "item"), ("href", "/asks"), ("data-c", "side.asks")])
     kit.icon(mut h, "bell")
     kit.elem(mut h, "span", [("class", "grow")], "Questions")
-    let open = w.open_asks("").len()
+    let open = w.asks_in(workspace).len()
     if open > 0 { kit.badge(mut h, .Ask, "$open") }
     kit.close(mut h, "a")
-    w.activity_mark(mut h, "")
+    w.activity_mark(mut h, workspace)
     kit.end(mut h)
     kit.end(mut h)
     kit.div(mut h, "side-list")
-    w.side_bots(mut h)
-    w.side_rooms(mut h, "")
+    w.side_bots(mut h, workspace)
+    w.side_rooms(mut h, workspace)
     side_title(mut h, "project.list", "/p", "Projects")
     for p in w.projects.rows.values() {
-        if p.archived { continue }
+        if p.archived || p.workspace != workspace { continue }
         side_row(mut h, "side.project", "/p/${p.id}", p.name, false, .Idle, "Project")
         for t in w.newest("", "", p.id, 6) { side_row(mut h, "side.thread", "/t/${t.id}", t.title, true, tone_of(t), word_of(t)) }
     }
     side_title(mut h, "threads.list", "/t", "Threads")
-    for t in w.newest("", "", "", 8) { side_row(mut h, "side.thread", "/t/${t.id}", t.title, false, tone_of(t), word_of(t)) }
+    for t in w.newest("", "", "", 8, workspace) { side_row(mut h, "side.thread", "/t/${t.id}", t.title, false, tone_of(t), word_of(t)) }
     kit.end(mut h)
     kit.div(mut h, "side-foot")
     kit.button(mut h, "side.settings", "Settings", "gear", .Item, .Go("/settings"))
@@ -161,9 +164,6 @@ pub fn World.draw_side(w: World) -> http.SafeHtml needs { std.sys.Clock } {
     kit.close(mut h, "nav")
     h.finish()
 }
-
-/// The place of the switcher between workspaces, under the name on top of the menu. There is nothing to switch yet.
-pub fn World.side_workspace(w: World, mut h: http.HtmlBuf) {}
 
 pub fn World.bot_tone(w: World, bot: str) -> kit.Tone {
     let tone: kit.Tone = .Idle

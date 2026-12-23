@@ -139,8 +139,8 @@ pub fn World.draw_queue(w: World, t: Thread) -> http.SafeHtml needs { std.sys.Cl
 
 /// After a message went into the queue: hands it to the running turn when Enter means that. `other` turns it around.
 pub fn World.steer_if_wanted(mut w: World, thread: str, other: bool) needs { Change } {
-    if w.setting().enter_steers == other { return }
     let .Some(t) = w.threads.rows.get_cloned(thread) else { return }
+    if w.setting_in(t.workspace).enter_steers == other { return }
     if t.turn.is_empty() || t.queue.is_empty() { return }
     let last = t.queue[t.queue.len() - 1].clone()
     if last.author == .Person && last.files.is_empty() { w.steer(thread, last.id) }
@@ -163,8 +163,8 @@ pub fn World.recall_list(w: World, t: Thread) -> str {
 
 // --- Settings ---
 
-pub fn World.thread_settings(w: World) -> Page {
-    let s = w.setting()
+pub fn World.thread_settings(w: World, q: Req) -> Page {
+    let s = w.setting_in(q.workspace)
     let h = http.HtmlBuf.new()
     bar(mut h, "Settings")
     kit.end(mut h)
@@ -187,7 +187,7 @@ pub fn World.thread_settings(w: World) -> Page {
 pub fn World.thread_settings_act(mut w: World, q: Req) -> Reply needs { Change } {
     let days = std.num.parse_u64(q.field("days").trim()) ?? 9999
     if days > 3650 { return .Wrong { form: "thread-settings", message: "Enter a number of days from 0 to 3650." } }
-    let s = w.setting()
+    let s = w.setting_in(q.workspace)
     s.enter_steers = q.field("enter") == "steer"
     s.quiet_days = days
     w.settings.put(move s)

@@ -90,6 +90,7 @@ priv fn rule_allows(r: Rule, e: HookEvent) -> bool {
 
 /// Gives a delivery to every rule. A rule that takes it waits a moment for more.
 pub fn World.apply_rules(mut w: World, k: Hook, d: Delivery) needs { Change } {
+    if !w.is_open(k.workspace) { return }
     let at = now()
     let subject = event_subject(k, d.event)
     for r in w.rules.rows.values() {
@@ -182,7 +183,7 @@ priv fn World.fire_rule(mut w: World, r: Rule, b: Bunch) -> HookOutcome needs { 
         }
         "mission" => {
             if !r.bot.is_empty() { if w.bots.find(r.bot) is .Some(o) { if o.archived { return not_started("${o.name} is archived") } } else { return not_started("Its bot is gone") } }
-            let id = w.start_mission("noe", NewMission { goal: "$title\n\n${r.instructions}\n\n$info", bot: r.bot.clone(), project: r.project.clone() })
+            let id = w.start_mission("noe", NewMission { goal: "$title\n\n${r.instructions}\n\n$info", workspace: r.workspace.clone(), bot: r.bot.clone(), project: r.project.clone() })
             HookOutcome { text: "Started a mission", link: "/m/$id", good: true }
         }
         _ => {
@@ -219,13 +220,13 @@ pub fn World.rule_problem(w: World, r: Rule) -> str {
     if r.instructions.len() > 20_000 { return "The instructions are too long." }
     match r.action {
         "bot" => {
-            if !w.bots.has(r.bot) { return "There is no bot like that." }
+            if w.workspace_of_bot(r.bot) != .Some(r.workspace.clone()) { return "There is no bot like that." }
             if r.instructions.trim().is_empty() { return "Say what the bot should do with it." }
         }
-        "routine" => if !w.routines.has(r.routine) { return "There is no routine like that." }
+        "routine" => if !w.routines.rows.values().any({ x => x.id == r.routine && x.workspace == r.workspace }) { return "There is no routine like that." }
         "mission" => {
-            if !r.bot.is_empty() && !w.bots.has(r.bot) { return "There is no bot like that." }
-            if !r.project.is_empty() && !w.projects.has(r.project) { return "There is no project like that." }
+            if !r.bot.is_empty() && w.workspace_of_bot(r.bot) != .Some(r.workspace.clone()) { return "There is no bot like that." }
+            if !r.project.is_empty() && !w.projects.rows.values().any({ x => x.id == r.project && x.workspace == r.workspace }) { return "There is no project like that." }
             if r.instructions.trim().is_empty() { return "Say what the mission should reach." }
         }
         "wake" => ()

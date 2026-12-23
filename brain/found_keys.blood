@@ -131,7 +131,7 @@ priv fn World.go_on_without(mut w: World, move q: Req, keys: Vec<wire.Found>, ke
     let bot = w.bot_behind(q)
     let known: Vec<wire.Pair> = []
     for k in keys {
-        if keep { w.keep_secret(k.name, bot, "From a message", k.value, k.sealed) }
+        if keep { w.keep_secret(k.name, bot, "From a message", k.value, k.sealed, q.workspace) }
         known.push(wire.Pair { name: if keep { k.name.clone() } else { "removed key" }, value: k.value.clone() })
     }
     let sent: Vec<(str, str)> = []
@@ -237,15 +237,15 @@ pub fn World.offer_act(mut w: World, q: Req, move a: Ask) -> Option<Reply> needs
     if q.at(2) != "keep" || a.found.is_empty() { return .None }
     let .Some(value) = w.found_keys.get_cloned(a.id) else { return .Some(.Say("Noe restarted and cannot read this key any more. Add it to the vault yourself.")) }
     if a.found.len() < 2 { return .Some(.Say("Secrets need a key. Set NOE_AGE_KEY_FILE to a key made with age-keygen, then restart Noe.")) }
-    let bot = match w.threads.find(a.thread) { .Some(t) => t.bot.clone(), .None => "" }
+    let (bot, workspace): (str, str) = match w.threads.find(a.thread) { .Some(t) => (t.bot.clone(), t.workspace.clone()), .None => ("", q.workspace.clone()) }
     // Somebody may have used the name since then.
     let name = a.secret.clone()
     let n: u64 = 2
-    while w.other_value(name, bot, value) {
+    while w.other_value(name, bot, workspace, value) {
         name = "${a.secret}_$n"
         n += 1
     }
-    w.keep_secret(name, bot, "A bot had it in a file", value, a.found)
+    w.keep_secret(name, bot, "A bot had it in a file", value, a.found, workspace)
     let _ = w.found_keys.remove(a.id)
     let thread = a.thread.clone()
     a.answer = "kept"
@@ -258,6 +258,6 @@ pub fn World.offer_act(mut w: World, q: Req, move a: Ask) -> Option<Reply> needs
     .Some(.Say("$name is in the vault. The next turns get it as an environment variable."))
 }
 
-priv fn World.other_value(w: World, name: str, bot: str, value: str) -> bool {
-    match w.secret_of(name, bot) { .Some(s) => (w.values.get_cloned(s.id) ?? "") != value, .None => false }
+priv fn World.other_value(w: World, name: str, bot: str, workspace: str, value: str) -> bool {
+    match w.secret_of(name, bot, workspace) { .Some(s) => (w.values.get_cloned(s.id) ?? "") != value, .None => false }
 }

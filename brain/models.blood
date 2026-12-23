@@ -54,7 +54,10 @@ pub fn World.model_choices_of(w: World, workspace: str) -> ModelChoices {
 pub fn World.default_model(w: World, workspace: str) -> (wire.Provider, str) {
     if split_model(w.model_choices_of(workspace).default) is .Some(m) { return m }
     let s = w.setting()
-    (s.provider, s.model.clone())
+    if (workspace.is_empty() && !s.model.is_empty()) || w.has_provider(workspace, s.provider) { return (s.provider, s.model.clone()) }
+    // Nobody signed in to that one here, so the first provider that works is a better start.
+    for p in model_providers() { if w.has_provider(workspace, p) { return (p, "") } }
+    (s.provider, "")
 }
 
 /// An empty key takes the default away. The default model is always on.
@@ -94,7 +97,7 @@ pub fn World.all_models(w: World, workspace: str) -> Vec<ModelRow> {
         let from = out.len()
         let at: Map<str, u64> = Map.new()
         w.hosts.rows.for_each({ _, h =>
-            for o in h.offers {
+            for o in w.offers_on(h, workspace) {
                 if o.provider != p { continue }
                 for i in 0..o.models.len() {
                     let id = o.models[i].clone()
@@ -220,6 +223,8 @@ pub struct ModelMenu {
     pub none: str = "",
     /// The model that the empty choice stands for. Empty is the default one.
     pub none_is: str = "",
+    /// Also names the providers that nobody signed in to. Its form needs `World.sign_in_notes`.
+    pub missing: bool = false,
 }
 
 pub fn World.model_menu(w: World, mut h: http.HtmlBuf, m: ModelMenu) {
@@ -242,6 +247,14 @@ pub fn World.model_menu(w: World, mut h: http.HtmlBuf, m: ModelMenu) {
         model_option(mut h, x.key, model_label(x), x.efforts, m.chosen)
     }
     if !group.is_empty() { kit.close(mut h, "optgroup") }
+    if m.missing {
+        let others = w.models_to_sign_in(m.workspace)
+        if !others.is_empty() {
+            kit.open(mut h, "optgroup", [("label", "Not signed in")])
+            for x in others { model_option(mut h, x.0, x.1, [], "") }
+            kit.close(mut h, "optgroup")
+        }
+    }
     kit.close(mut h, "select")
 }
 
@@ -306,7 +319,7 @@ pub fn World.other_model(w: World, workspace: str, host: Host, provider: wire.Pr
     let best_rank: u64 = 0
     for m in w.menu_models(workspace) {
         let here = false
-        for o in host.offers { if o.provider == m.provider && o.signed_in && o.models.contains(m.id) { here = true } }
+        for o in w.offers_on(host, workspace) { if o.provider == m.provider && o.signed_in && o.models.contains(m.id) { here = true } }
         if !here { continue }
         let other = m.provider != provider
         // "opus" and "claude-opus-5-6" can be the same one.
@@ -327,9 +340,7 @@ pub fn World.other_model(w: World, workspace: str, host: Host, provider: wire.Pr
 // --- Settings, Models ---
 
 pub fn World.touch_models(mut w: World) {
-    let places: Vec<str> = [""]
-    for id in w.workspaces.rows.keys() { places.push(id.clone()) }
-    for ws in places { for part in models_parts("models:$ws") { w.touch(part) } }
+    for ws in w.workspace_ids() { for part in models_parts("models:$ws") { w.touch(part) } }
 }
 
 /// One part for each provider, such as `models:<workspace>:claude`.

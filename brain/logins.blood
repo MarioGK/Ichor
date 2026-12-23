@@ -8,10 +8,6 @@ pub fn title_of(p: wire.Provider) -> str {
     match p { .Claude => "Claude", .Codex => "Codex", .Antigravity => "Antigravity", .OpenCode => "OpenCode" }
 }
 
-priv fn World.is_owner(w: World, user: str) -> bool {
-    match w.users.find(user) { .Some(u) => u.owner, .None => false }
-}
-
 priv fn World.offer_of(w: World, host: str, provider: wire.Provider) -> Option<wire.Offer> {
     let h = w.hosts.rows.get_cloned(host)?
     for o in h.offers { if o.provider == provider { return .Some(o.clone()) } }
@@ -47,7 +43,7 @@ pub fn World.login_page(w: World, q: Req) -> Option<Page> needs { std.sys.Clock 
     kit.button(mut h, "login.back", "Servers", "", .Ghost, .Go("/fleet"))
     kit.end(mut h)
     h.raw("<div class=\"scroll\"><div class=\"wrap login-page\">")
-    settings_tabs(mut h, "Accounts and servers")
+    settings_tabs(mut h, "Servers")
     let on: Vec<str> = []
     match provider {
         .None => kit.empty(mut h, "This sign-in is over", "Start it again on the page of servers.")

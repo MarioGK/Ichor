@@ -454,7 +454,7 @@ pub fn World.usage(w: World, mut h: http.HtmlBuf, q: Req) needs { std.sys.Clock 
     let threads: Set<str> = Set.new()
     let total = CostSum {}
     w.threads.rows.for_each({ id, t =>
-        if everything || t.workspace == q.workspace {
+        if if everything { w.may_enter(q.user, t.workspace) } else { t.workspace == q.workspace } {
             let _ = threads.insert(id.clone())
             total.add(w.thread_cost(id))
         }
@@ -536,33 +536,46 @@ pub fn World.usage(w: World, mut h: http.HtmlBuf, q: Req) needs { std.sys.Clock 
     cost_bars(mut h, "Providers", providers)
     cost_bars(mut h, "Bots", bots)
     cost_bars(mut h, "Projects", projects)
-    w.draw_quotas(mut h)
+    w.draw_quotas(mut h, q.workspace)
     w.draw_prices(mut h, nameless.items())
 }
 
-/// What the providers say about the plans on each server.
-priv fn World.draw_quotas(w: World, mut h: http.HtmlBuf) needs { std.sys.Clock } {
-    kit.card(mut h, "What is left of the plans", "Claude, Codex and Antigravity tell it without a model. Each server asks every ten minutes.")
-    let at = now() / 1000
+/// What is left of the plans of a workspace: its accounts, and the sign-ins of the servers when it may use them.
+priv fn World.draw_quotas(w: World, mut h: http.HtmlBuf, workspace: str) needs { std.sys.Clock } {
+    kit.card(mut h, "What is left of the plans", "Claude and Codex say it with each answer to an account. A server asks its own programs every ten minutes.")
     let some = false
+    if w.pools.get_view(workspace) is .Some(p) {
+        for a in p.accounts {
+            if a.limits.is_empty() { continue }
+            some = true
+            kit.elem(mut h, "h4", [], a.email)
+            draw_limits(mut h, a.limits)
+        }
+    }
     for x in w.hosts.rows.values() {
+        if !w.may_use_servers(workspace) { break }
         let .Some(load) = w.loads.get_view(x.id) else { continue }
         if load.quotas.is_empty() || !w.online(x.id) { continue }
         some = true
         kit.elem(mut h, "h4", [], x.name)
-        for q in load.quotas {
-            kit.div(mut h, "cost-bar")
-            kit.div(mut h, "line")
-            kit.elem(mut h, "span", [("class", "grow")], "${title_of(q.provider)} · ${q.name}")
-            let back = if q.until > at { " · starts again in ${kit.duration((q.until - at) / 60 * 60_000 + 60_000)}" } else { "" }
-            kit.elem(mut h, "span", [("class", "num muted small")], "${100 - q.used}% left$back")
-            kit.end(mut h)
-            meter(mut h, "Used of ${title_of(q.provider)}, ${q.name}", q.used * 10, q.used >= 80)
-            kit.end(mut h)
-        }
+        draw_limits(mut h, load.quotas)
     }
-    if !some { kit.say(mut h, "muted", "No server has told it yet.") }
+    if !some { kit.say(mut h, "muted", "Nobody has told it yet.") }
     kit.end(mut h)
+}
+
+priv fn draw_limits(mut h: http.HtmlBuf, limits: Vec<wire.Quota>) needs { std.sys.Clock } {
+    let at = now() / 1000
+    for q in limits {
+        kit.div(mut h, "cost-bar")
+        kit.div(mut h, "line")
+        kit.elem(mut h, "span", [("class", "grow")], "${title_of(q.provider)} · ${q.name}")
+        let back = if q.until > at { " · starts again in ${kit.duration((q.until - at) / 60 * 60_000 + 60_000)}" } else { "" }
+        kit.elem(mut h, "span", [("class", "num muted small")], "${100 - q.used}% left$back")
+        kit.end(mut h)
+        meter(mut h, "Used of ${title_of(q.provider)}, ${q.name}", q.used * 10, q.used >= 80)
+        kit.end(mut h)
+    }
 }
 
 priv fn price_words(p: Rate) -> str { "${money(p.input)} · ${money(p.cached)} · ${money(p.output)}" }
@@ -595,6 +608,7 @@ priv fn World.draw_prices(w: World, mut h: http.HtmlBuf, nameless: Vec<str>) {
 }
 
 pub fn World.prices_act(mut w: World, q: Req) -> Reply needs { Change } {
+    if !w.in_all(q.user) { return .Say("Prices count for all workspaces, so only people who may enter all of them can change them.") }
     let s = w.setting()
     match q.at(2) {
         "price" => {

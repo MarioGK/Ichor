@@ -267,7 +267,7 @@ priv fn World.tool_wait(mut w: World, m: Mission, own: Option<Task>, by: str, a:
         let key = std.text.lower(a.mission.trim())
         let names: Vec<str> = []
         w.missions.rows.for_each({ id, x =>
-            if id != m.id && x.bot == m.bot && x.state != .Done && x.state != .Dropped {
+            if id != m.id && x.workspace == m.workspace && x.bot == m.bot && x.state != .Done && x.state != .Dropped {
                 names.push(x.title.clone())
                 if id == key || std.text.lower(x.title) == key { found = id.clone() }
             }
@@ -398,7 +398,7 @@ pub fn World.mission_system(w: World, t: Thread) -> str {
     let s = LEAD.clone()
     s.push("\n\nWho can do a task:\n- worker: leave `who` empty. ${if m.bot.is_empty() { "It has the same tools and model as you." } else { "It has the same model as you." }}\n- you: the person. Only for what no model can do, such as a decision about money or a password.")
     w.agents.rows.for_each({ _, a => if !a.archived && !m.bot.is_empty() && a.bot == m.bot { s.push("\n- ${a.name}: ${short(a.instructions, 160)}") } })
-    w.bots.rows.for_each({ id, b => if !b.archived && id != m.bot { s.push("\n- ${b.name}, another bot: ${short(b.purpose, 160)}") } })
+    w.bots.rows.for_each({ id, b => if !b.archived && b.workspace == m.workspace && id != m.bot { s.push("\n- ${b.name}, another bot: ${short(b.purpose, 160)}") } })
     if !m.bot.is_empty() {
         s.push("\n\nBecause you are a bot, this is also true here:\n- Workers run on another machine. They see neither your folder nor your memory, and you do not see their files. `read_mission` shows their results.\n- Every piece of work is a task of the mission. Do not use `start_thread` or `start_mission` for it, because Noe checks only tasks.")
         if !m.asked_in.is_empty() { s.push("\n- You asked for this mission yourself, in another conversation. Your report goes back there.") }

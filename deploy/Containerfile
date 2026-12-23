@@ -1,4 +1,4 @@
-# The three containers of Noe on beta: builder, brain and bots. See docs/deploy.md.
+# The four containers of Noe on beta: builder, brain, bots and accounts. See docs/deploy.md.
 FROM docker.io/library/debian:trixie-slim AS base
 # The mirror in Brazil is a hundred times faster on beta. A stalled download starts again instead of waiting for minutes.
 RUN sed -i 's,http://deb.debian.org/debian$,http://ftp.br.debian.org/debian,' /etc/apt/sources.list.d/debian.sources && printf 'Acquire::Retries "10";\nAcquire::http::Timeout "8";\nAcquire::http::Pipeline-Depth "0";\n' > /etc/apt/apt.conf.d/90-stalls
@@ -29,6 +29,15 @@ FROM base AS brain
 RUN apt-get update && apt-get install -y --no-install-recommends age openssl && rm -rf /var/lib/apt/lists/* && useradd --uid 1654 --home-dir /data noe
 COPY Caddyfile brain.sh /app/
 CMD ["/app/brain.sh"]
+
+# The sign-ins of Claude, Codex and Antigravity. No model and no code of Noe runs here.
+FROM base AS accounts
+RUN set -eu; cd /tmp; \
+    curl -fsSL --retry 5 --retry-all-errors --speed-limit 100000 --speed-time 10 https://github.com/router-for-me/CLIProxyAPI/releases/download/v8.1.37/CLIProxyAPI_8.1.37_linux_aarch64_no-plugin.tar.gz -o proxy.tgz; \
+    echo "1fb18f0228e9b2f151e21e3e1b07277a6f1577a819d084fb258e816575fbe4b8  proxy.tgz" | sha256sum -c -; \
+    tar xzf proxy.tgz -C /usr/local/bin cli-proxy-api; chmod 755 /usr/local/bin/cli-proxy-api; rm proxy.tgz
+COPY accounts.sh accounts.Caddyfile /app/
+CMD ["/app/accounts.sh"]
 
 # Models have full permission here, also as root. The container is the border.
 FROM base AS bots

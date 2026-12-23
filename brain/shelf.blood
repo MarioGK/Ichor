@@ -60,7 +60,7 @@ pub fn World.shelf_change(w: World, q: Req, path: str) -> Option<ShelfChange> {
         "look" => {
             c.mode = q.asked("mode")
             c.line = std.num.parse_u64(q.asked("line")) ?? 0
-            c.auto = w.setting().autosave
+            c.auto = w.setting_in(q.workspace).autosave
             // Somebody who names a line wants to see that line.
             if c.mode == "view" && c.line > 0 && kind_of_file(path).is_text() { c.mode = "read" }
             c.ask = match c.mode {
@@ -386,21 +386,21 @@ pub struct FileSettings {
     @kit.Form(label: "Save files by themselves", hint: "After a pause of a second and a half, in the files panel of a thread. The files of a bot are saved with the button, because each save there is a commit.") pub autosave: bool = false,
 }
 
-pub fn World.file_settings_page(w: World) -> Page {
+pub fn World.file_settings_page(w: World, q: Req) -> Page {
     let h = http.HtmlBuf.new()
     bar(mut h, "Settings")
     kit.end(mut h)
     h.raw("<div class=\"scroll\"><div class=\"wrap work\">")
     settings_tabs(mut h, "Files")
     kit.card(mut h, "Files", "")
-    kit.form(mut h, "file-settings", "/settings/files", FileSettings { autosave: w.setting().autosave }, "Save")
+    kit.form(mut h, "file-settings", "/settings/files", FileSettings { autosave: w.setting_in(q.workspace).autosave }, "Save")
     h.raw("</div></div></div>")
     Page { title: "Files", main: h.finish() }
 }
 
 pub fn World.file_settings_act(mut w: World, q: Req) -> Reply needs { Change } {
     let form = try { FileSettings.read(q.sent)? } catch { kit.Wrong { message, .. } => return .Wrong { form: "file-settings", message } }
-    let s = w.setting()
+    let s = w.setting_in(q.workspace)
     s.autosave = form.autosave
     w.settings.put(move s)
     .Say("Settings saved.")

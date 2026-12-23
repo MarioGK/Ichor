@@ -1,0 +1,424 @@
+/// Workspaces: separate places with their own accounts, projects, bots, threads and preferences. In every document the
+/// first workspace has the empty id. Its own document has the id `first`, because a document needs one.
+///
+/// Nobody sees or changes what is in a workspace that they may not enter: `World.settle_workspace` looks at every request,
+/// and `World.may_hear` at every topic of a live connection.
+namespace brain
+
+pub const FIRST: str = "first"
+
+/// Lists that every workspace has for itself. Their topics and parts end with `@` and the workspace: `side@` is the menu of
+/// the first one. `World.touch("side")` draws the menus of all workspaces.
+priv const SHARED: [(str, str); 8] = [
+    ("side", "side"), ("asks", "asklist"), ("secrets", "secretlist"), ("routines", "routinelist"), ("reviews", "reviewlist"),
+    ("missions", "missions"), ("bots", "bots"), ("accounts", "accounts"),
+]
+
+pub fn workspace_key(workspace: str) -> str { if workspace.is_empty() { FIRST.clone() } else { workspace.clone() } }
+pub fn workspace_id(key: str) -> str { if key == FIRST { "" } else { key.clone() } }
+
+pub fn World.workspace_doc(w: World, workspace: str) -> Workspace {
+    let key = workspace_key(workspace)
+    w.workspaces.rows.get_cloned(key) ?? Workspace { id: key }
+}
+
+/// Changes the document of a workspace. The first one is written when it is needed.
+pub fn World.edit_workspace(mut w: World, workspace: str, change: |mut Workspace| -> ()) needs { store.Db } {
+    let doc = w.workspace_doc(workspace)
+    change(mut doc)
+    w.workspaces.put(move doc)
+}
+
+pub fn World.workspace_name(w: World, workspace: str) -> str {
+    let name = w.workspace_doc(workspace).name
+    if name.is_empty() { "Main" } else { name }
+}
+
+/// The workspaces in use, the first one first.
+pub fn World.workspace_ids(w: World) -> Vec<str> {
+    let out: Vec<str> = [""]
+    w.workspaces.rows.for_each({ id, x => if id != FIRST && !x.archived { out.push(id.clone()) } })
+    out
+}
+
+/// Whether work goes on there. Everything in an archived workspace waits.
+pub fn World.is_open(w: World, workspace: str) -> bool {
+    if workspace.is_empty() { return true }
+    match w.workspaces.find(workspace) { .Some(x) => !x.archived, .None => false }
+}
+
+/// The preferences of a workspace. A new one begins with those of the first. Who may enter and what tokens cost is the same
+/// everywhere and only in `World.setting`.
+pub fn World.setting_in(w: World, workspace: str) -> Settings {
+    let first = w.setting()
+    if workspace.is_empty() { return first }
+    w.settings.rows.get_cloned(workspace) ?? Settings { id: workspace.clone(), allowed: [], limits: [], prices: [], ..first }
+}
+
+// Who may enter.
+
+pub fn World.is_owner(w: World, user: str) -> bool { match w.users.find(user) { .Some(u) => u.owner, .None => false } }
+
+priv fn World.limit_of(w: World, email: str) -> Option<Vec<str>> {
+    for l in w.setting().limits { if l.email == email { return .Some(l.workspaces.clone()) } }
+    .None
+}
+
+/// Whether somebody may enter every workspace, also those that come later. Only they change what all workspaces share.
+pub fn World.in_all(w: World, user: str) -> bool {
+    match w.users.find(user) { .Some(u) => u.owner || w.limit_of(u.email).is_none(), .None => false }
+}
+
+pub fn World.may_enter(w: World, user: str, workspace: str) -> bool {
+    if !w.is_open(workspace) { return false }
+    let .Some(u) = w.users.find(user) else { return false }
+    if u.owner { return true }
+    match w.limit_of(u.email) { .Some(list) => list.contains(workspace), .None => true }
+}
+
+/// The workspace that a browser gets: the one it wants, or the first one that is open to the person.
+priv fn World.place_for(w: World, user: str, wanted: str) -> Option<str> {
+    if w.may_enter(user, wanted) { return .Some(wanted.clone()) }
+    for id in w.workspace_ids() { if w.may_enter(user, id) { return .Some(id.clone()) } }
+    .None
+}
+
+// What belongs where.
+
+priv fn World.workspace_of_thread(w: World, id: str) -> Option<str> { match w.threads.find(id) { .Some(t) => .Some(t.workspace.clone()), .None => .None } }
+pub fn World.workspace_of_bot(w: World, id: str) -> Option<str> { match w.bots.find(id) { .Some(b) => .Some(b.workspace.clone()), .None => .None } }
+priv fn World.workspace_of_mission(w: World, id: str) -> Option<str> { match w.missions.find(id) { .Some(m) => .Some(m.workspace.clone()), .None => .None } }
+
+priv fn World.workspace_of_project(w: World, id: str) -> Option<str> { match w.projects.find(id) { .Some(p) => .Some(p.workspace.clone()), .None => .None } }
+/// A file belongs to its thread. One for a thread that does not exist yet says it itself.
+priv fn World.workspace_of_file(w: World, id: str) -> Option<str> {
+    match w.files.find(id) { .Some(f) => .Some(w.workspace_of_thread(f.thread) ?? f.workspace.clone()), .None => .None }
+}
+priv fn World.workspace_of_hook(w: World, id: str) -> Option<str> { match w.hooks.find(id) { .Some(k) => .Some(k.workspace.clone()), .None => .None } }
+
+/// The workspace of the thing at an address, or nothing for a page that every workspace has.
+priv fn World.workspace_at(w: World, path: Vec<str>) -> Option<str> {
+    let id = path.get_cloned(1) ?? ""
+    let next = path.get_cloned(2) ?? ""
+    match path.get_cloned(0) ?? "" {
+        "t" | "changes" | "files" | "terminal" | "browser" | "attach" | "rooms" => w.workspace_of_thread(id)
+        "raw" | "put" | "shelf" => match id { "t" => w.workspace_of_thread(next), "b" => w.workspace_of_bot(next), "f" => w.workspace_of_file(next), _ => .None }
+        "b" => w.workspace_of_bot(id)
+        "p" => w.workspace_of_project(id)
+        "m" => if id == "playbooks" { match w.playbooks.find(next) { .Some(p) => .Some(p.workspace.clone()), .None => .None } } else { w.workspace_of_mission(id) }
+        "routines" => match w.routines.find(id) { .Some(r) => .Some(r.workspace.clone()), .None => .None }
+        "reviews" => match w.reviews.find(id) { .Some(r) => .Some(w.workspace_of_bot(r.bot) ?? ""), .None => .None }
+        "asks" => match w.asks.find(id) { .Some(a) => w.workspace_of_thread(a.thread), .None => .None }
+        "image" => w.workspace_of_file(id)
+        "page" => match w.items.find(id) { .Some(i) => w.workspace_of_thread(i.thread), .None => .None }
+        "settings" => {
+            let thing = path.get_cloned(3) ?? ""
+            match "$id/$next" {
+                "events/rule" => match w.rules.find(thing) { .Some(r) => .Some(r.workspace.clone()), .None => .None }
+                "events/hook" => w.workspace_of_hook(thing)
+                "events/wait" => match w.watches.find(thing) { .Some(x) => .Some(x.workspace.clone()), .None => .None }
+                "events/log" => match w.deliveries.find(thing) { .Some(d) => w.workspace_of_hook(d.hook), .None => .None }
+                _ => if id == "secrets" { match w.secrets.find(next) { .Some(x) => .Some(x.workspace.clone()), .None => .None } } else { .None }
+            }
+        }
+        _ => .None
+    }
+}
+
+/// Whether somebody may see the page at an address, such as "/t/th_1".
+pub fn World.may_see(w: World, user: str, address: str) -> bool {
+    let path: Vec<str> = []
+    for p in address.split("/") { if !p.is_empty() { path.push(p.clone()) } }
+    match w.workspace_at(path) { .Some(at) => w.may_enter(user, at), .None => true }
+}
+
+/// Puts a request into its workspace. `shown` is the one that the window shows which sends the request, so that two windows
+/// can show two. A page of something in another workspace switches the browser to it, but not when `early` says that nobody
+/// has opened it yet. False when the person may not see this.
+pub fn World.settle_workspace(mut w: World, mut q: Req, shown: str, page: bool, early: bool) -> bool needs { store.Db } {
+    let kept = match w.sessions.find(q.session) { .Some(s) => s.workspace.clone(), .None => "" }
+    match w.workspace_at(q.path) {
+        .Some(at) => {
+            if !w.may_enter(q.user, at) { return false }
+            q.workspace = at.clone()
+        }
+        .None => {
+            let .Some(at) = w.place_for(q.user, if shown.is_empty() { kept.clone() } else { workspace_id(shown) }) else { return false }
+            q.workspace = at.clone()
+        }
+    }
+    let first = q.at(0)
+    if page && !early && first != "image" && first != "page" && first != "raw" && q.workspace != kept {
+        let to = q.workspace.clone()
+        let _ = w.sessions.edit(q.session, { mut s => s.workspace = to.clone() })
+    }
+    true
+}
+
+/// Whether a bot, a project and a playbook of a form belong to the workspace of the page. Empty ones do.
+pub fn World.fits(w: World, q: Req, bot: str, project: str, playbook: str = "") -> bool {
+    if !bot.is_empty() && w.workspace_of_bot(bot) != .Some(q.workspace.clone()) { return false }
+    if !project.is_empty() { match w.projects.find(project) { .Some(p) => if p.workspace != q.workspace { return false }, .None => return false } }
+    if !playbook.is_empty() { match w.playbooks.find(playbook) { .Some(p) => if p.workspace != q.workspace { return false }, .None => return false } }
+    true
+}
+
+// Live updates.
+
+/// "side@ws_1" as the list and the workspace.
+priv fn split_shared(name: str) -> Option<(str, str)> {
+    let at = (try name.find("@")).ok()?
+    let head = name[0..at].clone()
+    for s in SHARED { if s.0 == head || s.1 == head { return .Some((head, name[at + 1..name.len()].clone())) } }
+    .None
+}
+
+/// The topic for a page of this workspace.
+pub fn topic_in(topic: str, workspace: str) -> str {
+    for s in SHARED { if s.0 == topic { return "$topic@$workspace" } }
+    topic.clone()
+}
+
+/// Marks a list in every workspace. False when the part is no such list.
+pub fn World.touch_shared(mut w: World, part: str) -> bool {
+    let known = false
+    for s in SHARED { if s.1 == part { known = true } }
+    if !known { return false }
+    for id in w.workspace_ids() { let _ = w.dirty.insert("$part@$id") }
+    true
+}
+
+pub fn shared_part_of(topic: str) -> Option<str> {
+    let (head, workspace) = split_shared(topic)?
+    for s in SHARED { if s.0 == head { return .Some("${s.1}@$workspace") } }
+    .None
+}
+
+pub fn World.draw_shared(w: World, part: str) -> Option<Drawn> needs { std.sys.Clock } {
+    let (kind, at) = split_shared(part)?
+    let topic = ""
+    for s in SHARED { if s.1 == kind { topic = "${s.0}@$at" } }
+    let html = match kind {
+        "side" => w.draw_side(at), "asklist" => w.draw_asklist(at), "secretlist" => w.draw_secrets(at), "routinelist" => w.draw_routinelist(at)
+        "reviewlist" => w.draw_reviewlist(at), "missions" => w.draw_missions(at), "bots" => w.draw_bots(at), "accounts" => w.draw_accounts(at)
+        _ => return .None
+    }
+    .Some(Drawn { topic, html })
+}
+
+/// The topics of a live connection that somebody may listen to.
+pub fn World.heard_by(w: World, user: str, topics: Vec<str>) -> Vec<str> { topics.filter { t => w.may_hear(user, t) } }
+
+/// Whether somebody may listen to a topic. What is not known here is refused, so a new kind of topic needs a line.
+pub fn World.may_hear(w: World, user: str, topic: str) -> bool {
+    if split_shared(topic) is .Some(s) { return w.may_enter(user, s.1) }
+    let (kind, rest) = split_part(topic)
+    let (id, more) = split_part(rest)
+    let at: Option<str> = match kind {
+        // These belong to one person.
+        "screen" | "mine" => return id == sha256(user)
+        "devices" => return id == person_key(user)
+        "fleet" => return true
+        // These name the workspace itself.
+        "events" | "models" => .Some(id.clone())
+        "activity" => {
+            let words = rest.split("/")
+            if words.get_cloned(1) != .Some(person_key(user)) { return false }
+            words.get_cloned(0)
+        }
+        "around" => match id {
+            "home" => .Some(more.clone()), "bot" => w.workspace_of_bot(more), "project" => w.workspace_of_project(more)
+            "mission" => w.workspace_of_mission(more), "thread" => w.workspace_of_thread(more), _ => .None
+        }
+        "thread" | "browser" | "room" | "roomset" => w.workspace_of_thread(id)
+        "routine" => match w.routines.find(id) { .Some(r) => .Some(r.workspace.clone()), .None => .None }
+        "review" => match w.reviews.find(id) { .Some(r) => .Some(w.workspace_of_bot(r.bot) ?? ""), .None => .None }
+        "mtask" => match w.tasks.find(id) { .Some(t) => w.workspace_of_mission(t.mission), .None => .None }
+        "mhead" | "mmap" | "mlist" | "mtime" | "mthreads" => w.workspace_of_mission(id)
+        _ => if kind == "bot" || kind.starts_with("bot-") { w.workspace_of_bot(id) } else { .None }
+    }
+    match at { .Some(workspace) => w.may_enter(user, workspace), .None => false }
+}
+
+// The switcher.
+
+/// The switcher on top of the menu. The menu is drawn for everybody in a workspace, and not everybody may enter the same
+/// ones, so `noe.js` fetches the list for the person who opens it.
+pub fn World.side_workspace(w: World, mut h: http.HtmlBuf, workspace: str) {
+    kit.open(mut h, "button", [
+        ("type", "button"), ("class", "item workspace-switch"), ("data-c", "side.workspace"), ("popovertarget", "workspace-menu"),
+        ("title", "Switch workspace"),
+    ])
+    kit.elem(mut h, "span", [("class", "workspace-mark"), ("aria-hidden", "true")], workspace_letter(w.workspace_name(workspace)))
+    kit.elem(mut h, "span", [("class", "name grow")], w.workspace_name(workspace))
+    kit.icon(mut h, "down")
+    kit.close(mut h, "button")
+    kit.open(mut h, "div", [("id", "workspace-menu"), ("popover", "auto"), ("class", "menu"), ("role", "menu")])
+    h.raw("<div id=\"workspace-list\" data-ignore-morph></div>")
+    kit.end(mut h)
+}
+
+priv fn workspace_letter(name: str) -> str {
+    let end: u64 = 1
+    while end < name.len() && !name.is_char_boundary(end) { end += 1 }
+    name[0..std.num.min(end, name.len())].clone()
+}
+
+priv fn World.workspace_list(w: World, q: Req) -> str {
+    let h = http.HtmlBuf.new()
+    // The menu can be drawn again while this is open.
+    kit.open(mut h, "div", [("id", "workspace-list"), ("data-ignore-morph", "")])
+    for id in w.workspace_ids() {
+        if !w.may_enter(q.user, id) { continue }
+        kit.button(mut h, "workspace.open", w.workspace_name(id), if id == q.workspace { "check" } else { "" }, .Item, .Post("/settings/workspaces/${workspace_key(id)}/open"))
+    }
+    kit.button(mut h, "workspace.manage", "Manage workspaces", "gear", .Item, .Go("/settings/workspaces"))
+    kit.end(mut h)
+    h.finish().into_str()
+}
+
+// The page.
+
+@derive(kit.Form)
+pub struct WorkspaceForm { @kit.Form(required: true, hint: "It has its own accounts, projects, bots, threads and secrets.") pub name: str = "" }
+
+pub fn World.workspaces_page(w: World, q: Req) -> Page {
+    let h = http.HtmlBuf.new()
+    let all = w.in_all(q.user)
+    bar(mut h, "Settings")
+    if all { kit.button(mut h, "workspaces.new", "New workspace", "plus", .Plain, .Show("new-workspace")) }
+    kit.end(mut h)
+    h.raw("<div class=\"scroll\"><div class=\"wrap work\">")
+    settings_tabs(mut h, "Workspaces")
+    kit.say(mut h, "muted", "Nothing in one workspace is visible in another. Servers and the list of people are shared.")
+    for id in w.workspace_ids() {
+        if !w.may_enter(q.user, id) { continue }
+        let key = workspace_key(id)
+        kit.card(mut h, "", "")
+        post_form(mut h, "/settings/workspaces/$key/rename")
+        kit.div(mut h, "line")
+        kit.open(mut h, "input", [("name", "name"), ("required", ""), ("maxlength", "60"), ("data-c", "workspaces.name"), ("aria-label", "Name"), ("value", w.workspace_name(id)), ("class", "grow")])
+        if all { kit.button(mut h, "workspaces.rename", "Rename", "", .Plain, .Submit) }
+        kit.end(mut h)
+        h.raw("</form>")
+        kit.div(mut h, "line")
+        let (bots, projects): (u64, u64) = (0, 0)
+        w.bots.rows.for_each({ _, b => if b.workspace == id && !b.archived { bots += 1 } })
+        w.projects.rows.for_each({ _, p => if p.workspace == id && !p.archived { projects += 1 } })
+        kit.elem(mut h, "span", [("class", "muted small grow")], "$bots ${if bots == 1 { "bot" } else { "bots" }}, $projects ${if projects == 1 { "project" } else { "projects" }}")
+        if id == q.workspace { kit.badge(mut h, .Good, "Open now") } else { kit.button(mut h, "workspaces.open", "Open", "", .Plain, .Post("/settings/workspaces/$key/open")) }
+        if all && !id.is_empty() { kit.button(mut h, "workspaces.archive", "Archive", "", .Danger, .Sure { url: "/settings/workspaces/$key/archive", question: "Archive ${w.workspace_name(id)}? Its running work stops and its routines wait. Nothing is deleted." }) }
+        kit.end(mut h)
+        kit.end(mut h)
+    }
+    if all {
+        let away: Vec<Workspace> = []
+        w.workspaces.rows.for_each({ _, x => if x.archived { away.push(x.clone()) } })
+        if !away.is_empty() {
+            kit.elem(mut h, "h3", [], "Archived")
+            kit.div(mut h, "list")
+            for x in away {
+                kit.div(mut h, "")
+                kit.elem(mut h, "span", [("class", "grow muted")], x.name)
+                kit.button(mut h, "workspaces.restore", "Use again", "undo", .Plain, .Post("/settings/workspaces/${x.id}/restore"))
+                kit.end(mut h)
+            }
+            kit.end(mut h)
+        }
+    }
+    kit.end(mut h)
+    kit.end(mut h)
+    if all {
+        kit.dialog(mut h, "new-workspace", "New workspace")
+        kit.form(mut h, "workspace-new", "/settings/workspaces/add", WorkspaceForm {}, "Create workspace")
+        kit.end(mut h)
+    }
+    Page { title: "Workspaces", main: h.finish() }
+}
+
+/// `/settings/workspaces/...` and `/settings/places`.
+pub fn World.workspaces_act(mut w: World, q: Req) -> Reply needs { Change } {
+    if q.at(1) == "places" { return w.save_places(q) }
+    let key = q.at(2)
+    if key == "menu" { return .Draw(w.workspace_list(q)) }
+    let id = workspace_id(key)
+    if q.at(3) == "open" {
+        if !w.may_enter(q.user, id) { return .Missing }
+        let _ = w.sessions.edit(q.session, { mut s => s.workspace = id.clone() })
+        return .Leave("/")
+    }
+    if !w.in_all(q.user) { return .Say("Only people who may enter every workspace can change them.") }
+    if key == "add" {
+        let form = try { WorkspaceForm.read(q.sent)? } catch { kit.Wrong { message, .. } => return .Wrong { form: "workspace-new", message } }
+        let new = new_id("ws")
+        w.workspaces.put(Workspace { id: new.clone(), name: short(form.name.trim(), 60), created: now() })
+        w.give_pools()
+        let _ = w.sessions.edit(q.session, { mut s => s.workspace = new.clone() })
+        return .Leave("/settings/accounts")
+    }
+    if key != FIRST && !w.workspaces.has(id) { return .Missing }
+    match q.at(3) {
+        "rename" => {
+            let name = short(q.field("name").trim(), 60)
+            if name.is_empty() { return .Say("A workspace needs a name.") }
+            w.edit_workspace(id, { mut x => x.name = name.clone() })
+        }
+        "archive" | "restore" => {
+            // Everything older than workspaces is in the first one, and somebody always needs a place to go.
+            if id.is_empty() { return .Say("The first workspace stays.") }
+            let away = q.at(3) == "archive"
+            w.edit_workspace(id, { mut x => x.archived = away })
+            if away {
+                let running: Vec<str> = []
+                w.threads.rows.for_each({ t, x => if x.workspace == id && !x.turn.is_empty() { running.push(t.clone()) } })
+                for t in running { w.stop(t) }
+            } else { w.dispatch() }
+        }
+        _ => return .Missing
+    }
+    w.touch("side")
+    .Go("/settings/workspaces")
+}
+
+// People.
+
+/// Which workspaces a person on the list may enter. Nothing while there is only one.
+pub fn World.person_places(w: World, mut h: http.HtmlBuf, email: str) {
+    let ids = w.workspace_ids()
+    if ids.len() < 2 { return }
+    let limit = w.limit_of(email)
+    post_form(mut h, "/settings/places")
+    hidden(mut h, "email", email)
+    kit.div(mut h, "line places")
+    place_box(mut h, "all", "All workspaces", limit.is_none())
+    for id in ids { place_box(mut h, workspace_key(id), w.workspace_name(id), match limit { .Some(list) => list.contains(id), .None => false }) }
+    kit.button(mut h, "places.save", "Save", "", .Plain, .Submit)
+    h.raw("</div></form>")
+}
+
+priv fn place_box(mut h: http.HtmlBuf, value: str, name: str, on: bool) {
+    kit.open(mut h, "label", [("class", "place")])
+    let attrs: Vec<(str, str)> = [("type", "checkbox"), ("name", "place"), ("value", value.clone()), ("data-c", "places.box")]
+    if on { attrs.push(("checked", "")) }
+    kit.open(mut h, "input", attrs)
+    kit.elem(mut h, "span", [], name)
+    kit.close(mut h, "label")
+}
+
+priv fn World.save_places(mut w: World, q: Req) -> Reply needs { Change } {
+    if !w.is_owner(q.user) { return .Say("Only the owner can change who may enter.") }
+    let email = email_key(q.field("email"))
+    let s = w.setting()
+    if !s.allowed.contains(email) { return .Missing }
+    let all = false
+    let chosen: Vec<str> = []
+    for f in q.sent {
+        if f.0 != "place" { continue }
+        if f.1 == "all" { all = true } else if f.1 == FIRST || w.workspaces.has(f.1) { chosen.push(workspace_id(f.1)) }
+    }
+    if !all && chosen.is_empty() { return .Say("Choose at least one workspace, or remove the person.") }
+    s.limits = s.limits.filter { l => l.email != email }
+    if !all { s.limits.push(Limit { email, workspaces: chosen }) }
+    w.settings.put(move s)
+    .Say("Saved.")
+}

@@ -1,10 +1,10 @@
 /// A keyboard search across the workspace.
 namespace brain
 
-pub fn World.palette(w: World, mut h: http.HtmlBuf) {
+pub fn World.palette(w: World, mut h: http.HtmlBuf, workspace: str) {
     kit.dialog(mut h, "palette", "Find or open")
     kit.open(mut h, "input", [("type", "search"), ("data-c", "palette.search"), ("autocomplete", "off"), ("placeholder", "Threads, bots, projects and missions")])
-    h.safe(w.matches_for("", ""))
+    h.safe(w.matches_for(workspace, ""))
     kit.end(mut h)
 }
 
@@ -14,7 +14,8 @@ pub fn World.matches_for(w: World, workspace: str, query: str) -> http.SafeHtml 
     let term = plain_text(query.trim())
     for link in [
         ("New thread", "/"), ("Search", "/search"), ("Questions", "/asks"), ("Activity", "/activity"), ("Threads", "/t"), ("Bots", "/b"), ("Rooms", "/rooms"),
-        ("Projects", "/p"), ("Missions", "/m"), ("Settings", "/settings"), ("Servers", "/settings/servers"), ("Models", "/settings/models"),
+        ("Projects", "/p"), ("Missions", "/m"), ("Settings", "/settings"), ("Accounts", "/settings/accounts"), ("Workspaces", "/settings/workspaces"),
+        ("Servers", "/settings/servers"), ("Models", "/settings/models"),
         ("Tools", "/settings/tools"), ("Skills", "/settings/skills"),
         ("Routines", "/settings/routines"), ("Events", "/settings/events"), ("Notifications", "/settings/notifications"),
     ] {
@@ -23,20 +24,20 @@ pub fn World.matches_for(w: World, workspace: str, query: str) -> http.SafeHtml 
     w.palette_models(mut h, workspace, term)
     let hits: u64 = 0
     w.threads.rows.for_each({ _, t =>
-        if hits < 12 && t.room.is_empty() && plain_text(t.title).contains(term) {
+        if hits < 12 && t.workspace == workspace && t.room.is_empty() && plain_text(t.title).contains(term) {
             let room = w.is_room(t.id)
             kit.button(mut h, if room { "palette.room" } else { "palette.thread" }, if room { "Room · ${t.title}" } else { t.title.clone() }, "", .Item, .Go("/t/${t.id}"))
             hits += 1
         }
     })
     for b in w.bots.rows.values() {
-        if !b.archived && plain_text(b.name).contains(term) { kit.button(mut h, "palette.bot", "Bot · ${b.name}", "", .Item, .Go("/b/${b.id}")) }
+        if !b.archived && b.workspace == workspace && plain_text(b.name).contains(term) { kit.button(mut h, "palette.bot", "Bot · ${b.name}", "", .Item, .Go("/b/${b.id}")) }
     }
     for p in w.projects.rows.values() {
-        if !p.archived && plain_text(p.name).contains(term) { kit.button(mut h, "palette.project", "Project · ${p.name}", "", .Item, .Go("/p/${p.id}")) }
+        if !p.archived && p.workspace == workspace && plain_text(p.name).contains(term) { kit.button(mut h, "palette.project", "Project · ${p.name}", "", .Item, .Go("/p/${p.id}")) }
     }
     for m in w.missions.rows.values() {
-        if plain_text(m.title).contains(term) { kit.button(mut h, "palette.mission", "Mission · ${m.title}", "", .Item, .Go("/m/${m.id}")) }
+        if m.workspace == workspace && plain_text(m.title).contains(term) { kit.button(mut h, "palette.mission", "Mission · ${m.title}", "", .Item, .Go("/m/${m.id}")) }
     }
     w.palette_hits(mut h, query, workspace)
     kit.end(mut h)

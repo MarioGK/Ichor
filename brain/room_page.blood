@@ -211,8 +211,9 @@ priv fn room_form(mut h: http.HtmlBuf, url: str) {
 }
 
 /// What the composer offers after an @. `rooms.js` shows those that fit.
-pub fn World.mention_bots(w: World, mut h: http.HtmlBuf, thread: str, project: str) {
-    let workspace = ""
+pub fn World.mention_bots(w: World, mut h: http.HtmlBuf, thread: str, project: str, shown: str) {
+    // On Home there is neither a thread nor a project yet.
+    let workspace = shown.clone()
     if w.projects.find(project) is .Some(p) { workspace = p.workspace.clone() }
     let own = ""
     if w.threads.find(thread) is .Some(t) {

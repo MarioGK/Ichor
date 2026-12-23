@@ -41,6 +41,8 @@ pub enum Reply {
     Done,
     /// Opens another page.
     Go(str),
+    /// Opens another page as a whole, with the menu of the workspace that it is in.
+    Leave(str),
     /// Shows a short message.
     Say(str),
     /// Replaces the elements with the same ids.
@@ -57,6 +59,8 @@ pub struct Drawn { pub topic: str, pub html: http.SafeHtml }
 
 pub fn World.page(w: World, q: Req) -> Option<Page> needs { std.sys.Clock } {
     if w.care_page(q) is .Some(p) { return .Some(p) }
+    if q.at(0) == "settings" && q.at(1) == "accounts" { return .Some(w.accounts_page(q)) }
+    if q.at(0) == "settings" && q.at(1) == "workspaces" { return .Some(w.workspaces_page(q)) }
     if w.notify_page(q) is .Some(p) { return .Some(p) }
     if w.events_page(q) is .Some(p) { return .Some(p) }
     if w.connection_pages(q) is .Some(p) { return .Some(p) }
@@ -66,8 +70,8 @@ pub fn World.page(w: World, q: Req) -> Option<Page> needs { std.sys.Clock } {
         "m" => w.mission_page(q)
         "p" => w.project_page(q)
         "search" => .Some(w.search_page(q))
-        "settings" if q.at(1) == "files" => .Some(w.file_settings_page())
-        "settings" if q.at(1) == "threads" => .Some(w.thread_settings())
+        "settings" if q.at(1) == "files" => .Some(w.file_settings_page(q))
+        "settings" if q.at(1) == "threads" => .Some(w.thread_settings(q))
         "settings" => w.settings_page(q)
         "fleet" => if q.at(2) == "login" { w.login_page(q) } else { .Some(w.fleet_page(q)) }
         "b" => w.bot_page(q)
@@ -78,6 +82,8 @@ pub fn World.page(w: World, q: Req) -> Option<Page> needs { std.sys.Clock } {
 
 pub fn World.act(mut w: World, q: Req) -> Reply needs { Change } {
     if w.care_act(q) is .Some(r) { return r }
+    if q.at(0) == "settings" && q.at(1) == "accounts" { return w.accounts_act(q) }
+    if q.at(0) == "settings" && (q.at(1) == "workspaces" || q.at(1) == "places") { return w.workspaces_act(q) }
     if w.notify_act(q) is .Some(r) { return r }
     if w.events_act(q) is .Some(r) { return r }
     if w.connection_acts(q) is .Some(r) { return r }
@@ -103,10 +109,11 @@ pub fn World.act(mut w: World, q: Req) -> Reply needs { Change } {
 }
 
 pub fn World.draw(w: World, part: str) -> Option<Drawn> needs { std.sys.Clock } {
+    if w.draw_shared(part) is .Some(d) { return .Some(d) }
     let cut = part.find(":") ?? part.len()
     let kind = part[0..cut].clone()
     let id = if cut < part.len() { part[cut + 1..part.len()].clone() } else { "" }
-    if kind == "bot" || kind == "bots" || kind.starts_with("bot-") { return w.draw_bot_part(kind, id) }
+    if kind == "bot" || kind.starts_with("bot-") { return w.draw_bot_part(kind, id) }
     if w.care_draw(kind, id) is .Some(d) { return .Some(d) }
     if w.notify_draw(kind, id) is .Some(d) { return .Some(d) }
     if kind == "around" { return .Some(Drawn { topic: part.clone(), html: w.draw_around(id) }) }
@@ -117,8 +124,8 @@ pub fn World.draw(w: World, part: str) -> Option<Drawn> needs { std.sys.Clock } 
         "file" => w.draw_file(part)
         "browser" => w.draw_browser(id)
         "login" => w.draw_login_part(id)
+        "signin" => w.draw_sign_in_part(id)
         "models" => w.draw_models_part(id)
-        "side" => .Some(Drawn { topic: "side", html: w.draw_side() })
         "fleet" => .Some(Drawn { topic: "fleet", html: w.draw_fleet() })
         "room" | "roomset" => w.draw_room_part(kind, id)
         "head" | "queue" | "turns" | "turn" | "item" => w.draw_thread_part(kind, id)
@@ -128,10 +135,11 @@ pub fn World.draw(w: World, part: str) -> Option<Drawn> needs { std.sys.Clock } 
 
 /// The parts to draw when a page starts to listen to a topic, so that nothing is missed between loading and listening.
 pub fn World.parts_of(w: World, topic: str) -> Vec<str> {
+    if shared_part_of(topic) is .Some(part) { return [part.clone()] }
     if topic.starts_with("events:") { return events_parts(topic) }
-    if topic == "side" || topic == "fleet" || topic.starts_with("around:") { return [topic.clone()] }
-    if topic.starts_with("activity:") || topic.starts_with("devices:") || is_connection_topic(topic) { return [topic.clone()] }
-    if topic == "bots" || topic.starts_with("bot:") || topic.starts_with("bot-") { return [topic.clone()] }
+    if topic.starts_with("mine:") { return ["signin:${split_part(split_part(topic).1).1}"] }
+    if topic == "fleet" || topic.starts_with("around:") || topic.starts_with("activity:") || topic.starts_with("devices:") || is_connection_topic(topic) { return [topic.clone()] }
+    if topic.starts_with("bot:") || topic.starts_with("bot-") { return [topic.clone()] }
     if topic.starts_with("thread:") {
         let id = topic[7..topic.len()].clone()
         let parts = w.care_parts(topic)

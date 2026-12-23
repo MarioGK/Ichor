@@ -494,7 +494,7 @@ pub fn World.touch_connection(mut w: World, id: str) {
 priv fn World.keep_connection_secrets(mut w: World, c: Connection, vault: Vec<ConnectionVault>) needs { Change } {
     for v in vault {
         if v.server != c.name { continue }
-        let id = match w.secret_of(v.name, c.id) { .Some(s) => s.id.clone(), .None => new_id("se") }
+        let id = match w.secret_of(v.name, c.id, c.workspace) { .Some(s) => s.id.clone(), .None => new_id("se") }
         w.secrets.put(Secret { id: id.clone(), workspace: c.workspace.clone(), name: v.name.clone(), hint: "For the MCP server ${c.name}", value: v.sealed.clone(), bot: c.id.clone(), at: now() })
         w.hold(id, v.name, v.value)
     }

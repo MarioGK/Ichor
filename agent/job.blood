@@ -14,6 +14,9 @@ pub struct Job {
     pub tools: Vec<str> = [],
     /// Folder with the skills of the turn in `skill_place(provider)`, outside of every repository. Empty without any.
     pub skills: str = "",
+    /// Where requests to models go when the turn uses the accounts of Noe, and the folder of Antigravity for them.
+    pub models: str = "",
+    pub google: str = "",
 }
 
 /// What reaches a turn while it runs. `order` is answered when the model has the text.

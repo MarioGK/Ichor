@@ -8,7 +8,8 @@ How Noe is built. What it does is in [the plan](plan.md). How it gets onto the s
 |---|---|---|---|
 | `noe-brain` | beta, in a container | pages, sign-in, placement, live updates, routines, missions | run models, commands or file edits |
 | `noe-agent` as a bot server | beta, in another container | bot turns, bot repositories | worker turns |
-| `noe-agent` as a worker | delta, gamma | worker turns, project clones, worktrees, terminals | bot turns |
+| `noe-accounts` | beta, in a third container | keeps the sign-ins of Claude, Codex and Antigravity and passes requests on to them | know what a turn is about |
+| `noe-agent` as a worker | delta, gamma, Agent 37 | worker turns, project clones, worktrees, terminals | bot turns |
 
 The brain has no code that starts a provider CLI. The brain decides what a server runs: it knows each server by its token.
 
@@ -126,6 +127,19 @@ Three hands write there, and they never write at the same time:
 ## A message for a running turn
 
 The agent hands it to the program of the provider and answers when the model has it. Claude Code repeats the message, Codex and Antigravity answer the request, and OpenCode runs as a private server that takes it before the next step of the model. When the turn ends first, the agent says so. After a turn that ended by itself, the message starts the next one. After a turn that a person stopped, it goes along with the next message.
+## Workspaces
+
+Every project, bot, thread, secret, routine, mission and playbook has a `workspace`. The first one is empty. Each request is
+put into a workspace before anything else looks at it (`World.settle_workspace`): that of the thing in the address, or the one
+that the page says it shows. Whoever may not enter it gets the same answer as for something that does not exist.
+
+Lists that every workspace has for itself, such as the menu, have topics and parts with `@` and the workspace at the end.
+`World.touch("side")` draws all of them. A new list joins in `SHARED` in `brain/workspaces.blood`. Every other topic needs a line in
+`World.may_hear`, and every address with the id of a thing one in `World.workspace_at`: a topic that is not known there is refused.
+
+What a server can run for a workspace is `World.offers_on`: its accounts in Noe, then the sign-in of the server itself, which
+belongs to the first workspace unless the owner allows it elsewhere. Everything that chooses a server or a model asks there.
+A terminal is a shell of the server, so programs in it use the sign-in of the server.
 
 ## Models
 
@@ -248,6 +262,7 @@ Every address needs a session, the token of a server or the token of a running t
 | any page | the sign-in page, with status 401 |
 | `/auth/login`, `/auth/callback` | the two steps of signing in |
 | `/web/<name>` | styles, scripts, icons, the manifest and the service worker, which are the same for everybody |
+| `/model/v1/...` | what a model answers, for the token of a running turn. See [deploy.md](deploy.md#accounts) |
 | `/_noe/livez`, `/_noe/readyz`, `/_noe/version` | `ok`, and the commit that runs, for the deployment |
 | `/hook/<id>` | `Taken.`, after the signature or token of that webhook was checked |
 

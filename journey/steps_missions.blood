@@ -52,14 +52,14 @@ pub fn missions_steps(mut b: Browser, mut w: World) needs { Drive } fails { Faul
 // Without a model
 
 priv fn hold_servers(mut b: Browser) needs { Drive } fails { Fault } {
-    open_settings(mut b, "accounts-and-servers", "/settings/servers")?
+    open_settings(mut b, "servers", "/settings/servers")?
     await_model(mut b, "both servers to connect", "document.querySelector('#fleet') && !__journey.text('#fleet').includes('Never connected')")?
     b.pick("fleet.pause", "Pause", .Text("Resume"))?
     b.pick("fleet.pause", "Pause", .Gone("Pause"))?
 }
 
 priv fn release_servers(mut b: Browser) needs { Drive } fails { Fault } {
-    open_settings(mut b, "accounts-and-servers", "/settings/servers")?
+    open_settings(mut b, "servers", "/settings/servers")?
     b.pick("fleet.pause", "Resume", .Text("Pause"))?
     b.pick("fleet.pause", "Resume", .Gone("Resume"))?
 }

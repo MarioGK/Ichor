@@ -22,7 +22,8 @@ priv fn World.welcome(mut w: World, q: Req) -> Result<Welcome, str> needs { Chan
     for f in list { if f.size > wire.ATTACH_BYTES { return .Err("${f.name} is larger than 50 MB.") } }
     w.forget_abandoned()
     let thread = q.at(1)
-    let wanted = Thread { id: "", bot: q.field("bot"), project: q.field("project"), provider: w.setting().provider }
+    let wanted = Thread { id: "", bot: q.field("bot"), project: q.field("project"), workspace: q.workspace.clone(), provider: w.default_model(q.workspace).0 }
+    if thread == "new" && !w.fits(q, wanted.bot, wanted.project) { return .Err("Choose a bot and a project of this workspace.") }
     if thread == "new" {
         thread = q.field("thread")
         // The rest of files whose sending was interrupted go to the same place.
@@ -43,7 +44,7 @@ priv fn World.welcome(mut w: World, q: Req) -> Result<Welcome, str> needs { Chan
     let out = Welcome { thread: thread.clone() }
     for f in list {
         let id = new_id("fi")
-        w.files.put(File { id: id.clone(), name: clean_name(f.name), mime: short(f.mime, 100), at: now(), thread: thread.clone(), host: host.clone(), size: f.size })
+        w.files.put(File { id: id.clone(), workspace: q.workspace.clone(), name: clean_name(f.name), mime: short(f.mime, 100), at: now(), thread: thread.clone(), host: host.clone(), size: f.size })
         out.ids.push(id)
     }
     .Ok(out)
@@ -102,7 +103,7 @@ pub fn World.take_files(w: World, q: Req, thread: str) -> Result<Vec<File>, str>
     for p in q.sent {
         if p.0 != "file" { continue }
         let .Some(f) = w.files.rows.get_cloned(p.1) else { return .Err("An attached file is gone. Attach it again.") }
-        if !f.ready || f.sent || (!thread.is_empty() && f.thread != thread) || (!out.is_empty() && f.thread != out[0].thread) { return .Err("${f.name} did not arrive. Attach it again.") }
+        if f.workspace != q.workspace || !f.ready || f.sent || (!thread.is_empty() && f.thread != thread) || (!out.is_empty() && f.thread != out[0].thread) { return .Err("${f.name} did not arrive. Attach it again.") }
         out.push(f)
     }
     if out.len() > wire.ATTACH_FILES { return .Err("Attach up to ${wire.ATTACH_FILES} files.") }

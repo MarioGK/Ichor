@@ -123,11 +123,12 @@ pub fn World.dispatch(mut w: World) needs { Change } {
         if w.is_homeless(turn.thread) { w.move_thread(turn.thread) }
         let .Some(t) = w.threads.rows.get_cloned(turn.thread) else { continue }
         if w.bots.find(t.bot) is .Some(b) { if b.paused && t.agent.is_empty() { continue } }
+        if !w.is_open(t.workspace) { continue }
         let .Some(host) = w.pick_host(t) else { continue }
         // Pinned folders and mission workers also respect a server pause.
         let .Some(server) = w.hosts.find(host) else { continue }
         if server.paused || w.is_full(host) { continue }
-        if w.preparing(t, host) { continue }
+        if !w.has_account(t, host) || w.preparing(t, host) { continue }
         w.send_turn(turn, t, host)
     }
 }
@@ -135,7 +136,10 @@ pub fn World.dispatch(mut w: World) needs { Change } {
 /// The server for a thread. A folder stays where it is. A new one goes to the worker with the most room.
 pub fn World.pick_host(w: World, t: Thread) -> Option<str> needs { std.sys.Clock } {
     if !t.host.is_empty() {
-        return if w.online(t.host) { .Some(t.host.clone()) } else { .None }
+        if !w.online(t.host) { return .None }
+        // The first workspace also asks a server that seems signed out: its program knows better, and says what is wrong.
+        if !t.workspace.is_empty() { if w.hosts.find(t.host) is .Some(h) { if !w.offers_provider(h, t.workspace, t.provider) { return .None } } }
+        return .Some(t.host.clone())
     }
     if w.mission_host(t) is .Some(h) { return if w.online(h) { .Some(h) } else { .None } }
     let role: wire.Role = if t.agent.is_empty() && !t.bot.is_empty() { .Bots } else { .Workers }
@@ -143,9 +147,7 @@ pub fn World.pick_host(w: World, t: Thread) -> Option<str> needs { std.sys.Clock
     let best_room: u64 = 0
     for h in w.hosts.rows.values() {
         if h.role != role || h.paused || !w.online(h.id) || w.is_full(h.id) { continue }
-        let can = false
-        for o in h.offers { if o.provider == t.provider && o.signed_in { can = true } }
-        if !can { continue }
+        if !w.offers_provider(h, t.workspace, t.provider) { continue }
         let load = w.loads.get_cloned(h.id) ?? wire.Load { cpu: 0, memory: 0, memory_total: 1, disk_free: 0, turns: 0 }
         if h.limit > 0 && load.turns >= h.limit { continue }
         // Free memory in percent, less when the processors are busy or turns run there.
@@ -169,9 +171,12 @@ priv fn World.send_turn(mut w: World, turn: Turn, t: Thread, host: str) needs { 
     let recall = w.recall_for(t, turn, host, message)
     let hide = if place is .Bot { .. } { w.vault_pairs() } else { [] }
     let commit = if place is .Bot { .. } { "${t.title}\n\nThread: ${t.id}\nTurn: ${turn.id}" } else { "" }
+    let gate = w.goes_through(host, t.workspace, t.provider)
+    let google = if gate && t.provider == .Antigravity { w.google_for(t.workspace) } else { Option<PoolAccount>.None }
+    let (account, sign_in): (str, str) = match google { .Some(a) => (a.name.clone(), a.sign_in.clone()), .None => ("", "") }
     let _ = w.order(host, .Turn { turn: wire.Turn {
         id: turn.id.clone(), thread: t.id.clone(), place, provider: t.provider, model: t.model.clone(), effort: t.effort.clone(),
-        account: t.workspace.clone(), prompt: "${recall.before}${message.text}", system: w.system_for(t),
+        account: t.workspace.clone(), gate, sign_in, prompt: "${recall.before}${message.text}", system: w.system_for(t),
         session: recall.session.clone(), fork: recall.fork.clone(), mark: recall.mark.clone(), token: token.clone(),
         secrets: w.secrets_for(t), images, files, commit, hide, site: w.origin.clone(), skills: w.skills_for(t),
     } })
@@ -179,6 +184,7 @@ priv fn World.send_turn(mut w: World, turn: Turn, t: Thread, host: str) needs { 
         x.state = .Sent
         x.host = host.clone()
         x.token = sha256(token)
+        x.account = account.clone()
         x.epoch = t.epoch
     })
     let _ = w.threads.edit(t.id, { mut x =>
@@ -202,7 +208,8 @@ pub fn World.place_of(w: World, t: Thread, branch: str) -> wire.Place {
         }
     }
     if w.projects.find(t.project) is .Some(p) {
-        return .Project { project: p.id.clone(), thread: t.id.clone(), url: p.url.clone(), base: p.base.clone(), branch: branch.clone() }
+        // Files and changes can be looked at before the first turn gave the thread its branch.
+        return .Project { project: p.id.clone(), thread: t.id.clone(), url: p.url.clone(), base: p.base.clone(), branch: if branch.is_empty() { "noe/${t.id}" } else { branch.clone() } }
     }
     .Scratch { thread: if t.folder.is_empty() { t.id.clone() } else { t.folder.clone() } }
 }
@@ -359,7 +366,7 @@ pub fn World.end_turn(mut w: World, id: str, end: wire.End) needs { Change } {
     w.touch("turn:$id")
     w.after_turn(turn.thread, id)
     if retry {
-        w.retry_later(turn.thread, id, end.retry_at * 1000)
+        w.retry_later(turn.thread, id, w.next_try(turn, end.retry_at * 1000))
         return
     }
     if next is .Some(q) { w.start_turn(turn.thread, q.author, q.from, q.text, q.files) }
@@ -405,6 +412,7 @@ pub fn World.on_hello(mut w: World, host: str, hello: wire.Hello) needs { Change
         h.version = hello.version.clone()
         h.system = hello.system.clone()
         h.offers = hello.providers.clone()
+        h.gate = hello.gate
         h.seen = now()
     })
     let lost: Vec<str> = []
@@ -423,6 +431,7 @@ pub fn World.on_hello(mut w: World, host: str, hello: wire.Hello) needs { Change
     }
     w.touch("side")
     w.touch("fleet")
+    w.touch("accounts")
     w.touch_models()
     w.dispatch()
 }

@@ -20,6 +20,22 @@ for name in node claude codex agy opencode; do
     real=$(mise which "$name" 2>/dev/null || command -v "$name" || true)
     if [[ -n $real ]]; then ln -sfn "$(readlink -f "$real")" "$tools/$name"; else rm -f "$tools/$name"; fi
 done
+# The program that keeps the accounts, the same version as in deploy/Containerfile. Without it their steps are reported
+# as missing.
+case "$(uname -sm)" in
+    'Linux x86_64') proxy=linux_amd64 sum=10073e56f0b3daf96fb91ebdd8ff441958c58a885e0700606eb1ded12b4a4c8a ;;
+    'Linux aarch64') proxy=linux_aarch64 sum=1fb18f0228e9b2f151e21e3e1b07277a6f1577a819d084fb258e816575fbe4b8 ;;
+    *) proxy='' ;;
+esac
+cache="${XDG_CACHE_HOME:-$HOME/.cache}/noe/cli-proxy-api-8.1.37"
+if [[ -n $proxy && ! -x $cache/cli-proxy-api ]]; then
+    mkdir -p "$cache"
+    part=$(mktemp "$cache/part.XXXXXX")
+    if curl -fsSL --retry 3 --max-time 240 -o "$part" "https://github.com/router-for-me/CLIProxyAPI/releases/download/v8.1.37/CLIProxyAPI_8.1.37_${proxy}_no-plugin.tar.gz" &&
+        echo "$sum  $part" | sha256sum -c - >/dev/null; then tar xzf "$part" -C "$cache" cli-proxy-api; fi
+    rm -f "$part"
+fi
+if [[ -x $cache/cli-proxy-api ]]; then ln -sfn "$cache/cli-proxy-api" "$tools/cli-proxy-api"; else rm -f "$tools/cli-proxy-api"; fi
 # Antigravity renews its sign-in only when it runs, and the copy for the agents cannot renew it.
 timeout 20 agy models >/dev/null 2>&1 || true
 NOE_JOURNEY=$(IFS=,; echo "$*")

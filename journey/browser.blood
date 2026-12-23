@@ -424,6 +424,9 @@ pub fn Browser.words(mut b: Browser) -> str needs { Drive } fails { Fault } {
     decoded<str>(b.ask("location.href + '\\n\\n' + document.body.innerText")?)?
 }
 
+/// A text that a JavaScript expression finds on the page, such as a part of a link.
+pub fn Browser.words_of(mut b: Browser, expression: str) -> str needs { Drive } fails { Fault } { decoded<str>(b.ask(expression)?)? }
+
 /// Whether `text` can be read on the page, or inside a control or a CSS selector.
 pub fn Browser.sees(mut b: Browser, text: str, within: str = "") -> bool needs { Drive } fails { Fault } {
     decoded<bool>(b.ask("__journey.text(${quoted(within)}).includes(${quoted(text)})")?)?

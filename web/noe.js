@@ -7,8 +7,23 @@
 // `noe.features` has what starts with a part of the page. Each function gets the element and a list for what has to end
 // when the part leaves. Another script can add its own before the page is ready. After each change the window gets the
 // event `noe-page`.
+// Two windows can show two workspaces. Each request says which one its page belongs to.
+const send = window.fetch
+window.fetch = (to, options = {}) => {
+  const headers = new Headers(options.headers)
+  if (document.body?.dataset.workspace) headers.set('X-Noe-Workspace', document.body.dataset.workspace)
+  return send(to, { ...options, headers })
+}
+
+// The menu with the workspaces is the one of the person who opens it.
+document.addEventListener('toggle', async e => {
+  if (e.target.id !== 'workspace-menu' || e.newState !== 'open') return
+  const answer = await fetch('/settings/workspaces/menu', { method: 'POST' })
+  if (answer.ok) document.querySelector('#workspace-list').outerHTML = await answer.text()
+}, true)
+
 const byId = id => document.getElementById(id)
-const PANEL_WORDS = ['panel', 'mode', 'path', 'mission']
+const PANEL_WORDS = ['panel', 'mode', 'path', 'mission', 'file', 'line']
 const SCROLLERS = ['#main .scroll', '#panel .panel-body']
 const features = { main: [follow, compose, terminals, settings], panel: [terminals] }
 const ending = { main: [], panel: [] }
@@ -94,8 +109,9 @@ async function visit(to, entry) {
     const page = await ready || await load(url, stopper.signal)
     if (mine !== turn) return
     const doc = new DOMParser().parseFromString(page.html, 'text/html')
-    // Another version of Noe, a page for people who are not signed in, or no page: the browser opens it as a whole.
-    if (!page.ok || !doc.getElementById('main') || doc.body.dataset.files !== document.body.dataset.files) {
+    // Another version of Noe, another workspace with its own menu, a page for people who are not signed in, or no page:
+    // the browser opens it as a whole.
+    if (!page.ok || !doc.getElementById('main') || ['files', 'workspace'].some(name => doc.body.dataset[name] !== document.body.dataset[name])) {
       if (entry) location.reload()
       else location.assign(url)
       return

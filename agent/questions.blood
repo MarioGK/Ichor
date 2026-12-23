@@ -9,6 +9,7 @@ pub fn answer(setup: Setup, stopping: std.sync.Atomic<bool>, place: wire.Place, 
     // These two need no folder.
     if what is .Tools { call } { return local_tools(setup, call)? }
     if what is .Skill { url, branch, folder } && !url.is_empty() { return fetch_skill(setup, url, branch, folder)? }
+    if what is .Models { keys, sign_in } && place is .Login { provider } { return std.json.encode(account_models(setup, provider, keys, sign_in)?) }
     if what is .Copy { from } {
         defer finish_copy(setup, place)
         copy_folder(setup, place, from)?

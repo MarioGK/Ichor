@@ -54,6 +54,8 @@ priv fn run() needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Clock, std
         client_secret: oauth.client_secret.clone(),
         terrascale: setting("NOE_TERRASCALE_URL", "http://127.0.0.1:8790"),
         age_key: setting("NOE_AGE_KEY_FILE", ""),
+        accounts: setting("NOE_ACCOUNTS", ""), accounts_key: secret_file("NOE_ACCOUNTS_KEY_FILE"), door: setting("NOE_DOOR", ""),
+        pool_base: std.num.parse_u64(setting("NOE_POOL_BASE", "21400")) ?? 21400,
         push: setting("NOE_PUSH_URL", "http://127.0.0.1:8792"),
         github: setting("NOE_GITHUB_URL", ""),
     }
@@ -82,6 +84,9 @@ priv fn run() needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Clock, std
         loaded.fill_search()
         loaded.count_costs()
         loaded.know_servers(secret_file("NOE_SERVERS_FILE"))
+        loaded.pools_on = !config.accounts.is_empty() && !config.accounts_key.is_empty()
+        loaded.pool_base = config.pool_base
+        loaded.give_pools()
         let world: std.sync.Shared<std.sync.Mutex<World>> = std.sync.Shared.new_mutex<World>(move loaded)
         defer std.sync.Shared.release_mutex(move world)
         let stop = std.sync.Atomic.new<bool>(false)
@@ -92,6 +97,8 @@ priv fn run() needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Clock, std
             let painter = fork { paint(world, stop) }
             let saver = fork { save(world, stop) }
             let clock = fork { watch_clock(world, stop) }
+            let tender = fork { tend_accounts(world, config, stop) }
+            defer tender.join_ok()
             let pusher = fork { send_pushes(world, config, stop) }
             let asker = fork { ask_github(world, stop, config.github) }
             defer painter.join_ok()

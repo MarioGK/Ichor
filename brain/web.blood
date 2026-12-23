@@ -55,6 +55,7 @@ pub layer Web(world: std.sync.Shared<std.sync.Mutex<World>>, config: Config): ht
         match first {
             "web" => return .Reply(asset(config, second, http.Form.get_cloned(query, "v") ?? ""))
             "_noe" => return .Reply(health(world, config, second))
+            "agent" if second == "pools" || second == "model" => return .Reply(accounts_call(world, config, req, second))
             "hook" => return .Reply(if meta.route_id == POST { hook_call(world, second, req) } else { http.Response.status(405) })
             "agent" if second == "piece" => return .Reply(piece_call(world, relays, req, query, meta.route_id == POST))
             "agent" => return agent_call(world, config, lives, meta, req, second)
@@ -66,20 +67,18 @@ pub layer Web(world: std.sync.Shared<std.sync.Mutex<World>>, config: Config): ht
         }
         let cookie = http.Cookie.get(req.header("cookie") ?? "", config.cookie("noe_session")) ?? ""
         let user = ""
-        let workspace = ""
-        world.with_mutex { mut w =>
-            user = w.who(cookie) ?? ""
-            workspace = match w.sessions.find(sha256(cookie)) { .Some(s) => s.workspace.clone(), .None => "" }
-        }
+        world.with_mutex { mut w => user = w.who(cookie) ?? "" }
         if user.is_empty() {
             if meta.route_id == POST || first == "live" { return .Reply(http.Response.status(401)) }
             return .Reply(http.Response.html(401, login_page(config, "")))
         }
         if first == "live" {
             let topics: Vec<str> = []
-            // Orders for agents travel on the same hub, so a browser must not listen to them.
-            for q in query { if q.0 == "on" && !q.1.starts_with("host:") && (!q.1.starts_with("screen:") || q.1.starts_with("screen:${sha256(user)}:")) { topics.push(q.1.clone()) } }
-            world.with_mutex { mut w => for t in topics { if t.starts_with("thread:") { w.mark_read(t[7..t.len()].clone()) } } }
+            for q in query { if q.0 == "on" { topics.push(q.1.clone()) } }
+            world.with_mutex { mut w =>
+                topics = w.heard_by(user, topics)
+                for t in topics { if t.starts_with("thread:") { w.mark_read(t[7..t.len()].clone()) } }
+            }
             cut_off(world, lives)
             let live = Live { conn: meta.conn_id, topics, mark: http.Form.get_cloned(query, "at") ?? "", session: sha256(cookie) }
             lives.with { mut l => l.insert(meta.conn_id.raw(), live.clone()) }
@@ -94,7 +93,7 @@ pub layer Web(world: std.sync.Shared<std.sync.Mutex<World>>, config: Config): ht
         // A link asks for the changing part of a page only, sometimes before anybody has clicked it. See `noe.js`.
         let early = req.header("noe-early").is_some()
         let q = Req {
-            user, session: sha256(cookie), workspace, path: parts, query, sent: [], part: req.header("noe-part").is_some(),
+            user, session: sha256(cookie), path: parts, query, sent: [], part: req.header("noe-part").is_some(),
             panel: http.Cookie.get(req.header("cookie") ?? "", config.cookie("noe_panel")) ?? "",
         }
         if meta.route_id == POST {
@@ -106,6 +105,11 @@ pub layer Web(world: std.sync.Shared<std.sync.Mutex<World>>, config: Config): ht
                 let gone = http.Cookie.format(config.cookie("noe_session"), "", config.cookie_options(0)) ?? ""
                 return .Reply(open_page("location.assign(\"/\")").with_header("Set-Cookie", gone))
             }
+        }
+        let fine = false
+        world.with_mutex { mut w => fine = w.settle_workspace(mut q, req.header("x-noe-workspace") ?? "", meta.route_id != POST, early) }
+        if !fine { return .Reply(if meta.route_id == POST { http.Response.status(404) } else { http.Response.html(404, login_page(config, "There is nothing at this address, or it is in a workspace that you may not enter.")) }) }
+        if meta.route_id == POST {
             if (req.header("content-type") ?? "").starts_with("application/x-www-form-urlencoded") {
                 q.sent = http.Form.parse(std.bytes.to_str(req.body_bytes()) ?? "")
             }
@@ -200,7 +204,7 @@ priv fn cut_off(world: std.sync.Shared<std.sync.Mutex<World>>, lives: std.sync.M
     let gone: Vec<http.ConnId> = []
     world.with_mutex { mut w =>
         for x in all {
-            let good = if x.host.is_empty() { w.person_of(x.session).is_some() } else { w.hosts.has(x.host) }
+            let good = if x.host.is_empty() { match w.person_of(x.session) { .Some(user) => w.heard_by(user, x.topics).len() == x.topics.len(), .None => false } } else { w.hosts.has(x.host) }
             if !good { gone.push(x.conn) }
         }
     }
@@ -223,6 +227,7 @@ priv fn answer(reply: Reply) -> http.Response {
         .Done => http.Response.no_content()
         .Missing => http.Response.status(404)
         .Go(url) => open_page(visit_code(url))
+        .Leave(url) => open_page("location.assign(${std.json.encode(url)})")
         .Draw(html) => http.Response.text(200, html.clone()).with_content_type("text/html")
         .Data(json) => http.Response.text(200, json.clone()).with_content_type("application/json")
         .Say(text) => {

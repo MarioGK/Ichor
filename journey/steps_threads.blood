@@ -9,7 +9,7 @@ pub fn threads_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault
     b.click("side.open")?
     b.wait_for("the side list opens", "document.querySelector('.side-open #side')?.getBoundingClientRect().left === 0")?
     b.look("side-list")?
-    open_settings(mut b, "accounts-and-servers", "/settings/servers")?
+    open_settings(mut b, "servers", "/settings/servers")?
     b.look("settings-list")?
     b.size(1280, 800)?
     b.wait_for("both agents connected", "document.querySelectorAll('#fleet [title=Connected]').length === 2")?
@@ -144,7 +144,7 @@ pub fn threads_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault
     for i in 1..=30 {
         thread_menu(mut b)?
         b.click_for("thread.fresh", .Sends("/fresh"))?
-        b.wait_for("fresh memory notice $i", "document.querySelectorAll('#turns .note').length === $i")?
+        b.wait_for("fresh memory notice $i", "[...document.querySelectorAll('#turns .note')].filter(e => e.innerText.includes('fresh memory')).length === $i")?
     }
     b.see("The model starts with a fresh memory here.", "#turns")?
     b.gone("page one", "#turns")?
@@ -175,7 +175,7 @@ pub fn threads_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault
     b.pick("side.thread", "(fork)", .Page(copy.clone()))?
     b.click_for("threads.list", .Text("Settle selected"))?
     b.pick("threads.open", "(fork)", .Page(copy))?
-    open_settings(mut b, "accounts-and-servers", "/settings/servers")?
+    open_settings(mut b, "servers", "/settings/servers")?
     b.pick("fleet.pause", "Resume", .Gone("Resume"))?
 
     b.step("Send a message to a bot, steer the running command and stop it")?

@@ -101,20 +101,23 @@ priv fn run_in(crew: Crew, me: u64, turn: wire.Turn, folder: Folder) -> wire.End
     needs { Report, http.Client, std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Env, std.sys.Net, std.sys.Poll, std.sys.Stdio, std.tasks.Tasks } fails { Refused } {
     let pictures = "${crew.setup.data}/images/${turn.id}"
     let images = write_images(pictures, turn.images)?
+    let told = turn.clone()
+    let google = gate_google(crew.setup, turn)?
+    defer end_google(google)
     let env = crew.setup.env.clone()
     for s in turn.secrets {
         if is_env_name(s.name) && !s.value.contains("\0") { env = with_env(env, s.name, s.value) }
     }
     env = with_env(with_env(env, "NOE_BRAIN", crew.setup.brain), "NOE_TOKEN", turn.token)
     env = with_env(with_env(env, "NOE_BROWSER", "${crew.browsers.port}"), "NOE_THREAD", turn.thread)
+    env = gate_env(crew.setup, turn, env)?
     crew.browsers.seat(turn, folder.path)
-    let told = turn.clone()
     if turn.place is .Bot { .. } { told.system.push(own_words(folder.path)) }
     add_files(crew.setup, mut told, mut images)
     let before = files_before(crew.setup, folder, turn)
     let skills = lay_out_skills(crew.setup, turn)
     let end = run(Job {
-        skills, turn: told, folder: folder.path.clone(), env, images, tools: [crew.setup.program.clone(), "tools"],
+        skills, turn: told, folder: folder.path.clone(), env, images, google: google.clone(), models: if turn.gate { models_address(crew.setup) } else { "" }, tools: [crew.setup.program.clone(), "tools"],
     }, crew.turns.line(me))
     crew.browsers.unseat(turn.id)
     drop_skills(crew.setup, turn)
