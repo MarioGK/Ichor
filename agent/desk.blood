@@ -1,0 +1,79 @@
+/// Work that runs and can be spoken to: turns take notes, terminals take keys. An entry exists from the moment the
+/// order arrives, so that a stop is not lost while the work still waits for its start.
+namespace agent
+
+/// Each worker has one line, and a seat says which line belongs to the work with this id.
+priv struct Seat<T> { id: str, line: Option<u64> = Option.None, early: Vec<T> = [] }
+
+pub struct Desk<T> {
+    priv seats: std.sync.Mutex<Vec<Seat<T>>>,
+    priv lines: Vec<std.sync.Channel<T>>,
+}
+
+pub fn Desk.new<T: std.Portable>(workers: u64) -> Desk<T> {
+    let lines: Vec<std.sync.Channel<T>> = Vec.new_linear()
+    for _ in 0..workers { lines.push_linear(std.sync.Channel.new<T>(256)) }
+    Desk<T> { seats: std.sync.Mutex.new<Vec<Seat<T>>>([]), lines }
+}
+
+pub fn Desk.close<T: std.Portable>(move d: Desk<T>) {
+    let Desk { seats, lines } = move d
+    let _ = std.sync.Mutex.into_inner(move seats)
+    lines.drain_with({ move l => std.sync.Channel.release(move l) })
+}
+
+/// Announces work. Returns false when it is known already.
+pub fn Desk.expect<T: std.Portable>(d: Desk<T>, id: str) -> bool {
+    d.seats.with { mut s =>
+        if s.any({ x => x.id == id }) { false } else {
+            s.push(Seat<T> { id: id.clone() })
+            true
+        }
+    }
+}
+
+/// Worker number `at` starts the work. Its line receives what came before.
+pub fn Desk.start<T: std.Portable>(d: Desk<T>, id: str, at: u64) {
+    // Notes for the work that this worker did before.
+    while d.lines[at].try_recv() is .Ok(_) {}
+    d.seats.with { mut s =>
+        if s.find_index({ x => x.id == id }) is .Some(i) {
+            s[i].line = .Some(at)
+            s[i].early.reverse()
+            while s[i].early.try_pop() is .Some(note) { let _ = d.lines[at].try_send(move note) }
+        }
+    }
+}
+
+pub fn Desk.line<T: std.Portable>(d: Desk<T>, at: u64) -> view std.sync.Channel<T> { d.lines[at] }
+
+/// The work is over.
+pub fn Desk.leave<T: std.Portable>(d: Desk<T>, id: str) { d.seats.with { mut s => s.retain({ x => x.id != id }) } }
+
+/// Says something to running work. Returns false when there is none with this id.
+pub fn Desk.tell<T: std.Portable>(d: Desk<T>, id: str, move note: T) -> bool {
+    // The block below may not move or change `note`, so it receives it through a line of its own.
+    let hand = std.sync.Channel.new<T>(1)
+    defer std.sync.Channel.release(move hand)
+    let _ = hand.try_send(move note)
+    d.seats.with({ mut s => pass_on(mut s, d.lines, id, hand) })
+}
+
+priv fn pass_on<T: std.Portable>(mut s: Vec<Seat<T>>, lines: Vec<std.sync.Channel<T>>, id: str, hand: std.sync.Channel<T>) -> bool {
+    let .Some(i) = s.find_index({ x => x.id == id }) else { return false }
+    if hand.try_recv() is .Ok(note) {
+        match s[i].line {
+            .Some(at) => { let _ = lines[at].try_send(move note) }
+            .None => s[i].early.push(move note)
+        }
+    }
+    true
+}
+
+pub fn Desk.names<T: std.Portable>(d: Desk<T>) -> Vec<str> {
+    d.seats.with { mut s =>
+        let out: Vec<str> = []
+        for i in 0..s.len() { out.push(s[i].id.clone()) }
+        out
+    }
+}

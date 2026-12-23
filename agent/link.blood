@@ -1,0 +1,272 @@
+/// The connection to the brain. The agent opens it, so no server needs an open port. Orders arrive as a stream of
+/// events, and everything that the agent has to say goes back in requests.
+namespace agent
+
+/// Ids of orders that were taken. The brain repeats an order until it knows that it arrived.
+pub struct Orders {
+    now: Set<str>,
+    /// From before the last start.
+    before: Set<str>,
+}
+
+priv const REMEMBER: u64 = 2000
+
+priv fn orders_file(setup: Setup) -> str { "${setup.data}/orders" }
+
+pub fn load_orders(setup: Setup) -> Orders needs { std.sys.Fs } {
+    let o = Orders { now: Set.new(), before: Set.new() }
+    let lines = (std.sys.Fs.read_text(orders_file(setup)) ?? "").lines()
+    let text = ""
+    for i in 0..lines.len() {
+        if i + REMEMBER < lines.len() || lines[i].is_empty() { continue }
+        let _ = o.before.insert(lines[i].clone())
+        text.push("${lines[i]}\n")
+    }
+    std.sys.Fs.write_atomic(orders_file(setup), text) ?? ()
+    o
+}
+
+/// Questions between their order (`+id`) and their answer (`-id`). The brain does not repeat an order that was
+/// confirmed, so after a crash only this file knows who still waits.
+priv fn questions_file(setup: Setup) -> str { "${setup.data}/questions" }
+
+priv fn open_question(setup: Setup, order: str) needs { std.sys.Fs } { append(questions_file(setup), "+$order\n") ?? () }
+pub fn close_question(setup: Setup, order: str) needs { std.sys.Fs } { append(questions_file(setup), "-$order\n") ?? () }
+
+/// Tells the brain about questions that ended with the last run of the agent.
+pub fn give_up_questions(setup: Setup) needs { Report, Outbox, std.sys.Fs } {
+    let open: Set<str> = Set.new()
+    for line in (std.sys.Fs.read_text(questions_file(setup)) ?? "").lines() {
+        if line.starts_with("+") { let _ = open.insert(line[1..line.len()].clone()) }
+        if line.starts_with("-") { let _ = open.remove(line[1..line.len()].clone()) }
+    }
+    for order in open.items_view() {
+        if !Outbox.waits("order:$order") { Report.say(.Answer { order: order.clone(), error: "The server restarted. Try again." }) }
+    }
+    std.sys.Fs.write_atomic(questions_file(setup), "") ?? ()
+}
+
+/// Keeps the stream of orders open until the agent stops.
+pub fn listen(crew: Crew) needs { http.Client, Report, Outbox, std.sys.Fs, std.sys.Clock, std.sys.Stdio, std.sys.Env } {
+    let wait: i64 = 500
+    loop {
+        let began = std.sys.Clock.now()
+        let why = follow(crew)
+        Outbox.hang_up()
+        if crew.is_stopping() { break }
+        std.sys.Stdio.eprintln("No connection to the brain: $why")
+        // Only a connection that lasted resets the waiting time.
+        if std.sys.Clock.now() - began > 30_000_000_000 { wait = 500 }
+        std.sys.Clock.sleep(ms(wait))
+        wait = std.num.min(wait * 2, 15_000)
+        continue
+    }
+}
+
+/// One connection, from the greeting to its end. Returns why it ended.
+priv fn follow(crew: Crew) -> str needs { http.Client, Report, Outbox, std.sys.Fs, std.sys.Stdio, std.sys.Env } {
+    try {
+        let req = http.ClientRequest.get("${crew.setup.brain}/agent/orders").with_bearer(crew.setup.token)?
+            .with_header("Accept", "text/event-stream")?
+            // The brain sends something every 15 seconds.
+            .with_timeout(http.ClientTimeout { connect_ms: 10_000, headers_ms: 30_000, total_ms: 0, idle_ms: 45_000 })
+        let (status, _, body) = http.Client.open(req)?.into_parts()
+        defer http.Client.close_body_quiet(move body)
+        if status == 401 || status == 403 { return "the brain does not accept the token of this server" }
+        if status != 200 { return "it answered with status $status" }
+        Outbox.greet(greeting(crew))
+        std.sys.Stdio.eprintln("Connected to the brain")
+        let lines = Lines { bytes: std.bytes.Bytes.new() }
+        loop {
+            let chunk = http.Client.read_body(mut body, 65_536)?
+            if !lines.feed(crew, chunk.data) { return "an order was too large" }
+            if crew.is_stopping() { return "stopping" }
+            if chunk.done { return "the brain closed it" }
+            continue
+        }
+    } catch {
+        http.ClientError.Request { kind, .. } => "$kind"
+        http.ClientError.Response { kind, .. } => "$kind"
+        _ => "the token is not a valid header"
+    }
+}
+
+pub fn greeting(crew: Crew) -> wire.Hello needs { Outbox, std.sys.Env } {
+    let turns = crew.turns.names()
+    // The brain gives up a turn that is not in this list. A turn whose end is still on its way must be in it.
+    for t in Outbox.ended_turns() { if !turns.contains(t) { turns.push(t.clone()) } }
+    let kind = match std.os.target() { .MacOs => "macOS", .Linux => "Linux", _ => "other" }
+    let name = std.sys.Env.hostname() ?? "server"
+    wire.Hello { version: VERSION.clone(), system: "$kind, $name", providers: crew.offers.with({ mut o => o.clone() }), turns }
+}
+
+/// Bytes of the stream that are not a whole line yet, and the data of the event so far. The parser of `http` takes at
+/// most 1 MB a line, and an order with images is larger.
+priv struct Lines { bytes: std.bytes.Bytes, looked: u64 = 0, data: str = "" }
+
+priv const ORDER_LIMIT: u64 = 128_000_000
+
+priv fn Lines.feed(mut l: Lines, crew: Crew, chunk: Vec<u8>) -> bool needs { Report, Outbox, std.sys.Fs, std.sys.Stdio } {
+    l.bytes.push_bytes(chunk)
+    let from: u64 = 0
+    loop {
+        let at = std.bytes.find(l.bytes, std.num.max(l.looked, from), l.bytes.len(), b"\n")
+        if at >= l.bytes.len() { break }
+        let line = std.text.from_utf8_lossy(l.bytes.view_of()[from..at])
+        from = at + 1
+        l.line(crew, if line.ends_with("\r") { clip(line, line.len() - 1) } else { line })
+        continue
+    }
+    if from > 0 {
+        let rest = std.bytes.Bytes.new()
+        rest.push_bytes(l.bytes.view_of()[from..l.bytes.len()])
+        l.bytes = move rest
+    }
+    l.looked = l.bytes.len()
+    l.bytes.len() + l.data.len() <= ORDER_LIMIT
+}
+
+/// Lines that start with a colon are signs of life. An empty line ends an event.
+priv fn Lines.line(mut l: Lines, crew: Crew, line: str) needs { Report, Outbox, std.sys.Fs, std.sys.Stdio } {
+    if line.starts_with("data:") {
+        let value: view str = line[5..line.len()]
+        if !l.data.is_empty() { l.data.push("\n") }
+        if value.starts_with(" ") { l.data.push(value[1..value.len()]) } else { l.data.push(value) }
+        return
+    }
+    if !line.is_empty() || l.data.is_empty() { return }
+    let text = std.mem.replace(mut l.data, "")
+    if !text.starts_with("{") { return }
+    let order = std.json.decode<wire.Order>(text) catch {
+        e => {
+            std.sys.Stdio.eprintln("An order could not be read: $e")
+            return
+        }
+    }
+    take_order(crew, order)
+}
+
+priv fn take_order(crew: Crew, order: wire.Order) needs { Report, Outbox, std.sys.Fs, std.sys.Stdio } {
+    let id = order.id.clone()
+    let (known, before) = crew.orders.with({ mut o => (o.now.contains(id), o.before.contains(id)) })
+    if known || before {
+        Report.say(.Confirmed { order: id })
+        if before && !known { lost_order(crew, order) }
+        return
+    }
+    // First the id, then the work: after a crash an order is reported as lost and never done twice.
+    append(orders_file(crew.setup), "$id\n") catch { e => std.sys.Stdio.eprintln("The order cannot be written down: $e") }
+    crew.orders.with { mut o => let _ = o.now.insert(id.clone()) }
+    Report.say(.Confirmed { order: id.clone() })
+    match order.body {
+        .Turn { turn } => {
+            if !crew.turns.expect(turn.id) { return }
+            if crew.is_stopping() || !(crew.work.try_send(.Turn(turn.clone())) is .Ok(_)) {
+                crew.turns.leave(turn.id)
+                Report.say(.Ended { turn: turn.id.clone(), end: wire.End { result: .Failed, error: "The server is stopping. Try again in a minute." } })
+            }
+        }
+        .Steer { turn, text } => {
+            if !crew.turns.tell(turn, .Steer(text.clone())) { Report.say(.Answer { order: id, error: "This turn is over." }) }
+        }
+        .Stop { turn } => { let _ = crew.turns.tell(turn, .Stop) }
+        .Ask { place, what } => {
+            open_question(crew.setup, id)
+            let _ = crew.asks.try_send(.Ask { order: id, place: place.clone(), what: what.clone() })
+        }
+        .Forget { place } => {
+            open_question(crew.setup, id)
+            let _ = crew.asks.try_send(.Forget { order: id, place: place.clone() })
+        }
+        .Terminal { id: terminal, place, what } => match what {
+            .Open { cols, rows } => {
+                if crew.terminals.expect(terminal) {
+                    let _ = crew.work.try_send(.Terminal { order: id, id: terminal.clone(), place: place.clone(), cols, rows })
+                } else { let _ = crew.terminals.tell(terminal, what.clone()) }
+            }
+            _ => {
+                // A page can still show a terminal that ended with the agent.
+                if !crew.terminals.tell(terminal, what.clone()) { Report.say(.Screen { terminal: terminal.clone(), html: "", closed: true }) }
+            }
+        }
+        .Update { version } => std.sys.Stdio.eprintln("The brain wants version $version. This agent cannot update itself yet.")
+    }
+}
+
+/// An order that was taken before the last start and may not have been finished. It is not done again, but whoever
+/// waits for it must hear that.
+priv fn lost_order(crew: Crew, order: wire.Order) needs { Report, Outbox } {
+    let _ = crew.orders.with({ mut o => o.now.insert(order.id.clone()) })
+    match order.body {
+        .Turn { turn } => {
+            if Outbox.waits("turn:${turn.id}") { return }
+            Report.say(.Ended { turn: turn.id.clone(), end: wire.End { result: .Failed, error: "The server restarted while this ran. Write a message to continue." } })
+        }
+        .Ask { .. } | .Forget { .. } => {
+            if Outbox.waits("order:${order.id}") { return }
+            Report.say(.Answer { order: order.id.clone(), error: "The server restarted. Try again." })
+        }
+        _ => {}
+    }
+}
+
+/// Sends what is in the journal, one request at a time so that the order of events stays.
+pub fn send_events(crew: Crew) needs { http.Client, Outbox, std.sys.Clock, std.sys.Stdio } {
+    let wait: i64 = 250
+    let told = false
+    loop {
+        let .Some(parcel) = Outbox.next_parcel() else {
+            std.sys.Clock.sleep(ms(30))
+            continue
+        }
+        match post(crew.setup, parcel.json) {
+            .Ok(n) => {
+                Outbox.delivered(parcel, n)
+                wait = 250
+                told = false
+            }
+            .Err(why) => {
+                Outbox.returned(parcel)
+                if !told { std.sys.Stdio.eprintln("Events wait here: $why") }
+                told = true
+                std.sys.Clock.sleep(ms(wait))
+                wait = std.num.min(wait * 2, 15_000)
+            }
+        }
+        if wait < 0 { break }
+        continue
+    }
+}
+
+priv fn post(setup: Setup, json: str) -> Result<u64, str> needs { http.Client } {
+    try {
+        let req = http.ClientRequest.post("${setup.brain}/agent/events").with_bearer(setup.token)?.with_json_body(json)
+        let resp = http.Client.execute(req)?
+        if !resp.is_ok() { return .Err("the brain answered with status ${resp.status}") }
+        .Ok(resp.json<wire.Kept>()?.n)
+    } catch {
+        http.ClientError.Request { kind, .. } => .Err("$kind")
+        http.ClientError.Response { kind, .. } => .Err("$kind")
+        _ => .Err("the token is not a valid header")
+    }
+}
+
+/// Every 10 seconds how busy the machine is, and every 5 minutes whether the providers changed.
+pub fn report_load(crew: Crew) needs { Report, Outbox, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Env } {
+    let last = Ticks {}
+    loop (round: u64 = 1) {
+        if crew.is_stopping() { break }
+        Report.show(.Load { load: load_now(crew.setup, mut last, crew.turns.names().len()) })
+        std.sys.Clock.sleep(ms(10_000))
+        if round % 30 == 0 {
+            let found = offers()
+            let changed = crew.offers.with({ mut o =>
+                let other = o != found
+                if other { o = found.clone() }
+                other
+            })
+            if changed && Outbox.is_open() { Outbox.greet(greeting(crew)) }
+        }
+        continue(round + 1)
+    }
+}

@@ -1,0 +1,291 @@
+/// Answers what the brain asks about a folder. The answer is JSON as `wire.Question` says, or plain text.
+namespace agent
+
+priv const TEXT_LIMIT: u64 = 2_000_000
+priv const OUTPUT_LIMIT: u64 = 200_000
+priv const HITS: u64 = 200
+
+pub fn answer(setup: Setup, stopping: std.sync.Atomic<bool>, place: wire.Place, what: wire.Question) -> str needs { std.sys.Process, std.sys.Fs, std.sys.Clock } fails { Refused } {
+    let f = folder_of(setup, place)?
+    match what {
+        .List { path } => list(inside(f.path, path)?)?
+        .Read { path } => read(inside(f.path, path)?)?
+        .Write { path, text } => {
+            let full = inside(f.path, path)?
+            make_folder(std.path.parent(full) ?? f.path)?
+            write_file(full, text)?
+            ""
+        }
+        .Run { command, seconds } => std.json.encode(run_command(setup, stopping, f.path, command, seconds)?)
+        .Search { text } => std.json.encode(search(setup, f, text)?)
+        _ => {
+            if f.base.is_empty() { fail Refused { text: "This folder is not a repository." } }
+            about_git(setup, f, what)?
+        }
+    }
+}
+
+priv fn about_git(setup: Setup, f: Folder, what: wire.Question) -> str needs { std.sys.Process, std.sys.Fs, std.sys.Clock } fails { Refused } {
+    match what {
+        .Diff { committed } => return std.json.encode(diff(setup, f, committed)?)
+        .Log { path, limit } => return std.json.encode(log(setup, f, path, limit)?)
+        .Show { commit } => {
+            check_commit(commit)?
+            let patch = git(setup, f.path, ["show", "--no-color", "--no-ext-diff", "--no-textconv", "--first-parent", "-m", commit.clone()])?
+            return clip(patch, TEXT_LIMIT)
+        }
+        _ => {}
+    }
+    // Everything below changes the repository.
+    let held = hold(setup, f.lock)?
+    defer std.sys.Fs.close_quiet(move held)
+    match what {
+        .Commit { message } => {
+            if message.trim().is_empty() { fail Refused { text: "Write a message for the commit." } }
+            let made = commit_all(setup, f.path, message)?
+            if !made.held.is_empty() && made.commit.is_empty() { fail Refused { text: held_text(made.held) } }
+            if made.commit.is_empty() { fail Refused { text: "There is nothing to commit." } }
+            made.commit
+        }
+        .Push => {
+            if !git_ok(setup, f.path, ["remote", "get-url", "origin"]) { fail Refused { text: "This repository has no server to push to." } }
+            let _ = git(setup, f.path, ["push", "--quiet", "origin", "HEAD:refs/heads/${f.branch}"])?
+            head(setup, f.path)?
+        }
+        .Revert { commit } => {
+            check_commit(commit)?
+            // The second parent only exists for a merge, where Git must know which side stays.
+            let args: Vec<str> = ["revert", "--no-edit"]
+            if git_ok(setup, f.path, ["rev-parse", "--verify", "--quiet", "$commit^2"]) {
+                args.push("-m")
+                args.push("1")
+            }
+            args.push(commit.clone())
+            let _ = git(setup, f.path, args) catch {
+                e => {
+                    let _ = git_ok(setup, f.path, ["revert", "--abort"])
+                    fail e
+                }
+            }
+            head(setup, f.path)?
+        }
+        .Merge { branch } => {
+            check_branch(branch)?
+            let from = if git_ok(setup, f.path, ["show-ref", "--verify", "--quiet", "refs/heads/$branch"]) { branch.clone() } else {
+                fetch(setup, f.path)?
+                "origin/$branch"
+            }
+            let _ = git(setup, f.path, ["merge", "--quiet", "--no-ff", "--no-edit", from]) catch {
+                e => {
+                    let _ = git_ok(setup, f.path, ["merge", "--abort"])
+                    fail e
+                }
+            }
+            head(setup, f.path)?
+        }
+        .Branch { name } => {
+            check_branch(name)?
+            let _ = git(setup, f.path, ["branch", name.clone()])?
+            head(setup, f.path)?
+        }
+        _ => fail Refused { text: "This server does not know the question." }
+    }
+}
+
+pub fn held_text(files: Vec<str>) -> str {
+    "Not committed, because there is a key or token inside: ${std.text.join(files, ", ")}. Move it to the vault."
+}
+
+priv fn check_commit(id: str) fails { Refused } {
+    let good = id.len() >= 4 && id.len() <= 64
+    for i in 0..id.len() { if !is_digit(id.byte(i)) && !(id.byte(i) >= 'a' && id.byte(i) <= 'f') { good = false } }
+    if !good { fail Refused { text: "This is not the id of a commit." } }
+}
+
+priv fn list(path: str) -> str needs { std.sys.Fs } fails { Refused } {
+    let folders: Vec<wire.Entry> = []
+    let files: Vec<wire.Entry> = []
+    for e in (std.sys.Fs.list(path) catch { e => fail refused(e) }) {
+        if e.name == ".git" { continue }
+        if e.kind == .Dir {
+            folders.push(wire.Entry { name: e.name.clone(), folder: true })
+        } else {
+            let size = try { std.sys.Fs.stat("$path/${e.name}")?.len } catch { _ => 0 }
+            files.push(wire.Entry { name: e.name.clone(), folder: false, size })
+        }
+    }
+    folders.append_move(move files)
+    std.json.encode(folders)
+}
+
+priv fn read(path: str) -> str needs { std.sys.Fs } fails { Refused } {
+    let st = std.sys.Fs.stat(path) catch { e => fail refused(e) }
+    if st.kind != .File { fail Refused { text: "This is not a file." } }
+    if st.len > TEXT_LIMIT { fail Refused { text: "This file is too large to show." } }
+    try { std.sys.Fs.read_text(path)? } catch {
+        std.Malformed { .. } => fail Refused { text: "This file is not text." }
+        std.sys.IoError { kind, path: p } => fail refused(std.sys.io(kind, p))
+    }
+}
+
+/// Changes since the base branch, or everything that is not committed, new files included.
+priv fn diff(setup: Setup, f: Folder, committed: bool) -> wire.Changes needs { std.sys.Process, std.sys.Fs, std.sys.Clock } fails { Refused } {
+    let c = wire.Changes { branch: git(setup, f.path, ["branch", "--show-current"])?.trim() }
+    let counts = git(setup, f.path, ["rev-list", "--left-right", "--count", "${f.base}...HEAD"]) ?? ""
+    let two = counts.trim().split("\t")
+    if two.len() == 2 {
+        c.behind = std.num.parse_u64(two[0]) ?? 0
+        c.ahead = std.num.parse_u64(two[1]) ?? 0
+    }
+    let what: Vec<str> = []
+    let index = ""
+    if committed { what.push("${f.base}...HEAD") } else {
+        // A copy of the index takes in new files without changing the real one.
+        let real = git(setup, f.path, ["rev-parse", "--path-format=absolute", "--git-path", "index"])?.trim()
+        make_folder("${setup.data}/tmp")?
+        index = "${setup.data}/tmp/index-${std.sys.Clock.now()}"
+        let _ = try std.sys.Fs.copy_file(real, index)
+        what.push("--cached")
+        what.push("HEAD")
+    }
+    let taken = try { take_diff(setup, f.path, what, index, mut c)?; "" } catch { Refused { text } => text }
+    if !index.is_empty() {
+        let _ = try std.sys.Fs.remove(index)
+        let _ = try std.sys.Fs.remove("$index.lock")
+    }
+    if !taken.is_empty() { fail Refused { text: taken } }
+    c
+}
+
+priv fn take_diff(setup: Setup, folder: str, what: Vec<str>, index: str, mut c: wire.Changes) needs { std.sys.Process } fails { Refused } {
+    if !index.is_empty() { let _ = ask(setup, folder, ["add", "-A"], [], index)? }
+    let states = zero_list(ask(setup, folder, ["diff", "--name-status", "--no-renames", "-z"], what, index)?)
+    let i: u64 = 0
+    while i + 1 < states.len() {
+        c.files.push(wire.Changed { path: states[i + 1].clone(), status: states[i].clone() })
+        i += 2
+    }
+    for line in zero_list(ask(setup, folder, ["diff", "--numstat", "--no-renames", "-z"], what, index)?) {
+        let part = line.split("\t")
+        if part.len() < 3 { continue }
+        for x in mut c.files {
+            if x.path != part[2] { continue }
+            // Files that are not text have a `-` here.
+            x.added = std.num.parse_u64(part[0]) ?? 0
+            x.removed = std.num.parse_u64(part[1]) ?? 0
+        }
+    }
+    let patch = ask(setup, folder, ["diff", "--no-color", "--no-ext-diff", "--no-textconv", "--no-renames"], what, index)?
+    c.patch = clip(patch, TEXT_LIMIT)
+}
+
+priv fn ask(setup: Setup, folder: str, args: Vec<str>, more: Vec<str>, index: str) -> str needs { std.sys.Process } fails { Refused } {
+    let all = args.clone()
+    all.append_cloned(more)
+    let out = git_raw(setup, folder, all, index)?
+    if !(out.status is .Code { code: 0 }) { fail Refused { text: clip(out.stderr.trim(), 4000) } }
+    out.stdout.clone()
+}
+
+priv fn log(setup: Setup, f: Folder, path: str, limit: u64) -> Vec<wire.Commit> needs { std.sys.Process, std.sys.Fs } fails { Refused } {
+    let args: Vec<str> = ["log", "-z", "--format=%H%x1f%an%x1f%at%x1f%s%x1f%b", "--max-count=${std.num.clamp(limit, 1, 500)}"]
+    if !path.is_empty() {
+        let _ = inside(f.path, path)?
+        args.push("--")
+        args.push(path.clone())
+    }
+    let out: Vec<wire.Commit> = []
+    for entry in zero_list(git(setup, f.path, args)?) {
+        let part = entry.split("\x1f")
+        if part.len() < 5 { continue }
+        out.push(wire.Commit {
+            id: part[0].clone(), author: part[1].clone(), at: std.num.parse_u64(part[2]) ?? 0, title: part[3].clone(), body: part[4].trim().clone(),
+        })
+    }
+    out
+}
+
+/// Runs a command in the shell. This is the only place where text from outside reaches one.
+priv fn run_command(setup: Setup, stopping: std.sync.Atomic<bool>, folder: str, command: str, seconds: u64) -> wire.Ran needs { std.sys.Process, std.sys.Clock } fails { Refused } {
+    let cmd = std.sys.command("sh")
+    cmd.args = ["-c", command.clone()]
+    cmd.cwd = folder.clone()
+    cmd.env = .Some(setup.env.clone())
+    let limit = std.num.clamp(seconds, 1, 3600)
+    let options = std.sys.SpawnOptions.piped()
+    options.stderr = .MergeStdout
+    let child = std.sys.spawn_io(cmd, options) catch { e => fail refused(e) }
+    child.close_stdin()
+    let end = std.sys.Clock.now() + limit * 1_000_000_000
+    let all = std.bytes.Bytes.new()
+    let part = std.bytes.Bytes.new()
+    let ran = wire.Ran { exit: 0, output: "" }
+    // A program in the background can keep the output open after the shell ended, so both are watched.
+    let over: Option<std.sys.Exit> = .None
+    let late = false
+    loop {
+        part.clear()
+        let got = try { child.read_stdout_within(mut part, 200_000_000)? } catch { e => if e.kind is .TimedOut { 1 } else { 0 } }
+        if all.len() < OUTPUT_LIMIT { all.push_bytes(part) }
+        if got == 0 { break }
+        if stopping.load(.Acquire) {
+            child.abort()
+            fail Refused { text: "The server stopped while this ran. Try again." }
+        }
+        if over is .Some(_) && part.is_empty() { break }
+        if over is .None { over = child.try_wait() ?? .None }
+        if std.sys.Clock.now() > end {
+            late = true
+            break
+        }
+        continue
+    }
+    if !late && over is .None {
+        let now = std.sys.Clock.now()
+        over = child.wait_within(if end > now { end - now } else { 0 }) ?? .None
+        late = over is .None
+    }
+    child.abort()
+    let cut = all.len() > OUTPUT_LIMIT
+    let bytes = all.view_of()
+    ran.output = std.text.from_utf8_lossy(if cut { bytes[0..OUTPUT_LIMIT] } else { bytes })
+    if cut { ran.output.push("\n[The output was longer than 200 kB.]") }
+    ran.exit = match over {
+        .Some(.Code { code }) => code.to_i64()
+        .Some(.Signal { number }) => 128 + number.to_i64()
+        _ => 124
+    }
+    if late { ran.output.push("\n[Stopped after $limit seconds.]") }
+    ran
+}
+
+/// Names first, then lines. Upper and lower case are the same.
+priv fn search(setup: Setup, f: Folder, text: str) -> Vec<wire.Hit> needs { std.sys.Process, std.sys.Fs } fails { Refused } {
+    let out: Vec<wire.Hit> = []
+    if text.trim().is_empty() { return out }
+    let want = std.text.lower(text)
+    let git_folder = !f.base.is_empty()
+    let names: Vec<str> = []
+    if git_folder {
+        names = zero_list(git(setup, f.path, ["ls-files", "-z", "--cached", "--others", "--exclude-standard"])?)
+    } else { walk(f.path, "", mut names) }
+    for n in names { if out.len() < HITS / 2 && std.text.lower(n).contains(want) { out.push(wire.Hit { path: n.clone() }) } }
+    let args: Vec<str> = ["grep", "-n", "-z", "-I", "-i", "-F", "--no-color", "--max-count=20", if git_folder { "--untracked" } else { "--no-index" }, "-e", text.clone()]
+    // Exit code 1 means that nothing was found.
+    let found = git_raw(setup, f.path, args, "")?
+    for line in found.stdout.lines() {
+        if out.len() >= HITS { break }
+        let part = line.split("\0")
+        if part.len() < 3 { continue }
+        out.push(wire.Hit { path: part[0].clone(), line: std.num.parse_u64(part[1]) ?? 0, text: clip(part[2], 300) })
+    }
+    out
+}
+
+priv fn walk(root: str, folder: str, mut out: Vec<str>) needs { std.sys.Fs } {
+    for e in (std.sys.Fs.list(if folder.is_empty() { root } else { "$root/$folder" }) ?? []) {
+        if out.len() >= 5000 || e.name == ".git" { continue }
+        let path = if folder.is_empty() { e.name.clone() } else { "$folder/${e.name}" }
+        if e.kind == .Dir { walk(root, path, mut out) } else { out.push(path) }
+    }
+}
