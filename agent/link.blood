@@ -157,6 +157,14 @@ priv fn take_order(crew: Crew, order: wire.Order) needs { Report, Outbox, std.sy
     // First the id, then the work: after a crash an order is reported as lost and never done twice.
     append(orders_file(crew.setup), "$id\n") catch { e => std.sys.Stdio.eprintln("The order cannot be written down: $e") }
     crew.orders.with { mut o => let _ = o.now.insert(id.clone()) }
+    // Record outstanding folder work before confirmation, including time spent in the queue.
+    match order.body {
+        .Ask { .. } | .Forget { .. } => {
+            open_question(crew.setup, id)
+            let _ = crew.asking.fetch_add(1, .AcqRel)
+        }
+        _ => {}
+    }
     Report.say(.Confirmed { order: id.clone() })
     match order.body {
         .Turn { turn } => {
@@ -171,12 +179,10 @@ priv fn take_order(crew: Crew, order: wire.Order) needs { Report, Outbox, std.sy
         }
         .Stop { turn } => { let _ = crew.turns.tell(turn, .Stop) }
         .Ask { place, what } => {
-            open_question(crew.setup, id)
-            let _ = crew.asks.try_send(.Ask { order: id, place: place.clone(), what: what.clone() })
+            queue_question(crew, id, .Ask { order: id.clone(), place: place.clone(), what: what.clone() })
         }
         .Forget { place } => {
-            open_question(crew.setup, id)
-            let _ = crew.asks.try_send(.Forget { order: id, place: place.clone() })
+            queue_question(crew, id, .Forget { order: id.clone(), place: place.clone() })
         }
         .Terminal { id: terminal, place, what } => match what {
             .Open { cols, rows } => {
@@ -193,11 +199,18 @@ priv fn take_order(crew: Crew, order: wire.Order) needs { Report, Outbox, std.sy
     }
 }
 
+priv fn queue_question(crew: Crew, id: str, move work: Work) needs { Report, std.sys.Fs } {
+    if crew.asks.try_send(move work) is .Ok(_) { return }
+    Report.say(.Answer { order: id.clone(), error: "The server could not accept this request. Try again." })
+    close_question(crew.setup, id)
+    let _ = crew.asking.fetch_sub(1, .AcqRel)
+}
+
 /// Leaves the place to another version. The service sees the file, installs that version and starts it. The brain asks
 /// only while nothing runs here, and work that arrived in the meantime goes first.
 priv fn update_to(crew: Crew, version: str) needs { Outbox, std.sys.Fs, std.sys.Clock, std.sys.Stdio, std.sys.Process } {
     if crew.setup.update_file.is_empty() || version == crew.setup.version { return }
-    if !crew.turns.names().is_empty() || !crew.terminals.names().is_empty() { return }
+    if crew.asking.load(.Acquire) > 0 || !crew.turns.names().is_empty() || !crew.terminals.names().is_empty() { return }
     std.sys.Fs.write(crew.setup.update_file, std.bytes.of_str(version)) catch {
         e => {
             std.sys.Stdio.eprintln("The update cannot be written down: $e")

@@ -20,7 +20,7 @@ pub struct Crew {
     pub orders: std.sync.Mutex<Orders>,
     pub offers: std.sync.Mutex<Vec<wire.Offer>>,
     pub stopping: std.sync.Atomic<bool>,
-    /// How many questions are being answered.
+    /// Queued and running folder operations.
     pub asking: std.sync.Atomic<u64>,
 }
 
@@ -37,7 +37,6 @@ pub fn work_on(crew: Crew, me: u64, line: std.sync.Channel<Work>)
                 crew.turns.leave(turn.id)
             }
             .Ask { order, place, what } => {
-                let _ = crew.asking.fetch_add(1, .AcqRel)
                 let a = try { wire.Said.Answer { order: order.clone(), text: answer(crew.setup, crew.stopping, place, what)? } } catch {
                     Refused { text } => wire.Said.Answer { order: order.clone(), error: text }
                 }
@@ -49,6 +48,7 @@ pub fn work_on(crew: Crew, me: u64, line: std.sync.Channel<Work>)
                 let error = try { forget(crew.setup, place)?; "" } catch { Refused { text } => text }
                 Report.say(.Answer { order: order.clone(), error })
                 close_question(crew.setup, order)
+                let _ = crew.asking.fetch_sub(1, .AcqRel)
             }
             .Terminal { order, id, place, cols, rows } => {
                 let error = try { run_terminal(crew, me, id, place, cols, rows)?; "" } catch { Refused { text } => text }
