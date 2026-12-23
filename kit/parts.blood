@@ -58,7 +58,9 @@ pub fn safe_url(url: str) -> bool {
     u.starts_with("https://") || u.starts_with("http://") || u.starts_with("mailto:") || (u.starts_with("/") && !u.starts_with("//") && !u.starts_with("/\\")) || u.starts_with("#")
 }
 
-priv fn js(text: str) -> str { std.json.encode(text) }
+/// Text inside of a Datastar expression. Datastar reads `$name` and `@name(` also inside of quotes, and a file can have such
+/// a name.
+priv fn js(text: str) -> str { std.json.encode(text).replace("$$", "\\u0024").replace("@", "\\u0040") }
 
 /// A button, or a link when `act` opens a page. `control` names it, `icon` can be empty.
 pub fn button(mut h: http.HtmlBuf, control: str, label: str, icon_name: str, look: Look, act: Act) {
@@ -229,6 +231,7 @@ pub fn input(mut h: http.HtmlBuf, control: str, f: Field) {
 pub fn icon(mut h: http.HtmlBuf, name: str) {
     let d = match name {
         "plus" => "M5 12h14M12 5v14"
+        "minus" => "M5 12h14"
         "x" => "M18 6 6 18M6 6l12 12"
         "send" => "m5 12 7-7 7 7M12 19V5"
         "stop" => "M6 6h12v12H6z"

@@ -95,11 +95,13 @@ pub fn threads_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault
     b.click_for("composer.send", .Page("/t/th_"))?
     b.see("Waiting for a server", "#head")?
     let original = b.where()?
-    b.wait_for("the image link opens the uploaded picture", """
+    b.wait_for("the uploaded picture is in the message", """
         document.querySelectorAll('.mine .attachment').length === 1 &&
-        [...document.querySelectorAll('.mine .attachment')].every(i => i.naturalWidth && i.src === i.closest('a').href)
+        [...document.querySelectorAll('.mine .attachment')].every(i => i.naturalWidth && i.src.includes('/raw/f/fi_'))
         """)?
-    b.click("composer.image")?
+    b.click_for("composer.image", .Page("file=fi_"))?
+    b.wait_for("the picture opens in the panel", "document.querySelector('#panel .picture-box img')?.naturalWidth")?
+    b.click_for("threads.close", .Gone("Fit"))?
     b.click_for("code.copy", .Text("Copied"))?
     b.look("waiting-thread")?
     queue_message(mut b, "Discard this line")?

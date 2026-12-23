@@ -2,7 +2,7 @@
 namespace brain
 
 pub fn settings_tabs(mut h: http.HtmlBuf, tab: str) {
-    kit.tabs(mut h, "settings", [("General", "/settings"), ("People", "/settings/people"), ("Secrets", "/settings/secrets"), ("Usage", "/settings/usage")], tab)
+    kit.tabs(mut h, "settings", [("General", "/settings"), ("People", "/settings/people"), ("Secrets", "/settings/secrets"), ("Usage", "/settings/usage"), ("Files", "/settings/files")], tab)
 }
 
 pub fn World.settings_page(w: World, q: Req) -> Option<Page> needs { std.sys.Clock } {

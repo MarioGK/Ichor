@@ -182,6 +182,7 @@ priv fn World.draw_queue(w: World, t: Thread) -> http.SafeHtml {
     for q in t.queue {
         kit.div(mut h, "queued")
         kit.elem(mut h, "span", [("class", "grow")], q.text)
+        w.waiting_files(mut h, q.files)
         if !t.turn.is_empty() && t.state != .Queued && q.files.is_empty() { kit.button(mut h, "queue.steer", "Send now", "", .Ghost, .Post("/t/${t.id}/steer/${q.id}")) }
         kit.button(mut h, "queue.drop", "Remove", "x", .Icon, .Post("/t/${t.id}/unqueue/${q.id}"))
         kit.end(mut h)
@@ -234,6 +235,7 @@ priv fn World.draw_turn(w: World, mut h: http.HtmlBuf, thread: str, turn: str) n
     }
     if w.turns.rows.get_cloned(turn) is .Some(t) {
         if t.state == .Sent || t.state == .Running { h.raw("<div class=\"working\"><span class=\"dot busy\"></span>Working</div>") }
+        w.draw_made(mut h, t)
     }
     kit.close(mut h, "section")
 }
@@ -244,8 +246,9 @@ priv fn World.draw_item(w: World, mut h: http.HtmlBuf, i: Item) {
     let class = match i.author { .Person => "mine", .Bot => "mine bot", .Noe => "note", .Model => "it" }
     kit.open(mut h, "article", [("class", class), ("id", dom_id(i.id))])
     if i.author == .Bot { kit.say(mut h, "from", w.name_from(i.from)) }
-    show_images(mut h, i)
+    w.show_images(mut h, i)
     match i.kind {
+        .Text | .Plan if i.author == .Model => w.draw_answer(mut h, i)
         .Text | .Notice | .Failure | .Plan => kit.markdown(mut h, i.text)
         .Thinking => kit.thought(mut h, "item", i.text, true)
         .Command => kit.command(mut h, "item", if i.input.is_empty() { i.tool } else { i.input }, i.output, if !i.done { .None } else if i.failed { .Some(1) } else { .Some(0) })
@@ -272,7 +275,7 @@ pub fn World.name_from(w: World, id: str) -> str {
 pub fn World.thread_act(mut w: World, q: Req) -> Reply needs { Change } {
     let text = q.field("text")
     if q.at(1).is_empty() {
-        if text.trim().is_empty() { return .Say("Write something first.") }
+        if text.trim().is_empty() && q.field("file").is_empty() { return .Say("Write something first.") }
         if !q.field("project").is_empty() {
             let .Some(project) = w.projects.find(q.field("project")) else { return .Missing }
             if project.archived { return .Say("This project is archived.") }
@@ -282,16 +285,18 @@ pub fn World.thread_act(mut w: World, q: Req) -> Reply needs { Change } {
             n.provider = .Some(m.0)
             n.model = m.1.clone()
         }
+        let files = match w.take_files(q, "") { .Ok(f) => f.clone(), .Err(e) => return .Say(e.clone()) }
+        if w.thread_for_files(mut n, files) is .Some(problem) { return .Say(problem) }
         let id = w.create_thread(n)
-        let images = w.keep_images(q)
-        w.say(id, .Person, q.user, text, images)
+        w.say(id, .Person, q.user, text, w.keep_files(files))
         return accepted("/t/$id")
     }
     let id = q.at(1)
     let .Some(t) = w.threads.rows.get_cloned(id) else { return .Missing }
     match q.at(2) {
         "say" => {
-            if text.trim().is_empty() { return .Say("Write something first.") }
+            if text.trim().is_empty() && q.field("file").is_empty() { return .Say("Write something first.") }
+            let files = match w.take_files(q, id) { .Ok(f) => f.clone(), .Err(e) => return .Say(e.clone()) }
             if split_model(q.field("model")) is .Some(m) {
                 if m.0 == t.provider || t.session.is_empty() {
                     let _ = w.threads.edit(id, { mut x =>
@@ -303,8 +308,7 @@ pub fn World.thread_act(mut w: World, q: Req) -> Reply needs { Change } {
                 }
             }
             let _ = w.threads.edit(id, { mut x => x.effort = q.field("effort") })
-            let images = w.keep_images(q)
-            w.say(id, .Person, q.user, text, images)
+            w.say(id, .Person, q.user, text, w.keep_files(files))
             return accepted("")
         }
         "stop" => w.stop(id)

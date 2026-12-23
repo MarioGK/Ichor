@@ -206,10 +206,23 @@ pub struct Item {
     pub at: u64 = 0,
 }
 
-/// A file that a person sent, as base64.
+/// A file that a person sent. It is on the server `host`, beside the thread. `data` only has pictures from before that, as
+/// base64.
 @derive(std.Json, store.Doc)
 @store.Doc(name: "files")
-pub struct File { pub id: str, pub name: str = "", pub mime: str = "", pub data: str = "", pub at: u64 = 0 }
+pub struct File {
+    pub id: str,
+    pub name: str = "",
+    pub mime: str = "",
+    pub data: str = "",
+    pub at: u64 = 0,
+    pub thread: str = "",
+    pub host: str = "",
+    pub size: u64 = 0,
+    /// Every piece has arrived, and it is part of a message.
+    pub ready: bool = false,
+    pub sent: bool = false,
+}
 
 /// A question that a model asked. The thread or task goes on when it is answered.
 @derive(std.Json, store.Doc)
@@ -433,4 +446,6 @@ pub struct Settings {
     /// Hour of the night in which bots tidy their memory, in `zone`.
     pub tidy_hour: u64 = 3,
     pub zone: str = "UTC",
+    /// The files panel saves by itself after a pause.
+    pub autosave: bool = false,
 }

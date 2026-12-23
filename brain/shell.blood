@@ -4,7 +4,7 @@ namespace brain
 pub fn page_head(mut h: http.HtmlBuf, title: str) {
     h.raw("<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1,viewport-fit=cover\"><meta name=\"theme-color\" content=\"#000\"><title>")
     h.text(title)
-    h.raw("</title><link rel=\"icon\" href=\"/web/icon.svg\"><link rel=\"stylesheet\" href=\"/web/noe.css\"><link rel=\"stylesheet\" href=\"/web/content.css\"><link rel=\"stylesheet\" href=\"/web/work.css\"><link rel=\"stylesheet\" href=\"/web/thread.css\"><link rel=\"stylesheet\" href=\"/web/bots.css\"><link rel=\"stylesheet\" href=\"/web/missions.css\"><link rel=\"stylesheet\" href=\"/web/care.css\"><script type=\"module\" src=\"/web/datastar.js\"></script><script defer src=\"/web/noe.js\"></script></head>")
+    h.raw("</title><link rel=\"icon\" href=\"/web/icon.svg\"><link rel=\"stylesheet\" href=\"/web/noe.css\"><link rel=\"stylesheet\" href=\"/web/content.css\"><link rel=\"stylesheet\" href=\"/web/work.css\"><link rel=\"stylesheet\" href=\"/web/thread.css\"><link rel=\"stylesheet\" href=\"/web/bots.css\"><link rel=\"stylesheet\" href=\"/web/missions.css\"><link rel=\"stylesheet\" href=\"/web/care.css\"><link rel=\"stylesheet\" href=\"/web/files.css\"><script defer src=\"/web/files.js\"></script><script type=\"module\" src=\"/web/datastar.js\"></script><script defer src=\"/web/noe.js\"></script></head>")
 }
 
 pub fn World.shell(w: World, p: Page) -> http.SafeHtml needs { std.sys.Clock } {

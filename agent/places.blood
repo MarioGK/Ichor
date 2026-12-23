@@ -5,6 +5,8 @@
 ///     bots/<bot>/repo              the branch `main` of a bot
 ///     bots/<bot>/forks/<branch>    a fork of it
 ///     scratch/<thread>
+///     attachments/<thread>         what people sent, one folder for each file
+///     packs                        archives for downloads
 ///
 /// Everything in a place comes over the wire, so each part is checked before it becomes a path or an argument.
 namespace agent
@@ -30,6 +32,16 @@ pub fn folder_of(setup: Setup, place: wire.Place) -> Folder needs { std.sys.Proc
             Folder { path }
         }
         .Login { .. } => fail Refused { text: "A sign-in has no folder." }
+        .Beside { thread } => {
+            check_id(thread)?
+            let path = "${setup.data}/attachments/$thread"
+            make_folder(path)?
+            Folder { path }
+        }
+        .Packs => {
+            make_folder("${setup.data}/packs")?
+            Folder { path: "${setup.data}/packs" }
+        }
     }
 }
 
@@ -157,7 +169,7 @@ priv fn new_bot(setup: Setup, bot: str, repo: str) needs { std.sys.Process, std.
 /// Removes the folder of a finished thread. Work that exists nowhere else stays, and the reason is returned.
 pub fn forget(setup: Setup, place: wire.Place) needs { std.sys.Process, std.sys.Fs } fails { Refused } {
     match place {
-        .Login { .. } => {}
+        .Login { .. } | .Beside { .. } | .Packs => {}
         .Scratch { thread } => {
             check_id(thread)?
             let path = "${setup.data}/scratch/$thread"
@@ -203,12 +215,14 @@ priv fn remove_tree(setup: Setup, lock: str, repo: str, path: str, branch: str, 
 
 /// A path inside a folder, with every link followed. Refuses paths that lead outside and the files of Git.
 pub fn inside(folder: str, path: str) -> str needs { std.sys.Fs } fails { Refused } {
-    if path.contains("\0") || path.starts_with("/") { fail outside() }
+    if path.contains("\0") { fail outside() }
     for part in path.split("/") {
         if part == ".." || std.text.ascii_lower_str(part) == ".git" { fail outside() }
     }
     let root = std.sys.Fs.resolve(folder) catch { e => fail refused(e) }
-    let full = std.sys.Fs.resolve("$root/$path") catch { e => fail refused(e) }
+    // Models name files by their whole path.
+    if path.starts_with("/") && !path.starts_with("$root/") { fail outside() }
+    let full = std.sys.Fs.resolve(if path.starts_with("/") { path.clone() } else { "$root/$path" }) catch { e => fail refused(e) }
     if full == root { return full }
     // A link to something that does not exist yet: writing would make that file, wherever it is.
     let link = try { std.sys.Fs.lstat(full)?.kind == .Symlink } catch { _ => false }

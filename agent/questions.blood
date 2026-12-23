@@ -5,7 +5,7 @@ priv const TEXT_LIMIT: u64 = 2_000_000
 priv const OUTPUT_LIMIT: u64 = 200_000
 priv const HITS: u64 = 200
 
-pub fn answer(setup: Setup, stopping: std.sync.Atomic<bool>, place: wire.Place, what: wire.Question) -> str needs { std.sys.Process, std.sys.Fs, std.sys.Clock } fails { Refused } {
+pub fn answer(setup: Setup, stopping: std.sync.Atomic<bool>, place: wire.Place, what: wire.Question) -> str needs { http.Client, std.sys.Process, std.sys.Fs, std.sys.Clock } fails { Refused } {
     let f = folder_of(setup, place)?
     match what {
         .List { path } => list(inside(f.path, path)?)?
@@ -17,10 +17,11 @@ pub fn answer(setup: Setup, stopping: std.sync.Atomic<bool>, place: wire.Place, 
             }
             make_folder(std.path.parent(full) ?? f.path)?
             write_file(full, text)?
-            ""
+            digest(text)
         }
         .Run { command, seconds } => std.json.encode(run_command(setup, stopping, f.path, command, seconds)?)
         .Search { text } => std.json.encode(search(setup, f, text)?)
+        .Files { work } => file_work(setup, place, f.path, work)?
         _ => {
             if f.base.is_empty() { fail Refused { text: "This folder is not a repository." } }
             about_git(setup, f, what)?

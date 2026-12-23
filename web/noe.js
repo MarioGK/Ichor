@@ -103,7 +103,7 @@ for (const terminal of document.querySelectorAll('[data-terminal]')) {
   screen.focus()
 }
 
-// Keep only the text draft on this device. Images live in the form until accepted.
+// Keep only the text draft on this device. Files are in files.js.
 const composer = document.querySelector('#composer')
 if (composer) {
   const area = composer.querySelector('textarea'), images = document.querySelector('#images')
@@ -132,40 +132,6 @@ if (composer) {
     area.focus()
     area.oninput()
   }
-  let reading = 0
-  function attach(files) {
-    for (const file of files) {
-      if (images.childElementCount + reading >= 5 || file.size > 10485760 || !/^image\/(png|jpeg|webp|gif)$/.test(file.type)) {
-        alert('Use up to five PNG, JPEG, GIF or WebP images of 10 MB each.')
-        break
-      }
-      const reader = new FileReader()
-      reading++
-      reader.onloadend = () => {
-        reading--
-        if (!reader.result) return
-        const remove = document.createElement('button'), field = document.createElement('input'), preview = new Image()
-        remove.type = 'button'
-        remove.dataset.c = 'composer.remove'
-        remove.onclick = () => remove.remove()
-        preview.alt = 'Remove ' + file.name
-        preview.src = reader.result
-        field.type = 'hidden'
-        field.name = file.type
-        field.value = reader.result.split(',')[1].replaceAll('+','-').replaceAll('/','_')
-        remove.append(preview, field)
-        images.append(remove)
-      }
-      reader.readAsDataURL(file)
-    }
-  }
-  document.querySelector('#attach').onchange = e => { attach(e.target.files); e.target.value = '' }
-  composer.ondragover = e => e.preventDefault()
-  composer.ondrop = e => { e.preventDefault(); attach(e.dataTransfer.files) }
-  composer.onpaste = e => { if (e.clipboardData.files.length) { e.preventDefault(); attach(e.clipboardData.files) } }
-  composer.addEventListener('submit', e => {
-    if (reading) { e.preventDefault(); e.stopImmediatePropagation() }
-  }, true)
   composer.addEventListener('sent', () => {
     localStorage.removeItem(key)
     area.value = ''

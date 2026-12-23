@@ -143,6 +143,10 @@ pub fn World.bot_answer(mut w: World, part: str, answer: Answer) needs { Change 
             else { w.bot_note(id, "Saved $path.", "") }
             w.look(b.host, home_place(b), .Read { path: path.clone() }, "bot-file:$id:$path")
         }
+        "bot-shelf" => {
+            let kept = answer.error.is_empty() || answer.error.contains("nothing to commit")
+            w.bot_note(id, if kept { path.clone() } else { "" }, if kept { "" } else { "The change is not committed. ${answer.error}" })
+        }
         "bot-undo" => {
             if answer.error.is_empty() { w.bot_note(id, "Undone with a new commit.", "") } else { w.bot_note(id, "", "This could not be undone. ${in_words(answer.error)}") }
             w.look(b.host, home_place(b), .Log {}, "bot-history:$id")
