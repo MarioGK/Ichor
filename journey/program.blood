@@ -1,0 +1,157 @@
+/// Programs that the journey starts: the browser, Caddy, the brain and the agents. Each one gets a private environment
+/// and ends with the test, also when the test is killed.
+namespace journey
+
+/// Why a step did not work.
+pub enum Fault {
+    /// Something is wrong, so the test fails.
+    Wrong(str),
+    /// Something that this machine does not have, such as the sign-in of a model. It is reported and does not fail.
+    Missing(str),
+}
+
+pub fn Fault.text(f: Fault) -> str {
+    match f { .Wrong(text) => text.clone(), .Missing(text) => text.clone() }
+}
+
+/// What the journey needs from the machine.
+pub bundle Drive = {
+    std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Stdio,
+}
+
+pub struct Program {
+    pub name: str,
+    pub log: str,
+    priv child: std.sys.IoChild,
+}
+
+// The shell stays between the test and the program. It ends the program when its own input closes, and that also
+// happens when the test itself is killed. A program that ignores the request to end is killed after 5 seconds.
+priv const GUARD: str = """
+    exec 3<&0
+    "$$@" 3<&- </dev/null &
+    p=$$!
+    { read -r _ <&3; kill $$p; sleep 5; kill -9 $$p; } 2>/dev/null &
+    g=$$!
+    wait $$p
+    s=$$?
+    kill $$g 2>/dev/null
+    exit $$s
+    """
+
+/// Starts `file`. Everything it writes goes to `log`.
+pub fn Program.start(name: str, file: str, args: Vec<str>, move env: Vec<str>, folder: str, log: str) -> Program needs { std.sys.Process } fails { Fault } {
+    let c = std.sys.command("/bin/sh")
+    c.args = ["-c", GUARD.clone(), "sh", file.clone()]
+    for a in args { c.args.push(a.clone()) }
+    c.env = .Some(move env)
+    c.cwd = folder.clone()
+    let options = std.sys.SpawnOptions.piped()
+    options.stdout = .File { path: log.clone() }
+    options.stderr = .MergeStdout
+    let child = std.sys.spawn_io(c, options) catch { e => fail Fault.Wrong("$name does not start: $e") }
+    Program { name: name.clone(), log: log.clone(), child }
+}
+
+/// How it ended, or `None` while it runs.
+pub fn Program.ended(mut p: Program) -> Option<str> {
+    let exit = (try p.child.try_wait()).ok() ?? .None
+    match exit { .Some(e) => .Some("$e"), .None => .None }
+}
+
+/// Asks the program to end and waits. Everything that is left after that is killed.
+pub fn Program.stop(move p: Program) needs { std.sys.Process } {
+    p.child.close_stdin()
+    let _ = try p.child.wait_within(6_000_000_000)
+    let Program { name: _, log: _, child } = move p
+    std.sys.IoChild.abort(move child)
+}
+
+/// The last lines of its log, for a report.
+pub fn Program.last_words(p: Program) -> str needs { std.sys.Fs } {
+    let lines = (std.sys.Fs.read_text(p.log) ?? "").lines()
+    let from = if lines.len() > 12 { lines.len() - 12 } else { 0 }
+    std.text.join(lines.slice(from, lines.len()), "\n")
+}
+
+/// Milliseconds of the clock that only goes forward.
+pub fn ticks() -> u64 needs { std.sys.Clock } { std.sys.Clock.now() / 1_000_000 }
+
+/// A short pause between two looks at a condition.
+pub fn nap(ms: i64) needs { std.sys.Clock } { std.sys.Clock.sleep(std.time.millis(ms)) }
+
+/// A port that is free now.
+pub fn free_port() -> u16 needs { std.sys.Net } fails { Fault } {
+    try {
+        let fd = std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions {})?
+        defer std.sys.Net.close_quiet(move fd)
+        std.sys.Net.local_port(fd)?
+    } catch { e => fail Fault.Wrong("no free port: $e") }
+}
+
+/// Waits until something listens on `port`. Fails when the program ends before, with its last words.
+pub fn Program.wait_for_port(mut p: Program, port: u16, limit_ms: u64) needs { Drive } fails { Fault } {
+    let end = ticks() + limit_ms
+    loop {
+        let open = try {
+            let fd = std.sys.Net.connect(std.sys.SocketAddr.localhost(port), .None)?
+            std.sys.Net.close_quiet(move fd)
+            true
+        } catch { _ => false }
+        if open { return }
+        if p.ended() is .Some(how) { fail Fault.Wrong("${p.name} ended with $how:\n${p.last_words()}") }
+        if ticks() > end { fail Fault.Wrong("${p.name} does not listen after ${limit_ms / 1000} seconds:\n${p.last_words()}") }
+        nap(25)
+        continue
+    }
+}
+
+/// The environment of a program: only what every program needs to run here, and an own home folder. Nothing else of the
+/// person who runs the test gets in, above all no keys.
+pub fn bare_env(home: str) -> Vec<str> needs { std.sys.Env } {
+    let out: Vec<str> = ["HOME=$home", "TMPDIR=$home/tmp", "TZ=UTC", "LANG=C.UTF-8"]
+    for name in ["PATH", "LD_LIBRARY_PATH", "NIX_LD", "NIX_LD_LIBRARY_PATH", "NIX_SSL_CERT_FILE", "SSL_CERT_FILE", "LOCALE_ARCHIVE"] {
+        if std.sys.Env.var(name) is .Some(value) { out.push("$name=$value") }
+    }
+    out
+}
+
+/// Finds a program: the variable `override`, the names on PATH, then the places, in which one `*` per part is allowed.
+/// A shim of a version manager is skipped, because it needs the home folder that `bare_env` takes away.
+pub fn find_program(override: str, names: Vec<str>, places: Vec<str>) -> Option<str> needs { std.sys.Env, std.sys.Fs } {
+    if !override.is_empty() {
+        if std.sys.Env.var_non_empty(override) is .Some(path) { return .Some(path) }
+    }
+    for n in names {
+        if std.sys.which(n, .BinaryOnly) is .Some(path) && !path.contains("/shims/") { return .Some(path) }
+    }
+    for p in places {
+        let found = expand(p)
+        found.sort()
+        // The last one is the newest version.
+        if found.len() > 0 { return .Some(found[found.len() - 1].clone()) }
+    }
+    .None
+}
+
+priv fn expand(pattern: str) -> Vec<str> needs { std.sys.Fs } {
+    let paths: Vec<str> = [""]
+    for part in pattern.split("/") {
+        if part.is_empty() { continue }
+        let next: Vec<str> = []
+        for base in paths {
+            if !part.contains("*") {
+                next.push("$base/$part")
+                continue
+            }
+            let ends = part.split("*")
+            for entry in std.sys.Fs.list(base) ?? [] {
+                if entry.name.starts_with(ends[0]) && entry.name.ends_with(ends[1]) { next.push("$base/${entry.name}") }
+            }
+        }
+        paths = next
+    }
+    let out: Vec<str> = []
+    for p in paths { if std.sys.Fs.exists(p) ?? false { out.push(p.clone()) } }
+    out
+}

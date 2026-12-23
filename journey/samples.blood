@@ -1,0 +1,204 @@
+/// The journey first proves its own eyes: small pages that each have one kind of mistake, and one page without any that
+/// is made of the parts of Noe. If the driver missed a mistake here, a green journey would mean nothing.
+namespace journey
+
+/// Path of the page, and what the driver has to say about it. Nothing means that the page is right.
+priv const SAMPLES: [(str, str); 17] = [
+    ("dead", "go had no effect"),
+    ("restless", "go had no effect"),
+    ("covered", "go cannot be used: it is covered by"),
+    ("disabled", "go cannot be used: it is disabled"),
+    ("console", "console error: the sample is broken"),
+    ("throws", "uncaught exception: Error: the sample throws"),
+    ("broken", "/samples/fail answered 500"),
+    ("lost", "/samples/nowhere.png answered 404"),
+    ("unused", "extra was never used"),
+    ("unnamed", "without data-c: Nameless"),
+    ("unsent", "note was filled, but nothing sent it"),
+    ("overflow", "pixels wider than the window, because of"),
+    ("cut", "is cut at the side without an ellipsis"),
+    ("overlap", "go and other overlap"),
+    ("small", "go is 16 by 16 pixels, less than 24"),
+    ("bursting", "the content of go is bigger than the control"),
+    ("pale", "has a contrast of 1."),
+]
+
+@derive(kit.Form)
+priv struct SampleForm {
+    @kit.Form(label: "Title", required: true)
+    pub title: str = "",
+    @kit.Form(label: "Text", kind: "area", hint: "As long as you like")
+    pub text: str = "",
+    @kit.Form(label: "Model", choices: "small|large")
+    pub model: str = "small",
+    @kit.Form(label: "Tell me when it is done")
+    pub tell: bool = false,
+}
+
+/// The body of a page with one mistake. Clicking "go" changes `#out`, unless that is the mistake.
+priv fn sample_body(name: str) -> str {
+    let go = "<button class=\"btn\" data-c=\"go\" onclick=\"out.textContent = 'done'\">Go</button>"
+    let rest = match name {
+        "dead" => "<button class=\"btn\" data-c=\"go\" onclick=\"this.classList.toggle('on')\">Go</button>"
+        "restless" => "<button class=\"btn\" data-c=\"go\">Go</button><p id=\"clock\">0</p><script>setInterval(() => clock.textContent = Date.now(), 100)</script>"
+        "covered" => "$go<div style=\"position: fixed; inset: 0\"></div>"
+        "disabled" => go.replace("<button", "<button disabled")
+        "console" => go.replace("out.text", "console.error('the sample is', 'broken'); out.text")
+        "throws" => go.replace("out.text", "setTimeout(() => { throw new Error('the sample throws') }); out.text")
+        "broken" => go.replace("out.text", "fetch('/samples/fail', { method: 'POST' }); out.text")
+        "lost" => "$go<img src=\"/samples/nowhere.png\" alt=\"\">"
+        "unused" => "$go <button class=\"btn\" data-c=\"extra\">Extra</button>"
+        "unnamed" => "$go <button class=\"btn\">Nameless</button>"
+        "unsent" => "$go <input data-c=\"note\" name=\"note\" aria-label=\"Note\">"
+        "overflow" => "$go<div id=\"wide\" style=\"width: 1400px\">Wide</div>"
+        "cut" => "$go<div style=\"width: 120px; overflow: hidden; white-space: nowrap\">This sentence is much longer than its box</div>"
+        "overlap" => "<div class=\"line\">$go<button class=\"btn\" data-c=\"other\" style=\"margin-left: -20px\" onclick=\"out.textContent = 'other'\">Other</button></div>"
+        "small" => go.replace("class=\"btn\"", "style=\"width: 16px; height: 16px; padding: 0; border: 0; font-size: 8px\"")
+        "bursting" => go.replace("class=\"btn\"", "class=\"btn\" style=\"flex-direction: column; height: 24px\"").replace("Go<", "<span>Go</span><span>on</span><")
+        "pale" => "$go<p style=\"color: #333\">You cannot read this</p>"
+        _ => ""
+    }
+    "$rest<p id=\"out\">waiting</p>"
+}
+
+priv fn sample_page(name: str) -> str {
+    let h = http.HtmlBuf.new()
+    h.raw("<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width\"><title>Sample</title><link rel=\"stylesheet\" href=\"/noe.css\">")
+    if name == "right" { h.raw("<script type=\"module\" src=\"/datastar.js\"></script>") }
+    h.raw("</head><body><div class=\"wrap\">")
+    if name == "right" { right_body(mut h) } else { h.raw(sample_body(name)) }
+    h.raw("</div></body></html>")
+    h.finish().into_str()
+}
+
+/// The page without a mistake uses every kind of control that the parts have.
+priv fn right_body(mut h: http.HtmlBuf) {
+    kit.tabs(mut h, "tab", [("One", "/samples/right"), ("Two", "/samples/right?two")], "One")
+    kit.div(mut h, "line")
+    kit.button(mut h, "again", "Do it", "play", .Main, .Post("/samples/again"))
+    kit.button(mut h, "remove", "Remove", "trash", .Danger, .Sure { url: "/samples/again", question: "Remove the sample?" })
+    kit.button(mut h, "new", "New", "plus", .Plain, .Show("sample"))
+    kit.button(mut h, "more", "More", "more", .Icon, .Show("more-menu"))
+    kit.end(mut h)
+    kit.dialog(mut h, "sample", "New sample")
+    kit.form(mut h, "sample", "/samples/form", SampleForm {}, "Create")
+    kit.end(mut h)
+    kit.menu(mut h, "more-menu")
+    kit.button(mut h, "more.link", "Open two", "out", .Item, .Go("/samples/right?two"))
+    kit.end(mut h)
+    // Text that is cut on purpose, with an ellipsis.
+    h.raw("<div style=\"width: 120px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis\">This sentence is much longer than its box</div>")
+    h.raw("<p id=\"out\">waiting</p>")
+}
+
+priv layer SampleRoutes: http.Exchange needs { std.sys.Fs } {
+    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
+        b.add(.Get, "/noe.css", 1)?
+        b.add(.Get, "/datastar.js", 2)?
+        b.add(.Get, "/samples/{name}", 3)?
+        b.add(.Post, "/samples/again", 4)?
+        b.add(.Post, "/samples/form", 5)?
+        b.add(.Post, "/samples/fail", 6)?
+    }
+    fn handle(meta: http.RequestMeta, mut req: http.Request, body: http.CompletedBody) -> http.Outcome {
+        .Reply(match meta.route_id {
+            1 => http.Response.text(200, std.sys.Fs.read_text("web/noe.css") ?? "").with_content_type("text/css")
+            2 => http.Response.text(200, std.sys.Fs.read_text("web/datastar.js") ?? "").with_content_type("text/javascript")
+            3 => {
+                let name = req.param(0) ?? ""
+                if name.ends_with(".png") { http.Response.status(404) } else { page_reply(sample_page(name)) }
+            }
+            4 => page_reply("<p id=\"out\">again</p>")
+            5 => page_reply("<p id=\"out\">created</p>")
+            6 => http.Response.status(500)
+            _ => http.Response.status(meta.match_status)
+        })
+    }
+}
+
+priv fn page_reply(move html: str) -> http.Response { http.Response.html(200, http.SafeHtml.raw_trusted(move html)) }
+
+priv layer UntilDone(done: std.sync.Atomic<bool>): http.Ticker {
+    fn on_tick(_now_ms: u64) -> http.TickAction { if done.load(.Acquire) { .Stop } else { .Continue } }
+}
+
+/// Serves the samples until `done` is true.
+pub fn serve_samples(listener: std.os.Fd, done: std.sync.Atomic<bool>) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs, std.sys.Stdio } {
+    provide { SampleRoutes, UntilDone(done), http.WorkerLane.None, http.PipeLane.None, http.SseHub.None } {
+        http.serve_exchange_on(listener, http.ServeOptions { tick_ms: .Some(20), drain_ms: 200 }) catch {
+            std.sys.IoError { kind, .. } => std.sys.Stdio.eprintln("The samples cannot be served: $kind")
+            _ => std.sys.Stdio.eprintln("The samples have two routes that are the same")
+        }
+    }
+}
+
+/// Every sample must be found out, with exactly its own mistake.
+pub fn prove_samples(mut b: Browser, base: str) needs { Drive } fails { Fault } {
+    b.step("A page without a mistake passes")?
+    use_right(mut b, base)?
+    let left = b.close_ledger()?
+    if left.len() > 0 { fail Fault.Wrong(std.text.join(left, "\n")) }
+
+    let patience = b.patience_ms
+    let wrong: Vec<str> = []
+    for (name, wanted) in SAMPLES {
+        b.step("A mistake is found: $name")?
+        // These pages must fail, so there is no reason to be patient for long.
+        b.patience_ms = 1500
+        let all = findings(mut b, base, name)?
+        b.patience_ms = patience
+        if !all.contains(wanted) { wrong.push("$name: the driver did not notice \"$wanted\". It said: ${if all.is_empty() { "nothing" } else { all }}") }
+        // A control that could not be used is also unused. Every other second mistake would be a false alarm.
+        for line in all.lines() {
+            if !line.contains(wanted) && !line.contains("go was never used") { wrong.push("$name: a mistake that is not there: $line") }
+        }
+    }
+    if wrong.len() > 0 { fail Fault.Wrong(std.text.join(wrong, "\n")) }
+}
+
+/// Everything the driver has to say about a sample.
+priv fn findings(mut b: Browser, base: str, name: str) -> str needs { Drive } fails { Fault } {
+    let found: Vec<str> = []
+    let opened = try b.open("$base/samples/$name")
+    if opened is .Err(f) { found.push(f.text()) }
+    else {
+        let looked = try b.look("sample-$name")
+        if looked is .Err(f) { found.push(f.text()) }
+    }
+    let used = try use_sample(mut b, name)
+    if used is .Err(f) { found.push(f.text()) }
+    for line in b.close_ledger()? { found.push(line.clone()) }
+    std.text.join(found, "\n")
+}
+
+priv fn use_sample(mut b: Browser, name: str) needs { Drive } fails { Fault } {
+    if name == "unsent" { b.fill("note", "hello")? }
+    b.click("go")?
+    if name == "overlap" { b.click("other")? }
+    // An exception that is thrown later still belongs to this step.
+    b.wait_for("a moment has passed", "performance.now() > 0 && __journey.quiet() > 20")?
+}
+
+priv fn use_right(mut b: Browser, base: str) needs { Drive } fails { Fault } {
+    b.open("$base/samples/right")?
+    b.look("sample-right")?
+    b.click_for("again", .Text("again"))?
+    b.click_and_answer("remove", false, .Any)?
+    b.click_and_answer("remove", true, .Sends("POST $base/samples/again"))?
+    b.click_for("new", .Text("New sample"))?
+    b.look("sample-right-dialog")?
+    b.click_for("sample.close", .Gone("New sample"))?
+    b.click("new")?
+    b.fill("sample.title", "A title with \"quotes\" and ümlauts")?
+    b.fill("sample.text", "Two\nlines")?
+    b.choose("sample.model", "large")?
+    b.click("sample.tell")?
+    b.click_for("sample.save", .Text("created"))?
+    b.press("Escape")?
+    b.gone("New sample")?
+    b.click("more")?
+    b.look("sample-right-menu")?
+    b.click_for("more.link", .Page("?two"))?
+    b.click_for("tab.one", .Page("/samples/right"))?
+    b.click_for("tab.two", .Page("?two"))?
+}

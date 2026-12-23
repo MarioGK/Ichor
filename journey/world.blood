@@ -1,0 +1,351 @@
+/// The world of one run: a temporary folder, an own TerraScale database, Caddy as the way out, the real brain and two
+/// real agents, one for bots and one for workers. `World.close` ends and deletes all of it, also when a step failed.
+///
+/// Nothing here is a stand-in. The only shortcut is the sign-in: in production it goes through TerraScale, so the
+/// journey writes a person and a session into its own database before the brain starts.
+namespace journey
+
+pub struct World {
+    /// The temporary folder of this run.
+    pub folder: str,
+    /// Where the brain answers, for example `http://127.0.0.1:41233`.
+    pub origin: str = "",
+    /// The value of the cookie `noe_session` for the person who is signed in.
+    pub cookie: str,
+    pub database: str,
+    /// Providers that can be used, with the exact model to use.
+    pub models: Vec<(wire.Provider, str)> = [],
+
+    priv key_file: str,
+    /// Caddy in front of TerraScale.
+    priv api: str = "",
+    /// Whether the database exists, so that it has to be deleted.
+    priv made: bool = false,
+    priv bots_token: str,
+    priv workers_token: str,
+    priv caddy: Option<Program> = Option.None,
+    priv brain: Option<Program> = Option.None,
+    priv bots: Option<Program> = Option.None,
+    priv workers: Option<Program> = Option.None,
+}
+
+pub const PERSON: str = "us_journey"
+
+/// Limit for a program to get ready, on a machine that is busy with other work.
+priv const READY_MS: u64 = 60_000
+/// Databases of runs that were killed are deleted after this time. A run takes much less.
+priv const OLD_MS: i64 = 2 * 60 * 60 * 1000
+
+/// Caddy listens on this machine without HTTPS.
+priv const LOCAL: http.ClientFetchConfig = http.ClientFetchConfig { allow_http: true, allow_private_ips: true }
+
+/// Plans a world in `folder`. It does nothing yet, so that `close` can follow whatever happens after it.
+pub fn World.plan(folder: str) -> World needs { std.sys.Env, std.sys.Random } {
+    let home = std.sys.Env.var("HOME") ?? ""
+    World {
+        folder: folder.clone(), cookie: brain.random_hex(32), database: "test_${brain.random_hex(6)}",
+        key_file: std.sys.Env.var_non_empty("NOE_TERRASCALE_KEY_FILE") ?? "$home/.config/noe/terrascale.header",
+        bots_token: brain.random_hex(32), workers_token: brain.random_hex(32),
+    }
+}
+
+/// Starts Caddy, deletes what killed runs left behind, and makes the database with a signed-in person and two servers.
+pub fn World.lay_ground(mut w: World) needs { Drive, http.HostLookup, std.sys.TlsRoots } fails { Fault } {
+    let key = w.key()?
+    let port = free_port()?
+    w.write("Caddyfile", """
+        {
+            admin off
+            auto_https off
+            persist_config off
+        }
+        http://127.0.0.1:$port {
+            reverse_proxy https://terrascale.tech {
+                header_up Host terrascale.tech
+                flush_interval -1
+            }
+        }
+        """)?
+    let home = std.sys.Env.var("HOME") ?? ""
+    let file = find_program("", ["caddy"], ["$home/.local/share/mise/installs/caddy/*/caddy", "/opt/homebrew/bin/caddy", "/usr/local/bin/caddy"])
+        ?? fail Fault.Missing("Caddy is not installed.")
+    let caddy = Program.start("Caddy", file, ["run", "--config", "${w.folder}/Caddyfile", "--adapter", "caddyfile"], w.env("caddy")?, w.folder, "${w.folder}/caddy.log")?
+    let ready = try caddy.wait_for_port(port, READY_MS)
+    stop(std.mem.replace(mut w.caddy, .Some(move caddy)))
+    if ready is .Err(f) { fail Fault.Wrong(f.text()) }
+    w.api = "http://127.0.0.1:$port"
+
+    provide { http.ClientFetch(LOCAL) } {
+        delete_old(w.api, key)?
+        w.made = true
+        seed(w, key)?
+    }
+}
+
+/// The key as the header file has it: `Authorization: Bearer ...`.
+priv fn World.key(w: World) -> str needs { std.sys.Fs } fails { Fault } {
+    let text = std.sys.Fs.read_text(w.key_file) catch { _ => fail Fault.Missing("There is no TerraScale key. Put it into ~/.config/noe/terrascale.header or name the file in NOE_TERRASCALE_KEY_FILE.") }
+    let words = text.trim().split(" ")
+    words[words.len() - 1].clone()
+}
+
+priv fn World.write(w: World, name: str, text: str) needs { std.sys.Fs } fails { Fault } {
+    std.sys.write_text("${w.folder}/$name", text) catch { e => fail Fault.Wrong("cannot write $name: $e") }
+}
+
+/// An own home folder for a program, and its environment.
+priv fn World.env(w: World, name: str) -> Vec<str> needs { std.sys.Env, std.sys.Fs } fails { Fault } {
+    let home = "${w.folder}/$name"
+    make_folder("$home/tmp")?
+    bare_env(home)
+}
+
+priv fn seed(w: World, key: str) needs { http.Client, std.sys.Fs, std.sys.Stdio, std.sys.Clock } fails { Fault } {
+    let collections: Vec<str> = []
+    for c in brain.COLLECTIONS { collections.push(c.clone()) }
+    provide { store.TerraScale(store.Config { url: w.api.clone(), key: key.clone(), database: w.database.clone(), folder: "${w.folder}/seed" }) } {
+        try {
+            store.Db.open(collections)?
+            let now = brain.now()
+            let users: store.Table<brain.User> = store.Table.new()
+            users.put(brain.User { id: PERSON, email: "journey@example.com", name: "Journey", owner: true, since: now })
+            let sessions: store.Table<brain.Session> = store.Table.new()
+            sessions.put(brain.Session { id: brain.sha256(w.cookie), user: PERSON, until: now + 24 * 60 * 60 * 1000 })
+            let hosts: store.Table<brain.Host> = store.Table.new()
+            hosts.put(brain.Host { id: "ho_bots", name: "Bot server", role: .Bots, token: brain.sha256(w.bots_token) })
+            hosts.put(brain.Host { id: "ho_workers", name: "Work server", role: .Workers, token: brain.sha256(w.workers_token) })
+            while store.Db.send()? > 0 {}
+        } catch { store.DbError { status, message } => fail Fault.Wrong("TerraScale answered $status: $message") }
+    }
+}
+
+@derive(std.Json)
+priv struct Database { name: str, @std.Json(rename: "createdAt") created_at: str = "" }
+@derive(std.Json)
+priv struct Databases { items: Vec<Database> = [], @std.Json(rename: "nextCursor") next: Option<str> = Option.None }
+
+/// Whether a name has the form that `World.plan` gives: `test_` and 12 hexadecimal digits. Other databases with
+/// `test_` in front belong to people who try something, and they delete them themselves.
+priv fn is_ours(name: str) -> bool {
+    if name.len() != 17 || !name.starts_with("test_") { return false }
+    for i in 5..17 { if std.enc.hex_nibble(name.byte(i)).is_none() { return false } }
+    true
+}
+
+priv fn delete_old(api: str, key: str) needs { http.Client, std.sys.Clock } fails { Fault } {
+    let now = std.sys.Clock.wall().ns / 1_000_000
+    let cursor = ""
+    loop {
+        let url = "$api/databases?limit=1000"
+        if !cursor.is_empty() {
+            url.push("&cursor=")
+            std.url.encode_component(mut url, cursor)
+        }
+        let (status, text) = request(.Get, url, key)?
+        if status != 200 { fail Fault.Wrong("TerraScale answered $status to the list of databases: $text") }
+        let page = std.json.decode<Databases>(text) catch { e => fail Fault.Wrong("the list of databases is not readable: $e") }
+        for d in page.items {
+            if !is_ours(d.name) { continue }
+            let made = (std.time.parse_rfc3339(d.created_at) catch { _ => continue }).ns / 1_000_000
+            // Another run may delete it at the same moment, so the answer does not matter.
+            if made + OLD_MS < now { let _ = try request(.Delete, "$api/databases/${d.name}", key) }
+        }
+        cursor = page.next ?? ""
+        if cursor.is_empty() { break }
+        continue
+    }
+}
+
+priv fn request(method: http.Method, url: str, key: str) -> (u64, str) needs { http.Client } fails { Fault } {
+    try {
+        let answer = http.Client.execute(http.ClientRequest.new(method, url).with_bearer(key)?)?
+        (answer.status.to_u64(), answer.text()?)
+    } catch { _ => fail Fault.Wrong("TerraScale did not answer") }
+}
+
+// --- The programs ---
+
+/// Builds the programs of this checkout once and starts the brain.
+pub fn World.start_programs(mut w: World) needs { Drive } fails { Fault } {
+    make_folder("out/journey/bin")?
+    for name in ["brain", "agent"] {
+        let c = std.sys.command("blood")
+        c.args = ["build", "$name.main", "--dev", "-o", "out/journey/bin/noe-$name"]
+        c.stderr = .MergeStdout
+        let out = std.sys.run_bytes(c, 1_000_000) catch { e => fail Fault.Wrong("blood cannot be started: $e") }
+        if !(out.status is .Code(0)) { fail Fault.Wrong("noe-$name cannot be built:\n${std.bytes.to_str(out.stdout) ?? ""}") }
+    }
+    w.start_brain()?
+}
+
+/// Starts one agent for bots and one for workers. An agent that ends in its first second is broken. That the brain
+/// sees them is for the steps of the page with the servers.
+pub fn World.start_agents(mut w: World) needs { Drive } fails { Fault } {
+    w.sign_in()?
+    let bots = w.start_agent("bots", w.bots_token)?
+    stop(std.mem.replace(mut w.bots, .Some(move bots)))
+    let workers = w.start_agent("workers", w.workers_token)?
+    stop(std.mem.replace(mut w.workers, .Some(move workers)))
+    // The shell around an agent ends with it.
+    nap(1000)
+    let ended: Vec<str> = []
+    let bots_now = still_runs(std.mem.replace(mut w.bots, .None), mut ended)
+    stop(std.mem.replace(mut w.bots, move bots_now))
+    let workers_now = still_runs(std.mem.replace(mut w.workers, .None), mut ended)
+    stop(std.mem.replace(mut w.workers, move workers_now))
+    if !ended.is_empty() { fail Fault.Wrong(std.text.join(ended, "\n")) }
+}
+
+priv fn still_runs(move p: Option<Program>, mut ended: Vec<str>) -> Option<Program> needs { std.sys.Fs } {
+    match move p {
+        .Some(running) => {
+            if running.ended() is .Some(how) { ended.push("${running.name} ended with $how. ${running.last_words()}") }
+            .Some(move running)
+        }
+        .None => .None
+    }
+}
+
+/// Absolute path of a file in this checkout.
+priv fn here(path: str) -> str needs { std.sys.Fs } fails { Fault } {
+    std.sys.Fs.resolve(path) catch { _ => fail Fault.Wrong("$path is missing. Run the test in the root of the repository.") }
+}
+
+pub fn World.start_brain(mut w: World) needs { Drive } fails { Fault } {
+    // After a restart the brain keeps its port, because the agents and the page come back to it.
+    if w.origin.is_empty() { w.origin = "http://127.0.0.1:${free_port()?}" }
+    let port = (try std.num.parse_u64(w.origin[17..])).ok() ?? 0
+    let env = w.env("brain")?
+    for line in [
+        "NOE_PORT=$port", "NOE_ORIGIN=${w.origin}", "NOE_DATA=${w.folder}/brain/data", "NOE_WEB=${here("web")?}",
+        "NOE_TERRASCALE_URL=${w.api}", "NOE_TERRASCALE_KEY_FILE=${w.key_file}", "NOE_DATABASE=${w.database}",
+        // Nobody signs in through TerraScale here, so there is no client for it.
+        "NOE_OAUTH_FILE=${w.folder}/no-oauth.json",
+    ] { env.push(line.clone()) }
+    make_folder("${w.folder}/brain/data")?
+    let brain = Program.start("The brain", here("out/journey/bin/noe-brain")?, [], move env, w.folder, "${w.folder}/brain.log")?
+    let ready = try brain.wait_for_port(port.to_u16(), READY_MS)
+    stop(std.mem.replace(mut w.brain, .Some(move brain)))
+    if ready is .Err(f) { fail Fault.Wrong(f.text()) }
+}
+
+/// Ends the brain and starts it again on the same port, for example in the middle of a turn.
+pub fn World.restart_brain(mut w: World) needs { Drive } fails { Fault } {
+    stop(std.mem.replace(mut w.brain, .None))
+    w.start_brain()?
+}
+
+priv fn World.start_agent(w: World, role: str, token: str) -> Program needs { Drive } fails { Fault } {
+    let env = w.env(role)?
+    w.write("$role/token", token)?
+    make_folder("${w.folder}/$role/data")?
+    for line in [
+        "NOE_BRAIN=${w.origin}", "NOE_ROLE=$role", "NOE_TOKEN_FILE=${w.folder}/$role/token", "NOE_DATA=${w.folder}/$role/data",
+        "GIT_AUTHOR_NAME=Journey", "GIT_AUTHOR_EMAIL=journey@example.com", "GIT_COMMITTER_NAME=Journey", "GIT_COMMITTER_EMAIL=journey@example.com",
+    ] { env.push(line.clone()) }
+    Program.start("The agent for $role", here("out/journey/bin/noe-agent")?, ["--role", role.clone()], move env, w.folder, "${w.folder}/$role.log")?
+}
+
+// --- Models ---
+
+/// Gives both agents a copy of the sign-ins of this machine. The originals are only read. A provider that replaces its
+/// refresh token when it renews a sign-in would end the original one, so the copy has none: it works until it expires.
+priv fn World.sign_in(mut w: World) needs { Drive } fails { Fault } {
+    let home = std.sys.Env.var("HOME") ?? ""
+    let claude = std.sys.Env.var_non_empty("CLAUDE_CONFIG_DIR") ?? "$home/.claude"
+    let codex = std.sys.Env.var_non_empty("CODEX_HOME") ?? "$home/.codex"
+    let known: Vec<(wire.Provider, str, str, str, str)> = [
+        (.Claude, "claude", "haiku", "$claude/.credentials.json", ".claude/.credentials.json")
+        (.Codex, "codex", "gpt-6-luna", "$codex/auth.json", ".codex/auth.json")
+        (.Antigravity, "antigravity", "gemini-helium-low", "$home/.gemini/antigravity-cli/antigravity-oauth-token", ".gemini/antigravity-cli/antigravity-oauth-token")
+        (.OpenCode, "opencode", "opencode-go/gpt-6-luna", "$home/.local/share/opencode/auth.json", ".local/share/opencode/auth.json")
+    ]
+    w.models = []
+    // Machines of GitHub have no sign-in, and a run without models is quick.
+    if std.sys.Env.var_non_empty("NOE_SKIP_MODELS").is_some() { return }
+    for (provider, name, model, from, to) in known {
+        let text = std.sys.Fs.read_text(from) catch { _ => continue }
+        if !lasts(text, brain.now() + 30 * 60 * 1000) { continue }
+        for role in ["bots", "workers"] {
+            let path = "$role/$to"
+            make_folder(std.path.parent("${w.folder}/$path") ?? w.folder)?
+            w.write(path, without_refresh(text))?
+        }
+        let c = std.sys.command("scripts/live-test-model.sh")
+        c.args = [name.clone(), model.clone()]
+        let out = std.sys.Process.run(c) catch { _ => fail Fault.Wrong("scripts/live-test-model.sh does not allow $name $model") }
+        w.models.push((provider, out.stdout.trim()))
+    }
+}
+
+/// Claude writes down when its sign-in ends. The others do not.
+priv fn lasts(text: str, until: u64) -> bool {
+    try {
+        match std.json.Cursor.new(text).opt_field("claudeAiOauth")? {
+            .Some(c) => c.u64_or("expiresAt", 0)? > until
+            .None => true
+        }
+    } catch { _ => true }
+}
+
+/// The same JSON with every refresh token replaced by an empty text.
+priv fn without_refresh(text: str) -> str {
+    let out = text.clone()
+    for name in ["\"refreshToken\"", "\"refresh_token\""] {
+        let at: u64 = 0
+        while (try out.find_from(name, at)).ok() is .Some(found) {
+            at = found + name.len()
+            // The value is a text without quotes in it, or null.
+            let open = out.find_from("\"", at) ?? out.len()
+            let colon: view str = out[at..open]
+            if colon.trim() != ":" { continue }
+            let end = out.find_from("\"", open + 1) ?? break
+            out = "${out[..open]}\"\"${out[end + 1..]}"
+        }
+    }
+    out
+}
+
+/// The model for a step that needs one. Without a sign-in the step is reported as missing.
+pub fn World.model(w: World, provider: wire.Provider) -> str fails { Fault } {
+    for (p, model) in w.models { if p == provider { return model.clone() } }
+    fail Fault.Missing("$provider is not signed in on this machine, or NOE_SKIP_MODELS is set")
+}
+
+// --- The end ---
+
+priv fn stop(move p: Option<Program>) needs { std.sys.Process } {
+    match move p { .Some(running) => Program.stop(move running), .None => {} }
+}
+
+/// Ends every program and deletes the database. The folder belongs to the caller. Returns what could not be deleted.
+pub fn World.close(move w: World) -> Option<str> needs { Drive, http.HostLookup, std.sys.TlsRoots } {
+    let key = w.key() ?? ""
+    let World { workers, bots, brain, caddy, api, database, made, .. } = move w
+    stop(move workers)
+    stop(move bots)
+    stop(move brain)
+    let left = if made { delete_database(api, key, database) } else { Option<str>.None }
+    stop(move caddy)
+    left
+}
+
+/// A database that was just used is busy for a moment.
+priv fn delete_database(api: str, key: str, name: str) -> Option<str> needs { Drive, http.HostLookup, std.sys.TlsRoots } {
+    let end = ticks() + 60_000
+    let last = ""
+    provide { http.ClientFetch(LOCAL) } {
+        while ticks() < end {
+            let answer = try request(.Delete, "$api/databases/$name", key)
+            match answer {
+                .Ok((status, text)) => {
+                    if status < 300 || status == 404 { return .None }
+                    last = "$status $text"
+                }
+                .Err(f) => { last = f.text() }
+            }
+            nap(500)
+        }
+    }
+    .Some("The database $name is still there: $last")
+}

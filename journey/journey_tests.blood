@@ -1,0 +1,54 @@
+/// The one test of Noe. It drives a real browser through everything that a person can do, against the real brain, two
+/// real agents and an own TerraScale database. Run it with `journey/run.sh`. See `journey/README.md`.
+namespace journey
+
+test "journey" {
+    provide { std.sys.Host, std.tasks.PoolTasks, http.LiteralLookup } {
+        let dir = std.r#test.TempDir.with_prefix("noe-journey")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let listener = std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions {})?
+        defer std.sys.Net.close_quiet(move listener)
+        let samples = "http://127.0.0.1:${std.sys.Net.local_port(listener)?}"
+        let b = Browser.start(dir.path(), "out/journey") catch {
+            f => {
+                std.sys.Stdio.eprintln(f.text())
+                assert false
+                return
+            }
+        }
+
+        let done = std.sync.Atomic.new<bool>(false)
+        scope {
+            let server = fork { serve_samples(listener, done) }
+            defer server.join_ok()
+            defer done.store(true, .Release)
+            b.feature("The driver finds mistakes")
+            let proven = try prove_samples(mut b, samples)
+            b.end_feature(move proven)
+            // The samples are no part of Noe.
+            let _ = try b.close_ledger()
+        }
+
+        let w = World.plan(dir.path())
+        b.feature("The world of this run")
+        let ready = try build_world(mut b, mut w)
+        let whole = ready.is_ok()
+        b.end_feature(move ready)
+        if whole && PAGES { live_a_day(mut b, mut w) }
+
+        let good = b.finish()
+        if World.close(move w) is .Some(left) { std.sys.Stdio.eprintln(left) }
+        Browser.stop(move b)
+        assert good
+    }
+}
+
+priv fn build_world(mut b: Browser, mut w: World) needs { Drive, http.HostLookup, std.sys.TlsRoots, std.tasks.Tasks } fails { Fault } {
+    b.step("Caddy, the database and a signed-in person")?
+    w.lay_ground()?
+    b.step("The brain")?
+    if !PAGES { fail Fault.Missing("The brain has no pages yet. Set PAGES in journey/steps.blood when it has.") }
+    w.start_programs()?
+    b.step("The agents")?
+    w.start_agents()?
+}
