@@ -48,6 +48,10 @@ pub struct World {
     pub heard: Map<str, u64>,
     /// The commit that this brain was built from.
     pub version: str = "",
+    /// Where people reach this Noe. No browser of a thread may open it.
+    pub origin: str = "",
+    /// What the browser of a thread showed last, only while somebody may look. See `browser_panel.blood`.
+    pub browsers: Map<str, wire.BrowserView> = Map.new(),
     /// When each server was asked to update last.
     pub asked_update: Map<str, u64> = Map.new(),
     /// False while TerraScale cannot be reached.

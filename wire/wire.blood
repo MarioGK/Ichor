@@ -28,6 +28,8 @@ pub enum Do {
     Forget { place: Place },
     /// Install this version once nothing runs.
     Update { version: str },
+    /// What a person does in the browser of a thread. `site` is the address of Noe itself, which no browser may open.
+    Browser { thread: str, place: Place, site: str = "", what: BrowserHand },
 }
 
 /// The folder where a thread works.
@@ -65,6 +67,8 @@ pub struct Turn {
     pub images: Vec<Attachment> = [],
     /// Message for the commit after a turn in the repository of a bot.
     pub commit: str = "",
+    /// The address of Noe itself, which the browser of a thread may not open.
+    pub site: str = "",
 }
 
 @derive(std.Json, std.Eq)
@@ -148,6 +152,10 @@ pub enum Said {
     Screen { terminal: str, html: str, closed: bool = false },
     /// Where a person signs in to a provider, and the code to type there. Never numbered.
     Login { terminal: str, url: str, code: str = "" },
+    /// The browser of a thread, for whoever looks at it. Never numbered.
+    Browser { view: BrowserView },
+    /// A picture that a model took in its browser.
+    Picture { turn: str, title: str, picture: Attachment },
 }
 
 @derive(std.Json)
@@ -223,3 +231,45 @@ pub struct Kept { pub n: u64 }
 pub struct Call { pub name: str, pub args: str = "{}" }
 @derive(std.Json)
 pub struct Called { pub text: str, pub failed: bool = false }
+
+/// What a person can do in the browser of a thread. Places are pixels of the page.
+@derive(std.Json)
+pub enum BrowserHand {
+    /// Somebody looks. Pictures follow for the next half minute. `all` asks for everything and not only for what changed.
+    Look { all: bool = false },
+    Open { url: str },
+    Back,
+    Reload,
+    Click { x: f64, y: f64 },
+    Scroll { x: f64, y: f64, dx: f64, dy: f64 },
+    Type { text: str },
+    /// A key such as `Enter` or `Control+a`.
+    Press { key: str },
+    Tab { id: str },
+    /// The answer to a question of the page.
+    Reply { yes: bool },
+    /// While a person holds the browser, the model waits.
+    Hold { on: bool },
+}
+
+@derive(std.Json, std.Eq)
+pub struct BrowserView {
+    pub thread: str,
+    /// False until somebody opens an address.
+    pub on: bool = false,
+    /// The page as a JPEG in base64. Empty when there is no new one.
+    pub image: str = "",
+    pub url: str = "",
+    pub tabs: Vec<BrowserTab> = [],
+    pub apps: Vec<BrowserApp> = [],
+    pub held: bool = false,
+    /// What the page asks with yes or no, and waits for.
+    pub question: str = "",
+    /// What a person should know, such as why a page does not open.
+    pub note: str = "",
+}
+@derive(std.Json, std.Eq)
+pub struct BrowserTab { pub id: str, pub title: str, pub front: bool = false }
+/// A program that a thread started and that listens on a port.
+@derive(std.Json, std.Eq)
+pub struct BrowserApp { pub port: u64, pub name: str }

@@ -155,6 +155,7 @@ priv fn put_show(mut p: Pages, said: wire.Said) {
         .Partial { turn, item, .. } => "$turn.$item"
         .Screen { terminal, .. } => "screen:$terminal"
         .Load { .. } => "load"
+        .Browser { view } => "view:${view.thread}"
         _ => "other"
     }
     let json = std.json.encode(wire.Event { body: said.clone() })
@@ -223,7 +224,7 @@ priv fn settle(mut p: Pages, folder: str, parcel: Parcel, n: u64) needs { std.sy
 /// A screen may not change again, so it is shown once more. A partial text is followed by a longer one or by its item.
 priv fn put_back(mut p: Pages, parcel: Parcel) {
     for s in parcel.shown {
-        if !s.key.starts_with("screen:") || p.shows.any({ x => x.key == s.key }) || p.waiting.any({ w => w.key == s.key }) { continue }
+        if !(s.key.starts_with("screen:") || s.key.starts_with("view:")) || p.shows.any({ x => x.key == s.key }) || p.waiting.any({ w => w.key == s.key }) { continue }
         p.shows.push(s.clone())
     }
 }

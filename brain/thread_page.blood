@@ -108,6 +108,7 @@ pub fn World.thread_page(w: World, q: Req) -> Option<Page> needs { std.sys.Clock
     kit.end(mut h)
     let topics: Vec<str> = ["thread:$id"]
     if q.asked("panel") == "terminal" { topics.push("screen:${sha256(q.user)}:$id") }
+    if q.asked("panel") == "browser" { topics.push("browser:$id") }
     .Some(Page { title: if t.state == .Asking { "Needs you · ${t.title}" } else { t.title.clone() }, on: topics, main: h.finish(), panel: w.work_panel(t, q) })
 }
 
@@ -157,6 +158,7 @@ priv fn World.draw_head(w: World, t: Thread) -> http.SafeHtml needs { std.sys.Cl
         if !t.project.is_empty() || !t.bot.is_empty() { kit.button(mut h, "changes.open", "Changes", "fork", .Icon, .Go("/t/${t.id}?panel=changes")) }
         kit.button(mut h, "files.panel", "Files", "folder", .Icon, .Go("/t/${t.id}?panel=files"))
         kit.button(mut h, "terminal.panel", "Terminal", "terminal", .Icon, .Go("/t/${t.id}?panel=terminal"))
+        kit.button(mut h, "browser.panel", "Browser", "globe", .Icon, .Go("/t/${t.id}?panel=browser"))
     }
     kit.button(mut h, "thread.menu", "More", "more", .Icon, .Show("thread-menu"))
     kit.end(mut h)

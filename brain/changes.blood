@@ -6,6 +6,7 @@ pub fn World.work_panel(w: World, t: Thread, q: Req) -> Option<http.SafeHtml> {
         "changes" => "Changes"
         "files" => "Files"
         "terminal" => "Terminal"
+        "browser" => "Browser"
         _ => return .None
     }
     let h = http.HtmlBuf.new()
@@ -15,6 +16,7 @@ pub fn World.work_panel(w: World, t: Thread, q: Req) -> Option<http.SafeHtml> {
     kit.end(mut h)
     if name == "Files" { file_panel(mut h, t.id, q) }
     else if name == "Terminal" { w.terminal_panel(mut h, t, q.user) }
+    else if name == "Browser" { w.browser_panel(mut h, t) }
     else {
         kit.open(mut h, "div", [("data-init", "@post('/changes/${t.id}/refresh')")])
         h.raw("<div id=\"action\"></div><div id=\"diff\">Loading changes…</div>")

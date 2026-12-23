@@ -343,6 +343,8 @@ priv fn World.start_agent(w: World, role: str, token: str) -> Program needs { Dr
         "GIT_AUTHOR_NAME=Journey", "GIT_AUTHOR_EMAIL=journey@example.com", "GIT_COMMITTER_NAME=Journey", "GIT_COMMITTER_EMAIL=journey@example.com",
     ] { env.push(line.clone()) }
     env.append_cloned(w.claude_env)
+    // The home folder of an agent is empty here, so it would download its own.
+    if chromium() is .Some(program) { env.push("NOE_BROWSER_PROGRAM=$program") }
     // `run.sh` puts the real programs there.
     let real = try std.sys.Fs.resolve("out/journey/tools")
     if real is .Ok(tools) {

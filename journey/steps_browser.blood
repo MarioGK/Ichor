@@ -1,0 +1,160 @@
+/// The browser of a thread: a model works in it, a person looks, takes over and gives it back, and a program of the
+/// thread opens in it. The pages come from Caddy, which the journey needs anyway.
+namespace journey
+
+// The model reads and uses this one.
+priv const GREETING_PAGE: str = r#"<!doctype html><html lang="en"><meta charset="utf-8"><title>Guest book</title>
+<h1>Guest book</h1>
+<label>Name <input id="who"></label>
+<button onclick="out.textContent = 'Hello ' + who.value + '. The secret word is walnut.'">Greet</button>
+<p id="out"></p></html>"#
+
+// A person clicks into the middle of the picture, so the button is everywhere. The title says what arrived.
+priv const PERSON_PAGE: str = r#"<!doctype html><html lang="en"><meta charset="utf-8"><title>Ready</title>
+<style>body { margin: 0; height: 4000px } button { position: fixed; inset: 0; width: 100%; font-size: 60px }</style>
+<input id="words"><button id="go">Press me</button>
+<script>
+history.scrollRestoration = 'manual'
+go.onclick = () => { words.focus(); document.title = 'Pressed' }
+words.oninput = () => { document.title = 'Wrote ' + words.value }
+words.onkeydown = e => { if (e.key === 'Enter') document.title = confirm('Keep these words?') ? 'Kept' : 'Dropped' }
+onscroll = () => { document.title = 'Scrolled' }
+</script></html>"#
+
+priv const DOOR_PAGE: str = r#"<!doctype html><html lang="en"><meta charset="utf-8"><title>Two doors</title>
+<style>a { position: fixed; inset: 0; font-size: 60px }</style>
+<a href="person.html" target="_blank">Another tab</a></html>"#
+
+pub fn browser_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
+    b.step("Serve three small pages")?
+    b.enter(w)?
+    let model = "claude/${w.model(.Claude)?}"
+    let pages = "${w.folder}/pages"
+    make_folder(pages)?
+    for (name, text) in [("index.html", GREETING_PAGE.clone()), ("person.html", PERSON_PAGE.clone()), ("doors.html", DOOR_PAGE.clone())] {
+        std.sys.write_text("$pages/$name", text) catch { e => fail Fault.Wrong("cannot write $name: $e") }
+    }
+    let home = std.sys.Env.var("HOME") ?? ""
+    let caddy = find_program("", ["caddy"], ["$home/.local/share/mise/installs/caddy/*/caddy", "/opt/homebrew/bin/caddy", "/usr/local/bin/caddy"])
+        ?? fail Fault.Missing("Caddy is not installed.")
+    let port = free_port()?
+    make_folder("${w.folder}/pages-home/tmp")?
+    let server = Program.start("The small pages", caddy, ["file-server", "--listen", "127.0.0.1:$port", "--root", pages.clone()], bare_env("${w.folder}/pages-home"), w.folder, "${w.folder}/pages.log")?
+    let done = try {
+        server.wait_for_port(port, 30_000)?
+        model_browses(mut b, model, port)?
+        person_browses(mut b, w, port)?
+        app_browses(mut b, w, caddy, pages)?
+    }
+    Program.stop(move server)
+    if done is .Err(f) { fail f.clone() }
+}
+
+priv fn model_browses(mut b: Browser, model: str, port: u16) needs { Drive } fails { Fault } {
+    b.step("A model opens a page, writes into it and takes a picture")?
+    let usual = b.patience_ms
+    b.patience_ms = 120_000
+    defer browser_patience(mut b, usual)
+    b.click_for("side.new", .Text("What should happen?"))?
+    b.choose("composer.model", model)?
+    b.fill("composer.text", "Use only the browser tools of noe. Open http://127.0.0.1:$port/ with browser_open. Type Ada into the field Name, click Greet, then call browser_picture with the title Guest book. Reply only with the secret word that the page shows.")?
+    b.click_for("composer.send", .Page("/t/th_"))?
+    b.wait_for("the picture in the thread", "document.querySelector('#turns .it .attachment')?.naturalWidth > 0")?
+    b.see("walnut", "#turns .it .md")?
+    b.gone("Stop", "#head")?
+    if b.sees("Failed", "#head")? { fail Fault.Wrong("The turn with the browser failed") }
+    b.look("browser-thread")?
+}
+
+priv fn browser_patience(mut b: Browser, patience: u64) { b.patience_ms = patience }
+
+/// Waits for the title of the page in front.
+priv fn page_says(mut b: Browser, title: str) needs { Drive } fails { Fault } { b.see(title, "#browser-state")? }
+
+priv fn open_address(mut b: Browser, address: str, title: str) needs { Drive } fails { Fault } {
+    b.fill("browser.url", address)?
+    b.click_for("browser.open", .Sends("/open"))?
+    page_says(mut b, title)?
+}
+
+priv fn person_browses(mut b: Browser, w: World, port: u16) needs { Drive } fails { Fault } {
+    b.step("See the page of the model")?
+    b.click_for("browser.panel", .Page("panel=browser"))?
+    page_says(mut b, "Guest book")?
+    b.wait_for("a picture of the page", "document.querySelector('#browser-image')?.naturalWidth === 1280")?
+    b.look("browser-panel")?
+
+    b.step("Click, write and scroll in the page")?
+    open_address(mut b, "127.0.0.1:$port/person.html", "Ready")?
+    b.click_for("browser.page", .Sends("/click"))?
+    page_says(mut b, "Pressed")?
+    b.press("h")?
+    page_says(mut b, "Wrote h")?
+    b.fill("browser.text", "ello")?
+    b.click_for("browser.type", .Sends("/type"))?
+    page_says(mut b, "Wrote hello")?
+    b.wait_for("a turn of the wheel", """
+        (() => {
+          const page = document.querySelector('.browser-page'), r = page.getBoundingClientRect()
+          const at = { bubbles: true, cancelable: true, clientX: r.left + r.width / 2, clientY: r.top + r.height / 2 }
+          page.dispatchEvent(new PointerEvent('pointerover', at))
+          page.dispatchEvent(new WheelEvent('wheel', { ...at, deltaY: 400 }))
+          return true
+        })()
+        """)?
+    page_says(mut b, "Scrolled")?
+
+    b.step("Answer the questions of a page")?
+    b.click_for("browser.enter", .Sends("/press"))?
+    b.see("Keep these words?", "#browser-state")?
+    b.look("browser-question")?
+    b.click_for("browser.yes", .Gone("Keep these words?"))?
+    page_says(mut b, "Kept")?
+    b.click_for("browser.enter", .Sends("/press"))?
+    b.see("Keep these words?", "#browser-state")?
+    b.click_for("browser.no", .Gone("Keep these words?"))?
+    page_says(mut b, "Dropped")?
+
+    b.step("Load again, go back and change the tab")?
+    b.click_for("browser.reload", .Sends("/reload"))?
+    page_says(mut b, "Ready")?
+    open_address(mut b, "127.0.0.1:$port/doors.html", "Two doors")?
+    b.click_for("browser.back", .Sends("/back"))?
+    page_says(mut b, "Ready")?
+    open_address(mut b, "127.0.0.1:$port/doors.html", "Two doors")?
+    b.click_for("browser.page", .Sends("/click"))?
+    b.see("Ready", "browser.tab")?
+    b.look("browser-tabs")?
+    b.pick("browser.tab", "Two doors", .Sends("/tab"))?
+    b.wait_for("the address of the first tab", "document.querySelector('[data-c=\"browser.url\"]').value.endsWith('/doors.html')")?
+
+    b.step("Take over and give back")?
+    b.click_for("browser.take", .Text("You have the browser. The model waits."))?
+    b.look("browser-held")?
+    b.click_for("browser.give", .Gone("The model waits."))?
+
+    b.step("The browser of a model does not open Noe")?
+    b.fill("browser.url", w.origin)?
+    b.click_for("browser.open", .Text("This browser cannot open Noe itself."))?
+}
+
+priv fn app_browses(mut b: Browser, w: World, caddy: str, pages: str) needs { Drive } fails { Fault } {
+    b.step("Open a program that runs on the worker")?
+    let port = free_port()?
+    std.sys.write_text("${w.folder}/app.sh", "HOME=${w.folder}/pages-home exec $caddy file-server --listen 127.0.0.1:$port --root $pages\n") catch { e => fail Fault.Wrong("cannot write the program: $e") }
+    b.click_for("terminal.panel", .Text("Open terminal"))?
+    b.click_for("terminal.open", .Text("Close terminal"))?
+    b.gone("Waiting for the server…", "terminal.keys")?
+    b.press("Shift+Tab")?
+    b.click_for("terminal.keys", .Gone("Waiting for the server…"))?
+    b.wait_for("the terminal to take keyboard input", "document.activeElement.matches('.screen')")?
+    let command = "sh ${w.folder}/app.sh"
+    for i in 0..command.len() { b.press(command[i..i + 1])? }
+    b.press("Enter")?
+    b.click_for("browser.panel", .Page("panel=browser"))?
+    b.see(":$port", "browser.app")?
+    b.look("browser-apps")?
+    b.pick("browser.app", ":$port", .Sends("/app"))?
+    b.wait_for("the address of the program", "document.querySelector('[data-c=\"browser.url\"]').value.includes(':$port/')")?
+    page_says(mut b, "Guest book")?
+}

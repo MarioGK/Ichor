@@ -121,6 +121,8 @@ pub fn World.take_report(mut w: World, host: str, report: wire.Report, mut frame
             }
             .Login { terminal, url, code } => w.login_found(host, terminal, url, code)
             .Screen { terminal, html, closed } => w.screen(host, terminal, html, closed, mut frames)
+            .Browser { view } => w.browser_seen(host, view, mut frames)
+            .Picture { turn, title, picture } => w.browser_picture(host, turn, title, picture)
             .Answer { order, text, error } => {
                 // A server only answers what it was asked itself.
                 if w.looks.get_cloned(order) is .Some(look) && look.host == host {

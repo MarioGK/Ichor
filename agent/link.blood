@@ -195,6 +195,10 @@ priv fn take_order(crew: Crew, order: wire.Order) needs { Report, Outbox, std.sy
                 if !crew.terminals.tell(terminal, what.clone()) { Report.say(.Screen { terminal: terminal.clone(), html: "", closed: true }) }
             }
         }
+        .Browser { thread, place, site, what } => {
+            crew.browsers.state.with { mut s => s.keep_site(site) }
+            let _ = crew.browsers.hands.try_send(BrowserOrder { thread: thread.clone(), place: place.clone(), what: what.clone() })
+        }
         .Update { version } => update_to(crew, version)
     }
 }
@@ -210,7 +214,7 @@ priv fn queue_question(crew: Crew, id: str, move work: Work) needs { Report, std
 /// only while nothing runs here, and work that arrived in the meantime goes first.
 priv fn update_to(crew: Crew, version: str) needs { Outbox, std.sys.Fs, std.sys.Clock, std.sys.Stdio, std.sys.Process } {
     if crew.setup.update_file.is_empty() || version == crew.setup.version { return }
-    if crew.asking.load(.Acquire) > 0 || !crew.turns.names().is_empty() || !crew.terminals.names().is_empty() { return }
+    if crew.asking.load(.Acquire) > 0 || !crew.turns.names().is_empty() || !crew.terminals.names().is_empty() || crew.browsers.is_held() { return }
     std.sys.Fs.write(crew.setup.update_file, std.bytes.of_str(version)) catch {
         e => {
             std.sys.Stdio.eprintln("The update cannot be written down: $e")

@@ -1,0 +1,101 @@
+/// Finds Chromium on this server, or downloads the one that this version of Noe was made with.
+namespace agent
+
+priv const CHROMIUM_VERSION: str = "153.0.8010.12"
+
+/// Address, SHA-256, folder in the archive and program for a processor.
+priv struct BrowserBuild { url: str, sum: str, folder: str, program: str }
+
+priv fn browser_build() -> Option<BrowserBuild> {
+    if !(std.os.target() is .Linux) { return .None }
+    match std.os.host_arch_raw() {
+        .Some(.X86_64) => .Some(BrowserBuild {
+            url: "https://storage.googleapis.com/chrome-for-testing-public/153.0.8010.12/linux64/chrome-headless-shell-linux64.zip",
+            sum: "a9da028861a0cf789ff25c2fed45f5f1aaf969ed9247835b6a7821a4f7af9d1d",
+            folder: "chrome-headless-shell-linux64", program: "chrome-headless-shell",
+        })
+        // Google has no build for this processor. This one is from Playwright, of the same version.
+        .Some(.Aarch64) => .Some(BrowserBuild {
+            url: "https://cdn.playwright.dev/dbazure/download/playwright/builds/chromium/1243/chromium-headless-shell-linux-arm64.zip",
+            sum: "3a2bc2c354fb66615ee329c2ab13cd1312b40294798bea04c5dc0053caa6b881",
+            folder: "chrome-linux", program: "headless_shell",
+        })
+        .None => .None
+    }
+}
+
+/// The program to start. The usual places come first, then the folder of Playwright, then the own download.
+pub fn browser_program(crew: Crew, home: str) -> str needs { std.sys.Process, std.sys.Fs, std.sys.Env } fails { Refused } {
+    if std.sys.Env.var_non_empty("NOE_BROWSER_PROGRAM") is .Some(path) { return path }
+    for name in ["chromium", "google-chrome", "google-chrome-stable"] {
+        // A snap cannot use the pipe, and a shim of a version manager needs another home folder.
+        if std.sys.which(name, .BinaryOnly) is .Some(path) && !path.contains("/snap/") && !path.contains("/shims/") { return path }
+    }
+    let user = std.sys.Env.var("HOME") ?? ""
+    for place in [
+        "$user/.cache/ms-playwright/chromium_headless_shell-*/chrome-headless-shell-linux*/chrome-headless-shell",
+        "$user/.cache/ms-playwright/chromium_headless_shell-*/chrome-linux*/headless_shell",
+        "$user/.cache/ms-playwright/chromium-*/chrome-linux*/chrome",
+        "/usr/lib/chromium/chromium", "/opt/google/chrome/chrome",
+        "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+    ] {
+        let found = browser_places(place)
+        found.sort()
+        // The last one is the newest version.
+        if !found.is_empty() { return found[found.len() - 1].clone() }
+    }
+    let .Some(build) = browser_build() else { fail Refused { text: "There is no Chromium on this server. Install one, or name it in NOE_BROWSER_PROGRAM." } }
+    let folder = "$home/chromium-$CHROMIUM_VERSION"
+    let program = "$folder/${build.program}"
+    if has(program) { return program }
+    crew.browsers.state.with { mut s => s.note = "Chromium is being downloaded, about 120 MB." }
+    let cmd = std.sys.command("/bin/sh")
+    cmd.args = ["-c", BROWSER_DOWNLOAD.clone(), "sh", home.clone(), build.url.clone(), build.sum.clone(), build.folder.clone(), folder, build.program.clone()]
+    cmd.env = .Some(browser_env(crew.setup, home))
+    cmd.timeout_ns = 15 * 60 * 1_000_000_000
+    let out = std.sys.Process.run_status(cmd) catch { e => fail refused(e) }
+    if !(out.status is .Code { code: 0 }) || !has(program) { fail Refused { text: "Chromium could not be downloaded. ${clip(out.stderr.trim(), 400)}" } }
+    program
+}
+
+// The archive is only opened after its checksum was right, and it only gets its name when it is complete.
+priv const BROWSER_DOWNLOAD: str = r#"
+set -eu
+home=$1 url=$2 sum=$3 inner=$4 final=$5 program=$6
+tmp=$(mktemp -d "$home/download.XXXXXX")
+trap 'rm -rf -- "$tmp"' EXIT
+curl -q --proto '=https' --proto-redir '=https' -fsSL --retry 2 --connect-timeout 20 --max-time 800 -o "$tmp/archive.zip" "$url"
+echo "$sum  $tmp/archive.zip" | sha256sum -c - >/dev/null
+mkdir "$tmp/out"
+if command -v unzip >/dev/null; then unzip -q "$tmp/archive.zip" -d "$tmp/out"
+elif command -v bsdtar >/dev/null; then bsdtar -xf "$tmp/archive.zip" -C "$tmp/out"
+elif command -v python3 >/dev/null; then python3 -I -m zipfile -e "$tmp/archive.zip" "$tmp/out"
+else echo 'Install unzip.' >&2; exit 1; fi
+chmod -R u+rwX "$tmp/out"
+chmod u+x "$tmp/out/$inner/$program"
+rm -rf -- "$final"
+mv "$tmp/out/$inner" "$final"
+"#
+
+/// The files that fit a path with one `*` in a part.
+priv fn browser_places(pattern: str) -> Vec<str> needs { std.sys.Fs } {
+    let paths: Vec<str> = [""]
+    for part in pattern.split("/") {
+        if part.is_empty() { continue }
+        let next: Vec<str> = []
+        for base in paths {
+            if !part.contains("*") {
+                next.push("$base/$part")
+                continue
+            }
+            let ends = part.split("*")
+            for entry in std.sys.Fs.list(base) ?? [] {
+                if entry.name.starts_with(ends[0]) && entry.name.ends_with(ends[1]) { next.push("$base/${entry.name}") }
+            }
+        }
+        paths = next
+    }
+    let out: Vec<str> = []
+    for p in paths { if has(p) { out.push(p.clone()) } }
+    out
+}

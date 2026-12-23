@@ -71,16 +71,21 @@ priv struct FieldState { sent: str = "", value: str = "" }
 
 // --- Start and stop ---
 
-pub fn Browser.start(folder: str, shots: str) -> Browser needs { Drive, http.HostLookup } fails { Fault } {
+/// Chromium or Chrome on this machine.
+pub fn chromium() -> Option<str> needs { std.sys.Env, std.sys.Fs } {
     let home = std.sys.Env.var("HOME") ?? ""
-    let file = find_program("CHROME", ["chromium", "chromium-browser", "google-chrome", "google-chrome-stable"], [
+    find_program("CHROME", ["chromium", "chromium-browser", "google-chrome", "google-chrome-stable"], [
         "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
         "/Applications/Chromium.app/Contents/MacOS/Chromium",
         // The small one without windows needs fewer libraries.
         "$home/.cache/ms-playwright/chromium_headless_shell-*/chrome-headless-shell-linux*/chrome-headless-shell",
         "$home/.cache/ms-playwright/chromium-*/chrome-linux*/chrome",
         "$home/Library/Caches/ms-playwright/chromium-*/chrome-mac*/Chromium.app/Contents/MacOS/Chromium",
-    ]) ?? fail Fault.Wrong("There is no Chromium or Chrome. Install one, or name it in CHROME.")
+    ])
+}
+
+pub fn Browser.start(folder: str, shots: str) -> Browser needs { Drive, http.HostLookup } fails { Fault } {
+    let file = chromium() ?? fail Fault.Wrong("There is no Chromium or Chrome. Install one, or name it in CHROME.")
     let profile = "$folder/browser"
     make_folder("$profile/tmp")?
     make_folder(shots)?
