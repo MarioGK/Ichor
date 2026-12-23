@@ -114,6 +114,9 @@ pub fn World.dispatch(mut w: World) needs { Change } {
         let .Some(t) = w.threads.rows.get_cloned(turn.thread) else { continue }
         if w.bots.find(t.bot) is .Some(b) { if b.paused && t.agent.is_empty() { continue } }
         let .Some(host) = w.pick_host(t) else { continue }
+        // Pinned folders and mission workers also respect a server pause.
+        let .Some(server) = w.hosts.find(host) else { continue }
+        if server.paused { continue }
         if w.preparing(t, host) { continue }
         w.send_turn(turn, t, host)
     }
