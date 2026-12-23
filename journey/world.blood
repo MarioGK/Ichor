@@ -198,6 +198,10 @@ priv fn build_program(name: str) -> str needs { Drive } {
 /// sees them is for the steps of the page with the servers.
 pub fn World.start_agents(mut w: World) needs { Drive } fails { Fault } {
     w.sign_in()?
+    if on_stage() {
+        let _ = stage(["agents", w.bots_token.clone(), w.workers_token.clone()])?
+        return
+    }
     let bots = w.start_agent("bots", w.bots_token)?
     stop(std.mem.replace(mut w.bots, .Some(move bots)))
     let workers = w.start_agent("workers", w.workers_token)?
@@ -227,7 +231,28 @@ priv fn here(path: str) -> str needs { std.sys.Fs } fails { Fault } {
     std.sys.Fs.resolve(path) catch { _ => fail Fault.Wrong("$path is missing. Run the test in the root of the repository.") }
 }
 
+/// Runs a rehearsal on the real machines, see `deploy/stage.sh`. Returns what it printed.
+priv fn stage(args: Vec<str>) -> str needs { Drive } fails { Fault } {
+    let c = std.sys.command("deploy/stage.sh")
+    c.args = args.clone()
+    c.stderr = .MergeStdout
+    let out = std.sys.run_bytes(c, 1_000_000) catch { e => fail Fault.Wrong("deploy/stage.sh cannot be started: $e") }
+    let said = std.bytes.to_str(out.stdout) ?? ""
+    if !(out.status is .Code(0)) { fail Fault.Wrong("deploy/stage.sh ${args[0]} did not work:\n$said") }
+    said.trim()
+}
+
+/// Whether the programs run on the real machines and not here.
+priv fn on_stage() -> bool needs { std.sys.Env } { std.sys.Env.var_non_empty("NOE_STAGE").is_some() }
+
 pub fn World.start_brain(mut w: World) needs { Drive } fails { Fault } {
+    if on_stage() {
+        if w.origin.is_empty() { 
+            let said = stage(["brain", w.database.clone()])?
+            w.origin = said.split("\n")[said.split("\n").len() - 1].clone()
+        } else { let _ = stage(["restart"])? }
+        return
+    }
     // After a restart the brain keeps its port, because the agents and the page come back to it.
     if w.origin.is_empty() { w.origin = "http://127.0.0.1:${free_port()?}" }
     let port = (try std.num.parse_u64(w.origin[17..])).ok() ?? 0
@@ -410,6 +435,7 @@ priv fn stop(move p: Option<Program>) needs { std.sys.Process } {
 /// Ends every program and deletes the database. The folder belongs to the caller. Returns what could not be deleted.
 pub fn World.close(move w: World) -> Option<str> needs { Drive, http.HostLookup, std.sys.TlsRoots } {
     let key = w.key() ?? ""
+    if on_stage() { let _ = try stage(["down"]) }
     let World { workers, bots, brain, caddy, api, database, made, .. } = move w
     stop(move workers)
     stop(move bots)

@@ -34,6 +34,13 @@ curl https://noe.mariogk.com/_noe/version
 To go back, revert the commit and push. To go back at once, write an older commit from `releases/` into
 `releases/current`; the builder goes on with the next push.
 
+## Rehearse on the real machines
+
+`NOE_STAGE=delta journey/run.sh bots` clicks through the bots with a second brain and a second bot server on beta and a
+second agent on delta, against its own database. `gamma` works the same way, also at the same time. It uses the release
+that is live and the sign-ins of these machines, and removes everything at the end. Only `bots` and `missions` make
+sense here: the other parts look into files of the programs.
+
 ## Set up a Mac
 
 `~/noe` holds what is not in Git, readable only by its owner:
