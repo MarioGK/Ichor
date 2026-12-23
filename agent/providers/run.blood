@@ -174,7 +174,7 @@ fn Live.drive(mut l: Live, job: Job, notes: std.sync.Channel<Note>, mut child: s
 }
 
 /// Run on the agent. The caller owns the Ended event and the final Git commit.
-pub fn run(job: Job, notes: std.sync.Channel<Note>) -> wire.End needs { Report, std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Env, std.sys.Net, std.sys.Poll, std.tasks.Tasks } {
+pub fn run(job: Job, notes: std.sync.Channel<Note>) -> wire.End needs { Report, std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Env, std.sys.Net, std.sys.Poll, std.sys.Stdio, std.tasks.Tasks } {
     let p = job.turn.provider
     let name = match p {
         .Claude => "Claude Code",
@@ -204,7 +204,10 @@ pub fn run(job: Job, notes: std.sync.Channel<Note>) -> wire.End needs { Report, 
         if !l.done && l.end.result == .Failed {
             let stderr = std.bytes.Bytes.new()
             let _ = child.read_stderr_within(mut stderr, 0) ?? 0
-            l.problem(stderr.to_str() ?? "")
+            let words = stderr.to_str() ?? ""
+            l.problem(words)
+            // The owner of this server can read the reason here.
+            if !words.trim().is_empty() { std.sys.Stdio.eprintln("$name in ${job.folder}: ${words.trim()}") }
         }
         if l.end.result == .Finished && p != .OpenCode {
             child.close_stdin()

@@ -13,6 +13,13 @@ if [[ -z ${ANTHROPIC_AUTH_TOKEN:-} && -r $keys ]]; then
     ANTHROPIC_BASE_URL=${NOE_CLAUDE_GATEWAY:-https://alpha.tail057f.ts.net:8317}
     export ANTHROPIC_AUTH_TOKEN ANTHROPIC_BASE_URL
 fi
+# The usual names can be wrappers that need the real home folder. The agents of the journey have their own.
+tools=out/journey/tools
+mkdir -p "$tools"
+for name in node claude codex agy opencode; do
+    real=$(mise which "$name" 2>/dev/null || command -v "$name" || true)
+    if [[ -n $real ]]; then ln -sfn "$(readlink -f "$real")" "$tools/$name"; else rm -f "$tools/$name"; fi
+done
 NOE_JOURNEY=$(IFS=,; echo "$*")
 export NOE_JOURNEY
 exec blood test journey --show-output

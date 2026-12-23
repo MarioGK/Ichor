@@ -317,11 +317,11 @@ priv fn World.start_agent(w: World, role: str, token: str) -> Program needs { Dr
     for line in [
         "GIT_AUTHOR_NAME=Journey", "GIT_AUTHOR_EMAIL=journey@example.com", "GIT_COMMITTER_NAME=Journey", "GIT_COMMITTER_EMAIL=journey@example.com",
     ] { env.push(line.clone()) }
-    if !w.claude_env.is_empty() {
-        env.append_cloned(w.claude_env)
-        // The usual `claude` can be a wrapper that needs the real home folder.
-        let real = "${std.sys.Env.var("HOME") ?? ""}/.local/share/mise/installs/claude/latest"
-        for i in 0..env.len() { if env[i].starts_with("PATH=") { env[i] = "PATH=$real:${env[i][5..]}" } }
+    env.append_cloned(w.claude_env)
+    // `run.sh` puts the real programs there.
+    let real = try std.sys.Fs.resolve("out/journey/tools")
+    if real is .Ok(tools) {
+        for i in 0..env.len() { if env[i].starts_with("PATH=") { env[i] = "PATH=$tools:${env[i][5..]}" } }
     }
     Program.start("The agent for $role", here("out/journey/bin/noe-agent")?, ["run", "--brain", w.origin.clone(), "--token-file", "${w.folder}/$role/token", "--data", "${w.folder}/$role/data"], move env, w.folder, "${w.folder}/$role.log")?
 }

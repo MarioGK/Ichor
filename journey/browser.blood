@@ -285,6 +285,10 @@ priv fn Browser.note(mut b: Browser, method: str, p: std.json.Cursor) needs { Dr
         "Page.frameNavigated" => {
             let f = p.field("frame")?
             if f.opt_str("parentId")?.is_none() {
+                // The page before is gone, and with it the stream that it had just asked for.
+                let old: Vec<str> = []
+                b.open_requests.for_each({ id, line => if line.contains("/live?") { old.push(id.clone()) } })
+                for id in old { let _ = b.open_requests.remove(id) }
                 b.address = f.str_or("url", "")?
                 b.moved = true
             }

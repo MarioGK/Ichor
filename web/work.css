@@ -43,3 +43,5 @@
   .composer select[name=model] { max-width: 136px; }
   .composer select[name=effort] { max-width: 84px; }
 }
+[data-c="threads.select"] { width: 24px; height: 24px; margin: 0; }
+[data-c="threads.open"] { min-height: 24px; display: inline-flex; align-items: center; }
