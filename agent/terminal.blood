@@ -1,0 +1,91 @@
+/// A terminal in the folder of a thread. The shell runs in a pseudo-terminal, and the screen goes out as HTML.
+namespace agent
+
+priv const FRAME_NS: u64 = 66_000_000
+/// Lines above the screen that are sent along, for scrolling back.
+priv const SCROLLBACK: u64 = 100
+
+pub fn run_terminal(crew: Crew, me: u64, id: str, place: wire.Place, cols: u16, rows: u16)
+    needs { Report, std.sys.Process, std.sys.Fs, std.sys.Clock, pty.PtySys, std.os.Libc } fails { Refused } {
+    crew.terminals.start(id, me)
+    let folder = folder_of(crew.setup, place)?
+    let (width, height) = (sane(cols, 80, 400), sane(rows, 24, 200))
+    let env: Vec<(str, str)> = []
+    let shell = "sh"
+    for e in with_env(with_env(crew.setup.env, "TERM", "xterm-256color"), "COLORTERM", "truecolor") {
+        let at = e.find("=") ?? 0
+        if at == 0 { continue }
+        let name: view str = e[0..at]
+        let value: view str = e[at + 1..e.len()]
+        if name == "SHELL" && !value.is_empty() { shell = value.to_owned() }
+        env.push((name.to_owned(), value.to_owned()))
+    }
+    let p = pty.Pty.spawn(shell, ["-l"], pty.SpawnOptions { cwd: folder.path.clone(), env: .Clear(move env), size: pty.WinSize.new(height, width) }) catch {
+        e => fail Refused { text: "The shell did not start. $e" }
+    }
+    drive(crew, id, crew.terminals.line(me), mut p, vt.Terminal.new(height.to_u64(), width.to_u64()))
+    let _ = p.kill_and_close()
+}
+
+/// Moves keys in and pictures out until the shell ends, the page closes it or the agent stops.
+priv fn drive(crew: Crew, id: str, keys: std.sync.Channel<wire.Key>, mut p: pty.Pty, move screen: vt.Terminal)
+    needs { Report, std.sys.Clock, pty.PtySys, std.os.Libc } {
+    let typed = std.bytes.Bytes.new()
+    let came = std.bytes.Bytes.new()
+    let drawn: u64 = 0
+    let fresh = true
+    loop {
+        if crew.is_stopping() { return }
+        while keys.try_recv() is .Ok(key) {
+            match key {
+                .Write { text } => typed.push_str(text)
+                .Open { cols, rows } | .Resize { cols, rows } => {
+                    let (width, height) = (sane(cols, 80, 400), sane(rows, 24, 200))
+                    let _ = try p.resize(pty.WinSize.new(height, width))
+                    screen.resize(height.to_u64(), width.to_u64())
+                    fresh = true
+                }
+                .Close => return
+            }
+        }
+        if !typed.is_empty() {
+            // Small pieces, so that a program that writes before it reads cannot block both sides.
+            let all = typed.view_of()
+            let sent = p.write_some(all[0..std.num.min(all.len(), 512)]) catch { e => if e.kind is .WouldBlock { 0 } else { all.len() } }
+            let rest = std.bytes.Bytes.new()
+            rest.push_bytes(all[std.num.min(sent, all.len())..all.len()])
+            typed = move rest
+        }
+        came.clear()
+        let broken = false
+        try { let _ = p.read_within(mut came, ms(15))? } catch { e => broken = !(e.kind is .TimedOut) }
+        if !came.is_empty() {
+            screen.feed(came)
+            fresh = true
+            let events: Vec<vt.Event> = []
+            screen.drain_events(mut events)
+            // Programs ask the terminal for its colors or the place of the cursor.
+            for e in events { if e is .Reply(bytes) { typed.push_bytes(bytes) } }
+        }
+        let now = std.sys.Clock.now()
+        if fresh && now >= drawn + FRAME_NS {
+            Report.show(.Screen { terminal: id.clone(), html: picture(screen) })
+            drawn = now
+            fresh = false
+        }
+        if broken || p.is_eof() { return }
+        continue
+    }
+}
+
+/// The screen as HTML, with a mark at the cursor. `--row` counts from the first line that is sent.
+priv fn picture(t: vt.Terminal) -> str {
+    let html = t.format_html(SCROLLBACK)
+    let c = t.cursor()
+    if !c.visible { return html }
+    let above = if t.is_alt_screen() { 0 } else { std.num.min(SCROLLBACK, t.scrollback_len()) }
+    html.push("<i class=\"vt-cursor\" style=\"--row:${above + c.row};--col:${c.col}\"></i>")
+    html
+}
+
+priv fn sane(n: u16, usual: u16, most: u16) -> u16 { if n < 2 { usual } else { std.num.min(n, most) } }
