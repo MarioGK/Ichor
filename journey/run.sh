@@ -20,6 +20,8 @@ for name in node claude codex agy opencode; do
     real=$(mise which "$name" 2>/dev/null || command -v "$name" || true)
     if [[ -n $real ]]; then ln -sfn "$(readlink -f "$real")" "$tools/$name"; else rm -f "$tools/$name"; fi
 done
+# Antigravity renews its sign-in only when it runs, and the copy for the agents cannot renew it.
+timeout 20 agy models >/dev/null 2>&1 || true
 NOE_JOURNEY=$(IFS=,; echo "$*")
 export NOE_JOURNEY
 exec blood test journey --show-output

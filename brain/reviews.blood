@@ -241,8 +241,9 @@ priv fn World.on_diff(mut w: World, thread: str, answer: Answer) needs { Change 
                 w.touch_review(r.id)
             }
             .None => {
-                w.note_in(thread, "Nothing needed to change.")
+                w.note_in(thread, "Nothing changed.")
                 w.drop_folder(thread)
+                w.touch("reviewlist")
             }
         }
     } else { w.keep_review(b, t, mine ?? Review { id: new_id("re"), at: now() }, c.patch) }
@@ -374,6 +375,12 @@ priv fn World.review_row(w: World, mut h: http.HtmlBuf, r: Review, at: u64) {
     kit.close(mut h, "a")
 }
 
+priv fn World.reviewed(w: World, thread: str) -> bool {
+    let known = false
+    w.reviews.rows.for_each({ _, r => if r.thread == thread { known = true } })
+    known
+}
+
 pub fn World.draw_reviewlist(w: World) -> http.SafeHtml needs { std.sys.Clock } {
     let h = http.HtmlBuf.new()
     let at = now()
@@ -390,6 +397,17 @@ pub fn World.draw_reviewlist(w: World) -> http.SafeHtml needs { std.sys.Clock } 
     } else {
         kit.div(mut h, "list")
         for r in open { w.review_row(mut h, r, at) }
+        kit.end(mut h)
+    }
+    let same: Vec<Thread> = []
+    w.threads.rows.for_each({ _, t => if is_tidy(t) && t.settled && t.updated + 7 * 86_400_000 > at && !w.reviewed(t.id) { same.push(t.clone()) } })
+    if !same.is_empty() {
+        kit.elem(mut h, "h3", [], "Without changes")
+        kit.div(mut h, "list")
+        for t in same {
+            let said = w.last_words(t.id)
+            list_row(mut h, "reviews.same", "/t/${t.id}", .Idle, "Without changes", "${w.bot_name(t.bot)}: ${if said.is_empty() { "it said nothing" } else { short(one_line(said), 200) }}", "")
+        }
         kit.end(mut h)
     }
     if !done.is_empty() {
