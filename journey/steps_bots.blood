@@ -7,7 +7,7 @@ priv const MODEL_MS: u64 = 150_000
 
 priv const BOT: str = "Counter"
 /// It keeps the turns short, and questions out of the way of the steps about questions.
-priv const PURPOSE: str = "Counts things for a test. Each of its files has at most three short lines. People make its agents. It asks people in plain text, never with a tool."
+priv const PURPOSE: str = "Counts things for a test. Each of its files has at most three short lines. People make its agents. The bot asks people in plain text. Its agents always ask with the tool ask_user."
 priv const SOUL: str = "# Who I am\n\nI count what people give me.\n"
 priv const TASK: str = "Call the tool start_thread once, with the agent \"Chooser\", the title \"Pick a number\" and this task: \"Call the tool ask_user with the question 'Which number?' and the options 7 and 8, then end your turn. When the answer arrives, write exactly: The number is N. Put the answer in place of N.\" Then end your turn. When the result arrives, only repeat it. Change no files."
 
