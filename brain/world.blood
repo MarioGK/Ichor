@@ -34,7 +34,7 @@ pub struct World {
     pub orders: Map<str, Vec<wire.Order>>,
     pub terminals: Map<str, Terminal>,
     /// The part of a page that waits for an answer of an agent, by the id of the order. See `World.look`.
-    pub looks: Map<str, str>,
+    pub looks: Map<str, Look>,
     /// The last answer for each of these parts. Not stored: it is only what a server said a moment ago.
     pub seen: Map<str, Answer>,
     /// Readable secrets by id, only in memory, and every value with its name, for masking. See `secrets.blood`.
@@ -55,6 +55,9 @@ pub struct World {
 }
 
 pub struct Partial { pub thread: str, pub turn: str, pub kind: wire.ItemKind, pub text: str }
+
+/// A question to the agent of `host`. Its answer is for `part`.
+pub struct Look { pub part: str, pub host: str }
 
 /// What an agent answered: JSON or plain text as `wire.Question` says, or why it could not.
 pub struct Answer { pub text: str = "", pub error: str = "", pub at: u64 = 0 }
@@ -182,5 +185,5 @@ pub fn World.look(mut w: World, host: str, move place: wire.Place, move what: wi
         return
     }
     let order = w.order(host, .Ask { place, what })
-    w.looks.insert(order, part.clone())
+    w.looks.insert(order, Look { part: part.clone(), host: host.clone() })
 }

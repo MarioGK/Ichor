@@ -265,7 +265,12 @@ pub fn World.on_turn_event(mut w: World, host: str, said: wire.Said) -> bool nee
             })
         }
         .Ended { turn, end } => {
-            if w.own_turn(host, turn).is_some() { w.end_turn(turn, end) }
+            if w.own_turn(host, turn).is_some() {
+                w.end_turn(turn, wire.End {
+                    input_tokens: bounded(end.input_tokens), cached_tokens: bounded(end.cached_tokens), output_tokens: bounded(end.output_tokens),
+                    context_tokens: bounded(end.context_tokens), context_limit: bounded(end.context_limit), retry_at: bounded(end.retry_at), ..end.clone()
+                })
+            }
         }
         _ => return false
     }

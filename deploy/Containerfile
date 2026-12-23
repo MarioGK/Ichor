@@ -1,5 +1,7 @@
 # The three containers of Noe on beta: builder, brain and bots. See docs/deploy.md.
 FROM docker.io/library/debian:trixie-slim AS base
+# A stalled download starts again instead of waiting for minutes.
+RUN printf 'Acquire::Retries "10";\nAcquire::http::Timeout "8";\nAcquire::http::Pipeline-Depth "0";\n' > /etc/apt/apt.conf.d/90-stalls
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl git jq procps tini tzdata xz-utils && rm -rf /var/lib/apt/lists/*
 RUN set -eu; cd /tmp; \
     curl -fsSL --retry 5 --retry-all-errors --speed-limit 100000 --speed-time 10 https://github.com/caddyserver/caddy/releases/download/v2.11.9/caddy_2.11.9_linux_arm64.tar.gz -o caddy.tgz; \
@@ -30,10 +32,11 @@ CMD ["/app/brain.sh"]
 
 # Models have full permission here, also as root. The container is the border.
 FROM base AS bots
-RUN apt-get update && apt-get install -y --no-install-recommends build-essential fd-find file gh less openssh-client python3 python3-venv ripgrep sudo unzip vim-tiny wget \
+RUN apt-get update && apt-get install -y --no-install-recommends fd-find file gh less openssh-client python3 python3-venv ripgrep sudo unzip vim-tiny wget \
     && rm -rf /var/lib/apt/lists/* \
     && useradd --uid 1654 --home-dir /data/home --shell /bin/bash noe \
     && echo 'noe ALL=(ALL) NOPASSWD: ALL' > /etc/sudoers.d/noe
+RUN apt-get update && apt-get install -y --no-install-recommends build-essential && rm -rf /var/lib/apt/lists/*
 RUN set -eu; cd /tmp; v=v24.12.0; \
     curl -fsSLO --retry 5 --retry-all-errors --speed-limit 100000 --speed-time 10 "https://nodejs.org/dist/$v/node-$v-linux-arm64.tar.xz"; curl -fsSLO "https://nodejs.org/dist/$v/SHASUMS256.txt"; \
     grep " node-$v-linux-arm64.tar.xz$" SHASUMS256.txt | sha256sum -c -; \

@@ -71,7 +71,7 @@ pub fn World.create_routine(mut w: World, by: Caller, a: CreateRoutine) -> Resul
 
 pub fn World.change_routine(mut w: World, by: Caller, a: ChangeRoutine) -> Result<str, str> needs { Change } {
     let .Some(r) = w.routines.rows.get_cloned(a.id) else { return .Err("There is no routine ${a.id}. Use list_routines.") }
-    if r.bot != by.thread.bot { return .Err("That routine belongs to somebody else.") }
+    if !owns(by, r) { return .Err("That routine belongs to somebody else.") }
     if !a.name.trim().is_empty() { r.name = short(a.name.trim(), 80) }
     if !a.instructions.trim().is_empty() { r.instructions = a.instructions.trim() }
     if !a.schedule.trim().is_empty() { r.schedule = a.schedule.trim() }
@@ -93,7 +93,7 @@ pub fn World.list_routines(mut w: World, by: Caller, a: ListRoutines) -> Result<
     let out = ""
     let at = now()
     for r in w.routines.rows.values() {
-        if r.bot != by.thread.bot || !r.name.contains(a.contains) { continue }
+        if !owns(by, r) || !r.name.contains(a.contains) { continue }
         let next = if r.paused { "paused" } else { "next ${w.when(r.zone, r.next, at)}" }
         out.push("${r.id}: ${r.name}. ${describe(r.schedule)} (${r.zone}), $next\nInstructions: ${r.instructions}\n\n")
     }
@@ -103,11 +103,15 @@ pub fn World.list_routines(mut w: World, by: Caller, a: ListRoutines) -> Result<
 
 pub fn World.delete_routine(mut w: World, by: Caller, a: DeleteRoutine) -> Result<str, str> needs { Change } {
     let .Some(r) = w.routines.rows.get_cloned(a.id) else { return .Err("There is no routine ${a.id}. Use list_routines.") }
-    if r.bot != by.thread.bot { return .Err("That routine belongs to somebody else.") }
+    if !owns(by, r) { return .Err("That routine belongs to somebody else.") }
     w.routines.drop(a.id)
     w.touch_routine(a.id)
     .Ok("Deleted ${r.name}.")
 }
+
+/// A bot reaches all its routines, and an agent only those that it made: their instructions run later with nobody
+/// watching.
+priv fn owns(by: Caller, r: Routine) -> bool { r.bot == by.thread.bot && (by.thread.agent.is_empty() || r.agent == by.thread.agent) }
 
 priv fn World.touch_routine(mut w: World, id: str) {
     w.touch("routinelist")

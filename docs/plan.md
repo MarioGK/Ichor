@@ -165,7 +165,7 @@ Example: a new setting is one field. The form, the check and the stored value fo
 
 ## Sign-in
 
-"Sign in with TerraScale": authorization code with PKCE. Noe never sees a password. Only people on the list can enter. The first one is the owner.
+"Sign in with TerraScale": authorization code with PKCE. Noe never sees a password. Only people on the list can enter, and the owner, whose email address is in `NOE_OWNER`.
 
 ## Servers
 

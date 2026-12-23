@@ -6,10 +6,15 @@ priv const GET: u32 = 1
 priv const POST: u32 = 2
 priv const HOME: u32 = 3
 
+/// Nothing from outside may run in Noe's pages. Datastar builds functions from attributes, so it needs `unsafe-eval`.
+priv const POLICY: str = "default-src 'none'; script-src 'self' 'unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; connect-src 'self'; frame-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'; manifest-src 'self'"
+
+/// A live connection: what it listens to, and the session or the server that opened it.
+priv struct Live { conn: http.ConnId, topics: Vec<str>, session: str = "", host: str = "" }
+
 pub layer Web(world: std.sync.Shared<std.sync.Mutex<World>>, config: Config): http.Exchange needs { http.SseHub, http.Client, std.sys.Fs, std.sys.Process, store.Db, std.sys.Clock, std.sys.Random } {
-    /// Topics for a connection that is about to open.
-    let opening: std.sync.Mutex<Map<u64, Vec<str>>> = std.sync.Mutex.new<Map<u64, Vec<str>>>(Map.new())
-    defer close_opening(move opening)
+    let lives: std.sync.Mutex<Map<u64, Live>> = std.sync.Mutex.new<Map<u64, Live>>(Map.new())
+    defer close_lives(move lives)
     let logins: std.sync.Mutex<Map<str, Login>> = std.sync.Mutex.new<Map<str, Login>>(Map.new())
     defer close_logins(move logins)
 
@@ -17,6 +22,21 @@ pub layer Web(world: std.sync.Shared<std.sync.Mutex<World>>, config: Config): ht
         b.add(.Get, "/", HOME)?
         b.add(.Get, "/*path", GET)?
         b.add(.Post, "/*path", POST)?
+    }
+    /// Only who is known may send something large, so this looks before the body is read.
+    fn check_head(meta: http.RequestMeta, req: http.Request) -> http.ExchangeHeadVerdict {
+        if meta.route_id != POST {
+            if (req.header("content-length") ?? "0") == "0" && req.header("transfer-encoding").is_none() { return .Proceed }
+            return .Reply(http.Response.status(400))
+        }
+        let path = std.bytes.to_str(req.path()) ?? ""
+        let token = req.bearer() ?? ""
+        let cookie = http.Cookie.get(req.header("cookie") ?? "", config.cookie("noe_session")) ?? ""
+        let known = false
+        world.with_mutex { mut w =>
+            known = if path.starts_with("/agent/") { w.host_of(token).is_some() || w.caller(token).is_some() } else { w.who(cookie).is_some() }
+        }
+        if known { .Proceed } else { .Reply(http.Response.status(401)) }
     }
     fn handle(meta: http.RequestMeta, mut req: http.Request, _body: http.CompletedBody) -> http.Outcome {
         if http.unmatched_response(req) is .Some(answer) { return .Reply(answer) }
@@ -29,23 +49,28 @@ pub layer Web(world: std.sync.Shared<std.sync.Mutex<World>>, config: Config): ht
         match first {
             "web" => return .Reply(asset(config, second))
             "_noe" => return .Reply(health(world, config, second))
-            "agent" => return agent_call(world, opening, meta, req, second)
-            "auth" => if second != "logout" { return .Reply(auth_call(world, logins, config, second, query)) }
+            "agent" => return agent_call(world, lives, meta, req, second)
+            "auth" => if second != "logout" {
+                let own = http.Cookie.get(req.header("cookie") ?? "", config.cookie("noe_login")) ?? ""
+                return .Reply(auth_call(world, logins, config, second, query, own))
+            }
             _ => ()
         }
-        let cookie = http.Cookie.get(req.header("cookie") ?? "", "noe_session") ?? ""
+        let cookie = http.Cookie.get(req.header("cookie") ?? "", config.cookie("noe_session")) ?? ""
         let user = ""
-        world.with_mutex { mut w => user = w.who(config, cookie) ?? "" }
+        world.with_mutex { mut w => user = w.who(cookie) ?? "" }
         if user.is_empty() {
             if meta.route_id == POST || first == "live" { return .Reply(http.Response.status(401)) }
-            return .Reply(http.Response.html(401, login_page("")).with_header("Cache-Control", "no-store"))
+            return .Reply(http.Response.html(401, login_page("")))
         }
         if first == "live" {
             let topics: Vec<str> = []
             // Orders for agents travel on the same hub, so a browser must not listen to them.
             for q in query { if q.0 == "on" && !q.1.starts_with("host:") && (!q.1.starts_with("screen:") || q.1.starts_with("screen:${sha256(user)}:")) { topics.push(q.1.clone()) } }
             world.with_mutex { mut w => for t in topics { for part in w.parts_of(t) { w.touch(part) } } }
-            opening.with { mut o => o.insert(meta.conn_id.raw(), move topics) }
+            cut_off(world, lives)
+            let live = Live { conn: meta.conn_id, topics, session: sha256(cookie) }
+            lives.with { mut l => l.insert(meta.conn_id.raw(), live.clone()) }
             return .Sse { head: http.ResponseHead.sse(), config: http.SseConfig { heartbeat_ms: 15_000, max_queue_bytes: 8_388_608 } }
         }
         let q = Req { user, path: parts, query, sent: [] }
@@ -54,7 +79,9 @@ pub layer Web(world: std.sync.Shared<std.sync.Mutex<World>>, config: Config): ht
             if (req.header("origin") ?? "") != config.origin { return .Reply(http.Response.status(403)) }
             if first == "auth" && second == "logout" {
                 world.with_mutex { mut w => w.sessions.drop(sha256(cookie)) }
-                return .Reply(answer(.Go("/")).with_header("Set-Cookie", "noe_session=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax"))
+                cut_off(world, lives)
+                let gone = http.Cookie.format(config.cookie("noe_session"), "", config.cookie_options(0)) ?? ""
+                return .Reply(answer(.Go("/")).with_header("Set-Cookie", gone))
             }
             if (req.header("content-type") ?? "").starts_with("application/x-www-form-urlencoded") {
                 q.sent = http.Form.parse(std.bytes.to_str(req.body_bytes()) ?? "")
@@ -67,6 +94,8 @@ pub layer Web(world: std.sync.Shared<std.sync.Mutex<World>>, config: Config): ht
             if carries_secret(q.path) { seal_fields(config.age_key, mut q.sent) }
             let reply: Reply = .Done
             world.with_mutex { mut w => reply = w.act(q) }
+            // The change may have removed a person or a server.
+            if first == "settings" || first == "fleet" { cut_off(world, lives) }
             return .Reply(answer(reply))
         }
         if first == "image" {
@@ -81,7 +110,7 @@ pub layer Web(world: std.sync.Shared<std.sync.Mutex<World>>, config: Config): ht
             let .Some(text) = html else { return .Reply(http.Response.status(404)) }
             // The page comes from a model. It gets the rules of the frame, not those of Noe.
             let own = if q.asked("source") == "1" { http.Response.text(200, text) } else { http.Response.text(200, kit.wrap_frame(text)).with_content_type("text/html; charset=utf-8") }
-            return .Reply(own.with_header("Content-Security-Policy", kit.frame_csp()).with_header("X-Content-Type-Options", "nosniff").with_header("Cache-Control", "no-store"))
+            return .Reply(own.with_header("Content-Security-Policy", kit.frame_csp()))
         }
         let page: Option<http.SafeHtml> = .None
         world.with_mutex { mut w =>
@@ -92,24 +121,50 @@ pub layer Web(world: std.sync.Shared<std.sync.Mutex<World>>, config: Config): ht
             if w.page(q) is .Some(p) { page = .Some(w.shell(p)) }
         }
         match page {
-            .Some(html) => .Reply(secure(http.Response.html(200, html)))
-            .None => .Reply(secure(http.Response.html(404, login_page("There is nothing at this address."))))
+            .Some(html) => .Reply(http.Response.html(200, html))
+            .None => .Reply(http.Response.html(404, login_page("There is nothing at this address.")))
         }
     }
-    fn on_send(meta: http.RequestMeta, mut _head: http.ResponseHead) {
+    fn on_send(meta: http.RequestMeta, mut head: http.ResponseHead) {
+        shield(mut head, config.is_https())
         let topics: Vec<str> = []
-        opening.with { mut o => topics = o.remove(meta.conn_id.raw()) ?? [] }
+        lives.with { mut l => if l.get_view(meta.conn_id.raw()) is .Some(x) { topics = x.topics.clone() } }
         for t in topics { let _ = http.SseHub.subscribe(meta.conn_id, t) }
+    }
+    fn on_close(meta: http.RequestMeta, _reason: http.StreamCloseReason) {
+        lives.with { mut l => let _ = l.remove(meta.conn_id.raw()) }
     }
 }
 
-priv fn close_opening(move m: std.sync.Mutex<Map<u64, Vec<str>>>) { let _ = std.sync.Mutex.into_inner(move m) }
+priv fn close_lives(move m: std.sync.Mutex<Map<u64, Live>>) { let _ = std.sync.Mutex.into_inner(move m) }
 priv fn close_logins(move m: std.sync.Mutex<Map<str, Login>>) { let _ = std.sync.Mutex.into_inner(move m) }
 
-/// Nothing from outside may run in Noe's pages. Datastar builds functions from attributes, so it needs `unsafe-eval`.
-priv fn secure(move r: http.Response) -> http.Response {
-    r.with_header("Content-Security-Policy", "default-src 'none'; script-src 'self' 'unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; connect-src 'self'; frame-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'; manifest-src 'self'")
-        .with_header("X-Content-Type-Options", "nosniff").with_header("Referrer-Policy", "same-origin").with_header("Cache-Control", "no-store")
+/// Headers for every answer that does not bring its own.
+priv fn shield(mut head: http.ResponseHead, https: bool) {
+    let rules: Vec<(str, str)> = [("Content-Security-Policy", POLICY), ("X-Content-Type-Options", "nosniff"), ("Referrer-Policy", "same-origin"), ("Cache-Control", "no-store")]
+    if https { rules.push(("Strict-Transport-Security", "max-age=31536000")) }
+    for rule in rules {
+        if head.header(rule.0).is_some() { continue }
+        let status = head.status
+        let old = std.mem.replace(mut head, http.ResponseHead.new(status))
+        head = (move old).with_header(rule.0, rule.1) catch { _ => http.ResponseHead.new(500) }
+    }
+}
+
+/// Ends the live updates of sessions that are over, of people who are no longer on the list, and of removed servers.
+priv fn cut_off(world: std.sync.Shared<std.sync.Mutex<World>>, lives: std.sync.Mutex<Map<u64, Live>>) needs { http.SseHub, std.sys.Clock } {
+    let all: Vec<Live> = lives.with({ mut l => l.values() })
+    let gone: Vec<http.ConnId> = []
+    world.with_mutex { mut w =>
+        for x in all {
+            let good = if x.host.is_empty() { w.person_of(x.session).is_some() } else { w.hosts.has(x.host) }
+            if !good { gone.push(x.conn) }
+        }
+    }
+    for c in gone {
+        http.SseHub.unsubscribe_all(c)
+        lives.with { mut l => let _ = l.remove(c.raw()) }
+    }
 }
 
 /// Turns the answer of a feature into something Datastar understands.
@@ -143,7 +198,7 @@ priv fn asset(config: Config, name: str) -> http.Response needs { std.sys.Fs } {
     let kind = if name.ends_with(".js") { "text/javascript" } else if name.ends_with(".css") { "text/css" } else if name.ends_with(".svg") { "image/svg+xml" } else { "" }
     if kind.is_empty() || name.contains("..") || name.contains("\\") { return http.Response.status(404) }
     let data = std.sys.Fs.read("${config.web}/$name") catch { _ => return http.Response.status(404) }
-    http.Response.bytes(200, move data).with_content_type(kind).with_header("Cache-Control", "no-cache").with_header("X-Content-Type-Options", "nosniff")
+    http.Response.bytes(200, move data).with_content_type(kind).with_header("Cache-Control", "no-cache")
 }
 
 priv fn health(world: std.sync.Shared<std.sync.Mutex<World>>, config: Config, what: str) -> http.Response {
@@ -156,7 +211,7 @@ priv fn health(world: std.sync.Shared<std.sync.Mutex<World>>, config: Config, wh
 }
 
 /// What the agents call. They show the token of their server, or for tools the token of a turn.
-priv fn agent_call(world: std.sync.Shared<std.sync.Mutex<World>>, opening: std.sync.Mutex<Map<u64, Vec<str>>>, meta: http.RequestMeta, req: http.Request, what: str) -> http.Outcome needs { Change, http.SseHub } {
+priv fn agent_call(world: std.sync.Shared<std.sync.Mutex<World>>, lives: std.sync.Mutex<Map<u64, Live>>, meta: http.RequestMeta, req: http.Request, what: str) -> http.Outcome needs { Change, http.SseHub } {
     let token = req.bearer() ?? ""
     if what == "tool" || what == "tools" {
         let reply = http.Response.status(401)
@@ -167,7 +222,7 @@ priv fn agent_call(world: std.sync.Shared<std.sync.Mutex<World>>, opening: std.s
     world.with_mutex { mut w => host = w.host_of(token) ?? "" }
     if host.is_empty() { return .Reply(http.Response.status(401)) }
     if what == "orders" && meta.route_id == GET {
-        opening.with { mut o => o.insert(meta.conn_id.raw(), ["host:$host"]) }
+        lives.with { mut l => l.insert(meta.conn_id.raw(), Live { conn: meta.conn_id, topics: ["host:$host"], host: host.clone() }) }
         world.with_mutex { mut w => w.touch("orders:$host") }
         return .Sse { head: http.ResponseHead.sse(), config: http.SseConfig { heartbeat_ms: 15_000, max_queue_bytes: 83_886_080 } }
     }
@@ -182,29 +237,35 @@ priv fn agent_call(world: std.sync.Shared<std.sync.Mutex<World>>, opening: std.s
     .Reply(http.Response.status(404))
 }
 
-priv fn auth_call(world: std.sync.Shared<std.sync.Mutex<World>>, logins: std.sync.Mutex<Map<str, Login>>, config: Config, what: str, query: Vec<(str, str)>) -> http.Response needs { http.Client, Change } {
-    let secure_cookie = config.origin.starts_with("https://")
+priv fn auth_call(world: std.sync.Shared<std.sync.Mutex<World>>, logins: std.sync.Mutex<Map<str, Login>>, config: Config, what: str, query: Vec<(str, str)>, own: str) -> http.Response needs { http.Client, Change } {
     if what == "login" {
         if config.client_id.is_empty() { return http.Response.html(503, login_page("Signing in is not set up yet. Add the OAuth client of TerraScale.")) }
         let state = random_hex(16)
         let verifier = random_hex(32)
         let url = login_url(config, verifier, state)
-        let login = Login { verifier, next: "/", at: now() }
+        let at = now()
         logins.with { mut l =>
-            // Old and abandoned sign-ins must not pile up.
-            if l.len() > 1000 { l.clear() }
-            l.insert(state.clone(), move login)
+            // Abandoned sign-ins must not pile up, and somebody who starts many must not end those of others.
+            if l.len() >= 1000 {
+                let old: Vec<str> = []
+                l.for_each({ id, x => if x.at + LOGIN_MS < at { old.push(id.clone()) } })
+                for id in old { let _ = l.remove(id) }
+            }
+            if l.len() >= 20_000 { l.clear() }
+            l.insert(state.clone(), Login { verifier: verifier.clone(), at })
         }
-        let own = http.Cookie.format("noe_login", state, http.CookieOptions { secure: secure_cookie, max_age: .Some(600) }) ?? ""
-        return http.Response.empty(302).with_header("Location", url).with_header("Set-Cookie", own).with_header("Cache-Control", "no-store")
+        let kept = http.Cookie.format(config.cookie("noe_login"), state, config.cookie_options(LOGIN_MS / 1000)) ?? ""
+        return http.Response.empty(302).with_header("Location", url).with_header("Set-Cookie", kept)
     }
     if what == "callback" {
         let state = http.Form.get_cloned(query, "state") ?? ""
         let code = http.Form.get_cloned(query, "code") ?? ""
+        // Without this, a link could sign somebody in to the account of another person.
+        if state.is_empty() || state != own { return http.Response.html(400, login_page("This sign-in was not started in this browser. Start again.")) }
         let login: Option<Login> = .None
         logins.with { mut l => login = l.remove(state) }
         let .Some(l) = login else { return http.Response.html(400, login_page("This sign-in is too old. Start again.")) }
-        if l.at + 600_000 < now() { return http.Response.html(400, login_page("This sign-in is too old. Start again.")) }
+        if l.at + LOGIN_MS < now() { return http.Response.html(400, login_page("This sign-in is too old. Start again.")) }
         let person = match fetch_person(config, code, l.verifier) {
             .Ok(p) => p.clone()
             .Err(why) => return http.Response.html(502, login_page(why))
@@ -213,8 +274,8 @@ priv fn auth_call(world: std.sync.Shared<std.sync.Mutex<World>>, logins: std.syn
         world.with_mutex { mut w => done = w.enter(config, person) }
         return match done {
             .Ok(cookie) => {
-                let set = http.Cookie.format("noe_session", cookie, http.CookieOptions { secure: secure_cookie, max_age: .Some(5_184_000) }) ?? ""
-                http.Response.empty(302).with_header("Location", "/").with_header("Set-Cookie", set).with_header("Cache-Control", "no-store")
+                let set = http.Cookie.format(config.cookie("noe_session"), cookie, config.cookie_options(SESSION_DAYS * 86_400)) ?? ""
+                http.Response.empty(302).with_header("Location", "/").with_header("Set-Cookie", set)
             }
             .Err(why) => http.Response.html(403, login_page(why))
         }

@@ -38,7 +38,8 @@ To go back, revert the commit and push. To go back at once, write an older commi
 
 `~/noe` holds what is not in Git, readable only by its owner:
 
-- `settings`: `NOE_ORIGIN`, `NOE_OWNER`, `NOE_LISTEN` (address and port for the proxy in front) and `NOE_BRAIN` (the same
+- `settings`: `NOE_ORIGIN`, `NOE_OWNER` (the email address of the TerraScale account that owns this Noe; without it only
+  people on the list can enter), `NOE_LISTEN` (address and port for the proxy in front) and `NOE_BRAIN` (the same
   place as an address for the bots, because containers cannot reach each other on macOS 15).
 - `secrets/brain`: `terrascale` (the API key), `oauth` (`{"client_id":"...","client_secret":"..."}`), `age` (the
   identity that encrypts the secrets of Noe; keep a copy, without it they are lost) and `bots-token`.

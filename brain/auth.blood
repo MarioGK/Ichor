@@ -19,9 +19,10 @@ pub struct Config {
 }
 
 /// A sign-in that has started. It is worth nothing after ten minutes.
-pub struct Login { pub verifier: str, pub next: str, pub at: u64 }
+pub struct Login { pub verifier: str, pub at: u64 }
+pub const LOGIN_MS: u64 = 600_000
 
-priv const SESSION_DAYS: u64 = 60
+pub const SESSION_DAYS: u64 = 60
 
 @derive(std.Json)
 priv struct Tokens { access_token: str = "" }
@@ -62,25 +63,56 @@ priv fn fetch_person(config: Config, code: str, verifier: str) -> Result<Person,
     .Ok(person)
 }
 
+/// Whether the site is open to the internet over HTTPS.
+pub fn Config.is_https(c: Config) -> bool { c.origin.starts_with("https://") }
+
+/// The name of a cookie. With `__Host-` a browser refuses one that a neighbour under the same domain has set.
+pub fn Config.cookie(c: Config, name: str) -> str { if c.is_https() { "__Host-$name" } else { name.clone() } }
+
+pub fn Config.cookie_options(c: Config, seconds: u64) -> http.CookieOptions { http.CookieOptions { secure: c.is_https(), max_age: .Some(seconds) } }
+
+/// An email address in the form in which it is compared. Only ASCII letters change: some other letters have an ASCII
+/// letter as their small form, and would make two addresses equal.
+pub fn email_key(email: str) -> str { std.text.ascii_lower_str(email.trim()) }
+
+/// Nobody is the owner while `NOE_OWNER` is empty or is not an email address.
+pub fn is_owner(owner: str, email: str) -> bool { owner.contains("@") && email_key(owner) == email_key(email) }
+
+/// Runs at start. The owner is whoever `NOE_OWNER` names now, and nobody who was named before.
+pub fn World.check_owner(mut w: World, owner: str) needs { store.Db } {
+    let old: Vec<str> = []
+    w.users.rows.for_each({ id, u => if u.owner && !is_owner(owner, u.email) { old.push(id.clone()) } })
+    for id in old { let _ = w.users.edit(id, { mut u => u.owner = false }) }
+}
+
 /// Finishes a sign-in. Returns the value of the new cookie.
 pub fn World.enter(mut w: World, config: Config, person: Person) -> Result<str, str> needs { Change } {
-    let email = std.text.lower(person.email)
-    let owner = !config.owner.is_empty() && email == std.text.lower(config.owner)
+    let email = email_key(person.email)
+    let owner = is_owner(config.owner, email)
     let known = w.setting().allowed.contains(email)
     if !owner && !known { return .Err("${person.email} is not on the list of this Noe. Ask the owner to add it.") }
     if !person.email_verified { return .Err("Confirm the email address of your TerraScale account first, then sign in again.") }
     let old = w.users.rows.get_cloned(person.sub)
     let since = match old { .Some(u) => u.since, .None => now() }
     w.users.put(User { id: person.sub.clone(), email, name: person.name.clone(), owner, since })
+    let at = now()
+    let over: Vec<str> = []
+    w.sessions.rows.for_each({ id, s => if s.until < at { over.push(id.clone()) } })
+    for id in over { w.sessions.drop(id) }
     let cookie = random_hex(32)
-    w.sessions.put(Session { id: sha256(cookie), user: person.sub.clone(), until: now() + SESSION_DAYS * 86_400_000 })
+    w.sessions.put(Session { id: sha256(cookie), user: person.sub.clone(), until: at + SESSION_DAYS * 86_400_000 })
     .Ok(cookie)
 }
 
-/// The person behind a cookie, when the session is still good and the person is still on the list.
-pub fn World.who(w: World, config: Config, cookie: str) -> Option<str> needs { std.sys.Clock } {
+/// The person behind a cookie.
+pub fn World.who(w: World, cookie: str) -> Option<str> needs { std.sys.Clock } {
     if cookie.is_empty() { return .None }
-    let s = w.sessions.rows.get_cloned(sha256(cookie))?
+    w.person_of(sha256(cookie))
+}
+
+/// The person of a session, when it is still good and the person is still on the list.
+pub fn World.person_of(w: World, session: str) -> Option<str> needs { std.sys.Clock } {
+    let s = w.sessions.rows.get_cloned(session)?
     if s.until < now() { return .None }
     let u = w.users.rows.get_cloned(s.user)?
     if !u.owner && !w.setting().allowed.contains(u.email) { return .None }

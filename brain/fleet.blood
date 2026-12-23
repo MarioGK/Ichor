@@ -68,7 +68,13 @@ pub fn World.fleet_act(mut w: World, q: Req) -> Reply needs { Change } {
     if !w.hosts.has(id) { return .Missing }
     match q.at(2) {
         "pause" => { let _ = w.hosts.edit(id, { mut x => x.paused = !x.paused }) }
-        "remove" => w.hosts.drop(id)
+        "remove" => {
+            w.hosts.drop(id)
+            // Nothing more goes there, not even what already waits.
+            let _ = w.orders.remove(id)
+            let _ = w.heard.remove(id)
+            let _ = w.loads.remove(id)
+        }
         _ => return .Missing
     }
     w.touch("fleet")
@@ -85,6 +91,9 @@ pub fn World.host_of(w: World, token: str) -> Option<str> {
     found
 }
 
+/// A number from a server. They are multiplied and added up later, and an overflow would stop the brain.
+pub fn bounded(n: u64) -> u64 { std.num.min(n, 1_000_000_000_000_000) }
+
 /// Takes in a report of an agent and answers with the highest number that is kept. An event that was already seen is
 /// skipped, because an agent repeats what it is not sure about.
 pub fn World.take_report(mut w: World, host: str, report: wire.Report, mut frames: Vec<(str, http.SseFrame)>) -> u64 needs { Change } {
@@ -100,7 +109,10 @@ pub fn World.take_report(mut w: World, host: str, report: wire.Report, mut frame
         match w.mask_said(e.body.clone()) {
             .Hello { hello } => w.on_hello(host, hello)
             .Load { load } => {
-                w.loads.insert(host.clone(), load.clone())
+                w.loads.insert(host.clone(), wire.Load {
+                    cpu: bounded(load.cpu), memory: bounded(load.memory), memory_total: bounded(load.memory_total),
+                    disk_free: bounded(load.disk_free), turns: bounded(load.turns),
+                })
                 w.touch("fleet")
             }
             .Confirmed { order } => {
@@ -110,7 +122,10 @@ pub fn World.take_report(mut w: World, host: str, report: wire.Report, mut frame
             }
             .Screen { terminal, html, closed } => w.screen(host, terminal, html, closed, mut frames)
             .Answer { order, text, error } => {
-                if w.looks.remove(order) is .Some(part) {
+                // A server only answers what it was asked itself.
+                if w.looks.get_cloned(order) is .Some(look) && look.host == host {
+                    let _ = w.looks.remove(order)
+                    let part = look.part.clone()
                     let answer = Answer { text: text.clone(), error: error.clone(), at: now() }
                     w.seen.insert(part.clone(), answer.clone())
                     w.touch(part)
