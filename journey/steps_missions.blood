@@ -1,7 +1,453 @@
 /// Missions, tasks, checks and playbooks. This part has its own brain, agents and database, so it makes everything it needs.
+///
+/// First a mission without a model: both servers are paused, so every turn waits and a person does all of it by hand.
+/// Then two missions with real models run beside each other: one that a bot starts and leads, and one of a person.
 namespace journey
 
+/// Text that only the dialogs show. When it is gone after saving, the next page is there.
+priv const ADD_TASK: str = "Numbers of the tasks before it"
+priv const DROP_TASK: str = "It stays in the timeline."
+priv const DONE_TASK: str = "What did you do?"
+priv const BUDGET: str = "Output tokens"
+priv const TAKE_THREAD: str = "Add a thread as a task"
+
 pub fn missions_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
-    b.step("A signed-in person opens Noe")?
+    b.step("Hold back new work on both servers")?
     b.enter(w)?
+    hold_servers(mut b)?
+    mission_by_hand(mut b, w)?
+
+    b.step("A bot starts a mission and leads it")?
+    let claude = w.model(.Claude)?
+    let codex = w.model(.Codex)?
+    release_servers(mut b)?
+    let (asked, fruit) = bot_starts_mission(mut b, claude, codex)?
+    let color = person_starts_mission(mut b, w, claude, codex)?
+
+    b.step("A person answers the worker of the bot")?
+    b.open(fruit)?
+    await_text(mut b, "Which fruit?", "mission.needs-you")?
+    b.click_for("mission.needs-you", .Page("/map/ta_"))?
+    b.look("mission-question")?
+    b.pick("task.option", "plum", .Sends("/answer/"))?
+    b.gone("Needs you", "#task-panel")?
+
+    change_while_it_runs(mut b, color, claude, codex)?
+    work_is_checked(mut b, codex)?
+    playbook_steps(mut b)?
+
+    b.step("The report arrives where the bot asked for it")?
+    b.open(asked)?
+    await_text(mut b, "plum", ".note")?
+    await_model(mut b, "the bot to read the report", "!document.querySelector('[data-c=\"thread.stop\"]')")?
+    b.look("mission-report")?
+    b.open(fruit)?
+    b.see("plum", "#mission-head .report")?
+    b.click_for("mission.threads", .Page("/threads"))?
+    b.see("Check · codex $codex")?
+
+    start_from_playbook(mut b)?
+}
+
+// Without a model
+
+priv fn hold_servers(mut b: Browser) needs { Drive } fails { Fault } {
+    b.click_for("side.fleet", .Page("/fleet"))?
+    await_model(mut b, "both servers to connect", "document.querySelector('#fleet') && !__journey.text('#fleet').includes('Never connected')")?
+    b.pick("fleet.pause", "Pause", .Text("Resume"))?
+    b.pick("fleet.pause", "Pause", .Gone("Pause"))?
+}
+
+priv fn release_servers(mut b: Browser) needs { Drive } fails { Fault } {
+    b.click_for("side.fleet", .Page("/fleet"))?
+    b.pick("fleet.pause", "Resume", .Text("Pause"))?
+    b.pick("fleet.pause", "Resume", .Gone("Resume"))?
+}
+
+priv fn mission_by_hand(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    b.step("Make a project and two threads that belong to nobody")?
+    b.click_for("project.list", .Text("Add project"))?
+    b.fill("project.name", "Harbor")?
+    // Nothing runs in this project, so nobody clones it.
+    b.fill("project.url", "${w.folder}/harbor")?
+    b.click_for("project.save", .Page("/p/pr_"))?
+    b.click_for("side.new", .Text("What should happen?"))?
+    b.fill("composer.text", "Count the boats")?
+    b.click_for("composer.send", .Page("/t/th_"))?
+    b.click_for("thread.stop", .Gone("Waiting for a server"))?
+    b.click_for("thread.menu", .Text("Fork from here"))?
+    b.click_for("thread.fork", .Text("Count the boats (fork)"))?
+
+    b.step("Look at missions and playbooks before there are any")?
+    b.click_for("side.missions", .Text("No missions yet"))?
+    b.look("missions-empty")?
+    b.click_for("missions.playbooks", .Text("No playbooks yet"))?
+    b.look("playbooks-empty")?
+    b.click_for("playbooks.back", .Text("No missions yet"))?
+
+    b.step("Start a mission in a project")?
+    b.fill("missions.goal", "Open the harbor before winter")?
+    b.choose("missions.project", "Harbor")?
+    b.click_for("missions.start", .Page("/m/mi_"))?
+    b.see("The lead is making the plan")?
+    b.look("mission-planning")?
+
+    b.step("Rename it, limit its budget and pause it")?
+    b.click_for("mission.menu", .Text("Give up"))?
+    b.look("mission-menu")?
+    b.click_for("mission.open-edit", .Text("Edit mission"))?
+    b.look("mission-edit")?
+    b.click_for("edit-mission.close", .Gone("Edit mission"))?
+    if b.sees("Give up")? { fail Fault.Wrong("The menu is still open after its dialog was closed") }
+    b.click_for("mission.menu", .Text("Give up"))?
+    b.click_for("mission.open-edit", .Text("Edit mission"))?
+    b.fill("mission.edit.title", "Harbor opening")?
+    b.fill("mission.edit.outcome", "The harbor is open and clean.")?
+    b.click_for("mission.edit.save", .Gone("Edit mission"))?
+    b.see("Harbor opening", "#mission-head .title")?
+    b.see("The harbor is open and clean.", "#mission-head .outcome")?
+    b.click_for("mission.menu", .Text("Give up"))?
+    b.click_for("mission.open-budget", .Text(BUDGET.clone()))?
+    b.look("mission-budget")?
+    b.click_for("edit-budget.close", .Gone(BUDGET.clone()))?
+    set_budget(mut b, "5000")?
+    b.see("0 of 5k tokens", "#mission-head")?
+    b.click_for("mission.pause", .Text("Paused"))?
+    b.click_for("mission.resume", .Gone("Paused"))?
+
+    b.step("Add tasks by hand")?
+    b.click_for("mission.add", .Text(ADD_TASK.clone()))?
+    b.look("mission-add-task")?
+    b.click_for("add-task.close", .Gone(ADD_TASK.clone()))?
+    add_own_task(mut b, "Sweep the pier", "")?
+    add_own_task(mut b, "Paint the boats", "")?
+    add_own_task(mut b, "Hang the lamps", "")?
+    add_own_task(mut b, "Invite the town", "1")?
+    b.click("task.before")?
+    b.see("Sweep the pier", "#task-panel h2")?
+    b.see("This is yours to do.", "#task-panel")?
+    b.look("mission-task")?
+    b.click_for("task.close", .Gone("Task 1 ·"))?
+    b.look("mission-map")?
+
+    b.step("Open tasks from the map, the notices and the list")?
+    b.pick("mission.node", "Invite the town", .Text("Task 4 ·"))?
+    b.pick("mission.needs-you", "Task 1", .Text("Task 1 ·"))?
+    b.click_for("mission.needs-more", .Page("/list"))?
+    b.see("Planned · You · after 1", "mission.row")?
+    b.look("mission-list")?
+    b.pick("mission.row", "2. Paint the boats", .Text("Task 2 ·"))?
+
+    b.step("Move a task and finish it")?
+    b.click_for("task.down", .Sends("/down"))?
+    b.wait_for("task 2 to be the third row", row_is(2, 2))?
+    b.click_for("task.up", .Sends("/up"))?
+    b.wait_for("task 2 to be the second row", row_is(2, 1))?
+    b.click_for("task.open-done", .Text(DONE_TASK.clone()))?
+    b.look("mission-task-done")?
+    b.click_for("task-done.close", .Gone(DONE_TASK.clone()))?
+    b.click_for("task.open-done", .Text(DONE_TASK.clone()))?
+    b.fill("donetask.note", "Both sides are blue.")?
+    b.click_for("donetask.save", .Gone(DONE_TASK.clone()))?
+    b.see("Both sides are blue.", "#task-panel .evidence")?
+    b.see("1 of 4 done", "#mission-head")?
+
+    b.step("Change a task and give it to a worker")?
+    b.pick("mission.node", "Sweep the pier", .Text("Task 1 ·"))?
+    b.click_for("task.open-edit", .Text("Edit task 1"))?
+    b.look("mission-edit-task")?
+    b.click_for("edit-task.close", .Gone("Edit task 1"))?
+    b.click_for("task.open-edit", .Text("Edit task 1"))?
+    b.fill("edittask.after", "1")?
+    b.click_for("edittask.save", .Text("The task would wait for itself."))?
+    b.fill("edittask.after", "")?
+    b.fill("edittask.title", "Sweep the long pier")?
+    b.fill("edittask.detail", "Start at the lighthouse.")?
+    b.fill("edittask.done_when", "No leaf is left")?
+    b.choose("edittask.who", "A worker")?
+    b.click_for("edittask.save", .Gone("Edit task 1"))?
+    b.see("Sweep the long pier", "#task-panel h2")?
+    b.see("No leaf is left", "#task-panel")?
+    b.see("Running", "#task-panel")?
+    b.pick("task.thread", "Work", .Page("/t/th_"))?
+    b.see("Done when: No leaf is left", "#turns")?
+    b.see("The mission: The harbor is open and clean.", "#turns")?
+    b.click_for("thread.mission", .Page("/map/ta_"))?
+
+    b.step("Drop a task, bring it back and undo that")?
+    b.pick("mission.node", "Hang the lamps", .Text("Task 3 ·"))?
+    b.click_for("task.open-drop", .Text(DROP_TASK.clone()))?
+    b.look("mission-drop-task")?
+    b.click_for("drop-task.close", .Gone(DROP_TASK.clone()))?
+    drop_open_task(mut b, "The nights are bright")?
+    b.click_for("mission.list", .Text("The nights are bright"))?
+    b.pick("mission.row", "3. Hang the lamps", .Text("Bring it back"))?
+    b.click_and_answer("task.again", true, .Gone("Bring it back"))?
+    b.see("This is yours to do.", "#task-panel")?
+    b.click_for("mission.timeline", .Page("/timeline"))?
+    b.see("Brought task 3 back")?
+    b.look("mission-timeline")?
+    b.click_and_answer("mission.undo", true, .Text("Went back to the plan before revision"))?
+    b.pick("mission.event", "3. Hang the lamps", .Text("The plan went back to a version without it."))?
+    b.pick("mission.bar", "1. Sweep the long pier", .Text("Task 1 ·"))?
+    b.click_and_answer("task.again", true, .Sends("/again"))?
+    b.wait_for("the task to have a second thread", "document.querySelectorAll('[data-c=\"task.thread\"]').length === 2")?
+    b.click_for("mission.map", .Page("/map"))?
+    b.gone("Hang the lamps", "#mission-map")?
+
+    b.step("Stop the lead and ask it again")?
+    b.click_for("mission.lead", .Page("/t/th_"))?
+    b.see("Open the harbor before winter", "#turns")?
+    b.click_for("thread.stop", .Gone("Waiting for a server"))?
+    b.click_for("thread.mission", .Page("/m/mi_"))?
+    b.see("You stopped the lead.", "#mission-head")?
+    b.look("mission-problem")?
+    b.click_for("mission.ask-lead", .Gone("You stopped the lead."))?
+    b.click_for("mission.threads", .Page("/threads"))?
+    b.look("mission-threads")?
+    b.pick("mission.thread", "Lead", .Page("/t/th_"))?
+    b.see("Go on with the mission.", "#turns")?
+    b.pick("side.mission", "Harbor opening", .Page("/m/mi_"))?
+
+    b.step("Make a thread a task of the mission")?
+    b.click_for("mission.take", .Text(TAKE_THREAD.clone()))?
+    b.look("mission-take-thread")?
+    b.click_for("take-thread.close", .Gone(TAKE_THREAD.clone()))?
+    b.click_for("mission.take", .Text(TAKE_THREAD.clone()))?
+    b.choose("take.thread", "Count the boats")?
+    b.fill("take.done_when", "The number of boats is known")?
+    b.click_for("take.save", .Gone(TAKE_THREAD.clone()))?
+    b.see("Count the boats", "#task-panel h2")?
+    b.see("Running", "#task-panel")?
+
+    b.step("Give the mission up")?
+    b.click_for("side.missions", .Gone("Add a thread"))?
+    b.see("Running, 1 of 4 done", "missions.open")?
+    b.look("missions")?
+    b.pick("missions.open", "Harbor opening", .Page("/m/mi_"))?
+    b.click_for("mission.menu", .Text("Give up"))?
+    b.click_and_answer("mission.stop", true, .Text("Given up"))?
+    // The servers go on after this, and nothing of this mission may start then.
+    b.click_for("mission.threads", .Page("/threads"))?
+    b.gone("Waiting for a server", "#mission-threads")?
+}
+
+/// Adds a task for the person who is signed in, and waits for its panel.
+priv fn add_own_task(mut b: Browser, title: str, after: str) needs { Drive } fails { Fault } {
+    b.click_for("mission.add", .Text(ADD_TASK.clone()))?
+    b.fill("newtask.title", title)?
+    b.fill("newtask.detail", "Take your time.")?
+    b.fill("newtask.done_when", "Everybody can see it")?
+    if !after.is_empty() { b.fill("newtask.after", after)? }
+    b.choose("newtask.who", "You")?
+    b.click_for("newtask.save", .Gone(ADD_TASK.clone()))?
+    b.see(title, "#task-panel h2")?
+}
+
+priv fn drop_open_task(mut b: Browser, reason: str) needs { Drive } fails { Fault } {
+    b.click_for("task.open-drop", .Text(DROP_TASK.clone()))?
+    b.fill("droptask.reason", reason)?
+    b.click_for("droptask.save", .Gone(DROP_TASK.clone()))?
+}
+
+priv fn set_budget(mut b: Browser, tokens: str) needs { Drive } fails { Fault } {
+    b.click_for("mission.menu", .Text("Give up"))?
+    b.click_for("mission.open-budget", .Text(BUDGET.clone()))?
+    b.fill("mission.budget.budget", tokens)?
+    b.click_for("mission.budget.save", .Gone(BUDGET.clone()))?
+}
+
+/// Whether the task with this number is in this row of the list, counted from 0.
+priv fn row_is(task: u64, row: u64) -> str {
+    "[...document.querySelectorAll('[data-c=\"mission.row\"] b')].findIndex(x => x.textContent.startsWith('$task.')) === $row"
+}
+
+// With models
+
+/// Models take their time, and the other parts of the journey use the same machine.
+priv const MODEL_MS: u64 = 180_000
+
+priv fn await_model(mut b: Browser, what: str, condition: str) needs { Drive } fails { Fault } {
+    let usual = b.patience_ms
+    b.patience_ms = MODEL_MS
+    let done = try b.wait_for(what, condition)
+    b.patience_ms = usual
+    if done is .Err(f) { fail f.clone() }
+}
+
+priv fn await_text(mut b: Browser, text: str, within: str) needs { Drive } fails { Fault } {
+    await_model(mut b, "\"$text\" to appear in $within", "__journey.text(${std.json.encode(within)}).includes(${std.json.encode(text)})")?
+}
+
+/// Makes a bot and lets it start a mission. Returns the addresses of the conversation and of the mission.
+priv fn bot_starts_mission(mut b: Browser, claude: str, codex: str) -> (str, str) needs { Drive } fails { Fault } {
+    b.click_for("side.new-bot", .Text("What it takes care of."))?
+    b.fill("bot-new.name", "Fern")?
+    b.fill("bot-new.purpose", "Knows which fruit people like.")?
+    b.choose("bot-new.model", "claude/$claude")?
+    b.click_for("bot-new.save", .Page("/t/th_"))?
+    // Its introduction is a matter of another part.
+    b.click_for("thread.stop", .Sends("/stop"))?
+    await_model(mut b, "the introduction to stop", "!document.querySelector('[data-c=\"thread.stop\"]')")?
+    b.pick("side.bot", "Fern", .Page("/b/bo_"))?
+    b.choose("bot.where", "New conversation")?
+    b.fill("bot.text", """
+        Call the tool start_mission once, now. Use the checker codex/$codex and exactly this goal:
+
+        Write one word into a file. Plan exactly one task for a worker, with this detail: "First call task_blocked with the question 'Which fruit?' and the options plum and fig, and end your turn. After the answer write only that word into the file fruit.txt, add the output of cat fruit.txt as evidence, and call finish_task." It is done when fruit.txt contains only the chosen word. The report at the end is one sentence that names the fruit.
+
+        Do nothing else and end your turn. When the report arrives, answer with one short sentence and use no tools.
+        """)?
+    b.click_for("bot.send", .Page("/t/th_"))?
+    let asked = b.where()?
+    // The mission of before was given up, so this is the only open one.
+    await_model(mut b, "the bot to start a mission", "document.querySelector('[data-c=\"side.mission\"]')")?
+    b.click_for("side.mission", .Page("/m/mi_"))?
+    (asked, b.where()?)
+}
+
+/// Starts a mission whose lead asks something first, and answers it. Returns the address of the mission.
+priv fn person_starts_mission(mut b: Browser, w: World, claude: str, codex: str) -> str needs { Drive } fails { Fault } {
+    b.step("A person starts a mission and its lead asks first")?
+    b.click_for("side.missions", .Gone("Add a thread"))?
+    b.fill("missions.goal", """
+        Do exactly this, in this order.
+
+        1. Call ask_user with the question "Which color?" and the options red and blue, and end your turn. I want to answer before you plan.
+        2. After my answer call plan_mission with exactly one task for a worker. Its detail is this text, with my color in it: "First call task_blocked with the question 'How big?' and the options small and large, and end your turn. After the answer write one line into the file color.txt: the color, a space and the size. Then call add_evidence twice: once with the kind command and the output of cat color.txt, and once with the kind link, the text Noe and the link ${w.origin}/m. Then call finish_task." It is done when color.txt contains only the color and the size.
+        3. In the same turn call wait_for without a task, with 60 minutes and the note "The tea is ready". Then end your turn.
+        4. When Noe says that every task is done or dropped, call finish_mission with a report of one sentence that names the color.
+        """)?
+    b.choose("missions.model", "claude/$claude")?
+    b.choose("missions.checker", "codex/$codex")?
+    b.click_for("missions.start", .Page("/m/mi_"))?
+    let color = b.where()?
+    await_text(mut b, "The lead has a question.", "#mission-head")?
+    b.look("mission-lead-asks")?
+    b.click_for("mission.see-ask", .Page("/t/th_"))?
+    b.pick("asks.option", "blue", .Sends("/asks/"))?
+    color
+}
+
+/// What a person can do while the lead and the workers are busy. A pause makes sure that no extra worker starts.
+priv fn change_while_it_runs(mut b: Browser, color: str, claude: str, codex: str) needs { Drive } fails { Fault } {
+    b.step("Wake a task that waits and drop it")?
+    b.open(color)?
+    await_text(mut b, "Waits for a time", "mission.node")?
+    b.click_for("mission.pause", .Text("Paused"))?
+    b.pick("mission.node", "Waits for a time", .Text("Looks again in"))?
+    b.look("mission-task-waits")?
+    b.click_for("task.wake", .Gone("Looks again in"))?
+    b.see("Goes on soon", "#task-panel")?
+    drop_open_task(mut b, "The kettle is broken")?
+
+    b.step("Choose the model of a task")?
+    b.click_for("mission.add", .Text(ADD_TASK.clone()))?
+    b.fill("newtask.title", "Count to three")?
+    b.fill("newtask.done_when", "Somebody said three")?
+    b.choose("newtask.model", "claude/$claude")?
+    b.click_for("newtask.save", .Gone(ADD_TASK.clone()))?
+    b.see("Count to three", "#task-panel h2")?
+    b.see(claude, "#task-panel")?
+    b.click_for("task.open-edit", .Text("Edit task"))?
+    b.choose("edittask.model", "codex/$codex")?
+    b.click_for("edittask.save", .Gone("Edit task"))?
+    b.see(codex, "#task-panel")?
+    drop_open_task(mut b, "Two is enough")?
+    b.click_for("mission.resume", .Gone("Paused"))?
+
+    b.step("Use up the budget and raise it")?
+    set_budget(mut b, "1")?
+    b.see("The budget is used up.", "#mission-head")?
+    b.look("mission-over-budget")?
+    b.click_for("mission.raise", .Text(BUDGET.clone()))?
+    b.fill("mission.budget.budget", "0")?
+    b.click_for("mission.budget.save", .Gone(BUDGET.clone()))?
+    b.gone("The budget is used up.", "#mission-head")?
+}
+
+/// Evidence, a check by another model and the report arrive while the page stays open.
+priv fn work_is_checked(mut b: Browser, codex: str) needs { Drive } fails { Fault } {
+    b.step("Answer the worker and watch it finish")?
+    await_text(mut b, "How big?", "mission.needs-you")?
+    b.click_for("mission.needs-you", .Page("/map/ta_"))?
+    b.fill("task.answer", "large")?
+    b.click_for("task.send-answer", .Sends("/answer"))?
+    b.gone("Needs you", "#task-panel")?
+    mark_page(mut b)?
+    await_text(mut b, "Checking", "#task-panel")?
+    b.see("blue large", "#task-panel .evidence")?
+    is_same_page(mut b)?
+
+    b.step("Stop the check and start it again")?
+    await_text(mut b, "Check, codex", "#task-panel")?
+    b.pick("task.thread", "Check", .Page("/t/th_"))?
+    // A quick checker can be done before this. Then there is nothing to stop.
+    if b.controls()?.contains("thread.stop") { b.click_for("thread.stop", .Sends("/stop"))? }
+    b.click_for("thread.mission", .Page("/map/ta_"))?
+    let stopped = "The check ended without a verdict."
+    await_model(mut b, "the check to end", "/ended without a verdict|Check passed/.test(__journey.text('#task-panel'))")?
+    if b.sees(stopped, "#task-panel")? {
+        b.look("mission-task-unchecked")?
+        b.click_for("task.check", .Gone(stopped))?
+    }
+
+    b.step("The check passes and the lead reports")?
+    mark_page(mut b)?
+    await_text(mut b, "Check passed", "#task-panel")?
+    b.see("Check, codex $codex", "#task-panel")?
+    await_text(mut b, "blue", "#mission-head .report")?
+    is_same_page(mut b)?
+    b.look("mission-done")?
+    b.click("task.link")?
+}
+
+/// Only a page that was not loaded again still has the mark.
+priv fn mark_page(mut b: Browser) needs { Drive } fails { Fault } { b.wait_for("a mark on this page", "(window.stayed = true)")? }
+priv fn is_same_page(mut b: Browser) needs { Drive } fails { Fault } {
+    b.wait_for("the page to change without loading again", "window.stayed === true")?
+}
+
+priv fn playbook_steps(mut b: Browser) needs { Drive } fails { Fault } {
+    b.step("Save the mission as a playbook and change it")?
+    b.click_for("mission.playbook", .Page("/m/playbooks/pb_"))?
+    b.look("playbook")?
+    b.fill("playbook.name", "Color cards")?
+    b.fill("playbook.goal", "A card in the color that somebody likes.")?
+    b.click_for("playbook.save", .Text("Color cards"))?
+    b.fill("step.title", "Paint the card")?
+    b.fill("step.detail", "Use thick paper.")?
+    b.fill("step.done_when", "The card has one color")?
+    b.fill("step.role", "you")?
+    b.click_for("step.save", .Text("Saved."))?
+    b.click_for("playbook.back", .Text("1 task · used 0 times"))?
+    b.look("playbooks")?
+    b.click_for("playbooks.edit", .Page("/m/playbooks/pb_"))?
+    if b.value("step.title")? != "Paint the card" || b.value("step.role")? != "you" { fail Fault.Wrong("The playbook lost the change of its task") }
+    b.click_and_answer("playbook.remove", true, .Gone("Task 1"))?
+    b.click_for("playbook.start", .Text("Playbook: Color cards"))?
+}
+
+/// The bot is paused, so its new mission waits and needs no model.
+priv fn start_from_playbook(mut b: Browser) needs { Drive } fails { Fault } {
+    b.step("Start a mission from a playbook with a bot that is paused")?
+    b.pick("side.bot", "Fern", .Page("/b/bo_"))?
+    b.click_for("bot.tab.settings", .Page("/settings"))?
+    b.click_for("bot.pause", .Text("Paused. Messages and routines wait."))?
+    b.click_for("side.missions", .Gone("Paused. Messages and routines wait."))?
+    b.click_for("missions.playbooks", .Text("0 tasks · used 0 times"))?
+    b.click_for("playbooks.start", .Text("Playbook: Color cards"))?
+    b.fill("missions.goal", "Make a green card")?
+    b.choose("missions.bot", "Fern")?
+    b.click_for("missions.start", .Page("/m/mi_"))?
+    b.see("The lead is making the plan")?
+    b.click_for("mission.lead", .Text("Waiting for a server"))?
+    b.click_for("thread.mission", .Page("/m/mi_"))?
+    b.click_for("mission.menu", .Text("Give up"))?
+    b.click_and_answer("mission.stop", true, .Text("Given up"))?
+
+    b.step("Delete the playbook")?
+    b.click_for("side.missions", .Gone("Add a thread"))?
+    b.click_for("missions.playbooks", .Text("used 1 time"))?
+    b.click_and_answer("playbooks.delete", true, .Text("No playbooks yet"))?
 }

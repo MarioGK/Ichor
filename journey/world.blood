@@ -295,6 +295,8 @@ priv fn World.sign_in(mut w: World) needs { Drive } fails { Fault } {
             let path = "$role/$to"
             make_folder(std.path.parent("${w.folder}/$path") ?? w.folder)?
             w.write(path, without_refresh(text))?
+            // Codex keeps the list of its models here and has none before its first turn. This one offers only the model for tests.
+            if provider == .Codex { w.write("$role/.codex/models_cache.json", "{\"models\":[{\"slug\":\"$model\",\"visibility\":\"list\"}]}")? }
         }
         let c = std.sys.command("scripts/live-test-model.sh")
         c.args = [name.clone(), model.clone()]

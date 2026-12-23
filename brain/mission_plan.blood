@@ -98,6 +98,8 @@ pub fn World.change_task(mut w: World, t: Task, row: PlanRow) needs { Change } {
     w.touch_mission(t.mission)
     let stuck = (t.state == .Waiting && t.wait == .Lead) || (t.state == .NeedsYou && t.ask.is_empty())
     if t.state == .Done || t.state == .Dropped || (t.state == .Planned && !other_worker) { return }
+    // It never ran, so there is nothing to start again. It keeps waiting for its time or its mission.
+    if t.state == .Waiting && t.wait != .Lead && t.thread.is_empty() { return }
     if other_worker || (stuck && other_text) {
         w.start_again(t)
         return
@@ -245,6 +247,12 @@ pub fn World.resume_mission(mut w: World, id: str, by: str) needs { Change } {
         m.ended = 0
     })
     w.note(id, "", "state", by, "Goes on.")
+    // A lead that was stopped or had no quota starts again only with a message. Without one the problem comes right back.
+    let .Some(m) = w.missions.rows.get_cloned(id) else { return }
+    if w.is_busy(m.thread) { return }
+    if w.last_turn(m.thread) is .Some(t) && (t.state == .Stopped || t.state == .Quota) {
+        w.tell_lead(id, if planned { "Go on with the mission. Noe starts the open tasks by itself. `read_mission` shows the plan. Change it if something is wrong, or end your turn." } else { "Go on with the mission. There is no plan yet. Call `plan_mission` now." })
+    }
 }
 
 /// Gives a mission up and stops everything that runs for it.
@@ -267,6 +275,8 @@ pub fn World.give_up_mission(mut w: World, m: Mission, by: str) needs { Change }
         x.ended = at
     })
     w.note(m.id, "", "state", by, "Given up.")
+    // The bot that asked for it would wait for a report that never comes.
+    if w.threads.has(m.asked_in) { w.say(m.asked_in, .Noe, "", "${w.name_from(by)} gave up the mission [${m.title}](/m/${m.id}). There is no report.", []) }
 }
 
 /// Finds a task by its number, its id or its title.
