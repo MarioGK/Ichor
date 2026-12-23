@@ -93,6 +93,8 @@
       return
     }
     if (armed.el.contains(el)) return
+    // A new class or attribute on what holds the control, such as a patch that is now side by side.
+    if (what.startsWith('attributes') && el.contains(armed.el)) { armed.effects.push(what); return }
     for (const r of armed.restless) if (r === el || r.contains(el)) return
     armed.effects.push(what)
   }
