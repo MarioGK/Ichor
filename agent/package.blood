@@ -4,6 +4,11 @@ Package {
     entry: "agent.main"
     deps: [
         Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+        // A pseudo-terminal needs C. `pty` brings its own.
+        Dep { name: "pty", source: .Blood, allow_ffi: true }
+        Dep { name: "vt", source: .Blood, caps: [.Env] }
         Dep { name: "wire" }
     ]
+    // For `std.os.Libc`, which `pty` reads and writes with.
+    ffi: Ffi {}
 }
