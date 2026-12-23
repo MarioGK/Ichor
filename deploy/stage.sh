@@ -32,17 +32,27 @@ echo "$1" > "$folder/bots/bots-token"; cp ~/noe/secrets/bots/env "$folder/bots/e
 container run -d --name $name --cpus 4 --memory 3G -v ~/noe/releases:/releases:ro -v "$folder/bots:/secrets:ro" \
     -e "NOE_BRAIN=$brain" noe-bots >/dev/null 2>&1
 S
-        ssh -T -o BatchMode=yes "$worker" 'umask 077; pkill -f "[n]oe-stage/noe-agent" || true; rm -rf ~/.cache/noe-stage; mkdir -p ~/.cache/noe-stage/data; cat > ~/.cache/noe-stage/noe-agent; chmod 700 ~/.cache/noe-stage/noe-agent' < out/journey/bin/noe-agent
-        echo "$3" | ssh -T -o BatchMode=yes "$worker" "umask 077; cd ~/.cache/noe-stage; cat > token
-            export PATH=\$HOME/.local/bin:/run/current-system/sw/bin:\$HOME/.local/share/mise/shims:\$PATH
-            nohup ./noe-agent run --brain $brain --token-file token --data data > log 2>&1 < /dev/null &" ;;
+        scp -q -o BatchMode=yes out/journey/bin/noe-agent "$worker:/tmp/noe-stage-agent"
+        { echo "token=$3 brain=$brain"; cat <<'S'
+set -eu; umask 077; folder=~/.cache/noe-stage
+[ ! -f $folder/pid ] || kill "$(cat $folder/pid)" 2>/dev/null || true
+rm -rf $folder; mkdir -p $folder/data; mv /tmp/noe-stage-agent $folder/noe-agent; chmod 700 $folder/noe-agent
+cd $folder; echo "$token" > token
+export PATH=$HOME/.local/bin:/run/current-system/sw/bin:$HOME/.local/share/mise/shims:$PATH
+nohup ./noe-agent run --brain "$brain" --token-file token --data data > log 2>&1 < /dev/null &
+echo $! > pid
+S
+        } | ssh -T -o BatchMode=yes "$worker" bash -s ;;
     restart)
         beta <<'S'
 export PATH=/usr/local/bin:$PATH; container stop -t 20 noe-brain-$worker >/dev/null; container start noe-brain-$worker >/dev/null
 S
         answers ;;
     down)
-        ssh -T -o BatchMode=yes "$worker" 'tail -3 ~/.cache/noe-stage/log 2>/dev/null; pkill -f "[n]oe-stage/noe-agent"; sleep 1; rm -rf ~/.cache/noe-stage' || true
+        ssh -T -o BatchMode=yes "$worker" bash -s <<'S' || true
+folder=~/.cache/noe-stage; tail -3 $folder/log 2>/dev/null
+[ ! -f $folder/pid ] || kill "$(cat $folder/pid)" 2>/dev/null; sleep 1; rm -rf $folder
+S
         beta <<'S' || true
 export PATH=/usr/local/bin:$PATH; for n in noe-bots-$worker noe-brain-$worker; do container stop -t 2 $n; container rm $n; done >/dev/null 2>&1; rm -rf ~/noe/stage/$worker
 S
