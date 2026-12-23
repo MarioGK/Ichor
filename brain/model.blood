@@ -126,6 +126,8 @@ pub struct Thread {
     pub checks: bool = false,
     /// The thread or mission whose folder this one shares. Empty when it has its own.
     pub folder: str = "",
+    /// The thread in which people see this one: it is the hidden conversation of a bot in a room. See `rooms.blood`.
+    pub room: str = "",
     pub provider: wire.Provider = wire.Provider.Claude,
     pub model: str = "",
     pub effort: str = "",
@@ -203,6 +205,8 @@ pub struct Item {
     pub done: bool = true,
     pub failed: bool = false,
     pub files: Vec<str> = [],
+    /// The turn of a bot that is drawn in place of this entry. `text` is its answer once it is complete.
+    pub shows: str = "",
     pub at: u64 = 0,
 }
 

@@ -57,6 +57,7 @@ pub fn World.page(w: World, q: Req) -> Option<Page> needs { std.sys.Clock } {
         "settings" => w.settings_page(q)
         "fleet" => if q.at(2) == "login" { w.login_page(q) } else { .Some(w.fleet_page(q)) }
         "b" => w.bot_page(q)
+        "rooms" => .Some(w.rooms_page(q))
         _ => .None
     }
 }
@@ -75,6 +76,7 @@ pub fn World.act(mut w: World, q: Req) -> Reply needs { Change } {
         "m" => w.mission_act(q)
         "fleet" => w.fleet_act(q)
         "b" => w.bot_act(q)
+        "rooms" => w.rooms_act(q)
         _ => .Missing
     }
 }
@@ -91,6 +93,7 @@ pub fn World.draw(w: World, part: str) -> Option<Drawn> needs { std.sys.Clock } 
         "login" => w.draw_login_part(id)
         "side" => .Some(Drawn { topic: "side", html: w.draw_side() })
         "fleet" => .Some(Drawn { topic: "fleet", html: w.draw_fleet() })
+        "room" | "roomset" => w.draw_room_part(kind, id)
         "head" | "queue" | "turns" | "turn" | "item" => w.draw_thread_part(kind, id)
         _ => w.draw_mission_part(kind, id)
     }
@@ -106,6 +109,10 @@ pub fn World.parts_of(w: World, topic: str) -> Vec<str> {
         parts.push("head:$id")
         parts.push("queue:$id")
         parts.push("turns:$id")
+        if w.rooms.has(id) {
+            parts.push("room:$id")
+            parts.push("roomset:$id")
+        }
         return parts
     }
     if topic.starts_with("screen:") {
