@@ -34,7 +34,7 @@ test "journey" {
         let ready = try build_world(mut b, mut w)
         let whole = ready.is_ok()
         b.end_feature(move ready)
-        if whole && PAGES { live_a_day(mut b, mut w) }
+        if whole { for part in PARTS { live(part, mut b, mut w) } }
 
         let good = b.finish()
         if World.close(move w) is .Some(left) { std.sys.Stdio.eprintln(left) }
@@ -47,7 +47,6 @@ priv fn build_world(mut b: Browser, mut w: World) needs { Drive, http.HostLookup
     b.step("Caddy, the database and a signed-in person")?
     w.lay_ground()?
     b.step("The brain")?
-    if !PAGES { fail Fault.Missing("The brain has no pages yet. Set PAGES in journey/steps.blood when it has.") }
     w.start_programs()?
     b.step("The agents")?
     w.start_agents()?

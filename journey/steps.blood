@@ -1,14 +1,42 @@
-/// The day in Noe, as a list of features. Each feature has its own file `steps_<feature>.blood` with one function that
-/// takes the browser and the world, and one line here. The order is the order of a day: what a feature makes, the
-/// next ones can use.
+/// The parts of the journey. Each part has its own file `steps_<part>.blood`, and its own browser, brain, agents and
+/// database, so all parts run at the same time and none needs what another one made.
 namespace journey
 
-/// Without it the journey only proves the driver and the ground of the world.
-pub const PAGES: bool = true
+pub const PARTS: [str; 5] = ["threads", "projects", "bots", "missions", "care"]
 
-pub fn live_a_day(mut b: Browser, mut w: World) needs { Drive } {
-    b.feature("Sign in")
-    let home = try home_steps(mut b, mut w)
-    b.end_feature(move home)
-    // The next features go here.
+pub fn live(part: str, mut b: Browser, mut w: World) needs { Drive } {
+    match part {
+        "threads" => {
+            b.feature("Threads")
+            let done = try threads_steps(mut b, mut w)
+            b.end_feature(move done)
+        }
+        "projects" => {
+            b.feature("Projects")
+            let done = try projects_steps(mut b, mut w)
+            b.end_feature(move done)
+        }
+        "bots" => {
+            b.feature("Bots")
+            let done = try bots_steps(mut b, mut w)
+            b.end_feature(move done)
+        }
+        "missions" => {
+            b.feature("Missions")
+            let done = try missions_steps(mut b, mut w)
+            b.end_feature(move done)
+        }
+        "care" => {
+            b.feature("Care")
+            let done = try care_steps(mut b, mut w)
+            b.end_feature(move done)
+        }
+        _ => b.feature("There is no part named $part")
+    }
+}
+
+/// Opens Noe as the person who is signed in.
+pub fn Browser.enter(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    b.cookie(w.origin, "noe_session", w.cookie)?
+    b.open(w.origin)?
 }

@@ -240,10 +240,9 @@ priv fn World.start_agent(w: World, role: str, token: str) -> Program needs { Dr
     w.write("$role/token", token)?
     make_folder("${w.folder}/$role/data")?
     for line in [
-        "NOE_BRAIN=${w.origin}", "NOE_ROLE=$role", "NOE_TOKEN_FILE=${w.folder}/$role/token", "NOE_DATA=${w.folder}/$role/data",
         "GIT_AUTHOR_NAME=Journey", "GIT_AUTHOR_EMAIL=journey@example.com", "GIT_COMMITTER_NAME=Journey", "GIT_COMMITTER_EMAIL=journey@example.com",
     ] { env.push(line.clone()) }
-    Program.start("The agent for $role", here("out/journey/bin/noe-agent")?, ["--role", role.clone()], move env, w.folder, "${w.folder}/$role.log")?
+    Program.start("The agent for $role", here("out/journey/bin/noe-agent")?, ["run", "--brain", w.origin.clone(), "--token-file", "${w.folder}/$role/token", "--data", "${w.folder}/$role/data"], move env, w.folder, "${w.folder}/$role.log")?
 }
 
 // --- Models ---

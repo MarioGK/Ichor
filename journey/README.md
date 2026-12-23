@@ -25,8 +25,8 @@ The report is printed and written to `out/journey/report.txt`. Pictures of every
 
 ## Add a feature
 
-1. Write `steps_<feature>.blood` with one function that takes the browser and the world.
-2. Add it to `live_a_day` in `steps.blood`.
+The journey has parts, listed in `steps.blood`. Each part has its own browser, brain, agents and database, and all of
+them run at the same time. Add steps to `steps_<part>.blood` where the feature belongs. A part makes everything it needs.
 
 ```blood
 pub fn note_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {

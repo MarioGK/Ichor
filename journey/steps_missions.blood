@@ -1,0 +1,7 @@
+/// Missions, tasks, checks and playbooks. This part has its own brain, agents and database, so it makes everything it needs.
+namespace journey
+
+pub fn missions_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
+    b.step("A signed-in person opens Noe")?
+    b.enter(w)?
+}

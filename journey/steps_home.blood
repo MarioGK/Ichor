@@ -1,9 +1,0 @@
-/// The first look at Noe after the sign-in.
-namespace journey
-
-pub fn home_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
-    b.step("A signed-in person opens Noe")?
-    b.cookie(w.origin, "noe_session", w.cookie)?
-    b.open(w.origin)?
-    b.look("home")?
-}
