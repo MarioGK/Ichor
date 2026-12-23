@@ -157,19 +157,17 @@ priv const ORDERS: str = """
     Answer every other message only with OK, without any tool.
     """
 
-/// The same four changes in every tidy-up: three new files and one that is there already.
+/// A memory with something to tidy, and the same four changes in every tidy-up: three new files and the index.
 priv const CARE_SOUL: str = """
     # Who I am
-    I keep short notes about drinks.
-
-    # How I tidy my memory
-    When I am told to tidy my memory, I do exactly these steps and nothing else. The notes are true and wanted, so I leave none out and ask nobody.
-    1. Write the file memory/tea.md with this one line: Tea is green.
-    2. Write the file memory/milk.md with this one line: Milk is white.
-    3. Write the file memory/coffee.md with this one line: Coffee is black.
-    4. Add this line at the end of memory/INDEX.md: Drinks have their own files.
-    5. Answer with one sentence: I gave every drink its own file.
-    I touch no other file then, also not the journal.
+    I keep short notes about drinks. My index names files and holds no facts. When I tidy up, I move every fact out of the index into the file that the index names for it, word by word, and I touch no other file.
+    """
+priv const CARE_INDEX: str = """
+    # Memory
+    The facts below are in the wrong place. Each one belongs in its own file, which does not exist yet. Then only the name of the file stays here.
+    - for memory/tea.md: Tea is green.
+    - for memory/milk.md: Milk is white.
+    - for memory/coffee.md: Coffee is black.
     """
 
 /// Makes the bot Cup and its forks Mug and Jug, and lets all three tidy up. `bots` gets the conversation with Cup and the
@@ -204,7 +202,8 @@ priv fn bot_groundwork(mut b: Browser, w: World, mut bots: Vec<str>) needs { Dri
     has_value(mut b, "composer.model", model)?
     bots.push(b.where()?)
     bots.push(cup.clone())
-    write_soul(mut b, cup, CARE_SOUL)?
+    write_file(mut b, cup, "SOUL.md", CARE_SOUL)?
+    write_file(mut b, cup, "memory/INDEX.md", CARE_INDEX)?
 
     b.step("Fork it twice, and let one fork go its own way")?
     for name in ["Mug", "Jug"] {
@@ -214,7 +213,7 @@ priv fn bot_groundwork(mut b: Browser, w: World, mut bots: Vec<str>) needs { Dri
         b.click_for("bot-fork.save", .Text("Compare"))?
         if name == "Mug" { bots.push(b.where()?) }
     }
-    write_soul(mut b, bots[2], "$CARE_SOUL\nI am Mug.\n")?
+    write_file(mut b, bots[2], "SOUL.md", "$CARE_SOUL\nI am Mug.\n")?
 
     b.step("Tidy three memories at the same time")?
     b.click_for("side.reviews", .Page("/reviews"))?
@@ -228,13 +227,13 @@ priv fn bot_groundwork(mut b: Browser, w: World, mut bots: Vec<str>) needs { Dri
     b.gone("preparing a branch", "#reviewlist")?
 }
 
-/// Writes SOUL.md with the editor of a bot and waits for the commit.
-priv fn write_soul(mut b: Browser, bot: str, text: str) needs { Drive } fails { Fault } {
-    b.open("$bot/edit/SOUL.md")?
+/// Writes a file with the editor of a bot and waits for the commit.
+priv fn write_file(mut b: Browser, bot: str, path: str, text: str) needs { Drive } fails { Fault } {
+    b.open("$bot/edit/$path")?
     b.fill("files.text", text)?
-    b.click_for("files.save", .Page("/files/SOUL.md"))?
+    b.click_for("files.save", .Page("/files/$path"))?
     // The commit after a turn that runs right now can be the one that takes the file in.
-    b.wait_for("SOUL.md is committed", "/Saved SOUL|Nothing changed in SOUL/.test(document.querySelector('#bot-note')?.innerText)")?
+    b.wait_for("$path is committed", "['Saved $path', 'Nothing changed in $path'].some(t => document.querySelector('#bot-note')?.innerText.includes(t))")?
 }
 
 priv fn question_steps(mut b: Browser, w: World, talk: str) needs { Drive } fails { Fault } {
@@ -413,6 +412,13 @@ priv fn review_steps(mut b: Browser, w: World, cup: str, mug: str) needs { Drive
     b.open(last)?
     b.click_for("reviews.all", .Text("Decided"))?
     b.see("Nothing to review")?
+
+    b.step("Tidy up again what is tidy already")?
+    b.choose("reviews.bot", "Mug")?
+    b.click_for("reviews.tidy", .Text("Mug tidies its memory on tidy/"))?
+    wait_long(mut b, "the end of the tidy-up", "document.querySelector('[data-c=\"reviews.same\"], [data-c=\"reviews.open\"] .dot.ask')")?
+    // A model can still find something. Then it is one more review.
+    if b.controls()?.contains("reviews.same") { b.click_for("reviews.same", .Page("/t/th_"))? }
 }
 
 // --- Helpers ---
