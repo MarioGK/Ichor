@@ -104,7 +104,18 @@ pub fn sha256(text: str) -> str {
 }
 
 /// Marks a part of a page to be drawn again. The names are in `paint.blood`.
-pub fn World.touch(mut w: World, part: str) { let _ = w.dirty.insert(part.clone()) }
+pub fn World.touch(mut w: World, part: str) {
+    let _ = w.dirty.insert(part.clone())
+    // The pages of a bot show the states of its threads.
+    if part.starts_with("head:") {
+        if w.threads.find(part[5..part.len()].clone()) is .Some(t) {
+            if !t.bot.is_empty() {
+                let _ = w.dirty.insert("bot:${t.bot}")
+                let _ = w.dirty.insert("bot-agents:${t.bot}")
+            }
+        }
+    }
+}
 
 /// Keeps an item and draws it.
 pub fn World.add_item(mut w: World, move item: Item) needs { store.Db } {

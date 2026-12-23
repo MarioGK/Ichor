@@ -1,0 +1,306 @@
+/// The tools of bots and their agents: agents, threads, and messages between them. A bot reaches only its own agents and
+/// threads.
+namespace brain
+
+@derive(std.Json, kit.Args)
+@kit.Args(tool: "create_agent", about: "Creates an agent: a lasting role that works for you in its own threads. Use an existing agent when one fits.")
+pub struct CreateAgent {
+    @kit.Args(about: "Name of the role, such as Reviewer", required: true) pub name: str = "",
+    @kit.Args(about: "What the role does, how it works and what a good result is. It gets this text in every thread.", required: true) pub instructions: str = "",
+    @kit.Args(about: "provider/model, such as claude/haiku. Leave it out to use your own model.") pub model: str = "",
+}
+
+@derive(std.Json, kit.Args)
+@kit.Args(tool: "change_agent", about: "Changes one of your agents. Fields that you leave out stay as they are.")
+pub struct ChangeAgent {
+    @kit.Args(about: "Id or name of the agent", required: true) pub agent: str = "",
+    pub name: str = "",
+    @kit.Args(about: "The complete new instructions") pub instructions: str = "",
+    @kit.Args(about: "provider/model") pub model: str = "",
+    @kit.Args(about: "Takes the agent out of use. Its threads stay readable.") pub archive: bool = false,
+}
+
+@derive(std.Json, kit.Args)
+@kit.Args(tool: "list_agents", about: "Lists your agents with their open threads and what each thread does right now.")
+pub struct ListAgents {}
+
+@derive(std.Json, kit.Args)
+@kit.Args(tool: "start_thread", about: "Gives an agent a new piece of work. It runs on another machine. Its result arrives in this conversation as a message, so end your turn instead of waiting.")
+pub struct StartThread {
+    @kit.Args(about: "Id or name of the agent", required: true) pub agent: str = "",
+    @kit.Args(about: "The whole task. The agent sees nothing else: goal, context, limits, and when it is done.", required: true) pub task: str = "",
+    @kit.Args(about: "A short title, at most six words") pub title: str = "",
+    @kit.Args(about: "Id or name of the project to work in. Without one the thread gets an empty folder.") pub project: str = "",
+}
+
+@derive(std.Json, kit.Args)
+@kit.Args(tool: "message_thread", about: "Writes to a thread of one of your agents. A running thread reads it at once, an idle one continues with it.")
+pub struct MessageThread {
+    @kit.Args(about: "Id of the thread", required: true) pub thread: str = "",
+    @kit.Args(required: true) pub text: str = "",
+}
+
+@derive(std.Json, kit.Args)
+@kit.Args(tool: "read_thread", about: "Reads the latest messages of one of your threads.")
+pub struct ReadThread {
+    @kit.Args(about: "Id of the thread", required: true) pub thread: str = "",
+    @kit.Args(about: "How many messages, 10 when left out, at most 50") pub count: u64 = 10,
+}
+
+@derive(std.Json, kit.Args)
+@kit.Args(tool: "stop_thread", about: "Stops the running turn of one of your agents. No message about it arrives.")
+pub struct StopThread { @kit.Args(about: "Id of the thread", required: true) pub thread: str = "" }
+
+@derive(std.Json, kit.Args)
+@kit.Args(tool: "settle_thread", about: "Puts a finished thread of one of your agents away. A new message opens it again.")
+pub struct SettleThread { @kit.Args(about: "Id of the thread", required: true) pub thread: str = "" }
+
+@derive(std.Json, kit.Args)
+@kit.Args(tool: "search_threads", about: "Searches the titles and messages of all your threads, old ones too. Use it to find earlier decisions.")
+pub struct SearchThreads { @kit.Args(about: "Text to find. Upper and lower case are the same.", required: true) pub text: str = "" }
+
+@derive(std.Json, kit.Args)
+@kit.Args(tool: "message_bot", about: "Writes to your bot before your work is finished: a question, or something it should know now. The result at the end of your turn is sent by itself, so do not repeat it here.")
+pub struct MessageBot {
+    @kit.Args(required: true) pub text: str = "",
+    @kit.Args(about: "True when you need the answer to go on. End your turn after this call. The answer arrives as your next message.") pub wait: bool = false,
+}
+
+priv fn is_bot(by: Caller) -> bool { !by.thread.bot.is_empty() && by.thread.agent.is_empty() }
+
+pub fn World.bot_tools(w: World, by: Caller) -> Vec<str> {
+    if by.thread.bot.is_empty() { return [] }
+    if !is_bot(by) { return [MessageBot.entry()] }
+    [
+        CreateAgent.entry(), ChangeAgent.entry(), ListAgents.entry(), StartThread.entry(), MessageThread.entry(),
+        ReadThread.entry(), StopThread.entry(), SettleThread.entry(), SearchThreads.entry(),
+    ]
+}
+
+pub fn World.use_bot_tool(mut w: World, by: Caller, name: str, args: str) -> Result<str, str> needs { Change } {
+    if name == "message_bot" && !by.thread.agent.is_empty() { return w.message_bot(by, read_args<MessageBot>(args)?) }
+    if !is_bot(by) { return .Err("There is no tool named $name.") }
+    match name {
+        "create_agent" => w.create_agent(by, read_args<CreateAgent>(args)?)
+        "change_agent" => w.change_agent(by, read_args<ChangeAgent>(args)?)
+        "list_agents" => .Ok(w.agents_as_text(by.thread.bot, 20))
+        "start_thread" => w.start_thread(by, read_args<StartThread>(args)?)
+        "message_thread" => w.message_thread(by, read_args<MessageThread>(args)?)
+        "read_thread" => w.read_thread(by, read_args<ReadThread>(args)?)
+        "stop_thread" => w.stop_thread(by, read_args<StopThread>(args)?)
+        "settle_thread" => w.settle_thread(by, read_args<SettleThread>(args)?)
+        "search_threads" => w.search_threads(by, read_args<SearchThreads>(args)?)
+        _ => .Err("There is no tool named $name.")
+    }
+}
+
+priv fn World.create_agent(mut w: World, by: Caller, a: CreateAgent) -> Result<str, str> needs { Change } {
+    let bot = by.thread.bot.clone()
+    if a.name.trim().is_empty() || a.instructions.trim().is_empty() { return .Err("An agent needs a name and instructions.") }
+    if w.agent_named(bot, a.name) is .Some(old) { return .Err("There is already an agent named ${old.name} (${old.id}). Use it, or change it with change_agent.") }
+    let model = w.model_named(a.model)?
+    let id = new_id("ag")
+    w.agents.put(Agent {
+        id: id.clone(), bot: bot.clone(), name: short(one_line(a.name.trim()), 60), instructions: a.instructions.trim().clone(),
+        provider: model.0, model: model.1.clone(), created: now(),
+    })
+    w.touch("bot-agents:$bot")
+    w.touch("side")
+    .Ok("Created with the id $id. Give it work with start_thread.")
+}
+
+priv fn World.change_agent(mut w: World, by: Caller, a: ChangeAgent) -> Result<str, str> needs { Change } {
+    let bot = by.thread.bot.clone()
+    let old = w.agent_or_error(bot, a.agent)?
+    if !a.name.trim().is_empty() {
+        if w.agent_named(bot, a.name) is .Some(other) { if other.id != old.id { return .Err("Another agent already has the name ${other.name}.") } }
+    }
+    let model = w.model_named(a.model)?
+    let _ = w.agents.edit(old.id, { mut x =>
+        if !a.name.trim().is_empty() { x.name = short(one_line(a.name.trim()), 60) }
+        if !a.instructions.trim().is_empty() { x.instructions = a.instructions.trim().clone() }
+        if !model.1.is_empty() {
+            x.provider = model.0
+            x.model = model.1.clone()
+        }
+        if a.archive { x.archived = true }
+    })
+    w.touch("bot-agents:$bot")
+    w.touch("side")
+    .Ok(if a.archive { "The agent is out of use." } else { "Changed. New turns use it." })
+}
+
+priv fn World.start_thread(mut w: World, by: Caller, a: StartThread) -> Result<str, str> needs { Change } {
+    let bot = by.thread.bot.clone()
+    let agent = w.agent_or_error(bot, a.agent)?
+    if a.task.trim().is_empty() { return .Err("The task is empty.") }
+    let project = w.project_or_error(bot, a.project)?
+    let id = w.create_thread(NewThread {
+        title: short(one_line(a.title.trim()), 80), bot: bot.clone(), agent: agent.id.clone(), project, parent: by.thread.id.clone(),
+    })
+    w.say(id, .Bot, bot, a.task.trim(), [])
+    let waits = match w.threads.rows.get_cloned(id) { .Some(t) => t.state == .Queued, .None => false }
+    .Ok("${agent.name} has the task in the thread $id. ${if waits { "No server is free yet, so it starts by itself as soon as one is. " } else { "" }}The result arrives here as a message. Do not wait for it: go on with something else, or end your turn.")
+}
+
+priv fn World.message_thread(mut w: World, by: Caller, a: MessageThread) -> Result<str, str> needs { Change } {
+    let t = w.agent_thread(by, a.thread)?
+    if a.text.trim().is_empty() { return .Err("The message is empty.") }
+    if t.hush == .Stopped && !t.turn.is_empty() { return .Err("This thread is still stopping. End your other work first and try again.") }
+    // The result goes to the conversation that wrote last.
+    let _ = w.threads.edit(t.id, { mut x =>
+        x.parent = by.thread.id.clone()
+        x.hush = .No
+    })
+    w.say(t.id, .Bot, by.thread.bot, a.text.trim(), [])
+    if t.turn.is_empty() { return .Ok("The thread continues with your message. Its answer arrives here as a message.") }
+    // It works right now, so the message goes straight in instead of waiting for the end.
+    if w.threads.rows.get_cloned(t.id) is .Some(x) { if x.queue.len() > 0 { w.steer(t.id, x.queue[x.queue.len() - 1].id.clone()) } }
+    .Ok("The agent gets your message while it works. The result arrives here as a message.")
+}
+
+priv fn World.read_thread(mut w: World, by: Caller, a: ReadThread) -> Result<str, str> {
+    let t = w.own_thread(by, a.thread)?
+    let want = std.num.clamp(if a.count == 0 { 10 } else { a.count }, 1, 50)
+    let ids = w.by_thread.get_cloned(t.id) ?? []
+    let picked: Vec<str> = []
+    let at = ids.len()
+    while at > 0 && picked.len() < want {
+        at -= 1
+        let .Some(i) = w.items.find(ids[at]) else { continue }
+        if !is_message(i) { continue }
+        let who = match i.author { .Person => "A person", .Model => w.voice_of(t), .Bot => w.name_from(i.from), .Noe => "Noe" }
+        picked.push("### $who\n${short(i.text, 4000)}")
+    }
+    picked.reverse()
+    let more = if at > 0 { " Older messages are not shown." } else { "" }
+    .Ok("\"${t.title}\", ${state_as_text(t)}.$more\n\n${std.text.join(picked, "\n\n")}")
+}
+
+priv fn World.stop_thread(mut w: World, by: Caller, a: StopThread) -> Result<str, str> needs { Change } {
+    let t = w.agent_thread(by, a.thread)?
+    if t.turn.is_empty() { return .Ok("It does not work at the moment.") }
+    let _ = w.threads.edit(t.id, { mut x => x.hush = .Stopped })
+    w.stop(t.id)
+    .Ok("It stops now. No message about it arrives.")
+}
+
+priv fn World.settle_thread(mut w: World, by: Caller, a: SettleThread) -> Result<str, str> needs { Change } {
+    let t = w.agent_thread(by, a.thread)?
+    if !t.turn.is_empty() { return .Err("It still works. Stop it first, or wait for its result.") }
+    let _ = w.threads.edit(t.id, { mut x =>
+        x.settled = true
+        x.unread = false
+    })
+    w.touch("head:${t.id}")
+    w.touch("side")
+    .Ok("Settled.")
+}
+
+/// Bytes of text that one search reads at most, newest threads first, because the brain does nothing else meanwhile.
+priv const SEARCH_BYTES: u64 = 4_000_000
+priv const SEARCH_HITS: u64 = 20
+
+priv fn World.search_threads(mut w: World, by: Caller, a: SearchThreads) -> Result<str, str> {
+    let want = std.text.lower(a.text.trim())
+    if want.len() < 2 { return .Err("Write at least two letters to search for.") }
+    let own: Vec<(u64, str)> = []
+    w.threads.rows.for_each({ id, t => if t.bot == by.thread.bot { own.push((t.updated, id.clone())) } })
+    own.sort_by({ x, y => if y.0 > x.0 { .Greater } else if y.0 < x.0 { .Less } else { .Equal } })
+    let hits: Vec<str> = []
+    let looked: u64 = 0
+    for o in own {
+        if hits.len() >= SEARCH_HITS || looked >= SEARCH_BYTES { break }
+        let .Some(t) = w.threads.find(o.1) else { continue }
+        let found: Vec<str> = []
+        if std.text.lower(t.title).contains(want) { found.push("the title matches") }
+        for id in w.by_thread.get_cloned(o.1) ?? [] {
+            if found.len() >= 3 || looked >= SEARCH_BYTES { break }
+            let .Some(i) = w.items.find(id) else { continue }
+            if !is_message(i) { continue }
+            looked += i.text.len()
+            for line in i.text.lines() {
+                if std.text.lower(line).contains(want) {
+                    found.push(short(line.trim(), 300))
+                    break
+                }
+            }
+        }
+        if !found.is_empty() { hits.push("- ${o.1} \"${t.title}\"\n  - ${std.text.join(found, "\n  - ")}") }
+    }
+    if hits.is_empty() { return .Ok("Nothing found. Try another word.") }
+    .Ok("${std.text.join(hits, "\n")}\n\nread_thread shows a whole thread.")
+}
+
+priv fn World.message_bot(mut w: World, by: Caller, a: MessageBot) -> Result<str, str> needs { Change } {
+    let t = w.threads.rows.get_cloned(by.thread.id) ?? by.thread.clone()
+    if a.text.trim().is_empty() { return .Err("The message is empty.") }
+    let .Some(home) = w.home_of(t) else { return .Err("Your bot is not in use any more. Finish what you can and report it here.") }
+    let _ = w.threads.edit(t.id, { mut x =>
+        x.parent = home.clone()
+        if a.wait { x.hush = .Asked }
+    })
+    let what = if a.wait { "asks in ${link_to(t)} and waits for the answer. Answer with `message_thread`." } else { "writes from ${link_to(t)} and goes on working." }
+    w.say(home, .Noe, t.agent, "**${w.name_from(t.agent)}** $what\n\n${quoted(a.text.trim())}", [])
+    .Ok(if a.wait { "Your bot has the question. End your turn now. The answer arrives as your next message." } else { "Your bot has the message. Go on." })
+}
+
+// What the tools share.
+
+/// Messages, not thoughts or tool calls.
+priv fn is_message(i: Item) -> bool { i.kind == .Text || i.kind == .Failure || i.kind == .Notice }
+
+/// Who the model in a thread is.
+pub fn World.voice_of(w: World, t: Thread) -> str { w.name_from(if t.agent.is_empty() { t.bot } else { t.agent }) }
+
+priv fn World.own_thread(w: World, by: Caller, id: str) -> Result<Thread, str> {
+    // Models like to pass on the whole link.
+    let key = id.trim().replace("/t/", "")
+    match w.threads.rows.get_cloned(key) {
+        .Some(t) if t.bot == by.thread.bot => .Ok(t.clone())
+        _ => .Err("You have no thread with the id $key. list_agents shows the open ones.")
+    }
+}
+
+priv fn World.agent_thread(w: World, by: Caller, id: str) -> Result<Thread, str> {
+    let t = w.own_thread(by, id)?
+    if t.agent.is_empty() { return .Err("This is a conversation of yours with a person, not work of an agent.") }
+    .Ok(t)
+}
+
+pub fn World.agent_named(w: World, bot: str, name: str) -> Option<Agent> {
+    let want = std.text.lower(name.trim())
+    for a in w.agents.rows.values() {
+        if a.bot == bot && !a.archived && (a.id == want || std.text.lower(a.name) == want) { return .Some(a.clone()) }
+    }
+    .None
+}
+
+priv fn World.agent_or_error(w: World, bot: str, name: str) -> Result<Agent, str> {
+    match w.agent_named(bot, name) {
+        .Some(a) => .Ok(a.clone())
+        .None => .Err("You have no agent named \"$name\". Your agents:\n${w.agents_as_text(bot, 0)}\ncreate_agent makes a new one.")
+    }
+}
+
+priv fn World.project_or_error(w: World, bot: str, name: str) -> Result<str, str> {
+    let want = std.text.lower(name.trim())
+    if want.is_empty() { return .Ok("") }
+    let .Some(b) = w.bots.find(bot) else { return .Err("This bot is gone.") }
+    let names: Vec<str> = []
+    for p in w.projects.rows.values() {
+        if !may_use(b, p) { continue }
+        if p.id == want || std.text.lower(p.name) == want { return .Ok(p.id.clone()) }
+        names.push(p.name.clone())
+    }
+    .Err(if names.is_empty() { "You have no projects. Leave the project out." } else { "There is no project \"$name\" for you. Choose one of: ${std.text.join(names, ", ")}." })
+}
+
+/// "claude/haiku" as provider and model. Empty text is the default model.
+pub fn World.model_named(w: World, name: str) -> Result<(wire.Provider, str), str> {
+    if name.trim().is_empty() { return .Ok((wire.Provider.Claude, "")) }
+    let known: Vec<str> = []
+    for m in w.models() { if !m.0.is_empty() { known.push(m.0.clone()) } }
+    if split_model(name.trim()) is .Some(m) { if known.is_empty() || known.contains(name.trim()) { return .Ok(m) } }
+    .Err("The model must be one of: ${std.text.join(known, ", ")}.")
+}

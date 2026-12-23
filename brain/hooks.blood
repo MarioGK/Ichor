@@ -2,19 +2,19 @@
 namespace brain
 
 /// Extra instructions for a turn: who the bot or agent is, what it remembers, and which task it works on.
-pub fn World.system_for(w: World, t: Thread) -> str { "" }
+pub fn World.system_for(w: World, t: Thread) -> str { w.bot_system(t) }
 
 /// Values from the vault that a turn gets as environment variables.
 pub fn World.secrets_for(w: World, t: Thread) -> Vec<wire.Pair> { [] }
 
 /// Runs after each turn, whatever its result.
-pub fn World.after_turn(mut w: World, thread: str, turn: str) needs { Change } {}
+pub fn World.after_turn(mut w: World, thread: str, turn: str) needs { Change } { w.bot_after_turn(thread, turn) }
 
 /// Runs every second: routines, waits, quotas and the tidy-up at night.
 pub fn World.tick(mut w: World) needs { Change } { w.dispatch() }
 
 /// Runs when an agent answered a `World.look`, for features that go on with the answer.
-pub fn World.on_answer(mut w: World, part: str, answer: Answer) needs { Change } {}
+pub fn World.on_answer(mut w: World, part: str, answer: Answer) needs { Change } { w.bot_answer(part, answer) }
 
 /// Runs when a person answered a question. By default the answer goes to the thread that asked.
 pub fn World.after_ask(mut w: World, ask: Ask) needs { Change } {}

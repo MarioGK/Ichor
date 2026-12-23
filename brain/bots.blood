@@ -1,0 +1,271 @@
+/// Bots: how one is made and copied, how the results of its agents come back, and what its pages can change.
+namespace brain
+
+/// Makes a bot on a bot server and starts its first conversation.
+pub fn World.create_bot(mut w: World, form: BotForm) -> Result<str, str> needs { Change } {
+    let model = w.model_named(form.model)?
+    let provider = if model.1.is_empty() { w.setting().provider } else { model.0 }
+    let id = new_id("bo")
+    let .Some(host) = w.pick_host(Thread { id: "", bot: id.clone(), provider }) else {
+        return .Err("No server for bots is connected and signed in to ${name_of(provider)}. Look at Servers.")
+    }
+    let bot = Bot {
+        id: id.clone(), name: form.name.clone(), purpose: form.purpose.clone(), provider: model.0, model: model.1.clone(),
+        effort: form.effort.clone(), host, created: now(),
+    }
+    w.bots.put(bot.clone())
+    w.write_about(bot)
+    let thread = w.create_thread(NewThread { title: "Getting started", bot: id.clone() })
+    let _ = w.bots.edit(id, { mut b => b.main = thread.clone() })
+    w.say(thread, .Noe, "", "You are new here. Write into SOUL.md who you are and how you want to work, and start memory/INDEX.md with what you know so far. Then introduce yourself in a few sentences and ask up to three questions that help you with your purpose.", [])
+    w.touch("bots")
+    .Ok(thread)
+}
+
+/// BOT.md says for readers of the repository what Noe knows about the bot. A copy keeps the file of the original, so
+/// that taking its changes over does not rename the original.
+priv fn World.write_about(mut w: World, b: Bot) needs { Change } {
+    if !b.fork_of.is_empty() { return }
+    let model = model_key(b.provider, b.model)
+    let text = "# ${b.name}\n\n${b.purpose}\n\nModel: ${if model.is_empty() { "default" } else { model }}\n"
+    w.look(b.host, home_place(b), .Write { path: "BOT.md", text }, "bot-about:${b.id}")
+}
+
+/// The repository of a bot. A copy is a branch in the repository of the original.
+pub fn home_place(b: Bot) -> wire.Place {
+    .Bot { bot: if b.fork_of.is_empty() { b.id.clone() } else { b.fork_of.clone() }, branch: b.branch.clone() }
+}
+
+/// A second bot on a branch of the same repository, with the same agents.
+priv fn World.fork_bot(mut w: World, from: Bot, name: str) -> Result<str, str> needs { Change } {
+    if !w.online(from.host) { return .Err("The server with the files of ${from.name} is not connected.") }
+    let id = new_id("bo")
+    let branch = "copy-$id"
+    // The order leaves before any turn of the copy, so the branch starts where the original is now.
+    w.look(from.host, home_place(from), .Branch { name: branch.clone() }, "bot-fork:$id")
+    w.bots.put(Bot {
+        id: id.clone(), name: name.clone(), fork_of: if from.fork_of.is_empty() { from.id.clone() } else { from.fork_of.clone() },
+        branch, main: "", paused: false, tidied: 0, untidy: false, created: now(), ..from.clone()
+    })
+    let team: Vec<Agent> = []
+    for a in w.agents.rows.values() { if a.bot == from.id && !a.archived { team.push(a.clone()) } }
+    for a in team { w.agents.put(Agent { id: new_id("ag"), bot: id.clone(), created: now(), ..a.clone() }) }
+    w.touch("side")
+    w.touch("bots")
+    .Ok(id)
+}
+
+/// The conversation in which the bot talks when nobody names another one.
+pub fn World.main_thread(mut w: World, bot: str) -> str needs { Change } {
+    if w.bots.find(bot) is .Some(b) { if w.threads.has(b.main) { return b.main.clone() } }
+    let id = w.create_thread(NewThread { bot: bot.clone() })
+    let _ = w.bots.edit(bot, { mut b => b.main = id.clone() })
+    id
+}
+
+/// Where news of an agent's thread goes: the conversation that started it, or the main one of its bot.
+pub fn World.home_of(mut w: World, t: Thread) -> Option<str> needs { Change } {
+    let b = w.bots.rows.get_cloned(t.bot)?
+    if b.archived { return .None }
+    if w.threads.find(t.parent) is .Some(p) { if p.bot == t.bot && p.agent.is_empty() { return .Some(p.id.clone()) } }
+    .Some(w.main_thread(t.bot))
+}
+
+/// Tells the bot how a turn of its agent ended. Tasks of a mission report to their mission.
+pub fn World.bot_after_turn(mut w: World, thread: str, turn: str) needs { Change } {
+    let .Some(t) = w.threads.rows.get_cloned(thread) else { return }
+    let .Some(x) = w.turns.rows.get_cloned(turn) else { return }
+    let hush = t.hush
+    if hush != .No { let _ = w.threads.edit(thread, { mut x => x.hush = .No }) }
+    if t.bot.is_empty() || t.agent.is_empty() || t.parent.is_empty() || !t.task.is_empty() { return }
+    if hush == .Stopped { return }
+    if hush == .Asked && (x.state == .Finished || x.state == .Stopped) { return }
+    // The agent asked a person. The news comes when it goes on after the answer.
+    let asked = false
+    w.asks.rows.for_each({ _, a => if a.thread == thread && a.answered == 0 { asked = true } })
+    if asked && x.state == .Finished { return }
+    let .Some(home) = w.home_of(t) else { return }
+    let what = match x.state {
+        .Finished => "finished", .Stopped => "was stopped by a person", .Quota => "has used up its quota",
+        _ => "failed"
+    }
+    let text = "**${w.name_from(t.agent)}** $what: ${link_to(t)}"
+    if !x.error.is_empty() { text.push("\n\nReason: ${short(one_line(x.error), 600)}") }
+    if w.projects.find(t.project) is .Some(p) { text.push("\n\nBranch `${t.branch}` in ${p.name}.") }
+    let answer = w.last_answer(thread, turn)
+    if !answer.is_empty() { text.push("\n\n${quoted(short(answer, 6000))}") }
+    w.say(home, .Noe, t.agent, text, [])
+}
+
+/// The last text that the model wrote in a turn.
+pub fn World.last_answer(w: World, thread: str, turn: str) -> str {
+    let .Some(ids) = w.by_thread.get_view(thread) else { return "" }
+    let at = ids.len()
+    while at > 0 {
+        at -= 1
+        let .Some(i) = w.items.find(ids[at]) else { continue }
+        if (turn.is_empty() || i.turn == turn) && i.author == .Model && i.kind == .Text { return i.text.clone() }
+    }
+    ""
+}
+
+/// Markdown for a link to a thread. The id is in the link, so a model can use it.
+pub fn link_to(t: Thread) -> str { "[${t.title.replace("[", "(").replace("]", ")")}](/t/${t.id})" }
+
+/// Marks text of somebody else, so that nobody takes it for a message of Noe.
+pub fn quoted(text: str) -> str { "> ${text.replace("\n", "\n> ")}" }
+
+/// A short message on the pages of a bot. It goes away after a minute.
+priv fn World.bot_note(mut w: World, bot: str, text: str, error: str) needs { std.sys.Clock } {
+    w.seen.insert("bot-note:$bot", Answer { text: text.clone(), error: error.clone(), at: now() })
+    w.touch("bot-note:$bot")
+}
+
+/// Goes on after an answer about the files of a bot. A saved file is a commit, so saving is two orders.
+pub fn World.bot_answer(mut w: World, part: str, answer: Answer) needs { Change } {
+    if !part.starts_with("bot-") { return }
+    let .Some(cut) = (try part.find(":")).ok() else { return }
+    let kind = part[0..cut].clone()
+    let (id, path) = split_part(part[cut + 1..part.len()].clone())
+    let .Some(b) = w.bots.rows.get_cloned(id) else { return }
+    match kind {
+        "bot-save" => {
+            if !answer.error.is_empty() { w.bot_note(id, "", "$path was not saved. ${answer.error}"); return }
+            w.look(b.host, home_place(b), .Commit { message: "Edit $path in Noe" }, "bot-kept:$id:$path")
+        }
+        "bot-about" => if answer.error.is_empty() { w.look(b.host, home_place(b), .Commit { message: "Describe the bot" }, "bot-quiet:$id") }
+        "bot-kept" => {
+            if answer.error.contains("nothing to commit") { w.bot_note(id, "Nothing changed in $path.", "") }
+            else if !answer.error.is_empty() { w.bot_note(id, "", "$path is written but not committed. ${answer.error}") }
+            else { w.bot_note(id, "Saved $path.", "") }
+            w.look(b.host, home_place(b), .Read { path: path.clone() }, "bot-file:$id:$path")
+        }
+        "bot-undo" => {
+            if answer.error.is_empty() { w.bot_note(id, "Undone with a new commit.", "") } else { w.bot_note(id, "", "This could not be undone. ${answer.error}") }
+            w.look(b.host, home_place(b), .Log {}, "bot-history:$id")
+        }
+        "bot-fork" => if !answer.error.is_empty() { w.bot_note(id, "", "The copy of the files failed. ${answer.error}") }
+        "bot-take" => {
+            if answer.error.is_empty() { w.bot_note(id, "The changes are taken over.", "") } else { w.bot_note(id, "", "The changes could not be taken over. ${answer.error}") }
+            w.look(b.host, home_place(b), .Diff { committed: true }, "bot-compare:$id")
+        }
+        _ => {}
+    }
+}
+
+/// "bo_1:memory/INDEX.md" as the bot and the rest.
+pub fn split_part(text: str) -> (str, str) {
+    let cut = text.find(":") ?? text.len()
+    if cut == text.len() { return (text.clone(), "") }
+    (text[0..cut].clone(), text[cut + 1..text.len()].clone())
+}
+
+pub fn World.bot_act(mut w: World, q: Req) -> Reply needs { Change } {
+    if q.at(1) == "new" {
+        let form = try { BotForm.read(q.sent)? } catch { kit.Wrong { message, .. } => return .Wrong { form: "bot-new", message } }
+        return match w.create_bot(form) { .Ok(thread) => .Go("/t/$thread"), .Err(message) => .Wrong { form: "bot-new", message: message.clone() } }
+    }
+    let id = q.at(1)
+    let .Some(b) = w.bots.rows.get_cloned(id) else { return .Missing }
+    match q.at(2) {
+        "say" => {
+            if q.field("text").trim().is_empty() { return .Say("Write something first.") }
+            let thread = if q.field("where") == "new" { w.create_thread(NewThread { bot: id.clone() }) } else { w.main_thread(id) }
+            w.say(thread, .Person, q.user, q.field("text"), [])
+            .Go("/t/$thread")
+        }
+        "settings" => {
+            let form = try { BotForm.read(q.sent)? } catch { kit.Wrong { message, .. } => return .Wrong { form: "bot-settings", message } }
+            let model = match w.model_or_same(form.model, b.provider, b.model) { .Ok(m) => m.clone(), .Err(message) => return .Wrong { form: "bot-settings", message: message.clone() } }
+            let projects: Vec<str> = []
+            for f in q.sent { if f.0 == "project" && w.projects.has(f.1) { projects.push(f.1.clone()) } }
+            let _ = w.bots.edit(id, { mut x =>
+                x.name = form.name.clone()
+                x.purpose = form.purpose.clone()
+                x.provider = model.0
+                x.model = model.1.clone()
+                x.effort = form.effort.clone()
+                x.projects = projects.clone()
+            })
+            if w.bots.rows.get_cloned(id) is .Some(x) { w.write_about(x) }
+            w.bot_note(id, "Saved. New conversations use these settings.", "")
+            w.touch("side")
+            .Go("/b/$id/settings")
+        }
+        "pause" => {
+            let _ = w.bots.edit(id, { mut x => x.paused = !x.paused })
+            w.touch("side")
+            w.touch("bots")
+            w.dispatch()
+            .Go("/b/$id${if q.asked("from") == "home" { "" } else { "/settings" }}")
+        }
+        "archive" => {
+            let running: Vec<str> = []
+            w.threads.rows.for_each({ key, t => if t.bot == id && !t.turn.is_empty() { running.push(key.clone()) } })
+            let away = !b.archived
+            let _ = w.bots.edit(id, { mut x => x.archived = away })
+            if away { for t in running { w.stop(t) } }
+            w.touch("side")
+            w.touch("bots")
+            .Go(if away { "/b" } else { "/b/$id" })
+        }
+        "fork" => {
+            let form = try { ForkForm.read(q.sent)? } catch { kit.Wrong { message, .. } => return .Wrong { form: "bot-fork", message } }
+            match w.fork_bot(b, form.name) { .Ok(new) => .Go("/b/$new"), .Err(message) => .Wrong { form: "bot-fork", message: message.clone() } }
+        }
+        "agents" => w.agent_act(q, b)
+        "look" => {
+            w.bot_look(q, b)
+            .Done
+        }
+        "save" => {
+            let path = q.file_path()
+            if path.is_empty() { return .Missing }
+            // Browsers may send the line ends of Windows.
+            w.look(b.host, home_place(b), .Write { path: path.clone(), text: q.field("text").replace("\r\n", "\n") }, "bot-save:$id:$path")
+            w.bot_note(id, "Saving $path.", "")
+            .Go(file_url(id, "files", path))
+        }
+        "undo" => {
+            w.look(b.host, home_place(b), .Revert { commit: q.at(3) }, "bot-undo:$id")
+            w.bot_note(id, "Undoing the commit.", "")
+            .Go("/b/$id/history")
+        }
+        "take" => {
+            if b.fork_of.is_empty() { return .Missing }
+            w.look(b.host, .Bot { bot: b.fork_of.clone(), branch: "main" }, .Merge { branch: b.branch.clone() }, "bot-take:$id")
+            w.bot_note(id, "Taking the changes over.", "")
+            .Done
+        }
+        _ => .Missing
+    }
+}
+
+/// Changes of a person to an agent.
+priv fn World.agent_act(mut w: World, q: Req, b: Bot) -> Reply needs { Change } {
+    let id = q.at(3)
+    let adding = id == "new"
+    let old = if adding { Agent { id: "", bot: b.id.clone() } } else { w.agents.rows.get_cloned(id) ?? Agent { id: "" } }
+    if old.bot != b.id { return .Missing }
+    if q.at(4) == "archive" {
+        let _ = w.agents.edit(id, { mut x => x.archived = !x.archived })
+    } else {
+        let name = if adding { "agent-new" } else { "agent-edit" }
+        let form = try { AgentForm.read(q.sent)? } catch { kit.Wrong { message, .. } => return .Wrong { form: name, message } }
+        if w.agent_named(b.id, form.name) is .Some(other) { if other.id != old.id { return .Wrong { form: name, message: "There is already an agent with this name." } } }
+        let model = match w.model_or_same(form.model, old.provider, old.model) { .Ok(m) => m.clone(), .Err(message) => return .Wrong { form: name, message: message.clone() } }
+        w.agents.put(Agent {
+            id: if adding { new_id("ag") } else { old.id.clone() }, name: form.name.clone(), instructions: form.instructions.clone(),
+            provider: model.0, model: model.1.clone(), effort: form.effort.clone(), created: if adding { now() } else { old.created }, ..old.clone()
+        })
+    }
+    w.touch("bot-agents:${b.id}")
+    w.touch("side")
+    .Go("/b/${b.id}/agents")
+}
+
+/// The chosen model of a form. The one that is set already is fine even when no server offers it right now.
+priv fn World.model_or_same(w: World, name: str, provider: wire.Provider, model: str) -> Result<(wire.Provider, str), str> {
+    if name == model_key(provider, model) { return .Ok((provider, model.clone())) }
+    w.model_named(name)
+}

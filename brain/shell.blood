@@ -4,7 +4,7 @@ namespace brain
 pub fn page_head(mut h: http.HtmlBuf, title: str) {
     h.raw("<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1,viewport-fit=cover\"><meta name=\"theme-color\" content=\"#000\"><title>")
     h.text(title)
-    h.raw("</title><link rel=\"icon\" href=\"/web/icon.svg\"><link rel=\"stylesheet\" href=\"/web/noe.css\"><link rel=\"stylesheet\" href=\"/web/content.css\"><link rel=\"stylesheet\" href=\"/web/thread.css\"><script type=\"module\" src=\"/web/datastar.js\"></script><script defer src=\"/web/noe.js\"></script></head>")
+    h.raw("</title><link rel=\"icon\" href=\"/web/icon.svg\"><link rel=\"stylesheet\" href=\"/web/noe.css\"><link rel=\"stylesheet\" href=\"/web/content.css\"><link rel=\"stylesheet\" href=\"/web/thread.css\"><link rel=\"stylesheet\" href=\"/web/bots.css\"><script type=\"module\" src=\"/web/datastar.js\"></script><script defer src=\"/web/noe.js\"></script></head>")
 }
 
 pub fn World.shell(w: World, p: Page) -> http.SafeHtml needs { std.sys.Clock } {
@@ -73,12 +73,7 @@ pub fn World.draw_side(w: World) -> http.SafeHtml needs { std.sys.Clock } {
     kit.end(mut h)
     kit.div(mut h, "side-list")
     if !w.stored { kit.say(mut h, "badge ask", "TerraScale does not answer. Changes are kept here.") }
-    side_title(mut h, "Bots")
-    for b in w.bots.rows.values() {
-        if b.archived { continue }
-        side_row(mut h, "side.bot", "/b/${b.id}", b.name, false, if b.paused { .Idle } else { w.bot_tone(b.id) }, if b.paused { "Paused" } else { "Bot" })
-        for t in w.newest(b.id, "", "*", 4) { side_row(mut h, "side.thread", "/t/${t.id}", t.title, true, tone_of(t), word_of(t)) }
-    }
+    w.side_bots(mut h)
     side_title(mut h, "Projects")
     for p in w.projects.rows.values() {
         if p.archived { continue }
@@ -98,7 +93,7 @@ pub fn World.draw_side(w: World) -> http.SafeHtml needs { std.sys.Clock } {
     h.finish()
 }
 
-priv fn World.bot_tone(w: World, bot: str) -> kit.Tone {
+pub fn World.bot_tone(w: World, bot: str) -> kit.Tone {
     let tone: kit.Tone = .Idle
     w.threads.rows.for_each({ _, t =>
         if t.bot == bot && !t.settled {

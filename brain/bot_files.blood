@@ -1,0 +1,266 @@
+/// The repository of a bot in the browser: Files, History and Compare. The files are on the bot server, so a page opens
+/// empty, asks the agent there, and is drawn when the answer arrives.
+namespace brain
+
+/// The path after `/b/<id>/<word>/`. Browsers encode what is special in an address.
+pub fn Req.file_path(q: Req) -> str { q.path_from(3) }
+priv fn Req.path_from(q: Req, first: u64) -> str {
+    let out = ""
+    for i in first..std.num.max(first, q.path.len()) {
+        if !out.is_empty() { out.push("/") }
+        std.enc.push_percent_decode_lossy(mut out, q.path[i])
+    }
+    out
+}
+
+/// `/b/<id>/files/memory/INDEX.md` with every part of the path encoded.
+pub fn file_url(bot: str, page: str, path: str) -> str {
+    let out = "/b/$bot/$page"
+    for part in path.split("/") {
+        if part.is_empty() { continue }
+        out.push("/")
+        std.url.encode_component(mut out, part)
+    }
+    out
+}
+
+priv fn encoded(text: str) -> str {
+    let out = ""
+    std.url.encode_component(mut out, text)
+    out
+}
+
+/// Draws the page for Files, History or Compare, and returns the topic to listen to.
+pub fn World.bot_files_page(w: World, mut h: http.HtmlBuf, q: Req, b: Bot) -> str needs { std.sys.Clock } {
+    let path = q.file_path()
+    let kind = match q.at(2) { "files" => "bot-files", "edit" => "bot-edit", "history" => if path.is_empty() { "bot-history" } else { "bot-commit" }, _ => "bot-compare" }
+    // The path is in the address of the question too, encoded, because it could hold anything.
+    let look = file_url(b.id, "look/${q.at(2)}", path)
+    kit.open(mut h, "div", [("data-init", "@post('$look')")])
+    if w.draw_files_part(kind, b, path) is .Some(d) { h.safe(d.html) }
+    kit.end(mut h)
+    if path.is_empty() { "$kind:${b.id}" } else { "$kind:${b.id}:${encoded(path)}" }
+}
+
+/// Asks the bot server for what a page shows.
+pub fn World.bot_look(mut w: World, q: Req, b: Bot) needs { std.sys.Clock, std.sys.Random } {
+    let path = q.path_from(4)
+    let end = if path.is_empty() { b.id.clone() } else { "${b.id}:$path" }
+    match q.at(3) {
+        "files" => {
+            // An address does not say whether it is a folder, so both are asked and one of them answers.
+            w.look(b.host, home_place(b), .List { path: path.clone() }, "bot-folder:$end")
+            if !path.is_empty() { w.look(b.host, home_place(b), .Read { path: path.clone() }, "bot-file:$end") }
+        }
+        "edit" => w.look(b.host, home_place(b), .Read { path: path.clone() }, "bot-edit:$end")
+        "history" => {
+            if path.is_empty() { w.look(b.host, home_place(b), .Log {}, "bot-history:$end") }
+            else { w.look(b.host, home_place(b), .Show { commit: path.clone() }, "bot-commit:$end") }
+        }
+        "compare" => w.look(b.host, home_place(b), .Diff { committed: true }, "bot-compare:$end")
+        _ => {}
+    }
+}
+
+pub fn World.draw_files_part(w: World, kind: str, b: Bot, path: str) -> Option<Drawn> needs { std.sys.Clock } {
+    let end = if path.is_empty() { b.id.clone() } else { "${b.id}:$path" }
+    let h = http.HtmlBuf.new()
+    match kind {
+        "bot-files" | "bot-folder" | "bot-file" => {
+            kit.open(mut h, "div", [("id", "bot-files"), ("class", "stack")])
+            draw_files(mut h, b, path, w.seen.get_cloned("bot-folder:$end"), w.seen.get_cloned("bot-file:$end"))
+            kit.end(mut h)
+            .Some(Drawn { topic: "bot-files:$end", html: h.finish() })
+        }
+        "bot-edit" => {
+            draw_editor(mut h, b, path, w.seen.get_cloned("bot-edit:$end"))
+            .Some(Drawn { topic: "bot-edit:$end", html: h.finish() })
+        }
+        "bot-history" => {
+            w.draw_history(mut h, b, w.seen.get_cloned("bot-history:$end"))
+            .Some(Drawn { topic: "bot-history:$end", html: h.finish() })
+        }
+        "bot-commit" => {
+            draw_commit(mut h, b, path, w.seen.get_cloned("bot-commit:$end"))
+            .Some(Drawn { topic: "bot-commit:$end", html: h.finish() })
+        }
+        "bot-compare" => {
+            w.draw_compare(mut h, b, w.seen.get_cloned("bot-compare:$end"))
+            .Some(Drawn { topic: "bot-compare:$end", html: h.finish() })
+        }
+        _ => .None
+    }
+}
+
+/// Opens the part. Returns the text of the answer, or nothing after it said why there is none.
+priv fn start(mut h: http.HtmlBuf, seen: Option<Answer>) -> Option<str> {
+    kit.open(mut h, "div", [("id", "bot-files"), ("class", "stack")])
+    let .Some(a) = seen else {
+        kit.say(mut h, "muted", "Loading")
+        return .None
+    }
+    if !a.error.is_empty() {
+        kit.empty(mut h, "This cannot be shown", a.error)
+        return .None
+    }
+    .Some(a.text.clone())
+}
+
+/// Where a file is, each folder as a link.
+priv fn crumbs(mut h: http.HtmlBuf, b: Bot, path: str) {
+    kit.div(mut h, "crumbs grow")
+    kit.elem(mut h, "a", [("href", "/b/${b.id}/files"), ("data-c", "files.crumb")], b.name)
+    let so_far = ""
+    for part in path.split("/") {
+        if part.is_empty() { continue }
+        if !so_far.is_empty() { so_far.push("/") }
+        so_far.push(part)
+        h.raw("<span class=\"muted\">/</span>")
+        kit.elem(mut h, "a", [("href", file_url(b.id, "files", so_far)), ("data-c", "files.crumb")], part)
+    }
+    kit.end(mut h)
+}
+
+priv fn draw_files(mut h: http.HtmlBuf, b: Bot, path: str, folder: Option<Answer>, file: Option<Answer>) {
+    if file is .Some(f) {
+        if f.error.is_empty() {
+            draw_file(mut h, b, path, f.text)
+            return
+        }
+    }
+    kit.div(mut h, "line")
+    crumbs(mut h, b, path)
+    kit.end(mut h)
+    let .Some(d) = folder else {
+        kit.say(mut h, "muted", "Loading")
+        return
+    }
+    if !d.error.is_empty() {
+        // The answer about the file says it better, and may still be on its way.
+        if path.is_empty() { kit.empty(mut h, "This cannot be shown", d.error) }
+        else if file is .Some(f) { kit.empty(mut h, "This cannot be shown", f.error) }
+        else { kit.say(mut h, "muted", "Loading") }
+        return
+    }
+    let entries = std.json.decode<Vec<wire.Entry>>(d.text) ?? []
+    let shown: u64 = 0
+    kit.div(mut h, "list files")
+    for e in entries {
+        if e.name == ".gitkeep" { continue }
+        shown += 1
+        kit.open(mut h, "a", [("href", file_url(b.id, "files", if path.is_empty() { e.name.clone() } else { "$path/${e.name}" })), ("data-c", if e.folder { "files.folder" } else { "files.file" })])
+        kit.icon(mut h, if e.folder { "folder" } else { "file" })
+        kit.elem(mut h, "span", [("class", "grow name")], e.name)
+        if e.folder { if about_folder(path, e.name) is .Some(text) { kit.elem(mut h, "span", [("class", "muted small")], text) } }
+        else { kit.elem(mut h, "span", [("class", "muted small num")], size_text(e.size)) }
+        kit.close(mut h, "a")
+    }
+    if shown == 0 { kit.say(mut h, "muted", "This folder is empty.") }
+    kit.end(mut h)
+}
+
+priv fn about_folder(path: str, name: str) -> Option<str> {
+    if !path.is_empty() { return .None }
+    match name {
+        "memory" => .Some("What it remembers"), "skills" => .Some("How it does things"), "routines" => .Some("Work on a schedule"),
+        "missions" => .Some("Larger goals"), "journal" => .Some("Finished work"), "files" => .Some("Everything else")
+        _ => .None
+    }
+}
+
+priv fn size_text(n: u64) -> str {
+    if n < 1000 { return "$n B" }
+    if n < 1_000_000 { return "${(n + 999) / 1000} kB" }
+    "${(n + 999_999) / 1_000_000} MB"
+}
+
+priv fn draw_file(mut h: http.HtmlBuf, b: Bot, path: str, text: str) {
+    let drawn = std.text.lower(path).ends_with(".md")
+    kit.open(mut h, "div", [("class", if drawn { "file-view" } else { "file-view raw" }), ("data-preserve-attr", "class")])
+    kit.div(mut h, "line")
+    crumbs(mut h, b, path)
+    if drawn { kit.button(mut h, "files.raw", "Source", "", .Ghost, .Here("el.closest('.file-view').classList.toggle('raw'); el.setAttribute('aria-pressed', el.closest('.file-view').classList.contains('raw'))")) }
+    kit.button(mut h, "files.edit", "Edit", "edit", .Plain, .Go(file_url(b.id, "edit", path)))
+    kit.end(mut h)
+    if drawn {
+        kit.div(mut h, "card drawn")
+        if text.trim().is_empty() { kit.say(mut h, "muted", "This file is empty.") } else { kit.markdown(mut h, text) }
+        kit.end(mut h)
+    }
+    kit.elem(mut h, "pre", [("class", "source")], text)
+    kit.end(mut h)
+}
+
+priv fn draw_editor(mut h: http.HtmlBuf, b: Bot, path: str, seen: Option<Answer>) {
+    if start(mut h, seen) is .Some(text) {
+        // The same text again leaves the form alone, because somebody may be typing. Other text has another id and
+        // replaces the form, so that an old copy is never edited.
+        kit.open(mut h, "form", [("class", "stack"), ("id", "file-${sha256(text)[0..16]}"), ("data-ignore-morph", ""), ("data-on:submit__prevent", "@post('${file_url(b.id, "save", path)}', {contentType: 'form'})")])
+        kit.div(mut h, "line")
+        crumbs(mut h, b, path)
+        kit.button(mut h, "files.cancel", "Cancel", "", .Ghost, .Go(file_url(b.id, "files", path)))
+        kit.button(mut h, "files.save", "Save", "", .Main, .Submit)
+        kit.end(mut h)
+        kit.open(mut h, "textarea", [("name", "text"), ("class", "code editor"), ("data-c", "files.text"), ("aria-label", path.clone()), ("spellcheck", "false")])
+        // HTML drops the first line break of a text area.
+        h.raw("\n")
+        h.text(text)
+        kit.close(mut h, "textarea")
+        kit.close(mut h, "form")
+    }
+    kit.end(mut h)
+}
+
+priv fn World.draw_history(w: World, mut h: http.HtmlBuf, b: Bot, seen: Option<Answer>) needs { std.sys.Clock } {
+    if start(mut h, seen) is .Some(text) {
+        let commits = std.json.decode<Vec<wire.Commit>>(text) ?? []
+        kit.div(mut h, "list")
+        for c in commits {
+            kit.div(mut h, "")
+            kit.elem(mut h, "a", [("class", "grow name"), ("href", "/b/${b.id}/history/${c.id}"), ("data-c", "history.commit")], c.title)
+            let thread = after_word(c.body, "Thread: ")
+            if w.threads.has(thread) { kit.elem(mut h, "a", [("class", "muted small link"), ("href", "/t/$thread"), ("data-c", "history.thread")], "Conversation") }
+            // Git counts in seconds.
+            kit.elem(mut h, "span", [("class", "muted small num")], kit.ago(c.at * 1000, now()))
+            kit.end(mut h)
+        }
+        kit.end(mut h)
+    }
+    kit.end(mut h)
+}
+
+/// The rest of the line that starts with `word`.
+priv fn after_word(text: str, word: str) -> str {
+    for l in text.lines() { if l.starts_with(word) { return l[word.len()..l.len()].trim() } }
+    ""
+}
+
+priv fn draw_commit(mut h: http.HtmlBuf, b: Bot, commit: str, seen: Option<Answer>) {
+    if start(mut h, seen) is .Some(text) {
+        // `git show` writes the message, indented, above the patch.
+        let cut = text.find("\ndiff --git ") ?? text.len()
+        let message = ""
+        for l in text[0..cut].clone().lines() { if l.starts_with("    ") { message.push("${l[4..l.len()]}\n") } }
+        kit.div(mut h, "line")
+        kit.elem(mut h, "h2", [("class", "grow")], (message.trim().lines()).get_cloned(0) ?? "Commit")
+        kit.button(mut h, "history.back", "Back", "", .Ghost, .Go("/b/${b.id}/history"))
+        kit.button(mut h, "history.undo", "Undo", "undo", .Plain, .Sure { url: "/b/${b.id}/undo/$commit", question: "Undo this commit? A new commit takes its changes back." })
+        kit.end(mut h)
+        kit.patch(mut h, "history.patch", if cut < text.len() { text[cut + 1..text.len()].clone() } else { "" })
+    }
+    kit.end(mut h)
+}
+
+priv fn World.draw_compare(w: World, mut h: http.HtmlBuf, b: Bot, seen: Option<Answer>) {
+    if start(mut h, seen) is .Some(text) {
+        let origin = w.name_from(b.fork_of)
+        let c = std.json.decode<wire.Changes>(text) ?? wire.Changes { branch: b.branch.clone() }
+        kit.div(mut h, "line")
+        let about = if c.files.is_empty() { "The files are the same as those of $origin when the fork was made." } else { "What ${b.name} changed since it was forked from $origin." }
+        kit.elem(mut h, "p", [("class", "grow muted")], if c.behind > 0 { "$about $origin has ${c.behind} newer ${if c.behind == 1 { "commit" } else { "commits" }}." } else { about })
+        if !c.files.is_empty() { kit.button(mut h, "compare.take", "Take over into $origin", "check", .Main, .Sure { url: "/b/${b.id}/take", question: "Merge these changes into the files of $origin?" }) }
+        kit.end(mut h)
+        kit.patch(mut h, "compare.patch", c.patch)
+    }
+    kit.end(mut h)
+}

@@ -64,6 +64,8 @@ pub struct Bot {
     /// When memory was tidied last, and whether something happened since.
     pub tidied: u64 = 0,
     pub untidy: bool = false,
+    /// The conversation in which the bot talks when nobody names another one.
+    pub main: str = "",
     pub archived: bool = false,
     pub created: u64 = 0,
 }
@@ -86,6 +88,10 @@ pub struct Agent {
 @derive(Copy, std.Json, std.Eq, std.Show)
 pub enum ThreadState { Idle, Queued, Running, Asking, Failed }
 
+/// The bot stopped the turn itself, or the agent already asked the bot and only waits for the answer.
+@derive(Copy, std.Json, std.Eq, std.Show)
+pub enum Hush { No, Stopped, Asked }
+
 /// One conversation. With a `bot` and no `agent` the bot itself talks here. With an `agent` it is a piece of work.
 /// With neither it is yours. All three use the same engine and the same page.
 @derive(std.Json, store.Doc)
@@ -100,6 +106,8 @@ pub struct Thread {
     pub project: str = "",
     /// The thread that started this one, and where its result goes.
     pub parent: str = "",
+    /// Why the end of the running turn is no news for the bot.
+    pub hush: Hush = Hush.No,
     /// The task of a mission that this thread works on, and whether it checks the work of another thread.
     pub task: str = "",
     pub checks: bool = false,
@@ -125,7 +133,7 @@ pub struct Thread {
 
 /// A message that waits until the running turn ends.
 @derive(std.Json, std.Eq)
-pub struct Waiting { pub id: str, pub from: str = "", pub text: str = "", pub files: Vec<str> = [] }
+pub struct Waiting { pub id: str, pub author: Author = Author.Person, pub from: str = "", pub text: str = "", pub files: Vec<str> = [] }
 
 @derive(Copy, std.Json, std.Eq, std.Show)
 pub enum TurnState { Queued, Sent, Running, Finished, Stopped, Failed, Quota }
