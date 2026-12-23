@@ -55,7 +55,7 @@ pub fn say(mut h: http.HtmlBuf, class: str, text: str) { elem(mut h, "div", [("c
 /// Whether a link from outside may be followed: `javascript:` and other schemes are not.
 pub fn safe_url(url: str) -> bool {
     let u = url.trim()
-    u.starts_with("https://") || u.starts_with("http://") || u.starts_with("mailto:") || (u.starts_with("/") && !u.starts_with("//")) || u.starts_with("#")
+    u.starts_with("https://") || u.starts_with("http://") || u.starts_with("mailto:") || (u.starts_with("/") && !u.starts_with("//") && !u.starts_with("/\\")) || u.starts_with("#")
 }
 
 priv fn js(text: str) -> str { std.json.encode(text) }

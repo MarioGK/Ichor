@@ -55,8 +55,7 @@ pub fn World.screen(mut w: World, host: str, id: str, html: str, closed: bool, m
         let _ = w.terminals.remove(id)
         h.text("Terminal closed.")
     } else {
-        // vt.format_html escapes all terminal text. Only our agent supplies markup.
-        h.raw(html)
+        kit.screen(mut h, html)
     }
     kit.end(mut h)
     frames.push(("screen:${sha256(term.user)}:${term.thread}", patch(h.finish().as_str())))

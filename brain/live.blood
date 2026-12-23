@@ -28,9 +28,11 @@ pub fn paint(world: std.sync.Shared<std.sync.Mutex<World>>, stop: std.sync.Atomi
     }
 }
 
-/// A Datastar event that replaces the elements with the same ids.
+/// A Datastar event that replaces the elements with the same ids. Every line starts with `elements`, also after a lone
+/// carriage return: without it the rest of the line would be an instruction for Datastar.
 pub fn patch(html: str) -> http.SseFrame {
-    http.SseFrame { event: "datastar-patch-elements", data: "elements ${html.replace("\n", "\nelements ")}" }
+    let lines = html.replace("\r\n", "\n").replace("\r", "\n")
+    http.SseFrame { event: "datastar-patch-elements", data: "elements ${lines.replace("\n", "\nelements ")}" }
 }
 
 /// Sends the journal to TerraScale. While it does not answer, Noe goes on and the pages say so.
