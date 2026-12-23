@@ -8,7 +8,7 @@ pub fn files_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault }
     b.step("Pause the worker, so that messages wait")?
     b.enter(w)?
     write_samples(mut b, w)?
-    b.click_for("side.fleet", .Page("/fleet"))?
+    open_settings(mut b, "accounts-and-servers", "/settings/servers")?
     b.wait_for("both agents connected", "document.querySelectorAll('#fleet [title=Connected]').length === 2")?
     b.pick("fleet.pause", "Work server", .Text("Resume"))?
     let thread = attach_files(mut b, w)?
@@ -200,7 +200,7 @@ priv fn on_disk(w: World, thread: str, path: str, text: str) needs { Drive } fai
 
 priv fn work_in_folder(mut b: Browser, w: World, thread: str) needs { Drive } fails { Fault } {
     b.step("Make a file and a folder in the files panel")?
-    b.click_for("files.panel", .Page("panel=files"))?
+    open_panel(mut b, "files")?
     b.see("This folder is empty.", "#shelf-view")?
     b.click_for("shelf.new", .Text("New file or folder"))?
     b.look("files-new")?
@@ -350,7 +350,7 @@ priv fn save_by_itself(mut b: Browser, w: World, thread: str) needs { Drive } fa
     b.fill("files.text", "# Written without a button\n")?
     b.see("Saved.", "#shelf-saved")?
     on_disk(w, thread, "notes.md", "# Written without a button\n")?
-    b.click_for("threads.close", .Gone("Code"))?
+    close_panel(mut b)?
 }
 
 /// Long enough for a turn of the smallest model.
@@ -358,7 +358,7 @@ priv const FILES_TURN_MS: u64 = 120_000
 
 priv fn list_made_files(mut b: Browser, w: World, model: str) needs { Drive } fails { Fault } {
     b.step("The model reads an attached file, and its new files are listed")?
-    b.click_for("side.fleet", .Page("/fleet"))?
+    open_settings(mut b, "accounts-and-servers", "/settings/servers")?
     b.pick("fleet.pause", "Work server", .Gone("Resume"))?
     put_sample(w, "word.txt", "The word is lighthouse.\n")?
     b.click_for("side.new", .Text("What should happen?"))?

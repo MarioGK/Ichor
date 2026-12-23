@@ -241,11 +241,11 @@ priv fn rewind_memory(mut b: Browser, w: World, model: str) -> str needs { Drive
     b.see("(fork)", "#head .title")?
     b.see("MAPLE", "#turns .it .md")?
     b.gone("BIRCH", "#turns")?
-    b.click_for("files.panel", .Page("panel=files"))?
+    open_panel(mut b, "files")?
     b.see("leaf.txt", "files.open")?
-    b.click_for("changes.open", .Page("panel=changes"))?
+    open_panel(mut b, "changes")?
     b.see("guide.md", "#diff")?
-    b.click_for("threads.close", .Gone("Send comments"))?
+    close_panel(mut b)?
     rewind_say(mut b, REWIND_QUESTION)?
     rewind_last(mut b, ["teal", "unknown"], ["otter"])?
     rewind_was_copied(mut b, w)?

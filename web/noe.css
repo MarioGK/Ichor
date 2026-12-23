@@ -48,7 +48,8 @@ main.main { outline: none; min-width: 0; min-height: 0; display: flex; flex-dire
 /* The right panel. Its button lies above everything at the end of the first row, open or closed. */
 .panel { border-left: 1px solid var(--line); min-width: 0; min-height: 0; display: flex; flex-direction: column; background: var(--bg); }
 .panel-head { display: flex; align-items: center; min-height: 52px; padding: 8px 54px 8px 10px; border-bottom: 1px solid var(--line); }
-.panel .panel-head .tabs { margin: 0; min-width: 0; }
+.panel .panel-head .tabs { margin: 0; min-width: 0; gap: 0; scrollbar-width: none; }
+.panel .panel-head .tabs a { padding: 6px 8px; font-size: 13px; }
 .panel-body, .panel > .task { flex: 1; min-height: 0; overflow: auto; padding: 14px; }
 .panel > .task { align-content: start; }
 .panel-body { display: grid; align-content: start; grid-template-columns: minmax(0, 1fr); }
@@ -130,6 +131,8 @@ html[data-visiting] body::before { content: ""; position: fixed; inset: 0 0 auto
 .list > *:last-child { border-bottom: 0; }
 .dialog, .menu { border: 1px solid var(--line-strong); background: var(--card); color: var(--text); padding: 0; }
 .dialog { width: min(520px, calc(100vw - 24px)); max-height: calc(100dvh - 48px); overflow: auto; border-radius: 12px; padding: 18px; margin: auto; }
+/* The field stays where it is while the results change. */
+#palette { margin-top: min(12vh, 96px); }
 .dialog::backdrop { background: rgb(0 0 0 / .7); }
 .dialog-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 12px; }
 .menu { min-width: 200px; border-radius: 10px; padding: 5px; inset: auto; position-area: block-end span-inline-start; margin: 4px 0; position-try-fallbacks: flip-block, flip-inline; }
@@ -161,7 +164,7 @@ html[data-visiting] body::before { content: ""; position: fixed; inset: 0 0 auto
   .bar .open-side { display: inline-flex; }
   .app.panel-open .panel { width: 100vw; border-left: 0; }
   #panel-toggle { top: 6px; right: 6px; }
-  .panel-head .tabs a { padding: 9px 11px; }
+  .panel .panel-head .tabs a { padding: 9px 8px; }
   main .wrap:has(> .settings-nav) { grid-template-columns: minmax(0, 1fr); }
   main .wrap > .settings-nav { position: relative; top: 0; grid-row: auto; margin: -8px -14px 16px; border-bottom: 1px solid var(--line); }
   main .wrap > .settings-nav ~ * { grid-column: 1; }

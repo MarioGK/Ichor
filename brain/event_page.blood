@@ -87,7 +87,10 @@ priv fn World.draw_hooks(w: World, workspace: str) -> http.SafeHtml needs { std.
     let at = now()
     let none = true
     kit.open(mut h, "div", [("id", "hooklist"), ("class", "stack")])
-    for k in w.hooks.rows.values() {
+    // The oldest first, also after a restart.
+    let hooks = w.hooks.rows.values()
+    hooks.sort_by({ a, b => a.created.cmp(b.created) })
+    for k in hooks {
         if k.workspace != workspace { continue }
         none = false
         kit.card(mut h, "", "")
@@ -119,7 +122,9 @@ priv fn World.draw_rules(w: World, workspace: str) -> http.SafeHtml needs { std.
     let h = http.HtmlBuf.new()
     let none = true
     kit.open(mut h, "div", [("id", "rulelist"), ("class", "stack")])
-    for r in w.rules.rows.values() {
+    let rules = w.rules.rows.values()
+    rules.sort_by({ a, b => a.created.cmp(b.created) })
+    for r in rules {
         if r.workspace != workspace { continue }
         none = false
         kit.card(mut h, "", "")

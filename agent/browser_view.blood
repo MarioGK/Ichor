@@ -149,6 +149,7 @@ fn BrowserState.looks_due(mut s: BrowserState, now: u64) -> Vec<str> {
 fn show_browser(crew: Crew, thread: str) needs { Report, std.sys.Fs, std.sys.Clock } {
     let .Some(w) = crew.browsers.state.with({ mut s => s.watches.get_cloned(thread) }) else { return }
     let _ = try crew.browsers.adopt(thread)
+    crew.browsers.learn_title(thread)
     let begin = browser_now()
     if begin > w.scanned + 3_000 {
         w.scanned = begin

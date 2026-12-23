@@ -106,7 +106,7 @@ pub fn threads_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault
         """)?
     b.click_for("composer.image", .Page("file=fi_"))?
     b.wait_for("the picture opens in the panel", "document.querySelector('#panel .picture-box img')?.naturalWidth")?
-    b.click_for("threads.close", .Gone("Fit"))?
+    close_panel(mut b)?
     b.click_for("code.copy", .Text("Copied"))?
     b.look("waiting-thread")?
     queue_message(mut b, "Discard this line")?

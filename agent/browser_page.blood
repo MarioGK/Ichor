@@ -243,6 +243,20 @@ pub fn Browsers.settle(b: Browsers, thread: str) needs { std.sys.Clock } {
     }
     // A click can have opened a tab.
     let _ = try b.adopt(thread)
+    b.learn_title(thread)
+}
+
+/// Chromium does not always say that a page changed its title.
+pub fn Browsers.learn_title(b: Browsers, thread: str) needs { std.sys.Clock } {
+    let .Some(f) = b.state.with({ mut s => s.front_of(thread) }) else { return }
+    if f.session.is_empty() { return }
+    let json = b.call("", "Target.getTargetInfo", "{\"targetId\":${std.json.encode(f.target)}}") catch { _ => return }
+    let title = try { std.json.Cursor.new(json).field("targetInfo")?.str_or("title", "")? } catch { _ => return }
+    b.state.with { mut s => s.name_tab(f.target, title.clone()) }
+}
+
+fn BrowserState.name_tab(mut s: BrowserState, target: str, move title: str) {
+    if s.target_at(target) is .Some((i, k)) { s.spaces[i].tabs[k].title = title }
 }
 
 /// The address with its scheme.

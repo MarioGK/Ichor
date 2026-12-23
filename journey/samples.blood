@@ -40,7 +40,7 @@ priv fn sample_body(name: str) -> str {
     let go = "<button class=\"btn\" data-c=\"go\" onclick=\"out.textContent = 'done'\">Go</button>"
     let rest = match name {
         "dead" => "<button class=\"btn\" data-c=\"go\" onclick=\"this.classList.toggle('on')\">Go</button>"
-        "restless" => "<button class=\"btn\" data-c=\"go\">Go</button><p id=\"clock\">0</p><script>setInterval(() => clock.textContent = Date.now(), 100)</script>"
+        "restless" => "<button class=\"btn\" data-c=\"go\">Go</button><p id=\"clock\">0</p><script>setInterval(() => clock.textContent = Date.now(), 60)</script>"
         "covered" => "$go<div style=\"position: fixed; inset: 0\"></div>"
         "disabled" => go.replace("<button", "<button disabled")
         "console" => go.replace("out.text", "console.error('the sample is', 'broken'); out.text")
