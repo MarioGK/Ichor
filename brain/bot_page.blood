@@ -339,10 +339,7 @@ priv const SIDE_WORK: u64 = 4
 
 /// The bots in the side list: each with its newest conversations, and its agents that work right now.
 pub fn World.side_bots(w: World, mut h: http.HtmlBuf) {
-    kit.div(mut h, "side-title")
-    kit.elem(mut h, "a", [("href", "/b"), ("data-c", "side.bots"), ("class", "grow")], "Bots")
-    kit.button(mut h, "side.new-bot", "New bot", "plus", .Icon, .Go("/b?new=1"))
-    kit.end(mut h)
+    side_title(mut h, "side.bots", "/b", "Bots")
     for b in w.bots.rows.values() {
         if b.archived { continue }
         side_row(mut h, "side.bot", "/b/${b.id}", b.name, false, if b.paused { .Idle } else { w.bot_tone(b.id) }, if b.paused { "Paused" } else { "Bot" })

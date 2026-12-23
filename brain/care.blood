@@ -82,18 +82,3 @@ pub fn World.care_after_turn(mut w: World, thread: str, turn: str) needs { Chang
     w.routines_saw(thread)
     w.reviews_after_turn(thread, turn)
 }
-
-/// The links in the side list.
-pub fn World.care_side(w: World, mut h: http.HtmlBuf) {
-    side_link(mut h, "side.asks", "Questions", "bell", "/asks", w.open_asks("").len())
-    side_link(mut h, "side.routines", "Routines", "clock", "/routines", 0)
-    side_link(mut h, "side.reviews", "Memory reviews", "brain", "/reviews", w.open_reviews())
-}
-
-priv fn side_link(mut h: http.HtmlBuf, control: str, label: str, icon: str, url: str, count: u64) {
-    kit.open(mut h, "a", [("class", "item"), ("href", url.clone()), ("data-c", control.clone())])
-    kit.icon(mut h, icon)
-    kit.elem(mut h, "span", [("class", "grow")], label)
-    if count > 0 { kit.badge(mut h, .Ask, "$count") }
-    kit.close(mut h, "a")
-}

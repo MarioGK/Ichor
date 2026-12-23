@@ -9,10 +9,11 @@ pub struct NewHost {
 
 pub fn World.fleet_page(w: World, q: Req) -> Page needs { std.sys.Clock } {
     let h = http.HtmlBuf.new()
-    bar(mut h, "Servers")
+    bar(mut h, "Settings")
     kit.button(mut h, "fleet.add", "Add server", "plus", .Plain, .Show("add-host"))
     kit.end(mut h)
     h.raw("<div class=\"scroll\"><div class=\"wrap\">")
+    settings_tabs(mut h, "Accounts and servers")
     h.safe(w.draw_fleet())
     kit.end(mut h)
     kit.end(mut h)

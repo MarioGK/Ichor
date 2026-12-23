@@ -48,6 +48,12 @@ pub struct World {
     pub heard: Map<str, u64>,
     /// The commit that this brain was built from.
     pub version: str = "",
+    /// The version of the files of the page. See `assets.blood`.
+    pub web_files: str = "",
+    /// When this brain started, how many parts it has sent to pages, and the number of the last one for each topic.
+    pub born: u64 = 0,
+    pub sent: u64 = 0,
+    pub sent_to: Map<str, u64> = Map.new(),
     /// When each server was asked to update last.
     pub asked_update: Map<str, u64> = Map.new(),
     /// False while TerraScale cannot be reached.
@@ -131,6 +137,30 @@ pub fn World.touch(mut w: World, part: str) {
             }
         }
     }
+}
+
+/// How far the pages are drawn. A page carries this mark, and its live connection names it.
+pub fn World.mark(w: World) -> str { "${w.born}-${w.sent}" }
+
+pub fn World.note_sent(mut w: World, topic: str) {
+    w.sent += 1
+    w.sent_to.insert(topic.clone(), w.sent)
+}
+
+/// Whether something was sent to this topic after a page with this mark was drawn. Then the page has to get it again.
+/// After a restart nobody knows, so the answer is yes.
+pub fn World.missed(w: World, topic: str, mark: str) -> bool {
+    let words = mark.split("-")
+    if words.len() != 2 || words[0] != "${w.born}" { return true }
+    (w.sent_to.get_cloned(topic) ?? 0) > (std.num.parse_u64(words[1]) ?? 0)
+}
+
+/// Somebody has a thread open, so its answer is no longer new.
+pub fn World.mark_read(mut w: World, id: str) needs { store.Db } {
+    let unread = match w.threads.find(id) { .Some(t) => t.unread, .None => false }
+    if !unread { return }
+    let _ = w.threads.edit(id, { mut t => t.unread = false })
+    w.touch("side")
 }
 
 /// Keeps an item and draws it. A page can only replace what it already shows, so a new item draws its whole turn, and

@@ -12,7 +12,7 @@ pub fn World.matches_for(w: World, query: str) -> http.SafeHtml {
     let h = http.HtmlBuf.new()
     h.raw("<div id=\"matches\">")
     let term = std.text.lower(query.trim())
-    for link in [("New thread", "/"), ("Servers", "/fleet"), ("Settings", "/settings"), ("Threads", "/t"), ("Projects", "/p")] {
+    for link in [("New thread", "/"), ("Questions", "/asks"), ("Threads", "/t"), ("Bots", "/b"), ("Projects", "/p"), ("Missions", "/m"), ("Settings", "/settings"), ("Servers", "/settings/servers"), ("Routines", "/settings/routines")] {
         if std.text.lower(link.0).contains(term) { kit.button(mut h, "palette.command", link.0, "", .Item, .Go(link.1.clone())) }
     }
     let hits: u64 = 0

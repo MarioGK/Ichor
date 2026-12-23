@@ -1,8 +1,33 @@
 /// Preferences, access and usage for the whole workspace.
 namespace brain
 
+/// The pages of Settings: each one is a line here. A page calls this first thing inside its `wrap`, with its own name.
 pub fn settings_tabs(mut h: http.HtmlBuf, tab: str) {
-    kit.tabs(mut h, "settings", [("General", "/settings"), ("People", "/settings/people"), ("Secrets", "/settings/secrets"), ("Usage", "/settings/usage")], tab)
+    kit.div(mut h, "settings-nav")
+    kit.tabs(mut h, "settings", [
+        ("General", "/settings"),
+        ("People", "/settings/people"),
+        ("Accounts and servers", "/settings/servers"),
+        ("Routines", "/settings/routines"),
+        ("Memory reviews", "/settings/reviews"),
+        ("Secrets", "/settings/secrets"),
+        ("Usage", "/settings/usage"),
+    ], tab)
+    kit.end(mut h)
+}
+
+/// These pages were in the menu before they came to Settings. Both addresses lead to them.
+pub fn settings_path(path: Vec<str>) -> Vec<str> {
+    if path.len() < 2 || path[0] != "settings" { return path.clone() }
+    let first = match path[1] { "servers" => "fleet", "routines" => "routines", "reviews" => "reviews", _ => return path.clone() }
+    let out: Vec<str> = [first]
+    for i in 2..path.len() { out.push(path[i].clone()) }
+    out
+}
+
+/// Whether an address belongs to Settings, for the mark in the menu.
+pub fn in_settings(q: Req) -> bool {
+    match q.at(0) { "settings" | "fleet" | "routines" | "reviews" => true, _ => false }
 }
 
 pub fn World.settings_page(w: World, q: Req) -> Option<Page> needs { std.sys.Clock } {

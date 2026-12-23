@@ -1,0 +1,111 @@
+/// The tab Missions of the right panel: the missions of this home, bot, project or thread, live, and the map or the list
+/// of one of them. `/m/<id>` shows all of a mission.
+namespace brain
+
+/// Newest first. Finished missions beyond this number are only on the page with all missions.
+priv const PANEL_MISSIONS: u64 = 20
+
+pub fn World.missions_panel(w: World, mut h: http.HtmlBuf, a: About, q: Req, mut on: Vec<str>) needs { std.sys.Clock } {
+    let scope = w.mission_scope(a, q)
+    let bot = if a.kind == "bot" { a.id.clone() } else { "" }
+    let project = if a.kind == "project" { a.id.clone() } else { "" }
+    if a.thread is .Some(t) {
+        bot = t.bot.clone()
+        project = t.project.clone()
+    }
+    kit.open(mut h, "form", [("class", "composer"), ("id", "panel-start"), ("data-on:submit__prevent", "@post('/m', {contentType: 'form'})")])
+    let hint = "What should a mission get done?"
+    kit.elem(mut h, "textarea", [
+        ("name", "goal"), ("data-c", "panel-missions.goal"), ("rows", "2"), ("placeholder", hint.clone()), ("aria-label", hint), ("required", ""),
+        ("data-on:keydown", "evt.key === 'Enter' && !evt.shiftKey && !evt.isComposing && matchMedia('(pointer: fine)').matches && (evt.preventDefault(), evt.target.form.requestSubmit())"),
+    ], "")
+    hidden(mut h, "bot", bot)
+    hidden(mut h, "project", project)
+    hidden(mut h, "back", "/${std.text.join(q.path, "/")}")
+    kit.div(mut h, "composer-foot")
+    kit.button(mut h, "panel-missions.all", "All missions", "", .Ghost, .Go("/m"))
+    h.raw("<span class=\"grow\"></span>")
+    kit.button(mut h, "panel-missions.start", "Start", "send", .Main, .Submit)
+    kit.end(mut h)
+    kit.close(mut h, "form")
+    on.push("around:$scope")
+    h.safe(w.draw_around(scope))
+
+    // The page of a thread that works for a mission shows that mission at once.
+    let chosen = q.asked("mission")
+    if chosen.is_empty() { if a.thread is .Some(t) { if w.mission_of(t) is .Some(m) { chosen = m.id.clone() } } }
+    let .Some(m) = w.missions.rows.get_cloned(chosen) else { return }
+    let map = q.asked("mode") == "map"
+    let link = "?panel=missions&mission=${m.id}&mode="
+    h.raw("<style>#around-${m.id}{background:#181818}</style>")
+    kit.div(mut h, "line")
+    kit.elem(mut h, "h2", [("class", "grow cut")], m.title)
+    kit.button(mut h, "panel-missions.full", "Open", "out", .Plain, .Go("/m/${m.id}"))
+    kit.end(mut h)
+    kit.tabs(mut h, "panel-missions", [("List", "${link}list"), ("Map", "${link}map")], if map { "Map" } else { "List" })
+    kit.div(mut h, "panel-mission")
+    if map {
+        on.push("mmap:${m.id}")
+        h.safe(w.draw_map(m))
+    } else {
+        on.push("mlist:${m.id}")
+        h.safe(w.draw_mission_list(m))
+    }
+    kit.end(mut h)
+}
+
+/// Which missions a panel lists, as `kind:id`. A worker of a mission sees that one.
+priv fn World.mission_scope(w: World, a: About, q: Req) -> str {
+    if a.kind == "home" { return "home:${q.workspace}" }
+    if a.thread is .Some(t) { if w.tasks.find(t.task) is .Some(k) { return "mission:${k.mission}" } }
+    "${a.kind}:${a.id}"
+}
+
+/// Draws the lists of the panels again that show this mission.
+pub fn World.touch_around(mut w: World, mission: str) {
+    let .Some(m) = w.missions.rows.get_cloned(mission) else { return }
+    w.touch("around:home:${m.workspace}")
+    w.touch("around:mission:$mission")
+    if !m.bot.is_empty() { w.touch("around:bot:${m.bot}") }
+    if !m.project.is_empty() { w.touch("around:project:${m.project}") }
+    for t in [m.thread, m.asked_in] { if !t.is_empty() { w.touch("around:thread:$t") } }
+}
+
+pub fn World.draw_around(w: World, scope: str) -> http.SafeHtml needs { std.sys.Clock } {
+    let (kind, id) = split_part(scope)
+    let open: Vec<Mission> = []
+    let over: Vec<Mission> = []
+    w.missions.rows.for_each({ _, m =>
+        let here = match kind {
+            "home" => m.workspace == id, "bot" => m.bot == id, "project" => m.project == id, "mission" => m.id == id
+            _ => m.thread == id || m.asked_in == id
+        }
+        if here { if m.state == .Done || m.state == .Dropped { over.push(m.clone()) } else { open.push(m.clone()) } }
+    })
+    open.reverse()
+    over.reverse()
+    over.truncate(if open.len() < PANEL_MISSIONS { PANEL_MISSIONS - open.len() } else { 0 })
+    let h = http.HtmlBuf.new()
+    kit.open(mut h, "div", [("id", "around"), ("class", "stack")])
+    if open.is_empty() && over.is_empty() { kit.say(mut h, "muted small", "No mission here so far. It plans itself, does the work in several threads and checks every result.") }
+    else {
+        kit.div(mut h, "list")
+        for m in open { w.around_row(mut h, m) }
+        for m in over { w.around_row(mut h, m) }
+        kit.end(mut h)
+    }
+    kit.end(mut h)
+    h.finish()
+}
+
+priv fn World.around_row(w: World, mut h: http.HtmlBuf, m: Mission) needs { std.sys.Clock } {
+    let c = tally(w.tasks_of(m.id))
+    let s = w.mission_state(m, c)
+    kit.open(mut h, "a", [("class", "mission-row"), ("id", "around-${m.id}"), ("href", "?panel=missions&mission=${m.id}"), ("data-c", "panel-missions.open")])
+    kit.dot(mut h, s.0, s.1)
+    kit.div(mut h, "grow")
+    kit.elem(mut h, "b", [], m.title)
+    kit.say(mut h, "muted small cut", if c.all > 0 { "${s.1}, ${c.done} of ${c.all} done" } else { s.1 })
+    kit.end(mut h)
+    kit.close(mut h, "a")
+}

@@ -1,35 +1,135 @@
-/// Thread panels and the agent's Git reports. Comments stay in the browser until sent together.
+/// The right panel with its tabs, and the agent's Git reports. Comments stay in the browser until sent together.
 namespace brain
 
-pub fn World.work_panel(w: World, t: Thread, q: Req) -> Option<http.SafeHtml> {
-    let name = match q.asked("panel") {
-        "changes" => "Changes"
-        "files" => "Files"
-        "terminal" => "Terminal"
-        _ => return .None
+/// The tabs of the right panel: the word in the address, and the name. A new tab is one line here and one line in
+/// `World.work_panel`.
+pub fn panel_tabs() -> Vec<(str, str)> { [("missions", "Missions"), ("changes", "Changes"), ("files", "Files"), ("terminal", "Terminal")] }
+
+/// What the panel is about: `home`, a `bot`, a `project` or a `thread`.
+pub struct About { pub kind: str, pub id: str = "", pub thread: Option<Thread> = Option.None }
+
+pub fn World.about(w: World, q: Req) -> Option<About> {
+    let id = q.at(1)
+    match q.at(0) {
+        "" => .Some(About { kind: "home" })
+        "b" => if w.bots.has(id) { .Some(About { kind: "bot", id }) } else { .None }
+        "p" => if w.projects.has(id) { .Some(About { kind: "project", id }) } else { .None }
+        "t" => .Some(About { kind: "thread", id: id.clone(), thread: .Some(w.threads.rows.get_cloned(id)?) })
+        _ => .None
     }
-    let h = http.HtmlBuf.new()
-    kit.div(mut h, "line")
-    kit.elem(mut h, "h2", [("class", "grow")], name)
-    kit.button(mut h, "threads.close", "Close panel", "x", .Icon, .Go("/t/${t.id}"))
+}
+
+priv fn is_panel_tab(name: str) -> bool { panel_tabs().any({ t => t.0 == name }) }
+
+/// The tab to show: the one in the address, or the last one of this browser.
+priv fn panel_tab(q: Req) -> str {
+    if is_panel_tab(q.asked("panel")) { return q.asked("panel") }
+    let last = q.panel.replace("off-", "")
+    if is_panel_tab(last) { last } else { "missions" }
+}
+
+/// Whether the panel is open. A browser that never chose sees it on Home, where the missions are.
+pub fn panel_open(q: Req) -> bool {
+    if q.asked("panel") == "off" { return false }
+    if is_panel_tab(q.asked("panel")) { return true }
+    if q.panel.is_empty() { q.path.is_empty() } else { !q.panel.starts_with("off") }
+}
+
+/// What the browser remembers after this address. Empty when the address says nothing about the panel.
+pub fn panel_choice(q: Req) -> str {
+    if q.asked("panel") == "off" { return "off-${panel_tab(q)}" }
+    if is_panel_tab(q.asked("panel")) { q.asked("panel") } else { "" }
+}
+
+/// The one button that opens and closes the panel. It lies above the page, so that it is always in the same place.
+/// `noe.js` takes `data-open` when the window is too narrow to show a panel that is open elsewhere.
+pub fn panel_toggle(mut h: http.HtmlBuf, q: Req) {
+    let open = panel_open(q)
+    let label = if open { "Hide the panel" } else { "Show the panel" }
+    let show = "?panel=${panel_tab(q)}"
+    kit.open(mut h, "a", [
+        ("class", "btn ghost icon"), ("id", "panel-toggle"), ("data-c", "panel.toggle"), ("title", label.clone()), ("aria-label", label),
+        ("role", "button"), ("aria-expanded", if open { "true" } else { "false" }), ("aria-controls", "panel"),
+        ("href", if open { "?panel=off" } else { show.clone() }), ("data-open", show),
+    ])
+    kit.icon(mut h, "panel")
+    kit.close(mut h, "a")
+}
+
+/// The panel. `on` gets the topics that its tab listens to. Links in it start with `?panel=`, so they keep the page.
+pub fn World.work_panel(w: World, a: About, q: Req, mut on: Vec<str>) -> http.SafeHtml needs { std.sys.Clock } {
+    let h = http.HtmlBuf.with_capacity(16_384)
+    let tab = panel_tab(q)
+    let name = ""
+    let links: Vec<(str, str)> = []
+    for t in panel_tabs() {
+        links.push((t.1.clone(), "?panel=${t.0}"))
+        if t.0 == tab { name = t.1.clone() }
+    }
+    kit.div(mut h, "panel-head")
+    kit.tabs(mut h, "panel", links, name)
     kit.end(mut h)
-    if name == "Files" { file_panel(mut h, t.id, q) }
-    else if name == "Terminal" { w.terminal_panel(mut h, t, q.user) }
-    else {
-        kit.open(mut h, "div", [("data-init", "@post('/changes/${t.id}/refresh')")])
-        h.raw("<div id=\"action\"></div><div id=\"diff\">Loading changes…</div>")
-        post_form(mut h, "/changes/${t.id}/comment")
-        h.raw("<div id=\"comments\"></div>")
-        kit.button(mut h, "changes.send", "Send comments", "send", .Plain, .Submit)
-        h.raw("</form>")
-        post_form(mut h, "/changes/${t.id}/commit")
-        h.raw("<input required name=\"message\" placeholder=\"Commit message\" data-c=\"changes.message\">")
-        kit.button(mut h, "changes.commit", "Commit", "check", .Plain, .Submit)
-        h.raw("</form>")
-        kit.button(mut h, "changes.push", "Push", "", .Plain, .Post("/changes/${t.id}/push"))
-        h.raw("<div id=\"log\"></div></div>")
+    kit.div(mut h, "panel-body")
+    if tab == "missions" { w.missions_panel(mut h, a, q, mut on) }
+    else if a.thread is .Some(t) {
+        if tab == "changes" && t.project.is_empty() && t.bot.is_empty() {
+            kit.empty(mut h, "No repository", "This thread belongs to no project and no bot, so there are no changes to show.")
+        } else if t.host.is_empty() {
+            kit.empty(mut h, "Not on a server yet", "A server makes the folder of this thread when it starts to work.")
+            kit.open(mut h, "a", [("class", "btn"), ("href", "?panel=$tab"), ("data-c", "panel.again")])
+            h.text("Look again")
+            kit.close(mut h, "a")
+        } else {
+            match tab {
+                "changes" => w.changes_panel(mut h, t)
+                "files" => file_panel(mut h, t.id, q)
+                "terminal" => {
+                    on.push("screen:${sha256(q.user)}:${t.id}")
+                    w.terminal_panel(mut h, t, q.user)
+                }
+                _ => {}
+            }
+        }
+    } else { w.choose_thread(mut h, a, q, tab, name) }
+    kit.end(mut h)
+    h.finish()
+}
+
+/// Files, changes and terminals belong to the folder of a thread. Other pages offer the threads that have one.
+priv fn World.choose_thread(w: World, mut h: http.HtmlBuf, a: About, q: Req, tab: str, name: str) needs { std.sys.Clock } {
+    let found: Vec<Thread> = []
+    w.threads.rows.for_each({ _, t =>
+        let here = match a.kind { "bot" => t.bot == a.id, "project" => t.project == a.id, _ => t.workspace == q.workspace }
+        if here && !t.settled && !t.host.is_empty() && (tab != "changes" || !t.project.is_empty() || !t.bot.is_empty()) { found.push(t.clone()) }
+    })
+    if found.is_empty() {
+        kit.empty(mut h, "$name of a thread", "Each thread has a folder of its own. Threads that have worked on a server are listed here.")
+        return
     }
-    .Some(h.finish())
+    found.sort_by({ x, y => if y.updated > x.updated { .Greater } else if y.updated < x.updated { .Less } else { .Equal } })
+    found.truncate(12)
+    kit.say(mut h, "muted small", "Each thread has a folder of its own. Choose one.")
+    kit.div(mut h, "list")
+    for t in found { list_row(mut h, "panel.thread", "/t/${t.id}?panel=$tab", tone_of(t), word_of(t), t.title, kit.ago(t.updated, now())) }
+    kit.end(mut h)
+}
+
+priv fn World.changes_panel(w: World, mut h: http.HtmlBuf, t: Thread) {
+    kit.open(mut h, "div", [("data-init", "@post('/changes/${t.id}/refresh')")])
+    h.raw("<div id=\"action\"></div>")
+    // What the server said last is there at once, and its new answer changes only what is different.
+    if w.draw_changes("diff", t.id) is .Some(d) { h.safe(d.html) } else { h.raw("<div id=\"diff\">Loading changes…</div>") }
+    post_form(mut h, "/changes/${t.id}/comment")
+    h.raw("<div id=\"comments\"></div>")
+    kit.button(mut h, "changes.send", "Send comments", "send", .Plain, .Submit)
+    h.raw("</form>")
+    post_form(mut h, "/changes/${t.id}/commit")
+    h.raw("<input required name=\"message\" placeholder=\"Commit message\" data-c=\"changes.message\">")
+    kit.button(mut h, "changes.commit", "Commit", "check", .Plain, .Submit)
+    h.raw("</form>")
+    kit.button(mut h, "changes.push", "Push", "", .Plain, .Post("/changes/${t.id}/push"))
+    if w.draw_changes("log", t.id) is .Some(d) { h.safe(d.html) } else { h.raw("<div id=\"log\"></div>") }
+    kit.end(mut h)
 }
 
 pub fn World.refresh_changes(mut w: World, id: str) needs { Change } {

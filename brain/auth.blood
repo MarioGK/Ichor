@@ -14,6 +14,9 @@ pub struct Config {
     /// Where the brain reaches TerraScale, and where the browser does.
     pub terrascale: str = "http://127.0.0.1:8790",
     pub terrascale_public: str = "https://terrascale.tech",
+    /// All styles in one file, and the version of the files of the page. See `assets.blood`.
+    pub styles: str = "",
+    pub files: str = "",
     /// The file with the age key for secrets. Empty: secrets cannot be stored.
     pub age_key: str = "",
 }
@@ -120,11 +123,11 @@ pub fn World.person_of(w: World, session: str) -> Option<str> needs { std.sys.Cl
 }
 
 /// The page for everybody who is not signed in.
-pub fn login_page(message: str) -> http.SafeHtml {
+pub fn login_page(config: Config, message: str) -> http.SafeHtml {
     let h = http.HtmlBuf.new()
-    page_head(mut h, "Sign in to Noe")
+    page_head(mut h, "Sign in to Noe", config.files)
     h.raw("<body><main class=\"login\">")
-    h.raw("<img src=\"/web/icon.svg\" width=\"44\" height=\"44\" alt=\"\">")
+    kit.open(mut h, "img", [("src", file_address("icon.svg", config.files)), ("width", "44"), ("height", "44"), ("alt", "")])
     kit.elem(mut h, "h1", [], "Noe")
     kit.elem(mut h, "p", [("class", "muted")], "Your bots, their work and their memory.")
     if !message.is_empty() { kit.elem(mut h, "p", [("class", "wrong"), ("role", "alert")], message) }

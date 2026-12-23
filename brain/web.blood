@@ -9,8 +9,8 @@ priv const HOME: u32 = 3
 /// Nothing from outside may run in Noe's pages. Datastar builds functions from attributes, so it needs `unsafe-eval`.
 priv const POLICY: str = "default-src 'none'; script-src 'self' 'unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; connect-src 'self'; frame-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'; manifest-src 'self'"
 
-/// A live connection: what it listens to, and the session or the server that opened it.
-priv struct Live { conn: http.ConnId, topics: Vec<str>, session: str = "", host: str = "" }
+/// A live connection: what it listens to, how far its page was drawn, and the session or the server that opened it.
+priv struct Live { conn: http.ConnId, topics: Vec<str>, mark: str = "", session: str = "", host: str = "" }
 
 pub layer Web(world: std.sync.Shared<std.sync.Mutex<World>>, config: Config): http.Exchange needs { http.SseHub, http.Client, std.sys.Fs, std.sys.Process, store.Db, std.sys.Clock, std.sys.Random } {
     let lives: std.sync.Mutex<Map<u64, Live>> = std.sync.Mutex.new<Map<u64, Live>>(Map.new())
@@ -44,10 +44,11 @@ pub layer Web(world: std.sync.Shared<std.sync.Mutex<World>>, config: Config): ht
         let query = http.Form.parse(std.bytes.to_str(req.query()) ?? "")
         let parts: Vec<str> = []
         for p in path.split("/") { if !p.is_empty() { parts.push(p.clone()) } }
+        parts = settings_path(parts)
         let first = parts.get_cloned(0) ?? ""
         let second = parts.get_cloned(1) ?? ""
         match first {
-            "web" => return .Reply(asset(config, second))
+            "web" => return .Reply(asset(config, second, http.Form.get_cloned(query, "v") ?? ""))
             "_noe" => return .Reply(health(world, config, second))
             "agent" => return agent_call(world, lives, meta, req, second)
             "auth" => if second != "logout" {
@@ -65,19 +66,24 @@ pub layer Web(world: std.sync.Shared<std.sync.Mutex<World>>, config: Config): ht
         }
         if user.is_empty() {
             if meta.route_id == POST || first == "live" { return .Reply(http.Response.status(401)) }
-            return .Reply(http.Response.html(401, login_page("")))
+            return .Reply(http.Response.html(401, login_page(config, "")))
         }
         if first == "live" {
             let topics: Vec<str> = []
             // Orders for agents travel on the same hub, so a browser must not listen to them.
             for q in query { if q.0 == "on" && !q.1.starts_with("host:") && (!q.1.starts_with("screen:") || q.1.starts_with("screen:${sha256(user)}:")) { topics.push(q.1.clone()) } }
-            world.with_mutex { mut w => for t in topics { for part in w.parts_of(t) { w.touch(part) } } }
+            world.with_mutex { mut w => for t in topics { if t.starts_with("thread:") { w.mark_read(t[7..t.len()].clone()) } } }
             cut_off(world, lives)
-            let live = Live { conn: meta.conn_id, topics, session: sha256(cookie) }
+            let live = Live { conn: meta.conn_id, topics, mark: http.Form.get_cloned(query, "at") ?? "", session: sha256(cookie) }
             lives.with { mut l => l.insert(meta.conn_id.raw(), live.clone()) }
             return .Sse { head: http.ResponseHead.sse(), config: http.SseConfig { heartbeat_ms: 15_000, max_queue_bytes: 8_388_608 } }
         }
-        let q = Req { user, workspace, path: parts, query, sent: [] }
+        // A link asks for the changing part of a page only, sometimes before anybody has clicked it. See `noe.js`.
+        let early = req.header("noe-early").is_some()
+        let q = Req {
+            user, workspace, path: parts, query, sent: [], part: req.header("noe-part").is_some(),
+            panel: http.Cookie.get(req.header("cookie") ?? "", config.cookie("noe_panel")) ?? "",
+        }
         if meta.route_id == POST {
             // A page of somebody else must not be able to press buttons here.
             if (req.header("origin") ?? "") != config.origin { return .Reply(http.Response.status(403)) }
@@ -85,7 +91,7 @@ pub layer Web(world: std.sync.Shared<std.sync.Mutex<World>>, config: Config): ht
                 world.with_mutex { mut w => w.sessions.drop(sha256(cookie)) }
                 cut_off(world, lives)
                 let gone = http.Cookie.format(config.cookie("noe_session"), "", config.cookie_options(0)) ?? ""
-                return .Reply(answer(.Go("/")).with_header("Set-Cookie", gone))
+                return .Reply(open_page("location.assign(\"/\")").with_header("Set-Cookie", gone))
             }
             if (req.header("content-type") ?? "").starts_with("application/x-www-form-urlencoded") {
                 q.sent = http.Form.parse(std.bytes.to_str(req.body_bytes()) ?? "")
@@ -118,22 +124,35 @@ pub layer Web(world: std.sync.Shared<std.sync.Mutex<World>>, config: Config): ht
         }
         let page: Option<http.SafeHtml> = .None
         world.with_mutex { mut w =>
-            if first == "t" && w.threads.find(second) is .Some(thread) && thread.unread {
-                let _ = w.threads.edit(second, { mut t => t.unread = false })
-                w.touch("side")
-            }
-            if w.page(q) is .Some(p) { page = .Some(w.shell(p)) }
+            if first == "t" && !early { w.mark_read(second) }
+            if w.page(q) is .Some(p) { page = .Some(w.shell(p, q)) }
         }
         match page {
-            .Some(html) => .Reply(http.Response.html(200, html))
-            .None => .Reply(http.Response.html(404, login_page("There is nothing at this address.")))
+            .Some(html) => {
+                let done = http.Response.html(200, html)
+                let chosen = panel_choice(q)
+                if chosen.is_empty() || early { return .Reply(done) }
+                let kept = http.Cookie.format(config.cookie("noe_panel"), chosen, config.cookie_options(SESSION_DAYS * 86_400)) ?? ""
+                .Reply(done.with_header("Set-Cookie", kept))
+            }
+            .None => .Reply(http.Response.html(404, login_page(config, "There is nothing at this address.")))
         }
     }
     fn on_send(meta: http.RequestMeta, mut head: http.ResponseHead) {
         shield(mut head, config.is_https())
         let topics: Vec<str> = []
-        lives.with { mut l => if l.get_view(meta.conn_id.raw()) is .Some(x) { topics = x.topics.clone() } }
+        let mark = ""
+        lives.with { mut l =>
+            if l.get_view(meta.conn_id.raw()) is .Some(x) {
+                topics = x.topics.clone()
+                mark = x.mark.clone()
+            }
+        }
+        if topics.is_empty() { return }
         for t in topics { let _ = http.SseHub.subscribe(meta.conn_id, t) }
+        // From here on nothing gets lost. What was sent after the page was drawn is sent again, and nothing else, so a
+        // page that is up to date does not move when its connection opens.
+        world.with_mutex { mut w => for t in topics { if w.missed(t, mark) { for part in w.parts_of(t) { w.touch(part) } } } }
     }
     fn on_close(meta: http.RequestMeta, _reason: http.StreamCloseReason) {
         lives.with { mut l => let _ = l.remove(meta.conn_id.raw()) }
@@ -171,18 +190,19 @@ priv fn cut_off(world: std.sync.Shared<std.sync.Mutex<World>>, lives: std.sync.M
     }
 }
 
+/// Runs `code` in the page. The policy forbids scripts in an answer, so an attribute does it.
+priv fn open_page(code: str) -> http.Response {
+    let h = http.HtmlBuf.new()
+    kit.elem(mut h, "i", [("data-init", code.clone())], "")
+    http.Response.text(200, h.finish().into_str()).with_content_type("text/html").with_header("datastar-selector", "#toasts").with_header("datastar-mode", "append")
+}
+
 /// Turns the answer of a feature into something Datastar understands.
 priv fn answer(reply: Reply) -> http.Response {
     match reply {
         .Done => http.Response.no_content()
         .Missing => http.Response.status(404)
-        .Go(url) => {
-            // The page policy forbids scripts in an answer, so an attribute opens the page.
-            let h = http.HtmlBuf.new()
-            kit.open(mut h, "i", [("data-init", "location.assign(${std.json.encode(url)})")])
-            kit.close(mut h, "i")
-            http.Response.text(200, h.finish().into_str()).with_content_type("text/html").with_header("datastar-selector", "#toasts").with_header("datastar-mode", "append")
-        }
+        .Go(url) => open_page(visit_code(url))
         .Draw(html) => http.Response.text(200, html.clone()).with_content_type("text/html")
         .Say(text) => {
             let h = http.HtmlBuf.new()
@@ -195,14 +215,6 @@ priv fn answer(reply: Reply) -> http.Response {
             http.Response.text(200, h.finish().into_str()).with_content_type("text/html")
         }
     }
-}
-
-/// Files of the page. Only names from this folder, so a path cannot leave it.
-priv fn asset(config: Config, name: str) -> http.Response needs { std.sys.Fs } {
-    let kind = if name.ends_with(".js") { "text/javascript" } else if name.ends_with(".css") { "text/css" } else if name.ends_with(".svg") { "image/svg+xml" } else { "" }
-    if kind.is_empty() || name.contains("..") || name.contains("\\") { return http.Response.status(404) }
-    let data = std.sys.Fs.read("${config.web}/$name") catch { _ => return http.Response.status(404) }
-    http.Response.bytes(200, move data).with_content_type(kind).with_header("Cache-Control", "no-cache")
 }
 
 priv fn health(world: std.sync.Shared<std.sync.Mutex<World>>, config: Config, what: str) -> http.Response {
@@ -243,7 +255,7 @@ priv fn agent_call(world: std.sync.Shared<std.sync.Mutex<World>>, lives: std.syn
 
 priv fn auth_call(world: std.sync.Shared<std.sync.Mutex<World>>, logins: std.sync.Mutex<Map<str, Login>>, config: Config, what: str, query: Vec<(str, str)>, own: str) -> http.Response needs { http.Client, Change } {
     if what == "login" {
-        if config.client_id.is_empty() { return http.Response.html(503, login_page("Signing in is not set up yet. Add the OAuth client of TerraScale.")) }
+        if config.client_id.is_empty() { return http.Response.html(503, login_page(config, "Signing in is not set up yet. Add the OAuth client of TerraScale.")) }
         let state = random_hex(16)
         let verifier = random_hex(32)
         let url = login_url(config, verifier, state)
@@ -265,14 +277,14 @@ priv fn auth_call(world: std.sync.Shared<std.sync.Mutex<World>>, logins: std.syn
         let state = http.Form.get_cloned(query, "state") ?? ""
         let code = http.Form.get_cloned(query, "code") ?? ""
         // Without this, a link could sign somebody in to the account of another person.
-        if state.is_empty() || state != own { return http.Response.html(400, login_page("This sign-in was not started in this browser. Start again.")) }
+        if state.is_empty() || state != own { return http.Response.html(400, login_page(config, "This sign-in was not started in this browser. Start again.")) }
         let login: Option<Login> = .None
         logins.with { mut l => login = l.remove(state) }
-        let .Some(l) = login else { return http.Response.html(400, login_page("This sign-in is too old. Start again.")) }
-        if l.at + LOGIN_MS < now() { return http.Response.html(400, login_page("This sign-in is too old. Start again.")) }
+        let .Some(l) = login else { return http.Response.html(400, login_page(config, "This sign-in is too old. Start again.")) }
+        if l.at + LOGIN_MS < now() { return http.Response.html(400, login_page(config, "This sign-in is too old. Start again.")) }
         let person = match fetch_person(config, code, l.verifier) {
             .Ok(p) => p.clone()
-            .Err(why) => return http.Response.html(502, login_page(why))
+            .Err(why) => return http.Response.html(502, login_page(config, why))
         }
         let done: Result<str, str> = .Err("")
         world.with_mutex { mut w => done = w.enter(config, person) }
@@ -281,7 +293,7 @@ priv fn auth_call(world: std.sync.Shared<std.sync.Mutex<World>>, logins: std.syn
                 let set = http.Cookie.format(config.cookie("noe_session"), cookie, config.cookie_options(SESSION_DAYS * 86_400)) ?? ""
                 http.Response.empty(302).with_header("Location", "/").with_header("Set-Cookie", set)
             }
-            .Err(why) => http.Response.html(403, login_page(why))
+            .Err(why) => http.Response.html(403, login_page(config, why))
         }
     }
     http.Response.status(404)
