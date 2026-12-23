@@ -48,6 +48,7 @@ pub fn World.page(w: World, q: Req) -> Option<Page> needs { std.sys.Clock } {
     match q.at(0) {
         "" => .Some(w.home_page(q))
         "t" => w.thread_page(q)
+        "m" => w.mission_page(q)
         "fleet" => .Some(w.fleet_page(q))
         _ => .None
     }
@@ -56,6 +57,7 @@ pub fn World.page(w: World, q: Req) -> Option<Page> needs { std.sys.Clock } {
 pub fn World.act(mut w: World, q: Req) -> Reply needs { Change } {
     match q.at(0) {
         "t" => w.thread_act(q)
+        "m" => w.mission_act(q)
         "fleet" => w.fleet_act(q)
         _ => .Missing
     }
@@ -69,7 +71,7 @@ pub fn World.draw(w: World, part: str) -> Option<Drawn> needs { std.sys.Clock } 
         "side" => .Some(Drawn { topic: "side", html: w.draw_side() })
         "fleet" => .Some(Drawn { topic: "fleet", html: w.draw_fleet() })
         "head" | "queue" | "turns" | "turn" | "item" => w.draw_thread_part(kind, id)
-        _ => .None
+        _ => w.draw_mission_part(kind, id)
     }
 }
 
@@ -80,5 +82,5 @@ pub fn World.parts_of(w: World, topic: str) -> Vec<str> {
         let id = topic[7..topic.len()].clone()
         return ["head:$id", "queue:$id", "turns:$id"]
     }
-    []
+    w.mission_parts(topic)
 }
