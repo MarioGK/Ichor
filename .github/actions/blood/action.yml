@@ -29,3 +29,5 @@ runs:
         toolchain/blood --version
         echo "$RUNNER_TEMP/toolchain" >> "$GITHUB_PATH"
         echo "BLOOD_HOST=$host" >> "$GITHUB_ENV"
+    - shell: bash
+      run: blood pkg fetch

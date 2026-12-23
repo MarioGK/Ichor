@@ -159,14 +159,24 @@ pub fn World.update_fleet(mut w: World) needs { Change } {
     }
 }
 
-/// The bot server that is deployed together with this brain. Its token comes from the deployment, so nobody has to add it.
-pub fn World.know_own_bots(mut w: World, token: str) needs { Change } {
-    if token.len() < 32 { return }
-    let hash = sha256(token)
-    if w.hosts.find(OWN_BOTS) is .Some(h) { if h.token == hash { return } }
-    let host = w.hosts.rows.get_cloned(OWN_BOTS) ?? Host { id: OWN_BOTS.clone(), name: "Bots", role: .Bots }
-    host.token = hash
-    w.hosts.put(host)
+/// The servers that the deployment names, so that nobody has to add them by hand: one per line, as role, name and token.
+pub fn World.know_servers(mut w: World, list: str) needs { Change } {
+    for each in list.lines() {
+        let words: Vec<str> = []
+        for part in each.split(" ") { if !part.trim().is_empty() { words.push(part.trim().clone()) } }
+        if words.len() != 3 || words[2].len() < 32 { continue }
+        let role: wire.Role = if words[0] == "bots" { .Bots } else { .Workers }
+        // The name makes the id, so a new token keeps the server.
+        let id = "ho_${sha256(words[1])[0..20]}"
+        let hash = sha256(words[2])
+        let host = w.hosts.rows.get_cloned(id) ?? Host { id: id.clone(), name: words[1].clone() }
+        if host.token == hash && host.role == role { continue }
+        // A token belongs to one server.
+        let same: Vec<str> = []
+        w.hosts.rows.for_each({ other, h => if h.token == hash && other != id { same.push(other.clone()) } })
+        for other in same { w.hosts.drop(other) }
+        host.token = hash
+        host.role = role
+        w.hosts.put(host)
+    }
 }
-
-priv const OWN_BOTS: str = "ho_own_bots"

@@ -42,8 +42,10 @@ To go back, revert the commit and push. To go back at once, write an older commi
   people on the list can enter), `NOE_LISTEN` (address and port for the proxy in front) and `NOE_BRAIN` (the same
   place as an address for the bots, because containers cannot reach each other on macOS 15).
 - `secrets/brain`: `terrascale` (the API key), `oauth` (`{"client_id":"...","client_secret":"..."}`), `age` (the
-  identity that encrypts the secrets of Noe; keep a copy, without it they are lost) and `bots-token`.
-- `secrets/bots`: the same `bots-token`, 64 random hexadecimal digits. The brain adds this bot server by itself.
+  identity that encrypts the secrets of Noe; keep a copy, without it they are lost) and
+  `servers`: one line for each server that the brain knows from the start, such as `bots Bots TOKEN` or
+  `workers Delta TOKEN`. More servers can be added on the page Servers.
+- `secrets/bots`: `bots-token`, the token of the line with `bots`: 64 random hexadecimal digits.
 
 Copy `deploy/` to `~/noe/image`, then:
 
@@ -62,8 +64,8 @@ Sign the providers in once, for example `container exec -it -u noe -e HOME=/data
 ## Install an agent
 
 For servers other than beta. Use a dedicated account.
-Install Git, curl, a SHA-256 tool and the provider CLIs. For HTTPS install
-Caddy 2 in PATH and reserve loopback port 8791. Use plain HTTP only over
+Install Git, curl, a SHA-256 tool and the provider CLIs. For HTTPS the script brings
+its own Caddy, which uses loopback port 8791. Use plain HTTP only over
 a private encrypted link. No Blood installation is needed.
 
 ```sh

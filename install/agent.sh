@@ -3,12 +3,13 @@
 set -euo pipefail
 umask 077
 root="$HOME/.local/share/noe-agent"
-export PATH="$HOME/.local/bin:$HOME/.local/share/mise/shims:/opt/homebrew/bin:/usr/local/bin:/run/current-system/sw/bin:$PATH"
+# On NixOS the programs of the system come first: `claude` there knows how this machine signs in.
+export PATH="$HOME/.local/bin:/run/current-system/sw/bin:$HOME/.local/share/mise/shims:/opt/homebrew/bin:/usr/local/bin:$PATH"
 repo=https://github.com/MarioGK/Noe/releases
 case "$(uname -sm)" in
-    'Linux x86_64') platform=linux-x86_64 ;;
-    'Linux aarch64') platform=linux-arm64 ;;
-    'Darwin arm64') platform=macos-arm64 ;;
+    'Linux x86_64') platform=linux-x86_64 caddy=linux_amd64 ;;
+    'Linux aarch64') platform=linux-arm64 caddy=linux_arm64 ;;
+    'Darwin arm64') platform=macos-arm64 caddy=mac_arm64 ;;
     *) echo 'Unsupported agent platform.' >&2; exit 1 ;;
 esac
 
@@ -37,6 +38,23 @@ download() (
     mv "$name" "$root/$version"
 )
 
+# Blood has no audited TLS, so Caddy makes the encrypted connection.
+download_caddy() (
+    set -e
+    url=https://github.com/caddyserver/caddy/releases/download/v2.11.9
+    file=caddy_2.11.9_$caddy.tar.gz
+    tmp=$(mktemp -d "$root/download.XXXXXX")
+    trap 'rm -rf -- "$tmp"' EXIT
+    cd "$tmp"
+    fetch "$url/caddy_2.11.9_checksums.txt" > sums
+    fetch "$url/$file" > "$file"
+    awk -v name="$file" '$2 == name { print $1 "  " name }' sums > sum
+    [[ -s sum ]] || exit 1
+    if command -v sha512sum >/dev/null; then sha512sum -c sum; else shasum -a 512 -c sum; fi
+    tar xzf "$file" caddy
+    mv caddy "$root/caddy"
+)
+
 activate() {
     printf '%s\n' "$1" > current.new
     mv current.new current
@@ -47,7 +65,7 @@ run_agent() {
     NOE_BRAIN=$(cat brain)
     export NOE_UPDATE_FILE="$root/update"
     if [[ $NOE_BRAIN == https://* ]]; then
-        caddy run --config "$root/Caddyfile" &
+        "$root/caddy" run --config "$root/Caddyfile" &
         proxy=$!
         trap 'kill "$proxy" 2>/dev/null || true' EXIT
         NOE_BRAIN=http://127.0.0.1:8791
@@ -113,10 +131,8 @@ while (( $# )); do
 done
 [[ $brain =~ ^https?://[a-zA-Z0-9.-]+(:[0-9]+)?$ ]] ||
     { echo 'Supply the address of the brain.' >&2; exit 1; }
-if [[ $brain == https://* ]]; then
-    command -v caddy >/dev/null || { echo 'Install Caddy for HTTPS.' >&2; exit 1; }
-fi
 mkdir -p "$root/data"
+if [[ $brain == https://* && ! -x $root/caddy ]]; then download_caddy; fi
 if [[ -z $version ]]; then
     tag=$(fetch "$repo/latest" -o /dev/null -w '%{url_effective}')
     version=${tag##*/agent-}
