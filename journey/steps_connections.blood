@@ -139,10 +139,12 @@ priv fn server_steps(mut b: Browser, w: World, base: str) needs { Drive } fails 
     b.look("connections")?
 
     b.step("Give a server only to some")?
-    b.open("${w.origin}/p")?
-    b.fill("project.name", "Garden")?
-    b.fill("project.url", "${w.folder}/garden")?
-    b.click_for("project.save", .Page("/p/pr_"))?
+    for name in ["Orchard", "Garden"] {
+        b.open("${w.origin}/p")?
+        b.fill("project.name", name)?
+        b.fill("project.url", "${w.folder}/$name")?
+        b.click_for("project.save", .Page("/p/pr_"))?
+    }
     b.open(numbers)?
     b.choose("connection.reach-who", "Project Garden")?
     b.choose("connection.reach-on", "does not get it")?

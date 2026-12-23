@@ -122,7 +122,10 @@ priv fn mission_by_hand(mut b: Browser, w: World) needs { Drive } fails { Fault 
     b.click_for("add-task.close", .Gone(ADD_TASK.clone()))?
     add_own_task(mut b, "Sweep the pier", "")?
     add_own_task(mut b, "Paint the boats", "")?
+    b.see("Paint the boats", "#mission-head")?
     add_own_task(mut b, "Hang the lamps", "")?
+    // The notices move the button for the next task.
+    b.see("1 more task needs you", "#mission-head")?
     add_own_task(mut b, "Invite the town", "1")?
     b.click("task.before")?
     b.see("Sweep the pier", "#task-panel h2")?

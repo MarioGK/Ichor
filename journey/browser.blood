@@ -32,6 +32,8 @@ pub struct Browser {
     priv asked: Vec<str> = [],
     priv moved: bool = false,
     priv address: str = "",
+    /// The page itself, not a frame in it.
+    priv frame: str = "",
     /// The answer to the next dialog. Without one, a dialog is a mistake.
     priv reply: Option<bool> = Option.None,
     priv chooser: u64 = 0,
@@ -273,8 +275,11 @@ priv fn Browser.note(mut b: Browser, method: str, p: std.json.Cursor) needs { Dr
             // A page that is asked for before the click is no effect of the click, and a page says by itself what is in front
             // of the person.
             let early = match r.opt_field("headers")? { .Some(h) => h.opt_field("Noe-Early")?.is_some() || h.opt_field("noe-early")?.is_some(), .None => false }
-            b.open_requests.insert(p.str_or("requestId", "")?, line.clone())
-            b.asked_by.insert(p.str_or("requestId", "")?, p.str_or("loaderId", "")?)
+            // The page in a closed frame gets its answer elsewhere, and nobody says so here.
+            if p.str_or("type", "")? != "Document" || p.str_or("frameId", "")? == b.frame {
+                b.open_requests.insert(p.str_or("requestId", "")?, line.clone())
+                b.asked_by.insert(p.str_or("requestId", "")?, p.str_or("loaderId", "")?)
+            }
             if !early && !url.ends_with("/notify/look") { b.sent.push(move line) }
         }
         "Network.responseReceived" => {
@@ -283,8 +288,7 @@ priv fn Browser.note(mut b: Browser, method: str, p: std.json.Cursor) needs { Dr
             let status = r.f64_or("status", 0.0)?.to_u64()
             let line = b.open_requests.lookup(id) ?? r.str_or("url", "")?
             if status >= 400 && status != b.allowed { b.mistakes.push("$line answered $status") }
-            // A stream has no end, and the end of a page in a closed frame is told to somebody else.
-            if r.str_or("mimeType", "")? == "text/event-stream" || p.str_or("type", "")? == "Document" { let _ = b.open_requests.remove(id) }
+            if r.str_or("mimeType", "")? == "text/event-stream" { let _ = b.open_requests.remove(id) }
         }
         "Network.loadingFinished" => { let _ = b.open_requests.remove(p.str_or("requestId", "")?) }
         "Network.loadingFailed" => {
@@ -308,6 +312,7 @@ priv fn Browser.note(mut b: Browser, method: str, p: std.json.Cursor) needs { Dr
                     let _ = b.asked_by.remove(id)
                 }
                 b.address = f.str_or("url", "")?
+                b.frame = f.str_or("id", "")?
                 b.moved = true
             }
         }
