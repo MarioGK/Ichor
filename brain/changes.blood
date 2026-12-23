@@ -74,7 +74,7 @@ pub fn World.draw_changes(w: World, kind: str, id: str) -> Option<Drawn> {
         kit.elem(mut h, "h3", [], diff.branch)
         for f in diff.files { kit.say(mut h, "muted small", "${f.status}  ${f.path}  +${f.added} −${f.removed}") }
         if !diff.patch.is_empty() { kit.say(mut h, "muted small", "Select a line to comment.") }
-        kit.patch(mut h, "changes", diff.patch)
+        kit.patch(mut h, "changes", diff.patch, "changes.line")
     } else if kind == "log" {
         let commits = std.json.decode<Vec<wire.Commit>>(answer.text) catch { std.json.Bad { .. } => return unreadable_panel(move h, id) }
         kit.elem(mut h, "h3", [], "Commits")

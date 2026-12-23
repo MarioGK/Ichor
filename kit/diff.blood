@@ -28,7 +28,7 @@ priv struct DiffFile {
 }
 
 /// The changes of a patch. Each line has the id `file:side:line`, where comments can be attached.
-pub fn patch(mut h: http.HtmlBuf, control: str, patch: str) {
+pub fn patch(mut h: http.HtmlBuf, control: str, patch: str, line_control: str = "") {
     let files = read_patch(patch)
     if files.is_empty() {
         empty(mut h, "No changes", "There is nothing to compare.")
@@ -65,7 +65,7 @@ pub fn patch(mut h: http.HtmlBuf, control: str, patch: str) {
             if f.new.is_empty() && !f.old.is_empty() { elem(mut h, "span", [("class", "badge bad")], "deleted") }
             counts(mut h, f.added, f.removed)
             close(mut h, "summary")
-            file_body(mut h, f, path.replace(" ", "%20"))
+            file_body(mut h, f, path.replace(" ", "%20"), line_control)
             close(mut h, "details")
         }
     }
@@ -93,7 +93,7 @@ priv fn counts(mut h: http.HtmlBuf, added: u64, removed: u64) {
     elem(mut h, "span", [("class", "minus")], "−$removed")
 }
 
-priv fn file_body(mut h: http.HtmlBuf, f: DiffFile, id: str) {
+priv fn file_body(mut h: http.HtmlBuf, f: DiffFile, id: str, line_control: str = "") {
     div(mut h, "hunks")
     for note in 0..f.notes.len() { say(mut h, "diff-note", f.notes.get_cloned(note) ?? "") }
     let left = MAX_LINES
@@ -118,14 +118,14 @@ priv fn file_body(mut h: http.HtmlBuf, f: DiffFile, id: str) {
                 left -= if size > left { left } else { size }
                 // Context is written twice, once per column. The stacked view hides the old copy.
                 h.raw(if same { "<div class=\"chg same\"><div class=\"olds\">" } else { "<div class=\"chg\"><div class=\"olds\">" })
-                for i in at..mid { pair_line(mut h, hunk.lines, i, if same { to } else { mid + (i - at) }, to, id, "old") }
+                for i in at..mid { pair_line(mut h, hunk.lines, i, if same { to } else { mid + (i - at) }, to, id, "old", line_control) }
                 h.raw("</div><div class=\"news\">")
                 if same {
-                    for i in at..mid { pair_line(mut h, hunk.lines, i, to, to, id, "new") }
+                    for i in at..mid { pair_line(mut h, hunk.lines, i, to, to, id, "new", line_control) }
                 } else {
                     for i in mid..to {
                         let k2 = i - mid
-                        pair_line(mut h, hunk.lines, i, if at + k2 < mid { at + k2 } else { to }, to, id, "new")
+                        pair_line(mut h, hunk.lines, i, if at + k2 < mid { at + k2 } else { to }, to, id, "new", line_control)
                     }
                 }
                 h.raw("</div></div>")
@@ -142,11 +142,16 @@ priv fn sign_at(lines: Vec<DiffLine>, i: u64) -> u8 {
 }
 
 /// One line. `other` is the line it replaced or was replaced by, when that is below `to`.
-priv fn pair_line(mut h: http.HtmlBuf, lines: Vec<DiffLine>, i: u64, other: u64, to: u64, id: str, side: str) {
+priv fn pair_line(mut h: http.HtmlBuf, lines: Vec<DiffLine>, i: u64, other: u64, to: u64, id: str, side: str, line_control: str) {
     let .Some(l) = lines.get_view(i) else { return }
     h.raw(match l.sign { '+' => "<div class=\"dl add\"", '-' => "<div class=\"dl del\"", _ => "<div class=\"dl\"" })
     let number = if side == "old" { l.old } else { l.new }
     if !id.is_empty() && number > 0 {
+        if !line_control.is_empty() {
+            h.raw(" data-c=\"")
+            h.text(line_control)
+            h.raw("\"")
+        }
         h.raw(" id=\"")
         h.text(id)
         h.raw(":$side:$number\"")

@@ -1,7 +1,207 @@
-/// Projects, changes, files, the terminal, settings, signing in and out. This part has its own brain, agents and database, so it makes everything it needs.
+/// Projects, the worker's worktree and workspace preferences.
 namespace journey
 
 pub fn projects_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
-    b.step("A signed-in person opens Noe")?
+    b.step("Save workspace preferences")?
     b.enter(w)?
+    b.click_for("side.settings", .Text("Tidy hour"))?
+    b.look("settings")?
+    b.fill("settings.hour", "7")?
+    b.fill("settings.zone", "America/Sao_Paulo")?
+    b.click_for("settings.save", .Text("Settings saved."))?
+
+    b.step("Allow a person and remove them again")?
+    b.click_for("settings.people", .Text("journey@example.com · Owner"))?
+    b.fill("settings.email", "Reader@example.com")?
+    b.click_for("settings.add", .Text("reader@example.com"))?
+    b.look("people")?
+    b.click_for("settings.remove", .Gone("reader@example.com"))?
+    b.click_for("settings.secrets", .Text("Add secret"))?
+    b.look("project-secrets")?
+    b.click_for("settings.usage", .Text("Tokens in the last 30 days"))?
+    b.see("29 days ago")?
+    b.look("usage")?
+    b.click_for("settings.general", .Text("Tidy hour"))?
+    if b.value("settings.hour")? != "7" || b.value("settings.zone")? != "America/Sao_Paulo" {
+        fail Fault.Wrong("General settings did not survive a visit to Usage")
+    }
+
+    b.step("Add a local Git project and edit it")?
+    let repo = "${w.folder}/origin"
+    make_folder("$repo/docs")?
+    std.sys.write_text("$repo/docs/guide.md", "# River guide\n") catch { e => fail Fault.Wrong("cannot write the guide: $e") }
+    let _ = project_git(w, ["init", "-b", "main"])?
+    let _ = project_git(w, ["add", "docs/guide.md"])?
+    let _ = project_git(w, ["commit", "-m", "First guide"])?
+    b.click_for("project.list", .Text("Add project"))?
+    b.look("projects")?
+    b.fill("project.name", "Rivers")?
+    b.fill("project.url", repo)?
+    b.fill("project.base", "main")?
+    b.fill("project.setup", "test -f docs/guide.md")?
+    b.click_for("project.save", .Page("/p/pr_"))?
+    b.see("Rivers", ".bar")?
+    b.look("project")?
+    b.click_for("project.edit", .Text("Edit project"))?
+    b.look("edit-project")?
+    if b.value("project.url")? != repo || b.value("project.base")? != "main" || b.value("project.setup")? != "test -f docs/guide.md" {
+        fail Fault.Wrong("The project lost its Git or setup settings")
+    }
+    b.click_for("project.close", .Gone("Edit project"))?
+    b.click_for("project.edit", .Text("Edit project"))?
+    b.fill("project.name", "Waterways")?
+    b.click_for("project.save", .Text("Waterways"))?
+    b.click_for("project.list", .Text("Add project"))?
+    b.pick("project.open", "Waterways", .Page("/p/pr_"))?
+    b.see("Waterways", ".bar")?
+
+    // Logout invalidates the only session. Still exercise archive and logout without a model.
+    let model = try w.model(.Claude)
+    if model is .Ok(id) { project_work(mut b, w, id)? }
+    b.step("Archive the project and sign out")?
+    b.click_for("project.edit", .Text("Edit project"))?
+    b.click_and_answer("project.archive", true, .Text("Add project"))?
+    b.gone("Waterways", "project.open")?
+    b.gone("Waterways", "side.project")?
+    b.click_for("side.settings", .Text("Tidy hour"))?
+    b.allow_status(401)
+    b.click_for("settings.logout", .Text("Sign in with TerraScale"))?
+    b.look("sign-in")?
+    b.step("Show why sign-in needs an OAuth client")?
+    b.allow_status(503)
+    b.click_for("login.start", .Text("Signing in is not set up yet."))?
+    b.see("Add the OAuth client of TerraScale.")?
+    b.look("sign-in-unconfigured")?
+    if model is .Err(f) {
+        b.step("Work in a project with Claude")?
+        fail f.clone()
+    }
+}
+
+priv fn project_git(w: World, args: Vec<str>) -> str needs { Drive } fails { Fault } {
+    let c = std.sys.command("git")
+    c.cwd = "${w.folder}/origin"
+    c.env = .Some(bare_env(w.folder))
+    c.args = ["-c", "user.name=Journey", "-c", "user.email=journey@example.com"]
+    for a in args { c.args.push(a.clone()) }
+    let out = std.sys.Process.run_status(c) catch { e => fail Fault.Wrong("cannot start Git: $e") }
+    if !(out.status is .Code(0)) { fail Fault.Wrong("Git failed: ${out.stderr}") }
+    out.stdout.trim()
+}
+
+priv fn project_work(mut b: Browser, w: World, model: str) needs { Drive } fails { Fault } {
+    b.step("Choose Claude and start a project thread")?
+    b.click_for("side.settings", .Text("Tidy hour"))?
+    let key = "claude/$model"
+    b.choose("settings.model", key)?
+    b.click_for("settings.save", .Text("Settings saved."))?
+    b.click_for("settings.people", .Text("Who may sign in"))?
+    b.click_for("settings.general", .Text("Tidy hour"))?
+    if b.value("settings.model")? != key { fail Fault.Wrong("The default model was not saved") }
+    b.pick("side.project", "Waterways", .Page("/p/pr_"))?
+    b.choose("composer.model", key)?
+    if b.value("composer.model")? != key { fail Fault.Wrong("The composer has the wrong model") }
+    b.fill("composer.text", "Reply only with ready. Do not change files or use tools.")?
+    b.click_for("composer.send", .Page("/t/"))?
+    let thread = b.where()?.split("/t/")[1].clone()
+    let usual = b.patience_ms
+    b.patience_ms = 60_000
+    b.wait_for("Claude to finish", "document.querySelector('article.it') && !document.querySelector('[data-c=\"thread.stop\"]')")?
+    b.patience_ms = usual
+    b.look("project-thread")?
+
+    b.step("Run a command in the project terminal")?
+    b.click_for("terminal.panel", .Text("Open terminal"))?
+    b.look("terminal")?
+    b.click_for("terminal.open", .Text("Close terminal"))?
+    b.gone("Waiting for the server…", "terminal.keys")?
+    b.press("Shift+Tab")?
+    b.click_for("terminal.keys", .Gone("Waiting for the server…"))?
+    b.wait_for("the terminal to take keyboard input", "document.activeElement.matches('.screen')")?
+    let command = "cat docs/guide.md"
+    for i in 0..command.len() { b.press(command[i..i + 1])? }
+    b.press("Enter")?
+    b.see("River guide", "terminal.keys")?
+    b.look("terminal-output")?
+    b.click_for("terminal.close", .Gone("Close terminal"))?
+    b.click_for("threads.close", .Gone("Open terminal"))?
+
+    b.step("Browse, search and edit the guide")?
+    b.click_for("files.panel", .Page("panel=files"))?
+    b.see("docs", "files.open")?
+    b.look("project-files")?
+    b.pick("files.open", "docs", .Text("guide.md"))?
+    b.look("project-folder")?
+    b.pick("files.open", "guide.md", .Text("River guide"))?
+    b.see("# River guide", ".code")?
+    b.look("project-code")?
+    b.click_for("files.markdown", .Page("mode=markdown"))?
+    b.see("River guide", ".md")?
+    b.look("project-markdown")?
+    b.click_for("files.root", .Page("mode=list"))?
+    b.see("docs", "files.open")?
+    b.fill("files.search", "River")?
+    b.click_for("files.find", .Text("docs/guide.md:1"))?
+    b.look("file-search")?
+    b.pick("files.hit", "docs/guide.md:1", .Page("mode=read"))?
+    b.see("# River guide", ".code")?
+    b.click_for("files.edit", .Text("Save"))?
+    b.look("file-editor")?
+    b.fill("files.text", "# Canal routes\n")?
+    b.click_for("files.save", .Text("Saved."))?
+    b.click_for("files.code", .Page("mode=read"))?
+    b.see("# Canal routes", ".code")?
+    b.click_for("threads.close", .Gone("Markdown"))?
+
+    b.step("Review the changed line and send a comment")?
+    b.click_for("changes.open", .Text("Select a line to comment."))?
+    b.see("First guide", "#log")?
+    b.look("changes")?
+    b.pick("changes.file", "docs/guide.md", .Gone("Canal routes"))?
+    b.pick("changes.file", "docs/guide.md", .Text("Canal routes"))?
+    b.click("changes.split")?
+    b.wait_for("the split diff", "document.querySelector('#diff .patch.split')")?
+    b.look("split-diff")?
+    b.pick("changes.line", "Canal routes", .Text("docs/guide.md:new:1"))?
+    b.fill("changes.comment", "Keep this heading. Reply only OK without editing files.")?
+    b.look("line-comment")?
+    b.click_for("changes.send", .Text("Review comments"))?
+    b.see("docs/guide.md:new:1 · Keep this heading", ".mine")?
+    b.patience_ms = 60_000
+    b.wait_for("the review turn to finish", "!document.querySelector('[data-c=\"thread.stop\"]')")?
+    b.patience_ms = usual
+
+    b.step("Commit, push to the local origin and revert")?
+    b.see("Canal routes", "#diff")?
+    b.fill("changes.message", "Describe canal routes")?
+    b.click_for("changes.commit", .Text("Describe canal routes"))?
+    b.see("Describe canal routes", "#log")?
+    b.see("No changes", "#diff")?
+    b.click_for("changes.push", .Sends("/changes/$thread/push"))?
+    let branch = "refs/heads/noe/$thread"
+    let end = ticks() + b.patience_ms
+    while project_git(w, ["branch", "--list", "noe/$thread"])?.is_empty() {
+        if ticks() > end { fail Fault.Wrong("Push did not create $branch in the local origin") }
+        nap(100)
+    }
+    if project_git(w, ["show", "$branch:docs/guide.md"])? != "# Canal routes" {
+        fail Fault.Wrong("The pushed guide has the wrong contents")
+    }
+    b.see(project_git(w, ["rev-parse", branch.clone()])?, "#action")?
+    b.click_and_answer("changes.revert", true, .Text("Revert \"Describe canal routes\""))?
+    b.click_for("threads.close", .Gone("Send comments"))?
+    b.click_for("files.panel", .Page("panel=files"))?
+    b.pick("files.open", "docs", .Text("guide.md"))?
+    b.pick("files.open", "guide.md", .Text("River guide"))?
+    b.see("# River guide", ".code")?
+    b.click_for("threads.close", .Gone("Markdown"))?
+    b.click_for("thread.menu", .Text("Settle"))?
+    b.look("project-thread-menu")?
+    b.click_for("thread.settle", .Sends("/t/$thread/settle"))?
+    b.wait_for("the thread to be settled", "document.querySelector('[data-c=\"thread.settle\"]').textContent.includes('Open again')")?
+    b.click_for("side.settings", .Text("Tidy hour"))?
+    b.click_for("settings.usage", .Text("Tokens in the last 30 days"))?
+    b.see("Waterways", ".wrap")?
+    b.see(model, ".wrap")?
+    b.pick("side.project", "Waterways", .Page("/p/pr_"))?
 }
