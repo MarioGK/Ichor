@@ -1,5 +1,5 @@
 /* Pictures of bots, suggested bots and the comparison of a fork with its original. */
-.picture { display: inline-grid; place-items: center; flex: none; width: 26px; height: 26px; border-radius: 8px; color: #0a0a0a; font-size: 12px; font-weight: 650; line-height: 1; overflow: hidden; white-space: nowrap; }
+.bot-picture { display: inline-grid; place-items: center; flex: none; width: 26px; height: 26px; border-radius: 8px; color: #0a0a0a; font-size: 12px; font-weight: 650; line-height: 1; overflow: hidden; white-space: nowrap; }
 .bar .face { order: -1; display: inline-flex; }
 .bar .open-side { order: -2; }
 .p-gray { background: #b4b4b4; } .p-red { background: #ff8f88; } .p-orange { background: #ffab66; }
