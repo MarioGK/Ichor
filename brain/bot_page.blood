@@ -61,7 +61,7 @@ pub fn World.bot_page(w: World, q: Req) -> Option<Page> needs { std.sys.Clock } 
     }
     kit.end(mut h)
     kit.end(mut h)
-    if tab == "Agents" && q.at(3).is_empty() {
+    if tab == "Agents" {
         kit.dialog(mut h, "new-agent", "New agent")
         kit.form_open(mut h, "agent-new", "/b/${b.id}/agents/new")
         w.inputs(mut h, "agent-new", AgentForm {})

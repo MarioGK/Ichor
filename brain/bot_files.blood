@@ -4,7 +4,7 @@ namespace brain
 
 /// The path after `/b/<id>/<word>/`. Browsers encode what is special in an address.
 pub fn Req.file_path(q: Req) -> str { q.path_from(3) }
-priv fn Req.path_from(q: Req, first: u64) -> str {
+pub fn Req.path_from(q: Req, first: u64) -> str {
     let out = ""
     for i in first..std.num.max(first, q.path.len()) {
         if !out.is_empty() { out.push("/") }
@@ -33,12 +33,23 @@ priv fn encoded(text: str) -> str {
 /// Draws the page for Files, History or Compare, and returns the topic to listen to.
 pub fn World.bot_files_page(w: World, mut h: http.HtmlBuf, q: Req, b: Bot) -> str needs { std.sys.Clock } {
     let path = q.file_path()
-    let kind = match q.at(2) { "files" => "bot-files", "edit" => "bot-edit", "history" => if path.is_empty() { "bot-history" } else { "bot-commit" }, _ => "bot-compare" }
+    if q.at(2) == "edit" {
+        // Each window has a number of its own, so that nothing for another window touches the text in this one.
+        let view = "${now()}"
+        kit.open(mut h, "form", [
+            ("class", "stack"), ("data-init", "@post('${file_url(b.id, "look/edit/$view", path)}')"),
+            ("data-on:submit__prevent", "@post('${file_url(b.id, "save/$view", path)}', {contentType: 'form'})"),
+        ])
+        h.raw("<div id=\"edit-note\" class=\"bot-note\" role=\"status\"></div>")
+        draw_editor(mut h, b, path, .None)
+        kit.close(mut h, "form")
+        return "bot-edit:${b.id}:$view:${encoded(path)}"
+    }
+    let kind = match q.at(2) { "files" => "bot-files", "history" => if path.is_empty() { "bot-history" } else { "bot-commit" }, _ => "bot-compare" }
     // The path is in the address of the question too, encoded, because it could hold anything.
     let look = file_url(b.id, "look/${q.at(2)}", path)
     kit.open(mut h, "div", [("data-init", "@post('$look')")])
-    if kind == "bot-edit" { draw_editor(mut h, b, path, .None) }
-    else if w.draw_files_part(kind, b, path) is .Some(d) { h.safe(d.html) }
+    if w.draw_files_part(kind, b, path) is .Some(d) { h.safe(d.html) }
     kit.end(mut h)
     if path.is_empty() { "$kind:${b.id}" } else { "$kind:${b.id}:${encoded(path)}" }
 }
@@ -54,9 +65,15 @@ pub fn World.bot_look(mut w: World, q: Req, b: Bot) needs { std.sys.Clock, std.s
             if !path.is_empty() { w.look(b.host, home_place(b), .Read { path: path.clone() }, "bot-file:$end") }
         }
         "edit" => {
-            // Never offer an old copy for editing.
-            let _ = w.seen.remove("bot-edit:$end")
-            w.look(b.host, home_place(b), .Read { path: path.clone() }, "bot-edit:$end")
+            // The copies of windows that opened earlier would pile up.
+            let old = now() - 60_000
+            for key in w.seen.keys() {
+                if !key.starts_with("bot-edit:") && !key.starts_with("bot-save:") { continue }
+                let done = match w.seen.get_view(key) { .Some(a) => a.at < old, .None => false }
+                if done { let _ = w.seen.remove(key) }
+            }
+            let file = q.path_from(5)
+            w.look(b.host, home_place(b), .Read { path: file.clone() }, "bot-edit:${b.id}:${q.at(4)}:$file")
         }
         "history" => {
             if path.is_empty() { w.look(b.host, home_place(b), .Log {}, "bot-history:$end") }
@@ -77,8 +94,21 @@ pub fn World.draw_files_part(w: World, kind: str, b: Bot, path: str) -> Option<D
             kit.end(mut h)
             .Some(Drawn { topic: "bot-files:$end", html: h.finish() })
         }
+        // Both of these are for one window, and `path` starts with its number.
         "bot-edit" => {
-            draw_editor(mut h, b, path, w.seen.get_cloned("bot-edit:$end"))
+            let a = w.seen.get_cloned("bot-edit:$end")?
+            let (_, file) = split_part(path)
+            draw_editor(mut h, b, file, .Some(a))
+            .Some(Drawn { topic: "bot-edit:$end", html: h.finish() })
+        }
+        "bot-save" => {
+            let a = w.seen.get_cloned("bot-save:$end")?
+            let (_, file) = split_part(path)
+            kit.open(mut h, "div", [("id", "edit-note"), ("class", "bot-note"), ("role", "status")])
+            // The window only leaves the editor once the text is safe.
+            if a.error.is_empty() { kit.elem(mut h, "i", [("data-init", "location.assign(${std.json.encode(file_url(b.id, "files", file))})")], "") }
+            else { kit.elem(mut h, "span", [("class", "bad")], "$file was not saved. ${a.error}") }
+            kit.end(mut h)
             .Some(Drawn { topic: "bot-edit:$end", html: h.finish() })
         }
         "bot-history" => {
@@ -199,9 +229,10 @@ priv fn draw_file(mut h: http.HtmlBuf, b: Bot, path: str, text: str) {
 
 priv fn draw_editor(mut h: http.HtmlBuf, b: Bot, path: str, seen: Option<Answer>) {
     if start(mut h, seen) is .Some(text) {
-        // The same text again leaves the form alone, because somebody may be typing. Other text has another id and
-        // replaces the form, so that an old copy is never edited.
-        kit.open(mut h, "form", [("class", "stack"), ("id", "file-${sha256(text)[0..16]}"), ("data-ignore-morph", ""), ("data-on:submit__prevent", "@post('${file_url(b.id, "save", path)}', {contentType: 'form'})")])
+        // Somebody may be typing, so a second drawing leaves this alone.
+        kit.open(mut h, "div", [("class", "stack"), ("id", "editor"), ("data-ignore-morph", "")])
+        // Saving compares this with the file, so that a change of the bot is never overwritten.
+        hidden(mut h, "was", sha256(text))
         kit.div(mut h, "line")
         crumbs(mut h, b, path)
         kit.button(mut h, "files.cancel", "Cancel", "", .Ghost, .Go(file_url(b.id, "files", path)))
@@ -212,7 +243,7 @@ priv fn draw_editor(mut h: http.HtmlBuf, b: Bot, path: str, seen: Option<Answer>
         h.raw("\n")
         h.text(text)
         kit.close(mut h, "textarea")
-        kit.close(mut h, "form")
+        kit.end(mut h)
     }
     kit.end(mut h)
 }
@@ -220,7 +251,7 @@ priv fn draw_editor(mut h: http.HtmlBuf, b: Bot, path: str, seen: Option<Answer>
 priv fn World.draw_history(w: World, mut h: http.HtmlBuf, b: Bot, seen: Option<Answer>) needs { std.sys.Clock } {
     if start(mut h, seen) is .Some(text) {
         let commits = std.json.decode<Vec<wire.Commit>>(text) ?? []
-        kit.div(mut h, "list")
+        kit.div(mut h, "list history")
         for c in commits {
             kit.div(mut h, "")
             kit.elem(mut h, "a", [("class", "grow name"), ("href", "/b/${b.id}/history/${c.id}"), ("data-c", "history.commit")], c.title)

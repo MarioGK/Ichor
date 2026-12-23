@@ -89,7 +89,7 @@
 .patch:not(.split) .chg.same > .olds { display: none; }
 .dl { display: grid; grid-template-columns: 44px 44px 1fr; scroll-margin: 40px; }
 .dl:target { box-shadow: inset 2px 0 0 var(--ask); }
-.dl > i { font-style: normal; text-align: right; padding-right: 8px; color: #5c5c5c; user-select: none; }
+.dl > i { font-style: normal; text-align: right; padding-right: 8px; color: var(--faint); user-select: none; }
 .dl > code { font: inherit; white-space: pre; tab-size: 4; padding: 0 12px 0 20px; position: relative; }
 .dl.add { background: rgb(62 207 142 / .11); }
 .dl.del { background: rgb(247 101 95 / .11); }
