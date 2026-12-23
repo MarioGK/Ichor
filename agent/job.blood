@@ -12,10 +12,15 @@ pub struct Job {
     pub images: Vec<str> = [],
     /// Command that starts the MCP server with the tools of Noe over stdin and stdout.
     pub tools: Vec<str> = [],
+    /// Folder with the skills of the turn in `skill_place(provider)`, outside of every repository. Empty without any.
+    pub skills: str = "",
+    /// Where requests to models go when the turn uses the accounts of Noe, and the folder of Antigravity for them.
+    pub models: str = "",
+    pub google: str = "",
 }
 
-/// What reaches a turn while it runs.
-pub enum Note { Steer(str), Stop }
+/// What reaches a turn while it runs. `order` is answered when the model has the text.
+pub enum Note { Steer { order: str, text: str }, Stop }
 
 /// Where a turn reports what happens. `say` numbers the event and keeps it until the brain has it. `show` may be lost
 /// and is limited to a few per second for each item.

@@ -1,0 +1,447 @@
+/// Rules: when an event of this kind arrives, start this. Events for the same thing that arrive together become one
+/// message. Only authors who are allowed can start work, because everybody can open an issue in a public repository.
+namespace brain
+
+/// A rule waits this long after the last event for more of them, and this long at most.
+priv const TOGETHER_MS: u64 = 5_000
+priv const TOGETHER_MOST_MS: u64 = 30_000
+/// Events that one message shows.
+priv const TOGETHER_MOST: u64 = 20
+
+@derive(std.Json, store.Doc)
+@store.Doc(name: "rules")
+pub struct Rule {
+    pub id: str,
+    pub workspace: str = "",
+    pub name: str = "",
+    pub paused: bool = false,
+    /// The webhook it listens to. Empty listens to all of its workspace.
+    pub hook: str = "",
+    /// One of `EVENT_NAMES`.
+    pub event: str = "",
+    // The conditions. An empty one is always true.
+    pub repo: str = "",
+    pub branch: str = "",
+    pub label: str = "",
+    pub text: str = "",
+    pub result: str = "",
+    /// `members`, `named` or `anybody`. The people in `names` are allowed in each case.
+    pub who: str = "members",
+    pub names: Vec<str> = [],
+    /// `bot`, `routine`, `mission` or `wake`.
+    pub action: str = "bot",
+    pub bot: str = "",
+    pub routine: str = "",
+    pub project: str = "",
+    /// What to do with the event.
+    pub instructions: str = "",
+    /// Every issue or pull request has its own conversation with the bot.
+    pub apart: bool = false,
+    pub threads: Vec<RuleThread> = [],
+    /// Starts in an hour. It ends the circle when a bot causes the events that start it.
+    pub limit: u64 = 10,
+    pub fired: Vec<u64> = [],
+    /// Events that wait for more of them.
+    pub bunches: Vec<Bunch> = [],
+    pub created: u64 = 0,
+}
+@derive(std.Json, std.Eq)
+pub struct RuleThread { pub subject: str = "", pub thread: str = "" }
+@derive(std.Json, std.Eq)
+pub struct Bunch { pub subject: str = "", pub deliveries: Vec<str> = [], pub first: u64 = 0, pub due: u64 = 0 }
+
+/// `owner/name`, `owner/*` or a part with `*` at its end. Upper and lower case are the same.
+priv fn fits_name(want: str, have: str) -> bool {
+    if want.trim().is_empty() { return true }
+    let a = std.text.lower(want.trim())
+    let b = std.text.lower(have)
+    if a.ends_with("*") { b.starts_with(a[0..a.len() - 1].clone()) } else { a == b }
+}
+
+/// A result fits its own word, and `failure` fits everything that went wrong.
+pub fn is_failure(result: str) -> bool {
+    match result { "failure" | "failed" | "error" | "timed_out" | "startup_failure" => true, _ => false }
+}
+
+/// Whether the event is one that the rule waits for. Who did it is another question.
+priv fn rule_fits(r: Rule, k: Hook, e: HookEvent) -> bool {
+    if r.paused || r.workspace != k.workspace || r.event != e.name { return false }
+    if !r.hook.is_empty() && r.hook != k.id { return false }
+    if !fits_name(r.repo, e.repo) { return false }
+    if !r.branch.is_empty() && !fits_name(r.branch, e.branch) && !fits_name(r.branch, e.base) { return false }
+    if !r.label.is_empty() {
+        let want = std.text.lower(r.label)
+        // When a label was added, it has to be this one and not one that was there before.
+        let has_it = if e.name.ends_with(".labeled") { std.text.lower(e.label) == want } else { e.labels.any({ l => std.text.lower(l) == want }) }
+        if !has_it { return false }
+    }
+    if !r.text.is_empty() && !std.text.lower("${e.title}\n${e.text}").contains(std.text.lower(r.text)) { return false }
+    if r.result.is_empty() || r.result == e.result { return true }
+    r.result == "failure" && is_failure(e.result)
+}
+
+/// Whether this author may start work with the rule.
+priv fn rule_allows(r: Rule, e: HookEvent) -> bool {
+    if r.who == "anybody" { return true }
+    let who = std.text.lower(e.author)
+    if !who.is_empty() && r.names.any({ n => std.text.lower(n) == who }) { return true }
+    r.who == "members" && e.member
+}
+
+/// Gives a delivery to every rule. A rule that takes it waits a moment for more.
+pub fn World.apply_rules(mut w: World, k: Hook, d: Delivery) needs { Change } {
+    if !w.is_open(k.workspace) { return }
+    let at = now()
+    let subject = event_subject(k, d.event)
+    for r in w.rules.rows.values() {
+        if !rule_fits(r, k, d.event) { continue }
+        if !rule_allows(r, d.event) {
+            w.rule_said(d.id, r.id, "${if d.event.author.is_empty() { "The author" } else { d.event.author }} may not start this rule", "", false)
+            continue
+        }
+        let _ = w.rules.edit(r.id, { mut x =>
+            let joined = false
+            for b in mut x.bunches {
+                if b.subject != subject { continue }
+                joined = true
+                if !b.deliveries.contains(d.id) { b.deliveries.push(d.id.clone()) }
+                b.due = std.num.min(at + TOGETHER_MS, b.first + TOGETHER_MOST_MS)
+            }
+            if !joined { x.bunches.push(Bunch { subject: subject.clone(), deliveries: [d.id.clone()], first: at, due: at + TOGETHER_MS }) }
+        })
+        w.rule_said(d.id, r.id, "Starts in a moment", "", true)
+    }
+}
+
+/// Writes into the log what a rule did with a delivery.
+priv fn World.rule_said(mut w: World, delivery: str, rule: str, text: str, link: str, good: bool) needs { store.Db } {
+    let .Some(d) = w.deliveries.rows.get_cloned(delivery) else { return }
+    d.outcomes = d.outcomes.filter({ o => o.rule != rule })
+    d.outcomes.push(HookOutcome { rule: rule.clone(), text: text.clone(), link: link.clone(), good })
+    w.deliveries.put(move d)
+    let workspace = match w.rules.find(rule) { .Some(r) => r.workspace.clone(), .None => "" }
+    w.touch("events-log:$workspace")
+    w.touch("events-rules:$workspace")
+}
+
+/// Starts what has waited long enough. Runs every second.
+pub fn World.fire_rules(mut w: World) needs { Change } {
+    let at = now()
+    let ready: Vec<(str, Bunch)> = []
+    w.rules.rows.for_each({ id, r => for b in r.bunches { if b.due <= at { ready.push((id.clone(), b.clone())) } } })
+    for x in ready {
+        let .Some(r) = w.rules.rows.get_cloned(x.0) else { continue }
+        r.bunches = r.bunches.filter({ b => b.subject != x.1.subject || b.due > at })
+        r.fired = r.fired.filter({ t => t + 3_600_000 > at })
+        w.rules.put(r.clone())
+        if r.paused {
+            for d in x.1.deliveries { w.rule_said(d, r.id, "The rule was paused before it started", "", false) }
+            continue
+        }
+        if r.fired.len() >= r.limit {
+            for d in x.1.deliveries { w.rule_said(d, r.id, "Not started: the limit of ${r.limit} in an hour is reached", "", false) }
+            continue
+        }
+        let _ = w.rules.edit(r.id, { mut y => y.fired.push(at) })
+        let done = w.fire_rule(r, x.1)
+        for d in x.1.deliveries { w.rule_said(d, r.id, done.text, done.link, done.good) }
+    }
+}
+
+/// The events of a bunch as one text from outside.
+priv fn World.bunch_text(w: World, b: Bunch) -> str {
+    let parts: Vec<str> = []
+    // The last ones say how things are now.
+    let from = if b.deliveries.len() > TOGETHER_MOST { b.deliveries.len() - TOGETHER_MOST } else { 0 }
+    for i in from..b.deliveries.len() { if w.deliveries.find(b.deliveries[i]) is .Some(d) { parts.push(event_text(d.event)) } }
+    let s = std.text.join(parts, "\n\n---\n\n")
+    if from > 0 { s = "$from earlier events are left out.\n\n$s" }
+    outside(short(s, 24_000))
+}
+
+priv fn not_started(text: str) -> HookOutcome { HookOutcome { text: text.clone() } }
+
+priv fn World.fire_rule(mut w: World, r: Rule, b: Bunch) -> HookOutcome needs { Change } {
+    let info = w.bunch_text(b)
+    // The name of a branch comes from outside, so it stays out of the title.
+    let about = b.subject.split("@").get_cloned(0) ?? ""
+    if w.hooks.find(b.subject) is .Some(k) { about = k.name.clone() }
+    let title = "${r.name}: $about"
+    match r.action {
+        "wake" => {
+            let n = w.watches_of_rule(r.id, info)
+            HookOutcome { text: if n == 0 { "Nobody waits for this rule now" } else { "Woke $n that waited for it" }, good: n > 0 }
+        }
+        "routine" => {
+            let .Some(x) = w.routines.rows.get_cloned(r.routine) else { return not_started("Its routine is gone") }
+            let why = w.retired(x)
+            if !why.is_empty() { return not_started(why) }
+            if x.paused { return not_started("Its routine is paused") }
+            let more = if r.instructions.is_empty() { info } else { "${r.instructions}\n\n$info" }
+            let thread = w.start_routine(x.id, "event", more)
+            HookOutcome { text: if thread.is_empty() { "${x.name} looks first whether there is work" } else { "Started ${x.name}" }, link: if thread.is_empty() { "/routines/${x.id}" } else { "/t/$thread" }, good: true }
+        }
+        "mission" => {
+            if !r.bot.is_empty() { if w.bots.find(r.bot) is .Some(o) { if o.archived { return not_started("${o.name} is archived") } } else { return not_started("Its bot is gone") } }
+            let id = w.start_mission("noe", NewMission { goal: "$title\n\n${r.instructions}\n\n$info", workspace: r.workspace.clone(), bot: r.bot.clone(), project: r.project.clone() })
+            HookOutcome { text: "Started a mission", link: "/m/$id", good: true }
+        }
+        _ => {
+            let .Some(o) = w.bots.rows.get_cloned(r.bot) else { return not_started("Its bot is gone") }
+            if o.archived { return not_started("${o.name} is archived") }
+            let thread = if r.apart { w.rule_thread(r, b.subject, title) } else { w.main_thread(r.bot) }
+            w.say(thread, .Noe, "", "**$title**\n\n${r.instructions}\n\n$info", [])
+            HookOutcome { text: "Wrote to ${o.name}", link: "/t/$thread", good: true }
+        }
+    }
+}
+
+/// The conversation about one issue or pull request.
+priv fn World.rule_thread(mut w: World, r: Rule, subject: str, title: str) -> str needs { Change } {
+    for t in r.threads { if t.subject == subject && w.threads.has(t.thread) { return t.thread.clone() } }
+    let id = w.create_thread(NewThread { title: short(title, 80), bot: r.bot.clone() })
+    let kept = r.threads.filter({ t => t.subject != subject })
+    kept.push(RuleThread { subject: subject.clone(), thread: id.clone() })
+    // Old issues begin a new conversation.
+    let from = if kept.len() > 100 { kept.len() - 100 } else { 0 }
+    let _ = w.rules.edit(r.id, { mut x => x.threads = kept.slice(from, kept.len()) })
+    id
+}
+
+/// Why a rule cannot be kept, or nothing.
+pub fn World.rule_problem(w: World, r: Rule) -> str {
+    if r.name.trim().is_empty() { return "Give the rule a name." }
+    if !EVENT_NAMES.any({ n => n.0 == r.event }) { return "Choose an event." }
+    if !r.hook.is_empty() { if w.hooks.find(r.hook) is .Some(k) { if k.workspace != r.workspace { return "There is no webhook like that." } } else { return "There is no webhook like that." } }
+    if !r.repo.is_empty() && !r.repo.contains("/") { return "Write the repository as owner/name, or owner/* for all of them." }
+    if r.who != "members" && r.who != "named" && r.who != "anybody" { return "Say who can start it." }
+    if r.who == "named" && r.names.is_empty() { return "Write down who can start it." }
+    if r.limit == 0 || r.limit > 1000 { return "The limit is a number from 1 to 1000." }
+    if r.instructions.len() > 20_000 { return "The instructions are too long." }
+    match r.action {
+        "bot" => {
+            if w.workspace_of_bot(r.bot) != .Some(r.workspace.clone()) { return "There is no bot like that." }
+            if r.instructions.trim().is_empty() { return "Say what the bot should do with it." }
+        }
+        "routine" => if !w.routines.rows.values().any({ x => x.id == r.routine && x.workspace == r.workspace }) { return "There is no routine like that." }
+        "mission" => {
+            if !r.bot.is_empty() && w.workspace_of_bot(r.bot) != .Some(r.workspace.clone()) { return "There is no bot like that." }
+            if !r.project.is_empty() && !w.projects.rows.values().any({ x => x.id == r.project && x.workspace == r.workspace }) { return "There is no project like that." }
+            if r.instructions.trim().is_empty() { return "Say what the mission should reach." }
+        }
+        "wake" => ()
+        _ => return "Choose what it starts."
+    }
+    ""
+}
+
+/// "Issue opened in owner/name with the label bug" for lists.
+pub fn World.rule_when(w: World, r: Rule) -> str {
+    let s = event_word(r.event)
+    if !r.repo.is_empty() { s.push(" in ${r.repo}") }
+    if !r.branch.is_empty() { s.push(", branch ${r.branch}") }
+    if !r.label.is_empty() { s.push(", label ${r.label}") }
+    if !r.text.is_empty() { s.push(", with the text \"${r.text}\"") }
+    if !r.result.is_empty() { s.push(", result ${r.result}") }
+    if w.hooks.find(r.hook) is .Some(k) { s.push(", from ${k.name}") }
+    s.push(match r.who {
+        "anybody" => ". Anybody can start it."
+        "named" => ". Only ${std.text.join(r.names, ", ")} can start it."
+        _ => if r.names.is_empty() { ". The owner and members can start it." } else { ". The owner, members and ${std.text.join(r.names, ", ")} can start it." }
+    })
+    s
+}
+
+pub fn World.rule_then(w: World, r: Rule) -> str {
+    match r.action {
+        "wake" => "Wakes who waits for it"
+        "routine" => match w.routines.find(r.routine) { .Some(x) => "Starts the routine ${x.name}", .None => "Its routine is gone" }
+        "mission" => {
+            if w.bots.find(r.bot) is .Some(b) { return "Starts a mission of ${b.name}" }
+            if w.projects.find(r.project) is .Some(p) { return "Starts a mission in ${p.name}" }
+            "Starts a mission"
+        }
+        _ => match w.bots.find(r.bot) { .Some(b) => "Writes to ${b.name}", .None => "Its bot is gone" }
+    }
+}
+
+// --- Tools for bots ---
+
+@derive(std.Json, kit.Args)
+@kit.Args(tool: "create_rule", about: "Makes a rule: when an event such as a GitHub issue, a failed check or a webhook arrives, Noe writes to you, starts one of your routines or starts a mission. Nothing runs until then. Only people of the repository can start it.")
+pub struct CreateRule {
+    @kit.Args(about: "A short name", required: true) pub name: str = "",
+    @kit.Args(about: "What has to happen", choices: "issue.opened|issue.labeled|issue.closed|comment.written|pull_request.opened|pull_request.updated|pull_request.labeled|pull_request.merged|pull_request.closed|review.given|push|workflow.finished|check.finished|webhook", required: true) pub event: str = "",
+    @kit.Args(about: "What to do with the event. You do not remember this conversation then, so say all of it.") pub instructions: str = "",
+    @kit.Args(about: "What it starts: a message to you, a mission that you lead, one of your routines, or only wake what waits for the rule", choices: "message|mission|routine|wake") pub start: str = "",
+    @kit.Args(about: "Id of the routine, when it starts one") pub routine: str = "",
+    @kit.Args(about: "Name of the webhook. Left out, all of them") pub webhook: str = "",
+    @kit.Args(about: "Only this repository, as owner/name or owner/*") pub repository: str = "",
+    @kit.Args(about: "Only this branch") pub branch: str = "",
+    @kit.Args(about: "Only with this label") pub label: str = "",
+    @kit.Args(about: "Only when the title or text contains this") pub contains: str = "",
+    @kit.Args(about: "Only this result, such as failure, success, approved or changes_requested") pub result: str = "",
+    @kit.Args(about: "One conversation for each issue or pull request instead of your main one") pub own_conversation: bool = false,
+}
+
+@derive(std.Json, kit.Args)
+@kit.Args(tool: "change_rule", about: "Changes one of your rules. Only what you give changes. Write none to take a condition away.")
+pub struct ChangeRule {
+    @kit.Args(about: "The id from list_rules", required: true) pub id: str = "",
+    pub name: str = "",
+    @kit.Args(about: "New instructions") pub instructions: str = "",
+    @kit.Args(about: "owner/name, owner/* or none") pub repository: str = "",
+    pub branch: str = "",
+    pub label: str = "",
+    @kit.Args(about: "A text in the title or body, or none") pub contains: str = "",
+    pub result: str = "",
+    @kit.Args(about: "Pause it or let it work again", choices: "yes|no") pub paused: str = "",
+}
+
+@derive(std.Json, kit.Args)
+@kit.Args(tool: "list_rules", about: "Lists your rules with their ids, and the webhooks that events can come from.")
+pub struct ListRules { @kit.Args(about: "Only names that contain this") pub contains: str = "" }
+
+@derive(std.Json, kit.Args)
+@kit.Args(tool: "delete_rule", about: "Deletes one of your rules.")
+pub struct DeleteRule { @kit.Args(about: "The id from list_rules", required: true) pub id: str = "" }
+
+@derive(std.Json, kit.Args)
+@kit.Args(tool: "read_events", about: "Shows the last events that arrived and what your rules did with them. Use it when a rule did not start.")
+pub struct ReadEvents {
+    @kit.Args(about: "Only events that contain this, such as a repository") pub contains: str = "",
+    @kit.Args(about: "How many, 10 when left out, at most 30") pub count: u64 = 10,
+}
+
+pub fn World.rule_tool(mut w: World, by: Caller, name: str, args: str) -> Option<Result<str, str>> needs { Change } {
+    let done: Result<str, str> = match name {
+        "create_rule" => match read_args<CreateRule>(args) { .Ok(a) => w.create_rule(by, a), .Err(e) => .Err(e.clone()) }
+        "change_rule" => match read_args<ChangeRule>(args) { .Ok(a) => w.change_rule(by, a), .Err(e) => .Err(e.clone()) }
+        "list_rules" => match read_args<ListRules>(args) { .Ok(a) => .Ok(w.rules_as_text(by, a)), .Err(e) => .Err(e.clone()) }
+        "delete_rule" => match read_args<DeleteRule>(args) { .Ok(a) => w.delete_rule(by, a), .Err(e) => .Err(e.clone()) }
+        "read_events" => match read_args<ReadEvents>(args) { .Ok(a) => .Ok(w.events_as_text(by, a)), .Err(e) => .Err(e.clone()) }
+        _ => return .None
+    }
+    .Some(done)
+}
+
+pub fn World.hook_named(w: World, workspace: str, name: str) -> Option<Hook> {
+    let key = std.text.lower(name.trim())
+    for k in w.hooks.rows.values() { if k.workspace == workspace && (k.id == key || std.text.lower(k.name) == key) { return .Some(k.clone()) } }
+    .None
+}
+
+pub fn World.rule_named(w: World, workspace: str, name: str) -> Option<Rule> {
+    let key = std.text.lower(name.trim())
+    for r in w.rules.rows.values() { if r.workspace == workspace && (r.id == key || std.text.lower(r.name) == key) { return .Some(r.clone()) } }
+    .None
+}
+
+/// A rule that a bot makes belongs to it. Only a person can let strangers start one.
+priv fn World.create_rule(mut w: World, by: Caller, a: CreateRule) -> Result<str, str> needs { Change } {
+    let bot = by.thread.bot.clone()
+    let r = Rule {
+        id: new_id("ru"), workspace: by.thread.workspace.clone(), name: short(one_line(a.name.trim()), 80), event: a.event.clone(),
+        repo: a.repository.trim(), branch: a.branch.trim(), label: a.label.trim(), text: a.contains.trim(), result: std.text.lower(a.result.trim()),
+        action: match a.start { "" | "message" => "bot", other => other.clone() }, bot: bot.clone(), instructions: a.instructions.trim(),
+        apart: a.own_conversation, created: now(),
+    }
+    if !a.webhook.trim().is_empty() {
+        let .Some(k) = w.hook_named(r.workspace, a.webhook) else { return .Err("There is no webhook ${a.webhook}. list_rules shows them.") }
+        r.hook = k.id.clone()
+    }
+    if r.action == "routine" {
+        let .Some(x) = w.routines.rows.get_cloned(a.routine.trim()) else { return .Err("There is no routine ${a.routine}. Use list_routines.") }
+        if x.bot != bot { return .Err("That routine belongs to somebody else.") }
+        r.routine = x.id.clone()
+    }
+    let problem = w.rule_problem(r)
+    if !problem.is_empty() { return .Err(problem) }
+    let id = r.id.clone()
+    let said = w.rule_when(r)
+    let none = w.hooks.rows.values().all({ k => k.workspace != by.thread.workspace })
+    w.touch("events-rules:${r.workspace}")
+    w.rules.put(move r)
+    .Ok("Created rule $id. $said${if none { " There is no webhook yet, so nothing arrives. A person has to add one at [Settings, Events](/settings/events)." } else { "" }}")
+}
+
+priv fn World.own_rule(w: World, by: Caller, id: str) -> Result<Rule, str> {
+    let .Some(r) = w.rules.rows.get_cloned(id.trim()) else { return .Err("There is no rule $id. Use list_rules.") }
+    if r.bot != by.thread.bot { return .Err("That rule belongs to somebody else.") }
+    .Ok(r)
+}
+
+/// The new text of a condition: the old one when nothing was given, and nothing for the word none.
+pub fn condition(old: str, given: str) -> str {
+    if given.trim().is_empty() { return old.clone() }
+    if std.text.lower(given.trim()) == "none" { "" } else { given.trim() }
+}
+
+priv fn World.change_rule(mut w: World, by: Caller, a: ChangeRule) -> Result<str, str> needs { Change } {
+    let r = w.own_rule(by, a.id)?
+    if !a.name.trim().is_empty() { r.name = short(one_line(a.name.trim()), 80) }
+    if !a.instructions.trim().is_empty() { r.instructions = a.instructions.trim() }
+    r.repo = condition(r.repo, a.repository)
+    r.branch = condition(r.branch, a.branch)
+    r.label = condition(r.label, a.label)
+    r.text = condition(r.text, a.contains)
+    r.result = std.text.lower(condition(r.result, a.result))
+    if a.paused == "yes" { r.paused = true }
+    if a.paused == "no" { r.paused = false }
+    let problem = w.rule_problem(r)
+    if !problem.is_empty() { return .Err(problem) }
+    let said = "Changed. ${w.rule_when(r)}${if r.paused { " It is paused." } else { "" }}"
+    w.touch("events-rules:${r.workspace}")
+    w.rules.put(move r)
+    .Ok(said)
+}
+
+priv fn World.delete_rule(mut w: World, by: Caller, a: DeleteRule) -> Result<str, str> needs { Change } {
+    let r = w.own_rule(by, a.id)?
+    w.rules.drop(r.id)
+    w.touch("events-rules:${r.workspace}")
+    .Ok("Deleted ${r.name}.")
+}
+
+priv fn World.rules_as_text(w: World, by: Caller, a: ListRules) -> str {
+    let s = ""
+    for r in w.rules.rows.values() {
+        if r.bot != by.thread.bot || !std.text.lower(r.name).contains(std.text.lower(a.contains)) { continue }
+        s.push("${r.id}: ${r.name}${if r.paused { " (paused)" } else { "" }}. ${w.rule_when(r)} ${w.rule_then(r)}.\nInstructions: ${r.instructions}\n\n")
+    }
+    if s.is_empty() { s = "You have no rules.\n\n" }
+    let names: Vec<str> = []
+    for k in w.hooks.rows.values() { if k.workspace == by.thread.workspace { names.push("${k.name}${if k.repos.is_empty() { "" } else { " (${std.text.join(k.repos, ", ")})" }}") } }
+    "${s}Webhooks: ${if names.is_empty() { "none. A person adds them at [Settings, Events](/settings/events)." } else { std.text.join(names, "; ") }}"
+}
+
+priv fn World.events_as_text(w: World, by: Caller, a: ReadEvents) -> str {
+    let want = std.num.clamp(if a.count == 0 { 10 } else { a.count }, 1, 30)
+    let key = std.text.lower(a.contains.trim())
+    let parts: Vec<str> = []
+    for d in w.newest_deliveries(by.thread.workspace, 200) {
+        if parts.len() >= want { break }
+        let text = event_text(d.event)
+        if !std.text.lower(text).contains(key) { continue }
+        let did = ""
+        for o in d.outcomes {
+            // What the rules of others do is not its business.
+            if w.rules.find(o.rule) is .Some(r) { if r.bot == by.thread.bot { did.push("\n${r.name}: ${o.text}") } }
+        }
+        parts.push("${std.time.format_rfc3339(std.time.Timestamp { ns: d.at.to_i64() * 1_000_000 })}\n${short(text, 600)}${if did.is_empty() { "\nNone of your rules took it." } else { did }}")
+    }
+    if parts.is_empty() { return "No events match." }
+    outside(std.text.join(parts, "\n\n"))
+}
+
+pub fn World.newest_deliveries(w: World, workspace: str, most: u64) -> Vec<Delivery> {
+    let own: Set<str> = Set.new()
+    w.hooks.rows.for_each({ id, k => if k.workspace == workspace { let _ = own.insert(id.clone()) } })
+    let found: Vec<(u64, str)> = []
+    w.deliveries.rows.for_each({ id, d => if own.contains(d.hook) { found.push((d.at, id.clone())) } })
+    found.sort_by({ a, b => b.0.cmp(a.0) })
+    found.truncate(most)
+    let out: Vec<Delivery> = []
+    for f in found { if w.deliveries.rows.get_cloned(f.1) is .Some(d) { out.push(d) } }
+    out
+}

@@ -3,7 +3,8 @@
 namespace journey
 
 test "journey" {
-    provide { std.sys.Host, std.tasks.PoolTasks, http.LiteralLookup } {
+    // The hub is for the MCP server of the part "connections".
+    provide { std.sys.Host, std.tasks.PoolTasks, http.LiteralLookup, http.SseHub.Memory(http.SseHubConfig { max_pending_per_conn: 64 }) } {
         let wrong = build_programs()
         for line in wrong { std.sys.Stdio.eprintln(line) }
         assert wrong.is_empty()
@@ -51,7 +52,7 @@ priv fn driver_part() -> Ending needs { Drive, http.HostLookup, std.sys.TlsRoots
 }
 
 /// One part with its own browser, brain, agents and database.
-priv fn day_part(part: str) -> Ending needs { Drive, http.HostLookup, std.sys.TlsRoots, std.tasks.Tasks } {
+priv fn day_part(part: str) -> Ending needs { Drive, http.HostLookup, std.sys.TlsRoots, std.tasks.Tasks, http.SseHub } {
     try {
         let dir = std.r#test.TempDir.with_prefix("noe-$part")?
         defer std.r#test.TempDir.close_quiet(move dir)

@@ -24,6 +24,19 @@ pub struct World {
     pub reviews: store.Table<Review>,
     pub settings: store.Table<Settings>,
     pub workspaces: store.Table<Workspace>,
+    pub model_choices: store.Table<ModelChoices>,
+    pub rooms: store.Table<Room>,
+    pub activity: store.Table<Activity>,
+    pub notify: store.Table<NotifyPrefs>,
+    pub push_keys: store.Table<PushKey>,
+    pub push_devices: store.Table<PushDevice>,
+    pub hooks: store.Table<Hook>,
+    pub deliveries: store.Table<Delivery>,
+    pub rules: store.Table<Rule>,
+    pub watches: store.Table<Watch>,
+    pub connections: store.Table<Connection>,
+    pub skills: store.Table<Skill>,
+    pub skill_files: store.Table<SkillFiles>,
     pub machine_pools: store.Table<MachinePool>,
     pub machines: store.Table<Machine>,
     pub elastics: store.Table<Elastic>,
@@ -53,11 +66,57 @@ pub struct World {
     pub heard: Map<str, u64>,
     /// The commit that this brain was built from.
     pub version: str = "",
+    /// The version of the files of the page. See `assets.blood`.
+    pub web_files: str = "",
+    /// When this brain started, how many parts it has sent to pages, and the number of the last one for each topic.
+    pub born: u64 = 0,
+    pub sent: u64 = 0,
+    pub sent_to: Map<str, u64> = Map.new(),
+    /// Where people reach this Noe. No browser of a thread may open it.
+    pub origin: str = "",
+    /// What the browser of a thread showed last, only while somebody may look. See `browser_panel.blood`.
+    pub browsers: Map<str, wire.BrowserView> = Map.new(),
     /// When each server was asked to update last.
     pub asked_update: Map<str, u64> = Map.new(),
+    /// What goes on with MCP servers and skills right now. See `connections.blood` and `skills.blood`.
+    pub connecting: ConnectionState = ConnectionState {},
+    pub fetching: Map<str, SkillFetch> = Map.new(),
+    /// Bots whose repository has to be written, with the time to do it, and what was sent. See `bot_notes.blood`.
+    pub bot_due: Map<str, u64> = Map.new(),
+    pub bot_sent: Map<str, Keeping> = Map.new(),
+    /// Forms with a key in them that wait for a person, and keys from files by the question about them, only in memory.
+    pub held_forms: Map<str, HeldForm> = Map.new(),
+    pub found_keys: Map<str, str> = Map.new(),
+    /// A server with less free disk space, in bytes, takes no new work.
+    pub least_disk: u64 = LEAST_DISK,
     /// False while TerraScale cannot be reached.
     pub stored: bool = true,
     pub waiting_writes: u64 = 0,
+    /// The accounts of each workspace, what is asked of them, and when an account of Antigravity has quota again. See
+    /// `pools.blood`.
+    pub pools: Map<str, Pool> = Map.new(),
+    pub pool_wishes: Vec<(str, PoolWish)> = [],
+    pub spent: Map<str, u64> = Map.new(),
+    /// Tokens for models that are asked outside of a turn: whose accounts they may use, and until when.
+    pub passes: Map<str, (str, u64)> = Map.new(),
+    pub pools_on: bool = false,
+    pub pool_base: u64 = 0,
+    /// The tabs in front of people, and the keys for notifications. See `notify.blood` and `push.blood`.
+    pub watching: Map<str, Watching> = Map.new(),
+    pub push_public: str = "",
+    pub push_private: str = "",
+    pub push_problem: str = "",
+    /// Requests to each webhook in this minute, and the checks of the last commits. See `events.blood`.
+    pub hook_loads: Map<str, HookLoad> = Map.new(),
+    pub check_runs: Map<str, Vec<CheckRun>> = Map.new(),
+    /// The servers that were connected at the last look, and when quiet threads were looked for. See `rewind.blood`.
+    pub connected: Vec<str> = [],
+    pub quiet_at: u64 = 0,
+    /// What each thread has used, and the prices of the models. See `costs.blood`.
+    pub tallies: Map<str, CostSum> = Map.new(),
+    pub rates: Map<str, Rate> = Map.new(),
+    /// Words of all messages. See `search.blood`.
+    pub search: SearchIndex = SearchIndex.new(std.crypto.SipKey.from_bytes([0; 16])),
 }
 
 pub struct Partial { pub thread: str, pub turn: str, pub kind: wire.ItemKind, pub text: str }
@@ -71,9 +130,10 @@ pub struct Answer { pub text: str = "", pub error: str = "", pub at: u64 = 0 }
 /// What a function needs that changes something.
 pub bundle Change = { store.Db, std.sys.Clock, std.sys.Random }
 
-pub const COLLECTIONS: [str; 23] = [
+pub const COLLECTIONS: [str; 36] = [
     "users", "sessions", "hosts", "projects", "bots", "agents", "threads", "turns", "items", "files", "asks", "secrets",
-    "routines", "missions", "tasks", "task_events", "playbooks", "reviews", "settings", "workspaces",
+    "routines", "missions", "tasks", "task_events", "playbooks", "reviews", "settings", "workspaces", "model_choices", "rooms", "activity", "notify",
+    "push_keys", "push_devices", "hooks", "deliveries", "rules", "watches", "connections", "skills", "skill_files",
     "machine_pools", "machines", "elastic",
 ]
 
@@ -84,6 +144,11 @@ pub fn World.load() -> World needs { store.Db, std.sys.Stdio } fails { store.DbE
         items: store.Table.load()?, files: store.Table.load()?, asks: store.Table.load()?, secrets: store.Table.load()?,
         routines: store.Table.load()?, missions: store.Table.load()?, tasks: store.Table.load()?,
         task_events: store.Table.load()?, playbooks: store.Table.load()?, reviews: store.Table.load()?, settings: store.Table.load()?, workspaces: store.Table.load()?,
+        model_choices: store.Table.load()?,
+        rooms: store.Table.load()?,
+        activity: store.Table.load()?, notify: store.Table.load()?, push_keys: store.Table.load()?, push_devices: store.Table.load()?,
+        hooks: store.Table.load()?, deliveries: store.Table.load()?, rules: store.Table.load()?, watches: store.Table.load()?,
+        connections: store.Table.load()?, skills: store.Table.load()?, skill_files: store.Table.load()?,
         machine_pools: store.Table.load()?, machines: store.Table.load()?, elastics: store.Table.load()?,
         by_thread: Map.new(), partial: Map.new(), dirty: Set.new(), orders: Map.new(), terminals: Map.new(), looks: Map.new(), seen: Map.new(),
         values: Map.new(), masks: [], zones: Map.new(),
@@ -94,6 +159,8 @@ pub fn World.load() -> World needs { store.Db, std.sys.Stdio } fails { store.DbE
     w.items.rows.for_each({ id, item => pairs.push((item.thread.clone(), id.clone(), item.n)) })
     pairs.sort_by({ a, b => a.2.cmp(b.2) })
     for p in pairs { index_item(mut w, p.0, p.1) }
+    // Noe may have stopped before the last changes were in the repositories.
+    for id in w.bots.rows.keys() { w.note_bot(id) }
     w
 }
 
@@ -128,6 +195,8 @@ pub fn sha256(text: str) -> str {
 
 /// Marks a part of a page to be drawn again. The names are in `paint.blood`.
 pub fn World.touch(mut w: World, part: str) {
+    // A list that every workspace has for itself.
+    if w.touch_shared(part) { return }
     let _ = w.dirty.insert(part.clone())
     // The pages of a bot show the states of its threads.
     if part.starts_with("head:") {
@@ -138,6 +207,30 @@ pub fn World.touch(mut w: World, part: str) {
             }
         }
     }
+}
+
+/// How far the pages are drawn. A page carries this mark, and its live connection names it.
+pub fn World.mark(w: World) -> str { "${w.born}-${w.sent}" }
+
+pub fn World.note_sent(mut w: World, topic: str) {
+    w.sent += 1
+    w.sent_to.insert(topic.clone(), w.sent)
+}
+
+/// Whether something was sent to this topic after a page with this mark was drawn. Then the page has to get it again.
+/// After a restart nobody knows, so the answer is yes.
+pub fn World.missed(w: World, topic: str, mark: str) -> bool {
+    let words = mark.split("-")
+    if words.len() != 2 || words[0] != "${w.born}" { return true }
+    (w.sent_to.get_cloned(topic) ?? 0) > (std.num.parse_u64(words[1]) ?? 0)
+}
+
+/// Somebody has a thread open, so its answer is no longer new.
+pub fn World.mark_read(mut w: World, id: str) needs { store.Db } {
+    let unread = match w.threads.find(id) { .Some(t) => t.unread, .None => false }
+    if !unread { return }
+    let _ = w.threads.edit(id, { mut t => t.unread = false })
+    w.touch("side")
 }
 
 /// Keeps an item and draws it. A page can only replace what it already shows, so a new item draws its whole turn, and
@@ -152,6 +245,7 @@ pub fn World.add_item(mut w: World, move item: Item) needs { store.Db } {
         w.touch("turns:${item.thread}")
     }
     if fresh { index_item(mut w, item.thread, item.id) }
+    w.search.keep(item)
     w.items.put(move item)
 }
 
@@ -163,7 +257,7 @@ priv fn World.knows_turn(w: World, thread: str, turn: str) -> bool {
 }
 
 pub fn World.next_n(w: World, thread: str) -> u64 {
-    match w.by_thread.get_view(thread) { .Some(list) => list.len() + 1, .None => 1 }
+    w.last_n(thread) + 1
 }
 
 /// Queues an order for an agent. It is sent again until the agent confirms it.
@@ -187,12 +281,14 @@ pub fn World.setting(w: World) -> Settings { w.settings.rows.get_cloned("noe") ?
 /// drawn again, and `World.on_answer` runs. A page cannot send orders while it is drawn, so it does this:
 /// `data-init="@post('/look/...')"`.
 pub fn World.look(mut w: World, host: str, move place: wire.Place, move what: wire.Question, part: str) needs { std.sys.Clock, std.sys.Random } {
-    if host.is_empty() || !w.online(host) || !w.host_awake(host) {
-        let asleep = w.wake_for_look(host)
-        w.seen.insert(part.clone(), Answer { error: if asleep.is_empty() { "The server with these files is not connected." } else { asleep }, at: now() })
+    if host.is_empty() || !w.online(host) || !(w.host_ready(host) || what is .Park) {
+        let why = w.why_away(host, "The server with these files is not connected.")
+        w.seen.insert(part.clone(), Answer { error: why, at: now() })
         w.touch(part)
         return
     }
-    let order = w.order(host, .Ask { place, what })
+    // Nothing from the vault may get into the repository of a bot, whoever asks for the commit.
+    let asked: wire.Question = if place is .Bot { .. } && what is .Commit { message, .. } { .Commit { message: message.clone(), without: w.vault_pairs() } } else { move what }
+    let order = w.order(host, .Ask { place, what: asked })
     w.looks.insert(order, Look { part: part.clone(), host: host.clone() })
 }

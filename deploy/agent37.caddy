@@ -1,6 +1,6 @@
 # The way of the brain to Agent 37, only from this machine: their API, commands on machines, the storage where a new image
 # is uploaded, and the versions of the provider programs. Used by deploy/Caddyfile and by the journey.
-http://127.0.0.1:{$NOE_AGENT37_PORT:8792} {
+http://127.0.0.1:{$NOE_AGENT37_PORT:8794} {
 	bind 127.0.0.1
 	handle_path /api/* {
 		reverse_proxy https://api.agent37.com {

@@ -1,0 +1,269 @@
+/// The pages of MCP servers, Settings and then Tools, and what they share with the pages of skills: who gets something.
+/// The addresses and parts of both are joined here.
+namespace brain
+
+pub fn World.connection_pages(w: World, q: Req) -> Option<Page> needs { std.sys.Clock } {
+    if q.at(0) != "settings" { return .None }
+    match q.at(1) {
+        "tools" => if q.at(2).is_empty() { .Some(w.connections_page(q)) } else { w.connection_page(q) }
+        "skills" => if q.at(2).is_empty() { .Some(w.skills_page(q)) } else { w.skill_page(q) }
+        _ => .None
+    }
+}
+
+pub fn World.connection_acts(mut w: World, q: Req) -> Option<Reply> needs { Change } {
+    if q.at(0) != "settings" { return .None }
+    match q.at(1) { "tools" => .Some(w.connections_act(q)), "skills" => .Some(w.skills_act(q)), _ => .None }
+}
+
+pub fn World.draw_connection_part(w: World, kind: str, id: str) -> Option<Drawn> needs { std.sys.Clock } {
+    let html = match kind {
+        "connectionlist" => w.draw_connections(id)
+        "connection" => w.draw_connection(id)
+        "skilllist" => w.draw_skills(id)
+        "skill" => w.draw_skill(id)
+        _ => return .None
+    }
+    .Some(Drawn { topic: "$kind:$id", html })
+}
+
+/// These parts have the names of their topics.
+pub fn is_connection_topic(topic: str) -> bool {
+    for start in ["connectionlist:", "connection:", "skilllist:", "skill:"] { if topic.starts_with(start) { return true } }
+    false
+}
+
+/// The frame of these pages.
+pub fn settings_frame(mut h: http.HtmlBuf, tab: str) {
+    h.raw("<div class=\"scroll\"><div class=\"wrap work\">")
+    settings_tabs(mut h, tab)
+}
+
+priv fn World.connections_page(w: World, q: Req) -> Page needs { std.sys.Clock } {
+    let h = http.HtmlBuf.new()
+    bar(mut h, "Settings")
+    kit.button(mut h, "connections.paste", "Paste JSON", "", .Ghost, .Show("paste-connections"))
+    kit.button(mut h, "connections.add", "Add server", "plus", .Plain, .Show("add-connection"))
+    kit.end(mut h)
+    settings_frame(mut h, "Tools")
+    kit.say(mut h, "muted", "MCP servers give the models more tools. Every conversation on every server gets the ones that apply to it.")
+    h.safe(w.draw_connections(q.workspace))
+    kit.end(mut h)
+    kit.end(mut h)
+    kit.dialog(mut h, "add-connection", "Add MCP server")
+    connection_form(mut h, "connection-add", "/settings/tools/add", Connection { id: "" }, "Add server")
+    kit.end(mut h)
+    kit.dialog(mut h, "paste-connections", "Paste JSON")
+    kit.form_open(mut h, "connection-paste", "/settings/tools/paste")
+    kit.input(mut h, "connection-paste", kit.Field { name: "json", label: "The mcpServers block", value: "", kind: "code", hint: "As in the settings of other programs. Tokens in it go into the vault.", required: true })
+    kit.form_end(mut h, "connection-paste", "Add servers")
+    kit.end(mut h)
+    Page { title: "Tools", on: ["connectionlist:${q.workspace}"], main: h.finish() }
+}
+
+priv fn pair_lines(pairs: Vec<wire.Pair>, sign: str) -> str {
+    let out: Vec<str> = []
+    for p in pairs { out.push("${p.name}$sign${p.value}") }
+    std.text.join(out, "\n")
+}
+
+/// The form for a new server and for one that is there.
+priv fn connection_form(mut h: http.HtmlBuf, control: str, url: str, c: Connection, submit: str) {
+    kit.form_open(mut h, control, url)
+    kit.input(mut h, control, kit.Field { name: "name", label: "Name", value: c.name.clone(), hint: "Short, such as github", required: true })
+    kit.open(mut h, "label", [("class", "field")])
+    kit.elem(mut h, "span", [("class", "label")], "How it is reached")
+    select(mut h, "$control.kind", "kind", "How it is reached", [("address", "An address"), ("command", "A command that runs on the workers")], if c.kind == .Command { "command" } else { "address" })
+    kit.close(mut h, "label")
+    kit.div(mut h, "for-address stack")
+    kit.input(mut h, control, kit.Field { name: "url", label: "Address", value: c.url.clone(), hint: "For example https://mcp.example.com/mcp" })
+    kit.input(mut h, control, kit.Field { name: "headers", label: "Headers", value: pair_lines(c.headers, ": "), kind: "area", hint: "One per line, as Name: value. A key goes into the vault by itself. $${NAME} takes a secret that is already there." })
+    kit.open(mut h, "details", [("class", "replace")])
+    kit.elem(mut h, "summary", [("data-c", "$control.client-more")], "Sign-in with a client of your own")
+    kit.input(mut h, control, kit.Field { name: "client", label: "Client id", value: c.client.clone(), hint: "Only when the server does not take new clients by itself" })
+    kit.input(mut h, control, kit.Field { name: "client_secret", label: "Client secret", value: c.client_secret.clone(), kind: "secret" })
+    kit.close(mut h, "details")
+    kit.end(mut h)
+    kit.div(mut h, "for-command stack")
+    kit.input(mut h, control, kit.Field { name: "command", label: "Command", value: c.command.clone(), hint: "For example npx. It has to be installed on the workers." })
+    kit.input(mut h, control, kit.Field { name: "args", label: "Arguments", value: std.text.join(c.args, "\n"), kind: "area", hint: "One per line" })
+    kit.input(mut h, control, kit.Field { name: "env", label: "Environment", value: pair_lines(c.env, "="), kind: "area", hint: "One per line, as NAME=value. A key goes into the vault by itself. $${NAME} takes a secret that is already there." })
+    kit.end(mut h)
+    kit.form_end(mut h, control, submit)
+}
+
+priv fn connection_tone(c: Connection, busy: bool) -> (kit.Tone, str) {
+    if !c.proposed.is_empty() { return (.Ask, "Proposed") }
+    if c.off { return (.Idle, "Off") }
+    if busy { return (.Busy, "Looking") }
+    if c.locked { return (.Ask, "Sign in") }
+    if !c.error.is_empty() { return (.Bad, "Does not work") }
+    if c.checked == 0 { return (.Wait, "Not tried yet") }
+    (.Good, "Works")
+}
+
+priv fn connection_place_text(c: Connection) -> str { if c.kind == .Address { c.url.clone() } else { short("${c.command} ${std.text.join(c.args, " ")}", 300) } }
+
+/// "3 of 5 tools"
+priv fn tool_count(c: Connection) -> str {
+    let on: u64 = 0
+    for t in c.tools { if !t.off { on += 1 } }
+    if on == c.tools.len() { if on == 1 { "1 tool" } else { "$on tools" } } else { "$on of ${c.tools.len()} tools" }
+}
+
+pub fn World.draw_connections(w: World, workspace: str) -> http.SafeHtml needs { std.sys.Clock } {
+    let h = http.HtmlBuf.new()
+    kit.open(mut h, "div", [("id", "connectionlist"), ("class", "stack")])
+    let any = false
+    // What waits for a person comes first.
+    for first in [true, false] {
+        for c in w.connections.rows.values() {
+            if c.workspace != workspace || c.proposed.is_empty() == first { continue }
+            any = true
+            let (tone, word) = connection_tone(c, w.connecting.busy.contains(c.id))
+            kit.card(mut h, "", "")
+            kit.div(mut h, "line")
+            kit.dot(mut h, tone, word)
+            kit.elem(mut h, "a", [("class", "grow strong link tool-name"), ("href", "/settings/tools/${c.id}"), ("data-c", "connections.open")], c.name)
+            kit.badge(mut h, tone, if tone == .Good { tool_count(c) } else { word })
+            if !first { kit.button(mut h, "connections.switch", if c.off { "Switch on" } else { "Switch off" }, "", .Plain, .Post("/settings/tools/${c.id}/switch")) }
+            kit.end(mut h)
+            kit.say(mut h, "muted small mono wraps", connection_place_text(c))
+            if first { kit.say(mut h, "", "${w.name_from(c.proposed)}: ${c.why}") }
+            kit.say(mut h, "muted small", w.reach_text(c.wide, c.rules))
+            kit.end(mut h)
+        }
+    }
+    if !any { kit.empty(mut h, "No MCP servers yet", "Add one here, or let a bot propose one.") }
+    kit.end(mut h)
+    h.finish()
+}
+
+priv fn World.connection_page(w: World, q: Req) -> Option<Page> needs { std.sys.Clock } {
+    let c = w.connections.rows.get_cloned(q.at(2))?
+    if c.workspace != q.workspace { return .None }
+    let h = http.HtmlBuf.new()
+    bar(mut h, "Settings")
+    kit.button(mut h, "connection.all", "All servers", "", .Ghost, .Go("/settings/tools"))
+    kit.end(mut h)
+    settings_frame(mut h, "Tools")
+    h.safe(w.draw_connection(c.id))
+    kit.card(mut h, "", "")
+    kit.open(mut h, "details", [("class", "replace")])
+    kit.elem(mut h, "summary", [("data-c", "connection.edit")], "Change the settings")
+    connection_form(mut h, "connection-edit", "/settings/tools/${c.id}/save", c, "Save")
+    kit.close(mut h, "details")
+    kit.end(mut h)
+    kit.end(mut h)
+    kit.end(mut h)
+    .Some(Page { title: c.name.clone(), on: ["connection:${c.id}"], main: h.finish() })
+}
+
+pub fn World.draw_connection(w: World, id: str) -> http.SafeHtml needs { std.sys.Clock } {
+    let h = http.HtmlBuf.new()
+    kit.open(mut h, "div", [("id", "connection"), ("class", "stack")])
+    let .Some(c) = w.connections.rows.get_cloned(id) else {
+        kit.empty(mut h, "This server was removed", "The others are on the page Tools.")
+        kit.end(mut h)
+        return h.finish()
+    }
+    let url = "/settings/tools/$id"
+    let busy = w.connecting.busy.contains(id)
+    let (tone, word) = connection_tone(c, busy)
+    kit.card(mut h, "", "")
+    kit.div(mut h, "line")
+    kit.dot(mut h, tone, word)
+    kit.elem(mut h, "h3", [("class", "grow")], c.name)
+    kit.badge(mut h, tone, word)
+    kit.end(mut h)
+    kit.say(mut h, "muted small mono wraps", connection_place_text(c))
+    if !c.error.is_empty() { kit.elem(mut h, "div", [("class", "wrong wraps"), ("role", "status")], c.error) }
+    if !c.proposed.is_empty() {
+        kit.say(mut h, "", "${w.name_from(c.proposed)} proposes it: ${c.why}")
+        for p in c.env { kit.say(mut h, "muted small mono wraps", "${p.name}=${p.value}") }
+        for p in c.headers { kit.say(mut h, "muted small mono wraps", "${p.name}: ${p.value}") }
+        kit.div(mut h, "line")
+        kit.button(mut h, "connection.accept", "Add it", "check", .Main, .Post("$url/accept"))
+        kit.button(mut h, "connection.decline", "No, thanks", "", .Plain, .Post("$url/decline"))
+        kit.end(mut h)
+        kit.end(mut h)
+        kit.end(mut h)
+        return h.finish()
+    }
+    if c.checked > 0 { kit.say(mut h, "muted small", "Its tools were read ${ago(c.checked, now())}.") }
+    if w.connecting.links.get_cloned(id) is .Some(link) {
+        kit.div(mut h, "line")
+        kit.button(mut h, "connection.signin-open", "Go on at ${host_of_url(link)}", "out", .Main, .Go(link))
+        kit.end(mut h)
+    }
+    kit.div(mut h, "line")
+    kit.button(mut h, "connection.test", "Test", "play", .Plain, .Post("$url/test"))
+    if c.kind == .Address {
+        let signed = !c.auth.sealed.is_empty()
+        kit.button(mut h, "connection.signin", if signed { "Sign in again" } else { "Sign in" }, "key", if c.locked { .Main } else { .Ghost }, .Post("$url/signin"))
+        if signed { kit.button(mut h, "connection.signout", "Sign out", "", .Ghost, .Post("$url/signout")) }
+    }
+    kit.button(mut h, "connection.switch", if c.off { "Switch on" } else { "Switch off" }, "", .Plain, .Post("$url/switch"))
+    kit.button(mut h, "connection.remove", "Remove", "trash", .Icon, .Sure { url: "$url/remove", question: "Remove ${c.name}? Its tools and its secrets go too." })
+    kit.end(mut h)
+    kit.end(mut h)
+    w.draw_reach(mut h, "connection", url, c.workspace, c.wide, c.rules)
+    kit.card(mut h, "Tools", if c.tools.is_empty() { "" } else { "${tool_count(c)}. A model sees them as ${c.name}__name." })
+    if c.tools.is_empty() { kit.say(mut h, "muted", if busy { "Asking the server…" } else { "None yet." }) }
+    for t in c.tools {
+        kit.div(mut h, "line tool-row")
+        kit.div(mut h, "grow")
+        kit.elem(mut h, "div", [("class", if t.off { "mono muted wraps" } else { "mono wraps" })], t.name)
+        if !t.about.is_empty() { kit.say(mut h, "muted small", short(one_line(t.about), 240)) }
+        kit.end(mut h)
+        kit.button(mut h, "connection.tool", if t.off { "Switch on" } else { "Switch off" }, "", .Ghost, .Post("$url/tool/${wire.tool_label(c.name, t.name)}"))
+        kit.end(mut h)
+    }
+    kit.end(mut h)
+    kit.end(mut h)
+    h.finish()
+}
+
+// --- Who gets it ---
+
+/// "Everybody, except The bot Cup"
+pub fn World.reach_text(w: World, wide: bool, rules: Vec<Reach>) -> str {
+    let names: Vec<str> = []
+    for r in rules { if r.on != wide { let n = w.reach_name(r.who); if !n.is_empty() { names.push(n) } } }
+    if wide { return if names.is_empty() { "For everybody in this workspace" } else { "For everybody except: ${std.text.join(names, ", ")}" } }
+    if names.is_empty() { "For nobody yet" } else { "Only for: ${std.text.join(names, ", ")}" }
+}
+
+/// The card with the default and its exceptions.
+pub fn World.draw_reach(w: World, mut h: http.HtmlBuf, control: str, url: str, workspace: str, wide: bool, rules: Vec<Reach>) {
+    kit.card(mut h, "Who gets it", "")
+    kit.div(mut h, "line")
+    kit.elem(mut h, "span", [("class", "grow")], if wide { "Everybody in this workspace, except where a line below says no." } else { "Nobody, except where a line below says yes." })
+    kit.button(mut h, "$control.wide", if wide { "Only for some" } else { "For everybody" }, "", .Plain, .Post("$url/reach/wide"))
+    kit.end(mut h)
+    for r in rules {
+        let name = w.reach_name(r.who)
+        if name.is_empty() { continue }
+        kit.div(mut h, "line")
+        kit.badge(mut h, if r.on { .Good } else { .Idle }, if r.on { "Yes" } else { "No" })
+        kit.elem(mut h, "span", [("class", "grow wraps")], name)
+        kit.button(mut h, "$control.reach-drop", "Remove the exception for $name", "x", .Icon, .Post("$url/reach/drop/${r.who}"))
+        kit.end(mut h)
+    }
+    let all: Vec<(str, str)> = []
+    for b in w.bots.rows.values() { if !b.archived && b.workspace == workspace { all.push((b.id.clone(), "Bot ${b.name}")) } }
+    for a in w.agents.rows.values() {
+        if a.archived { continue }
+        if w.bots.find(a.bot) is .Some(b) { if !b.archived && b.workspace == workspace { all.push((a.id.clone(), "Agent ${a.name} of ${b.name}")) } }
+    }
+    for p in w.projects.rows.values() { if !p.archived && p.workspace == workspace { all.push((p.id.clone(), "Project ${p.name}")) } }
+    if !all.is_empty() {
+        kit.open(mut h, "form", [("class", "line"), ("data-on:submit__prevent", "@post('$url/reach/add', {contentType: 'form'})")])
+        select(mut h, "$control.reach-who", "who", "Exception for", all, "")
+        select(mut h, "$control.reach-on", "on", "Yes or no", [("", "does not get it"), ("1", "gets it")], if wide { "" } else { "1" })
+        kit.button(mut h, "$control.reach-add", "Add exception", "plus", .Plain, .Submit)
+        kit.elem(mut h, "span", [("class", "wrong"), ("role", "alert"), ("id", kit.wrong_id("reach"))], "")
+        kit.close(mut h, "form")
+    }
+    kit.end(mut h)
+}

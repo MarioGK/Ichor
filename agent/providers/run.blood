@@ -8,7 +8,9 @@ struct Live {
     ready: bool = false,
     outgoing: std.bytes.Bytes = std.bytes.Bytes.new(),
     sent: u64 = 0,
-    pending: Vec<str> = [],
+    steers: Vec<Steered> = [],
+    /// When a turn that seems over ends, unless the model goes on with a message that it just got.
+    over_at: u64 = 0,
     calls: Map<str, wire.Item> = Map.new(),
     drafts: Map<str, str> = Map.new(),
     sequence: u64 = 0,
@@ -17,9 +19,39 @@ struct Live {
     turn_id: str = "",
     requests: u64 = 0,
     block: u64 = 0,
-    base_in: u64 = 0,
-    base_out: u64 = 0,
-    base_cached: u64 = 0,
+    /// The private server of OpenCode, and the environment for programs that talk to it.
+    server: str = "",
+    server_env: Vec<str> = [],
+    /// The conversation to copy, as the program of the provider wants to have it named.
+    source: str = "",
+    /// The model that answers, as the provider names it.
+    model: str = "",
+    /// What the conversation had used before this turn, for providers that only tell the sum. Not `counted` as long as
+    /// nobody has told it.
+    before: Vec<wire.Used> = [],
+    counted: bool = false,
+    /// What the running request or prompt has used so far.
+    during: wire.Used = wire.Used {},
+}
+
+/// How far a message for a running turn got.
+@derive(Copy, std.Eq)
+enum Way { Waits, Sent, Seen, Refused }
+
+/// `id` is the request or message that carries it at the provider.
+struct Steered { order: str, text: str, id: str = "", way: Way = .Waits }
+
+/// The brain keeps the message for the next turn when it hears this.
+pub const MISSED: str = "The turn ended before the model read this."
+
+/// The model has these messages.
+fn Live.taken(mut l: Live, which: |Steered| -> bool) needs { Report } {
+    let left: Vec<Steered> = []
+    for s in l.steers {
+        if which(s) { Report.say(.Answer { order: s.order.clone(), text: "read" }) }
+        else { left.push(Steered { order: s.order.clone(), text: s.text.clone(), id: s.id.clone(), way: s.way }) }
+    }
+    l.steers = move left
 }
 
 fn field(v: std.json.Value, path: str) -> std.json.Value {
@@ -57,6 +89,14 @@ fn Live.finish(mut l: Live) {
     l.end.result = .Finished
     l.end.error = ""
 }
+/// The conversation to go on with is not there. The brain sends the turn again with the text of the conversation.
+fn Live.forgot(mut l: Live) {
+    l.done = true
+    l.end.forgot = true
+    l.end.session = ""
+    l.end.mark = ""
+    l.end.error = "The provider no longer has this conversation."
+}
 fn Live.problem(mut l: Live, reason: str) needs { std.sys.Clock } {
     let msg = std.text.ascii_lower_str(reason)
     l.done = true
@@ -92,7 +132,7 @@ fn Live.complete(mut l: Live, id: str, output: str, failed: bool) needs { Report
     let .Some(item) = l.calls.remove(id) else { return }
     item.done = true
     item.failed = failed
-    item.output = cut(output)
+    item.output = cut(without_pictures(output))
     Report.say(.Item { turn: l.turn.clone(), item })
 }
 
@@ -128,20 +168,24 @@ fn Live.drive(mut l: Live, job: Job, notes: std.sync.Channel<Note>, mut child: s
                     l.end.error = ""
                     return
                 }
-                .Steer(s) => l.pending.push(s),
+                .Steer { order, text } => l.steers.push(Steered { order, text }),
             }
         }
-        if l.ready && !open && l.pending.len() > 0 {
-            for s in l.pending {
-                match job.turn.provider {
-                    .Codex => l.codex_steer(s),
-                    .Claude => l.claude_message(quoted(s)),
-                    .Antigravity => l.agy_prompt(s, ""),
-                    .OpenCode => (),
+        if l.ready || (open && l.end.session != "") {
+            for i in 0..l.steers.len() {
+                if l.steers[i].way != .Waits { continue }
+                let text = l.steers[i].text.clone()
+                let id = match job.turn.provider {
+                    .Codex => l.codex_steer(text),
+                    .Claude => { l.claude_message(quoted(text)); "sent" }
+                    .Antigravity => l.agy_prompt(text, ""),
+                    .OpenCode => l.open_steer(job, text),
                 }
+                l.steers[i].way = if id == "" { .Refused } else { .Sent }
+                l.steers[i].id = id
             }
-            l.pending.clear()
         }
+        if l.over_at > 0 && std.sys.Clock.now() > l.over_at { l.finish(); break }
         if l.sent < l.outgoing.len() {
             let n = child.write_some(l.outgoing.view_of()[l.sent..l.outgoing.len()]) catch {
                 std.sys.IoError { kind, .. } => if kind is .WouldBlock { 0 } else { return },
@@ -182,48 +226,57 @@ pub fn run(job: Job, notes: std.sync.Channel<Note>) -> wire.End needs { Report, 
         .Antigravity => "Antigravity",
         .OpenCode => "OpenCode",
     }
-    let l = Live { turn: job.turn.id.clone(), end: wire.End { result: .Failed, error: "$name stopped before the turn finished." } }
-    let config = if p == .OpenCode { open_config(job) } else { "" }
-    if p == .OpenCode && config == "" { return wire.End { result: .Failed, error: "Could not create the OpenCode settings file." } }
-    defer { if config != "" { let _ = try std.sys.Fs.remove(config) } }
-    loop {
-        let cmd = match p {
-            .Claude => l.claude_command(job),
-            .Codex => l.codex_command(job),
-            .Antigravity => l.agy_command(),
-            .OpenCode => l.open_command(job, config),
-        }
-        cmd.cwd = job.folder.clone()
-        if cmd.env.is_none() { cmd.env = .Some(job.env.clone()) }
-        let child = std.sys.spawn_io(cmd, std.sys.SpawnOptions.piped()) catch {
-            std.sys.IoError { .. } => return wire.End { result: .Failed, error: "Could not start $name on this server." },
-        }
-        l.drive(job, notes, mut child)
-        // Some CLIs exit before the first JSON event. Never forward raw stderr,
-        // as provider diagnostics can include environment or account details.
-        if !l.done && l.end.result == .Failed {
-            let stderr = std.bytes.Bytes.new()
-            let _ = child.read_stderr_within(mut stderr, 0) ?? 0
-            let words = stderr.to_str() ?? ""
-            l.problem(words)
-            // The owner of this server can read the reason here.
-            if !words.trim().is_empty() { std.sys.Stdio.eprintln("$name in ${job.folder}: ${words.trim()}") }
-        }
-        if l.end.result == .Finished && p != .OpenCode {
-            child.close_stdin()
-            let _ = child.wait_within(500000000) ?? .None
-        }
-        child.abort()
-        while l.calls.len() > 0 {
-            let id = l.calls.keys_view()[0].clone()
-            l.complete(id, "The provider stopped before returning a result.", true)
-        }
-        if p != .OpenCode || l.end.result != .Finished || l.pending.is_empty() { break }
-        l.done = false
-        l.ready = false
-        l.end.result = .Failed
-        l.end.error = "OpenCode stopped before the turn finished."
-        continue
+    let l = Live { turn: job.turn.id.clone(), model: job.turn.model.clone(), counted: job.turn.session.is_empty() && job.turn.fork.is_empty(), end: wire.End { result: .Failed, error: "$name stopped before the turn finished." } }
+    if job.turn.fork != "" {
+        l.source = if p == .Claude { claude_file(job) } else { job.turn.fork.clone() }
+        if l.source == "" { l.forgot(); return l.end }
     }
+    match p {
+        .Claude => l.play(job, notes, l.claude_command(job), name),
+        .Codex => l.play(job, notes, l.codex_command(job), name),
+        .Antigravity => l.play(job, notes, l.agy_command(job), name),
+        .OpenCode => l.open_run(job, notes, name),
+    }
+    l.close_usage()
+    for s in l.steers { Report.say(.Answer { order: s.order.clone(), error: MISSED }) }
     l.end
+}
+
+/// Runs the program of a provider from its start to its end.
+fn Live.play(mut l: Live, job: Job, notes: std.sync.Channel<Note>, move cmd: std.sys.Command, name: str) needs { Report, std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Stdio } {
+    cmd.cwd = job.folder.clone()
+    if cmd.env.is_none() { cmd.env = .Some(job.env.clone()) }
+    let child = std.sys.spawn_io(cmd, std.sys.SpawnOptions.piped()) catch {
+        std.sys.IoError { .. } => {
+            l.end.error = "Could not start $name on this server."
+            return
+        }
+    }
+    l.drive(job, notes, mut child)
+    // Some CLIs exit before the first JSON event. Never forward raw stderr,
+    // as provider diagnostics can include environment or account details.
+    if !l.done && l.end.result == .Failed {
+        let stderr = std.bytes.Bytes.new()
+        let _ = child.read_stderr_within(mut stderr, 0) ?? 0
+        let words = stderr.to_str() ?? ""
+        let lower = std.text.ascii_lower_str(words)
+        // OpenCode and Claude Code say it here, each in its own words.
+        if (job.turn.session != "" || job.turn.fork != "") && (lower.contains("session not found") || lower.contains("no conversation found") || lower.contains("no message found")) {
+            l.forgot()
+            child.abort()
+            return
+        }
+        l.problem(words)
+        // The owner of this server can read the reason here.
+        if !words.trim().is_empty() { std.sys.Stdio.eprintln("$name in ${job.folder}: ${words.trim()}") }
+    }
+    if l.end.result == .Finished && job.turn.provider != .OpenCode {
+        child.close_stdin()
+        let _ = child.wait_within(500000000) ?? .None
+    }
+    child.abort()
+    while l.calls.len() > 0 {
+        let id = l.calls.keys_view()[0].clone()
+        l.complete(id, "The provider stopped before returning a result.", true)
+    }
 }

@@ -5,8 +5,8 @@ API. Nothing has to be installed by hand. A person needs a key and one page: Set
 
 1. Make a key in the dashboard of Agent 37 and save it on the page. It is encrypted like every secret.
 2. Add machines: how many, how large, and what they may cost for a day and a month.
-3. For private projects, name a secret with a token for GitHub that may read and push. Without it the work of a private
-   project cannot be saved, and its machine stays asleep instead of being deleted.
+3. For private projects, name a secret of the first workspace with a token for GitHub that may read and push. Without it
+   the work of a private project cannot be saved, and its machine stays asleep instead of being deleted.
 
 The first time Agent 37 builds the image, which takes about five minutes.
 
@@ -27,7 +27,12 @@ The first time Agent 37 builds the image, which takes about five minutes.
 `refs/noe/parked/<thread>` at the server of the project. That is no branch, so no check runs. The next machine starts
 there and takes the commit back, so what was not committed is not committed there either. The machine stays, and the page
 says why, when there is a key in a file, an ignored `.env`, a stash, another branch with commits that were not pushed, or
-a folder without a project. The provider does not remember the conversation on another machine, so Noe repeats it.
+a folder without a project. It also stays while it has files that people attached, because those are outside of Git and
+the brain keeps none. The model gets the conversation as text on the next machine, see `brain/memory.blood`. Sign-ins in
+the browser of a thread stay behind.
+
+Skills and tools with a command are fetched by own servers when there are any, so that machines can sleep. Checks of
+routines never use a machine.
 
 ## The image
 
@@ -78,5 +83,9 @@ were paid in. To make a machine the balance must cover one day of it.
 
 ## What a machine is trusted with
 
-It has its own token, which is worth nothing after it is deleted, and it gets the same secrets as every other worker. No
-personal sign-in is copied to it. The key of Agent 37 stays in the brain. The token for GitHub is on its disk.
+It has its own token, which is worth nothing after it is deleted, and it gets the same secrets as every other worker.
+Claude and Codex reach the accounts of the workspace through the brain with the token of the turn, so no sign-in is copied
+to it. Antigravity gets its account for one turn, as on every other server. The key of Agent 37 stays in the brain.
+
+The token for GitHub is on the disk of the machine, and every workspace that may use the machine can read it there. Give
+workspaces that must not share it machines of their own.

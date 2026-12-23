@@ -1,6 +1,6 @@
 #!/bin/bash
 # Follows main and builds each new commit into /releases/<commit>, then names it in /releases/current. The containers of
-# the brain and the bots look at that file. Both programs keep their own store in /work, so a build takes seconds.
+# the brain and the bots look at that file. Both programs keep their own store beside the source, so a build takes seconds.
 set -u
 repo="${NOE_REPO:-https://github.com/MarioGK/Noe}"
 src=/work/noe
@@ -12,11 +12,13 @@ build() {
     [ -z "$(git status --porcelain package.lock)" ] || return 1
     blood pkg fetch >/work/fetch.log 2>&1 || { tail -20 /work/fetch.log; return 1; }
     mkdir -p out
-    blood --db /work/store-brain build brain.main -o out/noe-brain >/work/brain.log 2>&1 & local brain=$!
-    blood --db /work/store-agent build agent.main -o out/noe-agent >/work/agent.log 2>&1 & local agent=$!
+    blood --db .blood/store-brain build brain.main -o out/noe-brain >/work/brain.log 2>&1 & local brain=$!
+    blood --db .blood/store-agent build agent.main -o out/noe-agent >/work/agent.log 2>&1 & local agent=$!
     local bad=0
     wait $brain || { bad=1; tail -40 /work/brain.log; }
     wait $agent || { bad=1; tail -40 /work/agent.log; }
+    # A store of another folder makes Blood build the source over there, without an error.
+    if grep -h 'belongs to workspace' /work/brain.log /work/agent.log; then bad=1; fi
     [ $bad = 0 ] || return 1
     rm -rf -- "$out" "/releases/$commit"
     mkdir -p "$out" && cp out/noe-brain out/noe-agent "$out/" && cp -R web "$out/web" && mv "$out" "/releases/$commit" || return 1

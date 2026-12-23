@@ -1,0 +1,334 @@
+/// Going back in a thread, forks with their memory and files, the queue, and a thread that moves to another server. The
+/// first half needs no model: the worker is paused, so every message waits. The second half asks real models for words
+/// that they can only know from the right version of the conversation.
+namespace journey
+
+priv const REWIND_QUESTION: str = "Which secret color and which secret animal did I tell you in this conversation? Write the word unknown for each one that I did not tell you. Answer in one short line with small letters."
+
+pub fn rewind_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
+    rewind_settings(mut b, mut w)?
+    rewind_queue(mut b, w)?
+    rewind_versions(mut b, w)?
+
+    b.step("Fork from an answer: the model knows what came before it, and the files are there")?
+    b.open("${w.origin}/fleet")?
+    b.pick("fleet.pause", "Work server", .Gone("Resume"))?
+    let model = "claude/${w.model(.Claude)?}"
+    let usual = b.patience_ms
+    b.patience_ms = 90_000
+    defer rewind_patience(mut b, usual)
+    let thread = rewind_memory(mut b, w, model)?
+    rewind_edit(mut b, w, thread)?
+    rewind_steer(mut b, w, model)?
+    rewind_move(mut b, mut w, thread)?
+    b.step("Codex takes over a conversation of Claude")?
+    let codex = "codex/${w.model(.Codex)?}"
+    b.open(thread)?
+    b.choose("composer.model", codex)?
+    rewind_say(mut b, REWIND_QUESTION)?
+    b.see("From here on codex answers", "#turns")?
+    rewind_last(mut b, ["teal", "otter"], ["heron"])?
+    b.step("Fork a conversation of Codex")?
+    rewind_fork(mut b, w, codex)?
+    b.step("Fork a conversation of Antigravity")?
+    rewind_fork(mut b, w, "antigravity/${w.model(.Antigravity)?}")?
+}
+
+priv fn rewind_patience(mut b: Browser, patience: u64) { b.patience_ms = patience }
+
+/// Opens the menu of a waiting message. A menu that is still open from before would close instead.
+priv fn rewind_menu(mut b: Browser, text: str) needs { Drive } fails { Fault } {
+    b.press("Escape")?
+    b.pick("queue.menu", text, .Text("Edit"))?
+}
+
+priv fn rewind_wait(mut b: Browser, text: str) needs { Drive } fails { Fault } {
+    b.fill("composer.text", text)?
+    b.click_for("composer.send", .Sends("/say"))?
+    b.see(text, "#queue")?
+}
+
+priv fn rewind_order(mut b: Browser, names: str) needs { Drive } fails { Fault } {
+    b.wait_for("the queue is $names", "[...document.querySelectorAll('#queue .queued > .grow')].map(e => e.textContent.trim()).join('|') === ${std.json.encode(names)}")?
+}
+
+priv fn rewind_settings(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
+    b.step("Settle threads by themselves after quiet days")?
+    b.enter(w)?
+    // Nobody waits a month here, so the thread is old from the start.
+    b.open("about:blank")?
+    w.stop_brain()?
+    let old = brain.now() - 40 * 86_400_000
+    w.write_threads([
+        brain.Thread { id: "th_old_shelves", title: "Old shelves", named: true, created: old, updated: old },
+        brain.Thread { id: "th_new_shelves", title: "New shelves", named: true, created: old, updated: brain.now() },
+    ])?
+    w.start_brain()?
+    b.open("${w.origin}/settings")?
+    b.click_for("settings.threads", .Text("Enter while the model works"))?
+    b.look("rewind-settings")?
+    if b.value("thread-settings.days")? != "0" { fail Fault.Wrong("Threads settle by themselves before anybody asked for it") }
+    b.choose("thread-settings.enter", "steer")?
+    b.fill("thread-settings.days", "30")?
+    b.click_for("thread-settings.save", .Text("Settings saved."))?
+    b.wait_for("the old thread left the list", "![...document.querySelectorAll('#side a')].some(e => e.innerText.includes('Old shelves'))")?
+    b.open("${w.origin}/t?state=settled")?
+    b.see("Old shelves", "threads.open")?
+    b.gone("New shelves", "threads.open")?
+}
+
+priv fn rewind_queue(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    b.step("Put waiting messages in another order")?
+    b.open("${w.origin}/fleet")?
+    b.wait_for("both servers are connected", "document.querySelectorAll('#fleet [title=Connected]').length === 2")?
+    b.pick("fleet.pause", "Work server", .Text("Resume"))?
+    b.open(w.origin)?
+    b.fill("composer.text", "Count the shelves")?
+    b.click_for("composer.send", .Page("/t/th_"))?
+    b.see("Waiting for a server", "#head")?
+    for name in ["alpha note", "beta note", "gamma note"] { rewind_wait(mut b, name)? }
+    rewind_order(mut b, "alpha note|beta note|gamma note")?
+    b.look("rewind-queue")?
+    rewind_menu(mut b, "gamma note")?
+    b.look("rewind-queue-menu")?
+    b.click_for("queue.up", .Sends("/up"))?
+    rewind_order(mut b, "alpha note|gamma note|beta note")?
+    rewind_menu(mut b, "gamma note")?
+    b.click_for("queue.down", .Sends("/down"))?
+    rewind_order(mut b, "alpha note|beta note|gamma note")?
+    b.press("Escape")?
+    b.drag("queue.grip", "alpha note", "gamma note")?
+    rewind_order(mut b, "beta note|gamma note|alpha note")?
+
+    b.step("Change a waiting message and send all as one")?
+    rewind_menu(mut b, "beta note")?
+    b.click_for("queue.edit", .Text("It keeps its place"))?
+    b.press("Escape")?
+    b.look("rewind-edit-waiting")?
+    b.click_for("waiting.cancel", .Gone("It keeps its place"))?
+    rewind_menu(mut b, "beta note")?
+    b.click_for("queue.edit", .Text("It keeps its place"))?
+    b.press("Escape")?
+    b.fill("waiting.text", "beta changed")?
+    b.click_for("waiting.save", .Gone("It keeps its place"))?
+    rewind_order(mut b, "beta changed|gamma note|alpha note")?
+    b.click_for("queue.join", .Gone("Send all as one"))?
+    rewind_order(mut b, "beta changed\n\ngamma note\n\nalpha note")?
+
+    b.step("Send one waiting message before the others")?
+    rewind_wait(mut b, "delta note")?
+    rewind_menu(mut b, "delta note")?
+    b.click_for("queue.interrupt", .Sends("/interrupt"))?
+    b.see("delta note", "#turns .mine")?
+    rewind_order(mut b, "beta changed\n\ngamma note\n\nalpha note")?
+    b.click_for("thread.stop", .Gone("Waiting for a server"))?
+    b.click_for("queue.start", .Sends("/interrupt"))?
+    b.see("alpha note", "#turns .mine")?
+    rewind_order(mut b, "")?
+
+    b.step("Bring earlier messages back with the arrow keys")?
+    b.fill("composer.text", "")?
+    b.press("ArrowUp")?
+    rewind_composer(mut b, "beta changed\n\ngamma note\n\nalpha note")?
+    b.press("ArrowUp")?
+    rewind_composer(mut b, "delta note")?
+    b.press("ArrowUp")?
+    rewind_composer(mut b, "Count the shelves")?
+    b.press("ArrowDown")?
+    rewind_composer(mut b, "delta note")?
+    b.fill("composer.text", "")?
+    b.click_for("thread.stop", .Gone("Waiting for a server"))?
+}
+
+priv fn rewind_composer(mut b: Browser, text: str) needs { Drive } fails { Fault } {
+    b.wait_for("the composer has \"$text\"", "document.querySelector('[data-c=\"composer.text\"]').value === ${std.json.encode(text)}")?
+}
+
+priv fn rewind_versions(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    b.step("Edit an earlier message, read what was put away and go back to it")?
+    b.pick("message.edit", "Count the shelves", .Text("Files stay as they are now."))?
+    b.look("rewind-edit")?
+    b.click_for("message.cancel", .Gone("Files stay as they are now."))?
+    b.pick("message.edit", "Count the shelves", .Text("Files stay as they are now."))?
+    b.fill("message.text", "Count the lamps")?
+    b.click_for("message.save", .Gone("Files stay as they are now."))?
+    b.see("Count the lamps", "#turns .turn")?
+    b.gone("delta note", "#turns .turn")?
+    b.see("Put away, 3 messages: Count the shelves", "#turns .away")?
+    b.click_for("away.read", .Text("delta note"))?
+    b.look("rewind-away")?
+    b.click_for("away.hide", .Gone("delta note"))?
+    b.click_for("thread.stop", .Gone("Waiting for a server"))?
+    b.click_for("away.back", .Text("delta note"))?
+    b.gone("Count the lamps", "#turns .turn")?
+    b.see("Put away: Count the lamps", "#turns .away")?
+
+    b.step("Send an earlier message again")?
+    b.pick("message.again", "delta note", .Sends("/again/"))?
+    b.see("Waiting for a server", "#head")?
+    b.gone("alpha note", "#turns .turn")?
+    b.see("delta note", "#turns .turn")?
+    b.click_for("thread.stop", .Gone("Waiting for a server"))?
+
+    b.step("Fork before a message and find it in the composer")?
+    b.pick("message.fork", "delta note", .Sends("/fork/"))?
+    b.see("(fork)", "#head .title")?
+    b.see("Count the shelves", "#turns .mine")?
+    b.gone("delta note", "#turns")?
+    rewind_composer(mut b, "delta note")?
+    b.fill("composer.text", "")?
+}
+
+priv fn rewind_say(mut b: Browser, text: str) needs { Drive } fails { Fault } {
+    b.fill("composer.text", text)?
+    b.click_for("composer.send", .Sends("/say"))?
+    b.see(text, "#turns .mine")?
+    rewind_done(mut b)?
+}
+
+/// What the model wrote after the last message of a person.
+priv const REWIND_ANSWER: str = "(all => all.slice(all.findLastIndex(e => e.matches('.mine')) + 1).map(e => e.querySelector(':scope > .md')?.innerText ?? '').join(' ').trim())([...document.querySelectorAll('#turns .turn article:not(.note)')])"
+
+/// The turn is over when nothing is left to stop.
+priv fn rewind_done(mut b: Browser) needs { Drive } fails { Fault } {
+    b.wait_for("the answer is there", "$REWIND_ANSWER && !document.querySelector('[data-c=\"thread.stop\"]')")?
+}
+
+/// Checks the last answer: words that must be in it, and words that must not.
+priv fn rewind_last(mut b: Browser, has: Vec<str>, lacks: Vec<str>) needs { Drive } fails { Fault } {
+    let answer = std.text.lower(b.read(REWIND_ANSWER)?)
+    for word in has { if !answer.contains(word) { fail Fault.Wrong("the model does not remember \"$word\". It answered $answer") } }
+    for word in lacks { if answer.contains(word) { fail Fault.Wrong("the model remembers \"$word\", which it must not know. It answered $answer") } }
+}
+
+/// A turn only fails here when a provider refused to copy its own conversation and got it as text instead.
+priv fn rewind_was_copied(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    let turn = b.where()?.split("/t/")[1].split("?")[0].clone()
+    for d in w.documents("turns")? {
+        if d.contains(turn) && d.contains("\"Failed\"") { fail Fault.Wrong("the provider could not copy its own conversation: $d") }
+    }
+}
+
+priv fn rewind_memory(mut b: Browser, w: World, model: str) -> str needs { Drive } fails { Fault } {
+    let repo = "${w.folder}/shelf"
+    make_folder(repo)?
+    std.sys.write_text("$repo/guide.md", "# Shelf guide\n") catch { e => fail Fault.Wrong("cannot write the guide: $e") }
+    let commands: Vec<Vec<str>> = [["init", "-q", "-b", "main"], ["add", "guide.md"], ["commit", "-q", "-m", "First guide"]]
+    for args in commands {
+        let c = std.sys.command("git")
+        c.cwd = repo.clone()
+        c.env = .Some(bare_env(w.folder))
+        c.args = ["-c", "user.name=Journey", "-c", "user.email=journey@example.com"]
+        for a in args { c.args.push(a.clone()) }
+        let out = std.sys.Process.run_status(c) catch { e => fail Fault.Wrong("cannot start Git: $e") }
+        if !(out.status is .Code(0)) { fail Fault.Wrong("Git failed: ${out.stderr}") }
+    }
+    b.open("${w.origin}/p")?
+    b.fill("project.name", "Shelf")?
+    b.fill("project.url", repo)?
+    b.click_for("project.save", .Page("/p/pr_"))?
+    b.choose("composer.model", model)?
+    b.fill("composer.text", "Run this shell command: echo pine > leaf.txt && echo pine >> guide.md\nThe secret color is teal. When the command is done, reply with the word maple in capital letters only.")?
+    b.click_for("composer.send", .Page("/t/th_"))?
+    let thread = b.where()?
+    b.see("MAPLE", "#turns .it .md")?
+    rewind_done(mut b)?
+    rewind_say(mut b, "The secret animal is an otter. Reply with the word birch in capital letters only.")?
+    b.see("BIRCH", "#turns .it .md")?
+    b.wait_for("a model found a title", "!document.querySelector('#head .title').innerText.startsWith('Run this shell')")?
+
+    b.pick("message.fork", "MAPLE", .Sends("/fork/"))?
+    b.see("(fork)", "#head .title")?
+    b.see("MAPLE", "#turns .it .md")?
+    b.gone("BIRCH", "#turns")?
+    open_panel(mut b, "files")?
+    b.see("leaf.txt", "files.open")?
+    open_panel(mut b, "changes")?
+    b.see("guide.md", "#diff")?
+    close_panel(mut b)?
+    rewind_say(mut b, REWIND_QUESTION)?
+    rewind_last(mut b, ["teal", "unknown"], ["otter"])?
+    rewind_was_copied(mut b, w)?
+    thread
+}
+
+priv fn rewind_edit(mut b: Browser, w: World, thread: str) needs { Drive } fails { Fault } {
+    b.step("Edit an earlier message: the model forgets the old one")?
+    b.open(thread)?
+    b.pick("message.edit", "otter", .Text("Files stay as they are now."))?
+    b.fill("message.text", "The secret animal is a heron. Reply with the word birch in capital letters only.")?
+    b.click_for("message.save", .Gone("Files stay as they are now."))?
+    b.see("heron", "#turns .mine")?
+    rewind_done(mut b)?
+    rewind_say(mut b, REWIND_QUESTION)?
+    rewind_last(mut b, ["teal", "heron"], ["otter"])?
+
+    b.step("Go back to the version before: the model knows that one again")?
+    b.click_for("away.back", .Sends("/back/"))?
+    b.see("otter", "#turns .mine")?
+    b.gone("heron", "#turns .turn")?
+    rewind_say(mut b, REWIND_QUESTION)?
+    rewind_last(mut b, ["teal", "otter"], ["heron"])?
+    rewind_was_copied(mut b, w)?
+}
+
+priv fn rewind_steer(mut b: Browser, w: World, model: str) needs { Drive } fails { Fault } {
+    b.step("Steer with the send button, wait with Control and Enter, then interrupt")?
+    b.open(w.origin)?
+    b.choose("composer.model", model)?
+    b.fill("composer.text", "Run the shell command sleep 40 now. Then reply with the word cedar in capital letters only.")?
+    b.click_for("composer.send", .Page("/t/th_"))?
+    b.see("sleep 40", "item.command")?
+    b.fill("composer.text", "Add the word willow to your answer.")?
+    b.click_for("composer.send", .Sends("/say"))?
+    b.see("Add the word willow", "#turns .mine")?
+    b.gone("Add the word willow", "#queue")?
+    b.fill("composer.text", "Do not run anything. Reply with the word aspen in capital letters only.")?
+    b.press("Control+Enter")?
+    b.see("the word aspen", "#queue")?
+    rewind_menu(mut b, "the word aspen")?
+    b.click_for("queue.interrupt", .Sends("/interrupt"))?
+    b.see("the word aspen", "#turns .mine")?
+    b.see("ASPEN", "#turns .it .md")?
+    rewind_done(mut b)?
+}
+
+priv fn rewind_move(mut b: Browser, mut w: World, thread: str) needs { Drive } fails { Fault } {
+    b.step("Take a thread to another server when its own one is gone")?
+    b.open(thread)?
+    w.stop_workers()?
+    b.fill("composer.text", REWIND_QUESTION)?
+    b.click_for("composer.send", .Sends("/say"))?
+    // A server counts as connected for 40 seconds after its last word.
+    b.see("Work server is not connected.", "#queue")?
+    b.look("rewind-offline")?
+    b.click_for("thread.move", .Text("This thread goes on on another server"))?
+    b.see("Waiting for a server", "#head")?
+    w.start_workers()?
+    b.gone("Waiting for a server", "#head")?
+    rewind_done(mut b)?
+    rewind_last(mut b, ["teal", "otter"], ["heron"])?
+
+    b.step("A fresh memory still knows how the conversation began")?
+    b.click_for("thread.menu", .Text("Start with a fresh memory"))?
+    b.click_for("thread.fresh", .Sends("/fresh"))?
+    b.press("Escape")?
+    rewind_say(mut b, REWIND_QUESTION)?
+    rewind_last(mut b, ["teal", "otter"], ["heron"])?
+}
+
+/// Two messages, a fork after the first answer, and the question.
+priv fn rewind_fork(mut b: Browser, w: World, model: str) needs { Drive } fails { Fault } {
+    b.open(w.origin)?
+    b.choose("composer.model", model)?
+    b.fill("composer.text", "The secret color is teal. Reply with the word maple in capital letters only.")?
+    b.click_for("composer.send", .Page("/t/th_"))?
+    b.see("MAPLE", "#turns .it .md")?
+    rewind_done(mut b)?
+    rewind_say(mut b, "The secret animal is an otter. Reply with the word birch in capital letters only.")?
+    b.pick("message.fork", "MAPLE", .Sends("/fork/"))?
+    b.see("(fork)", "#head .title")?
+    rewind_say(mut b, REWIND_QUESTION)?
+    rewind_last(mut b, ["teal", "unknown"], ["otter"])?
+    rewind_was_copied(mut b, w)?
+}

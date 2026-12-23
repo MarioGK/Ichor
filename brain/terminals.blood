@@ -26,7 +26,7 @@ priv fn dimension(s: str, fallback: u16) -> u16 {
 pub fn World.terminal_act(mut w: World, q: Req) -> Reply needs { Change } {
     let thread = q.at(1)
     let .Some(t) = w.threads.rows.get_cloned(thread) else { return .Missing }
-    if !w.online(t.host) { return .Say("The server is offline.") }
+    if !w.reachable(t.host) { return .Say(w.why_away(t.host, "The server is offline.")) }
     let id = q.at(2)
     let key: wire.Key = .Open { cols: 80, rows: 24 }
     if id == "open" {

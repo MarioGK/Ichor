@@ -60,11 +60,15 @@ pub struct DropTask {
 pub struct FinishMission { @kit.Args(about: "A short report for the person in Markdown: the result, where it is, and what is left open", required: true) pub report: str = "" }
 
 @derive(std.Json, kit.Args)
-@kit.Args(tool: "wait_for", about: "Lets a task sleep and wakes it by itself: after a time, or when another mission ends. Use it to look at something again later, such as a deployment or a review.")
+@kit.Args(tool: "wait_for", about: "Lets a task sleep and wakes it by itself: after a time, when another mission ends, when the checks of a commit end, when a pull request gets a review, or when a webhook arrives.")
 pub struct WaitFor {
     @kit.Args(about: "Number of the task. Only the lead needs it. Without it the lead makes a new task that waits.") pub task: str = "",
     @kit.Args(about: "Minutes to wait") pub minutes: u64 = 0,
     @kit.Args(about: "Title or id of another mission to wait for, instead of minutes") pub mission: str = "",
+    @kit.Args(about: "Something outside to wait for, instead of minutes", choices: "checks|review|webhook") pub event: str = "",
+    @kit.Args(about: "For checks and review: owner/name#12 for a pull request, or owner/name@branch for the checks of a branch") pub target: str = "",
+    @kit.Args(about: "For webhook: the name of the webhook, or of a rule that starts with wake") pub webhook: str = "",
+    @kit.Args(about: "For checks, review and webhook: minutes until it wakes up anyway. 1440 when left out") pub deadline_minutes: u64 = 0,
     @kit.Args(about: "What it waits for and what to look at afterwards", required: true) pub note: str = "",
 }
 
@@ -142,7 +146,7 @@ pub fn World.use_mission_tool(mut w: World, by: Caller, name: str, args: str) ->
 priv fn World.row_from(w: World, m: Mission, title: str, detail: str, done_when: str, who: str, model: str) -> Result<PlanRow, str> {
     if title.trim().is_empty() { return .Err("A task has no title.") }
     if done_when.trim().is_empty() { return .Err("The task \"$title\" has no done_when. Say what must be true, so that somebody else can check it.") }
-    if !model.is_empty() && split_model(model).is_none() { return .Err("$model is not a model. Write it as provider/model, or leave it empty.") }
+    if w.model_named(m.workspace, model) is .Err(why) { return .Err("$why Or leave it empty.") }
     let row = PlanRow { id: "", title: short(title.trim(), 120), detail: detail.trim(), done_when: done_when.trim(), model: model.clone() }
     if w.read_who(m, who, mut row) is .Err(why) { return .Err(why.clone()) }
     .Ok(row)
@@ -212,7 +216,7 @@ priv fn World.tool_change(mut w: World, m: Mission, a: ChangeTask) -> Result<str
     if !a.detail.trim().is_empty() { row.detail = a.detail.trim() }
     if !a.done_when.trim().is_empty() { row.done_when = a.done_when.trim() }
     if !a.model.is_empty() {
-        if split_model(a.model).is_none() { return .Err("${a.model} is not a model. Write it as provider/model.") }
+        if a.model != row.model { if w.model_named(m.workspace, a.model) is .Err(why) { return .Err(why.clone()) } }
         row.model = a.model.clone()
     }
     if !a.who.trim().is_empty() { if w.read_who(m, a.who, mut row) is .Err(why) { return .Err(why.clone()) } }
@@ -249,12 +253,21 @@ priv fn World.tool_wait(mut w: World, m: Mission, own: Option<Task>, by: str, a:
     if a.note.trim().is_empty() { return .Err("Write a note that says what to look at afterwards.") }
     let kind: WaitKind = .Time
     let until = "${now() + std.num.min(a.minutes, 525_600) * 60_000}"
-    if !a.mission.trim().is_empty() {
+    let watch: Option<Watch> = .None
+    if !a.event.is_empty() {
+        let x = w.plan_watch(WatchWish {
+            workspace: match w.threads.find(m.thread) { .Some(l) => l.workspace.clone(), .None => m.workspace.clone() }, bot: m.bot.clone(),
+            project: m.project.clone(), what: a.event.clone(), target: a.target.clone(), webhook: a.webhook.clone(), minutes: a.deadline_minutes, note: a.note.clone(),
+        })?
+        kind = x.kind
+        until = x.id.clone()
+        watch = .Some(x)
+    } else if !a.mission.trim().is_empty() {
         let found = ""
         let key = std.text.lower(a.mission.trim())
         let names: Vec<str> = []
         w.missions.rows.for_each({ id, x =>
-            if id != m.id && x.bot == m.bot && x.state != .Done && x.state != .Dropped {
+            if id != m.id && x.workspace == m.workspace && x.bot == m.bot && x.state != .Done && x.state != .Dropped {
                 names.push(x.title.clone())
                 if id == key || std.text.lower(x.title) == key { found = id.clone() }
             }
@@ -262,7 +275,7 @@ priv fn World.tool_wait(mut w: World, m: Mission, own: Option<Task>, by: str, a:
         if found.is_empty() { return .Err("No open mission is called ${a.mission}. Open missions: ${std.text.join(names, "; ")}.") }
         kind = .Mission
         until = found
-    } else if a.minutes == 0 { return .Err("Say how many minutes to wait, or which mission to wait for.") }
+    } else if a.minutes == 0 { return .Err("Say how many minutes to wait, which mission to wait for, or which event.") }
     let task = own.clone()
     if task.is_none() && !a.task.is_empty() {
         let .Some(t) = w.find_task(m.id, a.task) else { return .Err("There is no task ${a.task}.") }
@@ -279,6 +292,7 @@ priv fn World.tool_wait(mut w: World, m: Mission, own: Option<Task>, by: str, a:
     if t.id.is_empty() { return .Err("The task is gone.") }
     if t.state == .Done || t.state == .Dropped { return .Err("This task is over.") }
     let note = a.note.trim()
+    if watch is .Some(x) { w.keep_watch(Watch { task: t.id.clone(), ..x.clone() }) }
     let _ = w.tasks.edit(t.id, { mut x =>
         x.state = .Waiting
         x.wait = kind
@@ -355,7 +369,7 @@ priv fn World.tool_verdict(mut w: World, by: Caller, a: Verdict) -> Result<str, 
 pub fn World.mission_text(w: World, m: Mission) -> str {
     let all = w.tasks_of(m.id)
     let s = "# ${m.title}\n\nWhat the person wrote: ${m.goal}\n\nOutcome: ${m.outcome}\nOutput tokens: ${m.spent}"
-    if m.budget > 0 { s.push(" of ${m.budget}") }
+    if m.budget > 0 || m.budget_micros > 0 { s.push(". Budget: ${w.budget_words(m)}") }
     if all.is_empty() { s.push("\n\nThere is no plan yet.") }
     for t in all {
         s.push("\n\n## Task ${t.n}: ${t.title}\nState: ${state_word(t)}. Who: ${w.owner_of(t)}.")
@@ -384,7 +398,7 @@ pub fn World.mission_system(w: World, t: Thread) -> str {
     let s = LEAD.clone()
     s.push("\n\nWho can do a task:\n- worker: leave `who` empty. ${if m.bot.is_empty() { "It has the same tools and model as you." } else { "It has the same model as you." }}\n- you: the person. Only for what no model can do, such as a decision about money or a password.")
     w.agents.rows.for_each({ _, a => if !a.archived && !m.bot.is_empty() && a.bot == m.bot { s.push("\n- ${a.name}: ${short(a.instructions, 160)}") } })
-    w.bots.rows.for_each({ id, b => if !b.archived && id != m.bot { s.push("\n- ${b.name}, another bot: ${short(b.purpose, 160)}") } })
+    w.bots.rows.for_each({ id, b => if !b.archived && b.workspace == m.workspace && id != m.bot { s.push("\n- ${b.name}, another bot: ${short(b.purpose, 160)}") } })
     if !m.bot.is_empty() {
         s.push("\n\nBecause you are a bot, this is also true here:\n- Workers run on another machine. They see neither your folder nor your memory, and you do not see their files. `read_mission` shows their results.\n- Every piece of work is a task of the mission. Do not use `start_thread` or `start_mission` for it, because Noe checks only tasks.")
         if !m.asked_in.is_empty() { s.push("\n- You asked for this mission yourself, in another conversation. Your report goes back there.") }
@@ -414,7 +428,7 @@ priv const WORKER: str = """
     - When it is done, prove it: call `add_evidence` of the `noe` tools for each proof, such as a command with its real output, a path or a commit. Then call `finish_task`.
     - A second agent then tries to prove you wrong, so check your own work first and never claim what you did not see.
     - If only the person can decide or give you something, call `task_blocked` and end your turn.
-    - If something needs time, such as a build on another machine, call `wait_for` and end your turn.
+    - If something needs time, such as a build on another machine, the checks of a commit or a review, call `wait_for` and end your turn.
     - A turn must end with one of these. Text alone does not finish a task.
     """
 

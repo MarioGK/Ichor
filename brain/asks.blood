@@ -8,6 +8,7 @@ pub fn World.new_ask(mut w: World, thread: str, task: str, question: str, option
     w.asks.put(Ask { id: id.clone(), thread: thread.clone(), task: task.clone(), question: question.clone(), options: options.clone(), secret: secret.clone(), at: now() })
     w.show_asking(thread)
     w.touch_asks(thread)
+    w.activity_asked(id)
     id
 }
 
@@ -15,6 +16,11 @@ pub fn World.open_asks(w: World, thread: str) -> Vec<Ask> {
     let out: Vec<Ask> = []
     w.asks.rows.for_each({ _, a => if a.answered == 0 && (thread.is_empty() || a.thread == thread) { out.push(a.clone()) } })
     out
+}
+
+/// The open questions of a workspace.
+pub fn World.asks_in(w: World, workspace: str) -> Vec<Ask> {
+    w.open_asks("").filter { a => match w.threads.find(a.thread) { .Some(t) => t.workspace == workspace, .None => workspace.is_empty() } }
 }
 
 /// A thread with an open question needs a person, once nothing runs in it.
@@ -85,8 +91,15 @@ priv fn World.ask_card(w: World, mut h: http.HtmlBuf, a: Ask, linked: bool) {
     kit.elem(mut h, "span", [("class", "grow")], "")
     kit.button(mut h, "asks.dismiss", "Dismiss", "x", .Icon, .Post("/asks/${a.id}/dismiss"))
     kit.end(mut h)
+    // In a room several bots can ask.
+    if w.threads.find(a.thread) is .Some(t) { if !t.room.is_empty() { kit.say(mut h, "muted small", "${w.name_from(t.bot)} asks") } }
+    if w.draw_offer(mut h, a) {
+        kit.close(mut h, "section")
+        return
+    }
     if a.secret.is_empty() {
         kit.say(mut h, "plain", a.question)
+        w.proposal_link(mut h, a.id)
         if !a.options.is_empty() {
             kit.div(mut h, "line")
             for i in 0..a.options.len() {
@@ -126,7 +139,7 @@ priv fn answer_form(mut h: http.HtmlBuf, url: str, name: str, kind: str, control
 /// The open questions of one thread, above the composer. It also keeps the title of the browser tab right.
 pub fn World.draw_asks(w: World, thread: str) -> http.SafeHtml {
     let h = http.HtmlBuf.new()
-    let asks = w.open_asks(thread)
+    let asks = w.asks_here(thread)
     kit.open(mut h, "div", [("id", "asks"), ("class", "stack")])
     let title = match w.threads.find(thread) { .Some(t) => t.title.clone(), .None => "" }
     let tab = if asks.is_empty() { "$title · Noe" } else { "Needs you · $title · Noe" }
@@ -138,9 +151,9 @@ pub fn World.draw_asks(w: World, thread: str) -> http.SafeHtml {
     h.finish()
 }
 
-pub fn World.draw_asklist(w: World) -> http.SafeHtml {
+pub fn World.draw_asklist(w: World, workspace: str) -> http.SafeHtml {
     let h = http.HtmlBuf.new()
-    let asks = w.open_asks("")
+    let asks = w.asks_in(workspace)
     kit.open(mut h, "div", [("id", "asklist"), ("class", "stack")])
     if asks.is_empty() { kit.empty(mut h, "Nothing needs you", "When a model cannot go on without you, its question is listed here.") }
     for a in asks { w.ask_card(mut h, a, true) }
@@ -148,12 +161,12 @@ pub fn World.draw_asklist(w: World) -> http.SafeHtml {
     h.finish()
 }
 
-pub fn World.asks_page(w: World) -> Page {
+pub fn World.asks_page(w: World, q: Req) -> Page {
     let h = http.HtmlBuf.new()
     bar(mut h, "Questions")
     kit.end(mut h)
     h.raw("<div class=\"scroll\"><div class=\"wrap\">")
-    h.safe(w.draw_asklist())
+    h.safe(w.draw_asklist(q.workspace))
     kit.end(mut h)
     kit.end(mut h)
     Page { title: "Questions", on: ["asks"], main: h.finish() }
@@ -163,6 +176,7 @@ pub fn World.asks_act(mut w: World, q: Req) -> Reply needs { Change } {
     let id = q.at(1)
     let .Some(a) = w.asks.rows.get_cloned(id) else { return .Missing }
     if a.answered != 0 { return .Say("This question is already answered.") }
+    if w.offer_act(q, a.clone()) is .Some(r) { return r }
     // A value for the vault must not end up in the conversation.
     if !a.secret.is_empty() && (q.at(2) == "answer" || q.at(2) == "pick") { return .Missing }
     match q.at(2) {
@@ -177,12 +191,12 @@ pub fn World.asks_act(mut w: World, q: Req) -> Reply needs { Change } {
             w.answer_ask(a, q.user, text)
         }
         "secret" => {
-            if a.secret.is_empty() { return .Missing }
+            if a.secret.is_empty() || !a.found.is_empty() { return .Missing }
             let problem = value_problem(q)
             if !problem.is_empty() { return .Wrong { form: "ask-$id", message: problem } }
             let bot = q.field("bot")
-            if !bot.is_empty() && !w.bots.has(bot) { return .Wrong { form: "ask-$id", message: "There is no bot like that." } }
-            w.keep_secret(a.secret, bot, short(a.question, 120), q.field("value"), q.field("sealed"))
+            if !bot.is_empty() && !w.fits(q, bot, "") { return .Wrong { form: "ask-$id", message: "There is no bot like that." } }
+            w.keep_secret(a.secret, bot, short(a.question, 120), q.field("value"), q.field("sealed"), q.workspace)
             a.answer = "set"
             a.answered = now()
             w.asks.put(a.clone())

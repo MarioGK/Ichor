@@ -71,16 +71,21 @@ priv struct FieldState { sent: str = "", value: str = "" }
 
 // --- Start and stop ---
 
-pub fn Browser.start(folder: str, shots: str) -> Browser needs { Drive, http.HostLookup } fails { Fault } {
+/// Chromium or Chrome on this machine.
+pub fn chromium() -> Option<str> needs { std.sys.Env, std.sys.Fs } {
     let home = std.sys.Env.var("HOME") ?? ""
-    let file = find_program("CHROME", ["chromium", "chromium-browser", "google-chrome", "google-chrome-stable"], [
+    find_program("CHROME", ["chromium", "chromium-browser", "google-chrome", "google-chrome-stable"], [
         "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
         "/Applications/Chromium.app/Contents/MacOS/Chromium",
         // The small one without windows needs fewer libraries.
         "$home/.cache/ms-playwright/chromium_headless_shell-*/chrome-headless-shell-linux*/chrome-headless-shell",
         "$home/.cache/ms-playwright/chromium-*/chrome-linux*/chrome",
         "$home/Library/Caches/ms-playwright/chromium-*/chrome-mac*/Chromium.app/Contents/MacOS/Chromium",
-    ]) ?? fail Fault.Wrong("There is no Chromium or Chrome. Install one, or name it in CHROME.")
+    ])
+}
+
+pub fn Browser.start(folder: str, shots: str) -> Browser needs { Drive, http.HostLookup } fails { Fault } {
+    let file = chromium() ?? fail Fault.Wrong("There is no Chromium or Chrome. Install one, or name it in CHROME.")
     let profile = "$folder/browser"
     make_folder("$profile/tmp")?
     make_folder(shots)?
@@ -134,8 +139,8 @@ priv fn connect(mut p: Program, port_file: str) -> http.WsConn needs { Drive, ht
 
 priv fn prepare(mut b: Browser) needs { Drive } fails { Fault } {
     let script = std.sys.Fs.read_text("journey/page.js") catch { _ => fail Fault.Wrong("journey/page.js is missing. Run the test in the root of the repository.") }
-    // Without a window nobody can answer when a page asks to copy.
-    let _ = b.call("Browser.grantPermissions", "{\"permissions\":[\"clipboardReadWrite\",\"clipboardSanitizedWrite\"]}")?
+    // Without a window nobody can answer when a page asks to copy or to show notifications.
+    let _ = b.call("Browser.grantPermissions", "{\"permissions\":[\"clipboardReadWrite\",\"clipboardSanitizedWrite\",\"notifications\"]}")?
     let _ = b.call("Target.setDiscoverTargets", "{\"discover\":true}")?
     b.page = answer_str(b.call("Target.createTarget", "{\"url\":\"about:blank\"}")?, "targetId")?
     b.session = answer_str(b.call("Target.attachToTarget", "{\"targetId\":\"${b.page}\",\"flatten\":true}")?, "sessionId")?
@@ -262,7 +267,10 @@ priv fn Browser.note(mut b: Browser, method: str, p: std.json.Cursor) needs { Dr
             let line = "${r.str_or("method", "")?} $url"
             b.open_requests.insert(p.str_or("requestId", "")?, line.clone())
             b.carry(url, r.str_or("postData", "")?)
-            b.sent.push(move line)
+            // A page that is asked for before the click is no effect of the click, and a page says by itself what is in front
+            // of the person.
+            let early = match r.opt_field("headers")? { .Some(h) => h.opt_field("Noe-Early")?.is_some() || h.opt_field("noe-early")?.is_some(), .None => false }
+            if !early && !url.ends_with("/notify/look") { b.sent.push(move line) }
         }
         "Network.responseReceived" => {
             let id = p.str_or("requestId", "")?
@@ -285,9 +293,9 @@ priv fn Browser.note(mut b: Browser, method: str, p: std.json.Cursor) needs { Dr
         "Page.frameNavigated" => {
             let f = p.field("frame")?
             if f.opt_str("parentId")?.is_none() {
-                // The page before is gone, and with it the stream that it had just asked for.
+                // The page before is gone, and with it the stream that it had just asked for and what it said about itself.
                 let old: Vec<str> = []
-                b.open_requests.for_each({ id, line => if line.contains("/live?") { old.push(id.clone()) } })
+                b.open_requests.for_each({ id, line => if line.contains("/live?") || line.contains("/notify/look") { old.push(id.clone()) } })
                 for id in old { let _ = b.open_requests.remove(id) }
                 b.address = f.str_or("url", "")?
                 b.moved = true
@@ -352,7 +360,7 @@ priv fn answer_str(json: str, name: str) -> str fails { Fault } {
 // --- The page ---
 
 /// The value of an expression, as JSON. While the page changes there is nothing to ask, so it tries again.
-priv fn Browser.ask(mut b: Browser, code: str) -> str needs { Drive } fails { Fault } {
+fn Browser.ask(mut b: Browser, code: str) -> str needs { Drive } fails { Fault } {
     let end = ticks() + b.patience_ms
     loop {
         let json = b.call("Runtime.evaluate", "{\"returnByValue\":true,\"awaitPromise\":true,\"expression\":${std.json.encode(code)}}") catch {
@@ -416,6 +424,9 @@ pub fn Browser.words(mut b: Browser) -> str needs { Drive } fails { Fault } {
     decoded<str>(b.ask("location.href + '\\n\\n' + document.body.innerText")?)?
 }
 
+/// A text that a JavaScript expression finds on the page, such as a part of a link.
+pub fn Browser.words_of(mut b: Browser, expression: str) -> str needs { Drive } fails { Fault } { decoded<str>(b.ask(expression)?)? }
+
 /// Whether `text` can be read on the page, or inside a control or a CSS selector.
 pub fn Browser.sees(mut b: Browser, text: str, within: str = "") -> bool needs { Drive } fails { Fault } {
     decoded<bool>(b.ask("__journey.text(${quoted(within)}).includes(${quoted(text)})")?)?
@@ -453,6 +464,9 @@ pub fn Browser.wait_for(mut b: Browser, what: str, condition: str) needs { Drive
     }
     b.check()?
 }
+
+/// The text that a JavaScript expression gives.
+pub fn Browser.read(mut b: Browser, code: str) -> str needs { Drive } fails { Fault } { decoded<str>(b.ask(code)?)? }
 
 /// The names of all controls that are visible now.
 pub fn Browser.controls(mut b: Browser) -> Vec<str> needs { Drive } fails { Fault } { decoded<Vec<str>>(b.ask("__journey.controls()")?)? }
@@ -498,6 +512,24 @@ priv fn Browser.act(mut b: Browser, control: str, text: str, effect: Effect) nee
         b.wait_effect(control, effect)?
         let _ = b.used.insert(control.clone())
     }
+    b.settle()?
+    b.check()?
+}
+
+/// Drags the control in the row with `text` onto the same control in the row with `onto`.
+pub fn Browser.drag(mut b: Browser, control: str, text: str, onto: str) needs { Drive } fails { Fault } {
+    let to = b.reach(control, onto)?
+    let from = b.reach(control, text)?
+    b.begin(control, text)?
+    let _ = b.call("Input.dispatchMouseEvent", "{\"type\":\"mouseMoved\",\"x\":${from.x},\"y\":${from.y}}")?
+    let _ = b.call("Input.dispatchMouseEvent", "{\"type\":\"mousePressed\",\"button\":\"left\",\"buttons\":1,\"clickCount\":1,\"x\":${from.x},\"y\":${from.y}}")?
+    for i in 1..=8 {
+        let part = i.to_f64() / 8.0
+        let _ = b.call("Input.dispatchMouseEvent", "{\"type\":\"mouseMoved\",\"buttons\":1,\"x\":${from.x + (to.x - from.x) * part},\"y\":${from.y + (to.y - from.y) * part}}")?
+    }
+    let _ = b.call("Input.dispatchMouseEvent", "{\"type\":\"mouseReleased\",\"button\":\"left\",\"clickCount\":1,\"x\":${to.x},\"y\":${to.y}}")?
+    b.wait_effect(control, .Sends("/to/"))?
+    let _ = b.used.insert(control.clone())
     b.settle()?
     b.check()?
 }
@@ -693,12 +725,12 @@ priv fn Browser.key(mut b: Browser, name: str) needs { Drive } fails { Fault } {
     let _ = b.call("Input.dispatchKeyEvent", "{\"type\":\"keyUp\",$common}")?
 }
 
-/// Waits until the page is loaded and every request has its answer, so that a mistake belongs to the step that made it.
+/// Waits until the page is loaded, no other page is on its way (see `noe.js`), and every request has its answer, so that a mistake belongs to the step that made it.
 priv fn Browser.settle(mut b: Browser) needs { Drive } fails { Fault } {
     let end = ticks() + b.patience_ms
     loop {
         b.drain()?
-        let loaded = decoded<bool>(b.ask("document.readyState === 'complete' && !!__journey")?)?
+        let loaded = decoded<bool>(b.ask("document.readyState === 'complete' && !!__journey && !('visiting' in document.documentElement.dataset)")?)?
         if loaded && b.open_requests.len() == 0 { return }
         if ticks() > end {
             let lines: Vec<str> = []

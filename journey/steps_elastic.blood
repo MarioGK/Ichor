@@ -14,8 +14,7 @@ pub fn elastic_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault
     b.step("A wrong key is refused")?
     w.vault()?
     b.enter(w)?
-    b.open("${w.origin}/settings")?
-    b.click_for("settings.agent-37", .Page("/settings/elastic"))?
+    open_settings(mut b, "agent-37", "/settings/elastic")?
     b.see("Add the key of Agent 37 to start.")?
     b.fill("elastic.value", "not-a-key")?
     b.click_for("elastic.key-save", .Text("A key of Agent 37 starts with sk_live_."))?
@@ -73,9 +72,9 @@ priv fn cloud_day(mut b: Browser, w: World, key: str) needs { Drive } fails { Fa
     b.click_for("machines.start", .Text("· Being made"))?
     b.see("· Starting", "#elastic")?
     if own_instances(w, key)?.len() != 1 { fail Fault.Wrong("Agent 37 does not have exactly one machine of this run") }
-    b.open("${w.origin}/fleet")?
+    open_settings(mut b, "servers", "/settings/servers")?
     b.see("Starting", "#fleet")?
-    b.open("${w.origin}/settings/elastic")?
+    open_settings(mut b, "agent-37", "/settings/elastic")?
 
     // Its agent cannot connect, so it falls asleep a minute after the button.
     b.step("Stop everything")?

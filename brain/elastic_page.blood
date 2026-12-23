@@ -15,7 +15,7 @@ pub struct MachineForm {
     @kit.Form(label: "Hours without work until it is deleted", hint: "Only when all its work is saved", required: true) pub remove: u64 = 72,
     @kit.Form(label: "Limit for a day in US cents", required: true) pub day: u64 = 50,
     @kit.Form(label: "Limit for a month in US cents", required: true) pub month: u64 = 500,
-    @kit.Form(label: "Secret with a token for GitHub", hint: "Its name, such as GITHUB_TOKEN. Needed for private projects and to save work") pub git: str = "",
+    @kit.Form(label: "Secret with a token for GitHub", hint: "Its name, such as GITHUB_TOKEN. A secret of the first workspace. Needed for private projects and to save work") pub git: str = "",
 }
 
 priv fn machine_size_name(cpu: u64, memory: u64) -> str { "$cpu CPU, $memory GB" }
@@ -47,11 +47,18 @@ priv fn machine_form_problem(f: MachineForm) -> str {
 
 pub fn World.elastic_page(w: World, q: Req) -> Page needs { std.sys.Clock } {
     let h = http.HtmlBuf.new()
+    let may = w.in_all(q.user)
     bar(mut h, "Settings")
-    if !w.cloud.key.is_empty() { kit.button(mut h, "elastic.add", "Add machines", "plus", .Plain, .Show("machines-new")) }
+    if may && !w.cloud.key.is_empty() { kit.button(mut h, "elastic.add", "Add machines", "plus", .Plain, .Show("machines-new")) }
     kit.end(mut h)
     h.raw("<div class=\"scroll\"><div class=\"wrap work\">")
     settings_tabs(mut h, "Agent 37")
+    if !may {
+        kit.empty(mut h, "Not for this account", "Only people who may enter every workspace can see and change these machines.")
+        kit.end(mut h)
+        kit.end(mut h)
+        return Page { title: "Agent 37", main: h.finish() }
+    }
     kit.say(mut h, "muted", "Noe can start machines at Agent 37 when your own servers have enough to do. They sleep when nothing runs and are deleted later.")
     h.safe(w.draw_elastic())
     w.key_card(mut h)
@@ -87,11 +94,11 @@ priv fn World.machine_dialog(w: World, mut h: http.HtmlBuf, id: str, p: MachineP
     kit.end(mut h)
     kit.form_open(mut h, "machines-form-$id", "/settings/elastic/pool/$id")
     for f in MachineForm.fields(machine_form(p)) { kit.input(mut h, "machines", f) }
-    if w.workspaces.len() > 0 {
+    if w.workspace_ids().len() > 1 {
         kit.open(mut h, "div", [("class", "field"), ("role", "group"), ("aria-label", "Workspaces that may use them")])
         kit.elem(mut h, "span", [("class", "label")], "Workspaces that may use them. None means all")
-        let all: Vec<(str, str)> = [("first", match w.workspaces.find("first") { .Some(x) => x.name.clone(), .None => "First workspace" })]
-        for x in w.workspaces.rows.values() { if !x.archived && x.id != "first" { all.push((x.id.clone(), x.name.clone())) } }
+        let all: Vec<(str, str)> = []
+        for x in w.workspace_ids() { all.push((workspace_key(x), w.workspace_name(x))) }
         for x in all {
             kit.open(mut h, "label", [("class", "line")])
             let attrs: Vec<(str, str)> = [("type", "checkbox"), ("name", "workspace"), ("value", x.0.clone()), ("data-c", "machines.workspace")]
@@ -165,10 +172,10 @@ priv fn World.draw_machine_pool(w: World, mut h: http.HtmlBuf, p: MachinePool, a
     kit.button(mut h, "machines.delete", "Delete ${p.name}", "trash", .Icon, .Sure { url: "/settings/elastic/drop/${p.id}", question: "Delete ${p.name}?" })
     kit.end(mut h)
     let hour = (compute_price(p.cpu, p.memory) + disk_price(p.disk)) / 730
-    kit.say(mut h, "muted small", "${machine_size_name(p.cpu, p.memory)}, ${p.disk} GB disk · ${cents_of(hour)} cents an hour awake, ${dollars(disk_price(p.disk))} a month asleep · up to ${p.most} ${if p.most == 1 { "machine" } else { "machines" }}, ${p.turns} ${if p.turns == 1 { "turn" } else { "turns" }} each")
+    kit.say(mut h, "muted small", "${machine_size_name(p.cpu, p.memory)}, ${p.disk} GB disk · ${cents_of(hour)} cents an hour awake, ${machine_money(disk_price(p.disk))} a month asleep · up to ${p.most} ${if p.most == 1 { "machine" } else { "machines" }}, ${p.turns} ${if p.turns == 1 { "turn" } else { "turns" }} each")
     kit.div(mut h, "line small")
-    kit.elem(mut h, "span", [], "Today ${dollars(w.spent_today(p, at))} of ${dollars(p.day * 10_000)}")
-    kit.elem(mut h, "span", [("class", "muted")], "This month ${dollars(w.spent_month(p, at))} of ${dollars(p.month * 10_000)}")
+    kit.elem(mut h, "span", [], "Today ${machine_money(w.spent_today(p, at))} of ${machine_money(p.day * 10_000)}")
+    kit.elem(mut h, "span", [("class", "muted")], "This month ${machine_money(w.spent_month(p, at))} of ${machine_money(p.month * 10_000)}")
     if w.over_limit(p, at) { kit.badge(mut h, .Bad, "Limit reached") }
     kit.end(mut h)
     for m in w.machines.rows.values() { if m.pool == p.id { w.draw_machine(mut h, m) } }
@@ -190,7 +197,7 @@ priv fn World.draw_machine(w: World, mut h: http.HtmlBuf, m: Machine) {
     kit.elem(mut h, "span", [("class", "grow")], "$name · $word")
     let turns = w.turns_on(m.host)
     if turns > 0 { kit.badge(mut h, .Busy, if turns == 1 { "1 turn" } else { "$turns turns" }) }
-    kit.elem(mut h, "span", [("class", "muted small")], dollars(m.micros))
+    kit.elem(mut h, "span", [("class", "muted small")], machine_money(m.micros))
     if m.state == .Ready { kit.button(mut h, "machine.sleep", "Sleep", "pause", .Plain, .Post("/settings/elastic/sleep/${m.id}")) }
     if m.state == .Asleep { kit.button(mut h, "machine.wake", "Wake", "play", .Plain, .Post("/settings/elastic/wake/${m.id}")) }
     if m.state != .Leaving {
@@ -205,10 +212,9 @@ priv fn World.draw_machine(w: World, mut h: http.HtmlBuf, m: Machine) {
     for line in m.unsaved { kit.say(mut h, "muted small wraps", "Not saved: $line") }
 }
 
-/// Only the owner may spend money.
+/// Machines work for all workspaces, as servers do, so the same people may change them.
 pub fn World.elastic_act(mut w: World, q: Req) -> Reply needs { Change } {
-    let owner = match w.users.find(q.user) { .Some(u) => u.owner, .None => false }
-    if !owner { return .Say("Only the owner can change these machines.") }
+    if !w.in_all(q.user) { return .Say("Only people who may enter every workspace can change servers.") }
     let id = q.at(3)
     let e = w.elastic()
     let reply: Reply = .Done

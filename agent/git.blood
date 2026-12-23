@@ -27,6 +27,8 @@ pub fn git_raw(setup: Setup, folder: str, args: Vec<str>, index: str) -> std.sys
     let env = with_env(with_env(with_env(setup.env, "GIT_TERMINAL_PROMPT", "0"), "GIT_EDITOR", "true"), "LC_ALL", "C")
     env.retain({ e => !(e.starts_with("GIT_DIR=") || e.starts_with("GIT_WORK_TREE=") || e.starts_with("GIT_INDEX_FILE=")) })
     if !index.is_empty() { env.push("GIT_INDEX_FILE=$index") }
+    // The hook in the repository of a bot lets only Noe commit.
+    env.push("NOE_GIT=1")
     cmd.env = .Some(move env)
     cmd.timeout_ns = 15 * MINUTE
     std.sys.Process.run_status(cmd) catch {
@@ -41,8 +43,8 @@ pub fn zero_list(text: str) -> Vec<str> {
     out
 }
 
-/// What a commit took in, and which files it left out because they hold a key.
-pub struct Made { pub commit: str = "", pub files: Vec<str> = [], pub held: Vec<str> = [] }
+/// What a commit took in, which files it left out because they hold a key, and the keys that were taken out of files.
+pub struct Made { pub commit: str = "", pub files: Vec<str> = [], pub held: Vec<str> = [], pub found: Vec<wire.Found> = [] }
 
 /// Keys and tokens that must never get into a repository. Extended regular expressions.
 priv const KEYS: [str; 6] = [
@@ -67,8 +69,9 @@ pub fn files_with_key(setup: Setup, folder: str, index: str) -> Vec<str> needs {
     zero_list(found.stdout)
 }
 
-/// Commits everything in a folder, except files with a key in them. `commit` is empty when nothing was left.
-pub fn commit_all(setup: Setup, folder: str, message: str) -> Made needs { std.sys.Process } fails { Refused } {
+/// Commits everything in a folder, except files with a key in them and those in `bad`. `commit` is empty when nothing was
+/// left.
+pub fn commit_all(setup: Setup, folder: str, message: str, bad: Vec<str> = []) -> Made needs { std.sys.Process } fails { Refused } {
     let _ = git(setup, folder, ["add", "-A"])?
     let staged = zero_list(git(setup, folder, ["diff", "--cached", "--name-only", "--no-renames", "-z"])?)
     if staged.is_empty() { return Made {} }
@@ -80,7 +83,7 @@ pub fn commit_all(setup: Setup, folder: str, message: str) -> Made needs { std.s
     }
     let made = Made {}
     for f in staged {
-        if with_key.contains(f) { made.held.push(f.clone()) } else { made.files.push(f.clone()) }
+        if with_key.contains(f) || bad.contains(f) { made.held.push(f.clone()) } else { made.files.push(f.clone()) }
     }
     for f in made.held { let _ = git(setup, folder, ["reset", "-q", "HEAD", "--", f.clone()])? }
     if made.files.is_empty() { return made }

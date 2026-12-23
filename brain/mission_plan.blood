@@ -220,6 +220,7 @@ pub fn World.move_task(mut w: World, t: Task, up: bool, by: str) -> bool needs {
 /// Makes a running thread the work of a new task.
 pub fn World.take_over(mut w: World, mission: str, thread: str, done_when: str, by: str) -> Result<str, str> needs { Change } {
     let .Some(th) = w.threads.rows.get_cloned(thread) else { return .Err("Choose a thread.") }
+    if w.missions.find(mission) is .Some(m) { if m.workspace != th.workspace { return .Err("Choose a thread.") } }
     if w.mission_of(th).is_some() { return .Err("This thread already belongs to a mission.") }
     w.revise(mission, "", by, "Took over the thread \"${th.title}\".")
     let id = w.put_task(mission, PlanRow { id: "", title: th.title.clone(), done_when: done_when.clone(), bot: if th.agent.is_empty() { th.bot.clone() } else { "" }, agent: th.agent.clone() })
@@ -320,7 +321,7 @@ pub fn World.read_who(w: World, m: Mission, who: str, mut row: PlanRow) -> Resul
         }
     })
     w.bots.rows.for_each({ id, b =>
-        if !b.archived {
+        if !b.archived && b.workspace == m.workspace {
             names.push(", ${b.name}")
             if id == key || std.text.lower(b.name) == key { bot = id.clone() }
         }
@@ -349,7 +350,7 @@ pub fn World.save_playbook(mut w: World, m: Mission) -> str needs { Change } {
         if w.bots.find(t.bot) is .Some(b) { role = b.name.clone() }
         tasks.push(PlaybookTask { title: t.title.clone(), detail: t.detail.clone(), done_when: t.done_when.clone(), after, role })
     }
-    w.playbooks.put(Playbook { id: id.clone(), name: m.title.clone(), goal: if m.outcome.is_empty() { m.goal.clone() } else { m.outcome.clone() }, tasks, created: now() })
+    w.playbooks.put(Playbook { id: id.clone(), workspace: m.workspace.clone(), name: m.title.clone(), goal: if m.outcome.is_empty() { m.goal.clone() } else { m.outcome.clone() }, tasks, created: now() })
     id
 }
 

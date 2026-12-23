@@ -97,7 +97,7 @@ pub fn greeting(crew: Crew) -> wire.Hello needs { Outbox, std.sys.Env } {
     for t in Outbox.ended_turns() { if !turns.contains(t) { turns.push(t.clone()) } }
     let kind = match std.os.target() { .MacOs => "macOS", .Linux => "Linux", _ => "other" }
     let name = std.sys.Env.hostname() ?? "server"
-    wire.Hello { version: crew.setup.version.clone(), system: "$kind, $name", providers: crew.offers.with({ mut o => o.clone() }), turns }
+    wire.Hello { version: crew.setup.version.clone(), system: "$kind, $name", providers: crew.offers.with({ mut o => o.clone() }), turns, gate: true }
 }
 
 /// Bytes of the stream that are not a whole line yet, and the data of the event so far. The parser of `http` takes at
@@ -175,10 +175,11 @@ priv fn take_order(crew: Crew, order: wire.Order) needs { Report, Outbox, std.sy
             }
         }
         .Steer { turn, text } => {
-            if !crew.turns.tell(turn, .Steer(text.clone())) { Report.say(.Answer { order: id, error: "This turn is over." }) }
+            if !crew.turns.tell(turn, .Steer { order: id.clone(), text: text.clone() }) { Report.say(.Answer { order: id, error: "This turn is over." }) }
         }
         .Stop { turn } => { let _ = crew.turns.tell(turn, .Stop) }
         .Ask { place, what } => {
+            if what is .Copy { .. } { announce_copy(crew.setup, place) }
             queue_question(crew, id, .Ask { order: id.clone(), place: place.clone(), what: what.clone() })
         }
         .Forget { place } => {
@@ -195,6 +196,10 @@ priv fn take_order(crew: Crew, order: wire.Order) needs { Report, Outbox, std.sy
                 if !crew.terminals.tell(terminal, what.clone()) { Report.say(.Screen { terminal: terminal.clone(), html: "", closed: true }) }
             }
         }
+        .Browser { thread, place, site, what } => {
+            crew.browsers.state.with { mut s => s.keep_site(site) }
+            let _ = crew.browsers.hands.try_send(BrowserOrder { thread: thread.clone(), place: place.clone(), what: what.clone() })
+        }
         .Update { version } => update_to(crew, version)
     }
 }
@@ -210,7 +215,7 @@ priv fn queue_question(crew: Crew, id: str, move work: Work) needs { Report, std
 /// only while nothing runs here, and work that arrived in the meantime goes first.
 priv fn update_to(crew: Crew, version: str) needs { Outbox, std.sys.Fs, std.sys.Clock, std.sys.Stdio, std.sys.Process } {
     if crew.setup.update_file.is_empty() || version == crew.setup.version { return }
-    if crew.asking.load(.Acquire) > 0 || !crew.turns.names().is_empty() || !crew.terminals.names().is_empty() { return }
+    if crew.asking.load(.Acquire) > 0 || !crew.turns.names().is_empty() || !crew.terminals.names().is_empty() || crew.browsers.is_held() { return }
     std.sys.Fs.write(crew.setup.update_file, std.bytes.of_str(version)) catch {
         e => {
             std.sys.Stdio.eprintln("The update cannot be written down: $e")
@@ -283,15 +288,20 @@ priv fn post(setup: Setup, json: str) -> Result<u64, str> needs { http.Client } 
     }
 }
 
-/// Every 10 seconds how busy the machine is, and every 5 minutes whether the providers changed.
+/// Every 10 seconds how busy the machine is, every 5 minutes whether the providers changed, and every 10 minutes what is
+/// left of their plans.
 pub fn report_load(crew: Crew) needs { Report, Outbox, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Env } {
     let last = Ticks {}
+    let quotas: Vec<wire.Quota> = []
     loop (round: u64 = 1) {
         if crew.is_stopping() { break }
-        Report.show(.Load { load: load_now(crew.setup, mut last, crew.turns.names().len()) })
+        let load = load_now(crew.setup, mut last, crew.turns.names().len())
+        load.quotas = quotas.clone()
+        Report.show(.Load { load })
         std.sys.Clock.sleep(ms(10_000))
+        look_at_quotas(crew, round, mut quotas)
         if round % 30 == 0 {
-            let found = offers()
+            let found = keep_known(crew.offers.with({ mut o => o.clone() }), offers())
             let changed = crew.offers.with({ mut o =>
                 let other = o != found
                 if other { o = found.clone() }

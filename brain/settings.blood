@@ -1,14 +1,37 @@
 /// Preferences, access and usage for the whole workspace.
 namespace brain
 
+/// The pages of Settings: each one is a line here. A page calls this first thing inside its `wrap`, with its own name.
 pub fn settings_tabs(mut h: http.HtmlBuf, tab: str) {
-    kit.tabs(mut h, "settings", [("General", "/settings"), ("People", "/settings/people"), ("Secrets", "/settings/secrets"), ("Usage", "/settings/usage"), ("Agent 37", "/settings/elastic")], tab)
+    kit.div(mut h, "settings-nav")
+    kit.tabs(mut h, "settings", [
+        ("General", "/settings"), ("Accounts", "/settings/accounts"), ("Workspaces", "/settings/workspaces"), ("People", "/settings/people"), ("Servers", "/settings/servers"), ("Agent 37", "/settings/elastic"), ("Models", "/settings/models"),
+        ("Tools", "/settings/tools"), ("Skills", "/settings/skills"),
+        ("Threads", "/settings/threads"), ("Files", "/settings/files"), ("Routines", "/settings/routines"), ("Events", "/settings/events"), ("Memory reviews", "/settings/reviews"), ("Secrets", "/settings/secrets"),
+        ("Notifications", "/settings/notifications"), ("Usage", "/settings/usage"),
+    ], tab)
+    kit.end(mut h)
+}
+
+/// These pages were in the menu before they came to Settings. Both addresses lead to them.
+pub fn settings_path(path: Vec<str>) -> Vec<str> {
+    if path.len() < 2 || path[0] != "settings" { return path.clone() }
+    let first = match path[1] { "servers" => "fleet", "routines" => "routines", "reviews" => "reviews", _ => return path.clone() }
+    let out: Vec<str> = [first]
+    for i in 2..path.len() { out.push(path[i].clone()) }
+    out
+}
+
+/// Whether an address belongs to Settings, for the mark in the menu.
+pub fn in_settings(q: Req) -> bool {
+    match q.at(0) { "settings" | "fleet" | "routines" | "reviews" => true, _ => false }
 }
 
 pub fn World.settings_page(w: World, q: Req) -> Option<Page> needs { std.sys.Clock } {
     if q.at(1) == "elastic" { return .Some(w.elastic_page(q)) }
+    if q.at(1) == "models" { return .Some(w.models_page(q)) }
     let tab = match q.at(1) { "" => "General", "people" => "People", "usage" => "Usage", _ => return .None }
-    let s = w.setting()
+    let s = if tab == "People" { w.setting() } else { w.setting_in(q.workspace) }
     let h = http.HtmlBuf.new()
     bar(mut h, "Settings")
     kit.button(mut h, "settings.logout", "Sign out", "", .Ghost, .Post("/auth/logout"))
@@ -19,10 +42,8 @@ pub fn World.settings_page(w: World, q: Req) -> Option<Page> needs { std.sys.Clo
         kit.card(mut h, "General", "")
         post_form(mut h, "/settings")
         h.raw("<label>Default model ")
-        let options = w.models()
-        let key = "${name_of(s.provider)}/${s.model}"
-        if !s.model.is_empty() && !options.any({ o => o.0 == key }) { options.push((key.clone(), s.model.clone())) }
-        select(mut h, "settings.model", "model", "Default model", options, key)
+        let first = w.default_model(q.workspace)
+        w.model_menu(mut h, ModelMenu { control: "settings.model", label: "Default model", workspace: q.workspace.clone(), chosen: model_key(first.0, first.1), none: "Not set" })
         h.raw("</label>")
         kit.input(mut h, "settings", kit.field(s.tidy_hour, "hour", "Tidy hour", "From 0 to 23", "number", "", true))
         kit.input(mut h, "settings", kit.field(s.zone, "zone", "Time zone", "For example America/Sao_Paulo", "text", "", true))
@@ -39,12 +60,13 @@ pub fn World.settings_page(w: World, q: Req) -> Option<Page> needs { std.sys.Clo
             hidden(mut h, "email", email)
             kit.button(mut h, "settings.remove", "Remove", "", .Plain, .Submit)
             h.raw("</div></form>")
+            w.person_places(mut h, email)
         }
         post_form(mut h, "/settings/add")
         h.raw("<input type=\"email\" required name=\"email\" data-c=\"settings.email\" placeholder=\"Email address\">")
         kit.button(mut h, "settings.add", "Add person", "plus", .Plain, .Submit)
         h.raw("</form></div>")
-    } else { w.usage(mut h) }
+    } else { w.usage(mut h, q) }
     h.raw("</div></div>")
     .Some(Page { title: tab, main: h.finish() })
 }
@@ -60,17 +82,16 @@ priv fn World.owner_email(w: World, email: str) -> bool {
 
 pub fn World.settings_act(mut w: World, q: Req) -> Reply needs { Change } {
     if q.at(1) == "elastic" { return w.elastic_act(q) }
-    let s = w.setting()
+    if q.at(1) == "models" { return w.models_act(q) }
+    if q.at(1) == "usage" { return w.prices_act(q) }
+    let s = if q.at(1).is_empty() { w.setting_in(q.workspace) } else { w.setting() }
     if q.at(1).is_empty() {
         let hour = std.num.parse_u64(q.field("hour")) ?? 24
         if hour > 23 || q.field("zone").trim().is_empty() { return .Say("Enter an hour from 0 to 23 and a time zone.") }
-        if split_model(q.field("model")) is .Some(m) {
-            s.provider = m.0
-            s.model = m.1.clone()
-        } else { s.model = "" }
         s.zone = q.field("zone").trim()
         s.tidy_hour = hour
         w.settings.put(move s)
+        w.set_default_model(q.workspace, q.field("model"))
         return .Say("Settings saved.")
     }
     let .Some(user) = w.users.find(q.user) else { return .Missing }
@@ -81,6 +102,7 @@ pub fn World.settings_act(mut w: World, q: Req) -> Reply needs { Change } {
         "add" => if !s.allowed.contains(email) { s.allowed.push(email.clone()) }
         "remove" => {
             s.allowed = s.allowed.filter { a => a != email }
+            s.limits = s.limits.filter { l => l.email != email }
             for session in w.sessions.rows.values() {
                 if w.users.find(session.user) is .Some(u) { if u.email == email && !u.owner { w.sessions.drop(session.id) } }
             }
@@ -89,61 +111,4 @@ pub fn World.settings_act(mut w: World, q: Req) -> Reply needs { Change } {
     }
     w.settings.put(move s)
     .Go("/settings/people")
-}
-
-priv fn add_tokens(mut map: Map<str, u64>, key: str, n: u64) {
-    let total = map.get_cloned(key) ?? 0
-    map.insert(key.clone(), total + n)
-}
-
-priv fn breakdown(mut h: http.HtmlBuf, name: str, map: Map<str, u64>) {
-    kit.card(mut h, name, "")
-    for k in map.keys() {
-        kit.div(mut h, "line")
-        kit.elem(mut h, "span", [("class", "grow")], k)
-        kit.elem(mut h, "span", [("class", "num")], "${map.get_cloned(k) ?? 0}")
-        kit.end(mut h)
-    }
-    kit.end(mut h)
-}
-
-priv fn World.usage(w: World, mut h: http.HtmlBuf) needs { std.sys.Clock } {
-    let today = now() / 86_400_000
-    let days: Map<str, u64> = Map.new()
-    let providers: Map<str, u64> = Map.new()
-    let models: Map<str, u64> = Map.new()
-    let bots: Map<str, u64> = Map.new()
-    let projects: Map<str, u64> = Map.new()
-    w.turns.rows.for_each({ _, turn =>
-        let day = turn.ended / 86_400_000
-        if day <= today && today - day < 30 {
-            let n = turn.input_tokens + turn.output_tokens
-            add_tokens(mut days, "${today - day}", n)
-            add_tokens(mut providers, name_of(turn.provider), n)
-            add_tokens(mut models, if turn.model.is_empty() { "Default" } else { turn.model.clone() }, n)
-            let bot = "No bot"
-            let project = "No project"
-            if w.threads.find(turn.thread) is .Some(t) {
-                if w.bots.find(t.bot) is .Some(b) { bot = b.name.clone() }
-                if w.projects.find(t.project) is .Some(p) { project = p.name.clone() }
-            }
-            add_tokens(mut bots, bot, n)
-            add_tokens(mut projects, project, n)
-        }
-    })
-    let peak: u64 = 1
-    for n in days.values() { if n > peak { peak = n } }
-    kit.card(mut h, "Tokens in the last 30 days", "Input and output by day, UTC")
-    kit.div(mut h, "usage")
-    for i in 0..30 {
-        let ago = 29 - i
-        let n = days.get_cloned("$ago") ?? 0
-        let label = if ago == 0 { "Today" } else { "$ago days ago" }
-        kit.elem(mut h, "span", [("title", "$label · $n tokens"), ("aria-label", "$label · $n tokens"), ("style", "height:${n * 100 / peak}%")], "")
-    }
-    h.raw("</div><div class=\"line muted\"><span class=\"grow\">29 days ago</span>Today</div></div>")
-    breakdown(mut h, "Provider", providers)
-    breakdown(mut h, "Model", models)
-    breakdown(mut h, "Bot", bots)
-    breakdown(mut h, "Project", projects)
 }

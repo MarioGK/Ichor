@@ -1,56 +1,246 @@
-/// Decode and validate attachments before taking the world lock.
+/// Files that people attach to a message. The browser announces them, the brain chooses the server, and the pieces go
+/// there through `relay.blood`. The brain keeps only the name, size, type and place.
 namespace brain
 
-pub fn images_from(sent: Vec<(str, str)>) -> Option<Vec<File>> needs { std.sys.Random, std.sys.Clock } {
-    let files: Vec<File> = []
-    for p in sent {
-        if !p.0.starts_with("image/") { continue }
-        if files.len() >= 5 || p.1.len() > 13_981_016 { return .None }
-        let ext = match p.0 { "image/png" => "png", "image/jpeg" => "jpg", "image/webp" => "webp", "image/gif" => "gif", _ => return .None }
-        let data = p.1.replace("-", "+").replace("_", "/")
-        let bytes = std.enc.base64_decode_vec(data, .Standard) catch { std.Malformed { .. } => return .None }
-        if bytes.is_empty() || bytes.len() > 10_485_760 { return .None }
-        let id = new_id("im")
-        files.push(File { id: id.clone(), name: "$id.$ext", mime: p.0.clone(), data, at: now() })
-    }
-    .Some(files)
+/// Announced files that never became part of a message are forgotten after a day.
+priv const ABANDONED_MS: u64 = 86_400_000
+
+@derive(std.Json)
+priv struct Announced { name: str = "", mime: str = "", size: u64 = 0 }
+@derive(std.Json)
+priv struct Welcome { error: str = "", thread: str = "", ids: Vec<str> = [] }
+
+/// `POST /attach/<thread>` or `/attach/new` with the fields of the composer: which files will come. The answer has an id
+/// for each. For a new thread it also names the id that the thread will get.
+pub fn World.attach_act(mut w: World, q: Req) -> Reply needs { Change } {
+    .Draw(std.json.encode(match w.welcome(q) { .Ok(x) => x.clone(), .Err(e) => Welcome { error: e.clone() } }))
 }
 
-pub fn World.keep_images(mut w: World, q: Req) -> Vec<str> needs { store.Db } {
+priv fn World.welcome(mut w: World, q: Req) -> Result<Welcome, str> needs { Change } {
+    let list = std.json.decode<Vec<Announced>>(q.field("files")) catch { std.json.Bad { .. } => return .Err("These files cannot be read. Attach them again.") }
+    if list.is_empty() || list.len() > wire.ATTACH_FILES { return .Err("Attach up to ${wire.ATTACH_FILES} files.") }
+    for f in list { if f.size > wire.ATTACH_BYTES { return .Err("${f.name} is larger than 50 MB.") } }
+    w.forget_abandoned()
+    let thread = q.at(1)
+    let wanted = Thread { id: "", bot: q.field("bot"), project: q.field("project"), workspace: q.workspace.clone(), provider: w.default_model(q.workspace).0 }
+    if thread == "new" && !w.fits(q, wanted.bot, wanted.project) { return .Err("Choose a bot and a project of this workspace.") }
+    if thread == "new" {
+        thread = q.field("thread")
+        // The rest of files whose sending was interrupted go to the same place.
+        if !w.reserved(thread) { thread = new_id("th") }
+        if w.bots.find(wanted.bot) is .Some(b) {
+            wanted.host = b.host.clone()
+            if !b.model.is_empty() { wanted.provider = b.provider }
+        }
+        if split_model(q.field("model")) is .Some(m) { wanted.provider = m.0 }
+    } else {
+        let .Some(t) = w.threads.rows.get_cloned(thread) else { return .Err("This thread is gone.") }
+        wanted = t
+    }
+    let .Some(host) = w.host_for_files(wanted, thread) else { return .Err("No server can take files right now. Look at Servers.") }
+    if !w.reachable(host) { return .Err(w.why_away(host, "The server of this thread is not connected. Try again when it is back.")) }
+    // The folder of the thread will be where its files are.
+    if w.threads.has(thread) { let _ = w.threads.edit(thread, { mut t => if t.host.is_empty() { t.host = host.clone() } }) }
+    let out = Welcome { thread: thread.clone() }
+    for f in list {
+        let id = new_id("fi")
+        w.files.put(File { id: id.clone(), workspace: q.workspace.clone(), name: clean_name(f.name), mime: short(f.mime, 100), at: now(), thread: thread.clone(), host: host.clone(), size: f.size })
+        out.ids.push(id)
+    }
+    .Ok(out)
+}
+
+/// Whether this id was given to files whose thread does not exist yet.
+priv fn World.reserved(w: World, thread: str) -> bool {
+    if thread.is_empty() || w.threads.has(thread) { return false }
+    let found = false
+    w.files.rows.for_each({ _, f => if f.thread == thread && !f.sent { found = true } })
+    found
+}
+
+/// The server for the files of a thread. A server that is paused can still keep files: the message waits there.
+priv fn World.host_for_files(w: World, t: Thread, thread: str) -> Option<str> needs { std.sys.Clock } {
+    let same = ""
+    w.files.rows.for_each({ _, f => if f.thread == thread && !f.host.is_empty() { same = f.host.clone() } })
+    if !same.is_empty() && (t.host.is_empty() || t.host == same) { return .Some(same) }
+    if !t.host.is_empty() { return .Some(t.host.clone()) }
+    if w.pick_host(t) is .Some(h) { return .Some(h) }
+    let role: wire.Role = if t.agent.is_empty() && !t.bot.is_empty() { .Bots } else { .Workers }
+    for h in w.hosts.rows.values() { if h.role == role && w.reachable(h.id) { return .Some(h.id.clone()) } }
+    .None
+}
+
+/// A name that is safe as a file name everywhere and still reads like the one of the person.
+priv fn clean_name(name: str) -> str {
+    let out = std.bytes.Bytes.new()
+    for i in 0..name.len() {
+        let b = name.byte(i)
+        out.push_byte(if b == '/' || b == '\\' || b < ' ' || b == 127 || b == ':' { '_' } else { b })
+    }
+    let text = (out.to_str() ?? "file").trim().clone()
+    if text.len() > 150 {
+        // The end stays, because it tells the type.
+        let from = text.len() - 150
+        while !text.is_char_boundary(from) { from += 1 }
+        text = text[from..text.len()].clone()
+    }
+    if text.is_empty() || text == "." || text == ".." || std.text.lower(text) == ".git" { "file" } else { text }
+}
+
+priv fn World.forget_abandoned(mut w: World) needs { Change } {
+    let old = now() - ABANDONED_MS
+    let gone: Vec<File> = []
+    w.files.rows.for_each({ _, f => if !f.host.is_empty() && !f.sent && f.at < old { gone.push(f.clone()) } })
+    for f in gone {
+        w.look(f.host, .Beside { thread: f.thread.clone() }, .Files { work: .Drop { path: f.id.clone() } }, "gone:${f.id}")
+        w.files.drop(f.id)
+    }
+}
+
+/// The files of a message that is sent now. Every one must have arrived. A new thread takes the place of its files.
+pub fn World.take_files(w: World, q: Req, thread: str) -> Result<Vec<File>, str> {
+    let out: Vec<File> = []
+    for p in q.sent {
+        if p.0 != "file" { continue }
+        let .Some(f) = w.files.rows.get_cloned(p.1) else { return .Err("An attached file is gone. Attach it again.") }
+        if f.workspace != q.workspace || !f.ready || f.sent || (!thread.is_empty() && f.thread != thread) || (!out.is_empty() && f.thread != out[0].thread) { return .Err("${f.name} did not arrive. Attach it again.") }
+        out.push(f)
+    }
+    if out.len() > wire.ATTACH_FILES { return .Err("Attach up to ${wire.ATTACH_FILES} files.") }
+    .Ok(out)
+}
+
+/// Lets a new thread start where its files are.
+pub fn World.thread_for_files(w: World, mut n: NewThread, files: Vec<File>) -> Option<str> {
+    if files.is_empty() { return .None }
+    if w.threads.has(files[0].thread) { return .Some("These files belong to another thread. Attach them again.") }
+    // Only a bot talks on a server for bots.
+    let host = files[0].host.clone()
+    let fits = match w.bots.find(n.bot) {
+        .Some(b) => b.host == host
+        .None => match w.hosts.find(host) { .Some(h) => h.role == .Workers, .None => false }
+    }
+    if !fits { return .Some("The bot or server changed. Attach the files again.") }
+    n.id = files[0].thread.clone()
+    n.host = files[0].host.clone()
+    .None
+}
+
+/// From now on the files belong to a message.
+pub fn World.keep_files(mut w: World, files: Vec<File>) -> Vec<str> needs { store.Db } {
     let ids: Vec<str> = []
-    for f in q.images { ids.push(f.id.clone()); w.files.put(f.clone()) }
+    for f in files {
+        ids.push(f.id.clone())
+        let _ = w.files.edit(f.id, { mut x => x.sent = true })
+    }
     ids
 }
 
-pub fn image_response(file: File) -> http.Response {
-    let bytes = std.enc.base64_decode_vec(file.data, .Standard) catch { std.Malformed { .. } => return http.Response.status(404) }
-    http.Response.bytes(200, move bytes).with_content_type(file.mime)
+/// The files of a message for the server that runs its turn. Pictures from before files went to servers are in the brain.
+pub fn World.files_for(w: World, ids: Vec<str>, host: str) -> (Vec<wire.Attachment>, Vec<wire.Attached>) {
+    let images: Vec<wire.Attachment> = []
+    let files: Vec<wire.Attached> = []
+    for id in ids {
+        let .Some(f) = w.files.rows.get_cloned(id) else { continue }
+        if f.host.is_empty() { images.push(wire.Attachment { name: f.name.clone(), mime: f.mime.clone(), data: f.data.clone() }) }
+        else { files.push(wire.Attached { thread: f.thread.clone(), id: f.id.clone(), name: f.name.clone(), mime: f.mime.clone(), size: f.size, elsewhere: f.host != host }) }
+    }
+    (images, files)
 }
 
+/// Pictures that were sent before files went to servers.
+pub fn image_response(file: File) -> http.Response {
+    let bytes = std.enc.base64_decode_vec(file.data, .Standard) catch { std.Malformed { .. } => return http.Response.status(404) }
+    http.Response.bytes(200, move bytes).with_content_type(file.mime).with_header("Content-Security-Policy", QUIET_RULES)
+}
+
+/// The part of the composer with files, and the list of names after `@`. `web/files.js` fills it.
 pub fn image_controls(mut h: http.HtmlBuf, thread: str) {
     h.raw("<div id=\"sent\"></div><div id=\"images\" class=\"line\"></div><div id=\"mentions\"></div>")
     if !thread.is_empty() {
         kit.open(mut h, "div", [("data-on:mention", "@post('/files/$thread?mode=mention&path=' + encodeURIComponent(evt.detail))"), ("id", "mention")])
         kit.end(mut h)
     }
+    kit.dialog(mut h, "pasted", "Pasted text")
+    kit.open(mut h, "textarea", [("id", "pasted-text"), ("class", "code"), ("data-c", "composer.pasted"), ("aria-label", "Pasted text"), ("rows", "16"), ("spellcheck", "false")])
+    kit.close(mut h, "textarea")
+    kit.end(mut h)
     kit.div(mut h, "composer-foot")
-    h.raw("<input hidden type=\"file\" id=\"attach\" multiple accept=\"image/png,image/jpeg,image/gif,image/webp\">")
-    kit.button(mut h, "composer.attach", "Attach images", "plus", .Icon, .Here("document.getElementById('attach').click()"))
+    h.raw("<input hidden type=\"file\" id=\"attach\" multiple>")
+    kit.button(mut h, "composer.attach", "Attach files", "plus", .Icon, .Here("document.getElementById('attach').click()"))
 }
 
-pub fn show_images(mut h: http.HtmlBuf, i: Item) {
+/// The files of a message, as pictures or names. Each one opens its preview.
+pub fn World.show_images(w: World, mut h: http.HtmlBuf, i: Item) {
+    if i.files.is_empty() { return }
+    kit.div(mut h, "line sent-files")
     for id in i.files {
-        kit.open(mut h, "a", [("data-c", "composer.image"), ("href", "/image/$id"), ("target", "_blank"), ("rel", "noopener")])
-        kit.open(mut h, "img", [("src", "/image/$id"), ("class", "attachment"), ("alt", "Attached image"), ("loading", "lazy")])
-        kit.close(mut h, "a")
+        let .Some(f) = w.files.find(id) else { continue }
+        if f.host.is_empty() {
+            kit.open(mut h, "a", [("data-c", "composer.image"), ("href", "/image/$id"), ("target", "_blank"), ("rel", "noopener")])
+            kit.open(mut h, "img", [("src", "/image/$id"), ("class", "attachment"), ("alt", "Attached image"), ("loading", "lazy")])
+            kit.close(mut h, "a")
+            continue
+        }
+        let kind = kind_of_file(f.name)
+        file_chip(mut h, if kind == .Image { "composer.image" } else { "composer.sent" }, "/t/${i.thread}?panel=files&file=$id", Shelf { kind: "f", id: id.clone() }.raw(""), f.name, bytes_text(f.size))
     }
+    kit.end(mut h)
+}
+
+/// The names of files that wait in the queue with their message.
+pub fn World.waiting_files(w: World, mut h: http.HtmlBuf, ids: Vec<str>) {
+    if ids.is_empty() { return }
+    let names: Vec<str> = []
+    for id in ids { names.push(match w.files.find(id) { .Some(f) => f.name.clone(), .None => "a file" }) }
+    kit.open(mut h, "span", [("class", "queued-files small"), ("title", std.text.join(names, ", "))])
+    kit.icon(mut h, "file")
+    h.text(if names.len() == 1 { names[0].clone() } else { "${names.len()} files" })
+    kit.close(mut h, "span")
+}
+
+/// A link to a preview: a small picture, or the name.
+pub fn file_chip(mut h: http.HtmlBuf, control: str, url: str, raw: str, path: str, more: str) {
+    let kind = kind_of_file(path)
+    let picture = kind == .Image || kind == .Drawing
+    kit.open(mut h, "a", [("data-c", control.clone()), ("class", if picture { "file-chip picture-chip" } else { "file-chip" }), ("href", url.clone()), ("title", path.clone())])
+    if picture { kit.open(mut h, "img", [("src", raw.clone()), ("class", "attachment"), ("alt", file_name_of(path)), ("loading", "lazy")]) }
+    else {
+        kit.icon(mut h, "file")
+        kit.elem(mut h, "span", [("class", "name")], file_name_of(path))
+        if !more.is_empty() { kit.elem(mut h, "span", [("class", "muted small num")], more) }
+    }
+    kit.close(mut h, "a")
+}
+
+/// Shown at once. More files are one click away.
+priv const MADE_FIRST: u64 = 8
+
+/// What a turn made or changed, at its end.
+pub fn World.draw_made(w: World, mut h: http.HtmlBuf, t: Turn) {
+    if t.files.is_empty() || t.ended == 0 { return }
+    let s = Shelf { kind: "t", id: t.thread.clone() }
+    kit.open(mut h, "div", [("class", "made"), ("id", "made-${t.id}")])
+    kit.say(mut h, "muted small", if t.files.len() == 1 { "1 file made or changed" } else { "${t.files.len()} files made or changed" })
+    kit.div(mut h, "line")
+    for i in 0..std.num.min(t.files.len(), MADE_FIRST) { file_chip(mut h, "made.file", s.page("view", t.files[i]), s.raw(t.files[i]), t.files[i], "") }
+    kit.end(mut h)
+    if t.files.len() > MADE_FIRST {
+        kit.open(mut h, "details", [("data-preserve-attr", "open")])
+        kit.elem(mut h, "summary", [("data-c", "made.more"), ("class", "muted small")], "${t.files.len() - MADE_FIRST} more")
+        kit.div(mut h, "stack")
+        for i in MADE_FIRST..t.files.len() { kit.elem(mut h, "a", [("data-c", "made.name"), ("href", s.page("view", t.files[i]))], t.files[i]) }
+        kit.end(mut h)
+        kit.close(mut h, "details")
+    }
+    kit.end(mut h)
 }
 
 /// A rejected message keeps its draft. A new marker makes repeated sends fire too.
 pub fn accepted(url: str) -> Reply needs { std.sys.Random } {
     let h = http.HtmlBuf.new()
     let code = "el.closest('form').dispatchEvent(new Event('sent'))"
-    if !url.is_empty() { code.push("; location.assign(${std.json.encode(url)})") }
+    if !url.is_empty() { code.push("; ${visit_code(url)}") }
     kit.elem(mut h, "div", [("id", "sent"), ("data-init", "$code /* ${random_hex(5)} */")], "")
     .Draw(h.finish().into_str())
 }

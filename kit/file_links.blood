@@ -1,0 +1,102 @@
+/// Links in the text of a model that name a file, such as `src/main.rs:12`, `./notes.md#L4` or the whole path of a file on
+/// the server. They open the file in Noe.
+namespace kit
+
+/// Where files open. The encoded path is added to `page` for a link and to `raw` for an image. `folder` is where the text
+/// itself is, for links that start there. An empty `page` leaves all links alone.
+pub struct FileLinks { pub page: str = "", pub raw: str = "", pub folder: str = "" }
+
+/// Markdown whose links to files open in Noe.
+pub fn markdown_files(mut h: http.HtmlBuf, text: str, links: FileLinks) { render(mut h, with_dots(text), false, links) }
+
+/// `(main.rs:12)` looks like an address with the scheme `main.rs`, which Markdown refuses. `(./main.rs:12)` does not.
+priv fn with_dots(text: str) -> str {
+    if !text.contains("](") { return text.clone() }
+    let out: Vec<str> = []
+    let fenced = false
+    for line in text.split("\n") {
+        if line.trim().starts_with("```") || line.trim().starts_with("~~~") { fenced = !fenced }
+        if fenced || !line.contains("](") {
+            out.push(line.clone())
+            continue
+        }
+        let parts = line.split("](")
+        let whole = parts[0].clone()
+        for i in 1..parts.len() {
+            whole.push(if names_line(parts[i]) { "](./" } else { "](" })
+            whole.push(parts[i])
+        }
+        out.push(whole)
+    }
+    std.text.join(out, "\n")
+}
+
+/// Whether a target starts like `main.rs:12`.
+priv fn names_line(target: str) -> bool {
+    let dot = false
+    for i in 0..target.len() {
+        let b = target.byte(i)
+        if b == ':' { return dot && i + 1 < target.len() && target.byte(i + 1) >= '0' && target.byte(i + 1) <= '9' }
+        if b == '.' { dot = true }
+        if b == '/' || b == ')' || b == ' ' || b == '<' { return false }
+    }
+    false
+}
+
+/// The path and the line of a link to a file, or nothing for any other link.
+pub fn file_target(url: str, folder: str) -> Option<(str, u64)> {
+    let low = std.text.lower(url)
+    if url.is_empty() || url.starts_with("#") || url.starts_with("?") || url.starts_with("//") || url.starts_with("/\\") || low.contains("://") || low.starts_with("mailto:") { return .None }
+    let cut = url.find("#") ?? url.len()
+    let line = if cut < url.len() { first_number(url[cut + 1..url.len()].clone()) } else { 0 }
+    let path = ""
+    std.enc.push_percent_decode_lossy(mut path, url[0..cut])
+    // `name:12` and `name:12:5`. The number next to the name is the line.
+    for _ in 0..2 {
+        let parts = path.split(":")
+        if parts.len() < 2 { break }
+        let last = parts[parts.len() - 1].clone()
+        let n = std.num.parse_u64(last) ?? 0
+        if n == 0 { break }
+        line = n
+        path = path[0..path.len() - last.len() - 1].clone()
+    }
+    if path.starts_with("/") {
+        // Everything else that starts with a slash is a page of Noe.
+        let real = false
+        for root in ["/home/", "/data/", "/root/", "/tmp/", "/var/", "/srv/", "/opt/", "/mnt/", "/work/", "/workspace/", "/Users/", "/private/"] { if path.starts_with(root) { real = true } }
+        return if real { .Some((path, line)) } else { .None }
+    }
+    let parts: Vec<str> = []
+    if !folder.starts_with("/") { for p in folder.split("/") { if !p.is_empty() { parts.push(p.clone()) } } }
+    for p in path.split("/") {
+        if p.is_empty() || p == "." { continue }
+        if p == ".." {
+            if parts.is_empty() { return .None }
+            let _ = parts.try_pop()
+            continue
+        }
+        parts.push(p.clone())
+    }
+    if parts.is_empty() { return .None }
+    .Some((std.text.join(parts, "/"), line))
+}
+
+/// `L12-L20` is 12.
+priv fn first_number(text: str) -> u64 {
+    let from: u64 = if text.starts_with("L") || text.starts_with("l") { 1 } else { 0 }
+    let to = from
+    while to < text.len() && text.byte(to) >= '0' && text.byte(to) <= '9' { to += 1 }
+    if to == from { return 0 }
+    std.num.parse_u64(text[from..to].clone()) ?? 0
+}
+
+/// The address for a link or an image, when it names a file.
+priv fn file_address(base: str, url: str, folder: str) -> Option<str> {
+    if base.is_empty() { return .None }
+    let (path, line) = file_target(url, folder)?
+    let out = base.clone()
+    std.url.encode_component(mut out, path)
+    if line > 0 { out.push("&line=$line") }
+    .Some(out)
+}

@@ -12,6 +12,7 @@ pub enum Work {
 pub struct Crew {
     pub setup: Setup,
     pub turns: Desk<Note>,
+    pub browsers: Browsers,
     pub terminals: Desk<wire.Key>,
     /// Long work: turns and terminals.
     pub work: std.sync.Channel<Work>,
@@ -28,16 +29,20 @@ pub fn Crew.is_stopping(c: Crew) -> bool { c.stopping.load(.Acquire) }
 
 /// Member number `me` of the crew. It takes work until the line closes.
 pub fn work_on(crew: Crew, me: u64, line: std.sync.Channel<Work>)
-    needs { Report, Outbox, std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Env, std.sys.Net, std.sys.Poll, std.sys.Stdio, std.tasks.Tasks, pty.PtySys, std.os.Libc } {
+    needs { http.Client, Report, Outbox, std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Env, std.sys.Net, std.sys.Poll, std.sys.Stdio, std.tasks.Tasks, pty.PtySys, std.os.Libc } {
     loop {
         let next = line.recv() catch { _ => break }
         match next {
             .Turn(turn) => {
                 run_turn(crew, me, turn)
                 crew.turns.leave(turn.id)
+                // Nothing new can arrive now. What came after the model stopped goes back to the brain.
+                while crew.turns.line(me).try_recv() is .Ok(note) {
+                    if note is .Steer { order, .. } { Report.say(.Answer { order: order.clone(), error: MISSED }) }
+                }
             }
             .Ask { order, place, what } => {
-                let a = try { wire.Said.Answer { order: order.clone(), text: answer(crew.setup, crew.stopping, place, what)? } } catch {
+                let a = try { wire.Said.Answer { order: order.clone(), text: if what is .Think { .. } { think(crew.setup, order, what)? } else { answer(crew.setup, crew.stopping, place, what)? } } } catch {
                     Refused { text } => wire.Said.Answer { order: order.clone(), error: text }
                 }
                 Report.say(a)
@@ -45,6 +50,7 @@ pub fn work_on(crew: Crew, me: u64, line: std.sync.Channel<Work>)
                 let _ = crew.asking.fetch_sub(1, .AcqRel)
             }
             .Forget { order, place } => {
+                forget_browser(crew, place)
                 let error = try { forget(crew.setup, place)?; "" } catch { Refused { text } => text }
                 Report.say(.Answer { order: order.clone(), error })
                 close_question(crew.setup, order)
@@ -52,7 +58,10 @@ pub fn work_on(crew: Crew, me: u64, line: std.sync.Channel<Work>)
             }
             .Terminal { order, id, place, cols, rows } => {
                 let error = try {
-                    if place is .Login { provider } { run_login(crew, me, id, provider)? } else { run_terminal(crew, me, id, place, cols, rows)? }
+                    if place is .Login { provider } { run_login(crew, me, id, provider)? } else {
+                        wait_for_copy(crew.setup, place)
+                        run_terminal(crew, me, id, place, cols, rows)?
+                    }
                     ""
                 } catch { Refused { text } => text }
                 crew.terminals.leave(id)
@@ -67,7 +76,7 @@ pub fn work_on(crew: Crew, me: u64, line: std.sync.Channel<Work>)
 /// A turn from its order to its end. The end is in the journal before the turn leaves the desk, so that a greeting
 /// never misses it.
 priv fn run_turn(crew: Crew, me: u64, turn: wire.Turn)
-    needs { Report, std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Env, std.sys.Net, std.sys.Poll, std.sys.Stdio, std.tasks.Tasks } {
+    needs { http.Client, Report, std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Env, std.sys.Net, std.sys.Poll, std.sys.Stdio, std.tasks.Tasks } {
     let end = try { prepare_and_run(crew, me, turn)? } catch {
         Refused { text } => wire.End { result: .Failed, error: "The folder could not be prepared. $text" }
     }
@@ -75,40 +84,57 @@ priv fn run_turn(crew: Crew, me: u64, turn: wire.Turn)
 }
 
 priv fn prepare_and_run(crew: Crew, me: u64, turn: wire.Turn) -> wire.End
-    needs { Report, std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Env, std.sys.Net, std.sys.Poll, std.sys.Stdio, std.tasks.Tasks } fails { Refused } {
+    needs { http.Client, Report, std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Env, std.sys.Net, std.sys.Poll, std.sys.Stdio, std.tasks.Tasks } fails { Refused } {
     check_id(turn.id)?
     // These become arguments of the provider.
-    for word in [turn.model.clone(), turn.effort.clone(), turn.session.clone()] { if word.starts_with("-") { fail Refused { text: "$word is not a model, effort or conversation." } } }
+    for word in [turn.model.clone(), turn.effort.clone(), turn.session.clone(), turn.fork.clone(), turn.mark.clone()] { if word.starts_with("-") { fail Refused { text: "$word is not a model, effort or conversation." } } }
     crew.turns.start(turn.id, me)
     let folder = folder_of(crew.setup, turn.place)?
+    if !(turn.place is .Bot { .. }) { return run_in(crew, me, turn, folder)? }
+    // Noe writes its own files only while no turn holds this.
+    let working = hold_work(crew.setup, folder)?
+    defer std.sys.Fs.close_quiet(move working)
+    run_in(crew, me, turn, folder)?
+}
+
+priv fn run_in(crew: Crew, me: u64, turn: wire.Turn, folder: Folder) -> wire.End
+    needs { Report, http.Client, std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Env, std.sys.Net, std.sys.Poll, std.sys.Stdio, std.tasks.Tasks } fails { Refused } {
     let pictures = "${crew.setup.data}/images/${turn.id}"
     let images = write_images(pictures, turn.images)?
+    let told = turn.clone()
+    let google = gate_google(crew.setup, turn)?
+    defer end_google(google)
     let env = crew.setup.env.clone()
     for s in turn.secrets {
         if is_env_name(s.name) && !s.value.contains("\0") { env = with_env(env, s.name, s.value) }
     }
     env = with_env(with_env(env, "NOE_BRAIN", crew.setup.brain), "NOE_TOKEN", turn.token)
-    let told = turn.clone()
+    env = with_env(with_env(env, "NOE_BROWSER", "${crew.browsers.port}"), "NOE_THREAD", turn.thread)
+    env = gate_env(crew.setup, turn, env)?
+    crew.browsers.seat(turn, folder.path)
     if turn.place is .Bot { .. } { told.system.push(own_words(folder.path)) }
+    add_files(crew.setup, mut told, mut images)
+    let before = files_before(crew.setup, folder, turn)
+    let skills = lay_out_skills(crew.setup, turn)
     let end = run(Job {
-        turn: told, folder: folder.path.clone(), env, images, tools: [crew.setup.program.clone(), "tools"],
+        skills, turn: told, folder: folder.path.clone(), env, images, google: google.clone(), models: if turn.gate { models_address(crew.setup) } else { "" }, tools: [crew.setup.program.clone(), "tools"],
     }, crew.turns.line(me))
+    crew.browsers.unseat(turn.id)
+    drop_skills(crew.setup, turn)
     if !turn.images.is_empty() { let _ = try std.sys.Fs.remove_tree(pictures) }
     if !turn.commit.is_empty() && !folder.base.is_empty() { commit_turn(crew.setup, folder, turn, mut end) }
+    list_files(crew.setup, folder, before, mut end)
     if crew.is_stopping() && end.result == .Stopped && end.error.is_empty() {
         end.error = "The server stopped while this ran. Write a message to continue."
     }
     end
 }
 
-/// Who a bot is and the start of its memory. Both are part of its instructions in every turn.
-priv fn own_words(folder: str) -> str needs { std.sys.Fs } {
-    let out = ""
-    for name in ["SOUL.md", "memory/INDEX.md"] {
-        let text = std.sys.Fs.read_text("$folder/$name") ?? ""
-        out.push("\n\n<file name=\"$name\">\n${clip(text.trim(), 40_000)}\n</file>")
-    }
-    out
+/// The values that must not be in a commit: those of the turn itself, and all others of the vault.
+priv fn known_to(turn: wire.Turn) -> Vec<wire.Pair> {
+    let all = turn.secrets.clone()
+    for h in turn.hide { if !all.contains(h) { all.push(wire.Pair { name: h.name.clone(), value: h.value.clone() }) } }
+    all
 }
 
 /// Keeps what a bot changed. A failure here does not fail the turn, but a person sees it.
@@ -116,9 +142,14 @@ priv fn commit_turn(setup: Setup, folder: Folder, turn: wire.Turn, mut end: wire
     let note = try {
         let held = hold(setup, folder.lock)?
         defer std.sys.Fs.close_quiet(move held)
-        let made = commit_all(setup, folder.path, turn.commit)?
+        let made = if turn.place is .Bot { .. } { commit_bot(setup, folder.path, turn.commit, known_to(turn))? } else { commit_all(setup, folder.path, turn.commit)? }
         end.commit = made.commit.clone()
         end.files = made.files.clone()
+        end.found = made.found.clone()
+        if turn.place is .Bot { .. } {
+            end.index_left = index_left(folder.path)
+            for f in made.files { if f == "BOT.md" || f.starts_with("routines/") || f.starts_with("missions/") { end.touched.push(f.clone()) } }
+        }
         if made.held.is_empty() { "" } else { held_text(made.held) }
     } catch { Refused { text } => "The changes were not committed. $text" }
     if note.is_empty() { return }
@@ -149,9 +180,10 @@ priv fn file_name(name: str) -> str {
     out.to_str() ?? "image"
 }
 
-pub fn Crew.close(move c: Crew) {
-    let Crew { setup: _, turns, terminals, work, asks, orders, offers, stopping: _, asking: _ } = move c
+pub fn Crew.close(move c: Crew) needs { std.sys.Net } {
+    let Crew { setup: _, turns, browsers, terminals, work, asks, orders, offers, stopping: _, asking: _ } = move c
     turns.close()
+    browsers.close()
     terminals.close()
     std.sync.Channel.release(move work)
     std.sync.Channel.release(move asks)

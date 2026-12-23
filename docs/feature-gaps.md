@@ -2,7 +2,7 @@
 
 This comparison covers T3 Code [`97fe394`](https://github.com/pingdotgg/t3code/commit/97fe3948ddd0131c37abc6635d200630d41afdba), Orca [`1370853`](https://github.com/stablyai/orca/commit/1370853a45e615df07ebed15e7f3a86847ddf3bc) and Noe in Blood at `38ba52fb`.
 
-Each remaining row is open. **Noe today** names the part you can use, or **none** if there is no reachable implementation. **Built** lists features with a working path from a page or model tool to a handler. The 2026-12-23 review traced the Blood code and [journey steps](../journey/) without running the products.
+Each remaining row is open. **Noe today** names the part you can use, or **none** if there is no reachable implementation. **Built** lists features with a working path from a page or model tool to a handler. The 2026-12-23 review traced the Blood code and [journey steps](../journey/) without running the products. What [comes next](next.md) is built after it.
 
 **Release** keeps the [plan](plan.md) labels. *Later* is unscheduled. *No* records a decision against the feature.
 
@@ -10,14 +10,11 @@ Each remaining row is open. **Noe today** names the part you can use, or **none*
 
 | Feature | What it does | From | Noe today | Release |
 |---|---|---|---|---|
-| Name, purpose, soul | Who the bot is, editable by you and by the bot | Orca | owner edits all three, bot edits soul | R2 |
-| First conversation | Asks for one real task, does a part, writes its own soul | Orca | writes soul and index, asks setup questions | R2 |
-| Picture | Avatar, uploaded or generated | Orca | none | R2 |
+| Uploaded picture | Avatar from a file | Orca | an emoji or letters on a color | Later |
 | `@bot` in any thread | Brings a bot into a conversation | Orca | none | R5 |
 | Group rooms | Several bots and you in one thread | Orca | none | R5 |
 | Look around | A scheduled read-only run suggests next work | Orca | scheduled prompts without read-only mode | R5 |
 | Templates | 24 ready-made bots | Orca | none | R5 |
-| Bot proposes a new bot | You press Create | Orca | none | R5 |
 | Folders for bots | Icons, order, count of open questions | Orca | flat list, questions on bot pages | Later |
 | Share or export a bot | A package with secrets removed | Orca | none | Later |
 | Import from other bot apps | OpenClaw, Hermes, OpenBot | Orca | none | Later |
@@ -50,7 +47,7 @@ Each remaining row is open. **Noe today** names the part you can use, or **none*
 | Search with filters | Text, project, branch, bot | T3 | title, project, bot and settled state | R4 |
 | Tags and groups | Organize many threads | T3 | none | Later |
 | Two threads side by side | Split view | T3 | none | Later |
-| One prompt to several models | Compare answers | T3 | manual bot forks and model choice | R4, as a bot fork |
+| One prompt to several models | Compare answers | T3 | the same task for a fork and its original, side by side | R4, as a bot fork |
 | Move a thread to another server | Conversation and code | T3 | none | R5 |
 
 ## Composer
@@ -60,7 +57,6 @@ Each remaining row is open. **Noe today** names the part you can use, or **none*
 | Large attachments, large pastes to files | 100 files | T3 | five images up to 10 MB each | R1 |
 | Mentions of threads, projects, bots, pull requests | Context as chips | T3 | file paths only | R1 |
 | Prompt history with ArrowUp | Recall prompts | T3 | none | R1 |
-| Pasted key becomes a secret | Never sent to a model | T3 | manual vault and `ask_secret` only | R2 |
 | Suggested next prompt | After a turn | T3 | none | R5 |
 | Quote with a comment, stash with files | Exact feedback | both | local text drafts only | R4 |
 | Choice of Enter: steer or queue | Preference | both | queue first, Send now for text | R1 |
@@ -132,9 +128,9 @@ Each remaining row is open. **Noe today** names the part you can use, or **none*
 
 | Feature | What it does | From | Noe today | Release |
 |---|---|---|---|---|
-| Push with the page closed | Questions and results | T3 | none | R4 |
-| Finished and failed alerts, per bot | Only what matters | both | none | R4 |
-| Activity feed | Finished, failed, blocked | Orca | bot results, open questions and mission timelines | R3 |
+| Push with the page closed | Questions and results | T3 | Web Push, with a quiet time | done |
+| Finished and failed alerts, per bot | Only what matters | both | on, off or only while Noe is not open, for each kind and bot | done |
+| Activity feed | Finished, failed, blocked | Orca | a feed for each workspace, with filters | done |
 | Actions in the command palette | Everything by keyboard | T3 | search and navigation only | R1 |
 | Shortcuts that sync | All devices | T3 | none | R4 |
 | Font, width, contrast | Reading comfort | both | none | R4 |
@@ -155,9 +151,10 @@ Tray and dock, floating windows, screen capture, control of desktop apps, phone 
 
 ## Built
 
-- **Bots** — Bots apart from projects · Real memory · Bot edits its own memory, instructions and files · Memory editor and history · Nightly tidy-up with undo · Several chats per bot · Pause a bot · Continue after a usage limit · Bot corrects a running worker · Worker asks the bot · Model per worker.
-- **Missions, tasks and items** — Items with "done means" · Assign to you or to another bot · Goals · Decision gates and retries · Take over existing work.
+- **Bots** — Bots apart from projects · Real memory · Bot edits its own memory, instructions and files · Memory editor and history · Nightly tidy-up with undo · Several chats per bot · Pause a bot · Continue after a usage limit · Bot corrects a running worker, with all four providers · Name, purpose, soul and picture, changed by you or the bot · First conversation with a real task · Bot suggests a new bot · Routines, missions and a work journal as files · Worker asks the bot · Model per worker.
+- **Missions, tasks and items** — Items with "done means" · Assign to you or to another bot · Goals · Decision gates and retries · Take over existing work · Give a mission to another bot.
 - **Threads** — Fresh context in the same thread · Context meter · Agents search old threads · Thread without a project.
+- **Composer** — Pasted key becomes a secret.
 - **Rendering** — HTML rendered in the thread · Mermaid diagrams · Images that you sent.
 - **Code, Git and review** — Comment on lines, send as a batch · Worktree per thread for every project.
 - **Routines, events, connections** — All routines on one page · Late run after downtime.

@@ -1,16 +1,21 @@
 /// Antigravity ACP supports in-flight prompts, MCP and session-local instructions.
 namespace agent
 
-fn Live.agy_command(mut l: Live) -> std.sys.Command {
+fn Live.agy_command(mut l: Live, job: Job) -> std.sys.Command {
     let cmd = std.sys.command("agy")
     cmd.args = ["acp", "--dangerously-skip-permissions"]
+    if !job.google.is_empty() { cmd.args.push("--gemini-dir"); cmd.args.push(job.google.clone()) }
     l.rpc(1, "initialize", r#"{"protocolVersion":1,"clientCapabilities":{}}"#)
     cmd
 }
 
-fn Live.agy_prompt(mut l: Live, text: str, images: str) {
+/// Returns the id of the request. `block` counts them, because `requests` only knows how many are open.
+fn Live.agy_prompt(mut l: Live, text: str, images: str) -> str {
     l.requests += 1
-    l.rpc(10 + l.requests, "session/prompt", "{\"sessionId\":${quoted(l.end.session)},\"prompt\":[{\"type\":\"text\",\"text\":${quoted(text)}}$images]}")
+    l.block += 1
+    let id = 10 + l.block
+    l.rpc(id, "session/prompt", "{\"sessionId\":${quoted(l.end.session)},\"prompt\":[{\"type\":\"text\",\"text\":${quoted(text)}}$images]}")
+    "$id"
 }
 
 fn Live.agy_flush(mut l: Live) needs { Report } {
@@ -32,6 +37,7 @@ fn Live.agy_update(mut l: Live, u: std.json.Value) needs { Report } {
             l.kind = kind
         }
         let id = l.active.clone()
+        if word(u, "messageId") != "" { l.end.mark = word(u, "messageId") }
         l.partial(id, kind, word(u, "content.text"))
     }
     if ty == "usage_update" {
@@ -39,9 +45,7 @@ fn Live.agy_update(mut l: Live, u: std.json.Value) needs { Report } {
         l.end.context_tokens = count(u, "used")
         l.end.context_limit = count(u, "size")
         let usage = field(u, "_meta.antigravity.turnUsage")
-        l.end.input_tokens = count(usage, "inputTokens")
-        l.end.cached_tokens = count(usage, "cachedReadTokens")
-        l.end.output_tokens = count(usage, "outputTokens")
+        if !usage.is_null() { l.during = l.agy_used(usage) }
     }
     if ty == "tool_call" || ty == "tool_call_update" {
         l.agy_flush()
@@ -70,20 +74,34 @@ fn Live.agy_event(mut l: Live, job: Job, v: std.json.Value) needs { Report, std.
         if l.ready { l.agy_update(field(v, "params.update")) }
         return
     }
-    if !field(v, "error").is_null() { l.problem(v.encode()); return }
     let t = job.turn
     let id = count(v, "id")
+    if id > 11 && l.requests > 0 {
+        // A message for the running turn. That it was refused is no mistake of the turn.
+        let answer = "$id"
+        if field(v, "error").is_null() { l.taken { s => s.id == answer } }
+    } else if !field(v, "error").is_null() {
+        if id == 2 && (t.session != "" || t.fork != "") { l.forgot() } else { l.problem(v.encode()) }
+        return
+    }
     if id == 1 {
         let server = ""
         if job.tools.len() > 0 {
             server = "{\"name\":\"noe\",\"command\":${quoted(job.tools[0])},\"args\":${tool_args(job)},\"env\":[]}"
         }
-        let args = "{\"cwd\":${quoted(job.folder)},\"mcpServers\":[$server],\"_meta\":{\"antigravity\":{\"systemPrompt\":{\"append\":${quoted(t.system)}}}}"
-        if t.session == "" { l.rpc(2, "session/new", "$args}") }
+        // Antigravity reads `.agents/skills` in the folders of its workspace. The words are there in case that it does not
+        // do so for a folder that was added.
+        let more = if job.skills.is_empty() { "" } else { ",\"additionalDirectories\":[${quoted(job.skills)}]" }
+        let system = if job.skills.is_empty() { t.system.clone() } else { "${t.system}${skills_in_words(job.skills, .Antigravity)}" }
+        let at = if t.mark == "" { "" } else { ",\"jetbrains.air.fork\":{\"messageId\":${quoted(t.mark)}}" }
+        let args = "{\"cwd\":${quoted(job.folder)}$more,\"mcpServers\":[$server],\"_meta\":{\"antigravity\":{\"systemPrompt\":{\"append\":${quoted(system)}}}$at}"
+        if t.fork != "" { l.rpc(2, "session/fork", "$args,\"sessionId\":${quoted(t.fork)}}") }
+        else if t.session == "" { l.rpc(2, "session/new", "$args}") }
         else { l.rpc(2, "session/resume", "$args,\"sessionId\":${quoted(t.session)}}") }
     }
     if id == 2 {
-        l.started(if t.session == "" { word(v, "result.sessionId") } else { t.session.clone() })
+        l.started(if t.session == "" || t.fork != "" { word(v, "result.sessionId") } else { t.session.clone() })
+        if l.model == "" { l.model = word(v, "result.models.currentModelId") }
         if t.model != "" {
             l.rpc(3, "session/set_model", "{\"sessionId\":${quoted(l.end.session)},\"modelId\":${quoted(t.model)}}")
             return
@@ -100,11 +118,15 @@ fn Live.agy_event(mut l: Live, job: Job, v: std.json.Value) needs { Report, std.
             let mime = if i < t.images.len() { t.images[i].mime.clone() } else { "image/png" }
             images.push(",{\"type\":\"image\",\"mimeType\":${quoted(mime)},\"data\":\"${std.enc.base64_str(data, .Standard)}\"}")
         }
-        l.agy_prompt(t.prompt, images)
+        let _ = l.agy_prompt(t.prompt, images)
         l.ready = true
     }
     if id >= 11 && l.requests > 0 {
         l.agy_flush()
+        // Each prompt counts for itself, and a message to a running turn is one more prompt.
+        let usage = field(v, "result.usage")
+        if !usage.is_null() { l.during = l.agy_used(usage) }
+        l.close_usage()
         l.requests -= 1
         if l.requests == 0 { l.finish() }
     }

@@ -6,7 +6,7 @@ pub struct BotForm {
     @kit.Form(required: true) pub name: str = "",
     @kit.Form(required: true, kind: "area", hint: "What it takes care of. A few sentences are enough.") pub purpose: str = "",
     @kit.Form(hint: "Not set means the default model.") pub model: str = "",
-    @kit.Form(choices: "|low|medium|high") pub effort: str = "",
+    pub effort: str = "",
 }
 
 @derive(kit.Form)
@@ -14,21 +14,30 @@ pub struct AgentForm {
     @kit.Form(required: true, hint: "A lasting role, for example Reviewer") pub name: str = "",
     @kit.Form(required: true, kind: "area", hint: "What it does, how it works, and what a good result is.") pub instructions: str = "",
     @kit.Form(hint: "Not set means the model of the bot.") pub model: str = "",
-    @kit.Form(choices: "|low|medium|high") pub effort: str = "",
+    pub effort: str = "",
 }
 
 @derive(kit.Form)
 pub struct ForkForm { @kit.Form(required: true, hint: "It starts with the same files and agents. Its changes stay apart until you take them over.") pub name: str = "" }
 
-/// The inputs of a form, with every model that a server offers as choices of the field `model`.
-priv fn World.inputs<T: kit.Form>(w: World, mut h: http.HtmlBuf, control: str, value: T) {
+/// The inputs of a form, with the menus for `model` and `effort`. `none` names the empty model and `none_is` is its key.
+priv fn World.inputs<T: kit.Form>(w: World, mut h: http.HtmlBuf, control: str, value: T, workspace: str, none: str, none_is: str) {
+    let model = ""
     for f in T.fields(value) {
         let field = f.clone()
         if field.name == "model" {
-            let all: Vec<str> = [""]
-            for m in w.models() { if !m.0.is_empty() { all.push(m.0.clone()) } }
-            if !all.contains(field.value) { all.push(field.value.clone()) }
-            field.choices = std.text.join(all, "|")
+            model = if field.value.is_empty() { none_is.clone() } else { field.value.clone() }
+            menu_field(mut h, field.label)
+            w.model_menu(mut h, ModelMenu { control: "$control.model", workspace: workspace.clone(), chosen: field.value.clone(), none: none.clone(), none_is: none_is.clone() })
+            kit.elem(mut h, "small", [], field.hint)
+            kit.close(mut h, "label")
+            continue
+        }
+        if field.name == "effort" {
+            menu_field(mut h, field.label)
+            w.effort_menu(mut h, "$control.effort", workspace, model, field.value, "Not set")
+            kit.close(mut h, "label")
+            continue
         }
         kit.input(mut h, control, field)
     }
@@ -37,13 +46,13 @@ priv fn World.inputs<T: kit.Form>(w: World, mut h: http.HtmlBuf, control: str, v
 pub fn World.bot_page(w: World, q: Req) -> Option<Page> needs { std.sys.Clock } {
     if q.at(1).is_empty() { return .Some(w.bots_page(q)) }
     let b = w.bots.rows.get_cloned(q.at(1))?
-    let tab = match q.at(2) { "" => "Home", "agents" => "Agents", "files" | "edit" => "Files", "history" => "History", "settings" => "Settings", "compare" => "Compare", _ => return .None }
+    let tab = match q.at(2) { "" => "Home", "agents" => "Agents", "files" | "edit" | "manage" => "Files", "history" => "History", "settings" => "Settings", "compare" => "Compare", _ => return .None }
     if tab == "Compare" && b.fork_of.is_empty() { return .None }
     let h = http.HtmlBuf.with_capacity(32_768)
     w.bot_top(mut h, b, tab)
     h.raw("<div class=\"scroll\"><div class=\"wrap\">")
     h.safe(w.draw_bot_note(b.id))
-    let on: Vec<str> = ["bot-note:${b.id}"]
+    let on: Vec<str> = ["bot-note:${b.id}", "bot-face:${b.id}"]
     match tab {
         "Home" => {
             on.push("bot:${b.id}")
@@ -57,6 +66,11 @@ pub fn World.bot_page(w: World, q: Req) -> Option<Page> needs { std.sys.Clock } 
             } else { w.agent_form(mut h, b, w.agents.rows.get_cloned(q.at(3))?) }
         }
         "Settings" => w.bot_settings(mut h, b)
+        "Compare" => {
+            on.push("bot-trials:${b.id}")
+            w.trials_part(mut h, b)
+            on.push(w.bot_files_page(mut h, q, b))
+        }
         _ => on.push(w.bot_files_page(mut h, q, b))
     }
     kit.end(mut h)
@@ -64,7 +78,7 @@ pub fn World.bot_page(w: World, q: Req) -> Option<Page> needs { std.sys.Clock } 
     if tab == "Agents" {
         kit.dialog(mut h, "new-agent", "New agent")
         kit.form_open(mut h, "agent-new", "/b/${b.id}/agents/new")
-        w.inputs(mut h, "agent-new", AgentForm {})
+        w.inputs(mut h, "agent-new", AgentForm {}, b.workspace, "Model of the bot", model_key(b.provider, b.model))
         kit.form_end(mut h, "agent-new", "Create agent")
         kit.end(mut h)
     }
@@ -74,6 +88,7 @@ pub fn World.bot_page(w: World, q: Req) -> Option<Page> needs { std.sys.Clock } 
 /// The head of all pages of a bot.
 priv fn World.bot_top(w: World, mut h: http.HtmlBuf, b: Bot, tab: str) {
     bar(mut h, b.name)
+    h.safe(w.draw_face(b))
     if b.archived { kit.badge(mut h, .Idle, "Archived") }
     if b.paused { kit.badge(mut h, .Ask, "Paused") }
     if tab == "Agents" { kit.button(mut h, "bot.new-agent", "New agent", "plus", .Plain, .Show("new-agent")) }
@@ -99,29 +114,30 @@ priv fn World.bots_page(w: World, q: Req) -> Page needs { std.sys.Clock } {
     kit.button(mut h, "bots.new", "New bot", "plus", .Plain, .Show("new-bot"))
     kit.end(mut h)
     h.raw("<div class=\"scroll\"><div class=\"wrap\">")
-    h.safe(w.draw_bots())
+    h.safe(w.draw_bots(q.workspace))
     kit.end(mut h)
     kit.end(mut h)
     kit.dialog(mut h, "new-bot", "New bot")
     kit.form_open(mut h, "bot-new", "/b/new")
-    w.inputs(mut h, "bot-new", BotForm {})
+    w.inputs(mut h, "bot-new", BotForm {}, q.workspace, "", "")
     kit.form_end(mut h, "bot-new", "Create bot")
     kit.end(mut h)
     if q.asked("new") == "1" { kit.elem(mut h, "span", [("data-init", "document.getElementById('new-bot').showPopover()")], "") }
     Page { title: "Bots", on: ["bots"], main: h.finish() }
 }
 
-priv fn World.draw_bots(w: World) -> http.SafeHtml needs { std.sys.Clock } {
+pub fn World.draw_bots(w: World, workspace: str) -> http.SafeHtml needs { std.sys.Clock } {
     let h = http.HtmlBuf.new()
     kit.open(mut h, "div", [("id", "bots"), ("class", "stack")])
-    if w.bots.len() == 0 { kit.empty(mut h, "No bots yet", "A bot takes care of something for you. It remembers, and gives work to its own agents.") }
+    if !w.bots.rows.values().any({ b => b.workspace == workspace }) { kit.empty(mut h, "No bots yet", "A bot takes care of something for you. It remembers, and gives work to its own agents.") }
     // Those in use come first.
     for away in [false, true] {
         for b in w.bots.rows.values() {
-            if b.archived != away { continue }
+            if b.archived != away || b.workspace != workspace { continue }
             kit.card(mut h, "", "")
             kit.div(mut h, "line")
             kit.dot(mut h, if away || b.paused { .Idle } else { w.bot_tone(b.id) }, if away { "Archived" } else if b.paused { "Paused" } else { "In use" })
+            draw_picture(mut h, b)
             kit.open(mut h, "a", [("class", "grow bot-name"), ("href", "/b/${b.id}"), ("data-c", "bots.open")])
             h.text(b.name)
             kit.close(mut h, "a")
@@ -177,6 +193,7 @@ priv fn World.draw_bot_home(w: World, b: Bot) -> http.SafeHtml needs { std.sys.C
     kit.button(mut h, "bot.memory", "Memory", "brain", .Plain, .Go(file_url(b.id, "files", "memory")))
     if b.paused { kit.button(mut h, "bot.resume", "Resume", "play", .Plain, .Post("/b/${b.id}/pause?from=home")) }
     kit.end(mut h)
+    cost_line(mut h, w.cost_sum(b.id, "", ""))
     if b.paused { kit.say(mut h, "bot-hint", "Paused. Messages and routines wait until you resume it.") }
     if !w.online(b.host) { kit.say(mut h, "bot-hint", "The server with its files is not connected. Messages wait until it is back.") }
 
@@ -254,6 +271,7 @@ priv fn World.draw_bot_agents(w: World, b: Bot) -> http.SafeHtml needs { std.sys
         kit.button(mut h, "agent.edit", "Edit", "edit", .Ghost, .Go("/b/${b.id}/agents/${a.id}"))
         kit.end(mut h)
         kit.say(mut h, "muted two-lines", short(one_line(a.instructions), 400))
+        cost_line(mut h, w.cost_sum(b.id, a.id, ""))
         let open = w.newest(b.id, a.id, "*", 6)
         if !open.is_empty() {
             kit.div(mut h, "list")
@@ -283,7 +301,7 @@ priv fn World.draw_bot_agents(w: World, b: Bot) -> http.SafeHtml needs { std.sys
 priv fn World.agent_form(w: World, mut h: http.HtmlBuf, b: Bot, a: Agent) {
     kit.card(mut h, "Agent", "")
     kit.form_open(mut h, "agent-edit", "/b/${b.id}/agents/${a.id}/save")
-    w.inputs(mut h, "agent-edit", AgentForm { name: a.name.clone(), instructions: a.instructions.clone(), model: model_key(a.provider, a.model), effort: a.effort.clone() })
+    w.inputs(mut h, "agent-edit", AgentForm { name: a.name.clone(), instructions: a.instructions.clone(), model: model_key(a.provider, a.model), effort: a.effort.clone() }, b.workspace, "Model of the bot", model_key(b.provider, b.model))
     kit.form_end(mut h, "agent-edit", "Save")
     kit.end(mut h)
     kit.div(mut h, "line")
@@ -298,10 +316,10 @@ priv fn World.agent_form(w: World, mut h: http.HtmlBuf, b: Bot, a: Agent) {
 priv fn World.bot_settings(w: World, mut h: http.HtmlBuf, b: Bot) {
     kit.card(mut h, "", "")
     kit.form_open(mut h, "bot-settings", "/b/${b.id}/settings")
-    w.inputs(mut h, "bot-settings", BotForm { name: b.name.clone(), purpose: b.purpose.clone(), model: model_key(b.provider, b.model), effort: b.effort.clone() })
+    w.inputs(mut h, "bot-settings", BotForm { name: b.name.clone(), purpose: b.purpose.clone(), model: model_key(b.provider, b.model), effort: b.effort.clone() }, b.workspace, "", "")
     let first = true
     for p in w.projects.rows.values() {
-        if p.archived { continue }
+        if p.archived || p.workspace != b.workspace { continue }
         if first {
             kit.div(mut h, "field")
             kit.elem(mut h, "span", [("class", "label")], "Projects")
@@ -318,6 +336,7 @@ priv fn World.bot_settings(w: World, mut h: http.HtmlBuf, b: Bot) {
     }
     kit.form_end(mut h, "bot-settings", "Save")
     kit.end(mut h)
+    picture_card(mut h, b)
     kit.card(mut h, "", "")
     kit.div(mut h, "line")
     kit.elem(mut h, "p", [("class", "grow muted")], if b.paused { "Paused. Messages and routines wait." } else { "Pausing holds back messages and routines. A turn that already runs goes on to its end." })
@@ -338,13 +357,10 @@ priv const SIDE_TALKS: u64 = 3
 priv const SIDE_WORK: u64 = 4
 
 /// The bots in the side list: each with its newest conversations, and its agents that work right now.
-pub fn World.side_bots(w: World, mut h: http.HtmlBuf) {
-    kit.div(mut h, "side-title")
-    kit.elem(mut h, "a", [("href", "/b"), ("data-c", "side.bots"), ("class", "grow")], "Bots")
-    kit.button(mut h, "side.new-bot", "New bot", "plus", .Icon, .Go("/b?new=1"))
-    kit.end(mut h)
+pub fn World.side_bots(w: World, mut h: http.HtmlBuf, workspace: str) {
+    side_title(mut h, "side.bots", "/b", "Bots")
     for b in w.bots.rows.values() {
-        if b.archived { continue }
+        if b.archived || b.workspace != workspace { continue }
         side_row(mut h, "side.bot", "/b/${b.id}", b.name, false, if b.paused { .Idle } else { w.bot_tone(b.id) }, if b.paused { "Paused" } else { "Bot" })
         for t in w.newest(b.id, "", "*", SIDE_TALKS) { side_row(mut h, "side.thread", "/t/${t.id}", t.title, true, tone_of(t), word_of(t)) }
         let left = SIDE_WORK
@@ -371,13 +387,14 @@ pub fn World.side_bots(w: World, mut h: http.HtmlBuf) {
 
 /// Draws one part of the pages of bots by its name.
 pub fn World.draw_bot_part(w: World, kind: str, rest: str) -> Option<Drawn> needs { std.sys.Clock } {
-    if kind == "bots" { return .Some(Drawn { topic: "bots", html: w.draw_bots() }) }
     let (id, more) = split_part(rest)
     let b = w.bots.rows.get_cloned(id)?
     match kind {
         "bot" => .Some(Drawn { topic: "bot:$id", html: w.draw_bot_home(b) })
         "bot-agents" => .Some(Drawn { topic: "bot-agents:$id", html: w.draw_bot_agents(b) })
         "bot-note" => .Some(Drawn { topic: "bot-note:$id", html: w.draw_bot_note(id) })
+        "bot-face" => .Some(Drawn { topic: "bot-face:$id", html: w.draw_face(b) })
+        "bot-trials" => .Some(Drawn { topic: "bot-trials:$id", html: w.draw_trials(b) })
         _ => w.draw_files_part(kind, b, more)
     }
 }

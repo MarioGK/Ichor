@@ -37,8 +37,11 @@ pub fn thought(mut h: http.HtmlBuf, control: str, text: str, done: bool) {
 /// A call of a tool. `title` says what it does, `name` is the tool.
 pub fn tool(mut h: http.HtmlBuf, control: str, title: str, name: str, input: str, output: str, done: bool, failed: bool) {
     row_open(mut h, "$control.tool", "gear")
-    elem(mut h, "span", [("class", "what")], if title.is_empty() { name } else { title })
-    elem(mut h, "span", [("class", "more")], if title.is_empty() { "" } else { name })
+    // The tools of Noe come to a model with the name of their server in front.
+    let own = if name.starts_with("mcp__noe__") { name[10..name.len()].clone() } else { name.clone() }
+    let bare = title.is_empty() || title == name
+    elem(mut h, "span", [("class", "what")], if bare { own.clone() } else { title.clone() })
+    elem(mut h, "span", [("class", "more")], if bare { first_line(input) } else { own })
     if failed { badge(mut h, .Bad, "failed") } else if !done { dot(mut h, .Busy, "Running") }
     row_body(mut h)
     if !input.is_empty() {

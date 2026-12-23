@@ -117,7 +117,7 @@ if [[ ${1:-} == --run ]]; then
 fi
 
 brain=''
-token=/dev/stdin
+token=''
 version=''
 while (( $# )); do
     case $1 in
@@ -138,7 +138,8 @@ if [[ -z $version ]]; then
 fi
 download "$version"
 install -m 700 "$0" "$root/service"
-cat "$token" > "$root/token.new"
+# Over SSH the standard input is a socket, which cannot be opened by name.
+if [[ -n $token ]]; then cat "$token"; else cat; fi > "$root/token.new"
 [[ -s $root/token.new ]] || { echo 'Missing token.' >&2; exit 1; }
 cd "$root"
 mv token.new token
@@ -148,6 +149,8 @@ cat > Caddyfile <<CONFIG
     admin off
     auto_https off
     persist_config off
+    # An order stream stays open for ever, so without this a stopping Caddy would never end.
+    grace_period 5s
 }
 http://127.0.0.1:8791 {
     bind 127.0.0.1

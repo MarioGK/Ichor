@@ -4,15 +4,15 @@
 namespace kit
 
 /// Draws finished text. There are no footnotes, because `md` has none.
-pub fn markdown(mut h: http.HtmlBuf, text: str) { render(mut h, text, false) }
+pub fn markdown(mut h: http.HtmlBuf, text: str) { render(mut h, text, false, FileLinks {}) }
 
 /// Draws text that is still being written: a half link or a table without its second line reads like what it will be.
 pub fn markdown_live(mut h: http.HtmlBuf, text: str) {
     let (shown, open_fence) = settle(text)
-    render(mut h, shown, open_fence)
+    render(mut h, shown, open_fence, FileLinks {})
 }
 
-priv fn render(mut h: http.HtmlBuf, text: str, open_fence: bool) {
+priv fn render(mut h: http.HtmlBuf, text: str, open_fence: bool, links: FileLinks) {
     let out = md.to_html_with(text, md.Options.gfm())
     h.raw("<div class=\"md\">")
     let at: u64 = 0
@@ -20,22 +20,35 @@ priv fn render(mut h: http.HtmlBuf, text: str, open_fence: bool) {
         let lt = find(out, "<", at)
         if lt > at { h.raw(out[at..lt].clone()) }
         if lt >= out.len() { break }
-        at = tag(mut h, out, lt, open_fence)
+        at = tag(mut h, out, lt, open_fence, links)
     }
     h.raw("</div>")
 }
 
 /// Writes the tag that starts at `at` and returns where to go on.
-priv fn tag(mut h: http.HtmlBuf, out: str, at: u64, open_fence: bool) -> u64 {
+priv fn tag(mut h: http.HtmlBuf, out: str, at: u64, open_fence: bool, links: FileLinks) -> u64 {
     if starts(out, at, "<a href=\"") {
         let from = at + 9
         let to = find(out, "\"", from)
+        if file_address(links.page, unescape(out[from..to]), links.folder) is .Some(url) {
+            open_link(mut h, url)
+            return lower_of(to + 1, out.len())
+        }
         h.raw("<a href=\"${out[from..to]}\"")
         if leaves(out[from..to]) { h.raw(" target=\"_blank\" rel=\"noopener noreferrer\"") }
         return lower_of(to + 1, out.len())
     }
     if starts(out, at, "<img ") {
         h.raw("<img loading=\"lazy\" referrerpolicy=\"no-referrer\" ")
+        if starts(out, at, "<img src=\"") {
+            let to = find(out, "\"", at + 10)
+            if file_address(links.raw, unescape(out[at + 10..to]), links.folder) is .Some(url) {
+                h.raw("src=\"")
+                h.text(url)
+                h.raw("\"")
+                return lower_of(to + 1, out.len())
+            }
+        }
         return at + 5
     }
     if starts(out, at, "<table>") {
@@ -62,6 +75,13 @@ priv fn tag(mut h: http.HtmlBuf, out: str, at: u64, open_fence: bool) -> u64 {
     }
     h.raw("<")
     at + 1
+}
+
+/// A link that stays in Noe. The tag is closed by what follows.
+priv fn open_link(mut h: http.HtmlBuf, url: str) {
+    h.raw("<a href=\"")
+    h.text(url)
+    h.raw("\"")
 }
 
 /// Whether following the link leaves Noe.

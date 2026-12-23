@@ -9,10 +9,11 @@ pub struct NewHost {
 
 pub fn World.fleet_page(w: World, q: Req) -> Page needs { std.sys.Clock } {
     let h = http.HtmlBuf.new()
-    bar(mut h, "Servers")
+    bar(mut h, "Settings")
     kit.button(mut h, "fleet.add", "Add server", "plus", .Plain, .Show("add-host"))
     kit.end(mut h)
     h.raw("<div class=\"scroll\"><div class=\"wrap\">")
+    settings_tabs(mut h, "Servers")
     h.safe(w.draw_fleet())
     kit.end(mut h)
     kit.end(mut h)
@@ -43,6 +44,7 @@ pub fn World.draw_fleet(w: World) -> http.SafeHtml needs { std.sys.Clock } {
             if on { about = "$about. CPU ${l.cpu}%, memory ${l.memory / 1_073_741_824} of ${l.memory_total / 1_073_741_824} GB, ${l.disk_free / 1_073_741_824} GB free, ${l.turns} running" }
         }
         kit.say(mut h, "muted small num", about)
+        if on { w.draw_disk(mut h, x.id) }
         draw_offers(mut h, x, on)
         kit.end(mut h)
     }
@@ -51,6 +53,8 @@ pub fn World.draw_fleet(w: World) -> http.SafeHtml needs { std.sys.Clock } {
 }
 
 pub fn World.fleet_act(mut w: World, q: Req) -> Reply needs { Change } {
+    // A server works for all workspaces, and whoever adds one gets their work.
+    if !w.in_all(q.user) { return .Say("Only people who may enter every workspace can change servers.") }
     if q.at(1) == "add" {
         let form = try { NewHost.read(q.sent)? } catch { kit.Wrong { message, .. } => return .Wrong { form: "host", message } }
         let token = "noe_${random_hex(24)}"
@@ -69,7 +73,10 @@ pub fn World.fleet_act(mut w: World, q: Req) -> Reply needs { Change } {
     match q.at(2) {
         "pause" => { let _ = w.hosts.edit(id, { mut x => x.paused = !x.paused }) }
         "remove" => {
-            if w.machine_of(id) is .Some(m) { w.let_go(m.id, false) } else { w.drop_host(id) }
+            if w.machine_of(id) is .Some(m) { w.let_go(m.id, false) } else {
+                w.leave_server(id)
+                w.drop_host(id)
+            }
         }
         _ => return .Missing
     }
@@ -107,7 +114,7 @@ pub fn World.take_report(mut w: World, host: str, report: wire.Report, mut frame
             .Load { load } => {
                 w.loads.insert(host.clone(), wire.Load {
                     cpu: bounded(load.cpu), memory: bounded(load.memory), memory_total: bounded(load.memory_total),
-                    disk_free: bounded(load.disk_free), turns: bounded(load.turns),
+                    disk_free: bounded(load.disk_free), turns: bounded(load.turns), quotas: bounded_quotas(load.quotas),
                 })
                 w.touch("fleet")
             }
@@ -118,6 +125,8 @@ pub fn World.take_report(mut w: World, host: str, report: wire.Report, mut frame
             }
             .Login { terminal, url, code } => w.login_found(host, terminal, url, code)
             .Screen { terminal, html, closed } => w.screen(host, terminal, html, closed, mut frames)
+            .Browser { view } => w.browser_seen(host, view, mut frames)
+            .Picture { turn, title, picture } => w.browser_picture(host, turn, title, picture)
             .Answer { order, text, error } => {
                 // A server only answers what it was asked itself.
                 if w.looks.get_cloned(order) is .Some(look) && look.host == host {

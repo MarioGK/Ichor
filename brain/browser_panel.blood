@@ -1,0 +1,193 @@
+/// The browser of a thread in the right panel: the page as the model sees it, and what a person does in it. Pictures go
+/// straight to the pages that look. Nothing of them is stored, except the pictures that a model puts into the thread.
+namespace brain
+
+/// The largest picture of a page that is passed on, as base64.
+priv const BROWSER_IMAGE: u64 = 4_000_000
+
+pub fn World.browser_panel(w: World, mut h: http.HtmlBuf, t: Thread) {
+    let url = "/browser/${t.id}"
+    kit.open(mut h, "section", [
+        ("class", "browser"), ("data-browser", url.clone()), ("data-init", "@post('$url/look')"),
+        // The server sends pictures only while a page says that somebody looks.
+        ("data-on-interval__duration.10s", "document.hidden || @post('$url/look')"),
+    ])
+    let v = w.browsers.get_cloned(t.id) ?? wire.BrowserView { thread: t.id.clone() }
+    browser_bar(mut h, v)
+    browser_state(mut h, v)
+    kit.open(mut h, "div", [("class", "browser-page"), ("tabindex", "0"), ("data-c", "browser.page"), ("aria-label", "The page. Click, scroll and type in it.")])
+    browser_image(mut h, v.image)
+    kit.end(mut h)
+    // A phone only shows its keyboard for a field.
+    kit.open(mut h, "form", [("class", "line"), ("data-on:submit__prevent", "@post('$url/type', {contentType: 'form'}); evt.target.reset()")])
+    kit.open(mut h, "input", [("name", "text"), ("data-c", "browser.text"), ("aria-label", "Text for the page"), ("placeholder", "Text for the field in the page"), ("autocomplete", "off"), ("autocapitalize", "off"), ("required", "")])
+    kit.button(mut h, "browser.type", "Type", "", .Plain, .Submit)
+    kit.button(mut h, "browser.enter", "Enter", "", .Plain, .Post("$url/press?key=Enter"))
+    h.raw("</form></section>")
+}
+
+/// The address and the buttons. It is only drawn again when the page has another address, so that nobody loses what they
+/// are typing.
+priv fn browser_bar(mut h: http.HtmlBuf, v: wire.BrowserView) {
+    let url = "/browser/${v.thread}"
+    kit.open(mut h, "form", [("id", "browser-bar"), ("class", "line"), ("data-on:submit__prevent", "@post('$url/open', {contentType: 'form'})")])
+    kit.button(mut h, "browser.back", "Back", "left", .Icon, .Post("$url/back"))
+    kit.button(mut h, "browser.reload", "Load again", "reload", .Icon, .Post("$url/reload"))
+    let address = if v.url == "about:blank" { "" } else { v.url.clone() }
+    kit.open(mut h, "input", [("name", "url"), ("data-c", "browser.url"), ("aria-label", "Address"), ("placeholder", "Address or port"), ("autocomplete", "off"), ("autocapitalize", "off"), ("spellcheck", "false"), ("inputmode", "url"), ("required", ""), ("value", address)])
+    kit.button(mut h, "browser.open", "Open", "", .Plain, .Submit)
+    kit.close(mut h, "form")
+}
+
+priv fn browser_state(mut h: http.HtmlBuf, v: wire.BrowserView) {
+    let url = "/browser/${v.thread}"
+    kit.open(mut h, "div", [("id", "browser-state"), ("class", "stack")])
+    if !v.apps.is_empty() {
+        kit.div(mut h, "line")
+        kit.elem(mut h, "span", [("class", "muted small")], "Running here")
+        for a in v.apps { kit.button(mut h, "browser.app", "${a.name} :${a.port}", "play", .Plain, .Post("$url/app?port=${a.port}")) }
+        kit.end(mut h)
+    }
+    if v.tabs.len() > 1 {
+        kit.open(mut h, "div", [("class", "browser-tabs")])
+        for t in v.tabs {
+            let attrs: Vec<(str, str)> = [("type", "button"), ("data-c", "browser.tab"), ("class", "btn ghost"), ("aria-pressed", if t.front { "true" } else { "false" }), ("title", t.title.clone())]
+            attrs.push(("data-on:click", "@post(${std.json.encode("$url/tab?id=${t.id}")})"))
+            kit.open(mut h, "button", attrs)
+            kit.elem(mut h, "span", [], if t.title.is_empty() { "New tab" } else { t.title.clone() })
+            kit.close(mut h, "button")
+        }
+        kit.end(mut h)
+    }
+    if !v.question.is_empty() {
+        kit.div(mut h, "card")
+        kit.elem(mut h, "p", [], v.question)
+        kit.div(mut h, "line")
+        kit.button(mut h, "browser.yes", "OK", "", .Main, .Post("$url/reply?yes=1"))
+        kit.button(mut h, "browser.no", "Cancel", "", .Plain, .Post("$url/reply"))
+        kit.end(mut h)
+        kit.end(mut h)
+    }
+    if !v.note.is_empty() { kit.say(mut h, "muted", v.note) }
+    kit.div(mut h, "line")
+    if v.held {
+        kit.elem(mut h, "span", [("class", "grow")], "You have the browser. The model waits.")
+        kit.button(mut h, "browser.give", "Give back", "undo", .Main, .Post("$url/give"))
+    } else if v.on {
+        let title = ""
+        for t in v.tabs { if t.front { title = t.title.clone() } }
+        kit.elem(mut h, "span", [("class", "grow"), ("title", "You and the model use the same page")], title)
+        kit.button(mut h, "browser.take", "Take over", "", .Plain, .Post("$url/take"))
+    } else {
+        kit.elem(mut h, "span", [("class", "muted")], "No page is open. The model opens one when it needs it, or you do.")
+    }
+    kit.end(mut h)
+    kit.end(mut h)
+}
+
+priv fn browser_image(mut h: http.HtmlBuf, image: str) {
+    let attrs: Vec<(str, str)> = [("id", "browser-image"), ("alt", "The page"), ("draggable", "false")]
+    if image.is_empty() { attrs.push(("hidden", "")) } else { attrs.push(("src", "data:image/jpeg;base64,$image")) }
+    kit.open(mut h, "img", attrs)
+}
+
+/// Everything that changes, for a page that just began to look.
+pub fn World.draw_browser(w: World, id: str) -> Option<Drawn> {
+    let v = w.browsers.get_view(id)?
+    let h = http.HtmlBuf.new()
+    browser_bar(mut h, v)
+    browser_state(mut h, v)
+    browser_image(mut h, v.image)
+    .Some(Drawn { topic: "browser:$id", html: h.finish() })
+}
+
+/// Takes in what a server shows and passes on only what changed.
+pub fn World.browser_seen(mut w: World, host: str, view: wire.BrowserView, mut frames: Vec<(str, http.SseFrame)>) {
+    let id = view.thread.clone()
+    let .Some(t) = w.threads.find(id) else { return }
+    if t.host != host || view.image.len() > BROWSER_IMAGE { return }
+    let old = w.browsers.remove(id)
+    let v = view.clone()
+    v.url = w.mask(v.url)
+    v.question = w.mask(v.question)
+    v.note = w.mask(v.note)
+    for x in mut v.tabs { x.title = w.mask(x.title) }
+    let topic = "browser:$id"
+    let before = old ?? wire.BrowserView { thread: id.clone() }
+    // A closed browser takes its last picture along.
+    let gone = !v.on && before.on
+    if !v.image.is_empty() || gone {
+        let h = http.HtmlBuf.new()
+        browser_image(mut h, v.image)
+        frames.push((topic.clone(), patch(h.finish().as_str())))
+    } else { v.image = before.image.clone() }
+    if v.url != before.url {
+        let h = http.HtmlBuf.new()
+        browser_bar(mut h, v)
+        frames.push((topic.clone(), patch(h.finish().as_str())))
+    }
+    if v.tabs != before.tabs || v.apps != before.apps || v.held != before.held || v.on != before.on || v.question != before.question || v.note != before.note {
+        let h = http.HtmlBuf.new()
+        browser_state(mut h, v)
+        frames.push((topic, patch(h.finish().as_str())))
+    }
+    // Each one holds a picture, so only the last few threads keep theirs.
+    if w.browsers.len() >= 20 { w.browsers.clear() }
+    w.browsers.insert(id, move v)
+}
+
+/// Keeps a picture that a model took, and shows it in the thread.
+pub fn World.browser_picture(mut w: World, host: str, turn: str, title: str, picture: wire.Attachment) needs { Change } {
+    let .Some(x) = w.turns.rows.get_cloned(turn) else { return }
+    if x.host != host || picture.mime != "image/jpeg" || picture.data.len() > 13_981_016 { return }
+    let id = new_id("im")
+    w.files.put(File { id: id.clone(), name: "$id.jpg", mime: picture.mime.clone(), data: picture.data.clone(), at: now() })
+    let text = short(w.mask(title).replace("\n", " ").replace("[", "(").replace("]", ")"), 200)
+    w.add_item(Item {
+        id: new_id("it"), thread: x.thread.clone(), turn: turn.clone(), n: w.next_n(x.thread), author: .Model, kind: .Notice, text,
+        files: [id], at: now(),
+    })
+}
+
+/// `/browser/<thread>/<what>`
+pub fn World.browser_act(mut w: World, q: Req) -> Reply needs { Change } {
+    let id = q.at(1)
+    let .Some(t) = w.threads.rows.get_cloned(id) else { return .Missing }
+    let looks = q.at(2) == "look"
+    if t.host.is_empty() || !w.reachable(t.host) { return if looks { .Done } else { .Say(w.why_away(t.host, "The server is offline.")) } }
+    let what: wire.BrowserHand = match q.at(2) {
+        "look" => .Look { all: !w.browsers.contains(id) }
+        "open" => .Open { url: short(q.field("url").trim(), 4000) }
+        "app" => .Open { url: "http://localhost:${std.num.parse_u64(q.asked("port")) ?? 80}" }
+        "back" => .Back
+        "reload" => .Reload
+        "click" => .Click { x: browser_place(q, "x"), y: browser_place(q, "y") }
+        "scroll" => .Scroll { x: browser_place(q, "x"), y: browser_place(q, "y"), dx: browser_place(q, "dx"), dy: browser_place(q, "dy") }
+        "type" => if q.field("text").is_empty() { return .Done } else { .Type { text: q.field("text") } }
+        "press" => .Press { key: if q.asked("key").is_empty() { q.field("key") } else { q.asked("key") } }
+        "tab" => .Tab { id: q.asked("id") }
+        "reply" => .Reply { yes: q.asked("yes") == "1" }
+        "take" => .Hold { on: true }
+        "give" => .Hold { on: false }
+        _ => return .Missing
+    }
+    if looks { w.forget_looks(t.host, id) }
+    let _ = w.order(t.host, .Browser { thread: id, place: w.place_of(t, t.branch), site: w.origin.clone(), what })
+    .Done
+}
+
+/// A number of the page. Anything else, such as an endless one, would break the message to the browser.
+priv fn browser_place(q: Req, name: str) -> f64 {
+    let n = std.num.parse_f64(q.field(name)) ?? 0.0
+    if n > -20000.0 && n < 20000.0 { n } else { 0.0 }
+}
+
+/// Looks that the server did not take yet are worth nothing after a newer one.
+priv fn World.forget_looks(mut w: World, host: str, thread: str) {
+    let left: Vec<wire.Order> = []
+    for o in w.orders.remove(host) ?? [] {
+        let old = match o.body { .Browser { thread: t, what, .. } => t == thread && what is .Look { .. }, _ => false }
+        if !old { left.push(o.clone()) }
+    }
+    w.orders.insert(host.clone(), move left)
+}

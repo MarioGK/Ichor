@@ -52,14 +52,14 @@ pub fn missions_steps(mut b: Browser, mut w: World) needs { Drive } fails { Faul
 // Without a model
 
 priv fn hold_servers(mut b: Browser) needs { Drive } fails { Fault } {
-    b.click_for("side.fleet", .Page("/fleet"))?
+    open_settings(mut b, "servers", "/settings/servers")?
     await_model(mut b, "both servers to connect", "document.querySelector('#fleet') && !__journey.text('#fleet').includes('Never connected')")?
     b.pick("fleet.pause", "Pause", .Text("Resume"))?
     b.pick("fleet.pause", "Pause", .Gone("Pause"))?
 }
 
 priv fn release_servers(mut b: Browser) needs { Drive } fails { Fault } {
-    b.click_for("side.fleet", .Page("/fleet"))?
+    open_settings(mut b, "servers", "/settings/servers")?
     b.pick("fleet.pause", "Resume", .Text("Pause"))?
     b.pick("fleet.pause", "Resume", .Gone("Resume"))?
 }
@@ -79,7 +79,8 @@ priv fn mission_by_hand(mut b: Browser, w: World) needs { Drive } fails { Fault 
     b.click_for("thread.fork", .Text("Count the boats (fork)"))?
 
     b.step("Look at missions and playbooks before there are any")?
-    b.click_for("side.missions", .Text("No missions yet"))?
+    open_missions(mut b)?
+    b.see("No missions yet")?
     b.look("missions-empty")?
     b.click_for("missions.playbooks", .Text("No playbooks yet"))?
     b.look("playbooks-empty")?
@@ -207,7 +208,8 @@ priv fn mission_by_hand(mut b: Browser, w: World) needs { Drive } fails { Fault 
     b.look("mission-threads")?
     b.pick("mission.thread", "Lead", .Page("/t/th_"))?
     b.see("Go on with the mission.", "#turns")?
-    b.pick("side.mission", "Harbor opening", .Page("/m/mi_"))?
+    open_missions(mut b)?
+    b.pick("missions.open", "Harbor opening", .Page("/m/mi_"))?
 
     b.step("Make a thread a task of the mission")?
     b.click_for("mission.take", .Text(TAKE_THREAD.clone()))?
@@ -221,7 +223,7 @@ priv fn mission_by_hand(mut b: Browser, w: World) needs { Drive } fails { Fault 
     b.see("Running", "#task-panel")?
 
     b.step("Give the mission up")?
-    b.click_for("side.missions", .Gone("Add a thread"))?
+    open_missions(mut b)?
     b.see("Running, 1 of 4 done", "missions.open")?
     b.look("missions")?
     b.pick("missions.open", "Harbor opening", .Page("/m/mi_"))?
@@ -281,7 +283,8 @@ priv fn await_text(mut b: Browser, text: str, within: str) needs { Drive } fails
 
 /// Makes a bot and lets it start a mission. Returns the addresses of the conversation and of the mission.
 priv fn bot_starts_mission(mut b: Browser, claude: str, codex: str) -> (str, str) needs { Drive } fails { Fault } {
-    b.click_for("side.new-bot", .Text("What it takes care of."))?
+    b.click_for("side.bots", .Page("/b"))?
+    b.click_for("bots.new", .Text("What it takes care of."))?
     b.fill("bot-new.name", "Fern")?
     b.fill("bot-new.purpose", "Knows which fruit people like.")?
     b.choose("bot-new.model", "claude/$claude")?
@@ -300,16 +303,20 @@ priv fn bot_starts_mission(mut b: Browser, claude: str, codex: str) -> (str, str
         """)?
     b.click_for("bot.send", .Page("/t/th_"))?
     let asked = b.where()?
-    // The mission of before was given up, so this is the only open one.
-    await_model(mut b, "the bot to start a mission", "document.querySelector('[data-c=\"side.mission\"]')")?
-    b.click_for("side.mission", .Page("/m/mi_"))?
+    // The panel is open before the bot has done anything. The mission appears in it by itself.
+    open_panel(mut b, "missions")?
+    await_model(mut b, "the bot to start a mission", "document.querySelector('[data-c=\"panel-missions.open\"]')")?
+    b.click_for("panel-missions.open", .Page("mission=mi_"))?
+    let fruit = b.where()?.split("mission=")[1].clone()
+    close_panel(mut b)?
+    b.open("${asked.split("/t/")[0]}/m/$fruit")?
     (asked, b.where()?)
 }
 
 /// Starts a mission whose lead asks something first, and answers it. Returns the address of the mission.
 priv fn person_starts_mission(mut b: Browser, w: World, claude: str, codex: str) -> str needs { Drive } fails { Fault } {
     b.step("A person starts a mission and its lead asks first")?
-    b.click_for("side.missions", .Gone("Add a thread"))?
+    open_missions(mut b)?
     b.fill("missions.goal", """
         Do exactly this, in this order.
 
@@ -434,7 +441,7 @@ priv fn start_from_playbook(mut b: Browser) needs { Drive } fails { Fault } {
     b.pick("side.bot", "Fern", .Page("/b/bo_"))?
     b.click_for("bot.tab.settings", .Page("/settings"))?
     b.click_for("bot.pause", .Text("Paused. Messages and routines wait."))?
-    b.click_for("side.missions", .Gone("Paused. Messages and routines wait."))?
+    open_missions(mut b)?
     b.click_for("missions.playbooks", .Text("0 tasks · used 0 times"))?
     b.click_for("playbooks.start", .Text("Playbook: Color cards"))?
     b.fill("missions.goal", "Make a green card")?
@@ -447,7 +454,7 @@ priv fn start_from_playbook(mut b: Browser) needs { Drive } fails { Fault } {
     b.click_and_answer("mission.stop", true, .Text("Given up"))?
 
     b.step("Delete the playbook")?
-    b.click_for("side.missions", .Gone("Add a thread"))?
+    open_missions(mut b)?
     b.click_for("missions.playbooks", .Text("used 1 time"))?
     b.click_and_answer("playbooks.delete", true, .Text("No playbooks yet"))?
 }

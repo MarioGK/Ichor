@@ -34,13 +34,13 @@ pub enum Job {
 pub struct Did { pub status: u16 = 0, pub text: str = "" }
 
 pub const IMAGE_NAME: str = "noe-worker"
-priv const LIST_MS: u64 = 3 * 60_000
-priv const PING_MS: u64 = 8 * 60_000
+priv const CLOUD_LIST_MS: u64 = 3 * 60_000
+priv const CLOUD_PING_MS: u64 = 8 * 60_000
 /// Agent 37 lets a machine sleep after this time without a sign of the brain, so a brain that is gone costs nothing.
-priv const ALONE_SECONDS: u64 = 1800
-priv const VERSIONS_MS: u64 = 6 * 60 * 60_000
-priv const DAY_MS: u64 = 24 * 60 * 60_000
-priv const MONTH_OLD_MS: u64 = 30 * 24 * 60 * 60_000
+priv const CLOUD_ALONE_SECONDS: u64 = 1800
+priv const CLOUD_VERSIONS_MS: u64 = 6 * 60 * 60_000
+priv const CLOUD_DAY_MS: u64 = 24 * 60 * 60_000
+priv const CLOUD_MONTH_OLD_MS: u64 = 30 * 24 * 60 * 60_000
 
 @derive(std.Json)
 priv struct CloudMark { noe_mark: str = "", noe_machine: str = "" }
@@ -84,7 +84,7 @@ priv fn World.may_try(w: World, what: str, at: u64) -> bool { (w.cloud.wait.get_
 pub fn World.next_job(mut w: World) -> Job needs { Change } {
     if w.cloud.key.is_empty() { return .Nothing }
     let at = now()
-    if (w.cloud.look || at > w.cloud.checked + LIST_MS) && w.may_try("list", at) { return .List }
+    if (w.cloud.look || at > w.cloud.checked + CLOUD_LIST_MS) && w.may_try("list", at) { return .List }
     // Before the first comparison Noe does not know what is there.
     if w.cloud.checked == 0 { return .Nothing }
     if (try w.cloud.missing.pop()).ok() is .Some(id) {
@@ -116,7 +116,7 @@ pub fn World.next_job(mut w: World) -> Job needs { Change } {
                 w.cloud.wait.insert(m.id.clone(), at + 10_000)
             }
             .Ready | .Saving => if at > (w.cloud.wait.get_cloned("ping:${m.id}") ?? 0) {
-                w.cloud.wait.insert("ping:${m.id}", at + PING_MS)
+                w.cloud.wait.insert("ping:${m.id}", at + CLOUD_PING_MS)
                 return .Ping { machine: m.id.clone(), instance: m.instance.clone() }
             }
             .Asleep => {}
@@ -136,14 +136,14 @@ pub fn World.next_job(mut w: World) -> Job needs { Change } {
 priv fn create_body(m: Machine, mark: str, name: str) -> str {
     // What a test leaves behind goes away by itself.
     let end = if name.starts_with("noe-test") { ",\"auto_delete_seconds\":3600" } else { "" }
-    "{\"template\":${std.json.encode(m.template)},\"name\":${std.json.encode("$name-${m.id}")},\"resources\":{\"cpu\":${m.cpu},\"memory\":${m.memory},\"disk\":${m.disk}},\"metadata\":{\"noe_mark\":${std.json.encode(mark)},\"noe_machine\":${std.json.encode(m.id)}},\"auto_sleep\":true,\"idle_timeout_seconds\":$ALONE_SECONDS,\"auto_wake\":false$end}"
+    "{\"template\":${std.json.encode(m.template)},\"name\":${std.json.encode("$name-${m.id}")},\"resources\":{\"cpu\":${m.cpu},\"memory\":${m.memory},\"disk\":${m.disk}},\"metadata\":{\"noe_mark\":${std.json.encode(mark)},\"noe_machine\":${std.json.encode(m.id)}},\"auto_sleep\":true,\"idle_timeout_seconds\":$CLOUD_ALONE_SECONDS,\"auto_wake\":false$end}"
 }
 
 /// The value of the secret that the pool names, when it is a token that can stand in an address.
 priv fn World.git_token(w: World, pool: str) -> str {
     let .Some(p) = w.machine_pools.find(pool) else { return "" }
     if p.git.is_empty() { return "" }
-    let .Some(s) = w.secret_of(p.git, "") else { return "" }
+    let .Some(s) = w.secret_of(p.git, "", "") else { return "" }
     let value = w.values.get_cloned(s.id) ?? ""
     for i in 0..value.len() {
         let c = value.byte(i)
@@ -169,18 +169,18 @@ priv fn World.image_job(mut w: World, at: u64) -> Job needs { Change } {
         return .Image
     }
     if w.may_try("versions", at) {
-        w.cloud.wait.insert("versions", at + VERSIONS_MS)
+        w.cloud.wait.insert("versions", at + CLOUD_VERSIONS_MS)
         return .Versions
     }
     if e.versions.is_empty() { return .Nothing }
     let print = w.image_print(e.versions)
     if !e.image.is_empty() {
-        if print == e.print && at < e.built + MONTH_OLD_MS { return .Nothing }
+        if print == e.print && at < e.built + CLOUD_MONTH_OLD_MS { return .Nothing }
         // The provider programs change almost every day. New files of Noe do not wait.
-        if e.print.starts_with(print[0..9].clone()) && at < e.built + DAY_MS { return .Nothing }
+        if e.print.starts_with(print[0..9].clone()) && at < e.built + CLOUD_DAY_MS { return .Nothing }
     }
     // A build that failed is not repeated all the time.
-    if at < e.built + (if e.image.is_empty() { 10 * 60_000 } else { VERSIONS_MS }) && !e.image_note.is_empty() { return .Nothing }
+    if at < e.built + (if e.image.is_empty() { 10 * 60_000 } else { CLOUD_VERSIONS_MS }) && !e.image_note.is_empty() { return .Nothing }
     if !w.may_try("start-build", at) { return .Nothing }
     w.cloud.wait.insert("start-build", at + 10 * 60_000)
     .Build { print, dockerfile: w.cloud.dockerfile.clone(), boot: w.cloud.boot.clone(), versions: e.versions.clone() }
@@ -402,7 +402,7 @@ pub fn World.job_done(mut w: World, job: Job, did: Did) needs { Change } {
         .Balance => if did.status == 200 {
             let money = std.json.decode<CloudWallet>(did.text) ?? CloudWallet {}
             let cents = if money.balance_usd > 0.0 { (money.balance_usd * 100.0).to_u64() } else { 0 }
-            w.cloud.balance = dollars(cents * 10_000)
+            w.cloud.balance = machine_money(cents * 10_000)
             if money.past_due { w.cloud.problem = "The balance at Agent 37 is used up. Add money there." }
             w.touch("elastic")
         }
@@ -609,7 +609,7 @@ priv fn World.build_step(mut w: World, build: str, did: Did, at: u64) needs { Ch
 }
 
 /// Millionths of a dollar as people write money.
-pub fn dollars(micros: u64) -> str {
+pub fn machine_money(micros: u64) -> str {
     let cents = (micros + 5_000) / 10_000
     if cents == 0 && micros > 0 { return "under $$0.01" }
     let rest = cents % 100

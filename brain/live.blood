@@ -19,6 +19,7 @@ pub fn paint(world: std.sync.Shared<std.sync.Mutex<World>>, stop: std.sync.Atomi
                     continue
                 }
                 if w.draw(part) is .Some(d) {
+                    w.note_sent(d.topic)
                     out.push((d.topic.clone(), patch(d.html.as_str())))
                 }
                 if part.starts_with("file:") { let _ = w.seen.remove(part) }

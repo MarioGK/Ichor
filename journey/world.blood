@@ -21,6 +21,8 @@ pub struct World {
     pub cloud: str = "",
     /// Caddy in front of TerraScale.
     priv api: str = "",
+    /// Caddy in front of the push services.
+    priv push: str = "",
     /// Whether the database exists, so that it has to be deleted.
     priv made: bool = false,
     /// The key of the vault and the folder with the program `age`. Empty when it is not installed.
@@ -28,12 +30,20 @@ pub struct World {
     priv age_folder: str = "",
     priv bots_token: str,
     priv workers_token: str,
+    /// More settings for the brain. They count from its next start.
+    pub brain_env: Vec<str> = [],
     /// Settings for Claude Code when this machine reaches it through a gateway instead of its own sign-in.
     priv claude_env: Vec<str> = [],
     priv caddy: Option<Program> = Option.None,
     priv brain: Option<Program> = Option.None,
     priv bots: Option<Program> = Option.None,
     priv workers: Option<Program> = Option.None,
+    priv accounts: Option<Program> = Option.None,
+    /// The secret and the port of the accounts, see `World.start_accounts`.
+    priv accounts_key: str,
+    priv accounts_port: u16 = 0,
+    /// The programs of the workspaces listen after this port.
+    priv pool_base: u64 = 0,
 }
 
 pub const PERSON: str = "us_journey"
@@ -53,6 +63,7 @@ pub fn World.plan(folder: str) -> World needs { std.sys.Env, std.sys.Random } {
         folder: folder.clone(), cookie: brain.random_hex(32), database: "test_${brain.random_hex(6)}",
         key_file: std.sys.Env.var_non_empty("NOE_TERRASCALE_KEY_FILE") ?? "$home/.config/noe/terrascale.header",
         bots_token: brain.random_hex(32), workers_token: brain.random_hex(32),
+        accounts_key: brain.random_hex(32),
     }
 }
 
@@ -62,6 +73,7 @@ pub fn World.lay_ground(mut w: World) needs { Drive, http.HostLookup, std.sys.Tl
     let port = free_port()?
     let cloud = free_port()?
     let routes = here("deploy/agent37.caddy")?
+    let push = free_port()?
     w.write("Caddyfile", """
         {
             admin off
@@ -72,6 +84,13 @@ pub fn World.lay_ground(mut w: World) needs { Drive, http.HostLookup, std.sys.Tl
             reverse_proxy https://terrascale.tech {
                 header_up Host terrascale.tech
                 flush_interval -1
+            }
+        }
+        http://127.0.0.1:$push {
+            handle_path /fcm.googleapis.com/* {
+                reverse_proxy https://fcm.googleapis.com {
+                    header_up Host fcm.googleapis.com
+                }
             }
         }
         import $routes
@@ -87,6 +106,7 @@ pub fn World.lay_ground(mut w: World) needs { Drive, http.HostLookup, std.sys.Tl
     if ready is .Err(f) { fail Fault.Wrong(f.text()) }
     w.api = "http://127.0.0.1:$port"
     w.cloud = "http://127.0.0.1:$cloud"
+    w.push = "http://127.0.0.1:$push"
 
     provide { http.ClientFetch(LOCAL) } {
         delete_old(w.api, key)?
@@ -207,6 +227,8 @@ priv fn build_program(name: str) -> str needs { Drive } {
 pub fn World.start_agents(mut w: World) needs { Drive } fails { Fault } {
     w.sign_in()?
     if on_stage() {
+        // The sign-ins of the real machines count, not the ones here.
+        w.models = [(.Claude, "haiku"), (.Codex, "gpt-6-luna"), (.Antigravity, "gemini-helium-low")]
         let _ = stage(["agents", w.bots_token.clone(), w.workers_token.clone()])?
         return
     }
@@ -269,9 +291,11 @@ pub fn World.start_brain(mut w: World) needs { Drive } fails { Fault } {
         "NOE_PORT=$port", "NOE_ORIGIN=${w.origin}", "NOE_DATA=${w.folder}/brain/data", "NOE_WEB=${here("web")?}",
         "NOE_TERRASCALE_URL=${w.api}", "NOE_TERRASCALE_KEY_FILE=${w.key_file}", "NOE_DATABASE=${w.database}",
         "NOE_OWNER=journey@example.com", "NOE_AGENT37_URL=${w.cloud}", "NOE_AGENT37_NAME=noe-test",
+        "NOE_PUSH_URL=${w.push}",
         // Nobody signs in through TerraScale here, so there is no client for it.
         "NOE_OAUTH_FILE=${w.folder}/no-oauth.json",
     ] { env.push(line.clone()) }
+    env.append_cloned(w.brain_env)
     w.make_age_key()?
     if !w.age_key.is_empty() {
         env.push("NOE_AGE_KEY_FILE=${w.age_key}")
@@ -280,10 +304,35 @@ pub fn World.start_brain(mut w: World) needs { Drive } fails { Fault } {
         env.retain({ e => !e.starts_with("PATH=") })
         env.push("PATH=${w.age_folder}:$path")
     }
+    if w.accounts_port == 0 {
+        w.accounts_port = free_port()?
+        w.pool_base = free_port()?.to_u64()
+    }
+    w.write("accounts.key", w.accounts_key)?
+    for line in ["NOE_ACCOUNTS=127.0.0.1:${w.accounts_port}", "NOE_ACCOUNTS_KEY_FILE=${w.folder}/accounts.key", "NOE_POOL_BASE=${w.pool_base}"] { env.push(line.clone()) }
     make_folder("${w.folder}/brain/data")?
     let brain = Program.start("The brain", here("out/journey/bin/noe-brain")?, [], move env, w.folder, "${w.folder}/brain.log")?
     let ready = try brain.wait_for_port(port.to_u16(), READY_MS)
     stop(std.mem.replace(mut w.brain, .Some(move brain)))
+    if ready is .Err(f) { fail Fault.Wrong(f.text()) }
+}
+
+/// Starts the accounts as beta does, with the same script: one CLIProxyAPI for each workspace. They begin empty, and
+/// nobody ever signs in here. `run.sh` puts the program where this looks.
+pub fn World.start_accounts(mut w: World) needs { Drive } fails { Fault } {
+    if on_stage() { fail Fault.Missing("A rehearsal on the real machines has no accounts") }
+    let program = std.sys.Fs.resolve("out/journey/tools/cli-proxy-api") catch { _ => fail Fault.Missing("CLIProxyAPI is not in out/journey/tools. journey/run.sh puts it there on Linux.") }
+    let home = std.sys.Env.var("HOME") ?? ""
+    let caddy = find_program("", ["caddy"], ["$home/.local/share/mise/installs/caddy/*/caddy"]) ?? fail Fault.Missing("Caddy is not installed.")
+    let env = w.env("accounts")?
+    for i in 0..env.len() { if env[i].starts_with("PATH=") { env[i] = "PATH=${std.path.parent(program) ?? ""}:${std.path.parent(caddy) ?? ""}:${env[i][5..]}" } }
+    for line in [
+        "NOE_DATA=${w.folder}/accounts/data", "NOE_RUN=${w.folder}/accounts/run", "NOE_ACCOUNTS_KEY_FILE=${w.folder}/accounts.key",
+        "NOE_PORT=${w.accounts_port}", "NOE_BRAIN=${w.origin}", "NOE_CADDYFILE=${here("deploy/accounts.Caddyfile")?}",
+    ] { env.push(line.clone()) }
+    let accounts = Program.start("The accounts", here("deploy/accounts.sh")?, [], move env, w.folder, "${w.folder}/accounts.log")?
+    let ready = try accounts.wait_for_port(w.accounts_port, READY_MS)
+    stop(std.mem.replace(mut w.accounts, .Some(move accounts)))
     if ready is .Err(f) { fail Fault.Wrong(f.text()) }
 }
 
@@ -331,6 +380,33 @@ pub fn World.documents(w: World, collection: str) -> Vec<str> needs { Drive } fa
     }
 }
 
+/// Writes threads into the database, for what would take days otherwise. The brain must not run meanwhile.
+pub fn World.write_threads(w: World, threads: Vec<brain.Thread>) needs { Drive } fails { Fault } {
+    let key = w.key()?
+    provide { http.LiteralLookup, std.sys.TlsRoots.Empty } {
+        provide { http.ClientFetch(LOCAL) } {
+            provide { store.TerraScale(store.Config { url: w.api.clone(), key: key.clone(), database: w.database.clone(), folder: "${w.folder}/seed" }) } {
+                try {
+                    let table: store.Table<brain.Thread> = store.Table.new()
+                    for t in threads { table.put(t.clone()) }
+                    while store.Db.send()? > 0 {}
+                } catch { store.DbError { status, message } => fail Fault.Wrong("TerraScale answered $status: $message") }
+            }
+        }
+    }
+}
+
+/// Ends the server for work, as if its machine was gone. `start_workers` brings it back with its folders.
+pub fn World.stop_workers(mut w: World) needs { Drive } fails { Fault } {
+    if on_stage() { fail Fault.Missing("the servers of a rehearsal are not stopped") }
+    stop(std.mem.replace(mut w.workers, .None))
+}
+
+pub fn World.start_workers(mut w: World) needs { Drive } fails { Fault } {
+    let workers = w.start_agent("workers", w.workers_token)?
+    stop(std.mem.replace(mut w.workers, .Some(move workers)))
+}
+
 /// Where a text can be read in what Noe wrote down: its log, its journal and its database.
 pub fn World.places_with(w: World, text: str) -> Vec<str> needs { Drive } fails { Fault } {
     let found: Vec<str> = []
@@ -351,6 +427,8 @@ priv fn World.start_agent(w: World, role: str, token: str) -> Program needs { Dr
         "GIT_AUTHOR_NAME=Journey", "GIT_AUTHOR_EMAIL=journey@example.com", "GIT_COMMITTER_NAME=Journey", "GIT_COMMITTER_EMAIL=journey@example.com",
     ] { env.push(line.clone()) }
     env.append_cloned(w.claude_env)
+    // The home folder of an agent is empty here, so it would download its own.
+    if chromium() is .Some(program) { env.push("NOE_BROWSER_PROGRAM=$program") }
     // `run.sh` puts the real programs there.
     let real = try std.sys.Fs.resolve("out/journey/tools")
     if real is .Ok(tools) {
@@ -447,7 +525,8 @@ priv fn stop(move p: Option<Program>) needs { std.sys.Process } {
 pub fn World.close(move w: World) -> Option<str> needs { Drive, http.HostLookup, std.sys.TlsRoots } {
     let key = w.key() ?? ""
     if on_stage() { let _ = try stage(["down"]) }
-    let World { workers, bots, brain, caddy, api, database, made, .. } = move w
+    let World { workers, bots, brain, caddy, accounts, api, database, made, .. } = move w
+    stop(move accounts)
     stop(move workers)
     stop(move bots)
     stop(move brain)

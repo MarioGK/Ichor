@@ -1,4 +1,5 @@
-# Blood speaks plain HTTP. Caddy is the way out to TerraScale and holds requests while the brain restarts.
+# Blood speaks plain HTTP. Caddy is the way out to TerraScale, GitHub and the push services, and holds requests while the
+# brain restarts.
 {
 	admin off
 	auto_https off
@@ -13,7 +14,28 @@
 }
 
 :8080 {
+	# Requests to models, with the token of a running turn. The brain only says which accounts the turn may use. The
+	# traffic itself goes past it, so it also survives a restart of the brain.
+	@model path /model/v1/*
+	route @model {
+		request_header -X-Noe-*
+		forward_auth 127.0.0.1:8081 {
+			uri /agent/model
+			header_up X-Noe-Door {$NOE_DOOR}
+			copy_headers X-Noe-Key X-Noe-Port X-Noe-Token
+			lb_try_duration 20s
+			lb_try_interval 100ms
+		}
+		uri strip_prefix /model
+		reverse_proxy {$NOE_ACCOUNTS_AT} {
+			flush_interval -1
+			header_up Authorization "Bearer {http.request.header.X-Noe-Token}"
+			header_up -X-Noe-Token
+			header_up -X-Api-Key
+		}
+	}
 	reverse_proxy 127.0.0.1:8081 {
+		header_up -X-Noe-Door
 		flush_interval -1
 		lb_try_duration 20s
 		lb_try_interval 100ms
@@ -26,5 +48,43 @@ http://127.0.0.1:8790 {
 	bind 127.0.0.1
 	reverse_proxy https://terrascale.tech {
 		header_up Host terrascale.tech
+	}
+}
+
+# The way to the push services of the browsers. The first part of the path names the service, and only these are allowed.
+(push) {
+	handle_path /{args[0]}/* {
+		reverse_proxy https://{args[0]} {
+			header_up Host {args[0]}
+		}
+	}
+}
+
+http://127.0.0.1:8792 {
+	bind 127.0.0.1
+	import push fcm.googleapis.com
+	import push updates.push.services.mozilla.com
+	import push web.push.apple.com
+	# Edge on Windows gets a host for its region.
+	@windows path_regexp windows ^/([a-z0-9-]+\.notify\.windows\.com)/
+	handle @windows {
+		uri strip_prefix /{re.windows.1}
+		reverse_proxy {re.windows.1}:443 {
+			header_up Host {re.windows.1}
+			transport http {
+				tls
+				tls_server_name {re.windows.1}
+			}
+		}
+	}
+	handle {
+		respond 404
+	}
+}
+
+http://127.0.0.1:8793 {
+	bind 127.0.0.1
+	reverse_proxy https://api.github.com {
+		header_up Host api.github.com
 	}
 }

@@ -132,8 +132,8 @@ pub fn World.next_run(w: World, cron: str, zone: str, after: u64) -> Option<u64>
 }
 
 /// The zone of the settings, or UTC when nobody knows that zone, so that no routine and no tidy-up stops because of it.
-pub fn World.own_zone(w: World) -> str {
-    let zone = w.setting().zone
+pub fn World.own_zone(w: World, workspace: str) -> str {
+    let zone = w.setting_in(workspace).zone
     if w.zones.contains(zone) { zone } else { "UTC" }
 }
 
@@ -146,6 +146,12 @@ priv fn World.civil(w: World, zone: str, at: u64) -> std.time.DateTime {
 pub fn World.date_in(w: World, zone: str, at: u64) -> str { std.time.format_date(w.civil(zone, at).date) }
 
 priv fn two(n: u8) -> str { if n < 10 { "0$n" } else { "$n" } }
+
+/// "2026-12-23 14:00", for files that are read much later.
+pub fn World.stamp(w: World, zone: str, at: u64) -> str {
+    let c = w.civil(zone, at)
+    "${std.time.format_date(c.date)} ${two(c.time.hour)}:${two(c.time.minute)}"
+}
 
 /// "Today 14:00", "Tomorrow 09:00" or "Mon 28 Dec 09:00".
 pub fn World.when(w: World, zone: str, at: u64, today: u64) -> str {

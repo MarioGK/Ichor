@@ -5,8 +5,18 @@ priv const TEXT_LIMIT: u64 = 2_000_000
 priv const OUTPUT_LIMIT: u64 = 200_000
 priv const HITS: u64 = 200
 
-pub fn answer(setup: Setup, stopping: std.sync.Atomic<bool>, place: wire.Place, what: wire.Question) -> str needs { std.sys.Process, std.sys.Fs, std.sys.Clock } fails { Refused } {
+pub fn answer(setup: Setup, stopping: std.sync.Atomic<bool>, place: wire.Place, what: wire.Question) -> str needs { http.Client, std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Env } fails { Refused } {
+    // These need no folder, or must not make one.
     if what is .Park { return park(setup, place)? }
+    if what is .Tools { call } { return local_tools(setup, call)? }
+    if what is .Skill { url, branch, folder } && !url.is_empty() { return fetch_skill(setup, url, branch, folder)? }
+    if what is .Models { keys, sign_in } && place is .Login { provider } { return std.json.encode(account_models(setup, provider, keys, sign_in)?) }
+    if what is .Copy { from } {
+        defer finish_copy(setup, place)
+        copy_folder(setup, place, from)?
+        return ""
+    }
+    wait_for_copy(setup, place)
     let f = folder_of(setup, place)?
     match what {
         .List { path } => list(inside(f.path, path)?)?
@@ -18,10 +28,13 @@ pub fn answer(setup: Setup, stopping: std.sync.Atomic<bool>, place: wire.Place, 
             }
             make_folder(std.path.parent(full) ?? f.path)?
             write_file(full, text)?
-            ""
+            digest(text)
         }
         .Run { command, seconds } => std.json.encode(run_command(setup, stopping, f.path, command, seconds)?)
         .Search { text } => std.json.encode(search(setup, f, text)?)
+        .Skill { folder, .. } => own_skill(f, folder)?
+        .Keep { files, message } => keep_notes(setup, f, files, message)?
+        .Files { work } => file_work(setup, place, f.path, work)?
         _ => {
             if f.base.is_empty() { fail Refused { text: "This folder is not a repository." } }
             about_git(setup, f, what)?
@@ -53,9 +66,9 @@ priv fn about_git(setup: Setup, f: Folder, what: wire.Question) -> str needs { s
     let held = hold(setup, f.lock)?
     defer std.sys.Fs.close_quiet(move held)
     match what {
-        .Commit { message } => {
+        .Commit { message, without } => {
             if message.trim().is_empty() { fail Refused { text: "Write a message for the commit." } }
-            let made = commit_all(setup, f.path, message)?
+            let made = if f.lock.starts_with("bot-") { commit_bot(setup, f.path, message, without)? } else { commit_all(setup, f.path, message)? }
             if !made.held.is_empty() && made.commit.is_empty() { fail Refused { text: held_text(made.held) } }
             if made.commit.is_empty() { fail Refused { text: "There is nothing to commit." } }
             made.commit
@@ -223,7 +236,8 @@ priv fn run_command(setup: Setup, stopping: std.sync.Atomic<bool>, folder: str, 
     let cmd = std.sys.command("sh")
     cmd.args = ["-c", command.clone()]
     cmd.cwd = folder.clone()
-    cmd.env = .Some(setup.env.clone())
+    // Only the brain asks for commands, and some of them commit.
+    cmd.env = .Some(with_env(setup.env, "NOE_GIT", "1"))
     let limit = std.num.clamp(seconds, 1, 3600)
     let options = std.sys.SpawnOptions.piped()
     options.stderr = .MergeStdout
