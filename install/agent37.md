@@ -70,7 +70,7 @@ minute. A new image and its builds are free.
 | 2 CPU, 4 GB | 0.69 cents an hour, 5.04 dollars a month | 0.64 dollars a month |
 | 4 CPU, 8 GB | 1.29 cents an hour, 9.44 dollars a month | 0.64 dollars a month |
 
-Examples for a day with the smaller one: two hours of work cost 3 cents, two machines for eight hours 13 cents, and one
+Examples for a day with the smaller one: two hours of work cost 3 cents, two machines for eight hours 14 cents, and one
 that is always awake 17 cents.
 
 Machines that are awake may have 40 GB of memory together, which is ten small ones. This grows to 200 GB when 50 dollars
