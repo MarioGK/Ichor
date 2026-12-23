@@ -1,0 +1,93 @@
+/// The picture and the color of each kind of thing. A kind has the same ones in the menu, on its page, in tabs, in the
+/// palette and in empty lists, so people find it by its color. Amber only means that something needs a person.
+///
+/// A sign is the name of an icon with its color: "flag/orange". Every place that takes the name of an icon takes a sign.
+namespace kit
+
+/// The sign of a page, a tab or a provider by its name, or nothing.
+pub fn sign_of(name: str) -> str {
+    match name {
+        "New thread" | "Threads" | "Conversations" => "chat/blue"
+        "Search" => "search/blue"
+        "Questions" => "bell/amber"
+        "Activity" => "pulse/blue"
+        "Bots" | "Agents" | "Agent" => "bot/violet"
+        "Rooms" => "users/pink"
+        "Projects" => "folder/teal"
+        "Missions" => "flag/orange"
+        "Playbooks" => "book/orange"
+        "Changes" => "diff/green"
+        "Files" => "files/sky"
+        "Terminal" => "terminal/slate"
+        "Browser" => "globe/blue"
+        "Settings" | "General" => "gear/slate"
+        "Accounts" => "user/violet"
+        "Workspaces" => "layers/teal"
+        "People" | "Who may sign in" => "users/blue"
+        "Servers" | "Sign-ins of the servers" => "server/sky"
+        "Agent 37" => "cloud/sky"
+        "Models" => "spark/violet"
+        "Tools" => "tool/orange"
+        "Skills" => "book/pink"
+        "Routines" | "Routine" | "New routine" | "Edit routine" => "clock/teal"
+        "Events" | "New rule" | "Edit rule" => "bolt/orange"
+        "Memory reviews" | "Memory review" => "brain/pink"
+        "Secrets" | "Key" | "Add a key for OpenCode" => "key/green"
+        "Notifications" | "What Noe tells you" => "bell/blue"
+        "Quiet time" => "clock/violet"
+        "For one bot" => "bot/violet"
+        "Usage" | "Tokens in the last 30 days" => "chart/green"
+        "Cost in the last 30 days" | "Prices" => "coin/green"
+        "What is left of the plans" => "pulse/sky"
+        "Home" => "home/blue"
+        "History" | "Timeline" => "clock/blue"
+        "Map" => "map/orange"
+        "List" => "list/orange"
+        "Preview" => "eye/sky"
+        "Code" => "code/violet"
+        "Edit" => "edit/teal"
+        "Claude" | "Claude Code" => "rays/clay"
+        "Codex" => "hex/green"
+        "Antigravity" => "lift/blue"
+        "OpenCode" => "frame/slate"
+        _ => ""
+    }
+}
+
+/// The sign that fits a sentence such as "No missions yet".
+priv fn sign_in(text: str) -> str {
+    let low = std.text.lower(text)
+    let words: [(str, str); 26] = [
+        ("playbook", "Playbooks"), ("mission", "Missions"), ("task", "Missions"), ("needs you", "Questions"), ("review", "Memory reviews"), ("room", "Rooms"),
+        ("bot", "Bots"), ("agent", "Bots"), ("routine", "Routines"), ("runs", "Routines"), ("rule", "Events"), ("webhook", "Events"), ("event", "Events"),
+        ("secret", "Secrets"), ("skill", "Skills"), ("mcp", "Tools"), ("machine", "Agent 37"), ("server", "Servers"), ("repository", "Changes"),
+        ("thread", "Threads"), ("changes", "Changes"), ("file", "Files"), ("found", "Search"), ("search", "Search"), ("project", "Projects"), ("here yet", "Activity"),
+    ]
+    for w in words { if low.contains(w.0) { return sign_of(w.1) } }
+    "spark/blue"
+}
+
+/// The sign of a file by the end of its name.
+pub fn file_sign(name: str, folder: bool = false) -> str {
+    if folder { return "folder/teal" }
+    let dot = name.rfind(".") ?? 0
+    match std.text.lower(name[dot..name.len()]) {
+        ".md" | ".txt" | ".pdf" | ".log" => "file/sky"
+        ".png" | ".jpg" | ".jpeg" | ".gif" | ".webp" | ".svg" | ".avif" | ".ico" => "image/pink"
+        ".json" | ".csv" | ".tsv" | ".xlsx" | ".sql" | ".db" => "table/green"
+        ".yml" | ".yaml" | ".toml" | ".ini" | ".env" | ".lock" | ".conf" => "gear/slate"
+        ".sh" | ".bash" | ".fish" | ".zsh" => "terminal/slate"
+        ".zip" | ".gz" | ".tar" | ".tgz" | ".7z" => "layers/orange"
+        "" => "file/slate"
+        _ => if dot == 0 { "file/slate" } else { "code/violet" }
+    }
+}
+
+/// A sign on a soft square of its own color.
+pub fn chip(mut h: http.HtmlBuf, sign: str) {
+    if sign.is_empty() { return }
+    let cut = sign.find("/") ?? sign.len()
+    open(mut h, "span", [("class", if cut == sign.len() { "glyph" } else { "glyph h-${sign[cut + 1..sign.len()]}" }), ("aria-hidden", "true")])
+    icon(mut h, sign[0..cut].clone())
+    close(mut h, "span")
+}
