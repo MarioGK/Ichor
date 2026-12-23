@@ -4,6 +4,7 @@ namespace brain
 
 priv const GET: u32 = 1
 priv const POST: u32 = 2
+priv const HOME: u32 = 3
 
 pub layer Web(world: std.sync.Shared<std.sync.Mutex<World>>, config: Config): http.Exchange needs { http.SseHub, http.Client, std.sys.Fs, store.Db, std.sys.Clock, std.sys.Random } {
     /// Topics for a connection that is about to open.
@@ -13,7 +14,7 @@ pub layer Web(world: std.sync.Shared<std.sync.Mutex<World>>, config: Config): ht
     defer close_logins(move logins)
 
     fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
-        b.add(.Get, "/", GET)?
+        b.add(.Get, "/", HOME)?
         b.add(.Get, "/*path", GET)?
         b.add(.Post, "/*path", POST)?
     }

@@ -8,8 +8,12 @@ pub fn main() -> u8 {
                 std.sys.Stdio.eprintln("TerraScale: $status $message")
                 return 1
             }
+            std.sys.IoError { kind, .. } => {
+                std.sys.Stdio.eprintln("noe-brain could not start: $kind")
+                return 1
+            }
             _ => {
-                std.sys.Stdio.eprintln("noe-brain could not start")
+                std.sys.Stdio.eprintln("noe-brain could not start: two routes are the same")
                 return 1
             }
         }
