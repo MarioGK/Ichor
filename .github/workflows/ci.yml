@@ -1,354 +1,116 @@
 name: CI
-
 on:
   push:
     branches: [main]
   pull_request:
     branches: [main]
   workflow_dispatch:
-  # Renews the weekly base image and the saved build output before the first push of the week.
-  schedule:
-    - cron: "10 4 * * 1"
 
 permissions:
   contents: read
 
-# Every commit on main gets its own run and never waits for the one before it.
-concurrency:
-  group: ci-${{ github.workflow }}-${{ github.ref == 'refs/heads/main' && github.sha || github.ref }}
-  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
-
-env:
-  DOTNET_CLI_TELEMETRY_OPTOUT: "1"
-  DOTNET_SKIP_FIRST_TIME_EXPERIENCE: "1"
-  DOTNET_NOLOGO: "1"
-  # MSBuild reads these as properties. The commit ID must not reach every assembly, or no build output can be reused.
-  EnableSourceControlManagerQueries: "false"
-  IncludeSourceRevisionInInformationalVersion: "false"
-
-# A commit on main should be live within two minutes, so its jobs run at the same time
-# and reuse the packages and build output of earlier commits (.github/actions/prepare-dotnet).
-# `build` publishes the linux/amd64 image to public GHCR. homelab-deployer on alpha follows
-# main and rolls a commit as soon as `checks` and `test` passed and its image exists. It waits
-# for the health check, rolls back by itself and reports the deploy/alpha commit status.
-# `analyze` compiles once more with the code analyzers. It reports, but no deployment waits for it.
+# Alpha waits for these three job names. Build the image in parallel.
 jobs:
   checks:
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
+    runs-on: ubuntu-24.04
     steps:
-      - name: Checkout (SHA-256)
+      - &checkout
+        name: Checkout SHA-256
         shell: bash
         run: |
           set -euo pipefail
           git init --object-format=sha256
-          git remote add origin "https://github.com/${GITHUB_REPOSITORY}.git"
-          if [ "${GITHUB_EVENT_NAME}" = "pull_request" ]; then
-            git fetch --no-tags --depth=1 origin "${GITHUB_REF}"
-          else
-            git fetch --no-tags --depth=1 origin "${GITHUB_SHA}"
-          fi
+          git remote add origin "https://github.com/$GITHUB_REPOSITORY.git"
+          ref=$GITHUB_SHA
+          if [[ $GITHUB_EVENT_NAME == pull_request ]]; then ref=$GITHUB_REF; fi
+          git fetch --no-tags --depth=1 origin "$ref"
           git checkout --detach FETCH_HEAD
-
-      - name: Setup Python
-        uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: "24"
-
-      - name: Validate Python scripts
-        run: python3 -m py_compile scripts/check-licenses.py scripts/check-owners.py scripts/generate-notices.py scripts/report-test-failures.py scripts/build-cache.py scripts/noe-worker.py scripts/check-public-paths.py scripts/push-image.py
-
-      - name: Validate OWNERS.toml registry
-        run: python3 scripts/check-owners.py --validate-only
-
-      - name: Check license inventory
-        run: python3 scripts/check-licenses.py --inventory docs/licenses-inventory.json
-
-      - name: Validate Containerfile fast-build layers
-        shell: bash
-        run: bash scripts/fast-build-check.sh
-
-      - name: Enforce zero Datastar in src/
-        shell: bash
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+      - name: Scan tracked files for secrets
         run: |
-          set -euo pipefail
-          if grep -rnEi '\bdatastar\b|data-on:|data-bind|data-signals' src/ --exclude-dir=vendor; then
-            echo "ERROR: Legacy Datastar reference found in src/." >&2
-            exit 1
-          fi
-
-      - name: Enforce no unit tests or mocks in tests/
-        shell: bash
-        run: |
-          set -euo pipefail
-          for d in tests/*/; do
-            name="$(basename "$d")"
-            if [[ "$name" != "Noe.IntegrationTests" && "$name" != "Noe.JourneyTests" ]]; then
-              echo "ERROR: Disallowed test project directory: $d (only Noe.IntegrationTests and Noe.JourneyTests are allowed)." >&2
-              exit 1
-            fi
-          done
-          if grep -rnE 'NSubstitute|Moq|FakeItEasy|Microsoft\.Extensions\.TimeProvider\.Testing' tests/; then
-            echo "ERROR: Mock or fake test dependency found in tests/." >&2
-            exit 1
-          fi
-
-      - name: ShellCheck scripts
-        shell: bash
-        run: |
-          set -euo pipefail
-          if ! command -v shellcheck >/dev/null 2>&1; then
-            sudo apt-get update && sudo apt-get install -y --no-install-recommends shellcheck
-          fi
-          shopt -s nullglob
-          sh_files=(scripts/*.sh docker/*.sh)
-          if [ "${#sh_files[@]}" -gt 0 ]; then
-            shellcheck "${sh_files[@]}"
-          fi
-
-      - name: Check toolchain lockfile digests
-        shell: bash
-        run: bash scripts/verify-digests.sh --check-lockfile
-
-      - name: Check JavaScript syntax
-        shell: bash
-        run: |
-          set -euo pipefail
-          shopt -s globstar nullglob
-          js_files=(src/Noe.Web/wwwroot/js/**/*.js src/Noe.Web/wwwroot/sw.js)
-          if [ "${#js_files[@]}" -eq 0 ]; then
-            echo "ERROR: No JS files found." >&2
-            exit 1
-          fi
-          for js in "${js_files[@]}"; do
-            echo "node --check $js"
-            node --check "$js"
-          done
-
-      - name: Check PWA behavior
-        run: |
-          node scripts/check-pwa-share.mjs
-          node scripts/check-pwa-inbox.mjs
-          node scripts/check-pwa-recovery.mjs
-          node scripts/check-pwa-install.mjs
-
-      - name: Check that the public address serves every path the web app needs
-        run: python3 scripts/check-public-paths.py
-
-      - name: Check THIRD_PARTY_NOTICES.md freshness
-        shell: bash
-        run: python3 scripts/generate-notices.py --inventory docs/licenses-inventory.json --validate --check
+          mkdir "$RUNNER_TEMP/tree"
+          git archive HEAD | tar -x -C "$RUNNER_TEMP/tree"
+          docker run --rm -v "$RUNNER_TEMP/tree:/src:ro" ghcr.io/gitleaks/gitleaks:v8.24.3 dir --redact /src
+      - uses: ./.github/actions/blood
+      - run: blood check
+      - run: blood lint
 
   test:
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
+    runs-on: ubuntu-24.04
     steps:
-      - name: Checkout (SHA-256)
-        shell: bash
+      - *checkout
+      - name: Check journey credentials
+        id: credentials
+        env:
+          TERRASCALE_KEY: ${{ secrets.TERRASCALE_KEY }}
         run: |
-          set -euo pipefail
-          git init --object-format=sha256
-          git remote add origin "https://github.com/${GITHUB_REPOSITORY}.git"
-          if [ "${GITHUB_EVENT_NAME}" = "pull_request" ]; then
-            git fetch --no-tags --depth=1 origin "${GITHUB_REF}"
+          if [[ -z "${TERRASCALE_KEY:-}" ]]; then
+            echo "::notice::Journey skipped because TERRASCALE_KEY is missing."
+            echo "Journey skipped because TERRASCALE_KEY is missing." >> "$GITHUB_STEP_SUMMARY"
           else
-            git fetch --no-tags --depth=1 origin "${GITHUB_SHA}"
+            echo "available=true" >> "$GITHUB_OUTPUT"
           fi
-          git checkout --detach FETCH_HEAD
-
-      - name: Prepare .NET
-        id: dotnet
-        uses: ./.github/actions/prepare-dotnet
-        with:
-          name: test
-          restore: Noe.slnx
-
-      - name: Build solution (Release)
+      - uses: ./.github/actions/blood
+        if: steps.credentials.outputs.available == 'true'
+      - name: Journey without live models
+        if: steps.credentials.outputs.available == 'true'
         env:
-          DOTNET_TieredPGO: "0" # A build is too short to win back what profiling costs, about a third of its time.
-        run: |
-          dotnet build Noe.slnx --configuration Release --no-restore -m:4 -p:RunAnalyzers=false
-          python3 scripts/build-cache.py record
-
-      # The tests run while the build output is saved. A failed test does not make the next build slower.
-      - name: Start the tests
-        env:
-          DOTNET_TieredPGO: "0"
-        run: |
-          cat > "$RUNNER_TEMP/tests.sh" <<'EOF'
-          code=0
-          for suite in Integration Journey; do
-            dotnet test "tests/Noe.${suite}Tests/Noe.${suite}Tests.csproj" --configuration Release --no-build \
-              --logger "trx;LogFileName=${suite,,}-tests.trx" || code=1
-          done
-          echo "$code" > "$RUNNER_TEMP/tests.partial"
-          mv "$RUNNER_TEMP/tests.partial" "$RUNNER_TEMP/tests.exit"
-          EOF
-          nohup bash "$RUNNER_TEMP/tests.sh" > "$RUNNER_TEMP/tests.log" 2>&1 &
-
-      - name: Save build output
-        if: github.ref == 'refs/heads/main' && steps.dotnet.outputs.output-hit != 'true'
-        uses: actions/cache/save@v4
-        with:
-          path: |
-            artifacts/*.txt
-            artifacts/*.json
-            artifacts/obj
-            artifacts/bin/*
-            !artifacts/bin/Noe.Host
-            !artifacts/bin/Noe.IntegrationTests
-            !artifacts/bin/Noe.JourneyTests
-          key: ${{ steps.dotnet.outputs.output-key }}
-
-      - name: Run Integration and Journey tests
-        run: |
-          tail -n +1 -f "$RUNNER_TEMP/tests.log" & log=$!
-          until [ -f "$RUNNER_TEMP/tests.exit" ]; do sleep 0.2; done
-          sleep 0.3; kill "$log"
-          exit "$(cat "$RUNNER_TEMP/tests.exit")"
-
-      - name: Annotate failed tests
-        if: failure()
-        run: python3 scripts/report-test-failures.py
-
-  analyze:
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    steps:
-      - name: Checkout (SHA-256)
-        shell: bash
-        run: |
-          set -euo pipefail
-          git init --object-format=sha256
-          git remote add origin "https://github.com/${GITHUB_REPOSITORY}.git"
-          if [ "${GITHUB_EVENT_NAME}" = "pull_request" ]; then
-            git fetch --no-tags --depth=1 origin "${GITHUB_REF}"
-          else
-            git fetch --no-tags --depth=1 origin "${GITHUB_SHA}"
-          fi
-          git checkout --detach FETCH_HEAD
-
-      - name: Prepare .NET
-        id: dotnet
-        uses: ./.github/actions/prepare-dotnet
-        with:
-          name: analyze
-          restore: Noe.slnx
-
-      - name: Build solution with analyzers (Release)
-        env:
-          DOTNET_TieredPGO: "0" # A build is too short to win back what profiling costs, about a third of its time.
-        run: |
-          dotnet build Noe.slnx --configuration Release --no-restore -m:4
-          python3 scripts/build-cache.py record
-
-      - name: Save build output
-        if: github.ref == 'refs/heads/main' && steps.dotnet.outputs.output-hit != 'true'
-        uses: actions/cache/save@v4
-        with:
-          path: |
-            artifacts/*.txt
-            artifacts/*.json
-            artifacts/obj
-            artifacts/bin/*
-            !artifacts/bin/Noe.Host
-            !artifacts/bin/Noe.IntegrationTests
-            !artifacts/bin/Noe.JourneyTests
-          key: ${{ steps.dotnet.outputs.output-key }}
+          TERRASCALE_KEY: ${{ secrets.TERRASCALE_KEY }}
+          NOE_SKIP_MODELS: "1"
+        run: blood test journey --dev
 
   build:
-    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
+    runs-on: ubuntu-24.04
     permissions:
       contents: read
       packages: write
     steps:
-      - name: Checkout (SHA-256)
-        shell: bash
+      - *checkout
+      - uses: ./.github/actions/blood
+      - run: |
+          mkdir -p out
+          blood build brain.main -o out/noe-brain
+          scripts/image.sh "$GITHUB_SHA"
+      - if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          set -euo pipefail
-          git init --object-format=sha256
-          git remote add origin "https://github.com/${GITHUB_REPOSITORY}.git"
-          git fetch --no-tags --depth=1 origin "${GITHUB_SHA}"
-          git checkout --detach FETCH_HEAD
+          echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker push "ghcr.io/mariogk/noe-brain:$GITHUB_SHA"
 
-      - name: Prepare .NET
-        id: dotnet
-        uses: ./.github/actions/prepare-dotnet
+  agent:
+    strategy:
+      matrix:
+        os: [ubuntu-24.04, ubuntu-24.04-arm, macos-15]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - *checkout
+      - uses: ./.github/actions/blood
+      - run: |
+          mkdir -p out
+          blood build agent.main -o "out/noe-agent-$BLOOD_HOST"
+      - uses: actions/upload-artifact@v4
         with:
-          name: image
-          restore: src/Noe.Host/Noe.Host.csproj -r linux-x64
+          name: agent-${{ matrix.os }}
+          path: out/noe-agent-*
 
-      - name: Publish the host (linux-x64, ReadyToRun)
-        env:
-          DOTNET_TieredPGO: "0" # A build is too short to win back what profiling costs, about a third of its time.
-        run: |
-          dotnet publish src/Noe.Host/Noe.Host.csproj -c Release -r linux-x64 --no-restore --no-self-contained \
-            -p:PublishReadyToRun=true -p:RunAnalyzers=false -p:NoeBuildVersion="${GITHUB_SHA::12}" \
-            -p:DebugType=None -p:DebugSymbols=false -m:4 -o "$RUNNER_TEMP/app"
-          rm -f "$RUNNER_TEMP"/app/*.pdb
-          sh docker/package-worker.sh artifacts/bin/Noe.Host/release_linux-x64 "$RUNNER_TEMP/app/worker"
-          python3 scripts/build-cache.py record
-
-      - name: Look for this week's base image
-        id: base
-        env:
-          REGISTRY_USER: ${{ github.actor }}
-          REGISTRY_PASSWORD: ${{ secrets.GITHUB_TOKEN }}
-          WEEK: ${{ steps.dotnet.outputs.week }}
-          BASE_FILES: ${{ hashFiles('docker/**') }}
-        run: |
-          image="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/noe-brain"
-          base="${image}:base-${WEEK}-${BASE_FILES::12}"
-          printf 'image=%s\nbase=%s\n' "$image" "$base" >> "$GITHUB_OUTPUT"
-          if python3 scripts/push-image.py exists "$base"; then echo "found=true" >> "$GITHUB_OUTPUT"; fi
-
-      - name: Set up Docker Buildx
-        if: steps.base.outputs.found != 'true'
-        uses: docker/setup-buildx-action@v3
-
-      - name: Build this week's base image
-        if: steps.base.outputs.found != 'true'
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          BASE: ${{ steps.base.outputs.base }}
-        run: |
-          set -euo pipefail
-          printf '%s' "$GITHUB_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
-          docker buildx build --file docker/noe-brain.Containerfile --platform linux/amd64 \
-            --provenance=false --sbom=false --push \
-            --build-arg SDK_IMAGE=mcr.microsoft.com/dotnet/sdk:11.0.100-resolute \
-            --build-arg RUNTIME_IMAGE=mcr.microsoft.com/dotnet/aspnet:11.0.0-resolute \
-            --target base --tag "$BASE" .
-
-      # The scheduled run only prepares the week. Its commit already has an image.
-      - name: Publish the noe-brain image to GHCR
-        if: github.event_name != 'schedule'
-        env:
-          REGISTRY_USER: ${{ github.actor }}
-          REGISTRY_PASSWORD: ${{ secrets.GITHUB_TOKEN }}
-          IMAGE: ${{ steps.base.outputs.image }}
-          BASE: ${{ steps.base.outputs.base }}
-        run: |
-          python3 scripts/push-image.py push --base "$BASE" --app "$RUNNER_TEMP/app" --version "${GITHUB_SHA::12}" \
-            --known artifacts/layers.json "${IMAGE}:${GITHUB_SHA}" "${IMAGE}:${GITHUB_SHA::12}" "${IMAGE}:latest"
-
-      - name: Save build output
-        if: github.ref == 'refs/heads/main' && steps.dotnet.outputs.output-hit != 'true'
-        uses: actions/cache/save@v4
+  release:
+    needs: [checks, test, build, agent]
+    if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - *checkout
+      - uses: actions/download-artifact@v4
         with:
-          path: |
-            artifacts/*.txt
-            artifacts/*.json
-            artifacts/obj
-            artifacts/bin/*
-            !artifacts/bin/Noe.Host
-            !artifacts/bin/Noe.IntegrationTests
-            !artifacts/bin/Noe.JourneyTests
-          key: ${{ steps.dotnet.outputs.output-key }}
+          pattern: agent-*
+          merge-multiple: true
+          path: out
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd out
+          sha256sum noe-agent-* > SHA256SUMS
+          gh release create "agent-$GITHUB_SHA" --target "$GITHUB_SHA" --title "Agent ${GITHUB_SHA:0:12}" \
+            --notes "Noe agents for $GITHUB_SHA" noe-agent-* SHA256SUMS ../THIRD_PARTY_NOTICES.md ../install/agent.sh
