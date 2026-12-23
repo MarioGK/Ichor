@@ -67,10 +67,11 @@ A model can put an HTML page into a thread with the tool `show_page`. It runs in
 
 ```text
 browser ── HTTPS ── Caddy ── HTTP on this machine ── noe-brain ── HTTP on this machine ── Caddy ── HTTPS ── TerraScale
-agent ── HTTP on this machine ── Caddy ── HTTPS ── Caddy ── noe-brain
+own server ── HTTP inside Tailscale's encryption ── noe-brain
+sandbox ── HTTP on that machine ── Caddy ── HTTPS ── Caddy ── noe-brain
 ```
 
-Blood programs never open a TLS connection themselves. They only talk to a Caddy on the same machine.
+Blood programs never open a TLS connection themselves.
 
 Secrets of the vault are encrypted with [`age`](https://github.com/FiloSottile/age) before they reach TerraScale. The key is only on alpha.
 
