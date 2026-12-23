@@ -63,6 +63,24 @@ The agent opens all connections. It reads orders from `GET /agent/orders`, a str
 
 A model can put an HTML page into a thread with the tool `show_page`. It runs in a frame without `allow-same-origin` and with its own strict policy, so it cannot read Noe's page, session or data.
 
+## Who gets in
+
+Every address needs a session, the token of a server or the token of a running turn. These answer without one:
+
+| Address | Answers with |
+|---|---|
+| any page | the sign-in page, with status 401 |
+| `/auth/login`, `/auth/callback` | the two steps of signing in |
+| `/web/<name>` | styles, scripts and icons of the page, which are the same for everybody |
+| `/_noe/livez`, `/_noe/readyz`, `/_noe/version` | `ok`, and the commit that runs, for the deployer |
+
+- The body of a request is only read after its sender is known.
+- A sign-in only finishes in the browser that started it. Each one works once and for ten minutes.
+- `NOE_OWNER` names the owner by email address. When it is empty or changes, whoever was the owner before is not any more.
+- A change needs the `Origin` of Noe, so another site cannot make one.
+- Signing out, taking a person off the list or removing a server also ends their live updates.
+- Text from models, files and Git is escaped. The screen of a terminal is HTML from a server, so `kit/screen.blood` lets only the tags of a screen through.
+
 ## Encryption
 
 ```text
