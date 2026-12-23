@@ -21,9 +21,11 @@ pub struct NewThread {
 }
 
 pub fn World.create_thread(mut w: World, n: NewThread) -> str needs { Change } {
-    let s = w.setting()
-    let provider = s.provider
-    let model = s.model.clone()
+    let workspace = n.workspace.clone()
+    if w.threads.find(n.parent) is .Some(p) { workspace = p.workspace.clone() }
+    if w.projects.find(n.project) is .Some(p) { workspace = p.workspace.clone() }
+    if w.bots.find(n.bot) is .Some(b) { workspace = b.workspace.clone() }
+    let (provider, model) = w.default_model(workspace)
     let effort = ""
     let host = ""
     if w.bots.find(n.bot) is .Some(b) {
@@ -46,12 +48,9 @@ pub fn World.create_thread(mut w: World, n: NewThread) -> str needs { Change } {
     if n.provider is .Some(p) { provider = p }
     if !n.model.is_empty() { model = n.model.clone() }
     if !n.effort.is_empty() { effort = n.effort.clone() }
+    effort = w.fit_effort(workspace, model_key(provider, model), effort)
     let id = new_id("th")
     let at = now()
-    let workspace = n.workspace.clone()
-    if w.threads.find(n.parent) is .Some(p) { workspace = p.workspace.clone() }
-    if w.projects.find(n.project) is .Some(p) { workspace = p.workspace.clone() }
-    if w.bots.find(n.bot) is .Some(b) { workspace = b.workspace.clone() }
     w.threads.put(Thread {
         id: id.clone(), workspace, title: if n.title.is_empty() { "New thread" } else { n.title.clone() }, named: !n.title.is_empty(),
         bot: n.bot.clone(), agent: n.agent.clone(), project: n.project.clone(), parent: n.parent.clone(),
@@ -409,6 +408,7 @@ pub fn World.on_hello(mut w: World, host: str, hello: wire.Hello) needs { Change
     }
     w.touch("side")
     w.touch("fleet")
+    w.touch_models()
     w.dispatch()
 }
 

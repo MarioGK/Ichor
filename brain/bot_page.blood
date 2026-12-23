@@ -6,7 +6,7 @@ pub struct BotForm {
     @kit.Form(required: true) pub name: str = "",
     @kit.Form(required: true, kind: "area", hint: "What it takes care of. A few sentences are enough.") pub purpose: str = "",
     @kit.Form(hint: "Not set means the default model.") pub model: str = "",
-    @kit.Form(choices: "|low|medium|high") pub effort: str = "",
+    pub effort: str = "",
 }
 
 @derive(kit.Form)
@@ -14,21 +14,30 @@ pub struct AgentForm {
     @kit.Form(required: true, hint: "A lasting role, for example Reviewer") pub name: str = "",
     @kit.Form(required: true, kind: "area", hint: "What it does, how it works, and what a good result is.") pub instructions: str = "",
     @kit.Form(hint: "Not set means the model of the bot.") pub model: str = "",
-    @kit.Form(choices: "|low|medium|high") pub effort: str = "",
+    pub effort: str = "",
 }
 
 @derive(kit.Form)
 pub struct ForkForm { @kit.Form(required: true, hint: "It starts with the same files and agents. Its changes stay apart until you take them over.") pub name: str = "" }
 
-/// The inputs of a form, with every model that a server offers as choices of the field `model`.
-priv fn World.inputs<T: kit.Form>(w: World, mut h: http.HtmlBuf, control: str, value: T) {
+/// The inputs of a form, with the menus for `model` and `effort`. `none` names the empty model and `none_is` is its key.
+priv fn World.inputs<T: kit.Form>(w: World, mut h: http.HtmlBuf, control: str, value: T, workspace: str, none: str, none_is: str) {
+    let model = ""
     for f in T.fields(value) {
         let field = f.clone()
         if field.name == "model" {
-            let all: Vec<str> = [""]
-            for m in w.models() { if !m.0.is_empty() { all.push(m.0.clone()) } }
-            if !all.contains(field.value) { all.push(field.value.clone()) }
-            field.choices = std.text.join(all, "|")
+            model = if field.value.is_empty() { none_is.clone() } else { field.value.clone() }
+            menu_field(mut h, field.label)
+            w.model_menu(mut h, ModelMenu { control: "$control.model", workspace: workspace.clone(), chosen: field.value.clone(), none: none.clone(), none_is: none_is.clone() })
+            kit.elem(mut h, "small", [], field.hint)
+            kit.close(mut h, "label")
+            continue
+        }
+        if field.name == "effort" {
+            menu_field(mut h, field.label)
+            w.effort_menu(mut h, "$control.effort", workspace, model, field.value, "Not set")
+            kit.close(mut h, "label")
+            continue
         }
         kit.input(mut h, control, field)
     }
@@ -64,7 +73,7 @@ pub fn World.bot_page(w: World, q: Req) -> Option<Page> needs { std.sys.Clock } 
     if tab == "Agents" {
         kit.dialog(mut h, "new-agent", "New agent")
         kit.form_open(mut h, "agent-new", "/b/${b.id}/agents/new")
-        w.inputs(mut h, "agent-new", AgentForm {})
+        w.inputs(mut h, "agent-new", AgentForm {}, b.workspace, "Model of the bot", model_key(b.provider, b.model))
         kit.form_end(mut h, "agent-new", "Create agent")
         kit.end(mut h)
     }
@@ -104,7 +113,7 @@ priv fn World.bots_page(w: World, q: Req) -> Page needs { std.sys.Clock } {
     kit.end(mut h)
     kit.dialog(mut h, "new-bot", "New bot")
     kit.form_open(mut h, "bot-new", "/b/new")
-    w.inputs(mut h, "bot-new", BotForm {})
+    w.inputs(mut h, "bot-new", BotForm {}, q.workspace, "", "")
     kit.form_end(mut h, "bot-new", "Create bot")
     kit.end(mut h)
     if q.asked("new") == "1" { kit.elem(mut h, "span", [("data-init", "document.getElementById('new-bot').showPopover()")], "") }
@@ -283,7 +292,7 @@ priv fn World.draw_bot_agents(w: World, b: Bot) -> http.SafeHtml needs { std.sys
 priv fn World.agent_form(w: World, mut h: http.HtmlBuf, b: Bot, a: Agent) {
     kit.card(mut h, "Agent", "")
     kit.form_open(mut h, "agent-edit", "/b/${b.id}/agents/${a.id}/save")
-    w.inputs(mut h, "agent-edit", AgentForm { name: a.name.clone(), instructions: a.instructions.clone(), model: model_key(a.provider, a.model), effort: a.effort.clone() })
+    w.inputs(mut h, "agent-edit", AgentForm { name: a.name.clone(), instructions: a.instructions.clone(), model: model_key(a.provider, a.model), effort: a.effort.clone() }, b.workspace, "Model of the bot", model_key(b.provider, b.model))
     kit.form_end(mut h, "agent-edit", "Save")
     kit.end(mut h)
     kit.div(mut h, "line")
@@ -298,7 +307,7 @@ priv fn World.agent_form(w: World, mut h: http.HtmlBuf, b: Bot, a: Agent) {
 priv fn World.bot_settings(w: World, mut h: http.HtmlBuf, b: Bot) {
     kit.card(mut h, "", "")
     kit.form_open(mut h, "bot-settings", "/b/${b.id}/settings")
-    w.inputs(mut h, "bot-settings", BotForm { name: b.name.clone(), purpose: b.purpose.clone(), model: model_key(b.provider, b.model), effort: b.effort.clone() })
+    w.inputs(mut h, "bot-settings", BotForm { name: b.name.clone(), purpose: b.purpose.clone(), model: model_key(b.provider, b.model), effort: b.effort.clone() }, b.workspace, "", "")
     let first = true
     for p in w.projects.rows.values() {
         if p.archived { continue }

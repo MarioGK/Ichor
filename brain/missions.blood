@@ -392,19 +392,7 @@ priv fn World.checker_for(w: World, m: Mission, work: Thread, plain: bool) -> (w
     if split_model(m.checker) is .Some(c) {
         for o in host.offers { if o.provider == c.0 && o.signed_in { return (c.0, c.1.clone()) } }
     }
-    for o in host.offers {
-        if o.signed_in && o.provider != work.provider { return (o.provider, o.models.get_cloned(0) ?? "") }
-    }
-    for o in host.offers {
-        if o.provider != work.provider { continue }
-        // The strongest models come last.
-        let i = o.models.len()
-        while i > 0 {
-            i -= 1
-            if o.models[i] != work.model { return (o.provider, o.models[i].clone()) }
-        }
-    }
-    same
+    w.other_model(m.workspace, host, work.provider, work.model) ?? same
 }
 
 /// Starts the second agent. `plain` uses the model of the worker, after another one did not work.

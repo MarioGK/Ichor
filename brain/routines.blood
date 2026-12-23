@@ -12,6 +12,7 @@ pub struct CreateRoutine {
     @kit.Args(about: "Five cron fields: minute hour day month weekday. Weekdays at 9 is 0 9 * * 1-5", required: true) pub schedule: str = "",
     @kit.Args(about: "Time zone such as Europe/Berlin. Left out, the zone of Noe") pub zone: str = "",
     @kit.Args(about: "Go on in the same conversation each time instead of a new one") pub same_conversation: bool = false,
+    @kit.Args(about: "Another model as provider/model. Usually empty.") pub model: str = "",
 }
 
 @derive(std.Json, kit.Args)
@@ -23,6 +24,7 @@ pub struct ChangeRoutine {
     @kit.Args(about: "Five cron fields") pub schedule: str = "",
     @kit.Args(about: "Time zone such as Europe/Berlin") pub zone: str = "",
     @kit.Args(about: "Pause it or let it run again", choices: "yes|no") pub paused: str = "",
+    @kit.Args(about: "Another model as provider/model") pub model: str = "",
 }
 
 @derive(std.Json, kit.Args)
@@ -59,11 +61,12 @@ pub fn World.create_routine(mut w: World, by: Caller, a: CreateRoutine) -> Resul
     let next = match w.check_routine(Wanted { name: a.name.clone(), instructions: a.instructions.clone(), schedule: schedule.clone(), zone: zone.clone() }) {
         .Ok(n) => n, .Err(e) => return .Err(e)
     }
+    let _ = w.model_named(by.thread.workspace, a.model)?
     let id = new_id("ro")
     w.routines.put(Routine {
         id: id.clone(), name: short(a.name.trim(), 80), bot: by.thread.bot.clone(), agent: by.thread.agent.clone(),
         project: by.thread.project.clone(), instructions: a.instructions.trim(), schedule: schedule.clone(), zone: zone.clone(),
-        same_thread: a.same_conversation, next, created: now(),
+        same_thread: a.same_conversation, model: a.model.trim(), next, created: now(),
     })
     w.touch_routine(id)
     .Ok("Created routine $id. It runs ${describe(schedule)} ($zone). Next run: ${w.when(zone, next, now())}.")
@@ -76,6 +79,10 @@ pub fn World.change_routine(mut w: World, by: Caller, a: ChangeRoutine) -> Resul
     if !a.instructions.trim().is_empty() { r.instructions = a.instructions.trim() }
     if !a.schedule.trim().is_empty() { r.schedule = a.schedule.trim() }
     if !a.zone.trim().is_empty() { r.zone = a.zone.trim() }
+    if !a.model.trim().is_empty() && a.model.trim() != r.model {
+        let _ = w.model_named(by.thread.workspace, a.model)?
+        r.model = a.model.trim()
+    }
     let next = match w.check_routine(Wanted { name: r.name.clone(), instructions: r.instructions.clone(), schedule: r.schedule.clone(), zone: r.zone.clone() }) {
         .Ok(n) => n, .Err(e) => return .Err(e)
     }
@@ -141,7 +148,12 @@ pub fn World.run_routine(mut w: World, id: str, by_hand: bool) -> str needs { Ch
         }
     }
     let thread = if r.same_thread && w.threads.has(r.thread) { r.thread.clone() } else {
-        w.create_thread(NewThread { title: r.name.clone(), bot: r.bot.clone(), agent: r.agent.clone(), project: r.project.clone() })
+        let n = NewThread { title: r.name.clone(), workspace: r.workspace.clone(), bot: r.bot.clone(), agent: r.agent.clone(), project: r.project.clone() }
+        if split_model(r.model) is .Some(m) {
+            n.provider = .Some(m.0)
+            n.model = m.1.clone()
+        }
+        w.create_thread(n)
     }
     let before = match w.threads.find(thread) { .Some(t) => t.turn.clone(), .None => "" }
     w.say(thread, .Noe, "", r.instructions, [])
@@ -360,6 +372,9 @@ pub fn World.routine_form(w: World, id: str) -> Option<Page> needs { std.sys.Clo
     if !places.any({ p => p.0 == here }) { places.push((here.clone(), w.where_of(r))) }
     select(mut h, "routines.where", "where", "Where it runs", places, here)
     kit.close(mut h, "label")
+    menu_field(mut h, "Model")
+    w.model_menu(mut h, ModelMenu { control: "routines.model", workspace: r.workspace.clone(), chosen: r.model.clone(), none: "Model of the bot, or the default one" })
+    kit.close(mut h, "label")
     kit.div(mut h, "line repeat")
     kit.open(mut h, "label", [("class", "field grow")])
     kit.elem(mut h, "span", [("class", "label")], "Repeat")
@@ -437,6 +452,8 @@ priv fn World.save_routine(mut w: World, q: Req, move r: Routine) -> Reply needs
     let next = match w.check_routine(Wanted { name: q.field("name"), instructions: q.field("instructions"), schedule: schedule.clone(), zone: zone.clone() }) {
         .Ok(n) => n, .Err(e) => return wrong_routine(e)
     }
+    let model = q.field("model")
+    if model != r.model { if w.model_named(r.workspace, model) is .Err(why) { return wrong_routine(why) } }
     let place = q.field("where")
     // The form knows no agents, so a routine of an agent stays with it while the place stays the same.
     let moves = place != place_word(r)
@@ -456,6 +473,7 @@ priv fn World.save_routine(mut w: World, q: Req, move r: Routine) -> Reply needs
     r.schedule = schedule
     r.zone = zone
     r.same_thread = q.field("same") == "on"
+    r.model = model
     r.next = next
     let id = r.id.clone()
     w.routines.put(move r)

@@ -71,7 +71,7 @@ pub fn World.act(mut w: World, q: Req) -> Reply needs { Change } {
         "changes" => w.changes_act(q)
         "files" => w.files_act(q)
         "terminal" => w.terminal_act(q)
-        "palette" => .Draw(w.matches_for(q.field("term")).into_str())
+        "palette" => .Draw(w.matches_for(q.workspace, q.field("term")).into_str())
         "m" => w.mission_act(q)
         "fleet" => w.fleet_act(q)
         "b" => w.bot_act(q)
@@ -89,6 +89,7 @@ pub fn World.draw(w: World, part: str) -> Option<Drawn> needs { std.sys.Clock } 
         "diff" | "log" | "action" => w.draw_changes(kind, id)
         "file" => w.draw_file(part)
         "login" => w.draw_login_part(id)
+        "models" => w.draw_models_part(id)
         "side" => .Some(Drawn { topic: "side", html: w.draw_side() })
         "fleet" => .Some(Drawn { topic: "fleet", html: w.draw_fleet() })
         "head" | "queue" | "turns" | "turn" | "item" => w.draw_thread_part(kind, id)
@@ -108,6 +109,7 @@ pub fn World.parts_of(w: World, topic: str) -> Vec<str> {
         parts.push("turns:$id")
         return parts
     }
+    if topic.starts_with("models:") { return models_parts(topic) }
     if topic.starts_with("screen:") {
         let words = topic.split(":")
         return if words.len() == 3 { ["login:${words[2]}"] } else { [] }

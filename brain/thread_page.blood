@@ -10,18 +10,18 @@ pub fn World.home_page(w: World, q: Req) -> Page {
     kit.end(mut h)
     h.raw("<div class=\"scroll\"><div class=\"wrap home\">")
     kit.elem(mut h, "h2", [("class", "greet")], "What should happen?")
-    w.composer(mut h, "", "/t")
+    w.composer(mut h, q, "", "/t")
     kit.end(mut h)
     kit.end(mut h)
     Page { title: "New thread", main: h.finish() }
 }
 
 /// The box to write in. For a new thread it also asks who and where.
-priv fn World.composer(w: World, mut h: http.HtmlBuf, thread: str, url: str) {
-    w.compose(mut h, thread, url, "")
+priv fn World.composer(w: World, mut h: http.HtmlBuf, q: Req, thread: str, url: str) {
+    w.compose(mut h, q, thread, url, "")
 }
 
-pub fn World.compose(w: World, mut h: http.HtmlBuf, thread: str, url: str, project: str) {
+pub fn World.compose(w: World, mut h: http.HtmlBuf, q: Req, thread: str, url: str, project: str) {
     kit.open(mut h, "form", [
         ("class", "composer"), ("data-draft", "draft:$thread:$project"), ("id", "composer"),
         ("data-on:submit__prevent", "@post('$url', {contentType: 'form'})"),
@@ -40,11 +40,18 @@ pub fn World.compose(w: World, mut h: http.HtmlBuf, thread: str, url: str, proje
         for p in w.projects.rows.values() { if !p.archived { places.push((p.id.clone(), p.name.clone())) } }
         select(mut h, "composer.project", "project", "Project", places, "")
     }
-    let now_model = ""
-    if w.threads.find(thread) is .Some(t) { now_model = "${name_of(t.provider)}/${t.model}" }
-    select(mut h, "composer.model", "model", "Model", w.models(), now_model)
-    let effort = if w.threads.find(thread) is .Some(t) { t.effort.clone() } else { "" }
-    select(mut h, "composer.effort", "effort", "Effort", [("", "Effort"), ("low", "Low"), ("medium", "Medium"), ("high", "High"), ("xhigh", "Extra high")], effort)
+    // The palette opens a new thread with a model.
+    let model = if thread.is_empty() { q.asked("model") } else { "" }
+    let workspace = q.workspace.clone()
+    let effort = ""
+    if w.projects.find(project) is .Some(p) { workspace = p.workspace.clone() }
+    if w.threads.find(thread) is .Some(t) {
+        workspace = t.workspace.clone()
+        model = model_key(t.provider, t.model)
+        effort = t.effort.clone()
+    }
+    w.model_menu(mut h, ModelMenu { control: "composer.model", workspace: workspace.clone(), chosen: model.clone() })
+    w.effort_menu(mut h, "composer.effort", workspace, model, effort, "Effort")
     h.raw("<span class=\"grow\"></span>")
     kit.button(mut h, "composer.send", "Send", "send", .Main, .Submit)
     kit.end(mut h)
@@ -68,23 +75,6 @@ pub fn provider_of(name: str) -> Option<wire.Provider> {
     match name { "claude" => .Some(.Claude), "codex" => .Some(.Codex), "antigravity" => .Some(.Antigravity), "opencode" => .Some(.OpenCode), _ => .None }
 }
 
-/// Every model that a server offers right now, as `provider/model`. The first entry means the default.
-pub fn World.models(w: World) -> Vec<(str, str)> {
-    let s = w.setting()
-    let out: Vec<(str, str)> = [("", if s.model.is_empty() { "Default model" } else { "Default (${s.model})" })]
-    let seen: Set<str> = Set.new()
-    for h in w.hosts.rows.values() {
-        for o in h.offers {
-            if !o.signed_in { continue }
-            for m in o.models {
-                let key = "${name_of(o.provider)}/$m"
-                if seen.insert(key.clone()) { out.push((key, m.clone())) }
-            }
-        }
-    }
-    out
-}
-
 /// "claude/haiku" as provider and model.
 pub fn split_model(text: str) -> Option<(wire.Provider, str)> {
     let at = (try text.find("/")).ok()?
@@ -104,7 +94,7 @@ pub fn World.thread_page(w: World, q: Req) -> Option<Page> needs { std.sys.Clock
     kit.div(mut h, "thread-foot")
     h.safe(w.draw_asks(id))
     h.safe(w.draw_queue(t))
-    w.composer(mut h, id, "/t/$id/say")
+    w.composer(mut h, q, id, "/t/$id/say")
     kit.end(mut h)
     let topics: Vec<str> = ["thread:$id"]
     if q.asked("panel") == "terminal" { topics.push("screen:${sha256(q.user)}:$id") }
@@ -302,7 +292,9 @@ pub fn World.thread_act(mut w: World, q: Req) -> Reply needs { Change } {
                     return .Say("This conversation belongs to ${name_of(t.provider)}. Start with a fresh memory to change it.")
                 }
             }
-            let _ = w.threads.edit(id, { mut x => x.effort = q.field("effort") })
+            let effort = q.field("effort")
+            if w.threads.find(id) is .Some(x) { effort = w.fit_effort(x.workspace, model_key(x.provider, x.model), effort) }
+            let _ = w.threads.edit(id, { mut x => x.effort = effort.clone() })
             let images = w.keep_images(q)
             w.say(id, .Person, q.user, text, images)
             return accepted("")

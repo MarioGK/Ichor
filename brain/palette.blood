@@ -4,17 +4,18 @@ namespace brain
 pub fn World.palette(w: World, mut h: http.HtmlBuf) {
     kit.dialog(mut h, "palette", "Find or open")
     kit.open(mut h, "input", [("type", "search"), ("data-c", "palette.search"), ("autocomplete", "off"), ("placeholder", "Threads, bots, projects and missions")])
-    h.safe(w.matches_for(""))
+    h.safe(w.matches_for("", ""))
     kit.end(mut h)
 }
 
-pub fn World.matches_for(w: World, query: str) -> http.SafeHtml {
+pub fn World.matches_for(w: World, workspace: str, query: str) -> http.SafeHtml {
     let h = http.HtmlBuf.new()
     h.raw("<div id=\"matches\">")
     let term = std.text.lower(query.trim())
-    for link in [("New thread", "/"), ("Servers", "/fleet"), ("Settings", "/settings"), ("Threads", "/t"), ("Projects", "/p")] {
+    for link in [("New thread", "/"), ("Servers", "/fleet"), ("Settings", "/settings"), ("Models", "/settings/models"), ("Threads", "/t"), ("Projects", "/p")] {
         if std.text.lower(link.0).contains(term) { kit.button(mut h, "palette.command", link.0, "", .Item, .Go(link.1.clone())) }
     }
+    w.palette_models(mut h, workspace, term)
     let hits: u64 = 0
     w.threads.rows.for_each({ _, t =>
         if hits < 12 && std.text.lower(t.title).contains(term) {

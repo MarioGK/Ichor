@@ -1,0 +1,108 @@
+/// Settings, Models: search, switches, stars and the default, and what the menus of the other pages make of them. Nothing
+/// here starts a turn, so models that are not for tests can be chosen.
+namespace journey
+
+pub fn models_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
+    b.step("Every model of Claude is listed, and the search finds one")?
+    b.enter(w)?
+    b.click_for("side.settings", .Text("Tidy hour"))?
+    b.click_for("settings.models", .Page("/settings/models"))?
+    let usual = b.patience_ms
+    b.patience_ms = 60_000
+    let listed = try b.wait_for("the models of Claude", "document.querySelectorAll('#models-claude .model').length >= 5")
+    b.patience_ms = usual
+    listed?
+    b.look("models")?
+    b.fill("models.find", "Latest Haiku")?
+    b.gone("Latest Opus", "#models-claude")?
+    b.see("Latest Haiku", "#models-claude")?
+    b.fill("models.find", "no such model")?
+    b.gone("Latest Haiku", "#models-claude")?
+    b.look("models-nothing-found")?
+    b.fill("models.find", "")?
+    b.see("Latest Opus", "#models-claude")?
+
+    b.step("Switch a model off, give one a star and choose the default")?
+    b.pick("models.switch", "Latest Sonnet", .Sends("/settings/models/switch"))?
+    model_shows(mut b, "Latest Sonnet", "models.switch", "aria-checked", "false")?
+    b.pick("models.star", "Latest Opus", .Sends("/settings/models/star"))?
+    model_shows(mut b, "Latest Opus", "models.star", "aria-pressed", "true")?
+    b.pick("models.default", "Latest Haiku", .Sends("/settings/models/default"))?
+    b.wait_for("Haiku is the default", "${model_line("Latest Haiku")}?.querySelector('.badge')?.innerText === 'Default'")?
+    b.look("models-changed")?
+
+    b.step("The default model and its provider stay on")?
+    b.pick("models.switch", "Latest Haiku", .Text("Choose another default first."))?
+    model_shows(mut b, "Latest Haiku", "models.switch", "aria-checked", "true")?
+    b.pick("models.provider", "Claude", .Text("Choose a default of another provider first."))?
+    b.see("Latest Haiku", "#models-claude")?
+
+    b.step("The choices are kept")?
+    b.open("${w.origin}/settings/models")?
+    model_shows(mut b, "Latest Sonnet", "models.switch", "aria-checked", "false")?
+    model_shows(mut b, "Latest Opus", "models.star", "aria-pressed", "true")?
+    b.open("${w.origin}/settings")?
+    if b.value("settings.model")? != "claude/haiku" { fail Fault.Wrong("General does not show the default model that was chosen under Models") }
+
+    b.step("Menus show favorites first and leave out what is off")?
+    // Menus have only what a signed-in server offers.
+    let _ = w.model(.Claude)?
+    b.open(w.origin)?
+    b.wait_for("Opus under Favorites, Haiku below and no Sonnet", """
+        (menu => menu.querySelector('optgroup')?.label === 'Favorites' &&
+          menu.querySelector('optgroup option')?.value === 'claude/opus' &&
+          !!menu.querySelector('optgroup[label=Claude] option[value="claude/haiku"]') &&
+          !menu.querySelector('option[value="claude/sonnet"]'))(document.querySelector('[data-c="composer.model"]'))
+        """)?
+    b.choose("composer.model", "claude/haiku")?
+    b.wait_for("the menu of efforts has what the model takes", """
+        (menu => [...document.querySelector('[data-c="composer.effort"]').options].slice(1).map(o => o.value).join(' ') === menu.selectedOptions[0].dataset.efforts)(document.querySelector('[data-c="composer.model"]'))
+        """)?
+
+    b.step("Start a new thread with a model from the palette")?
+    b.click_for("palette.open", .Text("Find or open"))?
+    b.fill("palette.search", "haiku")?
+    b.pick("palette.model", "Latest Haiku", .Page("/?model="))?
+    if b.value("composer.model")? != "claude/haiku" { fail Fault.Wrong("The new thread has another model than the palette said") }
+
+    b.step("A routine keeps its model when that is switched off")?
+    b.open("${w.origin}/routines/new")?
+    b.fill("routines.name", "New year")?
+    b.fill("routines.instructions", "Say happy new year.")?
+    b.choose("routines.model", "claude/opus")?
+    b.fill("routines.schedule", "0 0 1 1 *")?
+    b.click_for("routines.save", .Page("/routines/ro_"))?
+    let routine = b.where()?
+    b.open("${w.origin}/settings/models")?
+    b.pick("models.switch", "Latest Opus", .Sends("/settings/models/switch"))?
+    model_shows(mut b, "Latest Opus", "models.switch", "aria-checked", "false")?
+    b.open("$routine/edit")?
+    if b.value("routines.model")? != "claude/opus" { fail Fault.Wrong("The routine lost its model") }
+    b.open(w.origin)?
+    b.wait_for("a new thread cannot choose it", "document.querySelector('[data-c=\"composer.model\"]') && !document.querySelector('[data-c=\"composer.model\"] option[value=\"claude/opus\"]')")?
+    b.open(routine)?
+    b.click_and_answer("routines.delete", true, .Text("No routines yet"))?
+
+    b.step("Switch a whole provider off and on")?
+    let codex = "codex/${w.model(.Codex)?}"
+    b.open("${w.origin}/settings/models")?
+    b.pick("models.provider", "Codex", .Sends("/settings/models/provider"))?
+    b.see("off", "#models-codex")?
+    b.wait_for("its models are gone", "!document.querySelector('#models-codex .model')")?
+    b.look("models-provider-off")?
+    b.open(w.origin)?
+    b.wait_for("no menu shows Codex", "document.querySelector('[data-c=\"composer.model\"]') && !document.querySelector('[data-c=\"composer.model\"] option[value^=\"codex/\"]')")?
+    b.open("${w.origin}/settings/models")?
+    b.pick("models.provider", "Codex", .Sends("/settings/models/provider"))?
+    b.wait_for("its models are back", "document.querySelector('#models-codex .model')")?
+    b.open(w.origin)?
+    b.choose("composer.model", codex)?
+}
+
+/// The line of a model, as JavaScript.
+priv fn model_line(name: str) -> str { "[...document.querySelectorAll('.model')].find(e => e.innerText.includes(${std.json.encode(name)}))" }
+
+/// Waits until a button in the line of a model has this state.
+priv fn model_shows(mut b: Browser, name: str, control: str, attribute: str, value: str) needs { Drive } fails { Fault } {
+    b.wait_for("$name to have $attribute $value", "${model_line(name)}?.querySelector('[data-c=\"$control\"]')?.getAttribute('$attribute') === '$value'")?
+}

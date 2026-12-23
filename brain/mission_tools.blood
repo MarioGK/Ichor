@@ -142,7 +142,7 @@ pub fn World.use_mission_tool(mut w: World, by: Caller, name: str, args: str) ->
 priv fn World.row_from(w: World, m: Mission, title: str, detail: str, done_when: str, who: str, model: str) -> Result<PlanRow, str> {
     if title.trim().is_empty() { return .Err("A task has no title.") }
     if done_when.trim().is_empty() { return .Err("The task \"$title\" has no done_when. Say what must be true, so that somebody else can check it.") }
-    if !model.is_empty() && split_model(model).is_none() { return .Err("$model is not a model. Write it as provider/model, or leave it empty.") }
+    if w.model_named(m.workspace, model) is .Err(why) { return .Err("$why Or leave it empty.") }
     let row = PlanRow { id: "", title: short(title.trim(), 120), detail: detail.trim(), done_when: done_when.trim(), model: model.clone() }
     if w.read_who(m, who, mut row) is .Err(why) { return .Err(why.clone()) }
     .Ok(row)
@@ -212,7 +212,7 @@ priv fn World.tool_change(mut w: World, m: Mission, a: ChangeTask) -> Result<str
     if !a.detail.trim().is_empty() { row.detail = a.detail.trim() }
     if !a.done_when.trim().is_empty() { row.done_when = a.done_when.trim() }
     if !a.model.is_empty() {
-        if split_model(a.model).is_none() { return .Err("${a.model} is not a model. Write it as provider/model.") }
+        if a.model != row.model { if w.model_named(m.workspace, a.model) is .Err(why) { return .Err(why.clone()) } }
         row.model = a.model.clone()
     }
     if !a.who.trim().is_empty() { if w.read_who(m, a.who, mut row) is .Err(why) { return .Err(why.clone()) } }

@@ -1,0 +1,481 @@
+/// The models of every provider: which ones are on, which are favorites, and the one menu that all pages use. The lists
+/// come from the servers, see `agent/providers/models.blood`. A model is named by its key, `provider/model`.
+namespace brain
+
+/// What a workspace changed about its models. A model that is in no list follows `World.all_models`.
+@derive(std.Json, store.Doc)
+@store.Doc(name: "model_choices")
+pub struct ModelChoices {
+    pub id: str,
+    /// The workspace it belongs to. Empty is the first one.
+    pub workspace: str = "",
+    pub on: Vec<str> = [],
+    pub off: Vec<str> = [],
+    /// In the order in which they got their star.
+    pub favorites: Vec<str> = [],
+    /// Names of providers that are off as a whole. Their models keep their own switches for later.
+    pub providers_off: Vec<str> = [],
+    /// The default model. The first workspace keeps its own in `Settings`, and the others use that until they have one.
+    pub default: str = "",
+}
+
+/// A provider with more models than this starts with a few of them on.
+priv const MANY_MODELS: u64 = 40
+/// How many, when its server does not say which.
+priv const FEW_MODELS: u64 = 20
+
+/// One model, as Settings and menus show it.
+pub struct ModelRow {
+    pub key: str,
+    pub provider: wire.Provider,
+    pub id: str,
+    pub name: str = "",
+    pub efforts: Vec<str> = [],
+    /// Whether a server said more than the id.
+    pub known: bool = false,
+    pub context: u64 = 0,
+    pub pick: bool = false,
+    /// Signed-in servers that offer it.
+    pub servers: u64 = 0,
+    pub on: bool = false,
+    pub star: bool = false,
+}
+
+priv fn model_providers() -> Vec<wire.Provider> { [.Claude, .Codex, .Antigravity, .OpenCode] }
+
+priv fn choices_id(workspace: str) -> str { if workspace.is_empty() { "mc_first" } else { "mc_$workspace" } }
+
+pub fn World.model_choices_of(w: World, workspace: str) -> ModelChoices {
+    let id = choices_id(workspace)
+    w.model_choices.rows.get_cloned(id) ?? ModelChoices { id, workspace: workspace.clone() }
+}
+
+/// What a thread uses when nobody chose a model. An empty model leaves the choice to the provider.
+pub fn World.default_model(w: World, workspace: str) -> (wire.Provider, str) {
+    if split_model(w.model_choices_of(workspace).default) is .Some(m) { return m }
+    let s = w.setting()
+    (s.provider, s.model.clone())
+}
+
+/// An empty key takes the default away. The default model is always on.
+pub fn World.set_default_model(mut w: World, workspace: str, key: str) needs { store.Db } {
+    let c = w.model_choices_of(workspace)
+    let chosen = split_model(key)
+    if chosen is .Some(m) {
+        c.off = c.off.filter { x => x != key }
+        c.providers_off = c.providers_off.filter { x => x != name_of(m.0) }
+    }
+    if workspace.is_empty() {
+        let s = w.setting()
+        s.model = ""
+        if chosen is .Some(m) {
+            s.provider = m.0
+            s.model = m.1.clone()
+        }
+        w.settings.put(move s)
+    } else { c.default = key.clone() }
+    w.model_choices.put(move c)
+    w.touch_models()
+}
+
+/// Every model that a server offers, by provider and in the order of the provider. Favorites and the default stay in the
+/// list when no server offers them.
+pub fn World.all_models(w: World, workspace: str) -> Vec<ModelRow> {
+    let c = w.model_choices_of(workspace)
+    let first = w.default_model(workspace)
+    let first_key = model_key(first.0, first.1)
+    let kept = c.favorites.clone()
+    if !first_key.is_empty() && !kept.contains(first_key) { kept.push(first_key.clone()) }
+    let on = as_set(c.on)
+    let off = as_set(c.off)
+    let stars = as_set(c.favorites)
+    let out: Vec<ModelRow> = []
+    for p in model_providers() {
+        let from = out.len()
+        let at: Map<str, u64> = Map.new()
+        w.hosts.rows.for_each({ _, h =>
+            for o in h.offers {
+                if o.provider != p { continue }
+                for i in 0..o.models.len() {
+                    let id = o.models[i].clone()
+                    let place = at.lookup(id) ?? out.len()
+                    if place == out.len() {
+                        at.insert(id.clone(), place)
+                        out.push(ModelRow { key: model_key(p, id), provider: p, id: id.clone(), name: id.clone() })
+                    }
+                    if o.signed_in { out[place].servers += 1 }
+                    // An agent from before the details sends only the ids.
+                    if i >= o.details.len() || o.details[i].id != id || out[place].known { continue }
+                    out[place].known = true
+                    if !o.details[i].name.is_empty() { out[place].name = o.details[i].name.clone() }
+                    out[place].efforts = o.details[i].efforts.clone()
+                    out[place].context = o.details[i].context
+                    out[place].pick = o.details[i].pick
+                }
+            }
+        })
+        let offered = out.len() - from
+        for key in kept {
+            let .Some(m) = split_model(key) else { continue }
+            if m.0 == p && !at.contains(m.1) { out.push(ModelRow { key: key.clone(), provider: p, id: m.1.clone(), name: m.1.clone() }) }
+        }
+        let picked = false
+        for i in from..out.len() { if out[i].pick { picked = true } }
+        let closed = c.providers_off.contains(name_of(p))
+        for i in from..out.len() {
+            let key = out[i].key.clone()
+            out[i].star = stars.contains(key)
+            out[i].on = if key == first_key { true } else if closed || off.contains(key) { false } else if on.contains(key) || out[i].star { true }
+                // A gateway can offer models of others to Claude Code. They work, but nobody expects them there.
+                else if p == .Claude && !is_claude(out[i].id) { false }
+                else if offered <= MANY_MODELS { true }
+                else if picked { out[i].pick } else { i - from < FEW_MODELS }
+        }
+    }
+    out
+}
+
+priv fn as_set(keys: Vec<str>) -> Set<str> {
+    let out: Set<str> = Set.new()
+    for k in keys { let _ = out.insert(k.clone()) }
+    out
+}
+
+priv fn is_claude(id: str) -> bool { id.contains("claude") || id == "haiku" || id == "sonnet" || id == "opus" || id == "fable" }
+
+/// The models to choose from: favorites first, then the others by provider. Without those that are off and those that no
+/// server offers right now.
+pub fn World.menu_models(w: World, workspace: str) -> Vec<ModelRow> {
+    let all = w.all_models(workspace)
+    let out: Vec<ModelRow> = []
+    for key in w.model_choices_of(workspace).favorites {
+        for m in all { if m.key == key && m.on && m.servers > 0 { out.push(m.clone()) } }
+    }
+    for m in all { if m.on && !m.star && m.servers > 0 { out.push(m.clone()) } }
+    out
+}
+
+/// "claude/haiku" as provider and model, for the tools of models and for forms. Empty text is the default model.
+pub fn World.model_named(w: World, workspace: str, name: str) -> Result<(wire.Provider, str), str> {
+    let want = name.trim()
+    if want.is_empty() { return .Ok((wire.Provider.Claude, "")) }
+    let menu = w.menu_models(workspace)
+    let keys: Vec<str> = []
+    for m in menu {
+        if m.key == want { return .Ok((m.provider, m.id.clone())) }
+        keys.push(m.key.clone())
+    }
+    // Before the first server connects there is nothing to compare with.
+    if keys.is_empty() { if split_model(want) is .Some(m) { return .Ok(m) } }
+    .Err("The model must be one of: ${std.text.join(keys, ", ")}.")
+}
+
+/// Like `model_named`, but what is chosen already may stay, also when it is off or not offered right now.
+pub fn World.model_or_same(w: World, workspace: str, name: str, provider: wire.Provider, model: str) -> Result<(wire.Provider, str), str> {
+    if name == model_key(provider, model) { return .Ok((provider, model.clone())) }
+    w.model_named(workspace, name)
+}
+
+// --- Effort ---
+
+/// The levels of effort that a model takes. An empty key is the default model. `.None` means that nobody knows.
+priv fn World.known_efforts(w: World, workspace: str, key: str) -> Option<Vec<str>> {
+    let (provider, model) = split_model(key) ?? w.default_model(workspace)
+    let shared: Option<Vec<str>> = .None
+    for m in w.all_models(workspace) {
+        if m.provider != provider || !m.known { continue }
+        if m.id == model { return .Some(m.efforts.clone()) }
+        // The provider chooses the model, so only what all of them take is safe.
+        if model.is_empty() { shared = .Some(if shared is .Some(s) { s.filter { e => m.efforts.contains(e) } } else { m.efforts.clone() }) }
+    }
+    shared
+}
+
+pub fn World.efforts_of(w: World, workspace: str, key: str) -> Vec<str> { w.known_efforts(workspace, key) ?? ["low", "medium", "high"] }
+
+/// The effort if the model takes it, and otherwise nothing, which leaves it to the provider.
+pub fn World.fit_effort(w: World, workspace: str, key: str, effort: str) -> str {
+    if effort.is_empty() { return "" }
+    match w.known_efforts(workspace, key) {
+        .Some(list) => if list.contains(effort) { effort.clone() } else { "" }
+        .None => effort.clone()
+    }
+}
+
+priv fn effort_word(effort: str) -> str {
+    match effort { "low" => "Low", "medium" => "Medium", "high" => "High", "xhigh" => "Extra high", "max" => "Max", _ => effort.clone() }
+}
+
+// --- Menus ---
+
+/// A menu of models. When its form has a menu of efforts, `noe.js` keeps that one in step.
+pub struct ModelMenu {
+    pub control: str,
+    pub name: str = "model",
+    pub label: str = "Model",
+    pub workspace: str = "",
+    /// The key of the chosen model.
+    pub chosen: str = "",
+    /// What the empty choice says. Without it, it names the default model.
+    pub none: str = "",
+    /// The model that the empty choice stands for. Empty is the default one.
+    pub none_is: str = "",
+}
+
+pub fn World.model_menu(w: World, mut h: http.HtmlBuf, m: ModelMenu) {
+    let menu = w.menu_models(m.workspace)
+    kit.open(mut h, "select", [("name", m.name.clone()), ("data-c", m.control.clone()), ("aria-label", m.label.clone()), ("class", "quiet")])
+    let none = m.none.clone()
+    if none.is_empty() { none = w.default_words(m.workspace) }
+    model_option(mut h, "", none, w.efforts_of(m.workspace, m.none_is), m.chosen)
+    if !m.chosen.is_empty() && !menu.any({ x => x.key == m.chosen }) {
+        model_option(mut h, m.chosen, w.model_name(m.workspace, m.chosen), w.efforts_of(m.workspace, m.chosen), m.chosen)
+    }
+    let group = ""
+    for x in menu {
+        let here = if x.star { "Favorites" } else { title_of(x.provider) }
+        if here != group {
+            if !group.is_empty() { kit.close(mut h, "optgroup") }
+            kit.open(mut h, "optgroup", [("label", here.clone())])
+            group = here
+        }
+        model_option(mut h, x.key, model_label(x), x.efforts, m.chosen)
+    }
+    if !group.is_empty() { kit.close(mut h, "optgroup") }
+    kit.close(mut h, "select")
+}
+
+priv fn model_option(mut h: http.HtmlBuf, key: str, label: str, efforts: Vec<str>, chosen: str) {
+    let a: Vec<(str, str)> = [("value", key.clone()), ("data-efforts", std.text.join(efforts, " "))]
+    if key == chosen { a.push(("selected", "")) }
+    kit.elem(mut h, "option", a, label)
+}
+
+/// OpenCode has the same model from several makers, so its label says from which one.
+priv fn model_label(m: ModelRow) -> str {
+    if m.provider != .OpenCode || m.name == m.id { return m.name.clone() }
+    "${m.name} (${m.id[0..m.id.find("/") ?? m.id.len()]})"
+}
+
+/// The name of a model for people.
+pub fn World.model_name(w: World, workspace: str, key: str) -> str {
+    for m in w.all_models(workspace) { if m.key == key { return model_label(m) } }
+    match split_model(key) { .Some(m) => m.1.clone(), .None => key.clone() }
+}
+
+priv fn World.default_words(w: World, workspace: str) -> str {
+    let first = w.default_model(workspace)
+    let key = model_key(first.0, first.1)
+    if key.is_empty() { "Default model" } else { "Default (${w.model_name(workspace, key)})" }
+}
+
+/// The levels that the chosen model takes. `none` is what the empty choice says.
+pub fn World.effort_menu(w: World, mut h: http.HtmlBuf, control: str, workspace: str, model: str, chosen: str, none: str) {
+    let options: Vec<(str, str)> = [("", none.clone())]
+    for e in w.efforts_of(workspace, model) { options.push((e.clone(), effort_word(e))) }
+    select(mut h, control, "effort", "Effort", options, chosen)
+}
+
+/// A field of a form with a menu in it. Draw the menu after it and close it with `kit.close(mut h, "label")`.
+pub fn menu_field(mut h: http.HtmlBuf, label: str) {
+    kit.open(mut h, "label", [("class", "field")])
+    kit.elem(mut h, "span", [("class", "label")], label)
+}
+
+/// The favorites and other models that a search finds, each as a new thread with it.
+pub fn World.palette_models(w: World, mut h: http.HtmlBuf, workspace: str, term: str) {
+    if term.is_empty() { return }
+    let hits: u64 = 0
+    for m in w.menu_models(workspace) {
+        if hits == 5 { return }
+        if !std.text.lower("${m.name} ${m.id}").contains(term) { continue }
+        let url = "/?model="
+        std.url.encode_component(mut url, m.key)
+        kit.button(mut h, "palette.model", "New thread with ${model_label(m)}", "", .Item, .Go(url))
+        hits += 1
+    }
+}
+
+// --- The checker of missions ---
+
+/// A model of `host` that is on, for checking the work of `model`: a favorite of another provider, the default model if
+/// it is of another one, any other provider, and at last another model of the same one.
+pub fn World.other_model(w: World, workspace: str, host: Host, provider: wire.Provider, model: str) -> Option<(wire.Provider, str)> {
+    let first = w.default_model(workspace)
+    let best: Option<ModelRow> = .None
+    let best_rank: u64 = 0
+    for m in w.menu_models(workspace) {
+        let here = false
+        for o in host.offers { if o.provider == m.provider && o.signed_in && o.models.contains(m.id) { here = true } }
+        if !here { continue }
+        let other = m.provider != provider
+        // "opus" and "claude-opus-5-6" can be the same one.
+        if !other && (m.id.contains(model) || model.contains(m.id)) { continue }
+        let chosen = m.provider == first.0 && m.id == first.1
+        // The first ones of Claude are its smallest, so its own work gets a stronger look.
+        let strong = m.id == "opus" || m.id == "sonnet"
+        let rank: u64 = if other && m.star { 7 } else if other && chosen { 6 } else if other { 5 } else if m.star { 4 } else if chosen { 3 } else if strong { 2 } else { 1 }
+        if rank > best_rank {
+            best_rank = rank
+            best = .Some(m.clone())
+        }
+    }
+    let m = best?
+    .Some((m.provider, m.id.clone()))
+}
+
+// --- Settings, Models ---
+
+pub fn World.touch_models(mut w: World) {
+    let places: Vec<str> = [""]
+    for id in w.workspaces.rows.keys() { places.push(id.clone()) }
+    for ws in places { for part in models_parts("models:$ws") { w.touch(part) } }
+}
+
+/// One part for each provider, such as `models:<workspace>:claude`.
+pub fn models_parts(topic: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for p in model_providers() { out.push("$topic:${name_of(p)}") }
+    out
+}
+
+pub fn World.draw_models_part(w: World, id: str) -> Option<Drawn> {
+    let (workspace, provider) = split_part(id)
+    let html = w.draw_models_of(workspace, provider_of(provider)?)
+    .Some(Drawn { topic: "models:$workspace", html })
+}
+
+pub fn World.models_page(w: World, q: Req) -> Page {
+    let h = http.HtmlBuf.with_capacity(65_536)
+    bar(mut h, "Settings")
+    kit.end(mut h)
+    h.raw("<div class=\"scroll\"><div class=\"wrap work\">")
+    settings_tabs(mut h, "Models")
+    kit.open(mut h, "input", [("type", "search"), ("data-c", "models.find"), ("data-bind:model-find", ""), ("aria-label", "Search models"), ("placeholder", "Search models"), ("autocomplete", "off")])
+    for p in model_providers() { h.safe(w.draw_models_of(q.workspace, p)) }
+    h.raw("</div></div>")
+    Page { title: "Models", on: ["models:${q.workspace}"], main: h.finish() }
+}
+
+priv fn model_url(what: str, key: str) -> str {
+    let url = "/settings/models/$what?of="
+    std.url.encode_component(mut url, key)
+    url
+}
+
+/// A switch whose state comes from the server.
+priv fn model_switch(mut h: http.HtmlBuf, control: str, label: str, on: bool, url: str) {
+    kit.open(mut h, "button", [
+        ("type", "button"), ("class", "model-switch"), ("role", "switch"), ("aria-checked", if on { "true" } else { "false" }),
+        ("aria-label", label.clone()), ("title", label.clone()), ("data-c", control.clone()), ("data-on:click", "@post(${std.json.encode(url)})"),
+    ])
+    kit.close(mut h, "button")
+}
+
+priv fn World.draw_models_of(w: World, workspace: str, p: wire.Provider) -> http.SafeHtml {
+    let h = http.HtmlBuf.with_capacity(32_768)
+    let word = name_of(p)
+    let rows = w.all_models(workspace).filter { m => m.provider == p }
+    let closed = w.model_choices_of(workspace).providers_off.contains(word)
+    let first = w.default_model(workspace)
+    let on: u64 = 0
+    for m in rows { if m.on { on += 1 } }
+    kit.open(mut h, "section", [("id", "models-$word"), ("class", "card models")])
+    kit.div(mut h, "line")
+    kit.elem(mut h, "h3", [("class", "grow")], title_of(p))
+    if rows.is_empty() {
+        kit.elem(mut h, "span", [("class", "muted small")], "No server offers it")
+    } else {
+        kit.elem(mut h, "span", [("class", "muted small num")], if closed { "All ${rows.len()} are off" } else { "$on of ${rows.len()} on" })
+        model_switch(mut h, "models.provider", "Use ${title_of(p)}", !closed, model_url("provider", word))
+    }
+    kit.end(mut h)
+    if p == first.0 && first.1.is_empty() { kit.say(mut h, "muted small", "There is no default model yet. New threads start here, with the model that ${title_of(p)} chooses.") }
+    if !closed && !rows.is_empty() {
+        kit.div(mut h, "model-rows")
+        for m in rows { draw_model(mut h, m, m.provider == first.0 && m.id == first.1) }
+        kit.end(mut h)
+    }
+    kit.close(mut h, "section")
+    h.finish()
+}
+
+priv fn draw_model(mut h: http.HtmlBuf, m: ModelRow, is_default: bool) {
+    kit.open(mut h, "div", [
+        ("class", if m.on { "line model" } else { "line model off" }), ("data-find", std.text.lower("${m.name} ${m.id} ${title_of(m.provider)}")),
+        ("data-show", "el.dataset.find.includes(($$modelFind || '').trim().toLowerCase())"),
+    ])
+    let label = if m.star { "Remove from favorites" } else { "Add to favorites" }
+    kit.open(mut h, "button", [
+        ("type", "button"), ("class", "btn ghost icon model-star"), ("aria-pressed", if m.star { "true" } else { "false" }), ("aria-label", "$label: ${m.name}"),
+        ("title", label), ("data-c", "models.star"), ("data-on:click", "@post(${std.json.encode(model_url("star", m.key))})"),
+    ])
+    kit.icon(mut h, "star")
+    kit.close(mut h, "button")
+    kit.div(mut h, "grow")
+    kit.say(mut h, "strong", m.name)
+    let facts: Vec<str> = []
+    if m.name != m.id { facts.push(m.id.clone()) }
+    if m.context > 0 { facts.push("${tokens_word(m.context)} context") }
+    if !m.efforts.is_empty() {
+        let words: Vec<str> = []
+        for e in m.efforts { words.push(std.text.lower(effort_word(e))) }
+        facts.push("effort ${std.text.join(words, ", ")}")
+    }
+    facts.push(if m.servers == 0 { "no signed-in server" } else if m.servers == 1 { "1 server" } else { "${m.servers} servers" })
+    kit.say(mut h, "muted small", std.text.join(facts, " · "))
+    kit.end(mut h)
+    if is_default { kit.badge(mut h, .Good, "Default") }
+    else { kit.button(mut h, "models.default", "Make default", "", .Ghost, .Post(model_url("default", m.key))) }
+    model_switch(mut h, "models.switch", "Use ${m.name}", m.on, model_url("switch", m.key))
+    kit.end(mut h)
+}
+
+priv fn tokens_word(n: u64) -> str {
+    if n >= 1_000_000 && n % 1_000_000 < 100_000 { "${n / 1_000_000}M" } else if n >= 1_000_000 { "${n / 1_000_000}.${n % 1_000_000 / 100_000}M" } else { "${n / 1000}K" }
+}
+
+/// `/settings/models/<what>?of=<key>`
+pub fn World.models_act(mut w: World, q: Req) -> Reply needs { Change } {
+    let key = q.asked("of")
+    let c = w.model_choices_of(q.workspace)
+    let first = w.default_model(q.workspace)
+    if q.at(2) == "provider" {
+        let .Some(p) = provider_of(key) else { return .Missing }
+        if c.providers_off.contains(key) { c.providers_off = c.providers_off.filter { x => x != key } }
+        else if p == first.0 { return .Say("Threads without a model use ${title_of(p)}. Choose a default of another provider first.") }
+        else { c.providers_off.push(key.clone()) }
+        w.model_choices.put(move c)
+        w.touch_models()
+        return .Done
+    }
+    let row: Option<ModelRow> = .None
+    for m in w.all_models(q.workspace) { if m.key == key { row = .Some(m.clone()) } }
+    let .Some(m) = row else { return .Say("No server offers this model any more.") }
+    match q.at(2) {
+        "default" => {
+            w.set_default_model(q.workspace, key)
+            return .Done
+        }
+        "switch" => {
+            if m.on && key == model_key(first.0, first.1) { return .Say("${m.name} is the default model. Choose another default first.") }
+            c.on = c.on.filter { x => x != key }
+            c.off = c.off.filter { x => x != key }
+            if m.on { c.off.push(key.clone()) } else { c.on.push(key.clone()) }
+        }
+        "star" => {
+            if m.star { c.favorites = c.favorites.filter { x => x != key } }
+            else {
+                // Nobody wants a favorite that no menu shows.
+                c.favorites.push(key.clone())
+                c.off = c.off.filter { x => x != key }
+            }
+            // Without its star it stays as it was: on or off.
+            if m.star && m.on && !c.on.contains(key) { c.on.push(key.clone()) }
+        }
+        _ => return .Missing
+    }
+    w.model_choices.put(move c)
+    w.touch_models()
+    .Done
+}

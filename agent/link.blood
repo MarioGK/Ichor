@@ -291,7 +291,7 @@ pub fn report_load(crew: Crew) needs { Report, Outbox, std.sys.Fs, std.sys.Proce
         Report.show(.Load { load: load_now(crew.setup, mut last, crew.turns.names().len()) })
         std.sys.Clock.sleep(ms(10_000))
         if round % 30 == 0 {
-            let found = offers()
+            let found = keep_known(crew.offers.with({ mut o => o.clone() }), offers())
             let changed = crew.offers.with({ mut o =>
                 let other = o != found
                 if other { o = found.clone() }
