@@ -127,7 +127,8 @@ priv fn asset(config: Config, name: str) -> http.Response needs { std.sys.Fs } {
 priv fn health(world: std.sync.Shared<std.sync.Mutex<World>>, config: Config, what: str) -> http.Response {
     match what {
         "livez" | "readyz" => http.Response.text(200, "ok")
-        "version" => http.Response.text(200, config.version.clone())
+        // The deployer compares it with the commit that it rolled out.
+        "version" => http.Response.text(200, "{\"version\":${std.json.encode(config.version)}}").with_content_type("application/json")
         _ => http.Response.status(404)
     }
 }
