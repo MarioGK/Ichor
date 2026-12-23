@@ -60,7 +60,7 @@ pub fn offers() -> Vec<wire.Offer> needs { std.sys.Process, std.sys.Fs, std.sys.
     let result: Vec<wire.Offer> = []
     for i in 0..providers.len() {
         if std.sys.which(programs[i], .BinaryOnly).is_none() { continue }
-        let offer = wire.Offer { provider: providers[i] }
+        let offer = wire.Offer { provider: providers[i], forks: true }
         if outputs.len() == commands.len() {
             offer.version = outputs[i].stdout.trim()
             let status = outputs[i + 4].stdout.trim()

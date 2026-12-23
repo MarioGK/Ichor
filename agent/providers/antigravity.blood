@@ -32,6 +32,7 @@ fn Live.agy_update(mut l: Live, u: std.json.Value) needs { Report } {
             l.kind = kind
         }
         let id = l.active.clone()
+        if word(u, "messageId") != "" { l.end.mark = word(u, "messageId") }
         l.partial(id, kind, word(u, "content.text"))
     }
     if ty == "usage_update" {
@@ -70,20 +71,25 @@ fn Live.agy_event(mut l: Live, job: Job, v: std.json.Value) needs { Report, std.
         if l.ready { l.agy_update(field(v, "params.update")) }
         return
     }
-    if !field(v, "error").is_null() { l.problem(v.encode()); return }
     let t = job.turn
     let id = count(v, "id")
+    if !field(v, "error").is_null() {
+        if id == 2 && (t.session != "" || t.fork != "") { l.forgot() } else { l.problem(v.encode()) }
+        return
+    }
     if id == 1 {
         let server = ""
         if job.tools.len() > 0 {
             server = "{\"name\":\"noe\",\"command\":${quoted(job.tools[0])},\"args\":${tool_args(job)},\"env\":[]}"
         }
-        let args = "{\"cwd\":${quoted(job.folder)},\"mcpServers\":[$server],\"_meta\":{\"antigravity\":{\"systemPrompt\":{\"append\":${quoted(t.system)}}}}"
-        if t.session == "" { l.rpc(2, "session/new", "$args}") }
+        let at = if t.mark == "" { "" } else { ",\"jetbrains.air.fork\":{\"messageId\":${quoted(t.mark)}}" }
+        let args = "{\"cwd\":${quoted(job.folder)},\"mcpServers\":[$server],\"_meta\":{\"antigravity\":{\"systemPrompt\":{\"append\":${quoted(t.system)}}}$at}"
+        if t.fork != "" { l.rpc(2, "session/fork", "$args,\"sessionId\":${quoted(t.fork)}}") }
+        else if t.session == "" { l.rpc(2, "session/new", "$args}") }
         else { l.rpc(2, "session/resume", "$args,\"sessionId\":${quoted(t.session)}}") }
     }
     if id == 2 {
-        l.started(if t.session == "" { word(v, "result.sessionId") } else { t.session.clone() })
+        l.started(if t.session == "" || t.fork != "" { word(v, "result.sessionId") } else { t.session.clone() })
         if t.model != "" {
             l.rpc(3, "session/set_model", "{\"sessionId\":${quoted(l.end.session)},\"modelId\":${quoted(t.model)}}")
             return

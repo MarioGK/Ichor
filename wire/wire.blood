@@ -58,6 +58,10 @@ pub struct Turn {
     pub system: str = "",
     /// The conversation of the provider to continue. Empty starts a new one.
     pub session: str = "",
+    /// Another conversation of the provider that this one starts as a copy of. `session` is empty then.
+    pub fork: str = "",
+    /// The last entry of that conversation to take along, as `End.mark` named it. Empty takes everything.
+    pub mark: str = "",
     /// Lets the `noe` tools of this turn talk to the brain. It is worth nothing after the turn.
     pub token: str = "",
     /// Values from the vault, as environment variables.
@@ -101,6 +105,11 @@ pub enum Question {
     Run { command: str, seconds: u64 = 120 },
     /// Files whose text or name contains `text`. The answer is `Vec<Hit>`.
     Search { text: str },
+    /// Makes this folder as a copy of another one on the same server, with what is not committed there. A folder that
+    /// exists already stays as it is.
+    Copy { from: Place },
+    /// One short answer of a model without tools and without a folder, for example a title.
+    Think { provider: Provider, model: str, account: str = "", prompt: str },
 }
 
 @derive(std.Json, std.Eq)
@@ -168,6 +177,8 @@ pub struct Offer {
     pub models: Vec<str> = [],
     /// The server itself brings a key, so nobody has to sign in.
     pub by_key: bool = false,
+    /// The agent knows `Turn.fork`, `Question.Copy` and `Question.Think`. Older agents do not.
+    pub forks: bool = false,
 }
 
 @derive(std.Json, std.Eq)
@@ -207,6 +218,10 @@ pub struct End {
     pub files: Vec<str> = [],
     /// Unix seconds when a used-up quota comes back.
     pub retry_at: u64 = 0,
+    /// The last entry of this turn in the conversation of the provider, for `Turn.mark`.
+    pub mark: str = "",
+    /// The provider does not have the conversation that this turn should go on with. Nothing was done.
+    pub forgot: bool = false,
 }
 
 @derive(Copy, std.Json, std.Eq, std.Show)

@@ -49,6 +49,31 @@ A click is a normal request that usually returns nothing. Its result arrives thr
 
 A page can only replace what it already shows. A new message therefore draws its turn, and a new turn draws the list of turns.
 
+## What a model remembers
+
+The memory of a model is always the conversation that the page shows. The items of a thread have numbers. Going back to an earlier message begins a new strand of items after it (`brain/memory.blood`), and nothing is deleted: the page follows the strands from the newest item to the first, shows a mark where another version parts, and can return to it. Files never go back, and the model is told so.
+
+Each turn keeps the conversation of the provider in which it ran and its last entry there. The next turn gets its memory in the first way that works:
+
+| When | How |
+|---|---|
+| Nothing happened in between | The provider goes on with its conversation |
+| A fork, an edited message or a return, on the same server and with the same provider | The provider copies its conversation up to that turn |
+| Another provider or server, the middle of a turn, or the provider lost the conversation | The message carries the conversation as text |
+
+| Provider | Copy of a conversation |
+|---|---|
+| Claude Code | `--resume <file> --fork-session`, and `--resume-session-at` for an earlier turn |
+| Codex | `thread/fork`, and `lastTurnId` for an earlier turn |
+| Antigravity | `session/fork`, and the `messageId` of an earlier turn |
+| OpenCode | `run --session --fork`, only whole and in the same folder. Otherwise as text |
+
+The text is complete up to 100 kB (40 kB for OpenCode). After that tool calls are left out, then the middle, and a note says which messages are missing. The tool `read_conversation` shows them. A fresh memory gets at most 12 kB.
+
+A fork gets a folder of its own on the same server: a new worktree at the same commit, with everything that is not committed, or a copy of the folder without a project. The first turn waits for it. Ignored files are left to the setup command.
+
+A thread leaves its server when the server was removed, or when a person says so while it does not answer.
+
 ## Brain and agent
 
 The agent opens all connections. It reads orders from `GET /agent/orders`, a stream, and reports with `POST /agent/events`.

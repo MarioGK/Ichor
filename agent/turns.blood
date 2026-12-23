@@ -37,7 +37,7 @@ pub fn work_on(crew: Crew, me: u64, line: std.sync.Channel<Work>)
                 crew.turns.leave(turn.id)
             }
             .Ask { order, place, what } => {
-                let a = try { wire.Said.Answer { order: order.clone(), text: answer(crew.setup, crew.stopping, place, what)? } } catch {
+                let a = try { wire.Said.Answer { order: order.clone(), text: if what is .Think { .. } { think(crew.setup, order, what)? } else { answer(crew.setup, crew.stopping, place, what)? } } } catch {
                     Refused { text } => wire.Said.Answer { order: order.clone(), error: text }
                 }
                 Report.say(a)
@@ -52,7 +52,10 @@ pub fn work_on(crew: Crew, me: u64, line: std.sync.Channel<Work>)
             }
             .Terminal { order, id, place, cols, rows } => {
                 let error = try {
-                    if place is .Login { provider } { run_login(crew, me, id, provider)? } else { run_terminal(crew, me, id, place, cols, rows)? }
+                    if place is .Login { provider } { run_login(crew, me, id, provider)? } else {
+                        wait_for_copy(crew.setup, place)
+                        run_terminal(crew, me, id, place, cols, rows)?
+                    }
                     ""
                 } catch { Refused { text } => text }
                 crew.terminals.leave(id)
@@ -78,7 +81,7 @@ priv fn prepare_and_run(crew: Crew, me: u64, turn: wire.Turn) -> wire.End
     needs { Report, std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Env, std.sys.Net, std.sys.Poll, std.sys.Stdio, std.tasks.Tasks } fails { Refused } {
     check_id(turn.id)?
     // These become arguments of the provider.
-    for word in [turn.model.clone(), turn.effort.clone(), turn.session.clone()] { if word.starts_with("-") { fail Refused { text: "$word is not a model, effort or conversation." } } }
+    for word in [turn.model.clone(), turn.effort.clone(), turn.session.clone(), turn.fork.clone(), turn.mark.clone()] { if word.starts_with("-") { fail Refused { text: "$word is not a model, effort or conversation." } } }
     crew.turns.start(turn.id, me)
     let folder = folder_of(crew.setup, turn.place)?
     let pictures = "${crew.setup.data}/images/${turn.id}"

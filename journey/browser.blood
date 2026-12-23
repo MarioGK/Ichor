@@ -454,6 +454,9 @@ pub fn Browser.wait_for(mut b: Browser, what: str, condition: str) needs { Drive
     b.check()?
 }
 
+/// The text that a JavaScript expression gives.
+pub fn Browser.read(mut b: Browser, code: str) -> str needs { Drive } fails { Fault } { decoded<str>(b.ask(code)?)? }
+
 /// The names of all controls that are visible now.
 pub fn Browser.controls(mut b: Browser) -> Vec<str> needs { Drive } fails { Fault } { decoded<Vec<str>>(b.ask("__journey.controls()")?)? }
 
@@ -498,6 +501,24 @@ priv fn Browser.act(mut b: Browser, control: str, text: str, effect: Effect) nee
         b.wait_effect(control, effect)?
         let _ = b.used.insert(control.clone())
     }
+    b.settle()?
+    b.check()?
+}
+
+/// Drags the control in the row with `text` onto the same control in the row with `onto`.
+pub fn Browser.drag(mut b: Browser, control: str, text: str, onto: str) needs { Drive } fails { Fault } {
+    let to = b.reach(control, onto)?
+    let from = b.reach(control, text)?
+    b.begin(control, text)?
+    let _ = b.call("Input.dispatchMouseEvent", "{\"type\":\"mouseMoved\",\"x\":${from.x},\"y\":${from.y}}")?
+    let _ = b.call("Input.dispatchMouseEvent", "{\"type\":\"mousePressed\",\"button\":\"left\",\"buttons\":1,\"clickCount\":1,\"x\":${from.x},\"y\":${from.y}}")?
+    for i in 1..=8 {
+        let part = i.to_f64() / 8.0
+        let _ = b.call("Input.dispatchMouseEvent", "{\"type\":\"mouseMoved\",\"buttons\":1,\"x\":${from.x + (to.x - from.x) * part},\"y\":${from.y + (to.y - from.y) * part}}")?
+    }
+    let _ = b.call("Input.dispatchMouseEvent", "{\"type\":\"mouseReleased\",\"button\":\"left\",\"clickCount\":1,\"x\":${to.x},\"y\":${to.y}}")?
+    b.wait_effect(control, .Sends("/to/"))?
+    let _ = b.used.insert(control.clone())
     b.settle()?
     b.check()?
 }

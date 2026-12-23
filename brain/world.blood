@@ -53,6 +53,9 @@ pub struct World {
     /// False while TerraScale cannot be reached.
     pub stored: bool = true,
     pub waiting_writes: u64 = 0,
+    /// The servers that were connected at the last look, and when quiet threads were looked for. See `rewind.blood`.
+    pub connected: Vec<str> = [],
+    pub quiet_at: u64 = 0,
 }
 
 pub struct Partial { pub thread: str, pub turn: str, pub kind: wire.ItemKind, pub text: str }
@@ -156,7 +159,7 @@ priv fn World.knows_turn(w: World, thread: str, turn: str) -> bool {
 }
 
 pub fn World.next_n(w: World, thread: str) -> u64 {
-    match w.by_thread.get_view(thread) { .Some(list) => list.len() + 1, .None => 1 }
+    w.last_n(thread) + 1
 }
 
 /// Queues an order for an agent. It is sent again until the agent confirms it.

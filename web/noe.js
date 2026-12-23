@@ -108,7 +108,7 @@ const composer = document.querySelector('#composer')
 if (composer) {
   const area = composer.querySelector('textarea'), images = document.querySelector('#images')
   const key = composer.dataset.draft
-  area.value = localStorage.getItem(key) || ''
+  area.value = localStorage.getItem(key) || area.value
   let folder
   const mention = () => area.value.slice(0, area.selectionStart).match(/(?:^|\s)@([^\s]*)$/)?.[1]
   function filterFiles() {

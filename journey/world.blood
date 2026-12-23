@@ -323,6 +323,33 @@ pub fn World.documents(w: World, collection: str) -> Vec<str> needs { Drive } fa
     }
 }
 
+/// Writes threads into the database, for what would take days otherwise. The brain must not run meanwhile.
+pub fn World.write_threads(w: World, threads: Vec<brain.Thread>) needs { Drive } fails { Fault } {
+    let key = w.key()?
+    provide { http.LiteralLookup, std.sys.TlsRoots.Empty } {
+        provide { http.ClientFetch(LOCAL) } {
+            provide { store.TerraScale(store.Config { url: w.api.clone(), key: key.clone(), database: w.database.clone(), folder: "${w.folder}/seed" }) } {
+                try {
+                    let table: store.Table<brain.Thread> = store.Table.new()
+                    for t in threads { table.put(t.clone()) }
+                    while store.Db.send()? > 0 {}
+                } catch { store.DbError { status, message } => fail Fault.Wrong("TerraScale answered $status: $message") }
+            }
+        }
+    }
+}
+
+/// Ends the server for work, as if its machine was gone. `start_workers` brings it back with its folders.
+pub fn World.stop_workers(mut w: World) needs { Drive } fails { Fault } {
+    if on_stage() { fail Fault.Missing("the servers of a rehearsal are not stopped") }
+    stop(std.mem.replace(mut w.workers, .None))
+}
+
+pub fn World.start_workers(mut w: World) needs { Drive } fails { Fault } {
+    let workers = w.start_agent("workers", w.workers_token)?
+    stop(std.mem.replace(mut w.workers, .Some(move workers)))
+}
+
 /// Where a text can be read in what Noe wrote down: its log, its journal and its database.
 pub fn World.places_with(w: World, text: str) -> Vec<str> needs { Drive } fails { Fault } {
     let found: Vec<str> = []
