@@ -45,7 +45,7 @@ pub fn World.project_page(w: World, q: Req) -> Option<Page> {
     kit.button(mut h, "project.edit", "Edit", "edit", .Plain, .Show("project"))
     kit.end(mut h)
     h.raw("<div class=\"scroll\"><div class=\"wrap work\">")
-    if !p.archived { w.compose(mut h, "", "/t", id) } else { kit.badge(mut h, .Idle, "Archived") }
+    if !p.archived { w.compose(mut h, q, "", "/t", id) } else { kit.badge(mut h, .Idle, "Archived") }
     for settled in [false, true] {
         kit.elem(mut h, "h2", [], if settled { "Settled" } else { "Open" })
         let _ = w.thread_rows(mut h, id, "", "", settled, false)

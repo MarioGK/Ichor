@@ -96,10 +96,8 @@ priv fn World.missions_page(w: World, q: Req) -> Page needs { std.sys.Clock } {
     let places: Vec<(str, str)> = [("", "No project")]
     w.projects.rows.for_each({ id, p => if !p.archived { places.push((id.clone(), p.name.clone())) } })
     select(mut h, "missions.project", "project", "Project", places, "")
-    let models = w.models()
-    select(mut h, "missions.model", "model", "Model", models, "")
-    if models.len() > 0 { models[0] = ("", "Other model checks") }
-    select(mut h, "missions.checker", "checker", "Checked by", models, "")
+    w.model_menu(mut h, ModelMenu { control: "missions.model", workspace: q.workspace.clone() })
+    w.model_menu(mut h, ModelMenu { control: "missions.checker", name: "checker", label: "Checked by", workspace: q.workspace.clone(), none: "Other model checks" })
     h.raw("<span class=\"grow\"></span>")
     kit.button(mut h, "missions.start", "Start", "send", .Main, .Submit)
     kit.end(mut h)
@@ -617,12 +615,7 @@ priv fn World.task_form(w: World, mut h: http.HtmlBuf, m: Mission, control: str,
     h.raw("<label class=\"field\"><span class=\"label\">Who</span>")
     select(mut h, "$control.who", "who", "Who", owners, who)
     h.raw("</label><label class=\"field\"><span class=\"label\">Model</span>")
-    let models = w.models()
-    if models.len() > 0 { models[0] = ("", "The same as the owner") }
-    let known = false
-    for x in models { if x.0 == model { known = true } }
-    if !known { models.push((model.clone(), model.clone())) }
-    select(mut h, "$control.model", "model", "Model", models, model)
+    w.model_menu(mut h, ModelMenu { control: "$control.model", workspace: m.workspace.clone(), chosen: model.clone(), none: "The same as the owner" })
     h.raw("</label>")
     kit.div(mut h, "form-foot")
     kit.elem(mut h, "span", [("class", "wrong"), ("role", "alert"), ("id", kit.wrong_id(control))], "")

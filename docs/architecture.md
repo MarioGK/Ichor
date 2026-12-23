@@ -59,6 +59,12 @@ The agent opens all connections. It reads orders from `GET /agent/orders`, a str
 - After a restart of an agent, the brain sees which turns are gone and marks them.
 - Models reach Noe's tools through `noe-agent tools`, a small MCP server that passes calls on to `POST /agent/tool`. The token belongs to one turn and is worth nothing afterwards.
 
+## Models
+
+An agent asks each program which models it has, without a model call: names, levels of effort and context. `agent/providers/models.blood` says where each list comes from. It is part of the greeting, and the agent looks again every five minutes.
+
+What is on, the favorites and the default belong to a workspace, in one document of `model_choices`. Every menu is `World.model_menu`, and tools check a name with `World.model_named`. Something that already uses a model keeps it when that model is switched off.
+
 ## Memory reviews
 
 A tidy-up is a conversation of the bot on its own branch `tidy/<date>`, without Noe's tools. After its turn the brain asks for the changes since the branch began and keeps them as a review. Each file can be accepted, edited or rejected. When every file is decided, the branch is merged into the one of the bot. Undo is a revert commit. Rejecting puts the file back as it was when the branch began, so what the bot has written since then stays.

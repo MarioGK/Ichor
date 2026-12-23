@@ -265,6 +265,8 @@ pub struct Routine {
     pub created: u64 = 0,
     /// For a routine without a bot.
     pub project: str = "",
+    /// Another model than its place has, as `provider/model`.
+    pub model: str = "",
     /// The latest runs, newest first.
     pub runs: Vec<Run> = [],
 }

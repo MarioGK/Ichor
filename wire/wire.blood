@@ -168,6 +168,21 @@ pub struct Offer {
     pub models: Vec<str> = [],
     /// The server itself brings a key, so nobody has to sign in.
     pub by_key: bool = false,
+    /// What the program says about its models. Agents from before this field send only `models`.
+    pub details: Vec<Model> = [],
+}
+
+@derive(std.Json, std.Eq)
+pub struct Model {
+    pub id: str,
+    /// The name for people. Empty when the program gives none.
+    pub name: str = "",
+    /// The levels of effort it takes, from low to high. Empty means that there is nothing to choose.
+    pub efforts: Vec<str> = [],
+    /// Tokens that fit into its context. 0 when the program does not say.
+    pub context: u64 = 0,
+    /// One of the few to begin with when a provider has very many.
+    pub pick: bool = false,
 }
 
 @derive(std.Json, std.Eq)

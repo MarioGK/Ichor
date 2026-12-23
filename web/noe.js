@@ -59,6 +59,16 @@ addEventListener('keydown', async e => {
   }
 })
 
+// The menu of efforts shows only what the chosen model takes.
+addEventListener('change', e => {
+  const efforts = e.target.name === 'model' ? e.target.selectedOptions?.[0]?.dataset.efforts : null
+  const menu = e.target.form?.elements.effort
+  if (efforts == null || !menu) return
+  const words = {low: 'Low', medium: 'Medium', high: 'High', xhigh: 'Extra high', max: 'Max'}, was = menu.value
+  menu.length = 1
+  for (const level of efforts.split(' ')) if (level) menu.add(new Option(words[level] || level, level, false, level === was))
+})
+
 // The patch can refresh while review notes are being written.
 document.querySelector('#diff')?.parentElement.addEventListener('click', e => {
   const line = e.target.closest('#diff .dl[id]')
