@@ -112,13 +112,16 @@ pub fn World.last_turn(w: World, thread: str) -> Option<Turn> {
 /// its next message.
 pub fn World.count_turn(mut w: World, thread: str, turn: str) needs { Change } {
     let .Some(t) = w.threads.rows.get_cloned(thread) else { return }
-    let .Some(m) = w.mission_of(t) else { return }
+    let mission = w.mission_of(t)
+    let before = match mission { .Some(m) => w.budget_used(m), .None => 0 }
+    w.keep_cost(thread, turn)
+    let .Some(m) = mission else { return }
     let used: u64 = 0
     if w.turns.find(turn) is .Some(x) { used = x.output_tokens }
     if used > 0 {
         let _ = w.missions.edit(m.id, { mut x => x.spent += used })
         let _ = w.tasks.edit(t.task, { mut x => x.spent += used })
-        if m.budget > 0 && m.spent < m.budget && m.spent + used >= m.budget {
+        if before < 100 && w.budget_used(w.missions.rows.get_cloned(m.id) ?? m.clone()) >= 100 {
             w.note(m.id, "", "note", "noe", "The budget is used up. No new task starts until somebody raises it.")
         }
     }
@@ -315,7 +318,7 @@ priv fn World.start_ready(mut w: World, m: Mission) needs { Change } {
     if m.state != .Running { return }
     let all = w.tasks_of(m.id)
     let active = all.count({ t => t.state == .Running || t.state == .Checking })
-    let full = m.budget > 0 && m.spent >= m.budget
+    let full = w.budget_used(m) >= 100
     for goes_on in [true, false] {
         for t in all {
             if t.state != .Planned || !is_ready(t, all) || t.next.is_empty() == goes_on { continue }
@@ -493,10 +496,10 @@ priv fn World.watch_lead(mut w: World, m: Mission) needs { Change } {
         if !m.problem.is_empty() { w.set_problem(m.id, "") }
         return
     }
-    if m.budget > 0 && !m.warned && m.spent * 5 >= m.budget * 4 {
+    if !m.warned && w.budget_used(m) >= 80 {
         let _ = w.missions.edit(m.id, { mut x => x.warned = true })
         w.note(m.id, "", "note", "noe", "80% of the budget is used.")
-        w.tell_lead(m.id, "The mission has used ${kit.tokens(m.spent)} of its ${kit.tokens(m.budget)} output tokens. At the limit Noe starts no new task. Drop what is not needed, or leave the plan as it is.")
+        w.tell_lead(m.id, "The mission has used ${w.budget_words(m)}. At the limit Noe starts no new task. Drop what is not needed, or leave the plan as it is.")
         return
     }
     if !w.open_ask(m.thread).is_empty() || !m.problem.is_empty() { return }

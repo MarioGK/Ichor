@@ -104,6 +104,22 @@ An agent asks each program which models it has, without a model call: names, lev
 
 What is on, the favorites and the default belong to a workspace, in one document of `model_choices`. Every menu is `World.model_menu`, and tools check a name with `World.model_named`. Something that already uses a model keeps it when that model is switched off.
 
+## Search
+
+`brain/search.blood` cuts every text into words, in small letters and without accents, and keeps for each word the numbers of the texts that have it. It reads everything once at the start, and `World.add_item` adds each finished item. Messages have one index, thoughts and tool calls another, so a usual search never touches the large one.
+
+A search goes through the list of different words and not through the texts, so a part of a word is enough. The numbers of the texts become one bit each, all words are combined, and the newest texts are looked at first until there are enough results. Of a tool call the first 8,000 bytes of its input and of its output are known.
+
+A result opens `/t/<thread>?at=<item>#i-<item>`: the page shows older turns when it has to, marks the message and scrolls to it.
+
+## Tokens and cost
+
+- The agent reports the tokens of each turn by model (`wire.Used`). Providers count in different ways, and `agent/providers/usage.blood` makes them the same: input without what came from the cache, output with the thinking.
+- `brain/costs.blood` has the list of prices with its date and sources. A price from Settings, Usage goes before it. A model without a price shows tokens only.
+- The sum of each thread is in memory. Bots, agents, projects and missions add up their threads.
+- Every sum is what the tokens would have cost at list prices. With a subscription nobody pays that.
+- Servers ask the programs of Claude, Codex and Antigravity every ten minutes what is left of the plan. That calls no model.
+
 ## Memory reviews
 
 A tidy-up is a conversation of the bot on its own branch `tidy/<date>`, without Noe's tools. After its turn the brain asks for the changes since the branch began and keeps them as a review. Each file can be accepted, edited or rejected. When every file is decided, the branch is merged into the one of the bot. Undo is a revert commit. Rejecting puts the file back as it was when the branch began, so what the bot has written since then stays.

@@ -112,7 +112,7 @@ pub fn World.take_report(mut w: World, host: str, report: wire.Report, mut frame
             .Load { load } => {
                 w.loads.insert(host.clone(), wire.Load {
                     cpu: bounded(load.cpu), memory: bounded(load.memory), memory_total: bounded(load.memory_total),
-                    disk_free: bounded(load.disk_free), turns: bounded(load.turns),
+                    disk_free: bounded(load.disk_free), turns: bounded(load.turns), quotas: bounded_quotas(load.quotas),
                 })
                 w.touch("fleet")
             }

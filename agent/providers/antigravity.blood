@@ -40,9 +40,7 @@ fn Live.agy_update(mut l: Live, u: std.json.Value) needs { Report } {
         l.end.context_tokens = count(u, "used")
         l.end.context_limit = count(u, "size")
         let usage = field(u, "_meta.antigravity.turnUsage")
-        l.end.input_tokens = count(usage, "inputTokens")
-        l.end.cached_tokens = count(usage, "cachedReadTokens")
-        l.end.output_tokens = count(usage, "outputTokens")
+        if !usage.is_null() { l.during = l.agy_used(usage) }
     }
     if ty == "tool_call" || ty == "tool_call_update" {
         l.agy_flush()
@@ -90,6 +88,7 @@ fn Live.agy_event(mut l: Live, job: Job, v: std.json.Value) needs { Report, std.
     }
     if id == 2 {
         l.started(if t.session == "" || t.fork != "" { word(v, "result.sessionId") } else { t.session.clone() })
+        if l.model == "" { l.model = word(v, "result.models.currentModelId") }
         if t.model != "" {
             l.rpc(3, "session/set_model", "{\"sessionId\":${quoted(l.end.session)},\"modelId\":${quoted(t.model)}}")
             return
@@ -111,6 +110,10 @@ fn Live.agy_event(mut l: Live, job: Job, v: std.json.Value) needs { Report, std.
     }
     if id >= 11 && l.requests > 0 {
         l.agy_flush()
+        // Each prompt counts for itself, and a message to a running turn is one more prompt.
+        let usage = field(v, "result.usage")
+        if !usage.is_null() { l.during = l.agy_used(usage) }
+        l.close_usage()
         l.requests -= 1
         if l.requests == 0 { l.finish() }
     }

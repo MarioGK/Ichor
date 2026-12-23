@@ -186,6 +186,7 @@ priv fn World.draw_bot_home(w: World, b: Bot) -> http.SafeHtml needs { std.sys.C
     kit.button(mut h, "bot.memory", "Memory", "brain", .Plain, .Go(file_url(b.id, "files", "memory")))
     if b.paused { kit.button(mut h, "bot.resume", "Resume", "play", .Plain, .Post("/b/${b.id}/pause?from=home")) }
     kit.end(mut h)
+    cost_line(mut h, w.cost_sum(b.id, "", ""))
     if b.paused { kit.say(mut h, "bot-hint", "Paused. Messages and routines wait until you resume it.") }
     if !w.online(b.host) { kit.say(mut h, "bot-hint", "The server with its files is not connected. Messages wait until it is back.") }
 
@@ -263,6 +264,7 @@ priv fn World.draw_bot_agents(w: World, b: Bot) -> http.SafeHtml needs { std.sys
         kit.button(mut h, "agent.edit", "Edit", "edit", .Ghost, .Go("/b/${b.id}/agents/${a.id}"))
         kit.end(mut h)
         kit.say(mut h, "muted two-lines", short(one_line(a.instructions), 400))
+        cost_line(mut h, w.cost_sum(b.id, a.id, ""))
         let open = w.newest(b.id, a.id, "*", 6)
         if !open.is_empty() {
             kit.div(mut h, "list")

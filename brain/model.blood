@@ -191,6 +191,8 @@ pub struct Turn {
     pub input_tokens: u64 = 0,
     pub cached_tokens: u64 = 0,
     pub output_tokens: u64 = 0,
+    /// The same by model. Empty for older turns. See `costs.blood`.
+    pub used: Vec<wire.Used> = [],
     pub error: str = "",
     pub commit: str = "",
     pub files: Vec<str> = [],
@@ -342,6 +344,8 @@ pub struct Mission {
     pub state: MissionState = MissionState.Planning,
     /// Limit for output tokens of all its turns. 0 is no limit.
     pub budget: u64 = 0,
+    /// Limit for what its turns would cost, in millionths of a dollar. 0 is no limit.
+    pub budget_micros: u64 = 0,
     pub warned: bool = false,
     /// Grows with each change of the plan.
     pub revision: u64 = 0,
@@ -485,4 +489,6 @@ pub struct Settings {
     pub enter_steers: bool = false,
     /// Threads settle by themselves after this many days without news. 0 leaves them open.
     pub quiet_days: u64 = 0,
+    /// Prices of models that a person wrote. They go before the list in `costs.blood`.
+    pub prices: Vec<Price> = [],
 }

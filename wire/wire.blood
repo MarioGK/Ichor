@@ -205,7 +205,33 @@ pub struct Model {
 }
 
 @derive(std.Json, std.Eq)
-pub struct Load { pub cpu: u64, pub memory: u64, pub memory_total: u64, pub disk_free: u64, pub turns: u64 }
+pub struct Load { pub cpu: u64, pub memory: u64, pub memory_total: u64, pub disk_free: u64, pub turns: u64, pub quotas: Vec<Quota> = [] }
+
+/// How much of a plan is used up, as the program of the provider says it without calling a model.
+@derive(std.Json, std.Eq)
+pub struct Quota {
+    pub provider: Provider,
+    /// What it limits, such as "5 hours".
+    pub name: str,
+    /// In percent.
+    pub used: u64 = 0,
+    /// Unix seconds when it starts again. 0 when nobody says.
+    pub until: u64 = 0,
+}
+
+/// Tokens of one model in a turn. `input` was read anew, and `written` is the part of it that the cache kept. `cached`
+/// came from the cache and is not in `input`. `output` is everything the model wrote, and `thinking` is a part of it.
+@derive(std.Json, std.Eq)
+pub struct Used {
+    pub model: str = "",
+    pub input: u64 = 0,
+    pub written: u64 = 0,
+    pub cached: u64 = 0,
+    pub output: u64 = 0,
+    pub thinking: u64 = 0,
+    /// Millionths of a dollar at list prices, when the program of the provider counts them itself.
+    pub micros: u64 = 0,
+}
 
 @derive(Copy, std.Json, std.Eq, std.Show)
 /// `Page` is an HTML page in `output`, shown in a locked frame.
@@ -245,6 +271,8 @@ pub struct End {
     pub mark: str = "",
     /// The provider does not have the conversation that this turn should go on with. Nothing was done.
     pub forgot: bool = false,
+    /// The same tokens by model. Agents from before this field leave it empty.
+    pub used: Vec<Used> = [],
 }
 
 @derive(Copy, std.Json, std.Eq, std.Show)

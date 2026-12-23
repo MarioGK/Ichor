@@ -10,8 +10,8 @@ pub fn navigation_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fa
     b.see("No mission here so far.", "#panel")?
     b.look("navigation-home")?
 
-    b.step("The menu has questions, bots, projects, threads and settings, and nothing else")?
-    b.wait_for("exactly the entries of an empty menu", "[...document.querySelectorAll('#side [data-c]')].map(e => e.dataset.c).join(' ') === 'palette.open side.new side.asks side.bots project.list threads.list side.settings'")?
+    b.step("The menu has questions, bots, rooms, projects, threads and settings, and nothing else")?
+    b.wait_for("exactly the entries of an empty menu", "[...document.querySelectorAll('#side [data-c]')].map(e => e.dataset.c).join(' ') === 'palette.open side.new side.asks side.activity side.bots side.rooms side.new-room project.list threads.list side.settings'")?
     b.click_for("side.asks", .Text("Nothing needs you"))?
     b.wait_for("the menu marks the open page", "document.querySelector('#side [aria-current=page]')?.dataset.c === 'side.asks'")?
     b.click_for("side.bots", .Text("No bots yet"))?

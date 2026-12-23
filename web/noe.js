@@ -247,7 +247,9 @@ function atEnd(box) { return box.scrollHeight - box.scrollTop - box.clientHeight
 function follow(root, later) {
   const box = root.querySelector('#scroll')
   if (!box) return
-  let stay = true
+  // An address can name a message, for example from a search. Then that one comes into view, with its details open.
+  const found = location.hash.startsWith('#i-') && byId(location.hash.slice(1))
+  let stay = !found
   const down = () => { if (stay) box.scrollTop = box.scrollHeight }
   box.addEventListener('scroll', () => { stay = atEnd(box) }, { passive: true })
   const changes = new MutationObserver(down), size = new ResizeObserver(down)
@@ -255,6 +257,10 @@ function follow(root, later) {
   size.observe(box)
   later.push(() => { changes.disconnect(); size.disconnect() })
   down()
+  if (found) {
+    found.querySelector('details')?.setAttribute('open', '')
+    found.scrollIntoView({ block: 'center' })
+  }
 }
 
 // The menu of efforts shows only what the chosen model takes.

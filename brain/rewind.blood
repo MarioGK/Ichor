@@ -74,7 +74,8 @@ pub fn edit_closed() -> str { "<div id=\"edit-box\"></div>" }
 pub fn World.message_buttons(w: World, mut h: http.HtmlBuf, i: Item) {
     if i.kind != .Text || (i.author != .Person && i.author != .Model) { return }
     let .Some(t) = w.threads.rows.get_cloned(i.thread) else { return }
-    if is_tidy(t) { return }
+    // A room runs no model of its own, and its hidden conversations are shown inside of it.
+    if is_tidy(t) || !t.room.is_empty() || w.is_room(t.id) { return }
     kit.div(mut h, "msg-acts")
     if i.author == .Person {
         kit.button(mut h, "message.again", "Send again", "undo", .Icon, .Post("/t/${t.id}/again/${i.id}"))

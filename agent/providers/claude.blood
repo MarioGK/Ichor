@@ -23,6 +23,8 @@ fn Live.claude_command(mut l: Live, job: Job) -> std.sys.Command {
         cmd.args.push("--mcp-config")
         cmd.args.push("{\"mcpServers\":{\"noe\":{\"command\":${quoted(job.tools[0])},\"args\":${tool_args(job)}}}}")
     }
+    // The result of a resumed conversation counts all of it. This tells what it had used before, without a model.
+    if t.session != "" { l.send("{\"type\":\"control_request\",\"request_id\":\"noe-usage\",\"request\":{\"subtype\":\"get_usage\",\"skip_behaviors\":true}}") }
     let prompt = t.prompt.clone()
     for i in 0..job.images.len() { prompt.push("\nRead the attached image at ${job.images[i]}") }
     l.claude_message(quoted(prompt))
@@ -71,9 +73,11 @@ fn Live.claude_event(mut l: Live, v: std.json.Value) needs { Report, std.sys.Clo
     // Entries of a helper are not in the conversation itself.
     if (ty == "assistant" || ty == "user") && word(v, "parent_tool_use_id") == "" && word(v, "uuid") != "" { l.end.mark = word(v, "uuid") }
     if ty == "system" { l.ready = true }
+    if ty == "control_response" && word(v, "response.request_id") == "noe-usage" { l.claude_before(field(v, "response.response.session.model_usage")) }
     if ty == "stream_event" {
         let e = field(v, "event")
         if word(e, "type") == "message_start" { l.sequence += 1; l.block = 0 }
+        l.claude_request(e, field(v, "parent_tool_use_id").is_null())
         if word(e, "type") == "content_block_delta" {
             let id = "c${l.sequence}-${count(e, "index")}"
             l.partial(id, .Text, word(e, "delta.text"))
@@ -103,7 +107,8 @@ fn Live.claude_event(mut l: Live, v: std.json.Value) needs { Report, std.sys.Clo
                 _ => (),
             }
         }
-        if ty == "assistant" {
+        // The memory of a helper that the model started is not the one of this conversation.
+        if ty == "assistant" && field(v, "parent_tool_use_id").is_null() {
             let u = field(v, "message.usage")
             l.end.context_tokens = count(u, "input_tokens") + count(u, "cache_creation_input_tokens") + count(u, "cache_read_input_tokens") + count(u, "output_tokens")
         }
@@ -113,13 +118,7 @@ fn Live.claude_event(mut l: Live, v: std.json.Value) needs { Report, std.sys.Clo
         l.problem("quota")
     }
     if ty == "result" {
-        let usage = field(v, "usage")
-        l.end.input_tokens = count(usage, "input_tokens") + count(usage, "cache_creation_input_tokens")
-        l.end.cached_tokens = count(usage, "cache_read_input_tokens")
-        l.end.output_tokens = count(usage, "output_tokens")
-        if field(v, "modelUsage") is .Object { keys, values } {
-            for i in 0..keys.len() { l.end.context_limit = count(values[i], "contextWindow") }
-        }
+        l.claude_total(v)
         if word(v, "subtype") == "success" && !(field(v, "is_error").as_bool() ?? false) { l.finish() }
         else { l.problem(v.encode()) }
     }

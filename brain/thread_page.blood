@@ -96,7 +96,8 @@ pub fn World.thread_page(w: World, q: Req) -> Option<Page> needs { std.sys.Clock
     let h = http.HtmlBuf.with_capacity(65_536)
     h.safe(w.draw_head(t))
     kit.open(mut h, "div", [("class", "scroll thread"), ("id", "scroll")])
-    h.safe(w.draw_turns(id, q.asked("all") == "1"))
+    h.safe(w.draw_turns(id, q.asked("all") == "1" || w.is_older(id, q.asked("at"), RECENT)))
+    w.mark_found(mut h, id, q.asked("at"))
     kit.end(mut h)
     kit.div(mut h, "thread-foot")
     h.safe(w.draw_room(id))
@@ -148,9 +149,7 @@ priv fn World.draw_head(w: World, t: Thread) -> http.SafeHtml needs { std.sys.Cl
     bar(mut h, t.title)
     w.draw_mission_link(mut h, t)
     if t.state != .Idle { kit.badge(mut h, tone_of(t), word_of(t)) }
-    if t.context_limit > 0 {
-        kit.elem(mut h, "span", [("class", "muted small num"), ("title", "How much of the model's memory is used")], "${t.context * 100 / t.context_limit}%")
-    }
+    w.head_cost(mut h, t)
     let room = w.is_room(t.id)
     if room { kit.button(mut h, "room.open", "Bots in this room", "bot", .Icon, .Show("room-set")) }
     if !t.turn.is_empty() { kit.button(mut h, "thread.stop", "Stop", "stop", .Plain, .Post("/t/${t.id}/stop")) }
@@ -162,11 +161,13 @@ priv fn World.draw_head(w: World, t: Thread) -> http.SafeHtml needs { std.sys.Cl
         kit.button(mut h, "thread.fork", "Fork from here", "fork", .Item, .Post("/t/${t.id}/fork"))
         kit.button(mut h, "thread.fresh", "Start with a fresh memory", "undo", .Item, .Post("/t/${t.id}/fresh"))
     }
+    kit.button(mut h, "thread.usage", "Usage", "gear", .Item, .Show("thread-usage"))
     kit.button(mut h, "thread.settle", if t.settled { "Open again" } else { "Settle" }, "check", .Item, .Post("/t/${t.id}/settle"))
     kit.end(mut h)
     kit.dialog(mut h, "rename", "Rename thread")
     kit.form(mut h, "rename", "/t/${t.id}/rename", Rename { title: t.title.clone() }, "Save")
     kit.end(mut h)
+    w.thread_usage(mut h, t)
     kit.close(mut h, "header")
     h.finish()
 }
@@ -175,7 +176,7 @@ priv fn World.draw_head(w: World, t: Thread) -> http.SafeHtml needs { std.sys.Cl
 pub struct Rename { @kit.Form(required: true) pub title: str }
 
 /// The turns of a thread in order, with the items that a person or Noe added outside of a turn.
-priv fn World.turn_ids(w: World, thread: str) -> Vec<str> {
+pub fn World.turn_ids(w: World, thread: str) -> Vec<str> {
     let out: Vec<str> = []
     for id in w.shown_items(thread) {
         let .Some(i) = w.items.find(id) else { continue }
@@ -221,6 +222,7 @@ pub fn World.draw_turn(w: World, mut h: http.HtmlBuf, thread: str, turn: str) ne
     }
     if w.turns.rows.get_cloned(turn) is .Some(t) {
         if t.state == .Sent || t.state == .Running { h.raw("<div class=\"working\"><span class=\"dot busy\"></span>Working</div>") }
+        w.draw_turn_cost(mut h, t)
     }
     kit.close(mut h, "section")
 }

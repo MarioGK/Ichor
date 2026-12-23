@@ -280,7 +280,7 @@ pub fn World.on_turn_event(mut w: World, host: str, said: wire.Said) -> bool nee
                 w.keep_session(turn, end.session, end.mark)
                 w.end_turn(turn, wire.End {
                     input_tokens: bounded(end.input_tokens), cached_tokens: bounded(end.cached_tokens), output_tokens: bounded(end.output_tokens),
-                    context_tokens: bounded(end.context_tokens), context_limit: bounded(end.context_limit), retry_at: bounded(end.retry_at), ..end.clone()
+                    context_tokens: bounded(end.context_tokens), context_limit: bounded(end.context_limit), retry_at: bounded(end.retry_at), used: bounded_used(end.used), ..end.clone()
                 })
             }
         }
@@ -314,6 +314,7 @@ pub fn World.end_turn(mut w: World, id: str, end: wire.End) needs { Change } {
         x.input_tokens = end.input_tokens
         x.cached_tokens = end.cached_tokens
         x.output_tokens = end.output_tokens
+        x.used = end.used.clone()
         x.commit = end.commit.clone()
         x.files = end.files.clone()
         x.token = ""

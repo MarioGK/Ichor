@@ -65,6 +65,7 @@ pub fn World.page(w: World, q: Req) -> Option<Page> needs { std.sys.Clock } {
         "t" => if q.at(1).is_empty() { .Some(w.threads_page(q)) } else { w.thread_page(q) }
         "m" => w.mission_page(q)
         "p" => w.project_page(q)
+        "search" => .Some(w.search_page(q))
         "settings" => if q.at(1) == "threads" { .Some(w.thread_settings()) } else { w.settings_page(q) }
         "fleet" => if q.at(2) == "login" { w.login_page(q) } else { .Some(w.fleet_page(q)) }
         "b" => w.bot_page(q)
