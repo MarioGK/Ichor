@@ -42,6 +42,8 @@
 	}
 }
 
+import agent37.caddy
+
 http://127.0.0.1:8790 {
 	bind 127.0.0.1
 	reverse_proxy https://terrascale.tech {

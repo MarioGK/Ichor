@@ -6,7 +6,9 @@ pub const LEAST_DISK: u64 = 5 * 1_073_741_824
 
 /// Whether this server has too little free disk space. A server that has not said how much it has gets the benefit.
 pub fn World.is_full(w: World, host: str) -> bool {
-    match w.loads.get_view(host) { .Some(l) => l.disk_free < w.least_disk, .None => false }
+    // The disk of a machine at Agent 37 is small on purpose.
+    let least = match w.machine_of(host) { .Some(m) => std.num.min(w.least_disk, m.disk * 1_073_741_824 / 8), .None => w.least_disk }
+    match w.loads.get_view(host) { .Some(l) => l.disk_free < least, .None => false }
 }
 
 /// Whether a full disk is what keeps servers of this kind from new work.

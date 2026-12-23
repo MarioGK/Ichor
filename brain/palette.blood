@@ -15,7 +15,7 @@ pub fn World.matches_for(w: World, workspace: str, query: str) -> http.SafeHtml 
     for link in [
         ("New thread", "/"), ("Search", "/search"), ("Questions", "/asks"), ("Activity", "/activity"), ("Threads", "/t"), ("Bots", "/b"), ("Rooms", "/rooms"),
         ("Projects", "/p"), ("Missions", "/m"), ("Settings", "/settings"), ("Accounts", "/settings/accounts"), ("Workspaces", "/settings/workspaces"),
-        ("Servers", "/settings/servers"), ("Models", "/settings/models"),
+        ("Servers", "/settings/servers"), ("Agent 37", "/settings/elastic"), ("Models", "/settings/models"),
         ("Tools", "/settings/tools"), ("Skills", "/settings/skills"),
         ("Routines", "/settings/routines"), ("Events", "/settings/events"), ("Notifications", "/settings/notifications"),
     ] {

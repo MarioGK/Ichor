@@ -1,0 +1,35 @@
+# The way of the brain to Agent 37, only from this machine: their API, commands on machines, the storage where a new image
+# is uploaded, and the versions of the provider programs. Used by deploy/Caddyfile and by the journey.
+http://127.0.0.1:{$NOE_AGENT37_PORT:8794} {
+	bind 127.0.0.1
+	handle_path /api/* {
+		reverse_proxy https://api.agent37.com {
+			header_up Host api.agent37.com
+		}
+	}
+	handle_path /box/* {
+		reverse_proxy https://sandbox.agent37.app {
+			header_up Host sandbox.agent37.app
+		}
+	}
+	@upload path_regexp upload ^/upload/([a-z0-9]+)(/.*)$
+	handle @upload {
+		rewrite * {re.upload.2}
+		reverse_proxy {re.upload.1}.r2.cloudflarestorage.com:443 {
+			header_up Host {re.upload.1}.r2.cloudflarestorage.com
+			transport http {
+				tls
+				tls_server_name {re.upload.1}.r2.cloudflarestorage.com
+			}
+		}
+	}
+	handle_path /npm/* {
+		reverse_proxy https://registry.npmjs.org {
+			header_up Host registry.npmjs.org
+			header_up -Authorization
+		}
+	}
+	handle {
+		respond 404
+	}
+}

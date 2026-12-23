@@ -103,6 +103,12 @@ Microsoft. `NOE_ORIGIN` must be the HTTPS address, because the push services get
 The image of the bots has Chromium. After a change in `deploy/Containerfile`, copy `deploy/` again, build the image and run
 `./up.sh bots`. Until then the agent downloads its own Chromium, which lacks the libraries that it needs there.
 
+## Machines that Noe makes itself
+
+Noe can start workers at Agent 37 when the own servers have enough to do, see
+[install/agent37.md](../install/agent37.md). The key is set in Settings. The way there is `deploy/agent37.caddy`, which
+is part of the image of the brain: after a change in it run `./up.sh brain` with a new image.
+
 ## Install an agent
 
 For servers other than beta. Use a dedicated account.

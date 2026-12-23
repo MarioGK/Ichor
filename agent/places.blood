@@ -75,7 +75,9 @@ priv fn project_folder(setup: Setup, thread: str, url: str, base: str, branch: s
         let start = base_of(setup, repo, base)
         // A folder that somebody deleted by hand must not block its branch.
         let _ = git(setup, repo, ["worktree", "prune"])?
-        if git_ok(setup, repo, ["show-ref", "--verify", "--quiet", "refs/heads/$branch"]) {
+        if unpark(setup, repo, path, thread, branch)? {
+            // The work came from a machine that is gone.
+        } else if git_ok(setup, repo, ["show-ref", "--verify", "--quiet", "refs/heads/$branch"]) {
             let _ = git(setup, repo, ["worktree", "add", path.clone(), branch.clone()])?
         } else {
             // A branch that was pushed before continues where it was.
@@ -88,9 +90,9 @@ priv fn project_folder(setup: Setup, thread: str, url: str, base: str, branch: s
 }
 
 pub fn fetch(setup: Setup, repo: str) needs { std.sys.Process } fails { Refused } {
-    if git_ok(setup, repo, ["fetch", "--quiet", "origin"]) { return }
+    if git_ok(setup, repo, fetch_args([])) { return }
     // A deleted branch `a` blocks a new branch `a/b`.
-    let _ = git(setup, repo, ["fetch", "--quiet", "--prune", "origin"])?
+    let _ = git(setup, repo, fetch_args(["--prune"]))?
 }
 
 /// Clones beside the final name, so that a broken download is never taken for a clone.
@@ -100,7 +102,7 @@ priv fn clone(setup: Setup, url: str, home: str, repo: str) needs { std.sys.Proc
     make_folder(home)?
     let _ = git(setup, home, ["init", "--quiet", "--bare", part.clone()])?
     let _ = git(setup, part, ["remote", "add", "origin", url.clone()])?
-    let _ = git(setup, part, ["fetch", "--quiet", "origin"])?
+    let _ = git(setup, part, fetch_args([]))?
     let _ = git_ok(setup, part, ["remote", "set-head", "origin", "--auto"])
     name_author(setup, part)?
     std.sys.Fs.rename(part, repo) catch { e => fail refused(e) }
@@ -276,7 +278,7 @@ pub fn check_url(url: str) fails { Refused } {
     fail Refused { text: "Git cannot clone this address." }
 }
 
-priv fn url_key(url: str) -> str {
+pub fn url_key(url: str) -> str {
     let out = std.bytes.Bytes.new()
     let sum = std.crypto.sha256(url)
     for i in 0..10 { out.push_hex(sum[i].to_u64(), 2, .Lower) }

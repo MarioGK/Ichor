@@ -1,0 +1,617 @@
+/// Talks to Agent 37 for `elastic.blood`. Caddy on this machine makes the encrypted connection, as it does for
+/// TerraScale, see `deploy/agent37.caddy`. One step runs at a time and never while the world is locked.
+namespace brain
+
+/// One step that needs the network. `machine` is the id in Noe, `instance` the one at Agent 37.
+pub enum Job {
+    Nothing,
+    /// Compares what Agent 37 has with what Noe knows.
+    List,
+    /// Asks for a machine that was not in the list.
+    Check { machine: str, instance: str },
+    Create { machine: str, body: str },
+    /// Tells a new machine where the brain is and who it is.
+    Deliver { machine: str, instance: str, token: str, git: str },
+    /// `quiet` when nothing runs there, so that its agent may start again.
+    Wake { machine: str, instance: str, quiet: bool },
+    Sleep { machine: str, instance: str },
+    Remove { machine: str, instance: str },
+    /// Agent 37 puts a machine to sleep when nobody asked for it for half an hour. This says that it is still needed.
+    Ping { machine: str, instance: str },
+    Balance,
+    /// The newest versions of the provider programs.
+    Versions,
+    /// Whether there is an image already.
+    Image,
+    Build { print: str, dockerfile: str, boot: str, versions: str },
+    Building { build: str },
+    /// Keeps an untouched machine as the start of the next ones.
+    Snapshot { machine: str, instance: str, name: str },
+    DropSnapshot { name: str },
+}
+
+/// The answer of a step. Status 0 means that nobody answered.
+pub struct Did { pub status: u16 = 0, pub text: str = "" }
+
+pub const IMAGE_NAME: str = "noe-worker"
+priv const CLOUD_LIST_MS: u64 = 3 * 60_000
+priv const CLOUD_PING_MS: u64 = 8 * 60_000
+/// Agent 37 lets a machine sleep after this time without a sign of the brain, so a brain that is gone costs nothing.
+priv const CLOUD_ALONE_SECONDS: u64 = 1800
+priv const CLOUD_VERSIONS_MS: u64 = 6 * 60 * 60_000
+priv const CLOUD_DAY_MS: u64 = 24 * 60 * 60_000
+priv const CLOUD_MONTH_OLD_MS: u64 = 30 * 24 * 60 * 60_000
+
+@derive(std.Json)
+priv struct CloudMark { noe_mark: str = "", noe_machine: str = "" }
+@derive(std.Json)
+priv struct CloudInstance { id: str = "", status: str = "", metadata: Option<CloudMark> = Option.None }
+@derive(std.Json)
+priv struct CloudList { data: Vec<CloudInstance> }
+@derive(std.Json)
+priv struct CloudWallet { balance_usd: f64 = 0.0, past_due: bool = false }
+@derive(std.Json)
+priv struct CloudTemplate { name: str = "", revision: Option<u64> = Option.None, description: Option<str> = Option.None }
+@derive(std.Json)
+priv struct CloudFault { code: str = "", message: str = "" }
+@derive(std.Json)
+priv struct CloudBuild { id: str = "", status: str = "", upload_url: str = "", template: Option<CloudTemplate> = Option.None, error: Option<CloudFault> = Option.None }
+@derive(std.Json)
+priv struct CloudRan { exit_code: i64 = -1, stderr: str = "" }
+@derive(std.Json)
+priv struct NpmTags { latest: str = "" }
+
+/// Runs until the brain ends.
+pub fn run_elastic(world: std.sync.Shared<std.sync.Mutex<World>>, config: Config, stop: std.sync.Atomic<bool>) needs { http.Client, Change } {
+    while !stop.load(.Relaxed) {
+        std.sys.Clock.sleep(std.time.millis(500))
+        let job: Job = .Nothing
+        let key = ""
+        world.with_mutex { mut w =>
+            job = w.next_job()
+            key = w.cloud.key.clone()
+        }
+        if job is .Nothing { continue }
+        let did = do_job(config, key, job)
+        world.with_mutex { mut w => w.job_done(job, did) }
+    }
+}
+
+// --- Which step is next ---
+
+priv fn World.may_try(w: World, what: str, at: u64) -> bool { (w.cloud.wait.get_cloned(what) ?? 0) <= at }
+
+pub fn World.next_job(mut w: World) -> Job needs { Change } {
+    if w.cloud.key.is_empty() { return .Nothing }
+    let at = now()
+    if (w.cloud.look || at > w.cloud.checked + CLOUD_LIST_MS) && w.may_try("list", at) { return .List }
+    // Before the first comparison Noe does not know what is there.
+    if w.cloud.checked == 0 { return .Nothing }
+    if (try w.cloud.missing.pop()).ok() is .Some(id) {
+        if w.machines.find(id) is .Some(m) { return .Check { machine: id, instance: m.instance.clone() } }
+    }
+    if (try w.cloud.leftovers.pop()).ok() is .Some(instance) { return .Remove { machine: "", instance } }
+    for m in w.machines.rows.values() {
+        if !w.may_try(m.id, at) { continue }
+        match m.state {
+            .New => if w.elastic().stopped == 0 { return .Create { machine: m.id.clone(), body: create_body(m, w.elastic().mark, w.cloud.name) } }
+            .Starting => if !w.cloud.told.contains(m.id) {
+                let e = w.elastic()
+                // Before it gets its token, and only a machine that comes from the image itself.
+                if m.template == m.image && m.image == e.image && e.ready_for != e.image && m.clean && w.may_try("snapshot", at) {
+                    w.cloud.wait.insert("snapshot", at + 60 * 60_000)
+                    let revision = m.image.split("@")
+                    return .Snapshot { machine: m.id.clone(), instance: m.instance.clone(), name: "${w.cloud.name}-ready-${sha256(e.mark)[0..8]}-${revision[revision.len() - 1]}" }
+                }
+                let token = "noe_${random_hex(24)}"
+                let _ = w.hosts.edit(m.host, { mut h => h.token = sha256(token) })
+                return .Deliver { machine: m.id.clone(), instance: m.instance.clone(), token, git: w.git_token(m.pool) }
+            }
+            .Waking => if !w.cloud.told.contains(m.id) { return .Wake { machine: m.id.clone(), instance: m.instance.clone(), quiet: !w.runs_on(m.host) } }
+            .Falling => return .Sleep { machine: m.id.clone(), instance: m.instance.clone() }
+            .Leaving => {
+                if !m.instance.is_empty() { return .Remove { machine: m.id.clone(), instance: m.instance.clone() } }
+                // Nobody knows whether it was made. The list does.
+                w.cloud.look = true
+                w.cloud.wait.insert(m.id.clone(), at + 10_000)
+            }
+            .Ready | .Saving => if at > (w.cloud.wait.get_cloned("ping:${m.id}") ?? 0) {
+                w.cloud.wait.insert("ping:${m.id}", at + CLOUD_PING_MS)
+                return .Ping { machine: m.id.clone(), instance: m.instance.clone() }
+            }
+            .Asleep => {}
+        }
+    }
+    if w.elastic().old_ready.get_cloned(0) is .Some(name) && w.may_try("old", at) {
+        w.cloud.wait.insert("old", at + 60_000)
+        return .DropSnapshot { name }
+    }
+    if w.may_try("balance", at) {
+        w.cloud.wait.insert("balance", at + 10 * 60_000)
+        return .Balance
+    }
+    w.image_job(at)
+}
+
+priv fn create_body(m: Machine, mark: str, name: str) -> str {
+    // What a test leaves behind goes away by itself.
+    let end = if name.starts_with("noe-test") { ",\"auto_delete_seconds\":3600" } else { "" }
+    "{\"template\":${std.json.encode(m.template)},\"name\":${std.json.encode("$name-${m.id}")},\"resources\":{\"cpu\":${m.cpu},\"memory\":${m.memory},\"disk\":${m.disk}},\"metadata\":{\"noe_mark\":${std.json.encode(mark)},\"noe_machine\":${std.json.encode(m.id)}},\"auto_sleep\":true,\"idle_timeout_seconds\":$CLOUD_ALONE_SECONDS,\"auto_wake\":false$end}"
+}
+
+/// The value of the secret that the pool names, when it is a token that can stand in an address.
+priv fn World.git_token(w: World, pool: str) -> str {
+    let .Some(p) = w.machine_pools.find(pool) else { return "" }
+    if p.git.is_empty() { return "" }
+    let .Some(s) = w.secret_of(p.git, "", "") else { return "" }
+    let value = w.values.get_cloned(s.id) ?? ""
+    for i in 0..value.len() {
+        let c = value.byte(i)
+        if !((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '-' || c == '.') { return "" }
+    }
+    value
+}
+
+/// Keeps the image current: a new one when its files or the newest provider programs differ, and after a month for the
+/// rest. Machines use the old one until the new one is ready.
+priv fn World.image_job(mut w: World, at: u64) -> Job needs { Change } {
+    let wanted = false
+    w.machine_pools.rows.for_each({ _, p => if p.on { wanted = true } })
+    if !wanted || w.cloud.dockerfile.is_empty() || w.cloud.boot.is_empty() { return .Nothing }
+    let e = w.elastic()
+    if !e.build.is_empty() {
+        if !w.may_try("build", at) { return .Nothing }
+        w.cloud.wait.insert("build", at + 5_000)
+        return .Building { build: e.build.clone() }
+    }
+    if e.image.is_empty() && w.may_try("image", at) {
+        w.cloud.wait.insert("image", at + 10 * 60_000)
+        return .Image
+    }
+    if w.may_try("versions", at) {
+        w.cloud.wait.insert("versions", at + CLOUD_VERSIONS_MS)
+        return .Versions
+    }
+    if e.versions.is_empty() { return .Nothing }
+    let print = w.image_print(e.versions)
+    if !e.image.is_empty() {
+        if print == e.print && at < e.built + CLOUD_MONTH_OLD_MS { return .Nothing }
+        // The provider programs change almost every day. New files of Noe do not wait.
+        if e.print.starts_with(print[0..9].clone()) && at < e.built + CLOUD_DAY_MS { return .Nothing }
+    }
+    // A build that failed is not repeated all the time.
+    if at < e.built + (if e.image.is_empty() { 10 * 60_000 } else { CLOUD_VERSIONS_MS }) && !e.image_note.is_empty() { return .Nothing }
+    if !w.may_try("start-build", at) { return .Nothing }
+    w.cloud.wait.insert("start-build", at + 10 * 60_000)
+    .Build { print, dockerfile: w.cloud.dockerfile.clone(), boot: w.cloud.boot.clone(), versions: e.versions.clone() }
+}
+
+/// What an image is made from: the files of Noe, then the versions.
+priv fn World.image_print(w: World, versions: str) -> str {
+    let files = sha256("${w.cloud.dockerfile}\n${w.cloud.boot}")
+    let programs = sha256(versions)
+    "${files[0..8]}-${programs[0..8]}"
+}
+
+// --- The step itself ---
+
+priv fn ask_cloud(method: http.Method, url: str, key: str, body: str, seconds: u64) -> Did needs { http.Client } {
+    try {
+        let req = http.ClientRequest.new(method, url).with_timeout(http.ClientTimeout { total_ms: seconds * 1000 }).with_max_response_bytes(16 * 1024 * 1024)
+        // Commands on a machine take the same key in another header.
+        if url.contains("/box/") { req = req.with_header("X-Agent37-Key", key)? } else if !key.is_empty() { req = req.with_bearer(key)? }
+        if url.contains("/api/v1/instances") && method == .Post && body.contains("noe_machine") { req = req.with_header("Idempotency-Key", machine_in(body))? }
+        if !body.is_empty() { req = req.with_json_body(body) }
+        let resp = http.Client.execute(req)?
+        Did { status: resp.status, text: resp.text()? }
+    } catch { _ => Did {} }
+}
+
+priv fn machine_in(body: str) -> str {
+    let mark = "\"noe_machine\":\""
+    let from = (body.find(mark) ?? return "none") + mark.len()
+    let end = body.find_from("\"", from) ?? return "none"
+    body[from..end].clone()
+}
+
+priv fn run_on(config: Config, key: str, instance: str, command: str) -> Did needs { http.Client } {
+    let did = ask_cloud(.Post, "${config.agent37}/box/v1/instances/$instance/exec", key, "{\"command\":${std.json.encode(command)}}", 60)
+    if did.status != 200 { return did }
+    let ran = std.json.decode<CloudRan>(did.text) catch { _ => return Did { status: 502, text: "The answer to a command cannot be read." } }
+    if ran.exit_code != 0 { return Did { status: 500, text: "A command on the machine failed: ${short(ran.stderr, 200)}" } }
+    did
+}
+
+priv fn do_job(config: Config, key: str, job: Job) -> Did needs { http.Client } {
+    let api = "${config.agent37}/api/v1"
+    match job {
+        .Nothing => Did {}
+        .List => ask_cloud(.Get, "$api/instances", key, "", 30)
+        .Check { instance, .. } => ask_cloud(.Get, "$api/instances/$instance", key, "", 30)
+        .Create { body, .. } => ask_cloud(.Post, "$api/instances", key, body, 120)
+        .Deliver { instance, token, git, .. } => {
+            let command = "umask 077; mkdir -p ~/.noe && printf '%s\\n' '${config.origin}' '${config.version}' '$token' '$git' > ~/.noe/start.new && mv ~/.noe/start.new ~/.noe/start"
+            run_on(config, key, instance, command)
+        }
+        .Wake { instance, quiet, .. } => {
+            let did = ask_cloud(.Post, "$api/instances/$instance/start", key, "", 120)
+            if did.status != 200 { return did }
+            // The connections from before the sleep are dead, and the agent would notice only after a minute.
+            if !quiet { return did }
+            run_on(config, key, instance, "touch ~/.noe/again")
+        }
+        .Sleep { instance, .. } => ask_cloud(.Post, "$api/instances/$instance/sleep", key, "", 120)
+        .Remove { instance, .. } => ask_cloud(.Delete, "$api/instances/$instance", key, "", 60)
+        .Ping { instance, .. } => run_on(config, key, instance, "true")
+        .Balance => ask_cloud(.Get, "$api/billing", key, "", 30)
+        .Versions => {
+            let out = ""
+            for (name, package) in [("CLAUDE", "@anthropic-ai/claude-code"), ("CODEX", "@openai/codex"), ("OPENCODE", "opencode-ai")] {
+                let did = ask_cloud(.Get, "${config.agent37}/npm/-/package/$package/dist-tags", "", "", 30)
+                if did.status != 200 { return did }
+                let latest = (std.json.decode<NpmTags>(did.text) ?? NpmTags {}).latest
+                // It becomes a line of a shell script in the build.
+                if !is_version(latest) { return Did { status: 502, text: "The version of $package cannot be read." } }
+                out.push("$name=$latest\n")
+            }
+            Did { status: 200, text: out }
+        }
+        .Image => ask_cloud(.Get, "$api/templates/$IMAGE_NAME", key, "", 30)
+        .Build { print, dockerfile, boot, versions } => start_build(config, key, print, dockerfile, boot, versions)
+        .Snapshot { instance, name, .. } => ask_cloud(.Post, "$api/instances/$instance/snapshot", key, "{\"name\":${std.json.encode(name)},\"description\":\"The start of new workers of Noe, made by Noe.\"}", 60)
+        .DropSnapshot { name } => ask_cloud(.Delete, "$api/templates/$name", key, "", 30)
+        .Building { build } => ask_cloud(.Get, "$api/template-builds/$build", key, "", 60)
+    }
+}
+
+priv fn is_version(text: str) -> bool {
+    for i in 0..text.len() {
+        let c = text.byte(i)
+        if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || c == '.' || c == '-') { return false }
+    }
+    !text.is_empty() && text.len() < 40
+}
+
+/// Agent 37 builds the image itself. It gets the folder as an archive at an address that is only good for this upload.
+priv fn start_build(config: Config, key: str, print: str, dockerfile: str, boot: str, versions: str) -> Did needs { http.Client } {
+    let api = "${config.agent37}/api/v1"
+    let files: Vec<(str, str)> = [("Dockerfile", dockerfile.clone()), ("boot.sh", boot.clone()), ("versions", versions.clone())]
+    let archive = std.compress.gzip.compress(tar_of(files))
+    let made = ask_cloud(.Post, "$api/template-builds", key, "{\"name\":\"$IMAGE_NAME\",\"size_bytes\":${archive.len()},\"description\":\"Workers of Noe, made by Noe. $print\"}", 30)
+    if made.status != 201 { return made }
+    let build = std.json.decode<CloudBuild>(made.text) catch { _ => return Did { status: 502, text: "The answer to a new build cannot be read." } }
+    // https://ACCOUNT.r2.cloudflarestorage.com/PATH goes through Caddy as /upload/ACCOUNT/PATH.
+    let host = ".r2.cloudflarestorage.com/"
+    let at = build.upload_url.find(host) ?? 0
+    if at < 9 || !build.upload_url.starts_with("https://") { return Did { status: 502, text: "The image goes to a storage that Noe does not know." } }
+    let url = "${config.agent37}/upload/${build.upload_url[8..at]}/${build.upload_url[at + host.len()..build.upload_url.len()]}"
+    let sent: u16 = try {
+        let req = http.ClientRequest.put(url).with_timeout(http.ClientTimeout { total_ms: 120_000 }).with_bytes_body(archive)
+        http.Client.execute(req)?.status
+    } catch { _ => 0 }
+    if sent != 200 { return Did { status: sent, text: "The files of the image could not be uploaded." } }
+    let begun = ask_cloud(.Post, "$api/template-builds/${build.id}/start", key, "{}", 120)
+    if begun.status != 200 { return begun }
+    Did { status: 200, text: build.id.clone() }
+}
+
+/// A tar archive in the old format, which every program reads. The names are short and the files are text.
+priv fn tar_of(files: Vec<(str, str)>) -> Vec<u8> {
+    let out = std.bytes.Bytes.new()
+    for (name, text) in files {
+        let head = std.bytes.Bytes.new()
+        tar_field(mut head, name, 100)
+        tar_field(mut head, "0000644", 8)
+        tar_field(mut head, "0000000", 8)
+        tar_field(mut head, "0000000", 8)
+        tar_field(mut head, octal(text.len()), 12)
+        tar_field(mut head, octal(0), 12)
+        // The sum counts its own field as spaces.
+        head.push_str("        ")
+        tar_field(mut head, "0", 1)
+        tar_field(mut head, "", 100)
+        tar_field(mut head, "ustar", 6)
+        head.push_str("00")
+        tar_field(mut head, "", 247)
+        let sum: u64 = 0
+        for b in head.view_of() { sum += b.to_u64() }
+        let digits = octal(sum)
+        out.push_bytes(head.view_of()[0..148])
+        out.push_str(digits[5..11])
+        out.push_byte(0)
+        out.push_str(" ")
+        out.push_bytes(head.view_of()[156..512])
+        out.push_str(text)
+        while out.len() % 512 != 0 { out.push_byte(0) }
+    }
+    for _ in 0..1024 { out.push_byte(0) }
+    std.bytes.Bytes.into_vec(move out)
+}
+
+priv fn tar_field(mut h: std.bytes.Bytes, value: str, size: u64) {
+    h.push_str(value)
+    for _ in value.len()..size { h.push_byte(0) }
+}
+
+/// Eleven octal digits.
+priv fn octal(n: u64) -> str {
+    let digits = ""
+    let place: u64 = 1_073_741_824
+    while place > 0 {
+        digits.push("${n / place % 8}")
+        place = place / 8
+    }
+    digits
+}
+
+// --- What it means ---
+
+/// The code and the words of an error. Machines answer with a plain code, the API with an object.
+priv fn fault_of(did: Did) -> (str, str) {
+    if did.status == 0 { return ("no_answer", "Agent 37 does not answer.") }
+    let read = try {
+        let c = std.json.Cursor.new(did.text)
+        let e = c.field("error")?
+        if e.kind()? == .Object { (e.str_or("code", "")?, e.str_or("message", "")?) } else { (e.as_str()?, c.str_or("message", "")?) }
+    } catch { _ => ("", did.text.clone()) }
+    let words = if read.1.is_empty() { "Agent 37 answered with ${did.status} ${read.0}." } else { "Agent 37: ${short(read.1, 300)}" }
+    (read.0.clone(), words)
+}
+
+pub fn World.job_done(mut w: World, job: Job, did: Did) needs { Change } {
+    let at = now()
+    let good = did.status >= 200 && did.status < 300
+    match job {
+        .Nothing => {}
+        .List => {
+            let list: Option<CloudList> = if did.status == 200 { (try std.json.decode<CloudList>(did.text)).ok() } else { .None }
+            match list {
+                .Some(l) => w.compare_cloud(l, at)
+                .None => {
+                    w.cloud.wait.insert("list", at + 15_000)
+                    let why = if did.status == 401 { "Agent 37 does not accept the key." } else { fault_of(did).1 }
+                    if w.cloud.problem != why {
+                        w.cloud.problem = why
+                        w.touch("elastic")
+                    }
+                }
+            }
+        }
+        .Check { machine, instance } => {
+            let .Some(m) = w.machines.rows.get_cloned(machine) else { return }
+            if did.status == 404 && m.instance == instance { w.machine_gone(machine, if m.state == .Leaving { "The machine was deleted." } else { "The machine with this thread is gone." }) }
+        }
+        .Create { machine, .. } => w.created(machine, did, at)
+        .Deliver { machine, .. } | .Wake { machine, .. } => {
+            if good { let _ = w.cloud.told.insert(machine.clone()) } else { w.step_failed(machine, did, at, 5_000) }
+        }
+        .Sleep { machine, .. } => {
+            // Without its memory it still sleeps, with all files.
+            if good || fault_of(did).0 == "memory_not_saved" {
+                if w.machines.find(machine) is .Some(m) { if m.state == .Falling { w.set_machine(machine, .Asleep) } }
+            } else { w.step_failed(machine, did, at, 10_000) }
+        }
+        .Remove { machine, .. } => {
+            if machine.is_empty() {
+                // The next comparison finds it again when this did not work.
+                return
+            }
+            if good || did.status == 404 { w.machine_gone(machine, "The machine was deleted.") } else { w.step_failed(machine, did, at, 15_000) }
+        }
+        .Ping { .. } => if did.status == 404 { w.cloud.look = true }
+        .Balance => if did.status == 200 {
+            let money = std.json.decode<CloudWallet>(did.text) ?? CloudWallet {}
+            let cents = if money.balance_usd > 0.0 { (money.balance_usd * 100.0).to_u64() } else { 0 }
+            w.cloud.balance = machine_money(cents * 10_000)
+            if money.past_due { w.cloud.problem = "The balance at Agent 37 is used up. Add money there." }
+            w.touch("elastic")
+        }
+        .Versions => if good {
+            let e = w.elastic()
+            if e.versions != did.text {
+                e.versions = did.text.clone()
+                w.elastics.put(e)
+            }
+        } else { w.cloud.wait.insert("versions", at + 10 * 60_000) }
+        .Image => w.found_image(did)
+        .Build { print, .. } => {
+            let e = w.elastic()
+            if good {
+                e.build = did.text.clone()
+                e.build_print = print.clone()
+                e.image_note = ""
+            } else {
+                e.built = at
+                e.image_note = "The image was not built. ${fault_of(did).1}"
+            }
+            w.elastics.put(e)
+            w.touch("elastic")
+        }
+        .Building { build } => w.build_step(build, did, at)
+        .Snapshot { machine, name, .. } => if good {
+            // Without one, machines start from the image, which only takes longer.
+            let .Some(m) = w.machines.rows.get_cloned(machine) else { return }
+            let e = w.elastic()
+            if !e.ready.is_empty() && e.ready != name { e.old_ready.push(e.ready.clone()) }
+            e.ready = name.clone()
+            e.ready_for = m.image.clone()
+            e.ready_disk = m.disk
+            w.elastics.put(e)
+        }
+        .DropSnapshot { name } => if good || did.status == 404 {
+            let e = w.elastic()
+            e.old_ready.retain({ x => x != name })
+            w.elastics.put(e)
+            let _ = w.cloud.wait.remove("old")
+        }
+    }
+}
+
+priv fn World.step_failed(mut w: World, machine: str, did: Did, at: u64, pause: u64) needs { Change } {
+    w.cloud.wait.insert(machine.clone(), at + pause)
+    let (code, words) = fault_of(did)
+    // Both pass by themselves: the machine is still busy with the last step.
+    if code == "try_again" { return }
+    if did.status == 404 || code == "not_found" {
+        w.cloud.look = true
+        return
+    }
+    let _ = w.machines.edit(machine, { mut m => m.note = words.clone() })
+    w.touch("elastic")
+}
+
+priv fn World.created(mut w: World, machine: str, did: Did, at: u64) needs { Change } {
+    let .Some(m) = w.machines.rows.get_cloned(machine) else { return }
+    let made: Option<CloudInstance> = if did.status == 200 || did.status == 201 { (try std.json.decode<CloudInstance>(did.text)).ok() } else { .None }
+    if made is .Some(i) && is_instance(i.id) {
+        let _ = w.machines.edit(machine, { mut x =>
+            x.instance = i.id.clone()
+            x.metered = at
+        })
+        // Deleted while it was made.
+        w.set_machine(machine, if m.leave || m.state == .Leaving { .Leaving } else { .Starting })
+        return
+    }
+    let (code, words) = fault_of(did)
+    // Nobody knows whether the machine was made. The same request again answers with the same machine.
+    if (did.status == 0 || did.status >= 500) && code != "no_capacity" && code != "provisioning_failed" && at < m.since + 5 * 60_000 {
+        w.cloud.wait.insert(machine.clone(), at + 10_000)
+        w.cloud.problem = words
+        w.touch("elastic")
+        return
+    }
+    if did.status == 0 || did.status >= 500 {
+        w.cloud_failed(words)
+        w.set_machine(machine, .Leaving)
+        return
+    }
+    if code == "invalid_request" && words.contains("template") {
+        // Somebody deleted the snapshot or the image.
+        let e = w.elastic()
+        if m.template != m.image {
+            e.ready = ""
+            e.ready_for = ""
+        } else {
+            e.image = ""
+            e.print = ""
+        }
+        w.elastics.put(e)
+        let _ = w.cloud.wait.remove("image")
+    }
+    w.machine_gone(machine, "The machine could not be made.")
+    w.cloud_failed(words)
+}
+
+/// Their ids become parts of addresses.
+priv fn is_instance(id: str) -> bool {
+    for i in 0..id.len() {
+        let c = id.byte(i)
+        if !((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9')) { return false }
+    }
+    !id.is_empty() && id.len() < 64
+}
+
+/// Makes both sides agree. It only looks at machines with the mark of this Noe.
+priv fn World.compare_cloud(mut w: World, list: CloudList, at: u64) needs { Change } {
+    let mark = w.elastic().mark
+    let there: Vec<str> = []
+    let leftovers: Vec<str> = []
+    for i in list.data {
+        let .Some(meta) = i.metadata else { continue }
+        if mark.is_empty() || meta.noe_mark != mark || !is_instance(i.id) || i.status == "deleting" || i.status == "deleted" { continue }
+        let .Some(m) = w.machines.rows.get_cloned(meta.noe_machine) else {
+            leftovers.push(i.id.clone())
+            continue
+        }
+        if m.instance.is_empty() {
+            // The brain ended before the answer to its request came.
+            let _ = w.machines.edit(m.id, { mut x =>
+                x.instance = i.id.clone()
+                x.metered = at
+            })
+            there.push(m.id.clone())
+            w.set_machine(m.id, if m.leave || m.state == .Leaving { .Leaving } else { .Starting })
+            continue
+        }
+        if m.instance != i.id {
+            leftovers.push(i.id.clone())
+            continue
+        }
+        there.push(m.id.clone())
+        match i.status {
+            "sleeping" | "stopped" => if m.state == .Ready || m.state == .Saving || m.state == .Falling || (m.state == .Starting && at > m.since + 60_000) {
+                let _ = w.cloud.saving.remove(m.id)
+                w.set_machine(m.id, .Asleep)
+            }
+            // Somebody woke it outside of Noe, and it costs money.
+            "running" => if m.state == .Asleep { w.set_machine(m.id, .Falling) }
+            "failed" => {
+                let _ = w.machines.edit(m.id, { mut x => x.note = "Agent 37 says that this machine failed." })
+                w.touch("elastic")
+            }
+            _ => {}
+        }
+    }
+    w.cloud.leftovers = move leftovers
+    w.cloud.missing = []
+    for m in w.machines.rows.values() {
+        if there.contains(m.id) { continue }
+        if !m.instance.is_empty() { w.cloud.missing.push(m.id.clone()) } else if m.state == .Leaving { w.machine_gone(m.id, "The machine was not made.") }
+    }
+    if w.cloud.checked == 0 || w.cloud.problem.starts_with("Agent 37 does not") { w.cloud.problem = "" }
+    w.cloud.checked = at
+    w.cloud.look = false
+    w.touch("elastic")
+}
+
+/// An image that is there is used at once, also when a newer one will be built.
+priv fn World.found_image(mut w: World, did: Did) needs { Change } {
+    if did.status != 200 { return }
+    let t = std.json.decode<CloudTemplate>(did.text) catch { _ => return }
+    let .Some(revision) = t.revision else { return }
+    let e = w.elastic()
+    e.image = "$IMAGE_NAME@$revision"
+    e.proven = false
+    // The end of the description says what it was made from.
+    let about = t.description ?? ""
+    let words = about.split(" ")
+    e.print = words[words.len() - 1].clone()
+    e.built = now()
+    w.elastics.put(e)
+    w.touch("elastic")
+}
+
+priv fn World.build_step(mut w: World, build: str, did: Did, at: u64) needs { Change } {
+    let e = w.elastic()
+    if e.build != build { return }
+    if did.status == 404 {
+        e.build = ""
+        w.elastics.put(e)
+        return
+    }
+    let b = std.json.decode<CloudBuild>(did.text) ?? CloudBuild {}
+    if b.status == "succeeded" {
+        let revision: u64 = match b.template { .Some(t) => t.revision ?? 0, .None => 0 }
+        if revision == 0 { return }
+        e.before = e.image.clone()
+        e.image = "$IMAGE_NAME@$revision"
+        e.print = e.build_print.clone()
+        e.proven = false
+        e.image_note = ""
+    } else if b.status == "failed" {
+        let why = match b.error { .Some(x) => x.message.clone(), .None => "No reason was given." }
+        e.image_note = "The last image was not built. ${short(why, 300)}"
+    } else { return }
+    e.build = ""
+    e.built = at
+    w.elastics.put(e)
+    w.touch("elastic")
+}
+
+/// Millionths of a dollar as people write money.
+pub fn machine_money(micros: u64) -> str {
+    let cents = (micros + 5_000) / 10_000
+    if cents == 0 && micros > 0 { return "under $$0.01" }
+    let rest = cents % 100
+    "$$${cents / 100}.${if rest < 10 { "0$rest" } else { "$rest" }}"
+}

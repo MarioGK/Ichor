@@ -37,6 +37,11 @@ pub struct World {
     pub connections: store.Table<Connection>,
     pub skills: store.Table<Skill>,
     pub skill_files: store.Table<SkillFiles>,
+    pub machine_pools: store.Table<MachinePool>,
+    pub machines: store.Table<Machine>,
+    pub elastics: store.Table<Elastic>,
+    /// Agent 37, only while the brain runs.
+    pub cloud: Cloud = Cloud {},
 
     /// Item ids of each thread, in order.
     pub by_thread: Map<str, Vec<str>>,
@@ -125,10 +130,11 @@ pub struct Answer { pub text: str = "", pub error: str = "", pub at: u64 = 0 }
 /// What a function needs that changes something.
 pub bundle Change = { store.Db, std.sys.Clock, std.sys.Random }
 
-pub const COLLECTIONS: [str; 33] = [
+pub const COLLECTIONS: [str; 36] = [
     "users", "sessions", "hosts", "projects", "bots", "agents", "threads", "turns", "items", "files", "asks", "secrets",
     "routines", "missions", "tasks", "task_events", "playbooks", "reviews", "settings", "workspaces", "model_choices", "rooms", "activity", "notify",
     "push_keys", "push_devices", "hooks", "deliveries", "rules", "watches", "connections", "skills", "skill_files",
+    "machine_pools", "machines", "elastic",
 ]
 
 pub fn World.load() -> World needs { store.Db, std.sys.Stdio } fails { store.DbError } {
@@ -143,6 +149,7 @@ pub fn World.load() -> World needs { store.Db, std.sys.Stdio } fails { store.DbE
         activity: store.Table.load()?, notify: store.Table.load()?, push_keys: store.Table.load()?, push_devices: store.Table.load()?,
         hooks: store.Table.load()?, deliveries: store.Table.load()?, rules: store.Table.load()?, watches: store.Table.load()?,
         connections: store.Table.load()?, skills: store.Table.load()?, skill_files: store.Table.load()?,
+        machine_pools: store.Table.load()?, machines: store.Table.load()?, elastics: store.Table.load()?,
         by_thread: Map.new(), partial: Map.new(), dirty: Set.new(), orders: Map.new(), terminals: Map.new(), looks: Map.new(), seen: Map.new(),
         values: Map.new(), masks: [], zones: Map.new(),
         loads: Map.new(), heard: Map.new(),
@@ -274,8 +281,9 @@ pub fn World.setting(w: World) -> Settings { w.settings.rows.get_cloned("noe") ?
 /// drawn again, and `World.on_answer` runs. A page cannot send orders while it is drawn, so it does this:
 /// `data-init="@post('/look/...')"`.
 pub fn World.look(mut w: World, host: str, move place: wire.Place, move what: wire.Question, part: str) needs { std.sys.Clock, std.sys.Random } {
-    if host.is_empty() || !w.online(host) {
-        w.seen.insert(part.clone(), Answer { error: "The server with these files is not connected.", at: now() })
+    if host.is_empty() || !w.online(host) || !(w.host_ready(host) || what is .Park) {
+        let why = w.why_away(host, "The server with these files is not connected.")
+        w.seen.insert(part.clone(), Answer { error: why, at: now() })
         w.touch(part)
         return
     }

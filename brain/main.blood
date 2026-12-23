@@ -54,6 +54,7 @@ priv fn run() needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Clock, std
         client_secret: oauth.client_secret.clone(),
         terrascale: setting("NOE_TERRASCALE_URL", "http://127.0.0.1:8790"),
         age_key: setting("NOE_AGE_KEY_FILE", ""),
+        agent37: setting("NOE_AGENT37_URL", "http://127.0.0.1:8794"),
         accounts: setting("NOE_ACCOUNTS", ""), accounts_key: secret_file("NOE_ACCOUNTS_KEY_FILE"), door: setting("NOE_DOOR", ""),
         pool_base: std.num.parse_u64(setting("NOE_POOL_BASE", "21400")) ?? 21400,
         push: setting("NOE_PUSH_URL", "http://127.0.0.1:8792"),
@@ -83,6 +84,7 @@ priv fn run() needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Clock, std
         loaded.open_hooks(config.age_key)
         loaded.fill_search()
         loaded.count_costs()
+        loaded.open_elastic(config.age_key, config.web, setting("NOE_AGENT37_NAME", "noe"))
         loaded.know_servers(secret_file("NOE_SERVERS_FILE"))
         loaded.pools_on = !config.accounts.is_empty() && !config.accounts_key.is_empty()
         loaded.pool_base = config.pool_base
@@ -101,11 +103,13 @@ priv fn run() needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Clock, std
             defer tender.join_ok()
             let pusher = fork { send_pushes(world, config, stop) }
             let asker = fork { ask_github(world, stop, config.github) }
+            let elastic = fork { run_elastic(world, config, stop) }
             defer painter.join_ok()
             defer saver.join_ok()
             defer clock.join_ok()
             defer pusher.join_ok()
             defer asker.join_ok()
+            defer elastic.join_ok()
             // Calls to MCP servers wait for a network, so they have tasks of their own.
             let callers: Vec<std.tasks.Task<(), std.tasks.NoError>> = Vec.new_linear()
             for _ in 0..12 { callers.push_linear(fork { serve_connections(world, config, stop) }) }

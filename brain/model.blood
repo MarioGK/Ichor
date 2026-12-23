@@ -49,6 +49,8 @@ pub struct Host {
     pub kept: u64 = 0,
     /// Its agent can use the accounts of Noe.
     pub gate: bool = false,
+    /// The machine at Agent 37 that this is, see `elastic.blood`. Empty for an own server.
+    pub machine: str = "",
 }
 
 @derive(std.Json, store.Doc)

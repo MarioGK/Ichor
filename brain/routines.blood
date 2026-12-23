@@ -199,7 +199,7 @@ priv fn World.ask_checks(mut w: World) needs { Change } {
 }
 
 priv fn World.may_check(w: World, host: str) -> bool needs { std.sys.Clock } {
-    match w.hosts.find(host) { .Some(h) => h.role == .Workers && !h.paused && w.online(host), .None => false }
+    match w.hosts.find(host) { .Some(h) => h.role == .Workers && h.machine.is_empty() && !h.paused && w.online(host), .None => false }
 }
 
 /// The check of a routine has ended: starts the model, or writes down that there was nothing to do.

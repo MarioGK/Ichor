@@ -120,6 +120,9 @@ pub enum Question {
     /// all of it was there. Refused with `AT_WORK` while a turn works in the same folder.
     Keep { files: Vec<Note>, message: str },
     Push,
+    /// Saves everything in the folder at the server of its project, also what is not committed, so that this machine
+    /// can go. The next machine that gets the thread finds it there. The answer is the commit, or empty.
+    Park,
     /// Takes a commit back with a new commit.
     Revert { commit: str },
     /// Merges a branch into the current one. The answer is the new commit.

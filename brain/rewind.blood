@@ -195,7 +195,8 @@ priv fn World.fork_at(mut w: World, t: Thread, n: u64, draft: Option<Item>) -> s
     }
     let bot_files = w.place_of(t, t.branch) is .Bot { .. }
     let files = !bot_files && !t.host.is_empty()
-    let reachable = w.online(t.host) && w.can_fork(t.host)
+    // A machine that sleeps wakes up for the first turn and copies then.
+    let reachable = (w.online(t.host) || w.can_wake(t.host)) && w.can_fork(t.host)
     source.n = count
     let _ = w.threads.edit(id, { mut x =>
         x.source = source.clone()
@@ -224,14 +225,14 @@ pub fn World.fetch_files(mut w: World, thread: str) needs { Change } {
         return
     }
     // The answer comes from the server, and until then nobody asks again.
-    if !w.online(t.host) { return }
+    if !w.reachable(t.host) { return }
     w.seen.insert(part.clone(), Answer {})
     let from = w.place_of(old, if old.branch.is_empty() { "noe/${old.id}" } else { old.branch.clone() })
     w.look(t.host, w.place_of(t, "noe/$thread"), .Copy { from }, part)
 }
 
 /// A note of Noe between two turns. `kind` marks what the model forgets, see `World.memory_at`.
-priv fn World.tell_thread(mut w: World, thread: str, text: str) needs { Change } {
+pub fn World.tell_thread(mut w: World, thread: str, text: str) needs { Change } {
     w.add_item(Item { id: new_id("it"), thread: thread.clone(), turn: "note-${new_id("no")}", n: w.next_n(thread), author: .Noe, kind: .Notice, text: text.clone(), at: now() })
     w.touch("turns:$thread")
 }
@@ -302,7 +303,7 @@ pub fn World.is_homeless(w: World, thread: str) -> bool {
 
 /// Whether a person may send the thread to another server: only when its own one does not answer.
 pub fn World.may_move(w: World, t: Thread) -> bool needs { std.sys.Clock } {
-    !t.host.is_empty() && !t.turn.is_empty() && !w.online(t.host) && !(w.place_of(t, t.branch) is .Bot { .. })
+    !t.host.is_empty() && !t.turn.is_empty() && !w.online(t.host) && w.may_leave_machine(t.host) && !(w.place_of(t, t.branch) is .Bot { .. })
 }
 
 /// The thread goes on where there is room. Its files start again from what was pushed, and the model reads the

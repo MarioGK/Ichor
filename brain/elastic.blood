@@ -1,0 +1,803 @@
+/// Machines that Noe makes and removes itself, at Agent 37. This file decides what should happen and never waits for a
+/// network. `elastic_cloud.blood` carries it out, one step at a time, and `elastic_page.blood` shows it.
+///
+/// Every step is written down before it is done, and every step can be done twice. So a brain that stops at any moment
+/// goes on where it was:
+///
+///     New ─► Starting ─► Ready ─► Saving ─► Falling ─► Asleep ─► Leaving
+///                          ▲                              │
+///                          └────────── Waking ◄───────────┘
+///
+/// A sleeping machine costs only its disk and wakes in a second with everything it had, so machines sleep early and are
+/// deleted late. Before each sleep the work of its threads is saved in Git, and a machine with work that could not be
+/// saved is never deleted without a person.
+namespace brain
+
+@derive(Copy, std.Json, std.Eq, std.Show)
+pub enum MachineState { New, Starting, Ready, Saving, Falling, Asleep, Waking, Leaving }
+
+/// Money of one day, in millionths of a dollar.
+@derive(std.Json, std.Eq)
+pub struct MachineCost { pub day: str = "", pub micros: u64 = 0 }
+
+/// Machines of one kind, with their limits.
+@derive(std.Json, store.Doc)
+@store.Doc(name: "machine_pools")
+pub struct MachinePool {
+    pub id: str,
+    pub name: str = "",
+    pub on: bool = false,
+    /// So many are always awake, and never more than `most` exist.
+    pub least: u64 = 0,
+    pub most: u64 = 2,
+    pub cpu: u64 = 2,
+    pub memory: u64 = 4,
+    pub disk: u64 = 8,
+    /// Turns at the same time on one machine.
+    pub turns: u64 = 2,
+    /// Own servers take so many turns each before a machine starts. 0 lets them take all they can.
+    pub own: u64 = 4,
+    /// Minutes without work until a machine sleeps, and until it is deleted.
+    pub sleep: u64 = 5,
+    pub remove: u64 = 4320,
+    /// Limits in US cents.
+    pub day: u64 = 50,
+    pub month: u64 = 500,
+    /// Name of the secret with a token for Git on GitHub. Empty: only public projects can be cloned.
+    pub git: str = "",
+    /// Workspaces that may use it. `first` is the one with the empty id. None means all.
+    pub workspaces: Vec<str> = [],
+    pub spent: Vec<MachineCost> = [],
+    pub created: u64 = 0,
+}
+
+@derive(std.Json, store.Doc)
+@store.Doc(name: "machines")
+pub struct Machine {
+    pub id: str,
+    pub pool: str = "",
+    /// Its document in `hosts`.
+    pub host: str = "",
+    /// The id at Agent 37. Empty until they answered.
+    pub instance: str = "",
+    pub state: MachineState = MachineState.New,
+    pub since: u64 = 0,
+    /// What it was made from, and the image behind that.
+    pub template: str = "",
+    pub image: str = "",
+    pub cpu: u64 = 2,
+    pub memory: u64 = 4,
+    pub disk: u64 = 8,
+    /// When something ran here last.
+    pub used: u64 = 0,
+    /// Nothing ran since the work was saved last.
+    pub clean: bool = true,
+    /// What could not be saved, one line for each thread.
+    pub unsaved: Vec<str> = [],
+    /// A person wants it gone. `force` also gives up what could not be saved.
+    pub leave: bool = false,
+    pub force: bool = false,
+    pub micros: u64 = 0,
+    pub metered: u64 = 0,
+    pub note: str = "",
+    pub created: u64 = 0,
+}
+
+/// What all pools share. The only document has the id `noe`.
+@derive(std.Json, store.Doc)
+@store.Doc(name: "elastic")
+pub struct Elastic {
+    pub id: str,
+    /// The key of Agent 37, encrypted like the secrets.
+    pub key: str = "",
+    /// Marks the machines of this Noe in the list of Agent 37, so that it never touches others.
+    pub mark: str = "",
+    pub stopped: u64 = 0,
+    /// The image that new machines get, such as `noe-worker@3`, and the one before it.
+    pub image: str = "",
+    pub before: str = "",
+    /// A snapshot of an untouched machine with the image `ready_for`. New machines start from it in two seconds instead
+    /// of half a minute, when their disk is not smaller than `ready_disk`. `old_ready` still has to be deleted.
+    pub ready: str = "",
+    pub ready_for: str = "",
+    pub ready_disk: u64 = 0,
+    pub old_ready: Vec<str> = [],
+    /// What the image was made from, and whether a machine with it has connected.
+    pub print: str = "",
+    pub proven: bool = false,
+    /// A build that runs, what it is made from, and when the last one ended.
+    pub build: str = "",
+    pub build_print: str = "",
+    pub built: u64 = 0,
+    pub image_note: str = "",
+    pub versions: str = "",
+}
+
+/// What is only known while the brain runs.
+pub struct Cloud {
+    pub key: str = "",
+    pub began: u64 = 0,
+    pub balance: str = "",
+    /// Why no machine can start right now.
+    pub problem: str = "",
+    /// When the list of Agent 37 was compared last, and whether that should happen again soon.
+    pub checked: u64 = 0,
+    pub look: bool = true,
+    pub failures: u64 = 0,
+    pub next_try: u64 = 0,
+    pub grew: u64 = 0,
+    /// Machines whose step of this state is done, and when a step may be tried again.
+    pub told: Set<str> = Set.new(),
+    pub wait: Map<str, u64> = Map.new(),
+    /// Sleeping machines with files that somebody wants to see.
+    pub wanted: Set<str> = Set.new(),
+    /// Open questions about work to save, for each machine.
+    pub saving: Map<str, Vec<str>> = Map.new(),
+    /// Instances with the mark of this Noe that it does not know.
+    pub leftovers: Vec<str> = [],
+    /// Machines that were not in the list, to ask for one by one.
+    pub missing: Vec<str> = [],
+    /// How everything that Noe makes at Agent 37 is called. The journey takes another name, so that it finds its own.
+    pub name: str = "noe",
+    /// The files that an image is made from.
+    pub dockerfile: str = "",
+    pub boot: str = "",
+}
+
+priv const MACHINE_SECOND: u64 = 1000
+priv const MACHINE_MINUTE: u64 = 60_000
+/// A machine that did not connect in this time never will. Usually it takes a few seconds.
+priv const MACHINE_CONNECT_MS: u64 = 5 * MACHINE_MINUTE
+priv const MACHINE_SAVE_MS: u64 = 3 * MACHINE_MINUTE
+/// A turn that own servers could take waits so long for a machine.
+priv const MACHINE_PATIENCE_MS: u64 = MACHINE_MINUTE
+
+/// What the model hears on the next machine.
+priv const ON_ANOTHER_MACHINE: str = "The work goes on on another machine. The files are there as they were saved last, also what was not committed. Programs that you started and files that Git ignores, such as installed packages, are gone."
+
+/// Milliseconds in the month that Agent 37 counts with: 730 hours.
+priv const MACHINE_MONTH_MS: u64 = 2_628_000_000
+
+/// Prices for a month in millionths of a dollar.
+pub fn compute_price(cpu: u64, memory: u64) -> u64 { cpu * 800_000 + memory * 700_000 }
+pub fn disk_price(disk: u64) -> u64 { disk * 80_000 }
+
+pub fn World.elastic(w: World) -> Elastic { w.elastics.rows.get_cloned("noe") ?? Elastic { id: "noe" } }
+
+/// Reads the key and the files of the image. Runs at start, before anything listens.
+pub fn World.open_elastic(mut w: World, key_file: str, web: str, name: str) needs { Change, std.sys.Process, std.sys.Fs, std.sys.Stdio } {
+    let e = w.elastic()
+    if e.mark.is_empty() {
+        e.mark = "noe-${random_hex(8)}"
+        w.elastics.put(e.clone())
+    }
+    w.cloud.began = now()
+    w.cloud.name = name.clone()
+    w.cloud.dockerfile = std.sys.Fs.read_text("$web/worker/Dockerfile") ?? ""
+    w.cloud.boot = std.sys.Fs.read_text("$web/worker/boot.sh") ?? ""
+    if e.key.is_empty() { return }
+    match unseal(key_file, e.key) {
+        .Ok(key) => w.hold_cloud_key(key)
+        .Err(why) => std.sys.Stdio.eprintln("the key of Agent 37 cannot be read: $why")
+    }
+}
+
+/// Keeps the key in memory, and out of everything that is shown.
+pub fn World.hold_cloud_key(mut w: World, key: str) {
+    w.cloud.key = key.clone()
+    w.cloud.look = true
+    if !key.is_empty() { w.hold("elastic", "AGENT37_KEY", key) }
+}
+
+// --- Questions ---
+
+pub fn World.machine_of(w: World, host: str) -> Option<Machine> {
+    let h = w.hosts.find(host)?
+    if h.machine.is_empty() { return .None }
+    w.machines.rows.get_cloned(h.machine)
+}
+
+/// Whether a server can take a turn as far as this feature knows. Only a machine that is ready can.
+pub fn World.host_ready(w: World, host: str) -> bool {
+    let .Some(h) = w.hosts.find(host) else { return false }
+    if h.machine.is_empty() { return true }
+    match w.machines.find(h.machine) { .Some(m) => m.state == .Ready, .None => false }
+}
+
+/// Whether something can be asked of a server right now. A machine that saves its work takes nothing new, because a change
+/// after that would be lost.
+pub fn World.reachable(w: World, host: str) -> bool needs { std.sys.Clock } { w.online(host) && w.host_ready(host) }
+
+/// Whether a server is a machine that comes back when somebody needs it.
+pub fn World.can_wake(w: World, host: str) -> bool {
+    match w.machine_of(host) { .Some(m) => m.state != .Leaving && !m.leave, .None => false }
+}
+
+/// Whether a thread may leave its machine for another server: only when all its work is saved and the machine is stopped.
+pub fn World.may_leave_machine(w: World, host: str) -> bool {
+    match w.machine_of(host) { .Some(m) => m.state == .Asleep && m.clean && m.unsaved.is_empty() && w.elastic().stopped > 0, .None => true }
+}
+
+/// What to tell somebody who needs a server that does not answer. It also wakes a machine that sleeps.
+pub fn World.why_away(mut w: World, host: str, other: str) -> str {
+    let asleep = w.wake_for_look(host)
+    if asleep.is_empty() { other.clone() } else { asleep }
+}
+
+/// Turns that were given to a server and have not ended.
+pub fn World.turns_on(w: World, host: str) -> u64 {
+    let n: u64 = 0
+    w.threads.rows.for_each({ _, t => if t.host == host && !t.turn.is_empty() { n += 1 } })
+    n
+}
+
+/// Whether a turn runs on a server, or did when the machine fell asleep.
+pub fn World.runs_on(w: World, host: str) -> bool {
+    let runs = false
+    w.threads.rows.for_each({ _, t => if t.host == host && !t.turn.is_empty() && t.state != .Queued { runs = true } })
+    runs
+}
+
+/// Whether anything needs this server right now.
+priv fn World.host_busy(w: World, host: str) -> bool {
+    let busy = w.runs_on(host)
+    w.terminals.for_each({ _, t => if t.host == host { busy = true } })
+    w.looks.for_each({ _, l => if l.host == host && !l.part.starts_with("park:") { busy = true } })
+    busy
+}
+
+/// Whether a turn waits that can only run on this server.
+priv fn World.waits_for(w: World, host: str) -> bool {
+    // It could not take the turn, and would only cost money.
+    if w.is_full(host) { return false }
+    let waits = false
+    w.threads.rows.for_each({ _, t =>
+        if t.state == .Queued && !t.turn.is_empty() {
+            if t.host == host { waits = true } else if t.host.is_empty() && !t.task.is_empty() && w.mission_host(t) == .Some(host.clone()) { waits = true }
+        }
+    })
+    waits
+}
+
+priv fn machine_is_awake(s: MachineState) -> bool { s != .Asleep && s != .Leaving }
+
+priv fn World.awake_in(w: World, pool: str) -> u64 {
+    let n: u64 = 0
+    w.machines.rows.for_each({ _, m => if m.pool == pool && machine_is_awake(m.state) { n += 1 } })
+    n
+}
+
+pub fn World.spent_today(w: World, p: MachinePool, at: u64) -> u64 {
+    let today = w.date_in("UTC", at)
+    for s in p.spent { if s.day == today { return s.micros } }
+    0
+}
+pub fn World.spent_month(w: World, p: MachinePool, at: u64) -> u64 {
+    let today = w.date_in("UTC", at)
+    // The day is written as 2026-12-23.
+    let cut = std.text.rfind(today, "-") ?? today.len()
+    let month: view str = today[0..cut]
+    let sum: u64 = 0
+    for s in p.spent { if s.day.starts_with(month) { sum += s.micros } }
+    sum
+}
+
+/// Whether the limit of money is used up.
+pub fn World.over_limit(w: World, p: MachinePool, at: u64) -> bool {
+    w.spent_today(p, at) >= p.day * 10_000 || w.spent_month(p, at) >= p.month * 10_000
+}
+
+/// The pool that may take a thread. The own home of a bot is never on such a machine.
+priv fn World.machine_pool_for(w: World, t: Thread) -> Option<MachinePool> {
+    if t.agent.is_empty() && !t.bot.is_empty() { return .None }
+    let place = workspace_key(t.workspace)
+    let found: Option<MachinePool> = .None
+    w.machine_pools.rows.for_each({ _, p => if found.is_none() && p.on && (p.workspaces.is_empty() || p.workspaces.contains(place)) { found = .Some(p.clone()) } })
+    found
+}
+
+/// Whether a machine can run the turns of a thread, with the accounts that its workspace has in Noe.
+priv fn World.machine_can(w: World, h: Host, t: Thread) -> bool { w.offers_provider(h, t.workspace, t.provider) }
+
+/// Machines are there, and none of them can run this thread. More of them would not help.
+priv fn World.nobody_can(w: World, pool: str, t: Thread) -> bool {
+    let ready: u64 = 0
+    let good: u64 = 0
+    w.machines.rows.for_each({ _, m =>
+        if m.pool == pool && m.state == .Ready {
+            ready += 1
+            if w.hosts.find(m.host) is .Some(h) { if w.machine_can(h, t) { good += 1 } }
+        }
+    })
+    ready > 0 && good == 0
+}
+
+/// Where a new thread goes, after `pick_host` has found the best own server or none. Own servers come first. Among the
+/// machines the fullest one that has room, so that the others can sleep.
+pub fn World.or_machine(w: World, t: Thread, own: str) -> Option<str> needs { std.sys.Clock } {
+    let own_answer: Option<str> = if own.is_empty() { .None } else { .Some(own.clone()) }
+    let .Some(p) = w.machine_pool_for(t) else { return own_answer }
+    if !own.is_empty() && (p.own == 0 || w.turns_on(own) < p.own) { return own_answer }
+    let best = ""
+    let most: u64 = 0
+    w.machines.rows.for_each({ _, m =>
+        if m.pool == p.id && m.state == .Ready && !m.leave && w.online(m.host) {
+            if w.hosts.find(m.host) is .Some(h) {
+                let n = w.turns_on(m.host)
+                if !h.paused && !w.is_full(m.host) && w.machine_can(h, t) && n < p.turns && (best.is_empty() || n > most) {
+                    best = m.host.clone()
+                    most = n
+                }
+            }
+        }
+    })
+    let at = now()
+    let stopped = w.elastic().stopped > 0
+    if !best.is_empty() && !stopped && !w.over_limit(p, at) { return .Some(best) }
+    if own.is_empty() { return .None }
+    // The own servers have enough to do. A machine that is about to come is worth a short wait.
+    let queued = match w.turns.find(t.turn) { .Some(x) => x.queued, .None => 0 }
+    if !stopped && queued + MACHINE_PATIENCE_MS > at && w.can_grow(p, at) && !w.nobody_can(p.id, t) { return .None }
+    own_answer
+}
+
+/// Whether one more machine can be awake soon.
+priv fn World.can_grow(w: World, p: MachinePool, at: u64) -> bool {
+    if w.cloud.key.is_empty() || w.cloud.checked == 0 || w.over_limit(p, at) { return false }
+    let coming = false
+    w.machines.rows.for_each({ _, m => if m.pool == p.id && (m.state == .New || m.state == .Starting || m.state == .Waking || m.state == .Asleep) { coming = true } })
+    coming || (w.awake_in(p.id) < p.most && at >= w.cloud.next_try && !w.elastic().image.is_empty())
+}
+
+// --- Changes ---
+
+pub fn World.set_machine(mut w: World, id: str, state: MachineState) needs { Change } {
+    let at = now()
+    w.meter_machine(id, at)
+    let threads = false
+    if w.machines.rows.get_cloned(id) is .Some(m) { w.threads.rows.for_each({ _, t => if t.host == m.host { threads = true } }) }
+    let _ = w.machines.edit(id, { mut m =>
+        m.state = state
+        m.since = at
+        if state == .Ready {
+            m.used = at
+            // A person can change a file on it faster than the clock looks.
+            if threads { m.clean = false }
+        }
+    })
+    let _ = w.cloud.told.remove(id)
+    let _ = w.cloud.wait.remove(id)
+    if state == .Waking || state == .Ready { let _ = w.cloud.wanted.remove(id) }
+    // Nobody hears a machine that sleeps, and `online` must not think so for its last 40 seconds.
+    if state == .Asleep || state == .Falling || state == .Waking || state == .Leaving {
+        if w.machines.find(id) is .Some(m) { let _ = w.heard.remove(m.host) }
+    }
+    w.touch("elastic")
+    w.touch("fleet")
+}
+
+/// Takes a server off the list. Its token is worth nothing from here on.
+pub fn World.drop_host(mut w: World, id: str) needs { Change } {
+    w.hosts.drop(id)
+    // Nothing more goes there, not even what already waits.
+    let _ = w.orders.remove(id)
+    let _ = w.heard.remove(id)
+    let _ = w.loads.remove(id)
+}
+
+priv fn World.new_machine(mut w: World, p: MachinePool) needs { Change } {
+    let at = now()
+    let id = new_id("ma")
+    let host = new_id("ho")
+    let e = w.elastic()
+    let template = if !e.ready.is_empty() && e.ready_for == e.image && p.disk >= e.ready_disk { e.ready.clone() } else { e.image.clone() }
+    let tail: view str = id[id.len() - 4..id.len()]
+    // The real token comes when the machine exists. Until then nobody knows this one.
+    w.hosts.put(Host { id: host.clone(), name: "Agent 37 $tail", role: .Workers, token: sha256(random_hex(24)), limit: p.turns, machine: id.clone() })
+    w.machines.put(Machine {
+        id, pool: p.id.clone(), host, since: at, template, image: e.image.clone(), cpu: p.cpu, memory: p.memory, disk: p.disk, used: at, metered: at, created: at,
+    })
+    w.touch("elastic")
+    w.touch("fleet")
+}
+
+/// Forgets a machine that does not exist any more. Its threads are free to go on somewhere else.
+pub fn World.machine_gone(mut w: World, id: str, why: str) needs { Change } {
+    let at = now()
+    w.meter_machine(id, at)
+    let .Some(m) = w.machines.rows.get_cloned(id) else { return }
+    let threads: Vec<Thread> = []
+    w.threads.rows.for_each({ _, t => if t.host == m.host { threads.push(t.clone()) } })
+    for t in threads {
+        // The command that prepares a project has to run again. A check that shares the folder needs the name.
+        let shared = false
+        w.threads.rows.for_each({ _, x => if x.folder == t.id { shared = true } })
+        let known = w.last_n(t.id) > 0
+        // The next model gets the conversation as text, see `World.recall_for`.
+        let _ = w.threads.edit(t.id, { mut x =>
+            x.host = ""
+            x.session = ""
+            x.source = Source {}
+            x.copy_from = ""
+            x.epoch += 1
+            x.context = 0
+            if known { x.aside = if x.aside.is_empty() { ON_ANOTHER_MACHINE } else { "${x.aside}\n$ON_ANOTHER_MACHINE" } }
+            if !shared && x.branch == "noe/${x.id}" { x.branch = "" }
+        })
+        let _ = w.seen.remove("setup:${t.id}")
+        let _ = w.seen.remove("copy:${t.id}")
+        if known && !t.settled { w.tell_thread(t.id, "The machine of this thread is gone. The next message goes on somewhere else, with the files as they were saved last. The model reads the conversation above first.") }
+    }
+    let terminals: Vec<str> = []
+    w.terminals.for_each({ key, t => if t.host == m.host { terminals.push(key.clone()) } })
+    for t in terminals { let _ = w.terminals.remove(t) }
+    let looks: Vec<str> = []
+    w.looks.for_each({ key, l => if l.host == m.host { looks.push(key.clone()) } })
+    for l in looks { let _ = w.looks.remove(l) }
+    w.drop_host(m.host)
+    w.machines.drop(id)
+    let _ = w.cloud.told.remove(id)
+    let _ = w.cloud.wait.remove(id)
+    let _ = w.cloud.saving.remove(id)
+    for t in threads {
+        let .Some(turn) = w.turns.rows.get_cloned(t.turn) else { continue }
+        if turn.state == .Sent || turn.state == .Running { w.end_turn(turn.id, wire.End { result: .Failed, error: "$why Write a message to continue on another one." }) }
+        w.touch("head:${t.id}")
+    }
+    w.touch("elastic")
+    w.touch("fleet")
+    w.touch("side")
+}
+
+/// A step that did not work. It says so on the page, and the next machine waits longer each time.
+pub fn World.cloud_failed(mut w: World, why: str) needs { std.sys.Clock } {
+    w.cloud.failures = std.num.min(w.cloud.failures + 1, 7)
+    let pause = 10 * MACHINE_SECOND
+    for _ in 1..w.cloud.failures { pause *= 2 }
+    w.cloud.next_try = now() + pause
+    w.cloud.problem = short(why, 400)
+    w.touch("elastic")
+}
+
+/// A machine that should be there and is not. One without work goes away, one with work waits for a person.
+priv fn World.machine_failed(mut w: World, m: Machine, why: str) needs { Change } {
+    w.cloud_failed(why)
+    let e = w.elastic()
+    if !e.proven && !e.before.is_empty() && m.image == e.image && w.cloud.failures >= 2 {
+        // The new image may be the reason.
+        let bad = e.image.clone()
+        e.image = e.before.clone()
+        e.before = ""
+        e.proven = true
+        e.image_note = "Machines with $bad did not connect. New ones use ${e.image} again."
+        w.elastics.put(e)
+    }
+    if m.clean && m.unsaved.is_empty() {
+        w.set_machine(m.id, .Leaving)
+        return
+    }
+    let _ = w.machines.edit(m.id, { mut x =>
+        x.note = why.clone()
+        x.leave = false
+    })
+    w.set_machine(m.id, .Falling)
+}
+
+// --- Money ---
+
+priv fn World.meter_machine(mut w: World, id: str, at: u64) needs { Change } {
+    let .Some(m) = w.machines.rows.get_cloned(id) else { return }
+    if at <= m.metered { return }
+    // Agent 37 counts from the moment when it runs.
+    let price = if m.instance.is_empty() { 0 } else if m.state == .Asleep { disk_price(m.disk) } else { compute_price(m.cpu, m.memory) + disk_price(m.disk) }
+    let cost = price * std.num.min(at - m.metered, MACHINE_MONTH_MS) / MACHINE_MONTH_MS
+    let _ = w.machines.edit(id, { mut x =>
+        x.micros += cost
+        x.metered = at
+    })
+    if cost == 0 { return }
+    let today = w.date_in("UTC", at)
+    let _ = w.machine_pools.edit(m.pool, { mut p =>
+        let found = false
+        for s in mut p.spent { if s.day == today { s.micros += cost; found = true } }
+        if !found { p.spent.push(MachineCost { day: today.clone(), micros: cost }) }
+        while p.spent.len() > 62 { let _ = try p.spent.remove(0) }
+    })
+}
+
+// --- The clock ---
+
+/// Runs every second.
+pub fn World.tick_elastic(mut w: World) needs { Change } {
+    if w.machines.len() == 0 && w.machine_pools.len() == 0 { return }
+    let at = now()
+    for m in w.machines.rows.values() {
+        // A write for each machine and minute is enough. A sleeping one costs almost nothing.
+        if at > m.metered + (if m.state == .Asleep { 60 * MACHINE_MINUTE } else { MACHINE_MINUTE }) { w.meter_machine(m.id, at) }
+        w.step_machine(m, at)
+    }
+    if w.elastic().stopped > 0 || w.cloud.key.is_empty() || w.cloud.checked == 0 { return }
+    // One step, then a look at what it changed.
+    if at < w.cloud.grew + 3 * MACHINE_SECOND { return }
+    for p in w.machine_pools.rows.values() {
+        if p.on && w.grow(p, at) {
+            w.cloud.grew = at
+            return
+        }
+    }
+}
+
+priv fn World.step_machine(mut w: World, m: Machine, at: u64) needs { Change } {
+    let e = w.elastic()
+    let limit = match w.machine_pools.find(m.pool) { .Some(p) => w.over_limit(p, at), .None => true }
+    let hold = e.stopped > 0 || limit
+    // A turn that does not end must not keep the stop button from working. It goes on when the machine wakes.
+    if e.stopped > 0 && at > e.stopped + MACHINE_MINUTE && (m.state == .Ready || m.state == .Starting || m.state == .Waking) && !m.leave {
+        w.set_machine(m.id, .Falling)
+        return
+    }
+    match m.state {
+        .New | .Falling | .Leaving => {}
+        .Starting | .Waking => {
+            if w.online(m.host) {
+                w.cloud.failures = 0
+                w.cloud.problem = ""
+                if !e.proven && m.image == e.image {
+                    e.proven = true
+                    w.elastics.put(e)
+                }
+                let _ = w.machines.edit(m.id, { mut x => x.note = "" })
+                w.set_machine(m.id, .Ready)
+                w.dispatch()
+                return
+            }
+            if m.state == .Waking && at > m.since + 2 * MACHINE_MINUTE {
+                // A new start file with a new token also helps when the disk came back without the memory.
+                w.set_machine(m.id, .Starting)
+            } else if m.state == .Starting && at > m.since + MACHINE_CONNECT_MS {
+                w.machine_failed(m, "A machine started and its agent did not connect.")
+            }
+        }
+        .Ready => w.step_ready(m, at, hold)
+        .Saving => {
+            if (w.waits_for(m.host) || w.host_busy(m.host)) && !hold && !m.leave {
+                let _ = w.cloud.saving.remove(m.id)
+                w.set_machine(m.id, .Ready)
+                w.dispatch()
+            } else if at > m.since + MACHINE_SAVE_MS {
+                w.saved_machine(m.id, ["The machine did not answer in time."])
+            } else if !w.cloud.saving.contains(m.id) {
+                // The brain started again in the middle of it.
+                w.set_machine(m.id, .Ready)
+            }
+        }
+        .Asleep => {
+            let safe = m.clean && m.unsaved.is_empty()
+            if m.leave {
+                if safe || m.force { w.set_machine(m.id, .Leaving) } else if m.clean { w.keep_machine(m.id) } else { w.set_machine(m.id, .Waking) }
+                return
+            }
+            let idle = match w.machine_pools.find(m.pool) { .Some(p) => at > m.used + p.remove * MACHINE_MINUTE, .None => true }
+            // A turn can be in the middle when the stop button or a brain that was away made the machine sleep.
+            if !hold && (w.cloud.wanted.contains(m.id) || w.waits_for(m.host) || w.runs_on(m.host)) {
+                w.set_machine(m.id, .Waking)
+            } else if safe && idle {
+                w.set_machine(m.id, .Leaving)
+            } else if idle && !hold && !m.clean && m.note.is_empty() {
+                // It fell asleep without the brain. Its work is saved first, and then it may go.
+                w.set_machine(m.id, .Waking)
+            }
+        }
+    }
+}
+
+priv fn World.step_ready(mut w: World, m: Machine, at: u64, hold: bool) needs { Change } {
+    let heard = std.num.max(std.num.max(w.heard.get_cloned(m.host) ?? 0, w.cloud.began), m.since)
+    if at > heard + 90 * MACHINE_SECOND {
+        // It may sleep, because nobody asked for it while the brain was away.
+        w.cloud.look = true
+        w.set_machine(m.id, .Waking)
+        return
+    }
+    if w.host_busy(m.host) {
+        if m.clean || at > m.used + MACHINE_MINUTE {
+            let _ = w.machines.edit(m.id, { mut x =>
+                x.used = at
+                x.clean = false
+            })
+        }
+        return
+    }
+    if w.waits_for(m.host) && !hold && !m.leave { return }
+    if !w.online(m.host) { return }
+    if w.is_full(m.host) && m.note.is_empty() { let _ = w.machines.edit(m.id, { mut x => x.note = "Its disk is almost full, so it takes no new work." }) }
+    let .Some(p) = w.machine_pools.rows.get_cloned(m.pool) else { return }
+    let ready: u64 = 0
+    w.machines.rows.for_each({ _, x => if x.pool == p.id && x.state == .Ready { ready += 1 } })
+    if m.leave || hold || (at > m.used + p.sleep * MACHINE_MINUTE && ready > p.least) { w.save_machine(m) }
+}
+
+/// Asks the agent to bring the work of each thread to the server of its project. Sleep follows when all answered.
+priv fn World.save_machine(mut w: World, m: Machine) needs { Change } {
+    let threads: Vec<Thread> = []
+    w.threads.rows.for_each({ _, t => if t.host == m.host { threads.push(t.clone()) } })
+    w.set_machine(m.id, .Saving)
+    let parts: Vec<str> = []
+    for t in threads {
+        let folder = if t.folder.is_empty() { t.id.clone() } else { t.folder.clone() }
+        let part = "park:${m.id}:$folder"
+        if parts.contains(part) { continue }
+        let place = w.place_of(t, if t.branch.is_empty() { "noe/${t.id}" } else { t.branch.clone() })
+        parts.push(part.clone())
+        w.look(m.host, place, .Park, part)
+    }
+    if parts.is_empty() {
+        w.saved_machine(m.id, [])
+        return
+    }
+    w.cloud.saving.insert(m.id.clone(), move parts)
+}
+
+/// The answer for one folder.
+pub fn World.parked(mut w: World, part: str, answer: Answer) needs { Change } {
+    let _ = w.seen.remove(part)
+    let words = part.split(":")
+    if words.len() != 3 { return }
+    let id = words[1].clone()
+    let .Some(open) = w.cloud.saving.remove(id) else { return }
+    let left: Vec<str> = []
+    for p in open { if p != part { left.push(p.clone()) } }
+    if !answer.error.is_empty() {
+        let title = match w.threads.find(words[2]) { .Some(t) => t.title.clone(), .None => "A shared folder" }
+        let line = "$title: ${short(answer.error, 300)}"
+        // `!` marks what failed until the last answer is there.
+        left.push("!$line")
+    }
+    for p in left {
+        if !p.starts_with("!") {
+            w.cloud.saving.insert(id, move left)
+            return
+        }
+    }
+    let unsaved: Vec<str> = []
+    for p in left { unsaved.push(p[1..p.len()].clone()) }
+    w.saved_machine(id, unsaved)
+}
+
+priv fn World.saved_machine(mut w: World, id: str, given: Vec<str>) needs { Change } {
+    let _ = w.cloud.saving.remove(id)
+    let unsaved = given.clone()
+    if w.machines.rows.get_cloned(id) is .Some(x) {
+        // What people attach is outside of Git, and the brain keeps no files.
+        let files: u64 = 0
+        w.files.rows.for_each({ _, f => if f.host == x.host && f.ready { files += 1 } })
+        if files > 0 { unsaved.push(if files == 1 { "1 attached file is only here." } else { "$files attached files are only here." }) }
+    }
+    let _ = w.machines.edit(id, { mut m =>
+        m.clean = true
+        m.unsaved = unsaved.clone()
+    })
+    let .Some(m) = w.machines.rows.get_cloned(id) else { return }
+    if m.leave && (unsaved.is_empty() || m.force) {
+        w.set_machine(id, .Leaving)
+        return
+    }
+    if m.leave { w.keep_machine(id) }
+    w.set_machine(id, .Falling)
+}
+
+/// Somebody wanted to delete it, and there is work in it that is nowhere else.
+priv fn World.keep_machine(mut w: World, id: str) needs { Change } {
+    let _ = w.machines.edit(id, { mut m =>
+        m.leave = false
+        m.note = "It was not deleted, because it has work that is nowhere else."
+    })
+    w.touch("elastic")
+}
+
+/// Wakes or makes one machine when turns wait and those that are coming will not be enough. Returns whether it did.
+priv fn World.grow(mut w: World, p: MachinePool, at: u64) -> bool needs { Change } {
+    if w.over_limit(p, at) { return false }
+    let queued: Vec<Thread> = []
+    w.threads.rows.for_each({ _, t => if t.state == .Queued && !t.turn.is_empty() && t.host.is_empty() { queued.push(t.clone()) } })
+    let need: u64 = 0
+    let locked: Option<wire.Provider> = .None
+    for t in queued {
+        let .Some(turn) = w.turns.find(t.turn) else { continue }
+        // Most turns find a place at once. Only one that still waits after two seconds needs a machine.
+        if turn.not_before > at || turn.queued + 2 * MACHINE_SECOND > at { continue }
+        let mine = match w.machine_pool_for(t) { .Some(x) => x.id == p.id, .None => false }
+        if !mine || w.mission_host(t).is_some() || w.pick_host(t).is_some() { continue }
+        if w.nobody_can(p.id, t) { locked = .Some(t.provider) } else { need += 1 }
+    }
+    if locked is .Some(provider) {
+        let why = "Turns wait for ${name_of(provider)}, and their workspace has no account for it. Add one in Settings, Accounts."
+        if w.cloud.problem != why {
+            w.cloud.problem = why
+            w.touch("elastic")
+        }
+    }
+    let coming: u64 = 0
+    let warm: u64 = 0
+    let asleep = ""
+    let newest: u64 = 0
+    for m in w.machines.rows.values() {
+        if m.pool != p.id || m.leave { continue }
+        match m.state {
+            .New | .Starting | .Waking => {
+                coming += p.turns
+                warm += 1
+            }
+            .Ready => {
+                let n = w.turns_on(m.host)
+                if n < p.turns { coming += p.turns - n }
+                warm += 1
+            }
+            // The one that worked last still has the newest clones.
+            .Asleep => if asleep.is_empty() || m.used > newest {
+                asleep = m.id.clone()
+                newest = m.used
+            }
+            _ => {}
+        }
+    }
+    if need <= coming && warm >= p.least { return false }
+    if !asleep.is_empty() {
+        w.set_machine(asleep, .Waking)
+        return true
+    }
+    if w.awake_in(p.id) >= p.most || at < w.cloud.next_try || w.elastic().image.is_empty() { return false }
+    w.new_machine(p)
+    true
+}
+
+/// Somebody looks at files on a machine that sleeps. Returns what to tell them, or nothing for other servers.
+pub fn World.wake_for_look(mut w: World, host: str) -> str {
+    let .Some(m) = w.machine_of(host) else { return "" }
+    if m.state == .Leaving { return "" }
+    if w.elastic().stopped > 0 { return "The machine with these files is stopped. Start the machines again in Settings, Agent 37." }
+    if m.state != .Asleep && m.state != .Falling && m.state != .Saving { return "The machine with these files is starting. Try again in a few seconds." }
+    let _ = w.cloud.wanted.insert(m.id.clone())
+    "The machine with these files was asleep and wakes up now. Try again in a few seconds."
+}
+
+// --- By hand ---
+
+/// Puts an idle machine to sleep now.
+pub fn World.save_now(mut w: World, id: str) needs { Change } {
+    if w.machines.rows.get_cloned(id) is .Some(m) { w.save_machine(m) }
+}
+
+/// Deletes a machine after its work is saved. With `force` also when it cannot be saved.
+pub fn World.let_go(mut w: World, id: str, force: bool) needs { Change } {
+    let .Some(m) = w.machines.rows.get_cloned(id) else { return }
+    let _ = w.machines.edit(id, { mut x =>
+        x.leave = true
+        x.force = force
+        x.note = ""
+    })
+    for t in w.threads.rows.values() { if t.host == m.host && !t.turn.is_empty() && t.state != .Queued { w.stop(t.id) } }
+    // Nothing ran on one that never connected.
+    if force || m.state == .New || (m.clean && m.unsaved.is_empty() && m.state != .Ready && m.state != .Saving) { w.set_machine(id, .Leaving) }
+    w.touch("elastic")
+}
+
+/// A person wants a machine now. Returns why that is not possible, or nothing.
+pub fn World.start_by_hand(mut w: World, p: MachinePool) -> str needs { Change } {
+    let at = now()
+    let e = w.elastic()
+    if e.stopped > 0 { return "Everything is stopped. Start it again first." }
+    if !p.on { return "These machines are off. Switch them on first." }
+    if w.over_limit(p, at) { return "The limit of money for ${p.name} is reached." }
+    if w.awake_in(p.id) >= p.most { return "There are already as many machines as ${p.name} may have." }
+    for m in w.machines.rows.values() {
+        if m.pool == p.id && m.state == .Asleep && !m.leave {
+            w.set_machine(m.id, .Waking)
+            return ""
+        }
+    }
+    if e.image.is_empty() { return "The image is not ready yet. This takes about five minutes the first time." }
+    w.cloud.next_try = 0
+    w.new_machine(p)
+    ""
+}

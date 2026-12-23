@@ -14,6 +14,8 @@ pub struct Config {
     /// Where the brain reaches TerraScale, and where the browser does.
     pub terrascale: str = "http://127.0.0.1:8790",
     pub terrascale_public: str = "https://terrascale.tech",
+    /// Where the brain reaches Agent 37, see `deploy/agent37.caddy`.
+    pub agent37: str = "http://127.0.0.1:8794",
     /// Where the brain reaches the push services of the browsers. See `push.blood`.
     pub push: str = "http://127.0.0.1:8792",
     /// All styles in one file, and the version of the files of the page. See `assets.blood`.

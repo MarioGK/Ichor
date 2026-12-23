@@ -56,25 +56,32 @@ priv const KEYS: [str; 6] = [
     "-----BEGIN [A-Z ]*PRIVATE KEY",
 ]
 
-/// Commits everything in a folder, except files with a key in them and those in `bad`. `commit` is empty when nothing was
-/// left.
-pub fn commit_all(setup: Setup, folder: str, message: str, bad: Vec<str> = []) -> Made needs { std.sys.Process } fails { Refused } {
-    let _ = git(setup, folder, ["add", "-A"])?
-    let staged = zero_list(git(setup, folder, ["diff", "--cached", "--name-only", "--no-renames", "-z"])?)
-    if staged.is_empty() { return Made {} }
+/// Files in an index with a key or token inside. `index` is another index file, or empty.
+pub fn files_with_key(setup: Setup, folder: str, index: str) -> Vec<str> needs { std.sys.Process } fails { Refused } {
     let search: Vec<str> = ["grep", "--cached", "-l", "-z", "-I", "-E"]
     for k in KEYS {
         search.push("-e")
         search.push(k.clone())
     }
     // Exit code 1 means that nothing was found. Everything else must not pass as clean.
-    let found = git_raw(setup, folder, search, "")?
-    if !(found.status is .Code { code: 0 }) && !(found.status is .Code { code: 1 }) {
-        let _ = git(setup, folder, ["reset", "-q"])?
-        fail Refused { text: "The files could not be checked for keys: ${found.stderr.trim()}" }
+    let found = git_raw(setup, folder, search, index)?
+    if !(found.status is .Code { code: 0 }) && !(found.status is .Code { code: 1 }) { fail Refused { text: "The files could not be checked for keys: ${found.stderr.trim()}" } }
+    zero_list(found.stdout)
+}
+
+/// Commits everything in a folder, except files with a key in them and those in `bad`. `commit` is empty when nothing was
+/// left.
+pub fn commit_all(setup: Setup, folder: str, message: str, bad: Vec<str> = []) -> Made needs { std.sys.Process } fails { Refused } {
+    let _ = git(setup, folder, ["add", "-A"])?
+    let staged = zero_list(git(setup, folder, ["diff", "--cached", "--name-only", "--no-renames", "-z"])?)
+    if staged.is_empty() { return Made {} }
+    let with_key = files_with_key(setup, folder, "") catch {
+        e => {
+            let _ = git(setup, folder, ["reset", "-q"])?
+            fail e
+        }
     }
     let made = Made {}
-    let with_key = zero_list(found.stdout)
     for f in staged {
         if with_key.contains(f) || bad.contains(f) { made.held.push(f.clone()) } else { made.files.push(f.clone()) }
     }

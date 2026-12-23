@@ -6,7 +6,8 @@ priv const OUTPUT_LIMIT: u64 = 200_000
 priv const HITS: u64 = 200
 
 pub fn answer(setup: Setup, stopping: std.sync.Atomic<bool>, place: wire.Place, what: wire.Question) -> str needs { http.Client, std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Env } fails { Refused } {
-    // These two need no folder.
+    // These need no folder, or must not make one.
+    if what is .Park { return park(setup, place)? }
     if what is .Tools { call } { return local_tools(setup, call)? }
     if what is .Skill { url, branch, folder } && !url.is_empty() { return fetch_skill(setup, url, branch, folder)? }
     if what is .Models { keys, sign_in } && place is .Login { provider } { return std.json.encode(account_models(setup, provider, keys, sign_in)?) }

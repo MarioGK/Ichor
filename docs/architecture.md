@@ -188,6 +188,13 @@ A turn in a project or an own folder lists the files that it made or changed: th
 The brain keeps MCP servers and skills once for a workspace. Each turn gets the ones that apply to it, for every
 provider and on every worker. See [tools-and-skills.md](tools-and-skills.md).
 
+## Machines at Agent 37
+
+`elastic.blood` keeps a document for each machine and moves it from one state to the next. Each step is written down
+first and can be done twice, so a restart of the brain at any moment is harmless. A task beside the World does the steps
+one by one. At the start and every three minutes it compares the list of Agent 37 with these documents, and only looks at
+machines with the mark of this Noe. See [install/agent37.md](../install/agent37.md).
+
 ## Memory reviews
 
 A tidy-up is a conversation of the bot on its own branch `tidy/<date>`, without Noe's tools. After its turn the brain asks for the changes since the branch began and keeps them as a review. Each file can be accepted, edited or rejected. When every file is decided, the branch is merged into the one of the bot. Undo is a revert commit. Rejecting puts the file back as it was when the branch began, so what the bot has written since then stays.
@@ -277,6 +284,7 @@ Every address needs a session, the token of a server or the token of a running t
 
 ```text
 browser ── HTTPS ── Caddy ── HTTP on this machine ── noe-brain ── HTTP on this machine ── Caddy ── HTTPS ── TerraScale
+noe-brain ── HTTP on this machine ── Caddy ── HTTPS ── Agent 37
 service worker ── the same way, to ask what a push is about
 browser's push service ── HTTPS ── Caddy ── HTTP on this machine ── noe-brain, to wake a browser
 noe-brain ── HTTP on this machine ── Caddy ── HTTPS ── GitHub

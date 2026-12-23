@@ -38,7 +38,7 @@ priv fn World.welcome(mut w: World, q: Req) -> Result<Welcome, str> needs { Chan
         wanted = t
     }
     let .Some(host) = w.host_for_files(wanted, thread) else { return .Err("No server can take files right now. Look at Servers.") }
-    if !w.online(host) { return .Err("The server of this thread is not connected. Try again when it is back.") }
+    if !w.reachable(host) { return .Err(w.why_away(host, "The server of this thread is not connected. Try again when it is back.")) }
     // The folder of the thread will be where its files are.
     if w.threads.has(thread) { let _ = w.threads.edit(thread, { mut t => if t.host.is_empty() { t.host = host.clone() } }) }
     let out = Welcome { thread: thread.clone() }
@@ -66,7 +66,7 @@ priv fn World.host_for_files(w: World, t: Thread, thread: str) -> Option<str> ne
     if !t.host.is_empty() { return .Some(t.host.clone()) }
     if w.pick_host(t) is .Some(h) { return .Some(h) }
     let role: wire.Role = if t.agent.is_empty() && !t.bot.is_empty() { .Bots } else { .Workers }
-    for h in w.hosts.rows.values() { if h.role == role && w.online(h.id) { return .Some(h.id.clone()) } }
+    for h in w.hosts.rows.values() { if h.role == role && w.reachable(h.id) { return .Some(h.id.clone()) } }
     .None
 }
 

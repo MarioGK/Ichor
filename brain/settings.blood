@@ -5,7 +5,7 @@ namespace brain
 pub fn settings_tabs(mut h: http.HtmlBuf, tab: str) {
     kit.div(mut h, "settings-nav")
     kit.tabs(mut h, "settings", [
-        ("General", "/settings"), ("Accounts", "/settings/accounts"), ("Workspaces", "/settings/workspaces"), ("People", "/settings/people"), ("Servers", "/settings/servers"), ("Models", "/settings/models"),
+        ("General", "/settings"), ("Accounts", "/settings/accounts"), ("Workspaces", "/settings/workspaces"), ("People", "/settings/people"), ("Servers", "/settings/servers"), ("Agent 37", "/settings/elastic"), ("Models", "/settings/models"),
         ("Tools", "/settings/tools"), ("Skills", "/settings/skills"),
         ("Threads", "/settings/threads"), ("Files", "/settings/files"), ("Routines", "/settings/routines"), ("Events", "/settings/events"), ("Memory reviews", "/settings/reviews"), ("Secrets", "/settings/secrets"),
         ("Notifications", "/settings/notifications"), ("Usage", "/settings/usage"),
@@ -28,6 +28,7 @@ pub fn in_settings(q: Req) -> bool {
 }
 
 pub fn World.settings_page(w: World, q: Req) -> Option<Page> needs { std.sys.Clock } {
+    if q.at(1) == "elastic" { return .Some(w.elastic_page(q)) }
     if q.at(1) == "models" { return .Some(w.models_page(q)) }
     let tab = match q.at(1) { "" => "General", "people" => "People", "usage" => "Usage", _ => return .None }
     let s = if tab == "People" { w.setting() } else { w.setting_in(q.workspace) }
@@ -80,6 +81,7 @@ priv fn World.owner_email(w: World, email: str) -> bool {
 }
 
 pub fn World.settings_act(mut w: World, q: Req) -> Reply needs { Change } {
+    if q.at(1) == "elastic" { return w.elastic_act(q) }
     if q.at(1) == "models" { return w.models_act(q) }
     if q.at(1) == "usage" { return w.prices_act(q) }
     let s = if q.at(1).is_empty() { w.setting_in(q.workspace) } else { w.setting() }

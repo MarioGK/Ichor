@@ -587,8 +587,9 @@ pub fn World.looks_for(w: World, part: str) -> bool {
 pub fn World.fetching_host(w: World) -> str needs { std.sys.Clock } {
     let best = ""
     for h in w.hosts.rows.values() {
-        if h.paused || !w.online(h.id) { continue }
-        if h.role == .Workers { return h.id.clone() }
+        if h.paused || !w.reachable(h.id) { continue }
+        // A machine at Agent 37 should sleep and not do this.
+        if h.role == .Workers && h.machine.is_empty() { return h.id.clone() }
         best = h.id.clone()
     }
     best

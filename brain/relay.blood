@@ -57,11 +57,13 @@ pub fn passage_call(world: std.sync.Shared<std.sync.Mutex<World>>, relays: std.s
     let shelf = Shelf { kind: q.at(1), id: q.at(2) }
     let found: Option<FilePlace> = .None
     let online = false
+    let away = ""
     let change: Option<ShelfChange> = .None
     world.with_mutex { mut w =>
         found = w.spot_of(shelf, q.asked("path"))
         if found is .Some(s) {
-            online = w.online(s.host)
+            online = w.reachable(s.host)
+            if !online { away = w.wake_for_look(s.host) }
             if q.at(0) == "shelf" { change = w.shelf_change(q, s.path) }
         }
         forget_answers(mut w)
@@ -73,7 +75,7 @@ pub fn passage_call(world: std.sync.Shared<std.sync.Mutex<World>>, relays: std.s
     let what: Option<wire.Question> = .None
     match q.at(0) {
         "raw" => {
-            if !online { return .Reply(http.Response.text(503, "The server with these files is not connected.")) }
+            if !online { return .Reply(http.Response.text(503, if away.is_empty() { "The server with these files is not connected." } else { away })) }
             let name = file_name_of(s.path)
             p.end = std.u64.MAX
             p.packing = q.asked("pack") == "1"
@@ -106,7 +108,7 @@ pub fn passage_call(world: std.sync.Shared<std.sync.Mutex<World>>, relays: std.s
             let limit = if shelf.kind == "f" { s.size } else { PUT_BYTES }
             if total > limit || (shelf.kind == "f" && total != s.size) { return .Reply(put_answer("This file is too large.")) }
             if from > total || body.len() > wire.PIECE || from + body.len() > total || (body.len() == 0 && total > 0) { return .Reply(http.Response.status(400)) }
-            if !online { return .Reply(put_answer("The server is not connected. Try again when it is back.")) }
+            if !online { return .Reply(put_answer(if away.is_empty() { "The server is not connected. Try again when it is back." } else { away })) }
             p.errand = .Up
             p.piece.push_bytes(body)
             if from + body.len() == total {
