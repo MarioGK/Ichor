@@ -31,6 +31,10 @@ fn Live.open_command(mut l: Live, job: Job, config: str) -> std.sys.Command {
     if t.effort != "" { model.push("#${t.effort}") }
     if model != "" { cmd.args.push("--model"); cmd.args.push(move model) }
     let session = if l.end.session != "" { l.end.session.clone() } else { t.session.clone() }
+    if session == "" && t.fork != "" {
+        session = t.fork.clone()
+        cmd.args.push("--fork")
+    }
     if session != "" { cmd.args.push("--session"); cmd.args.push(move session) }
     let prompt = t.prompt.clone()
     if l.pending.len() > 0 {

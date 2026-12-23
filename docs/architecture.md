@@ -63,6 +63,30 @@ A link does not load a new document. `web/noe.js` asks for the page with the hea
 All styles are one file, made when the brain starts. The addresses of styles, scripts and icons carry a version from their content, and a browser keeps them for a year.
 
 The right panel is remembered by a cookie, so the brain draws it with the page. In a window under 1100 pixels it lies above the page, and only when the address asks for it.
+## What a model remembers
+
+The memory of a model is always the conversation that the page shows. The items of a thread have numbers. Going back to an earlier message begins a new strand of items after it (`brain/memory.blood`), and nothing is deleted: the page follows the strands from the newest item to the first, shows a mark where another version parts, and can return to it. Files never go back, and the model is told so.
+
+Each turn keeps the conversation of the provider in which it ran and its last entry there. The next turn gets its memory in the first way that works:
+
+| When | How |
+|---|---|
+| Nothing happened in between | The provider goes on with its conversation |
+| A fork, an edited message or a return, on the same server and with the same provider | The provider copies its conversation up to that turn |
+| Another provider or server, the middle of a turn, or the provider lost the conversation | The message carries the conversation as text |
+
+| Provider | Copy of a conversation |
+|---|---|
+| Claude Code | `--resume <file> --fork-session`, and `--resume-session-at` for an earlier turn |
+| Codex | `thread/fork`, and `lastTurnId` for an earlier turn |
+| Antigravity | `session/fork`, and the `messageId` of an earlier turn |
+| OpenCode | `run --session --fork`, only whole and in the same folder. Otherwise as text |
+
+The text is complete up to 100 kB (40 kB for OpenCode). After that tool calls are left out, then the middle, and a note says which messages are missing. The tool `read_conversation` shows them. A fresh memory gets at most 12 kB.
+
+A fork gets a folder of its own on the same server: a new worktree at the same commit, with everything that is not committed, or a copy of the folder without a project. The first turn waits for it. Ignored files are left to the setup command.
+
+A thread leaves its server when the server was removed, or when a person says so while it does not answer.
 
 ## Brain and agent
 
@@ -91,7 +115,7 @@ A room is a thread with a `Room` document of the same id. Its thread runs no mod
 - A message goes to the bots that it names with `@`, to all of them for `@all`, else to the host, else to the bot that spoke last. Names in quotes and code do not count.
 - A bot gets what was said since it was asked last, with the authors. Text of other bots is quoted.
 - A bot wakes another one only by naming it. Each time takes one from `Room.left`, and at zero the next bot waits until a person speaks or lets them go on.
-- `@bot` in another thread works the same way with one bot. It gets only the message that called it and reads the rest with `read_conversation`. `write_to_thread` needs the words with which the person asked for it, and the brain looks them up in that message.
+- `@bot` in another thread works the same way with one bot. It gets only the message that called it and reads the rest with `read_room`. `write_to_thread` needs the words with which the person asked for it, and the brain looks them up in that message.
 
 ## Events
 

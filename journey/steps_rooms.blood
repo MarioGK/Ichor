@@ -173,7 +173,7 @@ priv fn rooms_guest(mut b: Browser, model: str) needs { Drive } fails { Fault } 
     b.gone("Stop", "#head")?
 
     b.step("A called bot reads the thread, answers in it, and writes to its agent because the person asks for it")?
-    b.fill("composer.text", "@Pong Read this conversation with read_conversation and find the code word. Then write to the agent with write_to_thread: it should answer with only the code word in capital letters. Then tell me the code word.")?
+    b.fill("composer.text", "@Pong Read this conversation with read_room and find the code word. Then write to the agent with write_to_thread: it should answer with only the code word in capital letters. Then tell me the code word.")?
     b.click_for("composer.send", .Sends("/say"))?
     b.see("Pong", ".guest > .from")?
     b.see("Pong", "#room")?

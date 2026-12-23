@@ -142,6 +142,23 @@ pub struct Thread {
     pub queue: Vec<Waiting> = [],
     pub settled: bool = false,
     pub unread: bool = false,
+    /// The waiting message that starts as soon as the running turn has stopped.
+    pub next: str = "",
+    /// Its versions, see `memory.blood`. Empty while nobody went back to an earlier message.
+    pub strands: Vec<Strand> = [],
+    /// The conversation of a provider that the next turn copies, while `session` is empty.
+    pub source: Source = Source {},
+    /// Grows when the model must forget its conversation, so that a turn that still runs does not bring it back.
+    pub epoch: u64 = 0,
+    /// What the model has to know with the next message, for example that the files did not go back.
+    pub aside: str = "",
+    /// The thread whose files this one still has to get.
+    pub copy_from: str = "",
+    /// A model has found a title.
+    pub titled: bool = false,
+    /// The message that a fork begins with. A person can change it before sending.
+    pub draft: str = "",
+    pub draft_files: Vec<str> = [],
     pub context: u64 = 0,
     pub context_limit: u64 = 0,
     pub created: u64 = 0,
@@ -179,6 +196,11 @@ pub struct Turn {
     pub files: Vec<str> = [],
     /// When it may start, for a turn that waits for a quota.
     pub not_before: u64 = 0,
+    /// The conversation of the provider in which it ran, and its last entry there.
+    pub session: str = "",
+    pub mark: str = "",
+    /// `Thread.epoch` when it was sent.
+    pub epoch: u64 = 0,
 }
 
 /// Who wrote an item.
@@ -459,4 +481,8 @@ pub struct Settings {
     /// Hour of the night in which bots tidy their memory, in `zone`.
     pub tidy_hour: u64 = 3,
     pub zone: str = "UTC",
+    /// Enter hands a message to the running turn. Otherwise it waits in the queue.
+    pub enter_steers: bool = false,
+    /// Threads settle by themselves after this many days without news. 0 leaves them open.
+    pub quiet_days: u64 = 0,
 }

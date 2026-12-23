@@ -68,14 +68,21 @@ fn Live.codex_event(mut l: Live, job: Job, v: std.json.Value) needs { Report, st
     let p = field(v, "params")
     let t = job.turn
     if method == "" {
-        if !field(v, "error").is_null() { l.problem(v.encode()); return }
+        if !field(v, "error").is_null() {
+            if count(v, "id") == 2 && (t.session != "" || t.fork != "") { l.forgot() } else { l.problem(v.encode()) }
+            return
+        }
         match count(v, "id") {
             1 => {
                 l.send(r#"{"method":"initialized","params":{}}"#)
                 let args = "{\"approvalPolicy\":\"never\",\"sandbox\":\"danger-full-access\",\"cwd\":${quoted(job.folder)}"
                 if t.system != "" { args.push(",\"developerInstructions\":${quoted(t.system)}") }
                 if t.model != "" { args.push(",\"model\":${quoted(t.model)}") }
-                if t.session == "" { l.rpc(2, "thread/start", "$args}") }
+                if t.fork != "" {
+                    args.push(",\"threadId\":${quoted(t.fork)}")
+                    if t.mark != "" { args.push(",\"lastTurnId\":${quoted(t.mark)}") }
+                    l.rpc(2, "thread/fork", "$args}")
+                } else if t.session == "" { l.rpc(2, "thread/start", "$args}") }
                 else { l.rpc(2, "thread/resume", "$args,\"threadId\":${quoted(t.session)}}") }
             }
             2 => {
@@ -87,7 +94,7 @@ fn Live.codex_event(mut l: Live, job: Job, v: std.json.Value) needs { Report, st
                 if t.model != "" { args.push(",\"model\":${quoted(t.model)}") }
                 l.rpc(3, "turn/start", "$args}")
             }
-            3 => { l.turn_id = word(v, "result.turn.id"); l.ready = true }
+            3 => { l.turn_id = word(v, "result.turn.id"); l.end.mark = l.turn_id.clone(); l.ready = true }
             _ => (),
         }
         return
@@ -102,7 +109,7 @@ fn Live.codex_event(mut l: Live, job: Job, v: std.json.Value) needs { Report, st
         "thread/tokenUsage/updated" => {
             let u = field(p, "tokenUsage")
             let total = field(u, "total")
-            if !l.ready && t.session != "" {
+            if !l.ready && (t.session != "" || t.fork != "") {
                 l.base_in = count(total, "inputTokens")
                 l.base_out = count(total, "outputTokens")
                 l.base_cached = count(total, "cachedInputTokens")

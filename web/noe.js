@@ -309,7 +309,7 @@ function compose(root, later) {
   if (!composer) return
   const area = composer.querySelector('textarea'), images = composer.querySelector('#images')
   const key = composer.dataset.draft
-  area.value = localStorage.getItem(key) || ''
+  area.value = localStorage.getItem(key) || area.value
   let folder
   const mention = () => area.value.slice(0, area.selectionStart).match(/(?:^|\s)@([^\s]*)$/)?.[1]
   function filterFiles() {
@@ -393,9 +393,10 @@ function search() {
 }
 palette?.querySelector('input').addEventListener('input', search)
 // It stays while pages change, so it asks again whenever it opens.
+// This event comes before the change, so the field is empty before anybody types.
+palette?.addEventListener('beforetoggle', e => { if (e.newState === 'open') palette.querySelector('input').value = '' })
 palette?.addEventListener('toggle', e => {
-  const field = palette.querySelector('input')
-  if (e.newState === 'open') { field.focus(); search() } else field.value = ''
+  if (e.newState === 'open') { palette.querySelector('input').focus(); search() }
 })
 addEventListener('keydown', async e => {
   if (!palette) return

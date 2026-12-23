@@ -30,10 +30,12 @@ pub fn World.compose(w: World, mut h: http.HtmlBuf, q: Req, thread: str, url: st
     kit.elem(mut h, "textarea", [
         ("name", "text"), ("data-c", "composer.text"), ("rows", "2"), ("placeholder", hint.clone()), ("aria-label", hint), ("required", ""), ("autofocus", ""),
         ("data-on:keydown", "evt.key === 'Enter' && !evt.shiftKey && !evt.isComposing && matchMedia('(pointer: fine)').matches && (evt.preventDefault(), evt.target.form.requestSubmit())"),
-    ], "")
+    ], w.draft_of(thread))
+    hidden(mut h, "way", "")
     // The thread of a room has no folder and no model of its own.
     let room = w.is_room(thread)
     w.mention_bots(mut h, thread, project)
+    w.draw_draft_files(mut h, thread)
     image_controls(mut h, if room { "" } else { thread })
     if !project.is_empty() { hidden(mut h, "project", project) } else if thread.is_empty() {
         let who: Vec<(str, str)> = [("", "No bot")]
@@ -99,6 +101,7 @@ pub fn World.thread_page(w: World, q: Req) -> Option<Page> needs { std.sys.Clock
     kit.div(mut h, "thread-foot")
     h.safe(w.draw_room(id))
     h.safe(w.draw_asks(id))
+    h.raw(edit_closed())
     h.safe(w.draw_queue(t))
     w.composer(mut h, q, id, "/t/$id/say")
     kit.end(mut h)
@@ -115,7 +118,7 @@ pub fn World.draw_thread_part(w: World, kind: str, id: str) -> Option<Drawn> nee
             let h = http.HtmlBuf.new()
             h.safe(w.draw_head(t))
             // Dispatch marks the head dirty. Messages queued before dispatch can now be steered.
-            if !t.queue.is_empty() { h.safe(w.draw_queue(t)) }
+            h.safe(w.draw_queue(t))
             .Some(Drawn { topic: "thread:$id", html: h.finish() })
         }
         "queue" => .Some(Drawn { topic: "thread:$id", html: w.draw_queue(w.threads.rows.get_cloned(id)?) })
@@ -171,24 +174,10 @@ priv fn World.draw_head(w: World, t: Thread) -> http.SafeHtml needs { std.sys.Cl
 @derive(kit.Form)
 pub struct Rename { @kit.Form(required: true) pub title: str }
 
-priv fn World.draw_queue(w: World, t: Thread) -> http.SafeHtml {
-    let h = http.HtmlBuf.new()
-    kit.open(mut h, "div", [("id", "queue"), ("class", "queue")])
-    for q in t.queue {
-        kit.div(mut h, "queued")
-        kit.elem(mut h, "span", [("class", "grow")], q.text)
-        if !t.turn.is_empty() && t.state != .Queued && q.files.is_empty() { kit.button(mut h, "queue.steer", "Send now", "", .Ghost, .Post("/t/${t.id}/steer/${q.id}")) }
-        kit.button(mut h, "queue.drop", "Remove", "x", .Icon, .Post("/t/${t.id}/unqueue/${q.id}"))
-        kit.end(mut h)
-    }
-    kit.end(mut h)
-    h.finish()
-}
-
 /// The turns of a thread in order, with the items that a person or Noe added outside of a turn.
 priv fn World.turn_ids(w: World, thread: str) -> Vec<str> {
     let out: Vec<str> = []
-    for id in w.by_thread.get_cloned(thread) ?? [] {
+    for id in w.shown_items(thread) {
         let .Some(i) = w.items.find(id) else { continue }
         if !out.contains(i.turn) { out.push(i.turn.clone()) }
     }
@@ -198,11 +187,13 @@ priv fn World.turn_ids(w: World, thread: str) -> Vec<str> {
 priv fn World.draw_turns(w: World, thread: str, all: bool) -> http.SafeHtml needs { std.sys.Clock } {
     let h = http.HtmlBuf.with_capacity(65_536)
     let ids = w.turn_ids(thread)
+    let marks = w.marks_of(thread)
     let from: u64 = if ids.len() <= RECENT { 0 } else { ids.len() - RECENT }
     // Reconnecting redraws #turns with the recent window. Keep expanded history outside that window.
     if all && from > 0 {
         kit.div(mut h, "turns history")
-        for i in 0..from { w.draw_turn(mut h, thread, ids[i]) }
+        w.draw_first_marks(mut h, thread, marks)
+        for i in 0..from { w.draw_turn_and_marks(mut h, thread, ids[i], marks) }
         kit.end(mut h)
     }
     kit.open(mut h, "div", [("id", "turns"), ("class", "turns")])
@@ -212,16 +203,17 @@ priv fn World.draw_turns(w: World, thread: str, all: bool) -> http.SafeHtml need
         kit.button(mut h, "thread.older", "Show $from older", "", .Ghost, .Go("/t/$thread?all=1"))
         kit.end(mut h)
     }
-    for i in from..ids.len() { w.draw_turn(mut h, thread, ids[i]) }
+    if from == 0 { w.draw_first_marks(mut h, thread, marks) }
+    for i in from..ids.len() { w.draw_turn_and_marks(mut h, thread, ids[i], marks) }
     kit.end(mut h)
     h.finish()
 }
 
 pub fn World.draw_turn(w: World, mut h: http.HtmlBuf, thread: str, turn: str) needs { std.sys.Clock } {
     kit.open(mut h, "section", [("class", "turn"), ("id", "turn-$turn")])
-    for id in w.by_thread.get_cloned(thread) ?? [] {
-        let .Some(i) = w.items.rows.get_cloned(id) else { continue }
-        if i.turn == turn { w.draw_item(mut h, i) }
+    for id in w.shown_items(thread) {
+        if w.items.find(id) is .Some(x) { if x.turn != turn { continue } }
+        if w.items.rows.get_cloned(id) is .Some(i) { w.draw_item(mut h, i) }
     }
     for key in w.partial.keys() {
         let .Some(p) = w.partial.get_view(key) else { continue }
@@ -252,6 +244,7 @@ pub fn World.draw_item(w: World, mut h: http.HtmlBuf, i: Item) {
         .Page => kit.frame(mut h, "item.page", "page-${dom_id(i.id)}", i.text, "/page/${i.id}")
         .Tool => kit.tool(mut h, "item", i.text, i.tool, i.input, i.output, i.done, i.failed)
     }
+    w.message_buttons(mut h, i)
     kit.close(mut h, "article")
 }
 
@@ -288,24 +281,36 @@ pub fn World.thread_act(mut w: World, q: Req) -> Reply needs { Change } {
     }
     let id = q.at(1)
     let .Some(t) = w.threads.rows.get_cloned(id) else { return .Missing }
+    if w.rewind_act(q, t) is .Some(done) {
+        w.touch("head:$id")
+        w.touch("side")
+        return done
+    }
     match q.at(2) {
         "say" => {
             if text.trim().is_empty() { return .Say("Write something first.") }
             if split_model(q.field("model")) is .Some(m) {
-                if m.0 == t.provider || t.session.is_empty() {
+                if m.0 == t.provider || w.last_n(id) == 0 {
                     let _ = w.threads.edit(id, { mut x =>
                         x.provider = m.0
                         x.model = m.1.clone()
                     })
                 } else {
-                    return .Say("This conversation belongs to ${name_of(t.provider)}. Start with a fresh memory to change it.")
+                    let problem = w.change_provider(t, m.0, m.1)
+                    if !problem.is_empty() { return .Say(problem) }
                 }
             }
             let effort = q.field("effort")
             if w.threads.find(id) is .Some(x) { effort = w.fit_effort(x.workspace, model_key(x.provider, x.model), effort) }
-            let _ = w.threads.edit(id, { mut x => x.effort = effort.clone() })
-            let images = w.keep_images(q)
+            let images = t.draft_files.clone()
+            images.append_move(w.keep_images(q))
+            let _ = w.threads.edit(id, { mut x =>
+                x.effort = effort.clone()
+                x.draft = ""
+                x.draft_files = []
+            })
             w.speak(id, q.user, text, images)
+            if !t.turn.is_empty() { w.steer_if_wanted(id, q.field("way") == "other") }
             return accepted("")
         }
         "stop" => w.stop(id)
@@ -322,33 +327,11 @@ pub fn World.thread_act(mut w: World, q: Req) -> Reply needs { Change } {
             let _ = w.threads.edit(id, { mut x => x.settled = !x.settled })
         }
         "fresh" => {
-            let _ = w.threads.edit(id, { mut x =>
-                x.session = ""
-                x.context = 0
-            })
-            w.add_item(Item { id: new_id("it"), thread: id.clone(), turn: "fresh-${now()}", n: w.next_n(id), author: .Noe, kind: .Notice, text: "The model starts with a fresh memory here.", at: now() })
-            w.touch("turns:$id")
+            w.fresh_memory(id)
         }
-        "fork" => return .Go("/t/${w.fork(t)}")
         _ => return .Missing
     }
     w.touch("head:$id")
     w.touch("side")
     .Done
-}
-
-/// A new thread with the same history. The model reads the old conversation as text, so any model can continue it.
-priv fn World.fork(mut w: World, t: Thread) -> str needs { Change } {
-    let id = w.create_thread(NewThread {
-        title: "${t.title} (fork)", bot: t.bot.clone(), agent: t.agent.clone(), project: t.project.clone(), parent: t.id.clone(),
-        provider: .Some(t.provider), model: t.model.clone(), effort: t.effort.clone(),
-    })
-    for old in w.by_thread.get_cloned(t.id) ?? [] {
-        let .Some(i) = w.items.rows.get_cloned(old) else { continue }
-        i.id = new_id("it")
-        i.thread = id.clone()
-        i.turn = "fork-${i.turn}"
-        w.add_item(move i)
-    }
-    id
 }
