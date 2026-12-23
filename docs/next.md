@@ -1,6 +1,6 @@
-# What comes next
+# The thirteen parts, and the rules for new ones
 
-Decided by the owner on 2026-12-23. Twelve parts are built at the same time. This page says what each part is, and the rules that let them fit together. What Orca and T3 Code have beyond this is in [feature-gaps.md](feature-gaps.md). Pull requests inside Noe and undo per turn come later.
+Decided by the owner on 2026-12-23 and built the same day. This page says what each part is, and the rules that let them fit together. They hold for every new feature. What Orca and T3 Code have beyond this is in [feature-gaps.md](feature-gaps.md). Pull requests inside Noe and undo per turn come next.
 
 ## The parts
 
@@ -18,6 +18,7 @@ Decided by the owner on 2026-12-23. Twelve parts are built at the same time. Thi
 | 10. Search and cost | Search in every message with filters. Tokens and cost for each thread, bot, mission and model |
 | 11. Files | Attach any file, large pastes become files. Previews of Markdown, HTML, images, PDF and CSV. Upload, download, rename, move and delete |
 | 12. Promises | What prompts and pages promise and the code does not do yet: `routines/` and `missions/` in the repository of a bot, reading a whole thread, steering OpenCode, limits of the memory index, the work journal, disk protection, keys that become secrets |
+| 13. Agent 37 | Machines on demand through its API: they start when turns wait, sleep when nothing runs, and are deleted when nobody needs them. With limits for a day and a month |
 
 ## Rules for all parts
 
@@ -34,5 +35,7 @@ Decided by the owner on 2026-12-23. Twelve parts are built at the same time. Thi
 **Old data stays readable.** The live database is in use. New fields need a default. Never rename or remove a stored field.
 
 **The journey.** Every control has `data-c` and a step that uses it and waits for its effect. A new feature adds a part: a file with one function, and one line in `PARTS` and `live` in `journey/steps.blood`. A part makes everything it needs. Never start the sign-in of a provider in a step with a copied sign-in: that ends the real one.
+
+**Signs.** Each kind of thing has one icon and one color, in `kit/signs.blood`: threads blue, bots violet, rooms pink, projects teal, missions orange. They are the same in the menu, on the page, in tabs, in the palette and in empty lists. Amber only means that something needs a person. A page passes its kind to `bar`, and a new kind gets a line in `sign_of`. Style sheets are joined into one, so a class name must belong to one feature only.
 
 **Speed.** A page answers in under 50 ms on the brain. Nothing slow runs while the world is locked.
