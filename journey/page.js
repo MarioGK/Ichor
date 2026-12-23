@@ -40,13 +40,16 @@
     if (!drawn(el)) return false
     const r = el.getBoundingClientRect()
     if (r.width < 1 || r.height < 1) return false
+    // What has scrolled out of view inside a list is still there.
+    let [dx, dy] = [scrollX, scrollY]
     for (let e = el; e; e = e.parentElement) {
+      if (e !== el && e !== document.body && e !== document.documentElement) { dx += e.scrollLeft; dy += e.scrollTop }
       if (topLayer(e) || style(e).position === 'fixed') {
         const f = e.getBoundingClientRect()
         return f.right > 0 && f.left < innerWidth && f.bottom > 0 && f.top < innerHeight
       }
     }
-    return r.right + scrollX > 0 && r.bottom + scrollY > 0
+    return r.right + dx > 0 && r.bottom + dy > 0
   }
   const short = t => { t = (t || '').replace(/\s+/g, ' ').trim(); return t.length > 60 ? t.slice(0, 57) + '...' : t }
   function name(el) {

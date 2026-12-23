@@ -234,7 +234,7 @@ priv fn write_soul(mut b: Browser, bot: str, text: str) needs { Drive } fails { 
     b.fill("files.text", text)?
     b.click_for("files.save", .Page("/files/SOUL.md"))?
     // The commit after a turn that runs right now can be the one that takes the file in.
-    b.wait_for("SOUL.md is committed", "/Saved CARE_SOUL|Nothing changed in CARE_SOUL/.test(document.querySelector('#bot-note')?.innerText)")?
+    b.wait_for("SOUL.md is committed", "/Saved SOUL|Nothing changed in SOUL/.test(document.querySelector('#bot-note')?.innerText)")?
 }
 
 priv fn question_steps(mut b: Browser, w: World, talk: str) needs { Drive } fails { Fault } {
