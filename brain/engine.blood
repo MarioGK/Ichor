@@ -221,6 +221,17 @@ pub fn World.unqueue(mut w: World, thread: str, waiting: str) needs { Change } {
     w.touch("queue:$thread")
 }
 
+/// The id of an item that a model made. TerraScale takes letters, digits, `-` and `_`, and refuses everything else.
+priv fn item_key(turn: str, item: str) -> str {
+    let out = std.bytes.Bytes.new()
+    for i in 0..item.len() {
+        let c = item.byte(i)
+        let fine = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_'
+        out.push_byte(if fine { c } else { '-' })
+    }
+    "$turn-${out.to_str() ?? ""}"
+}
+
 /// Takes in what a server reports about its turns. Returns false when the event is not about a turn.
 pub fn World.on_turn_event(mut w: World, host: str, said: wire.Said) -> bool needs { Change } {
     match said {
@@ -235,13 +246,13 @@ pub fn World.on_turn_event(mut w: World, host: str, said: wire.Said) -> bool nee
         }
         .Partial { turn, item, kind, text } => {
             let .Some(t) = w.own_turn(host, turn) else { return true }
-            let key = "$turn.$item"
+            let key = item_key(turn, item)
             w.partial.insert(key.clone(), Partial { thread: t.thread.clone(), turn: turn.clone(), kind, text: text.clone() })
             w.touch("item:$key")
         }
         .Item { turn, item } => {
             let .Some(t) = w.own_turn(host, turn) else { return true }
-            let key = "$turn.${item.id}"
+            let key = item_key(turn, item.id)
             let _ = w.partial.remove(key)
             let old = w.items.rows.get_cloned(key)
             let n = match old { .Some(o) => o.n, .None => w.next_n(t.thread) }
@@ -285,7 +296,7 @@ pub fn World.end_turn(mut w: World, id: str, end: wire.End) needs { Change } {
     // Text that never finished is kept as it is.
     let open: Vec<(str, Partial)> = []
     for key in w.partial.keys() {
-        if !key.starts_with("$id.") { continue }
+        if !key.starts_with("$id-") { continue }
         if w.partial.remove(key) is .Some(p) { open.push((key.clone(), move p)) }
     }
     for o in open {
