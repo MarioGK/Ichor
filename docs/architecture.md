@@ -1,59 +1,82 @@
 # Architecture
 
-How Noe is built. What it does and when is in [the plan](plan.md).
-
-This is the design of the rewrite. Until release R0 the live Noe is still the old C# version.
+How Noe is built. What it does is in [the plan](plan.md). How it gets onto the servers is in [deploy.md](deploy.md).
 
 ## Programs
 
 | Program | Runs on | Does | Never does |
 |---|---|---|---|
-| `noe-brain` | alpha, in a container | pages, sign-in, placement, live updates, routines | run models, commands or file edits |
-| `noe-agent --role bots` | beta | bot turns, bot repositories | worker turns |
-| `noe-agent --role workers` | delta, gamma, Agent 37 | worker turns, project clones, worktrees, terminals | bot turns |
+| `noe-brain` | alpha, in a container | pages, sign-in, placement, live updates, routines, missions | run models, commands or file edits |
+| `noe-agent` as a bot server | beta | bot turns, bot repositories | worker turns |
+| `noe-agent` as a worker | delta, gamma, Agent 37 | worker turns, project clones, worktrees, terminals | bot turns |
 
-The brain refuses to start a turn itself. It has no code that starts a provider CLI.
+The brain has no code that starts a provider CLI. The brain decides what a server runs: it knows each server by its token.
 
 ## Packages
 
 ```text
 workspace.blood
-├── brain/     server, sessions, placement, pages
-├── agent/     connection, provider adapters, Git, terminals
 ├── wire/      messages between brain and agent
-├── store/     TerraScale client and @derive(store.Doc)
-├── ui/        theme, parts, Markdown, HTML frames
-└── journey/   the end-to-end test
+├── store/     TerraScale client, journal and @derive(store.Doc)
+├── kit/       parts of pages, Markdown, patches, HTML frames, @derive(kit.Form) and @derive(kit.Args)
+├── brain/     data, engine, features, pages
+├── agent/     connection, provider adapters, folders, Git, terminals
+├── journey/   the end-to-end test
+└── web/       styles, Datastar and a little JavaScript
 ```
 
 `brain` does not depend on `agent`, and `agent` does not depend on `brain`.
 
-## Live updates
+## The brain
 
-A page opens one event stream and names what it shows, for example `thread:<id>`. A change is drawn once as HTML and sent to every page with that topic. After a reconnect the page receives its current state, not the missed steps.
+Everything the brain knows is in memory, in one `World` behind one lock (`brain/world.blood`). There is one brain, so there is one writer and no conflict to solve.
 
-A click is a normal request that returns nothing. Its result arrives through the stream, so two open windows always agree.
+A function that changes something leaves three things in the `World`:
+
+1. **Changed documents.** Each one is first written to a journal on the disk of alpha and then sent to TerraScale in batches. When TerraScale does not answer, Noe goes on, says so in the side list, and catches up later. When the brain stops in between, it sends the rest of the journal at the next start.
+2. **Parts of pages to draw again**, by name, such as `head:<thread>` or `turn:<turn>`.
+3. **Orders for agents.** They are repeated until the agent confirms them.
+
+No function of the `World` waits for a network, a process or a model.
+
+A feature is one or more files that join in four places: pages and changes in `features.blood`, the engine in `hooks.blood`, tools for models in `tools.blood`, and the side list in `shell.blood`. `fleet.blood` is a small complete example.
+
+## Live pages
+
+A page opens one event stream and names what it shows, for example `thread:<id>`. Every 25 ms the brain draws each changed part once as HTML and sends it to all pages with that topic. The element in the page has the same `id` and is replaced. After a reconnect the page gets its current state, not the missed steps.
+
+A click is a normal request that usually returns nothing. Its result arrives through the stream, so two open windows always agree.
+
+A page can only replace what it already shows. A new message therefore draws its turn, and a new turn draws the list of turns.
 
 ## Brain and agent
 
-The agent opens two connections to the brain: a stream with commands, and requests with events.
+The agent opens all connections. It reads orders from `GET /agent/orders`, a stream, and reports with `POST /agent/events`.
 
-- Every event has the turn, a number and the data. The agent writes it to a local file, sends it, and removes it after the brain confirms the number.
-- The brain ignores numbers it already has. Sending twice is safe.
-- A turn has one owner. Claiming it is a conditional write, and an agent that lost the turn stops.
-- After a restart of the brain, agents reconnect and send what was not confirmed. The CLI keeps running meanwhile.
+- Every event that matters has a number. The agent keeps it in a local file until the brain confirms the number.
+- The brain skips numbers it already has, and the agent skips orders it already has. Sending twice is safe.
+- After a restart of the brain, turns keep running and agents report what was not confirmed.
+- After a restart of an agent, the brain sees which turns are gone and marks them.
+- Models reach Noe's tools through `noe-agent tools`, a small MCP server that passes calls on to `POST /agent/tool`. The token belongs to one turn and is worth nothing afterwards.
+
+## Pages from models
+
+A model can put an HTML page into a thread with the tool `show_page`. It runs in a frame without `allow-same-origin` and with its own strict policy, so it cannot read Noe's page, session or data.
 
 ## Encryption
 
 ```text
 browser ── HTTPS ── Caddy ── HTTP on this machine ── noe-brain ── HTTP on this machine ── Caddy ── HTTPS ── TerraScale
-agent ── HTTP inside Tailscale's encryption ── noe-brain
+own server ── HTTP inside Tailscale's encryption ── noe-brain
+sandbox ── HTTP on that machine ── Caddy ── HTTPS ── Caddy ── noe-brain
 ```
 
-Blood programs never open a TLS connection. They only listen on the machine itself or on the Tailscale address.
+Blood programs never open a TLS connection themselves.
+
+Secrets of the vault are encrypted with [`age`](https://github.com/FiloSottile/age) before they reach TerraScale. The key is only on alpha.
 
 ## Data
 
-TerraScale holds everything that must survive. Bot files are in Git on beta. Project code is in Git on the workers. The brain has no database file.
+TerraScale holds everything that must survive. Bot files are in Git on beta. Project code is in Git on the workers.
 
-A type with `@derive(store.Doc)` is a collection. The derive writes the fields, indexes and a typed client.
+A type with `@derive(store.Doc)` is a collection. Every field except the id has a default, so older documents can still be read.

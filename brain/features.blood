@@ -8,6 +8,7 @@ pub struct Req {
     pub path: Vec<str>,
     pub query: Vec<(str, str)>,
     /// The fields of the form.
+    pub images: Vec<File> = [],
     pub sent: Vec<(str, str)>,
 }
 pub fn Req.at(q: Req, i: u64) -> str { q.path.get_cloned(i) ?? "" }
@@ -48,7 +49,9 @@ pub fn World.page(w: World, q: Req) -> Option<Page> needs { std.sys.Clock } {
     if w.care_page(q) is .Some(p) { return .Some(p) }
     match q.at(0) {
         "" => .Some(w.home_page(q))
-        "t" => w.thread_page(q)
+        "t" => if q.at(1).is_empty() { .Some(w.threads_page(q)) } else { w.thread_page(q) }
+        "p" => w.project_page(q)
+        "settings" => w.settings_page(q)
         "fleet" => .Some(w.fleet_page(q))
         _ => .None
     }
@@ -58,6 +61,13 @@ pub fn World.act(mut w: World, q: Req) -> Reply needs { Change } {
     if w.care_act(q) is .Some(r) { return r }
     match q.at(0) {
         "t" => w.thread_act(q)
+        "p" => w.project_act(q)
+        "threads" => w.bulk_threads(q)
+        "settings" => w.settings_act(q)
+        "changes" => w.changes_act(q)
+        "files" => w.files_act(q)
+        "terminal" => w.terminal_act(q)
+        "palette" => .Draw(w.matches_for(q.field("term")).into_str())
         "fleet" => w.fleet_act(q)
         _ => .Missing
     }
@@ -69,6 +79,8 @@ pub fn World.draw(w: World, part: str) -> Option<Drawn> needs { std.sys.Clock } 
     let id = if cut < part.len() { part[cut + 1..part.len()].clone() } else { "" }
     if w.care_draw(kind, id) is .Some(d) { return .Some(d) }
     match kind {
+        "diff" | "log" | "action" => w.draw_changes(kind, id)
+        "file" => w.draw_file(part)
         "side" => .Some(Drawn { topic: "side", html: w.draw_side() })
         "fleet" => .Some(Drawn { topic: "fleet", html: w.draw_fleet() })
         "head" | "queue" | "turns" | "turn" | "item" => w.draw_thread_part(kind, id)

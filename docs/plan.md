@@ -149,11 +149,10 @@ Packages can define their own derives, so Noe describes each thing once:
 | `cli.Command` | commands and help of both programs |
 | `http.Api` | routes and typed clients |
 | `store.Doc` (ours) | a TerraScale collection: fields, indexes, typed read, write and query |
-| `tool.Args` (ours) | the schema, checks and call of a tool that agents use |
-| `form.Form` (ours) | a form, its checks, its errors and its labels |
-| `ui.Control` (ours) | an entry in the control list that the journey test must cover |
+| `kit.Args` (ours) | the schema, checks and call of a tool that agents use |
+| `kit.Form` (ours) | a form, its checks, its errors and its labels |
 
-Example: a new setting is one field. The form, the check, the stored value and the test entry follow from it.
+Example: a new setting is one field. The form, the check and the stored value follow from it.
 
 ## Data
 
@@ -161,7 +160,7 @@ Example: a new setting is one field. The form, the check, the stored value and t
 - Collections: `users`, `hosts`, `projects`, `bots`, `agents`, `threads`, `turns`, `items`, `missions`, `tasks`, `task_events`, `asks`, `routines`, `reviews`, `settings`, `secrets`.
 - Text that streams is not written word by word. The brain sends it to open pages from memory and stores each finished item once. A turn with 30 items costs about 35 operations. The Free plan has 3 million a month, which is about 85,000 such turns.
 - An agent keeps each event in a local file until the brain confirms it. A restart of the brain or a lost connection loses nothing.
-- Changes that two sides could make at once, such as claiming a turn, use conditional writes.
+- There is one brain and so one writer. It keeps a journal on its disk, so nothing is lost when TerraScale or the brain stops for a while.
 - Secrets are encrypted with [`age`](https://github.com/FiloSottile/age), because Blood's cryptography is not audited. The key stays on alpha.
 
 ## Sign-in
@@ -191,8 +190,8 @@ Each release ends with a green journey and a deployment.
 ### R0 Ground
 
 1. Back up the old database from alpha and check that the copy opens.
-2. Workspace `noe` with packages `brain`, `agent`, `wire`, `store`, `ui` and `journey`.
-3. `store.Doc` with create, read, change, delete, query and conditional write.
+2. Workspace `noe` with packages `brain`, `agent`, `wire`, `store`, `kit` and `journey`.
+3. `store.Doc` with create, read, change, delete and query.
 4. Theme, page frame and shadcn parts.
 5. Sign-in, sessions and the list of people.
 6. Agent connection: enroll, heartbeat, reconnect, load report.

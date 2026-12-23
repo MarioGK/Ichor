@@ -82,6 +82,7 @@ pub fn World.start_turn(mut w: World, thread: str, author: Author, from: str, te
         if !x.named && x.title == "New thread" { x.title = short_title(text) }
     })
     w.touch("side")
+    w.touch("turns:$thread")
     w.touch("head:$thread")
     w.dispatch()
 }
@@ -110,6 +111,7 @@ pub fn World.dispatch(mut w: World) needs { Change } {
         let .Some(t) = w.threads.rows.get_cloned(turn.thread) else { continue }
         if w.bots.find(t.bot) is .Some(b) { if b.paused && t.agent.is_empty() { continue } }
         let .Some(host) = w.pick_host(t) else { continue }
+        if w.preparing(t, host) { continue }
         w.send_turn(turn, t, host)
     }
 }
@@ -235,8 +237,9 @@ pub fn World.on_turn_event(mut w: World, host: str, said: wire.Said) -> bool nee
         .Partial { turn, item, kind, text } => {
             let .Some(t) = w.own_turn(host, turn) else { return true }
             let key = item_key(turn, item)
+            let fresh = !w.partial.contains(key)
             w.partial.insert(key.clone(), Partial { thread: t.thread.clone(), turn: turn.clone(), kind, text: text.clone() })
-            w.touch("item:$key")
+            w.touch(if fresh { "turn:$turn" } else { "item:$key" })
         }
         .Item { turn, item } => {
             let .Some(t) = w.own_turn(host, turn) else { return true }
@@ -258,15 +261,10 @@ pub fn World.on_turn_event(mut w: World, host: str, said: wire.Said) -> bool nee
     true
 }
 
-/// The id of an item. Providers choose their own ids, and TerraScale takes only letters, digits, `-` and `_`.
+/// The id of an item. Ids of providers can be long and hold any character, and TerraScale refuses both.
 priv fn item_key(turn: str, item: str) -> str {
-    let out = std.bytes.Bytes.new()
-    for i in 0..std.num.min(item.len(), 80) {
-        let c = item.byte(i)
-        let plain = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_'
-        out.push_byte(if plain { c } else { '-' })
-    }
-    "$turn-${out.to_str() ?? ""}"
+    let digest = sha256(item)
+    "$turn-${digest[0..24]}"
 }
 
 /// A server may only report about turns that were sent to it and that have not ended.
@@ -295,7 +293,7 @@ pub fn World.end_turn(mut w: World, id: str, end: wire.End) needs { Change } {
     // Text that never finished is kept as it is.
     let open: Vec<(str, Partial)> = []
     for key in w.partial.keys() {
-        if !key.starts_with("$id.") { continue }
+        if !key.starts_with("$id-") { continue }
         if w.partial.remove(key) is .Some(p) { open.push((key.clone(), move p)) }
     }
     for o in open {
@@ -322,6 +320,7 @@ pub fn World.end_turn(mut w: World, id: str, end: wire.End) needs { Change } {
     w.touch("side")
     w.touch("head:${turn.thread}")
     w.touch("queue:${turn.thread}")
+    w.touch("turn:$id")
     w.after_turn(turn.thread, id)
     if state == .Quota && end.retry_at > 0 {
         w.retry_later(turn.thread, id, end.retry_at * 1000)

@@ -1,0 +1,96 @@
+/// Thread panels and the agent's Git reports. Comments stay in the browser until sent together.
+namespace brain
+
+pub fn World.work_panel(w: World, t: Thread, q: Req) -> Option<http.SafeHtml> {
+    let name = match q.asked("panel") {
+        "changes" => "Changes"
+        "files" => "Files"
+        "terminal" => "Terminal"
+        _ => return .None
+    }
+    let h = http.HtmlBuf.new()
+    kit.div(mut h, "line")
+    kit.elem(mut h, "h2", [("class", "grow")], name)
+    kit.button(mut h, "threads.close", "Close panel", "x", .Icon, .Go("/t/${t.id}"))
+    kit.end(mut h)
+    if name == "Files" { file_panel(mut h, t.id, q) }
+    else if name == "Terminal" { w.terminal_panel(mut h, t, q.user) }
+    else {
+        kit.open(mut h, "div", [("data-init", "@post('/changes/${t.id}/refresh')")])
+        h.raw("<div id=\"action\"></div><div id=\"diff\">Loading changes…</div>")
+        post_form(mut h, "/changes/${t.id}/comment")
+        h.raw("<div id=\"comments\"></div>")
+        kit.button(mut h, "changes.send", "Send comments", "send", .Plain, .Submit)
+        h.raw("</form>")
+        post_form(mut h, "/changes/${t.id}/commit")
+        h.raw("<input required name=\"message\" placeholder=\"Commit message\" data-c=\"changes.message\">")
+        kit.button(mut h, "changes.commit", "Commit", "check", .Plain, .Submit)
+        h.raw("</form>")
+        kit.button(mut h, "changes.push", "Push", "", .Plain, .Post("/changes/${t.id}/push"))
+        h.raw("<div id=\"log\"></div></div>")
+    }
+    .Some(h.finish())
+}
+
+pub fn World.refresh_changes(mut w: World, id: str) needs { Change } {
+    let .Some(t) = w.threads.rows.get_cloned(id) else { return }
+    w.look(t.host, w.place_of(t, t.branch), .Diff {}, "diff:$id")
+    w.look(t.host, w.place_of(t, t.branch), .Log {}, "log:$id")
+}
+
+pub fn World.changes_act(mut w: World, q: Req) -> Reply needs { Change } {
+    let id = q.at(1)
+    let .Some(t) = w.threads.rows.get_cloned(id) else { return .Missing }
+    let what: wire.Question = match q.at(2) {
+        "refresh" => { w.refresh_changes(id); return .Done }
+        "comment" => {
+            let text = ""
+            for p in q.sent {
+                if p.0.starts_with("line:") && !p.1.trim().is_empty() { text.push("\n- ${p.0[5..p.0.len()]} · ${p.1.trim()}") }
+            }
+            if text.is_empty() { return .Say("Choose a line and write a comment.") }
+            w.say(id, .Person, q.user, "Review comments\n$text", [])
+            return .Go("/t/$id?panel=changes")
+        }
+        "commit" => {
+            if q.field("message").trim().is_empty() { return .Say("Enter a commit message.") }
+            .Commit { message: q.field("message") }
+        }
+        "push" => .Push
+        "revert" => .Revert { commit: q.at(3) }
+        _ => return .Missing
+    }
+    w.look(t.host, w.place_of(t, t.branch), move what, "action:$id")
+    .Done
+}
+
+pub fn World.draw_changes(w: World, kind: str, id: str) -> Option<Drawn> {
+    let answer = w.seen.get_view("$kind:$id")?
+    let h = http.HtmlBuf.new()
+    kit.open(mut h, "div", [("id", kind.clone()), ("class", "stack")])
+    if !answer.error.is_empty() { kit.say(mut h, "wrong", answer.error) }
+    else if kind == "diff" {
+        let diff = std.json.decode<wire.Changes>(answer.text) catch { std.json.Bad { .. } => return unreadable_panel(move h, id) }
+        kit.elem(mut h, "h3", [], diff.branch)
+        for f in diff.files { kit.say(mut h, "muted small", "${f.status}  ${f.path}  +${f.added} −${f.removed}") }
+        if !diff.patch.is_empty() { kit.say(mut h, "muted small", "Select a line to comment.") }
+        kit.patch(mut h, "changes", diff.patch)
+    } else if kind == "log" {
+        let commits = std.json.decode<Vec<wire.Commit>>(answer.text) catch { std.json.Bad { .. } => return unreadable_panel(move h, id) }
+        kit.elem(mut h, "h3", [], "Commits")
+        for c in commits {
+            kit.div(mut h, "line")
+            kit.elem(mut h, "span", [("class", "grow"), ("title", c.id.clone())], c.title)
+            kit.button(mut h, "changes.revert", "Revert", "undo", .Ghost, .Sure { url: "/changes/$id/revert/${c.id}", question: "Revert this commit?" })
+            kit.end(mut h)
+        }
+    } else { kit.say(mut h, "muted", if answer.text.is_empty() { "Done." } else { answer.text.clone() }) }
+    kit.end(mut h)
+    .Some(Drawn { topic: "thread:$id", html: h.finish() })
+}
+
+pub fn unreadable_panel(move h: http.HtmlBuf, id: str) -> Option<Drawn> {
+    kit.say(mut h, "wrong", "The server sent an unreadable answer. Reload to try again.")
+    kit.end(mut h)
+    .Some(Drawn { topic: "thread:$id", html: h.finish() })
+}
