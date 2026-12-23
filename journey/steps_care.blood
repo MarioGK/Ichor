@@ -332,7 +332,8 @@ priv fn restart_steps(mut b: Browser, mut w: World, talk: str) needs { Drive } f
     b.wait_for("the page does not have the value", "!document.documentElement.outerHTML.includes('$SECRET')")?
     b.open("${w.origin}/settings/secrets")?
     b.gone("Cannot be read", "#secretlist")?
-    b.pick("secrets.used", "This is a test", .Page("/t/th_"))?
+    // A model gives its thread a title of its own, so the first one is taken.
+    b.click_for("secrets.used", .Page("/t/th_"))?
     let sealed = w.documents("secrets")?
     if sealed.len() < 2 || !sealed.all({ d => d.contains("BEGIN AGE ENCRYPTED FILE") }) { fail Fault.Wrong("TerraScale does not have both secrets, encrypted") }
     let places = w.places_with(SECRET)?
