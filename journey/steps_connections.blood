@@ -353,7 +353,7 @@ priv fn connection_turns(mut b: Browser, w: World) needs { Drive } fails { Fault
     b.step("A bot proposes a server and one of its own skills")?
     b.open("${w.origin}/b?new=1")?
     b.fill("bot-new.name", "Finder")?
-    b.fill("bot-new.purpose", "Finds tools for a test. Change no files in the first conversation.")?
+    b.fill("bot-new.purpose", "Finds tools for a test. It does exactly what a message asks, and writes the files that it is told to write.")?
     b.choose("bot-new.model", model)?
     b.click_for("bot-new.save", .Page("/t/th_"))?
     b.wait_for("the first turn is over", "!document.querySelector('[data-c=\"thread.stop\"]')")?
