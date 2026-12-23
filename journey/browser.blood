@@ -44,6 +44,8 @@ pub struct Browser {
 
     /// The part of the journey, in front of every line that it prints.
     pub name: str = "",
+    /// Ends a step at the first mistake in the layout, for the proof of the driver.
+    pub strict: bool = false,
     pub report: Report = Report {},
 }
 
@@ -709,8 +711,12 @@ pub fn Browser.look(mut b: Browser, name: str) needs { Drive } fails { Fault } {
         let _ = b.shot("$name-$w")?
     }
     b.size(width, height)?
-    if wrong.len() > 0 { fail Fault.Wrong(std.text.join(wrong, "\n")) }
     b.check()?
+    if wrong.is_empty() { return }
+    if b.strict { fail Fault.Wrong(std.text.join(wrong, "\n")) }
+    // The page still works, so the steps go on and one run shows everything that is wrong.
+    b.report.failed += 1
+    for line in wrong { b.say("  LOOKS    $line") }
 }
 
 /// Keeps a picture of the window and returns its path.

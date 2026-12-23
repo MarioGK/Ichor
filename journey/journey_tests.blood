@@ -32,6 +32,7 @@ priv fn driver_part() -> Ending needs { Drive, http.HostLookup, std.sys.TlsRoots
         let samples = "http://127.0.0.1:${std.sys.Net.local_port(listener)?}"
         let b = Browser.start(dir.path(), "out/journey/driver") catch { f => return Ending.broken("driver", f.text()) }
         b.name = "driver"
+        b.strict = true
         let done = std.sync.Atomic.new<bool>(false)
         scope {
             let server = fork { serve_samples(listener, done) }

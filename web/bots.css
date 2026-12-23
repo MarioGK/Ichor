@@ -1,5 +1,6 @@
 /* The pages of bots. */
 .side-title .btn.icon { width: 24px; height: 24px; }
+.side-title a { display: flex; align-items: center; min-height: 24px; }
 .side-title a:hover { color: var(--text); }
 .row.side-agent { min-height: 26px; color: var(--faint); font-size: 12.5px; }
 .row.nested.deep { padding-left: 40px; }

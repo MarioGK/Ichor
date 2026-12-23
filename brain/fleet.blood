@@ -143,3 +143,15 @@ pub fn World.update_fleet(mut w: World) needs { Change } {
         let _ = w.order(id, .Update { version: w.version.clone() })
     }
 }
+
+/// The bot server that is deployed together with this brain. Its token comes from the deployment, so nobody has to add it.
+pub fn World.know_own_bots(mut w: World, token: str) needs { Change } {
+    if token.len() < 32 { return }
+    let hash = sha256(token)
+    if w.hosts.find(OWN_BOTS) is .Some(h) { if h.token == hash { return } }
+    let host = w.hosts.rows.get_cloned(OWN_BOTS) ?? Host { id: OWN_BOTS.clone(), name: "Bots", role: .Bots }
+    host.token = hash
+    w.hosts.put(host)
+}
+
+priv const OWN_BOTS: str = "ho_own_bots"
