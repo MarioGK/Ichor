@@ -1,0 +1,220 @@
+/// The quiet one-line rows of a thread (command, thought, tool) that open to show their details, and short forms of
+/// time and counts.
+namespace kit
+
+/// Only the end of a long output is drawn.
+priv const OUTPUT_LINES: u64 = 400
+priv const OUTPUT_BYTES: u64 = 60000
+
+/// A command. Without `exit` it is still running.
+pub fn command(mut h: http.HtmlBuf, control: str, command: str, output: str, exit: Option<i64>) {
+    row_open(mut h, "$control.command", "terminal")
+    elem(mut h, "code", [("class", "what")], first_line(command))
+    match exit {
+        .None => dot(mut h, .Busy, "Running"),
+        .Some(code) => if code != 0 { badge(mut h, .Bad, "exit $code") },
+    }
+    row_body(mut h)
+    elem(mut h, "pre", [("class", "cmdline")], "$ $command")
+    if output.is_empty() { say(mut h, "diff-note", if exit is .None { "No output yet." } else { "No output." }) }
+    else { output_of(mut h, output) }
+    row_close(mut h)
+}
+
+/// What the model thought. It keeps writing until `done`.
+pub fn thought(mut h: http.HtmlBuf, control: str, text: str, done: bool) {
+    row_open(mut h, "$control.thought", "brain")
+    elem(mut h, "span", [("class", "what")], if done { "Thought" } else { "Thinking" })
+    elem(mut h, "span", [("class", "more")], first_line(text).replace("**", "").replace("`", "").replace("#", ""))
+    if !done { dot(mut h, .Busy, "Thinking") }
+    row_body(mut h)
+    div(mut h, "thought")
+    if done { markdown(mut h, text) } else { markdown_live(mut h, text) }
+    end(mut h)
+    row_close(mut h)
+}
+
+/// A call of a tool. `title` says what it does, `name` is the tool.
+pub fn tool(mut h: http.HtmlBuf, control: str, title: str, name: str, input: str, output: str, done: bool, failed: bool) {
+    row_open(mut h, "$control.tool", "gear")
+    elem(mut h, "span", [("class", "what")], if title.is_empty() { name } else { title })
+    elem(mut h, "span", [("class", "more")], if title.is_empty() { "" } else { name })
+    if failed { badge(mut h, .Bad, "failed") } else if !done { dot(mut h, .Busy, "Running") }
+    row_body(mut h)
+    if !input.is_empty() {
+        say(mut h, "part", "Input")
+        output_of(mut h, input)
+    }
+    if !output.is_empty() {
+        say(mut h, "part", "Output")
+        output_of(mut h, output)
+    }
+    if input.is_empty() && output.is_empty() { say(mut h, "diff-note", "Nothing to show.") }
+    row_close(mut h)
+}
+
+priv fn row_open(mut h: http.HtmlBuf, control: str, icon_name: str) {
+    // A live update must not close what a person has opened.
+    open(mut h, "details", [("class", "step"), ("data-preserve-attr", "open")])
+    open(mut h, "summary", [("data-c", control.clone())])
+    icon(mut h, icon_name)
+}
+
+priv fn row_body(mut h: http.HtmlBuf) {
+    close(mut h, "summary")
+    div(mut h, "step-body")
+}
+
+priv fn row_close(mut h: http.HtmlBuf) {
+    end(mut h)
+    close(mut h, "details")
+}
+
+priv fn first_line(text: str) -> str {
+    let t = text.trim()
+    let nl = t.find("\n") catch { NotFound => t.len() }
+    let to = if nl > 200 { 200 } else { nl }
+    let cut = t[0..t.floor_char_boundary(to)].clone()
+    if cut.len() < t.len() { "$cut …" } else { cut }
+}
+
+/// Program output, with its terminal colors.
+priv fn output_of(mut h: http.HtmlBuf, output: str) {
+    let from: u64 = 0
+    if output.len() > OUTPUT_BYTES { from = output.floor_char_boundary(output.len() - OUTPUT_BYTES) }
+    let lines = output[from..output.len()].clone().split("\n")
+    let skip: u64 = if lines.len() > OUTPUT_LINES { lines.len() - OUTPUT_LINES } else { 0 }
+    // A newline at the end would draw an empty line.
+    let to = lines.len()
+    if to > 0 && (lines.get_cloned(to - 1) ?? "").is_empty() { to -= 1 }
+    if from > 0 || skip > 0 { say(mut h, "diff-note", "Earlier output is not shown.") }
+    h.raw("<pre class=\"out\">")
+    let color = Sgr {}
+    for i in skip..to {
+        if i > skip { h.raw("\n") }
+        let line = lines.get_cloned(i) ?? ""
+        if line.ends_with("\r") { line = line[0..line.len() - 1].clone() }
+        // A progress bar writes over its line: only the last state counts.
+        let parts = line.split("\r")
+        ansi_line(mut h, parts.get_cloned(parts.len() - 1) ?? "", mut color)
+    }
+    h.raw("</pre>")
+}
+
+/// The look that the terminal has set so far.
+@derive(Copy)
+priv struct Sgr {
+    bold: bool = false,
+    dim: bool = false,
+    /// 0 to 15 are the terminal colors. 16 means none.
+    fg: u64 = 16,
+}
+
+priv fn ansi_line(mut h: http.HtmlBuf, line: str, mut look: Sgr) {
+    let bytes: [u8] = line
+    let at: u64 = 0
+    let from: u64 = 0
+    while at < line.len() {
+        let c = line.byte(at)
+        let end = if c == 0x1b || c == 0xc2 { ansi.sequence_end(bytes, at) } else { at }
+        // Other control characters are dropped, a tab stays.
+        let drop = if end > at { end - at } else if c < 32 && c != '\t' { 1 } else { 0 }
+        if drop == 0 {
+            at += 1
+            continue
+        }
+        span(mut h, line[from..at].clone(), look)
+        if end > at + 2 && c == 0x1b && line.byte(at + 1) == '[' && end <= line.len() && line.byte(end - 1) == 'm' {
+            apply(mut look, line[at + 2..end - 1].clone())
+        }
+        at = if at + drop > line.len() { line.len() } else { at + drop }
+        while at < line.len() && !line.is_char_boundary(at) { at += 1 }
+        from = at
+    }
+    span(mut h, line[from..line.len()].clone(), look)
+}
+
+priv fn span(mut h: http.HtmlBuf, text: str, look: Sgr) {
+    if text.is_empty() { return }
+    let class = std.bytes.Bytes.new()
+    if look.fg < 16 {
+        class.push_str("a")
+        class.push_u64(look.fg)
+    }
+    if look.bold { class.push_str(" ab") }
+    if look.dim { class.push_str(" ad") }
+    if class.is_empty() {
+        h.text(text)
+        return
+    }
+    elem(mut h, "span", [("class", (class.to_str() catch { std.Malformed => "" }).trim())], text)
+}
+
+priv fn apply(mut look: Sgr, codes: str) {
+    let parts = codes.split(";")
+    let i: u64 = 0
+    while i < parts.len() {
+        let part = parts.get_cloned(i) ?? ""
+        let n = if part.is_empty() { 0 } else { (try std.num.parse_u64(part)).ok() ?? 999 }
+        if n == 0 { look = Sgr {} }
+        else if n == 1 { look.bold = true }
+        else if n == 2 { look.dim = true }
+        else if n == 22 {
+            look.bold = false
+            look.dim = false
+        }
+        else if n >= 30 && n <= 37 { look.fg = n - 30 }
+        else if n >= 90 && n <= 97 { look.fg = n - 82 }
+        else if n == 39 { look.fg = 16 }
+        else if n == 38 || n == 48 {
+            // 256 colors and true color: only the 16 named ones are kept, the rest reads as plain text.
+            let mode = parts.get_cloned(i + 1) ?? ""
+            if n == 38 {
+                let index = if mode == "5" { (try std.num.parse_u64(parts.get_cloned(i + 2) ?? "")).ok() ?? 16 } else { 16 }
+                look.fg = if index < 16 { index } else { 16 }
+            }
+            i += if mode == "5" { 2 } else if mode == "2" { 4 } else { 0 }
+        }
+        i += 1
+    }
+}
+
+/// "3 min ago". Both times are in milliseconds.
+pub fn ago(ms: u64, now: u64) -> str {
+    let s = if now > ms { (now - ms) / 1000 } else { 0 }
+    if s < 45 { return "just now" }
+    if s < 3600 { return "${if s < 60 { 1 } else { s / 60 }} min ago" }
+    if s < 86400 { return "${s / 3600} h ago" }
+    let days = s / 86400
+    if days == 1 { "yesterday" }
+    else if days < 14 { "$days days ago" }
+    else if days < 60 { "${days / 7} weeks ago" }
+    else if days < 730 { "${days / 30} months ago" }
+    else { "${days / 365} years ago" }
+}
+
+/// "12.4k".
+pub fn tokens(n: u64) -> str {
+    if n < 1000 { return "$n" }
+    if n < 999950 { return short(n / 100 + if n % 100 >= 50 { 1 } else { 0 }, "k") }
+    short(n / 100000 + if n % 100000 >= 50000 { 1 } else { 0 }, "M")
+}
+
+priv fn short(tenths: u64, unit: str) -> str {
+    let whole = tenths / 10
+    let rest = tenths % 10
+    if rest == 0 { "$whole$unit" } else { "$whole.$rest$unit" }
+}
+
+/// "1 min 20 s".
+pub fn duration(ms: u64) -> str {
+    if ms < 1000 { return "$ms ms" }
+    let s = ms / 1000
+    if s < 60 { return "$s s" }
+    if s < 3600 {
+        let min = s / 60
+        return if s % 60 == 0 { "$min min" } else { "$min min ${s % 60} s" }
+    }
+    let hours = s / 3600
+    if (s % 3600) / 60 == 0 { "$hours h" } else { "$hours h ${(s % 3600) / 60} min" }
+}

@@ -161,7 +161,7 @@ pub fn tabs(mut h: http.HtmlBuf, control: str, items: Vec<(str, str)>, active: s
     for t in items {
         let name = std.text.lower(t.0).replace(" ", "-")
         let current = if t.0 == active { "page" } else { "false" }
-        elem(mut h, "a", [("href", t.1), ("data-c", "$control.$name"), ("aria-current", current)], t.0)
+        elem(mut h, "a", [("href", t.1.clone()), ("data-c", "$control.$name"), ("aria-current", current)], t.0)
     }
     close(mut h, "nav")
 }

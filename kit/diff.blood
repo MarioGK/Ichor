@@ -1,0 +1,383 @@
+/// A unified Git patch as files with line numbers and changed words, for review pages and ```diff blocks. One DOM
+/// serves both views: CSS stacks the old and new part of each group, or puts them side by side.
+namespace kit
+
+priv const BIG_FILE: u64 = 400
+/// A generated file must not freeze the page.
+priv const MAX_LINES: u64 = 4000
+priv const MAX_FILES: u64 = 300
+
+priv struct DiffLine {
+    /// ' ', '+' or '-'.
+    sign: u8,
+    old: u64 = 0,
+    new: u64 = 0,
+    text: str,
+}
+
+priv struct DiffHunk { head: str, lines: Vec<DiffLine> }
+
+priv struct DiffFile {
+    old: str = "",
+    new: str = "",
+    notes: Vec<str> = [],
+    hunks: Vec<DiffHunk> = [],
+    added: u64 = 0,
+    removed: u64 = 0,
+    total: u64 = 0,
+}
+
+/// The changes of a patch. Each line has the id `file:side:line`, where comments can be attached.
+pub fn patch(mut h: http.HtmlBuf, control: str, patch: str) {
+    let files = read_patch(patch)
+    if files.is_empty() {
+        empty(mut h, "No changes", "There is nothing to compare.")
+        return
+    }
+    let added: u64 = 0
+    let removed: u64 = 0
+    for i in 0..files.len() {
+        if files.get_view(i) is .Some(f) {
+            added += f.added
+            removed += f.removed
+        }
+    }
+    // A live update keeps the view and the open files.
+    open(mut h, "div", [("class", "patch"), ("data-preserve-attr", "class")])
+    div(mut h, "patch-bar")
+    elem(mut h, "span", [], if files.len() == 1 { "1 file" } else { "${files.len()} files" })
+    counts(mut h, added, removed)
+    elem(mut h, "span", [("class", "grow")], "")
+    button(mut h, "$control.split", "Side by side", "", .Ghost, .Here("el.closest('.patch').classList.toggle('split'); el.setAttribute('aria-pressed', el.closest('.patch').classList.contains('split'))"))
+    end(mut h)
+    let shown = if files.len() > MAX_FILES { MAX_FILES } else { files.len() }
+    for i in 0..shown {
+        if files.get_view(i) is .Some(f) {
+            let path = if f.new.is_empty() { f.old.clone() } else { f.new.clone() }
+            let attrs: Vec<(str, str)> = [("class", "file"), ("data-preserve-attr", "open")]
+            if f.total <= BIG_FILE { attrs.push(("open", "")) }
+            open(mut h, "details", attrs)
+            open(mut h, "summary", [("data-c", "$control.file")])
+            let name = if !f.old.is_empty() && !f.new.is_empty() && f.old != f.new { "${f.old} → ${f.new}" } else { path.clone() }
+            elem(mut h, "span", [("class", "path")], name)
+            if f.old.is_empty() && !f.new.is_empty() { elem(mut h, "span", [("class", "badge good")], "added") }
+            if f.new.is_empty() && !f.old.is_empty() { elem(mut h, "span", [("class", "badge bad")], "deleted") }
+            counts(mut h, f.added, f.removed)
+            close(mut h, "summary")
+            file_body(mut h, f, path.replace(" ", "%20"))
+            close(mut h, "details")
+        }
+    }
+    if files.len() > shown { say(mut h, "diff-note", "${files.len() - shown} more files are not shown.") }
+    end(mut h)
+}
+
+/// A ```diff block. It may be a whole patch or only some `+` and `-` lines.
+priv fn diff_block(mut h: http.HtmlBuf, code: str) {
+    let files = read_patch(code)
+    if !code.contains("@@") { files = [loose(code)] }
+    div(mut h, "patch plain")
+    for i in 0..files.len() {
+        if files.get_view(i) is .Some(f) {
+            let path = if f.new.is_empty() { f.old.clone() } else { f.new.clone() }
+            if !path.is_empty() { say(mut h, "diff-path", path) }
+            file_body(mut h, f, "")
+        }
+    }
+    end(mut h)
+}
+
+priv fn counts(mut h: http.HtmlBuf, added: u64, removed: u64) {
+    elem(mut h, "span", [("class", "plus")], "+$added")
+    elem(mut h, "span", [("class", "minus")], "−$removed")
+}
+
+priv fn file_body(mut h: http.HtmlBuf, f: DiffFile, id: str) {
+    div(mut h, "hunks")
+    for note in 0..f.notes.len() { say(mut h, "diff-note", f.notes.get_cloned(note) ?? "") }
+    let left = MAX_LINES
+    for k in 0..f.hunks.len() {
+        if left == 0 { break }
+        if f.hunks.get_view(k) is .Some(hunk) {
+            if !hunk.head.is_empty() { say(mut h, "hunk", hunk.head.clone()) }
+            let at: u64 = 0
+            while at < hunk.lines.len() && left > 0 {
+                let same = sign_at(hunk.lines, at) == ' '
+                let mid = at
+                if same {
+                    while mid < hunk.lines.len() && sign_at(hunk.lines, mid) == ' ' { mid += 1 }
+                } else {
+                    while mid < hunk.lines.len() && sign_at(hunk.lines, mid) == '-' { mid += 1 }
+                }
+                let to = mid
+                if !same {
+                    while to < hunk.lines.len() && sign_at(hunk.lines, to) == '+' { to += 1 }
+                }
+                let size = to - at
+                left -= if size > left { left } else { size }
+                // Context is written twice, once per column. The stacked view hides the old copy.
+                h.raw(if same { "<div class=\"chg same\"><div class=\"olds\">" } else { "<div class=\"chg\"><div class=\"olds\">" })
+                for i in at..mid { pair_line(mut h, hunk.lines, i, if same { to } else { mid + (i - at) }, to, id, "old") }
+                h.raw("</div><div class=\"news\">")
+                if same {
+                    for i in at..mid { pair_line(mut h, hunk.lines, i, to, to, id, "new") }
+                } else {
+                    for i in mid..to {
+                        let k2 = i - mid
+                        pair_line(mut h, hunk.lines, i, if at + k2 < mid { at + k2 } else { to }, to, id, "new")
+                    }
+                }
+                h.raw("</div></div>")
+                at = to
+            }
+        }
+    }
+    if f.total > MAX_LINES { say(mut h, "diff-note", "${f.total - MAX_LINES} more lines are not shown.") }
+    end(mut h)
+}
+
+priv fn sign_at(lines: Vec<DiffLine>, i: u64) -> u8 {
+    if lines.get_view(i) is .Some(l) { l.sign } else { 0 }
+}
+
+/// One line. `other` is the line it replaced or was replaced by, when that is below `to`.
+priv fn pair_line(mut h: http.HtmlBuf, lines: Vec<DiffLine>, i: u64, other: u64, to: u64, id: str, side: str) {
+    let .Some(l) = lines.get_view(i) else { return }
+    h.raw(match l.sign { '+' => "<div class=\"dl add\"", '-' => "<div class=\"dl del\"", _ => "<div class=\"dl\"" })
+    let number = if side == "old" { l.old } else { l.new }
+    if !id.is_empty() && number > 0 {
+        h.raw(" id=\"")
+        h.text(id)
+        h.raw(":$side:$number\"")
+    }
+    h.raw("><i>")
+    if l.old > 0 { h.raw("${l.old}") }
+    h.raw("</i><i>")
+    if l.new > 0 { h.raw("${l.new}") }
+    h.raw("</i><code>")
+    let marked = false
+    if l.sign != ' ' && other < to && lines.get_view(other) is .Some(o) {
+        marked = words(mut h, l.text.clone(), o.text.clone())
+    }
+    if !marked { h.text(l.text.clone()) }
+    h.raw("</code></div>")
+}
+
+/// Writes `line` with the words that `other` does not have marked. Says no when the two have little in common,
+/// because then everything would be marked.
+priv fn words(mut h: http.HtmlBuf, line: str, other: str) -> bool {
+    if line.len() > 500 || other.len() > 500 { return false }
+    let a = tokens_of(line)
+    let b = tokens_of(other)
+    if a.len() > 150 || b.len() > 150 { return false }
+    let wide = b.len() + 1
+    // Longest common subsequence, filled from the end.
+    let table: Vec<u64> = []
+    for _ in 0..(a.len() + 1) * wide { table.push(0) }
+    let i = a.len()
+    while i > 0 {
+        i -= 1
+        let j = b.len()
+        while j > 0 {
+            j -= 1
+            let v = if (a.get_cloned(i) ?? "") == (b.get_cloned(j) ?? "") {
+                (table.get_cloned((i + 1) * wide + j + 1) ?? 0) + 1
+            } else {
+                let down = table.get_cloned((i + 1) * wide + j) ?? 0
+                let right = table.get_cloned(i * wide + j + 1) ?? 0
+                if down > right { down } else { right }
+            }
+            let _ = table.replace(i * wide + j, v) catch { NotFound => 0 }
+        }
+    }
+    let kept: Vec<bool> = []
+    let common: u64 = 0
+    let all: u64 = 0
+    let x: u64 = 0
+    let y: u64 = 0
+    while x < a.len() {
+        let token = a.get_cloned(x) ?? ""
+        let blank = token.trim().is_empty()
+        if !blank { all += token.len() }
+        if y < b.len() && token == (b.get_cloned(y) ?? "") {
+            kept.push(true)
+            if !blank { common += token.len() }
+            x += 1
+            y += 1
+        } else if y >= b.len() || (table.get_cloned((x + 1) * wide + y) ?? 0) >= (table.get_cloned(x * wide + y + 1) ?? 0) {
+            kept.push(false)
+            x += 1
+        } else {
+            y += 1
+        }
+    }
+    if common * 3 < all { return false }
+    let at: u64 = 0
+    while at < a.len() {
+        let keep = kept.get_cloned(at) ?? true
+        let run = std.bytes.Bytes.new()
+        while at < a.len() && (kept.get_cloned(at) ?? true) == keep {
+            run.push_str(a.get_cloned(at) ?? "")
+            at += 1
+        }
+        let text = run.to_str() catch { std.Malformed => "" }
+        if keep { h.text(text) } else { elem(mut h, "mark", [], text) }
+    }
+    true
+}
+
+/// Words, runs of spaces and single signs.
+priv fn tokens_of(line: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let from: u64 = 0
+    for i in 1..=line.len() {
+        if i < line.len() {
+            let before = kind_of_byte(line.byte(i - 1))
+            let now = kind_of_byte(line.byte(i))
+            if now == before && now != 2 { continue }
+        }
+        out.push(line[from..i].clone())
+        from = i
+    }
+    out
+}
+
+priv fn kind_of_byte(c: u8) -> u8 {
+    if c >= 128 || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' { 0 }
+    else if c == ' ' || c == '\t' { 1 }
+    else { 2 }
+}
+
+/// Lines without a `@@` header, so without numbers.
+priv fn loose(code: str) -> DiffFile {
+    let f = DiffFile {}
+    let lines: Vec<DiffLine> = []
+    for line in code.split("\n") {
+        let sign: u8 = if line.starts_with("+") { '+' } else if line.starts_with("-") { '-' } else { ' ' }
+        let text = if sign != ' ' || line.starts_with(" ") { line[1..line.len()].clone() } else { line.clone() }
+        lines.push(DiffLine { sign, text })
+        f.total += 1
+    }
+    f.hunks.push(DiffHunk { head: "", lines })
+    f
+}
+
+priv fn read_patch(patch: str) -> Vec<DiffFile> {
+    let files: Vec<DiffFile> = []
+    let f = DiffFile {}
+    let started = false
+    let lines: Vec<DiffLine> = []
+    let head = ""
+    let old_no: u64 = 0
+    let new_no: u64 = 0
+    let old_left: u64 = 0
+    let new_left: u64 = 0
+    let all = patch.split("\n")
+    for n in 0..all.len() {
+        let line = all.get_cloned(n) ?? ""
+        if line.ends_with("\r") { line = line[0..line.len() - 1].clone() }
+        if old_left > 0 || new_left > 0 {
+            if line.starts_with("\\") { continue }
+            let sign: u8 = if line.starts_with("+") { '+' } else if line.starts_with("-") { '-' } else { ' ' }
+            let fits = if sign == '+' { new_left > 0 } else if sign == '-' { old_left > 0 }
+                else { old_left > 0 && new_left > 0 && (line.is_empty() || line.starts_with(" ")) }
+            if fits {
+                let out = DiffLine { sign, text: if line.is_empty() { "" } else { line[1..line.len()].clone() } }
+                if sign != '+' {
+                    out.old = old_no
+                    old_no += 1
+                    old_left -= 1
+                }
+                if sign != '-' {
+                    out.new = new_no
+                    new_no += 1
+                    new_left -= 1
+                }
+                if sign == '+' { f.added += 1 }
+                if sign == '-' { f.removed += 1 }
+                f.total += 1
+                lines.push(move out)
+                continue
+            }
+            old_left = 0
+            new_left = 0
+        }
+        if line.starts_with("\\") { continue }
+        let git = line.starts_with("diff --git ")
+        let header = line.starts_with("@@ -")
+        // A second `--- ` after hunks starts the next file of a patch without `diff --git` lines.
+        let next_plain = line.starts_with("--- ") && (!head.is_empty() || !f.hunks.is_empty())
+        if (git || next_plain) && started {
+            if !head.is_empty() { f.hunks.push(DiffHunk { head: std.mem.take(mut head), lines: std.mem.take(mut lines) }) }
+            files.push(std.mem.replace(mut f, DiffFile {}))
+            started = false
+        }
+        if git {
+            started = true
+            // `a/x b/x`: the later lines name the files more exactly, when there are any.
+            let rest = line[11..line.len()].clone()
+            let mid = rest.find(" b/") catch { NotFound => rest.len() }
+            if mid < rest.len() {
+                f.old = file_name(rest[0..mid])
+                f.new = file_name(rest[mid + 1..rest.len()])
+            }
+        } else if header && hunk_numbers(line) is .Some(h) {
+            let (a, ac, b, bc) = h
+            if !head.is_empty() { f.hunks.push(DiffHunk { head: std.mem.take(mut head), lines: std.mem.take(mut lines) }) }
+            head = line.clone()
+            old_no = a
+            old_left = ac
+            new_no = b
+            new_left = bc
+            started = true
+        } else if line.starts_with("--- ") {
+            f.old = file_name(line[4..line.len()])
+            started = true
+        } else if line.starts_with("+++ ") {
+            f.new = file_name(line[4..line.len()])
+            started = true
+        } else if line.starts_with("new file mode") {
+            f.old = ""
+        } else if line.starts_with("deleted file mode") {
+            f.new = ""
+        } else if line.starts_with("rename ") || line.starts_with("copy ") || line.starts_with("old mode") || line.starts_with("new mode") {
+            f.notes.push(line.clone())
+        } else if line.starts_with("Binary files ") || line.starts_with("GIT binary patch") {
+            f.notes.push("Binary file, not shown.")
+        }
+    }
+    if !head.is_empty() { f.hunks.push(DiffHunk { head: move head, lines: move lines }) }
+    if started { files.push(move f) }
+    files
+}
+
+/// The name without `a/`, `b/`, quotes and time. `/dev/null` is no file.
+priv fn file_name(label: str) -> str {
+    let name = label.clone()
+    let tab = name.find("\t") catch { NotFound => name.len() }
+    name = name[0..tab].trim()
+    if name.len() >= 2 && name.starts_with("\"") && name.ends_with("\"") { name = name[1..name.len() - 1].clone() }
+    if name == "/dev/null" { return "" }
+    if name.starts_with("a/") || name.starts_with("b/") { name = name[2..name.len()].clone() }
+    name
+}
+
+/// `@@ -12,5 +12,7 @@` as old start, old count, new start and new count.
+priv fn hunk_numbers(line: str) -> Option<(u64, u64, u64, u64)> {
+    let parts = line.split(" ")
+    if parts.len() < 4 { return .None }
+    let old = range_of(parts.get_cloned(1) ?? "", "-")?
+    let new = range_of(parts.get_cloned(2) ?? "", "+")?
+    .Some((old.0, old.1, new.0, new.1))
+}
+
+priv fn range_of(text: str, sign: str) -> Option<(u64, u64)> {
+    if !text.starts_with(sign) || text.len() < 2 { return .None }
+    let rest = text[1..text.len()].clone()
+    let both = rest.split(",")
+    let start = (try std.num.parse_u64(both.get_cloned(0) ?? "")).ok()?
+    let count = if both.len() > 1 { (try std.num.parse_u64(both.get_cloned(1) ?? "")).ok()? } else { 1 }
+    // Numbers from outside must not overflow the counting later.
+    if start > 1000000000 || count > 1000000000 { return .None }
+    .Some((start, count))
+}
