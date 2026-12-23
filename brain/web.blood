@@ -33,9 +33,12 @@ pub layer Web(world: std.sync.Shared<std.sync.Mutex<World>>, config: Config): ht
         let token = req.bearer() ?? ""
         let cookie = http.Cookie.get(req.header("cookie") ?? "", config.cookie("noe_session")) ?? ""
         let known = false
+        let refused: Option<(u16, str)> = .None
         world.with_mutex { mut w =>
-            known = if path.starts_with("/agent/") { w.host_of(token).is_some() || w.caller(token).is_some() } else { w.who(cookie).is_some() }
+            if path.starts_with("/hook/") { refused = w.hook_door(path, req) }
+            known = if path.starts_with("/hook/") { true } else if path.starts_with("/agent/") { w.host_of(token).is_some() || w.caller(token).is_some() } else { w.who(cookie).is_some() }
         }
+        if refused is .Some(no) { return .Reply(http.Response.text(no.0, no.1)) }
         if known { .Proceed } else { .Reply(http.Response.status(401)) }
     }
     fn handle(meta: http.RequestMeta, mut req: http.Request, _body: http.CompletedBody) -> http.Outcome {
@@ -49,6 +52,7 @@ pub layer Web(world: std.sync.Shared<std.sync.Mutex<World>>, config: Config): ht
         match first {
             "web" => return .Reply(asset(config, second))
             "_noe" => return .Reply(health(world, config, second))
+            "hook" => return .Reply(if meta.route_id == POST { hook_call(world, second, req) } else { http.Response.status(405) })
             "agent" => return agent_call(world, lives, meta, req, second)
             "auth" => if second != "logout" {
                 let own = http.Cookie.get(req.header("cookie") ?? "", config.cookie("noe_login")) ?? ""
@@ -95,7 +99,8 @@ pub layer Web(world: std.sync.Shared<std.sync.Mutex<World>>, config: Config): ht
                 q.images = images.clone()
             }
             // Encrypting runs a program, so it happens before the lock is taken.
-            if carries_secret(q.path) { seal_fields(config.age_key, mut q.sent) }
+            if makes_hook_secret(q.path) { make_hook_secret(mut q.sent) }
+            if carries_secret(q.path) || makes_hook_secret(q.path) { seal_fields(config.age_key, mut q.sent) }
             let reply: Reply = .Done
             world.with_mutex { mut w => reply = w.act(q) }
             // The change may have removed a person or a server.

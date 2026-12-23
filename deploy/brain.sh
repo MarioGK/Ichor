@@ -9,7 +9,7 @@ mkdir -p "$home" /dev/shm/noe /data
 cp /secrets/* /dev/shm/noe/
 chmod 500 /dev/shm/noe && chmod 400 /dev/shm/noe/* && chown -R noe:noe /dev/shm/noe
 chown noe:noe /data
-export HOME=/data NOE_DATA=/data NOE_PORT=8081 NOE_TERRASCALE_URL=http://127.0.0.1:8790 \
+export HOME=/data NOE_DATA=/data NOE_PORT=8081 NOE_TERRASCALE_URL=http://127.0.0.1:8790 NOE_GITHUB_URL=http://127.0.0.1:8792 \
     NOE_TERRASCALE_KEY_FILE=/dev/shm/noe/terrascale NOE_OAUTH_FILE=/dev/shm/noe/oauth \
     NOE_AGE_KEY_FILE=/dev/shm/noe/age NOE_SERVERS_FILE=/dev/shm/noe/servers
 

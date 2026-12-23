@@ -515,6 +515,7 @@ priv fn World.draw_task(w: World, t: Task) -> http.SafeHtml needs { std.sys.Cloc
         let why = t.wait_note.clone()
         let due = std.num.parse_u64(t.wait_for) ?? 0
         if t.state == .Waiting && (t.wait == .Time || t.wait == .Quota) && due > now() { why = "$why Looks again in ${kit.duration(due - now())}." }
+        if w.watches.find(t.wait_for) is .Some(x) { why = "$why Waits for ${w.watch_word(x)}, at most ${kit.duration(if x.until > now() { x.until - now() } else { 0 })} more." }
         if w.missions.find(t.wait_for) is .Some(o) { why = "$why Waits for \"${o.title}\"." }
         kit.elem(mut h, "span", [("class", "grow")], why.trim())
         if t.state == .Waiting && t.wait != .Lead { kit.button(mut h, "task.wake", "Go on now", "", .Plain, .Post("$url/wake")) }

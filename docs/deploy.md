@@ -65,7 +65,9 @@ for v in noe-build noe-brain noe-bots; do container volume create $v; done
 ./up.sh
 ```
 
-`./up.sh brain` replaces one container after a change in `deploy/`. The label `homelab.autostart=true` starts them after
+`./up.sh brain` replaces one container after a change in `deploy/`. The brain reaches
+GitHub through its own Caddy (`NOE_GITHUB_URL`), so that needs the image of the brain from this version on. Without it
+webhooks work, and only the questions to GitHub with the secret `GITHUB_TOKEN` stay off. The label `homelab.autostart=true` starts them after
 a restart of the Mac. The proxy on alpha sends `noe.mariogk.com` to `NOE_LISTEN`.
 
 Sign the other providers in on the page Servers.

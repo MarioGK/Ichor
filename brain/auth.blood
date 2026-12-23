@@ -16,6 +16,8 @@ pub struct Config {
     pub terrascale_public: str = "https://terrascale.tech",
     /// The file with the age key for secrets. Empty: secrets cannot be stored.
     pub age_key: str = "",
+    /// Where the brain reaches the API of GitHub: the local Caddy. Empty: it never asks.
+    pub github: str = "",
 }
 
 /// A sign-in that has started. It is worth nothing after ten minutes.

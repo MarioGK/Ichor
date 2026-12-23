@@ -195,6 +195,8 @@ priv fn World.look_at_wait(mut w: World, t: Task) needs { Change } {
             if now() >= due { w.wake(t, "noe", "The quota may be back.") }
         }
         .Lead => if w.is_busy(t.thread) { w.set_running(t) }
+        // `tick_watches` ends these. Without its watch nothing would.
+        .Checks | .Review | .Webhook => if !w.watches.has(t.wait_for) { w.wake(t, "noe", "Noe does not watch for it any more. Look yourself.") }
         _ => ()
     }
 }

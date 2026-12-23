@@ -1,4 +1,4 @@
-# Blood speaks plain HTTP. Caddy is the way out to TerraScale and holds requests while the brain restarts.
+# Blood speaks plain HTTP. Caddy is the way out to TerraScale and GitHub, and holds requests while the brain restarts.
 {
 	admin off
 	auto_https off
@@ -24,5 +24,12 @@ http://127.0.0.1:8790 {
 	bind 127.0.0.1
 	reverse_proxy https://terrascale.tech {
 		header_up Host terrascale.tech
+	}
+}
+
+http://127.0.0.1:8792 {
+	bind 127.0.0.1
+	reverse_proxy https://api.github.com {
+		header_up Host api.github.com
 	}
 }

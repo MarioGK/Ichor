@@ -352,7 +352,7 @@ priv fn answer_str(json: str, name: str) -> str fails { Fault } {
 // --- The page ---
 
 /// The value of an expression, as JSON. While the page changes there is nothing to ask, so it tries again.
-priv fn Browser.ask(mut b: Browser, code: str) -> str needs { Drive } fails { Fault } {
+fn Browser.ask(mut b: Browser, code: str) -> str needs { Drive } fails { Fault } {
     let end = ticks() + b.patience_ms
     loop {
         let json = b.call("Runtime.evaluate", "{\"returnByValue\":true,\"awaitPromise\":true,\"expression\":${std.json.encode(code)}}") catch {

@@ -54,6 +54,7 @@ priv fn run() needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Clock, std
         client_secret: oauth.client_secret.clone(),
         terrascale: setting("NOE_TERRASCALE_URL", "http://127.0.0.1:8790"),
         age_key: setting("NOE_AGE_KEY_FILE", ""),
+        github: setting("NOE_GITHUB_URL", ""),
     }
     let db = store.Config {
         url: config.terrascale.clone(), key: secret_file("NOE_TERRASCALE_KEY_FILE"), database: setting("NOE_DATABASE", "main"),
@@ -69,6 +70,7 @@ priv fn run() needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Clock, std
         loaded.check_owner(config.owner)
         loaded.zones = load_zones(setting("NOE_ZONEINFO", ""))
         loaded.open_vault(config.age_key)
+        loaded.open_hooks(config.age_key)
         loaded.know_servers(secret_file("NOE_SERVERS_FILE"))
         let world: std.sync.Shared<std.sync.Mutex<World>> = std.sync.Shared.new_mutex<World>(move loaded)
         defer std.sync.Shared.release_mutex(move world)
@@ -80,9 +82,11 @@ priv fn run() needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Clock, std
             let painter = fork { paint(world, stop) }
             let saver = fork { save(world, stop) }
             let clock = fork { watch_clock(world, stop) }
+            let asker = fork { ask_github(world, stop, config.github) }
             defer painter.join_ok()
             defer saver.join_ok()
             defer clock.join_ok()
+            defer asker.join_ok()
             defer stop.store(true, .Relaxed)
             provide { Web(world, config), Clockwork(signals), http.WorkerLane.None, http.PipeLane.None } {
                 http.serve_exchange(config.port, http.ServeOptions { tick_ms: .Some(15), drain_ms: 1000, config: http.Config { max_body: 75_497_472 } })?

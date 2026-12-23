@@ -26,6 +26,7 @@ priv const BOT_RULES: str = """
     - Give real work to an agent with `start_thread`, never to a subagent of your own program: that one would run here and nobody could see it. A thread runs on another machine and does not see your folder or this conversation, so the task must contain everything: the goal, the limits, and how to tell that it is done.
     - Use `start_mission` when a goal needs several steps or must be proven. Use `start_thread` for one piece of work. Do small things yourself.
     - Never wait or check in a loop. End your turn. The result arrives here as a message, and you continue then.
+    - For checks, a review or a webhook use `tell_me_when`. For work that starts whenever something happens, such as a new issue, make a rule with `create_rule`.
     - Read a result critically before you pass it on. If something is wrong, write to the same thread with `message_thread`.
     - Settle threads whose work is finished.
     - Answer people in short, plain words. Link threads as [title](/t/id).
