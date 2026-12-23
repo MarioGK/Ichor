@@ -250,7 +250,7 @@ priv fn room_mention(mut h: http.HtmlBuf, name: str, about: str) {
 /// The answer of a bot: its turn in the hidden conversation, with its name on top.
 pub fn World.draw_guest(w: World, mut h: http.HtmlBuf, bot: str, turn: str) {
     kit.open(mut h, "section", [("class", "guest"), ("id", "turn-$turn")])
-    kit.say(mut h, "from", w.name_from(bot))
+    w.draw_from(mut h, bot)
     if w.turns.rows.get_cloned(turn) is .Some(x) {
         for id in w.by_thread.get_cloned(x.thread) ?? [] {
             let .Some(seen) = w.items.find(id) else { continue }

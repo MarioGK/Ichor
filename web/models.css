@@ -10,7 +10,7 @@
 .model-switch { flex: none; width: 38px; height: 28px; padding: 4px 2px; border: 0; border-radius: 99px; background: none; cursor: pointer; position: relative; }
 .model-switch::before { content: ""; position: absolute; inset: 4px 2px; border-radius: 99px; background: #333c4b; transition: background .15s; }
 .model-switch::after { content: ""; position: absolute; top: 7px; left: 5px; width: 14px; height: 14px; border-radius: 50%; background: #fff; transition: transform .15s; }
-.model-switch[aria-checked="true"]::before { background: var(--good); }
+.model-switch[aria-checked="true"]::before { background: #2f8df0; }
 .model-switch[aria-checked="true"]::after { transform: translateX(14px); }
 .model-rows:not(:has(> .model:not([style*="none"])))::after { content: "No model matches the search."; color: var(--muted); font-size: 12.5px; padding-top: 8px; }
 @media (max-width: 860px) {

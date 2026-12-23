@@ -40,8 +40,8 @@ pub fn tool(mut h: http.HtmlBuf, control: str, title: str, name: str, input: str
     // The tools of Noe come to a model with the name of their server in front.
     let own = if name.starts_with("mcp__noe__") { name[10..name.len()].clone() } else { name.clone() }
     let bare = title.is_empty() || title == name
-    elem(mut h, "span", [("class", "what")], if bare { own.clone() } else { title.clone() })
-    elem(mut h, "span", [("class", "more")], if bare { first_line(input) } else { own })
+    elem(mut h, "span", [("class", "what")], if bare { as_words(own) } else { title.clone() })
+    elem(mut h, "span", [("class", "more")], if bare { gist(input) } else { as_words(own) })
     if failed { badge(mut h, .Bad, "failed") } else if !done { dot(mut h, .Busy, "Running") }
     row_body(mut h)
     if !input.is_empty() {
@@ -54,6 +54,31 @@ pub fn tool(mut h: http.HtmlBuf, control: str, title: str, name: str, input: str
     }
     if input.is_empty() && output.is_empty() { say(mut h, "diff-note", "Nothing to show.") }
     row_close(mut h)
+}
+
+/// "search_threads" as "Search threads".
+priv fn as_words(name: str) -> str {
+    let words = name.replace("__", ": ").replace("_", " ")
+    if words.is_empty() { return words }
+    // Another first letter than one of ASCII stays as it is.
+    if words.byte(0) >= 128 { return words }
+    "${std.text.upper(words[0..1].clone())}${words[1..words.len()]}"
+}
+
+/// The one value of the input that says most, such as the address or the file.
+priv fn gist(input: str) -> str {
+    for name in ["command", "file_path", "path", "url", "query", "pattern", "title", "name", "goal", "text", "prompt", "question"] {
+        let found: Option<str> = try { std.json.Cursor.new(input).opt_str(name)? } catch { _ => .None }
+        if found is .Some(value) {
+            // The end of a long path is what people know it by.
+            if value.starts_with("/") {
+                let parts = value.split("/")
+                if parts.len() > 4 { return "…/${std.text.join(parts[parts.len() - 3..parts.len()].to_vec(), "/")}" }
+            }
+            if !value.trim().is_empty() { return first_line(value) }
+        }
+    }
+    if input.trim() == "{}" { "" } else { first_line(input) }
 }
 
 /// What a tool works with, by its name.

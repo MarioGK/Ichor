@@ -140,9 +140,10 @@ pub fn World.draw_side(w: World, workspace: str) -> http.SafeHtml needs { std.sy
     if !w.stored { kit.say(mut h, "badge ask", "TerraScale does not answer. Changes are kept here.") }
     kit.div(mut h, "side-pair")
     kit.open(mut h, "a", [("class", "item"), ("href", "/asks"), ("data-c", "side.asks")])
-    kit.icon(mut h, "bell/amber")
-    kit.elem(mut h, "span", [("class", "grow")], "Questions")
     let open = w.asks_in(workspace).len()
+    // Amber only when somebody waits.
+    kit.icon(mut h, if open > 0 { "bell/amber" } else { "bell/slate" })
+    kit.elem(mut h, "span", [("class", "grow")], "Questions")
     if open > 0 { kit.badge(mut h, .Ask, "$open") }
     kit.close(mut h, "a")
     w.activity_mark(mut h, workspace)

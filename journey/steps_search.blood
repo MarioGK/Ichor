@@ -270,8 +270,8 @@ priv fn bot_searches(mut b: Browser, w: World, model: str) needs { Drive } fails
     b.click_for("composer.send", .Sends("/say"))?
     b.see("Moored", "#turns .it .md")?
     b.gone("Working", "#turns")?
-    b.pick("item.tool", "search_threads", .Text("Input"))?
-    b.pick("item.tool", "read_thread", .Any)?
+    b.pick("item.tool", "Search threads", .Text("Input"))?
+    b.pick("item.tool", "Read thread", .Any)?
 
     b.step("The page of a bot shows what it used, and the search finds only its threads")?
     b.pick("side.bot", "Pilot", .Page("/b/bo_"))?
