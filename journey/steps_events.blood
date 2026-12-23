@@ -369,7 +369,7 @@ priv fn event_bot_steps(mut b: Browser, w: World, github: Sender) needs { Drive 
     b.step("A quiet routine with news from its check says nothing when nothing changed")?
     b.open("${w.origin}/routines/new")?
     b.fill("routines.name", "Quiet look")?
-    b.fill("routines.instructions", "This is a test. Nothing has changed and nobody has to know anything. Use no tool.")?
+    b.fill("routines.instructions", "This is a test. Whatever the event and the check below say, nothing has changed and nobody has to know anything. Use no tool.")?
     b.fill("routines.check", "echo the tide is the same")?
     b.click("routines.quiet")?
     b.choose("routines.result", "Also to Pilot")?
