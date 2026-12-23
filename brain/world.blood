@@ -78,16 +78,17 @@ pub fn World.load() -> World needs { store.Db, std.sys.Stdio } fails { store.DbE
         values: Map.new(), masks: [], zones: Map.new(),
         loads: Map.new(), heard: Map.new(),
     }
-    // Ids start with the time, so documents come back in the order in which they were made.
-    let pairs: Vec<(str, str)> = []
-    w.items.rows.for_each({ id, item => pairs.push((item.thread.clone(), id.clone())) })
+    // Provider items use hashes in their ids. Only the saved sequence orders them within a thread.
+    let pairs: Vec<(str, str, u64)> = []
+    w.items.rows.for_each({ id, item => pairs.push((item.thread.clone(), id.clone(), item.n)) })
+    pairs.sort_by({ a, b => a.2.cmp(b.2) })
     for p in pairs { index_item(mut w, p.0, p.1) }
     w
 }
 
 priv fn index_item(mut w: World, thread: str, id: str) {
     let list = w.by_thread.remove(thread) ?? []
-    if !list.contains(id) { list.push(id.clone()) }
+    list.push(id.clone())
     w.by_thread.insert(thread.clone(), move list)
 }
 
@@ -131,14 +132,15 @@ pub fn World.touch(mut w: World, part: str) {
 /// Keeps an item and draws it. A page can only replace what it already shows, so a new item draws its whole turn, and
 /// the first item of a turn draws the list of turns.
 pub fn World.add_item(mut w: World, move item: Item) needs { store.Db } {
-    if w.items.has(item.id) {
+    let fresh = !w.items.has(item.id)
+    if !fresh {
         w.touch("item:${item.id}")
     } else if w.knows_turn(item.thread, item.turn) {
         w.touch("turn:${item.turn}")
     } else {
         w.touch("turns:${item.thread}")
     }
-    index_item(mut w, item.thread, item.id)
+    if fresh { index_item(mut w, item.thread, item.id) }
     w.items.put(move item)
 }
 
