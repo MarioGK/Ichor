@@ -267,6 +267,7 @@ pub fn World.needs_person(mut w: World, t: Task, why: str) needs { Change } {
         x.wait_note = why.clone()
     })
     w.note(t.mission, t.id, "question", "noe", why)
+    w.activity_mission(t.mission, t.id, .Blocked, why)
 }
 
 /// The worker cannot do this task as it is planned. The lead has to change the plan.
@@ -543,7 +544,10 @@ priv fn World.nudge(mut w: World, m: Mission, text: str) needs { Change } {
 
 priv fn World.set_problem(mut w: World, mission: str, why: str) needs { Change } {
     let _ = w.missions.edit(mission, { mut x => x.problem = why.clone() })
-    if why.is_empty() { w.touch_mission(mission) } else { w.note(mission, "", "question", "noe", why) }
+    if why.is_empty() { w.touch_mission(mission) } else {
+        w.note(mission, "", "question", "noe", why)
+        w.activity_mission(mission, "", .Blocked, why)
+    }
 }
 
 pub fn results_of(all: Vec<Task>) -> str {
@@ -564,6 +568,7 @@ pub fn World.end_mission(mut w: World, id: str, by: str, report: str) needs { Ch
         m.ended = at
     })
     w.note(id, "", "state", by, "The mission is done.")
+    w.activity_mission(id, "", .Done, report)
     let .Some(m) = w.missions.rows.get_cloned(id) else { return }
     if w.threads.has(m.asked_in) { w.say(m.asked_in, .Noe, "", "The mission [${m.title}](/m/$id) is done.\n\n${quoted(short(report, 6000))}", []) }
 }

@@ -19,6 +19,8 @@ pub struct World {
     priv key_file: str,
     /// Caddy in front of TerraScale.
     priv api: str = "",
+    /// Caddy in front of the push services.
+    priv push: str = "",
     /// Whether the database exists, so that it has to be deleted.
     priv made: bool = false,
     /// The key of the vault and the folder with the program `age`. Empty when it is not installed.
@@ -58,6 +60,7 @@ pub fn World.plan(folder: str) -> World needs { std.sys.Env, std.sys.Random } {
 pub fn World.lay_ground(mut w: World) needs { Drive, http.HostLookup, std.sys.TlsRoots } fails { Fault } {
     let key = w.key()?
     let port = free_port()?
+    let push = free_port()?
     w.write("Caddyfile", """
         {
             admin off
@@ -70,6 +73,13 @@ pub fn World.lay_ground(mut w: World) needs { Drive, http.HostLookup, std.sys.Tl
                 flush_interval -1
             }
         }
+        http://127.0.0.1:$push {
+            handle_path /fcm.googleapis.com/* {
+                reverse_proxy https://fcm.googleapis.com {
+                    header_up Host fcm.googleapis.com
+                }
+            }
+        }
         """)?
     let home = std.sys.Env.var("HOME") ?? ""
     let file = find_program("", ["caddy"], ["$home/.local/share/mise/installs/caddy/*/caddy", "/opt/homebrew/bin/caddy", "/usr/local/bin/caddy"])
@@ -79,6 +89,7 @@ pub fn World.lay_ground(mut w: World) needs { Drive, http.HostLookup, std.sys.Tl
     stop(std.mem.replace(mut w.caddy, .Some(move caddy)))
     if ready is .Err(f) { fail Fault.Wrong(f.text()) }
     w.api = "http://127.0.0.1:$port"
+    w.push = "http://127.0.0.1:$push"
 
     provide { http.ClientFetch(LOCAL) } {
         delete_old(w.api, key)?
@@ -262,6 +273,7 @@ pub fn World.start_brain(mut w: World) needs { Drive } fails { Fault } {
     for line in [
         "NOE_PORT=$port", "NOE_ORIGIN=${w.origin}", "NOE_DATA=${w.folder}/brain/data", "NOE_WEB=${here("web")?}",
         "NOE_TERRASCALE_URL=${w.api}", "NOE_TERRASCALE_KEY_FILE=${w.key_file}", "NOE_DATABASE=${w.database}",
+        "NOE_PUSH_URL=${w.push}",
         "NOE_OWNER=journey@example.com",
         // Nobody signs in through TerraScale here, so there is no client for it.
         "NOE_OAUTH_FILE=${w.folder}/no-oauth.json",

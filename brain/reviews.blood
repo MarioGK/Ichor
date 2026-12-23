@@ -266,7 +266,7 @@ priv fn World.keep_review(mut w: World, b: Bot, t: Thread, old: Review, patch: s
     }
     w.reviews.put(r.clone())
     w.touch_review(r.id)
-    if all_accepted(r) { w.merge_review(r, b) }
+    if all_accepted(r) { w.merge_review(r, b) } else if old.thread.is_empty() { w.activity_review(r.id) }
 }
 
 /// Whether every change that is left was accepted.

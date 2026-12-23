@@ -8,6 +8,7 @@ pub fn World.new_ask(mut w: World, thread: str, task: str, question: str, option
     w.asks.put(Ask { id: id.clone(), thread: thread.clone(), task: task.clone(), question: question.clone(), options: options.clone(), secret: secret.clone(), at: now() })
     w.show_asking(thread)
     w.touch_asks(thread)
+    w.activity_asked(id)
     id
 }
 

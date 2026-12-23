@@ -30,7 +30,7 @@ pub fn threads_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault
     // The links and codes are real, and nobody uses them. This is the server for bots, so the worker keeps its sign-ins.
     b.wait_for("the providers of both servers", "document.querySelectorAll('#fleet .offer').length >= 6")?
     login_on(mut b, "Codex")?
-    b.see("Type this code there.", ".login")?
+    b.see("Type this code there.", ".signin")?
     b.wait_for("the link of Codex", "document.querySelector('[data-c=\"login.open\"]')?.href.startsWith('https://auth.openai.com/')")?
     b.look("sign-in-codex")?
     b.click("login.open")?
@@ -46,13 +46,16 @@ pub fn threads_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault
     b.look("sign-in-antigravity")?
     b.click_for("login.back", .Page("/fleet"))?
     login_on(mut b, "OpenCode")?
+    // OpenCode asks its own service for this list first.
+    b.patience_ms = 60_000
     b.wait_for("the services of OpenCode", "document.querySelector('.login-screen .screen').innerText.length > 200")?
+    b.patience_ms = 15_000
     // Moves the focus away, so that the click has an effect. Then Control and C ends the program.
     b.press("Tab")?
     b.wait_for("the focus is elsewhere", "(document.activeElement.blur(), true)")?
     b.click_for("login.keys", .Text("Type: to search"))?
     b.press("Control+c")?
-    b.see("The program ended before the sign-in was complete.", ".login")?
+    b.see("The program ended before the sign-in was complete.", ".signin")?
     b.click_for("login.again", .Page("/login/pty_"))?
     b.click_for("login.back", .Page("/fleet"))?
 

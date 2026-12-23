@@ -46,7 +46,8 @@
 [data-c="threads.select"] { width: 24px; height: 24px; margin: 0; }
 [data-c="threads.open"] { min-height: 24px; display: inline-flex; align-items: center; }
 .offer { min-height: 32px; }
-.login .token { font-size: 20px; letter-spacing: 2px; width: max-content; }
-.login.over ~ .login-code { display: none; }
+.signin .token { font-size: 20px; letter-spacing: 2px; width: max-content; }
+.signin.over ~ .login-code { display: none; }
 .login-screen summary { cursor: pointer; min-height: 24px; color: var(--muted); }
 .login-page { display: grid; gap: 16px; align-content: start; height: auto; }
+.login-screen .screen { height: auto; min-height: 180px; max-height: 560px; }

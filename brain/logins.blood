@@ -76,13 +76,13 @@ pub fn World.login_page(w: World, q: Req) -> Option<Page> needs { std.sys.Clock 
 pub fn World.draw_login(w: World, id: str) -> http.SafeHtml {
     let h = http.HtmlBuf.new()
     let .Some(term) = w.terminals.get_cloned(id) else {
-        kit.open(mut h, "div", [("id", "login-$id"), ("class", "stack login over")])
+        kit.open(mut h, "div", [("id", "login-$id"), ("class", "stack signin over")])
         kit.end(mut h)
         return h.finish()
     }
     let l = term.login ?? SignIn { provider: .Claude }
     let done = match w.offer_of(term.host, l.provider) { .Some(o) => o.signed_in, .None => false }
-    kit.open(mut h, "div", [("id", "login-$id"), ("class", if l.over { "stack login over" } else { "stack login" })])
+    kit.open(mut h, "div", [("id", "login-$id"), ("class", if l.over { "stack signin over" } else { "stack signin" })])
     let name = title_of(l.provider)
     if l.over {
         kit.div(mut h, "line")

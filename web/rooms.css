@@ -11,6 +11,6 @@
 .room-seat .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #room-bots .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #room-bots select { flex: 1; width: auto; min-width: 120px; }
-#mention-bots { max-height: 30dvh; overflow-y: auto; }
+#mention-bots { contain: inline-size; max-height: 30dvh; overflow-y: auto; }
 #mention-bots [hidden] { display: none; }
 #mention-bots .about { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

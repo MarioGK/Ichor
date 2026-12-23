@@ -6,7 +6,7 @@ minute. Nothing else is needed: no image, no CI and no command.
 | Container | What it does | What it keeps |
 |---|---|---|
 | `noe-builder` | Looks at `main` every 4 seconds and builds both programs for a new commit | Volume `noe-build`: the checkout and the compiler's store |
-| `noe-brain` | Runs the brain, with Caddy in front of it and as its way to TerraScale | Volume `noe-brain`: the journal of writes that TerraScale does not have yet |
+| `noe-brain` | Runs the brain, with Caddy in front of it and as its way to TerraScale and the push services | Volume `noe-brain`: the journal of writes that TerraScale does not have yet |
 | `noe-bots` | Runs the bot server: an agent with the provider programs. Models work here with full permission | Volume `noe-bots`: the repositories of the bots, their home folder and the sign-ins |
 
 They share only the folder `~/noe/releases`, which the brain and the bots can read and not write. The bots never see the
@@ -65,10 +65,14 @@ for v in noe-build noe-brain noe-bots; do container volume create $v; done
 ./up.sh
 ```
 
-`./up.sh brain` replaces one container after a change in `deploy/`. The label `homelab.autostart=true` starts them after
+After a change in `deploy/`, copy it again, build the image and replace the container, for example with `./up.sh brain`. The label `homelab.autostart=true` starts them after
 a restart of the Mac. The proxy on alpha sends `noe.mariogk.com` to `NOE_LISTEN`.
 
 Sign the other providers in on the page Servers.
+
+Notifications need nothing else: the brain makes their key at the first start, with `openssl` and the key in `age`. They
+reach phones through `127.0.0.1:8792` of Caddy, which only leads to the push services of Google, Mozilla, Apple and
+Microsoft. `NOE_ORIGIN` must be the HTTPS address, because the push services get it as the contact of this Noe.
 
 ## Install an agent
 
