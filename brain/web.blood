@@ -6,7 +6,7 @@ priv const GET: u32 = 1
 priv const POST: u32 = 2
 priv const HOME: u32 = 3
 
-pub layer Web(world: std.sync.Shared<std.sync.Mutex<World>>, config: Config): http.Exchange needs { http.SseHub, http.Client, std.sys.Fs, store.Db, std.sys.Clock, std.sys.Random } {
+pub layer Web(world: std.sync.Shared<std.sync.Mutex<World>>, config: Config): http.Exchange needs { http.SseHub, http.Client, std.sys.Fs, std.sys.Process, store.Db, std.sys.Clock, std.sys.Random } {
     /// Topics for a connection that is about to open.
     let opening: std.sync.Mutex<Map<u64, Vec<str>>> = std.sync.Mutex.new<Map<u64, Vec<str>>>(Map.new())
     defer close_opening(move opening)
@@ -55,6 +55,8 @@ pub layer Web(world: std.sync.Shared<std.sync.Mutex<World>>, config: Config): ht
             if (req.header("content-type") ?? "").starts_with("application/x-www-form-urlencoded") {
                 q.sent = http.Form.parse(std.bytes.to_str(req.body_bytes()) ?? "")
             }
+            // Encrypting runs a program, so it happens before the lock is taken.
+            if carries_secret(q.path) { seal_fields(config.age_key, mut q.sent) }
             let reply: Reply = .Done
             world.with_mutex { mut w => reply = w.act(q) }
             return .Reply(answer(reply))

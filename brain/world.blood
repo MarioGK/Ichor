@@ -36,6 +36,11 @@ pub struct World {
     pub looks: Map<str, str>,
     /// The last answer for each of these parts. Not stored: it is only what a server said a moment ago.
     pub seen: Map<str, Answer>,
+    /// Readable secrets by id, only in memory, and every value with its name, for masking. See `secrets.blood`.
+    pub values: Map<str, str>,
+    pub masks: Vec<(str, str)>,
+    /// Time zones, read at start. See `when.blood`.
+    pub zones: Map<str, time.TimeZone>,
     /// Load of each connected server, and when it was heard last.
     pub loads: Map<str, wire.Load>,
     pub heard: Map<str, u64>,
@@ -65,6 +70,7 @@ pub fn World.load() -> World needs { store.Db, std.sys.Stdio } fails { store.DbE
         routines: store.Table.load()?, missions: store.Table.load()?, tasks: store.Table.load()?,
         task_events: store.Table.load()?, playbooks: store.Table.load()?, reviews: store.Table.load()?, settings: store.Table.load()?,
         by_thread: Map.new(), partial: Map.new(), dirty: Set.new(), orders: Map.new(), looks: Map.new(), seen: Map.new(),
+        values: Map.new(), masks: [], zones: Map.new(),
         loads: Map.new(), heard: Map.new(),
     }
     // Ids start with the time, so documents come back in the order in which they were made.

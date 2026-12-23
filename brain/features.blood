@@ -45,6 +45,7 @@ pub enum Reply {
 pub struct Drawn { pub topic: str, pub html: http.SafeHtml }
 
 pub fn World.page(w: World, q: Req) -> Option<Page> needs { std.sys.Clock } {
+    if w.care_page(q) is .Some(p) { return .Some(p) }
     match q.at(0) {
         "" => .Some(w.home_page(q))
         "t" => w.thread_page(q)
@@ -54,6 +55,7 @@ pub fn World.page(w: World, q: Req) -> Option<Page> needs { std.sys.Clock } {
 }
 
 pub fn World.act(mut w: World, q: Req) -> Reply needs { Change } {
+    if w.care_act(q) is .Some(r) { return r }
     match q.at(0) {
         "t" => w.thread_act(q)
         "fleet" => w.fleet_act(q)
@@ -65,6 +67,7 @@ pub fn World.draw(w: World, part: str) -> Option<Drawn> needs { std.sys.Clock } 
     let cut = part.find(":") ?? part.len()
     let kind = part[0..cut].clone()
     let id = if cut < part.len() { part[cut + 1..part.len()].clone() } else { "" }
+    if w.care_draw(kind, id) is .Some(d) { return .Some(d) }
     match kind {
         "side" => .Some(Drawn { topic: "side", html: w.draw_side() })
         "fleet" => .Some(Drawn { topic: "fleet", html: w.draw_fleet() })
@@ -78,7 +81,11 @@ pub fn World.parts_of(w: World, topic: str) -> Vec<str> {
     if topic == "side" || topic == "fleet" { return [topic.clone()] }
     if topic.starts_with("thread:") {
         let id = topic[7..topic.len()].clone()
-        return ["head:$id", "queue:$id", "turns:$id"]
+        let parts = w.care_parts(topic)
+        parts.push("head:$id")
+        parts.push("queue:$id")
+        parts.push("turns:$id")
+        return parts
     }
-    []
+    w.care_parts(topic)
 }

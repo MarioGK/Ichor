@@ -97,7 +97,7 @@ pub fn World.take_report(mut w: World, host: str, report: wire.Report) -> u64 ne
             if e.n <= kept { continue }
             kept = e.n
         }
-        match e.body {
+        match w.mask_said(e.body) {
             .Hello { hello } => w.on_hello(host, hello)
             .Load { load } => {
                 w.loads.insert(host.clone(), load.clone())
@@ -116,7 +116,7 @@ pub fn World.take_report(mut w: World, host: str, report: wire.Report) -> u64 ne
                     w.on_answer(part, answer)
                 }
             }
-            _ => { let _ = w.on_turn_event(host, e.body) }
+            other => { let _ = w.on_turn_event(host, other) }
         }
     }
     if kept != before { let _ = w.hosts.edit(host, { mut h => h.kept = kept }) }

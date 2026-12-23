@@ -6,7 +6,203 @@ namespace brain
 pub fn World.new_ask(mut w: World, thread: str, task: str, question: str, options: Vec<str>, secret: str) -> str needs { Change } {
     let id = new_id("as")
     w.asks.put(Ask { id: id.clone(), thread: thread.clone(), task: task.clone(), question: question.clone(), options: options.clone(), secret: secret.clone(), at: now() })
-    w.touch("asks:$thread")
-    w.touch("side")
+    w.show_asking(thread)
+    w.touch_asks(thread)
     id
+}
+
+pub fn World.open_asks(w: World, thread: str) -> Vec<Ask> {
+    let out: Vec<Ask> = []
+    w.asks.rows.for_each({ _, a => if a.answered == 0 && (thread.is_empty() || a.thread == thread) { out.push(a.clone()) } })
+    out
+}
+
+/// A thread with an open question needs a person, once nothing runs in it.
+pub fn World.show_asking(mut w: World, thread: str) needs { Change } {
+    let .Some(t) = w.threads.rows.get_cloned(thread) else { return }
+    let asking = !w.open_asks(thread).is_empty()
+    if !t.turn.is_empty() || (t.state == .Asking) == asking { return }
+    let _ = w.threads.edit(thread, { mut x => x.state = if asking { .Asking } else { .Idle } })
+    w.touch("head:$thread")
+    w.touch("side")
+}
+
+priv fn World.touch_asks(mut w: World, thread: str) {
+    if !thread.is_empty() {
+        w.touch("asks:$thread")
+        w.touch("head:$thread")
+    }
+    w.touch("asklist")
+    w.touch("side")
+}
+
+@derive(std.Json, kit.Args)
+@kit.Args(tool: "ask_user", about: "Asks the person a question when you cannot go on without their decision. Then end your turn; the answer arrives as your next message.")
+pub struct AskUser {
+    @kit.Args(about: "One clear question", required: true) pub question: str = "",
+    @kit.Args(about: "Up to 4 short suggested answers") pub options: Vec<str> = [],
+}
+
+@derive(std.Json, kit.Args)
+@kit.Args(tool: "ask_secret", about: "Asks the person for a token or password that you need. You never see the value: from your next turn it is an environment variable with this name. Then end your turn.")
+pub struct AskSecret {
+    @kit.Args(about: "Name of the environment variable, such as GITHUB_TOKEN", required: true) pub name: str = "",
+    @kit.Args(about: "What the value is needed for", required: true) pub why: str = "",
+}
+
+pub fn World.ask_user(mut w: World, by: Caller, a: AskUser) -> Result<str, str> needs { Change } {
+    let question = a.question.trim()
+    if question.is_empty() { return .Err("The question is empty.") }
+    if question.len() > 2000 { return .Err("The question is too long. Say it in a few sentences.") }
+    if a.options.len() > 4 { return .Err("Give at most 4 suggested answers.") }
+    let options: Vec<str> = []
+    for o in a.options { if !o.trim().is_empty() { options.push(short(o.trim(), 200)) } }
+    let _ = w.new_ask(by.thread.id, by.thread.task, question, options, "")
+    .Ok("The person sees the question. End your turn now. The answer arrives as your next message.")
+}
+
+pub fn World.ask_secret(mut w: World, by: Caller, a: AskSecret) -> Result<str, str> needs { Change } {
+    let name = match secret_name(a.name) { .Ok(n) => n.clone(), .Err(e) => return .Err(e) }
+    if a.why.trim().is_empty() { return .Err("Say what the value is needed for.") }
+    for x in w.open_asks(by.thread.id) { if x.secret == name { return .Ok("The person was already asked for $name. End your turn and wait.") } }
+    for id in w.secret_ids(by.thread) {
+        if w.secrets.find(id) is .Some(s) { if s.name == name { return .Ok("$name is already set. It is an environment variable in your turns. If it was added during this turn, it is there from the next turn on.") } }
+    }
+    let _ = w.new_ask(by.thread.id, by.thread.task, short(a.why.trim(), 500), [], name)
+    .Ok("The person is asked for $name. End your turn now. You get a message when it is set.")
+}
+
+/// One question as a card. `linked` adds a link to its thread, for the page with all questions.
+priv fn World.ask_card(w: World, mut h: http.HtmlBuf, a: Ask, linked: bool) {
+    kit.open(mut h, "section", [("class", "card ask-card"), ("id", "ask-${a.id}")])
+    kit.div(mut h, "line")
+    kit.badge(mut h, .Ask, "Needs you")
+    if linked {
+        let title = match w.threads.find(a.thread) { .Some(t) => t.title.clone(), .None => "" }
+        if !title.is_empty() { kit.elem(mut h, "a", [("class", "link grow"), ("href", "/t/${a.thread}"), ("data-c", "asks.thread")], title) }
+    }
+    kit.elem(mut h, "span", [("class", "grow")], "")
+    kit.button(mut h, "asks.dismiss", "Dismiss", "x", .Icon, .Post("/asks/${a.id}/dismiss"))
+    kit.end(mut h)
+    if a.secret.is_empty() {
+        kit.say(mut h, "plain", a.question)
+        if !a.options.is_empty() {
+            kit.div(mut h, "line")
+            for i in 0..a.options.len() {
+                kit.button(mut h, "asks.option", a.options.get_cloned(i) ?? "", "", .Plain, .Post("/asks/${a.id}/pick/$i"))
+            }
+            kit.end(mut h)
+        }
+        answer_form(mut h, "/asks/${a.id}/answer", "text", "text", "asks.text", "Your answer", "asks.send", "Answer")
+    } else {
+        kit.say(mut h, "plain", a.question)
+        kit.say(mut h, "muted small", "Saved as ${a.secret}. The model sees the name, never the value.")
+        kit.open(mut h, "form", [("class", "stack"), ("data-on:submit__prevent", "@post('/asks/${a.id}/secret', {contentType: 'form'}); evt.target.querySelector('[name=value]').value = ''")])
+        kit.div(mut h, "line")
+        kit.open(mut h, "input", [("type", "password"), ("name", "value"), ("data-c", "asks.secret"), ("aria-label", "Value of ${a.secret}"), ("placeholder", "Value of ${a.secret}"), ("autocomplete", "off"), ("required", ""), ("class", "grow")])
+        if w.threads.find(a.thread) is .Some(t) {
+            if w.bots.find(t.bot) is .Some(b) {
+                select(mut h, "asks.scope", "bot", "Who may use it", [(b.id.clone(), "Only ${b.name}"), ("", "Everybody")], b.id)
+            }
+        }
+        kit.button(mut h, "asks.save", "Save", "key", .Main, .Submit)
+        kit.end(mut h)
+        kit.elem(mut h, "span", [("class", "wrong"), ("role", "alert"), ("id", kit.wrong_id("ask-${a.id}"))], "")
+        kit.close(mut h, "form")
+    }
+    kit.close(mut h, "section")
+}
+
+priv fn answer_form(mut h: http.HtmlBuf, url: str, name: str, kind: str, control: str, label: str, send: str, send_label: str) {
+    kit.open(mut h, "form", [("class", "line"), ("data-on:submit__prevent", "@post('$url', {contentType: 'form'})")])
+    kit.open(mut h, "input", [("type", kind.clone()), ("name", name.clone()), ("data-c", control.clone()), ("aria-label", label.clone()), ("placeholder", label.clone()), ("autocomplete", "off"), ("required", ""), ("class", "grow")])
+    kit.button(mut h, send, send_label, "send", .Plain, .Submit)
+    kit.close(mut h, "form")
+}
+
+/// The open questions of one thread, above the composer. It also keeps the title of the browser tab right.
+pub fn World.draw_asks(w: World, thread: str) -> http.SafeHtml {
+    let h = http.HtmlBuf.new()
+    let asks = w.open_asks(thread)
+    kit.open(mut h, "div", [("id", "asks"), ("class", "stack")])
+    let title = match w.threads.find(thread) { .Some(t) => t.title.clone(), .None => "" }
+    let tab = if asks.is_empty() { "$title · Noe" } else { "Needs you · $title · Noe" }
+    // A new id makes the browser run `data-init` again.
+    kit.open(mut h, "span", [("id", "tab-${asks.len()}"), ("hidden", ""), ("data-title", tab), ("data-init", "document.title = el.dataset.title")])
+    kit.close(mut h, "span")
+    for a in asks { w.ask_card(mut h, a, false) }
+    kit.end(mut h)
+    h.finish()
+}
+
+pub fn World.draw_asklist(w: World) -> http.SafeHtml {
+    let h = http.HtmlBuf.new()
+    let asks = w.open_asks("")
+    kit.open(mut h, "div", [("id", "asklist"), ("class", "stack")])
+    if asks.is_empty() { kit.empty(mut h, "Nothing needs you", "When a model cannot go on without you, its question is listed here.") }
+    for a in asks { w.ask_card(mut h, a, true) }
+    kit.end(mut h)
+    h.finish()
+}
+
+pub fn World.asks_page(w: World) -> Page {
+    let h = http.HtmlBuf.new()
+    bar(mut h, "Questions")
+    kit.end(mut h)
+    h.raw("<div class=\"scroll\"><div class=\"wrap\">")
+    h.safe(w.draw_asklist())
+    kit.end(mut h)
+    kit.end(mut h)
+    Page { title: "Questions", on: ["asks"], main: h.finish() }
+}
+
+pub fn World.asks_act(mut w: World, q: Req) -> Reply needs { Change } {
+    let id = q.at(1)
+    let .Some(a) = w.asks.rows.get_cloned(id) else { return .Missing }
+    if a.answered != 0 { return .Say("This question is already answered.") }
+    match q.at(2) {
+        "answer" => {
+            let text = q.field("text").trim()
+            if text.is_empty() { return .Say("Write an answer first.") }
+            w.answer_ask(a, q.user, text)
+        }
+        "pick" => {
+            let i = std.num.parse_u64(q.at(3)) ?? 99
+            let .Some(text) = a.options.get_cloned(i) else { return .Missing }
+            w.answer_ask(a, q.user, text)
+        }
+        "secret" => {
+            if a.secret.is_empty() { return .Missing }
+            let problem = value_problem(q)
+            if !problem.is_empty() { return .Wrong { form: "ask-$id", message: problem } }
+            let bot = q.field("bot")
+            if !bot.is_empty() && !w.bots.has(bot) { return .Wrong { form: "ask-$id", message: "There is no bot like that." } }
+            w.keep_secret(a.secret, bot, short(a.question, 120), q.field("value"), q.field("sealed"))
+            a.answer = "set"
+            a.answered = now()
+            w.asks.put(a.clone())
+            w.touch_asks(a.thread)
+            w.say(a.thread, .Noe, "", "${a.secret} is set, it is available as an environment variable from the next turn on.", [])
+            w.after_ask(a)
+            .Done
+        }
+        "dismiss" => {
+            a.answered = now()
+            w.asks.put(a.clone())
+            w.show_asking(a.thread)
+            w.touch_asks(a.thread)
+            .Done
+        }
+        _ => .Missing
+    }
+}
+
+priv fn World.answer_ask(mut w: World, move a: Ask, user: str, text: str) -> Reply needs { Change } {
+    a.answer = text.clone()
+    a.answered = now()
+    w.asks.put(a.clone())
+    w.touch_asks(a.thread)
+    if !a.thread.is_empty() { w.say(a.thread, .Person, user, text, []) }
+    w.after_ask(a)
+    .Done
 }

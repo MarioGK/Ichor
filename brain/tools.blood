@@ -22,10 +22,13 @@ pub struct ShowPage {
 
 /// The tools for this caller.
 pub fn World.tools_for(w: World, by: Caller) -> Vec<str> {
-    [RenameThread.entry(), ShowPage.entry()]
+    let out: Vec<str> = [RenameThread.entry(), ShowPage.entry()]
+    for t in w.care_tools(by) { out.push(t.clone()) }
+    out
 }
 
 pub fn World.use_tool(mut w: World, by: Caller, name: str, args: str) -> Result<str, str> needs { Change } {
+    if w.care_tool(by, name, args) is .Some(done) { return done }
     match name {
         "rename_thread" => match read_args<RenameThread>(args) { .Ok(a) => w.rename_thread(by, a), .Err(e) => .Err(e.clone()) }
         "show_page" => match read_args<ShowPage>(args) { .Ok(a) => w.show_page(by, a), .Err(e) => .Err(e.clone()) }
@@ -72,7 +75,7 @@ pub fn World.tool_call(mut w: World, token: str, req: http.Request, what: str) -
         return http.Response.text(200, "[${std.text.join(list, ",")}]").with_content_type("application/json")
     }
     let call = try { req.json<wire.Call>()? } catch { _ => return http.Response.status(400) }
-    match w.use_tool(by, call.name, call.args) {
+    match w.use_tool(by, call.name, w.mask(call.args)) {
         .Ok(text) => http.Response.json(200, wire.Called { text: text.clone() })
         .Err(text) => http.Response.json(200, wire.Called { text: text.clone(), failed: true })
     }

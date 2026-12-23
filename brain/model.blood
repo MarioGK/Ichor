@@ -207,7 +207,16 @@ pub struct Ask {
 /// `value` is encrypted with age. The key is only on the brain.
 @derive(std.Json, store.Doc)
 @store.Doc(name: "secrets")
-pub struct Secret { pub id: str, pub name: str = "", pub hint: str = "", pub value: str = "", pub bot: str = "", pub at: u64 = 0 }
+pub struct Secret {
+    pub id: str,
+    pub name: str = "",
+    pub hint: str = "",
+    pub value: str = "",
+    pub bot: str = "",
+    pub at: u64 = 0,
+    /// The last threads that got it, newest first.
+    pub uses: Vec<str> = [],
+}
 
 @derive(std.Json, store.Doc)
 @store.Doc(name: "routines")
@@ -227,7 +236,15 @@ pub struct Routine {
     pub last: u64 = 0,
     pub next: u64 = 0,
     pub created: u64 = 0,
+    /// For a routine without a bot.
+    pub project: str = "",
+    /// The latest runs, newest first.
+    pub runs: Vec<Run> = [],
 }
+
+/// One run of a routine. `turn` is empty when the message waited behind another one.
+@derive(std.Json, std.Eq)
+pub struct Run { pub at: u64 = 0, pub thread: str = "", pub turn: str = "" }
 
 @derive(Copy, std.Json, std.Eq, std.Show)
 pub enum MissionState { Planning, Running, Paused, Done, Dropped }
@@ -335,6 +352,11 @@ pub struct Review {
     /// Paths that were rejected.
     pub rejected: Vec<str> = [],
     pub at: u64 = 0,
+    /// The branch it is compared with and merged into, the merge commit, and what went wrong last.
+    pub base: str = "main",
+    pub commit: str = "",
+    pub note: str = "",
+    pub undone: bool = false,
 }
 
 /// Settings of this Noe. The only document has the id `noe`.

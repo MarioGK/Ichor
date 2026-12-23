@@ -1,0 +1,118 @@
+/// Time zones, schedules and times in words. The zone files are read once at start, because a `World` function may not
+/// read files.
+namespace brain
+
+/// Every zone that the system knows. `UTC` always works, also without the files.
+pub fn load_zones(dir: str) -> Map<str, time.TimeZone> needs { std.sys.Fs } {
+    let out: Map<str, time.TimeZone> = Map.new()
+    out.insert("UTC", time.TimeZone.utc())
+    for table in ["zone.tab", "zone1970.tab"] {
+        let text = std.sys.Fs.read_text("$dir/$table") ?? ""
+        for line in text.lines() {
+            if line.starts_with("#") { continue }
+            let parts = line.split("\t")
+            let name = parts.get_cloned(2) ?? ""
+            if name.is_empty() || out.contains(name) { continue }
+            let zone = (try time.load_from_dir(dir, name)).ok()
+            if zone is .Some(z) { out.insert(name.clone(), move z) }
+        }
+    }
+    out
+}
+
+/// The first time after `after` (milliseconds) that fits five cron fields in this zone. A time that a clock change skips
+/// runs right after the change, and a repeated one runs once.
+pub fn World.next_run(w: World, cron: str, zone: str, after: u64) -> Option<u64> {
+    let s = (try schedule.CronSchedule.parse(cron)).ok()?
+    let .Some(tz) = w.zones.get_view(zone) else { return .None }
+    // Far enough for a schedule of 29 February, small enough to count in nanoseconds.
+    if after > 9_000_000_000_000 { return .None }
+    let ns = s.next_after_with_offset(after.to_i64() * 1_000_000, { at => tz.offset_at(at / 1_000_000_000).offset_secs }, .ShiftForward, .First)?
+    if ns < 0 { return .None }
+    .Some((ns / 1_000_000).to_u64())
+}
+
+/// The date and time on a clock in this zone.
+priv fn World.civil(w: World, zone: str, at: u64) -> std.time.DateTime {
+    let t = std.time.Timestamp { ns: at.to_i64() * 1_000_000 }
+    match w.zones.get_view(zone) { .Some(tz) => tz.date_time_at(t), .None => std.time.utc(t) }
+}
+
+pub fn World.date_in(w: World, zone: str, at: u64) -> str { std.time.format_date(w.civil(zone, at).date) }
+
+priv fn two(n: u8) -> str { if n < 10 { "0$n" } else { "$n" } }
+
+/// "Today 14:00", "Tomorrow 09:00" or "Mon 28 Dec 09:00".
+pub fn World.when(w: World, zone: str, at: u64, today: u64) -> str {
+    let a = w.civil(zone, at)
+    let clock = "${two(a.time.hour)}:${two(a.time.minute)}"
+    let days = std.time.days_from_civil(a.date) - std.time.days_from_civil(w.civil(zone, today).date)
+    if days == 0 { return "Today $clock" }
+    if days == 1 { return "Tomorrow $clock" }
+    if days == -1 { return "Yesterday $clock" }
+    "${std.time.weekday_short(std.time.weekday(a.date))} ${a.date.day} ${std.time.month_short(a.date.month)} $clock"
+}
+
+/// How long ago, roughly.
+pub fn ago(at: u64, now: u64) -> str {
+    let s = if now > at { (now - at) / 1000 } else { 0 }
+    if s < 60 { return "just now" }
+    if s < 3600 { return "${s / 60} min ago" }
+    if s < 86_400 { return "${s / 3600} h ago" }
+    "${s / 86_400} d ago"
+}
+
+/// The simple choices of the form, read back from five cron fields.
+pub struct Simple {
+    /// `custom`, `hourly`, `daily`, `weekdays` or `weekly`.
+    pub repeat: str = "custom",
+    pub time: str = "09:00",
+    pub day: str = "1",
+}
+
+pub fn simple_of(cron: str) -> Simple {
+    let f: Vec<str> = []
+    for p in cron.split(" ") { if !p.is_empty() { f.push(p.clone()) } }
+    let out = Simple {}
+    if f.len() != 5 { return out }
+    let part = { i: u64 => f.get_cloned(i) ?? "" }
+    if part(2) != "*" || part(3) != "*" { return out }
+    let minute = (try std.num.parse_u64(part(0))).ok()
+    let .Some(m) = minute else { return out }
+    if m > 59 { return out }
+    if part(1) == "*" {
+        if m == 0 && part(4) == "*" { out.repeat = "hourly" }
+        return out
+    }
+    let .Some(h) = (try std.num.parse_u64(part(1))).ok() else { return out }
+    if h > 23 { return out }
+    out.time = "${if h < 10 { "0$h" } else { "$h" }}:${if m < 10 { "0$m" } else { "$m" }}"
+    let days = part(4)
+    if days == "*" {
+        out.repeat = "daily"
+    } else if days == "1-5" {
+        out.repeat = "weekdays"
+    } else if days.len() == 1 && "0123456".contains(days) {
+        out.repeat = "weekly"
+        out.day = days
+    }
+    out
+}
+
+pub const WEEKDAY_NAMES: [str; 7] = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"]
+
+/// A schedule in words, or the five fields when there are no short words for it.
+pub fn describe(cron: str) -> str {
+    let s = simple_of(cron)
+    match s.repeat {
+        "hourly" => "Every hour"
+        "daily" => "Every day at ${s.time}"
+        "weekdays" => "Weekdays at ${s.time}"
+        "weekly" => {
+            let i = std.num.parse_u64(s.day) ?? 0
+            let name = if i < 7 { WEEKDAY_NAMES[i].clone() } else { "week" }
+            "Every $name at ${s.time}"
+        }
+        _ => "Cron $cron"
+    }
+}

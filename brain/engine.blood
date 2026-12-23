@@ -175,7 +175,8 @@ pub fn World.place_of(w: World, t: Thread, branch: str) -> wire.Place {
     if t.agent.is_empty() && !t.bot.is_empty() {
         if w.bots.find(t.bot) is .Some(b) {
             let home = if b.fork_of.is_empty() { b.id.clone() } else { b.fork_of.clone() }
-            return .Bot { bot: home, branch: b.branch.clone() }
+            // A tidy-up works on its own branch, so that the bot keeps its memory until a person decides.
+            return .Bot { bot: home, branch: if t.branch.starts_with("tidy/") { t.branch.clone() } else { b.branch.clone() } }
         }
     }
     if w.projects.find(t.project) is .Some(p) {
