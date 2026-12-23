@@ -76,8 +76,9 @@ pub enum Question {
     List { path: str },
     Read { path: str },
     Write { path: str, text: str },
-    /// Changes against the base branch, or not committed yet. The answer is `Changes`.
-    Diff { committed: bool = false },
+    /// Changes against the base branch, or not committed yet. `base` names another branch to compare with, such as the
+    /// one of a fork. The answer is `Changes`.
+    Diff { committed: bool = false, base: str = "" },
     /// Commits, newest first. The answer is `Vec<Commit>`.
     Log { path: str = "", limit: u64 = 50 },
     /// One commit as a patch.

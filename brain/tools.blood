@@ -22,6 +22,7 @@ pub struct ShowPage {
 
 /// The tools for this caller.
 pub fn World.tools_for(w: World, by: Caller) -> Vec<str> {
+    if is_tidy(by.thread) { return [] }
     let list: Vec<str> = [RenameThread.entry(), ShowPage.entry(), ListProjects.entry()]
     list.append_move(w.bot_tools(by))
     list.append_move(w.mission_tools(by))
@@ -30,6 +31,7 @@ pub fn World.tools_for(w: World, by: Caller) -> Vec<str> {
 }
 
 pub fn World.use_tool(mut w: World, by: Caller, name: str, args: str) -> Result<str, str> needs { Change } {
+    if is_tidy(by.thread) { return .Err("A tidy-up only changes the files in memory/. It has no tools of Noe.") }
     if w.care_tool(by, name, args) is .Some(done) { return done }
     match name {
         "list_projects" => w.list_projects(args)

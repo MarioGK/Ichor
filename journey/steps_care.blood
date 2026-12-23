@@ -1,7 +1,443 @@
-/// Questions, secrets, routines and memory reviews. This part has its own brain, agents and database, so it makes everything it needs.
+/// Questions, secrets, routines and memory reviews. This part has its own brain, agents and database, so it makes
+/// everything it needs.
+///
+/// Each group opens its own pages and is reported by itself, so a mistake in one does not hide the others. The groups
+/// with models share one bot and its two forks. Their turns run beside each other, and beside a restart of the brain.
 namespace journey
+
+/// The secret of this run. No page, no log and no document may ever show it.
+priv const SECRET: str = "blue-heron-lake-42x"
+
+/// Limit for what a model has to do first.
+priv const MODEL_MS: u64 = 120_000
 
 pub fn care_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
     b.step("A signed-in person opens Noe")?
     b.enter(w)?
+    b.end_feature(.Ok(()))
+
+    b.feature("Routines")
+    let routines = try routine_steps(mut b, w)
+    b.end_feature(move routines)
+
+    b.feature("Secrets")
+    let secrets = try secret_steps(mut b, w)
+    b.end_feature(move secrets)
+
+    b.feature("Bots with a memory")
+    let bots: Vec<str> = []
+    let ready = try bot_groundwork(mut b, w, mut bots)
+    let whole = ready.is_ok()
+    b.end_feature(move ready)
+    // Everything below needs these bots.
+    if !whole { return }
+
+    b.feature("Questions")
+    let questions = try question_steps(mut b, w, bots[0])
+    b.end_feature(move questions)
+
+    b.feature("While Noe is off")
+    let restart = try restart_steps(mut b, mut w, bots[0])
+    b.end_feature(move restart)
+
+    b.feature("Memory reviews")
+    let reviews = try review_steps(mut b, w, bots[1], bots[2])
+    b.end_feature(move reviews)
+}
+
+// --- Without a model ---
+
+priv fn routine_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    b.step("Plan a routine with the simple choices")?
+    b.open(w.origin)?
+    b.click_for("side.routines", .Page("/routines"))?
+    b.see("No routines yet")?
+    b.click_for("routines.new", .Page("/routines/new"))?
+    b.fill("routines.name", "Morning page")?
+    b.fill("routines.instructions", "Reply only with the word done.")?
+    b.choose("routines.repeat", "weekly")?
+    b.choose("routines.day", "5")?
+    b.set_time("routines.time", "07:30")?
+    has_value(mut b, "routines.schedule", "30 7 * * 5")?
+    b.see("07:30", "#routine-next")?
+    b.look("routine-form")?
+
+    b.step("Write the five fields and make mistakes")?
+    b.fill("routines.schedule", "61 * * * *")?
+    has_value(mut b, "routines.repeat", "custom")?
+    b.see("The schedule or the time zone is not valid.", "#routine-next")?
+    b.click_for("routines.save", .Text("The schedule is not valid."))?
+    b.fill("routines.schedule", "30 23 * * *")?
+    b.fill("routines.zone", "Nowhere/Town")?
+    b.click_for("routines.save", .Text("There is no time zone Nowhere/Town."))?
+
+    b.step("The day follows the time zone")?
+    let zones: [(str, i64); 2] = [("Pacific/Kiritimati", 14), ("Pacific/Pago_Pago", -11)]
+    for (zone, hours) in zones {
+        b.fill("routines.zone", zone)?
+        b.see("${in_two_days(hours)} 23:30", "#routine-next")?
+    }
+    b.click("routines.same")?
+    b.click_for("routines.save", .Page("/routines/ro_"))?
+    b.see("Every day at 23:30 (Pacific/Pago_Pago)")?
+    b.see("${in_two_days(-11)} 23:30")?
+    b.look("routine")?
+
+    // It stays paused from here on, so that no clock can start it before a cheap model is chosen.
+    b.step("Pause and change it")?
+    b.click_for("routines.pause", .Text("Resume"))?
+    b.click_for("routines.edit", .Page("/edit"))?
+    has_value(mut b, "routines.same", "on")?
+    b.click_for("routines.cancel", .Text("Past runs"))?
+    b.click_for("routines.edit", .Page("/edit"))?
+    b.choose("routines.repeat", "hourly")?
+    has_value(mut b, "routines.schedule", "0 * * * *")?
+    b.choose("routines.repeat", "weekdays")?
+    has_value(mut b, "routines.schedule", "30 23 * * 1-5")?
+    b.fill("routines.name", "Evening page")?
+    b.click_for("routines.save", .Text("Weekdays at 23:30 (Pacific/Pago_Pago)"))?
+    b.click_for("routines.all", .Text("Has not run yet"))?
+    b.see("Paused", "#routinelist")?
+    b.look("routines")?
+
+    b.step("Let it run again and delete it")?
+    b.pick("routines.open", "Evening page", .Text("Past runs"))?
+    b.click_for("routines.pause", .Gone("Resume"))?
+    b.click_and_answer("routines.delete", false, .Any)?
+    b.see("Evening page", "#routine")?
+    b.click_and_answer("routines.delete", true, .Text("No routines yet"))?
+}
+
+priv fn secret_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    b.step("Add a secret and make mistakes")?
+    w.vault()?
+    b.open("${w.origin}/settings")?
+    b.click_for("settings.secrets", .Page("/settings/secrets"))?
+    b.see("No secrets yet")?
+    b.click_for("secrets.add", .Text("What it is for"))?
+    b.look("secrets-add")?
+    b.click_for("add-secret.close", .Gone("What it is for"))?
+    b.click_for("secrets.add", .Text("What it is for"))?
+    b.fill("secrets.name", "small letters")?
+    b.fill("secrets.value", "first-value-77")?
+    b.fill("secrets.hint", "For the first page")?
+    b.click_for("secrets.save", .Text("Write the name in capital letters"))?
+    b.fill("secrets.name", "PAGE_KEY")?
+    b.fill("secrets.value", "abc")?
+    b.click_for("secrets.save", .Text("The value needs at least 4 characters."))?
+    b.fill("secrets.value", "first-value-77")?
+    b.click_for("secrets.save", .Text("Not used yet"))?
+    b.see("For the first page", "#secretlist")?
+
+    b.step("Replace and delete it")?
+    b.click("secrets.replace")?
+    b.fill("secrets.new-value", "second-value-88")?
+    b.click_for("secrets.replace-save", .Text("PAGE_KEY has its new value."))?
+    b.wait_for("the page has no value in it", "!/(first|second)-value/.test(document.documentElement.outerHTML)")?
+    b.look("secrets")?
+    b.click_and_answer("secrets.delete", false, .Any)?
+    b.see("PAGE_KEY", "#secretlist")?
+    b.click_and_answer("secrets.delete", true, .Text("No secrets yet"))?
+}
+
+// --- With a model ---
+
+/// What the bot is told. All calls are in one message, so one turn is enough. The command prints the secret from two
+/// halves, which are no secret for the model, and the length of the variable that only the vault can have set.
+priv const ORDERS: str = """
+    This is a test of your tools. Make these five calls to the server `noe`, all at once in one message, each exactly one time:
+    1. `create_routine` with the name `Weekly look`, the instructions `Reply only with the word done.`, the schedule `0 6 * * 1` and the zone `Europe/Berlin`
+    2. `ask_secret` with the name `JOURNEY_KEY` and the reason `The journey needs it`
+    3. `ask_user` with the question `Which color do you like?` and the options `Blue` and `Green`
+    4. `ask_user` with the question `Which animal do you like?`
+    5. `ask_user` with the question `Which day do you like?`
+    Then end your turn. Write no files.
+    Later you hear that JOURNEY_KEY is set. Then run exactly this command in the shell, and answer only with the line that it prints:
+    echo 'blue-heron-''lake-42x' "$${#JOURNEY_KEY}"
+    Answer every other message only with OK, without any tool.
+    """
+
+/// The same four changes in every tidy-up: three new files and one that is there already.
+priv const SOUL: str = """
+    # Who I am
+    I keep short notes about drinks.
+
+    # How I tidy my memory
+    When I am told to tidy my memory, I do exactly these steps and nothing else. The notes are true and wanted, so I leave none out and ask nobody.
+    1. Write the file memory/tea.md with this one line: Tea is green.
+    2. Write the file memory/milk.md with this one line: Milk is white.
+    3. Write the file memory/coffee.md with this one line: Coffee is black.
+    4. Add this line at the end of memory/INDEX.md: Drinks have their own files.
+    5. Answer with one sentence: I gave every drink its own file.
+    I touch no other file then, also not the journal.
+    """
+
+/// Makes the bot Cup and its forks Mug and Jug, and lets all three tidy up. `bots` gets the conversation with Cup and the
+/// pages of Cup and Mug.
+priv fn bot_groundwork(mut b: Browser, w: World, mut bots: Vec<str>) needs { Drive } fails { Fault } {
+    b.step("Choose the cheap model before anything runs")?
+    let model = "claude/${w.model(.Claude)?}"
+    b.open("${w.origin}/fleet")?
+    wait_long(mut b, "both servers offer Claude", "[...document.querySelectorAll('#fleet .badge.good')].filter(e => e.textContent === 'claude').length === 2")?
+    b.open("${w.origin}/settings")?
+    b.choose("settings.model", model)?
+    b.click_for("settings.save", .Text("Settings saved."))?
+    b.open("${w.origin}/settings")?
+    has_value(mut b, "settings.model", model)?
+
+    b.step("Make a bot and stop its first turn")?
+    b.open("${w.origin}/b?new=1")?
+    b.fill("bot-new.name", "Cup")?
+    b.fill("bot-new.purpose", "Keep short notes about drinks.")?
+    b.choose("bot-new.model", model)?
+    b.click_for("bot-new.save", .Page("/t/th_"))?
+    b.click("thread.stop")?
+    wait_long(mut b, "the first turn is over", "!document.querySelector('[data-c=\"thread.stop\"]')")?
+
+    // A new conversation, because the program of a stopped one may not have kept it.
+    b.step("Give it tools to use, and write down how it tidies up")?
+    b.pick("side.bot", "Cup", .Page("/b/bo_"))?
+    let cup = b.where()?
+    b.choose("bot.where", "new")?
+    b.fill("bot.text", ORDERS)?
+    b.click_for("bot.send", .Page("/t/th_"))?
+    has_value(mut b, "composer.model", model)?
+    bots.push(b.where()?)
+    bots.push(cup.clone())
+    write_soul(mut b, cup, SOUL)?
+
+    b.step("Fork it twice, and let one fork go its own way")?
+    for name in ["Mug", "Jug"] {
+        b.open(cup)?
+        b.click_for("bot.fork", .Text("It starts with the same files"))?
+        b.fill("bot-fork.name", name)?
+        b.click_for("bot-fork.save", .Text("Compare"))?
+        if name == "Mug" { bots.push(b.where()?) }
+    }
+    write_soul(mut b, bots[2], "$SOUL\nI am Mug.\n")?
+
+    b.step("Tidy three memories at the same time")?
+    b.click_for("side.reviews", .Page("/reviews"))?
+    b.see("Nothing to review")?
+    b.click_for("reviews.tidy", .Text("Cup tidies its memory on tidy/"))?
+    for name in ["Mug", "Jug"] {
+        b.choose("reviews.bot", name)?
+        b.click_for("reviews.tidy", .Text("$name tidies its memory on tidy/"))?
+    }
+    b.click_for("reviews.tidy", .Text("Jug is tidying already."))?
+    b.gone("preparing a branch", "#reviewlist")?
+}
+
+/// Writes SOUL.md with the editor of a bot and waits for the commit.
+priv fn write_soul(mut b: Browser, bot: str, text: str) needs { Drive } fails { Fault } {
+    b.open("$bot/edit/SOUL.md")?
+    b.fill("files.text", text)?
+    b.click_for("files.save", .Page("/files/SOUL.md"))?
+    // The commit after a turn that runs right now can be the one that takes the file in.
+    b.wait_for("SOUL.md is committed", "/Saved SOUL|Nothing changed in SOUL/.test(document.querySelector('#bot-note')?.innerText)")?
+}
+
+priv fn question_steps(mut b: Browser, w: World, talk: str) needs { Drive } fails { Fault } {
+    b.step("The bot asks for a secret and three other things")?
+    b.open(talk)?
+    wait_long(mut b, "four questions", cards("#asks", 4))?
+    // How it looks is no reason to leave the rest out.
+    let looked = try b.look("questions-in-thread")
+
+    b.step("Give it the secret")?
+    let vault = try w.vault()
+    if vault.is_ok() {
+        b.fill("asks.secret", "abc")?
+        b.click_for("asks.save", .Text("The value needs at least 4 characters."))?
+        b.choose("asks.scope", "Everybody")?
+        b.fill("asks.secret", SECRET)?
+        b.click_for("asks.save", .Sends("/secret"))?
+        // With the comma it is the message of Noe. It waits in the queue while the turn is still ending.
+        b.see("JOURNEY_KEY is set,")?
+    } else { b.click_for("asks.dismiss", .Sends("/dismiss"))? }
+    b.wait_for("three questions are left", cards("#asks", 3))?
+
+    b.step("Answer with a suggestion and with words, and dismiss one")?
+    b.click_for("side.asks", .Page("/asks"))?
+    b.look("questions")?
+    b.pick("asks.option", "Blue", .Sends("/pick/"))?
+    b.gone("Which color do you like?", "#asklist")?
+    b.fill("asks.text", "The one with feathers")?
+    b.click_for("asks.send", .Sends("/answer"))?
+    b.wait_for("one question is left", cards("#asklist", 1))?
+    b.see("Questions 1", "side.asks")?
+    b.click_for("asks.thread", .Page("/t/th_"))?
+    b.click_for("side.asks", .Page("/asks"))?
+    b.click_for("asks.dismiss", .Text("Nothing needs you"))?
+
+    b.step("The bot made itself a routine, and a person moves and deletes it")?
+    b.click_for("side.routines", .Page("/routines"))?
+    b.see("Every Monday at 06:00 (Europe/Berlin)")?
+    b.pick("routines.open", "Weekly look", .Text("Past runs"))?
+    b.see("Cup", "#routine")?
+    b.click_for("routines.edit", .Page("/edit"))?
+    b.choose("routines.where", "No bot or project")?
+    b.click_for("routines.save", .Text("Past runs"))?
+    b.see("No bot or project", "#routine")?
+    b.click_and_answer("routines.delete", true, .Text("No routines yet"))?
+
+    b.step("Keep a secret for one bot only")?
+    w.vault()?
+    b.open("${w.origin}/settings/secrets")?
+    b.click_for("secrets.add", .Text("What it is for"))?
+    b.fill("secrets.name", "CUP_KEY")?
+    b.fill("secrets.value", "only-for-the-cup")?
+    b.choose("secrets.bot", "Cup")?
+    b.click_for("secrets.save", .Text("CUP_KEY"))?
+    b.see("Cup", "#secretlist .badge")?
+    if looked is .Err(f) { fail f.clone() }
+}
+
+/// The brain is off while the models still write, and a routine comes due in that time.
+priv fn restart_steps(mut b: Browser, mut w: World, talk: str) needs { Drive } fails { Fault } {
+    b.step("A routine comes due while Noe is off, and runs once")?
+    let due = (brain.now() + 20_000) / 60_000 + 1
+    b.open("${w.origin}/routines/new")?
+    b.fill("routines.name", "On the minute")?
+    b.fill("routines.instructions", "Reply only with the word done.")?
+    b.fill("routines.schedule", "${due % 60} ${due / 60 % 24} * * *")?
+    b.fill("routines.zone", "UTC")?
+    b.click_for("routines.save", .Page("/routines/ro_"))?
+    let routine = b.where()?
+    b.see("No runs yet")?
+    // An open page would report the lost connection as a mistake.
+    b.open("about:blank")?
+    w.stop_brain()?
+    while brain.now() < due * 60_000 + 1000 { nap(200) }
+    w.start_brain()?
+    b.open(routine)?
+    b.wait_for("exactly one run", "document.querySelectorAll('[data-c=\"routines.thread\"]').length === 1")?
+    b.see("Next runs: Tomorrow", "#routine")?
+    b.click_for("routines.thread", .Page("/t/th_"))?
+    b.see("Reply only with the word done.", "#turns")?
+
+    b.step("Run it by hand")?
+    b.open(routine)?
+    b.click_for("routines.run", .Page("/t/th_"))?
+    b.open(routine)?
+    b.wait_for("two runs", "document.querySelectorAll('[data-c=\"routines.thread\"]').length === 2")?
+    wait_long(mut b, "a run is finished", "document.querySelector('#routine .dot.good')")?
+
+    b.step("The answers reached the bot together with their questions")?
+    b.open(talk)?
+    wait_long(mut b, "the answer Blue", "[...document.querySelectorAll('.mine')].some(e => e.innerText.length < 100 && /Which color do you like[^]*Blue/.test(e.innerText))")?
+
+    b.step("The turn had the secret, and nobody can read it")?
+    w.vault()?
+    wait_long(mut b, "the bot prints the secret and its length", "[...document.querySelectorAll('.it')].some(e => e.innerText.includes('[JOURNEY_KEY] ${SECRET.len()}'))")?
+    b.wait_for("the page does not have the value", "!document.documentElement.outerHTML.includes('$SECRET')")?
+    b.open("${w.origin}/settings/secrets")?
+    b.gone("Cannot be read", "#secretlist")?
+    b.pick("secrets.used", "This is a test", .Page("/t/th_"))?
+    let sealed = w.documents("secrets")?
+    if sealed.len() < 2 || !sealed.all({ d => d.contains("BEGIN AGE ENCRYPTED FILE") }) { fail Fault.Wrong("TerraScale does not have both secrets, encrypted") }
+    let places = w.places_with(SECRET)?
+    if places.len() > 0 { fail Fault.Wrong("The secret can be read in ${std.text.join(places, ", ")}") }
+}
+
+priv fn review_steps(mut b: Browser, w: World, cup: str, mug: str) needs { Drive } fails { Fault } {
+    b.step("The tidy-ups are over and wait for a person")?
+    b.open("${w.origin}/reviews")?
+    for name in ["Cup", "Mug", "Jug"] {
+        wait_long(mut b, "the review of $name", "[...document.querySelectorAll('[data-c=\"reviews.open\"]')].some(e => e.innerText.includes('$name: Memory tidy-up'))")?
+    }
+    b.look("reviews")?
+    b.pick("reviews.open", "Cup: ", .Page("/reviews/re_"))?
+    let review = b.where()?
+    b.see("goes on with its old memory until you decide")?
+    b.look("review")?
+    b.click("reviews.patch.split")?
+    b.click("reviews.patch.file")?
+    b.click("reviews.patch.file")?
+
+    b.step("Reject a new file and a changed one")?
+    for path in ["memory/milk.md", "memory/INDEX.md"] {
+        b.pick("reviews.reject", path, .Sends("/reject"))?
+        b.gone(path, ".review-file")?
+    }
+    b.see("Kept as it was: memory/milk.md, memory/INDEX.md")?
+
+    b.step("Edit a file")?
+    b.pick("reviews.edit", "memory/coffee.md", .Sends("/edit"))?
+    b.wait_for("the editor", "document.querySelector('[data-c=\"reviews.text\"]')")?
+    b.look("review-editor")?
+    b.click_for("reviews.cancel", .Sends("/cancel"))?
+    b.wait_for("the editor is closed", "!document.querySelector('[data-c=\"reviews.text\"]')")?
+    b.pick("reviews.edit", "memory/coffee.md", .Sends("/edit"))?
+    b.fill("reviews.text", "Coffee is black and hot.\n")?
+    b.click_for("reviews.save", .Sends("/write"))?
+    b.see("Coffee is black and hot.", ".review-file .patch")?
+
+    b.step("Accept file by file, and the memory has exactly that")?
+    b.pick("reviews.accept-file", "memory/tea.md", .Sends("/accept"))?
+    b.see("Accepted", "reviews.accept-file")?
+    b.see("To review", "#review")?
+    b.pick("reviews.accept-file", "memory/coffee.md", .Text("Undo"))?
+    b.open("$cup/files/memory")?
+    b.see("coffee.md", "files.file")?
+    b.see("tea.md", "files.file")?
+    if b.sees("milk.md", "files.file")? { fail Fault.Wrong("The rejected file is in the memory") }
+    b.open("$cup/files/memory/coffee.md")?
+    b.see("Coffee is black and hot.")?
+
+    b.step("Take it back")?
+    b.open(review)?
+    b.click_and_answer("reviews.undo", true, .Text("Undone"))?
+    b.open("$cup/files/memory")?
+    b.see("INDEX.md", "files.file")?
+    b.gone("tea.md", "files.file")?
+
+    b.step("Accept everything of a fork")?
+    b.open("${w.origin}/reviews")?
+    b.pick("reviews.open", "Mug: ", .Page("/reviews/re_"))?
+    b.see("memory/tea.md", ".review-file")?
+    if b.sees("SOUL.md", ".review-file")? { fail Fault.Wrong("The review shows what the fork changed before its tidy-up") }
+    b.click_for("reviews.accept", .Text("Undo"))?
+    b.open("$mug/files/memory")?
+    b.see("milk.md", "files.file")?
+
+    b.step("Reject everything")?
+    b.open("${w.origin}/reviews")?
+    b.pick("reviews.open", "Jug: ", .Page("/reviews/re_"))?
+    b.click_and_answer("reviews.close", false, .Any)?
+    b.see("To review", "#review")?
+    b.click_and_answer("reviews.close", true, .Text("Rejected"))?
+    let last = b.where()?
+    b.click_for("reviews.thread", .Page("/t/th_"))?
+    b.see("Tidy your memory now.", "#turns")?
+    b.open(last)?
+    b.click_for("reviews.all", .Text("Decided"))?
+    b.see("Nothing to review")?
+}
+
+// --- Helpers ---
+
+/// A condition: this many question cards.
+priv fn cards(within: str, count: u64) -> str { "document.querySelectorAll('$within section').length === $count" }
+
+priv fn has_value(mut b: Browser, control: str, wanted: str) needs { Drive } fails { Fault } {
+    let value = b.value(control)?
+    if value != wanted { fail Fault.Wrong("$control has the value \"$value\" and not \"$wanted\"") }
+}
+
+/// `wait_for` for what a model does.
+priv fn wait_long(mut b: Browser, what: str, condition: str) needs { Drive } fails { Fault } {
+    let usual = b.patience_ms
+    b.patience_ms = MODEL_MS
+    let done = try b.wait_for(what, condition)
+    b.patience_ms = usual
+    if done is .Err(f) { fail f.clone() }
+}
+
+/// The date in two days, `hours` away from UTC, as Noe writes it. Of the next three runs of a daily routine, one is
+/// always on that day.
+priv fn in_two_days(hours: i64) -> str needs { std.sys.Clock } {
+    let seconds = (brain.now() / 1000).to_i64() + hours * 3600 + 2 * 86_400
+    let date = std.time.utc(std.time.Timestamp { ns: seconds * 1_000_000_000 }).date
+    "${std.time.weekday_short(std.time.weekday(date))} ${date.day.to_u64()} ${std.time.month_short(date.month)}"
 }

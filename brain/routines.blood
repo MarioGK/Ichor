@@ -45,12 +45,12 @@ priv fn World.check_routine(w: World, wanted: Wanted) -> Result<u64, str> needs 
     if !w.zones.contains(wanted.zone) { return .Err("There is no time zone ${wanted.zone}. Write one such as Europe/Berlin or UTC.") }
     match w.next_run(wanted.schedule, wanted.zone, now()) {
         .Some(at) => .Ok(at)
-        .None => .Err("The schedule is not valid. Write five fields: minute hour day month weekday.")
+        .None => .Err("The schedule is not valid. Write five fields with numbers: minute hour day month weekday.")
     }
 }
 
 priv fn World.zone_or_default(w: World, zone: str) -> str {
-    if zone.trim().is_empty() { w.setting().zone } else { zone.trim() }
+    if zone.trim().is_empty() { w.own_zone() } else { zone.trim() }
 }
 
 pub fn World.create_routine(mut w: World, by: Caller, a: CreateRoutine) -> Result<str, str> needs { Change } {
@@ -114,13 +114,23 @@ priv fn World.touch_routine(mut w: World, id: str) {
     w.touch("routine:$id")
 }
 
-/// Starts a run. A run by the clock is left out while the bot is paused or the last run still works.
+/// Why a routine cannot run at all, or nothing.
+priv fn World.retired(w: World, r: Routine) -> str {
+    if w.bots.find(r.bot) is .Some(b) { if b.archived { return "${b.name} is archived. Use it again, or choose another place for this routine." } }
+    if w.projects.find(r.project) is .Some(p) { if p.archived { return "${p.name} is archived. Choose another place for this routine." } }
+    ""
+}
+
+/// A paused bot does its routines when it goes on.
+priv fn World.held(w: World, r: Routine) -> bool {
+    match w.bots.find(r.bot) { .Some(b) => b.paused && !b.archived, .None => false }
+}
+
+/// Starts a run and returns its thread. A run by the clock is left out while the last run still works.
 pub fn World.run_routine(mut w: World, id: str, by_hand: bool) -> str needs { Change } {
     let .Some(r) = w.routines.rows.get_cloned(id) else { return "" }
     let at = now()
-    if w.bots.find(r.bot) is .Some(b) {
-        if b.archived || (b.paused && !by_hand) { return "" }
-    }
+    if !w.retired(r).is_empty() { return "" }
     if !by_hand {
         if r.runs.get_cloned(0) is .Some(last) {
             if w.threads.find(last.thread) is .Some(t) { if !t.turn.is_empty() { return "" } }
@@ -142,11 +152,11 @@ pub fn World.run_routine(mut w: World, id: str, by_hand: bool) -> str needs { Ch
     thread
 }
 
-/// Runs what is due. After Noe was off, a routine runs once and then goes on by its schedule.
+/// Runs what is due. After Noe was off or the bot was paused, a routine runs once and then goes on by its schedule.
 pub fn World.tick_routines(mut w: World) needs { Change } {
     let at = now()
     let due: Vec<str> = []
-    w.routines.rows.for_each({ id, r => if !r.paused && r.next != 0 && r.next <= at { due.push(id.clone()) } })
+    w.routines.rows.for_each({ id, r => if !r.paused && r.next != 0 && r.next <= at && !w.held(r) { due.push(id.clone()) } })
     for id in due {
         let _ = w.run_routine(id, false)
         let .Some(r) = w.routines.rows.get_cloned(id) else { continue }
@@ -179,13 +189,17 @@ priv fn World.run_result(w: World, run: Run) -> (kit.Tone, str) {
 }
 
 priv fn World.where_of(w: World, r: Routine) -> str {
-    if w.bots.find(r.bot) is .Some(b) { return b.name.clone() }
+    if w.bots.find(r.bot) is .Some(b) {
+        if w.agents.find(r.agent) is .Some(a) { return "${a.name} of ${b.name}" }
+        return b.name.clone()
+    }
     if w.projects.find(r.project) is .Some(p) { return p.name.clone() }
     "No bot or project"
 }
 
 priv fn World.next_words(w: World, r: Routine, at: u64) -> str {
     if r.paused { return "Paused" }
+    if w.held(r) { return "Waits, because the bot is paused" }
     if r.next == 0 { return "No next run" }
     "Next ${w.when(r.zone, r.next, at)}"
 }
@@ -236,7 +250,7 @@ pub fn World.draw_routine(w: World, id: str) -> http.SafeHtml needs { std.sys.Cl
         kit.badge(mut h, .Idle, w.where_of(r))
         kit.end(mut h)
         kit.say(mut h, "muted num", "${describe(r.schedule)} (${r.zone})")
-        if r.paused { kit.say(mut h, "muted", "Paused") } else { kit.say(mut h, "muted small num", w.next_three(r.schedule, r.zone)) }
+        if r.paused || w.held(r) { kit.say(mut h, "muted", w.next_words(r, at)) } else { kit.say(mut h, "muted small num", w.next_three(r.schedule, r.zone)) }
         kit.say(mut h, "plain instructions", r.instructions)
         kit.div(mut h, "line")
         routine_buttons(mut h, r)
@@ -310,11 +324,16 @@ pub fn World.routine_page(w: World, id: str) -> Option<Page> needs { std.sys.Clo
     .Some(Page { title: r.name.clone(), on: ["routine:$id"], main: h.finish() })
 }
 
+/// The place of a routine as the form names it.
+priv fn place_word(r: Routine) -> str {
+    if !r.bot.is_empty() { "bot:${r.bot}" } else if !r.project.is_empty() { "project:${r.project}" } else { "" }
+}
+
 /// The form for a new routine, or for the one with `id`.
 pub fn World.routine_form(w: World, id: str) -> Option<Page> needs { std.sys.Clock } {
     let old = w.routines.rows.get_cloned(id)
     if old.is_none() && id != "new" { return .None }
-    let r = old ?? Routine { id: "", schedule: "0 9 * * 1-5", zone: w.setting().zone }
+    let r = old ?? Routine { id: "", schedule: "0 9 * * 1-5", zone: w.own_zone() }
     let simple = simple_of(r.schedule)
     let h = http.HtmlBuf.new()
     bar(mut h, if id == "new" { "New routine" } else { "Edit routine" })
@@ -332,8 +351,10 @@ pub fn World.routine_form(w: World, id: str) -> Option<Page> needs { std.sys.Clo
     let places: Vec<(str, str)> = [("", "No bot or project")]
     for b in w.bots.rows.values() { if !b.archived { places.push(("bot:${b.id}", "Bot: ${b.name}")) } }
     for p in w.projects.rows.values() { if !p.archived { places.push(("project:${p.id}", "Project: ${p.name}")) } }
-    let place = if !r.bot.is_empty() { "bot:${r.bot}" } else if !r.project.is_empty() { "project:${r.project}" } else { "" }
-    select(mut h, "routines.where", "where", "Where it runs", places, place)
+    // An archived place stays until somebody chooses another one.
+    let here = place_word(r)
+    if !places.any({ p => p.0 == here }) { places.push((here.clone(), w.where_of(r))) }
+    select(mut h, "routines.where", "where", "Where it runs", places, here)
     kit.close(mut h, "label")
     kit.div(mut h, "line repeat")
     kit.open(mut h, "label", [("class", "field grow")])
@@ -383,7 +404,8 @@ pub fn World.routines_act(mut w: World, q: Req) -> Reply needs { Change } {
     match q.at(2) {
         "save" => return w.save_routine(q, r)
         "run" => {
-            if w.bots.find(r.bot) is .Some(b) { if b.archived { return .Say("This bot was removed.") } }
+            let why = w.retired(r)
+            if !why.is_empty() { return .Say(why) }
             let thread = w.run_routine(first, true)
             return .Go("/t/$thread")
         }
@@ -412,19 +434,21 @@ priv fn World.save_routine(mut w: World, q: Req, move r: Routine) -> Reply needs
         .Ok(n) => n, .Err(e) => return wrong_routine(e)
     }
     let place = q.field("where")
+    // The form knows no agents, so a routine of an agent stays with it while the place stays the same.
+    let moves = place != place_word(r)
     let bot = if place.starts_with("bot:") { place[4..place.len()].clone() } else { "" }
     let project = if place.starts_with("project:") { place[8..place.len()].clone() } else { "" }
     if !bot.is_empty() && !w.bots.has(bot) { return wrong_routine("There is no bot like that.") }
     if !project.is_empty() && !w.projects.has(project) { return wrong_routine("There is no project like that.") }
-    // Another place cannot go on in the old conversation.
-    if bot != r.bot || project != r.project {
+    if moves {
+        r.bot = bot
+        r.project = project
         r.agent = ""
+        // Another place cannot go on in the old conversation.
         r.thread = ""
     }
     r.name = short(q.field("name").trim(), 80)
     r.instructions = q.field("instructions").trim()
-    r.bot = bot
-    r.project = project
     r.schedule = schedule
     r.zone = zone
     r.same_thread = q.field("same") == "on"

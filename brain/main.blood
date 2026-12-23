@@ -65,7 +65,7 @@ priv fn run() needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Clock, std
         store.Db.open(names)?
         let loaded = World.load()?
         loaded.version = config.version.clone()
-        loaded.zones = load_zones(setting("NOE_ZONEINFO", time.DEFAULT_ZONEINFO_DIR))
+        loaded.zones = load_zones(setting("NOE_ZONEINFO", ""))
         loaded.open_vault(config.age_key)
         let world: std.sync.Shared<std.sync.Mutex<World>> = std.sync.Shared.new_mutex<World>(move loaded)
         defer std.sync.Shared.release_mutex(move world)

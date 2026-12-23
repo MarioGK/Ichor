@@ -78,7 +78,7 @@ pub fn World.care_tool(mut w: World, by: Caller, name: str, args: str) -> Option
 /// What these features do after a turn.
 pub fn World.care_after_turn(mut w: World, thread: str, turn: str) needs { Change } {
     w.show_asking(thread)
-    w.note_secrets(thread)
+    w.note_secrets(thread, turn)
     w.routines_saw(thread)
     w.reviews_after_turn(thread, turn)
 }

@@ -398,6 +398,8 @@ pub struct Review {
     pub commit: str = "",
     pub note: str = "",
     pub undone: bool = false,
+    /// Paths that were accepted one by one. The merge starts when nothing else is left.
+    pub accepted: Vec<str> = [],
 }
 
 /// Settings of this Noe. The only document has the id `noe`.

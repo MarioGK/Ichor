@@ -27,7 +27,10 @@ pub fn answer(setup: Setup, stopping: std.sync.Atomic<bool>, place: wire.Place, 
 
 priv fn about_git(setup: Setup, f: Folder, what: wire.Question) -> str needs { std.sys.Process, std.sys.Fs, std.sys.Clock } fails { Refused } {
     match what {
-        .Diff { committed } => return std.json.encode(diff(setup, f, committed)?)
+        .Diff { committed, base } => {
+            if !base.is_empty() { check_branch(base)? }
+            return std.json.encode(diff(setup, f, committed, if base.is_empty() { f.base.clone() } else { base.clone() })?)
+        }
         .Log { path, limit } => return std.json.encode(log(setup, f, path, limit)?)
         .Show { commit } => {
             check_commit(commit)?
@@ -129,9 +132,9 @@ priv fn read(path: str) -> str needs { std.sys.Fs } fails { Refused } {
 }
 
 /// Changes since the base branch, or everything that is not committed, new files included.
-priv fn diff(setup: Setup, f: Folder, committed: bool) -> wire.Changes needs { std.sys.Process, std.sys.Fs, std.sys.Clock } fails { Refused } {
+priv fn diff(setup: Setup, f: Folder, committed: bool, base: str) -> wire.Changes needs { std.sys.Process, std.sys.Fs, std.sys.Clock } fails { Refused } {
     let c = wire.Changes { branch: git(setup, f.path, ["branch", "--show-current"])?.trim() }
-    let counts = git(setup, f.path, ["rev-list", "--left-right", "--count", "${f.base}...HEAD"]) ?? ""
+    let counts = git(setup, f.path, ["rev-list", "--left-right", "--count", "$base...HEAD"]) ?? ""
     let two = counts.trim().split("\t")
     if two.len() == 2 {
         c.behind = std.num.parse_u64(two[0]) ?? 0
@@ -139,7 +142,7 @@ priv fn diff(setup: Setup, f: Folder, committed: bool) -> wire.Changes needs { s
     }
     let what: Vec<str> = []
     let index = ""
-    if committed { what.push("${f.base}...HEAD") } else {
+    if committed { what.push("$base...HEAD") } else {
         // A copy of the index takes in new files without changing the real one.
         let real = git(setup, f.path, ["rev-parse", "--path-format=absolute", "--git-path", "index"])?.trim()
         make_folder("${setup.data}/tmp")?

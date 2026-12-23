@@ -9,6 +9,9 @@ priv fn home_of(b: Bot) -> str { if b.fork_of.is_empty() { b.id.clone() } else {
 
 priv fn place(b: Bot, branch: str) -> wire.Place { .Bot { bot: home_of(b), branch: branch.clone() } }
 
+/// Whether this conversation is a tidy-up. It has a branch of its own and none of Noe's tools.
+pub fn is_tidy(t: Thread) -> bool { !t.bot.is_empty() && t.agent.is_empty() && t.branch.starts_with("tidy/") }
+
 /// Whether an order for this is on its way to an agent.
 priv fn World.pending(w: World, start: str) -> bool {
     let found = false
@@ -29,7 +32,7 @@ priv fn World.tidy_blocked(w: World, b: Bot) -> str needs { std.sys.Clock } {
     if b.host.is_empty() || !w.online(b.host) { return "The server of ${b.name} is not connected." }
     if w.open_review(b.id).is_some() { return "A review of ${b.name} is still open. Decide it first." }
     let running = w.pending("rvbranch:${b.id}:")
-    w.threads.rows.for_each({ _, t => if t.bot == b.id && t.branch.starts_with("tidy/") && !t.turn.is_empty() { running = true } })
+    w.threads.rows.for_each({ _, t => if t.bot == b.id && is_tidy(t) && !t.turn.is_empty() { running = true } })
     if running { return "${b.name} is tidying already." }
     ""
 }
@@ -40,10 +43,12 @@ pub fn World.start_tidy(mut w: World, bot: str) -> Result<str, str> needs { Chan
     let blocked = w.tidy_blocked(b)
     if !blocked.is_empty() { return .Err(blocked) }
     let at = now()
-    let date = w.date_in(w.setting().zone, at)
+    let date = w.date_in(w.own_zone(), at)
+    // Forks share the repository, so a name counts for all bots, also while its branch is still being made.
     let taken: Set<str> = Set.new()
-    w.threads.rows.for_each({ _, t => if t.bot == bot { let _ = taken.insert(t.branch.clone()) } })
-    for r in w.reviews.rows.values() { if r.bot == bot { let _ = taken.insert(r.branch.clone()) } }
+    w.threads.rows.for_each({ _, t => if is_tidy(t) { let _ = taken.insert(t.branch.clone()) } })
+    for r in w.reviews.rows.values() { let _ = taken.insert(r.branch.clone()) }
+    for part in w.looks.values() { if part.starts_with("rvbranch:") { let _ = taken.insert(split_part(split_part(part).1).1.clone()) } }
     let branch = "tidy/$date"
     let n: u64 = 2
     while taken.contains(branch) {
@@ -51,10 +56,8 @@ pub fn World.start_tidy(mut w: World, bot: str) -> Result<str, str> needs { Chan
         n += 1
     }
     let _ = w.seen.remove("rvstart:$bot")
-    let _ = w.bots.edit(bot, { mut x =>
-        x.tidied = at
-        x.untidy = false
-    })
+    // It stays untidy until the branch exists, so that a lost order costs one night and not the whole tidy-up.
+    let _ = w.bots.edit(bot, { mut x => x.tidied = at })
     w.look(b.host, place(b, b.branch), .Branch { name: branch.clone() }, "rvbranch:$bot:$branch")
     w.touch("reviewlist")
     .Ok("${b.name} tidies its memory on $branch.")
@@ -62,9 +65,9 @@ pub fn World.start_tidy(mut w: World, bot: str) -> Result<str, str> needs { Chan
 
 /// Once a night, for each bot with something new. A server that is off has a few hours to come back.
 pub fn World.tick_tidy(mut w: World) needs { Change } {
-    let s = w.setting()
+    w.find_unread_tidy()
     let at = now()
-    let .Some(due) = w.next_run("0 ${s.tidy_hour} * * *", s.zone, at - 21_600_000) else { return }
+    let .Some(due) = w.next_run("0 ${w.setting().tidy_hour} * * *", w.own_zone(), at - 21_600_000) else { return }
     if due > at { return }
     let ids: Vec<str> = []
     for b in w.bots.rows.values() { if !b.archived && !b.paused && b.untidy && b.tidied < due { ids.push(b.id.clone()) } }
@@ -75,18 +78,38 @@ pub fn World.tick_tidy(mut w: World) needs { Change } {
 pub fn World.reviews_after_turn(mut w: World, thread: str, turn: str) needs { Change } {
     let .Some(t) = w.threads.rows.get_cloned(thread) else { return }
     if t.bot.is_empty() { return }
-    if !t.branch.starts_with("tidy/") || !t.agent.is_empty() {
-        let _ = w.bots.edit(t.bot, { mut x => x.untidy = true })
+    let .Some(x) = w.turns.rows.get_cloned(turn) else { return }
+    // A tidy-up that did not finish is tried again in another night.
+    if !is_tidy(t) || x.state != .Finished {
+        let _ = w.bots.edit(t.bot, { mut b => b.untidy = true })
         return
     }
-    let .Some(x) = w.turns.rows.get_cloned(turn) else { return }
-    if x.state != .Finished || !t.turn.is_empty() { return }
     w.compare(t)
 }
 
+/// Orders are only in memory. When Noe stopped between the end of a tidy-up and its comparison, nobody would ever hear
+/// of the changes, so this compares again.
+priv fn World.find_unread_tidy(mut w: World) needs { Change } {
+    let found: Vec<Thread> = []
+    w.threads.rows.for_each({ _, t => if is_tidy(t) && !t.settled && t.turn.is_empty() { found.push(t.clone()) } })
+    for t in found {
+        if !w.online(t.host) || w.pending("rvdiff:${t.id}") { continue }
+        let known = false
+        w.reviews.rows.for_each({ _, r => if r.thread == t.id { known = true } })
+        if known { continue }
+        // A note at the end says that the comparison is over. It belongs to no turn.
+        let ids = w.by_thread.get_cloned(t.id) ?? []
+        if ids.is_empty() { continue }
+        let last = match w.items.find(ids[ids.len() - 1]) { .Some(i) => i.turn.clone(), .None => "" }
+        let finished = match w.turns.find(last) { .Some(x) => x.state == .Finished, .None => false }
+        if finished { w.compare(t) }
+    }
+}
+
+/// Asks for the changes since the branch left the one of the bot.
 priv fn World.compare(mut w: World, t: Thread) needs { Change } {
     let .Some(b) = w.bots.rows.get_cloned(t.bot) else { return }
-    w.look(t.host, place(b, t.branch), .Diff { committed: true }, "rvdiff:${t.id}")
+    w.look(t.host, place(b, t.branch), .Diff { committed: true, base: b.branch.clone() }, "rvdiff:${t.id}")
 }
 
 priv fn World.note_in(mut w: World, thread: str, text: str) needs { Change } {
@@ -115,40 +138,69 @@ priv fn World.note_review(mut w: World, id: str, note: str) needs { Change } {
     w.touch_review(id)
 }
 
-/// The answers of agents that reviews wait for.
+/// The answers of agents that reviews wait for. A part is a word, the id and sometimes a path.
 pub fn World.reviews_answer(mut w: World, part: str, answer: Answer) needs { Change } {
-    let bits = part.split(":")
-    let kind = bits.get_cloned(0) ?? ""
-    let id = bits.get_cloned(1) ?? ""
-    let extra = bits.get_cloned(2) ?? ""
+    if !part.starts_with("rv") { return }
+    let (kind, rest) = split_part(part)
+    // Only a file that is being edited is drawn from the answer.
+    if kind != "rvedit" { let _ = w.seen.remove(part) }
+    if kind == "rvdiff" { return w.on_diff(rest, answer) }
+    let (id, path) = split_part(rest)
+    if kind == "rvbranch" { return w.on_branch(id, path, answer) }
+    let .Some(r) = w.reviews.rows.get_cloned(id) else { return }
     match kind {
-        "rvbranch" => w.on_branch(id, extra, answer)
-        "rvdiff" => w.on_diff(id, answer)
         "rvmerge" => {
-            if !answer.error.is_empty() { return w.note_review(id, "Merging did not work: ${answer.error}") }
+            if !answer.error.is_empty() { return w.note_review(id, merge_problem(answer.error)) }
             let commit = answer.text.trim().replace("\"", "")
-            let _ = w.reviews.edit(id, { mut r =>
-                r.state = .Merged
-                r.commit = commit.clone()
-                r.note = ""
+            let _ = w.reviews.edit(id, { mut x =>
+                x.state = .Merged
+                x.commit = commit.clone()
+                x.note = ""
             })
             w.touch_review(id)
+            w.drop_folder(r.thread)
         }
         "rvundo" => {
-            if !answer.error.is_empty() { return w.note_review(id, "Undo did not work: ${answer.error}") }
-            let _ = w.reviews.edit(id, { mut r =>
-                r.state = .Closed
-                r.undone = true
-                r.note = ""
+            if !answer.error.is_empty() { return w.note_review(id, "Undo did not work. ${merge_problem(answer.error)}") }
+            let _ = w.reviews.edit(id, { mut x =>
+                x.state = .Closed
+                x.undone = true
+                x.note = ""
             })
             w.touch_review(id)
         }
-        "rvreject" => {
-            let path = if bits.len() > 2 { part[kind.len() + id.len() + 2..part.len()].clone() } else { "" }
-            w.on_reject(id, path, answer)
+        "rvreject" => w.on_reject(r, path, answer)
+        "rvedit" => w.touch_review(id)
+        "rvwrite" => {
+            if !answer.error.is_empty() { return w.note_review(id, "$path was not saved. ${answer.error}") }
+            let .Some(b) = w.bots.rows.get_cloned(r.bot) else { return }
+            w.look(b.host, place(b, r.branch), .Commit { message: "Edit $path in a memory review" }, "rvcommit:$id:$path")
+            w.touch_review(id)
+        }
+        "rvcommit" => {
+            if !answer.error.is_empty() && !answer.error.contains("nothing to commit") { return w.note_review(id, "$path was not saved. ${answer.error}") }
+            w.note_review(id, "")
+            if w.threads.rows.get_cloned(r.thread) is .Some(t) { w.compare(t) }
         }
         _ => ()
     }
+}
+
+/// Git explains a conflict to somebody at a terminal.
+priv fn merge_problem(error: str) -> str {
+    if error.contains("CONFLICT") || error.contains("Automatic merge failed") || error.contains("could not revert") {
+        return "The bot has changed the same lines since then. Reject that file, or reject everything and tidy up again."
+    }
+    if error.contains("would be overwritten") { return "The bot is changing the same files right now. Try again when its turn is over." }
+    "The server said: ${short(error, 400)}"
+}
+
+/// Everything from the branch is in the memory of the bot now, so its folder can go. The agent keeps a folder that has
+/// something of its own.
+priv fn World.drop_folder(mut w: World, thread: str) needs { Change } {
+    let .Some(t) = w.threads.rows.get_cloned(thread) else { return }
+    let .Some(b) = w.bots.rows.get_cloned(t.bot) else { return }
+    if t.turn.is_empty() { let _ = w.order(t.host, .Forget { place: place(b, t.branch) }) }
 }
 
 priv fn World.on_branch(mut w: World, bot: str, branch: str, answer: Answer) needs { Change } {
@@ -156,13 +208,13 @@ priv fn World.on_branch(mut w: World, bot: str, branch: str, answer: Answer) nee
     if !answer.error.is_empty() {
         // Kept in memory only: it is what the server said a moment ago.
         w.seen.insert("rvstart:$bot", Answer { error: answer.error.clone(), at: now() })
-        let _ = w.bots.edit(bot, { mut x => x.untidy = true })
         w.touch("reviewlist")
         return
     }
     let date = branch[5..branch.len()].clone()
     let thread = w.create_thread(NewThread { title: "Memory tidy-up $date", bot: b.id.clone() })
     let _ = w.threads.edit(thread, { mut x => x.branch = branch.clone() })
+    let _ = w.bots.edit(bot, { mut x => x.untidy = false })
     w.say(thread, .Noe, "", TIDY, [])
     w.touch("reviewlist")
 }
@@ -188,85 +240,111 @@ priv fn World.on_diff(mut w: World, thread: str, answer: Answer) needs { Change 
                 })
                 w.touch_review(r.id)
             }
-            .None => w.note_in(thread, "Nothing needed to change.")
+            .None => {
+                w.note_in(thread, "Nothing needed to change.")
+                w.drop_folder(thread)
+            }
         }
-    } else {
-        let id = match mine { .Some(r) => r.id.clone(), .None => new_id("re") }
-        let rejected = match mine { .Some(r) => r.rejected.clone(), .None => [] }
-        let date = w.date_in(w.setting().zone, t.created)
-        w.reviews.put(Review {
-            id: id.clone(), bot: b.id.clone(), branch: t.branch.clone(), title: "Memory tidy-up, $date", reason: w.last_words(thread),
-            thread: thread.clone(), patch: c.patch.clone(), rejected, base: b.branch.clone(), at: now(),
-        })
-        w.touch_review(id)
-    }
-    let _ = w.threads.edit(thread, { mut x => x.settled = true })
+    } else { w.keep_review(b, t, mine ?? Review { id: new_id("re"), at: now() }, c.patch) }
+    if t.turn.is_empty() { let _ = w.threads.edit(thread, { mut x => x.settled = true }) }
     w.touch("side")
+}
+
+/// Keeps the changes of a tidy-up as a review, or the newer ones in the review that is open.
+priv fn World.keep_review(mut w: World, b: Bot, t: Thread, old: Review, patch: str) needs { Change } {
+    let before = split_patch(old.patch)
+    let accepted: Vec<str> = []
+    // A file that changed again needs a new decision.
+    for f in split_patch(patch) {
+        if old.accepted.contains(f.name) && before.any({ x => x.name == f.name && x.patch == f.patch }) { accepted.push(f.name.clone()) }
+    }
+    let r = Review {
+        id: old.id.clone(), bot: b.id.clone(), branch: t.branch.clone(), title: "Memory tidy-up, ${w.date_in(w.own_zone(), t.created)}",
+        reason: w.last_words(t.id), thread: t.id.clone(), patch: patch.clone(), rejected: old.rejected.clone(), base: b.branch.clone(),
+        at: old.at, accepted,
+    }
+    w.reviews.put(r.clone())
+    w.touch_review(r.id)
+    if all_accepted(r) { w.merge_review(r, b) }
+}
+
+/// Whether every change that is left was accepted.
+priv fn all_accepted(r: Review) -> bool {
+    let files = split_patch(r.patch)
+    if files.is_empty() { return false }
+    for f in files { if !r.accepted.contains(f.name) { return false } }
+    true
+}
+
+priv fn World.merge_review(mut w: World, r: Review, b: Bot) needs { Change } {
+    w.look(b.host, place(b, r.base), .Merge { branch: r.branch.clone() }, "rvmerge:${r.id}")
+    w.touch_review(r.id)
 }
 
 /// A word for a shell, whatever is in it.
 priv fn shell_word(text: str) -> str { "'${text.replace("'", "'\\''")}'" }
 
-/// One file of a patch: the paths it touches and its text.
-priv struct FilePatch { paths: Vec<str>, name: str, patch: str }
+/// One file of a patch. The agent never looks for renames, so a file has one name.
+priv struct FilePatch { name: str, patch: str }
 
 priv fn split_patch(patch: str) -> Vec<FilePatch> {
     let out: Vec<FilePatch> = []
     let name = ""
-    let paths: Vec<str> = []
     let text = std.bytes.Bytes.new()
     for each in patch.split("\n") {
         let line = each.clone()
         if line.starts_with("diff --git ") {
-            if !name.is_empty() { out.push(FilePatch { paths: std.mem.take(mut paths), name: std.mem.take(mut name), patch: text.clone().to_str() ?? "" }) }
+            if !name.is_empty() { out.push(FilePatch { name: std.mem.take(mut name), patch: text.clone().to_str() ?? "" }) }
             text.clear()
-            let names: str = line[11..line.len()].clone()
-            let rest: str = names.replace("\"", "").clone()
-            let mid = rest.find(" b/") catch { NotFound => rest.len() }
-            if mid < rest.len() && mid >= 2 {
-                let old = rest[2..mid].clone()
-                let new = rest[mid + 3..rest.len()].clone()
-                paths.push(new.clone())
-                if old != new { paths.push(old) }
-                name = new
-            } else {
-                name = rest
-            }
+            name = patched_name(line[11..line.len()].clone())
         }
         text.push_str(line)
         text.push_byte('\n')
     }
-    if !name.is_empty() { out.push(FilePatch { paths: move paths, name: move name, patch: text.to_str() ?? "" }) }
+    if !name.is_empty() { out.push(FilePatch { name: move name, patch: text.to_str() ?? "" }) }
     out
 }
 
-/// Writes the old text back on the branch and commits it. A new file is removed.
-priv fn World.reject_file(mut w: World, r: Review, path: str) -> Reply needs { Change } {
-    let .Some(b) = w.bots.rows.get_cloned(r.bot) else { return .Say("This bot was removed.") }
-    let paths: Vec<str> = []
-    for f in split_patch(r.patch) { if f.name == path { paths = f.paths.clone() } }
-    if paths.is_empty() { return .Missing }
-    let command = "set -e"
-    for p in paths { command.push("\ngit checkout ${shell_word(r.base)} -- ${shell_word(p)} 2>/dev/null || git rm -q -f -- ${shell_word(p)}") }
-    command.push("\ngit diff --cached --quiet || git commit -q -m ${shell_word("Keep $path as it was\n\nRejected in a memory review.")}")
-    w.look(b.host, place(b, r.branch), .Run { command: command.clone(), seconds: 60 }, "rvreject:${r.id}:$path")
-    w.note_review(r.id, "Putting $path back.")
-    .Done
+/// `a/<name> b/<name>`: the same name twice, also when it has ` b/` in it.
+priv fn patched_name(names: str) -> str {
+    let both = names.replace("\"", "")
+    if both.len() < 7 { return both }
+    let end = 2 + (both.len() - 5) / 2
+    if both.floor_char_boundary(end) != end { return both }
+    let name = both[2..end].clone()
+    if both == "a/$name b/$name" { name } else { both }
 }
 
-priv fn World.on_reject(mut w: World, id: str, path: str, answer: Answer) needs { Change } {
-    let .Some(r) = w.reviews.rows.get_cloned(id) else { return }
+/// Puts a file back as it was when the tidy-up began, and commits that on the branch. What the bot did with the file
+/// since then stays, because the branch no longer changes it. A new file is removed.
+priv fn World.reject_file(mut w: World, r: Review, b: Bot, path: str) needs { Change } {
+    let file = shell_word(path)
+    let command = "set -e\nbase=$$(git merge-base ${shell_word(r.base)} HEAD)"
+    command.push("\nif git cat-file -e \"$$base:\"$file 2>/dev/null; then git --literal-pathspecs checkout -q \"$$base\" -- $file")
+    command.push("\nelse git --literal-pathspecs rm -q -f -- $file; fi")
+    command.push("\ngit diff --cached --quiet || git commit -q -m ${shell_word("Keep $path as it was\n\nRejected in a memory review.")}")
+    w.look(b.host, place(b, r.branch), .Run { command, seconds: 60 }, "rvreject:${r.id}:$path")
+    w.touch_review(r.id)
+}
+
+priv fn World.on_reject(mut w: World, move r: Review, path: str, answer: Answer) needs { Change } {
     let ran: Option<wire.Ran> = (try std.json.decode<wire.Ran>(answer.text)).ok()
     let why = if !answer.error.is_empty() { answer.error.clone() } else {
         match ran { .Some(x) => if x.exit == 0 { "" } else { short(x.output.trim(), 300) }, .None => "The server sent an answer that Noe cannot read." }
     }
-    if !why.is_empty() { return w.note_review(id, "$path could not be put back: $why") }
+    if !why.is_empty() { return w.note_review(r.id, "$path could not be put back: $why") }
     if !r.rejected.contains(path) { r.rejected.push(path.clone()) }
     r.note = ""
-    let thread = r.thread.clone()
+    let (id, thread) = (r.id.clone(), r.thread.clone())
     w.reviews.put(move r)
     w.touch_review(id)
     if w.threads.rows.get_cloned(thread) is .Some(t) { w.compare(t) }
+}
+
+/// Whether a server still works on this review.
+priv fn World.review_busy(w: World, r: Review) -> bool {
+    for kind in ["rvmerge", "rvundo", "rvreject", "rvwrite", "rvcommit"] { if w.pending("$kind:${r.id}") { return true } }
+    w.pending("rvdiff:${r.thread}")
 }
 
 priv fn World.bot_name(w: World, id: str) -> str {
@@ -277,7 +355,7 @@ priv fn review_word(r: Review) -> (kit.Tone, str) {
     match r.state {
         .Open => (kit.Tone.Ask, "To review")
         .Merged => (kit.Tone.Good, "Accepted")
-        .Closed => (kit.Tone.Idle, if r.undone { "Undone" } else { "Closed" })
+        .Closed => (kit.Tone.Idle, if r.undone { "Undone" } else { "Rejected" })
     }
 }
 
@@ -337,17 +415,16 @@ pub fn World.draw_review(w: World, id: str) -> http.SafeHtml needs { std.sys.Clo
         kit.elem(mut h, "h2", [("class", "grow")], "${w.bot_name(r.bot)}: ${r.title}")
         kit.badge(mut h, word.0, word.1)
         kit.end(mut h)
+        if r.state == .Open { kit.say(mut h, "muted", "${w.bot_name(r.bot)} goes on with its old memory until you decide. When every file is decided, the accepted ones go into its memory.") }
         kit.div(mut h, "line")
         if r.state == .Open {
             kit.button(mut h, "reviews.accept", "Accept all", "check", .Main, .Post("/reviews/${r.id}/accept"))
-            kit.button(mut h, "reviews.close", "Close", "x", .Plain, .Sure { url: "/reviews/${r.id}/close", question: "Close without taking any of these changes?" })
+            kit.button(mut h, "reviews.close", "Reject all", "x", .Plain, .Sure { url: "/reviews/${r.id}/close", question: "Reject all of these changes? The memory stays as it is." })
         }
         if r.state == .Merged { kit.button(mut h, "reviews.undo", "Undo", "undo", .Plain, .Sure { url: "/reviews/${r.id}/undo", question: "Take these changes back?" }) }
         if w.threads.has(r.thread) { kit.button(mut h, "reviews.thread", "Open conversation", "chat", .Ghost, .Go("/t/${r.thread}")) }
         kit.end(mut h)
-        if w.pending("rvmerge:${r.id}") || w.pending("rvundo:${r.id}") {
-            kit.say(mut h, "muted small", "Waiting for the server.")
-        }
+        if w.review_busy(r) { kit.say(mut h, "muted small", "Waiting for the server.") }
         if !r.note.is_empty() { kit.say(mut h, "muted wraps", r.note) }
         if !r.reason.is_empty() {
             kit.card(mut h, "Why", "")
@@ -355,24 +432,60 @@ pub fn World.draw_review(w: World, id: str) -> http.SafeHtml needs { std.sys.Clo
             kit.end(mut h)
         }
         if !r.rejected.is_empty() { kit.say(mut h, "muted small wraps", "Kept as it was: ${std.text.join(r.rejected, ", ")}") }
-        for f in split_patch(r.patch) {
-            kit.div(mut h, "review-file")
-            if r.state == .Open {
-                kit.div(mut h, "line")
-                kit.elem(mut h, "span", [("class", "grow mono small wraps")], f.name)
-                kit.open(mut h, "button", [("type", "button"), ("class", "btn"), ("data-c", "reviews.reject"), ("data-on:click", "@post('/reviews/${r.id}/reject?path=' + encodeURIComponent(el.dataset.path))"), ("data-path", f.name.clone())])
-                kit.elem(mut h, "span", [], "Reject")
-                kit.close(mut h, "button")
-                kit.end(mut h)
-            }
-            kit.patch(mut h, "reviews.patch", f.patch)
-            kit.end(mut h)
-        }
+        for f in split_patch(r.patch) { w.review_file(mut h, r, f) }
     } else {
         kit.empty(mut h, "There is no review here", "The list shows the others.")
     }
     kit.end(mut h)
     h.finish()
+}
+
+/// One file with its buttons, and the patch or the editor.
+priv fn World.review_file(w: World, mut h: http.HtmlBuf, r: Review, f: FilePatch) {
+    let url = "/reviews/${r.id}"
+    kit.div(mut h, "review-file")
+    if r.state == .Open {
+        kit.div(mut h, "line")
+        kit.elem(mut h, "span", [("class", "grow mono small wraps")], f.name)
+        file_button(mut h, "reviews.accept-file", if r.accepted.contains(f.name) { "Accepted" } else { "Accept" }, "$url/accept", f.name)
+        // There is nothing to edit in a file that goes away.
+        if !f.patch.contains("\ndeleted file mode") { file_button(mut h, "reviews.edit", "Edit", "$url/edit", f.name) }
+        file_button(mut h, "reviews.reject", "Reject", "$url/reject", f.name)
+        kit.end(mut h)
+        if w.seen.get_cloned("rvedit:${r.id}:${f.name}") is .Some(a) {
+            if a.error.is_empty() {
+                review_editor(mut h, url, f.name, a.text)
+                kit.end(mut h)
+                return
+            }
+            kit.say(mut h, "wrong", a.error)
+        }
+    }
+    kit.patch(mut h, "reviews.patch", f.patch)
+    kit.end(mut h)
+}
+
+/// A button for one file. Its value is the path, and the browser encodes it for the address.
+priv fn file_button(mut h: http.HtmlBuf, control: str, label: str, url: str, path: str) {
+    kit.open(mut h, "button", [("type", "button"), ("class", "btn"), ("data-c", control.clone()), ("value", path.clone()), ("aria-label", "$label $path"), ("data-on:click", "@post('$url?path=' + encodeURIComponent(el.value))")])
+    kit.elem(mut h, "span", [], label)
+    kit.close(mut h, "button")
+}
+
+priv fn review_editor(mut h: http.HtmlBuf, url: str, path: str, text: str) {
+    // Like the editor of bot files: the same text leaves the form alone, because somebody may be typing.
+    kit.open(mut h, "form", [("class", "stack"), ("id", "edit-${sha256("$path:$text")[0..16]}"), ("data-ignore-morph", ""), ("data-path", path.clone()), ("data-on:submit__prevent", "@post('$url/write?path=' + encodeURIComponent(el.dataset.path), {contentType: 'form'})")])
+    kit.open(mut h, "textarea", [("name", "text"), ("class", "code"), ("rows", "10"), ("data-c", "reviews.text"), ("aria-label", path.clone()), ("spellcheck", "false")])
+    // HTML drops the first line break of a text area.
+    h.raw("\n")
+    h.text(text)
+    kit.close(mut h, "textarea")
+    kit.div(mut h, "line")
+    kit.elem(mut h, "span", [("class", "grow")], "")
+    file_button(mut h, "reviews.cancel", "Cancel", "$url/cancel", path)
+    kit.button(mut h, "reviews.save", "Save", "", .Main, .Submit)
+    kit.end(mut h)
+    kit.close(mut h, "form")
 }
 
 pub fn World.reviews_page(w: World) -> Page needs { std.sys.Clock } {
@@ -414,7 +527,15 @@ pub fn World.reviews_act(mut w: World, q: Req) -> Reply needs { Change } {
     }
     let .Some(r) = w.reviews.rows.get_cloned(id) else { return .Missing }
     let what = q.at(2)
-    if what == "close" {
+    let path = q.asked("path")
+    let editing = "rvedit:$id:$path"
+    if what == "cancel" {
+        let _ = w.seen.remove(editing)
+        w.touch_review(id)
+        return .Done
+    }
+    // Needs no server, so it also works for a bot whose server is gone.
+    if what == "close" && !w.pending("rvmerge:$id") {
         if r.state != .Open { return .Done }
         r.state = .Closed
         r.note = ""
@@ -424,19 +545,46 @@ pub fn World.reviews_act(mut w: World, q: Req) -> Reply needs { Change } {
     }
     let .Some(b) = w.bots.rows.get_cloned(r.bot) else { return .Say("This bot was removed.") }
     if !w.online(b.host) { return .Say("The server of ${b.name} is not connected.") }
-    if w.pending("rvmerge:$id") || w.pending("rvundo:$id") || w.pending("rvreject:$id:") { return .Say("The server still works on this review.") }
+    if w.review_busy(r) { return .Say("The server still works on this review.") }
+    if what == "undo" {
+        if r.state != .Merged || r.commit.is_empty() { return .Done }
+        w.look(b.host, place(b, r.base), .Revert { commit: r.commit.clone() }, "rvundo:$id")
+        w.touch_review(id)
+        return .Done
+    }
+    if r.state != .Open { return .Done }
+    // Nobody accepts what they have not seen.
+    if w.threads.find(r.thread) is .Some(t) { if !t.turn.is_empty() { return .Say("Its conversation goes on right now, so the changes are not final. Decide when it is over.") } }
+    if !path.is_empty() && !split_patch(r.patch).any({ f => f.name == path }) { return .Missing }
     match what {
         "accept" => {
-            if r.state != .Open { return .Done }
-            w.look(b.host, place(b, r.base), .Merge { branch: r.branch.clone() }, "rvmerge:$id")
+            if path.is_empty() {
+                w.merge_review(r, b)
+                return .Done
+            }
+            if r.accepted.contains(path) { r.accepted = r.accepted.filter { a => a != path } } else { r.accepted.push(path.clone()) }
+            w.reviews.put(r.clone())
+            w.touch_review(id)
+            if all_accepted(r) { w.merge_review(r, b) }
         }
-        "undo" => {
-            if r.state != .Merged || r.commit.is_empty() { return .Done }
-            w.look(b.host, place(b, r.base), .Revert { commit: r.commit.clone() }, "rvundo:$id")
+        "reject" => {
+            if path.is_empty() { return .Missing }
+            w.reject_file(r, b, path)
         }
-        "reject" => return if r.state == .Open { w.reject_file(r, q.asked("path")) } else { .Done }
+        "edit" => {
+            if path.is_empty() { return .Missing }
+            // Never offer an old copy for editing.
+            let _ = w.seen.remove(editing)
+            w.look(b.host, place(b, r.branch), .Read { path }, editing)
+        }
+        "write" => {
+            if path.is_empty() { return .Missing }
+            let _ = w.seen.remove(editing)
+            // Browsers may send the line ends of Windows.
+            w.look(b.host, place(b, r.branch), .Write { path: path.clone(), text: q.field("text").replace("\r\n", "\n") }, "rvwrite:$id:$path")
+            w.touch_review(id)
+        }
         _ => return .Missing
     }
-    w.touch_review(id)
     .Done
 }

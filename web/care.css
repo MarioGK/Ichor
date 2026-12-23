@@ -4,6 +4,8 @@
 .thread-foot > #asks { max-height: 45dvh; overflow: auto; }
 .card .link:hover, .list .link:hover { text-decoration: underline; }
 .link { text-underline-offset: 3px; overflow-wrap: anywhere; }
+/* Links and folds between text are large enough for a finger. */
+.line > .link, .replace summary { padding-block: 3px; }
 .strong { font-weight: 600; }
 .mono { font-family: var(--mono); }
 .wraps { overflow-wrap: anywhere; white-space: pre-wrap; }
@@ -24,4 +26,6 @@
 /* Choices inside a form look like its other fields. */
 #form-routines select, #form-secrets select, .tidy select, .ask-card select { border-color: var(--line-strong); background: var(--bg); color: var(--text); font-size: 13.5px; max-width: none; min-height: 36px; }
 .ask-card select { width: auto; }
+/* A model can suggest a whole sentence. */
+.ask-card .btn[data-c="asks.option"] { height: auto; min-height: 34px; max-width: 100%; padding-block: 6px; white-space: normal; overflow-wrap: anywhere; text-align: left; }
 #form-routines .field select, #form-secrets .field select { width: 100%; }
