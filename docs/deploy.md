@@ -1,42 +1,66 @@
 # Deploy Noe
 
-Alpha follows main. CI publishes `ghcr.io/mariogk/noe-brain:<full commit SHA>`.
-The deployer waits for `checks`, `test` and `build`, allows 45 seconds to stop,
-then polls `http://127.0.0.1:18410/_noe/readyz` for 180 seconds before rollback.
-Agent releases run separately. The brain has no provider tools.
+Beta, a Mac mini, runs Noe as three Linux containers with Apple's `container`. A push to `main` is live in under a
+minute. Nothing else is needed: no image, no CI and no command.
 
-## Before the first roll
+| Container | What it does | What it keeps |
+|---|---|---|
+| `noe-builder` | Looks at `main` every 4 seconds and builds both programs for a new commit | Volume `noe-build`: the checkout and the compiler's store |
+| `noe-brain` | Runs the brain, with Caddy in front of it and as its way to TerraScale | Volume `noe-brain`: the journal of writes that TerraScale does not have yet |
+| `noe-bots` | Runs the bot server: an agent with the provider programs. Models work here with full permission | Volume `noe-bots`: the repositories of the bots, their home folder and the sign-ins |
 
-1. Set the Actions secret `TERRASCALE_KEY` for the journey. Without it the test
-   job reports a skip and passes. The journey must honor `NOE_SKIP_MODELS=1`.
-2. Deliver three files from HomeLab's encrypted secret store to
-   `/etc/homelab/secrets/noe/` on Alpha. Use owner 1654:1654, directory 0700,
-   files 0400. Put the raw TerraScale key in `terrascale`, the OAuth client ID
-   and secret in `oauth` (one line: `{"client_id":"...","client_secret":"..."}`), and an age identity in `age`.
-   Keep an encrypted backup of that identity. Losing it loses stored secrets.
-3. Review [the HomeLab patch](../install/homelab.patch) against the final
-   brain routes. It adds the read-only mount, public origin, static files and
-   two agent endpoints. Confirm the sign-in callback and page routes before
-   rollout. The old edge blocks `/oauth/*`. Retain old mounts for rollback.
-4. Check readiness through Alpha loopback, then sign in and open a live page.
-   The current empty brain entry point cannot pass readiness.
+They share only the folder `~/noe/releases`, which the brain and the bots can read and not write. The bots never see the
+secrets of the brain.
 
-The image defaults to `NOE_DATA=/data`, `NOE_WEB=/app/web`, `NOE_DATABASE=main`
-and the commit as `NOE_VERSION`. Override secret paths with
-`NOE_TERRASCALE_KEY_FILE`, `NOE_OAUTH_FILE` and `NOE_AGE_KEY_FILE`.
-Set `NOE_ORIGIN=https://noe.mariogk.com`. Caddy forwards port 8080 to
-127.0.0.1:8081 and `NOE_TERRASCALE_URL=http://127.0.0.1:8790` to TerraScale.
-Build on Ubuntu 24.04 x86-64 with Blood 0.0.19, Clang and Docker Buildx.
+## What happens after a push
+
+1. The builder makes `releases/<commit>` and then writes the commit into `releases/current`. If a program does not
+   compile, it says so in its log and nothing changes.
+2. The brain copies the release, ends the old version and starts the new one. Caddy holds requests during that second.
+   If the new version does not answer within 30 seconds, the old one starts again.
+3. The brain asks the bot server to update as soon as nothing runs there, so a deployment never ends a turn.
+
+CI runs beside it. It checks the code, runs the journey and publishes the agents for the other servers, which update
+themselves the same way. Because beta does not wait for CI, run the journey before you push.
+
+## Look at it
 
 ```sh
-mkdir -p out
-blood build brain.main -o out/noe-brain
-scripts/image.sh "$(git rev-parse HEAD)"
+ssh beta '/usr/local/bin/container logs --follow noe-builder'   # or noe-brain, noe-bots
+ssh beta 'cat noe/releases/current'
+curl https://noe.mariogk.com/_noe/version
 ```
+
+To go back, revert the commit and push. To go back at once, write an older commit from `releases/` into
+`releases/current`; the builder goes on with the next push.
+
+## Set up a Mac
+
+`~/noe` holds what is not in Git, readable only by its owner:
+
+- `settings`: `NOE_ORIGIN`, `NOE_OWNER`, `NOE_LISTEN` (address and port for the proxy in front) and `NOE_BRAIN` (the same
+  place as an address for the bots, because containers cannot reach each other on macOS 15).
+- `secrets/brain`: `terrascale` (the API key), `oauth` (`{"client_id":"...","client_secret":"..."}`), `age` (the
+  identity that encrypts the secrets of Noe; keep a copy, without it they are lost) and `bots-token`.
+- `secrets/bots`: the same `bots-token`, 64 random hexadecimal digits. The brain adds this bot server by itself.
+
+Copy `deploy/` to `~/noe/image`, then:
+
+```sh
+cd ~/noe/image
+for t in builder brain bots; do container build --platform linux/arm64 --target $t -t noe-$t -f Containerfile .; done
+for v in noe-build noe-brain noe-bots; do container volume create $v; done
+./up.sh
+```
+
+`./up.sh brain` replaces one container after a change in `deploy/`. The label `homelab.autostart=true` starts them after
+a restart of the Mac. The proxy on alpha sends `noe.mariogk.com` to `NOE_LISTEN`.
+
+Sign the providers in once, for example `container exec -it -u noe -e HOME=/data/home noe-bots claude`.
 
 ## Install an agent
 
-Use a dedicated account on beta for bots, or on a worker for workers.
+For servers other than beta. Use a dedicated account.
 Install Git, curl, a SHA-256 tool and the provider CLIs. For HTTPS install
 Caddy 2 in PATH and reserve loopback port 8791. Use plain HTTP only over
 a private encrypted link. No Blood installation is needed.

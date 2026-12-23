@@ -9,7 +9,7 @@ on:
 permissions:
   contents: read
 
-# Alpha waits for these three job names. Build the image in parallel.
+# Beta builds and runs main by itself, see docs/deploy.md. This checks it and publishes the agents for the other servers.
 jobs:
   checks:
     runs-on: ubuntu-24.04
@@ -57,26 +57,7 @@ jobs:
         env:
           TERRASCALE_KEY: ${{ secrets.TERRASCALE_KEY }}
           NOE_SKIP_MODELS: "1"
-        run: blood test journey --dev
-
-  build:
-    runs-on: ubuntu-24.04
-    permissions:
-      contents: read
-      packages: write
-    steps:
-      - *checkout
-      - uses: ./.github/actions/blood
-      - run: |
-          mkdir -p out
-          blood build brain.main -o out/noe-brain
-          scripts/image.sh "$GITHUB_SHA"
-      - if: github.ref == 'refs/heads/main' && github.event_name == 'push'
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
-          docker push "ghcr.io/mariogk/noe-brain:$GITHUB_SHA"
+        run: journey/run.sh
 
   agent:
     strategy:
@@ -95,7 +76,7 @@ jobs:
           path: out/noe-agent-*
 
   release:
-    needs: [checks, test, build, agent]
+    needs: [checks, test, agent]
     if: github.ref == 'refs/heads/main' && github.event_name == 'push'
     runs-on: ubuntu-24.04
     permissions:

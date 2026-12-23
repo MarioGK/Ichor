@@ -40,6 +40,8 @@ trap 'end; kill "$proxy" 2>/dev/null; exit 0' TERM INT
 
 caddy run --config /app/Caddyfile &
 proxy=$!
+# The brain reads its data through Caddy when it starts.
+until curl -s -m 5 -o /dev/null http://127.0.0.1:8790/; do kill -0 "$proxy" 2>/dev/null || exit 1; sleep 0.2; done
 runs=''
 refused=''
 while :; do
@@ -57,8 +59,13 @@ while :; do
             say "REFUSED $want: it did not start"
             end
             rm -rf -- "${home:?}/$want"
-            refused=$want
-            [ -z "$runs" ] || start "$runs" || say "The old version $runs does not start either"
+            # Without an older version the reason can be outside, such as TerraScale, so it tries again.
+            if [ -n "$runs" ]; then
+                refused=$want
+                start "$runs" || say "The old version $runs does not start either"
+            else
+                sleep 3
+            fi
         fi
     elif [ -n "$runs" ] && ! kill -0 "$pid" 2>/dev/null; then
         say 'The brain ended. Starting it again.'
