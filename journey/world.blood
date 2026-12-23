@@ -199,6 +199,8 @@ priv fn build_program(name: str) -> str needs { Drive } {
 pub fn World.start_agents(mut w: World) needs { Drive } fails { Fault } {
     w.sign_in()?
     if on_stage() {
+        // The sign-ins of the real machines count, not the ones here.
+        w.models = [(.Claude, "haiku"), (.Codex, "gpt-6-luna"), (.Antigravity, "gemini-helium-low")]
         let _ = stage(["agents", w.bots_token.clone(), w.workers_token.clone()])?
         return
     }
