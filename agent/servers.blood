@@ -1,0 +1,184 @@
+/// MCP servers that are a command. The bridge of a turn starts one when a model calls it for the first time, keeps it
+/// until the turn ends, and speaks to it over its standard input and output. The brain sends the command and the values
+/// with the call, so nothing has to be set up here and nothing is written to the disk.
+namespace agent
+
+priv const LOCAL_START_MS: u64 = 120_000
+priv const LOCAL_CALL_MS: u64 = 580_000
+priv const LOCAL_LINE: u64 = 32_000_000
+
+priv struct LocalServer {
+    child: std.sys.IoChild,
+    /// What it wrote that is not a whole line yet.
+    came: std.bytes.Bytes,
+    last: u64 = 0,
+}
+
+/// The servers of one turn that run and wait, each with its name at the same place, and the names of those that work
+/// right now.
+pub struct Locals { names: Vec<str>, idle: Vec<LocalServer>, busy: Set<str> }
+
+pub fn Locals.new() -> Locals { Locals { names: [], idle: Vec.new_linear<LocalServer>(), busy: Set.new() } }
+
+priv fn Locals.take(mut l: Locals, name: str) -> Option<LocalServer> {
+    for i in 0..l.names.len() {
+        if l.names[i] != name { continue }
+        let _ = l.names.try_remove(i)
+        return l.idle.try_remove(i)
+    }
+    .None
+}
+
+priv fn Locals.keep(mut l: Locals, name: str, move s: LocalServer) {
+    l.names.push(name.clone())
+    l.idle.push_linear(move s)
+}
+
+/// Ends every server.
+pub fn end_locals(move m: std.sync.Mutex<Locals>) needs { std.sys.Process } {
+    let Locals { idle, .. } = std.sync.Mutex.into_inner(move m)
+    idle.drain_with({ move s => LocalServer.end(move s) })
+}
+
+priv fn LocalServer.end(move s: LocalServer) needs { std.sys.Process } {
+    s.child.close_stdin()
+    // Most servers end by themselves when nobody speaks to them any more.
+    let _ = s.child.wait_within(300_000_000) ?? .None
+    let LocalServer { child, .. } = move s
+    std.sys.IoChild.abort(move child)
+}
+
+/// Makes a call with the server that already runs, or with a new one. Calls to one server follow each other.
+pub fn call_local(locals: std.sync.Mutex<Locals>, call: wire.LocalCall) -> wire.Called needs { std.sys.Process, std.sys.Env, std.sys.Clock } {
+    let end = std.sys.Clock.now() + LOCAL_CALL_MS * 1_000_000
+    while locals.with({ mut l => !l.busy.insert(call.server.clone()) }) {
+        if std.sys.Clock.now() > end { return wire.Called { text: "${call.server} is still busy with another call. Try again later.", failed: true } }
+        std.sys.Clock.sleep(ms(30))
+    }
+    let old = locals.with({ mut l => l.take(call.server) })
+    let done = answer_local(move old, call, end)
+    let (said, kept) = move done
+    match move kept {
+        .Some(s) => locals.with({ mut l => l.keep(call.server, move s) })
+        .None => {}
+    }
+    locals.with({ mut l => let _ = l.busy.remove(call.server) })
+    said
+}
+
+priv fn answer_local(move old: Option<LocalServer>, call: wire.LocalCall, end: u64) -> (wire.Called, Option<LocalServer>) needs { std.sys.Process, std.sys.Env, std.sys.Clock } {
+    let started: Result<LocalServer, str> = match move old { .Some(s) => .Ok(move s), .None => start_local(call, .Null) }
+    match move started {
+        .Err(why) => (wire.Called { text: why, failed: true }, .None)
+        .Ok(server) => {
+            let s = move server
+            match s.ask("tools/call", wire.mcp_tool_params(call.tool, call.input), end) {
+                .Ok(result) => (wire.mcp_called(result), .Some(move s))
+                .Err(why) => {
+                    let over = s.child.try_wait() ?? .None
+                    if over is .Some(_) || std.sys.Clock.now() > end {
+                        LocalServer.end(move s)
+                        return (wire.Called { text: "${call.server}: $why", failed: true }, .None)
+                    }
+                    (wire.Called { text: "${call.server}: $why", failed: true }, .Some(move s))
+                }
+            }
+        }
+    }
+}
+
+/// The tools of a server, for the page where a person tests it.
+pub fn local_tools(setup: Setup, call: wire.LocalCall) -> str needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Clock } fails { Refused } {
+    make_folder("${setup.data}/tmp")?
+    // The last words of a server that does not start are the best explanation.
+    let log = "${setup.data}/tmp/server-${std.sys.Clock.now()}.log"
+    defer { let _ = try std.sys.Fs.remove(log) }
+    let found = list_local(call, log) catch {
+        Refused { text } => {
+            let said = std.text.from_utf8_lossy((std.sys.Fs.read(log) ?? []).view_of()).trim()
+            let from = if said.len() > 1500 { said.floor_char_boundary(said.len() - 1500) } else { 0 }
+            fail Refused { text: if said.is_empty() { text } else { "$text\n${said[from..said.len()]}" } }
+        }
+    }
+    std.json.encode(found)
+}
+
+priv fn list_local(call: wire.LocalCall, log: str) -> Vec<wire.ToolInfo> needs { std.sys.Process, std.sys.Env, std.sys.Clock } fails { Refused } {
+    let s = match start_local(call, .File { path: log.clone() }) { .Ok(server) => move server, .Err(why) => fail Refused { text: why } }
+    let end = std.sys.Clock.now() + LOCAL_START_MS * 1_000_000
+    let tools: Vec<wire.ToolInfo> = []
+    let next = ""
+    let wrong = ""
+    for _ in 0..20 {
+        match s.ask("tools/list", if next.is_empty() { "{}" } else { "{\"cursor\":${std.json.encode(next)}}" }, end) {
+            .Ok(result) => { next = wire.mcp_tools(result, mut tools) }
+            .Err(why) => {
+                wrong = why
+                next = ""
+            }
+        }
+        if next.is_empty() { break }
+    }
+    LocalServer.end(move s)
+    if !wrong.is_empty() { fail Refused { text: wrong } }
+    tools
+}
+
+priv fn start_local(call: wire.LocalCall, errors: std.sys.Stream) -> Result<LocalServer, str> needs { std.sys.Process, std.sys.Env, std.sys.Clock } {
+    let cmd = std.sys.command(call.command)
+    cmd.args = call.args.clone()
+    let env: Vec<str> = []
+    for e in std.sys.Env.vars_bytes() {
+        let name = e.key.to_str() catch { _ => continue }
+        let value = e.value.to_str() catch { _ => continue }
+        // Tokens of the turn and values that were not meant for this server stay out.
+        if name.starts_with("NOE_") || call.hide.contains(name) { continue }
+        env.push("$name=$value")
+    }
+    for p in call.env { if is_env_name(p.name) && !p.value.contains("\0") { env = with_env(env, p.name, p.value) } }
+    cmd.env = .Some(move env)
+    let options = std.sys.SpawnOptions.piped()
+    options.stderr = errors.clone()
+    // It ends together with the turn, also when the turn is killed.
+    options.own_group = false
+    let child = std.sys.spawn_io(cmd, options) catch {
+        std.sys.IoError { kind, .. } => return .Err(if kind is .NotFound { "The program ${call.command} is not installed on this server." } else { "${call.command} did not start: $kind" })
+    }
+    let s = LocalServer { child, came: std.bytes.Bytes.new() }
+    let end = std.sys.Clock.now() + LOCAL_START_MS * 1_000_000
+    match s.ask("initialize", wire.mcp_hello(), end) {
+        .Ok(_) => {}
+        .Err(why) => {
+            LocalServer.end(move s)
+            return .Err("${call.server} did not start. $why")
+        }
+    }
+    let _ = try s.child.write_all(std.bytes.of_str("${wire.mcp_notice("notifications/initialized")}\n").view_of())
+    .Ok(move s)
+}
+
+/// Asks one thing and waits for its answer.
+priv fn LocalServer.ask(mut s: LocalServer, method: str, params: str, end: u64) -> Result<str, str> needs { std.sys.Clock } {
+    s.last += 1
+    let id = s.last
+    let sent = try s.child.write_all(std.bytes.of_str("${wire.mcp_request(id, method, params)}\n").view_of())
+    if sent.is_err() { return .Err("The program ended.") }
+    loop {
+        let at = std.bytes.find(s.came, 0, s.came.len(), b"\n")
+        if at < s.came.len() {
+            let line = std.text.from_utf8_lossy(s.came.view_of()[0..at])
+            let rest = std.bytes.Bytes.new()
+            rest.push_bytes(s.came.view_of()[at + 1..s.came.len()])
+            s.came = move rest
+            if wire.mcp_answer(line, id) is .Some(a) { return a }
+            let reply = wire.mcp_reply(line)
+            if !reply.is_empty() { let _ = try s.child.write_all(std.bytes.of_str("$reply\n").view_of()) }
+            continue
+        }
+        if std.sys.Clock.now() > end { return .Err("It did not answer in time.") }
+        if s.came.len() > LOCAL_LINE { return .Err("Its answer is too large.") }
+        let got = s.child.read_stdout_within(mut s.came, 250_000_000) catch { std.sys.IoError { kind, .. } => if kind is .TimedOut { continue } else { 0 } }
+        if got == 0 { return .Err("The program ended.") }
+        continue
+    }
+}

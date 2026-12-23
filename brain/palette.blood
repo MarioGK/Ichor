@@ -15,6 +15,7 @@ pub fn World.matches_for(w: World, workspace: str, query: str) -> http.SafeHtml 
     for link in [
         ("New thread", "/"), ("Search", "/search"), ("Questions", "/asks"), ("Activity", "/activity"), ("Threads", "/t"), ("Bots", "/b"), ("Rooms", "/rooms"),
         ("Projects", "/p"), ("Missions", "/m"), ("Settings", "/settings"), ("Servers", "/settings/servers"), ("Models", "/settings/models"),
+        ("Tools", "/settings/tools"), ("Skills", "/settings/skills"),
         ("Routines", "/settings/routines"), ("Events", "/settings/events"), ("Notifications", "/settings/notifications"),
     ] {
         if plain_text(link.0).contains(term) { kit.button(mut h, "palette.command", link.0, "", .Item, .Go(link.1.clone())) }

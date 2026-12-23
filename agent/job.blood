@@ -12,6 +12,8 @@ pub struct Job {
     pub images: Vec<str> = [],
     /// Command that starts the MCP server with the tools of Noe over stdin and stdout.
     pub tools: Vec<str> = [],
+    /// Folder with the skills of the turn in `skill_place(provider)`, outside of every repository. Empty without any.
+    pub skills: str = "",
 }
 
 /// What reaches a turn while it runs.

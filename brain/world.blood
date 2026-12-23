@@ -34,6 +34,9 @@ pub struct World {
     pub deliveries: store.Table<Delivery>,
     pub rules: store.Table<Rule>,
     pub watches: store.Table<Watch>,
+    pub connections: store.Table<Connection>,
+    pub skills: store.Table<Skill>,
+    pub skill_files: store.Table<SkillFiles>,
 
     /// Item ids of each thread, in order.
     pub by_thread: Map<str, Vec<str>>,
@@ -70,6 +73,9 @@ pub struct World {
     pub browsers: Map<str, wire.BrowserView> = Map.new(),
     /// When each server was asked to update last.
     pub asked_update: Map<str, u64> = Map.new(),
+    /// What goes on with MCP servers and skills right now. See `connections.blood` and `skills.blood`.
+    pub connecting: ConnectionState = ConnectionState {},
+    pub fetching: Map<str, SkillFetch> = Map.new(),
     /// False while TerraScale cannot be reached.
     pub stored: bool = true,
     pub waiting_writes: u64 = 0,
@@ -102,10 +108,10 @@ pub struct Answer { pub text: str = "", pub error: str = "", pub at: u64 = 0 }
 /// What a function needs that changes something.
 pub bundle Change = { store.Db, std.sys.Clock, std.sys.Random }
 
-pub const COLLECTIONS: [str; 30] = [
+pub const COLLECTIONS: [str; 33] = [
     "users", "sessions", "hosts", "projects", "bots", "agents", "threads", "turns", "items", "files", "asks", "secrets",
     "routines", "missions", "tasks", "task_events", "playbooks", "reviews", "settings", "workspaces", "model_choices", "rooms", "activity", "notify",
-    "push_keys", "push_devices", "hooks", "deliveries", "rules", "watches",
+    "push_keys", "push_devices", "hooks", "deliveries", "rules", "watches", "connections", "skills", "skill_files",
 ]
 
 pub fn World.load() -> World needs { store.Db, std.sys.Stdio } fails { store.DbError } {
@@ -119,6 +125,7 @@ pub fn World.load() -> World needs { store.Db, std.sys.Stdio } fails { store.DbE
         rooms: store.Table.load()?,
         activity: store.Table.load()?, notify: store.Table.load()?, push_keys: store.Table.load()?, push_devices: store.Table.load()?,
         hooks: store.Table.load()?, deliveries: store.Table.load()?, rules: store.Table.load()?, watches: store.Table.load()?,
+        connections: store.Table.load()?, skills: store.Table.load()?, skill_files: store.Table.load()?,
         by_thread: Map.new(), partial: Map.new(), dirty: Set.new(), orders: Map.new(), terminals: Map.new(), looks: Map.new(), seen: Map.new(),
         values: Map.new(), masks: [], zones: Map.new(),
         loads: Map.new(), heard: Map.new(),

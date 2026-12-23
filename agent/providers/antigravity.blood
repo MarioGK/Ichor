@@ -80,8 +80,12 @@ fn Live.agy_event(mut l: Live, job: Job, v: std.json.Value) needs { Report, std.
         if job.tools.len() > 0 {
             server = "{\"name\":\"noe\",\"command\":${quoted(job.tools[0])},\"args\":${tool_args(job)},\"env\":[]}"
         }
+        // Antigravity reads `.agents/skills` in the folders of its workspace. The words are there in case that it does not
+        // do so for a folder that was added.
+        let more = if job.skills.is_empty() { "" } else { ",\"additionalDirectories\":[${quoted(job.skills)}]" }
+        let system = if job.skills.is_empty() { t.system.clone() } else { "${t.system}${skills_in_words(job.skills, .Antigravity)}" }
         let at = if t.mark == "" { "" } else { ",\"jetbrains.air.fork\":{\"messageId\":${quoted(t.mark)}}" }
-        let args = "{\"cwd\":${quoted(job.folder)},\"mcpServers\":[$server],\"_meta\":{\"antigravity\":{\"systemPrompt\":{\"append\":${quoted(t.system)}}}$at}"
+        let args = "{\"cwd\":${quoted(job.folder)}$more,\"mcpServers\":[$server],\"_meta\":{\"antigravity\":{\"systemPrompt\":{\"append\":${quoted(system)}}}$at}"
         if t.fork != "" { l.rpc(2, "session/fork", "$args,\"sessionId\":${quoted(t.fork)}}") }
         else if t.session == "" { l.rpc(2, "session/new", "$args}") }
         else { l.rpc(2, "session/resume", "$args,\"sessionId\":${quoted(t.session)}}") }

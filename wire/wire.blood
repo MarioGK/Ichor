@@ -79,6 +79,8 @@ pub struct Turn {
     pub commit: str = "",
     /// The address of Noe itself, which the browser of a thread may not open.
     pub site: str = "",
+    /// The skills that apply to it.
+    pub skills: Vec<SkillRef> = [],
 }
 
 @derive(std.Json, std.Eq)
@@ -122,6 +124,11 @@ pub enum Question {
     Think { provider: Provider, model: str, account: str = "", prompt: str },
     /// Everything else about files. See `files.blood`.
     Files { work: FileWork },
+    /// A skill from the Git repository at `url`, or from a folder of this place when `url` is empty. The answer is
+    /// `SkillPack`.
+    Skill { url: str = "", branch: str = "", folder: str = "" },
+    /// The tools of an MCP server that is a command. The answer is `Vec<ToolInfo>`.
+    Tools { call: LocalCall },
 }
 
 @derive(std.Json, std.Eq)
@@ -296,7 +303,16 @@ pub struct Kept { pub n: u64 }
 @derive(std.Json)
 pub struct Call { pub name: str, pub args: str = "{}" }
 @derive(std.Json)
-pub struct Called { pub text: str, pub failed: bool = false }
+pub struct Called {
+    pub text: str,
+    pub failed: bool = false,
+    /// The blocks of an MCP result as JSON, when it is more than text.
+    pub content: str = "",
+    /// The answer takes longer. Ask for it with `GET /agent/call?id=`.
+    pub wait: str = "",
+    /// The agent makes this call itself, beside the turn.
+    pub run: Option<LocalCall> = Option.None,
+}
 
 /// What a person can do in the browser of a thread. Places are pixels of the page.
 @derive(std.Json)

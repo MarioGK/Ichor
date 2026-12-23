@@ -58,7 +58,7 @@ pub layer Web(world: std.sync.Shared<std.sync.Mutex<World>>, config: Config): ht
             "hook" => return .Reply(if meta.route_id == POST { hook_call(world, second, req) } else { http.Response.status(405) })
             "agent" if second == "piece" => return .Reply(piece_call(world, relays, req, query, meta.route_id == POST))
             "agent" => return agent_call(world, lives, meta, req, second)
-            "auth" => if second != "logout" {
+            "auth" => if second != "logout" && second != "tools" {
                 let own = http.Cookie.get(req.header("cookie") ?? "", config.cookie("noe_login")) ?? ""
                 return .Reply(auth_call(world, logins, config, second, query, own))
             }
@@ -85,6 +85,12 @@ pub layer Web(world: std.sync.Shared<std.sync.Mutex<World>>, config: Config): ht
             lives.with { mut l => l.insert(meta.conn_id.raw(), live.clone()) }
             return .Sse { head: http.ResponseHead.sse(), config: http.SseConfig { heartbeat_ms: 15_000, max_queue_bytes: 8_388_608 } }
         }
+        if first == "auth" && second == "tools" && meta.route_id != POST {
+            // Somebody comes back from the sign-in to an MCP server.
+            let to = "/settings/tools"
+            world.with_mutex { mut w => to = w.connection_returned(user, query) }
+            return .Reply(http.Response.empty(302).with_header("Location", to))
+        }
         // A link asks for the changing part of a page only, sometimes before anybody has clicked it. See `noe.js`.
         let early = req.header("noe-early").is_some()
         let q = Req {
@@ -107,6 +113,7 @@ pub layer Web(world: std.sync.Shared<std.sync.Mutex<World>>, config: Config): ht
             // Encrypting runs a program, so it happens before the lock is taken.
             if makes_hook_secret(q.path) { make_hook_secret(mut q.sent) }
             if carries_secret(q.path) || makes_hook_secret(q.path) { seal_fields(config.age_key, mut q.sent) }
+            if carries_connections(q.path) { seal_connections(config.age_key, mut q.sent) }
             let reply: Reply = .Done
             world.with_mutex { mut w => reply = w.act(q) }
             // The change may have removed a person or a server.
@@ -239,7 +246,7 @@ priv fn health(world: std.sync.Shared<std.sync.Mutex<World>>, config: Config, wh
 /// What the agents call. They show the token of their server, or for tools the token of a turn.
 priv fn agent_call(world: std.sync.Shared<std.sync.Mutex<World>>, lives: std.sync.Mutex<Map<u64, Live>>, meta: http.RequestMeta, req: http.Request, what: str) -> http.Outcome needs { Change, http.SseHub } {
     let token = req.bearer() ?? ""
-    if what == "tool" || what == "tools" {
+    if what == "tool" || what == "tools" || what == "call" || what == "skill" {
         let reply = http.Response.status(401)
         world.with_mutex { mut w => reply = w.tool_call(token, req, what) }
         return .Reply(reply)

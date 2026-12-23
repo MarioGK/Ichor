@@ -33,6 +33,7 @@ pub fn World.tick(mut w: World) needs { Change } {
     w.run_missions()
     w.update_fleet()
     w.watch_threads()
+    w.tick_connections()
 }
 
 /// Runs when an agent answered a `World.look`, for features that go on with the answer.
@@ -43,9 +44,12 @@ pub fn World.on_answer(mut w: World, part: str, answer: Answer) needs { Change }
     if part.starts_with("action:") && answer.error.is_empty() { w.refresh_changes(part[7..part.len()].clone()) }
     w.bot_answer(part, answer)
     w.rewind_answer(part, answer)
+    if part.starts_with("connection-tools:") { w.connection_answer(part, answer) }
+    if part.starts_with("skill-get:") { w.skill_answer(part, answer) }
 }
 
 /// Runs when a person answered a question. By default the answer goes to the thread that asked.
 pub fn World.after_ask(mut w: World, ask: Ask) needs { Change } {
+    w.proposal_answered(ask)
     if w.task_answered(ask) { return }
 }

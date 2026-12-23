@@ -140,6 +140,10 @@ Files come from models and strangers. `brain/preview.blood` decides how each kin
 - Everything else is `text/plain` or a download, with `nosniff` and a policy that forbids everything.
 
 A turn in a project or an own folder lists the files that it made or changed: the agent compares a Git tree of the folder, or sizes and times without Git, from before and after.
+## Tools and skills
+
+The brain keeps MCP servers and skills once for a workspace. Each turn gets the ones that apply to it, for every
+provider and on every worker. See [tools-and-skills.md](tools-and-skills.md).
 
 ## Memory reviews
 
@@ -234,11 +238,12 @@ browser's push service ── HTTPS ── Caddy ── HTTP on this machine ─
 noe-brain ── HTTP on this machine ── Caddy ── HTTPS ── GitHub
 own server ── HTTP inside Tailscale's encryption ── noe-brain
 sandbox ── HTTP on that machine ── Caddy ── HTTPS ── Caddy ── noe-brain
+noe-brain ── curl ── HTTPS ── MCP servers with an address
 ```
 
-Blood programs never open a TLS connection themselves.
+Blood programs never open a TLS connection themselves. The brain calls MCP servers with the program `curl`.
 
-Secrets of the vault are encrypted with [`age`](https://github.com/FiloSottile/age) before they reach TerraScale. The key is only on beta, in the folder of the brain.
+Secrets of the vault, and the tokens of MCP servers, are encrypted with [`age`](https://github.com/FiloSottile/age) before they reach TerraScale. The key is only on beta, in the folder of the brain.
 
 ## Notifications and activity
 

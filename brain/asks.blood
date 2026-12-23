@@ -90,6 +90,7 @@ priv fn World.ask_card(w: World, mut h: http.HtmlBuf, a: Ask, linked: bool) {
     if w.threads.find(a.thread) is .Some(t) { if !t.room.is_empty() { kit.say(mut h, "muted small", "${w.name_from(t.bot)} asks") } }
     if a.secret.is_empty() {
         kit.say(mut h, "plain", a.question)
+        w.proposal_link(mut h, a.id)
         if !a.options.is_empty() {
             kit.div(mut h, "line")
             for i in 0..a.options.len() {
