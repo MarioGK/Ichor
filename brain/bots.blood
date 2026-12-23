@@ -45,7 +45,7 @@ priv fn World.fork_bot(mut w: World, from: Bot, name: str) -> Result<str, str> n
     w.look(from.host, home_place(from), .Branch { name: branch.clone() }, "bot-fork:$id")
     w.bots.put(Bot {
         id: id.clone(), name: name.clone(), fork_of: if from.fork_of.is_empty() { from.id.clone() } else { from.fork_of.clone() },
-        branch, main: "", paused: false, tidied: 0, untidy: false, created: now(), ..from.clone()
+        branch, main: "", paused: false, archived: false, tidied: 0, untidy: false, created: now(), ..from.clone()
     })
     let team: Vec<Agent> = []
     for a in w.agents.rows.values() { if a.bot == from.id && !a.archived { team.push(a.clone()) } }
@@ -130,8 +130,11 @@ pub fn World.bot_answer(mut w: World, part: str, answer: Answer) needs { Change 
     let .Some(b) = w.bots.rows.get_cloned(id) else { return }
     match kind {
         "bot-save" => {
-            if !answer.error.is_empty() { w.bot_note(id, "", "$path was not saved. ${answer.error}"); return }
-            w.look(b.host, home_place(b), .Commit { message: "Edit $path in Noe" }, "bot-kept:$id:$path")
+            // The editor stays open and says why. See `draw_files_part`.
+            if !answer.error.is_empty() { return }
+            let (_, file) = split_part(path)
+            w.bot_note(id, "Saving $file.", "")
+            w.look(b.host, home_place(b), .Commit { message: "Edit $file in Noe" }, "bot-kept:$id:$file")
         }
         "bot-about" => if answer.error.is_empty() { w.look(b.host, home_place(b), .Commit { message: "Describe the bot" }, "bot-quiet:$id") }
         "bot-kept" => {
@@ -226,12 +229,12 @@ pub fn World.bot_act(mut w: World, q: Req) -> Reply needs { Change } {
             .Done
         }
         "save" => {
-            let path = q.file_path()
+            let path = q.path_from(4)
             if path.is_empty() { return .Missing }
             // Browsers may send the line ends of Windows.
-            w.look(b.host, home_place(b), .Write { path: path.clone(), text: q.field("text").replace("\r\n", "\n") }, "bot-save:$id:$path")
-            w.bot_note(id, "Saving $path.", "")
-            .Go(file_url(id, "files", path))
+            let text = q.field("text").replace("\r\n", "\n")
+            w.look(b.host, home_place(b), .Write { path: path.clone(), text, was: q.field("was") }, "bot-save:$id:${q.at(3)}:$path")
+            .Done
         }
         "undo" => {
             w.look(b.host, home_place(b), .Revert { commit: q.at(3) }, "bot-undo:$id")

@@ -75,7 +75,9 @@ pub enum Question {
     /// Names in a folder. The answer is `Vec<Entry>`.
     List { path: str },
     Read { path: str },
-    Write { path: str, text: str },
+    /// `was` is the SHA-256 of the text that this one replaces. When the file has another text by now, nothing is
+    /// written. Empty writes in any case.
+    Write { path: str, text: str, was: str = "" },
     /// Changes against the base branch, or not committed yet. The answer is `Changes`.
     Diff { committed: bool = false },
     /// Commits, newest first. The answer is `Vec<Commit>`.

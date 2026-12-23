@@ -1,4 +1,8 @@
 /* The pages of bots. */
+/* A long name is cut with an ellipsis instead of making the page wider than a phone. */
+.wrap, .wrap .stack, .list > .bot-result { grid-template-columns: minmax(0, 1fr); }
+/* Links that stand alone are 24 pixels high, so that a finger finds them. */
+.side-title a, .bot-name, .crumbs a, .history a { min-width: 24px; line-height: 24px; }
 .side-title .btn.icon { width: 24px; height: 24px; }
 .side-title a:hover { color: var(--text); }
 .row.side-agent { min-height: 26px; color: var(--faint); font-size: 12.5px; }
@@ -24,5 +28,6 @@
 .file-view .source { display: none; }
 .file-view.raw .drawn { display: none; }
 .file-view.raw .source { display: block; margin: 0; padding: 14px 16px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--card); font: 12.5px/1.6 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }
-.editor { min-height: calc(100dvh - 250px); }
+/* `.code` hides what does not fit, but a long file has to scroll. */
+.editor { min-height: calc(100dvh - 250px); overflow: auto; }
 @media (max-width: 860px) { .side-title .btn.icon { width: 40px; height: 32px; } .bot-tabs { padding: 6px 8px; } }

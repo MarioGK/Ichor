@@ -10,8 +10,11 @@ pub fn answer(setup: Setup, stopping: std.sync.Atomic<bool>, place: wire.Place, 
     match what {
         .List { path } => list(inside(f.path, path)?)?
         .Read { path } => read(inside(f.path, path)?)?
-        .Write { path, text } => {
+        .Write { path, text, was } => {
             let full = inside(f.path, path)?
+            if !was.is_empty() && digest(std.sys.Fs.read_text(full) ?? "") != was {
+                fail Refused { text: "The file changed after you opened it. Copy your text and open the file again." }
+            }
             make_folder(std.path.parent(full) ?? f.path)?
             write_file(full, text)?
             ""
@@ -23,6 +26,12 @@ pub fn answer(setup: Setup, stopping: std.sync.Atomic<bool>, place: wire.Place, 
             about_git(setup, f, what)?
         }
     }
+}
+
+priv fn digest(text: str) -> str {
+    let out = std.bytes.Bytes.new()
+    for b in std.crypto.sha256(text) { out.push_hex(b.to_u64(), 2, .Lower) }
+    out.to_str() ?? ""
 }
 
 priv fn about_git(setup: Setup, f: Folder, what: wire.Question) -> str needs { std.sys.Process, std.sys.Fs, std.sys.Clock } fails { Refused } {
