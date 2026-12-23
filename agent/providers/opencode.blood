@@ -1,0 +1,87 @@
+/// Private OpenCode server per invocation. The run CLI takes another prompt by resuming.
+namespace agent
+
+fn open_config(job: Job) -> str needs { std.sys.Fs, std.sys.Process } {
+    let temp = std.sys.command("mktemp")
+    temp.args = ["--suffix=.json"]
+    let output: Option<std.sys.Output> = try std.sys.Process.run(temp)
+    let .Some(file) = output else { return "" }
+    let path = file.stdout.trim()
+    let server = ""
+    if job.tools.len() > 0 {
+        server = "\"noe\":{\"type\":\"local\",\"command\":${std.json.encode(job.tools)},\"enabled\":true}"
+    }
+    std.sys.write_text(path, "{\"permission\":\"allow\",\"mcp\":{$server}}") catch {
+        std.sys.IoError { .. } => { let _ = try std.sys.Fs.remove(path); return "" },
+    }
+    path
+}
+
+fn Live.open_command(mut l: Live, job: Job, config: str) -> std.sys.Command {
+    let cmd = std.sys.command("opencode")
+    let env: Vec<str> = []
+    for i in 0..job.env.len() {
+        if !job.env[i].starts_with("OPENCODE_CONFIG=") && !job.env[i].starts_with("OPENCODE_CONFIG_CONTENT=") { env.push(job.env[i].clone()) }
+    }
+    env.push("OPENCODE_CONFIG=$config")
+    cmd.env = .Some(move env)
+    let t = job.turn
+    cmd.args = ["run", "--standalone", "--format", "json", "--auto", "--thinking"]
+    let model = t.model.clone()
+    if t.effort != "" { model.push("#${t.effort}") }
+    if model != "" { cmd.args.push("--model"); cmd.args.push(move model) }
+    let session = if l.end.session != "" { l.end.session.clone() } else { t.session.clone() }
+    if session != "" { cmd.args.push("--session"); cmd.args.push(move session) }
+    let prompt = t.prompt.clone()
+    if l.pending.len() > 0 {
+        prompt = std.text.join(l.pending, "\n")
+        l.pending.clear()
+    } else {
+        for i in 0..job.images.len() { cmd.args.push("--file"); cmd.args.push(job.images[i].clone()) }
+    }
+    if t.system != "" { prompt = "${t.system}\n\n$prompt" }
+    cmd.args.push("--")
+    cmd.args.push(move prompt)
+    cmd
+}
+
+fn Live.open_event(mut l: Live, v: std.json.Value) needs { Report, std.sys.Clock } {
+    l.started(word(v, "sessionID"))
+    let p = field(v, "part")
+    let id = word(p, "id")
+    let ty = word(v, "type")
+    match ty {
+        "text" | "reasoning" => {
+            let kind: wire.ItemKind = if ty == "text" { .Text } else { .Thinking }
+            let text = word(p, "text")
+            l.partial(id, kind, text)
+            l.text(id, kind, text)
+            l.ready = true
+        }
+        "tool_use" => {
+            let name = word(p, "tool")
+            let input = field(p, "state.input")
+            let state = field(p, "state")
+            let edit = name == "edit" || name == "write" || name == "apply_patch"
+            l.begin(id, name, input, word(input, "command"), edit)
+            let status = word(state, "status")
+            if status == "completed" || status == "error" {
+                let output = word(state, "metadata.diff")
+                if output == "" { output = word(input, "patchText") }
+                if output == "" { output = word(state, "output") }
+                if status == "error" { output = word(state, "error") }
+                l.complete(id, output, status == "error")
+            }
+        }
+        "step_finish" => {
+            let u = field(p, "tokens")
+            l.end.input_tokens += count(u, "input") + count(u, "cache.write")
+            l.end.cached_tokens += count(u, "cache.read")
+            l.end.output_tokens += count(u, "output")
+            l.end.context_tokens = count(u, "total")
+            l.ready = true
+        }
+        "error" => l.problem(v.encode()),
+        _ => (),
+    }
+}
