@@ -128,7 +128,7 @@ priv fn server_steps(mut b: Browser, w: World, base: str) needs { Drive } fails 
     b.fill("connection-add.url", "$base/old/sse")?
     b.click_for("connection-add.client-more", .Text("Client id"))?
     b.fill("connection-add.client", "by-hand")?
-    b.fill("connection-add.client_secret", "by-hand-secret-9")?
+    b.fill("connection-add.client_secret", "by-hand-words")?
     b.click_for("connection-add.save", .Page("/settings/tools/co_"))?
     b.see("first.letter", "#connection")?
     b.click_and_answer("connection.remove", false, .Any)?
