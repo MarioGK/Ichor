@@ -234,8 +234,9 @@ priv fn work_in_folder(mut b: Browser, w: World, thread: str) needs { Drive } fa
     put_sample(w, "tide.txt", "low\nhigh at one\nlow again\n")?
     b.reply = .Some(true)
     b.attach("shelf.upload", sample_paths(w, ["tide.txt"]))?
-    on_disk(w, thread, "tide.txt", "low\nhigh at one\nlow again\n")?
+    // This also answers the question of the page.
     b.wait_for("the upload is over", "!document.querySelector('#uploads').childElementCount")?
+    on_disk(w, thread, "tide.txt", "low\nhigh at one\nlow again\n")?
 
     b.step("Search, and open the line that was found")?
     b.fill("files.search", "high at one")?
