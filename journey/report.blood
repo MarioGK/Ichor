@@ -65,6 +65,9 @@ pub fn Browser.end_feature(mut b: Browser, move result: Result<(), Fault>) needs
                 .Ok(path) => b.say("           picture: $path")
                 .Err(f) => b.say("           no picture: ${f.text()}")
             }
+            // A picture shows only a part of the page.
+            let words = try b.words()
+            if words is .Ok(text) { std.sys.write_text("${b.shots}/$picture.txt", text) catch { _ => {} } }
         }
     }
     b.report.step = ""

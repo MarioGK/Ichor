@@ -320,7 +320,10 @@ priv fn Browser.note(mut b: Browser, method: str, p: std.json.Cursor) needs { Dr
 priv fn Browser.carry(mut b: Browser, url: str, body: str) {
     let left: Vec<Typed> = []
     for t in b.typed {
-        let sent = body.contains("${t.name}=") || body.contains("\"${t.name}\"") || url.contains("${t.name}=") || url.contains("%22${t.name}%22")
+        // A form sends a name such as `comment[3]` encoded.
+        let coded = ""
+        std.url.encode_component(mut coded, t.name)
+        let sent = body.contains("$coded=") || url.contains("$coded=") || body.contains("${t.name}=") || body.contains("\"${t.name}\"") || url.contains("${t.name}=") || url.contains("%22${t.name}%22")
         if !t.name.is_empty() && sent { let _ = b.used.insert(t.control.clone()) }
         else { left.push(t.clone()) }
     }
@@ -402,6 +405,11 @@ pub fn Browser.size(mut b: Browser, width: u64, height: u64) needs { Drive } fai
 /// Sets a cookie that scripts cannot read, as the sign-in does.
 pub fn Browser.cookie(mut b: Browser, url: str, name: str, value: str) needs { Drive } fails { Fault } {
     let _ = b.call("Network.setCookie", "{\"url\":${quoted(url)},\"name\":${quoted(name)},\"value\":${quoted(value)},\"httpOnly\":true,\"sameSite\":\"Lax\"}")?
+}
+
+/// The address and the whole text of the page, for a report.
+pub fn Browser.words(mut b: Browser) -> str needs { Drive } fails { Fault } {
+    decoded<str>(b.ask("location.href + '\\n\\n' + document.body.innerText")?)?
 }
 
 /// Whether `text` can be read on the page, or inside a control or a CSS selector.
