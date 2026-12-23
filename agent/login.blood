@@ -1,0 +1,184 @@
+/// Signing in to a provider from the browser. The program of the provider runs in a pseudo-terminal with its own sign-in.
+/// Its link and its code go to the page as they are, and what the person types comes back as keys.
+namespace agent
+
+/// So wide that no program breaks a link into two lines.
+priv const WIDE: u16 = 500
+/// A sign-in that nobody finishes ends by itself, because an open one keeps the agent from updating.
+priv const LOGIN_MS: u64 = 15 * 60 * 1000
+/// Output that is searched for a link and a code.
+priv const HEARD: u64 = 200_000
+
+pub fn run_login(crew: Crew, me: u64, id: str, provider: wire.Provider)
+    needs { Report, Outbox, std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Env, pty.PtySys, std.os.Libc } fails { Refused } {
+    crew.terminals.start(id, me)
+    let (program, args): (str, Vec<str>) = match provider {
+        .Claude => ("claude", ["auth", "login"]),
+        .Codex => ("codex", ["login", "--device-auth"]),
+        .Antigravity => ("agy", []),
+        .OpenCode => ("opencode", ["auth", "login"]),
+    }
+    let env: Vec<(str, str)> = []
+    // The browser is the one of the person, not one on this server.
+    for e in with_env(with_env(crew.setup.env, "TERM", "xterm-256color"), "BROWSER", "true") {
+        let at = e.find("=") ?? 0
+        if at > 0 { env.push((e[0..at].clone(), e[at + 1..e.len()].clone())) }
+    }
+    let home = std.sys.Env.var("HOME") ?? crew.setup.data
+    let (width, height): (u16, u16) = if provider == .OpenCode { (100, 30) } else { (WIDE, 50) }
+    // Antigravity only asks who signs in when nobody is.
+    if provider == .Antigravity { let _ = try std.sys.Fs.rename(antigravity_path(), "${antigravity_path()}.before") }
+    let p = pty.Pty.spawn(program, args, pty.SpawnOptions { cwd: home, env: .Clear(move env), size: pty.WinSize.new(height, width) }) catch {
+        e => fail Refused { text: "$program did not start. $e" }
+    }
+    let screen = vt.Terminal.new(height.to_u64(), width.to_u64())
+    let keys = crew.terminals.line(me)
+    let heard = std.bytes.Bytes.new()
+    let came = std.bytes.Bytes.new()
+    let shown = ("", "")
+    let chosen = false
+    let begin = std.sys.Clock.now()
+    let looked = begin
+    loop {
+        let now = std.sys.Clock.now()
+        if crew.is_stopping() || now > begin + LOGIN_MS * 1_000_000 { break }
+        let ended = false
+        while keys.try_recv() is .Ok(key) {
+            match key {
+                .Write { text } => {
+                    // Enter right after a paste counts as a part of the paste.
+                    let enter = text.len() > 1 && text.ends_with("\r")
+                    type_in(mut p, if enter { clip(text, text.len() - 1) } else { text })
+                    if enter {
+                        std.sys.Clock.sleep(ms(400))
+                        type_in(mut p, "\r")
+                    }
+                }
+                .Close => { ended = true }
+                _ => {}
+            }
+        }
+        if ended { break }
+        came.clear()
+        try { let _ = p.read_within(mut came, ms(50))? } catch { e => ended = !(e.kind is .TimedOut) }
+        if !came.is_empty() {
+            screen.feed(came)
+            let events: Vec<vt.Event> = []
+            screen.drain_events(mut events)
+            for e in events { if e is .Reply(bytes) { type_in(mut p, bytes.to_str() ?? "") } }
+            if heard.len() < HEARD { heard.push_bytes(came.view_of()) }
+            let text = plain_text(heard.view_of())
+            if provider == .Antigravity && !chosen && text.contains("Continue with Google") {
+                chosen = true
+                std.sys.Clock.sleep(ms(300))
+                type_in(mut p, "\r")
+            }
+            let found = (login_link(provider, text), if provider == .Codex { device_code(text) } else { "" })
+            if found != shown && !found.0.is_empty() {
+                shown = (found.0.clone(), found.1.clone())
+                Report.show(.Login { terminal: id.clone(), url: found.0, code: found.1 })
+            }
+            Report.show(.Screen { terminal: id.clone(), html: picture(screen) })
+        }
+        // Antigravity goes on to its own prompt after the sign-in.
+        if provider == .Antigravity && now > looked + 1_000_000_000 {
+            looked = now
+            if std.sys.Fs.exists(antigravity_path()) ?? false { break }
+        }
+        if ended || p.is_eof() { break }
+        continue
+    }
+    let _ = p.kill_and_close()
+    if provider == .Antigravity {
+        if std.sys.Fs.exists(antigravity_path()) ?? false { let _ = try std.sys.Fs.remove("${antigravity_path()}.before") }
+        else { let _ = try std.sys.Fs.rename("${antigravity_path()}.before", antigravity_path()) }
+    }
+    // The brain should know the result before it hears that the program ended.
+    let found = offers()
+    crew.offers.with { mut o => o = found.clone() }
+    if Outbox.is_open() { Outbox.greet(greeting(crew)) }
+}
+
+priv fn type_in(mut p: pty.Pty, text: str) needs { std.sys.Clock, pty.PtySys, std.os.Libc } {
+    let bytes = std.bytes.of_str(text)
+    let from: u64 = 0
+    let tries: u64 = 0
+    while from < text.len() && tries < 200 {
+        let sent = p.write_some(bytes.view_of()[from..text.len()]) catch { _ => 0 }
+        from += sent
+        if sent == 0 {
+            tries += 1
+            std.sys.Clock.sleep(ms(10))
+        }
+    }
+}
+
+priv fn antigravity_path() -> str needs { std.sys.Env } { "${std.sys.Env.var("HOME") ?? ""}/.gemini/antigravity-cli/antigravity-oauth-token" }
+
+/// What a program wrote, without colors and cursor moves. The target of a link counts as text.
+fn plain_text(raw: [u8]) -> str {
+    let out = std.bytes.Bytes.new()
+    let i: u64 = 0
+    while i < raw.len() {
+        let c = raw[i]
+        if c != 27 {
+            out.push_byte(if c < 32 { 10 } else { c })
+            i += 1
+            continue
+        }
+        i += 1
+        if i >= raw.len() { break }
+        let kind = raw[i]
+        i += 1
+        if kind == '[' {
+            while i < raw.len() && (raw[i] < 64 || raw[i] > 126) { i += 1 }
+            // A move of the cursor separates words. A color does not.
+            if i < raw.len() && raw[i] != 'm' { out.push_byte(10) }
+            i += 1
+        } else if kind == ']' {
+            let from = i
+            while i < raw.len() && raw[i] != 7 && raw[i] != 27 { i += 1 }
+            let said = std.text.from_utf8_lossy(raw[from..i])
+            out.push_byte(10)
+            if said.starts_with("8;") {
+                if (try said.find_from(";", 2)).ok() is .Some(at) { out.push_str(said[at + 1..said.len()].clone()) }
+            }
+            out.push_byte(10)
+            if i < raw.len() { i += if raw[i] == 27 { 2 } else { 1 } }
+        }
+    }
+    std.text.from_utf8_lossy(out.view_of())
+}
+
+/// The newest complete link to a page where this provider signs people in.
+fn login_link(provider: wire.Provider, text: str) -> str {
+    let places: Vec<str> = match provider {
+        .Claude => ["https://claude.ai/", "https://claude.com/", "https://platform.claude.com/", "https://console.anthropic.com/"],
+        .Codex => ["https://auth.openai.com/"],
+        .Antigravity => ["https://accounts.google.com/"],
+        .OpenCode => ["https://"],
+    }
+    let found = ""
+    let lines = text.split("\n")
+    // The last piece can still be growing.
+    for i in 0..lines.len() - std.num.min(lines.len(), 1) {
+        for word in lines[i].split(" ") { if places.any({ p => word.starts_with(p) }) { found = word.clone() } }
+    }
+    found
+}
+
+/// A code such as `AB12-CD34E`.
+fn device_code(text: str) -> str {
+    for line in text.split("\n") {
+        for word in line.split(" ") {
+            if word.len() < 9 || word.len() > 10 || word.byte(4) != '-' { continue }
+            let fine = true
+            for i in 0..word.len() {
+                let c = word.byte(i)
+                if i != 4 && !((c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')) { fine = false }
+            }
+            if fine { return word.clone() }
+        }
+    }
+    ""
+}

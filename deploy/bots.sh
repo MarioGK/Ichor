@@ -11,6 +11,8 @@ chown -R noe:noe /dev/shm/noe "$home/update"
 chmod 700 /dev/shm/noe
 chown noe:noe "$data" "$data/home" "$data/noe"
 export HOME=$data/home NOE_UPDATE_FILE=$home/update/version
+# Keys of providers, for example of the gateway for Claude Code.
+if [ -r /secrets/env ]; then set -a; . /secrets/env; set +a; fi
 
 pid=''
 trap 'kill -TERM "$pid" 2>/dev/null; wait "$pid"; exit 0' TERM INT

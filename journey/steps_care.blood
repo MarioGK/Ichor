@@ -176,7 +176,7 @@ priv fn bot_groundwork(mut b: Browser, w: World, mut bots: Vec<str>) needs { Dri
     b.step("Choose the cheap model before anything runs")?
     let model = "claude/${w.model(.Claude)?}"
     b.open("${w.origin}/fleet")?
-    wait_long(mut b, "both servers offer Claude", "[...document.querySelectorAll('#fleet .badge.good')].filter(e => e.textContent === 'claude').length === 2")?
+    wait_long(mut b, "both servers offer Claude", "[...document.querySelectorAll('#fleet .offer')].filter(e => e.innerText.includes('Claude') && e.querySelector('.dot.good')).length === 2")?
     b.open("${w.origin}/settings")?
     b.choose("settings.model", model)?
     b.click_for("settings.save", .Text("Settings saved."))?

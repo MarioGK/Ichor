@@ -28,7 +28,7 @@ pub fn Crew.is_stopping(c: Crew) -> bool { c.stopping.load(.Acquire) }
 
 /// Member number `me` of the crew. It takes work until the line closes.
 pub fn work_on(crew: Crew, me: u64, line: std.sync.Channel<Work>)
-    needs { Report, std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Env, std.sys.Net, std.sys.Poll, std.sys.Stdio, std.tasks.Tasks, pty.PtySys, std.os.Libc } {
+    needs { Report, Outbox, std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Env, std.sys.Net, std.sys.Poll, std.sys.Stdio, std.tasks.Tasks, pty.PtySys, std.os.Libc } {
     loop {
         let next = line.recv() catch { _ => break }
         match next {
@@ -51,7 +51,10 @@ pub fn work_on(crew: Crew, me: u64, line: std.sync.Channel<Work>)
                 let _ = crew.asking.fetch_sub(1, .AcqRel)
             }
             .Terminal { order, id, place, cols, rows } => {
-                let error = try { run_terminal(crew, me, id, place, cols, rows)?; "" } catch { Refused { text } => text }
+                let error = try {
+                    if place is .Login { provider } { run_login(crew, me, id, provider)? } else { run_terminal(crew, me, id, place, cols, rows)? }
+                    ""
+                } catch { Refused { text } => text }
                 crew.terminals.leave(id)
                 if !error.is_empty() { Report.say(.Answer { order: order.clone(), error }) }
                 Report.say(.Screen { terminal: id.clone(), html: "", closed: true })

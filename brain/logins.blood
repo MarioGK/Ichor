@@ -1,0 +1,176 @@
+/// Signing a server in to its providers from the browser. The program of the provider runs on that server. This page shows
+/// its link and its code, and sends back what the person pastes. Only the owner can do that, because the account counts.
+namespace brain
+
+pub struct SignIn { pub provider: wire.Provider, pub url: str = "", pub code: str = "", pub over: bool = false }
+
+pub fn title_of(p: wire.Provider) -> str {
+    match p { .Claude => "Claude", .Codex => "Codex", .Antigravity => "Antigravity", .OpenCode => "OpenCode" }
+}
+
+priv fn World.is_owner(w: World, user: str) -> bool {
+    match w.users.find(user) { .Some(u) => u.owner, .None => false }
+}
+
+priv fn World.offer_of(w: World, host: str, provider: wire.Provider) -> Option<wire.Offer> {
+    let h = w.hosts.rows.get_cloned(host)?
+    for o in h.offers { if o.provider == provider { return .Some(o.clone()) } }
+    .None
+}
+
+/// The providers of a server with their sign-in, for the page of servers.
+pub fn draw_offers(mut h: http.HtmlBuf, x: Host, on: bool) {
+    for o in x.offers {
+        kit.div(mut h, "line offer")
+        kit.dot(mut h, if o.signed_in { .Good } else { .Idle }, if o.signed_in { "Signed in" } else { "Not signed in" })
+        kit.elem(mut h, "span", [("class", "grow")], title_of(o.provider))
+        if o.by_key {
+            kit.elem(mut h, "span", [("class", "muted small")], "Uses the key of this server")
+        } else if on {
+            kit.button(mut h, "fleet.login", if o.signed_in { "Sign in again" } else { "Sign in" }, "", if o.signed_in { .Ghost } else { .Plain }, .Post("/fleet/${x.id}/login/${name_of(o.provider)}"))
+        }
+        kit.end(mut h)
+    }
+}
+
+/// `/fleet/<server>/login/<id>`
+pub fn World.login_page(w: World, q: Req) -> Option<Page> needs { std.sys.Clock } {
+    if !w.is_owner(q.user) { return .None }
+    let host = w.hosts.rows.get_cloned(q.at(1))?
+    let id = q.at(3)
+    let h = http.HtmlBuf.new()
+    let title = "Sign in on ${host.name}"
+    let provider: Option<wire.Provider> = .None
+    if w.terminals.get_view(id) is .Some(term) { if term.user == q.user && term.host == host.id { if term.login is .Some(l) { provider = .Some(l.provider) } } }
+    if provider is .Some(p) { title = "Sign in to ${title_of(p)} on ${host.name}" }
+    bar(mut h, title)
+    kit.button(mut h, "login.back", "Servers", "", .Ghost, .Go("/fleet"))
+    kit.end(mut h)
+    h.raw("<div class=\"scroll\"><div class=\"wrap stack\">")
+    let on: Vec<str> = []
+    match provider {
+        .None => kit.empty(mut h, "This sign-in is over", "Start it again on the page of servers.")
+        .Some(p) => {
+            let url = "/fleet/${host.id}/login/$id"
+            on.push("screen:${sha256(q.user)}:$id")
+            h.safe(w.draw_login(id))
+            if p == .Claude || p == .Antigravity {
+                kit.open(mut h, "form", [("class", "line login-code"), ("data-on:submit__prevent", "@post('$url/code', {contentType: 'form'}); evt.target.reset()")])
+                kit.open(mut h, "input", [("type", "text"), ("name", "code"), ("data-c", "login.code"), ("aria-label", "Code from the sign-in page"), ("placeholder", "Paste the code from the sign-in page"), ("autocomplete", "off"), ("required", ""), ("class", "grow")])
+                kit.button(mut h, "login.send", "Continue", "", .Main, .Submit)
+                kit.close(mut h, "form")
+            }
+            h.raw(if p == .OpenCode { "<details class=\"login-screen\" open>" } else { "<details class=\"login-screen\">" })
+            kit.elem(mut h, "summary", [("data-c", "login.screen")], if p == .OpenCode { "Choose the service here with the arrow keys and Enter" } else { "What the program says" })
+            kit.open(mut h, "section", [("class", "console"), ("data-terminal", url)])
+            kit.open(mut h, "div", [("class", "screen"), ("tabindex", "0"), ("data-c", "login.keys"), ("aria-label", "The program")])
+            kit.elem(mut h, "div", [("id", "screen-$id")], "Waiting for the server…")
+            h.raw("</div></section></details>")
+        }
+    }
+    kit.end(mut h)
+    kit.end(mut h)
+    .Some(Page { title, on, main: h.finish() })
+}
+
+pub fn World.draw_login(w: World, id: str) -> http.SafeHtml {
+    let h = http.HtmlBuf.new()
+    let .Some(term) = w.terminals.get_cloned(id) else {
+        kit.open(mut h, "div", [("id", "login-$id"), ("class", "stack login over")])
+        kit.end(mut h)
+        return h.finish()
+    }
+    let l = term.login ?? SignIn { provider: .Claude }
+    let done = match w.offer_of(term.host, l.provider) { .Some(o) => o.signed_in, .None => false }
+    kit.open(mut h, "div", [("id", "login-$id"), ("class", if l.over { "stack login over" } else { "stack login" })])
+    let name = title_of(l.provider)
+    if l.over {
+        kit.div(mut h, "line")
+        kit.badge(mut h, if done { .Good } else { .Bad }, if done { "Signed in" } else { "Not signed in" })
+        kit.elem(mut h, "span", [("class", "grow")], if done { "$name is ready on this server." } else { "The program ended before the sign-in was complete." })
+        kit.button(mut h, "login.again", if done { "Sign in with another account" } else { "Try again" }, "", .Plain, .Post("/fleet/${term.host}/login/${name_of(l.provider)}"))
+        kit.end(mut h)
+    } else if l.url.is_empty() {
+        kit.say(mut h, "muted", if l.provider == .OpenCode { "Choose a service below. When it has a page to sign in, the link appears here." } else { "Starting the sign-in on the server…" })
+    } else {
+        kit.div(mut h, "line")
+        kit.open(mut h, "a", [("class", "btn main"), ("href", l.url.clone()), ("target", "_blank"), ("rel", "noopener noreferrer"), ("data-c", "login.open")])
+        h.text("Open the sign-in page")
+        kit.close(mut h, "a")
+        kit.elem(mut h, "span", [("class", "muted small")], host_in(l.url))
+        kit.end(mut h)
+        if !l.code.is_empty() {
+            kit.elem(mut h, "p", [], "Type this code there. Then this page goes on by itself.")
+            kit.elem(mut h, "pre", [("class", "token")], l.code)
+        }
+    }
+    kit.end(mut h)
+    h.finish()
+}
+
+priv fn host_in(url: str) -> str {
+    let rest = url.replace("https://", "")
+    rest[0..rest.find("/") ?? rest.len()].clone()
+}
+
+/// `/fleet/<server>/login/<provider>` starts a sign-in, `/fleet/<server>/login/<id>/<what>` goes on with it.
+pub fn World.login_act(mut w: World, q: Req) -> Reply needs { Change } {
+    if !w.is_owner(q.user) { return .Say("Only the owner can sign a server in.") }
+    let host = q.at(1)
+    if !w.online(host) { return .Say("The server is not connected.") }
+    let id = q.at(3)
+    if provider_of(id) is .Some(provider) {
+        // One sign-in at a time. The one before is not needed any more.
+        let old: Vec<str> = []
+        w.terminals.for_each({ key, t => if t.user == q.user && t.login.is_some() { old.push(key.clone()) } })
+        for key in old {
+            if w.terminals.remove(key) is .Some(t) { let _ = w.order(t.host, .Terminal { id: key.clone(), place: .Login { provider }, what: .Close }) }
+        }
+        id = new_id("pty")
+        w.terminals.insert(id.clone(), Terminal { user: q.user.clone(), thread: id.clone(), host: host.clone(), login: .Some(SignIn { provider }) })
+        let _ = w.order(host, .Terminal { id: id.clone(), place: .Login { provider }, what: .Open { cols: 80, rows: 24 } })
+        return .Go("/fleet/$host/login/$id")
+    }
+    let .Some(term) = w.terminals.get_cloned(id) else { return .Say("This sign-in is over.") }
+    let .Some(l) = term.login.clone() else { return .Missing }
+    if term.user != q.user || term.host != host || l.over { return .Missing }
+    let text = match q.at(4) {
+        "code" => {
+            let code = q.field("code").trim()
+            if code.is_empty() { return .Say("Paste the code first.") }
+            "$code\r"
+        }
+        "write" => q.field("text")
+        "resize" => return .Done
+        _ => return .Missing
+    }
+    let _ = w.order(host, .Terminal { id, place: .Login { provider: l.provider }, what: .Write { text } })
+    .Done
+}
+
+/// The program on the server has a link, and maybe a code.
+pub fn World.login_found(mut w: World, host: str, id: str, url: str, code: str) {
+    let .Some(term) = w.terminals.get_cloned(id) else { return }
+    let .Some(l) = term.login.clone() else { return }
+    if term.host != host || !url.starts_with("https://") || url.len() > 4000 || code.len() > 40 { return }
+    l.url = url.clone()
+    l.code = code.clone()
+    term.login = .Some(l)
+    w.terminals.insert(id.clone(), term)
+    w.touch("login:$id")
+}
+
+/// The program ended.
+pub fn World.login_over(mut w: World, id: str) {
+    let .Some(term) = w.terminals.get_cloned(id) else { return }
+    let .Some(l) = term.login.clone() else { return }
+    l.over = true
+    term.login = .Some(l)
+    w.terminals.insert(id.clone(), term)
+    w.touch("login:$id")
+}
+
+pub fn World.draw_login_part(w: World, id: str) -> Option<Drawn> {
+    let term = w.terminals.get_cloned(id)?
+    .Some(Drawn { topic: "screen:${sha256(term.user)}:$id", html: w.draw_login(id) })
+}

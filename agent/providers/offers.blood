@@ -67,6 +67,8 @@ pub fn offers() -> Vec<wire.Offer> needs { std.sys.Process, std.sys.Fs, std.sys.
             match providers[i] {
                 .Claude => {
                     offer.signed_in = field(std.json.Value.parse(status) ?? .Null, "loggedIn").as_bool() ?? false
+                    // A token in the environment, for example for a gateway.
+                    offer.by_key = offer.signed_in && word(std.json.Value.parse(status) ?? .Null, "authMethod") == "oauth_token"
                     offer.models = ["haiku", "sonnet", "opus"]
                 }
                 .Codex => {

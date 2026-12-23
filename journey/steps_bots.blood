@@ -49,7 +49,7 @@ priv fn make_bot(mut b: Browser, w: World, model: str) -> str needs { Drive } fa
     b.step("Both servers are signed in to Claude")?
     b.open("${w.origin}/fleet")?
     b.patience_ms = 60_000
-    let ready = try b.wait_for("both servers offer Claude", "(cards => cards.length === 2 && cards.every(c => [...c.querySelectorAll('.badge.good')].some(x => x.innerText === 'claude')))([...document.querySelectorAll('#fleet .card')])")
+    let ready = try b.wait_for("both servers offer Claude", "(cards => cards.length === 2 && cards.every(c => [...c.querySelectorAll('.offer')].some(x => x.innerText.includes('Claude') && x.querySelector('.dot.good'))))([...document.querySelectorAll('#fleet .card')])")
     b.patience_ms = PAGE_MS
     ready?
 

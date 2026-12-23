@@ -45,7 +45,9 @@ To go back, revert the commit and push. To go back at once, write an older commi
   identity that encrypts the secrets of Noe; keep a copy, without it they are lost) and
   `servers`: one line for each server that the brain knows from the start, such as `bots Bots TOKEN` or
   `workers Delta TOKEN`. More servers can be added on the page Servers.
-- `secrets/bots`: `bots-token`, the token of the line with `bots`: 64 random hexadecimal digits.
+- `secrets/bots`: `bots-token`, the token of the line with `bots`: 64 random hexadecimal digits. Optionally
+  `env`, with keys for the providers. Claude Code uses the gateway of HomeLab: `ANTHROPIC_BASE_URL` and
+  `ANTHROPIC_AUTH_TOKEN`.
 
 Copy `deploy/` to `~/noe/image`, then:
 
@@ -59,7 +61,7 @@ for v in noe-build noe-brain noe-bots; do container volume create $v; done
 `./up.sh brain` replaces one container after a change in `deploy/`. The label `homelab.autostart=true` starts them after
 a restart of the Mac. The proxy on alpha sends `noe.mariogk.com` to `NOE_LISTEN`.
 
-Sign the providers in once, for example `container exec -it -u noe -e HOME=/data/home noe-bots claude`.
+Sign the other providers in on the page Servers.
 
 ## Install an agent
 

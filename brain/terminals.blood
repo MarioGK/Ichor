@@ -1,7 +1,8 @@
 /// Only the terminal handles live in the brain. Screen frames go directly to the signed-in person's stream.
 namespace brain
 
-pub struct Terminal { pub thread: str, pub host: str, pub user: str }
+/// A shell in the folder of a thread, or a sign-in on a server.
+pub struct Terminal { pub thread: str, pub host: str, pub user: str, pub login: Option<SignIn> = Option.None }
 
 pub fn World.terminal_panel(w: World, mut h: http.HtmlBuf, t: Thread, user: str) {
     kit.button(mut h, "terminal.open", "Open terminal", "plus", .Plain, .Post("/terminal/${t.id}/open"))
@@ -52,8 +53,8 @@ pub fn World.screen(mut w: World, host: str, id: str, html: str, closed: bool, m
     let h = http.HtmlBuf.new()
     kit.open(mut h, "div", [("id", "screen-$id"), ("data-ignore", "")])
     if closed {
-        let _ = w.terminals.remove(id)
-        h.text("Terminal closed.")
+        if term.login.is_some() { w.login_over(id) } else { let _ = w.terminals.remove(id) }
+        h.text(if term.login.is_some() { "The program ended." } else { "Terminal closed." })
     } else {
         kit.screen(mut h, html)
     }

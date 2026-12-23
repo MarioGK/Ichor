@@ -42,9 +42,7 @@ pub fn World.draw_fleet(w: World) -> http.SafeHtml needs { std.sys.Clock } {
             if on { about = "$about. CPU ${l.cpu}%, memory ${l.memory / 1_073_741_824} of ${l.memory_total / 1_073_741_824} GB, ${l.disk_free / 1_073_741_824} GB free, ${l.turns} running" }
         }
         kit.say(mut h, "muted small num", about)
-        kit.div(mut h, "line")
-        for o in x.offers { kit.badge(mut h, if o.signed_in { .Good } else { .Idle }, if o.signed_in { name_of(o.provider) } else { "${name_of(o.provider)}: not signed in" }) }
-        kit.end(mut h)
+        draw_offers(mut h, x, on)
         kit.end(mut h)
     }
     kit.end(mut h)
@@ -66,6 +64,7 @@ pub fn World.fleet_act(mut w: World, q: Req) -> Reply needs { Change } {
     }
     let id = q.at(1)
     if !w.hosts.has(id) { return .Missing }
+    if q.at(2) == "login" { return w.login_act(q) }
     match q.at(2) {
         "pause" => { let _ = w.hosts.edit(id, { mut x => x.paused = !x.paused }) }
         "remove" => {
@@ -120,6 +119,7 @@ pub fn World.take_report(mut w: World, host: str, report: wire.Report, mut frame
                 for o in w.orders.remove(host) ?? [] { if o.id != order { left.push(o.clone()) } }
                 w.orders.insert(host.clone(), move left)
             }
+            .Login { terminal, url, code } => w.login_found(host, terminal, url, code)
             .Screen { terminal, html, closed } => w.screen(host, terminal, html, closed, mut frames)
             .Answer { order, text, error } => {
                 // A server only answers what it was asked itself.

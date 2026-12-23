@@ -53,7 +53,7 @@ pub fn World.page(w: World, q: Req) -> Option<Page> needs { std.sys.Clock } {
         "m" => w.mission_page(q)
         "p" => w.project_page(q)
         "settings" => w.settings_page(q)
-        "fleet" => .Some(w.fleet_page(q))
+        "fleet" => if q.at(2) == "login" { w.login_page(q) } else { .Some(w.fleet_page(q)) }
         "b" => w.bot_page(q)
         _ => .None
     }
@@ -86,6 +86,7 @@ pub fn World.draw(w: World, part: str) -> Option<Drawn> needs { std.sys.Clock } 
     match kind {
         "diff" | "log" | "action" => w.draw_changes(kind, id)
         "file" => w.draw_file(part)
+        "login" => w.draw_login_part(id)
         "side" => .Some(Drawn { topic: "side", html: w.draw_side() })
         "fleet" => .Some(Drawn { topic: "fleet", html: w.draw_fleet() })
         "head" | "queue" | "turns" | "turn" | "item" => w.draw_thread_part(kind, id)
@@ -104,6 +105,10 @@ pub fn World.parts_of(w: World, topic: str) -> Vec<str> {
         parts.push("queue:$id")
         parts.push("turns:$id")
         return parts
+    }
+    if topic.starts_with("screen:") {
+        let words = topic.split(":")
+        return if words.len() == 3 { ["login:${words[2]}"] } else { [] }
     }
     let parts = w.care_parts(topic)
     parts.append_move(w.mission_parts(topic))

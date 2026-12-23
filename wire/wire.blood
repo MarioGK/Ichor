@@ -39,6 +39,8 @@ pub enum Place {
     Bot { bot: str, branch: str },
     /// An empty folder.
     Scratch { thread: str },
+    /// No folder: the sign-in of a provider, only for `Do.Terminal`.
+    Login { provider: Provider },
 }
 
 @derive(std.Json)
@@ -142,6 +144,8 @@ pub enum Said {
     Ended { turn: str, end: End },
     /// The screen of a terminal as HTML.
     Screen { terminal: str, html: str, closed: bool = false },
+    /// Where a person signs in to a provider, and the code to type there. Never numbered.
+    Login { terminal: str, url: str, code: str = "" },
 }
 
 @derive(std.Json)
@@ -155,7 +159,14 @@ pub struct Hello {
 }
 
 @derive(std.Json, std.Eq)
-pub struct Offer { pub provider: Provider, pub version: str = "", pub signed_in: bool = false, pub models: Vec<str> = [] }
+pub struct Offer {
+    pub provider: Provider,
+    pub version: str = "",
+    pub signed_in: bool = false,
+    pub models: Vec<str> = [],
+    /// The server itself brings a key, so nobody has to sign in.
+    pub by_key: bool = false,
+}
 
 @derive(std.Json, std.Eq)
 pub struct Load { pub cpu: u64, pub memory: u64, pub memory_total: u64, pub disk_free: u64, pub turns: u64 }

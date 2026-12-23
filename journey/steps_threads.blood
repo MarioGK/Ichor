@@ -26,6 +26,32 @@ pub fn threads_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault
     b.wait_for("both original servers remain", "document.querySelectorAll('#fleet [title=Connected]').length === 2")?
 
     // No worker can take these messages. Stop them before resuming the server.
+    b.step("Sign a server in to a provider in the browser")?
+    // The links and codes are real, and nobody uses them. This is the server for bots, so the worker keeps its sign-ins.
+    b.wait_for("the providers of both servers", "document.querySelectorAll('#fleet .offer').length >= 6")?
+    login_on(mut b, "Codex")?
+    b.see("Type this code there.", ".login")?
+    b.wait_for("the link of Codex", "document.querySelector('[data-c=\"login.open\"]').href.startsWith('https://auth.openai.com/')")?
+    b.look("sign-in-codex")?
+    b.click("login.open")?
+    b.click_for("login.back", .Page("/fleet"))?
+    login_on(mut b, "Antigravity")?
+    b.wait_for("the link of Antigravity", "document.querySelector('[data-c=\"login.open\"]').href.startsWith('https://accounts.google.com/')")?
+    b.click("login.screen")?
+    b.see("paste the authorization code", "login.keys")?
+    b.fill("login.code", "not-a-code")?
+    b.click_for("login.send", .Sends("/code"))?
+    b.look("sign-in-antigravity")?
+    b.click_for("login.back", .Page("/fleet"))?
+    login_on(mut b, "OpenCode")?
+    b.wait_for("the services of OpenCode", "document.querySelector('.login-screen .screen').innerText.length > 200")?
+    b.click("login.keys")?
+    // Control and C ends the program.
+    b.press("Control+c")?
+    b.see("The program ended before the sign-in was complete.", ".login")?
+    b.click_for("login.again", .Page("/login/pty_"))?
+    b.click_for("login.back", .Page("/fleet"))?
+
     b.step("Pause the worker and find a project by name")?
     b.pick("fleet.pause", "Work server", .Text("Resume"))?
     b.wait_for("the worker is paused", "[...document.querySelectorAll('#fleet .line')].some(e => e.innerText.includes('Work server') && e.innerText.includes('Resume'))")?
@@ -152,6 +178,12 @@ pub fn threads_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault
     short_answer(mut b, "codex/${w.model(.Codex)?}", "Cobalt")?
     b.step("A short Antigravity answer")?
     short_answer(mut b, "antigravity/${w.model(.Antigravity)?}", "Amber")?
+}
+
+/// Starts the sign-in of a provider on the first server and waits for its page.
+priv fn login_on(mut b: Browser, provider: str) needs { Drive } fails { Fault } {
+    b.pick("fleet.login", provider, .Page("/login/pty_"))?
+    b.see("Sign in to $provider on Bot server")?
 }
 
 priv fn restore_patience(mut b: Browser, patience: u64) { b.patience_ms = patience }
