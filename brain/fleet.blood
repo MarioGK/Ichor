@@ -43,6 +43,7 @@ pub fn World.draw_fleet(w: World) -> http.SafeHtml needs { std.sys.Clock } {
             if on { about = "$about. CPU ${l.cpu}%, memory ${l.memory / 1_073_741_824} of ${l.memory_total / 1_073_741_824} GB, ${l.disk_free / 1_073_741_824} GB free, ${l.turns} running" }
         }
         kit.say(mut h, "muted small num", about)
+        if on { w.draw_disk(mut h, x.id) }
         draw_offers(mut h, x, on)
         kit.end(mut h)
     }

@@ -8,7 +8,7 @@ fn Live.claude_message(mut l: Live, content: str) {
 fn Live.claude_command(mut l: Live, job: Job) -> std.sys.Command {
     let t = job.turn
     let cmd = std.sys.command("claude")
-    cmd.args = ["-p", "--output-format", "stream-json", "--input-format", "stream-json", "--include-partial-messages", "--verbose", "--dangerously-skip-permissions", "--strict-mcp-config"]
+    cmd.args = ["-p", "--output-format", "stream-json", "--input-format", "stream-json", "--include-partial-messages", "--replay-user-messages", "--verbose", "--dangerously-skip-permissions", "--strict-mcp-config"]
     if t.model != "" { cmd.args.push("--model"); cmd.args.push(t.model.clone()) }
     if t.session != "" { cmd.args.push("--resume"); cmd.args.push(t.session.clone()) }
     if l.source != "" {
@@ -31,6 +31,13 @@ fn Live.claude_command(mut l: Live, job: Job) -> std.sys.Command {
     for i in 0..job.images.len() { prompt.push("\nRead the attached image at ${job.images[i]}") }
     l.claude_message(quoted(prompt))
     cmd
+}
+
+/// Claude Code repeats a message of the person when it goes to the model.
+fn Live.claude_saw(mut l: Live, content: std.json.Value) {
+    let text = content.as_str() ?? ""
+    for i in 0..(if content.is_array() { content.len() } else { 0 }) { text.push(word(content.at(i) ?? .Null, "text")) }
+    for i in 0..l.steers.len() { if l.steers[i].way == .Sent && text.contains(l.steers[i].text) { l.steers[i].way = .Seen } }
 }
 
 fn claude_patch(v: std.json.Value) -> str {
@@ -72,13 +79,19 @@ fn Live.claude_event(mut l: Live, v: std.json.Value) needs { Report, std.sys.Clo
         if why.contains("no conversation found with session") || why.contains("no message found with message") { l.forgot(); return }
     }
     l.started(word(v, "session_id"))
-    // Entries of a helper are not in the conversation itself.
-    if (ty == "assistant" || ty == "user") && word(v, "parent_tool_use_id") == "" && word(v, "uuid") != "" { l.end.mark = word(v, "uuid") }
+    // Entries of a helper are not in the conversation itself, and a repeated message of a person is not the end of a turn.
+    if (ty == "assistant" || ty == "user") && !(field(v, "isReplay").as_bool() ?? false) && word(v, "parent_tool_use_id") == "" && word(v, "uuid") != "" { l.end.mark = word(v, "uuid") }
     if ty == "system" { l.ready = true }
     if ty == "control_response" && word(v, "response.request_id") == "noe-usage" { l.claude_before(field(v, "response.response.session.model_usage")) }
     if ty == "stream_event" {
         let e = field(v, "event")
-        if word(e, "type") == "message_start" { l.sequence += 1; l.block = 0 }
+        if word(e, "type") == "message_start" {
+            l.sequence += 1
+            l.block = 0
+            l.over_at = 0
+            // A message that came back before the model answers is part of what it answers.
+            l.taken { s => s.way == .Seen }
+        }
         l.claude_request(e, field(v, "parent_tool_use_id").is_null())
         if word(e, "type") == "content_block_delta" {
             let id = "c${l.sequence}-${count(e, "index")}"
@@ -88,6 +101,7 @@ fn Live.claude_event(mut l: Live, v: std.json.Value) needs { Report, std.sys.Clo
     }
     if ty == "assistant" || ty == "user" {
         if ty == "user" && word(v, "message.role") != "user" { return }
+        if ty == "user" { l.claude_saw(field(v, "message.content")) }
         let blocks = field(v, "message.content")
         if !blocks.is_array() { return }
         for i in 0..blocks.len() {
@@ -121,7 +135,10 @@ fn Live.claude_event(mut l: Live, v: std.json.Value) needs { Report, std.sys.Clo
     }
     if ty == "result" {
         l.claude_total(v)
-        if word(v, "subtype") == "success" && !(field(v, "is_error").as_bool() ?? false) { l.finish() }
+        if word(v, "subtype") == "success" && !(field(v, "is_error").as_bool() ?? false) {
+            // A message that came too late for this answer starts the next one by itself.
+            if l.steers.any({ s => s.way == .Sent || s.way == .Seen }) { l.over_at = std.sys.Clock.now() + 5_000_000_000 } else { l.finish() }
+        }
         else { l.problem(v.encode()) }
     }
 }

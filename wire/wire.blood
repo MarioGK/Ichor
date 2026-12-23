@@ -17,7 +17,8 @@ pub struct Order { pub id: str, pub body: Do }
 pub enum Do {
     /// Run one turn of a thread.
     Turn { turn: Turn },
-    /// Say something to a turn that is running.
+    /// Say something to a turn that is running. The answer comes when the model has it. An error means that the turn
+    /// ended first, so that the message can go into the next one.
     Steer { turn: str, text: str },
     Stop { turn: str },
     /// Look at or change the folder of a thread. The answer is an `Event.Answer`.
@@ -77,6 +78,9 @@ pub struct Turn {
     pub files: Vec<Attached> = [],
     /// Message for the commit after a turn in the repository of a bot.
     pub commit: str = "",
+    /// Every value of the vault, only for a bot server. The commit replaces them by their names, and the turn never gets
+    /// them.
+    pub hide: Vec<Pair> = [],
     /// The address of Noe itself, which the browser of a thread may not open.
     pub site: str = "",
     /// The skills that apply to it.
@@ -105,7 +109,11 @@ pub enum Question {
     Log { path: str = "", limit: u64 = 50 },
     /// One commit as a patch.
     Show { commit: str },
-    Commit { message: str },
+    /// `without` are values from the vault. They are replaced by their names before a commit in the repository of a bot.
+    Commit { message: str, without: Vec<Pair> = [] },
+    /// Files that Noe itself writes into the repository of a bot, in one commit. The answer is the commit, or nothing when
+    /// all of it was there. Refused with `AT_WORK` while a turn works in the same folder.
+    Keep { files: Vec<Note>, message: str },
     Push,
     /// Takes a commit back with a new commit.
     Revert { commit: str },
@@ -130,6 +138,15 @@ pub enum Question {
     /// The tools of an MCP server that is a command. The answer is `Vec<ToolInfo>`.
     Tools { call: LocalCall },
 }
+
+pub const AT_WORK: str = "The bot works in this folder."
+
+/// A file for `Question.Keep`: its whole text, or that it goes away. With `lines` the text is only the head of a new
+/// file, and each line is added at its end, or replaces the one that has the same `key` in it.
+@derive(std.Json, std.Eq)
+pub struct Note { pub path: str, pub text: str = "", pub gone: bool = false, pub lines: Vec<NoteLine> = [] }
+@derive(std.Json, std.Eq)
+pub struct NoteLine { pub key: str, pub text: str }
 
 @derive(std.Json, std.Eq)
 pub struct Entry { pub name: str, pub folder: bool, pub size: u64 = 0 }
@@ -282,6 +299,12 @@ pub struct End {
     pub files: Vec<str> = [],
     /// Unix seconds when a used-up quota comes back.
     pub retry_at: u64 = 0,
+    /// Keys that the bot wrote into files. Their names are in the files now.
+    pub found: Vec<Found> = [],
+    /// Files that only Noe writes, which the bot changed or deleted.
+    pub touched: Vec<str> = [],
+    /// Lines of memory/INDEX.md that are too many and were not loaded.
+    pub index_left: u64 = 0,
     /// The last entry of this turn in the conversation of the provider, for `Turn.mark`.
     pub mark: str = "",
     /// The provider does not have the conversation that this turn should go on with. Nothing was done.

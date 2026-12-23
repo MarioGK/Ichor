@@ -35,9 +35,11 @@ fn Live.codex_open(mut l: Live, job: Job) {
 
 fn codex_input(s: str) -> str { "{\"type\":\"text\",\"text\":${quoted(s)},\"text_elements\":[]}" }
 
-fn Live.codex_steer(mut l: Live, s: str) {
+/// Returns the id of the request. Codex answers it when the message is part of the turn.
+fn Live.codex_steer(mut l: Live, s: str) -> str {
     l.requests += 1
     l.rpc(100 + l.requests, "turn/steer", "{\"threadId\":${quoted(l.end.session)},\"expectedTurnId\":${quoted(l.turn_id)},\"input\":[${codex_input(s)}]}")
+    "${100 + l.requests}"
 }
 
 fn Live.codex_item(mut l: Live, item: std.json.Value, done: bool) needs { Report } {
@@ -85,12 +87,19 @@ fn Live.codex_event(mut l: Live, job: Job, v: std.json.Value) needs { Report, st
     let p = field(v, "params")
     let t = job.turn
     if method == "" {
-        // A Codex that does not know the request for skills still does the work.
-        if !field(v, "error").is_null() && count(v, "id") != 4 {
-            if count(v, "id") == 2 && (t.session != "" || t.fork != "") { l.forgot() } else { l.problem(v.encode()) }
+        let id = count(v, "id")
+        if id > 100 {
+            // The turn can end while a message is on its way. That is no mistake of the turn.
+            let answer = "$id"
+            if field(v, "error").is_null() { l.taken { s => s.id == answer } }
             return
         }
-        match count(v, "id") {
+        // A Codex that does not know the request for skills still does the work.
+        if !field(v, "error").is_null() && id != 4 {
+            if id == 2 && (t.session != "" || t.fork != "") { l.forgot() } else { l.problem(v.encode()) }
+            return
+        }
+        match id {
             1 => {
                 l.send(r#"{"method":"initialized","params":{}}"#)
                 if job.skills.is_empty() { l.codex_open(job) }

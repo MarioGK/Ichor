@@ -278,6 +278,7 @@ priv fn World.one_mission_page(w: World, q: Req) -> Option<Page> needs { std.sys
     kit.form(mut h, "mission.budget", "/m/$id/budget", EditBudget { budget: m.budget, money: plain_dollars(m.budget_micros) }, "Save")
     kit.end(mut h)
     w.take_dialog(mut h, m)
+    w.move_dialog(mut h, m)
     if open is .Some(t) {
         if t.mission == id {
             w.task_dialogs(mut h, m, t)
@@ -314,6 +315,7 @@ priv fn World.draw_mission_head(w: World, m: Mission) -> http.SafeHtml needs { s
     kit.open(mut h, "div", [("id", "mission-menu"), ("popover", "auto"), ("class", "menu"), ("role", "menu"), ("data-on:click", "el.hidePopover()")])
     kit.button(mut h, "mission.open-edit", "Edit", "edit", .Item, .Show("edit-mission"))
     kit.button(mut h, "mission.open-budget", "Budget", "gear", .Item, .Show("edit-budget"))
+    if m.state != .Done && m.state != .Dropped { kit.button(mut h, "mission.open-move", "Give to another bot", "bot", .Item, .Show("move-mission")) }
     if m.state != .Done && m.state != .Dropped { kit.button(mut h, "mission.stop", "Give up", "stop", .Item, .Sure { url: "/m/$id/stop", question: "Give up this mission? Everything that runs for it stops." }) }
     kit.end(mut h)
     kit.div(mut h, "mission-about")
@@ -714,6 +716,7 @@ pub fn World.mission_act(mut w: World, q: Req) -> Reply needs { Change } {
         }
         "playbook" => return .Go("/m/playbooks/${w.save_playbook(m)}")
         "add" => return w.save_task(m, .None, q)
+        "move" => return w.move_act(m, q)
         "take" => {
             if q.field("done_when").trim().is_empty() { return .Wrong { form: "take", message: "Done when is needed." } }
             return match w.take_over(id, q.field("thread"), q.field("done_when").trim(), q.user) {

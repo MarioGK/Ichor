@@ -8,7 +8,7 @@ How Noe is built. What it does is in [the plan](plan.md). How it gets onto the s
 |---|---|---|---|
 | `noe-brain` | beta, in a container | pages, sign-in, placement, live updates, routines, missions | run models, commands or file edits |
 | `noe-agent` as a bot server | beta, in another container | bot turns, bot repositories | worker turns |
-| `noe-agent` as a worker | delta, gamma, Agent 37 | worker turns, project clones, worktrees, terminals | bot turns |
+| `noe-agent` as a worker | delta, gamma | worker turns, project clones, worktrees, terminals | bot turns |
 
 The brain has no code that starts a provider CLI. The brain decides what a server runs: it knows each server by its token.
 
@@ -97,6 +97,35 @@ The agent opens all connections. It reads orders from `GET /agent/orders`, a str
 - After a restart of the brain, turns keep running and agents report what was not confirmed.
 - After a restart of an agent, the brain sees which turns are gone and marks them.
 - Models reach Noe's tools through `noe-agent tools`, a small MCP server that passes calls on to `POST /agent/tool`. The token belongs to one turn and is worth nothing afterwards.
+
+## The repository of a bot
+
+Three hands write there, and they never write at the same time:
+
+| Who | What | When |
+|---|---|---|
+| The bot | `SOUL.md`, `memory/`, `skills/`, `files/` and its own lines in `journal/` | In a turn. The agent commits after it |
+| Noe | `BOT.md`, `routines/`, `missions/` and lines in `journal/` | A few seconds after a change, while no turn works in the folder |
+| A person | Any file, in the editor | At any time. A file that changed meanwhile is not overwritten |
+
+- `brain/bot_notes.blood` makes the text of each file and compares it with the hash of what was written last, which is in the document of the bot. So a restart loses nothing and writes nothing twice.
+- A turn holds a shared lock for its folder, and what Noe writes needs it alone. When it is taken, the agent refuses with `AT_WORK` and the brain tries again.
+- A commit of Noe takes in only the files that it names, so a change of the bot is never in it.
+- A fork works on a branch of the same repository. The journal is merged with `merge=union`, so lines of both sides stay.
+- The first 200 lines of `memory/INDEX.md` go into every turn, whole lines only. The agent reports how many lines are left out, and the bot gets a message about it once.
+
+## Keys
+
+`wire/keys.blood` knows the forms of common keys. Only these forms count, so that no harmless text is lost.
+
+- **A form with a key in it** is held in memory in `brain/web.blood`, before anything is stored or sent. The person keeps the key in the vault or sends the text without it. Terminals and sign-ins are left alone.
+- **A file of a bot with a key in it** is changed by the agent before Git sees it: the name takes the place of the key. The key itself goes to the brain, which encrypts it and asks the person.
+- **Values of the vault** are replaced in every commit of a bot, whoever asks for it.
+- A bot could still get around the hook of its repository on purpose, for example with `git commit --no-verify`.
+
+## A message for a running turn
+
+The agent hands it to the program of the provider and answers when the model has it. Claude Code repeats the message, Codex and Antigravity answer the request, and OpenCode runs as a private server that takes it before the next step of the model. When the turn ends first, the agent says so. After a turn that ended by itself, the message starts the next one. After a turn that a person stopped, it goes along with the next message.
 
 ## Models
 
@@ -237,7 +266,7 @@ service worker ── the same way, to ask what a push is about
 browser's push service ── HTTPS ── Caddy ── HTTP on this machine ── noe-brain, to wake a browser
 noe-brain ── HTTP on this machine ── Caddy ── HTTPS ── GitHub
 own server ── HTTP inside Tailscale's encryption ── noe-brain
-sandbox ── HTTP on that machine ── Caddy ── HTTPS ── Caddy ── noe-brain
+sandbox or machine outside of Tailscale ── HTTP on that machine ── Caddy ── HTTPS ── Caddy ── noe-brain
 noe-brain ── curl ── HTTPS ── MCP servers with an address
 ```
 

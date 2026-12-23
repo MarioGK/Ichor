@@ -1,0 +1,263 @@
+/// Keys that turn up where they do not belong. A person pastes one into a message: the form waits until they decide, and
+/// no model and no file sees the key. A bot writes one into a file: the agent puts its name there before Git sees it, and
+/// a question offers the key for the vault. `wire.hide_keys` knows the forms that count as a key.
+namespace brain
+
+/// A form that waits for a person. The key in it is only in memory.
+pub struct HeldForm { pub q: Req, pub at: u64 }
+
+priv const HELD_MS: u64 = 600_000
+
+/// Whether the text of this form goes to a model, into a file of a bot or into a document. A terminal, a sign-in and the
+/// vault itself must get what a person typed.
+priv fn holds_words(q: Req) -> bool {
+    match q.at(0) {
+        "t" | "b" | "m" | "changes" | "routines" | "reviews" => true
+        "asks" => q.at(2) == "answer"
+        _ => false
+    }
+}
+
+/// Files travel in the same form as text that looks drawn by chance.
+priv fn is_words(name: str) -> bool { !name.contains("/") && !name.starts_with("file") }
+
+/// The values of the vault that are long enough to be recognized in what a person writes. The names of the others count
+/// too, so that no new key gets one of them.
+priv fn World.known_values(w: World) -> Vec<wire.Pair> {
+    let out: Vec<wire.Pair> = []
+    for m in w.masks { out.push(wire.Pair { name: m.1.clone(), value: if m.0.len() >= 8 { m.0.clone() } else { "" } }) }
+    for s in w.secrets.rows.values() { out.push(wire.Pair { name: s.name.clone(), value: "" }) }
+    out
+}
+
+/// Every value of the vault with its name, for the agent that commits.
+pub fn World.vault_pairs(w: World) -> Vec<wire.Pair> {
+    let out: Vec<wire.Pair> = []
+    for m in w.masks { out.push(wire.Pair { name: m.1.clone(), value: m.0.clone() }) }
+    out
+}
+
+/// Replaces values from the vault by their names. When a new key is in the form too, it waits: returns the word for its
+/// address and the names of the keys.
+pub fn World.hold_keys(mut w: World, mut q: Req) -> Option<(str, Vec<str>)> needs { std.sys.Clock, std.sys.Random } {
+    if !holds_words(q) { return .None }
+    let at = now()
+    for id in w.held_forms.keys() {
+        let old = match w.held_forms.get_view(id) { .Some(f) => f.at + HELD_MS < at, .None => false }
+        if old { let _ = w.held_forms.remove(id) }
+    }
+    let known = w.known_values()
+    let sent: Vec<(str, str)> = []
+    for p in q.sent { sent.push((p.0.clone(), if is_words(p.0) { wire.hide_known(p.1, known) } else { p.1.clone() })) }
+    q.sent = move sent
+    let names: Vec<str> = []
+    for f in w.keys_of(q) { names.push(f.name.clone()) }
+    if names.is_empty() { return .None }
+    let word = random_hex(16)
+    w.held_forms.insert(word.clone(), HeldForm { q: q.clone(), at })
+    .Some((word, names))
+}
+
+/// The new keys in a form, each once.
+priv fn World.keys_of(w: World, q: Req) -> Vec<wire.Found> {
+    let known = w.known_values()
+    let out: Vec<wire.Found> = []
+    for p in q.sent {
+        if !is_words(p.0) { continue }
+        for f in wire.hide_keys(p.1, known).found {
+            known.push(wire.Pair { name: f.name.clone(), value: f.value.clone() })
+            out.push(f.clone())
+        }
+    }
+    out
+}
+
+/// The question about a held form, on top of the page.
+pub fn keys_card(word: str, names: Vec<str>) -> http.Response {
+    let h = http.HtmlBuf.new()
+    let id = "keys-$word"
+    let one = names.len() == 1
+    kit.open(mut h, "div", [("id", id.clone()), ("popover", "auto"), ("class", "dialog"), ("role", "dialog"), ("aria-label", "A key in your text"), ("data-init", "el.showPopover()")])
+    kit.div(mut h, "dialog-head")
+    kit.elem(mut h, "h2", [], if one { "There is a key in your text" } else { "There are ${names.len()} keys in your text" })
+    kit.button(mut h, "keys.close", "Close", "x", .Icon, .Hide(id.clone()))
+    kit.end(mut h)
+    kit.div(mut h, "stack")
+    kit.say(mut h, "muted", "It was not sent yet. The vault keeps ${if one { "it" } else { "them" }} encrypted, and the model gets only the ${if one { "name" } else { "names" }}:")
+    kit.div(mut h, "line")
+    for n in names { kit.elem(mut h, "span", [("class", "badge mono")], n) }
+    kit.end(mut h)
+    kit.div(mut h, "line")
+    // Hidden and not removed, because Datastar ends the request of an element that is gone.
+    for b in [("keys.keep", "Keep in the vault and send", "keep"), ("keys.drop", "Send without ${if one { "it" } else { "them" }}", "drop")] {
+        kit.button(mut h, b.0, b.1, "", if b.2 == "keep" { .Main } else { .Plain }, .Here("@post('/keys/$word/${b.2}'); document.getElementById('$id').hidePopover()"))
+    }
+    kit.end(mut h)
+    kit.end(mut h)
+    kit.end(mut h)
+    http.Response.text(200, h.finish().into_str()).with_content_type("text/html").with_header("datastar-selector", "#toasts").with_header("datastar-mode", "append")
+}
+
+/// Goes on with a held form, `/keys/<word>/keep` or `drop`. Encrypting runs a program, so it happens outside the lock.
+pub fn keys_call(world: std.sync.Shared<std.sync.Mutex<World>>, key_file: str, q: Req) -> Reply needs { Change, std.sys.Process } {
+    let word = q.at(1)
+    let held: Option<HeldForm> = .None
+    let keys: Vec<wire.Found> = []
+    world.with_mutex { mut w =>
+        if w.held_forms.get_cloned(word) is .Some(f) && f.q.user == q.user {
+            keys = w.keys_of(f.q)
+            held = .Some(f)
+        }
+    }
+    let .Some(form) = held else { return .Say("This waited too long. Send it again.") }
+    let keep = match q.at(2) { "keep" => true, "drop" => false, _ => return .Missing }
+    if keep {
+        for k in mut keys {
+            match seal(key_file, k.value) {
+                .Ok(sealed) => k.sealed = sealed.clone()
+                .Err(why) => return .Say(why.clone())
+            }
+        }
+    }
+    let reply: Reply = .Done
+    world.with_mutex { mut w =>
+        let _ = w.held_forms.remove(word)
+        reply = w.go_on_without(form.q, keys, keep)
+    }
+    reply
+}
+
+priv fn World.go_on_without(mut w: World, move q: Req, keys: Vec<wire.Found>, keep: bool) -> Reply needs { Change } {
+    let bot = w.bot_behind(q)
+    let known: Vec<wire.Pair> = []
+    for k in keys {
+        if keep { w.keep_secret(k.name, bot, "From a message", k.value, k.sealed) }
+        known.push(wire.Pair { name: if keep { k.name.clone() } else { "removed key" }, value: k.value.clone() })
+    }
+    let sent: Vec<(str, str)> = []
+    for p in q.sent { sent.push((p.0.clone(), if is_words(p.0) { wire.hide_known(p.1, known) } else { p.1.clone() })) }
+    q.sent = move sent
+    w.act(q)
+}
+
+/// The bot that a form is for. Only this bot gets the key then. Empty is everybody.
+priv fn World.bot_behind(w: World, q: Req) -> str {
+    let id = q.at(1)
+    let bot = match q.at(0) {
+        "b" => id
+        "t" | "changes" => match w.threads.find(id) { .Some(t) => t.bot.clone(), .None => q.field("bot") }
+        "m" => match w.missions.find(id) { .Some(m) => m.bot.clone(), .None => q.field("bot") }
+        "asks" => match w.asks.find(id) { .Some(a) => match w.threads.find(a.thread) { .Some(t) => t.bot.clone(), .None => "" }, .None => "" }
+        "reviews" => match w.reviews.find(id) { .Some(r) => r.bot.clone(), .None => "" }
+        "routines" => q.field("where").replace("bot:", "")
+        _ => ""
+    }
+    if w.bots.has(bot) { bot } else { "" }
+}
+
+// Keys from the files of a bot.
+
+/// Encrypts what an agent found, before the lock is taken. Without a key for the vault the value is only in memory.
+pub fn seal_found(key_file: str, mut report: wire.Report) needs { std.sys.Process } {
+    let events: Vec<wire.Event> = []
+    let any = false
+    for e in report.events {
+        let body = e.body.clone()
+        if e.body is .Ended { turn, end } {
+            if !end.found.is_empty() {
+                let all = end.clone()
+                for f in mut all.found { f.sealed = match seal(key_file, f.value) { .Ok(s) => s.clone(), .Err(_) => "" } }
+                body = wire.Said.Ended { turn: turn.clone(), end: all }
+                any = true
+            }
+        }
+        events.push(wire.Event { n: e.n, body })
+    }
+    if any { report.events = move events }
+}
+
+/// Asks the person whether the vault should keep these keys, and takes them out of the conversation at once.
+pub fn World.offer_found(mut w: World, t: Thread, turn: str, found: Vec<wire.Found>) needs { Change } {
+    for f in found { w.mask_too(f.value, f.name) }
+    for id in w.by_thread.get_cloned(t.id) ?? [] {
+        let .Some(i) = w.items.rows.get_cloned(id) else { continue }
+        let (text, input, output) = (w.mask(i.text), w.mask(i.input), w.mask(i.output))
+        if text == i.text && input == i.input && output == i.output { continue }
+        i.text = text
+        i.input = input
+        i.output = output
+        // The search has the words of the old text, and it only shows what the new one still has.
+        w.add_item(move i)
+    }
+    w.touch("turn:$turn")
+    for f in found {
+        if w.found_keys.values().contains(f.value) { continue }
+        let ask = w.new_ask(t.id, "", "${w.voice_of(t)} wrote a key into ${f.file}. The file says [${f.name}] now, and Git never saw the key. Should the vault keep it?", [], f.name)
+        // The value itself is only in memory. After a restart it comes from the encrypted one.
+        let _ = w.asks.edit(ask, { mut a => a.found = if f.sealed.is_empty() { "-" } else { f.sealed.clone() } })
+        w.found_keys.insert(ask, f.value.clone())
+    }
+}
+
+/// Reads the offered keys at start.
+pub fn World.open_found(mut w: World, key_file: str) needs { std.sys.Process } {
+    for a in w.asks.rows.values() {
+        if a.found.len() < 2 || a.answered > 0 { continue }
+        if age(key_file, "-d", a.found) is .Ok(value) {
+            w.mask_too(value, a.secret)
+            w.found_keys.insert(a.id.clone(), value.clone())
+        }
+    }
+}
+
+/// Draws a question that offers something. Returns false when it is another kind of question.
+pub fn World.draw_offer(w: World, mut h: http.HtmlBuf, a: Ask) -> bool {
+    if !a.found.is_empty() {
+        kit.say(mut h, "plain", a.question)
+        kit.div(mut h, "line")
+        kit.button(mut h, "asks.keep", "Keep in the vault", "key", .Main, .Post("/asks/${a.id}/keep"))
+        kit.end(mut h)
+        return true
+    }
+    if a.bot_name.is_empty() { return false }
+    kit.say(mut h, "plain", a.question)
+    kit.div(mut h, "suggested")
+    kit.elem(mut h, "b", [], a.bot_name)
+    kit.say(mut h, "muted", a.bot_purpose)
+    kit.end(mut h)
+    kit.div(mut h, "line")
+    kit.button(mut h, "asks.create", "Create ${short(a.bot_name, 40)}", "bot", .Main, .Post("/asks/${a.id}/create"))
+    kit.end(mut h)
+    true
+}
+
+/// Accepts an offer. `.None` means that this is another kind of answer.
+pub fn World.offer_act(mut w: World, q: Req, move a: Ask) -> Option<Reply> needs { Change } {
+    if q.at(2) == "create" && !a.bot_name.is_empty() { return .Some(w.create_suggested(a)) }
+    if q.at(2) != "keep" || a.found.is_empty() { return .None }
+    let .Some(value) = w.found_keys.get_cloned(a.id) else { return .Some(.Say("Noe restarted and cannot read this key any more. Add it to the vault yourself.")) }
+    if a.found.len() < 2 { return .Some(.Say("Secrets need a key. Set NOE_AGE_KEY_FILE to a key made with age-keygen, then restart Noe.")) }
+    let bot = match w.threads.find(a.thread) { .Some(t) => t.bot.clone(), .None => "" }
+    // Somebody may have used the name since then.
+    let name = a.secret.clone()
+    let n: u64 = 2
+    while w.other_value(name, bot, value) {
+        name = "${a.secret}_$n"
+        n += 1
+    }
+    w.keep_secret(name, bot, "A bot had it in a file", value, a.found)
+    let _ = w.found_keys.remove(a.id)
+    let thread = a.thread.clone()
+    a.answer = "kept"
+    a.answered = now()
+    // The vault has it now.
+    a.found = "-"
+    w.asks.put(move a)
+    w.show_asking(thread)
+    w.touch_asks(thread)
+    .Some(.Say("$name is in the vault. The next turns get it as an environment variable."))
+}
+
+priv fn World.other_value(w: World, name: str, bot: str, value: str) -> bool {
+    match w.secret_of(name, bot) { .Some(s) => (w.values.get_cloned(s.id) ?? "") != value, .None => false }
+}

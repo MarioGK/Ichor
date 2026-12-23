@@ -2,7 +2,7 @@
 /// database, so all parts run at the same time and none needs what another one made.
 namespace journey
 
-pub const PARTS: [str; 15] = ["threads", "projects", "bots", "missions", "care", "models", "rooms", "notify", "navigation", "browser", "events", "rewind", "search", "files", "connections"]
+pub const PARTS: [str; 16] = ["threads", "projects", "bots", "missions", "care", "models", "rooms", "notify", "navigation", "browser", "events", "rewind", "search", "files", "connections", "promises"]
 
 pub fn live(part: str, mut b: Browser, mut w: World) needs { Drive, std.tasks.Tasks, http.SseHub } {
     match part {
@@ -79,6 +79,11 @@ pub fn live(part: str, mut b: Browser, mut w: World) needs { Drive, std.tasks.Ta
         "files" => {
             b.feature("Files")
             let done = try files_steps(mut b, mut w)
+            b.end_feature(move done)
+        }
+        "promises" => {
+            b.feature("Promises")
+            let done = try promises_steps(mut b, mut w)
             b.end_feature(move done)
         }
         _ => b.feature("There is no part named $part")

@@ -79,7 +79,23 @@ pub struct Bot {
     pub main: str = "",
     pub archived: bool = false,
     pub created: u64 = 0,
+    /// Its picture: an emoji or up to two letters, and the name of a color. Empty takes them from its name.
+    pub mark: str = "",
+    pub color: str = "",
+    /// The files that Noe wrote into its repository, and finished work that is not in the journal there yet.
+    pub kept: Vec<Kept> = [],
+    pub finished: Vec<Finished> = [],
+    /// Lines of the memory index that are too many, so that no turn gets them.
+    pub index_left: u64 = 0,
 }
+
+/// A file and the SHA-256 of its text.
+@derive(std.Json, std.Eq)
+pub struct Kept { pub path: str = "", pub hash: str = "" }
+
+/// A line for the work journal. It replaces the one that has `key` in it.
+@derive(std.Json, std.Eq)
+pub struct Finished { pub thread: str = "", pub path: str = "", pub key: str = "", pub text: str = "" }
 
 /// A lasting role under a bot, such as "Reviewer".
 @derive(std.Json, store.Doc)
@@ -161,6 +177,8 @@ pub struct Thread {
     pub draft_files: Vec<str> = [],
     pub context: u64 = 0,
     pub context_limit: u64 = 0,
+    /// Two threads with the same trial got the same task, to compare a fork with its original.
+    pub trial: str = "",
     pub created: u64 = 0,
     pub updated: u64 = 0,
 }
@@ -266,6 +284,11 @@ pub struct Ask {
     pub answer: str = "",
     pub answered: u64 = 0,
     pub at: u64 = 0,
+    /// A key that Noe took out of a file, encrypted with age. `secret` is the name that stands there now.
+    pub found: str = "",
+    /// A bot that a model suggests. A person creates it with one click.
+    pub bot_name: str = "",
+    pub bot_purpose: str = "",
 }
 
 /// `value` is encrypted with age. The key is only on the brain.

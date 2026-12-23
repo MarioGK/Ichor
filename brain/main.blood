@@ -68,6 +68,7 @@ priv fn run() needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Clock, std
         store.Db.open(names)?
         let loaded = World.load()?
         loaded.version = config.version.clone()
+        loaded.least_disk = std.num.min((try std.num.parse_u64(setting("NOE_LEAST_DISK_GB", ""))).ok() ?? 5, 1_000_000_000) * 1_073_741_824
         loaded.web_files = config.files.clone()
         loaded.born = now()
         loaded.origin = config.origin.clone()

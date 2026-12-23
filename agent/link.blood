@@ -175,7 +175,7 @@ priv fn take_order(crew: Crew, order: wire.Order) needs { Report, Outbox, std.sy
             }
         }
         .Steer { turn, text } => {
-            if !crew.turns.tell(turn, .Steer(text.clone())) { Report.say(.Answer { order: id, error: "This turn is over." }) }
+            if !crew.turns.tell(turn, .Steer { order: id.clone(), text: text.clone() }) { Report.say(.Answer { order: id, error: "This turn is over." }) }
         }
         .Stop { turn } => { let _ = crew.turns.tell(turn, .Stop) }
         .Ask { place, what } => {

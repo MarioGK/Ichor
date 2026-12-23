@@ -28,6 +28,8 @@ pub struct World {
     priv age_folder: str = "",
     priv bots_token: str,
     priv workers_token: str,
+    /// More settings for the brain. They count from its next start.
+    pub brain_env: Vec<str> = [],
     /// Settings for Claude Code when this machine reaches it through a gateway instead of its own sign-in.
     priv claude_env: Vec<str> = [],
     priv caddy: Option<Program> = Option.None,
@@ -278,6 +280,7 @@ pub fn World.start_brain(mut w: World) needs { Drive } fails { Fault } {
         // Nobody signs in through TerraScale here, so there is no client for it.
         "NOE_OAUTH_FILE=${w.folder}/no-oauth.json",
     ] { env.push(line.clone()) }
+    env.append_cloned(w.brain_env)
     w.make_age_key()?
     if !w.age_key.is_empty() {
         env.push("NOE_AGE_KEY_FILE=${w.age_key}")

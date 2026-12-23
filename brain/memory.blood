@@ -274,16 +274,26 @@ pub fn World.recall_for(w: World, t: Thread, turn: Turn, host: str, message: Ite
     out
 }
 
-/// Messages right before this one whose turn never started, for example because a person stopped it while it waited.
+/// Messages right before this one that no model has read: their turn never started, for example because a person stopped
+/// it while it waited, or they were sent to a running turn that was stopped first.
 priv fn World.not_heard(w: World, t: Thread, n: u64) -> str {
     let lost: Vec<str> = []
+    // The turn before this message, as soon as something of its model was seen.
+    let last = ""
     let ids = w.items_to(t, n)
     let i = ids.len()
     while i > 0 {
         i -= 1
         let .Some(x) = w.items.find(ids[i]) else { continue }
         if x.n >= n || x.kind == .Notice || x.kind == .Failure { continue }
-        if x.author == .Model { break }
+        // The rest of the last turn can only have messages to it.
+        if !last.is_empty() && x.turn != last { break }
+        if is_missed(x) {
+            lost.push(x.text.clone())
+            continue
+        }
+        if x.author == .Model { last = x.turn.clone() }
+        if !last.is_empty() { continue }
         let started = match w.turns.find(first_turn(x.turn)) { .Some(y) => y.started > 0 || (y.state != .Stopped && y.state != .Failed), .None => true }
         if started { break }
         lost.push(x.text.clone())

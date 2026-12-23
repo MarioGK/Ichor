@@ -52,6 +52,7 @@ A step ends when the next one starts. If it fails, the rest of the feature is le
 - `allow_status(404)` permits one status that a step causes on purpose.
 - `w.model(.Claude)?` gives the cheap model of a provider, or reports the step as missing.
 - `w.restart_brain()?` restarts the brain on the same port. `w.stop_brain()?` leaves it off until `w.start_brain()?`.
+- `w.brain_env = ["NAME=value"]` gives the brain another setting from its next start.
 - `w.stop_workers()?` ends the server for work as if its machine was gone, and `w.start_workers()?` brings it back.
 - `w.write_threads(list)?` puts threads into the database while the brain is stopped, for what would take days.
 - `drag(control, row, onto)` drags a control from the row with one text to the row with another.

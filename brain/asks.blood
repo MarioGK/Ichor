@@ -88,6 +88,10 @@ priv fn World.ask_card(w: World, mut h: http.HtmlBuf, a: Ask, linked: bool) {
     kit.end(mut h)
     // In a room several bots can ask.
     if w.threads.find(a.thread) is .Some(t) { if !t.room.is_empty() { kit.say(mut h, "muted small", "${w.name_from(t.bot)} asks") } }
+    if w.draw_offer(mut h, a) {
+        kit.close(mut h, "section")
+        return
+    }
     if a.secret.is_empty() {
         kit.say(mut h, "plain", a.question)
         w.proposal_link(mut h, a.id)
@@ -167,6 +171,7 @@ pub fn World.asks_act(mut w: World, q: Req) -> Reply needs { Change } {
     let id = q.at(1)
     let .Some(a) = w.asks.rows.get_cloned(id) else { return .Missing }
     if a.answered != 0 { return .Say("This question is already answered.") }
+    if w.offer_act(q, a.clone()) is .Some(r) { return r }
     // A value for the vault must not end up in the conversation.
     if !a.secret.is_empty() && (q.at(2) == "answer" || q.at(2) == "pick") { return .Missing }
     match q.at(2) {
@@ -181,7 +186,7 @@ pub fn World.asks_act(mut w: World, q: Req) -> Reply needs { Change } {
             w.answer_ask(a, q.user, text)
         }
         "secret" => {
-            if a.secret.is_empty() { return .Missing }
+            if a.secret.is_empty() || !a.found.is_empty() { return .Missing }
             let problem = value_problem(q)
             if !problem.is_empty() { return .Wrong { form: "ask-$id", message: problem } }
             let bot = q.field("bot")

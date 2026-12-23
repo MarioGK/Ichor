@@ -130,6 +130,7 @@ pub fn World.delete_routine(mut w: World, by: Caller, a: DeleteRoutine) -> Resul
     let .Some(r) = w.routines.rows.get_cloned(a.id) else { return .Err("There is no routine ${a.id}. Use list_routines.") }
     if !owns(by, r) { return .Err("That routine belongs to somebody else.") }
     w.routines.drop(a.id)
+    w.note_bot(r.bot)
     w.touch_routine(a.id)
     .Ok("Deleted ${r.name}.")
 }
@@ -139,6 +140,7 @@ pub fn World.delete_routine(mut w: World, by: Caller, a: DeleteRoutine) -> Resul
 priv fn owns(by: Caller, r: Routine) -> bool { r.bot == by.thread.bot && (by.thread.agent.is_empty() || r.agent == by.thread.agent) }
 
 pub fn World.touch_routine(mut w: World, id: str) {
+    if w.routines.find(id) is .Some(r) { w.note_bot(r.bot) }
     w.touch("routinelist")
     w.touch("routine:$id")
 }
@@ -333,13 +335,13 @@ priv fn result_place(by: Caller, word: str) -> str {
 }
 
 /// What starts a routine, in words: the clock, rules or both.
-priv fn World.starts_word(w: World, r: Routine) -> str {
+pub fn World.starts_word(w: World, r: Routine) -> str {
     let events = w.rules.rows.values().any({ x => x.action == "routine" && x.routine == r.id })
     if r.schedule.is_empty() { return if events { "When an event arrives" } else { "Only by hand" } }
     "${describe(r.schedule)} (${r.zone})${if events { ", and when an event arrives" } else { "" }}"
 }
 
-priv fn World.run_result(w: World, run: Run) -> (kit.Tone, str) {
+pub fn World.run_result(w: World, run: Run) -> (kit.Tone, str) {
     if !run.note.is_empty() { return (if run.failed { kit.Tone.Bad } else { kit.Tone.Good }, run.note.clone()) }
     if run.turn.is_empty() {
         return if w.threads.has(run.thread) { (kit.Tone.Wait, "Waited for the run before it") } else { (kit.Tone.Idle, "Removed") }
@@ -355,7 +357,7 @@ priv fn World.run_result(w: World, run: Run) -> (kit.Tone, str) {
     }
 }
 
-priv fn World.where_of(w: World, r: Routine) -> str {
+pub fn World.where_of(w: World, r: Routine) -> str {
     if w.bots.find(r.bot) is .Some(b) {
         if w.agents.find(r.agent) is .Some(a) { return "${a.name} of ${b.name}" }
         return b.name.clone()
@@ -617,6 +619,7 @@ pub fn World.routines_act(mut w: World, q: Req) -> Reply needs { Change } {
         }
         "delete" => {
             w.routines.drop(first)
+            w.note_bot(r.bot)
             w.touch_routine(first)
             return .Go("/routines")
         }
@@ -644,6 +647,7 @@ priv fn World.save_routine(mut w: World, q: Req, move r: Routine) -> Reply needs
     if !bot.is_empty() && !w.bots.has(bot) { return wrong_routine("There is no bot like that.") }
     if !project.is_empty() && !w.projects.has(project) { return wrong_routine("There is no project like that.") }
     if moves {
+        w.note_bot(r.bot)
         r.bot = bot
         r.project = project
         r.agent = ""

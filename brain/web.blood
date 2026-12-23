@@ -57,7 +57,7 @@ pub layer Web(world: std.sync.Shared<std.sync.Mutex<World>>, config: Config): ht
             "_noe" => return .Reply(health(world, config, second))
             "hook" => return .Reply(if meta.route_id == POST { hook_call(world, second, req) } else { http.Response.status(405) })
             "agent" if second == "piece" => return .Reply(piece_call(world, relays, req, query, meta.route_id == POST))
-            "agent" => return agent_call(world, lives, meta, req, second)
+            "agent" => return agent_call(world, config, lives, meta, req, second)
             "auth" => if second != "logout" && second != "tools" {
                 let own = http.Cookie.get(req.header("cookie") ?? "", config.cookie("noe_login")) ?? ""
                 return .Reply(auth_call(world, logins, config, second, query, own))
@@ -114,6 +114,10 @@ pub layer Web(world: std.sync.Shared<std.sync.Mutex<World>>, config: Config): ht
             if makes_hook_secret(q.path) { make_hook_secret(mut q.sent) }
             if carries_secret(q.path) || makes_hook_secret(q.path) { seal_fields(config.age_key, mut q.sent) }
             if carries_connections(q.path) { seal_connections(config.age_key, mut q.sent) }
+            if first == "keys" { return .Reply(answer(keys_call(world, config.age_key, q))) }
+            let held: Option<(str, Vec<str>)> = .None
+            world.with_mutex { mut w => held = w.hold_keys(mut q) }
+            if held is .Some(k) { return .Reply(keys_card(k.0, k.1)) }
             let reply: Reply = .Done
             world.with_mutex { mut w => reply = w.act(q) }
             // The change may have removed a person or a server.
@@ -244,7 +248,7 @@ priv fn health(world: std.sync.Shared<std.sync.Mutex<World>>, config: Config, wh
 }
 
 /// What the agents call. They show the token of their server, or for tools the token of a turn.
-priv fn agent_call(world: std.sync.Shared<std.sync.Mutex<World>>, lives: std.sync.Mutex<Map<u64, Live>>, meta: http.RequestMeta, req: http.Request, what: str) -> http.Outcome needs { Change, http.SseHub } {
+priv fn agent_call(world: std.sync.Shared<std.sync.Mutex<World>>, config: Config, lives: std.sync.Mutex<Map<u64, Live>>, meta: http.RequestMeta, req: http.Request, what: str) -> http.Outcome needs { Change, http.SseHub, std.sys.Process } {
     let token = req.bearer() ?? ""
     if what == "tool" || what == "tools" || what == "call" || what == "skill" {
         let reply = http.Response.status(401)
@@ -261,6 +265,7 @@ priv fn agent_call(world: std.sync.Shared<std.sync.Mutex<World>>, lives: std.syn
     }
     if what == "events" && meta.route_id == POST {
         let report = try { req.json<wire.Report>()? } catch { _ => return .Reply(http.Response.status(400)) }
+        seal_found(config.age_key, mut report)
         let kept: u64 = 0
         let frames: Vec<(str, http.SseFrame)> = []
         world.with_mutex { mut w => kept = w.take_report(host, report, mut frames) }

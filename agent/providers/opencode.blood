@@ -1,4 +1,5 @@
-/// Private OpenCode server per invocation. The run CLI takes another prompt by resuming.
+/// A private OpenCode server for each turn. `opencode run` is attached to it and reports what happens, and messages for
+/// the running turn go to the server, which hands them to the model before its next step.
 namespace agent
 
 fn open_config(job: Job) -> str needs { std.sys.Fs, std.sys.Process } {
@@ -19,35 +20,136 @@ fn open_config(job: Job) -> str needs { std.sys.Fs, std.sys.Process } {
     path
 }
 
-fn Live.open_command(mut l: Live, job: Job, config: str) -> std.sys.Command {
-    let cmd = std.sys.command("opencode")
-    let env: Vec<str> = []
-    for i in 0..job.env.len() {
-        if !job.env[i].starts_with("OPENCODE_CONFIG=") && !job.env[i].starts_with("OPENCODE_CONFIG_CONTENT=") { env.push(job.env[i].clone()) }
+/// Time for the server of OpenCode to start.
+priv const OPEN_START_NS: u64 = 30_000_000_000
+
+fn Live.open_run(mut l: Live, job: Job, notes: std.sync.Channel<Note>, name: str) needs { Report, std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Stdio } {
+    let config = open_config(job)
+    if config == "" {
+        l.end.error = "Could not create the OpenCode settings file."
+        return
     }
+    defer { let _ = try std.sys.Fs.remove(config) }
+    let env: Vec<str> = []
+    for e in job.env { if !e.starts_with("OPENCODE_CONFIG=") && !e.starts_with("OPENCODE_CONFIG_CONTENT=") && !e.starts_with("OPENCODE_PASSWORD=") && !e.starts_with("OPENCODE_SERVER_PASSWORD=") { env.push(e.clone()) } }
     env.push("OPENCODE_CONFIG=$config")
-    cmd.env = .Some(move env)
+    let cmd = std.sys.command("opencode")
+    cmd.args = ["serve", "--hostname", "127.0.0.1", "--port", "0"]
+    cmd.cwd = job.folder.clone()
+    cmd.env = .Some(env.clone())
+    let server = std.sys.spawn_io(cmd, std.sys.SpawnOptions.piped()) catch {
+        std.sys.IoError { .. } => {
+            l.end.error = "Could not start $name on this server."
+            return
+        }
+    }
+    if l.open_wait(notes, mut server) is .Some(at) {
+        env.push("OPENCODE_PASSWORD=${at.1}")
+        l.server = at.0.clone()
+        l.server_env = move env
+        if l.open_knows(job) {
+            l.play(job, notes, l.open_command(job), name)
+            l.open_look_back(job)
+        } else { l.forgot() }
+    }
+    server.abort()
+}
+
+/// The address and the password that the server writes when it is ready.
+fn Live.open_wait(mut l: Live, notes: std.sync.Channel<Note>, mut server: std.sys.IoChild) -> Option<(str, str)> needs { std.sys.Clock } {
+    let all = std.bytes.Bytes.new()
+    let end = std.sys.Clock.now() + OPEN_START_NS
+    while std.sys.Clock.now() < end {
+        if notes.try_recv() is .Ok(note) {
+            match note {
+                .Stop => {
+                    l.end.result = .Stopped
+                    l.end.error = ""
+                    return .None
+                }
+                .Steer { order, text } => l.steers.push(Steered { order, text }),
+            }
+        }
+        let n = server.read_stdout_within(mut all, 100_000_000) catch {
+            std.sys.IoError { kind, .. } => if kind is .TimedOut { continue } else { 0 },
+        }
+        if n == 0 { break }
+        let (url, password) = ("", "")
+        let text = std.text.from_utf8_lossy(all.view_of())
+        // The last line may not be whole yet.
+        if !text.ends_with("\n") { continue }
+        for line in text.lines() {
+            if line.starts_with("server listening on ") { url = line.replace("server listening on ", "").trim().clone() }
+            if line.starts_with("server password ") { password = line.replace("server password ", "").trim().clone() }
+        }
+        if url != "" && password != "" { return .Some((url, password)) }
+    }
+    l.end.error = "OpenCode did not start its server."
+    .None
+}
+
+/// Whether the conversation to go on with or to copy is there. `opencode run` would begin an empty one with the same id
+/// and say nothing. Any other answer than a clear no lets the turn try.
+fn Live.open_knows(l: Live, job: Job) -> bool needs { std.sys.Process } {
+    let id = if job.turn.session != "" { job.turn.session.clone() } else { job.turn.fork.clone() }
+    if id == "" { return true }
+    match l.open_ask(job, ["GET", "/api/session/$id"]) { .Some(out) => !out.stdout.contains("SessionNotFoundError"), .None => true }
+}
+
+/// Asks the server something. Empty means that it did not work.
+fn Live.open_api(l: Live, job: Job, args: Vec<str>) -> str needs { std.sys.Process } {
+    let .Some(out) = l.open_ask(job, args) else { return "" }
+    if out.status is .Code { code: 0 } { if out.stdout.is_empty() { "ok" } else { out.stdout.clone() } } else { "" }
+}
+
+fn Live.open_ask(l: Live, job: Job, args: Vec<str>) -> Option<std.sys.Output> needs { std.sys.Process } {
+    let cmd = std.sys.command("opencode")
+    cmd.args = ["--server", l.server.clone(), "api"]
+    cmd.args.append_cloned(args)
+    cmd.cwd = job.folder.clone()
+    cmd.env = .Some(l.server_env.clone())
+    cmd.timeout_ns = 10_000_000_000
+    (try std.sys.Process.run_status(cmd)).ok()
+}
+
+/// Hands a message to the running turn. Returns the id of the message, or nothing.
+fn Live.open_steer(l: Live, job: Job, text: str) -> str needs { std.sys.Process } {
+    // One argument of a program can have 128 kB. A longer message waits for the next turn.
+    if text.len() > 60_000 { return "" }
+    let said = l.open_api(job, ["POST", "/api/session/${l.end.session}/prompt", "--data", "{\"text\":${quoted(text)},\"delivery\":\"steer\"}"])
+    word(std.json.Value.parse(said) ?? .Null, "data.id")
+}
+
+/// After the turn: which messages did the model answer? The others are taken back, so that they do not come twice.
+fn Live.open_look_back(mut l: Live, job: Job) needs { Report, std.sys.Process } {
+    if !l.steers.any({ s => s.way == .Sent }) { return }
+    let base = "/api/session/${l.end.session}"
+    let list = field(std.json.Value.parse(l.open_api(job, ["GET", "$base/message?order=desc&limit=50"])) ?? .Null, "data")
+    // Newest first: an answer that comes before the message in this list was written after it.
+    let answered = false
+    let read: Set<str> = Set.new()
+    for i in 0..list.len() {
+        let m = list.at(i) ?? .Null
+        if word(m, "type") == "assistant" { answered = true }
+        if word(m, "type") == "user" && answered { let _ = read.insert(word(m, "id")) }
+    }
+    l.taken { s => read.contains(s.id) }
+    for s in l.steers { if s.way == .Sent { let _ = l.open_api(job, ["DELETE", "$base/inbox/${s.id}"]) } }
+}
+
+fn Live.open_command(l: Live, job: Job) -> std.sys.Command {
+    let cmd = std.sys.command("opencode")
+    cmd.env = .Some(l.server_env.clone())
     let t = job.turn
-    cmd.args = ["run", "--standalone", "--format", "json", "--auto", "--thinking"]
+    cmd.args = ["run", "--server", l.server.clone(), "--format", "json", "--auto", "--thinking"]
     let model = t.model.clone()
     if t.effort != "" { model.push("#${t.effort}") }
     if model != "" { cmd.args.push("--model"); cmd.args.push(move model) }
-    let session = if l.end.session != "" { l.end.session.clone() } else { t.session.clone() }
-    if session == "" && t.fork != "" {
-        session = t.fork.clone()
-        cmd.args.push("--fork")
-    }
-    if session != "" { cmd.args.push("--session"); cmd.args.push(move session) }
-    let prompt = t.prompt.clone()
-    if l.pending.len() > 0 {
-        prompt = std.text.join(l.pending, "\n")
-        l.pending.clear()
-    } else {
-        for i in 0..job.images.len() { cmd.args.push("--file"); cmd.args.push(job.images[i].clone()) }
-    }
-    if t.system != "" { prompt = "${t.system}\n\n$prompt" }
+    if t.session != "" { cmd.args.push("--session"); cmd.args.push(t.session.clone()) }
+    else if t.fork != "" { cmd.args.push("--fork"); cmd.args.push("--session"); cmd.args.push(t.fork.clone()) }
+    for i in 0..job.images.len() { cmd.args.push("--file"); cmd.args.push(job.images[i].clone()) }
     cmd.args.push("--")
-    cmd.args.push(move prompt)
+    cmd.args.push(if t.system != "" { "${t.system}\n\n${t.prompt}" } else { t.prompt.clone() })
     cmd
 }
 
