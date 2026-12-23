@@ -135,7 +135,7 @@
     let r = el.getClientRects()[0]
     let x = r.left + r.width / 2, y = r.top + r.height / 2
     const seen = shown(el)
-    if (x < 0 || y < 0 || x >= innerWidth || y >= innerHeight || x <= seen.left || x >= seen.right || y <= seen.top || y >= seen.bottom) {
+    if (x < 0 || y < 0 || x >= innerWidth || y >= innerHeight || x < seen.left + 4 || x > seen.right - 4 || y < seen.top + 4 || y > seen.bottom - 4) {
       el.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' })
       r = el.getClientRects()[0]
       x = r.left + r.width / 2; y = r.top + r.height / 2
