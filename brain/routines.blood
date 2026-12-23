@@ -264,8 +264,9 @@ priv fn World.run_routine(mut w: World, id: str, why: str, more: str) -> str nee
     }
     let before = match w.threads.find(thread) { .Some(t) => t.turn.clone(), .None => "" }
     let text = r.instructions.clone()
-    if r.quiet { text.push("\n\nIf nothing has changed and nobody has to know or do anything, answer only with $NO_NEWS. Then nobody gets a message.") }
     if !more.is_empty() { text.push("\n\n---\n\n$more") }
+    // The last sentence is the one that small models follow best.
+    if r.quiet { text.push("${if more.is_empty() { "" } else { "\n\n---" }}\n\nIf nothing has changed and nobody has to know or do anything, answer with exactly these two words and nothing else: $NO_NEWS. Then nobody gets a message.") }
     w.say(thread, .Noe, "", text, [])
     let turn = match w.threads.find(thread) { .Some(t) => t.turn.clone(), .None => "" }
     if r.same_thread { let _ = w.routines.edit(id, { mut x => x.thread = thread.clone() }) }
@@ -321,7 +322,8 @@ pub fn World.routines_saw(mut w: World, thread: str, turn: str) needs { Change }
 }
 
 priv fn is_no_news(answer: str) -> bool {
-    let a = answer.trim()
+    // A model can put the words in bold or in quotes.
+    let a = answer.replace("*", "").replace("`", "").replace("\"", "").trim()
     a.len() < 40 && a.starts_with(NO_NEWS)
 }
 

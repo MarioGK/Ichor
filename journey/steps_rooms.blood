@@ -157,7 +157,7 @@ priv fn rooms_find(mut b: Browser, w: World, room: str) needs { Drive } fails { 
     b.pick("rooms.open", "Word game", .Page(room.clone()))?
     b.click_for("palette.open", .Text("Find or open"))?
     b.fill("palette.search", "word game")?
-    b.wait_for("only the room is found", "document.querySelectorAll('#matches a').length === 1")?
+    b.wait_for("only the room is found", "document.querySelectorAll('#matches [data-c=\"palette.room\"]').length === 1 && !document.querySelector('#matches [data-c=\"palette.thread\"]')")?
     b.pick("palette.room", "Word game", .Page(room.clone()))?
     b.open("${w.origin}/t")?
     b.wait_for("one row for the room", "[...document.querySelectorAll('[data-c=\"threads.open\"]')].filter(e => e.innerText.includes('Word game')).length === 1")?
