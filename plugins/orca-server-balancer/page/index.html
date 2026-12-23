@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Servers and quota</title>
+    <link rel="stylesheet" href="page.css" />
+  </head>
+  <body>
+    <main>
+      <header>
+        <h1>Servers and quota</h1>
+        <p id="updated" role="status"></p>
+        <button id="refresh" type="button">Refresh</button>
+      </header>
+      <p id="problem" role="alert" hidden></p>
+      <div class="usage">
+        <section id="servers" aria-labelledby="servers-title">
+          <h2 id="servers-title">Servers</h2>
+          <div id="server-list"><p class="quiet">Asking your servers…</p></div>
+        </section>
+        <section id="quota" aria-labelledby="quota-title">
+          <h2 id="quota-title">Quota</h2>
+          <div id="quota-list"><p class="quiet">Reading your accounts…</p></div>
+        </section>
+      </div>
+      <div class="side">
+        <section id="new" aria-labelledby="new-title">
+          <h2 id="new-title">New thread</h2>
+          <form id="form">
+            <label>Project <select id="project" required></select></label>
+            <div class="pair">
+              <label>Agent <select id="agent"></select></label>
+              <label>Server <select id="server"></select></label>
+            </div>
+            <label>Model <input id="model" type="text" placeholder="Default" autocomplete="off" spellcheck="false" /></label>
+            <label>Task <textarea id="prompt" rows="5" placeholder="What should it do?" required></textarea></label>
+            <p id="where" class="quiet"></p>
+            <button id="start" type="submit" class="primary">Start thread</button>
+            <p id="result" role="status"></p>
+          </form>
+        </section>
+        <section id="recent" aria-labelledby="recent-title" hidden>
+          <h2 id="recent-title">Started from here</h2>
+          <ul id="recent-list"></ul>
+        </section>
+      </div>
+    </main>
+    <script type="module" src="page.mjs"></script>
+  </body>
+</html>

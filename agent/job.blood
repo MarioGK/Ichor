@@ -1,0 +1,35 @@
+/// The contract between the part of the agent that manages turns and the part that knows the providers.
+namespace agent
+
+/// One turn, ready to run: the folder exists and is up to date.
+pub struct Job {
+    pub turn: wire.Turn,
+    /// Absolute path of the working folder.
+    pub folder: str,
+    /// The whole environment as `KEY=VALUE`: the one of the agent, the secrets of the turn and `NOE_BRAIN`, `NOE_TOKEN`.
+    pub env: Vec<str>,
+    /// Images of the message as files, outside the folder.
+    pub images: Vec<str> = [],
+    /// Command that starts the MCP server with the tools of Noe over stdin and stdout.
+    pub tools: Vec<str> = [],
+}
+
+/// What reaches a turn while it runs.
+pub enum Note { Steer(str), Stop }
+
+/// Where a turn reports what happens. `say` numbers the event and keeps it until the brain has it. `show` may be lost
+/// and is limited to a few per second for each item.
+pub shareable service Report {
+    fn say(said: wire.Said)
+    fn show(said: wire.Said)
+}
+
+/// Runs a turn to its end. It reports `Started` with the session as soon as the provider names it, `Partial` while text
+/// is written, and one `Item` for each finished text, thought and tool call, and again when a tool call ends. It does
+/// not report `Ended`: it returns the result, and the caller adds the commit and reports.
+pub fn run(job: Job, notes: std.sync.Channel<Note>) -> wire.End needs { Report, std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Env, std.sys.Net, std.sys.Poll, std.tasks.Tasks } {
+    wire.End { result: .Failed, error: "This server cannot run models yet." }
+}
+
+/// The providers that are installed here, whether they are signed in, and their models.
+pub fn offers() -> Vec<wire.Offer> needs { std.sys.Process, std.sys.Fs, std.sys.Env } { [] }

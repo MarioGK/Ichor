@@ -2,4 +2,8 @@ Package {
     name: "agent"
     version: "0.1.0"
     entry: "agent.main"
+    deps: [
+        Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+        Dep { name: "wire" }
+    ]
 }

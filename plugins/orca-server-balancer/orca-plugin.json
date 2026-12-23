@@ -1,0 +1,87 @@
+{
+  "$schema": "https://raw.githubusercontent.com/stablyai/orca/main/docs/schemas/plugins/orca-plugin.v2.schema.json",
+  "manifestVersion": 2,
+  "execution": "trusted-worker",
+  "id": "server-balancer",
+  "name": "Server Balancer",
+  "version": "0.1.0",
+  "description": "Shows how busy your Orca servers are and how much agent quota is left, and starts new threads on the server with the most room.",
+  "license": "MIT",
+  "repository": "https://github.com/MarioGK/Noe",
+  "engines": { "orca": ">=1.4.300" },
+  "pluginApi": 1,
+  "main": "worker/main.mjs",
+  "contributes": {
+    "panels": [
+      { "id": "servers", "title": "Servers and quota", "icon": "gauge", "entry": "page/index.html" }
+    ],
+    "customEditors": [
+      {
+        "id": "page",
+        "title": "Servers and quota",
+        "filenames": ["Servers and quota"],
+        "entry": "page/index.html",
+        "frame": "isolated"
+      }
+    ],
+    "commands": [{ "id": "servers.open", "title": "Open servers and quota" }],
+    "statusBarItems": [
+      {
+        "id": "servers",
+        "text": "Servers",
+        "icon": "gauge",
+        "tooltip": "Open servers and quota",
+        "alignment": "left",
+        "command": "servers.open"
+      }
+    ],
+    "settings": [
+      {
+        "key": "memoryPerThreadGb",
+        "title": "Memory per thread (GB)",
+        "description": "How much free memory a server needs for each thread. Raise it for projects with heavy builds.",
+        "type": "number",
+        "default": 2,
+        "minimum": 0.25,
+        "maximum": 64
+      },
+      {
+        "key": "keepFreeGb",
+        "title": "Memory to keep free (GB)",
+        "description": "Each server keeps this much memory for everything else that runs on it.",
+        "type": "number",
+        "default": 4,
+        "minimum": 0,
+        "maximum": 256
+      },
+      {
+        "key": "skipServers",
+        "title": "Servers to skip",
+        "description": "Names, separated by commas. They still show on the page, but new threads only go there when you choose them.",
+        "type": "string",
+        "default": "",
+        "placeholder": "build-box, mac-mini"
+      },
+      {
+        "key": "useThisComputer",
+        "title": "Also start threads on this computer",
+        "description": "Off: automatic placement only uses paired servers.",
+        "type": "boolean",
+        "default": false
+      },
+      {
+        "key": "refreshMinutes",
+        "title": "Refresh the status bar every (minutes)",
+        "description": "The page itself refreshes every 30 seconds while it is open.",
+        "type": "integer",
+        "default": 5,
+        "minimum": 1,
+        "maximum": 120
+      }
+    ]
+  },
+  "capabilities": [
+    { "kind": "storage:own" },
+    { "kind": "settings:own" }
+  ]
+}
