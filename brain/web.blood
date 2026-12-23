@@ -59,6 +59,14 @@ pub layer Web(world: std.sync.Shared<std.sync.Mutex<World>>, config: Config): ht
             world.with_mutex { mut w => reply = w.act(q) }
             return .Reply(answer(reply))
         }
+        if first == "page" {
+            let html: Option<str> = .None
+            world.with_mutex { mut w => if w.items.find(second) is .Some(i) { if i.kind == .Page { html = .Some(i.output.clone()) } } }
+            let .Some(text) = html else { return .Reply(http.Response.status(404)) }
+            // The page comes from a model. It gets the rules of the frame, not those of Noe.
+            let own = if q.asked("source") == "1" { http.Response.text(200, text) } else { http.Response.text(200, kit.wrap_frame(text)).with_content_type("text/html; charset=utf-8") }
+            return .Reply(own.with_header("Content-Security-Policy", kit.frame_csp()).with_header("X-Content-Type-Options", "nosniff").with_header("Cache-Control", "no-store"))
+        }
         let page: Option<http.SafeHtml> = .None
         world.with_mutex { mut w => if w.page(q) is .Some(p) { page = .Some(w.shell(p)) } }
         match page {

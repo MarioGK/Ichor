@@ -13,14 +13,22 @@ pub struct Caller { pub thread: Thread, pub turn: str }
 @kit.Args(tool: "rename_thread", about: "Gives this conversation a short title, at most six words. Use it once, when the subject is clear.")
 pub struct RenameThread { @kit.Args(about: "The new title", required: true) pub title: str = "" }
 
+@derive(std.Json, kit.Args)
+@kit.Args(tool: "show_page", about: "Shows an HTML page inside this conversation: a chart, a comparison, a mock-up or a small interactive demo. Everything must be inline; the page cannot load scripts or read Noe. Use a black background (#0a0a0a) and light text. For plain text use Markdown in your answer.")
+pub struct ShowPage {
+    @kit.Args(about: "A few words above the page", required: true) pub title: str = "",
+    @kit.Args(about: "The HTML with inline styles and scripts", required: true) pub html: str = "",
+}
+
 /// The tools for this caller.
 pub fn World.tools_for(w: World, by: Caller) -> Vec<str> {
-    [RenameThread.entry()]
+    [RenameThread.entry(), ShowPage.entry()]
 }
 
 pub fn World.use_tool(mut w: World, by: Caller, name: str, args: str) -> Result<str, str> needs { Change } {
     match name {
         "rename_thread" => match read_args<RenameThread>(args) { .Ok(a) => w.rename_thread(by, a), .Err(e) => .Err(e.clone()) }
+        "show_page" => match read_args<ShowPage>(args) { .Ok(a) => w.show_page(by, a), .Err(e) => .Err(e.clone()) }
         _ => .Err("There is no tool named $name.")
     }
 }
@@ -33,6 +41,14 @@ priv fn World.rename_thread(mut w: World, by: Caller, a: RenameThread) -> Result
     w.touch("head:${by.thread.id}")
     w.touch("side")
     .Ok("Done.")
+}
+
+priv fn World.show_page(mut w: World, by: Caller, a: ShowPage) -> Result<str, str> needs { Change } {
+    if a.html.trim().is_empty() { return .Err("The page is empty.") }
+    if a.html.len() > 500_000 { return .Err("The page is larger than 500 kB. Make it smaller.") }
+    w.add_item(Item { id: new_id("it"), thread: by.thread.id.clone(), turn: by.turn.clone(), n: w.next_n(by.thread.id), author: .Model, kind: .Page, text: a.title.trim(), output: a.html.clone(), at: now() })
+    w.touch("turn:${by.turn}")
+    .Ok("The page is visible in the conversation.")
 }
 
 /// The start of a text, at most `max` bytes long and never cut inside a character.

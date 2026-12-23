@@ -158,7 +158,8 @@ pub struct Offer { pub provider: Provider, pub version: str = "", pub signed_in:
 pub struct Load { pub cpu: u64, pub memory: u64, pub memory_total: u64, pub disk_free: u64, pub turns: u64 }
 
 @derive(Copy, std.Json, std.Eq, std.Show)
-pub enum ItemKind { Text, Thinking, Tool, Command, Edit, Plan, Notice, Failure }
+/// `Page` is an HTML page in `output`, shown in a locked frame.
+pub enum ItemKind { Text, Thinking, Tool, Command, Edit, Plan, Notice, Failure, Page }
 
 @derive(std.Json, std.Eq)
 pub struct Item {

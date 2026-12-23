@@ -213,17 +213,19 @@ priv fn World.draw_item(w: World, mut h: http.HtmlBuf, i: Item) {
     kit.open(mut h, "article", [("class", class), ("id", dom_id(i.id))])
     if i.author == .Bot { kit.say(mut h, "from", w.name_from(i.from)) }
     match i.kind {
-        .Text => rich(mut h, i.text)
-        .Notice | .Failure | .Plan => rich(mut h, i.text)
-        .Thinking => fold(mut h, "item.thought", "Thought", i.text)
-        _ => fold(mut h, "item.tool", if i.text.is_empty() { i.tool } else { i.text }, "${i.input}\n${i.output}")
+        .Text | .Notice | .Failure | .Plan => kit.markdown(mut h, i.text)
+        .Thinking => kit.thought(mut h, "item", i.text, true)
+        .Command => kit.command(mut h, "item", if i.input.is_empty() { i.tool } else { i.input }, i.output, if !i.done { .None } else if i.failed { .Some(1) } else { .Some(0) })
+        .Edit => if i.output.starts_with("diff ") || i.output.starts_with("--- ") || i.output.starts_with("@@") { kit.patch(mut h, "item.patch", i.output) } else { kit.tool(mut h, "item", i.text, i.tool, i.input, i.output, i.done, i.failed) }
+        .Page => kit.frame(mut h, "item.page", "page-${dom_id(i.id)}", i.text, "/page/${i.id}")
+        .Tool => kit.tool(mut h, "item", i.text, i.tool, i.input, i.output, i.done, i.failed)
     }
     kit.close(mut h, "article")
 }
 
 priv fn draw_partial(mut h: http.HtmlBuf, id: str, kind: wire.ItemKind, text: str) {
     kit.open(mut h, "article", [("class", "it live"), ("id", dom_id(id))])
-    if kind == .Thinking { fold(mut h, "item.thought", "Thinking", text) } else { rich(mut h, text) }
+    if kind == .Thinking { kit.thought(mut h, "item", text, false) } else { kit.markdown_live(mut h, text) }
     kit.close(mut h, "article")
 }
 
@@ -232,15 +234,6 @@ pub fn World.name_from(w: World, id: str) -> str {
     if w.agents.find(id) is .Some(a) { return a.name.clone() }
     if w.users.find(id) is .Some(u) { return if u.name.is_empty() { u.email.clone() } else { u.name.clone() } }
     "Noe"
-}
-
-priv fn rich(mut h: http.HtmlBuf, text: str) { kit.say(mut h, "plain", text) }
-
-priv fn fold(mut h: http.HtmlBuf, control: str, title: str, text: str) {
-    h.raw("<details class=\"fold\">")
-    kit.elem(mut h, "summary", [("data-c", control.clone())], title)
-    kit.elem(mut h, "pre", [], text)
-    h.raw("</details>")
 }
 
 pub fn World.thread_act(mut w: World, q: Req) -> Reply needs { Change } {
