@@ -26,7 +26,7 @@ COPY builder.sh /app/builder.sh
 CMD ["/app/builder.sh"]
 
 FROM base AS brain
-RUN apt-get update && apt-get install -y --no-install-recommends age && rm -rf /var/lib/apt/lists/* && useradd --uid 1654 --home-dir /data noe
+RUN apt-get update && apt-get install -y --no-install-recommends age openssl && rm -rf /var/lib/apt/lists/* && useradd --uid 1654 --home-dir /data noe
 COPY Caddyfile brain.sh /app/
 CMD ["/app/brain.sh"]
 
@@ -46,6 +46,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends fd-find file gh
     && useradd --uid 1654 --home-dir /data/home --shell /bin/bash noe \
     && echo 'noe ALL=(ALL) NOPASSWD: ALL' > /etc/sudoers.d/noe
 RUN apt-get update && apt-get install -y --no-install-recommends build-essential && rm -rf /var/lib/apt/lists/*
+# The browser of the bots, see agent/browser.blood. It runs without its own sandbox when this machine does not allow one.
+RUN apt-get update && apt-get install -y --no-install-recommends chromium chromium-sandbox fonts-dejavu-core fonts-liberation fonts-noto-color-emoji && rm -rf /var/lib/apt/lists/*
+ENV NOE_BROWSER_SANDBOX=optional
 RUN set -eu; cd /tmp; v=v24.12.0; \
     curl -fsSLO --retry 5 --retry-all-errors --speed-limit 100000 --speed-time 10 "https://nodejs.org/dist/$v/node-$v-linux-arm64.tar.xz"; curl -fsSLO "https://nodejs.org/dist/$v/SHASUMS256.txt"; \
     grep " node-$v-linux-arm64.tar.xz$" SHASUMS256.txt | sha256sum -c -; \

@@ -20,13 +20,13 @@ priv fn tally(tasks: Vec<Task>) -> Tally {
 }
 
 /// The dot and the word for a whole mission.
-priv fn World.mission_state(w: World, m: Mission, c: Tally) -> (kit.Tone, str) {
+pub fn World.mission_state(w: World, m: Mission, c: Tally) -> (kit.Tone, str) {
     match m.state {
         .Done => (.Good, "Done"), .Dropped => (.Idle, "Given up"), .Paused => (.Idle, "Paused")
         .Planning | .Running => {
             if c.asks > 0 || !m.problem.is_empty() || !w.open_ask_of(m).is_empty() { return (.Ask, "Needs you") }
             if m.state == .Planning { return (.Busy, "Planning") }
-            if m.budget > 0 && m.spent >= m.budget && c.busy == 0 { return (.Ask, "Budget used up") }
+            if c.busy == 0 && w.budget_used(m) >= 100 { return (.Ask, "Budget used up") }
             if c.busy > 0 { (.Busy, "Running") } else { (.Wait, "Waiting") }
         }
     }
@@ -96,13 +96,8 @@ priv fn World.missions_page(w: World, q: Req) -> Page needs { std.sys.Clock } {
     let places: Vec<(str, str)> = [("", "No project")]
     w.projects.rows.for_each({ id, p => if !p.archived && p.workspace == q.workspace { places.push((id.clone(), p.name.clone())) } })
     select(mut h, "missions.project", "project", "Project", places, "")
-    let models = w.models(q.workspace)
-    let missing = w.models_to_sign_in(q.workspace)
-    let lead = models.clone()
-    for x in missing { lead.push(x.clone()) }
-    select(mut h, "missions.model", "model", "Model", lead, "")
-    if models.len() > 0 { models[0] = ("", "Other model checks") }
-    select(mut h, "missions.checker", "checker", "Checked by", models, "")
+    w.model_menu(mut h, ModelMenu { control: "missions.model", workspace: q.workspace.clone(), missing: true })
+    w.model_menu(mut h, ModelMenu { control: "missions.checker", name: "checker", label: "Checked by", workspace: q.workspace.clone(), none: "Other model checks" })
     h.raw("<span class=\"grow\"></span>")
     kit.button(mut h, "missions.start", "Start", "send", .Main, .Submit)
     kit.end(mut h)
@@ -192,18 +187,6 @@ pub fn World.draw_missions_of(w: World, mut h: http.HtmlBuf, bot: str) {
     if some { kit.end(mut h) }
 }
 
-/// The open missions, for the list on the left.
-pub fn World.draw_side_missions(w: World, mut h: http.HtmlBuf, workspace: str) {
-    let some = false
-    w.missions.rows.for_each({ _, m =>
-        if m.workspace == workspace && m.state != .Done && m.state != .Dropped {
-            if !some { kit.say(mut h, "side-title", "Missions") }
-            some = true
-            w.mission_line(mut h, "side.mission", "row", m)
-        }
-    })
-}
-
 priv fn World.mission_line(w: World, mut h: http.HtmlBuf, control: str, class: str, m: Mission) {
     let c = tally(w.tasks_of(m.id))
     let s = w.mission_state(m, c)
@@ -233,6 +216,7 @@ pub struct EditMission {
 @derive(kit.Form)
 pub struct EditBudget {
     @kit.Form(label: "Output tokens", hint: "0 is no limit. At 80% the lead is told, at 100% no new task starts.") pub budget: u64 = 0,
+    @kit.Form(label: "US dollars", hint: "What the tokens would cost at list prices. Empty is no limit. Models without a price do not count.") pub money: str = "",
 }
 
 @derive(kit.Form)
@@ -292,7 +276,7 @@ priv fn World.one_mission_page(w: World, q: Req) -> Option<Page> needs { std.sys
     kit.form(mut h, "mission.edit", "/m/$id/edit", EditMission { title: m.title.clone(), outcome: if m.outcome.is_empty() { m.goal.clone() } else { m.outcome.clone() } }, "Save")
     kit.end(mut h)
     kit.dialog(mut h, "edit-budget", "Budget")
-    kit.form(mut h, "mission.budget", "/m/$id/budget", EditBudget { budget: m.budget }, "Save")
+    kit.form(mut h, "mission.budget", "/m/$id/budget", EditBudget { budget: m.budget, money: plain_dollars(m.budget_micros) }, "Save")
     kit.end(mut h)
     w.take_dialog(mut h, m)
     if open is .Some(t) {
@@ -301,8 +285,7 @@ priv fn World.one_mission_page(w: World, q: Req) -> Option<Page> needs { std.sys
             on.push("mtask:${t.id}")
             let p = http.HtmlBuf.new()
             p.safe(w.draw_task(t))
-            // On a phone the panel is a page of its own.
-            kit.open(mut h, "span", [("data-init", "$$panel = true; document.getElementById('node-${t.id}')?.scrollIntoView({block: 'nearest', inline: 'center'})")])
+            kit.open(mut h, "span", [("data-init", "document.getElementById('node-${t.id}')?.scrollIntoView({block: 'nearest', inline: 'center'})")])
             kit.close(mut h, "span")
             h.raw("<style>#node-${t.id},#row-${t.id}{border-color:#737373;background:#181818}</style>")
             return .Some(Page { title: m.title.clone(), on, main: h.finish(), panel: .Some(p.finish()) })
@@ -340,15 +323,20 @@ priv fn World.draw_mission_head(w: World, m: Mission) -> http.SafeHtml needs { s
     draw_steps(mut h, tasks)
     if c.all > 0 { kit.elem(mut h, "span", [], "${c.done} of ${c.all} done") }
     kit.elem(mut h, "span", [], kit.duration((if m.ended > 0 { m.ended } else { now() }) - std.num.min(m.created, if m.ended > 0 { m.ended } else { now() })))
+    let share = w.budget_used(m)
+    let cost = w.mission_cost(id, "")
     if m.spent > 0 || m.budget > 0 {
         let text = "${kit.tokens(m.spent)} tokens"
         if m.budget > 0 { text = "${kit.tokens(m.spent)} of ${kit.tokens(m.budget)} tokens" }
-        kit.elem(mut h, "span", [("class", if m.budget > 0 && m.spent * 5 >= m.budget * 4 { "over" } else { "" })], text)
+        kit.elem(mut h, "span", [("class", if m.budget > 0 && share >= 80 { "over" } else { "" })], text)
+    }
+    if cost.micros > 0 || m.budget_micros > 0 {
+        kit.elem(mut h, "span", [("class", if m.budget_micros > 0 && share >= 80 { "over" } else { "" }), ("title", SUBSCRIPTION)], if m.budget_micros > 0 { "${money(cost.micros)} of ${money(m.budget_micros)}" } else { money(cost.micros) })
     }
     kit.end(mut h)
-    if m.budget > 0 && m.spent * 5 >= m.budget * 4 && m.state == .Running {
+    if share >= 80 && m.state == .Running {
         kit.div(mut h, "notice")
-        kit.elem(mut h, "span", [("class", "grow")], if m.spent >= m.budget { "The budget is used up. No new task starts." } else { "More than 80% of the budget is used." })
+        kit.elem(mut h, "span", [("class", "grow")], if share >= 100 { "The budget is used up. No new task starts." } else { "More than 80% of the budget is used." })
         kit.button(mut h, "mission.raise", "Change the budget", "", .Plain, .Show("edit-budget"))
         kit.end(mut h)
     }
@@ -389,7 +377,7 @@ priv fn World.draw_mission_head(w: World, m: Mission) -> http.SafeHtml needs { s
     h.finish()
 }
 
-priv fn World.draw_mission_list(w: World, m: Mission) -> http.SafeHtml needs { std.sys.Clock } {
+pub fn World.draw_mission_list(w: World, m: Mission) -> http.SafeHtml needs { std.sys.Clock } {
     let h = http.HtmlBuf.with_capacity(16_384)
     kit.open(mut h, "div", [("id", "mission-list"), ("class", "mission-body")])
     let tasks = w.tasks_of(m.id)
@@ -509,7 +497,9 @@ priv fn World.draw_task(w: World, t: Task) -> http.SafeHtml needs { std.sys.Cloc
     kit.elem(mut h, "h2", [], t.title)
     let facts: Vec<str> = []
     if t.started > 0 { facts.push(kit.duration(spent_ms(t, now()))) }
-    if t.spent > 0 { facts.push("${kit.tokens(t.spent)} tokens") }
+    let cost = w.mission_cost(t.mission, t.id)
+    if cost.tokens() > 0 { facts.push("${kit.tokens(cost.tokens())} tokens") }
+    if cost.micros > 0 { facts.push(money(cost.micros)) }
     if t.rounds > 0 { facts.push("${t.rounds} failed ${if t.rounds == 1 { "check" } else { "checks" }}") }
     if !facts.is_empty() { kit.say(mut h, "muted small num", std.text.join(facts, " · ")) }
 
@@ -519,6 +509,7 @@ priv fn World.draw_task(w: World, t: Task) -> http.SafeHtml needs { std.sys.Cloc
         let why = t.wait_note.clone()
         let due = std.num.parse_u64(t.wait_for) ?? 0
         if t.state == .Waiting && (t.wait == .Time || t.wait == .Quota) && due > now() { why = "$why Looks again in ${kit.duration(due - now())}." }
+        if w.watches.find(t.wait_for) is .Some(x) { why = "$why Waits for ${w.watch_word(x)}, at most ${kit.duration(if x.until > now() { x.until - now() } else { 0 })} more." }
         if w.missions.find(t.wait_for) is .Some(o) { why = "$why Waits for \"${o.title}\"." }
         kit.elem(mut h, "span", [("class", "grow")], why.trim())
         if t.state == .Waiting && t.wait != .Lead { kit.button(mut h, "task.wake", "Go on now", "", .Plain, .Post("$url/wake")) }
@@ -621,12 +612,7 @@ priv fn World.task_form(w: World, mut h: http.HtmlBuf, m: Mission, control: str,
     h.raw("<label class=\"field\"><span class=\"label\">Who</span>")
     select(mut h, "$control.who", "who", "Who", owners, who)
     h.raw("</label><label class=\"field\"><span class=\"label\">Model</span>")
-    let models = w.models(m.workspace)
-    if models.len() > 0 { models[0] = ("", "The same as the owner") }
-    let known = false
-    for x in models { if x.0 == model { known = true } }
-    if !known { models.push((model.clone(), model.clone())) }
-    select(mut h, "$control.model", "model", "Model", models, model)
+    w.model_menu(mut h, ModelMenu { control: "$control.model", workspace: m.workspace.clone(), chosen: model.clone(), none: "The same as the owner" })
     h.raw("</label>")
     kit.div(mut h, "form-foot")
     kit.elem(mut h, "span", [("class", "wrong"), ("role", "alert"), ("id", kit.wrong_id(control))], "")
@@ -690,6 +676,9 @@ pub fn World.mission_act(mut w: World, q: Req) -> Reply needs { Change } {
             goal: q.field("goal").trim(), bot: q.field("bot"), project: q.field("project"), playbook: q.field("playbook"),
             model: q.field("model"), checker: q.field("checker"),
         })
+        // Started in the right panel: the page stays, and the panel shows the new mission.
+        let back = q.field("back")
+        if back.starts_with("/") && kit.safe_url(back) { return .Go("$back?panel=missions&mission=$made") }
         return .Go("/m/$made")
     }
     if id == "playbooks" { return w.playbook_act(q) }
@@ -712,11 +701,20 @@ pub fn World.mission_act(mut w: World, q: Req) -> Reply needs { Change } {
         "budget" => {
             let form = try { EditBudget.read(q.sent)? } catch { kit.Wrong { message, .. } => return .Wrong { form: "mission.budget", message } }
             form.budget = bounded(form.budget)
+            let .Some(micros) = dollars(form.money) else { return .Wrong { form: "mission.budget", message: "Write the dollars as a number, for example 12.50." } }
+            let next = m.clone()
+            next.budget = form.budget
+            next.budget_micros = micros
+            let near = w.budget_used(next) >= 80
             let _ = w.missions.edit(id, { mut x =>
                 x.budget = form.budget
-                x.warned = form.budget > 0 && x.spent * 5 >= form.budget * 4
+                x.budget_micros = micros
+                x.warned = near
             })
-            w.note(id, "", "note", q.user, if form.budget == 0 { "Took the budget away." } else { "Set the budget to ${kit.tokens(form.budget)} output tokens." })
+            let limits: Vec<str> = []
+            if form.budget > 0 { limits.push("${kit.tokens(form.budget)} output tokens") }
+            if micros > 0 { limits.push(money(micros)) }
+            w.note(id, "", "note", q.user, if limits.is_empty() { "Took the budget away." } else { "Set the budget to ${std.text.join(limits, " and ")}." })
             return .Go("/m/$id")
         }
         "playbook" => return .Go("/m/playbooks/${w.save_playbook(m)}")

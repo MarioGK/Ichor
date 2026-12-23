@@ -276,7 +276,7 @@ pub fn state_word(t: Task) -> str {
         .Planned => if t.next.is_empty() { "Planned" } else { "Goes on soon" }
         .Running => "Running", .Checking => "Checking", .Done => "Done", .Dropped => "Dropped"
         .NeedsYou => "Needs you"
-        .Waiting => match t.wait { .Lead => "Lead changes the plan", .Quota => "Waits for quota", .Mission => "Waits for a mission", .Time => "Waits for a time", _ => "Waiting" }
+        .Waiting => match t.wait { .Lead => "Lead changes the plan", .Quota => "Waits for quota", .Mission => "Waits for a mission", .Time => "Waits for a time", .Checks => "Waits for checks", .Review => "Waits for a review", .Webhook => "Waits for a webhook", _ => "Waiting" }
     }
 }
 

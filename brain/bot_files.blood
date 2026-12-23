@@ -45,10 +45,17 @@ pub fn World.bot_files_page(w: World, mut h: http.HtmlBuf, q: Req, b: Bot) -> st
         kit.close(mut h, "form")
         return "bot-edit:${b.id}:$view:${encoded(path)}"
     }
+    if q.at(2) == "manage" {
+        kit.div(mut h, "line")
+        crumbs(mut h, b, path)
+        kit.end(mut h)
+        shelf_manage(mut h, Shelf { kind: "b", id: b.id.clone() }, path, q.asked("folder") == "1")
+        return "bot-manage:${b.id}"
+    }
     let kind = match q.at(2) { "files" => "bot-files", "history" => if path.is_empty() { "bot-history" } else { "bot-commit" }, _ => "bot-compare" }
     // The path is in the address of the question too, encoded, because it could hold anything.
     let look = file_url(b.id, "look/${q.at(2)}", path)
-    kit.open(mut h, "div", [("data-init", "@post('$look')")])
+    kit.open(mut h, "div", [("data-init", "@post('$look')"), ("data-on:refresh", "@post('$look')"), ("data-shelf", "")])
     if w.draw_files_part(kind, b, path) is .Some(d) { h.safe(d.html) }
     kit.end(mut h)
     if path.is_empty() { "$kind:${b.id}" } else { "$kind:${b.id}:${encoded(path)}" }
@@ -62,7 +69,8 @@ pub fn World.bot_look(mut w: World, q: Req, b: Bot) needs { std.sys.Clock, std.s
         "files" => {
             // An address does not say whether it is a folder, so both are asked and one of them answers.
             w.look(b.host, home_place(b), .List { path: path.clone() }, "bot-folder:$end")
-            if !path.is_empty() { w.look(b.host, home_place(b), .Read { path: path.clone() }, "bot-file:$end") }
+            let what: wire.Question = if kind_of_file(path).needs_text() { .Read { path: path.clone() } } else { .Files { work: .Peek { path: path.clone() } } }
+            if !path.is_empty() { w.look(b.host, home_place(b), move what, "bot-file:$end") }
         }
         "edit" => {
             // The copies of windows that opened earlier would pile up.
@@ -106,7 +114,7 @@ pub fn World.draw_files_part(w: World, kind: str, b: Bot, path: str) -> Option<D
             let (_, file) = split_part(path)
             kit.open(mut h, "div", [("id", "edit-note"), ("class", "bot-note"), ("role", "status")])
             // The window only leaves the editor once the text is safe.
-            if a.error.is_empty() { kit.elem(mut h, "i", [("data-init", "location.assign(${std.json.encode(file_url(b.id, "files", file))})")], "") }
+            if a.error.is_empty() { kit.elem(mut h, "i", [("data-init", visit_code(file_url(b.id, "files", file)))], "") }
             else { kit.elem(mut h, "span", [("class", "bad")], "$file was not saved. ${a.error}") }
             kit.end(mut h)
             .Some(Drawn { topic: "bot-edit:$end", html: h.finish() })
@@ -158,8 +166,14 @@ priv fn crumbs(mut h: http.HtmlBuf, b: Bot, path: str) {
 
 priv fn draw_files(mut h: http.HtmlBuf, b: Bot, path: str, folder: Option<Answer>, file: Option<Answer>) {
     if file is .Some(f) {
-        if f.error.is_empty() {
+        if f.error.is_empty() && kind_of_file(path).needs_text() {
             draw_file(mut h, b, path, f.text)
+            return
+        }
+        // After a save the answer is the text, and the viewer does not need more than the name.
+        let info = std.json.decode<wire.FileInfo>(f.text) ?? wire.FileInfo {}
+        if f.error.is_empty() && !info.folder {
+            draw_seen(mut h, b, path, info.size)
             return
         }
     }
@@ -177,18 +191,24 @@ priv fn draw_files(mut h: http.HtmlBuf, b: Bot, path: str, folder: Option<Answer
         else { kit.say(mut h, "muted", "Loading") }
         return
     }
+    let s = Shelf { kind: "b", id: b.id.clone() }
+    shelf_tools(mut h, s, path)
     let entries = std.json.decode<Vec<wire.Entry>>(d.text) ?? []
     let shown: u64 = 0
     kit.div(mut h, "list files")
     for e in entries {
         if e.name == ".gitkeep" { continue }
         shown += 1
+        let full = if path.is_empty() { e.name.clone() } else { "$path/${e.name}" }
+        kit.div(mut h, "file-row")
         kit.open(mut h, "a", [("href", file_url(b.id, "files", if path.is_empty() { e.name.clone() } else { "$path/${e.name}" })), ("data-c", if e.folder { "files.folder" } else { "files.file" })])
         kit.icon(mut h, if e.folder { "folder" } else { "file" })
         kit.elem(mut h, "span", [("class", "grow name")], e.name)
         if e.folder { if about_folder(path, e.name) is .Some(text) { kit.elem(mut h, "span", [("class", "muted small")], text) } }
         else { kit.elem(mut h, "span", [("class", "muted small num")], size_text(e.size)) }
         kit.close(mut h, "a")
+        kit.button(mut h, "files.more", "Rename, move, copy or delete", "more", .Icon, .Go("${s.page("manage", full)}${if e.folder { "?folder=1" } else { "" }}"))
+        kit.end(mut h)
     }
     if shown == 0 { kit.say(mut h, "muted", "This folder is empty.") }
     kit.end(mut h)
@@ -209,6 +229,19 @@ priv fn size_text(n: u64) -> str {
     "${(n + 999_999) / 1_000_000} MB"
 }
 
+/// A file that the browser loads by itself, such as a picture or a table.
+priv fn draw_seen(mut h: http.HtmlBuf, b: Bot, path: str, size: u64) {
+    let s = Shelf { kind: "b", id: b.id.clone() }
+    kit.open(mut h, "section", [("class", "file-view")])
+    kit.div(mut h, "line")
+    crumbs(mut h, b, path)
+    shelf_links(mut h, s, path)
+    if kind_of_file(path).is_text() { kit.button(mut h, "files.edit", "Edit", "edit", .Plain, .Go(file_url(b.id, "edit", path))) }
+    kit.end(mut h)
+    draw_viewer(mut h, s.raw(path), path, size)
+    kit.close(mut h, "section")
+}
+
 priv fn draw_file(mut h: http.HtmlBuf, b: Bot, path: str, text: str) {
     let drawn = std.text.lower(path).ends_with(".md")
     // The class is kept when the part is drawn again, so this needs a tag that no other state of the part has.
@@ -216,6 +249,7 @@ priv fn draw_file(mut h: http.HtmlBuf, b: Bot, path: str, text: str) {
     kit.div(mut h, "line")
     crumbs(mut h, b, path)
     if drawn { kit.button(mut h, "files.raw", "Source", "", .Ghost, .Here("el.closest('.file-view').classList.toggle('raw'); el.setAttribute('aria-pressed', el.closest('.file-view').classList.contains('raw'))")) }
+    shelf_links(mut h, Shelf { kind: "b", id: b.id.clone() }, path)
     kit.button(mut h, "files.edit", "Edit", "edit", .Plain, .Go(file_url(b.id, "edit", path)))
     kit.end(mut h)
     if drawn {

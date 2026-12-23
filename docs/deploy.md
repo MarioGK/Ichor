@@ -6,7 +6,7 @@ minute. Nothing else is needed: no image, no CI and no command.
 | Container | What it does | What it keeps |
 |---|---|---|
 | `noe-builder` | Looks at `main` every 4 seconds and builds both programs for a new commit | Volume `noe-build`: the checkout and the compiler's store |
-| `noe-brain` | Runs the brain, with Caddy in front of it and as its way to TerraScale | Volume `noe-brain`: the journal of writes that TerraScale does not have yet |
+| `noe-brain` | Runs the brain, with Caddy in front of it and as its way to TerraScale and the push services | Volume `noe-brain`: the journal of writes that TerraScale does not have yet |
 | `noe-accounts` | Keeps the accounts of Claude, Codex and Antigravity, with one CLIProxyAPI for each workspace. Everything that a turn asks Claude or Codex goes through it | Volume `noe-accounts`: the sign-ins |
 | `noe-bots` | Runs the bot server: an agent with the provider programs. Models work here with full permission | Volume `noe-bots`: the repositories of the bots, their home folder and the sign-ins |
 
@@ -70,7 +70,9 @@ for v in noe-build noe-accounts noe-brain noe-bots; do container volume create $
 ./up.sh
 ```
 
-`./up.sh brain` replaces one container after a change in `deploy/`. The label `homelab.autostart=true` starts them after
+After a change in `deploy/`, copy it again, build the image and replace the container, for example with `./up.sh brain`. The
+brain reaches GitHub through its own Caddy (`NOE_GITHUB_URL`), for the questions with the secret `GITHUB_TOKEN`; webhooks
+work without that. The label `homelab.autostart=true` starts them after
 a restart of the Mac. The proxy on alpha sends `noe.mariogk.com` to `NOE_LISTEN`.
 
 Then sign in on the page Settings, Accounts. A server can still be signed in itself on the page Servers.
@@ -94,6 +96,13 @@ when its turn is over. The proxy on alpha has to pass `/model/*` on without buff
 - To update it, change the version and both checksums in `deploy/Containerfile` and `journey/run.sh`, then
   `./up.sh accounts`. Turns that run at that moment lose their connection and try again.
 
+Notifications need nothing else: the brain makes their key at the first start, with `openssl` and the key in `age`. They
+reach phones through `127.0.0.1:8792` of Caddy, which only leads to the push services of Google, Mozilla, Apple and
+Microsoft. `NOE_ORIGIN` must be the HTTPS address, because the push services get it as the contact of this Noe.
+
+The image of the bots has Chromium. After a change in `deploy/Containerfile`, copy `deploy/` again, build the image and run
+`./up.sh bots`. Until then the agent downloads its own Chromium, which lacks the libraries that it needs there.
+
 ## Install an agent
 
 For servers other than beta. Use a dedicated account.
@@ -108,6 +117,12 @@ bash install/agent.sh --brain https://noe.mariogk.com < /private/noe-token
 The brain knows from the token whether a server runs bots or workers. Alternatively pass `--token-file PATH`.
 Pin a release with `--version FULL_SHA`. Linux uses systemd user services
 (`journalctl --user -u noe-agent`). Enable lingering for unattended startup.
+
+For the browser of the threads the agent uses `chromium` or Google Chrome on `PATH`, or the one in the folder of
+Playwright. Without one it downloads a pinned build of about 120 MB, and checks its SHA-256, when a thread first needs it.
+That takes `unzip`, `bsdtar` or `python3`, and the libraries of Chromium on the machine: installing the package `chromium`
+is the easy way. `NOE_BROWSER_PROGRAM` names another program. Chromium needs user namespaces for its sandbox. Where the
+machine itself is the border, such as a sandbox or container, `NOE_BROWSER_SANDBOX=optional` lets it run without.
 
 When nothing runs on a server that has an older version than the brain, the
 brain asks it to update. The agent writes the wanted commit to

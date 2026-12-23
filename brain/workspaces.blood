@@ -47,11 +47,12 @@ pub fn World.is_open(w: World, workspace: str) -> bool {
     match w.workspaces.find(workspace) { .Some(x) => !x.archived, .None => false }
 }
 
-/// The preferences of a workspace. A new one begins with the time zone and the hour of the first.
+/// The preferences of a workspace. A new one begins with those of the first. Who may enter and what tokens cost is the same
+/// everywhere and only in `World.setting`.
 pub fn World.setting_in(w: World, workspace: str) -> Settings {
     let first = w.setting()
     if workspace.is_empty() { return first }
-    w.settings.rows.get_cloned(workspace) ?? Settings { id: workspace.clone(), zone: first.zone.clone(), tidy_hour: first.tidy_hour }
+    w.settings.rows.get_cloned(workspace) ?? Settings { id: workspace.clone(), allowed: [], limits: [], prices: [], ..first }
 }
 
 // Who may enter.
@@ -88,41 +89,66 @@ priv fn World.workspace_of_thread(w: World, id: str) -> Option<str> { match w.th
 pub fn World.workspace_of_bot(w: World, id: str) -> Option<str> { match w.bots.find(id) { .Some(b) => .Some(b.workspace.clone()), .None => .None } }
 priv fn World.workspace_of_mission(w: World, id: str) -> Option<str> { match w.missions.find(id) { .Some(m) => .Some(m.workspace.clone()), .None => .None } }
 
+priv fn World.workspace_of_project(w: World, id: str) -> Option<str> { match w.projects.find(id) { .Some(p) => .Some(p.workspace.clone()), .None => .None } }
+/// A file belongs to its thread. One for a thread that does not exist yet says it itself.
+priv fn World.workspace_of_file(w: World, id: str) -> Option<str> {
+    match w.files.find(id) { .Some(f) => .Some(w.workspace_of_thread(f.thread) ?? f.workspace.clone()), .None => .None }
+}
+priv fn World.workspace_of_hook(w: World, id: str) -> Option<str> { match w.hooks.find(id) { .Some(k) => .Some(k.workspace.clone()), .None => .None } }
+
 /// The workspace of the thing at an address, or nothing for a page that every workspace has.
-priv fn World.workspace_at(w: World, q: Req) -> Option<str> {
-    let id = q.at(1)
-    match q.at(0) {
-        "t" | "changes" | "files" | "terminal" => w.workspace_of_thread(id)
+priv fn World.workspace_at(w: World, path: Vec<str>) -> Option<str> {
+    let id = path.get_cloned(1) ?? ""
+    let next = path.get_cloned(2) ?? ""
+    match path.get_cloned(0) ?? "" {
+        "t" | "changes" | "files" | "terminal" | "browser" | "attach" | "rooms" => w.workspace_of_thread(id)
+        "raw" | "put" | "shelf" => match id { "t" => w.workspace_of_thread(next), "b" => w.workspace_of_bot(next), "f" => w.workspace_of_file(next), _ => .None }
         "b" => w.workspace_of_bot(id)
-        "p" => match w.projects.find(id) { .Some(p) => .Some(p.workspace.clone()), .None => .None }
-        "m" => if id == "playbooks" { match w.playbooks.find(q.at(2)) { .Some(p) => .Some(p.workspace.clone()), .None => .None } } else { w.workspace_of_mission(id) }
+        "p" => w.workspace_of_project(id)
+        "m" => if id == "playbooks" { match w.playbooks.find(next) { .Some(p) => .Some(p.workspace.clone()), .None => .None } } else { w.workspace_of_mission(id) }
         "routines" => match w.routines.find(id) { .Some(r) => .Some(r.workspace.clone()), .None => .None }
-        "reviews" => match w.reviews.find(id) { .Some(r) => w.workspace_of_bot(r.bot), .None => .None }
+        "reviews" => match w.reviews.find(id) { .Some(r) => .Some(w.workspace_of_bot(r.bot) ?? ""), .None => .None }
         "asks" => match w.asks.find(id) { .Some(a) => w.workspace_of_thread(a.thread), .None => .None }
-        "image" => match w.files.find(id) { .Some(f) => .Some(f.workspace.clone()), .None => .None }
+        "image" => w.workspace_of_file(id)
         "page" => match w.items.find(id) { .Some(i) => w.workspace_of_thread(i.thread), .None => .None }
-        "settings" if id == "secrets" => match w.secrets.find(q.at(2)) { .Some(s) => .Some(s.workspace.clone()), .None => .None }
+        "settings" => {
+            let thing = path.get_cloned(3) ?? ""
+            match "$id/$next" {
+                "events/rule" => match w.rules.find(thing) { .Some(r) => .Some(r.workspace.clone()), .None => .None }
+                "events/hook" => w.workspace_of_hook(thing)
+                "events/wait" => match w.watches.find(thing) { .Some(x) => .Some(x.workspace.clone()), .None => .None }
+                "events/log" => match w.deliveries.find(thing) { .Some(d) => w.workspace_of_hook(d.hook), .None => .None }
+                _ => if id == "secrets" { match w.secrets.find(next) { .Some(x) => .Some(x.workspace.clone()), .None => .None } } else { .None }
+            }
+        }
         _ => .None
     }
 }
 
-/// Puts a request into its workspace. A page of something in another workspace switches the browser to it. `shown` is what
-/// the page says that sent the request, so that two windows can show two workspaces. False when the person may not see this.
-pub fn World.settle_workspace(mut w: World, mut q: Req, shown: str, page: bool) -> bool needs { store.Db } {
+/// Whether somebody may see the page at an address, such as "/t/th_1".
+pub fn World.may_see(w: World, user: str, address: str) -> bool {
+    let path: Vec<str> = []
+    for p in address.split("/") { if !p.is_empty() { path.push(p.clone()) } }
+    match w.workspace_at(path) { .Some(at) => w.may_enter(user, at), .None => true }
+}
+
+/// Puts a request into its workspace. `shown` is the one that the window shows which sends the request, so that two windows
+/// can show two. A page of something in another workspace switches the browser to it, but not when `early` says that nobody
+/// has opened it yet. False when the person may not see this.
+pub fn World.settle_workspace(mut w: World, mut q: Req, shown: str, page: bool, early: bool) -> bool needs { store.Db } {
     let kept = match w.sessions.find(q.session) { .Some(s) => s.workspace.clone(), .None => "" }
-    let wanted = if shown.is_empty() || page { kept.clone() } else { workspace_id(shown) }
-    match w.workspace_at(q) {
+    match w.workspace_at(q.path) {
         .Some(at) => {
             if !w.may_enter(q.user, at) { return false }
             q.workspace = at.clone()
         }
         .None => {
-            let .Some(at) = w.place_for(q.user, wanted) else { return false }
+            let .Some(at) = w.place_for(q.user, if shown.is_empty() { kept.clone() } else { workspace_id(shown) }) else { return false }
             q.workspace = at.clone()
         }
     }
     let first = q.at(0)
-    if page && first != "image" && first != "page" && q.workspace != kept {
+    if page && !early && first != "image" && first != "page" && first != "raw" && q.workspace != kept {
         let to = q.workspace.clone()
         let _ = w.sessions.edit(q.session, { mut s => s.workspace = to.clone() })
     }
@@ -180,23 +206,38 @@ pub fn World.draw_shared(w: World, part: str) -> Option<Drawn> needs { std.sys.C
     .Some(Drawn { topic, html })
 }
 
-/// Whether somebody may listen to a topic.
+/// The topics of a live connection that somebody may listen to.
+pub fn World.heard_by(w: World, user: str, topics: Vec<str>) -> Vec<str> { topics.filter { t => w.may_hear(user, t) } }
+
+/// Whether somebody may listen to a topic. What is not known here is refused, so a new kind of topic needs a line.
 pub fn World.may_hear(w: World, user: str, topic: str) -> bool {
     if split_shared(topic) is .Some(s) { return w.may_enter(user, s.1) }
     let (kind, rest) = split_part(topic)
-    let id = split_part(rest).0
-    // These belong to one person.
-    if kind == "screen" || kind == "mine" { return id == sha256(user) }
-    // Orders for agents travel on the same hub.
-    if kind == "host" { return false }
+    let (id, more) = split_part(rest)
     let at: Option<str> = match kind {
-        "thread" => w.workspace_of_thread(id)
+        // These belong to one person.
+        "screen" | "mine" => return id == sha256(user)
+        "devices" => return id == person_key(user)
+        "fleet" => return true
+        // These name the workspace itself.
+        "events" | "models" => .Some(id.clone())
+        "activity" => {
+            let words = rest.split("/")
+            if words.get_cloned(1) != .Some(person_key(user)) { return false }
+            words.get_cloned(0)
+        }
+        "around" => match id {
+            "home" => .Some(more.clone()), "bot" => w.workspace_of_bot(more), "project" => w.workspace_of_project(more)
+            "mission" => w.workspace_of_mission(more), "thread" => w.workspace_of_thread(more), _ => .None
+        }
+        "thread" | "browser" | "room" | "roomset" => w.workspace_of_thread(id)
         "routine" => match w.routines.find(id) { .Some(r) => .Some(r.workspace.clone()), .None => .None }
-        "review" => match w.reviews.find(id) { .Some(r) => w.workspace_of_bot(r.bot), .None => .None }
+        "review" => match w.reviews.find(id) { .Some(r) => .Some(w.workspace_of_bot(r.bot) ?? ""), .None => .None }
         "mtask" => match w.tasks.find(id) { .Some(t) => w.workspace_of_mission(t.mission), .None => .None }
-        _ => if kind == "bot" || kind.starts_with("bot-") { w.workspace_of_bot(id) } else { w.workspace_of_mission(id) }
+        "mhead" | "mmap" | "mlist" | "mtime" | "mthreads" => w.workspace_of_mission(id)
+        _ => if kind == "bot" || kind.starts_with("bot-") { w.workspace_of_bot(id) } else { .None }
     }
-    match at { .Some(workspace) => w.may_enter(user, workspace), .None => true }
+    match at { .Some(workspace) => w.may_enter(user, workspace), .None => false }
 }
 
 // The switcher.
@@ -304,7 +345,7 @@ pub fn World.workspaces_act(mut w: World, q: Req) -> Reply needs { Change } {
     if q.at(3) == "open" {
         if !w.may_enter(q.user, id) { return .Missing }
         let _ = w.sessions.edit(q.session, { mut s => s.workspace = id.clone() })
-        return .Go("/")
+        return .Leave("/")
     }
     if !w.in_all(q.user) { return .Say("Only people who may enter every workspace can change them.") }
     if key == "add" {
@@ -313,7 +354,7 @@ pub fn World.workspaces_act(mut w: World, q: Req) -> Reply needs { Change } {
         w.workspaces.put(Workspace { id: new.clone(), name: short(form.name.trim(), 60), created: now() })
         w.give_pools()
         let _ = w.sessions.edit(q.session, { mut s => s.workspace = new.clone() })
-        return .Go("/settings/accounts")
+        return .Leave("/settings/accounts")
     }
     if key != FIRST && !w.workspaces.has(id) { return .Missing }
     match q.at(3) {

@@ -5,14 +5,17 @@ namespace brain
 /// A request of somebody who is signed in.
 pub struct Req {
     pub user: str,
+    /// The id of the session, so a browser is known by more than its person.
+    pub session: str = "",
     /// The workspace that this browser looks at. Lists show only what belongs to it, and new things get it.
     pub workspace: str = "",
-    /// The browser itself, as the id of its `Session`.
-    pub session: str = "",
+    /// The tab of the right panel that this browser had open last, with `off-` in front when it closed the panel.
+    pub panel: str = "",
+    /// Only the changing part of the page is wanted, because the menu is already there.
+    pub part: bool = false,
     pub path: Vec<str>,
     pub query: Vec<(str, str)>,
     /// The fields of the form.
-    pub images: Vec<File> = [],
     pub sent: Vec<(str, str)>,
 }
 pub fn Req.at(q: Req, i: u64) -> str { q.path.get_cloned(i) ?? "" }
@@ -28,7 +31,8 @@ pub struct Page {
     /// What the page listens to: `side` is always on, others are named by their feature, such as `thread:<id>`.
     pub on: Vec<str> = [],
     pub main: http.SafeHtml,
-    /// The column on the right.
+    /// A column on the right that belongs to this page only. Home, threads, bots and projects get the one with tabs
+    /// from `World.work_panel`.
     pub panel: Option<http.SafeHtml> = Option.None,
 }
 
@@ -37,10 +41,14 @@ pub enum Reply {
     Done,
     /// Opens another page.
     Go(str),
+    /// Opens another page as a whole, with the menu of the workspace that it is in.
+    Leave(str),
     /// Shows a short message.
     Say(str),
     /// Replaces the elements with the same ids.
     Draw(str),
+    /// JSON for a script.
+    Data(str),
     /// Puts a message into the form with this control name.
     Wrong { form: str, message: str },
     Missing,
@@ -53,14 +61,20 @@ pub fn World.page(w: World, q: Req) -> Option<Page> needs { std.sys.Clock } {
     if w.care_page(q) is .Some(p) { return .Some(p) }
     if q.at(0) == "settings" && q.at(1) == "accounts" { return .Some(w.accounts_page(q)) }
     if q.at(0) == "settings" && q.at(1) == "workspaces" { return .Some(w.workspaces_page(q)) }
+    if w.notify_page(q) is .Some(p) { return .Some(p) }
+    if w.events_page(q) is .Some(p) { return .Some(p) }
     match q.at(0) {
         "" => .Some(w.home_page(q))
         "t" => if q.at(1).is_empty() { .Some(w.threads_page(q)) } else { w.thread_page(q) }
         "m" => w.mission_page(q)
         "p" => w.project_page(q)
+        "search" => .Some(w.search_page(q))
+        "settings" if q.at(1) == "files" => .Some(w.file_settings_page(q))
+        "settings" if q.at(1) == "threads" => .Some(w.thread_settings(q))
         "settings" => w.settings_page(q)
         "fleet" => if q.at(2) == "login" { w.login_page(q) } else { .Some(w.fleet_page(q)) }
         "b" => w.bot_page(q)
+        "rooms" => .Some(w.rooms_page(q))
         _ => .None
     }
 }
@@ -69,18 +83,25 @@ pub fn World.act(mut w: World, q: Req) -> Reply needs { Change } {
     if w.care_act(q) is .Some(r) { return r }
     if q.at(0) == "settings" && q.at(1) == "accounts" { return w.accounts_act(q) }
     if q.at(0) == "settings" && (q.at(1) == "workspaces" || q.at(1) == "places") { return w.workspaces_act(q) }
+    if w.notify_act(q) is .Some(r) { return r }
+    if w.events_act(q) is .Some(r) { return r }
     match q.at(0) {
         "t" => w.thread_act(q)
         "p" => w.project_act(q)
         "threads" => w.bulk_threads(q)
+        "settings" if q.at(1) == "files" => w.file_settings_act(q)
+        "settings" if q.at(1) == "threads" => w.thread_settings_act(q)
         "settings" => w.settings_act(q)
         "changes" => w.changes_act(q)
         "files" => w.files_act(q)
+        "attach" => w.attach_act(q)
         "terminal" => w.terminal_act(q)
-        "palette" => .Draw(w.matches_for(q.field("term"), q.workspace).into_str())
+        "browser" => w.browser_act(q)
+        "palette" => .Draw(w.matches_for(q.workspace, q.field("term")).into_str())
         "m" => w.mission_act(q)
         "fleet" => w.fleet_act(q)
         "b" => w.bot_act(q)
+        "rooms" => w.rooms_act(q)
         _ => .Missing
     }
 }
@@ -92,12 +113,18 @@ pub fn World.draw(w: World, part: str) -> Option<Drawn> needs { std.sys.Clock } 
     let id = if cut < part.len() { part[cut + 1..part.len()].clone() } else { "" }
     if kind == "bot" || kind.starts_with("bot-") { return w.draw_bot_part(kind, id) }
     if w.care_draw(kind, id) is .Some(d) { return .Some(d) }
+    if w.notify_draw(kind, id) is .Some(d) { return .Some(d) }
+    if kind == "around" { return .Some(Drawn { topic: part.clone(), html: w.draw_around(id) }) }
+    if w.events_draw(kind, id) is .Some(d) { return .Some(d) }
     match kind {
         "diff" | "log" | "action" => w.draw_changes(kind, id)
         "file" => w.draw_file(part)
+        "browser" => w.draw_browser(id)
         "login" => w.draw_login_part(id)
         "signin" => w.draw_sign_in_part(id)
+        "models" => w.draw_models_part(id)
         "fleet" => .Some(Drawn { topic: "fleet", html: w.draw_fleet() })
+        "room" | "roomset" => w.draw_room_part(kind, id)
         "head" | "queue" | "turns" | "turn" | "item" => w.draw_thread_part(kind, id)
         _ => w.draw_mission_part(kind, id)
     }
@@ -106,8 +133,9 @@ pub fn World.draw(w: World, part: str) -> Option<Drawn> needs { std.sys.Clock } 
 /// The parts to draw when a page starts to listen to a topic, so that nothing is missed between loading and listening.
 pub fn World.parts_of(w: World, topic: str) -> Vec<str> {
     if shared_part_of(topic) is .Some(part) { return [part.clone()] }
-    if topic == "fleet" { return [topic.clone()] }
+    if topic.starts_with("events:") { return events_parts(topic) }
     if topic.starts_with("mine:") { return ["signin:${split_part(split_part(topic).1).1}"] }
+    if topic == "fleet" || topic.starts_with("around:") || topic.starts_with("activity:") || topic.starts_with("devices:") { return [topic.clone()] }
     if topic.starts_with("bot:") || topic.starts_with("bot-") { return [topic.clone()] }
     if topic.starts_with("thread:") {
         let id = topic[7..topic.len()].clone()
@@ -115,8 +143,14 @@ pub fn World.parts_of(w: World, topic: str) -> Vec<str> {
         parts.push("head:$id")
         parts.push("queue:$id")
         parts.push("turns:$id")
+        if w.rooms.has(id) {
+            parts.push("room:$id")
+            parts.push("roomset:$id")
+        }
         return parts
     }
+    if topic.starts_with("models:") { return models_parts(topic) }
+    if topic.starts_with("browser:") { return [topic.clone()] }
     if topic.starts_with("screen:") {
         let words = topic.split(":")
         return if words.len() == 3 { ["login:${words[2]}"] } else { [] }

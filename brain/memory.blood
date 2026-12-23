@@ -1,0 +1,468 @@
+/// What a model remembers of a thread, and how the conversation gets to a model that does not remember it.
+///
+/// The items of a thread are numbered, and a number is never used twice. When a person goes back to an earlier message,
+/// nothing is deleted: a new strand of items begins, and it goes on after an earlier item. What people see, and what the
+/// model knows, is the way from the newest item back to the first one through the strands.
+///
+/// A provider continues its own conversation, or a copy of it that ends at a turn, when it runs on the same server. In
+/// every other case the first message carries the conversation as text, and `read_conversation` shows the rest.
+namespace brain
+
+/// The items `from` to `to` of a thread. The first one follows the item `after`, and 0 is the start. Only the last
+/// strand is open: its `to` is 0.
+@derive(std.Json, std.Eq)
+pub struct Strand { pub id: str = "", pub from: u64 = 1, pub after: u64 = 0, pub to: u64 = 0, pub at: u64 = 0 }
+
+/// The end of a turn in the conversation of a provider. `n` is the last item of this thread that is in it.
+@derive(std.Json, std.Eq)
+pub struct Source {
+    pub host: str = "",
+    pub provider: wire.Provider = wire.Provider.Claude,
+    pub session: str = "",
+    pub mark: str = "",
+    pub turn: str = "",
+    pub n: u64 = 0,
+}
+
+/// How the next turn gets its memory: a conversation to go on with, one to copy, and what stands before the message.
+pub struct Recall { pub session: str = "", pub fork: str = "", pub mark: str = "", pub before: str = "" }
+
+/// Bytes of an earlier conversation that go into a message. OpenCode takes the message as an argument, which Linux
+/// limits to 128 kB.
+priv const TELL_ALL: u64 = 100_000
+priv const TELL_OPENCODE: u64 = 40_000
+/// After a fresh start only the beginning and the end go along, so that there is room for new work.
+priv const TELL_FRESH: u64 = 12_000
+
+// --- What is shown ---
+
+pub fn World.last_n(w: World, thread: str) -> u64 {
+    let .Some(list) = w.by_thread.get_view(thread) else { return 0 }
+    if list.len() == 0 { return 0 }
+    match w.items.find(list[list.len() - 1]) { .Some(i) => i.n, .None => list.len() }
+}
+
+/// The ranges of numbers from the start of the conversation to the item `n`, newest first.
+pub fn path_to(t: Thread, n: u64) -> Vec<(u64, u64)> {
+    let out: Vec<(u64, u64)> = []
+    let at = n
+    while at > 0 {
+        let from: u64 = 1
+        let after: u64 = 0
+        for s in t.strands {
+            if s.from <= at && (s.to == 0 || at <= s.to) {
+                from = s.from
+                after = s.after
+            }
+        }
+        out.push((from, at))
+        at = if after < from { after } else { 0 }
+    }
+    out
+}
+
+priv fn on_path(path: Vec<(u64, u64)>, n: u64) -> bool {
+    for p in path { if n >= p.0 && n <= p.1 { return true } }
+    false
+}
+
+/// The newest item that is shown. A strand without items shows what it follows.
+pub fn World.tip(w: World, t: Thread) -> u64 {
+    let last = w.last_n(t.id)
+    if t.strands.is_empty() { return last }
+    let from = t.strands[t.strands.len() - 1].from
+    if last >= from { last } else { t.strands[t.strands.len() - 1].after }
+}
+
+/// The items from the start of the conversation to `n`, in order.
+pub fn World.items_to(w: World, t: Thread, n: u64) -> Vec<str> {
+    let path = path_to(t, n)
+    let out: Vec<str> = []
+    let .Some(list) = w.by_thread.get_view(t.id) else { return out }
+    for i in 0..list.len() {
+        let .Some(x) = w.items.find(list[i]) else { continue }
+        if on_path(path, x.n) { out.push(list[i].clone()) }
+    }
+    out
+}
+
+/// The items that people see, without the ones that were put away.
+pub fn World.shown_items(w: World, thread: str) -> Vec<str> {
+    let .Some(t) = w.threads.rows.get_cloned(thread) else { return [] }
+    if t.strands.is_empty() { return w.by_thread.get_cloned(thread) ?? [] }
+    w.items_to(t, w.tip(t))
+}
+
+/// The item before `n` in the conversation.
+pub fn item_before(t: Thread, n: u64) -> u64 {
+    for s in t.strands { if s.from == n { return s.after } }
+    if n == 0 { 0 } else { n - 1 }
+}
+
+/// A version of the conversation that is not shown: it parts from the shown one after the item `after`.
+pub struct Away { pub id: str, pub after: u64, pub to: u64 }
+
+pub fn World.put_away(w: World, t: Thread) -> Vec<Away> {
+    let out: Vec<Away> = []
+    if t.strands.len() < 2 { return out }
+    let shown = path_to(t, w.tip(t))
+    for s in t.strands {
+        if s.to == 0 || on_path(shown, s.to) { continue }
+        // A later version went on after the end of this one and shows all of it.
+        if t.strands.any({ o => o.to != 0 && o.after == s.to }) { continue }
+        let after: u64 = 0
+        for a in path_to(t, s.to) {
+            for b in shown {
+                let end = std.num.min(a.1, b.1)
+                if end >= std.num.max(a.0, b.0) && end > after { after = end }
+            }
+        }
+        out.push(Away { id: s.id.clone(), after, to: s.to })
+    }
+    out
+}
+
+/// Begins a new strand after the item `after`. What came later stays, and the model goes back to the same place.
+pub fn World.branch_off(mut w: World, thread: str, after: u64, aside: str) needs { Change } {
+    let .Some(t) = w.threads.rows.get_cloned(thread) else { return }
+    // Turns from before Noe kept this for each of them.
+    if w.last_turn(thread) is .Some(old) {
+        if old.session.is_empty() && old.provider == t.provider && !t.session.is_empty() {
+            let _ = w.turns.edit(old.id, { mut x => x.session = t.session.clone() })
+        }
+    }
+    let source = w.memory_at(t, after)
+    let last = w.last_n(thread)
+    let at = now()
+    let first = new_id("st")
+    let second = new_id("st")
+    let strands: Vec<Strand> = []
+    if t.strands.is_empty() { strands.push(Strand { id: first, to: last, at }) }
+    for s in t.strands {
+        if s.to != 0 { strands.push(s.clone()) }
+        // An open strand without items is not worth keeping.
+        else if last >= s.from { strands.push(Strand { id: s.id.clone(), from: s.from, after: s.after, to: last, at }) }
+    }
+    strands.push(Strand { id: second, from: last + 1, after, at })
+    let _ = w.threads.edit(thread, { mut x =>
+        x.strands = strands.clone()
+        x.session = ""
+        x.source = source.clone()
+        x.epoch += 1
+        x.context = 0
+        x.aside = aside.clone()
+    })
+    // Questions from the part that is gone do not wait for an answer any more.
+    let open: Vec<Ask> = w.open_asks(thread)
+    for a in open {
+        let _ = w.asks.edit(a.id, { mut x => x.answered = at })
+    }
+    if !open.is_empty() {
+        w.show_asking(thread)
+        w.touch_asks(thread)
+    }
+    w.touch("turns:$thread")
+    w.touch("head:$thread")
+}
+
+// --- The conversation of the provider ---
+
+/// The turn that an item comes from. A fork copies items and puts a word in front.
+pub fn first_turn(turn: str) -> str {
+    let name = turn.clone()
+    while name.starts_with("fork-") { name = name[5..name.len()].clone() }
+    name
+}
+
+/// Something that belongs to the conversation, and not a note of Noe about it.
+priv fn is_said(i: Item) -> bool { i.kind != .Notice && i.kind != .Failure }
+
+/// Where the provider knows exactly the conversation up to the item `n`. Empty when there is no such place, for example
+/// in the middle of a turn.
+pub fn World.memory_at(w: World, t: Thread, n: u64) -> Source {
+    let ids = w.items_to(t, n)
+    let i = ids.len()
+    while i > 0 {
+        i -= 1
+        let .Some(x) = w.items.rows.get_cloned(ids[i]) else { continue }
+        let name = first_turn(x.turn)
+        if name.starts_with("fresh-") { return Source {} }
+        if !is_said(x) { continue }
+        if x.author != .Model { return Source {} }
+        let .Some(turn) = w.turns.rows.get_cloned(name) else { return Source {} }
+        if turn.state == .Queued || turn.state == .Sent || turn.state == .Running { return Source {} }
+        if !w.ends_turn(turn, x) { return Source {} }
+        let session = turn.session.clone()
+        if session.is_empty() {
+            if w.threads.find(turn.thread) is .Some(home) {
+                if w.last_turn(turn.thread) is .Some(last) { if last.id == turn.id && home.provider == turn.provider { session = home.session.clone() } }
+            }
+        }
+        if session.is_empty() { return Source {} }
+        return Source { host: turn.host.clone(), provider: turn.provider, session, mark: turn.mark.clone(), turn: turn.id.clone(), n }
+    }
+    Source {}
+}
+
+/// Whether nothing was said in this turn after the item. A copy in a fork is compared by what it says.
+priv fn World.ends_turn(w: World, turn: Turn, x: Item) -> bool {
+    let .Some(list) = w.by_thread.get_view(turn.thread) else { return false }
+    let i = list.len()
+    while i > 0 {
+        i -= 1
+        let .Some(y) = w.items.find(list[i]) else { continue }
+        if y.turn != turn.id || y.kind == .Notice || y.kind == .Failure { continue }
+        return y.id == x.id || (y.author == x.author && y.kind == x.kind && y.text == x.text && y.input == x.input && y.output == x.output)
+    }
+    false
+}
+
+/// Whether the conversation of the provider ends with this turn, so that a copy needs no mark.
+priv fn World.ends_session(w: World, s: Source, now_running: str) -> bool {
+    let .Some(turn) = w.turns.rows.get_cloned(s.turn) else { return false }
+    let last = true
+    w.turns.rows.for_each({ id, x =>
+        if x.queued >= turn.queued && id != turn.id && id != now_running {
+            if x.session == s.session || (x.session.is_empty() && x.thread == turn.thread) { last = false }
+        }
+    })
+    last
+}
+
+/// Whether the agent of a server knows how to copy conversations and folders.
+pub fn World.can_fork(w: World, host: str) -> bool {
+    let .Some(h) = w.hosts.find(host) else { return false }
+    for o in h.offers { if o.forks { return true } }
+    false
+}
+
+pub fn World.recall_for(w: World, t: Thread, turn: Turn, host: str, message: Item) -> Recall {
+    let out = Recall {}
+    let note = if t.aside.is_empty() { "" } else { "<note_from_noe>\n${t.aside}\n</note_from_noe>\n\n" }
+    if !t.session.is_empty() {
+        out.session = t.session.clone()
+        out.before = "${w.not_heard(t, message.n)}$note"
+        return out
+    }
+    let s = t.source.clone()
+    let usable = !s.session.is_empty() && s.host == host && s.provider == t.provider && w.can_fork(host)
+    if usable {
+        // Something was said since then that the provider never got.
+        for id in w.items_to(t, message.n) {
+            if w.items.find(id) is .Some(x) { if x.n > s.n && x.n < message.n && is_said(x) { usable = false } }
+        }
+    }
+    if usable {
+        let whole = w.ends_session(s, turn.id)
+        let same_place = false
+        if w.turns.find(s.turn) is .Some(old) {
+            if w.threads.rows.get_cloned(old.thread) is .Some(home) {
+                if home.workspace != t.workspace { usable = false }
+                same_place = w.place_of(home, home.branch) == w.place_of(t, t.branch) || home.id == t.id
+            }
+        }
+        // OpenCode copies only whole conversations, and the copy stays in the folder of the old one.
+        if t.provider == .OpenCode { usable = usable && whole && same_place } else { usable = usable && (whole || !s.mark.is_empty()) }
+        if usable {
+            out.fork = s.session.clone()
+            if !whole { out.mark = s.mark.clone() }
+            out.before = note
+            return out
+        }
+    }
+    out.before = "${w.told(t, message.n)}$note"
+    out
+}
+
+/// Messages right before this one whose turn never started, for example because a person stopped it while it waited.
+priv fn World.not_heard(w: World, t: Thread, n: u64) -> str {
+    let lost: Vec<str> = []
+    let ids = w.items_to(t, n)
+    let i = ids.len()
+    while i > 0 {
+        i -= 1
+        let .Some(x) = w.items.find(ids[i]) else { continue }
+        if x.n >= n || x.kind == .Notice || x.kind == .Failure { continue }
+        if x.author == .Model { break }
+        let started = match w.turns.find(first_turn(x.turn)) { .Some(y) => y.started > 0 || (y.state != .Stopped && y.state != .Failed), .None => true }
+        if started { break }
+        lost.push(x.text.clone())
+    }
+    if lost.is_empty() { return "" }
+    lost.reverse()
+    "<not_delivered>\nThese messages were written before the one below and did not reach you.\n\n${std.text.join(lost, "\n\n")}\n</not_delivered>\n\n"
+}
+
+/// Keeps the conversation that a provider reports. A turn that ran before the memory was changed does not bring it back.
+pub fn World.keep_session(mut w: World, turn: str, session: str, mark: str) needs { Change } {
+    if session.is_empty() && mark.is_empty() { return }
+    let _ = w.turns.edit(turn, { mut x =>
+        if !session.is_empty() { x.session = session.clone() }
+        if !mark.is_empty() { x.mark = mark.clone() }
+    })
+    if session.is_empty() { return }
+    let .Some(old) = w.turns.rows.get_cloned(turn) else { return }
+    let .Some(t) = w.threads.rows.get_cloned(old.thread) else { return }
+    if t.epoch != old.epoch || t.provider != old.provider { return }
+    if t.session == session && t.aside.is_empty() { return }
+    let _ = w.threads.edit(t.id, { mut x =>
+        x.session = session.clone()
+        x.source = Source {}
+        x.aside = ""
+    })
+}
+
+/// The provider does not have the conversation any more. The same message goes out again, with the conversation as text.
+/// Returns false when that was tried already.
+pub fn World.tell_again(mut w: World, turn: str) -> bool needs { Change } {
+    let .Some(old) = w.turns.rows.get_cloned(turn) else { return false }
+    let .Some(t) = w.threads.rows.get_cloned(old.thread) else { return false }
+    if t.session.is_empty() && t.source.session.is_empty() && t.epoch == old.epoch { return false }
+    let _ = w.threads.edit(t.id, { mut x =>
+        x.session = ""
+        x.source = Source {}
+    })
+    let at = now()
+    let _ = w.turns.edit(turn, { mut x =>
+        x.state = .Failed
+        x.ended = at
+        x.token = ""
+    })
+    w.touch("turn:$turn")
+    w.retry_later(t.id, turn, 0)
+    w.dispatch()
+    true
+}
+
+// --- The conversation as text ---
+
+/// One entry of the conversation. `small` ones are tool calls, which go first when there is no room.
+priv struct Entry { n: u64, head: str, text: str, small: bool }
+
+priv fn World.entry_of(w: World, t: Thread, i: Item) -> Option<Entry> {
+    if !is_said(i) || i.kind == .Thinking { return .None }
+    let head = match i.author {
+        .Person => "The person"
+        .Model => "You"
+        .Bot => w.name_from(i.from)
+        .Noe => "Noe"
+    }
+    let small = i.author == .Model && i.kind != .Text && i.kind != .Plan
+    let text = match i.kind {
+        .Command => "Ran `${short(i.input, 300)}`${if i.failed { ", which failed" } else { "" }}"
+        .Edit => "Changed files with ${short(i.text, 100)}: ${short(i.input, 200)}"
+        .Tool => "Used ${short(i.text, 100)}: ${short(i.input, 200)}${if i.failed { ", which failed" } else { "" }}"
+        .Page => "Showed the page \"${i.text}\""
+        _ => i.text.clone()
+    }
+    if !i.files.is_empty() { text.push("\n[${i.files.len()} attached images are not repeated here]") }
+    if text.trim().is_empty() { return .None }
+    // Nobody can end the record from inside.
+    .Some(Entry { n: i.n, head, text: text.replace("</conversation_so_far", "< /conversation_so_far"), small })
+}
+
+/// The start and the end of a long text.
+priv fn middle_out(text: str, max: u64) -> str {
+    if text.len() <= max { return text.clone() }
+    let a = text.floor_char_boundary(max * 2 / 3)
+    let b = text.floor_char_boundary(text.len() - max / 3)
+    "${text[0..a]}\n[… ${b - a} bytes left out …]\n${text[b..text.len()]}"
+}
+
+priv fn Entry.show(e: Entry, max: u64) -> str { "### ${e.n} · ${e.head}\n${middle_out(e.text, max)}" }
+
+/// Everything when it fits. Otherwise without the tool calls, and then only the beginning and the end.
+priv fn tell_entries(all: Vec<Entry>, limit: u64) -> str {
+    let shown: Vec<(u64, str)> = []
+    let size: u64 = 0
+    for e in all {
+        let s = e.show(limit / 4)
+        size += s.len() + 2
+        shown.push((e.n, s))
+    }
+    let left_out = false
+    if size > limit {
+        shown = []
+        size = 0
+        for e in all {
+            if e.small {
+                left_out = true
+                continue
+            }
+            let s = e.show(limit / 4)
+            size += s.len() + 2
+            shown.push((e.n, s))
+        }
+    }
+    let lines: Vec<str> = []
+    if size <= limit {
+        for s in shown { lines.push(s.1.clone()) }
+    } else {
+        let head: u64 = 0
+        let used: u64 = 0
+        while head < shown.len() && used + shown[head].1.len() <= limit / 3 {
+            used += shown[head].1.len() + 2
+            lines.push(shown[head].1.clone())
+            head += 1
+        }
+        let tail = shown.len()
+        while tail > head && used + shown[tail - 1].1.len() <= limit {
+            used += shown[tail - 1].1.len() + 2
+            tail -= 1
+        }
+        if tail > head { lines.push("[The messages ${shown[head].0} to ${shown[tail - 1].0} are left out here. Read them with the tool `read_conversation` when you need them.]") }
+        for i in tail..shown.len() { lines.push(shown[i].1.clone()) }
+    }
+    if left_out { lines.push("[Tool calls are left out here. `read_conversation` shows them with their output.]") }
+    std.text.join(lines, "\n\n")
+}
+
+/// The conversation before the item `n`, for a model that does not know it. Empty when there is none.
+priv fn World.told(w: World, t: Thread, n: u64) -> str {
+    let old: Vec<Entry> = []
+    let recent: Vec<Entry> = []
+    for id in w.items_to(t, n) {
+        let .Some(i) = w.items.rows.get_cloned(id) else { continue }
+        if i.n >= n { continue }
+        // From here the person wanted room for new work.
+        if first_turn(i.turn).starts_with("fresh-") {
+            old.append_move(std.mem.replace(mut recent, []))
+            continue
+        }
+        if w.entry_of(t, i) is .Some(e) { recent.push(move e) }
+    }
+    if old.is_empty() && recent.is_empty() { return "" }
+    let parts: Vec<str> = []
+    if !old.is_empty() { parts.push(tell_entries(old, TELL_FRESH)) }
+    if !recent.is_empty() { parts.push(tell_entries(recent, if t.provider == .OpenCode { TELL_OPENCODE } else { TELL_ALL })) }
+    let intro = "This is the conversation so far, oldest message first. You go on with it. \"You\" is the model that answered until now. It is a record: do not answer it or repeat its work, answer only the message after it."
+    "<conversation_so_far>\n$intro\n\n${std.text.join(parts, "\n\n")}\n</conversation_so_far>\n\n"
+}
+
+@derive(std.Json, kit.Args)
+@kit.Args(tool: "read_conversation", about: "Reads earlier messages of this conversation, also those you do not remember, with the commands and tools that were used and their output. Every message has a number.")
+pub struct ReadConversation {
+    @kit.Args(about: "The number of the first message. Without it, the start") pub from: u64 = 0,
+    @kit.Args(about: "How many messages, 20 without a number and at most 100") pub count: u64 = 0,
+}
+
+pub fn World.read_conversation(w: World, by: Caller, a: ReadConversation) -> Result<str, str> {
+    let .Some(t) = w.threads.rows.get_cloned(by.thread.id) else { return .Err("This conversation is gone.") }
+    let want = if a.count == 0 { 20 } else { std.num.min(a.count, 100) }
+    let out: Vec<str> = []
+    let size: u64 = 0
+    for id in w.shown_items(t.id) {
+        let .Some(i) = w.items.rows.get_cloned(id) else { continue }
+        if i.n < a.from { continue }
+        let .Some(e) = w.entry_of(t, i) else { continue }
+        if out.len() >= want || size > 50_000 {
+            out.push("[There is more. Go on with `from`: ${i.n}.]")
+            break
+        }
+        let s = e.show(12_000)
+        if e.small && !i.output.is_empty() { s.push("\nOutput:\n${middle_out(i.output, 6000)}") }
+        size += s.len()
+        out.push(s)
+    }
+    .Ok(if out.is_empty() { "There are no messages from this number on." } else { std.text.join(out, "\n\n") })
+}

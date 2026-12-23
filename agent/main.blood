@@ -25,6 +25,8 @@ pub enum Cli {
 priv const LONG_WORKERS: u64 = 48
 /// Questions at the same time.
 priv const SHORT_WORKERS: u64 = 8
+/// Calls to the browser at the same time.
+priv const BROWSER_WORKERS: u64 = 12
 /// After a stop signal: time for turns to end, then for the last events to leave.
 priv const TURNS_MS: u64 = 12_000
 priv const EVENTS_MS: u64 = 4_000
@@ -38,7 +40,7 @@ pub fn main() -> u8 {
                     0
                 }
                 .Tools => {
-                    let bridge = Bridge { brain: std.sys.Env.var("NOE_BRAIN") ?? "", token: std.sys.Env.var("NOE_TOKEN") ?? "" }
+                    let bridge = Bridge { brain: std.sys.Env.var("NOE_BRAIN") ?? "", token: std.sys.Env.var("NOE_TOKEN") ?? "", browser: std.sys.Env.var("NOE_BROWSER") ?? "" }
                     provide { http.Client.Reactor(near_brain()) } { serve_tools(bridge) }
                     0
                 }
@@ -99,9 +101,17 @@ priv fn work(move setup: Setup, signals: std.sys.SignalWatcher)
     // Images of turns that ended with the last run of the agent.
     let _ = try std.sys.Fs.remove_tree("${setup.data}/images")
     forget_google(setup)
+    let _ = try std.sys.Fs.remove_tree("${setup.data}/copying")
+    clean_files(setup)
     let found = offers()
+    let browsers = Browsers.open() catch {
+        e => {
+            std.sys.Stdio.eprintln("The agent cannot listen on this machine: $e")
+            return
+        }
+    }
     let crew = Crew {
-        setup, turns: Desk.new<Note>(LONG_WORKERS), terminals: Desk.new<wire.Key>(LONG_WORKERS),
+        setup, browsers, turns: Desk.new<Note>(LONG_WORKERS), terminals: Desk.new<wire.Key>(LONG_WORKERS),
         work: std.sync.Channel.new<Work>(0), asks: std.sync.Channel.new<Work>(0),
         orders: std.sync.Mutex.new<Orders>(move known), offers: std.sync.Mutex.new<Vec<wire.Offer>>(move found),
         stopping: std.sync.Atomic.new<bool>(false), asking: std.sync.Atomic.new<u64>(0),
@@ -111,6 +121,10 @@ priv fn work(move setup: Setup, signals: std.sys.SignalWatcher)
         // The environment is read from a copy, because tasks run on several threads.
         for i in 0..LONG_WORKERS { tasks.push_linear(fork { provide { std.sys.Env.Snapshot } { work_on(crew, i, crew.work) } }) }
         for i in 0..SHORT_WORKERS { tasks.push_linear(fork { provide { std.sys.Env.Snapshot } { work_on(crew, i, crew.asks) } }) }
+        tasks.push_linear(fork { provide { std.sys.Env.Snapshot } { tend_browser(crew) } })
+        tasks.push_linear(fork { show_browsers(crew) })
+        tasks.push_linear(fork { serve_hands(crew) })
+        for _ in 0..BROWSER_WORKERS { tasks.push_linear(fork { serve_browser(crew) }) }
         tasks.push_linear(fork { send_events(crew) })
         tasks.push_linear(fork { provide { std.sys.Env.Snapshot } { report_load(crew) } })
         tasks.push_linear(fork { provide { std.sys.Env.Snapshot } { listen(crew) } })

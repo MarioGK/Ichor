@@ -8,6 +8,8 @@ Package {
         Dep { name: "pty", source: .Blood, allow_ffi: true }
         Dep { name: "vt", source: .Blood, caps: [.Env] }
         Dep { name: "wire" }
+        // Describes tools for models.
+        Dep { name: "kit", caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
     ]
     // For `std.os.Libc`, which `pty` reads and writes with.
     ffi: Ffi {}

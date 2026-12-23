@@ -4,6 +4,8 @@ namespace brain
 
 /// What a new thread is made of. Empty fields use the settings of the agent, the bot or Noe, in this order.
 pub struct NewThread {
+    /// Given when files are already waiting for it.
+    pub id: str = "",
     pub title: str = "",
     /// Only for a thread without a bot, project and parent. Otherwise it is theirs.
     pub workspace: str = "",
@@ -25,9 +27,7 @@ pub fn World.create_thread(mut w: World, n: NewThread) -> str needs { Change } {
     if w.threads.find(n.parent) is .Some(p) { workspace = p.workspace.clone() }
     if w.projects.find(n.project) is .Some(p) { workspace = p.workspace.clone() }
     if w.bots.find(n.bot) is .Some(b) { workspace = b.workspace.clone() }
-    let s = w.setting_in(workspace)
-    let provider = w.usual_provider(workspace)
-    let model = s.model.clone()
+    let (provider, model) = w.default_model(workspace)
     let effort = ""
     let host = ""
     if w.bots.find(n.bot) is .Some(b) {
@@ -50,7 +50,8 @@ pub fn World.create_thread(mut w: World, n: NewThread) -> str needs { Change } {
     if n.provider is .Some(p) { provider = p }
     if !n.model.is_empty() { model = n.model.clone() }
     if !n.effort.is_empty() { effort = n.effort.clone() }
-    let id = new_id("th")
+    effort = w.fit_effort(workspace, model_key(provider, model), effort)
+    let id = if n.id.is_empty() { new_id("th") } else { n.id.clone() }
     let at = now()
     w.threads.put(Thread {
         id: id.clone(), workspace, title: if n.title.is_empty() { "New thread" } else { n.title.clone() }, named: !n.title.is_empty(),
@@ -63,6 +64,7 @@ pub fn World.create_thread(mut w: World, n: NewThread) -> str needs { Change } {
 
 /// Says something in a thread. It starts a turn, or waits in the queue while one runs.
 pub fn World.say(mut w: World, thread: str, author: Author, from: str, text: str, files: Vec<str>) needs { Change } {
+    if w.room_say(thread, author, from, text, files) { return }
     let .Some(t) = w.threads.rows.get_cloned(thread) else { return }
     if t.turn.is_empty() {
         w.start_turn(thread, author, from, text, files)
@@ -90,6 +92,7 @@ pub fn World.start_turn(mut w: World, thread: str, author: Author, from: str, te
         x.updated = at
         if !x.named && x.title == "New thread" { x.title = short_title(text) }
     })
+    if !t.room.is_empty() { w.room_entry(t, turn) }
     w.touch("side")
     w.touch("turns:$thread")
     w.touch("head:$thread")
@@ -117,6 +120,7 @@ pub fn World.dispatch(mut w: World) needs { Change } {
     for id in waiting {
         let .Some(turn) = w.turns.rows.get_cloned(id) else { continue }
         if turn.state != .Queued || turn.not_before > at { continue }
+        if w.is_homeless(turn.thread) { w.move_thread(turn.thread) }
         let .Some(t) = w.threads.rows.get_cloned(turn.thread) else { continue }
         if w.bots.find(t.bot) is .Some(b) { if b.paused && t.agent.is_empty() { continue } }
         if !w.is_open(t.workspace) { continue }
@@ -163,24 +167,24 @@ priv fn World.send_turn(mut w: World, turn: Turn, t: Thread, host: str) needs { 
     let place = w.place_of(t, branch)
     let token = random_hex(24)
     let message = w.items.rows.get_cloned(turn.prompt) ?? Item { id: "" }
-    let images: Vec<wire.Attachment> = []
-    for f in message.files {
-        if w.files.find(f) is .Some(x) { images.push(wire.Attachment { name: x.name.clone(), mime: x.mime.clone(), data: x.data.clone() }) }
-    }
+    let (images, files) = w.files_for(message.files, host)
+    let recall = w.recall_for(t, turn, host, message)
     let commit = if place is .Bot { .. } { "${t.title}\n\nThread: ${t.id}\nTurn: ${turn.id}" } else { "" }
     let gate = w.goes_through(host, t.workspace, t.provider)
     let google = if gate && t.provider == .Antigravity { w.google_for(t.workspace) } else { Option<PoolAccount>.None }
     let (account, sign_in): (str, str) = match google { .Some(a) => (a.name.clone(), a.sign_in.clone()), .None => ("", "") }
     let _ = w.order(host, .Turn { turn: wire.Turn {
         id: turn.id.clone(), thread: t.id.clone(), place, provider: t.provider, model: t.model.clone(), effort: t.effort.clone(),
-        account: t.workspace.clone(), gate, sign_in, prompt: message.text.clone(), system: w.system_for(t), session: t.session.clone(), token: token.clone(),
-        secrets: w.secrets_for(t), images, commit,
+        account: t.workspace.clone(), gate, sign_in, prompt: "${recall.before}${message.text}", system: w.system_for(t),
+        session: recall.session.clone(), fork: recall.fork.clone(), mark: recall.mark.clone(), token: token.clone(),
+        secrets: w.secrets_for(t), images, files, commit, site: w.origin.clone(),
     } })
     let _ = w.turns.edit(turn.id, { mut x =>
         x.state = .Sent
         x.host = host.clone()
         x.token = sha256(token)
         x.account = account.clone()
+        x.epoch = t.epoch
     })
     let _ = w.threads.edit(t.id, { mut x =>
         x.host = host.clone()
@@ -254,7 +258,7 @@ pub fn World.on_turn_event(mut w: World, host: str, said: wire.Said) -> bool nee
                 x.state = .Running
                 x.started = now()
             })
-            if !session.is_empty() { let _ = w.threads.edit(t.thread, { mut x => x.session = session.clone() }) }
+            w.keep_session(turn, session, "")
             w.touch("head:${t.thread}")
         }
         .Partial { turn, item, kind, text } => {
@@ -277,10 +281,11 @@ pub fn World.on_turn_event(mut w: World, host: str, said: wire.Said) -> bool nee
             })
         }
         .Ended { turn, end } => {
-            if w.own_turn(host, turn).is_some() {
+            if w.own_turn(host, turn).is_some() && !(end.forgot && w.tell_again(turn)) {
+                w.keep_session(turn, end.session, end.mark)
                 w.end_turn(turn, wire.End {
                     input_tokens: bounded(end.input_tokens), cached_tokens: bounded(end.cached_tokens), output_tokens: bounded(end.output_tokens),
-                    context_tokens: bounded(end.context_tokens), context_limit: bounded(end.context_limit), retry_at: bounded(end.retry_at), ..end.clone()
+                    context_tokens: bounded(end.context_tokens), context_limit: bounded(end.context_limit), retry_at: bounded(end.retry_at), used: bounded_used(end.used), ..end.clone()
                 })
             }
         }
@@ -314,6 +319,7 @@ pub fn World.end_turn(mut w: World, id: str, end: wire.End) needs { Change } {
         x.input_tokens = end.input_tokens
         x.cached_tokens = end.cached_tokens
         x.output_tokens = end.output_tokens
+        x.used = end.used.clone()
         x.commit = end.commit.clone()
         x.files = end.files.clone()
         x.token = ""
@@ -340,11 +346,13 @@ pub fn World.end_turn(mut w: World, id: str, end: wire.End) needs { Change } {
         x.state = if state == .Failed { .Failed } else { .Idle }
         x.updated = at
         x.unread = true
-        if !end.session.is_empty() { x.session = end.session.clone() }
-        if end.context_tokens > 0 { x.context = end.context_tokens }
+        if end.context_tokens > 0 && x.epoch == turn.epoch { x.context = end.context_tokens }
         if end.context_limit > 0 { x.context_limit = end.context_limit }
         // Stopping also holds the queue, so that a person can change it first.
-        if state != .Stopped && !retry { next = take_waiting(mut x.queue) }
+        if !retry {
+            next = take_chosen(mut x)
+            if next is .None && state != .Stopped { next = take_waiting(mut x.queue) }
+        }
     })
     w.touch("side")
     w.touch("head:${turn.thread}")
@@ -377,7 +385,7 @@ priv fn take_waiting(mut queue: Vec<Waiting>) -> Option<Waiting> {
 }
 
 /// A turn that ran out of quota continues by itself when the quota is back.
-priv fn World.retry_later(mut w: World, thread: str, turn: str, at: u64) needs { Change } {
+pub fn World.retry_later(mut w: World, thread: str, turn: str, at: u64) needs { Change } {
     let .Some(old) = w.turns.rows.get_cloned(turn) else { return }
     let id = new_id("tu")
     w.turns.put(Turn {
@@ -388,6 +396,7 @@ priv fn World.retry_later(mut w: World, thread: str, turn: str, at: u64) needs {
         x.turn = id.clone()
         x.state = .Queued
     })
+    if w.threads.rows.get_cloned(thread) is .Some(t) { if !t.room.is_empty() { w.room_entry(t, id) } }
     w.touch("head:$thread")
 }
 
@@ -417,10 +426,11 @@ pub fn World.on_hello(mut w: World, host: str, hello: wire.Hello) needs { Change
     w.touch("side")
     w.touch("fleet")
     w.touch("accounts")
+    w.touch_models()
     w.dispatch()
 }
 
-priv fn World.has_order(w: World, host: str, turn: str) -> bool {
+pub fn World.has_order(w: World, host: str, turn: str) -> bool {
     let .Some(list) = w.orders.get_view(host) else { return false }
     for i in 0..list.len() { if list[i].body is .Turn { turn: t } { if t.id == turn { return true } } }
     false

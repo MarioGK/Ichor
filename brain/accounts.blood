@@ -33,12 +33,17 @@ pub fn World.offers_on(w: World, h: Host, workspace: str) -> Vec<wire.Offer> {
     let own = w.may_use_servers(workspace)
     for o in h.offers {
         if h.gate && w.pool_offer(workspace, o.provider) is .Some(p) {
-            let models = p.models.clone()
+            let ids = p.models.clone()
             // OpenCode has the services of both. The others use one account at a time.
-            if models.is_empty() || (own && o.provider == .OpenCode) { for m in o.models { if !models.contains(m) { models.push(m.clone()) } } }
-            out.push(wire.Offer { provider: o.provider, version: o.version.clone(), signed_in: true, models })
+            if ids.is_empty() || (own && o.provider == .OpenCode) { for m in o.models { if !ids.contains(m) { ids.push(m.clone()) } } }
+            // The program on the server knows more about the models than the account does. An empty id says nothing.
+            let known: Map<str, u64> = Map.new()
+            for i in 0..o.details.len() { known.insert(o.details[i].id.clone(), i) }
+            let details: Vec<wire.Model> = []
+            for id in ids { details.push(match known.lookup(id) { .Some(i) => o.details[i].clone(), .None => wire.Model { id: "" } }) }
+            out.push(wire.Offer { provider: o.provider, version: o.version.clone(), signed_in: true, models: ids, forks: o.forks, details })
         } else if own { out.push(o.clone()) }
-        else { out.push(wire.Offer { provider: o.provider, version: o.version.clone() }) }
+        else { out.push(wire.Offer { provider: o.provider, version: o.version.clone(), forks: o.forks }) }
     }
     out
 }
@@ -54,17 +59,29 @@ pub fn World.has_provider(w: World, workspace: str, provider: wire.Provider) -> 
     false
 }
 
-/// The provider of the preferences, or the first one that works while nobody has chosen a model.
-pub fn World.usual_provider(w: World, workspace: str) -> wire.Provider {
-    let s = w.setting_in(workspace)
-    if !s.model.is_empty() || w.has_provider(workspace, s.provider) { return s.provider }
-    for p in all_providers() { if w.has_provider(workspace, p) { return p } }
-    s.provider
-}
-
 /// Whether turns of this provider use the accounts in Noe on this server.
 pub fn World.goes_through(w: World, host: str, workspace: str, provider: wire.Provider) -> bool {
     match w.hosts.find(host) { .Some(h) => h.gate && w.pool_offer(workspace, provider).is_some(), .None => false }
+}
+
+/// What a model needs that is asked outside of a turn, such as one for a title. Its pass ends after ten minutes.
+pub fn World.pass_for(mut w: World, host: str, workspace: str, provider: wire.Provider) -> Option<(bool, str, str)> needs { std.sys.Clock, std.sys.Random } {
+    if !w.goes_through(host, workspace, provider) { return .Some((false, "", "")) }
+    let at = now()
+    if provider == .Antigravity { return .Some((true, "", w.google_for(workspace)?.sign_in.clone())) }
+    let old: Vec<str> = []
+    w.passes.for_each({ key, p => if p.1 < at { old.push(key.clone()) } })
+    for key in old { let _ = w.passes.remove(key) }
+    let token = random_hex(24)
+    w.passes.insert(sha256(token), (workspace.clone(), at + 600_000))
+    .Some((true, token, ""))
+}
+
+/// The workspace whose accounts a token may use: that of a running turn, or of a pass.
+pub fn World.pool_guest(w: World, token: str) -> Option<str> needs { std.sys.Clock } {
+    if w.caller(token) is .Some(by) { return .Some(by.thread.workspace.clone()) }
+    let p = w.passes.get_cloned(sha256(token))?
+    if p.1 < now() { .None } else { .Some(p.0.clone()) }
 }
 
 /// The account of Antigravity for the next turn: the first one with quota.
@@ -190,6 +207,7 @@ priv fn World.keep_offers(mut w: World, workspace: str) needs { Change } {
     }
     if offers != w.workspace_doc(workspace).offers { w.edit_workspace(workspace, { mut x => x.offers = offers.clone() }) }
     w.touch("accounts")
+    w.touch_models()
     w.ask_models(workspace)
     w.dispatch()
 }
@@ -233,6 +251,7 @@ pub fn World.accounts_answer(mut w: World, part: str, answer: Answer) needs { Ch
     for o in mut offers { if o.provider == provider { o.models = list.clone() } }
     w.edit_workspace(workspace, { mut x => x.offers = offers.clone() })
     w.touch("accounts")
+    w.touch_models()
 }
 
 /// Once a second: models that no server could tell before.
@@ -367,7 +386,7 @@ pub fn World.draw_accounts(w: World, workspace: str) -> http.SafeHtml needs { st
     kit.elem(mut h, "p", [("class", "grow muted")], if workspace.is_empty() { "A server can also be signed in itself, or bring a key. This workspace uses that for a provider without an account here." }
         else if own { "This workspace may also use what the servers are signed in to themselves." } else { "This workspace uses only the accounts above. What the servers are signed in to themselves belongs to ${w.workspace_name("")}." })
     if !workspace.is_empty() { kit.button(mut h, "accounts.own", if own { "Do not use them" } else { "Allow them here" }, "", .Plain, .Post("/settings/accounts/own")) }
-    kit.button(mut h, "accounts.servers", "Servers", "server", .Ghost, .Go("/fleet"))
+    kit.button(mut h, "accounts.servers", "Servers", "server", .Ghost, .Go("/settings/servers"))
     kit.end(mut h)
     kit.end(mut h)
     kit.end(mut h)
@@ -386,12 +405,18 @@ priv fn World.draw_account(w: World, mut h: http.HtmlBuf, workspace: str, a: Poo
     kit.dot(mut h, tone, word)
     kit.div(mut h, "grow who")
     kit.elem(mut h, "span", [], a.email)
-    kit.elem(mut h, "span", [("class", "muted small")], if a.quota.is_empty() { word } else { "$word. ${a.quota}" })
+    kit.elem(mut h, "span", [("class", "muted small")], if a.limits.is_empty() { word } else { "$word. ${limit_words(a.limits)}" })
     kit.end(mut h)
     kit.button(mut h, "accounts.switch", if a.off { "Switch on" } else { "Switch off" }, "", .Ghost, .Post("/settings/accounts/switch$query"))
     kit.button(mut h, "accounts.again", "Sign in again", "", if a.broken.is_empty() { .Ghost } else { .Plain }, .Post("/settings/accounts/start/${name_of(a.provider)}$query"))
     kit.button(mut h, "accounts.remove", "Remove", "trash", .Icon, .Sure { url: "/settings/accounts/remove$query", question: "Remove ${a.email}? Threads use another account, or wait." })
     kit.end(mut h)
+}
+
+priv fn limit_words(limits: Vec<wire.Quota>) -> str {
+    let out: Vec<str> = []
+    for q in limits { out.push("${q.name}: ${100 - q.used}% left") }
+    std.text.join(out, ", ")
 }
 
 /// The sign-in that somebody has begun. Only they see it.
@@ -452,6 +477,7 @@ pub fn World.accounts_act(mut w: World, q: Req) -> Reply needs { Change } {
             if id.is_empty() { return .Missing }
             w.edit_workspace(id, { mut x => x.own = !x.own })
             w.touch("accounts")
+            w.touch_models()
             w.dispatch()
             return .Done
         }

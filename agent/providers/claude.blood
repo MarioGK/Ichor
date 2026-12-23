@@ -11,12 +11,20 @@ fn Live.claude_command(mut l: Live, job: Job) -> std.sys.Command {
     cmd.args = ["-p", "--output-format", "stream-json", "--input-format", "stream-json", "--include-partial-messages", "--verbose", "--dangerously-skip-permissions", "--strict-mcp-config"]
     if t.model != "" { cmd.args.push("--model"); cmd.args.push(t.model.clone()) }
     if t.session != "" { cmd.args.push("--resume"); cmd.args.push(t.session.clone()) }
+    if l.source != "" {
+        cmd.args.push("--resume")
+        cmd.args.push(l.source.clone())
+        cmd.args.push("--fork-session")
+        if t.mark != "" { cmd.args.push("--resume-session-at"); cmd.args.push(t.mark.clone()) }
+    }
     if t.effort != "" { cmd.args.push("--effort"); cmd.args.push(t.effort.clone()) }
     if t.system != "" { cmd.args.push("--append-system-prompt"); cmd.args.push(t.system.clone()) }
     if job.tools.len() > 0 {
         cmd.args.push("--mcp-config")
         cmd.args.push("{\"mcpServers\":{\"noe\":{\"command\":${quoted(job.tools[0])},\"args\":${tool_args(job)}}}}")
     }
+    // The result of a resumed conversation counts all of it. This tells what it had used before, without a model.
+    if t.session != "" { l.send("{\"type\":\"control_request\",\"request_id\":\"noe-usage\",\"request\":{\"subtype\":\"get_usage\",\"skip_behaviors\":true}}") }
     let prompt = t.prompt.clone()
     for i in 0..job.images.len() { prompt.push("\nRead the attached image at ${job.images[i]}") }
     l.claude_message(quoted(prompt))
@@ -37,13 +45,39 @@ fn claude_patch(v: std.json.Value) -> str {
     patch
 }
 
+/// The file with a conversation. Claude Code only looks for a name in the folder where it runs, and a fork can run in
+/// another one, so it gets the path.
+fn claude_file(job: Job) -> str needs { std.sys.Fs } {
+    let home = ""
+    let dir = ""
+    for e in job.env {
+        if e.starts_with("HOME=") { home = e[5..e.len()].clone() }
+        if e.starts_with("CLAUDE_CONFIG_DIR=") { dir = e[18..e.len()].clone() }
+    }
+    if dir == "" { dir = "$home/.claude" }
+    for p in std.sys.Fs.list("$dir/projects") ?? [] {
+        let file = "$dir/projects/${p.name}/${job.turn.fork}.jsonl"
+        if has(file) { return file }
+    }
+    ""
+}
+
 fn Live.claude_event(mut l: Live, v: std.json.Value) needs { Report, std.sys.Clock } {
-    l.started(word(v, "session_id"))
     let ty = word(v, "type")
+    // Without the old conversation it answers with a result that has the id of a session which never was.
+    if ty == "result" && word(v, "subtype") != "success" {
+        let why = std.text.ascii_lower_str(v.encode())
+        if why.contains("no conversation found with session") || why.contains("no message found with message") { l.forgot(); return }
+    }
+    l.started(word(v, "session_id"))
+    // Entries of a helper are not in the conversation itself.
+    if (ty == "assistant" || ty == "user") && word(v, "parent_tool_use_id") == "" && word(v, "uuid") != "" { l.end.mark = word(v, "uuid") }
     if ty == "system" { l.ready = true }
+    if ty == "control_response" && word(v, "response.request_id") == "noe-usage" { l.claude_before(field(v, "response.response.session.model_usage")) }
     if ty == "stream_event" {
         let e = field(v, "event")
         if word(e, "type") == "message_start" { l.sequence += 1; l.block = 0 }
+        l.claude_request(e, field(v, "parent_tool_use_id").is_null())
         if word(e, "type") == "content_block_delta" {
             let id = "c${l.sequence}-${count(e, "index")}"
             l.partial(id, .Text, word(e, "delta.text"))
@@ -73,7 +107,8 @@ fn Live.claude_event(mut l: Live, v: std.json.Value) needs { Report, std.sys.Clo
                 _ => (),
             }
         }
-        if ty == "assistant" {
+        // The memory of a helper that the model started is not the one of this conversation.
+        if ty == "assistant" && field(v, "parent_tool_use_id").is_null() {
             let u = field(v, "message.usage")
             l.end.context_tokens = count(u, "input_tokens") + count(u, "cache_creation_input_tokens") + count(u, "cache_read_input_tokens") + count(u, "output_tokens")
         }
@@ -83,13 +118,7 @@ fn Live.claude_event(mut l: Live, v: std.json.Value) needs { Report, std.sys.Clo
         l.problem("quota")
     }
     if ty == "result" {
-        let usage = field(v, "usage")
-        l.end.input_tokens = count(usage, "input_tokens") + count(usage, "cache_creation_input_tokens")
-        l.end.cached_tokens = count(usage, "cache_read_input_tokens")
-        l.end.output_tokens = count(usage, "output_tokens")
-        if field(v, "modelUsage") is .Object { keys, values } {
-            for i in 0..keys.len() { l.end.context_limit = count(values[i], "contextWindow") }
-        }
+        l.claude_total(v)
         if word(v, "subtype") == "success" && !(field(v, "is_error").as_bool() ?? false) { l.finish() }
         else { l.problem(v.encode()) }
     }

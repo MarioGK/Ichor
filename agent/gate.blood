@@ -87,27 +87,21 @@ priv fn write_google(folder: str, text: str) needs { std.sys.Process, std.sys.Fs
     write_file(file, google_file(sign_in))?
 }
 
-/// Prepares the folder of Antigravity for a turn. Returns it, or nothing when the turn uses the sign-in of this server. A
-/// conversation cannot move between the two, so it then begins again and the person reads why.
-pub fn gate_google(setup: Setup, mut turn: wire.Turn) -> str needs { Report, std.sys.Process, std.sys.Fs } fails { Refused } {
-    if turn.provider != .Antigravity { return "" }
+/// Writes the account into the folder of Antigravity for this thread, and returns the folder. Empty when the turn uses the
+/// sign-in of this server. A conversation that is not in the folder is unknown to `agy`, for example because the account is
+/// new. Then the brain tells it again, as for every provider that forgot one.
+pub fn gate_google(setup: Setup, turn: wire.Turn) -> str needs { std.sys.Process, std.sys.Fs } fails { Refused } {
+    if turn.provider != .Antigravity || !turn.gate { return "" }
     check_id(turn.thread)?
     let folder = google_folder(setup, turn.thread)
-    let knows = has("$folder/antigravity-cli/conversations")
-    if turn.gate != knows && !turn.session.is_empty() {
-        turn.session = ""
-        Report.say(.Item { turn: turn.id.clone(), item: wire.Item { id: "account", kind: .Notice, text: "This conversation uses another sign-in now, so Antigravity starts with a fresh memory." } })
-    }
-    if !turn.gate {
-        // From here on the conversation is in the home folder again. Otherwise it would begin again in every turn.
-        if knows { let _ = try std.sys.Fs.remove_tree(folder) }
-        return ""
-    }
     write_google(folder, turn.sign_in)?
     folder
 }
 
 pub fn end_google(folder: str) needs { std.sys.Fs } { if !folder.is_empty() { let _ = try std.sys.Fs.remove("$folder/$GOOGLE_FILE") } }
+
+/// The folder of a question outside of a turn. Nobody goes on with it.
+pub fn drop_google(folder: str) needs { std.sys.Fs } { if !folder.is_empty() { let _ = try std.sys.Fs.remove_tree(folder) } }
 
 /// Runs at start: sign-ins of turns that ended with the last run of the agent.
 pub fn forget_google(setup: Setup) needs { std.sys.Fs } {

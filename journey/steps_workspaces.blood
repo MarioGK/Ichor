@@ -37,7 +37,8 @@ pub fn workspaces_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fa
     b.gone("Old harbor")?
     b.click_for("palette.open", .Text("Find or open"))?
     b.fill("palette.search", "harbor")?
-    b.wait_for("no match", "!document.querySelector('#matches').children.length")?
+    b.see("Search all messages", "#matches")?
+    b.gone("Old harbor", "#matches")?
     b.click_for("palette.close", .Gone("Find or open"))?
     b.fill("project.name", "Lamp room")?
     b.fill("project.url", w.folder)?
@@ -105,7 +106,7 @@ priv fn accounts_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fau
     b.see("This workspace uses only the accounts above.")?
     b.click_for("accounts.own", .Text("Do not use them"))?
     b.click_for("accounts.own", .Text("Allow them here"))?
-    b.click_for("accounts.servers", .Page("/fleet"))?
+    b.click_for("accounts.servers", .Page("/settings/servers"))?
     b.open("${w.origin}/settings")?
     b.click_for("settings.workspaces", .Page("/settings/workspaces"))?
     b.click_for("settings.accounts", .Page("/settings/accounts"))?

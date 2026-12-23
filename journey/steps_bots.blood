@@ -37,8 +37,8 @@ priv fn no_bots(mut b: Browser) needs { Drive } fails { Fault } {
     b.look("bots-new")?
     b.click_for("new-bot.close", .Gone("Create bot"))?
 
-    b.step("The side list opens the form, and a bot needs a name")?
-    b.click_for("side.new-bot", .Text("Create bot"))?
+    b.step("A bot needs a name")?
+    b.click_for("bots.new", .Text("Create bot"))?
     b.fill("bot-new.name", " ")?
     b.fill("bot-new.purpose", PURPOSE)?
     b.click_for("bot-new.save", .Text("Name is needed."))?
@@ -335,21 +335,21 @@ priv fn archive_bot(mut b: Browser) needs { Drive } fails { Fault } {
 
 /// Uses a control that opens a page, and waits until that page is there. It can be the same page once more.
 priv fn go(mut b: Browser, control: str, text: str = "") needs { Drive } fails { Fault } {
-    b.wait_for("the page takes a mark", "window.left = true")?
+    b.wait_for("the page takes a mark", "document.querySelector('#main').left = true")?
     b.pick(control, text, .Any)?
     arrive(mut b, control)?
 }
 
 /// Like `go`, for a control that asks first. The answer is yes.
 priv fn go_and_answer(mut b: Browser, control: str) needs { Drive } fails { Fault } {
-    b.wait_for("the page takes a mark", "window.left = true")?
+    b.wait_for("the page takes a mark", "document.querySelector('#main').left = true")?
     b.click_and_answer(control, true, .Any)?
     arrive(mut b, control)?
 }
 
-/// A new page does not have the mark of the one before.
+/// A new page has a new main part, without the mark of the one before.
 priv fn arrive(mut b: Browser, control: str) needs { Drive } fails { Fault } {
-    b.wait_for("$control opens a page", "!window.left && document.readyState === 'complete'")?
+    b.wait_for("$control opens a page", "document.readyState === 'complete' && document.querySelector('#main') && !document.querySelector('#main').left")?
 }
 
 /// Like `go`, for a control that is only there after a model did something.
