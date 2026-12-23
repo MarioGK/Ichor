@@ -202,12 +202,13 @@ pub fn World.undo_plan(mut w: World, e: TaskEvent, by: str) -> bool needs { Chan
 }
 
 /// Moves a task before or after its neighbour.
-pub fn World.move_task(mut w: World, t: Task, up: bool) -> bool needs { Change } {
+pub fn World.move_task(mut w: World, t: Task, up: bool, by: str) -> bool needs { Change } {
     let open: Vec<Task> = []
     for x in w.tasks_of(t.mission) { if x.state != .Dropped { open.push(x.clone()) } }
     let .Some(at) = open.find_index({ x => x.id == t.id }) else { return false }
     if (up && at == 0) || (!up && at + 1 >= open.len()) { return false }
     let other = open[if up { at - 1 } else { at + 1 }].clone()
+    w.revise(t.mission, t.id, by, "Moved task ${t.n} ${if up { "earlier" } else { "later" }}.")
     let _ = w.tasks.edit(t.id, { mut x => x.place = other.place })
     let _ = w.tasks.edit(other.id, { mut x => x.place = t.place })
     w.touch_mission(t.mission)

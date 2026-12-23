@@ -2,9 +2,9 @@
 /// decides every position, so the browser only shows it.
 namespace brain
 
-priv const CARD_W: i64 = 232
-priv const CARD_H: i64 = 92
-priv const GAP_X: i64 = 60
+priv const CARD_W: i64 = 216
+priv const CARD_H: i64 = 104
+priv const GAP_X: i64 = 44
 priv const GAP_Y: i64 = 18
 /// A line that passes a column gets a little room of its own, so that it does not run through cards.
 priv const LANE_H: i64 = 10
@@ -37,7 +37,7 @@ pub fn World.draw_map(w: World, m: Mission) -> http.SafeHtml needs { std.sys.Clo
         height = std.num.max(height, s.y + s.tall())
     }
     kit.open(mut h, "div", [("class", "map"), ("style", "width:${width}px;height:${height}px")])
-    h.raw("<svg class=\"map-lines\" width=\"$width\" height=\"$height\" viewBox=\"0 0 $width $height\" aria-hidden=\"true\">")
+    h.raw("<svg class=\"map-lines\" style=\"width:${width}px;height:${height}px\" viewBox=\"0 0 $width $height\" aria-hidden=\"true\">")
     // The longest chain is drawn last, so that it lies on top.
     for top in [false, true] {
         for s in spots {
@@ -47,7 +47,7 @@ pub fn World.draw_map(w: World, m: Mission) -> http.SafeHtml needs { std.sys.Clo
                 if bright != top { continue }
                 let done = tasks[a.task].state == .Done
                 let class = if bright { "line long" } else { "line" }
-                let x1 = if a.card { x_of(a.col) + CARD_W } else { x_of(a.col) + CARD_W }
+                let x1 = x_of(a.col) + CARD_W
                 let x2 = x_of(s.col)
                 let bend = (x2 - x1) / 2
                 if !a.card { h.raw("<path class=\"$class${if done { " done" } else { "" }}\" d=\"M${x_of(a.col)} ${a.middle()}H$x1\"/>") }
@@ -77,6 +77,7 @@ pub fn World.draw_map(w: World, m: Mission) -> http.SafeHtml needs { std.sys.Clo
         kit.close(mut h, "a")
     }
     kit.end(mut h)
+    if long.len() > 1 && long.len() < tasks.len() { kit.say(mut h, "muted small map-hint", "The bright line is the chain that takes longest.") }
     kit.end(mut h)
     h.finish()
 }

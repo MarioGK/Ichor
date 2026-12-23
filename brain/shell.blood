@@ -57,7 +57,7 @@ pub fn word_of(t: Thread) -> str {
 pub fn World.newest(w: World, bot: str, agent: str, project: str, limit: u64) -> Vec<Thread> {
     let found: Vec<Thread> = []
     w.threads.rows.for_each({ _, t =>
-        if !t.settled && t.task.is_empty() && t.bot == bot && t.agent == agent && (project == "*" || t.project == project) { found.push(t.clone()) }
+        if !t.settled && t.task.is_empty() && t.folder.is_empty() && t.bot == bot && t.agent == agent && (project == "*" || t.project == project) { found.push(t.clone()) }
     })
     found.sort_by({ a, b => if b.updated > a.updated { .Greater } else if b.updated < a.updated { .Less } else { .Equal } })
     found.truncate(limit)

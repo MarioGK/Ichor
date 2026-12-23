@@ -98,7 +98,7 @@ priv fn World.missions_page(w: World, q: Req) -> Page needs { std.sys.Clock } {
     select(mut h, "missions.project", "project", "Project", places, "")
     let models = w.models()
     select(mut h, "missions.model", "model", "Model", models, "")
-    if models.len() > 0 { models[0] = ("", "Checked by another model") }
+    if models.len() > 0 { models[0] = ("", "Other model checks") }
     select(mut h, "missions.checker", "checker", "Checked by", models, "")
     h.raw("<span class=\"grow\"></span>")
     kit.button(mut h, "missions.start", "Start", "send", .Main, .Submit)
@@ -151,7 +151,7 @@ priv fn World.draw_mission_group(w: World, mut h: http.HtmlBuf, title: str, list
         kit.elem(mut h, "b", [], m.title)
         let line = s.1.clone()
         if c.all > 0 { line = "$line, ${c.done} of ${c.all} done" }
-        for t in tasks { if t.state == .NeedsYou { line = "$line. ${short(w.ask_line(t), 120)}"; break } }
+        if s.0 == .Ask { for t in tasks { if t.state == .NeedsYou { line = "$line. ${short(w.ask_line(t), 120)}"; break } } }
         if !m.problem.is_empty() { line = "$line. ${m.problem}" }
         kit.say(mut h, "muted small cut", line)
         kit.end(mut h)
@@ -439,7 +439,7 @@ priv fn World.draw_timeline(w: World, m: Mission) -> http.SafeHtml needs { std.s
     h.raw("<ol class=\"events\">")
     for e in events {
         kit.open(mut h, "li", [("class", "event ${e.kind}")])
-        kit.elem(mut h, "time", [("class", "num")], "+${kit.duration(if e.at > from { e.at - from } else { 0 })}")
+        kit.elem(mut h, "time", [("class", "num")], if e.at < from + 1000 { "Start" } else { "+${kit.duration(e.at - from)}" })
         kit.div(mut h, "grow")
         if w.tasks.find(e.task) is .Some(t) { kit.elem(mut h, "a", [("class", "of"), ("href", "/m/${m.id}/timeline/${t.id}"), ("data-c", "mission.event")], "${t.n}. ${t.title}") }
         kit.elem(mut h, "p", [], e.text)
@@ -755,8 +755,7 @@ priv fn World.task_act(mut w: World, m: Mission, q: Req) -> Reply needs { Change
         }
         "up" | "down" => {
             let up = q.at(4) == "up"
-            w.revise(m.id, t.id, q.user, "Moved task ${t.n} ${if up { "earlier" } else { "later" }}.")
-            if !w.move_task(t, up) { return .Say(if up { "It is the first task already." } else { "It is the last task already." }) }
+            if !w.move_task(t, up, q.user) { return .Say(if up { "It is the first task already." } else { "It is the last task already." }) }
         }
         "again" => {
             w.revise(m.id, t.id, q.user, if t.state == .Dropped { "Brought task ${t.n} back, \"${t.title}\"." } else { "Started task ${t.n} again, \"${t.title}\"." })

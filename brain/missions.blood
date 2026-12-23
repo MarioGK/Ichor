@@ -29,7 +29,7 @@ pub fn World.start_mission(mut w: World, user: str, n: NewMission) -> str needs 
     let title = short_title(n.goal)
     let lead = NewThread { title: title.clone(), bot: n.bot.clone(), project: n.project.clone() }
     // Without a project the lead and its workers share one folder.
-    if n.bot.is_empty() && n.project.is_empty() { lead.folder = id.clone() }
+    if n.bot.is_empty() { lead.folder = id.clone() }
     if split_model(n.model) is .Some(m) {
         lead.provider = .Some(m.0)
         lead.model = m.1.clone()
