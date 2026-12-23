@@ -5,6 +5,8 @@ namespace brain
 /// A request of somebody who is signed in.
 pub struct Req {
     pub user: str,
+    /// The workspace that this browser looks at. Lists show only what belongs to it, and new things get it.
+    pub workspace: str = "",
     pub path: Vec<str>,
     pub query: Vec<(str, str)>,
     /// The fields of the form.

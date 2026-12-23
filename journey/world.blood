@@ -378,7 +378,10 @@ priv fn World.sign_in(mut w: World) needs { Drive } fails { Fault } {
         if provider == .Claude && !w.claude_env.is_empty() { continue }
         let text = std.sys.Fs.read_text(from) catch { _ => continue }
         if !lasts(text, brain.now() + 30 * 60 * 1000) { continue }
-        for role in ["bots", "workers"] {
+        // Only the worker gets a copy of the others. The steps that start a sign-in use the bot server, and Codex ends the old sign-in for
+        // every copy of it when a new one starts.
+        let roles: Vec<str> = if provider == .Claude { ["bots", "workers"] } else { ["workers"] }
+        for role in roles {
             let path = "$role/$to"
             make_folder(std.path.parent("${w.folder}/$path") ?? w.folder)?
             w.write(path, without_refresh(text))?

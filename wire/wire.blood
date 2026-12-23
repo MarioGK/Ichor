@@ -40,7 +40,7 @@ pub enum Place {
     /// An empty folder.
     Scratch { thread: str },
     /// No folder: the sign-in of a provider, only for `Do.Terminal`.
-    Login { provider: Provider },
+    Login { provider: Provider, account: str = "" },
 }
 
 @derive(std.Json)
@@ -51,6 +51,8 @@ pub struct Turn {
     pub provider: Provider,
     pub model: str,
     pub effort: str = "",
+    /// Whose sign-ins it uses: the id of a workspace. Empty uses the home folder of the agent.
+    pub account: str = "",
     pub prompt: str,
     /// Added to the instructions of the provider.
     pub system: str = "",

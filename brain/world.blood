@@ -23,6 +23,7 @@ pub struct World {
     pub playbooks: store.Table<Playbook>,
     pub reviews: store.Table<Review>,
     pub settings: store.Table<Settings>,
+    pub workspaces: store.Table<Workspace>,
 
     /// Item ids of each thread, in order.
     pub by_thread: Map<str, Vec<str>>,
@@ -65,9 +66,9 @@ pub struct Answer { pub text: str = "", pub error: str = "", pub at: u64 = 0 }
 /// What a function needs that changes something.
 pub bundle Change = { store.Db, std.sys.Clock, std.sys.Random }
 
-pub const COLLECTIONS: [str; 19] = [
+pub const COLLECTIONS: [str; 20] = [
     "users", "sessions", "hosts", "projects", "bots", "agents", "threads", "turns", "items", "files", "asks", "secrets",
-    "routines", "missions", "tasks", "task_events", "playbooks", "reviews", "settings",
+    "routines", "missions", "tasks", "task_events", "playbooks", "reviews", "settings", "workspaces",
 ]
 
 pub fn World.load() -> World needs { store.Db, std.sys.Stdio } fails { store.DbError } {
@@ -76,7 +77,7 @@ pub fn World.load() -> World needs { store.Db, std.sys.Stdio } fails { store.DbE
         bots: store.Table.load()?, agents: store.Table.load()?, threads: store.Table.load()?, turns: store.Table.load()?,
         items: store.Table.load()?, files: store.Table.load()?, asks: store.Table.load()?, secrets: store.Table.load()?,
         routines: store.Table.load()?, missions: store.Table.load()?, tasks: store.Table.load()?,
-        task_events: store.Table.load()?, playbooks: store.Table.load()?, reviews: store.Table.load()?, settings: store.Table.load()?,
+        task_events: store.Table.load()?, playbooks: store.Table.load()?, reviews: store.Table.load()?, settings: store.Table.load()?, workspaces: store.Table.load()?,
         by_thread: Map.new(), partial: Map.new(), dirty: Set.new(), orders: Map.new(), terminals: Map.new(), looks: Map.new(), seen: Map.new(),
         values: Map.new(), masks: [], zones: Map.new(),
         loads: Map.new(), heard: Map.new(),

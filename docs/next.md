@@ -1,0 +1,38 @@
+# What comes next
+
+Decided by the owner on 2026-12-23. Twelve parts are built at the same time. This page says what each part is, and the rules that let them fit together. What Orca and T3 Code have beyond this is in [feature-gaps.md](feature-gaps.md). Pull requests inside Noe and undo per turn come later.
+
+## The parts
+
+| Part | What you get |
+|---|---|
+| 1. Navigation | A clean menu: Questions on top, then bots, projects and threads, and one Settings entry at the bottom. Servers, routines, memory reviews, secrets, models, tools and the rest are pages of Settings. Missions live in a tab of the right panel. Pages change without a flash |
+| 2. Workspaces | Separate places, each with its own accounts, projects, bots, threads, secrets, tools and models. A switcher on top of the menu. Settings, Accounts lists every provider on every server with its sign-in |
+| 3. Models | Settings, Models lists every model of every provider. Switch them on or off and mark favorites. All menus show favorites first and leave out what is off |
+| 4. Tools and skills | MCP servers and skills are kept by the brain once and reach every thread on every worker, for each workspace, with exceptions for a bot or a project |
+| 5. Browser | Agents open pages, click, type, read and take pictures. You see the browser in the right panel, and open an app that runs on a worker |
+| 6. Events | A bot or routine starts on a GitHub event or any webhook. Missions wait for checks, reviews and webhooks. A check before a run starts no model when there is nothing to do. Quiet runs |
+| 7. Rooms | A thread with several bots and you. `@bot` calls a bot into any thread |
+| 8. Notifications | Push with Noe closed, with a choice for each bot, and one feed of what finished, failed or needs you |
+| 9. Threads | Edit an earlier message and go on from there, fork from any message with its memory, change and reorder waiting messages |
+| 10. Search and cost | Search in every message with filters. Tokens and cost for each thread, bot, mission and model |
+| 11. Files | Attach any file, large pastes become files. Previews of Markdown, HTML, images, PDF and CSV. Upload, download, rename, move and delete |
+| 12. Promises | What prompts and pages promise and the code does not do yet: `routines/` and `missions/` in the repository of a bot, reading a whole thread, steering OpenCode, limits of the memory index, the work journal, disk protection, keys that become secrets |
+
+## Rules for all parts
+
+**Workspaces.** `Project`, `Bot`, `Thread`, `Secret`, `Routine`, `Mission` and `Playbook` have `workspace`. Empty is the first workspace. `Req.workspace` is the one the browser looks at. A new kind of document gets the field too. New things take it from their bot, project or thread, and from `q.workspace` when they have none. Lists filter by it. Part 2 adds that to what exists; every other part does it for what it adds. `wire.Turn.account` and `wire.Place.Login.account` say whose sign-ins the agent uses.
+
+**Settings.** A feature with settings has a page `/settings/<name>` and one line in `settings_tabs` in `brain/settings.blood`. Do not add entries to the menu. Part 1 owns `brain/shell.blood`, `web/noe.css` and the look of Settings.
+
+**Right panel.** Its tabs are Missions, Changes, Files, Terminal and Browser. Part 1 owns the frame in `World.work_panel`. Others add one tab with one function that draws it.
+
+**Tools of Noe for models** join in `World.tools_for` and `World.use_tool`, tools that need the machine in `agent/tools.blood`.
+
+**Where code goes.** New features live in new files: `brain/<feature>.blood`, `web/<feature>.css`, `journey/steps_<feature>.blood`. Shared files such as `features.blood`, `hooks.blood`, `tools.blood`, `model.blood`, `wire.blood` and `package.blood` get only the few lines that join a feature. Give private helpers and constants names with the feature in them: a package is one namespace, so two helpers named `row` collide.
+
+**Old data stays readable.** The live database is in use. New fields need a default. Never rename or remove a stored field.
+
+**The journey.** Every control has `data-c` and a step that uses it and waits for its effect. A new feature adds a part: a file with one function, and one line in `PARTS` and `live` in `journey/steps.blood`. A part makes everything it needs. Never start the sign-in of a provider in a step with a copied sign-in: that ends the real one.
+
+**Speed.** A page answers in under 50 ms on the brain. Nothing slow runs while the world is locked.

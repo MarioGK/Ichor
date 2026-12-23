@@ -8,7 +8,14 @@ pub struct User { pub id: str, pub email: str = "", pub name: str = "", pub owne
 /// A signed-in browser. The id is the SHA-256 of the cookie, so a copy of the database cannot sign in.
 @derive(std.Json, store.Doc)
 @store.Doc(name: "sessions")
-pub struct Session { pub id: str, pub user: str = "", pub until: u64 = 0 }
+/// `workspace` is the one that this browser looks at.
+pub struct Session { pub id: str, pub user: str = "", pub until: u64 = 0, pub workspace: str = "" }
+
+/// A separate place with its own accounts, projects, bots, threads, secrets, tools and models. The first one has the empty
+/// id in every other document, so nothing had to move when workspaces came.
+@derive(std.Json, store.Doc)
+@store.Doc(name: "workspaces")
+pub struct Workspace { pub id: str, pub name: str = "", pub created: u64 = 0, pub archived: bool = false }
 
 /// A machine that runs an agent.
 @derive(std.Json, store.Doc)
@@ -34,6 +41,8 @@ pub struct Host {
 @store.Doc(name: "projects")
 pub struct Project {
     pub id: str,
+    /// The workspace it belongs to. Empty is the first one.
+    pub workspace: str = "",
     pub name: str = "",
     /// Address that Git can clone.
     pub url: str = "",
@@ -49,6 +58,8 @@ pub struct Project {
 @store.Doc(name: "bots")
 pub struct Bot {
     pub id: str,
+    /// The workspace it belongs to. Empty is the first one.
+    pub workspace: str = "",
     pub name: str = "",
     pub purpose: str = "",
     pub provider: wire.Provider = wire.Provider.Claude,
@@ -98,6 +109,8 @@ pub enum Hush { No, Stopped, Asked }
 @store.Doc(name: "threads")
 pub struct Thread {
     pub id: str,
+    /// The workspace it belongs to. Empty is the first one.
+    pub workspace: str = "",
     pub title: str = "",
     /// Set once a person chose the title, so that no model changes it.
     pub named: bool = false,
@@ -219,6 +232,8 @@ pub struct Ask {
 @store.Doc(name: "secrets")
 pub struct Secret {
     pub id: str,
+    /// The workspace it belongs to. Empty is the first one.
+    pub workspace: str = "",
     pub name: str = "",
     pub hint: str = "",
     pub value: str = "",
@@ -232,6 +247,8 @@ pub struct Secret {
 @store.Doc(name: "routines")
 pub struct Routine {
     pub id: str,
+    /// The workspace it belongs to. Empty is the first one.
+    pub workspace: str = "",
     pub name: str = "",
     pub bot: str = "",
     pub agent: str = "",
@@ -263,6 +280,8 @@ pub enum MissionState { Planning, Running, Paused, Done, Dropped }
 @store.Doc(name: "missions")
 pub struct Mission {
     pub id: str,
+    /// The workspace it belongs to. Empty is the first one.
+    pub workspace: str = "",
     pub title: str = "",
     /// What the person wrote.
     pub goal: str = "",
@@ -371,7 +390,7 @@ pub struct TaskEvent {
 /// A finished mission as a template.
 @derive(std.Json, store.Doc)
 @store.Doc(name: "playbooks")
-pub struct Playbook { pub id: str, pub name: str = "", pub goal: str = "", pub tasks: Vec<PlaybookTask> = [], pub used: u64 = 0, pub created: u64 = 0 }
+pub struct Playbook { pub id: str, pub workspace: str = "", pub name: str = "", pub goal: str = "", pub tasks: Vec<PlaybookTask> = [], pub used: u64 = 0, pub created: u64 = 0 }
 @derive(std.Json, std.Eq)
 pub struct PlaybookTask { pub title: str = "", pub detail: str = "", pub done_when: str = "", pub after: Vec<u64> = [], pub role: str = "" }
 
