@@ -288,6 +288,7 @@ priv fn preview_safely(mut b: Browser, thread: str) needs { Drive } fails { Faul
     b.allow_status(401)
     ask_page(mut b, "without the session there is no file", """
         const answer = await fetch('/raw/t/$thread?path=tide.json', {credentials: 'omit'})
+        await answer.text()
         return answer.status === 401
         """)?
 }
