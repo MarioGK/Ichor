@@ -358,13 +358,22 @@ priv fn World.draw_mission_head(w: World, m: Mission) -> http.SafeHtml needs { s
         kit.button(mut h, "mission.see-ask", "Answer it", "", .Plain, .Go("/t/${m.thread}"))
         kit.end(mut h)
     }
+    // Two are enough here: more would push the plan off the screen.
+    let more: u64 = 0
+    let shown: u64 = 0
     for t in tasks {
         if t.state != .NeedsYou { continue }
+        if shown == 2 {
+            more += 1
+            continue
+        }
+        shown += 1
         kit.open(mut h, "a", [("class", "notice"), ("href", "/m/$id/map/${t.id}"), ("data-c", "mission.needs-you")])
         kit.elem(mut h, "b", [], "Task ${t.n}")
         kit.elem(mut h, "span", [("class", "grow cut")], w.ask_line(t))
         kit.close(mut h, "a")
     }
+    if more > 0 { kit.elem(mut h, "a", [("class", "more"), ("href", "/m/$id/list"), ("data-c", "mission.needs-more")], "$more more ${if more == 1 { "task needs" } else { "tasks need" }} you") }
     if m.state == .Done && !m.report.is_empty() {
         kit.div(mut h, "report")
         kit.markdown(mut h, m.report)
@@ -389,7 +398,7 @@ priv fn World.draw_mission_list(w: World, m: Mission) -> http.SafeHtml needs { s
         let line = "${state_word(t)} · ${w.owner_of(t)}"
         let after = after_text(t, tasks)
         if t.state == .Planned && !after.is_empty() { line = "$line · after $after" }
-        if t.rounds > 0 { line = "$line · round ${t.rounds + 1}" }
+        if t.rounds > 0 { line = "$line · ${t.rounds} failed ${if t.rounds == 1 { "check" } else { "checks" }}" }
         if !t.wait_note.is_empty() { line = "$line · ${short(t.wait_note, 140)}" }
         kit.say(mut h, "muted small", line)
         kit.end(mut h)
@@ -446,7 +455,7 @@ priv fn World.draw_timeline(w: World, m: Mission) -> http.SafeHtml needs { std.s
         kit.elem(mut h, "small", [("class", "muted")], w.name_by(e.by))
         kit.end(mut h)
         if !e.before.is_empty() {
-            kit.button(mut h, "mission.undo", "Undo to here", "undo", .Ghost, .Sure { url: "/m/${m.id}/undo/${e.id}", question: "Go back to the plan before this change? Later changes of the plan are taken back too. Finished work stays." })
+            kit.button(mut h, "mission.undo", "Undo from here", "undo", .Ghost, .Sure { url: "/m/${m.id}/undo/${e.id}", question: "Take back this change and every later change of the plan? Finished work stays." })
         }
         kit.close(mut h, "li")
     }
