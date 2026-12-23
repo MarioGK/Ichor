@@ -1,0 +1,143 @@
+/// Work for the crew: turns, and questions about folders.
+namespace agent
+
+pub enum Work {
+    Turn(wire.Turn),
+    Ask { order: str, place: wire.Place, what: wire.Question },
+    Forget { order: str, place: wire.Place },
+    Terminal { order: str, id: str, place: wire.Place, cols: u16, rows: u16 },
+}
+
+/// Everything that the tasks of the agent share.
+pub struct Crew {
+    pub setup: Setup,
+    pub turns: Desk<Note>,
+    pub terminals: Desk<wire.Key>,
+    /// Long work: turns and terminals.
+    pub work: std.sync.Channel<Work>,
+    /// Short work, so that a page does not wait for a turn.
+    pub asks: std.sync.Channel<Work>,
+    pub orders: std.sync.Mutex<Orders>,
+    pub offers: std.sync.Mutex<Vec<wire.Offer>>,
+    pub stopping: std.sync.Atomic<bool>,
+    /// How many questions are being answered.
+    pub asking: std.sync.Atomic<u64>,
+}
+
+pub fn Crew.is_stopping(c: Crew) -> bool { c.stopping.load(.Acquire) }
+
+/// Member number `me` of the crew. It takes work until the line closes.
+pub fn work_on(crew: Crew, me: u64, line: std.sync.Channel<Work>)
+    needs { Report, std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Env, std.sys.Net, std.sys.Poll, std.tasks.Tasks, pty.PtySys, std.os.Libc } {
+    loop {
+        let next = line.recv() catch { _ => break }
+        match next {
+            .Turn(turn) => {
+                run_turn(crew, me, turn)
+                crew.turns.leave(turn.id)
+            }
+            .Ask { order, place, what } => {
+                let _ = crew.asking.fetch_add(1, .AcqRel)
+                let a = try { wire.Said.Answer { order: order.clone(), text: answer(crew.setup, crew.stopping, place, what)? } } catch {
+                    Refused { text } => wire.Said.Answer { order: order.clone(), error: text }
+                }
+                Report.say(a)
+                close_question(crew.setup, order)
+                let _ = crew.asking.fetch_sub(1, .AcqRel)
+            }
+            .Forget { order, place } => {
+                let error = try { forget(crew.setup, place)?; "" } catch { Refused { text } => text }
+                Report.say(.Answer { order: order.clone(), error })
+                close_question(crew.setup, order)
+            }
+            .Terminal { order, id, place, cols, rows } => {
+                let error = try { run_terminal(crew, me, id, place, cols, rows)?; "" } catch { Refused { text } => text }
+                crew.terminals.leave(id)
+                if !error.is_empty() { Report.say(.Answer { order: order.clone(), error }) }
+                Report.say(.Screen { terminal: id.clone(), html: "", closed: true })
+            }
+        }
+        continue
+    }
+}
+
+/// A turn from its order to its end. The end is in the journal before the turn leaves the desk, so that a greeting
+/// never misses it.
+priv fn run_turn(crew: Crew, me: u64, turn: wire.Turn)
+    needs { Report, std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Env, std.sys.Net, std.sys.Poll, std.tasks.Tasks } {
+    let end = try { prepare_and_run(crew, me, turn)? } catch {
+        Refused { text } => wire.End { result: .Failed, error: "The folder could not be prepared. $text" }
+    }
+    Report.say(.Ended { turn: turn.id.clone(), end })
+}
+
+priv fn prepare_and_run(crew: Crew, me: u64, turn: wire.Turn) -> wire.End
+    needs { Report, std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Env, std.sys.Net, std.sys.Poll, std.tasks.Tasks } fails { Refused } {
+    check_id(turn.id)?
+    crew.turns.start(turn.id, me)
+    let folder = folder_of(crew.setup, turn.place)?
+    let pictures = "${crew.setup.data}/images/${turn.id}"
+    let images = write_images(pictures, turn.images)?
+    let env = crew.setup.env.clone()
+    for s in turn.secrets {
+        if is_env_name(s.name) && !s.value.contains("\0") { env = with_env(env, s.name, s.value) }
+    }
+    env = with_env(with_env(env, "NOE_BRAIN", crew.setup.brain), "NOE_TOKEN", turn.token)
+    let end = run(Job {
+        turn: turn.clone(), folder: folder.path.clone(), env, images, tools: [crew.setup.program.clone(), "tools"],
+    }, crew.turns.line(me))
+    if !turn.images.is_empty() { let _ = try std.sys.Fs.remove_tree(pictures) }
+    if !turn.commit.is_empty() && !folder.base.is_empty() { commit_turn(crew.setup, folder, turn, mut end) }
+    if crew.is_stopping() && end.result == .Stopped && end.error.is_empty() {
+        end.error = "The server stopped while this ran. Write a message to continue."
+    }
+    end
+}
+
+/// Keeps what a bot changed. A failure here does not fail the turn, but a person sees it.
+priv fn commit_turn(setup: Setup, folder: Folder, turn: wire.Turn, mut end: wire.End) needs { Report, std.sys.Process, std.sys.Fs } {
+    let note = try {
+        let held = hold(setup, folder.lock)?
+        defer std.sys.Fs.close_quiet(move held)
+        let made = commit_all(setup, folder.path, turn.commit)?
+        end.commit = made.commit.clone()
+        end.files = made.files.clone()
+        if made.held.is_empty() { "" } else { held_text(made.held) }
+    } catch { Refused { text } => "The changes were not committed. $text" }
+    if note.is_empty() { return }
+    Report.say(.Item { turn: turn.id.clone(), item: wire.Item { id: "commit", kind: .Notice, text: note } })
+}
+
+priv fn write_images(folder: str, images: Vec<wire.Attachment>) -> Vec<str> needs { std.sys.Fs } fails { Refused } {
+    let out: Vec<str> = []
+    if images.is_empty() { return out }
+    make_folder(folder)?
+    for i in 0..images.len() {
+        let bytes = std.enc.base64_decode_vec(images[i].data, .Standard) catch { _ => fail Refused { text: "An image arrived broken." } }
+        let path = "$folder/${i + 1}-${file_name(images[i].name)}"
+        std.sys.Fs.write(path, bytes) catch { e => fail refused(e) }
+        out.push(path)
+    }
+    out
+}
+
+/// A name from a person as a safe file name. The end stays, because it tells the type.
+priv fn file_name(name: str) -> str {
+    let out = std.bytes.Bytes.new()
+    let from = if name.len() > 60 { name.len() - 60 } else { 0 }
+    for i in from..name.len() {
+        let b = name.byte(i)
+        out.push_byte(if is_letter(b) || is_digit(b) || b == '.' || b == '-' { b } else { '_' })
+    }
+    out.to_str() ?? "image"
+}
+
+pub fn Crew.close(move c: Crew) {
+    let Crew { setup: _, turns, terminals, work, asks, orders, offers, stopping: _, asking: _ } = move c
+    turns.close()
+    terminals.close()
+    std.sync.Channel.release(move work)
+    std.sync.Channel.release(move asks)
+    let _ = std.sync.Mutex.into_inner(move orders)
+    let _ = std.sync.Mutex.into_inner(move offers)
+}
