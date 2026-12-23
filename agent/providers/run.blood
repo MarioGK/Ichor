@@ -84,7 +84,7 @@ fn Live.begin(mut l: Live, id: str, name: str, input: std.json.Value, command: s
     if id == "" || l.calls.contains(id) { return }
     let kind: wire.ItemKind = if edit { .Edit } else if command != "" { .Command } else { .Tool }
     let title = if command == "" { name.clone() } else { cut(command) }
-    let item = wire.Item { id: id.clone(), kind, text: title.clone(), tool: title, input: cut(rendered(input)), done: false }
+    let item = wire.Item { id: id.clone(), kind, text: title.clone(), tool: title, input: cut(if command == "" { rendered(input) } else { command.clone() }), done: false }
     l.calls.insert(id.clone(), item.clone())
     Report.say(.Item { turn: l.turn.clone(), item })
 }
