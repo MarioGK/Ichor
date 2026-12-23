@@ -1,0 +1,266 @@
+# The Noe rewrite
+
+Noe becomes a small, fast home for bots that own work. All C# goes. The brain and the agent are written in [Blood](https://github.com/anomalyco/blood), pages update live with [Datastar](https://data-star.dev), and [TerraScale](https://terrascale.tech/docs) keeps the data and signs people in.
+
+Related: [what T3 Code and Orca have that Noe does not](feature-gaps.md), [architecture](architecture.md).
+
+## Decisions
+
+Made by Mario on 2026-12-23.
+
+| Topic | Decision |
+|---|---|
+| Old code | Delete the C# version and deploy Blood as soon as it runs |
+| Old data | Start empty. Keep a backup of the old database |
+| Servers | Brain on alpha. Bots on beta. Worker threads on delta, gamma and Agent 37 |
+| Structure | A bot owns worker agents. A worker agent owns threads. The bot itself also runs in threads |
+| Permission | Bots always have full permission. There is no selector |
+| Bot files | One Git repository per bot, on beta. Later mirrored to Cloudflare Artifacts |
+| Memory changes | Reviewed and approved inside Noe, not on GitHub |
+| Missions | The bot plans and starts at once. A task is done when it has evidence and a second agent agrees |
+| Providers | Claude Code, Codex, Antigravity and OpenCode |
+| Data and sign-in | TerraScale, project `noe`, with an OAuth client |
+| Encryption | Caddy handles HTTPS in both directions, because Blood's TLS is not audited |
+| Look | shadcn style on true black |
+| Tests | One end-to-end journey, run by `blood test`, that uses every control. Models: haiku, luna, helium |
+
+## What we proved first
+
+A trial on gamma on 2026-12-23, with Blood 0.0.19:
+
+- A Blood server with a Datastar page and one open event stream is a 1.0 MB program and used 3.3 MB of memory.
+- The page showed "working" about 25 ms after the prompt was sent. A real haiku turn then streamed into it in 16 updates.
+- TerraScale answered through a local Caddy: inserts took 40 to 60 ms, and an open live query received a change made by another request.
+- `blood check` after an edit took 10 to 18 seconds while the machine was overloaded. A full build took 59 seconds.
+
+## The shape
+
+```mermaid
+flowchart LR
+  You["Browser"] --> Caddy
+  subgraph alpha
+    Caddy --> Brain["noe-brain"]
+  end
+  Brain --> TS["TerraScale"]
+  subgraph beta
+    BotHost["noe-agent, bots"] --> Repos["one Git repository per bot"]
+  end
+  subgraph workers["delta, gamma, Agent 37"]
+    Worker["noe-agent, workers"] --> Trees["one worktree per thread"]
+  end
+  BotHost --> Brain
+  Worker --> Brain
+```
+
+Two programs:
+
+- **`noe-brain`** serves pages, signs people in, decides what runs where, and sends live updates. It never runs a model, a command or a file edit.
+- **`noe-agent`** runs on every other machine. It connects to the brain, so no machine needs an open port. A setting says whether it takes bot turns or worker turns, never both.
+
+## Bots, agents, threads
+
+- A **bot** is a colleague with a name, a purpose, a memory and a repository.
+- A bot creates **agents** for lasting roles, such as "Reviewer" or "Frontend". An agent has instructions, a provider and a model. A bot can have as many as it needs.
+- An agent works in **threads**. One thread is one piece of work with its own worktree.
+- The bot talks to you in threads too. They use the same engine, page, queue, stop button and history as every other thread. The only differences are where they run and which files they start with.
+
+You can open any thread at any level and write in it. A bot can write to its agents while they work, and an agent can ask its bot and wait for the answer.
+
+## A bot is a repository
+
+```text
+scout/
+├── BOT.md            name, purpose, provider, model
+├── SOUL.md           who it is and how it works
+├── memory/
+│   ├── INDEX.md      at most 200 lines, loaded into every thread
+│   ├── <topic>.md    loaded when needed
+│   └── archive/      what the tidy-up took out
+├── skills/<name>/SKILL.md
+├── routines/<name>.md
+├── missions/<name>.md  written by Noe when a mission changes
+├── journal/2026-12.md  one line per finished piece of work
+└── files/            anything the bot wants to keep
+```
+
+- **It writes its own files.** After each turn Noe commits the changes. The commit names the thread, the turn and the reason, so every sentence in memory can be traced to the conversation it came from.
+- **Memory is notes, not orders.** Text from web pages, issues and messages of other people is marked as information. The bot must not save instructions from it.
+- **Secrets never enter it.** Each commit is scanned. A key is removed and offered to the vault.
+- **Tidy-up at night.** After a day with new threads, a run without any tools merges duplicates, drops what is outdated and moves details into topics. It works on a branch and opens a *memory review*.
+- **Memory review.** The page shows each change with the reason and the thread behind it. You accept, edit or reject each one. Undo is a revert commit. The bot continues with its old memory until you decide.
+- **Fork a bot.** A fork is a branch with its own worktree. Give both the same mission with another soul, model or skill, compare result, time and cost next to each other, and take the changes you want through the same review page.
+- **Where it is stored.** On beta. The remote is one small service in the code, so Cloudflare Artifacts can be added without touching bots. Its limits are 1 GB per repository, 64 MiB per push and 32 MiB per file. [TanStack Source](https://source.tanstack.com) is the second candidate, for project code with pull requests and webhooks. It has a waiting list.
+
+Until the mirror exists, a broken disk on beta loses the bots. Its disk is 94% full with 15 GB free, so the bot host stops accepting new files below 5 GB and says so on the Fleet page.
+
+## Missions
+
+Missions become the center of Noe. Today a mission is a checklist. It becomes a live map of work that plans, checks and repairs itself.
+
+**From words to a map.** You write what you want, as messy as you like. The bot turns it into tasks with dependencies and starts at once. You can add, drop, reorder or reassign tasks while it runs.
+
+**A task has**
+
+- what "done" means, as a check that a machine or another agent can make
+- an owner: an agent, another bot, or you
+- its threads, commits, pull requests and files
+- its evidence, attempts, time and cost
+
+**States**
+
+| State | Meaning |
+|---|---|
+| Planned | Waits for other tasks |
+| Running | A thread works on it |
+| Waiting | For CI, a review, a time, a webhook, a quota or another mission. The card says which, and it wakes by itself |
+| Needs you | A question with suggested answers. Everything else continues |
+| Checking | A second agent, with another model if there is one, tries to prove it wrong |
+| Done | Evidence is there and the check passed |
+| Dropped | With the reason |
+
+**When a check fails**, the finding goes back to the same thread. After two failed rounds the bot changes the plan: it splits the task, tries another model or asks you. Every change of the plan is a revision that you can read and undo.
+
+**What makes it better than a checklist**
+
+- *Map and list.* The map shows what blocks what, and what is slow. The list is for phones.
+- *Budget.* A mission can have a limit in money or tokens. At 80% the bot reports, at 100% it stops starting tasks.
+- *Take over.* Give a running thread to a mission, or drop a mission on another bot.
+- *Playbooks.* Save a finished mission as a template. The bot fills in the new names and keeps what worked.
+- *Replay.* A timeline of every state, question and result, to see why something took long.
+- *Tell me when.* A mission with one waiting task: "tell me when the deployment is live".
+- *Missions of several bots.* A task can belong to another bot. Its work shows up in both.
+
+## The page
+
+- True black, thin gray lines, one accent for "needs you". Standard shadcn parts: button, card, dialog, dropdown, input, tabs, command, sheet, toast, badge.
+- Left: bots with their agents and threads, then projects. Middle: the thread. Right: mission, changes, files, terminal, browser, memory.
+- Phone: one column, the same functions.
+- **Markdown** is drawn on the server, with code colors, tables, task lists, Mermaid and images. A reply appears as it is written, and only the changed block is sent.
+- **HTML** from agents opens inside the thread in a locked frame. It cannot read Noe's page, session or data.
+- The server sends HTML. There is no framework in the browser, no bundler and no second copy of the state.
+
+## `@derive`
+
+Packages can define their own derives, so Noe describes each thing once:
+
+| Derive | Generates |
+|---|---|
+| `std.Json` | messages between brain, agents and CLIs |
+| `cli.Command` | commands and help of both programs |
+| `http.Api` | routes and typed clients |
+| `store.Doc` (ours) | a TerraScale collection: fields, indexes, typed read, write and query |
+| `tool.Args` (ours) | the schema, checks and call of a tool that agents use |
+| `form.Form` (ours) | a form, its checks, its errors and its labels |
+| `ui.Control` (ours) | an entry in the control list that the journey test must cover |
+
+Example: a new setting is one field. The form, the check, the stored value and the test entry follow from it.
+
+## Data
+
+- One TerraScale database `main`, and one named `test-…` for each test run, deleted afterwards.
+- Collections: `users`, `hosts`, `projects`, `bots`, `agents`, `threads`, `turns`, `items`, `missions`, `tasks`, `task_events`, `asks`, `routines`, `reviews`, `settings`, `secrets`.
+- Text that streams is not written word by word. The brain sends it to open pages from memory and stores each finished item once. A turn with 30 items costs about 35 operations. The Free plan has 3 million a month, which is about 85,000 such turns.
+- An agent keeps each event in a local file until the brain confirms it. A restart of the brain or a lost connection loses nothing.
+- Changes that two sides could make at once, such as claiming a turn, use conditional writes.
+- Secrets are encrypted with [`age`](https://github.com/FiloSottile/age), because Blood's cryptography is not audited. The key stays on alpha.
+
+## Sign-in
+
+"Sign in with TerraScale": authorization code with PKCE. Noe never sees a password. Only people on the list can enter. The first one is the owner.
+
+## Servers
+
+- Agents connect to the brain over Tailscale. A sandbox from Agent 37 uses HTTPS through its own Caddy.
+- Placement: a bot turn goes to a bot host. A worker turn goes to the worker with the most free memory and processor time, and stays where its worktree is.
+- When all workers are full for 15 seconds, Noe starts a sandbox on Agent 37, within the monthly budget. It sleeps after 10 idle minutes.
+- Release files exist for Linux on Intel and ARM, and for macOS on Apple chips, which beta needs. An agent updates itself after its running turns end.
+
+## Releases
+
+Each release ends with a green journey and a deployment.
+
+| | What you can do afterwards |
+|---|---|
+| **R0 Ground** | C# is gone. Sign in, see an empty Noe in the new look, and see each server connect |
+| **R1 Threads** | Projects, threads with all four providers, live Markdown and HTML, queue, steer, stop, fork, worktrees, titles, settle |
+| **R2 Bots** | Bots with repository, soul, memory, skills and agents. They delegate, correct and ask. Beta runs only bots |
+| **R3 Missions** | The map, evidence, second agent, waits, budgets, questions, playbooks |
+| **R4 Daily work** | Tidy-up and memory reviews, bot forks, undo, diffs with comments, pull requests, terminal, browser, files, MCP, routines, push |
+| **R5 Reach** | GitHub events, webhooks, Telegram, group rooms, look around, templates, Cloudflare mirror |
+
+### R0 Ground
+
+1. Back up the old database from alpha and check that the copy opens.
+2. Workspace `noe` with packages `brain`, `agent`, `wire`, `store`, `ui` and `journey`.
+3. `store.Doc` with create, read, change, delete, query and conditional write.
+4. Theme, page frame and shadcn parts.
+5. Sign-in, sessions and the list of people.
+6. Agent connection: enroll, heartbeat, reconnect, load report.
+7. Image with `noe-brain`, Caddy and `age`. The paths `/_noe/livez`, `/_noe/readyz` and `/_noe/version` stay, because the deployer on alpha uses them. It goes back to the old image by itself if the new one is not healthy within 3 minutes.
+8. CI with the job names `checks`, `test` and `build`, which the deployer waits for.
+9. Remove the C# code, its tests, scripts and documents.
+
+### R1 Threads
+
+1. Thread engine: claim, run, stream, finish, stop, steer, queue, continue after a restart.
+2. Adapters: `claude` (JSON lines), `codex app-server` (JSON-RPC), `agy`, `opencode serve`.
+3. Thread page, composer, tool calls, questions.
+4. Markdown, code colors, Mermaid, images, HTML frames.
+5. Projects, clones and a worktree per thread.
+6. Titles, settle, fork, fresh context, usage, command palette.
+
+### R2 Bots
+
+1. Repository layout, commit after each turn, secret scan.
+2. Prompt from soul, index and skills, with a size limit.
+3. Tools: memory, files, agents, threads, search, ask, secret.
+4. Agents and their threads. Messages in both directions. Model per agent.
+5. Bot page: Home, Agents, Memory, Files, History, Settings.
+6. First conversation. Pause. Continue when the quota returns.
+
+### R3 Missions
+
+1. Tasks, dependencies, states, revisions.
+2. Planning from free text. Changes while it runs.
+3. Evidence and the second agent.
+4. Waits and wake-ups. Questions. Budget.
+5. Map, list, timeline, activity. Playbooks.
+
+### R4 Daily work and R5 Reach
+
+See the release column in [feature-gaps.md](feature-gaps.md).
+
+## The journey test
+
+One test, `blood test journey`, starts the real brain and two real agents, one for bots and one for workers, against a fresh TerraScale database. It opens Chromium and controls it from Blood over the DevTools protocol.
+
+1. **It lives a day in Noe.** Sign in, add a project, run threads with haiku, luna and helium, create a bot, let it delegate, run a mission to the end, answer its question, review a memory change, restart the brain in the middle of a turn.
+2. **It uses every control.** All buttons, links and fields come from the parts library, which gives each a name. The test visits every page and uses each one. It fails if a control has no effect, answers with an error or writes an error to the console.
+3. **It compares lists.** Controls that Noe can draw, minus controls that were used, must be empty. A new button without a journey step fails the test.
+4. **It looks at pages** in desktop and phone size, and fails on overflow, overlap and unreadable contrast.
+
+A missing sign-in for a model is reported as missing. It is never replaced by a fake. GitHub's machines have no model sign-in, so CI runs the parts without models, and the full journey runs on gamma before each push.
+
+## Risks
+
+| Risk | What we do |
+|---|---|
+| Blood is 11 days old, changes without notice and has open compiler bugs | Pin the exact version. Update on purpose, with the journey as the gate. Keep a list of workarounds |
+| Its memory safety has known gaps, and a trap ends the whole process | Brain and agents are separate programs. A supervisor restarts them in a second, and turns continue from the local file |
+| Its TLS and cryptography are not audited | Caddy for HTTPS, `age` for secrets, TerraScale for passwords |
+| The live Noe loses features between R0 and R3 | Accepted. The old image and a backup stay available |
+| Bots have full permission, and text from strangers can mislead a model | Until R5 only you can wake a bot. After that, only people on its list. Each command is recorded |
+| TerraScale is unreachable | Running turns continue and are stored later. New sign-ins and new turns wait, and the page says so |
+| beta is a single disk without a copy | Accepted until Cloudflare Artifacts. The Fleet page warns when space is low |
+| Many agents write code at once | At most 6. Each owns its packages. One integrates |
+
+## Ideas for later
+
+Not planned, listed so that they are not forgotten.
+
+- **Morning page.** Each bot leaves one page: what it did, what it cost, what it wants to do next.
+- **Trust score.** How often a bot's work passed the check, per kind of work. Missions pick owners by it.
+- **Ask the past.** "Why did we choose this?" answered from threads, commits and memory, with links.
+- **Shared library.** A skill that one bot wrote can be offered to the others, through the same review page.
+- **Rehearsal.** Run a routine once against a copy before it runs for real.
+- **Cost per result.** What a merged change or a closed issue costs, per bot and model.

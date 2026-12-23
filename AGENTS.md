@@ -8,16 +8,13 @@ THE WORK MUST NEVER RUN INSIDE OF THE NOE COORDINATION SERVER AND BRAIN THAT IS 
 
 # Testing
 
-Unit tests are banned. Do not add, keep, or recreate unit test projects, isolated component tests, mock-based tests, fake-LLM tests, or recorded-response replay tests.
+There is one test: the end-to-end journey in `journey/`, run with `blood test`. Do not add unit tests, integration tests, mocks, fake models or replayed answers.
 
-Only two test suites are allowed:
+The journey starts the real brain and two real agents, one for bots and one for workers, against a fresh TerraScale database. It opens a browser, uses every button, link and field, and checks that each one has its effect. A control that no step uses fails the test, so a new control needs a journey step.
 
-1. **Integration tests (`tests/Noe.IntegrationTests`)**: Boot the real production Noe host (real Kestrel HTTP, SignalR, SQLite databases, Git repositories, native agents, auth/sessions, soul/workboard/files/git) with projects `TestA` and `TestB` and providers configured for `haiku` (`claude`) and `gpt-6-luna` (`codex`).
-2. **Journey tests (`tests/Noe.JourneyTests`)**: End-to-end journeys exercising `TestA` (Claude `haiku`) and `TestB` (Codex `gpt-6-luna`) together across real turns, file/git edits, peer bot messaging between `TestA` and `TestB`, worker delegation, soul/rules/skills/routines, plan mode, and server restart persistence.
+For any live model run (the journey, manual checks, smoke scripts and delegated QA), use only these low-tier models: Claude `haiku`, Codex `gpt-6-luna` and Antigravity `gemini-helium-low`. Run `scripts/live-test-model.sh PROVIDER MODEL` first and use the exact ID that it prints. Check the selection in Noe before you send a message by hand.
 
-For any live model run (including journey tests, manual UI checks, smoke scripts, and delegated QA), explicitly select a verified low-tier model before sending a prompt. Run `scripts/live-test-model.sh PROVIDER MODEL` to validate that choice (`claude haiku`, `codex gpt-6-luna`). Use the exact validated model ID for every turn and delegated run. Check the effective selection in Noe before sending when testing in the UI.
-
-If the environment does not have signed-in CLI credentials or an approved model, skip the live model call honestly and report the missing model/credentials—never substitute mocks or fake providers. Keep every test isolated in a temporary data directory so saved user and production settings are never modified. See [live model testing](docs/live-model-testing.md).
+If a sign-in or an approved model is missing, skip the live call and report what is missing. Never use a fake instead. Every test uses its own temporary folder and its own TerraScale database, and deletes both. It never changes saved settings or production data.
 
 # Finishing work
 
