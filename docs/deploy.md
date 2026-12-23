@@ -77,8 +77,6 @@ bash install/agent.sh --brain https://noe.mariogk.com < /private/noe-token
 The brain knows from the token whether a server runs bots or workers. Alternatively pass `--token-file PATH`.
 Pin a release with `--version FULL_SHA`. Linux uses systemd user services
 (`journalctl --user -u noe-agent`). Enable lingering for unattended startup.
-On macOS the LaunchAgent runs while the user is logged in
-(`launchctl print gui/$UID/com.mariogk.noe-agent`).
 
 When nothing runs on a server that has an older version than the brain, the
 brain asks it to update. The agent writes the wanted commit to

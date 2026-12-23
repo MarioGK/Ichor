@@ -41,12 +41,16 @@ pub fn threads_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault
     b.see("paste the authorization code", "login.keys")?
     b.fill("login.code", "not-a-code")?
     b.click_for("login.send", .Sends("/code"))?
+    // The colors of the program are its own.
+    b.click("login.screen")?
     b.look("sign-in-antigravity")?
     b.click_for("login.back", .Page("/fleet"))?
     login_on(mut b, "OpenCode")?
     b.wait_for("the services of OpenCode", "document.querySelector('.login-screen .screen').innerText.length > 200")?
-    b.click("login.keys")?
-    // Control and C ends the program.
+    // Moves the focus away, so that the click has an effect. Then Control and C ends the program.
+    b.press("Tab")?
+    b.wait_for("the focus is elsewhere", "(document.activeElement.blur(), true)")?
+    b.click_for("login.keys", .Text("Type: to search"))?
     b.press("Control+c")?
     b.see("The program ended before the sign-in was complete.", ".login")?
     b.click_for("login.again", .Page("/login/pty_"))?

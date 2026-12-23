@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Install and supervise a per-user Noe agent. Bash 3.2 works on macOS.
+# Install and supervise a per-user Noe agent.
 set -euo pipefail
 umask 077
 root="$HOME/.local/share/noe-agent"
@@ -9,7 +9,6 @@ repo=https://github.com/MarioGK/Noe/releases
 case "$(uname -sm)" in
     'Linux x86_64') platform=linux-x86_64 caddy=linux_amd64 ;;
     'Linux aarch64') platform=linux-arm64 caddy=linux_arm64 ;;
-    'Darwin arm64') platform=macos-arm64 caddy=mac_arm64 ;;
     *) echo 'Unsupported agent platform.' >&2; exit 1 ;;
 esac
 
@@ -159,9 +158,8 @@ http://127.0.0.1:8791 {
 }
 CONFIG
 activate "$version"
-if [[ $platform == linux-* ]]; then
-    mkdir -p "$HOME/.config/systemd/user"
-    cat > "$HOME/.config/systemd/user/noe-agent.service" <<'UNIT'
+mkdir -p "$HOME/.config/systemd/user"
+cat > "$HOME/.config/systemd/user/noe-agent.service" <<'UNIT'
 [Unit]
 Description=Noe agent
 [Service]
@@ -171,18 +169,6 @@ RestartSec=5
 [Install]
 WantedBy=default.target
 UNIT
-    systemctl --user daemon-reload
-    systemctl --user enable noe-agent.service
-    systemctl --user restart noe-agent.service
-else
-    mkdir -p "$HOME/Library/LaunchAgents"
-    plist="$HOME/Library/LaunchAgents/com.mariogk.noe-agent.plist"
-    plutil -create xml1 "$plist"
-    plutil -insert Label -string com.mariogk.noe-agent "$plist"
-    plutil -insert ProgramArguments -xml '<array/>' "$plist"
-    plutil -insert ProgramArguments.0 -string "$root/service" "$plist"
-    plutil -insert ProgramArguments.1 -string --run "$plist"
-    plutil -insert KeepAlive -bool YES "$plist"
-    launchctl bootout "gui/$UID/com.mariogk.noe-agent" 2>/dev/null || true
-    launchctl bootstrap "gui/$UID" "$plist"
-fi
+systemctl --user daemon-reload
+systemctl --user enable noe-agent.service
+systemctl --user restart noe-agent.service
