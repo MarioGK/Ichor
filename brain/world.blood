@@ -106,11 +106,25 @@ pub fn sha256(text: str) -> str {
 /// Marks a part of a page to be drawn again. The names are in `paint.blood`.
 pub fn World.touch(mut w: World, part: str) { let _ = w.dirty.insert(part.clone()) }
 
-/// Keeps an item and draws it.
+/// Keeps an item and draws it. A page can only replace what it already shows, so a new item draws its whole turn, and
+/// the first item of a turn draws the list of turns.
 pub fn World.add_item(mut w: World, move item: Item) needs { store.Db } {
+    if w.items.has(item.id) {
+        w.touch("item:${item.id}")
+    } else if w.knows_turn(item.thread, item.turn) {
+        w.touch("turn:${item.turn}")
+    } else {
+        w.touch("turns:${item.thread}")
+    }
     index_item(mut w, item.thread, item.id)
-    w.touch("item:${item.id}")
     w.items.put(move item)
+}
+
+/// Whether the last items of a thread belong to this turn. New items always join the newest turn.
+priv fn World.knows_turn(w: World, thread: str, turn: str) -> bool {
+    let list = w.by_thread.get_cloned(thread) ?? []
+    if list.is_empty() { return false }
+    match w.items.find(list[list.len() - 1]) { .Some(i) => i.turn == turn, .None => false }
 }
 
 pub fn World.next_n(w: World, thread: str) -> u64 {

@@ -234,8 +234,9 @@ pub fn World.on_turn_event(mut w: World, host: str, said: wire.Said) -> bool nee
         .Partial { turn, item, kind, text } => {
             let .Some(t) = w.own_turn(host, turn) else { return true }
             let key = item_key(turn, item)
+            let fresh = !w.partial.contains(key)
             w.partial.insert(key.clone(), Partial { thread: t.thread.clone(), turn: turn.clone(), kind, text: text.clone() })
-            w.touch("item:$key")
+            w.touch(if fresh { "turn:$turn" } else { "item:$key" })
         }
         .Item { turn, item } => {
             let .Some(t) = w.own_turn(host, turn) else { return true }
@@ -294,7 +295,7 @@ pub fn World.end_turn(mut w: World, id: str, end: wire.End) needs { Change } {
     // Text that never finished is kept as it is.
     let open: Vec<(str, Partial)> = []
     for key in w.partial.keys() {
-        if !key.starts_with("$id.") { continue }
+        if !key.starts_with("$id-") { continue }
         if w.partial.remove(key) is .Some(p) { open.push((key.clone(), move p)) }
     }
     for o in open {
@@ -321,6 +322,7 @@ pub fn World.end_turn(mut w: World, id: str, end: wire.End) needs { Change } {
     w.touch("side")
     w.touch("head:${turn.thread}")
     w.touch("queue:${turn.thread}")
+    w.touch("turn:$id")
     w.after_turn(turn.thread, id)
     if state == .Quota && end.retry_at > 0 {
         w.retry_later(turn.thread, id, end.retry_at * 1000)

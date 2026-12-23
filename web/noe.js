@@ -9,3 +9,14 @@ addEventListener('message', (event) => {
     frame.style.height = Math.min(Math.max(height, 40), 1200) + 'px'
   }
 })
+
+// Keeps the newest line of a thread in view, until the person scrolls up to read.
+const scroll = document.getElementById('scroll')
+if (scroll) {
+  let follow = true
+  const down = () => { if (follow) scroll.scrollTop = scroll.scrollHeight }
+  scroll.addEventListener('scroll', () => { follow = scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight < 80 }, { passive: true })
+  new MutationObserver(down).observe(scroll, { childList: true, subtree: true, characterData: true })
+  new ResizeObserver(down).observe(scroll)
+  down()
+}
