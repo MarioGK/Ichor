@@ -192,6 +192,7 @@ priv fn World.draw_bot_home(w: World, b: Bot) -> http.SafeHtml needs { std.sys.C
         kit.end(mut h)
     }
 
+    w.draw_missions_of(mut h, b.id)
     kit.elem(mut h, "h3", [], "Now")
     if busy.is_empty() { kit.say(mut h, "muted", "Nothing is running.") } else {
         kit.div(mut h, "list")

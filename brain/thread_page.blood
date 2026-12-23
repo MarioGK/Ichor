@@ -212,7 +212,8 @@ priv fn World.draw_turns(w: World, thread: str, all: bool) -> http.SafeHtml need
     }
     kit.open(mut h, "div", [("id", "turns"), ("class", "turns")])
     if from > 0 {
-        kit.open(mut h, "div", [("data-show", "!document.getElementById('turn-${ids[from - 1]}')")])
+        // The style hides it while the older turns are above.
+        kit.div(mut h, "older")
         kit.button(mut h, "thread.older", "Show $from older", "", .Ghost, .Go("/t/$thread?all=1"))
         kit.end(mut h)
     }

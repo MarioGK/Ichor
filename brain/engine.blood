@@ -28,8 +28,8 @@ pub fn World.create_thread(mut w: World, n: NewThread) -> str needs { Change } {
         if !b.model.is_empty() {
             provider = b.provider
             model = b.model.clone()
-            effort = b.effort.clone()
         }
+        if !b.effort.is_empty() { effort = b.effort.clone() }
         // The bot itself runs where its repository is. Its agents run on the workers.
         if n.agent.is_empty() { host = b.host.clone() }
     }
@@ -37,8 +37,8 @@ pub fn World.create_thread(mut w: World, n: NewThread) -> str needs { Change } {
         if !a.model.is_empty() {
             provider = a.provider
             model = a.model.clone()
-            effort = a.effort.clone()
         }
+        if !a.effort.is_empty() { effort = a.effort.clone() }
     }
     if !n.host.is_empty() { host = n.host.clone() }
     if n.provider is .Some(p) { provider = p }

@@ -175,17 +175,17 @@ priv fn draw_steps(mut h: http.HtmlBuf, tasks: Vec<Task>) {
     h.raw("</span>")
 }
 
-/// The open missions of a bot, for its page.
+/// The open missions of a bot, for its page. Nothing when there are none.
 pub fn World.draw_missions_of(w: World, mut h: http.HtmlBuf, bot: str) {
     let some = false
     w.missions.rows.for_each({ _, m =>
         if m.bot == bot && m.state != .Done && m.state != .Dropped {
-            if !some { h.raw("<div class=\"list\">") }
+            if !some { h.raw("<h3>Missions</h3><div class=\"list\">") }
             some = true
             w.mission_line(mut h, "bot.mission", "mission-row", m)
         }
     })
-    if some { kit.end(mut h) } else { kit.empty(mut h, "No open missions", "Start one on the Missions page and choose this bot to lead it.") }
+    if some { kit.end(mut h) }
 }
 
 /// The open missions, for the list on the left.

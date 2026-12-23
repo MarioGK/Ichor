@@ -33,3 +33,5 @@ select.quiet option { background: var(--card); color: var(--text); }
 .login p { color: var(--muted); max-width: 320px; }
 .token { font: 12.5px/1.6 var(--mono); background: var(--bg); border: 1px solid var(--line-strong); border-radius: 8px; padding: 10px 12px; overflow-wrap: anywhere; user-select: all; }
 @media (max-width: 860px) { .thread { padding: 16px 12px 4px; } .thread-foot { padding: 6px 10px max(10px, env(safe-area-inset-bottom)); } }
+.history ~ .turns .older { display: none; }
+[data-c="composer.image"] { display: inline-block; min-height: 24px; }

@@ -265,11 +265,11 @@ priv fn row_is(task: u64, row: u64) -> str {
 // With models
 
 /// Models take their time, and the other parts of the journey use the same machine.
-priv const MODEL_MS: u64 = 180_000
+priv const MISSION_MS: u64 = 180_000
 
 priv fn await_model(mut b: Browser, what: str, condition: str) needs { Drive } fails { Fault } {
     let usual = b.patience_ms
-    b.patience_ms = MODEL_MS
+    b.patience_ms = MISSION_MS
     let done = try b.wait_for(what, condition)
     b.patience_ms = usual
     if done is .Err(f) { fail f.clone() }
