@@ -32,7 +32,7 @@ pub fn World.tools_for(w: World, by: Caller) -> Vec<str> {
 pub fn World.use_tool(mut w: World, by: Caller, name: str, args: str) -> Result<str, str> needs { Change } {
     if w.care_tool(by, name, args) is .Some(done) { return done }
     match name {
-        "list_projects" => w.list_projects(args)
+        "list_projects" => w.list_projects(by, args)
         "rename_thread" => match read_args<RenameThread>(args) { .Ok(a) => w.rename_thread(by, a), .Err(e) => .Err(e.clone()) }
         "show_page" => match read_args<ShowPage>(args) { .Ok(a) => w.show_page(by, a), .Err(e) => .Err(e.clone()) }
         _ => {
@@ -87,14 +87,14 @@ pub fn World.tool_call(mut w: World, token: str, req: http.Request, what: str) -
     }
 }
 
-/// The thread and the running turn behind a token.
+/// The thread and the running turn behind a token. The token is worth nothing once the turn or its server is gone.
 pub fn World.caller(w: World, token: str) -> Option<Caller> {
     if token.is_empty() { return .None }
     let hash = sha256(token)
     let found: Option<Caller> = .None
     w.threads.rows.for_each({ _, t =>
         if !t.turn.is_empty() {
-            if w.turns.find(t.turn) is .Some(x) { if x.token == hash { found = .Some(Caller { thread: t.clone(), turn: t.turn.clone() }) } }
+            if w.turns.find(t.turn) is .Some(x) { if x.token == hash && w.hosts.has(x.host) { found = .Some(Caller { thread: t.clone(), turn: t.turn.clone() }) } }
         }
     })
     found

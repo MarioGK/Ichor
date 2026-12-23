@@ -118,7 +118,10 @@ pub fn World.use_mission_tool(mut w: World, by: Caller, name: str, args: str) ->
             "add_evidence" => .Some(match read_args<AddEvidence>(args) { .Ok(a) => w.tool_evidence(by, t, a), .Err(e) => .Err(e.clone()) })
             "finish_task" => .Some(match read_args<FinishTask>(args) { .Ok(a) => w.tool_finish_task(by, t, a), .Err(e) => .Err(e.clone()) })
             "task_blocked" => .Some(match read_args<TaskBlocked>(args) { .Ok(a) => w.tool_blocked(by, t, a), .Err(e) => .Err(e.clone()) })
-            "wait_for" => .Some(match read_args<WaitFor>(args) { .Ok(a) => w.tool_wait(m, .Some(t.clone()), "worker", a), .Err(e) => .Err(e.clone()) })
+            "wait_for" => .Some(match read_args<WaitFor>(args) {
+                .Ok(a) => if let_go(by, t) is .Some(why) { .Err(why) } else { w.tool_wait(m, .Some(t.clone()), "worker", a) }
+                .Err(e) => .Err(e.clone())
+            })
             "read_mission" => .Some(.Ok(w.mission_text(m)))
             _ => .None
         }
@@ -251,7 +254,7 @@ priv fn World.tool_wait(mut w: World, m: Mission, own: Option<Task>, by: str, a:
         let key = std.text.lower(a.mission.trim())
         let names: Vec<str> = []
         w.missions.rows.for_each({ id, x =>
-            if id != m.id && x.state != .Done && x.state != .Dropped {
+            if id != m.id && x.bot == m.bot && x.state != .Done && x.state != .Dropped {
                 names.push(x.title.clone())
                 if id == key || std.text.lower(x.title) == key { found = id.clone() }
             }

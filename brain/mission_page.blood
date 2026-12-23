@@ -702,6 +702,7 @@ pub fn World.mission_act(mut w: World, q: Req) -> Reply needs { Change } {
         }
         "budget" => {
             let form = try { EditBudget.read(q.sent)? } catch { kit.Wrong { message, .. } => return .Wrong { form: "mission.budget", message } }
+            form.budget = bounded(form.budget)
             let _ = w.missions.edit(id, { mut x =>
                 x.budget = form.budget
                 x.warned = form.budget > 0 && x.spent * 5 >= form.budget * 4

@@ -13,7 +13,7 @@ priv fn place(b: Bot, branch: str) -> wire.Place { .Bot { bot: home_of(b), branc
 priv fn World.pending(w: World, start: str) -> bool {
     let found = false
     for k in w.looks.keys() {
-        if w.looks.get_cloned(k) is .Some(part) { if part.starts_with(start) { found = true } }
+        if w.looks.get_cloned(k) is .Some(look) { if look.part.starts_with(start) { found = true } }
     }
     found
 }
@@ -246,7 +246,8 @@ priv fn World.reject_file(mut w: World, r: Review, path: str) -> Reply needs { C
     let paths: Vec<str> = []
     for f in split_patch(r.patch) { if f.name == path { paths = f.paths.clone() } }
     if paths.is_empty() { return .Missing }
-    let command = "set -e"
+    // A file name such as `*` means only itself.
+    let command = "set -e\nexport GIT_LITERAL_PATHSPECS=1"
     for p in paths { command.push("\ngit checkout ${shell_word(r.base)} -- ${shell_word(p)} 2>/dev/null || git rm -q -f -- ${shell_word(p)}") }
     command.push("\ngit diff --cached --quiet || git commit -q -m ${shell_word("Keep $path as it was\n\nRejected in a memory review.")}")
     w.look(b.host, place(b, r.branch), .Run { command: command.clone(), seconds: 60 }, "rvreject:${r.id}:$path")
