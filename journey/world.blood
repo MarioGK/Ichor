@@ -23,6 +23,8 @@ pub struct World {
     priv made: bool = false,
     priv bots_token: str,
     priv workers_token: str,
+    /// Settings for Claude Code when this machine reaches it through a gateway instead of its own sign-in.
+    priv claude_env: Vec<str> = [],
     priv caddy: Option<Program> = Option.None,
     priv brain: Option<Program> = Option.None,
     priv bots: Option<Program> = Option.None,
@@ -253,6 +255,12 @@ priv fn World.start_agent(w: World, role: str, token: str) -> Program needs { Dr
     for line in [
         "GIT_AUTHOR_NAME=Journey", "GIT_AUTHOR_EMAIL=journey@example.com", "GIT_COMMITTER_NAME=Journey", "GIT_COMMITTER_EMAIL=journey@example.com",
     ] { env.push(line.clone()) }
+    if !w.claude_env.is_empty() {
+        env.append_cloned(w.claude_env)
+        // The usual `claude` can be a wrapper that needs the real home folder.
+        let real = "${std.sys.Env.var("HOME") ?? ""}/.local/share/mise/installs/claude/latest"
+        for i in 0..env.len() { if env[i].starts_with("PATH=") { env[i] = "PATH=$real:${env[i][5..]}" } }
+    }
     Program.start("The agent for $role", here("out/journey/bin/noe-agent")?, ["run", "--brain", w.origin.clone(), "--token-file", "${w.folder}/$role/token", "--data", "${w.folder}/$role/data"], move env, w.folder, "${w.folder}/$role.log")?
 }
 
@@ -273,7 +281,14 @@ priv fn World.sign_in(mut w: World) needs { Drive } fails { Fault } {
     w.models = []
     // Machines of GitHub have no sign-in, and a run without models is quick.
     if std.sys.Env.var_non_empty("NOE_SKIP_MODELS").is_some() { return }
+    let gateway = std.sys.Env.var_non_empty("ANTHROPIC_BASE_URL")
+    let token = std.sys.Env.var_non_empty("ANTHROPIC_AUTH_TOKEN")
+    if gateway is .Some(url) { if token is .Some(t) {
+        w.claude_env = ["ANTHROPIC_BASE_URL=$url", "ANTHROPIC_AUTH_TOKEN=$t", "DISABLE_AUTOUPDATER=1"]
+        w.models.push((.Claude, "haiku"))
+    } }
     for (provider, name, model, from, to) in known {
+        if provider == .Claude && !w.claude_env.is_empty() { continue }
         let text = std.sys.Fs.read_text(from) catch { _ => continue }
         if !lasts(text, brain.now() + 30 * 60 * 1000) { continue }
         for role in ["bots", "workers"] {

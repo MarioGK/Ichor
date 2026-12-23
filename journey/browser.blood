@@ -134,6 +134,8 @@ priv fn connect(mut p: Program, port_file: str) -> http.WsConn needs { Drive, ht
 
 priv fn prepare(mut b: Browser) needs { Drive } fails { Fault } {
     let script = std.sys.Fs.read_text("journey/page.js") catch { _ => fail Fault.Wrong("journey/page.js is missing. Run the test in the root of the repository.") }
+    // Without a window nobody can answer when a page asks to copy.
+    let _ = b.call("Browser.grantPermissions", "{\"permissions\":[\"clipboardReadWrite\",\"clipboardSanitizedWrite\"]}")?
     let _ = b.call("Target.setDiscoverTargets", "{\"discover\":true}")?
     b.page = answer_str(b.call("Target.createTarget", "{\"url\":\"about:blank\"}")?, "targetId")?
     b.session = answer_str(b.call("Target.attachToTarget", "{\"targetId\":\"${b.page}\",\"flatten\":true}")?, "sessionId")?
