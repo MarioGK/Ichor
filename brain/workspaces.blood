@@ -94,6 +94,8 @@ priv fn World.workspace_of_project(w: World, id: str) -> Option<str> { match w.p
 priv fn World.workspace_of_file(w: World, id: str) -> Option<str> {
     match w.files.find(id) { .Some(f) => .Some(w.workspace_of_thread(f.thread) ?? f.workspace.clone()), .None => .None }
 }
+priv fn World.workspace_of_connection(w: World, id: str) -> Option<str> { match w.connections.find(id) { .Some(c) => .Some(c.workspace.clone()), .None => .None } }
+priv fn World.workspace_of_skill(w: World, id: str) -> Option<str> { match w.skills.find(id) { .Some(s) => .Some(s.workspace.clone()), .None => .None } }
 priv fn World.workspace_of_hook(w: World, id: str) -> Option<str> { match w.hooks.find(id) { .Some(k) => .Some(k.workspace.clone()), .None => .None } }
 
 /// The workspace of the thing at an address, or nothing for a page that every workspace has.
@@ -118,6 +120,8 @@ priv fn World.workspace_at(w: World, path: Vec<str>) -> Option<str> {
                 "events/hook" => w.workspace_of_hook(thing)
                 "events/wait" => match w.watches.find(thing) { .Some(x) => .Some(x.workspace.clone()), .None => .None }
                 "events/log" => match w.deliveries.find(thing) { .Some(d) => w.workspace_of_hook(d.hook), .None => .None }
+                _ if id == "tools" => w.workspace_of_connection(next)
+                _ if id == "skills" => w.workspace_of_skill(next)
                 _ => if id == "secrets" { match w.secrets.find(next) { .Some(x) => .Some(x.workspace.clone()), .None => .None } } else { .None }
             }
         }
@@ -220,7 +224,9 @@ pub fn World.may_hear(w: World, user: str, topic: str) -> bool {
         "devices" => return id == person_key(user)
         "fleet" => return true
         // These name the workspace itself.
-        "events" | "models" => .Some(id.clone())
+        "events" | "models" | "connectionlist" | "skilllist" => .Some(id.clone())
+        "connection" => w.workspace_of_connection(id)
+        "skill" => w.workspace_of_skill(id)
         "activity" => {
             let words = rest.split("/")
             if words.get_cloned(1) != .Some(person_key(user)) { return false }

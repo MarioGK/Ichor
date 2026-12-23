@@ -15,6 +15,7 @@ fn local_login(provider: wire.Provider) -> bool needs { std.sys.Env, std.sys.Fs 
     if home == "" { return false }
     let file = match provider {
         .Claude => {
+            if has_claude_key() { return true }
             let dir = std.sys.Env.var("CLAUDE_CONFIG_DIR") ?? "$home/.claude"
             "$dir/.credentials.json"
         }
@@ -30,6 +31,9 @@ fn local_login(provider: wire.Provider) -> bool needs { std.sys.Env, std.sys.Fs 
     }
     std.sys.Fs.exists(file) ?? false
 }
+
+/// A token in the environment, for example for a gateway.
+fn has_claude_key() -> bool needs { std.sys.Env } { !(std.sys.Env.var("ANTHROPIC_AUTH_TOKEN") ?? "").is_empty() }
 
 /// Installed providers, with no model calls.
 pub fn offers() -> Vec<wire.Offer> needs { std.sys.Process, std.sys.Fs, std.sys.Env, std.sys.Clock } {
@@ -77,6 +81,7 @@ pub fn offers() -> Vec<wire.Offer> needs { std.sys.Process, std.sys.Fs, std.sys.
         }
         if outputs.len() != commands.len() || outputs[i + 4].status is .Code { code: 124 } || outputs[i + 4].status is .Code { code: 137 } {
             offer.signed_in = offer.signed_in || local_login(providers[i])
+            if providers[i] == .Claude && offer.signed_in { offer.by_key = has_claude_key() }
             if offer.signed_in && providers[i] == .Antigravity && offer.details.is_empty() {
                 offer.details = [wire.Model { id: "gemini-helium-low" }]
             }

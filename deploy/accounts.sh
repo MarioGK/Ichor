@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # Runs the accounts of Noe: one CLIProxyAPI for each workspace, each with its own folder, port and key, so that no
 # workspace can use an account of another one. The brain says which workspaces there are. See docs/deploy.md.
 # The journey runs this script too, with other folders.

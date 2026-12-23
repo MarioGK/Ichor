@@ -51,6 +51,9 @@ pub struct Browser {
 
 priv struct Typed { control: str, name: str }
 
+/// Marks a page that `noe.js` asks for before the click. It goes with the page that asked.
+priv const EARLY: str = ", before the click"
+
 /// What a step expects from using a control. `Any` is enough for the ledger.
 pub enum Effect {
     Any,
@@ -265,11 +268,11 @@ priv fn Browser.note(mut b: Browser, method: str, p: std.json.Cursor) needs { Dr
             let url = r.str_or("url", "")?
             if url.starts_with("data:") || url.starts_with("blob:") { return }
             let line = "${r.str_or("method", "")?} $url"
-            b.open_requests.insert(p.str_or("requestId", "")?, line.clone())
             b.carry(url, r.str_or("postData", "")?)
             // A page that is asked for before the click is no effect of the click, and a page says by itself what is in front
             // of the person.
             let early = match r.opt_field("headers")? { .Some(h) => h.opt_field("Noe-Early")?.is_some() || h.opt_field("noe-early")?.is_some(), .None => false }
+            b.open_requests.insert(p.str_or("requestId", "")?, if early { "$line$EARLY" } else { line.clone() })
             if !early && !url.ends_with("/notify/look") { b.sent.push(move line) }
         }
         "Network.responseReceived" => {
@@ -295,7 +298,7 @@ priv fn Browser.note(mut b: Browser, method: str, p: std.json.Cursor) needs { Dr
             if f.opt_str("parentId")?.is_none() {
                 // The page before is gone, and with it the stream that it had just asked for and what it said about itself.
                 let old: Vec<str> = []
-                b.open_requests.for_each({ id, line => if line.contains("/live?") || line.contains("/notify/look") { old.push(id.clone()) } })
+                b.open_requests.for_each({ id, line => if line.contains("/live?") || line.contains("/notify/look") || line.ends_with(EARLY) { old.push(id.clone()) } })
                 for id in old { let _ = b.open_requests.remove(id) }
                 b.address = f.str_or("url", "")?
                 b.moved = true
