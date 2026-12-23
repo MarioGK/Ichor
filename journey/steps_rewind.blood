@@ -180,8 +180,11 @@ priv fn rewind_versions(mut b: Browser, w: World) needs { Drive } fails { Fault 
 }
 
 priv fn rewind_say(mut b: Browser, text: str) needs { Drive } fails { Fault } {
+    // The same words can stand in an earlier message.
+    let before = b.read("String(document.querySelectorAll('#turns .mine').length)")?
     b.fill("composer.text", text)?
     b.click_for("composer.send", .Sends("/say"))?
+    b.wait_for("the message is in the conversation", "document.querySelectorAll('#turns .mine').length > $before")?
     b.see(text, "#turns .mine")?
     rewind_done(mut b)?
 }

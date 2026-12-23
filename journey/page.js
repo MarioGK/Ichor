@@ -134,7 +134,8 @@
     // A link can take several lines; its first box is certainly on it.
     let r = el.getClientRects()[0]
     let x = r.left + r.width / 2, y = r.top + r.height / 2
-    if (x < 0 || y < 0 || x >= innerWidth || y >= innerHeight || !area(cross(box(r), shown(el)))) {
+    const seen = shown(el)
+    if (x < 0 || y < 0 || x >= innerWidth || y >= innerHeight || x <= seen.left || x >= seen.right || y <= seen.top || y >= seen.bottom) {
       el.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' })
       r = el.getClientRects()[0]
       x = r.left + r.width / 2; y = r.top + r.height / 2

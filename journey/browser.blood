@@ -23,6 +23,8 @@ pub struct Browser {
     pub mistakes: Vec<str> = [],
     /// Requests without a complete answer: id to "GET /address". Event streams are not in it, because they stay open.
     priv open_requests: Map<str, str>,
+    /// The page that asked, for each open request.
+    priv asked_by: Map<str, str>,
     /// The control that was used last.
     priv last: str = "",
     /// Since the last control was used: requests, dialogs, and whether the address changed or a window opened.
@@ -50,9 +52,6 @@ pub struct Browser {
 }
 
 priv struct Typed { control: str, name: str }
-
-/// Marks a page that `noe.js` asks for before the click. It goes with the page that asked.
-priv const EARLY: str = ", before the click"
 
 /// What a step expects from using a control. `Any` is enough for the ledger.
 pub enum Effect {
@@ -107,7 +106,7 @@ pub fn Browser.start(folder: str, shots: str) -> Browser needs { Drive, http.Hos
         }
     }
     let b = Browser {
-        program, conn, shots: shots.clone(), answers: Map.new(), open_requests: Map.new(), seen: std.OrderedMap.new<str, str>(), used: Set.new(),
+        program, conn, shots: shots.clone(), answers: Map.new(), open_requests: Map.new(), asked_by: Map.new(), seen: std.OrderedMap.new<str, str>(), used: Set.new(),
     }
     let ready = try prepare(mut b)
     if ready is .Err(f) {
@@ -274,7 +273,8 @@ priv fn Browser.note(mut b: Browser, method: str, p: std.json.Cursor) needs { Dr
             // A page that is asked for before the click is no effect of the click, and a page says by itself what is in front
             // of the person.
             let early = match r.opt_field("headers")? { .Some(h) => h.opt_field("Noe-Early")?.is_some() || h.opt_field("noe-early")?.is_some(), .None => false }
-            b.open_requests.insert(p.str_or("requestId", "")?, if early { "$line$EARLY" } else { line.clone() })
+            b.open_requests.insert(p.str_or("requestId", "")?, line.clone())
+            b.asked_by.insert(p.str_or("requestId", "")?, p.str_or("loaderId", "")?)
             if !early && !url.ends_with("/notify/look") { b.sent.push(move line) }
         }
         "Network.responseReceived" => {
@@ -283,7 +283,8 @@ priv fn Browser.note(mut b: Browser, method: str, p: std.json.Cursor) needs { Dr
             let status = r.f64_or("status", 0.0)?.to_u64()
             let line = b.open_requests.lookup(id) ?? r.str_or("url", "")?
             if status >= 400 && status != b.allowed { b.mistakes.push("$line answered $status") }
-            if r.str_or("mimeType", "")? == "text/event-stream" { let _ = b.open_requests.remove(id) }
+            // A stream has no end, and the end of a page in a closed frame is told to somebody else.
+            if r.str_or("mimeType", "")? == "text/event-stream" || p.str_or("type", "")? == "Document" { let _ = b.open_requests.remove(id) }
         }
         "Network.loadingFinished" => { let _ = b.open_requests.remove(p.str_or("requestId", "")?) }
         "Network.loadingFailed" => {
@@ -298,10 +299,14 @@ priv fn Browser.note(mut b: Browser, method: str, p: std.json.Cursor) needs { Dr
         "Page.frameNavigated" => {
             let f = p.field("frame")?
             if f.opt_str("parentId")?.is_none() {
-                // The page before is gone, and with it the stream that it had just asked for and what it said about itself.
+                // The page before is gone, and with it everything that it had just asked for.
+                let now = f.str_or("loaderId", "")?
                 let old: Vec<str> = []
-                b.open_requests.for_each({ id, line => if line.contains("/live?") || line.contains("/notify/look") || line.ends_with(EARLY) { old.push(id.clone()) } })
-                for id in old { let _ = b.open_requests.remove(id) }
+                b.asked_by.for_each({ id, page => if page != now { old.push(id.clone()) } })
+                for id in old {
+                    let _ = b.open_requests.remove(id)
+                    let _ = b.asked_by.remove(id)
+                }
                 b.address = f.str_or("url", "")?
                 b.moved = true
             }

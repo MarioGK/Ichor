@@ -133,6 +133,15 @@ pub fn World.dispatch(mut w: World) needs { Change } {
     }
 }
 
+/// The server for a new bot, also one that is not connected right now.
+pub fn World.host_for_bot(w: World, bot: str, workspace: str, provider: wire.Provider) -> Option<str> needs { std.sys.Clock } {
+    if w.pick_host(Thread { id: "", workspace: workspace.clone(), bot: bot.clone(), provider }) is .Some(h) { return .Some(h) }
+    for h in w.hosts.rows.values() {
+        if h.role == .Bots && !h.paused && !w.online(h.id) && w.offers_provider(h, workspace, provider) { return .Some(h.id.clone()) }
+    }
+    .None
+}
+
 /// The server for a thread. A folder stays where it is. A new one goes to the worker with the most room.
 pub fn World.pick_host(w: World, t: Thread) -> Option<str> needs { std.sys.Clock } {
     if !t.host.is_empty() {

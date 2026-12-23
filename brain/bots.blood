@@ -9,7 +9,8 @@ pub fn World.create_bot(mut w: World, workspace: str, form: BotForm) -> Result<s
     let model = w.model_named(workspace, form.model)?
     let provider = if model.1.is_empty() { w.default_model(workspace).0 } else { model.0 }
     let id = new_id("bo")
-    let .Some(host) = w.pick_host(Thread { id: "", workspace: workspace.clone(), bot: id.clone(), provider }) else {
+    // Servers need some seconds to connect again after an update of Noe. The bot waits for its own then.
+    let .Some(host) = w.host_for_bot(id, workspace, provider) else {
         return .Err(if w.lacks_room(.Bots) { "The server for bots has too little free disk space for new work. Look at Servers." } else { "No server for bots can use ${title_of(provider)} in this workspace. Sign in under Settings, Accounts, or look at Servers." })
     }
     let bot = Bot {
