@@ -339,6 +339,7 @@ priv fn context_folder(mut b: Browser, w: World) -> str needs { Drive } fails { 
     b.fill("project.url", repo)?
     b.click_for("project.save", .Page("/p/pr_"))?
     let model = "claude/${w.model(.Claude)?}"
+    context_offered(mut b, model)?
     b.choose("composer.model", model)?
     b.fill("composer.text", "Use no tools. Answer with exactly these two lines:\nThe otter sleeps on the third plank.\nThe heron stands on the last one.")?
     b.click_for("composer.send", .Page("/t/th_"))?
@@ -350,6 +351,16 @@ priv fn context_folder(mut b: Browser, w: World) -> str needs { Drive } fails { 
 }
 
 /// Makes the skill that these steps call.
+/// The servers have just started, and a page shows the models that they offered until then.
+priv fn context_offered(mut b: Browser, model: str) needs { Drive } fails { Fault } {
+    let end = ticks() + 60_000
+    let page = b.where()?
+    while !decoded<bool>(b.ask("[...document.querySelector('[data-c=\"composer.model\"]').options].some(o => o.value === ${std.json.encode(model)})")?)? && ticks() < end {
+        nap(1_000)
+        b.open(page)?
+    }
+}
+
 priv fn context_skill(mut b: Browser) needs { Drive } fails { Fault } {
     b.click_for("skills.write", .Text("Write a skill"))?
     b.fill("skill-write.name", "knots")?

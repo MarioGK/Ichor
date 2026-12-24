@@ -11,18 +11,11 @@ pub fn World.home_page(w: World, q: Req) -> Page needs { std.sys.Clock } {
     h.raw("<div class=\"scroll\"><div class=\"wrap home\">")
     kit.open(mut h, "img", [("class", "greet-mark"), ("src", file_address("icon.svg", w.web_files)), ("alt", "")])
     kit.elem(mut h, "h2", [("class", "greet"), ("id", "greet")], "What should happen?")
-    w.project_picker(mut h, q.workspace, q.session)
+    if w.projects.rows.values().any({ p => p.workspace == q.workspace && !p.archived }) { w.project_picker(mut h, q.workspace, q.session) } else { home_first(mut h) }
     w.home_welcome_banner(mut h)
     w.composer(mut h, q, "", "/t")
-    w.home_first(mut h, q)
     home_ideas(mut h)
     h.safe(w.draw_overview(q.workspace))
-    if !w.projects.rows.values().any({ p => p.workspace == q.workspace && !p.archived }) {
-        kit.div(mut h, "line first-project")
-        kit.elem(mut h, "span", [("class", "muted grow")], "Write a message to start without a project, or work on code of yours.")
-        kit.button(mut h, "home.add-project", "Add project", "folder/teal", .Plain, .Go("/p"))
-        kit.end(mut h)
-    }
     kit.end(mut h)
     kit.end(mut h)
     Page { title: "New thread", on: ["overview"], main: h.finish() }

@@ -68,6 +68,6 @@ dl.facts dt { color: var(--muted); } dl.facts dd { margin: 0; overflow-wrap: any
 .clone-card progress::-moz-progress-bar { background: var(--busy); }
 #found-repos small { display: block; color: var(--faint); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #found-repos .grow { min-width: 0; }
-.first-project { margin-top: 10px; }
+
 .lost-choices { flex-wrap: wrap; }
 .repo-list.dialog { position: static; display: grid; gap: 8px; padding: 0; border: 0; background: none; box-shadow: none; width: auto; max-width: none; }

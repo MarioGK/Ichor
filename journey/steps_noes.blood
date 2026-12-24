@@ -366,7 +366,7 @@ priv fn noes_over(mut b: Browser, w: World, other: World) needs { Drive } fails 
         })()
         """)?
     let link = "[...document.querySelectorAll('#main a[href^=\"/t/th_\"]')][0]"
-    b.drag_from_to(link, "document.querySelector('#side')", 250)?
+    b.drag_from_to(link, "document.querySelector('#side')", 3_000)?
     b.wait_for("what the thread gives along", "JSON.parse(window.dropped || '{}').text?.startsWith('# ')")?
     let given = b.read("window.dropped")?
     b.open(w.origin)?

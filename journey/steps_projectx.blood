@@ -5,9 +5,9 @@ namespace journey
 pub fn projectx_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
     b.step("Open Noe")?
     b.enter(w)?
-    b.see("Write a message to start without a project", ".first-project")?
-    b.click_for("home.project", .Text("Start without a project"))?
-    b.click_for("home.no-project", .Gone("Start without a project"))?
+    b.see("What should we work on?", ".home-first")?
+    b.click("home.no-project")?
+    b.wait_for("the field waits for words", "document.activeElement.closest('#composer')")?
     if !b.value("composer.project")?.is_empty() { fail Fault.Wrong("A project was chosen on the first screen") }
     b.click_for("home.add-project", .Page("/p"))?
     b.see("Add project", "#main")?

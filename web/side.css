@@ -137,5 +137,5 @@ html[data-dragging], html[data-dragging] * { cursor: grabbing !important; user-s
 .thread-foot:has(#stand [data-c="stand.unarchive"]) .composer { display: none; }
 .title-said { white-space: nowrap; }
 .title-said.over { animation: leave .3s 8s forwards; }
-.home-first { justify-content: center; margin-top: 12px; }
+.home-first { justify-content: center; margin: -6px 0 12px; }
 .name.retitling { font-style: italic; color: var(--faint); }

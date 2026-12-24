@@ -135,8 +135,10 @@
     const link = threadOf(e)
     clearTimeout(press)
     if (!link || e.pointerType !== 'mouse' || e.button) return
-    written.clear()
-    press = setTimeout(read, 90, idOf(link))
+    // What a slow answer brought for the last drag of the same thread is there for the next one.
+    const id = idOf(link)
+    for (const other of written.keys()) if (other !== id) written.delete(other)
+    press = setTimeout(read, 90, id)
   })
   document.addEventListener('pointerup', () => clearTimeout(press))
   document.addEventListener('dragstart', e => {
