@@ -2140,3 +2140,13 @@ ichor.grow.correct	proven	The owner corrects memory	The owner replaces a wrong n
 ichor.grow.field	proven	Specialists get first choice	Two free leaders consider a large open quest. The leader with a verified delivery in the field takes it.
 ichor.grow.promote	proven	A party member becomes a leader	A first-pass delivery leads to a proposal in the chat. The owner accepts it and the same member joins the team.
 ichor.grow.skill	proven	Learn by doing	A worker reads an installed skill and runs its exact command on a checked task. The delivered quest records the skill and both calls.
+ichor.effect.bloom	open	The bloom of a delivered quest	When a quest is delivered while somebody looks, the bloom plays on its live card in the chat, once for this delivery and person. After loading again it does not come back.
+ichor.effect.away	proven	Delivered while away	What was delivered while no page was open blooms once at the next opening. Several become one, with their number and the portraits of their leaders. Quests from before the first visit do not bloom.
+ichor.effect.board	proven	Small bloom on the board	Where only the board shows the delivered quest, a small bloom plays on its row, and not again on the card.
+ichor.effect.clicks	proven	Never in the way	The effect lies on a canvas that takes no clicks: a switch under it works while it plays. Afterwards the canvas is gone and no picture is drawn any more.
+ichor.effect.field	proven	The field stays free	Nothing is drawn over the field in which somebody writes, and what they wrote stays.
+ichor.effect.calm	proven	Less motion	With reduced motion there is one picture that stands still, with words, without sound.
+ichor.effect.hidden	proven	Hidden page	An effect ends at once when the page is hidden, with its sound, and none begins there.
+ichor.effect.sound	proven	Deep sound	Off until somebody turns it on, then on for this device only, also after loading again, with a loudness. After loading it waits for the first tap, as browsers want it.
+ichor.effect.strength	proven	Strength	Off, calm, strong and wild in Appearance. It stays after loading again, and with off nothing plays.
+ichor.effect.choices	proven	Choices on the first delivery	Under the card of the first delivery that bloomed are sound and strength, one tap each, until the person is done with them. They do not come back.

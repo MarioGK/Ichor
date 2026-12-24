@@ -210,6 +210,7 @@ priv fn World.do_act(mut w: World, q: Req) -> Reply needs { Change } {
         "b" => w.bot_act(q)
         "rooms" => w.rooms_act(q)
         "reports" => w.reports_act(q)
+        "effects" => w.effects_act(q)
         _ => .Missing
     }
 }

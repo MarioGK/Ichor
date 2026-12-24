@@ -75,6 +75,8 @@ pub fn look_choices() -> Vec<LookChoice> {
         LookChoice { name: "look.panel.ms", label: "Speed of the panels", hint: "0 opens and closes them at once", kind: .Slide, usual: "0", low: 0.0, high: 400.0, step: 20.0, unit: "ms", part: "Window" },
         LookChoice { name: "look.panel.shared", label: "One width for the right panel", hint: "Otherwise each thread keeps its own", mark: "data-panel-shared", part: "Window" },
         LookChoice { name: "look.stage", label: "Mark of a test version", kind: .Pick, options: [("", "Colors"), ("pill", "A word"), ("none", "Nothing")], mark: "data-stage-mark", part: "Window" },
+        // "Off" is `none`, because "off" means the usual of a switch.
+        LookChoice { name: "look.effects", label: "Strength", hint: "When a quest is delivered. With less motion there is only a picture that stands still", kind: .Pick, usual: "strong", options: [("none", "Off"), ("calm", "Calm"), ("strong", "Strong"), ("wild", "Wild")], mark: "data-effects", part: "Effects" },
         LookChoice { name: "look.clock", label: "Clock", kind: .Pick, options: [("", "As usual"), ("12", "12 hours"), ("24", "24 hours")], mark: "data-clock", part: "Region" },
         LookChoice { name: "look.region", label: "Region", hint: "For times, dates and numbers", kind: .Pick, options: region_options(), mark: "data-region", part: "Region" },
         LookChoice { name: "look.private", label: "Hide private data", hint: "Covers email addresses, IP addresses, keys, passwords and amounts of money. What you copy and send stays the same", mark: "data-private", part: "Privacy" },

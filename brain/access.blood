@@ -345,6 +345,7 @@ pub fn access_rules() -> Vec<AccessRule> {
         rule("POST /activity/seen", OWN)
         rule("POST /palette", OWN)
         rule("POST /palette/pick|view", OWN)
+        rule("POST /effects/due", "threads.read")
         rule("POST /composer/suggest", "threads.read")
         rule("POST /composer/title", "threads.read")
         rule("POST /composer/chip", "threads.read")
