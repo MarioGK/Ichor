@@ -131,5 +131,30 @@ pub fn ops_live_steps(mut b: Browser, mut w: World) needs { Drive } fails { Faul
     if (std.sys.Fs.read_text(attempts) ?? "") != "xxx" { fail Fault.Wrong("The interrupted command continued past the cutoff") }
     b.see("Go on", "turn.go-on")?
     b.gone("Stop", "#head")?
+
+    b.step("A thread that waits for a person and one that was settled do not go on by themselves")?
+    if !model.starts_with("claude/") { fail Fault.Missing("The question of this step needs Claude") }
+    let _ = b.start_thread(w, "-", "Call AskUserQuestion exactly once with one question: header Rope, question Which rope?, options Hemp and Wire. Then reply only with the chosen option.", model)?
+    let asking = b.where()?
+    b.see("Which rope?", "#asks")?
+    let _ = b.start_thread(w, "-", "Run the command sleep 90 in the foreground. When it finishes, reply only with the word pebble.", model)?
+    let settled = b.where()?
+    b.see("sleep 90", "item.command")?
+    b.click_for("thread.menu", .Text("Settle"))?
+    b.click_for("thread.settle", .Sends("/settle"))?
+    b.open(settled)?
+    b.wait_for("it is settled", "document.querySelector('#head').dataset.part === 'settled'")?
+    w.stop_workers()?
+    w.start_workers()?
+    b.open("${w.origin}/settings/servers")?
+    b.wait_for("the worker is back", "document.querySelectorAll('#fleet [title=Connected]').length === 2")?
+    // A thread that goes on does so three seconds after its server is back.
+    nap(8000)
+    for page in [asking, settled] {
+        b.open(page)?
+        b.wait_for("the thread is on the page", "!!document.querySelector('#turns .mine')")?
+        b.gone("The model goes on where it stopped.", "#turns")?
+        b.wait_for("nothing runs in it", "!document.querySelector('#turns .working')")?
+    }
     b.proves("t3.update.continue-threads")
 }
