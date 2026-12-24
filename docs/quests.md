@@ -1,0 +1,55 @@
+# One bot for each workspace, and quests
+
+Decided by the owner on 2026-12-24, in answers to questions. Where another document says something else, this page counts.
+
+## The idea
+
+| Thing | What it is |
+|---|---|
+| Workspace | One project of the owner, such as Bryta or TerraScale. It has one or more repositories, and exactly one bot |
+| Bot | The only entry point. The owner talks to it and to nobody else in the workspace |
+| Quest | Something that the owner asked for. It is done when it is delivered: built, tested, checked and ready for production |
+| Task | A part of a quest. The bot decides the tasks and what proves each of them |
+| Agent | Works for the bot. A small lasting team with roles, and temporary ones when a task needs them. The bot decides |
+| Thread | Where an agent does the work. Nobody has to look at it |
+
+## What the owner sees
+
+- **The menu** is a list of workspaces with their pictures, like the chats of a messenger. A dot says that work is running, amber that the bot
+  asks something. Below it only search and Settings. There is no list of threads, bots or projects, and no button for a new thread or a new bot.
+- **A click on a workspace** opens its one endless chat with the bot. There is only this one. The bot keeps topics apart and remembers what matters,
+  and long conversations are made shorter by themselves without losing what counts.
+- **Each quest is one live card in the chat**: the goal, how many tasks are done, which agents work right now, and at the end the result with its
+  proof. A click opens the details: the tasks, the checks, the changes, and there, one step further, the threads. In a thread the owner only reads.
+- **Repositories, team, memory, routines and files of the bot** are in the settings of the workspace.
+- No workspace is special. The first one, "Main", goes away when it is empty.
+
+## Quests
+
+1. The owner writes to the bot. Several wishes in one message become several quests. A question or a small talk is no quest.
+2. Normal work starts at once. For large work the bot shows a short plan in the card first and waits for "go". Large is what changes much, is hard
+   to take back, costs a lot, or can be understood in different ways.
+3. The bot cuts the quest into tasks, says for each one when it is done and how that is tested, and what has to wait for what. Everything that does
+   not have to wait runs **at the same time**, each task in an own agent, thread and worktree, spread over the servers, up to what the servers and the
+   limits of the accounts allow. Several quests run at the same time too. The bot goes on talking while they run.
+4. The bot picks the model for each task among those that are switched on, and another provider when a limit is reached. The bot itself uses Opus.
+5. Each task gets a check by another agent that did not write the work, with evidence: tests that ran, output, pictures. What fails goes back with the
+   reason. The bot tries another way before it asks the owner.
+6. When the tasks are together, the whole is tested again on the newest main branch, against what the owner asked for and not only task by task.
+7. Then the code goes to the main branch, by the rule of the repository: **push alone** or **ask me first**. A project that deploys itself is watched
+   until the new version runs.
+8. Only then the quest is **done**. "Done" always means: it does what was asked, its tests and checks passed on what is on the main branch, and it is
+   ready for production. Until then it is running, waits for the owner, or failed with a reason. Nobody can set it to done by hand, a bot neither.
+9. The owner can write to the bot about a running quest at any time, change it, pause it or stop it.
+
+Rule for pushing at the start: `bryta`, `terrascale` and `ts-orchestrator` push alone, `workspace` asks first. New repositories ask first.
+
+## More decisions
+
+- **Bots write to each other** freely, across workspaces, with questions and with work. Both chats show it as one small line that opens. Work that
+  another bot asked for becomes a quest there. Two bots never go on in circles: after a few rounds without a result they stop and say so.
+- **Notifications**: a quest is done, something failed, or the bot asks. Nothing in between.
+- **Pictures**: Noe finds logos and icons in the repositories of a workspace, takes the best one for the workspace and its bot, and shows the others to
+  choose from. Without one it takes the picture of the GitHub organization, and then letters. Each repository shows its own.
+- **Removed**: the list of threads with pins, snoozing, tags, groups, order by hand and bulk actions; split view; side chats; new threads and new bots
+  by hand; the workspace Main. **Kept**: search in everything, history, rooms, copies of a bot.

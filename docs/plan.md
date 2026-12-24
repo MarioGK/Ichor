@@ -1,5 +1,7 @@
 # The Noe rewrite
 
+> One bot for each workspace, quests and what is on the screen: [quests.md](quests.md). It is newer than this page and goes before it.
+
 Noe becomes a small, fast home for bots that own work. All C# goes. The brain and the agent are written in [Blood](https://github.com/anomalyco/blood), pages update live with [Datastar](https://data-star.dev), and [TerraScale](https://terrascale.tech/docs) keeps the data and signs people in.
 
 Related: [what T3 Code and Orca have that Noe does not](feature-gaps.md), [architecture](architecture.md).
