@@ -310,11 +310,9 @@ pub fn World.open_call(mut w: World, by: Caller) -> str needs { Change } {
 
 priv fn World.create_tool(mut w: World, by: Caller, a: PullRequestCreate) -> wire.Called needs { Change } {
     if a.title.trim().is_empty() { return wire.Called { text: "Write a title.", failed: true } }
-    // Forges that have private pull requests come with their own file. None of those here has them.
-    if a.private { return wire.Called { text: "This forge has no private pull requests. Open it without private, or ask the person.", failed: true } }
     let call = w.open_call(by)
     let why = w.make_pull(PullMaking {
-        thread: by.thread.id.clone(), call: call.clone(), turn: by.turn.clone(), title: one_line(a.title.trim()), text: a.body.clone(), draft: a.draft, labels: a.labels.clone(),
+        thread: by.thread.id.clone(), call: call.clone(), turn: by.turn.clone(), title: one_line(a.title.trim()), text: a.body.clone(), draft: a.draft, private: a.private, labels: a.labels.clone(),
         ask: wire.Publish { head: a.head.trim(), base: a.base.trim(), ask_hooks: w.mode_of(by.thread) != .Full || w.plans(by.thread) },
     })
     if why.is_empty() { return wire.Called { text: "", wait: call } }

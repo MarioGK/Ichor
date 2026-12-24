@@ -31,7 +31,7 @@ priv fn ts_row(p: ForgePlace, repo: str, v: std.json.Value) -> Pull {
         merged_by: jtext(v, "mergedBy"), merge_commit: jtext(v, "mergeCommitSha"), files: jnumber(v, "changedFiles"),
         labels: jeach(jpart(v, "labels"), { l => ForgeLabel { name: l.as_str() ?? jtext(l, "name"), color: jtext(l, "color") } }),
     }
-    x.ref = "refs/pull/${x.number}/head"
+    if !x.private { x.ref = "refs/pull/${x.number}/head" }
     if x.updated == 0 { x.updated = x.created }
     x.url = "${p.web}/@${x.repo}/pull/${x.number}"
     x.state = match jtext(v, "state") { "merged" => .Merged, "closed" => .Closed, _ => .Open }
@@ -310,6 +310,17 @@ pub fn tanstack_matches(p: ForgePlace, repo: str, sign: str, term: str) -> Resul
 
 priv fn ts_repo_of(v: std.json.Value) -> ForgeRepo {
     ForgeRepo { name: "${jtext(v, "owner")}/${jtext(v, "name")}", about: jtext(v, "description"), clone: jtext(v, "cloneUrl"), web: jtext(v, "htmlUrl"), base: jtext(v, "defaultBranch"), private: jtext(v, "visibility") == "private" }
+}
+
+/// A private pull request on a public project must never push its commits to the public remote.
+pub fn tanstack_companion(p: ForgePlace, repo: str) -> Result<str, ForgeFault> needs { Outside } {
+    if p.kind != .TanStack || p.host != "source.tanstack.com" { return .Err(.Refused("This forge does not support private pull requests.")) }
+    let result = forge_json(p, ForgeAsk { method: "POST", path: "${ts_repo(repo)}/private-remote", body: "{}" })?
+    let r = ts_repo_of(result)
+    if std.text.lower(r.name) != std.text.lower("$repo.private") || !r.clone.starts_with("https://source.tanstack.com/") || !r.clone.ends_with(".private.git") || repo_address(r.clone) != .Some((p.host.clone(), repo.clone())) {
+        return .Err(.Refused("TanStack Source did not confirm a private companion repository. Nothing was pushed."))
+    }
+    .Ok(r.clone.clone())
 }
 
 pub fn tanstack_repos(p: ForgePlace, term: str) -> Result<Vec<ForgeRepo>, ForgeFault> needs { Outside } {

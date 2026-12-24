@@ -9,7 +9,7 @@ priv const PUBLISH_TEMPLATES: [str; 9] = [
     ".forgejo/pull_request_template.md", ".forgejo/PULL_REQUEST_TEMPLATE.md", ".gitea/pull_request_template.md", ".gitea/PULL_REQUEST_TEMPLATE.md",
 ]
 
-pub fn publish(setup: Setup, f: Folder, ask: wire.Publish) -> wire.Published needs { std.sys.Process, std.sys.Fs, std.sys.Clock } fails { Refused } {
+pub fn publish(setup: Setup, f: Folder, ask: wire.Publish, companion: str = "") -> wire.Published needs { std.sys.Process, std.sys.Fs, std.sys.Clock } fails { Refused } {
     if !git_ok(setup, f.path, ["remote", "get-url", "origin"]) { fail Refused { text: "This repository has no server to push to." } }
     let here = git(setup, f.path, ["branch", "--show-current"])?.trim()
     let branch = if ask.head.is_empty() { here.clone() } else { ask.head.clone() }
@@ -47,13 +47,13 @@ pub fn publish(setup: Setup, f: Folder, ask: wire.Publish) -> wire.Published nee
         if !out.hooks.is_empty() { return out }
     }
     // A branch that was checked out from a fork goes back there, under the name that it has there.
-    let fork = publish_fork(setup, f.path, branch)?
-    let to = if fork is .Some(x) { x.0.clone() } else { "origin" }
+    let fork: Option<(str, str)> = if companion.is_empty() { publish_fork(setup, f.path, branch)? } else { .None }
+    let to = if !companion.is_empty() { companion.clone() } else if fork is .Some(x) { x.0.clone() } else { "origin" }
     let there = if fork is .Some(x) { x.1.clone() } else { branch.clone() }
     let _ = git(setup, f.path, ["push", "--quiet", to, "refs/heads/$branch:refs/heads/$there"]) catch {
         Refused { text } => fail Refused { text: if text.contains("non-fast-forward") || text.contains("fetch first") { "The branch $branch has commits at the server that are not here. Bring them in with git pull, then try again." } else { text } }
     }
-    if fork is .Some(x) { out.fork_head = "${fork_owner(x.0)}:${x.1}" } else { let _ = git_ok(setup, f.path, ["branch", "--quiet", "--set-upstream-to=origin/$branch", branch.clone()]) }
+    if fork is .Some(x) { out.fork_head = "${fork_owner(x.0)}:${x.1}" } else if companion.is_empty() { let _ = git_ok(setup, f.path, ["branch", "--quiet", "--set-upstream-to=origin/$branch", branch.clone()]) }
     out.sha = git(setup, f.path, ["rev-parse", "refs/heads/$branch"])?.trim()
 
     let range = "refs/remotes/origin/$base...refs/heads/$branch"

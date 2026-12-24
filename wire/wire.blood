@@ -175,6 +175,7 @@ pub enum AgentTask {
     Forges,
     ForgeInstall { program: str },
     ForgeGit { program: str, web: str, user: str },
+    PrivatePublish { ask: Publish, url: str },
     ForgeToken { program: str, web: str, user: str = "" },
     Registry { fresh: bool = false },
     /// The models that an address like OpenAI names. The answer is `Vec<str>`.

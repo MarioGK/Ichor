@@ -47,6 +47,7 @@ priv fn World.pull_form(w: World, mut h: http.HtmlBuf, t: Thread) {
     kit.close(mut h, "label")
     kit.input(mut h, "pull-new", kit.Field { name: "base", label: "Into the branch", value: base, required: true })
     prs_tick(mut h, "pull-new.draft", "draft", "As a draft", false)
+    if w.forge_of_thread(t) is .Some(at) { if at.0 == "source.tanstack.com" { prs_tick(mut h, "pull-new.private", "private", "Private pull request", false) } }
     prs_tick(mut h, "pull-new.commit", "commit", "Commit what is not committed yet", true)
     kit.form_end(mut h, "pull-new", "Open")
     kit.end(mut h)
@@ -305,7 +306,7 @@ pub fn World.prs_act(mut w: World, q: Req) -> Reply needs { Change } {
         }
         "open" => {
             let base = q.field("base").trim()
-            let why = w.make_pull(PullMaking { thread: id.clone(), user: q.user.clone(), title: one_line(q.field("title").trim()), text: q.field("text").trim(), draft: q.field("draft") == "on", ask: wire.Publish { base, commit: q.field("commit") == "on" } })
+            let why = w.make_pull(PullMaking { thread: id.clone(), user: q.user.clone(), title: one_line(q.field("title").trim()), text: q.field("text").trim(), draft: q.field("draft") == "on", private: q.field("private") == "on", ask: wire.Publish { base, commit: q.field("commit") == "on" } })
             if !why.is_empty() { return .Wrong { form: "pull-new", message: why } }
             let _ = w.forging.told.remove(id)
             w.touch("prs:$id")

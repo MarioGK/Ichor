@@ -125,6 +125,7 @@ pub enum ForgeWork {
     Watch { at: PullRef, link: str },
     /// Opens a pull request for a thread.
     Open { host: str, repo: str, thread: str, pull: NewPull },
+    Companion { host: str, repo: str, thread: str },
     /// Merges a stack when all of it is ready, for the link with this id.
     TryStack { at: PullRef, link: str, how: str, clean: bool },
     /// Looks for the open pull request of a branch, to link it to its thread.
@@ -184,6 +185,7 @@ priv fn job_key(j: ForgeJob) -> str {
         .Matches { at, sign, term } => "match ${at.path()} $sign$term"
         .Artifacts { at } => "artifacts ${at.path()}"
         .Open { thread, .. } => "open $thread"
+        .Companion { thread, .. } => "companion $thread"
         .Repos { host, term, list } => "repos $host $term $list"
         .MakeRepo { plan } => "repo ${plan.project}"
         .Tool(t) => "tool ${t.call}"
@@ -424,6 +426,7 @@ priv fn World.place_for_job(w: World, j: ForgeJob) -> Result<ForgePlace, ForgeFa
         .SignIn { login, token, .. } => return .Ok(ForgePlace { kind: login.kind, host: login.host.clone(), web: login.web.clone(), api: login.api.clone(), token: token.clone() })
         .Viewer { host } => (host.clone(), "")
         .List { host, repo, .. } | .Open { host, repo, .. } | .Find { host, repo, .. } => (host.clone(), repo.clone())
+        .Companion { host, repo, .. } => (host.clone(), repo.clone())
         .Fill { row } => (row.host.clone(), row.repo.clone())
         .Repos { host, .. } => (host.clone(), "")
         .MakeRepo { plan } => (plan.host.clone(), "${plan.owner}/${plan.name}")
@@ -470,6 +473,7 @@ priv fn do_forge_job(config: Config, p: ForgePlace, j: ForgeJob, seen: Option<Pu
         .Media { url, .. } => .Ok(.Media(fetch_media(p, url)?))
         .Artifacts { at } => .Ok(.Papers(forge_artifacts(p, seen_pull(p, at, seen)?)?))
         .Act { at, act } => do_pull_act(p, seen_pull(p, at, seen)?, seen, act)
+        .Companion { repo, .. } => .Ok(.Told(tanstack_companion(p, repo)?))
         .Open { repo, pull, .. } => {
             // Two pull requests for one branch help nobody.
             if forge_pull_of_branch(p, repo, pull.head)? is .Some(old) { return .Ok(.Opened { pull: old, fresh: false }) }
@@ -682,6 +686,7 @@ priv fn World.forge_heard(mut w: World, j: ForgeJob, news: Result<ForgeNews, For
         .People { at, term } => if got is .Crowd(l) { w.edit_seen(ws, at) { mut s => s.people = l.clone(); s.people_for = term.clone() } }
         .Matches { at, sign, term } => if got is .Fits(l) { w.edit_seen(ws, at) { mut s => s.matches = l.clone(); s.matches_for = "$sign$term" } }
         .Open { thread, .. } => if got is .Opened { pull, fresh } { w.pull_opened(thread, pull, fresh) }
+        .Companion { thread, .. } => if got is .Told(url) { w.private_push(thread, url) }
         .TryStack { link, .. } => if got is .Tried(x) { w.stack_tried(link, x) }
         .Find { thread, .. } => if got is .Found(one) { if one is .Some(x) { let _ = w.link_pull(thread, x.at(), "branch", x.url) } }
         .Repos { list, .. } => if got is .Repos(all) { w.repos_found(list, .Ok(all.clone())) }
@@ -753,6 +758,7 @@ priv fn World.put_row(mut w: World, workspace: str, x: Pull) {
 }
 
 priv fn host_of_job(j: ForgeJob) -> str {
+    if j.work is .Companion { host, .. } { return host.clone() }
     if j.work is .Missed(_) { return "github.com" }
     if j.work is .Workflow(f) { return f.host.clone() }
     match j.work { .SignIn { login, .. } => login.host.clone(), .Viewer { host } | .List { host, .. } | .Open { host, .. } | .Find { host, .. } => host.clone(), .Fill { row } => row.host.clone(), .Tool(t) => t.host.clone(), .Repos { host, .. } => host.clone(), .MakeRepo { plan } => plan.host.clone(), other => match at_of_work(other) { .Some(at) => at.host.clone(), .None => "" } }
@@ -804,7 +810,7 @@ priv fn World.forge_failed(mut w: World, j: ForgeJob, f: ForgeFault) needs { Cha
             s.diffs.insert(commit.clone(), move d)
         }
         .Watch { link, .. } => w.watch_failed(link, why)
-        .Open { thread, .. } => w.pull_not_opened(thread, why)
+        .Open { thread, .. } | .Companion { thread, .. } => w.pull_not_opened(thread, why)
         .Repos { list, .. } => w.repos_found(list, .Err(why))
         .MakeRepo { plan } => w.repo_made(plan, .Err(why))
         .Tool(t) => w.finish_pull_call(t.call, t.turn, false, why)
