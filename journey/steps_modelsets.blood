@@ -61,28 +61,31 @@ pub fn modelsets_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fau
     b.open("${w.origin}/settings/models")?
 
     b.step("Look at the programs now, and choose how often")?
-    // The servers looked when they started too, so what counts is that their documents get a newer time.
-    let before = w.documents("hosts")?
+    let before = catalog_offers(w)?
     b.click_for("models.refresh", .Text("look at the programs now."))?
-    let end = ticks() + 60_000
-    loop {
-        let after = w.documents("hosts")?
-        if after.len() > 0 && !after.any({ d => before.contains(d) }) { break }
-        if ticks() > end { fail Fault.Wrong("The servers did not look again") }
-        nap(1000)
-        continue
-    }
+    catalog_newer(w, before)?
     b.proves("old.composer.refresh-models")
     b.open("${w.origin}/settings/models")?
     b.see("The servers looked just now.")?
     b.fill("models.every", "10")?
     b.press("Enter")?
     b.see("Enter 0, or 30 to 86400 seconds.")?
+    b.fill("models.every", "30")?
+    b.press("Enter")?
+    b.see("The servers look every 30 seconds.")?
+    catalog_newer(w, catalog_offers(w)?)?
     b.fill("models.every", "0")?
     b.press("Enter")?
     b.see("The servers look only when you ask.")?
     b.open("${w.origin}/settings/models")?
     if b.value("models.every")? != "0" { fail Fault.Wrong("The interval was not kept") }
+    let stopped = catalog_offers(w)?
+    // Cross the interval just observed. A heartbeat must not count as a model check.
+    nap(36_000)
+    let later = catalog_offers(w)?
+    for (server, offer) in stopped {
+        if !later.any({ pair => pair.0 == server && pair.1.provider == offer.provider && pair.1.at == offer.at }) { fail Fault.Wrong("${offer.provider.title()} changed on $server with polling off") }
+    }
     b.proves("t3.models.refresh")
 
     b.step("A model that a server has for the first time is new")?
@@ -114,12 +117,23 @@ pub fn modelsets_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fau
     b.proves("t3.model.picker")
     b.proves("old.composer.model-filter")
 
-    b.step("The public list completes what a server does not know about its models")?
+    b.step("The automatic price list describes a newly offered model")?
     b.open("${w.origin}/settings/usage?view=prices")?
-    b.click_for("price.fetch", .Text("A server reads the public list of prices."))?
-    modelsets_wait(mut b, "${w.origin}/settings/usage?view=prices", "the public list", "document.querySelector('#price-state')?.innerText.includes('fresh, read just now')")?
+    modelsets_wait(mut b, "${w.origin}/settings/usage?view=prices", "a background update", "document.querySelector('#price-state')?.innerText.includes('prices of the public list, fresh')")?
+    let manifest = published_rates(w)?
+    if manifest.at == 0 || manifest.list.is_empty() { fail Fault.Wrong("No prices arrived in the background") }
     b.open("${w.origin}/settings/workspaces")?
-    b.wait_for("every model of Claude has the size of its context", "[...document.querySelectorAll('[data-c=\"picker.row\"][value^=\"claude/claude-\"]')].every(e => /\\d+(\\.\\d)?[KM] context/.test(e.textContent))")?
+    b.click_for("workspace-model.model", .Text("All models"))?
+    let candidate = b.read("[...document.querySelectorAll('[data-c=\"picker.row\"][value^=\"claude/claude-\"]')].find(e => e.dataset.name && e.querySelector('.badge')?.textContent === 'New' && /[KM] context/.test(e.textContent) && JSON.parse(e.dataset.efforts).length && e.title.includes('per million'))?.value || ''")?
+    if candidate.is_empty() { fail Fault.Wrong("No newly offered Claude model shows its name, context, levels and published prices") }
+    let found = false
+    for p in manifest.list {
+        if p.model != brain.price_name(candidate) || p.input == 0 || p.output == 0 { continue }
+        b.wait_for("the new model shows the fetched rates", "document.querySelector('[data-c=\"picker.row\"][value=\"$candidate\"]').title.includes('${brain.money(p.input)} input, ${brain.money(p.output)} output per million')")?
+        found = true
+    }
+    if !found { fail Fault.Wrong("$candidate was not in the automatic price list") }
+    b.press("Escape")?
     b.proves("t3.models.manifest")
 
     b.step("The picker says why a provider cannot be used, and leads to its setup")?
@@ -132,7 +146,6 @@ pub fn modelsets_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fau
     b.look("picker-off")?
     b.click_for("picker.state", .Page("/settings/models"))?
     b.pick("models.provider", "Antigravity", .Sends("/settings/models/provider"))?
-    b.open("${w.origin}/settings/workspaces")?
     // A new workspace does not share server accounts. Leave the actual server sign-ins alone.
     let _ = b.new_workspace(w, "Private catalog")?
     b.open("${w.origin}/settings/workspaces")?
@@ -149,6 +162,36 @@ pub fn modelsets_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fau
     b.see("Claude is not installed on any server.", "#model-picker")?
     b.click_for("picker.state", .Page("/settings/servers"))?
     b.proves("t3.model.not-ready")
+}
+
+priv fn catalog_offers(w: World) -> Vec<(str, wire.Offer)> needs { Drive } fails { Fault } {
+    let out: Vec<(str, wire.Offer)> = []
+    let hosts = w.documents("hosts")?
+    if hosts.len() != 2 { fail Fault.Wrong("Expected both servers in the catalog") }
+    for row in hosts {
+        let host = std.json.decode<brain.Host>(row) ?? fail Fault.Wrong("Cannot read a server's catalog")
+        if !host.offers.any({ o => o.provider == .Claude && o.signed_in && o.models.contains("haiku") }) { fail Fault.Wrong("No signed-in Haiku on ${host.name}") }
+        for o in host.offers {
+            if o.at == 0 || o.version.is_empty() || (o.signed_in && o.models.is_empty()) { fail Fault.Wrong("Incomplete ${o.provider.title()} report on ${host.name}") }
+            out.push((host.name.clone(), o.clone()))
+        }
+    }
+    out
+}
+
+priv fn catalog_newer(w: World, before: Vec<(str, wire.Offer)>) needs { Drive } fails { Fault } {
+    let end = ticks() + 75_000
+    loop {
+        let after = catalog_offers(w)?
+        let stale = ""
+        for (server, o) in before {
+            if !after.any({ pair => pair.0 == server && pair.1.provider == o.provider && pair.1.at > o.at && pair.1.version == o.version && pair.1.signed_in == o.signed_in && pair.1.models == o.models }) { stale = "${o.provider.title()} on $server" }
+        }
+        if stale.is_empty() { return }
+        if ticks() > end { fail Fault.Wrong("No fresh matching version, sign-in and model report for $stale") }
+        nap(1000)
+        continue
+    }
 }
 
 /// Loads a page again and again until something is on it that a server has to say first.

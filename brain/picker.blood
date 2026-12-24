@@ -104,7 +104,9 @@ pub fn World.draw_picker(w: World, mut h: http.HtmlBuf, q: Req, workspace: str, 
     let there = pick.key.is_empty()
     for m in menu {
         if m.key == pick.key { there = true }
-        picker_row(mut h, m, model_facts(m), if spent_in(sources, m.provider, m.id, now()) is .Some(_) { "Limit reached" } else if w.is_new_model(m) { "New" } else { "" }, m.key == pick.key)
+        let facts = model_facts(m)
+        if w.public_models.get_view(price_name(m.id)) is .Some(p) { facts.push(" · Public price: ${money(p.input)} input, ${money(p.output)} output per million tokens") }
+        picker_row(mut h, m, facts, if spent_in(sources, m.provider, m.id, now()) is .Some(_) { "Limit reached" } else if w.is_new_model(m) { "New" } else { "" }, m.key == pick.key)
     }
     w.profile_options(mut h, ModelMenu { control: "workspace-model.model", workspace: workspace.clone(), project: project.clone(), chosen: pick.key.clone() })
     if !there && profile_choice(pick.key).0.is_empty() {
@@ -167,7 +169,7 @@ priv fn picker_row(mut h: http.HtmlBuf, m: ModelRow, facts: str, mark: str, chos
     else { kit.open(mut h, "div", [("class", "picker-row"), ("data-project", project.clone())]) }
     kit.open(mut h, "button", [
         ("type", "button"), ("role", "option"), ("class", "item"), ("data-c", "picker.row"), ("value", m.key.clone()), ("id", "pick-${sha256(m.key)[0..12]}"), ("tabindex", "-1"),
-        ("aria-disabled", if reason.is_empty() { "false" } else { "true" }), ("title", reason.clone()),
+        ("aria-disabled", if reason.is_empty() { "false" } else { "true" }), ("title", if reason.is_empty() { facts.clone() } else { reason.clone() }),
         ("data-account", account.clone()), ("data-accent", accent.clone()), ("data-exceptions", exceptions.clone()), ("data-enabled", if enabled { "1" } else { "0" }),
         ("aria-selected", if chosen { "true" } else { "false" }), ("data-side", if side.is_empty() { "${name_of(m.provider)}/" } else { side.clone() }), ("data-name", if m.key.is_empty() { m.name.clone() } else { model_label(m) }), ("data-star", if m.star { "1" } else { "" }),
         ("data-find", plain_text("${m.name} ${m.id} ${title_of(m.provider)}")), ("data-efforts", std.json.encode(m.efforts)),

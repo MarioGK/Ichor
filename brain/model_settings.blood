@@ -87,7 +87,10 @@ pub fn World.today_key(w: World, menu: Vec<ModelRow>, name: str) -> Option<str> 
 pub fn World.draw_model_settings(w: World, mut h: http.HtmlBuf, q: Req) needs { std.sys.Clock } {
     kit.div(mut h, "line")
     let seen: u64 = 0
-    for x in w.hosts.rows.values() { if w.online(x.id) { seen = std.num.max(seen, x.seen) } }
+    for x in w.hosts.rows.values() {
+        if !w.online(x.id) { continue }
+        for offer in x.offers { seen = std.num.max(seen, offer.at) }
+    }
     kit.elem(mut h, "span", [("class", "grow muted small"), ("id", "models-seen")], if seen == 0 { "No server is connected." } else { "The servers looked ${ago(seen, now())}." })
     kit.open(mut h, "form", [("class", "line models-every"), ("data-on:submit__prevent", "@post('/settings/models/every', {contentType: 'form'})")])
     kit.open(mut h, "input", [("type", "number"), ("name", "seconds"), ("min", "0"), ("max", "86400"), ("data-c", "models.every"), ("aria-label", "Seconds between two looks, 0 is never"), ("title", "Seconds between two looks, 0 is never"), ("value", w.pref_or(.Workspace(""), LOOK_EVERY, "300")), ("data-on:change", "evt.target.form.requestSubmit()")])
