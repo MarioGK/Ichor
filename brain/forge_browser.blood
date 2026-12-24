@@ -3,6 +3,17 @@ namespace brain
 
 fn forge_browser_button(mut h: http.HtmlBuf, host: str, program: str) {
     if !among(["az", "origin", "cafe", "src", "glab"], program) { return }
+    if program == "glab" {
+        let form = "forge-glab-$host"
+        kit.open(mut h, "details", [("class", "forge-glab")])
+        kit.elem(mut h, "summary", [("data-c", "forges.glab")], "Sign in with glab")
+        kit.form_open(mut h, form, "/settings/source/browser/$host/glab")
+        kit.input(mut h, "forge-glab", kit.Field { name: "hostname", label: "GitLab host", value: "gitlab.com", hint: "For your own server, enter its hostname. The account will be available to other programs on this server.", required: true })
+        kit.button(mut h, "forge-glab.start", "Continue to sign in", "", .Main, .Submit)
+        kit.close(mut h, "form")
+        kit.close(mut h, "details")
+        return
+    }
     kit.button(mut h, "forges.browser", "Sign in with $program", "", .Plain, .Sure { url: "/settings/source/browser/$host/$program", question: "Start a sign-in with $program? It will be available to Git and other programs on this server." })
 }
 
@@ -15,6 +26,13 @@ fn World.forge_browser_login(mut w: World, q: Req) -> Reply needs { Change } {
     let .Some(kind) = kind_of_program(program) else { return .Missing }
     let provider = wire.Provider.Other { id: "forge-$program" }
     let way = forge_traits(kind).home
+    if program == "glab" {
+        way = std.text.lower(q.field("hostname").trim())
+        if way.is_empty() || way.len() > 253 || way.starts_with("-") || way.contains("..") { return .Say("Enter the GitLab hostname.") }
+        for c in way.chars() {
+            if !(c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '.' || c == '-') { return .Say("Enter the GitLab hostname without a scheme or path.") }
+        }
+    }
     let id = new_id("pty")
     let old: Vec<str> = []
     w.terminals.for_each({ key, t => if t.user == q.user && t.host == host { if t.login is .Some(l) { if l.provider == provider { old.push(key.clone()) } } } })

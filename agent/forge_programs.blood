@@ -20,7 +20,7 @@ priv fn forge_tools() -> Vec<ForgeTool> {
         ForgeTool { name: "glab", version: ["--version"], status: ["auth", "status", "--all"] }
         ForgeTool { name: "fj", version: ["version"] }
         ForgeTool { name: "gt", version: ["version"], status: ["auth", "status", "--json", "host,user,active"] }
-        ForgeTool { name: "az", version: ["version", "--output", "tsv"], status: ["account", "show", "--query", "user.name", "--output", "tsv", "--only-show-errors"] }
+        ForgeTool { name: "az", version: ["version", "--output", "json"], status: ["account", "show", "--query", "user.name", "--output", "tsv", "--only-show-errors"] }
         ForgeTool { name: "cafe", version: ["--version"], status: ["--host", "https://git.cafe/api", "--no-input", "--no-update-check", "auth", "status", "--json"] }
         ForgeTool { name: "src", version: ["--version"], status: ["auth", "status"] }
         ForgeTool { name: "origin", version: ["--version"], status: ["auth", "status", "--json"] }
@@ -34,7 +34,7 @@ priv fn forge_command(setup: Setup, path: str, args: Vec<str>) -> std.sys.Comman
     let env = with_env(with_env(with_env(setup.env, "NO_COLOR", "1"), "LC_ALL", "C"), "GH_PROMPT_DISABLED", "1")
     env.retain({ e => !FORGE_ENV.any({ n => e.starts_with("$n=") }) })
     cmd.env = .Some(move env)
-    cmd.timeout_ns = FORGE_PROGRAM_NS
+    cmd.timeout_ns = if path.ends_with("/az") { 60_000_000_000 } else { FORGE_PROGRAM_NS }
     cmd
 }
 
@@ -59,6 +59,14 @@ pub fn forge_programs(setup: Setup) -> Vec<wire.ForgeProgram> needs { std.sys.Pr
         let (n, status) = whose[i]
         let good = said[i].status is .Code { code: 0 }
         if !status {
+            if good && out[n].name == "az" {
+                let versions = std.json.Value.parse(said[i].stdout) ?? .Null
+                out[n].version = json_word(versions, "azure-cli")
+                let extension = match versions.get_view("extensions") { .Some(e) => json_word(e, "azure-devops"), .None => "" }
+                if extension.is_empty() { out[n].problem = "Use Update or repair to install the Azure DevOps extension." }
+                else { out[n].version.push(" · azure-devops $extension") }
+                continue
+            }
             if good { out[n].version = version_in(said[i].stdout) } else { missing.push(out[n].name.clone()) }
             continue
         }

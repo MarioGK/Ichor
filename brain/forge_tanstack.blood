@@ -31,7 +31,9 @@ priv fn ts_row(p: ForgePlace, repo: str, v: std.json.Value) -> Pull {
         merged_by: jtext(v, "mergedBy"), merge_commit: jtext(v, "mergeCommitSha"), files: jnumber(v, "changedFiles"),
         labels: jeach(jpart(v, "labels"), { l => ForgeLabel { name: l.as_str() ?? jtext(l, "name"), color: jtext(l, "color") } }),
     }
-    if !x.private { x.ref = "refs/pull/${x.number}/head" }
+    if std.text.lower(x.head_repo) == std.text.lower("${x.repo}.private") { x.private = true }
+    if x.private { x.head_repo = "${x.repo}.private" }
+    else { x.ref = "refs/pull/${x.number}/head" }
     if x.updated == 0 { x.updated = x.created }
     x.url = "${p.web}/@${x.repo}/pull/${x.number}"
     x.state = match jtext(v, "state") { "merged" => .Merged, "closed" => .Closed, _ => .Open }
@@ -317,7 +319,7 @@ pub fn tanstack_companion(p: ForgePlace, repo: str) -> Result<str, ForgeFault> n
     if p.kind != .TanStack || p.host != "source.tanstack.com" { return .Err(.Refused("This forge does not support private pull requests.")) }
     let result = forge_json(p, ForgeAsk { method: "POST", path: "${ts_repo(repo)}/private-remote", body: "{}" })?
     let r = ts_repo_of(result)
-    if std.text.lower(r.name) != std.text.lower("$repo.private") || !r.clone.starts_with("https://source.tanstack.com/") || !r.clone.ends_with(".private.git") || repo_address(r.clone) != .Some((p.host.clone(), repo.clone())) {
+    if std.text.lower(r.name) != std.text.lower("$repo.private") || !is_plain_repo(r.name) || r.clone != "https://source.tanstack.com/@${r.name}.git" {
         return .Err(.Refused("TanStack Source did not confirm a private companion repository. Nothing was pushed."))
     }
     .Ok(r.clone.clone())

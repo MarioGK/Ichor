@@ -112,13 +112,14 @@ priv fn about_git(setup: Setup, f: Folder, what: wire.Question) -> str needs { s
         }
         .Publish { ask } => std.json.encode(publish(setup, f, ask)?)
         .Agent(.PrivatePublish { ask, url }) => {
-            if !url.starts_with("https://source.tanstack.com/") || !url.ends_with(".private.git") { fail Refused { text: "Missing private repository. Nothing was pushed." } }
+            if !tanstack_private_remote(url) { fail Refused { text: "Missing private repository. Nothing was pushed." } }
             check_url(url)?
             std.json.encode(publish(setup, f, ask, url)?)
         }
         .Push => {
             if !git_ok(setup, f.path, ["remote", "get-url", "origin"]) { fail Refused { text: "This repository has no server to push to." } }
-            let _ = git(setup, f.path, ["push", "--quiet", "origin", "HEAD:refs/heads/${f.branch}"])?
+            let target = (publish_fork(setup, f.path, f.branch)?) ?? ("origin", f.branch.clone())
+            let _ = git(setup, f.path, ["push", "--quiet", target.0.clone(), "HEAD:refs/heads/${target.1}"])?
             head(setup, f.path)?
         }
         .Revert { commit } => {

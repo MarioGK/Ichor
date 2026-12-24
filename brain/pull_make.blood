@@ -102,9 +102,10 @@ pub fn World.hooks_decided(mut w: World, thread: str, yes: bool, words: str) nee
     m.ask.ask_hooks = false
     m.at = now()
     let ask = m.publish_question()
+    let place = match m.repo { .Some(r) => w.place_in(t, r.0), .None => w.place_of(t, t.branch) }
     w.forging.making.insert(thread.clone(), move m)
     w.making_step(thread, "Pushing the branch…")
-    w.look(t.host, w.place_of(t, t.branch), ask, "pull-push:$thread")
+    w.look(t.host, place, ask, "pull-push:$thread")
 }
 
 /// The server or a model answered.

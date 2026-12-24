@@ -77,6 +77,7 @@ priv fn best_step(l: PullLink) -> Option<(str, str)> {
     if l.state != .Open || l.heard == 0 { return .None }
     if l.fit == .Conflicts { return .Some(("solve", "Resolve conflicts")) }
     if l.checks == .Failing { return .Some(("fix", "Fix failing checks")) }
+    if l.draft && l.at.host == "bitbucket.org" { return .None }
     if l.draft { return .Some(("ready", "Ready for review")) }
     .Some(("merge", "Merge"))
 }
@@ -250,14 +251,14 @@ pub fn World.prs_menu(w: World, q: Req) -> Option<http.SafeHtml> {
             list.push(kit.Choice { control: "prs.fix-new", label: "Fix failing checks in a new thread", sign: "plus/blue", act: .Post("/prs/$thread/fix-new/$word") }) }
             if can.logs { list.push(kit.Choice { control: "prs.rerun", label: "Run failed checks again", sign: "reload", act: .Post("$base/rerun") }) }
         }
-        list.push(if l.draft { kit.Choice { control: "prs.to-ready", label: "Ready for review", sign: "check", act: .Post("$base/ready"), apart: true } } else { kit.Choice { control: "prs.to-draft", label: "Make it a draft", sign: "edit", act: .Post("$base/draft"), apart: true } })
+        if forge_traits(kind).drafts { list.push(if l.draft { kit.Choice { control: "prs.to-ready", label: "Ready for review", sign: "check", act: .Post("$base/ready"), apart: true } } else { kit.Choice { control: "prs.to-draft", label: "Make it a draft", sign: "edit", act: .Post("$base/draft"), apart: true } }) }
         if !s.pull.head_repo.is_empty() && forge_traits(kind).maintainer_edits {
             let on = s.pull.maintainer_edits
             list.push(kit.Choice { control: "prs.maintainers", label: "Maintainers may push to it", sign: "users", ticked: on, act: if on { .Post("$base/maintainers-off") } else { .Sure { url: "$base/maintainers-on", question: "Let maintainers push to this branch? Workflows that they change there can read secrets of the fork." } } })
         }
         list.push(kit.Choice { control: "prs.close", label: "Close", sign: "x", act: .Sure { url: "$base/close", question: "Close #${at.number} without a merge?" }, bad: true })
     } else {
-        if l.state == .Closed { list.push(kit.Choice { control: "prs.reopen", label: "Open again", sign: "undo", act: .Post("$base/reopen") }) }
+        if l.state == .Closed && forge_traits(kind).reopen { list.push(kit.Choice { control: "prs.reopen", label: "Open again", sign: "undo", act: .Post("$base/reopen") }) }
         if l.state == .Merged && can.revert { list.push(kit.Choice { control: "prs.revert", label: "Open a revert", sign: "undo", act: .Sure { url: "$base/revert", question: "Open a pull request that takes this one back?" } }) }
         if can.delete { list.push(kit.Choice { control: "prs.delete-branch", label: "Delete the branch ${l.head}", sign: "trash", act: .Sure { url: "$base/delete-branch", question: "Delete the branch ${l.head} at ${at.host}?" }, bad: true }) }
     }

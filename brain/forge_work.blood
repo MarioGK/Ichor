@@ -423,7 +423,10 @@ priv fn World.place_for_job(w: World, j: ForgeJob) -> Result<ForgePlace, ForgeFa
         .Device(_) => return .Ok(hub_device_place())
         .Workflow(f) => (f.host.clone(), f.repo.clone())
         .Missed(c) => ("github.com", c.repo.clone())
-        .SignIn { login, token, .. } => return .Ok(ForgePlace { kind: login.kind, host: login.host.clone(), web: login.web.clone(), api: login.api.clone(), token: token.clone() })
+        .SignIn { login, token, .. } => {
+            if w.forge_rests(j.workspace, login.host) is .Some(p) { return .Err(.Limited { until: p.0, why: p.1.clone() }) }
+            return .Ok(ForgePlace { kind: login.kind, host: login.host.clone(), web: login.web.clone(), api: login.api.clone(), token: token.clone() })
+        }
         .Viewer { host } => (host.clone(), "")
         .List { host, repo, .. } | .Open { host, repo, .. } | .Find { host, repo, .. } => (host.clone(), repo.clone())
         .Companion { host, repo, .. } => (host.clone(), repo.clone())
@@ -476,7 +479,12 @@ priv fn do_forge_job(config: Config, p: ForgePlace, j: ForgeJob, seen: Option<Pu
         .Companion { repo, .. } => .Ok(.Told(tanstack_companion(p, repo)?))
         .Open { repo, pull, .. } => {
             // Two pull requests for one branch help nobody.
-            if forge_pull_of_branch(p, repo, pull.head)? is .Some(old) { return .Ok(.Opened { pull: old, fresh: false }) }
+            if p.kind == .TanStack {
+                let matches = forge_get(p, "${ts_repo(repo)}/pulls?state=open&head=${url_part(pull.head)}")?
+                for old in jeach(jpart(matches, "items"), { v => ts_row(p, repo, v) }) {
+                    if old.head == pull.head && old.private == pull.private && (old.head_repo.is_empty() || old.private) { return .Ok(.Opened { pull: old.clone(), fresh: false }) }
+                }
+            } else if forge_pull_of_branch(p, repo, pull.head)? is .Some(old) { return .Ok(.Opened { pull: old, fresh: false }) }
             .Ok(.Opened { pull: forge_open_pull(p, repo, pull)?, fresh: true })
         }
         .TryStack { at, how, clean, .. } => .Ok(.Tried(try_stack(p, forge_pull(p, at.repo, at.number)?, how, clean)?))
@@ -509,7 +517,7 @@ priv fn read_held(p: ForgePlace, x: Pull, seen: Option<PullSeen>, commit: str, p
         let new_sha = if commit.is_empty() { x.head_sha.clone() } else { commit.clone() }
         let old_sha = if commit.is_empty() { x.base_sha.clone() } else { "$commit~1" }
         let before = if f.status == "added" { "" } else { forge_text(p, x.repo, if f.old.is_empty() { f.path } else { f.old }, old_sha)? }
-        let after = if f.status == "removed" { "" } else { forge_text(p, x.repo, f.path, new_sha)? }
+        let after = if f.status == "removed" { "" } else { forge_text(p, if p.kind == .TanStack { x.head_place() } else { x.repo }, f.path, new_sha)? }
         out.patch = kit.patch_of(before, after)
         out.held = false
         return .Ok(out)
@@ -770,7 +778,13 @@ priv fn World.forge_failed(mut w: World, j: ForgeJob, f: ForgeFault) needs { Cha
     let locked = f is .Locked(_)
     let host = host_of_job(j)
     // Everything else that asks this forge waits too, and longer each time.
-    if w.forge_rests(ws, host).is_none() {
+    if w.forge_rests(ws, host) is .Some(p) {
+        // An earlier request still in flight can name a longer wait. A job refused locally carries the same deadline.
+        if f is .Limited { until, .. } { if until > p.0 {
+            w.forging.paused.insert("$ws $host", (until, why.clone()))
+            w.touch("forges:$ws")
+        } }
+    } else {
         match f {
             .Limited { until, .. } => w.rest_forge(ws, host, until, why)
             .Away(_) => if !(j.work is .SignIn { .. }) { w.rest_forge(ws, host, 0, why) }

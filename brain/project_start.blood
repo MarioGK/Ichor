@@ -117,7 +117,7 @@ pub fn project_repo_name(name: str) -> str {
 
 pub fn World.publish_act(mut w: World, q: Req, p: Project) -> Reply needs { Change } {
     if p.folder.is_empty() || !w.making_hosts(p.workspace).any({ x => x.0 == q.field("host") }) { return .Missing }
-    let whole = q.field("repo").trim()
+    let whole = w.azure_repo_name(p.workspace, q.field("host"), q.field("repo").trim())
     let cut = whole.rfind("/") ?? 0
     let plan = SendPlan {
         host: q.field("host"), owner: whole[0..cut].clone(), name: whole[if cut == 0 { 0 } else { cut + 1 }..whole.len()].clone(),

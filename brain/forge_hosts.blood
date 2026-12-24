@@ -141,6 +141,17 @@ pub fn World.renew_forge(mut w: World, id: str) -> bool needs { Change } {
 priv const REST_MS: u64 = 30_000
 priv const REST_MOST_MS: u64 = 900_000
 
+/// Retry-After accepts both seconds from now and an HTTP date. Reset headers count from the epoch.
+priv fn forge_retry_at(value: str, start: u64) -> u64 {
+    if value.is_empty() { return 0 }
+    if (try std.num.parse_u64(value.trim())) is .Ok(seconds) {
+        if seconds == 0 || seconds > (9_007_199_254_740_991 - start) / 1000 { return 0 }
+        return start + seconds * 1000
+    }
+    if http.parse_date(value.trim()) is .Some(t) { if t.ns > 0 && t.ns.to_u64() / 1_000_000 > start { return t.ns.to_u64() / 1_000_000 } }
+    0
+}
+
 /// How long to wait after something went wrong `times` times in a row.
 pub fn rest_after(times: u64) -> u64 {
     let ms = REST_MS
@@ -204,6 +215,7 @@ pub fn World.draw_forge_hosts(w: World, workspace: str) -> http.SafeHtml needs {
     }
     kit.end(mut h)
     kit.end(mut h)
+    if w.forge_offered(workspace, .Azure) { w.azure_org_form(mut h, workspace) }
     for host in w.hosts.rows.values() { if !host.paused { w.draw_forge_server(mut h, workspace, host) } }
     kit.end(mut h)
     h.finish()
@@ -238,8 +250,8 @@ priv fn World.draw_forge_server(w: World, mut h: http.HtmlBuf, workspace: str, h
         kit.elem(mut h, "strong", [], title)
         kit.elem(mut h, "code", [("class", "grow muted small")], "${p.name} ${p.version}")
         if s.installing.is_empty() && !s.asking { forge_install_button(mut h, host.id, p.name, "Update or repair") }
-        if w.may_use_servers(workspace) { forge_browser_button(mut h, host.id, p.name) }
-        if kind.is_some() { if p.accounts.is_empty() { kit.elem(mut h, "span", [("class", "muted small")], if p.problem.is_empty() { "Not signed in" } else { p.problem }) } }
+        if w.may_use_servers(workspace) && p.problem.is_empty() { forge_browser_button(mut h, host.id, p.name) }
+        if kind.is_some() && (p.accounts.is_empty() || !p.problem.is_empty()) { kit.elem(mut h, "span", [("class", "muted small")], if p.problem.is_empty() { "Not signed in" } else { p.problem }) }
         kit.end(mut h)
         for a in p.accounts {
             if !w.may_use_servers(workspace) { continue }
@@ -316,6 +328,7 @@ pub fn World.forge_hosts_act(mut w: World, q: Req) -> Option<Reply> needs { Chan
     let ws = q.workspace.clone()
     match q.at(2) {
         "browser" => .Some(w.forge_browser_login(q))
+        "azure-org" => .Some(w.azure_org_act(q))
         "git" => .Some(w.forge_git_act(q))
         "install" => {
             if !q.can(EVERYTHING) { return .Some(.Say("Only the installation owner can change server programs.")) }

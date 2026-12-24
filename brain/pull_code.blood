@@ -19,6 +19,7 @@ priv fn World.code_choice(w: World, user: str, name: str) -> bool { w.pref(.Pers
 pub enum Viewed { No, Yes, Changed }
 
 pub fn World.viewed_state(w: World, s: PullSeen, d: PullDesk, f: PullFile) -> Viewed {
+    if s.kind == .Origin { return .No }
     if forge_traits(s.kind).viewed && !s.open {
         for v in s.viewed { if v.0 == f.path { return if v.1 { .Changed } else { .Yes } } }
         return .No
@@ -83,7 +84,7 @@ pub fn World.pull_code(w: World, mut h: http.HtmlBuf, l: PullLook, s: PullSeen) 
     kit.div(mut h, "pr-code-info small muted")
     kit.elem(mut h, "span", [("id", "pull-files-count")], "${if files.len() == 1 { "1 file" } else { "${files.len()} files" }}${if diff.more.is_empty() { "" } else { " and more" }}")
     if hide_tests && files.len() < diff.files.len() { kit.elem(mut h, "span", [], "${diff.files.len() - files.len()} tests are hidden") }
-    if ticks && !files.is_empty() {
+    if ticks && s.kind != .Origin && !files.is_empty() {
         kit.elem(mut h, "span", [("id", "pull-viewed-count")], "$done of ${files.len()} viewed")
         kit.button(mut h, "pull.view-all", if done == files.len() { "Mark all as not viewed" } else { "Mark all as viewed" }, "", .Ghost, .Post("${l.act("viewed")}?all=1&on=${if done == files.len() { "" } else { "1" }}"))
     }
@@ -142,7 +143,7 @@ priv fn World.pull_code_file(w: World, mut h: http.HtmlBuf, l: PullLook, s: Pull
     match f.status { "added" => kit.badge(mut h, .Good, "added"), "removed" => kit.badge(mut h, .Bad, "deleted"), _ => {} }
     if v == .Changed { kit.badge(mut h, .Busy, "Changed") }
     line_counts(mut h, f.added, f.removed)
-    if l.commit.is_empty() {
+    if l.commit.is_empty() && s.kind != .Origin {
         kit.open(mut h, "label", [("class", "pr-tick")])
         let t: Vec<(str, str)> = [("type", "checkbox"), ("data-c", "pull.viewed"), ("aria-label", "Viewed: ${f.path}"), ("data-on:change", "@post('${l.act("viewed")}?path=${url_part(f.path).replace("'", "%27")}&on=${if v == .Yes { "" } else { "1" }}')")]
         if v == .Yes { t.push(("checked", "")) }
@@ -267,6 +268,7 @@ pub fn World.pull_review(mut w: World, q: Req, at: PullRef, row: Option<Pull>) -
 /// Ticks for one file or for all of them.
 pub fn World.pull_viewed(mut w: World, q: Req, at: PullRef) -> Reply needs { Change } {
     let .Some(s) = w.pull_seen(q.workspace, at) else { return .Missing }
+    if s.kind == .Origin { return .Missing }
     let .Some(d) = s.diffs.get_cloned("") else { return .Missing }
     let on = q.asked("on") == "1"
     let files = d.files.filter { f => q.asked("all") == "1" || f.path == q.asked("path") }

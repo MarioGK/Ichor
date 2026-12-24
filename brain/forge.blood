@@ -705,7 +705,7 @@ pub fn forge_reviewers(p: ForgePlace, x: Pull, term: str) -> Result<Vec<PullRevi
         .Forgejo | .Gitea => forgejo_reviewers(p, x)
         .GitLab => gitlab_reviewers(p, x, term)
         .Bitbucket => bitbucket_reviewers(p, x, term)
-                .GitCafe => gitcafe_reviewers(p, x)
+        .GitCafe => gitcafe_reviewers(p, x)
         // These two have no list of people, so whoever is written is offered.
         .Azure | .TanStack => .Ok(if term.trim().is_empty() { [] } else { [PullReviewer { who: ForgePerson { login: term.trim() } }] })
         .Origin => .Ok([])
@@ -891,13 +891,12 @@ pub fn forge_refusal(p: ForgePlace, got: CurlAnswer, at: u64) -> ForgeFault {
             if !more.is_empty() { said.push(" ${short(one_line(more), 200)}") }
         }
     }
-    let wait = std.num.parse_u64(header_in(got.headers, "retry-after")) ?? 0
+    let wait = forge_retry_at(header_in(got.headers, "retry-after"), at)
     let left = header_in(got.headers, "x-ratelimit-remaining")
     if got.status == 429 || (got.status == 403 && (left == "0" || wait > 0 || std.text.lower(said).contains("rate limit"))) {
         let until: u64 = 0
-        if wait > 0 { until = at + wait * 1000 }
-        else if left == "0" { until = std.num.max((std.num.parse_u64(header_in(got.headers, "x-ratelimit-reset")) ?? 0) * 1000, until) }
-        else { until = (std.num.parse_u64(header_in(got.headers, "ratelimit-reset")) ?? 0) * 1000 }
+        if wait > 0 { until = wait }
+        else { until = forge_retry_at(header_in(got.headers, if left == "0" { "x-ratelimit-reset" } else { "ratelimit-reset" }), 0) }
         return .Limited { until, why: "${p.host} was asked too often.${if p.token.is_empty() { " A sign-in gives a higher limit." } else { "" }}" }
     }
     match got.status {

@@ -57,6 +57,10 @@ priv fn forges_day(mut b: Browser, mut w: World, fj: ForgeServer, gt: ForgeServe
     let pulls = try forge_pull_steps(mut b, w, fj, gt)
     b.end_feature(move pulls)
 
+    b.feature("Settings for hosted forges")
+    let hosted = try forge_hosted_steps(mut b, w)
+    b.end_feature(move hosted)
+
     // Reading what everybody may read. Each one is a feature of its own, so that a forge that is down hides no other.
     for f in [
         ("GitLab", "gitlab.com", "https://gitlab.com/gitlab-org/cli.git"),
@@ -80,6 +84,29 @@ priv const FORGE_ACCOUNTS: [(str, str); 6] = [
     ("GitLab", "NOE_TEST_GITLAB_TOKEN_FILE"), ("Bitbucket", "NOE_TEST_BITBUCKET_TOKEN_FILE"), ("Azure DevOps", "NOE_TEST_AZURE_TOKEN_FILE"),
     ("GitCafe", "NOE_TEST_GITCAFE_TOKEN_FILE"), ("TanStack Source", "NOE_TEST_TANSTACK_TOKEN_FILE"), ("Cursor Origin", "NOE_TEST_ORIGIN_TOKEN_FILE"),
 ]
+
+priv fn forge_hosted_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    b.step("The Bitbucket link requests nine scopes and a 30-day token")?
+    b.open("${w.origin}/settings/source")?
+    b.click_for("forges.add", .Text("Sign in to a forge"))?
+    b.choose("forge.kind", "bitbucket")?
+    b.wait_for("the Atlassian link grants read, write and repository admin", "(() => { const url = new URL(document.querySelector('[data-forge=bitbucket] a').href); const scopes = JSON.parse(url.searchParams.get('selectedScopes')); return url.origin === 'https://id.atlassian.com' && url.searchParams.get('expiryDays') === '30' && scopes.length === 9 && scopes.includes('admin:repository:bitbucket') && scopes.includes('write:pullrequest:bitbucket') })()")?
+    b.fill("forge.mail", "reviewer@example.com")?
+    b.choose("forge.kind", "gitlab")?
+    b.wait_for("the email stays out of a GitLab submission", "!new FormData(document.getElementById('form-forge')).has('mail')")?
+    b.click_for("forge-add.close", .Gone("Sign in to a forge"))?
+
+    b.step("Install GitLab CLI on a temporary agent and check the host before authorization")?
+    if !b.sees("Sign in with glab", "#forge-hosts")? {
+        b.pick("forges.missing", "not installed", .Text("Install glab"))?
+        b.click_and_answer("forges.install", true, .Any, "Install glab")?
+        b.wait_for("the installation finishes", "['Installed glab', 'Could not install glab'].some(t => document.getElementById('forge-hosts').innerText.includes(t))")?
+        if b.sees("Could not install glab", "#forge-hosts")? { fail Fault.Wrong("The GitLab CLI installation failed.") }
+    }
+    b.pick("forges.glab", "Sign in with glab", .Text("GitLab host"))?
+    b.fill("forge-glab.hostname", "https://gitlab.example.org/project")?
+    b.click_for("forge-glab.start", .Text("Enter the GitLab hostname without a scheme or path."))?
+}
 
 priv fn forge_account_steps(mut b: Browser, w: World, name: str, variable: str) needs { Drive } fails { Fault } {
     b.step("Check the sign-in at $name with a dedicated test account")?
@@ -118,6 +145,14 @@ priv fn forge_offer_steps(mut b: Browser, w: World) needs { Drive } fails { Faul
     b.wait_for("both choices stayed", "${offer_is("forgejo", true)} && ${offer_is("github", false)} && ${offer_is("gitlab", false)}")?
     b.pick("forges.offer", "GitHub", .Any)?
     b.wait_for("GitHub is on again", offer_is("github", true))?
+
+    b.step("Remember the organization for Azure project names")?
+    b.pick("forges.offer", "Azure DevOps", .Text("Save organization"))?
+    b.fill("azure-org.organization", "test-organization")?
+    b.click_for("azure-org.save", .Text("Organization saved."))?
+    b.open("${w.origin}/settings/source")?
+    if b.value("azure-org.organization")? != "test-organization" { fail Fault.Wrong("The Azure organization was lost.") }
+    b.pick("forges.offer", "Azure DevOps", .Gone("Save organization"))?
 }
 
 /// Signs a program in on the work server, as a person does there in a shell. The token goes to its input.

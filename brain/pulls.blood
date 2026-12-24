@@ -592,10 +592,10 @@ priv fn pull_row(mut h: http.HtmlBuf, r: PullRow, time: u64) {
     let to = "/pulls/do/${topic_word(at.path())}"
     match x.state {
         .Open => {
-            if x.draft { kit.button(mut h, "pulls.ready", "Ready", "check", .Plain, .Post("$to/ready")) } else { kit.button(mut h, "pulls.merge", "Merge", "merged/violet", .Plain, .Post("$to/merge")) }
+            if x.draft { if x.host != "bitbucket.org" { kit.button(mut h, "pulls.ready", "Ready", "check", .Plain, .Post("$to/ready")) } } else { kit.button(mut h, "pulls.merge", "Merge", "merged/violet", .Plain, .Post("$to/merge")) }
             kit.button(mut h, "pulls.close", "Close", "pull-closed/slate", .Plain, .Post("$to/close"))
         }
-        .Closed => kit.button(mut h, "pulls.reopen", "Reopen", "pull/green", .Plain, .Post("$to/reopen"))
+        .Closed => if x.host != "bitbucket.org" { kit.button(mut h, "pulls.reopen", "Reopen", "pull/green", .Plain, .Post("$to/reopen")) }
         .Merged => {}
     }
     kit.end(mut h)

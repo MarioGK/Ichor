@@ -1,6 +1,32 @@
 /// The project forms and the forge use the same host, including a path on a private server.
 namespace brain
 
+/// Azure needs an organization even for the short project/repository form.
+priv const AZURE_ORG: str = "forge.azure.organization"
+
+priv fn World.azure_repo_name(w: World, workspace: str, host: str, name: str) -> str {
+    if host != "dev.azure.com" || name.split("/").len() != 2 { return name.clone() }
+    let org = w.pref(.Workspace(workspace.clone()), AZURE_ORG)
+    if org.is_empty() { name.clone() } else { "$org/$name" }
+}
+
+priv fn World.azure_org_form(w: World, mut h: http.HtmlBuf, workspace: str) {
+    kit.form_open(mut h, "azure-org", "/settings/source/azure-org")
+    kit.input(mut h, "azure-org", kit.Field { name: "organization", label: "Azure DevOps organization", value: w.pref(.Workspace(workspace.clone()), AZURE_ORG), hint: "Used for project/repository when cloning or publishing. Leave empty to enter organization/project/repository each time." })
+    kit.form_end(mut h, "azure-org", "Save organization")
+}
+
+priv fn World.azure_org_act(mut w: World, q: Req) -> Reply needs { Change } {
+    let name = q.field("organization").trim()
+    if name.len() > 50 || name.starts_with("-") || name.ends_with("-") { return .Wrong { form: "azure-org", message: "Enter the organization name from dev.azure.com." } }
+    for c in name.chars() {
+        if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '-') { return .Wrong { form: "azure-org", message: "Use only letters, digits and dashes." } }
+    }
+    w.set_pref(.Workspace(q.workspace.clone()), AZURE_ORG, name)
+    w.touch("forges:${q.workspace}")
+    .Say("Organization saved.")
+}
+
 pub fn World.forge_ssh_first(w: World, workspace: str, host: str) -> bool {
     let .Some(kind) = w.forge_kind_at(workspace, host) else { return false }
     forge_traits(kind).ssh
@@ -11,7 +37,7 @@ pub fn World.forge_short_url(w: World, workspace: str, host: str, name: str) -> 
     if !w.forge_places_offered(workspace).any({ x => x.1 == host }) { return .None }
     let .Ok(place) = w.forge_place(workspace, host, name) else { return .None }
     if place.kind == .Azure {
-        let repo = name.replace(" ", "%20")
+        let repo = w.azure_repo_name(workspace, host, name).replace(" ", "%20")
         if repo.split("/").len() != 3 { return .None }
         return .Some(azure_web(place.web, repo))
     }

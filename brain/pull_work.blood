@@ -110,13 +110,19 @@ priv fn World.pull_checkout(mut w: World, q: Req, x: Pull, p: Project, thread: s
     .Go("/t/$id")
 }
 
+/// Source serves private branches only on the companion, and public pull refs only on the public repository.
+priv fn pull_fetch_from(x: Pull) -> str {
+    if x.host != "source.tanstack.com" { return "origin" }
+    quoted_word("https://source.tanstack.com/@${x.repo}${if x.private { ".private" } else { "" }}.git")
+}
+
 /// Keeps everything that is not committed and every commit that is nowhere else. Then it says so instead.
 priv fn checkout_script(x: Pull, fresh: bool) -> str {
     let local = if x.head_repo.is_empty() { x.head.clone() } else { "pull-${x.number}" }
     let name = quoted_word(local)
     """
     set -e
-    git fetch --quiet origin ${quoted_word("+${x.git_ref()}:refs/remotes/origin/pull/${x.number}")}
+    git fetch --quiet ${pull_fetch_from(x)} ${quoted_word("+${x.git_ref()}:refs/remotes/origin/pull/${x.number}")}
     to=refs/remotes/origin/pull/${x.number}
     if [ -n "$$(git status --porcelain)" ]; then echo "KEPT files that are not committed"; exit 0; fi
     old=$$(git rev-parse --verify --quiet refs/heads/$name || true)
@@ -137,7 +143,8 @@ priv fn checkout_script(x: Pull, fresh: bool) -> str {
 priv fn fork_upstream(x: Pull, url: str) -> str {
     if x.head_repo.is_empty() || !url.contains(x.repo) || !is_plain_repo(x.head_repo) || !git_takes(x.head) { return "" }
     let name = "branch.pull-${x.number}"
-    "\nif git show-ref --verify --quiet refs/heads/pull-${x.number}; then git config $name.remote ${quoted_word(url.replace(x.repo, x.head_repo))}; git config $name.merge ${quoted_word("refs/heads/${x.head}")}; fi\n"
+    let remote = if x.host == "source.tanstack.com" && x.private { pull_fetch_from(x) } else { quoted_word(url.replace(x.repo, x.head_repo)) }
+    "\nif git show-ref --verify --quiet refs/heads/pull-${x.number}; then git config $name.remote $remote; git config $name.merge ${quoted_word("refs/heads/${x.head}")}; fi\n"
 }
 
 /// `owner/name` with nothing in it that could lead somewhere else.

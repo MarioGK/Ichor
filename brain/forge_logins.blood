@@ -121,7 +121,7 @@ priv fn azure_address(host: str, path: str) -> Option<(str, str)> {
     // git@ssh.dev.azure.com:v3/organization/project/repository
     if parts.len() == 4 && parts[0] == "v3" { return .Some((home, "${parts[1]}/${parts[2]}/${parts[3]}")) }
     // An older address has the organization in the host.
-    if host.ends_with(".visualstudio.com") { let _ = try parts.insert(0, host[0..host.len() - 17].clone()) }
+    if host.ends_with(".visualstudio.com") { if (try parts.insert(0, host[0..host.len() - 17].clone())).is_err() { return .None } }
     // A project with one repository of the same name leaves the project out.
     if parts.len() == 3 && parts[1] == "_git" { return .Some((home, "${parts[0]}/${parts[2]}/${parts[2]}")) }
     if parts.len() == 4 && parts[2] == "_git" { return .Some((home, "${parts[0]}/${parts[1]}/${parts[3]}")) }

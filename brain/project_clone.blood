@@ -177,7 +177,8 @@ pub fn World.find_repo(mut w: World, q: Req) -> Reply needs { Change } {
     let _ = w.seen.remove("repos:$key")
     // An address needs nobody to look for it.
     if text.len() < 2 || text.contains(":") || text.starts_with("/") || !w.forge_places_offered(q.workspace).any({ x => x.1 == q.field("forge") }) { w.touch("repos:$key"); return .Done }
-    let _ = w.forge_want(ForgeJob { workspace: q.workspace.clone(), user: q.user.clone(), work: .Repos { host: q.field("forge"), term: text, list: key } })
+    let term = w.azure_repo_name(q.workspace, q.field("forge"), text)
+    let _ = w.forge_want(ForgeJob { workspace: q.workspace.clone(), user: q.user.clone(), work: .Repos { host: q.field("forge"), term, list: key } })
     .Done
 }
 

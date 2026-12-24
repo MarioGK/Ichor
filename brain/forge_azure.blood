@@ -340,10 +340,20 @@ pub fn azure_ask_reviewers(p: ForgePlace, x: Pull, who: Vec<PullReviewer>, on: b
         let id = w.who.login.clone()
         for r in x.reviewers { if r.who.login == w.who.login { id = r.who.id.clone() } }
         if id == p.viewer { id = az_viewer(p, x.repo.split("/")[0])?.id.clone() }
-        if id.len() != 36 || id.split("-").len() != 5 { return .Err(.Missing("Azure DevOps asks people by their id, such as 6c1f0d3e-3c0f-4f6e-9a53-0d8c1c7ed0c2. It is in the address of their profile there.")) }
+        if !az_reviewer_id(id) { return .Err(.Missing("Azure DevOps asks people by their id, such as 6c1f0d3e-3c0f-4f6e-9a53-0d8c1c7ed0c2. It is in the address of their profile there.")) }
         if on { forge_do(p, "PUT", "${az_pull(x)}/reviewers/$id?$AZ", "{\"id\":\"$id\",\"vote\":0}")? } else { forge_do(p, "DELETE", "${az_pull(x)}/reviewers/$id?$AZ", "")? }
     }
     .Ok(())
+}
+
+priv fn az_reviewer_id(id: str) -> bool {
+    if id.len() != 36 { return false }
+    for i in 0..36 {
+        let c = id.byte(i)
+        if i == 8 || i == 13 || i == 18 || i == 23 { if c != '-' { return false } }
+        else if !(c >= '0' && c <= '9' || c >= 'a' && c <= 'f' || c >= 'A' && c <= 'F') { return false }
+    }
+    true
 }
 
 // --- Repositories ---

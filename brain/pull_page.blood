@@ -228,7 +228,7 @@ priv fn World.pull_menu(w: World, mut h: http.HtmlBuf, l: PullLook, s: PullSeen)
 }
 
 /// The command for a shell in a clone of the repository.
-pub fn checkout_command(x: Pull) -> str { "git fetch origin ${if x.ref.is_empty() { quoted_word("${x.git_ref()}:pull-${x.number}") } else { "${x.ref}:pull-${x.number}" }} && git switch pull-${x.number}" }
+pub fn checkout_command(x: Pull) -> str { "git fetch ${pull_fetch_from(x)} ${if x.ref.is_empty() { quoted_word("${x.git_ref()}:pull-${x.number}") } else { "${x.ref}:pull-${x.number}" }} && git switch pull-${x.number}" }
 
 /// The dialogs that do not change while the page is open.
 priv fn World.pull_dialogs(w: World, mut h: http.HtmlBuf, l: PullLook) {
@@ -296,12 +296,12 @@ priv fn people_picker(mut h: http.HtmlBuf, l: PullLook, s: PullSeen) {
     if !s.pull.rights.ask { return }
     kit.dialog(mut h, "pull-people-pick", "Reviewers")
     kit.form_open(mut h, "pull-people", l.act("reviewers"))
-    picker_search(mut h, "pull-people.search", "Find a person or a team", true)
+    picker_search(mut h, "pull-people.search", match s.kind { .Azure => "Enter the reviewer’s Azure DevOps ID", .TanStack => "Enter a username", _ => "Find a person or a team" }, true)
     kit.div(mut h, "pr-pick")
     let asked = s.pull.reviewers.filter { r => r.asked }
     let list = asked.clone()
     for p in s.people { if !list.any({ r => r.team == p.team && r.who.login == p.who.login }) { list.push(p.clone()) } }
-    if list.is_empty() { kit.say(mut h, "muted small", "Asking who can review this…") }
+    if list.is_empty() { kit.say(mut h, "muted small", if forge_traits(s.kind).people { "Asking who can review this…" } else { "Enter a reviewer above, then select them." }) }
     for r in list {
         let key = if r.team { "team:${r.who.login}" } else { r.who.login.clone() }
         kit.open(mut h, "label", [("class", "item"), ("data-word", std.text.lower("${r.who.login} ${r.who.name}"))])
