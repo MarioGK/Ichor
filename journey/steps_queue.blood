@@ -420,8 +420,8 @@ priv fn queue_live(mut b: Browser, mut w: World, model: str) needs { Drive } fai
     queue_is(mut b, "Reply only with the word BEECH.|/compact")?
     queue_send_now(mut b, "/compact")?
     queue_is(mut b, "/compact|Reply only with the word BEECH.")?
-    queue_until(mut b, "the memory is being shortened", "document.querySelector('#queue .queued') && [...document.querySelectorAll('#queue .queued > .grow')].map(e => e.textContent.trim()).join('|') === 'Reply only with the word BEECH.' && document.querySelector('#queue[data-running]')")?
-    queue_send_now(mut b, "Reply only with the word BEECH.")?
+    // A short conversation is shortened quickly, so the click follows in the same moment.
+    queue_until(mut b, "the memory is being shortened, and Send now was pressed", "(rows => rows.length === 1 && rows[0].querySelector(':scope > .grow').textContent.trim() === 'Reply only with the word BEECH.' && document.querySelector('#queue[data-running]') && (rows[0].querySelector('[data-c=\"queue.steer\"]').click(), true))([...document.querySelectorAll('#queue .queued')])")?
     queue_later(mut b, "BEECH", "#turns .it .md")?
     queue_quiet(mut b)?
     b.proves("t3.threads.queue.send-now")
