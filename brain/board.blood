@@ -18,6 +18,8 @@ pub struct BoardEntry {
     /// open (note), ready or waiting (task), joined, posted, answered or dropped.
     pub state: str = "open",
     pub target: str = "",
+    /// One owner message can ask for several tasks, just as it can ask for several Quests.
+    pub targets: Vec<str> = [],
     pub missions: Vec<str> = [],
     pub reason: str = "",
     pub reminders: u64 = 0,
@@ -42,6 +44,7 @@ pub fn World.board_for(w: World, bot: str) -> Vec<BoardEntry> {
 pub fn World.keep_board(mut w: World, move e: BoardEntry) needs { Change } {
     w.touch("board:${e.bot}")
     w.touch("cards:${e.thread}")
+    if w.bots.find(e.bot) is .Some(b) && b.main != e.thread { let main = b.main.clone(); w.touch("cards:$main") }
     e.updated = now()
     w.board.put(move e)
 }

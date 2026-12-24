@@ -6,6 +6,18 @@ pub fn board_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault }
     b.step("The fixed instructions fit in 1,200 characters")?
     if brain.BOT_RULES.len() > 1200 || !brain.BOT_RULES.contains("post_quest immediately") || !brain.BOT_RULES.contains("Leader") { fail Fault.Wrong("The God prompt is too long or no longer delegates immediately.") }
     b.proves("noe.board.prompt")
+    let approved = try w.model(.Antigravity)
+    if approved is .Err(why) {
+        b.step("Keep the board available even without a provider sign-in")?
+        w.stop_agents()?
+        w.stop_brain()?
+        w.write_rows([brain.Bot { id: "bo_orchard", name: "Orchard", main: "th_orchard", provider: .Antigravity, model: "gemini-helium-low" }])?
+        w.write_threads([brain.Thread { id: "th_orchard", bot: "bo_orchard", provider: .Antigravity, model: "gemini-helium-low", title: "Orchard" }])?
+        w.start_brain()?
+        board_offline(mut b, mut w, "${w.origin}/t/th_orchard", "th_orchard")?
+        b.step("Start the live part")?
+        fail Fault.Missing(why.text())
+    }
     let model = "antigravity/${w.model(.Antigravity)?}"
     b.patience_ms = 90_000
     b.step("Create a workspace God with $model")?
@@ -43,9 +55,37 @@ pub fn board_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault }
     }
     board_burst(mut b, mut w, home, id, "Plum", false)?
     board_burst(mut b, mut w, home, id, "Fig", true)?
-    b.step("With both servers offline, a note is visible before any model runs")?
+    board_tasks(mut b, w, id)?
+    board_tidy(mut b, w, home, id)?
+    board_reminders(mut b, w, id)?
     w.stop_agents()?
     w.restart_brain()?
+    board_offline(mut b, mut w, home, id)?
+}
+
+priv fn board_reminders(mut b: Browser, w: World, id: str) needs { Drive } fails { Fault } {
+    b.step("An unresolved note gets only two reminders and stays visible")?
+    let words = "Leave this amber note open for me to decide in person. On each reminder keep it open, reply only Pending, and do not use a tool for this note."
+    board_send(mut b, words)?
+    let until = ticks() + 120_000
+    loop {
+        let notes = board_wait(w, id, [words.clone()], false)?
+        if notes[0].state != "open" { fail Fault.Wrong("The model resolved the note instead of leaving it open.") }
+        if notes[0].reminders == 2 { break }
+        if ticks() >= until { board_provider(w, id)?; fail Fault.Wrong("No second reminder.") }
+        nap(500)
+    }
+    queue_quiet(mut b)?
+    let notes = board_wait(w, id, [words.clone()], false)?
+    let key = notes[0].id.clone()
+    let sent = w.documents("items")?.filter { raw => raw.contains("Still open:") && raw.contains(key) }
+    if notes[0].state != "open" || notes[0].reminders != 2 || sent.len() != 2 { fail Fault.Wrong("Expected two reminders and an open note.") }
+    b.wait_for("the unresolved request stays visible", "document.querySelector('#open-board')?.textContent.includes('amber note')")?
+    b.proves("noe.board.reminders")
+}
+
+priv fn board_offline(mut b: Browser, mut w: World, home: str, id: str) needs { Drive } fails { Fault } {
+    b.step("With both servers offline, a note is visible before any model runs")?
     b.open(home)?
     let offline = "Remember the January harvest while offline."
     board_send(mut b, offline)?
@@ -56,6 +96,60 @@ pub fn board_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault }
     let saved = board_wait(w, id, [offline.clone()], false)?
     if saved[0].state != "open" { fail Fault.Wrong("An offline message closed without a model") }
     b.proves("noe.board.offline")
+}
+
+priv fn board_tasks(mut b: Browser, w: World, id: str) needs { Drive } fails { Fault } {
+    b.step("Combine two tasks and retain the originals, place and prerequisite")?
+    let request = "Combine the two waiting packaging tasks for Plum and Fig into one board task called Pack crates. Change that task to place 3, waiting, dependent on the Plum transport board task. Do not post it yet."
+    board_send(mut b, request)?
+    let _ = board_wait(w, id, [request.clone()], true)?
+    queue_quiet(mut b)?
+    let rows: Vec<brain.BoardEntry> = []
+    for raw in w.documents("board")? { rows.push(std.json.decode<brain.BoardEntry>(raw) ?? continue) }
+    for e in rows {
+        if e.title != "Pack crates" || e.state != "waiting" || e.place != 3 { continue }
+        if !rows.any({ t => e.after.contains(t.id) && rows.any({ n => t.sources.contains(n.id) && n.words.contains("Plum transport") }) }) { continue }
+        if !rows.any({ t => e.sources.contains(t.id) && t.words.contains("Plum packaging") }) { continue }
+        if !rows.any({ t => e.sources.contains(t.id) && t.words.contains("Fig packaging") }) { continue }
+        if rows.filter({ t => t.target == e.id && t.state == "joined" && !t.sources.is_empty() && !t.reason.is_empty() }).len() < 2 { continue }
+        b.proves("noe.board.tasks")
+        return
+    }
+    fail Fault.Wrong("No combined task with both originals, order and dependency.")
+}
+
+priv fn board_tidy(mut b: Browser, w: World, home: str, id: str) needs { Drive } fails { Fault } {
+    b.step("Leave two duplicate tasks and an outdated request for the nightly routine")?
+    let request = "For the nightly tidy-up, leave three waiting tasks on the board: two separate duplicates named Inspect baskets and one named Old basket order (already cancelled). Leave these three alone until the nightly tidy-up. No Quest."
+    board_send(mut b, request)?
+    let _ = board_wait(w, id, [request.clone()], true)?
+    queue_quiet(mut b)?
+    let old: Vec<str> = []
+    let stale = ""
+    for raw in w.documents("board")? {
+        let e = std.json.decode<brain.BoardEntry>(raw) ?? continue
+        if e.thread != id || !e.pending() { continue }
+        if e.title == "Inspect baskets" { old.push(e.id.clone()) }
+        if e.title.starts_with("Old basket order") { stale = e.id.clone() }
+    }
+    if old.len() != 2 || stale.is_empty() { fail Fault.Wrong("The three tasks for nightly maintenance were not left on the board.") }
+    b.open("${w.origin}/settings/reviews")?
+    b.click_for("reviews.tidy", .Sends("/tidy"))?
+    let until = ticks() + 120_000
+    loop {
+        let joined: Vec<str> = []
+        let dropped = false
+        for raw in w.documents("board")? {
+            let e = std.json.decode<brain.BoardEntry>(raw) ?? continue
+            if e.id == stale && e.state == "dropped" && !e.reason.is_empty() { dropped = true }
+            if old.contains(e.id) && e.state == "joined" && !e.reason.is_empty() { joined.push(e.target.clone()) }
+        }
+        if dropped && joined.len() == 2 && joined[0] == joined[1] && !joined[0].is_empty() { break }
+        if ticks() > until { fail Fault.Wrong("Tidy up did not reconcile and explain the three entries.") }
+        nap(500)
+    }
+    b.open(home)?
+    b.proves("noe.board.tidy")
 }
 
 priv fn board_provider(w: World, id: str) needs { Drive } fails { Fault } {

@@ -187,7 +187,8 @@ pub fn World.tool_call(mut w: World, token: str, req: http.Request, what: str) -
     }
     if what == "tools" {
         let list = if w.at_board(by.thread) || is_tidy(by.thread) {
-            mcp_short_list(w.tools_for(by).filter { e => among(["read_board", "edit_board", "post_quest"], tool_name(e)) })
+            if is_tidy(by.thread) { w.allowed_tools(by, [ReadBoard.entry(), EditBoard.entry()]) }
+            else { mcp_short_list(w.allowed_tools(by, [ReadBoard.entry(), EditBoard.entry(), PostQuest.entry()])) }
         } else if w.wants_few(by.thread.workspace) { few_tools() } else { mcp_short_list(w.tools_for(by)) }
         return http.Response.text(200, "[${std.text.join(list, ",")}]").with_content_type("application/json")
     }
