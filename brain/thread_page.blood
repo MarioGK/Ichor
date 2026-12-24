@@ -470,6 +470,12 @@ pub fn World.thread_act(mut w: World, q: Req) -> Reply needs { Change } {
         "fresh" => {
             w.fresh_memory(id)
         }
+        "clear" => {
+            if w.is_room(id) || w.is_helper(id) { return .Missing }
+            let fresh = w.fork_at(t, 0, .None, true)
+            let _ = w.threads.edit(fresh, { mut x => x.source = Source {}; x.title = "New thread"; x.named = false })
+            return .Go("/t/$fresh")
+        }
         _ => return .Missing
     }
     w.touch("head:$id")

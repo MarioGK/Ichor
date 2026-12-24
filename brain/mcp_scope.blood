@@ -1,5 +1,27 @@
 namespace brain
 
+pub fn World.mcp_failure(mut w: World, c: Connection, t: Thread, reason: str) needs { Change } {
+    let text = short(w.without_keys(reason), 1000)
+    let _ = w.connections.edit(c.id, { mut x => x.error = text.clone() })
+    w.set_pref(.Workspace(c.workspace.clone()), "mcp.failed.${c.id}", t.id)
+    w.touch_connection(c.id)
+}
+
+pub fn World.mcp_server_state(w: World, mut h: http.HtmlBuf, c: Connection) {
+    if !c.error.is_empty() {
+        let thread = w.pref(.Workspace(c.workspace.clone()), "mcp.failed.${c.id}")
+        if w.threads.find(thread) is .Some(t) && t.workspace == c.workspace {
+            kit.button(mut h, "connection.failed", "Open thread", "out", .Ghost, .Go("/t/$thread"))
+        }
+    }
+    if c.kind != .Address || c.checked == 0 || !c.proposed.is_empty() { return }
+    let state = if c.locked { if c.auth.issuer.is_empty() { "Sign-in required" } else { "Signed out" } }
+        else if c.error.contains("certificate") { "Untrusted certificate" }
+        else if !c.error.is_empty() { "Unreachable" }
+        else if c.auth.sealed.is_empty() { "No sign-in required" } else { "Signed in" }
+    kit.say(mut h, "muted small", state)
+}
+
 pub fn mcp_badge(mut h: http.HtmlBuf, c: Connection) {
     if c.icon.starts_with("data:image/") { kit.open(mut h, "img", [("class", "mcp-icon"), ("width", "20"), ("height", "20"), ("src", c.icon.clone()), ("alt", "${c.name} icon")]) }
 }

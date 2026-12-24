@@ -444,6 +444,8 @@ pub struct Aside { pub id: str, pub kind: str = "", pub title: str = "", pub sin
 @derive(std.Json, std.Eq)
 pub struct End {
     pub result: Outcome,
+    /// Slash commands advertised by this provider for the current folder.
+    pub commands: Vec<str> = [],
     pub error: str = "",
     pub session: str = "",
     pub input_tokens: u64 = 0,

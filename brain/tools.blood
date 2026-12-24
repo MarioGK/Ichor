@@ -122,6 +122,16 @@ pub fn World.tool_call(mut w: World, token: str, req: http.Request, what: str) -
     let .Some(turn) = w.turns.rows.get_cloned(by.turn) else { return http.Response.status(401) }
     if !w.turn_rights(turn, by.thread).contains("threads.write") { return http.Response.status(403) }
     if what == "eager" { return w.mcp_startup(by) }
+    if what == "mcp-failure" {
+        let issue = try { req.json<wire.Call>()? } catch { _ => return http.Response.status(400) }
+        for c in w.connections_for(by.thread) {
+            if c.kind == .Command && issue.name == "${c.id}/${c.revision}" {
+                w.mcp_failure(c, by.thread, "Failed to start in ${by.thread.provider.title()}: ${issue.args}")
+                return http.Response.text(200, "OK")
+            }
+        }
+        return http.Response.status(404)
+    }
     if what == "app" {
         let app = try { req.json<wire.LocalApp>()? } catch { _ => return http.Response.status(400) }
         return w.mcp_local_app(by, app)

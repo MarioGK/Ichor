@@ -16,7 +16,7 @@ fi
 # The usual names can be wrappers that need the real home folder. The agents of the journey have their own.
 tools=out/journey/tools
 mkdir -p "$tools"
-for name in node claude codex agy opencode; do
+for name in node python3 claude codex agy opencode; do
     real=$(mise which "$name" 2>/dev/null || command -v "$name" || true)
     if [[ -n $real ]]; then ln -sfn "$(readlink -f "$real")" "$tools/$name"; else rm -f "$tools/$name"; fi
 done

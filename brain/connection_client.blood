@@ -420,6 +420,9 @@ pub fn ask_connection(world: std.sync.Shared<std.sync.Mutex<World>>, config: Con
             let .Some(c) = w.connections.find(id) else { return }
             if c.revision != revision { return }
             live = true
+            if !thread.is_empty() && done is .Err(.Broken(why)) {
+                if w.threads.rows.get_cloned(thread) is .Some(t) && w.connections.rows.get_cloned(id) is .Some(server) { w.mcp_failure(server, t, why) }
+            }
             w.note_way(id, p.sse)
             if !icon.is_empty() { let _ = w.connections.edit(id, { mut c => c.icon = icon.clone() }) }
             // Only a thread goes on with a conversation. A test always begins a new one.

@@ -451,7 +451,7 @@ pub fn World.skills_page(w: World, q: Req) -> Page needs { std.sys.Clock } {
     kit.form_open(mut h, "registry", "/settings/skills/registry")
     kit.input(mut h, "registry", kit.Field { name: "search", label: "Search skills.sh", value: "", hint: "The search goes to skills.sh and the results are shared in this workspace.", required: true })
     kit.form_end(mut h, "registry", "Search")
-    kit.end(mut h)
+    kit.close(mut h, "details")
     h.safe(w.draw_skills(q.workspace))
     w.mcp_discovery_form(mut h, q.workspace)
     kit.end(mut h)

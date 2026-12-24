@@ -673,6 +673,7 @@ pub fn World.connection_answer(mut w: World, part: str, a: Answer) needs { Chang
 /// Keeps the tools of a server. The ones that a person switched off stay off.
 pub fn World.connection_tested(mut w: World, id: str, found: Result<Vec<wire.ToolInfo>, str>) needs { Change } {
     let _ = w.connecting.busy.remove(id)
+    if w.connections.find(id) is .Some(c) && found.is_ok() { w.set_pref(.Workspace(c.workspace.clone()), "mcp.failed.$id", "") }
     let why = match found { .Ok(_) => "", .Err(e) => short(w.mask(e), 2000) }
     let tools: Vec<ConnectionTool> = []
     if w.connections.find(id) is .Some(c) {

@@ -189,6 +189,7 @@ pub fn World.draw_connection(w: World, id: str) -> http.SafeHtml needs { std.sys
     kit.say(mut h, "muted small mono wraps", connection_place_text(c))
     kit.say(mut h, "muted small", w.mcp_scope_text(c))
     if !c.error.is_empty() { kit.elem(mut h, "div", [("class", "wrong wraps"), ("role", "status")], c.error) }
+    w.mcp_server_state(mut h, c)
     if !c.proposed.is_empty() {
         kit.say(mut h, "", "${w.name_from(c.proposed)} proposes it: ${c.why}")
         for p in c.env { kit.say(mut h, "muted small mono wraps", "${p.name}=${p.value}") }

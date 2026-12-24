@@ -96,6 +96,13 @@ fn Live.claude_event(mut l: Live, v: std.json.Value) needs { Report, std.sys.Clo
     let helper = word(v, "parent_tool_use_id")
     if ty == "system" {
         l.ready = true
+        if word(v, "subtype") == "init" {
+            let commands = field(v, "slash_commands")
+            for i in 0..std.num.min(commands.len(), 200) {
+                let name = (commands.at(i) ?? .Null).as_str() ?? continue
+                if !name.is_empty() && name.len() <= 128 { l.end.commands.push(name.clone()) }
+            }
+        }
         l.claude_task(v)
         if word(v, "subtype") == "task_started" { l.helpers.insert(word(v, "task_id"), (word(v, "description"), word(v, "tool_use_id"))) }
     }

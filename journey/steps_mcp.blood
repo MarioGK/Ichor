@@ -370,6 +370,8 @@ priv fn mcp_found(mut b: Browser, w: World, base: str) needs { Drive } fails { F
     b.step("Read the worker's provider files without copying their literal values")?
     let home = "${w.folder}/workers"
     make_folder("$home/.claude/skills/oranges")?
+    make_folder("$home/.claude/commands")?
+    std.sys.write_text("$home/.claude/commands/fruit-count.md", "Count fruit.") catch { e => fail Fault.Wrong("write command: $e") }
     std.sys.write_text("$home/.claude/skills/oranges/SKILL.md", "---\nname: oranges\ndescription: Count oranges in a basket\n---\nCount from the top.") catch { e => fail Fault.Wrong("write skill: $e") }
     std.sys.write_text("$home/.claude/CLAUDE.md", "Use lowercase titles.") catch { e => fail Fault.Wrong("write rules: $e") }
     std.sys.write_text("$home/.claude.json", "{\"mcpServers\":{\"found_here\":{\"url\":\"$base/key/mcp\",\"headers\":{\"X-Api-Key\":\"$MCP_KEY\"},\"disabled\":true}}}") catch { e => fail Fault.Wrong("write settings: $e") }
@@ -388,6 +390,7 @@ priv fn mcp_found(mut b: Browser, w: World, base: str) needs { Drive } fails { F
     b.click("connection-add.private_headers")?
     b.click_for("connection-add.save", .Page("/settings/tools/co_"))?
     b.see("Adds two whole numbers", "#connection")?
+    b.proves("t3.tools-settings.mcp-found")
     b.click_for("connection.edit", .Text("Headers"))?
     b.fill("connection-edit.name", "found_renamed")?
     b.click("connection-edit.private_headers")?
@@ -412,7 +415,14 @@ priv fn mcp_found(mut b: Browser, w: World, base: str) needs { Drive } fails { F
     b.open("${w.origin}/t/th_counter")?
     b.fill("composer.text", "/")?
     b.see("/model", "#suggest")?
+    for command in ["/secret", "/side", "/btw", "/fork", "/clear", "/compact", "/usage-limits", "/fruit-count"] { b.see(command, "#suggest")? }
     b.gone("oranges", "#suggest")?
+    b.fill("composer.text", "/fruit-c")?
+    b.see("/fruit-count", "#suggest")?
+    b.gone("/model", "#suggest")?
+    b.press("Enter")?
+    b.wait_for("the provider command was inserted", "document.querySelector('#composer [name=text]').value.trim()==='/fruit-count'")?
+    b.proves("t3.skills.provider-commands")
     b.fill("composer.text", "")?
     b.fill("composer.text", "$$orange")?
     b.see("oranges", "#suggest")?

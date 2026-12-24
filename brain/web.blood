@@ -410,7 +410,7 @@ priv fn health(world: std.sync.Shared<std.sync.Mutex<World>>, config: Config, wh
 /// What the agents call. They show the token of their server, or for tools the token of a turn.
 priv fn agent_call(world: std.sync.Shared<std.sync.Mutex<World>>, config: Config, lives: std.sync.Mutex<Map<u64, Live>>, meta: http.RequestMeta, req: http.Request, what: str) -> http.Outcome needs { Change, http.SseHub, std.sys.Process } {
     let token = req.bearer() ?? ""
-    if what == "tool" || what == "tools" || what == "call" || what == "skill" || what == "eager" || what == "elicitation" || what == "app" {
+    if what == "tool" || what == "tools" || what == "call" || what == "skill" || what == "eager" || what == "elicitation" || what == "app" || what == "mcp-failure" {
         let reply = http.Response.status(401)
         world.with_mutex { mut w => reply = w.tool_call(token, req, what) }
         return .Reply(reply)

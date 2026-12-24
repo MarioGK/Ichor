@@ -12,4 +12,5 @@ noe-mcp .frame iframe { color-scheme: inherit; background: var(--bg); }
 .mcp-question { width: min(440px, 92vw); color: var(--text); background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); }
 .mcp-question::backdrop { background: var(--shade); }
 .mcp-question a { padding-block: 6px; overflow-wrap: anywhere; }
-.mcp-signin { padding: 6px 12px; flex-wrap: wrap; background: var(--raised); }
+.line.mcp-signin { padding: 6px 12px; flex-wrap: wrap; background: var(--raised); }
+.mcp-signin > .grow { flex-basis: 12em; }

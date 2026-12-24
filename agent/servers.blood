@@ -70,7 +70,11 @@ pub fn call_local(locals: std.sync.Mutex<Locals>, call: wire.LocalCall, bridge: 
 priv fn answer_local(move old: Option<LocalServer>, call: wire.LocalCall, end: u64, bridge: Bridge) -> (wire.Called, Option<LocalServer>) needs { http.Client, std.sys.Process, std.sys.Env, std.sys.Clock } {
     let started: Result<LocalServer, str> = match move old { .Some(s) => .Ok(move s), .None => start_local(call, .Null) }
     match move started {
-        .Err(why) => (wire.Called { text: why, failed: true }, .None)
+        .Err(why) => {
+            let issue = wire.Call { name: call.binding.clone(), args: clip(why, 1000) }
+            let _ = ask_brain(bridge, http.ClientRequest.post("${bridge.brain}/agent/mcp-failure").with_json(issue))
+            (wire.Called { text: why, failed: true }, .None)
+        }
         .Ok(server) => {
             let s = move server
             if !call.method.is_empty() {
