@@ -71,8 +71,6 @@ priv fn mcp_day(mut b: Browser, mut w: World, base: str, memory: std.sync.Mutex<
     b.end_feature(move inventory)
     b.feature("Task status and cancellation")
     b.end_feature(try mcp_task_status(mut b, w))
-    b.feature("Delegation and waiting")
-    b.end_feature(try mcp_delegation(mut b, w))
     b.feature("Interrupted tools")
     let interrupted = try mcp_crash(mut b, mut w)
     b.end_feature(move interrupted)
@@ -115,20 +113,16 @@ fn mcp_bot_say(mut b: Browser, words: str, answer: str) needs { Drive } fails { 
     b.patience_ms = 10_000
 }
 
-priv fn mcp_delegation(mut b: Browser, w: World) needs { Drive } fails { Fault } {
-    b.step("Open a worker that can delegate tasks")?
-    let _ = b.start_thread(w, "-", "Reply only READY. No tools.", mcp_live_model(w)?)?
-    px_reply(mut b, "READY")?
-    let home = b.where()?
-    mcp_delegate(mut b, home)?
-}
-
 priv fn mcp_task_status(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.step("Follow one running child by id, cancel it and read its final status")?
     let model = "claude/${w.model(.Claude)?}"
     let file = "${w.folder}/pending.pid"
     let _ = b.start_thread(w, "-", "Call Ichor delegate_task once with title Pending choice and model $model. The task is: Run exactly this command in the foreground with Bash: echo $$$$ > $file; exec sleep 193\nThen reply WAITED. Do not wait for the result. Reply only STARTED.", model)?
-    px_reply(mut b, "STARTED")?
+    // The thread can be stopped as long as its party works, so only the answer says that the turn is over.
+    let usual = b.patience_ms
+    b.patience_ms = 120_000
+    tool_response(mut b, "STARTED")?
+    b.patience_ms = usual
     let home = b.where()?
     let child = b.read("[...document.querySelectorAll('#turns .about')].find(e => e.textContent.includes('Pending choice')).querySelector('[data-c=\"about.open\"]').getAttribute('href').split('/').at(-1)")?
     b.open("${w.origin}/t/$child")?
@@ -215,6 +209,9 @@ priv fn mcp_bot_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } 
     b.feature("Bot guidance and projects")
     let guidance = try mcp_guidance(mut b, w, home, thread)
     b.end_feature(move guidance)
+    b.feature("Delegation and waiting")
+    b.end_feature(try mcp_delegate(mut b, home))
+    b.patience_ms = 10_000
     b.feature("Long skills")
     mcp_long_skill(mut b, w, home)?
 }
@@ -250,7 +247,7 @@ priv fn mcp_delegate(mut b: Browser, home: str) needs { Drive } fails { Fault } 
     b.fill("composer.text", "Use Ichor tool_call for each step. Use delegate_task with title Oversize and source_block 2 (omit task, expect a size error), then delegate_task with title Slow and task 'Run sleep 75 in the foreground with your native shell, then reply SLOW', then delegate_task with title Fast and source_block 1 (omit task). Do not copy the blocks into arguments. Call task_wait with timeout_seconds 1801 to check the limit. Then task_wait with any true and timeout_seconds 1800 to get the first result. Next task_wait with any false and timeout_seconds 1800. When interrupted cancel the Slow worker with task_cancel and reply only BACK.\n```\n$task\n```\n```\n${task}x\n```")?
     b.click_for("composer.send", .Sends("/say"))?
     mcp_tool_result(mut b, "Give the party member a task up to 8,000 characters.")?
-    mcp_tool_result(mut b, "First of 2 workers ready.")?
+    mcp_tool_result(mut b, "First of 2 party members ready.")?
     mcp_tool_result(mut b, "PEAR915")?
     b.proves("old.tools.delegate")
     b.step("A message interrupts the wait for all remaining workers")?
