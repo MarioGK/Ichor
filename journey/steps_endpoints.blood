@@ -36,7 +36,6 @@ priv fn endpoint_own(mut b: Browser, w: World, url: str, key: str) needs { Drive
     open_settings(mut b, "providers", "/settings/providers")?
     b.click_for("providers.endpoints", .Page("/settings/providers/endpoints"))?
     b.see("No endpoints yet", "#endpoints")?
-    provider_wait(mut b, "a server that can ask", "true", 1)?
     endpoint_add(mut b, w, "Nobody", "http://127.0.0.1:9/v1", "", "")?
     b.look("add-endpoint")?
     b.click_for("add-endpoint.close", .Gone("How menus call it"))?

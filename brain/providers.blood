@@ -41,6 +41,7 @@ pub fn World.programs_heard(mut w: World, host: str, mark: str) needs { Change }
     // After its restart it needs them again, also when the mark is the same as before.
     if mark == "none" { let _ = w.programs_sent.remove(host) }
     w.send_programs()
+    w.ask_waiting_endpoints()
     w.touch_providers()
 }
 

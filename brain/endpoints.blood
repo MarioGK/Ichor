@@ -162,11 +162,25 @@ pub fn World.endpoints_act(mut w: World, q: Req) -> Reply needs { Change } {
     }
 }
 
+/// Stands at an endpoint until a server connects.
+priv const NOBODY_ASKS: str = "No server is connected that could ask the address."
+
+/// A server is there now, so it asks what nobody could ask before.
+pub fn World.ask_waiting_endpoints(mut w: World) needs { Change } {
+    let waiting: Vec<(str, str)> = []
+    w.endpoints.rows.for_each({ id, e => if e.problem == NOBODY_ASKS { waiting.push((id.clone(), e.workspace.clone())) } })
+    if waiting.is_empty() || w.asking_host().is_empty() { return }
+    for (id, workspace) in waiting {
+        w.ask_endpoint(id)
+        w.endpoints_changed(workspace)
+    }
+}
+
 priv fn World.ask_endpoint(mut w: World, id: str) needs { Change } {
     let .Some(e) = w.endpoints.rows.get_cloned(id) else { return }
     let host = w.asking_host()
     if host.is_empty() {
-        let _ = w.endpoints.edit(id, { mut x => x.problem = "No server is connected that could ask the address." })
+        let _ = w.endpoints.edit(id, { mut x => x.problem = NOBODY_ASKS })
         return
     }
     let _ = w.endpoints.edit(id, { mut x => x.problem = "" })
