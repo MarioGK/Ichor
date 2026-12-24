@@ -39,7 +39,8 @@
     }
     // The others have a card of their own when the pointer rests on them.
     if (about.kind === 'thread') a.title = [about.title, about.state, about.more].filter(Boolean).join('\n')
-    if (about.go) { a.href = about.go; a.removeAttribute('target') }
+    if (about.go) a.href = about.go
+    if (about.kind === 'thread') a.removeAttribute('target')
   }
 
   // The icon of a site comes from the site itself, without telling it which page asks. A site without one gets a globe.

@@ -396,7 +396,11 @@ priv fn mcp_counter_steps(mut b: Browser, w: World, address: str, memory: std.sy
     b.click_for("composer.send", .Page("/t/th_"))?
     b.wait_for("app read its resource, received its result and called its server from an opaque origin", "document.querySelector('noe-mcp iframe')?.style.height==='185px'")?
     b.wait_for("the turn ended", "!document.querySelector('[data-c=\"thread.stop\"]')")?
+    // The steps of a finished turn are folded.
+    open_work(mut b)?
     b.wait_for("server icon beside its tool call", "document.querySelector('#turns .mcp-icon')?.naturalWidth===1")?
+    b.wait_for("every other call has the icon of its kind", "[...document.querySelectorAll('.turn-work-body [data-c=\"item.tool\"], .turn-work-body [data-c=\"item.command\"]')].every(e => e.querySelector('svg, img'))")?
+    b.proves("t3.tool.icons")
     b.proves("t3.mcp.icons")
     b.look("mcp-app")?
     b.step("Open the app large with either control, return, close it and open it again")?
@@ -566,6 +570,7 @@ priv fn mcp_provider_turns(mut b: Browser, w: World) needs { Drive } fails { Fau
     b.fill("composer.text", "Call aisle_3 from the localfruit MCP server, then counter__value from noe. Reply only with the label from aisle_3. Do not run commands.")?
     b.click_for("composer.send", .Sends("/say"))?
     b.see("aisle_3", "#turns .it .md")?
+    open_work(mut b)?
     b.wait_for("a Noe call too", "document.querySelector('#turns img.mcp-icon')")?
     for hidden in [true, false] {
         b.step(if hidden { "Disable the provider's server for Noe" } else { "Enable it again without changing the CLI's file" })?

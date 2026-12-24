@@ -94,6 +94,8 @@
     }
     const sent = () => { state.sent = true }
     main.addEventListener('sent', sent, true)
+    // The message can be here before the answer to its form is.
+    main.addEventListener('submit', e => { if (e.target.id === 'composer') sent() }, true)
     later.push(() => { news.disconnect(); size.disconnect(); clearTimeout(moved); keep(); closeFind() })
 
     // What came since the last visit has a line above it.

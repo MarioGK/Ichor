@@ -385,7 +385,6 @@ priv fn connection_turns(mut b: Browser, w: World, base: str) needs { Drive } fa
     b.wait_for("the turn is over", "!document.querySelector('[data-c=\"thread.stop\"]')")?
     open_work(mut b)?
     b.wait_for("the picture of one server, and the letter of the one without a picture", "document.querySelector('[data-c=\"item.tool\"] .server-logo')?.naturalWidth > 0 && [...document.querySelectorAll('[data-c=\"item.tool\"] .server-sign')].some(e => e.innerText === 'W')")?
-    b.proves("t3.tool.icons")
     b.pick("item.tool", "verything", .Any)?
     b.wait_for("the long result was cut", "document.querySelector('#turns').textContent.includes('Cut here.')")?
 

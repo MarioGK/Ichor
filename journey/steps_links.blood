@@ -57,8 +57,6 @@ pub fn links_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault }
     b.feature("Documents")
     let links_document_done = try links_document(mut b, thread)
     b.end_feature(move links_document_done)
-    b.feature("Links to pull requests and issues")
-    links_pulls(mut b, w, model)?
 }
 
 priv fn links_files(mut b: Browser, w: World, thread: str) needs { Drive } fails { Fault } {
@@ -186,36 +184,7 @@ priv fn links_document(mut b: Browser, thread: str) needs { Drive } fails { Faul
     b.proves("t3.markdown.task-toggle")
 }
 
-/// A public pull request, which GitHub shows without a sign-in.
-pub fn links_pulls(mut b: Browser, w: World, model: str) needs { Drive } fails { Fault } {
-    b.step("Links and numbers of pull requests show title and state")?
-    b.open("${w.origin}/p")?
-    b.fill("project.name", "Hello")?
-    b.fill("project.url", "https://github.com/octocat/Hello-World")?
-    b.fill("project.base", "master")?
-    b.click_for("project.save", .Page("/p/pr_"))?
-    tools_model(mut b, model)?
-    b.fill("composer.text", "Reply with exactly this one line and nothing else, without a code block: Look at #1, https://github.com/octocat/Hello-World/pull/1 and https://github.com/cli/cli/issues/212 now.")?
-    b.click_for("composer.send", .Page("/t/th_"))?
-    let usual = b.patience_ms
-    b.patience_ms = 90_000
-    render_wait_end(mut b)?
-    let chips = "[...document.querySelectorAll('#turns .it .md a.about-link')]"
-    b.wait_for("both ways to write a pull request have its title and state", "(l => l.length === 3 && l.slice(0, 2).every(a => /#1$$/.test(a.innerText.trim()) && a.innerText.trim().length > 4 && a.querySelector('.dot[title]')))($chips)")?
-    b.wait_for("the issue too", "$chips[2].innerText.includes('draft badge') && $chips[2].querySelector('.dot').title.length > 3")?
-    b.patience_ms = usual
-    b.look("pull-links")?
-    let thread = b.where()?.split("?")[0].clone()
-    b.wait_for("a click on the number", links_follow(0))?
-    b.wait_for("the pull request opens in Noe", "location.pathname.toLowerCase() === '/pulls/github.com/octocat/hello-world/1' && document.querySelector('#pull-head h2')")?
-    b.open(thread)?
-    b.wait_for("the chips are back", "$chips.length === 3")?
-    b.wait_for("a click on the issue", links_follow(2))?
-    b.wait_for("the issue opens in Noe", "location.pathname === '/issues/github.com/cli/cli/212' && document.querySelector('.iss-name')?.textContent.includes('draft badge')")?
-    b.proves("t3.markdown.link-prs")
-}
-
 /// Rests on the chip `n` like a pointer does, because only then the page asks which forges open in Noe, and clicks it.
-priv fn links_follow(n: u64) -> str {
+pub fn links_follow(n: u64) -> str {
     "(async () => { const a = document.querySelectorAll('#turns .it .md a.about-link')[$n]; for (const e of ['pointerover', 'mouseover']) a.dispatchEvent(new MouseEvent(e, {bubbles: true})); await new Promise(r => setTimeout(r, 1500)); a.click(); return true })()"
 }

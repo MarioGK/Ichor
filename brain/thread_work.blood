@@ -10,7 +10,8 @@ priv const STEP_INLINE: u64 = 4_000
 
 /// Something that the model did, and not something that it said.
 pub fn is_step(i: Item) -> bool {
-    i.author == .Model && i.shows.is_empty() && match i.kind { .Thinking | .Tool | .Command | .Edit => true, _ => false }
+    // The list of its own steps stays in sight, see `draw_steps`.
+    i.author == .Model && i.shows.is_empty() && i.tool != wire.STEPS && match i.kind { .Thinking | .Tool | .Command | .Edit => true, _ => false }
 }
 /// What goes into the fold: steps, and what the model said on the way.
 priv fn folds(i: Item) -> bool { is_step(i) || (i.author == .Model && i.kind == .Text && i.shows.is_empty() && !is_told(i)) }

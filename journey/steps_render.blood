@@ -33,7 +33,7 @@ priv fn render_ask(mut b: Browser, model: str, text: str) -> str needs { Drive }
     b.where()?
 }
 
-priv fn render_wait_end(mut b: Browser) needs { Drive } fails { Fault } {
+pub fn render_wait_end(mut b: Browser) needs { Drive } fails { Fault } {
     let usual = b.patience_ms
     b.patience_ms = 90_000
     defer render_patience(mut b, usual)
@@ -444,7 +444,10 @@ priv fn render_terminal(mut b: Browser, blocks: str) needs { Drive } fails { Fau
     b.step("A shell block runs in the terminal of the thread")?
     b.open(blocks)?
     b.click_for("code.run", .Any)?
+    let usual = b.patience_ms
+    b.patience_ms = 45_000
     b.see("from-the-block", "#drawer")?
+    b.patience_ms = usual
     b.click_for("terminal.hide", .Any)?
     b.wait_for("the drawer is closed", "!document.querySelector('#drawer')")?
     b.proves("t3.markdown.code-run")

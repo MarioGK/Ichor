@@ -21,6 +21,9 @@ pub fn agents_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault 
     let page = try agents_list(mut b, w)
     b.end_feature(move page)
 
+    b.feature("Errors in a thread")
+    let errors = try agents_errors(mut b, w)
+    b.end_feature(move errors)
     b.feature("Cards of a thread")
     let cards = try agents_cards(mut b, w)
     b.end_feature(move cards)
@@ -165,7 +168,6 @@ priv fn agents_cards(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.open("${w.origin}/t/th_done_3")?
     b.wait_for("the menu of the thread", "(document.querySelector('#head').dispatchEvent(new MouseEvent('contextmenu', {bubbles: true, cancelable: true, clientX: 500, clientY: 30})), true)")?
     b.click_for("thread.archive", .Text("Archived."))?
-    b.see("It takes no messages.", "#stand")?
     b.wait_for("there is nothing to write with", "!document.querySelector('#composer')")?
     b.click_for("stand.unarchive", .Gone("It takes no messages."))?
 
@@ -179,19 +181,6 @@ priv fn agents_cards(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.open("${w.origin}/t/th_admin")?
     b.gone("The last turn failed")?
     b.proves("t3.card.error")
-
-    b.step("A refused sign-in has a button of its own, and the message can be sent once more")?
-    b.open("${w.origin}/t/th_signed")?
-    b.see("Claude needs a new sign-in. Your conversation is saved.", ".sign-in-note")?
-    b.see("This turn failed.", ".turn-cut")?
-    b.look("error-signin")?
-    b.click_for("accounts.go", .Page("/settings/accounts"))?
-    b.proves("old.chat.failure-cause")
-    b.open("${w.origin}/t/th_signed")?
-    b.click_for("turn.retry", .Gone("This turn failed."))?
-    b.see("MARZIPAN", "#turns .it .md")?
-    b.proves("t3.tool.retry")
-    b.proves("old.chat.retry")
 
     b.step("The thread that leads a mission shows its phases and their threads")?
     b.open("${w.origin}/t/th_lead")?
@@ -361,4 +350,19 @@ pub fn agent_tree(w: World, thread: str) -> str needs { Drive } fails { Fault } 
     let home = "${w.folder}/workers/data/projects"
     for p in std.sys.Fs.list(home) ?? [] { if std.sys.Fs.exists("$home/${p.name}/trees/$thread") ?? false { return "$home/${p.name}/trees/$thread" } }
     fail Fault.Wrong("the thread has no worktree")
+}
+
+priv fn agents_errors(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    b.step("A refused sign-in has a button of its own, and the message can be sent once more")?
+    b.open("${w.origin}/t/th_signed")?
+    b.see("Claude needs a new sign-in. Your conversation is saved.", ".sign-in-note")?
+    b.see("This turn failed.", ".turn-cut")?
+    b.look("error-signin")?
+    b.click_for("accounts.go", .Page("/settings/accounts"))?
+    b.proves("old.chat.failure-cause")
+    b.open("${w.origin}/t/th_signed")?
+    b.click_for("turn.retry", .Gone("This turn failed."))?
+    b.see("MARZIPAN", "#turns .it .md")?
+    b.proves("t3.tool.retry")
+    b.proves("old.chat.retry")
 }

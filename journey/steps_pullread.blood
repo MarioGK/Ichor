@@ -361,3 +361,28 @@ priv fn pull_file_has(folder: str, name: str, text: str) needs { std.sys.Fs, std
     }
     fail Fault.Wrong("$name does not have \"$text\"")
 }
+
+/// The answer comes from a real model, so numbers and addresses go the whole way.
+priv fn pull_chip_steps(mut b: Browser, w: World, fj: ForgeServer) needs { Drive } fails { Fault } {
+    b.step("Numbers and links of pull requests and issues show title and state, and open in Noe")?
+    let made = fj.change("bob", "POST", "/repos/bob/garden/issues", "{\"title\":\"Feed the goldfish\"}")?
+    let issue = (std.json.Value.parse(made) ?? .Null).get("number") ?? .Null
+    let number = issue.as_i64() ?? fail Fault.Wrong("the forge made no issue: $made")
+    b.open(w.origin)?
+    if b.value("composer.project")? == "" || !b.read("document.querySelector('[data-c=\"composer.project\"]').selectedOptions[0].text")?.contains("Garden") { b.choose("composer.project", "Garden")? }
+    tools_model(mut b, "claude/${w.model(.Claude)?}")?
+    b.fill("composer.text", "Reply with exactly this one line and nothing else, without a code block: Look at #1, ${fj.web}/bob/garden/pulls/2 and ${fj.web}/bob/garden/issues/$number now.")?
+    b.click_for("composer.send", .Page("/t/th_"))?
+    render_wait_end(mut b)?
+    let thread = b.where()?.split("?")[0].clone()
+    let chips = "[...document.querySelectorAll('#turns .it .md a.about-link')]"
+    b.wait_for("each has its title and its state", "(l => l.length === 3 && l[0].innerText.trim().length > 4 && l[0].innerText.trim().endsWith('#1') && l[1].innerText.includes('Sow the lawn') && l[2].innerText.includes('Feed the goldfish') && l.every(a => a.querySelector('.dot[title]')?.title.length > 2))($chips)")?
+    b.look("pull-chips")?
+    b.wait_for("a click on the number", links_follow(0))?
+    b.wait_for("the pull request opens in Noe", "location.pathname.endsWith('/bob/garden/1') && location.pathname.startsWith('/pulls/') && document.querySelector('#pull-head h2')")?
+    b.open(thread)?
+    b.wait_for("the chips are back", "$chips.length === 3")?
+    b.wait_for("a click on the issue", links_follow(2))?
+    b.wait_for("the issue opens in Noe", "location.pathname.startsWith('/issues/') && document.querySelector('.iss-name')?.textContent.includes('Feed the goldfish')")?
+    b.proves("t3.markdown.link-prs")
+}

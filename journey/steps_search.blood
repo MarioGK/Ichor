@@ -214,6 +214,7 @@ priv fn real_turns(mut b: Browser, w: World, model: str) needs { Drive } fails {
     b.step("A turn shows its tokens and what they would have cost")?
     pause_worker(mut b, w, "Pause")?
     b.open(w.origin)?
+    if b.value("composer.project")? != "" { b.choose("composer.project", "No project")? }
     tools_model(mut b, "claude/$model")?
     b.fill("composer.text", "Run the command: echo zanzibar-lamp. Then reply only with the word Lantern.")?
     b.click_for("composer.send", .Page("/t/th_"))?

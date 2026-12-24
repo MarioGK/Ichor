@@ -265,6 +265,8 @@ pub fn World.team_act(mut w: World, q: Req, t: Thread) -> Option<Reply> needs { 
         "stop-child" => {
             if !w.team(id).any({ x => x.id == q.at(3) }) { return .Some(.Missing) }
             w.cancel_child(q.at(3))
+            // Others whose results wait for this one still have to reach the parent. Then it hears of the stop too.
+            let _ = w.children.edit(q.at(3), { mut x => if x.together { x.quiet = false } })
             .Some(.Done)
         }
         "stop-work" => .Some(if w.stop_aside(id, q.at(3)) { .Done } else { .Say("This is over already.") })

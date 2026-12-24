@@ -55,7 +55,7 @@
     const copies = await caches.open(COPIES)
     if (answer.status === 403 || answer.status === 404) return copies.delete(name)
     if (!answer.ok) return
-    const html = await answer.text(), title = html.match(/<title>(.*?)<\/title>/)?.[1] ?? ''
+    const html = await answer.text(), title = html.match(/<title[^>]*>(.*?)<\/title>/)?.[1] ?? ''
     if (epoch !== generation || !on() || !html.includes(`on=keys:${person()}`)) return
     await copies.put(name, new Response(html, { headers: { 'Content-Type': 'text/html; charset=utf-8', 'Noe-Kept': `${Date.now()}`, 'Noe-Title': encodeURIComponent(title), 'Noe-Size': `${new Blob([html]).size}` } }))
   }

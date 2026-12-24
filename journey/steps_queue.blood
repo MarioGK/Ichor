@@ -516,7 +516,7 @@ priv fn queue_native(mut b: Browser, w: World, model: str) needs { Drive } fails
     b.proves("t3.tool.subagents")
 
     b.step("A turn stays open for a command in the background that the model waits for")?
-    b.fill("composer.text", "Do exactly this. First use the tool Bash with run_in_background true and this command: for i in 1 2 3 4 5 6 7 8 9; do echo tick-$$i; sleep 2; done. Then call the tool wait_for_background without arguments. Then reply only with the word WAITING and end your turn. When you hear that the command is done, reply only with the word GONE.")?
+    b.fill("composer.text", "Do exactly this. First use the tool Bash with run_in_background true and this command: for i in 1 2 3 4 5 6 7 8 9; do echo tick-$$i; sleep 2; done. Then call the tool wait_for_background without arguments. When it is not listed, find it with t3_tool_search and run it with tool_call. Then reply only with the word WAITING and end your turn. When you hear that the command is done, reply only with the word GONE.")?
     b.press("Enter")?
     queue_later(mut b, "WAITING", "#turns .it .md")?
     queue_later(mut b, "Waits for", "#turns .working")?
@@ -531,7 +531,7 @@ priv fn queue_native(mut b: Browser, w: World, model: str) needs { Drive } fails
     b.gone("tick-3", "#team")?
 
     b.step("Work that only a person can end shows that it needs them, and can be stopped")?
-    b.fill("composer.text", "Do exactly this. First use the tool Bash with run_in_background true and this command: echo open-the-door; sleep 563. Then call the tool wait_for_background with person true. Then reply only with the word PLEASE and end your turn. When you hear that the command ended or was stopped, reply only with the word THANKS.")?
+    b.fill("composer.text", "Do exactly this. First use the tool Bash with run_in_background true and this command: echo open-the-door; sleep 563. Then call the tool wait_for_background with person true. When it is not listed, find it with t3_tool_search and run it with tool_call. Then reply only with the word PLEASE and end your turn. When you hear that the command ended or was stopped, reply only with the word THANKS.")?
     b.press("Enter")?
     queue_later(mut b, "PLEASE", "#turns .it .md")?
     queue_later(mut b, "Waits for you", "#turns .working")?

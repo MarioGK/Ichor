@@ -149,7 +149,7 @@ priv fn reading_find(mut b: Browser, thread: str) needs { Drive } fails { Fault 
     b.wait_for("the bar has the keys", "document.activeElement?.dataset.c === 'find.text'")?
     b.fill("find.text", "NEEDLE")?
     b.see("2 of 2", "#find-bar")?
-    b.wait_for("the folded message opened and the word is marked in view", "(() => { const r = [...(CSS.highlights.get('found-now') ?? [])][0]?.getBoundingClientRect(), v = $READING_BOX.getBoundingClientRect(); return document.querySelector('#i-it_reading_40').hasAttribute('data-whole') && r && r.top > v.top && r.bottom < v.bottom })()")?
+    b.wait_for("the folded message opened and the word is marked in view", "(() => { const r = [...(CSS.highlights.get('found-now') ?? [])][0]?.getBoundingClientRect(), v = $READING_BOX.getBoundingClientRect(); return document.querySelector('#i-it_reading_40')?.hasAttribute('data-whole') && r && r.top > v.top && r.bottom < v.bottom })()")?
     b.look("find")?
     b.press("Enter")?
     b.see("1 of 2", "#find-bar")?
@@ -340,7 +340,7 @@ priv fn reading_news(mut b: Browser, thread: str) needs { Drive } fails { Fault 
 priv fn reading_marked(mut b: Browser, thread: str) needs { Drive } fails { Fault } {
     b.step("Marked words are copied or quoted")?
     b.open(thread)?
-    let mark = "(() => { const e = [...document.querySelectorAll('#turns .it .md p')].find(p => p.innerText === 'Finale'); e.scrollIntoView({block: 'center'}); return new Promise(done => setTimeout(() => { getSelection().selectAllChildren(e); document.dispatchEvent(new PointerEvent('pointerup', {bubbles: true})); setTimeout(() => done(!!document.querySelector('#sel-toolbar')?.checkVisibility()), 50) }, 200)) })()"
+    let mark = "(() => { const e = [...document.querySelectorAll('#turns .it .md p')].find(p => p.innerText === 'Finale'); e.scrollIntoView({block: 'center'}); return new Promise(done => setTimeout(() => { getSelection().removeAllRanges(); getSelection().selectAllChildren(e); document.dispatchEvent(new PointerEvent('pointerup', {bubbles: true})); setTimeout(() => done(!!document.querySelector('#sel-toolbar')?.checkVisibility()), 50) }, 200)) })()"
     b.wait_for("a small bar at the words", mark)?
     b.look("marked-words")?
     b.wait_for("the bar once more", mark)?
