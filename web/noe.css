@@ -18,6 +18,8 @@
   --accent: light-dark(#b3122c, #ff4a60); --accent-ink: light-dark(#ffffff, #ffffff); --accent-deep: light-dark(#b3122c, #c8102e); --accent-hover: light-dark(#8f0d22, #dd1d3b);
   --on: light-dark(#b3122c, #c8102e); --off: light-dark(#b7b9c1, #3a3b43); --knob: #fff; --quiet: light-dark(#9a9ca6, #565862); --shade: light-dark(rgb(24 20 22 / .38), rgb(0 0 0 / .7)); --shade-soft: light-dark(rgb(24 20 22 / .32), rgb(0 0 0 / .6)); --shade-strong: light-dark(rgb(24 20 22 / .45), rgb(0 0 0 / .75));
   --glow: color-mix(in srgb, var(--accent) 55%, transparent);
+  /* The upper edge of a surface catches a little silver light */
+  --rim: inset 0 1px 0 color-mix(in srgb, var(--text) 6%, transparent);
   /* States. Amber only means that something needs a person. What went wrong is ember and never crimson, and always has
      its triangle, `--sign-wrong`, so that nobody has to see the color */
   --ask: light-dark(#7a5600, #f2bb3a); --good: light-dark(#0a7044, #46cd90); --bad: light-dark(#ad4300, #ff8b4d); --busy: light-dark(#b8203a, #ff5c70); --bad-line: light-dark(#dcae8f, #6e3a1c);
@@ -184,7 +186,7 @@ main .wrap.narrow > .settings-nav ~ * { max-width: 620px; }
 html[data-visiting] body::before { content: ""; position: fixed; inset: 0 0 auto; height: 2px; z-index: 60; background: var(--accent); transform-origin: left; animation: visiting 6s .4s cubic-bezier(.1, .7, .2, 1) backwards; }
 
 /* Surfaces */
-.card { border: 1px solid var(--line); border-radius: var(--radius); background: var(--card); padding: 16px; display: grid; gap: 10px; min-width: 0; }
+.card { border: 1px solid var(--line); border-radius: var(--radius); background: var(--card); padding: 16px; display: grid; gap: 10px; min-width: 0; box-shadow: var(--rim); }
 .grid { display: grid; gap: 12px; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); }
 .empty { border: 1px dashed var(--line-strong); border-radius: var(--radius); padding: 28px 20px; text-align: center; color: var(--muted); display: grid; justify-items: center; gap: 4px; }
 .empty > .glyph { width: 40px; height: 40px; border-radius: 11px; margin-bottom: 8px; }
@@ -193,7 +195,7 @@ html[data-visiting] body::before { content: ""; position: fixed; inset: 0 0 auto
 .list { border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; }
 .list > * { padding: 11px 14px; border-bottom: 1px solid var(--line); display: flex; align-items: center; gap: 10px; }
 .list > *:last-child { border-bottom: 0; }
-.dialog, .menu { border: 1px solid var(--line-strong); background: var(--card); color: var(--text); padding: 0; }
+.dialog, .menu { border: 1px solid var(--line-strong); background: var(--card); color: var(--text); padding: 0; box-shadow: var(--rim), 0 12px 34px -12px var(--shade); }
 .dialog { width: min(520px, calc(calc(100vw / var(--zoom)) - 24px)); max-height: calc(calc(100dvh / var(--zoom)) - 48px); overflow: auto; border-radius: 12px; padding: 18px; margin: auto; }
 /* The field stays where it is while the results change. */
 #palette { margin-top: min(calc(12vh / var(--zoom)), 96px); }

@@ -21,7 +21,7 @@
 .queued { display: flex; align-items: center; gap: 8px; padding: 5px 6px 5px 14px; border: 1px dashed var(--line-strong); border-radius: 10px; color: var(--muted); font-size: 13px; }
 .queued .grow { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .composer { border: 1px solid var(--line-strong); border-radius: 14px; background: var(--card); padding: 6px; }
-.composer:focus-within { border-color: color-mix(in srgb, var(--accent) 70%, var(--bg)); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 14%, transparent); }
+.composer:focus-within { border-color: color-mix(in srgb, var(--accent) 70%, var(--bg)); box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 30%, transparent), 0 0 26px -8px var(--glow); }
 .composer textarea:focus { box-shadow: none; }
 .composer textarea { font-family: var(--prompt-font, inherit); font-size: var(--prompt-size, 14px); border: 0; background: none; padding: 9px 10px; resize: none; field-sizing: content; min-height: 44px; max-height: calc(40dvh / var(--zoom)); }
 .composer-foot select.quiet { field-sizing: content; }

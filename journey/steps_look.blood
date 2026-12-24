@@ -128,11 +128,13 @@ priv fn look_mode_steps(mut b: Browser, w: World) needs { Drive } fails { Fault 
 
     b.step("Light, dark, or like the device, at once and also after loading the page again")?
     b.choose("look.mode", "Light")?
+    look_kept(mut b)?
     style_is(mut b, "a white page", "body", "backgroundColor", "rgb(255, 255, 255)")?
     b.look("look-light")?
     b.open("${w.origin}/settings/look")?
     style_is(mut b, "still a white page", "body", "backgroundColor", "rgb(255, 255, 255)")?
     b.choose("look.mode", "System")?
+    look_kept(mut b)?
     b.scheme("dark")?
     style_is(mut b, "black with a dark device", "body", "backgroundColor", "rgb(0, 0, 0)")?
     b.scheme("light")?
@@ -153,6 +155,7 @@ priv fn look_mode_steps(mut b: Browser, w: World) needs { Drive } fails { Fault 
     }
     b.open("${w.origin}/settings/look")?
     b.choose("look.mode", "Dark")?
+    look_kept(mut b)?
 
     b.step("More and less contrast, and back to the usual")?
     b.set_time("look.contrast", "150")?
@@ -248,9 +251,11 @@ priv fn look_theme_steps(mut b: Browser, w: World) needs { Drive } fails { Fault
     b.pick("theme.light", "Grove", .Any)?
     token_is(mut b, "bg", "#09141d")?
     b.choose("look.mode", "Light")?
+    look_kept(mut b)?
     token_is(mut b, "bg", "#f5faf4")?
     b.look("look-grove-light")?
     b.choose("look.mode", "Dark")?
+    look_kept(mut b)?
     token_is(mut b, "bg", "#09141d")?
     b.proves("t3.appearance.themes")
     b.proves("t3.appearance.theme-pair")
@@ -433,15 +438,18 @@ priv fn look_place_steps(mut b: Browser, mut w: World) needs { Drive } fails { F
     b.step("Only for this browser")?
     b.open("${w.origin}/settings/look")?
     b.choose("look.density", "Compact")?
+    look_kept(mut b)?
     mark_is(mut b, "data-density", "compact")?
     b.click_for("look.own", .Any)?
     b.wait_for("the browser has a name", "document.cookie.includes('noe_device=')")?
     b.choose("look.density", "Comfortable")?
+    look_kept(mut b)?
     mark_is(mut b, "data-density", "")?
     b.wait_for("another browser of the person still has the other one", "(document.cookie = 'noe_device=; path=/; max-age=0', fetch('/settings/look/now', { method: 'POST' }).then(r => r.json()).then(l => l.marks.some(m => m.name === 'data-density' && m.value === 'compact')))")?
     b.open("${w.origin}/settings/look")?
     mark_is(mut b, "data-density", "compact")?
     b.choose("look.density", "Comfortable")?
+    look_kept(mut b)?
 
     b.step("What the menu shows, and in which order")?
     b.wait_for("Rooms are in the menu", "document.querySelector('.side [data-entry=rooms]').checkVisibility()")?
@@ -464,6 +472,7 @@ priv fn look_place_steps(mut b: Browser, mut w: World) needs { Drive } fails { F
     b.step("Everything back to the usual")?
     b.open("${w.origin}/settings/look")?
     b.choose("look.width", "Wide")?
+    look_kept(mut b)?
     mark_is(mut b, "data-width", "wide")?
     b.click_and_answer("look.all-usual", true, .Any)?
     mark_is(mut b, "data-width", "")?
@@ -476,11 +485,14 @@ priv fn look_place_steps(mut b: Browser, mut w: World) needs { Drive } fails { F
     b.open("${w.origin}/settings/look")?
     b.wait_for("stripes behind the name", "getComputedStyle(document.querySelector('.side-head')).backgroundImage.includes('repeating-linear-gradient')")?
     b.choose("look.stage", "A word")?
+    look_kept(mut b)?
     b.see("rehearsal", ".side-head")?
     b.look("look-stage")?
     b.choose("look.stage", "Nothing")?
+    look_kept(mut b)?
     b.wait_for("no mark at all", "getComputedStyle(document.querySelector('.side-head')).backgroundImage === 'none' && !document.querySelector('.stage-mark').checkVisibility()")?
     b.choose("look.stage", "Colors")?
+    look_kept(mut b)?
     b.proves("t3.appearance.environment-badge")
     w.brain_env = []
     b.open("about:blank")?
@@ -532,6 +544,8 @@ priv fn with_look(mut b: Browser, w: World, name: str, option: str) needs { Driv
 
 priv fn look_thread_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
     b.step("When each message was written, in the zone of the browser and on the clock of the person")?
+    b.open("${w.origin}/t/$LOOK_THREAD")?
+    b.see("The same.", "#turns")?
     let at = brain.now() - 3 * 86_400_000
     let clock = "(n => { const t = document.querySelector(n); return new Date(Number(t.dataset.at)) })('#i-it_0190bbbbbbbb0000000005 .said-at')"
     b.wait_for("the hour of now", "document.querySelector('#i-it_0190bbbbbbbb0000000005 .said-at').textContent === $clock.toLocaleTimeString('en', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })")?
@@ -638,8 +652,10 @@ priv fn look_thread_steps(mut b: Browser, mut w: World) needs { Drive } fails { 
     b.set_time("look.panel.ms", "0")?
     b.wait_for("buttons change softly", "parseFloat(getComputedStyle(document.querySelector('.btn')).transitionDuration) > 0")?
     b.choose("look.motion", "Always less")?
+    look_kept(mut b)?
     b.wait_for("nothing moves at all", "[...document.querySelectorAll('*')].every(e => !parseFloat(getComputedStyle(e).transitionDuration) || getComputedStyle(e).transitionProperty === 'none')")?
     b.choose("look.motion", "Like this device")?
+    look_kept(mut b)?
     b.proves("old.prefs.motion")
 
     b.step("Thinner letters are a choice on a Mac only")?
@@ -732,6 +748,7 @@ priv fn look_agent_steps(mut b: Browser, w: World) needs { Drive } fails { Fault
     b.wait_for("a word usually", "document.querySelector('[data-c=\"composer.effort\"]').innerText.includes('High')")?
     b.open("${w.origin}/settings/look")?
     b.choose("look.effort", "As bars")?
+    look_kept(mut b)?
     b.open("${w.origin}/t/$LOOK_THREAD")?
     take_model(mut b, model)?
     if b.value("composer.effort")? != "high" { b.choose("composer.effort", "High")? }
@@ -739,6 +756,7 @@ priv fn look_agent_steps(mut b: Browser, w: World) needs { Drive } fails { Fault
     b.look("look-effort")?
     b.open("${w.origin}/settings/look")?
     b.choose("look.effort", "As a word")?
+    look_kept(mut b)?
     b.proves("t3.appearance.effort-display")
 }
 
@@ -869,6 +887,7 @@ priv fn look_people_steps(mut b: Browser, mut w: World) needs { Drive } fails { 
     w.start_brain()?
     b.open("${w.origin}/settings/look")?
     b.choose("look.width", "Wide")?
+    look_kept(mut b)?
     b.right_click("side.thread", "Paint the door")?
     b.click_for("thread.pin", .Any)?
     let pinned = b.words_of("document.querySelector('#side [data-part=pinned] .name').textContent")?
@@ -881,6 +900,7 @@ priv fn look_people_steps(mut b: Browser, mut w: World) needs { Drive } fails { 
     b.cookie(w.origin, "noe_session", w.cookie)?
     b.open("${w.origin}/settings/look")?
     b.choose("look.width", "Comfortable")?
+    look_kept(mut b)?
     b.pick("theme.use", "Noe", .Any)?
     b.proves("old.prefs.synced")
 

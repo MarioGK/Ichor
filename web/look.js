@@ -12,13 +12,7 @@ const say = text => {
   note.textContent = text
   byId('toasts')?.append(note)
 }
-// While the page goes away, a request has to outlive it.
-let open = 0, leaving = false
-const post = async (what, fields = {}) => {
-  const body = new URLSearchParams(fields)
-  open++
-  try { return await fetch('/settings/look/' + what, { method: 'POST', body, keepalive: leaving }) } finally { open-- }
-}
+const post = (what, fields = {}) => fetch('/settings/look/' + what, { method: 'POST', body: new URLSearchParams(fields) })
 async function ask(what, fields) {
   const answer = await post(what, fields)
   if (!answer.ok) throw Error(answer.statusText)
@@ -50,11 +44,13 @@ function apply(look) {
   shown()
   cover()
   // The brain writes times and numbers for a region, so the page comes again.
-  if (region !== regionNow()) location.reload()
+  clearTimeout(again)
+  if (region !== regionNow()) again = setTimeout(() => location.reload(), 400)
   dispatchEvent(new CustomEvent('noe-look'))
 }
 const regionNow = () => `${root.dataset.clock ?? ''} ${root.dataset.region ?? ''}`
 const region = regionNow()
+let again
 const refresh = () => ask('now').then(apply).catch(console.warn)
 if (/Mac/.test(navigator.platform)) root.dataset.mac = ''
 shown()
@@ -80,9 +76,9 @@ function tell(el) {
   const out = row?.querySelector('output')
   if (out) out.textContent = el.value + (out.dataset.unit ?? '')
 }
+const roadOf = name => document.querySelector(`[data-look="${CSS.escape(name)}"]`)?.dataset.lookTo ?? 'set'
 async function choose(name, value, usual) {
-  const to = document.querySelector(`[data-look="${CSS.escape(name)}"]`)?.dataset.lookTo ?? 'set'
-  try { apply(await ask(to, usual ? { name, usual: 'yes' } : { name, value })) }
+  try { apply(await ask(roadOf(name), usual ? { name, usual: 'yes' } : { name, value })) }
   catch { say('This could not be saved. Try again in a moment.') }
 }
 // The name of this browser. It says nothing about the person and only leads to choices of the look.
@@ -97,19 +93,34 @@ async function here(name, value) {
   await ask('own', { value: 'on' })
   apply(await ask('set', { name, value }))
 }
-// Arrow keys in a list and steps on a slider do not try everything between: the choice waits a moment for the next one. When
-// the page goes away before, it is sent at once.
+// One choice travels at a time for each name, and the newest one after it, so that arrow keys in a list or a slider do not
+// send everything between. What still waits when the page goes away is sent then.
 const waits = new Map()
-let arrowAt = 0
-addEventListener('keydown', e => { arrowAt = /^(Arrow|Page|Home|End)/.test(e.key) ? performance.now() : 0 }, true)
 function soon(el, time) {
-  const name = el.dataset.look, value = valueOf(el)
-  clearTimeout(waits.get(name)?.timer)
-  const go = () => { waits.delete(name); return choose(name, value) }
-  waits.set(name, { go, timer: setTimeout(go, time) })
+  const name = el.dataset.look, wait = waits.get(name) ?? {}
+  waits.set(name, wait)
+  wait.value = valueOf(el)
+  if (wait.sending) return
+  clearTimeout(wait.timer)
+  const go = async () => {
+    const value = wait.value
+    delete wait.value
+    wait.sending = true
+    await choose(name, value)
+    wait.sending = false
+    if (wait.value === undefined) waits.delete(name)
+    else go()
+  }
+  if (time) wait.timer = setTimeout(go, time)
+  else go()
 }
-addEventListener('pageshow', () => { leaving = false })
-addEventListener('pagehide', () => { leaving = true; for (const { go, timer } of [...waits.values()]) { clearTimeout(timer); go() } })
+addEventListener('pagehide', () => {
+  for (const [name, { value, timer }] of waits) {
+    clearTimeout(timer)
+    if (value !== undefined) navigator.sendBeacon('/settings/look/' + roadOf(name), new URLSearchParams({ name, value }))
+  }
+  waits.clear()
+})
 addEventListener('input', e => {
   if (!e.target.matches?.('input:is([type=range], [type=text])[data-look]')) return
   tell(e.target)
@@ -119,7 +130,7 @@ addEventListener('change', async e => {
   const el = e.target
   if (el.matches?.('[data-look]')) {
     tell(el)
-    soon(el, el.tagName === 'SELECT' && performance.now() - arrowAt < 250 ? 250 : 0)
+    soon(el, 0)
   } else if (el.matches?.('[data-look-own]')) {
     if (el.checked) nameBrowser()
     apply(await ask('own', { value: valueOf(el) }))
@@ -514,5 +525,5 @@ for (const name of ['dragover', 'drop']) document.addEventListener(name, e => {
   if (name === 'drop') readThemes([...e.dataTransfer.files])
 }, true)
 noe.theme = { edit, read: () => readThemes() }
-noe.look = { apply, refresh, choose, ask, here, busy: () => waits.size + open > 0 }
+noe.look = { apply, refresh, choose, ask, here, busy: () => waits.size > 0 }
 }
