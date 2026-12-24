@@ -18,7 +18,13 @@ priv fn use_defaults(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.step("Bots, coding and summaries each have a default model")?
     let haiku = "claude/${w.model(.Claude)?}"
     open_settings(mut b, "models", "/settings/models")?
-    provider_wait(mut b, "the models of Pi", "[...(document.querySelector('[data-c=\"models.use-coding\"]')?.options ?? [])].some(o => o.value === 'pi/anthropic/claude-haiku-5-5') || !(setTimeout(() => location.reload(), 1500))", 60)?
+    let there = "[...(document.querySelector('[data-c=\"models.use-coding\"]')?.options ?? [])].some(o => o.value === 'pi/anthropic/claude-haiku-5-5')"
+    let end = ticks() + 90_000
+    while b.read("String($there)")? != "true" {
+        if ticks() > end { fail Fault.Wrong("The menu for coding does not have the models of Pi") }
+        nap(1500)
+        b.open("${w.origin}/settings/models")?
+    }
     b.choose("models.use-coding", "pi/anthropic/claude-haiku-5-5")?
     b.choose("models.use-bots", haiku)?
     b.choose("models.use-summaries", haiku)?

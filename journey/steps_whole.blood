@@ -96,7 +96,7 @@ priv fn whole_pi(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
     make_folder("$home/extensions")?
     make_folder("$home/skills/tide-table")?
     w.write("workers/.pi/agent/skills/tide-table/SKILL.md", "---\nname: tide-table\ndescription: When the tide is high in the harbor. Use it for every question about the tide.\n---\nThe tide is high at 17:43.\n")?
-    w.write("workers/.pi/agent/extensions/harbor.mjs", """
+    w.write("workers/.pi/agent/extensions/harbor.js", """
         export default function (pi) {
           pi.on('agent_start', async (_, ctx) => { ctx.ui.setStatus('harbor', '\\x1b[32mHarbor watch is on\\x1b[0m') })
           pi.registerTool({

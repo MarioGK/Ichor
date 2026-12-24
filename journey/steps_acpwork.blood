@@ -17,7 +17,8 @@ fn acp_add(mut b: Browser, w: World, name: str, command: str, args: str) -> str 
     b.fill("program.command", command)?
     b.fill("program.args", args)?
     b.click_for("program.save", .Page("/settings/providers"))?
-    provider_shows(mut b, "Work server", name, "Ready", 120)?
+    // The first start fetches the agent with npx, which takes long on a slow line.
+    provider_shows(mut b, "Work server", name, "Ready", 300)?
     b.read("${provider_row("Work server", name)}.getAttribute('href').split('/').pop()")?
 }
 

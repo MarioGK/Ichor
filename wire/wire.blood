@@ -379,6 +379,8 @@ pub struct Hello {
     pub moves: bool = false,
     /// The mark of the last `Do.Programs` that it has, or "none". An agent that says nothing here does not know that order.
     pub programs: str = "",
+    /// It still looks at the further programs, so one that is not in `providers` can be there all the same.
+    pub looks: bool = false,
     /// The machine that it runs on. See `machine.blood`.
     pub about: Machine = Machine {},
 }

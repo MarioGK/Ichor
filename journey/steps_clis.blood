@@ -72,26 +72,40 @@ priv fn cli_ground(mut w: World) needs { Drive } fails { Fault } {
     w.start_agents_again()?
 }
 
+/// Keeps every text about progress that the page shows, because a fast line leaves one there only for a moment.
+priv fn cli_follow(mut b: Browser) needs { Drive } fails { Fault } {
+    let _ = b.read("""
+        (() => {
+          window.progress = ''
+          const look = () => { const m = document.querySelector('#provider')?.innerText.match(/Installing, \\d+ of \\d+ MB/); if (m) window.progress = m[0] }
+          new MutationObserver(look).observe(document.body, { subtree: true, childList: true, characterData: true })
+          return 'ok'
+        })()
+        """)?
+}
+
 priv fn cli_install(mut b: Browser, w: World) needs { Drive } fails { Fault } {
-    b.step("Install Codex from the page, stop it, and install it again")?
-    provider_open(mut b, w, "Work server", "Codex")?
+    // The largest one, so that there is time to stop it.
+    b.step("Install Antigravity from the page, stop it, and install it again")?
+    provider_open(mut b, w, "Work server", "Antigravity")?
     b.see("Noe can install the official program on Work server", "#provider")?
+    b.see("Antigravity needs 1.25 GB of free space.", "#provider")?
     b.look("provider-install")?
+    cli_follow(mut b)?
     b.click_for("provider.install", .Text("Installing"))?
-    provider_wait(mut b, "the progress in bytes", "/Installing, \\d+ of \\d+ MB/.test(document.querySelector('#provider').innerText)", 40)?
     b.click_for("provider.cancel", .Text("The installation was stopped."))?
     b.click_for("provider.install", .Text("Installing"))?
-    provider_wait(mut b, "Codex with its version and its place", "(t => /Version\\s+\\d+\\.\\d+\\.\\d+/.test(t) && t.includes('/workers/data/tools/bin/codex') && t.includes('This is the newest version.'))(document.querySelector('#provider').innerText)", 180)?
+    provider_wait(mut b, "the progress in bytes", "window.progress", 180)?
+    provider_wait(mut b, "Antigravity with its version and its place", "(t => /Version\\s+\\d+\\.\\d+\\.\\d+/.test(t) && t.includes('/workers/data/tools/bin/') && t.includes('This is the newest version.'))(document.querySelector('#provider').innerText)", 240)?
     b.see("Not signed in", "#provider .badge")?
     b.look("provider-installed")?
 
-    b.step("Install Claude Code and Antigravity, and let the new Claude answer")?
-    for name in ["Claude", "Antigravity"] {
+    b.step("Install Claude Code and Codex, and let the new Claude answer")?
+    for name in ["Claude", "Codex"] {
         provider_open(mut b, w, "Work server", name)?
-        if name == "Antigravity" { b.see("Antigravity needs 1.25 GB of free space.", "#provider")? }
         b.click_for("provider.install", .Text("Installing"))?
     }
-    for name in ["Claude", "Antigravity"] {
+    for name in ["Claude", "Codex"] {
         provider_open(mut b, w, "Work server", name)?
         provider_wait(mut b, "$name with its version", "/Version\\s+\\d+\\.\\d+\\.\\d+/.test(document.querySelector('#provider').innerText) && document.querySelector('#provider').innerText.includes('/workers/data/tools/bin/')", 240)?
     }

@@ -293,7 +293,7 @@ old.providers.fallback	open	Go on with another provider	When a provider fails, t
 old.providers.health	open	State of each account	Active calls, requests, failures and until when it rests.
 old.providers.install	open	Install provider programs by themselves	The first sign-in downloads the official program and checks its hash.
 old.providers.isolation	open	Accounts belong to one workspace	Each workspace has its own folders and keys; the sign-in of the host is never used.
-old.providers.models	open	Switch models on and off	Per provider, with search, all on, only the default; one must stay on.
+old.providers.models	proven	Switch models on and off	Per provider, with search, all on, only the default; one must stay on.
 old.providers.opencode	open	OpenCode with free models and import	Free models without a sign-in; import of an exported sign-in from the own computer.
 old.providers.pi	dead	The program Pi	Adapter for Pi.
 old.providers.pool	open	Several accounts of one provider	Accounts of the same provider work as one; a limit or error moves the work to the next.
@@ -1334,7 +1334,7 @@ t3.providers.antigravity	open	Antigravity	Runs agy as an ACP agent with images, 
 t3.providers.attachments	open	Files as the provider wants them	Images go to the model, PDFs and text as documents where the provider takes them, audio (up to 20 MB, Antigravity) and video directly, else a file path; Office files as text.
 t3.providers.auto-update	open	Update CLIs by themselves	Setting (off): installs a release after it has been the newest for a day, when no agent works, tries a failed one once more a day later, and skips versions known to be broken.
 t3.providers.background-work	open	Show and stop background work	Shells, monitors and helpers that go on after a turn are listed with title, time and state, with a Stop; the thread stays Working while the agent waits for them.
-t3.providers.claude	open	Claude Code	Runs the installed claude with its login, settings, skills and plugins: text, thinking, tools, edits with patches, images, resume, fork, steer, limits, subagents, workflows.
+t3.providers.claude	proven	Claude Code	Runs the installed claude with its login, settings, skills and plugins: text, thinking, tools, edits with patches, images, resume, fork, steer, limits, subagents, workflows.
 t3.providers.claude-chrome	open	Claude in Chrome	When the extension is in a Chromium profile on the machine, Claude sessions start with it and can use the person's own browser; --no-chrome turns it off.
 t3.providers.claude-workflows	open	Show and stop a Claude workflow	Workflows of Claude show as a group with phases and agents; Stop ends only the workflow.
 t3.providers.codex	open	Codex	Runs codex app-server: text, reasoning, plan, commands, file changes, web search, MCP, images, resume, fork, steer.
@@ -1355,7 +1355,7 @@ t3.providers.pi	open	Pi	Runs pi (0.84.3+) with its models, thinking levels, spee
 t3.providers.probe-timeouts	open	Longer time for provider checks	T3CODE_<PROVIDER>_PROBE_TIMEOUT_MS raises the limit of the readiness check for a slow machine.
 t3.providers.restart-session	open	Restart the agent session	A palette command restarts the CLI of a thread with the same conversation, so that new tools, skills and logins count.
 t3.providers.resume-after-restart	open	Go on after a restart	After an update, crash or reboot interrupted threads continue by themselves; after 3 crashes in one turn it waits. Helpers and monitors that ended are named to the agent. Setting, on by default.
-t3.providers.steer-background	open	Steering moves work to the background	A message to a running Claude or OpenCode turn moves its shell command or helper to the background, so that the model reads it at once.
+t3.providers.steer-background	proven	Steering moves work to the background	A message to a running Claude or OpenCode turn moves its shell command or helper to the background, so that the model reads it at once.
 t3.providers.task-list	open	Task list of the agent	Plan and todo steps of the provider show in the thread details with their state.
 t3.providers.update-all	open	Update everything with one button	The Update button in the menu updates providers and servers on all machines, shows what will change, progress per machine, failures to retry and how many threads pause.
 t3.providers.update-cli	open	Update a CLI from the page	Shows installed and newest version; Update now runs the right updater (own updater, npm, pnpm, Yarn, Bun, Volta, Homebrew, mise) with progress, or shows the command to copy when it cannot. Running chats keep the old one. Unsupported and broken versions are named.

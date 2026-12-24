@@ -117,7 +117,7 @@ pub struct ProviderState { pub provider: wire.Provider, pub offer: Option<wire.O
 pub fn ProviderState.word(s: ProviderState) -> (kit.Tone, str) {
     if s.off { return (.Idle, "Disabled") }
     let .Some(o) = s.offer else { return (.Idle, "Not installed") }
-    if !o.busy.is_empty() { return (.Busy, "Installing") }
+    if !o.busy.is_empty() { return (.Busy, if o.busy == "Checking" { "Checking" } else { "Installing" }) }
     if o.broken { return (.Bad, "Error") }
     if !o.signed_in { return (.Ask, "Not signed in") }
     if !o.note.is_empty() { return (.Ask, "Warning") }
@@ -186,7 +186,7 @@ pub fn World.draw_providers(w: World) -> http.SafeHtml needs { std.sys.Clock } {
         let missing: Vec<ProviderState> = []
         for s in w.provider_states(x) { if s.offer.is_none() && !w.programs.has(s.provider.name()) { missing.push(s.clone()) } else { w.provider_line(mut h, x, s) } }
         if !missing.is_empty() {
-            kit.open(mut h, "details", [("class", "provider-missing")])
+            kit.open(mut h, "details", [("class", "provider-missing"), ("data-preserve-attr", "open")])
             kit.elem(mut h, "summary", [("data-c", "providers.missing")], "Not installed (${missing.len()})")
             for s in missing { w.provider_line(mut h, x, s) }
             kit.close(mut h, "details")

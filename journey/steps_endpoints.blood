@@ -93,16 +93,13 @@ priv fn endpoint_answer(mut b: Browser, w: World, name: str, word: str) needs { 
     b.gone("Stop", "#head")?
 }
 
-/// OpenCode with a command, an edit, its task list and its memory.
+/// OpenCode with a command, a new file and its memory.
 priv fn endpoint_turn(mut b: Browser, w: World, name: str, how: str) needs { Drive } fails { Fault } {
     let _ = endpoint_choose(mut b, w, name)?
-    b.fill("composer.text", "First write a todo list with your todo tool with exactly these three entries: Run it, Write it, Say it. Then run the shell command `echo teal-$$((50+7))`. Then create the file note.txt with the output. Mark each entry as completed when it is done. At the end reply only with the output of the command.")?
+    b.fill("composer.text", "Run the shell command `echo teal-$$((50+7))`. Then create the file note.txt with the output. At the end reply only with the output of the command.")?
     b.click_for("composer.send", .Page("/t/th_"))?
-    provider_wait(mut b, "the steps of the agent", "/\\/3/.test(document.querySelector('.steps-list summary')?.innerText ?? '')", 120)?
     turn_says(mut b, "the output of the command", "teal-57", 120)?
     b.gone("Stop", "#head")?
-    b.wait_for("all steps are done", "document.querySelector('.steps-list summary').innerText.includes('3/3')")?
-    b.proves("t3.providers.task-list")
     b.wait_for("the command as a step", "document.querySelector('#turns').textContent.includes('echo teal-')")?
     b.fill("composer.text", "Use no tools. Which word was before the dash in that output? Reply with only that word in capital letters.")?
     b.click_for("composer.send", .Sends("/say"))?

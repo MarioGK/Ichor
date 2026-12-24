@@ -108,7 +108,7 @@ pub fn greeting(crew: Crew) -> wire.Hello needs { Outbox, std.sys.Env } {
     let name = std.sys.Env.hostname() ?? "server"
     let about = crew.about.clone()
     about.route = crew.route.with({ mut r => r.clone() })
-    wire.Hello { prepares: std.sys.Env.var("NOE_PREPARE_RELEASES") == .Some("1"), background: true, usage_lock: wire.usage_lock(), version: crew.setup.version.clone(), system: "$kind, $name", providers: crew.all_offers(), turns, gate: true, moves: true, about, programs: crew.programs.with({ mut p => p.mark.clone() }) }
+    wire.Hello { prepares: std.sys.Env.var("NOE_PREPARE_RELEASES") == .Some("1"), background: true, usage_lock: wire.usage_lock(), version: crew.setup.version.clone(), system: "$kind, $name", providers: crew.all_offers(), turns, gate: true, moves: true, about, programs: crew.programs.with({ mut p => p.mark.clone() }), looks: crew.programs.with({ mut p => p.looks }) }
 }
 
 /// Bytes of the stream that are not a whole line yet, and the data of the event so far. The parser of `http` takes at

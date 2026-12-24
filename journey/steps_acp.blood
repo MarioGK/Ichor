@@ -66,7 +66,7 @@ priv fn provider_turns(mut b: Browser, w: World) needs { Drive } fails { Fault }
     b.fill("program.command", "npx")?
     b.fill("program.args", "--yes\n@agentclientprotocol/claude-agent-acp@0.119.2")?
     b.click_for("program.save", .Page("/settings/providers"))?
-    provider_shows(mut b, "Work server", "Local agent", "Ready", 90)?
+    provider_shows(mut b, "Work server", "Local agent", "Ready", 300)?
     let key = b.read("${provider_row("Work server", "Local agent")}.getAttribute('href').split('/').pop()")?
     provider_answer(mut b, w, "$key/$haiku", "Saffron")?
     b.proves("t3.providers.acp-local")

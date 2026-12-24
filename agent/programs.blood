@@ -17,6 +17,8 @@ priv const SETUP_WORKERS: u64 = 2
 /// What the brain said about programs, and what was found.
 pub struct Programs { pub list: Vec<wire.Program> = [], pub mark: str = "none", pub choices: Vec<wire.Pair> = [], pub offers: Vec<wire.Offer> = [], pub due: bool = true, pub busy: Map<str, str> = Map.new(), pub news: bool = false,
     pub background: Background = Background {},
+    /// Whether the first look at the programs is still to come or goes on, and programs of which nothing is known yet.
+    pub looks: bool = true, pub unknown: Vec<str> = [],
     /// What a person stopped, and the newest version of each provider with the time when somebody said so.
     pub cancelled: Set<str> = Set.new(), pub newest: Map<str, (str, u64)> = Map.new(),
 }
@@ -398,6 +400,9 @@ pub fn look_at_programs(crew: Crew) needs { Outbox, std.sys.Fs, std.sys.Process,
     }
     crew.programs.with { mut p =>
         p.offers = p.offers.filter { o => ids.contains(o.provider) }
+        p.unknown = []
+        for id in ids { if !p.offers.any({ o => o.provider == id }) { p.unknown.push(id.name()) } }
+        p.looks = true
         p.news = true
     }
     // Each one is told as soon as it is known, so that a slow one does not hide the others.
@@ -406,12 +411,17 @@ pub fn look_at_programs(crew: Crew) needs { Outbox, std.sys.Fs, std.sys.Process,
         for i in 0..ids.len() { tasks.push_linear(fork { crew.keep_offer(program_offer(crew, list, ids[i])) }) }
         for t in move tasks { std.tasks.Task.join_ok(move t) }
     }
+    crew.programs.with { mut p =>
+        p.looks = p.due
+        p.news = true
+    }
 }
 
 priv fn Crew.keep_offer(c: Crew, o: wire.Offer) {
     c.programs.with { mut p =>
         p.offers = p.offers.filter { x => x.provider != o.provider }
         p.offers.push(o.clone())
+        p.unknown = p.unknown.filter { x => x != o.provider.name() }
         let _ = p.busy.remove(o.provider.name())
         p.news = true
     }
@@ -462,6 +472,7 @@ pub fn Crew.all_offers(c: Crew) -> Vec<wire.Offer> {
     let out = c.offers.with({ mut o => o.clone() })
     out.append_cloned(c.programs.with({ mut p => p.offers.clone() }))
     let busy = c.programs.with({ mut p => p.busy.clone() })
+    for id in c.programs.with({ mut p => p.unknown.clone() }) { if !busy.contains(id) { busy.insert(id.clone(), "Checking") } }
     for i in 0..out.len() { if busy.remove(out[i].provider.name()) is .Some(text) { out[i].busy = text } }
     for id in busy.keys() { if wire.provider_named(id) is .Some(p) { out.push(wire.Offer { provider: p, busy: busy.get_cloned(id) ?? "" }) } }
     out

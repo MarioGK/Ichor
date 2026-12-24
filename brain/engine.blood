@@ -532,8 +532,25 @@ pub fn World.retry_later(mut w: World, thread: str, turn: str, at: u64) needs { 
     w.touch("head:$thread")
 }
 
+/// What a server offers. While it still looks at its programs, the ones that it does not know yet are as they were.
+priv fn known_offers(before: Vec<wire.Offer>, hello: wire.Hello) -> Vec<wire.Offer> {
+    let out = hello.providers.clone()
+    if !hello.looks { return out }
+    for b in before {
+        if !(b.provider is .Other { .. }) { continue }
+        let there = false
+        for o in mut out { if o.provider == b.provider {
+            there = true
+            if o.busy == "Checking" { o = wire.Offer { busy: "Checking", ..b.clone() } }
+        } }
+        if !there { out.push(b.clone()) }
+    }
+    out
+}
+
 /// The server says which turns it runs. A turn that it has forgotten, for example after a crash, ends here.
 pub fn World.on_hello(mut w: World, host: str, hello: wire.Hello) needs { Change } {
+    let had: Vec<wire.Offer> = match w.hosts.find(host) { .Some(h) => h.offers.clone(), .None => [] }
     if hello.background { w.activity_due.insert(host.clone(), 0) } else { let _ = w.activity_due.remove(host) }
     if hello.prepares { let _ = w.prepares.insert(host.clone()) } else { let _ = w.prepares.remove(host) }
     if hello.version == w.version { let _ = w.asked_update.remove(host) }
@@ -542,7 +559,7 @@ pub fn World.on_hello(mut w: World, host: str, hello: wire.Hello) needs { Change
         h.version = hello.version.clone()
         h.system = hello.system.clone()
         let before = h.offers.clone()
-        h.offers = hello.providers.clone()
+        h.offers = known_offers(before, hello)
         // A program that was too slow this time still has its commands.
         for o in mut h.offers { if o.commands.is_empty() { for b in before { if b.provider == o.provider { o.commands = b.commands.clone() } } } }
         h.gate = hello.gate
@@ -570,6 +587,14 @@ pub fn World.on_hello(mut w: World, host: str, hello: wire.Hello) needs { Change
     w.touch("accounts")
     w.touch_models()
     w.programs_heard(host, hello.programs)
+    // A thread says at its top when its provider is not there, so it hears about a change.
+    let now_there = match w.hosts.find(host) { .Some(h) => h.offers.clone(), .None => [] }
+    let changed: Vec<wire.Provider> = []
+    for o in now_there { if !had.any({ x => x.provider == o.provider && x.signed_in == o.signed_in }) { changed.push(o.provider.clone()) } }
+    for o in had { if !now_there.any({ x => x.provider == o.provider }) { changed.push(o.provider.clone()) } }
+    let heads: Vec<str> = []
+    if !changed.is_empty() { w.threads.rows.for_each({ _, t => if changed.contains(t.provider) && !t.is_archived() { heads.push(t.id.clone()) } }) }
+    for id in heads { w.touch("head:$id") }
     w.on_worker_devices_hello(host)
     w.dispatch()
 }

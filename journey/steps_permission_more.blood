@@ -134,6 +134,7 @@ pub fn permission_steps_list(mut b: Browser, w: World) needs { Drive } fails { F
     asked_long(mut b, "all are done, in the same line of the thread", "document.querySelector('.steps-list summary').innerText.includes('3/3') && document.querySelectorAll('.steps-list').length === 1")?
     b.look("steps")?
     b.proves("t3.plan.tasks")
+    b.proves("t3.providers.task-list")
 }
 
 pub fn permission_bot_lists(mut b: Browser, w: World) needs { Drive } fails { Fault } {
