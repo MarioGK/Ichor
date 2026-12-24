@@ -198,8 +198,26 @@ priv fn tool_conversations(mut b: Browser, w: World, model: str) needs { Drive }
 }
 
 priv fn tool_worker_steps(mut b: Browser, w: World, model: str) needs { Drive } fails { Fault } {
-    b.step("Ask the worker to refresh its models and read its load and preferences")?
+    b.step("Refresh the worker's offers and find a named account, default and favorite")?
     let chosen = model.split("/")[1].clone()
+    let driver = if model.starts_with("antigravity/") { "Antigravity" } else { "Claude" }
+    let label = if driver == "Claude" { "Latest Haiku" } else { chosen.clone() }
+    b.open("${w.origin}/settings/models")?
+    b.pick("models.star", label, .Sends("/settings/models/star"))?
+    b.pick("models.default", label, .Sends("/settings/models/default"))?
+    b.open("${w.origin}/settings/accounts")?
+    b.click_for("profile.add", .Text("Choose a program"))?
+    b.pick("profile.driver", driver, .Text("Add $driver"))?
+    b.fill("profile.id", "Pears")?
+    b.fill("profile.label", "Pear harvest")?
+    b.choose("profile.method", "server")?
+    b.fill("profile.models", chosen)?
+    b.click_for("profile.save", .Text("Remove account"))?
+    let _ = queue_start(mut b, w, model, "Use Noe list_models with refresh true and search $chosen. Then search for Pear harvest using list_models. Answer only READY47.")?
+    b.see("READY47", "#turns .it .md")?
+    for word in ["$model (favorite) (default)", "@Pears/$chosen (Pear harvest)", "Permission of what you start:", "account):", "Refresh requested."] { tool_heard(mut b, word)? }
+    b.proves("t3.tools.capabilities")
+    b.step("Read worker load and change just the worker's restart preference")?
     let source = queue_start(mut b, w, model, "Use list_models for server Work server with refresh true and search $chosen. Then find read_server and manage_server with t3_tool_search and invoke through tool_call. Read this server, use stop_retrying on it, then read again and reply only CHECKED47.")?
     b.see("CHECKED47", "#turns .it .md")?
     for word in [model.clone(), "Refresh requested.", "Permission of what you start:", "account):", "Work server (ho_workers)", "version ", "retry interrupted turns: true", "retry interrupted turns: false", "bytes free", "I/O "] { tool_heard(mut b, word)? }
@@ -259,6 +277,7 @@ priv fn tool_secret_steps(mut b: Browser, w: World, model: str) needs { Drive } 
     b.see("DECLINED47", "#turns .it .md")?
     tool_heard(mut b, "The person declined.")?
     b.step("Only a name comes back when a person saves an encrypted value")?
+    w.vault()?
     b.fill("composer.text", "Use Noe request_secret with delivery secretRef, name BASKET_TOKEN, label Basket token, placeholder Enter token and reason To reserve a basket. After I save it, reply only with the vault name. Do not run commands.")?
     b.press("Enter")?
     b.see("Save as BASKET_TOKEN in the vault", "#asks")?
