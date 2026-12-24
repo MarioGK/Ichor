@@ -300,7 +300,7 @@ priv fn room_wish(mut b: Browser, w: World) needs { Drive, http.HostLookup } fai
     defer Browser.stop(move guest)
     room_invited(mut b, mut guest, room, "Rae")?
     guest.click_for("room.profile", .Text("Your picture"))?
-    guest.attach("room.picture", [std.sys.Fs.resolve("web/leaders/small/001.webp") catch { _ => fail Fault.Wrong("Missing portrait") }])?
+    guest.attach("room.picture", [std.sys.Fs.resolve("web/leaders/small/003.webp") catch { _ => fail Fault.Wrong("Missing portrait") }])?
     guest.click_for("room-profile.close", .Gone("Your picture"))?
     b.wait_for("Rae's portrait reaches the owner", "document.querySelector('[data-call=Rae] img')?.naturalWidth===80")?
     for home in homes { room_denied(mut guest, home)?; room_denied(mut guest, "$home/say", true)? }
@@ -354,6 +354,7 @@ priv fn room_wish(mut b: Browser, w: World) needs { Drive, http.HostLookup } fai
     guest.fill("composer.text", "go")?
     guest.click_for("composer.send", .Sends("/message"))?
     guest.wait_for("Rae's go was sent in the room", "[...document.querySelectorAll('.room-own p')].some(p=>p.innerText==='go')")?
+    guest.see("Listens", "#room-here [data-call=Mariner]")?
     b.open("${w.origin}${homes[1]}")?
     b.see("Read the plan and write", "#turns a.quest-card")?
     b.see("Waits for you", "#turns a.quest-card")?
@@ -361,7 +362,11 @@ priv fn room_wish(mut b: Browser, w: World) needs { Drive, http.HostLookup } fai
     b.step("Only the owner’s go starts the approved plan in the disposable scratch folder")?
     b.fill("composer.text", "go")?
     b.click_for("composer.send", .Sends("/say"))?
+    b.open("${w.origin}/t/$room")?
     guest.wait_for("the live card shows work under way", "document.querySelector('#shared-messages .quest-card[data-look=running] .g-count') && document.querySelector('.room-quest')?.innerText.includes('Running')")?
+    b.fill("composer.text", "@Rae I’ve approved the plan. The checklist is under way.")?
+    b.click_for("composer.send", .Sends("/say"))?
+    guest.see("I’ve approved the plan", "#shared-messages")?
     guest.wait_for("the live card shows an active worker", "Number(document.querySelector('#shared-messages .quest-card')?.dataset.busy)>0 && document.querySelector('.room-quest')?.innerText.includes('Running')")?
     guest.wait_for("the Party has a portrait and an active member", "document.querySelector('.quest-card .g-party img')?.naturalWidth && document.querySelector('.quest-card .g-party .g-person:not(.leader):is([data-does=thinks],[data-does=reads],[data-does=builds],[data-does=runs],[data-does=judges])')")?
     guest.look("room-running")?

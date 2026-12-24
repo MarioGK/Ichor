@@ -85,7 +85,7 @@
 .room-layout .g-god > .letters { font-weight: 600; }
 .room-layout .quest-card { margin-block: 0; }
 .room-layout .quest-card .g-foot { flex-wrap: wrap; gap: 9px 16px; }
-.room-layout .quest-card .quest-request summary { width: fit-content; color: var(--soft); }
+.room-layout .quest-card .quest-request summary { width: fit-content; min-height: 32px; line-height: 32px; cursor: pointer; color: var(--soft); }
 .room-layout .quest-card .quest-request summary:hover { color: var(--accent); }
 .room-layout .quest-card .quest-request p { padding: 5px 0 8px; line-height: 1.5; }
 .room-typing { display: none; }
