@@ -354,14 +354,14 @@ old.threads.unread	open	Mark as read or unread	New answers have a mark; a menu c
 old.tools.delegate	proven	Bot starts workers	delegate_task with title and task up to 8,000 characters, any number at once.
 old.tools.files	proven	File tools for models	read_file, list_files, search, write_file, edit_file (up to 50 replacements, all or none), delete_file, inside of the folder only.
 old.tools.model-set	proven	Bot changes its own model	model.get, model.set with provider, model and effort; models.refresh.
-old.tools.project	open	Bot reads project and threads	project.get, threads.list, chat.recent.
+old.tools.project	proven	Bot reads project and threads	project.get, threads.list, chat.recent.
 old.tools.repeat-guard	open	No repeated tool with effects after a crash	A call that had started is not run again; the model hears that the result is unknown.
 old.tools.settings	proven	Bot reads settings, usage, events and audit	settings.get, analytics.get, events.list, audit.list (owner), models.list.
 old.tools.shell	proven	Shell for models	run_command with bash, no time limit, answers after 2 minutes and goes on; command_status, command_stop; output kept 3 days.
 old.tools.shell-owner	proven	Shell only for owners	Turns of other people have no shell; checked before each command.
 old.tools.shell-server	proven	Command on another server by name	run_command with server.
-old.tools.skills	open	Bot reads and saves skills	skills.list, skills.read in parts of 20,000, skills.save up to 32,000 characters.
-old.tools.soul	open	Bot reads and changes its guidance	bot.soul, bot.instructions.set, bot.rules.add.
+old.tools.skills	proven	Bot reads and saves skills	skills.list, skills.read in parts of 20,000, skills.save up to 32,000 characters.
+old.tools.soul	proven	Bot reads and changes its guidance	bot.soul, bot.instructions.set, bot.rules.add.
 old.tools.task-status	proven	Bot looks at and stops a worker	task_status, task_cancel.
 old.tools.wait	proven	Wait for workers without tokens	task_wait for all or the first, up to 30 minutes; a message of a person ends it.
 old.tools.worker-context	proven	Workers know the conversation	A worker gets the recent messages of the bot's conversation with its task.
@@ -983,7 +983,7 @@ t3.mcp.apps	proven	Interactive MCP apps in a thread	A tool result can bring its 
 t3.mcp.eager	proven	Start a server with every session	Switch 'Start with every session' for servers that watch files or open a port; a server of a project has its own.
 t3.mcp.edit-remove	proven	Change, switch off and remove a server	Edit all fields, switch off without removing (enabled false), remove after a question. Open sessions lose a server that was changed or switched off.
 t3.mcp.elicitation	proven	Questions of an MCP server	A server can ask for input or a confirmation during a call; the form or link shows in the composer as a request (kind mcp-elicitation).
-t3.mcp.found-in-agents	open	Servers found in the CLIs' own files	Found in your agents lists the servers that Claude, Codex, Grok Build, Kiro, Antigravity and fx load from their own config on the machine, with file, project, disabled state and icon. Add copies one, asks again for written values and says what cannot be kept; sse ones are marked unsupported.
+t3.mcp.found-in-agents	proven	Servers found in the CLIs' own files	Found in your agents lists the servers that Claude, Codex, Grok Build, Kiro, Antigravity and fx load from their own config on the machine, with file, project, disabled state and icon. Add copies one, asks again for written values and says what cannot be kept; sse ones are marked unsupported.
 t3.mcp.icons	proven	Icons of MCP servers	Each server shows the icon it advertises or the one of its site, in Settings and beside its tool calls in a thread.
 t3.mcp.json-format	proven	Take the JSON from a server's docs	The mcpServers block of other programs works as written in the settings file, with ${NAME}, ${NAME:-default} and ${env:NAME}.
 t3.mcp.lazy-start	proven	Command servers start on first use	The gateway saves the tool list and starts a command server at its first call; the list is renewed in the background after 15 minutes, at once after 4 hours or a change; it stops soon after the agent leaves.
@@ -1497,8 +1497,8 @@ t3.settings.working-section	open	Section for working threads	Switch, default on:
 t3.skill.expand	open	Insert the text of a skill with :	':name' puts the instructions of a local skill, without its YAML header, into the draft for editing. An unreadable or cut file changes nothing and says so.
 t3.skill.invoke	open	Call a skill with $	$ lists the skills of provider, project and person with scope and description. A pick inserts a chip with a card that shows the description and 'View instructions'.
 t3.skill.slash	open	Skills in the slash menu	Skills show as /skill:name too. A setting takes them out (default on).
-t3.skills.disable	open	Hide a skill from agents	disabledSkills hides a skill by name for the machine or a project, also one that comes with the CLI (Claude, Codex, OpenCode).
-t3.skills.discover	open	Skills from the machine and project	Skills in the folders of each provider, in the project (.claude/skills, .agents/skills, .gemini/skills) and in Claude plugins are found and listed per provider with description and scope.
+t3.skills.disable	proven	Hide a skill from agents	disabledSkills hides a skill by name for the machine or a project, also one that comes with the CLI (Claude, Codex, OpenCode).
+t3.skills.discover	proven	Skills from the machine and project	Skills in the folders of each provider, in the project (.claude/skills, .agents/skills, .gemini/skills) and in Claude plugins are found and listed per provider with description and scope.
 t3.skills.dollar-menu	proven	Use a skill with $	$ in the composer lists the skills of the chosen provider and inserts a chip; a setting also shows them in the / menu.
 t3.skills.provider-commands	proven	Commands of the provider with /	/ lists commands that the provider advertises beside those of T3 (/model, /secret, /side, /btw, /fork, /clear, /compact, /usage-limits) with a search.
 t3.skills.rules-files	proven	Global rule files of a provider	Rules in the config folder of a CLI (~/.gemini/AGENTS.md, CLAUDE.md) count in T3 threads.
@@ -1795,7 +1795,7 @@ t3.tool.visibility	open	How much activity to show	Setting per device: Show all (
 t3.tools-settings.mcp-eager	proven	Start a server with every session	A command server starts on first use by default; eager starts it with each session. The notice to sign in can be dismissed for good.
 t3.tools-settings.mcp-found	proven	Servers found in the agents' own files	MCP servers in the configuration of Claude, Codex, Grok, Cursor, Kiro and Antigravity are listed as Found in your agents and can be imported or skipped.
 t3.tools-settings.mcp-servers	proven	MCP servers for all agents	Settings, Tools: add, edit, switch off and remove servers by command or address, sign in with OAuth, for everybody or one project; secrets are never shown.
-t3.tools-settings.skills-hidden	open	Hide skills from agents	Names of skills that no agent on the machine, or in one project, gets.
+t3.tools-settings.skills-hidden	proven	Hide skills from agents	Names of skills that no agent on the machine, or in one project, gets.
 t3.tools.analytics	proven	Counts of tool use and errors	Each tool call is counted with name, result and error code when usage data is on.
 t3.tools.background-wait	proven	Tool: keep the thread working	t3_background_wait marks up to 20 background shells or monitors that the agent waits for; the thread stays Working and wakes when they end. needsUserAction says that a person must finish it.
 t3.tools.capabilities	proven	Tool: list providers and models	orchestrator_capabilities gives accounts, models with their options and defaults, favorites, usable modes and features; search finds models outside of the short list, refresh asks the providers again.

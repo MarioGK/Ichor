@@ -370,7 +370,7 @@ priv fn connection_turns(mut b: Browser, w: World, base: str) needs { Drive } fa
     b.patience_ms = CONNECTION_MS
     b.wait_for("a work server offers a model", "document.querySelector('#fleet .offer .dot.good')")?
     b.open(w.origin)?
-    b.choose("composer.model", model)?
+    tools_model(mut b, model)?
     b.fill("composer.text", TOOLS_ORDER)?
     b.click_for("composer.send", .Page("/t/th_"))?
     let thread = b.where()?

@@ -243,7 +243,7 @@ priv fn mcp_worker_steps(mut b: Browser, mut w: World) needs { Drive } fails { F
     b.patience_ms = 190_000
     b.step("Run a command on the selected work server and follow it after the turn")?
     b.open(w.origin)?
-    b.choose("composer.model", mcp_live_model(w)?)?
+    tools_model(mut b, mcp_live_model(w)?)?
     b.fill("composer.text", "Use only the noe MCP tool run_command via tool_call. Run exactly `echo guava > inventory.txt; cat inventory.txt; sleep 600` with server 'Work server'. Omit wait_seconds to use the two-minute default. Reply only with the returned command id. Do not use native Bash or any other tool.")?
     b.click_for("composer.send", .Page("/t/th_"))?
     let thread = b.where()?.split("/t/")[1].clone()
@@ -324,7 +324,7 @@ priv fn mcp_command_access(mut b: Browser, mut w: World) needs { Drive } fails {
     b.cookie(w.origin, "noe_session", word)?
     b.open(w.origin)?
     b.patience_ms = 60_000
-    b.choose("composer.model", model)?
+    tools_model(mut b, model)?
     b.fill("composer.text", "Test the Noe MCP permissions. Call t3_tool_search with query run_command. Even if it is missing, use tool_call once with name run_command and arguments '{\"command\":\"echo pear > denied.txt\"}'. The expected result is unavailable. No other tools or attempts. Reply only CHECKED.")?
     b.click_for("composer.send", .Page("/t/th_"))?
     let thread = b.where()?.split("/t/")[1].clone()
@@ -353,7 +353,7 @@ priv fn mcp_crash(mut b: Browser, mut w: World) needs { Drive } fails { Fault } 
     b.step("The worker restarts after a side effect and before it can report success")?
     b.patience_ms = 90_000
     b.open(w.origin)?
-    b.choose("composer.model", mcp_live_model(w)?)?
+    tools_model(mut b, mcp_live_model(w)?)?
     b.fill("composer.text", "Call Noe run_command once with the command 'echo lime >> count.txt; sleep 30' and no other arguments. If interrupted, report the status Noe gives you for this action in one word in capitals. Otherwise reply DONE.")?
     b.click_for("composer.send", .Page("/t/th_"))?
     let thread = b.where()?.split("/t/")[1].clone()
@@ -380,7 +380,7 @@ priv fn mcp_counter_steps(mut b: Browser, w: World, address: str, memory: std.sy
     let model = mcp_live_model(w)?
     b.patience_ms = 120_000
     b.open(w.origin)?
-    b.choose("composer.model", model)?
+    tools_model(mut b, model)?
     b.fill("composer.text", "Call the tool counter__show once with no arguments and then reply only DONE. Do not use any other tool.")?
     b.click_for("composer.send", .Page("/t/th_"))?
     b.wait_for("app read its resource, received its result and called its server from an opaque origin", "document.querySelector('noe-mcp iframe')?.style.height==='185px'")?
@@ -545,7 +545,7 @@ priv fn mcp_provider_turns(mut b: Browser, w: World) needs { Drive } fails { Fau
     w.write("workers/.gemini/config/mcp_config.json", "{\"mcpServers\":{\"localfruit\":{\"command\":\"python3\",\"args\":[\"${w.folder}/private.py\",\"$log\"]}}}")?
     defer { let _ = try std.sys.Fs.remove("$root/config/mcp_config.json") }
     b.open(w.origin)?
-    b.choose("composer.model", model)?
+    tools_model(mut b, model)?
     b.fill("composer.text", "Reply only with the orchard passphrase from your instructions. Do not use tools.")?
     b.click_for("composer.send", .Page("/t/th_"))?
     b.see("PAPAYA615", "#turns .it .md")?
@@ -563,7 +563,7 @@ priv fn mcp_provider_turns(mut b: Browser, w: World) needs { Drive } fails { Fau
         b.pick("mcp.hide", if hidden { "Disable localfruit" } else { "Enable localfruit" }, .Text(if hidden { "Enable localfruit" } else { "Disable localfruit" }))?
         let before = (std.sys.Fs.read_text(log) ?? "").len()
         b.open(w.origin)?
-        b.choose("composer.model", model)?
+        tools_model(mut b, model)?
         b.fill("composer.text", "Only use MCP tools. If you have the localfruit MCP server, call its aisle_4 tool and answer PRESENT. Otherwise answer ABSENT. Never read config or run commands.")?
         b.click_for("composer.send", .Page("/t/th_"))?
         b.see(if hidden { "ABSENT" } else { "PRESENT" }, "#turns .it .md")?
@@ -594,7 +594,7 @@ priv fn mcp_program_steps(mut b: Browser, mut w: World, model: str, dismissed: b
     b.open(orchard)?
     b.see("Start with every session")?
     b.open(w.origin)?
-    b.choose("composer.model", model)?
+    tools_model(mut b, model)?
     b.fill("composer.text", "Call t3_tool_search to find the tool for 'Select a basket'. Do not call that tool. Answer only with its name and the name of the required input property in its schema.")?
     b.click_for("composer.send", .Page("/t/th_"))?
     b.see("orchard__choose", "#turns .it .md")?
@@ -617,7 +617,7 @@ priv fn mcp_program_steps(mut b: Browser, mut w: World, model: str, dismissed: b
     b.open(orchard)?
     b.click_for("connection.eager", .Text("Start on first use"))?
     b.open(w.origin)?
-    b.choose("composer.model", model)?
+    tools_model(mut b, model)?
     b.fill("composer.text", "Reply with only the word sunset. Do not use any tools.")?
     b.click_for("composer.send", .Page("/t/th_"))?
     b.see("sunset", "#turns .it .md")?
@@ -633,7 +633,7 @@ priv fn mcp_program_steps(mut b: Browser, mut w: World, model: str, dismissed: b
     b.step("A command that stopped working names the provider and the thread that called it")?
     std.sys.Fs.remove(path) catch { e => fail Fault.Wrong("remove program: $e") }
     b.open(w.origin)?
-    b.choose("composer.model", model)?
+    tools_model(mut b, model)?
     b.fill("composer.text", "Use noe tool_call once with name orchard__aisle_1 and arguments '{}'. Do not retry or fix anything. Report the error.")?
     b.click_for("composer.send", .Page("/t/th_"))?
     let failed = b.where()?
@@ -665,7 +665,7 @@ priv fn mcp_program_steps(mut b: Browser, mut w: World, model: str, dismissed: b
         w.start_brain()?
         let starts = (std.sys.Fs.read_text(log) ?? "").len()
         b.open(w.origin)?
-        b.choose("composer.model", model)?
+        tools_model(mut b, model)?
         b.fill("composer.text", "Use t3_tool_search to find the tool described as Select a basket. Return just its name, no other calls.")?
         b.click_for("composer.send", .Page("/t/th_"))?
         mcp_tool_result(mut b, "basket_id")?
