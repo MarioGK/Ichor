@@ -30,7 +30,7 @@ pub fn World.library_page(w: World, q: Req) -> Page needs { std.sys.Clock } {
         let guidance = w.model_rules(space)
         if !guidance.is_empty() { kit.elem(mut h, "h3", [], "Which model for what"); kit.elem(mut h, "pre", [], guidance) }
         kit.elem(mut h, "h3", [], "Import from a folder or Git")
-        let hosts = w.worker_choices()
+        let hosts = w.worker_choices(q.workspace)
         if hosts.is_empty() { kit.say(mut h, "muted", "Connect a worker to read a folder or repository.") } else {
             kit.form_open(mut h, "library-scan", "/settings/instructions/scan")
             hidden(mut h, "scope", if all { "all" } else { "workspace" })
@@ -124,7 +124,7 @@ pub fn World.library_act(mut w: World, q: Req) -> Reply needs { Change } {
         "scan" => {
             let host = q.field("host")
             let source = q.field("source").trim()
-            if !w.worker_choices().any({ x => x.0 == host }) || !w.online(host) { return .Say("Choose a connected worker.") }
+            if !w.worker_choices(q.workspace).any({ x => x.0 == host }) || !w.online(host) { return .Say("Choose a connected worker.") }
             if w.without_keys(source) != source || source.contains("@") { return .Say("Use a source without credentials.") }
             if w.looks_for("library:$key") { return .Say("Reading this folder already.") }
             w.seen.insert("library:$key", Answer {})

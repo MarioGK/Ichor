@@ -12,7 +12,8 @@ pub fn World.host_limits(w: World, host: str) -> Vec<str> { w.pref(.Host(host.cl
 
 pub fn World.serves(w: World, host: str, workspace: str) -> bool {
     let list = w.host_limits(host)
-    list.is_empty() || list.contains(workspace_key(workspace))
+    // What belongs to all workspaces may be on every server.
+    list.is_empty() || workspace == LIBRARY_ALL || list.contains(workspace_key(workspace))
 }
 
 /// Whether a workspace may use what a server is signed in to itself: because the owner allowed it for all servers, or because
