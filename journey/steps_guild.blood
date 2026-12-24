@@ -1,0 +1,46 @@
+/// Measure the same request on either side of the change to Leader selection. The worker's
+/// start is the acknowledgement from its server, not the time the scheduler queued the task.
+namespace journey
+
+pub fn guild_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    b.step("Post a scratch Quest and measure the first work")?
+    b.enter(w)?
+    b.patience_ms = 180_000
+    let model = flow_model(mut b,w,true)?
+    quest_model_only(mut b,w,model)?
+    b.open("${w.origin}/b?new=1")?
+    b.fill("bot-new.name", "Harbormaster")?
+    b.fill("bot-new.purpose", "Post work promptly. Use $model for all Party roles and scratch worktrees unless asked otherwise.")?
+    if b.value("bot-new.model")? != model { b.choose("bot-new.model", model)? }
+    if b.value("bot-new.model")? != model { fail Fault.Wrong("The approved God model is unavailable.") }
+    b.click_for("bot-new.save", .Page("/t/"))?
+    queue_quiet(mut b)?
+    let words = "Create beacon.txt containing NORTH in a scratch worktree and verify it with cat. One small task, start now."
+    b.fill("composer.text", words)?
+    b.click_for("composer.send", .Sends("/say"))?
+    b.wait_for("a Party member started work", "document.querySelector('.quest-card .quest-agents, .quest-card .quest-proof')")?
+    let m = guild_post(w, words)?
+    let workers: Vec<str> = []
+    for raw in w.documents("tasks")? {
+        let t = std.json.decode<brain.Task>(raw) ?? continue
+        if t.mission == m.id && !t.integration && !t.thread.is_empty() { workers.push(t.thread.clone()) }
+    }
+    let first = std.u64.MAX
+    let planning = std.u64.MAX
+    for raw in w.documents("turns")? {
+        let t = std.json.decode<brain.Turn>(raw) ?? continue
+        if t.started == 0 || t.host.is_empty() { continue }
+        if workers.contains(t.thread) { first = std.num.min(first, t.started) }
+        if m.thread == t.thread { planning = std.num.min(planning, t.started) }
+    }
+    if first == std.u64.MAX || planning == std.u64.MAX || first < planning || planning < m.created { fail Fault.Wrong("Missing Leader or Party start acknowledgement.") }
+    b.say("$model · ${m.id} posted ${m.created}; Leader started after ${planning - m.created} ms; first Party work after ${first - m.created} ms.")
+}
+
+priv fn guild_post(w: World, words: str) -> brain.Mission needs { Drive } fails { Fault } {
+    for raw in w.documents("missions")? {
+        let m = std.json.decode<brain.Mission>(raw) ?? continue
+        if m.original == words { return m }
+    }
+    fail Fault.Wrong("No Quest retained the original request: $words")
+}
