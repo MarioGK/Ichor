@@ -350,15 +350,17 @@ pub fn World.sign_in_notes(w: World, mut h: http.HtmlBuf, workspace: str) {
     for p in all_providers() { if w.policy.allows(p) && !w.has_provider(workspace, p) { sign_in_note(mut h, p, name_of(p)) } }
 }
 
-priv fn sign_in_note(mut h: http.HtmlBuf, p: wire.Provider, class: str) {
+priv fn sign_in_note(mut h: http.HtmlBuf, p: wire.Provider, class: str, installed: bool = true) {
     kit.div(mut h, "line notice sign-in-note $class")
-    kit.elem(mut h, "span", [("class", "grow")], "Nobody has signed in to ${title_of(p)} in this workspace.")
+    let msg = if installed { "Nobody has signed in to ${title_of(p)} in this workspace." } else { "${title_of(p)} is not installed on any worker server yet." }
+    kit.elem(mut h, "span", [("class", "grow")], msg)
+    kit.button(mut h, "accounts.setup", "Set up", "spark/blue", .Plain, .Go("/welcome?agent=${name_of(p)}"))
     kit.button(mut h, "accounts.go", "Sign in", "key", .Plain, .Go("/settings/accounts"))
     kit.end(mut h)
 }
 
-/// On top of a thread whose turn waits because nobody signed in to its provider.
-pub fn World.sign_in_needed(w: World, mut h: http.HtmlBuf, t: Thread) {
+/// On top of a thread whose provider is not installed or signed in, or whose turn waits for it.
+pub fn World.sign_in_needed(w: World, mut h: http.HtmlBuf, t: Thread) needs { std.sys.Clock } {
     if w.above_policy(t) {
         kit.div(mut h, "line notice")
         kit.say(mut h, "grow wraps", "${w.policy.organization} requires a lower permission mode. Change Permission before sending.")
@@ -388,7 +390,13 @@ pub fn World.sign_in_needed(w: World, mut h: http.HtmlBuf, t: Thread) {
         if w.last_turn(t.id) is .Some(last) && last.provider == t.provider { w.signin_failure(mut h, t, last) }
         return
     }
-    if t.state != .Queued { return }
+    if t.state != .Queued {
+        // Also banner when an open thread's agent is not installed or signed in yet.
+        if !w.is_room(t.id) && w.policy.allows(t.provider) && !w.has_provider(t.workspace, t.provider) {
+            sign_in_note(mut h, t.provider, "now", w.provider_installed(t.provider))
+        }
+        return
+    }
     if !w.policy.allows(t.provider) { kit.say(mut h, "notice", "${w.policy.organization} does not allow ${t.provider.title()}. Choose another provider."); return }
     if w.signin_host_problem(mut h, t) { return }
     // Its folder is on one server, so no other one helps.
@@ -401,7 +409,7 @@ pub fn World.sign_in_needed(w: World, mut h: http.HtmlBuf, t: Thread) {
         kit.end(mut h)
         return
     }
-    if !works { sign_in_note(mut h, t.provider, "now") }
+    if !works { sign_in_note(mut h, t.provider, "now", w.provider_installed(t.provider)) }
 }
 
 /// Why a chosen model cannot be used, or nothing.

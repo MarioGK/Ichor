@@ -148,7 +148,7 @@ pub fn World.workspace_of_topic(w: World, topic: str) -> Option<str> {
     match kind {
         "linked" => return match w.links.find(split_part(rest).0) { .Some(l) => .Some(l.workspace.clone()), .None => .None }
         "noes" => return .Some(workspace_id(rest))
-        "sidelist" | "archive" => .Some(workspace_id(id))
+        "sidelist" | "archive" | "welcome" | "import" => .Some(workspace_id(id))
         // These name the workspace itself.
         "events" | "models" | "texts" | "connectionlist" | "skilllist" => .Some(id.clone())
         "flows" => .Some(id.clone())

@@ -98,6 +98,10 @@ pub fn World.touch_providers(mut w: World) {
     w.touch("providers")
     w.touch("updates")
     for id in w.hosts.rows.keys() { for p in w.providers() { w.touch("providerone:$id/${p.name()}") } }
+    for ws in w.workspace_ids() {
+        w.touch("welcome:${workspace_key(ws)}")
+        w.touch("welcome-footer:${workspace_key(ws)}")
+    }
 }
 
 // The state of one provider on one server.

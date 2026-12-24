@@ -150,6 +150,8 @@ pub enum AgentTask {
     Forges,
     ForgeToken { program: str, web: str, user: str = "" },
     Registry { fresh: bool = false },
+    ScanSessions { root: str = "" },
+    ImportSessions { root: str = "", projects: Vec<str> = [], already: Vec<str> = [] },
 }
 
 /// Keep the generated JSON reader small enough for the native compiler.
@@ -562,3 +564,57 @@ pub struct BrowserApp { pub port: u64, pub name: str }
 
 /// In the error of a turn whose ChatGPT workspace has no credits left. Only an admin can change that.
 pub const WORKSPACE_LIMIT: str = "Your ChatGPT workspace has reached its limit."
+
+/// A project found while scanning Claude Code, Codex and Pi session folders on a worker.
+@derive(std.Json, std.Eq)
+pub struct ScannedProject {
+    pub path: str,
+    pub name: str = "",
+    pub branch: str = "main",
+    pub git: bool = false,
+    pub conversations: u64 = 0,
+    pub recent: u64 = 0,
+    pub bytes: u64 = 0,
+    pub sources: Vec<str> = [],
+    pub preselected: bool = false,
+    pub last_at: u64 = 0,
+}
+
+@derive(std.Json)
+pub struct ScanReport {
+    pub projects: Vec<ScannedProject> = [],
+    pub files_scanned: u64 = 0,
+    pub broken: u64 = 0,
+    pub truncated: bool = false,
+}
+
+@derive(std.Json)
+pub struct ImportedMsg {
+    /// "user" or "assistant".
+    pub role: str,
+    pub text: str,
+    pub at: u64 = 0,
+}
+
+@derive(std.Json)
+pub struct ImportedConv {
+    /// "claude", "codex" or "pi".
+    pub source: str,
+    pub session_id: str,
+    pub project_path: str,
+    pub project_name: str = "",
+    pub branch: str = "main",
+    pub title: str = "",
+    pub messages: Vec<ImportedMsg> = [],
+    pub updated: u64 = 0,
+}
+
+@derive(std.Json)
+pub struct ImportReport {
+    pub items: Vec<ImportedConv> = [],
+    pub imported: u64 = 0,
+    pub skipped: u64 = 0,
+    pub broken: u64 = 0,
+    pub remaining: u64 = 0,
+    pub bytes: u64 = 0,
+}

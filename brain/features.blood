@@ -81,6 +81,7 @@ pub fn World.page(w: World, q: Req) -> Option<Page> needs { std.sys.Clock } {
     if w.connection_pages(q) is .Some(p) { return .Some(p) }
     match q.at(0) {
         "" => .Some(w.home_page(q))
+        "welcome" => .Some(w.welcome_page(q))
         "new" => .Some(w.prompt_link_page(q))
         "issues" => .Some(w.issue_page(q))
         "share-into" => .Some(w.share_into_page(q))
@@ -143,6 +144,7 @@ priv fn World.do_act(mut w: World, q: Req) -> Reply needs { Change } {
     if w.connection_acts(q) is .Some(r) { return r }
     match q.at(0) {
         "t" => w.thread_act(q)
+        "welcome" => w.welcome_act(q)
         "new" => w.prompt_link_act(q)
         "share-into" => w.share_into_act(q)
         "p" => w.project_act(q)
@@ -213,6 +215,7 @@ pub fn World.draw(w: World, part: str) -> Option<Drawn> needs { std.sys.Clock } 
         "backups" => .Some(Drawn { topic: "backups", html: w.draw_backups() })
         "archive" => .Some(Drawn { topic: part.clone(), html: w.draw_archive(workspace_id(id), "") })
         "providers" | "providerone" | "registry" | "setup-provider" | "updates" => w.draw_provider_part(kind, id)
+        "welcome" | "welcome-footer" | "import" | "import-scan" | "import-run" => w.draw_welcome_part(kind, id)
         "elastic" => .Some(Drawn { topic: "elastic", html: w.draw_elastic() })
         "room" | "roomset" => w.draw_room_part(kind, id)
         "moving" => .Some(Drawn { topic: "thread:$id", html: w.draw_moving(id) })
@@ -266,7 +269,8 @@ pub fn World.parts_of(w: World, topic: str) -> Vec<str> {
     if topic.starts_with("texts:") { return [topic.clone()] }
     if topic.starts_with("shell:") { return ["shells:${topic[6..topic.len()]}", "ports:${topic[6..topic.len()]}"] }
     if topic.starts_with("side-panel:") { return ["side-turns:${topic[11..topic.len()]}"] }
-    if topic.starts_with("browser:") || topic.starts_with("team:") || topic.starts_with("beside:") || topic.starts_with("strip:") || topic.starts_with("linked-items:") { return [topic.clone()] }
+    if topic.starts_with("welcome:") { return [topic.clone(), "welcome-footer:${topic[8..topic.len()]}"] }
+    if topic.starts_with("browser:") || topic.starts_with("team:") || topic.starts_with("beside:") || topic.starts_with("strip:") || topic.starts_with("linked-items:") || topic.starts_with("import:") { return [topic.clone()] }
     if topic.starts_with("screen:") {
         let words = topic.split(":")
         return if words.len() == 3 { ["login:${words[2]}"] } else { [] }

@@ -25,13 +25,13 @@ pub fn World.list_projects(w: World, by: Caller, args: str) -> Result<str, str> 
     .Ok(if out.is_empty() { "No active projects match." } else { out })
 }
 
-pub fn World.project_page(w: World, q: Req) -> Option<Page> {
+pub fn World.project_page(w: World, q: Req) -> Option<Page> needs { std.sys.Clock } {
     let h = http.HtmlBuf.new()
     let id = q.at(1)
     if id.is_empty() {
         bar(mut h, "Projects")
         kit.end(mut h)
-        h.raw("<div class=\"scroll\"><div class=\"wrap work\">")
+        h.raw("<div class=\"scroll\"><div class=\"wrap work stack\">")
         for p in w.projects.rows.values() {
             if !p.archived && p.workspace == q.workspace { kit.button(mut h, "project.open", p.name, "folder", .Item, .Go("/p/${p.id}")) }
         }
@@ -44,8 +44,10 @@ pub fn World.project_page(w: World, q: Req) -> Option<Page> {
             parts.get_cloned(parts.len() - 1) ?? ""
         } else { "" }
         kit.form(mut h, "project", "/p", ProjectFields { name: pre_name, url: pre_url, base: if base_in.is_empty() { "main" } else { base_in } }, "Add project")
-        h.raw("</div></div></div>")
-        return .Some(Page { title: "Projects", main: h.finish() })
+        kit.end(mut h)
+        w.draw_import_card(mut h, q.workspace)
+        h.raw("</div></div>")
+        return .Some(Page { title: "Projects", on: ["import:${workspace_key(q.workspace)}"], main: h.finish() })
     }
     let p = w.projects.rows.get_cloned(id)?
     bar(mut h, p.name, "Projects")

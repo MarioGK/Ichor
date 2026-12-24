@@ -28,6 +28,7 @@ pub fn World.about_settings(w: World, q: Req) -> Page needs { std.sys.Clock } {
             if q.can(EVERYTHING) {
                 kit.div(mut h, "ops-actions")
                 kit.button(mut h, "about.welcome", "Welcome", "", .Plain, .Go("/settings/about/welcome"))
+                kit.button(mut h, "about.onboarding", "Guided setup", "spark/blue", .Plain, .Go("/welcome"))
                 kit.button(mut h, "about.updates", "Updates", "", .Plain, .Go("/settings/updates"))
                 kit.button(mut h, "about.servers", "Server versions", "", .Plain, .Go("/settings/servers"))
                 kit.end(mut h)

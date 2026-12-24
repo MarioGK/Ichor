@@ -214,19 +214,42 @@ pub layer Web(world: std.sync.Shared<std.sync.Mutex<World>>, config: Config, lin
                 if second == "leave" { cut_off(world, lives) }
                 return .Reply(match said { .Some(text) => http.Response.text(200, text).with_content_type(if second == "mcp" { "application/json" } else { "text/plain" }), .None => http.Response.status(202) })
             }
-            if first == "api" && second == "threads" && q.at(3) == "tools" {
+            if first == "api" && second == "threads" {
                 let raw = std.bytes.to_str(req.body_bytes()) ?? "{}"
-                let out: Option<str> = .None
-                world.with_mutex { mut w =>
-                    if w.threads.rows.get_cloned(q.at(2)) is .Some(t) {
-                        if t.workspace == q.workspace {
-                            w.apply_thread_tool_overrides(t, raw)
-                            out = .Some(std.json.encode(w.thread_tools_state(t)))
+                let tid = q.at(2)
+                let verb = q.at(3)
+                if tid.is_empty() {
+                    let res: Result<str, (u16, str)> = .Err((500, "Failed"))
+                    world.with_mutex { mut w => res = w.api_threads_start(q, raw) }
+                    return .Reply(match res {
+                        .Ok(json) => http.Response.text(200, json).with_content_type("application/json").with_header("Cache-Control", "no-store")
+                        .Err((code, msg)) => http.Response.text(code, msg)
+                    })
+                }
+                if verb == "tools" {
+                    let out: Option<str> = .None
+                    world.with_mutex { mut w =>
+                        if w.threads.rows.get_cloned(tid) is .Some(t) {
+                            if t.workspace == q.workspace {
+                                w.apply_thread_tool_overrides(t, raw)
+                                out = .Some(std.json.encode(w.thread_tools_state(t)))
+                            }
                         }
                     }
+                    let .Some(json) = out else { return .Reply(http.Response.status(404)) }
+                    return .Reply(http.Response.text(200, json).with_content_type("application/json").with_header("Cache-Control", "no-store"))
                 }
-                let .Some(json) = out else { return .Reply(http.Response.status(404)) }
-                return .Reply(http.Response.text(200, json).with_content_type("application/json").with_header("Cache-Control", "no-store"))
+                if verb == "send" || verb == "model" {
+                    let res: Result<str, (u16, str)> = .Err((404, "Not found"))
+                    world.with_mutex { mut w =>
+                        res = if verb == "send" { w.api_threads_send(q, tid, raw) } else { w.api_threads_model(q, tid, raw) }
+                    }
+                    return .Reply(match res {
+                        .Ok(json) => http.Response.text(200, json).with_content_type("application/json").with_header("Cache-Control", "no-store")
+                        .Err((code, msg)) => http.Response.text(code, msg)
+                    })
+                }
+                return .Reply(http.Response.status(404))
             }
             if first == "keys" { return .Reply(answer(keys_call(world, config.age_key, q))) }
             let held: Option<(str, Vec<str>)> = .None
@@ -238,15 +261,36 @@ pub layer Web(world: std.sync.Shared<std.sync.Mutex<World>>, config: Config, lin
             if first == "settings" || first == "fleet" || first == "p" || (first == "t" && q.at(2) == "guest") || (first == "threads" && q.at(1) == "archive") { cut_off(world, lives) }
             return .Reply(answer(reply))
         }
-        if first == "api" && second == "threads" && q.at(3) == "tools" {
-            let out: Option<str> = .None
-            world.with_mutex { mut w =>
-                if w.threads.rows.get_cloned(q.at(2)) is .Some(t) {
-                    if t.workspace == q.workspace { out = .Some(std.json.encode(w.thread_tools_state(t))) }
-                }
+        if first == "api" && second == "threads" {
+            let tid = q.at(2)
+            let verb = q.at(3)
+            if tid.is_empty() {
+                let json = ""
+                world.with_mutex { mut w => json = w.api_threads_list(q) }
+                return .Reply(http.Response.text(200, json).with_content_type("application/json").with_header("Cache-Control", "no-store"))
             }
-            let .Some(json) = out else { return .Reply(http.Response.status(404)) }
-            return .Reply(http.Response.text(200, json).with_content_type("application/json").with_header("Cache-Control", "no-store"))
+            if verb == "tools" {
+                let out: Option<str> = .None
+                world.with_mutex { mut w =>
+                    if w.threads.rows.get_cloned(tid) is .Some(t) {
+                        if t.workspace == q.workspace { out = .Some(std.json.encode(w.thread_tools_state(t))) }
+                    }
+                }
+                let .Some(json) = out else { return .Reply(http.Response.status(404)) }
+                return .Reply(http.Response.text(200, json).with_content_type("application/json").with_header("Cache-Control", "no-store"))
+            }
+            if verb.is_empty() {
+                let limit = std.num.parse_u64(q.asked("limit")) ?? 10
+                let out: Option<str> = .None
+                world.with_mutex { mut w =>
+                    if w.threads.rows.get_cloned(tid) is .Some(t) {
+                        if t.workspace == q.workspace { out = .Some(std.json.encode(w.api_threads_view(t, limit))) }
+                    }
+                }
+                let .Some(json) = out else { return .Reply(http.Response.status(404)) }
+                return .Reply(http.Response.text(200, json).with_content_type("application/json").with_header("Cache-Control", "no-store"))
+            }
+            return .Reply(http.Response.status(404))
         }
         if first == "api" && second == "backups" {
             let report = ""

@@ -85,6 +85,7 @@ pub fn World.on_answer(mut w: World, part: str, answer: Answer) needs { Change }
     w.routine_checked(part, answer)
     if part.starts_with("acp-") { w.acp_answered(part, answer) }
     if part.starts_with("setup-provider:") { w.touch_providers() }
+    if part.starts_with("import-scan:") || part.starts_with("import-run:") { w.import_answer(part, answer) }
     if part.starts_with("flow-call:") { w.flow_answer(part, answer) }
     if part.starts_with("action:") && answer.error.is_empty() { w.files_changed(part[7..part.len()].clone()) }
     if part.starts_with("moving:") { w.moving_answer(part, answer) }

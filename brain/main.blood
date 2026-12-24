@@ -6,6 +6,10 @@ pub fn main() -> u8 {
         if (std.os.args().get_cloned(0) ?? "") == "trace" { return ops_summary(setting("NOE_DATA", "data"), std.os.args()) }
         match std.os.args().get_cloned(0) ?? "" {
             "doctor" | "backup" | "restore" | "drill" => return ops_cli(std.os.args(), setting("NOE_ORIGIN", ""), secret_file("NOE_TOKEN_FILE"))
+            "thread" => {
+                let tok = secret_file("NOE_TOKEN_FILE")
+                return thread_cli(std.os.args(), setting("NOE_ORIGIN", "http://127.0.0.1:8081"), if tok.is_empty() { setting("NOE_TOKEN", "") } else { tok })
+            }
             _ => ()
         }
         if (std.os.args().get_cloned(0) ?? "") == "link" { return print_start_link(setting("NOE_DATA", "data"), setting("NOE_ORIGIN", "http://127.0.0.1:8081"), setting("NOE_OWNER", "").trim()) }

@@ -11,6 +11,7 @@ pub fn World.home_page(w: World, q: Req) -> Page needs { std.sys.Clock } {
     h.raw("<div class=\"scroll\"><div class=\"wrap home\">")
     kit.open(mut h, "img", [("class", "greet-mark"), ("src", file_address("icon.svg", w.web_files)), ("alt", "")])
     kit.elem(mut h, "h2", [("class", "greet")], "What should happen?")
+    w.home_welcome_banner(mut h)
     w.composer(mut h, q, "", "/t")
     h.safe(w.draw_overview(q.workspace))
     kit.end(mut h)

@@ -342,6 +342,13 @@ pub fn access_rules() -> Vec<AccessRule> {
 
         // Reading.
         rule("GET /", "threads.read")
+        rule("GET /welcome", "threads.read")
+        rule("POST /welcome/setup/**", "servers.manage", "Set up an agent from Welcome")
+        rule("POST /welcome/setup-all", "servers.manage", "Queued setup for agents")
+        rule("POST /welcome/cancel/**", "servers.manage", "Cancelled agent setup")
+        rule("POST /welcome/import/**", "threads.write", "Scanned or imported CLI conversations")
+        rule("POST /welcome/pair", "access.write", "Created a phone pairing code from Welcome")
+        rule("POST /welcome/**", "threads.write", "Finished or skipped Welcome")
         rule("GET /new", "threads.read")
         rule("GET /e/*/*", "threads.read")
         rule("GET /issues/**", "threads.read")
@@ -540,6 +547,7 @@ pub fn World.thread_at(w: World, path: Vec<str>) -> str {
     let next = path.get_cloned(2) ?? ""
     match path.get_cloned(0) ?? "" {
         "t" | "changes" | "files" | "terminal" | "actions" | "ports" | "browser" | "attach" | "rooms" => id
+        "api" => if id == "threads" { next } else { "" }
         "guest" => if id == "check" { next } else { id }
         "raw" | "put" | "shelf" => match id { "t" => next, "f" => match w.files.find(next) { .Some(f) => f.thread.clone(), .None => "" }, _ => "" }
         "image" => match w.files.find(id) { .Some(f) => f.thread.clone(), .None => "" }
@@ -591,7 +599,7 @@ priv fn topic_right(kind: str) -> str {
         "bot-files" | "bot-history" | "bot-commit" | "bot-compare" => "files.read"
         "noes" => "access.read"
         "linked" | "overview" | "sidelist" | "archive" | "asks" | "routines" | "reviews" | "missions" | "bots" | "models" | "activity" | "around" | "thread" | "browser" | "room" | "roomset" | "team" | "beside" | "strip" | "agents" | "routine" | "review" => "threads.read"
-        "mtask" | "mhead" | "mmap" | "mlist" | "mtime" | "mthreads" | "guest" | "side-panel" | "linked-items" => "threads.read"
+        "mtask" | "mhead" | "mmap" | "mlist" | "mtime" | "mthreads" | "guest" | "side-panel" | "linked-items" | "welcome" | "import" => "threads.read"
         _ => if kind == "bot" || kind.starts_with("bot-") { "threads.read" } else { EVERYTHING }
     }
 }

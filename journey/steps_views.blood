@@ -47,6 +47,7 @@ priv fn extract_thread_id(html: str) -> str {
 pub fn views_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
     b.step("Pause servers and prepare two threads")?
     b.enter(w)?
+    views_welcome_early_steps(mut b, mut w)?
     open_settings(mut b, "servers", "/settings/servers")?
     b.pick("fleet.pause", "Pause", .Text("Resume"))?
     b.pick("fleet.pause", "Pause", .Gone("Pause"))?
@@ -67,6 +68,7 @@ pub fn views_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault }
     views_copy_and_links_steps(mut b, mut w)?
     views_search_and_new_thread_steps(mut b, mut w)?
     views_mobile_and_links_steps(mut b, mut w)?
+    views_import_and_cli_steps(mut b, mut w)?
 }
 
 priv fn views_model(w: World) -> str {
@@ -77,6 +79,28 @@ priv fn views_model(w: World) -> str {
     }
     if !w.models.is_empty() { return "${w.models[0].0.name()}/${w.models[0].1}" }
     ""
+}
+
+priv fn views_model_in_composer(mut b: Browser, w: World) -> str needs { Drive } fails { Fault } {
+    let candidates: Vec<str> = []
+    for want in [wire.Provider.Codex, wire.Provider.Antigravity, wire.Provider.Claude] {
+        for (p, m) in w.models {
+            if p == want { candidates.push("${p.name()}/$m") }
+        }
+    }
+    for (p, m) in w.models {
+        let k = "${p.name()}/$m"
+        if !candidates.contains(k) { candidates.push(k) }
+    }
+    if candidates.is_empty() { return "" }
+    for _ in 0..30 {
+        for c in candidates {
+            let has = decoded<bool>(b.ask("[...document.querySelectorAll('[data-c=\"composer.model\"] option')].some(o => o.value === ${quoted(c)})")?)?
+            if has { return c.clone() }
+        }
+        std.sys.Clock.sleep(std.time.millis(500))
+    }
+    candidates[0].clone()
 }
 
 priv fn side_chats_and_split_steps(mut b: Browser, mut w: World, th1: str, th2: str) needs { Drive } fails { Fault } {
@@ -228,7 +252,8 @@ priv fn side_chats_and_split_steps(mut b: Browser, mut w: World, th1: str, th2: 
         let saved_patience = b.patience_ms
         b.patience_ms = 60_000
         b.open("${w.origin}/t/$th1")?
-        b.choose("composer.model", model)?
+        let live_model = views_model_in_composer(mut b, w)?
+        b.choose("composer.model", live_model)?
         b.fill("composer.text", "Reply with only this exact code word and nothing else: MARBLE_TOWER_99")?
         b.press("Enter")?
         b.wait_for("model replied with code word", "[...document.querySelectorAll('#main article.it:not(.live)')].some(e => e.innerText.includes('MARBLE_TOWER_99'))")?
@@ -1104,4 +1129,275 @@ priv fn views_post_json_auth(w: World, cookie: str, path: str, body: str) -> Ans
             } catch { _ => fail Fault.Wrong("Noe did not answer to a JSON request to $path") }
         }
     }
+}
+
+priv fn views_welcome_early_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
+    b.step("Fresh installation shows Welcome guide, agent setup, phone pairing and Start/Skip")?
+    b.see("Welcome to Noe")?
+    b.click_for("home.welcome", .Page("/welcome"))?
+    b.see("1. Set up agents")?
+    b.see("2. Import projects and conversations")?
+    b.see("3. Connect your phone")?
+    b.see("@anthropic-ai/claude-code")?
+    b.see("@openai/codex")?
+    if !views_model(w).is_empty() {
+        b.wait_for("worker reported ready agents on welcome", "document.body.innerText.includes('Ready')")?
+    }
+    b.look("welcome")?
+
+    // Phone pairing QR code + one-time pairing code generation and copy.
+    b.wait_for("phone QR code present", "!!document.querySelector('[data-qr]')")?
+    b.click_for("welcome.pair", .Text("Phone pairing code"))?
+    let pair_url = decoded<str>(b.ask("document.getElementById('welcome-pair-link')?.textContent || ''")?)?
+    if !pair_url.contains("/pair#c=") { fail Fault.Wrong("welcome pairing link missing /pair#c=: $pair_url") }
+    b.click_for("welcome.pair-copy", .Text("Copied"))?
+    b.proves("t3.threads.welcome.phone")
+
+    // Agent setup controls: Set up all, Cancel if queued, Other ways to sign in, All providers.
+    b.click("welcome.setup-all")?
+    if decoded<bool>(b.ask("!!document.querySelector('[data-c=\"welcome.cancel-all\"]')")?)? {
+        b.click_for("welcome.cancel-all", .Text("Setup cancelled."))?
+    }
+    b.click_for("welcome.other-signin", .Page("/settings/accounts"))?
+    b.open("${w.origin}/welcome")?
+    b.click_for("welcome.providers", .Page("/settings/providers"))?
+    b.open("${w.origin}/welcome")?
+    b.proves("t3.threads.welcome.agents")
+
+    // Home link returns before finishing onboarding, so fresh banner is still shown; dismiss it.
+    b.click_for("welcome.home", .Page("/"))?
+    b.see("Welcome to Noe")?
+    b.click_for("home.welcome-dismiss", .Gone("Open welcome guide"))?
+
+    // Reopen Welcome from Settings -> About -> Guided setup, test Start without an agent and Start.
+    b.open("${w.origin}/settings/about")?
+    b.click_for("about.onboarding", .Page("/welcome"))?
+    b.click_for("welcome.skip", .Page("/"))?
+    b.open("${w.origin}/welcome")?
+    let start_disabled = decoded<bool>(b.ask("!!document.querySelector('[data-c=\"welcome.start\"]')?.disabled")?)?
+    if !start_disabled {
+        b.click_for("welcome.start", .Page("/"))?
+    }
+    b.proves("t3.threads.welcome.page")
+}
+
+priv fn extract_noe_token(html: str) -> str {
+    let parts = html.split("noe_")
+    if parts.len() < 2 { return "" }
+    let rest = parts[1].clone()
+    let out = "noe_"
+    for i in 0..rest.len() {
+        let ch = rest.byte(i)
+        if (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9') || ch == '_' || ch == '-' {
+            out.push(rest[i..i + 1].clone())
+        } else { break }
+    }
+    out
+}
+
+priv fn run_shell_ok(script: str) needs { Drive } fails { Fault } {
+    let cmd = std.sys.command("sh")
+    cmd.args = ["-c", script.clone()]
+    let out = std.sys.Process.run_status(cmd) catch { _ => fail Fault.Wrong("shell helper failed to run") }
+    if !(out.status is .Code { code: 0 }) { fail Fault.Wrong("shell helper exited non-zero: ${out.stderr}") }
+}
+
+priv fn run_noe_cli(w: World, token_file: str, args: Vec<str>) -> (i64, str, str) needs { Drive } fails { Fault } {
+    let cmd = std.sys.command("out/journey/bin/noe-brain")
+    cmd.args = args.clone()
+    cmd.env = .Some(["NOE_ORIGIN=${w.origin}", "NOE_TOKEN_FILE=$token_file"])
+    let out = std.sys.Process.run_status(cmd) catch { _ => fail Fault.Wrong("could not run out/journey/bin/noe-brain") }
+    let code: i64 = match out.status { .Code { code: c } => c.to_i64(), .Signal { number } => 128 + number.to_i64(), _ => 1 }
+    (code, out.stdout, out.stderr)
+}
+
+priv fn views_import_and_cli_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
+    // Ensure workers are resumed before scanning/importing and CLI tests.
+    let model = views_model(w)
+    if model.is_empty() {
+        open_settings(mut b, "servers", "/settings/servers")?
+        if decoded<bool>(b.ask("[...document.querySelectorAll('[data-c=\"fleet.pause\"]')].some(e => e.textContent.includes('Resume'))")?)? {
+            b.pick("fleet.pause", "Resume", .Text("Pause"))?
+        }
+    }
+
+    b.step("Chat banner offers Set up when a thread's agent is not installed or signed in")?
+    let unconf_res = views_post_json_auth(w, w.cookie, "/api/threads", "{\"title\":\"OpenCode Banner Check\",\"model\":\"opencode/demo\"}")?
+    if unconf_res.status != 200 { fail Fault.Wrong("could not create opencode thread: ${unconf_res.text}") }
+    let unconf_id = extract_json_field(unconf_res.text, "id")
+    b.open("${w.origin}/t/$unconf_id")?
+    b.see("OpenCode")?
+    b.click_for("accounts.setup", .Page("/welcome?agent=opencode"))?
+    b.see("npm install -g opencode-ai")?
+    if decoded<bool>(b.ask("!!document.querySelector('[data-agent=\"opencode\"] [data-c=\"welcome.setup\"]')")?)? {
+        b.click("welcome.setup")?
+        let _ = views_status(w, by_cookie(w.cookie), .Post, "/welcome/cancel/opencode", "", 200)?
+    }
+    b.proves("t3.threads.welcome.from-chat")
+
+    b.step("Scan and import Claude Code and Codex CLI projects and conversations from a worker")?
+    let cli_home = "${w.folder}/cli-home"
+    let repos_dir = "${w.folder}/cli-repos"
+    let alpha_repo = "$repos_dir/alpha-app"
+    let alpha_wt = "$repos_dir/alpha-wt"
+    let beta_repo = "$repos_dir/beta-lib"
+    let downloads_dir = "$cli_home/Downloads"
+    run_shell_ok(std.text.join([
+        "mkdir -p '$alpha_repo' '$beta_repo' '$downloads_dir' '$cli_home/.claude/projects/demo' '$cli_home/.codex/sessions/2026'",
+        "git -C '$alpha_repo' init -b main >/dev/null 2>&1",
+        "git -C '$alpha_repo' config user.email test@example.com",
+        "git -C '$alpha_repo' config user.name Test",
+        "echo alpha > '$alpha_repo/README.md'",
+        "git -C '$alpha_repo' add .",
+        "git -C '$alpha_repo' commit -m init >/dev/null 2>&1",
+        "git -C '$alpha_repo' worktree add -b feat-wt '$alpha_wt' >/dev/null 2>&1",
+        "git -C '$beta_repo' init -b main >/dev/null 2>&1",
+        "git -C '$beta_repo' config user.email test@example.com",
+        "git -C '$beta_repo' config user.name Test",
+        "echo beta > '$beta_repo/README.md'",
+        "git -C '$beta_repo' add .",
+        "git -C '$beta_repo' commit -m init >/dev/null 2>&1",
+    ], " && "))?
+    // Claude session 1 in alpha-app (with tool_use that must be stripped)
+    let c1 = std.text.join([
+        "{\"type\":\"summary\",\"summary\":\"Fix login cookies\",\"sessionId\":\"claude-sess-1\",\"cwd\":\"$alpha_repo\"}",
+        "{\"type\":\"user\",\"sessionId\":\"claude-sess-1\",\"cwd\":\"$alpha_repo\",\"message\":{\"role\":\"user\",\"content\":\"Why are login cookies dropped?\"}}",
+        "{\"type\":\"assistant\",\"sessionId\":\"claude-sess-1\",\"cwd\":\"$alpha_repo\",\"message\":{\"role\":\"assistant\",\"content\":[{\"type\":\"tool_use\",\"name\":\"bash\",\"text\":\"TOOL_SECRET_STRIPPED\"},{\"type\":\"text\",\"text\":\"Set SameSite=Lax on the session cookie.\"}]}}",
+        "",
+    ], "\n")
+    // Claude session 2 in alpha-wt (worktree -> must map to alpha-app main checkout!)
+    let c2 = std.text.join([
+        "{\"type\":\"summary\",\"summary\":\"Refactor router\",\"sessionId\":\"claude-sess-2\",\"cwd\":\"$alpha_wt\"}",
+        "{\"type\":\"user\",\"sessionId\":\"claude-sess-2\",\"cwd\":\"$alpha_wt\",\"message\":{\"role\":\"user\",\"content\":\"Split the router handlers cleanly.\"}}",
+        "{\"type\":\"assistant\",\"sessionId\":\"claude-sess-2\",\"cwd\":\"$alpha_wt\",\"message\":{\"role\":\"assistant\",\"content\":\"Done splitting router handlers.\"}}",
+        "",
+    ], "\n")
+    // Malformed Claude file -> must be counted as broken
+    let broken = "{{{ this is completely invalid jsonl\n"
+    // Codex session 1 in alpha-app -> gives alpha-app 3 recent conversations -> preselected!
+    let x1 = std.text.join([
+        "{\"type\":\"session_meta\",\"payload\":{\"id\":\"codex-real-sess-99\",\"cwd\":\"$alpha_repo\",\"title\":\"Add health check\"}}",
+        "{\"type\":\"response_item\",\"payload\":{\"type\":\"message\",\"role\":\"user\",\"content\":[{\"type\":\"input_text\",\"text\":\"Add a /healthz endpoint.\"}]}}",
+        "{\"type\":\"response_item\",\"payload\":{\"type\":\"function_call\",\"name\":\"exec\",\"text\":\"TOOL_CALL_STRIPPED\"}}",
+        "{\"type\":\"response_item\",\"payload\":{\"type\":\"message\",\"role\":\"assistant\",\"content\":[{\"type\":\"output_text\",\"text\":\"Added /healthz returning 200 OK.\"}]}}",
+        "",
+    ], "\n")
+    // Codex session in beta-lib (only 1 conversation -> not preselected, visible via Review all)
+    let xb = std.text.join([
+        "{\"type\":\"session_meta\",\"payload\":{\"id\":\"codex-beta-1\",\"cwd\":\"$beta_repo\",\"title\":\"Beta docs\"}}",
+        "{\"type\":\"response_item\",\"payload\":{\"type\":\"message\",\"role\":\"user\",\"content\":[{\"type\":\"input_text\",\"text\":\"Write README for beta-lib.\"}]}}",
+        "",
+    ], "\n")
+    // Codex session in Downloads -> MUST be excluded!
+    let xd = std.text.join([
+        "{\"type\":\"session_meta\",\"payload\":{\"id\":\"codex-dl-1\",\"cwd\":\"$downloads_dir\",\"title\":\"Downloads junk\"}}",
+        "{\"type\":\"response_item\",\"payload\":{\"type\":\"message\",\"role\":\"user\",\"content\":[{\"type\":\"input_text\",\"text\":\"Should never be offered.\"}]}}",
+        "",
+    ], "\n")
+    std.sys.Fs.write("$cli_home/.claude/projects/demo/claude-sess-1.jsonl", std.bytes.of_str(c1)) catch { _ => fail Fault.Wrong("write c1 failed") }
+    std.sys.Fs.write("$cli_home/.claude/projects/demo/claude-sess-2.jsonl", std.bytes.of_str(c2)) catch { _ => fail Fault.Wrong("write c2 failed") }
+    std.sys.Fs.write("$cli_home/.claude/projects/demo/broken.jsonl", std.bytes.of_str(broken)) catch { _ => fail Fault.Wrong("write broken failed") }
+    std.sys.Fs.write("$cli_home/.codex/sessions/2026/codex-1.jsonl", std.bytes.of_str(x1)) catch { _ => fail Fault.Wrong("write x1 failed") }
+    std.sys.Fs.write("$cli_home/.codex/sessions/2026/codex-beta.jsonl", std.bytes.of_str(xb)) catch { _ => fail Fault.Wrong("write xb failed") }
+    std.sys.Fs.write("$cli_home/.codex/sessions/2026/codex-dl.jsonl", std.bytes.of_str(xd)) catch { _ => fail Fault.Wrong("write xd failed") }
+
+    // Open Projects page (/p), scan our temporary CLI home folder on the worker.
+    b.open("${w.origin}/p")?
+    b.fill("import.root", cli_home)?
+    b.click_for("import.scan", .Text("Found 2 project(s)"))?
+    b.see("alpha-app")?
+    b.see("Active repo")?
+    let box_before = decoded<str>(b.ask("document.querySelector('[id^=\"import-box-\"]')?.innerText || ''")?)?
+    if box_before.contains("Downloads") { fail Fault.Wrong("Downloads should be excluded from scan: $box_before") }
+    if box_before.contains("beta-lib") { fail Fault.Wrong("beta-lib (<3 conversations) should wait for Review all: $box_before") }
+    // Click Review all -> beta-lib appears; click again -> back to preselected only.
+    b.click_for("import.review-all", .Text("beta-lib"))?
+    b.click_for("import.review-all", .Gone("beta-lib"))?
+    // Toggle alpha-app checkbox off and back on so import.pick is exercised, then run Pass 1.
+    b.click("import.pick")?
+    b.click("import.pick")?
+    b.proves("t3.threads.import.scan")
+
+    b.click_for("import.run", .Text("Imported 3 conversation(s) (0 skipped, 1 broken)"))?
+    // Verify imported threads via API: titles, messages without tool calls, and real CLI session ID preserved!
+    let list_after = views_status(w, by_cookie(w.cookie), .Get, "/api/threads", "", 200)?
+    if !list_after.text.contains("Fix login cookies") || !list_after.text.contains("Refactor router") || !list_after.text.contains("Add health check") {
+        fail Fault.Wrong("imported threads missing from list: ${list_after.text}")
+    }
+    // Check Add health check thread details for real session ID & stripped tool call.
+    let imported_codex_id = find_thread_id_by_title(list_after.text, "Add health check")
+    if imported_codex_id.is_empty() { fail Fault.Wrong("could not find imported Codex thread id") }
+    let detail_codex = views_status(w, by_cookie(w.cookie), .Get, "/api/threads/$imported_codex_id", "", 200)?
+    if !detail_codex.text.contains("codex-real-sess-99") || !detail_codex.text.contains("Added /healthz returning 200 OK.") || detail_codex.text.contains("TOOL_CALL_STRIPPED") {
+        fail Fault.Wrong("imported Codex thread content wrong: ${detail_codex.text}")
+    }
+    // Pass 2: already-imported sessions are skipped and broken file is still counted.
+    b.click_for("import.run", .Text("Imported 0 conversation(s) (3 skipped, 1 broken)"))?
+    b.proves("t3.threads.import.conversations")
+
+    b.step("Manage threads from the command line (list, start, show, set-model, send --fresh --wait --json --output-schema)")?
+    // Unauthenticated API request must be rejected with 401.
+    let _ = views_status(w, .Nobody, .Get, "/api/threads", "", 401)?
+    // Mint a real Bearer token via /settings/devices/token.
+    let tok_res = views_status(w, by_cookie(w.cookie), .Post, "/settings/devices/token", "label=CLI+runner&days=7&preset=usual", 200)?
+    let cli_token = extract_noe_token(tok_res.text)
+    if !cli_token.starts_with("noe_") { fail Fault.Wrong("could not mint CLI token: ${brain.short(tok_res.text, 200)}") }
+    let token_file = "${w.folder}/cli.token"
+    std.sys.Fs.write(token_file, std.bytes.of_str(cli_token)) catch { _ => fail Fault.Wrong("could not write cli.token") }
+
+    // 1. noe-brain thread start (--project, --title, --worktree, --branch, --json)
+    let (sc, sout, serr) = run_noe_cli(w, token_file, ["thread", "start", "--project", "alpha-app", "--title", "CLI Script Thread", "--worktree", "--branch", "main", "--json"])?
+    if sc != 0 { fail Fault.Wrong("cli thread start failed ($sc): $serr") }
+    let cli_tid = extract_json_field(sout, "id")
+    if !cli_tid.starts_with("th_") || !sout.contains("CLI Script Thread") || !sout.contains("alpha-app") {
+        fail Fault.Wrong("cli thread start output unexpected: $sout")
+    }
+    // 2. noe-brain thread list --json
+    let (lc, lout, lerr) = run_noe_cli(w, token_file, ["thread", "list", "--json"])?
+    if lc != 0 || !lout.contains(cli_tid) || !lout.contains("CLI Script Thread") {
+        fail Fault.Wrong("cli thread list failed ($lc): $lout $lerr")
+    }
+    // 3. noe-brain thread set-model
+    let chosen_model = if !model.is_empty() { model.clone() } else { "codex/gpt-6-luna" }
+    let (mc, mout, merr) = run_noe_cli(w, token_file, ["thread", "set-model", cli_tid.clone(), chosen_model.clone(), "--json"])?
+    if mc != 0 { fail Fault.Wrong("cli thread set-model failed ($mc): $merr") }
+    if !mout.contains(chosen_model.split("/").get_cloned(1) ?? "") { fail Fault.Wrong("cli set-model did not update model: $mout") }
+
+    // 4. noe-brain thread send (--fresh, --wait, --json, --output-schema) + show (last 10 messages)
+    if !model.is_empty() {
+        let schema = "{\"type\":\"object\",\"properties\":{\"ok\":{\"type\":\"boolean\"}},\"required\":[\"ok\"]}"
+        let (ec, eout, eerr) = run_noe_cli(w, token_file, ["thread", "send", cli_tid.clone(), "--fresh", "--wait", "--json", "--output-schema", schema, "Reply with the exact JSON {\"ok\":true}"])?
+        if ec != 0 || !eout.contains("\\\"ok\\\"") || !eout.contains("true") {
+            fail Fault.Wrong("cli thread send --wait --output-schema failed ($ec): $eout $eerr")
+        }
+    } else {
+        let (ec, eout, eerr) = run_noe_cli(w, token_file, ["thread", "send", cli_tid.clone(), "--fresh", "--json", "Hello from CLI"])?
+        if ec != 0 || !eout.contains("Hello from CLI") { fail Fault.Wrong("cli thread send failed ($ec): $eout $eerr") }
+    }
+    let (shc, shout, sherr) = run_noe_cli(w, token_file, ["thread", "show", cli_tid.clone(), "--json"])?
+    if shc != 0 || !shout.contains(cli_tid) || !shout.contains("\"messages\"") {
+        fail Fault.Wrong("cli thread show failed ($shc): $shout $sherr")
+    }
+    b.proves("t3.threads.cli.thread")
+}
+
+priv fn extract_json_field(json: str, key: str) -> str {
+    let needle = "\"$key\":\""
+    let parts = json.split(needle)
+    if parts.len() < 2 { return "" }
+    let rest = parts[1].clone()
+    let cut = (try rest.find("\"")).ok() ?? rest.len()
+    rest[0..cut].clone()
+}
+
+priv fn find_thread_id_by_title(list_json: str, title: str) -> str {
+    let chunks = list_json.split("{\"id\":\"")
+    for i in 1..chunks.len() {
+        let chunk = chunks[i].clone()
+        if chunk.contains("\"title\":\"$title\"") {
+            let cut = (try chunk.find("\"")).ok() ?? 0
+            return chunk[0..cut].clone()
+        }
+    }
+    ""
 }
