@@ -13,10 +13,19 @@ pub struct ApiResolveEffect {
     @kit.Args(required: true) pub reason: str = "",
 }
 
-@derive(std.Json)
-priv struct OrderEffect { id: str, host: str, about: str, outcome: str = "unknown", reason: str = "", reviewed: u64 = 0 }
+@derive(std.Json, kit.Args)
+@kit.Args(tool: "propose_effect", about: "Suggest an outcome for the owner to confirm in Installation checks. The operation stays unconfirmed until then.")
+pub struct ApiProposeEffect {
+    @kit.Args(required: true) pub id: str = "",
+    @kit.Args(required: true, choices: "succeeded|failed") pub outcome: str = "",
+    @kit.Args(required: true) pub reason: str = "",
+}
 
-pub fn World.api_ledger(mut w: World, args: str, resolve: bool) -> Result<Told, str> needs { Change } {
+@derive(std.Json)
+pub struct OrderEffect { pub id: str, pub host: str, pub about: str, pub outcome: str = "unknown", pub reason: str = "", pub reviewed: u64 = 0 }
+
+pub fn World.api_ledger(mut w: World, q: Req, args: str, operation: str) -> Result<Told, str> needs { Change } {
+    let resolve = operation != "ledger_effects"
     let a = if resolve { read_args<ApiResolveEffect>(args)? } else { ApiResolveEffect {} }
     let f = if resolve { ApiEffects { id: a.id.clone() } } else { read_args<ApiEffects>(args)? }
     if f.limit == 0 { return .Err("Give a positive limit.") }
@@ -31,7 +40,13 @@ pub fn World.api_ledger(mut w: World, args: str, resolve: bool) -> Result<Told, 
             if resolve {
                 row.outcome = a.outcome.clone()
                 row.reason = short(one_line(w.mask(a.reason.trim())), 500)
+                if operation == "propose_effect" {
+                    w.set_pref(.Person(q.user.clone()), "proposal.$id", std.json.encode(row))
+                    let text = "Confirm the proposed ${row.outcome} outcome in Settings, Installation checks: ${w.origin}/settings/checks"
+                    return .Ok(Told { text: text.clone(), data: "{\"id\":${std.json.encode(id)},\"pending\":true,\"text\":${std.json.encode(text)}}" })
+                }
                 row.reviewed = now()
+                w.set_pref(.Person(q.user.clone()), "proposal.$id", "")
                 w.set_pref(of, "reviewed.$id", std.json.encode(row))
                 w.set_pref(of, p.name, "")
                 return .Ok(Told { text: "$id ${row.outcome}", data: std.json.encode(row) })

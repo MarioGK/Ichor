@@ -163,7 +163,7 @@ pub fn outside_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.cookie(w.origin, "noe_session", "nobody")?
     let (full, third) = app_begin(w, "Day shift")?
     b.open(third)?
-    b.see("One-time code from", "")?
+    b.wait_for("a one-time code from Settings", "document.querySelector('[data-c=\"connect.code\"]')?.placeholder === 'One-time code from Settings, Other apps'")?
     b.look("connect-code")?
     b.fill("connect.code", "AAAA-BBBB-CCCC")?
     b.wait_for("the button works", "!document.querySelector('[data-c=\"connect.approve\"]').disabled")?

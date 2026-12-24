@@ -8,7 +8,7 @@ pub enum LedgerCommand {
     Show { @cli.Command(positional: true) id: str, json: bool },
     @cli.Command(help: "List only operations still awaiting review")
     Quarantined { json: bool },
-    @cli.Command(help: "Record succeeded or failed and why, without running the operation again")
+    @cli.Command(help: "Propose succeeded or failed and why, then confirm in Installation checks")
     Resolve { @cli.Command(positional: true) id: str, outcome: str, reason: str, json: bool },
 }
 
@@ -20,6 +20,9 @@ pub fn ledger(c: LedgerCommand) -> u8 needs { std.sys.Host } fails { Trouble } {
         .Quarantined { json } => { args.flag("quarantined", true); json }
         .Resolve { id, outcome, reason, json } => { args.text("id", id); args.text("outcome", outcome); args.text("reason", reason); json }
     }
-    let op = if c is .Resolve { .. } { "resolve_effect" } else { "ledger_effects" }
-    show(run(known_login(), op, args.json())?, raw, ["id", "host", "about", "outcome", "reason"])?
+    if c is .Resolve { .. } {
+        let _ = show(run(known_login(), "propose_effect", args.json())?, raw, ["id", "text"])?
+        return 2
+    }
+    show(run(known_login(), "ledger_effects", args.json())?, raw, ["id", "host", "about", "outcome", "reason"])?
 }

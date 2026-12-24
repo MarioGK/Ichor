@@ -778,6 +778,7 @@ pub fn access_rules() -> Vec<AccessRule> {
         rule("POST /settings/skills/*/reach/drop/*", "settings.write", "Changed a skill's scope")
         rule("POST /settings/events/add-hook", "settings.write", "Changed events")
         rule("POST /settings/events/hook/*/reconcile|rotate|pause|secret|delete", "settings.write", "Changed events")
+        rule("POST /settings/events/rule/add", "settings.write", "Added an event rule")
         rule("POST /settings/events/rule/*/approve", "settings.write", "Approved an event rule").asking()
         rule("POST /settings/events/rule/*/save|pause|delete", "settings.write", "Changed events")
         rule("POST /settings/events/wait/*/stop", "settings.write", "Changed events")

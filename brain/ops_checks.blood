@@ -60,7 +60,7 @@ pub fn World.ops_doctor(w: World, q: Req) -> Page needs { std.sys.Clock } {
     kit.end(mut h)
     h.raw("<div class=\"scroll\"><div class=\"wrap work\">")
     settings_tabs(mut h, "Diagnostics")
-    w.uncertain_orders(mut h)
+    w.uncertain_orders(mut h, q.user)
     w.checkup_card(mut h)
     w.speech_card(mut h, q)
     let report = w.ops_checks(q.workspace, false)

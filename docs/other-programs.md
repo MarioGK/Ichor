@@ -53,7 +53,7 @@ printf %s "$TOKEN" | noe secret set GITHUB_TOKEN
 
 `NOE_URL` and `NOE_API_TOKEN` go before the file with the sign-in. Shells and turns of a thread have `NOE_THREAD` and `NOE_FOLDER`.
 
-Settings, Installation checks and `noe doctor` show expired records and offer cleanup. `noe ledger quarantined` lists interrupted operations. After checking an outcome, `noe ledger resolve <id> --outcome succeeded --reason "..."` records the result without repeating the operation.
+Settings, Installation checks and `noe doctor` show expired records and offer cleanup. `noe ledger quarantined` lists interrupted operations. After checking an outcome, `noe ledger resolve <id> --outcome succeeded --reason "..."` proposes the result and exits with status 2. Confirm it in Settings, Installation checks. The operation stays unconfirmed until then. Recording the result never repeats the operation.
 
 The optional speech proxy check uses the workspace secrets `NOE_STT_PROXY_URL` (an HTTP or HTTPS origin) and `NOE_STT_PROXY_TOKEN`. Settings, Installation checks and `noe voice test-proxy --json` ask an available worker to read `/health`. The check sends no audio or key. It reports reachability, not transcription quality.
 

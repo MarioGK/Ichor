@@ -50,6 +50,7 @@ pub fn api_ops() -> Vec<ApiOp> {
     all.push(api_op("set_theme", ApiSetTheme.entry(), "settings.write", "Changed the default theme"))
     all.push(api_op("workflow", WorkflowTool.entry(), "settings.write", "Used a workflow"))
     all.push(api_op("ledger_effects", ApiEffects.entry(), "servers.manage"))
+    all.push(api_op("propose_effect", ApiProposeEffect.entry(), "servers.manage", "Proposed an outcome for review"))
     all.push(api_op("resolve_effect", ApiResolveEffect.entry(), "servers.manage", "Recorded the outcome of an unconfirmed order"))
     all
 }
@@ -76,7 +77,7 @@ priv fn World.api_do(mut w: World, q: Req, name: str, args: str, way: str) -> Re
         let data = "{\"id\":${std.json.encode(id)},\"text\":${std.json.encode(text)}}"
         return .Ok(Told { text, data })
     }
-    if name == "ledger_effects" || name == "resolve_effect" { return w.api_ledger(args, name == "resolve_effect") }
+    if name == "ledger_effects" || name == "resolve_effect" || name == "propose_effect" { return w.api_ledger(q, args, name) }
     .Err("Unknown operation: $name.")
 }
 
