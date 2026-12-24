@@ -12,7 +12,7 @@ pub fn usagex_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault 
     b.feature("Speed premium")
     b.end_feature(try premium_steps(mut b, w))
     b.feature("Work outside Noe")
-    outside_steps(mut b, mut w)?
+    usagex_outside_steps(mut b, mut w)?
 }
 
 priv fn price_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } {
@@ -211,7 +211,7 @@ priv fn usage_turn_steps(mut b: Browser, w: World) needs { Drive } fails { Fault
 }
 
 /// Work outside of Noe: Claude Code runs on the server like in a terminal, and Noe counts it after a person allowed that.
-priv fn outside_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
+priv fn usagex_outside_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
     b.step("Noe asks before it reads histories of programs")?
     let model = w.model(.Claude)?
     b.open("${w.origin}/settings/usage?view=tokens&days=1")?
