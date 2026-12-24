@@ -289,7 +289,7 @@ old.providers.codex	open	Sign in to Codex	Device code of OpenAI shown with copy 
 old.providers.custom-endpoint	proven	Own endpoint that speaks like OpenAI	Address, optional key, model names, Responses or Chat Completions.
 old.providers.defaults	proven	Default models for three uses	One for bots, one for coding, one for summaries.
 old.providers.edit	open	Rename, pause and delete an account	Display name, on or off, delete after a question.
-old.providers.fallback	open	Go on with another provider	When a provider fails, the default of the workspace takes over.
+old.providers.fallback	proven	Go on with another provider	When a provider fails, the default of the workspace takes over.
 old.providers.health	open	State of each account	Active calls, requests, failures and until when it rests.
 old.providers.install	open	Install provider programs by themselves	The first sign-in downloads the official program and checks its hash.
 old.providers.isolation	open	Accounts belong to one workspace	Each workspace has its own folders and keys; the sign-in of the host is never used.
@@ -300,7 +300,7 @@ old.providers.pool	open	Several accounts of one provider	Accounts of the same pr
 old.providers.quota-wait	open	Go on when the quota is back	A turn without quota waits and continues.
 old.providers.renew	open	Sign-ins renew by themselves	The access of a CLI account is renewed on the server before it ends; workers only get short access.
 old.providers.step-limit	open	Stop a turn that goes nowhere	Ends after 200 steps without a change or 2,000 steps, says which limit, and the next message goes on.
-old.providers.switch	open	Change the provider in a conversation	The conversation goes on with its history after a question.
+old.providers.switch	proven	Change the provider in a conversation	The conversation goes on with its history after a question.
 old.pwa.install	proven	Install Noe as an app	Card in Settings installs it, with a hint for iPhones.
 old.pwa.offline	proven	Page without a connection	Says so and tries again.
 old.pwa.share-link	proven	Share a link with the device	Opens the share menu of the device, or copies the link.
@@ -1343,7 +1343,7 @@ t3.providers.fx	open	fx	Runs fx (0.0.13+) with its backends as headings in the p
 t3.providers.grok-build	open	Grok Build (Cursor)	Runs the bundled Cursor SDK (Node 22.13+) with browser sign-in or CURSOR_API_KEY: streaming, plans, images, steering, rewind, read-only subagents, sandbox in restricted modes.
 t3.providers.health	proven	State of each provider with reasons	Ready, disabled, not installed, not signed in, warning or error with message, version and time of the check.
 t3.providers.image-generation	open	Images made by Codex	Pictures that Codex generates show in the thread.
-t3.providers.install-cli	open	Install a CLI from the page	Set up installs Claude Code, Codex or Antigravity on the machine with progress in bytes, cancel, version and where it is; falls back to a managed copy (Antigravity needs 1.25 GB free). Remove downloaded runtime deletes it.
+t3.providers.install-cli	proven	Install a CLI from the page	Set up installs Claude Code, Codex or Antigravity on the machine with progress in bytes, cancel, version and where it is; falls back to a managed copy (Antigravity needs 1.25 GB free). Remove downloaded runtime deletes it.
 t3.providers.keep-awake	open	Keep the machine awake while agents work	Holds a sleep inhibitor while a turn runs and lets go afterwards.
 t3.providers.kiro	open	Kiro	Runs kiro-cli (V3) with its models, reasoning, custom agents as a menu, hooks and steering, native fork, compaction. Modes Supervised and Full access.
 t3.providers.load-balancing	open	Choose the machine for new threads	New threads go to the machine with the most room when balancing is on; each machine is set to Prefer, Normal, Less often or Manual only (weight 0 to 100). Machines that are often offline come last.
@@ -1354,11 +1354,11 @@ t3.providers.opencode-external	open	OpenCode server at an address	Server URL and
 t3.providers.pi	proven	Pi	Runs pi (0.84.3+) with its models, thinking levels, speed, skills, extensions with their dialogs and status text, and native sessions.
 t3.providers.probe-timeouts	open	Longer time for provider checks	T3CODE_<PROVIDER>_PROBE_TIMEOUT_MS raises the limit of the readiness check for a slow machine.
 t3.providers.restart-session	open	Restart the agent session	A palette command restarts the CLI of a thread with the same conversation, so that new tools, skills and logins count.
-t3.providers.resume-after-restart	open	Go on after a restart	After an update, crash or reboot interrupted threads continue by themselves; after 3 crashes in one turn it waits. Helpers and monitors that ended are named to the agent. Setting, on by default.
+t3.providers.resume-after-restart	proven	Go on after a restart	After an update, crash or reboot interrupted threads continue by themselves; after 3 crashes in one turn it waits. Helpers and monitors that ended are named to the agent. Setting, on by default.
 t3.providers.steer-background	proven	Steering moves work to the background	A message to a running Claude or OpenCode turn moves its shell command or helper to the background, so that the model reads it at once.
 t3.providers.task-list	open	Task list of the agent	Plan and todo steps of the provider show in the thread details with their state.
 t3.providers.update-all	open	Update everything with one button	The Update button in the menu updates providers and servers on all machines, shows what will change, progress per machine, failures to retry and how many threads pause.
-t3.providers.update-cli	open	Update a CLI from the page	Shows installed and newest version; Update now runs the right updater (own updater, npm, pnpm, Yarn, Bun, Volta, Homebrew, mise) with progress, or shows the command to copy when it cannot. Running chats keep the old one. Unsupported and broken versions are named.
+t3.providers.update-cli	proven	Update a CLI from the page	Shows installed and newest version; Update now runs the right updater (own updater, npm, pnpm, Yarn, Bun, Volta, Homebrew, mise) with progress, or shows the command to copy when it cannot. Running chats keep the old one. Unsupported and broken versions are named.
 t3.question.collapse	proven	Fold a question	The card folds to one line, so that the thread can be read first.
 t3.question.dismiss	proven	Dismiss a question	A question can be closed without an answer; the agent is told and goes on.
 t3.question.files	proven	Attach files to an answer	Files and pasted pictures go with an answer, up to 100 in one set, separate for each question and from the draft of the thread. The agent gets their paths.

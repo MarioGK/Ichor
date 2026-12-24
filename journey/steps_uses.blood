@@ -99,7 +99,7 @@ priv fn use_switch(mut b: Browser, w: World) needs { Drive } fails { Fault } {
 
 priv fn use_restart(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.step("Restart the agent of a thread from the palette")?
-    turn_begin(mut b, w, "claude/${w.model(.Claude)?}", "Remember the word damask. Then run the command `sleep 187; echo over` with the Bash tool in the foreground. When you are started anew, do not run it again: reply only with the word I asked you to remember, in capital letters.")?
+    turn_begin(mut b, w, "claude/${w.model(.Claude)?}", "Remember the word damask. Then run the command `sleep 187; echo over` with the Bash tool in the foreground. This rule holds for later: as soon as a message says that you were started anew, use no tools at all, check nothing, never repeat the command, and reply with only the word I asked you to remember, in capital letters.")?
     provider_wait(mut b, "the command runs", "document.querySelector('#turns').textContent.includes('sleep 187')", 90)?
     nap(3000)
     b.click_for("palette.open", .Text("Find or open"))?

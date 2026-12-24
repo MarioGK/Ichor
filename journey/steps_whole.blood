@@ -27,6 +27,11 @@ priv fn whole_model(mut b: Browser, w: World, model: str, mode: str) needs { Dri
 
 priv fn whole_said(word: str) -> str { "[...document.querySelectorAll('#turns .it .md')].some(e => /\\b$word\\b/i.test(e.innerText))" }
 
+/// The provider can need some seconds to close a turn after its last word.
+priv fn whole_quiet(mut b: Browser) needs { Drive } fails { Fault } {
+    provider_wait(mut b, "the turn is over", "!document.querySelector('[data-c=\"thread.stop\"]')", 60)?
+}
+
 /// Opens all groups of steps, so that everything inside can be seen.
 priv fn whole_open(mut b: Browser) needs { Drive } fails { Fault } {
     let _ = b.read("(document.querySelectorAll('#turns details:not([open]) > summary').forEach(e => e.click()), 'ok')")?
@@ -49,7 +54,7 @@ priv fn whole(mut b: Browser, w: World, model: str) needs { Drive } fails { Faul
     b.fill("composer.text", "Also use the word lantern in your sentence.")?
     b.press("Control+Enter")?
     provider_wait(mut b, "the color, the output and the word from between", "(t => /red/i.test(t) && t.includes('pier-42') && /lantern/i.test(t))([...document.querySelectorAll('#turns .it .md')].map(e => e.innerText).join(' '))", 180)?
-    b.gone("Stop", "#head")?
+    whole_quiet(mut b)?
     whole_open(mut b)?
     provider_wait(mut b, "the edit with its patch", "[...document.querySelectorAll('.patch')].some(p => p.textContent.includes('ripe') && p.textContent.includes('sour'))", 20)?
     b.look("whole-${model.split("/")[0]}")?
@@ -64,7 +69,7 @@ priv fn whole(mut b: Browser, w: World, model: str) needs { Drive } fails { Faul
     b.fill("composer.text", "Use no tools. Which color had my picture, and what was the output of the command? Reply in one short sentence.")?
     b.click_for("composer.send", .Sends("/say"))?
     provider_wait(mut b, "the copy knows it", "(t => /red/i.test(t) && t.includes('pier-42'))([...document.querySelectorAll('#turns .it .md')].at(-1)?.innerText ?? '')", 120)?
-    b.gone("Stop", "#head")?
+    whole_quiet(mut b)?
 }
 
 /// The one of Claude is in `steps_queue.blood`.
@@ -76,7 +81,7 @@ priv fn whole_helper(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     let parent = b.where()?
     provider_wait(mut b, "the subagent in the thread", "[...document.querySelectorAll('#turns .about')].some(e => e.innerText.includes('Subagent of Antigravity'))", 120)?
     provider_wait(mut b, "the parent goes on with the result", whole_said("HARVEST"), 180)?
-    b.gone("Stop", "#head")?
+    whole_quiet(mut b)?
     b.see("Done", "#turns .about")?
     b.click_for("about.open", .Page("/t/th_he"))?
     b.see("takes no messages", "#read-only")?
@@ -134,7 +139,7 @@ priv fn whole_pi(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
     b.pick("question.pick", "Yes", .Any)?
     if b.sees("Moor there?", "#asks")? { b.click_for("question.send", .Sends("/answers"))? }
     provider_wait(mut b, "all answers and the skill", "(t => /south/i.test(t) && t.includes('31') && /17:43|5:43/.test(t))([...document.querySelectorAll('#turns .it .md')].map(e => e.innerText).join(' '))", 120)?
-    b.gone("Stop", "#head")?
+    whole_quiet(mut b)?
     b.see("Harbor watch is on", "#turns")?
     whole_open(mut b)?
     b.look("pi-extension")?
@@ -147,7 +152,7 @@ priv fn whole_pi(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
     b.fill("composer.text", "The anchor belongs to Ruth")?
     b.click_for("composer.send", .Sends("/say"))?
     provider_wait(mut b, "the reason", whole_said("Ruth"), 90)?
-    b.gone("Stop", "#head")?
+    whole_quiet(mut b)?
     let id = thread.split("/t/")[1].split("?")[0].clone()
     if std.sys.Fs.exists("${w.folder}/workers/data/scratch/$id/anchor.txt") ?? false { fail Fault.Wrong("Pi wrote the file although it was declined") }
 

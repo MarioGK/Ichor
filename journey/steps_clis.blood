@@ -173,7 +173,8 @@ priv fn cli_update(mut b: Browser, w: World) needs { Drive } fails { Fault } {
 
 /// The new version has no place, so the update fails, says why and can be tried again.
 priv fn cli_failed(mut b: Browser) needs { Drive } fails { Fault } {
-    b.click_and_answer("updates.all", true, .Text("At work"))?
+    // Without a place for the new version this is over at once.
+    b.click_and_answer("updates.all", true, .Sends("/updates/all"))?
     provider_wait(mut b, "OpenCode failed with a reason", "(r => r?.querySelector('.wrong')?.innerText.trim() && r.innerText.includes('Retry'))([...document.querySelectorAll('#updates .update-row')].find(r => r.innerText.includes('OpenCode')))", 90)?
     b.look("updates-failed")?
 }
