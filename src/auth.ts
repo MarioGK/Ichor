@@ -70,9 +70,9 @@ export function logout(r: Request) {
   return { me, cookie: cookie("ichor", "", 0) }
 }
 
-function keep(id: string, x: { name: string; email: string; picture?: string }, owner: boolean) {
+function keep(id: string, x: { name: string; email: string }, owner: boolean) {
   const old = get("user", id)
-  const user: User = { id, name: x.name, email: x.email, picture: x.picture, role: owner ? "owner" : "guest", at: old?.at ?? Date.now(), seen: Date.now() }
+  const user: User = { id, name: x.name, email: x.email, role: owner ? "owner" : "guest", at: old?.at ?? Date.now(), seen: Date.now() }
   save("user", user)
 }
 
@@ -196,9 +196,8 @@ export async function callback(r: Request, door: Door) {
   const id = /^[\w-]{1,64}$/.test(claims.sub) && claims.sub !== "owner" ? claims.sub : `u${sha(claims.sub).slice(0, 40)}`
   if (!owner && !door.admits(id, p.join)) return no(`${email} is not invited to this Ichor. Ask the owner for an invitation link.`, 403)
 
-  const picture = typeof info.picture === "string" && info.picture.startsWith(`${base}/`) && info.picture.length <= 2_000 ? info.picture : undefined
   const name = (typeof info.name === "string" ? info.name.replace(/[\x00-\x1f\x7f]/g, " ").trim().slice(0, 80) : "") || email.split("@")[0]!.slice(0, 80)
-  keep(id, { name, email, picture }, owner)
+  keep(id, { name, email }, owner)
   if (p.join) door.join(id, p.join)
   logout(r)
   return redirect("/", [forget, openSession(id, verified ? email : "", "ts")])

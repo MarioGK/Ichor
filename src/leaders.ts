@@ -9,6 +9,7 @@ export const MOST_LEADERS = 8
 export const NOTE = 300
 export const SKILLS = 20
 export const SKILL = 1_500
+// Must equal the number of sigils in src/web/sigils.ts.
 const AVATARS = 46
 const TAVERN_MESSAGES = 12
 const TAVERN_CHARS = 4_000

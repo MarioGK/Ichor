@@ -45,7 +45,7 @@ export function Chat({ project, room }: { project?: Project; room?: Room }) {
   return <main className="chatpane">
     <header className="bar-top">
       <button className="icon-button back" aria-label="All chats" onClick={() => go("menu")}><Icon name="back" /></button>
-      <Tile name={title} seed={room?.id ?? project!.id} />
+      <Tile kind={room ? "room" : "workspace"} id={room?.id ?? project!.id} />
       <div className="who">
         <h1>{title}</h1>
         {room
@@ -128,7 +128,7 @@ function Bubble({ m, live, names, inRoom, follows }: { m: Message; live: State; 
   const author = from ? `The God of ${from.name}` : god ? (inRoom ? `The God of ${own?.name ?? "a workspace"}` : "God") : user?.name ?? "Somebody"
   const quest = m.quest ? live.quest.find(q => q.id === m.quest) : undefined
   return <div className="msg" data-from={mine ? "me" : god || from ? "god" : "them"} data-follows={follows || undefined}>
-    {!mine && !follows && <p className="author">{god || from ? <img src={mark} alt="" width={18} height={18} /> : <Person user={user} name={author} />}<b>{author}</b><time>{clock(m.at)}</time></p>}
+    {!mine && !follows && <p className="author">{god || from ? <img className="sigil" src={mark} alt="" width={24} height={24} /> : <Person id={user?.id ?? m.by} size={24} />}<b>{author}</b><time>{clock(m.at)}</time></p>}
     <div className="body">
       {m.text && <Markdown text={m.text} names={names} />}
       {m.media?.map(id => <Attachment key={id} id={id} media={live.media.find(x => x.id === id)} />)}
