@@ -185,7 +185,13 @@ pub fn Words.find(w: Words, v: Voice, text: str) -> Option<str> {
         }
         return .None
     }
-    v.moment(w, clean)
+    if v.moment(w, clean) is .Some(x) { return .Some(x) }
+    // English with the numbers of another region. Only texts of Noe change, and any table knows which these are.
+    if v.signs().0 == "," { return .None }
+    let (pattern, numbers) = without_numbers(clean)
+    if numbers.is_empty() { return .None }
+    if w.tables.get_view("de") is .Some(t) { if t.whole.contains(pattern) { return .Some(v.fill(pattern, numbers)) } }
+    .None
 }
 
 priv const DAYS: [str; 7] = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]

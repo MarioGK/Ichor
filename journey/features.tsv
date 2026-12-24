@@ -267,7 +267,7 @@ old.policy.rules	dead	Rules for a repository in a file	.noe/policy.toml with req
 old.prefs.density	proven	Spacing, times and badges	Comfortable or compact messages, show or hide times, show or hide states of projects.
 old.prefs.message-time	proven	Time of each message	Messages show when they were written, in the time zone of the browser.
 old.prefs.motion	proven	Reduce motion	Follow the device or always reduce.
-old.prefs.synced	open	Preferences for each person	Archive, pins and names of threads are stored for the person on the server; the look in the browser.
+old.prefs.synced	proven	Preferences for each person	Archive, pins and names of threads are stored for the person on the server; the look in the browser.
 old.projects.archive	proven	Archive a project	Takes it off the lists (CLI).
 old.projects.attach-repo	proven	Add and remove a repository later	Settings, Repositories; the server clones it with its own sign-in.
 old.projects.ci-status	open	See checks and deployment of a commit	repo_status gives unpublished edits, checks with compiler errors and failed tests, and the deployment; with wait it returns when all is over.
@@ -451,10 +451,10 @@ t3.annotate.voice	open	Speak the annotation	The comment of an annotation can be 
 t3.appearance.broadcast-mode	proven	Hide private data on screen	Broadcast mode masks email addresses, IP addresses, API keys, tokens, passwords and amounts of money on screen for streaming; copied and sent text stays unchanged.
 t3.appearance.chat-width	proven	Width of the conversation	Comfortable (default), Wide or Full for messages and composer on large screens.
 t3.appearance.color-mode	proven	Light, dark or system mode	System, Light or Dark for the whole app, kept per device; the shortcut mod+alt+shift+a and the palette command Change appearance cycle through them.
-t3.appearance.composer-context	open	Keep branch controls below the composer	Default off: branch and worktree controls stay visible below the composer after the thread has started; otherwise only before the first message.
+t3.appearance.composer-context	proven	Keep branch controls below the composer	Default off: branch and worktree controls stay visible below the composer after the thread has started; otherwise only before the first message.
 t3.appearance.contrast	proven	Contrast of colors and borders	Slider from 50 to 200 percent, default 100, for text, colors and borders of the whole interface. Reset button.
 t3.appearance.density-touch	proven	Sizes for touch and small screens	Targets grow on touch screens, text fields use 16 px so a phone does not zoom, sheets replace side panels.
-t3.appearance.effort-display	open	Effort as a word or bars	The effort of the model in the composer shows as its name (default) or as bars.
+t3.appearance.effort-display	proven	Effort as a word or bars	The effort of the model in the composer shows as its name (default) or as bars.
 t3.appearance.environment-badge	proven	Mark of a test version	Nightly and development builds are told apart in the sidebar head by artwork, a version pill or nothing.
 t3.appearance.font-code	proven	Font and size of code	Monospace font and size 10 to 18, default 13, for code blocks, diffs and file previews. Without 'Separate fonts' it also sets the terminal.
 t3.appearance.font-interface	proven	Font and size of the interface	Any installed font or the system font, size 12 to 20 px, default 16, with preview.
@@ -480,7 +480,7 @@ t3.appearance.theme-inspect	proven	Pick a color from the app	Inspect lets the pe
 t3.appearance.theme-pair	proven	Different themes for light and dark	Pick the light half of one theme and the dark half of another; both are kept when the mode changes.
 t3.appearance.theme-picker	proven	Pick a theme from the palette	mod+alt+a or Change theme in the palette lists themes with preview circles, applies one, and offers it for light or dark only.
 t3.appearance.theme-remove	proven	Remove installed themes	Remove a theme, or chosen variants of a collection, after a question; the active theme falls back to the standard.
-t3.appearance.theme-search	open	Install community themes from Open VSX	Search open-source color themes, sort by relevance, downloads, rating or date, preview, install, update (replaces local edits after a question) and open the source.
+t3.appearance.theme-search	proven	Install community themes from Open VSX	Search open-source color themes, sort by relevance, downloads, rating or date, preview, install, update (replaces local edits after a question) and open the source.
 t3.appearance.theme-server-default	proven	Default theme for all clients	t3 theme set <id> sets the default and switches connected and returning clients once; later choices of a person win. clear removes the default, show lists.
 t3.appearance.themes	proven	Built-in color themes	T3 Chat, Grove, Ocean, Ember, Iris and the system themes with light and dark palettes, as cards with a preview. A theme can be chosen for light and another for dark. The theme also colors code, diffs and terminal.
 t3.appearance.thread-details-items	open	Choose what thread details show	List of items to show, hide and reorder by dragging: environment, checkout, open in editor, scripts, branch and pull request, git actions, repositories, changes, servers, automations, lineage, side chats, tasks, usage limits, context window, machine load.
