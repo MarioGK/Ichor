@@ -139,6 +139,18 @@ priv fn signin_rotation(mut b: Browser, w: World) needs { Drive } fails { Fault 
         b.wait_for("the responding login still has quota", "Array.from($rows??[]).some(e=>e.textContent.includes('Ready') && decodeURIComponent(e.closest('.account').querySelector('[data-c=\"accounts.switch\"]').getAttribute('data-on:click')).includes($match_name))")?
         b.proves("t3.accounts.account-rotation")
         b.proves("old.providers.pool")
+        b.step("Accounts share the work in turn, with a rank and a weight, and show what they did")?
+        b.wait_for("requests of an account", "[...document.querySelectorAll('.account-work')].some(e => /[1-9]\\d* requests? · \\d+ failed/.test(e.innerText))")?
+        b.proves("old.providers.health")
+        b.choose("accounts.share", "turn")?
+        b.see("Saved. The accounts start again with it in a moment.")?
+        b.fill("accounts.rank", "7")?
+        b.fill("accounts.weight", "3")?
+        b.press("Tab")?
+        b.open("${w.origin}/settings/accounts")?
+        b.wait_for("the choices are kept", "document.querySelector('[data-c=\"accounts.share\"]').value === 'turn' && [...document.querySelectorAll('[data-c=\"accounts.weight\"]')].some(e => e.value === '3')")?
+        provider_answer(mut b, w, "antigravity/$model", "Topaz")?
+        b.proves("old.providers.balance")
         return
     }
     fail Fault.Wrong("The finished turn did not record a workspace account")

@@ -13,6 +13,7 @@ pub fn whole_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault }
     b.step("A whole conversation with Antigravity")?
     whole(mut b, w, "antigravity/${w.model(.Antigravity)?}")?
     b.proves("t3.providers.antigravity")
+    whole_helper(mut b, w)?
     b.step("A whole conversation with Codex")?
     whole(mut b, w, "codex/${w.model(.Codex)?}")?
     b.proves("t3.providers.codex")
@@ -64,6 +65,25 @@ priv fn whole(mut b: Browser, w: World, model: str) needs { Drive } fails { Faul
     b.click_for("composer.send", .Sends("/say"))?
     provider_wait(mut b, "the copy knows it", "(t => /red/i.test(t) && t.includes('pier-42'))([...document.querySelectorAll('#turns .it .md')].at(-1)?.innerText ?? '')", 120)?
     b.gone("Stop", "#head")?
+}
+
+/// The one of Claude is in `steps_queue.blood`.
+priv fn whole_helper(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    b.step("A subagent that Antigravity starts by itself is a thread that people can read")?
+    whole_model(mut b, w, "antigravity/${w.model(.Antigravity)?}", "full")?
+    b.fill("composer.text", "Use your own tool that starts a subagent exactly once, with the role Counter and this task: Run the shell command `echo inner-$$((5500+21))` and then reply with exactly: one two three. Wait for its result. When it is there, reply only with the word HARVEST.")?
+    b.click_for("composer.send", .Page("/t/th_"))?
+    let parent = b.where()?
+    provider_wait(mut b, "the subagent in the thread", "[...document.querySelectorAll('#turns .about')].some(e => e.innerText.includes('Subagent of Antigravity'))", 120)?
+    provider_wait(mut b, "the parent goes on with the result", whole_said("HARVEST"), 180)?
+    b.gone("Stop", "#head")?
+    b.see("Done", "#turns .about")?
+    b.click_for("about.open", .Page("/t/th_he"))?
+    b.see("takes no messages", "#read-only")?
+    provider_wait(mut b, "its steps and its result", "(t => t.includes('inner-5521') && /one two three/i.test(t))(document.querySelector('#turns').textContent)", 30)?
+    b.look("whole-helper")?
+    b.click_for("read-only.parent", .Page(parent.replace(w.origin, "")))?
+    b.proves("t3.providers.native-subagents")
 }
 
 priv fn whole_pi(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {

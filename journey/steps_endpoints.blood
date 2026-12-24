@@ -58,6 +58,8 @@ priv fn endpoint_own(mut b: Browser, w: World, url: str, key: str) needs { Drive
     b.click_for("endpoint.save", .Page("/settings/providers/endpoints"))?
     provider_wait(mut b, "the models of the address", "(t => t.includes('Ready') && t.includes('with a key') && t.includes('$ENDPOINT_MODEL'))(document.querySelector('#endpoints').innerText)", 60)?
     b.look("endpoints")?
+    b.click_for("endpoints.ask", .Sends("/ask"))?
+    provider_wait(mut b, "the models once more", "(t => t.includes('Ready') && t.includes('$ENDPOINT_MODEL'))(document.querySelector('#endpoints').innerText)", 60)?
     if b.read("document.documentElement.outerHTML")?.contains(key) { fail Fault.Wrong("The page shows the key") }
     if !w.places_with(key)?.is_empty() { fail Fault.Wrong("The key is written down readable") }
     endpoint_turn(mut b, w, "House gateway", "Chat Completions")?
@@ -144,7 +146,50 @@ priv fn endpoint_server_steps(mut b: Browser, w: World, port: u64, password: str
     b.fill("opencode.url", "")?
     b.click_for("opencode.save", .Text("Saved."))?
     b.gone("Turns use the server at", "#provider")?
+    endpoint_service(mut b, w)?
     b.proves("t3.providers.opencode-external")
+}
+
+/// The service of OpenCode on the worker itself, with a port of its own. It is known by the home folder of the worker, so
+/// the one of a person on this machine is never touched.
+priv fn endpoint_service(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    b.step("Restart the OpenCode service of a server from its page")?
+    let port = free_port()?
+    let home = "${w.folder}/workers"
+    let program = here("out/journey/tools/opencode")?
+    cli_run("'$program' service set port $port; '$program' service start", "the OpenCode service does not start", bare_env(home))?
+    let done = try endpoint_service_steps(mut b, w, port.to_u64())
+    cli_run("'$program' service stop", "the OpenCode service does not stop", bare_env(home))?
+    done?
+}
+
+/// The process that listens at a port.
+priv fn endpoint_listener(port: u64) -> str needs { Drive } fails { Fault } {
+    let c = std.sys.command("bash")
+    c.args = ["-c", "ss -ltnpH 'sport = :$port' | grep -o 'pid=[0-9]*' | head -1"]
+    let out = std.sys.run_bytes(c, 100_000) catch { e => fail Fault.Wrong("ss cannot be started: $e") }
+    (std.bytes.to_str(out.stdout) ?? "").trim().clone()
+}
+
+priv fn endpoint_service_steps(mut b: Browser, w: World, port: u64) needs { Drive } fails { Fault } {
+    provider_open(mut b, w, "Work server", "OpenCode")?
+    b.fill("opencode.url", "http://127.0.0.1:$port")?
+    b.click_for("opencode.save", .Text("Saved."))?
+    provider_wait(mut b, "the button for the service", "document.querySelector('[data-c=\"provider.restart\"]')", 60)?
+    let before = endpoint_listener(port)?
+    if before.is_empty() { fail Fault.Wrong("Nothing listens at the port of the service") }
+    b.click_and_answer("provider.restart", true, .Sends("/restart"))?
+    let end = ticks() + 60_000
+    loop {
+        let after = endpoint_listener(port)?
+        if !after.is_empty() && after != before { break }
+        if ticks() > end { fail Fault.Wrong("The service is still the same process") }
+        nap(300)
+    }
+    provider_open(mut b, w, "Work server", "OpenCode")?
+    b.fill("opencode.url", "")?
+    b.click_for("opencode.save", .Text("Saved."))?
+    b.gone("Turns use the server at", "#provider")?
 }
 
 /// A real program that needs longer than its limit, and then gets more.

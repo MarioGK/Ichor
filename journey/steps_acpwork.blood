@@ -147,5 +147,9 @@ priv fn acp_services_steps(mut b: Browser, mut w: World) needs { Drive } fails {
     b.click_for("acp.off", .Text("Disabled"))?
     b.see("Disabled", ".acp-service .badge")?
     b.click_for("acp.off", .Text("As the agent has it"))?
+    b.fill("acp.url", url)?
+    b.click_for("acp.save", .Text("Saved."))?
+    b.click_for("acp.reset", .Sends("/reset"))?
+    b.wait_for("the choice is gone", "document.querySelector('.acp-service') && !document.querySelector('[data-c=\"acp.reset\"]')")?
     b.proves("t3.providers.acp-routing")
 }

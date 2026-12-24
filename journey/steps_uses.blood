@@ -163,6 +163,25 @@ priv fn use_sign_ins(mut b: Browser, w: World) needs { Drive } fails { Fault } {
 
 /// Everything that is built and that only somebody with an account can see working.
 priv fn use_far(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    b.step("A server can keep Claude away from the browser of a person")?
+    provider_open(mut b, w, "Work server", "Claude")?
+    b.see("Claude in Chrome", "#provider")?
+    let chrome = "document.querySelector('[data-c=\"provider.chrome\"]').getAttribute('aria-checked')"
+    b.click_for("provider.chrome", .Sends("/chrome"))?
+    b.wait_for("it is off", "$chrome === 'false'")?
+    b.click_for("provider.chrome", .Sends("/chrome"))?
+    b.wait_for("it is on", "$chrome === 'true'")?
+    b.end_feature(.Ok(()))
+    b.feature("Claude in Chrome")
+    b.step("Claude uses the browser of a person")?
+    b.end_feature(.Err(Fault.Missing("No browser of this machine has the extension Claude in Chrome with a sign-in")))
+    b.feature("Quota")
+    b.step("A turn without quota waits and goes on when it is back")?
+    b.end_feature(.Err(Fault.Missing("No account is at its limit, and the step does not use one up")))
+    b.feature("Pictures of Codex")
+    b.step("Codex makes a picture")?
+    b.end_feature(.Err(Fault.Missing("Codex is not signed in on this machine")))
+    b.feature("Further programs")
     b.step("Turns of fx, Kiro, Muse Code and Grok Build")?
     fail Fault.Missing("Nobody is signed in to fx, Kiro, Muse Code or Grok Build on this machine")
 }

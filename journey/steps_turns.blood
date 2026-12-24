@@ -169,6 +169,17 @@ priv fn turn_awake(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.gone("Stop", "#head")?
     let after = ticks() + 40_000
     while turn_held() { if ticks() > after { fail Fault.Wrong("The machine is still kept awake after the last turn") }; nap(300) }
+
+    b.step("With the switch off the machine may sleep during a turn")?
+    b.open("${w.origin}/settings/providers")?
+    // The switch of the worker is the second one, so its page is asked for by the name of the server.
+    let _ = b.read("(document.querySelector('[data-c=\"providers.awake\"][aria-label$=\"Bot server\"]').remove(), 'ok')")?
+    b.click_for("providers.awake", .Sends("/awake"))?
+    b.wait_for("the switch of the worker is off", "document.querySelector('[data-c=\"providers.awake\"][aria-label$=\"Work server\"]')?.getAttribute('aria-checked') === 'false'")?
+    turn_begin(mut b, w, haiku, "Run the command `sleep 12; echo free` with the Bash tool in the foreground, then reply only: done.")?
+    provider_wait(mut b, "the command runs", "document.querySelector('#turns').textContent.includes('sleep 12')", 60)?
+    for _ in 0..20 { if turn_held() { fail Fault.Wrong("The machine is kept awake although the switch is off") }; nap(300) }
+    b.gone("Stop", "#head")?
     b.proves("t3.providers.keep-awake")
 }
 
