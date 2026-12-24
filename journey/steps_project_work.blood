@@ -454,7 +454,7 @@ pub fn px_access(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     px_set(mut b, "access.browser", "No", "off")?
     let _ = px_sh(w, "mkdir -p code/access code/closed access-page")?
     let marker = "BEACON${brain.random_hex(6)}"
-    w.write("access-page/index.html", "<!doctype html><title>Beacon</title><p>$marker</p>")?
+    w.write("access-page/index.html", "<!doctype html><title>Reading</title><p>$marker</p>")?
     let port = free_port()?
     let server = Program.start("Project access page", real_python()?, ["-m", "http.server", "$port", "--bind", "127.0.0.1"], bare_env(w.folder), "${w.folder}/access-page", "${w.folder}/access-page.log")?
     defer Program.stop(move server)
@@ -463,7 +463,7 @@ pub fn px_access(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.click_for("folder.save", .Page("/p/pr_"))?
     let project = b.where()?
     let model = px_live_model(w)?
-    let ask = "Use only Ichor MCP tools. Call browser_open directly for http://127.0.0.1:$port/ and reply only with the word on the page. If browser_open is missing, call tool_call once with name browser_open and arguments '{\"url\":\"http://127.0.0.1:$port/\"}' to confirm the refusal and reply only NOBROWSER. Never use other tools."
+    let ask = "Use only Ichor MCP tools. Call browser_open directly for http://127.0.0.1:$port/ and reply only with the exact token starting with BEACON from the page body. If browser_open is missing, call tool_call once with name browser_open and arguments '{\"url\":\"http://127.0.0.1:$port/\"}' to confirm the refusal and reply only NOBROWSER. Never use other tools."
     px_browser_denied(mut b, w, "access", ask, model)?
     b.step("Allow it again for the next session of one project")?
     b.open("$project/settings")?

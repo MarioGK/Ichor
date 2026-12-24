@@ -194,7 +194,7 @@ priv fn px_stalls(mut b: Browser, w: World, port: u16) needs { Drive } fails { F
     let _ = px_sh(w, "mkdir -p code/late && echo x > code/late/keep")?
     px_clone(mut b, w, address, "${w.folder}/code/late")?
     b.see("is not empty", ".clone-card")?
-    b.click_for("clone.retry", .Gone("The clone did not work"))?
+    b.click_for("clone.retry", .Sends("/retry"))?
     b.see("is not empty", ".clone-card")?
     let _ = px_sh(w, "grep -qx x code/late/keep")?
     b.click_for("clone.remove", .Page("/p"))?

@@ -1599,7 +1599,7 @@ t3.storage.doctor	proven	Repair of the data on the machine	ichor-brain doctor lo
 t3.suggest.next-prompt	proven	Suggested next prompt	After a completed turn the empty composer shows a predicted message in grey. Tab or ArrowRight takes it, Escape dismisses it for that turn. One cached request without tools, setting on by default.
 t3.t3json.import-scripts	proven	Import actions from the file	Actions of t3.json are listed under 'From t3.json' and added with one click, singly or all, without editing.
 t3.t3json.invalid	proven	Warning for a broken file	A t3.json that cannot be read is named in the settings, with the hint that everything in it is ignored.
-t3.t3json.json-schema	open	Published schema for editors	A JSON schema gives completion and checks in editors.
+t3.t3json.json-schema	proven	Published schema for editors	A JSON schema gives completion and checks in editors.
 t3.t3json.read	proven	Settings file in the repository	t3.json in the root (schema at t3.codes/schema/t3.json) holds iconPath, defaultThreadEnvMode, worktreeSubmodules, worktreeSparsePatternsPath, ignoreRepositories, worktreeLayout and up to 50 scripts. Values count after project and environment settings.
 t3.telemetry.client-errors	proven	Automatic error reports	At Full only: class of the error, up to 8 file names with lines, a fingerprint and a count; never messages or content.
 t3.telemetry.level	proven	Level of usage data	Off, Minimal (default) or Full, with a page that explains each. Lowering applies to all connected machines at once, raising asks. Fields that identify somebody are hashed.

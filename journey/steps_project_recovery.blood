@@ -8,7 +8,7 @@ priv fn px_lost_send(mut b: Browser, model: str, name: str) needs { Drive } fail
     b.see("The folder of $name is gone", "#lost-folder")?
     let back = b.where()?
     b.go("/p")?
-    b.wait_for("the failed project", "[...document.querySelectorAll('[data-c=\"project.open\"]')].some(a=>a.querySelector('b')?.textContent==='Beacon' && a.querySelector('.badge.bad')?.innerText==='Failed')")?
+    b.wait_for("the failed project", "[...document.querySelectorAll('[data-c=\"project.open\"]')].some(a=>a.querySelector('b')?.textContent===${quoted(name)} && a.querySelector('.badge.bad')?.innerText==='Failed')")?
     b.open(back)?
     b.see("The folder of $name is gone", "#lost-folder")?
 }

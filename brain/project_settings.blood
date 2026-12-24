@@ -108,7 +108,7 @@ pub fn World.layered_rows(w: World, mut h: http.HtmlBuf, workspace: str, scope: 
         if scope is .All && w.is_mixed(workspace, l) { kit.badge(mut h, .Idle, "Mixed") }
         let options: Vec<(str, str)> = [("", if scope is .All { "Built in: ${option_words(l, l.usual)}" } else { "Inherit: ${option_words(l, above.value)}" })]
         options.append_cloned(l.options)
-        kit.open(mut h, "form", [("data-on:change__debounce.350ms", "@post('/settings/projects/set', {contentType: 'form'})"), ("data-on:submit__prevent", "0")])
+        kit.open(mut h, "form", [(if l.name == "git.sparse" { "data-on:change__debounce.350ms" } else { "data-on:change" }, "@post('/settings/projects/set', {contentType: 'form'})"), ("data-on:submit__prevent", "0")])
         hidden(mut h, "for", id)
         hidden(mut h, "setting", l.name)
         if l.name == "git.sparse" {
