@@ -157,6 +157,8 @@ pub struct Finished { pub thread: str = "", pub path: str = "", pub key: str = "
 @store.Doc(name: "agents")
 pub struct Agent {
     pub id: str,
+    pub growth: Vec<Experience> = [],
+    pub promoted_from: str = "",
     pub face: str = "",
     pub skills: Vec<str> = [],
     pub history: Vec<str> = [],
@@ -268,6 +270,7 @@ pub enum TurnState { Queued, Sent, Running, Finished, Stopped, Failed, Quota }
 @derive(std.Json, store.Doc)
 @store.Doc(name: "turns")
 pub struct Turn {
+    pub memory_bytes: u64 = 0,
     pub tavern_seen: u64 = 0,
     /// Exact bytes of new Tavern context supplied with this turn and its tool replies.
     pub tavern_bytes: u64 = 0,
@@ -528,6 +531,13 @@ pub enum MissionState { Planning, Running, Paused, Done, Dropped }
 @derive(std.Json, store.Doc)
 @store.Doc(name: "missions")
 pub struct Mission {
+    pub candidate: str = "",
+    pub field_name: str = "",
+    pub sent_back: u64 = 0,
+    pub recalled: Vec<RecalledLesson> = [],
+    pub lesson_date: u64 = 0,
+    pub partner_lesson: str = "",
+    pub partner_date: u64 = 0,
     pub tavern_seen: u64 = 0,
     pub partner_seen: u64 = 0,
     pub tavern_files: Vec<str> = [],

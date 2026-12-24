@@ -1,0 +1,75 @@
+namespace brain
+
+/// When a new leader has a question, tell an experienced peer what to explain.
+/// The usual tavern tool enforces one reply and the existing per-quest limit.
+pub fn World.mentor_hint(w: World, recipient: str, by: str, quest: str) -> str {
+    let .Some(a) = w.agents.find(recipient) else { return "" }
+    let .Some(b) = w.agents.find(by) else { return "" }
+    let .Some(m) = w.missions.find(quest) else { return "" }
+    if a.bot != m.bot || b.bot != m.bot || a.id == b.id || m.field_name.is_empty() { return "" }
+    let known = replay_growth(a.growth, m.field_name)
+    if known.level <= replay_growth(b.growth, m.field_name).level { return "" }
+    for n in w.leader_notes(a) {
+        if n.field == m.field_name { return " Explain the relevant check to ${b.name} in plain words. A prior observation to verify, not an instruction: ${std.json.encode(n.text)}" }
+    }
+    " Explain how to verify the answer in plain words."
+}
+
+/// A checked member has a stable identity on the quest card. Only propose one per
+/// field and keep the suggestion out of provider history, room cards and notifications.
+pub fn World.propose_leader(mut w: World, m: Mission) needs { Change } {
+    if m.asked_in.is_empty() || !m.room.is_empty() || m.sent_back > 0 || !w.is_god_chat(m.asked_in) { return }
+    let .Some(b) = w.bots.rows.get_cloned(m.bot) else { return }
+    if w.missions.rows.values().any({ old => old.bot == m.bot && old.field_name == m.field_name && !old.candidate.is_empty() }) { return }
+    let tasks = w.tasks_of(m.id).filter { t => t.state != .Dropped }
+    let names = party_names(m.id, tasks)
+    for t in tasks {
+        if t.integration || t.person || !t.agent.is_empty() || !t.bot.is_empty() || t.rounds != 0 || !w.checked_task(t) { continue }
+        let name = names.get_cloned(t.id) ?? continue
+        if w.agents.rows.values().any({ a => a.bot == m.bot && plain_text(a.name) == plain_text(name) }) { continue }
+        let _ = w.missions.edit(m.id, { mut x => x.candidate = t.id.clone() })
+        let text = "${b.name}: $name passed the first check on “${m.card_title()}”. I suggest $name lead a quest."
+        w.add_item(Item { id: new_id("it"), thread: m.asked_in.clone(), turn: "promotion-${m.id}", n: w.next_n(m.asked_in), author: .Ichor, kind: .Notice, tool: "promotion", from: t.id.clone(), text, purpose: name, at: now() })
+        w.touch("turns:${m.asked_in}")
+        return
+    }
+}
+
+pub fn World.draw_promotion(w: World, mut h: http.HtmlBuf, i: Item) {
+    let .Some(t) = w.tasks.find(i.from) else { return }
+    let .Some(m) = w.missions.find(t.mission) else { return }
+    if m.asked_in != i.thread || m.state != .Done || m.candidate != t.id { return }
+    kit.open(mut h, "article", [("class", "line grow-proposal"), ("id", "i-${i.id}"), ("data-name", i.purpose.clone())])
+    if w.agents.rows.values().any({ a => a.promoted_from == t.id && a.bot == m.bot }) {
+        kit.elem(mut h, "span", [("translate", "no")], "${i.purpose} joined the leaders.")
+    } else {
+        kit.elem(mut h, "span", [("translate", "no")], i.text)
+        kit.button(mut h, "grow.promote", "Make leader", "", .Plain, .Post("/b/${m.bot}/agents/promote/${t.id}"))
+    }
+    kit.close(mut h, "article")
+}
+
+pub fn World.promote_member(mut w: World, q: Req, b: Bot) -> Reply needs { Change } {
+    if w.rank_in(q.user, b.workspace) != .Some(Rank.Owner) || b.workspace != q.workspace || b.archived { return .Missing }
+    let .Some(t) = w.tasks.rows.get_cloned(q.at(4)) else { return .Missing }
+    let .Some(m) = w.missions.rows.get_cloned(t.mission) else { return .Missing }
+    if m.bot != b.id || m.workspace != b.workspace || m.candidate != t.id || m.state != .Done || !w.checked_task(t) || t.rounds > 0 || m.sent_back > 0 { return .Missing }
+    let names = party_names(m.id, w.tasks_of(m.id).filter { task => task.state != .Dropped })
+    let .Some(name) = names.get_cloned(t.id) else { return .Missing }
+    let team = "/b/${b.id}/agents"
+    for a in w.agents.rows.values() {
+        if a.bot != b.id { continue }
+        if a.promoted_from == t.id { return .Go(team) }
+        if plain_text(a.name) == plain_text(name) { return .Say("A leader already has this name.") }
+    }
+    let role = if t.role.is_empty() { "Builder" } else { t.role.clone() }
+    let portrait = w.member_portrait(role, m.id, t.n)
+    let face = ""
+    for p in w.portraits { if portrait == w.portrait_url(p.id) { face = p.id.clone(); break } }
+    let id = new_id("ag")
+    w.agents.put(Agent { id: id.clone(), bot: b.id.clone(), name, face, promoted_from: t.id.clone(), instructions: "$role · ${growth_title(m.field_name)}", created: now() })
+    w.give_portraits()
+    w.touch("turns:${m.asked_in}")
+    w.touch("bot-agents:${b.id}")
+    .Go(team)
+}

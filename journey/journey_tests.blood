@@ -87,7 +87,7 @@ priv fn build_world(mut b: Browser, mut w: World) needs { Drive, http.HostLookup
     b.step("The brain")?
     w.start_brain()?
     b.step("The agents")?
-    let quest = b.name == "helm" || b.name == "party" || b.name == "titles" || b.name == "quests" || b.name == "receipts" || b.name == "guild" || b.name == "board" || b.name == "tavern" || b.name == "rooms"
+    let quest = b.name == "helm" || b.name == "party" || b.name == "titles" || b.name == "quests" || b.name == "receipts" || b.name == "guild" || b.name == "board" || b.name == "tavern" || b.name == "rooms" || b.name == "grow"
     let restricted: Vec<str> = ["god", "limits", "missions", "flows", "backoff", "events", "places", "editor", "editing", "finding", "filelinks", "previews", "papers", "filegit", "look", "files", "render", "answers", "links", "permission", "promises", "ichors", "notify", "views", "terminal", "ops", "spoken", "acts"]
     w.restrict_models = quest || restricted.contains(b.name)
     w.start_agents(quest || b.name == "god" || b.name == "mcp" || b.name == "projectx" || b.name == "connections" || b.name == "events" || b.name == "care", b.name == "modelx" || b.name == "usagex")?

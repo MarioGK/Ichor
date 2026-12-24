@@ -72,6 +72,7 @@ priv fn World.post_tavern(mut w: World, workspace: str, by: str, quest: str, a: 
     if a.kind == "change" && !quest.is_empty() { w.tavern_claim(quest, files, false) }
     if a.kind == "question" {
         let wake = "A Tavern question names you. Answer $id once using tavern kind=answer, reply=$id. Do not ask another question."
+        wake.push(w.mentor_hint(recipient, by, quest))
         if w.missions.rows.get_cloned(to) is .Some(m) && !m.partner_thread.is_empty() && m.partner == recipient { w.say(m.partner_thread, .Ichor, "", wake, []) }
         else { w.tell_lead(to, wake) }
     }

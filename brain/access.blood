@@ -526,6 +526,7 @@ pub fn access_rules() -> Vec<AccessRule> {
         rule("POST /b/*/rules/skill/look", "threads.read")
         rule("GET /b/*/settings", "threads.read")
         rule("GET /b/*/agents/*", "threads.read")
+        rule("GET /b/*/agents/*/growth", "threads.read")
         // A bot file or a repository path may contain any number of directories.
         rule("GET /b/*/files|edit|manage|history|compare/**", "files.read")
         rule("GET /image/*", "threads.read")
@@ -713,6 +714,8 @@ pub fn access_rules() -> Vec<AccessRule> {
         rule("POST /b/*/say", "threads.write", "Wrote to a God")
         rule("POST /b/*/settings|pause|archive|fork|picture|trial|preview|take", "threads.write", "Changed a God")
         rule("POST /b/*/agents/new", "threads.write", "Added a Leader")
+        rule("POST /b/*/agents/promote/*", "settings.write", "Made a party member a leader")
+        rule("POST /b/*/agents/*/correct|forget/*/*", "settings.write", "Changed a leader’s memory")
         rule("POST /b/*/agents/*/archive|save", "threads.write", "Changed a Leader")
         rule("POST /b/*/rules/learn|new", "threads.write", "Added a rule of a God")
         rule("POST /b/*/rules/*/delete|pin|save|switch|undo", "threads.write", "Changed a rule of a God")

@@ -19,6 +19,7 @@ pub struct EditBoard {
 @derive(std.Json, kit.Args)
 @kit.Args(tool: "post_quest", about: "Give a Leader one Quest from note/task IDs, or send changes to a running Quest. Owner words go automatically.")
 pub struct PostQuest {
+    @kit.Args(about: "One subject from the request, such as Billing or Search, for finding a Leader") pub field: str = "",
     @kit.Args(about: "Public title: name the result in at most 60 characters. Keep requested names. No paths, IDs or limits. Example: Plan the move of the harbor records.", required: true) pub title: str = "",
     @kit.Args(about: "Choose a provider/model for orchestration from Which model for what. Applies to both Leaders.") pub leader_model: str = "",
     @kit.Args(about: "Leave empty to post open for free Leaders. To assign directly give the Leader’s name or ID, or auto for the God’s choice.") pub leader: str = "",
@@ -162,6 +163,7 @@ pub fn World.post_quest(mut w: World, by: Caller, a: PostQuest) -> Result<str, s
             }
         }
         id = w.assign_quest(QuestPost {
+            field_name: a.field.trim(),
             title: a.title.trim(),
             leader_model: a.leader_model.trim(),
             partner: a.partner.trim(), first_part: a.first_part.trim(), second_part: a.second_part.trim(),

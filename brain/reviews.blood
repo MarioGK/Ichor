@@ -42,6 +42,7 @@ pub fn World.start_tidy(mut w: World, bot: str) -> Result<str, str> needs { Chan
     let .Some(b) = w.bots.rows.get_cloned(bot) else { return .Err("There is no God like that.") }
     let blocked = w.tidy_blocked(b)
     if !blocked.is_empty() { return .Err(blocked) }
+    w.tidy_leader_notes(bot)
     let at = now()
     let date = w.date_in(w.own_zone(b.workspace), at)
     // Forks share the repository, so a name counts for all bots, also while its branch is still being made.

@@ -11,26 +11,28 @@ pub fn World.busy_leaders(w: World, bot: str) -> Set<str> {
     busy
 }
 
-pub fn World.leader_fit(w: World, a: Agent, goal: str, project: str) -> u64 {
-    let words: Set<str> = Set.new()
-    for word in fit_words(goal) {
-        if word.len() >= 4 && !among(["that", "with", "this", "from", "when", "file", "work", "task", "check", "verify", "scratch", "create", "containing", "worktree", "using", "party", "model", "roles"], word) { let _ = words.insert(word.clone()) }
-    }
+pub fn World.leader_fit(w: World, a: Agent, goal: str, project: str, hard: bool = false, field: str = "") -> u64 {
+    let words = growth_words(goal)
     let score: u64 = 1
     for skill in a.skills {
-        for word in fit_words(skill) { if words.contains(word) { score += 4 } }
+        for word in growth_words(skill) { if words.contains(word) { score += 4 } }
     }
     for id in a.history {
         let .Some(old) = w.missions.find(id) else { continue }
         if !project.is_empty() && old.project == project { score += 6 }
         let past = if old.second_part.is_empty() { old.goal.clone() } else if old.partner == a.id { old.second_part.clone() } else { old.first_part.clone() }
-        for word in fit_words(past) { if words.contains(word) { score += 1 } }
+        for word in growth_words(past) { if words.contains(word) { score += 1 } }
+    }
+    if hard {
+        let subject = if field.is_empty() { growth_field("", "", goal) } else { field.clone() }
+        let practice: u64 = 0
+        for event in a.growth {
+            if event.field == subject || (field.is_empty() && words.contains(event.field)) { practice += event.points() }
+        }
+        // Only expertise in this field outranks word matches on a large Quest.
+        if practice > 0 { return 1_000_000 + practice * 10_000 + std.num.min(score, 9999) }
     }
     score
-}
-
-priv fn fit_words(text: str) -> Vec<str> {
-    std.text.lower(text).replace(".", " ").replace(",", " ").replace("`", " ").replace("\n", " ").split(" ")
 }
 
 pub fn World.quest_leader(mut w: World, n: NewMission, exclude: str = "") -> str needs { Change } {
@@ -42,7 +44,7 @@ pub fn World.quest_leader(mut w: World, n: NewMission, exclude: str = "") -> str
         if a.bot != n.bot { continue }
         count += 1
         if a.archived || a.id == exclude || busy.contains(a.id) { continue }
-        let fit = w.leader_fit(a, n.goal, n.project)
+        let fit = w.leader_fit(a, n.goal, n.project, n.large, n.field_name)
         if fit > score || (fit == score && a.id < best) { best = a.id.clone(); score = fit }
     }
     if !best.is_empty() { return best }
@@ -62,19 +64,9 @@ pub fn World.remember_quest(mut w: World, m: Mission) needs { Change } {
         if id.is_empty() { continue }
         w.record_delivery(id, m)
     }
+    w.propose_leader(m)
     w.touch("bot-agents:${m.bot}")
     w.touch_mission(m.id)
-}
-
-priv fn World.record_delivery(mut w: World, leader: str, m: Mission) needs { Change } {
-    let _ = w.agents.edit(leader, { mut a =>
-        if !a.history.contains(m.id) {
-            a.deliveries += 1
-            a.history.push(m.id.clone())
-            if a.history.len() > 12 { a.history = a.history.slice(1, a.history.len()) }
-        }
-        if !m.lesson.is_empty() && !a.skills.contains(m.lesson) { a.skills.push(m.lesson.clone()) }
-    })
 }
 
 @derive(std.Json, kit.Args)
@@ -120,7 +112,8 @@ pub fn World.offer_quest(mut w: World, by: Caller, m: Mission, a: FinishMission)
         return .Err("$why Review the latest result with read_mission, then call finish_mission with receipt=\"${m.whole}\" and a nonempty report covering the evidence.")
     }
     if !m.offer.is_empty() { return .Ok("Already sent to the God.") }
-    let _ = w.missions.edit(m.id, { mut x => x.offer = short(a.report.trim(), 3000); x.lesson = short(one_line(a.lesson.trim()), 200) })
+    let lesson = w.without_keys(short(one_line(a.lesson.trim()), 200))
+    let _ = w.missions.edit(m.id, { mut x => x.offer = short(a.report.trim(), 3000); x.lesson = lesson.clone() })
     w.note(m.id, m.whole, "handoff", m.leader, "The Leader sent the checked result to the God.\n${short(a.report.trim(), 3000)}")
     if w.missions.rows.get_cloned(m.id) is .Some(current) { w.ask_quest_review(current) }
     .Ok("Delivered for review. End your turn.")
@@ -141,7 +134,7 @@ pub fn World.review_quest(mut w: World, by: Caller, a: ReviewQuest) -> Result<st
     if a.reason.trim().is_empty() { return .Err("Explain the decision against the owner’s request.") }
     if !a.accept {
         w.revise(m.id, "", m.bot, "Delivery returned: ${a.reason}")
-        let _ = w.missions.edit(m.id, { mut x => x.returned = a.reason.trim() })
+        let _ = w.missions.edit(m.id, { mut x => x.returned = a.reason.trim(); x.sent_back += 1 })
         w.tell_lead(m.id, "The God returned your delivery: ${a.reason}\nOriginal words: ${m.original}\nAdd a corrective task using add_task. Include the relevant checked tasks in after. A new combined check is required.")
         return .Ok("Returned to the Leader. The Quest remains open.")
     }

@@ -64,7 +64,7 @@ pub struct DropTask {
 pub struct FinishMission {
     @kit.Args(about: "The result and its evidence for each requirement", required: true) pub report: str = "",
     @kit.Args(about: "Receipt from Ichor after the Judge passed the whole result") pub receipt: str = "",
-    @kit.Args(about: "A reusable skill demonstrated by the Party, if any") pub lesson: str = "",
+    @kit.Args(about: "One reusable fact learned and checked in this Quest, with exact values. At most 200 characters. No secrets.") pub lesson: str = "",
 }
 
 @derive(std.Json, kit.Args)
@@ -106,6 +106,7 @@ pub struct TaskBlocked {
 @derive(std.Json, kit.Args)
 @kit.Args(tool: "verdict", about: "Gives the result of your check.")
 pub struct Verdict {
+    @kit.Args(about: "Only on failure: source ID of a recalled assumption your test disproved") pub wrong_note: str = "",
     @kit.Args(about: "True only if everything under done when is true and you saw it yourself", required: true) pub passed: bool = false,
     @kit.Args(about: "What you checked and what you found. If it failed: what is wrong and how to see it.", required: true) pub findings: str = "",
 }
@@ -420,7 +421,10 @@ priv fn World.tool_verdict(mut w: World, by: Caller, a: Verdict) -> Result<str, 
     if !t.pending_verdict.is_empty() { return .Err("A verdict has already been submitted.") }
     if a.passed {
         let _ = w.tasks.edit(t.id, { mut x => x.pending_verdict = a.findings.trim() })
-    } else { w.take_verdict(t, false, a.findings.trim()) }
+    } else {
+        if !a.wrong_note.is_empty() { w.reject_lesson(t, a.wrong_note.trim()) }
+        w.take_verdict(t, false, a.findings.trim())
+    }
     .Ok("The verdict is kept. End your turn.")
 }
 
@@ -449,7 +453,7 @@ pub fn World.mission_text(w: World, m: Mission) -> str {
 /// What a turn is told about its part in a mission. Empty for every other thread.
 pub fn World.mission_system(w: World, t: Thread) -> str needs { std.sys.Clock } {
     let .Some(m) = w.mission_of(t) else { return "" }
-    if t.checks { return CHECKER.clone() }
+    if t.checks { return "$CHECKER${w.check_lesson(m, t.task)}" }
     if !t.task.is_empty() {
         let place = if is_at_home(t) { "You work in your own repository. The other tasks do not see its files, so put what they need into the evidence and the summary." }
             else if m.project.is_empty() { "Your current working directory is already a private scratch worktree. Keep every deliverable here, using relative paths. A separate temporary directory is outside the checked result. Include the actual output in your evidence." }
@@ -468,7 +472,7 @@ pub fn World.mission_system(w: World, t: Thread) -> str needs { std.sys.Clock } 
     if m.project.is_empty() { s.push("\nEvery Party member starts in a separate disposable scratch worktree. Require relative file paths there. Never tell the Party to create an external temporary folder.") }
     s.push(w.quest_model_instructions(m.workspace))
     s.push("\nLeave who empty for a Party member. Use you only for an owner decision. Call read_mission to see the Party’s results.")
-    if w.agents.find(t.agent) is .Some(a) { s.push("\nYou are ${a.name}. Learned skills (reference only): ${std.text.join(a.skills, "; ")}") }
+    if w.agents.find(t.agent) is .Some(a) { s.push("\nYou are ${a.name}.") }
     if m.state == .Planning { if w.playbooks.find(m.playbook) is .Some(p) { s.push("\n\n${playbook_text(p)}") } }
     s
 }

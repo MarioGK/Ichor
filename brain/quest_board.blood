@@ -48,6 +48,7 @@ pub fn World.post_notice(mut w: World, p: QuestPost, home: Thread) -> Result<str
     let at = now()
     let open = wanted.is_empty() && p.leader.trim() != "auto"
     w.missions.put(Mission {
+        field_name: growth_field(p.field_name, p.title, "${p.result} ${p.words}"),
         id: id.clone(), bot: p.bot.clone(), workspace: home.workspace.clone(), project: p.project.clone(), thread: "", assignment: "open",
         title: p.title.trim(), goal: p.result.trim(), original: p.words.clone(), done_when: p.done_when.trim(),
         partner, first_part: p.first_part.trim(), second_part: p.second_part.trim(), leader_model: p.leader_model.clone(),
@@ -73,7 +74,7 @@ pub fn World.assign_notice(mut w: World, id: str, name: str) -> Result<(),str> n
     let .Some(m) = w.missions.rows.get_cloned(id) else { return .Err("Unknown Quest.") }
     if m.assignment != "open" || !m.leader.is_empty() || m.state != .Planning { return .Err("This Quest is no longer open.") }
     let leader = open_to(w, m.bot, name)?
-    if leader.is_empty() { leader = w.quest_leader(NewMission { bot: m.bot.clone(), goal: m.leader_scope(), project: m.project.clone() }) }
+    if leader.is_empty() { leader = w.quest_leader(NewMission { bot: m.bot.clone(), goal: m.leader_scope(), project: m.project.clone(), large: m.large, field_name: m.field_name.clone() }) }
     w.claim_notice(id, leader, true)
 }
 
@@ -94,7 +95,7 @@ priv fn World.claim_notice(mut w: World, id: str, leader: str, assigned: bool) -
     w.note(id, "", kind, a.id, if assigned { "The God assigned this Quest to ${a.name}." } else { "${a.name} took this Quest." })
     let request = "Original words:\n${m.original}\n\nYour Quest only: ${m.goal}\nDone when: ${m.done_when}\nForm your Party. Ichor handles any required approval before tasks start."
     if !m.second_part.is_empty() {
-        let partner = if m.partner.is_empty() { w.quest_leader(NewMission { bot: m.bot.clone(), goal: m.second_part.clone(), project: m.project.clone() }, a.id) } else { m.partner.clone() }
+        let partner = if m.partner.is_empty() { w.quest_leader(NewMission { bot: m.bot.clone(), goal: m.second_part.clone(), project: m.project.clone(), large: m.large }, a.id) } else { m.partner.clone() }
         let other = w.leader_conversation(m, home, partner, short_title(m.second_part))
         let _ = w.missions.edit(id, { mut x => x.partner = partner.clone(); x.partner_thread = other.clone() })
         w.note(id, "", "joined", partner, "${w.name_from(partner)} joined ${a.name}. ${a.name}: ${m.first_part}. ${w.name_from(partner)}: ${m.second_part}.")
@@ -137,7 +138,7 @@ pub fn World.match_notices(mut w: World) needs { Change } {
         let busy = w.busy_leaders(m.bot)
         for a in w.agents.rows.values() {
             if a.bot != m.bot || a.archived || busy.contains(a.id) { continue }
-            let score = w.leader_fit(a, m.leader_scope(), m.project)
+            let score = w.leader_fit(a, m.leader_scope(), m.project, m.large, m.field_name)
             bids.push(Bid { quest: m.id.clone(), leader: a.id.clone(), score, posted: m.created })
             w.note(m.id, "", "looked_at", a.id, "${a.name} looked at the Quest.")
         }

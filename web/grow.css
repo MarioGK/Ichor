@@ -1,0 +1,12 @@
+.grow-profile { max-width: 70ch; overflow-wrap: anywhere; }
+.grow-profile .line, .grow-proposal { flex-wrap: wrap; }
+.grow-intro { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: clamp(14px, 3vw, 26px); margin: 18px 0; }
+.grow-intro h2, .grow-profile p { margin: 0; }
+.grow-intro progress { display: block; width: 100%; height: 10px; accent-color: var(--accent); margin: 10px 0 4px; }
+.grow-profile h3 { margin: 28px 0 8px; }
+.grow-note, .grow-past { border-top: 1px solid var(--line); padding: 12px 0; }
+.grow-note .line { margin-top: 5px; }
+.grow-profile a { display: inline-flex; align-items: center; min-height: 28px; color: var(--link); }
+.grow-note .line a { flex: 1 1 14ch; }
+.grow-past { justify-content: space-between; }
+.grow-proposal { color: var(--soft); margin-block: 10px; }

@@ -10,6 +10,7 @@ pub fn World.quest_read_only(w: World, t: Thread) -> bool {
 /// The board supplies the original messages, never a model's paraphrase of them.
 @derive(std.Json)
 pub struct QuestPost {
+    pub field_name: str = "",
     pub title: str,
     pub leader_model: str = "",
     pub bot: str,

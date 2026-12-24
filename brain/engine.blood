@@ -259,6 +259,7 @@ priv fn World.send_turn(mut w: World, turn: Turn, t: Thread, host: str) needs { 
     let board = w.at_board(t) || shared
     let system = if shared { w.room_system(t) } else if board { "${w.bot_system(t)}\n\n${w.task_model_words(t.workspace)}" } else { w.system_for(t) }
     if !shared { system.push(w.tavern_new(t, turn.id)) }
+    if !board { system.push(w.recall_lessons(t, turn.id)) }
     let effort = if shared { w.fit_effort(t.workspace, model_key(t.provider, t.model), "low") } else { t.effort.clone() }
     let recall = w.recall_for(t, turn, host, message, system.len())
     let hide = if place is .Bot { .. } { w.vault_pairs() } else { [] }

@@ -7,6 +7,7 @@ pub fn all_parts() -> Vec<str> {
     ["threads", "projects", "bots", "missions", "care", "models", "rooms", "notify", "navigation", "browser", "events", "rewind", "search", "files", "connections", "promises", "workspaces", "elastic",
         "quests",
         "receipts",
+        "grow",
         "guild",
         "party",
         "titles",
@@ -119,6 +120,10 @@ pub fn live(part: str, mut b: Browser, mut w: World) needs { Drive, http.HostLoo
         "party" => {
             b.feature("Models by Party role")
             b.end_feature(try party_steps(mut b,w))
+        }
+        "grow" => {
+            b.feature("What a leader learns")
+            b.end_feature(try grow_steps(mut b, mut w))
         }
         "quests" => {
             b.feature("Quests")

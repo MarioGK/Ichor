@@ -425,6 +425,7 @@ pub fn World.draw_item(w: World, mut h: http.HtmlBuf, i: Item) needs { std.sys.C
 /// `mark` says what is wrong with an answer, such as "Stopped".
 pub fn World.draw_item_with(w: World, mut h: http.HtmlBuf, i: Item, mark: str) needs { std.sys.Clock } {
     if i.kind == .Notice && i.author == .Ichor && i.tool == "quest-card" { w.quest_card(mut h, i); return }
+    if i.kind == .Notice && i.author == .Ichor && i.tool == "promotion" { w.draw_promotion(mut h, i); return }
     if i.kind == .Notice && i.author == .Ichor && i.tool == "bot-line" { draw_bot_line(mut h, i); return }
     if i.author == .Bot && i.way == "bot-answer" && w.threads.find(i.thread) is .Some(chat) && w.bots.find(chat.bot) is .Some(b) && b.main == chat.id { return }
     if !i.shows.is_empty() {

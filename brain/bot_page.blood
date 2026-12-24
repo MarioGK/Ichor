@@ -49,6 +49,10 @@ pub fn World.bot_page(w: World, q: Req) -> Option<Page> needs { std.sys.Clock } 
             if q.at(3).is_empty() {
                 on.push("bot-agents:${b.id}")
                 h.safe(w.draw_bot_agents(b))
+            } else if q.at(4) == "growth" {
+                let a = w.agents.rows.get_cloned(q.at(3))?
+                if a.bot != b.id || b.workspace != q.workspace { return .None }
+                w.growth_page(mut h, q, b, a)
             } else if q.at(4) == "portrait" { w.portrait_page(mut h, b, w.agents.rows.get_cloned(q.at(3))?) }
             else { w.agent_form(mut h, b, w.agents.rows.get_cloned(q.at(3))?) }
         }

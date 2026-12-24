@@ -12,6 +12,7 @@ priv const ROUNDS: u64 = 2
 priv const QUOTA_MS: u64 = 1_800_000
 
 pub struct NewMission {
+    pub field_name: str = "",
     pub goal: str,
     pub done_when: str = "",
     pub notes: Vec<str> = [],
@@ -49,6 +50,7 @@ pub fn World.start_mission(mut w: World, user: str, n: NewMission) -> str needs 
     let thread = w.create_thread(lead)
     let workspace = match w.threads.find(thread) { .Some(t) => t.workspace.clone(), .None => "" }
     w.missions.put(Mission {
+        field_name: growth_field(n.field_name, title, n.goal),
         leader: lead.agent.clone(), progress: now(),
         done_when: n.done_when.clone(), notes: n.notes.clone(),
         original: if n.original.is_empty() { n.goal.clone() } else { n.original.clone() }, requested_by_turn: n.requested_by_turn.clone(), requester: n.requester.clone(), room: n.room.clone(), large: n.large,
@@ -370,6 +372,13 @@ priv fn World.start_ready(mut w: World, m: Mission) needs { Change } {
     if w.tavern_wait(m) { return }
     let all = w.tasks_of(m.id)
     let full = w.budget_used(m) >= 100
+    let active: Map<str,u64> = Map.new()
+    for t in all {
+        if !t.integration && (t.state == .Running || t.state == .Checking) {
+            let count = active.get_cloned(t.planner) ?? 0
+            active.insert(t.planner.clone(), count + 1)
+        }
+    }
     for goes_on in [true, false] {
         for t in all {
             if t.state != .Planned || t.next.is_empty() == goes_on || w.is_busy(t.thread) || w.is_busy(t.check_thread) || !w.dependencies_ready(t) { continue }
@@ -378,6 +387,11 @@ priv fn World.start_ready(mut w: World, m: Mission) needs { Change } {
                 continue
             }
             if full && t.thread.is_empty() { continue }
+            if !t.integration && !t.planner.is_empty() && w.agents.find(t.planner) is .Some(a) {
+                let count = active.get_cloned(t.planner) ?? 0
+                if count >= a.party_capacity() { continue }
+                active.insert(t.planner.clone(), count + 1)
+            }
             w.start_task(m, t)
         }
     }
@@ -534,6 +548,7 @@ pub fn World.take_verdict(mut w: World, t: Task, passed: bool, findings: str) ne
         return
     }
     let rounds = t.rounds + 1
+    let _ = w.missions.edit(t.mission, { mut m => m.sent_back += 1 })
     let _ = w.tasks.edit(t.id, { mut x =>
         x.rounds = rounds
         x.pending_verdict = ""

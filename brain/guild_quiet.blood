@@ -21,7 +21,7 @@ priv fn god_shows(i: Item, answer: str) -> bool {
         .Person => true
         .Bot => false
         .Ichor => match i.kind {
-            .Notice => i.tool == "quest-card" || i.tool == "bot-line" || i.tool == ASKED_TOOL || (i.tool.is_empty() && !has_ids(i.text))
+            .Notice => i.tool == "quest-card" || i.tool == "promotion" || i.tool == "bot-line" || i.tool == ASKED_TOOL || (i.tool.is_empty() && !has_ids(i.text))
             .Failure => true
             _ => i.tool == ASKED_TOOL
         }

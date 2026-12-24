@@ -29,6 +29,7 @@ pub fn World.draw_team_of(w: World, mut h: http.HtmlBuf, b: Bot, agents: Vec<Age
     for a in agents {
         let x = http.HtmlBuf.new()
         kit.div(mut x, "line g-edit")
+        kit.button(mut x, "grow.open", "Leader profile", "", .Ghost, .Go("/b/${b.id}/agents/${a.id}/growth"))
         kit.button(mut x, "portrait.open", "Another portrait", "", .Ghost, .Go("/b/${b.id}/agents/${a.id}/portrait"))
         kit.button(mut x, "agent.edit", "Edit", "edit", .Ghost, .Go("/b/${b.id}/agents/${a.id}"))
         kit.elem(mut x, "span", [("class", "muted small")], if a.model.is_empty() { "Model by the text of the workspace" } else { model_key(a.provider, a.model) })

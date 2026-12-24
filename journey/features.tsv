@@ -2099,3 +2099,9 @@ ichor.send.image	open	See the picture	The God identifies the content of a pictur
 ichor.send.sound	open	Understand a recording	The God knows the spoken words from the speech server and the message keeps the original sound.
 ichor.send.video	open	Understand video	The God describes the change in a video and the words spoken in it.
 ichor.send.quest	open	Quest attachments	The Leader and Party receive the original files sent to the God.
+ichor.grow.recall	open	A leader remembers	A new quest without the old answer uses a relevant dated delivery lesson in its plan and independently checked result. Measure the memory and the provider’s input.
+ichor.grow.replay	open	Experience can be checked	Read stored delivery events after restart and recompute the exact level and progress shown on the team page. Check a level event.
+ichor.grow.correct	open	The owner corrects memory	The owner replaces a wrong note, removes it, and the old values stay out of recall and the leader page after restart.
+ichor.grow.field	open	Specialists get first choice	Two free leaders consider a large open quest. The leader with a verified delivery in the field takes it.
+ichor.grow.promote	open	A party member becomes a leader	A first-pass delivery leads to a proposal in the chat. The owner accepts it and the same member joins the team.
+ichor.grow.skill	open	Learn by doing	A worker reads an installed skill and runs its exact command on a checked task. The delivered quest records the skill and both calls.

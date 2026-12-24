@@ -263,6 +263,7 @@ pub fn World.note_work(mut w: World, thread: str, turn: str) needs { Change } {
 pub fn World.note_mission(mut w: World, id: str) needs { Change } {
     let .Some(m) = w.missions.rows.get_cloned(id) else { return }
     let lesson = if m.lesson.is_empty() { "" } else { " Lesson for Improve: ${m.lesson}" }
+    if !m.partner_lesson.is_empty() { lesson.push(" ${w.name_from(m.partner)}: ${m.partner_lesson}") }
     w.finish_work(m.bot, m.thread, "(/m/$id)", "Quest [${link_text(m.title)}](/t/${m.thread}), [map](/m/$id). ${short(one_line(m.report), 300)}$lesson")
 }
 
