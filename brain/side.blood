@@ -398,7 +398,7 @@ priv fn World.side_projects(w: World, mut h: http.HtmlBuf, v: SideView, lists: S
         let mine = below.get_cloned(id) ?? []
         for member in ids { if member != id { mine.append_move(below.remove(member) ?? []) } }
         let worst = Status { tone: .Idle, word: "" }
-        for member in ids { if states.get_view(member) is .Some(s) && urgency(s.tone) > urgency(worst.tone) { worst = s.clone() } }
+        for member in ids { if states.remove(member) is .Some(s) && urgency(s.tone) > urgency(worst.tone) { worst = move s } }
         w.side_folder(mut h, v, p, mine, ids, mut worst)
     }
     h.raw("</div><div data-entry=\"threads\">")
