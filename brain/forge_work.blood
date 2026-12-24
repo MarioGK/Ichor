@@ -149,9 +149,9 @@ pub enum PullAct {
     /// `note` is empty for the text of the pull request itself.
     React { note: str, what: str, on: bool },
     Change(PullChange),
-    Labels { names: Vec<str>, on: bool },
+    Labels { on: Vec<str>, off: Vec<str> },
     /// Logins, with `team:` in front of a team.
-    Reviewers { who: Vec<str>, on: bool },
+    Reviewers { on: Vec<str>, off: Vec<str> },
     Review(PullVerdict),
     Viewed { paths: Vec<str>, on: bool },
     /// `clean` takes credits of agents out of the message.
@@ -548,17 +548,21 @@ priv fn do_pull_act(p: ForgePlace, x: Pull, seen: Option<PullSeen>, act: PullAct
             forge_react(p, x, to, what, on)?
         }
         .Change(change) => forge_change(p, x, change)?
-        .Labels { names, on } => {
+        .Labels { on, off } => {
             let all = forge_labels(p, x.repo)?
-            forge_set_labels(p, x, all.filter { l => names.contains(l.name) }, on)?
+            if !on.is_empty() { forge_set_labels(p, x, all.filter { l => on.contains(l.name) }, true)? }
+            if !off.is_empty() { forge_set_labels(p, x, all.filter { l => off.contains(l.name) }, false)? }
         }
-        .Reviewers { who, on } => {
-            let list: Vec<PullReviewer> = []
-            for name in who {
-                let team = name.starts_with("team:")
-                list.push(PullReviewer { who: ForgePerson { login: if team { name[5..name.len()].clone() } else { name.clone() } }, team })
+        .Reviewers { on, off } => {
+            for part in [(on, true), (off, false)] {
+                if part.0.is_empty() { continue }
+                let list: Vec<PullReviewer> = []
+                for name in part.0 {
+                    let team = name.starts_with("team:")
+                    list.push(PullReviewer { who: ForgePerson { login: if team { name[5..name.len()].clone() } else { name.clone() } }, team })
+                }
+                forge_ask_reviewers(p, x, list, part.1)?
             }
-            forge_ask_reviewers(p, x, list, on)?
         }
         .Review(v) => forge_review(p, x, v)?
         .Viewed { paths, on } => forge_mark_viewed(p, x, paths, on)?
@@ -661,6 +665,7 @@ priv fn World.forge_heard(mut w: World, j: ForgeJob, news: Result<ForgeNews, For
                 }
                 if s.pull.head_sha != pull.head_sha { s.artifacts = .None; s.artifact_error = ""; s.logs.clear() }
                 s.pull = pull.clone()
+                if place is .Ok(p) && p.read_only { s.pull.rights = PullRights {} }
                 s.time = story.clone()
                 s.checks = checks.clone()
                 s.merging = merging.clone()
@@ -748,7 +753,7 @@ priv fn act_word(act: PullAct) -> str {
         .LeaveQueue => "Out of the merge queue."
         .UpdateBranch { .. } => "The branch is up to date."
         .DeleteBranch => "Deleted the branch."
-        .Reviewers { on, .. } => if on { "Asked for a review." } else { "Request taken back." }
+        .Reviewers { on, .. } => if on.is_empty() { "Request taken back." } else { "Asked for a review." }
         .Change(c) => match c { .Close => "Closed.", .Reopen => "Opened again.", .Ready => "Ready for review.", .Draft => "This is a draft now.", .Merge { .. } => "Merged.", _ => "Saved." }
         _ => ""
     }

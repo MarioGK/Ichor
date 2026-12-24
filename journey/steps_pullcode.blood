@@ -231,7 +231,9 @@ priv fn pull_talk_steps(mut b: Browser, w: World, fj: ForgeServer, gt: ForgeServ
     let .Some(comment) = comments.at_view(0) else { fail Fault.Wrong("Gitea returned no comment to answer") }
     let id = brain.jnumber(comment, "id")
     for i in 0..22 { let _ = gt.change("cid", "POST", "/repos/bob/garden/pulls/1/comments/$id/replies", "{\"body\":\"Answer number $i\"}")? }
-    b.click_for("pull.refresh", .Text("more answers"))?
+    b.click_for("pull.refresh", .Text("24 comments"))?
+    if b.read("String(document.querySelector('.pr-thread').open)")? == "false" { b.click_for("pull.thread", .Text("more answers"))? }
+    b.see("more answers", ".pr-thread")?
     b.gone("Answer number 21", ".pr-thread")?
     b.click_for("pull.more-replies", .Text("Answer number 21"))?
 

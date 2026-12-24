@@ -88,12 +88,13 @@ priv fn pull_people_steps(mut b: Browser, w: World, gt: ForgeServer) needs { Dri
     b.fill("pull-people.search", "ci")?
     b.pick("pull-people.who", "cid", .Any)?
     b.click_for("pull-people.save", .Text("Asked for a review."))?
-    b.see("cid", ".pr-side")?
+    let requested = "[...document.querySelectorAll('.pr-reviewer')].some(e => e.textContent.includes('cid') && e.textContent.includes('Asked'))"
+    b.wait_for("cid was asked, after commenting", requested)?
     gt.wait_for("bob", first, "\"login\":\"cid\"")?
     b.click_for("pull.people", .Text("cid"))?
     b.pick("pull-people.who", "cid", .Any)?
     b.click_for("pull-people.save", .Text("Request taken back."))?
-    b.gone("cid", ".pr-reviewer")?
+    b.wait_for("the request is gone, the review stays", "!$requested && [...document.querySelectorAll('.pr-reviewer')].some(e => e.textContent.includes('cid') && e.textContent.includes('Commented'))")?
     b.proves("t3.pr-detail.reviewers")
 
     b.step("Signs under the text and under comments")?

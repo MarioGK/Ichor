@@ -148,7 +148,7 @@ button.pr-sign { cursor: pointer; } button.pr-sign:hover { background: var(--rai
 }
 
 /* The guide */
-.pr-guide { display: grid; grid-template-columns: 230px minmax(0, 1fr); gap: 22px; align-items: start; }
+.pr-tour { display: grid; grid-template-columns: 230px minmax(0, 1fr); gap: 22px; align-items: start; }
 .pr-stops { display: grid; gap: 26px; grid-template-columns: minmax(0, 1fr); }
 .pr-stop { display: grid; gap: 12px; grid-template-columns: minmax(0, 1fr); padding-bottom: 22px; border-bottom: 1px solid var(--line); scroll-margin-top: 12px; }
 .pr-stop-number { display: inline-grid; place-items: center; width: 26px; height: 26px; border-radius: 50%; font-size: 13px; font-weight: 600; color: var(--violet); background: color-mix(in srgb, var(--violet) 15%, var(--bg)); }
@@ -161,6 +161,6 @@ button.pr-sign { cursor: pointer; } button.pr-sign:hover { background: var(--rai
 .pr-questions { margin: 0; padding-left: 20px; display: grid; gap: 4px; }
 .pr-stop-files { display: flex; flex-wrap: wrap; gap: 6px; } .pr-stop-files .pr-copy { cursor: pointer; }
 .pr-moved.calm { border-color: var(--line); background: var(--card); }
-@media (max-width: 900px) { .pr-guide { grid-template-columns: minmax(0, 1fr); } }
+@media (max-width: 900px) { .pr-tour { grid-template-columns: minmax(0, 1fr); } }
 
 .pr-offline { position: fixed; inset: auto 0 0; z-index: 45; margin: 0; padding: 9px 16px; text-align: center; background: var(--raised); border-top: 1px solid var(--line-strong); }

@@ -134,8 +134,9 @@ priv fn World.pull_code_file(w: World, mut h: http.HtmlBuf, l: PullLook, s: Pull
     let key = sha256(f.path)[0..12].clone()
     // Another state is another element, so that a tick folds a file and a new version opens it again.
     let word = match v { .Yes => "y", .No => "n", .Changed => "c" }
-    let a: Vec<(str, str)> = [("class", "file pr-file"), ("id", "file-$key-$word"), ("data-path", f.path.clone()), ("data-old", f.old.clone()), ("data-preserve-attr", "open")]
-    if v != .Yes && f.added + f.removed <= CODE_LARGE { a.push(("open", "")) }
+    let a: Vec<(str, str)> = [("class", "file pr-file"), ("id", "file-$key-$word"), ("data-path", f.path.clone()), ("data-old", f.old.clone())]
+    if v != .Changed { a.push(("data-preserve-attr", "open")) }
+    if v == .Changed || (v != .Yes && (f.held || f.added + f.removed <= CODE_LARGE)) { a.push(("open", "")) }
     kit.open(mut h, "div", [("id", file_anchor(f.path)), ("class", "pr-file-place")])
     kit.open(mut h, "details", a)
     kit.open(mut h, "summary", [("data-c", "pull.file")])
@@ -256,8 +257,8 @@ pub fn World.pull_review(mut w: World, q: Req, at: PullRef, row: Option<Pull>) -
     let text = w.mask(q.field("text"))
     if letters(text) > PULL_WORDS { return .Wrong { form: no, message: "The text has more than 65,536 letters." } }
     let desk = w.desk(q.user, q.workspace, at)
-    if text.trim().is_empty() && desk.notes.is_empty() && verdict != "approve" { return .Wrong { form: no, message: "Write a summary, or a comment on a line." } }
     if text.trim().is_empty() && verdict == "changes" { return .Wrong { form: no, message: "Say in the summary what has to change." } }
+    if text.trim().is_empty() && desk.notes.is_empty() && verdict != "approve" { return .Wrong { form: no, message: "Write a summary, or a comment on a line." } }
     let notes = desk.notes.clone()
     for n in mut notes { n.text = w.mask(n.text) }
     let act: PullAct = .Review(PullVerdict { verdict, text, notes, sha: q.asked("sha") })

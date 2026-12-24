@@ -925,12 +925,10 @@ priv fn World.pull_picked(mut w: World, q: Req, at: PullRef, row: Option<Pull>) 
     let on = want.filter { n => !have.contains(n) }
     let off = have.filter { n => !want.contains(n) }
     if on.is_empty() && off.is_empty() { return .Wrong { form, message: "Nothing is different." } }
-    if on.len() > PULL_BATCH || off.len() > PULL_BATCH { return .Wrong { form, message: "Change at most $PULL_BATCH at once." } }
-    for part in [(on, true), (off, false)] {
-        if part.0.is_empty() { continue }
-        let act: PullAct = if labels { .Labels { names: part.0.clone(), on: part.1 } } else { .Reviewers { who: part.0.clone(), on: part.1 } }
-        let _ = w.forge_want(ForgeJob { workspace: q.workspace.clone(), user: q.user.clone(), form: form.clone(), work: .Act { at: at.clone(), act } })
-    }
+    if on.len() + off.len() > PULL_BATCH { return .Wrong { form, message: "Change at most $PULL_BATCH at once." } }
+    // The job key includes the form. Send both halves together so neither is discarded as a duplicate.
+    let act: PullAct = if labels { .Labels { on, off } } else { .Reviewers { on, off } }
+    let _ = w.forge_want(ForgeJob { workspace: q.workspace.clone(), user: q.user.clone(), form: form.clone(), work: .Act { at: at.clone(), act } })
     .Done
 }
 

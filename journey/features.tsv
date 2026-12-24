@@ -1182,10 +1182,10 @@ t3.pr-detail.artifacts	open	Artifacts tab	GitHub artifacts of the head commit th
 t3.pr-detail.ask-agent	proven	Ask an agent about it	Asks a question in a thread; 'Fix findings' puts failed checks, open comments and conflicts into the message of this or a new thread; single comments go with 'Add to chat'. Nothing is sent until you send.
 t3.pr-detail.breakdown	proven	Lines by kind of file	Splits the lines into code, tests, mocks, generated and docs.
 t3.pr-detail.checkout	proven	Check a pull request out	In a separate worktree with its own thread (runs the setup action), or in the repository itself; says when local work kept it from the newest commit. Copy the checkout command.
-t3.pr-detail.comment	open	Write and edit comments	Comment with Markdown up to 65,536 characters, edit own ones, 'Close with comment'.
+t3.pr-detail.comment	proven	Write and edit comments	Comment with Markdown up to 65,536 characters, edit own ones, 'Close with comment'.
 t3.pr-detail.completions	open	Complete people and numbers	@ searches users of the host, # and ! search issues and pull requests while writing.
-t3.pr-detail.copy	open	Copy link, number and branch	mod+shift+c copies the address, mod+shift+k the number; branch name and commit ids are copied with a click.
-t3.pr-detail.edit	open	Change title and description	Title and text can be edited where allowed, with Write and Preview.
+t3.pr-detail.copy	proven	Copy link, number and branch	mod+shift+c copies the address, mod+shift+k the number; branch name and commit ids are copied with a click.
+t3.pr-detail.edit	proven	Change title and description	Title and text can be edited where allowed, with Write and Preview.
 t3.pr-detail.labels	open	Change labels	Searchable list of labels; up to 25 at once; needs triage access.
 t3.pr-detail.media	proven	Images and videos of private repositories	Files uploaded to a private pull request are fetched with the server's sign-in and shown.
 t3.pr-detail.new-commits	proven	Notice of new commits	When the branch moved while you read, 'Load new commits' must be pressed before a review or merge.
@@ -1197,11 +1197,11 @@ t3.pr-detail.routing	open	Read through another machine	A machine without sign-in
 t3.pr-detail.terms	proven	Words of each host	GitLab shows merge request and MR, others pull request and PR.
 t3.pr-detail.timeline	open	Timeline of everything	Commits with lines, comments, reviews, resolved threads and state changes in order; bot comments, resolved and outdated ones can be hidden; sort both ways.
 t3.pr-guides.comment	open	Comment and ask in a guide	Lines of a stop take review comments, and a stop can be sent to an agent as a question.
-t3.pr-guides.read	open	Read the guide	Stops with summary, code excerpts, notes, questions and what to look at closely (tradeoff, contract, product, risk, accessibility); read stops are marked, the last one leads to the review.
+t3.pr-guides.read	proven	Read the guide	Stops with summary, code excerpts, notes, questions and what to look at closely (tradeoff, contract, product, risk, accessibility); read stops are marked, the last one leads to the review.
 t3.pr-guides.rewrite	open	Write the guide again	A guide of an older commit says so and can be written again.
-t3.pr-guides.settings	open	Instructions and model for guides	Own instructions and a coding agent as model, for the machine or a project.
+t3.pr-guides.settings	proven	Instructions and model for guides	Own instructions and a coding agent as model, for the machine or a project.
 t3.pr-guides.tools	open	Agents write and read guides	write_pull_request_guides starts up to 20; read_pull_request_guide returns guide and state.
-t3.pr-guides.write	open	Review guide by an agent	Switched on in Settings; 'Write guide' lets Claude or Codex read the pull request in a temporary read-only checkout and make an ordered tour. It takes minutes; a notice says when it is ready or failed.
+t3.pr-guides.write	proven	Review guide by an agent	Switched on in Settings; 'Write guide' lets Claude or Codex read the pull request in a temporary read-only checkout and make an ordered tour. It takes minutes; a notice says when it is ready or failed.
 t3.pr-links.auto	open	Link pull requests to threads	One opened by the app, by an agent's tool, by gh pr create or glab mr create, or found for the branch is linked by itself; an unlinked one does not come back.
 t3.pr-links.badge	open	Pull request beside the thread	Thread list and details show number and color of state; the row offers merge, fix checks, resolve conflicts, ready for review.
 t3.pr-links.context	open	Pull request as context	Typing # or dragging a row adds a pull request to the message as a chip.

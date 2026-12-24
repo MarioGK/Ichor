@@ -224,7 +224,7 @@ noe.onMain((root, later) => {
     form.firstChild.textContent = start === line ? `Line ${line}` : `Lines ${start} to ${line}`
     const area = form.querySelector('textarea')
     area.dataset.complete = place().dataset.word
-    form.querySelector('[type=button]').onclick = () => { close(); file.querySelector('summary').focus() }
+    form.querySelector('[type=button]').onclick = () => { close(); file.querySelector('summary, .pr-lines')?.focus() }
     form.onkeydown = e => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) form.requestSubmit(); if (e.key === 'Escape' && !area.value) close() }
     form.onsubmit = async e => {
       e.preventDefault()
@@ -363,30 +363,37 @@ if (document.body.dataset.workspace !== undefined) pullKnown()
 // On devices where somebody wants that, every pull request that they open is kept with its tabs, and so is each list. The
 // service worker shows the copies while Noe does not answer.
 const pullKeeps = () => localStorage.getItem('noe-keep-pulls') === '1'
-async function pullKeep() {
-  const box = await caches.open('noe-pulls'), here = location.pathname + location.search
-  const word = document.querySelector('.pr-scroll[data-pull]')?.dataset.pull
+async function pullKeep(part) {
+  if (!part.isConnected || !pullKeeps()) return
+  const path = location.pathname, here = path + location.search
+  const word = part.closest('.pr-scroll[data-pull]')?.dataset.pull
+  if (word && !document.querySelector('#pull-head .pr-state')) return
+  const box = await caches.open('noe-pulls')
   if (word) await pullPost(`/pulls/see/${word}/more?limit=300&commit=`, {})
-  const all = word ? ['', '?tab=time', '?tab=code', '?tab=guide'].map(tab => location.pathname + tab) : [here]
+  const all = word ? ['', '?tab=time', '?tab=code', '?tab=guide'].map(tab => path + tab) : [here]
   for (const url of all) {
     // Such a request marks nothing as seen.
-    const answer = await fetch(url, { headers: { 'Noe-Early': '1' } })
-    if (answer.ok && new URL(answer.url).pathname === location.pathname) await box.put(url, answer)
+    const answer = await fetch(url, { cache: 'no-store', headers: { 'Noe-Early': '1', 'Noe-Copy': '1' } })
+    if (!answer.ok || answer.redirected || !pullKeeps()) return
+    const html = await answer.clone().text()
+    if (word && (!html.includes('class="pr-state ') || (url.endsWith('?tab=code') && !html.includes('id="pull-files"')))) return
+    await box.put(url, answer)
   }
-  for (const el of document.querySelectorAll('link[rel=stylesheet], script[src]')) {
+  for (const el of document.querySelectorAll('link[rel=stylesheet], link[rel=icon], script[src]')) {
     const url = new URL(el.href || el.src)
+    if (url.origin !== location.origin || !url.pathname.startsWith('/web/')) continue
     if (!await box.match(url.pathname)) { const file = await fetch(url); if (file.ok) await box.put(url.pathname, file) }
   }
   // The oldest go first when there are many.
   const kept = (await box.keys()).filter(r => new URL(r.url).pathname.startsWith('/pulls'))
   for (const r of kept.slice(0, Math.max(0, kept.length - 200))) await box.delete(r)
-  document.documentElement.dataset.pullsKept = here
+  if (part.isConnected && pullKeeps()) document.documentElement.dataset.pullsKept = here
 }
 noe.onMain((root, later) => {
   const part = root.querySelector('#pull-list, #pull-tab')
   if (!part || !pullKeeps() || document.querySelector('.pr-offline')) return
   let wait
-  const soon = () => { clearTimeout(wait); wait = setTimeout(() => pullKeep().catch(() => {}), 1500) }
+  const soon = () => { clearTimeout(wait); wait = setTimeout(() => pullKeep(root.querySelector('#pull-list, #pull-tab') ?? part).catch(() => {}), 1500) }
   const seen = new MutationObserver(soon)
   seen.observe(part.parentElement, { childList: true, subtree: true })
   soon()

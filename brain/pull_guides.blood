@@ -320,7 +320,7 @@ pub fn World.pull_guide(w: World, mut h: http.HtmlBuf, l: PullLook, s: PullSeen)
     }
     let desk = w.desk(l.user, l.workspace, l.at)
     let read = if desk.guide == g.sha { desk.stops.clone() } else { [] }
-    kit.div(mut h, "pr-guide")
+    kit.div(mut h, "pr-tour")
     kit.open(mut h, "nav", [("class", "pr-tree small"), ("aria-label", "Stops")])
     for i in 0..g.stops.len() {
         let done = read.contains(i)
