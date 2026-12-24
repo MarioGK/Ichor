@@ -423,7 +423,8 @@
     const list = []
     for (let i = 0; i < localStorage.length; i++) {
       const key = localStorage.key(i), at = key.match(/^draft::([\w:-]*)$/), text = at && localStorage.getItem(key).trim()
-      if (!text) continue
+      // The composer keeps what else belongs to a draft beside it, see `composer.js`.
+      if (!text || key.endsWith(':more')) continue
       const url = at[1].startsWith('gr_') ? '/?group=' + at[1] : at[1] ? '/p/' + at[1] : '/'
       list.push({ key, url, text: text.split('\n')[0].slice(0, 80) })
     }

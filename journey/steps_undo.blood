@@ -650,6 +650,7 @@ pub fn undo_threads_steps(mut b: Browser, mut w: World) needs { Drive } fails { 
     b.fill("composer.text", "A plan for the hedge")?
     b.open("${w.origin}/t/th_tree_yew")?
     b.see("A plan for the hedge", "side.draft")?
+    b.wait_for("there is one draft and nothing else", "document.querySelectorAll('[data-c=\"side.draft\"]').length === 1")?
     // The button shows when the row has the pointer or the focus.
     b.wait_for("the row has the focus", "(document.querySelector('[data-c=\"side.draft\"]').focus(), document.querySelector('[data-c=\"side.drop-draft\"]').checkVisibility())")?
     b.click_for("side.drop-draft", .Text("Draft discarded."))?
