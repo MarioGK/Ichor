@@ -1430,15 +1430,15 @@ t3.schedules.webhook-filters	proven	Filters on a webhook	Up to 16 conditions on 
 t3.schedules.webhook-log	proven	See what a webhook got	Recent requests with time, outcome (run, duplicate, joined, bad signature, paused, too many, too old, filtered, failed), headers, query, body and the prompt that was sent.
 t3.schedules.webhook-signature	proven	Check the signature of a webhook	HMAC-SHA256 over the body with header name, hex or base64 and a prefix, and a shared secret.
 t3.schedules.webhook-template	proven	Values of the request in the prompt	{{body.path}}, {{headers.name}}, {{query.name}}, {{body}} and {{request}} are filled in; the log names empty ones.
-t3.scripts.actions	open	Project actions with run button	A project has named shell commands with an icon (play, test, lint, configure, build, debug). They run in a terminal of the thread's folder from a button with menu in the thread details, the palette or a shortcut. The last used one is on the button.
-t3.scripts.default-actions	open	Actions for all projects	Default actions of the environment apply to every project; a project can replace them.
+t3.scripts.actions	proven	Project actions with run button	A project has named shell commands with an icon (play, test, lint, configure, build, debug). They run in a terminal of the thread's folder from a button with menu in the thread details, the palette or a shortcut. The last used one is on the button.
+t3.scripts.default-actions	proven	Actions for all projects	Default actions of the environment apply to every project; a project can replace them.
 t3.scripts.edit	open	Add, change and delete actions	Dialog with name, icon, command, shortcut, preview address and switches; delete asks first.
 t3.scripts.preview-url	open	Open a page when an action runs	previewUrl opens in the browser tab when the action starts and autoOpenPreview is set; also lists the address among the local servers.
 t3.scripts.prompt-into-terminal	open	Run a code block in the terminal	Commands in an answer have a 'Run in terminal' button.
 t3.scripts.run-on-settle	open	Run an action when settling	An action marked runOnSettle runs in the worktree each time the thread settles, one after the other on a server, not in a main checkout. The terminal closes on success and stays on failure.
 t3.scripts.setup-failure	open	Failed setup is shown	A setup that fails is shown with exit code and last lines; the terminal stays open.
 t3.scripts.setup-on-worktree	open	Setup command for new worktrees	An action marked runOnWorktreeCreate runs in a terminal when a worktree is made. async true (default) lets the agent start at once, false holds it until the command ends.
-t3.scripts.shortcut	open	Own shortcut for an action	Each action can have a key combination, stored as script.<id>.run.
+t3.scripts.shortcut	proven	Own shortcut for an action	Each action can have a key combination, stored as script.<id>.run.
 t3.scripts.stop-on-settle	open	Stop an action when settling	stopOnSettle ends the terminal of the action and all its child processes when the thread settles.
 t3.scroll.anchor	open	A sent message moves to the top	After sending, the new message goes to the top of the window, so that the answer is read from its start.
 t3.scroll.follow	open	Follow new text	The thread stays at its end while text arrives, and lets go as soon as the person scrolls up.

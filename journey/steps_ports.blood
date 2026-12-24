@@ -86,7 +86,7 @@ pub fn port_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } {
 
     let name = "$port-${SHELL_THREAD.replace("th_", "")}"
     let own = w.ports.replace("*", name)
-    reach_port(mut b, w, own, name)?
+    reach_port(mut b, w, own)?
     refuse_others(mut b, w, own, name, port.to_u64())?
     forward_page(mut b, w, own)?
     b.step("Stop the program")?
@@ -99,7 +99,7 @@ pub fn port_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.proves("t3.ports.stop")
 }
 
-priv fn reach_port(mut b: Browser, w: World, own: str, name: str) needs { Drive } fails { Fault } {
+priv fn reach_port(mut b: Browser, w: World, own: str) needs { Drive } fails { Fault } {
     b.step("Open the port under an address of its own, as on a phone")?
     b.open(thread_address(w, "terminal"))?
     b.wait_for("the address", "document.querySelector('[data-c=\"port.address\"]')?.target === '_blank'")?
@@ -122,7 +122,6 @@ priv fn reach_port(mut b: Browser, w: World, own: str, name: str) needs { Drive 
     b.wait_for("a form that the program gets", "fetch('/', { method: 'POST', body: 'edit' }).then(r => r.text()).then(t => t === 'got tide')")?
     b.wait_for("a redirect that stays at the address", "fetch('/go').then(r => r.url === '$own/landed?tide=1')")?
     b.proves("t3.ports.open-on-device")
-    let _ = name.clone()
 }
 
 /// What `curl` gets for a request: the status, the headers and the body.

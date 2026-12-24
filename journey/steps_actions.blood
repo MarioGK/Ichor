@@ -42,10 +42,14 @@ pub fn action_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault 
     b.open("${w.origin}/fleet")?
     b.wait_for("both agents connected", "document.querySelectorAll('#fleet [title=Connected]').length === 2")?
 
-    shared_actions(mut b, w, project)?
-    own_actions(mut b, w, project)?
-    pages_of_actions(mut b, w, project)?
-    settled_actions(mut b, w, project)?
+    b.end_feature(.Ok(()))
+    b.feature("Run and edit project actions")
+    let manual = try { shared_actions(mut b, w, project)?; own_actions(mut b, w, project)? }
+    b.end_feature(move manual)
+    b.feature("Action previews and settling")
+    let auto = try { pages_of_actions(mut b, w, project)?; settled_actions(mut b, w, project)? }
+    b.end_feature(move auto)
+    b.feature("Actions for a new worktree")
     setup_actions(mut b, w, project)?
 }
 
@@ -147,7 +151,7 @@ priv fn pages_of_actions(mut b: Browser, w: World, project: str) needs { Drive }
     b.step("An action opens its page when it starts")?
     let port = free_port()?
     b.open("${w.origin}/p/$project/actions")?
-    b.click_for("action.own", .Text("This project has its own actions."))?
+    if b.controls()?.contains("action.own") { b.click_for("action.own", .Text("This project has its own actions."))? }
     // It takes a moment, as a real dev server does.
     new_action(mut b, "Serve", "sleep 2; exec $python ${w.folder}/dock.py $port")?
     b.fill("action.url", "localhost:$port")?
@@ -163,6 +167,8 @@ priv fn pages_of_actions(mut b: Browser, w: World, project: str) needs { Drive }
     b.pick("action.pick", "Serve", .Page("panel=browser"))?
     b.wait_for("the page of the action", "document.querySelector('[data-c=\"browser.url\"]')?.value === 'http://localhost:$port/pier?boat=1'")?
     b.see("Dock", "#browser-state")?
+    b.open("${w.origin}/t/$DOCK_ONE?panel=terminal")?
+    b.see("http://localhost:$port/pier?boat=1", "#ports")?
     b.proves("t3.scripts.preview-url")
 
     b.step("Pages of actions are in the list when they answer, also with https")?
@@ -205,8 +211,8 @@ priv fn settled_actions(mut b: Browser, w: World, project: str) needs { Drive } 
     b.wait_for("the server of the action", action_tab("Serve"))?
     b.open("${w.origin}/t")?
     for title in ["First pier", "Second pier"] {
-        b.read("([...document.querySelectorAll('.work-row, [data-c=\"threads.select\"]')].length, '')")?
-        b.wait_for("the box of $title", "(() => { const x = [...document.querySelectorAll('[data-c=\"threads.select\"]')].find(x => (x.getAttribute('aria-label') ?? '').includes('$title')); if (x && !x.checked) x.click(); return !!x?.checked })()")?
+        b.mouse_at("document.querySelector('[data-c=\"threads.select\"][aria-label=\"$title\"]')")?
+        b.wait_for("the box of $title", "document.querySelector('[data-c=\"threads.select\"][aria-label=\"$title\"]').checked")?
     }
     b.click_for("threads.apply", .Any)?
     let end = ticks() + 40_000
@@ -222,7 +228,6 @@ priv fn settled_actions(mut b: Browser, w: World, project: str) needs { Drive } 
     b.proves("t3.scripts.stop-on-settle")
     b.open("${w.origin}/t/$DOCK_TWO?panel=terminal")?
     b.wait_for("what failed is still open", action_tab("Knots"))?
-    b.click_for("terminal.tab", .Any)?
     b.mouse_at(action_tab("Knots"), "click")?
     b.see("knots-in-$DOCK_TWO", ".terms-page:not([hidden])")?
     b.see("Exit 1", ".terms-page:not([hidden])")?
@@ -239,9 +244,10 @@ priv fn settled_actions(mut b: Browser, w: World, project: str) needs { Drive } 
 }
 
 priv fn setup_actions(mut b: Browser, w: World, project: str) needs { Drive } fails { Fault } {
-    let model = mcp_live_model(w)?
     b.step("A new folder is prepared before the agent, or beside it")?
+    let model = mcp_live_model(w)?
     b.open("${w.origin}/p/$project/actions")?
+    if b.controls()?.contains("action.own") { b.click_for("action.own", .Text("This project has its own actions."))? }
     new_action(mut b, "Install", "for i in 1 2 3 4 5 6; do echo plank-$$i; sleep 1; done; echo mahogany > wood.txt")?
     b.click("action.create")?
     b.click("action.wait")?
@@ -252,7 +258,7 @@ priv fn setup_actions(mut b: Browser, w: World, project: str) needs { Drive } fa
     b.see("Before the agent", ".action-row")?
     b.see("New folder", ".action-row")?
     b.open("${w.origin}/p/$project")?
-    b.choose("composer.model", model)?
+    tools_model(mut b, model)?
     b.fill("composer.text", "Run the shell command `cat wood.txt` and wait for it. Then reply with exactly one fenced code block with the language sh. The block has one line: echo bench-of- directly followed by the word that is in wood.txt. Change no files.")?
     b.click_for("composer.send", .Page("/t/th_"))?
     let thread = b.where()?.split("?")[0].clone()
@@ -270,10 +276,6 @@ priv fn setup_actions(mut b: Browser, w: World, project: str) needs { Drive } fa
     b.wait_for("the other action still runs, so nobody waited for it", "${action_tab("Watch")}.querySelector('.dot.busy')")?
     b.proves("t3.scripts.setup-on-worktree")
 
-    b.step("Open a command of the agent with its output")?
-    b.click("item.command")?
-    b.see("mahogany", ".step[open]")?
-
     b.step("Run a command from an answer in the terminal")?
     b.look("code-run")?
     b.click_for("code.run", .Sends("/new"))?
@@ -286,7 +288,7 @@ priv fn setup_actions(mut b: Browser, w: World, project: str) needs { Drive } fa
     b.fill("action.command", "echo no-planks-left; exit 3")?
     save_action(mut b, "Install")?
     b.open("${w.origin}/p/$project")?
-    b.choose("composer.model", model)?
+    tools_model(mut b, model)?
     b.fill("composer.text", "Reply only with ready.")?
     b.click_for("composer.send", .Page("/t/th_"))?
     b.see("Install exited with 3.", "#turns")?

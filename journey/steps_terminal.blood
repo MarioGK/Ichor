@@ -715,6 +715,7 @@ priv fn model_terminal(mut b: Browser, w: World) needs { Drive } fails { Fault }
     let url = queue_start(mut b, w, model, "Use only the Noe MCP tool run_command via tool_call, exactly once. The command is `echo tide-in; until test -f $release; do sleep 1; done; echo tide-out`. Wait for the result. The test creates that file. Reply only FINISHED.")?
     b.open("${url.split("?")[0]}?panel=terminal")?
     queue_until(mut b, "a terminal for the model's command", action_tab("Model command"))?
+    open_terminal(mut b)?
     b.pick("terminal.tab", "Model command", .Any)?
     shell_says(mut b, "tide-in")?
     b.wait_for("the command still runs", "$FRONT_PAGE.querySelector('.console').dataset.busy && !$SHELL_LINES.includes('tide-out')")?
