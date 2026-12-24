@@ -92,7 +92,7 @@ priv fn board_wait(w: World, thread: str, words: Vec<str>, closed: bool) -> Vec<
 
 priv fn board_burst(mut b: Browser, mut w: World, home: str, id: str, fruit: str, restart: bool) needs { Drive } fails { Fault } {
     b.step("Ten $fruit messages during work, restart: $restart")?
-    let words = [
+    let words: Vec<str> = [
         "Make a $fruit inventory file with one line per crate. Use a Quest.",
         "Also include a weight column in that $fruit inventory. Same Quest.",
         "Add a waiting board task for $fruit labels. No Quest yet.",
