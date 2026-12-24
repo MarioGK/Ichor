@@ -43,7 +43,7 @@ priv fn artifacts_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fa
     let _ = cloud.call("POST", "", "{\"namespace\":\"${cloud.space}\"}")?
     let run = try cloud.day(mut b, w)
     let left = try cloud.names()
-    if left is .Ok(names) { b.say("  ${cloud.space} holds ${names.join(", ")} and is removed now") }
+    if left is .Ok(names) { b.say("  ${cloud.space} holds ${std.text.join(names, ", ")} and is removed now") }
     let clean = try cloud.clean()
     clean?
     run?
