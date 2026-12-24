@@ -313,13 +313,13 @@ old.nav.reopen	open	Reopen the last closed thread	Menu entry goes back to the th
 old.nav.saved-views	proven	Saved views	Save a project or thread as a view, open or remove it from a menu; kept per person and workspace in the browser.
 old.nav.settings-search	proven	Search in Settings	Filters all sections by provider, model, secret, member and more, with the number of matches.
 old.nav.setup-hint	open	Say what is missing at the start	Without a provider the first page leads to the setup.
-old.nav.shortcut-edit	open	Change shortcuts	Each shortcut can be changed, checked for a clash and reset; kept in this browser.
-old.nav.shortcut-help	open	List of all shortcuts	? or Mod+/ opens a searchable list by group.
+old.nav.shortcut-edit	proven	Change shortcuts	Each shortcut can be changed, checked for a clash and reset; kept in this browser.
+old.nav.shortcut-help	proven	List of all shortcuts	? or Mod+/ opens a searchable list by group.
 old.nav.shortcuts	proven	Keyboard shortcuts for places and work	Mod+P project, Mod+E thread, Mod+, settings, Alt+1 to 9 workspace, Alt+Shift+1 to 9 chat, Alt+J and K next chat, Alt+arrows workspace, Alt+` last place, Mod+B menu, Alt+B panel, Alt+M wide panel, Mod+[ and ] back and forward.
 old.nav.sidebar-toggle	proven	Hide the menu on a wide screen	Mod+B hides and shows it, and the browser remembers.
 old.nav.skip-link	proven	Skip to the content	First link for keyboards and screen readers.
 old.nav.swipe	proven	Open the menu by swiping	On phones a swipe from the edge opens and closes the menu.
-old.nav.unknown-page	open	Friendly page for wrong addresses	A page that says what is missing, with a way back.
+old.nav.unknown-page	proven	Friendly page for wrong addresses	A page that says what is missing, with a way back.
 old.notify.badge	proven	Number on the app icon	The installed app shows how many requests are open.
 old.notify.escalate	dead	Remind when nobody answers	A request that is open after 3 minutes is pushed again as urgent; an answer cancels it.
 old.notify.live-title	proven	Toasts for results	Short messages for success, warning and error.
@@ -976,22 +976,22 @@ t3.issues.saved-views	dropped	Save a set of issue filters	Named views on the dev
 t3.issues.scope	dropped	Remote changes need a permission	Changing issues and pull requests from a remote device needs source-control:write.
 t3.issues.state	dropped	Move an issue to another state	The states of the tracker itself are offered: open and closed, or the columns of Linear and the transitions of Jira.
 t3.issues.tools	dropped	Agents work with issues	list_issues, read_issue, create_issue, comment_on_issue, set_issue_state, link_issue, unlink_issue, list_thread_issues; by address or key.
-t3.keys.change	open	Change, add and remove shortcuts	Press the wanted keys to set them, several bindings per command, Unassign, Reset to default. Conflicts with other commands are named; the last matching rule wins.
+t3.keys.change	proven	Change, add and remove shortcuts	Press the wanted keys to set them, several bindings per command, Unassign, Reset to default. Conflicts with other commands are named; the last matching rule wins.
 t3.keys.cite	proven	Cite selection by key	chat.citeSelection, without a default.
 t3.keys.composer-pickers	open	Composer choices by key	Model of the God mod+shift+m, branch mod+shift+g, dictation mod+shift+d.
 t3.keys.composer-send	open	Ways of sending by key	sendAlternate mod+enter while a turn runs, steerQueuedMessage mod+shift+enter, editQueuedMessage alt+up, stash mod+s.
-t3.keys.conditions	open	Conditions for shortcuts	A binding holds only when an expression is true: terminalFocus, terminalOpen, previewFocus, previewOpen, rightPanelOpen, modelPickerOpen, usagePageOpen, composerFocus, draftThreadRoute, turnRunning, composerEmpty, editableFocus, isMac, isWeb, isDesktop with !, &&, || and parentheses, by a visual editor or text.
+t3.keys.conditions	proven	Conditions for shortcuts	A binding holds only when an expression is true: terminalFocus, terminalOpen, previewFocus, previewOpen, rightPanelOpen, modelPickerOpen, usagePageOpen, composerFocus, draftThreadRoute, turnRunning, composerEmpty, editableFocus, isMac, isWeb, isDesktop with !, &&, || and parentheses, by a visual editor or text.
 t3.keys.editor	open	Open in the favorite editor by key	editor.openFavorite mod+o.
-t3.keys.file	open	Shortcuts in a file on the server	keybindings.json, at most 256 rules, shared by all clients of the server; new defaults are added without touching own ones; wrong rules are skipped and a broken file is reported in a toast; button to open the file.
+t3.keys.file	proven	Shortcuts in a file on the server	keybindings.json, at most 256 rules, shared by all clients of the server; new defaults are added without touching own ones; wrong rules are skipped and a broken file is reported in a toast; button to open the file.
 t3.keys.files-search	proven	Find file and search by key	filePicker.toggle mod+p and projectSearch.toggle mod+shift+f.
 t3.keys.find	proven	Find in the thread by key	chat.find mod+f with Enter and Shift+Enter, Escape closes.
 t3.keys.history	proven	Back and forward by key	navigation.back mod+[ and navigation.forward mod+], also by swiping with two fingers with an arrow that follows.
-t3.keys.layout	open	Shortcuts on other keyboard layouts	Keys are found by position and character, so shortcuts work on German, Cyrillic and other layouts and with Option on a Mac.
+t3.keys.layout	proven	Shortcuts on other keyboard layouts	Keys are found by position and character, so shortcuts work on German, Cyrillic and other layouts and with Option on a Mac.
 t3.keys.model-picker	open	Model picker by key	modelPicker.jump.1 to 9, previous and next provider mod+shift+up and down, arrows between providers, models and efforts.
 t3.keys.new-thread	dropped	New thread by key	chat.new mod+n or mod+shift+o, newLocal mod+shift+n, newWithoutProject mod+alt+n.
-t3.keys.page	open	List of all shortcuts	Settings, Keybindings lists every command in groups (navigation, threads, composer, terminal, preview and diff, appearance, project scripts) with keys and conditions; searchable; says that a browser may keep some keys.
+t3.keys.page	proven	List of all shortcuts	Settings, Keybindings lists every command in groups (navigation, threads, composer, terminal, preview and diff, appearance, project scripts) with keys and conditions; searchable; says that a browser may keep some keys.
 t3.keys.palette-actions	proven	Run any action from the palette	Actions besides places: triage, find in thread, copy link, share, restart the agent session, go to file, search in project, new or clone project, workflows, usage, settings, themes, thread menu, forwarded ports. '>' shows actions only. Shortcuts are shown.
-t3.keys.palette-toggle	open	Open the palette by key	commandPalette.toggle, mod+k.
+t3.keys.palette-toggle	proven	Open the palette by key	commandPalette.toggle, mod+k.
 t3.keys.panel-toggle	proven	Panel by key	rightPanel.toggle mod+alt+b, threadPanel.toggle mod+shift+b, rightPanel.new mod+t, rightPanel.close mod+w, maximize mod+alt+e.
 t3.keys.panels-by-key	proven	Diff, preview and terminal by key	diff.toggle mod+d, preview.toggle mod+shift+j, terminal.toggle mod+j.
 t3.keys.pr-number	dropped	Copy pull request number by key	pullRequest.copyNumber mod+shift+k.
@@ -1001,12 +1001,12 @@ t3.keys.scripts	proven	Shortcuts for project scripts	script.<id>.run starts a sc
 t3.keys.sidebar-toggle	proven	Show and hide the sidebar	sidebar.toggle, mod+b, not with Ctrl+B in a terminal. State is remembered.
 t3.keys.terminal-keys	proven	Manage terminals by key	terminal.new mod+n, split mod+d, splitVertical mod+shift+d, close mod+w, previous and next, only with focus in a terminal.
 t3.keys.theme	proven	Theme by key	theme.select mod+alt+a, appearance.cycle mod+alt+shift+a, themeEditor.toggle mod+alt+shift+t.
-t3.keys.thread-actions	open	Act on a thread by key	thread.stop Escape (only when nothing else needs it), settle mod+shift+s, regenerateTitle, copyReference mod+shift+c.
+t3.keys.thread-actions	proven	Act on a thread by key	thread.stop Escape (only when nothing else needs it), settle mod+shift+s, regenerateTitle, copyReference mod+shift+c.
 t3.keys.thread-jump	open	Open threads 1 to 9 by key	thread.jump.1 to 9 with mod+1 to 9 (web only when unbound from isDesktop); holding the modifier shows the numbers on the rows, which stay in place until it is released.
 t3.keys.thread-next	proven	Next and previous thread by key	thread.next and previous, mod+shift+] and [, in the order of the list; ctrl+tab in the desktop app.
 t3.keys.thread-recent	proven	Switch by visit history	thread.recent.next and previous: with Ctrl held a list shows, Tab moves, releasing opens, Escape cancels.
-t3.keys.thread-turns	open	Jump between prompts by key	thread.previousTurn and nextTurn.
-t3.keys.thread-undo	open	Undo the last action on threads	thread.undo mod+z shortly after settling or archiving a thread brings it back.
+t3.keys.thread-turns	proven	Jump between prompts by key	thread.previousTurn and nextTurn.
+t3.keys.thread-undo	proven	Undo the last action on threads	thread.undo mod+z shortly after settling or archiving a thread brings it back.
 t3.keys.usage	proven	Usage page by key	usage.open mod+u; on the page c, t, l for cost, tokens, limits and mod+shift+1 to 4 for day, week, month, quarter.
 t3.labs.background-compaction	proven	Compact context in the middle of a turn	Only Claude Code: when the context is full, Claude shortens it by itself in the middle of a turn, the turn goes on to its end, and the thread shows the tokens before and after. Ichor always asks it to prepare the summary early (precomputeCompactionEnabled); with Claude Code 2.1.357 and Haiku the turn still pauses for some seconds.
 t3.labs.boring-sidebar	dropped	Sidebar with project folders	Threads in folders by project, pinned on top, snoozed and settled below, rows with one or two lines; also from the palette.
@@ -1748,7 +1748,7 @@ t3.threads.move.when-turn-ends	proven	Accepted move waits for the running turn	W
 t3.threads.navigation.older-turns	proven	Load older turns	The newest turns load first; "Load earlier turns" fetches more in pages
 t3.threads.navigation.recent-switcher	proven	Switch between recent threads	Hold Ctrl and press the bound key: list of the 10 threads used last in this window; a tap switches to the one before, releasing Ctrl opens the marked one
 t3.threads.navigation.shortcuts	open	Move between threads with keys	Previous and next chat of the menu (Ctrl/Cmd+Shift+[ and ]), Ctrl/Cmd+1 to 9 for the first nine, back and forward (Ctrl/Cmd+[ and ]); holding the key shows the numbers in the menu
-t3.threads.navigation.turns	open	Jump between turns	Keys for previous and next turn, and a rail at the side with a strip for each message of the person: resting shows question and answer, a click jumps there
+t3.threads.navigation.turns	proven	Jump between turns	Keys for previous and next turn, and a rail at the side with a strip for each message of the person: resting shows question and answer, a click jumps there
 t3.threads.new.machine-choice	dropped	Choose the machine, or balance it	The machine of a new thread is a menu. With two or more machines "Load balancing" picks one: each is Prefer, Normal, Less often or Manual only; a machine that is often offline comes last
 t3.threads.new.no-project	dropped	Thread without a project	"No project" gives an own folder ~/.t3/scratch/<date>-<name>-<id>; Git controls are hidden; deleting the thread leaves the folder
 t3.threads.new.setup-progress	proven	See the preparation of a worktree	A card shows creating the worktree and the setup script with output and cancel; a failure can be retried
@@ -1757,7 +1757,7 @@ t3.threads.new.workspace-choice	dropped	Choose where a thread works	Below the co
 t3.threads.palette.new-thread-in	dropped	New thread in a chosen project	"New thread in…" lists the projects, also searchable directly; "New thread without a project" (Ctrl/Cmd+Alt+N)
 t3.threads.palette.open	proven	Command palette	Ctrl/Cmd+K: actions, projects and threads in one field; ">" limits it to actions; submenus with Backspace to go back; recent threads (12) without a query; shortcuts shown on the right
 t3.threads.palette.ranking	proven	Results learn from use	Threads rank by match, how often and how recently they were opened (halved every two weeks), and which one was picked for the same words before
-t3.threads.palette.thread-actions	open	Thread actions in the palette	The thread menu for the open thread (settle, rename, new title, fork, move, archive, delete…) plus find, copy link, share, show subagents, restart session, go to file, search files; nothing of it on other pages
+t3.threads.palette.thread-actions	proven	Thread actions in the palette	The thread menu for the open thread (settle, rename, new title, fork, move, archive, delete…) plus find, copy link, share, show subagents, restart session, go to file, search files; nothing of it on other pages
 t3.threads.pin.pin	dropped	Pin a thread	"Pin" in menus, hover button, key Ctrl/Cmd+Shift+P. Section Pinned on top; pinning wakes and reopens it; pinned threads never settle by themselves. Unpinning can ask first (setting)
 t3.threads.pin.reorder	dropped	Arrange threads by hand	Drag threads inside Pinned and Active and between Pinned, Active, Settled and Snoozed (dropping does the action). The order is stored on the server and the same on all devices
 t3.threads.popout.window	dropped	Pop a thread out into its own window	Labs setting, desktop only: "Pop out into window" in the title menu, sidebar menu, palette and key thread.popout. The window shows one thread with details, terminal and panel; the main window shows "This thread is in its own window" with "Bring back here" and "Show window". Closing it returns the thread, turns go on; all close with the main window
