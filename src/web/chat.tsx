@@ -34,7 +34,7 @@ export function Chat({ project, room }: { project?: Project; room?: Room }) {
   const thinking = gods.filter(p => godBusy(p) && messages.some(m => m.project === p.id && m.note === "open"))
   const here = room ? live.here[room.id] : undefined
   const typing = (here?.typing ?? []).filter(id => id !== live.me?.id).map(id => nameOf(id) ?? "Somebody")
-  const waiting = quests.filter(needs).length
+  const waiting = guest ? 0 : quests.filter(needs).length
   // In a room a message is for the God that is named, else for the first one.
   const target = (text: string) => room
     ? { room: room.id, project: (gods.find(p => text.toLowerCase().includes(`@${p.name.toLowerCase()}`)) ?? gods[0])?.id ?? room.gods[0] }

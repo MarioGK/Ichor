@@ -50,7 +50,7 @@ function App() {
 
   const page = route.at === "servers" && !guest ? "servers" : route.at === "settings" ? "settings" : route.view === "setup" && id ? "setup" : "chat"
   // A phone shows one thing at a time.
-  const view = route.at === "menu" || (route.at === "home" && !id) ? "menu" : page !== "chat" ? "page" : ["board", "leaders", "tavern"].includes(route.view) ? "board" : "chat"
+  const view = route.at === "menu" ? "menu" : page !== "chat" ? "page" : ["board", "leaders", "tavern"].includes(route.view) ? "board" : "chat"
 
   return <div className="app" data-page={page} data-view={view}>
     <Rail route={route} current={page === "chat" || page === "setup" ? id : undefined} />
@@ -61,7 +61,7 @@ function App() {
     {page === "chat" && (project || room) && <aside aria-label="Quest board"><Board project={project} room={room} view={route.view} quest={route.quest} /></aside>}
     <footer className="tabbar">
       <button aria-current={view === "menu" ? "page" : undefined} onClick={() => go("menu")}><Icon name="list" />Chats</button>
-      <button aria-current={view === "chat" ? "page" : undefined} disabled={!id} onClick={() => go(`${room ? "r" : "w"}/${id}`)}><Icon name="chat" />Chat</button>
+      <button aria-current={view === "chat" && id ? "page" : undefined} disabled={!id} onClick={() => go(`${room ? "r" : "w"}/${id}`)}><Icon name="chat" />Chat</button>
       <button aria-current={view === "board" ? "page" : undefined} disabled={!id} onClick={() => go(`${room ? "r" : "w"}/${id}/board`)}><Icon name="quests" />Quests{asks > 0 && <b className="count">{asks}</b>}</button>
     </footer>
     <Notices live={live} />

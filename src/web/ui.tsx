@@ -24,11 +24,12 @@ export const needs = (q: Quest) => q.state === "asking" || q.state === "push?" |
 export const busy = (q: Quest) => q.state === "planning" || q.state === "working" || q.state === "judging" || q.state === "pushing"
 export const over = (q: Quest) => q.state === "delivered" || q.state === "stopped"
 
-/** A state has a shape as well as a color. */
-export function State({ q }: { q: Quest }) {
+/** A state has a shape as well as a color. A guest waits for the owner, not for themself. */
+export function State({ q, guest }: { q: Quest; guest?: boolean }) {
+  const word = guest && q.state === "asking" ? "Waits for the owner’s Go" : guest && q.state === "push?" ? "Ready, waits for the owner" : words[q.state]
   const shape = q.state === "delivered" ? "M2 6.5l3 3 5-6" : q.state === "paused" ? "M3.5 2v8M8.5 2v8" : q.state === "stopped" ? "M2.5 2.5h7v7h-7z"
     : q.state === "stuck" ? "M2.5 2.5l7 7M9.5 2.5l-7 7" : needs(q) ? "M6 1v7M6 9.8v1.4" : "M6 1l5 5-5 5-5-5z"
-  return <span className="state" data-state={q.state}><svg width="11" height="11" viewBox="0 0 12 12" aria-hidden="true"><path d={shape} /></svg>{words[q.state]}</span>
+  return <span className="state" data-state={q.state}><svg width="11" height="11" viewBox="0 0 12 12" aria-hidden="true"><path d={shape} /></svg>{word}</span>
 }
 
 export const span = (ms: number) => ms < 60e3 ? `${Math.max(0, Math.round(ms / 1e3))} s` : ms < 3600e3 ? `${Math.round(ms / 60e3)} min` : ms < 86400e3 ? `${(ms / 3600e3).toFixed(1)} h` : `${Math.round(ms / 86400e3)} days`
@@ -64,7 +65,7 @@ export const Person = ({ user, name }: { user?: User; name?: string }) => user?.
   : <span className="person" aria-hidden="true">{initials(user?.name || name || "?")}</span>
 export const Face = ({ leader, size = 36 }: { leader?: Leader; size?: number }) => leader
   ? <img className="face" src={portrait(leader.avatar)} alt="" width={size} height={size} />
-  : <span className="face open" style={{ width: size, height: size }} aria-hidden="true"><img src={mark} alt="" /></span>
+  : <span className="face nobody" style={{ width: size, height: size }} aria-hidden="true"><img src={mark} alt="" /></span>
 
 /** For what cannot be taken back: the first click asks, the second does it. */
 export function Sure({ children, ask, onYes, className }: { children: ReactNode; ask: string; onYes: () => void; className?: string }) {

@@ -1,6 +1,6 @@
 /** Where a message is written: the text stays as a draft, files go up at once, and sending does not wait for them. */
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react"
-import { order, useLive } from "./live.ts"
+import { holds, order, useLive } from "./live.ts"
 import { Icon, size } from "./ui.tsx"
 
 type File_ = { key: string; name: string; type: string; size: number; id?: string; part: number; preview?: string; error?: string; stop?: () => void }
@@ -30,6 +30,8 @@ function change(chat: string, x: Partial<Box>) {
   for (const f of listeners) f()
   if (next.queued && next.files.every(f => f.id)) sends.get(chat)?.()
 }
+let recording = false
+holds.add(() => recording || [...boxes.values()].some(b => b.files.some(f => !f.id && !f.error)))
 const patch = (chat: string, key: string, x: Partial<File_>) => change(chat, { files: box(chat).files.map(f => f.key === key ? { ...f, ...x } : f) })
 
 /** Sends one file. The answer of the server may carry the words of a recording. */
@@ -194,6 +196,7 @@ function Mic({ onRecorded, onWrong }: { onRecorded: (b: Blob, name: string) => v
     const r = new MediaRecorder(stream), parts: Blob[] = []
     r.ondataavailable = e => parts.push(e.data)
     r.onstop = () => {
+      recording = false
       for (const t of stream.getTracks()) t.stop()
       set(0)
       const type = (r.mimeType || "audio/webm").split(";")[0]!
@@ -202,6 +205,7 @@ function Mic({ onRecorded, onWrong }: { onRecorded: (b: Blob, name: string) => v
     keep.current = true
     rec.current = r
     r.start()
+    recording = true
     set(Date.now())
   }
   if (!since) return <button type="button" className="icon-button" aria-label="Record a voice message" title="Record a voice message" onClick={start}><Icon name="mic" /></button>

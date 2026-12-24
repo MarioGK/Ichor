@@ -55,8 +55,12 @@ function compare(old: Quest | undefined, q: Quest) {
   if (old && old.state !== "delivered" && q.state === "delivered") for (const f of feasts) f(q)
 }
 
+/** What else must not be cut off by loading a new version, such as a file on its way up. */
+export const holds = new Set<() => boolean>()
+
 /** Whether somebody is in the middle of writing, so that nothing may be taken from under their hands. */
 const writing = () => {
+  if ([...holds].some(f => f())) return true
   const e = document.activeElement
   return (e instanceof HTMLTextAreaElement || (e instanceof HTMLInputElement && !["checkbox", "radio", "range", "button", "submit"].includes(e.type))) && !!e.value.trim()
 }
@@ -137,7 +141,7 @@ open()
 /** Sends an order. False when there is no connection, so that the caller keeps what was written. */
 export function order(name: string, x: object = {}) {
   if (ws?.readyState !== 1) { wrong("Ichor is not connected right now. Nothing was sent."); return false }
-  wrong("")
+  if (name !== "typing") wrong("")
   if (name === "older") asked.push((x as { project: string }).project)
   ws.send(JSON.stringify({ order: name, ...x }))
   return true

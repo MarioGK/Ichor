@@ -22,7 +22,7 @@ export function QuestCard({ q, full, open }: { q: Quest; full?: boolean; open?: 
   const [more, setMore] = useState(!!open)
   useEffect(() => { if (!open || !full) return; setMore(true); card.current?.scrollIntoView({ block: "nearest" }) }, [open, full])
   const board = `w/${q.project}/board/${q.id}`
-  return <article ref={card} className="quest" data-state={q.state} data-needs={needs(q) || undefined} data-full={full || undefined}>
+  return <article ref={card} className="quest" data-state={q.state} data-needs={(owner && needs(q)) || undefined} data-full={full || undefined}>
     <header>
       {owner && <Face leader={hero} size={full ? 44 : 34} />}
       <div>
@@ -30,7 +30,7 @@ export function QuestCard({ q, full, open }: { q: Quest; full?: boolean; open?: 
         <small>{q.n !== undefined && `Quest ${q.n}`}{hero ? `, ${hero.name}, level ${hero.level}` : q.state === "posted" ? ", waits for a Leader" : ""}</small>
       </div>
     </header>
-    <div className="line"><State q={q} /><Age q={q} /></div>
+    <div className="line"><State q={q} guest={!owner} /><Age q={q} /></div>
     {q.why && !over(q) && <p className="why">{q.why}</p>}
     {full && q.plan?.summary && <Markdown text={q.plan.summary} />}
     {tasks.length > 0 && <Way tasks={tasks} state={q.state} />}

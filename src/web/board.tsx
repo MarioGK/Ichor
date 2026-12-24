@@ -108,7 +108,7 @@ function TavernView({ project }: { project: Project }) {
       {said.map((t, i) => { const q = live.quest.find(q => q.id === t.quest); return <li key={t.id} data-kind={t.kind}>
         {(!said[i - 1] || new Date(said[i - 1]!.at).toDateString() !== new Date(t.at).toDateString()) && <p className="day"><span>{day(t.at)}</span></p>}
         <div className="said">
-          {t.kind === "leader" ? <Face leader={who(t)} size={30} /> : <span className="face open" style={{ width: 30, height: 30 }}><img src={mark} alt="" /></span>}
+          {t.kind === "leader" ? <Face leader={who(t)} size={30} /> : <span className="face nobody" style={{ width: 30, height: 30 }}><img src={mark} alt="" /></span>}
           <div><p className="author"><b>{name(t)}</b>{q && <a href={`#w/${q.project}/board/${q.id}`}>quest {q.n}</a>}<time>{clock(t.at)}</time></p><Markdown text={t.text} /></div>
         </div>
       </li> })}
