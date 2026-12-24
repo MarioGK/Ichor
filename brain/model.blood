@@ -287,6 +287,8 @@ pub struct Turn {
     pub mark: str = "",
     /// `Thread.epoch` when it was sent.
     pub epoch: u64 = 0,
+    /// Bytes of Thread.aside included in the prompt, consumed on the first session acknowledgement.
+    pub aside_sent: u64 = 0,
     /// When somebody pressed Stop, see `stopping.blood`.
     pub stop_asked: u64 = 0,
     /// It only plans. See `plan_card.blood`.

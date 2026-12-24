@@ -1797,7 +1797,7 @@ t3.tools-settings.mcp-found	proven	Servers found in the agents' own files	MCP se
 t3.tools-settings.mcp-servers	proven	MCP servers for all agents	Settings, Tools: add, edit, switch off and remove servers by command or address, sign in with OAuth, for everybody or one project; secrets are never shown.
 t3.tools-settings.skills-hidden	open	Hide skills from agents	Names of skills that no agent on the machine, or in one project, gets.
 t3.tools.analytics	proven	Counts of tool use and errors	Each tool call is counted with name, result and error code when usage data is on.
-t3.tools.background-wait	open	Tool: keep the thread working	t3_background_wait marks up to 20 background shells or monitors that the agent waits for; the thread stays Working and wakes when they end. needsUserAction says that a person must finish it.
+t3.tools.background-wait	proven	Tool: keep the thread working	t3_background_wait marks up to 20 background shells or monitors that the agent waits for; the thread stays Working and wakes when they end. needsUserAction says that a person must finish it.
 t3.tools.capabilities	proven	Tool: list providers and models	orchestrator_capabilities gives accounts, models with their options and defaults, favorites, usable modes and features; search finds models outside of the short list, refresh asks the providers again.
 t3.tools.ci	open	Tool: logs and reruns of checks	ci_logs gives the last 1 to 2000 lines (200) of the failed or a named check; ci_rerun starts them again.
 t3.tools.create-threads	proven	Tool: start several threads at once	create_threads makes 1 to 20 threads in the same checkout, each with prompt, title, model and mode.

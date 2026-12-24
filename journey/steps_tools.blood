@@ -226,7 +226,9 @@ priv fn tool_launches(mut b: Browser, w: World, model: str) needs { Drive } fail
     b.see("PICKED", "#turns .it .md")?
     b.wait_for("one pair, two calls and both waiting results", "(()=>{const rows=[...document.querySelectorAll('#turns details')].map(e=>e.textContent);return rows.filter(t=>t.includes('started [First picker]')&&t.includes('started [Second picker]')).length===2 && document.querySelectorAll('#turns .about').length===2 && ['FIRST','SECOND'].every(word=>rows.some(t=>t.includes('last answer:')&&t.includes('MANDARIN')&&t.includes(word)))})()")?
     for title in ["First picker", "Second picker"] {
-        b.pick("about.open", title, .Page("/t/th_"))?
+        let target = b.read("[...document.querySelectorAll('#turns .about')].find(e=>e.textContent.includes('$title'))?.querySelector('[data-c=\"about.open\"]')?.getAttribute('href') || ''")?
+        if !target.starts_with("/t/th_") || target == "/t/$id" { fail Fault.Wrong("The launched thread has no distinct address.") }
+        b.pick("about.open", title, .Page(target))?
         b.see("MANDARIN", "#turns .it .md")?
         b.wait_for("the requested model and mode", "document.querySelector('[data-c=\"composer.model\"]').value === ${std.json.encode(model)} && document.querySelector('[data-c=\"composer.mode\"]').value === 'full'")?
         b.open("${w.origin}/t/$id")?

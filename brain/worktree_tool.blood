@@ -25,7 +25,7 @@ pub fn World.worktree_tool(mut w: World, by: Caller, a: WorktreeTool) -> Result<
     if a.action == "handoff" {
         let .Some(turn) = w.turns.find(by.turn) else { return .Err("The turn ended.") }
         if !w.turn_rights(turn, t).contains("git.write") || !(w.turn_mode(t, turn.host) is .Ok(.Full)) || w.plans(t) { return .Err("Handoff requires full permission and Git access.") }
-        if t.folder.is_empty() || !t.parent.is_empty() || !t.bot.is_empty() { return .Err("Only a top-level thread sharing a project checkout can move to its own worktree.") }
+        if (t.folder.is_empty() && w.pref(of, "start.mode") != "local") || !t.parent.is_empty() || !t.bot.is_empty() { return .Err("Only a top-level thread sharing a project checkout can move to its own worktree.") }
         if !w.pref(of, "worktree.call").is_empty() || w.move_holds(t.id) || w.busy_children(t.id) > 0 { return .Err("Finish the current move or subagents first.") }
         if a.branch.trim().is_empty() || a.instructions.len() > 8000 { return .Err("Name a new branch and give up to 8000 bytes of instructions.") }
         let from = if a.base.is_empty() { base.clone() } else { a.base.clone() }
@@ -52,7 +52,7 @@ pub fn World.worktree_answer(mut w: World, part: str, answer: Answer) needs { Ch
         w.set_pref(of, "worktree.call", if ok { "ready" } else { "" })
         if !ok { w.set_pref(of, "worktree.next", "") }
     }
-    let text = if !ok { answer.error.clone() } else if t.folder.is_empty() { "Own worktree: ${answer.text}" } else { "Shared with ${t.folder}. ${answer.text}" }
+    let text = if !ok { answer.error.clone() } else if !t.folder.is_empty() { "Shared with ${t.folder}. ${answer.text}" } else if w.pref(of, "start.mode") == "local" { "Shared local checkout: ${answer.text}" } else { "Own worktree: ${answer.text}" }
     w.finish_pull_call(id, turn, ok, text)
 }
 
@@ -67,7 +67,8 @@ pub fn World.finish_handoff(mut w: World, turn: Turn, resume: bool) needs { Chan
     if call != "ready" || !resume { return }
     let a = std.json.decode<WorktreeTool>(next) catch { _ => return }
     let .Some(t) = w.threads.rows.get_cloned(turn.thread) else { return }
-    if t.folder.is_empty() || !w.turn_rights(turn, t).contains("git.write") { return }
+    if (t.folder.is_empty() && w.pref(of, "start.mode") != "local") || !w.turn_rights(turn, t).contains("git.write") { return }
+    w.set_pref(of, "start.mode", "worktree")
     w.set_pref(of, "start.base", a.base)
     if w.has_setup(t.project) { w.set_pref(of, "move.setup", "1") }
     let text = if a.instructions.is_empty() { "Continue the current task in your new worktree on ${a.branch}." } else { a.instructions.clone() }

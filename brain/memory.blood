@@ -309,19 +309,24 @@ priv fn World.not_heard(w: World, t: Thread, n: u64) -> str {
 /// Keeps the conversation that a provider reports. A turn that ran before the memory was changed does not bring it back.
 pub fn World.keep_session(mut w: World, turn: str, session: str, mark: str) needs { Change } {
     if session.is_empty() && mark.is_empty() { return }
+    let sent: u64 = 0
     let _ = w.turns.edit(turn, { mut x =>
-        if !session.is_empty() { x.session = session.clone() }
+        if !session.is_empty() {
+            x.session = session.clone()
+            sent = std.mem.replace(mut x.aside_sent, 0)
+        }
         if !mark.is_empty() { x.mark = mark.clone() }
     })
     if session.is_empty() { return }
     let .Some(old) = w.turns.rows.get_cloned(turn) else { return }
     let .Some(t) = w.threads.rows.get_cloned(old.thread) else { return }
     if t.epoch != old.epoch || t.provider != old.provider { return }
-    if t.session == session && t.aside.is_empty() { return }
+    if t.session == session && sent == 0 { return }
     let _ = w.threads.edit(t.id, { mut x =>
         x.session = session.clone()
         x.source = Source {}
-        x.aside = ""
+        // A fork can merge back during the call. Its note belongs to the next message.
+        if sent > 0 && sent <= x.aside.len() && x.aside.is_char_boundary(sent) { x.aside = x.aside[sent..x.aside.len()].trim() }
     })
 }
 

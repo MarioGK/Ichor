@@ -235,6 +235,7 @@ priv fn World.send_turn(mut w: World, turn: Turn, t: Thread, host: str) needs { 
         x.token = sha256(token)
         x.account = account.clone()
         x.epoch = t.epoch
+        x.aside_sent = if !t.aside.is_empty() && recall.before.contains(t.aside) { t.aside.len() } else { 0 }
         x.plan = only_plans
     })
     let _ = w.threads.edit(t.id, { mut x =>
