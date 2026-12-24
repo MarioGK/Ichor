@@ -124,7 +124,7 @@ pub fn World.group_with(mut w: World, starter: str, fresh: str) needs { Change }
 }
 
 /// The conversations beside a thread, which lists do not show.
-pub fn World.is_side_chat(w: World, t: Thread) -> bool { false }
+pub fn World.is_side_chat(w: World, t: Thread) -> bool { !w.pref(.Thread(t.id.clone()), "side.of").is_empty() }
 
 /// `/threads/group` with `group` or a `name`, and `/threads/ungroup`.
 pub fn World.group_act(mut w: World, q: Req) -> Reply needs { Change } {

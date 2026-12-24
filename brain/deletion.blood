@@ -63,6 +63,7 @@ pub fn World.delete_chosen(mut w: World, q: Req, ids: Vec<str>) -> Reply needs {
 /// Everything of a thread goes: also what runs, and the conversations that belong to it.
 pub fn World.delete_thread(mut w: World, id: str, tree: bool) needs { Change } {
     let .Some(t) = w.threads.rows.get_cloned(id) else { return }
+    w.stop_guest(id)
     for child in w.side_chats_of(id) { w.delete_thread(child, false) }
     let hidden: Vec<str> = []
     w.threads.rows.for_each({ key, o => if o.room == id { hidden.push(key.clone()) } })

@@ -109,6 +109,7 @@ priv fn World.workspace_at(w: World, path: Vec<str>) -> Option<str> {
     match path.get_cloned(0) ?? "" {
         "api" if id == "work-items" => match w.tasks.find(next) { .Some(t) => if t.mission.is_empty() { .Some(t.workspace.clone()) } else { w.workspace_of_mission(t.mission) }, .None => .None }
         "t" | "changes" | "files" | "terminal" | "actions" | "ports" | "browser" | "attach" | "rooms" => w.workspace_of_thread(id)
+        "guest" => w.workspace_of_thread(if id == "check" { next } else { id })
         "raw" | "put" | "shelf" => match id { "t" => w.workspace_of_thread(next), "b" => w.workspace_of_bot(next), "f" => w.workspace_of_file(next), _ => .None }
         "menu" | "card" => match id { "t" => w.workspace_of_thread(next), "b" => w.workspace_of_bot(next), "p" => w.workspace_of_project(next), "g" => w.workspace_of_group(next), _ => .None }
         "b" => w.workspace_of_bot(id)
@@ -158,7 +159,7 @@ pub fn World.workspace_of_topic(w: World, topic: str) -> Option<str> {
             "home" => .Some(more.clone()), "bot" => w.workspace_of_bot(more), "project" => w.workspace_of_project(more)
             "mission" => w.workspace_of_mission(more), "thread" => w.workspace_of_thread(more), _ => .None
         }
-        "thread" | "browser" | "shell" | "room" | "roomset" | "team" | "beside" => w.workspace_of_thread(id)
+        "thread" | "browser" | "shell" | "room" | "roomset" | "team" | "beside" | "guest" | "side-panel" => w.workspace_of_thread(id)
         "strip" => w.workspace_of_project(id)
         "routine" => match w.routines.find(id) { .Some(r) => .Some(r.workspace.clone()), .None => .None }
         "review" => match w.reviews.find(id) { .Some(r) => .Some(w.workspace_of_bot(r.bot) ?? ""), .None => .None }
@@ -197,6 +198,7 @@ pub fn World.settle_workspace(mut w: World, mut q: Req, shown: str, page: bool, 
     }
     q.rights = w.rights_in(q.session, q.workspace)
     q.only = match w.sessions.find(q.session) { .Some(s) => s.only.clone(), .None => "" }
+    q.is_guest = match w.sessions.find(q.session) { .Some(s) => s.kind == "guest", .None => false }
     true
 }
 

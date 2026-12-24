@@ -19,7 +19,7 @@ pub fn World.about(w: World, q: Req) -> Option<About> {
     }
 }
 
-priv fn is_panel_tab(name: str) -> bool { name == "linked" || panel_tabs().any({ t => t.0 == name }) }
+priv fn is_panel_tab(name: str) -> bool { name == "linked" || name == "thread" || panel_tabs().any({ t => t.0 == name }) }
 
 /// The tab to show: the one in the address, or the last one of this browser.
 priv fn panel_tab(q: Req) -> str {
@@ -83,12 +83,19 @@ pub fn World.work_panel(w: World, a: About, q: Req, mut on: Vec<str>) -> http.Sa
         links.push((t.1.clone(), "?panel=${t.0}"))
         if t.0 == tab { name = t.1.clone() }
     }
+    if tab == "thread" || (a.thread is .Some(t) && !w.side_chat_threads(t.id).is_empty()) {
+        let other = q.asked("other")
+        let href = if other.is_empty() { "?panel=thread" } else { "?panel=thread&other=$other" }
+        links.push(("Beside", href))
+        if tab == "thread" { name = "Beside" }
+    }
     kit.div(mut h, "panel-head")
     kit.tabs(mut h, "panel", links, name)
     panel_sizes(mut h)
     kit.end(mut h)
     kit.div(mut h, "panel-body")
-    if tab == "missions" { w.missions_panel(mut h, a, q, mut on) }
+    if tab == "thread" && a.thread is .Some(t) { w.side_thread_panel(mut h, t, q, mut on) }
+    else if tab == "missions" { w.missions_panel(mut h, a, q, mut on) }
     else if tab == "subagents" && a.thread is .Some(t) { w.team_panel(mut h, q, t, mut on) }
     else if tab == "linked" { w.linked_panel(mut h, q, mut on) }
     else if a.thread is .Some(t) {

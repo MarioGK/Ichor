@@ -36,7 +36,7 @@ pub layer Web(world: std.sync.Shared<std.sync.Mutex<World>>, config: Config, lin
         }
         let path = std.bytes.to_str(req.path()) ?? ""
         // Somebody with a link has nothing else to show, so only a few bytes are read.
-        if path.starts_with("/pair/") {
+        if path.starts_with("/pair/") || path == "/guest/look" || path == "/guest/use" {
             let size = std.num.parse_u64(req.header("content-length") ?? "") ?? std.u64.MAX
             return if size <= PAIR_BODY && req.header("transfer-encoding").is_none() { .Proceed } else { .Reply(http.Response.status(413)) }
         }
@@ -64,6 +64,14 @@ pub layer Web(world: std.sync.Shared<std.sync.Mutex<World>>, config: Config, lin
             "web" => return .Reply(asset(config, second, http.Form.get_cloned(query, "v") ?? ""))
             "_noe" => return .Reply(health(world, config, second))
             "agent" if second == "pools" || second == "model" => return .Reply(accounts_call(world, config, req, second))
+            "s" => return .Reply(if meta.route_id != POST && parts.len() == 2 { share_response(world, second) } else { http.Response.status(404) })
+            "guest" if second.is_empty() || second == "look" || second == "use" => {
+                if meta.route_id != POST { return .Reply(if second.is_empty() { http.Response.html(200, guest_entry_page(config)) } else { http.Response.status(404) }) }
+                if second != "look" && second != "use" { return .Reply(http.Response.status(404)) }
+                if !origin_is_known(world, req.header("origin") ?? "") { return .Reply(http.Response.status(403)) }
+                let own = http.Cookie.get(req.header("cookie") ?? "", config.cookie("noe_session")) ?? ""
+                return .Reply(guest_entry_call(world, config, second, std.bytes.to_str(req.body_bytes()) ?? "", sender_of(req), req.header("user-agent") ?? "", if own.is_empty() { "" } else { sha256(own) }))
+            }
             "pair" => {
                 if meta.route_id != POST { return .Reply(if second.is_empty() { http.Response.html(200, pair_page(config)) } else { http.Response.status(404) }) }
                 if second != "look" && second != "use" { return .Reply(http.Response.status(404)) }
@@ -124,14 +132,21 @@ pub layer Web(world: std.sync.Shared<std.sync.Mutex<World>>, config: Config, lin
             return .Reply(http.Response.html(401, login_page(config, "")))
         }
         if first == "live" {
-            let topics: Vec<str> = []
-            for q in query { if q.0 == "on" { topics.push(q.1.clone()) } }
+            let asked_topics: Vec<str> = []
+            for q in query { if q.0 == "on" { asked_topics.push(q.1.clone()) } }
+            let topics = asked_topics.clone()
+            let guest_denied = false
             world.with_mutex { mut w =>
+                let guest = match w.sessions.find(session) { .Some(s) => s.kind == "guest", .None => false }
                 topics = w.heard_by(session, topics)
-                for t in topics { if t.starts_with("thread:") && !w.is_held(t[7..t.len()].clone()) { w.read_by(session, t[7..t.len()].clone()) } }
-                w.line_opened(session)
-                w.side_listened(topics, true)
+                if guest && !asked_topics.is_empty() && topics.is_empty() { guest_denied = true }
+                if !guest_denied {
+                    for t in topics { if t.starts_with("thread:") && !w.is_held(t[7..t.len()].clone()) { w.read_by(session, t[7..t.len()].clone()) } }
+                    w.line_opened(session)
+                    w.side_listened(topics, true)
+                }
             }
+            if guest_denied { return .Reply(http.Response.status(403)) }
             cut_off(world, lives)
             let live = Live { conn: meta.conn_id, topics, mark: http.Form.get_cloned(query, "at") ?? "", session: session.clone() }
             lives.with { mut l => l.insert(meta.conn_id.raw(), live.clone()) }
@@ -197,8 +212,8 @@ pub layer Web(world: std.sync.Shared<std.sync.Mutex<World>>, config: Config, lin
             if held is .Some(k) { return .Reply(keys_card(k.0, k.1)) }
             let reply: Reply = .Done
             world.with_mutex { mut w => reply = w.act(q) }
-            // The change may have removed a person or a server.
-            if first == "settings" || first == "fleet" || first == "p" { cut_off(world, lives) }
+            // The change may have removed a person, a server, or ended a guest link.
+            if first == "settings" || first == "fleet" || first == "p" || (first == "t" && q.at(2) == "guest") || (first == "threads" && q.at(1) == "archive") { cut_off(world, lives) }
             return .Reply(answer(reply))
         }
         if first == "api" && second == "backups" {
@@ -215,6 +230,7 @@ pub layer Web(world: std.sync.Shared<std.sync.Mutex<World>>, config: Config, lin
         if first == "api" && second == "diagnostics" { return .Reply(ops_api(world, q)) }
         if first == "api" && second == "releases" { return .Reply(ops_release(config)) }
         if first == "export" && second == "backup" { return .Reply(backup_export(world, config, q)) }
+        if first == "guest" && second == "check" { return .Reply(http.Response.text(200, "ok")) }
         if first == "export" && second == "audit" {
             let lines = ""
             world.with_mutex { mut w => lines = w.audit_export(q) }

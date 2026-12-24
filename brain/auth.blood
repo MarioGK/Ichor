@@ -126,7 +126,8 @@ pub fn World.enter(mut w: World, config: Config, person: Person, agent: str, ip:
 /// The person of a session, when it is still good and the person is still on the list.
 pub fn World.person_of(w: World, session: str) -> Option<str> needs { std.sys.Clock } {
     let s = w.sessions.rows.get_cloned(session)?
-    if s.until < now() { return .None }
+    let at = now()
+    if s.until < at || (s.ends > 0 && s.ends <= at) { return .None }
     let u = w.users.rows.get_cloned(s.user)?
     if !u.owner && !w.setting().allowed.contains(u.email) { return .None }
     .Some(s.user)

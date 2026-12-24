@@ -59,7 +59,7 @@ priv fn World.reserved(w: World, thread: str) -> bool {
 }
 
 /// The server for the files of a thread. A server that is paused can still keep files: the message waits there.
-priv fn World.host_for_files(w: World, t: Thread, thread: str, profile: str) -> Option<str> needs { std.sys.Clock } {
+pub fn World.host_for_files(w: World, t: Thread, thread: str, profile: str) -> Option<str> needs { std.sys.Clock } {
     let same = ""
     w.files.rows.for_each({ _, f => if f.thread == thread && !f.host.is_empty() { same = f.host.clone() } })
     if !same.is_empty() && (t.host.is_empty() || t.host == same) { return .Some(same) }

@@ -173,7 +173,7 @@ pub fn pair_call(world: std.sync.Shared<std.sync.Mutex<World>>, config: Config, 
     if word.is_empty() { answer } else { answer.with_header("Set-Cookie", session_cookie(config, word)) }
 }
 
-priv fn World.may_pair(mut w: World, sender: str) -> bool needs { std.sys.Clock } {
+pub fn World.may_pair(mut w: World, sender: str) -> bool needs { std.sys.Clock } {
     let minute = now() / 60_000
     if w.pair_minute != minute {
         w.pair_minute = minute
@@ -181,7 +181,7 @@ priv fn World.may_pair(mut w: World, sender: str) -> bool needs { std.sys.Clock 
     }
     (w.pair_tries.get_cloned(sender) ?? 0) < PAIR_TRIES
 }
-priv fn World.pair_failed(mut w: World, sender: str) {
+pub fn World.pair_failed(mut w: World, sender: str) {
     let n = w.pair_tries.get_cloned(sender) ?? 0
     w.pair_tries.insert(sender.clone(), n + 1)
 }

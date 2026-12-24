@@ -168,7 +168,7 @@ pub struct NewSession {
 /// is kept, so nobody can read it again.
 pub fn World.open_session(mut w: World, n: NewSession) -> str needs { Change } {
     let at = now()
-    let word = if n.kind.is_empty() { random_hex(32) } else { "noe_${random_hex(32)}" }
+    let word = if n.kind.is_empty() || n.kind == "guest" { random_hex(32) } else { "noe_${random_hex(32)}" }
     let until = at + n.days * 86_400_000
     if n.ends > 0 { until = std.num.min(until, n.ends) }
     w.sessions.put(Session {
@@ -185,7 +185,8 @@ pub fn World.session_with(w: World, word: str, token: bool) -> Option<str> needs
     if word.is_empty() { return .None }
     let id = sha256(word)
     let s = w.sessions.find(id)?
-    if s.kind.is_empty() == token { return .None }
+    let browser = s.kind.is_empty() || s.kind == "guest"
+    if browser == token { return .None }
     let _ = w.person_of(id)?
     .Some(id)
 }
@@ -469,6 +470,16 @@ pub fn access_rules() -> Vec<AccessRule> {
         rule("POST /ports/*/look", "threads.read")
         rule("POST /ports/*/stop/*", "terminals.use", "Ended a program on a port")
         rule("POST /ports/**", "browser.use", "Changed the address of a port")
+        // Frozen shares and guest links.
+        rule("GET /settings/shares", "access.read")
+        rule("POST /settings/shares/rotate", "people.write", "Revoked all shared links")
+        rule("POST /settings/shares/guest-toggle", "settings.write", "Changed guest links setting")
+        rule("POST /settings/shares/*/revoke", "threads.write", "Revoked a shared link")
+        rule("GET /guest/check/*", "threads.read")
+        rule("POST /guest/*/propose", "threads.read")
+        rule("POST /guest/*/attach", "threads.read")
+        rule("POST /t/*/share", "threads.write", "Shared a frozen copy of a thread")
+        rule("POST /t/*/guest/**", "threads.write", "Changed guest sharing of a thread")
         // New lines go above this one.
     ]
 }
@@ -495,6 +506,7 @@ pub fn World.thread_at(w: World, path: Vec<str>) -> str {
     let next = path.get_cloned(2) ?? ""
     match path.get_cloned(0) ?? "" {
         "t" | "changes" | "files" | "terminal" | "actions" | "ports" | "browser" | "attach" | "rooms" => id
+        "guest" => if id == "check" { next } else { id }
         "raw" | "put" | "shelf" => match id { "t" => next, "f" => match w.files.find(next) { .Some(f) => f.thread.clone(), .None => "" }, _ => "" }
         "image" => match w.files.find(id) { .Some(f) => f.thread.clone(), .None => "" }
         "page" => match w.items.find(id) { .Some(i) => i.thread.clone(), .None => "" }
@@ -513,6 +525,7 @@ pub fn World.refusal(w: World, q: Req, post: bool) -> Option<str> needs { std.sy
     let .Some(s) = w.sessions.rows.get_cloned(q.session) else { return .Some("You are not signed in.") }
     if s.kind == "maintenance" && rule.right != "maintenance" { return .Some("This token can only run maintenance commands.") }
     if w.person_of(q.session) != .Some(q.user.clone()) { return .Some("You are not signed in.") }
+    if s.kind == "guest" { return w.guest_refusal(s, q.path, post) }
     if !s.only.is_empty() && w.thread_at(q.path) != s.only { return .Some("This link shows one conversation only.") }
     if (q.at(0) == "port" && w.policy.denies("previewTunnel")) || (q.at(0) == "actions" && w.policy.denies("layoutCommands")) || (post && q.at(0) == "fleet" && q.at(1) == "add" && w.policy.denies("linkedEnvironments")) { return .Some("${w.policy.organization} has turned this feature off.") }
     let have = w.rights_in(q.session, q.workspace)
@@ -544,7 +557,7 @@ priv fn topic_right(kind: str) -> str {
         "bot-files" | "bot-history" | "bot-commit" | "bot-compare" => "files.read"
         "noes" => "access.read"
         "linked" | "overview" | "sidelist" | "archive" | "asks" | "routines" | "reviews" | "missions" | "bots" | "models" | "activity" | "around" | "thread" | "browser" | "room" | "roomset" | "team" | "beside" | "strip" | "agents" | "routine" | "review" => "threads.read"
-        "mtask" | "mhead" | "mmap" | "mlist" | "mtime" | "mthreads" => "threads.read"
+        "mtask" | "mhead" | "mmap" | "mlist" | "mtime" | "mthreads" | "guest" | "side-panel" => "threads.read"
         _ => if kind == "bot" || kind.starts_with("bot-") { "threads.read" } else { EVERYTHING }
     }
 }
@@ -556,6 +569,10 @@ pub fn World.heard_by(w: World, session: str, topics: Vec<str>) -> Vec<str> need
     if s.kind == "link" { return [] }
     let out: Vec<str> = []
     for t in topics {
+        if s.kind == "guest" {
+            if w.guest_topic_allowed(s, t) { out.push(t.clone()) }
+            continue
+        }
         if t.starts_with("mine:") {
             let (device, workspace) = split_part(split_part(t).1)
             if device == sha256(session) && s.only.is_empty() && w.rights_in(session, workspace).contains("accounts.manage") { out.push(t.clone()) }

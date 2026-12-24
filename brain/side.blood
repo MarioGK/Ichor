@@ -156,6 +156,7 @@ pub fn World.status_of(w: World, t: Thread) -> Status needs { std.sys.Clock } {
         .Idle => ()
     }
     if t.stand.fresh { return Status { tone: .Good, word: "Woke from snooze", since: t.stand.woke } }
+    if w.has_guest_request(t.id) { return Status { tone: .Ask, word: "Request", since } }
     if t.unread { return Status { tone: .Good, word: "New answer", since } }
     if w.waits_for_event(t.id) { return Status { tone: .Wait, word: "Waiting for an event", since } }
     if w.has_agents_at_work(t) { return Status { tone: .Wait, word: "Waiting for its agents", since } }

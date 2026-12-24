@@ -137,7 +137,7 @@ pub fn World.draw_team(w: World, thread: str) -> http.SafeHtml needs { std.sys.C
 priv fn World.team_row(w: World, mut h: http.HtmlBuf, parent: str, t: Thread) needs { std.sys.Clock } {
     kit.open(mut h, "div", [("class", "line team-row"), ("id", "team-${t.id}")])
     kit.dot(mut h, w.team_tone(t), w.team_word(t))
-    kit.open(mut h, "a", [("class", "grow"), ("href", "?panel=subagents&agent=${t.id}"), ("data-c", "team.open")])
+    kit.open(mut h, "a", [("class", "grow"), ("href", "?panel=subagents&agent=${t.id}"), ("data-main-href", "/t/${t.id}"), ("data-side-link", "1"), ("data-c", "team.open")])
     kit.elem(mut h, "span", [("class", "name")], t.title)
     kit.elem(mut h, "span", [("class", "muted small")], "${w.team_word(t)} · ${w.team_facts(t)}")
     kit.close(mut h, "a")

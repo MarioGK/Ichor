@@ -1,7 +1,420 @@
-/// Side chats, guests and links.
+/// Side chats, guests, frozen shares, links, copy/export, search, welcome, import and thread options.
 namespace journey
 
+@derive(std.Json)
+priv struct CdpCookie { name: str = "", value: str = "" }
+@derive(std.Json)
+priv struct CdpCookies { cookies: Vec<CdpCookie> = [] }
+
+priv fn views_status(w: World, pass: Pass, method: http.Method, path: str, form: str, want: u64) -> Answered needs { Drive } fails { Fault } {
+    let got = w.direct(pass, method, path, form)?
+    if got.status != want { fail Fault.Wrong("$path answered ${got.status} and not $want: ${brain.short(got.text, 200)}") }
+    got
+}
+
+priv fn views_post_json(w: World, path: str, body: str) -> Answered needs { Drive } fails { Fault } {
+    provide { http.LiteralLookup, std.sys.TlsRoots.Empty } {
+        provide { http.ClientFetch(http.ClientFetchConfig { allow_http: true, allow_private_ips: true }) } {
+            try {
+                let ask = http.ClientRequest.new(.Post, "${w.origin}$path")
+                    .with_header("Origin", w.origin)?
+                    .with_header("Content-Type", "application/json")?
+                    .with_text_body(body)
+                    .with_timeout(http.ClientTimeout { total_ms: 20_000 })
+                let answer = http.Client.execute(ask)?
+                Answered { status: answer.status.to_u64(), text: answer.text()?, cookie: answer.header("set-cookie") ?? "", place: answer.header("location") ?? "" }
+            } catch { _ => fail Fault.Wrong("Noe did not answer to a JSON request to $path") }
+        }
+    }
+}
+
+priv fn cookie_val(header: str) -> str {
+    let first = header.split(";")[0].clone()
+    let cut = first.find("=") ?? return ""
+    first[cut + 1..first.len()].clone()
+}
+
+priv fn extract_thread_id(html: str) -> str {
+    let rest = html.split("/t/").get_cloned(1) ?? ""
+    let out = ""
+    for i in 0..rest.len() {
+        let b = rest.byte(i)
+        if (b >= 'a' && b <= 'z') || (b >= '0' && b <= '9') || b == '_' || b == '-' { out.push(rest[i..i + 1].clone()) } else { break }
+    }
+    out
+}
+
 pub fn views_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
-    b.step("Open Noe")?
+    b.step("Pause servers and prepare two threads")?
     b.enter(w)?
+    open_settings(mut b, "servers", "/settings/servers")?
+    b.pick("fleet.pause", "Pause", .Text("Resume"))?
+    b.pick("fleet.pause", "Pause", .Gone("Pause"))?
+
+    // Create two threads: one to share, one that must stay strictly private.
+    let res1 = views_status(w, by_cookie(w.cookie), .Post, "/t", "text=Hello+from+shared+thread+alpha", 200)?
+    let th1 = extract_thread_id(res1.text)
+    if !th1.starts_with("th_") { fail Fault.Wrong("could not read first thread id from ${res1.text}") }
+    let res2 = views_status(w, by_cookie(w.cookie), .Post, "/t", "text=PRIVATE_OTHER_THREAD_SECRET_CONTENT", 200)?
+    let th2 = extract_thread_id(res2.text)
+    if !th2.starts_with("th_") { fail Fault.Wrong("could not read second thread id from ${res2.text}") }
+    // Stop queued turns so threads are idle and ready.
+    let _ = views_status(w, by_cookie(w.cookie), .Post, "/t/$th1/stop", "", 204)?
+    let _ = views_status(w, by_cookie(w.cookie), .Post, "/t/$th2/stop", "", 204)?
+
+    shares_and_guests_steps(mut b, mut w, th1, th2)?
+    side_chats_and_split_steps(mut b, mut w, th1, th2)?
+}
+
+priv fn views_model(w: World) -> str {
+    for want in [wire.Provider.Antigravity, wire.Provider.Codex, wire.Provider.Claude] {
+        for (p, m) in w.models {
+            if p == want { return "${p.name()}/$m" }
+        }
+    }
+    if !w.models.is_empty() { return "${w.models[0].0.name()}/${w.models[0].1}" }
+    ""
+}
+
+priv fn side_chats_and_split_steps(mut b: Browser, mut w: World, th1: str, th2: str) needs { Drive } fails { Fault } {
+    b.step("Start side chats with /side and /btw without disturbing the main thread")?
+    b.open("${w.origin}/t/$th1")?
+    b.fill("composer.text", "/side Quick side check alpha")?
+    b.press("Enter")?
+    b.wait_for("side chat opened in right panel", "location.search.includes('panel=thread') && !!document.getElementById('side-pane')")?
+    let side1 = decoded<str>(b.ask("document.getElementById('side-pane').dataset.sideThread")?)?
+    if !side1.starts_with("th_") { fail Fault.Wrong("missing side chat id: $side1") }
+    b.see("Quick side check alpha", "#side-turns")?
+    b.gone("Quick side check alpha", "#turns")?
+    b.gone("Quick side check alpha", "#side")?
+    b.see("Context from", "#side-pane")?
+    b.look("views-side-chat")?
+    // Stop side1's queued turn while servers are paused.
+    let _ = views_status(w, by_cookie(w.cookie), .Post, "/t/$side1/stop", "", 204)?
+
+    // Cannot start a side chat from a side chat.
+    let nested = views_status(w, by_cookie(w.cookie), .Post, "/t/$side1/side", "", 200)?
+    if !nested.text.contains("cannot start another side chat") { fail Fault.Wrong("nested side chat was not refused: ${nested.text}") }
+
+    // /btw starts another side chat cleanly.
+    b.fill("composer.text", "/btw Second side note")?
+    b.press("Enter")?
+    b.wait_for("second side chat opened", "document.getElementById('side-pane')?.dataset.sideThread && document.getElementById('side-pane').dataset.sideThread !== ${quoted(side1)}")?
+    let side2 = decoded<str>(b.ask("document.getElementById('side-pane').dataset.sideThread")?)?
+    let _ = views_status(w, by_cookie(w.cookie), .Post, "/t/$side2/stop", "", 204)?
+    b.proves("t3.threads.side-chat.start")
+
+    b.step("Add a side chat back into the main composer as a thread chip")?
+    b.click_for("side-chat.add", .Text("Second side note"))?
+    b.wait_for("thread chip inserted in main composer", "!!document.querySelector('#composer .chp[data-kind=\"thread\"][data-value=${quoted(side2)}]')")?
+    b.proves("t3.threads.side-chat.add-to-chat")
+
+    b.step("Close an unused side chat to delete it, list used ones, promote, Ctrl+click, and test setting")?
+    // Create an unused side chat from the thread menu and close it -> deleted automatically.
+    b.click_for("thread.menu", .Text("Start side chat"))?
+    b.click_for("thread.side-chat", .Any)?
+    b.wait_for("unused side chat opened", "document.getElementById('side-pane')?.dataset.sideThread && document.getElementById('side-pane').dataset.sideThread !== ${quoted(side2)}")?
+    let unused_id = decoded<str>(b.ask("document.getElementById('side-pane').dataset.sideThread")?)?
+    b.click_for("side-thread.close", .Page("panel=off"))?
+    // Confirm the unused side chat was deleted (404).
+    let _ = views_status(w, by_cookie(w.cookie), .Get, "/t/$unused_id", "", 404)?
+
+    // Related threads shows the two used side chats; normal click opens in right panel.
+    b.click_for("thread.menu", .Text("Related threads"))?
+    b.click_for("thread.related", .Text("Side chats"))?
+    b.see("Quick side check alpha", "#lineage")?
+    b.see("Second side note", "#lineage")?
+    b.pick("side-chat.open", "Quick side check alpha", .Page("panel=thread"))?
+    // Switch panel tab to Files and back to Beside (opens newest side chat side2).
+    b.click_for("panel.files", .Page("panel=files"))?
+    b.click_for("panel.beside", .Page("panel=thread"))?
+    // Promote side chat to main view, then click parent link back.
+    b.click_for("side-thread.promote", .Page("/t/$side2"))?
+    b.click_for("thread.menu", .Text("Related threads"))?
+    b.click_for("thread.related", .Text("Context from"))?
+    b.click_for("lineage.open", .Page("/t/$th1"))?
+
+    // Delete side2 via the side panel delete button.
+    b.click_for("thread.menu", .Text("Related threads"))?
+    b.click_for("thread.related", .Text("Second side note"))?
+    b.pick("side-chat.open", "Second side note", .Page("panel=thread"))?
+    b.click_and_answer("side-chat.delete", true, .Page("panel=off"))?
+    let _ = views_status(w, by_cookie(w.cookie), .Get, "/t/$side2", "", 404)?
+
+    // Ctrl+click on a side chat link opens it directly in the main view.
+    b.click_for("thread.menu", .Text("Related threads"))?
+    b.click_for("thread.related", .Text("Quick side check alpha"))?
+    let _ = b.ask("(() => { const a = [...document.querySelectorAll('#lineage [data-c=\"side-chat.open\"]')].find(e => e.textContent.includes('Quick side check alpha')); a.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, ctrlKey: true })); })()")?
+    b.wait_for("ctrl+click opened in main view", "location.pathname === '/t/$side1'")?
+
+    // Change setting "Open subagents and side chats in" to Main view and verify plain click opens in main view.
+    open_settings(mut b, "threads", "/settings/threads")?
+    b.choose("thread-settings.side-target", "main")?
+    b.click_for("thread-settings.save", .Text("Settings saved."))?
+    b.open("${w.origin}/t/$th1")?
+    b.click_for("thread.menu", .Text("Related threads"))?
+    b.click_for("thread.related", .Text("Quick side check alpha"))?
+    b.pick("side-chat.open", "Quick side check alpha", .Page("/t/$side1"))?
+    // Switch setting back to Right panel.
+    open_settings(mut b, "threads", "/settings/threads")?
+    b.choose("thread-settings.side-target", "panel")?
+    b.click_for("thread-settings.save", .Text("Settings saved."))?
+    b.proves("t3.threads.split.right-panel")
+
+    // Reopen closed panel tab with Ctrl+Shift+T (view.reopenClosed).
+    b.step("Reopen closed right-panel tabs with Ctrl+Shift+T")?
+    b.open("${w.origin}/t/$th1?panel=files")?
+    b.wait_for("files panel open", "document.querySelector('#panel [data-c=\"panel.files\"][aria-current=page]')")?
+    b.click_for("panel.toggle", .Page("panel=off"))?
+    let _ = b.ask("noe.run('view.reopenClosed')")?
+    b.wait_for("files panel reopened", "document.querySelector('#panel [data-c=\"panel.files\"][aria-current=page]')")?
+    let _ = b.ask("noe.run('rightPanel.close')")?
+    b.wait_for("panel closed by command", "location.search.includes('panel=off')")?
+    b.proves("t3.threads.split.reopen-closed")
+
+    // Proactive panels: off by default, opens Subagents automatically when turned on, stays closed once dismissed.
+    b.step("Proactive panels open Subagents only when turned on and stay closed when dismissed")?
+    b.open("${w.origin}/t/$th1?panel=off")?
+    b.wait_for("proactive off by default", "document.body.dataset.proactive === 'off'")?
+    b.click_for("thread.menu", .Text("New subagent"))?
+    b.click_for("thread.child", .Text("Task"))?
+    b.fill("child.text", "Check status one")?
+    b.click_for("child.save", .Page("/t/th_"))?
+    b.open("${w.origin}/t/$th1?panel=off")?
+    b.wait_for("panel stays closed when proactive is off", "document.getElementById('panel').hidden")?
+
+    open_settings(mut b, "threads", "/settings/threads")?
+    b.choose("thread-settings.proactive", "on")?
+    b.click_for("thread-settings.save", .Text("Settings saved."))?
+    b.open("${w.origin}/t/$th1?panel=off")?
+    b.wait_for("subagents panel opened proactively", "document.querySelector('#panel [data-c=\"panel.subagents\"][aria-current=page]')")?
+    // Close the panel and verify it stays closed for the same subagent.
+    b.click_for("panel.toggle", .Page("panel=off"))?
+    b.wait_for("panel stayed closed", "document.getElementById('panel').hidden")?
+    // Stop the subagent and restore proactive off.
+    let _ = views_status(w, by_cookie(w.cookie), .Post, "/t/$th1/stop-team", "", 204)?
+    open_settings(mut b, "threads", "/settings/threads")?
+    b.choose("thread-settings.proactive", "off")?
+    b.click_for("thread-settings.save", .Text("Settings saved."))?
+    b.proves("t3.threads.split.proactive")
+
+    // Archiving a parent thread archives its side chats too, and unarchiving brings them back.
+    b.step("Archiving a parent thread archives its side chats too")?
+    let _ = views_status(w, by_cookie(w.cookie), .Post, "/threads/archive", "thread=$th1", 200)?
+    let arch_side = views_status(w, by_cookie(w.cookie), .Post, "/t/$side1/say", "text=blocked", 200)?
+    if !arch_side.text.contains("archived") { fail Fault.Wrong("side chat was not archived with parent: ${arch_side.text}") }
+    let _ = views_status(w, by_cookie(w.cookie), .Post, "/threads/unarchive", "thread=$th1", 200)?
+    b.proves("t3.threads.side-chat.list-lifecycle")
+
+    // Pop-out window (closest web form: ?popout=1 without sidebar + return button).
+    b.step("Open thread in its own window view without sidebar")?
+    b.open("${w.origin}/t/$th1?popout=1")?
+    b.wait_for("popout hides sidebar", "!document.getElementById('side') && document.querySelector('.popout-shell')")?
+    b.click_for("popout.return", .Page("/t/$th1"))?
+    b.wait_for("full view restores sidebar", "!!document.getElementById('side')")?
+
+    // Selection toolbar & live side chat context with a real low-tier model.
+    let model = views_model(w)
+    if !model.is_empty() {
+        b.step("Select text in an assistant answer to cite or ask in a side chat, with main-thread context")?
+        // Resume servers for a quick real turn.
+        open_settings(mut b, "servers", "/settings/servers")?
+        b.pick("fleet.pause", "Resume", .Text("Pause"))?
+        b.pick("fleet.pause", "Resume", .Gone("Resume"))?
+
+        let saved_patience = b.patience_ms
+        b.patience_ms = 60_000
+        b.open("${w.origin}/t/$th1")?
+        b.choose("composer.model", model)?
+        b.fill("composer.text", "Reply with only this exact code word and nothing else: MARBLE_TOWER_99")?
+        b.press("Enter")?
+        b.wait_for("model replied with code word", "[...document.querySelectorAll('#main article.it:not(.live)')].some(e => e.innerText.includes('MARBLE_TOWER_99'))")?
+
+        // Select text in #main article.it -> Cite inserts quote chip, Ask in side chat opens side chat with quote.
+        let _ = b.ask("(() => { const el = [...document.querySelectorAll('#main article.it:not(.live)')].pop(); const r = document.createRange(); r.selectNodeContents(el); const s = getSelection(); s.removeAllRanges(); s.addRange(r); document.dispatchEvent(new Event('selectionchange')); })()")?
+        b.wait_for("selection toolbar shown", "!document.getElementById('sel-toolbar')?.hidden")?
+        b.click_for("selection.cite", .Text("MARBLE_TOWER_99"))?
+        b.wait_for("quote chip added", "!!document.querySelector('#composer .chp[data-kind=\"quote\"]')")?
+
+        let _ = b.ask("(() => { const el = [...document.querySelectorAll('#main article.it:not(.live)')].pop(); const r = document.createRange(); r.selectNodeContents(el); const s = getSelection(); s.removeAllRanges(); s.addRange(r); document.dispatchEvent(new Event('selectionchange')); })()")?
+        b.wait_for("selection toolbar shown again", "!document.getElementById('sel-toolbar')?.hidden")?
+        b.click_for("selection.side-chat", .Page("panel=thread"))?
+        b.wait_for("side chat prefilled with quote", "document.querySelector('#side-composer textarea')?.value.includes('MARBLE_TOWER_99')")?
+        b.proves("t3.threads.side-chat.selection")
+
+        // Send a question in the side chat and confirm it answers with main-thread context.
+        b.fill("side-chat.text", "What exact code word did I ask for in the main thread? Reply with only that code word.")?
+        b.click_for("side-chat.send", .Any)?
+        b.wait_for("side chat answered with context", "[...document.querySelectorAll('#side-turns article.it:not(.live)')].some(e => e.innerText.includes('MARBLE_TOWER_99'))")?
+        b.click_for("side-chat.parent", .Page("/t/$th1"))?
+        b.proves("t3.threads.side-chat.context")
+        b.patience_ms = saved_patience
+
+        // Pause servers again for deterministic subsequent steps.
+        open_settings(mut b, "servers", "/settings/servers")?
+        b.pick("fleet.pause", "Pause", .Text("Resume"))?
+        b.pick("fleet.pause", "Pause", .Gone("Pause"))?
+    }
+}
+
+priv fn shares_and_guests_steps(mut b: Browser, mut w: World, th1: str, th2: str) needs { Drive } fails { Fault } {
+    b.step("Create a frozen share copy and read it without signing in")?
+    b.open("${w.origin}/t/$th1")?
+    b.see("Hello from shared thread alpha")?
+    b.click_for("thread.menu", .Text("Share frozen copy"))?
+    b.click_for("thread.share", .Text("Expires in days"))?
+    b.look("share-frozen")?
+    b.fill("share.days", "7")?
+    b.click_for("share.create", .Text("Expires in 7 days"))?
+    b.click_for("share.copy", .Text("Copied."))?
+    let share_url1 = decoded<str>(b.ask("document.getElementById('share-url').textContent.trim()")?)?
+    let tok1 = share_url1.split("/s/").get_cloned(1) ?? ""
+    if tok1.is_empty() { fail Fault.Wrong("missing share token in $share_url1") }
+    b.click_for("share-frozen.close", .Gone("Create frozen link"))?
+
+    // Direct unauthenticated GET to /s/<tok1> works, has no scripts, shows message, does not leak private thread.
+    let snap1 = views_status(w, .Nobody, .Get, "/s/$tok1", "", 200)?
+    if !snap1.text.contains("Hello from shared thread alpha") { fail Fault.Wrong("frozen share missing message") }
+    if snap1.text.contains("<script") { fail Fault.Wrong("frozen share must not contain scripts") }
+    if snap1.text.contains("PRIVATE_OTHER_THREAD_SECRET_CONTENT") { fail Fault.Wrong("frozen share leaked other thread") }
+
+    // Create a second frozen share via HTTP API (default 14 days).
+    let made2 = views_status(w, by_cookie(w.cookie), .Post, "/t/$th1/share?format=json", "", 200)?
+    let tok2 = std.json.Cursor.new(made2.text).str_or("token", "") catch { _ => "" }
+    if tok2.is_empty() { fail Fault.Wrong("missing second share token: ${made2.text}") }
+    let _ = views_status(w, .Nobody, .Get, "/s/$tok2", "", 200)?
+    b.proves("old.share.create")
+
+    b.step("List and revoke frozen share links one by one and all at once")?
+    open_settings(mut b, "shared-links", "/settings/shares")?
+    b.see("Frozen snapshot links")?
+    b.see("/s/$tok1")?
+    b.see("/s/$tok2")?
+    b.look("settings-shares")?
+    b.pick("shares.copy", "/s/$tok1", .Text("Copied."))?
+    b.pick("shares.revoke", "/s/$tok1", .Text("Revoked"))?
+    b.proves("old.share.list")
+    // First link is now 404, second still 200.
+    let _ = views_status(w, .Nobody, .Get, "/s/$tok1", "", 404)?
+    let _ = views_status(w, .Nobody, .Get, "/s/$tok2", "", 200)?
+    // Rotate key to revoke all remaining links.
+    b.click_and_answer("shares.rotate", true, .Gone("Active"))?
+    let _ = views_status(w, .Nobody, .Get, "/s/$tok2", "", 404)?
+    b.proves("old.share.revoke")
+
+    b.step("Turn on guest links and create a single-use guest link")?
+    b.open("${w.origin}/t/$th1")?
+    b.click_for("thread.menu", .Text("Share with guest"))?
+    b.click_for("thread.guest", .Text("Guest links are turned off"))?
+    b.click_for("guest.settings", .Page("/settings/shares"))?
+    b.click_for("shares.guest-toggle", .Text("Enabled"))?
+
+    b.open("${w.origin}/t/$th1")?
+    b.click_for("thread.menu", .Text("Share with guest"))?
+    b.click_for("thread.guest", .Text("Create guest link"))?
+    b.click_for("guest.create", .Text("Works once, in one browser, for 24 hours"))?
+    b.look("guest-share")?
+    b.click_for("guest.copy", .Text("Copied."))?
+    let guest_url1 = decoded<str>(b.ask("document.getElementById('guest-url').textContent.trim()")?)?
+    let code1 = guest_url1.split("#c=").get_cloned(1) ?? ""
+    if code1.is_empty() { fail Fault.Wrong("missing guest code in $guest_url1") }
+    b.click_for("guest-share.close", .Gone("Works once"))?
+    b.proves("t3.threads.guest.create")
+
+    b.step("Guest opens the link without an account and can only reach this one thread")?
+    // Clear owner cookie and open the guest entry page, typing the code and name.
+    b.cookie(w.origin, "noe_session", "")?
+    b.open("${w.origin}/guest")?
+    b.fill("guest.code", code1)?
+    b.fill("guest.name", "Alex Guest")?
+    b.click_for("guest.join", .Page("/t/$th1"))?
+    b.see("Hello from shared thread alpha")?
+    b.see("Guest · Alex Guest")?
+    b.look("guest-thread")?
+
+    // Verify the one-time code cannot be used a second time.
+    let reuse = views_post_json(w, "/guest/look", "{\"code\":\"$code1\",\"name\":\"Second\"}")?
+    if !reuse.text.contains("already used") { fail Fault.Wrong("guest link allowed reuse: ${reuse.text}") }
+
+    // Create a second direct guest session on th1? No, test security using the current browser's guest cookie!
+    // Read the browser's guest cookie via CDP Network.getCookies.
+    let cookies_json = b.call("Network.getCookies", "{\"urls\":[${quoted(w.origin)}]}")?
+    let guest_cookie = ""
+    let parsed = std.json.decode<CdpCookies>(cookies_json) catch { _ => CdpCookies {} }
+    for c in parsed.cookies { if c.name == "noe_session" { guest_cookie = c.value.clone() } }
+    if guest_cookie.is_empty() { fail Fault.Wrong("could not read guest session cookie") }
+
+    // Direct security checks: guest may read th1 & check endpoint, NOTHING else.
+    let _ = views_status(w, by_cookie(guest_cookie), .Get, "/t/$th1", "", 200)?
+    let _ = views_status(w, by_cookie(guest_cookie), .Get, "/guest/check/$th1", "", 200)?
+    for blocked_get in ["/", "/t/$th2", "/settings", "/settings/secrets", "/settings/shares", "/settings/devices", "/search", "/raw/t/$th1?path=README.md", "/live?on=thread:$th2", "/live?on=thread:$th1"] {
+        let _ = views_status(w, by_cookie(guest_cookie), .Get, blocked_get, "", 403)?
+    }
+    for blocked_post in ["/t/$th1/say", "/t/$th1/rename", "/t/$th1/fork", "/t/$th2/say", "/changes/$th1/commit", "/terminal/$th1/new", "/settings/shares/rotate"] {
+        let _ = views_status(w, by_cookie(guest_cookie), .Post, blocked_post, "text=evil&title=evil", 403)?
+    }
+    b.proves("t3.threads.guest.watch")
+
+    b.step("Guest proposes messages and owner approves or dismisses them")?
+    // Enforce 4,000-character limit via direct request.
+    let long_text = ""
+    for _ in 0..401 { long_text.push("0123456789") }
+    let too_long = views_status(w, by_cookie(guest_cookie), .Post, "/guest/$th1/propose", "text=$long_text", 200)?
+    if !too_long.text.contains("4000") { fail Fault.Wrong("guest message length limit not enforced: ${too_long.text}") }
+
+    // Attach a file to a guest proposal (which will be dismissed and have its file deleted).
+    let sample_file = "${w.folder}/guest_note.txt"
+    std.sys.write_text(sample_file, "guest attached note content") catch { e => fail Fault.Wrong("write sample: $e") }
+    b.attach("guest.attach", [sample_file])?
+    b.wait_for("guest file attached", "document.getElementById('guest-files').innerText.includes('guest_note.txt')")?
+    b.fill("guest.text", "Please check the attached guest note")?
+    b.click_for("guest.propose", .Text("Waiting for approval"))?
+    b.see("Please check the attached guest note", "#guest-proposals")?
+
+    // Propose a second and third message (3 pending allowed), fourth is rejected.
+    let _ = views_status(w, by_cookie(guest_cookie), .Post, "/guest/$th1/propose", "text=Please+check+the+build+logs", 200)?
+    let _ = views_status(w, by_cookie(guest_cookie), .Post, "/guest/$th1/propose", "text=Third+guest+proposal", 200)?
+    let fourth = views_status(w, by_cookie(guest_cookie), .Post, "/guest/$th1/propose", "text=Fourth+too+many", 200)?
+    if !fourth.text.contains("At most 3") { fail Fault.Wrong("guest 3-pending limit not enforced: ${fourth.text}") }
+
+    // Switch back to owner: sidebar shows Request, owner dismisses the file proposal and approves the text proposal.
+    b.enter(w)?
+    b.open("${w.origin}/t/$th1")?
+    b.see("Alex Guest (guest)", "#guest-requests")?
+    b.see("guest_note.txt", "#guest-requests")?
+    b.click_for("guest.dismiss", .Gone("Please check the attached guest note"))?
+    b.click_for("guest.approve", .Any)?
+    b.see("Please check the build logs", "#turns")?
+    b.see("Alex Guest (guest)", "#turns")?
+    // Stop the queued turn created by approval so thread stays clean.
+    let _ = views_status(w, by_cookie(w.cookie), .Post, "/t/$th1/stop", "", 204)?
+    // Guest sees Sent and Dismissed outcomes on their view.
+    let guest_view = views_status(w, by_cookie(guest_cookie), .Get, "/t/$th1", "", 200)?
+    if !guest_view.text.contains("Sent") || !guest_view.text.contains("Dismissed") { fail Fault.Wrong("guest did not see proposal outcomes") }
+    b.proves("t3.threads.guest.write")
+
+    b.step("Pausing guest links blocks access, and Stop sharing ends the link immediately")?
+    open_settings(mut b, "shared-links", "/settings/shares")?
+    b.see("Active guest shares")?
+    // Turning the workspace toggle off pauses all active guest links immediately.
+    b.click_for("shares.guest-toggle", .Text("Paused"))?
+    let _ = views_status(w, by_cookie(guest_cookie), .Get, "/t/$th1", "", 403)?
+    let _ = views_status(w, by_cookie(guest_cookie), .Get, "/guest/check/$th1", "", 403)?
+    // Turning it back on resumes access.
+    b.click_for("shares.guest-toggle", .Text("Enabled"))?
+    let _ = views_status(w, by_cookie(guest_cookie), .Get, "/t/$th1", "", 200)?
+    // Click guest link from settings to open thread, make a new link (which ends old session), then stop from settings & dialog.
+    b.click_for("shares.guest-open", .Page("/t/$th1"))?
+    b.click_for("thread.menu", .Text("Share with guest"))?
+    b.click_for("thread.guest", .Text("Stop sharing"))?
+    b.click_for("guest.stop", .Text("Stopped guest sharing."))?
+    // After Stop sharing, guest cookie is revoked (401).
+    let _ = views_status(w, by_cookie(guest_cookie), .Get, "/t/$th1", "", 401)?
+    // Create another link and stop it from Settings -> Shared links to cover shares.guest-stop too.
+    b.click_for("guest.create", .Text("Works once, in one browser, for 24 hours"))?
+    b.click_for("guest-share.close", .Gone("Works once"))?
+    open_settings(mut b, "shared-links", "/settings/shares")?
+    b.see("Active guest shares")?
+    b.click_for("shares.guest-stop", .Gone("Active guest shares"))?
+    b.proves("t3.threads.guest.stop")
 }

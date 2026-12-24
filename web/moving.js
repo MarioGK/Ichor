@@ -343,17 +343,18 @@
   const view = () => {
     const words = new URLSearchParams(location.search), panel = words.get('panel')
     if (panel === 'off' || !seen(byId('panel'))) return ''
-    const tab = panel ?? document.querySelector('#panel .panel-head [aria-current=page]')?.dataset.c.replace('panel.', '')
+    const rawTab = panel ?? document.querySelector('#panel .panel-head [aria-current=page]')?.dataset.c.replace('panel.', '')
+    const tab = rawTab === 'beside' ? 'thread' : rawTab
     if (!tab) return ''
     const out = new URLSearchParams({ panel: tab })
-    for (const w of ['mode', 'path', 'mission', 'file', 'line']) if (words.has(w)) out.set(w, words.get(w))
+    for (const w of ['mode', 'path', 'mission', 'file', 'line', 'other']) if (words.has(w)) out.set(w, words.get(w))
     return `${location.pathname}?${out}`
   }
   let shown = view()
   addEventListener('noe-page', () => {
     const now = view(), here = shown.split('?')[0] === location.pathname
-    // A closed panel, or a file that gave its place to another view.
-    if (shown && here && now !== shown && (!now || /[?&](file|path|mission)=/.test(shown))) noe.closed(shown)
+    // A closed panel, or a file or side thread that gave its place to another view.
+    if (shown && here && now !== shown && (!now || /[?&](file|path|mission|other)=/.test(shown))) noe.closed(shown)
     shown = now
   })
   run.reopen = () => {

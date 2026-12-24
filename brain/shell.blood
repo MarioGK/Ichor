@@ -20,15 +20,43 @@ pub fn page_head(mut h: http.HtmlBuf, title: str, files: str) {
     kit.elem(mut h, "script", [("defer", ""), ("src", file_address("mcp.js", files))], "")
     h.raw(NOTIFY_HEAD)
     for name in ["menu.js", "keys.js", "palette.js", "shortcuts.js", "moving.js", "heard.js", "side.js", "files.js", "rewind.js", "queue.js", "diffs.js", "undo.js", "notify.js", "browser.js", "access.js", "qr.js", "terminal.js"] { kit.elem(mut h, "script", [("defer", ""), ("src", file_address(name, files))], "") }
-    for name in ["permission.js", "reading.js", "pasted.js", "signins.js"] { kit.elem(mut h, "script", [("defer", ""), ("src", file_address(name, files))], "") }
+    for name in ["permission.js", "reading.js", "pasted.js", "signins.js", "guest.js", "views.js"] { kit.elem(mut h, "script", [("defer", ""), ("src", file_address(name, files))], "") }
     kit.elem(mut h, "script", [("defer", ""), ("src", file_address("ops.js", files))], "")
     kit.elem(mut h, "script", [("defer", ""), ("src", file_address("diagnostics.js", files))], "")
     h.raw("</head>")
 }
 
+priv fn guest_head(mut h: http.HtmlBuf, title: str, files: str) {
+    h.raw("<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1,viewport-fit=cover\"><meta name=\"color-scheme\" content=\"dark\"><meta name=\"theme-color\" content=\"#000\"><title>")
+    h.text(title)
+    h.raw("</title>")
+    kit.open(mut h, "link", [("rel", "icon"), ("href", file_address("icon.svg", files))])
+    kit.open(mut h, "link", [("rel", "stylesheet"), ("href", file_address("all.css", files))])
+    kit.elem(mut h, "script", [("type", "module"), ("src", file_address("datastar.js", files))], "")
+    kit.elem(mut h, "script", [("defer", ""), ("blocking", "render"), ("src", file_address("noe.js", files))], "")
+    for name in ["files.js", "guest.js"] { kit.elem(mut h, "script", [("defer", ""), ("src", file_address(name, files))], "") }
+    h.raw("</head>")
+}
+
 pub fn World.shell(w: World, p: Page, q: Req) -> http.SafeHtml needs { std.sys.Clock } {
     let h = http.HtmlBuf.with_capacity(65_536)
-    page_head(mut h, if p.title.is_empty() { "Noe" } else { "${p.title} · Noe" }, w.web_files)
+    let title = if p.title.is_empty() { "Noe" } else { "${p.title} · Noe" }
+    if q.is_guest {
+        guest_head(mut h, title, w.web_files)
+        let on: Vec<str> = []
+        for t in p.on { on.push(topic_in(t, q.workspace)) }
+        kit.open(mut h, "body", [("data-workspace", workspace_key(q.workspace)), ("data-files", w.web_files.clone())])
+        kit.open(mut h, "div", [("class", "app guest-shell")])
+        w.live_tag(mut h, "live", on)
+        kit.open(mut h, "main", [("class", "main"), ("id", "main"), ("tabindex", "-1"), ("data-view", view_of(q))])
+        h.safe(p.main)
+        kit.close(mut h, "main")
+        h.raw("<aside id=\"panel\" hidden></aside><i id=\"panel-toggle\" hidden></i>")
+        kit.end(mut h)
+        h.raw("<div id=\"toasts\" role=\"status\"></div></body></html>")
+        return h.finish()
+    }
+    page_head(mut h, title, w.web_files)
     let about = if p.panel.is_some() { Option<About>.None } else { w.about(q) }
     let listen: Vec<str> = []
     let panel: Option<http.SafeHtml> = p.panel.clone()
@@ -36,12 +64,19 @@ pub fn World.shell(w: World, p: Page, q: Req) -> http.SafeHtml needs { std.sys.C
     // A narrow window has no room for a third column. There the panel lies above the page, and only when the address
     // asks for it, not because it was open on another page.
     let asked = p.panel.is_some() || (panel.is_some() && !q.asked("panel").is_empty())
-    let class = "app"
+    let popout = q.asked("popout") == "1"
+    let class = if popout { "app popout-shell" } else { "app" }
     if panel.is_some() { class.push(" wide") }
     if asked { class.push(" panel-open") }
     if about.is_some() { class.push(" can-panel") }
 
-    let body: Vec<(str, str)> = [("data-diff", w.diff_words(q.user)), ("data-workspace", workspace_key(q.workspace)), ("data-files", w.web_files.clone()), ("data-signals", "{side: false}"), ("data-init", listen_code([side_topic(q.workspace, q.session), "keys:${person_key(q.user)}"], w.mark()))]
+    let body: Vec<(str, str)> = [
+        ("data-diff", w.diff_words(q.user)), ("data-workspace", workspace_key(q.workspace)), ("data-files", w.web_files.clone()),
+        ("data-proactive", if w.proactive_panels(q.user) { "on" } else { "off" }),
+        ("data-side-target", w.side_open_target(q.user)),
+        ("data-signals", "{side: false}"),
+        ("data-init", listen_code([side_topic(q.workspace, q.session), "keys:${person_key(q.user)}"], w.mark())),
+    ]
     w.limits_of(mut body, q)
     body.push(("data-noe-version", w.version.clone()))
     body.push(("data-local-usage", w.usage_level(q.session)))
@@ -52,7 +87,7 @@ pub fn World.shell(w: World, p: Page, q: Req) -> http.SafeHtml needs { std.sys.C
     if !q.part {
         h.safe(w.draw_commands(q.user))
         w.palette(mut h, q.workspace)
-        h.safe(w.draw_side(q.workspace, q.session))
+        if !popout { h.safe(w.draw_side(q.workspace, q.session)) }
     }
     // The connection opens before the page asks for anything, so that it hears the answers.
     let on: Vec<str> = []
@@ -103,7 +138,7 @@ priv fn view_of(q: Req) -> str {
     let out = "/${std.text.join(q.path, "/")}"
     let aside = !q.asked("panel").is_empty()
     for p in q.query {
-        let own = match p.0 { "panel" | "mode" | "path" | "mission" | "agent" => true, _ => false }
+        let own = match p.0 { "panel" | "mode" | "path" | "mission" | "agent" | "other" => true, _ => false }
         if !(aside && own) { out.push("&${p.0}=${p.1}") }
     }
     out

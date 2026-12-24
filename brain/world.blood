@@ -87,6 +87,8 @@ pub struct World {
     pub children: store.Table<Child>,
     pub programs: store.Table<ProgramDoc>,
     pub bot_rules: store.Table<BotRule>,
+    pub shares: store.Table<Share>,
+    pub guest_proposals: store.Table<GuestProposal>,
     /// Agent 37, only while the brain runs.
     pub cloud: Cloud = Cloud {},
 
@@ -242,6 +244,8 @@ pub fn collections() -> Vec<str> {
         "children",
         "programs",
         "bot_rules",
+        "shares",
+        "guest_proposals",
     ]
 }
 
@@ -273,6 +277,8 @@ pub fn World.load() -> World needs { store.Db, std.sys.Stdio } fails { store.DbE
         children: store.Table.load()?,
         programs: store.Table.load()?,
         bot_rules: store.Table.load()?,
+        shares: store.Table.load()?,
+        guest_proposals: store.Table.load()?,
         by_thread: Map.new(), partial: Map.new(), dirty: Set.new(), orders: Map.new(), terminals: Map.new(), looks: Map.new(), seen: Map.new(),
         values: Map.new(), masks: [], zones: Map.new(),
         loads: Map.new(), heard: Map.new(),
@@ -326,6 +332,25 @@ pub fn World.touch(mut w: World, part: str) {
     // A list that every workspace has for itself.
     if w.touch_shared(part) { return }
     let _ = w.dirty.insert(part.clone())
+    // Mirror thread updates to the guest-only topic and right-panel side-chat topic when needed.
+    if part.starts_with("turns:") {
+        let tid = part[6..part.len()].clone()
+        if w.has_guest_session(tid) { let _ = w.dirty.insert("guest-turns:$tid") }
+        if w.has_side_panel_interest(tid) { let _ = w.dirty.insert("side-turns:$tid") }
+    } else if part.starts_with("turn:") {
+        let tid = part[5..part.len()].clone()
+        if w.turns.find(tid) is .Some(x) {
+            if w.has_guest_session(x.thread) { let _ = w.dirty.insert("guest-turn:$tid") }
+            if w.has_side_panel_interest(x.thread) { let _ = w.dirty.insert("side-turns:${x.thread}") }
+        }
+    } else if part.starts_with("item:") {
+        let iid = part[5..part.len()].clone()
+        let th = if w.partial.get_view(iid) is .Some(p) { p.thread.clone() } else if w.items.find(iid) is .Some(i) { i.thread.clone() } else { "" }
+        if !th.is_empty() {
+            if w.has_guest_session(th) { let _ = w.dirty.insert("guest-item:$iid") }
+            if w.has_side_panel_interest(th) { let _ = w.dirty.insert("side-turns:$th") }
+        }
+    }
     // The pages of a bot show the states of its threads.
     if part.starts_with("head:") {
         let _ = w.agents_moved.insert(part[5..part.len()].clone())

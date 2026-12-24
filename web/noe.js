@@ -30,7 +30,7 @@ document.addEventListener('toggle', async e => {
 }
 
 const byId = id => document.getElementById(id)
-const PANEL_WORDS = ['panel', 'mode', 'path', 'mission', 'file', 'line', 'view', 'repo', 'base', 'show', 'plain', 'agent']
+const PANEL_WORDS = ['panel', 'mode', 'path', 'mission', 'file', 'line', 'view', 'repo', 'base', 'show', 'plain', 'agent', 'other']
 const SCROLLERS = ['#main .scroll', '#panel .panel-body']
 const features = { main: [follow, terminals, settings], panel: [terminals] }
 const ending = { main: [], panel: [] }
