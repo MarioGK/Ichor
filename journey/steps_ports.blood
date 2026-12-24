@@ -3,7 +3,7 @@
 namespace journey
 
 /// A small web program with a page, a stream, a WebSocket, and answers that try to reach beyond their own address.
-priv const DOCK_PROGRAM: str = r#"import base64, hashlib, http.server, json, os, sys, time
+pub const DOCK_PROGRAM: str = r#"import base64, hashlib, http.server, json, os, sys, time
 class Dock(http.server.BaseHTTPRequestHandler):
     protocol_version = 'HTTP/1.1'
     def log_message(self, *a): pass
@@ -55,7 +55,8 @@ http.server.ThreadingHTTPServer(('127.0.0.1', int(sys.argv[1])), Dock).serve_for
 
 /// A python that runs without the home folder of the person: the one of a version manager would not.
 pub fn real_python() -> str needs { std.sys.Env, std.sys.Fs } fails { Fault } {
-    find_program("", [], ["/run/current-system/sw/bin/python3", "/usr/bin/python3", "/usr/local/bin/python3", "/opt/homebrew/bin/python3"]) ?? fail Fault.Missing("python3 is not installed, and the programs behind the ports are written in it")
+    let home = std.sys.Env.var("HOME") ?? ""
+    find_program("", [], ["$home/.local/share/mise/installs/python/*/bin/python3", "/usr/bin/python3", "/usr/local/bin/python3", "/opt/homebrew/bin/python3", "/run/current-system/sw/bin/python3"]) ?? fail Fault.Missing("python3 is not installed, and the programs behind the ports are written in it")
 }
 
 pub fn port_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } {
@@ -218,6 +219,6 @@ priv fn forward_page(mut b: Browser, w: World, own: str) needs { Drive } fails {
     b.open("${w.origin}/ports")?
     b.see("No ports yet")?
     b.pick("ports.host", "Work server", .Text("Allow addresses"))?
-    answer_is("A port of a server that is off", run_here("curl -s -i -m 10 -H 'Sec-Fetch-Site: same-origin' -H 'Cookie: noe_session=${w.cookie}' '${w.origin}/port/${own.split("://")[1].split(".")[0]}'")?, "302")?
-    b.click_for("ports.host", .Gone("Allow addresses"))?
+    answer_is("A port of a server that is off", run_here("curl -s -i -m 10 -H 'Sec-Fetch-Site: same-origin' -H 'Cookie: noe_session=${w.cookie}' '${w.origin}/port/${own.split("://")[1].split(".")[0]}'")?, "404")?
+    b.pick("ports.host", "Work server", .Gone("Allow addresses"))?
 }

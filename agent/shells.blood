@@ -168,7 +168,7 @@ priv fn start_shell(crew: Crew, id: str, place: wire.Place, start: wire.ShellSta
 }
 
 /// Whether the program at the other end belongs to the user of the agent.
-priv fn is_mine(fd: std.os.Fd) -> bool needs { std.sys.Unix, std.sys.Net } {
+fn is_mine(fd: std.os.Fd) -> bool needs { std.sys.Unix, std.sys.Net } {
     let two = try std.sys.Unix.pair()
     match move two {
         .Ok((a, b)) => {

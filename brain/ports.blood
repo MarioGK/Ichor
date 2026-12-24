@@ -103,7 +103,7 @@ priv fn World.draw_port(w: World, mut h: http.HtmlBuf, thread: str, a: wire.Port
     kit.open(mut h, "button", [("type", "button"), ("class", "btn ghost icon"), ("data-c", "port.open"), ("data-port-open", open), ("title", "Open in the browser of the thread"), ("aria-label", "Open in the browser of the thread")])
     kit.icon(mut h, "globe")
     kit.close(mut h, "button")
-    if !w.ports_at.is_empty() && (a.url.is_empty() || is_here(a.url)) { port_links(mut h, w.port_address(port_name(thread, port)), port_name(thread, port), path) }
+    if w.port_enabled(thread) && (a.url.is_empty() || is_here(a.url)) { port_links(mut h, w.port_address(port_name(thread, port)), port_name(thread, port), path) }
     if a.url.is_empty() {
         kit.button(mut h, "port.stop", "Stop $name", "stop", .Icon, .Sure { url: "/ports/$thread/stop/$port", question: "End $name on port $port?" })
     }
@@ -136,7 +136,7 @@ pub fn World.ports_page(w: World, q: Req) -> Page needs { std.sys.Clock } {
     kit.end(mut h)
     h.raw("<div class=\"scroll\"><div class=\"wrap work\">")
     if w.ports_at.is_empty() {
-        kit.empty(mut h, "No addresses for ports", "This Noe has no domain for them. Set NOE_PORTS, see docs/deploy.md.")
+        kit.empty(mut h, "No addresses for ports", "This Noe has no domain for forwarded ports. You can still open a running program in the thread’s browser.")
         h.raw("</div></div>")
         return Page { title: "Forwarded ports", main: h.finish() }
     }
@@ -195,6 +195,11 @@ pub fn World.ports_page(w: World, q: Req) -> Page needs { std.sys.Clock } {
 
 priv fn World.ports_off(w: World, host: str) -> bool { w.pref(.Host(host.clone()), "ports.off") == "1" }
 
+priv fn World.port_enabled(w: World, thread: str) -> bool {
+    let .Some(t) = w.threads.find(thread) else { return false }
+    !w.ports_at.is_empty() && !w.policy.denies("previewTunnel") && !t.host.is_empty() && !w.ports_off(t.host)
+}
+
 priv fn World.share_port(mut w: World, thread: str, port: u64, user: str) needs { Change } {
     let id = port_name(thread, port)
     if !w.port_shares.has(id) { w.port_shares.put(PortShare { id, thread: thread.clone(), port, user: user.clone(), at: now() }) }
@@ -206,7 +211,7 @@ pub fn World.ports_act(mut w: World, q: Req) -> Reply needs { Change } {
     if q.at(1) == "add" {
         let .Some(t) = w.threads.rows.get_cloned(q.field("thread")) else { return .Missing }
         let port = std.num.parse_u64(q.field("port")) ?? 0
-        if !w.may_enter(q.user, t.workspace) || w.ports_at.is_empty() { return .Missing }
+        if !w.may_enter(q.user, t.workspace) || !w.port_enabled(t.id) { return .Missing }
         if port == 0 || port > 65535 { return .Say("Enter a port from 1 to 65535.") }
         w.share_port(t.id, port, q.user)
         return .Go("/ports")
@@ -218,7 +223,7 @@ pub fn World.ports_act(mut w: World, q: Req) -> Reply needs { Change } {
     }
     if read_port_name("${q.at(1)}-${q.at(2)}") is .Some((port, thread)) {
         let .Some(at) = w.workspace_of_thread(thread) else { return .Missing }
-        if !w.may_enter(q.user, at) || w.ports_at.is_empty() { return .Missing }
+        if !w.may_enter(q.user, at) || !w.port_enabled(thread) { return .Missing }
         w.share_port(thread, port, q.user)
         return .Done
     }
@@ -274,7 +279,7 @@ priv fn World.port_ticket(mut w: World, q: Req, name: str, to: str, click: bool)
     if w.policy.denies("previewTunnel") { return .Err("${w.policy.organization} has disabled port forwarding.") }
     let .Some((port, thread)) = read_port_name(name) else { return .Err("There is nothing at this address.") }
     let at = w.workspace_of_thread(thread)
-    if at.is_none() || w.ports_at.is_empty() || !w.may_enter(q.user, at ?? "") { return .Err("There is nothing at this address, or it is in a workspace that you may not enter.") }
+    if at.is_none() || !w.port_enabled(thread) || !w.may_enter(q.user, at ?? "") { return .Err("There is nothing at this address, or it is in a workspace that you may not enter.") }
     if !w.port_shares.has(name) {
         if !click { return .Err("This port has no address any more. Open it from its thread in Noe.") }
         w.share_port(thread, port, q.user)

@@ -150,7 +150,7 @@ fn BrowserState.looks_due(mut s: BrowserState, now: u64) -> Vec<str> {
     out
 }
 
-fn show_browser(crew: Crew, thread: str) needs { Report, std.sys.Fs, std.sys.Clock } {
+fn show_browser(crew: Crew, thread: str) needs { Report, std.sys.Process, std.sys.Fs, std.sys.Clock } {
     let .Some(w) = crew.browsers.state.with({ mut s => s.watches.get_cloned(thread) }) else { return }
     let _ = try crew.browsers.adopt(thread)
     crew.browsers.learn_title(thread)

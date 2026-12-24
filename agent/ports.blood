@@ -7,7 +7,7 @@ priv const OWN_PROGRAMS: [str; 6] = ["claude", "codex", "agy", "opencode", "noe-
 
 /// The programs that listen on a port and that a thread started: they have the name of the thread in their environment,
 /// or they run in its folder.
-pub fn browser_apps(thread: str, folder: str) -> Vec<wire.BrowserApp> needs { std.sys.Fs } {
+pub fn browser_apps(thread: str, folder: str) -> Vec<wire.BrowserApp> needs { std.sys.Fs, std.sys.Process } {
     let out: Vec<wire.BrowserApp> = []
     for x in thread_ports(thread, folder) { out.push(wire.BrowserApp { port: x.app.port, name: x.app.name.clone() }) }
     out
@@ -16,7 +16,12 @@ pub fn browser_apps(thread: str, folder: str) -> Vec<wire.BrowserApp> needs { st
 pub struct ThreadPort { pub app: wire.PortApp, pub pid: u64 }
 
 /// The same with the process, and the terminal that started it.
-pub fn thread_ports(thread: str, folder: str) -> Vec<ThreadPort> needs { std.sys.Fs } {
+pub fn thread_ports(thread: str, folder: str) -> Vec<ThreadPort> needs { std.sys.Fs, std.sys.Process } {
+    if std.os.target() is .MacOs { return mac_thread_ports(folder) }
+    linux_thread_ports(thread, folder)
+}
+
+priv fn linux_thread_ports(thread: str, folder: str) -> Vec<ThreadPort> needs { std.sys.Fs } {
     let out: Vec<ThreadPort> = []
     let ports: Map<str, u64> = Map.new()
     for file in ["/proc/net/tcp", "/proc/net/tcp6"] {

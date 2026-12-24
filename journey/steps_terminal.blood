@@ -12,7 +12,7 @@ pub fn terminal_day(mut b: Browser, mut w: World) needs { Drive } {
     let fine = ready.is_ok()
     b.end_feature(move ready)
     if !fine { return }
-    for part in ["shell", "copy", "scroll", "links", "tabs", "restarts", "drawer", "look", "phone", "watch", "ports", "actions"] {
+    for part in ["shell", "copy", "scroll", "links", "tabs", "restarts", "drawer", "look", "phone", "watch", "ports", "actions", "model"] {
         // For work on one of them: NOE_TERMINAL_PARTS=tabs,links
         let only = std.sys.Env.var("NOE_TERMINAL_PARTS") ?? ""
         if !only.is_empty() && !only.split(",").contains(part) { continue }
@@ -26,6 +26,7 @@ pub fn terminal_day(mut b: Browser, mut w: World) needs { Drive } {
 }
 
 priv fn terminal_part(mut b: Browser, mut w: World, part: str) needs { Drive } fails { Fault } {
+    if part == "model" { return model_terminal(mut b, w)? }
     if part != "actions" { fresh_terminal(mut b, w)? }
     match part {
         "shell" => {
@@ -330,12 +331,19 @@ priv fn follow_links(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.open(thread_address(w, "terminal"))?
     shell_ready(mut b)?
     // Longer than a line, so that it goes over two of them.
-    let long = "${w.origin.replace("http://127.0.0.1", "http://localhost")}/web/icon.svg?tide=${"high-water-".repeat(8)}end"
+    let python = real_python()?
+    let port = free_port()?
+    shell_run(mut b, "$python -m http.server $port --bind 127.0.0.1 --directory docs >/dev/null 2>&1 &")?
+    b.see(":$port", "#ports")?
+    let long = "http://localhost:$port/tides.txt?tide=${"high-water-".repeat(8)}end"
     shell_run(mut b, "clear; echo '$long'")?
     b.wait_for("a link over two lines", "(() => { const l = [...document.querySelectorAll('.term-link')].filter(l => l.dataset.to === '$long'); return new Set(l.map(x => x.closest('.vt-line'))).size > 1 })()")?
-    b.read("(window.opened = '', window.open = to => { window.opened = to; return null }, '')")?
-    b.read("(() => { const l = [...document.querySelectorAll('.term-link')].findLast(l => l.dataset.to === '$long'), r = l.getBoundingClientRect(), at = { bubbles: true, cancelable: true, ctrlKey: true, clientX: r.left + 5, clientY: r.top + 5, button: 0 }; l.dispatchEvent(new PointerEvent('pointerdown', at)); l.dispatchEvent(new PointerEvent('pointerup', at)); return '' })()")?
-    b.wait_for("a new tab of this browser", "window.opened === '$long'")?
+    b.opened_url = ""
+    b.hold("Control")?
+    let clicked = try b.mouse_at("[...document.querySelectorAll('.term-link')].findLast(l => l.dataset.to === '$long')", "click")
+    b.release("Control")?
+    clicked?
+    if b.opened_url != long { fail Fault.Wrong("The new tab did not open the full address") }
     b.mouse_at("[...document.querySelectorAll('.term-link')].findLast(l => l.dataset.to === '$long')", "click")?
     b.wait_for("the browser of the thread", "location.search.includes('panel=browser')")?
     b.wait_for("the whole address, from both lines", "document.querySelector('[data-c=\"browser.url\"]').value === '$long'")?
@@ -344,11 +352,10 @@ priv fn follow_links(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.step("A command that opens a browser opens the one of the thread")?
     b.open(thread_address(w, "terminal"))?
     shell_ready(mut b)?
-    let python = real_python()?
-    let page = "${w.origin.replace("http://127.0.0.1", "http://localhost")}/web/icon.svg?from=a-command"
+    let page = "http://localhost:$port/tides.txt?from=a-command"
     shell_run(mut b, "clear; $python -m webbrowser -t '$page'")?
     b.see("Opens in the browser of the thread: ", ".terms .screen")?
-    b.see("icon.svg?from=a-command", ".terms .screen")?
+    b.wait_for("the command printed the address", "document.querySelector('.term-now').textContent.includes('$page')")?
     open_panel(mut b, "browser")?
     b.wait_for("the page of the command", "document.querySelector('[data-c=\"browser.url\"]').value === '$page'")?
     // Whoever chose a browser keeps it.
@@ -532,7 +539,10 @@ pub fn run_here(line: str) -> str needs { Drive } fails { Fault } {
     c.stderr = .MergeStdout
     let out = std.sys.run_bytes(c, 1_000_000) catch { e => fail Fault.Wrong("bash cannot be started: $e") }
     let said = std.text.from_utf8_lossy(out.stdout).trim()
-    if !(out.status is .Code(0)) { fail Fault.Wrong("$line\n$said") }
+    if !(out.status is .Code(0)) {
+        if line.contains("Cookie:") || line.contains("ticket=") { fail Fault.Wrong("A request to the port failed") }
+        fail Fault.Wrong("$line\n$said")
+    }
     said
 }
 
@@ -654,8 +664,13 @@ priv fn phone_keys(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.fill("terminal.text", "echo from-the-phone", "/hands")?
     b.press("Enter")?
     shell_says(mut b, "from-the-phone")?
-    // The text of the screen is text of the page, so a long touch selects it.
-    b.wait_for("text that can be selected", "getComputedStyle(document.querySelector('.terms .screen .vt-line')).userSelect !== 'none'")?
+    b.mouse_at(line_at("from-the-phone"), "double")?
+    b.wait_for("selected text", "getSelection().toString().trim().length > 0")?
+    b.wait_for("a command to paste", "navigator.clipboard.writeText('echo pasted-on-phone').then(() => true)")?
+    b.read("(document.querySelector('.terms-keys input').focus(), '')")?
+    b.press("Control+v")?
+    b.press("Enter")?
+    shell_says(mut b, "pasted-on-phone")?
     b.size(1280, 800)?
     b.proves("t3.terminal.phone-keys")
     b.proves("old.terminal.mobile-keys")
@@ -669,6 +684,7 @@ priv fn watch_somebody(mut b: Browser, w: World) needs { Drive } fails { Fault }
     shell_says(mut b, "from-the-owner")?
     open_settings(mut b, "people", "/settings/people")?
     b.fill("settings.email", "guest@example.com")?
+    b.choose("settings.role", "viewer")?
     b.click_for("settings.add", .Text("guest@example.com"))?
     b.cookie(w.origin, "noe_session", w.guest)?
     b.open(thread_address(w, "terminal"))?
@@ -680,8 +696,8 @@ priv fn watch_somebody(mut b: Browser, w: World) needs { Drive } fails { Fault }
     b.press("Enter")?
     if b.controls()?.any({ c => c == "terminal.close" || c == "terminal.close-tab" }) { fail Fault.Wrong("Somebody else can close the terminal") }
     // The page sends nothing, and the brain would refuse it.
-    b.allow_status(404)
-    b.wait_for("a refusal", "fetch(document.querySelector('.terms-box').dataset.terms + '/' + document.querySelector('.console').dataset.shell + '/hands', { method: 'POST', body: new URLSearchParams({ hands: '[]' }) }).then(r => r.status === 404)")?
+    b.allow_status(403)
+    b.wait_for("a refusal", "fetch(document.querySelector('.terms-box').dataset.terms + '/' + document.querySelector('.console').dataset.shell + '/hands', { method: 'POST', body: new URLSearchParams({ hands: '[]' }) }).then(r => r.status === 403)")?
     b.cookie(w.origin, "noe_session", w.cookie)?
     b.open(thread_address(w, "terminal"))?
     shell_ready(mut b)?
@@ -690,4 +706,20 @@ priv fn watch_somebody(mut b: Browser, w: World) needs { Drive } fails { Fault }
     shell_says(mut b, "still mine")?
     b.proves("old.terminal.watch")
     b.proves("old.terminal.open")
+}
+
+priv fn model_terminal(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    b.step("Open the agent's command and read its output while it runs")?
+    let release = "${w.folder}/release-tide"
+    let model = mcp_live_model(w)?
+    let url = queue_start(mut b, w, model, "Use only the Noe MCP tool run_command via tool_call, exactly once. The command is `echo tide-in; until test -f $release; do sleep 1; done; echo tide-out`. Wait for the result. The test creates that file. Reply only FINISHED.")?
+    b.open("${url.split("?")[0]}?panel=terminal")?
+    queue_until(mut b, "a terminal for the model's command", action_tab("Model command"))?
+    b.pick("terminal.tab", "Model command", .Any)?
+    shell_says(mut b, "tide-in")?
+    b.wait_for("the command still runs", "$FRONT_PAGE.querySelector('.console').dataset.busy && !$SHELL_LINES.includes('tide-out')")?
+    std.sys.write_text(release, "done") catch { e => fail Fault.Wrong("Could not release the command: $e") }
+    shell_says(mut b, "tide-out")?
+    b.see("Done", ".terms-page:not([hidden]) .console-head")?
+    b.proves("t3.terminal.tool-env")
 }

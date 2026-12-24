@@ -31,6 +31,8 @@ pub struct Browser {
     priv sent: Vec<str> = [],
     priv asked: Vec<str> = [],
     priv moved: bool = false,
+    /// The URL reported by Chrome when a link opens a new window.
+    pub opened_url: str = "",
     priv address: str = "",
     /// The page itself, not a frame in it.
     priv frame: str = "",
@@ -305,6 +307,7 @@ priv fn Browser.note(mut b: Browser, method: str, p: std.json.Cursor) needs { Dr
                 b.mistakes.push("$line failed: $why ${p.str_or("blockedReason", "")?}")
             }
         }
+        "Page.windowOpen" => { b.opened_url = p.str_or("url", "")? }
         "Page.fileChooserOpened" => { b.chooser = p.opt_u64("backendNodeId")? ?? 0 }
         "Page.frameNavigated" => {
             let f = p.field("frame")?
@@ -717,7 +720,7 @@ pub fn Browser.write(mut b: Browser, text: str) needs { Drive } fails { Fault } 
 pub fn Browser.mouse_at(mut b: Browser, element: str, how: str = "click", dx: f64 = 0.0, dy: f64 = 0.0) needs { Drive } fails { Fault } {
     b.wait_for("a place for the mouse", "(() => { const r = ($element)?.getBoundingClientRect(); return !!r && r.width > 0 })()")?
     let at = decoded<Vec<f64>>(b.ask("(() => { const r = ($element).getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2] })()")?)?
-    let place = "\"x\":${at[0] + dx},\"y\":${at[1] + dy}"
+    let place = "\"x\":${at[0] + dx},\"y\":${at[1] + dy},\"modifiers\":${b.held}"
     let (button, bit): (str, u64) = match how { "right" => ("right", 2), "middle" => ("middle", 4), _ => ("left", 1) }
     let _ = b.call("Input.dispatchMouseEvent", "{\"type\":\"mouseMoved\",$place}")?
     let times: u64 = if how == "double" { 2 } else { 1 }

@@ -84,7 +84,7 @@
   }
   function size(t) {
     if (shown(t) && !t.looked) return begin(t)
-    if (!shown(t) || !mine(t)) return
+    if (!shown(t) || !mine(t) || consoleOf(t).classList.contains('ended')) return
     const m = measure(t), key = `${m.cols}x${m.rows}`
     if (key === t.sized) return
     t.sized = key
@@ -354,7 +354,9 @@
     key(t, e.key, typed ? {} : e)
   })
   document.addEventListener('paste', e => {
-    const t = terms.get(document.activeElement)
+    const active = document.activeElement
+    const box = active?.matches('.terms-keys input') && active.closest('.terms-box')
+    const t = box ? front(box) : terms.get(active)
     if (!t) return
     e.preventDefault()
     paste(t, e.clipboardData.getData('text'))
@@ -834,7 +836,7 @@
   }, true)
 
   // What `brain/commands.blood` calls `run:drawer`, `run:terminal:<what>` and `run:action:<address>`.
-  const front = () => { const box = [...boxes()].find(b => b.offsetParent); return box && (current?.box === box && shown(current) ? current : inTab(box, openTab(box) ?? '')[0]) }
+  const front = (box = [...boxes()].find(b => b.offsetParent)) => box && (current?.box === box && shown(current) ? current : inTab(box, openTab(box) ?? '')[0])
   noe.commands.drawer = () => { toggle() }
   noe.commands.drawer.can = () => !!thread()
   noe.commands.terminal = what => {

@@ -131,22 +131,29 @@ priv fn url_answers(url: str) -> bool needs { std.sys.Process } {
 priv const SHELLS: [str; 6] = ["sh", "bash", "zsh", "fish", "dash", "noe-agent"]
 
 /// Ends the program that listens on a port, with what belongs to it. Only a program that this thread started.
-pub fn stop_port(thread: str, port: u64) -> str needs { std.sys.Fs, std.sys.Clock, std.sys.Process } fails { Refused } {
+pub fn stop_port(thread: str, port: u64, folder: str) -> str needs { std.sys.Fs, std.sys.Clock, std.sys.Process } fails { Refused } {
+    // Darwin can only attribute a listener to a unique worktree, not a shared checkout.
+    if std.os.target() is .MacOs && !folder.ends_with("/$thread") { fail Refused { text: "Only a program in this thread's own folder can be stopped here." } }
     let signals: [i32; 2] = [15, 9]
     for sig in signals {
-        let found = on_port(thread, port)
+        let found = stopping_port(thread, port, folder)
         if found.is_empty() { return "" }
         for x in found { for pid in job_of(x.pid) { let _ = try std.sys.Process.kill(pid, sig) } }
         let end = hold_ms() + 4_000
         while hold_ms() < end {
-            if on_port(thread, port).is_empty() { return "" }
+            if stopping_port(thread, port, folder).is_empty() { return "" }
             std.sys.Clock.sleep(ms(100))
         }
     }
     fail Refused { text: "The program on port $port did not end." }
 }
 
-priv fn on_port(thread: str, port: u64) -> Vec<ThreadPort> needs { std.sys.Fs } { thread_ports(thread, "").filter { x => x.app.port == port } }
+priv fn on_port(thread: str, port: u64) -> Vec<ThreadPort> needs { std.sys.Fs } { linux_thread_ports(thread, "").filter { x => x.app.port == port } }
+
+priv fn stopping_port(thread: str, port: u64, folder: str) -> Vec<ThreadPort> needs { std.sys.Fs, std.sys.Process } {
+    if std.os.target() is .MacOs { return mac_thread_ports(folder).filter { x => x.app.port == port } }
+    on_port(thread, port)
+}
 
 /// The processes of the same job: a dev server is often started by a script. A job that a shell or the program of a
 /// provider leads is more than that, so then it is only the process itself.

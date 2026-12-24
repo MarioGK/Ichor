@@ -16,11 +16,12 @@ priv fn save_action(mut b: Browser, name: str) needs { Drive } fails { Fault } {
     b.see(name, ".action-row")?
 }
 /// The terminal of an action by its name, as an expression.
-priv fn action_tab(name: str) -> str { "[...document.querySelectorAll('.terms-tab')].find(t => t.innerText.trim() === '$name')" }
+pub fn action_tab(name: str) -> str { "[...document.querySelectorAll('.terms-tab')].find(t => t.innerText.trim() === '$name')" }
 
 pub fn action_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
     b.step("A project from a repository, with two threads")?
     let repo = "${w.folder}/dock-origin"
+    std.sys.write_text("${w.folder}/dock.py", DOCK_PROGRAM) catch { e => fail Fault.Wrong("Cannot write the program: $e") }
     let _ = run_here("mkdir -p $repo && cd $repo && git init -q -b main && echo '# Dock' > README.md && git add README.md && git -c user.name=Journey -c user.email=journey@example.com commit -q -m First")?
     b.open(w.origin)?
     b.click_for("project.list", .Text("Add project"))?
@@ -120,7 +121,7 @@ priv fn own_actions(mut b: Browser, w: World, project: str) needs { Drive } fail
     shell_says(mut b, "ropes-checked")?
     b.see("Ropes", "action.run")?
     b.wait_for("the sign of the action", "document.querySelector('[data-c=\"action.run\"] svg.h-sky')")?
-    b.click("palette.open")?
+    b.click_for("palette.open", .Text("Find or open"))?
     b.fill("palette.search", "run own")?
     b.pick("palette.action", "Run Own tides", .Sends("/run/"))?
     b.wait_for("its terminal", action_tab("Own tides"))?
@@ -238,7 +239,7 @@ priv fn settled_actions(mut b: Browser, w: World, project: str) needs { Drive } 
 }
 
 priv fn setup_actions(mut b: Browser, w: World, project: str) needs { Drive } fails { Fault } {
-    let model = "claude/${w.model(.Claude)?}"
+    let model = mcp_live_model(w)?
     b.step("A new folder is prepared before the agent, or beside it")?
     b.open("${w.origin}/p/$project/actions")?
     new_action(mut b, "Install", "for i in 1 2 3 4 5 6; do echo plank-$$i; sleep 1; done; echo mahogany > wood.txt")?

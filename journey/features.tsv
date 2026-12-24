@@ -333,16 +333,16 @@ old.share.revoke	proven	Take a link back	One link, or all by changing the key.
 old.specialists.checkpoints	dead	Go back to files before a step	Saves the files in Git before each turn and returns to them.
 old.specialists.fan-out	dead	One task to several workers with a vote	All, first or majority of the results count.
 old.specialists.roles	dead	Ready specialists PM, Coding, QA and Review	Fixed roles with their own model and rules.
-old.terminal.copy-clear	open	Copy the output and clear	Buttons for selection or all output, and clear.
-old.terminal.find	open	Find in the terminal	Ctrl+Shift+F with count, next and previous.
-old.terminal.mobile-keys	open	Keys for phones	Row with Esc, Tab, Ctrl, arrows, slash, dash and pipe.
-old.terminal.open	open	Terminal on the server of the project	Interactive shell in the folder, with colors and mouse; owners write, others watch.
-old.terminal.persist	open	Terminals survive restarts	They stay open without a page, while Noe restarts and while the worker is updated; end after 14 days without a viewer.
-old.terminal.reconnect	open	Connect again	Button when the connection failed.
-old.terminal.scrollback	open	Scroll back in the output	Earlier lines stay readable.
-old.terminal.split	open	Split a terminal	Right or down, up to 4 in a tab.
-old.terminal.tabs	open	Tabs for terminals	Up to 8, with arrow keys, name from folder or program, close with the middle button.
-old.terminal.watch	open	Watch the terminal of another person	People without the right to write see the same screen.
+old.terminal.copy-clear	proven	Copy the output and clear	Buttons for selection or all output, and clear.
+old.terminal.find	proven	Find in the terminal	Ctrl+Shift+F with count, next and previous.
+old.terminal.mobile-keys	proven	Keys for phones	Row with Esc, Tab, Ctrl, arrows, slash, dash and pipe.
+old.terminal.open	proven	Terminal on the server of the project	Interactive shell in the folder, with colors and mouse; owners write, others watch.
+old.terminal.persist	proven	Terminals survive restarts	They stay open without a page, while Noe restarts and while the worker is updated; end after 14 days without a viewer.
+old.terminal.reconnect	proven	Connect again	Button when the connection failed.
+old.terminal.scrollback	proven	Scroll back in the output	Earlier lines stay readable.
+old.terminal.split	proven	Split a terminal	Right or down, up to 4 in a tab.
+old.terminal.tabs	proven	Tabs for terminals	Up to 8, with arrow keys, name from folder or program, close with the middle button.
+old.terminal.watch	proven	Watch the terminal of another person	People without the right to write see the same screen.
 old.threads.archive	open	Archive a thread for me	Leaves the list; Settings lists archived ones of all projects with search and restore.
 old.threads.pin	open	Pin a thread	Stays on top, only for this person.
 old.threads.rename	open	Own name for a thread	Up to 120 characters, only for this person; reset to the title.
@@ -1525,25 +1525,25 @@ t3.telemetry.levels	proven	Usage data: off, minimal, full	Three levels, for this
 t3.telemetry.locks	proven	Telemetry fixed by environment or policy	DO_NOT_TRACK, T3CODE_TELEMETRY_* or a policy fix the level; Settings names what fixes it.
 t3.telemetry.otlp	proven	Export traces, metrics and logs	Addresses for OTLP over HTTP per machine with a Test button; the standard OTEL variables go first.
 t3.telemetry.own-id	proven	Data about an install on request	Random install id in a file; copy or deletion of data by email.
-t3.terminal.add-to-chat	open	Send output to the chat	'Add to chat' puts the selection as a chip with name of the terminal and lines into the message; expired ones are named.
+t3.terminal.add-to-chat	proven	Send output to the chat	'Add to chat' puts the selection as a chip with name of the terminal and lines into the message; expired ones are named.
 t3.terminal.browser-links	open	Commands that open a browser	BROWSER is set to 't3 browser open', so gh auth login --web or vite --open open a tab of the thread. Linux; an own BROWSER is kept.
-t3.terminal.clear	open	Clear the terminal	Clears screen and history.
-t3.terminal.clipboard	open	Copy and paste	Select and copy, select all, paste with a guard for bracketed paste, menu with right click.
-t3.terminal.close-confirm	open	Question before closing	Asks when a program still runs; can be switched off.
-t3.terminal.drawer	open	Terminal below the chat	mod+j opens a drawer with changeable height, or terminals are tabs of the right panel.
-t3.terminal.find	open	Search in the terminal	Field with count and next match.
-t3.terminal.font	open	Font and size	Own font and size from 8 to 20 for terminals; follows the theme.
-t3.terminal.keys	open	All key combinations	Function keys, Alt, Shift and Ctrl with arrows and page keys reach the program.
+t3.terminal.clear	proven	Clear the terminal	Clears screen and history.
+t3.terminal.clipboard	proven	Copy and paste	Select and copy, select all, paste with a guard for bracketed paste, menu with right click.
+t3.terminal.close-confirm	proven	Question before closing	Asks when a program still runs; can be switched off.
+t3.terminal.drawer	proven	Terminal below the chat	mod+j opens a drawer with changeable height, or terminals are tabs of the right panel.
+t3.terminal.find	proven	Search in the terminal	Field with count and next match.
+t3.terminal.font	proven	Font and size	Own font and size from 8 to 20 for terminals; follows the theme.
+t3.terminal.keys	proven	All key combinations	Function keys, Alt, Shift and Ctrl with arrows and page keys reach the program.
 t3.terminal.links	open	Links in the output	Addresses open the browser tab or your browser, paths with line open the file.
-t3.terminal.mouse	open	Click to move, mouse in programs	A click moves the cursor in the command line; programs such as vim and htop get mouse events.
-t3.terminal.open	open	Terminal in the thread's folder	A login shell on the machine of the thread, in its folder, with full keyboard and colors.
-t3.terminal.persist	open	Terminal goes on without the page	Shells keep running when the page closes; reconnecting shows the output again, and history survives a restart of the server.
-t3.terminal.phone-keys	open	Extra keys on a phone	The phone app has a native terminal with a row of keys, select text and paste.
-t3.terminal.running-mark	open	See that something runs	A mark at tab and thread shows a program that runs in a terminal; it also keeps the worktree from cleanup.
-t3.terminal.scrollback	open	Scroll back	5,000 lines and 8 MB on the server; keys for page up and down, start and latest; 'Jump to latest'.
-t3.terminal.several	open	Several terminals	New, close, next and previous, each with a name of what runs; up to 4 in one group.
-t3.terminal.shell	open	Choose the shell	T3CODE_TERMINAL_SHELL names another program; fish gets no-query-term.
-t3.terminal.split	open	Split terminals	Side by side (mod+d) or below each other (mod+shift+d).
+t3.terminal.mouse	proven	Click to move, mouse in programs	A click moves the cursor in the command line; programs such as vim and htop get mouse events.
+t3.terminal.open	proven	Terminal in the thread's folder	A login shell on the machine of the thread, in its folder, with full keyboard and colors.
+t3.terminal.persist	proven	Terminal goes on without the page	Shells keep running when the page closes; reconnecting shows the output again, and history survives a restart of the server.
+t3.terminal.phone-keys	proven	Extra keys on a phone	The phone app has a native terminal with a row of keys, select text and paste.
+t3.terminal.running-mark	proven	See that something runs	A mark at tab and thread shows a program that runs in a terminal; it also keeps the worktree from cleanup.
+t3.terminal.scrollback	proven	Scroll back	5,000 lines and 8 MB on the server; keys for page up and down, start and latest; 'Jump to latest'.
+t3.terminal.several	proven	Several terminals	New, close, next and previous, each with a name of what runs; up to 4 in one group.
+t3.terminal.shell	proven	Choose the shell	T3CODE_TERMINAL_SHELL names another program; fish gets no-query-term.
+t3.terminal.split	proven	Split terminals	Side by side (mod+d) or below each other (mod+shift+d).
 t3.terminal.tool-env	open	Agent output in the same place	Commands of the agent can be opened with their live output.
 t3.textgen.generators	open	Text generators with an own key	OpenAI, Anthropic, OpenRouter (also by sign-in) or any OpenAI-compatible address, with name, key and on/off; fast small texts without a coding agent. Test asks a tiny question, Show models lists and refreshes.
 t3.textgen.model	open	Choose the model for titles and texts	Text generation model with options for titles and small texts; another one for commit messages, pull requests and branch names, and one for cleaning up dictation. Can differ per project.
