@@ -603,8 +603,8 @@ priv fn views_search_and_new_thread_steps(mut b: Browser, mut w: World) needs { 
         let saved_patience = b.patience_ms
         b.patience_ms = 60_000
         // Live /goal test + pause/resume/clear controls.
+        let _ = views_post_json_auth(w, w.cookie, "/api/threads/$th_long/model", "{\"model\":\"$model\"}")?
         b.open("${w.origin}/t/$th_long")?
-        b.choose("composer.model", model)?
         b.fill("composer.text", "/goal Say exactly GOAL_REACHED and [GOAL_MET]")?
         b.press("Enter")?
         b.wait_for("goal card or met notice", "document.getElementById('turns').innerText.includes('Goal set:')")?
