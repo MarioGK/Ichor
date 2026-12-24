@@ -19,14 +19,23 @@ priv fn vendor_package(id: str) -> str {
     }
 }
 
-/// The single bot chat thread of a workspace, if one has been created yet.
-pub fn World.workspace_chat(w: World, workspace: str) -> Option<str> {
+/// The God of a workspace, with or without a chat. Of several from before it is the oldest one. Copies are no Gods.
+pub fn World.first_bot(w: World, workspace: str) -> Option<Bot> {
+    let found: Option<Bot> = .None
+    let since = std.u64.MAX
     for b in w.bots.rows.values() {
-        if !b.archived && b.fork_of.is_empty() && b.workspace == workspace && !b.main.is_empty() && w.threads.has(b.main) {
-            return .Some(b.main.clone())
+        if !b.archived && b.fork_of.is_empty() && b.workspace == workspace && b.created < since {
+            since = b.created
+            found = .Some(b.clone())
         }
     }
-    .None
+    found
+}
+
+/// The one chat of a workspace with its God, if there is one yet.
+pub fn World.workspace_chat(w: World, workspace: str) -> Option<str> {
+    let b = w.first_bot(workspace)?
+    if b.main.is_empty() || !w.threads.has(b.main) { .None } else { .Some(b.main.clone()) }
 }
 
 /// True on a fresh installation before onboarding was finished or skipped.

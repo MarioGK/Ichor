@@ -49,7 +49,7 @@ pub fn World.compose_prefilled(w: World, mut h: http.HtmlBuf, q: Req, thread: st
     kit.open(mut h, "form", form)
     h.raw("<div id=\"composer-notes\"></div>")
     if !thread.is_empty() { changing_bar(mut h) }
-    let hint = if thread.is_empty() { "Describe the work, or ask something" } else { "Write a message" }
+    let hint = if thread.is_empty() { "Describe the work, or ask something" } else { w.write_hint(thread) }
     let initial = if q.is_guest { "" } else if !prefill_text.is_empty() { prefill_text.clone() } else { w.draft_of(thread) }
     kit.elem(mut h, "textarea", [
         ("name", "text"), ("data-c", "composer.text"), ("rows", "2"), ("placeholder", hint.clone()), ("aria-label", hint), ("autofocus", ""),

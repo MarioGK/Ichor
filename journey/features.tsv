@@ -2056,12 +2056,14 @@ ichor.picture.organization	proven	Use the GitHub organization picture	A reposito
 ichor.menu.empty	proven	First screen without a workspace	Nothing but the offer to make the first workspace. An empty Main never shows. Search and Settings are there.
 ichor.menu.workspaces	proven	Menu like a messenger	Workspaces with picture and name, the one used last on top. A click opens the one chat with its God. Rooms stand below, then search and Settings.
 ichor.menu.dots	proven	Dots in the menu	Amber while a workspace asks a person something, until somebody answers.
+ichor.menu.last-words	open	Last words in the menu	Below the name of a workspace stands what was said last in its chat, on one line and without marks. "You:" stands before words of a person.
 ichor.menu.phone	proven	The menu on a phone	At 390 px the menu is the first screen, each line is at least 44 px high, and the way back from a chat leads to it.
 ichor.workspace.create	proven	Make a workspace	A name and repositories are enough. The God and the chat come with it, and a wrong address or a second one with the same name is refused.
 ichor.workspace.one-god	proven	One God for each workspace	No page and no address makes a second God or a thread by hand.
 ichor.workspace.settings	open	Settings of a workspace	One page with tabs for the workspace, its repositories, the God, Leaders, rules, files, history and routines. A new name is also the one of the God and the chat.
 ichor.workspace.repositories	open	Repositories of a workspace	Add, take out and bring back a repository.
 ichor.workspace.older	proven	Older data stays readable	Bots and threads from before stand in the workspace Main and open for reading.
+ichor.workspace.oldest-god	open	One God from several	A workspace that has several bots from before keeps the oldest one as its God. The others stand in its settings and open for reading.
 ichor.workspace.call-god	proven	Call a God	A workspace from before without a God can call one.
 ichor.board.prompt	proven	Short God prompt	The fixed prompt fits 1,200 characters and tells the God to give work to Leaders immediately.
 ichor.board.fast	proven	Quick Quest	A small fix becomes a Quest in seconds with the owner's exact words and the board link.

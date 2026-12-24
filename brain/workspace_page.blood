@@ -86,6 +86,12 @@ priv fn World.workspace_general(w: World, mut h: http.HtmlBuf, q: Req, id: str) 
     kit.end(mut h)
     kit.end(mut h)
 
+    kit.card(mut h, "What it works with", "Only this workspace has these.")
+    kit.div(mut h, "line")
+    for x in [("Accounts", "accounts"), ("Models", "models"), ("Skills", "skills"), ("Secrets", "secrets")] { kit.button(mut h, "workspace.${x.1}", x.0, kit.sign_of(x.0), .Plain, .Go("/settings/${x.1}")) }
+    kit.end(mut h)
+    kit.end(mut h)
+
     // Older Gods and their work stay readable, although nobody makes a second one any more.
     let main = match w.god_of(id) { .Some(b) => b.id.clone(), .None => "" }
     let others: Vec<Bot> = []
@@ -128,6 +134,7 @@ priv fn World.workspace_repositories(w: World, mut h: http.HtmlBuf, q: Req, id: 
         kit.elem(mut h, "b", [], p.name)
         kit.elem(mut h, "small", [("class", "muted repo-address")], p.url)
         kit.close(mut h, "a")
+        kit.badge(mut h, .Idle, if w.quest_push(p) == "auto" { "Pushes alone" } else { "Asks before a push" })
         kit.button(mut h, "workspace.repository-remove", "Take ${p.name} out", "x", .Icon, .Sure { url: "$url/remove/${p.id}", question: "Take ${p.name} out of this workspace? Nothing in the repository changes, and its work stays readable." })
         kit.end(mut h)
     }
@@ -219,6 +226,14 @@ pub fn World.add_repositories(mut w: World, workspace: str, list: Vec<str>) -> u
 pub fn World.call_god(mut w: World, workspace: str) -> str needs { Change } {
     if w.workspace_chat(workspace) is .Some(chat) { return chat }
     let name = w.workspace_name(workspace)
+    // One from before without a chat of its own gets one, and stays who it is.
+    if w.first_bot(workspace) is .Some(old) {
+        let chat = w.create_thread(NewThread { title: name, workspace: workspace.clone(), bot: old.id.clone() })
+        let _ = w.bots.edit(old.id, { mut b => b.main = chat.clone() })
+        w.touch("bots")
+        w.touch("side")
+        return chat
+    }
     let (provider, model) = w.default_model(workspace)
     let id = new_id("bo")
     // Without a server yet it waits. The first one that connects takes it.

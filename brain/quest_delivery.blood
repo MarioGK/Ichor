@@ -1,7 +1,7 @@
 /// A project publishes only the exact revision returned by the worker after its final test.
 namespace brain
 
-priv fn World.quest_push(w: World, p: Project) -> str {
+pub fn World.quest_push(w: World, p: Project) -> str {
     let rule = w.pref(.Project(p.id.clone()), "quest.push")
     if !rule.is_empty() { return rule }
     let names = p.url.split("/")

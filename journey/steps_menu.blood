@@ -124,7 +124,7 @@ priv fn menu_make(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.step("It has its God and their one chat")?
     places_are(mut b, "the workspace stands in the menu", ["Lighthouse"])?
     b.wait_for("its line is the open one", "document.querySelector('#side [data-c=\"side.workspace\"]').getAttribute('aria-current') === 'page'")?
-    b.wait_for("the chat can be written in", "!!document.querySelector('#composer [name=text]')")?
+    b.wait_for("the field says to whom the words go", "document.querySelector('#composer [name=text]')?.placeholder === 'Write to Lighthouse'")?
     b.look("menu-first-chat")?
     let gods = w.documents("bots")?.filter { row => row.contains("\"name\":\"Lighthouse\"") }
     if gods.len() != 1 { fail Fault.Wrong("There are ${gods.len()} Gods for one workspace") }
@@ -199,6 +199,7 @@ priv fn menu_settings(mut b: Browser, w: World) needs { Drive } fails { Fault } 
     b.click_for("workspace-tab.repositories", .Page("/repositories"))?
     b.see("lamp", "#main")?
     b.see("harbor", "#main")?
+    b.see("Asks before a push", "#main")?
     b.look("workspace-repositories")?
     b.fill("repository-add.repos", "${w.folder}/pier")?
     b.click_for("repository-add.save", .Text("pier"))?
@@ -214,6 +215,10 @@ priv fn menu_settings(mut b: Browser, w: World) needs { Drive } fails { Fault } 
         b.wait_for("the tab $tab is open", "document.querySelector('.bot-tabs [aria-current=page]')?.textContent.trim() === '$tab'")?
     }
     b.click_for("workspace.people", .Page("/settings/people"))?
+    for page in ["accounts", "models", "skills", "secrets"] {
+        b.open(home)?
+        b.click_for("workspace.$page", .Page("/settings/$page"))?
+    }
     b.open(home)?
     b.click_for("workspace.chat", .Page("/t/th_"))?
 
@@ -261,22 +266,36 @@ priv fn menu_older(mut b: Browser, mut w: World) needs { Drive } fails { Fault }
     b.open("about:blank")?
     w.stop_brain()?
     let at = brain.now() - 40 * 86_400_000
-    let rows: Vec<brain.Bot> = [brain.Bot { id: "bo_rosemary", name: "Rosemary", purpose: "Kept the herbs", archived: true, created: at }]
+    // The younger one comes first in the database.
+    let later = at + 86_400_000
+    let rows: Vec<brain.Bot> = [brain.Bot { id: "bo_basil", name: "Basil", purpose: "Counts the pots", main: "th_basil", created: later }, brain.Bot { id: "bo_sage", name: "Sage", purpose: "Keeps the garden", main: "th_sage", created: at }, brain.Bot { id: "bo_rosemary", name: "Rosemary", purpose: "Kept the herbs", archived: true, created: at }]
     w.write_rows(rows)?
     w.write_talk([
         brain.Thread { id: "th_rosemary", title: "Herbs of last year", named: true, bot: "bo_rosemary", created: at, updated: at }
-    ], [brain.Item { id: "it_rosemary", thread: "th_rosemary", text: "The thyme needs less water.", at }])?
+        brain.Thread { id: "th_basil", title: "Basil", named: true, bot: "bo_basil", created: later, updated: later }
+        brain.Thread { id: "th_sage", title: "Sage", named: true, bot: "bo_sage", created: at, updated: at }
+    ], [brain.Item { id: "it_sage", thread: "th_sage", text: "The **basil** is ready, see [the list](https://example.com/list).", at }, brain.Item { id: "it_rosemary", thread: "th_rosemary", text: "The thyme needs less water.", at }])?
     w.start_brain()?
     b.open(w.origin)?
-    b.pick("side.workspace", "Main", .Page("/settings/workspaces/first"))?
+    b.wait_for("the last words stand below the name, without marks", "[...document.querySelectorAll('#side .place-last')].some(e => e.textContent === 'The basil is ready, see the list.')")?
+    b.pick("side.workspace", "Main", .Page("/t/th_sage"))?
+    b.proves("ichor.workspace.oldest-god")
+    b.open("${w.origin}/settings/workspaces/first")?
     b.see("From before")?
+    b.see("Basil", "workspace.older")?
+    b.gone("Sage", "workspace.older")?
     b.look("workspace-older")?
-    b.click_for("workspace.older", .Page("/b/bo_rosemary"))?
+    b.pick("workspace.older", "Rosemary", .Page("/b/bo_rosemary"))?
     b.open("${w.origin}/t/th_rosemary")?
     b.see("The thyme needs less water.", "#turns")?
     b.proves("ichor.workspace.older")
 
-    b.step("Such a workspace can call its God, too")?
+    b.step("A workspace from before without a God can call one")?
+    b.open("about:blank")?
+    w.stop_brain()?
+    let away: Vec<brain.Bot> = [brain.Bot { id: "bo_basil", name: "Basil", archived: true, created: later }, brain.Bot { id: "bo_sage", name: "Sage", archived: true, created: at }]
+    w.write_rows(away)?
+    w.start_brain()?
     b.open("${w.origin}/settings/workspaces/first")?
     b.click_for("workspace.call-god", .Page("/t/th_"))?
     b.wait_for("its chat is open", "document.querySelector('#side [aria-current=page] .name')?.textContent === 'Main'")?

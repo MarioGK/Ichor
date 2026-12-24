@@ -13,6 +13,8 @@ pub struct Place {
     pub unread: bool = false,
     /// When its chat was used last.
     pub at: u64 = 0,
+    /// The last words of its chat, short and without marks.
+    pub last: str = "",
 }
 
 /// The first workspace is there from the beginning. It has no place in the menu while it holds nothing and has no name.
@@ -36,10 +38,42 @@ pub fn World.menu_places(w: World, session: str) -> Vec<Place> needs { std.sys.C
         if w.threads.find(p.chat) is .Some(t) {
             p.unread = t.unread
             p.at = std.num.max(p.at, t.updated)
+            p.last = w.last_said(t.id)
         }
         out.push(move p)
     }
     out.sort_by({ a, b => b.at.cmp(a.at) })
+    out
+}
+
+/// What was said last in a chat, for one line of the menu. It looks at the newest entries only.
+pub fn World.last_said(w: World, thread: str) -> str {
+    let .Some(ids) = w.by_thread.get_view(thread) else { return "" }
+    let i = ids.len()
+    let least = ids.len() - std.num.min(ids.len(), 40)
+    while i > least {
+        i -= 1
+        let .Some(item) = w.items.find(ids[i]) else { continue }
+        if item.kind != .Text || item.author == .Ichor || item.text.trim().is_empty() { continue }
+        let words = short(without_links(plain(short(item.text, 400))), 90)
+        return if item.author == .Person { "You: $words" } else { words }
+    }
+    ""
+}
+
+/// "[the name](address)" becomes "the name".
+priv fn without_links(text: str) -> str {
+    let out = ""
+    let rest = text.clone()
+    loop {
+        let at = rest.find("](") ?? break
+        let before = rest[0..at].clone()
+        out.push(before.replace("[", ""))
+        let after = rest[at + 2..rest.len()].clone()
+        let end = after.find(")") ?? return out
+        rest = after[end + 1..after.len()].clone()
+    }
+    out.push(rest)
     out
 }
 
@@ -93,8 +127,11 @@ priv fn World.side_place_row(w: World, mut h: http.HtmlBuf, p: Place, here: bool
     if here { attrs.push(("data-here", "")) }
     kit.open(mut h, "a", attrs)
     w.draw_god_of(mut h, p.workspace, "small")
-    kit.elem(mut h, "span", [("class", "name grow"), ("translate", "no")], p.name)
+    kit.open(mut h, "span", [("class", "grow place-words")])
+    kit.elem(mut h, "span", [("class", "name"), ("translate", "no")], p.name)
     if p.unread { kit.elem(mut h, "span", [("class", "only-heard")], "New message") }
+    if !p.last.is_empty() { kit.elem(mut h, "small", [("class", "place-last"), ("dir", "auto")], p.last) }
+    kit.close(mut h, "span")
     if !word.is_empty() { kit.dot(mut h, p.tone, word) }
     kit.close(mut h, "a")
 }
@@ -129,4 +166,11 @@ pub fn World.place_menu(w: World, q: Req) -> Option<http.SafeHtml> {
         kit.Choice { control: "place.leaders", label: "Leaders", sign: "users", act: .Go(match w.god_of(id) { .Some(god) => "/b/${god.id}/agents", .None => "/settings/workspaces/$key" }) }
     ]
     .Some(kit.choices(w.workspace_name(id), "", list, []))
+}
+
+/// What the empty field of a chat says. In the chat of a workspace it names the God.
+pub fn World.write_hint(w: World, thread: str) -> str {
+    let .Some(t) = w.threads.find(thread) else { return "Write a message" }
+    if !w.at_board(t) { return "Write a message" }
+    match w.bots.find(t.bot) { .Some(b) => "Write to ${b.name}", .None => "Write a message" }
 }
