@@ -1054,7 +1054,7 @@ pub fn pull_of_rest(p: ForgePlace, repo: str, v: std.json.Value) -> Pull {
         labels: jeach(jpart(v, "labels"), { l => label_of(l) }), node: jtext(v, "node_id"),
         maintainer_edits: jflag(v, "maintainer_can_modify") || jflag(v, "allow_maintainer_edit"),
     }
-    x.ref = "refs/pull/${x.number}/head"
+    x.ref = "pull/${x.number}/head"
     x.state = if x.merged > 0 { .Merged } else if jtext(v, "state") == "closed" { .Closed } else { .Open }
     // A list of GitHub leaves these out.
     if v.get_view("additions") is .Some(n) { x.counted = n.is_number() }

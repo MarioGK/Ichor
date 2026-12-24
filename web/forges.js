@@ -2,10 +2,14 @@
 function forgeForm(form) {
   const kind = form?.querySelector('[name=kind]')?.value
   if (!kind) return
-  for (const box of form.querySelectorAll('[data-forge]')) box.hidden = !box.dataset.forge.split(' ').includes(kind)
+  for (const box of form.querySelectorAll('[data-forge]')) {
+    box.hidden = !box.dataset.forge.split(' ').includes(kind)
+    for (const field of box.querySelectorAll('input')) field.disabled = box.hidden
+  }
+  const address = form.elements.address
+  address.disabled = ['azure', 'bitbucket', 'origin', 'tanstack', 'gitcafe'].includes(kind)
+  address.closest('label').hidden = address.disabled
 }
 addEventListener('change', e => { if (e.target.closest?.('#form-forge [name=kind]')) forgeForm(e.target.form) })
-new MutationObserver(() => {
-  const form = document.getElementById('form-forge')
-  if (form && !form.dataset.told) { form.dataset.told = '1'; forgeForm(form) }
-}).observe(document.documentElement, { childList: true, subtree: true })
+addEventListener('reset', e => { if (e.target.id === 'form-forge') queueMicrotask(() => forgeForm(e.target)) })
+noe.onMain(root => forgeForm(root.querySelector('#form-forge')))

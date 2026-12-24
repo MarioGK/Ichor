@@ -26,7 +26,7 @@ function pullsHear() {
   document.getElementById('toasts').append(toast)
 }
 
-noe.features.main.push((root, later) => {
+noe.onMain((root, later) => {
   const box = root.querySelector('#forge-said')
   if (!box) return
   const seen = new MutationObserver(pullsHear)
@@ -39,7 +39,7 @@ noe.features.main.push((root, later) => {
 
 // While Shift is held, each row shows what can be done with it at once. Pulling over rows marks them, and letting go closes
 // them all. Escape lets them be.
-noe.features.main.push((root, later) => {
+noe.onMain((root, later) => {
   const list = root.querySelector('.pl-page')
   if (!list) return
   let from = null, marked = new Set()

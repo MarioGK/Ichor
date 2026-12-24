@@ -8,3 +8,5 @@
 .forge-account { min-height: 34px; }
 .forge-missing summary { cursor: pointer; min-height: 28px; padding: 4px 0; color: var(--muted); }
 #form-forge [hidden] { display: none; }
+#form-forge [data-c="forge.make"] { display: inline-flex; align-items: center; min-height: 28px; }
+.forge-account span, .forge-program code { overflow-wrap: anywhere; }
