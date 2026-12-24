@@ -66,28 +66,6 @@ priv fn views_model(w: World) -> str {
     ""
 }
 
-priv fn views_model_in_composer(mut b: Browser, w: World) -> str needs { Drive } fails { Fault } {
-    let candidates: Vec<str> = []
-    for want in [wire.Provider.Codex, wire.Provider.Antigravity, wire.Provider.Claude] {
-        for (p, m) in w.models {
-            if p == want { candidates.push("${p.name()}/$m") }
-        }
-    }
-    for (p, m) in w.models {
-        let k = "${p.name()}/$m"
-        if !candidates.contains(k) { candidates.push(k) }
-    }
-    if candidates.is_empty() { return "" }
-    for _ in 0..30 {
-        for c in candidates {
-            let has = decoded<bool>(b.ask("[...document.querySelectorAll('[data-c=\"picker.row\"]')].some(o => o.value === ${quoted(c)})")?)?
-            if has { return c.clone() }
-        }
-        std.sys.Clock.sleep(std.time.millis(500))
-    }
-    candidates[0].clone()
-}
-
 priv fn shares_and_guests_steps(mut b: Browser, mut w: World, th1: str, th2: str) needs { Drive, http.HostLookup } fails { Fault } {
     b.step("Create a frozen share copy and read it without signing in")?
     b.open("${w.origin}/t/$th1")?
@@ -530,8 +508,8 @@ priv fn views_search_and_new_thread_steps(mut b: Browser, mut w: World) needs { 
     b.proves("t3.threads.search.threads")
 
     b.step("Draft text persists across reload and syncs between tabs in the workspace chat")?
-    b.open(w.origin)?
-    b.wait_for("home opens workspace chat", "location.pathname.startsWith('/t/th_') || !!document.querySelector('#composer')")?
+    let _ = b.call_god(w, "Drafts", "Keep track of project notes.", views_model(w))?
+    b.wait_for("the workspace chat has a composer", "location.pathname.startsWith('/t/th_') && !!document.querySelector('#composer')")?
     let chat_path = decoded<str>(b.ask("location.pathname")?)?
     b.fill("composer.text", "Draft sync alpha notes")?
     b.open("${w.origin}$chat_path")?

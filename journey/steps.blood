@@ -56,7 +56,7 @@ pub fn all_parts() -> Vec<str> {
         "limits",
         "usagex",
         "modelsets",
-        "flows",
+        "flows", "backoff",
         "tools",
         "cli", "apps", "outside",
         "terminal",
@@ -492,6 +492,11 @@ pub fn live(part: str, mut b: Browser, mut w: World) needs { Drive, http.HostLoo
         "modelsets" => {
             b.feature("Settings of models")
             let done = try modelsets_steps(mut b, mut w)
+            b.end_feature(move done)
+        }
+        "backoff" => {
+            b.feature("Automatic workflow retries")
+            let done = try flow_backoff(mut b, mut w)
             b.end_feature(move done)
         }
         "flows" => {

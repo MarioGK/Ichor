@@ -679,7 +679,7 @@ priv fn event_field_steps(mut b: Browser, w: World) needs { Drive } fails { Faul
     late.push(("X-Ichor-Sent-At", "1"))
     expect_status(deliver(url, body, late)?, 202, "a delayed delivery")?
     b.see("Too old", "#eventlog")?
-    b.proves("t3.schedules.webhook-age")
+    // The worker outage in schedule_webhook_outage also checks recovery across the age limit.
     for id in ["east-2", "east-3"] {
         let fields = headers.clone()
         fields.push(("X-Delivery-Id", id.clone()))

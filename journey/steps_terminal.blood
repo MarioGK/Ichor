@@ -1,6 +1,4 @@
-/// Terminals and what runs in them. The thread is written into the database, because a thread gets its server only with a
-/// turn of a model, and only few steps here need one. The actions of projects are in `steps_actions.blood` and the ports in
-/// `steps_ports.blood`; all three belong to the part "terminal".
+/// Terminals on the worker, project actions and forwarded ports.
 namespace journey
 
 pub const SHELL_THREAD: str = "th_0190aaaaaaaa0000000001"
@@ -52,15 +50,11 @@ priv fn terminal_part(mut b: Browser, mut w: World, part: str) needs { Drive } f
 }
 
 priv fn begin_terminals(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
-    b.step("Write the thread and start again")?
-    w.stop_brain()?
-    let now = brain.now()
-    w.shell_id = brain.new_id("th")
-    w.write_threads([brain.Thread { id: w.shell_id.clone(), title: "Harbour shell", named: true, host: "ho_workers", created: now, updated: now }])?
-    w.start_brain()?
+    b.step("Open a conversation on the worker")?
     b.enter(w)?
-    open_settings(mut b, "servers", "/settings/servers")?
-    b.wait_for("both agents connected", "document.querySelectorAll('#fleet [title=Connected]').length === 2")?
+    let model = "claude/${w.model(.Claude)?}"
+    w.shell_id = b.start_thread(w, "-", "Reply only READY. Use no tools.", model, ["--title", "Harbour shell"])?
+    render_wait_end(mut b)?
     b.step("A thread without a terminal")?
     b.open(thread_address(w, "terminal"))?
     b.see("No terminal yet", "#panel")?
@@ -741,7 +735,6 @@ priv fn phone_keys(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.press("Enter")?
     shell_says(mut b, "pasted-on-phone")?
     b.size(1280, 800)?
-    b.proves("t3.terminal.phone-keys")
     b.proves("old.terminal.mobile-keys")
 }
 

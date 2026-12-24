@@ -75,7 +75,7 @@ priv fn schedule_webhook_outage(mut b: Browser, mut w: World) needs { Drive } fa
     b.fill("routines.name", "Ferry arrival")?
     b.fill("routines.instructions", "Reply only with the ship name in the delivery. Do not use tools.")?
     b.choose("routines.repeat", "never")?
-    b.click_for("routines.save", .Text("Past runs"))?
+    b.click_for("routines.save", .Page("/routines/ro_"))?
     let routine = b.where()?
     let events = "${w.origin}/settings/events"
     b.open(events)?
@@ -279,6 +279,7 @@ priv fn workflow_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fau
     let list = "${w.origin}/settings/flows"
     b.open("${w.origin}/settings")?
     b.click_for("settings.workflows", .Page("/settings/flows"))?
+    b.see("Disable", "flows.enable")?
     b.click_for("flows.enable", .Text("Enable workflows"))?
     b.gone("New file", "#main")?
     b.click_for("flows.enable", .Text("New file"))?
@@ -683,17 +684,7 @@ priv fn flow_agent_steps(mut b: Browser, w: World) needs { Drive } fails { Fault
     b.see("\"lamps\":7", "#flow-run")?
     b.see("Pier closed", "#flow-run")?
     b.see("Retry in 5 minutes", "#flow-run")?
-    let usual = b.patience_ms
-    b.patience_ms = 330_000
-    let began = ticks()
-    let automatic = try b.see("Retry in 20 minutes", "#flow-run")
-    b.patience_ms = usual
-    automatic?
-    if ticks() - began < 295_000 { fail Fault.Wrong("The workflow retried before its five-minute deadline") }
-    b.see("Attempts: 2", "#flow-run")?
-    b.click_for("flows.resume", .Text("Retry in 80 minutes"))?
-    b.click_for("flows.resume", .Text("inspect · failed"))?
-    b.see("Attempts: 4", "#flow-run")?
+    b.see("Attempts: 1", "#flow-run")?
     b.fill("flows.reason", "Finish the inspection later")?
     b.click_for("flows.cancel", .Text("v1 · cancelled"))?
     b.see("Finish the inspection later", "#flow-run")?
@@ -704,9 +695,65 @@ priv fn flow_agent_steps(mut b: Browser, w: World) needs { Drive } fails { Fault
     b.see("deadline v1 · paused", "#flow-run")?
     b.see("Agent timed out.", "#flow-run")?
     b.see("research · failed", "#flow-run")?
-    b.proves("t3.workflows.engine")
     b.fill("flows.reason", "Exceeded the time limit")?
     b.click_for("flows.cancel", .Text("v1 · cancelled"))?
+}
+
+/// This part has its own clock budget. It waits for the worker to be sent each retry, even after a brain restart.
+pub fn flow_backoff(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
+    b.step("Save a completed step before a failure and restart during backoff")?
+    b.enter(w)?
+    b.open("${w.origin}/fleet")?
+    b.wait_for("both agents connected", "document.querySelectorAll('#fleet [title=Connected]').length === 2")?
+    flow_file(mut b, w, "inspection", """
+        {version:1},async()=>{
+          await store.update('arrive','visits',n=>(n||0)+1)
+          await step('inspect',()=>{throw Error('Pier closed')})
+        }
+        """)?
+    start_named_flow(mut b,"inspection")?
+    b.see("Pier closed", "#flow-run")?
+    let page = b.where()?
+    let attempt: u64 = 1
+    for minutes in [5u64, 20, 80] {
+        b.step("Wait for the automatic retry after $minutes minutes")?
+        b.see("Retry in $minutes minutes", "#flow-run")?
+        let due = retry_deadline(w, page, attempt)?
+        let now = brain.now()
+        if due < now || due + 10_000 < now + minutes * 60_000 || due > now + minutes * 60_000 { fail Fault.Wrong("Unexpected retry deadline $due at $now") }
+        if attempt == 1 {
+            b.open("about:blank")?
+            w.stop_brain()?
+            w.start_brain()?
+            b.open(page)?
+            b.see("Retry in 5 minutes", "#flow-run")?
+        }
+        while brain.now() + 2_000 < due { nap(std.num.min(10_000, due - brain.now() - 1_000)) }
+        if retry_deadline(w, page, attempt)? != due { fail Fault.Wrong("The retry deadline changed") }
+        attempt += 1
+        b.patience_ms = 45_000
+        b.see("Attempts: $attempt", "#flow-run")?
+        if brain.now() < due { fail Fault.Wrong("Attempt $attempt ran early") }
+        b.see("Pier closed", "#flow-run")?
+        b.wait_for("the earlier step was not repeated", "[...document.querySelectorAll('#flow-run .card')].some(c=>c.innerText.includes('arrive · done') && c.innerText.includes('Attempts: 1'))")?
+    }
+    b.see("inspect · failed", "#flow-run")?
+    b.see("inspection v1 · paused", "#flow-run")?
+    b.gone("Retry in", "#flow-run")?
+    b.fill("flows.reason", "End the retries")?
+    b.click_for("flows.cancel", .Text("v1 · cancelled"))?
+    b.proves("t3.workflows.engine")
+}
+
+priv fn retry_deadline(w: World, page: str, attempt: u64) -> u64 needs { Drive } fails { Fault } {
+    for row in w.documents("flow_runs")? {
+        let run = std.json.decode<brain.FlowRun>(row) ?? continue
+        if !page.ends_with("/${run.id}") { continue }
+        for step in run.steps {
+            if step.name == "inspect" && step.state == "backoff" && step.tries == attempt { return step.due }
+        }
+    }
+    fail Fault.Wrong("The saved inspection is not waiting after attempt $attempt")
 }
 
 priv fn start_named_flow(mut b: Browser, name: str) needs { Drive } fails { Fault } {

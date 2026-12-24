@@ -383,11 +383,11 @@ priv fn list_made_files(mut b: Browser, w: World, model: str) needs { Drive } fa
     open_settings(mut b, "servers", "/settings/servers")?
     b.pick("fleet.pause", "Work server", .Gone("Resume"))?
     put_sample(w, "word.txt", "The word is lighthouse.\n")?
-    b.click_for("side.new", .Text("What should happen?"))?
-    b.choose("composer.model", "claude/$model")?
+    let _ = b.start_thread(w, "-", "Reply only READY. Use no tools.", "claude/$model", ["--title", "Harbour notes"])?
+    render_wait_end(mut b)?
     b.attach("composer.attach", sample_paths(w, ["word.txt"]))?
     b.fill("composer.text", "Run exactly this shell command once: for i in 1 2 3 4 5 6 7 8 9 10; do printf 'one\\ntwo\\nthree\\n' > note-$$i.txt; done\nThen read the attached file and answer with the word in it, followed by exactly this Markdown link: [third line](note-1.txt:3)")?
-    b.click_for("composer.send", .Page("/t/th_"))?
+    b.click_for("composer.send", .Sends("/say"))?
     let usual = b.patience_ms
     b.patience_ms = FILES_TURN_MS
     let done = try b.see("10 files made or changed", ".made")

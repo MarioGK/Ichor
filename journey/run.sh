@@ -5,6 +5,8 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 limit=900000
 if [[ " $* " == *" tools "* || " $* " == *" quests "* || $# == 0 ]]; then limit=1800000; fi
+# The worker retries after 5, 20 and 80 real minutes.
+if [[ " $* " == *" backoff "* || $# == 0 ]]; then limit=7800000; fi
 export BLOOD_TEST_TIMEOUT_MS="${BLOOD_TEST_TIMEOUT_MS:-$limit}"
 # NixOS keeps the headers of C outside the usual folders.
 if [[ -z ${BLOOD_CC:-} && -e /etc/NIXOS ]]; then BLOOD_CC=$(scripts/nix-cc.sh); export BLOOD_CC; fi
