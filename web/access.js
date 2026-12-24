@@ -12,6 +12,8 @@
     } catch { label.textContent = 'Press Ctrl+C' }
   }
 
+  noe.share = el => navigator.share({ title: 'Noe', url: el.closest('.form').querySelector('input[readonly]').value }).catch(() => {})
+
   // An old page can still show a button for something that was taken away since.
   const tell = why => {
     const note = document.createElement('div')

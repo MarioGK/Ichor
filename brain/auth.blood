@@ -28,6 +28,8 @@ pub struct Config {
     pub accounts_key: str = "",
     pub door: str = "",
     pub pool_base: u64 = 0,
+    /// The folder of the brain.
+    pub data: str = "data",
     /// Where the brain reaches the API of GitHub: the local Caddy. Empty: it never asks.
     pub github: str = "",
     /// Where people reach the ports of threads, with a star for the name of the port, such as `https://*.apps.example.com`,
@@ -139,7 +141,9 @@ pub fn login_page(config: Config, message: str, home: str = "") -> http.SafeHtml
     kit.elem(mut h, "h1", [], "Noe")
     kit.elem(mut h, "p", [("class", "muted")], "Your bots, their work and their memory.")
     if !message.is_empty() { kit.elem(mut h, "p", [("class", "wrong"), ("role", "alert")], message) }
-    if home.is_empty() { kit.button(mut h, "login.start", "Sign in with TerraScale", "", .Main, .Go("/auth/login")) } else { kit.button(mut h, "login.home", "Open Noe", "", .Main, .Go(home.clone())) }
+    if home.is_empty() { kit.button(mut h, "login.start", "Sign in with TerraScale", "", .Main, .Go("/auth/login"))
+        kit.button(mut h, "login.link", "I have a link or a code", "", .Ghost, .Go("/pair"))
+    } else { kit.button(mut h, "login.home", "Open Noe", "", .Main, .Go(home.clone())) }
     h.raw("</main></body></html>")
     h.finish()
 }

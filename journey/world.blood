@@ -49,6 +49,7 @@ pub struct World {
     /// A second server for work, see `World.start_spare`.
     priv spare: Option<Program> = Option.None,
     priv spare_token: str = "",
+    priv near: Option<Program> = Option.None,
     /// The secret and the port of the accounts, see `World.start_accounts`.
     priv accounts_key: str,
     priv accounts_port: u16 = 0,
@@ -423,7 +424,7 @@ pub fn World.write_threads(w: World, threads: Vec<brain.Thread>) needs { Drive }
 
 /// Writes people and sessions into the database. The brain must not run meanwhile. The cookie of a session is `word`, and
 /// its id is made here.
-pub fn World.write_people(w: World, people: Vec<brain.User>, sessions: Vec<(str, brain.Session)>) needs { Drive } fails { Fault } {
+pub fn World.write_people(w: World, people: Vec<brain.User>, sessions: Vec<(str, brain.Session)>, links: Vec<(str, brain.Pairing)> = []) needs { Drive } fails { Fault } {
     let key = w.key()?
     provide { http.LiteralLookup, std.sys.TlsRoots.Empty } {
         provide { http.ClientFetch(LOCAL) } {
@@ -433,11 +434,54 @@ pub fn World.write_people(w: World, people: Vec<brain.User>, sessions: Vec<(str,
                     for u in people { users.put(u.clone()) }
                     let table: store.Table<brain.Session> = store.Table.new()
                     for s in sessions { table.put(brain.Session { id: brain.sha256(s.0), ..s.1.clone() }) }
+                    let pairings: store.Table<brain.Pairing> = store.Table.new()
+                    for l in links { pairings.put(brain.Pairing { id: brain.sha256(l.0), ..l.1.clone() }) }
                     while store.Db.send()? > 0 {}
                 } catch { store.DbError { status, message } => fail Fault.Wrong("TerraScale answered $status: $message") }
             }
         }
     }
+}
+
+/// Opens this Noe at the address of this machine in its network, with a Caddy in front as in production. Returns that
+/// address.
+pub fn World.open_near(mut w: World) -> str needs { Drive } fails { Fault } {
+    let c = std.sys.command("ip")
+    c.args = ["-4", "route", "get", "192.0.2.1"]
+    let out = std.sys.Process.run(c) catch { _ => fail Fault.Missing("this machine has no network address") }
+    let words = out.stdout.split(" ")
+    let own = ""
+    for i in 1..words.len() { if words[i - 1] == "src" { own = words[i].clone() } }
+    if own.is_empty() { fail Fault.Missing("this machine has no network address") }
+    let port = free_port()?
+    w.write("near.Caddyfile", """
+        {
+            admin off
+            auto_https off
+            persist_config off
+        }
+        http://$own:$port, http://127.0.0.1:$port {
+            reverse_proxy ${w.origin[7..]} {
+                flush_interval -1
+            }
+        }
+        """)?
+    let home = std.sys.Env.var("HOME") ?? ""
+    let file = find_program("", ["caddy"], ["$home/.local/share/mise/installs/caddy/*/caddy"]) ?? fail Fault.Missing("Caddy is not installed.")
+    let near = Program.start("Caddy for the network", file, ["run", "--config", "${w.folder}/near.Caddyfile", "--adapter", "caddyfile"], w.env("near")?, w.folder, "${w.folder}/near.log")?
+    let ready = try near.wait_for_port(port, READY_MS)
+    stop(std.mem.replace(mut w.near, .Some(move near)))
+    if ready is .Err(f) { fail Fault.Wrong(f.text()) }
+    "http://$own:$port"
+}
+
+/// What `noe-brain link` prints on the machine of the brain.
+pub fn World.start_link(w: World) -> str needs { Drive } fails { Fault } {
+    let c = std.sys.command(here("out/journey/bin/noe-brain")?)
+    c.args = ["link"]
+    c.env = .Some(["NOE_ORIGIN=${w.origin}", "NOE_DATA=${w.folder}/brain/data", "NOE_OWNER=journey@example.com"])
+    let out = std.sys.Process.run(c) catch { _ => fail Fault.Wrong("noe-brain link did not work") }
+    out.stdout.clone()
 }
 
 /// How a direct request says who it is: a cookie, a token, or nothing.
@@ -616,7 +660,10 @@ pub fn World.close(move w: World) -> Option<str> needs { Drive, http.HostLookup,
     let key = w.key() ?? ""
     if on_stage() { let _ = try stage(["down"]) }
     let World { workers, spare, bots, brain, caddy, accounts, ending, api, database, made, .. } = move w
+    let World { workers, spare, bots, brain, caddy, accounts, api, database, made, .. } = move w
+    let World { workers, bots, brain, caddy, accounts, near, api, database, made, .. } = move w
     stop(move accounts)
+    stop(move near)
     stop(move workers)
     stop(move spare)
     stop(move bots)

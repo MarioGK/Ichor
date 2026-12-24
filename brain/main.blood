@@ -3,6 +3,7 @@ namespace brain
 
 pub fn main() -> u8 {
     provide { std.sys.Host, std.tasks.Tasks = std.tasks.PoolTasks, http.DnsLookup, http.ClientFetch(http.ClientFetchConfig { allow_http: true, allow_private_ips: true }) } {
+        if (std.os.args().get_cloned(0) ?? "") == "link" { return print_start_link(setting("NOE_DATA", "data"), setting("NOE_ORIGIN", "http://127.0.0.1:8081"), setting("NOE_OWNER", "").trim()) }
         try { run()? } catch {
             store.DbError { status, message } => {
                 std.sys.Stdio.eprintln("TerraScale: $status $message")
@@ -59,6 +60,7 @@ priv fn run() needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Clock, std
         client_secret: oauth.client_secret.clone(),
         terrascale: setting("NOE_TERRASCALE_URL", "http://127.0.0.1:8790"),
         age_key: setting("NOE_AGE_KEY_FILE", ""),
+        data: setting("NOE_DATA", "data"),
         agent37: setting("NOE_AGENT37_URL", "http://127.0.0.1:8794"),
         accounts: setting("NOE_ACCOUNTS", ""), accounts_key: secret_file("NOE_ACCOUNTS_KEY_FILE"), door: setting("NOE_DOOR", ""),
         pool_base: std.num.parse_u64(setting("NOE_POOL_BASE", "21400")) ?? 21400,

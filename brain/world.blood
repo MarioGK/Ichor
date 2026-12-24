@@ -51,6 +51,10 @@ pub struct World {
     /// Roles, and who changed what. See `access.blood` and `audit.blood`.
     pub members: store.Table<Member>,
     pub audit: store.Table<AuditEntry>,
+    /// Links that sign somebody in, and the wrong codes of each address in this minute. See `pairing.blood`.
+    pub pairings: store.Table<Pairing>,
+    pub pair_minute: u64 = 0,
+    pub pair_tries: Map<str, u64> = Map.new(),
     /// Which right each address needs, and how many live connections each session has.
     pub access: Vec<AccessRule> = access_rules(),
     pub lines: Map<str, u64> = Map.new(),
@@ -193,6 +197,7 @@ pub fn collections() -> Vec<str> {
         "moves", "safe_copies",
         "thread_groups",
         "shells", "actions", "port_shares",
+        "members", "audit", "pairings",
     ]
 }
 
@@ -217,6 +222,7 @@ pub fn World.load() -> World needs { store.Db, std.sys.Stdio } fails { store.DbE
         moves: store.Table.load()?, safe_copies: store.Table.load()?,
         thread_groups: store.Table.load()?,
         shells: store.Table.load()?, actions: store.Table.load()?, port_shares: store.Table.load()?,
+        members: store.Table.load()?, audit: store.Table.load()?, pairings: store.Table.load()?,
         by_thread: Map.new(), partial: Map.new(), dirty: Set.new(), orders: Map.new(), terminals: Map.new(), looks: Map.new(), seen: Map.new(),
         values: Map.new(), masks: [], zones: Map.new(),
         loads: Map.new(), heard: Map.new(),

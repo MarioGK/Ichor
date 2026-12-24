@@ -19,3 +19,12 @@ form:has(option[value="chosen"]:checked) .rights-choice { display: grid; }
 /* `access.js` turns off what the brain would refuse. */
 .may-not { opacity: .55; cursor: not-allowed; }
 .may-not-note { color: var(--muted); font-size: 13px; padding: 4px 2px; }
+/* A link that is shown once, and the page that it opens. */
+.qr { width: 196px; border-radius: 8px; overflow: hidden; background: #fff; }
+.qr svg { display: block; width: 100%; height: auto; }
+.pair-code { font-size: 16px; letter-spacing: .06em; }
+.pair { width: min(420px, 100%); }
+.pair .form { width: 100%; text-align: left; }
+.pair-facts { margin: 0; padding-left: 18px; display: grid; gap: 6px; text-align: left; color: var(--muted); }
+.address { min-height: 34px; }
+details.card > summary { cursor: pointer; min-height: 24px; }

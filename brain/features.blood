@@ -189,9 +189,11 @@ pub fn World.draw(w: World, part: str) -> Option<Drawn> needs { std.sys.Clock } 
 pub fn World.parts_of(w: World, topic: str) -> Vec<str> {
     if shared_part_of(topic) is .Some(part) { return [part.clone()] }
     if topic.starts_with("events:") { return events_parts(topic) }
+    if topic.starts_with("sessions:") { return [topic.clone(), "links:${split_part(topic).1}"] }
     if topic.starts_with("mine:") { return ["signin:${split_part(split_part(topic).1).1}"] }
     if topic.starts_with("sidelist:") || topic.starts_with("archive:") { return [topic.clone()] }
     if topic == "fleet" || topic == "elastic" || topic.starts_with("around:") || topic.starts_with("activity:") || topic.starts_with("devices:") || topic.starts_with("sessions:") || topic.starts_with("keys:") || topic.starts_with("keylist:") || is_connection_topic(topic) { return [topic.clone()] }
+    if topic == "fleet" || topic == "elastic" || topic.starts_with("around:") || topic.starts_with("activity:") || topic.starts_with("devices:") ||  topic.starts_with("keys:") || topic.starts_with("keylist:") || is_connection_topic(topic) { return [topic.clone()] }
     if topic.starts_with("bot:") || topic.starts_with("bot-") { return [topic.clone()] }
     if topic.starts_with("thread:") {
         let id = topic[7..topic.len()].clone()

@@ -35,6 +35,11 @@ pub layer Web(world: std.sync.Shared<std.sync.Mutex<World>>, config: Config, lin
             return .Reply(http.Response.status(400))
         }
         let path = std.bytes.to_str(req.path()) ?? ""
+        // Somebody with a link has nothing else to show, so only a few bytes are read.
+        if path.starts_with("/pair/") {
+            let size = std.num.parse_u64(req.header("content-length") ?? "") ?? std.u64.MAX
+            return if size <= PAIR_BODY && req.header("transfer-encoding").is_none() { .Proceed } else { .Reply(http.Response.status(413)) }
+        }
         let token = req.bearer() ?? ""
         let cookie = http.Cookie.get(req.header("cookie") ?? "", config.cookie("noe_session")) ?? ""
         let known = false
@@ -59,6 +64,13 @@ pub layer Web(world: std.sync.Shared<std.sync.Mutex<World>>, config: Config, lin
             "web" => return .Reply(asset(config, second, http.Form.get_cloned(query, "v") ?? ""))
             "_noe" => return .Reply(health(world, config, second))
             "agent" if second == "pools" || second == "model" => return .Reply(accounts_call(world, config, req, second))
+            "pair" => {
+                if meta.route_id != POST { return .Reply(if second.is_empty() { http.Response.html(200, pair_page(config)) } else { http.Response.status(404) }) }
+                if second != "look" && second != "use" { return .Reply(http.Response.status(404)) }
+                if !origin_is_known(world, req.header("origin") ?? "") { return .Reply(http.Response.status(403)) }
+                let own = http.Cookie.get(req.header("cookie") ?? "", config.cookie("noe_session")) ?? ""
+                return .Reply(pair_call(world, config, second, std.bytes.to_str(req.body_bytes()) ?? "", sender_of(req), req.header("user-agent") ?? "", if own.is_empty() { "" } else { sha256(own) }))
+            }
             "hook" => return .Reply(if meta.route_id == POST { hook_call(world, second, req) } else { http.Response.status(405) })
             "agent" if second == "piece" => return .Reply(piece_call(world, relays, req, query, meta.route_id == POST))
             "agent" if second == "line" => {
@@ -121,7 +133,7 @@ pub layer Web(world: std.sync.Shared<std.sync.Mutex<World>>, config: Config, lin
         if meta.route_id == POST {
             // A page of somebody else must not be able to press buttons here.
             // A browser never sends a token by itself.
-            if token.is_empty() && !world_knows_origin(world, config, req.header("origin") ?? "") { return .Reply(http.Response.status(403)) }
+            if token.is_empty() && !origin_is_known(world, req.header("origin") ?? "") { return .Reply(http.Response.status(403)) }
             if first == "auth" && second == "logout" {
                 world.with_mutex { mut w => w.close_session(session) }
                 cut_off(world, lives)
@@ -292,10 +304,14 @@ priv fn sender_of(req: http.Request) -> str {
 pub fn session_cookie(config: Config, word: str) -> str { http.Cookie.format(config.cookie("noe_session"), word, config.cookie_options(SESSION_DAYS * 86_400)) ?? "" }
 
 /// Whether a page at this address is one of Noe.
-priv fn world_knows_origin(world: std.sync.Shared<std.sync.Mutex<World>>, config: Config, origin: str) -> bool {
-    if origin == config.origin { return true }
-    false
+priv fn origin_is_known(world: std.sync.Shared<std.sync.Mutex<World>>, origin: str) -> bool {
+    let known = false
+    world.with_mutex { mut w => known = w.knows_origin(origin) }
+    known
 }
+
+/// The most that is read from somebody who only has a link.
+priv const PAIR_BODY: u64 = 2_000
 
 /// Runs `code` in the page. The policy forbids scripts in an answer, so an attribute does it.
 priv fn open_page(code: str) -> http.Response {

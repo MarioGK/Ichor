@@ -40,6 +40,7 @@ pub fn World.settings_page(w: World, q: Req) -> Option<Page> needs { std.sys.Clo
     let h = http.HtmlBuf.new()
     bar(mut h, "Settings")
     kit.button(mut h, "settings.logout", "Sign out", "", .Ghost, .Post("/auth/logout"))
+    if tab == "People" && q.can("people.write") { kit.button(mut h, "people.invite", "Invite with a link", "plus", .Plain, .Show("new-invite")) }
     kit.end(mut h)
     h.raw("<div class=\"scroll\"><div class=\"wrap work\">")
     settings_tabs(mut h, tab)
@@ -56,6 +57,7 @@ pub fn World.settings_page(w: World, q: Req) -> Option<Page> needs { std.sys.Clo
         h.raw("</form></div>")
     } else if tab == "People" {
         w.people_card(mut h, q)
+        if q.can("people.write") { w.invite_dialog(mut h) }
     } else { w.usage(mut h, q) }
     h.raw("</div></div>")
     .Some(Page { title: tab, main: h.finish() })
@@ -85,7 +87,9 @@ pub fn World.settings_act(mut w: World, q: Req) -> Reply needs { Change } {
         return .Say("Settings saved.")
     }
     let email = email_key(q.field("email"))
-    if !email.contains("@") || email.contains(" ") || w.owner_email(email) { return .Say("Enter a different email address.") }
+    // Somebody who came with an invitation may have no address.
+    let known = s.allowed.contains(email)
+    if (!known && !email.contains("@")) || email.contains(" ") || w.owner_email(email) { return .Say("Enter a different email address.") }
     match q.at(1) {
         "add" => {
             if !s.allowed.contains(email) { s.allowed.push(email.clone()) }

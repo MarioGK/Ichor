@@ -14,6 +14,7 @@ pub fn World.access_page(w: World, q: Req) -> Option<Page> needs { std.sys.Clock
 pub fn World.access_draw(w: World, kind: str, id: str) -> Option<Drawn> needs { std.sys.Clock } {
     match kind {
         "sessions" => .Some(Drawn { topic: "sessions:$id", html: w.draw_sessions(w.person_by_key(id)) })
+        "links" => .Some(Drawn { topic: "sessions:$id", html: w.draw_links(w.person_by_key(id)) })
         _ => .None
     }
 }
@@ -71,11 +72,11 @@ pub fn device_of(agent: str) -> Device {
     Device { kind, browser, system }
 }
 
-pub fn Session.name(s: Session) -> str {
-    if !s.label.is_empty() { return s.label.clone() }
-    let d = device_of(s.agent)
-    if d.browser.is_empty() { return if s.kind.is_empty() { "A browser" } else { "A program" } }
-    if d.system.is_empty() { d.browser.clone() } else { "${d.browser} on ${d.system}" }
+pub fn Session.name(s: Session) -> str { if !s.label.is_empty() { s.label.clone() } else if !s.kind.is_empty() { "A program" } else { device_name(s.agent) } }
+
+pub fn device_name(agent: str) -> str {
+    let d = device_of(agent)
+    if d.browser.is_empty() { "A browser" } else if d.system.is_empty() { d.browser.clone() } else { "${d.browser} on ${d.system}" }
 }
 
 /// A short name for a session in addresses. It is part of the SHA-256 of the cookie, and tells nothing about it.
@@ -84,10 +85,11 @@ pub fn Session.key(s: Session) -> str {
     s.id[0..std.num.min(most, s.id.len())].clone()
 }
 
-pub fn Session.rights_text(s: Session) -> str {
-    if !s.limited { return "Every right of the person" }
-    let same = s.rights.len() == reading_rights().len() && reading_rights().all({ r => s.rights.contains(r) })
-    if same { "Read only" } else { "${s.rights.len()} of ${RIGHTS.len()} rights" }
+pub fn Session.rights_text(s: Session) -> str { if s.limited { rights_words(s.rights) } else { "Every right of the person" } }
+
+pub fn rights_words(rights: Vec<str>) -> str {
+    let same = rights.len() == reading_rights().len() && reading_rights().all({ r => rights.contains(r) })
+    if same { "Read only" } else { "${rights.len()} of ${RIGHTS.len()} rights" }
 }
 
 priv fn World.sessions_of(w: World, user: str) -> Vec<Session> needs { std.sys.Clock } {
@@ -105,6 +107,7 @@ pub fn World.devices_page(w: World, q: Req) -> Page needs { std.sys.Clock } {
     let me = w.sessions.rows.get_cloned(q.session) ?? Session { id: q.session.clone() }
     bar(mut h, "Settings")
     kit.button(mut h, "devices.token", "New token", "key", .Plain, .Show("new-token"))
+    kit.button(mut h, "devices.link", "Sign in a device", "plus", .Main, .Show("new-link"))
     kit.end(mut h)
     h.raw("<div class=\"scroll\"><div class=\"wrap work\">")
     settings_tabs(mut h, "Devices")
@@ -113,6 +116,7 @@ pub fn World.devices_page(w: World, q: Req) -> Page needs { std.sys.Clock } {
     // The list is drawn once for all devices of a person, so the page itself says which one it is.
     h.raw("<style>.session[data-key=\"${me.key()}\"] .session-me { display: inline-flex } .session[data-key=\"${me.key()}\"] [data-c=\"devices.revoke\"] { display: none }</style>")
     h.safe(w.draw_sessions(q.user))
+    h.safe(w.draw_links(q.user))
     kit.div(mut h, "line")
     kit.button(mut h, "devices.others", "Sign out all other devices", "out", .Danger, .Sure { url: "/settings/devices/others", question: "Sign out every device and token except this one? They stop at once." })
     kit.end(mut h)
@@ -131,9 +135,11 @@ pub fn World.devices_page(w: World, q: Req) -> Page needs { std.sys.Clock } {
     }
     kit.end(mut h)
     kit.end(mut h)
+    if q.can("addresses.change") { w.address_card(mut h, q) }
     kit.end(mut h)
     kit.end(mut h)
     w.token_dialog(mut h, q, me)
+    w.link_dialog(mut h, q, me)
     Page { title: "Devices", on: ["sessions:${person_key(q.user)}"], main: h.finish() }
 }
 
@@ -146,6 +152,7 @@ priv fn World.rights_notice(w: World, mut h: http.HtmlBuf, me: Session) {
     kit.div(mut h, "card rights-changed")
     kit.elem(mut h, "b", [], "Permissions have changed")
     kit.say(mut h, "muted", "Noe has new rights since this device was signed in: ${std.text.join(new, ", ")}. Sign it in again with a new link to choose them.")
+    kit.button(mut h, "devices.again", "Sign in again with a link", "", .Plain, .Go("/pair"))
     kit.end(mut h)
 }
 
@@ -257,6 +264,13 @@ pub fn World.grant_from(w: World, q: Req) -> Result<Grant, str> {
 priv fn World.devices_act(mut w: World, q: Req) -> Reply needs { Change } {
     match q.at(2) {
         "token" => return w.make_token(q)
+        "link" => return w.make_link(q)
+        "address" => return w.address_act(q)
+        "unlink" => {
+            let .Some(p) = w.revoke_pairing("device", q.user, q.at(3)) else { return .Missing }
+            w.audit_note(q, "Took back a link for a device", if p.label.is_empty() { "Without a name" } else { p.label }, "Done", false)
+            return .Done
+        }
         "others" => {
             let n: u64 = 0
             for s in w.sessions_of(q.user) {
@@ -307,7 +321,7 @@ pub fn shown_once(mut h: http.HtmlBuf, control: str, title: str, hint: str, text
 
 // People.
 
-/// The card on the page of people. `q` in the address finds some of them.
+/// The card on the page of people: one line for each person and invitation. `q` in the address finds some of them.
 pub fn World.people_card(w: World, mut h: http.HtmlBuf, q: Req) needs { std.sys.Clock } {
     let s = w.setting()
     let term = std.text.lower(q.asked("q").trim())
@@ -350,7 +364,7 @@ pub fn World.people_card(w: World, mut h: http.HtmlBuf, q: Req) needs { std.sys.
             h.raw("</form>")
         }
         kit.end(mut h)
-        kit.say(mut h, "muted small", "$email · ${match known { .Some(u) => w.last_use(u.id, at), .None => "Has not signed in yet" }}")
+        kit.say(mut h, "muted small", "${if is_invited(email) { "Came with an invitation" } else { email }} · ${match known { .Some(u) => w.last_use(u.id, at), .None => "Has not signed in yet" }}")
         for id in places {
             let rank = w.rank_of(email, id)
             kit.open(mut h, "form", [("class", "line role-line"), ("data-on:change", "@post('/settings/people/role', {contentType: 'form'})"), ("data-on:submit__prevent", "@post('/settings/people/role', {contentType: 'form'})")])
@@ -363,6 +377,7 @@ pub fn World.people_card(w: World, mut h: http.HtmlBuf, q: Req) needs { std.sys.
         if may { w.person_places(mut h, email) }
         kit.end(mut h)
     }
+    if q.can("people.write") { w.invites_card(mut h, term) }
     if shown == 0 { kit.say(mut h, "muted", "Nobody fits \"${q.asked("q")}\".") }
     if may {
         post_form(mut h, "/settings/add")
@@ -404,6 +419,12 @@ pub fn World.email_enters(w: World, email: str, workspace: str) -> bool {
 }
 
 priv fn World.people_act(mut w: World, q: Req) -> Reply needs { Change } {
+    if q.at(2) == "invite" { return w.make_invite(q) }
+    if q.at(2) == "uninvite" {
+        let .Some(p) = w.revoke_pairing("invite", "", q.at(3)) else { return .Missing }
+        w.audit_note(q, "Took back an invitation", if p.email.is_empty() { "With a link" } else { p.email }, "Done", false)
+        return .Go("/settings/people")
+    }
     if q.at(2) != "role" { return .Missing }
     let email = email_key(q.field("email"))
     if !w.setting().allowed.contains(email) { return .Missing }

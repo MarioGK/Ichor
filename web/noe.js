@@ -82,7 +82,7 @@ function pageOf(link) {
   // The panel may be open on a wide screen and not fit on this one.
   if (link.id === 'panel-toggle' && !byId('panel').getClientRects().length) to = link.dataset.open
   const url = new URL(to, location.href)
-  if (url.origin !== location.origin || /^\/(web|image|page|raw|export|put|shelf|auth|agent|_noe|live)(\/|$)/.test(url.pathname)) return
+  if (url.origin !== location.origin || /^\/(web|image|page|raw|export|put|shelf|auth|pair|agent|_noe|live)(\/|$)/.test(url.pathname)) return
   if (url.hash && address(url) === address(location)) return
   return whole(url)
 }

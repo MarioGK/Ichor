@@ -1,15 +1,15 @@
 # id	state	name	what exactly happens
-old.access.accept-invite	open	Accept an invitation	/auth/invite takes the token, a handle and a new password, creates the account and opens a session.
-old.access.bootstrap-link	open	One-time sign-in link	The host prints a link with a code behind #c=. Opening it once signs the owner in on this browser. Used or old codes show a message.
+old.access.accept-invite	proven	Accept an invitation	/auth/invite takes the token, a handle and a new password, creates the account and opens a session.
+old.access.bootstrap-link	proven	One-time sign-in link	The host prints a link with a code behind #c=. Opening it once signs the owner in on this browser. Used or old codes show a message.
 old.access.change-role	proven	Change the role of a member	Owner sets another role (HTTP only, no page).
 old.access.choose-workspace	open	Choose a workspace after sign-in	/auth/workspaces lists the workspaces of the account and opens one. The browser remembers it for the next sign-in.
 old.access.first-owner	open	Create the first owner account	/auth/setup shows once while no user exists: handle 2 to 32 characters and password of at least 9. It makes the administrator and the first workspace. Afterwards the address answers 404.
-old.access.invite	open	Invite a person with a role	Owner makes an invitation token for a role, valid 1 to 72 hours (default 24). The token is shown once. In the web only pending invitations are listed; creating is HTTP or CLI.
+old.access.invite	proven	Invite a person with a role	Owner makes an invitation token for a role, valid 1 to 72 hours (default 24). The token is shown once. In the web only pending invitations are listed; creating is HTTP or CLI.
 old.access.login	open	Sign in and sign out	Handle and password open a session cookie for this device (HttpOnly, SameSite Strict). Wrong data answers 401, too many tries 429. Sign out revokes the session. The page returns to the address asked for.
-old.access.members-list	open	List of members with role	Settings shows each person with name, handle and role, and pending invitations with who invited them. Searchable.
+old.access.members-list	proven	List of members with role	Settings shows each person with name, handle and role, and pending invitations with who invited them. Searchable.
 old.access.presence	dead	See who is online or typing	HTTP and stream events tell who has a thread open (3 minutes) and who types (6 seconds).
 old.access.remove-member	proven	Remove a member	Owner removes a person; their access ends at once.
-old.access.revoke-invite	open	Revoke a pending invitation	Owner takes back an invitation before it is used (HTTP /cmd/workspace/invites/{id}/revoke).
+old.access.revoke-invite	proven	Revoke a pending invitation	Owner takes back an invitation before it is used (HTTP /cmd/workspace/invites/{id}/revoke).
 old.access.roles	proven	Roles owner, collaborator and viewer	Each member has one role per workspace. Viewer reads only: no messages, no terminal input, no Git action. Collaborator writes. Owner also manages accounts, secrets, members, servers. Checked again on every command.
 old.access.sessions	proven	Revoke one session of a device	A person ends one of their sessions by id (HTTP /cmd/sessions/{id}/revoke).
 old.access.show-password	open	Show or hide the password	A button in the password field toggles its text.
@@ -402,14 +402,14 @@ t3.access.chat-width	open	Width of the chat	Comfortable, wide or full.
 t3.access.clients-everywhere	proven	One client list for all machines	Clients shows every device once with when each environment last saw it. Revoke acts on every connected environment that may be managed and names those where access may remain. Two devices that only look alike stay separate.
 t3.access.headings	open	Messages as headings	Each message has a hidden heading with its author, so that a screen reader can jump between them.
 t3.access.network-exposure	open	Switch for access from the network	Network access off means only this computer can connect. On listens on all interfaces after a confirmed restart and shows the address. Command line: --lan, --host.
-t3.access.no-auth-loopback	open	Local browser needs no sign-in	A browser on the same computer that the server opened is signed in by a one-time start link.
-t3.access.pairing-endpoint	open	Choose address for pairing link	Select under 'Reach this machine via' which address (LAN, Tailscale, public) the QR code and link use, set a default, hide others. A loopback address shows no QR code and says why.
-t3.access.pairing-link	open	One-time pairing link for a device	Create link with an optional client label and chosen permissions. The link or a 12 character code (letters and digits without 0, 1, I and O) works once and for a short time. It can be copied, shared and shown as a QR code. If the clipboard is blocked the text is shown for copying by hand. The value is shown only when it is made.
-t3.access.pairing-page	open	Page that redeems a pairing code	Opening the link shows who is being joined, asks for trust before adding a foreign address, takes a pasted code, and explains used, expired and invalid codes with a retry.
-t3.access.pairing-revoke	open	Revoke an unused pairing link	Open pairing links are listed with creation time, label and permissions, and can be revoked before use.
+t3.access.no-auth-loopback	proven	Local browser needs no sign-in	A browser on the same computer that the server opened is signed in by a one-time start link.
+t3.access.pairing-endpoint	proven	Choose address for pairing link	Select under 'Reach this machine via' which address (LAN, Tailscale, public) the QR code and link use, set a default, hide others. A loopback address shows no QR code and says why.
+t3.access.pairing-link	proven	One-time pairing link for a device	Create link with an optional client label and chosen permissions. The link or a 12 character code (letters and digits without 0, 1, I and O) works once and for a short time. It can be copied, shared and shown as a QR code. If the clipboard is blocked the text is shown for copying by hand. The value is shown only when it is made.
+t3.access.pairing-page	proven	Page that redeems a pairing code	Opening the link shows who is being joined, asks for trust before adding a foreign address, takes a pasted code, and explains used, expired and invalid codes with a retry.
+t3.access.pairing-revoke	proven	Revoke an unused pairing link	Open pairing links are listed with creation time, label and permissions, and can be revoked before use.
 t3.access.prompt-font	open	Font and size of the composer	Family and size of the composer text can be set apart from the rest.
 t3.access.scopes	proven	Permissions of a client	A client gets a set of rights: read or operate threads, write settings, manage providers, maintain the machine, operate preview, read diagnostics, read or operate terminals, write source control, read or write files, read or write access, read, write or configure the relay. Default is everything but relay configuration; 'Read only' is one click. The server refuses each call without the right.
-t3.access.scopes-denied	open	Say what a session may not do	Controls that the session has no right for are off with a reason. After an update that adds rights a notice says 'Permissions have changed' and leads to pairing again. The session's own rights are listed as granted or not granted.
+t3.access.scopes-denied	proven	Say what a session may not do	Controls that the session has no right for are off with a reason. After an update that adds rights a notice says 'Permissions have changed' and leads to pairing again. The session's own rights are listed as granted or not granted.
 t3.access.session-lifetime	proven	Sessions end after 30 unused days	A paired device stays signed in while it is used and must pair again after 30 days without use.
 t3.access.sessions-list	proven	List of signed-in devices	Each session with label, device type (desktop, mobile, tablet, bot), system, browser, IP, 'This device', connected now or last connected, and its permissions. The list changes live.
 t3.access.sessions-revoke	proven	Revoke one signed-in device	Revoke ends the session and its open connections at once and asks first. A device bound to a key loses all sessions of that key.

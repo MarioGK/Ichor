@@ -301,6 +301,7 @@ Every address needs a session, the token of a server or the token of a running t
 |---|---|
 | any page | the sign-in page, with status 401 |
 | `/auth/login`, `/auth/callback` | the two steps of signing in |
+| `/pair`, `/pair/look`, `/pair/use` | the page for a link, what a code is for, and a session for a code that works once. At most 2 kB are read, and ten wrong codes a minute from one address |
 | `/web/<name>` | styles, scripts, icons, the manifest and the service worker, which are the same for everybody |
 | `/model/v1/...` | what a model answers, for the token of a running turn. See [deploy.md](deploy.md#accounts) |
 | `/_noe/livez`, `/_noe/readyz`, `/_noe/version` | `ok`, and the commit that runs, for the deployment |
@@ -323,6 +324,8 @@ Every address needs a session, the token of a server or the token of a running t
 - The page gets the same rules when some right is missing, and `web/access.js` turns off what the brain would refuse. That is only for people: the brain decides.
 - When a role changes, a session ends or a person leaves, the open pages of that person load again or stop at once (`cut_off`).
 - For another way into Noe use `World.open_session` (it returns the word once and keeps only its SHA-256), `World.session_with`, `World.rights_in` and `World.close_session`. A session lives for `days` after its last use, and `ends` limits it in any case.
+
+Links are in `pairing.blood`: for another device (ten minutes), as an invitation with a role (1 to 72 hours), and `noe-brain link` on the machine of the brain, which signs the owner in. The code stands behind `#`, so no server and no log gets it, and Noe keeps only its SHA-256. Somebody who joins with an invitation and proved no email address gets a name that never can be the address of another person.
 
 Every change is in the audit log (`audit.blood`), also a refused one. The words come from the rule of the address. The log never has a value of the vault.
 
