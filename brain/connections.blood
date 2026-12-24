@@ -597,6 +597,7 @@ pub fn World.keep_connection(mut w: World, old: Connection, d: ConnectionDraft, 
     let _ = w.connecting.busy.remove(c.id)
     w.connections.put(c.clone())
     w.keep_connection_secrets(c, vault)
+    if old.name.is_empty() { w.share_mcp_grant(c) }
     w.end_conversations(c.id)
     if c.proposed.is_empty() { w.test_connection(c.id) }
     w.touch_connection(c.id)

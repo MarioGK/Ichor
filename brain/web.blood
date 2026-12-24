@@ -238,6 +238,12 @@ pub layer Web(world: std.sync.Shared<std.sync.Mutex<World>>, config: Config, lin
             let own = if q.asked("source") == "1" { http.Response.text(200, text) } else { http.Response.text(200, kit.wrap_frame(text)).with_content_type("text/html; charset=utf-8") }
             return .Reply(own.with_header("Content-Security-Policy", kit.frame_csp()))
         }
+        // Losing a live topic after removal reloads the old URL, sometimes before the POST's navigation arrives.
+        if first == "settings" && (second == "tools" || second == "skills") && !q.at(2).is_empty() {
+            let gone = false
+            world.with_mutex { mut w => gone = if second == "tools" { !w.connections.has(q.at(2)) } else { !w.skills.has(q.at(2)) } }
+            if gone { return .Reply(http.Response.empty(302).with_header("Location", "/settings/$second")) }
+        }
         let page: Option<http.SafeHtml> = .None
         world.with_mutex { mut w =>
             if first == "t" && !early { w.read_by(session, second) }

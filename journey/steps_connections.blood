@@ -217,6 +217,16 @@ priv fn mcp_login_steps(mut b: Browser, mut w: World, base: str, memory: std.syn
     }
     b.proves("t3.mcp.oauth-sign-in")
 
+    b.step("A second definition uses the same grant and rotates its single-use renewal key")?
+    b.open("${w.origin}/settings/tools")?
+    b.click_for("connections.add", .Text("How it is reached"))?
+    b.fill("connection-add.name", "letters_copy")?
+    b.fill("connection-add.url", "$base/door/mcp")?
+    b.click_for("connection-add.save", .Page("/settings/tools/co_"))?
+    let copy = b.where()?
+    b.see("Signed in", "#connection")?
+    b.see("first.letter", "#connection")?
+    b.open(letters)?
     b.step("Sign out")?
     b.click_and_answer("connection.signout", false, .Any)?
     b.see("Sign out", "#connection")?
@@ -224,7 +234,16 @@ priv fn mcp_login_steps(mut b: Browser, mut w: World, base: str, memory: std.syn
     b.see("Sign in", "#connection")?
     b.click_for("connection.test", .Sends("/test"))?
     b.see("Somebody has to sign in", "#connection")?
+    b.open(copy)?
+    let prior = memory.with({ mut m => m.renewed })
+    b.click_for("connection.test", .Sends("/test"))?
+    let until = ticks() + 15_000
+    while memory.with({ mut m => m.renewed }) <= prior { if ticks() > until { fail Fault.Wrong("Signing out lost the other configuration's renewal key") }; nap(100) }
+    b.see("Works", "#connection")?
     b.proves("t3.mcp.oauth-sign-out")
+    b.step("Remove both server definitions")?
+    b.click_and_answer("connection.remove", true, .Text("MCP servers give the models more tools."))?
+    b.open(letters)?
     b.click_and_answer("connection.remove", true, .Text("MCP servers give the models more tools."))?
 }
 
@@ -345,10 +364,10 @@ priv const TOOLS_ORDER: str = """
 
 priv fn connection_turns(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.step("A thread uses both servers and a skill")?
-    let model = "claude/${w.model(.Claude)?}"
+    let model = mcp_live_model(w)?
     b.open("${w.origin}/settings/servers")?
     b.patience_ms = CONNECTION_MS
-    b.wait_for("both servers offer Claude", "[...document.querySelectorAll('#fleet .offer')].filter(e => e.innerText.includes('Claude') && e.querySelector('.dot.good')).length === 2")?
+    b.wait_for("a work server offers a model", "document.querySelector('#fleet .offer .dot.good')")?
     b.open(w.origin)?
     b.choose("composer.model", model)?
     b.fill("composer.text", TOOLS_ORDER)?
@@ -368,11 +387,14 @@ priv fn connection_turns(mut b: Browser, w: World) needs { Drive } fails { Fault
     if std.sys.Fs.exists("${w.folder}/workers/data/skills/threads/$id") ?? false { fail Fault.Wrong("the skills of the turn are still there") }
 
     b.step("A bot proposes a server and one of its own skills")?
+    let bot_model = "claude/${w.model(.Claude)?}"
     b.open("${w.origin}/b?new=1")?
     b.fill("bot-new.name", "Finder")?
     b.fill("bot-new.purpose", "Finds tools for a test. It does exactly what a message asks, and writes the files that it is told to write.")?
-    b.choose("bot-new.model", model)?
+    b.choose("bot-new.model", bot_model)?
     b.click_for("bot-new.save", .Page("/t/th_"))?
+    b.wait_for("the bot finished or reached its limit", "!document.querySelector('[data-c=\"thread.stop\"]') || document.body.innerText.includes('has reached its limit')")?
+    if b.sees("has reached its limit")? { fail Fault.Missing("The bot server's Claude Haiku account reached its limit.") }
     b.wait_for("the first turn is over", "!document.querySelector('[data-c=\"thread.stop\"]')")?
     b.pick("side.bot", "Finder", .Page("/b/bo_"))?
     b.choose("bot.where", "new")?

@@ -1,6 +1,13 @@
 /// MCP apps and tools.
 namespace journey
 
+/// The worker has its own accounts. Only a bot needs the sign-in shared between both servers.
+pub fn mcp_live_model(w: World) -> str fails { Fault } {
+    if (try w.model(.Antigravity)) is .Ok(model) { return "antigravity/$model" }
+    if (try w.model(.Codex)) is .Ok(model) { return "codex/$model" }
+    "claude/${w.model(.Claude)?}"
+}
+
 pub fn mcp_steps(mut b: Browser, mut w: World) needs { Drive, std.tasks.Tasks } fails { Fault } {
     let listener = std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions {}) catch { e => fail Fault.Wrong("no free port: $e") }
     defer std.sys.Net.close_quiet(move listener)
@@ -61,7 +68,7 @@ priv fn mcp_day(mut b: Browser, mut w: World, base: str, memory: std.sync.Mutex<
     b.end_feature(move worker)
     b.feature("Command servers")
     b.patience_ms = 120_000
-    mcp_program_steps(mut b, w, "claude/${w.model(.Claude)?}")?
+    mcp_program_steps(mut b, w, mcp_live_model(w)?)?
 }
 
 priv fn mcp_tool_result(mut b: Browser, word: str) needs { Drive } fails { Fault } {
@@ -72,7 +79,7 @@ priv fn mcp_worker_steps(mut b: Browser, w: World) needs { Drive } fails { Fault
     b.patience_ms = 150_000
     b.step("Run a command on the selected work server and follow it after the turn")?
     b.open(w.origin)?
-    b.choose("composer.model", "claude/${w.model(.Claude)?}")?
+    b.choose("composer.model", mcp_live_model(w)?)?
     b.fill("composer.text", "Use only the noe MCP tool run_command (find it with t3_tool_search and invoke via tool_call if needed). Run exactly `echo guava > inventory.txt; cat inventory.txt; sleep 600` with server 'Work server' and wait_seconds 0. Reply only with the returned command id. Do not wait or use Bash.")?
     b.click_for("composer.send", .Page("/t/th_"))?
     let thread = b.where()?.split("/t/")[1].clone()
@@ -99,7 +106,7 @@ priv fn mcp_worker_steps(mut b: Browser, w: World) needs { Drive } fails { Fault
 priv fn mcp_counter_steps(mut b: Browser, w: World, address: str, memory: std.sync.Mutex<McpMemory>) needs { Drive } fails { Fault } {
     b.open(address)?
     b.step("Open the counter from a real tool call")?
-    let model = "claude/${w.model(.Claude)?}"
+    let model = mcp_live_model(w)?
     b.patience_ms = 120_000
     b.open(w.origin)?
     b.choose("composer.model", model)?
@@ -399,6 +406,9 @@ priv fn mcp_found(mut b: Browser, w: World, base: str) needs { Drive } fails { F
     b.see("Works", "#connection")?
     b.wait_for("key stays private after rename", "!document.documentElement.outerHTML.includes('$MCP_KEY') && document.querySelector('[data-c=\"connection-edit.headers\"]').value.includes('$${X_API_KEY}')")?
     b.proves("t3.mcp.secrets")
+    b.step("Remove the imported server after checking the saved settings")?
+    b.open(b.where()?)?
+    b.see("found_renamed", "#connection")?
     b.click_and_answer("connection.remove", true, .Text("MCP servers give the models more tools."))?
     b.step("Provider skills and rules appear on the Skills page")?
     b.open("${w.origin}/settings/skills")?
