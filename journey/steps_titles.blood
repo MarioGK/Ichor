@@ -1,7 +1,7 @@
 /// A room and its workspace share the title. Only the private Quest details carry the brief.
 namespace journey
 
-pub fn title_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+priv fn title_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.enter(w)?
     b.patience_ms = 180_000
     b.step("A room request keeps the Leader's folder out of both cards and the room panel")?

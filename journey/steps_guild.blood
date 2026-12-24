@@ -2,7 +2,7 @@
 /// start is the acknowledgement from its server, not the time the scheduler queued the task.
 namespace journey
 
-pub fn guild_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+priv fn guild_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.step("Post a scratch Quest and measure the first work")?
     b.enter(w)?
     b.patience_ms = 180_000
@@ -153,7 +153,7 @@ priv fn guild_events(w: World, quest: str) -> Vec<brain.TaskEvent> needs { Drive
     events
 }
 
-pub fn guild_post(w: World, words: str, delivered: bool = false) -> brain.Mission needs { Drive } fails { Fault } {
+priv fn guild_post(w: World, words: str, delivered: bool = false) -> brain.Mission needs { Drive } fails { Fault } {
     let until = ticks() + 15_000
     loop {
         for raw in w.documents("missions")? {

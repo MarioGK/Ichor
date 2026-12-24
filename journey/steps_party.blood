@@ -1,7 +1,7 @@
 /// The owner names the models only in settings. Check the Leader's plan and the actual turns.
 namespace journey
 
-pub fn party_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+priv fn party_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.step("Save the owner's routing instructions with both providers available")?
     b.enter(w)?
     let haiku = "claude/${w.model(.Claude)?}"
