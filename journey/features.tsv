@@ -223,14 +223,14 @@ old.nav.palette	open	Command palette	Ctrl or Cmd+K finds projects, threads, sett
 old.nav.palette-actions	open	Actions in the palette	Toggle menu or panel, new project, new workspace, switch workspace, back and forward.
 old.nav.palette-fuzzy	proven	Forgiving search in the palette	Beginnings of words and letters with gaps also match, best first.
 old.nav.palette-new-tab	proven	Open a result in a new tab	Ctrl+Enter opens the result in another tab.
-old.nav.palette-recents	open	Recent places in the palette	The last 8 places per workspace come first.
+old.nav.palette-recents	proven	Recent places in the palette	The last 8 places per workspace come first.
 old.nav.palette-scopes	proven	Limit the palette with a sign	> commands, @ projects, # threads, : settings, ? shortcuts.
 old.nav.panel-full	open	Panel wide or over the whole window	Two buttons, and Alt+M.
 old.nav.panel-resize	open	Change the width of the panel	Handle with mouse or arrow keys, 360 to 1600 px, remembered.
 old.nav.reopen	proven	Reopen the last closed thread	Menu entry goes back to the thread closed last.
 old.nav.saved-views	proven	Saved views	Save a project or thread as a view, open or remove it from a menu; kept per person and workspace in the browser.
 old.nav.settings-search	proven	Search in Settings	Filters all sections by provider, model, secret, member and more, with the number of matches.
-old.nav.setup-hint	open	Say what is missing at the start	Without a provider the first page leads to the setup.
+old.nav.setup-hint	proven	Say what is missing at the start	Without a provider the first page leads to the setup.
 old.nav.shortcut-edit	proven	Change shortcuts	Each shortcut can be changed, checked for a clash and reset; kept in this browser.
 old.nav.shortcut-help	proven	List of all shortcuts	? or Mod+/ opens a searchable list by group.
 old.nav.shortcuts	open	Keyboard shortcuts for places and work	About 60: Mod+P project, Mod+E thread, Mod+, settings, Alt+1 to 9 project, Alt+Shift+1 to 9 worker, Alt+J and K next worker, Alt+arrows project, Alt+` last place, Mod+B menu, Alt+B panel, Alt+M wide panel, Mod+[ and ] back and forward.
@@ -901,7 +901,7 @@ t3.keys.composer-send	open	Ways of sending by key	sendAlternate mod+enter while 
 t3.keys.conditions	proven	Conditions for shortcuts	A binding holds only when an expression is true: terminalFocus, terminalOpen, previewFocus, previewOpen, rightPanelOpen, modelPickerOpen, usagePageOpen, composerFocus, draftThreadRoute, turnRunning, composerEmpty, editableFocus, isMac, isWeb, isDesktop with !, &&, || and parentheses, by a visual editor or text.
 t3.keys.editor	open	Open in the favorite editor by key	editor.openFavorite mod+o.
 t3.keys.file	proven	Shortcuts in a file on the server	keybindings.json, at most 256 rules, shared by all clients of the server; new defaults are added without touching own ones; wrong rules are skipped and a broken file is reported in a toast; button to open the file.
-t3.keys.files-search	open	Find file and search by key	filePicker.toggle mod+p and projectSearch.toggle mod+shift+f.
+t3.keys.files-search	proven	Find file and search by key	filePicker.toggle mod+p and projectSearch.toggle mod+shift+f.
 t3.keys.find	proven	Find in the thread by key	chat.find mod+f with Enter and Shift+Enter, Escape closes.
 t3.keys.history	proven	Back and forward by key	navigation.back mod+[ and navigation.forward mod+], also by swiping with two fingers with an arrow that follows.
 t3.keys.layout	proven	Shortcuts on other keyboard layouts	Keys are found by position and character, so shortcuts work on German, Cyrillic and other layouts and with Option on a Mac.
@@ -912,12 +912,12 @@ t3.keys.palette-actions	open	Run any action from the palette	Actions besides pla
 t3.keys.palette-toggle	proven	Open the palette by key	commandPalette.toggle, mod+k.
 t3.keys.panel-toggle	open	Panel by key	rightPanel.toggle mod+alt+b, threadPanel.toggle mod+shift+b, rightPanel.new mod+t, rightPanel.close mod+w, maximize mod+alt+e.
 t3.keys.panels-by-key	open	Diff, preview and terminal by key	diff.toggle mod+d, preview.toggle mod+shift+j, terminal.toggle mod+j.
-t3.keys.pr-number	open	Copy pull request number by key	pullRequest.copyNumber mod+shift+k.
+t3.keys.pr-number	proven	Copy pull request number by key	pullRequest.copyNumber mod+shift+k.
 t3.keys.preview-keys	open	Drive the browser tab by key	preview.refresh mod+r, focusUrl mod+l, zoomIn, zoomOut, resetZoom, find mod+f.
 t3.keys.reopen	open	Reopen the last closed tab	view.reopenClosed, mod+shift+t: files, diffs, pull requests, browsers, devices in order.
 t3.keys.scripts	open	Shortcuts for project scripts	script.<id>.run starts a script of the project.
 t3.keys.sidebar-toggle	proven	Show and hide the sidebar	sidebar.toggle, mod+b, not with Ctrl+B in a terminal. State is remembered.
-t3.keys.terminal-keys	open	Manage terminals by key	terminal.new mod+n, split mod+d, splitVertical mod+shift+d, close mod+w, previous and next, only with focus in a terminal.
+t3.keys.terminal-keys	proven	Manage terminals by key	terminal.new mod+n, split mod+d, splitVertical mod+shift+d, close mod+w, previous and next, only with focus in a terminal.
 t3.keys.theme	open	Theme by key	theme.select mod+alt+a, appearance.cycle mod+alt+shift+a, themeEditor.toggle mod+alt+shift+t.
 t3.keys.thread-actions	open	Act on a thread by key	thread.stop Escape (only when nothing else needs it), settle mod+shift+s, pin mod+shift+p, toggleRead, regenerateTitle, copyReference mod+shift+c, popout.
 t3.keys.thread-jump	proven	Open threads 1 to 9 by key	thread.jump.1 to 9 with mod+1 to 9 (web only when unbound from isDesktop); holding the modifier shows the numbers on the rows, which stay in place until it is released.
@@ -1674,7 +1674,7 @@ t3.threads.new.thread	open	Start a thread	New thread opens the project picker wh
 t3.threads.new.workspace-choice	open	Choose where a thread works	Below the composer: local checkout or new worktree (default from settings, project or t3.json), base branch, start from origin, an existing worktree, the machine, the previous worktree with one key
 t3.threads.palette.new-thread-in	proven	New thread in a chosen project	"New thread in…" lists the projects, also searchable directly; "New thread without a project" (Ctrl/Cmd+Alt+N)
 t3.threads.palette.open	proven	Command palette	Ctrl/Cmd+K: actions, projects and threads in one field; ">" limits it to actions; submenus with Backspace to go back; recent threads (12) without a query; shortcuts shown on the right
-t3.threads.palette.ranking	open	Results learn from use	Threads rank by match, how often and how recently they were opened (halved every two weeks), and which one was picked for the same words before
+t3.threads.palette.ranking	proven	Results learn from use	Threads rank by match, how often and how recently they were opened (halved every two weeks), and which one was picked for the same words before
 t3.threads.palette.thread-actions	open	Thread actions in the palette	Everything of the thread menu for the open thread (pin, settle, snooze, group, copy, move, archive, delete…) plus find, copy link, link a pull request, show subagents, restart session, go to file, search files
 t3.threads.pin.pin	open	Pin a thread	"Pin" in menus, hover button, key Ctrl/Cmd+Shift+P. Section Pinned on top; pinning wakes and reopens it; pinned threads never settle by themselves. Unpinning can ask first (setting)
 t3.threads.pin.reorder	open	Arrange threads by hand	Drag threads inside Pinned and Active and between Pinned, Active, Settled and Snoozed (dropping does the action). The order is stored on the server and the same on all devices

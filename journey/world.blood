@@ -415,7 +415,7 @@ pub fn World.write_threads(w: World, threads: Vec<brain.Thread>) needs { Drive }
 pub fn World.write_talk(w: World, threads: Vec<brain.Thread>, items: Vec<brain.Item>) needs { Drive } fails { Fault } { w.write_more(threads, items, [], [])? }
 
 /// The same with the pull requests of threads, and where a person was.
-pub fn World.write_more(w: World, threads: Vec<brain.Thread>, items: Vec<brain.Item>, pulls: Vec<brain.PullLink>, visits: Vec<brain.Visits>) needs { Drive } fails { Fault } {
+pub fn World.write_more(w: World, threads: Vec<brain.Thread>, items: Vec<brain.Item>, pulls: Vec<brain.PullLink>, visits: Vec<brain.Visits>, turns: Vec<brain.Turn> = []) needs { Drive } fails { Fault } {
     let key = w.key()?
     provide { http.LiteralLookup, std.sys.TlsRoots.Empty } {
         provide { http.ClientFetch(LOCAL) } {
@@ -425,6 +425,8 @@ pub fn World.write_more(w: World, threads: Vec<brain.Thread>, items: Vec<brain.I
                     for t in threads { table.put(t.clone()) }
                     let said: store.Table<brain.Item> = store.Table.new()
                     for i in items { said.put(i.clone()) }
+                    let ran: store.Table<brain.Turn> = store.Table.new()
+                    for t in turns { ran.put(t.clone()) }
                     let links: store.Table<brain.PullLink> = store.Table.new()
                     for l in pulls { links.put(l.clone()) }
                     let places: store.Table<brain.Visits> = store.Table.new()

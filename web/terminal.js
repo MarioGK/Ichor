@@ -726,6 +726,7 @@
     if (el) return
     el = document.createElement('section')
     el.id = 'drawer'
+    el.className = 'drawer'
     el.setAttribute('aria-label', 'Terminals')
     el.style.height = (Number(localStorage.getItem('noe-drawer-height')) || 300) + 'px'
     el.innerHTML = '<div class="drawer-edge" role="separator" aria-orientation="horizontal" aria-label="Height of the terminals" tabindex="0" data-c="terminal.height"></div><button type="button" class="btn ghost icon drawer-close" data-c="terminal.hide" title="Hide" aria-label="Hide the terminals">×</button><div class="drawer-body"></div>'
@@ -741,7 +742,7 @@
     return el.querySelector('.terms-box')
   }
   async function toggle() {
-    const composer = document.querySelector('#main #composer textarea')
+    const composer = document.querySelector('#main #composer [name=text]')
     const here = document.querySelector('#panel .terms-box .screen')
     if (here) return here.contains(document.activeElement) ? composer?.focus() : here.focus()
     if (!thread()) return

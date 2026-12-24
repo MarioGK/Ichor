@@ -319,6 +319,7 @@ Every address needs a session, the token of a server or the token of a running t
 | `/web/<name>` | styles, scripts, icons, the manifest and the service worker, which are the same for everybody |
 | `/model/v1/...` | what a model answers, for the token of a running turn. See [deploy.md](deploy.md#accounts) |
 | `/_noe/livez`, `/_noe/readyz`, `/_noe/version` | `ok`, and the commit that runs, for the deployment |
+| `/link/redeem`, `/link/enter` | a token for a code from this Noe, and a way in for a person who comes from a linked one. Both work once |
 | `/hook/<id>` | `Taken.`, after the signature or token of that webhook was checked |
 
 - The body of a request is only read after its sender is known. A signature covers the body, so for a webhook the address, the length, the rate and the presence of a signature are checked before, and at most 1 MB is read.
@@ -343,6 +344,16 @@ Links are in `pairing.blood`: for another device (ten minutes), as an invitation
 
 Every change is in the audit log (`audit.blood`), also a refused one. The words come from the rule of the address. The log never has a value of the vault.
 
+### Links to another Noe
+
+A link lets the models of one Noe work on another one, for example that of another person. `brain/links.blood` is the side that uses it, `brain/link_door.blood` the side that is used.
+
+- A person makes a code there (64 random bits, once, ten minutes). `POST /link/redeem` changes it into a token: a session of the kind `link`, which ends after 30 days without use. The token is encrypted with `age` here, and never reaches a model or a server.
+- That token opens only `/link/**`. `World.refusal` refuses it everywhere else, because its level says more than rights can: below Full it only changes threads that the link started.
+- A link is a connection like an MCP server, so its tools are called like any other. Each call says the permission of the thread that calls, and the door takes the lower one of both.
+- Threads over there keep their files. `?panel=linked&file=<link>/<thread>` asks for their words every two seconds while somebody looks.
+- With a choice on the other side, requests to a forge go through a link too (`forge_through`). They are errands: a number at once, the answer later, so that no request holds the server.
+
 ## Encryption
 
 ```text
@@ -354,6 +365,7 @@ noe-brain ── HTTP on this machine ── Caddy ── HTTPS ── GitHub
 own server ── HTTP inside Tailscale's encryption ── noe-brain
 sandbox or machine outside of Tailscale ── HTTP on that machine ── Caddy ── HTTPS ── Caddy ── noe-brain
 noe-brain ── curl ── HTTPS ── MCP servers with an address
+noe-brain ── curl ── HTTPS ── another Noe that is linked
 noe-brain ── curl ── HTTPS ── forges: GitHub, Forgejo and others
 ```
 

@@ -160,7 +160,7 @@
     }
     if (kind === 'panel') {
       if (!document.querySelector('a#panel-toggle')) return false
-      const open = document.querySelector(`#panel [data-c="panel.${what}"][aria-current=page]`)
+      const open = document.querySelector(`#panel .panel-head a[href="?panel=${what}"][aria-current=page]`)
       return only || (noe.visit(seen(open) ? '?panel=off' : '?panel=' + what), true)
     }
     if (kind === 'run') {

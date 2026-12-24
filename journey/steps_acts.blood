@@ -5,6 +5,7 @@ namespace journey
 pub fn acts_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
     b.step("A project and threads, one with a pull request, and what this person opened before")?
     b.enter(w)?
+    let _ = move_shell(w, w.folder, "git init -q -b main harbor && git -C harbor commit -q --allow-empty -m start")?
     b.wait_for("a project", "fetch('/p', { method: 'POST', body: new URLSearchParams({ name: 'Harbor map', url: '${w.folder}/harbor', base: 'main' }) }).then(r => r.text()).then(() => true)")?
     b.open("${w.origin}/p")?
     b.click_for("project.open", .Page("/p/pr_"))?
@@ -23,7 +24,12 @@ pub fn acts_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } 
         brain.Visit { url: "/t/th_act_06", heat: 1000, at: at },
         brain.Visit { url: "/t/th_act_05", heat: 4000, at: at - 56 * 86_400_000 },
     ] }
-    w.write_more(list, [], [pull], [seen])?
+    // A finished answer, because only that can be new again.
+    let said: Vec<brain.Item> = [
+        brain.Item { id: "it_act_1", thread: "th_act_03", turn: "tu_act_1", n: 1, author: .Person, text: "Is the lamp on?", at },
+        brain.Item { id: "it_act_2", thread: "th_act_03", turn: "tu_act_1", n: 2, text: "Yes, since dusk.", at },
+    ]
+    w.write_more(list, said, [pull], [seen], [brain.Turn { id: "tu_act_1", thread: "th_act_03", state: .Finished, host: "ho_workers", queued: at, started: at, ended: at }])?
     w.start_brain()?
     b.end_feature(.Ok(()))
     b.patience_ms = 15_000
@@ -159,7 +165,7 @@ priv fn acts_palette(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.pick("palette.link-pull", "harbor-example/lamps/pull/7", .Text("Linked"))?
     b.wait_for("it is the one of the thread now", "document.querySelector('#thread-state').dataset.pull.startsWith('#7 ')")?
     take_action(mut b, "Agents of this thread")?
-    b.wait_for("they are in the panel", "document.querySelector('#panel [data-c=\"panel.agents\"][aria-current=page]')")?
+    b.wait_for("they are in the panel", "document.querySelector('#panel [data-c=\"panel.subagents\"][aria-current=page]')")?
     take_action(mut b, "Fork from here")?
     b.wait_for("a fork is open", "location.pathname.startsWith('/t/') && location.pathname !== '/t/th_act_02'")?
     b.open("${w.origin}/t/th_act_02")?
