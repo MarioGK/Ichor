@@ -35,7 +35,9 @@ pub fn render_wait_end(mut b: Browser) needs { Drive } fails { Fault } {
     let usual = b.patience_ms
     b.patience_ms = 90_000
     defer render_patience(mut b, usual)
-    b.wait_for("the turn is over", "document.querySelector('#turns .it .md') && !document.querySelector('[data-c=\"thread.stop\"]') && !document.querySelector('#turns .working')")?
+    let spent = "document.querySelector('#turns')?.innerText.includes('The provider has reached its limit.')"
+    b.wait_for("the turn is over", "$spent || document.querySelector('#turns .it .md') && !document.querySelector('[data-c=\"thread.stop\"]') && !document.querySelector('#turns .working')")?
+    if b.sees("The provider has reached its limit.", "#turns")? { fail Fault.Missing("The account of this model has used up its limit, so it cannot answer now.") }
 }
 priv fn render_patience(mut b: Browser, usual: u64) { b.patience_ms = usual }
 

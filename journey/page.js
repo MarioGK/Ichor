@@ -114,7 +114,8 @@
   document.addEventListener('toggle', e => {
     const what = `${e.newState} ${where(e.target)}`
     // The list of the button itself is an effect, also when something in it has changed just before the click.
-    if (armed?.el.popoverTargetElement === e.target) armed.effects.push(what)
+    // So is the end of the window that holds the button, however short it was open.
+    if (armed && (armed.el.popoverTargetElement === e.target || (e.newState === 'closed' && e.target.contains(armed.el)))) armed.effects.push(what)
     else changed(e.target, what)
     plan()
   }, true)

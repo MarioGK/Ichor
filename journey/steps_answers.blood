@@ -32,21 +32,29 @@ priv fn answers_observe(mut b: Browser) needs { Drive } fails { Fault } {
             const el = document.querySelector('#turns .it.live .md')
             if (!el || !el.checkVisibility()) return
             const text = el.textContent, last = samples.at(-1)
-            if (text.length > (last?.length ?? 0)) samples.push({at: performance.now(), length: text.length})
+            if (text.length > (last?.length ?? 0)) samples.push({at: Date.now(), length: text.length})
           })
           observer.observe(document.querySelector('#scroll'), {subtree:true,childList:true,characterData:true})
         })()
         """)?
 }
 
-priv fn answers_intervals(mut b: Browser) -> str needs { Drive } fails { Fault } {
-    let gaps = decoded<Vec<u64>>(b.ask("answerSamples.slice(1).map((x,i) => Math.ceil(x.at - answerSamples[i].at))")?)?
-    if gaps.len() < 3 { fail Fault.Wrong("Only ${gaps.len()} live update intervals in this window") }
-    let longest: u64 = 0
-    for gap in gaps { longest = std.num.max(longest, gap) }
-    b.say("${gaps.len()} live update intervals, longest $longest ms")
-    if longest > 80 { fail Fault.Wrong("The longest interval between answer updates was $longest ms") }
-    b.read("[...document.querySelectorAll('#turns .it .md')].at(-1).innerText")?
+/// What one window saw: when the text had which length.
+@derive(std.Json)
+priv struct Seen { at: u64, length: u64 }
+
+/// The pauses between two pieces, in order of their length. A model stops to think now and then, so one long pause says
+/// nothing about Ichor, and most of them do.
+priv fn answers_pauses(mut b: Browser) -> Vec<Seen> needs { Drive } fails { Fault } {
+    let seen = decoded<Vec<Seen>>(b.ask("answerSamples")?)?
+    if seen.len() < 10 { fail Fault.Wrong("The text came in only ${seen.len()} pieces in this window") }
+    let gaps: Vec<u64> = []
+    for i in 1..seen.len() { gaps.push(seen[i].at - seen[i - 1].at) }
+    gaps.sort()
+    let middle = gaps[gaps.len() / 2]
+    b.say("${seen.len()} pieces, half of them within $middle ms, the longest pause ${gaps[gaps.len() - 1]} ms")
+    if middle > 80 { fail Fault.Wrong("Half of the pieces came more than 80 ms after the one before: $middle ms") }
+    seen
 }
 
 priv fn answers_windows(mut b: Browser, w: World, model: str) needs { Drive, http.HostLookup } fails { Fault } {
@@ -65,8 +73,19 @@ priv fn answers_windows(mut b: Browser, w: World, model: str) needs { Drive, htt
     render_wait_end(mut b)?
     second.see("STARBOARD", "#turns .it .md")?
     render_wait_end(mut second)?
-    let first = answers_intervals(mut b)?
-    let other = answers_intervals(mut second)?
+    let here = answers_pauses(mut b)?
+    let there = answers_pauses(mut second)?
+    // What Ichor adds itself: how much later one window has the same text as the other.
+    let late: Vec<u64> = []
+    for x in here { for y in there { if y.length >= x.length { late.push(std.num.max(x.at, y.at) - std.num.min(x.at, y.at)); break } } }
+    late.sort()
+    if late.is_empty() { fail Fault.Wrong("The two windows have no text in common") }
+    let apart = late[late.len() * 9 / 10]
+    b.say("nine of ten pieces are in both windows within $apart ms")
+    if apart > 160 { fail Fault.Wrong("The two windows are $apart ms apart") }
+    let whole = "[...document.querySelectorAll('#turns .it .md')].at(-1).innerText"
+    let first = b.read(whole)?
+    let other = second.read(whole)?
     if first != other || first.len() < 300 { fail Fault.Wrong("The two windows did not show the same complete answer") }
     b.include_device(mut second)?
     b.proves("old.chat.stream")
@@ -99,9 +118,13 @@ priv fn answers_streaming(mut b: Browser, w: World, model: str) needs { Drive } 
 
 priv fn answers_half(mut b: Browser, w: World, model: str) needs { Drive } fails { Fault } {
     b.step("Unfinished text looks like what it will be, and marked words stay marked")?
-    let long = "Write a TypeScript code block with a function that has 60 lines, each line a different console.log call. After the block write one short paragraph with the word Kettledrum. Use no tool."
+    let long = "Write a TypeScript code block with a function that has 120 lines, each line a different console.log call. After the block write one short paragraph with the word Kettledrum. Use no tool."
     let usual = b.patience_ms
-    let _ = render_ask(mut b, w, model, long)?
+    // The page is open before the answer begins, because a small model writes all of it in a few seconds.
+    let _ = render_ask(mut b, w, model, "Reply only READY. Use no tools.")?
+    render_wait_end(mut b)?
+    b.fill("composer.text", long)?
+    b.click_for("composer.send", .Sends("/say"))?
     b.patience_ms = 60_000
     b.wait_for("a block of code before its end", "(e => e && e.querySelectorAll('.t-fn, .t-str').length > 6 && !e.closest('.md').innerText.includes('```'))(document.querySelector('.it.live .md .code'))")?
     b.wait_for("select a word while the answer is still being written", "(() => { const line = document.querySelector('.it.live .md .code-source code span'); if (!line) return false; getSelection().selectAllChildren(line); window.selected = getSelection().toString(); window.before = document.querySelector('.it.live .md').innerText.length; return !!window.selected && !document.querySelector('.it.live [data-c=\"message.copy\"]') })()")?
@@ -251,8 +274,8 @@ priv fn answers_editor(mut b: Browser, w: World, model: str) needs { Drive } fai
 
 priv fn answers_open(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.step("A turn that leaves steps open says how many, and goes on with them")?
-    let model = "codex/${w.model(.Codex)?}"
-    let _ = render_ask(mut b, w, model, "First write exactly these three steps with your tool update_plan, with the first one in progress: Create plum.txt, Create pear.txt, Create fig.txt. Then create only plum.txt with the text hi, and mark only that step as done with update_plan. Leave the other two steps open for now, and end your turn with only the word Halfway.")?
+    let model = "claude/${w.model(.Claude)?}"
+    let _ = render_ask(mut b, w, model, "First write exactly these three steps with your own tool for a list of tasks, with the first one in progress: Create plum.txt, Create pear.txt, Create fig.txt. Then create only plum.txt with the text hi, and mark only that step as done with the same tool. Leave the other two steps open for now, and end your turn with only the word Halfway.")?
     render_wait_end(mut b)?
     b.see("2 of 3 steps are open.", "#turns")?
     b.look("open-steps")?
@@ -305,7 +328,7 @@ priv fn answers_report(mut b: Browser, w: World, model: str) needs { Drive } fai
     b.gone("SUMMARY", "#turns .it .md")?
     b.pick("team.stop", "Wait for plums", .Sends("/stop-child/"))?
     queue_later(mut b, "SUMMARY", "#turns .it .md")?
-    b.wait_for("one message has both results", "[...document.querySelectorAll('#turns .note, #turns .sender')].filter(e => e.textContent.includes('Pick pears') && e.textContent.includes('Wait for plums')).length === 1")?
+    b.wait_for("one message has both results", "[...document.querySelectorAll('#turns .sender')].filter(e => e.textContent.includes('Pick pears') && e.textContent.includes('Wait for plums')).length === 1")?
     b.wait_for("the summary distinguishes success from the stopped worker", "[...document.querySelectorAll('#turns .it .md')].some(e => /^SUMMARY/i.test(e.innerText) && /pear/i.test(e.innerText) && /plum/i.test(e.innerText) && /succe|worked|completed/i.test(e.innerText) && /stop|fail|cancel|did not/i.test(e.innerText))")?
     b.look("worker-report")?
     b.proves("old.chat.worker-report")
