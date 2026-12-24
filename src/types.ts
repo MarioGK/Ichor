@@ -142,7 +142,7 @@ export type Leader = { id: string; project: string; name: string; field: string;
 /** The board where the Leaders of a workspace talk. */
 export type Tavern = { id: string; project: string; quest?: string; from: string; kind: "leader" | "ichor" | "you" | "god"; text: string; at: number }
 
-export type User = { id: string; name: string; email: string; picture?: string; role: "owner" | "guest"; at: number; seen?: number; feast?: number }
+export type User = { id: string; name: string; email: string; role: "owner" | "guest"; at: number; seen?: number; feast?: number }
 export type Room = { id: string; name: string; owner: string; members: string[]; gods: string[]; at: number }
 export type Media = { id: string; name: string; type: string; size: number; by: string; at: number; project?: string; room?: string }
 

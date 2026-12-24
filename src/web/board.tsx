@@ -5,7 +5,7 @@ import type { Leader, Project, Quest, Room, Tavern } from "../types.ts"
 import { order, useLive } from "./live.ts"
 import { Markdown } from "./markdown.tsx"
 import { QuestCard } from "./quest.tsx"
-import { busy, clock, day, Face, Field, go, Icon, mark, needs, over, Sure } from "./ui.tsx"
+import { busy, clock, day, Face, Field, go, Icon, mark, needs, over, Person, Sure } from "./ui.tsx"
 
 const tabs = [["board", "Quests"], ["leaders", "Leaders"], ["tavern", "Tavern"]] as const
 
@@ -59,7 +59,7 @@ function Quests({ quests, chosen }: { quests: Quest[]; chosen: string }) {
 function Leaders({ project }: { project: Project }) {
   const live = useLive()
   const team = live.leader.filter(l => l.project === project.id).sort((a, b) => b.level - a.level || b.xp - a.xp)
-  if (!team.length) return <div className="nothing"><img src={mark} alt="" width={56} height={56} /><h3>No Leader yet</h3><p>The first quest of this workspace calls one. They stay, learn and grow.</p></div>
+  if (!team.length) return <div className="nothing"><Face size={56} /><h3>No Leader yet</h3><p>The first quest of this workspace calls one. They stay, learn and grow.</p></div>
   return <>{team.map(l => <LeaderCard key={l.id} l={l} quest={live.quest.find(q => q.id === l.quest && !over(q))} />)}</>
 }
 
@@ -98,7 +98,7 @@ function TavernView({ project }: { project: Project }) {
   const said = live.tavern.filter(t => t.project === project.id).sort((a, b) => a.at - b.at).slice(-100)
   const end = useRef<HTMLDivElement>(null)
   const [text, write] = useState("")
-  useEffect(() => end.current?.scrollIntoView({ block: "nearest" }), [said.length])
+  useEffect(() => { end.current?.scrollIntoView({ block: "nearest" }) }, [said.length])
   const who = (t: Tavern) => t.kind === "leader" ? live.leader.find(l => l.id === t.from || l.name === t.from) : undefined
   const name = (t: Tavern) => t.kind === "ichor" ? "Ichor" : t.kind === "you" ? "You" : t.kind === "god" ? "God" : who(t)?.name ?? t.from
   const send = (e: FormEvent) => { e.preventDefault(); if (text.trim() && order("tavern", { project: project.id, text: text.trim() })) write("") }
@@ -108,7 +108,9 @@ function TavernView({ project }: { project: Project }) {
       {said.map((t, i) => { const q = live.quest.find(q => q.id === t.quest); return <li key={t.id} data-kind={t.kind}>
         {(!said[i - 1] || new Date(said[i - 1]!.at).toDateString() !== new Date(t.at).toDateString()) && <p className="day"><span>{day(t.at)}</span></p>}
         <div className="said">
-          {t.kind === "leader" ? <Face leader={who(t)} size={30} /> : <span className="face nobody" style={{ width: 30, height: 30 }}><img src={mark} alt="" /></span>}
+          {t.kind === "leader" ? <Face leader={who(t)} size={30} />
+            : t.kind === "you" ? <Person id={live.me?.id ?? t.from} size={30} />
+            : <img className="sigil" src={mark} alt="" width={30} height={30} />}
           <div><p className="author"><b>{name(t)}</b>{q && <a href={`#w/${q.project}/board/${q.id}`}>quest {q.n}</a>}<time>{clock(t.at)}</time></p><Markdown text={t.text} /></div>
         </div>
       </li> })}
