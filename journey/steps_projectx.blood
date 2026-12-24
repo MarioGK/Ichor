@@ -37,12 +37,13 @@ pub fn projectx_more(mut b: Browser, mut w: World, name: str) needs { Drive } fa
         "Project commands" => px_commands(mut b, mut w)?
         "Named repositories" => px_collection(mut b, w)?
         "Recover a project" => px_recover(mut b, w)?
+        "Agent access in projects" => px_access(mut b, w)?
         "Projects on two servers" => px_servers(mut b, mut w)?
         _ => px_many(mut b, w)?
     }
 }
 pub fn projectx_features() -> Vec<str> {
-    ["Icons of projects", "Settings of projects", "The file in the repository", "Lists of projects", "New projects", "The work in a project", "Threads with several repositories", "Cloning projects", "Project forge", "Scratch projects", "Project tools", "Publish completed turns", "Clone protocols", "Project commands", "Named repositories", "Git addresses", "Recover a project", "Projects on two servers"]
+    ["Icons of projects", "Settings of projects", "The file in the repository", "Lists of projects", "New projects", "The work in a project", "Threads with several repositories", "Cloning projects", "Project forge", "Scratch projects", "Project tools", "Publish completed turns", "Clone protocols", "Project commands", "Named repositories", "Git addresses", "Recover a project", "Agent access in projects", "Projects on two servers"]
 }
 
 pub fn px_sh(w: World, script: str) -> str needs { Drive } fails { Fault } {
@@ -260,7 +261,7 @@ priv fn px_inherits(mut b: Browser, setting: str) -> str needs { Drive } fails {
 }
 
 /// The selection changes locally before the form is submitted. Wait for the saved page.
-priv fn px_set(mut b: Browser, setting: str, text: str, saved: str) needs { Drive } fails { Fault } {
+pub fn px_set(mut b: Browser, setting: str, text: str, saved: str) needs { Drive } fails { Fault } {
     b.choose("setting.${setting.replace(".", "-")}", text)?
     b.wait_for("the saved value of $setting", "document.querySelector('[data-setting=\"$setting\"]')?.dataset.saved === ${quoted(saved)}")?
 }

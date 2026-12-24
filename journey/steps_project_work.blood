@@ -128,6 +128,8 @@ pub fn px_publish(mut b: Browser, mut w: World) needs { Drive } fails { Fault } 
     let tree = px_sh(w, "find workers -path '*/$id/unpublished.txt' -printf '%h' | head -1")?
     if tree.is_empty() { fail Fault.Wrong("The worker did not write the first file") }
     let _ = px_sh(w, "! git -C code/publish.git cat-file -e main:unpublished.txt 2>/dev/null")?
+    px_say(mut b, model, "Call Noe's repo_status tool with wait false. Do not run Git yourself. Reply only STATUSDONE.", "STATUSDONE")?
+    b.wait_for("unpublished edits and no public checks for this local repository", "[...document.querySelectorAll('#turns details')].some(e => e.textContent.includes('Local edits:') && e.textContent.includes('unpublished.txt') && e.textContent.includes('CI and deployment unavailable'))")?
     b.open("$project/settings")?
     b.click_and_answer("publishing.server", true, .Text("Disable on server"), "")?
     let _ = px_sh(w, "grep -qxF '$remote' workers/data/publish/*.json")?
@@ -136,6 +138,10 @@ pub fn px_publish(mut b: Browser, mut w: World) needs { Drive } fails { Fault } 
     b.see("to main.", "#turns")?
     let _ = px_sh(w, "git -C code/publish.git show main:unpublished.txt | grep -qx first; git -C code/publish.git show main:published.txt | grep -qx second")?
     b.proves("old.projects.publish-setting")
+    b.step("Publish early through the owner-only repository tool")?
+    px_say(mut b, model, "Write 'before' to early.txt. Call Noe's repo_publish tool with ready true to publish now. Do not run Git yourself. After the tool returns reply only EARLYDONE.", "EARLYDONE")?
+    let early = px_sh(w, "git -C code/publish.git show main:early.txt | grep -qx before; git -C code/publish.git rev-parse main")?
+    b.wait_for("the tool returned the exact published revision", "[...document.querySelectorAll('#turns details')].some(e => e.textContent.includes('Published $early to main.'))")?
     b.step("Main advances between the fetch and the first push")?
     let _ = px_sh(w, """
         git clone -q code/publish.git code/writer
@@ -208,7 +214,7 @@ pub fn px_publish(mut b: Browser, mut w: World) needs { Drive } fails { Fault } 
     b.click_and_answer("publishing.project", true, .Text("Allow for this project"), "")?
 }
 
-priv fn px_say(mut b: Browser, model: str, message: str, reply: str) needs { Drive } fails { Fault } {
+pub fn px_say(mut b: Browser, model: str, message: str, reply: str) needs { Drive } fails { Fault } {
     tools_model(mut b, model)?
     if b.value("composer.model")? != model { fail Fault.Missing("The approved model is not selected.") }
     b.fill("composer.text", message)?
@@ -283,10 +289,56 @@ pub fn px_model_tools(mut b: Browser, w: World) needs { Drive } fails { Fault } 
     for text in ["Canoe", to, "Sail: echo sailing", "project.pull = on", "Pinned: yes"] {
         b.wait_for("the tool answer to include $text", "[...document.querySelectorAll('#turns details pre')].some(e=>e.textContent.includes(${quoted(text)}))")?
     }
-    b.wait_for("both list and read to have been used", "['project_list','project_read'].every(n=>[...document.querySelectorAll('#turns details')].some(e=>e.textContent.includes(n)&&e.textContent.includes('Canoe')))")?
+    b.wait_for("both list and read to have been used", "['project list','project read'].every(n=>[...document.querySelectorAll('#turns details')].some(e=>e.textContent.toLowerCase().replaceAll('_',' ').includes(n)&&e.textContent.includes('Canoe')))")?
     b.proves("t3.projects.tool-list-read")
     b.step("Remove the model's project and keep its folder")?
     px_say(mut b, model, "$only Call project_delete for Canoe. Reply only REMOVEDCANOE.", "REMOVEDCANOE")?
     b.gone("Canoe", "side.project")?
     let _ = px_sh(w, "test -f code/by-model/README.md")?
+    b.step("Create a new repository, archive it and require force to delete its thread")?
+    let original = b.where()?
+    px_say(mut b, model, "$only Call project_create with only the title Starboard. Then call project_update to archive Starboard. Reply only STARBOARDDONE.", "STARBOARDDONE")?
+    b.open("${w.origin}/settings/projects")?
+    b.see("Starboard", ".project-line")?
+    b.gone("Starboard", "side.project")?
+    b.pick("projects.settings", "Starboard", .Page("/settings"))?
+    let folder = b.words_of("document.querySelector('#project-location').textContent.split(': ')[1]")?
+    let _ = px_sh(w, "test -d '$folder/.git'; git -C '$folder' show HEAD:README.md | grep -q Starboard")?
+    b.click_for("about.unarchive", .Page("/p/pr_"))?
+    px_say(mut b, model, "Do not use tools. Reply only BOARDREADY.", "BOARDREADY")?
+    b.open(original)?
+    px_say(mut b, model, "$only Call project_delete for Starboard without force. Stop after the refusal. Reply only BOARDKEPT.", "BOARDKEPT")?
+    b.wait_for("a refusal naming the thread", "[...document.querySelectorAll('#turns details')].some(e=>e.textContent.includes('Starboard has 1 thread. With force'))")?
+    b.see("Starboard", "side.project")?
+    px_say(mut b, model, "$only Delete the test project Starboard and its thread with project_delete and force true. Reply only BOARDCLEARED.", "BOARDCLEARED")?
+    b.gone("Starboard", "side.project")?
+    let _ = px_sh(w, "test -d '$folder/.git'; test -f '$folder/README.md'")?
+    b.proves("t3.projects.tool-create-update")
+}
+
+pub fn px_access(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    b.step("Set browser and device access for all projects")?
+    let model = px_live_model(w)?
+    b.open("${w.origin}/settings/simulators")?
+    b.click_for("simulators.toggle-use", .Text("Device hub is enabled"))?
+    b.open("${w.origin}/settings/projects")?
+    px_set(mut b, "access.browser", "No", "off")?
+    px_set(mut b, "devices.agent", "Yes", "on")?
+    let _ = px_sh(w, "mkdir -p code/access")?
+    px_browse(mut b, w, "${w.folder}/code/access")?
+    b.click_for("folder.save", .Page("/p/pr_"))?
+    let project = b.where()?
+    let ask = "Use Noe tools to check access, including t3_tool_search if needed. If available, call device_list with hostId local. Do not open or control any device. If available, call browser_open with about:blank. Never use the shell. Reply only DEVICESONLY if only device_list is available, BROWSERONLY if only browser_open is available, or BOTHORNEITHER otherwise."
+    px_say(mut b, model, ask, "DEVICESONLY")?
+    b.wait_for("the device call", "[...document.querySelectorAll('#turns details')].some(e=>e.textContent.toLowerCase().replaceAll('_',' ').includes('device list'))")?
+    b.step("Override both settings for the next session of one project")?
+    b.open("$project/settings")?
+    px_set(mut b, "access.browser", "Yes", "on")?
+    px_set(mut b, "devices.agent", "No", "off")?
+    b.open(project)?
+    px_say(mut b, model, ask, "BROWSERONLY")?
+    b.wait_for("the browser call", "[...document.querySelectorAll('#turns .step')].some(e=>e.textContent.includes('browser_open'))")?
+    b.open("${w.origin}/settings/projects")?
+    if b.value("setting.access-browser")? != "off" || b.value("setting.devices-agent")? != "on" { fail Fault.Wrong("A project override changed the workspace.") }
+    b.proves("t3.project-settings.agent-access")
 }
