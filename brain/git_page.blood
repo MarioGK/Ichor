@@ -70,7 +70,7 @@ priv fn World.git_guard(w: World, t: Thread) -> str {
     if busy.is_empty() { "" } else { "Another thread works in this folder: ${std.text.join(busy, ", ")}. Wait until it is done." }
 }
 
-priv fn World.git_busy(w: World, id: str) -> bool {
+pub fn World.git_busy(w: World, id: str) -> bool {
     if w.seen.contains("wish:$id") { return true }
     w.looks.values().any({ l => l.part == "action:$id" })
 }

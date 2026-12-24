@@ -34,7 +34,7 @@ pub fn git_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
     git_again(mut b, w, project, model)?
 }
 
-priv fn git_journey_model(w: World) -> str fails { Fault } {
+pub fn git_journey_model(w: World) -> str fails { Fault } {
     if (try w.model(.Codex)) is .Ok(id) { return "codex/$id" }
     "claude/${w.model(.Claude)?}"
 }
@@ -591,7 +591,7 @@ priv fn git_try(mut b: Browser, w: World, name: str, url: str) needs { Drive } f
     b.click_for("composer.send", .Page("/t/th_"))?
 }
 
-priv fn git_addresses(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
+pub fn git_addresses(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
     b.step("Known failures of Git say what to do")?
     let _ = git_journey_model(w)?
     git_try(mut b, w, "Nobody there", "http://127.0.0.1:9/a.git")?

@@ -251,7 +251,7 @@ pub fn texts_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault }
     fail Fault.Missing("Finishing the OpenRouter callback requires a disposable account and consent at OpenRouter.")
 }
 
-priv fn texts_test_model(mut b: Browser, w: World) -> str needs { Drive } fails { Fault } {
+pub fn texts_test_model(mut b: Browser, w: World) -> str needs { Drive } fails { Fault } {
     let title = b.read("document.querySelector('[data-c=\"text-service.test\"]').innerText.trim()")?
     let model = w.model(.Claude)?
     if title == "Test $model" { return model }
