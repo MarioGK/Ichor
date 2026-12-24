@@ -411,7 +411,8 @@ priv fn px_lists(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.fill("folder.name", "Gone")?
     b.click_for("folder.save", .Page("/p/pr_"))?
     b.click_for("project.settings", .Page("/settings"))?
-    b.click_and_answer("about.delete", true, .Page("/p"))?
+    b.click_and_answer("about.delete", true, .Text("Add project"))?
+    b.wait_for("the project list after deletion", "location.pathname === '/p'")?
     b.gone("Gone", "side.project")?
     let _ = px_sh(w, "test -f code/gone/file.txt")?
 }

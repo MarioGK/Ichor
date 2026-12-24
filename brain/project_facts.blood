@@ -71,7 +71,7 @@ pub fn World.facts_answered(mut w: World, part: str, answer: Answer) needs { Cha
     if new.facts != old.facts || new.error != old.error || new.host != old.host || old.at == 0 { w.project_facts.put(move new) }
     w.seen.insert("facts-at:$id", Answer { at: now() })
     w.touch("project:$id")
-    if looks_new { w.touch("side") }
+    if looks_new { w.touch("side"); w.touch("icon-now:$id") }
 }
 
 pub fn World.facts_of(w: World, id: str) -> wire.ProjectFacts { match w.project_facts.find(id) { .Some(s) => s.facts.clone(), .None => wire.ProjectFacts {} } }

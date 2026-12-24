@@ -101,14 +101,21 @@ pub fn World.project_bar(w: World, mut h: http.HtmlBuf, p: Project) {
 // --- Choosing ---
 
 /// The card in the settings of a project, and its dialog.
-pub fn World.icon_card(w: World, mut h: http.HtmlBuf, p: Project) {
-    kit.card(mut h, "Icon", "")
+/// Refresh just the preview when the server discovers a different picture. Keep an open picker intact.
+pub fn World.icon_now(w: World, p: Project) -> http.SafeHtml {
+    let h = http.HtmlBuf.new()
     kit.open(mut h, "div", [("class", "line"), ("id", "icon-now")])
     w.draw_icon(mut h, p, "large")
     kit.elem(mut h, "span", [("class", "grow muted")], w.icon_words(p))
     kit.button(mut h, "icon.change", "Change icon", "edit", .Plain, .Show("icon"))
     if !w.pref(.Project(p.id.clone()), "icon").is_empty() { kit.button(mut h, "icon.auto", "Automatic", "undo", .Ghost, .Post("/p/${p.id}/icon/auto")) }
     kit.end(mut h)
+    h.finish()
+}
+
+pub fn World.icon_card(w: World, mut h: http.HtmlBuf, p: Project) {
+    kit.card(mut h, "Icon", "")
+    h.safe(w.icon_now(p))
     kit.end(mut h)
     let base = "/p/${p.id}/icon"
     kit.dialog(mut h, "icon", "Icon of ${p.name}")
@@ -215,7 +222,7 @@ pub fn World.icon_act(mut w: World, q: Req, p: Project) -> Reply needs { Change 
             if !search.trim().is_empty() && !host.is_empty() { w.look(host, .Packs, .Agent(.Projects(.Images { at: project_at(p), search })), "images:${p.id}") } else { let _ = w.seen.remove("images:${p.id}"); w.touch("images:${p.id}") }
             return .Draw(http.SafeHtml.into_str(w.found_icons(p.id, q.field("search"))))
         }
-        "auto" => w.set_pref(of, "icon", "")
+        "auto" => { w.set_pref(of, "icon", ""); w.ask_facts(p) }
         "lucide" => {
             if !w.lucide.contains(q.asked("name")) { return .Missing }
             w.set_pref(of, "icon", "lucide:${q.asked("name")}:$color")
