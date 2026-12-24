@@ -28,6 +28,7 @@ pub struct Asking { pub thread: Option<Thread>, pub workspace: str, pub bot: str
 
 priv const FOUND_EACH: u64 = 12
 priv const PATHS_OLD_MS: u64 = 10_000
+priv const SKILLS_OLD_MS: u64 = 60_000
 
 /// `POST /composer/<what>`.
 pub fn World.composer_act(mut w: World, q: Req) -> Reply needs { Change } {
@@ -238,8 +239,29 @@ priv fn World.offer_servers(w: World, term: str) -> OfferGroup needs { std.sys.C
     OfferGroup { name: "Servers", list: best_offers(move found, FOUND_EACH) }
 }
 
+/// A skill in the folder of a thread or of its provider. The path in the project is empty for one of the provider.
+pub fn World.found_skill(w: World, t: Thread, name: str) -> Option<(wire.McpFound, str)> {
+    for r in w.mcp_provider_entries(t) {
+        if r.kind != "skill" || r.name != name { continue }
+        let root = "${r.project}/"
+        let path = if !r.project.is_empty() && r.file.starts_with(root) { r.file[root.len()..r.file.len()].clone() } else { "" }
+        return .Some((r.clone(), path))
+    }
+    .None
+}
+
+/// Looks for the skills in the folder of a thread when nobody did for a while. True while the first answer is on its way.
+priv fn World.find_skills(mut w: World, t: Thread) -> bool needs { Change } {
+    if t.id.is_empty() || t.host.is_empty() || t.project.is_empty() || !w.may_use_servers(t.workspace) || !w.reachable(t.host) { return false }
+    let key = "mcp-found:${t.workspace}:${t.host}:${t.id}"
+    let known = match w.seen.get_view(key) { .Some(a) => a.at, .None => 0 }
+    if known + SKILLS_OLD_MS > now() { return false }
+    if !w.looks.values().any({ l => l.part == key }) { w.look(t.host, w.place_of(t, t.branch), .Agent(.DiscoverMcp), key) }
+    known == 0
+}
+
 /// The skills that the thread has. In the `/` menu they are called `skill:name`.
-priv fn World.offer_skills(w: World, who: Asking, term: str, way: str) -> OfferGroup {
+priv fn World.offer_skills(mut w: World, who: Asking, term: str, way: str) -> OfferGroup needs { Change } {
     let out = OfferGroup { name: "Skills" }
     if way == "slash" && w.pref(.Person(who.user.clone()), "composer.skills") == "off" { return out }
     let t = who.thread ?? Thread { id: "", workspace: who.workspace.clone(), bot: who.bot.clone(), project: who.project.clone() }
@@ -249,7 +271,8 @@ priv fn World.offer_skills(w: World, who: Asking, term: str, way: str) -> OfferG
     for row in w.mcp_provider_entries(t) {
         if row.kind != "skill" || !row.provider.contains(title_of(provider)) || w.mcp_disabled(t, "skill", t.host).contains(row.name) { continue }
         let fit = fits_word(plain_text(row.name), word)
-        if fit > 0 { found.push((fit, Offered { sign: "book/pink", name: row.name.clone(), about: "${row.provider} · ${short(row.about, 90)}", chip: .Some(("skill", row.name.clone())) })) }
+        let scope = if row.project.is_empty() { row.provider.clone() } else { "Project" }
+        if fit > 0 { found.push((fit, Offered { control: "composer.skill", sign: "book/pink", name: if way == "slash" { "/skill:${row.name}" } else { row.name.clone() }, label: row.name.clone(), about: "$scope · ${short(one_line(row.about), 90)}", chip: if way == "text" { .None } else { .Some(("skill", row.name.clone())) }, expand: if way == "text" { row.name.clone() } else { "" } })) }
     }
     for r in w.skills_for(t) {
         let .Some(s) = w.skills.find(r.id) else { continue }
@@ -259,7 +282,8 @@ priv fn World.offer_skills(w: World, who: Asking, term: str, way: str) -> OfferG
         if fit > 0 { found.push((fit, Offered { control: "composer.skill", sign: "book/pink", name: if way == "slash" { "/skill:${s.name}" } else { s.name.clone() }, label: s.name.clone(), about: "$scope · ${short(one_line(s.about), 90)}", chip: if way == "text" { .None } else { .Some(("skill", s.name.clone())) }, expand: if way == "text" { s.name.clone() } else { "" } })) }
     }
     out.list = best_offers(move found, FOUND_EACH)
-    if way == "chip" && out.list.is_empty() { out.note = if term.is_empty() { "This thread has no skills yet. Settings, Skills adds some." } else { "" } }
+    if way != "slash" && w.find_skills(t) { out.note = "Loading skills of the project…" }
+    else if way == "chip" && out.list.is_empty() { out.note = if term.is_empty() { "This thread has no skills yet. Settings, Skills adds some." } else { "" } }
     out
 }
 
@@ -356,7 +380,11 @@ priv fn draw_suggestions(groups: Vec<OfferGroup>) -> http.SafeHtml {
 }
 
 @derive(std.Json)
-priv struct SkillText { text: str = "", error: str = "" }
+priv struct SkillText {
+    text: str = "", error: str = "",
+    /// The page reads this file of the thread itself.
+    file: str = "",
+}
 
 /// The instructions of a skill without the lines at its top, for editing in the message.
 priv fn World.skill_for_message(w: World, who: Asking, name: str) -> SkillText {
@@ -376,6 +404,10 @@ priv fn World.skill_for_message(w: World, who: Asking, name: str) -> SkillText {
             if clean.trim().is_empty() { return SkillText { error: "The skill $name has no instructions. Your message did not change." } }
             return SkillText { text: clean.trim() }
         }
+    }
+    if w.found_skill(t, name) is .Some(f) {
+        if f.1.is_empty() { return SkillText { error: "The skill $name comes with ${f.0.provider} on its server, so its text is not here. Your message did not change." } }
+        return SkillText { file: f.1.clone() }
     }
     SkillText { error: "The skill $name cannot be read. Your message did not change." }
 }

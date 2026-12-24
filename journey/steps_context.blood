@@ -319,7 +319,8 @@ priv fn context_way(mut b: Browser, mut w: World, thread: str) needs { Drive } f
 priv fn context_folder(mut b: Browser, w: World) -> str needs { Drive } fails { Fault } {
     let repo = "${w.folder}/pier"
     make_folder("$repo/docs/deep")?
-    for (path, text) in [("README.md", "# Pier\n\nThe secret plank is made of walnut.\n"), ("docs/deep/tide-table.md", "High tide at seven.\n"), (".env", "TOKEN=nothing\n")] {
+    make_folder("$repo/.claude/skills/planks")?
+    for (path, text) in [("README.md", "# Pier\n\nThe secret plank is made of walnut.\n"), ("docs/deep/tide-table.md", "High tide at seven.\n"), (".claude/skills/planks/SKILL.md", "---\nname: planks\ndescription: Count the planks of a pier\n---\nStart at the shore and answer in planks.\n"), (".env", "TOKEN=nothing\n")] {
         std.sys.write_text("$repo/$path", text) catch { e => fail Fault.Wrong("cannot write a file: $e") }
     }
     let commands: Vec<Vec<str>> = [["init", "-q", "-b", "main"], ["add", "-A"], ["commit", "-q", "-m", "First"]]
@@ -460,6 +461,14 @@ priv fn context_files(mut b: Browser, w: World, thread: str) needs { Drive } fai
     b.open(thread)?
     b.see("knots", "composer.chip")?
     composer_clear(mut b)?
+    composer_type(mut b, "$$plank")?
+    b.see("Project · Count the planks", "composer.skill")?
+    b.press("Enter")?
+    b.pick("composer.chip", "planks", .Text("Count the planks of a pier"))?
+    b.click_for("chip.open", .Page("SKILL.md"))?
+    b.see("Start at the shore", "#panel")?
+    close_panel(mut b)?
+    composer_clear(mut b)?
     composer_type(mut b, "/kno")?
     b.see("/skill:knots", "composer.skill")?
     b.press("Escape")?
@@ -483,6 +492,11 @@ priv fn context_files(mut b: Browser, w: World, thread: str) needs { Drive } fai
     composer_clear(mut b)?
     b.wait_for("a skill that cannot be read changes nothing", "noe.skillText('no-such-skill').then(t => t === null)")?
     b.see("cannot be read. Your message did not change.", "#toasts")?
+    composer_clear(mut b)?
+    composer_type(mut b, ":plank")?
+    b.see("Project · Count the planks", "composer.skill")?
+    b.press("Enter")?
+    composer_is(mut b, "Start at the shore and answer in planks.")?
     b.proves("t3.skill.expand")
 }
 

@@ -234,7 +234,10 @@ priv fn World.chip_says(w: World, t: Thread, s: ChipSpot, value: str) -> Option<
             let cut = value.find("\n\n") ?? 0
             .Some(ChipSays { here: "@${value[0..cut]}", below: "The text of ${value[0..cut]} at the moment when the message was written:\n${fenced_text(value[std.num.min(cut + 2, value.len())..value.len()].clone())}" })
         }
-        "skill" => .Some(ChipSays { here: "the skill `$value`", below: "The person wants you to use the skill `$value` for this message. Read its SKILL.md first." })
+        "skill" => {
+            let file = match w.found_skill(t, value) { .Some(f) => if f.1.is_empty() { "its SKILL.md" } else { "`${f.1}`" }, .None => "its SKILL.md" }
+            .Some(ChipSays { here: "the skill `$value`", below: "The person wants you to use the skill `$value` for this message. Read $file first." })
+        }
         // It has the lines in a fence of its own, and the words of the person after them.
         "review" => .Some(ChipSays { here: "my comment on ${s.label}", below: "### Comment on $value" })
         "pull" => w.pull_says(t, value)
@@ -454,7 +457,7 @@ priv fn World.chip_card(w: World, mut h: http.HtmlBuf, q: Req, kind: str, value:
             kit.say(mut h, "", "In the project ${x.0.name}")
             for line in [x.1.path.clone(), x.1.branch.clone(), x.1.remote.clone()] { if !line.is_empty() { kit.say(mut h, "mono small", line) } }
         }
-        "skill" => return w.skill_card(mut h, q.workspace, value)
+        "skill" => return w.skill_card(mut h, q, value)
         "pull" => return w.pull_chip_card(mut h, q.workspace, value)
         "element" | "annotation" if value.starts_with("{") => {
             let .Some(parts) = web_parts(kind, value) else { return false }
@@ -481,12 +484,18 @@ priv fn World.chip_card(w: World, mut h: http.HtmlBuf, q: Req, kind: str, value:
     true
 }
 
-priv fn World.skill_card(w: World, mut h: http.HtmlBuf, workspace: str, name: str) -> bool {
+priv fn World.skill_card(w: World, mut h: http.HtmlBuf, q: Req, name: str) -> bool {
     for s in w.skills.rows.values() {
-        if s.workspace != workspace || s.name != name { continue }
+        if s.workspace != q.workspace || s.name != name { continue }
         kit.say(mut h, "", s.about)
         kit.button(mut h, "chip.open", "View instructions", "book", .Plain, .Go("/settings/skills/${s.id}"))
         return true
     }
-    false
+    let .Some(t) = w.threads.rows.get_cloned(q.field("thread")) else { return false }
+    if t.workspace != q.workspace { return false }
+    let .Some(f) = w.found_skill(t, name) else { return false }
+    kit.say(mut h, "", f.0.about)
+    kit.say(mut h, "muted small", if f.1.is_empty() { "Comes with ${f.0.provider}" } else { "In the folder of the project, for ${f.0.provider}" })
+    if !f.1.is_empty() { kit.button(mut h, "chip.open", "View instructions", "book", .Plain, .Go(Shelf { kind: "t", id: t.id.clone() }.page("view", f.1))) }
+    true
 }

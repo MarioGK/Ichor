@@ -81,7 +81,12 @@
   noe.skillText = async name => {
     const answer = await post('/composer/skill', { name }).catch(() => null), said = answer?.ok ? await answer.json() : null
     if (!said || said.error) { say(said?.error || 'The skill could not be read. Your message did not change.'); return null }
-    return said.text
+    if (!said.file) return said.text
+    const whole = (await noe.fileText(said.file))?.replaceAll('\r\n', '\n')
+    if (whole === undefined) return null
+    const head = whole.startsWith('---\n') ? whole.match(/^---\n[^]*?\n---[^\n]*(\n|$)/)?.[0] : '', text = whole.slice(head?.length).trim()
+    if (head === undefined || !text) { say(`The skill ${name} is cut off. Your message did not change.`); return null }
+    return text
   }
 
   // --- Dragging files from the panel ---
