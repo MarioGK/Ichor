@@ -483,10 +483,13 @@ pub fn World.draw_stamp(w: World, id: str) -> Option<Drawn> needs { std.sys.Cloc
     let turn = ""
     let files: u64 = 0
     let lines: u64 = 0
+    let opens = ""
     if w.last_turn(id) is .Some(x) {
         // Only the end of a turn is news for somebody who does not look at the changes.
         if x.ended > 0 && x.ended + 5_000 > now() {
             turn = x.id.clone()
+            // Subagents that this turn started are more news than its files.
+            w.threads.rows.for_each({ _, y => if y.parent == id && y.created >= x.started { opens = "agents" } })
             for r in x.repos {
                 files += r.files.len() + r.more
                 for f in r.files { lines += f.added + f.removed }
@@ -494,7 +497,7 @@ pub fn World.draw_stamp(w: World, id: str) -> Option<Drawn> needs { std.sys.Cloc
         }
     }
     let h = http.HtmlBuf.new()
-    let news = "{turn: ${std.json.encode(turn)}, files: $files, lines: $lines}"
+    let news = "{turn: ${std.json.encode(turn)}, files: $files, lines: $lines, opens: ${std.json.encode(opens)}}"
     kit.elem(mut h, "i", [("id", "diff-stamp"), ("hidden", ""), ("data-repo", w.repo_words(t)), ("data-init", "noe.diffs?.news($news) /* ${now()} */")], "")
     .Some(Drawn { topic: "thread:$id", html: h.finish() })
 }

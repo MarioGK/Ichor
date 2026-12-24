@@ -821,6 +821,16 @@ pub fn undo_note_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fau
     b.see("six.txt", ".changed")?
     nap(1500)
     b.wait_for("the panel is still closed", "document.querySelector('#panel').hidden")?
+    // One file with one line is not worth it.
+    undo_do(mut b, "echo little > seven.txt", "rowan")?
+    nap(1500)
+    b.wait_for("the panel stays closed for a small change", "document.querySelector('#panel').hidden")?
+
+    b.step("A turn that starts a subagent opens the tab with subagents")?
+    b.fill("composer.text", "Call the Noe tool delegate_task once with the model claude/${w.model(.Claude)?} and the task: Reply with the word fern. Then end your turn at once with the word elm.")?
+    b.click_for("composer.send", .Sends("/say"))?
+    b.wait_for("the tab with subagents is open", "document.querySelector('#panel [data-c=\"panel.agents\"][aria-current=page]')")?
+    b.wait_for("everything is done", "!document.querySelector('[data-c=\"thread.stop\"]')")?
 }
 
 /// Marks whole lines of the file in the panel, as with the mouse.
