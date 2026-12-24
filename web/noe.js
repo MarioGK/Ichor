@@ -34,7 +34,7 @@ const PANEL_WORDS = ['panel', 'mode', 'path', 'mission', 'file', 'line', 'to', '
 const SCROLLERS = ['#main .scroll', '#panel .panel-body']
 const features = { main: [terminals, settings], panel: [terminals] }
 const ending = { main: [], panel: [] }
-window.noe = Object.assign(window.noe ?? {}, { features, visit: to => { ahead = null; return visit(to) } })
+window.noe = Object.assign(window.noe ?? {}, { features, PANEL_WORDS, visit: to => { ahead = null; return visit(to) } })
 
 function start(part) {
   const root = byId(part)
@@ -89,7 +89,14 @@ function pageOf(link) {
   const url = new URL(to, location.href)
   if (url.origin !== location.origin || /^\/(web|image|page|raw|export|put|shelf|auth|pair|agent|_noe|live)(\/|$)/.test(url.pathname)) return
   if (url.hash && address(url) === address(location)) return
-  return whole(url)
+  return whole(sameTab(url, link))
+}
+
+// The panel can have several tabs of one kind (`panel.js`). What is used in the second one stays in the second one.
+function sameTab(url, from) {
+  const now = new URLSearchParams(location.search)
+  if (now.has('tab') && from.closest('.panel-body') && url.searchParams.get('panel') === now.get('panel') && !url.searchParams.has('tab')) url.searchParams.set('tab', now.get('tab'))
+  return url
 }
 
 async function load(url, signal, early) {
@@ -216,7 +223,7 @@ addEventListener('submit', e => {
   e.preventDefault()
   const url = new URL(form.getAttribute('action') ?? location.pathname, location.href)
   url.search = new URLSearchParams(new FormData(form, e.submitter))
-  visit(url)
+  visit(sameTab(url, form))
 })
 let pointed
 addEventListener('pointerover', e => {

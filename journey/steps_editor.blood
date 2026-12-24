@@ -87,6 +87,7 @@ pub fn editor_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault 
     let d = editor_desk(mut b, w)?
     editor_tree(mut b, d)?
     editor_panel_size(mut b, d)?
+    editor_many_tabs(mut b, d)?
     editor_tabs(mut b, d)?
 }
 
@@ -214,6 +215,34 @@ priv fn editor_tabs(mut b: Browser, d: Desk) needs { Drive } fails { Fault } {
     b.open("${d.page}?panel=files")?
     b.click_for("panel.more", .Text("Open Terminal"))?
     for _ in 0..3 { b.press("Escape")? }
+}
+
+priv fn editor_many_tabs(mut b: Browser, d: Desk) needs { Drive } fails { Fault } {
+    b.step("Several tabs of one kind, each with its own view")?
+    b.open("${d.page}?panel=changes&view=working")?
+    b.see("notes.txt", "#diff")?
+    b.click_for("panel.more", .Text("Open another one"))?
+    b.click_for("panel.again", .Page("tab=2"))?
+    b.see("Changes 2", "panel.tab")?
+    b.wait_for("the second one goes to another view", "(noe.visit('?panel=changes&view=branch&tab=2'), true)")?
+    b.wait_for("it is there", "location.search.includes('view=branch') && location.search.includes('tab=2')")?
+    b.click_for("panel.changes", .Page("panel=changes"))?
+    b.wait_for("the first one is still the first one", "!location.search.includes('tab=') && !location.search.includes('branch')")?
+    b.pick("panel.tab", "Changes 2", .Page("view=branch"))?
+    b.click_for("panel.more", .Text("Open another one"))?
+    b.click_for("panel.again", .Page("tab=3"))?
+    b.look("editor-many-tabs")?
+    b.click_for("panel.more", .Text("Close"))?
+    b.click_for("panel.close-this", .Gone("Changes 3"))?
+    b.press_on("middle", "panel.tab", "Changes 2", .Gone("Changes 2"))?
+    // What belongs to a second tab stays in it.
+    b.open("${d.page}?panel=files")?
+    b.click_for("panel.more", .Text("Open another one"))?
+    b.click_for("panel.again", .Page("tab=2"))?
+    b.fill("files.search", "Boat")?
+    b.click_for("files.find", .Page("tab=2"))?
+    b.see("Boat.java", "files.hit")?
+    b.press_on("middle", "panel.tab", "Files 2", .Gone("Files 2"))?
 }
 
 priv fn editor_panel_size(mut b: Browser, d: Desk) needs { Drive } fails { Fault } {

@@ -143,7 +143,7 @@
     }
     if (current.includes(':') || current.includes('#')) {
       const own = new URLSearchParams()
-      for (const name of ['panel', 'mode', 'path', 'file', 'line', 'to', 'tab']) if (q.get(name)) own.set(name, q.get(name))
+      for (const name of noe.PANEL_WORDS) if (q.get(name)) own.set(name, q.get(name))
       // Settings of a file are a visit and not a place to come back to.
       if (own.get('mode') !== 'manage') tab.a = '?' + own
       if (q.get('mode') === 'edit') delete tab.passing
@@ -151,7 +151,7 @@
   }
 
   const draftOf = path => localStorage.getItem(`noe-draft:t:${page().split('/')[2]}:${path}`) !== null
-  const nameOf = tab => tab.n || (tab.k.startsWith('file:') ? leaf(tab.k.slice(5)) : tab.k.startsWith('sent:') ? (tab.t || 'Attachment') : (kinds.get(tab.k.split('#')[0])?.title ?? tab.k))
+  const nameOf = tab => tab.n || (tab.k.startsWith('file:') ? leaf(tab.k.slice(5)) : tab.k.startsWith('sent:') ? (tab.t || 'Attachment') : (kinds.get(tab.k.split('#')[0])?.title ?? tab.k) + (tab.k.includes('#') ? ' ' + tab.k.split('#')[1] : ''))
 
   function draw(state) {
     const twice = new Map()
@@ -232,6 +232,16 @@
     field.select()
   }
 
+  // Another tab of the same kind, with the same view for now. A file is opened twice by nobody: its editor would have two texts.
+  function again(key) {
+    const kind = key.split('#')[0], from = load().list.find(t => t.k === key), q = new URLSearchParams((from?.a ?? '?panel=' + kind).slice(1))
+    let n = 2
+    while (load().list.some(t => t.k === `${kind}#${n}`)) n++
+    q.set('tab', n)
+    change(s => { s.list.splice(s.list.findIndex(t => t.k === key) + 1, 0, { k: `${kind}#${n}`, a: '?' + q }) })
+    noe.visit('?' + q)
+  }
+
   // Everything about one tab, and about the panel. `at` is a button or the place of the pointer.
   function tabMenu(at, key) {
     const state = load(), tab = state.list.find(t => t.k === key), i = state.list.indexOf(tab)
@@ -240,6 +250,7 @@
     for (const [kind, link] of kinds) if (state.gone.includes(kind)) items.push(['panel.open', 'Open ' + link.title, () => noe.visit(`?panel=${kind}`), null])
     if (items.length) items.push([])
     if (tab) {
+      if (!key.includes(':')) items.push(['panel.again', 'Open another one', () => again(key)])
       if (tab.passing) items.push(['panel.keep', 'Keep open', () => keep(key)])
       items.push(['panel.rename', 'Rename the tab', () => rename(key)])
       if (key.startsWith('file:')) items.push(['panel.copy-path', 'Copy path', () => copy(key.slice(5), 'The path is copied.')])
