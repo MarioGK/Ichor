@@ -19,7 +19,7 @@ priv fn holds_words(q: Req) -> bool {
 }
 
 /// Files travel in the same form as text that looks drawn by chance.
-priv fn is_words(name: str) -> bool { !name.contains("/") && !name.starts_with("file") }
+priv fn is_words(name: str) -> bool { name != "as-is" && !name.contains("/") && !name.starts_with("file") }
 
 /// The values of the vault that are long enough to be recognized in what a person writes. The names of the others count
 /// too, so that no new key gets one of them.
@@ -62,9 +62,12 @@ pub fn World.hold_keys(mut w: World, mut q: Req) -> Option<(str, Vec<str>)> need
 priv fn World.keys_of(w: World, q: Req) -> Vec<wire.Found> {
     let known = w.known_values()
     let out: Vec<wire.Found> = []
+    // A person pasted these on purpose, after they were asked.
+    let meant = q.field("as-is").split("\n")
     for p in q.sent {
         if !is_words(p.0) { continue }
         for f in wire.hide_keys(p.1, known).found {
+            if meant.contains(f.value) { continue }
             known.push(wire.Pair { name: f.name.clone(), value: f.value.clone() })
             out.push(f.clone())
         }
@@ -101,6 +104,7 @@ pub fn keys_card(word: str, names: Vec<str>) -> http.Response {
 /// Goes on with a held form, `/keys/<word>/keep` or `drop`. Encrypting runs a program, so it happens outside the lock.
 pub fn keys_call(world: std.sync.Shared<std.sync.Mutex<World>>, key_file: str, q: Req) -> Reply needs { Change, std.sys.Process } {
     let word = q.at(1)
+    if word == "look" || word == "save" { return pasted_call(world, key_file, q) }
     let held: Option<HeldForm> = .None
     let keys: Vec<wire.Found> = []
     world.with_mutex { mut w =>
@@ -125,6 +129,47 @@ pub fn keys_call(world: std.sync.Shared<std.sync.Mutex<World>>, key_file: str, q
         reply = w.go_on_without(form.q, keys, keep)
     }
     reply
+}
+
+/// What `/keys/look` found in pasted text, and what went wrong with `/keys/save`.
+@derive(std.Json)
+priv struct Pasted { error: str = "", text: str = "", found: Vec<wire.Pair> = [] }
+
+/// `POST /keys/look` names the keys in a text, and `POST /keys/save` puts one into the vault. The script of the composer
+/// calls them, before a message is sent.
+priv fn pasted_call(world: std.sync.Shared<std.sync.Mutex<World>>, key_file: str, q: Req) -> Reply needs { Change, std.sys.Process } {
+    let out = Pasted {}
+    if q.at(1) == "look" {
+        world.with_mutex { mut w =>
+            let hidden = wire.hide_keys(q.field("text"), w.known_values())
+            out.text = hidden.text.clone()
+            for f in hidden.found { out.found.push(wire.Pair { name: f.name.clone(), value: f.value.clone() }) }
+        }
+        return .Data(std.json.encode(out))
+    }
+    let value = q.field("value").trim().clone()
+    let name = match secret_name(q.field("name")) { .Ok(n) => n.clone(), .Err(why) => return .Data(std.json.encode(Pasted { error: why.clone() })) }
+    if value.len() < 4 { return .Data(std.json.encode(Pasted { error: "The value needs at least 4 characters." })) }
+    let sealed = match seal(key_file, value) { .Ok(s) => s.clone(), .Err(why) => return .Data(std.json.encode(Pasted { error: why.clone() })) }
+    world.with_mutex { mut w =>
+        let bot = match w.threads.find(q.field("thread")) { .Some(t) => t.bot.clone(), .None => q.field("bot") }
+        if !bot.is_empty() && !w.fits(q, bot, "") { bot = "" }
+        if w.other_value(name, bot, q.workspace, value) || w.other_value(name, "", q.workspace, value) { out.error = "The vault has another value with the name $name. Choose another name." }
+        else { w.keep_secret(name, bot, "From a message", value, sealed, q.workspace) }
+    }
+    .Data(std.json.encode(out))
+}
+
+/// The dialog of `/secret`, beside the composer.
+pub fn add_key_dialog(mut h: http.HtmlBuf) {
+    kit.dialog(mut h, "add-key", "Add a secret")
+    kit.open(mut h, "form", [("class", "form"), ("autocomplete", "off"), ("data-on:submit__prevent", "noe.addKey(el)")])
+    kit.input(mut h, "add-key", kit.Field { name: "name", label: "Name", value: "", hint: "For example GITHUB_TOKEN. The message only has this.", required: true })
+    kit.input(mut h, "add-key", kit.Field { name: "value", label: "Value", value: "", kind: "secret", hint: "The vault keeps it encrypted. The model gets it as an environment variable.", required: true })
+    kit.elem(mut h, "span", [("class", "wrong"), ("role", "alert")], "")
+    kit.button(mut h, "add-key.save", "Add", "key", .Main, .Submit)
+    kit.close(mut h, "form")
+    kit.end(mut h)
 }
 
 priv fn World.go_on_without(mut w: World, move q: Req, keys: Vec<wire.Found>, keep: bool) -> Reply needs { Change } {

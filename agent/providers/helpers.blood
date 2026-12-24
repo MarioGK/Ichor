@@ -178,6 +178,9 @@ fn Live.claude_helper(mut l: Live, v: std.json.Value, parent: str) needs { Repor
 
 fn Live.claude_call(mut l: Live, b: std.json.Value) needs { Report } {
     let name = word(b, "name")
+    // These are cards of their own in the thread.
+    if l.helper == "" && name == "TodoWrite" { l.steps(field(b, "input.todos"), "content") }
+    if name == "TodoWrite" || name == "AskUserQuestion" || name == "ExitPlanMode" { return }
     let id = word(b, "id")
     if l.helper != "" { l.beside.owner.insert(id.clone(), l.helper.clone()) } else { l.note_wait(name, field(b, "input")) }
     if name == "Monitor" { let _ = l.beside.monitors.insert(id.clone()) }

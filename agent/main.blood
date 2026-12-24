@@ -27,6 +27,8 @@ pub enum Cli {
         @cli.Command(help: "Address of the page")
         url: str,
     },
+    @cli.Command(help: "Hand the input to the first reader of a pipe. The tools of Noe use this")
+    Once { path: str },
     @cli.Command(help: "Show the version")
     Version,
 }
@@ -47,6 +49,10 @@ pub fn main() -> u8 {
             match cli.parse<Cli>(std.os.args())? {
                 .Version => {
                     std.sys.Stdio.write_out("$VERSION\n")?
+                    0
+                }
+                .Once { path } => {
+                    give_once(path)
                     0
                 }
                 .Tools => {

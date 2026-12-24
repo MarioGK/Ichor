@@ -403,6 +403,8 @@ priv fn World.side_folder(w: World, mut h: http.HtmlBuf, v: SideView, p: Project
         let s = w.status_of(t)
         if urgency(s.tone) > urgency(worst.tone) { worst = move s }
     } }
+    let wait = w.asks_of_project(p.id)
+    if wait > 0 { kit.elem(mut h, "span", [("class", "badge ask num"), ("title", "Questions that wait")], "$wait") }
     if worst.tone != .Idle { kit.dot(mut h, worst.tone, worst.word) } else if folded && !mine.is_empty() { kit.elem(mut h, "small", [("class", "num")], "${mine.len()}") }
     kit.close(mut h, "a")
     kit.div(mut h, "side-do")

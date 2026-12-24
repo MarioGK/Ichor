@@ -17,10 +17,12 @@ pub struct Job {
     /// Where requests to models go when the turn uses the accounts of Noe, and the folder of Antigravity for them.
     pub models: str = "",
     pub google: str = "",
+    /// Folder of the agent, for files that come with an answer.
+    pub data: str = "",
 }
 
 /// What reaches a turn while it runs. `order` is answered when the model has the text.
-pub enum Note { Steer { order: str, text: str }, Stop, StopWork { work: str } }
+pub enum Note { Steer { order: str, text: str }, Stop, StopWork { work: str }, Reply { order: str, request: str, reply: wire.Reply } }
 
 /// Where a turn reports what happens. `say` numbers the event and keeps it until the brain has it. `show` may be lost
 /// and is limited to a few per second for each item.

@@ -41,9 +41,9 @@ pub fn World.offers_on(w: World, h: Host, workspace: str) -> Vec<wire.Offer> {
             for i in 0..o.details.len() { known.insert(o.details[i].id.clone(), i) }
             let details: Vec<wire.Model> = []
             for id in ids { details.push(match known.lookup(id) { .Some(i) => o.details[i].clone(), .None => wire.Model { id: "" } }) }
-            out.push(wire.Offer { provider: o.provider.clone(), version: o.version.clone(), signed_in: true, models: ids, forks: o.forks, details })
+            out.push(wire.Offer { provider: o.provider.clone(), version: o.version.clone(), signed_in: true, models: ids, forks: o.forks, modes: o.modes.clone(), details })
         } else if own { out.push(o.clone()) }
-        else { out.push(wire.Offer { provider: o.provider.clone(), version: o.version.clone(), forks: o.forks }) }
+        else { out.push(wire.Offer { provider: o.provider.clone(), version: o.version.clone(), forks: o.forks, modes: o.modes.clone() }) }
     }
     out
 }

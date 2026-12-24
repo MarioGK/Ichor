@@ -1,0 +1,74 @@
+/// Values from a person for one command of a running turn. Each is offered in a named pipe that only this user can open: the
+/// first who reads it gets the value, and the pipe is gone. Nothing is written to the disk.
+///
+/// `noe-agent once <path>` waits at each pipe beside the turn. It gets the value through its input and never as an argument,
+/// because every process of the machine can read arguments. It ends with the turn.
+namespace agent
+
+/// Starts `noe-agent once` and does not wait for it.
+priv const BESIDE: str = "exec 3<&0; \"$$1\" once \"$$2\" <&3 3<&- >/dev/null 2>&1 &"
+
+/// Offers the values and says where they are. A name that begins with `op:` has a reference for 1Password as its value.
+pub fn offer_once(given: Vec<wire.Pair>) -> wire.Called needs { std.sys.Process, std.sys.Env, std.sys.Fs } {
+    let program = std.sys.Process.self_path() catch { _ => return wire.Called { text: "The server could not offer the values.", failed: true } }
+    let text = "The person gave you what you asked for. Each path can be read once, inside of the command that needs it. Never print a value.\n"
+    for p in given {
+        let from = p.name.starts_with("op:")
+        let name = if from { p.name[3..p.name.len()].clone() } else { p.name.clone() }
+        let value = p.value.clone()
+        if from {
+            value = match from_op(p.value) {
+                .Some(v) => v.clone()
+                .None => return wire.Called { text: "1Password on this server could not read the reference for $name. Tell the person that the program op has to be installed and signed in there, or ask again.", failed: true }
+            }
+        }
+        let .Some(path) = make_pipe() else { return wire.Called { text: "The server could not make a place for $name.", failed: true } }
+        let c = std.sys.command("sh")
+        c.args = ["-c", BESIDE, "sh", program.clone(), path.clone()]
+        c.timeout_ns = 10_000_000_000
+        let ok: bool = try {
+            let child = std.sys.spawn_stdin(c)?
+            let wrote = try child.write_all(std.bytes.of_str(value).view_of())
+            let end = child.close()?
+            wrote.is_ok() && end.status is .Code { code: 0 }
+        } catch { std.sys.IoError { .. } => false }
+        if !ok { return wire.Called { text: "The server could not offer the value of $name.", failed: true } }
+        text.push("- $name: $path\n")
+    }
+    wire.Called { text }
+}
+
+/// Reads a reference once.
+priv fn from_op(reference: str) -> Option<str> needs { std.sys.Process } {
+    let c = std.sys.command("op")
+    c.args = ["read", "--no-newline", reference.clone()]
+    c.timeout_ns = 60_000_000_000
+    let out = (try std.sys.Process.run_status(c)).ok()?
+    if out.status is .Code { code: 0 } { .Some(out.stdout.clone()) } else { .None }
+}
+
+/// A new pipe for this user only. `mkfifo` refuses a name that is taken.
+priv fn make_pipe() -> Option<str> needs { std.sys.Process, std.sys.Env, std.sys.Fs } {
+    let folder = std.sys.Env.var_non_empty("TMPDIR") ?? "/tmp"
+    // This one is in memory and belongs to the user.
+    if std.sys.Env.var_non_empty("XDG_RUNTIME_DIR") is .Some(own) { if std.sys.Fs.exists(own) ?? false { folder = own.clone() } }
+    let named = std.sys.command("mktemp")
+    named.args = ["-u", "-p", folder, "noe-once.XXXXXXXXXXXX"]
+    let out = (try std.sys.Process.run(named)).ok()?
+    let path = out.stdout.trim().clone()
+    let c = std.sys.command("mkfifo")
+    c.args = ["-m", "600", path.clone()]
+    let made = (try std.sys.Process.run_status(c)).ok()?
+    if made.status is .Code { code: 0 } { .Some(path) } else { .None }
+}
+
+/// `noe-agent once <path>`: hands its input to the first reader of the pipe, then takes the pipe away.
+pub fn give_once(path: str) needs { std.sys.Fs, std.sys.Stdio } {
+    let value = std.bytes.Bytes.new()
+    while (std.sys.Stdio.read_in(mut value) ?? 0) > 0 {}
+    // Opening waits until somebody reads. Then the name goes first, so that nobody else can come and wait at it.
+    let fd = std.sys.Fs.open(path, .WriteOnlyNoFollow) catch { std.sys.IoError { .. } => return }
+    defer std.sys.Fs.close_quiet(move fd)
+    let _ = try std.sys.Fs.remove(path)
+    let _ = try std.sys.Fs.write_all(fd, value.view_of())
+}

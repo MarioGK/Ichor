@@ -74,6 +74,7 @@ pub fn World.compose(w: World, mut h: http.HtmlBuf, q: Req, thread: str, url: st
         }
         w.model_menu(mut h, ModelMenu { control: "composer.model", workspace: workspace.clone(), chosen: model.clone(), missing: true })
         w.effort_menu(mut h, "composer.effort", workspace, model, effort, "Effort")
+        w.mode_menu(mut h, workspace, project, thread)
     }
     if thread.is_empty() { w.several_menu(mut h, workspace) }
     h.raw("<span id=\"composer-extra\"></span><span class=\"grow\"></span>")
@@ -81,6 +82,7 @@ pub fn World.compose(w: World, mut h: http.HtmlBuf, q: Req, thread: str, url: st
     send_button(mut h)
     kit.end(mut h)
     kit.close(mut h, "form")
+    if !room { add_key_dialog(mut h) }
 }
 
 pub fn select(mut h: http.HtmlBuf, control: str, name: str, label: str, options: Vec<(str, str)>, chosen: str) {
@@ -125,7 +127,7 @@ pub fn World.thread_page(w: World, q: Req) -> Option<Page> needs { std.sys.Clock
     if w.is_helper(id) { w.read_only(mut h, t) } else { w.composer(mut h, q, id, "/t/$id/say") }
     kit.end(mut h)
     w.room_dialog(mut h, id)
-    .Some(Page { title: if t.state == .Asking { "Needs you · ${t.title}" } else { t.title.clone() }, on: ["thread:$id"], main: h.finish() })
+    .Some(Page { title: t.title.clone(), on: ["thread:$id"], main: h.finish() })
 }
 
 pub fn World.draw_thread_part(w: World, kind: str, id: str) -> Option<Drawn> needs { std.sys.Clock } {
@@ -165,6 +167,7 @@ pub fn World.draw_thread_part(w: World, kind: str, id: str) -> Option<Drawn> nee
 priv fn World.draw_head(w: World, t: Thread) -> http.SafeHtml needs { std.sys.Clock } {
     let h = http.HtmlBuf.new()
     kit.open(mut h, "header", [("id", "head"), ("data-menu", "/menu/t/${t.id}"), ("data-part", was_part(t))])
+    w.draw_thread_state(mut h, t)
     bar(mut h, t.title, if w.is_room(t.id) { "Rooms" } else { "Threads" })
     w.draw_mission_link(mut h, t)
     if t.state != .Idle { kit.badge(mut h, tone_of(t), word_of(t)) }
@@ -285,9 +288,15 @@ pub fn World.draw_item(w: World, mut h: http.HtmlBuf, i: Item) {
     let class = match i.author { .Person => "mine", .Bot => "mine bot", .Noe => "note", .Model => "it" }
     kit.open(mut h, "article", [("class", class), ("id", dom_id(i.id))])
     if i.author == .Bot || (i.author == .Person && w.rooms.has(i.thread)) { w.draw_from(mut h, i.from) }
+    if w.draw_asked(mut h, i) || w.draw_steps(mut h, i) {
+        kit.close(mut h, "article")
+        return
+    }
+    w.message_heading(mut h, i)
     w.show_images(mut h, i)
     match i.kind {
-        .Text | .Plan if i.author == .Model => w.draw_answer(mut h, i)
+        .Plan if i.author == .Model => w.draw_plan(mut h, i)
+        .Text if i.author == .Model => w.draw_answer(mut h, i)
         .Text if i.author == .Person => w.draw_words(mut h, w.workspace_of_thread(i.thread) ?? "", i.text)
         .Text | .Notice | .Failure | .Plan => kit.markdown(mut h, i.text)
         .Thinking => kit.thought(mut h, "item", i.text, true)
@@ -330,7 +339,7 @@ pub fn World.thread_act(mut w: World, q: Req) -> Reply needs { Change } {
             let .Some(project) = w.projects.find(q.field("project")) else { return .Missing }
             if project.archived { return .Say("This project is archived.") }
         }
-        let n = NewThread { workspace: q.workspace.clone(), effort: q.field("effort"), bot: q.field("bot"), project: q.field("project") }
+        let n = NewThread { workspace: q.workspace.clone(), effort: q.field("effort"), bot: q.field("bot"), project: q.field("project"), mode: q.field("mode"), plan: q.field("plan") }
         if split_model(q.field("model")) is .Some(m) {
             n.provider = .Some(m.0.clone())
             n.model = m.1.clone()
@@ -357,6 +366,7 @@ pub fn World.thread_act(mut w: World, q: Req) -> Reply needs { Change } {
         "say" => {
             if t.is_archived() { return .Say("This thread is archived and takes no messages. Unarchive it first.") }
             if text.trim().is_empty() && q.field("file").is_empty() && q.field("kept").is_empty() { return .Say("Write something first.") }
+            if w.say_to_request(id, q.user, q.field("request"), text) is .Some(done) { return done }
             let files = match w.take_files(q, id) { .Ok(f) => f.clone(), .Err(e) => return .Say(e.clone()) }
             if !q.field("waiting").is_empty() { return w.save_waiting(q, t, w.keep_files(files)) }
             if split_model(q.field("model")) is .Some(m) {
@@ -383,6 +393,11 @@ pub fn World.thread_act(mut w: World, q: Req) -> Reply needs { Change } {
             w.speak(id, q.user, text, all)
             if !t.turn.is_empty() { w.steer_if_wanted(id, q.field("way") == "other") }
             return accepted("")
+        }
+        "plan" => return w.plan_act(q, t)
+        "mode" => {
+            w.set_mode(id, q.field("mode"), q.field("plan"))
+            return .Done
         }
         "steer" => w.steer(id, q.at(3))
         "unqueue" => w.unqueue(id, q.at(3))

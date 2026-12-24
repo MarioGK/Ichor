@@ -1,0 +1,110 @@
+/// Decisions of a team: a person takes a question on for ten minutes so that nobody else works on it, asks the others
+/// something themselves, and bots can list what waits.
+namespace brain
+
+priv const CLAIM_MS: u64 = 600_000
+
+/// Who works on this question right now, or nobody.
+pub fn claimed_by(a: Ask, at: u64) -> str { if a.claimed_until > at { a.claimed.clone() } else { "" } }
+
+/// The people who can sign in to this Noe: the owner, and everybody on the list.
+fn World.people_here(w: World) -> u64 { w.setting().allowed.len() + 1 }
+
+/// `POST /asks/<id>/claim` and `release`, and the refusal for everybody else while somebody works on it.
+pub fn World.claim_act(mut w: World, q: Req, a: Ask) -> Option<Reply> needs { Change } {
+    let at = now()
+    let holder = claimed_by(a, at)
+    if q.at(2) == "claim" {
+        if !holder.is_empty() && holder != q.user { return .Some(.Say("${w.name_from(holder)} took this on already.")) }
+        let _ = w.asks.edit(a.id, { mut x =>
+            x.claimed = q.user.clone()
+            x.claimed_until = at + CLAIM_MS
+        })
+    } else if q.at(2) == "release" {
+        if holder != q.user { return .Some(.Say("Only the person who took this on can give it back.")) }
+        let _ = w.asks.edit(a.id, { mut x => x.claimed_until = 0 })
+    } else {
+        if holder.is_empty() || holder == q.user { return .None }
+        return .Some(.Say("${w.name_from(holder)} works on this. Wait until it is given back, or ten minutes."))
+    }
+    w.touch_asks(a.thread)
+    .Some(.Done)
+}
+
+/// The line of a card with who works on it. Alone nobody has to say so.
+pub fn World.draw_claim(w: World, mut h: http.HtmlBuf, a: Ask) needs { std.sys.Clock } {
+    let holder = claimed_by(a, now())
+    if holder.is_empty() {
+        if w.people_here() > 1 { kit.button(mut h, "asks.claim", "I take this", "user", .Ghost, .Post("/asks/${a.id}/claim")) }
+        return
+    }
+    kit.elem(mut h, "span", [("class", "badge busy")], "${w.name_from(holder)} works on this")
+    kit.button(mut h, "asks.release", "Give back", "undo", .Ghost, .Post("/asks/${a.id}/release"))
+}
+
+/// What a question is about: its project, and whether a model waits for it at this moment.
+pub fn World.draw_ask_place(w: World, mut h: http.HtmlBuf, a: Ask) {
+    let t = w.threads.rows.get_cloned(a.thread) ?? Thread { id: "" }
+    let kind = match a.request { .Some(r) => if r.kind == .Question { "Question" } else { "Permission" }, .None => if !a.secret.is_empty() || !a.fields.is_empty() { "Secret" } else { "Question" } }
+    kit.elem(mut h, "span", [("class", "badge")], kind)
+    if !a.turn.is_empty() { kit.elem(mut h, "span", [("class", "badge ask")], "A model waits") }
+    if w.projects.find(t.project) is .Some(p) {
+        kit.open(mut h, "a", [("class", "link small"), ("data-c", "asks.project"), ("href", "/p/${p.id}")])
+        h.text(p.name)
+        kit.close(mut h, "a")
+    }
+}
+
+/// How many questions wait in a project.
+pub fn World.asks_of_project(w: World, project: str) -> u64 {
+    w.open_asks("").count { a => match w.threads.find(a.thread) { .Some(t) => t.project == project, .None => false } }
+}
+
+// --- A question of a person to the others ---
+
+pub fn ask_team_dialog(mut h: http.HtmlBuf) {
+    kit.dialog(mut h, "ask-team", "Ask the others")
+    kit.form_open(mut h, "team-ask", "/asks/new")
+    kit.input(mut h, "team-ask", kit.Field { name: "question", label: "What do you want to know?", value: "", kind: "area", required: true })
+    kit.input(mut h, "team-ask", kit.Field { name: "options", label: "Answers to choose from", value: "", hint: "Up to 4, with a comma between them. Own words always work too." })
+    kit.form_end(mut h, "team-ask", "Ask")
+    kit.end(mut h)
+}
+
+pub fn World.ask_team(mut w: World, q: Req) -> Reply needs { Change } {
+    let question = q.field("question").trim().clone()
+    if question.is_empty() || question.len() > 2000 { return .Wrong { form: "team-ask", message: "Write a question of up to 2,000 characters." } }
+    let options: Vec<str> = []
+    for o in q.field("options").split(",") { if !o.trim().is_empty() { options.push(short(o.trim(), 200)) } }
+    if options.len() > 4 { return .Wrong { form: "team-ask", message: "Give at most 4 answers." } }
+    let id = new_id("as")
+    w.asks.put(Ask { id: id.clone(), workspace: q.workspace.clone(), from: q.user.clone(), question: question.clone(), options, at: now() })
+    w.touch_asks("")
+    w.happened(Activity { id: "", workspace: q.workspace.clone(), kind: .Question, title: "${w.name_from(q.user)} asks", text: question, url: "/asks" })
+    .Go("/asks")
+}
+
+/// The person who asked hears the answer in the feed.
+pub fn World.team_answered(mut w: World, a: Ask, by: str) needs { Change } {
+    if a.from.is_empty() { return }
+    w.happened(Activity { id: "", workspace: a.workspace.clone(), kind: .Done, title: "${w.name_from(by)} answered: ${short(one_line(a.question), 120)}", text: a.answer.clone(), url: "/asks" })
+}
+
+// --- For bots ---
+
+@derive(std.Json, kit.Args)
+@kit.Args(tool: "list_decisions", about: "Lists what waits for a person in this workspace: questions, permissions and secrets, with their thread and since when. You cannot answer them.")
+pub struct ListDecisions { @kit.Args(about: "Id or name of a project. Empty lists all.") pub project: str = "" }
+
+pub fn World.list_decisions(w: World, by: Caller, a: ListDecisions) -> Result<str, str> needs { std.sys.Clock } {
+    let out = ""
+    let want = std.text.lower(a.project.trim())
+    for x in w.asks_in(by.thread.workspace) {
+        let t = w.threads.rows.get_cloned(x.thread) ?? Thread { id: "" }
+        let project = match w.projects.find(t.project) { .Some(p) => p.name.clone(), .None => "" }
+        if !want.is_empty() && std.text.lower(project) != want && std.text.lower(t.project) != want { continue }
+        let where_ = if t.id.is_empty() { "asked by ${w.name_from(x.from)}" } else { link_to(t) }
+        out.push("- ${short(one_line(if x.secret.is_empty() { x.question } else { "Needs ${x.secret}: ${x.question}" }), 300)} ($where_${if project.is_empty() { "" } else { ", project $project" }}, ${kit.ago(x.at, now())}${if x.turn.is_empty() { "" } else { ", a model waits" }})\n")
+    }
+    .Ok(if out.is_empty() { "Nothing waits for a person." } else { out })
+}

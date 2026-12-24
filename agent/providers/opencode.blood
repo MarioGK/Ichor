@@ -14,7 +14,7 @@ fn open_config(job: Job) -> str needs { std.sys.Fs, std.sys.Process } {
     }
     let skills = if job.skills.is_empty() { "" } else { ",\"skills\":{\"paths\":[${std.json.encode("${job.skills}/${skill_place(.OpenCode)}")}]}" }
     // A tool of an MCP server can take minutes.
-    std.sys.write_text(path, "{\"permission\":\"allow\",\"experimental\":{\"mcp_timeout\":600000},\"mcp\":{$server}$skills}") catch {
+    std.sys.write_text(path, "{\"permission\":${open_rules(job.turn)},\"experimental\":{\"mcp_timeout\":3700000},\"mcp\":{$server}$skills}") catch {
         std.sys.IoError { .. } => { let _ = try std.sys.Fs.remove(path); return "" },
     }
     path
@@ -56,7 +56,7 @@ fn Live.open_run(mut l: Live, job: Job, notes: std.sync.Channel<Note>, name: str
 }
 
 /// The address and the password that the server writes when it is ready.
-fn Live.open_wait(mut l: Live, notes: std.sync.Channel<Note>, mut server: std.sys.IoChild) -> Option<(str, str)> needs { std.sys.Clock } {
+fn Live.open_wait(mut l: Live, notes: std.sync.Channel<Note>, mut server: std.sys.IoChild) -> Option<(str, str)> needs { Report, std.sys.Clock } {
     let all = std.bytes.Bytes.new()
     let end = std.sys.Clock.now() + OPEN_START_NS
     while std.sys.Clock.now() < end {
@@ -69,6 +69,7 @@ fn Live.open_wait(mut l: Live, notes: std.sync.Channel<Note>, mut server: std.sy
                 }
                 .Steer { order, text } => l.steers.push(Steered { order, text }),
                 .StopWork { .. } => (),
+                .Reply { order, .. } => Report.say(.Answer { order: order.clone(), error: "The model does not wait for this any more." }),
             }
         }
         let n = server.read_stdout_within(mut all, 100_000_000) catch {
@@ -171,6 +172,10 @@ fn Live.open_event(mut l: Live, v: std.json.Value) needs { Report, std.sys.Clock
             let name = word(p, "tool")
             let input = field(p, "state.input")
             let state = field(p, "state")
+            if name == "todowrite" {
+                l.steps(field(input, "todos"), "content")
+                return
+            }
             let edit = name == "edit" || name == "write" || name == "apply_patch"
             l.begin(id, name, input, word(input, "command"), edit)
             let status = word(state, "status")

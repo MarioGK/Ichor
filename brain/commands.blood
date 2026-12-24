@@ -166,7 +166,7 @@ pub fn commands() -> Vec<Command> {
     ]
     for i in 1..=9 {
         all.push(Command { id: "thread.jump.$i", group: "Threads", name: "Thread $i of the menu", keys: [("mod+$i", "isDesktop && !modelPickerOpen"), ("alt+shift+$i", FREE)], act: "run:jump:$i", quiet: true })
-        all.push(Command { id: "project.jump.$i", group: "Navigation", name: "Project $i of the menu", keys: [("alt+$i", FREE)], act: "run:projectJump:$i", quiet: true })
+        all.push(Command { id: "project.jump.$i", group: "Navigation", name: "Project $i of the menu", keys: [("alt+$i", "!terminalFocus && !questionOpen")], act: "run:projectJump:$i", quiet: true })
         all.push(Command { id: "workspace.jump.$i", group: "Workspaces", name: "Workspace $i", keys: [("g $i", "")], act: "run:workspace:$i", quiet: true })
     }
     // The pages of Settings are commands by themselves.

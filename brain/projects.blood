@@ -54,7 +54,10 @@ pub fn World.project_page(w: World, q: Req) -> Option<Page> {
     }
     h.raw("</div></div>")
     kit.dialog(mut h, "project", "Edit project")
-    kit.form(mut h, "project", "/p/$id", ProjectFields { name: p.name.clone(), url: p.url.clone(), base: p.base.clone(), setup: p.setup.clone() }, "Save")
+    kit.form_open(mut h, "project", "/p/$id")
+    for f in ProjectFields.fields(ProjectFields { name: p.name.clone(), url: p.url.clone(), base: p.base.clone(), setup: p.setup.clone() }) { kit.input(mut h, "project", f) }
+    w.mode_field(mut h, "project.mode", .Project(id.clone()), "As in Settings, Threads")
+    kit.form_end(mut h, "project", "Save")
     if !p.archived { kit.button(mut h, "project.archive", "Archive", "", .Danger, .Sure { url: "/p/$id/archive", question: "Archive this project? Its threads stay available." }) }
     kit.end(mut h)
     .Some(Page { title: p.name.clone(), main: h.finish() })
@@ -82,6 +85,7 @@ pub fn World.project_act(mut w: World, q: Req) -> Reply needs { Change } {
         p.url = f.url.clone()
         p.base = f.base.clone()
         p.setup = f.setup.clone()
+        if !id.is_empty() { w.keep_mode_field(.Project(p.id.clone()), q.field("mode")) }
     }
     let url = if p.archived { "/p" } else { "/p/${p.id}" }
     w.projects.put(move p)

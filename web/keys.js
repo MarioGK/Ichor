@@ -103,6 +103,7 @@
     draftThreadRoute: () => !!byId('composer')?.dataset.draft?.startsWith('draft::'),
     composerFocus: () => !!box() && document.activeElement === box(),
     composerEmpty: () => !!box() && !box().value && !document.querySelector('#images > *'),
+    questionOpen: () => seen(document.querySelector('form.questions')),
     turnRunning: () => !!document.querySelector('[data-c="thread.stop"]'),
     editableFocus: () => focus(EDITABLE),
     isMac: () => mac,

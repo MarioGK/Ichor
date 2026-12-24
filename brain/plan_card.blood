@@ -1,0 +1,184 @@
+/// Plans of models. A thread that plans only thinks: its plan becomes a card, and a person lets it begin here or in a new
+/// thread, copies it, or keeps it as a file.
+namespace brain
+
+/// A longer plan shows its first lines until somebody opens it.
+priv const PLAN_BYTES: u64 = 900
+priv const PLAN_LINES: u64 = 20
+priv const PLAN_FIRST: u64 = 10
+
+/// The first heading of a plan, or its first line.
+pub fn plan_title(text: str) -> str {
+    for l in text.lines() {
+        let line = l.trim().clone()
+        while line.starts_with("#") { line = line[1..line.len()].trim().clone() }
+        line = line.replace("**", "").replace("`", "").trim().clone()
+        if !line.is_empty() { return short(line, 80) }
+    }
+    "Plan"
+}
+
+/// The title as a file name: small letters, digits and dashes.
+pub fn plan_file(text: str) -> str {
+    let out = std.bytes.Bytes.new()
+    let title = std.text.lower(plan_title(text))
+    for i in 0..title.len() {
+        let b = title.byte(i)
+        if (b >= 'a' && b <= 'z') || (b >= '0' && b <= '9') { out.push_byte(b) }
+        else if out.len() > 0 && out.view_of()[out.len() - 1] != '-' { out.push_byte('-') }
+    }
+    let name = out.to_str() ?? ""
+    while name.ends_with("-") { name = name[0..name.len() - 1].clone() }
+    if name.is_empty() { "plan.md" } else { "$name.md" }
+}
+
+priv fn is_long_plan(text: str) -> bool { text.len() > PLAN_BYTES || text.lines().len() > PLAN_LINES }
+
+/// The text without the heading that the card shows as its title.
+priv fn plan_body(text: str) -> str {
+    let lines = text.trim().lines()
+    if lines.is_empty() || !lines[0].starts_with("#") { return text.clone() }
+    std.text.join(lines.slice(1, lines.len()), "\n").trim().clone()
+}
+
+pub fn World.draw_plan(w: World, mut h: http.HtmlBuf, i: Item) {
+    let id = "plan-${sha256(i.id)[0..16]}"
+    kit.open(mut h, "section", [("class", "card plan-card"), ("id", id.clone())])
+    kit.div(mut h, "line")
+    kit.icon(mut h, "list/blue")
+    kit.elem(mut h, "h3", [("class", "grow")], plan_title(i.text))
+    kit.button(mut h, "plan.menu", "More for this plan", "more", .Icon, .Show("$id-menu"))
+    kit.end(mut h)
+    let body = plan_body(i.text)
+    if is_long_plan(i.text) {
+        kit.open(mut h, "details", [("class", "plan-long"), ("data-preserve-attr", "open")])
+        kit.open(mut h, "summary", [("data-c", "plan.expand")])
+        let lines = body.lines()
+        kit.div(mut h, "plan-first md")
+        kit.markdown(mut h, std.text.join(lines.slice(0, std.num.min(PLAN_FIRST, lines.len())), "\n"))
+        kit.end(mut h)
+        kit.elem(mut h, "span", [("class", "btn")], "Expand plan")
+        kit.close(mut h, "summary")
+        kit.div(mut h, "md")
+        kit.markdown(mut h, body)
+        kit.end(mut h)
+        kit.close(mut h, "details")
+    } else {
+        kit.div(mut h, "md")
+        kit.markdown(mut h, body)
+        kit.end(mut h)
+    }
+    let t = w.threads.rows.get_cloned(i.thread) ?? Thread { id: "" }
+    if t.bot.is_empty() {
+        kit.div(mut h, "line")
+        kit.button(mut h, "plan.build", "Implement", "play", .Main, .Post("/t/${i.thread}/plan/${i.id}/build"))
+        kit.button(mut h, "plan.build-new", "In a new thread", "plus", .Plain, .Post("/t/${i.thread}/plan/${i.id}/new"))
+        kit.end(mut h)
+    }
+    kit.elem(mut h, "template", [("class", "plan-text")], i.text)
+    kit.open(mut h, "div", [("id", "$id-saved"), ("data-ignore-morph", "")])
+    kit.end(mut h)
+    kit.menu(mut h, "$id-menu")
+    kit.button(mut h, "plan.copy", "Copy", "files", .Item, .Here("noe.plan('$id', 'copy')"))
+    kit.button(mut h, "plan.download", "Download", "down", .Item, .Here("noe.plan('$id', '${plan_file(i.text)}')"))
+    kit.button(mut h, "plan.save", "Save in the folder", "folder", .Item, .Show("$id-save"))
+    kit.end(mut h)
+    // Not `kit.dialog`, because a page can have many plans and their buttons need one name.
+    kit.open(mut h, "div", [("id", "$id-save"), ("popover", "auto"), ("class", "dialog"), ("role", "dialog"), ("aria-label", "Save the plan")])
+    kit.div(mut h, "dialog-head")
+    kit.elem(mut h, "h2", [], "Save the plan")
+    kit.button(mut h, "plan-save.close", "Close", "x", .Icon, .Hide("$id-save"))
+    kit.end(mut h)
+    kit.form_open(mut h, "plan-save", "/t/${i.thread}/plan/${i.id}/save")
+    kit.input(mut h, "plan-save", kit.Field { name: "path", label: "File in the folder of this thread", value: plan_file(i.text), required: true })
+    kit.form_end(mut h, "plan-save", "Save")
+    kit.end(mut h)
+    kit.close(mut h, "section")
+}
+
+/// The steps of a model as one line: how many are done, and the current one. It opens to all of them.
+pub fn World.draw_steps(w: World, mut h: http.HtmlBuf, i: Item) -> bool {
+    if i.tool != wire.STEPS { return false }
+    let .Ok(steps) = try std.json.decode<Vec<wire.Step>>(i.input) else { return false }
+    let ready = steps.count { s => s.state == .Done }
+    let now_ = ""
+    for s in steps { if s.state == .Now && now_.is_empty() { now_ = s.text.clone() } }
+    // Between two steps the next one is the one that counts.
+    if now_.is_empty() { for s in steps { if s.state == .Later && now_.is_empty() { now_ = s.text.clone() } } }
+    kit.open(mut h, "details", [("class", "step steps-list"), ("data-preserve-attr", "open")])
+    kit.open(mut h, "summary", [("data-c", "steps.open")])
+    kit.icon(mut h, "list/teal")
+    kit.elem(mut h, "span", [("class", "num")], "$ready/${steps.len()}")
+    kit.elem(mut h, "span", [("class", "name")], if ready == steps.len() { "All steps are done" } else { now_ })
+    kit.close(mut h, "summary")
+    kit.open(mut h, "ol", [("class", "steps-all")])
+    for s in steps {
+        kit.open(mut h, "li", [("class", match s.state { .Done => "done", .Now => "now", .Later => "later" })])
+        kit.icon(mut h, match s.state { .Done => "check/green", .Now => "play/blue", .Later => "minus" })
+        kit.elem(mut h, "span", [], s.text)
+        kit.close(mut h, "li")
+    }
+    kit.close(mut h, "ol")
+    kit.close(mut h, "details")
+    true
+}
+
+/// `POST /t/<thread>/plan/<item>/...`
+pub fn World.plan_act(mut w: World, q: Req, t: Thread) -> Reply needs { Change } {
+    let .Some(i) = w.items.rows.get_cloned(q.at(3)) else { return .Missing }
+    if i.thread != t.id || i.kind != .Plan { return .Missing }
+    match q.at(4) {
+        "build" => {
+            if !t.turn.is_empty() { return .Say("The model still works. Wait for its end.") }
+            w.set_mode(t.id, mode_key(w.mode_of(t)), "")
+            w.speak(t.id, q.user, "Implement the plan \"${plan_title(i.text)}\".", [])
+        }
+        "new" => {
+            let id = w.create_thread(NewThread {
+                title: plan_title(i.text), workspace: t.workspace.clone(), project: t.project.clone(), provider: .Some(t.provider.clone()), model: t.model.clone(),
+                effort: t.effort.clone(), mode: mode_key(w.mode_of(t)),
+            })
+            w.speak(id, q.user, "Implement this plan.\n\n${i.text}", [])
+            return .Go("/t/$id")
+        }
+        "save" => {
+            let path = q.field("path").trim().clone()
+            if path.is_empty() || path.starts_with("/") || path.contains("..") { return .Wrong { form: "plan-save", message: "Write a path inside of the folder, such as docs/plan.md." } }
+            if t.host.is_empty() { return .Say("This thread has no folder yet.") }
+            w.look(t.host, w.place_of(t, t.branch), .Write { path: path.clone(), text: i.text.clone() }, "plan-saved:${i.id}:$path")
+            return .Done
+        }
+        _ => return .Missing
+    }
+    .Done
+}
+
+/// `plan-saved:<item>:<path>`: where the plan is now, or why not. It also closes the dialog.
+pub fn World.draw_plan_saved(w: World, part: str) -> Option<Drawn> {
+    let a = w.seen.get_view(part)?
+    let cut = split_part(part[11..part.len()].clone())
+    let (item, path) = (cut.0.clone(), cut.1.clone())
+    let thread = w.items.rows.get_cloned(item)?.thread.clone()
+    let id = "plan-${sha256(item)[0..16]}"
+    let h = http.HtmlBuf.new()
+    let failed = !a.error.is_empty()
+    kit.elem(mut h, "div", [("id", "$id-saved"), ("class", if failed { "wrong" } else { "muted small" }), ("role", "status"), ("data-init", "document.getElementById('$id-save')?.hidePopover()")], if failed { a.error.clone() } else { "Saved as $path" })
+    .Some(Drawn { topic: "thread:$thread", html: h.finish() })
+}
+
+/// A provider without a tool for plans just answers. In a turn that plans, its last answer is the plan.
+pub fn World.find_plan(mut w: World, turn: Turn) needs { store.Db } {
+    if !turn.plan { return }
+    let last = ""
+    for id in w.by_thread.get_cloned(turn.thread) ?? [] {
+        let .Some(i) = w.items.find(id) else { continue }
+        if i.turn != turn.id || i.author != .Model { continue }
+        if i.kind == .Plan { return }
+        if i.kind == .Text { last = id.clone() }
+    }
+    if last.is_empty() { return }
+    if w.items.rows.get_cloned(last) is .Some(i) {
+        i.kind = .Plan
+        w.add_item(move i)
+    }
+}

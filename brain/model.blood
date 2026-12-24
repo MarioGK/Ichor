@@ -280,6 +280,8 @@ pub struct Turn {
     pub epoch: u64 = 0,
     /// When somebody pressed Stop, see `stopping.blood`.
     pub stop_asked: u64 = 0,
+    /// It only plans. See `plan_card.blood`.
+    pub plan: bool = false,
 }
 
 /// Who wrote an item.
@@ -357,6 +359,22 @@ pub struct Ask {
     /// A bot that a model suggests. A person creates it with one click.
     pub bot_name: str = "",
     pub bot_purpose: str = "",
+    /// What a running turn asks and waits for, that turn, and who answered. See `permission.blood`.
+    pub request: Option<wire.Request> = Option.None,
+    /// Values for one use that a running turn waits for, what for, a page that helps, and until when. The values are never
+    /// here. See `secret_request.blood`.
+    pub fields: Vec<SecretField> = [],
+    pub why: str = "",
+    pub link: str = "",
+    pub until: u64 = 0,
+    /// The person who works on it, and until when. See `decisions.blood`.
+    pub claimed: str = "",
+    pub claimed_until: u64 = 0,
+    /// Only for a question without a thread: who asked it, and in which workspace.
+    pub from: str = "",
+    pub workspace: str = "",
+    pub turn: str = "",
+    pub by: str = "",
 }
 
 /// `value` is encrypted with age. The key is only on the brain.
@@ -412,6 +430,8 @@ pub struct Routine {
     pub checking_with: str = "",
     /// Sends no message when the model says that nothing changed.
     pub quiet: bool = false,
+    /// Its runs only plan. Not for a bot, which has no plans of its own.
+    pub plan: bool = false,
     /// Where the result goes besides its own conversation: `bot:<id>`, `thread:<id>` or nowhere.
     pub result: str = "",
 }

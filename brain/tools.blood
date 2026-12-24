@@ -100,10 +100,15 @@ pub fn World.tool_call(mut w: World, token: str, req: http.Request, what: str) -
         return http.Response.text(200, "[${std.text.join(list, ",")}]").with_content_type("application/json")
     }
     let query = http.Form.parse(std.bytes.to_str(req.query()) ?? "")
+    if what == "call" && (http.Form.get_cloned(query, "id") ?? "").starts_with("as_") { return http.Response.json(200, w.secret_call(by, http.Form.get_cloned(query, "id") ?? "")) }
     if what == "call" { if w.wait_result(by, http.Form.get_cloned(query, "id") ?? "") is .Some(done) { return http.Response.json(200, done) } }
     if what == "call" { return http.Response.json(200, w.call_result(by, http.Form.get_cloned(query, "id") ?? "")) }
     if what == "skill" { return w.skill_download(by, http.Form.get_cloned(query, "id") ?? "") }
     let call = try { req.json<wire.Call>()? } catch { _ => return http.Response.status(400) }
+    if call.name == "request_secret" && !is_tidy(by.thread) {
+        let asked: Result<str, str> = match read_args<RequestSecret>(call.args) { .Ok(a) => w.request_secret(by, a), .Err(e) => .Err(e.clone()) }
+        return http.Response.json(200, match asked { .Ok(id) => wire.Called { text: "", wait: id.clone() }, .Err(e) => wire.Called { text: e.clone(), failed: true } })
+    }
     // Only tools of MCP servers have this in their names.
     if call.name.contains("__") { return http.Response.json(200, w.call_connection(by, call.name, w.mask(call.args))) }
     if w.pull_call(by, call.name, w.mask(call.args)) is .Some(done) { return http.Response.json(200, done) }

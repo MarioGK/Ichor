@@ -3,9 +3,10 @@ namespace agent
 
 fn Live.agy_command(mut l: Live, job: Job) -> std.sys.Command {
     let cmd = std.sys.command("agy")
-    cmd.args = ["acp", "--dangerously-skip-permissions"]
+    cmd.args = ["acp"]
+    if job.turn.mode == .Full && !job.turn.plan { cmd.args.push("--dangerously-skip-permissions") }
     if !job.google.is_empty() { cmd.args.push("--gemini-dir"); cmd.args.push(job.google.clone()) }
-    l.rpc(1, "initialize", r#"{"protocolVersion":1,"clientCapabilities":{}}"#)
+    l.rpc(1, "initialize", r#"{"protocolVersion":1,"clientCapabilities":{"elicitation":{"form":{}}}}"#)
     cmd
 }
 
@@ -49,6 +50,10 @@ fn Live.agy_update(mut l: Live, u: std.json.Value) needs { Report } {
     }
     if ty == "tool_call" || ty == "tool_call_update" {
         l.agy_flush()
+        if word(u, "name") == "update_steps" {
+            l.steps(field(u, "rawInput.steps"), "title")
+            return
+        }
         let id = word(u, "toolCallId")
         let kind = word(u, "kind")
         let cmd = if kind == "execute" { word(u, "title") } else { "" }
@@ -114,7 +119,11 @@ fn Live.agy_event(mut l: Live, job: Job, v: std.json.Value) needs { Report, std.
         l.rpc(4, "session/set_config_option", "{\"sessionId\":${quoted(l.end.session)},\"configId\":\"thought_level\",\"value\":${quoted(t.effort)}}")
         return
     }
-    if id == 2 || id == 3 || id == 4 {
+    if (id == 2 || id == 3 || id == 4) && agy_mode(t) != "" {
+        l.rpc(5, "session/set_mode", "{\"sessionId\":${quoted(l.end.session)},\"modeId\":\"${agy_mode(t)}\"}")
+        return
+    }
+    if id >= 2 && id <= 5 {
         let images = ""
         for i in 0..job.images.len() {
             let data = std.sys.Fs.read(job.images[i]) catch { std.sys.IoError { .. } => { l.problem("image"); l.end.error = "Could not read the attached image."; return } }

@@ -36,6 +36,9 @@ fn local_login(provider: wire.Provider) -> bool needs { std.sys.Env, std.sys.Fs 
 /// A token in the environment, for example for a gateway.
 fn has_claude_key() -> bool needs { std.sys.Env } { !(std.sys.Env.var("ANTHROPIC_AUTH_TOKEN") ?? "").is_empty() }
 
+/// The modes of each program. OpenCode has no reviewer of its own.
+fn modes_of(p: wire.Provider) -> Vec<wire.Mode> { if p == .OpenCode { [.Ask, .Edits, .Full] } else { [.Ask, .Edits, .Auto, .Full] } }
+
 /// Installed providers, with no model calls.
 pub fn offers() -> Vec<wire.Offer> needs { std.sys.Process, std.sys.Fs, std.sys.Env, std.sys.Clock } {
     let programs = ["claude", "codex", "agy", "opencode"]
@@ -55,7 +58,7 @@ pub fn offers() -> Vec<wire.Offer> needs { std.sys.Process, std.sys.Fs, std.sys.
     let result: Vec<wire.Offer> = []
     for i in 0..providers.len() {
         if std.sys.which(programs[i], .BinaryOnly).is_none() { continue }
-        let offer = wire.Offer { provider: providers[i].clone(), forks: true }
+        let offer = wire.Offer { provider: providers[i].clone(), forks: true, modes: modes_of(providers[i]) }
         if outputs.len() == commands.len() {
             offer.version = outputs[i].stdout.trim()
             let status = outputs[i + 4].stdout.trim()

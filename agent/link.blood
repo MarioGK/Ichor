@@ -179,6 +179,9 @@ priv fn take_order(crew: Crew, order: wire.Order) needs { Report, Outbox, std.sy
             if !crew.turns.tell(turn, .Steer { order: id.clone(), text: steer_text(crew.setup, id, text, images, files) }) { Report.say(.Answer { order: id, error: "This turn is over." }) }
         }
         .Stop { turn } => { let _ = crew.turns.tell(turn, .Stop) }
+        .Reply { turn, request, reply } => {
+            if !crew.turns.tell(turn, .Reply { order: id.clone(), request: request.clone(), reply: reply.clone() }) { Report.say(.Answer { order: id, error: "This turn is over." }) }
+        }
         .Ask { place, what } => {
             if what is .Copy { .. } { announce_copy(crew.setup, place) }
             queue_question(crew, id, .Ask { order: id.clone(), place: place.clone(), what: what.clone() })

@@ -85,6 +85,7 @@ pub fn World.page(w: World, q: Req) -> Option<Page> needs { std.sys.Clock } {
         "settings" if q.at(1) == "terminal" => .Some(w.terminal_settings(q))
         "settings" if q.at(1) == "files" => .Some(w.file_settings_page(q))
         "settings" if q.at(1) == "diffs" => .Some(w.diff_settings(q))
+        "settings" if q.at(1) == "reading" => .Some(w.reading_page(q))
         "settings" if q.at(1) == "keys" => .Some(w.shortcuts_page(q))
         "settings" if q.at(1) == "threads" => .Some(w.thread_settings(q))
         "settings" => w.settings_page(q)
@@ -181,6 +182,7 @@ pub fn World.draw(w: World, part: str) -> Option<Drawn> needs { std.sys.Clock } 
         "room" | "roomset" => w.draw_room_part(kind, id)
         "moving" => .Some(Drawn { topic: "thread:$id", html: w.draw_moving(id) })
         "team" => .Some(Drawn { topic: "team:$id", html: w.draw_team(id) })
+        "plan-saved" => w.draw_plan_saved(part)
         "head" | "queue" | "turns" | "turn" | "item" => w.draw_thread_part(kind, id)
         _ => w.draw_mission_part(kind, id)
     }

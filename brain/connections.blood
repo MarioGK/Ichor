@@ -668,6 +668,7 @@ pub fn World.tick_connections(mut w: World) needs { Change } {
 }
 
 pub fn World.connections_act(mut w: World, q: Req) -> Reply needs { Change } {
+    if w.allowances_act(q) is .Some(done) { return done }
     let id = q.at(2)
     if id == "add" || id == "paste" {
         let form = if id == "add" { "connection-add" } else { "connection-paste" }

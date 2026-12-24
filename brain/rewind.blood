@@ -196,6 +196,8 @@ pub fn World.fork_at(mut w: World, t: Thread, n: u64, draft: Option<Item>, same:
     let id = w.create_thread(NewThread {
         title: "${t.title} (fork)", workspace: t.workspace.clone(), bot: t.bot.clone(), agent: t.agent.clone(), project: t.project.clone(),
         parent: if t.agent.is_empty() { "" } else { t.parent.clone() }, provider: .Some(t.provider.clone()), model: t.model.clone(), effort: t.effort.clone(),
+        // A copy never gets more than its original.
+        mode: mode_key(w.mode_of(t)), plan: if w.plans(t) { "on" } else { "" },
     })
     let count: u64 = 0
     for old in w.items_to(t, n) {

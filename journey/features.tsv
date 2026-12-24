@@ -487,7 +487,7 @@ t3.appearance.thread-details-items	open	Choose what thread details show	List of 
 t3.appearance.time-format	open	12-hour or 24-hour clock	System default, 12-hour or 24-hour for every time shown.
 t3.appearance.word-wrap	open	Wrap long lines by default	Default on: code blocks, diffs and file previews wrap. Each block also has its own button.
 t3.approval.card	open	Approve or decline an action	Commands, file changes, reads and app access show in full with Approve, Always allow this session and Decline. Long text must be scrollable to its end.
-t3.approval.feedback	open	Decline with words	Typing a message while an approval waits declines it and sends the text as the reason. When the approval changed meanwhile, nothing is sent.
+t3.approval.feedback	proven	Decline with words	Typing a message while an approval waits declines it and sends the text as the reason. When the approval changed meanwhile, nothing is sent.
 t3.approval.subagent	open	Approve for a subagent in the parent	Requests of subagents show in the parent conversation with their name and a link.
 t3.attach.audio	open	Audio in messages	Sound files show a small player with waveform and length inside the message.
 t3.attach.download	open	Download or save an attachment	Each sent file and picture can be downloaded from its preview or menu.
@@ -1145,7 +1145,7 @@ t3.permissions.app-access	open	External app access of Codex	Codex asks for acces
 t3.permissions.approval-card	open	Approve or decline an action	The request stands in the composer with the command, file change, file read or permission, long text shortened with its end shown. Answers: once, for this session, always (when the provider offers it), decline, cancel. Typing a reply declines with that text (Claude).
 t3.permissions.ceiling	open	Helpers never exceed their parent	A delegate, a sent message or a new thread cannot have a wider mode than the thread that made it; the call is refused with a reason.
 t3.permissions.clarifying-questions	open	Questions of the provider's own tool	AskUserQuestion of Claude and request_user_input of Codex show as a panel: several questions, single or multiple choice, previews, own text, attachments. Codex can go on working while it asks.
-t3.permissions.default-mode	open	Default permission mode	Setting for new threads, with an override per project.
+t3.permissions.default-mode	proven	Default permission mode	Setting for new threads, with an override per project.
 t3.permissions.full-access-override	open	Say why Full access still asked	When Claude's own rule or a provider check asks in Full access, the card says which one.
 t3.permissions.modes	open	Permission mode per thread	Supervised asks for commands and edits, Auto-accept edits asks for the rest, Auto lets the provider's reviewer decide, Full access asks nothing (default). Chosen in the composer or with mod+shift+a. A mode that the provider lacks falls back to a stricter one, and the menu says so.
 t3.permissions.plan-mode	open	Plan mode	A switch in the composer: the agent only plans; the plan shows as a card with Implement (here or in a new thread), copy and save as a file. Subagents of a plan thread plan too.
@@ -1359,16 +1359,16 @@ t3.providers.steer-background	open	Steering moves work to the background	A messa
 t3.providers.task-list	open	Task list of the agent	Plan and todo steps of the provider show in the thread details with their state.
 t3.providers.update-all	open	Update everything with one button	The Update button in the menu updates providers and servers on all machines, shows what will change, progress per machine, failures to retry and how many threads pause.
 t3.providers.update-cli	open	Update a CLI from the page	Shows installed and newest version; Update now runs the right updater (own updater, npm, pnpm, Yarn, Bun, Volta, Homebrew, mise) with progress, or shows the command to copy when it cannot. Running chats keep the old one. Unsupported and broken versions are named.
-t3.question.collapse	open	Fold a question	The card folds to one line, so that the thread can be read first.
-t3.question.dismiss	open	Dismiss a question	A question can be closed without an answer; the agent is told and goes on.
+t3.question.collapse	proven	Fold a question	The card folds to one line, so that the thread can be read first.
+t3.question.dismiss	proven	Dismiss a question	A question can be closed without an answer; the agent is told and goes on.
 t3.question.files	open	Attach files to an answer	Files and pasted pictures go with an answer, up to 100 in one set, separate for each question and from the draft of the thread. The agent gets their paths.
 t3.question.free-text	open	Answer in your own words	The composer becomes the answer box, with 'Type your own answer, or leave this blank to use the selected option'. An earlier draft is set aside and comes back.
 t3.question.history	open	Answered questions stay in the thread	Question, all options, the choice and attached files stay as a card that opens.
-t3.question.multi-select	open	Choose several options	A question can allow several choices with check boxes, sent with Submit.
-t3.question.options	open	Answer a question with options	A card above the composer shows header, Markdown question and options with description. A click on a single choice answers and goes on after 200 ms. Keys 1 to 9, or Alt with them from the answer box, choose.
+t3.question.multi-select	proven	Choose several options	A question can allow several choices with check boxes, sent with Submit.
+t3.question.options	proven	Answer a question with options	A card above the composer shows header, Markdown question and options with description. A click on a single choice answers and goes on after 200 ms. Keys 1 to 9, or Alt with them from the answer box, choose.
 t3.question.preview	open	Preview under an option	An option can carry a Markdown preview such as a mock-up or code.
-t3.question.same-turn	open	The answer reaches the running turn	A question of the provider or tool blocks, and the answer returns to the running turn.
-t3.question.several	open	Several questions in one request	Questions are answered one after the other with 1/3, Previous and Next, and sent together. Drafts per question stay.
+t3.question.same-turn	proven	The answer reaches the running turn	A question of the provider or tool blocks, and the answer returns to the running turn.
+t3.question.several	proven	Several questions in one request	Questions are answered one after the other with 1/3, Previous and Next, and sent together. Drafts per question stay.
 t3.queue.delivery	proven	See whether a steer was read	The message shows 'Steer · waiting to be read', then 'Steered the active turn', or that it may not have arrived.
 t3.queue.edit-files	open	Edit the files of a waiting message	Edit opens text and attachments in the composer without losing the draft there; it can also move to the stash.
 t3.queue.force-stop	proven	Force stop	When the agent does not react to Stop, 'Force stop' ends its processes.

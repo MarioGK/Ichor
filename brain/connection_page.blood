@@ -48,6 +48,7 @@ priv fn World.connections_page(w: World, q: Req) -> Page needs { std.sys.Clock }
     settings_frame(mut h, "Tools")
     kit.say(mut h, "muted", "MCP servers give the models more tools. Every conversation on every server gets the ones that apply to it.")
     h.safe(w.draw_connections(q.workspace))
+    h.safe(w.draw_allowances(q.workspace, ""))
     kit.end(mut h)
     kit.end(mut h)
     kit.dialog(mut h, "add-connection", "Add MCP server")

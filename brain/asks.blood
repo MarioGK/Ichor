@@ -20,14 +20,23 @@ pub fn World.open_asks(w: World, thread: str) -> Vec<Ask> {
 
 /// The open questions of a workspace.
 pub fn World.asks_in(w: World, workspace: str) -> Vec<Ask> {
-    w.open_asks("").filter { a => match w.threads.find(a.thread) { .Some(t) => t.workspace == workspace, .None => workspace.is_empty() } }
+    w.open_asks("").filter { a => match w.threads.find(a.thread) { .Some(t) => t.workspace == workspace, .None => a.workspace == workspace } }
 }
 
 /// A thread with an open question needs a person, once nothing runs in it.
 pub fn World.show_asking(mut w: World, thread: str) needs { Change } {
     let .Some(t) = w.threads.rows.get_cloned(thread) else { return }
     let asking = !w.open_asks(thread).is_empty()
-    if !t.turn.is_empty() || (t.state == .Asking) == asking { return }
+    // A turn that waits for a person needs them right now. Any other question can wait for its end.
+    if !t.turn.is_empty() {
+        let waits = w.open_asks(thread).any({ a => a.turn == t.turn && (a.request.is_some() || !a.fields.is_empty()) })
+        if (t.state != .Running && t.state != .Asking) || (t.state == .Asking) == waits { return }
+        let _ = w.threads.edit(thread, { mut x => x.state = if waits { .Asking } else { .Running } })
+        w.touch("head:$thread")
+        w.touch("side")
+        return
+    }
+    if (t.state == .Asking) == asking { return }
     let _ = w.threads.edit(thread, { mut x => x.state = if asking { .Asking } else { .Idle } })
     w.touch("head:$thread")
     w.touch("side")
@@ -82,20 +91,34 @@ pub fn World.ask_secret(mut w: World, by: Caller, a: AskSecret) -> Result<str, s
 }
 
 /// One question as a card. `linked` adds a link to its thread, for the page with all questions.
-priv fn World.ask_card(w: World, mut h: http.HtmlBuf, a: Ask, linked: bool) {
-    kit.open(mut h, "section", [("class", "card ask-card"), ("id", "ask-${a.id}")])
+priv fn World.ask_card(w: World, mut h: http.HtmlBuf, a: Ask, linked: bool) needs { std.sys.Clock } {
+    kit.open(mut h, "section", [("class", "card ask-card"), ("id", "ask-${a.id}"), ("data-preserve-attr", "class")])
     kit.div(mut h, "line")
     kit.badge(mut h, .Ask, "Needs you")
     if linked {
         let title = match w.threads.find(a.thread) { .Some(t) => t.title.clone(), .None => "" }
         if !title.is_empty() { kit.elem(mut h, "a", [("class", "link grow"), ("href", "/t/${a.thread}"), ("data-c", "asks.thread")], title) }
     }
-    kit.elem(mut h, "span", [("class", "grow")], "")
-    kit.button(mut h, "asks.dismiss", "Dismiss", "x", .Icon, .Post("/asks/${a.id}/dismiss"))
+    if linked { w.draw_ask_place(mut h, a) }
+    kit.elem(mut h, "span", [("class", "grow folded-words")], short(one_line(a.question), 160))
+    kit.button(mut h, "asks.fold", "Fold or open", "down", .Icon, .Here("el.closest('section').classList.toggle('folded')"))
+    w.draw_claim(mut h, a)
+    let approval = match a.request { .Some(r) => r.kind != .Question, .None => !a.fields.is_empty() }
+    if !approval { kit.button(mut h, "asks.dismiss", "Dismiss", "x", .Icon, .Post("/asks/${a.id}/dismiss")) }
     kit.end(mut h)
     // In a room several bots can ask.
     if w.threads.find(a.thread) is .Some(t) { if !t.room.is_empty() { kit.say(mut h, "muted small", "${w.name_from(t.bot)} asks") } }
     if w.draw_offer(mut h, a) {
+        kit.close(mut h, "section")
+        return
+    }
+    if !a.fields.is_empty() {
+        w.draw_secret_request(mut h, a)
+        kit.close(mut h, "section")
+        return
+    }
+    if a.request is .Some(r) {
+        w.draw_request(mut h, a, r)
         kit.close(mut h, "section")
         return
     }
@@ -138,16 +161,12 @@ priv fn answer_form(mut h: http.HtmlBuf, url: str, name: str, kind: str, control
     kit.close(mut h, "form")
 }
 
-/// The open questions of one thread, above the composer. It also keeps the title of the browser tab right.
-pub fn World.draw_asks(w: World, thread: str) -> http.SafeHtml {
+/// The open questions of one thread, above the composer.
+pub fn World.draw_asks(w: World, thread: str) -> http.SafeHtml needs { std.sys.Clock } {
     let h = http.HtmlBuf.new()
     let asks = w.asks_here(thread)
     kit.open(mut h, "div", [("id", "asks"), ("class", "stack")])
-    let title = match w.threads.find(thread) { .Some(t) => t.title.clone(), .None => "" }
-    let tab = if asks.is_empty() { "$title · Noe" } else { "Needs you · $title · Noe" }
-    // A new id makes the browser run `data-init` again.
-    kit.open(mut h, "span", [("id", "tab-${asks.len()}"), ("hidden", ""), ("data-title", tab), ("data-init", "document.title = el.dataset.title")])
-    kit.close(mut h, "span")
+    w.request_seen(mut h, asks)
     for a in asks { w.ask_card(mut h, a, false) }
     // A person answers the questions of subagents here too, without looking for them.
     for x in w.team(thread) { for a in w.open_asks(x.id) { w.ask_card(mut h, a, true) } }
@@ -155,7 +174,7 @@ pub fn World.draw_asks(w: World, thread: str) -> http.SafeHtml {
     h.finish()
 }
 
-pub fn World.draw_asklist(w: World, workspace: str) -> http.SafeHtml {
+pub fn World.draw_asklist(w: World, workspace: str) -> http.SafeHtml needs { std.sys.Clock } {
     let h = http.HtmlBuf.new()
     let asks = w.asks_in(workspace)
     kit.open(mut h, "div", [("id", "asklist"), ("class", "stack")])
@@ -165,21 +184,27 @@ pub fn World.draw_asklist(w: World, workspace: str) -> http.SafeHtml {
     h.finish()
 }
 
-pub fn World.asks_page(w: World, q: Req) -> Page {
+pub fn World.asks_page(w: World, q: Req) -> Page needs { std.sys.Clock } {
     let h = http.HtmlBuf.new()
     bar(mut h, "Questions")
+    kit.button(mut h, "team-ask.open", "Ask the others", "users", .Ghost, .Show("ask-team"))
     kit.end(mut h)
     h.raw("<div class=\"scroll\"><div class=\"wrap\">")
     h.safe(w.draw_asklist(q.workspace))
     kit.end(mut h)
     kit.end(mut h)
+    ask_team_dialog(mut h)
     Page { title: "Questions", on: ["asks"], main: h.finish() }
 }
 
 pub fn World.asks_act(mut w: World, q: Req) -> Reply needs { Change } {
     let id = q.at(1)
+    if id == "new" { return w.ask_team(q) }
     let .Some(a) = w.asks.rows.get_cloned(id) else { return .Missing }
     if a.answered != 0 { return .Say("This question is already answered.") }
+    if w.claim_act(q, a) is .Some(done) { return done }
+    if !a.fields.is_empty() { return w.secret_request_act(q, a) }
+    if a.request.is_some() { return w.request_act(q, a) }
     if w.offer_act(q, a.clone()) is .Some(r) { return r }
     // A value for the vault must not end up in the conversation.
     if !a.secret.is_empty() && (q.at(2) == "answer" || q.at(2) == "pick") { return .Missing }
@@ -233,5 +258,6 @@ pub fn World.answer_for(mut w: World, move a: Ask, author: Author, user: str, te
     w.touch_asks(a.thread)
     // The question goes along: there may be several, and the card with it is gone now.
     if !a.thread.is_empty() { w.say(a.thread, author, user, "${quoted(a.question)}\n\n$text", []) }
+    w.team_answered(a, user)
     w.after_ask(a)
 }

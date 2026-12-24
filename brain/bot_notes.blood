@@ -48,7 +48,7 @@ pub fn World.keep_bots(mut w: World) needs { Change } {
 priv fn World.works_at_home(w: World, b: Bot) -> bool {
     let home = home_place(b)
     let found = false
-    w.threads.rows.for_each({ _, t => if t.state == .Running && w.place_of(t, t.branch) == home { found = true } })
+    w.threads.rows.for_each({ _, t => if (t.state == .Running || (t.state == .Asking && !t.turn.is_empty())) && w.place_of(t, t.branch) == home { found = true } })
     found
 }
 

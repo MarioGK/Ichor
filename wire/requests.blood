@@ -1,0 +1,126 @@
+/// What a running turn asks a person, and what the person answers. The turn waits meanwhile: the agent reports a
+/// `Said.Request`, and the answer comes back as `Do.Reply`.
+namespace wire
+
+/// What a turn may do without asking, from the strictest to the widest.
+@derive(Copy, std.Json, std.Eq, std.Show)
+pub enum Mode {
+    /// Commands and changes of files wait for a person.
+    Ask,
+    /// Changes of files are fine. Everything else waits.
+    Edits,
+    /// The provider itself looks at each action and asks about the risky ones.
+    Auto,
+    Full,
+}
+
+pub fn Mode.rank(m: Mode) -> u64 { match m { .Ask => 0, .Edits => 1, .Auto => 2, .Full => 3 } }
+
+@derive(Copy, std.Json, std.Eq, std.Show)
+pub enum RequestKind { Command, Edit, Read, Tool, App, Question }
+
+@derive(std.Json, std.Eq)
+pub struct Request {
+    /// Its name in this turn.
+    pub id: str,
+    pub kind: RequestKind,
+    /// The whole command, file or permission, so that a person sees all of what they allow.
+    pub detail: str = "",
+    /// Why the provider asks, in its words.
+    pub reason: str = "",
+    /// The helper that asks, when it is not the model of the thread itself.
+    pub by: str = "",
+    /// The item in the thread that started this helper, if there is one.
+    pub by_item: str = "",
+    /// Why this is asked although the thread has full permission: `rule` or `check`.
+    pub despite: str = "",
+    /// What "always" would allow, as `Turn.allowed` names it. Empty when it can only be allowed once.
+    pub rule: str = "",
+    pub questions: Vec<Query> = [],
+}
+
+/// One question of a request.
+@derive(std.Json, std.Eq)
+pub struct Query {
+    pub id: str,
+    pub header: str = "",
+    /// Markdown.
+    pub text: str = "",
+    pub options: Vec<Choice> = [],
+    /// Several options can be chosen.
+    pub many: bool = false,
+    /// An answer in own words is possible too.
+    pub own: bool = true,
+}
+
+@derive(std.Json, std.Eq)
+pub struct Choice {
+    pub label: str,
+    pub about: str = "",
+    /// Markdown, such as a mock-up or code.
+    pub preview: str = "",
+}
+
+@derive(std.Json, std.Eq)
+pub struct Reply {
+    /// Allowed, or the questions are answered.
+    pub yes: bool = false,
+    /// Ends the turn too.
+    pub cancel: bool = false,
+    /// From now on the same thing needs no answer in this turn.
+    pub keep: bool = false,
+    /// Why not, in the words of the person.
+    pub text: str = "",
+    pub answers: Vec<QueryAnswer> = [],
+}
+
+@derive(std.Json, std.Eq)
+pub struct QueryAnswer {
+    pub id: str,
+    pub picked: Vec<str> = [],
+    pub text: str = "",
+    /// Files beside the thread. The model gets their paths.
+    pub files: Vec<Attached> = [],
+}
+
+/// Files in all answers of one request.
+pub const ANSWER_FILES: u64 = 100
+
+/// The rule that allows a command from now on: its program and, for programs with commands of their own, the first word
+/// after it. Empty for a line in which a shell could start something else, because its first word says nothing about it.
+pub fn command_rule(command: str) -> str {
+    let line = command.trim()
+    if line.is_empty() || line.contains("\n") { return "" }
+    for sign in [";", "|", "&", "$$", "`", ">", "<", "(", "{", "\\"] { if line.contains(sign) { return "" } }
+    let words: Vec<str> = []
+    for x in line.split(" ") { if !x.is_empty() { words.push(x.clone()) } }
+    let first = words[0].clone()
+    // These start what comes after them.
+    for starter in ["sudo", "env", "sh", "bash", "zsh", "fish", "xargs", "nohup", "timeout", "time", "nice", "ssh", "eval", "exec", "command", "doas", "su"] { if first == starter || first.ends_with("/$starter") { return "" } }
+    if first.contains("=") || first.contains("\"") || first.contains("'") { return "" }
+    let deep = false
+    for name in ["git", "gh", "npm", "pnpm", "yarn", "bun", "cargo", "go", "docker", "kubectl", "blood", "pip", "uv", "mise", "systemctl"] { if first == name { deep = true } }
+    if deep && words.len() > 1 && !words[1].starts_with("-") { return "command:$first ${words[1]}" }
+    if deep { return "" }
+    "command:$first"
+}
+
+/// Whether one of these rules covers a request.
+pub fn is_allowed(rules: Vec<str>, rule: str) -> bool { !rule.is_empty() && rules.contains(rule) }
+
+/// A rule in words, to stand after "Always allow".
+pub fn rule_words(rule: str) -> str {
+    if rule == "edit" { return "changes of files" }
+    if rule.starts_with("command:") { return rule[8..rule.len()].clone() }
+    if rule.starts_with("tool:") { return rule[5..rule.len()].clone() }
+    rule.clone()
+}
+
+/// A step in the list that a model keeps. The item with the list has the tool `STEPS`, and the list is its input.
+@derive(std.Json, std.Eq)
+pub struct Step { pub text: str, pub state: StepState = StepState.Later }
+
+@derive(Copy, std.Json, std.Eq, std.Show)
+pub enum StepState { Later, Now, Done }
+
+pub const STEPS: str = "noe.steps"

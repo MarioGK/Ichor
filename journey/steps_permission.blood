@@ -1,7 +1,594 @@
 /// Permissions, questions and plans.
 namespace journey
 
+/// Limit for what a model has to do first.
+priv const ASK_MS: u64 = 90_000
+
 pub fn permission_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
     b.step("Open Noe")?
     b.enter(w)?
+    b.open("${w.origin}/fleet")?
+    // Without a sign-in the steps with a model are reported as missing, one by one.
+    let _ = try asked_long(mut b, "both servers offer Claude", "[...document.querySelectorAll('#fleet .offer')].filter(e => e.innerText.includes('Claude') && e.querySelector('.dot.good')).length === 2")
+    b.end_feature(.Ok(()))
+
+    b.feature("The usual permission")
+    let usual = try permission_defaults(mut b, w)
+    b.end_feature(move usual)
+
+    b.feature("Reading")
+    let reading = try permission_reading(mut b, w)
+    b.end_feature(move reading)
+
+    b.feature("Asking first")
+    let asking = try asking_steps(mut b, w)
+    b.end_feature(move asking)
+
+    b.feature("Declining, and allowing for good")
+    let rules = try permission_rules(mut b, w)
+    b.end_feature(move rules)
+
+    b.feature("The modes between")
+    let between = try permission_between(mut b, w)
+    b.end_feature(move between)
+
+    b.feature("Plans")
+    let plans = try permission_plans(mut b, w)
+    b.end_feature(move plans)
+
+    b.feature("Helpers of a thread")
+    let helpers = try permission_helpers(mut b, w)
+    b.end_feature(move helpers)
+
+    b.feature("Allowed for good, and the browser of agents")
+    let allowed = try permission_allowed(mut b, w)
+    b.end_feature(move allowed)
+
+    b.feature("Decisions of a team")
+    let team = try permission_team(mut b, w)
+    b.end_feature(move team)
+
+    b.feature("Keys in a message")
+    let pasted = try permission_pasted(mut b, w)
+    b.end_feature(move pasted)
+
+    b.feature("Files in an answer")
+    let answers = try permission_answers(mut b, w)
+    b.end_feature(move answers)
+
+    b.feature("Rules under full permission")
+    let rules_apply = try permission_rules_apply(mut b, w)
+    b.end_feature(move rules_apply)
+
+    b.feature("Steps of a model")
+    let listed = try permission_steps_list(mut b, w)
+    b.end_feature(move listed)
+
+    b.feature("Routines that plan")
+    let routine_plans = try permission_routine_plans(mut b, w)
+    b.end_feature(move routine_plans)
+
+    b.feature("Two people")
+    let claims = try permission_claims(mut b, mut w)
+    b.end_feature(move claims)
+
+    b.feature("Values for one use")
+    let values = try permission_values(mut b, w)
+    b.end_feature(move values)
+
+    b.feature("Questions of a running turn")
+    let questions = try running_questions(mut b, w)
+    b.end_feature(move questions)
+}
+
+priv fn asked_long(mut b: Browser, what: str, condition: str) needs { Drive } fails { Fault } {
+    let usual = b.patience_ms
+    b.patience_ms = ASK_MS
+    let done = try b.wait_for(what, condition)
+    b.patience_ms = usual
+    if done is .Err(f) { fail f.clone() }
+}
+
+/// A new thread of a person with the cheap model of Claude.
+priv fn begin(mut b: Browser, w: World, mode: str, text: str) needs { Drive } fails { Fault } {
+    let model = "claude/${w.model(.Claude)?}"
+    b.open("${w.origin}/?model=$model")?
+    if b.value("composer.model")? != model { b.choose("composer.model", model)? }
+    if b.value("composer.mode")? != mode { b.choose("composer.mode", mode)? }
+    b.fill("composer.text", text)?
+    b.click_for("composer.send", .Page("/t/th_"))?
+}
+
+priv fn asking_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    b.step("Full permission is the usual one, and a thread can ask first")?
+    let _ = w.model(.Claude)?
+    b.open(w.origin)?
+    if b.value("composer.mode")? != "full" { fail Fault.Wrong("A new thread does not begin with full permission") }
+    begin(mut b, w, "ask", "Use the Bash tool to run exactly this command: mkdir kept_folder\nAfter it ran, reply only with the word finished.")?
+
+    b.step("The command waits for a person, and the same turn goes on")?
+    asked_long(mut b, "the request", "document.querySelector('#asks .ask-detail')?.innerText.includes('mkdir kept_folder')")?
+    b.see("Needs you", "#head")?
+    b.look("approval")?
+    b.click_for("approval.allow", .Sends("/allow"))?
+    asked_long(mut b, "the answer", "[...document.querySelectorAll('.it')].some(e => /finished/i.test(e.innerText))")?
+    b.wait_for("one turn did all of it", "document.querySelectorAll('#turns .turn').length === 1")?
+}
+
+/// Takes the focus out of a field, so that keys belong to the page.
+priv fn no_focus(mut b: Browser) needs { Drive } fails { Fault } { b.wait_for("no field has the focus", "(document.activeElement.blur(), true)")? }
+
+priv fn step_shown(number: u64) -> str { "document.querySelector('form.questions .question:not([hidden]) legend').innerText.includes('$number/3')" }
+
+priv fn permission_defaults(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    b.step("Choose the permission of new threads, and another one for a project")?
+    b.open("${w.origin}/settings/threads")?
+    if b.value("thread-settings.mode")? != "" { fail Fault.Wrong("Something is chosen already") }
+    b.choose("thread-settings.mode", "ask")?
+    b.click_for("thread-settings.save", .Text("Settings saved."))?
+    b.open(w.origin)?
+    if b.value("composer.mode")? != "ask" { fail Fault.Wrong("A new thread does not get the permission from Settings") }
+    b.open("${w.origin}/p")?
+    b.fill("project.name", "Garden")?
+    b.fill("project.url", w.folder)?
+    b.click_for("project.save", .Page("/p/pr_"))?
+    let project = b.where()?
+    if b.value("composer.mode")? != "ask" { fail Fault.Wrong("A project does not begin with the permission from Settings") }
+    b.click_for("project.edit", .Text("Permission of new threads"))?
+    b.choose("project.mode", "edits")?
+    b.look("project-permission")?
+    b.click("project.save")?
+    b.open(project)?
+    if b.value("composer.mode")? != "edits" { fail Fault.Wrong("The project does not have its own permission") }
+    b.open("${w.origin}/settings/threads")?
+    b.choose("thread-settings.mode", "Full permission, the usual")?
+    b.click_for("thread-settings.save", .Text("Settings saved."))?
+    b.proves("t3.permissions.default-mode")
+}
+
+priv fn permission_between(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    b.step("Accept edits: a file is written, and a command still asks")?
+    begin(mut b, w, "edits", "First use the Write tool to create plum.txt with the text hi. Then use the Bash tool to run exactly this command: mkdir plum_folder\nAt the end reply only with the word finished.")?
+    asked_long(mut b, "only the command asks", "document.querySelector('#asks .ask-detail')?.innerText.includes('mkdir plum_folder')")?
+    b.wait_for("the file did not ask", "!document.querySelector('.asked')")?
+    b.click_for("approval.more", .Text("Decline and stop"))?
+    b.click_for("approval.stop", .Sends("/stop"))?
+    asked_long(mut b, "the turn ended", "!document.querySelector('[data-c=\"thread.stop\"]')")?
+
+    b.step("Automatic: the provider looks at the command, and nobody is asked")?
+    begin(mut b, w, "auto", "Use the Bash tool to run exactly this command: mkdir fig_folder\nAfter it ran, reply only with the word finished.")?
+    asked_long(mut b, "the model is done", model_says("/finished/i"))?
+    b.wait_for("nobody was asked", "!document.querySelector('.asked, #asks section')")?
+
+    b.step("The keys lead to the menu, and it says what a provider lacks")?
+    b.open(w.origin)?
+    b.press("Control+Shift+a")?
+    b.wait_for("the menu has the focus", "document.activeElement?.dataset.c === 'composer.mode'")?
+    b.press("Escape")?
+    b.choose("composer.model", "opencode/")?
+    b.wait_for("the menu names the stricter one", "[...document.querySelector('[name=mode]').options].some(e => e.textContent === 'Automatic (here: Accept edits)')")?
+    // The composer remembers a model that was chosen.
+    b.choose("composer.model", "claude/${w.model(.Claude)?}")?
+}
+
+priv fn running_questions(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    b.step("The model asks three questions at once")?
+    begin(mut b, w, "full", "Call the tool AskUserQuestion exactly once with three questions. First: header Color, question Which **color**?, options Red and Blue, one choice. Second: header Fruit, question Which fruits?, options Apple, Pear and Plum, multiSelect true. Third: header Size, question Which size?, options Small and Large, one choice. Give every option a short description. Then reply with one line that has the color, the fruits and the size.")?
+    asked_long(mut b, "the questions", "document.querySelector('form.questions .question:not([hidden])')")?
+    b.wait_for("header, Markdown and descriptions", "(e => e.querySelector('legend').innerText.includes('Color') && e.querySelector('strong')?.innerText === 'color' && [...e.querySelectorAll('.choice .muted')].length === 2)(document.querySelector('form.questions .question:not([hidden])'))")?
+    b.look("questions-of-a-turn")?
+
+    b.step("Fold it and open it again")?
+    b.click("asks.fold")?
+    b.wait_for("one line is left", "document.querySelector('.ask-card').getBoundingClientRect().height < 80 && !document.querySelector('form.questions').getClientRects().length")?
+    b.look("question-folded")?
+    b.click("asks.fold")?
+    b.wait_for("the questions are back", "document.querySelector('form.questions').getClientRects().length")?
+    b.proves("t3.question.collapse")
+
+    b.step("Answer with clicks, with numbers and with own words, and go back in between")?
+    b.pick("question.pick", "Red", .Text("2/3"))?
+    b.click("question.back")?
+    b.wait_for("the first one, with its answer", "${step_shown(1)} && document.querySelector('[data-c=\"question.pick\"]:checked').value === '0'")?
+    no_focus(mut b)?
+    b.press("2")?
+    b.wait_for("a number answers and goes on", step_shown(2))?
+    b.click("question.back")?
+    b.wait_for("the number chose Blue", "document.querySelector('[data-c=\"question.pick\"]:checked').value === '1'")?
+    b.wait_for("the field for an own answer has the focus", "(document.querySelector('form.questions .question:not([hidden]) textarea').focus(), true)")?
+    b.press("Alt+2")?
+    b.wait_for("Alt and a number from the field", step_shown(2))?
+    b.pick("question.check", "Apple", .Any)?
+    b.pick("question.check", "Plum", .Any)?
+    b.click("question.next")?
+    b.wait_for("the last one", step_shown(3))?
+    b.fill("question.text", "Medium")?
+    b.click("question.back")?
+    b.wait_for("both boxes are still chosen", "${step_shown(2)} && document.querySelectorAll('[data-c=\"question.check\"]:checked').length === 2")?
+    b.click("question.next")?
+    if b.value("question.text")? != "Medium" { fail Fault.Wrong("The draft of the third answer is gone") }
+    b.click_for("question.send", .Sends("/answers"))?
+    asked_long(mut b, "the model has the answers", "[...document.querySelectorAll('.it')].some(e => ['Blue', 'Apple', 'Plum', 'Medium'].every(x => e.innerText.includes(x)) && !e.innerText.includes('Red'))")?
+    b.wait_for("one turn did all of it", "document.querySelectorAll('#turns .turn').length === 1")?
+    b.pick("asked.open", "color", .Text("Pear"))?
+    b.look("question-answered")?
+    for id in ["options", "multi-select", "several", "same-turn"] { b.proves("t3.question.$id") }
+
+    b.step("Close a question, and the model goes on without an answer")?
+    b.fill("composer.text", "Call AskUserQuestion once with one question: header Tea, question Which tea?, options Green and Black. When the person closes it without an answer, reply only with the word skipped.")?
+    b.click_for("composer.send", .Sends("/say"))?
+    asked_long(mut b, "the question", "document.querySelector('form.questions')")?
+    b.click_for("asks.dismiss", .Sends("/dismiss"))?
+    asked_long(mut b, "the model knows it", model_says("/skipped/i"))?
+    b.proves("t3.question.dismiss")
+}
+
+/// Words of the model in the thread, as a condition.
+priv fn model_says(pattern: str) -> str { "[...document.querySelectorAll('.it')].some(e => $pattern.test(e.innerText))" }
+
+priv fn permission_rules(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    b.step("A message says no and tells the model why")?
+    begin(mut b, w, "ask", "Use the Write tool to create the file apple.txt with the text hi. When it is declined, do what the person says instead. At the end reply only with the name of the file that exists.")?
+    asked_long(mut b, "the request", "document.querySelector('#asks .ask-detail')?.innerText.includes('apple.txt')")?
+    b.fill("composer.text", "Use the name kiwi.txt instead.")?
+    b.click_for("composer.send", .Sends("/say"))?
+    asked_long(mut b, "the next request has the other name", "document.querySelector('#asks .ask-detail')?.innerText.includes('kiwi.txt')")?
+
+    b.step("Allow changes of files in this thread for good")?
+    b.click_for("approval.more", .Text("Always allow changes of files in this thread"))?
+    b.look("approval-menu")?
+    b.click_for("approval.thread", .Sends("/thread"))?
+    asked_long(mut b, "the model is done", model_says("/kiwi/i"))?
+    b.gone("Stop", "#head")?
+    b.fill("composer.text", "Now use the Write tool to create pear.txt with the text hi. Then reply only with the word finished.")?
+    b.click_for("composer.send", .Sends("/say"))?
+    asked_long(mut b, "it did that without asking", model_says("/finished/i"))?
+    b.wait_for("nobody was asked", "!document.querySelector('#asks section')")?
+    b.pick("asked.open", "apple.txt", .Text("Declined: Use the name kiwi.txt instead."))?
+
+    b.step("An answer to a request that is gone is not sent")?
+    b.fill("composer.text", "Use the Bash tool to run exactly this command: mkdir late_folder\nAfter it ran, reply only with the word ready.")?
+    b.click_for("composer.send", .Sends("/say"))?
+    asked_long(mut b, "the request", "document.querySelector('#asks .ask-detail')?.innerText.includes('late_folder')")?
+    b.fill("composer.text", "No, leave it.")?
+    // Another window approves, and this one sends before it hears of that.
+    b.wait_for("both happen", "(window.late ??= (() => { const r = new XMLHttpRequest(); r.open('POST', '/asks/' + document.querySelector('[name=request]').value + '/allow', false); r.send(); document.querySelector('#composer').requestSubmit(); return r.status < 400 })())")?
+    b.see("What the model asks has changed. Nothing was sent.")?
+    if b.value("composer.text")? != "No, leave it." { fail Fault.Wrong("The words are gone, although nothing was sent") }
+    asked_long(mut b, "the command ran", model_says("/ready/i"))?
+    b.wait_for("the words are not in the thread", "!document.querySelector('#turns').innerText.includes('No, leave it.')")?
+    b.fill("composer.text", "")?
+    b.proves("t3.approval.feedback")
+}
+
+priv fn permission_plans(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    b.step("A thread plans and changes nothing")?
+    let model = "claude/${w.model(.Claude)?}"
+    b.open("${w.origin}/?model=$model")?
+    if b.value("composer.model")? != model { b.choose("composer.model", model)? }
+    b.wait_for("a new thread does not begin with a plan", "!document.querySelector('[name=plan]').checked")?
+    b.click("composer.plan")?
+    b.fill("composer.text", "Plan how to add the file leaf.txt with the text hi to this empty folder. Look at nothing first. The plan has the heading Add a leaf and two short steps. Present it with ExitPlanMode.")?
+    b.click_for("composer.send", .Page("/t/th_"))?
+    asked_long(mut b, "the plan", "document.querySelector('.plan-card h3')?.innerText.includes('leaf')")?
+    b.gone("Stop", "#head")?
+    b.look("plan")?
+
+    b.step("Copy, download and save the plan")?
+    b.click_for("plan.menu", .Text("Save in the folder"))?
+    b.look("plan-menu")?
+    b.wait_for("what is copied and downloaded can be read", "(window.took ??= (() => { const t = { copied: '', name: '', text: '' }; navigator.clipboard.writeText = async x => { t.copied = x }; const made = URL.createObjectURL; URL.createObjectURL = blob => { blob.text().then(x => { t.text = x }); return made.call(URL, blob) }; const press = HTMLAnchorElement.prototype.click; HTMLAnchorElement.prototype.click = function () { if (this.download) t.name = this.download; return press.call(this) }; return t })(), true)")?
+    b.click_for("plan.copy", .Text("The plan is copied."))?
+    b.wait_for("the whole plan is copied", "/^#+ .*leaf/i.test(took.copied) && took.copied.includes('leaf.txt')")?
+    b.click_for("plan.menu", .Text("Save in the folder"))?
+    b.click_for("plan.download", .Text("The plan is downloaded as"))?
+    b.wait_for("the file has the title as its name, and the whole plan", "/^[a-z0-9-]*leaf[a-z0-9-]*\\.md$/.test(took.name) && took.text === took.copied")?
+    b.click_for("plan.menu", .Text("Save in the folder"))?
+    b.click_for("plan.save", .Text("File in the folder of this thread"))?
+    b.look("plan-save")?
+    b.fill("plan-save.path", "../out.md")?
+    b.click_for("plan-save.save", .Text("Write a path inside of the folder"))?
+    b.fill("plan-save.path", "notes/leaf-plan.md")?
+    b.click_for("plan-save.save", .Text("Saved as notes/leaf-plan.md"))?
+    b.wait_for("the dialog closed", "!document.querySelector(':popover-open')")?
+
+    b.step("Let it begin")?
+    b.click_for("plan.build", .Sends("/build"))?
+    b.wait_for("the thread does not plan any more", "document.querySelectorAll('#turns .turn').length === 2")?
+    asked_long(mut b, "the file is there", "document.querySelector('.made')?.innerText.includes('leaf.txt')")?
+    let here = b.where()?
+    b.open("$here?panel=files&mode=view&path=notes/leaf-plan.md")?
+    b.see("leaf.txt", "#panel")?
+    b.proves("t3.plan.export")
+    close_panel(mut b)?
+
+    b.step("A long plan is folded, and a new thread carries it out")?
+    b.open(w.origin)?
+    b.open("${w.origin}/?model=$model")?
+    if b.value("composer.model")? != model { b.choose("composer.model", model)? }
+    b.wait_for("a new thread does not begin with a plan", "!document.querySelector('[name=plan]').checked")?
+    b.click("composer.plan")?
+    b.fill("composer.text", "Present a plan with ExitPlanMode. Look at nothing first. Its heading is Count far. It is a numbered list of exactly 24 short steps, one line for each: Write the number 1, Write the number 2, and so on until Write the number 24.")?
+    b.click_for("composer.send", .Page("/t/th_"))?
+    asked_long(mut b, "the plan", "document.querySelector('.plan-card h3')?.innerText.includes('Count far')")?
+    b.wait_for("only its first lines", "document.querySelector('.plan-first').innerText.includes('number 5') && !document.querySelector('.plan-card').innerText.includes('number 20')")?
+    b.gone("Stop", "#head")?
+    b.look("plan-long")?
+    b.click_for("plan.expand", .Text("number 24"))?
+    b.proves("t3.plan.card")
+    let first = b.where()?
+    b.click_for("plan.build-new", .Page("/t/th_"))?
+    b.see("Implement this plan.", "#turns")?
+    b.wait_for("another thread that does not plan", "location.href !== '$first' && !document.querySelector('[name=plan]').checked")?
+    b.click("thread.stop")?
+}
+
+/// A repository with one commit, and a project for it. Returns the page of the project.
+priv fn permission_project(mut b: Browser, w: World, name: str) -> str needs { Drive } fails { Fault } {
+    let folder = "${w.folder}/repo-$name"
+    make_folder(folder)?
+    std.sys.write_text("$folder/README.md", "# $name\n") catch { e => fail Fault.Wrong("cannot write the repository $name: $e") }
+    modelx_git(w, folder, ["init", "-q", "-b", "main"])?
+    modelx_git(w, folder, ["add", "README.md"])?
+    modelx_git(w, folder, ["commit", "-qm", "Begin"])?
+    b.open("${w.origin}/p")?
+    b.fill("project.name", name)?
+    b.fill("project.url", folder)?
+    b.click_for("project.save", .Page("/p/pr_"))?
+    b.where()?
+}
+
+priv fn heard(text: str) -> str { "[...document.querySelectorAll('#heard p')].some(e => e.innerText.includes('$text') || e.textContent.includes('$text'))" }
+
+priv fn chat_is(width: str) -> str { "Math.round(document.querySelector('#turns').getBoundingClientRect().width) === $width" }
+
+priv fn permission_reading(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    b.step("A screen reader hears the status, and nothing else, as long as nobody wants more")?
+    let model = "claude/${w.model(.Claude)?}"
+    let project = permission_project(mut b, w, "Orchard")?
+    let order = "First write this sentence as a message: The first half is ready. Then use the Bash tool to run exactly this command: echo halfway\nAfter it ran, reply only with the word finished."
+    b.open(project)?
+    b.choose("composer.model", model)?
+    b.choose("composer.mode", "ask")?
+    b.fill("composer.text", "$order My address is anna@example.com and the server is 10.20.30.40.")?
+    b.click_for("composer.send", .Page("/t/th_"))?
+    let thread = b.where()?
+    asked_long(mut b, "the start and the request are heard", "${heard("Working")} && ${heard("Needs approval")}")?
+    b.wait_for("the title has no status", "document.title === document.querySelector('#head h1').innerText + ' · Noe'")?
+    b.click_for("approval.allow", .Sends("/allow"))?
+    asked_long(mut b, "the end is heard", heard("Done"))?
+    b.wait_for("no message was read", "!${heard("first half")} && !${heard("finished")} && !${heard("halfway")}")?
+
+    b.step("Each message has its author as a heading")?
+    b.wait_for("a person and the model", "(all => all.length > 2 && all[0].closest('.mine') && all.some(e => e.textContent === 'Claude') && [...document.querySelectorAll('.mine, .it:has(> .md)')].every(e => e.querySelector(':scope > h3')))([...document.querySelectorAll('#turns article > h3.only-heard')])")?
+    b.proves("t3.access.headings")
+
+    b.step("Choose what is heard, the title, the width and the letters")?
+    b.open("${w.origin}/settings")?
+    b.click_for("settings.reading", .Page("/settings/reading"))?
+    b.look("reading")?
+    b.choose("reading.announce", "all")?
+    b.click("reading.title")?
+    b.choose("reading.width", "wide")?
+    b.fill("reading.font", "Georgia")?
+    b.fill("reading.size", "19")?
+    b.press("Tab")?
+    b.wait_for("this browser keeps it", "JSON.parse(localStorage.getItem('noe.reading')).size === '19'")?
+
+    b.step("Everything is heard, and the title has the status, the thread and the project")?
+    b.open(thread)?
+    b.wait_for("only the composer has other letters", "(s => s.fontFamily.includes('Georgia') && s.fontSize === '19px')(getComputedStyle(document.querySelector('#composer [name=text]'))) && !getComputedStyle(document.querySelector('#turns')).fontFamily.includes('Georgia')")?
+    b.proves("t3.access.prompt-font")
+    b.fill("composer.text", "Do the same again, with echo again instead of echo halfway.")?
+    b.click_for("composer.send", .Sends("/say"))?
+    asked_long(mut b, "the title while it works", "/^Working · .+ · Orchard · Noe$/.test(document.title)")?
+    asked_long(mut b, "the title while it asks", "/^Needs approval · .+ · Orchard · Noe$/.test(document.title)")?
+    b.wait_for("the message and the step are heard", "${heard("The first half is ready")} && ${heard("echo again")}")?
+    b.click_for("approval.allow", .Sends("/allow"))?
+    asked_long(mut b, "the end is heard", heard("Done"))?
+    b.wait_for("the last answer is not read, and the status leaves the title", "!${heard("finished")} && /^(?!Working|Needs).+ · Orchard · Noe$/.test(document.title)")?
+    b.proves("t3.access.announce")
+    b.fill("composer.text", "Call AskUserQuestion once: header Tea, question Which tea?, options Green and Black.")?
+    b.click_for("composer.send", .Sends("/say"))?
+    asked_long(mut b, "the title while it has a question", "document.title.startsWith('Needs your input · ')")?
+    b.click_for("thread.stop", .Sends("/stop"))?
+    b.proves("t3.access.window-title")
+
+    b.step("The chat is comfortable, wide or full")?
+    b.size(1900, 900)?
+    b.wait_for("wide", chat_is("1120"))?
+    b.open("${w.origin}/settings/reading")?
+    b.choose("reading.width", "full")?
+    b.open(thread)?
+    b.wait_for("full", "document.querySelector('#turns').getBoundingClientRect().width > 1400")?
+    b.look("chat-full")?
+    b.open("${w.origin}/settings/reading")?
+    b.choose("reading.width", "Comfortable")?
+    b.size(1900, 900)?
+    b.open(thread)?
+    b.wait_for("comfortable", chat_is("800"))?
+    b.size(1280, 800)?
+    b.proves("t3.access.chat-width")
+
+    b.step("Private details are blurred, and stay what they are")?
+    let hidden = "[...(CSS.highlights.get('private') ?? [])].map(r => r.toString())"
+    b.wait_for("nothing is hidden before", "$hidden.length === 0")?
+    b.open("${w.origin}/settings/reading")?
+    b.click("reading.broadcast")?
+    b.open(thread)?
+    b.fill("composer.text", "sk-ant-api03-abcdefghijklmnopqrstuvwx")?
+    b.wait_for("address, server and key are hidden", "['anna@example.com', '10.20.30.40', 'sk-ant-api03-abcdefghijklmnopqrstuvwx'].every(x => $hidden.some(y => y.includes(x)))")?
+    b.wait_for("the text itself is the same", "document.querySelector('.mine').innerText.includes('anna@example.com') && document.querySelector('#composer [name=text]').value.startsWith('sk-ant')")?
+    let _ = b.shot("broadcast")?
+    b.proves("t3.access.broadcast")
+    b.fill("composer.text", "")?
+    b.open("${w.origin}/settings/reading")?
+    b.click("reading.broadcast")?
+    b.click("reading.title")?
+    b.choose("reading.announce", "Only the status")?
+    b.fill("reading.font", "")?
+    b.fill("reading.size", "")?
+    b.press("Tab")?
+}
+
+/// Nobody may ever read this one.
+priv const ONCE: str = "quiet-otter-river-81z"
+
+priv fn permission_values(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    b.step("One request waits only a minute")?
+    begin(mut b, w, "full", "Call the tool request_secret of the server noe with the label Door code, the reason To open the door, and minutes 1. When it answers without a value, reply only with the word locked.")?
+    asked_long(mut b, "the card", "document.querySelector('#asks')?.innerText.includes('It waits one minute.')")?
+    let short_one = b.where()?
+
+    b.step("The model asks for three values in one card")?
+    begin(mut b, w, "full", "Call the tool request_secret of the server noe with the label Login of the test server, the reason To sign in there, the url https://example.com/login, minutes 90, and as fields a list of exactly these three texts: \"email|Email address|visible\", \"password|Password\", \"code|Code|hidden|optional\".\nIt answers with a path for each value. Then use the Bash tool one single time with this command, where P is the path of the password and E is the path of the email: cat P | sha256sum; cat E; echo; sleep 1; cat P\nThen reply only with the word entered.")?
+    asked_long(mut b, "the card", "document.querySelector('[data-c=\"give.save\"]')")?
+    b.wait_for("label, reason, link, fields and the longest time", "(t => ['Login of the test server', 'To sign in there', 'https://example.com/login', 'Email address', 'Code (optional)', 'It waits 60 minutes.'].every(x => t.includes(x)))(document.querySelector('#asks').innerText) && document.querySelector('[data-c=\"give.link\"]').href === 'https://example.com/login'")?
+    b.look("secret-request")?
+    b.fill("give.text", "anna@example.com")?
+    b.click_for("give.save", .Text("Password is missing."))?
+    b.fill("give.value", ONCE)?
+    b.wait_for("the value is hidden", "document.querySelector('[data-c=\"give.value\"]').type === 'password'")?
+    b.click("give.show")?
+    b.wait_for("the value is shown", "document.querySelector('[data-c=\"give.value\"]').type === 'text'")?
+    b.click_for("give.save", .Sends("/give"))?
+    asked_long(mut b, "the command got the right value, in the same turn", "document.querySelector('#turns').textContent.includes('${brain.sha256(ONCE)}') && document.querySelectorAll('#turns .turn').length === 1")?
+    b.wait_for("the visible one too, and the path is gone at the second reading", "(t => t.includes('anna@example.com') && /No such file/i.test(t))(document.querySelector('#turns').textContent)")?
+    asked_long(mut b, "the model is done", model_says("/entered/i"))?
+    if b.read("document.documentElement.outerHTML")?.contains(ONCE) { fail Fault.Wrong("The page shows the value") }
+    let places = w.places_with(ONCE)?
+    if places.len() > 0 { fail Fault.Wrong("The value can be read in ${std.text.join(places, ", ")}") }
+    b.proves("t3.secret.request-fields")
+
+    b.step("Decline one, and the model hears it")?
+    b.fill("composer.text", "Call request_secret once more, with the label Second code and the reason To go on. When the person declines, reply only with the word stopped.")?
+    b.click_for("composer.send", .Sends("/say"))?
+    asked_long(mut b, "the card", "document.querySelector('[data-c=\"give.decline\"]')")?
+    b.click("give.reference")?
+    b.fill("give.from", "somewhere else")?
+    b.click_for("give.save", .Text("A reference looks like op://vault/item/field."))?
+    b.click_for("give.decline", .Sends("/decline"))?
+    asked_long(mut b, "the model knows it", model_says("/stopped/i"))?
+
+    b.step("The minute is over, and the model goes on")?
+    b.open(short_one)?
+    asked_long(mut b, "the model knows it", model_says("/locked/i"))?
+    b.wait_for("the card is gone", "!document.querySelector('#asks section')")?
+    b.proves("t3.secret.request-card")
+}
+
+priv fn permission_helpers(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    b.step("A helper asks in the thread that started it, with its name")?
+    begin(mut b, w, "ask", "Use the Agent tool once, not in the background, with the subagent_type general-purpose and the description Folder maker. Give it exactly this task: run the command mkdir helper_folder with the Bash tool, then reply done. Then reply only with the word finished.")?
+    // Starting a helper is a tool of Claude Code that does not ask.
+    asked_long(mut b, "the request of the helper", "(t => t.includes('Folder maker') && t.includes('mkdir helper_folder'))(document.querySelector('#asks')?.innerText ?? '')")?
+    b.look("approval-of-a-helper")?
+    b.click("approval.helper")?
+    b.wait_for("the link leads to its work", "document.querySelector(location.hash)?.innerText.includes('mkdir helper_folder')")?
+    b.click_for("approval.allow", .Sends("/allow"))?
+    asked_long(mut b, "the model is done", model_says("/finished/i"))?
+    b.proves("t3.approval.subagent")
+    b.proves("t3.permissions.subagent-approvals")
+
+    b.step("Decline without words")?
+    b.fill("composer.text", "Use the Bash tool to run exactly this command: mkdir other_folder\nWhen it is declined, reply only with the word understood.")?
+    b.click_for("composer.send", .Sends("/say"))?
+    asked_long(mut b, "the request", "document.querySelector('#asks .ask-detail')?.innerText.includes('other_folder')")?
+    b.click_for("approval.decline", .Sends("/decline"))?
+    asked_long(mut b, "the model knows it", model_says("/understood/i"))?
+    b.proves("old.decisions.approve")
+}
+
+priv fn permission_allowed(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    let model = "claude/${w.model(.Claude)?}"
+    let order = "Call the tool show_page of the server noe with the title Tree and the html <p>A tree</p>. Then reply only with the word finished."
+
+    b.step("Allow a tool of Noe for good in a project")?
+    let project = permission_project(mut b, w, "Meadow")?
+    b.open(project)?
+    if b.value("composer.model")? != model { b.choose("composer.model", model)? }
+    b.choose("composer.mode", "ask")?
+    b.fill("composer.text", order)?
+    b.click_for("composer.send", .Page("/t/th_"))?
+    asked_long(mut b, "the tool asks", "document.querySelector('#asks .ask-detail')?.innerText.includes('show_page')")?
+    b.click_for("approval.more", .Text("in this project"))?
+    b.click_for("approval.project", .Sends("/project"))?
+    asked_long(mut b, "the model is done", model_says("/finished/i"))?
+
+    b.step("A new thread of the project does not ask any more")?
+    b.open(project)?
+    if b.value("composer.model")? != model { b.choose("composer.model", model)? }
+    b.choose("composer.mode", "ask")?
+    b.fill("composer.text", order)?
+    b.click_for("composer.send", .Page("/t/th_"))?
+    asked_long(mut b, "the model is done", model_says("/finished/i"))?
+    b.wait_for("nobody was asked", "!document.querySelector('.asked, #asks section')")?
+
+    b.step("Settings lists it, with a filter, and takes it back")?
+    b.open("${w.origin}/settings/tools")?
+    b.see("show_page", "#allowances")?
+    b.look("allowances")?
+    b.choose("allowed.filter", "Claude")?
+    b.see("Reset these", "#allowances")?
+    b.see("show_page", "#allowances")?
+    b.click_for("allowed.revoke", .Text("Nothing yet."))?
+    b.open(project)?
+    if b.value("composer.model")? != model { b.choose("composer.model", model)? }
+    b.choose("composer.mode", "ask")?
+    b.fill("composer.text", order)?
+    b.click_for("composer.send", .Page("/t/th_"))?
+    asked_long(mut b, "it asks again", "document.querySelector('#asks .ask-detail')?.innerText.includes('show_page')")?
+    b.click_for("approval.more", .Text("in this project"))?
+    b.click_for("approval.project", .Sends("/project"))?
+    asked_long(mut b, "the model is done", model_says("/finished/i"))?
+    b.open("${w.origin}/settings/tools")?
+    b.click_for("allowed.reset", .Text("Nothing yet."))?
+    b.proves("t3.permissions.remember-tools")
+
+    b.step("Without the browser a model has no tools for it")?
+    let look = "Call the tool browser_open of the server noe with the url about:blank. When you have no tool with that name, reply only with the words no browser here."
+    b.pick("browser-for.project", "Meadow", .Text("Switch on"))?
+    begin_in(mut b, project, model, look)?
+    asked_long(mut b, "the tool is not there", model_says("/no browser here/i"))?
+    b.open("${w.origin}/settings/tools")?
+    b.pick("browser-for.project", "Meadow", .Gone("Switch on"))?
+    b.pick("browser-for.host", "Work server", .Text("Switch on"))?
+    begin_in(mut b, project, model, look)?
+    asked_long(mut b, "nor on this server", model_says("/no browser here/i"))?
+    b.open("${w.origin}/settings/tools")?
+    b.pick("browser-for.host", "Work server", .Gone("Switch on"))?
+    begin_in(mut b, project, model, look)?
+    asked_long(mut b, "with it the tool is there", "document.querySelector('#turns').textContent.includes('browser_open') && [...document.querySelectorAll('.it .step')].some(e => e.textContent.includes('browser_open'))")?
+    b.proves("t3.permissions.agent-browser-switch")
+}
+
+/// A message in a new thread of a project, with full permission.
+priv fn begin_in(mut b: Browser, project: str, model: str, text: str) needs { Drive } fails { Fault } {
+    b.open(project)?
+    if b.value("composer.model")? != model { b.choose("composer.model", model)? }
+    if b.value("composer.mode")? != "full" { b.choose("composer.mode", "full")? }
+    b.fill("composer.text", text)?
+    b.click_for("composer.send", .Page("/t/th_"))?
+}
+
+priv fn permission_team(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    b.step("Ask the others something, and somebody answers")?
+    b.open("${w.origin}/asks")?
+    b.click_for("team-ask.open", .Text("What do you want to know?"))?
+    b.look("ask-the-others")?
+    b.fill("team-ask.question", "Which day is good for the harvest?")?
+    b.fill("team-ask.options", "Monday, Friday")?
+    b.click_for("team-ask.save", .Page("/asks"))?
+    b.see("Which day is good for the harvest?", "#asklist")?
+    b.look("questions-of-all")?
+    let id = b.read("document.querySelector('#asklist section').id.slice(4)")?
+    b.pick("asks.option", "Friday", .Gone("Which day is good for the harvest?"))?
+    b.open("${w.origin}/activity")?
+    b.see("Friday")?
+    b.proves("old.decisions.create")
+
+    b.step("An old page cannot answer it again")?
+    let said = b.read("(r => { r.open('POST', '/asks/$id/pick/0', false); r.setRequestHeader('X-Noe-Workspace', document.body.dataset.workspace); r.send(); return r.responseText })(new XMLHttpRequest())")?
+    if !said.contains("This question is already answered.") { fail Fault.Wrong("The second answer was not refused: $said") }
+    b.proves("old.decisions.revision")
 }

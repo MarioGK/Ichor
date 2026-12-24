@@ -257,7 +257,7 @@ priv fn World.run_routine(mut w: World, id: str, why: str, more: str) -> str nee
         }
     }
     let thread = if r.same_thread && w.threads.has(r.thread) { r.thread.clone() } else {
-        let n = NewThread { title: r.name.clone(), workspace: r.workspace.clone(), bot: r.bot.clone(), agent: r.agent.clone(), project: r.project.clone() }
+        let n = NewThread { title: r.name.clone(), workspace: r.workspace.clone(), bot: r.bot.clone(), agent: r.agent.clone(), project: r.project.clone(), plan: if r.plan { "on" } else { "" } }
         if split_model(r.model) is .Some(m) {
             n.provider = .Some(m.0.clone())
             n.model = m.1.clone()
@@ -582,6 +582,7 @@ pub fn World.routine_form(w: World, id: str, workspace: str) -> Option<Page> nee
     kit.input(mut h, "routines", kit.Field { name: "same", label: "Same conversation each time", value: if r.same_thread { "on" } else { "" }, kind: "switch", hint: "Off starts a new conversation for each run." })
     kit.input(mut h, "routines", kit.Field { name: "check", label: "Look first whether there is work", value: r.check.clone(), hint: "A command that a worker runs before each run. When it prints nothing, no model starts." })
     kit.input(mut h, "routines", kit.Field { name: "quiet", label: "Quiet", value: if r.quiet { "on" } else { "" }, kind: "switch", hint: "Sends no message when nothing changed." })
+    kit.input(mut h, "routines", kit.Field { name: "plan", label: "Only plan", value: if r.plan { "on" } else { "" }, kind: "switch", hint: "Changes nothing and leaves a plan that you can let begin. A bot itself always acts." })
     kit.open(mut h, "label", [("class", "field")])
     kit.elem(mut h, "span", [("class", "label")], "Where the result goes")
     let goals: Vec<(str, str)> = [("", "Only its own conversation")]
@@ -664,6 +665,7 @@ priv fn World.save_routine(mut w: World, q: Req, move r: Routine) -> Reply needs
     r.model = model
     r.check = q.field("check").trim()
     r.quiet = q.field("quiet") == "on"
+    r.plan = q.field("plan") == "on"
     let goal = q.field("result")
     if goal != r.result && !goal.is_empty() && !(goal.starts_with("bot:") && w.bots.has(goal[4..goal.len()].clone())) { return wrong_routine("There is no bot like that.") }
     r.result = goal

@@ -127,6 +127,8 @@ pub struct World {
     /// Forms with a key in them that wait for a person, and keys from files by the question about them, only in memory.
     pub held_forms: Map<str, HeldForm> = Map.new(),
     pub found_keys: Map<str, str> = Map.new(),
+    /// Values for one use that the turn has not taken yet, by the question. See `secret_request.blood`.
+    pub given: Map<str, Vec<wire.Pair>> = Map.new(),
     /// A server with less free disk space, in bytes, takes no new work.
     pub least_disk: u64 = LEAST_DISK,
     /// False while TerraScale cannot be reached.

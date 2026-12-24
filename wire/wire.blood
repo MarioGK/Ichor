@@ -22,6 +22,8 @@ pub enum Do {
     Stop { turn: str },
     /// Ends one thing that a turn started beside itself: a subagent of the provider or a command in the background.
     StopWork { turn: str, work: str },
+    /// The answer of a person to a `Said.Request`. An error means that the turn does not wait for it any more.
+    Reply { turn: str, request: str, reply: Reply },
     /// Look at or change the folder of a thread. The answer is an `Event.Answer`.
     Ask { place: Place, what: Question },
     /// Open, write to, resize or close a terminal.
@@ -99,6 +101,12 @@ pub struct Turn {
     pub site: str = "",
     /// The skills that apply to it.
     pub skills: Vec<SkillRef> = [],
+    /// What it may do without asking, whether it only plans, and what a person allowed for good. See `requests.blood`.
+    pub mode: Mode = Mode.Full,
+    pub plan: bool = false,
+    /// It gets the tools of the browser.
+    pub browses: bool = true,
+    pub allowed: Vec<str> = [],
 }
 
 @derive(std.Json, std.Eq)
@@ -241,6 +249,9 @@ pub enum Said {
     /// What a turn left running beside itself. The list is always whole. `waits` says that the model has ended its answer
     /// and goes on when this is done, and `person` that only a person can end it.
     Aside { turn: str, work: Vec<Aside> = [], waits: bool = false, person: bool = false },
+    /// The turn waits for a person, or does not wait any more.
+    Request { turn: str, request: Request },
+    Withdrawn { turn: str, request: str },
     /// The screen of a terminal as HTML.
     Screen { terminal: str, html: str, closed: bool = false },
     /// A terminal of a thread. Numbered when it ended.
@@ -281,6 +292,8 @@ pub struct Offer {
     pub by_key: bool = false,
     /// The agent knows `Turn.fork`, `Question.Copy` and `Question.Think`. Older agents do not.
     pub forks: bool = false,
+    /// The modes that it can run in. Empty is an agent from before them, which only knows full permission.
+    pub modes: Vec<Mode> = [],
     /// What the program says about its models. Agents from before this field send only `models`.
     pub details: Vec<Model> = [],
 }
@@ -423,6 +436,8 @@ pub struct Called {
     pub wait: str = "",
     /// The agent makes this call itself, beside the turn.
     pub run: Option<LocalCall> = Option.None,
+    /// What a person gave for one use. The model never gets this: the agent offers it in `once.blood`.
+    pub secrets: Vec<Pair> = [],
 }
 
 /// What a person can do in the browser of a thread. Places are pixels of the page.

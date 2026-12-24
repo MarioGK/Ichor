@@ -47,7 +47,8 @@ pub fn World.care_parts(w: World, topic: str) -> Vec<str> {
 
 /// The tools of these features for a caller.
 pub fn World.care_tools(w: World, by: Caller) -> Vec<str> {
-    let out: Vec<str> = [AskUser.entry(), AskSecret.entry()]
+    let out: Vec<str> = [AskUser.entry(), AskSecret.entry(), RequestSecret.entry()]
+    if !by.thread.bot.is_empty() { out.push(ListDecisions.entry()) }
     if !by.thread.bot.is_empty() { for t in routine_tools() { out.push(t.clone()) } }
     out
 }
@@ -57,6 +58,7 @@ pub fn World.care_tool(mut w: World, by: Caller, name: str, args: str) -> Option
     let done: Result<str, str> = match name {
         "ask_user" => match read_args<AskUser>(args) { .Ok(a) => w.ask_user(by, a), .Err(e) => .Err(e.clone()) }
         "ask_secret" => match read_args<AskSecret>(args) { .Ok(a) => w.ask_secret(by, a), .Err(e) => .Err(e.clone()) }
+        "list_decisions" if bot => match read_args<ListDecisions>(args) { .Ok(a) => w.list_decisions(by, a), .Err(e) => .Err(e.clone()) }
         "create_routine" if bot => match read_args<CreateRoutine>(args) { .Ok(a) => w.create_routine(by, a), .Err(e) => .Err(e.clone()) }
         "change_routine" if bot => match read_args<ChangeRoutine>(args) { .Ok(a) => w.change_routine(by, a), .Err(e) => .Err(e.clone()) }
         "list_routines" if bot => match read_args<ListRoutines>(args) { .Ok(a) => w.list_routines(by, a), .Err(e) => .Err(e.clone()) }

@@ -310,6 +310,7 @@ pub fn World.thread_settings(w: World, q: Req) -> Page {
     kit.elem(mut h, "small", [], "Ctrl and Enter does the other one.")
     kit.close(mut h, "label")
     kit.input(mut h, "thread-settings", kit.field(s.quiet_days, "days", "Settle quiet threads after days", "0 leaves them open. An answer that you have not read keeps its thread open.", "number", "", true))
+    w.mode_field(mut h, "thread-settings.mode", .Workspace(q.workspace.clone()), "Full permission, the usual")
     kit.form_end(mut h, "thread-settings", "Save")
     kit.end(mut h)
     w.move_settings(mut h, q.workspace)
@@ -326,5 +327,6 @@ pub fn World.thread_settings_act(mut w: World, q: Req) -> Reply needs { Change }
     s.quiet_days = days
     w.settings.put(move s)
     w.quiet_at = 0
+    w.keep_mode_field(.Workspace(q.workspace.clone()), q.field("mode"))
     .Say("Settings saved.")
 }

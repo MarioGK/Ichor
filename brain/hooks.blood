@@ -52,6 +52,7 @@ pub fn World.tick(mut w: World) needs { Change } {
     w.watch_stops()
     w.watch_queues()
     w.tick_connections()
+    w.end_secret_requests("")
     w.tick_go_on()
     w.tick_forges()
     w.tick_actions()
@@ -64,6 +65,7 @@ pub fn World.on_answer(mut w: World, part: str, answer: Answer) needs { Change }
     w.reviews_answer(part, answer)
     if part.starts_with("park:") { w.parked(part, answer) }
     if part.starts_with("steer:") { w.steer_answer(part, answer) }
+    if part.starts_with("reply:") { w.reply_answer(part, answer) }
     w.routine_checked(part, answer)
     if part.starts_with("action:") && answer.error.is_empty() { w.files_changed(part[7..part.len()].clone()) }
     if part.starts_with("moving:") { w.moving_answer(part, answer) }

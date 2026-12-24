@@ -1,0 +1,314 @@
+/// What a thread of a person may do without asking, and the requests of running turns. A turn that asks goes on waiting:
+/// the request becomes an `Ask` with `request` in it, and the answer goes back to the same turn. Bots always have full
+/// permission.
+///
+/// The mode of a thread is chosen when it begins and stays its own, so another default never widens or narrows it.
+namespace brain
+
+const MODE_PREF: str = "permission.mode"
+const PLAN_PREF: str = "permission.plan"
+pub const RULE_PREF: str = "permission.rule."
+
+fn all_modes() -> Vec<wire.Mode> { [.Ask, .Edits, .Auto, .Full] }
+
+pub fn mode_key(m: wire.Mode) -> str { match m { .Ask => "ask", .Edits => "edits", .Auto => "auto", .Full => "full" } }
+pub fn mode_name(m: wire.Mode) -> str { match m { .Ask => "Ask first", .Edits => "Accept edits", .Auto => "Automatic", .Full => "Full permission" } }
+pub fn mode_of_key(key: str) -> Option<wire.Mode> {
+    match key { "ask" => .Some(.Ask), "edits" => .Some(.Edits), "auto" => .Some(.Auto), "full" => .Some(.Full), _ => .None }
+}
+
+/// The mode that a thread was given.
+pub fn World.mode_of(w: World, t: Thread) -> wire.Mode {
+    if !t.bot.is_empty() { return .Full }
+    mode_of_key(w.pref(.Thread(t.id.clone()), MODE_PREF)) ?? .Full
+}
+
+/// Threads of people and of agents can plan first. A bot itself only talks.
+pub fn World.plans(w: World, t: Thread) -> bool { (t.bot.is_empty() || !t.agent.is_empty()) && w.pref(.Thread(t.id.clone()), PLAN_PREF) == "on" }
+
+/// The mode for new threads: that of the project, else that of the workspace, else full.
+pub fn World.first_mode(w: World, workspace: str, project: str) -> wire.Mode {
+    mode_of_key(w.pref_first([.Project(project.clone()), .Workspace(workspace.clone())], MODE_PREF, "full")) ?? .Full
+}
+
+/// Gives a thread its mode and whether it plans. An empty mode is the usual one of its place.
+pub fn World.set_mode(mut w: World, thread: str, mode: str, plan: str) needs { store.Db } {
+    let .Some(t) = w.threads.rows.get_cloned(thread) else { return }
+    if !t.agent.is_empty() { w.set_pref(.Thread(thread.clone()), PLAN_PREF, if plan == "on" { "on" } else { "" }) }
+    if !t.bot.is_empty() { return }
+    let m = mode_of_key(mode) ?? w.first_mode(t.workspace, t.project)
+    w.set_pref(.Thread(thread.clone()), MODE_PREF, mode_key(m))
+    w.set_pref(.Thread(thread.clone()), PLAN_PREF, if plan == "on" { "on" } else { "" })
+}
+
+/// The modes that the servers of a workspace offer for a provider. Empty when nobody knows yet.
+pub fn World.modes_for(w: World, workspace: str, provider: wire.Provider, host: str = "") -> Vec<wire.Mode> {
+    let out: Vec<wire.Mode> = []
+    for h in w.hosts.rows.values() {
+        if h.role != .Workers || (!host.is_empty() && h.id != host) { continue }
+        for o in w.offers_on(h, workspace) { if o.provider == provider { for m in o.modes { if !out.contains(m) { out.push(m) } } } }
+    }
+    out
+}
+
+/// The widest mode that is possible and not wider than the one that was chosen. Nothing when only wider ones are.
+pub fn fit_mode(wanted: wire.Mode, possible: Vec<wire.Mode>) -> Option<wire.Mode> {
+    let best: Option<wire.Mode> = .None
+    for m in possible {
+        if m.rank() > wanted.rank() { continue }
+        let better = match best { .Some(b) => m.rank() > b.rank(), .None => true }
+        if better { best = .Some(m) }
+    }
+    best
+}
+
+/// What a turn of this thread gets on a server. An error is for the person.
+pub fn World.turn_mode(w: World, t: Thread, host: str) -> Result<wire.Mode, str> {
+    let wanted = w.mode_of(t)
+    let possible = w.modes_for(t.workspace, t.provider, host)
+    // An agent from before the modes knows only full permission.
+    if possible.is_empty() { return if wanted == .Full && !w.plans(t) { .Ok(.Full) } else { .Err("This server cannot ask for permission yet. Update it, or choose full permission.") } }
+    match fit_mode(wanted, possible) { .Some(m) => .Ok(m), .None => .Err("${t.provider.title()} does not allow this permission on this server. Choose another one.") }
+}
+
+/// The menu in the composer and the switch for plans. The script says what a provider makes of a mode that it lacks.
+pub fn World.mode_menu(w: World, mut h: http.HtmlBuf, workspace: str, project: str, thread: str) {
+    let mode = w.first_mode(workspace, project)
+    let plan = false
+    if w.threads.rows.get_cloned(thread) is .Some(t) {
+        if !t.bot.is_empty() { return }
+        mode = w.mode_of(t)
+        plan = w.plans(t)
+    }
+    let known: Vec<str> = []
+    for p in [wire.Provider.Claude, wire.Provider.Codex, wire.Provider.Antigravity, wire.Provider.OpenCode] {
+        let keys: Vec<str> = []
+        for m in w.modes_for(workspace, p) { keys.push(mode_key(m)) }
+        if !keys.is_empty() { known.push("${name_of(p)}:${std.text.join(keys, ",")}") }
+    }
+    let attrs: Vec<(str, str)> = [("name", "mode"), ("data-c", "composer.mode"), ("aria-label", "Permission"), ("title", "Permission (Ctrl+Shift+A)"), ("class", "quiet"), ("data-modes", std.text.join(known, " "))]
+    // A choice in an open thread holds at once, for the next turn.
+    if !thread.is_empty() { attrs.push(("data-on:change", "@post('/t/$thread/mode', {contentType: 'form'})")) }
+    kit.open(mut h, "span", [("class", "mode-choice")])
+    kit.open(mut h, "select", attrs)
+    for m in all_modes() {
+        let a: Vec<(str, str)> = [("value", mode_key(m)), ("data-name", mode_name(m))]
+        if m == mode { a.push(("selected", "")) }
+        kit.elem(mut h, "option", a, mode_name(m))
+    }
+    kit.close(mut h, "select")
+    kit.open(mut h, "label", [("class", "plan-choice"), ("title", "The model only plans and changes nothing")])
+    let box: Vec<(str, str)> = [("type", "checkbox"), ("name", "plan"), ("value", "on"), ("data-c", "composer.plan")]
+    if plan { box.push(("checked", "")) }
+    if !thread.is_empty() { box.push(("data-on:change", "@post('/t/$thread/mode', {contentType: 'form'})")) }
+    kit.open(mut h, "input", box)
+    h.text("Plan")
+    kit.close(mut h, "label")
+    kit.close(mut h, "span")
+}
+
+/// A field with the modes, for Settings and for a project. `none` names the empty choice.
+pub fn World.mode_field(w: World, mut h: http.HtmlBuf, control: str, of: Whose, none: str) {
+    let options: Vec<(str, str)> = [("", none.clone())]
+    for m in all_modes() { options.push((mode_key(m), mode_name(m))) }
+    menu_field(mut h, "Permission of new threads")
+    select(mut h, control, "mode", "Permission of new threads", options, w.pref(of, MODE_PREF))
+    kit.elem(mut h, "small", [], "For threads of people. Bots always have full permission.")
+    kit.close(mut h, "label")
+}
+
+pub fn World.keep_mode_field(mut w: World, of: Whose, key: str) needs { store.Db } {
+    w.set_pref(of, MODE_PREF, match mode_of_key(key) { .Some(m) => mode_key(m), .None => "" })
+}
+
+// What was allowed for good.
+
+/// The rules for a turn: those of its thread, and those of its project for this provider.
+pub fn World.allowed_for(w: World, t: Thread) -> Vec<str> {
+    let out: Vec<str> = []
+    if !t.bot.is_empty() { return out }
+    for p in w.prefs_from(.Thread(t.id.clone()), RULE_PREF) { out.push(p.name[RULE_PREF.len()..p.name.len()].clone()) }
+    if t.project.is_empty() { return out }
+    let start = "$RULE_PREF${name_of(t.provider)}."
+    for p in w.prefs_from(.Project(t.project.clone()), start) { out.push(p.name[start.len()..p.name.len()].clone()) }
+    out
+}
+
+// Requests of running turns.
+
+/// A turn asks. The question is kept, so it is still there after a restart of the brain while the turn goes on waiting.
+pub fn World.request_came(mut w: World, turn: Turn, request: wire.Request) needs { Change } {
+    let there = false
+    w.asks.rows.for_each({ _, a => if a.turn == turn.id { if a.request is .Some(r) { if r.id == request.id { there = true } } } })
+    if there { return }
+    let id = new_id("as")
+    w.asks.put(Ask { id: id.clone(), thread: turn.thread.clone(), turn: turn.id.clone(), question: request_title(request), request: .Some(request.clone()), at: now() })
+    w.show_asking(turn.thread)
+    w.touch_asks(turn.thread)
+    w.activity_asked(id)
+}
+
+/// The words for the feed, a notification and the list of questions.
+fn request_title(r: wire.Request) -> str {
+    if r.kind == .Question { return if r.questions.is_empty() { "A question" } else { r.questions[0].text.clone() } }
+    // A path can be longer than the card is wide, and its end says the most.
+    if r.kind == .Edit && !r.detail.is_empty() { return "${kind_words(r.kind)}: ${short(file_name_of(r.detail.lines()[0].trim()), 200)}" }
+    "${kind_words(r.kind)}: ${short(one_line(r.detail), 200)}"
+}
+
+fn kind_words(k: wire.RequestKind) -> str {
+    match k { .Command => "Run a command", .Edit => "Change a file", .Read => "Read a file", .Tool => "Use a tool", .App => "Give access", .Question => "Question" }
+}
+
+/// Closes a request that nobody can answer any more.
+pub fn World.request_gone(mut w: World, turn: str, request: str, why: str) needs { Change } {
+    let gone: Vec<Ask> = []
+    w.asks.rows.for_each({ _, a => if a.turn == turn && a.answered == 0 { if a.request is .Some(r) { if request.is_empty() || r.id == request { gone.push(a.clone()) } } } })
+    for a in gone { w.close_request(a.clone(), "", why) }
+}
+
+/// Keeps the answer, and leaves a card with the request in the thread.
+fn World.close_request(mut w: World, move a: Ask, user: str, answer: str) needs { Change } {
+    a.answer = answer.clone()
+    a.by = user.clone()
+    a.answered = now()
+    let thread = a.thread.clone()
+    w.asks.put(a.clone())
+    w.add_item(Item {
+        id: new_id("it"), thread: thread.clone(), turn: a.turn.clone(), n: w.next_n(thread), author: .Noe, from: user.clone(), kind: .Notice,
+        text: "${a.question}\n\n$answer", tool: ASKED_TOOL, input: a.id.clone(), at: now(),
+    })
+    w.show_asking(thread)
+    w.touch_asks(thread)
+}
+/// An item with this tool is drawn as the card of its request.
+pub const ASKED_TOOL: str = "noe.asked"
+
+fn World.reply_to(mut w: World, a: Ask, reply: wire.Reply) needs { Change } {
+    let .Some(r) = a.request else { return }
+    let host = match w.turns.find(a.turn) { .Some(t) => t.host.clone(), .None => "" }
+    if host.is_empty() { return }
+    let order = w.order(host, .Reply { turn: a.turn.clone(), request: r.id.clone(), reply: reply.clone() })
+    w.looks.insert(order, Look { part: "reply:${a.id}", host })
+}
+
+/// The agent says whether the turn took the answer.
+pub fn World.reply_answer(mut w: World, part: str, answer: Answer) needs { Change } {
+    let _ = w.seen.remove(part)
+    if answer.error.is_empty() { return }
+    let .Some(a) = w.asks.rows.get_cloned(part[6..part.len()].clone()) else { return }
+    let _ = w.asks.edit(a.id, { mut x => x.answer = "${x.answer} It did not arrive: ${answer.error}" })
+    w.touch("turn:${a.turn}")
+}
+
+/// `POST /asks/<id>/...` for a request of a running turn.
+pub fn World.request_act(mut w: World, q: Req, a: Ask) -> Reply needs { Change } {
+    let .Some(r) = a.request else { return .Missing }
+    let .Some(t) = w.threads.rows.get_cloned(a.thread) else { return .Missing }
+    let what = q.at(2)
+    if r.kind == .Question { return w.questions_act(q, a, r) }
+    match what {
+        "allow" => {
+            w.reply_to(a, wire.Reply { yes: true })
+            w.close_request(a.clone(), q.user, "Approved.")
+        }
+        "thread" | "project" if !r.rule.is_empty() => {
+            let mine = what == "thread"
+            if !mine && t.project.is_empty() { return .Missing }
+            let name = if mine { "$RULE_PREF${r.rule}" } else { "$RULE_PREF${name_of(t.provider)}.${r.rule}" }
+            w.set_pref(if mine { .Thread(t.id.clone()) } else { .Project(t.project.clone()) }, name, "${now()}")
+            w.reply_to(a, wire.Reply { yes: true, keep: true })
+            w.close_request(a.clone(), q.user, "Approved, and ${wire.rule_words(r.rule)} from now on in this ${if mine { "thread" } else { "project" }}.")
+        }
+        "decline" | "stop" => {
+            w.reply_to(a, wire.Reply { cancel: what == "stop" })
+            w.close_request(a.clone(), q.user, if what == "stop" { "Declined, and the turn was stopped." } else { "Declined." })
+            if what == "stop" { w.stop(t.id) }
+        }
+        _ => return .Missing
+    }
+    .Done
+}
+
+/// A message while a request waits says no, with these words as the reason. `seen` is the request that the page showed.
+/// `.None` means that nothing waits, so the message is an ordinary one.
+pub fn World.say_to_request(mut w: World, thread: str, user: str, seen: str, text: str) -> Option<Reply> needs { Change } {
+    let open: Vec<Ask> = []
+    for a in w.open_asks(thread) { if a.request is .Some(r) { if r.kind != .Question { open.push(a.clone()) } } }
+    if seen.is_empty() && open.is_empty() { return .None }
+    if open.is_empty() || open[0].id != seen { return .Some(.Say("What the model asks has changed. Nothing was sent. Look at it and send again.")) }
+    w.reply_to(open[0], wire.Reply { text: text.trim().clone() })
+    w.close_request(open[0].clone(), user, "Declined: ${text.trim()}")
+    .Some(accepted(""))
+}
+
+/// A request above the composer or on the page with all questions.
+pub fn World.draw_request(w: World, mut h: http.HtmlBuf, a: Ask, r: wire.Request) {
+    if !r.by.is_empty() {
+        kit.div(mut h, "line")
+        kit.icon(mut h, "bot/violet")
+        kit.elem(mut h, "b", [], r.by)
+        kit.elem(mut h, "span", [("class", "muted small")], "works for this thread")
+        if !r.by_item.is_empty() { kit.elem(mut h, "a", [("class", "link small"), ("data-c", "approval.helper"), ("href", "/t/${a.thread}#i-${item_key(a.turn, r.by_item)}")], "Its work") }
+        kit.end(mut h)
+    }
+    if r.kind == .Question { w.draw_questions(mut h, a, r); return }
+    kit.elem(mut h, "h3", [], kind_words(r.kind))
+    if !r.despite.is_empty() { kit.say(mut h, "muted small", despite_words(r.despite)) }
+    kit.open(mut h, "pre", [("class", "ask-detail"), ("tabindex", "0"), ("role", "region"), ("aria-label", kind_words(r.kind))])
+    h.text(r.detail)
+    kit.close(mut h, "pre")
+    if !r.reason.is_empty() { kit.say(mut h, "muted small", r.reason) }
+    let url = "/asks/${a.id}"
+    kit.div(mut h, "line")
+    kit.button(mut h, "approval.allow", "Approve", "check", .Main, .Post("$url/allow"))
+    kit.button(mut h, "approval.decline", "Decline", "x", .Plain, .Post("$url/decline"))
+    kit.button(mut h, "approval.more", "More answers", "more", .Icon, .Show("more-${a.id}"))
+    kit.end(mut h)
+    kit.menu(mut h, "more-${a.id}")
+    if !r.rule.is_empty() {
+        let words = wire.rule_words(r.rule)
+        kit.button(mut h, "approval.thread", "Always allow $words in this thread", "check", .Item, .Post("$url/thread"))
+        if w.threads.find(a.thread) is .Some(t) { if !t.project.is_empty() { kit.button(mut h, "approval.project", "Always allow $words in this project", "folder", .Item, .Post("$url/project")) } }
+    }
+    kit.button(mut h, "approval.stop", "Decline and stop", "stop", .Item, .Post("$url/stop"))
+    kit.end(mut h)
+    kit.say(mut h, "muted small", "Or write a message: it declines and tells the model why.")
+}
+
+fn despite_words(why: str) -> str {
+    if why == "rule" { "Asked in spite of full permission, because a rule in the settings of Claude Code on this server wants it." }
+    else { "Asked in spite of full permission, because the program of the provider always checks this." }
+}
+
+/// The field that tells which request a message answers. It lies outside of the form of the composer and belongs to it.
+pub fn World.request_seen(w: World, mut h: http.HtmlBuf, asks: Vec<Ask>) {
+    for a in asks {
+        if a.request is .Some(r) && r.kind != .Question {
+            kit.open(mut h, "input", [("type", "hidden"), ("name", "request"), ("value", a.id.clone()), ("form", "composer")])
+            return
+        }
+    }
+}
+
+/// An answered request in the thread. It opens to all of it.
+pub fn World.draw_asked(w: World, mut h: http.HtmlBuf, i: Item) -> bool {
+    if i.tool != ASKED_TOOL { return false }
+    let .Some(a) = w.asks.rows.get_cloned(i.input) else { return false }
+    let .Some(r) = a.request else { return false }
+    let who = if a.by.is_empty() { "" } else { w.name_from(a.by) }
+    kit.open(mut h, "details", [("class", "step asked"), ("data-preserve-attr", "open")])
+    kit.open(mut h, "summary", [("data-c", "asked.open")])
+    kit.icon(mut h, if r.kind == .Question { "chat/amber" } else { "key/amber" })
+    kit.elem(mut h, "span", [("class", "name")], short(one_line(a.question), 120))
+    kit.close(mut h, "summary")
+    kit.div(mut h, "asked-body stack")
+    if r.kind == .Question { draw_answered(mut h, r, a.answer) } else {
+        kit.elem(mut h, "pre", [("class", "ask-detail"), ("tabindex", "0")], r.detail)
+        kit.say(mut h, "plain", a.answer)
+    }
+    if !who.is_empty() { kit.say(mut h, "muted small", who) }
+    kit.end(mut h)
+    kit.close(mut h, "details")
+    true
+}

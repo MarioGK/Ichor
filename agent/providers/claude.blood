@@ -8,7 +8,8 @@ fn Live.claude_message(mut l: Live, content: str) {
 fn Live.claude_command(mut l: Live, job: Job) -> std.sys.Command {
     let t = job.turn
     let cmd = std.sys.command("claude")
-    cmd.args = ["-p", "--output-format", "stream-json", "--input-format", "stream-json", "--include-partial-messages", "--replay-user-messages", "--forward-subagent-text", "--verbose", "--dangerously-skip-permissions", "--strict-mcp-config"]
+    cmd.args = ["-p", "--output-format", "stream-json", "--input-format", "stream-json", "--include-partial-messages", "--replay-user-messages", "--forward-subagent-text", "--verbose", "--strict-mcp-config"]
+    cmd.args.append_move(claude_mode(t))
     if t.model != "" { cmd.args.push("--model"); cmd.args.push(t.model.clone()) }
     if t.session != "" { cmd.args.push("--resume"); cmd.args.push(t.session.clone()) }
     if l.source != "" {
@@ -85,6 +86,7 @@ fn Live.claude_event(mut l: Live, v: std.json.Value) needs { Report, std.sys.Clo
     if ty == "system" {
         l.ready = true
         l.claude_task(v)
+        if word(v, "subtype") == "task_started" { l.helpers.insert(word(v, "task_id"), (word(v, "description"), word(v, "tool_use_id"))) }
     }
     if helper != "" && (ty == "assistant" || ty == "user") {
         l.claude_helper(v, helper)
