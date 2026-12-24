@@ -25,8 +25,10 @@ pub fn git_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
     b.open("${w.origin}/settings/worktrees?project=$project")?
     if b.value("trees.sparse")? != "tools/sparse.txt" { fail Fault.Wrong("The file with patterns was not kept") }
 
-    git_clean(mut b, mut w, project)?
-    git_rules(mut b, w, project)?
+    let cleaned = try { git_clean(mut b, mut w, project)?; git_rules(mut b, w, project)? }
+    b.end_feature(move cleaned)
+    b.feature("Prepare a new worktree")
+    b.step("Choose an available model for the worktree")?
     let model = git_journey_model(w)?
     git_setup(mut b, w, project, model)?
     git_start(mut b, w, project, model)?
@@ -539,7 +541,7 @@ priv fn git_rules(mut b: Browser, w: World, project: str) needs { Drive } fails 
     b.step("The last thread takes its worktree along, after a question or by a rule")?
     b.open("${w.origin}/t/th_git_quiet")?
     let _ = b.ask("noe.run('thread.delete')")?
-    b.see("Delete the worktree too?", "body")?
+    b.see("Delete the worktree too?", "#ask-dialog")?
     b.click("delete.tree")?
     let quiet = git_tree(w, "th_git_quiet")?
     let _ = try std.sys.Fs.remove("$quiet/.env")
@@ -553,7 +555,7 @@ priv fn git_rules(mut b: Browser, w: World, project: str) needs { Drive } fails 
     b.open("${w.origin}/t/th_git_edited")?
     let edited = git_tree(w, "th_git_edited")?
     let _ = b.ask("noe.run('thread.delete')")?
-    b.see("Delete thread", "body")?
+    b.see("Delete thread", "#ask-dialog")?
     if b.sees("Delete the worktree too?")? { fail Fault.Wrong("Noe asks although there is a rule") }
     b.click_for("delete.save", .Text("Deleted."))?
     // There is work in it, so it stays and somebody hears why.
@@ -632,7 +634,7 @@ pub fn git_addresses(mut b: Browser, mut w: World) needs { Drive } fails { Fault
     probe.args = ["-c", "exec 3<>/dev/tcp/127.0.0.1/22"]
     let up = std.sys.Process.run_status(probe) catch { _ => fail Fault.Missing("bash is not here") }
     if !(up.status is .Code(0)) { fail Fault.Missing("No SSH server listens on this machine") }
-    git_try(mut b, w, "Unknown host", "ssh://nobody@127.0.0.1/a.git")?
+    git_try(mut b, w, "Unknown host", "ssh://git@127.0.0.1/a.git")?
     b.see("The server does not know the key of this Git host.", "#prep")?
     // The part `gitwork` sees the others: a refused push, a hook, and a branch that is in another folder.
     b.proves("t3.git.errors")

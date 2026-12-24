@@ -42,6 +42,12 @@ pub fn texts_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault }
     b.open("${w.origin}/settings/texts")?
 
     b.step("One project has its own rules")?
+    // Each arrow opens the selected project, so let the first navigation finish before the second.
+    let first_place = b.read("document.querySelector('[data-c=\"texts.place\"] option:nth-child(2)').textContent")?
+    if first_place != "Only Meadow" {
+        b.choose("texts.place", first_place)?
+        b.wait_for("the first project", "location.search.includes('project=pr_') && document.querySelector('[data-c=\"texts.style\"]').value === ''")?
+    }
     b.choose("texts.place", "Only Meadow")?
     b.wait_for("the page of the project", "location.search.includes('project=pr_') && document.querySelector('[data-c=\"texts.style\"]').value === ''")?
     b.look("texts-project")?

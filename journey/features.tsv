@@ -240,7 +240,7 @@ old.git.commit	proven	Commit with a message	Up to 10,000 characters.
 old.git.conflicts	proven	Show files with conflicts	Files in conflict have a mark and cannot be staged.
 old.git.default-branch-guard	open	Ask before work on the main branch	Commit and push to the default branch need a second click.
 old.git.fetch-pull	proven	Fetch and pull	Buttons fetch and pull (only fast-forward).
-old.git.multi-repo	open	Switch between repositories	The panel changes between the repositories of a project.
+old.git.multi-repo	proven	Switch between repositories	The panel changes between the repositories of a project.
 old.git.push	proven	Push and publish a branch	Push, or Publish when the branch has no remote yet.
 old.git.stage	proven	Stage single files	Stage and unstage a file or all; partly staged files have a mark.
 old.git.status	proven	Branch, ahead and behind	Current branch, its remote and how many commits are ahead or behind.
@@ -901,7 +901,7 @@ t3.generated-text.pr-text	dropped	Title and text of a pull request	Generated fro
 t3.generated-text.small-api	open	Small model by API for short texts	OpenAI, Anthropic, OpenRouter or a compatible address (Ollama, LM Studio) writes short texts, with Test and list of models.
 t3.generated-text.style	open	Style of commits and pull requests	Repository conventions (from the history), Conventional Commits, or own instructions; default for the environment and override for a project.
 t3.generated-text.template	dropped	Use the template of the repository	The pull request template of the repository is filled in; a switch turns this off. GitHub, GitLab, Azure DevOps and Forgejo.
-t3.git.askpass	open	Keep a helper for Git sign-in	T3CODE_GIT_PRESERVE_ASKPASS=1 lets background fetches use GIT_ASKPASS.
+t3.git.askpass	proven	Keep a helper for Git sign-in	T3CODE_GIT_PRESERVE_ASKPASS=1 lets background fetches use GIT_ASKPASS.
 t3.git.cancel	proven	Cancel a push	Cancel stops a running push or commit; finished commits stay.
 t3.git.commit	proven	Commit with a message	Commits all changes of the folder after a dialog that shows branch and files.
 t3.git.commit-files	proven	Commit only some files	Files can be left out in the dialog; the counts follow.
@@ -909,7 +909,7 @@ t3.git.commit-generated	open	Message written by a model	An empty message is gene
 t3.git.commit-new-branch	open	Commit on a new branch	On the default branch the dialog warns and offers a new branch with a generated name.
 t3.git.conflicts	open	Hand conflicts to an agent	A pull request with conflicts offers 'Resolve conflicts': an agent checks the branch out in a thread and gets the task as a draft.
 t3.git.default-branch-warning	open	Question before pushing to the default branch	'Commit & push to default branch?' with the way out 'Check out feature branch & continue'.
-t3.git.details-row	open	Git actions beside the thread	The Git row can be shown or hidden in the thread details; hidden by default.
+t3.git.details-row	proven	Git actions beside the thread	The Git row can be shown or hidden in the thread details; hidden by default.
 t3.git.errors	open	Clear reasons when Git fails	Known failures have own texts: sign-in, unknown host key, rejected push, branch in use, hook failed, unreachable remote.
 t3.git.one-click	open	Commit, push and pull request together	One button offers the next useful step: commit, push, pull request or all in a row, and after success the next one or 'Open PR'.
 t3.git.progress	open	Progress with output of hooks	Shows branch, commit, push and pull request as steps, and the output of Git hooks while they run. A commit may take 10 minutes.
@@ -2037,7 +2037,7 @@ t3.worktrees.shared-guard	open	Block a branch switch while others work	Threads t
 t3.worktrees.sparse	open	Check out only some files	worktreeSparsePatternsPath names a file with sparse-checkout patterns (Git 2.35 or newer); when the file is missing the worktree fails instead of taking everything.
 t3.worktrees.start-from-origin	open	Start from the newest remote state	Fetches and starts from the tracked remote branch, else the same name on origin, else the local branch. Switch per thread, default in Settings.
 t3.worktrees.status-tool	open	Agent asks about its worktree	t3_worktree_status gives path, branch and project root; t3_worktree_list lists branches with their folders.
-t3.worktrees.subfolder-project	open	Projects inside another repository	A folder inside a repository that is not committed to it cannot start a worktree; the message names the root of that repository.
+t3.worktrees.subfolder-project	proven	Projects inside another repository	A folder inside a repository that is not committed to it cannot start a worktree; the message names the root of that repository.
 t3.worktrees.submodules	open	Submodules in new worktrees	Recursive by default, top level only, or skip; by environment, project or t3.json.
 noe.picture.letters	proven	Initials without a picture	A workspace without a picture or an organization avatar uses colored letters from its name.
 noe.picture.discovery	proven	Find repository pictures	The worker finds logos, favicons, app icons and local images named in README, package metadata, web manifests and t3.json. Badges, screenshots, dependencies and unsafe files stay out.

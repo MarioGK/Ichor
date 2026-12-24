@@ -167,8 +167,9 @@ priv fn gitwork_push(mut b: Browser, w: World, tree: str) needs { Drive } fails 
     gitwork_again(mut b)?
     b.see("All 1 file +1 −0", ".git-sum")?
     b.fill("changes.message", "Add pink")?
-    // Noe has not heard of the other commit yet, so the server is the one that refuses.
-    b.click_for("changes.both", .Text("The branch on the server has newer commits. Pull first."))?
+    // A background fetch can already have noticed the new commit. Make a local commit in either case.
+    b.click_for("changes.commit", .Text("Committed Add pink"))?
+    if git_run(origin, w.folder, ["log", "-1", "--format=%s", "noe/th_work"])? != "Add black" { fail Fault.Wrong("The other commit changed before the pull") }
     b.click_for("git.more", .Text("Look for news on the server"))?
     b.click_for("git.pull", .Text("Both sides have new commits: 1 here and 1 on the server."))?
     b.see("1 ahead, 1 behind of origin/noe/th_work", ".git-counts")?
