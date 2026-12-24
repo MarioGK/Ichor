@@ -34,12 +34,14 @@ export type Project = {
   /** What the God has to remember about the owner and the project. */
   memory?: Memory[]
   god?: Run
+  /** The God's threads of the rooms, so that nothing of the owner's chat is in a thread that guests read. */
+  halls?: Record<string, Run>
   /** The notes that the God's present turn has in front of it. */
   reading?: string[]
 }
 
 /** Work of one agent: a thread of T3 Code on one server. */
-export type Run = { server: string; thread: string; link: string; model: string; branch?: string; started: number; ended?: number }
+export type Run = { server: string; thread: string; link: string; model: string; branch?: string; started: number; ended?: number; /** The answer that was there before the thread was written to. */ seen?: string }
 
 export type Message = {
   id: string
@@ -63,6 +65,8 @@ export type Message = {
   quest?: string
   /** How many Gods passed it on, so that they never talk in circles. */
   hops?: number
+  /** The answer of another God, which is not answered to it again. */
+  back?: boolean
 }
 
 export type QuestState = "posted" | "planning" | "asking" | "working" | "judging" | "pushing" | "push?" | "delivered" | "stopped" | "stuck" | "paused"
@@ -92,6 +96,19 @@ export type Quest = {
   commit?: string
   /** Files that it changes, to notice when two quests touch the same. */
   files?: string[]
+  /** The notes that it was made from. */
+  notes?: string[]
+  learned?: { memory: string[]; skills: { name: string; text: string }[] }
+  helped?: string[]
+  /** What the judge found, round by round. */
+  found?: string[]
+  /** Leaders or judges that gave nothing usable. */
+  tries?: number
+  /** How many Leaders and judges were started. It names their branches, so a start repeated after a crash finds the first one. */
+  starts?: number
+  /** The Leader has its points and is free; then the threads and branches are cleared away. */
+  closed?: boolean
+  cleaned?: boolean
   at: number
   ended?: number
 }

@@ -270,7 +270,7 @@ const refName = (thread: string) => thread.replace(/[^A-Za-z0-9_-]/g, "-")
 
 /** Saves the uncommitted and unpushed work of every ichor worktree of a server to refs/ichor/parked/<thread>. */
 export async function park(s: Server): Promise<{ ok: boolean; why?: string }> {
-  const runs = [...all("task").map(t => t.run), ...all("quest").flatMap(q => [q.leader, q.judge]), ...all("project").map(p => p.god), ...all("routine").map(r => r.run)]
+  const runs = [...all("task").map(t => t.run), ...all("quest").flatMap(q => [q.leader, q.judge]), ...all("project").flatMap(p => [p.god, ...Object.values(p.halls ?? {})]), ...all("routine").map(r => r.run)]
   const branches = runs.filter((r): r is Run => !!r?.branch && r.server === s.id).sort((a, b) => b.started - a.started)
     .map(r => `${r.branch} ${refName(r.thread)}`).join("\n")
   const r = await run(s, PARK, { BRANCHES: branches.slice(0, 60_000), KEYS }, "", 300_000).catch((e): Ran => ({ ok: false, out: "", err: String(e) }))

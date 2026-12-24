@@ -22,6 +22,7 @@ const LIMIT_MS = 30 * 60_000
 const TRIES = 3
 const ROUNDS = 3
 const MEDIA_MOST = 100 * 1024 * 1024
+const MEASURING = "The servers are being measured."
 
 /** Fields that types.ts does not name. The store keeps them with the rest of the document. */
 export type Kept = Quest & {
@@ -118,7 +119,7 @@ export async function patient(r: KeptRun): Promise<Seen> {
   if (lost) return now - lost > LOST_MS ? { ...look, state: "failed", lost: true, why: `${r.server} did not answer for three minutes.` } : busy(look)
   if (empty && now - Math.max(r.started, empty) < QUIET_MS) return busy(look)
   // The same words as before the last message: the new answer is not there yet.
-  if (look.state === "done" && r.seen && hash(look.text) === r.seen && now - r.started < LOST_MS) return busy(look)
+  if (look.state === "done" && r.seen && hash(look.text) === r.seen && now - r.started < QUIET_MS) return busy(look)
   if (look.state !== "busy") looks.delete(r.thread)
   return look
 }
@@ -175,6 +176,8 @@ export async function agent(p: Project, tier: Tier, quest: string | undefined, x
 function wait(q: Quest | undefined, w: Wait | string) {
   if (!q) return
   const x = typeof w === "string" ? { wait: w, owner: false } : w
+  // Right after a start nothing is known yet, which is nothing to show.
+  if (x.wait.endsWith(MEASURING)) return
   if (fresh(q)?.why === x.wait) return
   if (move(q, { why: x.wait }) && x.owner) about(q, "wait", `Quest ${q.n} waits: ${q.title}. ${x.wait}`)
 }
@@ -201,7 +204,7 @@ export function git(p: Project, script: string, env: Record<string, string> = {}
   const next = (queues.get(p.id) ?? Promise.resolve()).then(async (): Promise<Git> => {
     const may = all("server").filter(s => s.on && !s.rented && s.load?.online && allowed(p, s)).sort((a, b) => a.id.localeCompare(b.id))
     const s = may.find(s => s.id === cloned.get(p.id)) ?? may[0]
-    if (!s) return { ok: false, ready: false, out: "", err: "No own server answers. Git waits for one." }
+    if (!s) return { ok: false, ready: false, out: "", err: all("server").some(s => s.on && !s.rented && !s.load) ? MEASURING : "No own server that this workspace may use answers." }
     const r = await run(s, GIT + script, { ID: p.id, URL: p.url, MAIN: p.branch, GIT_AUTHOR_NAME: "Ichor", GIT_AUTHOR_EMAIL: "ichor@localhost", GIT_COMMITTER_NAME: "Ichor", GIT_COMMITTER_EMAIL: "ichor@localhost", ...env }, "", 300_000)
     const ready = /^@ready$/m.test(r.out)
     if (ready) cloned.set(p.id, s.id)

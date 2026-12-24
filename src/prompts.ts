@@ -36,7 +36,7 @@ Workspace "${x.name}" (${x.url}, main branch ${x.branch}).${part("The chat so fa
 export const godOn = (x: GodState) => `New notes, and the state now. Same rules and the same JSON block as before.
 ${state(x)}`
 
-export const leader = (p: Project, q: Quest, x: { brief: string; tavern: string; files: string }) => `You are the Leader of quest ${q.n} of the project "${p.name}" (main branch ${p.branch}). Plan it, do not build it. Read the repository first. Change and push nothing.
+export const leader = (p: Project, q: Quest, x: { brief: string; tavern: string; files: string }) => `You are the Leader of quest ${q.n} of the project "${p.name}" (main branch ${p.branch}). Plan it, do not build it. Read the repository first. You yourself change and push nothing; your builders commit and push.
 
 ${x.brief}
 

@@ -103,7 +103,7 @@ type Work = { quest?: string; run: Run }
 function work(): Work[] {
   const over = (id: string) => ["delivered", "stopped", "stuck", "paused"].includes(get("quest", id)?.state ?? "")
   const list: { quest?: string; run?: Run }[] = [
-    ...all("project").map(p => ({ run: p.god })),
+    ...all("project").flatMap(p => [p.god, ...Object.values(p.halls ?? {})].map(run => ({ run }))),
     ...all("quest").filter(q => !over(q.id)).flatMap(q => [{ quest: q.id, run: q.leader }, { quest: q.id, run: q.judge }]),
     ...all("task").filter(t => t.state === "running" && !over(t.quest)).map(t => ({ quest: t.quest, run: t.run })),
     ...all("routine").filter(r => r.state === "running").map(r => ({ run: r.run })),
