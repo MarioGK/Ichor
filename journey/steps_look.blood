@@ -409,7 +409,7 @@ priv fn look_import_steps(mut b: Browser, w: World) needs { Drive } fails { Faul
     token_is(mut b, "bg", "#123456")?
     b.pick("theme.menu", "Dracula", .Text("Open the source"))?
     b.wait_for("the source has an address", "document.querySelector(':popover-open [data-c=\"theme.source\"]').href.startsWith('https://')")?
-    b.click_and_answer("theme.update", true, .Any)?
+    b.click_and_answer("theme.update", true, .Sends("/settings/look/import"))?
     b.wait_for("the colors of the newest version are back", "getComputedStyle(document.documentElement).getPropertyValue('--bg').includes('#28')")?
     b.pick("theme.use", "Noe", .Any)?
     b.proves("t3.appearance.theme-search")

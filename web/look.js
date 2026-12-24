@@ -12,12 +12,12 @@ const say = text => {
   note.textContent = text
   byId('toasts')?.append(note)
 }
-// A theme can be larger than what may be sent while a page goes away.
-let open = 0
+// While the page goes away, a request has to outlive it.
+let open = 0, leaving = false
 const post = async (what, fields = {}) => {
   const body = new URLSearchParams(fields)
   open++
-  try { return await fetch('/settings/look/' + what, { method: 'POST', body, keepalive: what === 'set' || what === 'lab' }) } finally { open-- }
+  try { return await fetch('/settings/look/' + what, { method: 'POST', body, keepalive: leaving }) } finally { open-- }
 }
 async function ask(what, fields) {
   const answer = await post(what, fields)
@@ -106,7 +106,8 @@ function soon(el, time) {
   const go = () => { waits.delete(name); return choose(name, value) }
   waits.set(name, { go, timer: setTimeout(go, time) })
 }
-addEventListener('pagehide', () => { for (const { go, timer } of [...waits.values()]) { clearTimeout(timer); go() } })
+addEventListener('pageshow', () => { leaving = false })
+addEventListener('pagehide', () => { leaving = true; for (const { go, timer } of [...waits.values()]) { clearTimeout(timer); go() } })
 addEventListener('input', e => {
   if (!e.target.matches?.('input:is([type=range], [type=text])[data-look]')) return
   tell(e.target)
