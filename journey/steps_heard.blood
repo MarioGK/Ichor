@@ -58,7 +58,7 @@ priv fn heard_areas(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.press("F6")?
     b.wait_for("the panel", "document.querySelector('#panel').contains(document.activeElement)")?
     b.press("F6")?
-    b.wait_for("the menu, on the open thread", "document.activeElement.matches('#side [aria-current=page]')")?
+    b.wait_for("the menu, on the current workspace", "document.activeElement.matches('#side [data-here]') && document.querySelector('nav#side').getAttribute('aria-label')==='Menu'")?
     b.press("Control+F6")?
     b.wait_for("the conversation", "document.activeElement.id === 'scroll' && document.activeElement.getAttribute('role') === 'region'")?
     b.press("F6")?
@@ -89,6 +89,7 @@ priv fn heard_menu(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.look("heard-no-menu")?
     b.open("${w.origin}/t/th_talk_03")?
     b.wait_for("still hidden after a new load", "!document.querySelector('#side').checkVisibility({ visibilityProperty: true }) && document.querySelector('#main').getBoundingClientRect().width > 1200")?
+    b.wait_for("two distinct atomic live regions", "(() => { const nodes=[...document.querySelectorAll('#spoken > [aria-live=polite][aria-atomic=true]')]; if(nodes.length!==2) return false; window.speechLog=[]; nodes.forEach((node,index)=>new MutationObserver(()=>{if(node.textContent) speechLog.push([index,node.textContent])}).observe(node,{childList:true,subtree:true,characterData:true})); return true })()")?
     b.press("Control+b")?
     b.wait_for("the menu", "document.querySelector('#side').checkVisibility({ visibilityProperty: true }) && document.querySelector('#side').getBoundingClientRect().left === 0")?
     b.wait_for("it is said too", was_heard("Menu shown"))?
@@ -96,6 +97,9 @@ priv fn heard_menu(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.wait_for("the other region has the same words", "(a => a.filter(e => e.textContent === 'Menu hidden').length === 1)([...document.querySelectorAll('#spoken [aria-live=polite]')])")?
     b.click_for("side.open", .Any)?
     b.wait_for("the button brings it back", "document.querySelector('#side').checkVisibility({ visibilityProperty: true }) && document.querySelector('#side').getBoundingClientRect().left === 0")?
+    b.wait_for("the menu announcements alternate", "speechLog.map(x=>x[1]).join('|')==='Menu shown|Menu hidden|Menu shown' && speechLog[0][0]!==speechLog[1][0] && speechLog[2][0]===speechLog[0][0]")?
+    let _ = b.ask("(ichor.announce('Menu shown'),true)")?
+    b.wait_for("identical consecutive words arrive in the other region", "speechLog.length===4 && speechLog[3][1]==='Menu shown' && speechLog[3][0]===speechLog[1][0]")?
     b.proves("t3.keys.sidebar-toggle")
     b.proves("old.nav.sidebar-toggle")
     b.proves("t3.a11y.announce-sidebar")
@@ -149,17 +153,43 @@ priv fn heard_colors(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.step("Colors of the system, less motion, and languages from right to left")?
     b.media([("prefers-reduced-motion", "reduce")])?
     b.size(1280, 800)?
-    // Colors need the menu with an open line, and the message needs a thread that runs nothing.
-    b.pick("side.workspace", "Cove", .Page("/t/th_"))?
+    b.open("${w.origin}/settings/look")?
+    b.set_time("look.panel.ms", "400")?
+    b.wait_for("panel animations enabled under reduced motion", "matchMedia('(prefers-reduced-motion: reduce)').matches && document.querySelector('[data-c=\"look.panel.ms\"]').value==='400'")?
+    let _ = b.ask("(() => { window.motions=[]; for(const event of ['transitionrun','animationstart']) document.addEventListener(event,e=>motions.push(e.type+':'+e.target.className),true); return true })()")?
+    b.choose("look.mode", "Light")?
+    b.wait_for("the light theme is applied", "document.documentElement.dataset.mode==='light'")?
+    b.choose("look.mode", "Dark")?
+    b.click("look.private")?
+    b.wait_for("private data is covered", "document.documentElement.dataset.private==='on'")?
+    let _ = b.ask("(ichor.visit('/t/th_talk_02?panel=missions'), true)")?
+    b.see("Question 1 of talk 2", "#turns")?
+    b.click_for("panel.toggle", .Page("panel=off"))?
+    b.click_for("palette.open", .Text("Find or open"))?
+    b.fill("palette.search", "Talk 3")?
+    b.see("Talk 3", "#matches")?
+    b.press("Escape")?
+    b.wait_for("no theme, list or panel transition ran", "motions.length===0 && !document.getAnimations().some(a=>a.playState==='running')")?
     b.wait_for("nothing moves", "[...document.querySelectorAll('*')].every(e => (s => s.animationName === 'none' && (s.transitionProperty === 'none' || parseFloat(s.transitionDuration) === 0))(getComputedStyle(e)))")?
     b.proves("t3.a11y.reduced-motion")
     b.media([("forced-colors", "active")])?
     b.wait_for("the colors of the system are on", "matchMedia('(forced-colors: active)').matches")?
-    b.wait_for("a dot has an edge, and the open thread a frame", "[...document.querySelectorAll('#side .dot')].every(e => getComputedStyle(e).borderTopStyle === 'solid') && getComputedStyle(document.querySelector('#side [aria-current=page]')).outlineStyle === 'solid'")?
+    b.fill("composer.text", "Pier address: pier@example.org")?
+    b.click_for("composer.send", .Sends("/say"))?
+    b.see("Waiting for a server", "#head")?
+    b.wait_for("a visible status has an edge and the workspace a frame", "[...document.querySelectorAll('.dot')].some(e=>e.checkVisibility() && getComputedStyle(e).borderTopStyle==='solid') && getComputedStyle(document.querySelector('#side [data-here]')).outlineStyle==='solid'")?
+    b.wait_for("a real address stays masked", "[...(CSS.highlights.get('private')??[])].some(range=>{const r=new Range();r.setStart(range.startContainer,range.startOffset);r.setEnd(range.endContainer,range.endOffset);const s=getComputedStyle(r.startContainer.parentElement,'::highlight(private)');return r.toString()==='pier@example.org' && r.getBoundingClientRect().width>0 && (s.color==='rgba(0, 0, 0, 0)' || s.color===s.backgroundColor) && s.backgroundColor!=='rgba(0, 0, 0, 0)'})")?
+    b.press("Control+f")?
+    b.fill("find.text", "harbor")?
+    b.wait_for("highlighted text is visible and contrasts with its background", "[...(CSS.highlights.get('found-now')??[])].some(r=>{const s=getComputedStyle(r.startContainer.parentElement,'::highlight(found-now)'); return r.toString()==='harbor' && r.getBoundingClientRect().width>0 && s.color!==s.backgroundColor && ![s.color,s.backgroundColor].includes('rgba(0, 0, 0, 0)')})")?
     let _ = b.shot("heard-contrast")?
+    b.press("Escape")?
+    b.click_for("thread.stop", .Sends("/stop"))?
     b.media([])?
     b.proves("t3.a11y.forced-colors")
-    b.go("/t/th_talk_02")?
+    b.step("Direction follows the language while editing and after sending")?
+    b.fill("composer.text", "مرحبا بالعالم\nשלום עולם\nplain words")?
+    b.wait_for("Arabic and Hebrew begin on the right, Latin on the left", "(() => {const lines=[...document.querySelectorAll('#composer .ln')].filter(e=>e.innerText.trim());return lines.length===3 && lines.every((e,i)=>{const r=new Range();r.selectNodeContents(e);const a=r.getBoundingClientRect(),b=e.getBoundingClientRect();return a.width>0 && (i<2 ? b.right-a.right<3 && a.left-b.left>20 : a.left-b.left<3 && b.right-a.right>20)})})()")?
     b.fill("composer.text", "שלום עולם\n\n    code stays\n\nplain words")?
     b.click_for("composer.send", .Sends("/say"))?
     b.see("שלום עולם", "#turns .mine")?

@@ -101,6 +101,50 @@ priv fn over_with(mut b: Browser, mut w: World, mut other: World) needs { Drive,
     b.proves("t3.links.handoff-machine")
     b.proves("t3.threads.move.destinations")
     b.proves("t3.threads.move.choose-project")
+    b.end_feature(.Ok(()))
+    b.feature("Agent handoff between linked installations")
+    let quay = World.plan("${w.folder}/quay")
+    let result = try over_asked(mut b, w, other, mut quay, model)
+    if World.close(move quay) is .Some(left) { std.sys.Stdio.eprintln(left) }
+    result?
+}
+
+priv fn over_asked(mut b: Browser, w: World, pier: World, mut quay: World, model: str) needs { Drive, http.HostLookup, std.sys.TlsRoots } fails { Fault } {
+    b.step("Choose one of two linked destinations and cancel the approved move with a message")?
+    make_folder(quay.folder)?
+    quay.lay_ground()?
+    quay.origin = "http://localhost:${free_port()?}"
+    quay.start_brain()?
+    quay.start_agents()?
+    b.cookie(quay.origin, "ichor_session", quay.cookie)?
+    b.open("${quay.origin}/settings/links")?
+    b.fill("links.name", "Quay")?
+    b.choose("links.code-level", "full")?
+    b.click_for("links.code", .Text("Paste this line on the other Ichor"))?
+    let code = b.words_of("document.querySelector('#link-code .token').innerText.trim()")?
+    over_link(mut b, w, code, "Quay")?
+    let id = b.start_thread(w, "-", "Use Ichor ask_to_move without naming a server, with prompt 'Reply only ACORN'. After calling it run sleep 35 in the foreground, then reply only ASKED.", model)?
+    b.see("ACORN", "#moving .move-card")?
+    b.wait_for("both linked machines can accept the thread", "document.querySelectorAll('#moving [data-c=\"move.ichor\"]').length===2 && document.querySelector('.turn.runs')")?
+    b.pick("move.ichor", "Quay", .Any)?
+    b.click_for("move.save", .Text("Moving to Quay when this turn ends"))?
+    b.fill("composer.text", "Stay here and reply only STAYED.")?
+    b.click_for("composer.send", .Sends("/say"))?
+    b.gone("Moving to Quay", "#moving")?
+    px_reply(mut b, "STAYED")?
+    must_be("the original thread", move_id(mut b)?, id)?
+    b.gone("Here it can only be read.", "#moving")?
+    b.step("Choose Pier on a new card and resume there with the model's prompt")?
+    move_say(mut b, "Call Ichor ask_to_move without a server, with prompt 'Reply only CHESTNUT'. End your turn with ASKED.")?
+    b.see("CHESTNUT", "#moving .move-card")?
+    b.pick("move.ichor", "Pier", .Any)?
+    b.click_for("move.save", .Text("This thread went on to Pier"))?
+    let there = b.read("document.querySelector('[data-c=\"over.follow\"]').getAttribute('href').split('/').at(-1)")?
+    b.cookie(pier.origin, "ichor_session", pier.cookie)?
+    b.open("${pier.origin}/t/$there")?
+    b.see("This thread came from the Ichor", "#turns .note")?
+    b.wait_for("the new turn used the approved instructions", "[...document.querySelectorAll('#turns .it .md')].at(-1)?.innerText.trim()==='CHESTNUT' && !document.querySelector('.turn.runs')")?
+    b.proves("t3.links.handoff-agent")
 }
 
 /// The branch has the name of the thread, which is another one there, and so is what it follows.

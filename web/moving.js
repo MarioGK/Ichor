@@ -254,6 +254,7 @@
     let to = was && mine(was.el) ? was.el : was?.name && [...area.querySelectorAll(`[data-c="${CSS.escape(was.name)}"]`)].find(el => mine(el) && el.getAttribute('href') === was.href)
     if (!to && name === 'composer') to = area.querySelector('[name=text]')
     if (!to && (name === 'menu' || name === 'settings')) to = [...area.querySelectorAll('[aria-current=page]')].find(seen)
+    if (!to && name === 'menu') to = [...area.querySelectorAll('[data-here]')].find(seen)
     if (!to && name === 'conversation' && area.id === 'scroll') to = area
     to ||= [...area.querySelectorAll(FOCUS)].find(el => mine(el) && el.tabIndex >= 0) ?? area
     if (to === area) area.tabIndex = -1

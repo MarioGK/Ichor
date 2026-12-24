@@ -728,13 +728,15 @@ priv fn World.ask_to_move(mut w: World, t: Thread, a: AskToMove) -> Result<str, 
     let why = w.move_blocker(t)
     if !why.is_empty() { return .Err(why) }
     let list = w.move_targets(t)
-    if list.is_empty() { return .Err("There is no other server for work.") }
+    let linked = w.over_targets(t).any({ x => x.0.level == "full" && !x.0.over }) && w.policy.links_enabled()
+    if list.is_empty() && !linked { return .Err("There is no other server for work.") }
     let to = ""
     if !a.server.trim().is_empty() {
         let want = std.text.lower(a.server.trim())
         for x in list { if x.0.id == a.server.trim() || std.text.lower(x.0.name) == want { if x.1.is_empty() { to = x.0.id.clone() } else { return .Err("${x.0.name}: ${x.1}") } } }
         if to.is_empty() { return .Err("There is no server named ${a.server}. Call list_servers.") }
-    } else if !list.any({ x => x.1.is_empty() }) { return .Err("No other server can take this conversation right now.\n${w.servers_text(t)}") }
+    } else if !linked && !list.any({ x => x.1.is_empty() }) { return .Err("No other server can take this conversation right now.\n${w.servers_text(t)}") }
+    if linked { w.ask_over(t) }
     // A newer question takes the place of an open one.
     w.put_move(Move { id: t.id.clone(), key: "", step: .Asked, from: t.host.clone(), to, by_model: true, prompt: short(a.prompt.trim(), 8000), at: now() })
     .Ok("The person sees a card and decides. End your turn now. If they move it, you go on there with your message to yourself.")

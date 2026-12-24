@@ -66,6 +66,13 @@ pub fn px_forge(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.click_for("forges.add", .Text("Sign in to GitHub"))?
     b.fill("forge.value", second)?
     b.click_for("forge.save", .Text("Signed in to github.com as $other."))?
+    b.choose("forges.choice", user)?
+    b.see("Saved.")?
+    b.wait_for("the owner choice has focus", "(e=>(e.focus(),document.activeElement===e))(document.querySelector('select[name=\"use:github.com/$user\"]'))")?
+    b.press("ArrowDown")?
+    b.wait_for("the first account is selected for the owner as well", "document.querySelector('select[name=\"use:github.com/$user\"]').selectedOptions[0].textContent==='$user'")?
+    b.go("/settings/source")?
+    b.wait_for("the first login, host and owner agree", "document.querySelector('.forge-login .grow').innerText.includes('$user') && ['github.com','github.com/$user'].every(k=>document.querySelector('select[name=\"use:'+k+'\"]').selectedOptions[0].textContent==='$user')")?
     b.open("${w.origin}/p")?
     b.pick("project.open", "Vineyard", .Page("/p/pr_"))?
     b.click_for("project.settings", .Page("/settings"))?
@@ -73,6 +80,26 @@ pub fn px_forge(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.see("Now: $other")?
     b.open(b.where()?)?
     b.see("Now: $other")?
+    let settings = b.where()?
+    let address = "https://github.com/$user/$name-vine.git"
+    // The new private repository belongs only to the first account. The other cannot clone it.
+    b.go("/p?add=clone")?
+    b.fill("clone.address", address)?
+    b.choose("clone.way", "HTTPS")?
+    b.fill("clone.to", "${w.folder}/other-vine")?
+    b.click_for("clone.save", .Page("/p/pr_"))?
+    b.wait_for("GitHub refused access to the private repository", "/repository not found|permission denied|authentication failed/i.test(document.querySelector('.clone-card[data-stage=failed]')?.innerText??'')")?
+    b.click_for("clone.remove", .Page("/p"))?
+    b.open(settings)?
+    b.choose("project.account", user)?
+    b.see("Now: $user")?
+    b.go("/p?add=clone")?
+    b.fill("clone.address", address)?
+    b.choose("clone.way", "HTTPS")?
+    b.fill("clone.to", "${w.folder}/own-vine")?
+    b.click_for("clone.save", .Page("/p/pr_"))?
+    b.see("Cloned into", ".clone-done")?
+    must_be("the private branch cloned with the repository account", px_sh(w, "git -C own-vine rev-parse origin/harvest")?, tip)?
     b.proves("t3.project-settings.source-control-account")
 }
 
@@ -378,22 +405,37 @@ pub fn px_access(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.step("Keep agents out of the browser in all projects")?
     b.open("${w.origin}/settings/projects")?
     px_set(mut b, "access.browser", "No", "off")?
-    let _ = px_sh(w, "mkdir -p code/access")?
+    let _ = px_sh(w, "mkdir -p code/access code/closed access-page")?
+    let marker = "BEACON${brain.random_hex(6)}"
+    w.write("access-page/index.html", "<!doctype html><title>Beacon</title><p>$marker</p>")?
+    let port = free_port()?
+    let server = Program.start("Project access page", real_python()?, ["-m", "http.server", "$port", "--bind", "127.0.0.1"], bare_env(w.folder), "${w.folder}/access-page", "${w.folder}/access-page.log")?
+    defer Program.stop(move server)
+    server.wait_for_port(port, 30_000)?
     px_browse(mut b, w, "${w.folder}/code/access")?
     b.click_for("folder.save", .Page("/p/pr_"))?
     let project = b.where()?
     let model = px_live_model(w)?
-    let ask = "Use Ichor tools to check access, including t3_tool_search if needed. If available, call browser_open with about:blank. Never use the shell. Reply only BROWSEROPENED if you could call browser_open, or NOBROWSER if that tool is not available."
-    let _ = b.start_thread(w, "access", ask, model)?
-    px_reply(mut b, "NOBROWSER")?
+    let ask = "Use only Ichor MCP tools. Call browser_open directly for http://127.0.0.1:$port/ and reply only with the word on the page. If browser_open is missing, call tool_call once with name browser_open and arguments '{\"url\":\"http://127.0.0.1:$port/\"}' to confirm the refusal and reply only NOBROWSER. Never use other tools."
+    px_browser_denied(mut b, w, "access", ask, model)?
     b.step("Allow it again for the next session of one project")?
     b.open("$project/settings")?
     px_set(mut b, "access.browser", "Yes", "on")?
     let _ = b.start_thread(w, "access", ask, model)?
-    px_reply(mut b, "BROWSEROPENED")?
+    px_reply(mut b, marker)?
     open_work(mut b)?
-    b.wait_for("the browser call", "[...document.querySelectorAll('#turns .step')].some(e=>e.textContent.toLowerCase().replaceAll('_',' ').includes('browser open'))")?
+    queue_step(mut b, "the successful browser call read the page", "e.matches('.step') && e.querySelector('summary').textContent.toLowerCase().replaceAll('_',' ').includes('browser open') && e.querySelector('.step-body')?.textContent.includes('$marker')")?
+    b.step("The override still denies access in a second project")?
+    px_browse(mut b, w, "${w.folder}/code/closed")?
+    b.click_for("folder.save", .Page("/p/pr_"))?
+    px_browser_denied(mut b, w, "closed", ask, model)?
     b.open("${w.origin}/settings/projects")?
     if b.value("setting.access-browser")? != "off" { fail Fault.Wrong("A project override changed the workspace.") }
     b.proves("t3.project-settings.agent-access")
+}
+
+priv fn px_browser_denied(mut b: Browser, w: World, project: str, ask: str, model: str) needs { Drive } fails { Fault } {
+    let _ = b.start_thread(w, project, ask, model)?
+    px_reply(mut b, "NOBROWSER")?
+    queue_step(mut b, "the rejected call names the browser tool", "e.matches('.step') && /browser[ _]open/i.test(e.textContent) && e.querySelector('.step-body')?.textContent.includes('This tool is unavailable in this turn.')")?
 }

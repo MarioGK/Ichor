@@ -39,6 +39,8 @@ html { overscroll-behavior-x: none; }
   .dot.busy { background: Highlight; } .dot.ask { background: Mark; border: 2px solid CanvasText; } .dot.bad { border-radius: 0; }
   mark, ::highlight(found) { forced-color-adjust: none; background-color: Mark; color: MarkText; }
   ::highlight(found-now) { background-color: Highlight; color: HighlightText; }
+  ::highlight(private) { forced-color-adjust: none; background-color: CanvasText; color: CanvasText; }
+  .side .place[data-here] { outline: 2px solid Highlight; outline-offset: -2px; }
   .side :is(.row, .item)[aria-current="page"], .tabs a[aria-current="page"], #matches .item[aria-selected="true"], #recent .item[aria-selected="true"] { outline: 2px solid Highlight; outline-offset: -2px; }
   .field.switch input { border: 1px solid ButtonText; } .field.switch input::after { background: ButtonText; } .field.switch input:checked { forced-color-adjust: none; background: Highlight; }
   .mine { border-width: 2px; }
