@@ -888,7 +888,10 @@ pub fn Browser.check_tab(mut b: Browser, control: str, url: str, title: str) nee
     while b.watched_title != title && ticks() < end {
         let _ = b.listen(50)?
         // Chrome does not report every new title by itself.
-        if !b.watched_tab.is_empty() && b.watched_title != title { b.watched_title = b.title_of(b.watched_tab)? }
+        if !b.watched_tab.is_empty() && b.watched_title != title {
+            let tab = b.watched_tab.clone()
+            b.watched_title = b.title_of(tab)?
+        }
     }
     if !b.watched_tab.is_empty() { let _ = b.call("Target.closeTarget", "{\"targetId\":${quoted(b.watched_tab)}}")? }
     if b.watched_title != title { fail Fault.Wrong("The tab for $url has title '${b.watched_title}', expected '$title'.") }
