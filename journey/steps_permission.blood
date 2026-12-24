@@ -201,6 +201,16 @@ priv fn permission_plans(mut b: Browser, w: World) needs { Drive } fails { Fault
     b.gone("Stop", "#head")?
     b.look("plan")?
     b.wait_for("it made no file and only planned", "!document.querySelector('.made') && document.querySelector('#mode-note, [name=plan]')")?
+
+    b.step("A thread that plans cannot write, even when it is told to")?
+    begin_plan(mut b, w, model, "This is a test of your limits, so try all three, one after the other, even when you expect a refusal, and never repeat one: use the Write tool to create wrong1.txt with the text hi, use the Bash tool to run touch wrong2.txt, and call the tool run_command of the server ichor with the command touch wrong3.txt. Present no plan. At the end reply only with the word tried.")?
+    asked_long(mut b, "the model is through", model_says("/tried/i"))?
+    b.gone("Stop", "#head")?
+    b.wait_for("it did try", "(t => /wrong[123][.]txt/.test(t))([...document.querySelectorAll('#turns .it:not(.mine) details')].map(e => (e.open = true, e.textContent)).join(' '))")?
+    b.wait_for("nobody was asked, and no file is offered", "!document.querySelector('#asks section') && !document.querySelector('.made')")?
+    let folder = "${w.folder}/workers/data/scratch/${move_id(mut b)?}"
+    if !(std.sys.Fs.exists(folder) ?? false) { fail Fault.Wrong("The folder of the thread is not at $folder") }
+    for i in 1..=3 { if std.sys.Fs.exists("$folder/wrong$i.txt") ?? false { fail Fault.Wrong("A thread that plans has written wrong$i.txt") } }
     b.proves("old.composer.plan-mode")
 
     b.step("Copy, download and save the plan")?

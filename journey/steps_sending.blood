@@ -99,10 +99,13 @@ priv fn composer_ways(mut b: Browser, w: World, thread: str) needs { Drive } fai
     let chat = b.call_god(w, "Harbor", "Look after the harbor.", model)?
     b.click_for("workspace-model.model", .Text("All models"))?
     let efforts = b.words_of("[...document.querySelectorAll('[data-c=\"god.level\"]')].map(o => o.value).join(' ')")?
-    for level in ["low", "medium", "high"] { if !efforts.contains(level) { fail Fault.Wrong("There is no effort $level: $efforts") } }
-    b.pick("god.level", "high", .Text("Saved for the next answer."))?
-    b.open(chat)?
-    b.wait_for("the chat kept the model and level", "(e=>e?.value==='$model' && e.dataset.effort==='high')(document.querySelector('.god-controls .picker-model'))")?
+    for (level, label) in [("low", "Low"), ("medium", "Medium"), ("xhigh", "Extra high"), ("high", "High")] {
+        if !efforts.split(" ").any({ e => e == level }) { fail Fault.Wrong("There is no effort $level: $efforts") }
+        if level != "low" { b.click_for("workspace-model.model", .Text("All models"))? }
+        b.pick("god.level", label, .Text("Saved for the next answer."))?
+        b.open(chat)?
+        b.wait_for("the chat kept the model and the level $level", "(e=>e?.value==='$model' && e.dataset.effort==='$level')(document.querySelector('.god-controls .picker-model'))")?
+    }
     b.proves("old.composer.effort")
 
     b.step("Open the God’s model picker in the middle of a draft")?
@@ -115,6 +118,25 @@ priv fn composer_ways(mut b: Browser, w: World, thread: str) needs { Drive } fai
     b.wait_for("the picker of models is open", "document.querySelector('#model-picker').matches(':popover-open') && document.querySelector('#model-picker').contains(document.activeElement)")?
     b.press("Escape")?
     b.proves("t3.command.model")
+
+    b.step("The soul, a smaller conversation and a skill after a slash")?
+    b.open("${w.origin}/settings/skills")?
+    b.click_for("skills.write", .Text("Write a skill"))?
+    b.fill("skill-write.name", "knots")?
+    b.fill("skill-write.about", "How to tie a rope to the pier")?
+    b.fill("skill-write.text", "Cross the ends and pull.")?
+    b.click_for("skill-write.save", .Page("/settings/skills/sk_"))?
+    b.open(chat)?
+    composer_clear(mut b)?
+    composer_type(mut b, "/kno")?
+    b.see("/skill:knots", "composer.skill")?
+    b.gone("/soul", "#suggest")?
+    composer_clear(mut b)?
+    composer_type(mut b, "/compa")?
+    b.see("/compact", "composer.provider-command")?
+    composer_clear(mut b)?
+    composer_type(mut b, "/soul")?
+    b.pick("composer.command", "/soul", .Page("/edit/SOUL.md"))?
 }
 
 priv fn composer_commands(mut b: Browser, w: World, thread: str) needs { Drive } fails { Fault } {
@@ -189,6 +211,11 @@ priv fn composer_commands(mut b: Browser, w: World, thread: str) needs { Drive }
     b.see("Work server is paused.", "#queue")?
 
     b.step("Stop from the composer")?
+    composer_clear(mut b)?
+    let shown = "(c => document.querySelector('#composer [data-c=\"composer.' + c + '\"]')?.checkVisibility() ?? false)"
+    b.wait_for("Stop is there in place of Send", "$shown('stop') && !$shown('send')")?
+    composer_type(mut b, "a")?
+    b.wait_for("Send is back as soon as something is written", "$shown('send') && !$shown('stop')")?
     composer_clear(mut b)?
     b.click_for("composer.stop", .Gone("Waiting for a server"))?
     b.proves("old.composer.stop")

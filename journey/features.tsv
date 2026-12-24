@@ -164,7 +164,7 @@ old.composer.attach-contents	proven	Attach the contents of a project file	In the
 old.composer.compact	proven	Summarize the memory by hand	Compact makes a summary of the conversation, keeps recent turns and goes on with less.
 old.composer.decision-reply	proven	Answer a question in the composer slot	The question takes the place of the composer and the draft stays. Esc cancels.
 old.composer.draft	proven	Draft survives a reload	The text of each conversation is kept in the browser and on the server, without texts that look like secrets.
-old.composer.effort	proven	Reasoning effort	Low, medium, high or extra high, stored with the model.
+old.composer.effort	open	Reasoning effort	Low, medium, high or extra high, stored with the model.
 old.composer.enter	proven	What Enter does	Enter sends, or steers while a turn runs. Ctrl or Cmd+Enter queues. Shift+Enter makes a new line.
 old.composer.images	proven	Paste, drop and attach images	Up to 8 files; images reach the model as pictures, up to 20 MB, with a preview that can be removed.
 old.composer.mention-file	proven	Mention a file with @	@ and part of a name lists up to 12 files of the project and inserts the path. Files that can hold secrets are left out.
@@ -174,13 +174,13 @@ old.composer.model-filter	open	Filter models by provider in the menu	A column of
 old.composer.model-gone	open	Say when the saved model is gone	The menu says that the saved model is unavailable and asks for another.
 old.composer.plan-mode	proven	Plan or Build	A switch sends the turn in plan mode: the model has no writing tools and only plans.
 old.composer.queue	proven	Queue for the next message	Drafts wait above the composer with Send now, Edit in composer and Discard (after a question).
-old.composer.quickbar	proven	Bar with commands, repositories and skills	A button opens a row of chips to insert, for phones too.
+old.composer.quickbar	open	Bar with commands, repositories and skills	A button opens a row of chips to insert, for phones too.
 old.composer.refresh-models	open	Refresh the list of models	Button that asks Codex or OpenCode for their models again.
 old.composer.secret-guard	proven	Warn before a key is sent	Prompts and drafts that look like a key are not stored.
 old.composer.skill-chip	proven	Use a skill by name	/name or $name puts a skill into the message so that the model uses it.
 old.composer.slash	proven	Commands with /	/compact, /mission, /soul and /fleet, and all skills by name, with search.
 old.composer.stash	proven	Put a prompt aside	Mod+S puts the text into a list of up to 20 (16,000 characters each) per project; restore, delete. Texts with keys are refused.
-old.composer.stop	proven	Stop from the composer	The send button becomes Stop while the bot works and nothing is written.
+old.composer.stop	open	Stop from the composer	The send button becomes Stop while the bot works and nothing is written.
 old.composer.workspace-default	dropped	Go back to the default model	One click lets the bot follow the default of the workspace again.
 old.decisions.approve	dropped	Approve or deny	Approval cards have Approve and Deny.
 old.decisions.bot-tool	proven	Bot lists open decisions	Tool decisions.list.
@@ -664,7 +664,7 @@ t3.command.feedback	open	Send a thread to Codex as feedback	/feedback uploads th
 t3.command.fork	proven	/fork	Opens a new thread with the conversation up to the last completed reply.
 t3.command.goal	proven	/goal keeps the agent working	/goal <criteria> lets the agent go on across turns until it is met; /goal shows it, clear removes it, pause and resume work on Codex and OpenCode. The goal shows at the end of the thread with Resume and Clear.
 t3.command.menu	proven	Slash commands of the provider	/ at the start lists built-in and provider commands of this thread with descriptions, ranked by name first and description second. Within a message only skills, /model and /secret show.
-t3.command.model	proven	/model	Opens the model picker from any line.
+t3.command.model	open	/model	Opens the model picker from any line.
 t3.command.restart-session	proven	Restart the agent session	A palette command ends the provider session, so that the next message loads new skills, plugins and MCP servers.
 t3.command.side	dropped	Side chat with /side or /btw	Opens a side chat in the right panel with the context, folder, model and permissions of the thread, and sends the question there. The main thread goes on. One can be added to the main thread, deleted or opened large.
 t3.composer.banners	proven	Notices stacked on the composer	Notices about provider, limits, connection and branch share one stack at the composer, with title, details, actions and Dismiss.
@@ -715,7 +715,7 @@ t3.connection.version-mismatch	open	Notice when app and server differ	A notice a
 t3.context.auto-compact-limit	proven	Set when Claude compacts by itself	Auto-compact after 100000 to 1000000 tokens, per Claude instance. Empty keeps Claude's default. The context meter says at how many tokens it compacts.
 t3.context.background-compact	open	Prepare the summary beside the turn	Labs switch: Claude, Codex and OpenCode prepare the summary on a copy before the context is full, so the turn does not stop. Uses tokens even when never needed.
 t3.context.chips	proven	Context as chips in the text	Files, terminal text, review comments, page annotations, threads and pull requests are chips at the caret, up to 200 per message. A click shows or opens the source. Undoing, moving and deleting them works like text.
-t3.context.clear	proven	Fresh session in the same thread	/clear: the next message starts a session without the earlier messages, which stay visible. The composer says so before sending and offers to keep the session.
+t3.context.clear	open	Fresh session in the same thread	/clear: the next message starts a session without the earlier messages, which stay visible. The composer says so before sending and offers to keep the session.
 t3.context.compact	open	Compact a conversation by hand	/compact alone in the composer asks the provider to summarize the conversation in place (Claude, Codex, OpenCode, Antigravity, Kiro). A divider shows it with the tokens before and after.
 t3.context.context-meter	proven	Show how full the context is	Used and largest number of tokens and percent, with input, cached and output in the tooltip.
 t3.context.copied-files	proven	Pasting a copied message attaches its files	Copying a sent message with attachments and pasting it attaches the same files again.
@@ -891,7 +891,7 @@ t3.forges.offer	proven	Choose which hosts are offered	A switch for each host whe
 t3.forges.rate-limit	open	Wait when a host limits requests	Requests are bundled and cached, and pause until the time the host names; failures wait longer each time up to 15 minutes.
 t3.forges.settings-page	proven	Page for source control	Lists Git and every host with version, account, sign-in state and how to install; Rescan looks again.
 t3.forges.tokens	proven	Tokens for each host	Tokens for several host names, kept in the secret store or read from a secret provider; never shown again.
-t3.frontend.custom	proven	Use an own build of the interface	Choose a folder with a build or the address of a development server after a warning; the window loads it with the same connections and sign-in; remembered on this device.
+t3.frontend.custom	open	Use an own build of the interface	Choose a folder with a build or the address of a development server after a warning; the window loads it with the same connections and sign-in; remembered on this device.
 t3.frontend.live-edits	proven	See an agent's interface changes live	With a Vite server edits appear without reload; a build folder reloads the window; identity of the server is checked by a fingerprint.
 t3.frontend.restore	proven	Return to the bundled interface	Menu, palette, error page and crash page offer Use bundled frontend; also used when the source is gone at start.
 t3.generate.branch	proven	Branch names	A worktree gets a branch named after the task, with fixed, meaningful or own rules.
@@ -1620,7 +1620,7 @@ t3.threads.bulk.select	dropped	Select several threads	Ctrl/Cmd and click adds on
 t3.threads.cli.thread	proven	Threads from the command line	t3 thread list, start (project, title, model, worktree, branch), send (also --fresh), show (last 10 messages), set model, with --wait, --json and --output-schema
 t3.threads.context.budget	proven	History budget of a handoff	Default 16,000 tokens (about 64,000 bytes), settable from 1,024 to 64,000 with T3CODE_CONTEXT_HANDOFF_TOKEN_CAP. It shrinks to what the model has left after its instructions, the new message (one token per byte, 8,192 per image, 4,096 per other file) and a reserve of at least 16,000 tokens, 25 percent for an unmeasured session and never more than half the window. Unknown windows count as 128,000 tokens. The new message is never shortened
 t3.threads.context.codex-native	open	History goes in as real messages where possible	Codex gets the old messages as real conversation items before the turn. Other providers get them as attributed text in front of the message. An uncertain delivery starts a new session instead of sending the history twice. Slash commands inside quoted history are made harmless
-t3.threads.context.compact	proven	Compact the conversation on demand	"/compact" as a message makes the provider summarise its own memory; the thread shows a compaction row with state. A message sent meanwhile waits, or "Skip compaction and send this message"
+t3.threads.context.compact	open	Compact the conversation on demand	"/compact" as a message makes the provider summarise its own memory; the thread shows a compaction row with state. A message sent meanwhile waits, or "Skip compaction and send this message"
 t3.threads.context.divider	proven	The thread shows where the context changed hands	A row "Context handoff" with old provider and model, arrow, new provider and model; pending and failed states. A change of model or effort inside one provider also shows a divider before the message
 t3.threads.context.fresh-session	proven	Next message with a fresh session (/clear)	"/clear" arms the composer: "Your next message starts a fresh session. The agent won't see earlier messages in this thread." with "Keep the current session". Earlier messages stay visible, a "New session" divider marks the place, and later handoffs and forks do not cross it
 t3.threads.context.idle-compact	open	Compact large idle threads by itself	Setting for Claude threads above 200,000 tokens: when you return, just before the prompt cache expires (2 minutes ahead), or never; each Claude account can override it. Labs: background compaction beside the turn from 65 percent of the window
