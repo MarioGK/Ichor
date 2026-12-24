@@ -174,11 +174,13 @@ priv const CARE_INDEX: str = """
 /// pages of Cup and Mug.
 priv fn bot_groundwork(mut b: Browser, w: World, mut bots: Vec<str>) needs { Drive } fails { Fault } {
     b.step("Choose the cheap model before anything runs")?
-    let model = "claude/${w.model(.Claude)?}"
-    b.open("${w.origin}/fleet")?
-    wait_long(mut b, "both servers offer Claude", "[...document.querySelectorAll('#fleet .offer')].filter(e => e.innerText.includes('Claude') && e.querySelector('.dot.good')).length === 2")?
+    let model = flow_model(mut b,w,true)?
     b.open("${w.origin}/settings")?
     b.choose("settings.model", model)?
+    // The nightly catch-up window lasts six hours. Keep it away from the three manual runs below.
+    let later = b.read("String((new Date().getUTCHours()+10)%24)")?
+    if b.value("settings.zone")? != "UTC" { b.fill("settings.zone","UTC")? }
+    if b.value("settings.hour")? != later { b.fill("settings.hour",later)? }
     b.click_for("settings.save", .Text("Settings saved."))?
     b.open("${w.origin}/settings")?
     has_value(mut b, "settings.model", model)?

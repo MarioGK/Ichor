@@ -1,6 +1,18 @@
 /// Workflows and schedules.
 namespace journey
 
+/// A local credential can expire before the worker starts. Only pick an approved model offered in Noe.
+pub fn flow_model(mut b: Browser,w: World, both: bool = false) -> str needs { Drive } fails { Fault } {
+    b.open("${w.origin}/fleet")?
+    b.wait_for("both agents are reporting", "document.querySelectorAll('#fleet [title=Connected]').length===2")?
+    for (provider,label) in [(wire.Provider.Antigravity,"Antigravity"),(wire.Provider.Claude,"Claude")] {
+        let .Ok(model) = try w.model(provider) else { continue }
+        let count = b.read("String([...document.querySelectorAll('#fleet .offer')].filter(e=>e.innerText.includes('$label') && e.querySelector('.dot.good')).length)")?
+        if count == "2" || (!both && count == "1" && provider == .Antigravity) { return "${brain.name_of(provider)}/$model" }
+    }
+    fail Fault.Missing("No signed-in server offers an approved Antigravity or Claude model for this step.")
+}
+
 pub fn flows_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
     b.step("Open Noe")?
     b.enter(w)?
@@ -121,7 +133,7 @@ priv fn schedule_steps(mut b: Browser, w: World) needs { Drive } fails { Fault }
 
 priv fn schedule_messages(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.step("Run a paused task and keep the schedule")?
-    let model = "antigravity/${w.model(.Antigravity)?}"
+    let model = flow_model(mut b,w)?
     b.open("${w.origin}/routines/new")?
     b.fill("routines.name", "Amber watch")?
     b.fill("routines.instructions", "Answer with just amber. Do not use tools.")?
@@ -557,7 +569,7 @@ priv fn flow_clock(mut b: Browser,w: World) needs { Drive } fails { Fault } {
 
 priv fn flow_agent_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.step("A real agent returns data and a thread; a failed code step can resume")?
-    let model = "antigravity/${w.model(.Antigravity)?}"
+    let model = flow_model(mut b,w)?
     flow_file(mut b,w,"counting","""
         {version:1},async()=>{
           const answer=await agent('count',{model:'$model',brief:'Do not use any tools. Reply with exactly the JSON object {"lamps":7} without Markdown.',returns:{lamps:'number'},timeout:120000,quiet:1500})
@@ -605,7 +617,7 @@ priv fn start_named_flow(mut b: Browser, name: str) needs { Drive } fails { Faul
 
 priv fn schedule_overlap(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.step("Leave out an interval while the previous turn is waiting for a worker")?
-    let model = "antigravity/${w.model(.Antigravity)?}"
+    let model = flow_model(mut b,w)?
     b.open(w.origin)?
     hold_servers(mut b)?
     b.open("${w.origin}/routines/new")?
@@ -632,7 +644,7 @@ priv fn schedule_overlap(mut b: Browser, w: World) needs { Drive } fails { Fault
 
 priv fn schedule_project(mut b: Browser,w: World) needs { Drive } fails { Fault } {
     b.step("Create a project task and compare new, shared and named checkouts")?
-    let model = "antigravity/${w.model(.Antigravity)?}"
+    let model = flow_model(mut b,w)?
     let repo = "${w.folder}/origin"
     make_folder(repo)?
     let _ = project_git(w,["init","-b","main"])?
@@ -648,7 +660,7 @@ priv fn schedule_project(mut b: Browser,w: World) needs { Drive } fails { Fault 
     b.fill("routines.name", "Read the chart")?
     b.fill("routines.instructions", "Reply only CHART. Use no tools.")?
     b.choose("routines.where", "Project: Moorings")?
-    if (try w.model(.Claude)) is .Ok(claude) {
+    if (try w.model(.Claude)) is .Ok(claude) && b.read("String(!!document.querySelector('[name=model] option[value=\"claude/$claude\"]'))")? == "true" {
         b.choose("routines.model", "claude/$claude")?
         b.choose("routines.effort", "low")?
         b.click("routines.paused")?
@@ -657,7 +669,7 @@ priv fn schedule_project(mut b: Browser,w: World) needs { Drive } fails { Fault 
         has_value(mut b,"routines.effort","low")?
         b.click("routines.paused")?
     }
-    b.choose("routines.model",model)?
+    if b.value("routines.model")? != model { b.choose("routines.model",model)? }
     b.choose("routines.mode", "ask")?
     b.click("routines.plan")?
     b.click("routines.paused")?
@@ -705,7 +717,7 @@ priv fn schedule_project(mut b: Browser,w: World) needs { Drive } fails { Fault 
 
 priv fn flow_tools(mut b: Browser,w: World) needs { Drive } fails { Fault } {
     b.step("A project agent adds and lists a to-do, then creates, changes, runs and deletes a task")?
-    let model = "antigravity/${w.model(.Antigravity)?}"
+    let model = flow_model(mut b,w)?
     b.open(w.origin)?
     if b.value("composer.model")? != model { b.choose("composer.model",model)? }
     b.fill("composer.text","Use Noe create_work with title 'Polish the compass' and project 'Moorings', then list_work. Reply only with BOARDREADY.")?
@@ -728,7 +740,7 @@ priv fn flow_tools(mut b: Browser,w: World) needs { Drive } fails { Fault } {
 
 priv fn flow_mission(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.step("A lead schedules independent steps, then starts the dependent worker after approval")?
-    let model = "antigravity/${w.model(.Antigravity)?}"
+    let model = flow_model(mut b,w)?
     b.open("${w.origin}/m")?
     b.fill("missions.goal", """
         Use plan_mission once now with outcome 'Two harbor checks and a signal' and three tasks in this exact order.
@@ -764,7 +776,7 @@ priv fn flow_mission(mut b: Browser, w: World) needs { Drive } fails { Fault } {
 
 priv fn schedule_delivery(mut b: Browser,w: World) needs { Drive } fails { Fault } {
     b.step("Show a failed checkout, then deliver an immediate and a queued message during a real turn")?
-    let model = "antigravity/${w.model(.Antigravity)?}"
+    let model = flow_model(mut b,w)?
     b.open("${w.origin}/routines/new")?
     b.fill("routines.name","Watch shifts")?
     b.choose("routines.where","Project: Moorings")?
@@ -815,7 +827,7 @@ priv fn schedule_delivery(mut b: Browser,w: World) needs { Drive } fails { Fault
 
 priv fn flow_validation(mut b: Browser,w: World) needs { Drive } fails { Fault } {
     b.step("Retry a failed worker turn once, then ask for help")?
-    let model = "antigravity/${w.model(.Antigravity)?}"
+    let model = flow_model(mut b,w)?
     flow_file(mut b,w,"grounded","{version:1},async()=>agent('lost',{project:'Moorings',checkout:'new',base:'missing-pier-branch',model:'$model',mode:'ask',brief:'Reply only LOST.',timeout:60000})")?
     start_named_flow(mut b,"grounded")?
     wait_long(mut b,"a failed checkout is retried once", "document.querySelector('#flow-run').innerText.includes('Agent stopped')")?

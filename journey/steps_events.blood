@@ -434,10 +434,9 @@ priv const EVENT_ORDERS: str = """
 
 priv fn event_bot_steps(mut b: Browser, w: World, github: Sender) needs { Drive } fails { Fault } {
     b.step("Choose the cheap model and make a bot")?
-    let model = "antigravity/${w.model(.Antigravity)?}"
     b.open(w.origin)?
     release_servers(mut b)?
-    wait_long(mut b, "both servers offer Antigravity", "[...document.querySelectorAll('#fleet .offer')].filter(e => e.innerText.includes('Antigravity') && e.querySelector('.dot.good')).length === 2")?
+    let model = flow_model(mut b,w,true)?
     b.open("${w.origin}/settings")?
     b.choose("settings.model", model)?
     b.click_for("settings.save", .Text("Settings saved."))?
@@ -492,7 +491,7 @@ priv fn event_bot_steps(mut b: Browser, w: World, github: Sender) needs { Drive 
 
 priv fn event_quiet_steps(mut b: Browser, w: World, github: Sender) needs { Drive } fails { Fault } {
     b.step("A quiet routine with news from its check says nothing when nothing changed")?
-    let model = "antigravity/${w.model(.Antigravity)?}"
+    let model = flow_model(mut b,w,true)?
     b.open("${w.origin}/routines/new")?
     b.fill("routines.name", "Quiet look")?
     b.choose("routines.model", model)?
@@ -532,7 +531,7 @@ priv fn event_quiet_steps(mut b: Browser, w: World, github: Sender) needs { Driv
 
 priv fn event_bot_triggers(mut b: Browser,w: World) needs { Drive } fails { Fault } {
     b.step("Limit idle runs to once per quiet period and separate bot and worker completions")?
-    let model = "antigravity/${w.model(.Antigravity)?}"
+    let model = flow_model(mut b,w,true)?
     let pages: Vec<str> = []
     for trigger in ["reply","worker","idle"] {
         b.open("${w.origin}/routines/new")?
@@ -682,7 +681,7 @@ priv fn event_field_steps(mut b: Browser, w: World) needs { Drive } fails { Faul
 
 priv fn event_limits(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.step("Run a webhook prompt and record refused deliveries")?
-    let model = "antigravity/${w.model(.Antigravity)?}"
+    let model = flow_model(mut b,w)?
     b.open(w.origin)?
     hold_servers(mut b)?
     b.open("${w.origin}/routines/new")?
