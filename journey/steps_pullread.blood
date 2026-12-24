@@ -45,8 +45,12 @@ priv fn pull_page_steps(mut b: Browser, w: World, fj: ForgeServer, gt: ForgeServ
     b.click_for("pull.state", .Text("Opened again."))?
     b.see("Open", "#pull-head .pr-state")?
     b.proves("t3.pr-detail.comment")
+}
 
+priv fn pull_edit_steps(mut b: Browser, w: World, gt: ForgeServer) needs { Drive } fails { Fault } {
+    let first = "/repos/bob/garden/pulls/1"
     b.step("Change the title and the description")?
+    open_pull(mut b, w, gt, "garden/1")?
     b.click_for("pull.edit-title", .Text("Title"))?
     b.fill("pull-title.title", "")?
     b.fill("pull-title.title", "Plant red roses")?
@@ -73,8 +77,12 @@ priv fn pull_page_steps(mut b: Browser, w: World, fj: ForgeServer, gt: ForgeServ
     b.wait_for("bug instead of flowers", "document.querySelector('.pr-labels').textContent === 'bug'")?
     gt.wait_for("bob", first, "\"name\":\"bug\"")?
     b.proves("t3.pr-detail.labels")
+}
 
+priv fn pull_people_steps(mut b: Browser, w: World, gt: ForgeServer) needs { Drive } fails { Fault } {
+    let first = "/repos/bob/garden/pulls/1"
     b.step("Ask for a review and take it back")?
+    open_pull(mut b, w, gt, "garden/1")?
     b.click_for("pull.people", .Text("cid"))?
     b.look("pull-people")?
     b.fill("pull-people.search", "ci")?
@@ -99,9 +107,11 @@ priv fn pull_page_steps(mut b: Browser, w: World, fj: ForgeServer, gt: ForgeServ
     b.click_for("pull.refresh", .Text("🚀 2"))?
     b.click_for("pull.sign", .Text("🚀 1"))?
     b.proves("t3.pr-detail.reactions")
+}
 
-
+priv fn pull_copy_steps(mut b: Browser, w: World, gt: ForgeServer) needs { Drive } fails { Fault } {
     b.step("Copy its address, number, branch and commits")?
+    open_pull(mut b, w, gt, "garden/1")?
     b.wait_for("what is copied can be read", "(window.copies ??= (() => { const all = [], own = navigator.clipboard.writeText.bind(navigator.clipboard); navigator.clipboard.writeText = x => { all.push(x); return own(x) }; return all })(), true)")?
     let address = "${gt.web}/bob/garden/pulls/1"
     b.click_for("pull.menu", .Text("Copy the address"))?
@@ -117,7 +127,9 @@ priv fn pull_page_steps(mut b: Browser, w: World, fj: ForgeServer, gt: ForgeServ
     b.click_for("pull.copy-commit", .Any)?
     b.wait_for("all seven, in this order", "copies.length === 7 && copies[4] === '$address' && copies[5] === '#1' && /^[0-9a-f]{40}$/.test(copies[6])")?
     b.proves("t3.pr-detail.copy")
+}
 
+priv fn pull_story_steps(mut b: Browser, w: World, fj: ForgeServer, gt: ForgeServer) needs { Drive } fails { Fault } {
     b.step("The timeline has everything in order")?
     open_pull(mut b, w, fj, "garden/1")?
     b.click_for("pull.tab.timeline", .Page("tab=time"))?
@@ -149,9 +161,11 @@ priv fn pull_page_steps(mut b: Browser, w: World, fj: ForgeServer, gt: ForgeServ
     b.click_for("pull.story-resolved", .Gone("src/garden.txt:5"))?
     b.click_for("pull.story-resolved", .Text("src/garden.txt:5"))?
     b.proves("t3.pr-detail.timeline")
+}
 
+priv fn pull_complete_steps(mut b: Browser, w: World, gt: ForgeServer) needs { Drive } fails { Fault } {
     b.step("People behind an @ and numbers behind a # or a !")?
-    b.click_for("pull.tab.summary", .Page("/garden/1"))?
+    open_pull(mut b, w, gt, "garden/1")?
     b.fill("pull-comment.text", "Ask @ci")?
     b.see("@cid", "#pull-matches")?
     b.look("pull-matches")?

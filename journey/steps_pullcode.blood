@@ -180,7 +180,9 @@ priv fn pull_review_steps(mut b: Browser, w: World, fj: ForgeServer, gt: ForgeSe
     b.wait_for("only a comment is possible", "!document.querySelector('[data-c=\"pull-review.approve\"]')")?
     b.click_for("pull-review-box.close", .Gone("Nobody can approve an own pull request."))?
     b.proves("t3.pr-review.submit")
+}
 
+priv fn pull_viewed_steps(mut b: Browser, w: World, fj: ForgeServer) needs { Drive } fails { Fault } {
     b.step("Tick files as viewed. After a push a changed one opens again")?
     open_pull(mut b, w, fj, "garden/1")?
     b.click_for("pull.tab.code", .Page("tab=code"))?
@@ -198,6 +200,8 @@ priv fn pull_review_steps(mut b: Browser, w: World, fj: ForgeServer, gt: ForgeSe
     b.wait_for("the others stay folded", "[...document.querySelectorAll('.pr-file')].find(f => f.dataset.path === 'src/water.rs').open === false")?
     b.click_for("pull.view-all", .Text("Mark all as not viewed"))?
     b.click_for("pull.view-all", .Text("Mark all as viewed"))?
+    b.see("0 of", "#pull-viewed-count")?
+    b.proves("t3.pr-review.viewed")
 }
 
 priv fn pull_tick(mut b: Browser, path: str) needs { Drive } fails { Fault } {
@@ -223,8 +227,10 @@ priv fn pull_talk_steps(mut b: Browser, w: World, fj: ForgeServer, gt: ForgeServ
 
     b.step("A long conversation shows its first answers, and the rest on request")?
     let first = gt.says("bob", "/repos/bob/garden/pulls/1/reviews/1/comments")?
-    let id = first[6..first.find(",") ?? 6].clone()
-    for i in 0..22 { let _ = gt.change("cid", "POST", "/repos/bob/garden/pulls/1/comments/${id.replace(":", "")}/replies", "{\"body\":\"Answer number $i\"}")? }
+    let comments = std.json.Value.parse(first) ?? .Null
+    let .Some(comment) = comments.at_view(0) else { fail Fault.Wrong("Gitea returned no comment to answer") }
+    let id = brain.jnumber(comment, "id")
+    for i in 0..22 { let _ = gt.change("cid", "POST", "/repos/bob/garden/pulls/1/comments/$id/replies", "{\"body\":\"Answer number $i\"}")? }
     b.click_for("pull.refresh", .Text("more answers"))?
     b.gone("Answer number 21", ".pr-thread")?
     b.click_for("pull.more-replies", .Text("Answer number 21"))?
