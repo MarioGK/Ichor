@@ -183,7 +183,8 @@ export async function look(r: Run): Promise<Look> {
   const last = d.messages?.at(-1)
   const text = last?.role === "assistant" ? last.text : ""
   if (pendingRequestCount) return { state: "failed", text, link, why: "The agent waits for an answer to a question. Open the thread to give it." }
-  if (["running", "starting", "queued", "preparing"].includes(status)) return { state: "busy", text, link }
+  // Without a question, "waiting" is a turn that waits for its own background work and goes on by itself.
+  if (["running", "starting", "queued", "preparing", "waiting"].includes(status)) return { state: "busy", text, link }
   if (status !== "completed" && status !== "idle") return { state: "failed", text, link, why: d.error ? JSON.stringify(d.error).slice(0, 300) : `The agent ended with "${status}".` }
   // A message that was just sent has not begun its turn yet.
   if (last?.role === "user" && Date.now() - Date.parse(updatedAt) < 60_000) return { state: "busy", text, link }
