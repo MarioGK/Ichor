@@ -19,17 +19,31 @@ pub fn search_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault 
     b.see("São Tomé", "#turns .mine")?
     let cargo = b.where()?
     b.open(w.origin)?
+    // The composer remembers the project.
+    if b.value("composer.project")? != "" { b.choose("composer.project", "No project")? }
     b.fill("composer.text", FERRY)?
     b.click_for("composer.send", .Page("/t/th_"))?
     b.see("ferry", "#turns .mine")?
     let ferry = b.where()?
 
-    find_message(mut b, w, cargo)?
-    filter_messages(mut b, w)?
-    find_in_lists(mut b, w)?
-    mission_money(mut b, w)?
-    set_prices(mut b, w)?
+    b.end_feature(.Ok(()))
+    b.feature("Finding a message")
+    let find_message_done = try find_message(mut b, w, cargo)
+    b.end_feature(move find_message_done)
+    b.feature("Filters of the search")
+    let filter_messages_done = try filter_messages(mut b, w)
+    b.end_feature(move filter_messages_done)
+    b.feature("Search in lists")
+    let find_in_lists_done = try find_in_lists(mut b, w)
+    b.end_feature(move find_in_lists_done)
+    b.feature("Money of missions")
+    let mission_money_done = try mission_money(mut b, w)
+    b.end_feature(move mission_money_done)
+    b.feature("Prices")
+    let set_prices_done = try set_prices(mut b, w)
+    b.end_feature(move set_prices_done)
 
+    b.feature("Tokens of turns")
     // They have the default model, so they must never start.
     b.step("Threads that never ran have no tokens")?
     for thread in [ferry, cargo] {
@@ -244,6 +258,8 @@ priv fn real_turns(mut b: Browser, w: World, model: str) needs { Drive } fails {
     b.see("Today", ".day-table")?
     b.look("usage-turns")?
 
+    b.end_feature(.Ok(()))
+    b.feature("A bot that searches")
     bot_searches(mut b, w, model)?
     b.patience_ms = usual
 }

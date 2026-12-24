@@ -19,7 +19,6 @@ pub fn links_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault }
     let other = render_ask(mut b, model, "Reply with only the word Harbour.")?
     render_wait_end(mut b)?
 
-    b.step("Paths in code, in words and in links open the file at its line")?
     b.open("${w.origin}/p")?
     b.fill("project.name", "Tea paths")?
     b.fill("project.url", render_repo(w, "teahouse")?)?
@@ -39,6 +38,33 @@ pub fn links_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault }
     b.wait_for("the answer", "$md.innerText.includes('Then the plan')")?
     b.patience_ms = 15_000
     render_wait_end(mut b)?
+    b.end_feature(.Ok(()))
+    b.feature("Links to files")
+    let links_files_done = try links_files(mut b, w, thread)
+    b.end_feature(move links_files_done)
+    b.feature("The menu of a file link")
+    let links_menu_done = try links_menu(mut b, thread)
+    b.end_feature(move links_menu_done)
+    b.feature("Links to the web")
+    let links_web_done = try links_web(mut b, thread)
+    b.end_feature(move links_web_done)
+    b.feature("Links to threads")
+    let links_threads_done = try links_threads(mut b, thread, other)
+    b.end_feature(move links_threads_done)
+    b.feature("Templates")
+    let links_template_done = try links_template(mut b, thread)
+    b.end_feature(move links_template_done)
+    b.feature("Documents")
+    let links_document_done = try links_document(mut b, thread)
+    b.end_feature(move links_document_done)
+    b.feature("Links to pull requests and issues")
+    links_pulls(mut b, w, model)?
+}
+
+priv fn links_files(mut b: Browser, w: World, thread: str) needs { Drive } fails { Fault } {
+    b.step("Paths in code, in words and in links open the file at its line")?
+    b.open(thread)?
+    let md = "[...document.querySelectorAll('#turns .it .md')].at(-1)"
     let links = "[...$md.querySelectorAll('a.file-link')]"
     b.wait_for("four links with the icon of the file", "$links.length === 4 && $links.every(a => a.querySelector('svg'))")?
     b.wait_for("each one leads to its file and line", "$links.map(a => decodeURIComponent(a.getAttribute('href').split('path=')[1])).join(' ') === 'src/kettle.ts&line=2 src/cup.ts notes.md&line=6 src/cup.ts&line=1'")?
@@ -63,8 +89,13 @@ pub fn links_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault }
     close_panel(mut b)?
     render_choice(mut b, w, "chat.files", "panel")?
     b.proves("t3.markdown.link-files")
+}
 
+priv fn links_menu(mut b: Browser, thread: str) needs { Drive } fails { Fault } {
     b.step("A file link has a menu")?
+    b.open(thread)?
+    let md = "[...document.querySelectorAll('#turns .it .md')].at(-1)"
+    let links = "[...$md.querySelectorAll('a.file-link')]"
     b.open(thread)?
     let menu = "$links[0].dispatchEvent(new MouseEvent('contextmenu', {bubbles: true, cancelable: true, clientX: 500, clientY: 200}))"
     b.wait_for("the menu", "($menu, true)")?
@@ -92,8 +123,12 @@ pub fn links_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault }
     b.wait_for("the browser would open the file by itself", "(() => { const was = open; let to = ''; window.open = url => { to = url }; $menu; return new Promise(done => setTimeout(() => { document.querySelector('[data-c=\"file-menu.browser\"]')?.click(); window.open = was; done(to.startsWith('/raw/t/')) }, 700)) })()")?
     close_panel(mut b)?
     b.proves("t3.markdown.link-menu")
+}
 
+priv fn links_web(mut b: Browser, thread: str) needs { Drive } fails { Fault } {
     b.step("A link to a page of the web has its icon and a menu, and opens where this device wants")?
+    b.open(thread)?
+    let md = "[...document.querySelectorAll('#turns .it .md')].at(-1)"
     let web = "$md.querySelector('a[href=\"https://github.com/\"]')"
     b.wait_for("the icon and a new tab", "$web.querySelector('.site-icon, svg') && $web.target === '_blank'")?
     let more = "$web.dispatchEvent(new MouseEvent('contextmenu', {bubbles: true, cancelable: true, clientX: 500, clientY: 200}))"
@@ -106,26 +141,34 @@ pub fn links_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault }
     b.click_for("link-menu.browser", .Page("panel=browser"))?
     b.wait_for("the browser of the thread goes there", "document.querySelector('#panel [data-c=\"browser.url\"]')?.value.includes('github.com')")?
     close_panel(mut b)?
+}
 
+priv fn links_threads(mut b: Browser, thread: str, other: str) needs { Drive } fails { Fault } {
     b.step("A link to a thread shows its title and state, and opens it here")?
+    b.open(thread)?
+    let md = "[...document.querySelectorAll('#turns .it .md')].at(-1)"
     let chip = "$md.querySelector('a.about-link')"
     b.wait_for("the title of the thread", "$chip?.innerText.trim().length > 0 && !$chip.innerText.includes('http')")?
     b.wait_for("its state and a card with more", "$chip.querySelector('.dot') && /ago|just now/.test($chip.title)")?
     b.wait_for("a click opens it in this window", "($chip.click(), true)")?
     b.see("Harbour", "#turns .it .md")?
-    if b.where()? != other { fail Fault.Wrong("the link opened ${b.where()?} and not $other") }
-    b.open(thread)?
-
+    if b.where()?.split("?")[0] != other { fail Fault.Wrong("the link opened ${b.where()?} and not $other") }
     b.proves("t3.markdown.link-threads")
     b.proves("t3.markdown.link-external")
+}
 
+priv fn links_template(mut b: Browser, thread: str) needs { Drive } fails { Fault } {
     b.step("A template of Codex is a card that begins the next message")?
+    b.open(thread)?
+    let md = "[...document.querySelectorAll('#turns .it .md')].at(-1)"
     b.see("Tea menu", ".template-card")?
     b.see("Document template", ".template-card")?
     b.wait_for("its skill is in the composer", "($md.querySelector('[data-c=\"template.use\"]').click(), document.querySelector('#composer [name=text]').value === 'Create a document using this $$artifact-template-tea about…')")?
     b.fill("composer.text", "")?
     b.proves("t3.markdown.artifact-template")
+}
 
+priv fn links_document(mut b: Browser, thread: str) needs { Drive } fails { Fault } {
     b.step("A document in the panel leaves out its header, and its tasks can be ticked")?
     b.open("$thread?panel=files&mode=view&path=notes.md")?
     b.see("Tasks", "#panel .md h1")?
@@ -141,7 +184,6 @@ pub fn links_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault }
     b.see("- [x] pour it", "#panel")?
     b.see("tags: tea", "#panel")?
     b.proves("t3.markdown.task-toggle")
-    links_pulls(mut b, w, model)?
 }
 
 /// A public pull request, which GitHub shows without a sign-in.

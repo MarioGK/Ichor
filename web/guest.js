@@ -39,7 +39,8 @@
 
   // The newest line stays in view until somebody scrolls up. The page of the owner has more, see `follow.js`.
   function followEnd(root, later) {
-    const box = root?.querySelector('#scroll')
+    // This script is on every page, and only guests have nothing better.
+    const box = root?.querySelector('#head[data-guest-check]') && root.querySelector('#scroll')
     if (!box) return
     let stay = true
     const down = () => { if (stay) box.scrollTop = box.scrollHeight }

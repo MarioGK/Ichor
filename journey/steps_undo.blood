@@ -32,7 +32,7 @@ pub fn undo_cut_steps(mut b: Browser, mut w: World) needs { Drive } fails { Faul
 
     b.step("Go on with a turn that a person stopped, and start it again")?
     b.open(w.origin)?
-    b.choose("composer.model", model)?
+    tools_model(mut b, model)?
     b.fill("composer.text", "Run the shell command sleep 9 now. When it is done, reply with the word cedar in capital letters only.")?
     b.click_for("composer.send", .Page("/t/th_"))?
     b.see("sleep 9", "item.command")?
@@ -55,12 +55,11 @@ pub fn undo_cut_steps(mut b: Browser, mut w: World) needs { Drive } fails { Faul
     b.fill("project.name", "Late garden")?
     b.fill("project.url", "${w.folder}/garden")?
     b.click_for("project.save", .Page("/p/pr_"))?
-    b.choose("composer.model", model)?
+    tools_model(mut b, model)?
     b.fill("composer.text", "Reply with the word maple in capital letters only.")?
     b.click_for("composer.send", .Page("/t/th_"))?
     b.see("The folder could not be prepared.", "#turns")?
     undo_ground(w)?
-    b.proves("old.chat.failure-cause")
     b.click_for("turn.retry", .Gone("The folder could not be prepared."))?
     undo_said(mut b, "maple")?
     b.proves("t3.threads.rewind.retry")
@@ -184,7 +183,7 @@ priv fn undo_kept(mut b: Browser, w: World, model: str) -> str needs { Drive } f
     b.fill("project.name", "Garden")?
     b.fill("project.url", "${w.folder}/garden")?
     b.click_for("project.save", .Page("/p/pr_"))?
-    b.choose("composer.model", model)?
+    tools_model(mut b, model)?
     undo_do(mut b, "echo mint > herbs.txt && rm old.txt && echo roses >> plan.md", "maple")?
     let thread = b.where()?.split("/t/")[1].split("?")[0].clone()
     let tree = undo_tree(w, thread)?
@@ -344,7 +343,7 @@ pub fn undo_diff_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fau
     b.fill("project.name", "Garden")?
     b.fill("project.url", repo.clone())?
     b.click_for("project.save", .Page("/p/pr_"))?
-    b.choose("composer.model", model)?
+    tools_model(mut b, model)?
     undo_do(mut b, "echo mint > herbs.txt && rm old.txt && echo roses >> plan.md && printf 'P\\0NG1234567' > photo.png", "maple")?
     b.patience_ms = usual
     let thread = b.where()?.split("/t/")[1].split("?")[0].clone()
@@ -939,7 +938,7 @@ pub fn undo_fork_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fau
     b.patience_ms = 90_000
     defer undo_patience(mut b, usual)
     b.open(project)?
-    b.choose("composer.model", model)?
+    tools_model(mut b, model)?
     b.fill("composer.text", "The secret color is teal. Reply with the word maple in capital letters only.")?
     b.click_for("composer.send", .Page("/t/th_"))?
     undo_said(mut b, "maple")?
@@ -1026,7 +1025,7 @@ pub fn undo_repo_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fau
 
     b.step("Without a repository new files are listed, and an edit shows its patch in the conversation")?
     b.open(w.origin)?
-    b.choose("composer.model", model)?
+    tools_model(mut b, model)?
     b.fill("composer.text", "Use your Write tool to make the file note.txt in the current folder with the two lines first and second. Then use your Edit tool to replace second by third. Then reply with the word maple in capital letters only.")?
     b.click_for("composer.send", .Page("/t/th_"))?
     undo_said(mut b, "maple")?

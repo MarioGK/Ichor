@@ -51,6 +51,7 @@ pub fn World.thread_menu(w: World, q: Req) -> Option<http.SafeHtml> needs { std.
         list.push(kit.Choice { control: "thread.tags", label: if t.stand.tags.is_empty() { "Tags…" } else { "Tags: ${std.text.join(t.stand.tags, ", ")}" }, sign: "tag", act: .Post("/threads/tags") })
         list.push(kit.Choice { control: "thread.move-up", label: "Move up", sign: "up", act: .Post("/threads/move?dir=up") })
         list.push(kit.Choice { control: "thread.move-down", label: "Move down", sign: "down", act: .Post("/threads/move?dir=down") })
+        list.push(kit.Choice { control: "thread.new-tab", label: "Open in a new tab", sign: "out", act: .Here("window.open('/t/${t.id}', '_blank')") })
         list.push(kit.Choice { control: "thread.copy", label: "Copy", sign: "files", act: .Menu("$here/copy") })
         list.push(kit.Choice { control: "thread.share", label: "Share", sign: "out", act: .Here("noePhone.share({title:${kit.js(t.title)},url:location.origin+'/t/${t.id}'})") })
         list.push(kit.Choice { control: "thread.select", label: "Select threads", sign: "check", act: .Here("noePhone.selectThread('${t.id}')") })

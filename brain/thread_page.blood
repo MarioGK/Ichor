@@ -417,6 +417,7 @@ pub fn World.draw_turn_with(w: World, mut h: http.HtmlBuf, turn: str, items: Vec
         w.draw_turn_cost(mut h, t)
         w.draw_made(mut h, t)
         w.draw_cut(mut h, t)
+        w.draw_open_steps(mut h, t)
     }
     kit.close(mut h, "section")
 }
@@ -588,6 +589,8 @@ pub fn World.thread_act(mut w: World, q: Req) -> Reply needs { Change } {
     }
     if q.at(2) == "work" || q.at(2) == "step" { return w.turn_work_act(q, t) }
     if w.follow_act(q, t) is .Some(r) { return r }
+    if q.at(2) == "continue" { return w.continue_steps(t) }
+    if q.at(2) == "mission" { return w.mission_from_message(q, t) }
     if q.at(2) == "source" { return w.message_source(q, t) }
     if q.at(2) == "diagram" { return draw_diagram(q) }
     match q.at(2) {

@@ -120,6 +120,8 @@ pub fn offline_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault
     b.proves("t3.connection.app-offline-banner")
     w.start_brain()?
     b.heard_again()?
+    b.wait_for("the messages are still there and the note is gone", "document.querySelector('#connection').hidden && document.querySelector('#main').innerText.includes('First the pier')")?
+    b.proves("old.chat.cached")
 
     offline_versions(mut b, mut w, first)?
     offline_pages(mut b, w)?

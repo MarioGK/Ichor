@@ -181,10 +181,12 @@ priv fn agents_cards(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.see("This turn failed.", ".turn-cut")?
     b.look("error-signin")?
     b.click_for("accounts.go", .Page("/settings/accounts"))?
+    b.proves("old.chat.failure-cause")
     b.open("${w.origin}/t/th_signed")?
     b.click_for("turn.retry", .Gone("This turn failed."))?
     b.see("MARZIPAN", "#turns .it .md")?
     b.proves("t3.tool.retry")
+    b.proves("old.chat.retry")
 
     b.step("The thread that leads a mission shows its phases and their threads")?
     b.open("${w.origin}/t/th_lead")?

@@ -46,7 +46,23 @@ pub fn reading_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault
     b.click("thread.end")?
     b.wait_for("the end, without the button", "$READING_END && document.querySelector('#to-end').hidden")?
 
-    reading_places(mut b, w, thread)?
+    b.end_feature(.Ok(()))
+    b.feature("Other senders")
+    let reading_sender_done = try reading_sender(mut b, thread)
+    b.end_feature(move reading_sender_done)
+    b.feature("What happened to a thread")
+    let reading_marks_done = try reading_marks(mut b, w)
+    b.end_feature(move reading_marks_done)
+    reading_places(mut b, w, thread)
+    b.feature("Finding in a thread")
+    let found = try reading_find(mut b, thread)
+    b.end_feature(move found)
+    reading_map(mut b, thread)
+    b.feature("A conversation with a model")
+    reading_live(mut b, w)?
+}
+
+priv fn reading_sender(mut b: Browser, thread: str) needs { Drive } fails { Fault } {
     b.step("A message of a routine is one line with its sender, which leads to its source")?
     b.open(thread)?
     b.see("Routine", "message.sender")?
@@ -55,7 +71,9 @@ pub fn reading_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault
     b.click_for("message.sender", .Text("It washed the pot with care."))?
     b.click_for("message.source", .Page("/t/th_other"))?
     b.proves("t3.message.sender")
+}
 
+priv fn reading_marks(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.step("What happened to a thread stands in it as a line, with a link to the other thread")?
     b.open("${w.origin}/t/th_other")?
     b.click_for("thread.menu", .Text("Fork from here"))?
@@ -77,25 +95,30 @@ pub fn reading_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault
     b.click_for("about.open", .Page("/t/th_"))?
     b.open(copy)?
     b.proves("t3.turn.dividers")
-
-    reading_find(mut b, thread)?
-    reading_map(mut b, thread)?
-    reading_live(mut b, mut w)?
 }
 
 /// Where the first message in the window is, as its number.
 priv fn reading_top() -> str { "[...document.querySelectorAll('#scroll .mine')].find(e => e.getBoundingClientRect().bottom > $READING_BOX.getBoundingClientRect().top + 2)?.id" }
 
-priv fn reading_places(mut b: Browser, w: World, thread: str) needs { Drive } fails { Fault } {
+priv fn reading_places(mut b: Browser, w: World, thread: str) needs { Drive } {
+    b.feature("Where a thread opens")
+    let reading_kept_done = try reading_kept(mut b, w, thread)
+    b.end_feature(move reading_kept_done)
+    b.feature("Long messages")
+    let reading_long_done = try reading_long(mut b, thread)
+    b.end_feature(move reading_long_done)
+}
+
+priv fn reading_kept(mut b: Browser, w: World, thread: str) needs { Drive } fails { Fault } {
     b.step("A thread opens where it was left, and otherwise at its end or at the last message")?
     let top = reading_top()
-    let _ = b.ask("(() => { window.kept = []; const was = Storage.prototype.setItem; Storage.prototype.setItem = function (k, v) { if (k === 'noe-read') window.kept.push([v.slice(0, 160), Math.round(performance.now()), location.pathname, new Error().stack.split('\\n').slice(2, 6).map(l => l.trim().split('/').at(-1)).join(' < ')].join(' | ')); return was.call(this, k, v) } })()")?
+    b.open(thread)?
     b.wait_for("somebody reads in the middle", "(async () => { document.querySelector('#i-it_reading_60').scrollIntoView(); await new Promise(r => setTimeout(r, 400)); return $top === 'i-it_reading_60' })()")?
     b.click_for("side.new", .Text("What should happen?"))?
     b.click_for("threads.list", .Text("Settle selected"))?
     b.pick("threads.open", "Log book", .Page("/t/th_reading"))?
     let place = b.read("JSON.stringify([JSON.parse(localStorage.getItem('noe-read'))['th_reading'], $top, $READING_BOX.scrollTop])")?
-    if !place.contains("\"i-it_reading_60\",") { fail Fault.Wrong("the thread opened at another place: $place ${b.read("window.kept.slice(-8).join(' ## ')")?}") }
+    if !place.contains("\"i-it_reading_60\",") { fail Fault.Wrong("the thread opened at another place: $place") }
     b.open(thread)?
     b.wait_for("also after the page was loaded anew", "$top === 'i-it_reading_60'")?
     b.wait_for("this device forgets it", "(localStorage.removeItem('noe-read'), true)")?
@@ -106,7 +129,9 @@ priv fn reading_places(mut b: Browser, w: World, thread: str) needs { Drive } fa
     b.see("Nothing to see.", "#turns")?
     render_choice(mut b, w, "chat.begin", "place")?
     b.proves("t3.scroll.restore")
+}
 
+priv fn reading_long(mut b: Browser, thread: str) needs { Drive } fails { Fault } {
     b.step("A long message shows its start until somebody wants all of it")?
     b.open("$thread?at=it_reading_40#i-it_reading_40")?
     b.wait_for("the message is short and fades", "(e => e.clientHeight < e.scrollHeight && getComputedStyle(e).maskImage !== 'none')(document.querySelector('#i-it_reading_40 .md'))")?
@@ -144,9 +169,18 @@ priv fn reading_find(mut b: Browser, thread: str) needs { Drive } fails { Fault 
     b.proves("old.chat.find")
 }
 
-priv fn reading_map(mut b: Browser, thread: str) needs { Drive } fails { Fault } {
-    let top = reading_top()
+priv fn reading_map(mut b: Browser, thread: str) needs { Drive } {
+    b.feature("The strip of messages")
+    let reading_strip_done = try reading_strip(mut b, thread)
+    b.end_feature(move reading_strip_done)
+    b.feature("Keys for reading")
+    let reading_keys_done = try reading_keys(mut b, thread)
+    b.end_feature(move reading_keys_done)
+}
+
+priv fn reading_strip(mut b: Browser, thread: str) needs { Drive } fails { Fault } {
     b.step("The strip beside the thread has a line for each message, and goes along with the reading")?
+    let top = reading_top()
     b.open(thread)?
     let strips = "[...document.querySelectorAll('#turn-rail button')]"
     let last = "$strips.at(-1).dataset.for.split('_').at(-1)"
@@ -163,8 +197,11 @@ priv fn reading_map(mut b: Browser, thread: str) needs { Drive } fails { Fault }
     b.wait_for("and the next one", "$arrived === 'i-it_reading_60'")?
     b.wait_for("reading far up brings older messages, and lines for them", "($READING_BOX.scrollTop = 0, $strips.some(b => Number(b.dataset.for.split('_').at(-1)) < 40))")?
     b.proves("t3.scroll.minimap")
+}
 
+priv fn reading_keys(mut b: Browser, thread: str) needs { Drive } fails { Fault } {
     b.step("Keys scroll the thread and jump between messages, also from the composer")?
+    let top = reading_top()
     b.open(thread)?
     b.wait_for("the composer has the keys", "(document.querySelector('#composer [name=text]').focus(), true)")?
     b.press("End")?
@@ -190,7 +227,7 @@ priv fn reading_map(mut b: Browser, thread: str) needs { Drive } fails { Fault }
 }
 
 /// With a real model, because text has to arrive.
-priv fn reading_live(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
+priv fn reading_live(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.step("A new thread offers something to begin with")?
     render_models(mut b, w)?
     b.wait_for("four of them", "document.querySelectorAll('[data-c=\"home.suggest\"]').length === 4")?
@@ -199,11 +236,31 @@ priv fn reading_live(mut b: Browser, mut w: World) needs { Drive } fails { Fault
     if !b.value("composer.text")?.contains("Look for a real bug") { fail Fault.Wrong("the draft did not get the words") }
     b.proves("old.chat.suggestions")
 
-    b.step("A sent message goes to the top, so that its answer is read from its start")?
     let model = "claude/${w.model(.Claude)?}"
     let thread = render_ask(mut b, model, "First write one sentence with the word Quillwort. Then call the tool show_page of Noe with the title Swatch and the HTML <p>Zephyrine</p>. Then reply with only the word Finale.")?
     render_wait_end(mut b)?
     b.see("Finale", "#turns .it .md")?
+    b.end_feature(.Ok(()))
+    b.feature("A sent message")
+    let reading_top_message_done = try reading_top_message(mut b, thread)
+    b.end_feature(move reading_top_message_done)
+    b.feature("Following the text")
+    let reading_follow_done = try reading_follow(mut b, thread)
+    b.end_feature(move reading_follow_done)
+    b.feature("Finding what is folded")
+    let reading_folds_done = try reading_folds(mut b, w, thread)
+    b.end_feature(move reading_folds_done)
+    b.feature("What is new")
+    let reading_news_done = try reading_news(mut b, thread)
+    b.end_feature(move reading_news_done)
+    b.feature("Marked words")
+    let reading_marked_done = try reading_marked(mut b, thread)
+    b.end_feature(move reading_marked_done)
+}
+
+priv fn reading_top_message(mut b: Browser, thread: str) needs { Drive } fails { Fault } {
+    b.step("A sent message goes to the top, so that its answer is read from its start")?
+    b.open(thread)?
     b.fill("composer.text", "Count from 1 to 120 in words, each as a paragraph of its own with an empty line between them. Begin at once and use no tool.")?
     b.click_for("composer.send", .Sends("/say"))?
     let last = "[...document.querySelectorAll('#turns .mine')].at(-1)"
@@ -217,8 +274,12 @@ priv fn reading_live(mut b: Browser, mut w: World) needs { Drive } fails { Fault
     b.patience_ms = usual
     render_wait_end(mut b)?
     b.proves("t3.scroll.to-end")
+}
 
+priv fn reading_follow(mut b: Browser, thread: str) needs { Drive } fails { Fault } {
     b.step("At its end the thread follows the text, and lets go when somebody scrolls up")?
+    b.open(thread)?
+    let usual = b.patience_ms
     b.click("thread.end")?
     b.fill("composer.text", "Count from 1 to 150 in words, each as a paragraph of its own with an empty line between them. Begin at once and use no tool.")?
     b.click_for("composer.send", .Sends("/say"))?
@@ -230,7 +291,9 @@ priv fn reading_live(mut b: Browser, mut w: World) needs { Drive } fails { Fault
     b.patience_ms = usual
     render_wait_end(mut b)?
     b.proves("t3.scroll.follow")
+}
 
+priv fn reading_folds(mut b: Browser, w: World, thread: str) needs { Drive } fails { Fault } {
     b.step("Finding opens the fold of a turn, and a page that a model made")?
     b.open(thread)?
     b.press("Control+f")?
@@ -247,8 +310,11 @@ priv fn reading_live(mut b: Browser, mut w: World) needs { Drive } fails { Fault
     b.press("Escape")?
     render_choice(mut b, w, "chat.activity", "all")?
     b.proves("t3.find.reveal")
+}
 
+priv fn reading_news(mut b: Browser, thread: str) needs { Drive } fails { Fault } {
     b.step("What came since the last visit stands below a line, and a thread can be marked as new again")?
+    let usual = b.patience_ms
     b.open(thread)?
     b.see("Finale", "#turns .it .md")?
     let id = thread.split("/t/")[1].clone()
@@ -269,7 +335,9 @@ priv fn reading_live(mut b: Browser, mut w: World) needs { Drive } fails { Fault
     b.see("Mark as read", "#context-menu")?
     b.press("Escape")?
     b.proves("t3.scroll.unread-line")
+}
 
+priv fn reading_marked(mut b: Browser, thread: str) needs { Drive } fails { Fault } {
     b.step("Marked words are copied or quoted")?
     b.open(thread)?
     let mark = "(() => { const e = [...document.querySelectorAll('#turns .it .md p')].find(p => p.innerText === 'Finale'); e.scrollIntoView({block: 'center'}); return new Promise(done => setTimeout(() => { getSelection().selectAllChildren(e); document.dispatchEvent(new PointerEvent('pointerup', {bubbles: true})); setTimeout(() => done(document.querySelector('#marked').checkVisibility()), 50) }, 200)) })()"

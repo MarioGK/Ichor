@@ -86,4 +86,37 @@ priv fn toolviews_files(mut b: Browser, w: World, model: str) needs { Drive } fa
     b.proves("t3.threads.activity.open-diff")
     b.proves("t3.threads.activity.tool-calls")
     b.proves("t3.tool.rows")
+    b.end_feature(.Ok(()))
+    b.feature("Thoughts of a model")
+    toolviews_thoughts(mut b, w)?
+}
+
+/// Of the cheap models only the one of Antigravity says what it thinks.
+priv fn toolviews_thoughts(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    b.step("Thoughts show while they are written, and fold afterwards")?
+    b.open("${w.origin}/")?
+    let model = "antigravity/${w.model(.Antigravity)?}"
+    // A thought can be short, so the page itself keeps what it showed.
+    let _ = b.ask("(() => { window.thinking = []; new MutationObserver(() => { const e = document.querySelector('#turns .it.live [data-c=\"item.thought\"]'); if (e?.checkVisibility()) window.thinking.push(e.innerText.replace(/\\s+/g, ' ').trim()) }).observe(document.body, { childList: true, subtree: true, characterData: true }) })()")?
+    // It decides by itself whether it says what it thinks, so it gets more than one occasion.
+    let tasks: Vec<str> = [
+        "Plan this carefully before you act: read the files README.md, notes.md and plan.txt of the current folder if they are there, decide which one is about tea, and then run the shell command: echo plums   At the end reply with only the word Plums.",
+        "Three friends share 17 plums. Ann gets twice as many as Bob, and Cid gets two more than Bob. Think about whether that is possible with whole plums. Then run the shell command: echo plums   and answer in one short sentence that ends with the word Plums.",
+        "Look for a tool of Noe that lists projects with t3_tool_search, think about which arguments it needs, call it with tool_call, run the shell command: echo plums   and then reply with only the word Plums.",
+    ]
+    for task in tasks {
+        if b.read("String(window.thinking.length)")? != "0" { break }
+        let _ = render_ask(mut b, model, task)?
+        render_wait_end(mut b)?
+    }
+    b.wait_for("a thought was there while it was written", "window.thinking.some(t => /^Thinking .{12,}/.test(t))")?
+    b.wait_for("no open thought is left", "!document.querySelector('#turns .it.live') && !/Thinking/.test(document.querySelector('#turns').innerText)")?
+    open_work(mut b)?
+    b.see("Thought", "item.thought")?
+    b.gone("Thinking", "item.thought")?
+    b.wait_for("it is folded", "[...document.querySelectorAll('[data-c=\"item.thought\"]')].every(e => !e.closest('details').open)")?
+    b.click("item.thought")?
+    b.wait_for("and opens to all of it", "document.querySelector('.step[open] .thought')?.innerText.trim().length > 20")?
+    b.look("thought")?
+    b.proves("t3.tool.thinking")
 }

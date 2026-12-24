@@ -77,7 +77,9 @@ priv fn render_exit_codes(mut b: Browser, w: World) needs { Drive } fails { Faul
     b.see("1 failed", "turn.work")?
     b.wait_for("the steps are not on the page before somebody opens them", "!document.querySelector('[data-c=\"item.command\"]')")?
     b.look("turn-folded")?
-    b.wait_for("the thread has an address for another tab", "document.querySelector('[data-c=\"side.thread\"][href^=\"/t/th_\"], [data-c=\"side.thread\"] a[href^=\"/t/th_\"]')")?
+    b.wait_for("the menu of the thread", "(window.opened = '', window.open = to => { window.opened = to }, document.querySelector('#head').dispatchEvent(new MouseEvent('contextmenu', {bubbles: true, cancelable: true, clientX: 500, clientY: 30})), true)")?
+    b.click("thread.new-tab")?
+    b.wait_for("the conversation opens in another tab", "location.origin + window.opened === ${std.json.encode(claude)}")?
     b.proves("old.chat.new-tab")
 
     b.step("The fold opens to one line for steps that belong together")?
@@ -106,9 +108,11 @@ priv fn render_exit_codes(mut b: Browser, w: World) needs { Drive } fails { Faul
     b.click_for("item.copy", .Text("Copied"))?
     b.wait_for("the output is on the clipboard", "(async () => (await navigator.clipboard.readText()).trim() === 'first\\nsecond')()")?
     b.proves("t3.tool.description")
+    b.proves("t3.tool.exit-code")
 
     render_activity(mut b, w, claude)?
 
+    b.feature("Exit codes of the other programs")
     b.step("A failed command of Antigravity shows its own exit code")?
     let _ = render_ask(mut b, "antigravity/${w.model(.Antigravity)?}", "Run exactly this shell command once: echo third; exit 4   After it reply with only the word Done.")?
     render_wait_end(mut b)?
@@ -122,13 +126,25 @@ priv fn render_exit_codes(mut b: Browser, w: World) needs { Drive } fails { Faul
     render_wait_end(mut b)?
     open_work(mut b)?
     b.see("exit 5", "#turns .step .badge")?
-    b.proves("t3.tool.exit-code")
 }
 
 /// How much of the steps a device shows, and what stands under a message.
 priv fn render_activity(mut b: Browser, w: World, thread: str) needs { Drive } fails { Fault } {
-    let rows = "[...document.querySelectorAll('#turns .step-row')].filter(e => e.checkVisibility()).length"
+    b.end_feature(.Ok(()))
+    b.feature("How much of the work shows")
+    let render_levels_done = try render_levels(mut b, w, thread)
+    b.end_feature(move render_levels_done)
+    b.feature("Times of messages")
+    let render_times_done = try render_times(mut b, w, thread)
+    b.end_feature(move render_times_done)
+    b.feature("Copying a message")
+    let render_copy_done = try render_copy(mut b, thread)
+    b.end_feature(move render_copy_done)
+}
+
+priv fn render_levels(mut b: Browser, w: World, thread: str) needs { Drive } fails { Fault } {
     b.step("This device hides what worked, all steps, or everything but the answer")?
+    let rows = "[...document.querySelectorAll('#turns .step-row')].filter(e => e.checkVisibility()).length"
     render_choice(mut b, w, "chat.activity", "failed")?
     b.open(thread)?
     b.click("turn.work")?
@@ -152,7 +168,9 @@ priv fn render_activity(mut b: Browser, w: World, thread: str) needs { Drive } f
     b.gone("Preface", "#turns .it")?
     render_choice(mut b, w, "chat.activity", "all")?
     b.proves("t3.tool.visibility")
+}
 
+priv fn render_times(mut b: Browser, w: World, thread: str) needs { Drive } fails { Fault } {
     b.step("Each message has its time, in the form that this device wants")?
     render_look(mut b, w, "look.clock", "12 hours")?
     b.open(thread)?
@@ -165,7 +183,9 @@ priv fn render_activity(mut b: Browser, w: World, thread: str) needs { Drive } f
     b.wait_for("a day that is not today is there too", "(() => { const e = document.querySelector('.msg-acts time'), was = e.dataset.at; e.dataset.at = String(Number(was) - 3 * 86400000); document.querySelector('#scroll').append(document.createElement('i')); return new Promise(r => setTimeout(() => r(/[A-Z][a-z]{2}/.test(e.innerText)), 200)) })()")?
     render_look(mut b, w, "look.clock", "As usual in the language")?
     b.proves("t3.message.time")
+}
 
+priv fn render_copy(mut b: Browser, thread: str) needs { Drive } fails { Fault } {
     b.step("Copy a message, a link to it and a link that starts a new draft with it")?
     b.open(thread)?
     b.click("message.copy")?
@@ -278,8 +298,35 @@ nonsense LR
 """
 
 priv fn render_markdown(mut b: Browser, w: World) needs { Drive } fails { Fault } {
-    let md = "#turns .it .md"
+    b.end_feature(.Ok(()))
+    b.feature("Notes and links in an answer")
+    let render_notes_done = try render_notes(mut b, w)
+    b.end_feature(move render_notes_done)
+    b.feature("Blocks in an answer")
+    // The other features look at the same answer.
+    let blocks = render_repeat(mut b, w, "blocks", RENDER_BLOCKS)?
+    let render_code_done = try render_code(mut b, w, blocks)
+    b.end_feature(move render_code_done)
+    b.feature("Large diagrams")
+    let render_large_done = try render_large(mut b, blocks)
+    b.end_feature(move render_large_done)
+    b.feature("Tables")
+    let render_tables_done = try render_tables(mut b, blocks)
+    b.end_feature(move render_tables_done)
+    b.feature("Formulas")
+    let render_formulas_done = try render_formulas(mut b, w, blocks)
+    b.end_feature(move render_formulas_done)
+    b.feature("Code that runs")
+    let render_terminal_done = try render_terminal(mut b, blocks)
+    b.end_feature(move render_terminal_done)
+    b.feature("What people write")
+    let render_own_done = try render_own(mut b, w)
+    b.end_feature(move render_own_done)
+}
+
+priv fn render_notes(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.step("An answer shows notes, footnotes, insights, a little HTML and links to its headings")?
+    let md = "#turns .it .md"
     let _ = render_repeat(mut b, w, "tea", RENDER_TEXT)?
     b.wait_for("a note with its title and sign", "document.querySelector('$md .alert.warning .alert-title svg') && document.querySelector('$md .alert.warning .alert-title').innerText === 'Warning' && document.querySelector('$md .alert.warning em').innerText === 'kettle'")?
     b.proves("t3.markdown.alerts")
@@ -297,9 +344,12 @@ priv fn render_markdown(mut b: Browser, w: World) needs { Drive } fails { Fault 
     b.wait_for("a small link goes to the footnote", "(document.querySelector('$md .fnref a').click(), document.querySelector('$md .footnotes :target')?.innerText.includes('The note itself.'))")?
     b.wait_for("and back", "(document.querySelector('$md .footnotes .back').click(), document.querySelector('$md .fnref a:target'))")?
     b.proves("t3.markdown.footnotes")
+}
 
+priv fn render_code(mut b: Browser, w: World, blocks: str) needs { Drive } fails { Fault } {
     b.step("Code, diagrams, tables and formulas in an answer")?
-    let blocks = render_repeat(mut b, w, "blocks", RENDER_BLOCKS)?
+    let md = "#turns .it .md"
+    b.open(blocks)?
     b.wait_for("the name of the file with its sign", "[...document.querySelectorAll('$md .code-head')].some(e => e.innerText.includes('src/kettle.ts') && e.querySelector('svg'))")?
     b.wait_for("the colors of the language", "document.querySelector('$md .code-source .t-kw')?.innerText === 'export'")?
     b.proves("t3.markdown.code-colors")
@@ -324,8 +374,11 @@ priv fn render_markdown(mut b: Browser, w: World) needs { Drive } fails { Fault 
     b.wait_for("and shows as source", "(document.querySelector('$md .md-inside').closest('.code').querySelector('[data-c=\"code.source\"]').click(), document.querySelector('$md .md-inside').closest('.code').querySelector('.code-source').innerText.includes('**Inside**'))")?
     b.proves("t3.markdown.source-toggle")
     b.look("markdown-blocks")?
+}
 
+priv fn render_large(mut b: Browser, blocks: str) needs { Drive } fails { Fault } {
     b.step("A diagram opens large, with zoom and moving")?
+    b.open(blocks)?
     b.click_for("code.large", .Text("Fit"))?
     let where = "document.querySelector('.large-floor svg').style.transform"
     let fitted = b.read(where)?
@@ -340,8 +393,12 @@ priv fn render_markdown(mut b: Browser, w: World) needs { Drive } fails { Fault 
     b.wait_for("the pointer moves it", "(f => { const r = f.getBoundingClientRect(), at = (t, x) => f.dispatchEvent(new PointerEvent(t, {pointerId: 1, clientX: r.x + x, clientY: r.y + 50})); f.setPointerCapture = () => {}; at('pointerdown', 50); at('pointermove', 90); at('pointerup', 90); return $where !== ${std.json.encode(fitted)} })(document.querySelector('.large-floor'))")?
     b.click_for("large.close", .Gone("Fit"))?
     b.proves("t3.markdown.mermaid-large")
+}
 
+priv fn render_tables(mut b: Browser, blocks: str) needs { Drive } fails { Fault } {
     b.step("A table is copied in five forms")?
+    let md = "#turns .it .md"
+    b.open(blocks)?
     b.size(390, 844)?
     b.wait_for("a wide table scrolls by itself", "(e => { e.querySelector('table').style.width = '900px'; return e.scrollWidth > e.clientWidth && e.dataset.more === 'right' && getComputedStyle(e).maskImage !== 'none' && document.documentElement.scrollWidth <= innerWidth })(document.querySelector('$md .md-scroll'))")?
     b.proves("t3.markdown.tables")
@@ -357,8 +414,13 @@ priv fn render_markdown(mut b: Browser, w: World) needs { Drive } fails { Fault 
     b.click_for("table.png", .Text("Table copied"))?
     b.wait_for("a picture is on the clipboard", "(async () => (await navigator.clipboard.read())[0].types.includes('image/png'))()")?
     b.proves("t3.markdown.table-copy")
+}
 
+priv fn render_formulas(mut b: Browser, w: World, blocks: str) needs { Drive } fails { Fault } {
     b.step("Formulas show their source until this device wants them drawn")?
+    let md = "#turns .it .md"
+    let long = "document.querySelector('$md .code-source')"
+    b.open(blocks)?
     b.wait_for("the source", "document.querySelector('$md .math .tex').checkVisibility() && !document.querySelector('$md .math math').checkVisibility()")?
     render_look(mut b, w, "look.math", "")?
     render_look(mut b, w, "look.wrap", "")?
@@ -376,7 +438,9 @@ priv fn render_markdown(mut b: Browser, w: World) needs { Drive } fails { Fault 
     b.proves("t3.message.copy-selection")
     render_look(mut b, w, "look.math", "")?
     render_look(mut b, w, "look.wrap", "")?
+}
 
+priv fn render_terminal(mut b: Browser, blocks: str) needs { Drive } fails { Fault } {
     b.step("A shell block runs in the terminal of the thread")?
     b.open(blocks)?
     b.click_for("code.run", .Any)?
@@ -384,7 +448,9 @@ priv fn render_markdown(mut b: Browser, w: World) needs { Drive } fails { Fault 
     b.click_for("terminal.hide", .Any)?
     b.wait_for("the drawer is closed", "!document.querySelector('#drawer')")?
     b.proves("t3.markdown.code-run")
+}
 
+priv fn render_own(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.step("The line breaks of a person stay, and what they write is Markdown")?
     let _ = render_ask(mut b, "claude/${w.model(.Claude)?}", "Reply with only the word Fine.\nsecond line\n\n**bold** and `code`")?
     b.wait_for("the break is there", "document.querySelector('#turns .mine .md p br') && document.querySelector('#turns .mine strong')?.innerText === 'bold' && document.querySelector('#turns .mine code')?.innerText === 'code'")?

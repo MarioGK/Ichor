@@ -61,8 +61,8 @@ html[data-math="on"] .math.block > math { display: block math; }
 .math .boxed { border: 1px solid currentColor; padding: 4px 6px; }
 /* Blocks of code */
 .code-head { gap: 4px; }
-.code-head > svg { width: 14px; height: 14px; margin-right: 3px; }
-.code-head > .grow { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.code-head > svg:first-child { flex: none; width: 14px; height: 14px; margin-right: 3px; }
+.code-head > .grow { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .code-head .btn.icon { width: 28px; padding: 0; }
 .md .code > pre { white-space: pre; }
 .code-two:not(.as-source) > .code-source, .code-two.as-source > .code-drawn { display: none; }

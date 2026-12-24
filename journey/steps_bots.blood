@@ -218,7 +218,6 @@ priv fn give_work(mut b: Browser) needs { Drive } fails { Fault } {
     go_later(mut b, "bot.conversation", "Getting started")?
     b.see("Chooser finished: Pick a number")?
     b.proves("old.bot.one-per-project")
-    b.proves("old.chat.worker-report")
 }
 
 priv fn pause_bot(mut b: Browser) needs { Drive } fails { Fault } {

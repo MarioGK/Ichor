@@ -24,7 +24,7 @@ pub fn rewind_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault 
     b.step("Codex takes over a conversation of Claude")?
     let codex = "codex/${w.model(.Codex)?}"
     b.open(thread)?
-    b.choose("composer.model", codex)?
+    tools_model(mut b, codex)?
     rewind_say(mut b, REWIND_QUESTION)?
     b.see("From here on codex answers", "#turns")?
     rewind_last(mut b, ["teal", "otter"], ["heron"])?
@@ -168,7 +168,6 @@ priv fn rewind_versions(mut b: Browser, w: World) needs { Drive } fails { Fault 
     b.gone("alpha note", "#turns .turn")?
     b.see("delta note", "#turns .turn")?
     b.click_for("thread.stop", .Gone("Waiting for a server"))?
-    b.proves("old.chat.retry")
 
     b.step("Fork before a message and find it in the composer")?
     b.pick("message.fork", "delta note", .Sends("/fork/"))?
@@ -230,7 +229,7 @@ priv fn rewind_memory(mut b: Browser, w: World, model: str) -> str needs { Drive
     b.fill("project.name", "Shelf")?
     b.fill("project.url", repo)?
     b.click_for("project.save", .Page("/p/pr_"))?
-    b.choose("composer.model", model)?
+    tools_model(mut b, model)?
     b.fill("composer.text", "Run this shell command: echo pine > leaf.txt && echo pine >> guide.md\nThe secret color is teal. When the command is done, reply with the word maple in capital letters only.")?
     b.click_for("composer.send", .Page("/t/th_"))?
     let thread = b.where()?
@@ -279,7 +278,7 @@ priv fn rewind_edit(mut b: Browser, w: World, thread: str) needs { Drive } fails
 priv fn rewind_steer(mut b: Browser, w: World, model: str) needs { Drive } fails { Fault } {
     b.step("Steer with the send button, wait with Control and Enter, then interrupt")?
     b.open(w.origin)?
-    b.choose("composer.model", model)?
+    tools_model(mut b, model)?
     b.fill("composer.text", "Run the shell command sleep 40 now. Then reply with the word cedar in capital letters only.")?
     b.click_for("composer.send", .Page("/t/th_"))?
     b.see("sleep 40", "item.command")?
@@ -325,7 +324,7 @@ priv fn rewind_move(mut b: Browser, mut w: World, thread: str) needs { Drive } f
 /// Two messages, a fork after the first answer, and the question.
 priv fn rewind_fork(mut b: Browser, w: World, model: str) needs { Drive } fails { Fault } {
     b.open(w.origin)?
-    b.choose("composer.model", model)?
+    tools_model(mut b, model)?
     b.fill("composer.text", "The secret color is teal. Reply with the word maple in capital letters only.")?
     b.click_for("composer.send", .Page("/t/th_"))?
     b.see("MAPLE", "#turns .it .md")?

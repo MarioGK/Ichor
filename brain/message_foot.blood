@@ -4,7 +4,9 @@ namespace brain
 
 pub fn World.message_foot(w: World, mut h: http.HtmlBuf, i: Item, mark: str) needs { std.sys.Clock } {
     if i.kind != .Text || i.author == .Noe || !i.shows.is_empty() { return }
-    kit.open(mut h, "div", [("class", "msg-acts"), ("data-message", i.id.clone()), ("data-thread", i.thread.clone()), ("data-own", if i.author == .Person { "1" } else { "" })])
+    // A list of a person can become a mission, see `open_steps.blood`.
+    let steps = if i.author == .Person && i.text.len() < 20_000 { steps_in(i.text).0.len() } else { 0 }
+    kit.open(mut h, "div", [("class", "msg-acts"), ("data-message", i.id.clone()), ("data-thread", i.thread.clone()), ("data-own", if i.author == .Person { "1" } else { "" }), ("data-steps", "$steps")])
     if !mark.is_empty() { kit.badge(mut h, if mark == "Not finished" { .Bad } else { .Wait }, mark) }
     if i.at > 0 { draw_time(mut h, i.at) }
     kit.button(mut h, "message.copy", "Copy", "files", .Icon, .Here("noe.chat.copy(el)"))
@@ -53,6 +55,7 @@ pub fn message_menu(mut h: http.HtmlBuf) {
     kit.menu(mut h, "message-menu")
     kit.button(mut h, "message.link", "Copy link to this message", "out", .Item, .Here("noe.chat.link()"))
     kit.button(mut h, "message.prompt-link", "Copy prompt link", "send", .Item, .Here("noe.chat.prompt()"))
+    kit.button(mut h, "message.mission", "Make it a mission", "flag/orange", .Item, .Here("noe.chat.mission()"))
     kit.button(mut h, "message.speak", "Read aloud", "play", .Item, .Here("noe.chat.speak()"))
     kit.end(mut h)
 }

@@ -255,7 +255,7 @@ priv fn bot_turn(mut b: Browser, model: str) needs { Drive } fails { Fault } {
     b.pick("palette.bot", "Page keeper", .Page(bot))?
     b.click_for("side.new", .Text("What should happen?"))?
     b.choose("composer.bot", "Page keeper")?
-    b.choose("composer.model", model)?
+    tools_model(mut b, model)?
     b.fill("composer.text", "Run the command sleep 20 now. Do nothing else.")?
     b.click_for("composer.send", .Page("/t/th_"))?
     b.wait_for("before the command streams in", "(window.threadStart = performance.timeOrigin) > 0")?
@@ -300,7 +300,7 @@ priv fn bot_turn(mut b: Browser, model: str) needs { Drive } fails { Fault } {
 priv fn restart_turn(mut b: Browser, mut w: World, model: str) needs { Drive } fails { Fault } {
     b.step("Restart the brain during a command and see the answer on the same thread")?
     b.click_for("side.new", .Text("What should happen?"))?
-    b.choose("composer.model", model)?
+    tools_model(mut b, model)?
     b.fill("composer.text", "First run shell command: echo red > tint.txt && sleep 10. Then Read tint.txt and use Edit to replace red with blue. Call Noe show_page with title Swatch and HTML <b>Azure</b>. Finally reply with Painted followed by the numbers 1 through 40 in words.")?
     b.click_for("composer.send", .Page("/t/th_"))?
     b.see("sleep 10", "item.command")?
@@ -325,7 +325,6 @@ priv fn restart_turn(mut b: Browser, mut w: World, model: str) needs { Drive } f
     b.see("Painted", "#turns .it .md")?
     b.gone("Stop", "#head")?
     b.wait_for("text streamed before the final answer, without a reload", "window.streamedReply")?
-    b.proves("old.chat.cached")
     if b.sees("Failed", "#head")? { fail Fault.Wrong("The turn failed after restart") }
     open_work(mut b)?
     b.look("thread-items")?
@@ -357,7 +356,7 @@ priv fn inspect_thought(mut b: Browser) needs { Drive } fails { Fault } {
 
 priv fn short_answer(mut b: Browser, model: str, answer: str) needs { Drive } fails { Fault } {
     b.click_for("side.new", .Text("What should happen?"))?
-    b.choose("composer.model", model)?
+    tools_model(mut b, model)?
     b.fill("composer.text", "Reply with only the word $answer.")?
     b.click_for("composer.send", .Page("/t/th_"))?
     b.see(answer, "#turns .it .md")?

@@ -20,12 +20,32 @@ pub fn answers_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault
 
     answers_streaming(mut b, w, model)?
     answers_use(mut b, w, model)?
+    b.feature("Open steps")
+    let open = try answers_open(mut b, w)
+    b.end_feature(move open)
+    b.feature("A mission from a message")
+    let mission = try answers_mission(mut b, model)
+    b.end_feature(move mission)
+    b.feature("The report of workers")
+    let report = try answers_report(mut b, model)
+    b.end_feature(move report)
 }
 
 priv fn answers_streaming(mut b: Browser, w: World, model: str) needs { Drive } fails { Fault } {
     let usual = b.patience_ms
-    let long = "Write a TypeScript code block with a function that has 60 lines, each line a different console.log call. After the block write one short paragraph with the word Kettledrum. Use no tool."
+    b.end_feature(.Ok(()))
+    b.feature("Unfinished text")
+    let answers_half_done = try answers_half(mut b, w, model)
+    b.end_feature(move answers_half_done)
+    b.feature("How text appears")
+    let answers_modes_done = try answers_modes(mut b, w, model)
+    b.end_feature(move answers_modes_done)
+}
+
+priv fn answers_half(mut b: Browser, w: World, model: str) needs { Drive } fails { Fault } {
     b.step("Unfinished text looks like what it will be, and marked words stay marked")?
+    let long = "Write a TypeScript code block with a function that has 60 lines, each line a different console.log call. After the block write one short paragraph with the word Kettledrum. Use no tool."
+    let usual = b.patience_ms
     let _ = render_ask(mut b, model, long)?
     b.patience_ms = 60_000
     b.wait_for("a block of code before its end", "(e => e && e.querySelectorAll('.t-fn, .t-str').length > 6 && !e.closest('.md').innerText.includes('```'))(document.querySelector('.it.live .md .code'))")?
@@ -34,8 +54,11 @@ priv fn answers_streaming(mut b: Browser, w: World, model: str) needs { Drive } 
     b.patience_ms = usual
     b.proves("t3.turn.half-markdown")
     b.proves("old.chat.stream")
+}
 
+priv fn answers_modes(mut b: Browser, w: World, model: str) needs { Drive } fails { Fault } {
     b.step("This device can wait for whole paragraphs, or for the whole answer")?
+    let usual = b.patience_ms
     render_choice(mut b, w, "chat.stream", "paragraphs")?
     let words = "Write six paragraphs of three sentences each about kettles. Use no tool."
     let _ = render_ask(mut b, model, words)?
@@ -56,12 +79,33 @@ priv fn answers_streaming(mut b: Browser, w: World, model: str) needs { Drive } 
 
 priv fn answers_use(mut b: Browser, w: World, model: str) needs { Drive } fails { Fault } {
     let usual = b.patience_ms
+    b.end_feature(.Ok(()))
+    b.feature("A stopped answer")
+    let answers_stopped_done = try answers_stopped(mut b, model)
+    b.end_feature(move answers_stopped_done)
+    b.feature("Stopped work")
+    let answers_stopped_work_done = try answers_stopped_work(mut b, model)
+    b.end_feature(move answers_stopped_work_done)
+    b.feature("Editing with files")
+    let answers_edit_done = try answers_edit(mut b, w, model)
+    b.end_feature(move answers_edit_done)
+    b.feature("Reading aloud")
+    let answers_aloud_done = try answers_aloud(mut b, model)
+    b.end_feature(move answers_aloud_done)
+    b.feature("Code to the editor")
+    let answers_editor_done = try answers_editor(mut b, model)
+    b.end_feature(move answers_editor_done)
+}
+
+priv fn answers_stopped(mut b: Browser, model: str) needs { Drive } fails { Fault } {
     b.step("An answer that was stopped says so, and new messages are counted for whoever reads further up")?
-    let thread = render_ask(mut b, model, "Count from 1 to 400 in words, each on a line of its own. Begin at once and use no tool.")?
+    let usual = b.patience_ms
+    let _ = render_ask(mut b, model, "Count from 1 to 400 in words, each on a line of its own. Begin at once and use no tool.")?
     b.patience_ms = 60_000
     b.wait_for("text arrives", "document.querySelector('.it.live .md')?.textContent.length > 500")?
     b.patience_ms = usual
-    b.click_for("thread.stop", .Gone("Stop"))?
+    b.click_for("thread.stop", .Sends("/stop"))?
+    b.gone("Stop", "#head")?
     b.see("Stopped", "#turns .it .msg-acts .badge")?
     b.look("answer-stopped")?
     b.proves("t3.message.status")
@@ -75,18 +119,25 @@ priv fn answers_use(mut b: Browser, w: World, model: str) needs { Drive } fails 
     b.see("Later", "#turns .it .md")?
     b.wait_for("the end is in view", "document.querySelector('#to-end').hidden")?
     b.proves("old.chat.latest")
+}
 
+priv fn answers_stopped_work(mut b: Browser, model: str) needs { Drive } fails { Fault } {
     b.step("A turn that was stopped at work says for how long it worked")?
+    let usual = b.patience_ms
     let _ = render_ask(mut b, model, "Run the shell command: sleep 60   Then reply with only the word Never.")?
     b.patience_ms = 60_000
     b.see("sleep 60", "item.command")?
     b.wait_for("some seconds of work", "/Working for ([3-9]|[1-9][0-9]) s/.test(document.querySelector('.working .clock')?.innerText ?? '')")?
     b.patience_ms = usual
-    b.click_for("thread.stop", .Gone("Stop"))?
+    b.click_for("thread.stop", .Sends("/stop"))?
+    b.gone("Stop", "#head")?
     b.wait_for("the line of the fold", "/^You stopped after [0-9]+ s/.test(document.querySelector('[data-c=\"turn.work\"] .what').innerText)")?
     b.proves("t3.tool.turn-fold")
+}
 
+priv fn answers_edit(mut b: Browser, w: World, model: str) needs { Drive } fails { Fault } {
     b.step("An earlier message goes back into the composer, with its files")?
+    let usual = b.patience_ms
     let file = "${w.folder}/menu.txt"
     std.sys.write_text(file, "Soup and bread.\n") catch { _ => fail Fault.Wrong("$file cannot be written") }
     b.click_for("side.new", .Text("What should happen?"))?
@@ -110,9 +161,12 @@ priv fn answers_use(mut b: Browser, w: World, model: str) needs { Drive } fails 
     b.wait_for("the message has no file any more", "!document.querySelector('#turns .mine').innerText.includes('menu.txt')")?
     b.see("Put away", "#turns .away")?
     b.proves("t3.message.edit")
+}
 
+priv fn answers_aloud(mut b: Browser, model: str) needs { Drive } fails { Fault } {
     b.step("The browser reads an answer aloud and stops again")?
-    b.open(thread)?
+    let _ = render_ask(mut b, model, "Reply with one sentence of about twenty words on a kettle. Use no tool.")?
+    render_wait_end(mut b)?
     b.wait_for("the menu of the first answer", "(document.querySelector('#turns .it [data-c=\"message.more\"]').click(), true)")?
     b.click_for("message.speak", .Any)?
     b.wait_for("it reads", "document.documentElement.dataset.reading && (speechSynthesis.speaking || speechSynthesis.pending)")?
@@ -121,7 +175,9 @@ priv fn answers_use(mut b: Browser, w: World, model: str) needs { Drive } fails 
     b.click("message.speak")?
     b.wait_for("it is quiet", "!document.documentElement.dataset.reading && !speechSynthesis.speaking && !speechSynthesis.pending")?
     b.proves("old.chat.read-aloud")
+}
 
+priv fn answers_editor(mut b: Browser, model: str) needs { Drive } fails { Fault } {
     b.step("A block of code opens in the editor and is saved from there")?
     let _ = render_ask(mut b, model, "Your whole answer is one code block of TypeScript with exactly this line: export const saucer = 9")?
     render_wait_end(mut b)?
@@ -131,4 +187,61 @@ priv fn answers_use(mut b: Browser, w: World, model: str) needs { Drive } fails 
     b.click_for("files.save", .Text("Saved."))?
     close_panel(mut b)?
     b.proves("old.chat.code-to-editor")
+}
+
+priv fn answers_open(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    b.step("A turn that leaves steps open says how many, and goes on with them")?
+    let model = "antigravity/${w.model(.Antigravity)?}"
+    let _ = render_ask(mut b, model, "First write exactly these three steps with your tool update_steps, with the first one in progress: Create plum.txt, Create pear.txt, Create fig.txt. Then create only plum.txt with the text hi, and mark only that step as done with update_steps. Leave the other two steps open for now, and end your turn with only the word Halfway.")?
+    render_wait_end(mut b)?
+    b.see("2 of 3 steps are open.", "#turns")?
+    b.look("open-steps")?
+    b.click_for("turn.continue", .Gone("2 of 3 steps are open."))?
+    let usual = b.patience_ms
+    b.patience_ms = 90_000
+    b.wait_for("the model finished all of them", "[...document.querySelectorAll('.steps-list summary')].at(-1)?.innerText.includes('3/3')")?
+    b.patience_ms = usual
+    render_wait_end(mut b)?
+    b.wait_for("nothing is offered any more", "!document.querySelector('[data-c=\"turn.continue\"]')")?
+    b.proves("old.chat.continue")
+}
+
+priv fn answers_mission(mut b: Browser, model: str) needs { Drive } fails { Fault } {
+    b.step("A list in a message becomes a mission with these tasks")?
+    let _ = render_ask(mut b, model, "Reply with only the word Noted.\n\n- Boil the water\n- Warm the pot\n- Pour the tea")?
+    render_wait_end(mut b)?
+    b.wait_for("the menu of the message", "(document.querySelector('#turns .mine [data-c=\"message.more\"]').click(), true)")?
+    b.see("Make it a mission with 3 tasks", "message.mission")?
+    b.press("Escape")?
+    // The sentences of a person count too, when they begin with the word of a task, in both languages.
+    b.fill("composer.text", "Crie um bule azul. Teste o bule com chá. Reply with only the word Certo.")?
+    b.click_for("composer.send", .Sends("/say"))?
+    b.see("Certo", "#turns .it .md")?
+    b.wait_for("the menu of the second message", "([...document.querySelectorAll('#turns .mine [data-c=\"message.more\"]')].at(-1).click(), true)")?
+    b.see("Make it a mission with 2 tasks", "message.mission")?
+    b.press("Escape")?
+    b.wait_for("an answer has no such thing", "(document.querySelector('#turns .it [data-c=\"message.more\"]').click(), document.querySelector('[data-c=\"message.mission\"]').hidden)")?
+    b.press("Escape")?
+    b.wait_for("the menu of the message again", "(document.querySelector('#turns .mine [data-c=\"message.more\"]').click(), true)")?
+    b.look("message-mission")?
+    b.click_for("message.mission", .Page("/m/mi_"))?
+    for task in ["Boil the water", "Warm the pot", "Pour the tea"] { b.see(task, "#main")? }
+    b.wait_for("no model made this plan", "!document.querySelector('#main').innerText.includes('4 tasks')")?
+    b.click_for("mission.pause", .Any)?
+    b.proves("old.chat.plan-steps-from-text")
+}
+
+priv fn answers_report(mut b: Browser, model: str) needs { Drive } fails { Fault } {
+    b.step("The results of workers come as one report, also after a failure, and the model sums them up")?
+    let _ = render_ask(mut b, model, "Do exactly this. Call the tool delegate_task twice, both times with together true and the model $model. First with the title \"Pick pears\" and the task \"Reply only with the word PEAR.\" Then with the title \"Wait for plums\" and the task \"Run the shell command: sleep 600\". When a tool is not listed, find it with t3_tool_search and run it with tool_call. Then reply only with the word STARTED. Later you get their results. Then write one sentence that begins with the word SUMMARY and says which of the two worked and which did not.")?
+    queue_later(mut b, "STARTED", "#turns .it .md")?
+    open_panel(mut b, "subagents")?
+    queue_later(mut b, "Wait for plums", "#team")?
+    queue_until(mut b, "the first one is done", "!!document.querySelector('#team') && /Pick pears[^]*(Done|Finished|PEAR)/.test(document.querySelector('#team').innerText)")?
+    b.gone("SUMMARY", "#turns .it .md")?
+    b.pick("team.stop", "Wait for plums", .Sends("/stop-child/"))?
+    queue_later(mut b, "SUMMARY", "#turns .it .md")?
+    b.wait_for("one message has both results", "[...document.querySelectorAll('#turns .note, #turns .sender')].some(e => e.textContent.includes('Pick pears') && e.textContent.includes('Wait for plums'))")?
+    b.look("worker-report")?
+    b.proves("old.chat.worker-report")
 }

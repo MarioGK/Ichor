@@ -23,7 +23,6 @@ pub fn missions_steps(mut b: Browser, mut w: World) needs { Drive } fails { Faul
     release_servers(mut b)?
     let (asked, fruit) = bot_starts_mission(mut b, claude, codex)?
     let color = person_starts_mission(mut b, w, claude, codex)?
-    b.proves("old.chat.plan-steps-from-text")
 
     b.step("A person answers the worker of the bot")?
     b.open(fruit)?
@@ -271,7 +270,6 @@ priv fn mission_by_hand(mut b: Browser, w: World) needs { Drive } fails { Fault 
     b.look("mission-threads")?
     b.pick("mission.thread", "Lead", .Page("/t/th_"))?
     b.see("Go on with the mission.", "#turns")?
-    b.proves("old.chat.continue")
     open_missions(mut b)?
     b.pick("missions.open", "Harbor opening", .Page("/m/mi_"))?
 

@@ -127,6 +127,9 @@
     if (!more) return
     picked = more.closest('.msg-acts')
     document.querySelector('[data-c="message.prompt-link"]').hidden = !picked.dataset.own
+    const steps = Number(picked.dataset.steps), mission = document.querySelector('[data-c="message.mission"]')
+    mission.hidden = !steps
+    mission.querySelector('span').textContent = `Make it a mission with ${steps} tasks`
     speakWord()
   }, true)
 
@@ -170,6 +173,11 @@
     // A text that is too long says so itself.
     const text = source(picked).then(words => noe.promptLinkOf(words) ?? Promise.reject(null))
     return put(text).then(() => toast('Copied.'), error => { if (error) { console.warn(error); toast('That did not work. Try again.') } })
+  }
+
+  function mission() {
+    document.getElementById('message-menu')?.hidePopover()
+    noe.act(`post:/t/${picked.dataset.thread}/mission/${picked.dataset.message}`)
   }
 
   // The voice of the browser reads one message at a time.
@@ -225,7 +233,7 @@
     later.push(() => { news.disconnect(); if (reading) silence() })
   }
   noe.features.main.push(chat)
-  noe.chat = { copy, link, prompt, speak, fetchDetails, reveal, earlier, toast }
+  noe.chat = { copy, link, prompt, mission, speak, fetchDetails, reveal, earlier, toast }
   // The first page has begun before this script ran.
   if (document.getElementById('main')) chat(document.getElementById('main'), [])
 }
