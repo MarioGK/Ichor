@@ -72,7 +72,7 @@ pub fn World.flow_page(w: World, q: Req) -> Option<Page> needs { std.sys.Clock }
             kit.input(mut h, "flows", kit.Field { name: "filter", label: "Filter runs by state, title, tag or subject", value: "" })
             h.safe(w.flow_list_html(q.workspace))
             flow_form(mut h, "/settings/flows/retention")
-            kit.input(mut h, "flows", kit.Field { name: "keep", label: "Skipped runs kept per workflow (0 to 500)", value: w.pref_or(.Workspace(q.workspace.clone()), "flows.skipped", "500"), kind: "number" })
+            kit.input(mut h, "flows", kit.Field { name: "keep", label: "Skipped runs kept per workflow (0 to 10,000)", value: w.pref_or(.Workspace(q.workspace.clone()), "flows.skipped", "500"), kind: "number" })
             kit.button(mut h, "flows.retention", "Save limit", "", .Plain, .Submit)
             kit.close(mut h, "form")
             flow_form(mut h, "/settings/flows/store")
@@ -239,8 +239,8 @@ pub fn World.flow_act(mut w: World, q: Req) -> Reply needs { Change } {
     if !enabled { return .Say("Enable workflows first.") }
     if action == "skill" { return w.flow_skill(ws) }
     if action == "retention" {
-        let keep = std.num.parse_u64(q.field("keep")) ?? 501
-        if keep > 500 { return .Say("Choose 0 to 500 skipped runs.") }
+        let keep = std.num.parse_u64(q.field("keep")) ?? 10_001
+        if keep > 10_000 { return .Say("Choose 0 to 10,000 skipped runs.") }
         w.set_pref(.Workspace(ws.clone()), "flows.skipped", "$keep")
         for f in w.flows.rows.values() { if f.workspace == ws { w.trim_skipped(ws, f.id) } }
         w.touch("flows:$ws")

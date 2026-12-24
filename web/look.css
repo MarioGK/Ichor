@@ -135,3 +135,7 @@ html .code[data-lines="wrap"] pre { white-space: pre-wrap; overflow-wrap: anywhe
 .step.expired .what { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .step.expired .more { color: var(--faint); white-space: nowrap; }
 .step.expired svg { width: 15px; height: 15px; }
+
+/* The branch below the composer of a thread that has begun, for people who want it to stay */
+html:not([data-branch="on"]) .kept-branch { display: none; }
+.kept-branch .btn { height: 28px; }

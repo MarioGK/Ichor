@@ -1,23 +1,13 @@
-/// What the menu and the details beside a thread show, and in which order. Rows of threads are in `side_row.blood`. The brain draws all of it
+/// What the menu shows, and in which order. Rows of threads are in `side_row.blood`. The brain draws all of it
 /// for everybody, with a name on each piece, and the style of a person leaves out what they do not want.
 ///
-/// Whoever draws a piece gives it its name: `data-entry` for a part of the menu and `data-detail` in the details
-/// of a thread. A new piece needs a line here.
+/// Whoever draws a piece gives it its name: `data-entry` for a part of the menu. A new piece needs a line here.
 namespace brain
 
 /// Parts of the menu. All stay reachable with the palette.
 pub fn menu_entries() -> Vec<(str, str)> {
     [("questions", "Questions"), ("activity", "Activity"), ("bots", "Bots"), ("rooms", "Rooms"), ("projects", "Projects"), ("threads", "Threads")]
 }
-
-/// Pieces of the details of a thread. The usual ones are on, the others are off until somebody wants them.
-pub fn thread_details() -> Vec<(str, str)> {
-    [
-        ("server", "Server"), ("checkout", "Folder"), ("editor", "Open in editor"), ("scripts", "Scripts"), ("branch", "Branch and pull request"), ("git", "Git actions"), ("repositories", "Repositories"), ("changes", "Changes"),
-        ("ports", "Running apps"), ("automations", "Routines and events"), ("family", "Family of the thread"), ("side", "Side chats"), ("tasks", "Tasks"), ("limits", "Limits of the plan"), ("context", "Memory in use"), ("load", "Load of the machine"),
-    ]
-}
-pub const DETAILS_OFF: str = "git,limits,context,load"
 
 /// The names in `chosen` that exist, and then all that it does not name, in their usual order.
 pub fn in_order(chosen: str, all: Vec<(str, str)>) -> Vec<(str, str)> {
@@ -38,16 +28,21 @@ priv fn look_places(values: Map<str, str>) -> str {
             n += 1
         }
     }
-    let off = look_get(values, "look.details.off")
-    if off.is_empty() { off = DETAILS_OFF.clone() }
-    for name in off.split(",") { if thread_details().any({ d => d.0 == name }) { out.push("[data-detail=\"$name\"]{display:none!important}") } }
-    let details = look_get(values, "look.details.order")
-    if !details.is_empty() {
-        let n: u64 = 1
-        for d in in_order(details, thread_details()) {
-            out.push("[data-detail=\"${d.0}\"]{order:$n}")
-            n += 1
-        }
-    }
     out
+}
+
+/// Where a thread works, below its composer: the mode and the branch, which leads to everything about it. Only people who
+/// want that see it after the first message, see `look.branch`. Before the first message the composer asks for them.
+pub fn World.kept_branch(w: World, mut h: http.HtmlBuf, thread: str) {
+    let .Some(t) = w.threads.find(thread) else { return }
+    if t.project.is_empty() { return }
+    let mode = w.pref_first([.Thread(thread.clone()), .Workspace(t.workspace.clone())], "start.mode", "worktree")
+    kit.div(mut h, "line small workspace-bar kept-branch")
+    kit.icon(mut h, if mode == "local" { "folder/teal" } else { "fork/teal" })
+    kit.elem(mut h, "span", [("class", "muted")], if mode == "local" { "Local checkout" } else { "Worktree" })
+    kit.open(mut h, "a", [("class", "btn ghost"), ("href", "?panel=changes"), ("data-c", "composer.branch"), ("title", "The branch and its changes")])
+    kit.icon(mut h, "fork/slate")
+    if t.branch.is_empty() { kit.elem(mut h, "span", [], "No branch yet") } else { kit.elem(mut h, "span", [("translate", "no")], t.branch) }
+    kit.close(mut h, "a")
+    kit.end(mut h)
 }

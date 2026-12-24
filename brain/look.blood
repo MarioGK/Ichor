@@ -77,8 +77,6 @@ pub fn look_choices() -> Vec<LookChoice> {
         LookChoice { name: "look.stage", label: "Mark of a test version", kind: .Pick, options: [("", "Colors"), ("pill", "A word"), ("none", "Nothing")], mark: "data-stage-mark", part: "Window" },
         LookChoice { name: "look.menu.off", kind: .Hidden },
         LookChoice { name: "look.menu.order", kind: .Hidden },
-        LookChoice { name: "look.details.off", kind: .Hidden },
-        LookChoice { name: "look.details.order", kind: .Hidden },
         LookChoice { name: "look.language", label: "Language", hint: "Of Noe itself. What people, bots and models write stays as it is", kind: .Pick, usual: "en", options: language_options(), part: "Language" },
         LookChoice { name: "look.clock", label: "Clock", kind: .Pick, options: [("", "As usual in the language"), ("12", "12 hours"), ("24", "24 hours")], mark: "data-clock", part: "Language" },
         LookChoice { name: "look.region", label: "Region", hint: "For dates and numbers", kind: .Pick, options: region_options(), mark: "data-region", part: "Language" },

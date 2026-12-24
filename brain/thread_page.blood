@@ -157,6 +157,7 @@ pub fn World.compose_prefilled(w: World, mut h: http.HtmlBuf, q: Req, thread: st
         }
         kit.end(mut h)
     }
+    if !room { w.kept_branch(mut h, thread) }
     kit.close(mut h, "form")
     if !room { add_key_dialog(mut h) }
 }

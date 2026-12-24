@@ -50,6 +50,10 @@ pub fn look_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } 
     let done10 = try look_side_steps(mut b, mut w)
     b.end_feature(move done10)
     look_again(mut b, w)?
+    b.feature("Other people and other browsers")
+    let done11 = try look_people_steps(mut b, mut w)
+    b.end_feature(move done11)
+    look_again(mut b, w)?
     b.feature("The end")
     b.step("Noe is as usual again")?
     b.open("${w.origin}/")?
@@ -123,7 +127,13 @@ priv fn look_mode_steps(mut b: Browser, w: World) needs { Drive } fails { Fault 
     b.step("Menus and dialogs that the page shines through")?
     b.set_time("look.glass", "60")?
     b.wait_for("a dialog that is not solid", "(c => /[/,] ?0?\\.6\\)$/.test(c))(getComputedStyle(document.querySelector('.dialog')).backgroundColor)")?
+    b.wait_for("from 40 to 100", "document.querySelector('[data-c=\"look.glass\"]').min === '40' && document.querySelector('[data-c=\"look.glass\"]').max === '100'")?
+    b.open("${w.origin}/")?
+    b.wait_for("menus and the composer too", "['.menu', '.composer'].every(n => /[/,] ?0?\\.6\\)$/.test(getComputedStyle(document.querySelector(n)).backgroundColor))")?
+    b.open("${w.origin}/settings/look")?
     b.set_time("look.glass", "100")?
+    b.wait_for("solid again", "!/[/,] ?0?\\.6\\)$/.test(getComputedStyle(document.querySelector('.dialog')).backgroundColor)")?
+    b.proves("t3.appearance.glass")
 }
 
 priv fn look_text_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } {
@@ -416,10 +426,6 @@ priv fn look_place_steps(mut b: Browser, mut w: World) needs { Drive } fails { F
     b.wait_for("Threads come before Bots", "document.querySelector('.side [data-entry=threads]').getBoundingClientRect().top < document.querySelector('.side [data-entry=bots]').getBoundingClientRect().top")?
     b.pick("arrange.down", "Bots", .Any)?
     b.pick("arrange.up", "Bots", .Any)?
-    b.click("arrange.details")?
-    b.pick("arrange.details-show", "Memory in use", .Any)?
-    b.wait_for("the details show it", "!document.querySelector('#look-style').textContent.includes('[data-detail=\"context\"]{display')")?
-    b.pick("arrange.details", "Memory in use", .Any)?
     b.look("look-arrange")?
     b.click_for("arrange.usual", .Any)?
     b.wait_for("Rooms are back", "document.querySelector('.side [data-entry=rooms]').checkVisibility()")?
@@ -430,10 +436,18 @@ priv fn look_place_steps(mut b: Browser, mut w: World) needs { Drive } fails { F
     open_settings(mut b, "labs", "/settings/labs")?
     b.wait_for("all switches are off", "[...document.querySelectorAll('.look-page .look-switch')].every(e => !e.checked) && document.querySelector('[data-c=\"flows.skipped\"]').value === '500'")?
     b.look("labs")?
-    for name in ["guest.enabled", "flows.enabled", "labs.compact", "labs.tidy"] { b.click_for(name, .Any)? }
+    b.wait_for("workflows are off", "fetch('/settings/flows').then(r => r.text()).then(t => t.includes('Enable workflows'))")?
+    for name in ["guest.enabled", "flows.enabled", "compact.beside", "labs.tidy"] { b.click_for(name, .Any)? }
+    b.wait_for("workflows are on", "fetch('/settings/flows').then(r => r.text()).then(t => !t.includes('Enable workflows') && t.includes('Disable'))")?
     b.set_time("flows.skipped", "100")?
     b.open("${w.origin}/settings/labs")?
-    b.wait_for("they are kept", "['guest.enabled', 'flows.enabled', 'labs.compact', 'labs.tidy'].every(n => document.getElementById('in-' + n).checked) && document.querySelector('[data-c=\"flows.skipped\"]').value === '100'")?
+    b.wait_for("they are kept", "['guest.enabled', 'flows.enabled', 'compact.beside', 'labs.tidy'].every(n => document.getElementById('in-' + n).checked) && document.querySelector('[data-c=\"flows.skipped\"]').value === '100'")?
+
+    b.wait_for("workflows keep 100 skipped runs", "fetch('/settings/flows').then(r => r.text()).then(t => new DOMParser().parseFromString(t, 'text/html').querySelector('[data-c=\"flows.keep\"]').value === '100')")?
+    b.wait_for("never more than 10,000", "document.querySelector('[data-c=\"flows.skipped\"]').max === '10000' && document.querySelector('[data-c=\"flows.skipped\"]').min === '0'")?
+    b.click_for("flows.enabled", .Any)?
+    b.wait_for("workflows are off again", "fetch('/settings/flows').then(r => r.text()).then(t => t.includes('Enable workflows'))")?
+    b.proves("t3.labs.workflows")
 
     b.step("A test version is told apart from the real one")?
     b.wait_for("the real one has no mark", "!document.querySelector('.stage-mark')")?
@@ -858,4 +872,82 @@ priv fn look_side_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fa
     b.click_for("threads.groups", .Any)?
     b.wait_for("the thread stands without its group", "!document.querySelector('#side .side-group')")?
     b.proves("t3.labs.thread-groups")
+}
+
+/// The theme "Pier" with this page color, sent by the owner as the import sends it. Returns its id.
+priv fn send_theme(w: World, page: str, how: str) -> str needs { Drive } fails { Fault } {
+    let file = "{\"noe_theme\":1,\"name\":\"Pier\",\"light\":{\"page\":\"\",\"accent\":\"\",\"colors\":[]},\"dark\":{\"page\":\"$page\",\"accent\":\"#7aa2f7\",\"colors\":[]},\"css\":\"\"}"
+    let form = "how=$how&theme="
+    std.url.encode_component(mut form, file)
+    let got = w.direct(by_cookie(w.cookie), .Post, "/settings/look/import", form)?
+    let id = (try std.json.Cursor.new(got.text).str_or("id", "")).ok() ?? ""
+    if id.is_empty() { fail Fault.Wrong("the theme was not taken: ${got.text}") }
+    id
+}
+
+priv fn look_people_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
+    b.step("A theme for everybody in the workspace follows its changes on the pages of others")?
+    b.open("about:blank")?
+    w.stop_brain()?
+    let at = brain.now()
+    let (guest, phone) = (brain.random_hex(24), brain.random_hex(24))
+    // The same person with another browser, and somebody else.
+    w.write_people([brain.User { id: "us_look", email: "look@example.com", name: "Lina", owner: true, since: at }], [
+        (guest.clone(), brain.Session { id: "", user: "us_look", until: at + 86_400_000 }), (phone.clone(), brain.Session { id: "", user: PERSON, until: at + 86_400_000 }),
+    ])?
+    w.start_brain()?
+    let id = send_theme(w, "#1a1b26", "")?
+    b.open("${w.origin}/settings/look")?
+    b.pick("theme.menu", "Pier", .Text("Share in this workspace"))?
+    b.click_for("theme.share", .Any)?
+    b.see("Pier", ".theme-grid")?
+    b.open("about:blank")?
+    b.cookie(w.origin, "noe_session", guest)?
+    b.open("${w.origin}/settings/look")?
+    b.pick("theme.use", "Pier", .Any)?
+    token_is(mut b, "bg", "#1a1b26")?
+    b.pick("theme.menu", "Pier", .Text("Duplicate"))?
+    b.click_for("theme.copy", .Text("Pier 2"))?
+    // The owner changes it. The page of the other person takes the new color without a click.
+    b.wait_for("a mark on this page", "(window.same = true)")?
+    let again = send_theme(w, "#26351a", "update")?
+    if again != id { fail Fault.Wrong("the theme became another one: $id and $again") }
+    token_is(mut b, "bg", "#26351a")?
+    b.wait_for("the page was not loaded again", "window.same === true")?
+    b.pick("theme.use", "Pier 2", .Any)?
+    token_is(mut b, "bg", "#1a1b26")?
+    b.open("about:blank")?
+    b.cookie(w.origin, "noe_session", w.cookie)?
+    b.proves("t3.appearance.theme-environment")
+
+    b.step("What a person chose is there in another browser, and what they chose for one browser is not")?
+    b.open("${w.origin}/settings/look")?
+    b.choose("look.width", "Wide")?
+    b.right_click("side.thread", "")?
+    b.click_for("thread.pin", .Any)?
+    let pinned = b.words_of("document.querySelector('#side [data-part=pinned] .name').textContent")?
+    b.open("about:blank")?
+    b.cookie(w.origin, "noe_session", phone)?
+    b.open("${w.origin}/")?
+    mark_is(mut b, "data-width", "wide")?
+    b.wait_for("the pin is there too", "document.querySelector('#side [data-part=pinned] .name')?.textContent === ${std.json.encode(pinned)}")?
+    b.open("about:blank")?
+    b.cookie(w.origin, "noe_session", w.cookie)?
+    b.open("${w.origin}/settings/look")?
+    b.choose("look.width", "Comfortable")?
+    b.pick("theme.use", "Noe", .Any)?
+    b.proves("old.prefs.synced")
+
+    b.step("The branch stays below the composer when somebody wants that")?
+    b.open("${w.origin}/t/th_0190dddddddd0000000001")?
+    b.wait_for("usually it is not there after the start", "!document.querySelector('.kept-branch')?.checkVisibility()")?
+    b.open("${w.origin}/settings/look")?
+    b.click("look.branch")?
+    b.open("${w.origin}/t/th_0190dddddddd0000000001")?
+    b.see("lamp", "composer.branch")?
+    b.see("Worktree", ".kept-branch")?
+    b.click_for("composer.branch", .Page("panel=changes"))?
+    b.open("${w.origin}/settings/look")?
+    b.click("look.branch")?
+    b.proves("t3.appearance.composer-context")
 }

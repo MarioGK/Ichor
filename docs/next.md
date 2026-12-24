@@ -64,7 +64,7 @@ Decided by the owner on 2026-12-23 and built the same day. This page says what e
 
 **Choices of the look.** Every choice about how Noe looks is one line in `look_choices` in `brain/look.blood`, and the page, the reset button, "Only for this browser" and the live change in all windows come from it. A style reads a mark of `<html>`, such as `html[data-wrap="off"]`, a script `document.documentElement.dataset.wrap` and the event `noe-look`, the brain `w.look_on(q, "look.math")`. These wait for the feature that uses them: `look.math` (`data-math="on"`: draw formulas), `look.branch` (`data-branch="on"`: keep the branch below the composer after the first message). A piece of the details of a thread has `data-detail="<name>"` from `thread_details` in `brain/look_places.blood`, and then people can hide and move it. Sizes of the window are divided by `var(--zoom)`: `calc(60dvh / var(--zoom))`.
 
-**Labs.** What is still tried out has one line in `lab_choices` in `brain/look_page.blood` and asks `w.lab_on(workspace, "labs.tidy")`. There are `threads.groups`, `guest.enabled`, `flows.enabled`, `flows.skipped` (`w.lab_value`), `labs.compact` and `labs.tidy`.
+**Labs.** What is still tried out has one line in `lab_choices` in `brain/look_page.blood` and asks `w.lab_on(workspace, "labs.tidy")`. There are `threads.groups`, `guest.enabled`, `flows.enabled`, `flows.skipped` (`w.lab_value`), `compact.beside` and `labs.tidy`.
 
 **Languages.** Write every text in English and do nothing else. `Words.html` in `brain/words.blood` translates finished HTML on its way to a person, also live updates and short messages, and `web/words.js` does the same for what a script writes. Only this is left for a feature:
 

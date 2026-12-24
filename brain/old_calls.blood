@@ -60,7 +60,7 @@ pub fn World.tick_old_calls(mut w: World) needs { Change } {
 /// The number of the last entry that tells of a compaction, or 0.
 priv fn World.compacted_at(w: World, thread: str) -> u64 {
     let n: u64 = 0
-    for key in w.by_thread.get_cloned(thread) ?? [] { if w.items.find(key) is .Some(i) { if i.tool == "compaction" { n = i.n } } }
+    for key in w.by_thread.get_cloned(thread) ?? [] { if w.items.find(key) is .Some(i) { if i.kind == .Notice && i.tool == "compact" { n = i.n } } }
     n
 }
 
