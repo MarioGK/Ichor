@@ -145,6 +145,7 @@ a.g-quest:hover { border-color: var(--line-hover); }
 .g-map > ol > li { display: grid; gap: 14px; align-content: start; padding: 0 22px 0 4px; }
 .g-step { display: grid; grid-template-columns: 28px minmax(0, 1fr); gap: 11px; align-items: start; }
 .g-step strong { display: block; font-weight: 500; line-height: 1.35; }
+.g-step a { min-height: 24px; }
 .g-step a:hover strong { text-decoration: underline; }
 .g-step small { display: block; margin-top: 2px; font-size: 12.5px; line-height: 1.4; color: var(--muted); }
 .g-step[data-state="open"] :is(strong, .g-person > :is(b, img)) { opacity: .62; }
@@ -270,7 +271,7 @@ html[data-board-tab="tavern"] .g-pane[data-pane="tavern"] { display: block; }
 
 /* --- The chat with a god --- */
 .g-now { margin: 0; }
-.g-details > summary { width: fit-content; min-height: 24px; line-height: 24px; padding: 0 8px; margin-left: -8px; border-radius: 6px; color: var(--faint); font-size: 12.5px; cursor: pointer; list-style: none; opacity: .55; }
+.g-details > summary { width: fit-content; min-height: 24px; line-height: 24px; padding: 0 8px; margin-left: -8px; border-radius: 6px; color: var(--muted); font-size: 12.5px; cursor: pointer; list-style: none; }
 .g-details > summary::-webkit-details-marker { display: none; } .g-details:is(:hover, :focus-within, [open]) > summary { opacity: 1; } .g-details > summary:hover { background: var(--raised); color: var(--text); }
 .g-details-body { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; margin-top: 8px; padding-left: 14px; border-left: 2px solid var(--line); }
 /* A turn that only the system asked for leaves nothing behind. It is there for the keyboard and under the pointer. */

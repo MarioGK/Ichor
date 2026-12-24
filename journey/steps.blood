@@ -9,6 +9,7 @@ pub fn all_parts() -> Vec<str> {
         "guild",
         "party",
         "titles",
+        "helm",
         "move", "refusals", "moving", "lost", "handover", "homes", "recall",
         "undo", "undocut", "undodiff", "undolook", "undothreads", "undonotes", "undofork", "undorepos",
         "sidebar", "sidebarlive", "sidebarlook",
@@ -109,6 +110,10 @@ pub fn live(part: str, mut b: Browser, mut w: World) needs { Drive, http.HostLoo
         "titles" => {
             b.feature("Public Quest titles")
             b.end_feature(try title_steps(mut b,w))
+        }
+        "helm" => {
+            b.feature("Steer a working Party")
+            b.end_feature(try helm_steps(mut b,w))
         }
         "party" => {
             b.feature("Models by Party role")

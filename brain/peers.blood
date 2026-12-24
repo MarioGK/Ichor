@@ -394,7 +394,7 @@ pub fn World.peer_after_turn(mut w: World, thread: str, turn: str) needs { Chang
     let left = std.num.min(w.peer_left(home), w.peer_left(thread))
     w.set_pref(.Thread(home.clone()), "peer.left", "$left")
     if left == 0 {
-        w.peer_line(t.bot, parent.bot, "${w.peer_chain} messages between Gods followed from the last message of a person. Stopped until the owner replies.")
+        w.peer_line(t.bot, parent.bot, "The Gods have reached the ${w.peer_chain}-message limit. Stopped until the owner replies.")
         return
     }
     w.say(home, .Bot, t.bot, "**${w.name_from(t.bot)}** $how${if answer.is_empty() { "." } else { "\n\n${quoted(short(answer, 6000))}" }}", [])

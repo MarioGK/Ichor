@@ -12,20 +12,21 @@ priv fn party_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     for name in ["Claude", "Antigravity"] {
         if b.read("String([...document.querySelectorAll('#fleet .offer')].filter(e=>e.innerText.includes('$name') && e.querySelector('.dot.good')).length)")? != "2" { fail Fault.Missing("Both servers need a signed-in $name model.") }
     }
-    workspace_model(mut b,w,haiku)?
-    b.fill("workspace-model.rules",rules)?
-    b.click_for("workspace-model.save",.Text("Workspace model settings saved."))?
-    b.open("${w.origin}/settings/workspaces")?
-    if b.value("workspace-model.rules")? != rules || b.value("workspace-model.model")? != haiku { fail Fault.Wrong("The workspace lost the routing instructions or God model.") }
+    quest_home(mut b,w,"Cartographer","Post each request promptly. Use scratch worktrees.",haiku,rules)?
     b.step("The Leader plans a Builder, a Writer and a Tester using the saved instructions")?
     b.patience_ms = 240_000
-    let _ = b.call_god(w, "Cartographer", "Post each request promptly. Use scratch worktrees.")?
     queue_quiet(mut b)?
     b.wait_for("the approved God model", "document.querySelector('[data-model=\"$haiku\"]')")?
-    let words = "One small Quest, one Leader, three Party members in scratch worktrees. Builder writes heading.txt containing NORTH. Independently, Writer writes guide.txt containing the single word COMPASS. Tester runs grep -Fx NORTH heading.txt after the Builder and records its output in test.txt. Verify all three files with cat. Start now."
+    let words = "One Quest, one Leader, three Party members in scratch worktrees. Builder writes heading.txt containing NORTH. Independently, Writer writes guide.txt containing the single word COMPASS. Tester runs grep -Fx NORTH heading.txt after the Builder and records its output in test.txt. Verify all three files with cat. Show the plan first and wait for my go."
     b.fill("composer.text",words)?
     b.click_for("composer.send",.Sends("/say"))?
-    b.wait_for("the compass Quest has a title", "document.querySelector('.quest-card strong')?.innerText.trim()")?
+    b.wait_for("three planned roles await approval", "document.querySelectorAll('.quest-card[data-look=asks] .g-plan li').length===3")?
+    let posted = guild_post(w,words)?
+    let planned = quest_tasks(w,posted.id)?
+    if planned.len() != 3 || planned.any({ t => t.state != .Planned || !t.thread.is_empty() || t.model.is_empty() || t.planner != posted.leader }) { fail Fault.Wrong("The Leader did not select the three models before dispatch.") }
+    queue_quiet(mut b)?
+    b.fill("composer.text","go")?
+    b.click_for("composer.send",.Sends("/say"))?
     let done = try b.wait_for("three checked Party tasks and the combined check", "document.querySelector('.quest-card .quest-proof')?.innerText.trim()")
     if done.is_err() {
         for raw in w.documents("tasks")? {
@@ -50,11 +51,20 @@ priv fn party_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } {
         let actual = brain.model_key(turn.provider,turn.model)
         b.say("${task.role} · Leader ${task.planner} chose ${task.model}; server ${turn.host} ran $actual in ${turn.id}.")
         let matched = if role == "tester" { actual == helium } else { actual == haiku }
-        if task.planner != m.leader || task.model != actual || !matched || !task.verified || task.thread == task.check_thread || !turns.any({ t => t.thread == task.check_thread }) { fail Fault.Wrong("${task.role} did not meet the routing and verification requirements.") }
+        if !planned.any({ p => p.id == task.id && p.model == actual && p.role == task.role }) || task.planner != m.leader || task.model != actual || !matched || !task.verified || task.thread == task.check_thread || !turns.any({ t => t.thread == task.check_thread }) { fail Fault.Wrong("${task.role} did not meet the routing and verification requirements.") }
         if !roles.insert(role.clone()) { fail Fault.Wrong("Duplicate role: $role") }
         b.see("${task.role}: $actual", ".quest-card .quest-models")?
     }
     if !roles.contains("tester") || !roles.contains("builder") || !roles.contains("writer") { fail Fault.Wrong("Missing Tester, Builder or Writer in the Leader's plan.") }
     b.look("party-models")?
     b.proves("ichor.quest.model-rules")
+    b.step("Every worker's task panel shows the selected model with no model picker")?
+    b.click_for("quest.open",.Page("/m/mi_"))?
+    b.click_for("mission.list",.Page("/list"))?
+    for task in planned {
+        b.pick("mission.row", "${task.n}. ${task.title}", .Page("/list/${task.id}"))?
+        b.see("Work, ${task.model.replace("/", " ")}", "#task-panel")?
+        if b.controls()?.contains("edittask.model") { fail Fault.Wrong("The task exposes a model picker") }
+    }
+    b.proves("ichor.quest.models")
 }

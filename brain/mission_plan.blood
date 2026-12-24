@@ -254,9 +254,10 @@ pub fn World.take_over(mut w: World, mission: str, thread: str, done_when: str, 
     .Ok(id)
 }
 
-/// Stops new work. What runs may end its turn.
+/// Halt the Party as well as new dispatch. Resume waits for the servers to release their turns.
 pub fn World.pause_mission(mut w: World, id: str, by: str) needs { Change } {
     let _ = w.missions.edit(id, { mut m => m.state = .Paused })
+    w.halt_party(id)
     w.note(id, "", "state", by, "Paused.")
     w.mission_milestone(id, "mission.ended", "paused", "")
     w.milestone_mission(id, "workflow.run_paused", [("reason", "Somebody paused it.")])
@@ -284,24 +285,28 @@ pub fn World.resume_mission(mut w: World, id: str, by: str) needs { Change } {
     }
 }
 
-/// Gives a mission up and stops everything that runs for it.
-pub fn World.give_up_mission(mut w: World, m: Mission, by: str) needs { Change } {
-    if w.is_busy(m.thread) { w.stop(m.thread) }
-    if w.is_busy(m.partner_thread) { w.stop(m.partner_thread) }
-    for t in w.tasks_of(m.id) {
+/// Retain the checkout and the owner's input, but require fresh evidence after interruption.
+priv fn World.halt_party(mut w: World, mission: str) needs { Change } {
+    for t in w.tasks_of(mission) {
         if t.state != .Running && t.state != .Checking { continue }
-        for id in [t.thread.clone(), t.check_thread.clone()] { if w.is_busy(id) { w.stop(id) } }
-        // If somebody starts the mission again, the task goes on where it was.
         let _ = w.tasks.edit(t.id, { mut x =>
             x.state = .Planned
             x.pending_verdict = ""
             x.revision_data = wire.QuestResult {}
-            x.evidence = []
+            x.evidence.retain({ e => e.kind == "answer" })
             x.summary = ""
             x.verified = false
             x.next = "The quest goes on. Look at what is there and finish the task. Collect fresh evidence."
         })
+        for id in [t.thread.clone(), t.check_thread.clone()] { if w.is_busy(id) { w.stop(id) } }
     }
+}
+
+/// Gives a mission up and stops everything that runs for it.
+pub fn World.give_up_mission(mut w: World, m: Mission, by: str) needs { Change } {
+    if w.is_busy(m.thread) { w.stop(m.thread) }
+    if w.is_busy(m.partner_thread) { w.stop(m.partner_thread) }
+    w.halt_party(m.id)
     let at = now()
     let _ = w.missions.edit(m.id, { mut x =>
         x.state = .Dropped

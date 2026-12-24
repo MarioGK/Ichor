@@ -7,8 +7,7 @@ priv fn guild_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.enter(w)?
     b.patience_ms = 180_000
     let model = flow_model(mut b,w,true)?
-    quest_model_only(mut b,w,model)?
-    let _ = b.call_god(w, "Harbormaster", "Post work promptly. Use $model for all Party roles and scratch worktrees unless asked otherwise.")?
+    quest_home(mut b,w,"Harbormaster","Post work promptly. Use $model for all Party roles and scratch worktrees unless asked otherwise.",model)?
     queue_quiet(mut b)?
     b.wait_for("the God uses the approved workspace model", "document.querySelector('[data-model=\"$model\"]')")?
     let words = "Create beacon.txt containing NORTH in a scratch worktree and verify it with cat. One small task, start now."

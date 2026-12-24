@@ -358,6 +358,9 @@ priv fn room_wish(mut b: Browser, w: World) needs { Drive, http.HostLookup } fai
     b.open("${w.origin}${homes[1]}")?
     b.see("Read the plan and write", "#turns a.quest-card")?
     b.see("Waits for you", "#turns a.quest-card")?
+    let id = quest.split("/")[2].clone()
+    let waiting = quest_record(w,id)?
+    if waiting.approved || waiting.requester != "Rae" || !waiting.large || quest_tasks(w,id)?.any({ t => t.started > 0 }) { fail Fault.Wrong("The guest changed the plan approval or started a worker.") }
     b.proves("ichor.room.owner")
     b.step("Only the owner’s go starts the approved plan in the disposable scratch folder")?
     b.fill("composer.text", "go")?
@@ -369,6 +372,10 @@ priv fn room_wish(mut b: Browser, w: World) needs { Drive, http.HostLookup } fai
     guest.see("I’ve approved the plan", "#shared-messages")?
     guest.wait_for("the live card shows an active worker", "Number(document.querySelector('#shared-messages .quest-card')?.dataset.busy)>0 && document.querySelector('.room-quest')?.innerText.includes('Running')")?
     guest.wait_for("the Party has a portrait and an active member", "document.querySelector('.quest-card .g-party img')?.naturalWidth && document.querySelector('.quest-card .g-party .g-person:not(.leader):is([data-does=thinks],[data-does=reads],[data-does=builds],[data-does=runs],[data-does=judges])')")?
+    guest.see(title, "#shared-messages article.quest-card .g-title")?
+    let approved = quest_record(w,id)?
+    if !approved.approved || approved.original != request || !quest_tasks(w,id)?.any({ t => t.started > 0 }) { fail Fault.Wrong("The owner's go did not start Rae's Quest.") }
+    b.proves("ichor.quest.room")
     guest.look("room-running")?
     guest.size(390, 844)?
     guest.click_for("room.people", .Text("Active Quests"))?

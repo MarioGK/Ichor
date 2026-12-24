@@ -179,7 +179,6 @@ priv fn mission_by_hand(mut b: Browser, mut w: World) needs { Drive } fails { Fa
     b.see("Both sides are blue.", "#task-panel .evidence")?
     b.see("0 of 4 done", "#mission-head")?
     b.wait_for("the answer is pending independent verification", "document.querySelector('#mission-head [role=progressbar][aria-valuenow=\"0\"][aria-valuemax=\"4\"]') && document.querySelectorAll('#mission-head .steps i').length===4 && !document.querySelector('#mission-head .steps i.done')")?
-    b.proves("ichor.quest.manual")
 
     b.step("A restart keeps the owner's evidence pending and dependent work on hold")?
     let pending = b.where()?
@@ -348,26 +347,18 @@ priv fn await_text(mut b: Browser, text: str, within: str) needs { Drive } fails
 
 /// Makes a bot and lets it start a mission. Returns the addresses of the conversation and of the mission.
 priv fn bot_starts_mission(mut b: Browser, w: World, claude: str, codex: str) -> (str, str) needs { Drive } fails { Fault } {
-    prepare_model(mut b, "claude/$claude")?
-    let _ = b.call_god(w, "Fern", "Knows which fruit people like.")?
-    b.open(w.god_page("Fern")?)?
-    b.choose("bot.where", "New conversation")?
-    b.fill("bot.text", """
-        Call the tool start_quest once, now. Use the checker codex/$codex and exactly this goal:
+    quest_home(mut b,w,"Fern","Knows which fruit people like.","claude/$claude")?
+    let asked = b.where()?
+    b.fill("composer.text", """
+        Post one small Quest now in a scratch worktree. Tell its Leader to use the independent Judge codex/$codex and exactly this goal:
 
         Write one word into a file. Plan exactly one task for a worker, with this detail: "First call task_blocked with the question 'Which fruit?' and the options plum and fig, and end your turn. After the answer write only that word into the file fruit.txt, add the output of cat fruit.txt as evidence, and call finish_task." It is done when fruit.txt contains only the chosen word. The report at the end is one sentence that names the fruit.
 
         Do nothing else and end your turn. When the report arrives, answer with one short sentence and use no tools.
         """)?
-    b.click_for("bot.send", .Page("/t/th_"))?
-    let asked = b.where()?
-    // The panel is open before the bot has done anything. The mission appears in it by itself.
-    open_panel(mut b, "missions")?
-    await_model(mut b, "the bot to start a mission", "document.querySelector('[data-c=\"panel-missions.open\"]')")?
-    b.click_for("panel-missions.open", .Page("mission=mi_"))?
-    let fruit = b.where()?.split("mission=")[1].clone()
-    close_panel(mut b)?
-    b.open("${asked.split("/t/")[0]}/m/$fruit")?
+    b.click_for("composer.send", .Sends("/say"))?
+    await_model(mut b, "the God to post a Quest", "document.querySelector('#turns a.quest-card')")?
+    b.click_for("quest.open",.Page("/m/mi_"))?
     (asked, b.where()?)
 }
 
@@ -495,9 +486,9 @@ priv fn playbook_steps(mut b: Browser) needs { Drive } fails { Fault } {
 /// The bot is paused, so its new mission waits and needs no model.
 priv fn start_from_playbook(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.step("Start a mission from a playbook with a bot that is paused")?
-    b.open(w.god_page("Fern")?)?
-    b.click_for("bot.tab.settings", .Page("/settings"))?
-    b.click_for("bot.pause", .Text("Paused. Messages and routines wait."))?
+    b.open("${w.origin}/settings/workspaces")?
+    b.click_for("god.pause", .Sends("/settings/models/chat"))?
+    b.wait_for("Fern is paused", "document.querySelector('.god-pause').ariaPressed === 'true'")?
     open_missions(mut b)?
     b.click_for("missions.playbooks", .Text("0 tasks · used 0 times"))?
     b.click_for("playbooks.start", .Text("Playbook: Color cards"))?

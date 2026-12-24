@@ -741,6 +741,8 @@ pub fn flow_mission(mut b: Browser, w: World) needs { Drive } fails { Fault } {
         b.click_for("task.open-done",.Text("What did you do?"))?
         b.fill("donetask.note","Confirmed $title")?
         b.click_for("donetask.save",.Gone("What did you do?"))?
+        b.see("Confirmed $title", "#task-panel .evidence")?
+        if b.sees("Check passed", "#task-panel")? { fail Fault.Wrong("The owner's answer alone passed $title.") }
         b.open("$mission/list")?
         if title == "Port" { b.see("after 1, 2", "#mission-list .planned")? }
     }
@@ -758,14 +760,19 @@ pub fn flow_mission(mut b: Browser, w: World) needs { Drive } fails { Fault } {
         if t.title == "Port" || t.title == "Starboard" { predecessors.push(t.clone()) }
     }
     let .Some(last) = signal else { fail Fault.Wrong("Missing Signal task") }
+    if !last.done_when.contains("flag.txt") || !last.done_when.contains("RAISED") { fail Fault.Wrong("Missing Signal acceptance test: ${last.done_when}") }
     if predecessors.len() != 2 || last.after.len() != 2 || last.started == 0 { fail Fault.Wrong("Signal: ${predecessors.len()} predecessors, ${last.after.len()} dependencies, started ${last.started}.") }
     for t in predecessors {
+        let answer = "Confirmed ${t.title}"
+        if !t.done_when.contains(answer) || !t.done_when.contains("${std.text.lower(t.title)}.txt") { fail Fault.Wrong("Missing ${t.title} acceptance test: ${t.done_when}") }
+        if !t.evidence.any({ e => e.kind == "answer" && e.text == answer }) || !t.evidence.any({ e => e.kind != "answer" && e.text.contains(answer) }) || t.verdict.trim().is_empty() || t.state != .Done { fail Fault.Wrong("${t.title} lacks the owner's answer, worker evidence or Judge findings.") }
         if !last.after.contains(t.id) || !t.verified || t.ended == 0 || last.started < t.ended || t.check_thread.is_empty() || t.check_thread == t.thread || t.revision_data.commit.is_empty() {
             fail Fault.Wrong("Signal started without independent verification of ${t.title}")
         }
         b.say("${t.title} checked at ${t.ended}, commit ${t.revision_data.commit}; Signal started at ${last.started}.")
     }
     b.proves("ichor.quest.dependencies")
+    b.proves("ichor.quest.manual")
     b.proves("old.mission.tool-plan")
     b.step("Signal asks for approval and records its evidence")?
     b.pick("task.option","Yes",.Sends("/answer/"))?

@@ -1,0 +1,130 @@
+/// Read the records written by the live servers. The page can arrive ahead of a database flush.
+namespace journey
+
+/// One workspace has one God. Configure the isolated workspace before sending its first message.
+priv fn quest_home(mut b: Browser, w: World, name: str, purpose: str, model: str, rules: str = "") needs { Drive } fails { Fault } {
+    let chat = b.call_god(w,name,purpose,model)?
+    if !rules.is_empty() {
+        b.open("${w.origin}/settings/workspaces")?
+        b.fill("workspace-model.rules",rules)?
+        b.click_for("workspace-model.save",.Text("Workspace model settings saved."))?
+    }
+    b.open("${w.origin}/settings/workspaces")?
+    if b.value("workspace-model.model")? != model || b.value("workspace-model.purpose")? != purpose || (!rules.is_empty() && b.value("workspace-model.rules")? != rules) { fail Fault.Wrong("$name did not keep its model, purpose or routing instructions.") }
+    b.open(chat)?
+    b.wait_for("the approved model for $name", "document.querySelector('[data-model=\"$model\"]')")?
+}
+
+/// A fifth call must be refused before it becomes a message or a turn at the other God.
+priv fn quest_relays(mut b: Browser, w: World, home: str, other: str) needs { Drive } fails { Fault } {
+    let until = ticks() + 120_000
+    let sender = home.split("/t/")[1].split("?")[0].clone()
+    let receiver = other.split("/t/")[1].split("?")[0].clone()
+    loop {
+        let recipient = ""
+        let input = ""
+        let rejected = false
+        let answer = false
+        for raw in w.documents("items")? {
+            let item = std.json.decode<brain.Item>(raw) ?? continue
+            if item.thread == sender && item.way == "bot-answer" && item.text.contains("HARBOR 31") { answer = true }
+            if item.thread == receiver && item.tool == "bot-line" && item.text.contains("BUOYFIVE") { fail Fault.Wrong("Fifth question reached the receiving chat.") }
+            if item.thread == sender && item.tool == "bot-line" && item.text.starts_with("4 messages between Gods") { rejected = true }
+            if item.author == .Bot && item.way == "bot-question" && item.text.contains("BUOY") {
+                if item.text.contains("BUOYFIVE") { fail Fault.Wrong("The refused question reached a receiving turn.") }
+                if !recipient.is_empty() && recipient != item.thread { fail Fault.Wrong("The questions went to different conversations.") }
+                recipient = item.thread.clone()
+                input.push(item.text)
+            }
+        }
+        let quiet = false
+        for raw in w.documents("threads")? {
+            let th = std.json.decode<brain.Thread>(raw) ?? continue
+            if th.queue.any({ q => q.way == "bot-question" && q.text.contains("BUOYFIVE") }) { fail Fault.Wrong("The refused question was queued.") }
+            if th.id == recipient && th.turn.is_empty() && th.queue.is_empty() { quiet = true }
+        }
+        if answer && rejected && quiet && ["BUOYONE","BUOYTWO","BUOYTHREE","BUOYFOUR"].all({ mark => input.split(mark).len() == 2 }) {
+            b.say("$recipient received four questions once each, no fifth question and no pending turn. The earlier answer reached $sender.")
+            return
+        }
+        if ticks() >= until { fail Fault.Wrong("Missing four delivered questions, refusal or idle recipient: $recipient, returned answer=$answer, refusal=$rejected, idle=$quiet.") }
+        nap(500)
+    }
+}
+
+priv fn quest_record(w: World, id: str) -> brain.Mission needs { Drive } fails { Fault } {
+    for raw in w.documents("missions")? {
+        let m = std.json.decode<brain.Mission>(raw) ?? continue
+        if m.id == id { return m }
+    }
+    fail Fault.Wrong("Missing Quest $id")
+}
+
+priv fn quest_tasks(w: World, id: str) -> Vec<brain.Task> needs { Drive } fails { Fault } {
+    let tasks: Vec<brain.Task> = []
+    for raw in w.documents("tasks")? {
+        let t = std.json.decode<brain.Task>(raw) ?? continue
+        if t.mission == id && t.state != .Dropped { tasks.push(t.clone()) }
+    }
+    tasks
+}
+
+priv fn quest_judges(mut b: Browser, w: World, id: str) needs { Drive } fails { Fault } {
+    let tasks = quest_tasks(w,id)?
+    let events = guild_events(w,id)?
+    let threads: Vec<brain.Thread> = []
+    for raw in w.documents("threads")? {
+        let th = std.json.decode<brain.Thread>(raw) ?? continue
+        if tasks.any({ t => t.id == th.task }) { threads.push(th.clone()) }
+    }
+    let finished: Set<str> = Set.new()
+    for raw in w.documents("turns")? {
+        let turn = std.json.decode<brain.Turn>(raw) ?? continue
+        if turn.started > 0 && !turn.host.is_empty() && turn.state == .Finished { let _ = finished.insert(turn.thread.clone()) }
+    }
+    let names: Set<str> = Set.new()
+    for t in tasks {
+        if t.integration { continue }
+        if !names.insert(t.title.clone()) || t.state != .Done || !t.verified || t.verdict.trim().is_empty() || t.revision_data.commit.is_empty() ||
+            !t.evidence.any({ e => e.kind != "commit" && e.text.contains("READY") }) || !events.any({ e => e.task == t.id && e.kind == "check" && e.by == "check" && e.text == "Passed. ${t.verdict}" }) {
+            fail Fault.Wrong("${t.title} lacks a checked revision, command evidence or the Judge's recorded findings.")
+        }
+        if t.thread == t.check_thread || !finished.contains(t.thread) || !finished.contains(t.check_thread) ||
+            !threads.any({ th => th.id == t.thread && th.task == t.id && !th.checks }) || !threads.any({ th => th.id == t.check_thread && th.task == t.id && th.checks && th.folder == t.thread }) {
+            fail Fault.Wrong("${t.title} lacks independent worker and Judge turns on the same checkout.")
+        }
+        b.say("${t.title}: ${t.thread} checked by ${t.check_thread} at ${t.revision_data.commit}: ${brain.short(t.verdict,120)}")
+    }
+    for name in ["Alpha", "Bravo", "Charlie", "Delta", "Echo", "Foxtrot"] { if !names.contains(name) { fail Fault.Wrong("Missing Judge record for $name.") } }
+}
+
+priv fn quest_unfinished(mut b: Browser, w: World, id: str, stage: str) needs { Drive } fails { Fault } {
+    let m = quest_record(w,id)?
+    if m.state != .Running || m.ended != 0 || !m.report.is_empty() || !m.delivered.is_empty() || b.sees("Done", "#mission-head .badge")? || b.read("String(!!document.querySelector('#mission-head .report'))")? == "true" {
+        fail Fault.Wrong("Quest $id closed early: $stage")
+    }
+    b.say("$id remains open: $stage.")
+}
+
+priv fn quest_delivery_order(mut b: Browser, w: World, id: str, candidate: str) needs { Drive } fails { Fault } {
+    let until = ticks() + 15_000
+    loop {
+        let m = quest_record(w,id)?
+        let events = guild_events(w,id)?
+        let passed: u64 = 0
+        let delivered: u64 = 0
+        let ended: u64 = 0
+        for e in events {
+            if e.task == m.whole && e.by == "check" && e.text.starts_with("Passed. ") { passed = e.sequence }
+            if e.task == m.whole && e.text.contains("Verified $candidate on main and all configured deployment checks passed.") { delivered = e.sequence }
+            if e.kind == "state" && e.text == "The quest is done." { ended = e.sequence }
+        }
+        if m.state == .Done && ended > 0 {
+            if m.delivered != candidate || passed == 0 || delivered <= passed || ended <= delivered || !quest_tasks(w,id)?.any({ t => t.id == m.whole && t.integration && t.verified && t.revision_data.commit == candidate }) { fail Fault.Wrong("The combined verdict, deployment and closure do not match: $passed, $delivered, $ended.") }
+            b.say("$candidate: combined check #$passed, delivery #$delivered, closed #$ended.")
+            return
+        }
+        if ticks() >= until { fail Fault.Wrong("No persisted completion for $id.") }
+        nap(250)
+    }
+}

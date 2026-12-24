@@ -1,6 +1,6 @@
 # id	state	name	what exactly happens
 ichor.quest.open	proven	Open Quest	The God posts a Quest for all free Leaders, with the owner's words and a visible posting event.
-ichor.quest.title	open	Public Quest title	A short result names the Quest in the room and workspace. Paths and overlong titles are refused, and the Leader keeps the complete brief.
+ichor.quest.title	proven	Public Quest title	A short result names the Quest in the room and workspace. Paths and overlong titles are refused, and the Leader keeps the complete brief.
 ichor.quest.take	proven	Claim a Quest	Free Leaders consider open work by skills and history. Only one takes each Quest.
 ichor.quest.assign	proven	Assign a Quest	The God assigns a named Leader or supplies one within seconds when nobody is free.
 ichor.quest.join	proven	Share a Quest	Two Leaders plan separate parts of one Quest, checked together before a single delivery.

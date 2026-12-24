@@ -27,6 +27,7 @@ a.more:hover { text-decoration: underline; }
 .notice.calm { border-color: var(--line-strong); color: var(--muted); }
 .report { border: 1px solid var(--line); border-radius: var(--radius); background: var(--card); padding: 14px 16px; max-height: calc(40dvh / var(--zoom)); overflow: auto; }
 .mission-tabs { display: flex; align-items: center; gap: 6px; padding: 8px 16px; border-bottom: 1px solid var(--line); }
+.mission-tabs .tabs a { min-width: 28px; justify-content: center; }
 .mission-body { width: 100%; max-width: 980px; padding: 16px; }
 
 /* Map */
