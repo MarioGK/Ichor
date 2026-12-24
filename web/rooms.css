@@ -1,6 +1,7 @@
 /* Rooms: the answers of bots, the bots above the composer, and @ in the composer. */
 .turn > .guest { display: grid; gap: 10px; align-content: start; min-width: 0; }
 .from { display: flex; align-items: center; gap: 8px; }
+.from > a.link { display: inline-flex; align-items: center; min-height: 24px; min-width: 24px; overflow-wrap: anywhere; }
 .from .bot-picture { width: 20px; height: 20px; border-radius: 6px; font-size: 10.5px; }
 .guest > .from, .mine > .from { color: var(--muted); font-size: 12.5px; font-weight: 500; }
 /* Answers to the same message stand side by side while there is room for them. */

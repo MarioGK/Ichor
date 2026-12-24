@@ -1,0 +1,100 @@
+/// Real forges for the steps with pull requests: Forgejo and Gitea, each with its own folder and port on this machine.
+/// `run.sh` fetches the programs, `forge.sh` prepares and fills them.
+namespace journey
+
+pub struct ForgeServer { pub name: str, pub folder: str, pub port: u16, pub web: str, priv program: Program }
+
+/// Starts `forgejo` or `gitea`. It is ready when `forge_ready` says so.
+pub fn ForgeServer.start(folder: str, name: str) -> ForgeServer needs { Drive } fails { Fault } {
+    let tool = std.sys.Fs.resolve("out/journey/tools/$name") catch { _ => fail Fault.Missing("$name is not in out/journey/tools. journey/run.sh puts it there on Linux.") }
+    let script = std.sys.Fs.resolve("journey/forge.sh") catch { _ => fail Fault.Wrong("journey/forge.sh is missing") }
+    let port = free_port()?
+    let memory = std.sys.Fs.exists("/dev/shm") ?? false
+    let home = if memory { "/dev/shm/noe-journey-${brain.random_hex(8)}-$name" } else { "$folder/$name" }
+    make_folder("$home/tmp")?
+    let program = Program.start(name, script, ["serve", tool, home.clone(), "$port"], bare_env(home), folder, "$folder/$name.log")?
+    ForgeServer { name: name.clone(), folder: home, port, web: "http://127.0.0.1:$port", program }
+}
+
+/// Waits for a forge and fills it with the people Ann, Bob and Cid and the repository `bob/garden`. Returns what went wrong.
+/// Two forges can do this at the same time.
+pub fn forge_ready(folder: str, port: u16) -> str needs { std.sys.Net, std.sys.Clock, std.sys.Process } {
+    let end = ticks() + 240_000
+    loop {
+        let open = try {
+            let fd = std.sys.Net.connect(std.sys.SocketAddr.localhost(port), .None)?
+            std.sys.Net.close_quiet(move fd)
+            true
+        } catch { _ => false }
+        if open { break }
+        if ticks() > end { return "the forge in $folder does not listen after four minutes" }
+        nap(50)
+        continue
+    }
+    let done = try forge_script("seed", folder, port)
+    if done is .Err(f) { f.text() } else { "" }
+}
+
+priv fn forge_script(what: str, folder: str, port: u16) needs { std.sys.Process } fails { Fault } {
+    let c = std.sys.command("journey/forge.sh")
+    c.args = [what.clone(), folder.clone(), "$port"]
+    c.stderr = .MergeStdout
+    let out = std.sys.run_bytes(c, 1_000_000) catch { e => fail Fault.Wrong("journey/forge.sh cannot be started: $e") }
+    if !(out.status is .Code(0)) { fail Fault.Wrong("journey/forge.sh $what did not work in $folder: ${std.bytes.to_str(out.stdout) ?? ""}") }
+}
+
+pub fn ForgeServer.stop(move s: ForgeServer) needs { std.sys.Process } {
+    let ForgeServer { program, .. } = move s
+    Program.stop(move program)
+}
+
+/// Pushes one more commit to the first pull request.
+pub fn ForgeServer.push(s: ForgeServer) needs { std.sys.Process } fails { Fault } { forge_script("push", s.folder, s.port)? }
+
+/// The token of a person, for the form in Noe. No page, log or document may ever show it.
+pub fn ForgeServer.token(s: ForgeServer, who: str) -> str needs { std.sys.Fs } fails { Fault } {
+    (std.sys.Fs.read_text("${s.folder}/$who.token") catch { _ => fail Fault.Wrong("${s.name} made no token for $who") }).trim()
+}
+
+/// Asks the forge itself, so that a step sees what really arrived there. `path` begins behind `/api/v1`.
+pub fn ForgeServer.says(s: ForgeServer, who: str, path: str) -> str needs { std.sys.Process, std.sys.Fs } fails { Fault } { s.change(who, "GET", path, "")? }
+
+/// Something that somebody else does at the forge meanwhile. The token goes to the input of curl.
+pub fn ForgeServer.change(s: ForgeServer, who: str, method: str, path: str, body: str) -> str needs { std.sys.Process, std.sys.Fs } fails { Fault } {
+    let token = s.token(who)?
+    let c = std.sys.command("curl")
+    c.args = ["-q", "-sS", "--fail-with-body", "-X", method.clone(), "-K", "-", "${s.web}/api/v1$path"]
+    let child = std.sys.spawn_stdin(c) catch { e => fail Fault.Wrong("curl cannot be started: $e") }
+    let more = if body.is_empty() { "" } else { "header = \"Content-Type: application/json\"\ndata-binary = \"${body.replace("\\", "\\\\").replace("\"", "\\\"")}\"\n" }
+    let wrote = try child.write_all(std.bytes.of_str("header = \"Authorization: token $token\"\n$more").view_of())
+    let out = child.close() catch { e => fail Fault.Wrong("curl did not end: $e") }
+    if wrote.is_err() || !(out.status is .Code(0)) { fail Fault.Wrong("${s.name} did not answer to $method $path: ${out.stdout} ${out.stderr}") }
+    out.stdout.clone()
+}
+
+/// Puts a file beside a text. `data` is Base64. Returns the address of the file.
+pub fn ForgeServer.upload(s: ForgeServer, who: str, path: str, name: str, data: str) -> str needs { std.sys.Process, std.sys.Fs } fails { Fault } {
+    let raw = std.enc.base64_decode_vec(data, .Standard) catch { _ => fail Fault.Wrong("$name is no Base64") }
+    std.sys.Fs.write("${s.folder}/$name", raw) catch { e => fail Fault.Wrong("cannot write $name: $e") }
+    let token = s.token(who)?
+    let c = std.sys.command("curl")
+    c.args = ["-q", "-sS", "--fail-with-body", "-K", "-", "-F", "attachment=@${s.folder}/$name", "${s.web}/api/v1$path"]
+    let child = std.sys.spawn_stdin(c) catch { e => fail Fault.Wrong("curl cannot be started: $e") }
+    let wrote = try child.write_all(std.bytes.of_str("header = \"Authorization: token $token\"\n").view_of())
+    let out = child.close() catch { e => fail Fault.Wrong("curl did not end: $e") }
+    if wrote.is_err() || !(out.status is .Code(0)) { fail Fault.Wrong("${s.name} did not take $name: ${out.stdout} ${out.stderr}") }
+    let from = (out.stdout.find("\"browser_download_url\":\"") catch { _ => fail Fault.Wrong("${s.name} gave $name no address: ${out.stdout}") }) + 24
+    out.stdout[from..out.stdout.find_from("\"", from) ?? out.stdout.len()].clone()
+}
+
+/// Waits until the forge says something.
+pub fn ForgeServer.wait_for(s: ForgeServer, who: str, path: str, text: str) needs { Drive } fails { Fault } {
+    let end = ticks() + 15_000
+    let last = ""
+    while ticks() < end {
+        last = s.says(who, path)?
+        if last.contains(text) { return }
+        nap(200)
+    }
+    fail Fault.Wrong("${s.name} never said \"$text\" at $path, but ${if last.len() > 600 { last[0..last.floor_char_boundary(600)].clone() } else { last }}")
+}

@@ -568,7 +568,6 @@ priv fn queue_tools(mut b: Browser, w: World, model: str) needs { Drive } fails 
     queue_says(mut b, "RETAINED47")?
     queue_tool(mut b, "cancel task", "It is over already.")?
     queue_tool(mut b, "task status", "The number is 7")?
-    b.proves("t3.tools.task-status")
     b.proves("t3.threads.delegate.questions")
 
     b.step("A subagent works beside its thread in the panel, and says that it needs an approval")?
@@ -586,6 +585,11 @@ priv fn queue_tools(mut b: Browser, w: World, model: str) needs { Drive } fails 
     queue_later(mut b, "Needs approval", "#team")?
     b.see("touch asked.txt", "#asks")?
     b.see(chosen, "#team")?
+    queue_send(mut b, "Call task_status with the id of Asker. Leave the approval to me. Reply only APPROVAL47. When Asker finishes, reply only FINAL.")?
+    queue_later(mut b, "APPROVAL47", "#turns .it .md")?
+    queue_tool(mut b, "task status", "Only a person can answer this request:")?
+    b.see("touch asked.txt", "#asks")?
+    b.proves("t3.tools.task-status")
     b.click_for("approval.allow", .Sends("/allow"))?
     queue_says(mut b, "FINAL")?
     b.proves("t3.threads.delegate.panel")

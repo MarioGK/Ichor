@@ -58,6 +58,22 @@ if [[ ! -x $fx/fx && $(uname -sm) == 'Linux x86_64' ]]; then
     rm -f "$part"
 fi
 if [[ -x $fx/fx ]]; then ln -sfn "$fx/fx" "$tools/fx"; else rm -f "$tools/fx"; fi
+# Local Forgejo for the agent tools. Never fall back to a developer's configured forge.
+if [[ " $* " == *" tools "* || $# == 0 ]] && [[ ! -x $tools/forgejo ]]; then
+    fj="$kept/forgejo-17.0.4"
+    case "$(uname -sm)" in
+        'Linux x86_64') arch=amd64; sum=729c637657b305cc8ad60feadeef1f9774cfee07399a6c3299558033d1e7249e ;;
+        'Linux aarch64') arch=arm64; sum=9062dfce31ef826341712e0200490cb4cf4a3b030f020c47dbc0aafe78470692 ;;
+        *) arch= ;;
+    esac
+    if [[ -n $arch && ! -x $fj/forgejo ]]; then
+        mkdir -p "$fj"
+        part=$(mktemp "$fj/part.XXXXXX")
+        if curl -fsSL --retry 3 --max-time 240 -o "$part" "https://codeberg.org/forgejo/forgejo/releases/download/v17.0.4/forgejo-17.0.4-linux-$arch" &&
+            echo "$sum  $part" | sha256sum -c - >/dev/null; then chmod +x "$part"; mv "$part" "$fj/forgejo"; else rm -f "$part"; fi
+    fi
+    if [[ -x $fj/forgejo ]]; then ln -sfn "$fj/forgejo" "$tools/forgejo"; fi
+fi
 # Antigravity renews its sign-in only when it runs, and the copy for the agents cannot renew it.
 if [[ -z ${NOE_SKIP_MODELS:-} && -z ${NOE_JOURNEY_GATEWAY_ONLY:-} ]]; then timeout 20 agy models >/dev/null 2>&1 || true; fi
 NOE_JOURNEY=$(IFS=,; echo "$*")

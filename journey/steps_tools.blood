@@ -49,7 +49,10 @@ pub fn tools_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault }
     let look = try tool_appearance_steps(mut b, w, model)
     b.end_feature(move look)
     b.feature("Continuous integration")
-    tool_ci_steps(mut b, w, model)?
+    let ci = try tool_ci_steps(mut b, w, model)
+    b.end_feature(move ci)
+    b.feature("Local forge tools")
+    tool_forge_steps(mut b, w, model)?
 }
 
 priv fn tool_report_steps(mut b: Browser, w: World, model: str) needs { Drive } fails { Fault } {
