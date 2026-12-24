@@ -32,10 +32,15 @@ pub fn World.project_page(w: World, q: Req) -> Option<Page> needs { std.sys.Cloc
         bar(mut h, "Projects")
         kit.end(mut h)
         h.raw("<div class=\"scroll\"><div class=\"wrap work stack\">")
-        for p in w.projects.rows.values() {
-            if !p.archived && p.workspace == q.workspace { kit.button(mut h, "project.open", p.name, "folder", .Item, .Go("/p/${p.id}")) }
-        }
+        for pid in w.project_order(w.side_view(q.workspace, q.session), Map.new()) { if w.projects.rows.get_cloned(pid) is .Some(p) { w.project_row(mut h, p) } }
         kit.card(mut h, "Add project", "")
+        let way = q.asked("add")
+        let (links, name): (Vec<(str, str)>, str) = ([], "Git address")
+        for x in add_ways() {
+            links.push((x.1.clone(), if x.0.is_empty() { "/p" } else { "/p?add=${x.0}" }))
+            if x.0 == way { name = x.1.clone() }
+        }
+        kit.tabs(mut h, "add", links, name)
         let base_in = q.asked("base")
         let pre_url = if !q.asked("url").is_empty() { q.asked("url") } else { q.asked("new").trim() }
         let pre_name = if !q.asked("name").is_empty() { q.asked("name") } else if !pre_url.is_empty() {
@@ -43,18 +48,28 @@ pub fn World.project_page(w: World, q: Req) -> Option<Page> needs { std.sys.Cloc
             let parts = clean.split("/")
             parts.get_cloned(parts.len() - 1) ?? ""
         } else { "" }
-        kit.form(mut h, "project", "/p", ProjectFields { name: pre_name, url: pre_url, base: if base_in.is_empty() { "main" } else { base_in } }, "Add project")
+        match way {
+            "folder" => w.folder_form(mut h, q)
+            "new" => w.new_form(mut h, q)
+            "clone" => w.clone_form(mut h, q)
+            _ => kit.form(mut h, "project", "/p", ProjectFields { name: pre_name, url: pre_url, base: if base_in.is_empty() { "main" } else { base_in } }, "Add project")
+        }
         kit.end(mut h)
         w.draw_import_card(mut h, q.workspace)
         h.raw("</div></div>")
-        return .Some(Page { title: "Projects", on: ["import:${workspace_key(q.workspace)}"], main: h.finish() })
+        let topics: Vec<str> = ["import:${workspace_key(q.workspace)}"]
+        if !way.is_empty() { topics.push(browse_topic(q.user)) }
+        if way == "clone" && w.workspace_of_project(q.asked("from")) == .Some(q.workspace.clone()) { topics.push("project:${q.asked("from")}") }
+        return .Some(Page { title: "Projects", on: topics, main: h.finish() })
     }
     let p = w.projects.rows.get_cloned(id)?
-    bar(mut h, p.name, "Projects")
+    w.project_bar(mut h, p)
     kit.button(mut h, "project.actions", "Actions", "play", .Plain, .Go("/p/$id/actions"))
-    kit.button(mut h, "project.edit", "Edit", "edit", .Plain, .Show("project"))
+    if p.folder.is_empty() { kit.button(mut h, "project.edit", "Edit", "edit", .Plain, .Show("project")) }
+    kit.button(mut h, "project.settings", "Settings of ${p.name}", "gear", .Icon, .Go("/p/$id/settings"))
     kit.end(mut h)
     h.raw("<div class=\"scroll\"><div class=\"wrap work\">")
+    h.safe(w.draw_clone(id))
     if !p.archived { h.safe(w.draw_strip(id)) }
     if !p.archived {
         kit.div(mut h, "line draft-hero")
@@ -79,6 +94,7 @@ pub fn World.project_page(w: World, q: Req) -> Option<Page> needs { std.sys.Cloc
         let _ = w.thread_rows(mut h, id, "", "", settled, false, p.workspace)
     }
     h.raw("</div></div>")
+    if !p.folder.is_empty() { return .Some(Page { title: p.name.clone(), on: ["clone:$id", "strip:$id"], main: h.finish() }) }
     kit.dialog(mut h, "project", "Edit project")
     kit.form_open(mut h, "project", "/p/$id")
     for f in ProjectFields.fields(ProjectFields { name: p.name.clone(), url: p.url.clone(), base: p.base.clone(), setup: p.setup.clone() }) { kit.input(mut h, "project", f) }
@@ -99,6 +115,20 @@ pub fn World.project_page(w: World, q: Req) -> Option<Page> needs { std.sys.Cloc
     if !p.archived { kit.button(mut h, "project.archive", "Archive", "", .Danger, .Sure { url: "/p/$id/archive", question: "Archive this project? Its threads stay available." }) }
     kit.end(mut h)
     .Some(Page { title: p.name.clone(), on: ["strip:$id"], main: h.finish() })
+}
+
+/// A project in the list, with what its threads do now.
+priv fn World.project_row(w: World, mut h: http.HtmlBuf, p: Project) {
+    let (busy, asks, failed): (u64, u64, u64) = (0, 0, 0)
+    w.threads.rows.for_each({ _, t => if t.project == p.id && !t.settled { match t.state { .Asking => asks += 1, .Running | .Queued => busy += 1, .Failed => failed += 1, .Idle => () } } })
+    kit.open(mut h, "a", [("class", "item project-item"), ("href", "/p/${p.id}"), ("data-c", "project.open"), ("data-menu", "/menu/p/${p.id}")])
+    w.draw_icon(mut h, p)
+    kit.open(mut h, "span", [("class", "grow")])
+    kit.elem(mut h, "b", [], p.name)
+    kit.elem(mut h, "small", [], if p.folder.is_empty() { p.url.clone() } else { "${w.server_name(p.host)}: ${p.folder}" })
+    kit.close(mut h, "span")
+    if asks > 0 { kit.badge(mut h, .Ask, if asks == 1 { "1 needs you" } else { "$asks need you" }) } else if busy > 0 { kit.badge(mut h, .Busy, "Working") } else if failed > 0 { kit.badge(mut h, .Bad, "Failed") }
+    kit.close(mut h, "a")
 }
 
 pub fn World.project_act(mut w: World, q: Req) -> Reply needs { Change } {
@@ -200,6 +230,8 @@ pub fn World.preparing(mut w: World, t: Thread, host: str) -> bool needs { Chang
         w.fetch_files(t.id)
         return true
     }
+    // The folder of a project is there already, and others work in it.
+    if w.projects.find(t.project) is .Some(p) { if w.in_project_folder(t, p) { return false } }
     let again = w.pref(.Thread(t.id.clone()), "move.setup") == "1"
     if (!t.branch.is_empty() && !again) || t.project.is_empty() || (!t.bot.is_empty() && t.agent.is_empty()) { return false }
     let .Some(p) = w.projects.rows.get_cloned(t.project) else { return false }

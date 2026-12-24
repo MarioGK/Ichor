@@ -114,7 +114,7 @@ pub fn World.work_panel(w: World, a: About, q: Req, mut on: Vec<str>) -> http.Sa
             kit.close(mut h, "a")
         } else {
             match tab {
-                "changes" => w.diff_panel(mut h, t, q)
+                "changes" => { w.suite_part(mut h, t); w.diff_panel(mut h, t, q) }
                 "files" => file_panel(mut h, t.id, q)
                 "terminal" => {
                     on.push("shell:${t.id}")

@@ -7,6 +7,7 @@ pub fn World.menu_act(mut w: World, q: Req) -> Reply needs { Change } {
     let html: Option<http.SafeHtml> = match q.at(1) {
         "t" => w.thread_menu(q)
         "p" => w.project_menu(q)
+        "setting" => w.setting_menu(q)
         "g" => w.group_menu(q)
         "prs" => w.prs_menu(q)
         "side" => w.side_menu(q)

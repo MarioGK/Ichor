@@ -6,6 +6,7 @@ const NO_BROWSER: str = "agents.no-browser"
 
 /// Whether the turns of this thread get the tools of the browser.
 pub fn World.agents_browse(w: World, t: Thread, host: str) -> bool {
+    if !w.policy.locked("enableAgentBrowserAccess") && w.layer_value(t.project, host, t.workspace, "access.browser", "on").value == "off" { return false }
     if !w.browser_allowed(.Host(host.clone())) { return false }
     t.project.is_empty() || w.browser_allowed(.Project(t.project.clone()))
 }
@@ -15,6 +16,9 @@ priv fn World.browser_allowed(w: World, of: Whose) -> bool {
     if w.policy.locked("enableAgentBrowserAccess") { return allowed }
     match w.pref(of, NO_BROWSER) { "on" => false, "off" => true, _ => allowed }
 }
+
+/// Whether they get the tools for phones and simulators.
+pub fn World.agents_use_devices(w: World, t: Thread, host: str) -> bool { w.layer_value(t.project, host, t.workspace, "access.devices", "on").value != "off" }
 
 /// One remembered answer: the project, the provider and what it allows.
 struct Allowance { project: str, name: str, provider: str, rule: str }

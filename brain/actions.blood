@@ -48,7 +48,7 @@ priv fn action_sign(icon: str) -> str {
     match icon { "test" => "check/green", "lint" => "list/sky", "configure" => "gear/slate", "build" => "tool/orange", "debug" => "pulse/pink", _ => "play/green" }
 }
 
-priv fn World.has_own_actions(w: World, project: str) -> bool { !project.is_empty() && w.pref(.Project(project.clone()), "actions.own") == "1" }
+pub fn World.has_own_actions(w: World, project: str) -> bool { !project.is_empty() && w.pref(.Project(project.clone()), "actions.own") == "1" }
 
 /// The list that is kept for a project, or for all projects of a workspace.
 priv fn World.action_list(w: World, workspace: str, project: str) -> Vec<Action> {

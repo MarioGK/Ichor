@@ -9,6 +9,8 @@ namespace brain
 pub struct PullMaking {
     pub thread: str,
     pub user: str = "",
+    /// One repository of a thread that has several: its path and its address. See `suites.blood`.
+    pub repo: Option<(str, str)> = Option.None,
     /// The call of a tool that waits for it, with its turn.
     pub call: str = "",
     pub turn: str = "",
@@ -31,7 +33,7 @@ pub fn World.make_pull(mut w: World, move m: PullMaking) -> str needs { Change }
     let .Some(t) = w.threads.rows.get_cloned(m.thread) else { return "This thread is gone." }
     let .Some(p) = w.projects.rows.get_cloned(t.project) else { return "This thread belongs to no project, so it has no repository for a pull request." }
     if t.host.is_empty() { return "This thread has not worked on a server yet, so it has no branch." }
-    let .Some(at) = w.repo_at(p.workspace, p.url) else { return "The address of the project does not name a repository at a forge." }
+    let .Some(at) = w.repo_at(p.workspace, match m.repo { .Some(r) => r.1.clone(), .None => p.url.clone() }) else { return "The address of the project does not name a repository at a forge." }
     match w.forge_place(p.workspace, at.0, at.1) {
         .Err(f) => return f.text()
         .Ok(place) => if place.token.is_empty() { return "Noe is not signed in to ${at.0}. A person can do that at [Settings, Source control](/settings/source)." }
@@ -41,9 +43,10 @@ pub fn World.make_pull(mut w: World, move m: PullMaking) -> str needs { Change }
     m.ask.protected = w.protected_paths(t.project)
     m.step = "Pushing the branch…"
     let ask = m.ask.clone()
+    let place = match m.repo { .Some(r) => w.place_in(t, r.0), .None => w.place_of(t, t.branch) }
     w.forging.making.insert(t.id.clone(), move m)
     w.touch("prs:${t.id}")
-    w.look(t.host, w.place_of(t, t.branch), .Publish { ask }, "pull-push:${t.id}")
+    w.look(t.host, place, .Publish { ask }, "pull-push:${t.id}")
     ""
 }
 
@@ -121,9 +124,10 @@ pub fn World.pull_make_answer(mut w: World, part: str, answer: Answer) needs { C
                 return
             }
             let ask = m.ask.clone()
+            let place = match m.repo { .Some(r) => w.place_in(t, r.0), .None => w.place_of(t, t.branch) }
             w.forging.making.insert(thread.clone(), move m)
             w.making_step(thread, "Committing and pushing…")
-            w.look(t.host, w.place_of(t, t.branch), .Publish { ask }, "pull-push:$thread")
+            w.look(t.host, place, .Publish { ask }, "pull-push:$thread")
         }
         "pull-text" => {
             let (title, text) = written_parts(answer.text)
@@ -161,7 +165,7 @@ priv fn World.open_made(mut w: World, thread: str) needs { Change } {
     let .Some(m) = w.forging.making.get_cloned(thread) else { return }
     let .Some(t) = w.threads.rows.get_cloned(thread) else { return }
     let .Some(p) = w.projects.rows.get_cloned(t.project) else { return }
-    let .Some(at) = w.repo_at(p.workspace, p.url) else { return }
+    let .Some(at) = w.repo_at(p.workspace, match m.repo { .Some(r) => r.1.clone(), .None => p.url.clone() }) else { return }
     w.making_step(thread, "Opening the pull request…")
     let pull = NewPull { head: m.made.branch.clone(), base: m.made.base.clone(), title: m.title.clone(), text: m.text.clone(), draft: m.draft, labels: m.labels.clone() }
     let _ = w.forge_want(ForgeJob { workspace: t.workspace.clone(), user: m.user.clone(), work: .Open { host: at.0.clone(), repo: at.1.clone(), thread: thread.clone(), pull } })

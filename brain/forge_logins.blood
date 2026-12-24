@@ -31,7 +31,7 @@ pub struct ForgeLogin {
 }
 
 /// A choice under this name says which sign-in counts. The value is an id, or `off` for a host.
-priv const FORGE_CHOICE: str = "forge.use."
+pub const FORGE_CHOICE: str = "forge.use."
 
 pub fn forge_web(kind: ForgeKind, host: str) -> str { "https://$host" }
 

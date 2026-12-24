@@ -38,7 +38,7 @@ pub fn file_address(name: str, version: str) -> str { "/web/$name?v=$version" }
 /// Only names from the folder of the page, so a path cannot leave it. A file with the version of now never changes, so
 /// a browser may keep it. Any other version is an old page or a person who looks, and they ask again each time.
 pub fn asset(config: Config, name: str, version: str) -> http.Response needs { std.sys.Fs } {
-    let kind = if name.ends_with(".js") { "text/javascript" } else if name.ends_with(".css") { "text/css" } else if name.ends_with(".svg") { "image/svg+xml" } else if name.ends_with(".png") { "image/png" } else if name.ends_with(".webmanifest") { "application/manifest+json" } else { "" }
+    let kind = if name.ends_with(".js") { "text/javascript" } else if name.ends_with(".css") { "text/css" } else if name.ends_with(".svg") { "image/svg+xml" } else if name.ends_with(".png") { "image/png" } else if name.ends_with(".webmanifest") { "application/manifest+json" } else if name.ends_with(".json") { "application/json" } else { "" }
     if kind.is_empty() || name.contains("..") || name.contains("\\") { return http.Response.status(404) }
     let keep = if version == config.files && !version.is_empty() { "public, max-age=31536000, immutable" } else { "no-cache" }
     if name == "all.css" { return http.Response.text(200, config.styles.clone()).with_content_type(kind).with_header("Cache-Control", keep) }

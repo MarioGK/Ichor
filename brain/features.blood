@@ -96,12 +96,14 @@ pub fn World.page(w: World, q: Req) -> Option<Page> needs { std.sys.Clock } {
         "t" => if q.at(1).is_empty() { .Some(w.threads_page(q)) } else { w.thread_page(q) }
         "m" => w.mission_page(q)
         "p" if q.at(1) == "demo" => .Some(w.showcase_page())
+        "p" if q.at(2) == "settings" => w.project_settings(q)
         "p" => w.project_page(q)
         "search" => .Some(w.search_page(q))
         "settings" if q.at(1) == "terminal" => .Some(w.terminal_settings(q))
         "settings" if q.at(1) == "files" => .Some(w.file_settings_page(q))
         "settings" if q.at(1) == "diffs" => .Some(w.diff_settings(q))
         "settings" if q.at(1) == "reading" => .Some(w.reading_page(q))
+        "settings" if q.at(1) == "projects" => w.projects_settings(q)
         "settings" if q.at(1) == "keys" => .Some(w.shortcuts_page(q))
         "settings" if q.at(1) == "links" => .Some(w.links_page(q))
         "settings" if q.at(1) == "providers" => w.providers_page(q)
@@ -159,7 +161,10 @@ priv fn World.do_act(mut w: World, q: Req) -> Reply needs { Change } {
         "welcome" => w.welcome_act(q)
         "new" => w.prompt_link_act(q)
         "share-into" => w.share_into_act(q)
-        "p" => w.project_act(q)
+        "p" => match w.project_more(q) { .Some(r) => r, .None => w.project_act(q) }
+        "projects" => w.projects_act(q)
+        "suite" => w.suite_act(q)
+        "settings" if q.at(1) == "projects" => w.projects_settings_act(q)
         "threads" => w.threads_more(q)
         "groups" => w.groups_act(q)
         "side" => w.side_act(q)
@@ -223,6 +228,14 @@ pub fn World.draw(w: World, part: str) -> Option<Drawn> needs { std.sys.Clock } 
         "stamp" => w.draw_stamp(id)
         "next" => .Some(Drawn { topic: "thread:$id", html: w.draw_next(id) })
         "goback" => w.draw_going_back(id)
+        "suite" => .Some(Drawn { topic: "thread:$id", html: w.draw_suite(id) })
+        "project" => .Some(Drawn { topic: part.clone(), html: w.draw_project(id) })
+        "clone" => .Some(Drawn { topic: part.clone(), html: w.draw_clone(id) })
+        "images" => .Some(Drawn { topic: "project:$id", html: w.draw_images(id) })
+        "repos" => .Some(Drawn { topic: "browse:$id", html: w.draw_found_repos(id) })
+        "ignored" => .Some(Drawn { topic: "project:$id", html: w.draw_ignored(id) })
+        "making" => .Some(Drawn { topic: "browse:$id", html: w.draw_making(id) })
+        "browse" => .Some(Drawn { topic: part.clone(), html: w.draw_browse(id) })
         "browser" => w.draw_browser(id)
         "ports" => .Some(Drawn { topic: "shell:$id", html: w.draw_ports(id) })
         "shells" => .Some(Drawn { topic: "shell:$id", html: w.draw_shells(id) })
@@ -290,6 +303,7 @@ pub fn World.parts_of(w: World, topic: str) -> Vec<str> {
         return parts
     }
     if topic.starts_with("models:") { return w.models_parts(topic) }
+    if topic.starts_with("project:") || topic.starts_with("clone:") || topic.starts_with("browse:") { return [topic.clone()] }
     if topic.starts_with("texts:") { return [topic.clone()] }
     if topic.starts_with("shell:") { return ["shells:${topic[6..topic.len()]}", "ports:${topic[6..topic.len()]}"] }
     if topic.starts_with("side-panel:") { return ["side-turns:${topic[11..topic.len()]}"] }

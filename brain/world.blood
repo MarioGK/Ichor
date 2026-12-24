@@ -97,6 +97,9 @@ pub struct World {
     pub themes: store.Table<Theme>,
     pub theme_pictures: store.Table<ThemePicture>,
     pub drafts: store.Table<Draft>,
+    pub project_facts: store.Table<ProjectSeen>,
+    /// The drawings of Lucide by name: words to find one, and what is inside of its `svg`. See `project_icon.blood`.
+    pub lucide: Map<str, (str, str)> = Map.new(),
     /// Agent 37, only while the brain runs.
     pub cloud: Cloud = Cloud {},
 
@@ -278,6 +281,7 @@ pub fn collections() -> Vec<str> {
         "guest_proposals",
         "themes", "theme_pictures",
         "drafts",
+        "project_facts",
     ]
 }
 
@@ -316,6 +320,7 @@ pub fn World.load() -> World needs { store.Db, std.sys.Stdio } fails { store.DbE
         guest_proposals: store.Table.load()?,
         themes: store.Table.load()?, theme_pictures: store.Table.load()?,
         drafts: store.Table.load()?,
+        project_facts: store.Table.load()?,
         by_thread: Map.new(), partial: Map.new(), dirty: Set.new(), orders: Map.new(), terminals: Map.new(), looks: Map.new(), seen: Map.new(),
         values: Map.new(), masks: [], zones: Map.new(),
         loads: Map.new(), heard: Map.new(),

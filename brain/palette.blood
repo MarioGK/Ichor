@@ -20,6 +20,9 @@ pub struct PaletteRow {
     pub score: i64 = 0,
     /// The heading above it while nothing is typed.
     pub under: str = "",
+    /// More words that find it, such as the path of a project, and the project whose picture it gets.
+    pub also: str = "",
+    pub project: str = "",
 }
 
 pub fn World.palette(w: World, mut h: http.HtmlBuf, workspace: str) {
@@ -106,7 +109,7 @@ priv fn World.palette_matches(w: World, q: Req, files: Vec<PaletteRow>, note: st
             under = f.under.clone()
             kit.elem(mut h, "div", [("class", "matches-title"), ("role", "presentation")], under)
         }
-        draw_found(mut h, f)
+        w.draw_found(mut h, f)
         shown += 1
     }
     if q.field("menu").is_empty() && scope.is_empty() {
@@ -134,7 +137,7 @@ priv fn World.palette_places(w: World, mut found: Vec<PaletteRow>, q: Req, scope
         }
     }
     if scope != "#" {
-        for p in w.projects.rows.values() { if !p.archived && p.workspace == q.workspace { all.push(PaletteRow { control: "palette.project", name: p.name.clone(), sign: "folder/teal", note: "Project", url: "/p/${p.id}", under: "Projects" }) } }
+        for p in w.projects.rows.values() { if !p.archived && p.workspace == q.workspace { all.push(PaletteRow { control: "palette.project", name: p.name.clone(), project: p.id.clone(), also: if p.folder.is_empty() { p.url.clone() } else { p.folder.clone() }, note: "Project", url: "/p/${p.id}", under: "Projects" }) } }
     }
     if scope.is_empty() {
         for b in w.bots.rows.values() { if !b.archived && b.workspace == q.workspace { all.push(PaletteRow { control: "palette.bot", name: b.name.clone(), sign: "bot/violet", note: "Bot", url: "/b/${b.id}", under: "Recent" }) } }
@@ -158,7 +161,7 @@ priv const RECENT_PLACES: u64 = 12
 priv fn World.palette_new_in(w: World, mut found: Vec<PaletteRow>, q: Req, before: str) {
     if before.is_empty() { return }
     for p in w.projects.rows.values() {
-        if !p.archived && p.workspace == q.workspace { found.push(PaletteRow { control: "palette.new-in", name: "$before${p.name}", sign: "plus/blue", url: "/p/${p.id}" }) }
+        if !p.archived && p.workspace == q.workspace { found.push(PaletteRow { control: "palette.new-in", name: "$before${p.name}", sign: "plus/blue", also: p.folder.clone(), url: "/p/${p.id}" }) }
     }
 }
 
@@ -221,6 +224,7 @@ priv fn rank_found(move found: Vec<PaletteRow>, term: str, v: Visits, at: u64) -
         let command = !f.command.is_empty()
         let score = match_score(plain_text(f.name), term)
         // The other words of a command find it too, but after everything that is called so.
+        if !f.also.is_empty() { score = std.num.max(score, match_score(plain_text(f.also), term) / 2) }
         if command { score = std.num.max(score, match_score(plain_text(f.note), term) / 2) }
         if !f.keywords.is_empty() {
             if score >= 400 { score += 700 }
@@ -277,14 +281,14 @@ priv fn begins_word(text: str, word: str) -> bool {
     false
 }
 
-priv fn draw_found(mut h: http.HtmlBuf, f: PaletteRow) {
+priv fn World.draw_found(w: World, mut h: http.HtmlBuf, f: PaletteRow) {
     let attrs: Vec<(str, str)> = [("class", "item"), ("role", "option"), ("data-c", f.control.clone())]
     if !f.command.is_empty() { attrs.push(("data-command", f.command.clone())) }
     if !f.act.is_empty() { attrs.push(("data-act", f.act.clone())) }
     let link = !f.url.is_empty()
     if link { attrs.push(("href", f.url.clone())) } else { attrs.push(("type", "button")) }
     kit.open(mut h, if link { "a" } else { "button" }, attrs)
-    kit.icon(mut h, if f.sign.is_empty() { "right" } else { f.sign.clone() })
+    if w.projects.rows.get_cloned(f.project) is .Some(p) { w.draw_icon(mut h, p) } else { kit.icon(mut h, if f.sign.is_empty() { "right" } else { f.sign.clone() }) }
     // Only a command has a name of ours.
     kit.elem(mut h, "span", if f.command.is_empty() && f.act.is_empty() { [("class", "name grow"), ("translate", "no")] } else { [("class", "name grow"), ("translate", "yes")] }, f.name)
     if f.command.is_empty() && !f.note.is_empty() { kit.elem(mut h, "small", [], f.note) }

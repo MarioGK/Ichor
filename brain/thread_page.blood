@@ -16,6 +16,12 @@ pub fn World.home_page(w: World, q: Req) -> Page needs { std.sys.Clock } {
     w.composer(mut h, q, "", "/t")
     home_ideas(mut h)
     h.safe(w.draw_overview(q.workspace))
+    if !w.projects.rows.values().any({ p => p.workspace == q.workspace && !p.archived }) {
+        kit.div(mut h, "line first-project")
+        kit.elem(mut h, "span", [("class", "muted grow")], "Write a message to start without a project, or work on code of yours.")
+        kit.button(mut h, "home.add-project", "Add project", "folder/teal", .Plain, .Go("/p"))
+        kit.end(mut h)
+    }
     kit.end(mut h)
     kit.end(mut h)
     Page { title: "New thread", on: ["overview"], main: h.finish() }
@@ -67,6 +73,7 @@ pub fn World.compose_prefilled(w: World, mut h: http.HtmlBuf, q: Req, thread: st
     if !room { w.sign_in_notes(mut h, workspace) }
     if !thread.is_empty() { note_place(mut h) }
     image_controls(mut h)
+    if w.projects.rows.get_cloned(project) is .Some(p) { if !p.folder.is_empty() { w.compose_suite(mut h, p) } }
     if !project.is_empty() { hidden(mut h, "project", project) } else if thread.is_empty() {
         let who: Vec<(str, str)> = [("", "No bot")]
         for b in w.bots.rows.values() { if !b.archived && b.workspace == workspace { who.push((b.id.clone(), b.name.clone())) } }
@@ -122,7 +129,7 @@ pub fn World.compose_prefilled(w: World, mut h: http.HtmlBuf, q: Req, thread: st
     if !thread.is_empty() && !room { stop_buttons(mut h, thread) }
     send_button(mut h)
     kit.end(mut h)
-    if thread.is_empty() && !project.is_empty() && w.projects.find(project) is .Some(p) {
+    if thread.is_empty() && !project.is_empty() && w.projects.find(project) is .Some(p) && p.folder.is_empty() {
         let default_mode = w.pref(.Project(project.clone()), "project.workspace-mode")
         if default_mode.is_empty() { default_mode = w.pref_or(.Workspace(workspace.clone()), "threads.workspace-mode", "worktree") }
         let from_origin = w.pref_or(.Workspace(workspace.clone()), "threads.from-origin", "on") != "off"
@@ -209,6 +216,7 @@ pub fn World.thread_page(w: World, q: Req) -> Option<Page> needs { std.sys.Clock
     h.safe(w.draw_guest_requests(id))
     h.safe(w.draw_queue(t))
     h.safe(w.draw_stand(t))
+    h.safe(w.draw_lost_folder(t))
     let closed = w.closed_words(q, t)
     if !closed.is_empty() { w.read_only(mut h, t, closed) } else if !t.is_archived() { w.composer(mut h, q, id, "/t/$id/say") }
     w.draw_incoming_prompt(mut h, q)
@@ -231,6 +239,7 @@ pub fn World.draw_thread_part(w: World, kind: str, id: str) -> Option<Drawn> nee
             // Dispatch marks the head dirty. Messages queued before dispatch can now be steered.
             h.safe(w.draw_queue(t))
             h.safe(w.draw_stand(t))
+            h.safe(w.draw_lost_folder(t))
             .Some(Drawn { topic: "thread:$id", html: h.finish() })
         }
         "queue" => .Some(Drawn { topic: "thread:$id", html: w.draw_queue(w.threads.rows.get_cloned(id)?) })
@@ -309,6 +318,7 @@ priv fn World.draw_head(w: World, t: Thread) -> http.SafeHtml needs { std.sys.Cl
     kit.button(mut h, "thread.transcript", "Download transcript", "files", .Item, .Here("el.closest('[popover]')?.hidePopover(); location.assign('/t/${t.id}/transcript')"))
     kit.button(mut h, "thread.linked-items", "Linked items", "tag", .Item, .Go("/t/${t.id}?panel=linked-items"))
     kit.button(mut h, "thread.popout", "Open in its own window", "out", .Item, .Here("el.closest('[popover]')?.hidePopover(); noe.commands.popout?.()"))
+    if !room && t.project.is_empty() && t.bot.is_empty() && t.folder.is_empty() && !t.host.is_empty() { kit.button(mut h, "thread.to-project", "Turn into project", "folder", .Item, .Post("/t/${t.id}/project")) }
     kit.button(mut h, "thread.usage", "Usage", "gear", .Item, .Show("thread-usage"))
     kit.button(mut h, "editor.open", "Open in local editor", "code", .Item, .Here("el.closest('[popover]')?.hidePopover(); noePhone.openEditor(${kit.js(t.host)},${kit.js(t.branch)})"))
     kit.button(mut h, "thread.popout", "Open in its own window", "out", .Item, .Here("el.closest('[popover]')?.hidePopover(); noePhone.popout('${t.id}')"))
@@ -546,6 +556,7 @@ pub fn World.thread_act(mut w: World, q: Req) -> Reply needs { Change } {
             w.set_pref(.Thread(id.clone()), "start.from-origin", if q.field("from_origin") == "on" { "on" } else { "off" })
             w.set_pref(.Person(q.user.clone()), "composer.prev-worktree.$proj_for_wt", if existing_wt.is_empty() { id.clone() } else { existing_wt })
         }
+        if w.projects.rows.get_cloned(q.field("project")) is .Some(p) { if !p.folder.is_empty() { let _ = w.choose_suite(id, p, q) } }
         if w.workspace_of_group(q.field("group")) == .Some(q.workspace.clone()) { w.set_group(id, q.field("group")) }
         w.speak(id, q.user, text, w.keep_files(files))
         if q.field("way") == "background" { return w.started_behind(id) }
@@ -572,7 +583,10 @@ pub fn World.thread_act(mut w: World, q: Req) -> Reply needs { Change } {
         "guest" => return w.guest_act(q, t)
         "side" => return w.side_chat_act(q, t)
         "goal" => return w.goal_act(q, t)
+        "project" => return w.thread_to_project(t)
+        "lost" => return w.lost_folder_act(q, t)
         "say" => {
+            if w.folder_is_lost(t) { return .Say("The folder of this thread is gone. Choose below what should happen.") }
             if t.is_archived() { return .Say("This thread is archived and takes no messages. Unarchive it first.") }
             if text.trim().is_empty() && q.field("file").is_empty() && q.field("kept").is_empty() { return .Say("Write something first.") }
             if w.say_to_request(id, q.user, q.field("request"), text) is .Some(done) { return done }

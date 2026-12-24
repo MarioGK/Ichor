@@ -126,6 +126,9 @@ pub enum ForgeWork {
     TryStack { at: PullRef, link: str, how: str, clean: bool },
     /// Looks for the open pull request of a branch, to link it to its thread.
     Find { host: str, repo: str, branch: str, thread: str },
+    /// Repositories with these words in their name, for the list with this key, and a new one. See `project_start.blood`.
+    Repos { host: str, term: str, list: str },
+    MakeRepo { plan: SendPlan },
     /// A call of a model, see `pull_tools.blood`.
     Tool(PullTool),
 }
@@ -177,6 +180,8 @@ priv fn job_key(j: ForgeJob) -> str {
         .Matches { at, sign, term } => "match ${at.path()} $sign$term"
         .Artifacts { at } => "artifacts ${at.path()}"
         .Open { thread, .. } => "open $thread"
+        .Repos { host, term, list } => "repos $host $term $list"
+        .MakeRepo { plan } => "repo ${plan.project}"
         .Tool(t) => "tool ${t.call}"
         .Find { thread, branch, .. } => "find $thread $branch"
         .TryStack { link, .. } => "stack $link"
@@ -360,6 +365,8 @@ pub enum ForgeNews {
     Thread(PullThread),
     Now(PullNow),
     Opened { pull: Pull, fresh: bool },
+    Repos(Vec<ForgeRepo>),
+    Repo(ForgeRepo),
     Said(PullToolNews),
     /// Done, with words of its own for the person.
     Told(str),
@@ -411,6 +418,8 @@ priv fn World.place_for_job(w: World, j: ForgeJob) -> Result<ForgePlace, ForgeFa
         .Viewer { host } => (host.clone(), "")
         .List { host, repo, .. } | .Open { host, repo, .. } | .Find { host, repo, .. } => (host.clone(), repo.clone())
         .Fill { row } => (row.host.clone(), row.repo.clone())
+        .Repos { host, .. } => (host.clone(), "")
+        .MakeRepo { plan } => (plan.host.clone(), "${plan.owner}/${plan.name}")
         .Tool(t) => (t.host.clone(), t.repo.clone())
         other => match at_of_work(other) { .Some(at) => (at.host.clone(), at.repo.clone()), .None => ("", "") }
     }
@@ -459,6 +468,8 @@ priv fn do_forge_job(config: Config, p: ForgePlace, j: ForgeJob, seen: Option<Pu
         }
         .TryStack { at, how, clean, .. } => .Ok(.Tried(try_stack(p, forge_pull(p, at.repo, at.number)?, how, clean)?))
         .Find { repo, branch, .. } => .Ok(.Found(forge_pull_of_branch(p, repo, branch)?))
+        .Repos { term, .. } => .Ok(.Repos(forge_repos(p, term)?))
+        .MakeRepo { plan } => .Ok(.Repo(forge_make_repo(p, plan.owner, plan.name, plan.private)?))
         .Tool(t) => .Ok(.Said(do_pull_tool(p, t)?))
         .Watch { at, .. } => {
             // A vault credential may not have visited the sign-in page. The author of the
@@ -658,6 +669,8 @@ priv fn World.forge_heard(mut w: World, j: ForgeJob, news: Result<ForgeNews, For
         .Open { thread, .. } => if got is .Opened { pull, fresh } { w.pull_opened(thread, pull, fresh) }
         .TryStack { link, .. } => if got is .Tried(x) { w.stack_tried(link, x) }
         .Find { thread, .. } => if got is .Found(one) { if one is .Some(x) { let _ = w.link_pull(thread, x.at(), "branch", x.url) } }
+        .Repos { list, .. } => if got is .Repos(all) { w.repos_found(list, .Ok(all.clone())) }
+        .MakeRepo { plan } => if got is .Repo(r) { w.repo_made(plan, .Ok(r.clone())) }
         .Tool(t) => if got is .Said(n) {
             if n.pull is .Some(x) {
                 w.links_hear(ws, x)
@@ -727,7 +740,7 @@ priv fn World.put_row(mut w: World, workspace: str, x: Pull) {
 priv fn host_of_job(j: ForgeJob) -> str {
     if j.work is .Missed(_) { return "github.com" }
     if j.work is .Workflow(f) { return f.host.clone() }
-    match j.work { .SignIn { login, .. } => login.host.clone(), .Viewer { host } | .List { host, .. } | .Open { host, .. } | .Find { host, .. } => host.clone(), .Fill { row } => row.host.clone(), .Tool(t) => t.host.clone(), other => match at_of_work(other) { .Some(at) => at.host.clone(), .None => "" } }
+    match j.work { .SignIn { login, .. } => login.host.clone(), .Viewer { host } | .List { host, .. } | .Open { host, .. } | .Find { host, .. } => host.clone(), .Fill { row } => row.host.clone(), .Tool(t) => t.host.clone(), .Repos { host, .. } => host.clone(), .MakeRepo { plan } => plan.host.clone(), other => match at_of_work(other) { .Some(at) => at.host.clone(), .None => "" } }
 }
 
 priv fn World.forge_failed(mut w: World, j: ForgeJob, f: ForgeFault) needs { Change } {
@@ -777,6 +790,8 @@ priv fn World.forge_failed(mut w: World, j: ForgeJob, f: ForgeFault) needs { Cha
         }
         .Watch { link, .. } => w.watch_failed(link, why)
         .Open { thread, .. } => w.pull_not_opened(thread, why)
+        .Repos { list, .. } => w.repos_found(list, .Err(why))
+        .MakeRepo { plan } => w.repo_made(plan, .Err(why))
         .Tool(t) => w.finish_pull_call(t.call, t.turn, false, why)
         .Find { .. } => {}
         .TryStack { link, .. } => w.stack_failed(link, f)

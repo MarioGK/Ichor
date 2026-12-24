@@ -1,0 +1,124 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Project file of Noe",
+  "description": "noe.json or t3.json at the root of a repository. A choice of a person for the project, the server or the workspace goes before it.",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "$schema": {
+      "type": "string"
+    },
+    "iconPath": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 512,
+      "description": "The icon of the project, as a path in the repository."
+    },
+    "defaultThreadEnvMode": {
+      "enum": [
+        "worktree",
+        "local"
+      ],
+      "description": "Where new threads work: a new worktree, or the folder of the project."
+    },
+    "worktreeSubmodules": {
+      "enum": [
+        "recursive",
+        "top-level",
+        "none"
+      ],
+      "description": "Which submodules a new worktree gets."
+    },
+    "worktreeSparsePatternsPath": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 512,
+      "description": "A file of the repository with patterns for a sparse checkout."
+    },
+    "ignoreRepositories": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "description": "Repositories inside of the folder that do not belong to the project, such as vendor/big."
+    },
+    "worktreeLayout": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "create"
+      ],
+      "properties": {
+        "create": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096,
+          "description": "Lays out the folder of a thread. A person has to approve the exact text first."
+        },
+        "remove": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096,
+          "description": "Runs before the folder of a thread is removed."
+        }
+      }
+    },
+    "scripts": {
+      "type": "array",
+      "maxItems": 50,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "name",
+          "command"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1
+          },
+          "command": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4096
+          },
+          "icon": {
+            "enum": [
+              "play",
+              "test",
+              "lint",
+              "configure",
+              "build",
+              "debug"
+            ]
+          },
+          "runOnWorktreeCreate": {
+            "type": "boolean",
+            "description": "Runs when a thread gets its folder."
+          },
+          "async": {
+            "type": "boolean",
+            "description": "False lets the agent wait until it is done."
+          },
+          "runOnSettle": {
+            "type": "boolean",
+            "description": "Runs when a thread is settled."
+          },
+          "stopOnSettle": {
+            "type": "boolean",
+            "description": "Ends when a thread is settled."
+          },
+          "previewUrl": {
+            "type": "string",
+            "minLength": 1
+          },
+          "autoOpenPreview": {
+            "type": "boolean",
+            "description": "Opens the page when the script starts."
+          }
+        }
+      }
+    }
+  }
+}

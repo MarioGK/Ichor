@@ -1,0 +1,112 @@
+/// Clones into a folder of a server: from an address, a page and a name, with progress, a host that says nothing, and the
+/// choice of the connection. It belongs to the part `projectx` and uses its helpers.
+namespace journey
+
+/// Puts an address into the form for a clone and sends it.
+priv fn px_clone(mut b: Browser, w: World, address: str, to: str) needs { Drive } fails { Fault } {
+    b.open("${w.origin}/p?add=clone")?
+    b.fill("clone.address", address)?
+    if !to.is_empty() { b.fill("clone.to", to)? }
+    b.click_for("clone.save", .Page("/p/pr_"))?
+}
+
+pub fn px_clones(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    let code = "${w.folder}/code"
+    b.step("Clone into the usual folder of a server")?
+    let _ = px_sh(w, """
+        git init -q -b main code/quay
+        mkdir -p code/quay/apps/crane
+        echo crane > code/quay/apps/crane/main.txt
+        for i in 1 2 3 4 5 6 7 8 9 10 11 12; do head -c 6000000 /dev/urandom > code/quay/load$$i.bin; done
+        git -C code/quay add -A
+        git -C code/quay commit -qm Quay
+        git -C code/quay update-server-info
+        """)?
+    b.click_for("project.list", .Text("Add project"))?
+    b.click_for("add.clone-to-a-folder", .Page("/p?add=clone"))?
+    b.look("project-clone")?
+    b.fill("clone.address", "file://$code/quay")?
+    b.fill("clone.sub", "../outside")?
+    b.allow_status(422)
+    b.click_for("clone.save", .Text("The folder has to be in the repository."))?
+    b.fill("clone.sub", "apps/crane")?
+    b.click_for("clone.save", .Page("/p/pr_"))?
+    b.see("crane", ".bar")?
+    b.see("Cloned into", ".clone-done")?
+    let made = px_sh(w, "find workers -type d -path '*projects/quay' | head -1")?
+    let _ = px_sh(w, "test -f $made/apps/crane/main.txt")?
+    b.click_for("project.settings", .Page("/settings"))?
+    b.see("projects/quay/apps/crane", ".path")?
+    b.proves("t3.projects.clone-subfolder")
+
+    b.step("Choose where the clones of a server go")?
+    b.open("${w.origin}/settings/projects?for=ho_workers")?
+    b.fill("home.folder", "$code/cloned")?
+    b.click("home.deep")?
+    b.click_for("home.save", .Text("Settings saved."))?
+    b.look("projects-server")?
+    px_clone(mut b, w, "https://github.com/octocat/Hello-World/blob/master/README?plain=1#L1", "")?
+    b.see("Hello-World", ".bar")?
+    b.see("Cloned into", ".clone-done")?
+    let _ = px_sh(w, "test -f code/cloned/github.com/octocat/Hello-World/README")?
+    b.proves("t3.projects.clone-destination")
+
+    b.step("Cancel a clone that says nothing, and try it again")?
+    let port = free_port()?
+    let home = std.sys.Env.var("HOME") ?? ""
+    let file = find_program("", ["caddy"], ["$home/.local/share/mise/installs/caddy/*/caddy"]) ?? fail Fault.Missing("Caddy is not installed.")
+    let host = Program.start("The host of the clone", file, ["file-server", "--root", code.clone(), "--listen", "127.0.0.1:$port"], bare_env("${w.folder}/caddy"), w.folder, "${w.folder}/host.log")?
+    let ready = try host.wait_for_port(port, 20_000)
+    let done = if ready is .Err(f) { Result<(), Fault>.Err(f.clone()) } else { try px_stalls(mut b, w, port) }
+    // A paused program does not end when it is asked to.
+    let _ = try px_host(w, "CONT")
+    Program.stop(move host)
+    if done is .Err(f) { fail f.clone() }
+    b.proves("t3.projects.clone-cancel-retry")
+
+    b.step("Look a repository up at its host before cloning")?
+    b.open("${w.origin}/p?add=clone")?
+    b.fill("clone.address", "octocat/Hello-World")?
+    b.pick("clone.repository", "https://github.com/octocat/Hello-World.git", .Any)?
+    if b.value("clone.address")? != "https://github.com/octocat/Hello-World.git" { fail Fault.Wrong("The address was not taken over") }
+
+    b.step("Choose the connection of a clone")?
+    b.choose("clone.way", "SSH")?
+    b.fill("clone.to", "$code/by-ssh")?
+    b.click_for("clone.save", .Page("/p/pr_"))?
+    // The home of this server has no key for GitHub, and an explicit choice never tries the other way.
+    b.see("The clone did not work", ".clone-card")?
+    let _ = px_sh(w, "test ! -e code/by-ssh")?
+    b.click_for("clone.remove", .Page("/p"))?
+    px_clone(mut b, w, "git@github.com:octocat/Hello-World.git", "$code/by-itself")?
+    b.see("Cloned into", ".clone-done")?
+    let _ = px_sh(w, "test \"$$(git -C code/by-itself remote get-url origin)\" = https://github.com/octocat/Hello-World.git")?
+    b.proves("t3.projects.clone-protocol")
+}
+
+/// Pauses the host of the clone, or lets it go on.
+priv fn px_host(w: World, signal: str) needs { Drive } fails { Fault } { let _ = px_sh(w, "pkill -$signal -x -f '[^ ]*/caddy file-server --root ${w.folder}/code --listen 127.0.0.1:[0-9]+'")? }
+
+/// A host that takes the connection and says nothing.
+priv fn px_stalls(mut b: Browser, w: World, port: u16) needs { Drive } fails { Fault } {
+    let address = "http://127.0.0.1:$port/quay/.git"
+    let _ = px_sh(w, "mkdir -p code/late && echo x > code/late/keep")?
+    px_clone(mut b, w, address, "${w.folder}/code/late")?
+    b.see("is not empty", ".clone-card")?
+    b.click_for("clone.remove", .Page("/p"))?
+    px_host(w, "STOP")?
+    px_clone(mut b, w, address, "${w.folder}/code/later")?
+    let usual = b.patience_ms
+    b.patience_ms = 40_000
+    b.see("Stalled: Connecting", ".clone-card")?
+    b.patience_ms = usual
+    b.look("project-clone-stalled")?
+    b.click_for("clone.cancel", .Text("The clone was cancelled"))?
+    px_until(b, w, "Leaving nothing behind", "test -z \"$$(ls -d code/.noe-* 2>/dev/null)\" && test ! -e code/later")?
+    px_host(w, "CONT")?
+    b.click_for("clone.retry", .Gone("The clone was cancelled"))?
+    b.patience_ms = 60_000
+    b.see("Cloned into", ".clone-done")?
+    b.patience_ms = usual
+    let _ = px_sh(w, "test -f code/later/apps/crane/main.txt")?
+}

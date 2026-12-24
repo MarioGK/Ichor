@@ -19,11 +19,14 @@ pub struct Folder {
     pub branch: str = "",
     /// Name of the lock for changes in this repository.
     pub lock: str = "",
+    /// Its repositories, when they are known and not looked for.
+    pub repos: Vec<str> = [],
 }
 
 /// The folder of a place. A new worktree starts from the newest state of its base.
 pub fn folder_of(setup: Setup, place: wire.Place) -> Folder needs { std.sys.Process, std.sys.Fs } fails { Refused } {
     match place {
+        .Project { suite, .. } if !suite.folder.is_empty() => suite_folder(setup, place)?
         .Project { thread, url, base, branch, local_base, submodules, .. } => project_folder(setup, thread, url, base, branch, local_base, submodules)?
         .Bot { bot, branch } => bot_folder(setup, bot, branch)?
         .Scratch { thread } => {
@@ -197,7 +200,8 @@ pub fn forget(setup: Setup, place: wire.Place) needs { std.sys.Process, std.sys.
             let repo = "${setup.data}/bots/$bot/repo"
             remove_tree(setup, "bot-$bot", repo, "${setup.data}/bots/$bot/forks/${branch.replace("/", "~")}", branch, "main")?
         }
-        .Project { project: _, thread, url, base: _, branch } => {
+        .Project { suite, .. } if !suite.folder.is_empty() => forget_suite(setup, place)?
+        .Project { project: _, thread, url, base: _, branch, .. } => {
             check_id(thread)?
             check_branch(branch)?
             check_url(url)?

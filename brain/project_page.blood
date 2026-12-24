@@ -1,0 +1,276 @@
+/// The settings of one project: what it is, its icon, its repositories, what it does different, and the file with settings
+/// in its repository.
+namespace brain
+
+pub fn World.project_settings(w: World, q: Req) -> Option<Page> needs { std.sys.Clock } {
+    let p = w.projects.rows.get_cloned(q.at(1))?
+    let base = "/p/${p.id}"
+    let h = http.HtmlBuf.new()
+    w.project_bar(mut h, p)
+    kit.button(mut h, "project.back", "Project", "left", .Ghost, .Go(base.clone()))
+    kit.end(mut h)
+    kit.open(mut h, "div", [("class", "scroll"), ("data-init", "@post('$base/facts')")])
+    kit.div(mut h, "wrap work")
+
+    kit.card(mut h, "Project", "")
+    kit.form(mut h, "about", "$base/about", ProjectAbout { name: p.name.clone() }, "Save")
+    if !p.folder.is_empty() {
+        kit.elem(mut h, "div", [("class", "path")], "${w.server_name(p.host)}: ${p.folder}")
+        kit.div(mut h, "line")
+        kit.button(mut h, "project.move-folder", "Change folder", "folder", .Plain, .Show("move-folder"))
+        kit.end(mut h)
+    } else { kit.elem(mut h, "div", [("class", "path")], p.url) }
+    kit.end(mut h)
+    if !p.folder.is_empty() {
+        kit.dialog(mut h, "move-folder", "Change folder")
+        kit.say(mut h, "muted small", "Threads that work in the folder of the project follow. Their files do not move, and worktrees stay where they are.")
+        kit.form(mut h, "newplace", "$base/folder", ProjectFolder { path: p.folder.clone() }, "Change")
+        kit.end(mut h)
+    }
+    w.icon_card(mut h, p)
+    h.safe(w.draw_project(p.id))
+    kit.card(mut h, "What counts for new work", "Without a choice of its own the project takes what counts for everything.")
+    w.layered_rows(mut h, p.workspace, .OneProject(p.id.clone()))
+    kit.end(mut h)
+
+    w.project_work_card(mut h, p)
+    kit.card(mut h, "In the lists", "")
+    kit.div(mut h, "line")
+    let pinned = w.pref(.Project(p.id.clone()), "side.pinned") == "on"
+    kit.button(mut h, "about.pin", if pinned { "Unpin" } else { "Pin to the top" }, "pin", .Plain, .Post("$base/pin?from=page"))
+    if p.archived { kit.button(mut h, "about.unarchive", "Unarchive", "undo", .Plain, .Post("$base/unarchive")) }
+    else { kit.button(mut h, "about.archive", "Archive", "archive", .Plain, .Sure { url: "$base/archive", question: "Archive this project? Its threads stay available." }) }
+    let (n, mark) = w.threads_mark(p.id)
+    kit.button(mut h, "about.delete", "Delete", "trash", .Danger, .Sure {
+        url: "$base/delete/$mark", question: "Delete ${p.name} from Noe?${if n == 0 { "" } else { " Its $n ${if n == 1 { "thread" } else { "threads" }} will be deleted too." }} ${if p.folder.is_empty() { "The repository stays where it is." } else { "The folder on the server stays." }}",
+    })
+    kit.end(mut h)
+    kit.end(mut h)
+    h.raw("</div></div>")
+    .Some(Page { title: "${p.name}, settings", on: ["project:${p.id}"], main: h.finish() })
+}
+
+@derive(kit.Form)
+pub struct ProjectAbout { @kit.Form(required: true) pub name: str = "" }
+@derive(kit.Form)
+pub struct ProjectFolder { @kit.Form(required: true, label: "Folder", hint: "A whole path such as ~/projects/app") pub path: str = "" }
+
+/// How many threads a project has, and a mark that changes with any of them.
+priv fn World.threads_mark(w: World, project: str) -> (u64, str) {
+    let all: Vec<str> = []
+    w.threads.rows.for_each({ id, t => if t.project == project { all.push("$id ${t.updated} ${t.turn}") } })
+    all.sort()
+    (all.len(), sha256(std.text.join(all, "\n"))[0..12].clone())
+}
+
+/// What the server said: the state of the folder, the repositories, and the file with settings.
+pub fn World.draw_project(w: World, id: str) -> http.SafeHtml needs { std.sys.Clock } {
+    let h = http.HtmlBuf.new()
+    kit.open(mut h, "div", [("id", "project-facts"), ("class", "stack")])
+    if w.projects.rows.get_cloned(id) is .Some(p) { w.project_cards(mut h, p) }
+    kit.end(mut h)
+    h.finish()
+}
+
+priv fn World.project_cards(w: World, mut h: http.HtmlBuf, p: Project) needs { std.sys.Clock } {
+    let base = "/p/${p.id}"
+    let seen = w.project_facts.rows.get_cloned(p.id) ?? ProjectSeen { id: p.id.clone() }
+    let f = seen.facts.clone()
+    w.clone_card(mut h, p)
+    kit.card(mut h, "Repositories", "")
+    if !seen.error.is_empty() { kit.say(mut h, "wrong", seen.error) }
+    if seen.at == 0 { kit.say(mut h, "muted", "No server has looked at this project yet.") }
+    else if !f.there { kit.say(mut h, "wrong", if p.folder.is_empty() { "No server has cloned it yet. The first thread does." } else { "The folder is gone: ${p.folder}" }) }
+    for i in 0..f.repos.len() {
+        let r = f.repos[i].clone()
+        kit.open(mut h, "div", [("class", "line repo-row"), ("data-state", r.state.clone())])
+        kit.icon(mut h, match r.state { "git" => "fork/teal", "plain" => "folder/slate", _ => "x/pink" })
+        kit.div(mut h, "grow")
+        kit.elem(mut h, "b", [], if r.path.is_empty() { p.name } else { r.path })
+        let words = match r.state { "plain" => "Not a repository", "missing" => "Missing", _ => if r.empty { "No commits yet" } else { "${if r.branch.is_empty() { "No branch" } else { r.branch.clone() }}${if r.remote.is_empty() { "" } else { " · ${r.remote}" }}" } }
+        kit.elem(mut h, "small", [], if r.module { "$words · Submodule" } else { words })
+        kit.end(mut h)
+        if r.added { kit.button(mut h, "repo.remove", "Take ${r.path} out of the project", "x", .Icon, .Sure { url: "$base/drop-folder/$i", question: "Take this folder out of the project? Its files stay." }) }
+        kit.end(mut h)
+    }
+    w.fetch_line(mut h, p.id)
+    w.send_card(mut h, p, f)
+    if f.there && !f.repo && !p.folder.is_empty() { kit.button(mut h, "project.init", "Initialize Git", "fork", .Plain, .Post("$base/init")) }
+    if !p.folder.is_empty() && !f.remote.is_empty() && w.worker_choices().len() > 1 { kit.button(mut h, "project.other-server", "Add to another server", "server", .Plain, .Go("/p?add=clone&from=${p.id}")) }
+    if !p.folder.is_empty() {
+        kit.form_open(mut h, "morefolder", "$base/add-folder")
+        kit.input(mut h, "morefolder", kit.field("", "path", "Add a folder from elsewhere", "A whole path on ${w.server_name(p.host)}. Up to ${wire.PROJECT_REPOS_MOST}.", "text", "", true))
+        kit.form_end(mut h, "morefolder", "Add folder")
+    }
+    kit.end(mut h)
+
+    let file = w.project_file(p.id)
+    kit.card(mut h, "File in the repository", "")
+    if file.name.is_empty() {
+        kit.say(mut h, "muted", "There is no noe.json or t3.json. With one, everybody who opens the repository gets the same icon, scripts and way to work.")
+    } else if !file.wrong.is_empty() {
+        kit.open(mut h, "div", [("class", "wrong"), ("role", "alert")])
+        h.text("${file.name} cannot be used, so everything in it is ignored. ${file.wrong}")
+        kit.end(mut h)
+    } else {
+        kit.open(mut h, "dl", [("class", "facts")])
+        for x in [("Icon", file.icon.clone()), ("New threads work in", match file.place { "tree" => "A new worktree", "here" => "The folder of the project", _ => "" }), ("Submodules", match file.modules { "all" => "All, also nested ones", "top" => "Only those of the project", "off" => "Left out", _ => "" }), ("Sparse patterns", file.sparse.clone()), ("Left out", std.text.join(file.ignore, ", "))] {
+            if x.1.is_empty() { continue }
+            kit.elem(mut h, "dt", [], x.0)
+            kit.elem(mut h, "dd", [], x.1)
+        }
+        kit.close(mut h, "dl")
+        w.file_scripts(mut h, p, file)
+    }
+    w.layout_card(mut h, p, false)
+    kit.elem(mut h, "a", [("class", "small muted"), ("href", "/web/project-file.json"), ("target", "_blank"), ("rel", "noopener"), ("data-c", "file.schema")], "What the file can have, as a JSON schema")
+    kit.end(mut h)
+}
+
+/// The scripts of the file that are no action yet.
+priv fn World.file_scripts(w: World, mut h: http.HtmlBuf, p: Project, file: ProjectFile) {
+    if file.scripts.is_empty() { return }
+    let have = w.actions_for(p.id)
+    kit.elem(mut h, "h3", [], "From ${file.name}")
+    let open: u64 = 0
+    for i in 0..file.scripts.len() {
+        let s = file.scripts[i].clone()
+        let taken = have.any({ a => a.name == s.name && a.command == s.command })
+        kit.open(mut h, "div", [("class", "line"), ("data-script", s.name.clone())])
+        kit.icon(mut h, "terminal/slate")
+        kit.div(mut h, "grow")
+        kit.elem(mut h, "b", [], s.name)
+        kit.elem(mut h, "code", [], s.command)
+        kit.end(mut h)
+        if taken { kit.elem(mut h, "small", [("class", "muted")], "Added") } else {
+            open += 1
+            kit.button(mut h, "script.add", "Add", "plus", .Plain, .Post("/p/${p.id}/scripts/$i"))
+        }
+        kit.end(mut h)
+    }
+    if open > 1 { kit.button(mut h, "script.add-all", "Add all", "plus", .Plain, .Post("/p/${p.id}/scripts/all")) }
+}
+
+/// Makes scripts of the file actions of the project.
+priv fn World.take_scripts(mut w: World, p: Project, which: str) -> Reply needs { Change } {
+    let have = w.actions_for(p.id)
+    let list: Vec<FileScript> = []
+    let all = w.project_file(p.id).scripts
+    for i in 0..all.len() { if (which == "all" || which == "$i") && !have.any({ a => a.name == all[i].name && a.command == all[i].command }) { list.push(all[i].clone()) } }
+    w.put_scripts(p, list)
+    w.touch("project:${p.id}")
+    .Done
+}
+
+/// `POST /p/<project>/<what>` for everything that the first form of a project does not do.
+pub fn World.project_more(mut w: World, q: Req) -> Option<Reply> needs { Change } {
+    let p = w.projects.rows.get_cloned(q.at(1))?
+    let id = p.id.clone()
+    let to = "/p/$id/settings"
+    let own: Whose = .Project(id.clone())
+    .Some(match q.at(2) {
+        "facts" => { w.renew_facts(p, false); .Done }
+        "icon" => w.icon_act(q, p)
+        "layout" => w.layout_act(q, p)
+        "publish" => w.publish_act(q, p)
+        "clone" => w.clone_change(q, p)
+        "model" | "provider" | "account" => w.project_work_act(q, p)
+        "about" => {
+            let f = try { ProjectAbout.read(q.sent)? } catch { kit.Wrong { message, .. } => return .Some(.Wrong { form: "about", message }) }
+            let name = short(one_line(f.name), 200)
+            let _ = w.projects.edit(id, { mut x => x.name = name.clone() })
+            w.touch("side")
+            .Go(to)
+        }
+        "pin" => {
+            w.set_pref(own, "side.pinned", if w.pref(own, "side.pinned") == "on" { "" } else { "on" })
+            w.touch("side")
+            .Go(if q.asked("from").is_empty() { "/settings/projects" } else { to })
+        }
+        "unarchive" => {
+            let _ = w.projects.edit(id, { mut x => x.archived = false })
+            w.touch("side")
+            .Go("/p/$id")
+        }
+        "delete" => {
+            let (n, mark) = w.threads_mark(id)
+            if mark != q.at(3) { return .Some(.Say("Something changed in the $n threads of this project after the question. Look again, and then delete it.")) }
+            let threads: Vec<str> = []
+            w.threads.rows.for_each({ tid, t => if t.project == id { threads.push(tid.clone()) } })
+            for t in threads { let why = match w.threads.rows.get_cloned(t) { .Some(x) => w.no_delete(x), .None => "" }; if !why.is_empty() { return .Some(.Say(why)) } }
+            for t in threads { w.delete_thread(t, false) }
+            w.drop_project(id)
+            .Go("/p")
+        }
+        "init" => { w.look(p.host, .Packs, .Projects { work: .Init { folder: p.folder.clone() } }, "folder-done:$id"); .Done }
+        "folder" => {
+            if p.folder.is_empty() { return .Some(.Missing) }
+            w.seen.insert("move-to:$id", Answer { text: q.field("path").trim() })
+            w.look(p.host, .Packs, .Projects { work: .Browse { path: q.field("path").trim() } }, "folder-move:$id")
+            .Done
+        }
+        "add-folder" => {
+            if p.folder.is_empty() { return .Some(.Missing) }
+            if p.more.len() >= wire.PROJECT_REPOS_MOST { return .Some(.Wrong { form: "morefolder", message: "A project takes up to ${wire.PROJECT_REPOS_MOST} more folders." }) }
+            w.look(p.host, .Packs, .Projects { work: .Browse { path: q.field("path").trim() } }, "folder-add:$id")
+            .Done
+        }
+        "drop-folder" => {
+            let .Some(r) = w.facts_of(id).repos.get_cloned(std.num.parse_u64(q.at(3)) ?? 9999) else { return .Some(.Missing) }
+            let path = r.path.clone()
+            let left = p.more.filter { m => m != path }
+            let _ = w.projects.edit(id, { mut x => x.more = left.clone() })
+            if w.projects.rows.get_cloned(id) is .Some(x) { w.ask_facts(x) }
+            .Done
+        }
+        "scripts" => w.take_scripts(p, q.at(3))
+        _ => return .None
+    })
+}
+
+/// Everything that belongs only to the project goes with it.
+pub fn World.drop_project(mut w: World, id: str) needs { Change } {
+    let actions: Vec<str> = []
+    w.actions.rows.for_each({ key, a => if a.project == id { actions.push(key.clone()) } })
+    for a in actions { w.actions.drop(a) }
+    for b in w.bots.rows.values() {
+        if !b.projects.contains(id) { continue }
+        let left = b.projects.filter { y => y != id }
+        let _ = w.bots.edit(b.id, { mut x => x.projects = left.clone() })
+    }
+    for r in w.routines.rows.values() { if r.project == id { let _ = w.routines.edit(r.id, { mut x => { x.project = ""; x.paused = true } }) } }
+    if w.project_facts.has(id) { w.project_facts.drop(id) }
+    w.drop_prefs(.Project(id.clone()))
+    w.projects.drop(id)
+    w.touch("side")
+}
+
+/// Answers of a server about the folder of a project.
+pub fn World.project_answered(mut w: World, part: str, answer: Answer) needs { Change } {
+    if part.starts_with("facts:") { w.facts_answered(part, answer); return }
+    let (kind, id) = split_part(part)
+    if kind != "folder-done" && kind != "folder-move" && kind != "folder-add" { return }
+    let _ = w.seen.remove(part)
+    let .Some(p) = w.projects.rows.get_cloned(id) else { return }
+    let b = std.json.decode<wire.Browsed>(answer.text) ?? wire.Browsed {}
+    let why = answer.error.clone()
+    if why.is_empty() && kind != "folder-done" && b.path.is_empty() { why = "The server did not answer." }
+    if why.is_empty() && kind == "folder-move" {
+        for x in w.projects.rows.values() { if x.id != id && x.host == p.host && x.folder == b.path && !x.archived { why = "This folder is the project ${x.name} already." } }
+        if why.is_empty() { let _ = w.projects.edit(id, { mut x => { x.folder = b.path.clone(); x.url = b.remote.clone(); x.base = if b.repo { b.branch.clone() } else { "" } } }) }
+    }
+    if why.is_empty() && kind == "folder-add" {
+        if b.path == p.folder || b.path.starts_with("${p.folder}/") || p.more.contains(b.path) { why = "This folder belongs to the project already." }
+        else { let _ = w.projects.edit(id, { mut x => x.more.push(b.path.clone()) }) }
+    }
+    if !why.is_empty() {
+        let s = w.project_facts.rows.get_cloned(id) ?? ProjectSeen { id: id.clone() }
+        s.error = why
+        if s.at == 0 { s.at = now() }
+        w.project_facts.put(move s)
+        w.touch("project:$id")
+        return
+    }
+    if w.projects.rows.get_cloned(id) is .Some(x) { w.ask_facts(x) }
+    w.touch("side")
+}

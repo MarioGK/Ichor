@@ -33,11 +33,11 @@ pub fn World.draw_overview(w: World, workspace: str) -> http.SafeHtml needs { st
             let (tone, word): (kit.Tone, str) = if s.asks > 0 { (.Ask, "Needs you") } else if s.working > 0 { (.Busy, "Working") } else if s.waiting > 0 { (.Wait, "Waiting for a server") } else if s.failed > 0 { (.Bad, "Failed") } else if s.news > 0 { (.Good, "New answer") } else { (.Idle, "Idle") }
             kit.open(mut h, "a", [("class", "card overview-card"), ("href", "/p/${x.0.id}"), ("data-c", "home.project")])
             kit.div(mut h, "line")
-            kit.icon(mut h, "folder/teal")
+            w.draw_icon(mut h, x.0)
             kit.elem(mut h, "b", [("class", "grow name")], x.0.name)
             kit.badge(mut h, tone, word)
             kit.end(mut h)
-            kit.elem(mut h, "span", [("class", "muted small name"), ("title", x.0.url.clone())], repository_word(x.0.url))
+            kit.elem(mut h, "span", [("class", "muted small name"), ("title", w.project_where(x.0))], if x.0.folder.is_empty() { repository_word(x.0.url) } else { x.0.folder.clone() })
             let facts: Vec<str> = []
             facts.push(if s.working == 0 { "No thread runs" } else if s.working == 1 { "1 thread runs" } else { "${s.working} threads run" })
             if s.threads > 0 { facts.push(if s.threads == 1 { "1 open" } else { "${s.threads} open" }) }

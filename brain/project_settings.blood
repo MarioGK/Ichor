@@ -1,0 +1,222 @@
+/// Settings that a project can have different from everything else. A value is looked for in this order: the project, the
+/// server, the workspace, the file `noe.json` or `t3.json` of the repository, and what is built in. Every value is a
+/// preference (`prefs.blood`), so a new setting is one line in `layered()` and nothing is stored in a new way.
+namespace brain
+
+/// `file` names the field of the file that gives a value, when there is one.
+pub struct Layered { pub name: str, pub label: str, pub hint: str = "", pub usual: str, pub options: Vec<(str, str)>, pub file: str = "", pub host: bool = true }
+
+pub fn layered() -> Vec<Layered> {
+    [
+        Layered { name: "project.place", label: "New threads work in", hint: "Their own worktree, or the folder that the whole project shares. Without a choice a folder of a server is used as it is, and an address gets worktrees.", usual: "", options: [("tree", "A new worktree"), ("here", "The folder of the project")], file: "defaultThreadEnvMode" },
+        Layered { name: "project.fetch", label: "Look for new commits", hint: "How often a server asks the remote. Without news it asks less often.", usual: "30", options: [("off", "Never"), ("30", "Every 30 seconds"), ("60", "Every minute"), ("300", "Every 5 minutes"), ("1800", "Every 30 minutes")] },
+        Layered { name: "project.pull", label: "Automatically pull", hint: "Moves the folder of a project forward when it is on its main branch and has no changes or commits of its own.", usual: "off", options: [("on", "Yes"), ("off", "No")] },
+        Layered { name: "permission.mode", label: "Permission of new threads", hint: "What a thread may do without asking. Bots always have full permission.", usual: "full", options: [("ask", "Ask first"), ("edits", "Accept edits"), ("auto", "Automatic"), ("full", "Full permission")], host: false },
+        Layered { name: "access.browser", label: "Agents may use the browser", hint: "Counts from the next message.", usual: "on", options: [("on", "Yes"), ("off", "No")] },
+        Layered { name: "access.devices", label: "Agents may use phones and simulators", hint: "Counts from the next message.", usual: "on", options: [("on", "Yes"), ("off", "No")] },
+    ]
+}
+
+/// A value and where it comes from: `project`, `host`, `workspace`, `file` or `usual`.
+pub struct FromLayer { pub value: str, pub layer: str }
+
+priv fn World.file_value(w: World, project: str, name: str) -> str {
+    if project.is_empty() { return "" }
+    match name { "project.place" => w.project_file(project).place, _ => "" }
+}
+
+pub fn World.layer_value(w: World, project: str, host: str, workspace: str, name: str, usual: str) -> FromLayer {
+    if !project.is_empty() { let v = w.pref(.Project(project.clone()), name); if !v.is_empty() { return FromLayer { value: v, layer: "project" } } }
+    if !host.is_empty() { let v = w.pref(.Host(host.clone()), name); if !v.is_empty() { return FromLayer { value: v, layer: "host" } } }
+    let v = w.pref(.Workspace(workspace.clone()), name)
+    if !v.is_empty() { return FromLayer { value: v, layer: "workspace" } }
+    let f = w.file_value(project, name)
+    if !f.is_empty() { return FromLayer { value: f, layer: "file" } }
+    FromLayer { value: usual.clone(), layer: "usual" }
+}
+
+/// The value that counts for a project.
+pub fn World.setting_of(w: World, project: str, name: str) -> str {
+    let (host, workspace) = match w.projects.find(project) { .Some(p) => (p.host.clone(), p.workspace.clone()), .None => ("", "") }
+    let usual = ""
+    for l in layered() { if l.name == name { usual = l.usual.clone() } }
+    let v = w.layer_value(project, host, workspace, name, usual).value
+    // A folder is used as it is, and an address has no folder that somebody works in.
+    if name == "project.place" && v.is_empty() { return match w.projects.find(project) { .Some(p) => if p.folder.is_empty() { "tree" } else { "here" }, .None => "tree" } }
+    v
+}
+
+/// Whose settings a page changes: all servers of the workspace, one server or one project.
+pub enum Scope { All, OneHost(str), OneProject(str) }
+
+pub fn World.scope_of(w: World, workspace: str, id: str) -> Option<Scope> {
+    if id.is_empty() { return .Some(.All) }
+    if id.starts_with("pr_") { return match w.projects.find(id) { .Some(p) => if p.workspace == workspace { .Some(Scope.OneProject(id.clone())) } else { .None }, .None => .None } }
+    if w.hosts.has(id) { .Some(.OneHost(id.clone())) } else { .None }
+}
+
+pub fn Scope.whose(s: Scope, workspace: str) -> Whose { match s { .All => .Workspace(workspace.clone()), .OneHost(id) => .Host(id.clone()), .OneProject(id) => .Project(id.clone()) } }
+priv fn Scope.id(s: Scope) -> str { match s { .All => "", .OneHost(id) | .OneProject(id) => id.clone() } }
+
+/// The list "Applying settings for", which leads to the same page for another scope.
+priv fn World.scope_list(w: World, mut h: http.HtmlBuf, workspace: str, scope: Scope) {
+    kit.div(mut h, "line scope-line")
+    kit.elem(mut h, "span", [("class", "muted")], "Applying settings for")
+    let all: Vec<(str, str)> = [("", "All servers")]
+    for x in w.hosts.rows.values() { if x.role == .Workers { all.push((x.id.clone(), "Server ${x.name}")) } }
+    for p in w.projects.rows.values() { if p.workspace == workspace && !p.archived { all.push((p.id.clone(), "Project ${p.name}")) } }
+    kit.open(mut h, "span", [("data-on:change", "noe.visit(evt.target.value.startsWith('pr_') ? '/p/' + evt.target.value + '/settings' : '/settings/projects?for=' + encodeURIComponent(evt.target.value))")])
+    select(mut h, "setting.scope", "scope", "Applying settings for", all, scope.id())
+    h.raw("</span></div>")
+}
+
+priv fn option_words(l: Layered, value: str) -> str {
+    for o in l.options { if o.0 == value { return o.1.clone() } }
+    if value.is_empty() { "As usual" } else { value.clone() }
+}
+
+/// One line for each setting: its list, and the button that shows where its value comes from.
+pub fn World.layered_rows(w: World, mut h: http.HtmlBuf, workspace: str, scope: Scope) {
+    w.scope_list(mut h, workspace, scope)
+    let id = scope.id()
+    for l in layered() {
+        // Nothing asks the server about this one.
+        if !l.host { if scope is .OneHost(_) { continue } }
+        let own = w.pref(scope.whose(workspace), l.name)
+        // What it would be without the choice of this scope.
+        let above = match scope {
+            .OneProject(p) => { let host = match w.projects.find(p) { .Some(x) => x.host.clone(), .None => "" }; w.above_project(p, host, workspace, l) }
+            .OneHost(_) => w.layer_value("", "", workspace, l.name, l.usual)
+            .All => FromLayer { value: l.usual.clone(), layer: "usual" }
+        }
+        kit.open(mut h, "div", [("class", "line setting-row"), ("data-setting", l.name.clone())])
+        kit.div(mut h, "grow")
+        kit.elem(mut h, "b", [], l.label)
+        kit.elem(mut h, "small", [], l.hint)
+        kit.end(mut h)
+        if scope is .All && w.is_mixed(workspace, l) { kit.badge(mut h, .Idle, "Mixed") }
+        let options: Vec<(str, str)> = [("", if scope is .All { "Built in: ${option_words(l, l.usual)}" } else { "Inherit: ${option_words(l, above.value)}" })]
+        options.append_cloned(l.options)
+        kit.open(mut h, "form", [("data-on:change__debounce.350ms", "@post('/settings/projects/set', {contentType: 'form'})"), ("data-on:submit__prevent", "0")])
+        hidden(mut h, "for", id)
+        hidden(mut h, "setting", l.name)
+        select(mut h, "setting.${l.name.replace(".", "-")}", "value", l.label, options, own)
+        kit.close(mut h, "form")
+        kit.button(mut h, "setting.layers", "Where ${l.label} comes from", "layers", .Icon, .Menu("/menu/setting/${l.name}?for=$id"))
+        kit.end(mut h)
+    }
+}
+
+/// The value of a project without its own choice.
+priv fn World.above_project(w: World, project: str, host: str, workspace: str, l: Layered) -> FromLayer {
+    let up = w.layer_value("", host, workspace, l.name, "")
+    if !up.value.is_empty() { return up }
+    let f = w.file_value(project, l.name)
+    if f.is_empty() { FromLayer { value: l.usual.clone(), layer: "usual" } } else { FromLayer { value: f, layer: "file" } }
+}
+
+/// Servers have different values.
+priv fn World.is_mixed(w: World, workspace: str, l: Layered) -> bool {
+    if !l.host { return false }
+    let first: Option<str> = .None
+    for x in w.hosts.rows.values() {
+        if x.role != .Workers { continue }
+        let v = w.layer_value("", x.id, workspace, l.name, l.usual).value
+        match first { .None => first = .Some(v), .Some(f) => if f != v { return true } }
+    }
+    let all = w.layer_value("", "", workspace, l.name, l.usual).value
+    match first { .Some(f) => f != all, .None => false }
+}
+
+/// The context menu of the layers: each place with its value, the projects with a value of their own, and the way back.
+pub fn World.setting_menu(w: World, q: Req) -> Option<http.SafeHtml> {
+    let l = layered().filter { x => x.name == q.at(2) }.get_cloned(0)?
+    let scope = w.scope_of(q.workspace, q.asked("for"))?
+    let list: Vec<kit.Choice> = []
+    let (project, host) = match scope { .OneProject(p) => (p.clone(), match w.projects.find(p) { .Some(x) => x.host.clone(), .None => "" }), .OneHost(x) => ("", x.clone()), .All => ("", "") }
+    let counts = w.layer_value(project, host, q.workspace, l.name, l.usual).layer
+    let add = [
+        ("project", "This project", if project.is_empty() { "-" } else { w.pref(.Project(project.clone()), l.name) }, "/p/$project/settings"),
+        ("host", if host.is_empty() { "" } else { "Server ${w.server_name(host)}" }, if host.is_empty() { "-" } else { w.pref(.Host(host.clone()), l.name) }, "/settings/projects?for=$host"),
+        ("workspace", "All servers", w.pref(.Workspace(q.workspace.clone()), l.name), "/settings/projects"),
+        ("file", match project { "" => "", _ => { let f = w.project_file(project); if f.name.is_empty() { "noe.json" } else { f.name.clone() } } }, if project.is_empty() || l.file.is_empty() { "-" } else { w.file_value(project, l.name) }, "/p/$project/settings"),
+        ("usual", "Built in", l.usual.clone(), "")
+    ]
+    for a in add {
+        if a.2 == "-" { continue }
+        list.push(kit.Choice {
+            control: "setting.layer", label: a.1.clone(), note: if a.2.is_empty() && a.0 != "usual" { "Not set" } else { option_words(l, a.2) }, ticked: a.0 == counts,
+            act: if a.3.is_empty() { .Go("/settings/projects") } else { .Go(a.3.clone()) },
+        })
+    }
+    let own: Vec<Project> = []
+    for p in w.projects.rows.values() { if p.workspace == q.workspace && !p.archived && !w.pref(.Project(p.id.clone()), l.name).is_empty() { own.push(p.clone()) } }
+    for i in 0..own.len() { list.push(kit.Choice { control: "setting.jump", label: own[i].name.clone(), sign: "folder/teal", note: option_words(l, w.pref(.Project(own[i].id.clone()), l.name)), act: .Go("/p/${own[i].id}/settings"), apart: i == 0 }) }
+    if !own.is_empty() { list.push(kit.Choice { control: "setting.reset-all", label: "Reset all", sign: "undo", note: "${own.len()}", act: .Sure { url: "/settings/projects/reset/${l.name}", question: "Take back this setting in ${own.len()} ${if own.len() == 1 { "project" } else { "projects" }}?" }, apart: true }) }
+    .Some(kit.choices(l.label, "", list, []))
+}
+
+/// Settings, Projects: every project, also the archived ones, and what counts for all of them.
+pub fn World.projects_settings(w: World, q: Req) -> Option<Page> {
+    let scope = w.scope_of(q.workspace, q.asked("for"))?
+    let h = http.HtmlBuf.new()
+    bar(mut h, "Settings")
+    kit.end(mut h)
+    h.raw("<div class=\"scroll\"><div class=\"wrap work\">")
+    settings_tabs(mut h, "Projects")
+    kit.card(mut h, "What counts for new work", "A project can have its own choice for each of these.")
+    w.layered_rows(mut h, q.workspace, scope)
+    kit.end(mut h)
+    if scope is .OneHost(x) { kit.card(mut h, "Folders", ""); w.projects_home_form(mut h, x); kit.end(mut h) }
+    kit.card(mut h, "Projects", "")
+    let (open, gone): (Vec<Project>, Vec<Project>) = ([], [])
+    for p in w.projects.rows.values() { if p.workspace == q.workspace { if p.archived { gone.push(p.clone()) } else { open.push(p.clone()) } } }
+    if open.is_empty() && gone.is_empty() { kit.say(mut h, "muted", "No projects yet.") }
+    for p in open { w.project_line(mut h, p) }
+    if !gone.is_empty() { kit.elem(mut h, "h3", [], "Archived") }
+    for p in gone { w.project_line(mut h, p) }
+    kit.end(mut h)
+    h.raw("</div></div>")
+    .Some(Page { title: "Projects", main: h.finish() })
+}
+
+priv fn World.project_line(w: World, mut h: http.HtmlBuf, p: Project) {
+    let pinned = w.pref(.Project(p.id.clone()), "side.pinned") == "on"
+    kit.open(mut h, "div", [("class", "line project-line"), ("data-project-line", p.id.clone())])
+    w.draw_icon(mut h, p)
+    kit.open(mut h, "a", [("class", "grow"), ("href", "/p/${p.id}/settings"), ("data-c", "projects.settings")])
+    kit.elem(mut h, "b", [], p.name)
+    kit.elem(mut h, "small", [], if p.folder.is_empty() { p.url.clone() } else { "${w.server_name(p.host)}: ${p.folder}" })
+    kit.close(mut h, "a")
+    if p.archived { kit.button(mut h, "projects.unarchive", "Unarchive", "undo", .Plain, .Post("/p/${p.id}/unarchive")) }
+    else { kit.button(mut h, "projects.pin", if pinned { "Unpin ${p.name}" } else { "Pin ${p.name}" }, if pinned { "pin/amber" } else { "pin" }, .Icon, .Post("/p/${p.id}/pin")) }
+    kit.end(mut h)
+}
+
+/// `POST /settings/projects/<what>`
+pub fn World.projects_settings_act(mut w: World, q: Req) -> Reply needs { Change } {
+    match q.at(2) {
+        "set" => {
+            let .Some(l) = layered().filter { x => x.name == q.field("setting") }.get_cloned(0) else { return .Missing }
+            let .Some(scope) = w.scope_of(q.workspace, q.field("for")) else { return .Missing }
+            let value = q.field("value")
+            if !value.is_empty() && !l.options.any({ o => o.0 == value }) { return .Missing }
+            // A server belongs to every workspace.
+            if scope is .OneHost(_) && !w.in_all(q.user) { return .Say("Only people who may enter every workspace can change servers.") }
+            w.set_pref(scope.whose(q.workspace), l.name, value)
+            // A shorter time counts at once.
+            if l.name == "project.fetch" || l.name == "project.pull" { for key in w.seen.keys() { if key.starts_with("fetch-clock:") { let _ = w.seen.remove(key) } } }
+            .Go(match scope { .All => "/settings/projects", .OneHost(id) => "/settings/projects?for=$id", .OneProject(id) => "/p/$id/settings" })
+        }
+        "home" => w.projects_home_act(q)
+        "reset" => {
+            let name = q.at(3)
+            if !layered().any({ x => x.name == name }) { return .Missing }
+            let ids: Vec<str> = []
+            for p in w.projects.rows.values() { if p.workspace == q.workspace { ids.push(p.id.clone()) } }
+            for id in ids { w.set_pref(.Project(id.clone()), name, "") }
+            .Go("/settings/projects")
+        }
+        _ => .Missing
+    }
+}

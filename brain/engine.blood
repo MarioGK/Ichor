@@ -53,6 +53,7 @@ pub fn World.create_thread(mut w: World, n: NewThread) -> str needs { Change } {
         }
         if !a.effort.is_empty() { effort = a.effort.clone() }
     }
+    if n.bot.is_empty() && n.agent.is_empty() { if w.project_model(n.project, workspace) is .Some(m) { provider = m.0.clone(); model = m.1.clone(); effort = m.2.clone() } }
     if !n.host.is_empty() { host = n.host.clone() }
     if n.provider is .Some(p) { provider = p.clone(); profile = n.profile.clone() }
     if !n.model.is_empty() { model = n.model.clone() }
@@ -67,6 +68,7 @@ pub fn World.create_thread(mut w: World, n: NewThread) -> str needs { Change } {
     })
     w.set_mode(id, n.mode, n.plan)
     if !profile.is_empty() { w.set_pref(.Thread(id.clone()), "account.profile", profile) }
+    w.start_in_project(id)
     w.touch("side")
     id
 }
@@ -139,6 +141,9 @@ pub fn World.dispatch(mut w: World) needs { Change } {
         let .Some(t) = w.threads.rows.get_cloned(turn.thread) else { continue }
         if w.bots.find(t.bot) is .Some(b) { if b.paused && t.agent.is_empty() { continue } }
         if !w.is_open(t.workspace) { continue }
+        if !t.project.is_empty() && w.is_cloning(t.project) { continue }
+        let refused = w.project_refuses(t)
+        if !refused.is_empty() { w.end_turn(id, wire.End { result: .Failed, error: refused }); continue }
         let .Some(host) = w.pick_host(t) else { continue }
         // Pinned folders and mission workers also respect a server pause.
         let .Some(server) = w.hosts.find(host) else { continue }
@@ -261,6 +266,10 @@ pub fn World.place_of(w: World, t: Thread, branch: str) -> wire.Place {
         }
     }
     if w.projects.find(t.project) is .Some(p) {
+        if !p.folder.is_empty() {
+            let here = w.in_project_folder(t, p)
+            return .Project { project: p.id.clone(), thread: t.id.clone(), url: p.url.clone(), base: w.suite_base(t, p), branch: if here { "" } else if branch.is_empty() { "noe/${t.id}" } else { branch.clone() }, suite: w.suite_of(t, p) }
+        }
         let local_checkout = w.pref(.Thread(t.id.clone()), "start.mode") == "local"
         let folder_id = if local_checkout { "local" } else { t.id.clone() }
         // Files and changes can be looked at before the first turn gave the thread its branch.

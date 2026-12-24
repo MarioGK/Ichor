@@ -428,7 +428,7 @@ priv fn World.side_folder(w: World, mut h: http.HtmlBuf, v: SideView, p: Project
     kit.open(mut h, "div", [("class", "side-folder${if folded { " folded" } else { "" }}"), ("data-project", p.id.clone())])
     kit.open(mut h, "div", [("class", "side-line side-place"), ("data-menu", "/menu/p/${p.id}"), ("data-folder", p.id.clone())])
     kit.open(mut h, "button", [("type", "button"), ("class", "folder-fold"), ("data-c", "side.folder"), ("aria-expanded", if folded { "false" } else { "true" }), ("aria-label", if folded { "Show the threads of ${p.name}" } else { "Fold ${p.name}" }), ("data-on:click", "@post('/side/fold/${p.id}')")])
-    kit.icon(mut h, kit.sign_of("Projects"))
+    w.draw_icon(mut h, p)
     kit.icon(mut h, if folded { "right" } else { "down" })
     kit.close(mut h, "button")
     kit.open(mut h, "a", [("class", "row"), ("href", "/p/${p.id}"), ("data-c", "side.project"), ("draggable", "false")])

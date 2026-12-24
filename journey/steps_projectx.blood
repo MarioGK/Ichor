@@ -1,7 +1,638 @@
-/// Project settings and many repositories.
+/// Project settings and many repositories. Everything happens with real folders and repositories of this machine, below
+/// the folder of the journey, so nothing of a person is touched.
 namespace journey
 
 pub fn projectx_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
     b.step("Open Noe")?
     b.enter(w)?
+    b.see("Write a message to start without a project", ".first-project")?
+    b.click_for("home.add-project", .Page("/p"))?
+    b.open("${w.origin}/fleet")?
+    b.wait_for("both servers are connected", "document.querySelectorAll('#fleet [title=Connected]').length === 2")?
+    projectx_ground(w)?
+    px_folder(mut b, w)?
+}
+
+/// What follows needs only the projects of the first feature, so each one runs also when another failed.
+pub fn projectx_more(mut b: Browser, w: World, name: str) needs { Drive } fails { Fault } {
+    match name {
+        "Icons of projects" => px_icons(mut b, w)?
+        "Settings of projects" => px_layers(mut b, w)?
+        "The file in the repository" => px_file(mut b, w)?
+        "Lists of projects" => px_lists(mut b, w)?
+        "New projects" => px_new(mut b, w)?
+        "The work in a project" => px_work(mut b, w)?
+        "Cloning projects" => px_clones(mut b, w)?
+        _ => px_many(mut b, w)?
+    }
+}
+pub fn projectx_features() -> Vec<str> {
+    ["Icons of projects", "Settings of projects", "The file in the repository", "Lists of projects", "New projects", "The work in a project", "Threads with several repositories", "Cloning projects"]
+}
+
+pub fn px_sh(w: World, script: str) -> str needs { Drive } fails { Fault } {
+    let c = std.sys.command("sh")
+    c.cwd = w.folder.clone()
+    c.env = .Some(bare_env(w.folder))
+    c.args = ["-ec", "export GIT_CONFIG_GLOBAL=/dev/null GIT_AUTHOR_NAME=Journey GIT_AUTHOR_EMAIL=journey@example.com GIT_COMMITTER_NAME=Journey GIT_COMMITTER_EMAIL=journey@example.com\n$script"]
+    let out = std.sys.Process.run_status(c) catch { e => fail Fault.Wrong("cannot start the shell: $e") }
+    if !(out.status is .Code(0)) { fail Fault.Wrong("The shell failed: ${out.stderr}") }
+    out.stdout.trim()
+}
+
+/// `shop` is a plain folder with repositories in it, `boat` is one repository with a file of settings.
+priv fn projectx_ground(w: World) needs { Drive } fails { Fault } {
+    let _ = px_sh(w, """
+        mkdir -p code/shop/packages code/boat/assets code/boat/public code/lib code/plain
+        for r in shop/api shop/web shop/packages/ui shop/vendor boat lib; do
+          mkdir -p code/$$r; git init -q -b main code/$$r; echo "# $$r" > code/$$r/README.md
+          git -C code/$$r add -A; git -C code/$$r commit -qm "First $$r"
+        done
+        git -C code/shop/api worktree add -q ../api-side -b side
+        echo notes > code/shop/NOTES.md
+        printf '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 8 8"><circle cx="4" cy="4" r="4" fill="teal"/></svg>' > code/boat/assets/sail.svg
+        printf '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 8 8"><rect width="8" height="8" fill="navy"/></svg>' > code/boat/public/hull.svg
+        printf '<html><head><!-- <link rel="icon" href="/no.svg"> --><link rel="shortcut icon" href="/hull.svg?v=2"></head></html>' > code/boat/index.html
+        printf '{ // folders\\n "folders": [ { "path": "." }, { "path": "../lib" }, ], }' > code/boat/boat.code-workspace
+        git -C code/boat add -A; git -C code/boat commit -qm "Pictures"
+        """)?
+}
+
+/// Goes to a folder in the form, and waits until the server showed it.
+priv fn px_browse(mut b: Browser, w: World, path: str) needs { Drive } fails { Fault } {
+    b.open("${w.origin}/p?add=folder")?
+    b.wait_for("the first folder", "document.querySelector('#browse [data-path]')")?
+    b.fill("browse.path", path)?
+    b.click_for("browse.go", .Text(path.clone()))?
+    b.wait_for("the folder", "document.querySelector('#browse [data-path]')?.dataset.path === ${quoted(path)}")?
+}
+
+priv fn px_folder(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    let code = "${w.folder}/code"
+    b.step("Look through the folders of a server, and add one that is no repository")?
+    b.click_for("project.list", .Text("Add project"))?
+    b.click_for("add.folder-on-a-server", .Page("/p?add=folder"))?
+    b.wait_for("the home folder of the server", "document.querySelector('#browse [data-path]')")?
+    b.fill("browse.path", "../elsewhere")?
+    b.click_for("browse.go", .Text("A relative path needs an open project"))?
+    b.fill("browse.path", code)?
+    b.click_for("browse.go", .Text("shop"))?
+    b.look("project-folders")?
+    b.pick("browse.open", "shop", .Text("packages"))?
+    b.see("Not a Git repository. It can be a project all the same.", "#browse")?
+    b.click_for("browse.up", .Text("plain"))?
+    b.pick("browse.open", "shop", .Text("packages"))?
+    b.fill("folder.name", "Shop")?
+    b.click_for("folder.save", .Page("/p/pr_"))?
+    b.see("Shop", ".bar")?
+    let shop = b.where()?
+    px_browse(mut b, w, "$code/shop")?
+    b.allow_status(422)
+    b.click_for("folder.save", .Text("This folder is the project Shop already."))?
+
+    b.step("Find the repositories in the folder")?
+    b.open("$shop/settings")?
+    let rows = "[...document.querySelectorAll('#project-facts .repo-row b')].map(e => e.textContent).join(' ')"
+    b.wait_for("the repositories one and two folders deep, without the worktree of another one", "$rows === 'Shop api packages/ui vendor web'")?
+    b.see("Not a repository", "#project-facts")?
+    b.look("project-settings")?
+    // The list follows the disk.
+    let _ = px_sh(w, "git init -q -b main code/shop/zoo && git -C code/shop/zoo commit -q --allow-empty -m Zoo && rm -rf code/shop/web")?
+    nap(1_600)
+    b.open("$shop/settings")?
+    b.wait_for("the new repository, and not the deleted one", "$rows === 'Shop api packages/ui vendor zoo'")?
+    b.proves("t3.multi-repo.discover")
+
+    b.step("Leave a repository out, and add folders from elsewhere")?
+    write_text(w, "code/shop/t3.json", "{ \"ignoreRepositories\": [\"./vendor/\"] }")?
+    b.fill("morefolder.path", "$code/shop/api")?
+    b.click_for("morefolder.save", .Text("This folder belongs to the project already."))?
+    nap(1_600)
+    b.open("$shop/settings")?
+    b.wait_for("the repository that t3.json names to be left out", "$rows === 'Shop api packages/ui zoo'")?
+    b.see("vendor", "#project-facts .facts")?
+    b.proves("t3.multi-repo.ignore")
+    b.fill("morefolder.path", "$code/lib")?
+    b.click_for("morefolder.save", .Text("$code/lib"))?
+    b.fill("morefolder.path", "$code/plain")?
+    b.click_for("morefolder.save", .Text("$code/plain"))?
+    b.wait_for("the states of the folders", "[...document.querySelectorAll('#project-facts .repo-row')].map(e => e.dataset.state).join(' ') === 'plain git git git git plain'")?
+    let _ = px_sh(w, "mv code/plain code/plain-away")?
+    nap(1_600)
+    b.open("$shop/settings")?
+    b.wait_for("a folder that is gone", "document.querySelectorAll('#project-facts .repo-row[data-state=missing]').length === 1")?
+    let _ = px_sh(w, "mv code/plain-away code/plain")?
+    b.click_and_answer("repo.remove", true, .Gone("$code/lib"), "")?
+    let _ = px_sh(w, "test -f code/lib/README.md")?
+    b.proves("t3.multi-repo.add-folder")
+    b.proves("t3.project-settings.repositories-page")
+
+    b.step("Add a repository with a workspace file of VS Code")?
+    px_browse(mut b, w, "$code/boat")?
+    b.see("A Git repository on main, without a remote", "#browse")?
+    b.see("Folders of boat.code-workspace", "#browse")?
+    b.see("$code/lib", "#browse")?
+    b.click("folder.more")?
+    b.click("folder.more")?
+    b.fill("folder.name", "Boat")?
+    b.click_for("folder.save", .Page("/p/pr_"))?
+    b.click_for("project.settings", .Page("/settings"))?
+    b.wait_for("the folder of the workspace file", "$rows === 'Boat $code/lib'")?
+    b.proves("t3.multi-repo.code-workspace")
+
+    b.step("Archive a folder, and bring it back by adding it again")?
+    b.click_and_answer("about.archive", true, .Page("/p"))?
+    b.gone("Boat", "project.open")?
+    px_browse(mut b, w, "$code/boat")?
+    b.click_for("folder.save", .Page("/p/pr_"))?
+    b.see("Boat", "side.project")?
+    b.click_for("project.settings", .Page("/settings"))?
+    b.click_and_answer("about.archive", true, .Page("/p"))?
+    b.open("${w.origin}/settings/projects")?
+    b.pick("projects.unarchive", "Unarchive", .Page("/p/pr_"))?
+    b.see("Boat", "side.project")?
+    b.proves("t3.projects.unarchive")
+    b.proves("t3.projects.archive")
+    b.proves("t3.projects.add-local-folder")
+}
+
+priv fn write_text(w: World, name: str, text: str) needs { std.sys.Fs } fails { Fault } {
+    std.sys.write_text("${w.folder}/$name", text) catch { e => fail Fault.Wrong("cannot write $name: $e") }
+}
+
+/// Opens the settings of a project from the list.
+priv fn px_settings(mut b: Browser, w: World, name: str) needs { Drive } fails { Fault } {
+    b.open("${w.origin}/p")?
+    b.pick("project.open", name, .Page("/p/pr_"))?
+    b.click_for("project.settings", .Page("/settings"))?
+    b.wait_for("what the server says", "document.querySelector('#project-facts .repo-row')")?
+}
+
+priv fn px_icons(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    b.step("Take the icon from the repository")?
+    px_settings(mut b, w, "Boat")?
+    b.see("Found in the repository: public/hull.svg", "#icon-now")?
+    b.wait_for("the picture to load, on the page and in the menu", "[...document.querySelectorAll('img.picon[data-file=\"public/hull.svg\"]')].filter(i => i.complete && i.naturalWidth).length >= 2")?
+    write_text(w, "code/boat/t3.json", "{ \"iconPath\": \"assets/sail.svg\" }")?
+    nap(1_600)
+    b.open(b.where()?)?
+    b.wait_for("the icon that t3.json names", "document.querySelector('#side img.picon[data-file=\"assets/sail.svg\"]')")?
+    b.proves("t3.project-settings.icon-auto")
+    b.proves("old.projects.icon")
+
+    b.step("Choose a drawing, an emoji or letters")?
+    b.click_for("icon.change", .Text("Icon of Boat"))?
+    b.look("project-icon")?
+    if b.words_of("String(document.querySelectorAll('[data-c=\"icon.color\"]').length)")? != "18" { fail Fault.Wrong("There are not 18 colors") }
+    b.pick("icon.color", "gray", .Any)?
+    b.fill("icon.search", "sailboat")?
+    b.wait_for("the drawing", "document.querySelector('[data-c=\"icon.pick\"][title=sailboat]')")?
+    b.click_for("icon.pick", .Gone("Icon of Boat"))?
+    b.wait_for("the drawing in the menu", "document.querySelector('#side .picon[data-icon=sailboat].pc-gray')")?
+    b.click_for("icon.change", .Text("Icon of Boat"))?
+    b.fill("icon.emoji", "🌊")?
+    b.click_for("icon.set-emoji", .Gone("Icon of Boat"))?
+    b.see("🌊", "#side")?
+    b.click_for("icon.change", .Text("Icon of Boat"))?
+    b.click_for("icon.pick-emoji", .Gone("Icon of Boat"))?
+    b.see("🚀", "#side")?
+    b.click_for("icon.change", .Text("Icon of Boat"))?
+    b.fill("icon.letters", "abc")?
+    b.click_for("icon.set-letters", .Text("Write one or two letters."))?
+    b.fill("icon.letters", "bt")?
+    b.click_for("icon.set-letters", .Gone("Icon of Boat"))?
+    b.see("BT", "#side .picon")?
+    b.proves("t3.project-settings.icon-choose")
+
+    b.step("Use an image as the icon")?
+    b.click_for("icon.change", .Text("Icon of Boat"))?
+    b.fill("icon.search", "hull")?
+    b.pick("icon.image", "public/hull.svg", .Gone("Icon of Boat"))?
+    b.wait_for("the chosen image", "document.querySelector('#side img.picon[data-file=\"public/hull.svg\"]')")?
+    write_text(w, "own.svg", "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 4 4\"><rect width=\"4\" height=\"4\" fill=\"gold\"/></svg>")?
+    b.click_for("icon.change", .Text("Icon of Boat"))?
+    b.attach("icon.upload", ["${w.folder}/own.svg"])?
+    b.wait_for("the uploaded image", "document.querySelector('#side img.picon[data-file=\"own.svg\"]')")?
+    b.proves("t3.project-settings.icon-image")
+    b.click_for("icon.auto", .Text("Found in the repository: assets/sail.svg"))?
+
+    b.step("Make letters from the name")?
+    for (name, letters) in [("Shop", "SH"), ("River boat", "RB"), ("川のほとり", "川")] {
+        px_settings(mut b, w, if name == "Shop" { "Shop" } else if name == "River boat" { "Shop" } else { "River boat" })?
+        b.fill("about.name", name)?
+        b.click_for("about.save", .Sends("/about"))?
+        b.wait_for("the letters $letters", "[...document.querySelectorAll('#side .picon.letters')].some(e => e.textContent === ${quoted(letters)})")?
+        b.see(name, "side.project")?
+    }
+    b.fill("about.name", "Shop")?
+    b.click_for("about.save", .Sends("/about"))?
+    b.see("Shop", "side.project")?
+    b.proves("t3.project-settings.icon-monogram")
+    b.proves("t3.projects.edit-basics")
+}
+
+/// The words of the empty choice of a setting.
+priv fn px_inherits(mut b: Browser, setting: str) -> str needs { Drive } fails { Fault } {
+    b.words_of("document.querySelector('[data-setting=\"$setting\"] option[value=\"\"]')?.textContent ?? ''")?
+}
+
+priv fn px_layers(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    b.step("Give one project another setting than everything else")?
+    px_settings(mut b, w, "Boat")?
+    let boat = b.where()?
+    if px_inherits(mut b, "project.pull")? != "Inherit: No" { fail Fault.Wrong("The built-in value is not shown") }
+    b.choose("setting.project-pull", "Yes")?
+    b.wait_for("the choice to be saved", "document.querySelector('[data-setting=\"project.pull\"] select').value === 'on'")?
+    b.open("${w.origin}/settings/projects")?
+    b.look("projects-settings")?
+    if b.value("setting.project-pull")? != "" { fail Fault.Wrong("The choice of a project changed the default") }
+    b.choose("setting.project-fetch", "Every minute")?
+    b.open(boat)?
+    if px_inherits(mut b, "project.fetch")? != "Inherit: Every minute" { fail Fault.Wrong("The project does not inherit the value of the workspace") }
+
+    b.step("Give one server another setting")?
+    b.choose("setting.scope", "Server Work server")?
+    b.wait_for("the settings of the server", "location.search.startsWith('?for=ho_')")?
+    b.choose("setting.project-fetch", "Every 5 minutes")?
+    b.wait_for("the choice of the server", "document.querySelector('[data-setting=\"project.fetch\"] select').value === '300'")?
+    b.open("${w.origin}/settings/projects")?
+    b.see("Mixed", "[data-setting=\"project.fetch\"]")?
+    b.open(boat)?
+    if px_inherits(mut b, "project.fetch")? != "Inherit: Every 5 minutes" { fail Fault.Wrong("The server does not go before the workspace") }
+
+    b.step("See where a setting comes from, and reset it everywhere")?
+    write_text(w, "code/boat/t3.json", "{ \"iconPath\": \"assets/sail.svg\", \"defaultThreadEnvMode\": \"worktree\" }")?
+    nap(1_600)
+    b.open(boat)?
+    b.wait_for("the value of t3.json", "document.querySelector('#project-facts .facts')?.textContent.includes('A new worktree')")?
+    b.open(boat)?
+    if px_inherits(mut b, "project.place")? != "Inherit: A new worktree" { fail Fault.Wrong("t3.json does not count") }
+    b.pick("setting.layers", "Automatically pull", .Text("Built in"))?
+    b.look("project-layers")?
+    b.see("This project", "#context-menu")?
+    b.see("Server Work server", "#context-menu")?
+    b.see("Built in", "#context-menu")?
+    b.see("Boat", "#context-menu [data-c=\"setting.jump\"]")?
+    b.pick("setting.jump", "Boat", .Page("/settings"))?
+    b.pick("setting.layers", "Automatically pull", .Text("Reset all"))?
+    b.click_and_answer("setting.reset-all", true, .Page("/settings/projects"))?
+    b.open(boat)?
+    if b.value("setting.project-pull")? != "" { fail Fault.Wrong("Reset all left the choice of the project") }
+    b.proves("t3.project-settings.override-scope")
+    b.proves("t3.project-settings.inheritance-view")
+}
+
+priv fn px_file(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    b.step("Name a file of settings that cannot be read")?
+    px_settings(mut b, w, "Boat")?
+    let boat = b.where()?
+    write_text(w, "code/boat/t3.json", "{ \"iconPath\": 7 }")?
+    nap(1_600)
+    b.open(boat)?
+    b.see("t3.json cannot be used, so everything in it is ignored. iconPath has to be a text.", "#project-facts [role=alert]")?
+    b.look("project-file-wrong")?
+    b.proves("t3.t3json.invalid")
+
+    b.step("Take over the scripts of the file, one and then the rest")?
+    write_text(w, "code/boat/noe.json", """
+        {
+          // The same words as in t3.json.
+          "iconPath": "assets/sail.svg", "defaultThreadEnvMode": "local", "worktreeSubmodules": "top-level", "worktreeSparsePatternsPath": "sparse.txt",
+          "scripts": [
+            { "name": "Row", "command": "echo rowing" },
+            { "name": "Rig", "command": "echo rigged > rig.txt", "icon": "configure", "runOnWorktreeCreate": true, "async": false },
+            { "name": "Moor", "command": "echo moored", "stopOnSettle": true },
+          ],
+        }
+        """)?
+    nap(1_600)
+    b.open(boat)?
+    b.see("From noe.json", "#project-facts")?
+    for words in ["assets/sail.svg", "The folder of the project", "Only those of the project", "sparse.txt"] { b.see(words, "#project-facts .facts")? }
+    b.look("project-file")?
+    b.click_for("script.add", .Text("Added"))?
+    b.wait_for("two scripts to be left", "document.querySelectorAll('[data-c=\"script.add\"]').length === 2")?
+    b.click_for("script.add-all", .Gone("Add all"))?
+    b.open(boat.replace("/settings", "/actions"))?
+    for words in ["Row", "Rig", "Moor", "echo rigged > rig.txt", "Before the agent", "Ends when settled"] { b.see(words)? }
+    b.proves("t3.t3json.import-scripts")
+
+    b.step("Read the schema of the file")?
+    let schema = w.direct(by_cookie(w.cookie), .Get, "/web/project-file.json")?
+    if schema.status != 200 || !schema.text.contains("defaultThreadEnvMode") || !schema.text.contains("worktreeLayout") { fail Fault.Wrong("There is no schema: ${schema.status}") }
+    let v = std.json.Value.parse(schema.text) catch { e => fail Fault.Wrong("The schema is no JSON: $e") }
+    if v.get_view("properties") is .None { fail Fault.Wrong("The schema has no properties") }
+    b.open(boat)?
+    if b.words_of("new URL(document.querySelector('[data-c=\"file.schema\"]').href).pathname")? != "/web/project-file.json" { fail Fault.Wrong("The page does not lead to the schema") }
+    b.proves("t3.t3json.json-schema")
+}
+
+priv fn px_lists(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    let order = "[...document.querySelectorAll('#side [data-c=\"side.project\"] .name')].map(e => e.textContent.trim()).join(' ')"
+    let list = "[...document.querySelectorAll('[data-c=\"project.open\"] b')].map(e => e.textContent.trim()).join(' ')"
+    b.step("Pin a project")?
+    b.open("${w.origin}/settings/projects")?
+    b.pick("projects.pin", "Shop", .Any)?
+    b.wait_for("the pinned one on top", "$order.split(' ')[0] === 'Shop'")?
+    b.pick("projects.pin", "Shop", .Any)?
+    b.pick("projects.pin", "Boat", .Any)?
+    b.wait_for("the other one on top", "$order.split(' ')[0] === 'Boat'")?
+    b.open("${w.origin}/p")?
+    b.wait_for("the list in the same order", "$list === $order")?
+    b.look("project-list")?
+    b.press("Control+k")?
+    b.fill("palette.search", "@")?
+    b.wait_for("the pinned one first in the palette", "document.querySelector('#matches [data-c=\"palette.project\"] .name')?.textContent === 'Boat'")?
+    b.fill("palette.search", "code/shop")?
+    b.wait_for("a project by its path", "document.querySelector('#matches [data-c=\"palette.project\"] .name')?.textContent === 'Shop'")?
+    b.fill("palette.search", "new thread in shop")?
+    b.pick("palette.new-in", "New thread in Shop", .Page("/p/pr_"))?
+    b.see("Shop", ".bar")?
+    b.proves("t3.projects.search-palette")
+    b.proves("t3.projects.list")
+
+    b.step("Delete a project, and keep its folder")?
+    let _ = px_sh(w, "mkdir -p code/gone && echo here > code/gone/file.txt")?
+    px_browse(mut b, w, "${w.folder}/code/gone")?
+    b.fill("folder.name", "Gone")?
+    b.click_for("folder.save", .Page("/p/pr_"))?
+    b.click_for("project.settings", .Page("/settings"))?
+    b.click_and_answer("about.delete", true, .Page("/p"))?
+    b.gone("Gone", "side.project")?
+    let _ = px_sh(w, "test -f code/gone/file.txt")?
+}
+
+/// New projects from a name, and repositories for folders without one.
+priv fn px_new(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    b.step("Make a project from a name")?
+    b.open("${w.origin}/p?add=new")?
+    b.look("project-new")?
+    b.fill("newproject.name", "Água Viva!")?
+    b.click_for("newproject.save", .Page("/p/pr_"))?
+    b.see("Água Viva!", ".bar")?
+    let made = px_sh(w, "find workers -type d -path '*projects/agua-viva' | head -1")?
+    let _ = px_sh(w, "cd $made && test -f README.md && grep -q '<svg' icon.svg && test \"$$(git log --format=%s)\" = 'Start Água Viva!' && test -z \"$$(git status --porcelain)\"")?
+    b.wait_for("its own icon", "document.querySelector('#side img.picon[data-file=\"icon.svg\"]')")?
+    b.open("${w.origin}/p?add=new")?
+    b.fill("newproject.name", "agua viva")?
+    b.click_for("newproject.save", .Page("/p/pr_"))?
+    let _ = px_sh(w, "test -d $made-2/.git")?
+
+    b.step("Make a repository in a folder without one")?
+    let _ = px_sh(w, "mkdir -p code/bare-folder")?
+    px_browse(mut b, w, "${w.folder}/code/bare-folder")?
+    b.click_for("folder.save", .Page("/p/pr_"))?
+    b.click_for("project.settings", .Page("/settings"))?
+    b.click_for("project.init", .Gone("Initialize Git"))?
+    let _ = px_sh(w, "test -d code/bare-folder/.git")?
+}
+
+// --- Several repositories in one thread ---
+
+/// Waits until a command of the shell succeeds, for what a server does on the disk.
+pub fn px_until(b: Browser, w: World, what: str, check: str) needs { Drive } fails { Fault } {
+    let limit = ticks() + b.patience_ms
+    loop {
+        if px_sh(w, "if $check; then echo yes; fi")? == "yes" { return }
+        if ticks() > limit { fail Fault.Wrong("$what did not happen on the disk") }
+        nap(200)
+    }
+}
+
+/// Starts a thread in the open project and waits for its answer. Returns the id.
+priv fn px_ask(mut b: Browser, model: str) -> str needs { Drive } fails { Fault } {
+    b.choose("composer.model", model)?
+    b.fill("composer.text", "Reply only with the word ready. Do not use tools.")?
+    b.click_for("composer.send", .Page("/t/th_"))?
+    let usual = b.patience_ms
+    b.patience_ms = 90_000
+    b.wait_for("the model to finish", "document.querySelector('article.it') && !document.querySelector('[data-c=\"thread.stop\"]')")?
+    b.patience_ms = usual
+    b.where()?.split("/t/")[1].split("?")[0].clone()
+}
+
+priv fn px_many(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    let code = "${w.folder}/code"
+    b.step("Choose the repositories of a new thread")?
+    let _ = px_sh(w, """
+        for i in 1 2 3 4 5 6 7 8 9; do mkdir -p code/many/r$$i; git init -q -b main code/many/r$$i; git -C code/many/r$$i commit -q --allow-empty -m One; done
+        mkdir -p code/many/unborn; git init -q -b main code/many/unborn
+        echo side > code/shop/api-side/SIDE.md; git -C code/shop/api-side add -A; git -C code/shop/api-side commit -qm Side
+        git init -q --bare code/api.git; git -C code/shop/api remote add origin "$$PWD/code/api.git"
+        """)?
+    px_browse(mut b, w, "$code/many")?
+    b.click_for("folder.save", .Page("/p/pr_"))?
+    b.click_for("project.settings", .Page("/settings"))?
+    b.wait_for("nine repositories and one without a commit", "document.querySelectorAll('#project-facts .repo-row').length === 11")?
+    b.see("No commits yet", "#project-facts")?
+    b.click_for("project.back", .Page("/p/pr_"))?
+    b.see("No other repository", "composer.repositories")?
+    px_settings(mut b, w, "Shop")?
+    b.choose("setting.project-place", "A new worktree")?
+    b.wait_for("the choice to be saved", "document.querySelector('[data-setting=\"project.place\"] select').value === 'tree'")?
+    b.click_for("project.back", .Page("/p/pr_"))?
+    let shop = b.where()?
+    if b.value("composer.place")? != "tree" { fail Fault.Wrong("The choice of the project is not the one of a new thread") }
+    b.see("All 3 repositories", "composer.repositories")?
+    b.click_for("composer.repositories", .Text("Repositories of the thread"))?
+    b.look("project-repositories")?
+    b.click_for("composer.no-repositories", .Text("No other repository"))?
+    b.click_for("composer.all-repositories", .Text("All 3 repositories"))?
+    b.fill("composer.find-repository", "zo")?
+    b.wait_for("only the one that fits", "[...document.querySelectorAll('.repo-checks label')].filter(e => !e.hidden).map(e => e.textContent).join() === 'zoo'")?
+    b.click("composer.repository")?
+    b.see("2 of 3 repositories", "composer.repositories")?
+    b.click_for("composer-repos.close", .Gone("Repositories of the thread"))?
+    b.fill("composer.branch", "side")?
+
+    b.step("A thread gets a worktree of each repository in the same layout")?
+    let model = "claude/${w.model(.Claude)?}"
+    let thread = px_ask(mut b, model)?
+    let tree = px_sh(w, "ls -d workers/data/suites/*/$thread")?
+    let _ = px_sh(w, """
+        cd $tree
+        test -f api/.git; test -f packages/ui/.git; test ! -e zoo; test ! -e vendor; test -L NOTES.md
+        test "$$(git -C api branch --show-current)" = "noe/$thread"
+        test "$$(git -C packages/ui branch --show-current)" = "noe/$thread"
+        # Only one of them has the branch side, and the other one starts from its own main branch.
+        test -f api/SIDE.md; test ! -e packages/ui/SIDE.md
+        echo more >> NOTES.md
+        grep -q more ${w.folder}/code/shop/NOTES.md
+        test "$$(git -C ${w.folder}/code/shop/api branch --show-current)" = main
+        """)?
+    b.proves("t3.multi-repo.worktree-folder")
+    b.proves("t3.multi-repo.choose-repos")
+
+    b.step("Commit and push one repository of a thread")?
+    let _ = px_sh(w, "echo change >> $tree/api/README.md; echo new > $tree/packages/ui/button.css")?
+    open_panel(mut b, "changes")?
+    b.see("2 repositories changed", "#suite")?
+    b.pick("suite.open", "api", .Text("noe/$thread"))?
+    b.see("1 file +1 −0", "#suite [data-repo=\"api\"]")?
+    b.look("thread-repositories")?
+    b.pick("suite.diff", "Changes", .Page("repo=api"))?
+    b.see("README.md", "#panel")?
+    b.pick("suite.open", "api", .Any)?
+    b.fill("suite.message", "Change the interface")?
+    b.click_for("suite.commit", .Text("↑1"))?
+    b.pick("suite.open", "api", .Any)?
+    b.click_for("suite.push", .Sends("/push/"))?
+    px_until(b, w, "The push", "test \"$$(git -C code/api.git log -1 --format=%s noe/$thread 2>/dev/null)\" = 'Change the interface'")?
+    let _ = px_sh(w, "test -z \"$$(git -C $tree/packages/ui log --format=%s main..HEAD)\"")?
+
+    b.step("Add a repository to a thread that works, and take it out")?
+    b.click_for("suite.others", .Text("Other repositories"))?
+    b.look("thread-other-repositories")?
+    b.pick("suite.join", "zoo", .Any)?
+    px_until(b, w, "The new worktree", "test -f $tree/zoo/.git && test \"$$(git -C $tree/zoo branch --show-current)\" = noe/$thread")?
+    b.wait_for("the repository to be in the thread", "[...document.querySelectorAll('[data-c=\"suite.part\"]')].some(e => e.title.includes('zoo'))")?
+    if !b.sees("Other repositories", "#suite-others")? { b.click_for("suite.others", .Text("Other repositories"))? }
+    b.pick("suite.part", "zoo", .Any)?
+    px_until(b, w, "Taking it out", "test ! -e $tree/zoo && test -d code/shop/zoo/.git")?
+    b.proves("t3.multi-repo.add-later")
+
+    b.step("Treat a submodule as a repository of its own")?
+    let _ = px_sh(w, """
+        git init -q -b main code/mast; echo mast > code/mast/mast.txt; git -C code/mast add -A; git -C code/mast commit -qm Mast
+        git init -q -b main code/ship; git -C code/ship -c protocol.file.allow=always submodule --quiet add "$$PWD/code/mast" mast; git -C code/ship commit -qm Ship
+        """)?
+    px_browse(mut b, w, "$code/ship")?
+    b.click_for("folder.save", .Page("/p/pr_"))?
+    b.choose("composer.place", "New worktree")?
+    let ship = px_ask(mut b, model)?
+    let deck = px_sh(w, "ls -d workers/data/suites/*/$ship")?
+    let _ = px_sh(w, "test -f $deck/mast/mast.txt && git -C $deck/mast checkout -q -b taller && echo taller >> $deck/mast/mast.txt")?
+    open_panel(mut b, "changes")?
+    b.pick("suite.open", "mast", .Text("A submodule."))?
+    b.pick("suite.diff", "Changes", .Page("repo=mast"))?
+    b.see("mast.txt", "#panel")?
+    b.pick("suite.open", "mast", .Any)?
+    b.fill("suite.message", "A taller mast")?
+    b.click_for("suite.commit", .Text("Done."))?
+    b.wait_for("the new commit in the submodule, and the new pin in the repository around it", "document.querySelector('#suite [data-repo=mast] summary')?.textContent.includes('↑1') && document.querySelector('#suite [data-repo=\"\"] summary')?.textContent.includes('1 file')")?
+    b.proves("t3.multi-repo.submodule-repos")
+    b.open(shop)?
+    px_layout(mut b, w, model, shop)?
+}
+
+priv fn px_layout(mut b: Browser, w: World, model: str, shop: str) needs { Drive } fails { Fault } {
+    b.step("Approve the commands that lay out folders")?
+    let create = "env | grep '^T3_' | sort > layout.env; echo \"$$T3_WORKTREE_REPOSITORIES\" | while read r; do git -C \"$$r\" worktree add -q -b \"$$T3_WORKTREE_BRANCH\" \"$$T3_WORKTREE_ROOT/$${r#$$T3_PROJECT_ROOT/}\"; done; touch \"$$T3_WORKTREE_ROOT/made-by-command\""
+    let remove = "ls \"$$T3_WORKTREE_ROOT\" > removed.txt"
+    write_text(w, "code/shop/t3.json", "{ \"ignoreRepositories\": [\"vendor\"], \"worktreeLayout\": { \"create\": ${std.json.encode(create)}, \"remove\": ${std.json.encode(remove)} } }")?
+    b.open("$shop/settings")?
+    b.see("Approve how folders are laid out", ".layout-card")?
+    b.see(create, ".layout-text")?
+    b.open(shop)?
+    b.choose("composer.model", model)?
+    b.fill("composer.text", "Reply only with the word ready. Do not use tools.")?
+    b.click_for("composer.send", .Page("/t/th_"))?
+    b.see("nobody has approved it as it is now", "#turns")?
+    let refused = b.where()?.split("/t/")[1].clone()
+    let _ = px_sh(w, "test ! -e code/shop/layout.env; test -z \"$$(ls -d workers/data/suites/*/$refused 2>/dev/null)\"")?
+    // A token of a program never can.
+    b.open("$shop/settings")?
+    b.look("project-layout")?
+    b.click_for("layout.save", .Text("Take the approval back"))?
+    b.open(shop)?
+    let thread = px_ask(mut b, model)?
+    let tree = px_sh(w, "ls -d workers/data/suites/*/$thread")?
+    let _ = px_sh(w, """
+        test -f $tree/made-by-command; test -f $tree/api/.git; test -f $tree/zoo/.git
+        for v in "T3_PROJECT_ROOT=${w.folder}/code/shop" "T3_WORKTREE_ROOT=${w.folder}/$tree" "T3_WORKTREE_PROJECT_PATH=${w.folder}/$tree" "T3_WORKTREE_BRANCH=noe/$thread" T3_WORKTREE_BASE= "T3_WORKTREE_REPOSITORIES=${w.folder}/code/shop/api"; do grep -qxF "$$v" code/shop/layout.env; done
+        """)?
+    b.step("Run the command that removes the folder")?
+    b.wait_for("the row of the thread", "document.querySelector('#side [aria-current=page][data-c=\"side.thread\"]')")?
+    b.right_click("side.thread", b.words_of("document.querySelector('#side [aria-current=page][data-c=\"side.thread\"]').innerText.trim().split('\\n')[0]")?)?
+    b.click_for("thread.delete", .Text("Delete the worktree too?"))?
+    b.click("delete.tree")?
+    b.click_for("delete.save", .Page("/"))?
+    px_until(b, w, "The command before the folder goes", "grep -q made-by-command code/shop/removed.txt 2>/dev/null && test ! -e $tree")?
+    b.proves("t3.multi-repo.layout-remove")
+
+    b.step("Roll back what a failed command made, and ask again after a change")?
+    let broken = "git -C api worktree add -q -b \"$$T3_WORKTREE_BRANCH\" \"$$T3_WORKTREE_ROOT/api\"; echo no more room; exit 3"
+    write_text(w, "code/shop/t3.json", "{ \"ignoreRepositories\": [\"vendor\"], \"worktreeLayout\": { \"create\": ${std.json.encode(broken)} } }")?
+    nap(1_600)
+    b.open("$shop/settings")?
+    b.see("Approve how folders are laid out", ".layout-card")?
+    b.click_for("layout.save", .Text("Take the approval back"))?
+    b.open(shop)?
+    b.choose("composer.model", model)?
+    b.fill("composer.text", "Reply only with the word ready. Do not use tools.")?
+    b.click_for("composer.send", .Page("/t/th_"))?
+    b.see("no more room", "#turns")?
+    let failed = b.where()?.split("/t/")[1].clone()
+    let _ = px_sh(w, "test -z \"$$(ls -d workers/data/suites/*/$failed 2>/dev/null)\"; ! git -C code/shop/api worktree list | grep -q $failed")?
+    b.proves("t3.multi-repo.layout-create")
+    b.open("$shop/settings")?
+    b.click_for("layout.revoke", .Text("Approve how folders are laid out"))?
+    b.proves("t3.multi-repo.layout-approval")
+    write_text(w, "code/shop/t3.json", "{ \"ignoreRepositories\": [\"vendor\"] }")?
+}
+
+// --- What a project says about its work ---
+
+priv fn px_work(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    let model = "claude/${w.model(.Claude)?}"
+    b.step("Look for new commits, and move the main branch forward")?
+    let _ = px_sh(w, """
+        git init -q --bare -b main code/tide.git
+        git init -q -b main code/tide; cd code/tide; echo low > tide.txt; git add -A; git commit -qm Low
+        git remote add origin "$$PWD/../tide.git"; git push -q -u origin main; git remote set-head origin main
+        git clone -q ../tide.git ../tide-other
+        """)?
+    px_browse(mut b, w, "${w.folder}/code/tide")?
+    b.click_for("folder.save", .Page("/p/pr_"))?
+    let tide = b.where()?
+    b.click_for("project.settings", .Page("/settings"))?
+    b.see("Looked for new commits", "#project-facts")?
+    let _ = px_sh(w, "cd code/tide-other; echo high > tide.txt; git commit -qam High; git push -q")?
+    let usual = b.patience_ms
+    b.patience_ms = 75_000
+    // Without a choice a server asks by itself after half a minute, and nothing moves.
+    px_until(b, w, "Fetching by itself", "test \"$$(git -C code/tide log -1 --format=%s origin/main)\" = High")?
+    let _ = px_sh(w, "test \"$$(git -C code/tide log -1 --format=%s)\" = Low")?
+    b.patience_ms = usual
+    b.choose("setting.project-pull", "Yes")?
+    b.see("Moved forward: .", "#project-facts")?
+    let _ = px_sh(w, "test \"$$(cat code/tide/tide.txt)\" = high")?
+    for (name, make, why) in [("an own commit", "git commit -q --allow-empty -m Mine", "It has commits of its own."), ("a new file", "git reset -q --hard HEAD~1; echo x > new.txt", "It has changes or new files."), ("another branch", "rm new.txt; git switch -qc side", "It is not on its main branch.")] {
+        let _ = px_sh(w, "cd code/tide-other; echo $name > tide.txt; git commit -qam 'Next'; git push -q; cd ../tide; $make")?
+        b.choose("setting.project-pull", "No")?
+        b.wait_for("the choice to be saved", "document.querySelector('[data-setting=\"project.pull\"] select').value === 'off'")?
+        b.choose("setting.project-pull", "Yes")?
+        b.see(why, "#project-facts")?
+    }
+    b.proves("t3.project-settings.auto-pull")
+
+    b.step("Give a project its own model, and switch a provider off")?
+    b.open("$tide/settings")?
+    b.choose("pwork.model", model)?
+    b.choose("pwork.spare", model)?
+    b.click_for("pwork.save", .Text("Settings saved."))?
+    b.look("project-work")?
+    b.choose("setting.permission-mode", "Accept edits")?
+    b.wait_for("the choice to be saved", "document.querySelector('[data-setting=\"permission.mode\"] select').value === 'edits'")?
+    b.choose("project.provider", "Off")?
+    b.see("is off in tide")?
+    b.wait_for("Claude to be off here", "document.querySelector('[data-provider=\"Claude\"] select, [data-provider=\"claude\"] select').value === 'off'")?
+    b.open(tide)?
+    b.fill("composer.text", "Reply only with the word ready. Do not use tools.")?
+    b.click_for("composer.send", .Page("/t/th_"))?
+    b.see("is switched off for this project", "#turns")?
+    b.open("$tide/settings")?
+    b.choose("project.provider", "On")?
+    b.see("is on in tide")?
+    b.wait_for("Claude to be on here", "document.querySelector('[data-provider=\"Claude\"] select, [data-provider=\"claude\"] select').value === 'on'")?
+    b.open(tide)?
+    // Nobody chooses a model or a permission here, so both come from the project.
+    b.fill("composer.text", "Reply only with the word ready. Do not use tools.")?
+    b.click_for("composer.send", .Page("/t/th_"))?
+    b.patience_ms = 90_000
+    b.wait_for("the model to finish", "document.querySelector('article.it') && !document.querySelector('[data-c=\"thread.stop\"]')")?
+    b.patience_ms = usual
+    if b.value("composer.model")? != model { fail Fault.Wrong("The thread did not get the model of its project") }
+    if b.value("composer.mode")? != "edits" { fail Fault.Wrong("The thread did not get the permission of its project") }
+    b.proves("t3.project-settings.default-permissions")
 }

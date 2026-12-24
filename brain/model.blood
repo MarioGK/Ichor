@@ -95,6 +95,11 @@ pub struct Project {
     pub base: str = "main",
     /// Command that prepares a new worktree.
     pub setup: str = "",
+    /// A folder of the server `host` that a person added, instead of an address, and folders from elsewhere that belong
+    /// to it. See `project_folders.blood`.
+    pub folder: str = "",
+    pub host: str = "",
+    pub more: Vec<str> = [],
     pub archived: bool = false,
     pub created: u64 = 0,
 }

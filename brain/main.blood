@@ -134,6 +134,7 @@ priv fn run() needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Clock, std
         loaded.ports_at = config.ports.clone()
         if !config.owner.contains("@") { std.sys.Stdio.eprintln("NOE_OWNER is not an email address, so this Noe has no owner") }
         loaded.check_owner(config.owner)
+        loaded.lucide = read_lucide(std.sys.Fs.read_text("${config.web}/lucide.txt") ?? "")
         loaded.zones = load_zones(setting("NOE_ZONEINFO", ""))
         loaded.open_vault(config.age_key)
         loaded.vault_ready = !config.age_key.is_empty() && (std.sys.Fs.exists(config.age_key) ?? false)

@@ -1,0 +1,240 @@
+/// Tools for models about projects: list, read, create, change and delete. What only a person may do, such as approving the
+/// layout commands of a project, is not here.
+namespace brain
+
+@derive(std.Json, kit.Args)
+@kit.Args(tool: "project_list", about: "Lists projects with their id, name and folder or address. Up to 100 at once.")
+pub struct ProjectList {
+    @kit.Args(about: "Optional part of a name, folder or address") pub search: str = "",
+    @kit.Args(about: "How many to leave out, for the next page") pub skip: u64 = 0,
+    @kit.Args(about: "Also those that are archived") pub archived: bool = false,
+}
+
+@derive(std.Json, kit.Args)
+@kit.Args(tool: "project_read", about: "Reads one project: where it is, its repositories, its actions, the file with settings in its repository, and every setting with the place that its value comes from.")
+pub struct ProjectRead { @kit.Args(about: "The id, or the exact name", required: true) pub project: str = "" }
+
+@derive(std.Json, kit.Args)
+@kit.Args(tool: "project_create", about: "Creates a project: from a folder that exists on a server, from a Git address, or a new repository from nothing but a title. Give a folder or an address, or only the title.")
+pub struct ProjectCreate {
+    @kit.Args(about: "The name of the project", required: true) pub title: str = "",
+    @kit.Args(about: "A whole path on the server, such as ~/projects/app") pub folder: str = "",
+    @kit.Args(about: "An address that Git can clone") pub address: str = "",
+    @kit.Args(about: "The name of the server. Empty is the one of this conversation") pub server: str = "",
+}
+
+@derive(std.Json, kit.Args)
+@kit.Args(tool: "project_update", about: "Changes a project. Fields that you leave out stay as they are. project_read names the settings and their values.")
+pub struct ProjectUpdate {
+    @kit.Args(about: "The id, or the exact name", required: true) pub project: str = "",
+    @kit.Args(about: "Another name") pub name: str = "",
+    @kit.Args(about: "Settings as name=value, such as project.pull=on. An empty value takes the choice back") pub settings: Vec<str> = [],
+    @kit.Args(about: "The icon: lucide:rocket:teal, emoji:🚀, letters:RB:blue, file:assets/logo.svg, or auto") pub icon: str = "",
+    @kit.Args(about: "Actions as a JSON list like scripts in noe.json. They are added, or replace the one with the same name") pub scripts: str = "",
+    @kit.Args(about: "on or off: first in every list") pub pin: str = "",
+    @kit.Args(about: "on or off: out of the lists, with everything kept") pub archive: str = "",
+}
+
+@derive(std.Json, kit.Args)
+@kit.Args(tool: "project_delete", about: "Deletes a project from Noe. The folder or repository stays. With threads it is refused unless force is true, and then they are deleted too. Only do this when the person asked for it.")
+pub struct ProjectDelete {
+    @kit.Args(about: "The id, or the exact name", required: true) pub project: str = "",
+    @kit.Args(about: "Also delete its threads") pub force: bool = false,
+}
+
+pub fn project_tools() -> Vec<str> { [ProjectList.entry(), ProjectRead.entry(), ProjectCreate.entry(), ProjectUpdate.entry(), ProjectDelete.entry()] }
+
+/// The projects that the caller may see: a bot has a list of its own.
+priv fn World.projects_for(w: World, by: Caller) -> Vec<Project> {
+    let bot = w.bots.rows.get_cloned(by.thread.bot)
+    let out: Vec<Project> = []
+    for p in w.projects.rows.values() {
+        if p.workspace != by.thread.workspace { continue }
+        if bot is .Some(b) { if !may_use(b, p) { continue } }
+        out.push(p.clone())
+    }
+    out
+}
+
+priv fn World.project_for_model(w: World, by: Caller, name: str) -> Result<Project, str> {
+    let found: Vec<Project> = []
+    for p in w.projects_for(by) { if p.id == name.trim() { return .Ok(p.clone()) }; if std.text.lower(p.name) == std.text.lower(name.trim()) { found.push(p.clone()) } }
+    if found.len() == 1 { return .Ok(found[0].clone()) }
+    .Err(if found.is_empty() { "There is no project $name here. project_list shows them." } else { "Several projects have this name. Use the id." })
+}
+
+pub fn World.project_where(w: World, p: Project) -> str { if p.folder.is_empty() { p.url.clone() } else { "${w.server_name(p.host)}:${p.folder}" } }
+
+pub fn World.project_call(mut w: World, by: Caller, name: str, args: str) -> Option<wire.Called> needs { Change } {
+    let done: Result<str, str> = match name {
+        "project_list" => match read_args<ProjectList>(args) { .Ok(a) => w.list_for_model(by, a), .Err(e) => .Err(e.clone()) }
+        "project_read" => match read_args<ProjectRead>(args) { .Ok(a) => w.read_for_model(by, a), .Err(e) => .Err(e.clone()) }
+        "project_update" => match read_args<ProjectUpdate>(args) { .Ok(a) => w.update_for_model(by, a), .Err(e) => .Err(e.clone()) }
+        "project_delete" => match read_args<ProjectDelete>(args) { .Ok(a) => w.delete_for_model(by, a), .Err(e) => .Err(e.clone()) }
+        "project_create" => match read_args<ProjectCreate>(args) { .Ok(a) => return .Some(w.create_for_model(by, a)), .Err(e) => .Err(e.clone()) }
+        _ => return .None
+    }
+    .Some(match done { .Ok(text) => wire.Called { text: text.clone() }, .Err(text) => wire.Called { text: text.clone(), failed: true } })
+}
+
+priv fn World.list_for_model(w: World, by: Caller, a: ProjectList) -> Result<str, str> {
+    let want = std.text.lower(a.search.trim())
+    let all: Vec<str> = []
+    for p in w.projects_for(by) {
+        if p.archived && !a.archived { continue }
+        let line = "${p.id}  ${p.name}  ${w.project_where(p)}${if p.archived { "  (archived)" } else { "" }}"
+        if want.is_empty() || std.text.lower(line).contains(want) { all.push(line) }
+    }
+    if all.is_empty() { return .Ok("No project fits.") }
+    let from = std.num.min(a.skip, all.len())
+    let to = std.num.min(from + 100, all.len())
+    let out = std.text.join(all.slice(from, to), "\n")
+    if to < all.len() { out.push("\n${all.len() - to} more. Go on with skip $to.") }
+    .Ok(out)
+}
+
+priv fn World.read_for_model(w: World, by: Caller, a: ProjectRead) -> Result<str, str> {
+    let p = w.project_for_model(by, a.project)?
+    let f = w.facts_of(p.id)
+    let file = w.project_file(p.id)
+    let s = "${p.name} (${p.id})\nPlace: ${w.project_where(p)}\nBase branch: ${if p.base.is_empty() { "none" } else { p.base.clone() }}\nIcon: ${w.icon_words(p)}\nPinned: ${if w.pref(.Project(p.id.clone()), "side.pinned") == "on" { "yes" } else { "no" }}\nArchived: ${if p.archived { "yes" } else { "no" }}"
+    s.push("\n\nRepositories:")
+    for r in f.repos { s.push("\n- ${if r.path.is_empty() { "." } else { r.path.clone() }}  ${r.state}  ${r.branch}  ${r.remote}") }
+    s.push("\n\nFile with settings: ${if file.name.is_empty() { "none" } else if file.wrong.is_empty() { file.name.clone() } else { "${file.name}, ignored: ${file.wrong}" }}")
+    s.push("\n\nActions:")
+    for x in w.actions_for(p.id) { s.push("\n- ${x.name}: ${x.command}") }
+    s.push("\n\nSettings:")
+    for l in layered() {
+        let v = w.layer_value(p.id, p.host, p.workspace, l.name, l.usual)
+        let options = l.options.map { o => o.0.clone() }
+        s.push("\n- ${l.name} = ${if v.value.is_empty() { "usual" } else { v.value.clone() }}  (from ${match v.layer { "project" => "the project", "host" => "the server", "workspace" => "the workspace", "file" => "the file", _ => "Noe" }}; ${l.label}: ${std.text.join(options, ", ")})")
+    }
+    .Ok(s)
+}
+
+priv fn World.update_for_model(mut w: World, by: Caller, a: ProjectUpdate) -> Result<str, str> needs { Change } {
+    let p = w.project_for_model(by, a.project)?
+    let own: Whose = .Project(p.id.clone())
+    // Everything is checked before anything changes.
+    for x in [a.pin.clone(), a.archive.clone()] { if !x.is_empty() && x != "on" && x != "off" { return .Err("pin and archive are on or off.") } }
+    let chosen: Vec<(str, str)> = []
+    for s in a.settings {
+        let cut = s.find("=") catch { _ => return .Err("Write settings as name=value.") }
+        let (name, value) = (s[0..cut].trim().clone(), s[cut + 1..s.len()].trim().clone())
+        let all = layered().filter { l => l.name == name }
+        if all.is_empty() { return .Err("There is no setting $name. project_read names them.") }
+        // A model may not give its own kind more than a person did.
+        if name.starts_with("permission.") || name.starts_with("access.") { return .Err("Only a person can change $name.") }
+        if !value.is_empty() && !all[0].options.any({ o => o.0 == value }) { return .Err("$name cannot be $value.") }
+        chosen.push((name, value))
+    }
+    let scripts: Vec<FileScript> = []
+    if !a.scripts.trim().is_empty() {
+        let f = read_project_file("scripts", "{\"scripts\": ${a.scripts}}")
+        if !f.wrong.is_empty() { return .Err(f.wrong.clone()) }
+        scripts = f.scripts.clone()
+    }
+    let icon = a.icon.trim().clone()
+    if !icon.is_empty() && icon != "auto" { if w.good_icon(icon) is .None { return .Err("This is no icon. Use lucide:<name>:<color>, emoji:<emoji>, letters:<one or two>:<color> or file:<path>.") } }
+    let said: Vec<str> = []
+    if !a.name.trim().is_empty() { let to = short(one_line(a.name.trim()), 200); let _ = w.projects.edit(p.id, { mut x => x.name = to.clone() }); said.push("name") }
+    for c in chosen { w.set_pref(own, c.0, c.1); said.push(c.0.clone()) }
+    if !icon.is_empty() { w.set_pref(own, "icon", if icon == "auto" { "" } else { icon }); if icon.starts_with("file:") { w.ask_facts(p) }; said.push("icon") }
+    if !scripts.is_empty() { w.put_scripts(p, scripts); said.push("actions") }
+    if !a.pin.is_empty() { w.set_pref(own, "side.pinned", if a.pin == "on" { "on" } else { "" }); said.push("pin") }
+    if !a.archive.is_empty() { let on = a.archive == "on"; let _ = w.projects.edit(p.id, { mut x => x.archived = on }); said.push("archive") }
+    if said.is_empty() { return .Err("Name something to change.") }
+    w.touch("side")
+    w.touch("project:${p.id}")
+    .Ok("Changed ${std.text.join(said, ", ")} of ${p.name}.")
+}
+
+/// Whether a text is an icon as it is kept, see `project_icon.blood`.
+priv fn World.good_icon(w: World, icon: str) -> Option<str> {
+    let part = icon.split(":")
+    let color = part.len() == 3 && ICON_COLORS.split("|").contains(part[2])
+    let good = match part[0] { "lucide" => color && w.lucide.contains(part[1]), "letters" => color && !part[1].is_empty() && part[1].len() <= 8, "emoji" => part.len() == 2 && part[1].len() <= 32 && !part[1].is_empty(), "file" => icon.len() > 5 && icon.len() < 1024, _ => false }
+    if good { .Some(icon.clone()) } else { .None }
+}
+
+/// Adds actions to the own list of a project. One with the same name is replaced.
+pub fn World.put_scripts(mut w: World, p: Project, scripts: Vec<FileScript>) needs { Change } {
+    if !w.has_own_actions(p.id) {
+        for a in w.actions_for(p.id) { w.actions.put(Action { id: new_id("ac"), project: p.id.clone(), ..a.clone() }) }
+        w.set_pref(.Project(p.id.clone()), "actions.own", "1")
+    }
+    for s in scripts {
+        let have = w.actions_for(p.id)
+        let old = have.find_index({ a => a.name == s.name })
+        if old is .None && have.len() >= 50 { continue }
+        let page = if s.url.starts_with("http://") || s.url.starts_with("https://") { s.url.clone() } else { "" }
+        w.actions.put(Action {
+            id: match old { .Some(i) => have[i].id.clone(), .None => new_id("ac") }, workspace: p.workspace.clone(), project: p.id.clone(), name: short(s.name, 60), icon: s.icon.clone(), command: s.command.clone(),
+            open: s.open && !page.is_empty(), url: page, create: s.create, wait: s.wait, settle: s.settle, stop: s.stop, at: now(),
+        })
+    }
+}
+
+priv fn World.delete_for_model(mut w: World, by: Caller, a: ProjectDelete) -> Result<str, str> needs { Change } {
+    let p = w.project_for_model(by, a.project)?
+    if by.thread.project == p.id { return .Err("This conversation belongs to the project. A person can delete it in its settings.") }
+    let threads: Vec<str> = []
+    w.threads.rows.for_each({ id, t => if t.project == p.id { threads.push(id.clone()) } })
+    if !threads.is_empty() && !a.force { return .Err("${p.name} has ${threads.len()} ${if threads.len() == 1 { "thread" } else { "threads" }}. With force they are deleted too.") }
+    for id in threads { if w.threads.rows.get_cloned(id) is .Some(t) { let why = w.no_delete(t); if !why.is_empty() { return .Err(why) } } }
+    for id in threads { w.delete_thread(id, false) }
+    w.drop_project(p.id)
+    .Ok("Deleted ${p.name}. ${if p.folder.is_empty() { "Its repository" } else { "Its folder" }} is still there.")
+}
+
+/// What a call waits for while a server looks at a folder or makes one.
+@derive(std.Json)
+priv struct ProjectCall { call: str = "", turn: str = "", workspace: str = "", host: str = "", name: str = "" }
+
+priv fn World.create_for_model(mut w: World, by: Caller, a: ProjectCreate) -> wire.Called needs { Change } {
+    let name = short(one_line(a.title.trim()), 200)
+    if name.is_empty() { return wire.Called { text: "Write a title.", failed: true } }
+    if !a.folder.is_empty() && !a.address.is_empty() { return wire.Called { text: "Give a folder or an address, not both.", failed: true } }
+    if !a.address.is_empty() {
+        let address = a.address.trim()
+        if address.contains(" ") || project_has_login(address) { return wire.Called { text: "Leave spaces, names and passwords out of the address.", failed: true } }
+        let p = Project { id: new_id("pr"), workspace: by.thread.workspace.clone(), name: name.clone(), url: address.clone(), base: "", created: now() }
+        let id = p.id.clone()
+        w.projects.put(move p)
+        w.touch("side")
+        return wire.Called { text: "Created $name ($id)." }
+    }
+    let host = by.thread.host.clone()
+    if !a.server.trim().is_empty() {
+        host = ""
+        for h in w.hosts.rows.values() { if h.id == a.server.trim() || std.text.lower(h.name) == std.text.lower(a.server.trim()) { host = h.id.clone() } }
+    }
+    let good = match w.hosts.find(host) { .Some(h) => h.role == .Workers && h.machine.is_empty(), .None => false }
+    if !good { return wire.Called { text: "Name a server for work that belongs to the person.", failed: true } }
+    let call = w.open_call(by)
+    w.seen.insert("project-call:$call", Answer { text: std.json.encode(ProjectCall { call: call.clone(), turn: by.turn.clone(), workspace: by.thread.workspace.clone(), host: host.clone(), name: name.clone() }) })
+    w.look(host, .Packs, .Projects { work: if a.folder.trim().is_empty() { .Make { name, home: w.projects_home(host) } } else { .Browse { path: a.folder.trim() } } }, "project-called:$call")
+    if w.seen.get_view("project-called:$call") is .Some(x) { let why = x.error.clone(); let _ = w.connecting.open.remove(call); return wire.Called { text: why, failed: true } }
+    wire.Called { text: "", wait: call }
+}
+
+/// The server answered for a call.
+pub fn World.project_called(mut w: World, part: str, answer: Answer) needs { Change } {
+    if !part.starts_with("project-called:") { return }
+    let _ = w.seen.remove(part)
+    let .Some(kept) = w.seen.remove("project-call:${part[15..part.len()]}") else { return }
+    let c = std.json.decode<ProjectCall>(kept.text) ?? ProjectCall {}
+    let .Some(turn) = w.turns.rows.get_cloned(c.turn) else { return }
+    let .Some(t) = w.threads.rows.get_cloned(turn.thread) else { return }
+    if t.turn != c.turn || t.workspace != c.workspace || w.allowed_tools(Caller { thread: t, turn: c.turn.clone() }, [ProjectCreate.entry()]).is_empty() {
+        w.finish_pull_call(c.call, c.turn, false, "The turn no longer has access to create a project.")
+        return
+    }
+    let made = std.json.decode<wire.Made>(answer.text) ?? wire.Made {}
+    let b = if made.folder.path.is_empty() { std.json.decode<wire.Browsed>(answer.text) ?? wire.Browsed {} } else { made.folder.clone() }
+    if !answer.error.is_empty() || b.path.is_empty() { w.finish_pull_call(c.call, c.turn, false, if answer.error.is_empty() { "The server did not answer." } else { answer.error.clone() }); return }
+    match w.add_folder(c.workspace, c.host, b, c.name, []) {
+        .Ok(id) => w.finish_pull_call(c.call, c.turn, true, "Created ${c.name} ($id) in ${b.path} on ${w.server_name(c.host)}.${if made.wrong.is_empty() { "" } else { " Its first commit was not made: ${made.wrong}" }}")
+        .Err(why) => w.finish_pull_call(c.call, c.turn, false, why)
+    }
+}

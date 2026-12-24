@@ -25,6 +25,7 @@ pub fn snapshot_thread(place: wire.Place) -> str {
 
 /// The repositories of a folder by their path in it. The folder itself is the empty path.
 pub fn repos_in(f: Folder) -> Vec<str> needs { std.sys.Fs } {
+    if !f.repos.is_empty() { return f.repos.clone() }
     let out: Vec<str> = []
     if !f.base.is_empty() || has("${f.path}/.git") { out.push("") }
     snapshot_walk(f.path, "", 2, mut out)

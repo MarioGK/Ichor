@@ -41,6 +41,7 @@ pub fn World.tools_for(w: World, by: Caller) -> Vec<str> needs { std.sys.Clock }
     list.append_move(w.pull_tools(by))
     list.append_move(w.guide_tools(by))
     list.append_move(w.issue_tools(by))
+    list.append_move(project_tools())
     list.append_move(w.connection_tools(by))
     if !w.connections_for(by.thread).is_empty() { list.push(McpCatalog.entry()) }
     list.append_move(w.delegate_tools(by))
@@ -195,6 +196,7 @@ pub fn World.tool_call(mut w: World, token: str, req: http.Request, what: str) -
     if call.name.contains("__") { return http.Response.json(200, w.call_connection(by, call.name, w.mask(call.args))) }
     if w.pull_call(by, call.name, w.mask(call.args)) is .Some(done) { return http.Response.json(200, done) }
     if w.issue_call(by, call.name, w.mask(call.args)) is .Some(done) { return http.Response.json(200, done) }
+    if w.project_call(by, call.name, w.mask(call.args)) is .Some(done) { return http.Response.json(200, done) }
     w.tool_wait = ""
     let previous = std.mem.replace(mut w.tool_session, turn.tool_session.clone())
     let done = w.use_tool(by, call.name, w.mask(call.args))

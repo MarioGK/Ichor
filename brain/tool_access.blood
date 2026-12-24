@@ -50,6 +50,8 @@ pub fn World.allowed_tools(w: World, by: Caller, entries: Vec<str>) -> Vec<str> 
             _ => false
         }
         let right = match name {
+            "project_create" | "project_clone" | "project_update" | "project_delete" => "settings.write"
+            "project_read" | "project_list" => "files.read"
             "pull_request_create" | "pull_request_update" | "pull_request_merge" | "pull_request_review" | "pull_request_respond" | "ci_rerun" | "create_issue" | "comment_on_issue" | "set_issue_state" => source.clone()
             "device_list" | "device_open" | "device_close" | "device_screenshot" => "browser.use"
             "list_servers" | "list_tools_and_skills" | "read_server" | "list_rules" | "read_events" => "diagnostics.read"
@@ -66,6 +68,7 @@ pub fn World.allowed_tools(w: World, by: Caller, entries: Vec<str>) -> Vec<str> 
         }
         let admin = right == "settings.write" || right == "accounts.manage" || right == "servers.manage" || right == "access.write" || right == source || name == "run_routine" || name == "create_routine" || name == "change_routine" || name == "delete_routine" || name == "prepare_attachment"
         let enabled = match name {
+            "project_create" | "project_clone" | "project_update" | "project_delete" => rights.contains("git.write") && w.personal_tool(turn, by.thread)
             "ask_for_link" | "list_linked_noes" => w.policy.links_enabled()
             "manage_mcp_server" | "propose_mcp_server" => !w.policy.denies("mcpGateway")
             "pull_request_create" => rights.contains("git.write")

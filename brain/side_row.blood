@@ -51,7 +51,7 @@ pub fn World.row_item(w: World, mut h: http.HtmlBuf, item: str, t: Thread, s: St
             kit.elem(mut h, "span", [("class", "name"), ("translate", "no")], t.title)
             w.shell_mark(mut h, t.id)
         }
-        "projectIcon" => if w.projects.has(t.project) { kit.icon(mut h, kit.sign_of("Projects")) }
+        "projectIcon" => if w.projects.rows.get_cloned(t.project) is .Some(p) { w.draw_icon(mut h, p) }
         "projectName" => if w.projects.find(t.project) is .Some(p) { kit.elem(mut h, "small", [("translate", "no")], p.name) }
         "environment" => if w.hosts.find(t.host) is .Some(x) { kit.elem(mut h, "small", [("translate", "no")], x.name) }
         "branch" => if !t.branch.is_empty() { kit.elem(mut h, "small", [], t.branch) }
@@ -242,6 +242,7 @@ pub fn World.project_menu(w: World, q: Req) -> Option<http.SafeHtml> {
         kit.Choice { control: "project.new-thread", label: "New thread", sign: "plus/blue", act: .Go("/p/${p.id}") }
         kit.Choice { control: "project.pin", label: if pinned { "Unpin" } else { "Pin to the top" }, sign: "pin", act: .Post("/side/project/${p.id}/pin"), apart: true }
         kit.Choice { control: "project.fold", label: if w.is_folded(v, p.id) { "Show its threads" } else { "Fold" }, sign: if w.is_folded(v, p.id) { "down" } else { "right" }, act: .Post("/side/fold/${p.id}") }
+        kit.Choice { control: "project.settings-menu", label: "Settings", sign: "gear/slate", act: .Go("/p/${p.id}/settings") }
         kit.Choice { control: "project.only", label: "Show only this project", sign: "eye", act: .Here("noe.side.showProjects(['${p.id}'])") }
         kit.Choice { control: "project.settled", label: "Settled threads", sign: "check", act: .Go("/t?state=settled&project=${p.id}") }
     ]

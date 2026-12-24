@@ -392,6 +392,7 @@ pub fn access_rules() -> Vec<AccessRule> {
         rule("GET /b/*/settings", "threads.read")
         rule("GET /b/**", "files.read")
         rule("GET /image/*", "threads.read")
+        rule("GET /icon/*/*", "threads.read")
         rule("GET /page/*", "threads.read")
         rule("GET /raw/recovery/**", EVERYTHING)
         rule("GET /raw/**", "files.read")
@@ -478,7 +479,18 @@ pub fn access_rules() -> Vec<AccessRule> {
         rule("POST /b/*/undo/**", "files.write", "Undid a commit of a bot")
         rule("POST /b/*/say", "threads.write", "Wrote to a bot")
         rule("POST /b/**", "threads.write", "Changed a bot")
+        rule("POST /p/*/facts", "threads.read")
+        rule("POST /p/*/layout/approve", "terminals.use", "Approved the layout commands of a project")
+        rule("POST /p/*/layout/revoke", "terminals.use", "Took back the approval of layout commands")
+        rule("POST /suite/*/look", "threads.read")
+        rule("POST /suite/*/join/*", "git.write", "Added a repository to a thread")
+        rule("POST /suite/**", "git.write", "Changed a repository of a thread")
+        rule("POST /p/*/icon/find", "settings.write")
+        rule("POST /p/*/delete/*", "settings.write", "Deleted a project")
         rule("POST /p/**", "settings.write", "Changed a project")
+        rule("POST /projects/browse", "settings.write")
+        rule("POST /projects/**", "settings.write", "Added a project")
+        rule("POST /settings/projects/**", "settings.write", "Changed what counts for projects")
 
         // Settings.
         rule("POST /settings/secrets/save", "secrets.write", "Set a secret")
@@ -623,7 +635,7 @@ pub fn World.thread_at(w: World, path: Vec<str>) -> str {
     let id = path.get_cloned(1) ?? ""
     let next = path.get_cloned(2) ?? ""
     match path.get_cloned(0) ?? "" {
-        "t" | "changes" | "files" | "terminal" | "actions" | "ports" | "browser" | "attach" | "prs" | "rooms" => id
+        "t" | "suite" | "changes" | "files" | "terminal" | "actions" | "ports" | "browser" | "attach" | "prs" | "rooms" => id
         "api" => if id == "threads" { next } else { "" }
         "guest" => if id == "check" { next } else { id }
         "raw" | "put" | "shelf" => match id { "t" => next, "f" => match w.files.find(next) { .Some(f) => f.thread.clone(), .None => "" }, _ => "" }
@@ -672,6 +684,8 @@ priv fn topic_right(kind: str) -> str {
         "backups" => EVERYTHING
         "flows" | "flow-run" => "diagnostics.read"
         "mine" | "devices" | "look" | "keys" | "keylist" => OWN
+        "browse" => "settings.write"
+        "project" | "clone" => "threads.read"
         "sessions" => "access.read"
         "secrets" | "accounts" | "fleet" | "elastic" | "events" | "texts" | "connectionlist" | "skilllist" | "connection" | "skill" | "simulators" => "diagnostics.read"
         "bot-files" | "bot-history" | "bot-commit" | "bot-compare" => "files.read"
