@@ -226,9 +226,9 @@ priv fn answers_mission(mut b: Browser, model: str) needs { Drive } fails { Faul
     b.press("Escape")?
     b.wait_for("an answer has no such thing", "(document.querySelector('#turns .it [data-c=\"message.more\"]').click(), document.querySelector('[data-c=\"message.mission\"]').hidden)")?
     b.press("Escape")?
-    b.wait_for("the menu of the message again", "(e => { e.scrollIntoView({ block: 'center' }); return new Promise(r => setTimeout(() => { e.click(); r(true) }, 300)) })(document.querySelector('#turns .mine [data-c=\"message.more\"]'))")?
+    b.wait_for("the menu of the message again", "(m => m.matches(':popover-open') || (e => { e.scrollIntoView({ block: 'center' }); e.click(); return new Promise(r => setTimeout(() => r(false), 300)) })(document.querySelector('#turns .mine [data-c=\"message.more\"]')))(document.querySelector('#message-menu'))")?
     b.look("message-mission")?
-    b.wait_for("the menu once more, after the size of the window changed", "(e => { e.scrollIntoView({ block: 'center' }); return new Promise(r => setTimeout(() => { e.click(); r(true) }, 300)) })(document.querySelector('#turns .mine [data-c=\"message.more\"]'))")?
+    b.wait_for("the menu once more, after the size of the window changed", "(m => m.matches(':popover-open') || (e => { e.scrollIntoView({ block: 'center' }); e.click(); return new Promise(r => setTimeout(() => r(false), 300)) })(document.querySelector('#turns .mine [data-c=\"message.more\"]')))(document.querySelector('#message-menu'))")?
     b.click_for("message.mission", .Page("/m/mi_"))?
     for task in ["Boil the water", "Warm the pot", "Pour the tea"] { b.see(task, "#main")? }
     b.wait_for("no model made this plan", "!document.querySelector('#main').innerText.includes('4 tasks')")?

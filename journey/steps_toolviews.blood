@@ -110,6 +110,7 @@ priv fn toolviews_thoughts(mut b: Browser, w: World) needs { Drive } fails { Fau
         let _ = render_ask(mut b, model, task)?
         render_wait_end(mut b)?
     }
+    if b.read("String(window.thinking.length)")? == "0" { fail Fault.Missing("The model of Antigravity did not say what it thought in ${tasks.len()} turns.") }
     b.wait_for("a thought was there while it was written", "window.thinking.some(t => /^Thinking .{12,}/.test(t))")?
     b.wait_for("no open thought is left", "!document.querySelector('#turns .it.live') && !/Thinking/.test(document.querySelector('#turns').innerText)")?
     open_work(mut b)?
