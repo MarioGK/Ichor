@@ -139,12 +139,17 @@ pub fn World.draw_connections(w: World, workspace: str) -> http.SafeHtml needs {
             if !first { kit.button(mut h, "connections.switch", if c.off { "Switch on" } else { "Switch off" }, "", .Plain, .Post("/settings/tools/${c.id}/switch")) }
             kit.end(mut h)
             kit.say(mut h, "muted small mono wraps", connection_place_text(c))
+            if !first && !c.off && !w.connecting.busy.contains(c.id) && !c.error.is_empty() {
+                kit.say(mut h, "wrong wraps", c.error)
+                w.mcp_server_state(mut h, c)
+            }
             if first { kit.say(mut h, "", "${w.name_from(c.proposed)}: ${c.why}") }
             kit.say(mut h, "muted small", "${w.mcp_scope_text(c)} · ${w.reach_text(c.wide, c.rules)}")
             kit.end(mut h)
         }
     }
     if !any { kit.empty(mut h, "No MCP servers yet", "Add one here, or let a bot propose one.") }
+    else { kit.button(mut h, "connections.check", "Check again", "play", .Ghost, .Post("/settings/tools/check")) }
     w.mcp_inventory(mut h, workspace, false)
     kit.end(mut h)
     h.finish()

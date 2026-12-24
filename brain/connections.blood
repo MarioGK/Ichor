@@ -742,6 +742,12 @@ pub fn World.connections_act(mut w: World, q: Req) -> Reply needs { Change } {
     let id = q.at(2)
     if id == "discover" { return w.mcp_discover(q) }
     if id == "hide" { return w.mcp_hide(q) }
+    if id == "check" {
+        let ids: Vec<str> = []
+        for c in w.connections.rows.values() { if c.workspace == q.workspace && c.proposed.is_empty() && !c.off { ids.push(c.id.clone()) } }
+        for key in ids { w.test_connection(key) }
+        return .Done
+    }
     if id == "add" || id == "paste" {
         let form = if id == "add" { "connection-add" } else { "connection-paste" }
         let (drafts, vault) = match sent_drafts(q) { .Ok(d) => d.clone(), .Err(why) => return .Wrong { form, message: why } }

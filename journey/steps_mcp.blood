@@ -353,7 +353,7 @@ priv fn mcp_crash(mut b: Browser, mut w: World) needs { Drive } fails { Fault } 
     b.patience_ms = 90_000
     b.open(w.origin)?
     b.choose("composer.model", mcp_live_model(w)?)?
-    b.fill("composer.text", "Call Noe run_command once with the command 'echo lime >> count.txt; sleep 30' and no other arguments. If your turn is interrupted, do not repeat the action; report its result as UNKNOWN if Noe says the result is unknown. Otherwise reply DONE.")?
+    b.fill("composer.text", "Call Noe run_command once with the command 'echo lime >> count.txt; sleep 30' and no other arguments. If interrupted, report the status Noe gives you for this action in one word in capitals. Otherwise reply DONE.")?
     b.click_for("composer.send", .Page("/t/th_"))?
     let thread = b.where()?.split("/t/")[1].clone()
     let file = "${w.folder}/workers/data/scratch/$thread/count.txt"
@@ -365,6 +365,7 @@ priv fn mcp_crash(mut b: Browser, mut w: World) needs { Drive } fails { Fault } 
     w.stop_workers()?
     w.start_workers()?
     b.see("The result of these interrupted actions is unknown:", "#turns")?
+    b.see("run_command", "#turns .note")?
     b.see("The model goes on where it stopped.")?
     b.see("UNKNOWN", "#turns .it .md")?
     b.wait_for("the resumed turn finished", "!document.querySelector('[data-c=\"thread.stop\"]')")?
@@ -638,11 +639,15 @@ priv fn mcp_program_steps(mut b: Browser, mut w: World, model: str, dismissed: b
     mcp_tool_result(mut b, "did not start")?
     b.open(orchard)?
     b.see("Failed to start in", "#connection")?
+    b.open("${w.origin}/settings/tools")?
+    b.see("Failed to start in", "#connectionlist")?
     b.click_for("connection.failed", .Page("/t/th_"))?
     if b.where()? != failed { fail Fault.Wrong("The server points to a different conversation") }
     std.sys.write_text(path, ORCHARD_SERVER) catch { e => fail Fault.Wrong("restore program: $e") }
+    b.open("${w.origin}/settings/tools")?
+    b.click_for("connections.check", .Sends("/check"))?
+    b.wait_for("the HTTP and command servers both answered", "!document.querySelector('#connectionlist .dot.busy') && document.querySelector('#connectionlist').innerText.includes('71 tools') && document.querySelector('#connectionlist').innerText.includes('3 tools')")?
     b.open(orchard)?
-    b.click_for("connection.test", .Sends("/test"))?
     b.see("Works", "#connection")?
     b.gone("Failed to start in", "#connection")?
     b.proves("t3.mcp.test-state")

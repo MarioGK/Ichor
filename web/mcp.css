@@ -14,3 +14,6 @@ noe-mcp .frame iframe { color-scheme: inherit; background: var(--bg); }
 .mcp-question a { padding-block: 6px; overflow-wrap: anywhere; }
 .line.mcp-signin { padding: 6px 12px; flex-wrap: wrap; background: var(--raised); }
 .mcp-signin > .grow { flex-basis: 12em; }
+.tool-row:has([data-c="mcp.hide"]) { flex-wrap: wrap; }
+.tool-row:has([data-c="mcp.hide"]) .grow { flex-basis: 14em; }
+.tool-row [data-c="mcp.hide"], noe-mcp .frame-head > .grow { max-width: 100%; overflow-wrap: anywhere; white-space: normal; }
