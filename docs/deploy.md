@@ -157,6 +157,29 @@ Ichor can start workers at Agent 37 when the own servers have enough to do, see
 [install/agent37.md](../install/agent37.md). The key is set in Settings. The way there is `deploy/agent37.caddy`, which
 is part of the image of the brain: after a change in it run `./up.sh brain` with a new image.
 
+## Connect Cloudflare Artifacts
+
+Once Ichor is live, the owner connects Artifacts in the browser. The namespace `ichor` exists already and is empty. The token for it can do
+nothing at Cloudflare but Artifacts. On gamma it lies in `~/.config/ichor-artifacts/token`, and the account ID beside it in
+`~/.config/ichor-artifacts/account`. Only the user of that machine can read both files.
+
+1. Switch to the workspace that gets the connection. Each workspace has a connection of its own.
+2. Open **Settings → Source control → Open Cloudflare Artifacts**.
+3. Paste the account ID and the API token, then choose **Check and connect**. Ichor asks Cloudflare first and then keeps the token
+   encrypted in its vault. A token that was made just now can take a minute to work.
+4. Under **Namespaces** choose `ichor`.
+5. Under **Create repository** enter a name and choose **Create repository**. The namespace is filled in after step 4.
+6. Choose what to do with the repository: **Publish a project** for a project without a remote, **Clone as a project** for a repository with files, or
+   **Store the God’s repository** for the files, the memory and the history of the God. The last one needs an empty repository, and is pushed after every change.
+7. When every workspace that needs it is connected, delete `~/.config/ichor-artifacts/token` and `~/.config/ichor-artifacts/header` on gamma.
+
+**Disconnect** on the same page removes the token from the vault and keeps the repositories. To make the token worthless everywhere, delete
+"Ichor - Artifacts only" at Cloudflare under My Profile → API Tokens.
+
+**Price** (December 2026): the account has Workers Paid, which includes 10,000 operations and 1 GB for each month. After that 1,000 operations cost
+$0.15 and 1 GB costs $0.50 a month. A clone, fetch, push, creation or deletion is one operation, and five new Git tokens are one more. Cloudflare has announced
+a price for repositories, $0.01 for each one after the first 100,000 in a month. One repository holds at most 1 GB, one push 64 MiB and one file 32 MiB.
+
 ## Install an agent
 
 In **Settings → Servers → Add server**, name the Linux machine and choose bots or workers.
