@@ -61,22 +61,32 @@ if [[ ! -x $fx/fx && $(uname -sm) == 'Linux x86_64' ]]; then
     rm -f "$part"
 fi
 if [[ -x $fx/fx ]]; then ln -sfn "$fx/fx" "$tools/fx"; else rm -f "$tools/fx"; fi
-# Local Forgejo for the agent tools. Never fall back to a developer's configured forge.
-if [[ " $* " == *" tools "* || " $* " == *" flows "* || $# == 0 ]] && [[ ! -x $tools/forgejo ]]; then
-    fj="$kept/forgejo-17.0.4"
-    case "$(uname -sm)" in
-        'Linux x86_64') arch=amd64; sum=729c637657b305cc8ad60feadeef1f9774cfee07399a6c3299558033d1e7249e ;;
-        'Linux aarch64') arch=arm64; sum=9062dfce31ef826341712e0200490cb4cf4a3b030f020c47dbc0aafe78470692 ;;
-        *) arch= ;;
-    esac
-    if [[ -n $arch && ! -x $fj/forgejo ]]; then
-        mkdir -p "$fj"
-        part=$(mktemp "$fj/part.XXXXXX")
-        if curl -fsSL --retry 3 --max-time 240 -o "$part" "https://codeberg.org/forgejo/forgejo/releases/download/v17.0.4/forgejo-17.0.4-linux-$arch" &&
-            echo "$sum  $part" | sha256sum -c - >/dev/null; then chmod +x "$part"; mv "$part" "$fj/forgejo"; else rm -f "$part"; fi
+# Real forges for the steps with pull requests. They run on this machine only and are thrown away with the test.
+# forge NAME VERSION ADDRESS SHA256
+forge() {
+    local dir="${XDG_CACHE_HOME:-$HOME/.cache}/noe/$1-$2" part
+    if [[ -n $parts && $parts != *" pull"* && $parts != *" merge "* && $parts != *" issues "* && $parts != *" forges "* ]]; then
+        [[ $1 == forgejo && ( $parts == *" tools "* || $parts == *" flows "* ) ]] || return 0
     fi
-    if [[ -x $fj/forgejo ]]; then ln -sfn "$fj/forgejo" "$tools/forgejo"; fi
-fi
+    if [[ ! -x $dir/$1 ]]; then
+        mkdir -p "$dir"
+        part=$(mktemp "$dir/part.XXXXXX")
+        if curl -fsSL --retry 3 --max-time 240 -o "$part" "$3" && echo "$4  $part" | sha256sum -c - >/dev/null; then chmod +x "$part"; mv "$part" "$dir/$1"; else rm -f "$part"; fi
+    fi
+    if [[ -x $dir/$1 ]]; then ln -sfn "$dir/$1" "$tools/$1"; else rm -f "$tools/$1"; fi
+}
+parts=${*:+" $* "}
+fj=https://codeberg.org/forgejo/forgejo/releases/download/v17.0.4/forgejo-17.0.4-linux
+gt=https://github.com/go-gitea/gitea/releases/download/v28.5.0/gitea-28.5.0-linux
+case "$(uname -sm)" in
+    'Linux x86_64')
+        forge forgejo 17.0.4 $fj-amd64 729c637657b305cc8ad60feadeef1f9774cfee07399a6c3299558033d1e7249e &
+        forge gitea 28.5.0 $gt-amd64 0f42727ad4b1ead8183b4dc73e6c5163a8c95ecb4317e766e6548cd81dc2c78b & ;;
+    'Linux aarch64')
+        forge forgejo 17.0.4 $fj-arm64 9062dfce31ef826341712e0200490cb4cf4a3b030f020c47dbc0aafe78470692 &
+        forge gitea 28.5.0 $gt-arm64 1823472792c101c23fb2c3241a62a1b49d1f18774762e6a8f3da522fa8090afe & ;;
+esac
+wait
 # Antigravity renews its sign-in only when it runs, and the copy for the agents cannot renew it.
 if [[ -z ${NOE_SKIP_MODELS:-} && -z ${NOE_JOURNEY_GATEWAY_ONLY:-} ]]; then timeout 20 agy models >/dev/null 2>&1 || true; fi
 NOE_JOURNEY=$(IFS=,; echo "$*")

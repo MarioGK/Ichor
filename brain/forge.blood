@@ -1053,7 +1053,8 @@ pub fn pull_of_rest(p: ForgePlace, repo: str, v: std.json.Value) -> Pull {
     x.added = jnumber(v, "additions")
     x.removed = jnumber(v, "deletions")
     x.files = jnumber(v, "changed_files")
-    if v.get_view("mergeable") is .Some(m) { if m.is_bool() && x.state == .Open { x.fit = if m.as_bool() ?? false { .Fits } else { .Conflicts } } }
+    // Forgejo says of every draft that it cannot be merged.
+    if v.get_view("mergeable") is .Some(m) { if m.is_bool() && x.state == .Open && !(x.draft && p.kind != .GitHub) { x.fit = if m.as_bool() ?? false { .Fits } else { .Conflicts } } }
     for who in jeach(jpart(v, "requested_reviewers"), { r => person_of(r) }) {
         if !p.viewer.is_empty() && who.login == p.viewer { x.wants_me = true }
         x.reviewers.push(PullReviewer { who: who.clone(), asked: true })

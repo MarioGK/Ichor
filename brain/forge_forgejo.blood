@@ -56,6 +56,14 @@ pub fn forgejo_pull(p: ForgePlace, repo: str, number: u64) -> Result<Pull, Forge
 
 pub fn forgejo_fill(p: ForgePlace, row: Pull) -> Result<Pull, ForgeFault> needs { Outside } {
     let x = row.clone()
+    // The list of Gitea has no numbers of lines.
+    if !x.counted {
+        let v = forge_get(p, fj_pull(x))?
+        x.counted = true
+        x.added = jnumber(v, "additions")
+        x.removed = jnumber(v, "deletions")
+        x.files = jnumber(v, "changed_files")
+    }
     let reviews = forge_get(p, "${fj_pull(x)}/reviews?limit=$FJ_PAGE")?
     fj_waiting(mut x, reviews, p.viewer)
     judge(mut x, fj_said(reviews))

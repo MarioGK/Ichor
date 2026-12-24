@@ -16,7 +16,7 @@ namespace brain
 // Rights.
 
 /// The word, what it says to people, and the longer form of it.
-pub const RIGHTS: [(str, str, str); 18] = [
+pub const RIGHTS: [(str, str, str); 19] = [
     ("threads.read", "Read threads", "Conversations, bots, missions, rooms and what happened"),
     ("threads.write", "Write in threads", "Send messages, answer questions, run bots, missions and routines"),
     ("settings.write", "Change settings", "Projects, models, skills, events and other choices of a workspace"),
@@ -28,6 +28,7 @@ pub const RIGHTS: [(str, str, str); 18] = [
     ("terminals.read", "See terminals", "What a terminal shows"),
     ("terminals.use", "Use terminals", "Open a terminal and type in it"),
     ("git.write", "Change Git", "Commit, push and revert"),
+    ("source.write", "Change pull requests and issues", "Comment, review and merge with the sign-ins of the workspace"),
     ("files.read", "Read files", "Files of threads and bots"),
     ("files.write", "Change files", "Edit, upload, move and delete files"),
     ("access.read", "See devices and people", "Who is signed in, with which device, and who may enter"),
@@ -99,7 +100,7 @@ priv fn Rank.rights(r: Rank) -> Vec<str> {
         .Viewer => { let out = reading_rights(); out.push("access.write"); out }
         .Collaborator => [
             "threads.read", "threads.write", "settings.write", "browser.use", "diagnostics.read", "terminals.read", "terminals.use",
-            "git.write", "files.read", "files.write", "access.read", "access.write",
+            "git.write", "source.write", "files.read", "files.write", "access.read", "access.write",
         ]
         .Owner => all_rights().filter { x => !among(RIGHTS_FOR_ALL, x) }
     }
@@ -523,6 +524,21 @@ pub fn access_rules() -> Vec<AccessRule> {
         rule("POST /share", "threads.write")
         rule("POST /share/**", "threads.write")
         rule("POST /phone/**", OWN)
+
+        // Forges and pull requests.
+        rule("GET /pulls/**", "threads.read")
+        rule("POST /pulls/list/**", "threads.read")
+        rule("POST /pulls/see/**", "threads.read")
+        rule("POST /pulls/view/**", OWN)
+        rule("POST /pulls/desk/**", OWN)
+        rule("POST /pulls/do/*/merge", "source.write", "Merged a pull request")
+        rule("POST /pulls/do/*/close", "source.write", "Closed a pull request")
+        rule("POST /pulls/do/*/review", "source.write", "Sent a review")
+        rule("POST /pulls/do/**", "source.write", "Changed a pull request")
+        rule("POST /pulls/work/**", "threads.write", "Gave a pull request to a model")
+        rule("POST /settings/source/token", "accounts.manage", "Signed in to a forge")
+        rule("POST /settings/source/remove/*", "accounts.manage", "Signed out of a forge")
+        rule("POST /settings/source/**", "accounts.manage", "Changed the sign-ins to forges")
         // New lines go above this one.
     ]
 }

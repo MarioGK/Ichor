@@ -152,6 +152,7 @@ pub fn World.workspace_of_topic(w: World, topic: str) -> Option<str> {
         // These name the workspace itself.
         "events" | "models" | "texts" | "connectionlist" | "skilllist" => .Some(id.clone())
         "flows" => .Some(id.clone())
+        "forges" | "pulls" | "pull" => .Some(id.clone())
         "flow-run" => match w.flow_runs.find(id) { .Some(r) => .Some(r.workspace.clone()), .None => .None }
         "connection" => w.workspace_of_connection(id)
         "skill" => w.workspace_of_skill(id)
@@ -256,6 +257,7 @@ pub fn World.draw_shared(w: World, part: str) -> Option<Drawn> needs { std.sys.C
 
 /// Whether somebody may listen to a topic. What is not known here is refused, so a new kind of topic needs a line.
 pub fn World.may_hear(w: World, user: str, topic: str) -> bool {
+    if w.hears_pulls(user, topic) is .Some(yes) { return yes }
     let (kind, rest) = split_part(topic)
     let (id, _) = split_part(rest)
     match kind {

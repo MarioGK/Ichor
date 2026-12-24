@@ -1,7 +1,129 @@
-/// Pull requests.
+/// Pull requests. Everything that is written goes to a Forgejo and a Gitea that run on this machine for this test. From
+/// GitHub only a public repository is read. Steps that write at GitHub need a repository and a token for tests.
 namespace journey
 
 pub fn pulls_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
     b.step("Open Noe")?
     b.enter(w)?
+    w.vault()?
+    let fj = ForgeServer.start(w, "forgejo")?
+    let gt = try ForgeServer.start(w, "gitea")
+    match move gt {
+        .Ok(server) => {
+            let done = try pull_day(mut b, mut w, fj, server)
+            server.stop()
+            fj.stop()
+            done?
+        }
+        .Err(f) => {
+            fj.stop()
+            fail f
+        }
+    }
+}
+
+priv fn pull_day(mut b: Browser, mut w: World, fj: ForgeServer, gt: ForgeServer) needs { Drive } fails { Fault } {
+    pull_sign_ins(mut b, w, fj, gt)?
+    b.end_feature(.Ok(()))
+
+    b.feature("The list of pull requests")
+    let list = try pull_list_steps(mut b, w, fj, gt)
+    b.end_feature(move list)
+}
+
+/// Signs in to a forge with a token in Settings, Source control.
+priv fn forge_sign_in(mut b: Browser, s: ForgeServer, who: str) needs { Drive } fails { Fault } {
+    b.click_for("forges.add", .Text("Sign in to a forge"))?
+    if b.value("forge.kind")? != s.name { b.choose("forge.kind", s.name)? }
+    b.fill("forge.address", s.web)?
+    b.fill("forge.value", s.token(who)?)?
+    b.click_for("forge.save", .Text("Signed in to 127.0.0.1:${s.port} as $who."))?
+    b.see(who, ".forge-login")?
+}
+
+priv fn pull_sign_ins(mut b: Browser, w: World, fj: ForgeServer, gt: ForgeServer) needs { Drive } fails { Fault } {
+    b.step("Sign in to a forge, first with a wrong address and a wrong token")?
+    open_settings(mut b, "source-control", "/settings/source")?
+    b.see("Not signed in. Public repositories can be read, but less often.", "#forge-list")?
+    b.click_for("forges.add", .Text("Sign in to a forge"))?
+    b.look("forge-add")?
+    b.click_for("forge-add.close", .Gone("Make one in the settings of the forge"))?
+    b.click_for("forges.add", .Text("Sign in to a forge"))?
+    b.choose("forge.kind", "forgejo")?
+    b.fill("forge.address", "http://example.com")?
+    b.fill("forge.value", "wrong-token-for-nobody")?
+    b.click_for("forge.save", .Text("Use https:// for this address"))?
+    b.fill("forge.address", fj.web)?
+    b.fill("forge.value", "wrong-token-for-nobody")?
+    b.click_for("forge.save", .Text("does not accept the sign-in"))?
+    b.click_for("forge-add.close", .Gone("Make one in the settings of the forge"))?
+    forge_sign_in(mut b, fj, "ann")?
+    forge_sign_in(mut b, gt, "ann")?
+    b.look("settings-source")?
+
+    b.step("The token is nowhere to be read")?
+    b.wait_for("the page does not have the token", "!document.documentElement.outerHTML.includes(${std.json.encode(fj.token("ann")?)})")?
+    let places = w.places_with(fj.token("ann")?)?
+    if !places.is_empty() { fail Fault.Wrong("the token of the forge can be read in ${std.text.join(places, ", ")}") }
+
+    b.step("Projects on both forges")?
+    for (name, url) in [("Garden", "${fj.web}/bob/garden.git"), ("Greenhouse", "${gt.web}/bob/garden.git")] {
+        b.open("${w.origin}/p")?
+        b.fill("project.name", name)?
+        b.fill("project.url", url)?
+        b.click_for("project.save", .Page("/p/pr_"))?
+    }
+}
+
+/// Rows of the list, as `number@host:port` in the order of the page.
+priv const PULL_ROWS: str = "[...document.querySelectorAll('.pl-row')].map(r => r.dataset.pull.split('/').at(-1) + '@' + r.dataset.pull.split('/')[0].split(':')[1]).join(' ')"
+
+priv fn pull_rows_are(mut b: Browser, what: str, wanted: str) needs { Drive } fails { Fault } { b.wait_for("$what: $wanted", "$PULL_ROWS === ${std.json.encode(wanted)}")? }
+
+/// Uses the filters behind the button.
+priv fn pull_filter(mut b: Browser, control: str, value: str, choose: bool) needs { Drive } fails { Fault } {
+    b.click_for("pulls.filters", .Text("Merge readiness"))?
+    if choose { b.choose(control, value)? } else { b.fill(control, value)? }
+    b.click_for("pulls.apply", .Page("/pulls"))?
+}
+
+priv fn pull_list_steps(mut b: Browser, w: World, fj: ForgeServer, gt: ForgeServer) needs { Drive } fails { Fault } {
+    let f = "${fj.port}"
+    let g = "${gt.port}"
+    b.step("Pull requests of all projects and forges on one page")?
+    b.open("${w.origin}/pulls")?
+    b.wait_for("eight open ones of two forges", "document.querySelectorAll('.pl-row').length === 8")?
+    let row = "[data-pull=\"127.0.0.1:$f/bob/garden/1\"]"
+    for text in ["Plant roses", "bob/garden #1", "bob", "roses → main", "flowers", "+7", "Review required"] { b.see(text, row)? }
+    b.wait_for("its state and its checks", "['Open', 'Checks pass'].every(t => document.querySelector(${std.json.encode(row)} + ' [aria-label=\"' + t + '\"]'))")?
+    b.see("Conflicts", "[data-pull=\"127.0.0.1:$f/bob/garden/6\"]")?
+    b.wait_for("the failed checks", "document.querySelector('[data-pull=\"127.0.0.1:$f/bob/garden/2\"] [aria-label=\"Checks fail\"]') && document.querySelector('[data-pull=\"127.0.0.1:$f/bob/garden/3\"] [aria-label=\"Draft\"]')")?
+    b.look("pulls")?
+
+    b.step("Sections say what each one is to you")?
+    b.wait_for("three sections in order", "[...document.querySelectorAll('.pl-group')].map(e => e.textContent).join('|') === 'Review requested 2|Authored 2|Others 4'")?
+    pull_filter(mut b, "pulls.group", "ready", true)?
+    b.see("Conflicts 2", ".pl-all")?
+    b.see("Drafts 2", ".pl-all")?
+    b.see("Needs work 2", ".pl-all")?
+    b.proves("t3.pr-list.groups")
+
+    b.step("By state and by what you have to do with it")?
+    b.open("${w.origin}/pulls")?
+    b.click_for("pulls.state.closed", .Page("state=closed"))?
+    b.see("Dig the shed", ".pl-all")?
+    b.gone("Dig the pond", ".pl-all")?
+    b.click_for("pulls.state.merged", .Page("state=merged"))?
+    b.see("Dig the pond", ".pl-all")?
+    b.gone("Dig the shed", ".pl-all")?
+    b.click_for("pulls.state.all", .Page("state=all"))?
+    b.wait_for("all twelve", "document.querySelectorAll('.pl-row').length === 12")?
+    b.click_for("pulls.state.open", .Page("/pulls"))?
+    b.click_for("pulls.who.your-review", .Page("who=review"))?
+    b.wait_for("the two that wait for Ann", "[...document.querySelectorAll('.pl-title a')].map(e => e.textContent).join() === 'Plant roses,Plant roses'")?
+    b.click_for("pulls.who.yours", .Page("who=mine"))?
+    b.wait_for("the two of Ann", "[...document.querySelectorAll('.pl-title a')].map(e => e.textContent).join() === 'Sow the lawn,Sow the lawn'")?
+    b.click_for("pulls.who.anyone", .Page("/pulls"))?
+    b.wait_for("all open ones again", "document.querySelectorAll('.pl-row').length === 8")?
+    b.proves("t3.pr-list.state-tabs")
 }
