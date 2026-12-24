@@ -32,6 +32,10 @@ priv fn login_says(w: World, name: str, want: str) needs { Drive } fails { Fault
 
 pub fn cli_auth_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.step("A link that signs one more device in, once")?
+    let qr = w.noe_ends(0, ["pair", "--label", "QR check", "--ttl", "5m"])?
+    if !qr.contains("${w.origin}/pair#c=") || !qr.contains("█") || !qr.contains("▀") || qr.lines().len() < 15 { fail Fault.Wrong("The pairing link or terminal QR code is missing") }
+    let qr_id = json_at(w.noe_ends(0, ["auth", "pairing", "list", "--json"])?, "0.id")?
+    let _ = w.noe_ends(0, ["auth", "pairing", "revoke", qr_id])?
     let made = w.noe_ends(0, ["auth", "pairing", "create", "--ttl", "5m", "--label", "Tablet", "--json"])?
     let link = json_at(made, "link")?
     if !link.starts_with("${w.origin}/pair#c=") { fail Fault.Wrong("The link is $link") }

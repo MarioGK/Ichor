@@ -174,9 +174,9 @@ pub fn qr_lines(text: str) -> Option<Vec<str>> {
     // White around it is a part of the code. Terminals are dark, so white is what is drawn.
     let out: Vec<str> = []
     let r: u64 = 0
-    while r < size + 4 {
+    while r < size + 8 {
         let line = ""
-        for c in 0..size + 4 {
+        for c in 0..size + 8 {
             let (top, low) = (qr_white(g, r, c), qr_white(g, r + 1, c))
             line.push(if top && low { "█" } else if top { "▀" } else if low { "▄" } else { " " })
         }
@@ -186,6 +186,6 @@ pub fn qr_lines(text: str) -> Option<Vec<str>> {
     .Some(out)
 }
 priv fn qr_white(g: QrGrid, r: u64, c: u64) -> bool {
-    if r < 2 || c < 2 || r >= g.size + 2 || c >= g.size + 2 { return r < g.size + 4 }
-    g.at(r - 2, c - 2) == 0
+    if r < 4 || c < 4 || r >= g.size + 4 || c >= g.size + 4 { return r < g.size + 8 }
+    g.at(r - 4, c - 4) == 0
 }

@@ -56,6 +56,10 @@ pub fn outside_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.click_for("apps.address.copy", .Text("Copied"))?
     b.look("apps")?
     b.proves("t3.outside.copy-url")
+    b.click_for("apps.cli", .Text("Approve the sign-in here"))?
+    let install = b.value("apps.install.text")?
+    if !install.contains("/releases/latest/download/noe.sh") || !install.ends_with("login '${w.origin}'") || install.contains("noe_") { fail Fault.Wrong("The installation command needs the address and no token") }
+    b.click_for("apps.install.copy", .Text("Copied"))?
 
     b.step("Nobody gets in without a sign-in, and is told where to do it")?
     let _ = app_ask(w, "", "tools/list", "{}", 401)?

@@ -191,6 +191,13 @@ pub fn World.apps_page(w: World, q: Req) -> Page needs { std.sys.Clock } {
     kit.end(mut h)
     kit.elem(mut h, "h2", [], "Connected apps")
     h.safe(w.draw_apps(q.user))
+    if app_reachable(w.origin) {
+        kit.open(mut h, "details", [])
+        kit.elem(mut h, "summary", [("data-c", "apps.cli")], "Install the Noe command line")
+        kit.say(mut h, "muted", "For a Linux computer or Apple silicon Mac without Noe. The installer checks the download and installs it for your account. Approve the sign-in here using the code it shows.")
+        copy_field(mut h, "apps.install", "Install and sign in", "curl -qfsSL https://github.com/MarioGK/Noe/releases/latest/download/noe.sh | bash && \"$$HOME/.local/bin/noe\" login '${w.origin.replace("'", "'\\''")}'")
+        kit.close(mut h, "details")
+    }
     kit.end(mut h)
     kit.end(mut h)
     let opened = q.asked("connect") == "1"
@@ -210,7 +217,7 @@ pub fn World.apps_page(w: World, q: Req) -> Page needs { std.sys.Clock } {
     Page { title: "Other apps", on: ["apps:${person_key(q.user)}"], main: h.finish() }
 }
 
-pub fn app_reachable(origin: str) -> bool { origin.starts_with("https://") || origin.starts_with("http://127.0.0.1") || origin.starts_with("http://localhost") }
+pub fn app_reachable(origin: str) -> bool { (origin.starts_with("https://") || origin.starts_with("http://")) && good_redirect(origin) }
 
 /// A text with a button that copies it.
 pub fn copy_field(mut h: http.HtmlBuf, control: str, label: str, text: str) {
