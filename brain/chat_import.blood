@@ -86,7 +86,7 @@ pub fn World.chat_import_act(mut w: World, q: Req) -> Reply needs { Change } {
     let part = "chats:$host"
     if q.at(2) == "scan" {
         w.seen.insert(part.clone(), Answer {})
-        w.look(host, .Packs, .Chats { work: .Scan }, part)
+        w.look(host, .Packs, .Agent(.Chats { work: .Scan }), part)
         w.touch("chat-import:${workspace_key(q.workspace)}")
         return .Done
     }
@@ -111,7 +111,7 @@ pub fn World.chat_import_act(mut w: World, q: Req) -> Reply needs { Change } {
         n += 1
         let wish = "chat-in:${workspace_key(q.workspace)}:${if project.is_empty() { "-" } else { project }}:${name_of(c.provider)}:${c.id}"
         w.seen.insert(wish.clone(), Answer { text: c.title.clone() })
-        w.look(host, .Packs, .Chats { work: .Read { provider: c.provider.clone(), file: c.file.clone() } }, wish)
+        w.look(host, .Packs, .Agent(.Chats { work: .Read { provider: c.provider.clone(), file: c.file.clone() } }), wish)
     }
     .Say(if n == 0 { "All of them are here already." } else { "Imports $n ${if n == 1 { "conversation" } else { "conversations" }}." })
 }
