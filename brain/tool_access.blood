@@ -40,7 +40,11 @@ pub fn World.allowed_tools(w: World, by: Caller, entries: Vec<str>) -> Vec<str> 
     let rights = w.turn_rights(turn, by.thread)
     if !rights.contains("threads.write") || !rights.contains("threads.read") { return [] }
     let scoped = match w.sessions.find(turn.tool_session) { .Some(s) => !s.only.is_empty() || s.kind == "link", .None => false }
-    let full = (w.turn_mode(by.thread, turn.host) is .Ok(.Full)) && !turn.plan && !w.plans(by.thread)
+    let mode = w.turn_mode(by.thread, turn.host)
+    let acts = !turn.plan && !w.plans(by.thread)
+    let full = mode is .Ok(.Full) && acts
+    // Claude Code asks the person about every tool of Noe, or has its reviewer decide. The others run some without a question.
+    let asks = turn.provider == .Claude && mode.is_ok() && acts
     let source = "git.write"
     for r in RIGHTS { if r.0 == "source.write" { source = r.0.clone() } }
     entries.filter { entry =>
@@ -77,6 +81,6 @@ pub fn World.allowed_tools(w: World, by: Caller, entries: Vec<str>) -> Vec<str> 
             "read_look" | "set_look" => w.personal_tool(turn, by.thread) && (name == "read_look" || full)
             _ => true
         }
-        enabled && !name.is_empty() && (local || !scoped) && rights.contains(right) && (!admin || full)
+        enabled && !name.is_empty() && (local || !scoped) && rights.contains(right) && (!admin || full || (asks && right == source))
     }
 }

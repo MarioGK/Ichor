@@ -1,12 +1,12 @@
 /// Values from a person for one command of a running turn. Each is offered in a named pipe that only this user can open: the
 /// first who reads it gets the value, and the pipe is gone. Nothing is written to the disk.
 ///
-/// `noe-agent once <path>` waits at each pipe beside the turn. It gets the value through its input and never as an argument,
+/// `noe-agent once --path <path>` waits at each pipe beside the turn. It gets the value through its input and never as an argument,
 /// because every process of the machine can read arguments. It ends with the turn.
 namespace agent
 
 /// Starts `noe-agent once` and does not wait for it.
-priv const BESIDE: str = "exec 3<&0; \"$$1\" once \"$$2\" <&3 3<&- >/dev/null 2>&1 &"
+priv const BESIDE: str = "exec 3<&0; \"$$1\" once --path \"$$2\" <&3 3<&- >/dev/null 2>&1 &"
 
 /// Offers the values and says where they are. A name that begins with `op:` has a reference for 1Password as its value.
 pub fn offer_once(given: Vec<wire.Pair>) -> wire.Called needs { std.sys.Process, std.sys.Env, std.sys.Fs } {
@@ -62,7 +62,7 @@ priv fn make_pipe() -> Option<str> needs { std.sys.Process, std.sys.Env, std.sys
     if made.status is .Code { code: 0 } { .Some(path) } else { .None }
 }
 
-/// `noe-agent once <path>`: hands its input to the first reader of the pipe, then takes the pipe away.
+/// `noe-agent once --path <path>`: hands its input to the first reader of the pipe, then takes the pipe away.
 pub fn give_once(path: str) needs { std.sys.Fs, std.sys.Stdio } {
     let value = std.bytes.Bytes.new()
     while (std.sys.Stdio.read_in(mut value) ?? 0) > 0 {}

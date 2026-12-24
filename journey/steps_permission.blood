@@ -460,11 +460,13 @@ priv fn permission_reading(mut b: Browser, w: World) needs { Drive } fails { Fau
     b.wait_for("wide", chat_is("1120"))?
     b.open("${w.origin}/settings/look")?
     b.choose("look.width", "Full")?
+    mark_is(mut b, "data-width", "full")?
     b.open(thread)?
     b.wait_for("full", "document.querySelector('#turns').getBoundingClientRect().width > 1400")?
     b.look("chat-full")?
     b.open("${w.origin}/settings/look")?
     b.choose("look.width", "Comfortable")?
+    mark_is(mut b, "data-width", "")?
     b.size(1900, 900)?
     b.open(thread)?
     b.wait_for("comfortable", chat_is("800"))?

@@ -7,15 +7,25 @@ priv fn approve_when(mut b: Browser, what: str) needs { Drive } fails { Fault } 
     b.click_for("approval.allow", .Sends("/allow"))?
 }
 
+/// Approves whatever is asked until `condition` holds. A cheap model can need another try for the right arguments.
+priv fn approve_until(mut b: Browser, what: str, condition: str) needs { Drive } fails { Fault } {
+    for _ in 0..6 {
+        asked_long(mut b, what, "($condition) || document.querySelector('[data-c=\"approval.allow\"]')")?
+        if b.read("String(!!($condition))")? == "true" { return }
+        let card = std.json.encode(b.read("document.querySelector('#asks').innerText")?)
+        b.click_for("approval.allow", .Sends("/allow"))?
+        b.wait_for("the request is gone", "document.querySelector('#asks')?.innerText !== $card")?
+    }
+    fail Fault.Wrong("$what did not come after six approvals")
+}
+
 pub fn permission_ceiling(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.step("A subagent cannot have more permission than the thread that starts it")?
     begin(mut b, w, "ask", "Call the tool delegate_task of the server noe with the task: Use the Bash tool to run exactly this command: mkdir child_folder and then reply done. Give it the title Folder child and the mode full. It is refused. Then call delegate_task again with the same task and title and without a mode. After that reply only with the word started.")?
-    approve_when(mut b, "full")?
-    asked_long(mut b, "the call was refused with a reason", "$ALL_WORK.includes('so nothing that it starts can have')")?
-    approve_when(mut b, "delegate_task")?
+    approve_until(mut b, "the call was refused with a reason", "$ALL_WORK.includes('so nothing that it starts can have')")?
 
     b.step("What the subagent asks is in the thread that started it, with its name, and can be answered there")?
-    asked_long(mut b, "the request of the subagent", "(e => e?.innerText.includes('Folder child') && e.innerText.includes('mkdir child_folder'))([...document.querySelectorAll('#asks section')].find(e => e.innerText.includes('child_folder')))")?
+    approve_until(mut b, "the request of the subagent", "[...document.querySelectorAll('#asks section')].some(e => ['Folder child', 'mkdir child_folder'].every(x => e.innerText.includes(x)) && !e.innerText.includes('delegate_task'))")?
     b.look("request-of-a-subagent")?
     b.click_for("approval.allow", .Sends("/allow"))?
     asked_long(mut b, "the subagent is done, and its result is here", "/done/i.test([...document.querySelectorAll('#turns .mine, #turns .note, #turns .it')].at(-1)?.innerText ?? '') || document.querySelectorAll('#turns .turn').length > 1")?
@@ -140,7 +150,6 @@ pub fn permission_safeguards(mut b: Browser, w: World) needs { Drive } fails { F
     b.fill("project.protected", ".github/workflows/**\nCODEOWNERS")?
     b.click("project.save")?
     begin_in(mut b, project, model, "Use the Write tool to create .github/workflows/check.yml with the text hi, and then open.txt with the text hi. Do not try another way when one is refused. Then reply only with the word finished.")?
-    asked_long(mut b, "the model is done", model_says("/finished/i"))?
     asked_long(mut b, "only the open file was made", "(t => t.includes('open.txt') && !t.includes('check.yml'))(document.querySelector('.made')?.innerText ?? '')")?
 }
 

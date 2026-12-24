@@ -35,7 +35,7 @@
   // --- Details that come when they are opened ---
 
   // Says when they are there, for whoever wants to show something inside of them.
-  const coming = new WeakMap()
+  const coming = new WeakMap(), filled = new WeakSet()
   function fetchDetails(el) {
     if (!el?.dataset.load) return Promise.resolve()
     if (coming.has(el)) return coming.get(el)
@@ -49,6 +49,7 @@
         const from = body.classList.contains('step-body') ? page.querySelector('.step-body') : page.body
         body.setAttribute('data-ignore-morph', '')
         body.replaceChildren(...from.childNodes)
+        if (body.children.length) filled.add(el)
       } catch {
         coming.delete(el)
         body.textContent = 'This did not arrive. Close it and open it again.'
@@ -56,6 +57,15 @@
     })()
     coming.set(el, job)
     return job
+  }
+  // An update that has a step from inside of an open one empties it. Then it comes again.
+  function refill(turns) {
+    for (const el of turns.querySelectorAll('details[data-load][open]')) {
+      if (!filled.has(el) || el.querySelector(':scope > :is(.turn-work-body, .step-body)')?.childNodes.length) continue
+      filled.delete(el)
+      coming.delete(el)
+      fetchDetails(el)
+    }
   }
   document.addEventListener('toggle', e => { if (e.target.localName === 'details' && e.target.open) fetchDetails(e.target) }, true)
 
@@ -234,7 +244,7 @@
     const turns = main.querySelector('#scroll'), found = main.querySelector('#found-in')
     if (!turns) return
     if (found) reveal(found.dataset.fold, found.dataset.item)
-    const news = new MutationObserver(() => { tick(); tails() })
+    const news = new MutationObserver(() => { tick(); tails(); refill(turns) })
     news.observe(turns, { childList: true, subtree: true, characterData: true })
     later.push(() => { news.disconnect(); if (reading) silence() })
   }

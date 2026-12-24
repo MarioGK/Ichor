@@ -135,7 +135,7 @@ pub fn permission_steps_list(mut b: Browser, w: World) needs { Drive } fails { F
     asked_long(mut b, "how many are done, and the current one", "/^0\\/3\\s+Create plum.txt/.test(document.querySelector('.steps-list summary')?.innerText.trim() ?? '')")?
     b.click_for("steps.open", .Text("Create fig.txt"))?
     asked_long(mut b, "it goes on while it is open", "document.querySelector('.steps-list')?.open && document.querySelectorAll('.steps-all .done').length > 0")?
-    asked_long(mut b, "all are done, in the same line of the thread", "document.querySelector('.steps-list summary').innerText.includes('3/3') && document.querySelectorAll('.steps-list').length === 1")?
+    asked_long(mut b, "all are done, in the same line of the thread", "($ALL_WORK, [...document.querySelectorAll('.steps-list summary')].at(-1)?.textContent.includes('3/3') && document.querySelectorAll('.steps-list').length === 1)")?
     b.look("steps")?
     b.proves("t3.plan.tasks")
     b.proves("t3.providers.task-list")
