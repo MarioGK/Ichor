@@ -203,50 +203,56 @@ aside { border-left: 1px solid var(--seam) }
 .leader + .leader { margin-top: 10px }
 
 .quest { position: relative; background: var(--plate); border: 1px solid var(--seam); border-radius: 15px; padding: 0 14px 13px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; overflow-wrap: anywhere; transition: border-color .2s, box-shadow .2s }
+.quest[data-chosen] { border-color: var(--bright); box-shadow: 0 0 0 1.5px var(--bright), 0 10px 26px -16px color-mix(in srgb, var(--blood) 60%, transparent) }
+.quest[data-chosen][data-needs] { border-color: var(--ask); box-shadow: 0 0 0 2px var(--ask), 0 10px 26px -14px color-mix(in srgb, var(--ask) 65%, transparent) }
 .chat .quest { width: min(100%, 480px); align-self: flex-start }
 
 /* Distinct look for each of the 11 quest states: shape, surface, border, colour and words. */
 .quest-band { margin: 0 -14px; padding: 10px 14px; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 10px; border-bottom: 1px solid var(--seam); border-radius: 14px 14px 0 0; background: var(--raise) }
+.quest-band[data-large] { margin: 0; padding: 13px 18px; border-radius: 15px 15px 0 0 }
+.quest-band[data-large] .state[data-large] { font-size: 16.5px }
+.quest-band[data-large] .quest-cta { min-height: 38px; padding: 6px 16px; font-size: 14.5px }
 .quest-band-side { display: flex; align-items: center; gap: 8px; margin-left: auto }
 .quest-cta { min-height: 32px; padding: 5px 13px; font-size: 13.5px; font-weight: 650; border-radius: 9px }
 
-.quest[data-state=posted] { border-style: dashed; border-color: var(--seam-2) }
-.quest[data-state=posted] .quest-band { background: color-mix(in srgb, var(--raise) 75%, var(--ground)); border-bottom-style: dashed }
+.quest[data-state=posted], .questpage[data-state=posted] .qp-hero { border-style: dashed; border-color: var(--seam-2) }
+.quest[data-state=posted] .quest-band, .questpage[data-state=posted] .quest-band { background: color-mix(in srgb, var(--raise) 75%, var(--ground)); border-bottom-style: dashed }
 
-.quest[data-state=planning] { border-color: color-mix(in srgb, var(--blood) 38%, var(--seam-2)) }
-.quest[data-state=planning] .quest-band { background: linear-gradient(90deg, color-mix(in srgb, var(--blood) 10%, var(--plate)), color-mix(in srgb, var(--raise) 90%, var(--plate))) }
+.quest[data-state=planning], .questpage[data-state=planning] .qp-hero { border-color: color-mix(in srgb, var(--blood) 38%, var(--seam-2)) }
+.quest[data-state=planning] .quest-band, .questpage[data-state=planning] .quest-band { background: linear-gradient(90deg, color-mix(in srgb, var(--blood) 10%, var(--plate)), color-mix(in srgb, var(--raise) 90%, var(--plate))) }
 
-.quest[data-state=working] { border-color: color-mix(in srgb, var(--blood) 58%, var(--seam)); box-shadow: inset 3px 0 0 var(--blood) }
-.quest[data-state=working] .quest-band { background: linear-gradient(90deg, color-mix(in srgb, var(--blood) 16%, var(--plate)), var(--plate)); border-bottom-color: color-mix(in srgb, var(--blood) 34%, var(--seam)) }
+.quest[data-state=working], .questpage[data-state=working] .qp-hero { border-color: color-mix(in srgb, var(--blood) 58%, var(--seam)); box-shadow: inset 3px 0 0 var(--blood) }
+.quest[data-state=working] .quest-band, .questpage[data-state=working] .quest-band { background: linear-gradient(90deg, color-mix(in srgb, var(--blood) 16%, var(--plate)), var(--plate)); border-bottom-color: color-mix(in srgb, var(--blood) 34%, var(--seam)) }
 
-.quest[data-state=judging] { border-color: var(--seam-2); box-shadow: inset 0 2px 0 color-mix(in srgb, var(--text) 40%, var(--seam-2)) }
-.quest[data-state=judging] .quest-band { background: linear-gradient(90deg, color-mix(in srgb, var(--text) 9%, var(--plate)), color-mix(in srgb, var(--blood) 12%, var(--plate))); border-bottom-color: var(--seam-2) }
+.quest[data-state=judging], .questpage[data-state=judging] .qp-hero { border-color: var(--seam-2); box-shadow: inset 0 2px 0 color-mix(in srgb, var(--text) 40%, var(--seam-2)) }
+.quest[data-state=judging] .quest-band, .questpage[data-state=judging] .quest-band { background: linear-gradient(90deg, color-mix(in srgb, var(--text) 9%, var(--plate)), color-mix(in srgb, var(--blood) 12%, var(--plate))); border-bottom-color: var(--seam-2) }
 
-.quest[data-state=pushing] { border-color: color-mix(in srgb, var(--bright) 55%, var(--seam)) }
-.quest[data-state=pushing] .quest-band { background: linear-gradient(90deg, color-mix(in srgb, var(--blood) 14%, var(--plate)), color-mix(in srgb, var(--text) 7%, var(--plate))) }
+.quest[data-state=pushing], .questpage[data-state=pushing] .qp-hero { border-color: color-mix(in srgb, var(--bright) 55%, var(--seam)) }
+.quest[data-state=pushing] .quest-band, .questpage[data-state=pushing] .quest-band { background: linear-gradient(90deg, color-mix(in srgb, var(--blood) 14%, var(--plate)), color-mix(in srgb, var(--text) 7%, var(--plate))) }
 
-.quest[data-state=delivered] { border-color: color-mix(in srgb, var(--done) 44%, var(--seam)) }
-.quest[data-state=delivered] .quest-band { background: color-mix(in srgb, var(--done) 11%, var(--plate)); border-bottom-color: color-mix(in srgb, var(--done) 28%, var(--seam)) }
+.quest[data-state=delivered], .questpage[data-state=delivered] .qp-hero { border-color: color-mix(in srgb, var(--done) 44%, var(--seam)) }
+.quest[data-state=delivered] .quest-band, .questpage[data-state=delivered] .quest-band { background: color-mix(in srgb, var(--done) 11%, var(--plate)); border-bottom-color: color-mix(in srgb, var(--done) 28%, var(--seam)) }
 
-.quest[data-state=paused] { border-color: var(--seam-2) }
-.quest[data-state=paused] .quest-band { background: color-mix(in srgb, var(--dim) 11%, var(--plate)) }
+.quest[data-state=paused], .questpage[data-state=paused] .qp-hero { border-color: var(--seam-2) }
+.quest[data-state=paused] .quest-band, .questpage[data-state=paused] .quest-band { background: color-mix(in srgb, var(--dim) 11%, var(--plate)) }
 
-.quest[data-state=stopped] { background: color-mix(in srgb, var(--plate) 65%, var(--ground)); border-color: var(--seam) }
-.quest[data-state=stopped] .quest-band { background: color-mix(in srgb, var(--ground) 55%, var(--plate)) }
+.quest[data-state=stopped], .questpage[data-state=stopped] .qp-hero { background: color-mix(in srgb, var(--plate) 65%, var(--ground)); border-color: var(--seam) }
+.quest[data-state=stopped] .quest-band, .questpage[data-state=stopped] .quest-band { background: color-mix(in srgb, var(--ground) 55%, var(--plate)) }
 
 /* The three owner-action states stand out most. */
-.quest[data-state=asking], .quest[data-state="push?"], .quest[data-state=stuck] { border-color: color-mix(in srgb, var(--ask) 62%, var(--seam)) }
-.quest[data-needs] { border-width: 1.5px; border-color: var(--ask); box-shadow: 0 0 0 1px color-mix(in srgb, var(--ask) 28%, transparent), 0 10px 26px -16px color-mix(in srgb, var(--ask) 55%, transparent) }
-.quest[data-state=asking] .quest-band { background: color-mix(in srgb, var(--ask) 16%, var(--plate)); border-bottom-color: color-mix(in srgb, var(--ask) 42%, var(--seam)) }
-.quest[data-state="push?"] .quest-band { background: linear-gradient(90deg, color-mix(in srgb, var(--ask) 18%, var(--plate)), color-mix(in srgb, var(--done) 12%, var(--plate))); border-bottom-color: color-mix(in srgb, var(--ask) 40%, var(--seam)) }
-.quest[data-state=stuck] { box-shadow: inset 4px 0 0 var(--blood) }
-.quest[data-state=stuck][data-needs] { box-shadow: inset 4px 0 0 var(--blood), 0 0 0 1px color-mix(in srgb, var(--ask) 28%, transparent), 0 10px 26px -16px color-mix(in srgb, var(--ask) 55%, transparent) }
-.quest[data-state=stuck] .quest-band { background: linear-gradient(90deg, color-mix(in srgb, var(--blood) 18%, var(--plate)), color-mix(in srgb, var(--ask) 16%, var(--plate))); border-bottom-color: color-mix(in srgb, var(--ask) 40%, var(--seam)) }
+.quest[data-state=asking], .quest[data-state="push?"], .quest[data-state=stuck],
+.questpage[data-state=asking] .qp-hero, .questpage[data-state="push?"] .qp-hero, .questpage[data-state=stuck] .qp-hero { border-color: color-mix(in srgb, var(--ask) 62%, var(--seam)) }
+.quest[data-needs], .questpage[data-needs] .qp-hero { border-width: 1.5px; border-color: var(--ask); box-shadow: 0 0 0 1px color-mix(in srgb, var(--ask) 28%, transparent), 0 10px 26px -16px color-mix(in srgb, var(--ask) 55%, transparent) }
+.quest[data-state=asking] .quest-band, .questpage[data-state=asking] .quest-band { background: color-mix(in srgb, var(--ask) 16%, var(--plate)); border-bottom-color: color-mix(in srgb, var(--ask) 42%, var(--seam)) }
+.quest[data-state="push?"] .quest-band, .questpage[data-state="push?"] .quest-band { background: linear-gradient(90deg, color-mix(in srgb, var(--ask) 18%, var(--plate)), color-mix(in srgb, var(--done) 12%, var(--plate))); border-bottom-color: color-mix(in srgb, var(--ask) 40%, var(--seam)) }
+.quest[data-state=stuck], .questpage[data-state=stuck] .qp-hero { box-shadow: inset 4px 0 0 var(--blood) }
+.quest[data-state=stuck][data-needs], .questpage[data-state=stuck][data-needs] .qp-hero { box-shadow: inset 4px 0 0 var(--blood), 0 0 0 1px color-mix(in srgb, var(--ask) 28%, transparent), 0 10px 26px -16px color-mix(in srgb, var(--ask) 55%, transparent) }
+.quest[data-state=stuck] .quest-band, .questpage[data-state=stuck] .quest-band { background: linear-gradient(90deg, color-mix(in srgb, var(--blood) 18%, var(--plate)), color-mix(in srgb, var(--ask) 16%, var(--plate))); border-bottom-color: color-mix(in srgb, var(--ask) 40%, var(--seam)) }
 
-.quest[data-needs] .quest-cta { background: var(--ask); border-color: var(--ask); color: #160e00; box-shadow: inset 0 1px #ffffff55 }
-.quest[data-needs] .quest-cta:hover:not(:disabled) { border-color: var(--text) }
+.quest[data-needs] .quest-cta, .questpage[data-needs] .quest-cta { background: var(--ask); border-color: var(--ask); color: #160e00; box-shadow: inset 0 1px #ffffff55 }
+.quest[data-needs] .quest-cta:hover:not(:disabled), .questpage[data-needs] .quest-cta:hover:not(:disabled) { border-color: var(--text) }
 @media (prefers-color-scheme: light) {
-  .quest[data-needs] .quest-cta { background: var(--ask); border-color: var(--ask); color: #fff; box-shadow: none }
+  .quest[data-needs] .quest-cta, .questpage[data-needs] .quest-cta { background: var(--ask); border-color: var(--ask); color: #fff; box-shadow: none }
 }
 
 .age { font-variant-numeric: tabular-nums; white-space: nowrap }
@@ -267,6 +273,8 @@ aside { border-left: 1px solid var(--seam) }
 .quest-id { flex: 1; min-width: 0; display: grid; gap: 2px }
 .quest-id h3 { font-size: 15.5px; line-height: 1.3 }
 .quest:not([data-full]) .quest-id h3 { font-size: 14.5px }
+.quest-title-link { color: inherit; text-decoration: none }
+.quest-title-link:hover { text-decoration: underline; text-decoration-color: var(--blood); text-underline-offset: 3px }
 .quest-sub { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 10px; font-size: 12.5px; color: var(--dim) }
 .quest-sub span + span::before { content: "·"; margin-right: 10px; opacity: .55 }
 .quest-sub code { font: 11.5px ui-monospace, "SF Mono", Menlo, monospace; background: var(--raise); padding: 1px 5px; border-radius: 5px; color: var(--dim) }
@@ -281,11 +289,12 @@ aside { border-left: 1px solid var(--seam) }
 .quest-decide { display: grid; gap: 7px; padding: 8px 10px; border-radius: 11px; background: color-mix(in srgb, var(--ground) 65%, var(--plate)); border: 1px solid var(--seam) }
 .quest-list { display: grid; gap: 3px; justify-items: start }
 .quest-list h4 { margin: 0 0 2px; font-size: 12px; letter-spacing: .03em; text-transform: uppercase; color: var(--dim) }
-.quest ul:not(.party, .threads) { display: grid; gap: 3px }
-.quest ul:not(.party, .threads) > li { position: relative; padding-left: 14px }
-.quest ul:not(.party, .threads) > li::before { content: ""; position: absolute; left: 1px; top: .58em; width: 5px; height: 5px; border: 1px solid var(--dim); rotate: 45deg }
-.quest h4 { margin: 4px 0 2px } .details h4 { margin: 12px 0 4px }
+.quest ul:not(.party) { display: grid; gap: 3px }
+.quest ul:not(.party) > li { position: relative; padding-left: 14px }
+.quest ul:not(.party) > li::before { content: ""; position: absolute; left: 1px; top: .58em; width: 5px; height: 5px; border: 1px solid var(--dim); rotate: 45deg }
+.quest h4 { margin: 4px 0 2px }
 .quest .open { justify-self: start; margin: -2px 0 -4px -9px; min-height: 32px; padding: 4px 9px; font-size: 13px }
+.quest[data-chosen] .open { color: var(--bright) }
 
 .thread { display: inline-flex; align-items: center; gap: 4px; font-size: 12.5px; color: var(--dim); white-space: nowrap }
 .thread:hover { color: var(--text) }
@@ -293,6 +302,15 @@ aside { border-left: 1px solid var(--seam) }
 /* --- The Way --- */
 
 .way { background: var(--ground); border: 1px solid var(--seam); border-radius: 12px; padding: 10px 11px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px }
+.way[data-large] { background: var(--plate); border-radius: 14px; padding: 14px 16px; gap: 11px }
+.way[data-large] .way-empty-label { background: var(--plate) }
+.way[data-large] .way-head { font-size: 13px }
+.way[data-large] .way-title { font-size: 12px }
+.way[data-large] .way-node { min-width: 84px; max-width: 132px; min-height: 50px; padding: 6px 10px; font-size: 12.5px }
+.way[data-large] .node-num { font-size: 12.5px }
+.way[data-large] .node-role { font-size: 11.5px }
+.way[data-large] .way-detail { padding-top: 13px; gap: 10px }
+.way[data-large] .way-detail-title { font-size: 15px }
 .way-head { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; font-size: 12px; color: var(--dim) }
 .way-title { text-transform: uppercase; letter-spacing: .05em; font-weight: 650; font-size: 11px }
 .way-counts { font-variant-numeric: tabular-nums }
@@ -370,7 +388,7 @@ aside { border-left: 1px solid var(--seam) }
 .way-detail-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px }
 .way-detail-head > div:first-child { min-width: 0; display: grid; gap: 2px }
 .way-detail-kicker { display: inline-flex; align-items: center; gap: 5px; font-size: 11.5px; color: var(--dim); font-weight: 600 }
-.way-detail-head h4 { margin: 0; font-size: 14px; font-weight: 650; line-height: 1.3 }
+.way-detail-title { margin: 0; font-size: 14px; font-weight: 650; line-height: 1.3 }
 .way-detail-actions { display: flex; align-items: center; gap: 4px; flex: none }
 .way-pill { font-size: 11.5px; font-weight: 650; padding: 2px 8px; border-radius: 99px; background: var(--raise); border: 1px solid var(--seam); color: var(--dim); white-space: nowrap }
 .way-pill[data-task=done] { background: color-mix(in srgb, var(--blood) 18%, var(--plate)); border-color: var(--blood); color: var(--bright) }
@@ -426,12 +444,149 @@ aside { border-left: 1px solid var(--seam) }
 .round-detail > header { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px }
 .round-detail > header b { font-size: 13px; font-weight: 650 }
 .round-detail > header .way-close { margin-left: auto }
+.round-reasons { display: grid; gap: 7px }
+.round-reasons li { background: var(--ground); border: 1px solid var(--seam); border-left: 2.5px solid var(--ask); border-radius: 10px; padding: 8px 11px; display: grid; gap: 3px; font-size: 13.5px }
+.round-reasons li b { font-size: 12.5px; font-weight: 650; color: var(--ask) }
+.party-box[data-large] .party { border-radius: 13px }
+.party-box[data-large] .party li { grid-template-columns: 38px minmax(0, 1fr); column-gap: 12px; padding: 10px 14px; background: var(--plate) }
+.party-box[data-large] .party-emblem { width: 34px; height: 34px }
+.party-box[data-large] .party-top b { font-size: 14px }
+.party-box[data-large] .party-what { font-size: 14px }
+.rounds[data-large] .round-mark { min-height: 36px; padding: 5px 12px; font-size: 13px }
+.rounds[data-large] .round-detail { background: var(--plate); padding: 12px 14px; font-size: 14px }
+.rounds[data-large] .round-reasons li { background: var(--plate); padding: 10px 13px }
 
-.details { border-top: 1px solid var(--seam); margin: 0 -14px -13px; padding: 4px 14px 8px }
-.fold { margin-left: -9px; font-size: 13px; padding: 4px 9px; min-height: 32px } .fold .icon { rotate: -90deg; transition: rotate .15s } .fold[aria-expanded=true] .icon { rotate: none }
-.details blockquote { border-left: 2px solid var(--blood); padding-left: 10px; font-size: 13.5px; margin: 4px 0; white-space: pre-wrap }
-.tasks { display: grid; gap: 10px } .tasks li { display: grid; gap: 2px; border-left: 2px solid var(--seam-2); padding-left: 10px } .tasks li[data-task=done] { border-color: var(--blood) } .tasks li[data-task=stuck] { border-color: var(--ask); border-left-style: dashed } .tasks b { font-weight: 600 }
-.threads { display: grid; gap: 4px }
+/* --- One quest page --- */
+
+.questpage { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column }
+.qp-back { display: inline-flex; align-items: center; gap: 5px; padding: 5px 10px 5px 6px; min-height: 36px; margin-left: -6px; font-size: 14px; font-weight: 600; color: var(--text) }
+.qp-crumb { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13.5px; color: var(--dim) }
+
+.qp-scroll { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 18px 20px 28px; container-type: inline-size }
+.qp-body { max-width: 960px; margin: 0 auto; display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; overflow-wrap: anywhere }
+.qp-missing h1 { font-size: 20px }
+.qp-missing h1:focus { outline: none }
+
+.qp-hero { background: var(--plate); border: 1px solid var(--seam); border-radius: 16px; display: grid; grid-template-columns: minmax(0, 1fr); overflow: hidden }
+.qp-hero-inner { padding: 14px 18px 16px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px }
+.qp-head { display: flex; gap: 14px; align-items: flex-start }
+.qp-id { flex: 1; min-width: 0; display: grid; gap: 4px }
+.qp-id h1 { font-size: 21px; font-weight: 700; line-height: 1.25; letter-spacing: -.015em; overflow-wrap: anywhere }
+.qp-id h1:focus { outline: none }
+.qp-why { font-size: 14px }
+
+.qp-columns { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; align-items: start }
+@container (min-width: 660px) {
+  .qp-columns[data-split] { grid-template-columns: minmax(0, 1fr) 252px; gap: 18px }
+}
+.qp-main { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; min-width: 0 }
+
+.qp-section { background: var(--plate); border: 1px solid var(--seam); border-radius: 14px; padding: 15px 17px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 11px; min-width: 0; overflow-wrap: anywhere }
+.qp-section > h2, .qp-section-head h2 { font-size: 12.5px; font-weight: 700; letter-spacing: .05em; text-transform: uppercase; color: var(--dim) }
+.qp-section-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 12px }
+.qp-sub { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; padding-top: 8px; border-top: 1px solid var(--seam) }
+.qp-sub > h3 { font-size: 13px; font-weight: 650; color: var(--dim) }
+
+.qp-words { display: grid; gap: 8px }
+.qp-words blockquote { border-left: 2.5px solid var(--blood); padding: 4px 0 4px 12px; font-size: 14.5px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--text) }
+.qp-media { display: flex; flex-wrap: wrap; gap: 10px }
+.qp-media li { max-width: 100%; min-width: 0 }
+.qp-media audio { width: min(280px, 100%); height: 40px }
+.qp-media video { max-width: min(100%, 420px); max-height: 320px; border-radius: 11px; background: #000 }
+
+.qp-hard { display: inline-flex; align-items: center; gap: 7px; font-size: 12.5px; color: var(--dim); font-variant-numeric: tabular-nums }
+.qp-hard-pips { display: inline-flex; gap: 3px; align-items: center }
+.qp-hard-pips i { width: 7px; height: 7px; rotate: 45deg; border: 1px solid var(--seam-2); background: transparent }
+.qp-hard-pips i[data-on] { background: var(--blood); border-color: var(--blood) }
+
+.qp-list { display: grid; gap: 6px }
+.qp-list > li { position: relative; padding-left: 15px; font-size: 14px; min-width: 0 }
+.qp-list > li::before { content: ""; position: absolute; left: 2px; top: .6em; width: 5px; height: 5px; border: 1.2px solid var(--blood); rotate: 45deg }
+
+.qp-tasks { display: grid; gap: 10px }
+.qp-task { background: var(--ground); border: 1px solid var(--seam); border-left: 3px solid var(--seam-2); border-radius: 11px; padding: 11px 13px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; min-width: 0 }
+.qp-task[data-task=done] { border-left-color: var(--blood) }
+.qp-task[data-task=running] { border-left-color: var(--bright) }
+.qp-task[data-task=stuck] { border-left-color: var(--ask); border-left-style: dashed }
+.qp-task-head { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 6px 10px }
+.qp-task-head h3 { flex: 1; min-width: 0; font-size: 14.5px; font-weight: 650; line-height: 1.35 }
+.qp-task-n { color: var(--dim); font-variant-numeric: tabular-nums; margin-right: 3px }
+
+.qp-task-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 5px 14px; font-size: 12.5px; color: var(--dim); font-variant-numeric: tabular-nums }
+.qp-task-meta > div { display: inline-flex; align-items: center; gap: 5px; min-width: 0 }
+.qp-task-meta dt { color: var(--dim); font-size: 11.5px }
+.qp-task-meta dd { color: var(--text); min-width: 0; overflow-wrap: anywhere }
+.qp-task-meta code { font: 11.5px ui-monospace, "SF Mono", Menlo, monospace; background: var(--raise); padding: 1px 5px; border-radius: 5px }
+.qp-role { display: inline-flex; align-items: center; gap: 4px }
+.qp-task-thread { margin-left: auto }
+
+.qp-task-block { display: grid; gap: 3px; font-size: 13.5px; min-width: 0 }
+.qp-kicker { font-size: 11px; font-weight: 650; letter-spacing: .04em; text-transform: uppercase; color: var(--dim) }
+.qp-task-result { border-left: 2px solid var(--seam-2); padding-left: 10px }
+.qp-task[data-task=done] .qp-task-result { border-left-color: var(--blood) }
+
+.qp-brief { border-top: 1px solid var(--seam); padding-top: 6px }
+.qp-brief summary { cursor: pointer; font-size: 13px; font-weight: 550; color: var(--dim); min-height: 28px; display: inline-flex; align-items: center; gap: 6px; list-style: none }
+.qp-brief summary::-webkit-details-marker { display: none }
+.qp-brief summary .icon { rotate: -90deg; transition: rotate .15s }
+.qp-brief[open] > summary .icon { rotate: none }
+.qp-brief summary:hover { color: var(--text) }
+.qp-brief-body { margin-top: 8px; padding: 10px 12px; border-radius: 9px; background: var(--plate); border: 1px solid var(--seam); font-size: 13.5px }
+
+.qp-commit { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px }
+.qp-commit code { font: 12.5px ui-monospace, "SF Mono", Menlo, monospace; background: var(--ground); border: 1px solid var(--seam); padding: 3px 8px; border-radius: 7px; overflow-wrap: anywhere; word-break: break-all }
+
+.qp-threads { display: grid; gap: 7px }
+.qp-threads li { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; background: var(--ground); border: 1px solid var(--seam); border-radius: 10px; padding: 8px 11px; font-size: 13px; color: var(--dim); font-variant-numeric: tabular-nums }
+.qp-threads li b { color: var(--text); font-weight: 650 }
+.qp-threads li code { font: 11.5px ui-monospace, "SF Mono", Menlo, monospace; background: var(--raise); padding: 1px 5px; border-radius: 5px }
+.qp-threads li .thread { margin-left: auto }
+
+.qp-skills { display: grid; gap: 8px }
+.qp-skills li { background: var(--ground); border: 1px solid var(--seam); border-radius: 10px; padding: 9px 12px; display: grid; gap: 4px; font-size: 13.5px }
+.qp-skills li b { font-weight: 650; color: var(--text) }
+
+/* --- Time line --- */
+
+.qp-timeline-col { min-width: 0 }
+.timeline { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0 }
+.timeline-item { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px }
+.timeline-day { display: flex; align-items: center; gap: 8px; font-size: 11.5px; font-weight: 650; color: var(--dim); margin: 10px 0 4px }
+.timeline-item:first-child .timeline-day { margin-top: 0 }
+.timeline-day::after { content: ""; flex: 1; border-top: 1px solid var(--seam) }
+
+.timeline-row { position: relative; display: grid; grid-template-columns: 14px minmax(0, 1fr); column-gap: 10px; padding-bottom: 12px }
+.timeline-item:last-child .timeline-row { padding-bottom: 0 }
+.timeline-row::before { content: ""; position: absolute; left: 6px; top: 12px; bottom: 0; width: 1.5px; background: var(--seam) }
+.timeline-item:last-child .timeline-row::before { display: none }
+
+.timeline-dot { width: 9px; height: 9px; border-radius: 50%; margin-top: 4px; justify-self: center; position: relative; z-index: 1; background: var(--seam-2); border: 2px solid var(--plate); box-shadow: 0 0 0 1px var(--seam-2) }
+.timeline-item[data-kind=taken] .timeline-dot,
+.timeline-item[data-kind=go] .timeline-dot,
+.timeline-item[data-kind=begun] .timeline-dot,
+.timeline-item[data-kind=done] .timeline-dot,
+.timeline-item[data-kind=pushing] .timeline-dot { background: var(--blood); box-shadow: 0 0 0 1px var(--blood) }
+.timeline-item[data-kind=passed] .timeline-dot,
+.timeline-item[data-kind=delivered] .timeline-dot { background: var(--done); box-shadow: 0 0 0 1px var(--done) }
+.timeline-item[data-kind=back] .timeline-dot,
+.timeline-item[data-kind=stuck] .timeline-dot,
+.timeline-item[data-kind=again] .timeline-dot { background: var(--ask); box-shadow: 0 0 0 1px var(--ask) }
+.timeline-item[data-kind=judge] .timeline-dot { background: var(--text); box-shadow: 0 0 0 1px var(--text) }
+
+.timeline-body { min-width: 0; display: grid; gap: 2px }
+.timeline-time { display: flex; flex-wrap: wrap; align-items: baseline; gap: 3px 7px; font-size: 11.5px; color: var(--dim); font-variant-numeric: tabular-nums }
+.timeline-time time { font-weight: 600; color: var(--dim) }
+.timeline-gap { color: var(--dim); opacity: .82 }
+.timeline-srv { color: var(--dim) }
+.timeline-what { font-size: 13.5px; line-height: 1.38; color: var(--text); font-weight: 500; overflow-wrap: anywhere }
+.timeline-item[data-kind=back] .timeline-what,
+.timeline-item[data-kind=stuck] .timeline-what { color: var(--ask) }
+.timeline-item[data-kind=delivered] .timeline-what,
+.timeline-item[data-kind=passed] .timeline-what { color: var(--done) }
+.timeline-why { font-size: 13px; color: var(--dim); margin-top: 2px; border-left: 2px solid var(--seam-2); padding-left: 8px }
+.timeline-item[data-kind=back] .timeline-why,
+.timeline-item[data-kind=stuck] .timeline-why { border-left-color: var(--ask) }
+.timeline-note { font-size: 13px; color: var(--text); margin-top: 2px; border-left: 2px solid var(--blood); padding-left: 8px; white-space: pre-wrap; overflow-wrap: anywhere }
 
 /* --- Leaders and the tavern --- */
 
@@ -501,7 +656,7 @@ aside { border-left: 1px solid var(--seam) }
   .app, .app:not([data-page=chat]) { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) auto }
   .rail, .app > main { display: none }
   [data-view=menu] .rail { display: flex; border: 0 }
-  [data-view=chat] > main, [data-view=page] > main { display: flex }
+  [data-view=chat] > main, [data-view=page] > main, [data-view=quest] > main { display: flex }
   .app > .center { grid-column: auto }
   .back { display: inline-flex }
   .to-board { display: none }
@@ -523,7 +678,16 @@ aside { border-left: 1px solid var(--seam) }
   .chat .quest { width: 100% }
   .quest { padding: 0 12px 12px }
   .quest-band { margin: 0 -12px; padding: 9px 12px }
-  .details { margin: 0 -12px -12px; padding: 4px 12px 8px }
+  .quest-band[data-large] { margin: 0; padding: 11px 13px }
+  .qp-scroll { padding: 12px 10px 20px }
+  .qp-body { gap: 12px }
+  .qp-hero-inner { padding: 12px 13px 13px; gap: 10px }
+  .qp-head { gap: 10px }
+  .qp-id h1 { font-size: 18px }
+  .qp-section { padding: 13px 12px; gap: 9px }
+  .qp-task { padding: 10px 10px }
+  .way[data-large] { padding: 10px 10px }
+  .way[data-large] .way-node { min-width: 64px; min-height: 44px; padding: 4px 6px }
   .state-line { max-width: 100% }
   .way { padding: 8px 9px }
   .way-stage[data-parallel] { padding: 4px }

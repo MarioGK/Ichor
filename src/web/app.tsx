@@ -5,10 +5,14 @@ import { Board } from "./board.tsx"
 import { Chat } from "./chat.tsx"
 import { Feast } from "./effects.tsx"
 import { order, useLive, type State } from "./live.ts"
+import { QuestPage } from "./questpage.tsx"
 import { Rail } from "./rail.tsx"
 import { Servers } from "./servers.tsx"
 import { Device, RoomSettings, Workspace } from "./settings.tsx"
 import { go, Icon, mark, needs, useRoute, type Route } from "./ui.tsx"
+
+// Remember where the person came from before opening a quest page, per workspace or room.
+const lastViews = new Map<string, string>()
 
 /** The chat that shows: the one in the address, else the last one, else the first. */
 function chosen(live: State, route: Route) {
@@ -37,7 +41,7 @@ function App() {
       if (e.altKey && /^Digit[1-9]$/.test(e.code)) {
         const p = [...live.project].sort((a, b) => a.name.localeCompare(b.name))[Number(e.code.slice(5)) - 1]
         if (p) { e.preventDefault(); go(`w/${p.id}`) }
-      } else if (e.key === "Escape" && !e.defaultPrevented && !(e.target as Element).closest?.("input, textarea, select")) {
+      } else if (e.key === "Escape" && !e.defaultPrevented && !(e.target as Element | null)?.closest?.("input, textarea, select")) {
         if (route.view && route.view !== "chat") go(`${route.at}/${route.id}`)
         else if (route.at === "servers" || route.at === "settings") go("")
       }
@@ -48,21 +52,32 @@ function App() {
 
   if (!live.seen) return <Gate live={live} />
 
+  const base = room ? `r/${room.id}` : project ? `w/${project.id}` : ""
+  if (base && (route.at === "w" || route.at === "r") && route.id === id && route.view !== "quest" && route.view !== "setup") {
+    lastViews.set(base, route.view || "chat")
+  }
+  const questOpen = !guest && route.view === "quest" && !!(project || room)
+  const prevView = base ? lastViews.get(base) : undefined
+  const backTo = prevView === "board" || prevView === "leaders" || prevView === "tavern" ? `${base}/${prevView}` : base
+  const backLabel = prevView === "board" ? "Back to the quest board" : prevView === "leaders" ? "Back to Leaders" : prevView === "tavern" ? "Back to the tavern" : "Back to the chat"
+  const backShort = prevView === "board" ? "Board" : prevView === "leaders" ? "Leaders" : prevView === "tavern" ? "Tavern" : "Chat"
+
   const page = route.at === "servers" && !guest ? "servers" : route.at === "settings" ? "settings" : route.view === "setup" && id ? "setup" : "chat"
   // A phone shows one thing at a time.
-  const view = route.at === "menu" ? "menu" : page !== "chat" ? "page" : ["board", "leaders", "tavern"].includes(route.view) ? "board" : "chat"
+  const view = route.at === "menu" ? "menu" : page !== "chat" ? "page" : questOpen ? "quest" : ["board", "leaders", "tavern"].includes(route.view) ? "board" : "chat"
 
   return <div className="app" data-page={page} data-view={view}>
     <Rail route={route} current={page === "chat" || page === "setup" ? id : undefined} />
     {page === "servers" ? <main><Servers /></main>
       : page === "settings" ? <main><Device /></main>
       : page === "setup" ? <main>{room ? <RoomSettings room={room} /> : project && !guest ? <Workspace key={project.id} p={project} /> : null}</main>
+      : questOpen ? <QuestPage key={route.quest} project={project} room={room} questId={route.quest} backTo={backTo} backLabel={backLabel} backShort={backShort} />
       : project || room ? <Chat key={id} project={project} room={room} /> : <main className="center">{guest ? <NoRooms /> : <Welcome />}</main>}
     {page === "chat" && (project || room) && <aside aria-label="Quest board"><Board project={project} room={room} view={route.view} quest={route.quest} /></aside>}
     <footer className="tabbar">
       <button aria-current={view === "menu" ? "page" : undefined} onClick={() => go("menu")}><Icon name="list" />Chats</button>
       <button aria-current={view === "chat" && id ? "page" : undefined} disabled={!id} onClick={() => go(`${room ? "r" : "w"}/${id}`)}><Icon name="chat" />Chat</button>
-      <button aria-current={view === "board" ? "page" : undefined} disabled={!id} onClick={() => go(`${room ? "r" : "w"}/${id}/board`)}><Icon name="quests" />Quests{asks > 0 && <b className="count">{asks}</b>}</button>
+      <button aria-current={view === "board" || view === "quest" ? "page" : undefined} disabled={!id} onClick={() => go(`${room ? "r" : "w"}/${id}/board`)}><Icon name="quests" />Quests{asks > 0 && <b className="count">{asks}</b>}</button>
     </footer>
     <Notices live={live} />
     <Feast />

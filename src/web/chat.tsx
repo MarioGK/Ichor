@@ -4,7 +4,7 @@ import type { Media, Message, Project, Quest, Room } from "../types.ts"
 import { Composer } from "./composer.tsx"
 import { order, useLive, type State } from "./live.ts"
 import { Markdown } from "./markdown.tsx"
-import { QuestCard } from "./quest.tsx"
+import { QuestCard, questPath } from "./quest.tsx"
 import { clock, day, go, Icon, mark, needs, Person, safeLink, size, StateIcon, Tile } from "./ui.tsx"
 
 type StateLineKind = "stuck" | "wait" | "asking" | "push" | "done"
@@ -137,7 +137,7 @@ export function Chat({ project, room }: { project?: Project; room?: Room }) {
       {(room || !guest) && <button className="icon-button" aria-label={room ? "Settings of the room" : "Settings of the workspace"} title={room ? "Room" : "Workspace settings"} onClick={() => go(`${room ? "r" : "w"}/${room?.id ?? project!.id}/setup`)}><Icon name="tune" /></button>}
     </header>
 
-    <Scroll key={room?.id ?? project!.id} count={stream.length} first={firstKey} last={lastKey}
+    <Scroll key={room?.id ?? project!.id} chatKey={room ? `r:${room.id}` : `w:${project!.id}`} count={stream.length} first={firstKey} last={lastKey}
       older={full.length ? () => { for (const id of full) order("older", { ...(guest ? { room: id } : { project: id }), before: Math.min(...live.message.filter(m => (guest ? m.room : m.project) === id).map(m => m.at)) }) } : undefined}>
       {!stream.length && <div className="hello">
         <img src={mark} alt="" width={88} height={88} />
@@ -146,9 +146,9 @@ export function Chat({ project, room }: { project?: Project; room?: Room }) {
       </div>}
       {stream.map(it => {
         if (it.kind === "day") return <p key={it.key} className="day"><span>{day(it.at)}</span></p>
-        if (it.kind === "quest") return <div key={it.key} className="item item-quest" data-attached={it.attached || undefined}><QuestCard q={it.quest} /></div>
+        if (it.kind === "quest") return <div key={it.key} className="item item-quest" data-attached={it.attached || undefined}><QuestCard q={it.quest} room={room} /></div>
         if (it.kind === "line") return <div key={it.key} className="item item-line"><StateLine m={it.message} kind={it.lineKind} q={it.quest} isLatest={it.isLatest} guest={guest} room={room} /></div>
-        return <div key={it.key} className="item"><Bubble m={it.message} live={live} names={named} inRoom={!!room} follows={it.follows} /></div>
+        return <div key={it.key} className="item"><Bubble m={it.message} live={live} names={named} room={room} follows={it.follows} /></div>
       })}
       {thinking.map(p => <p key={p.id} className="thinking" role="status"><i /><i /><i />
         <span>{room ? `The God of ${p.name}` : "The God"} is reading, on {p.god!.server}</span>
@@ -165,7 +165,7 @@ export function Chat({ project, room }: { project?: Project; room?: Room }) {
 
 function StateLine({ m, kind, q, isLatest, guest, room }: { m: Message; kind: StateLineKind; q?: Quest; isLatest: boolean; guest: boolean; room?: Room }) {
   const words = stateLineText(kind, q, m, guest)
-  const href = q ? (room ? `#r/${room.id}/board/${q.id}` : !guest ? `#w/${q.project}/board/${q.id}` : undefined) : undefined
+  const href = q && !guest ? `#${questPath(q, room)}` : undefined
   return <div className="state-line" data-kind={kind} data-latest={isLatest || undefined}>
     <StateIcon state={stateLineToQuestState[kind]} size={14} />
     {!isLatest && href
@@ -175,10 +175,15 @@ function StateLine({ m, kind, q, isLatest, guest, room }: { m: Message; kind: St
   </div>
 }
 
+// Keep each chat's reading place while somebody visits a quest page and comes back.
+const savedScroll = new Map<string, { top: number; stuck: boolean }>()
+
 /** Stays at the end while somebody follows it, and keeps the reading place when cards move or older messages load. */
-function Scroll({ children, count, first, last, older }: { children: ReactNode; count: number; first?: string; last?: string; older?: () => void }) {
+function Scroll({ children, chatKey, count, first, last, older }: { children: ReactNode; chatKey: string; count: number; first?: string; last?: string; older?: () => void }) {
   const box = useRef<HTMLDivElement>(null), inner = useRef<HTMLDivElement>(null)
-  const stuck = useRef(true), height = useRef(0), seen = useRef({ first, last, count })
+  const restored = savedScroll.get(chatKey)
+  const stuck = useRef(restored ? restored.stuck : true), height = useRef(0), seen = useRef({ first, last, count })
+  const needsRestore = useRef(!!restored && !restored.stuck)
   const anchor = useRef<{ el: HTMLElement; offset: number } | null>(null)
   const [fresh, setFresh] = useState(false)
 
@@ -196,10 +201,22 @@ function Scroll({ children, count, first, last, older }: { children: ReactNode; 
     anchor.current = null
     setFresh(false)
     if (box.current) box.current.scrollTop = box.current.scrollHeight
+    savedScroll.set(chatKey, { top: box.current?.scrollTop ?? 0, stuck: true })
   }
 
   useLayoutEffect(() => {
     const b = box.current!
+    if (needsRestore.current) {
+      needsRestore.current = false
+      const prev = savedScroll.get(chatKey)
+      if (prev && !prev.stuck) {
+        b.scrollTop = Math.min(prev.top, Math.max(0, b.scrollHeight - b.clientHeight))
+        seen.current = { first, last, count }
+        height.current = b.scrollHeight
+        recordAnchor()
+        return
+      }
+    }
     const changedLast = last !== seen.current.last
     const grew = count > seen.current.count
     if (stuck.current) {
@@ -213,6 +230,7 @@ function Scroll({ children, count, first, last, older }: { children: ReactNode; 
     seen.current = { first, last, count }
     height.current = b.scrollHeight
     recordAnchor()
+    savedScroll.set(chatKey, { top: b.scrollTop, stuck: stuck.current })
   })
 
   // Pictures that load and cards that grow must not push the end out of sight.
@@ -236,6 +254,7 @@ function Scroll({ children, count, first, last, older }: { children: ReactNode; 
       stuck.current = b.scrollHeight - b.scrollTop - b.clientHeight < 80
       if (stuck.current) { setFresh(false); anchor.current = null }
       else recordAnchor()
+      savedScroll.set(chatKey, { top: b.scrollTop, stuck: stuck.current })
     }}>
       <div ref={inner} className="stream">
         {older && <button className="quiet older" onClick={older}>Show earlier messages</button>}
@@ -246,7 +265,8 @@ function Scroll({ children, count, first, last, older }: { children: ReactNode; 
   </div>
 }
 
-function Bubble({ m, live, names, inRoom, follows }: { m: Message; live: State; names: string[]; inRoom: boolean; follows: boolean }) {
+function Bubble({ m, live, names, room, follows }: { m: Message; live: State; names: string[]; room?: Room; follows: boolean }) {
+  const inRoom = !!room
   const god = m.from === "god"
   const user = god ? undefined : live.user.find(u => u.id === m.by)
   const from = live.project.find(p => p.id === m.by)
@@ -260,30 +280,30 @@ function Bubble({ m, live, names, inRoom, follows }: { m: Message; live: State; 
       {m.text && <Markdown text={m.text} names={names} />}
       {m.media?.map(id => <Attachment key={id} id={id} media={live.media.find(x => x.id === id)} />)}
     </div>
-    {mine && <p className="meta"><time>{clock(m.at)}</time><Note m={m} live={live} /></p>}
-    {!mine && !god && m.note && <p className="meta"><Note m={m} live={live} /></p>}
-    {god && quest && <p className="meta"><QuestLink q={quest}>{`Quest ${quest.n}: ${quest.title}`}</QuestLink></p>}
+    {mine && <p className="meta"><time>{clock(m.at)}</time><Note m={m} live={live} room={room} /></p>}
+    {!mine && !god && m.note && <p className="meta"><Note m={m} live={live} room={room} /></p>}
+    {god && quest && <p className="meta"><QuestLink q={quest} room={room}>{`Quest ${quest.n}: ${quest.title}`}</QuestLink></p>}
   </div>
 }
 
-function QuestLink({ q, children }: { q: Quest; children: string }) {
+function QuestLink({ q, room, children }: { q: Quest; room?: Room; children: string }) {
   const live = useLive()
-  return live.me?.role === "guest" ? <span>{children}</span> : <a href={`#w/${q.project}/board/${q.id}`}>{children}</a>
+  return live.me?.role === "guest" ? <span>{children}</span> : <a href={`#${questPath(q, room)}`}>{children}</a>
 }
 
 /** What became of a message: still open on the God's board, or a quest, an answer or a reason why not. */
-function Note({ m, live }: { m: Message; live: State }) {
+function Note({ m, live, room }: { m: Message; live: State; room?: Room }) {
   if (m.state === "failed") return <span className="note-failed">Not answered</span>
   if (m.note === "open") return <span className="note-open">{live.project.find(p => p.id === m.project)?.god && m.missed ? "Open, the God is asked again" : "Open"}</span>
   const b = m.became
   if (!b) return null
   const q = b.quest ? live.quest.find(q => q.id === b.quest) : undefined
   // A guest hears of a quest without its number.
-  if (q) return <span><QuestLink q={q}>{b.kind === "steer" ? `Added to quest ${q.n ?? "on the board"}` : q.n !== undefined ? `Became quest ${q.n}` : "Became a quest"}</QuestLink></span>
+  if (q) return <span><QuestLink q={q} room={room}>{b.kind === "steer" ? `Added to quest ${q.n ?? "on the board"}` : q.n !== undefined ? `Became quest ${q.n}` : "Became a quest"}</QuestLink></span>
   return <span>{b.kind === "answer" ? "Answered" : b.kind === "dropped" ? `Set aside${b.why ? `: ${b.why}` : ""}` : "On a quest"}</span>
 }
 
-function Attachment({ id, media }: { id: string; media?: Media }) {
+export function Attachment({ id, media }: { id: string; media?: Media }) {
   const url = `/media/${encodeURIComponent(id)}`, type = media?.type ?? ""
   if (/^image\/(?!svg)/.test(type)) return <a className="shot" href={url} target="_blank" rel="noreferrer"><img src={url} alt={media!.name} loading="lazy" /></a>
   if (type.startsWith("audio/")) return <audio src={url} controls preload="metadata" aria-label={media!.name} />

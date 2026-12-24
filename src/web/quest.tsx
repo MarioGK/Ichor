@@ -1,17 +1,31 @@
 /** A quest as a card: state first, the way of its tasks, the party, the Judge's rounds, and what a person can do. */
 import { useEffect, useId, useMemo, useRef, useState } from "react"
-import type { Leader, Quest, Role, Run, Task } from "../types.ts"
+import type { Leader, Quest, Role, Room, Run, Task } from "../types.ts"
 import { order, useLive } from "./live.ts"
 import { Markdown } from "./markdown.tsx"
-import { busy, Face, go, Icon, needs, over, safeLink, span, State, StateIcon, Sure, useNow } from "./ui.tsx"
+import { busy, Face, Icon, needs, over, safeLink, span, State, StateIcon, Sure, useNow } from "./ui.tsx"
 import { formatModel, RoleIcon, roleNames, Way } from "./way.tsx"
 
-const tasksOf = (all: Task[], q: Quest) => all.filter(t => t.quest === q.id).sort((a, b) => a.n - b.n)
+export const tasksOf = (all: Task[], q: Quest) => all.filter(t => t.quest === q.id).sort((a, b) => a.n - b.n)
+export const questPath = (q: Quest, room?: Room) => room ? `r/${room.id}/quest/${q.id}` : `w/${q.project}/quest/${q.id}`
 
-const Thread = ({ run }: { run: Run }) => safeLink(run.link)
+export const Thread = ({ run }: { run: Run }) => safeLink(run.link)
   ? <a className="thread" href={safeLink(run.link)} target="_blank" rel="noreferrer" aria-label="Open the thread in T3 Code" title="Open the thread in T3 Code">Thread<Icon name="out" size={12} /></a> : null
-function Since({ run }: { run: Run }) { const now = useNow(); return <>{span((run.ended ?? now) - run.started)}</> }
-function Age({ q }: { q: Quest }) { const now = useNow(); return q.at ? <small className="age">{span((q.ended ?? now) - q.at)}</small> : null }
+export function Since({ run }: { run: Run }) { const now = useNow(); return <>{span((run.ended ?? now) - run.started)}</> }
+export function Age({ q }: { q: Quest }) { const now = useNow(); return q.at ? <small className="age">{span((q.ended ?? now) - q.at)}</small> : null }
+
+export function StateBand({ q, owner, tell, large }: { q: Quest; owner: boolean; tell: (what: string, text?: string) => boolean; large?: boolean }) {
+  const showCta = owner && needs(q)
+  return <div className="quest-band" data-large={large || undefined}>
+    <State q={q} guest={!owner} large />
+    <div className="quest-band-side">
+      <Age q={q} />
+      {showCta && q.state === "asking" && <button className="go quest-cta" onClick={() => tell("go")}>Go</button>}
+      {showCta && q.state === "push?" && <button className="go quest-cta" onClick={() => tell("push")}>Push it</button>}
+      {showCta && q.state === "stuck" && <button className="go quest-cta" onClick={() => tell("again")}>Try again</button>}
+    </div>
+  </div>
+}
 
 const leaderActivity: Record<Quest["state"], string> = {
   posted: "Ready to claim",
@@ -27,23 +41,21 @@ const leaderActivity: Record<Quest["state"], string> = {
   stopped: "Stopped",
 }
 
-/** `full` is the card on the board. In the chat it is smaller and leads there. */
-export function QuestCard({ q, full, open }: { q: Quest; full?: boolean; open?: boolean }) {
+/** `full` is the card on the board. In the chat it is smaller and leads to the quest page. */
+export function QuestCard({ q, full, chosen, room }: { q: Quest; full?: boolean; chosen?: boolean; room?: Room }) {
   const live = useLive()
   const owner = live.me?.role !== "guest"
   const tasks = tasksOf(live.task, q)
   const hero = live.leader.find(l => l.id === q.hero)
   const card = useRef<HTMLElement>(null)
-  const [more, setMore] = useState(!!open)
 
   useEffect(() => {
-    if (!open || !full) return
-    setMore(true)
+    if (!chosen || !full) return
     card.current?.scrollIntoView({ block: "nearest" })
-  }, [open, full])
+  }, [chosen, full])
 
   const tell = (what: string, text?: string) => order("quest", { id: q.id, what, text })
-  const board = q.room ? `r/${q.room}/board/${q.id}` : `w/${q.project}/board/${q.id}`
+  const href = `#${questPath(q, room)}`
   const showCta = owner && needs(q)
 
   return <article
@@ -53,22 +65,15 @@ export function QuestCard({ q, full, open }: { q: Quest; full?: boolean; open?: 
     data-state={q.state}
     data-needs={showCta || undefined}
     data-full={full || undefined}
+    data-chosen={chosen || undefined}
     data-guest={!owner || undefined}
   >
-    <div className="quest-band">
-      <State q={q} guest={!owner} large />
-      <div className="quest-band-side">
-        <Age q={q} />
-        {showCta && q.state === "asking" && <button className="go quest-cta" onClick={() => tell("go")}>Go</button>}
-        {showCta && q.state === "push?" && <button className="go quest-cta" onClick={() => tell("push")}>Push it</button>}
-        {showCta && q.state === "stuck" && <button className="go quest-cta" onClick={() => tell("again")}>Try again</button>}
-      </div>
-    </div>
+    <StateBand q={q} owner={owner} tell={tell} />
 
     <header className="quest-head">
       {owner && <span className="face"><Face leader={hero} size={full ? 42 : 34} /></span>}
       <div className="quest-id">
-        <h3>{q.title}</h3>
+        <h3>{owner ? <a className="quest-title-link" href={href} aria-current={chosen ? "page" : undefined}>{q.title}</a> : q.title}</h3>
         <small className="quest-sub">
           {q.n !== undefined && <span>Quest {q.n}</span>}
           {owner && (hero
@@ -100,9 +105,7 @@ export function QuestCard({ q, full, open }: { q: Quest; full?: boolean; open?: 
 
     {owner && <Orders q={q} full={full} tell={tell} />}
 
-    {full
-      ? owner && <Details q={q} tasks={tasks} open={more} set={setMore} />
-      : owner && <button className="quiet open" onClick={() => go(board)}>Open on the quest board</button>}
+    {owner && <a className="button quiet open" href={href} aria-current={chosen ? "page" : undefined}>Open the quest</a>}
   </article>
 }
 
@@ -131,7 +134,7 @@ function ClampList({ title, items, max, limitChars = 150 }: { title: string; ite
   </div>
 }
 
-function Orders({ q, full, tell }: { q: Quest; full?: boolean; tell: (what: string, text?: string) => boolean }) {
+export function Orders({ q, full, tell }: { q: Quest; full?: boolean; tell: (what: string, text?: string) => boolean }) {
   const [write, setWrite] = useState<"change" | "add">()
   const [draft, setDraft] = useState("")
   if (q.state === "delivered" || (!full && !needs(q))) return null
@@ -181,7 +184,7 @@ function Orders({ q, full, tell }: { q: Quest; full?: boolean; tell: (what: stri
 }
 
 /** Everybody who stands in the party now: Leader with picture, running tasks, and active Judge. */
-function Party({ q, tasks, hero }: { q: Quest; tasks: Task[]; hero?: Leader }) {
+export function Party({ q, tasks, hero, large }: { q: Quest; tasks: Task[]; hero?: Leader; large?: boolean }) {
   if (over(q)) return null
   type Row = { key: string; kind: "leader" | "task" | "judge"; role?: Role; name: string; what: string; run?: Run; active?: boolean }
   const rows: Row[] = []
@@ -222,14 +225,14 @@ function Party({ q, tasks, hero }: { q: Quest; tasks: Task[]; hero?: Leader }) {
   if (!rows.length) return null
 
   const activeCount = rows.filter(r => r.active).length
-  return <section className="party-box" aria-label="The party">
+  return <section className="party-box" data-large={large || undefined} aria-label="The party">
     <header className="section-label"><span>Party</span>{activeCount > 0 && <small>{activeCount} active</small>}</header>
     <ul className="party">
       {rows.map(r => <li key={r.key} data-kind={r.kind} data-active={r.active || undefined}>
         <div className="party-who">
-          {r.kind === "leader" ? <span className="face"><Face leader={hero} size={28} /></span>
-            : r.kind === "judge" ? <span className="party-emblem" data-kind="judge"><StateIcon state="judging" size={15} /></span>
-            : <span className="party-emblem" data-kind="task"><RoleIcon role={r.role ?? "builder"} size={14} /></span>}
+          {r.kind === "leader" ? <span className="face"><Face leader={hero} size={large ? 36 : 28} /></span>
+            : r.kind === "judge" ? <span className="party-emblem" data-kind="judge"><StateIcon state="judging" size={large ? 18 : 15} /></span>
+            : <span className="party-emblem" data-kind="task"><RoleIcon role={r.role ?? "builder"} size={large ? 16 : 14} /></span>}
         </div>
         <div className="party-body">
           <p className="party-top">
@@ -297,7 +300,7 @@ function extractRounds(q: Quest): RoundMark[] {
   return legacy
 }
 
-function JudgeRounds({ q }: { q: Quest }) {
+export function JudgeRounds({ q, large, showReasons }: { q: Quest; large?: boolean; showReasons?: boolean }) {
   const rounds = useMemo(() => extractRounds(q), [q])
   const [pinnedKey, setPinnedKey] = useState<string | null>(null)
   const [focusedKey, setFocusedKey] = useState<string | null>(null)
@@ -313,6 +316,7 @@ function JudgeRounds({ q }: { q: Quest }) {
   if (!rounds.length) return null
   const activeKey = pinnedKey ?? (focusedKey && focusedKey !== dismissedKey ? focusedKey : null)
   const active = activeKey ? rounds.find(r => r.key === activeKey) : undefined
+  const inlineReasons = showReasons ? rounds.filter(r => r.why && r.key !== active?.key) : []
 
   const close = (key?: string) => {
     setPinnedKey(null)
@@ -327,7 +331,7 @@ function JudgeRounds({ q }: { q: Quest }) {
     refs.current.get(next.key)?.focus()
   }
 
-  return <section className="rounds" aria-label="Judge rounds">
+  return <section className="rounds" data-large={large || undefined} aria-label="Judge rounds">
     <div className="rounds-row">
       <span className="rounds-label">Judge</span>
       <div className="rounds-marks">
@@ -378,40 +382,19 @@ function JudgeRounds({ q }: { q: Quest }) {
         {active.run && <Thread run={active.run} />}
         <button type="button" className="icon-button way-close" aria-label="Close round details" onClick={() => close(active.key)}><Icon name="close" size={14} /></button>
       </header>
-      {active.why && <p className="why">{active.why}</p>}
+      {active.why && <div className="why"><Markdown text={active.why} /></div>}
       {active.verdict === "passed" && !!active.evidence?.length && <ul>
         {active.evidence.slice(0, 4).map((ev, i) => <li key={i}><Markdown text={ev} /></li>)}
       </ul>}
       {active.verdict === "passed" && !active.evidence?.length && <p className="dim">Passed the Judge.</p>}
     </div>}
+    {inlineReasons.length > 0 && <ul className="round-reasons">
+      {inlineReasons.map(r => <li key={r.key} data-verdict={r.verdict}>
+        <b>Round {r.n} — {r.verdict === "back" ? "Sent back" : r.verdict === "passed" ? "Passed" : "In trial"}</b>
+        <div className="why"><Markdown text={r.why!} /></div>
+      </li>)}
+    </ul>}
   </section>
 }
-
-function Details({ q, tasks, open, set }: { q: Quest; tasks: Task[]; open: boolean; set: (v: boolean) => void }) {
-  const done = tasks.filter(t => t.state === "done").length
-  return <div className="details">
-    <button className="quiet fold" aria-expanded={open} onClick={() => set(!open)}><Icon name="down" size={14} />Details{tasks.length ? `, ${done} of ${tasks.length} tasks done` : ""}{q.round > 1 ? `, judge round ${q.round}` : ""}</button>
-    {open && <div>
-      <h4>Goal</h4><div data-goal-text=""><Markdown text={q.goal} /></div>
-      {!!q.words?.length && <><h4>Your words</h4>{q.words.map((w, i) => <blockquote key={i}>{w}</blockquote>)}</>}
-      {tasks.length > 0 && <><h4>Tasks</h4><ol className="tasks">{tasks.map(t => <li key={t.id} data-task={t.state}>
-        <b>{t.n}. {t.title}</b>
-        <small>{roleNames[t.role ?? "builder"]}, {t.state === "done" ? "done" : t.state === "running" ? "at work" : t.state === "stuck" ? "stuck" : t.after.length ? `waits for ${t.after.join(", ")}` : "waits for room"}{t.run && <> on {t.run.server}, <Since run={t.run} /></>}{t.tries > 1 && `, try ${t.tries}`} {t.run && <Thread run={t.run} />}</small>
-        {t.done_means && <small>Done means: {t.done_means}</small>}
-        {t.why && <p className="why">{t.why}</p>}
-        {t.summary && <Markdown text={t.summary} />}
-      </li>)}</ol></>}
-      {(q.leader || q.judge) && <><h4>Threads</h4><ul className="threads">
-        {q.leader && <li>Leader on {q.leader.server}, <Since run={q.leader} /> <Thread run={q.leader} /></li>}
-        {q.judge && <li>Judge, round {q.round}, on {q.judge.server}, <Since run={q.judge} /> <Thread run={q.judge} /></li>}
-      </ul></>}
-      <List title="Tests" items={q.plan?.tests} />
-      <List title="What the Judge saw" items={q.evidence} />
-      {q.why && over(q) && <p className="why">{q.why}</p>}
-      {q.commit && <p><small>Commit <code>{q.commit.slice(0, 9)}</code></small></p>}
-    </div>}
-  </div>
-}
-const List = ({ title, items }: { title: string; items?: string[] }) => items?.length ? <><h4>{title}</h4><ul>{items.map((x, i) => <li key={i}><Markdown text={x} /></li>)}</ul></> : null
 
 export { Way }

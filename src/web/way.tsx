@@ -29,7 +29,7 @@ function RunTime({ run }: { run: Run }) {
   return <>{span((run.ended ?? now) - run.started)}</>
 }
 
-const taskStateWord = (t: Task, delivered: boolean) => {
+export const taskStateWord = (t: Task, delivered: boolean) => {
   if (delivered || t.state === "done") return "done"
   if (t.state === "running") return "at work"
   if (t.state === "stuck") return "stuck"
@@ -71,7 +71,7 @@ function computeStages(tasks: Task[]): Task[][] {
   return cols.filter(Boolean).map(c => c.sort((a, b) => a.n - b.n))
 }
 
-export function Way({ tasks, state, compact, guest }: { tasks: Task[]; state: Quest["state"]; compact?: boolean; guest?: boolean }) {
+export function Way({ tasks, state, compact, guest, large }: { tasks: Task[]; state: Quest["state"]; compact?: boolean; guest?: boolean; large?: boolean }) {
   const delivered = state === "delivered"
   const goalState = delivered ? "done" : state === "judging" || state === "pushing" || state === "push?" ? "running" : state === "stuck" ? "stuck" : "waiting"
   const emptyFlow: Flow = delivered ? "done" : busy({ state } as Quest) || state === "push?" ? "running" : state === "stuck" ? "stuck" : undefined
@@ -95,7 +95,7 @@ export function Way({ tasks, state, compact, guest }: { tasks: Task[]; state: Qu
 
   // Switch to top-to-bottom stages when horizontal would crowd or on narrow phones.
   const vertical = tasks.length > 0 && width > 0 && (
-    width < stages.length * 90 + 78 ||
+    width < stages.length * (large ? 104 : 90) + 78 ||
     (width < 360 && stages.length > 1) ||
     maxParallel > 4
   )
@@ -224,7 +224,7 @@ export function Way({ tasks, state, compact, guest }: { tasks: Task[]; state: Qu
   }, [hasTasks])
 
   if (!tasks.length) {
-    return <div ref={wrapRef} className="way way-empty" data-way="" data-state={state} data-compact={compact || undefined}>
+    return <div ref={wrapRef} className="way way-empty" data-way="" data-state={state} data-compact={compact || undefined} data-large={large || undefined}>
       <div className="way-empty-track" role="img" aria-label={`The way: ${emptyWords[state]}`}>
         <span className="way-start" data-way-start="" aria-hidden="true">
           <svg width="12" height="12" viewBox="0 0 12 12"><path d="M2 1.5L10.5 6 2 10.5z" /></svg>
@@ -276,7 +276,7 @@ export function Way({ tasks, state, compact, guest }: { tasks: Task[]; state: Qu
   const longSummary = summary.length > 260 || summary.split("\n").length > 5
   const shownSummary = longSummary && !fullResult ? `${summary.slice(0, 240).trimEnd()}…` : summary
 
-  return <div ref={wrapRef} className="way" data-way="" data-dir={vertical ? "vertical" : "horizontal"} data-compact={compact || undefined}>
+  return <div ref={wrapRef} className="way" data-way="" data-dir={vertical ? "vertical" : "horizontal"} data-compact={compact || undefined} data-large={large || undefined}>
     <div className="way-head">
       <span className="way-title">The way</span>
       <span className="way-counts">
@@ -376,7 +376,7 @@ export function Way({ tasks, state, compact, guest }: { tasks: Task[]; state: Qu
           <span className="way-detail-kicker">
             Task {activeTask.n} · <RoleIcon role={activeTask.role ?? "builder"} size={12} /> {roleNames[activeTask.role ?? "builder"]}
           </span>
-          <h4>{activeTask.title}</h4>
+          <p className="way-detail-title">{activeTask.title}</p>
         </div>
         <div className="way-detail-actions">
           <span className="way-pill" data-task={delivered ? "done" : activeTask.state}>{taskStateWord(activeTask, delivered)}</span>
