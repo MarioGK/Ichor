@@ -576,7 +576,7 @@ pub fn World.room_system(w: World, t: Thread) -> str {
         return "## Gods in this conversation\nPeople called these Gods into this conversation: ${std.text.join(names, ", ")}. Use `read_room` to see their answers."
     }
     let .Some(r) = w.rooms.rows.get_cloned(t.room) else { return "" }
-    let .Some(home) = w.threads.rows.get_cloned(t.room) else { return "" }
+    let .Some(home) = w.threads.rows.get_view(t.room) else { return "" }
     if !r.group {
         let s = "## You are a guest\nA person called you into the conversation \"${one_line(home.title)}\"."
         if w.projects.find(home.project) is .Some(p) { s.push(" It works on the project ${p.name}${if home.branch.is_empty() { "" } else { ", branch `${home.branch}`" }}. Its files are on another machine.") }
@@ -614,7 +614,7 @@ pub fn World.room_system(w: World, t: Thread) -> str {
 
 // Tools.
 
-@derive(std.Json, kit.Args)
+@derive(Copy, std.Json, kit.Args)
 @kit.Args(tool: "read_room", about: "Reads the whole conversation that people see here: messages of people, Gods and the Leader, newest last.")
 pub struct ReadRoom {
     @kit.Args(about: "How many messages, 20 when left out, at most 100") pub count: u64 = 20,

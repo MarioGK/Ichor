@@ -190,7 +190,7 @@ pub fn World.shared_chat(w: World, t: Thread, q: Req) -> Page needs { std.sys.Cl
     room_layout(mut h, q)
     kit.div(mut h, "shared-head")
     kit.icon(mut h, "chat")
-    kit.elem(mut h, "h1", [("class", "grow")], t.title.clone())
+    kit.elem(mut h, "h1", [("class", "grow")], t.title)
     room_people_button(mut h)
     kit.button(mut h, "room.profile", w.name_from(q.user), "user", .Plain, .Show("room-profile"))
     kit.end(mut h)

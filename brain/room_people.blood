@@ -114,7 +114,7 @@ pub fn World.room_manage(w: World, room: str, code: str = "", email: str = "") -
     if !code.is_empty() {
         let link = if email.is_empty() { pair_link(w.usual_address(), code) } else { "${w.usual_address()}/t/$room" }
         kit.div(mut h, "line")
-        kit.elem(mut h, "code", [("id", "room-link"), ("class", "grow share-addr")], link.clone())
+        kit.elem(mut h, "code", [("id", "room-link"), ("class", "grow share-addr")], link)
         kit.button(mut h, "room.copy", "Copy", "files", .Plain, .Here("noe.copyText(${std.json.encode(link)})"))
         kit.end(mut h)
         if email.is_empty() { kit.say(mut h, "muted small", "Send this private link to one person. It works once.") }

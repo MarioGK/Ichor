@@ -34,7 +34,7 @@ priv fn room_denied(mut guest: Browser, path: str, post: bool = false, want: u64
     guest.allow_status(0)
 }
 
-pub fn multiplayer(mut b: Browser, w: World) needs { Drive, http.HostLookup } fails { Fault } {
+priv fn multiplayer(mut b: Browser, w: World) needs { Drive, http.HostLookup } fails { Fault } {
     b.step("Invite a second person into one of two rooms")?
     let guest = Browser.start("${w.folder}/room-member", "${b.shots}/room-member")?
     defer Browser.stop(move guest)
@@ -132,7 +132,7 @@ pub fn multiplayer(mut b: Browser, w: World) needs { Drive, http.HostLookup } fa
     b.click_for("room-set.close", .Gone("Invite someone"))?
 }
 
-pub fn room_email(mut b: Browser, mut w: World) needs { Drive, http.HostLookup } fails { Fault } {
+priv fn room_email(mut b: Browser, mut w: World) needs { Drive, http.HostLookup } fails { Fault } {
     b.step("Address an invitation to a verified account and revoke it")?
     let word = brain.random_hex(32)
     let at = brain.now()
@@ -184,7 +184,7 @@ pub fn room_email(mut b: Browser, mut w: World) needs { Drive, http.HostLookup }
     fail Fault.Missing("Verified email acceptance needs a second real TerraScale OAuth account and its approval.")
 }
 
-pub fn room_wish(mut b: Browser, w: World) needs { Drive, http.HostLookup } fails { Fault } {
+priv fn room_wish(mut b: Browser, w: World) needs { Drive, http.HostLookup } fails { Fault } {
     b.step("Two workspaces each lend a God to a room")?
     b.patience_ms = 60_000
     let model = flow_model(mut b, w, true)?
