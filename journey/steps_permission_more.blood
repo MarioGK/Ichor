@@ -92,9 +92,9 @@ pub fn permission_waits(mut b: Browser, w: World) needs { Drive } fails { Fault 
     b.wait_for("one open question", "document.querySelectorAll('#asklist section').length === 1")?
     b.look("question-in-the-list")?
     b.pick("question.pick", "High", .Text("Nothing needs you"))?
-    outside_change(w, news, "thread.input_resolved", thread_id, "resolution", "resolved")?
     b.open("${w.origin}/t/$thread_id")?
     asked_long(mut b, "the model has the answer", model_says("/high/i"))?
+    outside_change(w, news, "thread.input_resolved", thread_id, "resolution", "resolved")?
     b.go("/p")?
     b.wait_for("the project and workspace stop asking", "[...document.querySelectorAll('[data-c=\"project.open\"]')].some(e=>e.querySelector('b').textContent==='Hedge' && !e.querySelector('.badge.ask')) && !document.querySelector('[data-c=\"side.workspace\"] .dot.ask')")?
     b.proves("old.decisions.count")
