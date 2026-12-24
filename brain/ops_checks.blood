@@ -6,7 +6,7 @@ namespace brain
 pub struct OpsCheck { pub name: str, pub ready: bool, pub hint: str, pub link: str, pub optional: bool = false }
 
 @derive(std.Json)
-pub struct OpsReport { pub ok: bool = true, pub strict: bool, pub checks: Vec<OpsCheck> = [] }
+pub struct OpsReport { pub ok: bool = true, pub strict: bool, pub checks: Vec<OpsCheck> = [], pub storage: OpsStorage = OpsStorage {} }
 
 priv fn OpsReport.check(mut report: OpsReport, name: str, ready: bool, hint: str, link: str, optional: bool = false) {
     if !ready && (report.strict || !optional) { report.ok = false }
@@ -14,7 +14,7 @@ priv fn OpsReport.check(mut report: OpsReport, name: str, ready: bool, hint: str
 }
 
 pub fn World.ops_checks(w: World, workspace: str, strict: bool) -> OpsReport needs { std.sys.Clock } {
-    let report = OpsReport { strict }
+    let report = OpsReport { strict, storage: w.backups.storage() }
     let s = w.setting_in(workspace)
     report.check("Settings", s.tidy_hour < 24 && w.zones.contains(s.zone), "Choose a recognized time zone and a tidy hour between 0 and 23.", "/settings")
     report.check("Database", w.stored, "TerraScale has not acknowledged the journal. Keep the brain online while it retries.", "/settings/backups")

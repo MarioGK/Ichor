@@ -133,6 +133,7 @@ async function visit(to, entry) {
     const note = document.createElement('div')
     note.className = 'toast'
     note.textContent = 'Noe does not answer. Try again in a moment.'
+    window.noeOfferRecovery?.()
     byId('toasts').append(note)
   } finally {
     if (mine === turn) delete document.documentElement.dataset.visiting

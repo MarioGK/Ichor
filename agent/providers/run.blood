@@ -278,6 +278,7 @@ fn Live.play(mut l: Live, job: Job, notes: std.sync.Channel<Note>, move cmd: std
     cmd.cwd = job.folder.clone()
     cmd.args.append_move(provider_args(job.turn.launch.args, job.env))
     if cmd.env.is_none() { cmd.env = .Some(job.env.clone()) }
+    lower_priority(job.data, mut cmd)
     let child = std.sys.spawn_io(cmd, std.sys.SpawnOptions.piped()) catch {
         std.sys.IoError { .. } => {
             l.end.error = "Could not start $name on this server."

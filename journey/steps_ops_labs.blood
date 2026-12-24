@@ -22,7 +22,7 @@ pub fn ops_lab_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.look("labs")?
     let path = "${w.folder}/harbor.css"
     std.sys.write_text(path, ":root { --accent: #4ca0aa; } .card { border-radius: 14px; }") catch { _ => fail Fault.Wrong("Could not prepare the stylesheet") }
-    b.attach("frontend.file", [path], .Some(true))?
+    b.attach("frontend.file", [path.clone()], .Some(true))?
     b.see("Using harbor.css")?
     b.open("${w.origin}/settings/servers")?
     b.wait_for("device style and connection survive reload", "getComputedStyle(document.documentElement).getPropertyValue('--accent').trim()==='#4ca0aa' && getComputedStyle(document.querySelector('#fleet .card')).borderRadius==='14px' && document.querySelectorAll('#fleet [title=Connected]').length>=2")?
@@ -32,6 +32,11 @@ pub fn ops_lab_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.click_for("frontend.restore", .Text("Using the bundled frontend."))?
     b.open("${w.origin}/settings/labs")?
     b.wait_for("restored bundled styles", "getComputedStyle(document.documentElement).getPropertyValue('--accent').trim()!=='#4ca0aa'")?
+    b.attach("frontend.file", [path.clone()], .Some(true))?
+    b.see("Using harbor.css")?
+    b.click_for("side.view", .Text("Use bundled frontend"))?
+    b.click_for("side.bundled", .Text("Using the bundled frontend."))?
+    b.wait_for("the menu removed the style layer", "getComputedStyle(document.documentElement).getPropertyValue('--accent').trim()!=='#4ca0aa'")?
     b.step("Track a live stylesheet on a worker and reject another process on the same port")?
     let port = free_port()?
     let dir = "${w.folder}/workers/data/scratch/$SHELL_THREAD/theme"
@@ -64,6 +69,9 @@ pub fn ops_lab_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.wait_for("a new server cannot replace the trusted one", "$accent !== '#33ccaa'")?
     b.press("Control+c")?
     b.proves("t3.frontend.live-edits")
+    b.click_for("frontend.recover", .Page("frontend=bundled"))?
     b.open("${w.origin}/settings/labs")?
+    b.wait_for("the unrelated process cannot restore the saved style on launch", "$accent !== '#33ccaa'")?
+    b.proves("t3.frontend.restore")
     b.click_for("labs.custom_frontend", .Gone("Choose stylesheet"))?
 }

@@ -1,7 +1,16 @@
 // The choices of Settings, Reading. They belong to this browser. `brain/reading.blood` draws the page.
 (() => {
   const root = document.documentElement
-  const all = () => { try { return JSON.parse(localStorage.getItem('noe.reading')) ?? {} } catch { return {} } }
+  function all() {
+    try {
+      const value = JSON.parse(localStorage.getItem('noe.reading')) ?? {}
+      if (typeof value !== 'object' || Array.isArray(value) || (value.font && typeof value.font !== 'string')) throw new TypeError()
+      return value
+    } catch (error) {
+      window.noeReportError?.(error)
+      return {}
+    }
+  }
   let now = all()
 
   function apply() {

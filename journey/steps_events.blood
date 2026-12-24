@@ -566,9 +566,11 @@ priv fn event_bot_triggers(mut b: Browser,w: World) needs { Drive } fails { Faul
 priv fn hook_end_steps(mut b: Browser, w: World, github: Sender) needs { Drive } fails { Fault } {
     b.step("A paused webhook takes nothing, and a deleted one is gone")?
     b.open("${w.origin}/settings/events")?
-    b.click_for("events.pause-hook", .Text("Resume"))?
+    b.pick("events.pause-hook", "Harbor", .Sends("/pause"))?
+    b.see("Resume", "#hooklist")?
     expect_status(github.send("ping", "d-11", "{\"zen\":\"Calm.\"}")?, 403, "a paused webhook")?
-    b.click_for("events.pause-hook", .Gone("Paused"))?
+    b.pick("events.pause-hook", "Resume", .Sends("/pause"))?
+    b.gone("Paused", "#hooklist")?
     b.click_and_answer("events.delete-hook", false, .Any)?
     b.click_and_answer("events.delete-hook", true, .Sends("/delete"))?
     b.wait_for("one webhook is left", "document.querySelectorAll('#hooklist .card').length === 1")?

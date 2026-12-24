@@ -30,12 +30,32 @@ pub fn World.outdated(w: World) -> Vec<Outdated> needs { std.sys.Clock } {
     out
 }
 
+/// A new version, a changed machine or a failed install brings the notice back.
+pub fn updates_mark(all: Vec<Outdated>) -> str {
+    let entries: Vec<str> = []
+    for x in all {
+        let id = match x.provider { .Some(p) => p.name(), .None => "noe" }
+        let key: Vec<str> = [x.host.clone(), id, x.from.clone(), x.to.clone(), x.failed.clone()]
+        entries.push(std.json.encode(key))
+    }
+    if entries.is_empty() { return "" }
+    entries.sort()
+    sha256(std.text.join(entries, "\n"))
+}
+
 /// The line in the menu. It is only there when something can be updated.
-pub fn World.side_updates(w: World, mut h: http.HtmlBuf) needs { std.sys.Clock } {
-    let n: u64 = 0
-    for x in w.outdated() { if x.can { n += 1 } }
+pub fn World.side_updates(w: World, mut h: http.HtmlBuf, session: str) needs { std.sys.Clock } {
+    let all = w.outdated()
+    let n = all.len()
     if n == 0 { return }
-    kit.open(mut h, "a", [("class", "item"), ("href", "/settings/providers/updates"), ("data-c", "side.updates")])
+    if w.pref(.Device(session.clone()), "updates.dismissed") == updates_mark(all) { return }
+    let names: Vec<str> = []
+    for x in all {
+        let name = match x.provider { .Some(p) => w.provider_title(p), .None => "Noe" }
+        if !names.contains(name) { names.push(name) }
+    }
+    let title = "Updates: ${std.text.join(names, ", ")}"
+    kit.open(mut h, "a", [("class", "item"), ("href", "/settings/providers/updates"), ("data-c", "side.updates"), ("title", title.clone()), ("aria-label", title)])
     kit.icon(mut h, "reload/green")
     kit.elem(mut h, "span", [("class", "name grow")], "Update")
     kit.elem(mut h, "span", [("class", "muted small num")], "$n")
@@ -71,7 +91,18 @@ pub fn World.draw_updates(w: World) -> http.SafeHtml needs { std.sys.Clock } {
         for x in all { if x.can && x.busy.is_empty() { open += 1 } }
         kit.div(mut h, "line")
         kit.elem(mut h, "span", [("class", "grow muted small")], w.pause_words(all))
-        if open > 0 { kit.button(mut h, "updates.all", "Update everything", "reload", .Main, .Post("/settings/providers/updates/all")) }
+        kit.button(mut h, "updates.dismiss", "Dismiss notice", "", .Ghost, .Post("/side/dismiss-updates/${updates_mark(all)}"))
+        if open > 0 {
+            let lines: Vec<str> = []
+            for x in all {
+                let name = match x.provider { .Some(p) => w.provider_title(p), .None => "Noe" }
+                let host = match w.hosts.find(x.host) { .Some(server) => server.name.clone(), .None => "Unknown server" }
+                let result = if !x.busy.is_empty() { "Skipped: already in progress" } else if !x.can { "Skipped: updater unavailable" } else { "${x.from} → ${x.to}" }
+                lines.push("$host · $name · $result")
+            }
+            lines.push(w.pause_words(all))
+            kit.button(mut h, "updates.all", "Update everything", "reload", .Main, .Sure { question: "Update these programs?\n${std.text.join(lines, "\n")}", url: "/settings/providers/updates/all/${updates_mark(all)}" })
+        }
         kit.end(mut h)
     }
     for x in w.hosts.rows.values() {
@@ -115,14 +146,16 @@ priv fn World.update_line(w: World, mut h: http.HtmlBuf, x: Outdated) {
 pub fn World.updates_act(mut w: World, q: Req) -> Reply needs { Change } {
     match q.at(3) {
         "all" => {
-            for x in w.outdated() { if x.can && x.busy.is_empty() { w.update_one(x) } }
+            let list = w.outdated()
+            if q.at(4) != updates_mark(list) { return .Say("The list changed. Review the new updates first.") }
+            for x in list { if x.can && x.busy.is_empty() { w.update_one(x) } }
             w.touch("updates")
             .Done
         }
         "one" | "server" => {
             for x in w.outdated() {
                 let same = match x.provider { .Some(p) => q.at(3) == "one" && p.name() == q.at(5), .None => q.at(3) == "server" }
-                if x.host == q.at(4) && same { w.update_one(x) }
+                if x.host == q.at(4) && same && x.can && x.busy.is_empty() { w.update_one(x) }
             }
             w.touch("updates")
             .Done

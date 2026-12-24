@@ -23,6 +23,11 @@ pub fn World.ops_service_page(w: World, host: str) -> Option<Page> needs { std.s
             kit.button(mut h, "service.updates", "Review updates", "", .Plain, .Go("/settings/updates"))
         }
         kit.button(mut h, "service.status", "Check service", "", .Plain, .Post("/settings/service/$host/status"))
+        if a.text.contains("New jobs: normal priority") {
+            kit.button(mut h, "service.protect", "Protect agent", "", .Plain, .Sure { question: "Give new provider jobs and terminal shells nice 10 and OOM score adjustment 500? Linux can end them before this agent under memory pressure. Existing jobs, SSH and Tailscale stay unchanged.", url: "/settings/service/$host/protect" })
+        } else if a.text.contains("New jobs: lower priority") {
+            kit.button(mut h, "service.undo", "Undo protection", "", .Plain, .Sure { question: "Use normal priority for new jobs? Existing jobs keep their current priority.", url: "/settings/service/$host/undo" })
+        }
         if a.text.starts_with("Managed agent · ") && !w.runs_on(host) {
             for (action, title, note) in [
                 ("restart", "Restart", "Restart the agent? It will disconnect briefly."),
@@ -44,7 +49,10 @@ pub fn World.ops_service_act(mut w: World, q: Req) -> Reply needs { Change } {
     let action = q.at(3)
     if !w.hosts.has(host) || !w.reachable(host) { return .Say("This agent is offline.") }
     let part = "ops-service:$host"
-    if action != "status" {
+    if action == "protect" || action == "undo" {
+        let .Some(a) = w.seen.get_view(part) else { return .Missing }
+        if !a.text.contains("New jobs:") || a.at + 60_000 < now() { return .Say("Check the service again first.") }
+    } else if action != "status" {
         if action != "repair" && action != "remove" && action != "restart" && action != "uninstall" { return .Missing }
         let .Some(a) = w.seen.get_cloned(part) else { return .Missing }
         if !a.text.starts_with("Managed agent · ") || a.at + 60_000 < now() || w.runs_on(host) { return .Say("Check the service again when the server is idle.") }

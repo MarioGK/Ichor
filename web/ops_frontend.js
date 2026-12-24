@@ -70,6 +70,7 @@
   }
   noe.restoreFrontend = async () => {
     clear()
+    document.getElementById('frontend-recovery')?.remove()
     try { await store(null); noe.say('Using the bundled frontend.') }
     catch { noe.say('Restored for this tab. Could not clear the saved choice.') }
   }
@@ -120,9 +121,10 @@
       if (id !== generation) return
       apply(css, current.name)
       if (file || current.thread) timer = setTimeout(() => refresh(id), 2000)
-    } catch {
+    } catch (error) {
       if (id === generation) {
         clear()
+        window.noeOfferRecovery?.()
         status('Style source unavailable. Using the bundled frontend.')
         store(null).catch(() => {})
       }

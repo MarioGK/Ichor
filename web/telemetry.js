@@ -9,7 +9,7 @@
     if (!s.src) continue
     const url = new URL(s.src)
     const file = url.pathname.split('/').pop()
-    if (url.origin === location.origin && /^[a-z0-9-]+\.js$/.test(file)) scripts.set(url.href, file)
+    if (url.origin === location.origin && /^[a-z0-9_-]+\.js$/.test(file)) scripts.set(url.href, file)
   }
   function report(error) {
     if (document.body.dataset.localUsage !== 'full' || reported.size >= 50) return
@@ -26,8 +26,20 @@
     const launch = document.readyState !== 'complete' ? 'yes' : ''
     fetch('/settings/telemetry/error', {method: 'POST', body: new URLSearchParams({kind, frames: frames.join(','), launch}), keepalive: true}).catch(() => {})
   }
-  addEventListener('error', e => report(e.error))
-  addEventListener('unhandledrejection', e => report(e.reason))
+  // This link must work even when the main script has not finished loading.
+  function recover() {
+    if (document.getElementById('frontend-recovery') || document.querySelector('#main')?.dataset.frontend !== 'yes') return
+    const link = document.createElement('a')
+    link.id = 'frontend-recovery'
+    link.dataset.c = 'frontend.recover'
+    link.href = '/settings/labs?frontend=bundled'
+    link.textContent = 'Use bundled frontend'
+    link.addEventListener('click', e => { e.preventDefault(); e.stopPropagation(); location.assign(link.href) })
+    document.body.append(link)
+  }
+  addEventListener('error', e => { recover(); report(e.error) })
+  addEventListener('unhandledrejection', e => { recover(); report(e.reason) })
+  window.noeOfferRecovery = recover
   window.noeReportError = report
   addEventListener('noe-page', () => {
     const main = document.querySelector('#main[data-local-usage]')

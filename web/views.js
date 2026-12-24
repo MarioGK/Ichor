@@ -362,9 +362,9 @@
   document.addEventListener('click', e => {
     const btn = e.target?.closest?.('[data-c="side.new"]')
     if (!btn) return
-    const projects = [...document.querySelectorAll('#side .side-folder[data-project]')].map(el => ({
-      id: el.dataset.project,
-      name: el.querySelector('.side-place .name')?.textContent?.trim() || el.dataset.project,
+    const projects = [...document.querySelectorAll('#side .side-folder[data-project], #side .side-member[data-member]')].map(el => ({
+      id: el.dataset.project || el.dataset.member,
+      name: el.querySelector('.side-place .name, [data-c="side.member"]')?.textContent?.trim() || el.dataset.project || el.dataset.member,
     }))
     if (projects.length < 2) return
     e.preventDefault()

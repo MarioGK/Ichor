@@ -5,6 +5,7 @@
 [data-c="scope.layers"] { min-height: 32px; line-height: 32px; cursor: pointer; }
 #ops-frontend label { display: grid; gap: 5px; margin-block: 12px; }
 #ops-frontend :is(input, select) { min-width: 0; max-width: 100%; }
+#frontend-recovery { position: fixed; z-index: 10000; inset: 12px 12px auto auto; background: Canvas; color: CanvasText; border: 1px solid; padding: 12px; border-radius: 6px; }
 .ops-license { margin-top: 10px; border-top: 1px solid var(--line); }
 .ops-license summary { cursor: pointer; padding: 12px 0; line-height: 1.5; }
 .ops-license p { white-space: pre-wrap; }
@@ -23,3 +24,5 @@
 .ops-mark { outline: 2px solid var(--sky); outline-offset: 3px; border-radius: 4px; }
 .ops-reset { justify-self: start; align-self: start; }
 .ops-reset[hidden] { display: none; }
+.side-member { padding-inline-start: 16px; }
+.side-folder.folded > .side-member { display: none; }

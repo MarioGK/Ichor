@@ -11,14 +11,37 @@ priv fn ops_request(origin: str, token: str, path: str, post: bool = false) -> O
     } catch { _ => .None }
 }
 
-priv fn ops_doctor_cli(args: Vec<str>, origin: str, token: str) -> u8 needs { http.Client, std.sys.Stdio } {
-    for i in 1..args.len() { if args[i] != "--strict" && args[i] != "--json" { std.sys.Stdio.eprintln("Usage: noe-brain doctor [--json] [--strict]"); return 2 } }
+priv fn ops_doctor_cli(args: Vec<str>, origin: str, token: str) -> u8 needs { http.Client, std.sys.Stdio, std.sys.Clock } {
+    let id = ""
+    let usage = "Usage: noe-brain doctor [--json] [--strict] [--dry-run] [--remove-backup ID [--fix]]"
+    for i in 1..args.len() {
+        if args[i - 1] == "--remove-backup" { continue }
+        match args[i] {
+            "--remove-backup" => {
+                if !id.is_empty() { std.sys.Stdio.eprintln(usage); return 2 }
+                id = args.get_cloned(i + 1) ?? ""
+                if !backup_id(id) { std.sys.Stdio.eprintln(usage); return 2 }
+            }
+            "--strict" | "--json" | "--dry-run" | "--fix" => ()
+            _ => { std.sys.Stdio.eprintln(usage); return 2 }
+        }
+    }
+    if args.contains("--fix") && id.is_empty() { std.sys.Stdio.eprintln("Choose an old backup with --remove-backup ID first."); return 2 }
+    if !id.is_empty() {
+        let copies = ops_request(origin, token, "/api/backups") ?? ""
+        let .Ok(list) = try std.json.decode<BackupStatus>(copies) else { std.sys.Stdio.eprintln("Cannot read the backup list."); return 2 }
+        let backups = Backups { copies: list.copies.clone() }
+        if !backups.can_prune(id) { std.sys.Stdio.eprintln("Choose an existing backup older than the two most recent ones."); return 2 }
+        if args.contains("--fix") && !args.contains("--dry-run") { return ops_backup_cli("prune", id, origin, token) }
+    }
     let strict = args.contains("--strict")
     let json = ops_request(origin, token, "/api/doctor?strict=$strict") ?? ""
     let report = std.json.decode<OpsReport>(json) catch { _ => { std.sys.Stdio.eprintln("Could not read the report. Check the address and maintenance token."); return 2 } }
     let text = ""
     if args.contains("--json") { text = "$json\n" }
     else {
+        text.push("Storage: ${report.storage.documents} documents at last backup, ${report.storage.encrypted_bytes} encrypted bytes, ${report.storage.reclaimable_bytes} bytes in older copies. TerraScale manages compaction.\n")
+        if !id.is_empty() { text.push("Dry run: verify the newest copy, then remove $id. Use --fix to apply.\n") }
         for item in report.checks {
             let state = if item.ready { "Ready" } else if item.optional { "Optional" } else { "Check" }
             text.push("$state\t${item.name}\t${item.hint}\n")
@@ -45,6 +68,10 @@ pub fn ops_cli(args: Vec<str>, origin: str, token: str) -> u8 needs { http.Clien
         _ => false
     }
     if !ok { std.sys.Stdio.eprintln("Usage: noe-brain backup list | backup create | backup verify ID | restore ID | drill ID"); return 2 }
+    ops_backup_cli(job, id, origin, token)
+}
+
+priv fn ops_backup_cli(job: str, id: str, origin: str, token: str) -> u8 needs { http.Client, std.sys.Stdio, std.sys.Clock } {
     let request = ""
     if job != "list" {
         let suffix = if id.is_empty() { "" } else { "/$id" }
@@ -62,7 +89,7 @@ pub fn ops_cli(args: Vec<str>, origin: str, token: str) -> u8 needs { http.Clien
         if report.request != request { std.sys.Stdio.eprintln("Another operation has started. Check the operations log."); return 2 }
         if !report.busy {
             std.sys.Stdio.write_out("${report.status}\n") catch { _ => return 2 }
-            return if report.status.starts_with("Backup complete.") || report.status.starts_with("Verified ") || report.status.starts_with("Rehearsal passed.") || report.status.starts_with("Restored and checked ") { 0 } else { 1 }
+            return if report.status.starts_with("Backup complete.") || report.status.starts_with("Verified ") || report.status.starts_with("Rehearsal passed.") || report.status.starts_with("Restored and checked ") || report.status.starts_with("Removed old backup ") { 0 } else { 1 }
         }
         std.sys.Clock.sleep(std.time.millis(500))
     }

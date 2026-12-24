@@ -75,6 +75,9 @@ pub fn ops_steps(mut b: Browser, mut w: World) needs { Drive, http.HostLookup } 
     b.feature("Project preferences")
     let projects = try ops_projects(mut b, w)
     b.end_feature(move projects)
+    b.feature("Project grouping")
+    let groups = try ops_project_groups(mut b, w)
+    b.end_feature(move groups)
     b.feature("Workspace defaults")
     let defaults = try ops_defaults(mut b, w)
     b.end_feature(move defaults)
@@ -296,6 +299,19 @@ priv fn ops_usage_steps(mut b: Browser, w: World) needs { Drive } fails { Fault 
     let text = b.read("navigator.clipboard.readText()")?
     if !text.contains("ops.js:") || text.contains(private_text) || text.contains("unreadable.jsonl") || text.contains(w.origin) || text.contains("Unexpected token") { fail Fault.Wrong("Browser report did not keep only app frame locations") }
     b.wait_for("a fingerprint and up to eight app frames", "/2× · [0-9a-f]{16} · ops[.]js:[0-9]+/.test(document.querySelector('#errors').innerText) && document.querySelector('#errors').innerText.split('.js:').length<=9")?
+    b.step("Open with damaged device preferences at phone width and copy the scrubbed startup report")?
+    b.size(390, 844)?
+    let saved = b.read("localStorage.getItem('noe.reading') || '{}'")?
+    b.read("(localStorage.setItem('noe.reading', '$private_text'), '')")?
+    b.open("${w.origin}/settings/reading")?
+    b.read("(localStorage.setItem('noe.reading', ${std.json.encode(saved)}), '')")?
+    b.open("${w.origin}/settings/telemetry")?
+    b.see("Startup · SyntaxError · 1×", "#errors")?
+    b.click_for("usage.copy-errors", .Text("Copied."))?
+    let launch = b.read("navigator.clipboard.readText()")?
+    if !launch.contains("UTC · Startup · SyntaxError") || !launch.contains("reading.js:") || launch.contains(private_text) || launch.contains(w.origin) { fail Fault.Wrong("The startup report is incomplete or contains private text") }
+    b.size(1280, 850)?
+    b.proves("t3.diagnostics.mobile-crash-log")
     b.click_for("usage.minimal", .Text("Work server: minimal"))?
     b.open("${w.origin}/settings/backups")?
     b.attach("backup.import", [file])?
@@ -587,7 +603,8 @@ priv fn ops_reload(mut b: Browser, mut w: World) needs { Drive } fails { Fault }
     b.wait_for("vault is ready", "[...document.querySelectorAll('.line')].some(r => r.innerText.includes('Vault entry') && r.innerText.includes('Ready'))")?
     b.proves("old.ops.onboarding")
     b.step("An open tab picks up a new brain version within one minute and keeps the draft")?
-    b.click_for("side.new", .Text("What should happen?"))?
+    b.click_for("side.new", .Text("No project"))?
+    b.click_for("new.pick-none", .Text("What should happen?"))?
     b.fill("composer.text", "An unfinished message for later")?
     b.expect_offline(true)
     w.brain_env = ["NOE_VERSION=journey-restart", "DO_NOT_TRACK=1", "T3CODE_TELEMETRY_TIER=full", "T3CODE_FEATURE_FLAGS=resource_totals"]
@@ -700,6 +717,33 @@ priv fn ops_backups(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     if !parsed.strict || parsed.ok || !parsed.checks.any({ c => c.name == "GitHub" && !c.ready && !c.hint.is_empty() }) { fail Fault.Wrong("The report hid an unavailable service") }
     let text = ops_command(w, ["doctor", "--strict"], 1)?
     if !text.contains("Ready\tVault") || !text.contains("Ready\tDatabase") || !text.contains("Optional\tHTTPS") { fail Fault.Wrong("The plain text doctor report is incomplete") }
+    for name in ["Settings", "Vault", "Database", "HTTPS", "GitHub", "Sandbox image", "Chat provider", "Disk on Work server"] {
+        if !parsed.checks.any({ c => c.name == name && (c.ready || (!c.hint.is_empty() && !c.link.is_empty())) }) { fail Fault.Wrong("Missing check or remedy: $name") }
+    }
+    b.proves("old.ops.doctor")
+    b.step("Preview backup retention, refuse a damaged replacement and keep the two latest copies")?
+    let _ = ops_command(w, ["doctor", "--fix", "--remove-backup", id.clone()], 2)?
+    let _ = ops_command(w, ["backup", "create"])?
+    let three = ops_command(w, ["backup", "list"])?
+    let newest = three.split("\t")[0].clone()
+    let dry = ops_command(w, ["doctor", "--strict", "--fix", "--dry-run", "--remove-backup", id.clone()], 1)?
+    if !dry.contains("Dry run:") || !dry.contains("Storage:") || !dry.contains(id) || three != ops_command(w, ["backup", "list"])? { fail Fault.Wrong("Dry run did not preserve all generations") }
+    b.open("${w.origin}/settings/storage")?
+    b.see("Brain · 3 backups")?
+    b.click_for("storage.backups", .Page("/settings/backups"))?
+    b.wait_for("only older copies may be removed", "document.querySelectorAll('[data-c=\"backup.prune\"]').length === 1 && document.querySelector('[data-c=\"backup.prune\"]').closest('article').dataset.backup === '$id'")?
+    b.click_and_answer("backup.prune", false, .Any)?
+    let replacement = "${w.folder}/brain/data/backups/$newest/1.age"
+    let intact = std.sys.Fs.read_text(replacement) catch { _ => fail Fault.Wrong("Missing replacement") }
+    std.sys.write_text(replacement, "$intact!") catch { _ => fail Fault.Wrong("Could not damage the replacement") }
+    b.click_and_answer("backup.prune", true, .Text("Kept the old backup."))?
+    if !(std.sys.Fs.exists(file) ?? false) { fail Fault.Wrong("Removed a backup after verification failed") }
+    std.sys.write_text(replacement, intact) catch { _ => fail Fault.Wrong("Could not restore the replacement") }
+    let fixed = ops_command(w, ["doctor", "--fix", "--remove-backup", id.clone()])?
+    if !fixed.contains("Removed old backup $id") || (std.sys.Fs.exists(folder) ?? true) || ops_command(w, ["backup", "list"])?.trim().lines().len() != 2 { fail Fault.Wrong("The selected backup was not removed safely") }
+    b.see("Removed old backup $id")?
+    b.gone("Remove old backup")?
+    b.proves("t3.storage.doctor")
 }
 
 priv fn ops_command(w: World, args: Vec<str>, expected: u8 = 0) -> str needs { Drive } fails { Fault } {

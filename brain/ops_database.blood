@@ -1,0 +1,36 @@
+namespace brain
+
+pub fn Backups.can_prune(b: Backups, id: str) -> bool {
+    backup_id(id) && b.copies.len() > 2 && b.copies[0].id != id && b.copies[1].id != id && b.copies.any({ c => c.id == id })
+}
+
+/// TerraScale manages its own physical pages. The locally reclaimable bytes
+/// are encrypted generations; never include the journal or quarantined DBs.
+@derive(std.Json)
+pub struct OpsStorage {
+    pub generations: u64 = 0, pub documents: u64 = 0, pub encrypted_bytes: u64 = 0,
+    pub reclaimable_bytes: u64 = 0, pub snapshot_at: u64 = 0,
+}
+
+pub fn Backups.storage(b: Backups) -> OpsStorage {
+    let s = OpsStorage { generations: b.copies.len() }
+    for i in 0..b.copies.len() {
+        let c = b.copies[i]
+        if i == 0 { s.documents = c.count; s.snapshot_at = c.at }
+        if c.bytes > std.u64.MAX - s.encrypted_bytes { continue }
+        s.encrypted_bytes += c.bytes
+        if i > 1 { s.reclaimable_bytes += c.bytes }
+    }
+    s
+}
+
+pub fn World.ops_database_card(w: World, mut h: http.HtmlBuf) needs { std.sys.Clock } {
+    let s = w.backups.storage()
+    kit.card(mut h, "Database storage", "TerraScale handles database compaction. Removing an older backup verifies the newest generation first. The journal and the two newest backups stay in place.")
+    if s.generations > 0 { kit.say(mut h, "hint", "${s.documents} documents at ${w.stamp("UTC", s.snapshot_at)} UTC") }
+    kit.say(mut h, "ops-wrap", "Brain · ${s.generations} backups · ${s.encrypted_bytes} encrypted bytes · ${s.reclaimable_bytes} bytes in older copies")
+    if s.reclaimable_bytes >= 1_073_741_824 { kit.say(mut h, "notice", "At least 1 GiB is available in older backups. Review the dates before removing any.") }
+    if w.backups.status.starts_with("Kept the old backup") || w.backups.status.starts_with("Could not remove the old backup") { kit.say(mut h, "notice", w.backups.status) }
+    kit.button(mut h, "storage.backups", "Review backups", "", .Plain, .Go("/settings/backups"))
+    kit.end(mut h)
+}

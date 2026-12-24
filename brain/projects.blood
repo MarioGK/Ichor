@@ -81,6 +81,7 @@ pub fn World.project_page(w: World, q: Req) -> Option<Page> {
     kit.form_open(mut h, "project", "/p/$id")
     for f in ProjectFields.fields(ProjectFields { name: p.name.clone(), url: p.url.clone(), base: p.base.clone(), setup: p.setup.clone() }) { kit.input(mut h, "project", f) }
     w.mode_field(mut h, "project.mode", .Project(id.clone()), "As in Settings, Threads")
+    w.ops_group_field(mut h, .Project(id.clone()), true)
     select(mut h, "project.resume", "resume", "Continue interrupted turns after restart", [("", "Use the server setting"), ("on", "Always"), ("off", "Never")], w.pref(.Project(id.clone()), "go-on"))
     menu_field(mut h, "Default workspace")
     select(mut h, "project.workspace-mode", "workspace_mode", "Default workspace", [("", "As in Settings, Threads"), ("worktree", "New worktree"), ("local", "Local checkout")], w.pref(.Project(id.clone()), "project.workspace-mode"))
@@ -124,6 +125,7 @@ pub fn World.project_act(mut w: World, q: Req) -> Reply needs { Change } {
         p.setup = f.setup.clone()
         if !id.is_empty() {
             w.keep_mode_field(.Project(p.id.clone()), q.field("mode"))
+            w.ops_group_choice(.Project(p.id.clone()), q)
             w.set_pref(.Project(p.id.clone()), "project.workspace-mode", match q.field("workspace_mode") { "worktree" | "local" => q.field("workspace_mode"), _ => "" })
             w.set_pref(.Project(p.id.clone()), "project.model", q.field("model"))
         }

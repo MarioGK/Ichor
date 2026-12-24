@@ -9,6 +9,21 @@ pub fn ops_service_steps(mut b: Browser, w: World) needs { Drive } fails { Fault
     b.click_for("service.status", .Text("Standalone or externally supervised"))?
     b.see("0 turns")?
     b.wait_for("standalone worker offers no system changes", "!document.querySelector('[data-c=\"service.restart\"]')")?
+    b.step("Preview process protection and verify kernel priorities in new worker terminals")?
+    b.click_and_answer("service.protect", false, .Any)?
+    if !b.asked.any({ text => text.contains("nice 10") && text.contains("500") }) { fail Fault.Wrong("Missing priority preview") }
+    b.see("New jobs: normal priority")?
+    b.click_and_answer("service.protect", true, .Text("New jobs: lower priority"))?
+    b.open(thread_address(w, "terminal"))?
+    open_terminal(mut b)?
+    shell_run(mut b, "echo priority $$(cat /proc/$$$$/oom_score_adj) $$(ps -o ni= -p $$$$)")?
+    shell_says(mut b, "priority 500 10")?
+    b.open("${w.origin}/settings/service/ho_workers")?
+    b.click_and_answer("service.undo", true, .Text("New jobs: normal priority"))?
+    b.open(thread_address(w, "terminal"))?
+    open_terminal(mut b)?
+    shell_run(mut b, "echo normal $$(cat /proc/$$$$/oom_score_adj) $$(ps -o ni= -p $$$$)")?
+    b.wait_for("the normal process settings returned", "[...document.activeElement.querySelectorAll('.vt-line')].some(el => /^normal -?[0-9]+ -?[0-9]+$$/.test(el.textContent.trim()) && el.textContent.trim() !== 'normal 500 10')")?
     b.step("Provision a temporary Linux home and start the actual supervisor with its own new token")?
     b.open("${w.origin}/settings/servers")?
     b.click_for("fleet.add", .Text("Create token"))?
@@ -85,6 +100,7 @@ pub fn ops_service_steps(mut b: Browser, w: World) needs { Drive } fails { Fault
     if (std.sys.Fs.read_text(unit) ?? "") != text || (std.sys.Fs.read_text(envfile) ?? "") != line { fail Fault.Wrong("Repair did not restore the unit or changed service.env") }
     b.proves("t3.service.env")
     b.click_for("service.status", .Text("Installed: yes"))?
+    b.proves("t3.service.install")
     b.click_and_answer("service.uninstall", true, .Text("Service operation accepted: uninstall"))?
     for path in [unit.clone(), "$root/service", "$root/$version", "$root/token"] { if std.sys.Fs.exists(path) ?? true { fail Fault.Wrong("Uninstall left a program or token behind") } }
     if !(std.sys.Fs.exists("$root/data/lock") ?? false) || (std.sys.Fs.read_text(envfile) ?? "") != line { fail Fault.Wrong("Uninstall removed user data") }

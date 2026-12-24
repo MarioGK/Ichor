@@ -85,7 +85,10 @@ pub fn hold_shell(folder: str) needs { std.sys.Fs, std.sys.Clock, std.sys.Unix, 
     std.sys.Net.set_nonblocking(listener, true) ?? ()
     let (width, height) = (sane(start.cols, 80, 400), sane(start.rows, 24, 200))
     let args: Vec<str> = if start.command.is_empty() { ["-l"] } else { ["-l", "-c", start.command.clone()] }
-    let begun = try pty.Pty.spawn(shell, args, pty.SpawnOptions { cwd: root.clone(), env: .Clear(move env), size: pty.WinSize.new(height, width) })
+    let cmd = std.sys.command(shell)
+    cmd.args = args
+    lower_priority(std.path.parent(std.path.parent(folder) ?? "") ?? "", mut cmd)
+    let begun = try pty.Pty.spawn(cmd.program, cmd.args, pty.SpawnOptions { cwd: root.clone(), env: .Clear(move env), size: pty.WinSize.new(height, width) })
     let h = Holder { folder: folder.clone(), start, root: root.clone(), listener, looked: hold_ms() }
     h.state.root = root.clone()
     h.state.folder = root

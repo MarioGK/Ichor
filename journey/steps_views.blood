@@ -846,6 +846,8 @@ priv fn views_search_and_new_thread_steps(mut b: Browser, mut w: World) needs { 
     b.proves("t3.threads.new.workspace-choice")
 
     b.step("Worktree setup progress card shows failure output, retry, cancel and without-setup")?
+    let setup_model = views_model(w)
+    if setup_model.is_empty() { fail Fault.Missing("The worker needs an approved signed-in provider to dispatch worktree setup") }
     // Create a tiny real git repo locally with a failing setup command so setup card runs on the real worker!
     let setup_repo = "${w.folder}/setup-repo"
     let _ = run_git_init(setup_repo)?
@@ -864,6 +866,8 @@ priv fn views_search_and_new_thread_steps(mut b: Browser, mut w: World) needs { 
     b.pick("fleet.pause", "Resume", .Gone("Resume"))?
 
     b.open("${w.origin}/p/$setup_proj_id")?
+    b.choose("composer.model", setup_model)?
+    if b.value("composer.model")? != setup_model { fail Fault.Wrong("Unexpected model for setup") }
     b.fill("composer.text", "Run setup script test")?
     b.click_for("composer.send", .Page("/t/"))?
     b.wait_for("setup failed card shown", "document.getElementById('cards').innerText.includes('The folder could not be prepared') && document.getElementById('cards').innerText.includes('SETUP_MARKER_FAIL')")?

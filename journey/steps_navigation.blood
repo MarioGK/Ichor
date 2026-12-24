@@ -11,7 +11,7 @@ pub fn navigation_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fa
     b.look("navigation-home")?
 
     b.step("The menu has questions, bots, rooms, projects, threads and settings, and nothing else")?
-    b.wait_for("the entries of an empty menu with an optional update notice", "/^palette[.]open side[.]new side[.]workspace side[.]asks side[.]activity side[.]agents side[.]bots side[.]rooms side[.]new-room project[.]list threads[.]list (side[.]updates )?side[.]settings side[.]select-mode side[.]view$/.test([...document.querySelectorAll('#side [data-c]')].map(e => e.dataset.c).join(' '))")?
+    b.wait_for("the entries of an empty menu with an optional update notice", "/^palette[.]open side[.]new side[.]workspace side[.]asks side[.]activity side[.]agents side[.]search side[.]bots side[.]rooms side[.]new-room project[.]list threads[.]list (side[.]updates )?side[.]settings side[.]select-mode side[.]view$/.test([...document.querySelectorAll('#side [data-c]')].map(e => e.dataset.c).join(' '))")?
     b.click_for("side.asks", .Text("Nothing needs you"))?
     b.wait_for("the menu marks the open page", "document.querySelector('#side [aria-current=page]')?.dataset.c === 'side.asks'")?
     b.click_for("side.bots", .Text("No bots yet"))?
@@ -32,6 +32,10 @@ pub fn navigation_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fa
         b.open("${w.origin}$address")?
         b.wait_for("$address marks its page of Settings", "document.querySelector('.settings-nav [aria-current=page]')?.dataset.c === 'settings.$page'")?
     }
+    b.wait_for("groups and distinct page addresses in Settings", "(() => {const links=[...document.querySelectorAll('.settings-nav .tabs a')]; return ['Noe','Models and machines','What agents get','How work runs','Maintenance'].every(name=>[...document.querySelectorAll('.settings-nav .tab-group')].some(el=>el.textContent===name)) && new Set(links.map(l=>l.pathname)).size===links.length && ['reading','keys','threads','archive','diffs','servers','tools','diagnostics','storage','backups','updates','labs','about'].every(p=>links.some(l=>l.pathname==='/settings/'+p))})()")?
+    b.open("${w.origin}/settings/reading?setting=reading.width")?
+    b.wait_for("the setting at this address", "document.activeElement?.dataset.c==='reading.width' && document.activeElement.closest('.ops-mark')")?
+    b.proves("t3.settings.sections")
 
     b.step("Every file of the page has its version and comes from the memory of the browser")?
     b.open("${w.origin}/settings/people")?
@@ -144,7 +148,7 @@ priv fn panel_steps(mut b: Browser, project: str) needs { Drive } fails { Fault 
 /// Remembers the menu as it is now, and counts everything that is drawn in it. The mark of the open page does not count.
 priv fn watch_menu(mut b: Browser) needs { Drive } fails { Fault } {
     // What the last click changed has arrived when the menu was still for a moment.
-    b.wait_for("the page is still", "__journey.quiet() > 300")?
+    b.wait_for("the page is still and the shortcut hints are ready", "__journey.quiet() > 300 && ['palette.open','side.new'].every(c=>document.querySelector('#side [data-c=\"'+c+'\"]')?.hasAttribute('aria-keyshortcuts'))")?
     b.wait_for("watch the menu", """
         (() => {
           const side = document.querySelector('#side')

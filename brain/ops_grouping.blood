@@ -1,0 +1,43 @@
+namespace brain
+
+/// A project can have a different worktree on each worker. Keep the project
+/// ids and destinations intact: only its placement in the sidebar changes.
+pub fn World.ops_groups(w: World, workspace: str, order: Vec<str>) -> Map<str, Vec<str>> {
+    let default = w.pref_or(.Workspace(workspace.clone()), "sidebar.grouping", "repository")
+    let first: Map<str, str> = Map.new()
+    let groups: Map<str, Vec<str>> = Map.new()
+    for id in order {
+        let .Some(p) = w.projects.find(id) else { continue }
+        let mode = w.pref_or(.Project(id.clone()), "sidebar.grouping", default)
+        // The worker keys physical clones by their exact address. Only fold
+        // aliases of a remote when both the host and repository agree.
+        let key = match mode {
+            "repository" => match repo_address(p.url) { .Some((host, path)) => "remote:$host/$path", .None => "local:${p.url}" }
+            "path" => "path:${p.url}"
+            _ => "project:$id"
+        }
+        let root = first.get_cloned(key) ?? id.clone()
+        if root == id { first.insert(key, id.clone()) }
+        let ids = groups.remove(root) ?? []
+        ids.push(id.clone())
+        groups.insert(root, move ids)
+    }
+    groups
+}
+
+pub fn World.ops_group_field(w: World, mut h: http.HtmlBuf, scope: Whose, project: bool) {
+    let choices: Vec<(str, str)> = []
+    if project { choices.push(("", "Use workspace grouping")) }
+    choices.push(("repository", "By repository"))
+    choices.push(("path", "By repository and clone path"))
+    choices.push(("separate", "Separate projects"))
+    menu_field(mut h, "Group projects in the sidebar")
+    select(mut h, if project { "project.grouping" } else { "grouping.mode" }, "grouping", "Group projects in the sidebar", choices, w.pref_or(scope, "sidebar.grouping", if project { "" } else { "repository" }))
+    kit.close(mut h, "label")
+}
+
+pub fn World.ops_group_choice(mut w: World, scope: Whose, q: Req) needs { store.Db } {
+    if !q.sent.any({ field => field.0 == "grouping" }) { return }
+    let mode = q.field("grouping")
+    if mode == "" || mode == "repository" || mode == "path" || mode == "separate" { w.set_pref(scope, "sidebar.grouping", mode) }
+}

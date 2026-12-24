@@ -307,6 +307,10 @@
   }
   function hold(on) {
     held = on
+    for (const input of document.querySelectorAll('.terms-keys input')) {
+      if (on) input.setAttribute('aria-description', 'Ctrl is held for the next key')
+      else input.removeAttribute('aria-description')
+    }
     for (const b of document.querySelectorAll('[data-key="Control"]')) b.setAttribute('aria-pressed', on)
   }
   const KEYS = /^(Enter|Tab|Backspace|Escape|Arrow(Up|Down|Left|Right)|Home|End|Insert|Delete|Page(Up|Down)|F\d+)$/

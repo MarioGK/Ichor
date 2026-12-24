@@ -88,6 +88,7 @@ pub fn World.storage_page(w: World, q: Req) -> Page needs { std.sys.Clock } {
     h.raw("<div class=\"scroll\"><div class=\"wrap work\">")
     settings_tabs(mut h, "Storage")
     let host = if w.hosts.has(q.asked("host")) { q.asked("host") } else { "brain" }
+    if host == "brain" { w.ops_database_card(mut h) }
     kit.card(mut h, "Storage", "Optional rules run hourly. Empty fields turn them off. Delete now runs the saved rules on this machine only.")
     kit.div(mut h, "ops-actions")
     kit.button(mut h, "storage.host", "Brain", "", if host == "brain" { .Main } else { .Plain }, .Go("/settings/storage"))

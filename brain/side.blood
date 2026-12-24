@@ -112,6 +112,11 @@ pub fn World.side_act(mut w: World, q: Req) -> Reply needs { Change } {
         "group" => return w.place_group(q)
         "search" => return w.side_search(q)
         "arrange" => return w.arrange_sheet(q)
+        "dismiss-updates" => {
+            let mark = updates_mark(w.outdated())
+            if mark.is_empty() || mark != key { return .Say("The list changed. Review the new updates first.") }
+            w.set_pref(device, "updates.dismissed", mark)
+        }
         _ => return .Missing
     }
     let _ = w.dirty.insert(side_topic(q.workspace, q.session))
@@ -272,7 +277,7 @@ pub fn World.draw_side(w: World, workspace: str, session: str) -> http.SafeHtml 
     kit.end(mut h)
     h.raw("<div id=\"multi-bar\" class=\"multi-bar\" hidden data-ignore-morph></div>")
     kit.div(mut h, "side-foot")
-    w.side_updates(mut h)
+    w.side_updates(mut h, session)
     kit.button(mut h, "side.settings", "Settings", "gear/slate", .Item, .Go("/settings"))
     kit.button(mut h, "side.select-mode", "Select threads", "check", .Icon, .Here("noePhone.toggleSelect()"))
     kit.button(mut h, "side.view", "Arrange and filter this list", "sliders", .Icon, .Menu("/menu/side"))
@@ -371,10 +376,14 @@ priv fn World.side_projects(w: World, mut h: http.HtmlBuf, v: SideView, active: 
         below.insert(key, move list)
     }
     side_title(mut h, "project.list", "/p", "Projects")
-    for id in w.project_order(v, below) {
+    let order = w.project_order(v, below)
+    let groups = w.ops_groups(v.workspace, order)
+    for id in order {
+        let .Some(ids) = groups.remove(id) else { continue }
         let .Some(p) = w.projects.rows.get_cloned(id) else { continue }
         let mine = below.get_cloned(id) ?? []
-        w.side_folder(mut h, v, p, mine)
+        for member in ids { if member != id { mine.append_move(below.remove(member) ?? []) } }
+        w.side_folder(mut h, v, p, mine, ids)
     }
     side_title(mut h, "threads.list", "/t", "Threads")
     w.side_some(mut h, v, "loose", below.get_cloned("") ?? [], false, SIDE_FEW + 2)
@@ -406,7 +415,7 @@ pub fn World.project_order(w: World, v: SideView, below: Map<str, Vec<Thread>>) 
     list.map { x => x.0.clone() }
 }
 
-priv fn World.side_folder(w: World, mut h: http.HtmlBuf, v: SideView, p: Project, mine: Vec<Thread>) needs { std.sys.Clock } {
+priv fn World.side_folder(w: World, mut h: http.HtmlBuf, v: SideView, p: Project, mine: Vec<Thread>, members: Vec<str>) needs { std.sys.Clock } {
     let folded = w.is_folded(v, p.id)
     kit.open(mut h, "div", [("class", "side-folder${if folded { " folded" } else { "" }}"), ("data-project", p.id.clone())])
     kit.open(mut h, "div", [("class", "side-line side-place"), ("data-menu", "/menu/p/${p.id}"), ("data-folder", p.id.clone())])
@@ -421,7 +430,8 @@ priv fn World.side_folder(w: World, mut h: http.HtmlBuf, v: SideView, p: Project
         let s = w.status_of(t)
         if urgency(s.tone) > urgency(worst.tone) { worst = move s }
     } }
-    let wait = w.asks_of_project(p.id)
+    let wait: u64 = 0
+    for member in members { wait += w.asks_of_project(member) }
     if wait > 0 { kit.elem(mut h, "span", [("class", "badge ask num"), ("title", "Questions that wait")], "$wait") }
     if worst.tone != .Idle { kit.dot(mut h, worst.tone, worst.word) } else if folded && !mine.is_empty() { kit.elem(mut h, "small", [("class", "num")], "${mine.len()}") }
     kit.close(mut h, "a")
@@ -429,6 +439,14 @@ priv fn World.side_folder(w: World, mut h: http.HtmlBuf, v: SideView, p: Project
     kit.button(mut h, "side.new-in", "New thread in ${p.name}", "plus", .Icon, .Go("/p/${p.id}"))
     kit.end(mut h)
     kit.end(mut h)
+    for member in members {
+        if member == p.id { continue }
+        if w.projects.find(member) is .Some(other) {
+            kit.open(mut h, "div", [("class", "side-line side-member"), ("data-member", member.clone())])
+            kit.button(mut h, "side.member", other.name, "folder", .Item, .Go("/p/$member"))
+            kit.end(mut h)
+        }
+    }
     w.side_some(mut h, v, p.id, mine, true, SIDE_FEW)
     kit.end(mut h)
 }

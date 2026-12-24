@@ -61,7 +61,7 @@ pub fn World.background_page(w: World, q: Req) -> Option<Page> needs { std.sys.C
     if !w.policy.updates { kit.say(mut h, "hint", "Provider updates disabled by ${w.policy.organization}.") }
     if !w.reachable(id) { kit.say(mut h, "notice", "Offline. Saved settings apply on reconnection.") }
     else if w.seen.get_view("background:$id") is .Some(a) { kit.say(mut h, "hint", if a.error.is_empty() { a.text } else { "Waiting for a new agent report." }) }
-    kit.button(mut h, "background.refresh", "Refresh status", "", .Plain, .Go(url.clone()))
+    kit.button(mut h, "background.refresh", "Refresh status", "", .Plain, .Here("noe.visit(location.href)"))
     h.raw("</div></div></div>")
     .Some(Page { title: "Background activity", main: h.finish() })
 }

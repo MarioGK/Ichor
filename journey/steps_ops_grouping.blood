@@ -1,0 +1,40 @@
+namespace journey
+
+pub fn ops_project_groups(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    b.step("Keep three project records for two clone addresses of one remote")?
+    let addresses: Vec<str> = []
+    for name in ["Bay east", "Bay west", "Bay south"] {
+        b.open("${w.origin}/p")?
+        b.fill("project.name", name)?
+        b.fill("project.url", if name == "Bay south" { "https://example.org/journey/bay.git" } else { "https://example.org/journey/bay" })?
+        b.click_for("project.save", .Page("/p/pr_"))?
+        addresses.push(b.where()?)
+    }
+    let count = "[...document.querySelectorAll('#side .side-folder')].filter(el => el.innerText.includes('Bay ')).length"
+    b.wait_for("one repository by default", "$count === 1 && document.querySelectorAll('#side .side-member').length === 2")?
+    b.pick("side.member", "Bay east", .Page(addresses[0].clone()))?
+    b.click_for("project.edit", .Text("Use workspace grouping"))?
+    b.choose("project.grouping", "separate")?
+    b.click_for("project.save", .Gone("Edit project"))?
+    b.wait_for("the exception affects only Bay east", "$count === 2 && document.querySelectorAll('#side .side-member').length === 1")?
+    b.click_for("project.edit", .Text("Use workspace grouping"))?
+    b.choose("project.grouping", "")?
+    b.click_for("project.save", .Gone("Edit project"))?
+    b.wait_for("the reset restores grouping", "$count === 1")?
+    b.step("Group by clone path, keep every project separate, then restore the workspace default")?
+    b.open("${w.origin}/settings/preferences")?
+    for (mode, expected) in [("path", "2"), ("separate", "3"), ("repository", "1")] {
+        b.choose("grouping.mode", mode)?
+        b.click_for("grouping.save", .Sends("/preferences/grouping"))?
+        b.wait_for("$expected rows for $mode", "$count === $expected")?
+        b.open("${w.origin}/settings/preferences")?
+        if b.value("grouping.mode")? != mode { fail Fault.Wrong("Grouping did not survive a reload") }
+    }
+    for url in addresses {
+        b.open(url)?
+        b.click_for("project.edit", .Text("Use workspace grouping"))?
+        b.click_and_answer("project.archive", true, .Gone("Edit project"))?
+    }
+    b.wait_for("archived aliases disappear", "$count === 0")?
+    b.proves("t3.settings.project-grouping")
+}

@@ -3,8 +3,18 @@
 namespace journey
 
 pub fn clis_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
-    b.step("Pi answers with its own protocol")?
     b.enter(w)?
+    if std.sys.Env.var_non_empty("NOE_SKIP_MODELS").is_some() {
+        b.step("Install older official programs in the isolated agent homes without starting a model")?
+        cli_ground(mut w)?
+        b.open("${w.origin}/settings/providers")?
+        provider_shows(mut b, "Work server", "fx", "Not signed in", 90)?
+        cli_update(mut b, w)?
+        cli_alone(mut b, mut w)?
+        b.step("Pi and Claude answer after installation")?
+        fail Fault.Missing("Live provider calls disabled by NOE_SKIP_MODELS")
+    }
+    b.step("Pi answers with its own protocol")?
     if !(std.sys.Fs.exists("out/journey/tools/pi") ?? false) { fail Fault.Missing("Pi is not in out/journey/tools. journey/run.sh puts it there.") }
     open_settings(mut b, "providers", "/settings/providers")?
     provider_shows(mut b, "Work server", "Pi", "Ready", 60)?
@@ -103,17 +113,30 @@ priv fn cli_update(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     provider_open(mut b, w, "Work server", "Pi")?
     provider_wait(mut b, "the old and the new version", "/Version \\d+\\.\\d+\\.\\d+ is out\\. This server has 1\\.10\\.0\\./.test(document.querySelector('#provider').innerText)", 60)?
     b.see("Turns that run now keep the version that they have.", "#provider")?
+    b.step("The notice names the outdated programs and stays dismissed until the versions change")?
+    let notice = "document.querySelector('#side [data-c=\"side.updates\"]')"
+    provider_wait(mut b, "the provider names on the notice", "$notice?.title.includes('Pi') && $notice?.title.includes('fx')", 60)?
+    b.click_for("side.updates", .Page("/settings/providers/updates"))?
+    b.click_for("updates.dismiss", .Sends("/side/dismiss-updates/"))?
+    b.wait_for("notice hidden", "!$notice")?
+    provider_open(mut b, w, "Work server", "Pi")?
+    b.wait_for("same list still dismissed after reloading", "!$notice")?
     b.click_for("provider.update", .Text("Updating"))?
     provider_wait(mut b, "Pi in its new version", "document.querySelector('#provider').innerText.includes('This is the newest version.') && !document.querySelector('#provider').innerText.includes('1.10.0')", 120)?
     b.proves("t3.providers.update-cli")
 
     b.step("Update everything that is old with one button")?
     b.open(w.origin)?
+    b.wait_for("a changed list brings back the notice", "$notice?.title.includes('fx')")?
+    b.proves("t3.update.provider-checks")
     b.click_for("side.updates", .Page("/settings/providers/updates"))?
     b.see("0.0.19", "#updates")?
     b.see("No thread works on these servers, so nothing pauses.", "#updates")?
     b.look("updates")?
-    b.click_for("updates.all", .Text("At work"))?
+    b.click_and_answer("updates.all", false, .Any)?
+    if !b.asked.any({ question => question.contains("Skipped: updater unavailable") && question.contains("fx") && question.contains("nothing pauses") }) { fail Fault.Wrong("The update preview did not account for each machine") }
+    b.see("0.0.19", "#updates")?
+    b.click_and_answer("updates.all", true, .Text("At work"))?
     provider_wait(mut b, "fx to leave the list", "![...document.querySelectorAll('#updates .update-row')].some(r => r.innerText.includes('fx'))", 90)?
     b.pick("updates.look", "Look", .Page("/pi"))?
     b.open("${w.origin}/settings/providers/updates")?
