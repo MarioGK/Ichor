@@ -151,7 +151,7 @@ pub fn World.thread_page(w: World, q: Req) -> Option<Page> needs { std.sys.Clock
     kit.end(mut h)
     kit.div(mut h, "thread-foot")
     to_end_button(mut h)
-    if !t.task.is_empty() {
+    if w.quest_read_only(t) {
         w.read_only(mut h, t, w.closed_words(q, t))
         kit.end(mut h)
         return .Some(Page { title: t.title.clone(), on: ["thread:$id"], main: h.finish() })
@@ -229,7 +229,7 @@ pub fn World.draw_thread_part(w: World, kind: str, id: str) -> Option<Drawn> nee
 priv fn World.draw_head(w: World, t: Thread) -> http.SafeHtml needs { std.sys.Clock } {
     let h = http.HtmlBuf.new()
     kit.open(mut h, "header", [
-        ("id", "head"), ("data-menu", if t.task.is_empty() { "/menu/t/${t.id}" } else { "" }), ("data-part", was_part(t)),
+        ("id", "head"), ("data-menu", if w.quest_read_only(t) { "" } else { "/menu/t/${t.id}" }), ("data-part", was_part(t)),
         // `web/model_now.js` moves the menu of the composer along.
         ("data-model", if w.selected_profile(t) is .Some(a) { "${t.provider.name()}@${a.id}/${t.model}" } else { model_key(t.provider, t.model) }),
     ])
@@ -245,7 +245,7 @@ priv fn World.draw_head(w: World, t: Thread) -> http.SafeHtml needs { std.sys.Cl
     w.title_said(mut h, t.id)
     w.draw_mission_link(mut h, t)
     if t.state != .Idle { kit.badge(mut h, tone_of(t), word_of(t)) }
-    if !t.task.is_empty() { kit.end(mut h); kit.close(mut h, "header"); return h.finish() }
+    if w.quest_read_only(t) { kit.end(mut h); kit.close(mut h, "header"); return h.finish() }
     w.pull_mark(mut h, t.id)
     w.head_cost(mut h, t)
     let room = w.is_room(t.id)

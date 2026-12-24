@@ -351,7 +351,7 @@ priv fn World.own_thread(w: World, by: Caller, id: str) -> Result<Thread, str> {
 
 priv fn World.agent_thread(w: World, by: Caller, id: str) -> Result<Thread, str> {
     let t = w.own_thread(by, id)?
-    if !t.task.is_empty() { return .Err("Only the quest can direct this worker.") }
+    if w.quest_read_only(t) { return .Err("Only the Quest can direct this Party member.") }
     if t.agent.is_empty() { return .Err("This is a conversation of yours with a person, not work of an agent.") }
     .Ok(t)
 }

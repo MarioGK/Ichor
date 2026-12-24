@@ -30,7 +30,7 @@ pub fn World.quest_checked(w: World, m: Mission, all: Vec<Task>) -> bool {
 }
 
 pub fn World.check_quest(mut w: World, m: Mission, all: Vec<Task>) needs { Change } {
-    if m.state != .Running || (m.large && !m.approved) { return }
+    if m.state != .Running || (m.large && !m.approved) || !m.returned.is_empty() { return }
     let after: Vec<str> = []
     let proof = ""
     for t in all {
@@ -58,5 +58,13 @@ pub fn World.check_quest(mut w: World, m: Mission, all: Vec<Task>) needs { Chang
     let .Some(whole) = w.tasks.rows.get_cloned(m.whole) else { return }
     if !m.project.is_empty() && m.delivered.is_empty() { w.deliver_checked(m, whole); return }
     let delivery = if m.delivered.is_empty() { "" } else { "\n\nVerified on main: `${m.delivered}`" }
+    if !m.asked_in.is_empty() {
+        if m.handoff != m.whole {
+            let _ = w.missions.edit(m.id, { mut x => x.handoff = m.whole.clone(); x.offer = ""; x.reviewed = "" })
+            w.note(m.id, m.whole, "handoff", "noe", "The Judge passed the combined result. Waiting for the Leader’s report.")
+            w.tell_lead(m.id, "Deliver this Quest to the God now. Call finish_mission with a concise report covering the requested result and proof, and any reusable lesson. Receipt: ${m.whole}.\n${whole.summary}\nJudge: ${whole.verdict}$delivery")
+        }
+        return
+    }
     w.end_mission(m.id, "noe", "${whole.summary}\n\n${whole.verdict}$delivery")
 }

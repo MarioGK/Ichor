@@ -5,6 +5,7 @@ namespace brain
 /// One task in a plan.
 @derive(std.Json)
 pub struct PlanTask {
+    pub role: str = "",
     pub title: str = "",
     pub detail: str = "",
     pub done_when: str = "",
@@ -14,25 +15,27 @@ pub struct PlanTask {
 }
 
 @derive(std.Json)
-pub struct PlanMission { pub title: str = "", pub outcome: str = "", pub tasks: Vec<PlanTask> = [] }
+pub struct PlanMission { pub title: str = "", pub outcome: str = "", pub judge: str = "", pub tasks: Vec<PlanTask> = [] }
 
 /// Written by hand, because `kit.Args` has no lists of objects.
 priv fn plan_entry() -> str {
     kit.tool_entry("plan_mission", "Plan the quest. Noe dispatches ready tasks after any required owner approval.", [
         kit.arg<str>("title", "A name for the quest, at most six words", "", true),
         kit.arg<str>("outcome", "The result that everyone works for, in one to three sentences", "", true),
-        ("tasks", "{\"type\":\"array\",\"items\":{\"type\":\"object\",\"properties\":{\"title\":{\"type\":\"string\",\"description\":\"At most eight words\"},\"detail\":{\"type\":\"string\",\"description\":\"Everything the worker must know. It does not see this conversation.\"},\"done_when\":{\"type\":\"string\",\"description\":\"What must be true, so that somebody else can check it by looking or by running a command\"},\"after\":{\"type\":\"array\",\"items\":{\"type\":\"string\"},\"description\":\"Numbers of the tasks in this list that must be done first, such as [\\\"1\\\"]\"},\"who\":{\"type\":\"string\",\"description\":\"Empty for a worker, the name of an agent or bot, or you for the person\"},\"model\":{\"type\":\"string\",\"description\":\"Another model as provider/model. Usually empty.\"}},\"required\":[\"title\",\"detail\",\"done_when\"]}}", true),
+        kit.arg<str>("judge", "Model for the independent Judge, as provider/model. Noe supplies a separate Judge for every check.", "", false),
+        ("tasks", "{\"type\":\"array\",\"items\":{\"type\":\"object\",\"properties\":{\"title\":{\"type\":\"string\"},\"role\":{\"type\":\"string\",\"description\":\"Party role, e.g. Scout, Builder or Tester\"},\"detail\":{\"type\":\"string\",\"description\":\"Instructions and how to test them. Each member has a separate thread.\"},\"done_when\":{\"type\":\"string\",\"description\":\"Observable acceptance criteria for the Judge\"},\"after\":{\"type\":\"array\",\"items\":{\"type\":\"string\"},\"description\":\"Numbers of required earlier tasks, starting at 1\"},\"who\":{\"type\":\"string\",\"description\":\"Empty for a Party member, you for the owner\"},\"model\":{\"type\":\"string\",\"description\":\"provider/model\"}},\"required\":[\"title\",\"detail\",\"done_when\"]}}", true),
     ])
 }
 
 @derive(std.Json, kit.Args)
 @kit.Args(tool: "add_task", about: "Adds a task to the quest plan.")
 pub struct AddTask {
+    pub role: str = "",
     @kit.Args(required: true) pub title: str = "",
-    @kit.Args(about: "Everything the worker must know. It does not see this conversation.", required: true) pub detail: str = "",
+    @kit.Args(about: "Everything the Party member must know, including how to test.", required: true) pub detail: str = "",
     @kit.Args(about: "What must be true, so that somebody else can check it", required: true) pub done_when: str = "",
     @kit.Args(about: "Numbers of the tasks that must be done first") pub after: Vec<str> = [],
-    @kit.Args(about: "Empty for a worker, the name of an agent or bot, or you for the person") pub who: str = "",
+    @kit.Args(about: "Empty for a Party member, you for the owner") pub who: str = "",
     @kit.Args(about: "Another model as provider/model. Usually empty.") pub model: str = "",
 }
 
@@ -44,7 +47,7 @@ pub struct ChangeTask {
     pub detail: str = "",
     pub done_when: str = "",
     @kit.Args(about: "Numbers of the tasks that must be done first, or none") pub after: Vec<str> = [],
-    @kit.Args(about: "worker, the name of an agent or bot, or you for the person") pub who: str = "",
+    @kit.Args(about: "Party or you for the owner") pub who: str = "",
     @kit.Args(about: "Another model as provider/model") pub model: str = "",
 }
 
@@ -56,8 +59,12 @@ pub struct DropTask {
 }
 
 @derive(std.Json, kit.Args)
-@kit.Args(tool: "finish_mission", about: "Checks delivery status. Only Noe can close a quest after independent checks and delivery.")
-pub struct FinishMission { @kit.Args(about: "A short report for the person in Markdown: the result, where it is, and what is left open", required: true) pub report: str = "" }
+@kit.Args(tool: "finish_mission", about: "Leader: deliver the verified result to the God for review. Only Noe can close a Quest.")
+pub struct FinishMission {
+    @kit.Args(about: "The result and its evidence for each requirement", required: true) pub report: str = "",
+    @kit.Args(about: "Receipt from Noe after the Judge passed the whole result") pub receipt: str = "",
+    @kit.Args(about: "A reusable skill demonstrated by the Party, if any") pub lesson: str = "",
+}
 
 @derive(std.Json, kit.Args)
 @kit.Args(tool: "wait_for", about: "Wake a task after a time, when another quest ends, a commit's checks finish, a pull request gets a review or a webhook arrives.")
@@ -106,12 +113,18 @@ pub struct Verdict {
 pub fn World.mission_tools(w: World, by: Caller) -> Vec<str> {
     if by.thread.checks { return [Verdict.entry()] }
     if !by.thread.task.is_empty() { return [UpdateStep.entry(), AddEvidence.entry(), FinishTask.entry(), TaskBlocked.entry(), WaitFor.entry(), ReadMission.entry()] }
-    if w.mission_of(by.thread).is_none() { return [CreateWork.entry(), ListWork.entry()] }
-    [plan_entry(), AddTask.entry(), ChangeTask.entry(), DropTask.entry(), WaitFor.entry(), ReadMission.entry(), FinishMission.entry(), CreateWork.entry(), ListWork.entry()]
+    if w.mission_of(by.thread).is_none() {
+        if is_at_home(by.thread) && by.thread.room.is_empty() { return [CreateWork.entry(), ListWork.entry(), ReviewQuest.entry()] }
+        return [CreateWork.entry(), ListWork.entry()]
+    }
+    let entries = [plan_entry(), AddTask.entry(), ChangeTask.entry(), DropTask.entry(), WaitFor.entry(), ReadMission.entry(), FinishMission.entry()]
+    if w.mission_of(by.thread) is .Some(m) && !m.asked_in.is_empty() { entries.push(QuestBlocked.entry()) }
+    entries
 }
 
 /// Runs a tool of a mission. `.None` means that this caller has no tool with this name.
 pub fn World.use_mission_tool(mut w: World, by: Caller, name: str, args: str) -> Option<Result<str, str>> needs { Change } {
+    if name == "review_quest" { return .Some(match read_args<ReviewQuest>(args) { .Ok(a) => w.review_quest(by, a), .Err(e) => .Err(e.clone()) }) }
     if !by.thread.checks && by.thread.task.is_empty() {
         if name == "list_work" { return .Some(.Ok(w.list_work(by))) }
         if name == "create_work" { return .Some(match read_args<CreateWork>(args) { .Ok(a) => w.create_work(by,a), .Err(e) => .Err(e.clone()) }) }
@@ -119,8 +132,7 @@ pub fn World.use_mission_tool(mut w: World, by: Caller, name: str, args: str) ->
     let m = w.mission_of(by.thread)?
     if name == "finish_mission" {
         if m.state == .Done { return .Some(.Ok(m.report.clone())) }
-        w.note(m.id, "", "check", "noe", "Completion refused: independent evidence and delivery are required.")
-        return .Some(.Err("Completion refused: Noe needs independent evidence for every task, the whole result and delivery. A report cannot finish a quest."))
+        return .Some(match read_args<FinishMission>(args) { .Ok(a) => w.offer_quest(by, m, a), .Err(e) => .Err(e.clone()) })
     }
     if m.state == .Done || m.state == .Dropped { return .None }
     if by.thread.checks {
@@ -142,6 +154,7 @@ pub fn World.use_mission_tool(mut w: World, by: Caller, name: str, args: str) ->
         }
     }
     match name {
+        "quest_blocked" => .Some(match read_args<QuestBlocked>(args) { .Ok(a) => w.quest_blocked(m, a), .Err(e) => .Err(e.clone()) })
         "plan_mission" => .Some(match read_args<PlanMission>(args) { .Ok(a) => w.tool_plan(m, a), .Err(e) => .Err(e.clone()) })
         "add_task" => .Some(match read_args<AddTask>(args) { .Ok(a) => w.tool_add(m, a), .Err(e) => .Err(e.clone()) })
         "change_task" => .Some(match read_args<ChangeTask>(args) { .Ok(a) => w.tool_change(m, a), .Err(e) => .Err(e.clone()) })
@@ -170,6 +183,8 @@ priv fn World.tool_plan(mut w: World, m: Mission, a: PlanMission) -> Result<str,
     for i in 0..a.tasks.len() {
         let t = a.tasks[i].clone()
         let row = match w.row_from(m, t.title, t.detail, t.done_when, t.who, t.model) { .Ok(r) => r.clone(), .Err(e) => return .Err(e.clone()) }
+        row.role = short(one_line(t.role.trim()), 48)
+        if std.text.lower(row.role) == "judge" { return .Err("Noe appoints an independent Judge. Give the model in judge, outside tasks.") }
         for n in t.after {
             let k = std.num.parse_u64(n.trim()) ?? 0
             if k == 0 || k > a.tasks.len() || k == i + 1 { return .Err("Task ${i + 1} is after \"$n\". Use the number of another task in this list, starting with 1.") }
@@ -187,6 +202,7 @@ priv fn World.tool_plan(mut w: World, m: Mission, a: PlanMission) -> Result<str,
     }
     let title = short(a.title.trim(), 80)
     let _ = w.missions.edit(m.id, { mut x =>
+        if !a.judge.trim().is_empty() { x.checker = a.judge.trim() }
         x.outcome = a.outcome.trim()
         if !title.is_empty() { x.title = title.clone() }
     })
@@ -215,6 +231,8 @@ priv fn plan_has_circle(tasks: Vec<PlanTask>) -> bool {
 
 priv fn World.tool_add(mut w: World, m: Mission, a: AddTask) -> Result<str, str> needs { Change } {
     let row = match w.row_from(m, a.title, a.detail, a.done_when, a.who, a.model) { .Ok(r) => r.clone(), .Err(e) => return .Err(e.clone()) }
+    row.role = short(one_line(a.role.trim()), 48)
+    if std.text.lower(row.role) == "judge" { return .Err("Noe appoints a separate Judge.") }
     row.after = match w.read_after(m.id, a.after) { .Ok(l) => l.clone(), .Err(e) => return .Err(e.clone()) }
     w.revise(m.id, "", "lead", "Added the task \"${row.title}\".")
     let id = w.put_task(m.id, row)
@@ -356,6 +374,10 @@ pub fn World.tool_finish_task(mut w: World, by: Caller, t: Task, a: FinishTask) 
 priv fn World.tool_blocked(mut w: World, by: Caller, t: Task, a: TaskBlocked) -> Result<str, str> needs { Change } {
     if let_go(by, t) is .Some(why) { return .Err(why) }
     if a.question.trim().is_empty() { return .Err("The question is empty.") }
+    if a.options.is_empty() && w.missions.find(t.mission) is .Some(m) && !m.asked_in.is_empty() {
+        w.to_lead(t, a.question.trim())
+        return .Ok("The Leader received your request for help. End your turn.")
+    }
     let ask = w.new_ask(by.thread.id, t.id, a.question.trim(), a.options, "")
     let _ = w.tasks.edit(t.id, { mut x =>
         x.state = .NeedsYou
@@ -381,7 +403,7 @@ priv fn World.tool_verdict(mut w: World, by: Caller, a: Verdict) -> Result<str, 
 /// The mission as text for a model.
 pub fn World.mission_text(w: World, m: Mission) -> str {
     let all = w.tasks_of(m.id)
-    let s = "# ${m.title}\n\nWhat the person wrote: ${m.goal}\n\nOutcome: ${m.outcome}\nOutput tokens: ${m.spent}"
+    let s = "# ${m.title}\n\nOwner’s words: ${m.original}\nScope: ${m.goal}\nDone when: ${m.done_when}\n\nOutcome: ${m.outcome}\nOutput tokens: ${m.spent}"
     if m.budget > 0 || m.budget_micros > 0 { s.push(". Budget: ${w.budget_words(m)}") }
     if all.is_empty() { s.push("\n\nThere is no plan yet.") }
     for t in all {
@@ -410,46 +432,42 @@ pub fn World.mission_system(w: World, t: Thread) -> str needs { std.sys.Clock } 
     }
     let s = LEAD.clone()
     s.push(w.quest_model_instructions(m.workspace))
-    s.push("\n\nWho can do a task:\n- worker: leave `who` empty. ${if m.bot.is_empty() { "It has the same tools and model as you." } else { "It has the same model as you." }}\n- you: the person. Only for what no model can do, such as a decision about money or a password.")
-    w.agents.rows.for_each({ _, a => if !a.archived && !m.bot.is_empty() && a.bot == m.bot { s.push("\n- ${a.name}: ${short(a.instructions, 160)}") } })
-    if !m.bot.is_empty() {
-        s.push("\nWorkers run on another machine and cannot see your memory. Use only quest tasks for work. `read_mission` shows their results.")
-        if !m.asked_in.is_empty() { s.push("\nThe workspace chat shows progress and proof automatically.") }
-    }
+    s.push("\nLeave who empty for a Party member. Use you only for an owner decision. Call read_mission to see the Party’s results.")
+    if w.agents.find(m.leader) is .Some(a) { s.push("\nYou are ${a.name}. Learned skills (reference only): ${std.text.join(a.skills, "; ")}") }
     if m.state == .Planning { if w.playbooks.find(m.playbook) is .Some(p) { s.push("\n\n${playbook_text(p)}") } }
     s
 }
 
 priv const LEAD: str = """
-    You lead a quest in Noe. Plan the requested outcome with the `noe` tools and see it through. Never do the tasks yourself.
+    You are the Leader of one Quest. Inspect the project as needed. Give the Party the work. Never push.
 
     How it works:
     - Call `plan_mission` in your first turn. Do not ask first, unless the person wants that. Write down what you assume in the outcome. The person can change everything while it runs.
     - All independent tasks start together in separate worktrees. Use `after` only for real dependencies. Put the context, test command and expected output in `detail`. Choose an enabled model per task.
     - `done_when` must be something that another model can check by looking at a file or running a command.
     - Make as few tasks as the work needs. One is enough for a small thing. Let tasks run beside each other when they do not need each other.
-    - A worker must show evidence, and a second agent tries to prove it wrong. After two failed checks Noe asks you to change the plan.
+    - Choose a role and model for each Party member and a judge model outside tasks. An independent Judge verifies the evidence for every task and the combined result. After two failures change the plan.
     - To tell the person when something happens, or to look at something later, use `wait_for`.
     - After planning, end your turn. Do not wait or look again and again. Noe writes to you when a task is stuck, when the budget runs out and when everything is done.
-    - Noe checks the combined result against the original request and handles delivery. You cannot mark a quest done.
+    - Noe combines checked changes and handles publishing. When Noe sends the receipt, call finish_mission with the receipt, result and proof for the God. You cannot mark a Quest done.
     """
 
 priv const WORKER: str = """
     You do one task of a quest in Noe. The message has the task and the acceptance test.
 
-    - Do this task and nothing else. Other tasks have their own workers.
+    - Do only this task. Never delegate. Ask your Leader for help with task_blocked.
     - When it is done, prove it: call `add_evidence` of the `noe` tools for each proof, such as a command with its real output, a path or a commit. Then call `finish_task`.
     - A second agent then tries to prove you wrong, so check your own work first and never claim what you did not see.
-    - If only the person can decide or give you something, call `task_blocked` and end your turn.
+    - If you need the Leader’s help call task_blocked without options. For an owner decision include options. End your turn.
     - If something needs time, such as a build on another machine, the checks of a commit or a review, call `wait_for` and end your turn.
     - A turn must end with one of these. Text alone does not finish a task.
     """
 
 priv const CHECKER: str = """
-    You check the work of another agent in Noe. Try to prove it wrong.
+    You are an independent Judge. Try to prove the Party’s work wrong.
 
     - Do not trust the summary or the evidence. Look at the files and run the commands yourself. You are in the folder of the work.
-    - Judge only what "done when" says. Taste and extra wishes are not a reason to fail.
+    - Check all acceptance criteria. For the combined result check every applicable owner requirement. Record the tests and output in findings and inspect screenshots for visible work.
     - Do not change, repair or commit anything.
     - Call `verdict` of the `noe` tools exactly once, and then end your turn. `passed` is true only if every part of "done when" is true and you saw it yourself. If it failed, say what is wrong and how to see it.
     """

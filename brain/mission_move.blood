@@ -7,18 +7,20 @@ pub fn World.move_act(mut w: World, m: Mission, q: Req) -> Reply needs { Change 
 }
 
 pub fn World.move_mission(mut w: World, m: Mission, bot: str, by: str) -> Result<str, str> needs { Change } {
-    let .Some(b) = w.bots.rows.get_cloned(bot) else { return .Err("Choose a bot.") }
+    let .Some(b) = w.bots.rows.get_cloned(bot) else { return .Err("Choose a God.") }
     if b.archived { return .Err("${b.name} is archived.") }
-    if b.workspace != m.workspace { return .Err("Choose a bot in this workspace.") }
+    if b.workspace != m.workspace { return .Err("Choose a God in this workspace.") }
     if b.id == m.bot { return .Err("${b.name} leads this quest already.") }
     if m.state == .Done || m.state == .Dropped { return .Err("This quest is over.") }
-    if !m.asked_in.is_empty() { return .Err("A chat quest stays with the bot that received it.") }
+    if !m.asked_in.is_empty() { return .Err("A chat Quest stays with the God that received it.") }
     if w.projects.find(m.project) is .Some(p) { if !may_use(b, p) { return .Err("${b.name} may not use the project ${p.name}. Its settings say which ones it may use.") } }
     let old = if m.bot.is_empty() { "nobody" } else { w.name_from(m.bot) }
     let had = w.agents.rows.values()
-    let thread = w.create_thread(NewThread { title: m.title.clone(), bot: b.id.clone(), project: m.project.clone() })
+    let leader = w.quest_leader(NewMission { bot: b.id.clone(), goal: m.goal.clone(), project: m.project.clone() })
+    let thread = w.create_thread(NewThread { title: m.title.clone(), bot: b.id.clone(), agent: leader.clone(), project: m.project.clone() })
     let _ = w.missions.edit(m.id, { mut x =>
         x.bot = b.id.clone()
+        x.leader = leader.clone()
         x.thread = thread.clone()
         x.nudges = 0
         x.problem = ""
@@ -61,18 +63,18 @@ pub fn World.move_mission(mut w: World, m: Mission, bot: str, by: str) -> Result
 
 /// The dialog that the menu of a mission opens.
 pub fn World.move_dialog(w: World, mut h: http.HtmlBuf, m: Mission) {
-    kit.dialog(mut h, "move-mission", "Give it to another bot")
+    kit.dialog(mut h, "move-mission", "Give it to another God")
     let who: Vec<(str, str)> = []
     w.bots.rows.for_each({ id, b => if !b.archived && id != m.bot && b.workspace == m.workspace { who.push((id.clone(), b.name.clone())) } })
     if who.is_empty() {
-        kit.empty(mut h, "No other bot", "There is no other bot in this workspace to take over the quest.")
+        kit.empty(mut h, "No other God", "There is no other God in this workspace to take over the Quest.")
         kit.end(mut h)
         return
     }
     kit.form_open(mut h, "mission.move", "/m/${m.id}/move")
     kit.open(mut h, "label", [("class", "field")])
-    kit.elem(mut h, "span", [("class", "label")], "Bot")
-    select(mut h, "mission.move.bot", "bot", "Bot", who, "")
+    kit.elem(mut h, "span", [("class", "label")], "God")
+    select(mut h, "mission.move.bot", "bot", "God", who, "")
     kit.elem(mut h, "small", [], "It leads the quest in a new conversation. Running tasks go on, and what is done stays done.")
     kit.close(mut h, "label")
     kit.form_end(mut h, "mission.move", "Give it over")

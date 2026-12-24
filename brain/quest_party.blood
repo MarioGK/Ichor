@@ -1,6 +1,12 @@
 /// Shared interface for the board and conversation. All IDs refer to existing Noe documents.
 namespace brain
 
+pub fn World.quest_read_only(w: World, t: Thread) -> bool {
+    if !t.task.is_empty() { return true }
+    if t.agent.is_empty() { return false }
+    match w.mission_of(t) { .Some(m) => !m.asked_in.is_empty(), .None => false }
+}
+
 /// The board supplies the original messages, never a model's paraphrase of them.
 @derive(std.Json)
 pub struct QuestPost {

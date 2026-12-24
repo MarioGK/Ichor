@@ -132,7 +132,7 @@ pub fn World.peer(w: World, by: Caller, id: str) -> Result<Thread, str> {
 priv fn World.open_peer(w: World, by: Caller, id: str) -> Result<Thread, str> {
     let t = w.peer(by, id)?
     if t.id == by.thread.id { return .Err("This is your own conversation.") }
-    if !t.task.is_empty() { return .Err("Only the quest can direct this worker.") }
+    if w.quest_read_only(t) { return .Err("Only the Quest can direct this Party member.") }
     if w.is_helper(t.id) { return .Err("The provider leads this subagent. It takes no messages.") }
     if w.is_room(t.id) { return .Err("This is a room. Only people write there.") }
     .Ok(t)
@@ -279,7 +279,7 @@ priv fn World.answer_question(mut w: World, by: Caller, a: AnswerQuestion) -> Re
 priv fn World.configure_thread(mut w: World, by: Caller, a: ConfigureThread) -> Result<str, str> needs { Change } {
     let t = if a.thread.is_empty() { by.thread.clone() } else { w.peer(by, a.thread)? }
     if a.model.trim().is_empty() && a.effort.trim().is_empty() { return .Ok(w.thread_tool_summary(t)) }
-    if !t.task.is_empty() { return .Err("Only the quest can direct this worker.") }
+    if w.quest_read_only(t) { return .Err("Only the Quest can direct this Party member.") }
     if w.is_helper(t.id) { return .Err("The provider leads this subagent.") }
     if w.works_beyond(by.thread, t) is .Some(why) { return .Err(why) }
     let (provider, model) = (t.provider.clone(), t.model.clone())

@@ -30,6 +30,11 @@ pub struct ShowPage {
 pub fn World.tools_for(w: World, by: Caller) -> Vec<str> needs { std.sys.Clock } {
     if is_tidy(by.thread) { return w.allowed_tools(by, [ReadBoard.entry(), EditBoard.entry()]) }
     if is_guide_thread(by.thread) { return w.allowed_tools(by, [GiveReviewGuide.entry()]) }
+    if w.mission_of(by.thread).is_some() {
+        let quest = w.mission_tools(by)
+        if by.thread.task.is_empty() { quest.push(AskUser.entry()) }
+        return w.allowed_tools(by, quest)
+    }
     let list: Vec<str> = [RenameThread.entry(), ShowPage.entry(), ShowPage.entry().replace("show_page", "html_render"), ListProjects.entry(), ReadConversation.entry(), ThreadTransfer.entry(), ReadMentioned.entry(), SearchThreadsTool.entry()]
     list.append_move(w.bot_tools(by))
     list.append_move(w.mission_tools(by))
@@ -72,6 +77,11 @@ priv fn World.use_tool(mut w: World, by: Caller, name: str, args: str) -> Result
         if name == "edit_board" { return w.edit_board(by, read_args<EditBoard>(args)?) }
         if is_tidy(by.thread) { return .Err("Only board maintenance is available.") }
         if name == "post_quest" { return w.post_quest(by, read_args<PostQuest>(args)?) }
+    }
+    if w.mission_of(by.thread).is_some() {
+        if name == "ask_user" && by.thread.task.is_empty() && w.care_tool(by, name, args) is .Some(answer) { return answer }
+        if w.use_mission_tool(by, name, args) is .Some(done) { return done }
+        return .Err("Use the tools for your role in this Quest.")
     }
     if w.guide_tool(by, name, args) is .Some(done) { return done }
     if is_guide_thread(by.thread) { return .Err("Only give_review_guide works here.") }

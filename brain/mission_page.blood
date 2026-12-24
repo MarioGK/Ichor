@@ -92,9 +92,9 @@ priv fn World.missions_page(w: World, q: Req) -> Page needs { std.sys.Clock } {
         kit.open(mut h, "input", [("type", "hidden"), ("name", "playbook"), ("value", p.id.clone())])
         kit.badge(mut h, .Idle, "Playbook: ${short(p.name, 40)}")
     }
-    let who: Vec<(str, str)> = [("", "No bot")]
+    let who: Vec<(str, str)> = [("", "No God")]
     w.bots.rows.for_each({ id, b => if !b.archived && b.workspace == q.workspace { who.push((id.clone(), b.name.clone())) } })
-    select(mut h, "missions.bot", "bot", "Bot that leads", who, q.asked("bot"))
+    select(mut h, "missions.bot", "bot", "God", who, q.asked("bot"))
     let places: Vec<(str, str)> = [("", "No project")]
     w.projects.rows.for_each({ id, p => if !p.archived && p.workspace == q.workspace { places.push((id.clone(), p.name.clone())) } })
     select(mut h, "missions.project", "project", "Project", places, "")
@@ -128,7 +128,7 @@ pub fn World.draw_missions(w: World, workspace: str) -> http.SafeHtml needs { st
         if s.0 == .Ask { you.push(m) } else { running.push(m) }
     }
     if you.is_empty() && running.is_empty() && over.is_empty() {
-        kit.empty(mut h, "No quests yet", "Ask your bot for work. Each quest shows its plan, progress and checks here.")
+        kit.empty(mut h, "No quests yet", "Ask your God for work. Each Quest shows its plan, progress and checks here.")
     }
     w.draw_mission_group(mut h, "Waiting for you", you)
     w.draw_mission_group(mut h, "Running", running)
@@ -310,7 +310,7 @@ priv fn World.draw_mission_head(w: World, m: Mission) -> http.SafeHtml needs { s
     kit.open(mut h, "header", [("id", "mission-head")])
     bar(mut h, m.title, "Quests")
     kit.badge(mut h, s.0, s.1)
-    kit.button(mut h, "mission.lead", "Lead", "chat", .Plain, .Go("/t/${m.thread}"))
+    kit.button(mut h, "mission.lead", "Leader", "chat", .Plain, .Go("/t/${m.thread}"))
     match m.state {
         .Planning | .Running => kit.button(mut h, "mission.pause", "Pause", "pause", .Plain, .Post("/m/$id/pause"))
         .Paused | .Dropped => kit.button(mut h, "mission.resume", "Go on", "play", .Main, .Post("/m/$id/resume"))
@@ -322,7 +322,7 @@ priv fn World.draw_mission_head(w: World, m: Mission) -> http.SafeHtml needs { s
     kit.open(mut h, "div", [("id", "mission-menu"), ("popover", "auto"), ("class", "menu"), ("role", "menu"), ("data-on:click", "el.hidePopover()")])
     kit.button(mut h, "mission.open-edit", "Edit", "edit", .Item, .Show("edit-mission"))
     kit.button(mut h, "mission.open-budget", "Budget", "gear", .Item, .Show("edit-budget"))
-    if m.asked_in.is_empty() && m.state != .Done && m.state != .Dropped { kit.button(mut h, "mission.open-move", "Give to another bot", "bot", .Item, .Show("move-mission")) }
+    if m.asked_in.is_empty() && m.state != .Done && m.state != .Dropped { kit.button(mut h, "mission.open-move", "Give to another God", "bot", .Item, .Show("move-mission")) }
     if m.state != .Done && m.state != .Dropped { kit.button(mut h, "mission.stop", "Give up", "stop", .Item, .Sure { url: "/m/$id/stop", question: "Give up this quest? Everything that runs for it stops." }) }
     kit.end(mut h)
     kit.div(mut h, "mission-about")
@@ -356,7 +356,7 @@ priv fn World.draw_mission_head(w: World, m: Mission) -> http.SafeHtml needs { s
         kit.button(mut h, "mission.raise", "Change the budget", "", .Plain, .Show("edit-budget"))
         kit.end(mut h)
     }
-    if m.pushed_at > 0 && m.state == .Running && m.problem.is_empty() { kit.say(mut h, "muted small", "On main · checking the deployed version") }
+    if m.pushed_at > 0 && m.delivered.is_empty() && m.state == .Running && m.problem.is_empty() { kit.say(mut h, "muted small", "On main · checking the deployed version") }
     if !m.problem.is_empty() {
         kit.div(mut h, "notice")
         kit.elem(mut h, "span", [("class", "grow")], m.problem)
@@ -366,7 +366,7 @@ priv fn World.draw_mission_head(w: World, m: Mission) -> http.SafeHtml needs { s
         kit.end(mut h)
     } else if !w.open_ask_of(m).is_empty() && m.state != .Done && m.state != .Dropped {
         kit.div(mut h, "notice")
-        kit.elem(mut h, "span", [("class", "grow")], "The lead has a question.")
+        kit.elem(mut h, "span", [("class", "grow")], "The Leader has a question.")
         kit.button(mut h, "mission.see-ask", "Answer it", "", .Plain, .Go("/t/${m.thread}"))
         kit.end(mut h)
     }
@@ -458,8 +458,7 @@ priv fn World.draw_timeline(w: World, m: Mission) -> http.SafeHtml needs { std.s
         }
         kit.end(mut h)
     }
-    let events: Vec<TaskEvent> = []
-    w.task_events.rows.for_each({ _, e => if e.mission == m.id { events.push(e.clone()) } })
+    let events = w.quest_events(m.id)
     events.reverse()
     h.raw("<ol class=\"events\">")
     for e in events {
@@ -481,7 +480,7 @@ priv fn World.draw_timeline(w: World, m: Mission) -> http.SafeHtml needs { std.s
 }
 
 priv fn World.name_by(w: World, by: str) -> str {
-    match by { "lead" => "Lead", "worker" => "Worker", "check" => "Checker", "noe" => "Noe", _ => w.name_from(by) }
+    match by { "lead" => "Leader", "worker" => "Party member", "check" => "Judge", "noe" => "Noe", _ => w.name_from(by) }
 }
 
 priv fn World.draw_mission_threads(w: World, m: Mission) -> http.SafeHtml needs { std.sys.Clock } {
@@ -499,7 +498,7 @@ priv fn World.draw_mission_threads(w: World, m: Mission) -> http.SafeHtml needs 
         kit.div(mut h, "grow")
         kit.elem(mut h, "b", [("translate", "no")], t.title)
         let server = match w.hosts.find(t.host) { .Some(host) => " · ${host.name}", .None => "" }
-        kit.say(mut h, "muted small", "${if t.id == m.thread { "Lead" } else if t.checks { "Check" } else { "Work" }} · ${name_of(t.provider)} ${t.model} · ${word_of(t)}$server")
+        kit.say(mut h, "muted small", "${if t.id == m.thread { "Leader" } else if t.checks { "Judge" } else { "Work" }} · ${name_of(t.provider)} ${t.model} · ${word_of(t)}$server")
         if !t.branch.is_empty() && !t.project.is_empty() { kit.elem(mut h, "small", [("class", "path")], t.branch) }
         kit.end(mut h)
         kit.elem(mut h, "span", [("class", "muted small num")], kit.ago(t.updated, now()))
@@ -646,9 +645,8 @@ priv fn World.draw_need(w: World, mut h: http.HtmlBuf, t: Task, url: str) {
 priv fn World.task_form(w: World, mut h: http.HtmlBuf, m: Mission, control: str, url: str, value: EditTask, who: str, submit: str) {
     kit.open(mut h, "form", [("class", "form"), ("id", "form-$control"), ("data-on:submit__prevent", "@post('$url', {contentType: 'form'})")])
     for f in EditTask.fields(value) { kit.input(mut h, control, f) }
-    let owners: Vec<(str, str)> = [("", "A worker"), ("you", "You")]
+    let owners: Vec<(str, str)> = [("", "A Party member"), ("you", "You")]
     w.agents.rows.for_each({ id, a => if !a.archived && !m.bot.is_empty() && a.bot == m.bot { owners.push((id.clone(), a.name.clone())) } })
-    w.bots.rows.for_each({ id, b => if !b.archived && b.workspace == m.workspace { owners.push((id.clone(), "${b.name} (bot)")) } })
     h.raw("<label class=\"field\"><span class=\"label\">Who</span>")
     select(mut h, "$control.who", "who", "Who", owners, who)
     h.raw("</label>")
@@ -729,7 +727,7 @@ pub fn World.mission_act(mut w: World, q: Req) -> Reply needs { Change } {
         }
         "ask-plan" if m.state == .Planning && w.tasks_of(id).is_empty() => {
             w.tell_lead(id, "Please make the plan now. Use plan_mission to list the steps, who will do them and what each step needs first.")
-            return .Say("Asked the lead for a plan.")
+            return .Say("Asked the Leader for a plan.")
         }
         "pause" => w.pause_mission(id, q.user)
         "resume" => w.resume_mission(id, q.user)
@@ -883,7 +881,7 @@ pub struct EditStep {
     @kit.Form(required: true) pub title: str = "",
     @kit.Form(kind: "area") pub detail: str = "",
     @kit.Form(label: "Done when", kind: "area", required: true) pub done_when: str = "",
-    @kit.Form(label: "Who", hint: "Empty is a worker. Otherwise you, or the name of an agent or bot.") pub role: str = "",
+    @kit.Form(label: "Who", hint: "Leave empty for a Party member, or enter you for the owner.") pub role: str = "",
 }
 
 priv fn World.playbooks_page(w: World, q: Req) -> Page needs { std.sys.Clock } {

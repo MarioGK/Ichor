@@ -162,7 +162,7 @@ priv fn World.api_find_thread(w: World, id: str) -> Result<Thread, str> {
 
 priv fn World.api_writable_thread(w: World, id: str) -> Result<Thread, str> {
     let t = w.api_find_thread(id)?
-    if !t.task.is_empty() { return .Err("Read-only worker thread. Write to the bot to change this quest.") }
+    if w.quest_read_only(t) { return .Err("Read-only Party thread. Write to your God to change this Quest.") }
     .Ok(t)
 }
 

@@ -110,7 +110,7 @@ priv fn panel_steps(mut b: Browser, project: str) needs { Drive } fails { Fault 
     b.see("No tasks yet", "#panel")?
     b.wait_for("the main part is still the same", "document.querySelector('#main').mine === true")?
     b.click_for("panel-missions.map", .Page("mode=map"))?
-    b.see("The lead is making the plan", "#panel")?
+    b.see("The Leader is making the plan", "#panel")?
     b.look("navigation-mission")?
     b.click_for("panel-missions.list", .Page("mode=list"))?
     // The button for this is on the page of the mission. Here only the state may change, without a click.

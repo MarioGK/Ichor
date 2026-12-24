@@ -947,8 +947,8 @@ pub fn World.refusal(w: World, q: Req, post: bool) -> Option<str> needs { std.sy
     if w.person_of(q.session) != .Some(q.user.clone()) { return .Some("You are not signed in.") }
     if post && q.at(0) != "asks" && !rule.right.ends_with(".read") {
         let target = w.thread_at(q.path)
-        if !target.is_empty() && w.threads.find(target) is .Some(t) && !t.task.is_empty() {
-            return .Some("Read-only worker thread. Write to the bot to change this quest.")
+        if !target.is_empty() && w.threads.find(target) is .Some(t) && w.quest_read_only(t) {
+            return .Some("Read-only Party thread. Write to your God to change this Quest.")
         }
     }
     if s.kind == "agent" && app_level_named(w.app_level(q.session)).is_none() { return .Some("This app has no approved level. Connect it again.") }

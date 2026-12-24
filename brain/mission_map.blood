@@ -22,8 +22,8 @@ pub fn World.draw_map(w: World, m: Mission) -> http.SafeHtml needs { std.sys.Clo
     let tasks: Vec<Task> = []
     for t in w.tasks_of(m.id) { if t.state != .Dropped { tasks.push(t.clone()) } }
     if tasks.is_empty() {
-        if !m.problem.is_empty() { kit.empty(mut h, "No plan yet", "Ask the lead again, or add the first task yourself.") } else {
-            kit.empty(mut h, if m.state == .Planning { "The lead is making the plan" } else { "No tasks" }, if m.state == .Planning { "The map appears here as soon as it is ready." } else { "Add a task, or write to the lead." })
+        if !m.problem.is_empty() { kit.empty(mut h, "No plan yet", "Ask the Leader again, or add the first task yourself.") } else {
+            kit.empty(mut h, if m.state == .Planning { "The Leader is making the plan" } else { "No tasks" }, if m.state == .Planning { "The map appears here as soon as it is ready." } else { "Add a task, or write to your God." })
         }
         kit.end(mut h)
         return h.finish()
@@ -298,5 +298,5 @@ pub fn World.owner_of(w: World, t: Task) -> str {
     if w.bots.find(t.bot) is .Some(b) { return b.name.clone() }
     if split_model(t.model) is .Some(m) { return m.1.clone() }
     if w.threads.find(t.thread) is .Some(x) { if !x.model.is_empty() { return x.model.clone() } }
-    "Worker"
+    if t.role.is_empty() { "Party member" } else { t.role.clone() }
 }

@@ -1,12 +1,14 @@
 # id	state	name	what exactly happens
-noe.quest.chat	open	Separate wishes	A bot creates a quest for each independent wish in ordinary chat and keeps the original message.
+noe.quest.chat	open	Separate wishes	A God posts a Quest for each independent wish in ordinary chat and keeps the original message.
+noe.quest.review	open	Review the delivery	The God returns a Leader’s incomplete report and accepts a corrected delivery only after a new combined check.
+noe.quest.leader	open	Lasting Leader	The Leader delivers the Judge’s verified result to the God and gains a level after delivery.
 noe.quest.questions	open	Conversation	Questions and small talk create no quest.
 noe.quest.plan	open	Plan approval	Large or ambiguous changes wait for the workspace owner's go after showing a plan. Ordinary tasks start immediately.
 noe.quest.parallel	open	Independent tasks	Six live workers run simultaneously with separate threads and folders when capacity allows.
 noe.quest.distribute	open	Server placement	Independent tasks use available capacity on multiple workers, respecting server and account limits.
 noe.quest.dependencies	open	Task dependencies	The plan has acceptance tests and dependent work waits for verified predecessors.
-noe.quest.concurrent	open	Concurrent quests	Several quests run at once and the bot continues the conversation.
-noe.quest.models	open	Model selection	The bot chooses an available task model, shown on the card and in the worker details without a task model picker.
+noe.quest.concurrent	open	Concurrent Quests	Three different Leaders have active Parties at once and the God continues the conversation.
+noe.quest.models	open	Model selection	The Leader chooses an available task model, shown on the card and in Party details without a task model picker.
 noe.quest.quota	open	Provider limit	A task switches to another enabled provider when it reaches quota.
 noe.quest.check	open	Independent check	A distinct agent checks each worker's evidence and records findings.
 noe.quest.retry	open	Failed check	A failed check returns findings to the worker and requires new evidence before retrying.

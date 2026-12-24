@@ -10,6 +10,7 @@ priv struct PlanCopy { outcome: str = "", tasks: Vec<PlanRow> = [] }
 @derive(std.Json, std.Eq)
 pub struct PlanRow {
     pub id: str,
+    pub role: str = "",
     pub repositories: Vec<str> = [],
     pub title: str = "",
     pub detail: str = "",
@@ -25,6 +26,7 @@ pub struct PlanRow {
 
 pub fn row_of(t: Task) -> PlanRow {
     PlanRow {
+        role: t.role.clone(),
         repositories: t.repositories.clone(),
         id: t.id.clone(), title: t.title.clone(), detail: t.detail.clone(), done_when: t.done_when.clone(), after: t.after.clone(),
         agent: t.agent.clone(), bot: t.bot.clone(), person: t.person, model: t.model.clone(), place: t.place, dropped: t.state == .Dropped,
@@ -40,6 +42,13 @@ pub fn World.revise(mut w: World, mission: str, task: str, by: str, text: str) n
     let _ = w.missions.edit(mission, { mut x =>
         x.revision += 1
         x.whole = ""
+        x.handoff = ""
+        x.offer = ""
+        x.reviewed = ""
+        x.lesson = ""
+        x.returned = ""
+        x.alerts = 0
+        x.progress = now()
         x.delivered = ""
         x.push_ok = ""
         x.push_request = ""
@@ -71,6 +80,7 @@ pub fn World.put_task(mut w: World, mission: str, row: PlanRow) -> str needs { C
     let id = new_id("ta")
     let workspace = match w.missions.find(mission) { .Some(m) => m.workspace.clone(), .None => "" }
     w.tasks.put(Task {
+        role: row.role.clone(),
         workspace, repositories: row.repositories.clone(),
         id: id.clone(), mission: mission.clone(), n: n + 1, title: row.title.clone(), detail: row.detail.clone(), done_when: row.done_when.clone(),
         after: row.after.clone(), agent: row.agent.clone(), bot: row.bot.clone(), person: row.person, model: row.model.clone(), place: place + 1,
@@ -99,6 +109,7 @@ pub fn World.change_task(mut w: World, t: Task, row: PlanRow) needs { Change } {
     let other_text = old.title != row.title || old.detail != row.detail || old.done_when != row.done_when || old.repositories != row.repositories
     let _ = w.tasks.edit(t.id, { mut x =>
         x.title = row.title.clone()
+        x.role = row.role.clone()
         x.detail = row.detail.clone()
         x.repositories = row.repositories.clone()
         x.done_when = row.done_when.clone()
@@ -253,6 +264,8 @@ pub fn World.resume_mission(mut w: World, id: str, by: str) needs { Change } {
     let planned = !w.tasks_of(id).is_empty()
     let _ = w.missions.edit(id, { mut m =>
         m.state = if planned { .Running } else { .Planning }
+        m.alerts = 0
+        m.progress = now()
         m.nudges = 0
         m.problem = ""
         m.push_request = ""
@@ -323,7 +336,7 @@ pub fn World.read_who(w: World, m: Mission, who: str, mut row: PlanRow) -> Resul
     row.agent = ""
     row.bot = ""
     row.person = false
-    if key.is_empty() || key == "worker" { return .Ok(()) }
+    if key.is_empty() || key == "worker" || key == "party" { return .Ok(()) }
     if key == "you" || key == "person" || key == "user" {
         row.person = true
         return .Ok(())

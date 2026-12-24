@@ -90,7 +90,7 @@ pub fn World.draw_around(w: World, scope: str) -> http.SafeHtml needs { std.sys.
     let h = http.HtmlBuf.new()
     kit.open(mut h, "div", [("id", "around"), ("class", "stack")])
     if kind == "thread" { w.schedule_panel(mut h, id) }
-    if open.is_empty() && over.is_empty() { kit.say(mut h, "muted small", "No quests yet. Ask your bot for work to see the plan and progress here.") }
+    if open.is_empty() && over.is_empty() { kit.say(mut h, "muted small", "No Quests yet. Ask your God for work to see the plan and progress here.") }
     else {
         kit.div(mut h, "list")
         for m in open { w.around_row(mut h, m) }

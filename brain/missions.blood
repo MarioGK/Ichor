@@ -37,6 +37,7 @@ pub fn World.start_mission(mut w: World, user: str, n: NewMission) -> str needs 
     let id = new_id("mi")
     let title = short_title(n.goal)
     let lead = NewThread { title: title.clone(), workspace: n.workspace.clone(), bot: n.bot.clone(), project: n.project.clone() }
+    if !n.bot.is_empty() { lead.agent = w.quest_leader(n) }
     // The lead has a separate folder. Workers receive only checked dependencies.
     if n.bot.is_empty() { lead.folder = id.clone() }
     if split_model(n.model) is .Some(m) {
@@ -47,6 +48,7 @@ pub fn World.start_mission(mut w: World, user: str, n: NewMission) -> str needs 
     let thread = w.create_thread(lead)
     let workspace = match w.threads.find(thread) { .Some(t) => t.workspace.clone(), .None => "" }
     w.missions.put(Mission {
+        leader: lead.agent.clone(), progress: now(),
         done_when: n.done_when.clone(), notes: n.notes.clone(),
         original: if n.original.is_empty() { n.goal.clone() } else { n.original.clone() }, requested_by_turn: n.requested_by_turn.clone(), requester: n.requester.clone(), room: n.room.clone(), large: n.large,
         id: id.clone(), workspace, title, goal: n.goal.clone(), bot: n.bot.clone(), project: n.project.clone(), thread: thread.clone(),
@@ -59,7 +61,8 @@ pub fn World.start_mission(mut w: World, user: str, n: NewMission) -> str needs 
     w.note(id, "", "state", user, "The quest started.")
     w.mission_milestone(id, "mission.started", "started", n.goal)
     w.milestone_mission(id, "workflow.run_started", [])
-    w.say(thread, if n.asked_in.is_empty() { .Person } else { .Bot }, user, n.goal, [])
+    let request = if n.asked_in.is_empty() { n.goal.clone() } else { "Original words:\n${n.original}\n\nYour Quest only: ${n.goal}\nDone when: ${n.done_when}\nForm your Party. Noe handles any required approval before tasks start." }
+    w.say(thread, if n.asked_in.is_empty() { .Person } else { .Bot }, user, request, [])
     id
 }
 
@@ -167,6 +170,7 @@ pub fn World.run_missions(mut w: World) needs { Change } {
         let .Some(m) = w.missions.rows.get_cloned(id) else { continue }
         w.start_ready(m)
         w.watch_lead(m)
+        w.watch_quest(id)
         // The times on the page grow while something runs.
         if (now() / 1000) % 5 == 0 { for part in ["mhead", "mmap", "mlist", "mtime"] { w.touch("$part:$id") } }
     }
@@ -538,7 +542,7 @@ pub fn World.task_answered(mut w: World, ask: Ask) -> bool needs { Change } {
 /// Looks whether the lead has something to do and does it.
 priv fn World.watch_lead(mut w: World, m: Mission) needs { Change } {
     if w.is_busy(m.thread) {
-        if !m.problem.is_empty() { w.set_problem(m.id, "") }
+        if !m.problem.is_empty() && m.push_request.is_empty() && m.alerts == 0 { w.set_problem(m.id, "") }
         return
     }
     if !m.warned && w.budget_used(m) >= 80 {
@@ -612,6 +616,7 @@ pub fn results_of(all: Vec<Task>) -> str {
 pub fn World.end_mission(mut w: World, id: str, by: str, report: str) needs { Change } {
     let .Some(current) = w.missions.rows.get_cloned(id) else { return }
     if !w.quest_checked(current, w.tasks_of(id)) { return }
+    if !current.asked_in.is_empty() && current.reviewed != current.whole { return }
     if !current.project.is_empty() {
         let .Some(whole) = w.tasks.find(current.whole) else { return }
         if current.delivered.is_empty() || current.delivered != whole.revision_data.commit { return }
@@ -624,6 +629,7 @@ pub fn World.end_mission(mut w: World, id: str, by: str, report: str) needs { Ch
         m.ended = at
     })
     w.note(id, "", "state", by, "The quest is done.")
+    w.remember_quest(current)
     w.note_mission(id)
     w.activity_mission(id, "", .Done, report)
     w.milestone_mission(id, "workflow.run_ended", [("outcome", "completed")])

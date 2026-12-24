@@ -156,9 +156,12 @@ pub fn World.dispatch(mut w: World) needs { Change } {
         if w.is_homeless(turn.thread) { w.move_thread(turn.thread) }
         if w.is_moving(turn.thread) { continue }
         let .Some(t) = w.threads.rows.get_cloned(turn.thread) else { continue }
-        if w.bots.find(t.bot) is .Some(b) { if b.paused && t.agent.is_empty() { continue } }
+        if w.bots.find(t.bot) is .Some(b) { if b.paused && (t.agent.is_empty() || w.mission_of(t).is_some()) { continue } }
         if !w.is_open(t.workspace) { continue }
-        if !t.task.is_empty() && w.mission_of(t) is .Some(m) && (m.state != .Running || (m.large && !m.approved)) { continue }
+        if w.mission_of(t) is .Some(m) {
+            if m.state == .Paused || m.state == .Dropped || m.state == .Done { continue }
+            if !t.task.is_empty() && (m.state != .Running || (m.large && !m.approved)) { continue }
+        }
         if !t.project.is_empty() && w.is_cloning(t.project) { continue }
         // A thread or a routine from before can have a provider that is gone. The default model goes on when it may.
         if t.provider is .Other { .. } { w.end_turn(id, wire.End { result: .Failed, error: t.provider.gone() }); continue }

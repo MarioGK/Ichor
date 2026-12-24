@@ -46,7 +46,7 @@ pub fn missions_steps(mut b: Browser, mut w: World) needs { Drive } fails { Faul
     b.open(fruit)?
     b.see("plum", "#mission-head .report")?
     b.click_for("mission.threads", .Page("/threads"))?
-    b.see("Check · codex $codex")?
+    b.see("Judge · codex $codex")?
 
     start_from_playbook(mut b)?
 }
@@ -112,11 +112,11 @@ priv fn mission_by_hand(mut b: Browser, w: World) needs { Drive } fails { Fault 
     b.fill("missions.goal", "Open the harbor before winter")?
     b.choose("missions.project", "Harbor")?
     b.click_for("missions.start", .Page("/m/mi_"))?
-    b.see("The lead is making the plan")?
+    b.see("The Leader is making the plan")?
     b.look("mission-planning")?
     let empty = b.where()?
     b.click_for("mission.list", .Text("No tasks yet"))?
-    b.click_for("mission.ask-plan", .Text("Asked the lead for a plan."))?
+    b.click_for("mission.ask-plan", .Text("Asked the Leader for a plan."))?
     b.click_for("mission.lead", .Page("/t/th_"))?
     b.see("Please make the plan now", "#queue")?
     b.proves("old.mission.ask-plan")
@@ -200,7 +200,7 @@ priv fn mission_by_hand(mut b: Browser, w: World) needs { Drive } fails { Fault 
     b.fill("edittask.repositories", "Harbor, Shipyard")?
     b.fill("edittask.detail", "Start at the lighthouse.")?
     b.fill("edittask.done_when", "No leaf is left")?
-    b.choose("edittask.who", "A worker")?
+    b.choose("edittask.who", "A Party member")?
     b.click_for("edittask.save", .Gone("Edit task 1"))?
     b.see("Sweep the long pier", "#task-panel h2")?
     b.see("No leaf is left", "#task-panel")?
@@ -387,7 +387,7 @@ priv fn person_starts_mission(mut b: Browser, w: World) -> str needs { Drive } f
         """)?
     b.click_for("missions.start", .Page("/m/mi_"))?
     let color = b.where()?
-    await_text(mut b, "The lead has a question.", "#mission-head")?
+    await_text(mut b, "The Leader has a question.", "#mission-head")?
     b.look("mission-lead-asks")?
     b.click_for("mission.see-ask", .Page("/t/th_"))?
     b.pick("asks.option", "blue", .Sends("/asks/"))?
@@ -506,7 +506,7 @@ priv fn start_from_playbook(mut b: Browser) needs { Drive } fails { Fault } {
     b.fill("missions.goal", "Make a green card")?
     b.choose("missions.bot", "Fern")?
     b.click_for("missions.start", .Page("/m/mi_"))?
-    b.see("The lead is making the plan")?
+    b.see("The Leader is making the plan")?
     b.click_for("mission.lead", .Text("Waiting for a server"))?
     b.click_for("thread.mission", .Page("/m/mi_"))?
     b.click_for("mission.menu", .Text("Give up"))?

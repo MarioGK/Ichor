@@ -520,6 +520,14 @@ pub enum MissionState { Planning, Running, Paused, Done, Dropped }
 pub struct Mission {
     pub id: str,
     pub leader: str = "",
+    /// These IDs refer to the combined task for one revision of the plan.
+    pub handoff: str = "",
+    pub offer: str = "",
+    pub reviewed: str = "",
+    pub lesson: str = "",
+    pub returned: str = "",
+    pub alerts: u64 = 0,
+    pub progress: u64 = 0,
     pub notes: Vec<str> = [],
     pub done_when: str = "",
     pub changed: u64 = 0,

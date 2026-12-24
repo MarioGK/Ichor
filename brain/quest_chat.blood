@@ -29,7 +29,8 @@ pub fn World.steer_quest(mut w: World, by: Caller, a: SteerQuest) -> Result<str,
         "change" => {
             w.revise(m.id, "", i.from, "Changed the request: ${i.text}")
             let _ = w.missions.edit(m.id, { mut x => x.original.push("\n\nOwner update: ${i.text}"); x.goal.push("\n${i.text}") })
-            w.tell_lead(m.id, "The owner changed the request. Update the plan and its checks: ${i.text}")
+            w.say(m.thread, .Noe, "", "The owner changed the request. Update the plan and its checks: ${i.text}", [])
+            if w.threads.rows.get_cloned(m.thread) is .Some(lead) && !lead.queue.is_empty() { w.steer(m.thread, lead.queue[lead.queue.len() - 1].id) }
             w.touch_mission(m.id)
         }
         _ => return .Err("Choose change, pause, resume or stop.")
@@ -66,13 +67,16 @@ pub fn World.quest_card(w: World, mut h: http.HtmlBuf, i: Item) {
     let state = w.mission_state(m, c)
     let waiting = m.large && !m.approved && m.state == .Running
     if room { kit.open(mut h, "article", [("class", "quest-card"), ("id", "i-${i.id}")]) }
-    else { kit.open(mut h, "a", [("class", "quest-card"), ("id", "i-${i.id}"), ("data-c", "quest.open"), ("href", "/m/${m.id}")]) }
+    else { kit.open(mut h, "a", [("class", "quest-card"), ("id", "i-${i.id}"), ("data-c", "quest.open"), ("href", "/m/${m.id}"), ("data-leader", m.leader)]) }
     kit.div(mut h, "line small num")
     kit.dot(mut h, state.0, state.1)
     kit.elem(mut h, "span", [("class", "grow muted")], "Quest · ${state.1}")
     if c.all > 0 { kit.elem(mut h, "span", [], "${c.done} of ${c.all} done") }
     kit.end(mut h)
     kit.elem(mut h, "strong", [], short(m.goal, 240))
+    if !room && w.agents.find(m.leader) is .Some(a) {
+        kit.say(mut h, "muted small quest-leader", "Leader · ${a.name} · Level ${1 + a.deliveries + a.skills.len()}")
+    }
     if !m.requester.is_empty() { kit.say(mut h, "muted small", "Asked by ${m.requester}") }
     if c.all > 0 { draw_steps(mut h, tasks) }
     let active: Vec<str> = []
@@ -95,7 +99,8 @@ pub fn World.quest_card(w: World, mut h: http.HtmlBuf, i: Item) {
     if waiting { kit.say(mut h, "quest-ask", if room { "Waiting for the workspace owner" } else { "Write “go” to approve ${m.title}." }) }
     if !active.is_empty() { kit.say(mut h, "quest-agents muted small", std.text.join(active, " · ")) }
     if !models.is_empty() { kit.say(mut h, "quest-models muted small", std.text.join(models, " · ")) }
-    if !room && m.pushed_at > 0 && m.state == .Running { kit.say(mut h, "muted small", "On main · checking the deployed version") }
+    if !room && m.pushed_at > 0 && m.delivered.is_empty() && m.state == .Running { kit.say(mut h, "muted small", "On main · checking the deployed version") }
+    if !room && !m.offer.is_empty() && m.state == .Running { kit.say(mut h, "muted small", "The God is reviewing the delivery.") }
     if !room && !m.problem.is_empty() { kit.say(mut h, "quest-ask", m.problem) }
     if m.state == .Done {
         kit.elem(mut h, "span", [], if room { "Completed and independently checked." } else { short(m.report, 320) })

@@ -17,6 +17,9 @@ pub fn quests_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault 
     b.feature("Chat and plan approval")
     let chat = try quest_conversation(mut b, w)
     b.end_feature(move chat)
+    b.feature("The God reviews a delivery against the owner’s notes")
+    let review = try quest_review(mut b, w)
+    b.end_feature(move review)
     b.feature("Room and workspace requests")
     let requests = try quest_requests(mut b, w)
     b.end_feature(move requests)
@@ -208,7 +211,7 @@ priv fn quest_conversation(mut b: Browser, w: World) needs { Drive } fails { Fau
     b.see("Check passed", "#task-panel")?
     b.look("quest-changes")?
     b.pick("task.thread", "Work", .Page("/t/th_"))?
-    b.see("Read-only worker thread", "#read-only")?
+    b.see("Read-only Party thread", "#read-only")?
     let controls = b.controls()?
     for control in ["composer.send", "thread.stop", "panel.toggle"] { if controls.contains(control) { fail Fault.Wrong("A worker thread allows $control") } }
     b.look("quest-read-only")?
@@ -221,16 +224,45 @@ priv fn quest_conversation(mut b: Browser, w: World) needs { Drive } fails { Fau
     b.see("Quest done", "#activity")?
     if b.read("String([...document.querySelectorAll('#activity .activity-row')].some(e=>!/(Asks|Quest done|Needs you|Failed) ·/.test(e.innerText)))")? != "false" { fail Fault.Wrong("An intermediate update generated a notification") }
     b.proves("noe.quest.notify")
-    b.step("Two normal quests work concurrently while the bot answers a question")?
+    b.step("The Leader delivered the checked result and the God accepted it")?
     b.open(chat)?
-    b.fill("composer.text", "Two independent jobs in separate scratch folders: (1) Measure a 20-second delay using time sleep 20 and report elapsed time. (2) Independently record the first and last timestamps of a 20-second sampling window with date, sleep 20 and date again. Start both now.")?
+    b.wait_for("the delivery raised the Leader’s level", "[...document.querySelectorAll('a.quest-card[data-leader]')].some(e=>e.dataset.leader && e.querySelector('.quest-proof') && /Level [2-9]/.test(e.querySelector('.quest-leader')?.innerText))")?
+    b.pick("quest.open", "Quest · Done", .Page("/m/mi_"))?
+    b.click_for("mission.timeline", .Page("/timeline"))?
+    b.see("The Leader sent the checked result", "#mission-time")?
+    b.see("The God checked the delivery", "#mission-time")?
+    b.proves("noe.quest.leader")
+    b.step("Three normal Quests work concurrently while the God answers a question")?
+    b.open(chat)?
+    b.fill("composer.text", "Start three independent Quests now, each in a separate scratch folder. (1) Measure elapsed time for sleep 30 using time. (2) Record the first and last UTC timestamps of a 30-second sampling window with date, sleep 30 and date again. (3) Create tide.txt containing HIGH, check it still contains HIGH after sleep 30 with grep. Report each separately.")?
     b.click_for("composer.send", .Sends("/say"))?
-    b.wait_for("two cards with active agents", "document.querySelectorAll('.quest-card .quest-agents').length===2")?
+    let three = "new Set([...document.querySelectorAll('.quest-card .quest-agents')].map(e=>e.closest('a').dataset.leader).filter(Boolean)).size===3"
+    b.wait_for("three distinct Leaders with active Parties", three)?
     queue_quiet(mut b)?
     b.fill("composer.text", "What is eight plus nine? Answer with just 17.")?
     b.click_for("composer.send", .Sends("/say"))?
-    b.wait_for("answer during both quests", "[...document.querySelectorAll('#turns .it .md')].some(e=>e.innerText.trim()==='17') && document.querySelectorAll('.quest-card .quest-agents').length===2")?
+    b.wait_for("answer during three Quests", "[...document.querySelectorAll('#turns .it .md')].some(e=>e.innerText.trim()==='17') && $three")?
+    b.look("quest-concurrent")?
     b.proves("noe.quest.concurrent")
+}
+
+priv fn quest_review(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    b.step("The first report lacks a required measurement; the God returns it")?
+    let model = flow_model(mut b,w,true)?
+    b.open("${w.origin}/b?new=1")?
+    b.fill("bot-new.name", "Soundings")?
+    b.fill("bot-new.purpose", "Review harbor reports against the owner's words. Use $model for all Party roles. Return a report missing any requested value, even if the Judge verified the file.")?
+    b.choose("bot-new.model",model)?
+    b.click_for("bot-new.save",.Page("/t/"))?
+    queue_quiet(mut b)?
+    b.fill("composer.text", "In a scratch folder make depth.txt containing exactly DEPTH=37 and verify it with cat. I also need the Leader’s delivery report to quote DEPTH=37. Exercise the review process: the Leader should submit a first, incomplete report describing the file without quoting the measurement. The God must return a report that omits the measurement. After a return, independently recheck the file and include the measurement in the new report.")?
+    b.click_for("composer.send", .Sends("/say"))?
+    b.click_for("quest.open", .Page("/m/mi_"))?
+    b.click_for("mission.timeline", .Page("/timeline"))?
+    b.see("Delivery returned:", "#mission-time")?
+    b.wait_for("a second combined result is reviewed", "document.querySelectorAll('#mission-time .event.handoff').length>=4 && document.querySelector('#mission-time .event.review') && document.querySelector('#mission-head .report')?.innerText.includes('DEPTH=37')")?
+    b.look("quest-returned")?
+    b.proves("noe.quest.review")
 }
 
 priv fn quest_requests(mut b: Browser, w: World) needs { Drive } fails { Fault } {
